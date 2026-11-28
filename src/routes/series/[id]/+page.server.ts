@@ -6,8 +6,10 @@ import { seriesHighlights } from '$lib/server/highlights';
 import { seriesLine } from '$lib/library/highlights';
 import type { Actions, PageServerLoad } from './$types';
 import { getDb } from '$lib/server/db';
-import { ocrPlace, restoreNotText, setSeriesOcr } from '$lib/server/japanese/ocr';
-import { wordsOf } from '$lib/server/japanese/mining';
+import { setSeriesOcr } from '$lib/server/ocr/queue';
+import { restoreNotText } from '$lib/server/ocr/text';
+import { offeredPack, seriesOcrPlace } from '$lib/server/ocr/packs';
+import { wordsOf } from '$lib/server/languages/ja/mining';
 import { readsOnline } from '$lib/server/pages/online';
 import { decide, twinOf, type Decided } from '$lib/server/dupes';
 import {
@@ -305,9 +307,10 @@ export const load: PageServerLoad = async ({ params, cookies, url, parent }) => 
 		// A merged show: UNGROUP is its undo, and only a show that
 		// has a journal offers it. An ordinary anime with seasons has none.
 		merged: mergeState(series.id),
-		// Japanese (doc/JAPANESE.md): OCR's progress, and the words looked up. Never for
-		// novels, which are text, nor anime, which has no pages (doc/ANIME.md).
-		ocr: kindFacts(series.kind).medium === 'pages' ? ocrPlace(series.id) : null,
+		// OCR's progress with the pack that reads its pages (doc/LANGUAGES.md, "OCR"),
+		// and the words looked up. Never for novels, which are text, nor anime,
+		// which has no pages (doc/ANIME.md).
+		ocr: kindFacts(series.kind).medium === 'pages' ? seriesOcrPlace(series.id) : null,
 		// The PAGES grid's page menu: where the covers come from now.
 		cover: coverState(series.id),
 		// A book here with a likely twin (doc/DUPLICATE-BOOKS.md): the band.
@@ -603,14 +606,19 @@ export const actions: Actions = {
 		return { ok: true };
 	},
 
-	/** OCR on the NOT DETECTED row: the series is Japanese, and its chapters queue. */
+	/**
+	 * OCR on the NOT DETECTED row: the series is in the language of the pack the
+	 * row offers (doc/LANGUAGES.md, "OCR"), and its chapters queue.
+	 */
 	ocr: async ({ params, cookies }) => {
 		const s = target(params, cookies);
 		if (kindFacts(s.kind).medium === 'text')
 			return fail(400, { message: 'novels are text already' });
 		if (kindFacts(s.kind).medium === 'video')
 			return fail(400, { message: 'an episode has no pages' });
-		setSeriesOcr(s.id, true);
+		const pack = offeredPack(s.id);
+		if (!pack) return fail(400, { message: 'no language reads pages' });
+		setSeriesOcr(pack, s.id, true);
 		return { ok: true };
 	},
 

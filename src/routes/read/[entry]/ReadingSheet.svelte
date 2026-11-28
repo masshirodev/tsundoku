@@ -4,7 +4,7 @@
 	import HelpSheet from '$lib/components/help/HelpSheet.svelte';
 	import { resolve } from '$app/paths';
 	import { modeName, type Fit, type Mode, type Wide } from '$lib/reader/reader';
-	import type { BlocksShown } from '$lib/japanese/blocks';
+	import type { BlocksShown } from '$lib/ocr/blocks';
 	import { resetZoom, stepZoom, zoomLabel } from '$lib/reader/zoom';
 	import RatingSlider from '$lib/components/controls/RatingSlider.svelte';
 	import { focusScope } from '$lib/focus';

@@ -5,7 +5,7 @@
 	import { skipOffscreen } from '$lib/reader/offscreen';
 	import { stripSlotAt, stripSlotAtMiddle } from '$lib/reader/strip-slot';
 	import type { Page, StripChapter } from '$lib/reader/reader';
-	import type { Ring } from '$lib/japanese/blocks';
+	import type { Ring } from '$lib/ocr/blocks';
 
 	/**
 	 * Vertical scroll (Index Reader, states vertical and endchV): pages

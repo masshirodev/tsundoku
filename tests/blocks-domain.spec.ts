@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { hitBlock, outlined, rings, shownBlocks } from '$lib/japanese/blocks';
-import { ocrLines, type OcrPlace, type TextBlock } from '$lib/japanese/ocr';
+import { hitBlock, outlined, rings, shownBlocks, type TextBlock } from '$lib/ocr/blocks';
+import { ocrLines, type OcrPlace } from '$lib/languages/ja/ocr';
 import { parseSearch } from '$lib/library/search';
 
 const block = (box: [number, number, number, number]): TextBlock => ({

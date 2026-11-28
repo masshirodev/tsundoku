@@ -1,5 +1,5 @@
 import { tokenize } from 'kotoba';
-import { inflection as inflectionJa, posLabel as posLabelJa } from '$lib/japanese/panel';
+import { inflection as inflectionJa, posLabel as posLabelJa } from './ja/panel.ts';
 import { posLabel as posLabelEn, segment as segmentEn } from './en.ts';
 import type { PackId, Token } from './types.ts';
 

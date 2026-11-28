@@ -8,7 +8,7 @@ process.env.KUMIKO_DECK = 'fdk_test';
 
 const { getDb } = await import('$lib/server/db');
 const { seedSample } = await import('$lib/server/fixtures');
-const mining = await import('$lib/server/japanese/mining');
+const mining = await import('$lib/server/languages/ja/mining');
 
 const db = getDb();
 seedSample(db, Date.UTC(2026, 8, 24));

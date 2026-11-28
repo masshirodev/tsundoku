@@ -43,7 +43,10 @@ process.env.MOKURO_BIN = fake;
 
 const { getDb } = await import('$lib/server/db');
 const { seedSample } = await import('$lib/server/fixtures');
-const ocr = await import('$lib/server/japanese/ocr');
+const ocr = {
+	...(await import('$lib/server/ocr/text')),
+	...(await import('$lib/server/languages/ja/ocr'))
+};
 
 const db = getDb();
 seedSample(db, Date.UTC(2026, 8, 24));

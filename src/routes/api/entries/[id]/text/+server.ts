@@ -1,9 +1,9 @@
 import { error, json } from '@sveltejs/kit';
-import type { TextBlock } from '$lib/japanese/ocr';
+import type { TextBlock } from '$lib/ocr/blocks';
 import type { RequestHandler } from './$types';
 import { isRevealed } from '$lib/server/prefs';
-import { dropBlock, pageText, restoreBlock } from '$lib/server/japanese/ocr';
-import { lookedUpIn } from '$lib/server/japanese/mining';
+import { dropBlock, pageText, restoreBlock } from '$lib/server/ocr/text';
+import { lookedUpIn } from '$lib/server/languages/ja/mining';
 
 /**
  * A chapter's OCR'd text (doc/JAPANESE.md): per page, its text blocks, or

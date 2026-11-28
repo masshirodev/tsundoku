@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { offline } from '$lib/offline.svelte';
-	import { firstWord, ordinal, type Placement } from '$lib/japanese/panel';
-	import { queueLookup, type LookupBody } from '$lib/japanese/lookups';
+	import { firstWord, ordinal, type Placement } from '$lib/languages/panel';
+	import { queueLookup, type LookupBody } from '$lib/languages/lookups';
 	import type { Pack } from '$lib/languages';
 	import type { Entry, Token } from '$lib/languages/types';
 

@@ -18,7 +18,8 @@ try {
 	// No .env: the defaults.
 }
 
-const { runOcrBatch, scratchDir } = await import('../src/lib/server/japanese/ocr.ts');
+const { runOcrBatch } = await import('../src/lib/server/languages/ja/ocr.ts');
+const { scratchDir } = await import('../src/lib/server/ocr/queue.ts');
 
 const BUDGET_MS = 50 * 60_000;
 const flag = process.argv.indexOf('--batch');

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_PACK, packById, serverPacks } from '$lib/server/languages';
 import { define as defineEn, setPackPath } from '$lib/server/languages/en';
-import { define as defineJa, dictionaryAvailable } from '$lib/server/japanese/dict';
+import { define as defineJa, dictionaryAvailable } from '$lib/server/languages/ja/dict';
 import { GET } from '../src/routes/api/define/+server';
 import { writeEnglishPack } from './helpers/en-pack';
 

@@ -1,6 +1,6 @@
 import { composeCard, furigana, rankCandidates, type LookupRecord } from 'kotoba';
-import { getDb } from '../db.ts';
-import { VISIBLE_SQL } from '../visibility.ts';
+import { getDb } from '../../db.ts';
+import { VISIBLE_SQL } from '../../visibility.ts';
 import { lookupJmdict } from './dict.ts';
 
 /**

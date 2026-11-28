@@ -9,7 +9,7 @@ import type { SeriesPage } from '$lib/library/series';
 import { seriesHighlights } from '$lib/server/highlights';
 import { entriesLine } from '$lib/reader/library-row';
 import { manifest } from '$lib/server/pages';
-import { ocrStatus } from '$lib/server/japanese/ocr';
+import { ocrStatus } from '$lib/server/languages/ja/ocr';
 import { automaticCover } from '$lib/server/covers';
 import { epubVersions } from '$lib/server/epub';
 import { effectiveDirection, isBookSeries } from '$lib/library/series';

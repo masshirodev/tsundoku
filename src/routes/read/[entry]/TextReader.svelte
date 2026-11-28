@@ -65,8 +65,8 @@
 		type NewHighlight,
 		type QueuedHighlight
 	} from '$lib/cache/pending-highlights';
-	import { PHONE_W, type Placement } from '$lib/japanese/panel';
-	import { flushLookups } from '$lib/japanese/lookups';
+	import { PHONE_W, type Placement } from '$lib/languages/panel';
+	import { flushLookups } from '$lib/languages/lookups';
 	import LookupPanel from '$lib/components/lookup/LookupPanel.svelte';
 	import { packFor } from '$lib/languages';
 	import {

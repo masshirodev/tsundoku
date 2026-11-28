@@ -1,7 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { isIncognito, isRevealed } from '$lib/server/prefs';
-import { logLookup, lookupCounts } from '$lib/server/japanese/mining';
+import { logLookup, lookupCounts } from '$lib/server/languages/ja/mining';
 
 /**
  * A lookup, logged for mining (doc/JAPANESE.md). Answers the panel's footer:

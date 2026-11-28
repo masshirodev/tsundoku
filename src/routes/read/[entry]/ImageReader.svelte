@@ -127,17 +127,17 @@
 	import Strip from './Strip.svelte';
 	import FlingMeter from './FlingMeter.svelte';
 	import type { Inset } from '$lib/reader/crop';
-	import type { TextBlock } from '$lib/japanese/ocr';
 	import {
 		hitBlock,
 		outlined,
 		rings,
 		shownBlocks,
 		type BlocksShown,
-		type Ring
-	} from '$lib/japanese/blocks';
-	import { placement, type Placement } from '$lib/japanese/panel';
-	import { flushLookups } from '$lib/japanese/lookups';
+		type Ring,
+		type TextBlock
+	} from '$lib/ocr/blocks';
+	import { placement, type Placement } from '$lib/languages/panel';
+	import { flushLookups } from '$lib/languages/lookups';
 	import LookupPanel from '$lib/components/lookup/LookupPanel.svelte';
 	import { packs } from '$lib/languages';
 	import { between } from '$lib/library/editions';
