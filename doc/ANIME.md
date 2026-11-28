@@ -1149,7 +1149,7 @@ fifty a run at most, oldest first. Places follow the source's order, so an
 episode it inserted moves the ones after it. A source that fails isn't
 recorded as asked.
 
-**FOLLOW and REFRESH ask the last season's source** (`followOrigin` in
+**FOLLOW asks the last season's source** (`followOrigin` in
 `season-facts.ts`): of a series with season rows, the highest season it knows
 of, by its rows and its entries, the one that can still air. A last season
 with no row, or a series with no rows at all, asks `series.origin_key`. A key
@@ -1159,10 +1159,43 @@ key two seasons share (or the series' own) keeps the source's stamps.
 Episodes are put back in reading order across sources (`resequenceAnime`).
 
 **REFRESH** is the look beside FOLLOW, on any anime in the library with an
-installed source: `refreshSeries` (`src/lib/server/refresh.ts`) asks the
-source once through `checkAnime` with `queue: false`, so new episodes become
-entries and nothing downloads. The band says what arrived
+installed source: `refreshSeries` (`src/lib/server/refresh.ts`) asks through
+`checkAnime` with `queue: false`, so new episodes become entries and nothing
+downloads. The band says what arrived, the sum over every source asked
 ([`DOWNLOADS.md`](DOWNLOADS.md), "REFRESH").
+
+**A manual REFRESH of a merged anime asks every season's source**, not only
+the last (`refreshOrigins` in `season-facts.ts`), because REFRESH is the owner
+asking to look again, and an earlier season's source may have added an
+episode FOLLOW will never see:
+
+- **Which keys**: every distinct key some season of the series resolves to.
+  The seasons are its rows' and its entries' (as for the last season above);
+  a season with no row, or a row with no key, resolves to `series.origin_key`.
+  A key two seasons share is asked once. A series with no rows asks its one
+  key, as it always has.
+- **Which season each stamps**: the one season that resolves to it, and none
+  when two or more do (the source's own stamps say then). For any key but
+  the series' own that is FOLLOW's test (`seasonAlone`), asked by both, so
+  the two cannot disagree. The series' own key is where they part: FOLLOW
+  never stamps it, since it asks it only for a last season with no row,
+  which may answer for seasons nobody numbered; REFRESH asks it for season 1
+  of every merged show (the merge makes the first season's series the show,
+  so season 1's key is the show's own), and when season 1 is the only season
+  resolving to it, what it lists is season 1's.
+- **In what order**: season order, one after another, never at once. Each ask
+  writes in its own transaction and puts places back in reading order before
+  the next one reads what the series already has, so an episode one source
+  added is not added again by the next.
+- **A partial failure**: one source failing (gone, not answering) is not the
+  series'. The rest are still asked and what they added lands; REFRESH fails
+  only when every ask failed, as a group of books' REFRESH does.
+- **What it costs**: one more ask per source, and only on a press. The bulk
+  bar's 30-second deadline (`REFRESH_TIMEOUT_MS`) is per series, so it now
+  covers all of that series' asks together.
+
+FOLLOW, its six-hourly step and FOLLOW turned on keep asking the last season
+alone (`checkAnime` with no `origin`).
 
 ## Offline
 

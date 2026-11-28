@@ -516,7 +516,9 @@ The cell before FOLLOW, on any series in the library whose source can be asked
 (engine manga, anime, novel plugin; `src/lib/server/refresh.ts`). A
 folder-scanned series has nothing to ask and doesn't offer it.
 
-- **It looks, it doesn't fetch.** REFRESH asks the source once, makes entries of
+- **It looks, it doesn't fetch.** REFRESH asks the source once (a merged
+  anime's every season's source, once each: [`ANIME.md`](ANIME.md), "FOLLOW
+  and REFRESH"), makes entries of
   the chapters or episodes it lists that no entry is, and **queues nothing**,
   not even on a series that is followed. FOLLOW is the only thing that
   downloads, on its own turn. The band it answers with says what arrived

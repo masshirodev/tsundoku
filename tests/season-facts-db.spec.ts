@@ -294,7 +294,7 @@ describe('who holds a key', () => {
 	});
 });
 
-describe('FOLLOW and REFRESH ask the last season', () => {
+describe('FOLLOW asks the last season, and a manual REFRESH every season’s source', () => {
 	it('adds what the last season’s source lists, stamped with that season, after the seasons before it', async () => {
 		const id = show('Airing', 'aniyomi:7:/s1');
 		episode(id, 1, 1);
@@ -370,6 +370,117 @@ describe('FOLLOW and REFRESH ask the last season', () => {
 			['/plain/ep-1', null, 1],
 			['/plain/ep-2', null, 2]
 		]);
+	});
+});
+
+describe('a manual REFRESH of a merged anime', () => {
+	/** Two seasons, each from a source of its own, with one episode already in each. */
+	function twoSeasons(title: string): number {
+		const id = show(title, 'aniyomi:7:/s1');
+		const first = episode(id, 1, 1);
+		const second = episode(id, 2, 1);
+		db.prepare(`UPDATE entries SET source_url = '/s1/ep-1' WHERE id = ?`).run(first);
+		db.prepare(`UPDATE entries SET source_url = '/s2/ep-1' WHERE id = ?`).run(second);
+		facts.putSeasonFact({ seriesId: id, season: 1, originKey: 'aniyomi:7:/s1' }, db);
+		facts.putSeasonFact({ seriesId: id, season: 2, originKey: 'aniyomi:7:/s2' }, db);
+		return id;
+	}
+
+	it('asks every season’s source in season order, each new episode in its own season', async () => {
+		const id = twoSeasons('Two sources');
+		listing('/s1', [1, 2]);
+		listing('/s2', [1, 2]);
+		expect(await refreshSeries(id, 1000)).toEqual({ kind: 'anime', added: 2 });
+		expect(source.asked).toEqual([idOf('/s1'), idOf('/s2')]);
+		expect(rows(id).map((r) => [r.url, r.season, r.n, r.position])).toEqual([
+			['/s1/ep-1', 1, 1, 1],
+			['/s1/ep-2', 1, 2, 2],
+			['/s2/ep-1', 2, 1, 3],
+			['/s2/ep-2', 2, 2, 4]
+		]);
+	});
+
+	it('leaves FOLLOW’s own check asking the last season alone', async () => {
+		const id = twoSeasons('Followed sources');
+		listing('/s1', [1, 2]);
+		listing('/s2', [1, 2]);
+		expect(await checkAnime(id, 1000, db, { queue: false })).toEqual({ added: 1, queued: 0 });
+		expect(source.asked).toEqual([idOf('/s2')]);
+		expect(rows(id).some((r) => r.url === '/s1/ep-2')).toBe(false);
+	});
+
+	it('one source not answering still lands the other’s episode', async () => {
+		const id = twoSeasons('One gone');
+		listing('/s2', [1, 2]);
+		expect(await refreshSeries(id, 1000)).toEqual({ kind: 'anime', added: 1 });
+		expect(source.asked).toEqual([idOf('/s1'), idOf('/s2')]);
+		expect(rows(id).find((r) => r.url === '/s2/ep-2')?.season).toBe(2);
+	});
+
+	it('fails when every source fails, having asked each', async () => {
+		const id = twoSeasons('All gone');
+		await expect(refreshSeries(id, 1000)).rejects.toThrow('no longer lists');
+		expect(source.asked).toEqual([idOf('/s1'), idOf('/s2')]);
+	});
+
+	it('asks a key two seasons share once, and the series’ own key for a season with no row', async () => {
+		const id = show('Shared and partial', 'aniyomi:7:/series');
+		episode(id, 3, 1);
+		facts.putSeasonFact({ seriesId: id, season: 1, originKey: 'aniyomi:7:/both' }, db);
+		facts.putSeasonFact({ seriesId: id, season: 2, originKey: 'aniyomi:7:/both' }, db);
+		// The shared key claims no season; the series' own key is season 3's alone.
+		expect(facts.refreshOrigins(id, db)).toEqual([
+			{ key: 'aniyomi:7:/both', season: null },
+			{ key: 'aniyomi:7:/series', season: 3 }
+		]);
+		source.lists.set(idOf('/both'), [
+			{ url: '/both/ep-9', name: 'Season 2 - Episode 9', episode_number: 9 }
+		]);
+		listing('/series', [2]);
+		expect(await refreshSeries(id, 1000)).toEqual({ kind: 'anime', added: 2 });
+		expect(source.asked).toEqual([idOf('/both'), idOf('/series')]);
+		expect(rows(id).find((r) => r.url === '/both/ep-9')?.season).toBe(2);
+		expect(rows(id).find((r) => r.url === '/series/ep-2')?.season).toBe(3);
+	});
+
+	it('stamps no season with the series’ own key when two seasons resolve to it', () => {
+		const id = show('Own twice', 'aniyomi:7:/series');
+		episode(id, 1, 1);
+		episode(id, 3, 1);
+		facts.putSeasonFact({ seriesId: id, season: 1, originKey: null }, db);
+		facts.putSeasonFact({ seriesId: id, season: 2, originKey: 'aniyomi:7:/s2' }, db);
+		expect(facts.refreshOrigins(id, db)).toEqual([
+			{ key: 'aniyomi:7:/series', season: null },
+			{ key: 'aniyomi:7:/s2', season: 2 }
+		]);
+	});
+
+	it('stamps season 1 with the show’s own key, as a merge leaves it', () => {
+		// The merge makes the first season's series the show: its key is the
+		// show's own and season 1's row holds it too.
+		const id = twoSeasons('Merged');
+		expect(facts.refreshOrigins(id, db)).toEqual([
+			{ key: 'aniyomi:7:/s1', season: 1 },
+			{ key: 'aniyomi:7:/s2', season: 2 }
+		]);
+		expect(facts.followOrigin(id, db)).toEqual({ key: 'aniyomi:7:/s2', season: 2 });
+	});
+
+	it('asks a series with no rows its one key, as it always did', async () => {
+		const id = show('Plain', 'aniyomi:7:/plain');
+		listing('/plain', [1]);
+		expect(facts.refreshOrigins(id, db)).toEqual([facts.followOrigin(id, db)]);
+		expect(await refreshSeries(id, 1000)).toEqual({ kind: 'anime', added: 1 });
+		expect(source.asked).toEqual([idOf('/plain')]);
+	});
+
+	it('counts the merged series found in a bulk REFRESH when an earlier season’s source added', async () => {
+		const id = twoSeasons('Bulk');
+		listing('/s1', [1, 2]);
+		listing('/s2', [1]);
+		const batch = await refreshMany([id], { reveal: true, now: 1000 });
+		expect(batch).toMatchObject({ asked: 1, found: 1, skipped: 0, failed: [] });
+		expect(source.asked).toEqual([idOf('/s1'), idOf('/s2')]);
 	});
 });
 

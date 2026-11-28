@@ -153,9 +153,64 @@ export function followOrigin(seriesId: number, db: Database.Database = getDb()):
 	const last = lastSeason(seriesId, db);
 	const fact = facts.find((f) => f.season === last);
 	if (!fact?.originKey) return { key: own, season: null };
-	const key = fact.originKey;
-	const alone = key !== own && facts.filter((f) => f.originKey === key).length === 1;
-	return { key, season: alone ? fact.season : null };
+	return { key: fact.originKey, season: seasonAlone(fact.originKey, own, facts) };
+}
+
+/**
+ * The season a key stamps on every episode it lists: the one season whose row
+ * holds it, when that row is the only one and the key is not the series' own.
+ * Null otherwise, and then the source's own stamps say. FOLLOW and REFRESH
+ * both ask this, so the season a key owns cannot differ between them.
+ */
+function seasonAlone(key: string, own: string | null, facts: SeasonFact[]): number | null {
+	if (key === own) return null;
+	const holding = facts.filter((f) => f.originKey === key);
+	return holding.length === 1 ? holding[0].season : null;
+}
+
+/**
+ * What a manual REFRESH asks (doc/ANIME.md, "FOLLOW and REFRESH"): every
+ * distinct key some season of the series resolves to, in season order. The
+ * seasons are the series' rows and its entries' seasons (as `lastSeason`
+ * counts them); one with no row, or a row with no key, resolves to the
+ * series' own key, as `seasonOrigin` says. A series with no rows asks what
+ * FOLLOW asks, its one key. FOLLOW's own key is always among these, since the
+ * last season is one of the seasons.
+ *
+ * Each key stamps the one season that resolves to it, and none when two or
+ * more do. For a key that is not the series' own that is `seasonAlone`, the
+ * test FOLLOW asks (the seasons resolving to it are the rows holding it), and
+ * it is asked here through `seasonAlone` itself.
+ * The series' own key is the one place they part: FOLLOW never stamps it,
+ * because it asks it only for a last season with no row, where the key may
+ * answer for seasons nobody numbered; REFRESH asks it for season 1 of every
+ * merged show (the merge makes the first season's series the show, its key
+ * the show's), and there exactly one season resolves to it, so what it lists
+ * is that season's.
+ */
+export function refreshOrigins(seriesId: number, db: Database.Database = getDb()): FollowOrigin[] {
+	const facts = seasonFacts(seriesId, db);
+	if (facts.length === 0) return [followOrigin(seriesId, db)];
+	const own = seriesKey(seriesId, db);
+	const seasons = (
+		db
+			.prepare(
+				`SELECT season AS n FROM series_season_facts WHERE series_id = ?
+				UNION
+				SELECT COALESCE(season, 0) FROM entries WHERE series_id = ? AND shadowed = 0
+				ORDER BY n`
+			)
+			.all(seriesId, seriesId) as { n: number }[]
+	).map((r) => r.n);
+	const resolving = new Map<string, number[]>();
+	for (const season of seasons) {
+		const key = facts.find((f) => f.season === season)?.originKey ?? own;
+		if (key !== null) resolving.set(key, [...(resolving.get(key) ?? []), season]);
+	}
+	return [...resolving].map(([key, of]) => ({
+		key,
+		season: key !== own ? seasonAlone(key, own, facts) : of.length === 1 ? of[0] : null
+	}));
 }
 
 export type KeyHolder = { id: number; title: string; in_library: number };
