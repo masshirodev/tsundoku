@@ -418,8 +418,9 @@ so the chapter list is not pushed below every row.
   RENAME's field. One fold, not one per group, and CONTINUE stays at the top.
 - **Where:** the phone (`max-width: 599px`) and the TV (`(pointer: none) and
 (min-width: 900px)`), by CSS media queries alone. The tablet in either
-  orientation and the desktop do not fold (see "Limits" for the tablet in
-  portrait).
+  orientation and the desktop do not fold: the fold is for the phone (and
+  the TV, which keeps its own), the owner's decision, and a tablet in
+  portrait stays unfolded, with ABOUT and TAGS at the top ("Limits").
 - **Two markups.** Where nothing folds the DOM's order is the screen's:
   DOWNLOAD, ABOUT, TAGS, the bands, LANGUAGE to SCANLATOR, SHELVES, LISTS to
   SOURCE, EDITIONS and FILE. Where the fold applies, the bands, SHELVES and
@@ -499,7 +500,10 @@ so the chapter list is not pushed below every row.
 
 Specs: `tests/series-lists.spec.ts` (the marks over `listsRow`'s real output,
 the line, the names, the key), `tests/series-details.e2e.ts` (the phone, and
-the order where nothing folds), `tests/tv-series-details.e2e.ts` (the TV
+the order where nothing folds; "what the folded line draws for the rows
+inside" draws running work's 3px bar and FIRST READ's ring moving from the
+line to DOWNLOAD, on a world of its own with an engine and GET STARTED's 07
+still to do), `tests/tv-series-details.e2e.ts` (the TV
 stop) and `tests/series-phone-frame.e2e.ts` (ABOUT's body and the line's text
 at 390).
 
@@ -965,11 +969,10 @@ hands it to this screen (`ondone`) for the band and its UNDO. A refused UNDO
   CONTINUE, `▶ CH. N`, a chapter row, a doujin page and a book's ▶ open the
   image reader ([`READER.md`](READER.md)), and a novel's the text reader
   ([`TEXT-READER.md`](TEXT-READER.md)).
-- **The tablet in portrait does not fold behind DETAILS.** The CSS is one query
-  away (add `(min-width: 600px) and (max-width: 1023px)` to the fold's media
-  queries, and to their negation), but every flow spec runs at that size
-  (`tablet-portrait`), and the fold would close DOWNLOAD, LISTS, FILE and the
-  rest under all of them.
+- **The tablet in portrait does not fold behind DETAILS, by the owner's
+  decision**: the fold is for the phone, and the TV keeps its own. A tablet in
+  portrait has the room to stand every row, so it stays unfolded, with ABOUT
+  and TAGS at the top under REFRESH and FOLLOW.
 - **A download that failed is not a DETAILS mark.** The rows already say
   FAILED; a series with failed chapters folds quiet.
 - **A film's screen fetches nothing more from TMDB than the link holds**: no
