@@ -930,8 +930,9 @@ Extra Edition`, `SPIN-OFF Gun Gale Online`), whatever its format or
     a pair's other part may have been among the picks. The offer does not
     come back with it: LINK again on the season, or a reload, asks AniList
     for it. Both the LINK and its UNDO refresh the layout's TO LINK count
-    (`invalidate('tsundoku:scan')`), which ← SERIES, a plain link, would
-    otherwise carry back stale.
+    (`invalidate('tsundoku:scan')`), which ← SERIES, a step back in history
+    that reruns the series' load and not the layout's, would otherwise carry
+    back stale.
 - **NOT NOW has two cases on one series.** After a LINK made on the page, it
   goes back to the series, the season just linked showing on its line on
   LISTS. An offer that came with the page's load (CHANGE in EDIT's sheet on a

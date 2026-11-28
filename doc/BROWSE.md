@@ -204,20 +204,14 @@ for none of the covers it already showed (measured: 0 of 259). What looks like
 **A way back comes back to the place.** From a preview, by the browser's back,
 Android's edge swipe, a TV's BACK or the preview's ←, the list is the one that
 was left — `?pages=N`, its tiles in order, and the scroll — with no page asked
-of the source again inside the fifteen minutes its answers are kept. Two
-records, one per way back:
-
-- a **popstate** restores the history entry's own SvelteKit snapshot: the
-  list's key, how many tiles it had drawn (and whether its MORE ↓ row did) and
-  the scroll (`snapshot` in `src/routes/browse/[source]/+page.svelte`, the
-  library's arrangement);
-- the **preview's plain ←** is a forward visit, so it has no entry to
-  restore. The one departure toward a preview writes a record
-  (`tsundoku.browse-left`): the same things and the address it was left at,
-  and only a link arrival from the preview reads it, once (it is taken, so a
-  stale one is never applied twice; an arrival at another address, which the
-  tags share the path with, leaves it for the preview's own ←). A preview
-  reached any other way leaves none, and ← then opens the top.
+of the source again inside the fifteen minutes its answers are kept. Every one
+of those is a **popstate** (the preview's ← is a step back in history), which
+restores the history entry's own SvelteKit snapshot: the list's key, how many
+tiles it had drawn (and whether its MORE ↓ row did) and the scroll (`snapshot`
+in `src/routes/browse/[source]/+page.svelte`, the library's arrangement). The
+second record the preview's ← once had, as a plain link (`tsundoku.browse-left`),
+is retired. With nothing behind the preview (opened at its address), its ←
+opens the list at the top.
 
 **What a way back draws is this visit's own answer, never the kept list.** The
 answer drawn when the list was left is the list as it was then, and a result
@@ -376,23 +370,34 @@ wait is nothing, and the source's page answers from the same cache.
 preview's or the series' own address, query included, and the source page's
 ← goes there (`backOrigin`: only `/downloads/source/<id>` and `/series/<id>`,
 never another host or screen, as `sourceOrigin` refuses an open redirect).
-That ← and the preview's own are plain links, never back links: a source's
-list and its tag search share the path `/browse/<id>`, so a back link's
-path-only match would step onto the tag search the reader came through, and
-the two ←s would alternate between it and the preview for good. A
-`use:backLink` here cannot work either, because a tag page is a native
-navigation (its `tag-search` route is a server route) and the app's history map
-begins again there. The preview's ← names the list it was opened from, and the
-catalog puts the tile's focus back itself when that ← brings it back, and only
-then: `restoreFocus` reads the `data-focus-id` `saveFocus` noted for that URL,
-as on a popstate, while a list left by touch or mouse saved none. It puts the
-**place** back with the focus too (above): the departure toward a preview left
-the list's key, how many tiles it had drawn and its scroll in
-`tsundoku.browse-left`, and that ← is the one arrival that reads it — drawing
-an outline of that size, never the kept tiles, until this visit's own answer is
-there. A forward visit starts at the top with no tile held, and a reload puts
-no tile back either (its scroll is the browser's own, SvelteKit restoring it);
-neither is a way back.
+That ← and the preview's own are back links (`backLink`,
+[`NAVIGATION.md`](NAVIGATION.md), "How a back link decides"): one step back in
+history when the app is behind, the address `from=` names, in place of the
+entry, when nothing is. They were plain links once, on purpose: a source's
+list and its tag search share the path `/browse/<id>`, so a back link's path
+match stepped onto the tag search the reader came through, and the two ←s
+alternated between it and the preview for good; and a tag page is a whole page
+load (its `tag-search` route is a server's), where the app's history notes
+began again. What replaced that: a ← no longer matches a path, it takes the
+one step the browser's back would; and a whole page load the app sent notes
+the entry behind it, from the referrer, so the step back from a tag page is
+the preview or series it was opened from. With nothing behind (a tag search
+opened directly), each ← opens its address in place rather than on top, so no
+two of them can open each other.
+
+What `from=` and `keepOrigin` still do: name that address, and with it the
+←'s words. One step back may not be the screen the ← names (after POPULAR →
+LATEST, it is POPULAR), and then the ← says "Back" (its `aria-label`); its
+name stays for a step that lands on that screen, and for the address.
+
+The way back from a preview is a popstate, so the **place** comes back from the
+catalog's snapshot (above) and the tile's focus from the root layout's
+`restoreFocus`, which reads the `data-focus-id` `saveFocus` noted for that URL;
+a list left by touch or mouse saved none. The record the catalog once kept for
+the preview's plain ← (`tsundoku.browse-left`) is retired: nothing writes or
+reads it. A forward visit starts at the top with no tile held, and a reload
+puts no tile back either (its scroll is the browser's own, SvelteKit restoring
+it); neither is a way back.
 
 **Every way to another list of the same source keeps the origin**: POPULAR and
 LATEST, the search field (a hidden `from`), FILTER's APPLY (a hidden `from`)
@@ -1429,17 +1434,22 @@ are found by those words and a locator matches by substring.
 - `tests/tv-browse-focus.e2e.ts` (the `tv` project, on a fake engine of its
   own): the focus mark on a catalog tile, on the cover as on a library tile,
   in POPULAR, LATEST, a search, back from a preview by both ways back (the
-  remote's BACK, and the preview's own plain ←, after which the catalog
-  restores the tile from `data-focus-id`), a forward arrival and a reload
+  remote's BACK, and the preview's own ←, a step back too, after which the
+  layout restores the tile from `data-focus-id`), a forward arrival and a reload
   (neither puts a tile back; the forward visit starts at the top), a tag round
   trip and two of them (every ← lands on the screen it names, never on the tag
   search it shares a path with), a tag search opened by address with `from=`
   and none behind it (and after a reload), and under FILTER's scrim.
+- `tests/browse-back-walk.e2e.ts` (the `browse` project): the walk library →
+  BROWSE → a source → a preview → a tag search → a preview and back by each ←,
+  each landing asserted and no ← alternating; POPULAR → LATEST in a catalog,
+  where the ← says Back; and a tag search opened directly, whose ←s open their
+  addresses in place.
 - `tests/browse-catalog-back.e2e.ts` (the `browse` project, on a seeded
   database and a fake source of its own): the catalog's place comes back. By
   the browser's back at the 20-page cap (the scroll, the tile at the top, **0**
   page calls and **0** cover fetches for what was drawn), by the preview's
-  plain ←, by a TV's BACK (`tests/tv-browse-focus.e2e.ts`), from a source that
+  ←, a step back, by a TV's BACK (`tests/tv-browse-focus.e2e.ts`), from a source that
   answers slowly (its answers forgotten, so the return must ask: the place is
   held on an outline of the kept list's size, and not one kept tile is drawn
   while the answer is on its way), and on a novel plugin and an anime source; a
