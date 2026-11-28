@@ -181,6 +181,16 @@ if (typeof window !== 'undefined')
 /** The entry behind the current one, or null: what a back link decides on. */
 export const entryBehind = () => behind(index(), load());
 
+/**
+ * Whether a navigation still on its way already has its own history entry,
+ * from the address the window shows and the one the page still draws (both
+ * `pathname + search`). A push or a `goto` moves the window only once its load
+ * answers, so until then the two agree and the entry is the screen being
+ * left. A back or forward trip moves the window first, so they differ and the
+ * entry is already the one being loaded. The series' loading outline asks it.
+ */
+export const entryIsArriving = (shown: string, drawn: string): boolean => shown !== drawn;
+
 /** How far `stepsBack` looks. */
 const REACH = 10;
 

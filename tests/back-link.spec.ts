@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 // back.ts imports `goto` for the link's fallback; the rules below never call it.
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 
-const { KEEP, backWords, behind, emptyNotes, noted, parseNotes, stepsBack } =
+const { KEEP, backWords, behind, emptyNotes, entryIsArriving, noted, parseNotes, stepsBack } =
 	await import('$lib/back');
 type Notes = ReturnType<typeof emptyNotes>;
 
@@ -167,5 +167,18 @@ describe('leaving a screen an action ended', () => {
 		expect(stepsBack(9_000, n, new URL(at('/read/5')))).toBe(1);
 		expect(stepsBack(9_000, n, new URL(at('/history')))).toBeNull();
 		expect(stepsBack(100, n, new URL(at('/')))).toBeNull();
+	});
+});
+
+describe('a navigation still on its way', () => {
+	it('a tap or a link has no entry of its own yet: the window still shows the screen being left', () => {
+		expect(entryIsArriving('/?shelf=all', '/?shelf=all')).toBe(false);
+		expect(entryIsArriving('/duplicates', '/duplicates')).toBe(false);
+	});
+	it('a back or forward trip is on its own entry already: the window shows where it goes', () => {
+		expect(entryIsArriving('/series/1', '/duplicates')).toBe(true);
+		expect(entryIsArriving('/series/1', '/')).toBe(true);
+		// The same screen with another query is another entry too.
+		expect(entryIsArriving('/?shelf=3', '/?shelf=all')).toBe(true);
 	});
 });

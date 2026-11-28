@@ -131,13 +131,18 @@ is LATEST, LATEST's ← (saying "Back") is POPULAR, and POPULAR's is BROWSE.
   first, since a popstate reruns the series' load and not the layout's), and
   otherwise opens it in the review's place.
 - **The series outline's ←** (`SeriesOutline.svelte`, drawn by the root
-  layout while a series' load is on its way) says LIBRARY and stays on the
-  screen being left: a navigation to that screen's own address in its place,
-  as the stalled band's ← BACK does (`stay`), which ends the one on its way.
-  It is not a back link because the series has no history entry yet:
-  SvelteKit pushes it only once the load answers, so a step back from the
-  current entry would land one screen past the one the series' own ← lands
-  on, which is the screen being left. Without script it is a link to the
+  layout while a series' load is on its way) says LIBRARY, and does what the
+  series' own ← would, from wherever history is. On a tap or a link the
+  series has no history entry yet (SvelteKit pushes it only once the load
+  answers), so it stays on the screen being left: a navigation to that
+  screen's own address in its place, as the stalled band's ← BACK does
+  (`stay`), which ends the one on its way; a step back from there would land
+  one screen too far. On a back or forward trip the browser is already on the
+  series' own entry (only the page drawn is still the old one), so it steps
+  back from there like the series' ← (`goBackTo`), never writing the old
+  screen's address over the series' entry. Which case it is, is whether the
+  address the window shows is still the one the page draws
+  (`entryIsArriving`, `src/lib/back.ts`). Without script it is a link to the
   library.
 - **Steps inside a flow stay as they are**: ← CANCEL, MOVE's
   (`series/[id]/move`), the pair page, the book view's ← inside the series

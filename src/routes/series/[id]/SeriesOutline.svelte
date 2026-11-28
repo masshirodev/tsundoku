@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import { entryIsArriving, goBackTo } from '$lib/back';
 	import NavLine from '$lib/components/waiting/NavLine.svelte';
 	import { kindFacts } from '$lib/library/kinds';
 	import type { SeriesPage } from '$lib/library/series';
@@ -19,19 +20,30 @@
 	let { preview }: { preview: SeriesPreview } = $props();
 
 	/**
-	 * ← while the series is still on its way. It is not a back link: SvelteKit
-	 * pushes the series' history entry only once its load answers, so the entry
-	 * now is still the screen being left, and a step back from there would land
-	 * one screen too far. The series' own ← would land on that screen, so this
-	 * one stays on it: the same navigation to its own address the layout's
-	 * stalled band makes (`stay`), which ends the one still on its way. Without
-	 * script, the library's address.
+	 * ← while the series is still on its way. Which history entry is current
+	 * depends on how the series is coming (`entryIsArriving`, src/lib/back.ts):
+	 *
+	 * - A tap or a link: SvelteKit pushes the series' entry only once its load
+	 *   answers, so the entry is still the screen being left, and a step back
+	 *   from there would land one screen too far. The series' own ← would land
+	 *   on that screen, so this one stays on it: the same navigation to its own
+	 *   address the layout's stalled band makes (`stay`), which ends the one on
+	 *   its way.
+	 * - A back or forward trip: the browser is already on the series' own entry
+	 *   (only `page` still draws the screen left), so writing that screen's
+	 *   address in place would put it over the series' entry. This one does what
+	 *   the series' own ← does from there: a step back, or the library in place
+	 *   when nothing of the app is behind (`goBackTo`).
+	 *
+	 * Without script, the library's address.
 	 */
 	function stay(e: MouseEvent) {
 		if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
 		e.preventDefault();
+		if (entryIsArriving(location.pathname + location.search, page.url.pathname + page.url.search))
+			goBackTo(resolve('/'));
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- the current URL
-		void goto(page.url.href, { replaceState: true, noScroll: true, keepFocus: true });
+		else void goto(page.url.href, { replaceState: true, noScroll: true, keepFocus: true });
 	}
 
 	const series = $derived<SeriesPage>({

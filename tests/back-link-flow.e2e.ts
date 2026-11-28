@@ -174,6 +174,56 @@ test('the ← on a series still loading stays on the screen being left, which is
 	await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
+test.describe('on a back or forward trip into a series', () => {
+	// The app's service worker fetches a revisited page's data itself, where
+	// `page.route` cannot see it; blocked, the page's own fetch is the one held.
+	test.use({ serviceWorkers: 'block' });
+
+	test('the ← on the series still loading steps back from the series’ own entry, as the series’ ← does', async ({
+		page
+	}) => {
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		const library = await indexOf(page);
+		await page.locator('.grid .tile').first().click();
+		await page.waitForURL(/\/series\/\d+/);
+		await page.waitForLoadState('networkidle');
+		const series = await indexOf(page);
+		await follow(page, '/duplicates');
+		await page.waitForURL(/\/duplicates$/);
+		await page.waitForLoadState('networkidle');
+		let release: () => void = () => {};
+		const held = new Promise<void>((r) => (release = r));
+		let delivered = false;
+		await page.route('**/series/*/__data.json**', async (route) => {
+			await held;
+			await route.continue().catch(() => undefined);
+			delivered = true;
+		});
+		try {
+			// Back into the series: the browser is on its entry while its data is held.
+			await page.evaluate(() => history.back());
+			const outline = page.locator('.series[aria-busy="true"]');
+			await expect(outline).toBeVisible();
+			expect(await indexOf(page)).toBe(series);
+			await outline.locator('a.cell.back').click();
+			await expect(outline).toBeHidden();
+			await expect.poll(() => new URL(page.url()).pathname).toBe('/');
+			expect(await indexOf(page)).toBe(library);
+			await expect(page.locator('.grid .tile').first()).toBeVisible();
+		} finally {
+			release();
+		}
+		// The held answer delivered, nothing moves: the trip into the series was ended.
+		await expect.poll(() => delivered).toBe(true);
+		await page.waitForTimeout(500);
+		expect(new URL(page.url()).pathname).toBe('/');
+		expect(await indexOf(page)).toBe(library);
+		await expect(page.locator('.series')).toHaveCount(0);
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+	});
+});
+
 test.describe('after a LINK on /links', () => {
 	let world: TagWorld;
 	test.beforeAll(async () => {
