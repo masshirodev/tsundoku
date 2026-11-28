@@ -120,7 +120,9 @@
 <div class="screen">
 	<TopBar sticky label="Settings for {s.name}">
 		{#snippet middle()}
-			<a class="cell back" href={back} aria-label={backLabel} use:backLink>←</a>
+			<a class="cell back" href={back} aria-label={backLabel} use:backLink={{ label: backLabel }}
+				>←</a
+			>
 			<span class="cell title"
 				><span class="name">SETTINGS</span><span class="sub">{title}</span></span
 			>

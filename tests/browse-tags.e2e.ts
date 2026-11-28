@@ -244,23 +244,32 @@ test('a genre on the preview lands on FILTERED with its chip included, and ← c
 	await page.getByRole('link', { name: /^FILTER/ }).click();
 	await expect(page.getByRole('button', { name: 'Romance: included' })).toBeVisible();
 
-	// ← returns to the preview, whose own ← still goes to BROWSE.
+	// ← is one step back, as the browser's: FILTER was a step, so the first ←
+	// closes it and says Back (it lands on the list, not the preview it names);
+	// the next is the preview's, and says so.
+	const filtered = page.url().replace(/[?&]panel=1/, '');
+	await expect(page.locator('header.bar a.back')).toHaveAttribute('aria-label', 'Back');
+	await page.locator('header.bar a.back').click();
+	await expect(page).not.toHaveURL(/panel=1/);
+	expect(page.url()).toBe(filtered);
 	const back = page.getByRole('link', { name: 'Back to the preview' });
 	await back.click();
 	await expect(page.getByRole('heading', { name: 'Preview Me Tagged' })).toBeVisible();
 	expect(at(page).pathname + at(page).search).toBe(previewPath);
 	const own = page.locator('header.bar a.back');
 	await expect(own).toHaveText(/BROWSE/);
-	// The href and the landing can differ, so press it: it goes back
-	// to the list it names, not to the tag search whose path it shares.
+	// The preview was opened at its address, so nothing is behind it: its ←
+	// opens the list it names, never the tag search whose path it shares.
 	await own.click();
 	await expect(page.locator('.grid a.tile').first()).toBeVisible();
 	expect(at(page).pathname + at(page).search).toBe(fromBrowse);
 });
 
 /**
- * Every way to another list of the same source keeps the tag's
- * origin, so ← still lands on the preview after the reader has looked around.
+ * Every way to another list of the same source keeps the tag's origin, the
+ * address ← opens when nothing is behind it. With history behind, ← is one
+ * step back, as the browser's: after the reader has looked around, it is the
+ * list before, and says Back.
  * Each step is a tap on what the screen offers (the tabs, the search field,
  * FILTER's APPLY and RESET, SETTINGS and its ←), and each is asserted by the
  * parameter the next ← reads. LATEST is not offered here (this world's source
@@ -298,22 +307,32 @@ test('a source page opened from a tag keeps its origin through every tab, search
 	await expect(page).not.toHaveURL(/panel=1/);
 	expect(fromHere()).toBe(origin);
 	await page.getByRole('link', { name: /^FILTER/ }).click();
-	await page.getByRole('link', { name: '✕ RESET' }).click();
 	await expect(page).toHaveURL(/panel=1/);
+	const panel = page.url();
+	await page.getByRole('link', { name: '✕ RESET' }).click();
+	await expect(page).not.toHaveURL(panel);
+	await expect(page).toHaveURL(/panel=1/);
+	const reset = page.url();
 	expect(fromHere()).toBe(origin);
 
-	// SETTINGS and back.
+	// SETTINGS and back: a step back, to the very list it was opened on.
 	await page.getByRole('link', { name: 'SETTINGS', exact: true }).click();
 	await expect(page).toHaveURL(new RegExp(`/browse/${SOURCE.id}/settings\\?`));
 	expect(fromHere()).toBe(origin);
 	await page.getByRole('link', { name: `Back to ${SOURCE.name}` }).click();
-	await expect(page).toHaveURL(new RegExp(`/browse/${SOURCE.id}\\?`));
+	await expect(page).toHaveURL(reset);
 	expect(fromHere()).toBe(origin);
 
-	// And ← is still the preview's.
-	await page.getByRole('link', { name: 'Back to the preview' }).click();
-	await expect(page.getByRole('heading', { name: 'Preview Me Tagged' })).toBeVisible();
-	expect(at(page).pathname + at(page).search).toBe(previewPath);
+	// ← is one step back now, as the browser's, so after looking around it is
+	// the list before, not the preview, and says Back. The origin is what it
+	// would open with nothing behind it, so every list keeps it.
+	const back = page.locator('header.bar a.back');
+	await expect(back).toHaveAttribute('aria-label', 'Back');
+	expect(new URL((await back.getAttribute('href'))!, page.url()).pathname).toBe(
+		new URL(origin, page.url()).pathname
+	);
+	await back.click();
+	await expect(page).toHaveURL(panel);
 });
 
 test('a genre the filters spell otherwise still matches; one they lack is a search, the author fills Author', async ({

@@ -2947,7 +2947,7 @@
 				{/if}
 			</div>
 			<div class="icells">
-				<a class="icell br" href={seriesHref} use:backLink>← SERIES</a>
+				<a class="icell br" href={seriesHref} use:backLink>← <span data-back-word>SERIES</span></a>
 				<div class="icell flex"></div>
 				{#if phase === 'noServer'}
 					<!-- The way out when a source sends no video (doc/MOVE.md), only where

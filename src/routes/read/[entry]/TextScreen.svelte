@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { backLink } from '$lib/back';
 	import RatingSlider from '$lib/components/controls/RatingSlider.svelte';
 	import { formatBytes } from '$lib/library/series';
 
@@ -120,7 +121,9 @@
 			<!-- eslint-disable svelte/no-navigation-without-resolve -- both hrefs are resolved by the caller -->
 			<!-- Ruled cells: on a TV the pad reaches them at the end (the reader
 			     lifts its opt-out there, doc/FOCUS.md), so the mark is drawn inside. -->
-			<a href={props.seriesHref} data-focus-mark="in">← SERIES</a>
+			<a href={props.seriesHref} data-focus-mark="in" use:backLink
+				>← <span data-back-word>SERIES</span></a
+			>
 			<div class="gap">
 				{#if props.kind === 'failed' && (props.reason === 'offline' || props.reason === 'online') && props.onretry}
 					<button type="button" data-focus-mark="in" onclick={props.onretry}>RETRY</button>

@@ -12,10 +12,11 @@ exactly there.
   browser's history. The library's snapshot keeps its loaded pages and scroll
   for each history entry ([`LIBRARY.md`](LIBRARY.md), "Pages"), and the shelf,
   tag, kind, filters, sort and RANDOM's seed are all in its URL.
-- **The app's own ← buttons** are links, and a link opens a fresh copy of the
-  screen: first page, default place. So a back link goes back in history
-  instead, when the reader came from the screen it points to
-  (`backLink`, `src/lib/back.ts`).
+- **The app's own ← buttons** go back the same way: one step back in history
+  when the entry behind is the app's, as the browser's back would, and their
+  own address only when nothing of the app is behind (`backLink`,
+  `src/lib/back.ts`). A plain link would open a fresh copy of the screen,
+  first page, default place.
 
 **The screens that keep a place, and what keeps it.** Two have a SvelteKit
 snapshot: the **library** (its loaded pages and scroll, per history entry,
@@ -27,11 +28,10 @@ forward visit start at the top, and a list drawn under reveal
 or incognito writes none at all. The catalog keeps a count, never the answer:
 the kept list would draw a series hidden since it was left, and a restore holds
 the place on an outline of that size until the server's answer for this visit
-is there. One more place is kept by hand, because the preview's ← is a plain
-link and not a history step: the catalog leaves one record of where it was when
-the reader opens a preview (`tsundoku.browse-left`) and that ← is the only
-arrival that reads it. Every other screen's place is its URL alone, which is
-why the readers write `?p=` and `?at=`.
+is there. The preview's ← is a history step too, so the catalog's snapshot is
+the only record of its place; the one it once kept by hand for that ←, when the
+← was a plain link (`tsundoku.browse-left`), is retired. Every other screen's
+place is its URL alone, which is why the readers write `?p=` and `?at=`.
 
 **Every snapshot is one blob.** SvelteKit keeps every screen's snapshot for
 every history entry in a single `sveltekit:snapshot` sessionStorage value, and
@@ -42,31 +42,123 @@ count and a scroll rather than the answer it drew.
 
 ## How a back link decides
 
-Every navigation notes where its history entry is (`noteVisit`, in the root
-layout's `afterNavigate`), keyed by SvelteKit's own index in `history.state`
-and kept in `sessionStorage`. A back link looks up to ten entries back for one
-showing the screen it opens (the same path), and goes back that many steps:
+**One step, no path matching.** A screen's ← does what the browser's back
+does: when the entry behind this one is the app's, `history.back()`, one step,
+wherever that entry is; when nothing of the app is behind (a new tab, a
+bookmark, a typed address, a link from another site), it opens its own
+address **in place of this entry** (`goto(href, { replaceState: true })`).
+Pushed, that address would put this screen behind it, and its own ← would come
+back here: two screens opening each other for good, the alternation a path
+match once made between a source's list and its tag search (below, "From a source").
+The decision is `behind` in `src/lib/back.ts`, a pure function over
+SvelteKit's history index and the tab's notes, tested in
+`tests/back-link.spec.ts`.
 
-- series → library: one step;
-- library → series → reader, then the reader's ← SERIES: one step, and the
-  series' ← LIBRARY: one more;
-- library's CONTINUE ▶ → reader → series: the series' ← LIBRARY is two steps.
+**What is behind an entry.** Every navigation notes where its history entry
+is (`noteVisit`, in the root layout's `afterNavigate`), keyed by SvelteKit's
+own index in `history.state`, in `sessionStorage` (`tsundoku.history`):
 
-When there's no such entry (a link opened in a new tab, a bookmark, the app
-opened on a series), the link opens its screen as it always did.
+- Inside a running page, a push is the index after the last note, so the
+  entry behind it is the index before.
+- **A page the browser loads whole** (a tag page, whose `tag-search` route is a
+  server's redirect; a server redirect of any kind; a reload) starts its index
+  at `Date.now()`, not at the last one plus one (`@sveltejs/kit`'s
+  `client.js`, measured on 2.70.3), so the index before it is nobody's. Its
+  first note says what is behind it: when that index is already noted, it is a
+  reload or a return through history, and keeps what was behind it; when it is
+  new, the entry behind is the last one this tab noted, but only when the
+  referrer is the app's own origin (the app sent it here) and that entry is
+  older. A bookmark, a typed address or another site's link has no such
+  referrer, so nothing of the app is behind it. `document.referrer` is in
+  every WebView the TV app runs on (`minSdk` 23); the Navigation Timing API
+  is not needed for it.
+- A page the back-forward cache restores runs no navigation; it is noted from
+  `pageshow` so the tab's last note stays true.
+- Only the entries the current one can walk back to are kept, 200 at most
+  (`KEEP`): entries ahead of it and branches history dropped go.
 
-Back links: the series screen's ← (to the library, a shelf -- named by the
-shelf alone, a kind being a filter on it, so a back link built afresh lands on
-the shelf without its kind; walking history keeps it -- a person, history,
-the source it was added from, or the Work whose run opened it), the readers' ←
-and ← SERIES, the player's ← and ← SERIES, the end page's ← SERIES and LIBRARY,
-a person page's ←, and the Work screen's ← LIBRARY (`/work/N`). Code that leaves a screen
-by itself (the player's Escape) uses `goBackTo`, the same decision. As plain
-links, the player's would let ← then BACK on a TV open the player again
-(`tests/tv-player.e2e.ts`).
+When nothing reads the notes, nothing happens: they are the tab's, and go with
+it. An older tab's bare map of index to address is read as notes without the
+gaps.
 
-Tested in `tests/library-flow.e2e.ts` ("the app's own ← buttons come back…"),
-which fails without it.
+**What it says.** A ← that names a screen (`← LIBRARY`, `← SERIES`,
+`← BROWSE`, `← SOURCES`, an `aria-label` like "Back to BROWSE") keeps its name
+when the entry behind shows that screen (the same path, whatever its query),
+and says `← BACK` (`aria-label` "Back") when the step lands on another screen;
+with nothing behind it keeps its name, since it then opens that screen itself
+(`backWords`). The comparison is for the words only, never for where it goes.
+The server draws the name; the words change once the page runs, and the link
+keeps the width its name gave it, so the bar does not move. A ← that names no
+screen ("Back") is unchanged.
+
+Back links, with what each says and where it lands:
+
+| ←                                                                                                | Names                                                        | Behind is that screen | Behind is another screen | Nothing behind                      |
+| ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------ | --------------------- | ------------------------ | ----------------------------------- |
+| The series screen's ← (`series/[id]/+page.svelte`)                                               | LIBRARY, a shelf, a person, HISTORY, BROWSE, SOURCES, a Work | its name, one step    | `← BACK`, one step       | its name, opens its address         |
+| The readers' ← (Chrome, TextChrome), the player's two ←s                                         | "Back to the series"                                         | the same, one step    | "Back", one step         | the same, the series                |
+| ← SERIES: the image reader's, the player's, the end page's, the online wait's, the text screen's | SERIES                                                       | `← SERIES`, one step  | `← BACK`, one step       | `← SERIES`, the series              |
+| The Work's ← LIBRARY (`work/[id]`)                                                               | LIBRARY                                                      | `← LIBRARY`, one step | `← BACK`, one step       | `← LIBRARY`, the library            |
+| The person view's ← (`+page.svelte`), `/downloads`' ←                                            | "Back to library"                                            | the same, one step    | "Back", one step         | the same, the library               |
+| BROWSE's ← (`browse/+page.svelte`)                                                               | "Back to the library"                                        | the same, one step    | "Back", one step         | the same, the library               |
+| EXTENSIONS' ←, a source's catalog's ← (`browse/extensions`, `browse/[source]`)                   | "Back to BROWSE"                                             | the same, one step    | "Back", one step         | the same, BROWSE                    |
+| A catalog opened from a tag (`from=`)                                                            | "Back to the preview" / "Back to the series"                 | the same, one step    | "Back", one step         | the same, that preview or series    |
+| A source's SETTINGS ← (`browse/[source]/settings`)                                               | "Back to EXTENSIONS" / "Back to <source>"                    | the same, one step    | "Back", one step         | the same, that screen               |
+| The preview's ← (`downloads/source/[id]`)                                                        | BROWSE (its `from`) or SOURCES (the search)                  | its name, one step    | `← BACK`, one step       | its name, that list                 |
+| `/downloads/search`' ←                                                                           | "Back to search"                                             | the same, one step    | "Back", one step         | the same, `/search`                 |
+| The highlights' ← (`highlights/+page.svelte`)                                                    | "Back"                                                       | one step              | one step                 | the library, or `?series=`'s series |
+| Duplicates' ← LIBRARY (`duplicates/+page.svelte`)                                                | LIBRARY                                                      | `← LIBRARY`, one step | `← BACK`, one step       | `← LIBRARY`, the library            |
+| `/links`' ← SERIES / ← LIBRARY (`links/+page.svelte`)                                            | SERIES (one series) or LIBRARY (the queue)                   | its name, one step    | `← BACK`, one step       | its name, that screen               |
+
+For example: library → series → reader, then the reader's ← is one step to the
+series and the series' ← one more to the library; the library's CONTINUE ▶ →
+the reader, and the reader's ← is one step to the library and says "Back";
+inside a source's catalog, POPULAR → LATEST → a preview, and the preview's ←
+is LATEST, LATEST's ← (saying "Back") is POPULAR, and POPULAR's is BROWSE.
+
+**Not ←s, and not back links:**
+
+- **The end page's WORK and LIBRARY** name where they go, on from the end of a
+  book: they go back over history to that screen when it is within ten
+  entries, so it comes back as it was left, and otherwise open it
+  (`returnLink`, the path match the ←s had).
+- **Leaving a screen an action ended** (DELETE on the series, `leaveDeleted`;
+  DELETE on the end page, `afterDelete`) goes back over history to the screen
+  it names (`stepsBackTo`), since one step could land on the deleted series'
+  own reader; with none, it replaces ("Screens that are gone").
+- **`/links` after a decision that ends the review of one series** steps back
+  to that series when it is the entry behind (the TO LINK count asked again
+  first, since a popstate reruns the series' load and not the layout's), and
+  otherwise opens it in the review's place.
+- **The series outline's ←** (`SeriesOutline.svelte`, drawn by the root
+  layout while a series' load is on its way) says LIBRARY, and does what the
+  series' own ← would, from wherever history is. On a tap or a link the
+  series has no history entry yet (SvelteKit pushes it only once the load
+  answers), so it stays on the screen being left: a navigation to that
+  screen's own address in its place, as the stalled band's ← BACK does
+  (`stay`), which ends the one on its way; a step back from there would land
+  one screen too far. On a back or forward trip the browser is already on the
+  series' own entry (only the page drawn is still the old one), so it steps
+  back from there like the series' ← (`goBackTo`), never writing the old
+  screen's address over the series' entry. Which case it is, is whether the
+  address the window shows is still the one the page draws
+  (`entryIsArriving`, `src/lib/back.ts`). Without script it is a link to the
+  library.
+- **Steps inside a flow stay as they are**: ← CANCEL, MOVE's
+  (`series/[id]/move`), the pair page, the book view's ← inside the series
+  screen (a `?book=` step), and `/search`'s ←, which steps back while
+  SELECTing (its own `back()`, a SELECT rule).
+
+**Not yet back links** (plain links to their address, a follow-up): the ←
+LIBRARY of SETTINGS (`settings/+page.svelte`), WORDS, HISTORY, HELP and GET
+STARTED (`help/+page.svelte`, `start/+page.svelte`), and IMPORT's
+(`import/+page.svelte`, `import/[id]/+page.svelte`).
+
+Tested in `tests/back-link.spec.ts` (the rules), `tests/back-link-flow.e2e.ts`
+(library, series, reader, CONTINUE, /links, highlights, duplicates, and a page
+opened directly), `tests/browse-back-walk.e2e.ts` (BROWSE's walk, with no ←
+alternating) and `tests/library-flow.e2e.ts` ("the app's own ← buttons come
+back…", the place on the shelf).
 
 ## From a source
 
@@ -78,9 +170,9 @@ That origin outlives the preview. + ADD TO LIBRARY, ADD AND
 DOWNLOAD, and opening the preview of a series that is already in the library
 all land on the series with `?from=<origin>`, as does a BROWSE tile of a series
 already in the library, which opens the series directly. The series' ← then says
-BROWSE or SOURCES and goes back to it instead of to the library. Being a back
-link, it goes back in history when the source's page is a few entries back, so
-its results come back as they were left.
+BROWSE or SOURCES and, with the source's page behind it, goes back to it in
+history, so its results come back as they were left; with nothing behind it
+opens that page.
 
 The origin rides in the URL, so it is accepted only as an in-app path to a
 source's BROWSE page or to the search (`sourceOrigin`,
@@ -92,17 +184,21 @@ says LIBRARY. Tested in `tests/origin.spec.ts`, `tests/browse-online.e2e.ts`
 
 A source's BROWSE page opened from a tag (an author, an artist or a genre on a
 preview, a tag on a series: [`BROWSE.md`](BROWSE.md), "Arriving from a tag")
-carries `from=<that preview or series>`, and its ← returns there, saying
-"Back to the preview" or "Back to the series". It is a plain link, not a back
-link: a source's list and its tag search share the path `/browse/<id>`,
-so a back link would match the tag search the reader came through instead of
-the preview it names, and the two ←s would alternate for good. The preview's
-own ← is a plain link for the same reason; the catalog itself puts the tile's
-focus back when that ← brings it back, and not on a forward visit or a reload
-(`restoreFocus`). It keeps `from` on every way
-to another list of the same source (POPULAR, LATEST, its search, FILTER's
-APPLY and RESET, MORE, SETTINGS and back), so ← still lands on the preview
-after the reader has looked around. Only an in-app
+carries `from=<that preview or series>`, and its ← says "Back to the preview"
+or "Back to the series". These ←s, and the preview's own, were plain links once: a source's list and its tag search share the path `/browse/<id>`, so a
+back link's path match stepped onto the tag search the reader came through
+instead of the preview it named, and the two ←s alternated for good; and a tag
+page is a whole page load, where the app's history notes began again. What
+replaced that: a ← is one step back, with no path to match, and a whole page
+load the app sent notes the entry behind it (above), so these are back links
+now and alternate with nothing. Back from a preview is then a popstate: the
+root layout puts the tile's focus back (`restoreFocus`) and the catalog's
+snapshot its place. `from=` still names the address ← opens when nothing is
+behind (a tag search opened directly), and with it what ← is called. It keeps
+`from` on every way to another list of the same source (POPULAR, LATEST, its
+search, FILTER's APPLY and RESET, MORE, SETTINGS and back), so that address
+stays the preview's after the reader has looked around, though one step back
+is then the list before, and ← says "Back". Only an in-app
 `/downloads/source/<id>` or `/series/<id>` path is accepted (`backOrigin`,
 `src/lib/library/tag-search.ts`); anything else leaves ← on BROWSE.
 
@@ -110,10 +206,10 @@ A source's SETTINGS has one more origin: **EXTENSIONS**. EXTENSIONS' SETTINGS ce
 filters>` (no open sheet: `extensionsFrom`), and the settings page's ← then
 says "Back to EXTENSIONS" and returns to the list; opened from the source's
 page it says "Back to <source>" and returns there, keeping a tag's origin as
-above. Either way ← is a back link (`backLink`): when that screen is a few
-history entries back (the settings page, any band or question opened on it,
-a reload of it) it goes back in history, so the list is as it was left;
-with no such history (a new tab, a bookmark) it opens the address. Only the
+above. Either way ← is a back link (`backLink`): one step back in history when
+the app is behind (a reload of the settings page keeps what was behind it), so
+the list is as it was left; with nothing behind (a new tab, a bookmark) it
+opens the address in the settings' place. Only the
 settings page accepts EXTENSIONS (`settingsOrigin`, tag-search.ts): its path
 must be exactly `/browse/extensions` as typed, and every refusal
 `backOrigin` makes holds for both, the encoded spellings included (`%2F%2F`,
@@ -125,8 +221,8 @@ Tested in `tests/tag-search.spec.ts` and `tests/browse-settings-back.e2e.ts`.
 
 A Work's run rows open their series with `?from=work:<id>` (`tests/work/[id]/
 Run.svelte`), and the series' ← then says `← <WORK>` -- `← THE BREAKER` -- and
-opens the Work, as a back link, so it returns through history when the Work is
-a few entries back.
+opens the Work, as a back link: one step back when the Work is behind it, the
+Work's address when nothing is.
 
 The id is a claim, not a fact. `backTo` in
 `src/routes/series/[id]/+page.server.ts` accepts it only when it is a positive
@@ -140,8 +236,9 @@ rather than lying or 404ing. Tested in `tests/work-row-frame.e2e.ts`.
 shows in its URL: the kind, the series, NO WAY BACK, the search and the open
 item (`?open=`). Opening an item replaces the history entry rather than adding
 one, so ← leaves the page instead of stepping back through the items read.
-Its own ← (the phone and the tablet: the desktop has the sidebar) goes to the
-library, or with `?series=` to that series' screen, where its row was.
+Its own ← (the phone and the tablet: the desktop has the sidebar) is a back
+link: one step back to wherever it was opened from, and with nothing behind
+the library, or with `?series=` that series' screen, where its row was.
 A highlight's → goes to the place it came from (the reader, at the quote's
 paragraph or the page), and is not drawn once the place is gone.
 

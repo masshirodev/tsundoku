@@ -1,12 +1,15 @@
 /**
- * Going back comes back to the screen as it was left (doc/NAVIGATION.md): its
- * tab, its order, the pages it had loaded and the place in them. The browser's
- * history already keeps all that (the library's snapshot, doc/LIBRARY.md,
- * "Pages"), so an in-app ← that points where the reader came from goes back
- * in history rather than opening a fresh copy of that screen.
+ * The app's own ← buttons go back the way the browser's back does
+ * (doc/NAVIGATION.md, "How a back link decides"): one step back in history
+ * when the entry behind this one is the app's, and the link's own address,
+ * in place of this entry, when nothing of the app is behind (a new tab, a
+ * bookmark, an arrival from another site). Going back keeps the screen as it
+ * was left (its snapshot, its URL), which a fresh copy of it would not.
  *
  * Where each history entry was is noted as the app arrives on it, by
- * SvelteKit's own index in `history.state`.
+ * SvelteKit's own index in `history.state`, and kept for the tab in
+ * sessionStorage. The decisions are the pure functions below, over that
+ * index and those notes; the rest of this file only reads and writes them.
  */
 
 import { goto } from '$app/navigation';
@@ -14,60 +17,214 @@ import type { ActionResult, SubmitFunction } from '@sveltejs/kit';
 
 const KEY = 'tsundoku.history';
 const INDEX = 'sveltekit:history';
-const KEEP = 200;
+/** How many entries behind the current one are kept: more than anyone walks back. */
+export const KEEP = 200;
+
+/** One history entry the app arrived on. */
+export type Note = {
+	href: string;
+	/**
+	 * The entry behind this one, when that is not the index before it. Only
+	 * the first entry of a page the browser loaded whole has one: SvelteKit
+	 * starts such a page's index at `Date.now()`, not at the last index plus
+	 * one, so the entry behind it is the last one this tab noted.
+	 */
+	prev?: number;
+};
+
+export type Notes = {
+	/** The index this tab noted last, in any page: a whole load's predecessor. */
+	last: number | null;
+	at: Record<number, Note>;
+};
+
+/** How this note came about. */
+export type Arrival =
+	/** The first note of a page the browser loaded whole: a forward arrival, a reload, a return. */
+	| { kind: 'load'; fromApp: boolean }
+	/** A navigation inside a page already running, or one restored from the back-forward cache. */
+	| { kind: 'move'; lastHere: number | null };
+
+export const emptyNotes = (): Notes => ({ last: null, at: {} });
+
+/** The entry behind entry `i`, as noted, or null when nothing of the app is behind it. */
+export function behind(i: number | null, notes: Notes): { index: number; href: string } | null {
+	if (i === null) return null;
+	const k = notes.at[i]?.prev ?? i - 1;
+	const n = notes.at[k];
+	return n ? { index: k, href: n.href } : null;
+}
+
+/**
+ * Notes that entry `i` shows `href`. A whole load whose entry is already
+ * noted is a reload or a return, and keeps what was behind it. A new one
+ * arrived from the last entry this tab noted, when the app sent it here (the
+ * referrer is the app's: a tag page, a server's redirect) and that entry is
+ * older than it; anything else (a bookmark, a typed address, another site)
+ * has nothing of the app behind it. Inside a running page, one step on from
+ * the last note is a new entry (a push), whose predecessor is the index
+ * before; anything else is a replace or a step through history, which keeps
+ * what was behind. Then only the entries this one can walk back to are kept,
+ * `KEEP` of them at most: the rest are entries history has dropped, or ahead.
+ */
+export function noted(notes: Notes, i: number, href: string, how: Arrival): Notes {
+	const at = { ...notes.at };
+	const was = at[i];
+	if (how.kind === 'load') {
+		if (was) at[i] = { ...was, href };
+		else {
+			const from = notes.last;
+			at[i] =
+				how.fromApp && from !== null && from < i && at[from] ? { href, prev: from } : { href };
+		}
+	} else if (how.lastHere !== null && i === how.lastHere + 1) at[i] = { href };
+	else at[i] = was ? { ...was, href } : { href };
+	const kept: Record<number, Note> = { [i]: at[i] };
+	let k: number | null = i;
+	for (let n = 0; n < KEEP && k !== null; n++) {
+		const b = behind(k, { last: null, at });
+		if (!b || kept[b.index]) break;
+		kept[b.index] = at[b.index];
+		k = b.index;
+	}
+	return { last: i, at: kept };
+}
+
+/**
+ * What a back link says: its own name when the entry behind shows the screen
+ * it names (the same path), or when nothing is behind and it opens that
+ * screen itself; `BACK` when the step lands on another screen. The words
+ * only: where it goes is `behind`'s.
+ */
+export function backWords(target: URL, behindHref: string | null): 'named' | 'back' {
+	if (behindHref === null) return 'named';
+	const b = new URL(behindHref);
+	return b.origin === target.origin && b.pathname === target.pathname ? 'named' : 'back';
+}
+
+// ---- the tab's notes --------------------------------------------------------------------
 
 function index(): number | null {
 	const i = (history.state as Record<string, unknown> | null)?.[INDEX];
 	return typeof i === 'number' ? i : null;
 }
 
-function load(): Record<number, string> {
+/** The notes as kept. An older tab kept a bare map of index to address: read as such. */
+export function parseNotes(raw: string | null): Notes {
 	try {
-		return JSON.parse(sessionStorage.getItem(KEY) ?? '{}') as Record<number, string>;
+		const v = JSON.parse(raw ?? 'null') as unknown;
+		if (!v || typeof v !== 'object') return emptyNotes();
+		if ('at' in v && v.at && typeof v.at === 'object') {
+			const last = (v as { last?: unknown }).last;
+			return {
+				last: typeof last === 'number' ? last : null,
+				at: v.at as Record<number, Note>
+			};
+		}
+		const at: Record<number, Note> = {};
+		for (const [k, href] of Object.entries(v)) if (typeof href === 'string') at[+k] = { href };
+		return { last: null, at };
 	} catch {
-		return {};
+		return emptyNotes();
 	}
 }
 
-/** Note where this history entry is. Called after every navigation. */
-export function noteVisit(): void {
+function load(): Notes {
+	try {
+		return parseNotes(sessionStorage.getItem(KEY));
+	} catch {
+		return emptyNotes();
+	}
+}
+
+/** The last index this page noted; null until its first note, which is a whole load's. */
+let lastHere: number | null = null;
+const watchers = new Set<() => void>();
+
+function note(how: Arrival): void {
 	const i = index();
 	if (i === null) return;
-	const map = load();
-	map[i] = location.href;
-	for (const k of Object.keys(map).map(Number)) if (k < i - KEEP || k > i) delete map[k];
+	const notes = noted(load(), i, location.href, how);
+	lastHere = i;
 	try {
-		sessionStorage.setItem(KEY, JSON.stringify(map));
+		sessionStorage.setItem(KEY, JSON.stringify(notes));
 	} catch {
-		// Private mode or full: links then simply open their page.
+		// Private mode or full: a back link then finds nothing behind and opens its address.
 	}
+	for (const w of watchers) w();
 }
 
-/** How far to look back for the screen a back link opens. */
+const sameOrigin = (href: string) => {
+	try {
+		return href !== '' && new URL(href).origin === location.origin;
+	} catch {
+		return false;
+	}
+};
+
+/** Note where this history entry is. Called after every navigation (the root layout's `afterNavigate`). */
+export function noteVisit(): void {
+	note(
+		lastHere === null
+			? { kind: 'load', fromApp: sameOrigin(document.referrer) }
+			: { kind: 'move', lastHere }
+	);
+}
+
+// A page the back-forward cache restores runs no navigation, and so no note:
+// without one, the tab's `last` would still name the page it left.
+if (typeof window !== 'undefined')
+	window.addEventListener('pageshow', (e) => {
+		if (e.persisted && lastHere !== null) note({ kind: 'move', lastHere: null });
+	});
+
+/** The entry behind the current one, or null: what a back link decides on. */
+export const entryBehind = () => behind(index(), load());
+
+/**
+ * Whether a navigation still on its way already has its own history entry,
+ * from the address the window shows and the one the page still draws (both
+ * `pathname + search`). A push or a `goto` moves the window only once its load
+ * answers, so until then the two agree and the entry is the screen being
+ * left. A back or forward trip moves the window first, so they differ and the
+ * entry is already the one being loaded. The series' loading outline asks it.
+ */
+export const entryIsArriving = (shown: string, drawn: string): boolean => shown !== drawn;
+
+/** How far `stepsBack` looks. */
 const REACH = 10;
 
 /**
- * How many steps back the nearest entry showing `target`'s screen is (the same
- * path), or null. Library → reader → series: the series' ← LIBRARY is two back.
+ * How many steps back the nearest entry showing `target`'s screen (the same
+ * path) is, walking the notes back from entry `i`, or null.
  */
-export function stepsBackTo(target: URL): number | null {
-	const i = index();
-	if (i === null) return null;
-	const map = load();
-	for (let k = i - 1; k >= Math.max(0, i - REACH); k--) {
-		const href = map[k];
-		if (!href) return null;
-		const u = new URL(href);
-		if (u.origin === target.origin && u.pathname === target.pathname) return i - k;
+export function stepsBack(i: number | null, notes: Notes, target: URL): number | null {
+	let k = i;
+	for (let n = 1; n <= REACH; n++) {
+		const b = behind(k, notes);
+		if (!b) return null;
+		const u = new URL(b.href);
+		if (u.origin === target.origin && u.pathname === target.pathname) return n;
+		k = b.index;
 	}
 	return null;
 }
 
 /**
- * A back link: a plain click goes back in history to the screen the link
- * opens, when the reader came from it; otherwise the link opens it as usual.
+ * Not for a back link: for leaving a screen an action just ended (DELETE on
+ * the series, or on the end page), where one step back could land on the
+ * reader of what was deleted. Those go back over it to the screen they name
+ * (doc/NAVIGATION.md, "Screens that are gone").
  */
-export function backLink(a: HTMLAnchorElement) {
+export const stepsBackTo = (target: URL) => stepsBack(index(), load(), target);
+
+/**
+ * Not a ←: a way on that names a screen (the end page's WORK and LIBRARY),
+ * which goes back over history to that screen when it is a few entries back,
+ * so it comes back as it was left, and otherwise opens it as a link does.
+ * A ← is `backLink`, one step; these name where they go, wherever it is.
+ */
+export function returnLink(a: HTMLAnchorElement) {
 	const click = (e: MouseEvent) => {
 		if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
 			return;
@@ -81,16 +238,71 @@ export function backLink(a: HTMLAnchorElement) {
 }
 
 /**
+ * A back link: a plain click goes one step back in history when the app is
+ * behind, else opens the link's address in place of this entry. Pushed, the
+ * address would put this screen behind it, and its own ← would come back
+ * here: two screens opening each other for good.
+ *
+ * Its words follow `backWords`: a `[data-back-word]` inside it says `BACK`,
+ * and its `aria-label` says `Back`, while the step lands on a screen other
+ * than the one it names. `word` and `label` are the names, when they change
+ * with the page; left out, they are the link's own as the server drew them.
+ * The link keeps the width its name gave it, so the bar does not move.
+ */
+export function backLink(a: HTMLAnchorElement, names: { word?: string; label?: string } = {}) {
+	const span = () => a.querySelector<HTMLElement>('[data-back-word]');
+	let word = names.word ?? span()?.textContent ?? null;
+	let label = names.label ?? a.getAttribute('aria-label');
+	let shown: 'named' | 'back' = 'named';
+	const apply = () => {
+		const now = backWords(new URL(a.href, location.href), entryBehind()?.href ?? null);
+		const s = span();
+		if (now === 'back' && shown === 'named' && s) {
+			a.style.minWidth = '';
+			a.style.minWidth = `${a.getBoundingClientRect().width}px`;
+		}
+		if (now === 'named') a.style.minWidth = '';
+		if (s && word !== null) s.textContent = now === 'back' ? 'BACK' : word;
+		if (label !== null) a.setAttribute('aria-label', now === 'back' ? 'Back' : label);
+		shown = now;
+	};
+	const click = (e: MouseEvent) => {
+		if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
+			return;
+		e.preventDefault();
+		goBackTo(a.href);
+	};
+	a.addEventListener('click', click);
+	watchers.add(apply);
+	apply();
+	return {
+		update(next: { word?: string; label?: string } = {}) {
+			if (next.word !== undefined) word = next.word;
+			if (next.label !== undefined) label = next.label;
+			// After the page's own updates to the same attribute and text, which this one decides on.
+			queueMicrotask(() => {
+				shown = 'named';
+				a.style.minWidth = '';
+				apply();
+			});
+		},
+		destroy: () => {
+			a.removeEventListener('click', click);
+			watchers.delete(apply);
+		}
+	};
+}
+
+/**
  * A back link's click, for code that leaves a screen by itself (the player's
- * BACK and Escape): back in history to `href`'s screen when the reader came
- * from it, else open it. Pushed instead, the left screen stays behind it and
- * the next BACK opens it again (the player, from the TV's remote).
+ * BACK and Escape): one step back when the app is behind, else `href` in
+ * place of this entry. Pushed instead, the left screen would stay behind it
+ * and the next BACK would open it again (the player, from the TV's remote).
  */
 export function goBackTo(href: string): void {
-	const steps = stepsBackTo(new URL(href, location.href));
-	if (steps !== null) history.go(-steps);
+	if (entryBehind()) history.back();
 	// eslint-disable-next-line svelte/no-navigation-without-resolve -- the caller's resolved href
-	else void goto(href);
+	else void goto(href, { replaceState: true });
 }
 
 /**

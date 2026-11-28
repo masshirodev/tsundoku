@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { backLink } from '$lib/back';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { untrack } from 'svelte';
@@ -401,7 +402,7 @@
 
 <div class="review">
 	<header class="head">
-		<a class="back" href={resolve('/')}>← LIBRARY</a>
+		<a class="back" href={resolve('/')} use:backLink>← <span data-back-word>LIBRARY</span></a>
 		<div class="heading">
 			<span class="long">POSSIBLE DUPLICATES</span><span class="short">DUPLICATES</span>
 		</div>

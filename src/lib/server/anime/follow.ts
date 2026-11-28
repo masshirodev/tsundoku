@@ -8,6 +8,7 @@ import { sourceMangaId } from '../engine/backend.ts';
 import { fetchAnime, planOf } from '../engine/anime-source.ts';
 import { followQueue, parseAnimeKey } from '../../library/downloads.ts';
 import { followOrigin, resequenceAnime, seasonFacts } from '../season-facts.ts';
+import type { FollowOrigin } from '../season-facts.ts';
 
 /**
  * FOLLOW for an anime (doc/ANIME.md, "FOLLOW"), as for a manga
@@ -20,7 +21,7 @@ import { followOrigin, resequenceAnime, seasonFacts } from '../season-facts.ts';
 const FOLLOW_EVERY = 6 * 60 * 60 * 1000;
 const checking = new Set<number>();
 
-function animeOf(db: Database.Database, seriesId: number) {
+function animeOf(db: Database.Database, seriesId: number, asking?: FollowOrigin) {
 	const s = db
 		.prepare(`SELECT id, root_id, origin_key, followed_at FROM series WHERE id = ?`)
 		.get(seriesId) as
@@ -28,8 +29,8 @@ function animeOf(db: Database.Database, seriesId: number) {
 		| undefined;
 	// The last season's source, the one that can still air: the
 	// series' own key for a series with no season rows, or whose last season
-	// has none (season-facts.ts).
-	const origin = followOrigin(seriesId, db);
+	// has none (season-facts.ts). REFRESH names each season's key itself.
+	const origin = asking ?? followOrigin(seriesId, db);
 	const key = parseAnimeKey(origin.key);
 	return s && key ? { ...s, key, asked: origin.key!, season: origin.season } : null;
 }
@@ -67,14 +68,18 @@ export const animeCheckedAt = (seriesId: number, db: Database.Database = getDb()
  * FOLLOW is not a condition: REFRESH asks a series the user
  * doesn't follow, and it downloads nothing (`queue: false`), so the two
  * can't disagree about what arriving means.
+ *
+ * `origin` is the key to ask and the season it stamps. Left out, it is
+ * FOLLOW's, the last season's (`followOrigin`); a manual REFRESH passes each
+ * of `refreshOrigins` in turn.
  */
 export async function checkAnime(
 	seriesId: number,
 	now = Date.now(),
 	db: Database.Database = getDb(),
-	opts: { queue?: boolean } = {}
+	opts: { queue?: boolean; origin?: FollowOrigin } = {}
 ): Promise<{ added: number; queued: number }> {
-	const s = animeOf(db, seriesId);
+	const s = animeOf(db, seriesId, opts.origin);
 	if (!s) return { added: 0, queued: 0 };
 	const got = await fetchAnime(sourceMangaId(s.key.sourceId, s.key.url));
 	if (!got) throw new EngineError('The source no longer lists this anime', 'not-found');

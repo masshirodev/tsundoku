@@ -649,7 +649,7 @@ test('a series hidden after the list was left is never drawn on a popstate', asy
 	}
 });
 
-test('a series hidden after the list was left is never drawn by the preview’s ←', async ({
+test('a series hidden after the list was left is never drawn by the preview’s ←, a step back', async ({
 	page
 }) => {
 	test.setTimeout(180_000);
@@ -660,7 +660,10 @@ test('a series hidden after the list was left is never drawn by the preview’s 
 	const before = await place(page);
 	expect(before.top, 'a result is at the top').toMatch(/^Found \d+-\d+$/);
 
-	// The departure toward the preview leaves the record the ← reads.
+	// The preview's ← is a step back in history, so its entry's snapshot holds the place.
+	const listAt = await page.evaluate(
+		() => (history.state as Record<string, number> | null)?.['sveltekit:history']
+	);
 	await openTopTile(page);
 	try {
 		await hideFound(page, true);
@@ -670,6 +673,12 @@ test('a series hidden after the list was left is never drawn by the preview’s 
 		await watchTiles(page);
 		await page.locator('.preview header.bar a.back').click();
 		await page.waitForURL(/\/browse\//);
+		expect(
+			await page.evaluate(
+				() => (history.state as Record<string, number> | null)?.['sveltekit:history']
+			),
+			'the list’s own entry, not a new one'
+		).toBe(listAt);
 
 		await expect
 			.poll(() => page.evaluate(() => Math.round(scrollY)), { timeout: 10_000 })
@@ -695,7 +704,7 @@ test('a series hidden after the list was left is never drawn by the preview’s 
 	}
 });
 
-test('the preview’s plain ←: the same scroll, the same tile, nothing asked again', async ({
+test('the preview’s ←, a step back: the same scroll, the same tile, nothing asked again, and no record kept', async ({
 	page
 }) => {
 	test.setTimeout(120_000);
@@ -707,11 +716,22 @@ test('the preview’s plain ←: the same scroll, the same tile, nothing asked a
 	await scrollInto(page, 900);
 	const before = await place(page);
 	const drawn = await coversDrawn(page);
+	const listAt = await page.evaluate(
+		() => (history.state as Record<string, number> | null)?.['sveltekit:history']
+	);
 	await openTopTile(page);
+	// The record the preview's ← once read is retired: no departure writes it.
+	expect(await page.evaluate(() => sessionStorage.getItem('tsundoku.browse-left'))).toBeNull();
 	world.reset();
 	covers.clear();
 	await page.locator('.preview header.bar a.back').click();
 	await page.waitForURL(/\/browse\//);
+	expect(
+		await page.evaluate(
+			() => (history.state as Record<string, number> | null)?.['sveltekit:history']
+		),
+		'back in history to the list’s own entry'
+	).toBe(listAt);
 	await expect(page.locator('.grid a.tile').first()).toBeVisible();
 	await expect
 		.poll(async () => (await place(page)).y, { timeout: 10_000 })
@@ -802,14 +822,15 @@ test('a forward visit keeps today’s behaviour: the top, with no place put back
 	await scrollInto(page, 900);
 	const before = await place(page);
 	expect(before.top).toMatch(/^Popular \d+-\d+$/);
-	// The preview's ← puts the place back, so the departure left a record.
+	// The preview's ← is a step back: the entry's snapshot puts the place back.
 	await openTopTile(page);
 	await page.locator('.preview header.bar a.back').click();
 	await page.waitForURL(/\/browse\//);
 	await expect.poll(async () => (await place(page)).y).toBeGreaterThanOrEqual(before.y - 2);
 
-	// The catalog's ← names BROWSE; the same source, pressed there, is a forward
-	// visit, and it starts at the top.
+	// The catalog's ← names BROWSE, and with nothing behind the list (it was
+	// opened at its address) opens BROWSE in its place; the same source,
+	// pressed there, is a forward visit, and it starts at the top.
 	await page.locator('a[aria-label="Back to BROWSE"]').click();
 	await page.waitForURL(/\/browse$/);
 	const row = page.getByRole('link', { name: new RegExp(MANGA.name) }).first();
@@ -839,11 +860,12 @@ test('under reveal: nothing of the revealed list comes back after reveal ends', 
 	expect(pages, 'more than one page, so the place is a real one').toBeGreaterThan(1);
 	await page.evaluate(() => scrollTo({ top: 40, behavior: 'instant' }));
 
-	// Leave toward the preview inside reveal: no record may be kept for it.
+	// Leave toward the preview inside reveal: the snapshot keeps nothing for it
+	// (below), and no other record exists (the preview's ← is a step back).
 	await openTopTile(page);
 	expect(
 		await page.evaluate(() => sessionStorage.getItem('tsundoku.browse-left')),
-		'a revealed list leaves no place'
+		'no record of the place outside the snapshot'
 	).toBeNull();
 
 	await reveal(false);

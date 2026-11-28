@@ -4,13 +4,14 @@ import { libraryWhere } from './visibility.ts';
 import { addNewChapters } from './engine/backend.ts';
 import { checkAnime } from './anime/follow.ts';
 import { checkNovel } from './novels/follow.ts';
-import { bookOrigins, followOrigin } from './season-facts.ts';
+import { bookOrigins, followOrigin, refreshOrigins } from './season-facts.ts';
 import { resolveBook } from './engine/worker.ts';
 import { extensionFor } from './engine/extensions.ts';
 import type { RefreshBatch } from '../library/types.ts';
 
 /**
- * REFRESH: ask a series' source, once, what it lists now, and make
+ * REFRESH: ask a series' source, once (a merged anime's every season's
+ * source, once each), what it lists now, and make
  * entries of anything new. It downloads nothing, whatever FOLLOW is doing —
  * FOLLOW stays the only thing that queues, on its own turn (doc/DOWNLOADS.md,
  * "FOLLOW"). The three kinds answer the same question through their own checks,
@@ -50,13 +51,38 @@ export async function refreshSeries(seriesId: number, now = Date.now()): Promise
 	// The key FOLLOW asks: a series' source, or its last season's when
 	// the seasons have their own. Which family answers is that key's.
 	const key = followOrigin(seriesId, db).key;
-	if (parseAnimeKey(key))
-		return { kind: 'anime', added: (await checkAnime(seriesId, now, db, { queue: false })).added };
+	if (parseAnimeKey(key)) return { kind: 'anime', added: await refreshAnime(seriesId, now, db) };
 	if (parseNovelKey(key))
 		return { kind: 'novel', added: (await checkNovel(seriesId, now, db, { queue: false })).added };
 	if (parseKey(key))
 		return { kind: 'manga', added: (await addNewChapters(seriesId, now, db))?.arrived.length ?? 0 };
 	return null;
+}
+
+/**
+ * A merged anime's REFRESH asks every season's source, not only the last one
+ * FOLLOW asks (doc/ANIME.md, "FOLLOW and REFRESH"): one `checkAnime` per
+ * distinct key, in season order and one after another, so each reads what the
+ * one before it wrote. One source failing is not the series': the rest are
+ * asked, and only when every ask failed does REFRESH fail.
+ */
+async function refreshAnime(
+	seriesId: number,
+	now: number,
+	db: ReturnType<typeof getDb>
+): Promise<number> {
+	const origins = refreshOrigins(seriesId, db).filter((o) => parseAnimeKey(o.key));
+	let added = 0;
+	const failures: unknown[] = [];
+	for (const origin of origins) {
+		try {
+			added += (await checkAnime(seriesId, now, db, { queue: false, origin })).added;
+		} catch (error) {
+			failures.push(error);
+		}
+	}
+	if (failures.length > 0 && failures.length === origins.length) throw failures[0];
+	return added;
 }
 
 /**

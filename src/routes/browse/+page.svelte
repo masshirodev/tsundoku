@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { backLink } from '$lib/back';
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
 	import { resolve } from '$app/paths';
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
@@ -175,7 +176,7 @@
 	{:else}
 		<TopBar sticky label="BROWSE">
 			{#snippet middle()}
-				<a class="cell back" href={resolve('/')} aria-label="Back to the library">←</a>
+				<a class="cell back" href={resolve('/')} aria-label="Back to the library" use:backLink>←</a>
 				<span class="cell title">BROWSE</span>
 				<!-- What a search will ask (c1142): the pinned when any are. -->
 				<a class="cell hint" href={resolve('/downloads/search')}

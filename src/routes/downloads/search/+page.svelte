@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { backLink } from '$lib/back';
 	import { engineDownLine } from '$lib/waiting';
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
 	import { resolve } from '$app/paths';
@@ -212,7 +213,8 @@
 			<a
 				class="cell"
 				href={data.q ? `${resolve('/search')}?q=${encodeURIComponent(data.q)}` : resolve('/search')}
-				aria-label="Back to search">←</a
+				aria-label="Back to search"
+				use:backLink>←</a
 			>
 		{/snippet}
 		{#snippet middle()}

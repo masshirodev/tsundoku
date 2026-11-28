@@ -11,6 +11,7 @@
 </script>
 
 <script lang="ts">
+	import { backLink } from '$lib/back';
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
 	import { resolve } from '$app/paths';
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
@@ -25,7 +26,6 @@
 	import GridOutline from '$lib/components/waiting/GridOutline.svelte';
 	import KeptOutline from './KeptOutline.svelte';
 	import { count } from '$lib/library/downloads';
-	import { restoreFocus } from '$lib/focus';
 	import { writeFilters } from '$lib/library/browse-filters';
 	import { backOriginLabel, keepOrigin } from '$lib/library/tag-search';
 	import { isRefusedCheck } from './refused-check';
@@ -84,28 +84,13 @@
 	type Shown = { key: string; ok: true; value: Answer } | { key: string; ok: false; error: string };
 
 	/**
-	 * A tile's focus comes back with a plain way back from a preview, and
-	 * only then. The preview's ← is a plain link, not a back link: a tag search
-	 * and a source's list share the path `/browse/<id>`, so matching by path
-	 * would take the tag search the reader came through and the two ←s would
-	 * alternate for good. Focus is put back from the id the root layout's
-	 * `saveFocus` noted for this URL, as `restoreFocus` does on a popstate. A
-	 * forward visit starts at the top with no tile held, and a reload puts no
-	 * tile back either: the saved id outlives the visit, and putting it back
-	 * would open the list mid-way down, on a tile the source may have reordered
-	 * since. A visit left by touch or mouse saved none, so a phone's way back
-	 * draws no focus. It waits for the streamed grid, as the layout does.
-	 *
-	 * The same arrival gets its place back too, from the one record a
-	 * departure toward a preview leaves; see `leftFor` below. Every other forward
-	 * visit and a reload keep today's behaviour: the top.
+	 * The preview's ← is a step back in history now (src/lib/back.ts), so the
+	 * way back from a preview is a popstate: the root layout puts the tile's
+	 * focus back (`restoreFocus`) and the entry's snapshot, below, its place. A
+	 * forward visit starts at the top with no tile held, and so does a reload.
 	 */
 	afterNavigate((n) => {
 		if (n.type !== 'enter') navigated = true;
-		if (n.type === 'link' && n.from?.route.id === '/downloads/source/[id]') {
-			restoreFocus(page.url.pathname, page.url.search);
-			void restoreLeft();
-		}
 	});
 
 	const base = $derived(resolve('/browse/[source]', { source: data.source.id }));
@@ -209,15 +194,12 @@
 	// ---- the place, kept ----------------------------------------------------------
 	/*
 	 * Back to the catalog comes back to the pages loaded and the place in them
-	 * (doc/BROWSE.md, doc/NAVIGATION.md). Two records, because the two ways
-	 * back differ:
-	 *
-	 * - a **popstate** (the browser's back, Android's edge swipe, a TV's BACK)
-	 *   restores the history entry's own snapshot, kept by SvelteKit for this
-	 *   route's instance: `{ key, count, more, y }`, below;
-	 * - the preview's **plain ←** is a forward visit, so it has no entry of
-	 *   its own to restore. The one departure toward a preview leaves the same
-	 *   record in sessionStorage (`takeLeft`), and only that arrival reads it.
+	 * (doc/BROWSE.md, doc/NAVIGATION.md). Every way back is a popstate (the
+	 * browser's back, Android's edge swipe, a TV's BACK, the preview's ←, which
+	 * steps back in history), and restores the history entry's own snapshot,
+	 * kept by SvelteKit for this route's instance: `{ key, count, more, y }`,
+	 * below. The preview's ← once was a plain link and had a record of its own
+	 * in sessionStorage (`tsundoku.browse-left`); nothing writes it now.
 	 *
 	 * What is kept is a list's own key (reveal and incognito in it), how many
 	 * tiles it had drawn and the scroll — never the answer itself. The answer
@@ -230,13 +212,9 @@
 	 * the server cleared for it, draws in its place. The covers come from the
 	 * browser's cache either way, so redrawing them asks the source for nothing
 	 * (measured: 0 requests, doc/BROWSE.md). A list drawn under reveal or
-	 * incognito is kept by neither record.
+	 * incognito is kept by no snapshot.
 	 */
 	type Kept = { key: string; count: number; more: boolean; y: number };
-	/** One departure toward a preview, for its ←: where it was. */
-	type Left = Kept & { href: string };
-
-	const LEFT_KEY = 'tsundoku.browse-left';
 	/** Where the grid was when a navigation began: SvelteKit's capture may run after an outline moved it. */
 	let leftAt: number | null = null;
 
@@ -246,52 +224,11 @@
 			? { count: s.value.results.hits.length, more: s.value.results.more }
 			: { count: 0, more: false };
 
-	/**
-	 * One record, one departure: the next departure toward a preview replaces it,
-	 * and a read takes it, so a stale one is never applied twice. A preview
-	 * reached another way (a forward or a back through history) leaves none: its
-	 * ← then opens the list at the top.
-	 */
 	beforeNavigate((n) => {
 		// SELECT lasts through the browse world, and ends anywhere else.
 		sel.follow(n.to?.route.id);
 		leftAt = scrollY;
-		if (n.type !== 'link' || n.to?.route.id !== '/downloads/source/[id]') return;
-		if (data.reveal || data.incognito || !shown) return;
-		try {
-			sessionStorage.setItem(
-				LEFT_KEY,
-				JSON.stringify({
-					key: shown.key,
-					...keptOf(shown),
-					y: scrollY,
-					href: (n.from?.url ?? page.url).pathname + (n.from?.url ?? page.url).search
-				} satisfies Left)
-			);
-		} catch {
-			// No storage, or full: ← opens the list at the top, as it did.
-		}
 	});
-
-	/**
-	 * The record, if it is for this arrival: its address and list key must both
-	 * still be the page's. Read, not taken, when they are not — a link arrival
-	 * from the preview that lands somewhere else (a genre, an author: the same
-	 * `/browse/<source>` route) leaves it for the preview's own ←, which comes
-	 * back here.
-	 */
-	function takeLeft(at: string, key: string): Left | null {
-		try {
-			const raw = sessionStorage.getItem(LEFT_KEY);
-			if (!raw) return null;
-			const left = JSON.parse(raw) as Left;
-			if (left.href !== at || left.key !== key) return null;
-			sessionStorage.removeItem(LEFT_KEY);
-			return left;
-		} catch {
-			return null;
-		}
-	}
 
 	/**
 	 * Scroll to `y` once the grid is drawn: the page can be shorter than the
@@ -327,16 +264,6 @@
 		if (answered === 0 && !shown) held = { count: v.count, more: v.more };
 		await tick();
 		settleScroll(v.y, () => shown !== null);
-	}
-
-	/** The preview's ←: the one forward visit that gets its place back. */
-	async function restoreLeft() {
-		// Nothing of a revealed list comes back, and incognito leaves nothing:
-		// neither reads the record, nor takes it away from an earlier one.
-		if (data.reveal || data.incognito) return;
-		const left = takeLeft(page.url.pathname + page.url.search, listKey(page.url));
-		if (!left) return;
-		await keepPlace(left);
 	}
 
 	/**
@@ -521,10 +448,20 @@
 			<!-- Every cell in the middle, each with its own left rule, as the design builds the bar. -->
 			{#snippet middle()}
 				{#if data.back}
-					<!-- From a tag on a preview or a series: back to it, whose own ← is unchanged. -->
-					<a class="cell back" href={data.back} aria-label={backOriginLabel(data.back)}>←</a>
+					<!-- From a tag on a preview or a series: a step back, or that screen when nothing is behind. -->
+					<a
+						class="cell back"
+						href={data.back}
+						aria-label={backOriginLabel(data.back)}
+						use:backLink={{ label: backOriginLabel(data.back) }}>←</a
+					>
 				{:else}
-					<a class="cell back" href={resolve('/browse')} aria-label="Back to BROWSE">←</a>
+					<a
+						class="cell back"
+						href={resolve('/browse')}
+						aria-label="Back to BROWSE"
+						use:backLink={{ label: 'Back to BROWSE' }}>←</a
+					>
 				{/if}
 				<div class="title" class:searching={data.find || !!data.q}>
 					<span class="name">{name.toUpperCase()}</span>

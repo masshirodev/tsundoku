@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { backLink } from '$lib/back';
 	import HelpMark from '$lib/components/help/HelpMark.svelte';
 	import HelpSheet from '$lib/components/help/HelpSheet.svelte';
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
@@ -429,7 +430,8 @@
 	{:else}
 		<TopBar sticky label="EXTENSIONS">
 			{#snippet middle()}
-				<a class="cell back" href={resolve('/browse')} aria-label="Back to BROWSE">←</a>
+				<a class="cell back" href={resolve('/browse')} aria-label="Back to BROWSE" use:backLink>←</a
+				>
 				<span class="cell title"
 					><span class="name">EXTENSIONS</span><span class="sub">BROWSE</span></span
 				>

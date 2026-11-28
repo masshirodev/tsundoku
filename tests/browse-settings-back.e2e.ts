@@ -6,8 +6,8 @@ import { resetEngine, SOURCES } from './browse-world';
  * A source's SETTINGS knows where it was opened from (doc/NAVIGATION.md,
  * "From a source"). Opened from EXTENSIONS' SETTINGS cell, its ← says Back to
  * EXTENSIONS and goes back there, through history when the list is a few entries
- * back (so the list comes back as it was left), else by the address it was given
- * (a reload, a new tab, a bookmark). Opened from the source's own page, ← is the
+ * back (so the list comes back as it was left), else by the address it was given,
+ * in the settings' place (a new tab, a bookmark). Opened from the source's own page, ← is the
  * source's, as before. A forged `from` is ignored. Runs in the `browse` project
  * because EXTENSIONS and a source's settings exist only against the browse world's
  * fake engine; desktop and phone are set per `describe`.
@@ -112,7 +112,7 @@ for (const v of VIEWPORTS)
 			await expect(page).toHaveURL(LIST);
 		});
 
-		test('opened in a new tab, or from a bookmark, ← opens EXTENSIONS by its address', async ({
+		test('opened in a new tab, or from a bookmark, ← opens EXTENSIONS by its address, in place', async ({
 			page,
 			context
 		}) => {
@@ -124,9 +124,14 @@ for (const v of VIEWPORTS)
 				LIST
 			);
 			const first = await entry(tab);
+			const length = await tab.evaluate(() => history.length);
 			await tab.getByRole('link', { name: 'Back to EXTENSIONS' }).click();
 			await expect(tab).toHaveURL(LIST);
-			expect(await entry(tab)).not.toBe(first);
+			await expect(tab.locator('.rows .row', { hasText: OPEN.name })).toBeVisible();
+			// In the settings' place, not on top of it: nothing is behind the list
+			// for its own ← to come back here by, so the two cannot open each other.
+			expect(await entry(tab)).toBe(first);
+			expect(await tab.evaluate(() => history.length)).toBe(length);
 			await tab.close();
 
 			// A bookmark, opened after another screen: ← is EXTENSIONS, not that screen.

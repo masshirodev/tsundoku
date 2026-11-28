@@ -1,6 +1,13 @@
+import Database from 'better-sqlite3';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer as createHttp, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { expect, screenSettled, test } from './fixtures';
-import { previewId, SOURCE, startTagWorld, type TagWorld } from './helpers/tag-world';
+import { E2E_TOKEN } from '../playwright.config';
+import { freePort, previewId, SOURCE, startTagWorld, type TagWorld } from './helpers/tag-world';
 
 /**
  * DETAILS, the fold above the list (doc/SERIES.md "DETAILS"). On a phone the
@@ -16,7 +23,9 @@ import { previewId, SOURCE, startTagWorld, type TagWorld } from './helpers/tag-w
  * Tabibito, a doujin with no lists at all (the quiet line). Opening DETAILS
  * writes the browser's localStorage, which is the test's own context. The tag
  * cases write tags, through the EDIT sheet, so they run on a world of their own
- * (tests/helpers/tag-world.ts).
+ * (tests/helpers/tag-world.ts). The running bar and FIRST READ's ring need an
+ * engine and a GET STARTED still on its 07, which the shared seed has neither
+ * of, so they run on a third, seeded here with a fake engine of the file's own.
  */
 
 const KEY = 'tsundoku:series-details';
@@ -260,6 +269,262 @@ test.describe('on a phone', () => {
 		} finally {
 			await ctx.close();
 		}
+	});
+
+	/**
+	 * The two things the folded line draws for what is inside it: running work's
+	 * 3px bar, and FIRST READ's ring while its next step is DOWNLOAD. Both need
+	 * a DOWNLOAD row, which needs an engine serving the series' source, and the
+	 * ring needs a library where GET STARTED's 07 is still to do: the shared
+	 * seed has no extension installed, so its FIRST READ is blocked and never
+	 * rings (measured: 0 repositories, 0 installed). So a world of its own:
+	 * the seed, one installed source and one series from it, nothing queued and
+	 * nothing downloaded, against a fake engine this file serves.
+	 *
+	 * The running chapter is a `download_queue` row in `downloading` with its
+	 * pages counted, the row the worker writes as it fetches
+	 * (engine/worker.ts `runOnce`) and the only thing the series screen reads
+	 * for it (engine/backend.ts, `queue.queueRows`). The queue is paused, as
+	 * downloads-flow's is, so the worker never takes the row back: the fake has
+	 * no pages, and a real download is engine-worker-db.spec.ts'.
+	 */
+	test.describe('what the folded line draws for the rows inside', () => {
+		test.describe.configure({ mode: 'serial' });
+		const SRC = '311';
+		const TITLE = 'Fold Runner';
+		let base = '';
+		let dbPath = '';
+		let seriesId = 0;
+		let entryId = 0;
+		let work = '';
+		let preview: ChildProcess | null = null;
+		let engine: Server | null = null;
+		const sql = (q: string, ...args: unknown[]) => {
+			const db = new Database(dbPath);
+			try {
+				return db.prepare(q).run(...args);
+			} finally {
+				db.close();
+			}
+		};
+
+		test.beforeAll(async ({ browser: _ }, info) => {
+			void _;
+			test.skip(info.project.name !== 'phone', 'the fold is the phone’s (and the TV’s)');
+			test.setTimeout(120_000);
+			work = mkdtempSync(join(tmpdir(), 'tsundoku-e2e-details-run-'));
+			dbPath = join(work, 'library.sqlite');
+			execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/seed.ts'], {
+				env: { ...process.env, DATABASE_PATH: dbPath, NODE_NO_WARNINGS: '1' },
+				stdio: 'pipe'
+			});
+			const db = new Database(dbPath);
+			try {
+				const root = (
+					db.prepare(`SELECT id FROM roots WHERE name = 'Library'`).get() as { id: number }
+				).id;
+				db.prepare(
+					`INSERT INTO engine_extensions (pkg, name, kind, version_code, version_name, lib, handle, installed_at, updated_at)
+					VALUES ('e2e.fold', 'Fold Source', 'manga', 1, '1.0', '1.4', ?, 0, 0)`
+				).run('e2e.fold'.padEnd(64, '0'));
+				db.prepare(
+					`INSERT INTO engine_sources (id, pkg, name, lang, base_url) VALUES (?, 'e2e.fold', 'Fold Source', 'en', 'https://fold.example')`
+				).run(SRC);
+				seriesId = Number(
+					db
+						.prepare(
+							`INSERT INTO series (root_id, title, kind, source, hue, added_at, indexed_at, origin_key, in_library)
+							VALUES (?, ?, 'manga', 'mihon', 210, 1, 1, ?, 1)`
+						)
+						.run(root, TITLE, `mihon:${SRC}:/manga/run`).lastInsertRowid
+				);
+				const entry = db.prepare(
+					`INSERT INTO entries (series_id, position, label, added_at, file, bytes, page_count, available, source_url)
+					VALUES (?, ?, ?, 1, '', 0, 0, 0, ?)`
+				);
+				const chapter = db.prepare(
+					`INSERT INTO engine_chapters (entry_id, engine_url, name, downloaded_at) VALUES (?, ?, ?, NULL)`
+				);
+				for (let i = 1; i <= 3; i++) {
+					const id = Number(entry.run(seriesId, i, `Ch. ${i}`, `/c/${i}`).lastInsertRowid);
+					chapter.run(id, `/c/${i}`, `Chapter ${i}`);
+					if (i === 1) entryId = id;
+				}
+				// Resolved already, so no background ask rewrites the chapters under a case.
+				db.prepare(
+					`INSERT INTO engine_series (series_id, source_id, engine_url, title, resolved_at) VALUES (?, ?, '/manga/run', ?, ?)`
+				).run(seriesId, SRC, TITLE, Date.now());
+				db.prepare(
+					`INSERT INTO settings (key, value) VALUES ('downloads_paused_at', '1') ON CONFLICT (key) DO UPDATE SET value = excluded.value`
+				).run();
+			} finally {
+				db.close();
+			}
+			engine = createHttp((req, res) => {
+				let raw = '';
+				req.on('data', (c) => (raw += c));
+				req.on('end', () => {
+					const json = (v: unknown) =>
+						res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(v));
+					if (req.url === '/challenges') return json({ solving: {}, solved: {} });
+					const b = JSON.parse(raw || '{}') as { method?: string; mangaData?: { url: string } };
+					const url = b.mangaData?.url ?? '/manga/run';
+					if (b.method === 'getDetailsManga')
+						return json({ url, title: TITLE, author: 'Someone', status: 1 });
+					if (b.method === 'getChapterList')
+						return json(
+							[3, 2, 1].map((n) => ({
+								url: `/c/${n}`,
+								name: `Chapter ${n}`,
+								scanlator: null,
+								chapter_number: n
+							}))
+						);
+					if (b.method === 'supportLatestManga') return json(false);
+					if (b.method === 'filterSchemaManga') return json([]);
+					res.writeHead(500).end(JSON.stringify({ error: 'fake: nothing here' }));
+				});
+			});
+			const enginePort = await freePort();
+			await new Promise<void>((ok) => engine!.listen(enginePort, '127.0.0.1', () => ok()));
+			const port = await freePort();
+			base = `http://localhost:${port}`;
+			preview = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
+				env: {
+					...process.env,
+					DATABASE_PATH: dbPath,
+					TSUNDOKU_TOKEN: E2E_TOKEN,
+					ENGINE_URL: `http://127.0.0.1:${enginePort}`,
+					ENGINE_TOKEN: 'e2e-engine-token',
+					ENGINE_STORE: join(work, 'store'),
+					TSUNDOKU_ANILIST: 'off',
+					TSUNDOKU_HOME: join(work, 'home'),
+					LIBRARY_ROOT: join(work, 'library'),
+					COVER_DIR: join(work, 'covers'),
+					BACKUP_DIR: join(work, 'backups')
+				},
+				stdio: 'ignore'
+			});
+			for (let i = 0; i < 120; i++) {
+				try {
+					if ((await fetch(base, { redirect: 'manual' })).status) return;
+				} catch {
+					await new Promise((r) => setTimeout(r, 500));
+				}
+			}
+			throw new Error('the fold world’s preview never answered');
+		});
+		test.afterAll(async () => {
+			preview?.kill();
+			if (engine) {
+				engine.closeAllConnections();
+				await new Promise((ok) => engine!.close(ok));
+			}
+			if (work) rmSync(work, { recursive: true, force: true });
+		});
+
+		const visit = async (page: Page) => {
+			await page.goto(`${base}/series/${seriesId}`);
+			await expect(page.getByRole('heading', { name: TITLE })).toBeVisible();
+			await page.waitForLoadState('networkidle');
+		};
+		/** The accent as this page resolves it: what `var(--accent)` paints, never a copied value. */
+		const accent = (page: Page) =>
+			page.evaluate(() => {
+				const probe = document.createElement('div');
+				probe.style.background = 'var(--accent)';
+				document.body.append(probe);
+				const colour = getComputedStyle(probe).backgroundColor;
+				probe.remove();
+				return colour;
+			});
+		const ringOf = (l: Locator) => l.evaluate((n) => getComputedStyle(n).boxShadow);
+		const dlRow = (page: Page) => page.locator('.dl-row');
+
+		test('FIRST READ on DOWNLOAD rings the folded line, and DOWNLOAD itself once it is open', async ({
+			page
+		}) => {
+			// FIRST READ's 07, as GET STARTED's OPEN → leaves it (start-flow.e2e.ts).
+			await page.goto(`${base}/start`);
+			await page.evaluate(() =>
+				sessionStorage.setItem(
+					'tsundoku.start.trail',
+					JSON.stringify({ step: 'download', before: ['find', 'add'] })
+				)
+			);
+			await visit(page);
+			// The trip reached this screen: a ring absent because it never started cannot pass.
+			await expect(page.getByRole('navigation', { name: 'Get started' })).toContainText(
+				'FIRST READ · 07 OF 07'
+			);
+			const colour = await accent(page);
+			const ring = `${colour} 0px 0px 0px 2px inset`;
+			// Folded: the ring is on the way in, and DOWNLOAD is not drawn at all.
+			await expect(line(page)).toHaveAttribute('aria-expanded', 'false');
+			await expect(line(page)).toHaveClass(/\bring\b/);
+			expect(await ringOf(line(page))).toBe(ring);
+			await expect(dlRow(page)).toBeHidden();
+			// Open: the ring moves onto DOWNLOAD, and the line has none.
+			await toggle(page, true);
+			await expect(dlRow(page)).toBeVisible();
+			await expect(dlRow(page)).toHaveClass(/\bring\b/);
+			expect(await ringOf(dlRow(page))).toBe(ring);
+			await expect(line(page)).not.toHaveClass(/\bring\b/);
+			expect(await ringOf(line(page))).toBe('none');
+		});
+
+		test('with nothing running the folded line draws no bar', async ({ page }) => {
+			await visit(page);
+			// Drawn, folded, with its state and names: the bar is what is missing.
+			await expect(line(page)).toBeVisible();
+			await expect(line(page)).toHaveAttribute('aria-expanded', 'false');
+			await expect(line(page).locator('.dt-names').first()).toContainText('DOWNLOAD');
+			await expect(line(page).locator('.dt-bar')).toHaveCount(0);
+		});
+
+		test('a chapter downloading draws 3px of accent on the line’s bottom rule, its share filled, and none once open', async ({
+			page
+		}) => {
+			// The worker starts on the first page the layout loads, and its start puts
+			// anything left `downloading` back in the queue (queue.ts `recover`): so a
+			// page first, then the row, never the other way round.
+			await visit(page);
+			// Three pages of ten, as the worker counts them.
+			sql(
+				`INSERT INTO download_queue (entry_id, series_id, position, state, done_pages, pages, queued_at)
+				VALUES (?, ?, 1, 'downloading', 3, 10, 1)`,
+				entryId,
+				seriesId
+			);
+			try {
+				await visit(page);
+				await expect(line(page)).toHaveAttribute('aria-expanded', 'false');
+				// The running state reached the screen: the chapter's own row counts its
+				// pages, the phone's short DOWNLOADING. (The line's words keep its mark,
+				// ANILIST NOT LINKED, over the running word.)
+				await expect(page.getByRole('button', { name: '1 Chapter 1 3 / 10' })).toBeVisible();
+				const bar = line(page).locator('.dt-bar');
+				await expect(bar).toBeVisible();
+				const at = (await line(page).boundingBox())!;
+				const box = (await bar.boundingBox())!;
+				expect(box.height).toBe(3);
+				// On the line's bottom rule, from edge to edge.
+				expect(Math.abs(box.y + box.height - (at.y + at.height))).toBeLessThanOrEqual(1.5);
+				expect(Math.abs(box.width - at.width)).toBeLessThanOrEqual(1);
+				const fill = bar.locator('span');
+				expect(await fill.evaluate((n) => getComputedStyle(n).backgroundColor)).toBe(
+					await accent(page)
+				);
+				const filled = (await fill.boundingBox())!;
+				expect(filled.height).toBe(3);
+				expect(filled.width / box.width).toBeCloseTo(0.3, 2);
+				// Open, the rows inside say it themselves: no bar.
+				await toggle(page, true);
+				await expect(line(page).locator('.dt-bar')).toHaveCount(0);
+			} finally {
+				sql(`DELETE FROM download_queue WHERE entry_id = ?`, entryId);
+			}
+		});
 	});
 });
 
