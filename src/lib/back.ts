@@ -209,6 +209,25 @@ export function stepsBack(i: number | null, notes: Notes, target: URL): number |
 export const stepsBackTo = (target: URL) => stepsBack(index(), load(), target);
 
 /**
+ * Not a ←: a way on that names a screen (the end page's WORK and LIBRARY),
+ * which goes back over history to that screen when it is a few entries back,
+ * so it comes back as it was left, and otherwise opens it as a link does.
+ * A ← is `backLink`, one step; these name where they go, wherever it is.
+ */
+export function returnLink(a: HTMLAnchorElement) {
+	const click = (e: MouseEvent) => {
+		if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
+			return;
+		const steps = stepsBackTo(new URL(a.href, location.href));
+		if (steps === null) return;
+		e.preventDefault();
+		history.go(-steps);
+	};
+	a.addEventListener('click', click);
+	return { destroy: () => a.removeEventListener('click', click) };
+}
+
+/**
  * A back link: a plain click goes one step back in history when the app is
  * behind, else opens the link's address in place of this entry. Pushed, the
  * address would put this screen behind it, and its own ← would come back

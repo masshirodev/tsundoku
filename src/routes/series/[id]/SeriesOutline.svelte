@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { backLink } from '$lib/back';
 	import { resolve } from '$app/paths';
 	import NavLine from '$lib/components/waiting/NavLine.svelte';
 	import { kindFacts } from '$lib/library/kinds';
@@ -61,9 +62,9 @@
 
 <div class="series" aria-busy="true" data-arrive>
 	<header class="bar" aria-label="Series">
-		<a class="cell back" href={resolve('/')}>
+		<a class="cell back" href={resolve('/')} use:backLink>
 			<span class="arrow">←</span>
-			<span class="back-label">LIBRARY</span>
+			<span class="back-label" data-back-word>LIBRARY</span>
 		</a>
 		<div class="mid"></div>
 		<NavLine force />

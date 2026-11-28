@@ -178,7 +178,7 @@
 		<header class="bar" aria-label="Work">
 			<a class="cell back" href={resolve('/')} use:backLink data-focus-mark="in">
 				<span class="arrow">←</span>
-				<span class="back-label">LIBRARY</span>
+				<span class="back-label" data-back-word>LIBRARY</span>
 			</a>
 			<div class="bar-title">
 				<div class="t">{work.name}</div>

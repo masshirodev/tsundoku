@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { backLink, entryBehind } from '$lib/back';
 	import { goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { coverSrc } from '$lib/library/links';
@@ -275,8 +276,21 @@
 						`NOT OFFERED FOR THIS ONE · ${what}`
 					: NO_ANSWER;
 
+	/**
+	 * A decision that ends the review of one series goes back to it. The review
+	 * is over, so it never stays behind the series: when the series is the
+	 * entry behind (it opened FIND here), a step back, with the layout's TO LINK
+	 * count asked again first, since a popstate reruns the series' own load but
+	 * not the layout's; otherwise the series in this entry's place. Pushed, the
+	 * series' ← would step back onto a finished review.
+	 */
 	async function backToSeries(id: number) {
-		await goto(resolve('/series/[id]', { id: String(id) }), { invalidateAll: true });
+		const href = resolve('/series/[id]', { id: String(id) });
+		const b = entryBehind();
+		if (b && new URL(b.href).pathname === href) {
+			await refreshToLink();
+			history.back();
+		} else await goto(href, { invalidateAll: true, replaceState: true });
 	}
 
 	/** One decision: sent, then the next series (or back to its screen, for one series). */
@@ -381,9 +395,9 @@
 
 	/**
 	 * The layout's TO LINK count, once the page stays after a write that moved
-	 * it. `backToSeries` refreshed it with `invalidateAll`; ← SERIES is a
-	 * plain link and would carry the old number. Only the layout's load depends
-	 * on this, so it does not repeat the page's AniList walk.
+	 * it. ← SERIES steps back in history, and a popstate does not rerun the
+	 * layout's load, so it would carry the old number. Only the layout's load
+	 * depends on this, so it does not repeat the page's AniList walk.
 	 */
 	const refreshToLink = () => invalidate('tsundoku:scan');
 
@@ -1031,8 +1045,8 @@
 	);
 	const back = $derived(
 		single && item
-			? { href: resolve('/series/[id]', { id: String(item.seriesId) }), label: '← SERIES' }
-			: { href: resolve('/'), label: '← LIBRARY' }
+			? { href: resolve('/series/[id]', { id: String(item.seriesId) }), label: 'SERIES' }
+			: { href: resolve('/'), label: 'LIBRARY' }
 	);
 	/**
 	 * A search the user has just run says "JUST NOW"; anything older is
@@ -1100,7 +1114,9 @@
 
 <div class="review">
 	<header class="head">
-		<a class="back" href={back.href}>{back.label}</a>
+		<a class="back" href={back.href} use:backLink={{ word: back.label }}
+			>← <span data-back-word>{back.label}</span></a
+		>
 		<div class="heading">
 			{#if named && second}
 				<span class="long">LINK · SEASON {named.no} · PART 2</span><span class="short"

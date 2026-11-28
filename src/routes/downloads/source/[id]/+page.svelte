@@ -3,7 +3,7 @@
 	import { page } from '$app/state';
 	import { trail } from '$lib/start-trail.svelte';
 	import { applyAction, enhance } from '$app/forms';
-	import { settleReplacing } from '$lib/back';
+	import { backLink, settleReplacing } from '$lib/back';
 	import Band from '$lib/components/chrome/Band.svelte';
 	import { formatNumber } from '$lib/library/series';
 	import { kindFacts } from '$lib/library/kinds';
@@ -118,8 +118,8 @@
 <div class="preview">
 	<header class="bar">
 		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an in-app path, checked by sourceOrigin -->
-		<a class="back" href={back}
-			><span class="arrow">←</span><span>{data.from ? 'BROWSE' : 'SOURCES'}</span></a
+		<a class="back" href={back} use:backLink={{ word: data.from ? 'BROWSE' : 'SOURCES' }}
+			><span class="arrow">←</span><span data-back-word>{data.from ? 'BROWSE' : 'SOURCES'}</span></a
 		>
 	</header>
 	<!-- The way back to GET STARTED, while FIRST READ's trip lasts (doc/ONBOARDING.md). -->

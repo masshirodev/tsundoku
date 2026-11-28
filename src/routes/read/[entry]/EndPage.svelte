@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { backLink } from '$lib/back';
 	import RatingSlider from '$lib/components/controls/RatingSlider.svelte';
 	import Cover from '$lib/components/content/Cover.svelte';
 	import { coverSrc, readHref } from '$lib/library/links';
@@ -12,7 +11,7 @@
 	import { deserialize, enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import { goto } from '$app/navigation';
-	import { stepsBackTo } from '$lib/back';
+	import { backLink, returnLink, stepsBackTo } from '$lib/back';
 	import type { ActionResult } from '@sveltejs/kit';
 	import DeleteSheet from '../../series/[id]/DeleteSheet.svelte';
 
@@ -686,10 +685,12 @@
 
 	<div class="foot">
 		<!-- eslint-disable svelte/no-navigation-without-resolve -- both hrefs are resolved by the page -->
-		<a class="fcell" href={seriesHref} use:backLink data-focus-mark="in">← SERIES</a>
+		<a class="fcell" href={seriesHref} use:backLink data-focus-mark="in"
+			>← <span data-back-word>SERIES</span></a
+		>
 		<span class="spacer"></span>
 		{#if variant === 'series' && work}
-			<a class="fcell right" href={workHref} use:backLink data-focus-mark="in"
+			<a class="fcell right" href={workHref} use:returnLink data-focus-mark="in"
 				>{work.name.toUpperCase()} · WORK</a
 			>
 		{/if}
@@ -698,7 +699,7 @@
 				>{mode === 'rtl' ? `${lastPage} · BACK ${back}` : `${back} BACK · ${lastPage}`}</button
 			>
 		{:else}
-			<a class="fcell right" href={libraryHref} use:backLink data-focus-mark="in">LIBRARY</a>
+			<a class="fcell right" href={libraryHref} use:returnLink data-focus-mark="in">LIBRARY</a>
 		{/if}
 		<!-- eslint-enable svelte/no-navigation-without-resolve -->
 	</div>

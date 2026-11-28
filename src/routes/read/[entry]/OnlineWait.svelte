@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { backLink } from '$lib/back';
 	import { onDestroy, onMount } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -152,7 +153,7 @@
 	</div>
 	<div class="acts">
 		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above -->
-		<a href={seriesHref}>← SERIES</a>
+		<a href={seriesHref} use:backLink>← <span data-back-word>SERIES</span></a>
 		{#if phase === 'failed' || phase === 'engine' || phase === 'still'}
 			<button type="button" class="acc" onclick={again}>TRY AGAIN</button>
 		{/if}

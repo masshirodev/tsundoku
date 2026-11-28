@@ -633,12 +633,12 @@
 			<a
 				class="cell back"
 				href={data.back.href}
-				use:backLink
+				use:backLink={{ word: data.back.label.toUpperCase() }}
 				data-focus-mark="in"
 				data-focus-id="series-back"
 			>
 				<span class="arrow">←</span>
-				<span class="back-label">{data.back.label.toUpperCase()}</span>
+				<span class="back-label" data-back-word>{data.back.label.toUpperCase()}</span>
 			</a>
 			<div class="mid title">{series.title}</div>
 			<!-- eslint-disable svelte/no-navigation-without-resolve -- readHref() resolves -->

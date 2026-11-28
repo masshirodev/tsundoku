@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { backLink } from '$lib/back';
 	import { enhance } from '$app/forms';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -216,7 +217,7 @@
 <div class="hl-page" class:has-open={!!open}>
 	<header class="bar" aria-label={m.name_highlights()}>
 		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve() -->
-		<a class="cell back" href={backHref} aria-label="Back">←</a>
+		<a class="cell back" href={backHref} aria-label="Back" use:backLink>←</a>
 		<div class="cell g title">
 			{#if inSeries}
 				<span class="t1">{title}</span>
