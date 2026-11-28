@@ -162,8 +162,25 @@ before; the friends' README asks Linux users to install one.
 
 FlareSolverr downloads a ChromeDriver for the browser's major version when it
 starts, so a system browser updated while tsundoku runs is only picked up at
-the next start. Windows keeps its bundled Chrome: whether that one clears the
-check is not measured yet.
+the next start.
+
+**On Windows, FlareSolverr keeps its own Chromium, and that one clears the
+check.** The Windows build carries the same `.0` snapshot as Linux's
+(`_internal\chrome\chrome.exe`, 142.0.7444.0 in 3.4.6), but there it is not
+stuck on the challenge page. Measured on the Windows VM
+([`WINDOWS-VM.md`](WINDOWS-VM.md), Windows 10 22H2) on 2026-11-28, with
+release 2026.11.24.1 and the published `flaresolverr-3.4.6-win-x64.zip`
+unzipped into the data folder, solving `https://kumaraw.com/`:
+
+| FlareSolverr, browser                                                          | Result                                                                          |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| 3.4.6 bundle, its own Chromium 142.0.7444.0, started as the launcher starts it | solved, 24–35 s, `cf_clearance` set, five times out of six; one timeout at 60 s |
+| 3.4.6 bundle, its own Chromium, through `tsundoku.cmd --no-browser`            | solved, 24–32 s, `cf_clearance` set, three out of three                         |
+
+The one timeout was the first request after the solver's very first start
+on the VM; it did not come back in the eight requests after it. So
+`solverBrowser` decides nothing on Windows and the launcher leaves
+`_internal\chrome` alone.
 
 ## Why a fork of M-Extension-Server
 
