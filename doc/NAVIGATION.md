@@ -96,7 +96,6 @@ Back links, with what each says and where it lands:
 | ←                                                                                                | Names                                                        | Behind is that screen | Behind is another screen | Nothing behind                      |
 | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------ | --------------------- | ------------------------ | ----------------------------------- |
 | The series screen's ← (`series/[id]/+page.svelte`)                                               | LIBRARY, a shelf, a person, HISTORY, BROWSE, SOURCES, a Work | its name, one step    | `← BACK`, one step       | its name, opens its address         |
-| The series outline's ← (`SeriesOutline.svelte`, while a series loads)                            | LIBRARY                                                      | `← LIBRARY`, one step | `← BACK`, one step       | `← LIBRARY`, the library            |
 | The readers' ← (Chrome, TextChrome), the player's two ←s                                         | "Back to the series"                                         | the same, one step    | "Back", one step         | the same, the series                |
 | ← SERIES: the image reader's, the player's, the end page's, the online wait's, the text screen's | SERIES                                                       | `← SERIES`, one step  | `← BACK`, one step       | `← SERIES`, the series              |
 | The Work's ← LIBRARY (`work/[id]`)                                                               | LIBRARY                                                      | `← LIBRARY`, one step | `← BACK`, one step       | `← LIBRARY`, the library            |
@@ -131,6 +130,15 @@ is LATEST, LATEST's ← (saying "Back") is POPULAR, and POPULAR's is BROWSE.
   to that series when it is the entry behind (the TO LINK count asked again
   first, since a popstate reruns the series' load and not the layout's), and
   otherwise opens it in the review's place.
+- **The series outline's ←** (`SeriesOutline.svelte`, drawn by the root
+  layout while a series' load is on its way) says LIBRARY and stays on the
+  screen being left: a navigation to that screen's own address in its place,
+  as the stalled band's ← BACK does (`stay`), which ends the one on its way.
+  It is not a back link because the series has no history entry yet:
+  SvelteKit pushes it only once the load answers, so a step back from the
+  current entry would land one screen past the one the series' own ← lands
+  on, which is the screen being left. Without script it is a link to the
+  library.
 - **Steps inside a flow stay as they are**: ← CANCEL, MOVE's
   (`series/[id]/move`), the pair page, the book view's ← inside the series
   screen (a `?book=` step), and `/search`'s ←, which steps back while

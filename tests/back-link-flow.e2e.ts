@@ -132,6 +132,48 @@ test('opened directly, or reloaded at the start of the tab, ← opens its addres
 	expect(await entry(page)).toEqual(start);
 });
 
+test('the ← on a series still loading stays on the screen being left, which is where the series’ own ← lands', async ({
+	page
+}) => {
+	// An app screen first, so the library has an entry of the app behind it.
+	await page.goto('/duplicates');
+	await page.waitForLoadState('networkidle');
+	await follow(page, '/');
+	await page.waitForURL(/\/(\?.*)?$/);
+	await expect(page.locator('.grid .tile').first()).toBeVisible();
+	await page.waitForLoadState('networkidle');
+	const library = await indexOf(page);
+	// The series' data held, so its outline stays up and no entry is pushed for it yet.
+	let release: () => void = () => {};
+	const held = new Promise<void>((r) => (release = r));
+	let delivered = false;
+	await page.route('**/series/*/__data.json**', async (route) => {
+		await held;
+		await route.continue().catch(() => undefined);
+		delivered = true;
+	});
+	try {
+		await page.locator('.grid .tile').first().click();
+		const outline = page.locator('.series[aria-busy="true"]');
+		await expect(outline).toBeVisible();
+		await outline.locator('a.cell.back').click();
+		await expect(outline).toBeHidden();
+		expect(new URL(page.url()).pathname).toBe('/');
+		expect(await indexOf(page)).toBe(library);
+		await expect(page.locator('.grid .tile').first()).toBeVisible();
+	} finally {
+		release();
+	}
+	// The series' answer, let go now, opens nothing: its navigation was ended.
+	// Delivered first, so the check below is after the thing that could move it.
+	await expect.poll(() => delivered).toBe(true);
+	await page.waitForTimeout(500);
+	expect(new URL(page.url()).pathname).toBe('/');
+	expect(await indexOf(page)).toBe(library);
+	await expect(page.locator('.series')).toHaveCount(0);
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 test.describe('after a LINK on /links', () => {
 	let world: TagWorld;
 	test.beforeAll(async () => {

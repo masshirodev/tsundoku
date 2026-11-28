@@ -1,6 +1,7 @@
 <script lang="ts">
-	import { backLink } from '$lib/back';
+	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import NavLine from '$lib/components/waiting/NavLine.svelte';
 	import { kindFacts } from '$lib/library/kinds';
 	import type { SeriesPage } from '$lib/library/series';
@@ -16,6 +17,22 @@
 	 * the same places, so nothing moves when the screen arrives.
 	 */
 	let { preview }: { preview: SeriesPreview } = $props();
+
+	/**
+	 * ← while the series is still on its way. It is not a back link: SvelteKit
+	 * pushes the series' history entry only once its load answers, so the entry
+	 * now is still the screen being left, and a step back from there would land
+	 * one screen too far. The series' own ← would land on that screen, so this
+	 * one stays on it: the same navigation to its own address the layout's
+	 * stalled band makes (`stay`), which ends the one still on its way. Without
+	 * script, the library's address.
+	 */
+	function stay(e: MouseEvent) {
+		if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+		e.preventDefault();
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- the current URL
+		void goto(page.url.href, { replaceState: true, noScroll: true, keepFocus: true });
+	}
 
 	const series = $derived<SeriesPage>({
 		id: preview.id,
@@ -62,9 +79,9 @@
 
 <div class="series" aria-busy="true" data-arrive>
 	<header class="bar" aria-label="Series">
-		<a class="cell back" href={resolve('/')} use:backLink>
+		<a class="cell back" href={resolve('/')} onclick={stay}>
 			<span class="arrow">←</span>
-			<span class="back-label" data-back-word>LIBRARY</span>
+			<span class="back-label">LIBRARY</span>
 		</a>
 		<div class="mid"></div>
 		<NavLine force />
