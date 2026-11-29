@@ -6,13 +6,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import Database from 'better-sqlite3';
-import { expect, test } from './fixtures';
+import type { Page } from '@playwright/test';
+import { expect, test, waitsForHydration } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
 import { backup } from './helpers/mihon-fixture';
 
 /**
  * IMPORT A BACKUP end to end (doc/IMPORT-BACKUP.md), and START SCAN on a
- * `Mihon/` with no backup in it. An import writes series, so
+ * `Mihon/` with no backup in it, and IMPORT's ←s as back links (the last
+ * cases, doc/NAVIGATION.md). An import writes series, so
  * this seeds and serves a database of its own on a free port (the
  * works-flow arrangement), with a library folder whose `Mihon/` is empty and
  * an import area of its own: no other spec sees what it brings in. As a
@@ -362,4 +364,125 @@ test('a multi-megabyte backup arrives through the release’s server, in pieces 
 	} finally {
 		release.kill();
 	}
+});
+
+/**
+ * IMPORT's ←s are back links (doc/NAVIGATION.md, "How a back link decides"):
+ * one step back when the app is behind, the link's own address in place of the
+ * entry when nothing is. Each press is asserted by where it lands and by
+ * SvelteKit's index of the entry, never by an `href`.
+ */
+const entry = (page: Page) =>
+	page.evaluate(() => ({
+		index: (history.state as Record<string, number> | null)?.['sveltekit:history'],
+		length: history.length
+	}));
+const follow = (page: Page, path: string) =>
+	page.evaluate((href) => {
+		const a = document.createElement('a');
+		a.href = href;
+		document.body.append(a);
+		a.click();
+		a.remove();
+	}, path);
+const onLibrary = async (page: Page) => {
+	await page.waitForURL(/\/(\?.*)?$/);
+	await expect(page).toHaveTitle('tsundoku');
+};
+
+test('library, IMPORT, a backup’s preview: ← BACK, then ← LIBRARY, lands on the library in two presses', async ({
+	page
+}) => {
+	const file = backupFile('app.mihon_2026-11-04_09-00.tachibk');
+	await page.goto('/');
+	await page.waitForLoadState('networkidle');
+	const library = (await entry(page)).index;
+	await follow(page, '/import');
+	await page.waitForURL(/\/import$/);
+	const pick = (await entry(page)).index;
+	await page.getByLabel('The backup file').setInputFiles(file);
+	await page.waitForURL(/\/import\/\d+$/);
+	await expect(page.getByText('NOTHING WRITTEN YET')).toBeVisible();
+	expect((await entry(page)).index).toBe(pick! + 1);
+
+	await page.locator('a.back').first().click();
+	await page.waitForURL(/\/import$/);
+	expect((await entry(page)).index).toBe(pick);
+	const toLibrary = page.locator('a.back').first();
+	await expect(toLibrary.locator('[data-back-word]')).toHaveText('LIBRARY');
+	await toLibrary.click();
+	await onLibrary(page);
+	expect((await entry(page)).index).toBe(library);
+
+	// Forward to the pick screen again (a popstate): its ← is still one step.
+	await page.goForward();
+	await page.waitForURL(/\/import$/);
+	await page.locator('a.back').first().click();
+	await onLibrary(page);
+	expect((await entry(page)).index).toBe(library);
+});
+
+test('IMPORT on the preview: the same entry turns to the result, whose ← steps back to the pick screen saying BACK, a reload included', async ({
+	page
+}) => {
+	const file = backupFile('app.mihon_2026-11-05_09-00.tachibk');
+	await page.goto('/');
+	await page.waitForLoadState('networkidle');
+	await follow(page, '/import');
+	await page.waitForURL(/\/import$/);
+	const pick = (await entry(page)).index;
+	await page.getByLabel('The backup file').setInputFiles(file);
+	await page.waitForURL(/\/import\/\d+$/);
+	const preview = page.url();
+	const at = (await entry(page)).index;
+	await page.getByRole('button', { name: /^IMPORT \d+ SERIES →$/ }).click();
+	await expect(page.getByRole('heading', { name: /series came in\.$/ })).toBeVisible({
+		timeout: 20_000
+	});
+	// No redirect: the preview's own entry shows the result.
+	expect(page.url()).toBe(preview);
+	expect((await entry(page)).index).toBe(at);
+
+	// Reloaded, the entry keeps what was behind it.
+	await page.reload();
+	await page.waitForLoadState('networkidle');
+	await expect(page.getByRole('heading', { name: /series came in\.$/ })).toBeVisible();
+	const back = page.locator('a.back').first();
+	await expect(back.locator('[data-back-word]')).toHaveText('BACK');
+	await back.click();
+	await page.waitForURL(/\/import$/);
+	expect((await entry(page)).index).toBe(pick);
+	await expect(page.getByLabel('The backup file')).toBeAttached();
+});
+
+test('opened directly, IMPORT’s ← and a preview’s ← BACK each open their address in the entry’s place', async ({
+	page
+}) => {
+	const file = backupFile('app.mihon_2026-11-06_09-00.tachibk');
+	await page.goto('/import');
+	await page.getByLabel('The backup file').setInputFiles(file);
+	await page.waitForURL(/\/import\/\d+$/);
+	const preview = page.url();
+
+	// The preview opened by its address in a tab of its own: nothing of the app
+	// behind it. (The same tab will not do: a goto to the address it is on is a
+	// replace, and leaves the upload's entries behind.)
+	const fresh = waitsForHydration(await page.context().newPage());
+	await fresh.goto(preview);
+	const start = await entry(fresh);
+	await fresh.locator('a.back').first().click();
+	await fresh.waitForURL(/\/import$/);
+	expect(await entry(fresh)).toEqual(start);
+	await fresh.locator('a.back').first().click();
+	await onLibrary(fresh);
+	expect(await entry(fresh)).toEqual(start);
+	await fresh.close();
+
+	await page.goto('/import');
+	await page.waitForLoadState('networkidle');
+	const pick = await entry(page);
+	await expect(page.locator('a.back [data-back-word]').first()).toHaveText('LIBRARY');
+	await page.locator('a.back').first().click();
+	await onLibrary(page);
+	expect(await entry(page)).toEqual(pick);
 });
