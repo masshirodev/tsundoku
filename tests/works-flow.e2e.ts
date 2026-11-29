@@ -2358,6 +2358,51 @@ test('one Work end to end: a person’s page groups three, part 1 read to its en
 	await expect(page.locator('.grid li', { hasText: first })).toHaveCount(0);
 });
 
+test('with reveal on, a visible selection is not offered a hidden Work to add to', async ({
+	page
+}) => {
+	// A Work hidden whole by its own HIDE ALL, drawn because reveal is on.
+	await revealOn(page);
+	await makeWork(page, ['Isekai Ojisan', 'Isekai Yakkyoku'], 'Shaded Run');
+	await page.goto('/?shelf=k:manga');
+	const run = page.locator('.grid .tile.work', { hasText: 'Shaded Run' });
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	await run.locator('.open').click();
+	await page.getByRole('button', { name: 'HIDE', exact: true }).click();
+	await page
+		.getByRole('dialog', { name: 'Hide' })
+		.getByRole('button', { name: /HIDE ALL 2/ })
+		.click();
+	await expect(page.locator('.band', { hasText: 'HIDDEN · THE WORK, WHOLE' })).toBeVisible();
+	await expect(run.locator('.badge', { hasText: 'HIDDEN' })).toBeVisible();
+
+	// A visible manga's GROUP: hidden and visible series never share a Work,
+	// so the list holds the seed's visible Work alone, never the hidden one.
+	await select(page, ['Dungeon Meshi']);
+	await page.getByRole('button', { name: 'GROUP', exact: true }).click();
+	const sheet = groupSheet(page);
+	await expect(sheet.getByRole('radio', { name: /A WORK · SERIES/ })).toHaveAttribute(
+		'aria-checked',
+		'true'
+	);
+	await sheet.getByRole('radio', { name: 'ADD TO A WORK · 1', exact: true }).click();
+	await expect(sheet.getByText(WORK_NAME, { exact: true })).toBeVisible();
+	await expect(sheet.getByText('Shaded Run', { exact: true })).toHaveCount(0);
+	await sheet.getByRole('button', { name: 'CANCEL' }).click();
+	await page.getByRole('button', { name: 'Stop selecting' }).click();
+
+	// Back to the seed: the Work shown, then ended, and reveal off.
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	await run.locator('.open').click();
+	await page.getByRole('button', { name: 'UNHIDE' }).click();
+	await expect(run.locator('.badge', { hasText: 'HIDDEN' })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Stop selecting' }).click();
+	await run.click();
+	await page.waitForURL(/\/work\/\d+/);
+	await endWork(page);
+	await page.getByRole('button', { name: 'HIDE AGAIN' }).click();
+});
+
 /**
  * The file's proof that every case put the seed back, for the seed's own Work
  * (fixtures.ts, `WORK_ROWS`): cases beside it group, hide, take out, rate and

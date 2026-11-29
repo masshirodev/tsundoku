@@ -11,6 +11,8 @@ const { seedSample, WORK_NAME, WORK_ROWS } = await import('$lib/server/fixtures'
 const lib = await import('$lib/server/library');
 const works = await import('$lib/server/works');
 const online = await import('$lib/server/pages/online');
+const books = await import('$lib/server/books');
+const selection = await import('../src/routes/search/selection/+server');
 // Reveal is a value only the server makes (prefs.ts), never a bare '1'.
 const { revealValue } = await import('$lib/server/prefs');
 const { continuePart, partState, runStatus, workFavourite, workFoot, workRating } =
@@ -726,10 +728,16 @@ describe('what W4 and W5 read off a Work', () => {
 
 	it('lists the Works a sheet can add to, with how many series each holds', () => {
 		const made = three();
-		expect(works.workChoices()).toEqual([
-			{ id: seedWork, name: WORK_NAME, createdAt: SEEDED_AT, series: WORK_ROWS.length },
-			{ id: made.work.id, name: 'Three', createdAt: NOW, series: 3 }
-		]);
+		const seed = {
+			id: seedWork,
+			name: WORK_NAME,
+			createdAt: SEEDED_AT,
+			series: WORK_ROWS.length,
+			visibility: 'visible'
+		};
+		const own = { id: made.work.id, name: 'Three', createdAt: NOW, series: 3 };
+		expect(works.workChoices(false)).toEqual([seed, { ...own, visibility: 'visible' }]);
+		expect(works.workChoices(true)).toEqual([seed, { ...own, visibility: 'visible' }]);
 	});
 
 	it('says, for a page of series, which Works have one here and where each run is', () => {
@@ -801,6 +809,141 @@ describe('what W4 and W5 read off a Work', () => {
 
 		// A series in no Work has no row at all.
 		expect(works.seriesWorkRow(third + 1000, true)).toBeNull();
+	});
+});
+
+/**
+ * Which Works ADD TO A WORK is sent, through both doors that send it: the
+ * library's own load and `/search`'s selection lists, called as SvelteKit
+ * calls them. Reveal off is a cookie jar that answers nothing; reveal on is
+ * the pair the server makes (prefs.ts' `revealValue` for session '1').
+ */
+describe('the Works ADD TO A WORK is sent', () => {
+	const jar = (reveal: boolean) => ({
+		get: (n: string) => (reveal ? (n === 'tsundoku_reveal' ? revealValue('1') : '1') : undefined)
+	});
+	type Sent = { id: number; name: string; series: number; visibility: string }[];
+	const fromLibrary = async (reveal: boolean): Promise<Sent> =>
+		(
+			(await library.load({
+				url: new URL('http://localhost/'),
+				cookies: jar(reveal),
+				parent: async () => ({ scan: null })
+			} as never)) as { existingWorks: Sent }
+		).existingWorks;
+	const fromSearch = async (reveal: boolean): Promise<Sent> =>
+		(
+			(await (
+				await (selection.GET as (e: unknown) => Promise<Response>)({ cookies: jar(reveal) })
+			).json()) as { existingWorks: Sent }
+		).existingWorks;
+	const doors = [
+		['the library', fromLibrary],
+		['/search', fromSearch]
+	] as const;
+	/** A Work of three visible manga, then hidden whole by its own HIDE ALL. */
+	const hiddenWork = () => {
+		const { work } = works.createWork({
+			seriesIds: [
+				idOf('Isekai Ojisan')!,
+				idOf('Isekai Yakkyoku')!,
+				idOf('Tensei Shitara Ken Deshita')!
+			],
+			name: 'Behind Glass',
+			now: NOW
+		});
+		works.hideWork(work.id, true);
+		return work.id;
+	};
+	/** A Work of two whose second part is then hidden on its own, by the plain HIDE. */
+	const mixedWork = () => {
+		const [a, b] = [idOf('Mushoku Tensei')!, idOf('Villainess Level 99')!];
+		const { work } = works.createWork({ seriesIds: [a, b], name: 'Half Lit', now: NOW });
+		lib.setHidden([b], true);
+		return work.id;
+	};
+
+	for (const [door, sent] of doors) {
+		it(`${door}: with reveal off, never names a hidden Work, and still lists the visible one`, async () => {
+			const hidden = hiddenWork();
+			const list = await sent(false);
+			expect(JSON.stringify(list)).not.toContain('Behind Glass');
+			expect(list.map((w) => w.id)).toEqual([seedWork]);
+			expect(list[0]).toMatchObject({ name: WORK_NAME, visibility: 'visible' });
+			// The Work is there to be named: reveal on lists it.
+			expect((await sent(true)).map((w) => w.id)).toContain(hidden);
+			works.hideWork(hidden, false);
+			works.ungroup(hidden, NOW);
+			expect(workIds()).toEqual([seedWork]);
+		});
+
+		it(`${door}: with reveal on, lists a hidden Work as hidden`, async () => {
+			const hidden = hiddenWork();
+			expect(await sent(true)).toEqual([
+				{
+					id: hidden,
+					name: 'Behind Glass',
+					createdAt: NOW,
+					series: 3,
+					visibility: 'hidden'
+				},
+				expect.objectContaining({ id: seedWork, visibility: 'visible' })
+			]);
+			works.hideWork(hidden, false);
+			works.ungroup(hidden, NOW);
+			expect(workIds()).toEqual([seedWork]);
+		});
+
+		it(`${door}: lists a Work hidden in part as mixed, whatever reveal is, counting every part`, async () => {
+			// Its visible part is drawn with reveal off, and HIDE ALL counts the
+			// Work's every part from this list: dropping it would shrink that count.
+			const mixed = mixedWork();
+			for (const reveal of [false, true])
+				expect(await sent(reveal)).toEqual([
+					{ id: mixed, name: 'Half Lit', createdAt: NOW, series: 2, visibility: 'mixed' },
+					expect.objectContaining({ id: seedWork, visibility: 'visible' })
+				]);
+			lib.setHidden([idOf('Villainess Level 99')!], false);
+			works.ungroup(mixed, NOW);
+			expect(workIds()).toEqual([seedWork]);
+		});
+	}
+
+	it('never lists the placeholder a merge holds a Work id with, through either door', async () => {
+		// Two seasons of an invented show in the seed's visible root, made a Work,
+		// then merged into one series: the merge ends the Work and keeps its id
+		// with a placeholder row (books.ts, `reserveReservations`).
+		const db = getDb();
+		const root = (
+			db.prepare(`SELECT root_id AS id FROM series WHERE id = ?`).get(idOf('Mushoku Tensei')!) as {
+				id: number;
+			}
+		).id;
+		const season = (title: string) =>
+			Number(
+				db
+					.prepare(
+						`INSERT INTO series (root_id, title, kind, rating, favourite, hidden, hue, added_at,
+							indexed_at, source, path, public, in_library)
+						VALUES (?, ?, 'anime', 0, 0, 0, 1, ?, ?, 'Aniyomi', '', 1, 1)`
+					)
+					.run(root, title, NOW, NOW).lastInsertRowid
+			);
+		const [one, two] = [season('Tidepool Watch'), season('Tidepool Watch Season 2')];
+		const { work } = works.createWork({ seriesIds: [one, two], name: 'Tidepool Run', now: NOW });
+		books.mergeSeasons({ seriesIds: [one, two], now: NOW });
+		expect(
+			db.prepare(`SELECT name FROM works WHERE id = ? AND reserve_at IS NOT NULL`).get(work.id)
+		).toEqual({ name: 'Tidepool Run' });
+		for (const [, sent] of doors)
+			for (const reveal of [false, true]) {
+				const list = await sent(reveal);
+				expect(list.map((w) => w.id)).toEqual([seedWork]);
+				expect(JSON.stringify(list)).not.toContain('Tidepool Run');
+			}
+		books.ungroupSeasons(one, NOW);
+		works.ungroup(work.id, NOW);
+		expect(workIds()).toEqual([seedWork]);
 	});
 });
 

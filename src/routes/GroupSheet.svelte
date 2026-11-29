@@ -65,6 +65,11 @@
 		show?: ShowFacts | null;
 		/** The Work it is in now: the row says IN <WORK> · MOVES HERE (W4). */
 		inWork?: string | null;
+		/**
+		 * Whether the series is hidden: ADD TO A WORK lists only the Works hidden
+		 * the same way. Absent on an offer's row, which never filters.
+		 */
+		hidden?: boolean;
 	};
 
 	let {
@@ -93,7 +98,14 @@
 		 * one took since the sheet was drawn refuses rather than take the
 		 * selection.
 		 */
-		existingWorks?: { id: number; name: string; createdAt: number; series: number }[];
+		existingWorks?: {
+			id: number;
+			name: string;
+			createdAt: number;
+			series: number;
+			/** How its parts agree on visibility (`workChoices`); an offer's Work has none. */
+			visibility?: 'hidden' | 'visible' | 'mixed';
+		}[];
 		/** What the selection allows, from `groupAnswers()` (doc/BOOKS.md, "The AS row"). */
 		answers?: GroupAnswer[];
 		suggested?: boolean;
@@ -256,12 +268,26 @@
 	const orderLabel = $derived(
 		orderMode === 'date' ? 'BY DATE ADDED' : orderMode === 'title' ? 'BY TITLE' : 'BY HAND'
 	);
+	/**
+	 * The Works this selection can join: hidden and visible series never share
+	 * a Work, and a mixed Work takes nothing until HIDE settles it (`addSeries`
+	 * refuses both). Read off the whole selection, not the ticks, and so a
+	 * selection that is itself mixed can join none. An offer's one Work is
+	 * already the one `workOfferFor` found the series could join.
+	 */
+	const joinableWorks = $derived.by(() => {
+		if (offer) return existingWorks;
+		const hidden = books.filter((b) => b.hidden === true).length;
+		if (hidden !== 0 && hidden !== books.length) return [];
+		const want = hidden === 0 ? 'visible' : 'hidden';
+		return existingWorks.filter((w) => w.visibility === want);
+	});
 	/** The INTO choice's list: the answer's own, so a Work never offers a series. */
 	const intoList = $derived(
 		show
 			? []
 			: work
-				? existingWorks.map((w) => ({ id: w.id, title: w.name, books: w.series }))
+				? joinableWorks.map((w) => ({ id: w.id, title: w.name, books: w.series }))
 				: answer === 'volumes'
 					? existingVolumes
 					: existing
