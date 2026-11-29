@@ -18,7 +18,8 @@ import { notTextCount, storeChapter } from './text.ts';
  * are in its language, the language's name, and the runner that reads a batch
  * of pages into blocks (for Japanese, mokuro: `src/lib/server/languages/ja/ocr.ts`).
  *
- * - **Which series:** `series.ocr` 1 always, 0 never, NULL by the pack's rule.
+ * - **Which series:** `series_ocr` per series and pack, 1 always, 0 never, no
+ *   row by the pack's rule.
  *   Never a text kind's: a novel is text already.
  * - **How:** a batch of chapters is written, page by page, into a scratch
  *   folder on the library disk -- never inside the synced folders, which are
@@ -72,9 +73,15 @@ const NOT_TEXT = KINDS.filter((k) => kindFacts(k).medium !== 'text');
 const notTextSql = (alias: string) =>
 	`${alias}.kind IN (${NOT_TEXT.map((k) => `'${k}'`).join(', ')})`;
 
-/** Whether series `alias` is read with the pack's OCR: switched on or off by hand, else by its rule. */
+/** The pack's id as an SQL literal: ids are the registry's own, but quoted all the same. */
+const packSql = (pack: OcrPack) => `'${pack.id.replaceAll("'", "''")}'`;
+
+/**
+ * Whether series `alias` is read with the pack's OCR: switched on or off by
+ * hand (`series_ocr`, migration 83; no row is "by the rule"), else by its rule.
+ */
 export function readsSql(pack: OcrPack, alias = 's'): string {
-	const override = `${alias}.ocr`;
+	const override = `(SELECT o.ocr FROM series_ocr o WHERE o.series_id = ${alias}.id AND o.pack = ${packSql(pack)})`;
 	return `(${override} = 1 OR (${override} IS NULL AND ${notTextSql(alias)} AND ${pack.ocr.matches(alias)}))`;
 }
 
@@ -244,8 +251,14 @@ export function ocrPlace(pack: OcrPack, seriesId: number, now = Date.now()): Ocr
 }
 
 /** The pack's OCR on for a series (it's in the language, unseen), off, or back to by its rule. */
-export function setSeriesOcr(_pack: OcrPack, seriesId: number, on: boolean | null): void {
-	getDb()
-		.prepare(`UPDATE series SET ocr = ? WHERE id = ?`)
-		.run(on === null ? null : on ? 1 : 0, seriesId);
+export function setSeriesOcr(pack: OcrPack, seriesId: number, on: boolean | null): void {
+	const db = getDb();
+	if (on === null)
+		db.prepare(`DELETE FROM series_ocr WHERE series_id = ? AND pack = ?`).run(seriesId, pack.id);
+	// A series that is gone has nothing to switch: the foreign key would refuse the row.
+	else
+		db.prepare(
+			`INSERT INTO series_ocr (series_id, pack, ocr) SELECT id, ?, ? FROM series WHERE id = ?
+			ON CONFLICT (series_id, pack) DO UPDATE SET ocr = excluded.ocr`
+		).run(pack.id, on ? 1 : 0, seriesId);
 }

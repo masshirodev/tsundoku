@@ -1452,7 +1452,6 @@ function placeholderSeriesRow(row: JsonRow, now: number): JsonRow {
 		cover_key: '',
 		cover_at: null,
 		cover_failed_at: null,
-		ocr: null,
 		cover_entry: null,
 		cover_page: null,
 		edition_lang: null,

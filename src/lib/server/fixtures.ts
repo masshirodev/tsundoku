@@ -663,7 +663,9 @@ export function seedSample(db: Database.Database, now = Date.now()): void {
 		{ box: [0.58, 0.72, 0.22, 0.11], vertical: true, lines: ['明後日の十時に、', '東門へ。'] }
 	]);
 	db.transaction(() => {
-		db.prepare(`UPDATE series SET ocr = 1 WHERE id = ?`).run(drawing);
+		db.prepare(`INSERT OR REPLACE INTO series_ocr (series_id, pack, ocr) VALUES (?, 'ja', 1)`).run(
+			drawing
+		);
 		const read = db
 			.prepare(
 				`SELECT id, page_count FROM entries WHERE series_id = ? AND position <= ? ORDER BY position`

@@ -2078,8 +2078,66 @@ const MIGRATIONS: (string | ((conn: Database.Database) => void))[] = [
 	// v82: a film's backdrop: the 16:9 still the film's stage shows
 	// above its collection, kept on the link as the poster is. '' until a link
 	// is made or remade after this migration; the stage draws no picture then.
-	`ALTER TABLE series_tmdb_links ADD COLUMN backdrop_url TEXT NOT NULL DEFAULT '';`
+	`ALTER TABLE series_tmdb_links ADD COLUMN backdrop_url TEXT NOT NULL DEFAULT '';`,
+
+	// v83: OCR's setting per series and language pack (doc/LANGUAGES.md, "OCR"):
+	// `series.ocr` was Japanese's alone, so every value it held moves to pack
+	// `ja`, and a missing row is its NULL, "by the pack's rule". The column goes,
+	// and with it every merge journal's copy of it (`ocrPerPack`).
+	ocrPerPack
 ];
+
+/**
+ * Migration 83: `series.ocr` becomes `series_ocr`, one row per series and pack.
+ * The rule read `ocr = 1` as on, NULL as "by language" and any other value as
+ * off, so a stored 1 stays 1 and every other value is 0: what each one meant.
+ *
+ * Dropping the column would break every UNGROUP of a merge made before this
+ * rung: `season_merges.facts` keeps each absorbed season's whole `series`
+ * row, written back by column name (books.ts, `restoreSeriesRow`,
+ * `placeholderSeriesRow`). So each journal's snapshot loses its `ocr` too,
+ * and a value that was set goes into the snapshot's children as a
+ * `series_ocr` row, which the undo puts back as it puts back any table that
+ * names a series. No index, trigger or view names the column (sqlite_schema,
+ * measured at v82).
+ */
+function ocrPerPack(conn: Database.Database): void {
+	conn.exec(`
+	CREATE TABLE series_ocr (
+		series_id INTEGER NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+		pack TEXT NOT NULL,
+		ocr INTEGER NOT NULL CHECK (ocr IN (0, 1)),
+		PRIMARY KEY (series_id, pack)
+	) WITHOUT ROWID;
+	INSERT INTO series_ocr (series_id, pack, ocr)
+		SELECT id, 'ja', CASE WHEN ocr = 1 THEN 1 ELSE 0 END FROM series WHERE ocr IS NOT NULL;
+	`);
+	type Row = Record<string, unknown>;
+	type Snapshot = { series?: Row; children?: { table: string; rows: Row[] }[] };
+	const journals = conn.prepare(`SELECT series_id, facts FROM season_merges`).all() as {
+		series_id: number;
+		facts: string;
+	}[];
+	const write = conn.prepare(`UPDATE season_merges SET facts = ? WHERE series_id = ?`);
+	for (const j of journals) {
+		const facts = JSON.parse(j.facts) as { snapshots?: Record<string, Snapshot> };
+		let changed = false;
+		for (const [id, snap] of Object.entries(facts.snapshots ?? {})) {
+			if (!snap.series || !('ocr' in snap.series)) continue;
+			const value = snap.series.ocr;
+			delete snap.series.ocr;
+			changed = true;
+			if (value === null || value === undefined) continue;
+			const row = { series_id: Number(snap.series.id ?? id), pack: 'ja', ocr: value === 1 ? 1 : 0 };
+			snap.children ??= [];
+			const group = snap.children.find((g) => g.table === 'series_ocr');
+			if (group) group.rows.push(row);
+			else snap.children.push({ table: 'series_ocr', rows: [row] });
+		}
+		if (changed) write.run(JSON.stringify(facts), j.series_id);
+	}
+	conn.exec(`ALTER TABLE series DROP COLUMN ocr`);
+}
 
 /**
  * Migration 47's first half: `anime` among series.kind's allowed values. SQLite
