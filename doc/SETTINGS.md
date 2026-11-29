@@ -354,7 +354,8 @@ workstation is back.
   not the library ([`NAVIGATION.md`](NAVIGATION.md), "How a back link
   decides"). The page reloads its data after the arrival's check-in, an
   action and its polls, but never once a navigation off it has begun
-  (`refresh()`): SvelteKit's `invalidateAll` takes over a navigation in
+  (`refreshUnlessLeaving`, `src/lib/refresh.ts`, which a backup's progress
+  poll uses too): SvelteKit's `invalidateAll` takes over a navigation in
   flight, so a late answer would cancel the back press that left.
 - **The tablet and phone**: **MORE** at the end of the library's top bar opens
   the sidebar's foot as a sheet ([`LIBRARY.md`](LIBRARY.md)). SETTINGS there

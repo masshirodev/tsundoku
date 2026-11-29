@@ -134,7 +134,11 @@ one step back to IMPORT, and IMPORT's ← LIBRARY one more. IMPORT on the
 preview ends in no redirect: the action answers `{ started: true }` and the
 same entry turns to the progress and then the result as the page polls it, so
 their ← LIBRARY steps back to IMPORT's pick screen, saying BACK; nothing behind
-them is a 404, so they are back links, not "Screens that are gone". HISTORY's
+them is a 404, so they are back links, not "Screens that are gone". The progress
+view's poll stops refreshing once a back step has begun
+(`refreshUnlessLeaving`, `src/lib/refresh.ts`): SvelteKit's `invalidateAll`
+takes over a navigation in flight, so a tick during the step would cancel it
+and redraw the progress with the address already on IMPORT. HISTORY's
 EARLIER → pushes `/history?before=…`, the same path: its ← LIBRARY is then one
 step back to HISTORY's first page, saying BACK, as the browser's back would.
 SETTINGS' section index (on a wide screen) scrolls to the section and replaces

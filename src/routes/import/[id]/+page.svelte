@@ -1,9 +1,9 @@
 <script lang="ts">
 	import HiddenFold from '../HiddenFold.svelte';
 	import { deserialize, enhance } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { backLink } from '$lib/back';
+	import { refreshUnlessLeaving } from '$lib/refresh';
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
 	import {
@@ -67,7 +67,7 @@
 			else next[s.id] = outcome;
 			installing = next;
 		}
-		await invalidateAll();
+		await refreshUnlessLeaving();
 	}
 
 	const shelvesTicked = $derived(
@@ -85,7 +85,8 @@
 	// ---- following a run ---------------------------------------------------------
 	$effect(() => {
 		if (data.view !== 'progress') return;
-		const t = setInterval(() => void invalidateAll(), 1000);
+		// Not once a back step has begun: a tick would cancel it (refresh.ts).
+		const t = setInterval(() => void refreshUnlessLeaving(), 1000);
 		return () => clearInterval(t);
 	});
 

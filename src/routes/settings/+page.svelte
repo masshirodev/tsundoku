@@ -10,10 +10,11 @@
 	import HelpSheet from '$lib/components/help/HelpSheet.svelte';
 	import { onMount } from 'svelte';
 	import { enhance, deserialize } from '$app/forms';
-	import { afterNavigate, invalidateAll, replaceState } from '$app/navigation';
+	import { afterNavigate, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { backLink } from '$lib/back';
-	import { navigating, page } from '$app/state';
+	import { refreshUnlessLeaving } from '$lib/refresh';
+	import { page } from '$app/state';
 	import { MediaQuery } from 'svelte/reactivity';
 	import Band, { clearBandUrl } from '$lib/components/chrome/Band.svelte';
 	import QrCode from '$lib/components/content/QrCode.svelte';
@@ -72,21 +73,6 @@
 	 * what moved, with UNDO. No modal anywhere.
 	 */
 	let { data, form } = $props();
-
-	/**
-	 * Reloads this screen's data, unless a navigation off it has begun: an
-	 * `invalidateAll` then takes SvelteKit's navigation over and cancels it, so
-	 * an answer (the arrival's device check-in, `renew`, a poll) landing after a
-	 * quick back left the address on the library and SETTINGS drawn. A popstate
-	 * moves `location` before any handler runs; a push shows in `navigating`
-	 * once its route is known.
-	 */
-	function refresh(): Promise<void> {
-		const leaving =
-			location.pathname !== page.url.pathname ||
-			(!!navigating.to && navigating.to.route.id !== page.route.id);
-		return leaving ? Promise.resolve() : invalidateAll();
-	}
 	/**
 	 * WEBVIEW (doc/SETTINGS.md, "07 — BROWSE"): the server's view, and, while
 	 * it changes (the engine restarting to take the switch, or Chromium
@@ -163,7 +149,7 @@
 				if (wf !== asked) return;
 				wf = next;
 				// A phone just paired: its row appears in the list below.
-				if (!usedBefore && next.code?.state === 'used') void refresh();
+				if (!usedBefore && next.code?.state === 'used') void refreshUnlessLeaving();
 			} catch {
 				// Not answering for a moment: the next tick tries again.
 			}
@@ -225,7 +211,7 @@
 			if (tv !== before) return;
 			if (next?.code === before?.code && next?.state === before?.state) return;
 			tv = next;
-			if (next?.state === 'used' && before?.state !== 'used') await refresh();
+			if (next?.state === 'used' && before?.state !== 'used') await refreshUnlessLeaving();
 		} catch {
 			// Not answering for a moment: the next tick, or the next focus, asks again.
 		}
@@ -393,7 +379,7 @@
 		const stop = onLocalChange(() => (local = readAll()));
 		// A visit here checks in, so the DEVICES section lists this one as it is now.
 		void syncDevice({ register: true }).then((ok) => {
-			if (ok) void refresh();
+			if (ok) void refreshUnlessLeaving();
 		});
 		return stop;
 	});
@@ -447,7 +433,7 @@
 				headers: { 'x-sveltekit-action': 'true' }
 			});
 			const r = deserialize(await res.text());
-			await refresh();
+			await refreshUnlessLeaving();
 			return r.type === 'success';
 		} catch {
 			return false;
