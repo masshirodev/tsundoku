@@ -176,6 +176,12 @@ the address's hash instead of pushing it ([`SETTINGS.md`](SETTINGS.md),
   CHOOSE ANOTHER (`import/[id]/+page.svelte`), links to IMPORT's pick screen.
   After one of those, each ← is a step back through what was walked, which
   cannot cycle, since no ← pushes.
+- **The other loading outlines' ←** (`WaitingScreen.svelte`, drawn by the
+  root layout while HISTORY's or a person's load is on its way)
+  stay plain links to the library. The screen on its way has no history entry
+  yet, as with the series outline above, so a step back would land one screen
+  too far; were they to follow the series outline, it would be with its `stay`
+  and `entryIsArriving`, not a bare `use:backLink`.
 - **Ways on that are not ←s**: GET STARTED's band, "BACK TO GET STARTED →"
   (`StartTrail.svelte`), and a HELP topic's ← and → to the topic before and
   after (`help/[topic]/+page.svelte`, `nav.near`): links, pushed.
