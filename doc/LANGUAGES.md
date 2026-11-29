@@ -1,13 +1,18 @@
 # Languages
 
 A **language pack** is everything tsundoku needs to look a word up in one
-language: the rules that split text into words, and a dictionary to answer with.
-The reader and the panel never know which pack answered.
+language: the rules that split text into words, a dictionary to answer with,
+and, for a language whose manga is read, the OCR that turns its pages into
+text. The reader, the panel and the series screen never know which pack
+answered.
 
 **Packs ship in the code, dictionaries are data packs**, so a third party adds
 a language with a PR and nobody installs a plugin loader or trusts code from
-outside the repo. This document describes the lookup, and the English pack,
-its first non-Japanese user.
+outside the repo. This document describes the contract (the lookup and the
+OCR), the shared code every pack uses, and the two packs: Japanese (`ja`), the
+worked example of the whole contract, and English (`en`), a lookup with no
+OCR. What is only Japanese (mokuro, JMdict, mining into Kumiko) is in
+[`JAPANESE.md`](JAPANESE.md).
 
 ## The contract
 
@@ -33,8 +38,134 @@ A pack is two functions and a path:
 | `define({…})`   | a tap as `Entry[]`     | on the workstation, behind `GET /api/define` |
 
 `GET /api/define?pack=en&surface=gave&after= up the fight` — `pack` defaults to
-`ja`, so an older reader keeps the answer it has always had. `available: false`
+`ja`, so an older reader keeps the answer it has always had, and a pack the
+workstation does not have answers as the default does. `available: false`
 means that pack's dictionary is not built, and the panel leaves LOOK UP out.
+An ask with nothing to look up (Japanese with no `lemma`) answers no entries
+uncached; every other answer is `private, max-age=86400`.
+
+### Three spellings of one language
+
+A pack's **id** is `ja` or `en` (`PackId`, `src/lib/languages/types.ts`). The
+device picks a book's pack from its **locale**, BCP 47 (`packFor('ja-JP')`).
+The library names the language in words: the `language:japanese` tag and an
+edition's `entries.language` (`src/lib/library/editions.ts`). The pack keeps
+the last mapping once, as its OCR half's `language` (for Japanese,
+`LANGUAGE` in `src/lib/languages/ja/ocr.ts`, which the workstation imports).
+
+## The registries
+
+Both halves list the packs, in the same order, Japanese first.
+
+- **On the device**, `src/lib/languages/index.ts`: each `Pack` has its `id`,
+  its BCP 47 `lang`, the words row's face and size, the dictionary's name,
+  `segment`, `posLabel`, `inflection`, the `query` a tap sends, and `ocr`
+  (`'batch'` or `null`). `packs` is keyed by id; `packFor(locale)` answers a
+  book's pack or null.
+- **On the workstation**, `src/lib/server/languages/index.ts`: each
+  `ServerPack` has its `id`, `available()`, `define(query)` (the query the
+  device's `query()` built; null for an ask with nothing to look up), and its
+  OCR half or `null`. `packById(id)` answers the pack a request names, and the
+  default (`ja`) for none or an unknown one. `GET /api/define` asks it and
+  names no language. `batchPacks()` answers every pack whose OCR runs in
+  batches.
+
+## OCR
+
+A manga page has no text to tap until OCR reads it. The workstation does that
+per pack, with code every pack shares; a pack brings only what is its own.
+
+### What a pack brings
+
+The OCR half (`OcrHalf`, `src/lib/server/ocr/queue.ts`), or `null` for a pack
+with no OCR:
+
+| Field      | Answers                                                                   | `ja`                                                      |
+| ---------- | ------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `mode`     | how its pages are read: `'batch'`, on the timer                           | `'batch'`                                                 |
+| `language` | the library's name for the language (tag value, `entries.language`)       | `'japanese'`                                              |
+| `matches`  | the SQL a series matches when it is in the language (the applies-to rule) | tagged `language:japanese`, or a folder with `(JA)` in it |
+| `runner`   | the runner's name, for the timer's log                                    | `'mokuro'`                                                |
+| `read`     | reads a batch folder (`<entry>/0000.jpg`…) into each entry's pages        | one mokuro run over the batch; its `.mokuro` files        |
+
+`read` answers, per entry id, the pages it read as `{ page, blocks }`, a
+block in the shared shape (`TextBlock`: its box in fractions of the page,
+whether it is vertical, its lines). A chapter it leaves out is marked failed;
+a run that throws fails the whole batch.
+
+### What every pack shares
+
+| Piece                                                       | Where                                             |
+| ----------------------------------------------------------- | ------------------------------------------------- |
+| `TextBlock`, the block under a tap, crop, outlines          | `src/lib/ocr/blocks.ts`                           |
+| the series screen's OCR row (`OcrPlace`, `ocrLines`)        | `src/lib/ocr/place.ts`                            |
+| which series, the queue, the batch, the place in line       | `src/lib/server/ocr/queue.ts`                     |
+| `page_text`, NOT TEXT, UNDO and RESTORE                     | `src/lib/server/ocr/text.ts`                      |
+| which pack reads a series                                   | `src/lib/server/ocr/packs.ts`                     |
+| the timer and its lock (`ocr.lock`)                         | `scripts/ocr.ts`, `src/lib/server/ocr/timer.ts`   |
+| the panel's placement, word cells, the offline lookup queue | `src/lib/languages/panel.ts`, `lookups.ts`        |
+| a chapter's text kept on a device                           | `src/lib/cache/device.ts` (by entry, no language) |
+
+**Which series a pack reads.** `series_ocr` (migration 83) holds one row per
+series and pack: `1` always, `0` never, and no row means "by the pack's rule".
+The shared rule is that override around the pack's `matches`, never for a
+text kind (a novel is text already; the kinds are asked of the registry's
+`medium`, so it is "not text", not "pages"). Before migration 83 the setting
+was one column, `series.ocr`, which only ever meant Japanese: the migration
+moved each value to pack `ja`, and took it out of every merge journal too, so
+a show merged before it still ungroups.
+
+**Which edition.** In a book folded from several languages
+([`EDITIONS.md`](EDITIONS.md)) the pack reads only the edition in its
+`language`.
+
+**When two packs would read one series**, the first in the registry's order
+reads it (`ocrPackOf`), whichever pack asks, and the later pack's queue
+leaves it out (`batchPacks` gives each pack `yieldsTo`, the packs before it),
+so only one pack ever queues its chapters (`entries.ocr_at` is one per
+chapter, not per pack). With one batch pack nobody can see this rule yet; `tests/language-packs.spec.ts` holds it with a second, fake one.
+
+**The timer** (`scripts/ocr.ts`, [`JAPANESE.md`](JAPANESE.md), "The timer")
+names no pack: it takes the lock, asks the registry for every batch pack, and
+runs each one's batches in turn, until none waits or the time is up.
+
+**The image reader** gets `ocr: { pack, done, total }` with its page, where
+`pack` is the id of the pack that reads the series (null: none), and asks the
+device's registry for that pack: its blocks, its NO TEXT YET cell, and the
+panel it opens. A series no pack reads shows none of them.
+
+**The series screen's OCR row** is drawn for every series read in pages, from
+the place in line of the pack that reads it, or, with none, of the pack that
+would (the registry's first): `NOT DETECTED AS JAPANESE` names that pack's
+language, and **OCR** switches that pack on for the series.
+
+## The Japanese pack
+
+The whole contract, with OCR. Its parts, and where each lives:
+
+| Half        | File                                    | What                                                       |
+| ----------- | --------------------------------------- | ---------------------------------------------------------- |
+| device      | `src/lib/languages/index.ts` (`ja`)     | kuromoji through kotoba's `tokenize`; the JMdict query     |
+| device      | `src/lib/languages/ja/panel.ts`         | JMdict's parts of speech, "描いた ← 描く"                  |
+| device      | `src/lib/languages/ja/ocr.ts`           | `LANGUAGE`, and the OCR row in Japanese terms (`japanese`) |
+| workstation | `src/lib/server/languages/ja/dict.ts`   | JMdict through kotoba, folded into `Entry`                 |
+| workstation | `src/lib/server/languages/ja/ocr.ts`    | the rule, mokuro's run, and the shared calls bound to `ja` |
+| workstation | `src/lib/server/languages/ja/mokuro.ts` | mokuro's `.mokuro` format into `{ page, blocks }`          |
+| workstation | `src/lib/server/languages/ja/mining.ts` | lookups logged, candidates, SEND to Kumiko                 |
+
+`src/lib/server/languages/ja/ocr.ts` answers the shared calls with the pack
+already chosen (`ocrQueue(limit)`, `ocrStatus(id)`, `ocrPlace(id)`,
+`setSeriesOcr(id, on)`, `runOcrBatch()`, `storeChapter(id, mokuroPages)`), and
+says `japanese` where the shared place says `reads`: that is the pack's own
+API, the one the Japanese specs call.
+
+Mining stays Japanese: a card is built from JMdict's own entries
+(`lookupJmdict`), and `/words` ranks what was logged with kotoba's Japanese
+rules. The log itself is every pack's: the panel posts each tap to
+`POST /api/lookups` whatever its pack, so an English word read in a book is
+logged too, and kotoba keeps one like "give" as a candidate (a lone "a" it
+drops), listed on `/words` with no meaning, since JMdict has none. It is
+never sent unless approved.
 
 ## The English pack
 
@@ -114,13 +245,27 @@ hand.
 
 ## Adding a language
 
-1. A `segment` for the device (`src/lib/languages/<id>.ts`) and a `define` for
-   the workstation (`src/lib/server/languages/<id>.ts`), both answering the
-   contract's shapes.
-2. A pack builder under `scripts/`, with the licence it is under written in the
+1. A `segment` for the device (`src/lib/languages/<id>.ts`, or a folder
+   `src/lib/languages/<id>/` as Japanese has) and a `define` for the
+   workstation (`src/lib/server/languages/<id>.ts`), both answering the
+   contract's shapes, and the pack's id in `PackId`.
+2. An entry in both registries, in the same place in their order.
+3. A pack builder under `scripts/`, with the licence it is under written in the
    entry's `source`.
-3. A test with a fixture pack, and a `pack:<id>:check` with the numbers it was
+4. A test with a fixture pack, and a `pack:<id>:check` with the numbers it was
    measured at.
+
+For OCR as well:
+
+5. An OCR half on the workstation's entry: the library's name for the
+   language, the SQL a series in it matches, and a runner that reads a batch
+   folder into `{ page, blocks }` per entry (a stand-in runner in its test, as
+   `tests/ocr-db.spec.ts` has for mokuro), and `ocr: 'batch'` on the device's
+   entry. The timer, the queue, the store, NOT TEXT, the reader and the series
+   screen need nothing more.
+6. A pack placed after Japanese in the registry reads only the series
+   Japanese's rule does not take; say in the pack's doc which series those
+   are.
 
 ## In the reader
 
@@ -139,5 +284,8 @@ English and Japanese alike. A manga keeps the tap: a page has no text to select.
 
 - **A pack is placed by hand.** The app doesn't download one, and Browse has
   no dictionary tab.
-- **No OCR** for a language other than Japanese, so a manga in English has no
-  LOOK UP; a pack's words are not mined into flashcards.
+- **No OCR** for a language other than Japanese (English's OCR half is
+  `null`), so a manga in English has no LOOK UP; a pack's words are not mined
+  into flashcards.
+- **OCR runs only in batches on the workstation.** The contract has no other
+  `mode`; a pack whose OCR would run on the device is not something it says.

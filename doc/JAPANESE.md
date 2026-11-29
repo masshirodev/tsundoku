@@ -6,8 +6,13 @@ manga pages into text on the workstation; **lookup** splits text into words
 and finds them in JMdict; **mining** turns looked-up words into cards, only
 when approved.
 
-Japanese is one **language pack** of the lookup; the language-agnostic
-contract, and the English pack, are in [`LANGUAGES.md`](LANGUAGES.md).
+Japanese is the `ja` **language pack**, and the worked example of the whole
+contract: the lookup and the OCR. The contract, the code every pack shares
+(the text blocks, the tap rule, the panel, NOT TEXT, the OCR queue, the batch
+and its lock, the series screen's OCR row) and the English pack are in
+[`LANGUAGES.md`](LANGUAGES.md). This document keeps what is Japanese: kotoba,
+mokuro, JMdict, mining, and the numbers they were measured at. The pack's own
+files are `src/lib/languages/ja/` and `src/lib/server/languages/ja/`.
 
 ## kotoba: the lookup library
 
@@ -29,7 +34,7 @@ JMdict is a database every kotoba app can share: `KOTOBA_JMDICT`, by default
 
 `GET /api/define?lemma=&surface=&reading=` answers a tapped word's entries:
 up to three, common ones first, tried by dictionary form, then as written,
-then as read (`src/lib/server/japanese/dict.ts`). There's no deinflection of
+then as read (`src/lib/server/languages/ja/dict.ts`). There's no deinflection of
 its own: kuromoji's base form already turns 見開かれて into 見開く.
 
 ## OCR
@@ -46,26 +51,32 @@ dialogue reads clean; stylised title lettering doesn't.
 
 ### Which series
 
-`series.ocr`: **1** always, **0** never, **NULL** decides by language: a
-series tagged `language:japanese` (Hentoid's untranslated books), or
-downloaded from a Mihon source whose folder says "(JA)" (`JAPANESE_SQL`,
-`src/lib/server/japanese/ocr.ts`). Novels never: they're text already.
+`series_ocr`, the row for pack `ja` (migration 83): **1** always, **0**
+never, **no row** decides by language: a series tagged `language:japanese`
+(Hentoid's untranslated books), or downloaded from a Mihon source whose folder
+says "(JA)" (the pack's rule, `matches` in
+`src/lib/server/languages/ja/ocr.ts`; the override around it is shared,
+[`LANGUAGES.md`](LANGUAGES.md), "OCR"). Never a novel: it's text already.
+Until migration 83 this was the column `series.ocr`, and every value it held
+is the `ja` row now.
 
 ### How a batch runs
 
-`runOcrBatch` takes the waiting chapters, the series read most recently first
+The shared batch (`runOcrBatch`, `src/lib/server/ocr/queue.ts`) takes the waiting chapters, the series read most recently first
 and each series' chapters in order:
 
 1. each chapter's pages are written as `0000.jpg`, `0001.jpg`… into a
    scratch folder in the data folder (`OCR_SCRATCH`, default
    `TSUNDOKU_HOME/ocr-scratch/batch-<time>/<entry>/`). Never inside the
    synced folders, which are receive-only ([`SYNC.md`](SYNC.md));
-2. mokuro reads the whole batch in one run (`--parent_dir`), so its models
-   load once (~20s), with the Hugging Face hub offline: the models are cached
-   after the first run;
+2. the pack's runner, mokuro, reads the whole batch in one run
+   (`--parent_dir`, `src/lib/server/languages/ja/ocr.ts`), so its models load
+   once (~20s), with the Hugging Face hub offline: the models are cached after
+   the first run;
 3. each `<entry>.mokuro` is stored: `page_text` (migration 19) keeps a page's
    blocks with their boxes in **fractions of the page**, so they fit the page
-   however large it's drawn (`blocksOf`, `src/lib/japanese/ocr.ts`), and
+   however large it's drawn (`blocksOf`, `src/lib/server/languages/ja/mokuro.ts`;
+   stored by `storeChapter`, `src/lib/server/ocr/text.ts`), and
    `entries.ocr_at` marks the chapter read;
 4. the scratch folder and mokuro's `_ocr` cache are removed.
 
@@ -80,9 +91,15 @@ at a time). mokuro 0.2.5 takes no `--disable_html`, whatever its README says
 minutes after boot), `scripts/ocr.ts` (`yarn run ocr`; `-- --batch N` sets the
 chapters per mokuro run) reads batches of 10 until nothing waits or 50 minutes
 pass. A lock in the scratch folder (`ocr.lock`) keeps a second run off the GPU.
-It logs counts, never page text. The service runs from a checkout at the
-installed release's tag, with the data folder's `.env`, and never migrates the
-database (the comments in the unit file say which paths it assumes).
+It logs counts, never page text. It names no language: it asks the registry
+for every pack whose OCR runs in batches, and Japanese is the only one
+([`LANGUAGES.md`](LANGUAGES.md), "OCR"). The service runs from a checkout at
+the installed release's tag, with the data folder's `.env`, and never migrates
+the database (the comments in the unit file say which paths it assumes). So a
+release with a migration makes the timer wait for the app's first start: until
+the app has moved the database, the timer refuses it ([`SERVING.md`](SERVING.md),
+"Who migrates"), as it does for every migration. A release with migration 83,
+the one that moved `series.ocr` to `series_ocr`, is one of them.
 
 ```sh
 ln -s <checkout>/ops/systemd/tsundoku-ocr.{service,timer} ~/.config/systemd/user/
@@ -99,7 +116,7 @@ chapter after it's kept), so lookups work offline.
 ### On the series screen
 
 Under DIRECTION, on the panel ground, for every series that isn't a novel
-(`ocrLines`, `src/lib/japanese/ocr.ts`). The row shows on every manga, manhwa
+(`ocrLines`, `src/lib/ocr/place.ts`). The row shows on every manga, manhwa
 and doujin, not only the ones detected as Japanese, so a series the
 workstation missed can be switched on.
 
@@ -113,8 +130,10 @@ workstation missed can be switched on.
 | Not Japanese | `NOT DETECTED AS JAPANESE`     | `OCR MAKES THE PAGES LOOKUP-READY`, and **OCR** |
 
 "Running" means a run holds `ocr.lock` and this series is first in line
-(`ocrPlace`); without the lock it's only next, and says so. **OCR** sets
-`series.ocr = 1` and the timer takes it from there.
+(`ocrPlace`); without the lock it's only next, and says so. **OCR** writes
+the `ja` row as 1 (`setSeriesOcr`) and the timer takes it from there. The
+words are the shared row's (`src/lib/ocr/place.ts`), and the first line names
+the pack's language: "JAPANESE" is the `ja` pack's.
 
 ## Lookup
 
@@ -132,7 +151,7 @@ learned without paying for it on every page. **BLOCKS** in READING (a Japanese
 series only; this device's, like FIT) makes that ALWAYS or NEVER; a tap on a
 block looks it up either way. The outline is 1px ink with a dark edge each
 side, so it reads on white paper and black art; the block being looked up is
-ringed in the accent (`src/lib/japanese/blocks.ts`, drawn by `PageImage`).
+ringed in the accent (`src/lib/ocr/blocks.ts`, drawn by `PageImage`).
 
 Rings are drawn, and taps hit-tested, in the **drawn image**, not the page's
 box (`PageImage`'s text frame, `data-text-frame`). The two differ whenever
@@ -150,7 +169,7 @@ cell in the top bar, only with the controls up.
 
 `src/lib/components/lookup/LookupPanel.svelte`, shared by both readers. It
 takes the half of the screen away from the block (`placement`,
-`src/lib/japanese/panel.ts`): rising from the bottom for a block in the top
+`src/lib/languages/panel.ts`): rising from the bottom for a block in the top
 half of a portrait screen, hanging from the top otherwise; a 420px column on
 the far side in landscape. On a phone (under 600px) it rises from the bottom
 and the page slides up until the block clears it, and back on close. In
@@ -168,7 +187,7 @@ not what the inflection is called.
 The footer says what was logged: `LOGGED · 3RD LOOKUP` / `7 THIS SESSION`
 (today, the workstation's day); incognito, `NOT LOGGED · NO CANDIDATES` under
 a dashed rule; offline, `LOGGED ON THIS DEVICE`, queued in `localStorage`
-(`tsundoku.lookups`, up to 500, `src/lib/japanese/lookups.ts`) and sent with
+(`tsundoku.lookups`, up to 500, `src/lib/languages/lookups.ts`) and sent with
 their own times when the workstation answers again.
 
 ### NOT TEXT
@@ -263,6 +282,11 @@ marked, and **RETRY SEND** sends them again.
 - `tests/mining-db.spec.ts`: logging (and hidden series refused), candidates,
   SEND against a stand-in Kumiko (sent only with a note id, the rest kept),
   counts.
+- `tests/language-packs.spec.ts`: the registries, `/api/define`'s default,
+  which pack reads a series, the reader's pack, and the timer with no, one and
+  two batch packs.
+- `tests/migrations-db.spec.ts` ("migration 83"): every `series.ocr` kept as
+  the `ja` row, and a show merged before it ungrouping after it.
 - `tests/japanese-flow.e2e.ts`: the seed's Drawing carries three bubbles on
   its read chapters (`src/lib/server/fixtures.ts`). Outlines with the controls,
   a tap on a block, moving and closing the panel, incognito's footer, NOT TEXT
