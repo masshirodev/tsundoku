@@ -140,6 +140,7 @@
 	import { flushLookups } from '$lib/languages/lookups';
 	import LookupPanel from '$lib/components/lookup/LookupPanel.svelte';
 	import { packs } from '$lib/languages';
+	import { readerPackId, type ReaderOcrData } from '$lib/ocr/place';
 	import { between } from '$lib/library/editions';
 	import { registerBack } from '$lib/focus';
 
@@ -1418,7 +1419,12 @@
 	// read on the workstation (doc/LANGUAGES.md, "OCR"; doc/JAPANESE.md). A tap
 	// on one opens the lookup in that pack; every other tap does what it always
 	// did. Kept chapters carry their text for offline.
-	const ocrPack = $derived(data.ocr.pack ? packs[data.ocr.pack] : null);
+	// The page's `ocr`, or a kept copy's from before migration 83 (`readerPackId`).
+	const ocrData: ReaderOcrData = $derived(data.ocr);
+	const ocrPack = $derived.by(() => {
+		const id = readerPackId(ocrData);
+		return id ? packs[id] : null;
+	});
 	let text = $state<{ entry: number; pages: (TextBlock[] | null)[]; lookedUp: number } | null>(
 		null
 	);
@@ -1579,7 +1585,7 @@
 			!atEnd &&
 			mode !== 'vertical' &&
 			(text?.entry !== data.entry.id || text.pages[at] == null)
-			? { done: data.ocr.done, total: data.ocr.total }
+			? { done: ocrData.done, total: ocrData.total }
 			: null
 	);
 

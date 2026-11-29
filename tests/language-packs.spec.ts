@@ -18,6 +18,7 @@ import { ocrQueue, setSeriesOcr, type OcrPack, type PageBlocks } from '$lib/serv
 import { ocrPackOf, readerOcr, seriesOcrPlace } from '$lib/server/ocr/packs';
 import { runTimer } from '$lib/server/ocr/timer';
 import { packs } from '$lib/languages';
+import { readerPackId } from '$lib/ocr/place';
 import type { PackId } from '$lib/languages/types';
 import { GET } from '../src/routes/api/define/+server';
 import { writeEnglishPack } from './helpers/en-pack';
@@ -311,4 +312,14 @@ describe('OCR with more than one pack', () => {
 		expect(late.chapters).toBe(1);
 		expect(order).toEqual(['x1']);
 	}, 30_000);
+});
+
+describe("the image reader's pack", () => {
+	it('is the page’s own, or Japanese for a copy kept before the setting was per pack', () => {
+		// A kept /read/<id>/__data.json from before migration 83 says `japanese`.
+		expect(readerPackId({ japanese: true, done: 1, total: 2 })).toBe('ja');
+		expect(readerPackId({ japanese: false, done: 0, total: 0 })).toBeNull();
+		expect(readerPackId({ pack: 'ja', done: 1, total: 2 })).toBe('ja');
+		expect(readerPackId({ pack: null, done: 0, total: 0 })).toBeNull();
+	});
 });

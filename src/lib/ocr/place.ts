@@ -1,3 +1,5 @@
+import type { PackId } from '../languages/types.ts';
+
 /**
  * Where a series stands with OCR on the workstation (src/lib/server/ocr/),
  * and the series screen's OCR row drawn from it. Pure and the same for every
@@ -62,4 +64,27 @@ export function ocrLines(p: OcrPlace): {
 	return p.running
 		? { a: count, b: `RUNNING ON THE WORKSTATION${next}`, bar: p.done / p.total, offer: false }
 		: { a: count, b: `NEXT ON THE WORKSTATION · EVERY HALF HOUR`, bar: null, offer: false };
+}
+
+/**
+ * The image reader's `ocr` as a device may hold it: the page's own answer
+ * (`{ pack, done, total }`), or, from a copy kept before migration 83, the
+ * Japanese-only one (`{ japanese, done, total }`).
+ */
+export type ReaderOcrData = {
+	pack?: PackId | null;
+	japanese?: boolean;
+	done: number;
+	total: number;
+};
+
+/**
+ * The pack that reads a chapter's pages, from the reader's `ocr`. A device's
+ * kept copy of `/read/<id>/__data.json` from before migration 83 says
+ * `japanese` and has no `pack`, and `src/lib/cache/device.ts` fetches that copy
+ * again only when the chapter's manifest changes: without this, a chapter kept
+ * then would open offline with no blocks and no LOOK UP.
+ */
+export function readerPackId(ocr: ReaderOcrData): PackId | null {
+	return ocr.pack ?? (ocr.japanese ? 'ja' : null);
 }
