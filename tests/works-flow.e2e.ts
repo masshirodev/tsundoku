@@ -1793,8 +1793,8 @@ test('a refused UNDO on the library says why with no selection open', async ({ p
  * through the app as the case above: GROUP's band is up in one tab while the
  * other takes a part out and ends the Work, but here SELECT is pressed before
  * the band's UNDO. The refusal is the band (not the bar's line), and the next
- * form sent -- a bulk HIDE here -- retires it. ✕ then moves the user on
- * without bringing it back; a ✕ pressed with the refusal still drawn is the
+ * form sent -- a bulk HIDE here -- retires it, and ends SELECT without
+ * bringing it back; a ✕ pressed with the refusal still drawn is the
  * case below.
  */
 test('a band’s UNDO refused while a selection is open says so, and the form sent after it retires it', async ({
@@ -1845,8 +1845,8 @@ test('a band’s UNDO refused while a selection is open says so, and the form se
 	db.prepare(`UPDATE series SET hidden = 0, public = 0 WHERE title = 'Dungeon Meshi'`).run();
 	db.close();
 
-	// ✕ moves the user on: neither place repeats it, then or on the next SELECT.
-	await page.getByRole('button', { name: 'Stop selecting' }).click();
+	// The plain HIDE ended SELECT: neither place repeats it, then or on the next SELECT.
+	await expect(page.getByRole('button', { name: 'Stop selecting' })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'SELECT', exact: true })).toBeVisible();
 	await expect(refusal).toHaveCount(0);
 	await expect(page.locator('.lib-band .band')).toHaveCount(0);
