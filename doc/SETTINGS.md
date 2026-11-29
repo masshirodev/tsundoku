@@ -352,7 +352,10 @@ workstation is back.
 - **← LIBRARY** (not on the desktop) goes back the way the browser's back does:
   one step to the screen SETTINGS was opened from, saying BACK when that is
   not the library ([`NAVIGATION.md`](NAVIGATION.md), "How a back link
-  decides").
+  decides"). The page reloads its data after the arrival's check-in, an
+  action and its polls, but never once a navigation off it has begun
+  (`refresh()`): SvelteKit's `invalidateAll` takes over a navigation in
+  flight, so a late answer would cancel the back press that left.
 - **The tablet and phone**: **MORE** at the end of the library's top bar opens
   the sidebar's foot as a sheet ([`LIBRARY.md`](LIBRARY.md)). SETTINGS there
   counts this device's changed rows.
