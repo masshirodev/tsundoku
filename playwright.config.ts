@@ -57,8 +57,8 @@ const DEVICE_IGNORE = [
 	'**/first-read-frame.e2e.ts',
 	'**/help-frame.e2e.ts',
 	'**/unlock-gate.e2e.ts',
-	// Works' two frames make the Work they measure, and end it again: they run
-	// in their own project, after the devices, so no reader sees it (doc/WORKS.md).
+	// Works' frames read or make the Works they measure: they run in their own
+	// project, one worker, at the board's viewport (doc/WORKS.md, "The frames").
 	'**/works-library-frame.e2e.ts',
 	'**/work-screen-frame.e2e.ts',
 	'**/work-end-frame.e2e.ts',
@@ -200,7 +200,7 @@ export default defineConfig({
 				'**/friend-*.e2e.ts',
 				// The TV's own specs run in the `tv` project, whose Chromium has no pointer.
 				'**/tv-*.e2e.ts',
-				// Works' frames make the Work they measure; they run in `works-frame`.
+				// Works' frames measure the seed's Work or make their own; they run in `works-frame`.
 				'**/works-library-frame.e2e.ts',
 				'**/work-screen-frame.e2e.ts',
 				'**/work-end-frame.e2e.ts',
@@ -255,9 +255,9 @@ export default defineConfig({
 			}
 		},
 		{
-			// Works' frames: each seeds a database of its own and
-			// serves the build on its own port, so they need not queue behind
-			// anything. The viewport is the board's own 1280, where the Work
+			// Works' frames: work-screen-frame reads the seed's Work on the shared
+			// preview; the other four seed a database of their own and serve the
+			// build on their own port. The viewport is the board's own 1280, where the Work
 			// screen draws its 440 panel beside the run.
 			name: 'works-frame',
 			testMatch: [

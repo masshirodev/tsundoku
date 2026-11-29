@@ -253,7 +253,7 @@ function factsOf(db: Database.Database, id: number): FactsRow | undefined {
  * so every part is read rather than whichever row the planner returns first;
  * a mixed Work refuses every add until HIDE settles it.
  */
-type WorkVisibility = 'hidden' | 'visible' | 'mixed';
+export type WorkVisibility = 'hidden' | 'visible' | 'mixed';
 
 function workVisibility(db: Database.Database, workId: number): WorkVisibility | null {
 	const rows = db
@@ -605,19 +605,43 @@ export function workRecords(ids: number[]): WorkRecord[] {
 
 /**
  * The Works a GROUP sheet can add to: each name, its moment of making (which the sheet posts back, so an
- * id reused since refuses) and how many series it holds. One query, for the sheet's
+ * id reused since refuses), how many series it holds, and how its parts agree on
+ * visibility (`workVisibility`'s reading, over every part). One query, for the sheet's
  * ADD TO A WORK · N.
+ *
+ * With reveal off a Work whose every part is hidden is not listed at all: a
+ * visible page never names a hidden Work (doc/WORKS.md, "Which Works"). A
+ * mixed Work stays, since its visible parts are drawn and HIDE ALL counts its
+ * every part from here; the sheet alone leaves it out, as `addSeries` refuses
+ * any add to it. A merge's placeholder (`reserve_at` set) is no Work the user
+ * can see, and has no parts to read.
  */
-export type WorkChoice = { id: number; name: string; createdAt: number; series: number };
+export type WorkChoice = {
+	id: number;
+	name: string;
+	createdAt: number;
+	series: number;
+	visibility: WorkVisibility;
+};
 
-export function workChoices(): WorkChoice[] {
-	return getDb()
+export function workChoices(reveal: boolean): WorkChoice[] {
+	const rows = getDb()
 		.prepare(
-			`SELECT w.id, w.name, w.created_at AS createdAt, COUNT(ws.series_id) AS series FROM works w
-				LEFT JOIN work_series ws ON ws.work_id = w.id
-				GROUP BY w.id ORDER BY w.name COLLATE NOCASE, w.id`
+			`SELECT w.id, w.name, w.created_at AS createdAt, COUNT(*) AS series,
+				MIN(${HIDDEN_SQL}) AS allHidden, MAX(${HIDDEN_SQL}) AS anyHidden
+				FROM works w
+				JOIN work_series ws ON ws.work_id = w.id
+				JOIN series s ON s.id = ws.series_id JOIN roots r ON r.id = s.root_id
+				WHERE w.reserve_at IS NULL
+				GROUP BY w.id
+				${reveal ? '' : `HAVING MIN(${HIDDEN_SQL}) = 0`}
+				ORDER BY w.name COLLATE NOCASE, w.id`
 		)
-		.all() as WorkChoice[];
+		.all() as (Omit<WorkChoice, 'visibility'> & { allHidden: number; anyHidden: number })[];
+	return rows.map(({ allHidden, anyHidden, ...w }) => ({
+		...w,
+		visibility: allHidden ? 'hidden' : anyHidden ? 'mixed' : 'visible'
+	}));
 }
 
 /**

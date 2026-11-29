@@ -322,7 +322,13 @@
 	const sheetLists = $state<{
 		existing: { id: number; title: string; books: number }[];
 		existingVolumes: { id: number; title: string; books: number }[];
-		existingWorks: { id: number; name: string; series: number; createdAt: number }[];
+		existingWorks: {
+			id: number;
+			name: string;
+			series: number;
+			createdAt: number;
+			visibility: 'hidden' | 'visible' | 'mixed';
+		}[];
 	}>({ existing: [], existingVolumes: [], existingWorks: [] });
 	/** The read in flight, or done: a sheet waits on it, and a failed read is asked again. */
 	let listsRead: Promise<void> | null = null;

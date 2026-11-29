@@ -30,7 +30,13 @@
 	 * itself (doc/LIBRARY.md, "SELECT across the search").
 	 */
 	type BookOption = { id: number; title: string; books: number };
-	type WorkOption = { id: number; name: string; series: number; createdAt: number };
+	type WorkOption = {
+		id: number;
+		name: string;
+		series: number;
+		createdAt: number;
+		visibility: 'hidden' | 'visible' | 'mixed';
+	};
 
 	let {
 		selecting,

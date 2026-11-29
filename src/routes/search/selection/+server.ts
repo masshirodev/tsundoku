@@ -15,6 +15,6 @@ export const GET: RequestHandler = ({ cookies }) => {
 	return json({
 		existing: seriesOfBooks(reveal),
 		existingVolumes: seriesOfVolumes(reveal),
-		existingWorks: workChoices()
+		existingWorks: workChoices(reveal)
 	});
 };

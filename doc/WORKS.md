@@ -524,6 +524,18 @@ ends the Work it left when one was left behind, with the same facts UNDO reads.
 The create's band names the Work and offers UNDO, on the page the sheet was
 opened from, so making one never replaces the library with the Work's screen.
 
+`ADD TO A WORK · N` counts only the Works this selection can join, because
+`addSeries` refuses the rest: a selection whose every series is hidden is
+offered the hidden Works, one whose every series is visible the visible ones,
+a selection that is itself mixed none, and a mixed Work (one part hidden on
+its own) never, until HIDE settles it. At none the choice is drawn but cannot
+be taken. With reveal off the page is not sent a hidden Work's name at all:
+`workChoices(reveal)`, the one query both the library's load and `/search`'s
+`GET /search/selection` send, leaves out every Work whose parts are all hidden,
+and a merge's placeholder Work in either mode. It keeps a mixed Work, whose
+visible parts the page draws, since the bulk bar's HIDE ALL counts a selected
+Work's every part from the same list; only the sheet leaves it out.
+
 `?/work` is the sheet's own action. It refuses a selection that touches **two
 or more** Works, which is what a whole-shelf SELECT ALL would be, so one Work
 can never swallow another by accident; any caller that does not identify as
@@ -820,7 +832,9 @@ same screen, above it.
   series already in a Work, a browsing record, or a hidden series with reveal
   off; and only Works the series could join (hidden the same way it is, never
   mixed), so a visible series' screen never names a hidden Work, and none
-  that has been answered NOT THIS.
+  that has been answered NOT THIS. The GROUP sheet's own ADD TO A WORK list
+  holds to the same rule ("Making one"): only Works the selection could join,
+  and with reveal off no hidden Work is sent to the page at all.
 - **REVIEW →** opens the GROUP sheet in ADD TO A WORK (`GroupSheet`'s
   `offer`): `INTO <WORK> · AS PART N`, the run numbered and without ticks,
   the newcomer last and ticked, `ADD 1 TO THE WORK` and NOT THIS. It has no

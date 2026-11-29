@@ -31,7 +31,6 @@ import {
 	dismissSuggestion,
 	groupIntoSeries,
 	isBookSql,
-	isReservedWork,
 	mergeSeasons,
 	seriesOfBooks,
 	seriesOfVolumes
@@ -226,7 +225,7 @@ export const load: PageServerLoad = async ({ url, cookies, parent }) => {
 		gone: goneBand(url),
 		// What GROUP can make of a selection (doc/BOOKS.md, "The AS row"): the
 		// Works a selection may move into, and the series' own Work names.
-		existingWorks: workChoices().filter((w) => !isReservedWork(w.id)),
+		existingWorks: workChoices(reveal),
 		// A person's page says the run exists without pulling it in.
 		works: person
 			? worksOnTagPage(
