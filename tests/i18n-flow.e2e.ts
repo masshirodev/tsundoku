@@ -160,7 +160,10 @@ test.describe('a browser that speaks Portuguese', () => {
 			const addSheet = page.getByRole('dialog', { name: 'Group into a series' });
 			// A doujin single opens on ONE SERIES · BOOKS; the Work is chosen.
 			await addSheet.getByRole('radio', { name: /A WORK · SERIES/ }).click();
-			await addSheet.getByRole('radio', { name: /ADD TO A WORK · 1/ }).click();
+			// The count is every Work, the seed's visible one included, though a
+			// hidden single can join only a hidden Work: the sheet's list is not
+			// narrowed to what the add accepts (works.ts, `workChoices`).
+			await addSheet.getByRole('radio', { name: /ADD TO A WORK · \d+/ }).click();
 			await addSheet.getByText('Sakura', { exact: true }).click();
 			await addSheet.getByRole('button', { name: /ADD 1 TO THE WORK/ }).click();
 			await expect(page.locator('.band', { hasText: 'ADICIONADO A SAKURA' })).toBeVisible();

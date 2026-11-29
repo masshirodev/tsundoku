@@ -3,7 +3,7 @@ import { rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Browser, TestInfo } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { expect, hydrated, test } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
 
@@ -17,19 +17,23 @@ import { E2E_TOKEN } from '../playwright.config';
  * silently redraw the screen. That is what this is here to stop; it is not
  * pedantry.
  *
- * Regenerating overwrites the measurements: the Work this file makes, and the
- * hand-written notes at its end, must be added back (doc/WORKS.md).
+ * Regenerating overwrites the measurements: the preamble that serves the seed
+ * and finds its Work, and the hand-written notes at its end, must be added back
+ * (doc/WORKS.md).
  */
 
 /**
- * A Work of its own, and a preview of its own to draw it on. The seeded library
- * has none, and a frame spec that wrote to the shared database would hide two
- * tiles from the flow specs running beside it. So this is
- * `tests/ranobe-flow.e2e.ts`'s arrangement: a seeded database of this file's
- * own, and a preview of the same build on its own port, with a Work made
- * through the app and left there. This preamble is hand-written; regenerating
- * the assertions below drops it (doc/WORKS.md, "The frames").
+ * The seed's Work (`WORK_NAME` in src/lib/server/fixtures.ts): three manga
+ * parts, the second in progress, so the Work is CONTINUE's fourth row on a
+ * fresh seed. CONTINUE draws only four rows, by last read, and on the shared
+ * preview the flow specs read other series while this file runs, which pushes
+ * the Work's row off the four. So the file serves a fresh seed of its own on
+ * its own port, and writes nothing to it (`tests/ranobe-flow.e2e.ts`'s
+ * arrangement); it makes no Work, since the seed has one. This preamble is
+ * hand-written; regenerating the assertions below drops it (doc/WORKS.md,
+ * "The frames").
  */
+const WORK = 'Kamome Tetsudou';
 const pinnedPort = Number(process.env.PLAYWRIGHT_WORKS_PORT);
 const PORT =
 	Number.isInteger(pinnedPort) && pinnedPort > 0 && pinnedPort <= 65535
@@ -51,24 +55,15 @@ const base = `http://localhost:${PORT}`;
 const dbPath = join(tmpdir(), `tsundoku-e2e-works-${process.pid}.sqlite`);
 let server: ChildProcess | null = null;
 
-/** A page of this project's own, signed in as the suite's token signs in. */
-async function signedIn(browser: Browser, info: TestInfo) {
-	const context = await browser.newContext({
-		storageState: info.project.use.storageState as string,
-		baseURL: base
-	});
-	const page = await context.newPage();
-	return { page, close: () => context.close() };
-}
+// Every page here talks to this file's own preview.
+test.use({ baseURL: base });
 
-test.beforeAll(async ({ browser }, info) => {
-	// The hook waits up to 60 s for its own preview to answer, then makes a Work through the app (SELECT, GROUP, a name, CREATE):
-	// past the default 30 s on a loaded box, where the hook ran out, as
-	// `work-end-frame`'s did. Measured at a load of about 30 (the works-frame
-	// project, 3 copies): 4.1-9.8 s. So 60 s for the preview plus 60 s for the
-	// Work. In a hook, test.setTimeout sets the hook's own budget (Playwright's
+test.beforeAll(async () => {
+	// The hook seeds and waits up to 60 s for its own preview to answer: past
+	// the default 30 s on a loaded box, where `work-end-frame`'s hook ran out.
+	// In a hook, test.setTimeout sets the hook's own budget (Playwright's
 	// test.d.ts, "Changing timeout for a beforeAll").
-	test.setTimeout(120_000);
+	test.setTimeout(90_000);
 	rmSync(dbPath, { force: true });
 	execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/seed.ts'], {
 		env: { ...process.env, DATABASE_PATH: dbPath, NODE_NO_WARNINGS: '1' },
@@ -94,36 +89,6 @@ test.beforeAll(async ({ browser }, info) => {
 		}
 	}
 	if (!up) throw new Error('the works preview never answered');
-
-	// Two in progress and among the seed's newest reads, so the Work is near
-	// the top of CONTINUE. They are only this file's: the database is its own.
-	const { page, close } = await signedIn(browser, info);
-	await page.goto('/');
-	// A page of this file's own context: its `goto` is Playwright's, with
-	// none of the fixtures' hydration wait, and SELECT pressed before the
-	// page hydrated did nothing, so GROUP never came (the hook ran out its
-	// 120 s under load).
-	await hydrated(page);
-	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
-	const tile = (title: string) =>
-		page.locator('.grid .tile').filter({
-			has: page.locator('.title', { hasText: new RegExp(`^${title}$`) })
-		});
-	for (const title of ["Omniscient Reader's Viewpoint", 'Hoshi no Umi no Tabibito'])
-		await tile(title).locator('.open').click();
-	// The AS sheet is how a Work is made: GROUP, A WORK, a name, CREATE.
-	await page.getByRole('button', { name: 'GROUP', exact: true }).click();
-	const sheet = page.getByRole('dialog', { name: 'Group into a series' });
-	await expect(sheet).toBeVisible();
-	await sheet.getByRole('radio', { name: /A WORK · SERIES/ }).click();
-	await sheet.getByRole('textbox', { name: 'Work name' }).fill('Frame Run');
-	await sheet.getByRole('button', { name: /CREATE WORK/ }).click();
-	await expect(page.locator('.band', { hasText: 'FRAME RUN IS A WORK' })).toBeVisible();
-	await page.locator('.grid .tile.work', { hasText: 'Frame Run' }).click();
-	await page.waitForURL(/\/work\/\d+/);
-	workId = Number(/\/work\/(\d+)/.exec(page.url())?.[1]);
-	await close();
-	expect(workId).toBeGreaterThan(0);
 });
 
 test.afterAll(() => {
@@ -132,7 +97,14 @@ test.afterAll(() => {
 	rmSync(dbPath, { force: true });
 });
 
-let workId = 0;
+/** The seed's Work's id, read off the library: its tile opens /work/N. */
+async function seededWorkId(page: Page): Promise<number> {
+	await page.goto('/');
+	await hydrated(page);
+	await page.locator('.grid .tile.work', { hasText: WORK }).click();
+	await page.waitForURL(/\/work\/\d+/);
+	return Number(/\/work\/(\d+)/.exec(page.url())?.[1]);
+}
 
 const SEL = {
 	tile: '.grid .tile.work',
@@ -143,7 +115,7 @@ const SEL = {
 };
 
 test('The library with Works: tile matches the design', async ({ page }) => {
-	await page.goto(`${base}/`);
+	await page.goto('/');
 	await expect(page.locator(SEL.tile).first()).toBeVisible();
 
 	const tileStyle = await page
@@ -173,7 +145,7 @@ test('The library with Works: tile matches the design', async ({ page }) => {
 });
 
 test('The library with Works: foot matches the design', async ({ page }) => {
-	await page.goto(`${base}/`);
+	await page.goto('/');
 	await expect(page.locator(SEL.foot).first()).toBeVisible();
 
 	const footStyle = await page
@@ -201,7 +173,7 @@ test('The library with Works: foot matches the design', async ({ page }) => {
 });
 
 test('The library with Works: footLabel matches the design', async ({ page }) => {
-	await page.goto(`${base}/`);
+	await page.goto('/');
 	await expect(page.locator(SEL.footLabel).first()).toBeVisible();
 
 	const footLabelStyle = await page
@@ -217,15 +189,17 @@ test('The library with Works: footLabel matches the design', async ({ page }) =>
 });
 
 test('A Work’s CONTINUE row opens its Work, as its tile does', async ({ page }) => {
-	await page.goto(`${base}/`);
-	const band = page.locator('.cont .row.work').first().locator('a.band');
+	const workId = await seededWorkId(page);
+	expect(workId).toBeGreaterThan(0);
+	await page.goto('/');
+	const band = page.locator('.cont .row.work', { hasText: WORK }).locator('a.band');
 	await expect(band).toHaveAttribute('href', `/work/${workId}`);
 	await band.click();
 	await page.waitForURL(`**/work/${workId}`);
 });
 
 test('The library with Works: continueRow matches the design', async ({ page }) => {
-	await page.goto(`${base}/`);
+	await page.goto('/');
 	await expect(page.locator(SEL.continueRow).first()).toBeVisible();
 
 	const continueRowStyle = await page
@@ -257,7 +231,7 @@ test('The library with Works: continueRow matches the design', async ({ page }) 
 });
 
 test('The library with Works: continueText matches the design', async ({ page }) => {
-	await page.goto(`${base}/`);
+	await page.goto('/');
 	await expect(page.locator(SEL.continueText).first()).toBeVisible();
 
 	const continueTextStyle = await page
@@ -286,7 +260,7 @@ test('The library with Works: continueText matches the design', async ({ page })
 test('The library with Works: the tile stands two hairline frames behind the cover', async ({
 	page
 }) => {
-	await page.goto(`${base}/`);
+	await page.goto('/');
 	const shadow = await page
 		.locator('.grid .tile.work .frames')
 		.first()

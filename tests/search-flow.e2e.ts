@@ -426,7 +426,8 @@ test.describe('SELECT ALL past one page', () => {
 		})();
 		try {
 			const { out, n } = await selectAllHeld(page);
-			await expect(page.locator('.tile.work')).toHaveCount(1);
+			// This Work's tile, beside the seed's own (fixtures.ts, `WORK_NAME`).
+			await expect(page.locator('.tile.work', { hasText: '0 Run' })).toHaveCount(1);
 			await page.getByRole('toolbar').getByRole('button', { name: 'HIDE', exact: true }).click();
 			const ask = page.getByRole('dialog', { name: 'Hide' });
 			await expect(ask).toHaveCount(0);

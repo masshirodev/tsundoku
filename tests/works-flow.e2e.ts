@@ -8,6 +8,7 @@ import Database from 'better-sqlite3';
 import { expect, readerReady, test } from './helpers/hydrated';
 import { E2E_TOKEN } from '../playwright.config';
 import { revealOn as revealContext } from './helpers/reveal';
+import { WORK_NAME, WORK_ROWS } from '../src/lib/server/fixtures';
 
 /**
  * The Works flow end to end (doc/WORKS.md): browsing shows
@@ -18,15 +19,16 @@ import { revealOn as revealContext } from './helpers/reveal';
  * tiles off the grid while it exists: a spec that finds a series by its grid
  * tile, running beside this file on the shared database, would time out
  * (tests/reader-flow.e2e.ts's `seriesId()` is the arrangement that fails). So
- * this runs on the seed's own arrangement, as the works frames do
- * (tests/works-library-frame.e2e.ts): a seeded database of its own and a
- * preview of the same build on its own port, which no other spec sees. No title
- * has to be kept from anyone, and a case that fails halfway leaves the suite's
- * database as it was.
+ * this runs as the end, group and row frames do (tests/work-end-frame.e2e.ts):
+ * a seeded database of its own and a preview of the same build on its own
+ * port, which no other spec sees. No title has to be kept from anyone, and a
+ * case that fails halfway leaves the suite's database as it was. That seed
+ * holds the seed's own Work (fixtures.ts, `WORK_ROWS`), so every case's Work
+ * stands beside it.
  *
  * A case that changes a series still puts the value back: this file is also
  * the proof that a Work's grouping, name, rating and FAV end where they
- * started.
+ * started, and its last case proves the seed's Work does.
  */
 // Measured, not guessed (doc/TESTING.md, "Load"): alone at a load
 // average of 15-31 the slowest case took 17.7 s, and in whole loaded runs two
@@ -105,6 +107,13 @@ test.afterAll(() => {
 // seed.
 
 const workTile = (page: Page, name: string) => page.locator('.grid .tile.work', { hasText: name });
+/**
+ * The Work tiles the cases made: every one but the seed's own (fixtures.ts,
+ * `WORK_NAME`), which stands beside them all and which the file's last case
+ * proves is as it began.
+ */
+const caseWorkTiles = (page: Page) =>
+	page.locator('.grid .tile.work').filter({ hasNotText: WORK_NAME });
 
 /** A series tile by its exact title: "Kaori Mama" is a prefix of two others. */
 const tileByTitle = (page: Page, title: string) =>
@@ -226,8 +235,8 @@ test('a Work is one tile, one CONTINUE row, and a screen of its own', async ({ p
 	// The parts are not tiles of their own.
 	await expect(page.locator('.grid .tile', { hasText: 'Kusuriya' })).toHaveCount(0);
 
-	// One CONTINUE row for the run, never one per part.
-	const cont = page.locator('.cont .row.work');
+	// One CONTINUE row for the run, never one per part (the seed's Work has its own).
+	const cont = page.locator('.cont .row.work', { hasText: 'Drawing Run' });
 	await expect(cont).toHaveCount(1);
 	await expect(cont).toContainText('WORK · PART 1');
 	await expect(cont).toContainText('CH. 41');
@@ -285,7 +294,7 @@ test('ORDER reorders the run, TAKE OUT of the second-to-last ends the Work, and 
 	const ended = page.locator('.band', { hasText: 'ISEKAI IS NO LONGER A WORK' });
 	await expect(ended).toBeVisible();
 	await expect(ended).toContainText('ONE SERIES WAS LEFT');
-	await expect(page.locator('.grid .tile.work')).toHaveCount(0);
+	await expect(caseWorkTiles(page)).toHaveCount(0);
 
 	// The library replaced the dead Work in history: BACK lands on the library,
 	// never on /work/N (doc/NAVIGATION.md, "Screens that are gone"). Forward
@@ -481,7 +490,7 @@ test('a hidden Work is the same 404 as one that does not exist', async ({ page }
 	await page.goto(hiddenWork);
 	await page.getByRole('button', { name: 'UNGROUP' }).click();
 	await page.getByRole('button', { name: 'HIDE AGAIN' }).click();
-	await expect(page.locator('.grid .tile.work')).toHaveCount(0);
+	await expect(caseWorkTiles(page)).toHaveCount(0);
 });
 
 test('page two of the grid is the same list as page one: a Work once, never its parts', async ({
@@ -562,9 +571,11 @@ test('SELECT ALL takes a Work’s every part, so a bulk HIDE asks and hides the 
 	// The tile is checked only when every part is selected. The manhwa part is
 	// not on this shelf, so an old series-only read never selected it and the
 	// tile stayed unchecked while HIDE took one part.
-	const tile = page.locator('.grid .tile.work');
+	// The seed's Work is on the manga shelf too, and SELECT ALL took it as well.
+	const tile = workTile(page, 'Cover Run');
 	await expect(tile).toHaveCount(1);
 	await expect(tile.locator('.open')).toHaveAttribute('aria-pressed', 'true');
+	await expect(workTile(page, WORK_NAME).locator('.open')).toHaveAttribute('aria-pressed', 'true');
 	// SELECT ALL selected the Work's every part -- the tile is checked only
 	// when all of them are. HIDE acts on the selection, and a part of a Work
 	// asks first.
@@ -581,20 +592,17 @@ test('SELECT ALL takes a Work’s every part, so a bulk HIDE asks and hides the 
 	await page.locator('.band').getByRole('button', { name: 'UNDO' }).click();
 	// UNDO ended the selection, and the Work is one tile again with nothing hidden.
 	await expect(tile).toBeVisible();
-	await expect(page.locator('.grid .tile.work')).toHaveCount(1);
+	await expect(caseWorkTiles(page)).toHaveCount(1);
 	// Hide it again, for real this time: with reveal off the Work is the 404 a
 	// missing id is.
 	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
-	await page.locator('.grid .tile.work').locator('.open').click();
-	await expect(page.locator('.grid .tile.work').locator('.open')).toHaveAttribute(
-		'aria-pressed',
-		'true'
-	);
+	await tile.locator('.open').click();
+	await expect(tile.locator('.open')).toHaveAttribute('aria-pressed', 'true');
 	await page.getByRole('button', { name: 'HIDE', exact: true }).click();
 	await expect(hide).toBeVisible();
 	await hide.getByRole('button', { name: /HIDE ALL 2/ }).click();
 	await expect(page.locator('.band', { hasText: 'HIDDEN · THE WORK, WHOLE' })).toBeVisible();
-	await expect(page.locator('.grid .tile.work')).toHaveCount(0);
+	await expect(caseWorkTiles(page)).toHaveCount(0);
 	const res = await page.goto(work);
 	expect(res?.status()).toBe(404);
 
@@ -605,7 +613,7 @@ test('SELECT ALL takes a Work’s every part, so a bulk HIDE asks and hides the 
 	await expect(page).toHaveURL('/');
 	await page.goto('/?shelf=k:manga');
 	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
-	const revealed = page.locator('.grid .tile.work');
+	const revealed = workTile(page, 'Cover Run');
 	await revealed.locator('.open').click();
 	// UNHIDE on a part of a Work shows the Work whole.
 	await page.getByRole('button', { name: 'UNHIDE' }).click();
@@ -615,7 +623,7 @@ test('SELECT ALL takes a Work’s every part, so a bulk HIDE asks and hides the 
 	await revealed.click();
 	await endWork(page);
 	await page.getByRole('button', { name: 'HIDE AGAIN' }).click();
-	await expect(page.locator('.grid .tile.work')).toHaveCount(0);
+	await expect(caseWorkTiles(page)).toHaveCount(0);
 });
 
 /** Loads every page of the grid, so a refill is the only list request left. */
@@ -881,7 +889,7 @@ test('GROUP AS A WORK from the library: the AS row, the name, the band and UNDO'
 
 	// UNDO takes the Work apart again, and both tiles come back.
 	await band.getByRole('button', { name: 'UNDO' }).click();
-	await expect(page.locator('.grid .tile.work')).toHaveCount(0);
+	await expect(caseWorkTiles(page)).toHaveCount(0);
 	await expect(tileByTitle(page, 'Onsen Ryokan no Yoru')).toBeVisible();
 	await page.getByRole('button', { name: 'HIDE AGAIN' }).click();
 	await expect(page.getByText('HIDDEN SHOWN')).toHaveCount(0);
@@ -916,7 +924,7 @@ test('a person’s page groups its series into a Work, and says the run without 
 	await row.click();
 	await page.waitForURL(/\/work\/\d+/);
 	await page.getByRole('button', { name: 'UNGROUP' }).click();
-	await expect(page.locator('.grid .tile.work')).toHaveCount(0);
+	await expect(caseWorkTiles(page)).toHaveCount(0);
 	await page.goto(circle);
 	await page.waitForLoadState('networkidle');
 	await expect(page.locator('.work-row')).toHaveCount(0);
@@ -935,7 +943,8 @@ test('ADD TO A WORK puts a series at the end, and IN <WORK> · MOVES HERE moves 
 		'aria-checked',
 		'true'
 	);
-	await sheet.getByRole('radio', { name: /ADD TO A WORK · 1/ }).click();
+	// Isekai and the seed's own Work.
+	await sheet.getByRole('radio', { name: /ADD TO A WORK · 2/ }).click();
 	await sheet.getByText('Isekai', { exact: true }).click();
 	await sheet.getByRole('button', { name: /ADD 1 TO THE WORK/ }).click();
 	const band = page.locator('.band', { hasText: 'ADDED TO ISEKAI' });
@@ -1102,7 +1111,7 @@ test('a Work control refused for a Work that moved on re-reads the screen, and t
 	await expect(other.locator('.run .part').nth(0)).toContainText('Isekai Yakkyoku');
 	await other.close();
 
-	// Done with it: the seed has no Work.
+	// Done with it: only the seed's own Work stays.
 	await page.goto(`/work/${workId}`);
 	await endWork(page);
 });
@@ -1241,7 +1250,7 @@ test('a selection that touches two Works is refused: SELECT ALL cannot collapse 
 	await sheet.getByRole('button', { name: /CREATE WORK/ }).click();
 	await expect(sheet.locator('.refused')).toContainText('A WORK KEEPS ITS PARTS');
 	// Both Works are still one tile each, untouched.
-	await expect(page.locator('.grid .tile.work')).toHaveCount(2);
+	await expect(caseWorkTiles(page)).toHaveCount(2);
 	await sheet.getByRole('button', { name: 'CANCEL' }).click();
 
 	// Done with them.
@@ -1648,7 +1657,7 @@ test('UNDO of a TAKE OUT refuses once the series has joined another Work, and le
 	expect(await partIds(other, `/work/${otherId}`)).toHaveLength(2);
 	await expect(other.locator('.run .part', { hasText: 'Isekai Ojisan' })).toHaveCount(1);
 
-	// Put both back: the seed has no Work.
+	// Put both back: only the seed's own Work stays.
 	await endWork(other);
 	await page.goto(`/work/${runId}`);
 	await endWork(page);
@@ -1703,11 +1712,12 @@ test('every library action that hides by id takes a part’s Work whole, both wa
 test('a bulk HIDE over two Works says 2 WORKS, WHOLE and keeps the loose series apart', async ({
 	page
 }) => {
+	// The seed's own Work, three manga, is the second: the case makes one.
 	await makeWork(page, ['Isekai Ojisan', 'Isekai Yakkyoku'], 'First Run');
-	await makeWork(page, ['Sousou no Frieren', 'Dungeon Meshi'], 'Second Run');
 	// SELECT ALL over the manga shelf: two Works, and the shelf's series in none.
 	await page.goto('/?shelf=k:manga');
 	await expect(page.locator('.grid .tile.work')).toHaveCount(2);
+	await expect(workTile(page, WORK_NAME)).toHaveCount(1);
 	const loose = await page.locator('.grid .tile:not(.work)').count();
 	expect(loose).toBeGreaterThan(0);
 	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
@@ -1716,28 +1726,28 @@ test('a bulk HIDE over two Works says 2 WORKS, WHOLE and keeps the loose series 
 	const hide = page.getByRole('dialog', { name: 'Hide' });
 	await expect(hide).toContainText('PART OF 2 WORKS');
 	await hide.getByRole('button', { name: /HIDE ALL \d+/ }).click();
-	// One band for two Works: their count in the title, their four series in
+	// One band for two Works: their count in the title, their five series in
 	// the detail, and the loose series named apart rather than counted in.
 	const band = page.locator('.band', { hasText: 'HIDDEN · 2 WORKS, WHOLE' });
 	await expect(band).toBeVisible();
 	await expect(band).toContainText(
-		`4 SERIES · ${loose} MORE ON ${loose === 1 ? 'ITS' : 'THEIR'} OWN · SHOWN AGAIN BY UNDO`
+		`${2 + WORK_ROWS.length} SERIES · ${loose} MORE ON ${loose === 1 ? 'ITS' : 'THEIR'} OWN · SHOWN AGAIN BY UNDO`
 	);
 	await expect(page.locator('.band', { hasText: 'THE WORK, WHOLE' })).toHaveCount(0);
 
-	// UNDO shows everything again; then both Works end, and the seed is back.
+	// UNDO shows everything again, the seed's Work with it; then First Run
+	// ends, and the seed is back (the file's last case checks its Work).
 	await band.getByRole('button', { name: 'UNDO' }).click();
 	await expect(page.locator('.grid .tile.work')).toHaveCount(2);
+	await expect(workTile(page, WORK_NAME)).toHaveCount(1);
 	await expect(page.locator('.grid .tile:not(.work)')).toHaveCount(loose);
-	for (const name of ['First Run', 'Second Run']) {
-		await page.goto('/?shelf=k:manga');
-		await openWork(page, name);
-		// Not endWork: it waits for a grid with no Work, and the other is still one.
-		await page.getByRole('button', { name: 'UNGROUP' }).click();
-		await expect(page).toHaveURL(/band=ungrouped/);
-	}
 	await page.goto('/?shelf=k:manga');
-	await expect(page.locator('.grid .tile.work')).toHaveCount(0);
+	await openWork(page, 'First Run');
+	await page.getByRole('button', { name: 'UNGROUP' }).click();
+	await expect(page).toHaveURL(/band=ungrouped/);
+	await page.goto('/?shelf=k:manga');
+	await expect(caseWorkTiles(page)).toHaveCount(0);
+	await expect(workTile(page, WORK_NAME)).toHaveCount(1);
 });
 
 /**
@@ -1927,7 +1937,8 @@ test('a refusal over the bulk bar goes with ✕, and is not drawn as a library b
 	await select(page, ['Dungeon Meshi']);
 	await page.getByRole('button', { name: 'GROUP', exact: true }).click();
 	const sheet = groupSheet(page);
-	await sheet.getByRole('radio', { name: /ADD TO A WORK · 1/ }).click();
+	// Stale Run and the seed's own Work.
+	await sheet.getByRole('radio', { name: /ADD TO A WORK · 2/ }).click();
 	await sheet.getByText('Stale Run', { exact: true }).click();
 
 	const other = await context.newPage();
@@ -2031,7 +2042,7 @@ test('a Work cannot be made of a hidden series and a visible one', async ({ page
 		/HIDDEN AND VISIBLE SERIES CAN.T SHARE A WORK/
 	);
 	await expect(sheet).toBeVisible();
-	await expect(page.locator('.grid .tile.work')).toHaveCount(0);
+	await expect(caseWorkTiles(page)).toHaveCount(0);
 	await sheet.getByRole('button', { name: 'CANCEL' }).click();
 	await page.getByRole('button', { name: 'Stop selecting' }).click();
 	await page.getByRole('button', { name: 'HIDE AGAIN' }).click();
@@ -2345,4 +2356,48 @@ test('one Work end to end: a person’s page groups three, part 1 read to its en
 	await tagSeries(page, second, artist, false);
 	await page.goto(person);
 	await expect(page.locator('.grid li', { hasText: first })).toHaveCount(0);
+});
+
+/**
+ * The file's proof that every case put the seed back, for the seed's own Work
+ * (fixtures.ts, `WORK_ROWS`): cases beside it group, hide, take out, rate and
+ * select across the whole library, and a case that reached it and left it
+ * changed would show here. It must exist, with its name, its parts and their
+ * order, and be the only Work left: every case's own Work is ended.
+ */
+test('the seed’s Work ends where it started: its name, its three parts in order, and no other Work', async ({
+	page
+}) => {
+	const db = new Database(dbPath, { readonly: true });
+	const left = db.prepare(`SELECT id, name, order_mode AS mode FROM works ORDER BY id`).all() as {
+		id: number;
+		name: string;
+		mode: string;
+	}[];
+	const parts = db
+		.prepare(
+			`SELECT s.title, ws.position, s.hidden, s.rating, s.favourite FROM work_series ws
+			JOIN series s ON s.id = ws.series_id WHERE ws.work_id = ? ORDER BY ws.position`
+		)
+		.all(left[0]?.id ?? 0);
+	db.close();
+	expect(left.map((w) => [w.name, w.mode])).toEqual([[WORK_NAME, 'hand']]);
+	expect(parts).toEqual(
+		WORK_ROWS.map((r, i) => ({
+			title: r.title,
+			position: i + 1,
+			hidden: 0,
+			rating: r.rating,
+			favourite: r.favourite ? 1 : 0
+		}))
+	);
+
+	// And the app draws it so: one Work tile, and its screen holds the three.
+	await page.goto('/');
+	await expect(page.locator('.grid .tile.work')).toHaveCount(1);
+	await openWork(page, WORK_NAME);
+	await expect(page.locator('.ident h1')).toHaveText(WORK_NAME);
+	await expect(page.locator('.run .part')).toHaveCount(WORK_ROWS.length);
+	for (const [i, r] of WORK_ROWS.entries())
+		await expect(page.locator('.run .part').nth(i)).toContainText(r.title);
 });

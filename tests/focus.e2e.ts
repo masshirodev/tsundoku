@@ -59,6 +59,9 @@ async function gridFocus(page: import('@playwright/test').Page): Promise<Focused
 	throw new Error('the arrows never reached the grid');
 }
 
+/** A library tile's focus: a series', or a Work's (the seed has one), which the walk may cross. */
+const inGrid = (id: string | null) => /^(series|work)-/.test(id ?? '');
+
 /** Walk the grid, keyboard only, until the named series is focused. */
 async function walkTo(page: import('@playwright/test').Page, title: string): Promise<Focused> {
 	// The target's own rect, so the walk goes to its row and then along it
@@ -80,13 +83,13 @@ async function walkTo(page: import('@playwright/test').Page, title: string): Pro
 	// us, so a horizontal step never leaves the row before it is reached.
 	for (let step = 0; step < 40 && now.top < target.top; step++) {
 		const down = await press(page, 'ArrowDown');
-		if (down.id === now.id || !down.id?.startsWith('series-')) break;
+		if (down.id === now.id || !inGrid(down.id)) break;
 		now = down;
 	}
 	for (let step = 0; step < 40 && now.id !== target.id; step++) {
 		const key = now.left < target.left ? 'ArrowRight' : 'ArrowLeft';
 		const next = await press(page, key);
-		if (next.id === now.id || !next.id?.startsWith('series-')) break;
+		if (next.id === now.id || !inGrid(next.id)) break;
 		now = next;
 	}
 	if (now.id !== target.id) throw new Error(`could not reach ${title} with the arrows`);

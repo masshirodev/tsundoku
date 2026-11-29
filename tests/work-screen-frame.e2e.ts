@@ -1,11 +1,5 @@
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
-import { rmSync } from 'node:fs';
-import { createServer, type AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import type { Browser, TestInfo } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { expect, hydrated, test } from './fixtures';
-import { E2E_TOKEN } from '../playwright.config';
 
 /**
  * The Work screen, in a real browser.
@@ -17,123 +11,28 @@ import { E2E_TOKEN } from '../playwright.config';
  * silently redraw the screen. That is what this is here to stop; it is not
  * pedantry.
  *
- * Regenerating overwrites the measurements: the Work this file makes, and the
- * hand-written notes at its end, must be added back (doc/WORKS.md).
+ * Regenerating overwrites the measurements: the lookup of the seed's Work, and
+ * the hand-written notes at its end, must be added back (doc/WORKS.md).
  */
 
 /**
- * A Work of its own, and a preview of its own to draw it on. The seeded library
- * has none, and a frame spec that wrote to the shared database would hide two
- * tiles from the flow specs running beside it. So this is
- * `tests/ranobe-flow.e2e.ts`'s arrangement: a seeded database of this file's
- * own, and a preview of the same build on its own port, with a Work made
- * through the app and left there. This preamble is hand-written; regenerating
- * the assertions below drops it (doc/WORKS.md, "The frames").
+ * The seed's Work (`WORK_NAME` in src/lib/server/fixtures.ts), on the shared
+ * preview every project reads: three manga parts, read through, in progress
+ * and unstarted. Nothing here writes (RENAME and UNGROUP are measured, never
+ * pressed), so the file needs no database of its own. This lookup is
+ * hand-written; regenerating the assertions below drops it (doc/WORKS.md,
+ * "The frames").
  */
-const pinnedPort = Number(process.env.PLAYWRIGHT_WORKS_PORT);
-const PORT =
-	Number.isInteger(pinnedPort) && pinnedPort > 0 && pinnedPort <= 65535
-		? pinnedPort
-		: // Nothing outside this file needs the number: it seeds its own database
-			// and serves it here. `PLAYWRIGHT_WORKS_PORT` pins the port when the
-			// gate assigns one; unset, the OS hands out a free one, so the repo's
-			// own `npx playwright test` can run the file (doc/WORKS.md, "The
-			// frames"). A literal default is what two concurrent runs collide on.
-			await new Promise<number>((resolve, reject) => {
-				const probe = createServer();
-				probe.once('error', reject);
-				probe.listen(0, '127.0.0.1', () => {
-					const { port } = probe.address() as AddressInfo;
-					probe.close(() => resolve(port));
-				});
-			});
-const base = `http://localhost:${PORT}`;
-const dbPath = join(tmpdir(), `tsundoku-e2e-works-${process.pid}.sqlite`);
-let server: ChildProcess | null = null;
+const WORK = 'Kamome Tetsudou';
 
-/** A page of this project's own, signed in as the suite's token signs in. */
-async function signedIn(browser: Browser, info: TestInfo) {
-	const context = await browser.newContext({
-		storageState: info.project.use.storageState as string,
-		baseURL: base
-	});
-	const page = await context.newPage();
-	return { page, close: () => context.close() };
-}
-
-test.beforeAll(async ({ browser }, info) => {
-	// The hook waits up to 60 s for its own preview to answer, then makes a Work through the app:
-	// past the default 30 s on a loaded box, where the hook ran out, as
-	// `work-end-frame`'s did.
-	// Measured at a load of about 30 (the works-frame project, 3
-	// copies): 5.8-7.1 s. So 60 s for the preview plus 60 s for the Work. In a hook, test.setTimeout sets the
-	// hook's own budget (Playwright's test.d.ts, "Changing timeout for a
-	// beforeAll").
-	test.setTimeout(120_000);
-	rmSync(dbPath, { force: true });
-	execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/seed.ts'], {
-		env: { ...process.env, DATABASE_PATH: dbPath, NODE_NO_WARNINGS: '1' },
-		stdio: 'pipe'
-	});
-	server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {
-		env: {
-			...process.env,
-			DATABASE_PATH: dbPath,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			TSUNDOKU_ANILIST: 'off',
-			LIBRARY_ROOT: join(tmpdir(), `tsundoku-e2e-works-empty-${process.pid}`),
-			TSUNDOKU_HOME: join(tmpdir(), `tsundoku-e2e-works-home-${process.pid}`)
-		},
-		stdio: 'ignore'
-	});
-	let up = false;
-	for (let i = 0; i < 120 && !up; i++) {
-		try {
-			up = (await fetch(`${base}/`, { redirect: 'manual' })).status > 0;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	if (!up) throw new Error('the works preview never answered');
-
-	// Two in progress and among the seed's newest reads, so the Work is near
-	// the top of CONTINUE. They are only this file's: the database is its own.
-	const { page, close } = await signedIn(browser, info);
+/** Opens the seed's Work from its library tile, as a reader would. */
+async function openSeededWork(page: Page): Promise<void> {
 	await page.goto('/');
-	// A page of this file's own context: its `goto` is Playwright's, with
-	// none of the fixtures' hydration wait, and SELECT pressed before the
-	// page hydrated did nothing, so GROUP never came (the hook ran out its
-	// 120 s on a loaded box).
 	await hydrated(page);
-	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
-	const tile = (title: string) =>
-		page.locator('.grid .tile').filter({
-			has: page.locator('.title', { hasText: new RegExp(`^${title}$`) })
-		});
-	for (const title of ["Omniscient Reader's Viewpoint", 'Hoshi no Umi no Tabibito'])
-		await tile(title).locator('.open').click();
-	// The AS sheet is how a Work is made: GROUP, A WORK, a name, CREATE.
-	await page.getByRole('button', { name: 'GROUP', exact: true }).click();
-	const sheet = page.getByRole('dialog', { name: 'Group into a series' });
-	await expect(sheet).toBeVisible();
-	await sheet.getByRole('radio', { name: /A WORK · SERIES/ }).click();
-	await sheet.getByRole('textbox', { name: 'Work name' }).fill('Frame Run');
-	await sheet.getByRole('button', { name: /CREATE WORK/ }).click();
-	await expect(page.locator('.band', { hasText: 'FRAME RUN IS A WORK' })).toBeVisible();
-	await page.locator('.grid .tile.work', { hasText: 'Frame Run' }).click();
+	await page.locator('.grid .tile.work', { hasText: WORK }).click();
 	await page.waitForURL(/\/work\/\d+/);
-	workId = Number(/\/work\/(\d+)/.exec(page.url())?.[1]);
-	await close();
-	expect(workId).toBeGreaterThan(0);
-});
-
-test.afterAll(() => {
-	server?.kill();
-	server = null;
-	rmSync(dbPath, { force: true });
-});
-
-let workId = 0;
+	await expect(page.locator('.ident h1')).toHaveText(WORK);
+}
 
 const SEL = {
 	bar: '.bar',
@@ -154,7 +53,7 @@ const SEL = {
 // No node at div > nav — the design changed shape; re-extract.
 
 test('The Work screen: panel matches the design', async ({ page }) => {
-	await page.goto(`${base}/work/${workId}`);
+	await openSeededWork(page);
 	await expect(page.locator(SEL.panel).first()).toBeVisible();
 
 	const panelStyle = await page
@@ -174,7 +73,7 @@ test('The Work screen: panel matches the design', async ({ page }) => {
 });
 
 test('The Work screen: ident matches the design', async ({ page }) => {
-	await page.goto(`${base}/work/${workId}`);
+	await openSeededWork(page);
 	await expect(page.locator(SEL.ident).first()).toBeVisible();
 
 	const identStyle = await page
@@ -202,7 +101,7 @@ test('The Work screen: ident matches the design', async ({ page }) => {
 });
 
 test('The Work screen: names matches the design', async ({ page }) => {
-	await page.goto(`${base}/work/${workId}`);
+	await openSeededWork(page);
 	await expect(page.locator(SEL.names).first()).toBeVisible();
 
 	const namesStyle = await page
@@ -224,7 +123,7 @@ test('The Work screen: names matches the design', async ({ page }) => {
 });
 
 test('The Work screen: cta matches the design', async ({ page }) => {
-	await page.goto(`${base}/work/${workId}`);
+	await openSeededWork(page);
 	await expect(page.locator(SEL.cta).first()).toBeVisible();
 
 	const ctaStyle = await page
@@ -258,7 +157,7 @@ test('The Work screen: cta matches the design', async ({ page }) => {
 });
 
 test('The Work screen: prow matches the design', async ({ page }) => {
-	await page.goto(`${base}/work/${workId}`);
+	await openSeededWork(page);
 	await expect(page.locator(SEL.prow).first()).toBeVisible();
 
 	const prowStyle = await page
@@ -280,7 +179,7 @@ test('The Work screen: prow matches the design', async ({ page }) => {
 });
 
 test('The Work screen: lhead matches the design', async ({ page }) => {
-	await page.goto(`${base}/work/${workId}`);
+	await openSeededWork(page);
 	await expect(page.locator(SEL.lhead).first()).toBeVisible();
 
 	const lheadStyle = await page
@@ -308,7 +207,7 @@ test('The Work screen: lhead matches the design', async ({ page }) => {
 });
 
 test('The Work screen: part matches the design', async ({ page }) => {
-	await page.goto(`${base}/work/${workId}`);
+	await openSeededWork(page);
 	await expect(page.locator(SEL.part).first()).toBeVisible();
 
 	const partStyle = await page
@@ -330,7 +229,7 @@ test('The Work screen: part matches the design', async ({ page }) => {
 });
 
 test('The Work screen: partNo matches the design', async ({ page }) => {
-	await page.goto(`${base}/work/${workId}`);
+	await openSeededWork(page);
 	await expect(page.locator(SEL.partNo).first()).toBeVisible();
 
 	const partNoStyle = await page
@@ -362,7 +261,7 @@ test('The Work screen: partNo matches the design', async ({ page }) => {
 });
 
 test('The Work screen: partBody matches the design', async ({ page }) => {
-	await page.goto(`${base}/work/${workId}`);
+	await openSeededWork(page);
 	await expect(page.locator(SEL.partBody).first()).toBeVisible();
 
 	const partBodyStyle = await page
@@ -392,7 +291,7 @@ test('The Work screen: partBody matches the design', async ({ page }) => {
 });
 
 test('The Work screen: partText matches the design', async ({ page }) => {
-	await page.goto(`${base}/work/${workId}`);
+	await openSeededWork(page);
 	await expect(page.locator(SEL.partText).first()).toBeVisible();
 
 	const partTextStyle = await page
@@ -414,7 +313,7 @@ test('The Work screen: partText matches the design', async ({ page }) => {
 });
 
 test('The Work screen: partStatus matches the design', async ({ page }) => {
-	await page.goto(`${base}/work/${workId}`);
+	await openSeededWork(page);
 	await expect(page.locator(SEL.partStatus).first()).toBeVisible();
 
 	const partStatusStyle = await page
@@ -448,7 +347,7 @@ test('The Work screen: partStatus matches the design', async ({ page }) => {
 });
 
 test('The Work screen: partGo matches the design', async ({ page }) => {
-	await page.goto(`${base}/work/${workId}`);
+	await openSeededWork(page);
 	await expect(page.locator(SEL.partGo).first()).toBeVisible();
 
 	const partGoStyle = await page
@@ -478,7 +377,7 @@ test('The Work screen: partGo matches the design', async ({ page }) => {
  * screen the series screen rather than a wide page.
  */
 test("The Work screen: the panel is the series screen's 440px", async ({ page }) => {
-	await page.goto(`${base}/work/${workId}`);
+	await openSeededWork(page);
 	const width = await page
 		.locator('.panel')
 		.evaluate((node) => Math.round(node.getBoundingClientRect().width));
@@ -497,7 +396,7 @@ test("The Work screen: the panel is the series screen's 440px", async ({ page })
  * this viewport, 63 above the hairline) and start where it starts.
  */
 test('The Work screen: RENAME and UNGROUP fill the FILE row', async ({ page }) => {
-	await page.goto(`${base}/work/${workId}`);
+	await openSeededWork(page);
 	const rename = page.getByRole('button', { name: 'RENAME', exact: true });
 	const ungroup = page.getByRole('button', { name: 'UNGROUP', exact: true });
 	await expect(ungroup).toBeVisible();

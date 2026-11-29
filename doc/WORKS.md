@@ -871,37 +871,65 @@ second way to the same two.
 
 ### The frames
 
-`tests/works-library-frame.e2e.ts`, `tests/work-screen-frame.e2e.ts` and
-`tests/work-end-frame.e2e.ts` pin the library's Work tile, the Work screen and
-the end page to the design's measurements (the end page's four states are
-hand-written cases in the same file). The seeded library has no Work, so each
-file seeds a database of its own and serves the same build on its own port,
-and makes one Work there through the app, in two series near the top of
-CONTINUE. `PLAYWRIGHT_WORKS_PORT` pins that port when the gate assigns one;
-with the variable unset each file takes a free port from the OS (`node:net`'s
-`listen(0)`), so the repo's own `npx playwright test` runs them and two
-concurrent runs do not collide. It writes nothing to the shared library, so it
-runs in parallel with the flow specs. The generated tests compare the first
-match where a region repeats per row. What the generator cannot see is
-hand-written, and **regenerating the files drops it**: that preamble, the
-width and shadow assertions (the 440px panel, the two hairline frames behind
-a Work's cover), and per-row layout cases such as the height and top case at
-the end of `work-screen-frame.e2e.ts` (`RENAME and UNGROUP fill the FILE
-row`). No tracked script puts them back, so regenerate to a scratch file and
-carry over only the assertions that changed, by hand (doc/TESTING.md,
-"Regenerating the frame spec"). The files run in the `works-frame` project
-(1280x800, one worker).
+The seed holds one Work (`WORK_NAME` and `WORK_ROWS` in
+`src/lib/server/fixtures.ts`): _Kamome Tetsudou_, three invented manga parts
+in the main root, part 1 read through, part 2 in progress and part 3
+unstarted, with no hidden part, since a Work is hidden or shown whole. Its
+parts are rows of their own rather than seed series grouped, because a Work
+takes its parts' tiles off the grid and the specs on the shared database find
+the other series by their tiles. Part 2 was opened 400 minutes before the
+seed's moment, after _Hoshi no Umi no Tabibito_ and before _Kusuriya no
+Hitorigoto_, so the Work is CONTINUE's fourth row and Kusuriya is fifth, off
+the library's four; it is never the newest read, so the reading log's binge
+stays Drawing's. `seedSample` writes the two rows `createWork` writes for it,
+and `tests/works-db.spec.ts` holds the seeded Work to the one `createWork`
+makes of the same series.
 
-`work-end-frame.e2e.ts` also seeds an anime series of its own, whose episodes
-are the fixture clip as downloaded files, so the player's last episode is real
-without the browse world's fake engine or its shared database. Its six Works
-are made through the app and renamed in SQL, and its "reads online" state is
-one `engine_sources` row for a source nothing calls.
+`tests/works-library-frame.e2e.ts` and `tests/work-screen-frame.e2e.ts` pin
+the library's Work tile and CONTINUE row, and the Work screen, to the
+design's measurements, and both measure the seed's Work: each case finds it
+by its tile on the library, and neither file writes (RENAME and UNGROUP are
+measured, never pressed) or makes a Work. `work-screen-frame` does that on
+the shared preview every project reads. `works-library-frame` serves a fresh
+seed of its own instead, because CONTINUE draws only four rows by last read,
+and the flow specs on the shared database read other series while it runs,
+which pushes the Work's row off the four; `continue-row.e2e.ts`'s "a Work’s
+row" does the same for the same reason. `tests/work-end-frame.e2e.ts` pins
+the end page (its four states are hand-written cases in the same file). The
+generated tests compare the first match where a region repeats per row. What
+the generator cannot see is hand-written, and **regenerating the files drops
+it**: the lookup of the seed's Work and a file's own preamble, the width and
+shadow assertions (the 440px panel, the two hairline frames behind a Work's
+cover), and per-row layout cases such as the height and top case at the end
+of `work-screen-frame.e2e.ts` (`RENAME and UNGROUP fill the FILE row`). No
+tracked script puts them back, so regenerate to a scratch file and carry
+over only the assertions that changed, by hand (doc/TESTING.md, "Regenerating
+the frame spec"). The files run in the `works-frame` project (1280x800, one
+worker).
+
+The other three frames keep a world of their own too, each because it needs
+Works in states the seed's one Work cannot also be, or none. Each file with
+a world of its own seeds a database and serves the same build on its own
+port: `PLAYWRIGHT_WORKS_PORT` pins that port when the gate assigns one; with
+the variable unset each file takes a free port from the OS (`node:net`'s
+`listen(0)`), so the repo's own `npx playwright test` runs them and two
+concurrent runs do not collide.
+
+`work-end-frame.e2e.ts` reaches the end of a part in nine Works of its own,
+each with its next part in another state (the end page's four, a novel, a
+scroll read, a stalled run and two anime), where the seed's one Work has one
+state; it also seeds an anime series of its own, whose episodes are the
+fixture clip as downloaded files, so the player's last episode is real
+without the browse world's fake engine or its shared database. Its nine Works
+are made through the app and renamed in SQL, and its "reads online" state is one
+`engine_sources` row for a source nothing calls.
 
 `tests/work-group-frame.e2e.ts` pins the AS sheet for a Work: the AS row, the
 INTO row, NAME, ORDER, the numbered rows with the line that matters, and the
 create foot. It selects three doujin singles, since that is the only
-selection whose AS row has exactly two answers, and fills a name. The
+selection whose AS row has exactly two answers, and fills a name: the sheet
+is drawn over a selection, which a frame on the shared preview would leave
+in no state another spec expects if it ran out halfway. The
 design's cell tracks are its 556px side sheet's, so the frame asserts the
 cells equal rather than 254px wide.
 
@@ -911,7 +939,9 @@ measures its three states on the screen that draws each: a part mid-run
 unstarted (the accent row and a quiet CONTINUE), and a first part (← dimmed).
 It makes two Works in SQL (one caught mid-run, one with its second part read
 through), and its hand-written cases walk the row's links, ← from the Work, a
-stale `from=work:` id, MOVE and TAKE OUT with its band and UNDO.
+stale `from=work:` id, MOVE and TAKE OUT with its band and UNDO. The seed's
+Work is caught mid-run, but not with its second part read through and the
+next unstarted, and MOVE and TAKE OUT write, so the file keeps its own.
 
 `tests/seasons-group-frame.e2e.ts` pins the ONE SHOW sheet: the AS row's two
 answers, NAME and its `WITHOUT “SEASON 2”` label, SEASONS' order, the 52px
@@ -939,10 +969,13 @@ that keeps SELECT ALL from collapsing two Works. Every case groups series into
 a Work, and a Work takes its parts' own tiles off the grid while it exists, so
 a spec that finds one of those series by its grid tile, running beside this
 file on the shared database, would time out (the reader's `seriesId()` is the
-arrangement that does). It therefore runs on the frames' arrangement: its own
-seeded database, its own preview port taken from the OS, and the
-`works-flow` project, one worker. Nothing it writes can be seen by another
-spec, and a case that fails halfway leaves the suite's database as it was.
+arrangement that does). So although the seed now holds a Work, the flow
+still seeds a database of its own, because it writes: its own preview port
+taken from the OS, and the `works-flow` project, one worker. Nothing it
+writes can be seen by another spec, and a case that fails halfway leaves the
+suite's database as it was. Its seed holds the seed's Work too, beside every
+Work a case makes; the file's last case proves that Work ends as it started
+(name, parts and order).
 The one destructive step that is not a browser case (SELECT ALL under a kind
 of the KIND band takes a Work's part of another kind, and a bulk HIDE hides
 the run whole) is in `tests/works-library-db.spec.ts`, which reseeds before

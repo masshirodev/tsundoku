@@ -27,7 +27,7 @@ import { E2E_TOKEN } from '../playwright.config';
 /**
  * Kept by hand over the generator's output. The board draws a Work
  * found by its name, a tag chip and a ticked hit beside an unticked one; the
- * shared seed has no Work and no such tag, and a frame spec that wrote to the
+ * shared seed's one Work has no tag, and a frame spec that wrote to the
  * shared database would change what the flow specs beside it see. So: a
  * seeded database of this file's own with a Work of two parts and a tag on
  * them, all named Zelkova, and a preview of the same build on a port from the

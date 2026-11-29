@@ -76,7 +76,9 @@ test('MORE, scrolled to its end in a short window, keeps ✕ and it closes', asy
 test('GROUP, whose head is inside its form, keeps CANCEL and it closes', async ({ page }) => {
 	await page.goto('/?sort=title');
 	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
-	const tiles = page.locator('.grid .tile');
+	// Series' tiles: the seed's Work sorts among the first twelve by title, and
+	// its tile selects all three of its parts.
+	const tiles = page.locator('.grid .tile:not(.work)');
 	await expect(tiles.nth(11)).toBeVisible();
 	for (let i = 0; i < 12; i++) await tiles.nth(i).click();
 	await page.getByRole('button', { name: 'GROUP', exact: true }).click();

@@ -319,7 +319,8 @@ test('GROUP a Work from two ticked hits: the library’s band with UNDO, SELECT 
 	await barCell(page, 'GROUP').click();
 	const add = page.getByRole('dialog', { name: 'Group into a series' });
 	await add.getByRole('radio', { name: /A WORK · SERIES/ }).click();
-	await add.getByRole('radio', { name: /ADD TO A WORK · 1/ }).click();
+	// Bulk Work and the seed's own Work (fixtures.ts, `WORK_NAME`).
+	await add.getByRole('radio', { name: /ADD TO A WORK · 2/ }).click();
 	await add.getByText('Bulk Work', { exact: true }).click();
 	const posted = page.waitForResponse(
 		(r) => r.request().method() === 'POST' && r.url().includes('addToWork')
