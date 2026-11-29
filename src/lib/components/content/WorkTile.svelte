@@ -185,7 +185,9 @@
 		line-clamp: 2;
 		-webkit-box-orient: vertical;
 		overflow: hidden;
-		height: 32px;
+		/* Two lines at any text size, as CoverTile's title: 32 px at the
+		   tile's 13 px, in em so a larger text size grows the box. */
+		height: calc(32em / 13);
 	}
 	.ft {
 		height: 16px;
