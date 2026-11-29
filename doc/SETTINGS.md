@@ -349,6 +349,10 @@ workstation is back.
 
 - **The desktop**: the sidebar's SETTINGS, inverted while you're on the page.
   The page then drops its ← LIBRARY cell.
+- **← LIBRARY** (not on the desktop) goes back the way the browser's back does:
+  one step to the screen SETTINGS was opened from, saying BACK when that is
+  not the library ([`NAVIGATION.md`](NAVIGATION.md), "How a back link
+  decides").
 - **The tablet and phone**: **MORE** at the end of the library's top bar opens
   the sidebar's foot as a sheet ([`LIBRARY.md`](LIBRARY.md)). SETTINGS there
   counts this device's changed rows.
@@ -364,7 +368,11 @@ workstation is back.
 - **Tablet portrait**: one column, then the legend, then the sections.
 - **Landscape** (1024px and wider): a 260px **section index** on the left,
   with each section's changed count. It scrolls the page, and the section
-  in view is inverted. The legend is left out.
+  in view is inverted. The legend is left out. A tap is a scroll, not a
+  screen: the address takes the section's hash in place (`replaceState`), so
+  no history entry is pushed per tap, and ← LIBRARY and the browser's back
+  are one step to wherever SETTINGS was opened from
+  ([`NAVIGATION.md`](NAVIGATION.md), "How a back link decides").
 - **Desktop**: the library's sidebar, a 232px index, and rows at 880px at most.
 - **Phone** (under 600px):
   - the scope drops under each control as one line;

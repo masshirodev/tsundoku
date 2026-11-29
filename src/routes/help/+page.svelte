@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { backLink } from '$lib/back';
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
 	import { topics, notHere } from '$lib/help/topics';
 	import { num } from '$lib/i18n/format';
@@ -29,8 +30,8 @@
 <div class="help">
 	<TopBar label={m.help_label()}>
 		{#snippet left()}
-			<a class="back" href={resolve('/')}
-				><span class="arrow">←</span><span>{m.name_library()}</span></a
+			<a class="back" href={resolve('/')} use:backLink={{ back: m.name_back() }}
+				><span class="arrow">←</span><span data-back-word>{m.name_library()}</span></a
 			>
 		{/snippet}
 		{#snippet middle()}

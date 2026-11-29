@@ -10,8 +10,9 @@
 	import HelpSheet from '$lib/components/help/HelpSheet.svelte';
 	import { onMount } from 'svelte';
 	import { enhance, deserialize } from '$app/forms';
-	import { afterNavigate, invalidateAll } from '$app/navigation';
+	import { afterNavigate, invalidateAll, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { backLink } from '$lib/back';
 	import { page } from '$app/state';
 	import { MediaQuery } from 'svelte/reactivity';
 	import Band, { clearBandUrl } from '$lib/components/chrome/Band.svelte';
@@ -637,6 +638,24 @@
 		return () => io.disconnect();
 	});
 
+	/**
+	 * A tap on the index scrolls to its section, and the address takes its hash
+	 * in place: a section is a place on this screen, not a screen. Pushed, as a
+	 * plain hash link is, every tap would be a history entry that the app never
+	 * notes, so ← LIBRARY and the browser's back would land on this page again
+	 * before they reached the library (doc/SETTINGS.md, "Layout").
+	 */
+	function toSection(e: MouseEvent, id: SectionId) {
+		if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
+			return;
+		const el = document.getElementById(`s-${id}`);
+		if (!el) return;
+		e.preventDefault();
+		el.scrollIntoView();
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- this page's own URL
+		replaceState(`${location.pathname}${location.search}#s-${id}`, page.state);
+	}
+
 	const sections = $derived(SECTIONS.filter((s) => s.id !== 'browse' || data.browse));
 	const titleOf = (s: SectionDef) => (phone.current && s.short ? s.short : s.title);
 
@@ -729,7 +748,9 @@
 >
 	<div class="bar">
 		{#if !desktop.current}
-			<a class="back" href={resolve('/')}><span class="arrow">←</span><span>LIBRARY</span></a>
+			<a class="back" href={resolve('/')} use:backLink
+				><span class="arrow">←</span><span data-back-word>LIBRARY</span></a
+			>
 		{/if}
 		<h1>SETTINGS</h1>
 		<div class="dev" class:ink={!!other}>
@@ -788,6 +809,7 @@
 					{@const n = sectionChanged(s, values)}
 					<a
 						href="#s-{s.id}"
+						onclick={(e) => toSection(e, s.id)}
 						class:on={active === s.id}
 						aria-current={active === s.id ? 'true' : undefined}
 						><span>{s.n} {s.short ?? s.title}</span><span class="n">{n ? `${n} CHANGED` : ''}</span

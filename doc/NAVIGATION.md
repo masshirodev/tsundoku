@@ -89,7 +89,10 @@ with nothing behind it keeps its name, since it then opens that screen itself
 (`backWords`). The comparison is for the words only, never for where it goes.
 The server draws the name; the words change once the page runs, and the link
 keeps the width its name gave it, so the bar does not move. A ← that names no
-screen ("Back") is unchanged.
+screen ("Back") is unchanged. On a translated screen (HELP, its topics, GET
+STARTED) the other-screen word is the page's language too: `backLink`'s `back`
+option takes `m.name_back()`, `← VOLTAR` under `pt-BR`; every other ← says the
+English `BACK`, as the screens they sit on are English.
 
 Back links, with what each says and where it lands:
 
@@ -109,12 +112,34 @@ Back links, with what each says and where it lands:
 | The highlights' ← (`highlights/+page.svelte`)                                                    | "Back"                                                       | one step              | one step                 | the library, or `?series=`'s series |
 | Duplicates' ← LIBRARY (`duplicates/+page.svelte`)                                                | LIBRARY                                                      | `← LIBRARY`, one step | `← BACK`, one step       | `← LIBRARY`, the library            |
 | `/links`' ← SERIES / ← LIBRARY (`links/+page.svelte`)                                            | SERIES (one series) or LIBRARY (the queue)                   | its name, one step    | `← BACK`, one step       | its name, that screen               |
+| SETTINGS' ← LIBRARY (`settings/+page.svelte`, not on the desktop, which draws none)              | LIBRARY                                                      | `← LIBRARY`, one step | `← BACK`, one step       | `← LIBRARY`, the library            |
+| WORDS' and HISTORY's ← LIBRARY (`words/`, `history/+page.svelte`)                                | LIBRARY                                                      | `← LIBRARY`, one step | `← BACK`, one step       | `← LIBRARY`, the library            |
+| HELP's and GET STARTED's ← (`help/+page.svelte`, `start/+page.svelte`), translated               | LIBRARY (`BIBLIOTECA`)                                       | its name, one step    | `← BACK` (`← VOLTAR`)    | its name, the library               |
+| A HELP topic's ← (`help/[topic]/+page.svelte`), translated                                       | HELP (`AJUDA`)                                               | its name, one step    | `← BACK` (`← VOLTAR`)    | its name, HELP                      |
+| IMPORT's ← LIBRARY (`import/+page.svelte`); a backup's TV refusal, progress and result           | LIBRARY                                                      | `← LIBRARY`, one step | `← BACK`, one step       | `← LIBRARY`, the library            |
+| A backup's preview's and refusal's ← BACK (`import/[id]/+page.svelte`)                           | nothing: `← BACK`                                            | one step              | one step                 | IMPORT's pick screen                |
 
 For example: library → series → reader, then the reader's ← is one step to the
 series and the series' ← one more to the library; the library's CONTINUE ▶ →
 the reader, and the reader's ← is one step to the library and says "Back";
 inside a source's catalog, POPULAR → LATEST → a preview, and the preview's ←
 is LATEST, LATEST's ← (saying "Back") is POPULAR, and POPULAR's is BROWSE.
+
+Where two of these open each other, both are back links, so they never
+alternate. HELP → a topic: the topic's ← HELP is one step back to HELP, and
+HELP's ← LIBRARY one more to the library; after the topic's → to the next
+topic (a way on, a push), ← HELP is one step back to the topic before, saying
+BACK. IMPORT → the upload's preview (a push, `goto`): the preview's ← BACK is
+one step back to IMPORT, and IMPORT's ← LIBRARY one more. IMPORT on the
+preview ends in no redirect: the action answers `{ started: true }` and the
+same entry turns to the progress and then the result as the page polls it, so
+their ← LIBRARY steps back to IMPORT's pick screen, saying BACK; nothing behind
+them is a 404, so they are back links, not "Screens that are gone". HISTORY's
+EARLIER → pushes `/history?before=…`, the same path: its ← LIBRARY is then one
+step back to HISTORY's first page, saying BACK, as the browser's back would.
+SETTINGS' section index (on a wide screen) scrolls to the section and replaces
+the address's hash instead of pushing it ([`SETTINGS.md`](SETTINGS.md),
+"Layout"), so section taps leave no entry for the ← to land on first.
 
 **Not ←s, and not back links:**
 
@@ -146,19 +171,27 @@ is LATEST, LATEST's ← (saying "Back") is POPULAR, and POPULAR's is BROWSE.
   library.
 - **Steps inside a flow stay as they are**: ← CANCEL, MOVE's
   (`series/[id]/move`), the pair page, the book view's ← inside the series
-  screen (a `?book=` step), and `/search`'s ←, which steps back while
-  SELECTing (its own `back()`, a SELECT rule).
+  screen (a `?book=` step), `/search`'s ←, which steps back while
+  SELECTing (its own `back()`, a SELECT rule), and a backup's CANCEL and
+  CHOOSE ANOTHER (`import/[id]/+page.svelte`), links to IMPORT's pick screen.
+  After one of those, each ← is a step back through what was walked, which
+  cannot cycle, since no ← pushes.
+- **Ways on that are not ←s**: GET STARTED's band, "BACK TO GET STARTED →"
+  (`StartTrail.svelte`), and a HELP topic's ← and → to the topic before and
+  after (`help/[topic]/+page.svelte`, `nav.near`): links, pushed.
 
-**Not yet back links** (plain links to their address, a follow-up): the ←
-LIBRARY of SETTINGS (`settings/+page.svelte`), WORDS, HISTORY, HELP and GET
-STARTED (`help/+page.svelte`, `start/+page.svelte`), and IMPORT's
-(`import/+page.svelte`, `import/[id]/+page.svelte`).
+Every screen-level ← in the app is a back link; what is not is listed above
+(steps inside a flow, ways on, and the exits of a screen an action ended).
 
 Tested in `tests/back-link.spec.ts` (the rules), `tests/back-link-flow.e2e.ts`
-(library, series, reader, CONTINUE, /links, highlights, duplicates, and a page
-opened directly), `tests/browse-back-walk.e2e.ts` (BROWSE's walk, with no ←
-alternating) and `tests/library-flow.e2e.ts` ("the app's own ← buttons come
-back…", the place on the shelf).
+(library, series, reader, CONTINUE, /links, highlights, duplicates, a page
+opened directly, and "the screens the sidebar opens": SETTINGS, WORDS,
+HISTORY, HELP and its topics, GET STARTED, each by a tap, a forward step, a
+reload and a direct opening; SETTINGS from a series; HISTORY's EARLIER;
+SETTINGS' index; HELP in Portuguese), `tests/import-flow.e2e.ts` (IMPORT, a
+backup's preview and its result), `tests/browse-back-walk.e2e.ts` (BROWSE's
+walk, with no ← alternating) and `tests/library-flow.e2e.ts` ("the app's own ←
+buttons come back…", the place on the shelf).
 
 ## From a source
 
