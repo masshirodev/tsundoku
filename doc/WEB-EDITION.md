@@ -9,7 +9,8 @@ grows as the edition does.
 
 The self-hosted app is unchanged by any of it: the web edition is a second
 build of this repository (`yarn run build:web`), and nothing it adds reaches
-`yarn run build`.
+`yarn run build`. The same build is planned to run inside the Android app, with
+a native engine in CheerpJ's place ([`ANDROID-EDITION.md`](ANDROID-EDITION.md)).
 
 ## The decision: the server runs in the tab
 
