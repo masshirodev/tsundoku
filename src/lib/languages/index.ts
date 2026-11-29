@@ -27,6 +27,12 @@ export type Pack = {
 	inflection(surface: string, lemma: string, headword: string | null): string;
 	/** The define query for a tap. Each dictionary takes its own fields. */
 	query(token: Token, after: string): URLSearchParams;
+	/**
+	 * How the pack's manga pages become text: `'batch'`, read on the
+	 * workstation's timer, or null for a pack with no OCR, whose manga has no
+	 * LOOK UP. The workstation's half says the same (src/lib/server/languages/).
+	 */
+	ocr: 'batch' | null;
 };
 
 const ja: Pack = {
@@ -42,7 +48,8 @@ const ja: Pack = {
 			lemma: token.lemma,
 			surface: token.surface,
 			...(token.reading ? { reading: token.reading } : {})
-		})
+		}),
+	ocr: 'batch'
 };
 
 const en: Pack = {
@@ -56,7 +63,8 @@ const en: Pack = {
 	// names: the panel's own `lemma` is only the surface lowercased.
 	inflection: (surface, _lemma, headword) =>
 		headword && headword.toLowerCase() !== surface.toLowerCase() ? `${surface} ← ${headword}` : '',
-	query: (token, after) => new URLSearchParams({ surface: token.surface, after })
+	query: (token, after) => new URLSearchParams({ surface: token.surface, after }),
+	ocr: null
 };
 
 export const packs = { ja, en } as const;

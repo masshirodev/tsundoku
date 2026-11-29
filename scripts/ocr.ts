@@ -1,6 +1,8 @@
 /**
- * The OCR timer's step (doc/JAPANESE.md): read waiting Japanese chapters with
- * mokuro, a batch at a time, until none wait or the time is up.
+ * The OCR timer's step (doc/JAPANESE.md, "The timer"): read the waiting
+ * chapters of every language pack whose OCR runs in batches (doc/LANGUAGES.md,
+ * "OCR"; today Japanese, with mokuro), a batch at a time, until none wait or
+ * the time is up. It names no pack: the registry answers which ones run.
  *
  *   yarn run ocr                 # what the timer runs
  *   yarn run ocr -- --batch 5    # chapters per mokuro run (default 10)
@@ -9,7 +11,6 @@
  * batch outliving the timer) off the GPU. Nothing it logs is page text.
  */
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
-import { join } from '../src/lib/server/fspath.ts';
 import { fileURLToPath } from 'node:url';
 
 try {
@@ -18,15 +19,16 @@ try {
 	// No .env: the defaults.
 }
 
-const { runOcrBatch } = await import('../src/lib/server/languages/ja/ocr.ts');
-const { scratchDir } = await import('../src/lib/server/ocr/queue.ts');
+const { batchPacks } = await import('../src/lib/server/languages/index.ts');
+const { lockPath, scratchDir } = await import('../src/lib/server/ocr/queue.ts');
+const { runTimer } = await import('../src/lib/server/ocr/timer.ts');
 
 const BUDGET_MS = 50 * 60_000;
 const flag = process.argv.indexOf('--batch');
 const limit = flag >= 0 ? Number(process.argv[flag + 1]) || 10 : 10;
 
 mkdirSync(scratchDir(), { recursive: true });
-const lock = join(scratchDir(), 'ocr.lock');
+const lock = lockPath();
 const alive = (pid: number) => {
 	try {
 		process.kill(pid, 0);
@@ -53,17 +55,11 @@ try {
 }
 
 try {
-	const started = Date.now();
-	let total = { chapters: 0, blocks: 0, failed: 0 };
-	for (;;) {
-		const r = await runOcrBatch({ limit, log: (l) => console.log(l) });
-		total = {
-			chapters: total.chapters + r.chapters,
-			blocks: total.blocks + r.blocks,
-			failed: total.failed + r.failed
-		};
-		if (r.chapters + r.failed === 0 || Date.now() - started > BUDGET_MS) break;
-	}
+	const total = await runTimer(batchPacks(), {
+		limit,
+		budgetMs: BUDGET_MS,
+		log: (l) => console.log(l)
+	});
 	console.log(
 		total.chapters + total.failed === 0
 			? 'ocr: nothing waiting.'

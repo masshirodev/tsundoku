@@ -64,7 +64,14 @@ export function packById(id: string | null | undefined): ServerPack {
 	return serverPacks.find((p) => p.id === id) ?? DEFAULT_PACK;
 }
 
-/** The packs whose pages the timer reads in batches, in the registry's order. */
+/**
+ * The packs whose pages the timer reads in batches, in the registry's order,
+ * each yielding to the ones before it: a series two rules would take is the
+ * first one's (doc/LANGUAGES.md, "OCR").
+ */
 export function batchPacks(packs: readonly ServerPack[] = serverPacks): OcrPack[] {
-	return packs.flatMap((p) => (p.ocr?.mode === 'batch' ? [{ id: p.id, ocr: p.ocr }] : []));
+	const out: OcrPack[] = [];
+	for (const p of packs)
+		if (p.ocr?.mode === 'batch') out.push({ id: p.id, ocr: p.ocr, yieldsTo: [...out] });
+	return out;
 }

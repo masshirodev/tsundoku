@@ -56,7 +56,11 @@ async function read(batch: string): Promise<Map<number, shared.PageBlocks[]>> {
 	}
 }
 
-/** The Japanese pack, as the shared OCR code takes it. */
+/**
+ * The Japanese pack, as the shared OCR code takes it. It is the registry's
+ * first batch pack, so it yields to none, and the calls below are the
+ * registry's own answers for it (tests/language-packs.spec.ts holds the order).
+ */
 export const JA_OCR: shared.OcrPack = {
 	id: 'ja',
 	ocr: {

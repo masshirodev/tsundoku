@@ -50,8 +50,12 @@ export type OcrHalf = {
 	read(batch: string): Promise<Map<number, PageBlocks[]>>;
 };
 
-/** A pack that reads pages, as the shared OCR code takes it. */
-export type OcrPack = { id: PackId; ocr: OcrHalf };
+/**
+ * A pack that reads pages, as the shared OCR code takes it. `yieldsTo` is the
+ * batch packs before it in the registry (`batchPacks`): a series one of them
+ * reads is theirs, so two rules that both take a series never both queue it.
+ */
+export type OcrPack = { id: PackId; ocr: OcrHalf; yieldsTo?: readonly OcrPack[] };
 
 export function scratchDir(): string {
 	return dataPaths().ocrScratch;
@@ -81,8 +85,20 @@ const packSql = (pack: OcrPack) => `'${pack.id.replaceAll("'", "''")}'`;
  * hand (`series_ocr`, migration 83; no row is "by the rule"), else by its rule.
  */
 export function readsSql(pack: OcrPack, alias = 's'): string {
+	const own = ownSql(pack, alias);
+	const earlier = (pack.yieldsTo ?? []).map((p) => ` AND NOT ${ownSql(p, alias)}`).join('');
+	return earlier ? `(${own}${earlier})` : own;
+}
+
+/**
+ * The pack's own answer, before the packs ahead of it in the registry have
+ * theirs. Never NULL: with no row, `override = 1` is NULL, and a series the
+ * rule does not take would answer NULL rather than false, which `NOT` keeps
+ * NULL and a later pack's queue would then never see.
+ */
+function ownSql(pack: OcrPack, alias: string): string {
 	const override = `(SELECT o.ocr FROM series_ocr o WHERE o.series_id = ${alias}.id AND o.pack = ${packSql(pack)})`;
-	return `(${override} = 1 OR (${override} IS NULL AND ${notTextSql(alias)} AND ${pack.ocr.matches(alias)}))`;
+	return `IFNULL(${override} = 1 OR (${override} IS NULL AND ${notTextSql(alias)} AND ${pack.ocr.matches(alias)}), 0)`;
 }
 
 /**
