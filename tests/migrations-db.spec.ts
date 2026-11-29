@@ -895,11 +895,143 @@ describe('migration 81: what surrounds a TMDB entry', () => {
 		expect(conn.prepare(`SELECT COUNT(*) AS n FROM tmdb_offers_declined`).get()).toEqual({ n: 0 });
 		expect(conn.prepare(`SELECT COUNT(*) AS n FROM tmdb_surroundings`).get()).toEqual({ n: 1 });
 	});
+});
+
+describe('migration 83: OCR per series and language pack', () => {
+	const columns = (conn: Database.Database) =>
+		(conn.pragma('table_info(series)') as { name: string }[]).map((c) => c.name);
+
+	it('keeps every value as the Japanese pack’s, and a NULL as no row', () => {
+		const conn = new Database(':memory:');
+		conn.pragma('foreign_keys = ON');
+		climb(conn, 82);
+		conn.exec(`
+			INSERT INTO roots (id, name, path) VALUES (1, 'Mihon', '/nowhere');
+			INSERT INTO series (id, root_id, title, kind, added_at, ocr) VALUES
+				(1, 1, 'On', 'manga', 1, 1), (2, 1, 'Off', 'manga', 1, 0),
+				(3, 1, 'By language', 'manga', 1, NULL), (4, 1, 'Odd', 'doujin', 1, 2);
+		`);
+		expect(columns(conn)).toContain('ocr');
+		climb(conn);
+		expect(conn.prepare(`SELECT * FROM series_ocr ORDER BY series_id`).all()).toEqual([
+			{ series_id: 1, pack: 'ja', ocr: 1 },
+			{ series_id: 2, pack: 'ja', ocr: 0 },
+			// The rule read anything but 1 as off, so off it stays.
+			{ series_id: 4, pack: 'ja', ocr: 0 }
+		]);
+		expect(columns(conn)).not.toContain('ocr');
+		expect(() =>
+			conn.prepare(`INSERT INTO series_ocr (series_id, pack, ocr) VALUES (3, 'ja', 2)`).run()
+		).toThrow(/CHECK/);
+		conn.prepare(`DELETE FROM series WHERE id = 1`).run();
+		expect(conn.prepare(`SELECT COUNT(*) AS n FROM series_ocr`).get()).toEqual({ n: 2 });
+	});
+
+	it('takes the column out of every merge journal, keeping a value set as a row', () => {
+		const conn = new Database(':memory:');
+		climb(conn, 82);
+		conn.exec(`INSERT INTO roots (id, name, path) VALUES (1, 'Aniyomi', '/nowhere');`);
+		// What snapshotSeries wrote at v82: each season's whole row, ocr included.
+		const row = (id: number, ocr: number | null) => ({ id, root_id: 1, title: `S${id}`, ocr });
+		const facts = {
+			target: 1,
+			order: [1, 2, 3],
+			entries: [],
+			works: [],
+			workMembers: [],
+			snapshots: {
+				'1': { series: row(1, null), children: [] },
+				'2': { series: row(2, 1), children: [{ table: 'series_tags', rows: [{ series_id: 2 }] }] },
+				'3': { series: row(3, 0) }
+			}
+		};
+		conn
+			.prepare(
+				`INSERT INTO series (id, root_id, title, kind, added_at) VALUES (1, 1, 'S1', 'anime', 1)`
+			)
+			.run();
+		conn
+			.prepare(`INSERT INTO season_merges (series_id, made_at, facts) VALUES (1, 5, ?)`)
+			.run(JSON.stringify(facts));
+		climb(conn);
+		const after = JSON.parse(
+			(conn.prepare(`SELECT facts FROM season_merges`).get() as { facts: string }).facts
+		);
+		expect(after.snapshots['1']).toEqual({
+			series: { id: 1, root_id: 1, title: 'S1' },
+			children: []
+		});
+		expect(after.snapshots['2']).toEqual({
+			series: { id: 2, root_id: 1, title: 'S2' },
+			children: [
+				{ table: 'series_tags', rows: [{ series_id: 2 }] },
+				{ table: 'series_ocr', rows: [{ series_id: 2, pack: 'ja', ocr: 1 }] }
+			]
+		});
+		expect(after.snapshots['3']).toEqual({
+			series: { id: 3, root_id: 1, title: 'S3' },
+			children: [{ table: 'series_ocr', rows: [{ series_id: 3, pack: 'ja', ocr: 0 }] }]
+		});
+		expect(after.target).toBe(1);
+	});
+
+	it('lets a show merged before it UNGROUP after it, each season’s setting back', async () => {
+		// The app's own database, so the merge and the UNGROUP are the real ones.
+		// Nothing else in this file calls getDb(), so this is its first use.
+		process.env.DATABASE_PATH = ':memory:';
+		const { getDb } = await import('$lib/server/db');
+		const books = await import('$lib/server/books');
+		const db = getDb();
+		db.exec(`
+			INSERT INTO roots (id, name, path) VALUES (1, 'Aniyomi', '/nowhere');
+			INSERT INTO series (id, root_id, title, kind, added_at) VALUES
+				(1, 1, 'S1', 'anime', 1), (2, 1, 'S2', 'anime', 1), (3, 1, 'S3', 'anime', 1);
+			INSERT INTO series_ocr (series_id, pack, ocr) VALUES (2, 'ja', 1), (3, 'ja', 0);
+		`);
+		books.mergeSeasons({ seriesIds: [1, 2, 3], now: 5 });
+		expect(db.prepare(`SELECT COUNT(*) AS n FROM series_ocr`).get()).toEqual({ n: 0 });
+
+		// The database as v82 left it: the column, each journal's copy of it in the
+		// season's row, and no table. The merge above wrote its journal through
+		// snapshotSeries, which at v82 found the setting in the row.
+		type Snap = {
+			series: Record<string, unknown>;
+			children: { table: string; rows: { ocr: number }[] }[];
+		};
+		const { facts } = db.prepare(`SELECT facts FROM season_merges WHERE series_id = 1`).get() as {
+			facts: string;
+		};
+		const journal = JSON.parse(facts) as { snapshots: Record<string, Snap> };
+		for (const snap of Object.values(journal.snapshots)) {
+			snap.series.ocr = snap.children.find((g) => g.table === 'series_ocr')?.rows[0].ocr ?? null;
+			snap.children = snap.children.filter((g) => g.table !== 'series_ocr');
+		}
+		expect(journal.snapshots['2'].series.ocr).toBe(1);
+		expect(journal.snapshots['3'].series.ocr).toBe(0);
+		db.exec(`ALTER TABLE series ADD COLUMN ocr INTEGER; DROP TABLE series_ocr;`);
+		db.prepare(`UPDATE season_merges SET facts = ? WHERE series_id = 1`).run(
+			JSON.stringify(journal)
+		);
+		db.pragma('user_version = 82');
+
+		climb(db);
+		expect(db.pragma('user_version', { simple: true })).toBe(83);
+		books.ungroupSeasons(1, 10);
+		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
+			{ id: 1, title: 'S1' },
+			{ id: 2, title: 'S2' },
+			{ id: 3, title: 'S3' }
+		]);
+		expect(db.prepare(`SELECT * FROM series_ocr ORDER BY series_id`).all()).toEqual([
+			{ series_id: 2, pack: 'ja', ocr: 1 },
+			{ series_id: 3, pack: 'ja', ocr: 0 }
+		]);
+	});
 
 	// The top migration's own block says it is the top; the next one moves this line.
 	it('is the top of a fresh database', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(82);
+		expect(conn.pragma('user_version', { simple: true })).toBe(83);
 	});
 });

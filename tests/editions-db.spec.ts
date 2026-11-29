@@ -12,7 +12,7 @@ const { setSetting } = await import('$lib/server/settings');
 const { reconcileDuplicates } = await import('$lib/server/duplicates');
 const { baseToEdition } = await import('$lib/library/editions');
 const { recordReading } = await import('$lib/server/series');
-const { ocrQueue } = await import('$lib/server/japanese/ocr');
+const { ocrQueue } = await import('$lib/server/languages/ja/ocr');
 
 const db = getDb();
 seedSample(db, Date.UTC(2026, 8, 24));

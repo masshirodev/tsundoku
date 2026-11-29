@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const path = process.env.KOTOBA_JMDICT ?? join(homedir(), '.local', 'share', 'kotoba', 'jmdict.db');
-const { define, dictionaryAvailable } = await import('$lib/server/japanese/dict');
+const { define, dictionaryAvailable } = await import('$lib/server/languages/ja/dict');
 
 /** Words from Sakamoto Days' first chapter, as mokuro read them. Skipped without JMdict. */
 describe.skipIf(!existsSync(path))('looking words up through kotoba', () => {

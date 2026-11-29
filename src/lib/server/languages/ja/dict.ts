@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
-import { join } from '../fspath.ts';
+import { join } from '../../fspath.ts';
 import { dictionaryAvailable, lookup, setJmdictPath } from 'kotoba/server';
-import type { Entry as PackEntry } from '../../languages/types.ts';
+import type { Entry as PackEntry } from '../../../languages/types.ts';
 
 /**
  * JMdict, through kotoba (doc/JAPANESE.md): the database kotoba's tools

@@ -43,7 +43,10 @@ process.env.MOKURO_BIN = fake;
 
 const { getDb } = await import('$lib/server/db');
 const { seedSample } = await import('$lib/server/fixtures');
-const ocr = await import('$lib/server/japanese/ocr');
+const ocr = {
+	...(await import('$lib/server/ocr/text')),
+	...(await import('$lib/server/languages/ja/ocr'))
+};
 
 const db = getDb();
 seedSample(db, Date.UTC(2026, 8, 24));
@@ -82,7 +85,9 @@ describe('OCR on the workstation', () => {
 
 	it('reads a batch with one run, stores every page, and cleans the scratch', async () => {
 		// Only this series, so the batch is its first two chapters.
-		db.prepare(`UPDATE series SET ocr = 0 WHERE id != ?`).run(chainsaw);
+		db.prepare(
+			`INSERT OR REPLACE INTO series_ocr (series_id, pack, ocr) SELECT id, 'ja', 0 FROM series WHERE id != ?`
+		).run(chainsaw);
 		const jobs = ocr.ocrQueue(2);
 		expect(jobs.every((j) => j.seriesId === chainsaw)).toBe(true);
 		const r = await ocr.runOcrBatch({ limit: 2 });

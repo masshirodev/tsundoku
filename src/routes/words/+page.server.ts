@@ -1,6 +1,12 @@
 import type { Actions, PageServerLoad } from './$types';
 import { isRevealed } from '$lib/server/prefs';
-import { candidates, decide, flushPending, kumiko, sentCount } from '$lib/server/japanese/mining';
+import {
+	candidates,
+	decide,
+	flushPending,
+	kumiko,
+	sentCount
+} from '$lib/server/languages/ja/mining';
 
 /**
  * Words (doc/JAPANESE.md, "Mining"): what was looked up while reading

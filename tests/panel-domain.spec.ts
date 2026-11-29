@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import {
-	boxInCrop,
-	firstWord,
-	inflection,
-	ordinal,
-	placement,
-	posLabel,
-	wordCells
-} from '$lib/japanese/panel';
+import { boxInCrop } from '$lib/ocr/blocks';
+import { firstWord, ordinal, placement, wordCells } from '$lib/languages/panel';
+import { inflection, posLabel } from '$lib/languages/ja/panel';
 
 describe('where the lookup panel goes', () => {
 	const at = (top: number, bottom: number, left = 100, right = 200) => ({

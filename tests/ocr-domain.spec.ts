@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { blockAt, blocksOf, blockText, pageIndexOf } from '$lib/japanese/ocr';
+import { blockAt, blockText } from '$lib/ocr/blocks';
+import { blocksOf, pageIndexOf } from '$lib/server/languages/ja/mokuro';
 
 describe('OCR blocks', () => {
 	const page = {

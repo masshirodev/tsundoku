@@ -213,7 +213,11 @@ Each is off while its settings are unset, and nothing fails when it is.
 Raw manga pages are read into text by mokuro, an OCR program run by a timer
 (`scripts/ocr.ts`). Lookup splits text into words on the device and finds
 them in a dictionary; it lives in **kotoba**, a separate library tsundoku
-depends on by path, and is one language pack of a language-agnostic lookup
+depends on by path. Japanese is one language pack (`src/lib/languages/ja/`
+on the device, `src/lib/server/languages/ja/` on the workstation) of a
+language-agnostic lookup and OCR: the registries are
+`src/lib/languages/index.ts` and `src/lib/server/languages/index.ts`, and the
+OCR every pack shares is `src/lib/ocr/` and `src/lib/server/ocr/`
 ([`JAPANESE.md`](JAPANESE.md), [`LANGUAGES.md`](LANGUAGES.md)). Looked-up words
 become candidates, and only candidates approved at the end of a session
 become flashcards in **Kumiko**, a separate self-hosted app reached over its

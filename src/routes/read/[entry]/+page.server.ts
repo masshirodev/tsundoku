@@ -9,7 +9,7 @@ import type { SeriesPage } from '$lib/library/series';
 import { seriesHighlights } from '$lib/server/highlights';
 import { entriesLine } from '$lib/reader/library-row';
 import { manifest } from '$lib/server/pages';
-import { ocrStatus } from '$lib/server/japanese/ocr';
+import { readerOcr } from '$lib/server/ocr/packs';
 import { automaticCover } from '$lib/server/covers';
 import { epubVersions } from '$lib/server/epub';
 import { effectiveDirection, isBookSeries } from '$lib/library/series';
@@ -320,7 +320,8 @@ export const load: PageServerLoad = async ({ params, url, cookies }) => {
 			prev: neighbour(index - 1),
 			next: neighbour(index + 1),
 			/** Japanese: its pages get text blocks to look words up in (doc/JAPANESE.md). */
-			ocr: ocrStatus(series.id),
+			// The pack that reads its pages, if any (doc/LANGUAGES.md, "OCR").
+			ocr: readerOcr(series.id),
 			incognito: isIncognito(cookies),
 			// The Work's next part, at the end of this series (doc/WORKS.md, "The end of a series").
 			work: workEndOf(series.id, reveal),

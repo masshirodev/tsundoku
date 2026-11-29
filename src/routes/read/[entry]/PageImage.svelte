@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { croppedSize, viewBox, type Inset } from '$lib/reader/crop';
-	import type { Ring } from '$lib/japanese/blocks';
+	import type { Ring } from '$lib/ocr/blocks';
 	/**
 	 * One page (Index Reader, states loading and failed). While the image is
 	 * on its way, the page's own box -- sized from the manifest, so nothing

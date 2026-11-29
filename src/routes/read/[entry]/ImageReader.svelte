@@ -127,19 +127,20 @@
 	import Strip from './Strip.svelte';
 	import FlingMeter from './FlingMeter.svelte';
 	import type { Inset } from '$lib/reader/crop';
-	import type { TextBlock } from '$lib/japanese/ocr';
 	import {
 		hitBlock,
 		outlined,
 		rings,
 		shownBlocks,
 		type BlocksShown,
-		type Ring
-	} from '$lib/japanese/blocks';
-	import { placement, type Placement } from '$lib/japanese/panel';
-	import { flushLookups } from '$lib/japanese/lookups';
+		type Ring,
+		type TextBlock
+	} from '$lib/ocr/blocks';
+	import { placement, type Placement } from '$lib/languages/panel';
+	import { flushLookups } from '$lib/languages/lookups';
 	import LookupPanel from '$lib/components/lookup/LookupPanel.svelte';
 	import { packs } from '$lib/languages';
+	import { readerPackId, type ReaderOcrData } from '$lib/ocr/place';
 	import { between } from '$lib/library/editions';
 	import { registerBack } from '$lib/focus';
 
@@ -1413,10 +1414,17 @@
 		});
 	}
 
-	// ---- Japanese: text blocks and lookup ---------------------------------------------------
-	// A Japanese series' pages carry the text blocks OCR read on the workstation
-	// (doc/JAPANESE.md). A tap on one opens the lookup; every other tap does
-	// what it always did. Kept chapters carry their text for offline.
+	// ---- OCR: text blocks and lookup -------------------------------------------------------
+	// A series a language pack's OCR reads has pages that carry the text blocks
+	// read on the workstation (doc/LANGUAGES.md, "OCR"; doc/JAPANESE.md). A tap
+	// on one opens the lookup in that pack; every other tap does what it always
+	// did. Kept chapters carry their text for offline.
+	// The page's `ocr`, or a kept copy's from before migration 83 (`readerPackId`).
+	const ocrData: ReaderOcrData = $derived(data.ocr);
+	const ocrPack = $derived.by(() => {
+		const id = readerPackId(ocrData);
+		return id ? packs[id] : null;
+	});
 	let text = $state<{ entry: number; pages: (TextBlock[] | null)[]; lookedUp: number } | null>(
 		null
 	);
@@ -1431,7 +1439,7 @@
 		}
 	}
 	$effect(() => {
-		if (!data.ocr.japanese || !data.manifest) return;
+		if (!ocrPack || !data.manifest) return;
 		const id = data.entry.id;
 		untrack(() => {
 			lookup = null;
@@ -1441,7 +1449,7 @@
 	});
 	// The end page's WORDS row counts this chapter's lookups, these included.
 	$effect(() => {
-		if (atEnd && data.ocr.japanese && offline.online) untrack(() => void loadText(data.entry.id));
+		if (atEnd && ocrPack && offline.online) untrack(() => void loadText(data.entry.id));
 	});
 	onMount(() => {
 		void flushLookups();
@@ -1571,13 +1579,13 @@
 		}).catch(() => undefined);
 	}
 
-	/** The top bar says a Japanese page has no text yet, with the controls up. */
+	/** The top bar says a page OCR reads has no text yet, with the controls up. */
 	const noText = $derived(
-		data.ocr.japanese &&
+		ocrPack &&
 			!atEnd &&
 			mode !== 'vertical' &&
 			(text?.entry !== data.entry.id || text.pages[at] == null)
-			? { done: data.ocr.done, total: data.ocr.total }
+			? { done: ocrData.done, total: ocrData.total }
 			: null
 	);
 
@@ -2867,9 +2875,9 @@
 		</div>
 	{/if}
 
-	{#if lookup}
+	{#if lookup && ocrPack}
 		<LookupPanel
-			pack={packs.ja}
+			pack={ocrPack}
 			text={lookup.block.lines.join('')}
 			context={lookupContext}
 			placement={lookup.place}
@@ -3005,7 +3013,7 @@
 			landscape={landscape.current}
 			{dim}
 			{rating}
-			blocks={data.ocr.japanese ? blocksShown : null}
+			blocks={ocrPack ? blocksShown : null}
 			onblocks={(b) => {
 				blocksShown = b;
 				store('blocks', b);

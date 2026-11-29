@@ -2,7 +2,7 @@
 	import HelpMark from '$lib/components/help/HelpMark.svelte';
 	import HelpSheet from '$lib/components/help/HelpSheet.svelte';
 	import { animeContinue, seriesCountLine } from '$lib/library/anime';
-	import { ocrLines, type OcrPlace } from '$lib/japanese/ocr';
+	import { ocrLines, type OcrPlace } from '$lib/ocr/place';
 	import { enhance } from '$app/forms';
 	import type { ActionResult, SubmitFunction } from '@sveltejs/kit';
 	import { replacing, settleReplacing } from '$lib/back';
@@ -1274,7 +1274,7 @@
 							<button type="submit" class="edit" formaction="?/restoreText">RESTORE</button>
 						{/if}
 					</form>
-					{#if ocr?.japanese && words && (words.toReview > 0 || words.sent > 0)}
+					{#if ocr?.reads && words && (words.toReview > 0 || words.sent > 0)}
 						<div class="row panel-row">
 							<div class="label">WORDS</div>
 							<div class="wcount">
