@@ -152,6 +152,20 @@ What that means for each series:
 - **One root per source.** The phone's Hentoid and Library join the tablet's
   roots of the same name (`ensureNamedRoot`). There's one hidden Hentoid shelf,
   and a book grouped on the tablet is still found when the phone has it.
+  Mihon is one root the same way: tsundoku's downloads
+  (`devices/tsundoku/Mihon`) join the library's `Mihon` root by name, while a
+  backup (the library's `Mihon/autobackup`, or IMPORT A BACKUP) writes to
+  `<library>/Mihon` by path (`ensureRoot`). The two are one root because that
+  root is made at `<library>/Mihon` first, by ADD or the first backup, and a
+  download is only ever of a series the library already has
+  ([`READING-ONLINE.md`](READING-ONLINE.md), "Where a record's series lives").
+  The exception is a database made new over a folder that already holds
+  downloads, scanned before `<library>/Mihon` holds a backup: the downloads
+  then make the `Mihon` root at their own folder, and the next backup makes a
+  second at `<library>/Mihon`. A series is still found by its key in either
+  root, so a manga the downloads' own backup names stays one series; one the
+  downloads know only by their folder (`mihon-dir:…`) is not adopted across
+  roots, and becomes two.
 - **A folder one device's download is keyed by** (`mihon-dir:…`, while no
   backup lists the manga yet) is the same series as the one the backup this
   plan carries names — this device's own, or the library's own — and the two
