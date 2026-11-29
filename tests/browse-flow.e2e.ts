@@ -35,7 +35,7 @@ test('a source’s POPULAR shelf says what’s already yours, and names no hidde
 	await expect(other).toHaveAttribute('href', /^\/downloads\/source\/100~.+\?from=%2Fbrowse%2F100/);
 });
 
-test('LATEST keeps the origin a tag opened the source from, and ← still returns to it', async ({
+test('LATEST keeps the origin a tag opened the source from, the address ← opens with nothing behind', async ({
 	page
 }) => {
 	// The address a tag on a preview builds (tag-search.ts, `tagSearchHref`); this
@@ -49,7 +49,7 @@ test('LATEST keeps the origin a tag opened the source from, and ← still return
 	expect(u.searchParams.get('tab')).toBe('latest');
 	expect(u.searchParams.get('from')).toBe(origin);
 	const back = page.locator('header.bar a.back');
-	await expect(back).toHaveAttribute('aria-label', 'Back to the preview');
+	await expect(back).toHaveAttribute('aria-label', 'Back');
 	expect(new URL((await back.getAttribute('href'))!, u).pathname).toBe(origin);
 });
 
