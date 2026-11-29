@@ -75,8 +75,8 @@ test.describe('▶ in its cell', () => {
 		await within(page, 'plain');
 
 		// The accent cell (UP NEXT) is CSS on the same mark: only a Work between
-		// parts wears it and the seed has no Work (works-flow's own world does),
-		// so the class is put on the cell the page drew, to read the paint alone.
+		// parts wears it, and the seed's one Work is in the middle of a part, so
+		// the class is put on the cell the page drew, to read the paint alone.
 		await firstGo(page).evaluate((n) => n.classList.add('acc'));
 		await within(page, 'accent');
 	});
@@ -137,9 +137,9 @@ test('a CONTINUE row hovers as one, all the way past ▶', async ({ page, isMobi
 });
 
 /**
- * The band is a link and ▶ its sibling. The seed's CONTINUE has only
- * series; a Work's row is walked in `tests/works-library-frame.e2e.ts`, whose
- * own database has one.
+ * The band is a link and ▶ its sibling. The seed's CONTINUE opens on a series
+ * (Drawing, the newest read); its Work's row, the fourth on a fresh seed, is
+ * walked in `tests/works-library-frame.e2e.ts` and in "a Work’s row" below.
  */
 const row = (page: Page) => page.locator('.cont > .row').first();
 
@@ -534,18 +534,20 @@ test.describe('a held press on the row', () => {
 });
 
 /**
- * A Work's row has no sheet, because a Work's tile has none. The seed has no
- * Work, and a spec that made one on the shared database would hide two tiles
- * from every flow beside it, so this is the frames' arrangement
- * (`tests/works-library-frame.e2e.ts`): a seeded database of its own and a
- * preview on an OS port, with the Work made through the app.
+ * A Work's row has no sheet, because a Work's tile has none. The seed's Work
+ * (fixtures.ts, `WORK_NAME`) is CONTINUE's fourth row on a fresh seed, but the
+ * shared database's flows read other series while this runs and push it off
+ * CONTINUE's four. So this is the frames' arrangement
+ * (`tests/works-library-frame.e2e.ts`): a fresh seed of its own on a preview on
+ * an OS port, which the case only reads and taps.
  */
 test.describe('a Work’s row', () => {
 	const dbPath = join(tmpdir(), `tsundoku-e2e-continue-${process.pid}.sqlite`);
 	let server: ChildProcess | null = null;
 	let base = '';
 
-	test.beforeAll(async ({ browser }, info) => {
+	// eslint-disable-next-line no-empty-pattern -- Playwright needs the object pattern
+	test.beforeAll(async ({}, info) => {
 		test.skip(info.project.name !== 'tablet-portrait', 'once');
 		test.setTimeout(120_000);
 		const port = await new Promise<number>((resolve, reject) => {
@@ -582,27 +584,6 @@ test.describe('a Work’s row', () => {
 			}
 		}
 		if (!up) throw new Error('the preview never answered');
-		const context = await browser.newContext({
-			storageState: info.project.use.storageState as string,
-			baseURL: base
-		});
-		const page = await context.newPage();
-		await page.goto('/');
-		await hydrated(page);
-		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
-		for (const title of ["Omniscient Reader's Viewpoint", 'Hoshi no Umi no Tabibito'])
-			await page
-				.locator('.grid .tile')
-				.filter({ has: page.locator('.title', { hasText: new RegExp(`^${title}$`) }) })
-				.locator('.open')
-				.click();
-		await page.getByRole('button', { name: 'GROUP', exact: true }).click();
-		const group = page.getByRole('dialog', { name: 'Group into a series' });
-		await group.getByRole('radio', { name: /A WORK · SERIES/ }).click();
-		await group.getByRole('textbox', { name: 'Work name' }).fill('Held Run');
-		await group.getByRole('button', { name: /CREATE WORK/ }).click();
-		await expect(page.locator('.band', { hasText: 'HELD RUN IS A WORK' })).toBeVisible();
-		await context.close();
 	});
 
 	test.afterAll(() => {
@@ -621,7 +602,7 @@ test.describe('a Work’s row', () => {
 		const page = await context.newPage();
 		await page.goto('/');
 		await hydrated(page);
-		const workRow = page.locator('.cont > .row.work').first();
+		const workRow = page.locator('.cont > .row.work', { hasText: 'Kamome Tetsudou' });
 		await expect(workRow).toBeVisible();
 		// What the remote's layer asks (`openOptions`): did anything take it?
 		for (const part of ['a.band', '.go']) {
@@ -636,6 +617,7 @@ test.describe('a Work’s row', () => {
 		await expect(page.getByRole('dialog')).toHaveCount(0);
 		await workRow.locator('a.band').click();
 		await page.waitForURL(/\/work\/\d+/);
+		await expect(page.locator('.ident h1')).toHaveText('Kamome Tetsudou');
 		await context.close();
 	});
 });

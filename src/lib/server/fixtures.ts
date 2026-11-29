@@ -474,6 +474,52 @@ export const EDITION_ROWS: Row[] = [
 		tags: ['circle:Minato Koubou', 'language:japanese']
 	}
 ];
+/**
+ * One Work (doc/WORKS.md): three parts of one invented manga run, in the main
+ * root, grouped after seeding as GROUP AS A WORK would group them, so the
+ * library's Work tile, its CONTINUE row and `/work/N` have a Work to draw
+ * without a spec making one. Part 1 is read through, part 2 is in progress and
+ * part 3 is unstarted. A Work is hidden or shown whole, so no part is hidden.
+ *
+ * They are rows of their own rather than seed series grouped: a Work takes its
+ * parts' tiles off the grid, and the specs on the shared database find the
+ * other series by their tiles. Part 2 was opened after Hoshi no Umi no
+ * Tabibito and before Kusuriya no Hitorigoto, so the Work is CONTINUE's fourth
+ * row and never the newest read (the reading log's binge stays Drawing's).
+ */
+export const WORK_NAME = 'Kamome Tetsudou';
+export const WORK_ROWS: Row[] = [
+	{
+		title: 'Kamome Tetsudou: Kita Sen',
+		status: 'completed',
+		kind: 'manga',
+		rating: 0,
+		favourite: false,
+		entries: 12,
+		read: 12,
+		openedAgo: 25000
+	},
+	{
+		title: 'Kamome Tetsudou: Yama Sen',
+		status: 'completed',
+		kind: 'manga',
+		rating: 0,
+		favourite: false,
+		entries: 14,
+		read: 5,
+		openedAgo: 400
+	},
+	{
+		title: 'Kamome Tetsudou: Minami Sen',
+		status: 'ongoing',
+		kind: 'manga',
+		rating: 0,
+		favourite: false,
+		entries: 9,
+		read: 0,
+		openedAgo: null
+	}
+];
 /** Series in the hidden root once seeding has grouped the books. */
 export const HIDDEN_TITLES = [
 	...HIDDEN_ROWS.map((r) => r.title),
@@ -602,6 +648,13 @@ export function seedSample(db: Database.Database, now = Date.now()): void {
 		EDITION_ROWS.forEach((row, i) =>
 			add(hentoid, row, i + SAMPLE_ROWS.length + HIDDEN_ROWS.length + BOOK_ROWS.length)
 		);
+		WORK_ROWS.forEach((row, i) =>
+			add(
+				main,
+				row,
+				i + SAMPLE_ROWS.length + HIDDEN_ROWS.length + BOOK_ROWS.length + EDITION_ROWS.length
+			)
+		);
 	}).immediate();
 
 	// Group the first four books, the way a reader would by hand.
@@ -617,6 +670,24 @@ export function seedSample(db: Database.Database, now = Date.now()): void {
 	foldEditions(idOf(EDITION_ROWS[0].title), [idOf(EDITION_ROWS[1].title)], () =>
 		Array.from({ length: PAGES.doujin }, (_, i) => ({ a: i + 1, b: i + 1 }))
 	);
+
+	// The Work, in its parts' own order: the two rows `createWork` (works.ts)
+	// writes for a new Work ordered by hand, of series in no Work. Not a call to
+	// it: `site/test/captures.e2e.ts` imports this file, and works.ts would take
+	// library.ts into the site's typecheck, which has neither its `Map.groupBy`
+	// nor the build's `__WEB_EDITION__`. `tests/works-db.spec.ts` holds the seeded
+	// Work to the one `createWork` makes of the same series.
+	db.transaction(() => {
+		const workId = Number(
+			db
+				.prepare(`INSERT INTO works (name, created_at, order_mode) VALUES (?, ?, 'hand')`)
+				.run(WORK_NAME, now).lastInsertRowid
+		);
+		const member = db.prepare(
+			`INSERT INTO work_series (work_id, series_id, position) VALUES (?, ?, ?)`
+		);
+		WORK_ROWS.forEach((r, i) => member.run(workId, idOf(r.title), i + 1));
+	}).immediate();
 
 	// Duplicate books (doc/DUPLICATE-BOOKS.md): Rakugaki and its [Digital]
 	// twin share a cover hash and every page's, and the pair is found already,

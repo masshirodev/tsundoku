@@ -7,15 +7,24 @@ process.env.DATABASE_PATH = ':memory:';
 process.env.TSUNDOKU_ANILIST = 'off';
 
 const { getDb } = await import('$lib/server/db');
-const { seedSample } = await import('$lib/server/fixtures');
+const { seedSample, WORK_NAME, WORK_ROWS } = await import('$lib/server/fixtures');
 const lib = await import('$lib/server/library');
 const works = await import('$lib/server/works');
 const online = await import('$lib/server/pages/online');
 // Reveal is a value only the server makes (prefs.ts), never a bare '1'.
 const { revealValue } = await import('$lib/server/prefs');
-const { continuePart, runStatus, workFavourite, workFoot, workRating } =
+const { continuePart, partState, runStatus, workFavourite, workFoot, workRating } =
 	await import('$lib/library/works');
 type Rating = import('$lib/library/types').Rating;
+
+/** When the seed ran: its Work's moment of making. */
+const SEEDED_AT = Date.UTC(2026, 8, 22);
+/**
+ * The seed's one Work (fixtures.ts, `WORK_ROWS`): it stands beside every Work
+ * a case makes, so a case that counts the Works left counts it too, and so
+ * proves no case's write ever reached it.
+ */
+let seedWork = 0;
 
 /** A fresh library per test: grouping reshapes the data under test. */
 beforeEach(() => {
@@ -24,7 +33,8 @@ beforeEach(() => {
 		DELETE FROM collections; DELETE FROM tags; DELETE FROM scan_jobs;
 		DELETE FROM suggestion_dismissals; DELETE FROM person_favourites; DELETE FROM history_removed;
 		DELETE FROM tracker_accounts;`);
-	seedSample(db, Date.UTC(2026, 8, 22));
+	seedSample(db, SEEDED_AT);
+	seedWork = workIds()[0];
 });
 
 const idOf = (title: string) => lib.listSeries({ reveal: true }).find((s) => s.title === title)?.id;
@@ -139,7 +149,7 @@ describe('creating a Work', () => {
 		expect(workIds()).toContain(first.work.id);
 
 		works.undoCreate(second);
-		expect(workIds()).toEqual([first.work.id]);
+		expect(workIds()).toEqual([seedWork, first.work.id]);
 		expect(positions(first.work.id)).toEqual([
 			{ seriesId: a, position: 1 },
 			{ seriesId: b, position: 2 },
@@ -157,10 +167,10 @@ describe('creating a Work', () => {
 		});
 		expect(second.ended.map((e) => e.work)).toEqual([first.work]);
 		// Ended: the row is gone, not left holding one series.
-		expect(workIds()).toEqual([second.work.id]);
+		expect(workIds()).toEqual([seedWork, second.work.id]);
 
 		works.undoCreate(second);
-		expect(workIds()).toEqual([first.work.id]);
+		expect(workIds()).toEqual([seedWork, first.work.id]);
 		// The same Work, not a new one: its name, its order and both members.
 		expect(works.workPage(first.work.id, { reveal: true })!.work).toEqual(first.work);
 		expect(positions(first.work.id)).toEqual([
@@ -310,7 +320,7 @@ describe('changing a Work', () => {
 			now: NOW
 		});
 		const facts = works.ungroup(work.id);
-		expect(workIds()).toEqual([]);
+		expect(workIds()).toEqual([seedWork]);
 		works.undoUngroup(facts);
 		expect(works.workPage(work.id, { reveal: true })!.work).toEqual(work);
 		expect(partsOf(work.id)).toEqual([a, b]);
@@ -633,7 +643,7 @@ describe('a series deleted through the app’s own delete', () => {
 		const { deleteSeries } = await import('$lib/server/delete');
 		await deleteSeries([a], true);
 
-		expect(workIds()).toEqual([stays.work.id]);
+		expect(workIds()).toEqual([seedWork, stays.work.id]);
 		expect(works.workPage(ends.work.id, { reveal: true })).toBeNull();
 		expect(works.workOfSeries(b)).toBeNull();
 		expect(
@@ -652,10 +662,11 @@ describe('a series deleted through the app’s own delete', () => {
 		const { deleteSeries } = await import('$lib/server/delete');
 		await deleteSeries([a], true);
 		await deleteSeries([b], true);
-		expect(workIds()).toEqual([]);
+		expect(workIds()).toEqual([seedWork]);
+		// Only the seed's Work's parts are left as members.
 		expect(
 			(getDb().prepare(`SELECT COUNT(*) AS n FROM work_series`).get() as { n: number }).n
-		).toBe(0);
+		).toBe(WORK_ROWS.length);
 	});
 });
 
@@ -716,6 +727,7 @@ describe('what W4 and W5 read off a Work', () => {
 	it('lists the Works a sheet can add to, with how many series each holds', () => {
 		const made = three();
 		expect(works.workChoices()).toEqual([
+			{ id: seedWork, name: WORK_NAME, createdAt: SEEDED_AT, series: WORK_ROWS.length },
 			{ id: made.work.id, name: 'Three', createdAt: NOW, series: 3 }
 		]);
 	});
@@ -942,7 +954,7 @@ describe('an UNDO never takes a series from the Work it joined since', () => {
 
 		expect(() => works.undoTakeOut(out)).toThrow(/Isekai Yakkyoku is in Other now/i);
 		// The refusal is whole: the ended Work's row did not come back either.
-		expect(workIds()).toEqual([other.work.id]);
+		expect(workIds()).toEqual([seedWork, other.work.id]);
 		expect(membersNow(other.work.id)).toEqual([a, d]);
 	});
 
@@ -991,7 +1003,7 @@ describe('an UNDO never takes a series from the Work it joined since', () => {
 		works.takeOut(made.work.id, c);
 		works.rename(made.work.id, 'Renamed');
 		works.undoCreate(made);
-		expect(workIds()).toEqual([]);
+		expect(workIds()).toEqual([seedWork]);
 	});
 
 	it('refuses an ungroup’s UNDO once a member is in another Work', () => {
@@ -1001,7 +1013,7 @@ describe('an UNDO never takes a series from the Work it joined since', () => {
 		);
 		const other = works.createWork({ seriesIds: [b, d], name: 'Other', now: NOW });
 		expect(() => works.undoUngroup(gone)).toThrow(/is in Other now/i);
-		expect(workIds()).toEqual([other.work.id]);
+		expect(workIds()).toEqual([seedWork, other.work.id]);
 	});
 
 	it('brings an ended Work back under a new id when a newer Work was given its own', () => {
@@ -1829,7 +1841,7 @@ describe('the Work screen refuses a Work its id now names', () => {
 			}
 		);
 		expect(answer.data).toEqual(STALE);
-		expect(workIds()).toEqual([]);
+		expect(workIds()).toEqual([seedWork]);
 	});
 
 	it('refuses the RENAMED band’s UNDO once a newer Work holds the id', async () => {
@@ -2135,5 +2147,41 @@ describe('the Work screen answers a malformed UNDO with a sentence, not a 500', 
 			expect(answer.data).toEqual(NOTHING);
 			expect(snapshot()).toEqual(before);
 		}
+	});
+});
+
+describe('the seed’s Work', () => {
+	const seeded = () => {
+		const ids = workIds();
+		expect(ids).toHaveLength(1);
+		return ids[0];
+	};
+
+	it('is one Work of its three parts, in order: read through, in progress, unstarted', () => {
+		const id = seeded();
+		expect(works.workRecords([id])[0]).toMatchObject({ name: WORK_NAME });
+		const parts = works.workParts(id, false);
+		expect(parts.map((p) => p.title)).toEqual(WORK_ROWS.map((r) => r.title));
+		expect(parts.map((p) => p.position)).toEqual([1, 2, 3]);
+		expect(parts.map((p) => partState(p))).toEqual(['read-through', 'in-progress', 'not-started']);
+		// A Work is hidden or shown whole, and this one is shown.
+		expect(parts.every((p) => !p.hidden)).toBe(true);
+		// CONTINUE opens the part in progress.
+		expect(continuePart(parts)?.title).toBe(WORK_ROWS[1].title);
+	});
+
+	it('is the Work createWork makes of the same series', () => {
+		const db = getDb();
+		const id = seeded();
+		const row = () =>
+			db.prepare(`SELECT name, created_at AS createdAt, order_mode AS mode FROM works`).get();
+		const members = () =>
+			db.prepare(`SELECT series_id AS seriesId, position FROM work_series ORDER BY position`).all();
+		const before = { work: row(), members: members() };
+		const { createdAt } = before.work as { createdAt: number };
+		const seriesIds = works.workParts(id, true).map((p) => p.seriesId);
+		db.prepare(`DELETE FROM works`).run();
+		works.createWork({ seriesIds, name: WORK_NAME, order: 'hand', now: createdAt });
+		expect({ work: row(), members: members() }).toEqual(before);
 	});
 });

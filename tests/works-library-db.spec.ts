@@ -6,7 +6,7 @@ process.env.DATABASE_PATH = ':memory:';
 process.env.TSUNDOKU_ANILIST = 'off';
 
 const { getDb } = await import('$lib/server/db');
-const { seedSample } = await import('$lib/server/fixtures');
+const { seedSample, WORK_NAME, WORK_ROWS } = await import('$lib/server/fixtures');
 const lib = await import('$lib/server/library');
 const works = await import('$lib/server/works');
 const { NO_FILTERS } = await import('$lib/library/filters');
@@ -44,7 +44,13 @@ describe('browsing shows the run as one tile', () => {
 			'The Breaker'
 		);
 		const list = tiles({ reveal: true, shelf: 'all' });
-		const own = workTiles({ reveal: true, shelf: 'all' });
+		// Beside the seed's own Work, once each.
+		expect(
+			workTiles({ reveal: true, shelf: 'all' })
+				.map((t) => t.name)
+				.sort()
+		).toEqual(['The Breaker', WORK_NAME].sort());
+		const own = workTiles({ reveal: true, shelf: 'all' }).filter((t) => t.id === facts.work.id);
 		expect(own).toHaveLength(1);
 		expect(own[0]).toMatchObject({ id: facts.work.id, name: 'The Breaker' });
 		expect(own[0].parts.map((p) => p.seriesId)).toEqual([drawing, kusuriya]);
@@ -72,9 +78,10 @@ describe('browsing shows the run as one tile', () => {
 		expect(lib.countTiles(true)).toBe(before - 1);
 		const shelves = lib.listShelves({ reveal: true, withNew: false });
 		expect(shelves.find((s) => s.key === 'all')?.count).toBe(before - 1);
-		// The KIND band's MANGA cell counts the Work once too.
+		// The KIND band's MANGA cell counts the Work once too, as it counts the
+		// seed's Work of three manga parts once.
 		expect(lib.kindCounts({ reveal: true, shelf: 'all' }).kinds.manga).toBe(
-			lib.listSeries({ reveal: true, filters: kind('manga') }).length - 1
+			lib.listSeries({ reveal: true, filters: kind('manga') }).length - 1 - (WORK_ROWS.length - 1)
 		);
 	});
 
@@ -90,12 +97,20 @@ describe('browsing shows the run as one tile', () => {
 		);
 		// The same Work on both shelves -- and each count is what it was, since
 		// one series swapped itself for the tile.
-		const onManga = workTiles({ reveal: true, filters: kind('manga') })[0];
-		const onManhwa = workTiles({ reveal: true, filters: kind('manhwa') })[0];
+		// MANGA also has the seed's Work of three manga, so this one is found by name.
+		const twoKinds = (k: 'manga' | 'manhwa') =>
+			workTiles({ reveal: true, filters: kind(k) }).filter((t) => t.name === 'Two Kinds');
+		const [onManga] = twoKinds('manga');
+		const [onManhwa] = twoKinds('manhwa');
 		expect([onManga.face.id, onManhwa.face.id]).toEqual([manga, manhwa]);
-		expect(onManga.name).toBe('Two Kinds');
 		// One Work on each, not one per part.
-		expect(workTiles({ reveal: true, filters: kind('manga') })).toHaveLength(1);
+		expect(twoKinds('manga')).toHaveLength(1);
+		expect(twoKinds('manhwa')).toHaveLength(1);
+		expect(
+			workTiles({ reveal: true, filters: kind('manga') })
+				.map((t) => t.name)
+				.sort()
+		).toEqual(['Two Kinds', WORK_NAME].sort());
 		expect(workTiles({ reveal: true, filters: kind('manhwa') })).toHaveLength(1);
 		// And the band counts it once under each kind, and once in ALL.
 		const band = lib.kindCounts({ reveal: true, shelf: 'all' });
@@ -207,8 +222,16 @@ describe('finding shows the series', () => {
 		);
 		// listSeries lists every series as its own card, the way a tag page
 		// (tagPage) draws a part: its own tile, wearing its Work.
-		const founder = lib.listSeries({ reveal: true }).filter((c) => c.work);
+		const cards = lib.listSeries({ reveal: true });
+		const founder = cards.filter((c) => c.work?.id === facts.work.id);
 		expect(founder.map((c) => c.id).sort()).toEqual([a, b].sort());
+		// The seed's Work's parts are cards of their own too, each with its place.
+		expect(
+			cards
+				.filter((c) => c.work?.name === WORK_NAME)
+				.map((c) => [c.title, c.work?.part])
+				.sort((x, y) => Number(x[1]) - Number(y[1]))
+		).toEqual(WORK_ROWS.map((r, i) => [r.title, i + 1]));
 		expect(founder.find((c) => c.id === b)?.work).toEqual({
 			id: facts.work.id,
 			name: 'The Breaker',
@@ -258,7 +281,7 @@ describe('CONTINUE is one row per Work', () => {
 			['Drawing: Saikyou Mangaka wa Oekaki Skill de Isekai Musou Suru', 'Hikaru ga Shinda Natsu'],
 			'The Breaker'
 		);
-		const rows = cont().items.filter((i) => i.work);
+		const rows = cont().items.filter((i) => i.work?.id === facts.work.id);
 		expect(rows).toHaveLength(1);
 		expect(rows[0]).toMatchObject({
 			title: 'The Breaker',
@@ -271,7 +294,9 @@ describe('CONTINUE is one row per Work', () => {
 	it('says UP NEXT, pointing at the next part’s first chapter, when the run moves on', () => {
 		// Yofukashi is read through and Isekai Yakkyoku never started.
 		make(['Yofukashi no Uta', 'Isekai Yakkyoku'], 'Two Runs');
-		const rows = cont().items.filter((i) => i.work?.name === 'Two Runs');
+		// Read 8000 minutes ago, it is eleventh with reveal on once the seed's
+		// Work is a row: past `cont()`'s ten, so the rows are all asked for.
+		const rows = lib.continueReading(true, 1000).items.filter((i) => i.work?.name === 'Two Runs');
 		expect(rows).toHaveLength(1);
 		expect(rows[0].work).toMatchObject({ part: 2, of: 2, upNext: true });
 		expect(rows[0].entryLabel).toBe('Ch. 1');
@@ -328,7 +353,8 @@ describe('CONTINUE’s Work arm pays for the rows it shows', () => {
 		// The open series that became parts stop being rows; each Work with an
 		// unfinished part is one row, and the read-through Work is none.
 		const names = after.items.filter((i) => i.work).map((i) => i.work!.name);
-		expect(names.sort()).toEqual(['Drawing Run', 'Up Next Run']);
+		// The seed's Work, in progress, is a row before and after.
+		expect(names.sort()).toEqual(['Drawing Run', WORK_NAME, 'Up Next Run'].sort());
 		const parts = [
 			'Isekai Ojisan',
 			'Isekai Yakkyoku',

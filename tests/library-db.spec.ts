@@ -16,7 +16,7 @@ vi.mock('$lib/server/dupes', async (original) => ({
 process.env.DATABASE_PATH = ':memory:';
 
 const { getDb } = await import('$lib/server/db');
-const { seedSample, SAMPLE_ROWS, HIDDEN_TITLES, BOOK_SERIES_TITLE } =
+const { seedSample, SAMPLE_ROWS, HIDDEN_TITLES, BOOK_SERIES_TITLE, WORK_ROWS } =
 	await import('$lib/server/fixtures');
 const lib = await import('$lib/server/library');
 const filtersMod = await import('$lib/library/filters');
@@ -33,7 +33,8 @@ const hiddenTitles = HIDDEN_TITLES;
 
 describe('hidden means hidden', () => {
 	it('lists, counts and searches nothing hidden while reveal is off', () => {
-		expect(lib.countSeries(false)).toBe(SAMPLE_ROWS.length);
+		// Series, not tiles: the seed's Work counts its parts.
+		expect(lib.countSeries(false)).toBe(SAMPLE_ROWS.length + WORK_ROWS.length);
 		const all = lib.listSeries({ reveal: false });
 		for (const t of hiddenTitles) expect(titles(all)).not.toContain(t);
 		expect(lib.search('Onsen', false).titles).toEqual([]);
@@ -46,7 +47,9 @@ describe('hidden means hidden', () => {
 	});
 
 	it('shows hidden series, marked, and the hidden root as a shelf, while reveal is on', () => {
-		expect(lib.countSeries(true)).toBe(SAMPLE_ROWS.length + HIDDEN_TITLES.length);
+		expect(lib.countSeries(true)).toBe(
+			SAMPLE_ROWS.length + WORK_ROWS.length + HIDDEN_TITLES.length
+		);
 		const hidden = lib.listSeries({ reveal: true }).filter((c) => c.hidden);
 		expect(titles(hidden).sort()).toEqual([...hiddenTitles].sort());
 		const root = lib
@@ -91,7 +94,8 @@ describe('shelves', () => {
 	it('counts the smart shelves from the data', () => {
 		const shelves = lib.listShelves({ reveal: false, withNew: false });
 		const byKey = Object.fromEntries(shelves.map((s) => [s.key, s.count]));
-		expect(byKey.all).toBe(SAMPLE_ROWS.length);
+		// ALL counts tiles: the seed's Work of three parts is one.
+		expect(byKey.all).toBe(SAMPLE_ROWS.length + 1);
 		// FAVOURITES, RATED and DOWNLOADED are filters, not shelves.
 		expect(byKey.favourites).toBeUndefined();
 		expect(byKey.rated4).toBeUndefined();
@@ -216,7 +220,10 @@ describe('the FILTER panel (doc/FILTERS.md)', () => {
 		expect(titles(after)).not.toContain('Chainsaw Man');
 		expect(after.length).toBe(before.length - 1);
 		expect(titles(list(only({ dl: 0 })))).toContain('Chainsaw Man');
-		expect(lib.countListed({ reveal: false, filters: only({ dl: 1 }) })).toBe(after.length);
+		// The count is tiles and the list is series: the seed's Work's parts are one tile.
+		expect(lib.countListed({ reveal: false, filters: only({ dl: 1 }) })).toBe(
+			after.length - (WORK_ROWS.length - 1)
+		);
 		expect(after.length + list(only({ dl: 0 })).length).toBe(everything().length);
 		db.prepare(`UPDATE entries SET available = 1 WHERE series_id = ?`).run(target.id);
 	});
@@ -317,7 +324,8 @@ describe('SERIES and ONE-OFF', () => {
 	it('split the library: a single doujin book is a one-off, everything else a series', () => {
 		const oneoff = lib.listSeries({ reveal: true, shelf: 'oneoff' });
 		const series = lib.listSeries({ reveal: true, shelf: 'series' });
-		expect(oneoff.length + series.length).toBe(lib.countListed({ reveal: true }));
+		// Both are series, as the seed's Work's parts are: the split covers every one.
+		expect(oneoff.length + series.length).toBe(lib.countSeries(true));
 		expect(oneoff.every((c) => c.kind === 'doujin' && c.entryCount <= 1)).toBe(true);
 		expect(titles(series)).toContain(BOOK_SERIES_TITLE);
 		// A Mihon series is a series whatever it holds so far.

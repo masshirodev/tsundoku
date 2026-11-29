@@ -351,8 +351,10 @@ device's viewport runs in that project alone (`DESKTOP_ONLY`,
 `TABLET_LANDSCAPE_ONLY` and `PHONE_ONLY` in `playwright.config.ts`), rather than
 each file skipping itself elsewhere. The other projects are worlds of their
 own: `browse` (BROWSE against a fake extension engine), `friend` (a friend's
-install served as a release serves it), `works-frame` and `works-flow` (each
-seeding its own database), and `duplicates` and `gate`, which depend on every
+install served as a release serves it), `works-frame` (Works' frames:
+`work-screen-frame` reads the seed's Work on the shared preview, the other
+four seed a database of their own) and `works-flow` (seeding its own
+database), and `duplicates` and `gate`, which depend on every
 device project and run after them ("Load", below). Which file runs where is the
 table below.
 
@@ -724,8 +726,14 @@ no Gekokujou, `waiting-flow` owns Dungeon Meshi, and `series-flow` owns Mount
 Hua, Tower of God, Ame no Hi and Lookism (it hides Ame no Hi, rates Mount Hua,
 tags Lookism and reads Tower of God). Pick an unused series for a new flow, and
 say which in the file's header. `works-flow`, `ranobe-flow`, `downloads-flow`,
-`start-flow` and the `works-frame` files seed databases of their own, so they
-own nothing here. `links-flow` does too, but only for its last block ("a
+`start-flow`, `works-library-frame`, `work-end-frame`, `work-group-frame` and
+`work-row-frame` seed databases of their own, so they own nothing here. The
+seed's one Work, _Kamome Tetsudou_, and its three parts are read, never
+written, on the shared database: `work-screen-frame` measures the Work's
+screen there, and no flow may write them. Its CONTINUE row is measured on a
+seed of the file's own (`works-library-frame`, `continue-row`'s "a Work’s
+row"), because the flows' reading pushes it off CONTINUE's four.
+`links-flow` seeds a database of its own too, but only for its last block ("a
 catalogue that answers"): its first blocks run on the shared database and
 decide Mount Hua's and Yofukashi no Uta's links from the seed's queue (LINK,
 NONE OF THESE, a search), undoing each. So Mount Hua has two writers on
@@ -805,9 +813,10 @@ mid-step in a case that passes alone. So:
   - `reader-strip-keys`' cases, 60 s: each opens the reader cold and switches
     to the strip before its first key, 11-27 s at a load of 35-50.
   - The Works frame files' `beforeAll` hooks, which wait for their own preview:
-    `works-library-frame`, `work-screen-frame` and `work-end-frame`, which then
-    make a Work through the app, 120 s; `work-row-frame` and `work-group-frame`,
-    which only seed, 90 s.
+    `work-end-frame`, which then makes its Works through the app, 120 s;
+    `works-library-frame`, `work-row-frame` and `work-group-frame`, which only
+    seed, 90 s. `work-screen-frame` has no hook: it reads the seed's Work on
+    the shared preview.
   - `motion`'s "a deeper screen slides in…" polls 15 s for the back move:
     0.2-4.1 s after the popstate at a load of 40-44, where expect's 5 s ran out
     past 53.

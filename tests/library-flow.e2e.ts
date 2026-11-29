@@ -2080,7 +2080,11 @@ test('a page of the grid never carries a hidden series', async ({ page }) => {
 	const body = await res.text();
 	expect(body).not.toContain('Onsen Ryokan');
 	const ids = await (await request.get('/api/library?shelf=all&ids=1')).json();
-	expect(ids.ids.length).toBe(JSON.parse(body).series.length);
+	// The ids are series and the page is tiles: a Work's tile (the seed has one)
+	// stands for every part it shows.
+	const tiles = JSON.parse(body).series as { tile?: { parts: unknown[] } }[];
+	expect(tiles.some((t) => t.tile)).toBe(true);
+	expect(ids.ids.length).toBe(tiles.reduce((n, t) => n + (t.tile ? t.tile.parts.length : 1), 0));
 });
 
 test('back from a series deep in the grid comes back to its pages and its place', async ({

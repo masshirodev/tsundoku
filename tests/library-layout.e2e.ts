@@ -123,13 +123,21 @@ test('unrated (0) draws no track at all; a rated series draws its whole track', 
 
 test('nothing is rounded and nothing casts a shadow', async ({ page }) => {
 	await page.goto('/');
+	// The seed's Work is a tile here, so the exemption below is reached.
+	await expect(page.locator('.grid .tile.work .frames')).toHaveCount(1);
 	const offenders = await page.evaluate(() =>
 		[...document.querySelectorAll('body *')]
 			.filter((el) => {
 				const cs = getComputedStyle(el);
 				return (
 					parseFloat(cs.borderTopLeftRadius) > 0 ||
-					(cs.boxShadow !== 'none' && !cs.boxShadow.includes('inset') && !el.closest('.ring'))
+					(cs.boxShadow !== 'none' &&
+						!cs.boxShadow.includes('inset') &&
+						!el.closest('.ring') &&
+						// A Work tile's two hairline frames behind its cover are
+						// unblurred box-shadows, the design's own (pinned in
+						// tests/works-library-frame.e2e.ts): lines, not a shadow.
+						!el.matches('.tile.work .frames'))
 				);
 			})
 			.map((el) => el.className || el.tagName)
