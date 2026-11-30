@@ -13,16 +13,28 @@ import java.util.concurrent.Executors
  * reason), a probe of a candidate address, and the servers this TV has paired
  * with (doc/ANDROID.md, "Servers").
  *
- * The same object is on every page the WebView loads, the computer's library
- * included: that is how MORE › SERVERS, drawn by the web app, reads the list
- * and switches. So every call that writes, probes, or opens one of the app's
- * screens that writes first asks [BridgeGuard] whether the page in the
- * WebView is the app's own or a known server's, and does nothing otherwise.
- * The reads that say anything of the user's ask it too: the list of servers
- * is the user's, and so are the TV's address and its network. A refused read
- * answers what a TV that knows nothing would ("[]", ""), never an exception, so a page of
- * ours that is refused (none should be) draws as an unpaired TV. Every
- * method, and whether it is guarded:
+ * Every page the WebView loads can reach it as `window.TsundokuTV`, the
+ * computer's library included: that is how MORE › SERVERS, drawn by the web
+ * app, reads the list and switches. It arrives one of two ways
+ * (doc/ANDROID.md, "The bridge and its guard"):
+ *
+ * - **Messages** ([BridgeMessages], on a WebView with
+ *   `WebViewFeature.WEB_MESSAGE_LISTENER`): each call is a message that says
+ *   which frame sent it, and [BridgeMessages] refuses every sub-frame before
+ *   anything here runs, then asks [BridgeGuard.allowsMessage] of the frame's
+ *   own origin.
+ * - **The JavaScript interface** (the `@JavascriptInterface` methods below,
+ *   kept for a WebView without the listener): a call cannot say which frame
+ *   made it, so the trust is the WebView's top-level URL ([trusted]).
+ *
+ * Both go through [answer], the one place each call is carried out, with the
+ * trust decided by the way it came in. So every call that writes, probes,
+ * opens one of the app's screens that writes, or reads anything of the
+ * user's asks for that decision and does nothing otherwise. A refused read
+ * answers what a TV that knows nothing would ("[]", ""), never an exception,
+ * so a page of ours that is refused (none should be) draws as an unpaired TV.
+ * Every method, and whether it is guarded ([Call] is this table in code; a
+ * sub-frame is refused every method on the listener):
  *
  * | Method           | Does                                   | Guarded |
  * | ---------------- | -------------------------------------- | ------- |
@@ -42,15 +54,15 @@ import java.util.concurrent.Executors
  * | `renameServer`   | opens RENAME, which writes             | yes     |
  * | `open`           | opens a known server's library         | no      |
  * | `welcome`        | opens the first screen                 | no      |
- * | `form`           | reads which app this is         | no      |
- * | `network`        | reads home / data / none        | yes: "" |
- * | `surface`        | paints the camera band          | no      |
- * | `keyboard`       | raises the phone's keyboard     | no      |
- * | `edge`           | draws the page under the camera | no      |
- * | `appUpdate`      | reads the app's update state    | no      |
- * | `appCheck`       | asks the release host           | no      |
- * | `appDownload`    | downloads and installs a release| yes     |
- * | `appInstall`     | installs the downloaded release | yes     |
+ * | `form`           | reads which app this is                | no      |
+ * | `network`        | reads home / data / none               | yes: "" |
+ * | `surface`        | paints the camera band                 | no      |
+ * | `keyboard`       | raises the phone's keyboard            | no      |
+ * | `edge`           | draws the page under the camera        | no      |
+ * | `appUpdate`      | reads the app's update state           | yes: "" |
+ * | `appCheck`       | asks the release host                  | yes     |
+ * | `appDownload`    | downloads and installs a release       | yes     |
+ * | `appInstall`     | installs the downloaded release        | yes     |
  *
  * `open` and `welcome` stay open on purpose: FORGET of the server in use calls
  * one of them from the page of the server it has just forgotten (MoreSheet's
@@ -60,15 +72,23 @@ import java.util.concurrent.Executors
  * a colour that is not a solid one is refused (Insets.parseColor). `form`
  * and `defaultPort` stay open as well: the user agent already says which
  * app this is (`TsundokuTV/` or `TsundokuApp/`), and the port is a constant
- * in the source.
+ * in the source. Open means open to a main frame: on the listener a
+ * sub-frame reaches none of them.
+ *
+ * `appUpdate` and `appCheck` are guarded by the owner's decision on c549
+ * (2026-11-05, option (a): what the device knows is its user's, so its reads
+ * are guarded). `appUpdate` refused answers "", which the page reads as an app
+ * with no updater; `appCheck` refused does nothing, which also keeps an
+ * unknown page from making the app ask the release host again and again
+ * (`Updater.check` refuses only while a check is in flight).
  *
  * The bridge is `TsundokuTV` on the phone and tablet app as well: the
  * name is the contract the web app reads, not a claim about the screen.
  *
- * @JavascriptInterface methods are called from the page's JavaScript thread,
- * so probes run on their own threads and come back through the activity's
- * `window.tsundokuProbe(origin, ok)`, and whatever loads a page is posted to
- * the activity's UI thread.
+ * On the interface, calls arrive on the page's JavaScript thread; on the
+ * listener, on the UI thread. Either way probes run on their own threads and
+ * their answers go back to the page that asked ([Caller.probed]), and
+ * whatever loads a page is posted to the activity's UI thread.
  */
 class PairingBridge(
 	private val host: Host,
@@ -76,7 +96,9 @@ class PairingBridge(
 	private val io: ExecutorService = Executors.newFixedThreadPool(PROBES),
 	private val form: Form = Form.TV,
 	/** Every up interface's IPv4, by name; PairingBridgeTest hands its own. */
-	private val interfaces: () -> List<Pair<String, String>> = ::upInterfaces
+	private val interfaces: () -> List<Pair<String, String>> = ::upInterfaces,
+	/** Whether a candidate answers; a test hands its own, with no network. */
+	private val check: (String) -> Boolean = Probe::check
 ) {
 	/** What the bridge needs of the activity: an interface, so PairingBridgeTest can stand in. */
 	interface Host {
@@ -93,6 +115,7 @@ class PairingBridge(
 
 		fun showAsset(hash: String)
 
+		/** A probe's answer for the JavaScript interface: `window.tsundokuProbe` in a trusted top page. */
 		fun postProbe(origin: String, ok: Boolean)
 
 		/** The camera band takes the page's colour; a TV has none to paint. */
@@ -105,7 +128,83 @@ class PairingBridge(
 		fun setEdge(on: Boolean) {}
 
 		/** The app's own updater; none in a test, or before the activity made one. */
-		fun updater(): Updater? = null
+		fun updater(): AppUpdates? = null
+	}
+
+	/** What the bridge asks of the updater (Updater.kt); an interface so a test can stand in. */
+	interface AppUpdates {
+		/** The state as the page draws it (Updater.State.toJson). */
+		fun stateJson(): String
+
+		fun check()
+
+		fun download()
+
+		fun install()
+	}
+
+	/**
+	 * The page a call came from, for what the app says to it afterwards: a
+	 * probe's answer, and the updater's changes once it has read them. The
+	 * listener's is that frame's `JavaScriptReplyProxy`; the interface's is
+	 * [Host.postProbe] and the activity's own push.
+	 */
+	interface Caller {
+		fun probed(origin: String, ok: Boolean)
+
+		/** This page read `appUpdate`, and hears its changes from now on. */
+		fun followUpdates() {}
+	}
+
+	/**
+	 * Every call, by the name a page sends, whether it is guarded, and what a
+	 * refused one answers (null: nothing, it is a write). The KDoc table above,
+	 * as the code reads it: [answer] asks this, and nothing else decides.
+	 */
+	enum class Call(val wire: String, val guarded: Boolean, val refused: String? = null) {
+		TV_ADDRESS("tvAddress", true, NOTHING),
+		PREFIX("prefix", true, NOTHING),
+		DEFAULT_PORT("defaultPort", false),
+		REMEMBERED("remembered", true, NOTHING),
+		SERVERS("servers", true, NO_SERVERS),
+		REMEMBER("remember", true),
+		FORGET("forget", true),
+		FORGET_SERVER("forgetServer", true, NOTHING),
+		MOVE("move", true),
+		RENAME("rename", true),
+		NAMED("named", true),
+		PROBE("probe", true),
+		ADD_SERVER("addServer", true),
+		RENAME_SERVER("renameServer", true),
+		OPEN("open", false),
+		WELCOME("welcome", false),
+		FORM("form", false),
+		NETWORK("network", true, NOTHING),
+		SURFACE("surface", false),
+		KEYBOARD("keyboard", false),
+		EDGE("edge", false),
+		APP_UPDATE("appUpdate", true, NOTHING),
+		APP_CHECK("appCheck", true),
+		APP_DOWNLOAD("appDownload", true),
+		APP_INSTALL("appInstall", true);
+
+		companion object {
+			/** By the name a page sent, or null for a name that is none of these. */
+			fun of(wire: String?): Call? = entries.firstOrNull { it.wire == wire }
+		}
+	}
+
+	/** A call's arguments, as a page sent them: read by position, a missing one as "" or false. */
+	class Args(private val values: List<Any?>) {
+		fun string(i: Int): String = (values.getOrNull(i) as? String).orEmpty()
+
+		fun bool(i: Int): Boolean = values.getOrNull(i) == true
+
+		companion object {
+			val NONE = Args(emptyList())
+
+			fun of(vararg values: Any?) = Args(values.toList())
+		}
 	}
 
 	companion object {
@@ -132,25 +231,148 @@ class PairingBridge(
 		const val NO_SERVERS = "[]"
 	}
 
-	/** Whether the page asking is the app's own or a known server's. */
+	/** The interface's trust: whether the WebView's top-level page is the app's own or a known server's. */
 	private fun trusted(): Boolean = BridgeGuard.allows(host.topUrl()) { servers.find(it) != null }
+
+	/**
+	 * The listener's trust, for one message: a main frame of the app's own
+	 * page or of a server this TV knows, by the frame's own origin
+	 * ([BridgeGuard.allowsMessage]). [BridgeMessages] asks it.
+	 */
+	fun trustsMessage(sourceOrigin: String?, isMainFrame: Boolean): Boolean =
+		BridgeGuard.allowsMessage(sourceOrigin, isMainFrame) { servers.find(it) != null }
+
+	/** The interface's caller: probe answers into the top page, through the activity. */
+	private val interfaceCaller =
+		object : Caller {
+			override fun probed(origin: String, ok: Boolean) = host.postProbe(origin, ok)
+		}
+
+	/**
+	 * Carry out [call]: the one place every call is done, whichever way it
+	 * came in. [trusted] is asked only for a guarded call, and once; refused,
+	 * the call answers [Call.refused] and does nothing. The answer is the
+	 * page's value as a string, or null for a call that has none.
+	 *
+	 * An explicit `when`, never reflection: a release build runs R8, which
+	 * keeps only the `@JavascriptInterface` members by name.
+	 */
+	fun answer(call: Call, args: Args, trusted: () -> Boolean, caller: Caller): String? {
+		if (call.guarded && !trusted()) return call.refused
+		return when (call) {
+			Call.TV_ADDRESS -> ownIpv4() ?: NOTHING
+			Call.PREFIX -> Address.prefixOf(ownIpv4()) ?: NOTHING
+			Call.DEFAULT_PORT -> DEFAULT_PORT.toString()
+			Call.REMEMBERED -> servers.lastUsed()?.origin.orEmpty()
+			Call.SERVERS -> servers.toJson()
+			Call.REMEMBER -> {
+				val clean = Address.originOf(args.string(0))
+				if (clean != null && servers.add(clean)) host.serversChanged()
+				null
+			}
+			Call.FORGET -> {
+				// Asked once: the page's own server is forgotten along the way, and a
+				// second ask from its page would refuse every server after it.
+				for (s in servers.all()) forgetOne(s.origin)
+				null
+			}
+			Call.FORGET_SERVER -> {
+				forgetOne(args.string(0))
+				servers.toJson()
+			}
+			Call.MOVE -> {
+				if (servers.move(args.string(0), args.string(1))) host.serversChanged()
+				null
+			}
+			Call.RENAME -> {
+				if (servers.rename(args.string(0), args.string(1))) host.serversChanged()
+				null
+			}
+			Call.NAMED -> {
+				nameServer(args.string(0), args.string(1))
+				null
+			}
+			Call.PROBE -> {
+				val clean = Address.originOf(args.string(0))
+				if (clean != null) io.execute { caller.probed(clean, check(clean)) }
+				null
+			}
+			Call.ADD_SERVER -> {
+				host.onUi { host.showAsset("#add") }
+				null
+			}
+			Call.RENAME_SERVER -> {
+				val clean = servers.find(args.string(0))?.origin
+				if (clean != null) host.onUi { host.showAsset("#rename=" + android.net.Uri.encode(clean)) }
+				null
+			}
+			Call.OPEN -> {
+				val clean = servers.find(args.string(0))?.origin
+				if (clean != null) host.onUi { host.openServer(clean) }
+				null
+			}
+			Call.WELCOME -> {
+				host.onUi { host.showAsset("") }
+				null
+			}
+			Call.FORM -> form.id
+			Call.NETWORK -> Network.state(found()).id
+			Call.SURFACE -> {
+				val color = Insets.parseColor(args.string(0))
+				if (color != null) host.onUi { host.paintSurface(color) }
+				null
+			}
+			Call.KEYBOARD -> {
+				if (form.raisesKeyboard) host.onUi { host.showKeyboard() }
+				null
+			}
+			Call.EDGE -> {
+				val on = args.bool(0)
+				if (form.padsInsets) host.onUi { host.setEdge(on) }
+				null
+			}
+			Call.APP_UPDATE -> {
+				caller.followUpdates()
+				host.updater()?.stateJson().orEmpty()
+			}
+			Call.APP_CHECK -> {
+				host.updater()?.check()
+				null
+			}
+			Call.APP_DOWNLOAD -> {
+				host.updater()?.download()
+				null
+			}
+			Call.APP_INSTALL -> {
+				host.onUi { host.updater()?.install() }
+				null
+			}
+		}
+	}
+
+	/** The interface's way in: [answer], trusted by the top-level URL. */
+	private fun viaInterface(call: Call, args: Args = Args.NONE): String? =
+		answer(call, args, ::trusted, interfaceCaller)
+
+	// ---- The JavaScript interface: kept for a WebView without the listener ----
+	// Each is [answer] by name and nothing more, so the table above is the
+	// only place a call is decided. R8 keeps these by their annotation.
 
 	/**
 	 * "tv" or "mobile": the pairing page lays itself out by it, since a
 	 * width alone can't tell a TV pinned at 960 from a tablet.
 	 */
 	@JavascriptInterface
-	fun form(): String = form.id
+	fun form(): String = viaInterface(Call.FORM).orEmpty()
 
 	/** "home", "data" (a phone on mobile data) or "none": the not-answering screen's third reason. */
 	@JavascriptInterface
-	fun network(): String = if (trusted()) Network.state(found()).id else NOTHING
+	fun network(): String = viaInterface(Call.NETWORK).orEmpty()
 
 	/** The page's own background, as rgb() or a hex: the camera band's colour. */
 	@JavascriptInterface
 	fun surface(css: String) {
-		val color = Insets.parseColor(css) ?: return
-		host.onUi { host.paintSurface(color) }
+		viaInterface(Call.SURFACE, Args.of(css))
 	}
 
 	/**
@@ -162,8 +384,7 @@ class PairingBridge(
 	 */
 	@JavascriptInterface
 	fun keyboard() {
-		if (!form.raisesKeyboard) return
-		host.onUi { host.showKeyboard() }
+		viaInterface(Call.KEYBOARD)
 	}
 
 	/**
@@ -174,22 +395,21 @@ class PairingBridge(
 	 */
 	@JavascriptInterface
 	fun edge(on: Boolean) {
-		if (!form.padsInsets) return
-		host.onUi { host.setEdge(on) }
+		viaInterface(Call.EDGE, Args.of(on))
 	}
 
 	/**
 	 * The app's update, as the page draws it (Updater.State.toJson):
 	 * the version running, the phase, and the release on offer. "" with no
-	 * updater. Changes after this arrive as `window.tsundokuAppUpdate(state)`.
+	 * updater, or for a page the guard refuses.
 	 */
 	@JavascriptInterface
-	fun appUpdate(): String = host.updater()?.state?.toJson().orEmpty()
+	fun appUpdate(): String = viaInterface(Call.APP_UPDATE).orEmpty()
 
-	/** CHECK: ask the release host now. Reads a signed file; writes nothing. */
+	/** CHECK: ask the release host now. Guarded: an unknown page cannot make the app ask. */
 	@JavascriptInterface
 	fun appCheck() {
-		host.updater()?.check()
+		viaInterface(Call.APP_CHECK)
 	}
 
 	/**
@@ -199,31 +419,29 @@ class PairingBridge(
 	 */
 	@JavascriptInterface
 	fun appDownload() {
-		if (!trusted()) return
-		host.updater()?.download()
+		viaInterface(Call.APP_DOWNLOAD)
 	}
 
 	/** Install the release already downloaded (after Android's permission, or a cancelled prompt). */
 	@JavascriptInterface
 	fun appInstall() {
-		if (!trusted()) return
-		host.onUi { host.updater()?.install() }
+		viaInterface(Call.APP_INSTALL)
 	}
 
 	/** The TV's own IPv4 on its network, or "" when it has none. */
 	@JavascriptInterface
-	fun tvAddress(): String = if (trusted()) ownIpv4() ?: NOTHING else NOTHING
+	fun tvAddress(): String = viaInterface(Call.TV_ADDRESS).orEmpty()
 
 	/** "192.168.1." — what the address screen writes for the TV, or "" when there is no address. */
 	@JavascriptInterface
-	fun prefix(): String = if (trusted()) Address.prefixOf(ownIpv4()) ?: NOTHING else NOTHING
+	fun prefix(): String = viaInterface(Call.PREFIX).orEmpty()
 
 	@JavascriptInterface
 	fun defaultPort(): Int = DEFAULT_PORT
 
 	/** The server in use (the last used), or "". */
 	@JavascriptInterface
-	fun remembered(): String = if (trusted()) servers.lastUsed()?.origin.orEmpty() else NOTHING
+	fun remembered(): String = viaInterface(Call.REMEMBERED).orEmpty()
 
 	/**
 	 * A candidate answered: keep it. Adds to the list rather than replacing the
@@ -232,23 +450,18 @@ class PairingBridge(
 	 */
 	@JavascriptInterface
 	fun remember(origin: String) {
-		if (!trusted()) return
-		val clean = Address.originOf(origin) ?: return
-		if (servers.add(clean)) host.serversChanged()
+		viaInterface(Call.REMEMBER, Args.of(origin))
 	}
 
 	/** Forgets every server: what this bridge's `forget()` has always meant. */
 	@JavascriptInterface
 	fun forget() {
-		// Asked once: the page's own server is forgotten along the way, and a
-		// second ask from its page would refuse every server after it.
-		if (!trusted()) return
-		for (s in servers.all()) forgetOne(s.origin)
+		viaInterface(Call.FORGET)
 	}
 
 	/** The list, the one in use first (Servers.toJson). */
 	@JavascriptInterface
-	fun servers(): String = if (trusted()) servers.toJson() else NO_SERVERS
+	fun servers(): String = viaInterface(Call.SERVERS) ?: NO_SERVERS
 
 	/**
 	 * Open that server's library. It becomes the one in use once its page has
@@ -257,21 +470,23 @@ class PairingBridge(
 	 */
 	@JavascriptInterface
 	fun open(origin: String) {
-		val clean = servers.find(origin)?.origin ?: return
-		host.onUi { host.openServer(clean) }
+		viaInterface(Call.OPEN, Args.of(origin))
 	}
 
 	/** The TV's own name for it; empty gives back the server's name. */
 	@JavascriptInterface
 	fun rename(origin: String, name: String) {
-		if (!trusted()) return
-		if (servers.rename(origin, name)) host.serversChanged()
+		viaInterface(Call.RENAME, Args.of(origin, name))
 	}
 
 	/** What the server calls itself, said by its own page (the library's layout). */
 	@JavascriptInterface
 	fun named(origin: String, name: String) {
-		if (!trusted()) return
+		viaInterface(Call.NAMED, Args.of(origin, name))
+	}
+
+	/** [named]'s write, the guard already asked. */
+	private fun nameServer(origin: String, name: String) {
 		val s = servers.find(origin) ?: return
 		if (name.isBlank() || s.name == name.trim().uppercase()) return
 		if (servers.named(origin, name)) host.serversChanged()
@@ -281,17 +496,12 @@ class PairingBridge(
 	 * FORGET: the entry, and that origin's cookies, so adding it back
 	 * pairs again. Answers the list as it is now, for the page to decide where
 	 * to go (the next that answers, or the first screen); refused, it answers "", which the
-	 * page reads as "nothing happened".
+	 * page reads as "nothing happened". Not "[]", which the page would read
+	 * as "that was the last one" and send the TV to the first screen while
+	 * every server is still stored; "" leaks nothing and is not a list.
 	 */
 	@JavascriptInterface
-	fun forgetServer(origin: String): String {
-		// Refused, it answers no list at all: not "[]", which the page
-		// would read as "that was the last one" and send the TV to the first screen while
-		// every server is still stored. "" leaks nothing and is not a list.
-		if (!trusted()) return NOTHING
-		forgetOne(origin)
-		return servers.toJson()
-	}
+	fun forgetServer(origin: String): String = viaInterface(Call.FORGET_SERVER, Args.of(origin)) ?: NOTHING
 
 	/** One server and its cookies, with the guard already asked by the caller. */
 	private fun forgetOne(origin: String) {
@@ -305,37 +515,31 @@ class PairingBridge(
 	/** A server that moved: the new address takes that entry's place (the not-answering screen's CHANGE THE ADDRESS). */
 	@JavascriptInterface
 	fun move(from: String, to: String) {
-		if (!trusted()) return
-		if (servers.move(from, to)) host.serversChanged()
+		viaInterface(Call.MOVE, Args.of(from, to))
 	}
 
 	/** + ADD A SERVER: the address screen as ADD A SERVER · 1 OF 2, the app's own page. */
 	@JavascriptInterface
 	fun addServer() {
-		if (!trusted()) return
-		host.onUi { host.showAsset("#add") }
+		viaInterface(Call.ADD_SERVER)
 	}
 
 	/** RENAME, the app's own page: the field above Android's keyboard. */
 	@JavascriptInterface
 	fun renameServer(origin: String) {
-		if (!trusted()) return
-		val clean = servers.find(origin)?.origin ?: return
-		host.onUi { host.showAsset("#rename=" + android.net.Uri.encode(clean)) }
+		viaInterface(Call.RENAME_SERVER, Args.of(origin))
 	}
 
 	/** The first screen again: the last server was forgotten. */
 	@JavascriptInterface
 	fun welcome() {
-		host.onUi { host.showAsset("") }
+		viaInterface(Call.WELCOME)
 	}
 
 	/** Probe `origin` off the page's thread; the answer comes to `window.tsundokuProbe`. */
 	@JavascriptInterface
 	fun probe(origin: String) {
-		if (!trusted()) return
-		val clean = Address.originOf(origin) ?: return
-		io.execute { host.postProbe(clean, Probe.check(clean)) }
+		viaInterface(Call.PROBE, Args.of(origin))
 	}
 
 	fun shutdown() = io.shutdownNow()

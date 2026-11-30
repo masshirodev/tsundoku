@@ -52,6 +52,30 @@ class PairingBridgeTest {
 		override fun postProbe(origin: String, ok: Boolean) {
 			calls += "postProbe $origin"
 		}
+
+		/** The updater's asks, in order; its state is a fixed offer. */
+		val updates =
+			object : PairingBridge.AppUpdates {
+				override fun stateJson() = STATE
+
+				override fun check() {
+					calls += "appCheck"
+				}
+
+				override fun download() {
+					calls += "appDownload"
+				}
+
+				override fun install() {
+					calls += "appInstall"
+				}
+			}
+
+		override fun updater(): PairingBridge.AppUpdates = updates
+
+		companion object {
+			const val STATE = """{"running":"2026.11.05","phase":"available","checkedAt":1}"""
+		}
 	}
 
 	/** Keeps the probes it is handed instead of running them: no network in a unit test. */
@@ -227,6 +251,26 @@ class PairingBridgeTest {
 		w.host.calls.clear()
 		w.bridge.open("https://example.com")
 		assertEquals(emptyList<String>(), w.host.calls)
+	}
+
+	@Test
+	fun `the updater's read and CHECK are guarded on the interface too, by the owner's rule (a)`() {
+		for (top in listOf("https://example.com/", "about:blank", null)) {
+			val w = world(top)
+			assertEquals("appUpdate from $top", "", w.bridge.appUpdate())
+			w.bridge.appCheck()
+			w.bridge.appDownload()
+			w.bridge.appInstall()
+			assertEquals("the updater from $top", emptyList<String>(), w.host.calls)
+		}
+		for (top in listOf(asset, "$home/series/3")) {
+			val w = world(top)
+			assertEquals(FakeHost.STATE, w.bridge.appUpdate())
+			w.bridge.appCheck()
+			w.bridge.appDownload()
+			w.bridge.appInstall()
+			assertEquals(listOf("appCheck", "appDownload", "appInstall"), w.host.calls)
+		}
 	}
 
 	@Test
