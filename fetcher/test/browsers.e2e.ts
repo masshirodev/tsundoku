@@ -395,6 +395,8 @@ test('asking the reader to allow a host, and the options page, in Chromium', asy
 		await options.goto(`${extensionBase}/options.html`);
 		const row = options.locator('.entry', { hasText: `127.0.0.2:${server.port}` });
 		await expect(row.locator('.cov')).toHaveText(/ALLOWED WHEN TSUNDOKU ASKED, TODAY/);
+		// Nothing removed yet: no REFUSED AGAIN band (its CSS once beat `hidden`).
+		await expect(options.locator('#removed')).toBeHidden();
 		const allowRules = () =>
 			worker.evaluate(
 				async () =>
