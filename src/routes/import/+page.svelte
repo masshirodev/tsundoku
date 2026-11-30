@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { backLink } from '$lib/back';
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
 	import { refusalLines, sizeWords } from '$lib/import/backup-preview';
@@ -111,7 +112,9 @@
 
 <TopBar label="Import a backup">
 	{#snippet left()}
-		<a class="cellx back" href={resolve('/')}><span>←</span><span class="word">LIBRARY</span></a>
+		<a class="cellx back" href={resolve('/')} use:backLink
+			><span>←</span><span class="word" data-back-word>LIBRARY</span></a
+		>
 	{/snippet}
 	{#snippet middle()}
 		<div class="bar-title">

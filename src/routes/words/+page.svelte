@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
+	import { backLink } from '$lib/back';
 	import { page } from '$app/state';
 	import { SvelteMap } from 'svelte/reactivity';
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
@@ -84,7 +85,9 @@
 <div class="words">
 	<TopBar label="Words">
 		{#snippet left()}
-			<a class="back" href={resolve('/')}><span class="arrow">←</span><span>LIBRARY</span></a>
+			<a class="back" href={resolve('/')} use:backLink
+				><span class="arrow">←</span><span data-back-word>LIBRARY</span></a
+			>
 		{/snippet}
 	</TopBar>
 

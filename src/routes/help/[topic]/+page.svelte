@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { backLink } from '$lib/back';
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
 	import InShort from '$lib/components/help/InShort.svelte';
 	import { neighbours, notHere, topicBySlug, topics, type HelpTopic } from '$lib/help/topics';
@@ -42,8 +43,8 @@
 <div class="help">
 	<TopBar label={m.help_label()}>
 		{#snippet left()}
-			<a class="back" href={resolve('/help')}
-				><span class="arrow">←</span><span>{m.name_help()}</span></a
+			<a class="back" href={resolve('/help')} use:backLink={{ back: m.name_back() }}
+				><span class="arrow">←</span><span data-back-word>{m.name_help()}</span></a
 			>
 		{/snippet}
 		{#snippet middle()}

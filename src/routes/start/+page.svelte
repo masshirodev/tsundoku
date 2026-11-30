@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { backLink } from '$lib/back';
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
 	import StartList from '$lib/components/start/StartList.svelte';
 	import { countLine, readLeads } from '$lib/library/start';
@@ -28,8 +29,8 @@
 <div class="start-page">
 	<TopBar label={m.start_page_label()}>
 		{#snippet left()}
-			<a class="back" href={resolve('/')}
-				><span class="arrow">←</span><span>{m.start_back_library()}</span></a
+			<a class="back" href={resolve('/')} use:backLink={{ back: m.name_back() }}
+				><span class="arrow">←</span><span data-back-word>{m.start_back_library()}</span></a
 			>
 		{/snippet}
 		{#snippet middle()}

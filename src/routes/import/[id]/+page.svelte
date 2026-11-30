@@ -1,8 +1,9 @@
 <script lang="ts">
 	import HiddenFold from '../HiddenFold.svelte';
 	import { deserialize, enhance } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { backLink } from '$lib/back';
+	import { refreshUnlessLeaving } from '$lib/refresh';
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
 	import {
@@ -66,7 +67,7 @@
 			else next[s.id] = outcome;
 			installing = next;
 		}
-		await invalidateAll();
+		await refreshUnlessLeaving();
 	}
 
 	const shelvesTicked = $derived(
@@ -84,7 +85,8 @@
 	// ---- following a run ---------------------------------------------------------
 	$effect(() => {
 		if (data.view !== 'progress') return;
-		const t = setInterval(() => void invalidateAll(), 1000);
+		// Not once a back step has begun: a tick would cancel it (refresh.ts).
+		const t = setInterval(() => void refreshUnlessLeaving(), 1000);
 		return () => clearInterval(t);
 	});
 
@@ -105,7 +107,9 @@
 	<!-- The TV never imports: the server refuses, and says so here. -->
 	<TopBar label="Import a backup">
 		{#snippet left()}
-			<a class="cellx back" href={resolve('/')}><span>←</span><span class="word">LIBRARY</span></a>
+			<a class="cellx back" href={resolve('/')} use:backLink
+				><span>←</span><span class="word" data-back-word>LIBRARY</span></a
+			>
 		{/snippet}
 		{#snippet middle()}
 			<div class="bar-title">
@@ -130,7 +134,7 @@
 	{@const left = p.leftOut.browsed + p.leftOut.local + p.leftOut.damaged.length}
 	<TopBar label="Import a backup">
 		{#snippet left()}
-			<a class="cellx back" href={resolve('/import')}
+			<a class="cellx back" href={resolve('/import')} use:backLink
 				><span>←</span><span class="word">BACK</span></a
 			>
 		{/snippet}
@@ -447,7 +451,7 @@
 	{@const lines = refusalLines(data.reason)}
 	<TopBar label="Import a backup">
 		{#snippet left()}
-			<a class="cellx back" href={resolve('/import')}
+			<a class="cellx back" href={resolve('/import')} use:backLink
 				><span>←</span><span class="word">BACK</span></a
 			>
 		{/snippet}
@@ -476,7 +480,9 @@
 	{@const pct = r.seriesTotal > 0 ? Math.floor((r.seriesDone / r.seriesTotal) * 100) : 0}
 	<TopBar label="Import a backup">
 		{#snippet left()}
-			<a class="cellx back" href={resolve('/')}><span>←</span><span class="word">LIBRARY</span></a>
+			<a class="cellx back" href={resolve('/')} use:backLink
+				><span>←</span><span class="word" data-back-word>LIBRARY</span></a
+			>
 		{/snippet}
 		{#snippet middle()}
 			<div class="bar-title">
@@ -544,7 +550,9 @@
 	{@const failed = e.state === 'failed'}
 	<TopBar label="Import a backup">
 		{#snippet left()}
-			<a class="cellx back" href={resolve('/')}><span>←</span><span class="word">LIBRARY</span></a>
+			<a class="cellx back" href={resolve('/')} use:backLink
+				><span>←</span><span class="word" data-back-word>LIBRARY</span></a
+			>
 		{/snippet}
 		{#snippet middle()}
 			<div class="bar-title">

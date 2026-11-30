@@ -247,12 +247,18 @@ export function returnLink(a: HTMLAnchorElement) {
  * and its `aria-label` says `Back`, while the step lands on a screen other
  * than the one it names. `word` and `label` are the names, when they change
  * with the page; left out, they are the link's own as the server drew them.
+ * `back` is the other-screen word on a translated screen (HELP, GET
+ * STARTED), `BACK` when left out; the `aria-label`'s `Back` has no such
+ * option, since no translated ← carries a label.
  * The link keeps the width its name gave it, so the bar does not move.
  */
-export function backLink(a: HTMLAnchorElement, names: { word?: string; label?: string } = {}) {
+export type BackNames = { word?: string; label?: string; back?: string };
+
+export function backLink(a: HTMLAnchorElement, names: BackNames = {}) {
 	const span = () => a.querySelector<HTMLElement>('[data-back-word]');
 	let word = names.word ?? span()?.textContent ?? null;
 	let label = names.label ?? a.getAttribute('aria-label');
+	let back = names.back ?? 'BACK';
 	let shown: 'named' | 'back' = 'named';
 	const apply = () => {
 		const now = backWords(new URL(a.href, location.href), entryBehind()?.href ?? null);
@@ -262,7 +268,7 @@ export function backLink(a: HTMLAnchorElement, names: { word?: string; label?: s
 			a.style.minWidth = `${a.getBoundingClientRect().width}px`;
 		}
 		if (now === 'named') a.style.minWidth = '';
-		if (s && word !== null) s.textContent = now === 'back' ? 'BACK' : word;
+		if (s && word !== null) s.textContent = now === 'back' ? back : word;
 		if (label !== null) a.setAttribute('aria-label', now === 'back' ? 'Back' : label);
 		shown = now;
 	};
@@ -276,9 +282,10 @@ export function backLink(a: HTMLAnchorElement, names: { word?: string; label?: s
 	watchers.add(apply);
 	apply();
 	return {
-		update(next: { word?: string; label?: string } = {}) {
+		update(next: BackNames = {}) {
 			if (next.word !== undefined) word = next.word;
 			if (next.label !== undefined) label = next.label;
+			if (next.back !== undefined) back = next.back;
 			// After the page's own updates to the same attribute and text, which this one decides on.
 			queueMicrotask(() => {
 				shown = 'named';

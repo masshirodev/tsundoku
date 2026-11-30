@@ -259,3 +259,306 @@ test.describe('after a LINK on /links', () => {
 		await expect(toLink).toHaveText(String(before - 1));
 	});
 });
+
+/**
+ * The screens the sidebar and MORE open from anywhere (SETTINGS, WORDS,
+ * HISTORY, HELP and a topic, GET STARTED): each ← is a back link, walked by
+ * the four ways a screen is reached. A tap (here `follow`, the router's own
+ * push), a plain link opened directly, a step back or forward through history,
+ * and a whole load in the middle of the walk.
+ */
+test.describe('the screens the sidebar opens', () => {
+	const screens = [
+		{ path: '/settings', title: /^Settings · / },
+		{ path: '/words', title: /^Words · / },
+		{ path: '/history', title: /^History · / },
+		{ path: '/help', title: /^Help · / },
+		{ path: '/start', title: /^Get started · / }
+	];
+	const back = (page: Page) => page.locator('a.back').first();
+	const onLibrary = async (page: Page) => {
+		await page.waitForURL(/\/(\?.*)?$/);
+		await expect(page).toHaveTitle('tsundoku');
+		await expect(page.locator('.grid .tile').first()).toBeVisible();
+	};
+
+	for (const { path, title } of screens) {
+		test(`${path}: tapped from the library, its ← LIBRARY is one step back, and stays one after a forward step and a reload`, async ({
+			page
+		}) => {
+			await page.goto('/');
+			await page.waitForLoadState('networkidle');
+			const library = await indexOf(page);
+			await follow(page, path);
+			await expect(page).toHaveTitle(title);
+			const at = await indexOf(page);
+			expect(at).toBe(library! + 1);
+			await expect(back(page).locator('[data-back-word]')).toHaveText('LIBRARY');
+			await back(page).click();
+			await onLibrary(page);
+			expect(await indexOf(page)).toBe(library);
+
+			// Forward again (a popstate), then ←: still the one step.
+			await page.goForward();
+			await expect(page).toHaveTitle(title);
+			expect(await indexOf(page)).toBe(at);
+			await back(page).click();
+			await onLibrary(page);
+			expect(await indexOf(page)).toBe(library);
+
+			// Reloaded in the middle of the walk, the entry keeps what was behind it.
+			await page.goForward();
+			await expect(page).toHaveTitle(title);
+			await page.reload();
+			await page.waitForLoadState('networkidle');
+			expect(await indexOf(page)).toBe(at);
+			await expect(back(page).locator('[data-back-word]')).toHaveText('LIBRARY');
+			await back(page).click();
+			await onLibrary(page);
+			expect(await indexOf(page)).toBe(library);
+		});
+
+		test(`${path}: opened directly, its ← opens the library in the entry’s place`, async ({
+			page
+		}) => {
+			await page.goto(path);
+			await page.waitForLoadState('networkidle');
+			const start = await entry(page);
+			await expect(back(page).locator('[data-back-word]')).toHaveText('LIBRARY');
+			await back(page).click();
+			await onLibrary(page);
+			// The same entry, and no new one: nothing is behind the library to come back here by.
+			expect(await entry(page)).toEqual(start);
+		});
+	}
+
+	test('SETTINGS opened from a series says BACK, and steps back to the series', async ({
+		page
+	}) => {
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		await page.locator('.grid .tile').first().click();
+		await page.waitForURL(/\/series\/\d+/);
+		await page.waitForLoadState('networkidle');
+		const series = page.url();
+		const seriesAt = await indexOf(page);
+		await follow(page, '/settings');
+		await expect(page).toHaveTitle(/^Settings · /);
+		await expect(back(page).locator('[data-back-word]')).toHaveText('BACK');
+		await back(page).click();
+		await page.waitForURL(series);
+		expect(await indexOf(page)).toBe(seriesAt);
+		await expect(page.getByRole('banner', { name: 'Series' })).toBeVisible();
+	});
+
+	test('HELP and its topics: ← steps back through what was walked, and never opens one from the other', async ({
+		page
+	}) => {
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		const library = await indexOf(page);
+		await follow(page, '/help');
+		await expect(page).toHaveTitle(/^Help · /);
+		const help = await indexOf(page);
+		await page.locator('a.topic[href="/help/reading"]').click();
+		await page.waitForURL(/\/help\/reading$/);
+		const first = await indexOf(page);
+		// The topic's → to the next one is a way on: a push.
+		await page.locator('nav.near a.next').click();
+		await page.waitForURL(/\/help\/downloading$/);
+		expect(await indexOf(page)).toBe(first! + 1);
+
+		// ← HELP from the second topic lands on the first, and says so: BACK.
+		await expect(back(page).locator('[data-back-word]')).toHaveText('BACK');
+		await back(page).click();
+		await page.waitForURL(/\/help\/reading$/);
+		expect(await indexOf(page)).toBe(first);
+		// From the first, it is HELP behind.
+		await expect(back(page).locator('[data-back-word]')).toHaveText('HELP');
+		await back(page).click();
+		await page.waitForURL(/\/help$/);
+		expect(await indexOf(page)).toBe(help);
+		// And HELP's ← LIBRARY leaves: no topic opens again.
+		await expect(back(page).locator('[data-back-word]')).toHaveText('LIBRARY');
+		await back(page).click();
+		await onLibrary(page);
+		expect(await indexOf(page)).toBe(library);
+	});
+
+	test('a topic opened directly: ← HELP opens HELP in its place, whose ← then opens the library', async ({
+		page
+	}) => {
+		await page.goto('/help/reading');
+		await page.waitForLoadState('networkidle');
+		const start = await entry(page);
+		await expect(back(page).locator('[data-back-word]')).toHaveText('HELP');
+		await back(page).click();
+		await page.waitForURL(/\/help$/);
+		expect(await entry(page)).toEqual(start);
+		await back(page).click();
+		await onLibrary(page);
+		expect(await entry(page)).toEqual(start);
+	});
+
+	test('HISTORY’s EARLIER is a step on the same screen: ← then steps back to the first page, saying BACK', async ({
+		page
+	}) => {
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		const library = await indexOf(page);
+		await follow(page, '/history');
+		await expect(page).toHaveTitle(/^History · /);
+		const first = await indexOf(page);
+		// EARLIER → is a link to the same path with `?before=`; the seed reads
+		// under 60 days, so it is followed by its address, as a tap on it is.
+		await follow(page, '/history?before=2000-01-01&n=61');
+		await page.waitForURL(/\/history\?before=/);
+		expect(await indexOf(page)).toBe(first! + 1);
+		await expect(back(page).locator('[data-back-word]')).toHaveText('BACK');
+		await back(page).click();
+		await page.waitForURL(/\/history$/);
+		expect(await indexOf(page)).toBe(first);
+		await expect(back(page).locator('[data-back-word]')).toHaveText('LIBRARY');
+		await back(page).click();
+		await onLibrary(page);
+		expect(await indexOf(page)).toBe(library);
+	});
+});
+
+test.describe('HELP in Portuguese', () => {
+	test.use({ locale: 'pt-BR' });
+
+	test('its ← names BIBLIOTECA with the library behind, and says VOLTAR, never BACK, when the step lands elsewhere', async ({
+		page
+	}) => {
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		await follow(page, '/help');
+		await page.waitForURL(/\/help$/);
+		const word = page.locator('a.back').first().locator('[data-back-word]');
+		await expect(word).toHaveText('BIBLIOTECA');
+		await page.locator('a.topic[href="/help/reading"]').click();
+		await page.waitForURL(/\/help\/reading$/);
+		await page.locator('nav.near a.next').click();
+		await page.waitForURL(/\/help\/downloading$/);
+		await expect(word).toHaveText('VOLTAR');
+		// GET STARTED, opened from a topic, says the same.
+		await follow(page, '/start');
+		await page.waitForURL(/\/start$/);
+		await expect(word).toHaveText('VOLTAR');
+	});
+});
+
+/**
+ * SETTINGS' section index, on a wide screen that is not the desktop (where the
+ * ← is drawn): a tap scrolls to its section and is no history entry.
+ */
+test.describe('SETTINGS’ index, wide', () => {
+	// The service worker fetches a revisited page's data itself, where
+	// `page.route` cannot see it: blocked, the refresh case holds the page's own.
+	test.use({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+
+	test('three section taps, then ← LIBRARY: one step to the library, and the browser’s back agrees', async ({
+		page
+	}) => {
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		const library = await indexOf(page);
+		await follow(page, '/settings');
+		await expect(page).toHaveTitle(/^Settings · /);
+		const at = await entry(page);
+		const index = page.getByRole('navigation', { name: 'Sections' });
+		await expect(index).toBeVisible();
+		const links = index.getByRole('link');
+		for (const n of [3, 1, 4]) {
+			const a = links.nth(n);
+			const id = (await a.getAttribute('href'))!.slice(1);
+			await a.click();
+			await expect(page).toHaveURL(new RegExp(`#${id}$`));
+			await expect
+				.poll(() =>
+					page.locator(`#${id}`).evaluate((el) => Math.round(el.getBoundingClientRect().top))
+				)
+				.toBeLessThan(400);
+		}
+		// The taps pushed nothing: the same entry, the same length.
+		expect(await entry(page)).toEqual(at);
+		await expect(page.locator('.bar a.back [data-back-word]')).toHaveText('LIBRARY');
+		await page.locator('.bar a.back').click();
+		await onLibraryWide(page);
+		expect(await indexOf(page)).toBe(library);
+
+		// The browser's back from the settings lands on the library too.
+		await page.goForward();
+		await expect(page).toHaveTitle(/^Settings · /);
+		await page.goBack();
+		await onLibraryWide(page);
+		expect(await indexOf(page)).toBe(library);
+	});
+
+	test('a back press while SETTINGS’ refresh is answered still lands on the library', async ({
+		page
+	}) => {
+		// The arrival's `renew` is answered while the library is still loading:
+		// its refresh of SETTINGS must not take the navigation over.
+		let releaseRenew!: () => void;
+		const renewHeld = new Promise<void>((r) => (releaseRenew = r));
+		let renewAsked = false;
+		await page.route(
+			(url) => url.pathname === '/settings' && url.search === '?/renew',
+			async (route) => {
+				renewAsked = true;
+				await renewHeld;
+				await route.continue();
+			}
+		);
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		const library = await indexOf(page);
+		await follow(page, '/settings');
+		await expect(page).toHaveTitle(/^Settings · /);
+		await expect.poll(() => renewAsked).toBe(true);
+
+		let releaseLibrary!: () => void;
+		const libraryHeld = new Promise<void>((r) => (releaseLibrary = r));
+		let libraryAsked = false;
+		await page.route(
+			(url) => url.pathname === '/__data.json',
+			async (route) => {
+				libraryAsked = true;
+				await libraryHeld;
+				await route.continue();
+			}
+		);
+		await page.locator('.bar a.back').click();
+		await page.waitForURL(/\/(\?.*)?$/);
+		await expect.poll(() => libraryAsked).toBe(true);
+		const answered = page.waitForResponse(
+			(r) => new URL(r.url()).pathname === '/settings' && r.request().method() === 'POST'
+		);
+		releaseRenew();
+		await answered;
+		// Time for the page to read the answer and decide on its refresh.
+		await page.evaluate(() => new Promise((r) => setTimeout(r, 200)));
+		releaseLibrary();
+		await onLibraryWide(page);
+		expect(await indexOf(page)).toBe(library);
+	});
+
+	test('?section= still opens the page at its section', async ({ page }) => {
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		await follow(page, '/settings?section=watching');
+		await expect(page).toHaveTitle(/^Settings · /);
+		await expect
+			.poll(() =>
+				page.locator('#s-watching').evaluate((el) => Math.round(el.getBoundingClientRect().top))
+			)
+			.toBeLessThan(400);
+	});
+});
+
+async function onLibraryWide(page: Page) {
+	await page.waitForURL(/\/(\?.*)?$/);
+	await expect(page).toHaveTitle('tsundoku');
+}

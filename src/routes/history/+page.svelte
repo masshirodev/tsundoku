@@ -2,6 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { backLink } from '$lib/back';
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
 	import { kindFacts } from '$lib/library/kinds';
 	import Band from '$lib/components/chrome/Band.svelte';
@@ -75,7 +76,9 @@
 <div class="history">
 	<TopBar label="History">
 		{#snippet left()}
-			<a class="back" href={resolve('/')}><span class="arrow">←</span><span>LIBRARY</span></a>
+			<a class="back" href={resolve('/')} use:backLink
+				><span class="arrow">←</span><span data-back-word>LIBRARY</span></a
+			>
 		{/snippet}
 		{#snippet middle()}
 			<h1 class="title">HISTORY</h1>
