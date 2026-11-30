@@ -1,11 +1,12 @@
-import { devices, type Page } from '@playwright/test';
+import { devices, type Locator, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { expect, test } from './fixtures';
 
 /**
  * The player's minute step (doc/ANIME.md "The player"): a press of +1m or
- * −1m moves 60 s, from a desktop's bar cell, a touch tablet's middle cluster and
- * a phone's portrait row, while ← → keep moving 10 s. On the browse server's
+ * −1m moves 60 s, from the middle cluster on a desktop and a touch tablet (a
+ * desktop's bar has no minute cells of its own) and a phone's portrait row,
+ * while ← → keep moving 10 s. On the browse server's
  * "Tsukiakari no Ryokōsha", whose fixture clip is 8 s: the standing clip is
  * lengthened to ten minutes here, or a 60 s jump and a 10 s one would both
  * reach the same end of the file and prove nothing. It runs in `browse`
@@ -91,10 +92,20 @@ async function pauseAt(page: Page, second: number): Promise<void> {
 
 const at = (page: Page) => page.evaluate(() => document.querySelector('video')!.currentTime);
 
-/** A press of [label] lands at [to], and → still moves 10 s in the same run. */
-async function minuteLands(page: Page, label: string, from: number, to: number): Promise<void> {
+/**
+ * A press of [label] inside [within] lands at [to], and ← still moves 10 s in
+ * the same run. The press is scoped, so a second cell of the same name drawn
+ * anywhere else on the page never answers for the one under test.
+ */
+async function minuteLands(
+	page: Page,
+	within: Locator,
+	label: string,
+	from: number,
+	to: number
+): Promise<void> {
 	await pauseAt(page, from);
-	await page.getByRole('button', { name: label, exact: true }).click();
+	await within.getByRole('button', { name: label, exact: true }).click();
 	await expect.poll(() => at(page)).toBeCloseTo(to, 1);
 	// ← → are the fine step and were not swept up by the minute.
 	await page.keyboard.press('ArrowLeft');
@@ -111,19 +122,29 @@ test.describe('on a desktop', () => {
 		serviceWorkers: 'block'
 	});
 
-	test('the bar has +1m and −1m beside ▶❚❚, and they move a minute', async ({ page }) => {
+	test("the bar has no minute cell, and the cluster's +1m and −1m move a minute", async ({
+		page
+	}) => {
 		test.setTimeout(60_000);
 		await longEpisode(page);
 		await openEpisode(page);
 		const cells = page.locator('.bottom .cells > :visible');
 		await expect(cells.nth(0)).toHaveAttribute('aria-label', /Pause|Play/);
-		await expect(cells.nth(1)).toHaveText('−1m');
-		await expect(cells.nth(2)).toHaveText('+1m');
+		// The bar draws no minute of its own: the cluster's pair is the one.
+		await expect(
+			page.locator('.bottom .cells').getByRole('button', { name: /a minute/ })
+		).toHaveCount(0);
+		await expect(cells.nth(1)).not.toHaveText(/1m/);
+		await expect(cells.nth(1)).not.toHaveAttribute('aria-label', /a minute/);
 
-		await minuteLands(page, 'On a minute', 30, 90);
-		await pauseAt(page, 30);
-		await page.getByRole('button', { name: 'Back a minute', exact: true }).click();
-		await expect.poll(() => at(page)).toBeCloseTo(0, 1);
+		// One cell of each name on the whole page, so the scoped press below is
+		// the only one there is to press.
+		await expect(page.getByRole('button', { name: 'On a minute', exact: true })).toHaveCount(1);
+		await expect(page.getByRole('button', { name: 'Back a minute', exact: true })).toHaveCount(1);
+		const cluster = page.locator('.cluster');
+		await expect(cluster).toBeVisible();
+		await minuteLands(page, cluster, 'On a minute', 30, 90);
+		await minuteLands(page, cluster, 'Back a minute', 90, 30);
 	});
 });
 

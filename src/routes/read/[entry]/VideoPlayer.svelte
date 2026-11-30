@@ -2629,20 +2629,6 @@
 					onclick={toggle}
 					>{#if paused}▶{:else}<i></i><i></i>{/if}</button
 				>
-				<!-- A minute either side: the desktop's bar has no 10 s cells
-				     (← → do that on a keyboard), so these stand on their own. -->
-				<button
-					type="button"
-					class="cell desk"
-					aria-label="Back a minute"
-					onclick={() => (seek(-60), showChrome())}>−1m</button
-				>
-				<button
-					type="button"
-					class="cell desk"
-					aria-label="On a minute"
-					onclick={() => (seek(60), showChrome())}>+1m</button
-				>
 				<!-- A TV's bar, its cells on one row. They are
 				     hidden elsewhere: there, the cluster in the middle is the thumb's.
 				     −1m / +1m sit outside the 10 s pair, where a remote's ⏪ / ⏩

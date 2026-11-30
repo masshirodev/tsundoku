@@ -532,9 +532,12 @@ screen but the video, and the subtitles, until a tap.
   →), and in the middle −1m / −10 / pause / +10 / +1m, pause two drawn bars,
   which steps aside while BUFFERING or a server's notice holds the middle, so
   the two never overlap. A movie is not clicked through 10 s at a time: a
-  minute moves either way, from these cells, from the bar's own pair on every
-  device it draws them (a TV's and a desktop's, the phone's portrait row),
-  and from a remote's ⏩ ⏪. The scrubber ticks the opening and ending. A
+  minute moves either way, from these cells, from the bar's own pair on the
+  devices that draw one (a TV's bar, the phone's portrait row), and from a
+  remote's ⏩ ⏪ (a keyboard's own media keys, KEYS' `<< >>`). A desktop's
+  bar has no minute pair: the cluster's −1m / +1m are its one place to
+  press, so while the cluster steps aside a desktop moves a minute only by
+  those media keys, where its keyboard has them, or by the scrubber. The scrubber ticks the opening and ending. A
   desktop adds play, VOL, PIP where the browser has picture-in-picture,
   ? KEYS and FULL SCREEN · F, and a time on hover, with the frame there above
   it (the seek preview, below).
