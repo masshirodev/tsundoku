@@ -6,7 +6,9 @@ import {
 	foldTitle,
 	leadLine,
 	leadLines,
-	type LeadBlock
+	leadText,
+	type LeadBlock,
+	type LeadNode
 } from '$lib/reader/start-band';
 
 /**
@@ -573,10 +575,10 @@ describe('kanji numerals against Arabic ones', () => {
 		];
 		for (const [k, n] of FORMS) expect(foldTitle(`第${k}章`), k).toBe(n);
 	});
-	it('leaves an Arabic number as it was written', () => {
+	it('leaves an Arabic number in figures, its leading zeros dropped', () => {
 		expect(foldTitle('第212話')).toBe('212');
 		expect(foldTitle('第２１２話')).toBe('212');
-		expect(foldTitle('第012話')).toBe('012');
+		expect(foldTitle('第012話')).toBe('12');
 	});
 	it('a title that merely contains kanji numerals keeps its text', () => {
 		expect(foldTitle('二十四の瞳')).toBe('二十四の瞳');
@@ -711,5 +713,134 @@ describe('the fold holds on its own output, over those five shapes', () => {
 	];
 	it('every one', () => {
 		for (const s of ALL) expect(foldTitle(foldTitle(s)), s).toBe(foldTitle(s));
+	});
+});
+
+describe('a chapter number with leading zeros is the same number', () => {
+	const same: [string, string][] = [
+		['Chapter 01', 'Chapter One'],
+		['Chapter 01', '第一章'],
+		['第01章', '第一章'],
+		['Chapter One', 'Chapter 01'],
+		['Chapter 0', 'Chapter 00'],
+		['Chapter 001: The Article', 'Chapter 1: The Article'],
+		['01. The Article', '1. The Article'],
+		['Ch. 012', 'Chapter Twelve'],
+		['第001話', '第1話'],
+		['Chapter 01', 'chapter01']
+	];
+	it.each(same)('%j is said by %j', (toc, line) => {
+		expect(bandTitle(toc, line)).toBe(false);
+		expect(bandTitle(line, toc)).toBe(false);
+	});
+	const different: [string, string][] = [
+		['Chapter 10', 'Chapter 1'],
+		['Chapter 100', 'Chapter 10'],
+		['Chapter 0', 'Chapter 1'],
+		['第10章', '第一章']
+	];
+	it.each(different)('%j is still printed over %j', (toc, line) => {
+		expect(bandTitle(toc, line)).toBe(true);
+		expect(bandTitle(line, toc)).toBe(true);
+	});
+	it('keeps 0 itself', () => {
+		expect(foldTitle('Chapter 0')).toBe('0');
+		expect(foldTitle('Chapter 000')).toBe('0');
+		expect(foldTitle('第〇章')).toBe('0');
+	});
+	it('never trims a title’s own figures', () => {
+		expect(foldTitle('007')).toBe('007');
+		expect(foldTitle('1984')).toBe('1984');
+		expect(foldTitle('Chapter 1: 007')).toBe('007');
+		expect(bandTitle('Chapter 007', 'Chapter 7')).toBe(false);
+		expect(bandTitle('Chapter 1: 007', 'Chapter 1: 7')).toBe(true);
+	});
+	it('two lines that are each only a number compare by the number, zeros or none', () => {
+		for (const [toc, line] of [
+			['Chapter 01', '01'],
+			['01', 'Chapter 1'],
+			['01.', 'Chapter 01'],
+			['第001章', '001'],
+			['007', 'Chapter 7'],
+			['01', '1']
+		])
+			expect(bandTitle(toc, line), `${toc} / ${line}`).toBe(false);
+		expect(bandTitle('01', 'Chapter 10')).toBe(true);
+		expect(bandTitle('010', 'Chapter 1')).toBe(true);
+	});
+	it('a bare "01" is number-only, so the line under it is read, and its fold keeps its figures', () => {
+		const lines = leadLines([h('01'), h('The Article', 'h2'), p(LONG)]);
+		expect(lines).toEqual(['01', 'The Article', '01 The Article']);
+		expect(bandTitle('Chapter 1: The Article', lines)).toBe(false);
+		expect(foldTitle('01')).toBe('01');
+	});
+	it('holds on its own output', () => {
+		for (const s of [
+			'Chapter 01',
+			'Chapter 00',
+			'Chapter 007: x',
+			'第01章',
+			'第001話 x',
+			'01. The Article',
+			'01',
+			'007',
+			'chapter01'
+		])
+			expect(foldTitle(foldTitle(s)), s).toBe(foldTitle(s));
+	});
+});
+
+describe('leadText: a block’s text with a br read as a space', () => {
+	const text = (s: string): LeadNode => ({
+		nodeType: 3,
+		nodeName: '#text',
+		textContent: s,
+		childNodes: []
+	});
+	const comment = (s: string): LeadNode => ({
+		nodeType: 8,
+		nodeName: '#comment',
+		textContent: s,
+		childNodes: []
+	});
+	/** An element as the DOM shapes it: its textContent is its text and CDATA descendants', a br's none. */
+	const el = (name: string, ...kids: LeadNode[]): LeadNode => ({
+		nodeType: 1,
+		nodeName: name.toUpperCase(),
+		textContent: kids.map((k) => (k.nodeType === 8 ? '' : (k.textContent ?? ''))).join(''),
+		childNodes: kids
+	});
+	const br = () => el('br');
+
+	it('a br between two halves of a heading is a space', () => {
+		const h1 = el('h1', text('Chapter One'), br(), text('The Article'));
+		expect(h1.textContent).toBe('Chapter OneThe Article');
+		expect(leadText(h1)).toBe('Chapter One The Article');
+	});
+	it('through leadLines, the title under a spelled number split by a br is left out', () => {
+		const h1 = el('h1', text('Chapter One'), br(), text('The Article'));
+		const lines = leadLines([{ tag: 'h1', text: leadText(h1) }, p(LONG)]);
+		expect(bandTitle('The Article', lines)).toBe(false);
+		// The DOM's own textContent glues them, and the title would print.
+		expect(bandTitle('The Article', leadLines([{ tag: 'h1', text: h1.textContent! }]))).toBe(true);
+	});
+	it('reads inside nested elements, and leaves a comment out as textContent does', () => {
+		const h1 = el(
+			'h1',
+			el('span', text('Chapter 1')),
+			comment('note'),
+			el('BR'),
+			el('em', text('The '), el('b', text('Article')))
+		);
+		expect(leadText(h1)).toBe('Chapter 1 The Article');
+	});
+	it('without a br it is textContent, character for character', () => {
+		const block = el(
+			'p',
+			text('A line, '),
+			el('ruby', text('漢'), el('rt', text('かん'))),
+			text('.')
+		);
+		expect(leadText(block)).toBe(block.textContent);
 	});
 });
