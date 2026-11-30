@@ -533,8 +533,16 @@ be taken. With reveal off the page is not sent a hidden Work's name at all:
 `workChoices(reveal)`, the one query both the library's load and `/search`'s
 `GET /search/selection` send, leaves out every Work whose parts are all hidden,
 and a merge's placeholder Work in either mode. It keeps a mixed Work, whose
-visible parts the page draws, since the bulk bar's HIDE ALL counts a selected
-Work's every part from the same list; only the sheet leaves it out.
+visible parts the page draws; only the sheet leaves it out. Its count of a
+Work's series is what the viewer may see: with reveal off it counts only the
+visible parts, so a Work of two with one part hidden on its own is sent
+`series: 1`, and nothing on a page with reveal off says a hidden part exists;
+with reveal on it counts every part. So that count is not what HIDE ALL hides,
+and the bulk bar's HIDE sheet gives no number at all, in either reveal state:
+its HIDE ALL names the Work (`HIDE ALL`, over `Every part of the Work`), and
+its TAKE OUT says what happens to the rest without counting it (`THE REST STAY
+· ONE LEFT ALONE ENDS THE WORK`: a Work left with one part ends, hidden part
+or not). The series screen's sheet, drawn on one Work, keeps its `HIDE ALL n`.
 
 `?/work` is the sheet's own action. It refuses a selection that touches **two
 or more** Works, which is what a whole-shelf SELECT ALL would be, so one Work
@@ -556,7 +564,9 @@ A Work is hidden or shown whole. HIDE on a series in a Work therefore asks:
 takes this series out first and hides it on its own, and the rest stay a
 Work. The bulk bar asks the same way when its selection holds part of a Work:
 HIDE ALL covers every Work touched, TAKE OUT hides exactly what was selected.
-A series in no Work keeps the plain HIDE, and the bulk bar's UNHIDE is the
+The bulk bar's sheet says `HIDE ALL` with no number (see `workChoices` under "Making one" above):
+its count comes from `workChoices`, which with reveal off counts only what the
+viewer may see. A series in no Work keeps the plain HIDE, and the bulk bar's UNHIDE is the
 same rule backwards (`?/showAll`): one hidden part of a hidden Work selected
 anywhere (a person's page draws the parts as their own tiles) shows the Work
 whole, with its own band and UNDO. Each answer's UNDO both shows the series
@@ -567,11 +577,11 @@ left with one.
 has not moved on.** HIDE's and UNHIDE's facts name the series whose
 visibility the write changed, read inside its transaction, so a series that
 was already hidden is never shown by UNDO. A plain HIDE that changed no Work
-has no band, as the HIDE of series on their own has none. HIDE ALL n, which
-asked about a Work, answers a band whenever it hid anything its UNDO may
+has no band, as the HIDE of series on their own has none. HIDE ALL (the
+bar's, or the series screen's HIDE ALL n), which asked about a Work, answers a band whenever it hid anything its UNDO may
 show: beside a Work it only settled, the loose series it hid get `HIDDEN · 1
 SERIES · SHOWN AGAIN BY UNDO`, and its UNDO shows them and leaves the Work
-hidden. HIDE ALL n on a Work hidden in part settles it hidden and offers no
+hidden. HIDE ALL on a Work hidden in part settles it hidden and offers no
 UNDO for it: an UNDO could only leave it half-hidden again or show the part
 that was hidden on purpose, so when in doubt it stays hidden. On the series
 screen such a press, or one on a Work hidden whole already, draws no band at
@@ -834,7 +844,9 @@ same screen, above it.
   mixed), so a visible series' screen never names a hidden Work, and none
   that has been answered NOT THIS. The GROUP sheet's own ADD TO A WORK list
   holds to the same rule ("Making one"): only Works the selection could join,
-  and with reveal off no hidden Work is sent to the page at all.
+  and with reveal off no hidden Work is sent to the page at all, and a Work
+  hidden in part is sent with only its visible parts counted (`workChoices`),
+  so the bulk bar's HIDE sheet names the Work without a number.
 - **REVIEW →** opens the GROUP sheet in ADD TO A WORK (`GroupSheet`'s
   `offer`): `INTO <WORK> · AS PART N`, the run numbered and without ticks,
   the newcomer last and ticked, `ADD 1 TO THE WORK` and NOT THIS. It has no

@@ -19,7 +19,7 @@
 	import SeriesSheet from '../SeriesSheet.svelte';
 	import SelectionSheet from './SelectionSheet.svelte';
 	import SelectionBar from './SelectionBar.svelte';
-	import { plainHideOrUnhide, workAnswer, workBand, type WorkAnswer } from './bar-answers';
+	import { endsSelect, workAnswer, workBand, type WorkAnswer } from './bar-answers';
 	import type { RefreshBatch } from '$lib/library/types';
 	import {
 		carrySelection,
@@ -350,16 +350,15 @@
 	/**
 	 * The bar's forms post the library's actions, whose answer SvelteKit
 	 * applies only on the library (`GroupSheet`'s `ondone`), so it is
-	 * read here. A refusal keeps SELECT and says why; a plain HIDE or UNHIDE
-	 * ends it, as it does on the library (`plainHideOrUnhide`), and so does an
-	 * UNHIDE of a Work's part (`?/showAll`); FAV and a rating leave it on, as on
-	 * the library.
+	 * read here. A refusal keeps SELECT and says why; a plain HIDE or UNHIDE,
+	 * or an UNHIDE of a Work's part (`?/showAll`), ends it, as on the library
+	 * (`endsSelect`); FAV and a rating leave it on, as on the library.
 	 */
-	const bulkAnswer: SubmitFunction = ({ submitter }) => {
-		const plain = plainHideOrUnhide(submitter);
+	const bulkAnswer: SubmitFunction = ({ submitter, action }) => {
+		const ends = endsSelect(submitter, action);
 		barRefused = '';
 		batch = null;
-		return async ({ action, result, update }) => {
+		return async ({ result, update }) => {
 			if (result.type === 'failure') {
 				const why = result.data?.foldMessage ?? result.data?.workMessage ?? result.data?.message;
 				barRefused = typeof why === 'string' ? why.toUpperCase() : 'NOT DONE';
@@ -376,7 +375,7 @@
 			// A plain HIDE that took a Work with it: the ticks said no Work, and the
 			// workstation (`wholeAnswer`) knows better, so the band and UNDO come too.
 			if (answer.hideFacts) keep({ hideFacts: answer.hideFacts as HideFacts });
-			if (plain || action.search.includes('showAll')) stopSelecting();
+			if (ends) stopSelecting();
 		};
 	};
 	/** Which hits are hidden: what a selection noted is only what it noted when ticked. */

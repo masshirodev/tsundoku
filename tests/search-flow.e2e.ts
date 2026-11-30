@@ -545,20 +545,226 @@ test.describe('SELECT ALL past one page', () => {
 		await sheet.getByRole('button', { name: 'DONE' }).click();
 	});
 
-	test('+ SHELF tapped after GROUP while the id GET is out: the picker opens, and GROUP does not under it', async ({
+	test('+ SHELF tapped after GROUP while the id GET is out: the picker opens once it lands, and GROUP does not under it', async ({
 		page
 	}) => {
 		const { out } = await selectAllHeld(page);
 		await tapGroup(page);
 		await page.getByRole('button', { name: '+ SHELF' }).click();
 		const picker = page.getByRole('dialog', { name: 'Add to shelf' });
-		await expect(picker).toBeVisible();
+		// The picker posts the selection at its own press: it waits for every id.
+		await expect(picker).toHaveCount(0);
 		await out[0].continue();
 		await page.waitForLoadState('networkidle');
 		// Counted in the DOM, not by role: a sheet opened under the picker is
 		// hidden from the accessibility tree by it, and would not be found.
 		await expect(page.locator('[role="dialog"][aria-label="Group into a series"]')).toHaveCount(0);
 		await expect(picker).toBeVisible();
+	});
+
+	/**
+	 * A shelf of the lots alone, with a Work of the last two named to sort past
+	 * the loaded page: SELECT ALL there ticks no Work the page can see, so HIDE
+	 * is the plain cell until the by-id read lands. The case removes it.
+	 */
+	function lotShelf(): { shelf: string; drop: () => void } {
+		const db = new Database(dbPath);
+		try {
+			const c = Number(
+				db.prepare(`INSERT INTO collections (name, position) VALUES ('Lots', 99)`).run()
+					.lastInsertRowid
+			);
+			db.prepare(
+				`INSERT INTO collection_series (collection_id, series_id)
+				SELECT ?, id FROM series WHERE title LIKE 'Zz Lot %'`
+			).run(c);
+			const w = Number(
+				db
+					.prepare(
+						`INSERT INTO works (name, created_at, order_mode) VALUES ('Zz Work Last', ?, 'hand')`
+					)
+					.run(Date.now()).lastInsertRowid
+			);
+			const part = db.prepare(
+				`INSERT INTO work_series (work_id, series_id, position)
+				VALUES (?, (SELECT id FROM series WHERE title = ?), ?)`
+			);
+			part.run(w, lot(LOTS - 1), 1);
+			part.run(w, lot(LOTS), 2);
+			return {
+				shelf: `c:${c}`,
+				// A plain connection has foreign keys off: the joins go by hand.
+				drop: () => {
+					sql(`DELETE FROM work_series WHERE work_id = ?`, w);
+					sql(`DELETE FROM works WHERE id = ?`, w);
+					sql(`DELETE FROM collection_series WHERE collection_id = ?`, c);
+					sql(`DELETE FROM collections WHERE id = ?`, c);
+				}
+			};
+		} finally {
+			db.close();
+		}
+	}
+	/** The bar's `?/bulk` posts, their bodies, in order. */
+	const bulks = (page: Page) => {
+		const seen: string[] = [];
+		page.on('request', (r) => {
+			const u = new URL(r.url());
+			if (r.method() === 'POST' && u.pathname === '/' && u.search === '?/bulk')
+				seen.push(r.postData() ?? '');
+		});
+		return seen;
+	};
+	const isBulk = (u: URL) => u.pathname === '/' && u.search === '?/bulk';
+	/** SELECT ALL on the lots' shelf with the by-id POST held; GET lands. */
+	async function selectAllPostHeld(page: Page, shelf: string) {
+		let release: () => void = () => {};
+		const held = new Promise<void>((r) => (release = r));
+		let posted = 0;
+		await page.route('**/api/library', async (route) => {
+			if (route.request().method() !== 'POST') return route.continue();
+			posted++;
+			await held;
+			await route.continue().catch(() => undefined);
+		});
+		await page.goto(`${base}/?shelf=${shelf}&sort=title`);
+		await expect(tiles(page).first()).toBeVisible();
+		// The Work is past the loaded page: no Work tile, so nothing to ask about yet.
+		await expect(page.locator('.tile.work')).toHaveCount(0);
+		const loaded = await tiles(page).count();
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		await page.getByRole('button', { name: 'SELECT ALL' }).click();
+		await expect.poll(() => posted).toBe(1);
+		const n = Number((await sel(page))!.split(' ')[0]);
+		expect(n).toBeGreaterThan(loaded);
+		return { release, loaded, n };
+	}
+	const plainHide = (page: Page) =>
+		page.getByRole('toolbar').locator('button[name="do"][value="hide"]');
+
+	test('a plain HIDE pressed while the by-id read is out waits for it, then asks about a Work past the loaded pages', async ({
+		page
+	}) => {
+		const { shelf, drop } = lotShelf();
+		try {
+			const bulk = bulks(page);
+			const { release, n } = await selectAllPostHeld(page, shelf);
+			// Every id selected, but the Work's parts have no facts yet: the plain cell.
+			await expect(plainHide(page)).toBeVisible();
+			await plainHide(page).click();
+			// Asserting that nothing is posted while the read is out: a beat for a post that would.
+			await page.waitForTimeout(500);
+			expect(bulk).toHaveLength(0);
+			release();
+			const ask = page.getByRole('dialog', { name: 'Hide' });
+			await expect(ask.locator('.h-title .t')).toHaveText(`HIDE ${n} SERIES?`);
+			await expect(ask.locator('.h-title .s')).toHaveText('PART OF ZZ WORK LAST');
+			await ask.getByRole('button', { name: 'CANCEL' }).click();
+			await expect(ask).toHaveCount(0);
+			// No `?/bulk` ever went out: the Work was asked about, never hidden whole unasked.
+			expect(bulk.filter((b) => new URLSearchParams(b).get('do') === 'hide')).toHaveLength(0);
+			expect(bulk).toHaveLength(0);
+		} finally {
+			drop();
+		}
+	});
+
+	test('FAV pressed while the id GET is out posts every id that GET answers, once it lands', async ({
+		page
+	}) => {
+		const { shelf, drop } = lotShelf();
+		try {
+			const bulk = bulks(page);
+			// Nothing is stored: the post is seen, then refused on its way out.
+			await page.route(isBulk, (route) => route.abort());
+			const out: Route[] = [];
+			await page.route(isIdRead, (route) => void out.push(route));
+			await page.goto(`${base}/?shelf=${shelf}&sort=title`);
+			await expect(tiles(page).first()).toBeVisible();
+			await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+			await page.getByRole('button', { name: 'SELECT ALL' }).click();
+			await expect.poll(() => out.length).toBe(1);
+			const loaded = Number((await sel(page))!.split(' ')[0]);
+			const answer = await page.request.get(out[0].request().url());
+			const n = ((await answer.json()) as { ids: number[] }).ids.length;
+			expect(n).toBeGreaterThan(loaded);
+			await page.getByRole('toolbar').getByRole('button', { name: 'FAV', exact: true }).click();
+			await page.waitForTimeout(500);
+			expect(bulk).toHaveLength(0);
+			await out[0].continue();
+			await expect.poll(() => bulk.length).toBe(1);
+			const sent = new URLSearchParams(bulk[0]);
+			expect(sent.get('do')).toBe('fav');
+			expect(sent.getAll('id')).toHaveLength(n);
+		} finally {
+			drop();
+		}
+	});
+
+	test('✕ while a FAV waits on the id GET: nothing is posted when it lands', async ({ page }) => {
+		const bulk = bulks(page);
+		await page.route(isBulk, (route) => route.abort());
+		const { out } = await selectAllHeld(page);
+		await page.getByRole('toolbar').getByRole('button', { name: 'FAV', exact: true }).click();
+		await page.getByRole('button', { name: 'Stop selecting' }).click();
+		await expect(count(page)).toHaveCount(0);
+		await letItLand(out[0], page);
+		await page.waitForTimeout(500);
+		expect(bulk).toHaveLength(0);
+	});
+
+	test('a plain HIDE whose by-id read never answers refuses after its wait, and posts nothing', async ({
+		page
+	}) => {
+		test.setTimeout(60_000);
+		const { shelf, drop } = lotShelf();
+		let release: () => void = () => {};
+		try {
+			const bulk = bulks(page);
+			const held = await selectAllPostHeld(page, shelf);
+			release = held.release;
+			await plainHide(page).click();
+			// The bar's wait is 15 s (PLAIN_WAIT_MS); the read never lands.
+			await expect(page.locator('.fold-refused')).toHaveText(
+				`NOT HIDDEN · ${held.n - held.loaded} SERIES NOT READ YET · TRY AGAIN`,
+				{ timeout: 25_000 }
+			);
+			await expect(page.getByRole('dialog', { name: 'Hide' })).toHaveCount(0);
+			expect(bulk).toHaveLength(0);
+		} finally {
+			release();
+			drop();
+		}
+	});
+
+	test('the by-id read failing: GROUP refuses and says how many are not read, and opens whole once a read lands', async ({
+		page
+	}) => {
+		const { out, loaded, n } = await selectAllHeld(page);
+		let failed = 0;
+		const isRead = (u: URL) => u.pathname === '/api/library' && !u.searchParams.has('ids');
+		await page.route(isRead, (route) => {
+			if (route.request().method() !== 'POST') return route.continue();
+			failed++;
+			return route.fulfill({ status: 500, json: { error: 'down' } });
+		});
+		await out[0].continue();
+		await expect(count(page)).toHaveText(`${n} SELECTED`);
+		await expect.poll(() => failed).toBeGreaterThan(0);
+		const asked = failed;
+		await tapGroup(page);
+		// GROUP read again, and that failed too: no sheet on fewer rows than the bar counts.
+		await expect.poll(() => failed).toBeGreaterThan(asked);
+		await expect(page.locator('.fold-refused')).toHaveText(
+			`GROUP NEEDS EVERY SERIES READ · ${n - loaded} NOT READ · TRY AGAIN`
+		);
+		await expect(groupSheet(page)).toHaveCount(0);
+		await expect(count(page)).toHaveText(`${n} SELECTED`);
+		// The read answers again: the next GROUP opens on every series.
+		await page.unroute(isRead);
+		await tapGroup(page);
+		await expectGroupOf(page, n);
+		await expect(page.locator('.fold-refused')).toHaveCount(0);
 	});
 
 	test('a DELETE waiting on the id GET opens nothing when the selection is empty by then', async ({
@@ -674,5 +880,123 @@ test.describe('SELECT ALL past one page', () => {
 		} finally {
 			sql(`UPDATE series SET hidden = 0 WHERE id = ?`, id);
 		}
+	});
+});
+
+/**
+ * SELECT ALL on a library past the grid's cap (`GRID_MAX`, 10,000 tiles): the
+ * by-id read answers every asked series, however far down the library it
+ * sits, not only those in the whole library's first 10,000 tiles. Its own
+ * install (a port from the OS, the seed plus a little over 10,000 series in
+ * one transaction), since no other world is that large. The case's own 130
+ * series are the oldest added, so in the read's `shelf: 'all'` recent order
+ * they are past the 10,000th tile, and on a shelf of their own, so SELECT ALL
+ * there ticks them and the ten past the loaded page are read by id.
+ */
+test.describe('SELECT ALL past the grid’s cap', () => {
+	const dbPath = join(tmpdir(), `tsundoku-e2e-grid-max-${process.pid}.sqlite`);
+	const library = mkdtempSync(join(tmpdir(), 'tsundoku-e2e-grid-max-'));
+	let server: ChildProcess | null = null;
+	let base = '';
+	let shelf = '';
+	const FILL = 10_050;
+	const OWN = 130;
+	const own = (n: number) => `Zz Old ${String(n).padStart(3, '0')}`;
+
+	test.beforeAll(async () => {
+		test.setTimeout(120_000);
+		const started = Date.now();
+		const port = await new Promise<number>((ok, no) => {
+			const probe = tcpServer();
+			probe.once('error', no);
+			probe.listen(0, '127.0.0.1', () => {
+				const { port } = probe.address() as AddressInfo;
+				probe.close(() => ok(port));
+			});
+		});
+		base = `http://localhost:${port}`;
+		rmSync(dbPath, { force: true });
+		execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/seed.ts'], {
+			env: { ...process.env, DATABASE_PATH: dbPath, NODE_NO_WARNINGS: '1' },
+			stdio: 'pipe'
+		});
+		const db = new Database(dbPath);
+		try {
+			db.transaction(() => {
+				const now = Date.now();
+				const root = (db.prepare('SELECT MIN(id) AS id FROM roots').get() as { id: number }).id;
+				const add = db.prepare(
+					`INSERT INTO series (root_id, title, kind, hue, added_at, indexed_at)
+					VALUES (?, ?, 'manga', 0, ?, ?)`
+				);
+				for (let n = 1; n <= FILL; n++) add.run(root, `Filler ${n}`, now - n, now);
+				const c = Number(
+					db.prepare(`INSERT INTO collections (name, position) VALUES ('Old Lot', 99)`).run()
+						.lastInsertRowid
+				);
+				const put = db.prepare(
+					`INSERT INTO collection_series (collection_id, series_id) VALUES (?, ?)`
+				);
+				// The oldest added of all: 1970, past every filler and the seed.
+				for (let n = 1; n <= OWN; n++)
+					put.run(c, Number(add.run(root, own(n), n, now).lastInsertRowid));
+				shelf = `c:${c}`;
+			})();
+		} finally {
+			db.close();
+		}
+		server = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
+			env: {
+				...process.env,
+				DATABASE_PATH: dbPath,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				ENGINE_URL: 'http://127.0.0.1:1',
+				ENGINE_TOKEN: 'e2e-engine-token',
+				ENGINE_STORE: library,
+				TSUNDOKU_ANILIST: 'off',
+				LIBRARY_ROOT: library,
+				COVER_DIR: join(library, 'covers'),
+				BACKUP_DIR: join(library, 'backups')
+			},
+			stdio: 'ignore'
+		});
+		for (let i = 0; i < 120; i++) {
+			try {
+				if ((await fetch(base, { redirect: 'manual' })).status) {
+					console.log(`grid-max world ready in ${Date.now() - started} ms`);
+					return;
+				}
+			} catch {
+				await new Promise((r) => setTimeout(r, 500));
+			}
+		}
+		throw new Error('the grid-max preview never answered');
+	});
+
+	test.afterAll(() => {
+		server?.kill();
+		rmSync(dbPath, { force: true });
+		rmSync(library, { recursive: true, force: true });
+	});
+
+	test('GROUP lists every series SELECT ALL took, those past the 10,000th tile included', async ({
+		page
+	}) => {
+		test.setTimeout(60_000);
+		await page.goto(`${base}/?shelf=${shelf}&sort=title`);
+		await expect(tiles(page).first()).toBeVisible();
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		await page.getByRole('button', { name: 'SELECT ALL' }).click();
+		await expect(count(page)).toHaveText(`${OWN} SELECTED`);
+		await page.getByRole('button', { name: 'GROUP', exact: true }).click();
+		const group = page.getByRole('dialog', { name: 'Group into a series' });
+		await expect(group.locator('.h-title')).toHaveText(new RegExp(`^GROUP ${OWN} `), {
+			timeout: 15_000
+		});
+		await expect(group.locator('.rows .row')).toHaveCount(OWN);
+		await expect(group.locator('input[type="hidden"][name="series"]')).toHaveCount(OWN);
+		await expect(group.locator('.rows .row').filter({ hasText: own(OWN) })).toHaveCount(1);
+		await group.getByRole('button', { name: 'CANCEL' }).click();
+		await expect(page.locator('.fold-refused')).toHaveCount(0);
 	});
 });

@@ -107,3 +107,108 @@ test('a rating that doesn’t save stays, dashed, until PUT BACK', async ({ page
 		'true'
 	);
 });
+
+/**
+ * The failed-save stack on a phone (doc/WAITING.md, "Writes that fail"): it is
+ * pinned to the bottom, oldest first, and scrolls past 60dvh, so the newest
+ * band must be scrolled into view when it lands, and a band's long title is
+ * clamped. Phone width, under the 599 px query. Eight FAVs on library tiles,
+ * each refused on its way out, overflow 60dvh of 740 px (a band is 76 px or more).
+ */
+test.describe('the save band stack on a phone', () => {
+	test.use({ viewport: { width: 360, height: 740 } });
+
+	/** SaveBand's own stack: other screens draw a `.stack` of their own. */
+	const STACK = '.stack:has(> .band[role="alert"])';
+	const LONG = 'Drawing: Saikyou Mangaka wa Oekaki Skill de Isekai Musou Suru';
+
+	/** Where a band sits against the stack's visible box and the viewport. */
+	const place = (page: Page, i: number) =>
+		page.evaluate(
+			([i, sel]) => {
+				const stack = document.querySelector(sel)!;
+				const band = stack.querySelectorAll('.band')[i].getBoundingClientRect();
+				const box = stack.getBoundingClientRect();
+				const inStack = band.top >= box.top - 1 && band.bottom <= box.bottom + 1;
+				const inViewport = band.top >= 0 && band.bottom <= window.innerHeight + 1;
+				return { inStack, inViewport, overflows: stack.scrollHeight > stack.clientHeight };
+			},
+			[i, STACK] as const
+		);
+
+	test('the newest failure is scrolled into view, an older one re-failed comes back into it, and a long title takes two lines', async ({
+		page
+	}) => {
+		const isFav = (u: URL) => u.pathname === '/' && u.search === '?/favourite';
+		const posted: string[] = [];
+		await page.route(isFav, (route) => {
+			posted.push(route.request().postData() ?? '');
+			return route.abort();
+		});
+		await page.goto('/?shelf=all&sort=title');
+		const tiles = page.locator('.grid .tile:not(.work)');
+		await expect(tiles.first()).toBeVisible();
+		const long = tiles.filter({ hasText: LONG });
+		await expect(long).toHaveCount(1);
+		const others = tiles.filter({ hasNotText: LONG });
+		// The long title first, so it is the oldest band and scrolls out.
+		const order = [long, ...[0, 1, 2, 3, 4, 5, 6].map((i) => others.nth(i))];
+		const bands = page.locator(STACK).locator('.band');
+		// A tile under the stack cannot take a pointer; the stack is what is tested.
+		const tap = (tile: (typeof order)[number]) =>
+			tile.getByRole('button', { name: 'Favourite' }).evaluate((b: HTMLElement) => b.click());
+		for (const [i, tile] of order.entries()) {
+			await tap(tile);
+			await expect(bands).toHaveCount(i + 1);
+		}
+		expect(posted.length).toBeGreaterThanOrEqual(8);
+
+		// Past 60dvh the stack scrolls, and the newest is in view, the oldest not.
+		const newest = await place(page, 7);
+		expect(newest.overflows).toBe(true);
+		expect(newest).toMatchObject({ inStack: true, inViewport: true });
+		expect((await place(page, 0)).inStack).toBe(false);
+
+		// Scrolled up to the oldest, a band taken away (PUT BACK) does not pull
+		// the stack down: only a band that was not there before moves it.
+		await page.locator(STACK).evaluate((s) => (s.scrollTop = 0));
+		expect((await place(page, 0)).inStack).toBe(true);
+		await bands
+			.nth(7)
+			.getByRole('button', { name: /PUT BACK/ })
+			// Not `click()`: Playwright would scroll the stack to reach it.
+			.evaluate((b: HTMLElement) => b.click());
+		await expect(bands).toHaveCount(7);
+		expect((await place(page, 0)).inStack).toBe(true);
+
+		// The oldest key fails again: it becomes the newest band, at the end and in view.
+		await tap(long);
+		await expect(bands).toHaveCount(7);
+		await expect(bands.last()).toContainText(LONG.toUpperCase());
+		await expect(bands.first()).not.toContainText(LONG.toUpperCase());
+		await expect.poll(async () => (await place(page, 6)).inStack).toBe(true);
+		expect((await place(page, 6)).inViewport).toBe(true);
+
+		// Its words are clamped to two lines, by height against line-height,
+		// and still whole for a screen reader and as the band's title.
+		const what = bands.last().locator('.what');
+		const box = await what.evaluate((el) => {
+			const lh = Number.parseFloat(getComputedStyle(el).lineHeight);
+			return { h: el.clientHeight, full: el.scrollHeight, lh };
+		});
+		expect(box.lh).toBeGreaterThan(0);
+		expect(box.h).toBeLessThanOrEqual(2 * box.lh + 1);
+		// It would take more than two lines unclamped: the clamp is doing the work.
+		expect(box.full).toBeGreaterThan(2 * box.lh + 1);
+		await expect(what).toHaveAttribute('title', new RegExp(`· ${LONG.toUpperCase()}$`));
+		expect(await bands.last().textContent()).toContain(LONG.toUpperCase());
+
+		// Nothing was stored: every band put back, the route lifted.
+		while ((await bands.count()) > 0)
+			await bands
+				.first()
+				.getByRole('button', { name: /PUT BACK/ })
+				.click();
+		await page.unroute(isFav);
+	});
+});

@@ -2,6 +2,7 @@
 	import { deserialize, enhance } from '$app/forms';
 	import { kindFacts } from '$lib/library/kinds';
 	import { invalidateAll } from '$app/navigation';
+	import { tick } from 'svelte';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import BulkBar from '$lib/components/chrome/BulkBar.svelte';
 	import Band from '$lib/components/chrome/Band.svelte';
@@ -143,19 +144,6 @@
 				.filter((id): id is number => typeof id === 'number')
 		)
 	]);
-	/** HIDE ALL n: every part of the Works touched, and the selected series in none. */
-	const hideWholeCount = $derived(
-		selectedWorks.reduce((n, id) => n + (existingWorks.find((w) => w.id === id)?.series ?? 0), 0) +
-			[...selected].filter((id) => !workOf(id, workFeet, facts)).length
-	);
-	/** TAKE OUT: how many series stay behind in their Works. */
-	const hideRemainCount = $derived(
-		selectedWorks.reduce((n, id) => {
-			const work = existingWorks.find((w) => w.id === id);
-			const here = [...selected].filter((s) => workOf(s, workFeet, facts)?.id === id).length;
-			return n + Math.max(0, (work?.series ?? here) - here);
-		}, 0)
-	);
 	/**
 	 * FOLD AS LANGUAGES (doc/EDITIONS.md): two or three single books, each in
 	 * a language of its own, none folded already, and each with nothing beside
@@ -192,10 +180,17 @@
 	let deleteBusy = $state(false);
 	/** DELETE came back without a success: said over the bar, until the selection moves. */
 	let deleteFailed = $state(false);
+	/**
+	 * A cell that would not act on a selection it could not read whole (a
+	 * plain HIDE or UNHIDE): why, said over the bar, until the selection moves.
+	 */
+	let notRead = $state('');
 	$effect(() => {
 		void [...selected];
 		deleteFailed = false;
+		notRead = '';
 	});
+	let formEl = $state<HTMLFormElement | null>(null);
 	/** What the selection holds, read as DELETE opens. */
 	let held = $state.raw({ n: 0, series: 0 });
 	/** DELETE THEM TOO: off every time the sheet opens, never carried over. */
@@ -221,6 +216,102 @@
 		if (tap === lastTap && selected.size > 0) open();
 	}
 
+	/**
+	 * How long a plain cell (FAV, REFRESH, a plain HIDE or UNHIDE) waits for
+	 * SELECT ALL's reads before it gives up waiting. The reads themselves may
+	 * never answer (a hung by-id POST), and a press held for good is a silent
+	 * stall, so past this FAV and REFRESH act on what is selected by then,
+	 * and a plain HIDE or UNHIDE refuses rather than act on series it knows
+	 * nothing about.
+	 */
+	const PLAIN_WAIT_MS = 15_000;
+	/** Whether `fill()` settled within PLAIN_WAIT_MS. */
+	async function filledInTime(): Promise<boolean> {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const late = new Promise<false>((resolve) => {
+			timer = setTimeout(() => resolve(false), PLAIN_WAIT_MS);
+		});
+		try {
+			return await Promise.race([fill().then(() => true as const), late]);
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+	/** How many selected series the page still knows nothing about. */
+	const unread = () => selected.size - pickedInOrder(selected, facts).length;
+	/**
+	 * The plain submits wait for SELECT ALL's reads, as GROUP, HIDE's sheet and
+	 * DELETE do (`openWhenFilled`, `askDelete`). Pressed while the id GET is
+	 * out, the form's ids are only the loaded pages; pressed while the by-id
+	 * POST is out, a Work wholly past those pages has no facts yet, so HIDE is
+	 * drawn as the plain cell and `?/bulk` would hide that Work whole without
+	 * asking (W4). So: wait for `fill()`, bounded; drop the press if ✕ or a
+	 * later tap came first (`dropTaps`) or nothing is left; take the ids from
+	 * the selection as it is now, not as the hidden inputs were at the press;
+	 * and decide HIDE and UNHIDE again, with the facts that landed: a Work
+	 * among them opens HIDE's sheet, or makes UNHIDE the Work's (`?/showAll`),
+	 * exactly as the cell drawn now would. Then the page's own answer handling
+	 * (`bulkAnswer`) is unchanged. `?/fold` needs no wait: its cell is drawn
+	 * only when every selected series' facts are known (`foldCodes`).
+	 */
+	const waitThenSubmit: SubmitFunction = async (input) => {
+		const { submitter, cancel, formData } = input;
+		const doing =
+			submitter instanceof HTMLButtonElement && submitter.name === 'do' ? submitter.value : '';
+		const plainHide = doing === 'hide';
+		const plainUnhide = doing === 'unhide';
+		const tap = ++lastTap;
+		const inTime = await filledInTime();
+		if (tap !== lastTap || selected.size === 0) {
+			cancel();
+			return;
+		}
+		if (plainHide || plainUnhide) {
+			const n = unread();
+			if (!inTime || n > 0) {
+				// Not a guess at what the unread series are: a Work among them
+				// would be hidden or shown whole without the question.
+				notRead = `${plainHide ? 'NOT HIDDEN' : 'NOT SHOWN'} · ${n > 0 ? `${n} SERIES NOT READ YET` : 'SELECT ALL IS STILL READING'} · TRY AGAIN`;
+				cancel();
+				return;
+			}
+			if (selectedWorks.length > 0) {
+				cancel();
+				if (plainHide) {
+					hiding = true;
+					return;
+				}
+				// UNHIDE that touches a Work is the Work's cell: post that one.
+				await tick();
+				const showAll = formEl?.querySelector<HTMLButtonElement>('button[formaction="/?/showAll"]');
+				if (showAll && formEl) formEl.requestSubmit(showAll);
+				// Read whole, the selection is no longer all hidden: the cell is
+				// HIDE now, and an UNHIDE of part of it is not what was pressed.
+				else notRead = 'NOT SHOWN · NOT EVERY SERIES SELECTED IS HIDDEN · TRY AGAIN';
+				return;
+			}
+		}
+		formData.delete('id');
+		for (const id of selected) formData.append('id', String(id));
+		return bulkAnswer(input);
+	};
+	/**
+	 * GROUP opens only on the whole selection: its rows are taken once, on
+	 * open, from the facts, and its success ends SELECT, so a series still
+	 * unread (the by-id read failed, and `UnseenFacts` asks again at the next
+	 * fill) would be counted by the bar and left off the sheet, then dropped
+	 * without a word. So it refuses and says why; the next GROUP reads again,
+	 * and opens whole once that read lands.
+	 */
+	function openGroup(): void {
+		const n = unread();
+		if (n > 0) {
+			notRead = `GROUP NEEDS EVERY SERIES READ · ${n} NOT READ · TRY AGAIN`;
+			return;
+		}
+		notRead = '';
+		grouping = true;
+	}
 	/** How long DELETE waits for that read before it asks without the row. */
 	const HELD_READ_MS = 3000;
 	/**
@@ -321,11 +412,15 @@
 </script>
 
 {#if selecting}
-	<form method="POST" action="/?/bulk" use:enhance={bulkAnswer}>
+	<form method="POST" action="/?/bulk" use:enhance={waitThenSubmit} bind:this={formEl}>
 		{#each [...selected] as id (id)}<input type="hidden" name="id" value={id} />{/each}
-		{#if foldMessage || deleteFailed}
+		{#if foldMessage || deleteFailed || notRead}
 			<div class="fold-refused" role="status">
-				{deleteFailed ? 'NOT DELETED · THE WORKSTATION DID NOT ANSWER' : foldMessage}
+				{deleteFailed
+					? 'NOT DELETED · THE WORKSTATION DID NOT ANSWER'
+					: notRead
+						? notRead
+						: foldMessage}
 			</div>
 		{/if}
 		<BulkBar columns={7}>
@@ -334,12 +429,11 @@
 				<button
 					type="button"
 					disabled={selected.size === 0}
-					onclick={() => {
-						// Its own sheet, now: a GROUP or DELETE still waiting on the
-						// reads must not open under the picker when they land.
-						dropTaps();
-						pickerOpen = true;
-					}}>+ SHELF</button
+					onclick={() =>
+						// The picker posts the selection at its own press, so it opens
+						// once SELECT ALL's reads have landed, and a GROUP or DELETE
+						// still waiting on them is dropped by this later tap.
+						void openWhenFilled(() => (pickerOpen = true))}>+ SHELF</button
 				>
 				<!-- No tag editor is designed yet; see doc/LIBRARY.md. -->
 				<button type="button" disabled>TAG</button>
@@ -356,7 +450,7 @@
 						type="button"
 						class="group"
 						disabled={selected.size === 0}
-						onclick={() => void openWhenFilled(() => (grouping = true))}>GROUP</button
+						onclick={() => void openWhenFilled(openGroup)}>GROUP</button
 					>
 				{/if}
 				<!-- REFRESH: asks each selected series' source once, and downloads nothing. -->
@@ -440,8 +534,7 @@
 			? `PART OF ${existingWorks.find((w) => w.id === selectedWorks[0])?.name.toUpperCase() ?? 'A WORK'}`
 			: `PART OF ${selectedWorks.length} WORKS`}
 		ids={[...selected].map(String)}
-		wholeCount={hideWholeCount}
-		remainCount={hideRemainCount}
+		works={selectedWorks.length}
 		actionAll="/?/hideAll"
 		actionPart="/?/hideParts"
 		onanswer={onhideanswer}

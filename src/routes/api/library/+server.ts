@@ -2,7 +2,7 @@ import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { isRevealed } from '$lib/server/prefs';
 import { getDb } from '$lib/server/db';
-import { listTiles, tileIds } from '$lib/server/library';
+import { listTiles, tileIds, tilesOf } from '$lib/server/library';
 import { libraryWhere } from '$lib/server/visibility';
 import { parseDir, parseSeed, parseSort } from '$lib/library/labels';
 import { parseFilters } from '$lib/library/filters';
@@ -65,9 +65,10 @@ function missingOf(want: readonly number[], reveal: boolean): number[] {
  * loaded, and SHOW and GROUP need their cards to list them. A POST, since
  * SELECT ALL can hold thousands of ids, past what a URL carries; at most
  * `FACTS_MAX` of them are read, and the client sends no more than that at
- * once. The cards come in the grid's own shape, read through the grid's own
- * query over the whole library (its first `GRID_MAX` tiles), so hidden means
- * hidden here exactly as on the screen. `missing` names the wanted ids the
+ * once. The cards come in the grid's own shape, read by id through the
+ * grid's own unit query (`tilesOf`), so a series past the grid's `GRID_MAX`
+ * tiles is answered too, and hidden means hidden here exactly as on the
+ * screen. `missing` names the wanted ids the
  * library itself no longer shows, deleted or hidden, from a by-id check: an
  * id in neither list was simply not answered, and the client leaves it
  * selected.
@@ -84,9 +85,5 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	if (want.size === 0) return json({ series: [], missing: [] }, { headers });
 	const reveal = isRevealed(cookies);
 	const missing = missingOf([...want], reveal);
-	const all = listTiles({ reveal, shelf: 'all', limit: GRID_MAX, offset: 0 });
-	const series = all.filter((c) =>
-		c.tile ? c.tile.parts.some((p) => want.has(p.seriesId)) : want.has(c.id)
-	);
-	return json({ series, missing }, { headers });
+	return json({ series: tilesOf([...want], reveal), missing }, { headers });
 };

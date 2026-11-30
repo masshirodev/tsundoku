@@ -764,6 +764,44 @@ export function listTiles(
 }
 
 /**
+ * The cards holding these series ids, as `listTiles` over the whole library
+ * (`shelf: 'all'`) draws them, but read by id rather than through the grid's
+ * first `GRID_MAX` tiles: a selection's facts (`POST /api/library`) for series
+ * SELECT ALL took from pages never loaded, however far down the library they
+ * sit. The same unit query with the same visibility, narrowed to the asked ids
+ * and every part of the Works the visible ones are in, so a Work is one card with the
+ * parts the viewer may see and the face `listTiles` picks (every visible part
+ * is picked, as on shelf ALL), asked once however many of its parts are
+ * asked. Hidden means hidden as in `listTiles`: with reveal off a hidden
+ * series is never answered. Order is by face id, which no reader relies on.
+ */
+export function tilesOf(ids: readonly number[], reveal: boolean): LibraryCard[] {
+	if (ids.length === 0) return [];
+	const want = JSON.stringify([...new Set(ids)]);
+	const all = listWhere({ reveal, shelf: 'all' });
+	// The asked series the grid would list, then every part of their Works.
+	// Widened only from those: a hidden part asked for with reveal off brings
+	// no Work, as the grid's card for that Work does not hold it.
+	const asked = `SELECT s.id FROM series s JOIN roots r ON r.id = s.root_id
+		WHERE s.id IN (SELECT value FROM json_each(?)) AND ${all.sql}`;
+	const near = `(s.id IN (${asked})
+		OR s.id IN (SELECT x.series_id FROM work_series x WHERE x.work_id IN
+			(SELECT y.work_id FROM work_series y WHERE y.series_id IN (${asked}))))`;
+	const rows = getDb()
+		.prepare(unitQuery(`${all.sql} AND ${near}`, visibility(reveal), 'u.series'))
+		.all(...all.params, want, ...all.params, want, ...all.params) as UnitRow[];
+	if (rows.length === 0) return [];
+	const cards = cardsOf([...new Set(rows.map((r) => r.seriesId))]);
+	const workIds = [...new Set(rows.map((r) => r.workId).filter((id): id is number => id != null))];
+	const parts = byWork(partsOfWorks(workIds, reveal));
+	return rows.map((row) => {
+		const face = cards.get(row.seriesId)!;
+		if (row.workId == null) return { ...face, work: null };
+		return workCard(row.workId, row.workName ?? face.title, face, parts.get(row.workId) ?? []);
+	});
+}
+
+/**
  * How many tiles a shelf holds. The same two arms as `listTiles`: a Work whose
  * any part is picked is one, and a series in no Work is one. `where` is any
  * clause over `s` and `r` (the shelf, a tag, the filters), and its params

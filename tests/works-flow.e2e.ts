@@ -587,7 +587,7 @@ test('SELECT ALL takes a Work’s every part, so a bulk HIDE asks and hides the 
 	await page.getByRole('button', { name: 'HIDE', exact: true }).click();
 	const hide = page.getByRole('dialog', { name: 'Hide' });
 	await expect(hide).toBeVisible();
-	await hide.getByRole('button', { name: /HIDE ALL 2/ }).click();
+	await hide.getByRole('button', { name: 'HIDE ALL', exact: true }).click();
 	await expect(page.locator('.band', { hasText: 'HIDDEN · THE WORK, WHOLE' })).toBeVisible();
 	await page.locator('.band').getByRole('button', { name: 'UNDO' }).click();
 	// UNDO ended the selection, and the Work is one tile again with nothing hidden.
@@ -600,7 +600,7 @@ test('SELECT ALL takes a Work’s every part, so a bulk HIDE asks and hides the 
 	await expect(tile.locator('.open')).toHaveAttribute('aria-pressed', 'true');
 	await page.getByRole('button', { name: 'HIDE', exact: true }).click();
 	await expect(hide).toBeVisible();
-	await hide.getByRole('button', { name: /HIDE ALL 2/ }).click();
+	await hide.getByRole('button', { name: 'HIDE ALL', exact: true }).click();
 	await expect(page.locator('.band', { hasText: 'HIDDEN · THE WORK, WHOLE' })).toBeVisible();
 	await expect(caseWorkTiles(page)).toHaveCount(0);
 	const res = await page.goto(work);
@@ -615,10 +615,10 @@ test('SELECT ALL takes a Work’s every part, so a bulk HIDE asks and hides the 
 	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
 	const revealed = workTile(page, 'Cover Run');
 	await revealed.locator('.open').click();
-	// UNHIDE on a part of a Work shows the Work whole.
+	// UNHIDE on a part of a Work shows the Work whole, and ends SELECT as on /search.
 	await page.getByRole('button', { name: 'UNHIDE' }).click();
-	await expect(revealed.locator('.open')).toHaveAttribute('aria-pressed', 'true');
-	await page.getByRole('button', { name: 'Stop selecting' }).click();
+	await expect(page.locator('.band', { hasText: 'SHOWN · THE WORK, WHOLE' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Stop selecting' })).toHaveCount(0);
 	// End the Work, then hide again.
 	await revealed.click();
 	await endWork(page);
@@ -704,7 +704,7 @@ test('HIDE ALL n and its UNDO read the loaded pages once each', async ({ page })
 	await page.getByRole('button', { name: 'HIDE', exact: true }).click();
 	const hide = page.getByRole('dialog', { name: 'Hide' });
 	await expect(hide).toBeVisible();
-	await hide.getByRole('button', { name: /HIDE ALL 2/ }).click();
+	await hide.getByRole('button', { name: 'HIDE ALL', exact: true }).click();
 	await expect(page.locator('.band', { hasText: 'HIDDEN · THE WORK, WHOLE' })).toBeVisible();
 	await expect(tile).toHaveCount(0);
 	await list.settled();
@@ -770,7 +770,7 @@ test('a HIDE and an UNDO past the first page read the loaded pages once each too
 	expect(list.refills()).toHaveLength(0);
 	await expect(tile).toHaveCount(1);
 
-	await hide.getByRole('button', { name: 'HIDE ALL 2', exact: true }).click();
+	await hide.getByRole('button', { name: 'HIDE ALL', exact: true }).click();
 	await expect(page.locator('.band', { hasText: 'HIDDEN · THE WORK, WHOLE' })).toBeVisible();
 	await expect(tile).toHaveCount(0);
 	await list.settled();
@@ -1440,6 +1440,7 @@ test('UNHIDE on one part of a hidden Work shows the Work whole', async ({ page }
 	await expect(shown).toBeVisible();
 	await expect(shown).toContainText('2 SERIES · HIDDEN AGAIN BY UNDO');
 	await expect(shown.getByRole('button', { name: 'UNDO' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Stop selecting' })).toHaveCount(0);
 
 	// The proof is on the shelf: the Work's own tile, with no HIDDEN mark. The
 	// old write left the other part hidden, so the tile kept it.
@@ -1454,9 +1455,64 @@ test('UNHIDE on one part of a hidden Work shows the Work whole', async ({ page }
 	await page.getByRole('button', { name: 'HIDE', exact: true }).click();
 	await page
 		.getByRole('dialog', { name: 'Hide' })
-		.getByRole('button', { name: /HIDE ALL 2/ })
+		.getByRole('button', { name: 'HIDE ALL', exact: true })
 		.click();
 	await expect(page.locator('.band', { hasText: 'HIDDEN · THE WORK, WHOLE' })).toBeVisible();
+	await run.click();
+	await page.waitForURL(/\/work\/\d+/);
+	await endWork(page);
+	await page.getByRole('button', { name: 'HIDE AGAIN' }).click();
+});
+
+test('UNHIDE on one part of a hidden Work ends SELECT on the library, and its band’s UNDO hides the Work again', async ({
+	page
+}) => {
+	// The same hidden pair as the case above: the book shop is a hidden root,
+	// and a tag page draws each part as a tile of its own.
+	await revealOn(page);
+	const circle = '/?tag=' + encodeURIComponent('circle:Hakka Kousha');
+	const tile = (title: RegExp) =>
+		page.locator('.grid li').filter({ has: page.locator('.title', { hasText: title }) });
+	await page.goto(circle);
+	await page.waitForLoadState('networkidle');
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	for (const t of [/Holiday Duty/, /Illustrations 2024/]) await tile(t).getByRole('button').click();
+	await page.getByRole('button', { name: 'GROUP', exact: true }).click();
+	const sheet = groupSheet(page);
+	await sheet.getByRole('radio', { name: /A WORK · SERIES/ }).click();
+	await sheet.getByRole('textbox', { name: 'Work name' }).fill('Ended Run');
+	await sheet.getByRole('button', { name: /CREATE WORK/ }).click();
+	await expect(page.locator('.band', { hasText: 'ENDED RUN IS A WORK' })).toBeVisible();
+
+	// One part ticked: the bar's UNHIDE is the Work's (`?/showAll`).
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	await tile(/Holiday Duty/)
+		.getByRole('button')
+		.click();
+	const showAll = page.waitForRequest(
+		(r) => r.method() === 'POST' && new URL(r.url()).search === '?/showAll'
+	);
+	await page.getByRole('button', { name: 'UNHIDE' }).click();
+	await showAll;
+	const shown = page.locator('.band', { hasText: 'SHOWN · THE WORK, WHOLE' });
+	await expect(shown).toContainText('2 SERIES · HIDDEN AGAIN BY UNDO');
+	// SELECT has ended, as a plain UNHIDE ends it, and as it ends on /search.
+	await expect(page.getByRole('button', { name: 'Stop selecting' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'SELECT', exact: true })).toBeVisible();
+
+	// The band outlived the bar, and its UNDO still works: the Work is hidden
+	// whole, which its own tile on a shelf says (a tag page's parts carry no mark).
+	const undo = page.waitForResponse(
+		(r) => r.request().method() === 'POST' && r.url().includes('?/undoShow') && r.ok()
+	);
+	await shown.getByRole('button', { name: 'UNDO' }).click();
+	await undo;
+	await expect(shown).toHaveCount(0);
+	await page.goto('/?shelf=k:doujin');
+	const run = page.locator('.grid .tile.work', { hasText: 'Ended Run' });
+	await expect(run.locator('.badge', { hasText: 'HIDDEN' })).toBeVisible();
+
+	// Back to the seed: the Work ended, and reveal off.
 	await run.click();
 	await page.waitForURL(/\/work\/\d+/);
 	await endWork(page);
@@ -1473,7 +1529,7 @@ test('UNDO after UNHIDE hides the Work whole again', async ({ page }) => {
 	await page.getByRole('button', { name: 'HIDE', exact: true }).click();
 	await page
 		.getByRole('dialog', { name: 'Hide' })
-		.getByRole('button', { name: /HIDE ALL 2/ })
+		.getByRole('button', { name: 'HIDE ALL', exact: true })
 		.click();
 	await expect(page.locator('.band', { hasText: 'HIDDEN · THE WORK, WHOLE' })).toBeVisible();
 
@@ -1483,14 +1539,18 @@ test('UNDO after UNHIDE hides the Work whole again', async ({ page }) => {
 	await page.getByRole('button', { name: 'UNHIDE' }).click();
 	const shown = page.locator('.band', { hasText: 'SHOWN · THE WORK, WHOLE' });
 	await expect(shown).toContainText('2 SERIES · HIDDEN AGAIN BY UNDO');
+	// The UNHIDE ended SELECT; its band and UNDO outlive the bar.
+	await expect(page.getByRole('button', { name: 'Stop selecting' })).toHaveCount(0);
 	await shown.getByRole('button', { name: 'UNDO' }).click();
 	await expect(page.locator('.band', { hasText: 'SHOWN · THE WORK, WHOLE' })).toHaveCount(0);
 	await expect(run.locator('.badge', { hasText: 'HIDDEN' })).toBeVisible();
 
 	// Shown again, so the seed is what the next case expects, and ended.
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	await run.locator('.open').click();
 	await page.getByRole('button', { name: 'UNHIDE' }).click();
 	await expect(run.locator('.badge', { hasText: 'HIDDEN' })).toHaveCount(0);
-	await page.getByRole('button', { name: 'Stop selecting' }).click();
+	await expect(page.getByRole('button', { name: 'Stop selecting' })).toHaveCount(0);
 	await run.click();
 	await page.waitForURL(/\/work\/\d+/);
 	await endWork(page);
@@ -1629,6 +1689,77 @@ test('HIDE ALL n on a half-hidden Work settles it hidden, and offers no UNDO tha
 	await endWork(page);
 });
 
+test('with reveal off, the bar’s HIDE sheet on a half-hidden Work counts nothing, and HIDE ALL answers no band that would', async ({
+	page
+}) => {
+	// The half-hidden Work of the case above, written the same way. With reveal
+	// off the viewer sees one part of it, so no number on the sheet, the lists
+	// or the band may say a second part exists.
+	await makeWork(page, ['Isekai Ojisan', 'Isekai Yakkyoku'], 'Dim Run');
+	const workId = await openWork(page, 'Dim Run');
+	const parts = await partIds(page, `/work/${workId}`);
+	const first = (await (await page.request.get(`/api/series/${parts[0]}`)).json()) as {
+		title: string;
+	};
+	const [shownPart, hiddenPart] = first.title === 'Isekai Ojisan' ? parts : [...parts].reverse();
+	const db = new Database(dbPath);
+	db.prepare(`UPDATE series SET hidden = 1, public = 0 WHERE id = ?`).run(hiddenPart);
+	db.close();
+
+	// The lists the bar reads count the one part the viewer may see.
+	const lists = (await (await page.request.get('/search/selection')).json()) as {
+		existingWorks: { id: number; series: number; visibility: string }[];
+	};
+	expect(lists.existingWorks.find((w) => w.id === workId)).toMatchObject({ series: 1 });
+
+	await page.goto('/?shelf=k:manga');
+	const run = workTile(page, 'Dim Run');
+	await expect(run).toBeVisible();
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	await run.locator('.open').click();
+	await page.getByRole('button', { name: 'HIDE', exact: true }).click();
+	const hide = page.getByRole('dialog', { name: 'Hide' });
+	await expect(hide.locator('.h-title .t')).toHaveText('HIDE 1 SERIES?');
+	// HIDE ALL names the Work, not a count; TAKE OUT says what happens to the
+	// rest without counting it (a 0 would misstate a hidden part that stays
+	// hidden, and a 1, before, said it existed).
+	const all = hide.locator('form[action="/?/hideAll"]');
+	await expect(all.getByRole('button', { name: 'HIDE ALL', exact: true })).toBeVisible();
+	await expect(all.locator('.a')).toHaveText('Every part of the Work');
+	await expect(all).not.toContainText(/\d/);
+	const part = hide.locator('form[action="/?/hideParts"]');
+	await expect(part.locator('.b')).toHaveText('THE REST STAY · ONE LEFT ALONE ENDS THE WORK');
+	await expect(part).not.toContainText(/\d/);
+
+	// HIDE ALL settles the Work hidden. The part hidden before is no change
+	// UNDO may show, so no band counts the Work's series.
+	const answered = page.waitForResponse(
+		(r) => r.request().method() === 'POST' && r.url().includes('?/hideAll')
+	);
+	await all.getByRole('button', { name: 'HIDE ALL', exact: true }).click();
+	expect((await answered).ok()).toBe(true);
+	await expect(hide).toHaveCount(0);
+	await expect(run).toHaveCount(0);
+	// No HIDE band at all (`HIDDEN · THE WORK, WHOLE`, `HIDDEN · n SERIES`); the
+	// seed's own SERIES TO LINK band is not HIDE's.
+	await expect(page.locator('.band', { hasText: 'HIDDEN ·' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'UNDO' })).toHaveCount(0);
+	await revealOn(page);
+	expect(await hiddenOf(page, [shownPart, hiddenPart])).toEqual([true, true]);
+
+	// Put it back: the Work shown whole, then ended, and reveal off.
+	await page.goto('/search?q=' + encodeURIComponent('Isekai Ojisan'));
+	await page.locator('.hits .hit:not(.work)', { hasText: 'Isekai Ojisan' }).click();
+	await page
+		.getByRole('dialog', { name: 'Isekai Ojisan' })
+		.getByRole('button', { name: 'UNHIDE ALL 2', exact: true })
+		.click();
+	await expect.poll(() => hiddenOf(page, [shownPart, hiddenPart])).toEqual([false, false]);
+	await page.goto(`/work/${workId}`);
+	await endWork(page);
+	await page.context().clearCookies({ name: 'tsundoku_reveal' });
+});
+
 test('UNDO of a TAKE OUT refuses once the series has joined another Work, and leaves both whole', async ({
 	page,
 	context
@@ -1725,7 +1856,7 @@ test('a bulk HIDE over two Works says 2 WORKS, WHOLE and keeps the loose series 
 	await page.getByRole('button', { name: 'HIDE', exact: true }).click();
 	const hide = page.getByRole('dialog', { name: 'Hide' });
 	await expect(hide).toContainText('PART OF 2 WORKS');
-	await hide.getByRole('button', { name: /HIDE ALL \d+/ }).click();
+	await hide.getByRole('button', { name: 'HIDE ALL', exact: true }).click();
 	// One band for two Works: their count in the title, their five series in
 	// the detail, and the loose series named apart rather than counted in.
 	const band = page.locator('.band', { hasText: 'HIDDEN · 2 WORKS, WHOLE' });
@@ -1989,7 +2120,7 @@ test('HIDE ALL beside a Work hidden already says only what it hid, and its UNDO 
 	await page.getByRole('button', { name: 'HIDE', exact: true }).click();
 	await page
 		.getByRole('dialog', { name: 'Hide' })
-		.getByRole('button', { name: /HIDE ALL 2/ })
+		.getByRole('button', { name: 'HIDE ALL', exact: true })
 		.click();
 	await expect(page.locator('.band', { hasText: 'HIDDEN · THE WORK, WHOLE' })).toBeVisible();
 
@@ -1999,7 +2130,7 @@ test('HIDE ALL beside a Work hidden already says only what it hid, and its UNDO 
 	await page.getByRole('button', { name: 'HIDE', exact: true }).click();
 	await page
 		.getByRole('dialog', { name: 'Hide' })
-		.getByRole('button', { name: /HIDE ALL \d+/ })
+		.getByRole('button', { name: 'HIDE ALL', exact: true })
 		.click();
 	const band = page.locator('.band', { hasText: 'HIDDEN · 1 SERIES' });
 	await expect(band).toBeVisible();
@@ -2018,7 +2149,7 @@ test('HIDE ALL beside a Work hidden already says only what it hid, and its UNDO 
 	await run.locator('.open').click();
 	await page.getByRole('button', { name: 'UNHIDE' }).click();
 	await expect(run.locator('.badge', { hasText: 'HIDDEN' })).toHaveCount(0);
-	await page.getByRole('button', { name: 'Stop selecting' }).click();
+	await expect(page.getByRole('button', { name: 'Stop selecting' })).toHaveCount(0);
 	await run.click();
 	await page.waitForURL(/\/work\/\d+/);
 	await endWork(page);
@@ -2371,7 +2502,7 @@ test('with reveal on, a visible selection is not offered a hidden Work to add to
 	await page.getByRole('button', { name: 'HIDE', exact: true }).click();
 	await page
 		.getByRole('dialog', { name: 'Hide' })
-		.getByRole('button', { name: /HIDE ALL 2/ })
+		.getByRole('button', { name: 'HIDE ALL', exact: true })
 		.click();
 	await expect(page.locator('.band', { hasText: 'HIDDEN · THE WORK, WHOLE' })).toBeVisible();
 	await expect(run.locator('.badge', { hasText: 'HIDDEN' })).toBeVisible();
@@ -2396,7 +2527,7 @@ test('with reveal on, a visible selection is not offered a hidden Work to add to
 	await run.locator('.open').click();
 	await page.getByRole('button', { name: 'UNHIDE' }).click();
 	await expect(run.locator('.badge', { hasText: 'HIDDEN' })).toHaveCount(0);
-	await page.getByRole('button', { name: 'Stop selecting' }).click();
+	await expect(page.getByRole('button', { name: 'Stop selecting' })).toHaveCount(0);
 	await run.click();
 	await page.waitForURL(/\/work\/\d+/);
 	await endWork(page);

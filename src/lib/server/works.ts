@@ -611,10 +611,13 @@ export function workRecords(ids: number[]): WorkRecord[] {
  *
  * With reveal off a Work whose every part is hidden is not listed at all: a
  * visible page never names a hidden Work (doc/WORKS.md, "Which Works"). A
- * mixed Work stays, since its visible parts are drawn and HIDE ALL counts its
- * every part from here; the sheet alone leaves it out, as `addSeries` refuses
- * any add to it. A merge's placeholder (`reserve_at` set) is no Work the user
- * can see, and has no parts to read.
+ * mixed Work stays, since its visible parts are drawn; the sheet alone leaves
+ * it out, as `addSeries` refuses any add to it. With reveal off `series`
+ * counts only the visible parts, so the number never says a hidden part
+ * exists; with reveal on it counts every part. That is why the bar's HIDE
+ * sheet names the whole Work with no number (`HideSheet`): this count is
+ * what the viewer may see, not what HIDE ALL hides. A merge's placeholder
+ * (`reserve_at` set) is no Work the user can see, and has no parts to read.
  */
 export type WorkChoice = {
 	id: number;
@@ -627,7 +630,8 @@ export type WorkChoice = {
 export function workChoices(reveal: boolean): WorkChoice[] {
 	const rows = getDb()
 		.prepare(
-			`SELECT w.id, w.name, w.created_at AS createdAt, COUNT(*) AS series,
+			`SELECT w.id, w.name, w.created_at AS createdAt,
+				${reveal ? 'COUNT(*)' : `SUM(CASE WHEN ${HIDDEN_SQL} THEN 0 ELSE 1 END)`} AS series,
 				MIN(${HIDDEN_SQL}) AS allHidden, MAX(${HIDDEN_SQL}) AS anyHidden
 				FROM works w
 				JOIN work_series ws ON ws.work_id = w.id

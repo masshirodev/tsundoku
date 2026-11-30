@@ -20,6 +20,7 @@
 		ids,
 		wholeCount,
 		remainCount,
+		works = 1,
 		actionAll,
 		actionPart,
 		workMade = null,
@@ -32,10 +33,21 @@
 		detail?: string;
 		/** The series being hidden, as the survey reads them: `name="id"` each. */
 		ids: string[];
-		/** How many series HIDE ALL n hides (the Work, whole). */
-		wholeCount: number;
-		/** How many stay behind in their Work after TAKE OUT. */
-		remainCount: number;
+		/**
+		 * How many series HIDE ALL n hides (the Work, whole). Absent where no
+		 * honest number is known: the bulk bar's count of a Work is what the
+		 * viewer may see (`workChoices`, visible parts only with reveal off), so
+		 * its sheet names the whole Work, with no number.
+		 */
+		wholeCount?: number;
+		/**
+		 * How many stay behind in their Work after TAKE OUT. Absent for the
+		 * same reason: the line then says what TAKE OUT does to the rest
+		 * without counting it.
+		 */
+		remainCount?: number;
+		/** How many Works the selection touches, for the words drawn without a number. */
+		works?: number;
 		/** The route actions: the whole Work, and the one series. */
 		actionAll: string;
 		actionPart: string;
@@ -92,10 +104,18 @@
 		{#if workMade !== null}<input type="hidden" name="made" value={workMade} />{/if}
 		<div class="lb">THE WORK</div>
 		<div class="lk">
-			<div class="a">All {wholeCount} series</div>
+			<div class="a">
+				{wholeCount !== undefined
+					? `All ${wholeCount} series`
+					: works === 1
+						? 'Every part of the Work'
+						: `Every part of the ${works} Works`}
+			</div>
 			<div class="b">HIDDEN AND SHOWN WHOLE</div>
 		</div>
-		<button type="submit" class="lc acc">HIDE ALL {wholeCount}</button>
+		<button type="submit" class="lc acc"
+			>{wholeCount === undefined ? 'HIDE ALL' : `HIDE ALL ${wholeCount}`}</button
+		>
 	</form>
 
 	<form method="POST" action={actionPart} use:enhance={after} class="row">
@@ -103,7 +123,11 @@
 		<div class="lb">ONLY THIS</div>
 		<div class="lk">
 			<div class="a">Take it out, then hide it</div>
-			<div class="b">THE OTHER {remainCount} STAY A WORK</div>
+			<div class="b">
+				{remainCount === undefined
+					? 'THE REST STAY · ONE LEFT ALONE ENDS THE WORK'
+					: `THE OTHER ${remainCount} STAY A WORK`}
+			</div>
 		</div>
 		<button type="submit" class="lc">TAKE OUT</button>
 	</form>
