@@ -271,10 +271,23 @@
 	 * read once, and the sheet writes it back.
 	 */
 	let keepQuality = $state(false);
-	/** The device's chosen quality (a cap; null is HIGHEST), as `startIndex` reads it. */
+	/** The device's QUALITY from SETTINGS (a cap; null is HIGHEST), read once on mount. */
 	let wantedQuality = $state<number | null>(null);
-	/** The height NEVER LOWER keeps: what the device asked for, or what plays now. */
-	const chosenHeight = $derived(keptHeight(wantedQuality, quality?.height ?? null));
+	/**
+	 * The quality chosen from this episode's sheet (the no-server panel's CHOOSE
+	 * opens the same sheet): a height, or null for a quality the source did not
+	 * size, which caps nothing, as a stored null (HIGHEST) does. `undefined` is
+	 * "nothing chosen here", so a choice of the uncapped one is still a choice
+	 * and wins over the device's QUALITY. It lasts this episode only, and
+	 * nothing resets it: the page keys the player on the episode, so the next
+	 * one mounts afresh and starts on the device's QUALITY, which only SETTINGS
+	 * writes.
+	 */
+	let episodeQuality = $state<number | null | undefined>(undefined);
+	/** The cap this episode plays under: its own choice, else the device's. */
+	const wanted = $derived(episodeQuality === undefined ? wantedQuality : episodeQuality);
+	/** The height NEVER LOWER keeps: what this episode or the device asked for, or what plays now. */
+	const chosenHeight = $derived(keptHeight(wanted, quality?.height ?? null));
 	/**
 	 * The height NEVER LOWER is waiting at while nothing plays it. Written by
 	 * `start` from the height a fresh list was asked to keep, and left standing
@@ -816,14 +829,14 @@
 		failedAt = {};
 		holdTried.clear();
 		// NEVER LOWER's fresh ask after a fatal error: re-attach only where the
-		// quality the device's cap chooses (as any start) keeps the height. A
+		// quality this episode's cap chooses (as any start) keeps the height. A
 		// fresh list that offers less is said out loud below, never attached
 		// behind the setting's back.
 		let pick = { n: got.servers[0].n, i: startIndex(got.servers[0]) };
 		if (keepAtLeast !== null) {
 			const keeps = keepPick(
 				got.servers.map((s) => ({ n: s.n, heights: s.qualities.map((q) => q.height) })),
-				deviceCap(),
+				qualityCap(),
 				keepAtLeast
 			);
 			if (!keeps) {
@@ -862,18 +875,23 @@
 		if (open?.resumed && linked === null) showResumed(open.at);
 	}
 
-	/** This device's cap on a stream's height: its own choice, else 720 on a phone, else none. */
-	function deviceCap(): number | null {
+	/**
+	 * The cap on a stream's height for this episode: a quality chosen from its
+	 * sheet, else the device's QUALITY, else 720 on a phone, else none. The
+	 * device's value is read from storage each time, as SETTINGS writes it.
+	 */
+	function qualityCap(): number | null {
+		if (episodeQuality !== undefined) return episodeQuality;
 		const want = load<number | null>('tsundoku:anime:quality', null);
 		const phone = matchMedia('(max-width: 599px), (max-height: 499px)').matches;
 		return want ?? (phone ? 720 : null);
 	}
 
-	/** The quality this device starts on: its own choice, else the best, 720 on a phone. */
+	/** The quality a server starts on: this episode's choice, else the device's, else the best, 720 on a phone. */
 	function startIndex(s: Server): number {
 		return capIndex(
 			s.qualities.map((q) => q.height),
-			deviceCap()
+			qualityCap()
 		);
 	}
 
@@ -945,7 +963,7 @@
 		failed.add(serverN);
 		failedAt = { ...failedAt, [serverN]: at };
 		// NEVER LOWER: only a server that can keep the quality is a move, at the
-		// quality the device's cap picks there; a lower one would be the
+		// quality this episode's cap picks there; a lower one would be the
 		// fall-back the setting refuses.
 		const keep = keepQuality ? keepTo() : null;
 		const to = keepQuality ? (keep?.n ?? null) : nextServer(order, serverN, failed);
@@ -1053,17 +1071,18 @@
 		return to === null ? null : { server: to.n };
 	};
 
-	/** Where NEVER LOWER may move now, and at which quality: the device's cap decides. */
+	/** Where NEVER LOWER may move now, and at which quality: this episode's cap decides. */
 	const keepTo = () =>
-		keepServer(order, serverN, triedNow(), serverSizes, chosenHeight, deviceCap());
+		keepServer(order, serverN, triedNow(), serverSizes, chosenHeight, qualityCap());
 
 	function setQuality(i: number) {
 		qualityIndex = i;
-		// What the sheet picked is this device's choice now, as `startIndex` reads
-		// it; NEVER LOWER keeps that height. A choice by hand ends the outage.
+		// What the sheet picked is this episode's choice, as `startIndex` reads
+		// it, and NEVER LOWER keeps that height until the episode ends. It is
+		// not saved: the device's QUALITY is SETTINGS', and a way out of one
+		// outage must not cap every later episode. A choice by hand ends the outage.
 		byHand();
-		wantedQuality = server?.qualities[i]?.height ?? null;
-		save('tsundoku:anime:quality', wantedQuality);
+		episodeQuality = server?.qualities[i]?.height ?? null;
 		void tick().then(() => attach(position()));
 	}
 
@@ -3070,7 +3089,7 @@
 							{/each}
 						</div>
 						<div class="note">
-							THIS SERVER'S {server?.qualities.length} · THIS DEVICE REMEMBERS ITS OWN
+							THIS SERVER'S {server?.qualities.length} · THIS EPISODE ONLY · SETTINGS SETS THE DEVICE'S
 						</div>
 					</div>
 				</div>

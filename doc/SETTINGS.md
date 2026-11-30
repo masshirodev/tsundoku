@@ -108,7 +108,10 @@ NOVEL · CHOSEN IN THE READER`, `src/routes/settings/mode-line.ts`). ✕ and
     `series_player` (migration 53, `server/anime/choices.ts`).
   - **N SERIES DIFFER →** lists each series, what it keeps, and when it was
     chosen in the player.
-- **QUALITY** is the device's: what a stream starts at.
+- **QUALITY** is the device's: what a stream starts at. Only this row
+  writes it: a quality chosen in the player's sheet (or through the
+  no-server panel's CHOOSE) lasts that episode only, and the next one starts
+  here again.
 - **NEVER LOWER** (`tsundoku:anime:keep`, off) is the device's too, and
   the player's sheet has the same row. On, a stall never drops the quality: it
   keeps buffering and says so, and a move to another server only counts if
