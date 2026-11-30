@@ -1,5 +1,6 @@
 import { type Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { withAppBridge } from './app-bridge-stub';
 
 /**
  * The library's top on a TV (doc/LIBRARY.md, "Sort and direction" and "The
@@ -550,7 +551,8 @@ test('each stop draws the ring inside the card, and ▶ is a visible cell', asyn
 
 /**
  * The bar's ON <NAME> cell at the TV's 960 px, in the TV's own type. The
- * APK's bridge, stood up as `tests/tv-servers.e2e.ts` does, with this page's
+ * APK's bridge, stood up as `tests/tv-servers.e2e.ts` does (the message
+ * transport, tests/app-bridge-stub.ts), with this page's
  * own origin as the server in use, as `inUseOf` finds it. ARCHLINUX is a
  * real computer's name, and 20 characters the longest case.
  */
@@ -577,6 +579,7 @@ test.describe('the bar names the server in use', () => {
 				forgetServer: () => '[]'
 			};
 		}, name);
+		await withAppBridge(page);
 		await page.goto('/');
 		await expect(cell(page)).toBeVisible();
 		await page.evaluate(() => document.fonts.ready);

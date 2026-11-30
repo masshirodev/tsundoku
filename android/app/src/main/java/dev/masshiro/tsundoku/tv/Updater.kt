@@ -26,9 +26,12 @@ import java.util.concurrent.ExecutorService
  *
  * The web app draws all of it (SETTINGS' UPDATES line, the library's modal),
  * through the bridge's `appUpdate`, `appCheck`, `appDownload` and
- * `appInstall`; every change of state is posted to the page as
- * `window.tsundokuAppUpdate(state)`. The decisions are [Plan]'s, pure and
- * tested; this class is the I/O.
+ * `appInstall` (every one guarded since the owner's rule (a): only the app's
+ * own page and a known server's main frame); every change of state is posted
+ * to the page that read `appUpdate` (a push on the message transport, or
+ * `window.tsundokuAppUpdate(state)` into a trusted top page on the fallback;
+ * `MainActivity.tellUpdate`). The decisions are [Plan]'s, pure and tested;
+ * this class is the I/O.
  */
 class Updater(
 	private val context: Context,
@@ -37,7 +40,7 @@ class Updater(
 	private val base: String,
 	private val io: ExecutorService,
 	private val post: (State) -> Unit
-) {
+) : PairingBridge.AppUpdates {
 	/** What the page is told: one object, the whole state. */
 	data class State(
 		val running: String,
@@ -108,7 +111,9 @@ class Updater(
 	}
 
 	/** CHECK, or the daily look. One at a time; a check while downloading is not started. */
-	fun check() {
+	override fun stateJson(): String = state.toJson()
+
+	override fun check() {
 		if (state.phase == Phase.CHECKING || state.phase == Phase.DOWNLOADING || state.phase == Phase.INSTALLING) return
 		set(state.copy(phase = Phase.CHECKING, error = ""))
 		io.execute {
@@ -147,7 +152,7 @@ class Updater(
 	}
 
 	/** UPDATE: the APK into the cache, checked, then straight on to the installer. */
-	fun download() {
+	override fun download() {
 		val r = state.release ?: return
 		val apk = r.apk ?: return
 		if (state.phase == Phase.READY) {
@@ -203,7 +208,7 @@ class Updater(
 	 * allow installs from tsundoku: until then the page says PERMISSION and the
 	 * system's own switch is opened; coming back to the app installs.
 	 */
-	fun install() {
+	override fun install() {
 		val r = state.release ?: return
 		val file = File(dir(), Plan.cacheName(r))
 		if (!file.isFile) {

@@ -1,13 +1,16 @@
 import { type Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { withAppBridge } from './app-bridge-stub';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 /**
  * The pairing page on a phone and a tablet (doc/ANDROID.md): the file
- * the APK ships (android/app/src/main/assets/pair), opened with a stand-in
- * for the phone app's bridge, whose `form()` says "mobile". The TV's own frame
- * on the same file is tests/tv-app-pair.e2e.ts's, and stays exactly as it was.
+ * the APK ships (android/app/src/main/assets/pair), opened with the phone app's
+ * user agent (`TsundokuApp/`, which is what makes the page a phone: Form.kt)
+ * and a stand-in for its bridge, the message transport through the shared
+ * stand-in (tests/app-bridge-stub.ts), answering late. The TV's own frame on
+ * the same file is tests/tv-app-pair.e2e.ts's, and stays exactly as it was.
  *
  * The measurements are the design's literals. They are asserted rather than
  * eyeballed so that a later pass tidying hand-set values onto a spacing ladder
@@ -29,18 +32,22 @@ declare global {
 	interface Window {
 		__phone?: Stub;
 		TsundokuTV?: Record<string, unknown>;
-		tsundokuProbe?: (at: string, ok: boolean) => void;
 	}
 }
 
-/** The phone app's bridge, before the page's script runs: PairingBridge.kt with form() "mobile". */
+/** The phone app's user agent: the page's form is read from it, never from the bridge. */
+test.use({
+	userAgent:
+		'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36 TsundokuApp/2026.11.30'
+});
+
+/** The phone app's bridge, before the page's script runs: PairingBridge.kt on a phone. */
 async function phoneBridge(page: Page, o: { network?: string; own?: string } = {}) {
 	await page.addInitScript(
 		({ network, own }: { network: string; own: string }) => {
 			const state: Stub = { probes: [], surfaces: [] };
 			window.__phone = state;
 			window.TsundokuTV = {
-				form: () => 'mobile',
 				network: () => network,
 				tvAddress: () => own,
 				prefix: () => (own ? own.split('.').slice(0, 3).join('.') + '.' : ''),
@@ -65,12 +72,23 @@ async function phoneBridge(page: Page, o: { network?: string; own?: string } = {
 				},
 				probe: (at: string) => {
 					state.probes.push(at);
-					setTimeout(() => window.tsundokuProbe?.(at, false), 50);
+					setTimeout(() => window.__tvProbe?.(at, false), 50);
 				}
 			};
 		},
 		{ network: o.network ?? 'home', own: o.own ?? '192.168.1.40' }
 	);
+	await withAppBridge(page);
+}
+
+/**
+ * The pair page, once it has read the bridge and drawn its first screen
+ * (`data-routed`): it reads every value before it draws, and the stand-in
+ * answers late, so a key pressed at once would land on no screen at all.
+ */
+async function open9(page: Page, url: string = page9) {
+	await page.goto(url);
+	await expect(page.locator('html[data-routed]')).toHaveCount(1);
 }
 
 const box = (page: Page, selector: string) =>
@@ -89,7 +107,7 @@ test.describe('on a phone, 360 x 780', () => {
 		page
 	}) => {
 		await phoneBridge(page);
-		await page.goto(page9);
+		await open9(page, page9);
 		await expect(page.locator('html')).toHaveAttribute('data-form', 'mobile');
 		await expect(page.locator('html')).toHaveAttribute('data-device', 'phone');
 		await expect(page.locator('#welcome h1')).toHaveText('Read in the app');
@@ -125,7 +143,7 @@ test.describe('on a phone, 360 x 780', () => {
 		page
 	}) => {
 		await phoneBridge(page);
-		await page.goto(page9);
+		await open9(page, page9);
 		await page.locator('#start').click();
 		await expect(page.locator('#step')).toHaveText('PAIR · 1 OF 2');
 		// A phone's keyboard pushes the page up instead of covering it, so the
@@ -157,7 +175,7 @@ test.describe('on a phone, 360 x 780', () => {
 		page
 	}) => {
 		await phoneBridge(page);
-		await page.goto(page9);
+		await open9(page, page9);
 		await page.locator('#start').click();
 		await page.locator('#whole-toggle').click();
 		await expect(page.locator('#prefix')).toBeHidden();
@@ -170,7 +188,7 @@ test.describe('on a phone, 360 x 780', () => {
 		page
 	}) => {
 		await phoneBridge(page);
-		await page.goto(page9 + '#lost=' + encodeURIComponent('http://192.168.1.23:42143'));
+		await open9(page, page9 + '#lost=' + encodeURIComponent('http://192.168.1.23:42143'));
 		await expect(page.locator('#lost-title')).toHaveText(
 			'○ NOTHING ANSWERS AT ZEN · 192.168.1.23:42143'
 		);
@@ -188,7 +206,7 @@ test.describe('on a phone, 360 x 780', () => {
 		page
 	}) => {
 		await phoneBridge(page, { network: 'data', own: '' });
-		await page.goto(page9 + '#lost=' + encodeURIComponent('http://192.168.1.23:42143'));
+		await open9(page, page9 + '#lost=' + encodeURIComponent('http://192.168.1.23:42143'));
 		await expect(page.locator('#reason-3')).toHaveText(
 			"This phone isn't on a Wi-Fi, so it's on mobile data: connect it to the computer's Wi-Fi, or type a Tailscale address"
 		);
@@ -200,7 +218,7 @@ test.describe('on a phone, 360 x 780', () => {
 		await phoneBridge(page);
 		// A headless browser prefers light unless told; the phone here is dark.
 		await page.emulateMedia({ colorScheme: 'dark' });
-		await page.goto(page9);
+		await open9(page, page9);
 		await expect
 			.poll(() => page.evaluate(() => window.__phone!.surfaces.at(-1)))
 			.toBe('rgb(14, 15, 16)');
@@ -214,7 +232,7 @@ test.describe('on a phone, 360 x 780', () => {
 		page
 	}) => {
 		await phoneBridge(page);
-		await page.goto(page9);
+		await open9(page, page9);
 		await page.locator('#start').click();
 		await page.locator('#whole-toggle').click();
 		expect(await css(page, '#whole-toggle', 'box-shadow')).toBe('none');
@@ -229,7 +247,7 @@ test.describe('on a tablet, 1280 x 800', () => {
 		page
 	}) => {
 		await phoneBridge(page);
-		await page.goto(page9);
+		await open9(page, page9);
 		await expect(page.locator('html')).toHaveAttribute('data-device', 'tablet');
 		await expect(page.locator('#step')).toHaveText('PAIR THIS TABLET');
 		await expect(page.locator('#welcome p')).toContainText('This tablet opens the library');
@@ -255,7 +273,7 @@ test.describe('on a tablet, 1280 x 800', () => {
 		page
 	}) => {
 		await phoneBridge(page);
-		await page.goto(page9);
+		await open9(page, page9);
 		await page.locator('#start').click();
 		await expect(page.locator('#prefix')).toHaveText('http://192.168.1.');
 		expect((await box(page, '#address-form')).height).toBe(72);
@@ -270,7 +288,7 @@ test.describe('on a tablet, 1280 x 800', () => {
 
 	test("a hardware keyboard's digits type into the field wherever focus is", async ({ page }) => {
 		await phoneBridge(page);
-		await page.goto(page9);
+		await open9(page, page9);
 		await page.locator('#start').click();
 		await page.locator('#next').focus();
 		await page.keyboard.press('2');
@@ -282,7 +300,7 @@ test.describe('on a tablet, 1280 x 800', () => {
 		page
 	}) => {
 		await phoneBridge(page);
-		await page.goto(page9 + '#lost=' + encodeURIComponent('http://192.168.1.23:42143'));
+		await open9(page, page9 + '#lost=' + encodeURIComponent('http://192.168.1.23:42143'));
 		const retry = await box(page, '#retry');
 		const change = await box(page, '#change');
 		expect(change.top).toBe(retry.top);
@@ -296,7 +314,7 @@ test.describe('on a tablet in portrait, 800 x 1280', () => {
 
 	test('the page starts 48 below the header', async ({ page }) => {
 		await phoneBridge(page);
-		await page.goto(page9);
+		await open9(page, page9);
 		expect((await box(page, '.welcome-head')).top).toBe(64 + 48);
 	});
 });
@@ -306,18 +324,22 @@ test.describe('a phone turned on its side, 780 x 360', () => {
 
 	test("is still a phone in its words, laid out as a tablet's", async ({ page }) => {
 		await phoneBridge(page);
-		await page.goto(page9);
+		await open9(page, page9);
 		await expect(page.locator('html')).toHaveAttribute('data-device', 'phone');
 		await expect(page.locator('#welcome p')).toContainText('This phone opens');
 		await expect(page.locator('.wm span')).toBeVisible();
 	});
 });
 
-test.describe('the TV, with no form from its bridge', () => {
-	test.use({ viewport: { width: 960, height: 540 } });
+test.describe('the TV, by its user agent', () => {
+	test.use({
+		viewport: { width: 960, height: 540 },
+		userAgent:
+			'Mozilla/5.0 (Linux; Android 11; BRAVIA 4K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 TsundokuTV/2026.11.30'
+	});
 
 	test("keeps its words and its 960 frame; only step 02's label is the app's", async ({ page }) => {
-		await page.goto(page9);
+		await open9(page, page9);
 		await expect(page.locator('html')).toHaveAttribute('data-form', 'tv');
 		await expect(page.locator('#welcome h1')).toHaveText('Read from the couch');
 		await expect(page.locator('#welcome p')).toContainText('This TV opens the library');

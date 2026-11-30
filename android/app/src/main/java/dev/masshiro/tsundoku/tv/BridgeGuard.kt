@@ -9,21 +9,18 @@ package dev.masshiro.tsundoku.tv
  * otherwise be able to forget every server and its cookies, or `move()` a
  * known entry to its own origin so that launch opens it.
  *
- * The rule is asked about the WebView's top-level URL, read on the UI thread
- * (`PairingBridge.Host.topUrl`). A frame cannot change that URL; a top-level
- * navigation can, and that is what the rule is about. The scheme test is
- * case-blind, as [Address.originOf]'s is: `HTTP://zen.local:42143` is
- * the same page as `http://zen.local:42143`, not a scheme of its own, and a
- * capitalised scheme on an unknown host is still refused by the origin
- * comparison. A frame inside a known
- * server's page is not told apart by it (a JavaScript interface does not say
- * which frame called): tsundoku draws no third-party frames, and the way to
- * close that too is `WebViewCompat.addWebMessageListener` with origin rules
- * ([allowsMessage], below, is the rule such a listener would ask; it is
- * pinned by `MessageGuardTest` and not wired to anything yet).
- * `doc/ANDROID.md`, "Limits", says what that move still
- * needs; the app's own page loads through `WebViewAssetLoader` (step 1),
- * and the listener itself is step 3.
+ * Two rules, one per way the bridge arrives. On a WebView with the message
+ * listener (`MainActivity.listen`, `BridgeMessages`), [allowsMessage] is asked
+ * of each message's frame: only a main frame, and only the app's own origin
+ * or a known server's. On a WebView without it, the bridge is a JavaScript
+ * interface, which cannot say which frame called, and [allows] is asked about
+ * the WebView's top-level URL, read on the UI thread
+ * (`PairingBridge.Host.topUrl`): a frame cannot change that URL, a top-level
+ * navigation can, and a frame inside a known server's page passes it
+ * (`doc/ANDROID.md`, "Limits"). The scheme test is case-blind, as
+ * [Address.originOf]'s is: `HTTP://zen.local:42143` is the same page as
+ * `http://zen.local:42143`, not a scheme of its own, and a capitalised scheme
+ * on an unknown host is still refused by the origin comparison.
  *
  * Pure, so BridgeGuardTest and PairingBridgeTest pin it.
  */
@@ -232,8 +229,8 @@ object BridgeGuard {
 	}
 
 	/**
-	 * What a message listener asks, one message at a time (not
-	 * wired to anything yet). A JavaScript interface cannot say which frame
+	 * What the message listener asks, one message at a time
+	 * (`BridgeMessages`, for every guarded call). A JavaScript interface cannot say which frame
 	 * called it, so a third-party iframe inside a known server's page reaches
 	 * every call today. `WebViewCompat.addWebMessageListener` hands its callback
 	 * the message's `sourceOrigin` — the calling frame's **origin** (scheme,
@@ -250,9 +247,9 @@ object BridgeGuard {
 	 * Everything else is refused: the opaque `"null"` (a `file://` page's
 	 * report), an absent origin, `""`, `about:`, `data:`, `javascript:`, and
 	 * [ASSET] itself (a URL with a path is not an origin). The asset page
-	 * loads from [ASSET_ORIGIN] through `WebViewAssetLoader` (item 1 of
-	 * `doc/ANDROID.md`'s order), which is what makes this rule's asset branch
-	 * reachable; the listener itself is still item 3 and not built.
+	 * loads from [ASSET_ORIGIN] through `WebViewAssetLoader`, which is what
+	 * makes this rule's asset branch reachable. `BridgeMessages` refuses a
+	 * sub-frame before it asks, so the first test here is a second wall.
 	 *
 	 * A known server is compared through [Address.originOf], as the top-level
 	 * guard's is, and [Address.originOf] lower-cases the scheme and the host:

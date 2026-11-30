@@ -193,15 +193,29 @@ updates them; they update themselves from the same host and the same signed
   time. From Android 12, an app that installed itself may update without
   asking again (`USER_ACTION_NOT_REQUIRED`). Never silent the first time:
   only an app store can be.
-- **Saying so** is the web app's: the bridge gives the page `appUpdate()`
-  (the version running, the phase, the release on offer), `appCheck()`, and
-  the guarded `appDownload()` and `appInstall()`, and posts every change as
-  `window.tsundokuAppUpdate(state)`. It reuses what the computer has rather
+- **Saying so** is the web app's: the bridge gives the page `appUpdate`
+  (the version running, the phase, the release on offer), `appCheck`,
+  `appDownload` and `appInstall`, every one of them guarded: only the app's
+  own page and a known server's main frame reach them (`ANDROID.md`, "The
+  bridge and its guard"). That `appUpdate` and `appCheck` are guarded is the
+  owner's decision on c549 (2026-11-05, option (a): what the device knows is
+  its user's): refused, `appUpdate` answers `""`, which the page reads as an
+  app with no updater, and `appCheck` does nothing, which also keeps an
+  unknown page from making the app ask the release host again and again
+  (`Updater.check` refuses only while a check is in flight). Every change is
+  pushed to the page that read `appUpdate`: a `{"kind": "update", "state"}`
+  message through that frame on the message listener, or
+  `window.tsundokuAppUpdate(state)` into the top page, while the guard trusts
+  it, on a WebView that falls back to the JavaScript interface. The page asks
+  through `src/lib/app/bridge.ts`, which speaks an APK from before the
+  listener too, so an old APK still draws the band that updates it. It reuses what the computer has rather
   than drawing anything new: a THIS APP row under SETTINGS' UPDATES, and the
   library's modal for the app, the same `UpdateModal.svelte` given `app`.
   `src/lib/app/update.svelte.ts` is the page's one copy of the state,
   connected by the layout, so a browser (no bridge) and an app too old to
-  update itself (no `appUpdate`) draw nothing. The app's LATER is its own
+  update itself (no `appUpdate`) draw nothing. `connect()` awaits the state; a
+  change pushed before that answer lands wins over it, and nothing lands after
+  the layout has gone. The app's LATER is its own
   (`tsundoku.app-update.later`), a day, for that version, and the computer's
   offer goes first if both are out. A failed **check** ends in the same
   `error` phase as a failed update and keeps the release it last read, so the
@@ -224,6 +238,23 @@ under test, signed with the real key (`fake-update.ts`); tsundoku finds it,
 UPDATE downloads, checks and runs it, and tsundoku must come back by itself on
 the same data.
 
+The Android apps': `tests/app-update.spec.ts` (the state the page reads, the
+modal's phases), `tests/app-update.e2e.ts` and `tests/tv-app-update.e2e.ts`
+(THIS APP, the library's offer, UPDATE through HIDE and Android, a failure and
+a cancelled prompt, and a remote on a TV) against the shared stand-in bridge,
+`tests/app-bridge-stub.ts`, on the message transport, with one case on an old
+APK's JavaScript interface; `tests/app-bridge.spec.ts` (the updater over the
+page client: the read awaited, a push heard first winning, nothing after the
+undo, `""` and no answer as no updater). On the app's side,
+`ReleaseCheckTest`, `VersionsTest`, `UpdaterPlanTest` and `B64Test`, and the
+guard on `appUpdate` and `appCheck` in `BridgeMessagesTest` and
+`PairingBridgeTest` ([`ANDROID.md`](ANDROID.md), "Tests").
+
 ## Limits
 
 - **Updating in place on Linux**: there, UPDATE is a download and steps.
+- **An Android app on a computer that has not updated** draws no update band
+  once the app itself is new enough to have the message listener: that
+  computer's pages look for `TsundokuTV.appUpdate`, which the listener's object
+  does not have ([`ANDROID.md`](ANDROID.md), "Limits"). The computer's own
+  update fixes it; the app's own check still runs on launch, once a day.

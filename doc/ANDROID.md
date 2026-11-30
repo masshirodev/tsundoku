@@ -632,8 +632,10 @@ tablet is wider, so the width alone cannot say.
 
 - **The app's own pages** (the first screen, the address screen, the
   not-answering screen with or without the other servers, RENAME, ADD A SERVER
-  and the added screen) ask the bridge's `form()` before they paint and set
-  `data-form` and `data-device` on `<html>`. Every phone and tablet rule is
+  and the added screen) read the user agent before they paint (`TsundokuApp/`
+  is a phone or a tablet, anything else the TV; the bridge's `form()` answers
+  too late on the message transport) and set `data-form` and `data-device` on
+  `<html>`. Every phone and tablet rule is
   under `html[data-form='mobile']`, so the TV's 960×540 frame is untouched.
 - **The computer's `/pair/tv`** (the code screen, the paired page) reads the
   user agent (`appDevice`, `src/lib/settings/catalog.ts`): `TsundokuApp` is a
@@ -768,7 +770,7 @@ With two or more servers, the library's top bar says whose library this is:
 case, clipped by an ellipsis at 180 px in a cell at most 200 px wide, with a
 hairline either side.
 
-- **When it is drawn.** `+page.svelte` reads `TsundokuTV.servers()` when the
+- **When it is drawn.** `+page.svelte` reads the bridge's `servers` when the
   library mounts, again a tick later (the layout's own mount, which runs after
   the page's, has just told the app the server's name, so a server not named
   yet shows its name rather than its host), and again whenever MORE closes. No
@@ -800,10 +802,15 @@ hairline either side.
   when MORE closes. FORGET from inside the panel that leaves one server takes
   the cell away as the panel closes, and the mark goes to MORE, the way that
   still leads to SERVERS.
-- **The read awaits.** `readTvServers` awaits the bridge's answer, so a Promise
-  is read when it lands; `refreshTvServers` drops an answer to an older
-  question, and the three call sites (the mount, the tick and `closeMore()`'s
-  hand-back) wait for it.
+- **The read awaits.** `readTvServers` asks through the page client
+  (`src/lib/app/bridge.ts`, [the bridge](#the-bridge-and-its-guard)), which
+  answers later on the message transport and null with no bridge or no answer
+  in 10 s; `refreshTvServers` drops an answer to an older question, and the
+  three call sites (the mount, the tick and `closeMore()`'s hand-back) wait for
+  it. MORE › SERVERS draws the list MoreSheet read last at once, so the mark
+  lands where it did, reads it again behind it, and drops an answer whose
+  opening or view has gone; its FORGET awaits the answer before `open` or
+  `welcome`.
 
 ### Adding and moving
 
@@ -876,8 +883,9 @@ opened and when it was added. Pure apart from its key-value store, so
 
 ### The bridge and its guard
 
-`PairingBridge.kt` is the object the WebView exposes as `window.TsundokuTV`.
-Its KDoc has every method in a table. Beside pairing's calls it has
+`PairingBridge.kt` is what every page the WebView loads reaches as
+`window.TsundokuTV`. Its KDoc has every method in a table, and
+`PairingBridge.Call` is that table in code: beside pairing's calls it has
 `servers()` (JSON, the one in use first), `open`, `rename`, `named`,
 `forgetServer`, `move`, `addServer`, `renameServer` and `welcome`; `form`,
 which says the flavour, and the phone's `keyboard`, `network`, `surface` and
@@ -885,44 +893,118 @@ which says the flavour, and the phone's `keyboard`, `network`, `surface` and
 `appInstall` ([`UPDATES.md`](UPDATES.md)). Probes run four at a
 time so a panel's rows answer as they land. Every page the WebView loads has
 the bridge, which is how MORE reaches it; the list lives in the app, never in a
-page.
+page. `PairingBridge.answer` is the one place a call is carried out, with the
+trust decided by the way the call came in.
 
-**Only the app's pages and known servers' make the bridge act**
-(`BridgeGuard.kt`). Before every call that writes (`remember`, `forget`,
-`forgetServer`, `move`, `rename`, `named`), probes (`probe`) or opens a screen
-that writes (`addServer`, `renameServer`), the bridge reads the WebView's
-top-level URL on the UI thread (waiting at most 2 s) and does nothing unless it
-is the app's own page (`https://appassets.androidplatform.net/pair/index.html`)
-or a page of a server in the list, by its exact origin: another port, or the
-http/https twin, is not it. An external link followed from a server's page
-cannot forget the list or move an entry to itself.
+**The transport: one message listener.** On a WebView that reports
+`WebViewFeature.WEB_MESSAGE_LISTENER`, `MainActivity.listen` registers one
+listener with `WebViewCompat.addWebMessageListener`, named `TsundokuTV`, for
+every origin (`setOf("*")`), before the first `loadUrl` (androidx: the object
+is injected "for every navigation after this call", and "available
+immediately when the page begins to load"). The rules are `"*"` and not the
+list's origins because origin rules are fixed when a listener is added while
+the list changes at runtime (pairing, FORGET, `move`): a server paired after
+launch would get no bridge, and one forgotten would keep it until a restart.
+So every frame gets the object, and **each message** is decided by
+`BridgeMessages` from what the WebView says of its sender, the frame's
+`sourceOrigin` (an origin: scheme, host and port, never a URL) and
+`isMainFrame`:
 
-**The reads ask it too**, because the list of servers is private to the device's
-user: `servers`, `remembered`, `tvAddress`, `prefix` and `network` answer any
-other page as a device that knows nothing would (`[]`, `""`), never with an
-exception. `forgetServer` refused answers `""`, not `[]`, which MoreSheet would
-read as "the last one is gone" and send the device to the first screen with
-every server still stored; MoreSheet reads anything that is not a list as a
-refusal and changes nothing. `form` and `defaultPort` stay open (the user agent
-already says which app this is, and the port is a constant), and so do `open`
-and `welcome`: FORGET of the server in use calls one of them from the page of
-the server it has just forgotten, and neither goes anywhere but a known server
-or the first screen.
+- **A sub-frame is refused every method**, the open ones included, and
+  answered nothing. A third-party frame inside a known server's page reaches
+  nothing, whatever origin it claims; that is what a JavaScript interface could
+  never tell apart.
+- **A main frame** follows the table. A guarded call is trusted only when
+  `BridgeGuard.allowsMessage` trusts the frame's origin: exactly
+  `https://appassets.androidplatform.net` (the app's own page,
+  [below](#the-apps-own-page)) or the origin of a server in the list, through
+  `Address.originOf` (another port, or the http/https twin, is not it).
+  Refused, it does nothing and answers what a device that knows nothing would
+  (`[]` for `servers`, `""` for the reads, `appUpdate` and `forgetServer`,
+  nothing for a write).
 
-A frame inside a known server's page still reaches every call, read or write:
-a JavaScript interface cannot say which frame called, and the guard reads the
-top-level URL, which a frame cannot change. tsundoku draws no third-party
-frames. [Limits](#limits) has what closing it takes.
+A message is the JSON string `{"id": n, "method": "servers", "args": []}`; one
+with an id is answered `{"id": n, "value": "…"}` (a string, or null) through
+the sending frame's `JavaScriptReplyProxy`, and one without an id (a write, a
+probe, a screen to open) is answered nothing. What the app says later goes to
+the frame it concerns, through that frame's proxy, never by
+`evaluateJavascript` into whatever page is on top: a probe's answer,
+`{"kind": "probe", "origin", "ok"}`, to the frame that asked, and the
+updater's changes, `{"kind": "update", "state"}`, to the frame that last read
+`appUpdate`. `onPostMessage` runs on the UI thread; nothing the dispatch calls
+blocks there (`Servers` commits its prefs synchronously, probes and the
+updater run on their own executors).
+
+**On the page**, `src/lib/app/bridge.ts` is the one client: every caller in
+`src/` goes through its `call` (a promise of a string or null), `send` (no
+answer) and `onPush`. Replies are matched by id, so two calls answered out of
+order each land on their own caller, and one whose id nobody waits for is
+dropped. A call nobody answers (a refusal to a frame, a navigation, a hung
+bridge) is null after 10 s (`CALL_TIMEOUT_MS`): reads answer in milliseconds,
+and a probe's answer is a push, so its 6 s is never waited for there. The
+client speaks the old JavaScript interface too, answered at once and wrapped in
+a promise, with `window.tsundokuProbe` and `window.tsundokuAppUpdate` installed
+while it listens: a friend's TV can run an APK from before the transport
+against a computer serving these pages, and the update band drawn from
+`appUpdate` is what updates that APK. With no bridge (a browser) every call is
+null at once. The app's own page ships in the APK and cannot import it, so it
+carries a copy; `tests/app-bridge-stub.ts` drives both, which keeps them one
+protocol.
+
+**The fallback: the JavaScript interface.** A WebView without the feature (an
+Android 6 box whose WebView was never updated; `minSdk` is 23) gets
+`addJavascriptInterface(bridge, "TsundokuTV")` as before, and logs it
+(`adb logcat -s TsundokuBridge`). There the guard reads the WebView's
+top-level URL on the UI thread (waiting at most 2 s) and trusts the app's own
+page (`https://appassets.androidplatform.net/pair/index.html`) or a page of a
+server in the list, by its exact origin. A frame inside a known server's page
+passes it ([Limits](#limits)). Probe answers and the updater's state are
+evaluated into the top page only while that guard trusts it.
+
+**Guarded on both** (the owner's decision on c549, 2026-11-05, option (a):
+what the device knows is its user's): every write (`remember`, `forget`,
+`forgetServer`, `move`, `rename`, `named`), the probe, the screens that write
+(`addServer`, `renameServer`), the reads (`servers`, `remembered`,
+`tvAddress`, `prefix`, `network`) and the updater, `appUpdate` and
+`appCheck` included: `appUpdate` refused answers `""`, which the page reads as
+no updater, and `appCheck` refused does nothing, which also keeps an unknown
+page from making the app ask the release host again and again
+(`Updater.check` refuses only while a check is in flight). `forgetServer`
+refused answers `""`, not `[]`, which MoreSheet would read as "the last one is
+gone" and send the device to the first screen with every server still stored;
+MoreSheet reads anything that is not a list as a refusal and changes nothing.
+
+**Open to a main frame:** `form` and `defaultPort` (the user agent already
+says which app this is, and the port is a constant), `surface`, `keyboard` and
+`edge` (a colour, a keyboard, padding: nothing written), and `open` and
+`welcome`: FORGET of the server in use calls one of them from the page of the
+server it has just forgotten, which is no longer known, and neither goes
+anywhere but a known server or the first screen.
 
 ### The app's own page
 
 The pairing page is served by `WebViewAssetLoader` at
 `https://appassets.androidplatform.net/pair/index.html`, an https origin
-(`BridgeGuard.ASSET_ORIGIN`) that a web message listener's origin rule can
-name, where a `file:///android_asset/` page has no documented `sourceOrigin`.
-`allowFileAccess` is off, since nothing loads a `file://` page.
-`BridgeGuard.ASSET`, `Back.kt` and the client's failed-load and visit checks
-recognise the page by that https URL and nothing else.
+(`BridgeGuard.ASSET_ORIGIN`) that the message listener's per-message rule
+trusts, where a `file://` page's `sourceOrigin` is the opaque `"null"`
+(androidx: "when the frame is file: or content: origin, the value of
+sourceOrigin is a string "null""). `allowFileAccess` is off, since nothing
+loads a `file://` page. `BridgeGuard.ASSET`, `Back.kt` and the client's
+failed-load and visit checks recognise the page by that https URL and nothing
+else.
+
+The page speaks to the bridge through a copy of the page client
+([above](#the-bridge-and-its-guard)), both shapes, since the fallback WebView
+loads it too. Its head script reads the form from the **user agent**
+(`TsundokuApp/` on a phone or tablet, else the TV; `Form.kt`'s table), never
+from the bridge, whose answer arrives after the first paint on the transport.
+`DEFAULT_PORT` is the constant 42143. Every value the screens draw from (the
+list, the device's address, its prefix and its network) is read and awaited
+before the first screen draws, and again on each hash change (a second launch
+on the open page), so no screen paints an empty prefix or the first screen
+before a `#lost=`; `#welcome` is hidden in the markup until then, and the page
+marks `<html data-routed>` once a screen is up. `remember`, `move` and
+`rename` are awaited before the page leaves for `/pair/tv` or redraws ADDED.
 
 Because the page is an ordinary https URL, a server's page could try to load it
 with a fragment that acts (`#connect=…`). The client closes every way in:
@@ -1198,34 +1280,31 @@ with `NotSupportedError`). Turned, a film is landscape
 
 ## Limits
 
-- **A frame inside a known server's page reaches the bridge.** The guard reads
-  the top-level URL, and a JavaScript interface does not say which frame
-  called. tsundoku draws no third-party frames. Closing it means moving the
-  bridge to `WebViewCompat.addWebMessageListener` (androidx.webkit), which
-  hands each message its `sourceOrigin` and `isMainFrame`. Two of the three
-  pieces are in place: the app's page has an https origin a rule can name
-  ([above](#the-apps-own-page)), and the per-message rule is built and
-  unit-tested but called by nothing: `BridgeGuard.allowsMessage(origin,
-isMainFrame, known)` refuses every sub-frame, trusts a main frame whose
-  `sourceOrigin` is exactly `ASSET_ORIGIN` or a known server's origin through
-  `Address.originOf`, and refuses everything else (the opaque `"null"`,
-  `about:`, `data:`, `javascript:`, and any string that is not an origin, the
-  `file://` asset URL included). The rule must be per message, not per
-  registration, because origin rules are fixed when the listener is added and
-  the list changes at runtime (pairing, FORGET, `move`): one listener, the
-  object named `TsundokuTV` injected where the rule allows, each message
-  checked. What is left is the transport: every call becomes a message with an
-  id and every reply a promise keyed by it, so two calls answered out of order
-  land on their own callers, a reply after the page navigated is dropped, and a
-  call made before the object is there is answered as "no bridge" (the pages
-  already treat a missing bridge as a browser). The page side is about 27 calls
-  in `assets/pair/index.html`, `surface.ts`, `MoreSheet.svelte`,
-  `+layout.svelte` and `pair/tv/+page.svelte`, plus every e2e file that stands
-  the bridge up, whose stubs must answer late and out of order. The bar's
-  server cell already awaits its read; MoreSheet's `servers()` and
-  `forgetServer()` reads are still synchronous. External links open inside the
-  WebView, where the guard refuses them every write and every read; opening
-  them outside it would change behaviour on a TV.
+- **On a WebView without the message listener, a frame inside a known
+  server's page still reaches the bridge.** The app falls back to the
+  JavaScript interface there ([above](#the-bridge-and-its-guard)), whose guard
+  reads the top-level URL, and a JavaScript interface does not say which frame
+  called. tsundoku draws no third-party frames. The fallback was chosen over
+  refusing to run: without a bridge such a device could not pair at all. Which
+  WebView versions report `WEB_MESSAGE_LISTENER` is not in androidx's
+  documentation (the API is "Added in 1.3.0" of the library); the device check
+  below logs which path a TV took.
+- **A new APK on an older server's pages draws them as a plain browser.**
+  Those pages test `typeof TsundokuTV.servers === 'function'`, which is false
+  on the injected message object, so a computer running a tsundoku from before
+  the page client shows no server cell, no MORE › SERVERS rows and no update
+  band for the app until it updates (`tests/app-bridge.spec.ts` runs those
+  pages' own tests against the message shape). The other way round works: an
+  APK from before the transport against new pages is spoken to by the client's
+  old shape. A friend's install updates itself (**Screens from an older
+  server**, below).
+- **The updater's changes go to the frame that last read them.** A page that
+  read `appUpdate` while trusted keeps that subscription until another page
+  reads it; androidx does not say what a reply through a
+  `JavaScriptReplyProxy` does once its frame has navigated, and the device
+  check below looks. External links open inside the WebView, where the guard
+  refuses them every write and every read; opening them outside it would
+  change behaviour on a TV.
 - **The not-answering screen probes the other servers once**, when it opens; its
   own retry every 5 s is for the server in use only. A retry that fails again
   only counts (TRIED N TIMES): the rows, their answers and the remote's mark
@@ -1434,17 +1513,69 @@ stays) and the name arrives from the library instead.
 
 ### The guard and the app's page
 
-- **The writes' guard.** On a server's library, in the console,
-  `TsundokuTV.rename(location.origin, 'X')` renames the row in MORE › SERVERS;
-  then `location.href = 'https://example.com'`, and on that page
-  `TsundokuTV.forget()` leaves SERVERS as it was after BACK. The claim is that
-  `WebView.url` on the UI thread is the top-level page's and comes back within
-  the guard's 2 s.
-- **The reads' guard.** On a server's library, `TsundokuTV.servers()` prints the
+These run in the WebView's inspector (`chrome://inspect`, a debug build).
+On the message transport a call is a message, so paste this helper first; it
+answers what the app replied, or `undefined` after 3 s:
+
+```js
+const ask = (method, ...args) =>
+	new Promise((done) => {
+		const id = Date.now();
+		const on = (e) => {
+			const m = JSON.parse(e.data);
+			if (m.id === id) done(m.value);
+		};
+		TsundokuTV.addEventListener('message', on);
+		TsundokuTV.postMessage(JSON.stringify({ id, method, args }));
+		setTimeout(() => done(undefined), 3000);
+	});
+```
+
+- **Which bridge.** `adb logcat -s TsundokuBridge` after a launch: nothing on
+  a WebView with the listener; one line saying it falls back to the JavaScript
+  interface on one without. In a page's console, `typeof TsundokuTV.postMessage`
+  is `'function'` on the listener and `TsundokuTV.servers` is `undefined`; on
+  the fallback it is the other way round. Note which the TV took and its
+  WebView version (Settings › Apps › Android System WebView).
+- **The origin a message carries.** On a server's library,
+  `await ask('servers')` prints the list. If it prints `[]` on a server that is
+  in SERVERS, the listener's `sourceOrigin` is not the bare origin the rule
+  expects (a trailing `/`, say): that is the first thing to look at, since every
+  read and write would then be refused.
+- **A third-party frame inside a known server's page.** On a server's
+  library, in the console:
+  `const f = document.createElement('iframe'); f.src = 'https://example.com'; document.body.append(f);`
+  then, once it has loaded, pick the frame in the console's context menu
+  (`example.com`) and run `ask('servers')`, `ask('forgetServer', '<that server>')`
+  and `TsundokuTV.postMessage(JSON.stringify({ method: 'forget', args: [] }))`.
+  The first two print `undefined` (no answer at all), and MORE › SERVERS is
+  unchanged after BACK. The same from the top frame (`ask('servers')`) prints
+  the list. Repeat with a `srcdoc` frame on the server's own origin
+  (`f.srcdoc = '<p>x'`): refused too, as every sub-frame is.
+- **The writes' guard.** On a server's library, `ask('rename', location.origin, 'X')`
+  renames the row in MORE › SERVERS; then `location.href = 'https://example.com'`,
+  and on that page `ask('forget')` leaves SERVERS as it was after BACK. On the
+  fallback WebView, the same with `TsundokuTV.rename(location.origin, 'X')` and
+  `TsundokuTV.forget()`: the claim there is that `WebView.url` on the UI thread
+  is the top-level page's and comes back within the guard's 2 s.
+- **The reads' guard.** On a server's library, `ask('servers')` prints the
   list (and MORE › SERVERS and the bar's cell are as usual; on the address
   screen the prefix is still the device's own `192.168.x.`); on
-  `https://example.com`, `TsundokuTV.servers()` prints `[]`, and `tvAddress()`,
-  `remembered()` and `network()` an empty string, with no exception.
+  `https://example.com`, `ask('servers')` prints `[]`, and `ask('tvAddress')`,
+  `ask('remembered')`, `ask('network')` and `ask('appUpdate')` an empty string.
+  On the fallback, the same with the methods called directly.
+- **The updater.** On a server's library with an update on offer, the band
+  shows; `ask('appCheck')` from `https://example.com` makes no request to the
+  release host (the inspector's Network panel of the app, or the router's log).
+  Press UPDATE on the library: the download's percentage moves on the band (the
+  pushes reach the page that read the state), and navigating to another server
+  mid-download leaves the new page's band counting too once it has loaded.
+- **The two skews.** An older APK (one from before this change) against a
+  computer on this version: MORE › SERVERS, the bar's cell and the update band
+  all work. This APK against a computer on a version from before it: the
+  library draws as in a browser (no cell, no SERVERS rows, no update band), and
+  the app's own pages (the first screen, the not-answering screen, ADD A
+  SERVER) still work, since they ship in the APK.
 - **The loader.** Pair from the first screen (the page itself must draw, so the
   loader served it); MORE › SERVERS › a server › FORGET (the page after must
   draw); from the library, BACK out of `/pair/tv` lands on the screen before it,
@@ -1564,19 +1695,46 @@ The JVM unit tests in `android/app/src/test/` run once per flavour
   or look-alike name, two trailing dots, the host in a path, query or fragment,
   and a `file:` path not. `hostOf` on its own.
 - `MessageGuardTest`: `BridgeGuard.allowsMessage` over every origin-shaped
-  input, as a listener would deliver one: a third-party frame inside a known
+  input, as the listener delivers one: a third-party frame inside a known
   server's page refused, a known origin and `ASSET_ORIGIN` trusted only as the
   main frame, a host or scheme in capitals the same server, a path or trailing
   slash in place of an origin refused, the `file://` asset URL refused, and the
   opaque `null` no page at all.
+- `BridgeMessagesTest`: the listener's dispatch with a real `PairingBridge`
+  over `Servers` on an in-memory store. A third-party frame inside a known
+  server's page (`https://ads.example`, not the main frame) asking every method
+  (the card's `forget`, `servers`, `move`, `remember`, `probe`, `appDownload`
+  and `open` among them) changes nothing and is answered nothing, and so is a
+  sub-frame claiming the known server's or the asset page's own origin; the
+  known server's main frame acts; a third-party main frame gets each guarded
+  call's refusal (`[]`, `""`, nothing) and changes nothing; the asset origin and
+  both known servers reach every guarded call; `open` and `welcome` still answer
+  the main frame FORGET has just made unknown; `appUpdate` and `appCheck` are
+  guarded (rule (a)); probe answers go to the asking frame, out of order; ids,
+  no id, an unknown method and what is not a message; a missing argument; the
+  listener never reads the top-level URL; the pushes' shapes; and every
+  `@JavascriptInterface` method is a `PairingBridge.Call` and every call one.
+  Dropping the main-frame check turns 2 cases red, dropping the per-method guard
+  7 (with `PairingBridgeTest`), guarding `open` 2.
+- `ListenerWiringTest`: what the pure rules cannot see, read from the source:
+  one listener named `TsundokuTV` for `"*"`, each message through
+  `BridgeMessages` with the frame's origin and main-frame flag, the reply
+  through the frame's proxy; `addJavascriptInterface` only inside the branch
+  for a WebView without the feature, which logs; the listener registered before
+  every first load; nothing evaluated into the top page for the updater or a
+  probe on the listener path; `CODE_FOCUS_JS` posting the keyboard as a
+  message; and the asset page's head reading the form from the user agent, its
+  client's transport and timeout the page client's.
 - `PairingBridgeTest`: each guarded method called from an unknown page changes
   nothing, and from the asset page and a known server's acts; each guarded read
   from an unknown page reads `[]` or `""` and writes nothing, and from the asset
   page and a known server's reads the list, the server in use, the address, the
   prefix and the network; `forgetServer` refused answers `""`; `form` and
   `defaultPort` answer anyone; FORGET's `open` and `welcome` still answer the
-  page it has just made unknown; and `forget()` from a known server's page
-  forgets every server, its own included.
+  page it has just made unknown; `forget()` from a known server's page
+  forgets every server, its own included; and the updater's `appUpdate`,
+  `appCheck`, `appDownload` and `appInstall` refused to an unknown top page and
+  reached from the asset page and a known server's (the fallback's rule (a)).
 - `LeaveWindowTest`: two presses, the 2 s edge on each side, a doubled press at
   0 to 400 ms, a held one, a key or page change ending it, a same-URL
   `replaceState` not ending it, and an end or a press that arrives out of
@@ -1592,10 +1750,20 @@ The JVM unit tests in `android/app/src/test/` run once per flavour
   updater's ([`UPDATES.md`](UPDATES.md)).
 
 The browser specs, from the repository root (Playwright; [`TESTING.md`](TESTING.md)
-has the projects):
+has the projects). Every one that stands a bridge up installs the shared
+stand-in, `tests/app-bridge-stub.ts`: the message transport, answering every
+read late and out of order and hiding the methods as the injected object does,
+except one case per caller family kept on the old JavaScript interface and
+named for it (the bar's cell and FORGET in `tv-servers`, the updater in
+`app-update`, a pairing in `tv-app-pair`). `tests/app-bridge.spec.ts` drives
+the page client with the same stand-in in Node: replies out of order, an
+unknown id, the 10 s bound, the old shape, no bridge, a push after the undo, and
+an older server's own reads against the message object.
 
 - `tests/tv-app-pair.e2e.ts`: the app's own page from the shipped asset file
-  with a stand-in bridge: no real intent and no WebView. The first screen and
+  with a stand-in bridge: no real intent and no WebView. Each case opens the
+  page and waits for `data-routed`, since the page reads the bridge before it
+  draws; one pairs through the fallback WebView's interface. The first screen and
   the address screen: the mark on NEXT rather than the field (and on TYPE THE
   WHOLE ADDRESS one press down), the number keys typing into the field from
   there, the whole-address field staying visible, the first screen's step 01 and
@@ -1658,7 +1826,9 @@ has the projects):
   MORE opened again while SERVERS is still leaving gives focus back to MORE;
   `EM` in Portuguese; right after a switch, the cell and SERVERS name the page's
   own server and FORGET acts on the right one; a server not named yet shows its
-  name on the first library. With a bridge whose `servers()` answers a Promise:
+  name on the first library. MORE › SERVERS' own read landing after BACK is
+  dropped, and a second FORGET while the first answer is still out forgets
+  once. With every `servers` answer held until the case lets it go:
   a late answer draws the cell when it lands, an older answer landing after a
   newer one is dropped, one landing after the library is left changes nothing, a
   bridge that throws or answers non-JSON draws no cell, a late refused read
@@ -1695,11 +1865,11 @@ has the projects):
   and cell.
 - `tests/fullscreen.spec.ts`: when the readers and the player offer FULL, and
   when they must not (an installed app, the Android app).
-- `tests/phone-app-pair.e2e.ts`: the app's own pages with a stand-in bridge
-  saying `mobile`, at 360×780, 1280×800, 800×1280 and 780×360, with the layout's
-  measurements, the pinned buttons riding a shorter viewport (the keyboard),
-  mobile data, the colour told to the app, and the TV's words unchanged when no
-  form is said.
+- `tests/phone-app-pair.e2e.ts`: the app's own pages with the phone app's
+  user agent (`TsundokuApp/`) and a stand-in bridge, at 360×780, 1280×800,
+  800×1280 and 780×360, with the layout's measurements, the pinned buttons
+  riding a shorter viewport (the keyboard), mobile data, the colour told to the
+  app, and the TV's words unchanged under a TV's user agent.
 - `tests/phone-pair-route.e2e.ts`: `/pair/tv` as the phone app, the code screen
   on a phone and a tablet and the paired page reached with a seeded paired row,
   never spending the six digits the TV's specs pair with.

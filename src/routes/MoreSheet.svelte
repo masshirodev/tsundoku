@@ -19,6 +19,7 @@
 	import { num, upper } from '$lib/i18n/format';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { pageOrigin, withInUse } from './servers-in-use';
+	import { call, hasBridge, onPush, send } from '$lib/app/bridge';
 
 	/**
 	 * MORE (doc/SETTINGS.md, "Getting there"): the desktop sidebar's foot as a
@@ -61,7 +62,10 @@
 	 * this one sheet, which on a TV is the 420 px panel the
 	 * design draws them in. A page without the bridge (a phone, a computer, a
 	 * browser on the TV) never draws any of it, and nothing is drawn until the
-	 * bridge has answered, so the first paint cannot flash a row.
+	 * bridge has answered, so the first paint cannot flash a row. Every call
+	 * goes through the app's client (src/lib/app/bridge.ts), which answers
+	 * later on the message transport: the list read on mount is what an
+	 * opening draws at once, and each opening reads it again behind that.
 	 */
 	type Server = {
 		origin: string;
@@ -71,20 +75,6 @@
 		opened: number;
 		inUse: boolean;
 	};
-	type Bridge = {
-		servers?: () => string;
-		open?: (origin: string) => void;
-		probe?: (origin: string) => void;
-		forgetServer?: (origin: string) => string;
-		addServer?: () => void;
-		renameServer?: (origin: string) => void;
-		welcome?: () => void;
-	};
-	const bridge = (): Bridge | null =>
-		typeof window === 'undefined'
-			? null
-			: ((window as unknown as { TsundokuTV?: Bridge }).TsundokuTV ?? null);
-
 	/** Null: no bridge, or not asked yet. */
 	let servers = $state<Server[] | null>(null);
 	type View = 'more' | 'servers' | 'options' | 'forget';
@@ -103,7 +93,8 @@
 	let armed = $state(false);
 
 	/** The bridge's answer as a list, or null for anything that is not one (a refusal is ""). */
-	function listOf(answer: string): Server[] | null {
+	function listOf(answer: string | null): Server[] | null {
+		if (answer === null) return null;
 		try {
 			const list = JSON.parse(answer) as unknown;
 			return Array.isArray(list) ? (list as Server[]) : null;
@@ -112,11 +103,12 @@
 		}
 	}
 
-	function read(): Server[] | null {
-		const b = bridge();
-		if (!b || typeof b.servers !== 'function') return null;
+	/** The list, or null with no bridge, an APK with no list, or no answer in time. */
+	async function read(): Promise<Server[] | null> {
+		const answer = await call('servers');
+		if (answer === null) return null;
 		try {
-			const list = JSON.parse(b.servers()) as unknown;
+			const list = JSON.parse(answer) as unknown;
 			// In use is this page's own server, not the bridge's newest opened,
 			// which right after a switch is the one just left (servers-in-use.ts).
 			return Array.isArray(list) ? withInUse(list as Server[], pageOrigin()) : [];
@@ -125,8 +117,35 @@
 		}
 	}
 
+	/**
+	 * The newest question wins, as the library's `refreshTvServers` does: a
+	 * read counts only while it is the last one asked, the sheet is in the
+	 * same opening, and the view is the one it was asked from. Anything else
+	 * is an answer to a question nobody is asking any more, and is dropped.
+	 */
+	let serverRead = 0;
+	/** Bumped on every open and close, so an answer knows which opening it was for. */
+	let opening = 0;
+	let alive = true;
+	async function refresh(): Promise<Server[] | null | undefined> {
+		const at = ++serverRead;
+		const was = { opening, view };
+		const list = await read();
+		if (!alive || at !== serverRead || was.opening !== opening || was.view !== view)
+			return undefined;
+		// A list in hand is not taken away by a read that got no answer: rows
+		// that are drawn stay drawn. With none, null is the truth (no bridge).
+		if (list === null && servers) return undefined;
+		servers = list;
+		return list;
+	}
+
 	onMount(() => {
-		servers = read();
+		void refresh();
+		return () => {
+			alive = false;
+			offProbe?.();
+		};
 	});
 
 	/** SERIES TO LINK's count, from the layout: its row shows while there are any. */
@@ -162,32 +181,52 @@
 		el?.focus();
 	}
 
-	function probeAll() {
-		const b = bridge();
-		if (!servers || !b || typeof b.probe !== 'function') return;
-		const next: Record<string, 'checking' | 'ok' | 'no'> = {};
-		for (const s of servers) next[s.origin] = 'checking';
+	/** The probes' answers, heard while this sheet is mounted (a push, not a reply). */
+	let offProbe: (() => void) | undefined;
+	/**
+	 * Probe every row that has no answer yet: all of them as SERVERS opens,
+	 * and a row a later read added. The answers come as pushes, each landing
+	 * on its own row whatever order they arrive in.
+	 */
+	function probeAll(fresh: boolean) {
+		if (!servers || !hasBridge()) return;
+		const next: Record<string, 'checking' | 'ok' | 'no'> = fresh ? {} : { ...answers };
+		const asking = servers.filter((s) => fresh || !(s.origin in next));
+		for (const s of asking) next[s.origin] = 'checking';
 		answers = next;
-		// The bridge answers on window.tsundokuProbe, as it does for the app's
-		// own pages; on the library nothing else listens for it.
-		(window as unknown as { tsundokuProbe?: (o: string, ok: boolean) => void }).tsundokuProbe = (
-			origin,
-			ok
-		) => {
+		offProbe ??= onPush('probe', ({ origin, ok }) => {
 			if (origin in answers) answers = { ...answers, [origin]: ok ? 'ok' : 'no' };
-		};
-		for (const s of servers) b.probe(s.origin);
+		});
+		for (const s of asking) send('probe', s.origin);
 	}
 
-	/** SERVERS: the first one not in use has the mark; with one server, + ADD A SERVER. */
-	function openServers() {
-		servers = read();
-		// No bridge (or an APK with no list): there is no SERVERS to open.
-		if (!servers) return false;
+	/** SERVERS drawn from [list], the mark on the first one not in use, else + ADD A SERVER. */
+	function showServers(list: Server[]) {
 		view = 'servers';
-		probeAll();
-		const other = servers.find((s) => !s.inUse);
+		probeAll(true);
+		const other = list.find((s) => !s.inUse);
 		void land(other ? `[data-server="${CSS.escape(other.origin)}"]` : '[data-server-add]');
+	}
+
+	/**
+	 * SERVERS. The list read last is drawn at once, so the sheet's first paint
+	 * is already SERVERS and the mark lands where it always did; it is read
+	 * again behind it (RENAME and FORGET happen on the app's own screens) and
+	 * the rows follow the answer. With nothing read yet, the sheet waits for
+	 * the answer, and opens SERVERS only if it is still the opening and the
+	 * view that asked. True when SERVERS opened.
+	 */
+	async function openServers(): Promise<boolean> {
+		if (servers) {
+			showServers(servers);
+			const list = await refresh();
+			if (list && view === 'servers') probeAll(false);
+			return true;
+		}
+		const list = await refresh();
+		// No bridge (or an APK with no list, or no answer): there is no SERVERS to open.
+		if (!list || !open) return false;
+		showServers(list);
 		return true;
 	}
 
@@ -196,7 +235,7 @@
 			onclose();
 			return;
 		}
-		bridge()?.open?.(s.origin);
+		send('open', s.origin);
 	}
 
 	function options(s: Server) {
@@ -214,35 +253,48 @@
 		void land('[data-act="keep"]');
 	}
 
-	function forget() {
+	/** A FORGET is out: a second one is never sent while it is (see `forget`). */
+	let forgetting = false;
+	async function forget() {
 		const s = chosen;
-		const b = bridge();
-		if (!armed || !s || !b || typeof b.forgetServer !== 'function') return;
+		if (!armed || forgetting || !s || !hasBridge()) return;
 		// Disarmed before the call: a second press of the same FORGET (a double
 		// tap, a second OK) before the next server's page commits would come
-		// from a page this one has just made unknown.
+		// from a page this one has just made unknown. `forgetting` holds while
+		// the answer is out, since BACK and FORGET again would re-arm it.
 		armed = false;
-		const answer = listOf(b.forgetServer(s.origin));
+		forgetting = true;
+		const was = { opening, view };
+		const answer = listOf(await call('forgetServer', s.origin));
+		forgetting = false;
+		const here = alive && open && was.opening === opening && view === was.view;
 		if (!answer) {
-			// Refused (the bridge answers ""): nothing was forgotten, so
-			// nothing changes, and FORGET can be pressed again.
-			armed = true;
+			// Refused (the bridge answers ""), or no answer: nothing was
+			// forgotten, so nothing changes, and FORGET can be pressed again
+			// if it is still the question on screen.
+			if (here) armed = true;
 			return;
 		}
+		// The forget happened, whatever the sheet did meanwhile: the list is
+		// the app's answer, and where the device goes next follows from it, in
+		// this order (FORGET, then `open` or `welcome`, which the app still
+		// answers from this page now that its server is unknown).
 		const left = withInUse(answer, pageOrigin());
 		servers = left;
+		serverRead++;
 		if (left.length === 0) {
 			// The last one: the welcome screen, as a TV that never paired.
-			b.welcome?.();
+			send('welcome');
 			return;
 		}
 		if (s.inUse) {
 			// The one in use: the next that answers, else the next by when it
 			// was last opened, whose nothing-answers screen then offers the rest.
 			const next = left.find((x) => answers[x.origin] === 'ok') ?? left[0];
-			b.open?.(next.origin);
+			send('open', next.origin);
 			return;
 		}
+		if (!here) return;
 		chosen = null;
 		view = 'servers';
 		const other = left.find((x) => !x.inUse);
@@ -275,16 +327,25 @@
 	// view asked for.
 	$effect.pre(() => {
 		if (!open) {
+			opening++;
 			view = 'more';
 			chosen = null;
 			direct = false;
 			return;
 		}
 		untrack(() => {
+			opening++;
 			// Read on every opening: the app can rename or forget one between two
 			// (RENAME is its own screen), and the row's line names the one in use.
-			servers = read();
-			if (initial === 'servers' && view === 'more') direct = openServers();
+			if (initial === 'servers' && view === 'more') {
+				// `direct` is said at once when the list is in hand, so BACK
+				// from SERVERS closes the sheet from its first paint.
+				direct = !!servers;
+				const at = opening;
+				void openServers().then((opened) => {
+					if (at === opening) direct = opened;
+				});
+			} else void refresh();
 		});
 	});
 
@@ -389,7 +450,12 @@
 		>
 		{#if servers}
 			<!-- The TV app's last row, the only way to a second server. -->
-			<button type="button" class="row" data-focus-mark="in" data-more-servers onclick={openServers}
+			<button
+				type="button"
+				class="row"
+				data-focus-mark="in"
+				data-more-servers
+				onclick={() => void openServers()}
 				><span>{m.tv_servers_title()} →</span><span class="n">{serversLine}</span></button
 			>
 		{/if}
@@ -438,7 +504,7 @@
 					data-focus-mark="in"
 					data-focus-start={arrival === null ? '' : undefined}
 					data-server-add
-					onclick={() => bridge()?.addServer?.()}
+					onclick={() => send('addServer')}
 					><div class="g">+</div>
 					<div class="b">{m.tv_servers_add()}</div></button
 				>
@@ -485,7 +551,7 @@
 					class="p-act"
 					data-focus-mark="in"
 					data-act="rename"
-					onclick={() => chosen && bridge()?.renameServer?.(chosen.origin)}
+					onclick={() => chosen && send('renameServer', chosen.origin)}
 					>{m.tv_servers_rename()}</button
 				>
 				<button

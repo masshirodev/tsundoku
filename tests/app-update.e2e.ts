@@ -1,15 +1,19 @@
 import { type Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { withAppBridge, type BridgeShape } from './app-bridge-stub';
 
 /**
  * tsundoku's Android app updating itself (doc/UPDATES.md, "The Android
  * apps"), against a stand-in for the app's bridge: the page only says what the
- * bridge tells it, and the real one is covered by the app's JVM tests.
+ * bridge tells it, and the real one is covered by the app's JVM tests. The
+ * stand-in is the message transport (tests/app-bridge-stub.ts), answering
+ * late; one case keeps the old APK's JavaScript interface, whose update band
+ * is how that APK gets updated.
  */
 const release = { version: '2099.01.01', date: '2099-01-01', notes: 'Something new.', size: 1000 };
 const running = { running: '2026.11.05', checkedAt: 1 };
 
-async function asApp(page: Page, state: object | null) {
+async function asApp(page: Page, state: object | null, shape: BridgeShape = 'message') {
 	await page.addInitScript((s) => {
 		const w = window as unknown as Record<string, unknown>;
 		w.appCalls = [];
@@ -19,12 +23,11 @@ async function asApp(page: Page, state: object | null) {
 			appDownload: () => (w.appCalls as string[]).push('download')
 		};
 	}, state);
+	await withAppBridge(page, shape);
 }
 
-const tell = (page: Page, state: object) =>
-	page.evaluate((s) => {
-		(window as unknown as { tsundokuAppUpdate: (s: object) => void }).tsundokuAppUpdate(s);
-	}, state);
+/** The app's push: a message on the transport, `tsundokuAppUpdate` on the old interface. */
+const tell = (page: Page, state: object) => page.evaluate((s) => window.__tvUpdate!(s), state);
 const calls = (page: Page) =>
 	page.evaluate(() => (window as unknown as { appCalls: string[] }).appCalls);
 const offerModal = (page: Page) => page.getByRole('dialog', { name: 'A new version' });
@@ -77,8 +80,16 @@ test('the library offers the app its release, and LATER waits a day', async ({ p
 	await expect(offerModal(page)).toHaveCount(0);
 });
 
-test('UPDATE follows the download through HIDE, its band, and on to Android', async ({ page }) => {
-	await asApp(page, { ...running, ...release, phase: 'available' });
+for (const shape of ['message', 'legacy'] as const) {
+	test(`${shape === 'legacy' ? "the old APK's interface: " : ''}UPDATE follows the download through HIDE, its band, and on to Android`, async ({
+		page
+	}) => {
+		await followDownload(page, shape);
+	});
+}
+
+async function followDownload(page: Page, shape: BridgeShape) {
+	await asApp(page, { ...running, ...release, phase: 'available' }, shape);
 	await page.goto('/');
 	await offerModal(page).getByRole('button', { name: 'UPDATE' }).click();
 	expect(await calls(page)).toEqual(['download']);
@@ -94,7 +105,8 @@ test('UPDATE follows the download through HIDE, its band, and on to Android', as
 	await tell(page, { ...running, ...release, phase: 'ready' });
 	await tell(page, { ...running, ...release, phase: 'installing' });
 	await expect(page.getByText(/INSTALLING/i).first()).toBeVisible();
-});
+	expect(await page.evaluate(() => window.__tvShape)).toBe(shape);
+}
 
 test('a failed update says why and tries again; a cancelled prompt offers it again', async ({
 	page

@@ -1,6 +1,7 @@
 import { hostname } from 'node:os';
 import { type Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { withAppBridge, type BridgeShape } from './app-bridge-stub';
 
 /**
  * The TV app's servers on the web side (doc/ANDROID.md, "Servers"): MORE's
@@ -10,8 +11,11 @@ import { expect, test } from './fixtures';
  * Runs in the `tv` project, 960x540 with no pointer, because these are drawn
  * only where the APK's bridge (`window.TsundokuTV`) exists, and that is only
  * ever a TV. The bridge is stood up with an init script, as PairingBridge.kt
- * answers. Nothing here writes to the shared database: the list lives in the
- * stub, and opening a server only records the call.
+ * answers, behind the shared stand-in (tests/app-bridge-stub.ts): the message
+ * transport, answering late and out of order, except the cases named for the
+ * old APK, which keep its JavaScript interface. Nothing here writes to the
+ * shared database: the list lives in the stub, and opening a server only
+ * records the call.
  *
  * The measurements are the design's, extracted with the design tools rather
  * than read by eye; they are asserted so a later tidy-up cannot round the
@@ -56,7 +60,9 @@ async function bridge(
 	 * is the real bridge once FORGET of the server in use has made that page
 	 * unknown.
 	 */
-	refuse: 'never' | 'always' | 'after-first' = 'never'
+	refuse: 'never' | 'always' | 'after-first' = 'never',
+	/** The message transport, or the old APK's JavaScript interface. */
+	shape: BridgeShape = 'message'
 ) {
 	await page.addInitScript(
 		({ list, answers, refuse }) => {
@@ -92,14 +98,7 @@ async function bridge(
 					calls.probes.push(o);
 					const a = answers[o];
 					// A negative delay holds the answer: the test sends it itself.
-					if (a && a.after >= 0)
-						setTimeout(
-							() =>
-								(
-									window as unknown as { tsundokuProbe?: (o: string, ok: boolean) => void }
-								).tsundokuProbe?.(o, a.ok),
-							a.after
-						);
+					if (a && a.after >= 0) setTimeout(() => window.__tvProbe?.(o, a.ok), a.after);
 				},
 				forgetServer: (o: string) => {
 					calls.forgot.push(o);
@@ -122,6 +121,7 @@ async function bridge(
 		},
 		{ list, answers, refuse }
 	);
+	await withAppBridge(page, shape);
 }
 
 const calls = (page: Page) => page.evaluate(() => window.__tv!);
@@ -213,14 +213,7 @@ test('SERVERS: the one in use first, focus on the first not in use, each probed 
 	await expect(rows.nth(2).locator('.st')).toHaveText('NO ANSWER');
 	await expect(rows.nth(2).locator('.g')).toHaveText('○');
 	await expect(rows.nth(1).locator('.st')).toHaveText('CHECKING');
-	await page.evaluate(
-		(o) =>
-			(window as unknown as { tsundokuProbe?: (o: string, ok: boolean) => void }).tsundokuProbe?.(
-				o,
-				true
-			),
-		ZEN
-	);
+	await page.evaluate((o) => window.__tvProbe?.(o, true), ZEN);
 	await expect(rows.nth(1).locator('.st')).toHaveText('ANSWERS');
 	await expect(rows.nth(1).locator('.g')).toHaveText('●');
 	await expect(rows.nth(0).locator('.st')).toHaveText('IN USE');
@@ -369,9 +362,20 @@ test("MENU opens a server's options, FORGET is a confirmation the remote can't h
 	expect((await calls(page)).opened).toEqual([]);
 });
 
-test('forgetting the one in use opens the next that answers; the last returns to the first screen', async ({
-	page
-}) => {
+for (const shape of ['message', 'legacy'] as const) {
+	test(`${shape === 'legacy' ? "the old APK's interface: " : ''}forgetting the one in use opens the next that answers; the last returns to the first screen`, async ({
+		page
+	}) => {
+		await forgetInUse(page, shape);
+	});
+}
+
+/*
+ * The same FORGET on both shapes: an old APK (its JavaScript interface)
+ * against these pages keeps MORE › SERVERS and FORGET working, and the
+ * message transport keeps FORGET before the `open` it leads to.
+ */
+async function forgetInUse(page: Page, shape: BridgeShape) {
 	const now = Date.now();
 	await bridge(
 		page,
@@ -381,7 +385,9 @@ test('forgetting the one in use opens the next that answers; the last returns to
 			{ origin: ZEN, name: 'ZEN', tvName: '', opened: now - 2 * DAY }
 		],
 		// The next by when it was opened is Studio, which does not answer.
-		{ [STUDIO]: { ok: false, after: 20 }, [ZEN]: { ok: true, after: 20 } }
+		{ [STUDIO]: { ok: false, after: 20 }, [ZEN]: { ok: true, after: 20 } },
+		'never',
+		shape
 	);
 	const sheet = await openMore(page);
 	await sheet.locator('[data-more-servers]').focus();
@@ -395,10 +401,13 @@ test('forgetting the one in use opens the next that answers; the last returns to
 	await expect(sheet.locator('[data-act="confirm"]')).toBeEnabled();
 	await sheet.locator('[data-act="confirm"]').focus();
 	await page.keyboard.press('Enter');
+	// `open` follows FORGET's answer, which the message transport gives later.
+	await expect.poll(async () => (await calls(page)).opened).toEqual([ZEN]);
 	const c = await calls(page);
 	expect(c.forgot).toEqual([HOME]);
-	expect(c.opened).toEqual([ZEN]);
-});
+	expect(c.welcome).toBe(0);
+	expect(await page.evaluate(() => window.__tvShape)).toBe(shape);
+}
 
 test('a refused FORGET changes nothing: no first screen, nothing opened, the list as it was', async ({
 	page
@@ -492,9 +501,9 @@ test('forgetting the only server returns the TV to the first screen', async ({ p
 	await expect(sheet.locator('[data-act="confirm"]')).toBeEnabled();
 	await sheet.locator('[data-act="confirm"]').focus();
 	await page.keyboard.press('Enter');
+	await expect.poll(async () => (await calls(page)).welcome).toBe(1);
 	const c = await calls(page);
 	expect(c.forgot).toEqual([HOME]);
-	expect(c.welcome).toBe(1);
 	expect(c.opened).toEqual([]);
 });
 
@@ -619,10 +628,11 @@ test('no cell without the bridge, with an older app, with an answer that is not 
 	await expect(page.locator('[data-focus-id="library-more"]')).toBeVisible();
 	await expect(cell(page)).toHaveCount(0);
 
-	// An older APK: a bridge with no `servers`.
+	// An older APK: its JavaScript interface, with no `servers`.
 	await page.addInitScript(() => {
 		(window as unknown as { TsundokuTV: object }).TsundokuTV = { forget: () => undefined };
 	});
+	await withAppBridge(page, 'legacy');
 	await page.reload();
 	await expect(page.locator('[data-focus-id="library-more"]')).toBeVisible();
 	await expect(cell(page)).toHaveCount(0);
@@ -657,6 +667,7 @@ for (const [what, answer] of [
 		await page.addInitScript((answer) => {
 			(window as unknown as { TsundokuTV: object }).TsundokuTV = { servers: () => answer };
 		}, answer);
+		await withAppBridge(page);
 		await page.goto('/');
 		await expect(page.locator('[data-focus-id="library-more"]')).toBeVisible();
 		// The page has read the bridge by the time MORE draws: the row is MORE's own reading.
@@ -676,11 +687,11 @@ test('one server draws no cell, as today', async ({ page }) => {
 });
 
 /*
- * The bridge as the message transport will answer it (doc/ANDROID.md,
- * "Limits", item 2). `servers()` returns a Promise, and each
- * call parks its resolver on `window.__tvLater`, so a case decides when — and
- * in which order — the answers land. The real transport may answer late, out
- * of order, or never; so may this.
+ * The message transport with every `servers` answer held: each question
+ * parks its resolver on `window.__tvLater`, and the stand-in replies when the
+ * case resolves it, so a case decides when, and in which order, the answers
+ * land. The real transport may answer late, out of order, or never; so may
+ * this.
  */
 async function laterBridge(page: Page) {
 	await page.addInitScript(() => {
@@ -693,6 +704,7 @@ async function laterBridge(page: Page) {
 				})
 		};
 	});
+	await withAppBridge(page);
 }
 
 /** Two servers whose page is [name], in the shape `readTvServers` accepts. */
@@ -804,14 +816,15 @@ for (const [what, answer] of [
 		await page.addInitScript((answer) => {
 			(window as unknown as { TsundokuTV: Record<string, unknown> }).TsundokuTV = {
 				servers: () => {
-					// A bridge that fails says so when it is asked, as a sync
-					// interface does; a rejected promise is step 3's shape, and
-					// MoreSheet does not await one yet.
+					// A bridge that fails says so when it is asked, as the
+					// old interface does: the client reads the throw as no
+					// answer, and on the transport it is a call never replied to.
 					if (answer === 'throw') throw new Error('the bridge failed');
 					return answer;
 				}
 			};
 		}, answer);
+		await withAppBridge(page);
 		await page.goto('/');
 		await expect(page.locator('[data-focus-id="library-more"]')).toBeVisible();
 		await expect(page.locator('.grid .tile').first()).toBeVisible();
@@ -854,14 +867,20 @@ test('a bridge that never answers leaves the cell as without one, and the page i
 	await expect(page.getByRole('dialog', { name: 'More' })).toBeVisible();
 });
 
-test("two servers put the one in use beside the wordmark, the TV's own name first", async ({
+test("the old APK's interface: two servers put the one in use beside the wordmark, the TV's own name first", async ({
 	page
 }) => {
 	const now = Date.now();
-	await bridge(page, [
-		{ origin: ZEN, name: 'ZEN', tvName: '', opened: now - DAY },
-		{ origin: HOME, name: 'ZEN-HOME', tvName: 'Living room', opened: now }
-	]);
+	await bridge(
+		page,
+		[
+			{ origin: ZEN, name: 'ZEN', tvName: '', opened: now - DAY },
+			{ origin: HOME, name: 'ZEN-HOME', tvName: 'Living room', opened: now }
+		],
+		{},
+		'never',
+		'legacy'
+	);
 	await page.goto('/');
 	await expect(cell(page)).toHaveText(/^ON\s*LIVING ROOM$/);
 	await expect(page.getByRole('button', { name: 'ON LIVING ROOM', exact: true })).toBeVisible();
@@ -1210,9 +1229,9 @@ test.describe('the TV app, on a server it has not named yet', () => {
 
 /*
  * Closing MORE reads the list again, and its focus hand-back waits for
- * that answer. Today's bridge answers at once, so only a held answer reaches
- * this: the next `__tvHold` questions park on `__tvLater`, and everything else
- * (MoreSheet's own synchronous read included) answers from the stub.
+ * that answer. The stand-in answers within 60 ms, so only a held answer
+ * reaches this: the next `__tvHold` questions park on `__tvLater`, and
+ * everything else (MoreSheet's own reads included) answers from the stub.
  */
 async function holdNext(page: Page, n = 1) {
 	await page.evaluate((n) => (window.__tvHold = n), n);
@@ -1227,7 +1246,8 @@ async function holdingBridge(page: Page) {
 	await page.addInitScript(() => {
 		const pending: Array<(answer: string) => void> = [];
 		window.__tvLater = pending;
-		const tv = (window as unknown as { TsundokuTV: { servers: () => unknown } }).TsundokuTV;
+		// The table the stand-in answers from (tests/app-bridge-stub.ts).
+		const tv = window.__tvMethods as { servers: () => unknown };
 		const answer = tv.servers;
 		tv.servers = () => {
 			if (!window.__tvHold) return answer();
@@ -1270,6 +1290,93 @@ async function closeHeldAndReopen(page: Page) {
 	const again = await openServersFromCell(page);
 	return again;
 }
+
+test("an answer to SERVERS' own read that lands after BACK is dropped", async ({ page }) => {
+	await holdingBridge(page);
+	await page.goto('/');
+	await expect(cell(page)).toBeVisible();
+	await page.locator('[data-focus-id="library-more"]').focus();
+	await page.keyboard.press('Enter');
+	const sheet = page.getByRole('dialog', { name: 'More' });
+	const row = sheet.locator('[data-more-servers]');
+	await expect(row).toHaveText(/2 · LIVING ROOM IN USE/);
+	// SERVERS draws the list it has at once, and asks again behind it: held.
+	await holdNext(page);
+	await row.focus();
+	await page.keyboard.press('Enter');
+	await expect(sheet.locator('[data-server]')).toHaveCount(2);
+	await expect.poll(() => heldAnswers(page)).toBe(1);
+	// BACK: the question was SERVERS', and SERVERS is gone.
+	await page.keyboard.press('Escape');
+	await expect(row).toBeFocused();
+	await land(
+		page,
+		0,
+		JSON.stringify([
+			{ origin: HOME, shown: 'Stale den', inUse: true },
+			{ origin: ZEN, shown: 'ZEN', inUse: false },
+			{ origin: STUDIO, shown: 'Studio', inUse: false }
+		])
+	);
+	await frame(page);
+	await page.waitForTimeout(100);
+	await expect(row).toHaveText(/2 · LIVING ROOM IN USE/);
+	await expect(row).toBeFocused();
+});
+
+test('a second FORGET while the first answer is still out forgets once', async ({ page }) => {
+	const now = Date.now();
+	await bridge(page, [
+		{ origin: HOME, name: '', tvName: 'Living room', opened: now },
+		{ origin: STUDIO, name: '', tvName: 'Studio', opened: now - DAY }
+	]);
+	// FORGET's answer held until the case lets it go, as a busy app may.
+	await page.addInitScript(() => {
+		const table = window.__tvMethods!;
+		const real = table.forgetServer as (o: string) => string;
+		const w = window as unknown as { __forgetAsked: number; __forgetGo: Array<() => void> };
+		w.__forgetAsked = 0;
+		w.__forgetGo = [];
+		table.forgetServer = (o: string) => {
+			w.__forgetAsked += 1;
+			return new Promise<string>((done) => w.__forgetGo.push(() => done(real(o))));
+		};
+	});
+	const asked = () =>
+		page.evaluate(() => (window as unknown as { __forgetAsked: number }).__forgetAsked);
+	const sheet = await openMore(page);
+	await sheet.locator('[data-more-servers]').focus();
+	await page.keyboard.press('Enter');
+	const rows = sheet.locator('[data-server]');
+	await expect(rows.nth(1)).toBeFocused();
+	await page.keyboard.press('ContextMenu');
+	await sheet.locator('[data-act="forget"]').focus();
+	await page.keyboard.press('Enter');
+	const confirm = sheet.locator('[data-act="confirm"]');
+	await expect(confirm).toBeEnabled();
+	await confirm.focus();
+	await page.keyboard.press('Enter');
+	await expect.poll(asked).toBe(1);
+	// BACK and FORGET again re-arm the question after its 0.6 s; OK again
+	// while the first answer is still out must not ask a second time.
+	await page.keyboard.press('Escape');
+	await sheet.locator('[data-act="forget"]').focus();
+	await page.keyboard.press('Enter');
+	await expect(confirm).toBeEnabled();
+	await confirm.focus();
+	await page.keyboard.press('Enter');
+	await page.waitForTimeout(150);
+	expect(await asked()).toBe(1);
+	// The answer lands: Studio is gone, once, and the list is drawn without it.
+	await page.evaluate(() =>
+		(window as unknown as { __forgetGo: Array<() => void> }).__forgetGo.forEach((go) => go())
+	);
+	await expect(rows).toHaveCount(1);
+	const c = await calls(page);
+	expect(c.forgot).toEqual([STUDIO]);
+	expect(c.opened).toEqual([]);
+	expect(c.welcome).toBe(0);
+});
 
 test('a late answer to MORE closing leaves focus in the SERVERS sheet reopened before it', async ({
 	page
