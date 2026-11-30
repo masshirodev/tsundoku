@@ -118,6 +118,13 @@ Playwright specs, and review before it reaches `main`.
 [`doc/README.md`](doc/README.md) is the index, and
 [`doc/ARCHITECTURE.md`](doc/ARCHITECTURE.md) the map of the whole.
 
+## Supporting it
+
+tsundoku is free, made by one person in their own time. If it earns a place in
+your reading, you can support it on [Ko-fi](https://ko-fi.com/masshirodev) or
+[GitHub Sponsors](https://github.com/sponsors/masshirodev). Nothing in the app
+is locked behind it.
+
 ## Licence
 
 Source-available under the [PolyForm Noncommercial 1.0.0](LICENSE) licence:

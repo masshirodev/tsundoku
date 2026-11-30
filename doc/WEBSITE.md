@@ -238,6 +238,17 @@ leaves as a dangling link on a runner. The site never imports kotoba.
 The web server's side (its site block and the read-only mount of the deploy
 folder) is configured outside this repository.
 
+## Supporting it
+
+The footer's last cell, SUPPORT IT, links the owner's Ko-fi
+(https://ko-fi.com/masshirodev) and GitHub Sponsors
+(https://github.com/sponsors/masshirodev), the same two as
+`.github/FUNDING.yml` (the repository's Sponsor button) and the README's
+"Supporting it". They are the only outside links besides the downloads and
+Tailscale, and `site/test/page.test.ts` holds the list. Nothing in the app is
+locked behind supporting it (2026-11-30); supporter features, when they come,
+are tsundoku card c1204.
+
 ## The fetcher's privacy policy
 
 `/fetcher/privacy/` (https://tsundoku.masshiro.pro/fetcher/privacy/) is the

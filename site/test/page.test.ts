@@ -156,6 +156,18 @@ test('nothing hidden is named, and nothing loads from elsewhere', () => {
 	assert.doesNotMatch(html, /hentoid|doujin|reveal|hidden series/i);
 	const srcs = [...html.matchAll(/(?:src|href)="(https?:[^"]+)"/g)].map((m) => m[1]);
 	for (const s of srcs)
-		assert.match(s, /^https:\/\/(dl\.tsundoku\.masshiro\.pro\/|tailscale\.com$)/, s);
+		// Outside links are these exact ones: the downloads, Tailscale, and the two
+		// support pages in the footer. Nothing else is named or loaded.
+		assert.match(
+			s,
+			/^https:\/\/(dl\.tsundoku\.masshiro\.pro\/|tailscale\.com$|ko-fi\.com\/masshirodev$|github\.com\/sponsors\/masshirodev$)/,
+			s
+		);
 	assert.doesNotMatch(html, /<script(?! src="site\.def\.js")/);
+});
+
+test('the footer offers both ways to support tsundoku', () => {
+	const page = render();
+	assert.match(page, /href="https:\/\/ko-fi\.com\/masshirodev"/);
+	assert.match(page, /href="https:\/\/github\.com\/sponsors\/masshirodev"/);
 });
