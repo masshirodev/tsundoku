@@ -32,6 +32,7 @@
 	import { desktop } from '$lib/device.svelte';
 	import { lockPage } from '$lib/scroll-lock';
 	import type { PageProps } from './$types';
+	import SaveClipSheet from './SaveClipSheet.svelte';
 
 	/**
 	 * HIGHLIGHTS (doc/HIGHLIGHTS.md). A list on the left, by day; the open
@@ -100,11 +101,13 @@
 
 	// EXPORT: the Markdown of what shows, from the same pure function the file uses.
 	let exporting = $state(false);
+	/** SAVE CLIP's sheet (X2), for the clip it was opened on. */
+	let saving = $state<Highlight | null>(null);
 	// The list holds still under what covers it: EXPORT anywhere, and
 	// the open highlight off the desktop, where it fills the screen (P4)
 	// rather than standing beside the list.
 	$effect(() => {
-		if (exporting || (open && !desktop.current)) return lockPage();
+		if (exporting || saving || (open && !desktop.current)) return lockPage();
 	});
 	let colours = $state<'leave' | 'tag'>('leave');
 	let copied = $state<number | null>(null);
@@ -500,10 +503,18 @@
 									copied = 1;
 								}}>COPY</button
 							>
+						{:else if open.copyPath && open.kind === 'clip'}
+							<!-- X2: the MKV as kept, or an MP4 with a track burned in. -->
+							<button
+								type="button"
+								class="cell g"
+								data-focus-mark="in"
+								onclick={() => (saving = open)}>SAVE CLIP</button
+							>
 						{:else if open.copyPath}
 							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve() -->
 							<a class="cell g" href={copyHref(open, 'copy', true)} download data-focus-mark="in"
-								>{open.kind === 'page' ? 'SAVE IMAGE' : 'SAVE CLIP'}</a
+								>SAVE IMAGE</a
 							>
 						{/if}
 						<form method="POST" action="?/delete" use:enhance class="cell-form">
@@ -527,6 +538,10 @@
 		</footer>
 	{/if}
 </div>
+
+{#if saving}
+	<SaveClipSheet h={saving} onclose={() => (saving = null)} />
+{/if}
 
 {#if exporting}
 	<!-- X1: what leaves, previewed, then COPY ALL or the file. -->

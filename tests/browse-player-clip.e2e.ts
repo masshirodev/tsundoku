@@ -1,8 +1,10 @@
 import Database from 'better-sqlite3';
-import { readdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { devices, type Locator, type Page, type Route } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { sizeWord } from '../src/lib/library/highlights';
 
 /**
  * MARK IN, MARK OUT and KEEP in the player (doc/HIGHLIGHTS.md, "Clips";
@@ -48,13 +50,14 @@ type Row = {
 	copy_path: string;
 	still_path: string;
 	hidden: number;
+	copy_bytes: number;
 };
 function rows(entry: number): Row[] {
 	const db = new Database(dbPath(), { readonly: true });
 	try {
 		return db
 			.prepare(
-				`SELECT clip_in, clip_out, copy_path, still_path, hidden FROM highlights WHERE kind = 'clip' AND entry_id = ?`
+				`SELECT clip_in, clip_out, copy_path, still_path, hidden, copy_bytes FROM highlights WHERE kind = 'clip' AND entry_id = ?`
 			)
 			.all(entry) as Row[];
 	} finally {
@@ -730,6 +733,272 @@ test('a kept clip’s copy and still are served from the page’s own door', asy
 		expect((await page.request.get(`/api/highlights/${id}/${file}`)).status(), file).toBe(200);
 });
 
+/** A clip of 1 s to 3 s kept by the keys, its made band up: the highlight's id. */
+async function keepOneToThree(page: Page): Promise<number> {
+	await markOneToThree(page);
+	await page.keyboard.press('Enter');
+	await expect(band(page)).toContainText('CLIP KEPT · 0:02', { timeout: 60_000 });
+	const href = await band(page).getByRole('link', { name: 'OPEN →' }).getAttribute('href');
+	return Number(/open=(\d+)/.exec(href ?? '')![1]);
+}
+const noteSheet = (page: Page) => page.getByRole('dialog', { name: 'Clip note' });
+const noteField = (page: Page) => noteSheet(page).getByRole('textbox');
+/** The PATCHes the note sheet sent, from here on. */
+function countNotes(page: Page) {
+	const sent: { url: string; note: unknown }[] = [];
+	page.on('request', (r) => {
+		if (r.method() === 'PATCH' && /\/api\/highlights\/\d+$/.test(new URL(r.url()).pathname))
+			sent.push({ url: r.url(), note: (r.postDataJSON() as { note?: unknown }).note });
+	});
+	return sent;
+}
+const videoState = (page: Page) =>
+	page.evaluate(() => {
+		const v = document.querySelector('video')!;
+		return { paused: v.paused, time: v.currentTime, full: !!document.fullscreenElement };
+	});
+
+test('NOTE on the made band: the keys are the note’s, the picture waits behind it, and the note is on /highlights', async ({
+	page
+}) => {
+	await open(page);
+	const id = await keepOneToThree(page);
+	const sent = countNotes(page);
+	const posts = countPosts(page);
+	// Playing when NOTE is pressed, so closing plays it again.
+	await page.evaluate(() => document.querySelector('video')!.play());
+	await expect.poll(async () => (await videoState(page)).paused).toBe(false);
+	await band(page).getByRole('button', { name: 'NOTE' }).click();
+	await expect(noteSheet(page)).toBeVisible();
+	await expect(noteField(page)).toBeFocused();
+	await expect(noteField(page)).toHaveValue('');
+	await expect.poll(async () => (await videoState(page)).paused).toBe(true);
+	const before = await videoState(page);
+
+	// Every letter the player reads as a key, a space, ENTER and the arrows.
+	await page.keyboard.type('i o f');
+	await page.keyboard.press('Enter');
+	await page.keyboard.type('IOF m c n');
+	for (const k of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']) await page.keyboard.press(k);
+	await page.keyboard.press('End');
+	await page.keyboard.type(' end');
+	await expect(noteField(page)).toHaveValue('i o f\nIOF m c n end');
+	// None of them marked, kept, played, sought or went full screen.
+	const after = await videoState(page);
+	expect(after).toEqual({ ...before, time: after.time });
+	expect(after.time).toBeCloseTo(before.time, 1);
+	await expect(page.locator('.scrubrow .track .in-mark')).toHaveCount(0);
+	await expect(page.locator('.scrubrow .track .mr')).toHaveCount(0);
+	expect(posts).toEqual([]);
+	expect(sent).toEqual([]);
+
+	// ESC closes the sheet, sends the words, and the episode plays on.
+	await page.keyboard.press('Escape');
+	await expect(noteSheet(page)).toHaveCount(0);
+	await expect.poll(() => sent.length).toBe(1);
+	expect(sent[0]).toEqual({
+		url: expect.stringMatching(new RegExp(`/api/highlights/${id}$`)),
+		note: 'i o f\nIOF m c n end'
+	});
+	await expect.poll(async () => (await videoState(page)).paused).toBe(false);
+	await expect(page).toHaveURL(new RegExp(`/read/${entry}$`));
+
+	await page.goto(`/highlights?open=${id}`);
+	await expect(page.locator('#hl-note')).toHaveValue('i o f\nIOF m c n end');
+	await page.reload();
+	await expect(page.locator('#hl-note')).toHaveValue('i o f\nIOF m c n end');
+});
+
+test('NOTE’s ESC closes the sheet and nothing else: the range stays and so does the bar, and a paused episode stays paused', async ({
+	page
+}) => {
+	await open(page);
+	const id = await keepOneToThree(page);
+	const sent = countNotes(page);
+	// A range marked after the clip was made, which ESC on the player would drop.
+	await page.keyboard.press('i');
+	await expect(page.locator('.scrubrow .track .in-mark')).toHaveCount(1);
+	await band(page).getByRole('button', { name: 'NOTE' }).click();
+	await expect(noteField(page)).toBeFocused();
+	await page.keyboard.type('kept');
+	await page.keyboard.press('Escape');
+	await expect(noteSheet(page)).toHaveCount(0);
+	await expect.poll(() => sent.map((s) => s.note)).toEqual(['kept']);
+	expect(sent[0].url).toMatch(new RegExp(`/api/highlights/${id}$`));
+	await expect(page.locator('.scrubrow .track .in-mark')).toHaveCount(1);
+	await expect(page.locator('.player')).toHaveClass(/chrome/);
+	await expect(page).toHaveURL(new RegExp(`/read/${entry}$`));
+	expect((await videoState(page)).paused).toBe(true);
+	// NOTE again opens on what was saved.
+	await band(page).getByRole('button', { name: 'NOTE' }).click();
+	await expect(noteField(page)).toHaveValue('kept');
+	await noteSheet(page).getByRole('button', { name: 'Close' }).click();
+	await expect(noteSheet(page)).toHaveCount(0);
+	expect(sent).toHaveLength(1);
+});
+
+test('NOTE whose save fails keeps the words and says so, and a second ✕ lets them go', async ({
+	page
+}) => {
+	await open(page);
+	await keepOneToThree(page);
+	const sent = countNotes(page);
+	await page.route(/\/api\/highlights\/\d+$/, (route) =>
+		route.request().method() === 'PATCH'
+			? route.fulfill({ status: 500, body: 'held by the spec' })
+			: route.fallback()
+	);
+	await band(page).getByRole('button', { name: 'NOTE' }).click();
+	await page.keyboard.type('a line that will not save');
+	await noteSheet(page).getByRole('button', { name: 'Close' }).click();
+	await expect(noteSheet(page)).toContainText('NOTE NOT SAVED · IT STAYS HERE');
+	await expect(noteField(page)).toHaveValue('a line that will not save');
+	expect(sent.length).toBeGreaterThan(0);
+	await noteSheet(page).getByRole('button', { name: 'Close' }).click();
+	await expect(noteSheet(page)).toHaveCount(0);
+});
+
+test('NOTE on a series hidden while the sheet is open: the PATCH is a 404 and the words stay', async ({
+	page
+}) => {
+	await open(page);
+	const id = await keepOneToThree(page);
+	await band(page).getByRole('button', { name: 'NOTE' }).click();
+	await page.keyboard.type('hidden since');
+	// The row as a HIDE of its series writes it, with reveal off on this page.
+	const db = new Database(dbPath());
+	try {
+		db.prepare(`UPDATE highlights SET hidden = 1 WHERE id = ?`).run(id);
+	} finally {
+		db.close();
+	}
+	const answer = page.waitForResponse(
+		(r) => r.request().method() === 'PATCH' && r.url().endsWith(`/api/highlights/${id}`)
+	);
+	await page.keyboard.press('Escape');
+	expect((await answer).status()).toBe(404);
+	await expect(noteSheet(page)).toContainText('NOTE NOT SAVED · IT STAYS HERE');
+	await expect(noteField(page)).toHaveValue('hidden since');
+});
+
+/** SAVE CLIP's sheet on /highlights for a clip kept just now (X2). */
+async function saveSheet(page: Page, id: number) {
+	await page.goto(`/highlights?open=${id}`);
+	await page.getByRole('button', { name: 'SAVE CLIP' }).click();
+	const sheet = page.getByRole('dialog', { name: 'Save clip' });
+	await expect(sheet).toBeVisible();
+	await expect(sheet.getByRole('radio', { name: /MP4 · SUBTITLES BURNED IN/ })).toBeVisible();
+	return sheet;
+}
+const probeFile = (path: string) =>
+	JSON.parse(
+		execFileSync(
+			'ffprobe',
+			['-v', 'error', '-show_entries', 'stream=codec_type,codec_name', '-of', 'json', path],
+			{ stdio: ['ignore', 'pipe', 'ignore'] }
+		).toString()
+	).streams as { codec_type: string; codec_name: string }[];
+
+test('SAVE CLIP offers the MKV as kept and an MP4 with EN burned in, and saves each', async ({
+	page
+}) => {
+	await open(page);
+	const id = await keepOneToThree(page);
+	const sheet = await saveSheet(page, id);
+	await expect(sheet).toContainText('SAVE CLIP · EP. 5 · 0:02');
+	const mkvBytes = rows(entry)[0].copy_bytes;
+	const size = sizeWord(mkvBytes);
+	await expect(sheet.getByRole('radio', { name: /MKV · SUBTITLES AS TRACKS/ })).toContainText(
+		`The clip as kept. Every track; a player turns them on and off. ${size}.`
+	);
+	await expect(sheet.getByRole('radio', { name: /MP4 · SUBTITLES BURNED IN/ })).toContainText(
+		'For sending to someone: plays anywhere'
+	);
+	const burn = sheet.getByRole('radiogroup', { name: 'Burn in' });
+	await expect(burn.getByRole('radio')).toHaveText(['EN', 'NONE']);
+	await burn.getByRole('radio', { name: 'EN' }).click();
+	await expect(burn.getByRole('radio', { name: 'EN' })).toHaveAttribute('aria-checked', 'true');
+	await expect(sheet).toContainText('MP4 IS MADE ON THE WORKSTATION');
+
+	const asked = page.waitForRequest((r) => /\/api\/highlights\/\d+\/mp4\?burn=0$/.test(r.url()));
+	const download = page.waitForEvent('download', { timeout: 60_000 });
+	await sheet.getByRole('button', { name: /^SAVE .*\.MP4$/ }).click();
+	await asked;
+	const d = await download;
+	expect(d.suggestedFilename()).toBe('tsukiakari-no-ryokosha-ep05-001.mp4');
+	const mp4 = join(process.env.TMPDIR!, `save-clip-${id}.mp4`);
+	await d.saveAs(mp4);
+	try {
+		const s = probeFile(mp4);
+		expect(
+			s.map((x) => `${x.codec_type}:${x.codec_name}`).filter((x) => x.startsWith('video'))
+		).toEqual(['video:h264']);
+		expect(s.some((x) => x.codec_type === 'subtitle')).toBe(false);
+	} finally {
+		rmSync(mp4, { force: true });
+	}
+	await expect(sheet).toContainText('SAVED · TSUKIAKARI-NO-RYOKOSHA-EP05-001.MP4');
+
+	// MKV still saves the clip itself.
+	await sheet.getByRole('radio', { name: /MKV · SUBTITLES AS TRACKS/ }).click();
+	const mkv = page.waitForEvent('download');
+	await sheet.getByRole('link', { name: /^SAVE .*\.MKV$/ }).click();
+	expect((await mkv).suggestedFilename()).toBe('tsukiakari-no-ryokosha-ep05-001.mkv');
+});
+
+test('on a desktop whose browser can share a file, SAVE still downloads the MP4 and shares nothing', async ({
+	page
+}) => {
+	await page.addInitScript(() => {
+		const shared: unknown[] = [];
+		(window as unknown as { shared: unknown[] }).shared = shared;
+		// Desktop Chrome, Edge and Safari answer true for a video file.
+		Object.defineProperty(navigator, 'canShare', {
+			configurable: true,
+			value: (d: { files?: File[] }) => !!d.files?.length
+		});
+		Object.defineProperty(navigator, 'share', {
+			configurable: true,
+			value: async (d: { files?: File[] }) => {
+				shared.push((d.files ?? []).map((f) => f.name));
+			}
+		});
+	});
+	await open(page);
+	const id = await keepOneToThree(page);
+	const sheet = await saveSheet(page, id);
+	await sheet.getByRole('radio', { name: /MP4 · SUBTITLES BURNED IN/ }).click();
+	await sheet
+		.getByRole('radiogroup', { name: 'Burn in' })
+		.getByRole('radio', { name: 'NONE' })
+		.click();
+	const download = page.waitForEvent('download', { timeout: 60_000 });
+	await sheet.getByRole('button', { name: /^SAVE .*\.MP4$/ }).click();
+	expect((await download).suggestedFilename()).toBe('tsukiakari-no-ryokosha-ep05-001.mp4');
+	await expect(sheet).toContainText('SAVED · TSUKIAKARI-NO-RYOKOSHA-EP05-001.MP4');
+	expect(await page.evaluate(() => (window as unknown as { shared: unknown[] }).shared)).toEqual(
+		[]
+	);
+});
+
+test('a hidden series’ MP4 is the same 404 as its copy', async ({ page }) => {
+	await open(page);
+	const id = await keepOneToThree(page);
+	expect((await page.request.get(`/api/highlights/${id}/mp4`)).status()).toBe(200);
+	const db = new Database(dbPath());
+	try {
+		db.prepare(`UPDATE highlights SET hidden = 1 WHERE id = ?`).run(id);
+	} finally {
+		db.close();
+	}
+	for (const path of [
+		`/api/highlights/${id}/copy`,
+		`/api/highlights/${id}/mp4`,
+		`/api/highlights/${id}/mp4?burn=none`
+	])
+		expect((await page.request.get(path)).status(), path).toBe(404);
+});
+
 /**
  * A phone held upright (A10): the marking row is a row of its own under the
  * scrubber, above what scrolls, and leaves the bar above the picture, FULL
@@ -793,5 +1062,106 @@ test.describe('on a phone held upright', () => {
 		// ✕ is the IN cell pressed again.
 		await row.getByRole('button', { name: 'Drop the range' }).tap();
 		await expect(row.getByRole('button', { name: 'MARK IN' })).toBeVisible();
+	});
+	test('NOTE on the made band: the sheet is wholly on screen, over the marking row', async ({
+		page
+	}) => {
+		await page.goto(`/read/${entry}`);
+		await page.waitForFunction(
+			() => {
+				const v = document.querySelector('video');
+				return !!v && v.duration > 7 && v.readyState >= 2;
+			},
+			undefined,
+			{ timeout: 30_000 }
+		);
+		await page.evaluate(() => document.querySelector('video')!.pause());
+		const row = page.locator('.pmarks');
+		await page.evaluate(() => (document.querySelector('video')!.currentTime = 1));
+		await expect(page.locator('.pscrub')).toContainText('0:01');
+		await row.getByRole('button', { name: 'MARK IN' }).tap();
+		await page.evaluate(() => (document.querySelector('video')!.currentTime = 3));
+		await expect(page.locator('.pscrub')).toContainText('0:03');
+		await row.getByRole('button', { name: 'MARK OUT' }).tap();
+		await row.getByRole('button', { name: /^KEEP/ }).tap();
+		await expect(band(page)).toContainText('CLIP KEPT · 0:02', { timeout: 60_000 });
+		await band(page).getByRole('button', { name: 'NOTE' }).tap();
+		const sheet = page.getByRole('dialog', { name: 'Clip note' });
+		await expect(sheet).toBeVisible();
+		// Read once it has risen: mid-rise its foot is below the screen.
+		await sheet.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+		const box = (await sheet.boundingBox())!;
+		const view = page.viewportSize()!;
+		expect(box.y).toBeGreaterThanOrEqual(0);
+		expect(box.x).toBeGreaterThanOrEqual(0);
+		expect(box.y + box.height).toBeLessThanOrEqual(view.height + 0.5);
+		expect(box.x + box.width).toBeLessThanOrEqual(view.width + 0.5);
+		// Drawn over the marking row: the points of the sheet are the sheet's,
+		// and the row's middle is under the scrim, not pressable.
+		const hits = await page.evaluate(() => {
+			const at = (el: Element) => {
+				const r = el.getBoundingClientRect();
+				return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+			};
+			const sheet = document.querySelector('[aria-label="Clip note"]')!;
+			const field = sheet.querySelector('textarea')!;
+			const close = sheet.querySelector('button')!;
+			const marks = document.querySelector('.pmarks')!;
+			return {
+				field: at(field) === field,
+				close: at(close) === close,
+				marks: !!at(marks)?.closest('.pmarks')
+			};
+		});
+		expect(hits).toEqual({ field: true, close: true, marks: false });
+		await sheet.getByRole('textbox').fill('from the phone');
+		await sheet.getByRole('button', { name: 'Close' }).tap();
+		await expect(sheet).toHaveCount(0);
+	});
+	test('SAVE CLIP’s MP4 goes to the share sheet as one video/mp4 file with its name', async ({
+		page
+	}) => {
+		await page.addInitScript(() => {
+			const shared: { name: string; type: string; size: number }[][] = [];
+			(window as unknown as { shared: typeof shared }).shared = shared;
+			Object.defineProperty(navigator, 'canShare', {
+				configurable: true,
+				value: (d: { files?: File[] }) => !!d.files?.length
+			});
+			Object.defineProperty(navigator, 'share', {
+				configurable: true,
+				value: async (d: { files?: File[] }) => {
+					shared.push((d.files ?? []).map((f) => ({ name: f.name, type: f.type, size: f.size })));
+				}
+			});
+		});
+		// The clip is kept through the lane's own door, as the desktop does.
+		const r = await page.request.post('/api/highlights/clips', { data: { entry, from: 1, to: 3 } });
+		expect(r.status()).toBeLessThan(300);
+		await expect.poll(() => rows(entry).length, { timeout: 60_000 }).toBe(1);
+		const id = Number(/(\d+)\.mkv$/.exec(rows(entry)[0].copy_path)![1]);
+		const sheet = await saveSheet(page, id);
+		await sheet
+			.getByRole('radiogroup', { name: 'Burn in' })
+			.getByRole('radio', { name: 'NONE' })
+			.tap();
+		await sheet.getByRole('button', { name: /^SAVE .*\.MP4$/ }).tap();
+		await expect
+			.poll(() => page.evaluate(() => (window as unknown as { shared: unknown[] }).shared), {
+				timeout: 60_000
+			})
+			.toEqual([
+				[
+					{
+						name: 'tsukiakari-no-ryokosha-ep05-001.mp4',
+						type: 'video/mp4',
+						size: expect.any(Number)
+					}
+				]
+			]);
+		const [[file]] = (await page.evaluate(
+			() => (window as unknown as { shared: { size: number }[][] }).shared
+		)) as { size: number }[][];
+		expect(file.size).toBeGreaterThan(1000);
 	});
 });

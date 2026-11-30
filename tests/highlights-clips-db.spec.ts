@@ -765,6 +765,26 @@ describe('a downloaded episode', () => {
 		expect(partsLeft()).toEqual([]);
 	}, 60_000);
 
+	it('is H.264 from the encoder this ffmpeg has: libx264 where present, else libopenh264', async () => {
+		const bin = process.env.FFMPEG ?? 'ffmpeg';
+		const listed = execFileSync(bin, ['-hide_banner', '-encoders'], {
+			stdio: ['ignore', 'pipe', 'ignore']
+		}).toString();
+		const want = /\slibx264\s/.test(listed) ? 'libx264' : 'libopenh264';
+		const { job: j } = await finished(ask(5, 9).id);
+		const file = join(area, String(row(j.highlightId!).copy_path));
+		const video = (
+			probe(file, 'stream=codec_type,codec_name:stream_tags=ENCODER').streams as {
+				codec_type: string;
+				codec_name: string;
+				tags?: { ENCODER?: string };
+			}[]
+		).find((s) => s.codec_type === 'video')!;
+		// Read off the made file: what the lane really chose, not what the code says it would.
+		expect(video.codec_name).toBe('h264');
+		expect(video.tags?.ENCODER).toContain(want);
+	}, 60_000);
+
 	it('no track was showing: none is the default', async () => {
 		const { job: j } = await finished(ask(2, 3, { subtitle: null }).id);
 		const file = join(area, String(row(j.highlightId!).copy_path));

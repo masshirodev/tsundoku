@@ -102,6 +102,14 @@ const publicJob = (j: Job): ClipJob => ({
 	finishedAt: j.finishedAt
 });
 
+/** Parts being written beside the lane (the MP4 export's): a sweep leaves them. */
+const held = new Set<string>();
+/** Keeps a part in `clips/` from the sweep until the returned function is called. */
+export function holdPart(name: string): () => void {
+	held.add(name);
+	return () => held.delete(name);
+}
+
 /** A file ffmpeg was part-way through, or one no row points at (a crash at the last step). */
 export function sweepClips(db: Database.Database = getDb()): void {
 	const area = highlightsArea();
@@ -124,7 +132,8 @@ export function sweepClips(db: Database.Database = getDb()): void {
 			continue;
 		}
 		for (const f of files)
-			if (f.endsWith('.part') || !kept.has(`${name}/${f}`)) rmSync(join(dir, f), { force: true });
+			if (!held.has(f) && (f.endsWith('.part') || !kept.has(`${name}/${f}`)))
+				rmSync(join(dir, f), { force: true });
 	}
 }
 
@@ -225,7 +234,11 @@ async function facts(path: string): Promise<Probed> {
  */
 const encoders = new Map<string, Promise<string[]>>();
 const AUDIO_ARGS = ['-c:a', 'aac', '-b:a', '192k'];
-function encodeArgs(): Promise<string[]> {
+const X264 = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p'];
+const OPENH264 = ['-c:v', 'libopenh264', '-b:v', '8M', '-pix_fmt', 'yuv420p'];
+const VP9 = ['-c:v', 'libvpx-vp9', '-crf', '24', '-b:v', '0', '-pix_fmt', 'yuv420p'];
+/** The video half of `encodeArgs`: the one rule, which the MP4 export reads too. */
+function videoArgs(): Promise<string[]> {
 	const bin = FFMPEG();
 	let known = encoders.get(bin);
 	if (!known) {
@@ -234,51 +247,23 @@ function encodeArgs(): Promise<string[]> {
 			let out = '';
 			p.stdout.on('data', (d) => (out += String(d)));
 			const has = (name: string) => new RegExp(`\\s${name}\\s`).test(out);
-			p.on('error', () =>
-				ok([
-					'-c:v',
-					'libx264',
-					'-preset',
-					'veryfast',
-					'-crf',
-					'18',
-					'-pix_fmt',
-					'yuv420p',
-					...AUDIO_ARGS
-				])
-			);
-			p.on('close', () => {
-				if (has('libx264'))
-					ok([
-						'-c:v',
-						'libx264',
-						'-preset',
-						'veryfast',
-						'-crf',
-						'18',
-						'-pix_fmt',
-						'yuv420p',
-						...AUDIO_ARGS
-					]);
-				else if (has('libopenh264'))
-					ok(['-c:v', 'libopenh264', '-b:v', '8M', '-pix_fmt', 'yuv420p', ...AUDIO_ARGS]);
-				else
-					ok([
-						'-c:v',
-						'libvpx-vp9',
-						'-crf',
-						'24',
-						'-b:v',
-						'0',
-						'-pix_fmt',
-						'yuv420p',
-						...AUDIO_ARGS
-					]);
-			});
+			p.on('error', () => ok(X264));
+			p.on('close', () => ok(has('libx264') ? X264 : has('libopenh264') ? OPENH264 : VP9));
 		});
 		encoders.set(bin, known);
 	}
 	return known;
+}
+async function encodeArgs(): Promise<string[]> {
+	return [...(await videoArgs()), ...AUDIO_ARGS];
+}
+/**
+ * H.264 as this ffmpeg makes it (libx264, else libopenh264), or null when it has
+ * neither: an MP4 that "plays anywhere" is never VP9.
+ */
+export async function h264Args(): Promise<string[] | null> {
+	const v = await videoArgs();
+	return v === VP9 ? null : v;
 }
 /** A language as the player names a track (EN, PT-BR) against a file's tag (eng, por). */
 const sameLang = (track: string, tag: string) =>

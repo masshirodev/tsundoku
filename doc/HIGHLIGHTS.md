@@ -506,7 +506,8 @@ search and the open item are in the URL (`kind`, `series`, `lost`, `q`,
   with its paragraph and the one before, dimmed, the marker drawn over the
   quote's words, ≡ when it has a note; the colours, NOTE, the line it was made
   on, and **CH. 3 →**, COPY, DELETE. A page opens large (a click opens the
-  image alone), SAVE IMAGE. A clip plays in place, SAVE CLIP (the MKV).
+  image alone), SAVE IMAGE. A clip plays in place, SAVE CLIP (the MKV, or an
+  MP4 with a track burned in: "Getting them out").
 - **Orphans and DETACHED** are said, not hidden: a dashed tag, and no →. An
   orphan names its entry by the registry's unit, so a novel's says `FROM A
 VOLUME NO LONGER IN THE SERIES` (`kindFacts('novel').unit`).
@@ -561,7 +562,16 @@ same switch.
   Quotes as block quotes, notes as plain paragraphs under them, one heading per
   chapter in reading order; the page's export groups by series. Both are
   `toMarkdown`, one pure function.
-- **SAVE IMAGE**: the page as kept. **SAVE CLIP**: the MKV as kept.
+- **SAVE IMAGE**: the page as kept. **SAVE CLIP** opens a sheet with two
+  shapes (Out X2): **MKV · SUBTITLES AS TRACKS**, the clip as kept with every
+  track and its real size, saved by the copy's own `?save=1`; and **MP4 ·
+  SUBTITLES BURNED IN**, made on the workstation when asked ("The MP4"), with
+  **BURN IN** offering the clip's own subtitle tracks and NONE, and SAVE
+  naming the file `toudai-no-mukou-ep07-1204.mp4` (`copyName`). On a phone or
+  a tablet, where the browser can share a file, the MP4 goes to the share
+  sheet; on a desktop (`desktop`, a fine pointer from 1024px) it downloads even
+  though Chrome, Edge and Safari there say they could share it, and so it does
+  anywhere a browser cannot.
 
 ## The way back to a clip
 
@@ -640,7 +650,14 @@ made is lost to a restart without a word: the owner marks it again.
   on a keyframe. (The handoff's Main 05 says the clip copies the video; the two
   cannot both hold, and exact won. It costs a few seconds per clip.) The release bundles an **LGPL ffmpeg with no libx264**
   (`ops/release/versions.json`), so the encoder is chosen at run time: libx264 if
-  this ffmpeg has it, else libopenh264 (the bundle's), else libvpx-vp9.
+  this ffmpeg has it, else libopenh264 (the bundle's), else libvpx-vp9. The
+  lane's spec (`tests/highlights-clips-db.spec.ts`) runs on either binary by
+  `FFMPEG` and `FFPROBE`, and has been run whole on the pinned n8.1.3
+  (`temp/lgpl/ffmpeg/bin/` after extracting the pinned archive): every case
+  passes there, frame-exact downloaded and streamed cuts past the first minute,
+  every track with its default, and the still included, and a made clip's
+  video says `ENCODER=Lavc62.28.103 libopenh264` (`Lavc63.1.101 libx264` on
+  this box's n9.0.1).
 - **A stream that stops answering** is noticed even though ffmpeg's HLS reader
   skips a segment it can't get and exits 0: its warning is read, and a file
   shorter than its segments add up to is a hole. A range ending past the last
@@ -673,6 +690,93 @@ made is lost to a restart without a word: the owner marks it again.
 - **Leaving or NEXT** does not stop a job; `/highlights` says KEEPING until it is
   made. A series hidden while its clip is cut is hidden in the row (read at the
   end) and off the poll with reveal off.
+- **CLIP KEPT's band** (A7) reads `CLIP KEPT · 1:32 · EP. 7 · 12:04–13:36`, then
+  **NOTE**, then **OPEN →**, and stays 6 s while the controls are up (it waits
+  for them otherwise). **NOTE** opens a small sheet over the picture
+  (`ClipNoteSheet.svelte`, a copy of the page sheet's NOTE, not shared) with the
+  clip's note in a textarea, empty for a clip just made, and pauses the episode;
+  closing it plays the episode again only if it was playing when NOTE was
+  pressed. The note is saved by `PATCH /api/highlights/<id>` `{ note }` when the
+  field is left and on closing. A save that fails keeps the words in the sheet
+  and says NOTE NOT SAVED · IT STAYS HERE; closing again with nothing typed
+  since lets them go, so a workstation that is away cannot hold the episode. A
+  series hidden while the sheet is open answers that PATCH 404, which is the
+  same failure.
+- **The sheet is its own state, not the band's**, so the band's 6 s does not
+  take it. ✕, ESC, BACK and the scrim close it, saving first. A new KEEP's band
+  closes it at once, and NEXT or leaving the episode take it with the player;
+  in those three a note not yet saved is sent on the way out (`keepalive`) with
+  nobody to read the answer. While it is open every key is the note's: letters
+  (I, O, F among them), space, ENTER (a new line) and the four arrows reach the
+  textarea and none of the player's keys fire; ESC closes the sheet and does
+  nothing else (not the range, not the bar). On a phone held upright the sheet
+  rises from the foot of the screen over the marking row. A TV makes no clip,
+  so it has no band and no NOTE.
+
+## The MP4
+
+`src/lib/server/highlights/export.ts`, served by `GET /api/highlights/<id>/mp4`.
+Bare, the route answers what the sheet offers: the clip's subtitle tracks as
+ffprobe reads them off the stored MKV (language and title, in the file's
+order), the clip's default track (chosen first; NONE when there is none),
+whether this ffmpeg makes H.264, the MKV's size, and the percent of an export
+of this clip under way (MAKING THE MP4 · 40%, polled by the sheet each
+second). `?burn=<track>` or `?burn=none` makes the file and answers it. Hidden
+means hidden exactly as the copy is (`getHighlight(id, reveal)`, the same 404),
+only a clip, only a track the file has (400 otherwise), `private, no-cache`,
+and `content-disposition` with the name. A route of its own beside `[file]`,
+not a third `file` value: it answers JSON as well as bytes, and takes a query
+the copy does not.
+
+- **Encoded with what ships**: H.264 by the lane's own rule (`h264Args`, the
+  video half of `encodeArgs`: libx264 where present, else libopenh264), never
+  VP9; an ffmpeg with neither makes no MP4, and the sheet says so and offers
+  only the MKV. AAC audio, **one** track (the clip's default, which the lane set
+  to the one heard at KEEP), `yuv420p`, `-movflags +faststart`, and no subtitle
+  or data stream left in the file.
+- **The filter string.** `subtitles=` takes a filter string, where `:`, `\`,
+  `'` and `,` in a path break it, and every Windows path has `C:\`. So ffmpeg
+  runs with its working folder the clip's folder and the clip by its bare name
+  (`<id>.mkv`, digits), `si=<n>` naming the track; nothing is escaped. The spec
+  runs with a highlights folder whose path holds a space, a `'` and a `:`.
+- **Track kinds.** A streamed clip's tracks are SRT (the lane writes
+  `-c:s srt`); a downloaded episode's are copied as they were, so ASS and
+  picture tracks (PGS, DVD) reach a clip too. Text tracks (SRT, ASS, WebVTT and
+  the other text codecs) are burned by libass. A picture track is listed dimmed
+  with its word (`EN · PICTURES`) and refused by the route: burning one would
+  need an `overlay` graph scaled to the picture, and no ffmpeg can make a test
+  file of one from text to prove it.
+- **Fonts.** libass draws nothing without a font, and the release ships none.
+  Measured on the pinned n8.1.3 with `FONTCONFIG_FILE` at an empty config: ffmpeg
+  exits 0 and the MP4 carries no text (its frame byte-identical to NONE's), and
+  its log says `Failed to load fontconfig fonts!` and `fontselect: failed to
+find any fallback with glyph`. So the export runs at `-loglevel info`, reads
+  those words, and fails with NO FONT ON THE WORKSTATION TO DRAW THE SUBTITLES
+  rather than say made. The same words come when a font exists but has none of
+  a track's glyphs (Japanese on a box with only Latin fonts): failed, not made
+  with holes. NONE needs no font. Windows' font lookup is not measured ("Limits").
+- **Not kept, and nothing left behind.** The MP4 is written as `<hex>.mp4.part`
+  in the highlights area's `clips/`, so a crash's leftover is removed by
+  `sweepClips` at the lane's first use (a part being written is held from that
+  sweep, `holdPart`), and the backup mirror, which goes by the rows, never takes
+  it. It is served only after ffmpeg exited 0 and ffprobe read it as H.264 with
+  no subtitle stream, and removed when it has been sent, when it fails, and when
+  the asker goes away: the request's abort kills ffmpeg. No row, no column.
+- **Bounded, one at a time.** A 3:00 clip at 1080p with a track burned in took
+  110 s and 114 s on the pinned build with libopenh264 (a 12-thread Ryzen 5
+  5600X at a load average of 40), so an export is stopped after ten minutes
+  (`EXPORT_LIMIT_MS`, about five times that). One export runs at a time, in a
+  slot of its own beside the clip lane, so a cut never waits behind an export;
+  a second ask while one runs is answered BUSY at once (ANOTHER MP4 IS BEING
+  MADE · TRY AGAIN IN A MOMENT).
+- **What the sheet says**: MAKING THE MP4 with its percent, then SAVED · NAME;
+  a failure in the player's words (NO FONT…, IT TOOK TOO LONG, NO ROOM ON THE
+  DISK, THE WORKSTATION ISN'T ANSWERING, THE CLIP IS GONE) with TRY AGAIN. ✕
+  and ESC while it is made stop it on the workstation. A share sheet wants a
+  fresh tap, and a wait of a minute spends the first, so when the browser
+  refuses the share the sheet offers SHARE NAME to tap again. The foot says
+  MP4 IS MADE ON THE WORKSTATION · UP TO A FEW MINUTES, not the handoff's "a
+  few seconds", which the measurement above does not support.
 
 ## Limits
 
@@ -688,11 +792,13 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   grown to eight. So a TV shows the kept ranges on its scrubber and the clips
   on `/highlights`, has no MARK cells, and I, O and ENTER are not its keys
   (its KEYS list leaves them out). Its layout is the owner's to choose.
-- **No MP4 with a track burned in.** SAVE CLIP saves the MKV. The clip lane
-  ("Clips") is where an export would be made, and it is not built.
-- **No NOTE on CLIP KEPT's band** (Anime A7). OPEN → goes to the clip on
-  `/highlights`, where its note is; the small sheet over a paused picture is
-  not built.
+- **The MP4's burn-in on Windows is unmeasured.** The Windows bundle's ffmpeg
+  finds fonts by its own fontconfig, and whether it finds any on a friend's
+  Windows is not known: no VM ran this. A machine with none fails the export
+  with NO FONT ON THE WORKSTATION TO DRAW THE SUBTITLES rather than make it
+  textless ("The MP4"); the next release's smoke test is where to read it.
+- **A picture subtitle track (PGS, DVD) is not burned** into an MP4; it stays
+  in the MKV.
 - **The open clip is not the player.** It is the stored copy in a `<video>`
   with its still, playing its MKV's default track only if the browser renders
   it; the player's picture and its subtitle renderer live in
@@ -722,6 +828,14 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   fold, a re-add by the importer and by browse's ADD, a tombstone, hidden
   before and after a delete, MOVE and MOVE BACK), the note, the colour,
   DELETE and UNDO.
+- `tests/highlights-clip-export-db.spec.ts`: the MP4 made from a clip the lane
+  kept, with each track and NONE, the burn-in proven by pixels, one audio, the
+  route's refusals and hidden 404, no font, the abort, the time limit, BUSY and
+  the sweep. Runs on either ffmpeg by `FFMPEG` and `FFPROBE`, and has been run
+  on the pinned n8.1.3 as well as the system's.
+- `tests/browse-player-clip.e2e.ts`: MARK IN, OUT and KEEP through real ffmpeg,
+  NOTE on the made band, and SAVE CLIP's sheet (the MP4 downloaded and read by
+  ffprobe, the phone's share sheet).
 - `tests/highlights-domain.spec.ts`: every line and order the screens derive,
   and the quotes' rules: the words of a chapter, the 32 each side, `reanchor`
   against a naive search over every pair in a finite domain, spans, joins, the

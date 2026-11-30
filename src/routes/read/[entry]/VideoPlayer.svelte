@@ -75,6 +75,7 @@
 	} from '$lib/library/player';
 	import { startSecond } from '$lib/library/highlights';
 	import { CLIP_WHY, ClipMarks, type ClipJob } from './clip-marks.svelte';
+	import ClipNoteSheet from './ClipNoteSheet.svelte';
 	import { coverSrc, readHref } from '$lib/library/links';
 	import { nearFrame, PREVIEW_DEBOUNCE_MS, previewQuality, StreamPreview } from './seek-preview';
 	import { canPip, copyStyles, documentPip, moveBack, moveInto, srclang } from './pip';
@@ -399,6 +400,10 @@
 	// screen's own Escape below, so the last step is not this function's.
 	$effect(() =>
 		registerBack(() => {
+			if (noteOf) {
+				void noteSheet?.close();
+				return true;
+			}
 			// BACK drops the range before it closes the bar (A9).
 			if (clips.mark) {
 				clips.drop();
@@ -702,6 +707,39 @@
 				clips.unreachable ||
 				clips.refused !== null)
 	);
+	/**
+	 * NOTE on CLIP KEPT's band (A7): its own state, so the band's 6 s timer does
+	 * not take it. The episode pauses behind it and plays again on closing only
+	 * if it was playing. The sheet owns its words; what it closes with is kept
+	 * here, so NOTE again on the same band opens on it.
+	 */
+	let noteOf = $state<{ job: string; id: number; head: string; wasPlaying: boolean } | null>(null);
+	const notesKept: Record<number, string> = {};
+	let noteSheet: ClipNoteSheet | undefined = $state();
+	function openNote(j: ClipJob) {
+		if (j.highlightId === null) return;
+		const wasPlaying = !!video && !video.paused;
+		video?.pause();
+		noteOf = {
+			job: j.id,
+			id: j.highlightId,
+			head: `CLIP · ${clock(j.to - j.from)} · ${j.entryLabel.toUpperCase()} · ${clock(j.from)}–${clock(j.to)}`,
+			wasPlaying
+		};
+	}
+	function noteClosed(saved: string) {
+		if (!noteOf) return;
+		notesKept[noteOf.id] = saved;
+		const resume = noteOf.wasPlaying;
+		noteOf = null;
+		if (resume) void video?.play();
+		showChrome();
+	}
+	// A new KEEP's band is news about another clip: the sheet closes, its words sent.
+	$effect(() => {
+		const j = clipBand;
+		if (noteOf && j && j.id !== noteOf.job) void noteSheet?.close(true);
+	});
 	const whyWords = (j: ClipJob) =>
 		`${CLIP_WHY[j.why ?? 'stream']}${
 			j.why === 'stream' && j.stoppedAt !== null ? ` AT ${clock(j.stoppedAt)}` : ''
@@ -1614,6 +1652,15 @@
 	}
 
 	function keydown(e: KeyboardEvent) {
+		// The clip's note sheet has every key: a letter, a space, ENTER and the
+		// arrows are the textarea's, and ESC closes the sheet and nothing else.
+		if (noteOf) {
+			if (e.key === 'Escape') {
+				e.preventDefault();
+				void noteSheet?.close();
+			}
+			return;
+		}
 		// A TV's remote sends these (doc/TV.md), and they are harmless where
 		// nothing does: the same verb as the control it names, on every device.
 		const media =
@@ -2188,6 +2235,7 @@
 							j.from
 						)}–{clock(j.to)}</span
 					>
+					<button type="button" onclick={() => openNote(j)}>NOTE</button>
 					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an API path built here -->
 					<a href="/highlights?open={j.highlightId}">OPEN →</a>
 				{:else if j.step === 'fetching'}
@@ -2988,6 +3036,18 @@
 				{/if}
 			</div>
 		</div>
+	{/if}
+
+	{#if noteOf}
+		{#key noteOf.id}
+			<ClipNoteSheet
+				bind:this={noteSheet}
+				id={noteOf.id}
+				head={noteOf.head}
+				note={notesKept[noteOf.id] ?? ''}
+				onclose={noteClosed}
+			/>
+		{/key}
 	{/if}
 
 	{#if sheet && streams}

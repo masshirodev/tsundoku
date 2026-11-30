@@ -1,0 +1,495 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+/**
+ * SAVE CLIP's MP4 (doc/HIGHLIGHTS.md, "The MP4"), with real ffmpeg on real bytes:
+ * the clip is made by the lane's own writer (`keepClip`) from a downloaded
+ * episode with two text tracks whose cues read differently, then exported with
+ * each track and with none. The burn-in is proven by pixels. Runs on whichever
+ * ffmpeg `FFMPEG` and `FFPROBE` name (the system's, or the release's pinned
+ * LGPL build: `FFMPEG=<dir>/bin/ffmpeg FFPROBE=<dir>/bin/ffprobe npx vitest run
+ * tests/highlights-clip-export-db.spec.ts`, doc/HIGHLIGHTS.md, "The MP4"); the fixtures are made by the
+ * system ffmpeg, which has libx264, whichever is under test.
+ *
+ * The highlights folder's path holds a space, a `'` and a `:`, each of which
+ * breaks a `subtitles=` filter string written with the path in it.
+ */
+const work = mkdtempSync(join(process.env.TMPDIR ?? join(process.cwd(), 'temp'), 'export-db-'));
+process.env.DATABASE_PATH = ':memory:';
+const area = join(work, "high lights' a:b");
+process.env.HIGHLIGHTS_DIR = area;
+
+const stand = vi.hoisted(() => ({ file: null as string | null }));
+vi.mock('$lib/server/anime/streams', async (orig) => ({
+	...(await orig<typeof import('$lib/server/anime/streams')>()),
+	episodeFile: () => stand.file
+}));
+
+const { getDb } = await import('$lib/server/db');
+const clips = await import('$lib/server/highlights/clips');
+const exp = await import('$lib/server/highlights/export');
+const { getHighlight } = await import('$lib/server/highlights');
+const { GET } = await import('../src/routes/api/highlights/[id]/mp4/+server');
+
+const db = () => getDb();
+const src = join(work, 'src');
+/** 640x360 so a burned line is many pixels; 25 fps, so a frame is 0.04 s. */
+const W = 640;
+const H = 360;
+const FPS = 25;
+const LENGTH_S = 12;
+/** The clip: 2 s to 8 s of the episode. */
+const FROM = 2;
+const TO = 8;
+/** One cue a track, 3 s to 5 s of the episode: 1 s to 3 s of the clip. */
+const CUE = { from: 3, to: 5 };
+const BINARIES = { ffmpeg: process.env.FFMPEG, ffprobe: process.env.FFPROBE };
+let entry = 0;
+
+const ffmpeg = (args: string[]) =>
+	execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { stdio: 'pipe' });
+const probe = (path: string, what: string) =>
+	JSON.parse(
+		execFileSync('ffprobe', ['-v', 'error', '-show_entries', what, '-of', 'json', path], {
+			stdio: ['ignore', 'pipe', 'ignore']
+		}).toString()
+	);
+
+/** One decoded frame as grey bytes. */
+function frameAt(path: string, t: number): Buffer {
+	return execFileSync(
+		'ffmpeg',
+		[
+			'-v',
+			'error',
+			'-ss',
+			String(t),
+			'-i',
+			path,
+			'-frames:v',
+			'1',
+			'-f',
+			'rawvideo',
+			'-pix_fmt',
+			'gray',
+			'-'
+		],
+		{ stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 26 }
+	);
+}
+/** The mean difference of two frames inside the bottom third, where a subtitle is drawn. */
+function cueRegionDifference(a: Buffer, b: Buffer): number {
+	let n = 0;
+	let sum = 0;
+	for (let y = Math.floor((H * 2) / 3); y < H; y++)
+		for (let x = 0; x < W; x++) {
+			sum += Math.abs(a[y * W + x] - b[y * W + x]);
+			n++;
+		}
+	return sum / n;
+}
+
+function srt(name: string, text: string): string {
+	const path = join(src, `${name}.srt`);
+	writeFileSync(path, `1\n00:00:0${CUE.from},000 --> 00:00:0${CUE.to},000\n${text}\n`);
+	return path;
+}
+
+beforeAll(() => {
+	mkdirSync(src, { recursive: true });
+	const plain = join(src, 'plain.mkv');
+	ffmpeg([
+		...['-f', 'lavfi', '-i', `testsrc=size=${W}x${H}:rate=${FPS}:duration=${LENGTH_S}`],
+		...['-f', 'lavfi', '-i', `sine=frequency=440:duration=${LENGTH_S}`],
+		...['-f', 'lavfi', '-i', `sine=frequency=880:duration=${LENGTH_S}`],
+		...['-map', '0', '-map', '1', '-map', '2'],
+		...['-c:v', 'libx264', '-preset', 'ultrafast', '-g', String(FPS), '-c:a', 'aac'],
+		...['-metadata:s:a:0', 'language=jpn', '-metadata:s:a:1', 'language=eng'],
+		plain
+	]);
+	// Two tracks whose cues read differently: a wide line of capitals, and a short
+	// word on the left. Burned, each covers different pixels.
+	ffmpeg([
+		...['-i', plain, '-i', srt('eng', 'WWWWWWWWWWWWWWWWWWWWWWWWWWWW'), '-i', srt('jpn', 'MMMMMM')],
+		...['-map', '0', '-map', '1:s', '-map', '2:s', '-c:v', 'copy', '-c:a', 'copy', '-c:s', 'srt'],
+		...['-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=jpn'],
+		join(src, 'episode.mkv')
+	]);
+	const d = db();
+	d.prepare(`INSERT INTO roots (id, name, path) VALUES (1, 'Anime', '/a')`).run();
+	d.prepare(
+		`INSERT INTO series (id, root_id, title, kind, added_at, path, origin_key)
+		VALUES (1, 1, 'Toudai no Mukou', 'anime', 1, '/a/t', 'aniyomi:1:/show/t')`
+	).run();
+	entry = Number(
+		d
+			.prepare(
+				`INSERT INTO entries (series_id, position, label, title, added_at, available, file, source_url, episode_number, season)
+				VALUES (1, 7, 'Ep. 7', 'Lamp', 1, 1, 'e.mkv', '/ep/7', 7, 1)`
+			)
+			.run().lastInsertRowid
+	);
+}, 90_000);
+
+afterAll(() => rmSync(work, { recursive: true, force: true }));
+
+function restoreBinaries() {
+	for (const [name, value] of [
+		['FFMPEG', BINARIES.ffmpeg],
+		['FFPROBE', BINARIES.ffprobe]
+	] as const)
+		if (value === undefined) delete process.env[name];
+		else process.env[name] = value;
+	delete process.env.FONTCONFIG_FILE;
+}
+beforeEach(() => {
+	stand.file = join(src, 'episode.mkv');
+	restoreBinaries();
+});
+afterEach(() => {
+	clips.forgetClips();
+	db().exec(`DELETE FROM highlights`);
+	db().prepare(`UPDATE series SET hidden = 0`).run();
+	rmSync(area, { recursive: true, force: true });
+	restoreBinaries();
+});
+
+/** A clip of FROM to TO kept by the lane, the JPN audio heard and the ENG track showing. */
+async function keptClip(): Promise<number> {
+	const j = clips.keepClip(
+		{ entryId: entry, from: FROM, to: TO, subtitle: 'EN', audio: 'EN' },
+		true
+	);
+	let id: number | null = null;
+	await vi.waitFor(
+		() => {
+			const now = clips.clipJobs(true).find((x) => x.id === j.id)!;
+			expect(now.step).toBe('made');
+			id = now.highlightId;
+		},
+		{ timeout: 60_000, interval: 20 }
+	);
+	return id!;
+}
+const highlight = (id: number) => getHighlight(id, true)!;
+const never = () => new AbortController().signal;
+
+/** Makes the MP4 and keeps it at `out`, read to the end the way a response is. */
+async function exported(id: number, burn: number | null, out: string): Promise<string> {
+	const made = await exp.makeMp4(highlight(id), burn, never());
+	const chunks: Buffer[] = [];
+	for await (const c of made.stream) chunks.push(c as Buffer);
+	writeFileSync(out, Buffer.concat(chunks));
+	expect(Buffer.concat(chunks).length).toBe(made.bytes);
+	return out;
+}
+const partsLeft = () => {
+	try {
+		return readdirSync(join(area, 'clips')).filter((f) => f.endsWith('.part'));
+	} catch {
+		return [];
+	}
+};
+const alive = (pid: number) => {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+};
+
+describe('the MP4', () => {
+	it('with each track and with none: H.264 and AAC, one audio, no subtitle stream, the clip’s length, and the track in the pixels', async () => {
+		const id = await keptClip();
+		const clip = join(area, highlight(id).copyPath);
+		const out = mkdtempSync(join(work, 'out-'));
+		const eng = await exported(id, 0, join(out, 'eng.mp4'));
+		const jpn = await exported(id, 1, join(out, 'jpn.mp4'));
+		const none = await exported(id, null, join(out, 'none.mp4'));
+		const clipLength = Number(probe(clip, 'format=duration').format.duration);
+		for (const f of [eng, jpn, none]) {
+			const s = probe(f, 'stream=codec_type,codec_name:stream_disposition=default').streams as {
+				codec_type: string;
+				codec_name: string;
+			}[];
+			expect(s.map((x) => `${x.codec_type}:${x.codec_name}`)).toEqual(['video:h264', 'audio:aac']);
+			expect(Number(probe(f, 'format=duration').format.duration)).toBeCloseTo(clipLength, 0);
+			expect(
+				Math.abs(Number(probe(f, 'format=duration').format.duration) - clipLength)
+			).toBeLessThanOrEqual(2 / FPS + 0.03);
+		}
+		// Inside the cue (2 s into the clip): track 1 is not NONE, and not track 2.
+		const inside = 2;
+		const outside = 4.5;
+		const e2 = frameAt(eng, inside);
+		const byNone = cueRegionDifference(e2, frameAt(none, inside));
+		const byJpn = cueRegionDifference(e2, frameAt(jpn, inside));
+		const jpnByNone = cueRegionDifference(frameAt(jpn, inside), frameAt(none, inside));
+		// Outside every cue, the same picture whichever track was chosen.
+		const quiet = cueRegionDifference(frameAt(eng, outside), frameAt(none, outside));
+		expect(quiet).toBeLessThan(1.5);
+		expect(byNone).toBeGreaterThan(quiet * 4 + 2);
+		expect(byJpn).toBeGreaterThan(quiet * 4 + 2);
+		expect(jpnByNone).toBeGreaterThan(quiet + 0.5);
+		expect(partsLeft()).toEqual([]);
+	}, 120_000);
+
+	it('takes the clip’s default audio, the one heard at KEEP, and no other', async () => {
+		const id = await keptClip();
+		const out = await exported(id, null, join(work, 'audio.mp4'));
+		const s = probe(out, 'stream=codec_type:stream_tags=language').streams as {
+			codec_type: string;
+		}[];
+		expect(s.filter((x) => x.codec_type === 'audio')).toHaveLength(1);
+		// The ENG track is 880 Hz and the JPN 440 Hz: the MP4's is the one heard.
+		const pcm = execFileSync(
+			'ffmpeg',
+			[
+				'-v',
+				'error',
+				'-i',
+				out,
+				'-map',
+				'0:a:0',
+				'-ac',
+				'1',
+				'-ar',
+				'8000',
+				'-t',
+				'1',
+				'-f',
+				's16le',
+				'-'
+			],
+			{ stdio: ['ignore', 'pipe', 'ignore'] }
+		);
+		let crossings = 0;
+		for (let i = 2; i + 1 < pcm.length; i += 2)
+			if (pcm.readInt16LE(i - 2) < 0 !== pcm.readInt16LE(i) < 0) crossings++;
+		// 880 Hz crosses zero about 1760 times a second; 440 Hz about 880.
+		expect(crossings).toBeGreaterThan(1400);
+	}, 120_000);
+
+	it('what the sheet offers: the tracks as the file has them, its default first, the MKV’s size', async () => {
+		const id = await keptClip();
+		const f = await exp.exportFacts(highlight(id));
+		expect(f.tracks).toEqual([
+			{ index: 0, lang: 'EN', title: '', picture: false },
+			{ index: 1, lang: 'JA', title: '', picture: false }
+		]);
+		expect(f.defaultTrack).toBe(0);
+		expect(f.h264).toBe(true);
+		expect(f.mkvBytes).toBe(highlight(id).copyBytes);
+		expect(f.making).toBeNull();
+	}, 120_000);
+
+	it('a track the file does not have is refused, and so is a picture track', async () => {
+		const id = await keptClip();
+		await expect(exp.makeMp4(highlight(id), 2, never())).rejects.toMatchObject({ why: 'track' });
+		// A picture track (PGS, DVD) as ffprobe names it: no encoder makes one from
+		// text, so a stand-in ffprobe answers for the file, wrong only in its codec.
+		const fake = join(work, 'ffprobe-pgs');
+		const real = BINARIES.ffprobe ?? 'ffprobe';
+		writeFileSync(
+			fake,
+			`#!/bin/sh\n"${real}" "$@" | sed 's/"codec_name": "subrip"/"codec_name": "hdmv_pgs_subtitle"/'\n`,
+			{ mode: 0o755 }
+		);
+		process.env.FFPROBE = fake;
+		const f = await exp.exportFacts(highlight(id));
+		expect(f.tracks.map((t) => t.picture)).toEqual([true, true]);
+		expect(f.defaultTrack).toBeNull();
+		await expect(exp.makeMp4(highlight(id), 0, never())).rejects.toMatchObject({ why: 'track' });
+		expect(partsLeft()).toEqual([]);
+	}, 120_000);
+
+	it('with no font to draw the words, fails rather than say made with no text', async () => {
+		const id = await keptClip();
+		const conf = join(work, 'nofont');
+		mkdirSync(conf, { recursive: true });
+		writeFileSync(
+			join(conf, 'fonts.conf'),
+			`<?xml version="1.0"?>\n<fontconfig><cachedir>${join(conf, 'cache')}</cachedir></fontconfig>\n`
+		);
+		process.env.FONTCONFIG_FILE = join(conf, 'fonts.conf');
+		await expect(exp.makeMp4(highlight(id), 0, never())).rejects.toMatchObject({ why: 'font' });
+		expect(partsLeft()).toEqual([]);
+		// NONE draws no words and needs no font.
+		const none = await exp.makeMp4(highlight(id), null, never());
+		none.stream.destroy();
+	}, 120_000);
+
+	it('the asker going away kills ffmpeg and leaves no file', async () => {
+		const id = await keptClip();
+		const asker = new AbortController();
+		const making = exp.makeMp4(highlight(id), 0, asker.signal);
+		let pid: number | null = null;
+		await vi.waitFor(
+			() => {
+				pid = exp.exportRunning()?.pid ?? null;
+				expect(pid).not.toBeNull();
+			},
+			{ timeout: 20_000, interval: 5 }
+		);
+		asker.abort();
+		await expect(making).rejects.toMatchObject({ why: 'gone' });
+		expect(alive(pid!)).toBe(false);
+		expect(partsLeft()).toEqual([]);
+		expect(exp.exportRunning()).toBeNull();
+	}, 120_000);
+
+	it('past its time limit, it is stopped and leaves no file', async () => {
+		const id = await keptClip();
+		await expect(exp.makeMp4(highlight(id), 0, never(), 1)).rejects.toMatchObject({ why: 'slow' });
+		expect(partsLeft()).toEqual([]);
+	}, 120_000);
+
+	it('a file sent, or cut short, is gone after', async () => {
+		const id = await keptClip();
+		await exported(id, null, join(work, 'sent.mp4'));
+		expect(partsLeft()).toEqual([]);
+		const made = await exp.makeMp4(highlight(id), null, never());
+		expect(partsLeft()).toHaveLength(1);
+		made.stream.destroy();
+		await vi.waitFor(() => expect(partsLeft()).toEqual([]));
+	}, 120_000);
+
+	it('one at a time: two asks at once are one export and one BUSY', async () => {
+		const id = await keptClip();
+		const both = await Promise.allSettled([
+			exp.makeMp4(highlight(id), 0, never()),
+			exp.makeMp4(highlight(id), 1, never())
+		]);
+		expect(both.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+		const no = both.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+		expect(no.reason).toMatchObject({ why: 'busy' });
+		const yes = both.find((r) => r.status === 'fulfilled') as PromiseFulfilledResult<{
+			stream: NodeJS.ReadableStream & { destroy(): void };
+		}>;
+		yes.value.stream.destroy();
+		// Free again once it was made.
+		const again = await exp.makeMp4(highlight(id), null, never());
+		again.stream.destroy();
+	}, 120_000);
+
+	it('a part left by a crash is swept at the lane’s first use, and one being written is not', async () => {
+		const id = await keptClip();
+		clips.forgetClips();
+		writeFileSync(join(area, 'clips', 'abc.mp4.part'), 'left by a crash');
+		const asker = new AbortController();
+		const making = exp.makeMp4(highlight(id), 0, asker.signal);
+		await vi.waitFor(() => expect(exp.exportRunning()?.pid ?? null).not.toBeNull(), {
+			timeout: 20_000,
+			interval: 5
+		});
+		const writing = exp.exportRunning()!.part;
+		// ffmpeg opens its output once it has read the input: the sweep comes after.
+		await vi.waitFor(() => expect(readdirSync(join(area, 'clips'))).toContain(writing), {
+			timeout: 20_000,
+			interval: 5
+		});
+		// The lane's first KEEP sweeps.
+		clips.keepClip({ entryId: entry, from: 1, to: 2 }, true);
+		const left = readdirSync(join(area, 'clips'));
+		expect(left).not.toContain('abc.mp4.part');
+		expect(left).toContain(writing);
+		const made = await making;
+		made.stream.destroy();
+	}, 120_000);
+
+	it('on a binary with no H.264 encoder, there is no MP4', async () => {
+		const id = await keptClip();
+		const fake = join(work, 'ffmpeg-vp9-only');
+		const real = BINARIES.ffmpeg ?? 'ffmpeg';
+		writeFileSync(
+			fake,
+			`#!/bin/sh\nif [ "$2" = "-encoders" ]; then "${real}" "$@" | grep -v -e libx264 -e libopenh264; else exec "${real}" "$@"; fi\n`,
+			{ mode: 0o755 }
+		);
+		process.env.FFMPEG = fake;
+		expect((await exp.exportFacts(highlight(id))).h264).toBe(false);
+		await expect(exp.makeMp4(highlight(id), null, never())).rejects.toMatchObject({
+			why: 'encoder'
+		});
+	}, 120_000);
+});
+
+describe('GET /api/highlights/<id>/mp4', () => {
+	const get = async (id: number | string, query = '', signal?: AbortSignal) =>
+		(await GET({
+			params: { id: String(id) },
+			url: new URL(`http://t/api/highlights/${id}/mp4${query}`),
+			request: new Request(`http://t/api/highlights/${id}/mp4${query}`, { signal }),
+			cookies: { get: () => undefined }
+		} as never)) as Response;
+	const status = async (p: Promise<Response>) => {
+		try {
+			return (await p).status;
+		} catch (e) {
+			return (e as { status: number }).status;
+		}
+	};
+
+	it('answers the bytes named as SAVE CLIP names them, private and asked again each time', async () => {
+		const id = await keptClip();
+		const r = await get(id, '?burn=0');
+		expect(r.status).toBe(200);
+		expect(r.headers.get('content-type')).toBe('video/mp4');
+		expect(r.headers.get('cache-control')).toBe('private, no-cache');
+		expect(r.headers.get('content-disposition')).toBe(
+			'attachment; filename="toudai-no-mukou-ep07-002.mp4"'
+		);
+		const body = Buffer.from(await r.arrayBuffer());
+		expect(body.length).toBe(Number(r.headers.get('content-length')));
+		expect(body.subarray(4, 8).toString()).toBe('ftyp');
+		await vi.waitFor(() => expect(partsLeft()).toEqual([]));
+	}, 120_000);
+
+	it('the facts without a burn, and refusals: a track it lacks, a word that is no track, BUSY', async () => {
+		const id = await keptClip();
+		const f = await get(id);
+		expect(f.status).toBe(200);
+		expect(((await f.json()) as { tracks: unknown[] }).tracks).toHaveLength(2);
+		expect((await get(id, '?burn=7')).status).toBe(400);
+		expect((await get(id, '?burn=-1')).status).toBe(400);
+		expect((await get(id, '?burn=0;rm')).status).toBe(400);
+		const first = get(id, '?burn=0');
+		await vi.waitFor(() => expect(exp.exportRunning()).not.toBeNull(), { interval: 5 });
+		const busy = await get(id, '?burn=1');
+		expect(busy.status).toBe(409);
+		expect(await busy.json()).toEqual({ why: 'busy' });
+		await (await first).arrayBuffer();
+	}, 120_000);
+
+	it('hidden means hidden, as the copy is: the same 404, and only a clip', async () => {
+		const id = await keptClip();
+		db().prepare(`UPDATE highlights SET hidden = 1 WHERE id = ?`).run(id);
+		expect(await status(get(id))).toBe(404);
+		expect(await status(get(id, '?burn=0'))).toBe(404);
+		expect(await status(get(id + 1000))).toBe(404);
+		expect(await status(get('x'))).toBe(404);
+		db().prepare(`UPDATE highlights SET hidden = 0, kind = 'page' WHERE id = ?`).run(id);
+		expect(await status(get(id, '?burn=none'))).toBe(404);
+	}, 120_000);
+
+	it('the request’s abort is the asker going away: ffmpeg killed, nothing left', async () => {
+		const id = await keptClip();
+		const asker = new AbortController();
+		const answer = get(id, '?burn=0', asker.signal);
+		let pid: number | null = null;
+		await vi.waitFor(
+			() => {
+				pid = exp.exportRunning()?.pid ?? null;
+				expect(pid).not.toBeNull();
+			},
+			{ timeout: 20_000, interval: 5 }
+		);
+		asker.abort();
+		expect((await answer).status).toBe(499);
+		expect(alive(pid!)).toBe(false);
+		expect(partsLeft()).toEqual([]);
+	}, 120_000);
+});
