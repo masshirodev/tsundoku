@@ -383,7 +383,9 @@ dispatch layer, and anything on a real phone.
 1. The native engine and network, for manga. **Done on the spike's branch
    (c1192)**: Keiyoushi added, MangaDex installed, browsed with covers, a
    series opened and a chapter read on tsundoku's own screens, on an
-   Android 14 emulator. Not yet merged: it waits on LOCAL in SERVERS (c1191)
+   Android 14 emulator. On the Fold6 too (2026-11-30): a repository
+   added, extensions installed, browsing, a series and reading all work;
+   MangaDex is slow to load there as on the PC (the source), Weeb Central quick. Not yet merged: it waits on LOCAL in SERVERS (c1191)
    and the cleanup below.
 2. Downloads to real files, and reading them offline.
 3. The local library beside SERVERS, as the owner decides above.

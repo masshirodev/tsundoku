@@ -40,10 +40,10 @@ function picture(f: Figure, alt: string, eager = false): string {
 	return img(f.dark, alt, 'cap cap-dark', eager) + img(f.light, alt, 'cap cap-light', eager);
 }
 
-const wordmark = (tag: 'span' | 'a', attrs = '') =>
+export const wordmark = (tag: 'span' | 'a', attrs = '') =>
 	`<${tag} class="wordmark"${attrs}><span class="wm-latin">TSUNDOKU</span><span class="wm-ja" lang="ja">積ん読</span></${tag}>`;
 
-const head = (left: string, right: string) =>
+export const head = (left: string, right: string) =>
 	`<div class="sec-head"><span>${left}</span><span>${right}</span></div>`;
 
 const FEATURES: [string, string][] = [
