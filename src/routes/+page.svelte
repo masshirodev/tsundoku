@@ -1836,16 +1836,25 @@
 	 * longer selected was unticked while this was out, so it stays unticked.
 	 */
 	async function readEveryId(q: string, taken: Set<number>, run: number): Promise<void> {
+		// Bounded as a page is (`fetchPage`): every bulk cell waits on this read,
+		// so one that never answers would hold them all until ✕. A timer and a
+		// controller, for the reason `fetchPage` gives.
+		const asking = new AbortController();
+		const timer = setTimeout(() => asking.abort(), PAGE_WAIT_MS);
 		try {
-			const res = await fetch(`/api/library?${q}&ids=1`);
+			const res = await fetch(`/api/library?${q}&ids=1`, { signal: asking.signal });
 			const ids = res.ok ? ((await res.json()) as { ids: number[] }).ids : [];
+			clearTimeout(timer);
 			// ✕ while it was out: this selection has ended.
 			if (run !== selectionRun) return;
 			for (const id of ids) if (!taken.has(id)) selected.add(id);
 			if (reviewing) shownIds = [...new Set([...shownIds, ...selected])];
 			await unseen.fill(selected, facts, heldBySheet);
 		} catch {
-			// Offline: the loaded pages stay selected, which is what's on screen.
+			// Offline, or past PAGE_WAIT_MS: the loaded pages stay selected, which
+			// is what's on screen.
+		} finally {
+			clearTimeout(timer);
 		}
 	}
 

@@ -545,20 +545,196 @@ test.describe('SELECT ALL past one page', () => {
 		await sheet.getByRole('button', { name: 'DONE' }).click();
 	});
 
-	test('+ SHELF tapped after GROUP while the id GET is out: the picker opens, and GROUP does not under it', async ({
+	test('+ SHELF tapped after GROUP while the id GET is out: the picker opens once it lands, and GROUP does not under it', async ({
 		page
 	}) => {
 		const { out } = await selectAllHeld(page);
 		await tapGroup(page);
 		await page.getByRole('button', { name: '+ SHELF' }).click();
 		const picker = page.getByRole('dialog', { name: 'Add to shelf' });
-		await expect(picker).toBeVisible();
+		// The picker posts the selection at its own press: it waits for every id.
+		await expect(picker).toHaveCount(0);
 		await out[0].continue();
 		await page.waitForLoadState('networkidle');
 		// Counted in the DOM, not by role: a sheet opened under the picker is
 		// hidden from the accessibility tree by it, and would not be found.
 		await expect(page.locator('[role="dialog"][aria-label="Group into a series"]')).toHaveCount(0);
 		await expect(picker).toBeVisible();
+	});
+
+	/**
+	 * A shelf of the lots alone, with a Work of the last two named to sort past
+	 * the loaded page: SELECT ALL there ticks no Work the page can see, so HIDE
+	 * is the plain cell until the by-id read lands. The case removes it.
+	 */
+	function lotShelf(): { shelf: string; drop: () => void } {
+		const db = new Database(dbPath);
+		try {
+			const c = Number(
+				db.prepare(`INSERT INTO collections (name, position) VALUES ('Lots', 99)`).run()
+					.lastInsertRowid
+			);
+			db.prepare(
+				`INSERT INTO collection_series (collection_id, series_id)
+				SELECT ?, id FROM series WHERE title LIKE 'Zz Lot %'`
+			).run(c);
+			const w = Number(
+				db
+					.prepare(
+						`INSERT INTO works (name, created_at, order_mode) VALUES ('Zz Work Last', ?, 'hand')`
+					)
+					.run(Date.now()).lastInsertRowid
+			);
+			const part = db.prepare(
+				`INSERT INTO work_series (work_id, series_id, position)
+				VALUES (?, (SELECT id FROM series WHERE title = ?), ?)`
+			);
+			part.run(w, lot(LOTS - 1), 1);
+			part.run(w, lot(LOTS), 2);
+			return {
+				shelf: `c:${c}`,
+				// A plain connection has foreign keys off: the joins go by hand.
+				drop: () => {
+					sql(`DELETE FROM work_series WHERE work_id = ?`, w);
+					sql(`DELETE FROM works WHERE id = ?`, w);
+					sql(`DELETE FROM collection_series WHERE collection_id = ?`, c);
+					sql(`DELETE FROM collections WHERE id = ?`, c);
+				}
+			};
+		} finally {
+			db.close();
+		}
+	}
+	/** The bar's `?/bulk` posts, their bodies, in order. */
+	const bulks = (page: Page) => {
+		const seen: string[] = [];
+		page.on('request', (r) => {
+			const u = new URL(r.url());
+			if (r.method() === 'POST' && u.pathname === '/' && u.search === '?/bulk')
+				seen.push(r.postData() ?? '');
+		});
+		return seen;
+	};
+	const isBulk = (u: URL) => u.pathname === '/' && u.search === '?/bulk';
+	/** SELECT ALL on the lots' shelf with the by-id POST held; GET lands. */
+	async function selectAllPostHeld(page: Page, shelf: string) {
+		let release: () => void = () => {};
+		const held = new Promise<void>((r) => (release = r));
+		let posted = 0;
+		await page.route('**/api/library', async (route) => {
+			if (route.request().method() !== 'POST') return route.continue();
+			posted++;
+			await held;
+			await route.continue().catch(() => undefined);
+		});
+		await page.goto(`${base}/?shelf=${shelf}&sort=title`);
+		await expect(tiles(page).first()).toBeVisible();
+		// The Work is past the loaded page: no Work tile, so nothing to ask about yet.
+		await expect(page.locator('.tile.work')).toHaveCount(0);
+		const loaded = await tiles(page).count();
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		await page.getByRole('button', { name: 'SELECT ALL' }).click();
+		await expect.poll(() => posted).toBe(1);
+		const n = Number((await sel(page))!.split(' ')[0]);
+		expect(n).toBeGreaterThan(loaded);
+		return { release, loaded, n };
+	}
+	const plainHide = (page: Page) =>
+		page.getByRole('toolbar').locator('button[name="do"][value="hide"]');
+
+	test('a plain HIDE pressed while the by-id read is out waits for it, then asks about a Work past the loaded pages', async ({
+		page
+	}) => {
+		const { shelf, drop } = lotShelf();
+		try {
+			const bulk = bulks(page);
+			const { release, n } = await selectAllPostHeld(page, shelf);
+			// Every id selected, but the Work's parts have no facts yet: the plain cell.
+			await expect(plainHide(page)).toBeVisible();
+			await plainHide(page).click();
+			// Asserting that nothing is posted while the read is out: a beat for a post that would.
+			await page.waitForTimeout(500);
+			expect(bulk).toHaveLength(0);
+			release();
+			const ask = page.getByRole('dialog', { name: 'Hide' });
+			await expect(ask.locator('.h-title .t')).toHaveText(`HIDE ${n} SERIES?`);
+			await expect(ask.locator('.h-title .s')).toHaveText('PART OF ZZ WORK LAST');
+			await ask.getByRole('button', { name: 'CANCEL' }).click();
+			await expect(ask).toHaveCount(0);
+			// No `?/bulk` ever went out: the Work was asked about, never hidden whole unasked.
+			expect(bulk.filter((b) => new URLSearchParams(b).get('do') === 'hide')).toHaveLength(0);
+			expect(bulk).toHaveLength(0);
+		} finally {
+			drop();
+		}
+	});
+
+	test('FAV pressed while the id GET is out posts every id that GET answers, once it lands', async ({
+		page
+	}) => {
+		const { shelf, drop } = lotShelf();
+		try {
+			const bulk = bulks(page);
+			// Nothing is stored: the post is seen, then refused on its way out.
+			await page.route(isBulk, (route) => route.abort());
+			const out: Route[] = [];
+			await page.route(isIdRead, (route) => void out.push(route));
+			await page.goto(`${base}/?shelf=${shelf}&sort=title`);
+			await expect(tiles(page).first()).toBeVisible();
+			await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+			await page.getByRole('button', { name: 'SELECT ALL' }).click();
+			await expect.poll(() => out.length).toBe(1);
+			const loaded = Number((await sel(page))!.split(' ')[0]);
+			const answer = await page.request.get(out[0].request().url());
+			const n = ((await answer.json()) as { ids: number[] }).ids.length;
+			expect(n).toBeGreaterThan(loaded);
+			await page.getByRole('toolbar').getByRole('button', { name: 'FAV', exact: true }).click();
+			await page.waitForTimeout(500);
+			expect(bulk).toHaveLength(0);
+			await out[0].continue();
+			await expect.poll(() => bulk.length).toBe(1);
+			const sent = new URLSearchParams(bulk[0]);
+			expect(sent.get('do')).toBe('fav');
+			expect(sent.getAll('id')).toHaveLength(n);
+		} finally {
+			drop();
+		}
+	});
+
+	test('✕ while a FAV waits on the id GET: nothing is posted when it lands', async ({ page }) => {
+		const bulk = bulks(page);
+		await page.route(isBulk, (route) => route.abort());
+		const { out } = await selectAllHeld(page);
+		await page.getByRole('toolbar').getByRole('button', { name: 'FAV', exact: true }).click();
+		await page.getByRole('button', { name: 'Stop selecting' }).click();
+		await expect(count(page)).toHaveCount(0);
+		await letItLand(out[0], page);
+		await page.waitForTimeout(500);
+		expect(bulk).toHaveLength(0);
+	});
+
+	test('a plain HIDE whose by-id read never answers refuses after its wait, and posts nothing', async ({
+		page
+	}) => {
+		test.setTimeout(60_000);
+		const { shelf, drop } = lotShelf();
+		let release: () => void = () => {};
+		try {
+			const bulk = bulks(page);
+			const held = await selectAllPostHeld(page, shelf);
+			release = held.release;
+			await plainHide(page).click();
+			// The bar's wait is 15 s (PLAIN_WAIT_MS); the read never lands.
+			await expect(page.locator('.fold-refused')).toHaveText(
+				`NOT HIDDEN · ${held.n - held.loaded} SERIES NOT READ YET · TRY AGAIN`,
+				{ timeout: 25_000 }
+			);
+			await expect(page.getByRole('dialog', { name: 'Hide' })).toHaveCount(0);
+			expect(bulk).toHaveLength(0);
+		} finally {
+			release();
+			drop();
+		}
 	});
 
 	test('a DELETE waiting on the id GET opens nothing when the selection is empty by then', async ({
