@@ -210,6 +210,17 @@ page's own size.
   and a failure (the source sent nothing, 502; not an image, 422; no such
   page, 404) leaves neither. The reader says ✓ HIGHLIGHTED only once the
   answer arrives, so it never says so of a page whose copy does not exist.
+- **An id is never handed out twice** (migration 84: `highlights.id` is
+  `INTEGER PRIMARY KEY AUTOINCREMENT`). A keep purges just before it inserts,
+  and without it the purged top row's id went straight to the next highlight:
+  another tab or device still holding the old id then drew the new page's
+  copy, `<id>.webp`, under the old tick, and its PATCH or DELETE acted on the
+  new highlight. The same holds for a clip's `clips/<id>.mkv` and
+  `stills/<id>.webp`, and for UNGROUP, which puts a merge's journalled
+  highlights back under their old ids. The rung rebuilt the table and seeded
+  its sequence from the highest id stored then, so an id purged from the very
+  top before the upgrade could still be handed out once; nothing recorded a
+  higher one.
 - **The same page twice is one highlight** (`kind = 'page'`, the entry, `page`
   and `page_end`, not deleted). An ask while the same page's ask is still on
   its way waits for it (the in-flight map), and the insert checks again inside

@@ -19,6 +19,7 @@ const { keepOrPromote } = await import('$lib/server/browsing');
 const { applyMove, applyMoveBack } = await import('$lib/server/move');
 const { buildMoveMap } = await import('$lib/library/move');
 const { foldSeries } = await import('$lib/server/import/fold');
+const { keepQuote } = await import('$lib/server/highlights/quotes');
 
 /**
  * Highlights' life (doc/HIGHLIGHTS.md): migration 72's record and its
@@ -581,6 +582,51 @@ describe('the user’s own changes', () => {
 		expect(hl.copyFile('pages/1.webp', area)).toBe('/h/pages/1.webp');
 		expect(hl.copyFile('../library/x.cbz', area)).toBe('');
 		expect(hl.copyFile('', area)).toBe('');
+	});
+});
+
+describe('an id is never handed out twice', () => {
+	it('a quote purged from the top of the table leaves its id unused: the next keep takes a new one', () => {
+		const series = Number(
+			db
+				.prepare(
+					`INSERT INTO series (root_id, title, kind, source, path, added_at, indexed_at, origin_key, in_library)
+					VALUES (?, 'Top of the table', 'novel', 'mihon', '/l/top', ?, ?, 'key:top', 1)`
+				)
+				.run(root, NOW, NOW).lastInsertRowid
+		);
+		const entry = Number(
+			db
+				.prepare(
+					`INSERT INTO entries (series_id, position, label, title, added_at, available, file)
+					VALUES (?, 1, 'Ch. 1', 'The Lamp', ?, 1, 'a.epub')`
+				)
+				.run(series, NOW).lastInsertRowid
+		);
+		const body = (offset: number) => ({
+			entry,
+			block: 0,
+			offset,
+			endBlock: 0,
+			endOffset: offset + 5,
+			quote: `words ${offset}`,
+			before: '',
+			after: '',
+			paragraph: 'a paragraph',
+			context: '',
+			colour: 'yellow' as const,
+			note: ''
+		});
+		const first = keepQuote(body(0), false, { now: () => NOW }).highlight;
+		expect(db.prepare(`SELECT MAX(id) AS id FROM highlights`).get()).toEqual({ id: first.id });
+		hl.deleteHighlight(first.id, false, NOW);
+		// keepQuote purges before it inserts, as keepPage does.
+		const second = keepQuote(body(10), false, { now: () => NOW + hl.UNDO_MS + 1 }).highlight;
+		expect(db.prepare(`SELECT id FROM highlights WHERE id = ?`).get(first.id)).toBeUndefined();
+		expect(second.id).toBeGreaterThan(first.id);
+		// A stale view's UNDO, PATCH or DELETE of the old id reaches nothing.
+		expect(hl.getHighlight(first.id, true)).toBeNull();
+		expect(hl.undoDeleteHighlight(first.id, true)).toBe(false);
 	});
 });
 
