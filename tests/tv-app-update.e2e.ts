@@ -1,9 +1,11 @@
 import { expect, test } from './fixtures';
+import { withAppBridge } from './app-bridge-stub';
 
 /**
  * The app's update offer on a TV (doc/UPDATES.md, "The Android apps"):
  * the computer's modal never reaches a TV, so this is the one place a remote
- * has to work it. A stand-in for the app's bridge, as in app-update.e2e.ts.
+ * has to work it. A stand-in for the app's bridge, as in app-update.e2e.ts:
+ * the message transport (tests/app-bridge-stub.ts).
  */
 test('a remote reaches UPDATE in the offer and starts it', async ({ page }) => {
 	await page.addInitScript(() => {
@@ -23,6 +25,7 @@ test('a remote reaches UPDATE in the offer and starts it', async ({ page }) => {
 			appDownload: () => (w.appCalls as string[]).push('download')
 		};
 	});
+	await withAppBridge(page);
 	await page.goto('/');
 	const dialog = page.getByRole('dialog', { name: 'A new version' });
 	await expect(dialog).toBeVisible();
@@ -53,6 +56,7 @@ test('BACK puts the offer away, as LATER does', async ({ page }) => {
 				})
 		};
 	});
+	await withAppBridge(page);
 	await page.goto('/');
 	const dialog = page.getByRole('dialog', { name: 'A new version' });
 	await expect(dialog.getByRole('button', { name: 'UPDATE' })).toBeFocused();

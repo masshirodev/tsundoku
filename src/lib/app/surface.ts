@@ -8,10 +8,7 @@
  * no load, so the layout tells it again on every change. A browser has no
  * bridge, and nothing here runs there.
  */
-type SurfaceBridge = { surface?: (css: string) => void };
-
-const bridge = (): SurfaceBridge | null =>
-	(window as unknown as { TsundokuTV?: SurfaceBridge }).TsundokuTV ?? null;
+import { hasBridge, send } from './bridge';
 
 /**
  * A CSS colour as `rgb(r, g, b)`, or '' when it is not solid. The computed
@@ -43,11 +40,11 @@ export function pageSurface(): string {
  * is watched rather than any one of them.
  */
 export function followSurface(): () => void {
-	const b = bridge();
-	if (!b || typeof b.surface !== 'function') return () => {};
+	// An app older than `surface` takes the message and does nothing with it.
+	if (!hasBridge()) return () => {};
 	const tell = () => {
 		const css = pageSurface();
-		if (css) b.surface?.(css);
+		if (css) send('surface', css);
 	};
 	tell();
 	const watch = new MutationObserver(() => requestAnimationFrame(tell));
@@ -63,8 +60,7 @@ export function followSurface(): () => void {
  * an app older than this, has no `edge` and nothing happens.
  */
 export function drawUnderCamera(): () => void {
-	const b = (window as unknown as { TsundokuTV?: { edge?: (on: boolean) => void } }).TsundokuTV;
-	if (!b || typeof b.edge !== 'function') return () => {};
-	b.edge(true);
-	return () => b.edge?.(false);
+	if (!hasBridge()) return () => {};
+	send('edge', true);
+	return () => send('edge', false);
 }

@@ -4,6 +4,7 @@
 	import { enhance } from '$app/forms';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import Wordmark from '$lib/components/chrome/Wordmark.svelte';
+	import { send } from '$lib/app/bridge';
 
 	let { data } = $props();
 
@@ -26,7 +27,7 @@
 		entry?.focus();
 		// The WebView raises no keyboard for focus a script gives on arrival;
 		// the phone app's bridge does (PairingBridge.keyboard).
-		(window as unknown as { TsundokuTV?: { keyboard?: () => void } }).TsundokuTV?.keyboard?.();
+		send('keyboard');
 	});
 
 	/** What a remote types; the hidden entry owns the keys and the cells draw it. */

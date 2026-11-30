@@ -34,6 +34,7 @@
 	import SaveBand from '$lib/components/waiting/SaveBand.svelte';
 	import SeriesOutline from './series/[id]/SeriesOutline.svelte';
 	import { followSurface } from '$lib/app/surface';
+	import { hasBridge, send as sendToApp } from '$lib/app/bridge';
 	import { appUpdater } from '$lib/app/update.svelte';
 	import { offline } from '$lib/offline.svelte';
 	import { flushHighlights } from '$lib/cache/pending-highlights';
@@ -90,13 +91,9 @@
 	// The TV app keeps a list of servers (doc/ANDROID.md, "Servers"): a
 	// server tells it its own name, the one /pair/tv says, so a TV paired
 	// before the list existed is named too. Only the app's user agent is sent
-	// a name, and only an app whose bridge can take it is told.
+	// a name, and only a page inside the app tells it (src/lib/app/bridge.ts).
 	onMount(() => {
-		const bridge = (
-			window as unknown as { TsundokuTV?: { named?: (origin: string, name: string) => void } }
-		).TsundokuTV;
-		if (data.computer && typeof bridge?.named === 'function')
-			bridge.named(location.origin, data.computer);
+		if (data.computer && hasBridge()) sendToApp('named', location.origin, data.computer);
 	});
 
 	// The phone app's camera band takes the page's colour, dark or light, and

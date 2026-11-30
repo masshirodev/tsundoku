@@ -106,6 +106,7 @@
 		type ShowFacts
 	} from '$lib/library/selection';
 	import { kindFacts } from '$lib/library/kinds';
+	import { call as callApp } from '$lib/app/bridge';
 	import type { Snapshot } from './$types';
 
 	let { data, form } = $props();
@@ -826,16 +827,15 @@
 
 	/**
 	 * The bridge's answer as a list of servers, or null for anything that is
-	 * not one. It may answer now (today's JavaScript interface) or later (a
-	 * message listener answers a Promise): this awaits either, so the page can
-	 * be moved onto the message transport without reading a Promise as a string.
+	 * not one. The app's client (src/lib/app/bridge.ts) answers later on the
+	 * message transport and at once on the old interface, and null for no
+	 * bridge, no `servers`, or no answer within its bound.
 	 */
 	async function readTvServers(): Promise<TvServer[] | null> {
-		if (typeof window === 'undefined') return null;
-		const bridge = (window as unknown as { TsundokuTV?: { servers?: unknown } }).TsundokuTV;
-		if (!bridge || typeof bridge.servers !== 'function') return null;
+		const answer = await callApp('servers');
+		if (answer === null) return null;
 		try {
-			const list: unknown = JSON.parse(String(await (bridge.servers as () => unknown)()));
+			const list: unknown = JSON.parse(answer);
 			if (!Array.isArray(list)) return null;
 			const ok = (s: unknown): s is TvServer =>
 				!!s &&

@@ -1,5 +1,6 @@
 import { type Page } from '@playwright/test';
 import { expect, readerReady, test } from './helpers/hydrated';
+import { withAppBridge } from './app-bridge-stub';
 
 /**
  * The reader under the camera in the phone app (doc/ANDROID.md,
@@ -9,8 +10,9 @@ import { expect, readerReady, test } from './helpers/hydrated';
  * with the bar's background reaching up through it. The bottom bar hugs the
  * display's edge.
  *
- * A stand-in for the phone app's bridge records the asks, and sets the band's
- * height the way the app does, as `--app-inset-top` on the root.
+ * A stand-in for the phone app's bridge (the message transport,
+ * tests/app-bridge-stub.ts) records the asks, and sets the band's height the
+ * way the app does, as `--app-inset-top` on the root.
  */
 test.use({ serviceWorkers: 'block', viewport: { width: 390, height: 844 }, hasTouch: true });
 
@@ -28,6 +30,7 @@ async function phoneApp(page: Page) {
 			edge: (on: boolean) => window.__edge!.push(on)
 		};
 	});
+	await withAppBridge(page);
 }
 
 /** What the app does once a page has loaded, and on every inset change (Insets.cssScript). */
