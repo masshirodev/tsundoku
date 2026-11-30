@@ -1,16 +1,37 @@
 <script lang="ts">
-	import { saves } from '$lib/saves.svelte';
+	import { saves, type FailedSave } from '$lib/saves.svelte';
 
 	/** Writes that didn't go through (Loading States 1o), pinned to the bottom, one band each. */
+
+	let stack = $state<HTMLDivElement | null>(null);
+	/** The bands the last draw held: a newest band not among them is a failure just added. */
+	let drawn = new Set<FailedSave>();
+	/**
+	 * The stack is oldest first and scrolls past 60dvh, so a new failure would
+	 * land below the fold: it is scrolled to its end when the newest band is
+	 * one the stack did not hold before. `saves.fail` moves a key that failed
+	 * again to the end as a new entry, so that counts too; a RETRY or PUT BACK
+	 * that only removes bands, or a redraw that leaves the newest as it was,
+	 * moves nothing, so a user who scrolled up to an older band stays there.
+	 * The list keeps its order, since the pad walks it top to bottom.
+	 */
+	$effect(() => {
+		const now = saves.failed;
+		const newest = now.at(-1);
+		const added = newest !== undefined && !drawn.has(newest);
+		drawn = new Set(now);
+		if (added && stack) stack.scrollTop = stack.scrollHeight;
+	});
 </script>
 
 {#if saves.failed.length > 0}
 	<!-- One band each, stacked in the same shape: the newest sits where a lone band does. -->
-	<div class="stack">
+	<div class="stack" bind:this={stack}>
 		{#each saves.failed as f (f.key)}
 			<div class="band" role="alert">
 				<div class="text">
-					<div class="what">{saves.words(f)}</div>
+					<!-- Clamped to two lines; the whole words stay in the alert's text and its title. -->
+					<div class="what" title={saves.words(f)}>{saves.words(f)}</div>
 					<div class="why">WORKSTATION DID NOT ANSWER · TRIES AGAIN WITH THE NEXT REQUEST</div>
 				</div>
 				<button type="button" class="put" onclick={() => saves.putBack(f.key)}
@@ -51,8 +72,15 @@
 		padding: 12px var(--pad);
 	}
 	.what {
-		font: 500 14px var(--font-mono);
+		font: 500 14px/1.35 var(--font-mono);
 		letter-spacing: 0.04em;
+		/* A long title beside two button cells must not grow the band without limit. */
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		overflow: hidden;
+		overflow-wrap: anywhere;
 	}
 	.why {
 		font: 400 13px var(--font-mono);

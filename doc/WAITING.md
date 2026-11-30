@@ -119,8 +119,15 @@ fails:
   second failed field or tile does not take the first one's PUT BACK or RETRY
   (a failed BOOK COVER and SERIES COVER on one page are two; a cover's UNDO
   shares the key of the choice it undoes), and the bands stack
-  at the bottom, the newest where a lone band sits. The list is the app's, so
-  they survive leaving the screen that raised them;
+  at the bottom, the newest where a lone band sits. The stack keeps its order,
+  oldest first (the pad walks it top to bottom), and scrolls past 60dvh; when a
+  band lands that the stack did not hold before (a new failure, or a key that
+  failed again, which `saves.fail` moves to the end) it is scrolled to its end,
+  so the newest is in view. A RETRY or PUT BACK that only takes bands away, or
+  a redraw with the same newest band, leaves the scroll where the user put it.
+  A band's words take at most two lines (a long title is clamped), and the
+  whole line is still its alert's text and its `title`. The list is the app's,
+  so they survive leaving the screen that raised them;
 - a tile drawn again after a trip away draws the stored value with no mark --
   the page no longer holds the tap, and the mark means "this value is not
   stored", not "a save of this field failed";
