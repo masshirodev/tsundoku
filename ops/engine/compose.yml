@@ -3,7 +3,10 @@
 # (doc/EXTENSION-ENGINE.md), for DEVELOPMENT only: a live tsundoku is the
 # released bundle, whose launcher runs the bundle's own engine on 4590. This
 # one is on 4591, so both can run, and keeps its APKs apart from the live ones. Start it by hand:
-#   ENGINE_TOKEN=... docker compose -f ops/engine/compose.yml up -d
+#   ENGINE_TOKEN=... docker compose -f ops/engine/compose.yml up -d --build
+#
+# `--build` builds solver-net's small image (./solver-net), the network holder
+# the solver runs inside; it is rebuilt only when that folder changes.
 #
 # The engine's image is built from its repository, not pulled:
 #   docker build -t tsundoku-engine:local <a checkout of masshirodev/tsundoku-engine>
@@ -36,18 +39,62 @@ services:
     depends_on:
       - flaresolverr
 
+  # The network the solver's browser lives in. FlareSolverr fetches whole pages
+  # and runs their scripts, so a page a plugin names could otherwise reach the
+  # workstation (its gateway, LAN and tailnet addresses), the other containers
+  # and the LAN. This container owns the namespace: it writes rules into it
+  # that allow the internet and its own loopback and refuse every other range
+  # (solver-net/solver-net.sh, which says why each), and FlareSolverr joins it
+  # with no added capability. Development only: a release's solver is a plain
+  # process on the host's network (doc/NOVELS.md, "And a solve is the app's").
+  solver-net:
+    build: ./solver-net
+    image: tsundoku-solver-net:local
+    container_name: tsundoku-solver-net
+    restart: 'no'
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    security_opt: ['no-new-privileges:true']
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: 1
+    # Whatever answers in this namespace is published here: FlareSolverr's
+    # port, which the app reaches (below).
+    ports:
+      - 127.0.0.1:8193:8191
+    networks:
+      default:
+        # The engine still asks http://flaresolverr:8191/v1; the name is the
+        # namespace's, so it is this container's alias.
+        aliases: [flaresolverr]
+    # Healthy only once the rules read back from the kernel as written, so the
+    # solver below never runs in an open namespace.
+    healthcheck:
+      test: ['CMD', '/usr/local/bin/solver-net', 'check']
+      interval: 30s
+      timeout: 5s
+      retries: 1
+      start_period: 20s
+      start_interval: 1s
+
   flaresolverr:
     image: ghcr.io/flaresolverr/flaresolverr:v3.4.6
     container_name: tsundoku-flaresolverr
     restart: 'no'
+    # No network of its own: it lives in solver-net's namespace, under its
+    # rules, and starts only once they are in place. A namespace dies with
+    # the container that owns it, so when solver-net is restarted compose
+    # restarts this one too (`restart: true`) and it joins the new namespace.
+    network_mode: service:solver-net
+    depends_on:
+      solver-net:
+        condition: service_healthy
+        restart: true
     # The engine reaches it on the compose network, as http://flaresolverr:8191/v1,
     # which tsundoku sends as each call's cf-proxy-url. The app itself now solves
-    # a novel plugin's check too (doc/NOVELS.md), and it runs on the
-    # host, not in this network: publish the solver to 127.0.0.1 only, on 8193,
+    # a novel plugin's check too (doc/NOVELS.md), and it runs on the host, not in
+    # this network: solver-net publishes the solver to 127.0.0.1 only, on 8193,
     # never 8191, which the live release's own solver holds. A dev .env sets
     # NOVEL_SOLVER_URL=http://127.0.0.1:8193/v1 for it.
-    ports:
-      - 127.0.0.1:8193:8191
     environment:
       TZ: ${TZ:-UTC}
       LOG_LEVEL: info
