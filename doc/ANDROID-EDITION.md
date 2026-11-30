@@ -140,11 +140,15 @@ reaches the outside through the page that leads it. The web edition sends
 (`web/engine-port.js`). Here, the other end of that port is the app.
 
 - **The transport is `WebViewCompat.addWebMessageListener`.** It tells the app
-  each message's `sourceOrigin` and whether it came from the main frame. This
-  is the move [`ANDROID.md`](ANDROID.md), "Limits", already plans for the
-  pairing bridge (c549). `BridgeGuard.allowsMessage(origin, isMainFrame,
-known)` is built and tested but not yet called, and it is the rule here
-  too: only the app's own origin, main frame only.
+  each message's `sourceOrigin` and whether it came from the main frame. The
+  pairing bridge already runs on it (c549; [`ANDROID.md`](ANDROID.md), "The
+  bridge and its guard"): one listener for `"*"`, each message decided by
+  `BridgeMessages`, which refuses every sub-frame and asks
+  `BridgeGuard.allowsMessage(origin, isMainFrame, known)` of a main frame's
+  guarded call. That rule is the one here too, narrowed: only the app's own
+  origin, main frame only. A WebView without the listener falls back to the
+  JavaScript interface for pairing; the engine has no such fallback to offer,
+  so this edition needs a WebView that reports `WEB_MESSAGE_LISTENER`.
 - **The frame is the web edition's** (`web/engine-frame.js`): a request is
   text plus a base64 body, an answer is a status, headers and base64. The
   engine side and the network side would use the same frame, as they do in
