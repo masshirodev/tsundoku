@@ -163,9 +163,13 @@ reaches the outside through the page that leads it. The web edition sends
 
 ## The library on the phone, and the computer's
 
-**This is the owner's decision, and it is open** (c1191, "Android edition: is
-the phone's library its own, or the computer's?"). Three
-ways:
+**Decided by the owner on 2026-11-30** (c1191, "Android edition: is the
+phone's library its own, or the computer's?"): the app stays a wrapper as
+well. SERVERS lists the computers it knows plus a **LOCAL** entry, selected
+by default, which is the phone's own library (way 1 below); a server is a
+computer's library, as today. Sync (way 2) is not decided and is not needed
+for this. What LOCAL looks like in SERVERS and in the bar's server cell is a
+design question for the brief. The three ways that were weighed:
 
 1. **Its own library, as Mihon has.** The phone's database is the phone's,
    and the SERVERS list still opens a computer's library in the same app.
