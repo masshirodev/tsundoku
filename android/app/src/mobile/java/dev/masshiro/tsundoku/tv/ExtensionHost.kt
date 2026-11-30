@@ -22,7 +22,7 @@ import java.io.File
  * classes read by a class loader, with no dex2jar and no AndroidCompat. The
  * APKs are the ones in `files/extensions/`, put there by hand for the spike:
  * copied in from the app's external folder
- * (`Android/data/dev.masshiro.tsundoku.app/files/extensions/`), where
+ * (`Android/data/dev.masshiro.tsundoku.app.spike/files/extensions/`), where
  * `adb push` can reach without `run-as`. Never loaded from there: a folder
  * other apps may write is no place to load code from.
  */

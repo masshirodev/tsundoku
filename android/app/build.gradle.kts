@@ -96,6 +96,11 @@ android {
 	}
 
 	buildTypes {
+		// Spike (c1190): a debug build installs beside the released app (same
+		// application id, another signature) instead of refusing to.
+		debug {
+			applicationIdSuffix = ".spike"
+		}
 		release {
 			isMinifyEnabled = false
 			proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
