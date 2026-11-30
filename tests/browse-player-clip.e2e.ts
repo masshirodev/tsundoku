@@ -946,6 +946,41 @@ test('SAVE CLIP offers the MKV as kept and an MP4 with EN burned in, and saves e
 	expect((await mkv).suggestedFilename()).toBe('tsukiakari-no-ryokosha-ep05-001.mkv');
 });
 
+test('on a desktop whose browser can share a file, SAVE still downloads the MP4 and shares nothing', async ({
+	page
+}) => {
+	await page.addInitScript(() => {
+		const shared: unknown[] = [];
+		(window as unknown as { shared: unknown[] }).shared = shared;
+		// Desktop Chrome, Edge and Safari answer true for a video file.
+		Object.defineProperty(navigator, 'canShare', {
+			configurable: true,
+			value: (d: { files?: File[] }) => !!d.files?.length
+		});
+		Object.defineProperty(navigator, 'share', {
+			configurable: true,
+			value: async (d: { files?: File[] }) => {
+				shared.push((d.files ?? []).map((f) => f.name));
+			}
+		});
+	});
+	await open(page);
+	const id = await keepOneToThree(page);
+	const sheet = await saveSheet(page, id);
+	await sheet.getByRole('radio', { name: /MP4 · SUBTITLES BURNED IN/ }).click();
+	await sheet
+		.getByRole('radiogroup', { name: 'Burn in' })
+		.getByRole('radio', { name: 'NONE' })
+		.click();
+	const download = page.waitForEvent('download', { timeout: 60_000 });
+	await sheet.getByRole('button', { name: /^SAVE .*\.MP4$/ }).click();
+	expect((await download).suggestedFilename()).toBe('tsukiakari-no-ryokosha-ep05-001.mp4');
+	await expect(sheet).toContainText('SAVED · TSUKIAKARI-NO-RYOKOSHA-EP05-001.MP4');
+	expect(await page.evaluate(() => (window as unknown as { shared: unknown[] }).shared)).toEqual(
+		[]
+	);
+});
+
 test('a hidden series’ MP4 is the same 404 as its copy', async ({ page }) => {
 	await open(page);
 	const id = await keepOneToThree(page);

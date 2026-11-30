@@ -567,9 +567,11 @@ same switch.
   track and its real size, saved by the copy's own `?save=1`; and **MP4 ·
   SUBTITLES BURNED IN**, made on the workstation when asked ("The MP4"), with
   **BURN IN** offering the clip's own subtitle tracks and NONE, and SAVE
-  naming the file `toudai-no-mukou-ep07-1204.mp4` (`copyName`). On a phone,
-  where the browser can share a file, the MP4 goes to the share sheet;
-  anywhere else it downloads.
+  naming the file `toudai-no-mukou-ep07-1204.mp4` (`copyName`). On a phone or
+  a tablet, where the browser can share a file, the MP4 goes to the share
+  sheet; on a desktop (`desktop`, a fine pointer from 1024px) it downloads even
+  though Chrome, Edge and Safari there say they could share it, and so it does
+  anywhere a browser cannot.
 
 ## The way back to a clip
 

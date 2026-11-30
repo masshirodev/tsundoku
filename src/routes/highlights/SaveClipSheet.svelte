@@ -2,6 +2,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { focusScope } from '$lib/focus';
+	import { desktop } from '$lib/device.svelte';
 	import { clock, copyName, sizeWord, type Highlight } from '$lib/library/highlights';
 	import type { ExportFacts, ExportFailure } from '$lib/server/highlights/export';
 
@@ -118,9 +119,13 @@
 		}
 	}
 
-	/** To the share sheet where it takes a file (a phone), else a download. */
+	/**
+	 * To the share sheet off the desktop, where it takes a file (a phone, a
+	 * tablet), else a download. Desktop Chrome, Edge and Safari say they can
+	 * share a video file too, and there SAVE must still save it.
+	 */
 	async function hand(file: File) {
-		if (navigator.canShare?.({ files: [file] })) {
+		if (!desktop.current && navigator.canShare?.({ files: [file] })) {
 			try {
 				await navigator.share({ files: [file], title: file.name });
 				toShare = null;
