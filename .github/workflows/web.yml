@@ -1,0 +1,126 @@
+# Builds tsundoku's web edition and puts it on https://tsundoku.lt
+# (doc/WEB-EDITION.md, "Deploying"; card c1199).
+#
+# Dispatched by hand only, never on a push: a deploy publishes to everyone who
+# opens tsundoku.lt, and each one is the owner's call. `gh workflow run web.yml`
+# (optionally `-f engine_ref=<sha>`), or Actions › web › Run workflow.
+#
+# The engine's slim browser jar is built here from tsundoku-engine at the ref
+# asked for (main by default), with that repository's own script and JDK 21
+# container, so every deploy says which engine commit it carries; the engine's
+# CI keeps the jar only as an expiring artifact another repository can't read.
+#
+# The deploy key is locked on the server (authorized_keys, `restrict` and
+# `command="rrsync -wo ..."`) to writing the one folder the edition is served
+# from: no shell, no reads, nothing else. The destination names that folder
+# (public/), never a bare `host:`, which without the lock would be the home
+# directory (2026-11-03, Masshiro c60). It is the website's server, so the host
+# key, the target and the port are the website's secrets; only the key is the
+# edition's own.
+name: web
+
+on:
+  workflow_dispatch:
+    inputs:
+      engine_ref:
+        description: tsundoku-engine commit, tag or branch to build the engine from
+        required: false
+        default: main
+
+permissions:
+  contents: read
+
+# One deploy at a time; a second dispatch waits for the first.
+concurrency:
+  group: web
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      # package.json links kotoba as ../kotoba, so the two check out side by side.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tsundoku
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: masshirodev/kotoba
+          path: kotoba
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: masshirodev/tsundoku-engine
+          ref: ${{ inputs.engine_ref }}
+          path: tsundoku-engine
+
+      # The Gradle cache grows to gigabytes and makes a second build minutes faster.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle
+          key: gradle-${{ hashFiles('tsundoku-engine/gradle/**', 'tsundoku-engine/**/*.gradle.kts', 'tsundoku-engine/gradle.properties') }}
+          restore-keys: gradle-
+      - name: Engine (slim browser jar)
+        working-directory: tsundoku-engine
+        env:
+          GRADLE_CACHE: ${{ runner.temp }}/gradle
+        run: |
+          scripts/test.sh :browser:slimJar
+          test -s browser/build/libs/engine-browser.jar
+          echo "engine: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.16.0
+      - run: yarn install --frozen-lockfile
+        working-directory: kotoba
+      - run: yarn install --frozen-lockfile
+        working-directory: tsundoku
+
+      # The token and login are set to prove the build ignores them: it renders
+      # its fallback page with the build machine's environment, and the web
+      # edition has no sign-in (doc/WEB-EDITION.md, "The build").
+      - name: Build
+        working-directory: tsundoku
+        env:
+          TSUNDOKU_ENGINE_JAR: ${{ github.workspace }}/tsundoku-engine/browser/build/libs/engine-browser.jar
+          TSUNDOKU_TOKEN: a-token-the-web-edition-must-ignore
+          TSUNDOKU_LOGIN: password
+        run: |
+          yarn run build:web
+          test -s build-web/index.html
+          test -s build-web/boot.js
+          test -s build-web/service-worker.js
+          test -s build-web/engine/engine-browser.jar
+          echo "tsundoku: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Deploy
+        working-directory: tsundoku
+        env:
+          WEB_DEPLOY_KEY: ${{ secrets.WEB_DEPLOY_KEY }}
+          SITE_KNOWN_HOSTS: ${{ secrets.SITE_KNOWN_HOSTS }}
+          SITE_DEPLOY_TARGET: ${{ secrets.SITE_DEPLOY_TARGET }}
+          SITE_SSH_PORT: ${{ secrets.SITE_SSH_PORT }}
+        # --delay-updates and --delete-delay swap the new build in at the end,
+        # so a visitor mid-deploy gets one build or the other. Removing the old
+        # build's files is safe: an open tab keeps the build it runs in its own
+        # cache until it moves (doc/WEB-EDITION.md, "A new build").
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$WEB_DEPLOY_KEY" > ~/.ssh/web
+          chmod 600 ~/.ssh/web
+          printf '%s\n' "$SITE_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          rsync -rlz --delete-delay --delay-updates --checksum \
+            -e "ssh -p $SITE_SSH_PORT -i ~/.ssh/web -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts" \
+            build-web/ "$SITE_DEPLOY_TARGET:public/"
+          rm -f ~/.ssh/web
+
+      - name: Answers
+        run: |
+          for i in 1 2 3 4 5 6; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' https://tsundoku.lt/boot.js) && [ "$code" = 200 ] && break
+            sleep 10
+          done
+          test "$code" = 200
+          curl -sf -o /dev/null https://tsundoku.lt/
+          echo "live: https://tsundoku.lt" >> "$GITHUB_STEP_SUMMARY"

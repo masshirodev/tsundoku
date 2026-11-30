@@ -1234,6 +1234,53 @@ PERSIST made no difference beyond the noise over three runs. MEMORY was
 faster, and is ruled out: a tab closed mid-commit could leave the library
 corrupt. So the setting stays, and the count is what is watched.
 
+## Deploying
+
+The edition is served at **https://tsundoku.lt** from the VPS, as static files:
+the app's server runs in each visitor's own tab, so the host only hands out
+the build (card c1199, 2026-11-30).
+
+**A deploy is the owner's call, every time.** `.github/workflows/web.yml` runs
+only when dispatched (`gh workflow run web.yml`, or Actions › web › Run
+workflow), never on a push: it publishes to everyone who opens tsundoku.lt.
+It:
+
+1. builds tsundoku-engine's slim browser jar from the ref asked for
+   (`-f engine_ref=<sha>`, `main` by default) with that repository's own
+   `scripts/test.sh :browser:slimJar` and JDK 21 container, since the
+   engine's CI keeps the jar only as an expiring artifact another repository
+   can't read;
+2. builds `yarn run build:web` with `TSUNDOKU_ENGINE_JAR` pointing at it
+   (and `TSUNDOKU_TOKEN` / `TSUNDOKU_LOGIN` set, to prove the build ignores
+   them), and checks the shell, `boot.js`, the service worker and the jar
+   are there; the run's summary names both commits;
+3. rsyncs `build-web/` to `public/` with `--delete-delay --delay-updates`, so
+   a visitor mid-deploy gets one build or the other, and reads
+   https://tsundoku.lt/boot.js back.
+
+Removing the old build's files at the end is safe: an open tab keeps the
+build it runs in its own cache until it moves ("A new build").
+
+**The server's side** is in the homelab repository on the VPS
+(`caddy/Caddyfile`, `caddy/README.md`):
+
+- **The key.** `WEB_DEPLOY_KEY` (a repository secret) is used for nothing
+  else, and `~/.ssh/authorized_keys` forces it through
+  `rrsync -wo /home/masshiro/sites/tsundoku-web`: it writes that folder and
+  can't open a shell or read anything. The destination is always `public/`,
+  never a bare `host:`. It is the website's server, so the host key, the
+  target and the port are the website's secrets (`doc/WEBSITE.md`, "Deploy").
+- **The site block.** `tsundoku.lt` serves `/srv/sites/tsundoku-web/public`
+  (the folder mounted read-only), `_app/immutable/` cached for a year and
+  everything else revalidated (`index.html`, `boot.js`, the workers, the
+  engine jar and `_app/version.json` are how a tab learns of a new build),
+  a deep link answered with `index.html` (`try_files`), and
+  `www.tsundoku.lt` redirected. It is not the website's `static_site`
+  snippet: that CSP would stop the edition, which runs WebAssembly, workers
+  (one from a `data:` URL, `web/script-sandbox.js`) and CheerpJ from its CDN.
+  So there is **no Content-Security-Policy yet**; one fitted to the edition is
+  its own card.
+
 ## Starting, and when it cannot
 
 What a tab shows from the first byte until the app opens, and in place of the
