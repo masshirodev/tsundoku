@@ -55,6 +55,14 @@ class LocalActivity : ComponentActivity() {
 	private val resultsFile by lazy { File(filesDir, "spike-results.txt") }
 	private var lastBoot = ""
 	private var bridgeMeasured = false
+	private var reloadedForBuild = false
+
+	/** The build this APK carries (build-web's `_app/version.json`). */
+	private val apkBuild by lazy {
+		runCatching {
+			JSONObject(assets.open("web/_app/version.json").bufferedReader().readText()).getString("version")
+		}.getOrDefault("")
+	}
 	private val network = java.util.concurrent.Executors.newFixedThreadPool(6)
 
 	companion object {
@@ -148,7 +156,36 @@ class LocalActivity : ComponentActivity() {
 				lastBoot = boot
 				if (boot.isNotEmpty() && boot != "null") record("boot '$boot' at ${since()} ms")
 			}
-			if (boot == "ready") waitForApp() else main.postDelayed(::watchBoot, 50)
+			if (boot == "ready") checkBuild() else main.postDelayed(::watchBoot, 50)
+		}
+	}
+
+	/**
+	 * After an APK update, the first start runs the build the service worker
+	 * kept, not the one in the APK: a browser fetches a new worker only after
+	 * the old one has answered the page (doc/WEB-EDITION.md, "A new build").
+	 * The app knows which build it carries, so a stale one is dropped at once:
+	 * the worker unregistered (the library is in OPFS, not in its caches) and
+	 * the page loaded again, as a first visit.
+	 */
+	private fun checkBuild() {
+		web.evaluateJavascript("document.documentElement.dataset.webBuild || ''") { raw ->
+			val running = raw.trim('"')
+			if (running == apkBuild || apkBuild.isEmpty() || reloadedForBuild) {
+				record("build $running" + if (running == apkBuild) "" else " (the APK carries $apkBuild)")
+				waitForApp()
+				return@evaluateJavascript
+			}
+			reloadedForBuild = true
+			record("stale build $running, the APK carries $apkBuild: dropping the service worker")
+			web.evaluateJavascript(
+				"navigator.serviceWorker.getRegistrations()" +
+					".then((rs) => Promise.all(rs.map((r) => r.unregister())))" +
+					".then(() => location.reload())",
+				null
+			)
+			lastBoot = ""
+			main.postDelayed(::watchBoot, 500)
 		}
 	}
 
@@ -187,7 +224,10 @@ class LocalActivity : ComponentActivity() {
 				return JSON.stringify({ bridge, total: Math.round(performance.now() - t), ext: JSON.parse(ext) });
 			})()
 				.catch((e) => JSON.stringify({ failed: String(e) }))
-				.then((r) => window.__tsundokuApp && window.__tsundokuApp.call('result', { data: r }));
+				// Without the app bridge (a build from before it), straight to the listener.
+				.then((r) => window.__tsundokuApp
+					? window.__tsundokuApp.call('result', { data: r })
+					: window.tsundokuNative.postMessage(JSON.stringify({ id: 0, op: 'result', data: r })));
 		""".trimIndent()
 		// evaluateJavascript does not wait for a promise: the page posts its
 		// answer back to the listener instead.
