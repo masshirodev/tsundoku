@@ -382,6 +382,7 @@ ${head('06 — ON A PHONE', 'OR A TABLET')}
 <div class="foot-cell"><span class="foot-head">POLYFORM NONCOMMERCIAL 1.0.0</span><span class="foot-text">Use it, change it and share it freely; don’t sell it.</span></div>
 <div class="foot-cell foot-made">MADE BY MASSHIRODEV</div>
 <div class="foot-cell"><span class="foot-head">HELP</span><span class="foot-text">${help}</span></div>
+<div class="foot-cell"><span class="foot-head">SUPPORT IT</span><span class="foot-text"><a href="https://ko-fi.com/masshirodev">Ko-fi</a> · <a href="https://github.com/sponsors/masshirodev">GitHub Sponsors</a></span></div>
 </footer>
 </body>
 </html>
