@@ -487,69 +487,83 @@ test('opened directly, IMPORT’s ← and a preview’s ← BACK each open their
 	expect(await entry(page)).toEqual(pick);
 });
 
-test('a back press while a run is followed lands on the pick screen: the progress poll does not take it over', async ({
-	page
-}) => {
-	const file = backupFile('app.mihon_2026-11-07_09-00.tachibk');
-	await page.goto('/');
-	await page.waitForLoadState('networkidle');
-	await follow(page, '/import');
-	await page.waitForURL(/\/import$/);
-	const pick = (await entry(page)).index;
-	await page.getByLabel('The backup file').setInputFiles(file);
-	await page.waitForURL(/\/import\/\d+$/);
-	const here = new URL(page.url()).pathname;
+test.describe('the progress view, left by its ←', () => {
+	// The service worker fetches a revisited page's data itself, where
+	// `page.route` cannot see it: blocked, the page's own polls and the back
+	// step's load are the ones answered and held here.
+	test.use({ serviceWorkers: 'block' });
 
-	// A run of three series ends before a poll can see it, so the page is told
-	// it is still going: every answer for this backup is its progress view, on
-	// its real row, and the page goes on polling as it does through a long run.
-	let polls = 0;
-	await page.route(
-		(url) => url.pathname === `${here}/__data.json`,
-		async (route) => {
-			polls++;
-			const res = await route.fetch();
-			const body = (await res.json()) as { nodes: ({ type: string; data: unknown[] } | null)[] };
-			const node = body.nodes.at(-1);
-			if (node?.type === 'data') {
-				const d = node.data;
-				const root = d[0] as Record<string, number>;
-				if (d[root.view] !== 'progress') {
-					d.push('progress', null);
-					d[0] = { view: d.length - 2, row: root.row, running: d.length - 1 };
+	test('a back press while a run is followed lands on the pick screen: the progress poll does not take it over', async ({
+		page
+	}) => {
+		const file = backupFile('app.mihon_2026-11-07_09-00.tachibk');
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		await follow(page, '/import');
+		await page.waitForURL(/\/import$/);
+		const pick = (await entry(page)).index;
+		await page.getByLabel('The backup file').setInputFiles(file);
+		await page.waitForURL(/\/import\/\d+$/);
+		const here = new URL(page.url()).pathname;
+
+		// A run of three series ends before a poll can see it, so the page is told
+		// it is still going: every answer for this backup is its progress view, on
+		// its real row, and the page goes on polling as it does through a long run.
+		let polls = 0;
+		await page.route(
+			(url) => url.pathname === `${here}/__data.json`,
+			async (route) => {
+				polls++;
+				const res = await route.fetch();
+				// The first line is the nodes; a streamed answer's chunks follow it.
+				const [first, ...rest] = (await res.text()).split('\n');
+				const body = JSON.parse(first) as { nodes: ({ type: string; data: unknown[] } | null)[] };
+				const node = body.nodes.at(-1);
+				if (node?.type === 'data') {
+					const d = node.data;
+					const root = d[0] as Record<string, number>;
+					if (d[root.view] !== 'progress') {
+						d.push('progress', null);
+						d[0] = { view: d.length - 2, row: root.row, running: d.length - 1 };
+					}
 				}
+				// A body of its own length: the real answer's headers would cut it short.
+				await route.fulfill({
+					status: res.status(),
+					contentType: res.headers()['content-type'],
+					body: [JSON.stringify(body), ...rest].join('\n')
+				});
 			}
-			await route.fulfill({ response: res, json: body });
-		}
-	);
-	await page.getByRole('button', { name: /^IMPORT \d+ SERIES →$/ }).click();
-	await expect(page.getByRole('heading', { name: /^Bringing in \d+ series\.$/ })).toBeVisible();
+		);
+		await page.getByRole('button', { name: /^IMPORT \d+ SERIES →$/ }).click();
+		await expect(page.getByRole('heading', { name: /^Bringing in \d+ series\.$/ })).toBeVisible();
 
-	// The pick screen's load is held across two poll ticks, which would each
-	// take the back step over (SvelteKit's invalidate cancels a navigation).
-	let release!: () => void;
-	const held = new Promise<void>((r) => (release = r));
-	let asked = false;
-	await page.route(
-		(url) => url.pathname === '/import/__data.json',
-		async (route) => {
-			asked = true;
-			await held;
-			await route.continue();
-		}
-	);
-	const back = page.locator('a.back').first();
-	await expect(back.locator('[data-back-word]')).toHaveText('BACK');
-	await back.click();
-	await page.waitForURL(/\/import$/);
-	await expect.poll(() => asked).toBe(true);
-	const during = polls;
-	await page.evaluate(() => new Promise((r) => setTimeout(r, 2500)));
-	test.info().annotations.push({ type: 'polls while held', description: String(polls - during) });
-	release();
+		// The pick screen's load is held across two poll ticks, which would each
+		// take the back step over (SvelteKit's invalidate cancels a navigation).
+		let release!: () => void;
+		const held = new Promise<void>((r) => (release = r));
+		let asked = false;
+		await page.route(
+			(url) => url.pathname === '/import/__data.json',
+			async (route) => {
+				asked = true;
+				await held;
+				await route.continue();
+			}
+		);
+		const back = page.locator('a.back').first();
+		await expect(back.locator('[data-back-word]')).toHaveText('BACK');
+		await back.click();
+		await page.waitForURL(/\/import$/);
+		await expect.poll(() => asked).toBe(true);
+		const during = polls;
+		await page.evaluate(() => new Promise((r) => setTimeout(r, 2500)));
+		test.info().annotations.push({ type: 'polls while held', description: String(polls - during) });
+		release();
 
-	await expect(page.getByLabel('The backup file')).toBeAttached();
-	await expect(page.getByRole('heading', { name: /^Bringing in/ })).toHaveCount(0);
-	await expect(page).toHaveURL(/\/import$/);
-	expect((await entry(page)).index).toBe(pick);
+		await expect(page.getByLabel('The backup file')).toBeAttached();
+		await expect(page.getByRole('heading', { name: /^Bringing in/ })).toHaveCount(0);
+		await expect(page).toHaveURL(/\/import$/);
+		expect((await entry(page)).index).toBe(pick);
+	});
 });

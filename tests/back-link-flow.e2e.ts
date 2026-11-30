@@ -454,7 +454,9 @@ test.describe('HELP in Portuguese', () => {
  * ← is drawn): a tap scrolls to its section and is no history entry.
  */
 test.describe('SETTINGS’ index, wide', () => {
-	test.use({ viewport: { width: 1280, height: 800 } });
+	// The service worker fetches a revisited page's data itself, where
+	// `page.route` cannot see it: blocked, the refresh case holds the page's own.
+	test.use({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
 
 	test('three section taps, then ← LIBRARY: one step to the library, and the browser’s back agrees', async ({
 		page
