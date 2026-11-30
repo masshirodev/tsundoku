@@ -13,6 +13,9 @@ dependencyResolutionManagement {
 	repositories {
 		google()
 		mavenCentral()
+		// Spike (c1190): Injekt, which Mihon extensions look their host's
+		// services up in, is published from JitPack only.
+		maven("https://jitpack.io")
 	}
 }
 

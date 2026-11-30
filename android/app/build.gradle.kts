@@ -75,6 +75,11 @@ android {
 		create("mobile") {
 			dimension = "form"
 			applicationId = "dev.masshiro.tsundoku.app"
+			// Spike (c1190): Mihon's floor. Below 24, D8 rewrites the host's
+			// interface default methods into helper classes, and an extension
+			// compiled against the real interfaces (kotlinx.serialization's
+			// GeneratedSerializer) fails with AbstractMethodError.
+			minSdk = 26
 			buildConfigField("String", "FORM", "\"mobile\"")
 		}
 	}
@@ -102,6 +107,12 @@ android {
 		buildConfig = true
 	}
 
+	// aapt's default pattern drops every folder starting with `_` (`<dir>_*`),
+	// which is SvelteKit's whole `_app/`. The rest of the default stays.
+	androidResources {
+		ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
+	}
+
 	compileOptions {
 		sourceCompatibility = JavaVersion.VERSION_17
 		targetCompatibility = JavaVersion.VERSION_17
@@ -111,6 +122,49 @@ android {
 		unitTests.isReturnDefaultValues = true
 	}
 }
+
+/*
+ * Spike (c1190, doc/ANDROID-EDITION.md): the web edition's build
+ * (`yarn run build:web`, in build-web/ beside this project) carried in the
+ * phone app's assets under web/, for LocalActivity to serve.
+ */
+val webAssets = layout.buildDirectory.dir("generated/webAssets")
+val syncWebAssets by tasks.registering(Sync::class) {
+	from(rootProject.file("../build-web"))
+	into(webAssets.map { it.dir("web") })
+}
+android.sourceSets.getByName("mobile").assets.srcDir(webAssets)
+
+/*
+ * Spike (c1190): Mihon's and Aniyomi's source API, as tsundoku-engine
+ * carries it (eu.kanade.tachiyomi), compiled against the real android.jar.
+ * Taken unchanged from the engine's checkout beside this one, except the
+ * six files that are the desktop's own: the network client (FlareSolverr,
+ * a temp-folder cache), the JavaScript engine (QuickJS on the JVM), the
+ * Cloudflare interceptor, the User-Agent interceptor (the client's wins on
+ * the desktop, the extension's on Android, as in Mihon), the Injekt module,
+ * and BuildConfig (which names the server's). The app has its own of each
+ * (src/mobile/java/eu/kanade/tachiyomi). Whether the rest compiles
+ * unchanged is what this answers: doc/ANDROID-EDITION.md, "Why the engine
+ * is native".
+ */
+val hostSources = layout.buildDirectory.dir("generated/hostSources")
+val syncHostSources by tasks.registering(Sync::class) {
+	from(rootProject.file("../../../tsundoku-engine/server/src/main/kotlin")) {
+		include("eu/**")
+		exclude(
+			"eu/kanade/tachiyomi/AppModule.kt",
+			"eu/kanade/tachiyomi/BuildConfig.kt",
+			"eu/kanade/tachiyomi/network/NetworkHelper.kt",
+			"eu/kanade/tachiyomi/network/JavaScriptEngine.kt",
+			"eu/kanade/tachiyomi/network/interceptor/CloudflareInterceptor.kt",
+			"eu/kanade/tachiyomi/network/interceptor/UserAgentInterceptor.kt"
+		)
+	}
+	into(hostSources)
+}
+android.sourceSets.getByName("mobile").kotlin.srcDir(hostSources)
+tasks.named("preBuild") { dependsOn(syncWebAssets, syncHostSources) }
 
 kotlin {
 	compilerOptions {
@@ -129,6 +183,27 @@ dependencies {
 	// WebViewAssetLoader: the app's own page is served at an https
 	// origin a message listener's origin rule can name, not from file://.
 	implementation("androidx.webkit:webkit:1.14.0")
+	// Spike (c1190): what Mihon extensions expect their host to provide.
+	// Versions are tsundoku-engine's (gradle/libs.versions.toml).
+	"mobileImplementation"("com.squareup.okhttp3:okhttp:5.3.2")
+	"mobileImplementation"("com.squareup.okhttp3:logging-interceptor:5.3.2")
+	"mobileImplementation"("com.squareup.okhttp3:okhttp-dnsoverhttps:5.3.2")
+	"mobileImplementation"("com.squareup.okhttp3:okhttp-brotli:5.3.2")
+	"mobileImplementation"("com.squareup.okhttp3:okhttp-zstd:5.3.2")
+	"mobileImplementation"("org.jsoup:jsoup:1.21.2")
+	"mobileImplementation"("io.reactivex:rxjava:1.3.8")
+	"mobileImplementation"("com.github.null2264.injekt:injekt-core:4135455a2a")
+	"mobileImplementation"("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+	"mobileImplementation"("org.jetbrains.kotlinx:kotlinx-serialization-json-okio:1.9.0")
+	"mobileImplementation"("org.jetbrains.kotlinx:kotlinx-serialization-protobuf:1.9.0")
+	"mobileImplementation"("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+	"mobileImplementation"("androidx.preference:preference-ktx:1.2.1")
+	"mobileImplementation"("com.fasterxml.jackson.core:jackson-annotations:2.18.3")
+	// QuickJS, as Mihon ships it: extensions call it directly, and
+	// JavaScriptEngine runs on it.
+	"mobileImplementation"("app.cash.quickjs:quickjs-android:0.9.2")
+	// Aniyomi's extension-run HttpServer.
+	"mobileImplementation"("org.nanohttpd:nanohttpd:2.3.1")
 	testImplementation("junit:junit:4.13.2")
 	// org.json for real in the JVM tests: android.jar's stubs return nothing.
 	testImplementation("org.json:json:20240303")
