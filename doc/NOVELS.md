@@ -116,8 +116,9 @@ a token or a session, which the host has neither of: the app, the engine
 (`ENGINE_TOKEN`, sent only to the engine's own address). **FlareSolverr does
 not.** It is upstream software with no authentication, listening on loopback,
 and anything that reaches it can have its browser fetch any address, the
-tailnet included. A token in front of it would not help: the port behind the
-token would still be open to the same loopback.
+tailnet included (only a public one, for the development solver: below). A
+token in front of it would not help: the port behind the token would still be
+open to the same loopback.
 
 Closing it takes isolation of the host's network at the operating system:
 a network namespace (`bwrap --unshare-net` with a filtered proxy,
@@ -127,6 +128,14 @@ Windows machines a release also runs on, so the app does not do it. On a
 workstation where plugins from an untrusted repository are installed, not
 running FlareSolverr (or running it in a container with no route to the host's
 network) is what keeps that way in shut.
+
+**The development solver's own network does not close this gap**, and is not
+meant to. `ops/engine/compose.yml` now runs FlareSolverr in a namespace with no
+route to the workstation (below), but it is still published on the host's
+loopback with no authentication: a plugin's raw socket from outside the vm
+context still reaches it at `127.0.0.1:8193` (`127.0.0.1:8191` in a release)
+and can still have it fetch any **public** address. What changed is only that
+its browser can no longer be sent home. A release's solver changed not at all.
 
 **And a solve is the app's, not the plugin's.** A plugin can ask for any host
 on the internet, so it can make the app solve a check for any public site it
@@ -141,7 +150,32 @@ can stop is the solver's own browser: it runs the page's scripts on the
 workstation, and a page a plugin names could have them reach a local address
 from inside that browser and send what they find to the internet themselves.
 A solve is the same visit, so page mode does not widen this; a solver in a
-container with no route to the host's network is what would close it.
+container with no route to the host's network is what closes it.
+
+**The development solver is in such a container now; a release's is not.**
+`ops/engine/compose.yml` runs FlareSolverr in the network namespace of a small
+holder container, `solver-net`, which writes rules into it before the solver
+may start: new connections may go to the internet and to the namespace's own
+loopback, and to no private, loopback, link-local, tailnet or other non-public
+range (the same list `public-ip.ts` refuses), and IPv6 is off
+([`EXTENSION-ENGINE.md`](EXTENSION-ENGINE.md), "The solver"). Measured with
+`scripts/probes/solver-reach.ts` (below): a page served to the solver asked the
+host by its LAN address, its tailnet address, the solver network's gateway and
+the address of every other Docker bridge that was up, asked the LAN's router,
+and asked `http://127.0.0.1:42143/`. With the compose file as it was before, the host saw
+connections on all six of its IPv4 addresses and the router answered (seven
+targets reached); with `solver-net`, three runs saw no connection on any of
+them, every request failed within about 25 ms, and the page's public control
+(`https://example.com/`) was answered each time. `127.0.0.1` there is the
+solver's own loopback, not the host's, so that one was never an answer, before
+or after: the routes home were the host's other addresses.
+
+**A release's FlareSolverr is not covered.** The launcher
+(`ops/release/launcher/plan.ts`) runs it as a plain process on `127.0.0.1:8191`,
+with the workstation's whole network in reach, and the workstation's live
+library is a release ([`SERVING.md`](SERVING.md)). So on the workstation this
+hole is as open as it was: what is isolated is the solver a development checkout
+starts by hand.
 
 `tests/novel-host.spec.ts`: a plugin answers each method through the host
 (filters' starting values included), and a hostile one fails to require `fs`,
@@ -443,6 +477,19 @@ NOVEL_SOLVER_URL=http://127.0.0.1:8193/v1 \
 
 A row that no longer matches is a measurement that has moved, not a bug: run
 the probe again before trusting it.
+
+`scripts/probes/solver-reach.ts` measures what the solver's own browser can
+reach of the workstation's network ("And a solve is the app's", above). It
+serves a page on the solver namespace's loopback, the attacker's best case for
+Chromium's local-network rules, has the solver load it, and counts the TCP
+connections the host saw on listeners of its own on each of its addresses (a
+LAN device and `127.0.0.1`, which it can't watch, are judged by what the page
+recorded). It exits 1 when anything was reached:
+
+```sh
+NOVEL_SOLVER_URL=http://127.0.0.1:8193/v1 \
+  node --experimental-strip-types scripts/probes/solver-reach.ts --repeat 3
+```
 
 ## Repositories and plugins
 
