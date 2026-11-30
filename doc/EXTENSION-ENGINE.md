@@ -21,7 +21,7 @@ lists every change from upstream and why, and how to follow upstream.
 | A release    | The bundle's own `engine/engine.jar`, run by the launcher with the bundle's JRE on `127.0.0.1:4590` (`ENGINE_PORT`). Under the data folder: its app directory `engine/app`, its APKs `engine/apks` (under each APK's SHA-256, its handle), `engine/prefs`, and its temporary files `engine/tmp` |
 | Development  | `ops/engine/compose.yml`: an image built from the fork, on `127.0.0.1:4591`, its APKs under `ENGINE_DATA`, started by hand. 4591, so it can run beside a release's engine                                                                                                                       |
 | The settings | `ENGINE_URL` and `ENGINE_TOKEN` in tsundoku's `.env` ([`SECRETS.md`](SECRETS.md))                                                                                                                                                                                                               |
-| The solver   | FlareSolverr beside the engine: the engine asks it through `cf-proxy-url`, the app through `NOVEL_SOLVER_URL` ("The solver", below). In a release it is an optional archive the launcher runs on `127.0.0.1:8191` once it has been unzipped                                                     |
+| The solver   | FlareSolverr beside the engine: the engine asks it through `cf-proxy-url`, the app through `NOVEL_SOLVER_URL` ("The solver", below). In a release it is an optional archive the launcher runs on `127.0.0.1:8191` once it has been unzipped. Development's has no route home                    |
 
 **In a release, the engine is the bundle's.** The launcher
 (`ops/release/launcher/plan.ts`) starts `engine/engine.jar` with the bundle's
@@ -50,8 +50,12 @@ compose file:
 
 ```sh
 docker build -t tsundoku-engine:local ../tsundoku-engine
-ENGINE_TOKEN=<the dev .env's> docker compose -f ops/engine/compose.yml up -d
+ENGINE_TOKEN=<the dev .env's> docker compose -f ops/engine/compose.yml up -d --build
 ```
+
+`--build` builds the solver's network holder (`ops/engine/solver-net/`, "The
+solver", below), a few megabytes of Alpine; compose rebuilds it only when that
+folder changes.
 
 Updating the fork in development: rebuild the image, then `up -d` again.
 Updating FlareSolverr: change its tag in the compose file.
@@ -118,6 +122,69 @@ belongs to a release's own solver (`ops/engine/compose.yml`); a development
 `.env` sets `NOVEL_SOLVER_URL=http://127.0.0.1:8193/v1`. The engine keeps
 reaching the same container as `http://flaresolverr:8191/v1` inside its
 network, so publishing changes nothing for it.
+
+### The development solver's network
+
+The solver's browser fetches whole pages and runs their scripts, so a page a
+plugin or an extension names could have it reach the workstation itself
+([`NOVELS.md`](NOVELS.md), "And a solve is the app's"). A Docker network alone
+can't prevent that: a bridge routes to the host through its gateway, and the
+host routes on to the LAN and the tailnet, while `internal: true` would cut the
+internet the solver needs. So in development the rules are inside the solver's
+own network namespace, and the host's firewall is not touched:
+
+- **`solver-net` owns the namespace, FlareSolverr joins it.** FlareSolverr has
+  `network_mode: service:solver-net` and no added capability. `solver-net` is a
+  small image built from `ops/engine/solver-net/` (a pinned Alpine with
+  `iptables` and `ip6tables`) with `NET_ADMIN` and nothing else; the rules go
+  there because FlareSolverr's image has no `iptables`, and because the
+  container that may rewrite them should not be the one running strangers'
+  pages.
+- **`solver-net` carries what the namespace answers to.** The `ports:` line
+  (`127.0.0.1:8193:8191`) is on it, and it joins the compose network with the
+  alias `flaresolverr`, so `http://flaresolverr:8191/v1` still resolves for the
+  engine, whose `depends_on` still names the solver.
+- **The rules** (`ops/engine/solver-net/solver-net.sh`, which comments each
+  range) are on the filter table's `OUTPUT` chain, for new connections only:
+  the namespace's own loopback is allowed (Docker's DNS at `127.0.0.11`, and
+  FlareSolverr itself), replies to connections that came in are allowed (the
+  engine's calls from the compose network and the app's through the published
+  port), and new connections to every IPv4 range `src/lib/server/public-ip.ts`
+  calls not public are refused: `10/8`, `172.16/12` and `192.168/16` (the LAN,
+  every Docker bridge and the host behind its gateway, the engine's own
+  network), `100.64/10` (the tailnet), `127/8` off loopback, `169.254/16`
+  (link-local, metadata services), and the reserved, multicast, documentation
+  and benchmarking ranges. They `REJECT` rather than drop, so a page's request
+  fails at once instead of holding the solver's page load until a timeout.
+  IPv6 is off in the namespace (a `sysctls:` line) and refused whole by
+  `ip6tables` behind it. Rules are added one by one and nothing is flushed:
+  Docker writes its DNS's DNAT rules into the same namespace (with nf_tables,
+  so Alpine's default `iptables` is the matching binary). Names still resolve:
+  Docker's DNS forwards from the host's side, so refusing the tailnet does not
+  refuse the tailnet's resolver.
+- **It fails closed.** `solver-net` exits non-zero if any rule can't be
+  written, and FlareSolverr starts only once `solver-net` is healthy, by a
+  healthcheck that reads the rules back from the kernel and wants every one, in
+  order, with nothing above them. With `NET_ADMIN` taken away, `solver-net`
+  exited 4 and FlareSolverr was created and never started. The health check
+  gates the start only: a running solver is not stopped if the check later
+  fails.
+- **A namespace lives and dies with its holder.** If `solver-net` stops, is
+  killed or is restarted by plain `docker restart`, FlareSolverr keeps running
+  in the old namespace with only its loopback: it reaches nothing and nothing
+  reaches it (`Network is unreachable` out, no answer on the port), and `docker
+compose up -d` does not mend that, since FlareSolverr is still running.
+  `docker compose restart solver-net` restarts FlareSolverr with it
+  (`depends_on`'s `restart: true`), and `docker compose restart flaresolverr`
+  rejoins a holder that came back on its own.
+
+`scripts/probes/solver-reach.ts` measures it ([`NOVELS.md`](NOVELS.md),
+"Measured live"): with these rules no connection reached any of the host's
+addresses or the LAN's router, and a public page still solved through
+`127.0.0.1:8193`. **A release's solver is not covered.** The launcher runs the
+bundle's FlareSolverr as a plain process on `127.0.0.1:8191`, with the
+workstation's whole network in reach, and the workstation's live library is a
+release ([`SERVING.md`](SERVING.md)).
 
 A first solve takes 20–45 s. The app checks the URL is on the internet
 (`net-guard.ts`) before the solver hears of it, asks once per host at a time,

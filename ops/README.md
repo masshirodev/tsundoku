@@ -11,7 +11,9 @@ folders are general, and three describe the author's own machines.
   `release/README.txt` is the README shipped inside a bundle, written for the
   person who installs it.
 - `engine/`: a compose file running the extension engine and FlareSolverr for
-  development (`doc/EXTENSION-ENGINE.md`).
+  development (`doc/EXTENSION-ENGINE.md`), the solver in a network namespace
+  with no route to the host's networks (`engine/solver-net/`). Development
+  only: a release's solver runs on the host's network.
 
 **This deployment's own**: they name one computer's paths, VM and SSH host,
 and are kept as a worked example, not as something to run unchanged:

@@ -27,6 +27,13 @@ app, and stops all three on a stop. It starts at boot without anyone logged in
 back ten seconds after it stops. At boot tailscaled may not be up yet; `serve`
 exits until it is, and the unit keeps trying (`StartLimitIntervalSec=0`).
 
+The release's FlareSolverr is a plain process on `127.0.0.1:8191`, with the
+workstation's whole network in reach: its browser runs the scripts of the
+pages it is sent, and nothing stops them asking the workstation, the LAN or
+the tailnet. Only the development solver (`ops/engine/compose.yml`) runs with
+no route home, so the live library this serves is not covered
+([`NOVELS.md`](NOVELS.md), "And a solve is the app's").
+
 ```sh
 # a release onto the workstation (after ops/release/smoke.sh passed it)
 ops/workstation/install-release.sh 2026.11.01.1
