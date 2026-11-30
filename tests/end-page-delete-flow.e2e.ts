@@ -7,13 +7,14 @@ import type { Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { E2E_TOKEN } from '../playwright.config';
 import { WHEEL_QUIET_MS } from '../src/lib/reader/reader';
-import { expect, test } from './fixtures';
+import { expect, readerReady, test } from './fixtures';
 import { revealOn } from './helpers/reveal';
 
 /**
  * DELETE on the reader's end page (doc/DELETING.md): the series screen's
  * own button and confirmation, then the library, from the paged end page, the
- * strip's and the novel's. Runs in tablet-portrait on a seeded database and an
+ * strip's and the novel's, its highlights line counted as the sheet opens, so
+ * a highlight made or deleted while reading is in it. Runs in tablet-portrait on a seeded database and an
  * OS port of its own, the `works-flow` arrangement, because it really deletes
  * series, which no spec on the shared seed can afford.
  */
@@ -30,8 +31,13 @@ const PORT = await new Promise<number>((resolve, reject) => {
 });
 const base = `http://localhost:${PORT}`;
 const dbPath = join(tmpdir(), `tsundoku-e2e-end-delete-${process.pid}.sqlite`);
+const libraryRoot = join(tmpdir(), `tsundoku-e2e-end-delete-empty-${process.pid}`);
+// Where a page kept as a highlight leaves its copy.
+const home = join(tmpdir(), `tsundoku-e2e-end-delete-home-${process.pid}`);
 const wipe = () => {
 	for (const suffix of ['', '-wal', '-shm']) rmSync(dbPath + suffix, { force: true });
+	rmSync(libraryRoot, { recursive: true, force: true });
+	rmSync(home, { recursive: true, force: true });
 };
 let server: ChildProcess | null = null;
 let db: Database.Database;
@@ -52,8 +58,8 @@ test.beforeAll(async () => {
 			DATABASE_PATH: dbPath,
 			TSUNDOKU_TOKEN: E2E_TOKEN,
 			TSUNDOKU_ANILIST: 'off',
-			LIBRARY_ROOT: join(tmpdir(), `tsundoku-e2e-end-delete-empty-${process.pid}`),
-			TSUNDOKU_HOME: join(tmpdir(), `tsundoku-e2e-end-delete-home-${process.pid}`)
+			LIBRARY_ROOT: libraryRoot,
+			TSUNDOKU_HOME: home
 		},
 		stdio: 'ignore'
 	});
@@ -244,6 +250,98 @@ test('the novel’s end page says what stays, deletes, and its highlight is kept
 	expect(
 		db.prepare(`SELECT series_id FROM highlights WHERE quote = 'kept words'`).get()
 	).toBeDefined();
+});
+
+/** A series' highlights as DELETE counts them: live ones, whatever reveal says. */
+const liveHighlights = (series: number) =>
+	(
+		db
+			.prepare(`SELECT COUNT(*) AS n FROM highlights WHERE series_id = ? AND deleted_at IS NULL`)
+			.get(series) as { n: number }
+	).n;
+
+const hlCell = (page: Page) => page.locator('footer[aria-label="Reader controls"] .cell.hl');
+const reader = (page: Page) => page.getByRole('banner', { name: 'Reader' });
+
+/** The image reader at an entry's last page, its controls up (as highlights-manga-flow brings them). */
+async function lastPageWithControls(page: Page, entry: number) {
+	await page.goto(`/read/${entry}?p=last`);
+	await readerReady(page);
+	await page.waitForLoadState('networkidle');
+	const vp = page.viewportSize()!;
+	await page.mouse.move(vp.width / 2, vp.height / 2);
+	await expect(async () => {
+		if (!(await reader(page).count())) await page.keyboard.press('Escape');
+		await expect(reader(page)).toBeVisible({ timeout: 1_000 });
+	}).toPass();
+}
+
+/** From the last page, the controls put away, one turn on (the seed's manga read R→L). */
+async function onToEnd(page: Page) {
+	await expect(async () => {
+		if (await reader(page).count()) await page.keyboard.press('Escape');
+		await expect(reader(page)).toHaveCount(0, { timeout: 1_000 });
+	}).toPass();
+	await page.keyboard.press('ArrowLeft');
+	await expect(endPage(page).getByText('END · LAST AVAILABLE')).toBeVisible();
+}
+
+test('a page highlighted while reading is counted when DELETE’s sheet opens', async ({ page }) => {
+	const title = 'Yofukashi no Uta';
+	const { id } = seriesOf(title)!;
+	// None when the reader loads, so the load's count has no row to draw (a
+	// repeat of this case starts from the same state).
+	db.prepare(`DELETE FROM highlights WHERE series_id = ?`).run(id);
+	expect(liveHighlights(id)).toBe(0);
+	await lastPageWithControls(page, lastEntry(id));
+	// The reader's own HIGHLIGHT, by its own fetch: no load runs again after it.
+	await hlCell(page).click();
+	await expect(hlCell(page)).toHaveText('✓ HIGHLIGHTED');
+	await expect.poll(() => liveHighlights(id)).toBe(1);
+	await onToEnd(page);
+
+	await endPage(page).getByRole('button', { name: 'DELETE', exact: true }).click();
+	const ask = askOf(page, title);
+	await expect(ask).toBeVisible();
+	await expect(ask.locator('[data-highlights-kept]')).toContainText('1 HIGHLIGHT IS KEPT');
+	await expect(ask.getByText('DELETE THEM TOO')).toBeVisible();
+	await ask.getByRole('button', { name: 'CANCEL', exact: true }).click();
+	await expect(ask).toHaveCount(0);
+	expect(seriesOf(title)).toBeDefined();
+});
+
+test('a highlight deleted while reading leaves DELETE’s sheet without the row', async ({
+	page
+}) => {
+	const title = 'Kusuriya no Hitorigoto';
+	const { id } = seriesOf(title)!;
+	const entry = lastEntry(id);
+	// Nothing kept or set aside before: a repeat of this case starts afresh.
+	db.prepare(`DELETE FROM highlights WHERE series_id = ?`).run(id);
+	// A highlight made through the reader, then a fresh load that counts it.
+	await lastPageWithControls(page, entry);
+	await hlCell(page).click();
+	await expect(hlCell(page)).toHaveText('✓ HIGHLIGHTED');
+	await expect.poll(() => liveHighlights(id)).toBe(1);
+	await lastPageWithControls(page, entry);
+	await expect(hlCell(page)).toHaveText('✓ HIGHLIGHTED');
+
+	// Deleted in the reader, from the page's own sheet.
+	await hlCell(page).click();
+	const sheet = page.getByRole('dialog', { name: 'Highlight' });
+	await sheet.getByRole('button', { name: 'DELETE' }).click();
+	await expect(sheet).toHaveCount(0);
+	await expect.poll(() => liveHighlights(id)).toBe(0);
+	await onToEnd(page);
+
+	await endPage(page).getByRole('button', { name: 'DELETE', exact: true }).click();
+	const ask = askOf(page, title);
+	await expect(ask).toBeVisible();
+	// The ask answered: the sheet's line is the count now, not the load's 1.
+	await expect(ask.locator('[data-highlights-kept]')).toHaveCount(0);
+	await expect(ask.getByText('DELETE THEM TOO')).toHaveCount(0);
+	await ask.getByRole('button', { name: 'CANCEL', exact: true }).click();
+	await expect(ask).toHaveCount(0);
 });
 
 test('a part of a Work deletes as the series screen does: the Work keeps its other parts', async ({

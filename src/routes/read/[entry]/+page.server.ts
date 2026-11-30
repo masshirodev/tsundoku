@@ -379,6 +379,24 @@ export const load: PageServerLoad = async ({ params, url, cookies }) => {
 
 export const actions: Actions = {
 	/**
+	 * The end page's DELETE, as its sheet opens: how many highlights the delete
+	 * would leave, counted now. The load's `deleteAsk` is read once, and the
+	 * readers make and delete highlights inside the mount by fetch, which no
+	 * load re-reads. An action, not a GET of its own, so the service worker
+	 * leaves it to the server and a web edition's tab answers it in-tab. The
+	 * series is found as the page finds it, so a hidden one is the same 404
+	 * with reveal off.
+	 */
+	deleteAsk: async ({ params, cookies }) => {
+		const reveal = isRevealed(cookies);
+		const row = getDb()
+			.prepare(`SELECT series_id FROM entries WHERE id = ?`)
+			.get(Number(params.entry)) as { series_id: number } | undefined;
+		const series = row ? seriesPage(row.series_id, reveal) : null;
+		if (!series) error(404, 'not found');
+		return { highlights: seriesHighlights(series.id, reveal).length };
+	},
+	/**
 	 * REMEMBER on the text reader's DIRECTION row: the series reads that
 	 * way from now on. The series is found as the page finds it, so a hidden
 	 * one is the same 404 with reveal off.
