@@ -119,16 +119,26 @@ its extensions:
 - **The `/image/` and `/video/` proxies**: bytes through the source's own
   client, with its interceptors, and the video proxy's manifest rewriting.
 
-**Can the engine's code be shared? The source API can.** The spike compiled
-tsundoku-engine's `eu.kanade.tachiyomi` tree (71 files, Mihon's and Aniyomi's
-source APIs, the request helpers and interceptors) against the real
-`android.jar`: 65 files compiled unchanged, and six are the desktop's own and
-have an Android version each ("The spike", below). What was not tried is the
-layer above it: the fork's routing (`EngineRoutes`) and its method dispatch
-(`MihonInvoker`), which turn the contract's calls into source calls. If they
-compile the same way, the three targets share one implementation of the
-contract and cannot drift apart; if not, the Android engine's dispatch is a
-second implementation, and the contract's tests have to run against both.
+**The engine's code is shared** (c1192, 2026-11-30). tsundoku-engine has an
+Android target (its `doc/FORK.md`, "The Android target"), and the phone app
+compiles the engine's own routes, dispatch (`EngineRoutes`, `DalvikHandler`,
+`MihonInvoker`), proxies and source APIs unchanged, from the engine's
+checkout beside this repository (the Gradle property `tsundoku.engine.dir`;
+the build fails, saying so, without one; a worktree finds it through
+`~/projects/worktrees/tsundoku-engine`, a link to the checkout). The Android
+target replaces only what is the desktop's: the dex2jar loader, the headless
+Chromium, the network client, the preference screen's AndroidCompat
+additions, and the listener. Its `AndroidEngine` is the browser target's
+`BrowserEngine` on the real Android, so the three targets answer the contract
+with one implementation.
+
+**How the server reaches it.** Inside the app, the tab hands the server
+worker an engine port whose other end is the app (`appEngine`,
+`web/app-bridge.js`), in the web edition's place for CheerpJ, and the engine
+is ready as the app starts (about 0.2–0.7 s on the emulator). Calls to the
+app are plain text, never JSON (`"<id>\u0001<op>\u0001<arg>…"`): JSON-escaping
+a megabyte of base64 made a round trip several times slower than the body
+itself.
 
 **Trust.** An extension loaded into the app runs with the app's permissions
 and can read its files, the library database included. That is Mihon's model
@@ -337,13 +347,25 @@ and the repository adds with its 1,723 listings. An extension then installs
 not answering: the native engine is not yet behind `ENGINE_URL`, which is
 the first step after the spike.
 
+**Cleanup before the app's engine merges** (c1192): the engine's sources are
+copied into the build by a Sync task, and Kotlin's incremental compilation
+once missed a file that task wrote (`AppInfo`, found as a
+`NoClassDefFoundError` at run time until a full rebuild); they should be
+registered as generated sources through AGP's variant API instead. An
+extension installed while the app had no engine keeps its failure until
+TRY AGAIN.
+
 **Not tried in the spike:** a source behind Cloudflare, image bytes through a
 source's own client (`/image/`), anime, a WebView extension, the engine's
 dispatch layer, and anything on a real phone.
 
 ## The order, after the spike
 
-1. The native engine and network, for manga.
+1. The native engine and network, for manga. **Done on the spike's branch
+   (c1192)**: Keiyoushi added, MangaDex installed, browsed with covers, a
+   series opened and a chapter read on tsundoku's own screens, on an
+   Android 14 emulator. Not yet merged: it waits on LOCAL in SERVERS (c1191)
+   and the cleanup below.
 2. Downloads to real files, and reading them offline.
 3. The local library beside SERVERS, as the owner decides above.
 4. Novels, then anime and video.
