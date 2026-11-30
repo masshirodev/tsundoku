@@ -680,6 +680,28 @@ made is lost to a restart without a word: the owner marks it again.
 - **Leaving or NEXT** does not stop a job; `/highlights` says KEEPING until it is
   made. A series hidden while its clip is cut is hidden in the row (read at the
   end) and off the poll with reveal off.
+- **CLIP KEPT's band** (A7) reads `CLIP KEPT · 1:32 · EP. 7 · 12:04–13:36`, then
+  **NOTE**, then **OPEN →**, and stays 6 s while the controls are up (it waits
+  for them otherwise). **NOTE** opens a small sheet over the picture
+  (`ClipNoteSheet.svelte`, a copy of the page sheet's NOTE, not shared) with the
+  clip's note in a textarea, empty for a clip just made, and pauses the episode;
+  closing it plays the episode again only if it was playing when NOTE was
+  pressed. The note is saved by `PATCH /api/highlights/<id>` `{ note }` when the
+  field is left and on closing. A save that fails keeps the words in the sheet
+  and says NOTE NOT SAVED · IT STAYS HERE; closing again with nothing typed
+  since lets them go, so a workstation that is away cannot hold the episode. A
+  series hidden while the sheet is open answers that PATCH 404, which is the
+  same failure.
+- **The sheet is its own state, not the band's**, so the band's 6 s does not
+  take it. ✕, ESC, BACK and the scrim close it, saving first. A new KEEP's band
+  closes it at once, and NEXT or leaving the episode take it with the player;
+  in those three a note not yet saved is sent on the way out (`keepalive`) with
+  nobody to read the answer. While it is open every key is the note's: letters
+  (I, O, F among them), space, ENTER (a new line) and the four arrows reach the
+  textarea and none of the player's keys fire; ESC closes the sheet and does
+  nothing else (not the range, not the bar). On a phone held upright the sheet
+  rises from the foot of the screen over the marking row. A TV makes no clip,
+  so it has no band and no NOTE.
 
 ## Limits
 
@@ -697,9 +719,6 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   (its KEYS list leaves them out). Its layout is the owner's to choose.
 - **No MP4 with a track burned in.** SAVE CLIP saves the MKV. The clip lane
   ("Clips") is where an export would be made, and it is not built.
-- **No NOTE on CLIP KEPT's band** (Anime A7). OPEN → goes to the clip on
-  `/highlights`, where its note is; the small sheet over a paused picture is
-  not built.
 - **The open clip is not the player.** It is the stored copy in a `<video>`
   with its still, playing its MKV's default track only if the browser renders
   it; the player's picture and its subtitle renderer live in
