@@ -1,13 +1,14 @@
 # The Android edition (planned)
 
-**Nothing here is built, and nothing here is measured yet.** This document is
-the plan for turning the phone and tablet app into a self-contained reader in
-the way Mihon is one: the library on the phone, extensions running on the
-phone, and no computer needed. Today the app is a WebView around a server
-somewhere else ([`ANDROID.md`](ANDROID.md)). It was written on 2026-11-29,
-before any spike, so every claim about Android that has not been tried is
-marked as one to check. Update this document as each part is built or proven
-wrong.
+**Nothing here is built into the app yet. A spike has proven the plan on an
+emulator and on the Galaxy Z Fold6; the Pad 5 is still to try.** This document is the plan
+for turning the phone and tablet app into a self-contained reader in the way
+Mihon is one: the library on the phone, extensions running on the phone, and
+no computer needed. Today the app is a WebView around a server somewhere else
+([`ANDROID.md`](ANDROID.md)). It was written on 2026-11-29; the spike ran on
+2026-11-30 ("The spike", below). A claim about Android that has not been
+tried is still marked as one to check. Update this document as each part is
+built or proven wrong.
 
 The app keeps everything it does today. Its list of servers, pairing and its
 own updates stay. A local library is added beside them, not in their place.
@@ -112,19 +113,32 @@ its extensions:
 - **Loading.** Mihon loads extensions two ways: installed as packages of their
   own, or private, an APK kept in the app's storage and loaded through a class
   loader. Private fits tsundoku, which already downloads extension APKs from
-  its repositories and keeps them under their SHA-256. To check: since
-  Android 14, a file loaded as code must be read-only, so the app marks each
-  APK read-only before it loads it.
+  its repositories and keeps them under their SHA-256. Since Android 14, a
+  file loaded as code must be read-only, so the app marks each APK read-only
+  before it loads it (the spike does; loading a writable one was not tried).
 - **The `/image/` and `/video/` proxies**: bytes through the source's own
   client, with its interceptors, and the video proxy's manifest rewriting.
 
-**Worth finding out before writing it:** whether tsundoku-engine's routing
-(`EngineRoutes`, which the fork already moved out of the socket server for the
-browser target) and its method dispatch can become a module that the app
-depends on, compiled against the real `android.jar` instead of
-AndroidCompat's stubs. If it can, the three targets share one implementation
-of the contract and cannot drift apart. If it can't, the Android engine is a
-second implementation, and the contract's tests have to run against both.
+**The engine's code is shared** (c1192, 2026-11-30). tsundoku-engine has an
+Android target (its `doc/FORK.md`, "The Android target"), and the phone app
+compiles the engine's own routes, dispatch (`EngineRoutes`, `DalvikHandler`,
+`MihonInvoker`), proxies and source APIs unchanged, from the engine's
+checkout beside this repository (the Gradle property `tsundoku.engine.dir`;
+the build fails, saying so, without one; a worktree finds it through
+`~/projects/worktrees/tsundoku-engine`, a link to the checkout). The Android
+target replaces only what is the desktop's: the dex2jar loader, the headless
+Chromium, the network client, the preference screen's AndroidCompat
+additions, and the listener. Its `AndroidEngine` is the browser target's
+`BrowserEngine` on the real Android, so the three targets answer the contract
+with one implementation.
+
+**How the server reaches it.** Inside the app, the tab hands the server
+worker an engine port whose other end is the app (`appEngine`,
+`web/app-bridge.js`), in the web edition's place for CheerpJ, and the engine
+is ready as the app starts (about 0.2–0.7 s on the emulator). Calls to the
+app are plain text, never JSON (`"<id>\u0001<op>\u0001<arg>…"`): JSON-escaping
+a megabyte of base64 made a round trip several times slower than the body
+itself.
 
 **Trust.** An extension loaded into the app runs with the app's permissions
 and can read its files, the library database included. That is Mihon's model
@@ -153,17 +167,23 @@ reaches the outside through the page that leads it. The web edition sends
   text plus a base64 body, an answer is a status, headers and base64. The
   engine side and the network side would use the same frame, as they do in
   the tab.
-- **To measure in the spike:** base64 costs a third more bytes and at least
-  one copy each way. A reader that fetches a 1 MB page through it may be too
-  slow. If it is, the app answers image bytes on a reserved path of its own
-  origin through `shouldInterceptRequest` instead, and only the small calls go
-  over messages.
+- **Measured in the spike, on the emulator:** a small round trip takes
+  0.35–0.95 ms, and a 1 MB body as base64 (1.4 million characters, there and
+  back) 32–50 ms, once 124 ms on a fresh install. That is fast enough for
+  pages to go over messages. If a phone proves it is not, the app answers
+  image bytes on a reserved path of its own origin through
+  `shouldInterceptRequest` instead, and only the small calls go over
+  messages.
 
 ## The library on the phone, and the computer's
 
-**This is the owner's decision, and it is open** (c1191, "Android edition: is
-the phone's library its own, or the computer's?"). Three
-ways:
+**Decided by the owner on 2026-11-30** (c1191, "Android edition: is the
+phone's library its own, or the computer's?"): the app stays a wrapper as
+well. SERVERS lists the computers it knows plus a **LOCAL** entry, selected
+by default, which is the phone's own library (way 1 below); a server is a
+computer's library, as today. Sync (way 2) is not decided and is not needed
+for this. What LOCAL looks like in SERVERS and in the bar's server cell is a
+design question for the brief. The three ways that were weighed:
 
 1. **Its own library, as Mihon has.** The phone's database is the phone's,
    and the SERVERS list still opens a computer's library in the same app.
@@ -214,34 +234,142 @@ library is kept, its WebView can be years old (`minSdk` is 23 for old TV
 boxes), and the remote's ten-foot layout is already served from the
 computer. The Android edition is the `mobile` flavour's.
 
-## The spike: what it has to answer
+## The spike
 
-It is one card (c1190, "Spike: the web edition's build running inside the
-phone app's WebView, server and SQLite included"), and it decides whether the
-rest goes ahead. On the Galaxy Z
-Fold6 and the Xiaomi Pad 5 (LineageOS's own WebView), the two devices
-[`ANDROID.md`](ANDROID.md) already names:
+c1190 ("Spike: the web edition's build running inside the phone app's
+WebView, server and SQLite included") decides whether the rest goes ahead. Its
+code is on the branch `spike/android-edition` and never merges: a second
+launcher entry in the phone app, TSUNDOKU LOCAL (`LocalActivity`), that serves
+`build-web/` from the APK's assets, logs what it measures under the tag
+`tsundoku-spike`, and runs extensions natively (`ExtensionHost`). Its debug
+build is `dev.masshiro.tsundoku.app.spike`, so it installs beside the released
+app.
 
-1. **The web build served from the APK's assets** by `WebViewAssetLoader`,
-   with its service worker registered and in control. To check: a service
-   worker's own requests go through `ServiceWorkerControllerCompat`'s client,
-   not the WebView client's, so both have to serve the assets.
-2. **The server worker opens SQLite on OPFS** (`opfs-sahpool`, which needs a
-   dedicated worker's synchronous file handles), climbs every migration, and
-   still has the library after the app is closed and opened again.
-3. **How long until it is ready**, on a first start and a later one, beside
-   the desktop's 4.4 s and 1.2 s.
-4. **One round trip over the bridge**: a small call, and a 1 MB body, timed.
-5. **One Mihon extension, loaded privately**, answering its popular list
-   through the bridge.
+**Run on 2026-11-30, on an emulator only**: Android 14 (API 34, x86_64), its
+WebView 113.0.5672.136, 4 cores, 2 GB, and a software GPU. Every time below is
+from that emulator and says nothing yet about a phone; the Galaxy Z Fold6 and
+the Xiaomi Pad 5 (LineageOS's own WebView) are still to run it (c1190's
+steps). A failure in 1 or 2 would have been a no for this plan as written,
+since the server would then need another home, such as Node on Android.
 
-A failure in 1 or 2 is a no for this plan as written: the server would then
-need a different home, such as Node on Android, which is a much larger
-undertaking. Parts 3 to 5 decide speed, not whether it works.
+1. **The web build, served from the APK's assets, works**, service worker
+   included. It is served at `https://local.tsundoku.invalid` (`LocalSite`),
+   an origin of the app's own that can never resolve, so a request the app
+   misses fails instead of reaching a real host. Found on the way:
+   - The service worker's own requests go to
+     `ServiceWorkerControllerCompat`'s client, not the WebView client's, so
+     both answer them.
+   - Android's asset packager drops every folder whose name starts with `_`
+     (aapt's default `<dir>_*`), which is SvelteKit's whole `_app/`: 334 of
+     993 files reached the APK until the app set its own pattern.
+   - Nothing of `WebViewAssetLoader` is needed: the app answers the whole
+     host itself, falling back to `index.html` as `web/serve.js` does.
+2. **The server worker opens SQLite on OPFS**, climbs every migration, writes
+   (a shelf, through `?/newShelf`), and still has it after the app is killed
+   and started again, three times. `navigator.storage.persisted()` answers
+   false and the quota is 3.7 GB: the storage is the app's own data, cleared
+   with it or with an uninstall, so the web edition's KEPT row and its
+   "the browser may clear this" band are wrong here and must say so instead.
+3. **Ready in 4.4 s on a first start and 2.5–3.7 s on a later one**, counted
+   from the activity's creation, beside the desktop's 4.4 s and 1.2 s from a
+   tab's opening; the first screen is drawn 1.2–2.4 s after that. Most of a
+   later start, about 2 s, passes between loading the page and starting the
+   server, and where it goes is not yet known (the emulator's software GPU
+   may be most of it). Measure on a phone before optimising.
+4. **The bridge**: as "The bridge" says above, 0.35–0.95 ms a small call and
+   32–50 ms for 1 MB.
+5. **Three Mihon extensions run natively, end to end**, from
+   `files/extensions/`: their popular list, the first series' chapters
+   (through `getMangaUpdate`, as `MihonInvoker` asks for them; tachiyomix
+   1.6 extensions answer the old `getChapterList` with
+   `UnsupportedOperationException`), and one chapter's pages:
+
+   | Extension    | Load  | Popular     | Chapters       | Pages       |
+   | ------------ | ----- | ----------- | -------------- | ----------- |
+   | Weeb Central | 9 ms  | 32 in 1.4 s | 1,200 in 5.7 s | 57 in 0.4 s |
+   | MangaDex     | 94 ms | 20 in 0.7 s | 25 in 0.2 s    | 19 in 0.5 s |
+   | Mangahere    | 15 ms | 70 in 1.7 s | 422 in 3.4 s   | 19 in 2.8 s |
+
+   MangaDex is one extension with 62 sources; Mangahere's page list runs the
+   site's script in QuickJS. In CheerpJ each page of a site that an extension
+   parses took about 5 s ("Why the engine is native", above).
+
+**What a host needs to give extensions, found by running them** (each was a
+failure until it was there):
+
+- **Libraries Mihon's app ships**: OkHttp 5 with its Brotli, Zstd,
+  DNS-over-HTTPS and logging modules; jsoup; RxJava 1; Injekt (from JitPack);
+  kotlinx.serialization's JSON, its okio streams and ProtoBuf; coroutines;
+  androidx.preference; Jackson's annotations; NanoHTTPD (Aniyomi's
+  extension-run server); and `app.cash.quickjs:quickjs-android`, which
+  extensions call directly.
+- **Two interceptors, found by their class names.** Extensions refuse a
+  client without a `CloudflareInterceptor` and a `UserAgentInterceptor` in it
+  ("… must be present in default client"). The spike's Cloudflare one passes
+  every request through; the real one solves a challenge in a WebView, as
+  Mihon's does.
+- **Mihon's User-Agent rule, not the desktop's.** The engine's interceptor
+  puts the client's User-Agent over an extension's own, since tsundoku sends
+  one with every call. On Android, MangaDex then answered 403. Mihon lets an
+  extension's own stand and gives a request with none the WebView's.
+- **`minSdk` 26, as Mihon's.** Below 24 the build rewrites library
+  interfaces' default methods into helper classes, and an extension compiled
+  against the real interfaces fails (`AbstractMethodError` in
+  kotlinx.serialization's `GeneratedSerializer`). The TV flavour keeps 23;
+  only the phone flavour moves.
+- **The six files that are the desktop's own**, each with an Android version
+  in the spike: the network client (no FlareSolverr, its cache in the app's
+  cache folder), the JavaScript engine (QuickJS for Android), the two
+  interceptors above, the Injekt module, and `BuildConfig`. The other 65
+  compiled unchanged from the engine's checkout.
+
+**On the Galaxy Z Fold6** (2026-11-30: Android 17, WebView 157, on mobile
+data), one start of a process with the service worker already installed:
+
+- Ready in 1.2 s and the first screen at 1.8 s from the activity's creation,
+  where the emulator took 3–4 s: as fast as a desktop tab.
+- The bridge: 0.65 ms a small call, 29 ms for 1 MB.
+- Mangahere and MangaDex end to end, in the emulator's times or better
+  (Mangahere's popular list 1.3 s, its script-run page list 3.0 s; MangaDex
+  0.5–1.8 s a call).
+- **Weeb Central could not be reached**: "Unable to resolve host
+  weebcentral.com". Brazilian carriers block such sites in their DNS; the
+  same site answers at home. Mihon's answer is a DNS-over-HTTPS setting, and
+  the Android edition needs one too: OkHttp's DoH module is already in the
+  app.
+
+**The fetcher's place is the app's** (found on the phone, 2026-11-30). Adding
+Keiyoushi in the app failed: the address its README gives,
+`https://github.com/keiyoushi/extensions/raw/repo/index.pb`, redirects to
+`raw.githubusercontent.com`, and the redirect carries no cross-origin
+permission, so the WebView's own fetch refused it, where the web edition's
+fetcher extension would have carried it. The spike now sends the server's
+site requests to the app (`web/app-bridge.js`, numbered calls so several run
+at once; `NativeFetch`, OkHttp), answered in the web edition's text frame,
+and the repository adds with its 1,723 listings. An extension then installs
+(its APK is downloaded and kept), but browsing a source says the engine is
+not answering: the native engine is not yet behind `ENGINE_URL`, which is
+the first step after the spike.
+
+**Cleanup before the app's engine merges** (c1192): the engine's sources are
+copied into the build by a Sync task, and Kotlin's incremental compilation
+once missed a file that task wrote (`AppInfo`, found as a
+`NoClassDefFoundError` at run time until a full rebuild); they should be
+registered as generated sources through AGP's variant API instead. An
+extension installed while the app had no engine keeps its failure until
+TRY AGAIN.
+
+**Not tried in the spike:** a source behind Cloudflare, image bytes through a
+source's own client (`/image/`), anime, a WebView extension, the engine's
+dispatch layer, and anything on a real phone.
 
 ## The order, after the spike
 
-1. The native engine and network, for manga.
+1. The native engine and network, for manga. **Done on the spike's branch
+   (c1192)**: Keiyoushi added, MangaDex installed, browsed with covers, a
+   series opened and a chapter read on tsundoku's own screens, on an
+   Android 14 emulator. Not yet merged: it waits on LOCAL in SERVERS (c1191)
+   and the cleanup below.
 2. Downloads to real files, and reading them offline.
 3. The local library beside SERVERS, as the owner decides above.
 4. Novels, then anime and video.

@@ -15,6 +15,11 @@ lists every change from upstream and why, and how to follow upstream.
 
 ## Running it
 
+Besides the desktop jar and the web edition's browser target, the engine has
+an Android target, compiled into the phone app: the same routes and dispatch
+on the real Android ([`ANDROID-EDITION.md`](ANDROID-EDITION.md), "Why the
+engine is native"; the engine's `doc/FORK.md`, "The Android target").
+
 | Piece        | Where                                                                                                                                                                                                                                                                                           |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The fork     | The `tsundoku-engine` repository. Its `doc/FORK.md` lists every change from upstream and why                                                                                                                                                                                                    |
