@@ -1,7 +1,7 @@
 # The Android edition (planned)
 
 **Nothing here is built into the app yet. A spike has proven the plan on an
-emulator, and the real devices are still to try.** This document is the plan
+emulator and on the Galaxy Z Fold6; the Pad 5 is still to try.** This document is the plan
 for turning the phone and tablet app into a self-contained reader in the way
 Mihon is one: the library on the phone, extensions running on the phone, and
 no computer needed. Today the app is a WebView around a server somewhere else
@@ -304,6 +304,34 @@ failure until it was there):
   cache folder), the JavaScript engine (QuickJS for Android), the two
   interceptors above, the Injekt module, and `BuildConfig`. The other 65
   compiled unchanged from the engine's checkout.
+
+**On the Galaxy Z Fold6** (2026-11-30: Android 17, WebView 157, on mobile
+data), one start of a process with the service worker already installed:
+
+- Ready in 1.2 s and the first screen at 1.8 s from the activity's creation,
+  where the emulator took 3–4 s: as fast as a desktop tab.
+- The bridge: 0.65 ms a small call, 29 ms for 1 MB.
+- Mangahere and MangaDex end to end, in the emulator's times or better
+  (Mangahere's popular list 1.3 s, its script-run page list 3.0 s; MangaDex
+  0.5–1.8 s a call).
+- **Weeb Central could not be reached**: "Unable to resolve host
+  weebcentral.com". Brazilian carriers block such sites in their DNS; the
+  same site answers at home. Mihon's answer is a DNS-over-HTTPS setting, and
+  the Android edition needs one too: OkHttp's DoH module is already in the
+  app.
+
+**The fetcher's place is the app's** (found on the phone, 2026-11-30). Adding
+Keiyoushi in the app failed: the address its README gives,
+`https://github.com/keiyoushi/extensions/raw/repo/index.pb`, redirects to
+`raw.githubusercontent.com`, and the redirect carries no cross-origin
+permission, so the WebView's own fetch refused it, where the web edition's
+fetcher extension would have carried it. The spike now sends the server's
+site requests to the app (`web/app-bridge.js`, numbered calls so several run
+at once; `NativeFetch`, OkHttp), answered in the web edition's text frame,
+and the repository adds with its 1,723 listings. An extension then installs
+(its APK is downloaded and kept), but browsing a source says the engine is
+not answering: the native engine is not yet behind `ENGINE_URL`, which is
+the first step after the spike.
 
 **Not tried in the spike:** a source behind Cloudflare, image bytes through a
 source's own client (`/image/`), anime, a WebView extension, the engine's
