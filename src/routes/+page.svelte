@@ -64,7 +64,7 @@
 	import { langCode } from '$lib/library/editions';
 	import SeriesSheet from './SeriesSheet.svelte';
 	import SelectionBar from './search/SelectionBar.svelte';
-	import { plainHideOrUnhide, workAnswer, workBand } from './search/bar-answers';
+	import { endsSelect, workAnswer, workBand } from './search/bar-answers';
 	import PersonView from './PersonView.svelte';
 	import TagChip from '$lib/components/controls/TagChip.svelte';
 	import { tagHref } from '$lib/library/links';
@@ -1082,17 +1082,17 @@
 			else await update();
 		};
 	/**
-	 * The bar's bulk forms: the answer lands in `form`. A plain HIDE or UNHIDE
-	 * that succeeded ends SELECT, as on `/search` (`plainHideOrUnhide`); the
-	 * band a HIDE that took a Work answers is drawn from `latest`, which ending
-	 * SELECT leaves alone. FAV, a rating and the rest keep the ticks, and so
-	 * does a refusal, drawn over the bar.
+	 * The bar's bulk forms: the answer lands in `form`. A plain HIDE or UNHIDE,
+	 * or the UNHIDE of a Work's part (`?/showAll`), that succeeded ends SELECT,
+	 * as on `/search` (`endsSelect`); the band a HIDE or that UNHIDE answers is
+	 * drawn from `latest`, which ending SELECT leaves alone. FAV, a rating and
+	 * the rest keep the ticks, and so does a refusal, drawn over the bar.
 	 */
-	const keepAfterBulk: SubmitFunction = ({ submitter }) => {
-		const plain = plainHideOrUnhide(submitter);
+	const keepAfterBulk: SubmitFunction = ({ submitter, action }) => {
+		const ends = endsSelect(submitter, action);
 		return async ({ result, update }) => {
 			await update({ reset: false });
-			if (plain && result.type === 'success') stopSelecting();
+			if (ends && result.type === 'success') stopSelecting();
 		};
 	};
 	/** GROUP AS A WORK's own answer, in the words `/search` uses too (`workBand`). */

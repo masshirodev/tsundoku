@@ -361,7 +361,9 @@ though it is not drawn there.
   the client sends them in chunks of that; the cards come from the first
   10,000 tiles.
 - **What ends SELECT** (and drops it): the bar's ✕, on the library or the
-  search; GROUP's, HIDE's and DELETE's own success (`ondone`); a reload; and
+  search; GROUP's, HIDE's and DELETE's own success (`ondone`); the success of
+  the bar's plain HIDE or UNHIDE and of UNHIDE on a Work's part (`?/showAll`,
+  `endsSelect`), the same on both pages; a reload; and
   leaving the library and the search for any other screen (a series screen, a
   Work, settings, a sidebar link other than a shelf) and coming back. ESC does
   not end SELECT on the library (a Sheet's ESC closes the sheet; see
@@ -448,7 +450,7 @@ SvelteKit applies an answer only to the page it belongs to (`GroupSheet`'s own
 | HIDE/UNHIDE (no Work)         | `form`, re-read; **SELECT ends**                              | re-read; **SELECT ends**, as on the library                                                     |
 | HIDE on a Work's part         | the HIDE sheet; the band with UNDO; SELECT ends               | the same sheet; `/search`'s own band with UNDO; SELECT ends                                     |
 | A plain HIDE that took a Work | `?/bulk` answers `hideFacts`; the band with UNDO; SELECT ends | the same answer read here: `/search`'s own band with UNDO; no sheet; SELECT ends                |
-| UNHIDE a Work's part          | `?/showAll`, band; SELECT stays                               | band; SELECT ends                                                                               |
+| UNHIDE a Work's part          | `?/showAll`, band with UNDO; SELECT ends                      | band; SELECT ends                                                                               |
 | FOLD                          | `?/fold` redirects to the review                              | the same redirect                                                                               |
 | REFRESH                       | the band over the bar; SELECT stays                           | the same band; SELECT stays                                                                     |
 | DELETE                        | the sheet; SELECT ends                                        | the same sheet; SELECT ends                                                                     |
@@ -474,11 +476,12 @@ page's, and goes with ✕ and with leaving. A Work made with reveal on is not
 named again once the page has read reveal off. DELETE's sheet carries its own
 answer.
 
-A plain HIDE or UNHIDE (the bar's own cells, `plainHideOrUnhide`) ends SELECT
-on both pages once it succeeds, and the band a HIDE that took a Work answers
-stays up after it; a refusal keeps the selection. UNHIDE of a Work's part
-(`?/showAll`) ends it on the search and leaves it on the library, where only
-the plain cells end it.
+A plain HIDE or UNHIDE (the bar's own cells), and UNHIDE of a Work's part
+(`?/showAll`), which is the same UNHIDE cell to the user, end SELECT on both
+pages once they succeed: both pages ask one rule, `endsSelect` in
+`src/routes/search/bar-answers.ts`, so the one bar behaves the same on each.
+The band a HIDE that took a Work, or that UNHIDE, answers stays up after it,
+with its UNDO; a refusal keeps the selection.
 
 ← after an action carries the ids back and posts nothing; a selection carried
 back acts on those same ids (`tests/search-bulk-flow.e2e.ts`).

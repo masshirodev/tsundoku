@@ -66,3 +66,13 @@ export function plainHideOrUnhide(submitter: HTMLElement | null | undefined): bo
 		(submitter.value === 'hide' || submitter.value === 'unhide')
 	);
 }
+
+/**
+ * Whether the bar's submit, once it succeeds, ends SELECT: a plain HIDE or
+ * UNHIDE, and the UNHIDE of a Work's part (`?/showAll`), which is the same
+ * UNHIDE cell to the user. One bar is drawn on the library and on `/search`,
+ * so both pages ask this one rule and it behaves the same on each.
+ */
+export function endsSelect(submitter: HTMLElement | null | undefined, action: URL): boolean {
+	return plainHideOrUnhide(submitter) || new URLSearchParams(action.search).has('/showAll');
+}
