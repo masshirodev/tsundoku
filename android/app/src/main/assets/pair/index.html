@@ -19,12 +19,16 @@
 			 * CSS px and a tablet is wider. `data-form` is the layout (the TV's
 			 * frame, or the phone's and tablet's flow, split at 600 px);
 			 * `data-device` is the word the copy uses, from the screen's short
-			 * side, so a phone turned on its side is still a phone. No bridge
-			 * (this file opened in a browser) is the TV.
+			 * side, so a phone turned on its side is still a phone. The form is
+			 * read from the user agent the app sets (Form.kt's table:
+			 * `TsundokuApp/` on a phone or tablet, `TsundokuTV/` on a TV; the
+			 * contract `isTsundokuApp` reads), never from the bridge, whose
+			 * answer comes later on the message transport and would paint a
+			 * phone as a TV first. Anything else (this file opened in a
+			 * browser) is the TV.
 			 */
 			(function () {
-				var b = window.TsundokuTV;
-				var form = b && typeof b.form === 'function' ? b.form() : 'tv';
+				var form = /TsundokuApp\//i.test(navigator.userAgent) ? 'mobile' : 'tv';
 				var root = document.documentElement;
 				root.dataset.form = form === 'mobile' ? 'mobile' : 'tv';
 				var side = Math.min(screen.width || 0, screen.height || 0);
@@ -53,7 +57,10 @@
 
 			The bridge (`window.TsundokuTV`) gives the page the TV's own address,
 			a probe of a candidate, and the memory of the one that answered
-			(PairingBridge.kt). Everything else is this page.
+			(PairingBridge.kt). Everything else is this page. It speaks to it
+			through the small client at the top of the script below, a copy of
+			src/lib/app/bridge.ts: every read is awaited before the screen that
+			shows it draws.
 
 			The TV's list of servers (doc/ANDROID.md "Servers") reaches four of
 			these screens: the address screen as ADD A SERVER (#add), the added screen
@@ -971,7 +978,10 @@
 			</div>
 
 			<!-- The app's first screen. -->
-			<section class="screen" id="welcome">
+			<!-- Hidden until the script has read the bridge and routed: a launch
+			     that opens on another screen (#lost=, #connect=, #add) must not
+			     paint this one first. -->
+			<section class="screen" id="welcome" hidden>
 				<div class="safe welcome-head">
 					<h1 id="welcome-title">Read from the couch</h1>
 					<p>
@@ -1147,11 +1157,152 @@
 
 		<script>
 			/*
-			 * The bridge does what a file:// page cannot: its own address, a probe
-			 * of a candidate, and remembering the one that answered.
+			 * The bridge does what a page cannot: its own address, a probe of a
+			 * candidate, and remembering the one that answered. This is the page
+			 * client of src/lib/app/bridge.ts, copied, since this page ships in
+			 * the APK and cannot import it; tests/app-bridge-stub.ts drives both,
+			 * which is what keeps them one protocol (doc/ANDROID.md, "The bridge
+			 * and its guard"):
+			 *
+			 * - the message transport (`WebViewCompat.addWebMessageListener`): a
+			 *   call is `{id, method, args}`, its reply `{id, value}` matched by
+			 *   id; `send` carries no id and is answered nothing; a probe's
+			 *   answer is a push, `{kind: 'probe', origin, ok}`;
+			 * - the old JavaScript interface, which the app falls back to on a
+			 *   WebView without the listener: answered at once, its probe answers
+			 *   evaluated into `window.tsundokuProbe`;
+			 * - none (this file opened in a browser): `bridge` is null.
+			 *
+			 * A call nobody answers is null after CALL_TIMEOUT_MS, as the page
+			 * client's is.
 			 */
-			const bridge = window.TsundokuTV || null;
-			const DEFAULT_PORT = bridge ? bridge.defaultPort() : 42143;
+			const CALL_TIMEOUT_MS = 10000;
+			const bridge = (function () {
+				const b = window.TsundokuTV;
+				if (!b) return null;
+				const probeHeard = [];
+				if (typeof b.postMessage === 'function') {
+					const waiting = new Map();
+					let nextId = 1;
+					const received = (event) => {
+						let m;
+						try {
+							m = JSON.parse(event && event.data);
+						} catch {
+							return;
+						}
+						if (!m || typeof m !== 'object') return;
+						if (typeof m.id === 'number') {
+							const done = waiting.get(m.id);
+							if (!done) return;
+							waiting.delete(m.id);
+							done(typeof m.value === 'string' ? m.value : null);
+							return;
+						}
+						if (m.kind === 'probe' && typeof m.origin === 'string' && typeof m.ok === 'boolean')
+							for (const heard of probeHeard) heard(m.origin, m.ok);
+					};
+					if (typeof b.addEventListener === 'function') b.addEventListener('message', received);
+					else b.onmessage = received;
+					return {
+						call(method, ...args) {
+							const id = nextId++;
+							return new Promise((resolve) => {
+								const timer = setTimeout(() => {
+									waiting.delete(id);
+									resolve(null);
+								}, CALL_TIMEOUT_MS);
+								waiting.set(id, (value) => {
+									clearTimeout(timer);
+									resolve(value);
+								});
+								try {
+									b.postMessage(JSON.stringify({ id, method, args }));
+								} catch {
+									waiting.delete(id);
+									clearTimeout(timer);
+									resolve(null);
+								}
+							});
+						},
+						send(method, ...args) {
+							try {
+								b.postMessage(JSON.stringify({ method, args }));
+							} catch {
+								// A bridge that throws did nothing.
+							}
+						},
+						onProbe(heard) {
+							probeHeard.push(heard);
+						}
+					};
+				}
+				return {
+					call(method, ...args) {
+						try {
+							const v = typeof b[method] === 'function' ? b[method](...args) : null;
+							return Promise.resolve(v === undefined || v === null ? null : String(v));
+						} catch {
+							return Promise.resolve(null);
+						}
+					},
+					send(method, ...args) {
+						try {
+							if (typeof b[method] === 'function') b[method](...args);
+						} catch {
+							// A bridge that throws did nothing.
+						}
+					},
+					onProbe(heard) {
+						probeHeard.push(heard);
+						window.tsundokuProbe = (at, ok) => {
+							for (const h of probeHeard) h(at, ok);
+						};
+					}
+				};
+			})();
+			/*
+			 * tsundoku's own port (PairingBridge.DEFAULT_PORT): the address is
+			 * written out with it. A constant, not a read, so nothing waits on it.
+			 */
+			const DEFAULT_PORT = 42143;
+
+			/*
+			 * What the bridge says of this device, read once the page loads and
+			 * again on every hash change (a second launch), before the screen
+			 * that shows it draws: the list, the TV's own address, its prefix,
+			 * and its network. Refused or with no bridge, each is what a device
+			 * that knows nothing says.
+			 */
+			let LIST = [];
+			let own = '';
+			let PREFIX = '';
+			let NETWORK = '';
+			const listOf = (answer) => {
+				try {
+					const list = JSON.parse(answer);
+					return Array.isArray(list) ? list : [];
+				} catch {
+					return [];
+				}
+			};
+			async function readAll() {
+				if (!bridge) return;
+				const [list, address, prefix, network] = await Promise.all([
+					bridge.call('servers'),
+					bridge.call('tvAddress'),
+					bridge.call('prefix'),
+					bridge.call('network')
+				]);
+				LIST = listOf(list);
+				own = address || '';
+				PREFIX = prefix || '';
+				NETWORK = network || '';
+			}
+			/** The list again, after this page changed it (RENAME). */
+			async function readList() {
+				if (bridge) LIST = listOf(await bridge.call('servers'));
+			}
 			const screens = {
 				welcome: document.getElementById('welcome'),
 				address: document.getElementById('address'),
@@ -1193,19 +1344,11 @@
 
 			/* ---- the TV's servers ------------------------------------------------ */
 			/*
-			 * The list is the bridge's (Servers.kt), the one in use first. An
-			 * older bridge, or none (this file opened in a browser), has no list:
-			 * every screen then behaves as if there were one server.
+			 * The list is the bridge's (Servers.kt), the one in use first, as
+			 * readAll last read it. No bridge (this file opened in a browser)
+			 * has no list: every screen then behaves as if there were one server.
 			 */
-			function serverList() {
-				if (!bridge || typeof bridge.servers !== 'function') return [];
-				try {
-					const list = JSON.parse(bridge.servers());
-					return Array.isArray(list) ? list : [];
-				} catch {
-					return [];
-				}
-			}
+			const serverList = () => LIST;
 			const hostOf = (o) => String(o).replace(/^https?:\/\//i, '');
 			const known = (at) => serverList().find((s) => atOrigin(s.origin) === atOrigin(at)) || null;
 			const inUse = () => serverList()[0] || null;
@@ -1214,8 +1357,8 @@
 			/** Back to the library the TV was in: the server in use. */
 			function backToLibrary() {
 				const here = inUse();
-				if (!here || !bridge || typeof bridge.open !== 'function') return false;
-				bridge.open(here.origin);
+				if (!here || !bridge) return false;
+				bridge.send('open', here.origin);
 				return true;
 			}
 
@@ -1229,7 +1372,6 @@
 			/* What BACK means on this page, when it is not the app's to take. */
 			let backStep = null;
 			window.tsundokuBack = () => (backStep ? backStep() : false);
-			const own = bridge ? bridge.tvAddress() : '';
 			const prefixOf = (ip) => {
 				const parts = (ip || '').split('.');
 				return parts.length === 4 ? parts.slice(0, 3).join('.') + '.' : '';
@@ -1241,7 +1383,7 @@
 			 * A TV's bridge does nothing here.
 			 */
 			function showKeyboard() {
-				if (bridge && typeof bridge.keyboard === 'function') bridge.keyboard();
+				if (bridge) bridge.send('keyboard');
 			}
 
 			let lastOrigin = '';
@@ -1284,7 +1426,7 @@
 			let whole = false;
 
 			function fill() {
-				const prefix = (bridge ? bridge.prefix() : '') || '192.168.1.';
+				const prefix = PREFIX || '192.168.1.';
 				// A phone drops http:// so the field fits 360 at 130%.
 				document.getElementById('prefix').textContent = (PHONE ? '' : 'http://') + prefix;
 				// The field stays: whole or not, it is what's typed in. Only the
@@ -1361,7 +1503,7 @@
 				if (whole) return /^https?:\/\//i.test(raw) ? raw.replace(/\/$/, '') : 'http://' + raw;
 				const n = Number(raw);
 				if (!Number.isInteger(n) || n < 0 || n > 255) return '';
-				const prefix = (bridge ? bridge.prefix() : '') || '192.168.1.';
+				const prefix = PREFIX || '192.168.1.';
 				return `http://${prefix}${n}:${DEFAULT_PORT}`;
 			}
 
@@ -1424,7 +1566,7 @@
 					band.hidden = false;
 					screens.address.classList.add('with-band');
 					checking.textContent = '';
-					setTimeout(() => bridge.open(there.origin), 1200);
+					setTimeout(() => bridge.send('open', there.origin), 1200);
 					return;
 				}
 				lastOrigin = at;
@@ -1442,7 +1584,7 @@
 				// By origin: that is what the bridge answers with, and the field
 				// can hold a path or capitals the user typed.
 				if (asking) seen.delete(atOrigin(at));
-				if (bridge) bridge.probe(at);
+				if (bridge) bridge.send('probe', at);
 				else checking.textContent = 'THE APP BRIDGE IS MISSING · THIS PAGE OPENS FROM THE APK';
 			}
 
@@ -1509,7 +1651,7 @@
 				// dedupe window must not swallow this one: its answer is just as
 				// true for a given address, so let it through.
 				seen.delete(at);
-				bridge.probe(at);
+				bridge.send('probe', at);
 			}
 
 			/* ---- an address that arrived by a link ------------------------------ */
@@ -1637,7 +1779,11 @@
 
 			/* ---- the probe's answer -------------------------------------------- */
 			const seen = new Set();
-			window.tsundokuProbe = function (at, ok) {
+			/*
+			 * Every probe's answer, the attempt's and #lost's other rows': a push
+			 * on the transport, `window.tsundokuProbe` on the old interface.
+			 */
+			const probed = async function (at, ok) {
 				if (typeof at !== 'string') return;
 				// An answer for one of the other servers #lost offers is that
 				// row's, and never the attempt's.
@@ -1672,15 +1818,16 @@
 					// A server already in the list has its pairing: its library
 					// opens (a given address, or #lost's server back).
 					const there = known(at);
-					if (there && mode !== 'move' && typeof bridge.open === 'function') {
-						bridge.open(there.origin);
+					if (there && mode !== 'move') {
+						bridge.send('open', there.origin);
 						return;
 					}
 					// A server that moved: the new address takes that entry's
-					// place, keeping the TV's name for it, then pairs.
-					if (mode === 'move' && moving && typeof bridge.move === 'function') {
-						bridge.move(moving, at);
-					} else if (bridge) bridge.remember(at);
+					// place, keeping the TV's name for it, then pairs. Asked with
+					// an id and awaited, so the write is done before this page
+					// leaves for /pair/tv, whose paired page reads the list.
+					if (mode === 'move' && moving) await bridge.call('move', moving, at);
+					else await bridge.call('remember', at);
 					location.href = at + '/pair/tv';
 					return;
 				}
@@ -1700,6 +1847,7 @@
 				}
 				lost(at);
 			};
+			if (bridge) bridge.onProbe((at, ok) => void probed(at, ok));
 
 			/* ---- nothing answers ------------------------------------------------ */
 			const lostTitle = document.getElementById('lost-title');
@@ -1723,8 +1871,9 @@
 				const prefix = prefixOf(own);
 				const wanted = prefixOf(hostOf(at).replace(/:\d+.*$/, ''));
 				// A phone may be on mobile data, with no Wi-Fi to be "another" one
-				// (ON MOBILE DATA); the bridge says which (Network.kt).
-				const network = bridge && typeof bridge.network === 'function' ? bridge.network() : '';
+				// (ON MOBILE DATA); the bridge says which (Network.kt), read with
+				// the rest when the page loaded.
+				const network = NETWORK;
 				reason3.textContent = own
 					? `This ${WORD} is on another Wi-Fi: it's at ${own}, not ${wanted.replace(/\.$/, '')}.`
 					: MOBILE && network === 'data'
@@ -1787,12 +1936,12 @@
 					row.append(g, b);
 					row.addEventListener('click', () => {
 						stopRetry();
-						if (bridge && typeof bridge.open === 'function') bridge.open(s.origin);
+						if (bridge) bridge.send('open', s.origin);
 					});
 					othersBox.append(row);
 					otherRows.set(s.origin, row);
 					paintOther(s.origin, 'checking');
-					if (bridge) bridge.probe(s.origin);
+					if (bridge) bridge.send('probe', s.origin);
 				}
 			}
 
@@ -1809,7 +1958,7 @@
 					attempts += 1;
 					lastAt = Date.now();
 					paint();
-					if (bridge) bridge.probe(lastOrigin);
+					if (bridge) bridge.send('probe', lastOrigin);
 				}, 5000);
 			}
 
@@ -1822,7 +1971,7 @@
 				attempts += 1;
 				lastAt = Date.now();
 				paint();
-				if (bridge) bridge.probe(lastOrigin);
+				if (bridge) bridge.send('probe', lastOrigin);
 			});
 			document.getElementById('change').addEventListener('click', () => {
 				// A server in the list moved: #address for that entry, not a new one.
@@ -1871,7 +2020,7 @@
 				backStep = backToLibrary;
 			}
 			document.getElementById('added-open').addEventListener('click', () => {
-				if (bridge && typeof bridge.open === 'function') bridge.open(addedOrigin);
+				if (bridge) bridge.send('open', addedOrigin);
 			});
 			document.getElementById('added-rename').addEventListener('click', () => {
 				renameScreen(addedOrigin, 'added');
@@ -1910,10 +2059,14 @@
 				}
 				return backToLibrary();
 			}
-			document.getElementById('rename-form').addEventListener('submit', (e) => {
+			document.getElementById('rename-form').addEventListener('submit', async (e) => {
 				e.preventDefault();
-				if (bridge && typeof bridge.rename === 'function')
-					bridge.rename(renaming, renameField.value);
+				// Awaited, and the list read again, so ADDED that RENAME returns
+				// to shows the new name.
+				if (bridge) {
+					await bridge.call('rename', renaming, renameField.value);
+					await readList();
+				}
 				renameDone();
 			});
 
@@ -2026,11 +2179,27 @@
 				else if (hash.startsWith('rename=')) renameScreen(decode(hash.slice(7)), '');
 				else show('welcome');
 			}
-			// A singleTask activity that is already open gets the second launch
-			// as a hash change on this same file, not a new document.
-			window.addEventListener('hashchange', routeHash);
-			fill();
-			routeHash();
+			/*
+			 * Read what the bridge says, then draw: on load and on every hash
+			 * change. A singleTask activity that is already open gets the second
+			 * launch as a hash change on this same file, not a new document, and
+			 * the list may have changed since (ADD A SERVER, RENAME). Only the
+			 * newest route draws: two launches in a row, the second one's.
+			 */
+			let routed = 0;
+			async function route() {
+				const at = ++routed;
+				delete document.documentElement.dataset.routed;
+				await readAll();
+				if (at !== routed) return;
+				fill();
+				routeHash();
+				// Drawn: the newest route's screen is up and takes keys (the e2e
+				// waits on this; a hash change clears it until it has drawn).
+				document.documentElement.dataset.routed = '';
+			}
+			window.addEventListener('hashchange', () => void route());
+			void route();
 
 			/*
 			 * The camera band and the strip above the keyboard take this page's
@@ -2040,7 +2209,7 @@
 			 * light theme's paper computes as oklch().
 			 */
 			function tellSurface() {
-				if (!MOBILE || !bridge || typeof bridge.surface !== 'function') return;
+				if (!MOBILE || !bridge) return;
 				try {
 					const c = document.createElement('canvas');
 					c.width = c.height = 1;
@@ -2048,7 +2217,7 @@
 					g.fillStyle = getComputedStyle(document.body).backgroundColor;
 					g.fillRect(0, 0, 1, 1);
 					const [r, gr, b, a] = g.getImageData(0, 0, 1, 1).data;
-					if (a === 255) bridge.surface(`rgb(${r}, ${gr}, ${b})`);
+					if (a === 255) bridge.send('surface', `rgb(${r}, ${gr}, ${b})`);
 				} catch {
 					// A band left as it was costs nothing but its colour.
 				}

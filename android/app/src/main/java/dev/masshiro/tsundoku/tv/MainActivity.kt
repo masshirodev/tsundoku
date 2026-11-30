@@ -32,7 +32,10 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.util.concurrent.Executors
@@ -107,6 +110,16 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 	/** The app updating itself; the page draws it through the bridge. */
 	private lateinit var updates: Updater
 
+	/**
+	 * True when `window.TsundokuTV` is the message listener ([listen]); false
+	 * on a WebView without `WEB_MESSAGE_LISTENER`, where it is the JavaScript
+	 * interface and the guard is the top-level URL.
+	 */
+	private var listening = false
+
+	/** The frame that last read `appUpdate` on the listener: the updater's changes go to it. */
+	private var updateFollower: MessageCaller? = null
+
 	/** Which launch owns the WebView: a later launch wins over an earlier answer. */
 	private val attempts = Attempts()
 
@@ -169,17 +182,14 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 		bridge = PairingBridge(this, servers, form = form)
 		updates =
 			Updater(this, form, BuildConfig.VERSION_NAME, BuildConfig.UPDATES_URL, updateIo) { state ->
-				runOnUiThread {
-					webView.evaluateJavascript(
-						"window.tsundokuAppUpdate && window.tsundokuAppUpdate(${state.toJson()})",
-						null
-					)
-				}
+				runOnUiThread { tellUpdate(state) }
 			}
 		Updater.current = updates
+		// Before the first loadUrl below: the listener injects the object into
+		// "every navigation after this call" (androidx's WebViewCompat).
+		listen()
 		// At most once a day, and never for a build that is no release (Updater.launched).
 		updates.launched()
-		webView.addJavascriptInterface(bridge, PairingBridge.NAME)
 		webView.webViewClient = client()
 		webView.webChromeClient = chrome()
 		onBackPressedDispatcher.addCallback(this, back)
@@ -210,6 +220,80 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 			}
 		}
 	}
+
+	/**
+	 * `window.TsundokuTV`. On a WebView that has `WEB_MESSAGE_LISTENER`, one
+	 * message listener named [PairingBridge.NAME] for every origin (`"*"`),
+	 * each message decided by [BridgeMessages] from the frame that sent it:
+	 * a sub-frame reaches nothing, a main frame's guarded call only from the
+	 * app's own page or a known server (doc/ANDROID.md, "The bridge and its
+	 * guard"). The rules are `"*"` rather than the list's origins because
+	 * origin rules are fixed when the listener is added and the list changes
+	 * at runtime: a server paired after launch would get no bridge at all, and
+	 * one forgotten would keep it until the app restarted. Every page and
+	 * frame gets the object; what it may do is the per-message rule's.
+	 *
+	 * Replies, a probe's answer and the updater's changes all go back through
+	 * the sending frame's `JavaScriptReplyProxy`, never `evaluateJavascript`
+	 * into whatever page is on top. `onPostMessage` is called on the UI thread;
+	 * nothing the dispatch calls blocks there (Servers commits its prefs
+	 * synchronously, probes and the updater run on their own executors).
+	 *
+	 * A WebView without the feature (an Android 6 box whose WebView was never
+	 * updated; `minSdk` is 23) gets the JavaScript interface, as before, with
+	 * its top-level-URL guard: refusing to run there would leave it unable to
+	 * pair at all. A frame inside a known server's page passes that guard, so
+	 * the frame hole stays open on such a WebView (doc/ANDROID.md, "Limits"),
+	 * and the fallback is logged under [BRIDGE_LOG].
+	 */
+	private fun listen() {
+		if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+			Log.w(BRIDGE_LOG, "this WebView has no WEB_MESSAGE_LISTENER: the bridge falls back to the JavaScript interface")
+			webView.addJavascriptInterface(bridge, PairingBridge.NAME)
+			return
+		}
+		val messages = BridgeMessages(bridge)
+		WebViewCompat.addWebMessageListener(webView, PairingBridge.NAME, setOf("*")) { _, message, sourceOrigin, isMainFrame, replyProxy ->
+			val caller = MessageCaller(replyProxy)
+			messages.answer(message.data, sourceOrigin.toString(), isMainFrame, caller)?.let(replyProxy::postMessage)
+		}
+		listening = true
+	}
+
+	/**
+	 * A frame that sent a message, for what the app tells it later: a probe's
+	 * answer (from a probe thread, so posted to the UI thread, where the proxy
+	 * is used) and the updater's changes once it has read them.
+	 */
+	private inner class MessageCaller(private val proxy: JavaScriptReplyProxy) : PairingBridge.Caller {
+		override fun probed(origin: String, ok: Boolean) {
+			val said = BridgeMessages.probeMessage(origin, ok)
+			ui.post { if (!isDestroyed) proxy.postMessage(said) }
+		}
+
+		override fun followUpdates() {
+			updateFollower = this
+		}
+
+		fun update(state: Updater.State) = proxy.postMessage(BridgeMessages.updateMessage(state.toJson()))
+	}
+
+	/**
+	 * The updater's state changed: to the frame that read it on the listener,
+	 * or, on the JavaScript interface, into the top page when the guard
+	 * trusts it, since under the owner's rule (a) the update state is a read.
+	 */
+	private fun tellUpdate(state: Updater.State) {
+		if (listening) {
+			updateFollower?.update(state)
+			return
+		}
+		if (!trustsTopPage()) return
+		webView.evaluateJavascript("window.tsundokuAppUpdate && window.tsundokuAppUpdate(${state.toJson()})", null)
+	}
+
+	/** The interface's guard, on the UI thread: the top page is the app's own or a known server's. */
+	private fun trustsTopPage(): Boolean = BridgeGuard.allows(webView.url) { servers.find(it) != null }
 
 	/**
 	 * A singleTask app started again gets the new intent here, not in
@@ -307,9 +391,14 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 
 	override fun onUi(block: () -> Unit) = runOnUiThread(block)
 
-	/** A probe the page asked for has answered. */
+	/**
+	 * A probe a page asked for on the JavaScript interface has answered: into
+	 * the top page, when the guard still trusts it. The listener's answers go
+	 * to the asking frame instead ([MessageCaller.probed]).
+	 */
 	override fun postProbe(origin: String, ok: Boolean) {
 		runOnUiThread {
+			if (listening || !trustsTopPage()) return@runOnUiThread
 			webView.evaluateJavascript(
 				"window.tsundokuProbe && window.tsundokuProbe(${JSONObject.quote(origin)}, $ok)",
 				null
@@ -777,6 +866,9 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 		/** `adb logcat -s TsundokuBack`: why BACK reached the way out. */
 		private const val BACK_LOG = "TsundokuBack"
 
+		/** `adb logcat -s TsundokuBridge`: a WebView that has no message listener, and so the old interface. */
+		private const val BRIDGE_LOG = "TsundokuBridge"
+
 		/** The launch extra, and the deep link's query parameter. */
 		private const val EXTRA_URL = "url"
 
@@ -803,10 +895,13 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 		 * The code screen's field focused, then the bridge asked for the keyboard,
 		 * once the page has hydrated (SvelteKit's announcer is there, or 3 s have gone):
 		 * a digit typed before hydration is lost when Svelte takes the field.
-		 * Nothing on the paired page, which has no field.
+		 * Nothing on the paired page, which has no field. The ask is a message
+		 * on the listener (`{"method":"keyboard","args":[]}`, no id, so no
+		 * answer) and the method on the old interface: it is the page's main
+		 * frame that asks, as `keyboard` requires on the listener.
 		 */
 		private const val CODE_FOCUS_JS =
-			"(function(){var t=0;var go=function(){var e=document.querySelector('input[name=code]');if(!e)return;if(!document.getElementById('svelte-announcer')&&t<30){t++;setTimeout(go,100);return}e.focus();if(window.TsundokuTV&&window.TsundokuTV.keyboard)window.TsundokuTV.keyboard()};go()})()"
+			"(function(){var t=0;var go=function(){var e=document.querySelector('input[name=code]');if(!e)return;if(!document.getElementById('svelte-announcer')&&t<30){t++;setTimeout(go,100);return}e.focus();var b=window.TsundokuTV;if(!b)return;if(typeof b.postMessage==='function')b.postMessage('{\"method\":\"keyboard\",\"args\":[]}');else if(b.keyboard)b.keyboard()};go()})()"
 
 		/** `window.tsundokuBack`'s contract: true means the page took BACK. */
 		private const val BACK_JS =

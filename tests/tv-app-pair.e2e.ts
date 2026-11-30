@@ -1,5 +1,6 @@
 import { type Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { withAppBridge, type BridgeShape } from './app-bridge-stub';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -14,6 +15,13 @@ import { pathToFileURL } from 'node:url';
  * no loader and the page's scripts do not read `location.protocol`. What the
  * loader changes — `BridgeGuard`, `Back.kt` and the WebView client — is pinned
  * by the JVM tests and a check on a real TV (`doc/ANDROID.md`).
+ *
+ * Every bridge here is the message transport the APK injects
+ * (`addWebMessageListener`), through the shared stand-in
+ * (tests/app-bridge-stub.ts): it answers every read late and out of order,
+ * and a probe's answer is a push (`window.__tvProbe`). The page also speaks
+ * the old interface, for a WebView the APK falls back on; one case below
+ * pairs through it.
  */
 const page9 = pathToFileURL(
 	join(process.cwd(), 'android/app/src/main/assets/pair/index.html')
@@ -33,7 +41,6 @@ declare global {
 		__bridge?: StubBridge;
 		__bridgeRemembered?: (at: string) => Promise<void>;
 		TsundokuTV?: Record<string, unknown>;
-		tsundokuProbe?: (at: string, ok: boolean) => void;
 	}
 }
 
@@ -53,7 +60,10 @@ declare global {
  * superseded answer stores its address immediately before the navigation that
  * answer would cause, and a navigation takes the page's own record with it.
  */
-async function stubBridge(page: Page, options: { hold?: boolean; answer?: boolean } = {}) {
+async function stubBridge(
+	page: Page,
+	options: { hold?: boolean; answer?: boolean; shape?: BridgeShape } = {}
+) {
 	const remembered: string[] = [];
 	await page.exposeFunction('__bridgeRemembered', (at: string) => {
 		remembered.push(at);
@@ -86,13 +96,24 @@ async function stubBridge(page: Page, options: { hold?: boolean; answer?: boolea
 				probe: (at: string) => {
 					state.probes.push(at);
 					state.pending = at;
-					if (!hold) setTimeout(() => window.tsundokuProbe?.(clean(at), answer), 50);
+					if (!hold) setTimeout(() => window.__tvProbe?.(clean(at), answer), 50);
 				}
 			};
 		},
 		{ hold: options.hold ?? false, answer: options.answer ?? false }
 	);
+	await withAppBridge(page, options.shape ?? 'message');
 	return { remembered };
+}
+
+/**
+ * The pair page, once it has read the bridge and drawn its first screen
+ * (`data-routed`): it reads every value before it draws, and the stand-in
+ * answers late, so a key pressed at once would land on no screen at all.
+ */
+async function open9(page: Page, url: string = page9) {
+	await page.goto(url);
+	await expect(page.locator('html[data-routed]')).toHaveCount(1);
 }
 
 /**
@@ -157,7 +178,7 @@ async function overTheButtons(page: Page, selector: string) {
 test('START opens the address screen on NEXT, so no number pad covers the buttons', async ({
 	page
 }) => {
-	await page.goto(page9);
+	await open9(page, page9);
 	await page.keyboard.press('Enter'); // START →
 
 	// A text field that takes focus is what asks the WebView for the TV's
@@ -175,7 +196,7 @@ test('START opens the address screen on NEXT, so no number pad covers the button
 });
 
 test("a remote's number keys type into the field without the pad", async ({ page }) => {
-	await page.goto(page9);
+	await open9(page, page9);
 	await page.keyboard.press('Enter'); // START →, the mark on NEXT
 
 	// The number keys must not need the field's focus, which is the same thing
@@ -193,7 +214,7 @@ test("a remote's number keys type into the field without the pad", async ({ page
 test('TYPE THE WHOLE ADDRESS keeps a field to type it in, reachable from the buttons', async ({
 	page
 }) => {
-	await page.goto(page9);
+	await open9(page, page9);
 	await page.keyboard.press('Enter'); // START →
 	const field = page.locator('#last');
 	await expect(field).toBeVisible();
@@ -220,7 +241,7 @@ test('TYPE THE WHOLE ADDRESS keeps a field to type it in, reachable from the but
 test("the first screen and the not-answering screen keep a friend's WI-FI remedy beside a tailnet install's truth", async ({
 	page
 }) => {
-	await page.goto(page9);
+	await open9(page, page9);
 
 	// The first screen's step 01. A friend's install starts with WI-FI OFF and
 	// the six digits only render inside its panel, so the step must still name
@@ -242,7 +263,7 @@ test("the first screen and the not-answering screen keep a friend's WI-FI remedy
 });
 
 test("the first screen's steps end above START, whatever step 01 says", async ({ page }) => {
-	await page.goto(page9);
+	await open9(page, page9);
 	await page.evaluate(() => document.fonts.ready);
 
 	// The design puts the steps grid at 262 and the action row at 400. A step
@@ -265,7 +286,7 @@ test('a given address in the list is checked without the first screen or the add
 	page
 }) => {
 	await stubServers(page, three, { [ZEN]: { ok: false, hold: true } });
-	await page.goto(`${page9}#connect=${encodeURIComponent(ZEN)}`);
+	await open9(page, `${page9}#connect=${encodeURIComponent(ZEN)}`);
 
 	// The app was handed an address it knows, so nobody types one: neither the
 	// welcome screen nor the address field is on the way. The checking line
@@ -283,7 +304,7 @@ test('a given address in the list is checked without the first screen or the add
 test('a refused address shows the band on the address screen and leaves it usable', async ({
 	page
 }) => {
-	await page.goto(`${page9}#bad=${encodeURIComponent('ftp://zen.local')}`);
+	await open9(page, `${page9}#bad=${encodeURIComponent('ftp://zen.local')}`);
 
 	// The activity refused it, so the TV lands on the address screen: the field empty,
 	// the band saying nothing was saved, the mark on NEXT.
@@ -351,7 +372,7 @@ test("a refused address stops the not-answering screen's retry, so the refusal s
 	// list, because that is who the app's own #lost= is for.
 	const lan = 'http://192.168.1.99:42143';
 	await stubServers(page, [{ origin: lan, name: '', tvName: '', opened: 1 }]);
-	await page.goto(`${page9}#lost=${encodeURIComponent(lan)}`);
+	await open9(page, `${page9}#lost=${encodeURIComponent(lan)}`);
 	// The not-answering screen has no height of its own (its blocks are positioned), so its
 	// buttons are what a person can see — and what a stolen screen takes away.
 	await expect(page.locator('#retry')).toBeVisible();
@@ -384,7 +405,7 @@ test("a refused address stops the not-answering screen's retry, so the refusal s
 
 test('a probe a link superseded neither stores nor navigates', async ({ page }) => {
 	const bridge = await stubBridge(page, { hold: true });
-	await page.goto(page9);
+	await open9(page, page9);
 	// Nothing real lives at the typed address; if the superseded answer still
 	// wins, its /pair/tv is a request this test must see, not dial.
 	await page.route('http://192.168.1.23:42143/**', (route) => route.abort());
@@ -411,7 +432,7 @@ test('a probe a link superseded neither stores nor navigates', async ({ page }) 
 	// what is on the screen now: storing it would add an address the user
 	// walked away from, and leaving for its /pair/tv would drop the question.
 	// Both happen before the navigation, so the record is read from this side.
-	await page.evaluate((at) => window.tsundokuProbe?.(at, true), typed);
+	await page.evaluate((at) => window.__tvProbe?.(at, true), typed);
 	await expect(page.locator('#last')).toHaveValue(given);
 	expect(bridge.remembered).toEqual([]);
 	expect(page.url().startsWith(page9)).toBe(true);
@@ -427,8 +448,21 @@ test('a probe a link superseded neither stores nor navigates', async ({ page }) 
 	await expect(page.locator('#checking')).toHaveText('');
 });
 
-test('a typed whole address with a path pairs at its origin', async ({ page }) => {
-	const bridge = await stubBridge(page, { answer: true });
+for (const shape of ['message', 'legacy'] as const) {
+	test(`${shape === 'legacy' ? "the fallback WebView's interface: " : ''}a typed whole address with a path pairs at its origin`, async ({
+		page
+	}) => {
+		await pairsAtOrigin(page, shape);
+	});
+}
+
+/*
+ * The page speaks both shapes: the message transport, and the JavaScript
+ * interface the APK falls back to on a WebView without the listener, where
+ * the probe's answer is evaluated into `window.tsundokuProbe`.
+ */
+async function pairsAtOrigin(page: Page, shape: BridgeShape) {
+	const bridge = await stubBridge(page, { answer: true, shape });
 	// The typed address answers, so the page leaves for its /pair/tv. Abort
 	// that request and keep its URL: this test must see where it went, not dial.
 	const navigations: string[] = [];
@@ -436,11 +470,12 @@ test('a typed whole address with a path pairs at its origin', async ({ page }) =
 		navigations.push(route.request().url());
 		return route.abort();
 	});
-	await page.goto(page9);
+	await open9(page, page9);
 	await page.keyboard.press('Enter'); // START → the address screen, the mark on NEXT
 	await page.locator('#whole-toggle').focus();
 	await page.keyboard.press('Enter'); // TYPE THE WHOLE ADDRESS
 	await page.locator('#last').fill('https://zen.tailnet.ts.net:8443/library');
+	expect(await page.evaluate(() => window.__tvShape)).toBe(shape);
 	await page.locator('#next').click();
 
 	// The field keeps the path; the bridge answers the origin. Comparing the two
@@ -451,7 +486,7 @@ test('a typed whole address with a path pairs at its origin', async ({ page }) =
 	expect(bridge.remembered).not.toContain('https://zen.tailnet.ts.net:8443/library');
 	await expect.poll(() => navigations.length).toBeGreaterThan(0);
 	expect(navigations[0]).toBe('https://zen.tailnet.ts.net:8443/pair/tv');
-});
+}
 
 test('a whole address typed with its scheme in capitals is probed with one scheme', async ({
 	page
@@ -463,7 +498,7 @@ test('a whole address typed with its scheme in capitals is probed with one schem
 	// is there.
 	await stubBridge(page, { hold: true });
 	for (const typed of ['HTTP://Zen.local:42143', 'Http://zen.local:42143']) {
-		await page.goto(page9);
+		await open9(page, page9);
 		await page.keyboard.press('Enter'); // START → the address screen
 		await page.locator('#whole-toggle').focus();
 		await page.keyboard.press('Enter'); // TYPE THE WHOLE ADDRESS
@@ -486,7 +521,7 @@ test('CHECKING and the lost line strip a scheme typed in capitals, as a lower-ca
 	// title strips it the same way.
 	const typed = 'HTTP://Zen.local:42143';
 	await stubBridge(page, { hold: true });
-	await page.goto(page9);
+	await open9(page, page9);
 	await page.keyboard.press('Enter'); // START → the address screen
 	await page.locator('#whole-toggle').focus();
 	await page.keyboard.press('Enter'); // TYPE THE WHOLE ADDRESS
@@ -502,14 +537,14 @@ test('CHECKING and the lost line strip a scheme typed in capitals, as a lower-ca
 	// that found no tsundoku. A failure for the attempt in hand enters the
 	// not-answering screen, whose title names the same host, lower-case scheme
 	// stripped all the same.
-	await page.evaluate((at) => window.tsundokuProbe?.(at, false), typed);
+	await page.evaluate((at) => window.__tvProbe?.(at, false), typed);
 	await expect(page.locator('#lost-title')).toHaveText('○ NOTHING ANSWERS AT Zen.local:42143');
 	await expect(page.locator('#lost-title')).not.toContainText('HTTP://');
 });
 
 test('a typed whole address with a query fails at its origin', async ({ page }) => {
 	await stubBridge(page);
-	await page.goto(page9);
+	await open9(page, page9);
 	await page.keyboard.press('Enter'); // START → the address screen
 	await page.locator('#whole-toggle').focus();
 	await page.keyboard.press('Enter'); // TYPE THE WHOLE ADDRESS
@@ -527,7 +562,7 @@ test('a typed whole address with a query fails at its origin', async ({ page }) 
 
 test('a refused address is not replaced by a probe already in flight', async ({ page }) => {
 	const bridge = await stubBridge(page, { hold: true });
-	await page.goto(page9);
+	await open9(page, page9);
 	await page.keyboard.press('Enter'); // START → the address screen, the mark on NEXT
 	await page.keyboard.press('2');
 	await page.keyboard.press('3');
@@ -546,7 +581,7 @@ test('a refused address is not replaced by a probe already in flight', async ({ 
 	// The probe sent before the refusal now fails. It is an answer for the
 	// attempt the refusal replaced, so its failure must not erase the band and
 	// take the screen to the not-answering screen for an address nobody handed in.
-	await page.evaluate((at) => window.tsundokuProbe?.(at, false), typed);
+	await page.evaluate((at) => window.__tvProbe?.(at, false), typed);
 	await page.waitForTimeout(300);
 	await expect(page.locator('#refused')).toBeVisible();
 	await expect(page.locator('#address-form')).toBeVisible();
@@ -559,7 +594,7 @@ test('a new attempt after a refusal clears the band and can fail to the not-answ
 	page
 }) => {
 	await stubBridge(page);
-	await page.goto(`${page9}#bad=${encodeURIComponent('zen.local:42143')}`);
+	await open9(page, `${page9}#bad=${encodeURIComponent('zen.local:42143')}`);
 	await expect(page.locator('#refused')).toBeVisible();
 
 	// The band describes the refused launch, not the attempt the user makes
@@ -578,7 +613,7 @@ test('a given address after a refusal that does not answer reaches the not-answe
 	page
 }) => {
 	await stubServers(page, three, { [ZEN]: { ok: false } });
-	await page.goto(`${page9}#bad=${encodeURIComponent('ftp://zen.local')}`);
+	await open9(page, `${page9}#bad=${encodeURIComponent('ftp://zen.local')}`);
 	await expect(page.locator('#refused')).toBeVisible();
 
 	// The third way into the refusal state. `connect()` hides the address
@@ -607,7 +642,7 @@ test('a link after a refusal still pairs at its origin once CONNECT is pressed',
 		navigations.push(route.request().url());
 		return route.abort();
 	});
-	await page.goto(`${page9}#bad=${encodeURIComponent('ftp://zen.local')}`);
+	await open9(page, `${page9}#bad=${encodeURIComponent('ftp://zen.local')}`);
 	await expect(page.locator('#refused')).toBeVisible();
 
 	// Only a *failure* for a superseded attempt is dropped: an address that
@@ -711,12 +746,13 @@ async function stubServers(
 					state.probes.push(o);
 					const a = answers[o] ?? { ok: false, after: 50 };
 					if (a.hold) state.held.push(o);
-					else setTimeout(() => window.tsundokuProbe?.(o, a.ok), a.after ?? 50);
+					else setTimeout(() => window.__tvProbe?.(o, a.ok), a.after ?? 50);
 				}
 			};
 		},
 		{ list, answers }
 	);
+	await withAppBridge(page);
 }
 
 /** Answer a probe `stubServers` held, once the page has asked it (`hold`). */
@@ -724,7 +760,7 @@ async function answerHeld(page: Page, origin: string, ok: boolean) {
 	await expect
 		.poll(() => page.evaluate((o) => window.__servers!.held.includes(o), origin))
 		.toBe(true);
-	await page.evaluate(({ o, ok }) => window.tsundokuProbe?.(o, ok), { o: origin, ok });
+	await page.evaluate(({ o, ok }) => window.__tvProbe?.(o, ok), { o: origin, ok });
 }
 
 const three: StubServer[] = [
@@ -743,7 +779,7 @@ test('the not-answering screen with the other servers offered: the others are of
 		[ZEN]: { ok: true, hold: true },
 		[STUDIO]: { ok: false, after: 100 }
 	});
-	await page.goto(`${page9}#lost=${encodeURIComponent(HOME)}`);
+	await open9(page, `${page9}#lost=${encodeURIComponent(HOME)}`);
 	await expect(page.locator('#lost-title')).toHaveText(
 		'○ NOTHING ANSWERS AT LIVING ROOM · 192.168.1.23:42143'
 	);
@@ -817,8 +853,11 @@ test('the not-answering screen with the other servers offered: the 5 s retries k
 		[ZEN]: { ok: true, after: 300 },
 		[STUDIO]: { ok: false, after: 100 }
 	});
+	// Not open9: the stand-in's replies are timers, and the clock is paused,
+	// so the page routes only once runFor lets them land.
 	await page.goto(`${page9}#lost=${encodeURIComponent(HOME)}`);
 	await page.clock.runFor(1000);
+	await expect(page.locator('html[data-routed]')).toHaveCount(1);
 	const rows = page.locator('#others .srv');
 	await expect(rows.nth(0).locator('.st')).toHaveText('ANSWERS');
 	await expect(rows.nth(1).locator('.st')).toHaveText('NO ANSWER');
@@ -860,7 +899,7 @@ test('the not-answering screen with one server lists no others, the reasons full
 	page
 }) => {
 	await stubServers(page, [three[0]]);
-	await page.goto(`${page9}#lost=${encodeURIComponent(HOME)}`);
+	await open9(page, `${page9}#lost=${encodeURIComponent(HOME)}`);
 	await expect(page.locator('#retry')).toBeVisible();
 	await expect(page.locator('#others')).toBeHidden();
 	await expect(page.locator('#others-label')).toBeHidden();
@@ -874,7 +913,7 @@ test('ADD A SERVER is the address screen naming who is here, and BACK returns to
 	page
 }) => {
 	await stubServers(page, three);
-	await page.goto(`${page9}#add`);
+	await open9(page, `${page9}#add`);
 	await expect(page.locator('#step')).toHaveText('ADD A SERVER · 1 OF 2');
 	await expect(page.locator('#address-label')).toHaveText(
 		"01 — THE NEW COMPUTER'S ADDRESS · ON ITS SCREEN, UNDER THE CODE"
@@ -896,7 +935,7 @@ test('ADD A SERVER: an address already in the list opens it instead of pairing',
 	page
 }) => {
 	await stubServers(page, three);
-	await page.goto(`${page9}#add`);
+	await open9(page, `${page9}#add`);
 	await page.keyboard.press('6');
 	await page.keyboard.press('1');
 	await page.keyboard.press('Enter'); // NEXT →
@@ -913,7 +952,7 @@ test('ADD A SERVER: a new address that answers is added and goes to its pairing'
 }) => {
 	const fresh = 'http://192.168.1.77:42143';
 	await stubServers(page, three, { [fresh]: { ok: true } });
-	await page.goto(`${page9}#add`);
+	await open9(page, `${page9}#add`);
 	await page.keyboard.press('7');
 	await page.keyboard.press('7');
 	const nav = page.waitForRequest((r) => r.url().startsWith(fresh));
@@ -923,7 +962,7 @@ test('ADD A SERVER: a new address that answers is added and goes to its pairing'
 
 test('a given address already in the list opens its library once it answers', async ({ page }) => {
 	await stubServers(page, three, { [ZEN]: { ok: true } });
-	await page.goto(`${page9}#connect=${encodeURIComponent(ZEN)}`);
+	await open9(page, `${page9}#connect=${encodeURIComponent(ZEN)}`);
 	await expect.poll(() => page.evaluate(() => window.__servers!.opened)).toEqual([ZEN]);
 	expect(await page.evaluate(() => window.__servers!.remembered)).toEqual([]);
 });
@@ -932,7 +971,7 @@ test("the not-answering screen's server back opens its library, not its pairing 
 	page
 }) => {
 	await stubServers(page, three, { [HOME]: { ok: true } });
-	await page.goto(`${page9}#lost=${encodeURIComponent(HOME)}`);
+	await open9(page, `${page9}#lost=${encodeURIComponent(HOME)}`);
 	await page.locator('#retry').click();
 	await expect.poll(() => page.evaluate(() => window.__servers!.opened)).toContain(HOME);
 });
@@ -944,7 +983,7 @@ test('CHANGE THE ADDRESS on a server in the list gives that entry its new addres
 	const moves: [string, string][] = [];
 	await page.exposeFunction('__serversMoved', (f: string, t: string) => moves.push([f, t]));
 	await stubServers(page, three, { [moved]: { ok: true } });
-	await page.goto(`${page9}#lost=${encodeURIComponent(HOME)}`);
+	await open9(page, `${page9}#lost=${encodeURIComponent(HOME)}`);
 	await page.locator('#change').click();
 	await expect(page.locator('#address-label')).toHaveText(
 		"01 — LIVING ROOM'S NEW ADDRESS · ON ITS SCREEN, UNDER THE CODE"
@@ -961,7 +1000,7 @@ test('CHANGE THE ADDRESS on a server in the list gives that entry its new addres
 
 test('after an add, the app says who is still here, OPEN focused', async ({ page }) => {
 	await stubServers(page, [three[0], { origin: ZEN, name: 'ZEN', tvName: '', opened: 0 }]);
-	await page.goto(`${page9}#added=${encodeURIComponent(ZEN)}`);
+	await open9(page, `${page9}#added=${encodeURIComponent(ZEN)}`);
 	await expect(page.locator('#step')).toHaveText('ADDED · 2 SERVERS');
 	await expect(page.locator('#added-lab')).toHaveText(
 		'✓ PAIRED WITH ZEN · ZEN.TAILNET.TS.NET:8443'
@@ -984,7 +1023,7 @@ test('RENAME from the added screen keeps the name on the TV and comes back to it
 	page
 }) => {
 	await stubServers(page, [three[0], { origin: ZEN, name: 'ZEN', tvName: '', opened: 0 }]);
-	await page.goto(`${page9}#added=${encodeURIComponent(ZEN)}`);
+	await open9(page, `${page9}#added=${encodeURIComponent(ZEN)}`);
 	await page.keyboard.press('ArrowRight');
 	await expect(page.locator('#added-rename')).toBeFocused();
 	await page.keyboard.press('Enter');
@@ -1011,17 +1050,19 @@ test('RENAME from the added screen keeps the name on the TV and comes back to it
 
 test('RENAME from the library goes back to the library, saved or not', async ({ page }) => {
 	await stubServers(page, three);
-	await page.goto(`${page9}#rename=${encodeURIComponent(ZEN)}`);
+	await open9(page, `${page9}#rename=${encodeURIComponent(ZEN)}`);
 	await expect(page.locator('#rename-field')).toHaveValue("Masshiro's");
 	// BACK cancels: nothing is renamed, and the library in use opens.
 	expect(await page.evaluate(() => window.tsundokuBack?.())).toBe(true);
 	expect(await page.evaluate(() => window.__servers!.opened)).toEqual([HOME]);
 	expect(await page.evaluate(() => window.__servers!.list[1].tvName)).toBe("Masshiro's");
 	// Emptied and saved, the TV's name goes; the server's own comes back.
-	await page.goto(`${page9}#rename=${encodeURIComponent(STUDIO)}`);
+	await open9(page, `${page9}#rename=${encodeURIComponent(STUDIO)}`);
 	await page.locator('#rename-field').fill('');
 	await page.keyboard.press('Enter');
-	expect(await page.evaluate(() => window.__servers!.list[2].tvName)).toBe('');
+	// The write is a message; the library opens once it is answered.
+	await expect.poll(() => page.evaluate(() => window.__servers!.list[2].tvName)).toBe('');
+	await expect.poll(() => page.evaluate(() => window.__servers!.opened)).toEqual([HOME, HOME]);
 });
 
 test('a page with no list offers no others and no ADD mode', async ({ page }) => {
@@ -1030,7 +1071,7 @@ test('a page with no list offers no others and no ADD mode', async ({ page }) =>
 	// page still has:
 	// an address typed here that does not answer.
 	await stubBridge(page);
-	await page.goto(page9);
+	await open9(page, page9);
 	await page.locator('#start').click();
 	await page.locator('#last').fill('23');
 	await page.locator('#next').click();
@@ -1117,9 +1158,10 @@ async function stubAcross(page: Page, list: StubServer[]): Promise<Across> {
 			},
 			open: (at: string) => void w.__acrossOpen(at),
 			probe: (at: string) =>
-				void w.__acrossProbe(at).then((ok) => window.tsundokuProbe?.(new URL(at).origin, ok))
+				void w.__acrossProbe(at).then((ok) => window.__tvProbe?.(new URL(at).origin, ok))
 		};
 	}, list);
+	await withAppBridge(page);
 	// The server's own pages, which the pair page leaves for. A real server
 	// answers its /pair/tv; nothing here dials the address.
 	await page.route(`${GONE}/**`, (route) =>
@@ -1154,7 +1196,7 @@ test('a given address leaves its entry without the fragment once it is checked, 
 	await page.addInitScript(() => {
 		(window as unknown as { __entries: number }).__entries = history.length;
 	});
-	await page.goto(`${page9}?t=${TOKEN}#connect=${encodeURIComponent(HOME)}`);
+	await open9(page, `${page9}?t=${TOKEN}#connect=${encodeURIComponent(HOME)}`);
 	await expect(page.locator('#connect')).toBeVisible();
 	await expect(page.locator('#connect-line')).toContainText('192.168.1.23:42143');
 	// The entry no longer says connect=, so nothing that loads it again can
@@ -1174,7 +1216,7 @@ test('a given address leaves its entry without the fragment once it is checked, 
 test('a history step into an old #connect= entry checks nothing again', async ({ page }) => {
 	const across = await stubAcross(page, three);
 	across.answers.set(HOME, true);
-	await page.goto(`${page9}?t=${TOKEN}#connect=${encodeURIComponent(HOME)}`);
+	await open9(page, `${page9}?t=${TOKEN}#connect=${encodeURIComponent(HOME)}`);
 	// The first visit opens the server in the list, and the WebView leaves
 	// for it (the stub's open() does not navigate, so this test does).
 	await expect.poll(() => across.opened).toEqual([HOME]);
@@ -1206,7 +1248,7 @@ test('a history step into an old #lost= entry does not bring a forgotten server 
 	// waits on it: the user forgets it, and another server opens (an app load,
 	// which leaves a history entry of its own).
 	across.answers.set(GONE, false);
-	await page.goto(`${page9}?t=${TOKEN}#lost=${encodeURIComponent(GONE)}`);
+	await open9(page, `${page9}?t=${TOKEN}#lost=${encodeURIComponent(GONE)}`);
 	await expect(page.locator('#lost-title')).toContainText('192.168.1.88:42143');
 	expect(await page.evaluate(() => location.hash)).toBe('');
 	expect(page.url()).toBe(`${page9}?t=${TOKEN}`);
@@ -1230,7 +1272,7 @@ test('a second launch with the same address is taken again once the first has cl
 	page
 }) => {
 	const across = await stubAcross(page, three);
-	await page.goto(`${page9}?t=${TOKEN}#connect=${encodeURIComponent(HOME)}`);
+	await open9(page, `${page9}?t=${TOKEN}#connect=${encodeURIComponent(HOME)}`);
 	await expect(page.locator('#connect')).toBeVisible();
 	await expect.poll(() => across.probes).toEqual([HOME]);
 	// A singleTask app started again with the same address: MainActivity's
@@ -1268,7 +1310,7 @@ async function holdPairing(page: Page) {
 test('a link shows its address and stores nothing until CONNECT, then once', async ({ page }) => {
 	const bridge = await stubBridge(page, { answer: true });
 	const navigations = await holdPairing(page);
-	await page.goto(`${page9}?t=${TOKEN}#ask=${encodeURIComponent(LINKED)}`);
+	await open9(page, `${page9}?t=${TOKEN}#ask=${encodeURIComponent(LINKED)}`);
 
 	// The address screen, the field filled, saying where the address came from.
 	await expect(page.locator('#next')).toBeVisible();
@@ -1298,7 +1340,7 @@ test('a link shows its address and stores nothing until CONNECT, then once', asy
 test('the stray OK a link was opened with does not answer the question', async ({ page }) => {
 	const bridge = await stubBridge(page, { answer: true });
 	await holdPairing(page);
-	await page.goto(`${page9}#ask=${encodeURIComponent(LINKED)}`);
+	await open9(page, `${page9}#ask=${encodeURIComponent(LINKED)}`);
 	await expect(page.locator('#whole-toggle')).toBeFocused();
 
 	await page.keyboard.press('Enter');
@@ -1317,7 +1359,7 @@ test('the stray OK a link was opened with does not answer the question', async (
 test('a #connect= for an address not in the list asks, whoever wrote it', async ({ page }) => {
 	const bridge = await stubBridge(page, { answer: true });
 	await holdPairing(page);
-	await page.goto(`${page9}#connect=${encodeURIComponent(LINKED)}`);
+	await open9(page, `${page9}#connect=${encodeURIComponent(LINKED)}`);
 	await expect(page.locator('#last')).toHaveValue(LINKED);
 	await expect(page.locator('#already')).toBeVisible();
 	await expect(page.locator('#connect')).toBeHidden();
@@ -1327,7 +1369,7 @@ test('a #connect= for an address not in the list asks, whoever wrote it', async 
 
 test('an #ask= that is not http(s) is refused, and nothing is asked', async ({ page }) => {
 	await stubBridge(page, { answer: true });
-	await page.goto(`${page9}#ask=${encodeURIComponent('javascript:alert(1)')}`);
+	await open9(page, `${page9}#ask=${encodeURIComponent('javascript:alert(1)')}`);
 	await expect(page.locator('#refused')).toBeVisible();
 	await expect(page.locator('#already')).toBeHidden();
 	await expect(page.locator('#last')).toHaveValue('');
@@ -1338,7 +1380,7 @@ test('a link leaves its entry without the fragment, and a history step shows the
 	page
 }) => {
 	const across = await stubAcross(page, three);
-	await page.goto(`${page9}?t=${TOKEN}#ask=${encodeURIComponent(GONE)}`);
+	await open9(page, `${page9}?t=${TOKEN}#ask=${encodeURIComponent(GONE)}`);
 	await expect(page.locator('#last')).toHaveValue(GONE);
 	expect(await page.evaluate(() => location.hash)).toBe('');
 	expect(page.url()).toBe(`${page9}?t=${TOKEN}`);
@@ -1358,7 +1400,7 @@ test('a second link with the same address asks again; one with another replaces 
 	page
 }) => {
 	const across = await stubAcross(page, three);
-	await page.goto(`${page9}?t=${TOKEN}#ask=${encodeURIComponent(GONE)}`);
+	await open9(page, `${page9}?t=${TOKEN}#ask=${encodeURIComponent(GONE)}`);
 	await expect(page.locator('#last')).toHaveValue(GONE);
 
 	// The user cleared the field; the same link again is a fragment change,
@@ -1381,7 +1423,7 @@ test('a second link with the same address asks again; one with another replaces 
 test('a second link while CONNECT is checking drops the first answer', async ({ page }) => {
 	const bridge = await stubBridge(page, { hold: true });
 	await holdPairing(page);
-	await page.goto(`${page9}#ask=${encodeURIComponent(LINKED)}`);
+	await open9(page, `${page9}#ask=${encodeURIComponent(LINKED)}`);
 	await page.locator('#next').click();
 	await expect.poll(() => page.evaluate(() => window.__bridge!.pending)).toBe(LINKED);
 	await expect(page.locator('#next')).toBeDisabled();
@@ -1393,7 +1435,7 @@ test('a second link while CONNECT is checking drops the first answer', async ({ 
 	await expect(page.locator('#next')).toBeEnabled();
 
 	// The press was for the address that has gone from the screen.
-	await page.evaluate((at) => window.tsundokuProbe?.(at, true), LINKED);
+	await page.evaluate((at) => window.__tvProbe?.(at, true), LINKED);
 	await expect(page.locator('#last')).toHaveValue(ZEN);
 	expect(bridge.remembered).toEqual([]);
 	expect(page.url().startsWith(page9)).toBe(true);
@@ -1402,13 +1444,13 @@ test('a second link while CONNECT is checking drops the first answer', async ({ 
 test('leaving the question while CONNECT is checking drops its answer', async ({ page }) => {
 	const bridge = await stubBridge(page, { hold: true });
 	await holdPairing(page);
-	await page.goto(`${page9}#ask=${encodeURIComponent(LINKED)}`);
+	await open9(page, `${page9}#ask=${encodeURIComponent(LINKED)}`);
 	await page.locator('#next').click();
 	await expect.poll(() => page.evaluate(() => window.__bridge!.pending)).toBe(LINKED);
 
 	await page.locator('#whole-toggle').click();
 	await expect(page.locator('#already')).toBeHidden();
-	await page.evaluate((at) => window.tsundokuProbe?.(at, true), LINKED);
+	await page.evaluate((at) => window.__tvProbe?.(at, true), LINKED);
 	await expect(page.locator('#next')).toBeVisible();
 	await expect(page.locator('#last')).toHaveValue('');
 	expect(bridge.remembered).toEqual([]);
@@ -1418,7 +1460,7 @@ test('leaving the question while CONNECT is checking drops its answer', async ({
 test('CONNECT is not swallowed by a late answer for the same address', async ({ page }) => {
 	const bridge = await stubBridge(page, { hold: true });
 	await holdPairing(page);
-	await page.goto(`${page9}#ask=${encodeURIComponent(LINKED)}`);
+	await open9(page, `${page9}#ask=${encodeURIComponent(LINKED)}`);
 	await page.locator('#next').click();
 	await expect.poll(() => page.evaluate(() => window.__bridge!.pending)).toBe(LINKED);
 
@@ -1428,21 +1470,21 @@ test('CONNECT is not swallowed by a late answer for the same address', async ({ 
 		location.hash = '#ask=' + encodeURIComponent(at);
 	}, LINKED);
 	await expect(page.locator('#next')).toBeEnabled();
-	await page.evaluate((at) => window.tsundokuProbe?.(at, true), LINKED);
+	await page.evaluate((at) => window.__tvProbe?.(at, true), LINKED);
 	expect(bridge.remembered).toEqual([]);
 
 	// Inside that window, the user answers. Dropping this answer too would
 	// leave CHECKING up and CONNECT disabled for good.
 	await page.locator('#next').click();
 	await expect.poll(() => page.evaluate(() => window.__bridge!.probes.length)).toBe(2);
-	await page.evaluate((at) => window.tsundokuProbe?.(at, true), LINKED);
+	await page.evaluate((at) => window.__tvProbe?.(at, true), LINKED);
 	await expect.poll(() => bridge.remembered).toEqual([LINKED]);
 });
 
 test('CONNECT pressed twice asks once and stores once', async ({ page }) => {
 	const bridge = await stubBridge(page, { hold: true });
 	await holdPairing(page);
-	await page.goto(`${page9}#ask=${encodeURIComponent(LINKED)}`);
+	await open9(page, `${page9}#ask=${encodeURIComponent(LINKED)}`);
 	await page.locator('#next').click();
 	await expect.poll(() => page.evaluate(() => window.__bridge!.pending)).toBe(LINKED);
 
@@ -1460,7 +1502,7 @@ test('CONNECT pressed twice asks once and stores once', async ({ page }) => {
 	// the form's submit takes whether or not CONNECT can be clicked.
 	await page.locator('#last').press('Enter');
 	expect(await page.evaluate(() => window.__bridge!.probes)).toEqual([LINKED]);
-	await page.evaluate((at) => window.tsundokuProbe?.(at, true), LINKED);
+	await page.evaluate((at) => window.__tvProbe?.(at, true), LINKED);
 	await expect.poll(() => bridge.remembered).toEqual([LINKED]);
 });
 
@@ -1469,10 +1511,10 @@ test('CONNECT to an address that does not answer reaches the not-answering scree
 }) => {
 	const bridge = await stubBridge(page, { hold: true });
 	await holdPairing(page);
-	await page.goto(`${page9}#ask=${encodeURIComponent(LINKED)}`);
+	await open9(page, `${page9}#ask=${encodeURIComponent(LINKED)}`);
 	await page.locator('#next').click();
 	await expect.poll(() => page.evaluate(() => window.__bridge!.pending)).toBe(LINKED);
-	await page.evaluate((at) => window.tsundokuProbe?.(at, false), LINKED);
+	await page.evaluate((at) => window.__tvProbe?.(at, false), LINKED);
 
 	await expect(page.locator('#retry')).toBeVisible();
 	await expect(page.locator('#lost-title')).toContainText('library.example.com:8443');
@@ -1483,7 +1525,7 @@ test('CONNECT to an address that does not answer reaches the not-answering scree
 	// asked for.
 	await page.waitForTimeout(2100);
 	await page.locator('#retry').click();
-	await page.evaluate((at) => window.tsundokuProbe?.(at, true), LINKED);
+	await page.evaluate((at) => window.__tvProbe?.(at, true), LINKED);
 	await expect.poll(() => bridge.remembered).toEqual([LINKED]);
 });
 
@@ -1491,7 +1533,7 @@ test('a refusal over the question leaves the address screen as it was, not half 
 	page
 }) => {
 	await stubBridge(page, { answer: true });
-	await page.goto(`${page9}#ask=${encodeURIComponent(LINKED)}`);
+	await open9(page, `${page9}#ask=${encodeURIComponent(LINKED)}`);
 	await expect(page.locator('#already')).toBeVisible();
 	await page.evaluate(() => {
 		location.hash = '#bad=' + encodeURIComponent('ftp://zen.local');
@@ -1508,7 +1550,7 @@ test('a link to a server the list gained meanwhile opens it and stores nothing',
 	page
 }) => {
 	await stubServers(page, three, { [ZEN]: { ok: true } });
-	await page.goto(`${page9}#ask=${encodeURIComponent(ZEN)}`);
+	await open9(page, `${page9}#ask=${encodeURIComponent(ZEN)}`);
 	await expect(page.locator('#last')).toHaveValue(ZEN);
 	await page.locator('#next').click();
 	await expect.poll(() => page.evaluate(() => window.__servers!.opened)).toEqual([ZEN]);
@@ -1517,7 +1559,7 @@ test('a link to a server the list gained meanwhile opens it and stores nothing',
 
 test('BACK from the question returns to the library and saves nothing', async ({ page }) => {
 	await stubServers(page, three);
-	await page.goto(`${page9}#ask=${encodeURIComponent(LINKED)}`);
+	await open9(page, `${page9}#ask=${encodeURIComponent(LINKED)}`);
 	await expect(page.locator('#already')).toBeVisible();
 	const backed = await page.evaluate(() =>
 		(window as unknown as { tsundokuBack: () => boolean }).tsundokuBack()
@@ -1530,7 +1572,7 @@ test('BACK from the question returns to the library and saves nothing', async ({
 
 test("BACK from the question with no server left is the app's to take", async ({ page }) => {
 	await stubServers(page, []);
-	await page.goto(`${page9}#ask=${encodeURIComponent(LINKED)}`);
+	await open9(page, `${page9}#ask=${encodeURIComponent(LINKED)}`);
 	await expect(page.locator('#already')).toBeVisible();
 	expect(
 		await page.evaluate(() => (window as unknown as { tsundokuBack: () => boolean }).tsundokuBack())
@@ -1561,7 +1603,7 @@ for (const { where, list, backed, opened } of [
 		}) => {
 			const across = await stubAcross(page, list);
 			const navigations = await holdPairing(page);
-			await page.goto(`${page9}#ask=${encodeURIComponent(LINKED)}`);
+			await open9(page, `${page9}#ask=${encodeURIComponent(LINKED)}`);
 			await page.locator('#next').click();
 			await expect.poll(() => across.probes).toEqual([LINKED]);
 			await expect(page.locator('#checking')).toContainText('CHECKING library.example.com:8443');
@@ -1569,7 +1611,7 @@ for (const { where, list, backed, opened } of [
 			expect(await pressBack(page)).toBe(backed);
 			await expect.poll(() => across.opened).toEqual(opened);
 
-			await page.evaluate(({ at, ok }) => window.tsundokuProbe?.(at, ok), { at: LINKED, ok });
+			await page.evaluate(({ at, ok }) => window.__tvProbe?.(at, ok), { at: LINKED, ok });
 			// Time for anything that answer started: a navigation destroys this
 			// context, and what it stored and where it went are read below.
 			await page.evaluate(() => new Promise((done) => setTimeout(done, 200))).catch(() => {});
@@ -1582,7 +1624,7 @@ for (const { where, list, backed, opened } of [
 
 // ---- a BACK that does not end the app leaves the page standing --------------
 
-type Counted = { __answers: number; tsundokuProbe: (at: string, ok: boolean) => void };
+type Counted = { __answers: number; __tvProbe: (at: string, ok: boolean) => void };
 
 /**
  * The question with CONNECT pressed and its probe held, and no server to go
@@ -1593,19 +1635,20 @@ type Counted = { __answers: number; tsundokuProbe: (at: string, ok: boolean) => 
 async function checkingWithNoServer(page: Page, typed?: string) {
 	const across = await stubAcross(page, []);
 	const navigations = await holdPairing(page);
-	await page.goto(`${page9}#ask=${encodeURIComponent(LINKED)}`);
+	await open9(page, `${page9}#ask=${encodeURIComponent(LINKED)}`);
 	if (typed) await page.locator('#last').fill(typed);
 	await page.locator('#next').click();
 	await expect.poll(() => across.probes).toEqual([typed ?? LINKED]);
 	await expect(page.locator('#checking')).toContainText('CHECKING ');
 	await expect(page.locator('#next')).toBeDisabled();
-	// Counted at the page's own function, so "nothing changed" cannot pass on
-	// a page that was never told.
+	// Counted where the app's answers reach the page (the stand-in delivers
+	// each push to the page's listener at once), so "nothing changed" cannot
+	// pass on a page that was never told.
 	await page.evaluate(() => {
 		const w = window as unknown as Counted;
-		const real = w.tsundokuProbe;
+		const real = w.__tvProbe;
 		w.__answers = 0;
-		w.tsundokuProbe = (at, ok) => {
+		w.__tvProbe = (at, ok) => {
 			w.__answers += 1;
 			real(at, ok);
 		};
@@ -1757,7 +1800,7 @@ test('with the remote throughout, the mark goes back to CONNECT and OK presses i
 }) => {
 	const across = await stubAcross(page, []);
 	const navigations = await holdPairing(page);
-	await page.goto(`${page9}#ask=${encodeURIComponent(LINKED)}`);
+	await open9(page, `${page9}#ask=${encodeURIComponent(LINKED)}`);
 	await connectByRemote(page);
 	await expect.poll(() => across.probes).toEqual([LINKED]);
 	// What a disabled button does to the mark, which is the reason for the case.
@@ -1783,7 +1826,7 @@ test('BACK on a question nobody pressed CONNECT on leaves the mark where it was'
 	page
 }) => {
 	const across = await stubAcross(page, []);
-	await page.goto(`${page9}#ask=${encodeURIComponent(LINKED)}`);
+	await open9(page, `${page9}#ask=${encodeURIComponent(LINKED)}`);
 	await expect(page.locator('#whole-toggle')).toBeFocused();
 	expect(await pressBack(page)).toBe(false);
 	await expect(page.locator('#whole-toggle')).toBeFocused();
@@ -1802,7 +1845,7 @@ test('a #lost= for an origin not in the list asks: no probe and no remember unti
 	const navigations = await holdPairing(page);
 	// MainActivity.onReceivedError writes this for any failed main-frame load,
 	// a page's own closed port or an external link included, unasked.
-	await page.goto(`${page9}?t=${TOKEN}#lost=${encodeURIComponent(LINKED)}`);
+	await open9(page, `${page9}?t=${TOKEN}#lost=${encodeURIComponent(LINKED)}`);
 	await expect(page.locator('#already')).toBeVisible();
 	await expect(page.locator('#last')).toHaveValue(LINKED);
 	await expect(page.locator('#next')).toHaveText('CONNECT →');
@@ -1827,7 +1870,7 @@ test('a #lost= for a server in the list still reaches the not-answering screen, 
 }) => {
 	const across = await stubAcross(page, three);
 	across.answers.set(HOME, false);
-	await page.goto(`${page9}#lost=${encodeURIComponent(HOME)}`);
+	await open9(page, `${page9}#lost=${encodeURIComponent(HOME)}`);
 	await expect(page.locator('#retry')).toBeVisible();
 	await expect(page.locator('#lost-title')).toContainText('LIVING ROOM');
 	await expect(page.locator('#already')).toBeHidden();
@@ -1841,7 +1884,7 @@ test('a #lost= for a server in the list still reaches the not-answering screen, 
 
 test('a #lost= spelled in capitals is still the server in the list', async ({ page }) => {
 	const across = await stubAcross(page, three);
-	await page.goto(`${page9}#lost=${encodeURIComponent('HTTP://192.168.1.23:42143')}`);
+	await open9(page, `${page9}#lost=${encodeURIComponent('HTTP://192.168.1.23:42143')}`);
 	await expect(page.locator('#retry')).toBeVisible();
 	await expect(page.locator('#already')).toBeHidden();
 	expect(across.remembered).toEqual([]);
@@ -1849,7 +1892,7 @@ test('a #lost= spelled in capitals is still the server in the list', async ({ pa
 
 test('a #lost= that is not http(s) is refused, and nothing is asked', async ({ page }) => {
 	const across = await stubAcross(page, three);
-	await page.goto(`${page9}#lost=${encodeURIComponent('ftp://zen.local')}`);
+	await open9(page, `${page9}#lost=${encodeURIComponent('ftp://zen.local')}`);
 	await expect(page.locator('#refused')).toBeVisible();
 	await expect(page.locator('#already')).toBeHidden();
 	await expect(page.locator('#last')).toHaveValue('');
@@ -1861,7 +1904,7 @@ test('a server remembered just before its /pair/tv failed is in the list: the no
 }) => {
 	const across = await stubAcross(page, three);
 	const navigations = await holdPairing(page);
-	await page.goto(`${page9}?t=${TOKEN}#ask=${encodeURIComponent(LINKED)}`);
+	await open9(page, `${page9}?t=${TOKEN}#ask=${encodeURIComponent(LINKED)}`);
 	across.answers.set(LINKED, true);
 	await page.locator('#next').click();
 	await expect.poll(() => navigations).toEqual([`${LINKED}/pair/tv`]);
@@ -1872,7 +1915,7 @@ test('a server remembered just before its /pair/tv failed is in the list: the no
 
 	// That load failed, and onReceivedError loads the app's page again: the
 	// bridge's remember is synchronous, so the list already holds the address.
-	await page.goto(`${page9}?t=${TOKEN}#lost=${encodeURIComponent(LINKED)}`);
+	await open9(page, `${page9}?t=${TOKEN}#lost=${encodeURIComponent(LINKED)}`);
 	await expect(page.locator('#retry')).toBeVisible();
 	await expect(page.locator('#lost-title')).toContainText('library.example.com:8443');
 	await expect(page.locator('#already')).toBeHidden();
@@ -1884,7 +1927,7 @@ test('a #lost= that asks stops the retry of the not-answering screen it replaces
 }) => {
 	const across = await stubAcross(page, three);
 	across.answers.set(HOME, false);
-	await page.goto(`${page9}#lost=${encodeURIComponent(HOME)}`);
+	await open9(page, `${page9}#lost=${encodeURIComponent(HOME)}`);
 	await expect(page.locator('#retry')).toBeVisible();
 	await page.evaluate((at) => {
 		location.hash = '#lost=' + encodeURIComponent(at);
@@ -1913,7 +1956,7 @@ test('a #lost= over 80 characters for an origin not in the list is refused, a re
 	page
 }) => {
 	const across = await stubAcross(page, three);
-	await page.goto(`${page9}?t=${TOKEN}#lost=${encodeURIComponent(TOO_LONG)}`);
+	await open9(page, `${page9}?t=${TOKEN}#lost=${encodeURIComponent(TOO_LONG)}`);
 	const refusedAndNothingAsked = async () => {
 		await expect(page.locator('#refused')).toBeVisible();
 		await expect(page.locator('#already')).toBeHidden();
@@ -1934,7 +1977,7 @@ test('a #lost= over 80 characters for an origin not in the list is refused, a re
 
 test('a #lost= of exactly 80 characters for an origin not in the list asks', async ({ page }) => {
 	const across = await stubAcross(page, three);
-	await page.goto(`${page9}#lost=${encodeURIComponent(LONGEST)}`);
+	await open9(page, `${page9}#lost=${encodeURIComponent(LONGEST)}`);
 	await expect(page.locator('#already')).toBeVisible();
 	await expect(page.locator('#last')).toHaveValue(LONGEST);
 	await expect(page.locator('#next')).toHaveText('CONNECT →');
@@ -1950,7 +1993,7 @@ test('a #lost= over 80 characters for a server in the list still reaches the not
 		{ origin: TOO_LONG, name: 'LONG ONE', tvName: '', opened: 1 }
 	]);
 	across.answers.set(TOO_LONG, false);
-	await page.goto(`${page9}#lost=${encodeURIComponent(TOO_LONG)}`);
+	await open9(page, `${page9}#lost=${encodeURIComponent(TOO_LONG)}`);
 	await expect(page.locator('#retry')).toBeVisible();
 	await expect(page.locator('#refused')).toBeHidden();
 	await expect(page.locator('#already')).toBeHidden();
@@ -1966,7 +2009,7 @@ test('a #connect= over 80 characters for an origin not in the list is refused', 
 	page
 }) => {
 	const across = await stubAcross(page, three);
-	await page.goto(`${page9}?t=${TOKEN}#connect=${encodeURIComponent(TOO_LONG)}`);
+	await open9(page, `${page9}?t=${TOKEN}#connect=${encodeURIComponent(TOO_LONG)}`);
 	await expect(page.locator('#refused')).toBeVisible();
 	await expect(page.locator('#already')).toBeHidden();
 	await expect(page.locator('#last')).toHaveValue('');
@@ -1994,7 +2037,7 @@ for (const door of ['ask', 'connect', 'lost', 'long'])
 		page
 	}) => {
 		const across = await stubAcross(page, three);
-		await page.goto(`${page9}?t=${TOKEN}#${door}=${encodeURIComponent(TOO_LONG)}`);
+		await open9(page, `${page9}?t=${TOKEN}#${door}=${encodeURIComponent(TOO_LONG)}`);
 		await expect(page.locator('#refused')).toBeVisible();
 		await expect(page.locator('#refused-why')).toHaveText(SAYS_TOO_LONG);
 		await expect(page.locator('#last')).toHaveValue('');
@@ -2012,13 +2055,13 @@ for (const door of ['bad', 'ask', 'connect', 'lost'])
 		page
 	}) => {
 		await stubAcross(page, three);
-		await page.goto(`${page9}#${door}=${encodeURIComponent('ftp://zen.local')}`);
+		await open9(page, `${page9}#${door}=${encodeURIComponent('ftp://zen.local')}`);
 		await expect(page.locator('#refused-why')).toHaveText(BROKE_A_RULE);
 	});
 
 test('each refusal draws its own reason, whichever came before it', async ({ page }) => {
 	await stubAcross(page, three);
-	await page.goto(`${page9}#long=${encodeURIComponent(TOO_LONG)}`);
+	await open9(page, `${page9}#long=${encodeURIComponent(TOO_LONG)}`);
 	await expect(page.locator('#refused-why')).toHaveText(SAYS_TOO_LONG);
 	await setHash(page, 'bad', 'ftp://zen.local');
 	await expect(page.locator('#refused-why')).toHaveText(BROKE_A_RULE);
@@ -2030,7 +2073,7 @@ test('each refusal draws its own reason, whichever came before it', async ({ pag
 
 test('the reason fits beside NOTHING WAS SAVED at a TV’s width, uncut', async ({ page }) => {
 	await stubAcross(page, three);
-	await page.goto(`${page9}#lost=${encodeURIComponent(TOO_LONG)}`);
+	await open9(page, `${page9}#lost=${encodeURIComponent(TOO_LONG)}`);
 	const band = page.locator('#refused');
 	await expect(band).toBeVisible();
 	for (const half of await band.locator(':scope > div').all())
@@ -2052,7 +2095,7 @@ test('the reason fits beside NOTHING WAS SAVED at a TV’s width, uncut', async 
 for (const door of ['ask', 'connect', 'lost', 'long'])
 	test(`a #${door}= over 80 characters handed in twice is refused twice`, async ({ page }) => {
 		const across = await stubAcross(page, three);
-		await page.goto(`${page9}#${door}=${encodeURIComponent(TOO_LONG)}`);
+		await open9(page, `${page9}#${door}=${encodeURIComponent(TOO_LONG)}`);
 		await expect(page.locator('#refused')).toBeVisible();
 		await page.locator('#whole-toggle').click();
 		await page.locator('#last').fill(LINKED);
@@ -2074,7 +2117,7 @@ for (const door of ['lost', 'long'])
 	}) => {
 		const across = await stubAcross(page, three);
 		across.answers.set(HOME, false);
-		await page.goto(`${page9}#lost=${encodeURIComponent(HOME)}`);
+		await open9(page, `${page9}#lost=${encodeURIComponent(HOME)}`);
 		await expect(page.locator('#retry')).toBeVisible();
 		await setHash(page, door, TOO_LONG);
 		await expect(page.locator('#refused')).toBeVisible();
@@ -2093,13 +2136,13 @@ for (const ok of [true, false])
 	}) => {
 		const across = await stubAcross(page, three);
 		const navigations = await holdPairing(page);
-		await page.goto(`${page9}#ask=${encodeURIComponent(LINKED)}`);
+		await open9(page, `${page9}#ask=${encodeURIComponent(LINKED)}`);
 		await page.locator('#next').click();
 		await expect.poll(() => across.probes).toEqual([LINKED]);
 
 		await setHash(page, 'lost', TOO_LONG);
 		await expect(page.locator('#refused')).toBeVisible();
-		await page.evaluate(({ at, ok }) => window.tsundokuProbe?.(at, ok), { at: LINKED, ok });
+		await page.evaluate(({ at, ok }) => window.__tvProbe?.(at, ok), { at: LINKED, ok });
 
 		if (ok) {
 			await expect.poll(() => across.remembered).toEqual([LINKED]);
@@ -2115,7 +2158,7 @@ for (const ok of [true, false])
 
 test('NEXT on the refusal, pressed twice, has nothing to ask about', async ({ page }) => {
 	const across = await stubAcross(page, three);
-	await page.goto(`${page9}#lost=${encodeURIComponent(TOO_LONG)}`);
+	await open9(page, `${page9}#lost=${encodeURIComponent(TOO_LONG)}`);
 	await expect(page.locator('#next')).toBeFocused();
 	await page.keyboard.press('Enter');
 	await page.keyboard.press('Enter');
@@ -2131,7 +2174,7 @@ test('a #connect= over 80 characters for a server in the list opens it, with no 
 		{ origin: TOO_LONG, name: 'LONG ONE', tvName: '', opened: 1 }
 	]);
 	across.answers.set(TOO_LONG, true);
-	await page.goto(`${page9}#connect=${encodeURIComponent(TOO_LONG)}`);
+	await open9(page, `${page9}#connect=${encodeURIComponent(TOO_LONG)}`);
 	await expect.poll(() => across.opened).toEqual([TOO_LONG]);
 	expect(across.probes).toEqual([TOO_LONG]);
 	expect(across.remembered).toEqual([]);
@@ -2143,7 +2186,7 @@ test('a typed whole address stops at the field’s 80 and does not ask the quest
 	page
 }) => {
 	const across = await stubAcross(page, three);
-	await page.goto(`${page9}#add`);
+	await open9(page, `${page9}#add`);
 	await page.locator('#whole-toggle').click();
 	await page.locator('#last').pressSequentially(TOO_LONG);
 	await expect(page.locator('#last')).toHaveValue(TOO_LONG.slice(0, 80));
@@ -2161,7 +2204,7 @@ test('the question fits a TV: the band whole, an 80-character address over the b
 	// own maxLength).
 	const longest = 'https://' + 'a'.repeat(40) + '.' + 'b'.repeat(19) + '.example.net';
 	expect(longest.length).toBe(80);
-	await page.goto(`${page9}#ask=${encodeURIComponent(longest)}`);
+	await open9(page, `${page9}#ask=${encodeURIComponent(longest)}`);
 	await expect(page.locator('#already')).toBeVisible();
 
 	// The band does not wrap, so it must fit at a TV's 0.6 em a glyph.
@@ -2190,7 +2233,7 @@ test('the question fits a TV: the band whole, an 80-character address over the b
 
 /** The address screen's ordinary hint, the whole-address one: what "the usual gap" is measured on. */
 async function usualGap(page: Page): Promise<number> {
-	await page.goto(page9);
+	await open9(page, page9);
 	await page.keyboard.press('Enter'); // START →
 	await page.locator('#whole-toggle').click();
 	await expect(page.locator('#tv-meta')).toContainText('OVER TAILSCALE');
@@ -2223,7 +2266,7 @@ for (const [what, at, length] of [
 		expect(gap).toBeGreaterThan(0);
 
 		await stubBridge(page, { answer: true });
-		await page.goto(`${page9}#ask=${encodeURIComponent(at)}`);
+		await open9(page, `${page9}#ask=${encodeURIComponent(at)}`);
 		await expect(page.locator('#already')).toBeVisible();
 		await expect(page.locator('#next')).toHaveText('CONNECT →');
 		await expect(page.locator('#whole-toggle')).toHaveText('USE THE LAST NUMBER');
@@ -2248,14 +2291,19 @@ for (const [what, at, length] of [
 }
 
 test.describe('on a phone, 360 x 780', () => {
-	test.use({ viewport: { width: 360, height: 780 } });
+	// The phone app's user agent is what makes this page a phone (Form.kt).
+	test.use({
+		viewport: { width: 360, height: 780 },
+		userAgent:
+			'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36 TsundokuApp/2026.11.30'
+	});
 
 	test('the length refusal is read whole on the phone column', async ({ page }) => {
 		await stubAcross(page, three);
 		await page.addInitScript(() => {
-			Object.assign(window.TsundokuTV!, { form: () => 'mobile', network: () => 'home' });
+			Object.assign(window.TsundokuTV!, { network: () => 'home' });
 		});
-		await page.goto(`${page9}#lost=${encodeURIComponent(TOO_LONG)}`);
+		await open9(page, `${page9}#lost=${encodeURIComponent(TOO_LONG)}`);
 		await expect(page.locator('html')).toHaveAttribute('data-device', 'phone');
 		await expect(page.locator('#refused-why')).toHaveText(SAYS_TOO_LONG);
 		for (const half of await page.locator('#refused > div').all())
@@ -2268,7 +2316,6 @@ test.describe('on a phone, 360 x 780', () => {
 			w.__keyboard = 0;
 			window.__bridge = { probes: [], remembered: [], pending: '' };
 			window.TsundokuTV = {
-				form: () => 'mobile',
 				network: () => 'home',
 				tvAddress: () => '192.168.1.40',
 				prefix: () => '192.168.1.',
@@ -2282,8 +2329,9 @@ test.describe('on a phone, 360 x 780', () => {
 				}
 			};
 		});
+		await withAppBridge(page);
 		const longest = 'https://' + 'a'.repeat(40) + '.' + 'b'.repeat(19) + '.example.net';
-		await page.goto(`${page9}#ask=${encodeURIComponent(longest)}`);
+		await open9(page, `${page9}#ask=${encodeURIComponent(longest)}`);
 		await expect(page.locator('html')).toHaveAttribute('data-device', 'phone');
 		await expect(page.locator('#already')).toBeVisible();
 

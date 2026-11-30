@@ -5,16 +5,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The per-message rule a web message listener would ask (`BridgeGuard.allowsMessage`):
+ * The per-message rule the web message listener asks (`BridgeGuard.allowsMessage`):
  * a message from a frame may reach the bridge only when the frame is the main
  * one and its origin is the app's own page's origin or a server the TV knows.
  *
  * `WebViewCompat.addWebMessageListener` hands the rule a frame's `sourceOrigin`,
  * which is an **origin** (`scheme://host[:port]`) and never a URL with a path or
  * a fragment (so every input here is origin-shaped: the rule judges the origin
- * and not the URL a page was loaded from). Nothing calls
- * the rule yet (doc/ANDROID.md, "Limits"), so these cases are
- * the whole of it for now.
+ * and not the URL a page was loaded from). These cases are the pure rule;
+ * BridgeMessagesTest drives it through the dispatch that calls it for every
+ * guarded message, and ListenerWiringTest pins that `MainActivity` hands each
+ * message to that dispatch.
  */
 class MessageGuardTest {
 	private val home = "http://192.168.1.23:42143"
