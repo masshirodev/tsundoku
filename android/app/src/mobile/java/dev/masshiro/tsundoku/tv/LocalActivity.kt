@@ -1,45 +1,79 @@
 package dev.masshiro.tsundoku.tv
 
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.ServiceWorkerClientCompat
 import androidx.webkit.ServiceWorkerControllerCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import org.json.JSONObject
+import java.io.File
 
 /**
  * Spike (c1190, doc/ANDROID-EDITION.md): the web edition running inside the
- * app, server worker and SQLite on OPFS included, with no computer. It logs
- * what the spike measures under the tag `tsundoku-spike`: each start step
- * (`data-web-boot`) with the time since the activity was created, the page's
- * console, and a round trip over a web message listener.
+ * app, server worker and SQLite on OPFS included, with no computer. It
+ * records what the spike measures: each start step (`data-web-boot`) with the
+ * time since the activity was created, the first screen, a round trip over a
+ * web message listener, and the extensions run natively (ExtensionHost).
+ *
+ * Results are logged under the tag `tsundoku-spike`, drawn in a panel over
+ * the page, and kept in `files/spike-results.txt` across starts, with SHARE,
+ * for a device no adb can reach.
  */
 class LocalActivity : ComponentActivity() {
 	private val tag = "tsundoku-spike"
 	private val created = SystemClock.elapsedRealtime()
 	private val main = Handler(Looper.getMainLooper())
 	private lateinit var web: WebView
+	private lateinit var results: TextView
+	private val resultsFile by lazy { File(filesDir, "spike-results.txt") }
 	private var lastBoot = ""
 	private var bridgeMeasured = false
 
+	companion object {
+		/** Whether this process has started the activity before: a warm start. */
+		private var startedBefore = false
+	}
+
 	private fun since() = SystemClock.elapsedRealtime() - created
+
+	/** One line of results: logged, kept in the file, and drawn in the panel. */
+	private fun record(line: String) {
+		Log.i(tag, line)
+		resultsFile.appendText(line + "\n")
+		main.post { results.text = resultsFile.readText() }
+	}
 
 	@SuppressLint("SetJavaScriptEnabled")
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
 		WebView.setWebContentsDebuggingEnabled(true)
-		Log.i(tag, "webview ${WebViewCompat.getCurrentWebViewPackage(this)?.versionName}")
 
 		if (WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST)) {
 			ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(
@@ -48,10 +82,20 @@ class LocalActivity : ComponentActivity() {
 						LocalSite.respond(assets, request.url)
 				}
 			)
-		} else Log.w(tag, "no service worker interception on this WebView")
+		}
 
 		web = WebView(this)
-		setContentView(web)
+		setContentView(layout())
+		val runs = if (resultsFile.exists()) resultsFile.readLines().count { it.startsWith("== run") } else 0
+		record(
+			"== run ${runs + 1} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} · " +
+				"WebView ${WebViewCompat.getCurrentWebViewPackage(this)?.versionName} · " +
+				(if (startedBefore) "warm process" else "cold process")
+		)
+		startedBefore = true
+		if (!WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST))
+			record("no service worker interception on this WebView")
+
 		web.settings.javaScriptEnabled = true
 		web.settings.domStorageEnabled = true
 		web.settings.allowFileAccess = false
@@ -67,37 +111,37 @@ class LocalActivity : ComponentActivity() {
 		}
 
 		if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-			// An echo the page times (measureBridge), and one call into the
-			// native engine, run off the main thread; a reply is sent on it.
+			// An echo the page times (measureBridge), one call into the native
+			// engine, run off the main thread, and the page's results.
 			WebViewCompat.addWebMessageListener(web, "tsundokuNative", setOf(LocalSite.ORIGIN)) {
 				_, message, _, isMainFrame, reply ->
 				if (!isMainFrame) return@addWebMessageListener
 				val data = message.data ?: ""
-				if (data == "ext:popular") {
-					Thread {
+				when {
+					data.startsWith("result:") -> recordMeasures(data.removePrefix("result:"))
+					data == "ext:popular" -> Thread {
 						val answer = ExtensionHost.popular(application)
 						main.post { reply.postMessage(answer) }
 					}.start()
-				} else reply.postMessage(data)
+					else -> reply.postMessage(data)
+				}
 			}
-		} else Log.w(tag, "no web message listener on this WebView")
+		} else record("no web message listener on this WebView")
 
-		Log.i(tag, "load at ${since()} ms")
+		record("load at ${since()} ms")
 		web.loadUrl(LocalSite.ORIGIN + "/")
 		main.post(::watchBoot)
 	}
 
-	/** Logs each start step as it changes, until the app is ready. */
+	/** Records each start step as it changes, until the app is ready. */
 	private fun watchBoot() {
 		web.evaluateJavascript("(document.documentElement && document.documentElement.dataset.webBoot) || ''") { raw ->
 			val boot = raw.trim('"')
 			if (boot != lastBoot) {
 				lastBoot = boot
-				Log.i(tag, "boot '$boot' at ${since()} ms")
+				if (boot.isNotEmpty() && boot != "null") record("boot '$boot' at ${since()} ms")
 			}
-			if (boot == "ready") {
-				waitForApp()
-			} else main.postDelayed(::watchBoot, 50)
+			if (boot == "ready") waitForApp() else main.postDelayed(::watchBoot, 50)
 		}
 	}
 
@@ -105,7 +149,7 @@ class LocalActivity : ComponentActivity() {
 	private fun waitForApp() {
 		web.evaluateJavascript("!!document.getElementById('svelte-announcer')") { raw ->
 			if (raw == "true") {
-				Log.i(tag, "app hydrated at ${since()} ms")
+				record("first screen at ${since()} ms")
 				if (!bridgeMeasured) {
 					bridgeMeasured = true
 					main.postDelayed(::measureBridge, 2000)
@@ -115,10 +159,11 @@ class LocalActivity : ComponentActivity() {
 	}
 
 	private fun measureBridge() {
+		record("measuring the bridge and the extensions…")
 		val script = """
 			(async () => {
 				const o = window.tsundokuNative;
-				if (!o) return 'no bridge';
+				if (!o) return JSON.stringify({ failed: 'no bridge' });
 				const trip = (s) => new Promise((r) => { o.onmessage = (e) => r(e.data); o.postMessage(s); });
 				for (let i = 0; i < 5; i++) await trip('warm');
 				let t = performance.now();
@@ -127,15 +172,92 @@ class LocalActivity : ComponentActivity() {
 				// 1 MB of bytes as base64, as the engine frame carries a body.
 				const big = 'QUJD'.repeat(1 << 18).slice(0, 1398104);
 				t = performance.now();
-				for (let i = 0; i < 10; i++) { const back = await trip(big); if (back.length !== big.length) return 'bad echo'; }
+				for (let i = 0; i < 10; i++) { const back = await trip(big); if (back.length !== big.length) return JSON.stringify({ failed: 'bad echo' }); }
 				const large = (performance.now() - t) / 10;
-				console.log('SPIKE bridge: small ' + small.toFixed(3) + ' ms, 1 MB ' + large.toFixed(1) + ' ms');
+				const bridge = 'bridge: small ' + small.toFixed(3) + ' ms, 1 MB ' + large.toFixed(1) + ' ms';
 				t = performance.now();
 				const ext = await trip('ext:popular');
-				return (performance.now() - t).toFixed(0) + ' ms ' + ext;
-			})().then((r) => console.log('SPIKE extensions: ' + r), (e) => console.log('SPIKE failed: ' + e));
+				return JSON.stringify({ bridge, total: Math.round(performance.now() - t), ext: JSON.parse(ext) });
+			})()
+				.catch((e) => JSON.stringify({ failed: String(e) }))
+				.then((r) => window.tsundokuNative && window.tsundokuNative.postMessage('result:' + r));
 		""".trimIndent()
+		// evaluateJavascript does not wait for a promise: the page posts its
+		// answer back to the listener instead.
 		web.evaluateJavascript(script, null)
+	}
+
+	/** The page's answer to measureBridge, one line per extension. */
+	private fun recordMeasures(json: String) {
+		val o = JSONObject(json)
+		if (o.has("failed")) return record("failed: ${o.getString("failed")}")
+		record(o.getString("bridge"))
+		val ext = o.getJSONArray("ext")
+		if (ext.length() == 0) record("no extensions")
+		for (i in 0 until ext.length()) {
+			val e = ext.getJSONObject(i)
+			val name = e.optString("pkg", e.optString("apk")).substringAfterLast('.')
+			val parts = mutableListOf("load ${e.optLong("loadMs")} ms")
+			if (e.has("popular")) parts += "popular ${e.getInt("popular")} in ${e.getLong("popularMs")} ms"
+			if (e.has("chapters")) parts += "chapters ${e.getInt("chapters")} in ${e.getLong("chaptersMs")} ms"
+			if (e.has("pages")) parts += "pages ${e.getInt("pages")} in ${e.getLong("pagesMs")} ms"
+			if (e.has("error")) parts += "ERROR ${e.getString("error")}"
+			if (e.has("seriesError")) parts += "ERROR ${e.getString("seriesError")}"
+			record("$name: " + parts.joinToString(", "))
+		}
+		record("extensions, all: ${o.getLong("total")} ms")
+	}
+
+	/** The page, with the results panel over its foot. */
+	private fun layout(): FrameLayout {
+		val root = FrameLayout(this)
+		root.addView(web, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+		results = TextView(this).apply {
+			typeface = Typeface.MONOSPACE
+			textSize = 10f
+			setTextColor(Color.WHITE)
+			setTextIsSelectable(true)
+			if (resultsFile.exists()) text = resultsFile.readText()
+		}
+		val scroll = ScrollView(this).apply { addView(results) }
+		val panel = LinearLayout(this).apply {
+			orientation = LinearLayout.VERTICAL
+			setBackgroundColor(Color.rgb(16, 16, 16))
+			setPadding(16, 8, 16, 8)
+		}
+		fun button(label: String, action: () -> Unit) =
+			Button(this).apply {
+				text = label
+				setOnClickListener { action() }
+			}
+		val buttons = LinearLayout(this).apply {
+			orientation = LinearLayout.HORIZONTAL
+			addView(button("SHARE") {
+				startActivity(
+					Intent.createChooser(
+						Intent(Intent.ACTION_SEND)
+							.setType("text/plain")
+							.putExtra(Intent.EXTRA_TEXT, if (resultsFile.exists()) resultsFile.readText() else ""),
+						"tsundoku spike results"
+					)
+				)
+			})
+			addView(button("HIDE") { panel.visibility = View.GONE })
+			addView(button("CLEAR") {
+				resultsFile.delete()
+				results.text = ""
+			})
+		}
+		panel.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, (resources.displayMetrics.heightPixels * 0.35).toInt()))
+		panel.addView(buttons)
+		root.addView(panel, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+		// Edge to edge from Android 15: keep the panel clear of the system bars.
+		ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+			val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+			view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+			insets
+		}
+		return root
 	}
 
 	override fun onDestroy() {

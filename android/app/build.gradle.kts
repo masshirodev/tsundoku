@@ -141,6 +141,19 @@ val syncWebAssets by tasks.registering(Sync::class) {
 android.sourceSets.getByName("mobile").assets.srcDir(webAssets)
 
 /*
+ * Spike (c1190): extension APKs carried in the assets for a device no adb
+ * can reach, from the folder TSUNDOKU_SPIKE_EXTENSIONS names (outside the
+ * repository: they are other people's builds and are never committed).
+ * Without it, the build carries none.
+ */
+val spikeExtensions = layout.buildDirectory.dir("generated/spikeExtensions")
+val syncSpikeExtensions by tasks.registering(Sync::class) {
+	env("TSUNDOKU_SPIKE_EXTENSIONS")?.let { from(it) { include("*.apk") } }
+	into(spikeExtensions.map { it.dir("extensions") })
+}
+android.sourceSets.getByName("mobile").assets.srcDir(spikeExtensions)
+
+/*
  * Spike (c1190): Mihon's and Aniyomi's source API, as tsundoku-engine
  * carries it (eu.kanade.tachiyomi), compiled against the real android.jar.
  * Taken unchanged from the engine's checkout beside this one, except the
@@ -169,7 +182,7 @@ val syncHostSources by tasks.registering(Sync::class) {
 	into(hostSources)
 }
 android.sourceSets.getByName("mobile").kotlin.srcDir(hostSources)
-tasks.named("preBuild") { dependsOn(syncWebAssets, syncHostSources) }
+tasks.named("preBuild") { dependsOn(syncWebAssets, syncHostSources, syncSpikeExtensions) }
 
 kotlin {
 	compilerOptions {

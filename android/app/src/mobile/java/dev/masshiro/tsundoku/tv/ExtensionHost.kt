@@ -24,7 +24,10 @@ import java.io.File
  * copied in from the app's external folder
  * (`Android/data/dev.masshiro.tsundoku.app.spike/files/extensions/`), where
  * `adb push` can reach without `run-as`. Never loaded from there: a folder
- * other apps may write is no place to load code from.
+ * other apps may write is no place to load code from. A build made with
+ * TSUNDOKU_SPIKE_EXTENSIONS carries APKs in its assets too
+ * (`extensions/`), for a device no adb can reach; they are copied in the
+ * same way.
  */
 object ExtensionHost {
 	private const val MANGA = "tachiyomi.extension"
@@ -76,6 +79,10 @@ object ExtensionHost {
 		app.getExternalFilesDir("extensions")?.listFiles { f -> f.name.endsWith(".apk") }?.forEach { given ->
 			val kept = File(dir, given.name)
 			if (!kept.exists()) given.copyTo(kept)
+		}
+		app.assets.list("extensions").orEmpty().filter { it.endsWith(".apk") }.forEach { name ->
+			val kept = File(dir, name)
+			if (!kept.exists()) app.assets.open("extensions/$name").use { input -> kept.outputStream().use(input::copyTo) }
 		}
 		for (apk in dir.listFiles { f -> f.name.endsWith(".apk") }.orEmpty().sortedBy { it.name }) {
 			val row = JSONObject().put("apk", apk.name.take(12))
