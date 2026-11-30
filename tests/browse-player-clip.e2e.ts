@@ -1,8 +1,10 @@
 import Database from 'better-sqlite3';
-import { readdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { devices, type Locator, type Page, type Route } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { sizeWord } from '../src/lib/library/highlights';
 
 /**
  * MARK IN, MARK OUT and KEEP in the player (doc/HIGHLIGHTS.md, "Clips";
@@ -48,13 +50,14 @@ type Row = {
 	copy_path: string;
 	still_path: string;
 	hidden: number;
+	copy_bytes: number;
 };
 function rows(entry: number): Row[] {
 	const db = new Database(dbPath(), { readonly: true });
 	try {
 		return db
 			.prepare(
-				`SELECT clip_in, clip_out, copy_path, still_path, hidden FROM highlights WHERE kind = 'clip' AND entry_id = ?`
+				`SELECT clip_in, clip_out, copy_path, still_path, hidden, copy_bytes FROM highlights WHERE kind = 'clip' AND entry_id = ?`
 			)
 			.all(entry) as Row[];
 	} finally {
@@ -878,6 +881,89 @@ test('NOTE on a series hidden while the sheet is open: the PATCH is a 404 and th
 	await expect(noteField(page)).toHaveValue('hidden since');
 });
 
+/** SAVE CLIP's sheet on /highlights for a clip kept just now (X2). */
+async function saveSheet(page: Page, id: number) {
+	await page.goto(`/highlights?open=${id}`);
+	await page.getByRole('button', { name: 'SAVE CLIP' }).click();
+	const sheet = page.getByRole('dialog', { name: 'Save clip' });
+	await expect(sheet).toBeVisible();
+	await expect(sheet.getByRole('radio', { name: /MP4 · SUBTITLES BURNED IN/ })).toBeVisible();
+	return sheet;
+}
+const probeFile = (path: string) =>
+	JSON.parse(
+		execFileSync(
+			'ffprobe',
+			['-v', 'error', '-show_entries', 'stream=codec_type,codec_name', '-of', 'json', path],
+			{ stdio: ['ignore', 'pipe', 'ignore'] }
+		).toString()
+	).streams as { codec_type: string; codec_name: string }[];
+
+test('SAVE CLIP offers the MKV as kept and an MP4 with EN burned in, and saves each', async ({
+	page
+}) => {
+	await open(page);
+	const id = await keepOneToThree(page);
+	const sheet = await saveSheet(page, id);
+	await expect(sheet).toContainText('SAVE CLIP · EP. 5 · 0:02');
+	const mkvBytes = rows(entry)[0].copy_bytes;
+	const size = sizeWord(mkvBytes);
+	await expect(sheet.getByRole('radio', { name: /MKV · SUBTITLES AS TRACKS/ })).toContainText(
+		`The clip as kept. Every track; a player turns them on and off. ${size}.`
+	);
+	await expect(sheet.getByRole('radio', { name: /MP4 · SUBTITLES BURNED IN/ })).toContainText(
+		'For sending to someone: plays anywhere'
+	);
+	const burn = sheet.getByRole('radiogroup', { name: 'Burn in' });
+	await expect(burn.getByRole('radio')).toHaveText(['EN', 'NONE']);
+	await burn.getByRole('radio', { name: 'EN' }).click();
+	await expect(burn.getByRole('radio', { name: 'EN' })).toHaveAttribute('aria-checked', 'true');
+	await expect(sheet).toContainText('MP4 IS MADE ON THE WORKSTATION');
+
+	const asked = page.waitForRequest((r) => /\/api\/highlights\/\d+\/mp4\?burn=0$/.test(r.url()));
+	const download = page.waitForEvent('download', { timeout: 60_000 });
+	await sheet.getByRole('button', { name: /^SAVE .*\.MP4$/ }).click();
+	await asked;
+	const d = await download;
+	expect(d.suggestedFilename()).toBe('tsukiakari-no-ryokosha-ep05-001.mp4');
+	const mp4 = join(process.env.TMPDIR!, `save-clip-${id}.mp4`);
+	await d.saveAs(mp4);
+	try {
+		const s = probeFile(mp4);
+		expect(
+			s.map((x) => `${x.codec_type}:${x.codec_name}`).filter((x) => x.startsWith('video'))
+		).toEqual(['video:h264']);
+		expect(s.some((x) => x.codec_type === 'subtitle')).toBe(false);
+	} finally {
+		rmSync(mp4, { force: true });
+	}
+	await expect(sheet).toContainText('SAVED · TSUKIAKARI-NO-RYOKOSHA-EP05-001.MP4');
+
+	// MKV still saves the clip itself.
+	await sheet.getByRole('radio', { name: /MKV · SUBTITLES AS TRACKS/ }).click();
+	const mkv = page.waitForEvent('download');
+	await sheet.getByRole('link', { name: /^SAVE .*\.MKV$/ }).click();
+	expect((await mkv).suggestedFilename()).toBe('tsukiakari-no-ryokosha-ep05-001.mkv');
+});
+
+test('a hidden series’ MP4 is the same 404 as its copy', async ({ page }) => {
+	await open(page);
+	const id = await keepOneToThree(page);
+	expect((await page.request.get(`/api/highlights/${id}/mp4`)).status()).toBe(200);
+	const db = new Database(dbPath());
+	try {
+		db.prepare(`UPDATE highlights SET hidden = 1 WHERE id = ?`).run(id);
+	} finally {
+		db.close();
+	}
+	for (const path of [
+		`/api/highlights/${id}/copy`,
+		`/api/highlights/${id}/mp4`,
+		`/api/highlights/${id}/mp4?burn=none`
+	])
+		expect((await page.request.get(path)).status(), path).toBe(404);
+});
+
 /**
  * A phone held upright (A10): the marking row is a row of its own under the
  * scrubber, above what scrolls, and leaves the bar above the picture, FULL
@@ -996,5 +1082,51 @@ test.describe('on a phone held upright', () => {
 		await sheet.getByRole('textbox').fill('from the phone');
 		await sheet.getByRole('button', { name: 'Close' }).tap();
 		await expect(sheet).toHaveCount(0);
+	});
+	test('SAVE CLIP’s MP4 goes to the share sheet as one video/mp4 file with its name', async ({
+		page
+	}) => {
+		await page.addInitScript(() => {
+			const shared: { name: string; type: string; size: number }[][] = [];
+			(window as unknown as { shared: typeof shared }).shared = shared;
+			Object.defineProperty(navigator, 'canShare', {
+				configurable: true,
+				value: (d: { files?: File[] }) => !!d.files?.length
+			});
+			Object.defineProperty(navigator, 'share', {
+				configurable: true,
+				value: async (d: { files?: File[] }) => {
+					shared.push((d.files ?? []).map((f) => ({ name: f.name, type: f.type, size: f.size })));
+				}
+			});
+		});
+		// The clip is kept through the lane's own door, as the desktop does.
+		const r = await page.request.post('/api/highlights/clips', { data: { entry, from: 1, to: 3 } });
+		expect(r.status()).toBeLessThan(300);
+		await expect.poll(() => rows(entry).length, { timeout: 60_000 }).toBe(1);
+		const id = Number(/(\d+)\.mkv$/.exec(rows(entry)[0].copy_path)![1]);
+		const sheet = await saveSheet(page, id);
+		await sheet
+			.getByRole('radiogroup', { name: 'Burn in' })
+			.getByRole('radio', { name: 'NONE' })
+			.tap();
+		await sheet.getByRole('button', { name: /^SAVE .*\.MP4$/ }).tap();
+		await expect
+			.poll(() => page.evaluate(() => (window as unknown as { shared: unknown[] }).shared), {
+				timeout: 60_000
+			})
+			.toEqual([
+				[
+					{
+						name: 'tsukiakari-no-ryokosha-ep05-001.mp4',
+						type: 'video/mp4',
+						size: expect.any(Number)
+					}
+				]
+			]);
+		const [[file]] = (await page.evaluate(
+			() => (window as unknown as { shared: { size: number }[][] }).shared
+		)) as { size: number }[][];
+		expect(file.size).toBeGreaterThan(1000);
 	});
 });

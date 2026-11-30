@@ -1,0 +1,344 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { createReadStream, mkdirSync, openSync, rmSync, statSync, type ReadStream } from 'node:fs';
+import { join } from '../fspath.ts';
+import { highlightsArea } from '../data-dirs.ts';
+import { langCode } from '../../library/streams.ts';
+import { progressSeconds } from '../../library/anime-files.ts';
+import { h264Args, holdPart } from './clips.ts';
+
+/**
+ * SAVE CLIP's MP4 (doc/HIGHLIGHTS.md, "The MP4"; Out.dc.html X2): the kept MKV
+ * encoded when asked, with one subtitle track burned into the picture, one
+ * audio track, and nothing kept. The file is a `.part` in the highlights area's
+ * `clips/`, so `sweepClips` removes one a crash left (it names no row, and the
+ * backup mirror goes by the rows), served only once ffmpeg exited 0 and ffprobe
+ * read it, and removed when it has been sent, when it failed, and when the asker
+ * went away (the request's abort kills ffmpeg).
+ *
+ * One at a time, in a slot of its own beside the clip lane: a cut is never held
+ * behind an export, and a second export while one runs is answered BUSY at once.
+ */
+
+const FFMPEG = () => process.env.FFMPEG ?? 'ffmpeg';
+const FFPROBE = () => process.env.FFPROBE ?? 'ffprobe';
+
+/**
+ * How long one export may take before it is stopped. Measured on the pinned
+ * n8.1.3 with libopenh264: a 3:00 clip at 1080p with a track burned in took
+ * 110 s and 114 s at a load average of 40 on a 12-thread Ryzen 5 5600X; ten
+ * minutes is five times that, for a slower workstation.
+ */
+export const EXPORT_LIMIT_MS = 10 * 60_000;
+
+/** Text tracks libass draws: what ffmpeg decodes as text. Anything else is pictures. */
+const TEXT = new Set([
+	'subrip',
+	'srt',
+	'ass',
+	'ssa',
+	'webvtt',
+	'mov_text',
+	'text',
+	'microdvd',
+	'subviewer',
+	'subviewer1',
+	'jacosub',
+	'realtext',
+	'sami',
+	'stl',
+	'pjs',
+	'mpl2',
+	'vplayer'
+]);
+
+export type ExportTrack = {
+	/** Its place among the file's subtitle tracks: the `si` the filter takes. */
+	index: number;
+	/** As the player names it: EN, PT-BR; UND with no language tag. */
+	lang: string;
+	title: string;
+	/** A picture track (PGS, DVD): listed, never burned. */
+	picture: boolean;
+};
+
+export type ExportFacts = {
+	tracks: ExportTrack[];
+	/** The clip's default subtitle track, when it has one it can burn. */
+	defaultTrack: number | null;
+	/** Whether this ffmpeg has an H.264 encoder: without one there is no MP4. */
+	h264: boolean;
+	mkvBytes: number;
+	/** The export running now, of this clip: its percent. */
+	making: number | null;
+};
+
+export type ExportFailure =
+	| 'busy'
+	| 'font'
+	| 'encoder'
+	| 'track'
+	| 'file'
+	| 'disk'
+	| 'slow'
+	/** The asker went away. */
+	| 'gone';
+
+export class ExportError extends Error {
+	constructor(readonly why: ExportFailure) {
+		super(why);
+	}
+}
+
+type Probe = {
+	format?: { duration?: string };
+	streams?: {
+		index: number;
+		codec_type: string;
+		codec_name?: string;
+		disposition?: { default?: number };
+		tags?: { language?: string; title?: string };
+	}[];
+};
+
+function probe(path: string, cwd?: string): Promise<Probe> {
+	return new Promise((ok, no) => {
+		const p = spawn(
+			FFPROBE(),
+			[
+				'-v',
+				'error',
+				'-show_entries',
+				'format=duration:stream=index,codec_type,codec_name:stream_disposition=default:stream_tags=language,title',
+				'-of',
+				'json',
+				path
+			],
+			{ cwd, stdio: ['ignore', 'pipe', 'ignore'] }
+		);
+		let out = '';
+		p.stdout.on('data', (d) => (out += String(d)));
+		p.on('error', no);
+		p.on('close', () => {
+			try {
+				ok(JSON.parse(out) as Probe);
+			} catch (e) {
+				no(e as Error);
+			}
+		});
+	});
+}
+
+/** A stored clip's bare name, `<id>.mkv`, as the lane writes it: safe inside a filter string. */
+function bareName(copyPath: string): string | null {
+	const m = /^clips\/([0-9a-f]+\.mkv)$/.exec(copyPath);
+	return m ? m[1] : null;
+}
+
+let running: {
+	highlightId: number;
+	child: ChildProcess | null;
+	percent: number;
+	part: string;
+} | null = null;
+
+/** What SAVE CLIP's sheet offers for a kept clip: read off the file, in its order. */
+export async function exportFacts(h: {
+	id: number;
+	copyPath: string | null;
+}): Promise<ExportFacts> {
+	const area = highlightsArea();
+	const name = h.copyPath ? bareName(h.copyPath) : null;
+	if (!name) throw new ExportError('file');
+	let j: Probe;
+	let bytes: number;
+	try {
+		bytes = statSync(join(area.clips, name)).size;
+		j = await probe(name, area.clips);
+	} catch {
+		throw new ExportError('file');
+	}
+	const subs = (j.streams ?? []).filter((s) => s.codec_type === 'subtitle');
+	const tracks = subs.map((s, i) => ({
+		index: i,
+		lang: s.tags?.language ? langCode(s.tags.language) : 'UND',
+		title: s.tags?.title ?? '',
+		picture: !TEXT.has(s.codec_name ?? '')
+	}));
+	const def = subs.findIndex((s, i) => s.disposition?.default === 1 && !tracks[i].picture);
+	return {
+		tracks,
+		defaultTrack: def >= 0 ? def : null,
+		h264: (await h264Args()) !== null,
+		mkvBytes: bytes,
+		making: running?.highlightId === h.id ? running.percent : null
+	};
+}
+
+/**
+ * libass logs this and carries on when no font can draw the words, and ffmpeg
+ * exits 0 with an MP4 that has no text in it: measured on the pinned build with
+ * a fontconfig that finds no font. A made file with no subtitles in it is the
+ * worse outcome, so it is a failure.
+ */
+const NO_FONT = /Failed to load fontconfig fonts|fontselect: failed to find any fallback/;
+
+export type MadeMp4 = {
+	/** The bytes, which remove the file once read to the end, cut short or failed. */
+	stream: ReadStream;
+	bytes: number;
+};
+
+/**
+ * Makes the MP4 of a kept clip with track `burn` (null: none) in the picture.
+ * `signal` is the asker's: when it aborts, ffmpeg is killed and the part goes.
+ */
+export async function makeMp4(
+	h: { id: number; copyPath: string | null },
+	burn: number | null,
+	signal: AbortSignal,
+	limitMs = EXPORT_LIMIT_MS
+): Promise<MadeMp4> {
+	if (running) throw new ExportError('busy');
+	const area = highlightsArea();
+	const facts = await exportFacts(h);
+	if (!facts.h264) throw new ExportError('encoder');
+	if (burn !== null && !facts.tracks.some((t) => t.index === burn && !t.picture))
+		throw new ExportError('track');
+	const name = bareName(h.copyPath ?? '')!;
+	const video = (await h264Args())!;
+	// Asked again after the awaits, with none after it before the slot is taken:
+	// two asks in the same moment are one export and one BUSY.
+	if (running) throw new ExportError('busy');
+	const part = `${randomBytes(6).toString('hex')}.mp4.part`;
+	const slot = { highlightId: h.id, child: null as ChildProcess | null, percent: 0, part };
+	running = slot;
+	// The lane's first sweep must not take a part being written.
+	const release = holdPart(part);
+	const full = join(area.clips, part);
+	let handed = false;
+	try {
+		mkdirSync(area.clips, { recursive: true });
+		const source = await probe(name, area.clips);
+		const length = Number(source.format?.duration) || 0;
+		// One audio track: the clip's default, which the lane set to the one heard at KEEP.
+		const audio = (source.streams ?? []).filter((s) => s.codec_type === 'audio');
+		const heard = Math.max(
+			0,
+			audio.findIndex((s) => s.disposition?.default === 1)
+		);
+		const stderr = await run(
+			[
+				'-nostdin',
+				'-nostats',
+				'-y',
+				'-loglevel',
+				'info',
+				'-progress',
+				'pipe:1',
+				'-i',
+				name,
+				'-map',
+				'0:v:0',
+				'-map',
+				`0:a:${heard}?`,
+				// The cwd is the clip's folder and the name its bare hex: a path with
+				// `:`, `\`, `'` or `,` (every Windows path) would break the filter string.
+				...(burn !== null ? ['-vf', `subtitles=${name}:si=${burn}`] : []),
+				...video,
+				'-c:a',
+				'aac',
+				'-b:a',
+				'192k',
+				'-sn',
+				'-dn',
+				'-map_metadata',
+				'-1',
+				'-movflags',
+				'+faststart',
+				'-f',
+				'mp4',
+				part
+			],
+			area.clips,
+			slot,
+			signal,
+			limitMs,
+			(s) => (slot.percent = Math.min(99, Math.round((s / Math.max(0.1, length)) * 100)))
+		);
+		if (burn !== null && NO_FONT.test(stderr)) throw new ExportError('font');
+		const made = await probe(part, area.clips).catch(() => null);
+		const types = (made?.streams ?? []).map((s) => `${s.codec_type}:${s.codec_name}`);
+		if (!made || !types.includes('video:h264') || types.some((t) => t.startsWith('subtitle')))
+			throw new ExportError('file');
+		const bytes = statSync(full).size;
+		// Opened now, so a stream cut short before it read anything still has its file.
+		const stream = createReadStream(full, { fd: openSync(full, 'r') });
+		stream.on('close', () => {
+			rmSync(full, { force: true });
+			release();
+		});
+		handed = true;
+		return { stream, bytes };
+	} finally {
+		if (!handed) {
+			rmSync(full, { force: true });
+			release();
+		}
+		running = null;
+	}
+}
+
+function run(
+	args: string[],
+	cwd: string,
+	slot: { child: ChildProcess | null },
+	signal: AbortSignal,
+	limitMs: number,
+	progress: (seconds: number) => void
+): Promise<string> {
+	return new Promise((ok, no) => {
+		if (signal.aborted) return no(new ExportError('gone'));
+		const p = spawn(FFMPEG(), args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+		slot.child = p;
+		let out = '';
+		let err = '';
+		let why: ExportFailure | null = null;
+		const stop = (w: ExportFailure) => {
+			why = w;
+			p.kill('SIGKILL');
+		};
+		const onAbort = () => stop('gone');
+		signal.addEventListener('abort', onAbort, { once: true });
+		const timer = setTimeout(() => stop('slow'), limitMs);
+		p.stdout?.on('data', (d) => {
+			out += String(d);
+			const blocks = out.split('progress=');
+			out = blocks.pop() ?? '';
+			for (const b of blocks) {
+				const at = progressSeconds(b);
+				if (at !== null) progress(at);
+			}
+		});
+		p.stderr?.on('data', (d) => {
+			err += String(d);
+			// The log is read for the font's words; the rest need not pile up.
+			if (err.length > 1 << 20) err = err.slice(-(1 << 19));
+		});
+		p.on('error', () => no(new ExportError('encoder')));
+		p.on('close', (code) => {
+			clearTimeout(timer);
+			signal.removeEventListener('abort', onAbort);
+			slot.child = null;
+			if (why) return no(new ExportError(why));
+			if (code === 0) return ok(err);
+			no(new ExportError(/No space left on device/i.test(err) ? 'disk' : 'file'));
+		});
+	});
+}
+
+/** For a test: the slot as it is. */
+export const exportRunning = () =>
+	running
+		? { highlightId: running.highlightId, pid: running.child?.pid ?? null, part: running.part }
+		: null;
