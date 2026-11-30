@@ -28,6 +28,8 @@ const text = (id: string, value: string) => (el(id).textContent = value);
 
 text('title', words.options);
 text('answers', words.answersOnly(new URL(PRODUCTION_ORIGINS[0]).host));
+// The header names tsundoku and leads to it.
+el<HTMLAnchorElement>('answers').href = `${PRODUCTION_ORIGINS[0]}/`;
 text('intro', words.intro);
 text('list-label', `01 — ${words.allowedLabel}`);
 text('remove-hint', words.removeHint);

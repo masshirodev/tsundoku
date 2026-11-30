@@ -16,6 +16,9 @@
 	},
 	"host_permissions": ["<all_urls>"],
 	"permissions": ["declarativeNetRequestWithHostAccess", "cookies", "webRequest", "storage"],
+	"action": {
+		"default_title": "Open tsundoku"
+	},
 	"options_ui": {
 		"page": "options.html",
 		"open_in_tab": true
