@@ -338,6 +338,21 @@ data), one start of a process with the service worker already installed:
   the Android edition needs one too: OkHttp's DoH module is already in the
   app.
 
+**Later runs on the Fold6** (2026-11-30, the builds with the engine):
+
+- Later starts ready at 0.57–0.60 s, first screen at 1.2–1.4 s.
+- The app's engine starts in 17–25 ms (0.2–0.7 s on the emulator).
+- The bridge with plain-text calls: 0.8–0.9 ms small, 36–43 ms for 1 MB.
+- **An APK update's first start runs the old build.** The second run, the
+  first after installing a new APK, stalled at the measurement: the service
+  worker had answered with the build it kept, which had no app bridge. The
+  app now compares the page's build with the one it carries
+  (`_app/version.json`) and drops a stale one (the worker unregistered, the
+  page loaded again; the library is in OPFS and stays): seen on the next
+  start, "stale build …, the APK carries …", ready again 0.7 s later. The
+  edition keeps this: an app update must never start on the last version's
+  pages.
+
 **The fetcher's place is the app's** (found on the phone, 2026-11-30). Adding
 Keiyoushi in the app failed: the address its README gives,
 `https://github.com/keiyoushi/extensions/raw/repo/index.pb`, redirects to
