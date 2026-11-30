@@ -33,6 +33,7 @@ import androidx.webkit.ServiceWorkerControllerCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
+import tsundoku.android.AndroidEngine
 import java.io.File
 
 /**
@@ -40,7 +41,7 @@ import java.io.File
  * app, server worker and SQLite on OPFS included, with no computer. It
  * records what the spike measures: each start step (`data-web-boot`) with the
  * time since the activity was created, the first screen, a round trip over a
- * web message listener, and the extensions run natively (ExtensionHost).
+ * web message listener. The engine is the app's own (AndroidEngine).
  *
  * Results are logged under the tag `tsundoku-spike`, drawn in a panel over
  * the page, and kept in `files/spike-results.txt` across starts, with SHARE,
@@ -63,9 +64,14 @@ class LocalActivity : ComponentActivity() {
 			JSONObject(assets.open("web/_app/version.json").bufferedReader().readText()).getString("version")
 		}.getOrDefault("")
 	}
-	private val network = java.util.concurrent.Executors.newFixedThreadPool(6)
+	private val network = java.util.concurrent.Executors.newFixedThreadPool(8)
 
 	companion object {
+		private const val SEP = "\u0001"
+
+		/** Where the server's engine client looks for the engine: web/engine-port.js's ENGINE_ORIGIN. */
+		private const val ENGINE_ORIGIN = "http://engine.tsundoku.invalid"
+
 		/** Whether this process has started the activity before: a warm start. */
 		private var startedBefore = false
 	}
@@ -120,29 +126,47 @@ class LocalActivity : ComponentActivity() {
 		}
 
 		if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-			// Numbered calls from the page (web/app-bridge.js): `fetch` for the
-			// server's site requests (NativeFetch), `echo` and `ext` for the
-			// spike's measurements, `result` for their answer. Anything slow
-			// runs off the main thread; a reply is sent on it.
+			// Numbered calls from the page (web/app-bridge.js), plain text:
+			// "<id>\u0001<op>\u0001<arg>…", answered "<id>\u0001<answer>".
+			// `engine` and `fetch` are the server's (its ENGINE_URL requests,
+			// and its requests to other sites, NativeFetch); `echo` and
+			// `result` the measurements'. Anything slow runs off the main
+			// thread; the reply is sent on it.
 			WebViewCompat.addWebMessageListener(web, "tsundokuNative", setOf(LocalSite.ORIGIN)) {
 				_, message, _, isMainFrame, reply ->
 				if (!isMainFrame) return@addWebMessageListener
-				val call = JSONObject(message.data ?: "{}")
-				val id = call.optInt("id")
-				fun answer(text: String) =
-					main.post { reply.postMessage(JSONObject().put("id", id).put("answer", text).toString()) }
-				when (call.optString("op")) {
-					"fetch" -> network.execute { answer(NativeFetch.answer(call.optString("head"), call.optString("body"))) }
-					"ext" -> network.execute { answer(ExtensionHost.popular(application)) }
-					"echo" -> answer(call.optString("data"))
+				val parts = (message.data ?: "").split(SEP)
+				val id = parts.getOrElse(0) { "0" }
+				fun arg(i: Int) = parts.getOrElse(i) { "" }
+				fun answer(text: String) = main.post { reply.postMessage(id + SEP + text) }
+				when (arg(1)) {
+					"engine" -> network.execute {
+						val frame = AndroidEngine.handle(arg(2), arg(3))
+						// A 500's body is the engine's stack trace: logged, for the log reader.
+						if (frame.startsWith("500")) {
+							val body = frame.substringAfter("\n\n", "")
+							val trace = runCatching { String(android.util.Base64.decode(body, android.util.Base64.DEFAULT)) }.getOrDefault(body)
+							Log.w(tag, "engine 500 for ${arg(2).lineSequence().take(2).joinToString(" ")}: ${trace.take(4000)}")
+						}
+						answer(frame)
+					}
+					"fetch" -> network.execute { answer(NativeFetch.answer(arg(2), arg(3))) }
+					"echo" -> answer(arg(2))
 					"result" -> {
-						recordMeasures(call.optString("data"))
+						recordMeasures(arg(2))
 						answer("")
 					}
 				}
 			}
 		} else record("no web message listener on this WebView")
 
+		// The engine is the app's own (tsundoku-engine's Android target).
+		// Its /image/ and /video/ URLs name ENGINE_ORIGIN, which the page
+		// routes back here.
+		network.execute {
+			val started = AndroidEngine.start(application, File(filesDir, "engine"), ENGINE_ORIGIN)
+			record("engine $started")
+		}
 		record("load at ${since()} ms")
 		web.loadUrl(LocalSite.ORIGIN + "/")
 		main.post(::watchBoot)
@@ -203,12 +227,12 @@ class LocalActivity : ComponentActivity() {
 	}
 
 	private fun measureBridge() {
-		record("measuring the bridge and the extensions…")
+		record("measuring the bridge…")
 		val script = """
 			(async () => {
 				const app = window.__tsundokuApp;
 				if (!app) return JSON.stringify({ failed: 'no bridge' });
-				const trip = (s) => app.call('echo', { data: s });
+				const trip = (s) => app.call('echo', s);
 				for (let i = 0; i < 5; i++) await trip('warm');
 				let t = performance.now();
 				for (let i = 0; i < 100; i++) await trip('ping');
@@ -218,41 +242,23 @@ class LocalActivity : ComponentActivity() {
 				t = performance.now();
 				for (let i = 0; i < 10; i++) { const back = await trip(big); if (back.length !== big.length) return JSON.stringify({ failed: 'bad echo' }); }
 				const large = (performance.now() - t) / 10;
-				const bridge = 'bridge: small ' + small.toFixed(3) + ' ms, 1 MB ' + large.toFixed(1) + ' ms';
-				t = performance.now();
-				const ext = await app.call('ext');
-				return JSON.stringify({ bridge, total: Math.round(performance.now() - t), ext: JSON.parse(ext) });
+				return JSON.stringify({ bridge: 'bridge: small ' + small.toFixed(3) + ' ms, 1 MB ' + large.toFixed(1) + ' ms' });
 			})()
 				.catch((e) => JSON.stringify({ failed: String(e) }))
 				// Without the app bridge (a build from before it), straight to the listener.
 				.then((r) => window.__tsundokuApp
-					? window.__tsundokuApp.call('result', { data: r })
-					: window.tsundokuNative.postMessage(JSON.stringify({ id: 0, op: 'result', data: r })));
+					? window.__tsundokuApp.call('result', r)
+					: window.tsundokuNative.postMessage('0\u0001result\u0001' + r));
 		""".trimIndent()
 		// evaluateJavascript does not wait for a promise: the page posts its
 		// answer back to the listener instead.
 		web.evaluateJavascript(script, null)
 	}
 
-	/** The page's answer to measureBridge, one line per extension. */
+	/** The page's answer to measureBridge. */
 	private fun recordMeasures(json: String) {
 		val o = JSONObject(json)
-		if (o.has("failed")) return record("failed: ${o.getString("failed")}")
-		record(o.getString("bridge"))
-		val ext = o.getJSONArray("ext")
-		if (ext.length() == 0) record("no extensions")
-		for (i in 0 until ext.length()) {
-			val e = ext.getJSONObject(i)
-			val name = e.optString("pkg", e.optString("apk")).substringAfterLast('.')
-			val parts = mutableListOf("load ${e.optLong("loadMs")} ms")
-			if (e.has("popular")) parts += "popular ${e.getInt("popular")} in ${e.getLong("popularMs")} ms"
-			if (e.has("chapters")) parts += "chapters ${e.getInt("chapters")} in ${e.getLong("chaptersMs")} ms"
-			if (e.has("pages")) parts += "pages ${e.getInt("pages")} in ${e.getLong("pagesMs")} ms"
-			if (e.has("error")) parts += "ERROR ${e.getString("error")}"
-			if (e.has("seriesError")) parts += "ERROR ${e.getString("seriesError")}"
-			record("$name: " + parts.joinToString(", "))
-		}
-		record("extensions, all: ${o.getLong("total")} ms")
+		record(if (o.has("failed")) "failed: ${o.getString("failed")}" else o.getString("bridge"))
 	}
 
 	/** The page, with the results panel over its foot. */

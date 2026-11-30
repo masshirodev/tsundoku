@@ -140,49 +140,67 @@ val syncWebAssets by tasks.registering(Sync::class) {
 }
 android.sourceSets.getByName("mobile").assets.srcDir(webAssets)
 
-/*
- * Spike (c1190): extension APKs carried in the assets for a device no adb
- * can reach, from the folder TSUNDOKU_SPIKE_EXTENSIONS names (outside the
- * repository: they are other people's builds and are never committed).
- * Without it, the build carries none.
- */
-val spikeExtensions = layout.buildDirectory.dir("generated/spikeExtensions")
-val syncSpikeExtensions by tasks.registering(Sync::class) {
-	env("TSUNDOKU_SPIKE_EXTENSIONS")?.let { from(it) { include("*.apk") } }
-	into(spikeExtensions.map { it.dir("extensions") })
-}
-android.sourceSets.getByName("mobile").assets.srcDir(spikeExtensions)
 
 /*
- * Spike (c1190): Mihon's and Aniyomi's source API, as tsundoku-engine
- * carries it (eu.kanade.tachiyomi), compiled against the real android.jar.
- * Taken unchanged from the engine's checkout beside this one, except the
- * six files that are the desktop's own: the network client (FlareSolverr,
- * a temp-folder cache), the JavaScript engine (QuickJS on the JVM), the
- * Cloudflare interceptor, the User-Agent interceptor (the client's wins on
- * the desktop, the extension's on Android, as in Mihon), the Injekt module,
- * and BuildConfig (which names the server's). The app has its own of each
- * (src/mobile/java/eu/kanade/tachiyomi). Whether the rest compiles
- * unchanged is what this answers: doc/ANDROID-EDITION.md, "Why the engine
- * is native".
+ * The extension engine, compiled into the phone app (c1192;
+ * doc/ANDROID-EDITION.md, "Why the engine is native"). Its sources are
+ * tsundoku-engine's, from a checkout of it (the Gradle property
+ * tsundoku.engine.dir, by default beside this repository's): the desktop's
+ * routes, dispatch, proxies and Mihon's and Aniyomi's source APIs, unchanged,
+ * with the engine's Android target (android/, its doc/FORK.md, "The Android
+ * target") in place of what is the desktop's own (the dex2jar loader, the
+ * headless Chromium, the network client, the listener and the window).
  */
-val hostSources = layout.buildDirectory.dir("generated/hostSources")
+val engineDir = rootProject.file(
+	(project.findProperty("tsundoku.engine.dir") as String?) ?: "../../tsundoku-engine"
+)
+// Without the engine the phone app has no extensions at all: say so, rather
+// than compile an empty folder and fail at the first class it names.
+if (!engineDir.resolve("android/src/main/kotlin").isDirectory)
+	throw GradleException(
+		"No tsundoku-engine checkout with its Android target at $engineDir: clone it there, " +
+			"or pass -Ptsundoku.engine.dir=<path> (doc/ANDROID-EDITION.md)"
+	)
+val hostSources = layout.buildDirectory.dir("generated/engineSources")
 val syncHostSources by tasks.registering(Sync::class) {
-	from(rootProject.file("../../../tsundoku-engine/server/src/main/kotlin")) {
-		include("eu/**")
+	from(engineDir.resolve("server/src/main/kotlin")) {
 		exclude(
+			// The desktop's own: the Android target has its own of each.
+			"eu/kanade/tachiyomi/App.kt",
 			"eu/kanade/tachiyomi/AppModule.kt",
 			"eu/kanade/tachiyomi/BuildConfig.kt",
 			"eu/kanade/tachiyomi/network/NetworkHelper.kt",
 			"eu/kanade/tachiyomi/network/JavaScriptEngine.kt",
 			"eu/kanade/tachiyomi/network/interceptor/CloudflareInterceptor.kt",
-			"eu/kanade/tachiyomi/network/interceptor/UserAgentInterceptor.kt"
+			"eu/kanade/tachiyomi/network/interceptor/UserAgentInterceptor.kt",
+			"mextensionserver/impl/MExtensionServerLoader.kt",
+			"mextensionserver/impl/PreferenceAccess.kt",
+			// The desktop's alone: its listener, window, start, dex2jar and Chromium.
+			"mextensionserver/Main.kt",
+			"mextensionserver/EmbeddedBridge.kt",
+			"mextensionserver/ui/**",
+			"mextensionserver/controller/MExtensionServerController.kt",
+			"mextensionserver/impl/WebViewSupport.kt",
+			"mextensionserver/util/BytecodeEditor.kt",
+			"mextensionserver/util/PackageTools.kt"
 		)
 	}
+	// The browser target's frames and session: the Android engine is it.
+	from(engineDir.resolve("browser/src/main/kotlin")) {
+		include(
+			"tsundoku/browser/BrowserEngine.kt",
+			"tsundoku/browser/BrowserSession.kt",
+			"tsundoku/browser/Frames.kt"
+		)
+	}
+	from(engineDir.resolve("AndroidCompat/src/main/java")) {
+		include("xyz/nulldev/androidcompat/webkit/WebViewIncidents.kt")
+	}
+	from(engineDir.resolve("android/src/main/kotlin"))
 	into(hostSources)
 }
 android.sourceSets.getByName("mobile").kotlin.srcDir(hostSources)
-tasks.named("preBuild") { dependsOn(syncWebAssets, syncHostSources, syncSpikeExtensions) }
+tasks.named("preBuild") { dependsOn(syncWebAssets, syncHostSources) }
 
 kotlin {
 	compilerOptions {
@@ -217,6 +235,12 @@ dependencies {
 	"mobileImplementation"("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 	"mobileImplementation"("androidx.preference:preference-ktx:1.2.1")
 	"mobileImplementation"("com.fasterxml.jackson.core:jackson-annotations:2.18.3")
+	// The engine's dispatch: its JSON and its logging (no binding on Android,
+	// so a no-op, as an engine with nobody reading its log should be).
+	"mobileImplementation"("com.fasterxml.jackson.core:jackson-databind:2.18.3")
+	"mobileImplementation"("com.fasterxml.jackson.module:jackson-module-kotlin:2.18.3")
+	"mobileImplementation"("io.github.oshai:kotlin-logging-jvm:7.0.13")
+	"mobileImplementation"("org.slf4j:slf4j-api:2.0.17")
 	// QuickJS, as Mihon ships it: extensions call it directly, and
 	// JavaScriptEngine runs on it.
 	"mobileImplementation"("app.cash.quickjs:quickjs-android:0.9.2")
