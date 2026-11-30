@@ -55,6 +55,7 @@ class LocalActivity : ComponentActivity() {
 	private val resultsFile by lazy { File(filesDir, "spike-results.txt") }
 	private var lastBoot = ""
 	private var bridgeMeasured = false
+	private val network = java.util.concurrent.Executors.newFixedThreadPool(6)
 
 	companion object {
 		/** Whether this process has started the activity before: a warm start. */
@@ -111,19 +112,25 @@ class LocalActivity : ComponentActivity() {
 		}
 
 		if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-			// An echo the page times (measureBridge), one call into the native
-			// engine, run off the main thread, and the page's results.
+			// Numbered calls from the page (web/app-bridge.js): `fetch` for the
+			// server's site requests (NativeFetch), `echo` and `ext` for the
+			// spike's measurements, `result` for their answer. Anything slow
+			// runs off the main thread; a reply is sent on it.
 			WebViewCompat.addWebMessageListener(web, "tsundokuNative", setOf(LocalSite.ORIGIN)) {
 				_, message, _, isMainFrame, reply ->
 				if (!isMainFrame) return@addWebMessageListener
-				val data = message.data ?: ""
-				when {
-					data.startsWith("result:") -> recordMeasures(data.removePrefix("result:"))
-					data == "ext:popular" -> Thread {
-						val answer = ExtensionHost.popular(application)
-						main.post { reply.postMessage(answer) }
-					}.start()
-					else -> reply.postMessage(data)
+				val call = JSONObject(message.data ?: "{}")
+				val id = call.optInt("id")
+				fun answer(text: String) =
+					main.post { reply.postMessage(JSONObject().put("id", id).put("answer", text).toString()) }
+				when (call.optString("op")) {
+					"fetch" -> network.execute { answer(NativeFetch.answer(call.optString("head"), call.optString("body"))) }
+					"ext" -> network.execute { answer(ExtensionHost.popular(application)) }
+					"echo" -> answer(call.optString("data"))
+					"result" -> {
+						recordMeasures(call.optString("data"))
+						answer("")
+					}
 				}
 			}
 		} else record("no web message listener on this WebView")
@@ -162,9 +169,9 @@ class LocalActivity : ComponentActivity() {
 		record("measuring the bridge and the extensions…")
 		val script = """
 			(async () => {
-				const o = window.tsundokuNative;
-				if (!o) return JSON.stringify({ failed: 'no bridge' });
-				const trip = (s) => new Promise((r) => { o.onmessage = (e) => r(e.data); o.postMessage(s); });
+				const app = window.__tsundokuApp;
+				if (!app) return JSON.stringify({ failed: 'no bridge' });
+				const trip = (s) => app.call('echo', { data: s });
 				for (let i = 0; i < 5; i++) await trip('warm');
 				let t = performance.now();
 				for (let i = 0; i < 100; i++) await trip('ping');
@@ -176,11 +183,11 @@ class LocalActivity : ComponentActivity() {
 				const large = (performance.now() - t) / 10;
 				const bridge = 'bridge: small ' + small.toFixed(3) + ' ms, 1 MB ' + large.toFixed(1) + ' ms';
 				t = performance.now();
-				const ext = await trip('ext:popular');
+				const ext = await app.call('ext');
 				return JSON.stringify({ bridge, total: Math.round(performance.now() - t), ext: JSON.parse(ext) });
 			})()
 				.catch((e) => JSON.stringify({ failed: String(e) }))
-				.then((r) => window.tsundokuNative && window.tsundokuNative.postMessage('result:' + r));
+				.then((r) => window.__tsundokuApp && window.__tsundokuApp.call('result', { data: r }));
 		""".trimIndent()
 		// evaluateJavascript does not wait for a promise: the page posts its
 		// answer back to the listener instead.
@@ -261,6 +268,7 @@ class LocalActivity : ComponentActivity() {
 	}
 
 	override fun onDestroy() {
+		network.shutdown()
 		web.destroy()
 		super.onDestroy()
 	}

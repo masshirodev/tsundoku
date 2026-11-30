@@ -22,8 +22,14 @@ import { forDocument } from './cookies.js';
 import { ENGINE_ORIGIN } from './engine-port.js';
 import { ENGINE_JAR, engineStarter, relay as relayToSite } from './engine-start.js';
 import { NO_FETCHER, fetcherConnection } from './site-fetch.js';
+import { appBridge } from './app-bridge.js';
 import { pathOf, timingOn, timings } from './timing.js';
 import { withoutKeepalive } from './keepalive.js';
+
+/** The Android app's native side, inside the app (spike, c1190); else null. */
+const app = appBridge(window);
+// @ts-expect-error the spike's measurements reach it from the app
+window.__tsundokuApp = app;
 
 /** This tab's fetcher, shared by the engine and the server's site requests. */
 const fetcherLink = fetcherConnection(() => connectFetcher());
@@ -35,6 +41,12 @@ const fetcherLink = fetcherConnection(() => connectFetcher());
  * @param {{ id: number, head: string, body: string }} data
  */
 async function answerSite(worker, data) {
+	// Inside the app, the app's own HTTP client is the fetcher.
+	if (app) {
+		const answer = await app.call('fetch', { head: data.head, body: data.body });
+		worker.postMessage({ type: 'tsundoku-site-fetched', id: data.id, answer });
+		return;
+	}
 	const connection = await fetcherLink.get();
 	const answer =
 		connection.state === 'ready' && connection.fetcher
