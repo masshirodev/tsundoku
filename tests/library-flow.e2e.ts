@@ -1755,7 +1755,7 @@ test.describe('a Work past the first page asks like one on it', () => {
 		await page.getByRole('button', { name: 'HIDE', exact: true }).click();
 		const sheet = page.getByRole('dialog', { name: 'Hide' });
 		await expect(sheet).toBeVisible();
-		await expect(sheet.getByRole('button', { name: /HIDE ALL 2/ })).toBeVisible();
+		await expect(sheet.getByRole('button', { name: 'HIDE ALL', exact: true })).toBeVisible();
 		await page.keyboard.press('Escape');
 		await expect(sheet).toHaveCount(0);
 		await first.locator('.open').click();
@@ -1765,7 +1765,7 @@ test.describe('a Work past the first page asks like one on it', () => {
 		await deep.locator('.open').click();
 		await page.getByRole('button', { name: 'HIDE', exact: true }).click();
 		await expect(sheet).toBeVisible();
-		await expect(sheet.getByRole('button', { name: /HIDE ALL 2/ })).toBeVisible();
+		await expect(sheet.getByRole('button', { name: 'HIDE ALL', exact: true })).toBeVisible();
 	});
 });
 

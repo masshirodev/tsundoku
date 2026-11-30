@@ -143,19 +143,6 @@
 				.filter((id): id is number => typeof id === 'number')
 		)
 	]);
-	/** HIDE ALL n: every part of the Works touched, and the selected series in none. */
-	const hideWholeCount = $derived(
-		selectedWorks.reduce((n, id) => n + (existingWorks.find((w) => w.id === id)?.series ?? 0), 0) +
-			[...selected].filter((id) => !workOf(id, workFeet, facts)).length
-	);
-	/** TAKE OUT: how many series stay behind in their Works. */
-	const hideRemainCount = $derived(
-		selectedWorks.reduce((n, id) => {
-			const work = existingWorks.find((w) => w.id === id);
-			const here = [...selected].filter((s) => workOf(s, workFeet, facts)?.id === id).length;
-			return n + Math.max(0, (work?.series ?? here) - here);
-		}, 0)
-	);
 	/**
 	 * FOLD AS LANGUAGES (doc/EDITIONS.md): two or three single books, each in
 	 * a language of its own, none folded already, and each with nothing beside
@@ -440,8 +427,7 @@
 			? `PART OF ${existingWorks.find((w) => w.id === selectedWorks[0])?.name.toUpperCase() ?? 'A WORK'}`
 			: `PART OF ${selectedWorks.length} WORKS`}
 		ids={[...selected].map(String)}
-		wholeCount={hideWholeCount}
-		remainCount={hideRemainCount}
+		works={selectedWorks.length}
 		actionAll="/?/hideAll"
 		actionPart="/?/hideParts"
 		onanswer={onhideanswer}

@@ -894,17 +894,36 @@ describe('the Works ADD TO A WORK is sent', () => {
 			expect(workIds()).toEqual([seedWork]);
 		});
 
-		it(`${door}: lists a Work hidden in part as mixed, whatever reveal is, counting every part`, async () => {
-			// Its visible part is drawn with reveal off, and HIDE ALL counts the
-			// Work's every part from this list: dropping it would shrink that count.
+		it(`${door}: lists a Work hidden in part as mixed, counting only its visible parts with reveal off and every part with reveal on`, async () => {
+			// Its visible part is drawn with reveal off, so the Work is listed; a
+			// count of 2 would tell a viewer who sees one part that another,
+			// hidden, exists.
 			const mixed = mixedWork();
-			for (const reveal of [false, true])
+			for (const [reveal, series] of [
+				[false, 1],
+				[true, 2]
+			] as const)
 				expect(await sent(reveal)).toEqual([
-					{ id: mixed, name: 'Half Lit', createdAt: NOW, series: 2, visibility: 'mixed' },
+					{ id: mixed, name: 'Half Lit', createdAt: NOW, series, visibility: 'mixed' },
 					expect.objectContaining({ id: seedWork, visibility: 'visible' })
 				]);
 			lib.setHidden([idOf('Villainess Level 99')!], false);
 			works.ungroup(mixed, NOW);
+			expect(workIds()).toEqual([seedWork]);
+		});
+
+		it(`${door}: counts every part of a Work visible whole, whatever reveal is`, async () => {
+			const { work } = works.createWork({
+				seriesIds: [idOf('Mushoku Tensei')!, idOf('Villainess Level 99')!],
+				name: 'All Lit',
+				now: NOW
+			});
+			for (const reveal of [false, true])
+				expect(await sent(reveal)).toEqual([
+					{ id: work.id, name: 'All Lit', createdAt: NOW, series: 2, visibility: 'visible' },
+					expect.objectContaining({ id: seedWork, visibility: 'visible' })
+				]);
+			works.ungroup(work.id, NOW);
 			expect(workIds()).toEqual([seedWork]);
 		});
 	}
