@@ -191,6 +191,21 @@ describe('keeping a downloaded page', () => {
 		expect(existsSync(join(pagesDir, `${second.highlight.id}.webp`))).toBe(true);
 	});
 
+	it('a page deleted whose copy has gone is kept anew, not brought back, and the old UNDO finds nothing', async () => {
+		const s = await downloaded('Again, copy gone');
+		const first = await keepPage({ entryId: s.entry, page: 0 }, false);
+		hl.deleteHighlight(first.highlight.id, false);
+		rmSync(join(pagesDir, `${first.highlight.id}.webp`));
+		// Inside the window, which would revive it if its copy were there.
+		const second = await keepPage({ entryId: s.entry, page: 0 }, false);
+		expect(second.made).toBe(true);
+		expect(rows(s.entry).map((r) => [r.id, r.deleted_at])).toEqual([[second.highlight.id, null]]);
+		expect(existsSync(join(pagesDir, `${second.highlight.id}.webp`))).toBe(true);
+		// The band's UNDO on the old row: gone, so no second live highlight of the page.
+		expect(hl.undoDeleteHighlight(first.highlight.id, false)).toBe(false);
+		expect(pageHighlights(s.entry, false).map((k) => k.id)).toEqual([second.highlight.id]);
+	});
+
 	it('keeps a page taller than WebP allows, scaled to fit 16383 px with its aspect', async () => {
 		const s = await downloaded('Long Strip', { kind: 'manhwa', sizes: [[720, 20000]] });
 		const { highlight, made } = await keepPage({ entryId: s.entry, page: 0 }, false);
@@ -521,14 +536,18 @@ describe('a page read online (Manga M7: MAKING)', () => {
 			});
 			await new Promise((r) => setTimeout(r, 20));
 			const deletedAt = revived ? at - ago : at - hl.UNDO_MS - 1;
+			// As the other writer leaves it: no row without its copy.
+			const copy = `pages/other-${revived}.webp`;
+			mkdirSync(pagesDir, { recursive: true });
+			writeFileSync(join(work, 'highlights', copy), 'a copy');
 			const other = Number(
 				db
 					.prepare(
 						`INSERT INTO highlights (kind, series_id, entry_id, page, series_title, series_kind, made_at,
 							copy_path, deleted_at)
-						VALUES ('page', ?, ?, 0, 'Online set aside', 'manga', ?, 'pages/other.webp', ?)`
+						VALUES ('page', ?, ?, 0, 'Online set aside', 'manga', ?, ?, ?)`
 					)
-					.run(s.series, s.entry, NOW, deletedAt).lastInsertRowid
+					.run(s.series, s.entry, NOW, copy, deletedAt).lastInsertRowid
 			);
 			release();
 			const { highlight, made } = await asked;
@@ -545,6 +564,38 @@ describe('a page read online (Manga M7: MAKING)', () => {
 				]);
 			}
 		});
+
+	it('a page another writer set aside while this fetch was out, its copy since gone, is not brought back: made anew', async () => {
+		const s = await downloaded('Online set aside, copy gone');
+		const at = NOW + 7_200_000;
+		let release!: () => void;
+		const held = new Promise<void>((r) => (release = r));
+		const asked = keepPage({ entryId: s.entry, page: 0 }, false, {
+			read: async () => {
+				await held;
+				return answer();
+			},
+			now: () => at
+		});
+		await new Promise((r) => setTimeout(r, 20));
+		// Inside its window, so only the missing copy keeps it from coming back.
+		const other = Number(
+			db
+				.prepare(
+					`INSERT INTO highlights (kind, series_id, entry_id, page, series_title, series_kind, made_at,
+						copy_path, deleted_at)
+					VALUES ('page', ?, ?, 0, 'Online set aside', 'manga', ?, 'pages/gone.webp', ?)`
+				)
+				.run(s.series, s.entry, NOW, at - 1000).lastInsertRowid
+		);
+		release();
+		const { highlight, made } = await asked;
+		expect(made).toBe(true);
+		// The insert's re-check removed the set-aside row: one live highlight of the page.
+		expect(rows(s.entry).map((r) => [r.id, r.deleted_at])).toEqual([[highlight.id, null]]);
+		expect(existsSync(join(pagesDir, `${highlight.id}.webp`))).toBe(true);
+		expect(hl.undoDeleteHighlight(other, false)).toBe(false);
+	});
 
 	it('a page another writer kept while this fetch was out stands, and this copy is not left behind', async () => {
 		const s = await downloaded('Online other');

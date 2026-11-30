@@ -8,6 +8,7 @@ import Database from 'better-sqlite3';
 import { expect, test } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
 import { startPreview } from './highlights-preview';
+import { UNDO_MS } from '../src/lib/server/highlights';
 
 /**
  * Highlights H1 end to end (doc/HIGHLIGHTS.md): the sidebar's and
@@ -355,6 +356,33 @@ test('DELETE is at once, with UNDO in the band; the count follows', async ({ pag
 	await page.getByRole('status').getByRole('button', { name: 'UNDO' }).click();
 	await expect(rows(page)).toHaveCount(4);
 	await expect(page.locator('header.bar .title')).toHaveText(/HIGHLIGHTS · 4/);
+});
+
+test('DELETE’s band ends with the UNDO window, never after it', async ({ page }) => {
+	// The page's own clock, so ten minutes pass in a moment. Installed before
+	// the page loads, so the band's timer is set on it.
+	await page.clock.install();
+	await page.goto('/highlights');
+	await rows(page).filter({ hasText: 'Toudai no Mukou' }).click();
+	await open(page).getByRole('button', { name: 'DELETE' }).click();
+	const band = page.getByRole('status').filter({ hasText: 'HIGHLIGHT DELETED' });
+	await expect(band).toBeVisible();
+	await expect(rows(page)).toHaveCount(3);
+	await page.clock.runFor(UNDO_MS - 1_000);
+	await expect(band).toBeVisible();
+	await expect(band.getByRole('button', { name: 'UNDO' })).toBeVisible();
+	await page.clock.runFor(2_000);
+	await expect(band).toHaveCount(0);
+	// The row was set aside, not yet purged: put back for the cases after this one.
+	const db = new Database(dbPath);
+	try {
+		expect(
+			db.prepare(`UPDATE highlights SET deleted_at = NULL WHERE deleted_at IS NOT NULL`).run()
+				.changes
+		).toBe(1);
+	} finally {
+		db.close();
+	}
 });
 
 test('reveal shows the hidden series’ highlight with the HIDDEN badge, and counts it', async ({

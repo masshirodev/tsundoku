@@ -1,12 +1,18 @@
 import type Database from 'better-sqlite3';
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { getDb } from '../db.ts';
 import { highlightsArea } from '../data-dirs.ts';
 import { join } from '../fspath.ts';
 import { readPage, type PageBody } from '../pages/index.ts';
 import { HIDDEN_SQL, VISIBLE_SQL } from '../visibility.ts';
-import { purgeDeleted, UNDO_MS } from '../highlights.ts';
+import {
+	copyFile,
+	purgeDeleted,
+	removeHighlightRows,
+	unlinkCopies,
+	UNDO_MS
+} from '../highlights.ts';
 import type { KeptPage } from '../../library/highlights.ts';
 
 /**
@@ -139,23 +145,36 @@ function existing(
  * reader it was gone, so keeping the page again is a new highlight, with no
  * old note and a `made_at` of now. The window's edge is
  * `purgeDeleted`'s: a row deleted exactly `UNDO_MS` ago is still inside it.
- * The caller holds the transaction that checked there is no live one.
+ *
+ * A row whose copy file has gone is not brought back: it would be a highlight
+ * with no picture. It is removed instead, and the page is kept anew; left set
+ * aside, its UNDO would bring back a second live highlight of the page,
+ * against "one highlight per page". The files of a row removed here go into
+ * [gone], for the caller to unlink once its transaction has committed
+ * (`removeHighlightRows`). The caller holds the transaction that checked
+ * there is no live one.
  */
 function revive(
 	db: Database.Database,
 	entryId: number,
 	page: number,
 	pageEnd: number | null,
-	now: number
+	now: number,
+	gone: string[]
 ): number | null {
 	const r = db
 		.prepare(
-			`SELECT id FROM highlights WHERE kind = 'page' AND entry_id = ? AND page = ?
+			`SELECT id, copy_path FROM highlights WHERE kind = 'page' AND entry_id = ? AND page = ?
 				AND page_end IS ? AND deleted_at IS NOT NULL AND deleted_at >= ?
 				ORDER BY deleted_at DESC, id DESC LIMIT 1`
 		)
-		.get(entryId, page, pageEnd, now - UNDO_MS) as { id: number } | undefined;
+		.get(entryId, page, pageEnd, now - UNDO_MS) as { id: number; copy_path: string } | undefined;
 	if (!r) return null;
+	const copy = copyFile(r.copy_path);
+	if (!copy || !existsSync(copy)) {
+		gone.push(...removeHighlightRows([r.id], db).files);
+		return null;
+	}
 	db.prepare(`UPDATE highlights SET deleted_at = NULL WHERE id = ?`).run(r.id);
 	return r.id;
 }
@@ -168,11 +187,14 @@ function standing(
 	pageEnd: number | null,
 	now: number
 ): number | null {
-	return db
+	const gone: string[] = [];
+	const id = db
 		.transaction(
-			() => existing(db, entryId, page, pageEnd) ?? revive(db, entryId, page, pageEnd, now)
+			() => existing(db, entryId, page, pageEnd) ?? revive(db, entryId, page, pageEnd, now, gone)
 		)
 		.immediate();
+	unlinkCopies(gone);
+	return id;
 }
 
 function keptById(db: Database.Database, id: number): KeptPage {
@@ -348,13 +370,15 @@ export async function keepPage(
 		mkdirSync(area.pages, { recursive: true });
 		const scratch = join(area.pages, `.keeping-${randomBytes(6).toString('hex')}.webp`);
 		writeFileSync(scratch, copy.webp);
+		const gone: string[] = [];
 		try {
 			const id = db
 				.transaction(() => {
 					// A same page kept (or put back by UNDO) while this one was being made
 					// (another process, a stand-in's race): the one already there stands.
 					const already =
-						existing(db, ask.entryId, page, pageEnd) ?? revive(db, ask.entryId, page, pageEnd, now);
+						existing(db, ask.entryId, page, pageEnd) ??
+						revive(db, ask.entryId, page, pageEnd, now, gone);
 					if (already !== null) return already;
 					const id = Number(
 						db
@@ -391,6 +415,7 @@ export async function keepPage(
 					return id;
 				})
 				.immediate();
+			unlinkCopies(gone);
 			return keptById(db, id);
 		} finally {
 			// Renamed when it was kept; litter otherwise (a same page that won, a failure).

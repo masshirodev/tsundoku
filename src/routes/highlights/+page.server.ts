@@ -10,7 +10,8 @@ import {
 	listHighlights,
 	setColour,
 	setNote,
-	undoDeleteHighlight
+	undoDeleteHighlight,
+	UNDO_MS
 } from '$lib/server/highlights';
 import {
 	filterHighlights,
@@ -116,7 +117,11 @@ export const actions: Actions = {
 		return { saved: id };
 	},
 
-	/** DELETE, at once; the band offers UNDO (Main 02). */
+	/**
+	 * DELETE, at once; the band offers UNDO (Main 02) for `undoMs`, the window
+	 * the row waits in. A duration, not a clock time: the phone's clock is not
+	 * the workstation's.
+	 */
 	delete: async ({ request, cookies }) => {
 		const id = idFrom(await request.formData());
 		if (id === null) return fail(400, { message: 'no such highlight' });
@@ -125,12 +130,13 @@ export const actions: Actions = {
 		} catch (e) {
 			return refused(e);
 		}
-		return { deleted: id };
+		return { deleted: id, undoMs: UNDO_MS };
 	},
 
+	/** UNDO, inside the window only: past it the row is as good as purged. */
 	undo: async ({ request, cookies }) => {
 		const id = idFrom(await request.formData());
-		if (id === null || !undoDeleteHighlight(id, isRevealed(cookies)))
+		if (id === null || !undoDeleteHighlight(id, isRevealed(cookies), undefined, Date.now()))
 			return fail(400, { message: 'that highlight has gone for good' });
 		return { restored: id };
 	}

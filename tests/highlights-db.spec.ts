@@ -583,3 +583,32 @@ describe('the user’s own changes', () => {
 		expect(hl.copyFile('', area)).toBe('');
 	});
 });
+
+describe('UNDO with a clock: only inside the window', () => {
+	const seeded = () =>
+		Number(
+			db
+				.prepare(
+					`INSERT INTO highlights (kind, series_title, series_kind, made_at) VALUES ('quote', 'T', 'novel', ?)`
+				)
+				.run(NOW).lastInsertRowid
+		);
+	it('brings it back up to the window’s edge, purgeDeleted’s, and refuses one past it', () => {
+		const inside = seeded();
+		hl.deleteHighlight(inside, false, NOW);
+		expect(hl.undoDeleteHighlight(inside, false, db, NOW + hl.UNDO_MS)).toBe(true);
+		const late = seeded();
+		hl.deleteHighlight(late, false, NOW);
+		expect(hl.undoDeleteHighlight(late, false, db, NOW + hl.UNDO_MS + 1)).toBe(false);
+		// Still set aside, for the purge to take.
+		expect(db.prepare(`SELECT deleted_at FROM highlights WHERE id = ?`).get(late)).toEqual({
+			deleted_at: NOW
+		});
+		expect(hl.purgeDeleted(NOW + hl.UNDO_MS + 1)).toBeGreaterThanOrEqual(1);
+	});
+	it('without a clock the window is not checked', () => {
+		const id = seeded();
+		hl.deleteHighlight(id, false, NOW);
+		expect(hl.undoDeleteHighlight(id, false, db)).toBe(true);
+	});
+});

@@ -225,8 +225,12 @@ page's own size.
   window is `UNDO_MS` from the last DELETE, its edge inclusive (a row deleted
   exactly `UNDO_MS` ago still comes back). A keep first purges every row past
   its window, with its copy, and the revive's select is bounded by the window
-  too, both before the copy is made and inside the insert's transaction. BOTH
-  and one of its pages alone are two.
+  too, both before the copy is made and inside the insert's transaction.
+  **A deleted page whose copy file has gone is not brought back**: it would
+  be a highlight with no picture. Its row is removed instead (its files after
+  the transaction commits) and the page is kept anew, a new id and a new
+  copy; its UNDO then finds nothing, so it cannot bring back a second live
+  highlight of the page. BOTH and one of its pages alone are two.
 - **A BOTH is two pages side by side.** `keepPage` stores the spread as its
   lower then its higher index whichever way it was asked, so 5 with 4 and 4
   with 5 are one highlight, and refuses (404) any second page but the next
@@ -516,7 +520,16 @@ VOLUME NO LONGER IN THE SERIES` (`kindFacts('novel').unit`).
   next listing of `/highlights` or the next page kept from the reader,
   whichever comes first (`purgeDeleted`, which picks and deletes in one
   immediate transaction, so a keep reviving a row in another process cannot
-  land between the two).
+  land between the two). **The band lasts the window and no longer**: the
+  action answers `undoMs` beside the id, and the band ends that long after
+  the answer arrived (a duration, since the phone's clock is not the
+  workstation's), as its own ✕ ends it. **An UNDO past the window is
+  refused**: `/highlights`' `?/undo` checks the row was deleted no more than
+  `UNDO_MS` ago, the purge's edge, so a tab that slept through its band's end
+  says `THAT HIGHLIGHT HAS GONE FOR GOOD` rather than bring back a row the
+  next keep or listing would have purged. The reader's UNDO goes through
+  `/api/highlights/<id>`, which does not check the window (its band is 6 s,
+  well inside it).
 - **The disk line**: `ON THE WORKSTATION · PAGES 14 MB · CLIPS 412 MB · QUOTES
 TAKE NONE`, of what shows, and **EXPORT →**.
 - **`?series=`** (the series screen's row, or SERIES ↓) reads in reading

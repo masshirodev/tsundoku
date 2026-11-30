@@ -94,10 +94,23 @@
 			: `${m.name_highlights()} · ${num(data.counts.all)}`
 	);
 
-	// DELETE's band: HIGHLIGHT DELETED · UNDO, while the page is on screen.
+	// DELETE's band: HIGHLIGHT DELETED · UNDO, while the page is on screen and
+	// no longer than the row waits for it.
 	let droppedAnswer = $state.raw<typeof form>(null);
 	const latest = $derived(form === droppedAnswer ? null : form);
 	const deleted = $derived(latest && 'deleted' in latest ? Number(latest.deleted) : null);
+	// The band ends `undoMs` after DELETE's answer arrived, as its own ✕ ends
+	// it: past that the row is purged at the next keep or listing, and UNDO is
+	// refused. A newer answer (UNDO's, another DELETE's) clears this timer and
+	// sets its own.
+	$effect(() => {
+		const answer = latest;
+		if (!answer || !('deleted' in answer)) return;
+		const ms = Number(answer.undoMs);
+		if (!Number.isFinite(ms) || ms < 0) return;
+		const t = setTimeout(() => (droppedAnswer = answer), ms);
+		return () => clearTimeout(t);
+	});
 
 	// EXPORT: the Markdown of what shows, from the same pure function the file uses.
 	let exporting = $state(false);

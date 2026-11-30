@@ -232,18 +232,27 @@ export function deleteHighlight(
 	db.prepare(`UPDATE highlights SET deleted_at = ? WHERE id = ?`).run(now, id);
 }
 
+/**
+ * UNDO of a DELETE: the row brought back, while it is still set aside. Given
+ * [now], only inside its window, whose edge is `purgeDeleted`'s (a row
+ * deleted exactly `UNDO_MS` ago still comes back): a tab that slept through
+ * its band's end then hears that the highlight has gone, rather than bringing
+ * back a row the next keep or listing would have purged. Without [now] the
+ * window is not checked.
+ */
 export function undoDeleteHighlight(
 	id: number,
 	reveal: boolean,
-	db: Database.Database = getDb()
+	db: Database.Database = getDb(),
+	now?: number
 ): boolean {
 	return (
 		db
 			.prepare(
 				`UPDATE highlights SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL
-				${reveal ? '' : 'AND hidden = 0'}`
+				${reveal ? '' : 'AND hidden = 0'} ${now === undefined ? '' : 'AND deleted_at >= ?'}`
 			)
-			.run(id).changes === 1
+			.run(...(now === undefined ? [id] : [id, now - UNDO_MS])).changes === 1
 	);
 }
 
