@@ -737,6 +737,36 @@ test.describe('SELECT ALL past one page', () => {
 		}
 	});
 
+	test('the by-id read failing: GROUP refuses and says how many are not read, and opens whole once a read lands', async ({
+		page
+	}) => {
+		const { out, loaded, n } = await selectAllHeld(page);
+		let failed = 0;
+		const isRead = (u: URL) => u.pathname === '/api/library' && !u.searchParams.has('ids');
+		await page.route(isRead, (route) => {
+			if (route.request().method() !== 'POST') return route.continue();
+			failed++;
+			return route.fulfill({ status: 500, json: { error: 'down' } });
+		});
+		await out[0].continue();
+		await expect(count(page)).toHaveText(`${n} SELECTED`);
+		await expect.poll(() => failed).toBeGreaterThan(0);
+		const asked = failed;
+		await tapGroup(page);
+		// GROUP read again, and that failed too: no sheet on fewer rows than the bar counts.
+		await expect.poll(() => failed).toBeGreaterThan(asked);
+		await expect(page.locator('.fold-refused')).toHaveText(
+			`GROUP NEEDS EVERY SERIES READ · ${n - loaded} NOT READ · TRY AGAIN`
+		);
+		await expect(groupSheet(page)).toHaveCount(0);
+		await expect(count(page)).toHaveText(`${n} SELECTED`);
+		// The read answers again: the next GROUP opens on every series.
+		await page.unroute(isRead);
+		await tapGroup(page);
+		await expectGroupOf(page, n);
+		await expect(page.locator('.fold-refused')).toHaveCount(0);
+	});
+
 	test('a DELETE waiting on the id GET opens nothing when the selection is empty by then', async ({
 		page
 	}) => {
@@ -850,5 +880,123 @@ test.describe('SELECT ALL past one page', () => {
 		} finally {
 			sql(`UPDATE series SET hidden = 0 WHERE id = ?`, id);
 		}
+	});
+});
+
+/**
+ * SELECT ALL on a library past the grid's cap (`GRID_MAX`, 10,000 tiles): the
+ * by-id read answers every asked series, however far down the library it
+ * sits, not only those in the whole library's first 10,000 tiles. Its own
+ * install (a port from the OS, the seed plus a little over 10,000 series in
+ * one transaction), since no other world is that large. The case's own 130
+ * series are the oldest added, so in the read's `shelf: 'all'` recent order
+ * they are past the 10,000th tile, and on a shelf of their own, so SELECT ALL
+ * there ticks them and the ten past the loaded page are read by id.
+ */
+test.describe('SELECT ALL past the grid’s cap', () => {
+	const dbPath = join(tmpdir(), `tsundoku-e2e-grid-max-${process.pid}.sqlite`);
+	const library = mkdtempSync(join(tmpdir(), 'tsundoku-e2e-grid-max-'));
+	let server: ChildProcess | null = null;
+	let base = '';
+	let shelf = '';
+	const FILL = 10_050;
+	const OWN = 130;
+	const own = (n: number) => `Zz Old ${String(n).padStart(3, '0')}`;
+
+	test.beforeAll(async () => {
+		test.setTimeout(120_000);
+		const started = Date.now();
+		const port = await new Promise<number>((ok, no) => {
+			const probe = tcpServer();
+			probe.once('error', no);
+			probe.listen(0, '127.0.0.1', () => {
+				const { port } = probe.address() as AddressInfo;
+				probe.close(() => ok(port));
+			});
+		});
+		base = `http://localhost:${port}`;
+		rmSync(dbPath, { force: true });
+		execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/seed.ts'], {
+			env: { ...process.env, DATABASE_PATH: dbPath, NODE_NO_WARNINGS: '1' },
+			stdio: 'pipe'
+		});
+		const db = new Database(dbPath);
+		try {
+			db.transaction(() => {
+				const now = Date.now();
+				const root = (db.prepare('SELECT MIN(id) AS id FROM roots').get() as { id: number }).id;
+				const add = db.prepare(
+					`INSERT INTO series (root_id, title, kind, hue, added_at, indexed_at)
+					VALUES (?, ?, 'manga', 0, ?, ?)`
+				);
+				for (let n = 1; n <= FILL; n++) add.run(root, `Filler ${n}`, now - n, now);
+				const c = Number(
+					db.prepare(`INSERT INTO collections (name, position) VALUES ('Old Lot', 99)`).run()
+						.lastInsertRowid
+				);
+				const put = db.prepare(
+					`INSERT INTO collection_series (collection_id, series_id) VALUES (?, ?)`
+				);
+				// The oldest added of all: 1970, past every filler and the seed.
+				for (let n = 1; n <= OWN; n++)
+					put.run(c, Number(add.run(root, own(n), n, now).lastInsertRowid));
+				shelf = `c:${c}`;
+			})();
+		} finally {
+			db.close();
+		}
+		server = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
+			env: {
+				...process.env,
+				DATABASE_PATH: dbPath,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				ENGINE_URL: 'http://127.0.0.1:1',
+				ENGINE_TOKEN: 'e2e-engine-token',
+				ENGINE_STORE: library,
+				TSUNDOKU_ANILIST: 'off',
+				LIBRARY_ROOT: library,
+				COVER_DIR: join(library, 'covers'),
+				BACKUP_DIR: join(library, 'backups')
+			},
+			stdio: 'ignore'
+		});
+		for (let i = 0; i < 120; i++) {
+			try {
+				if ((await fetch(base, { redirect: 'manual' })).status) {
+					console.log(`grid-max world ready in ${Date.now() - started} ms`);
+					return;
+				}
+			} catch {
+				await new Promise((r) => setTimeout(r, 500));
+			}
+		}
+		throw new Error('the grid-max preview never answered');
+	});
+
+	test.afterAll(() => {
+		server?.kill();
+		rmSync(dbPath, { force: true });
+		rmSync(library, { recursive: true, force: true });
+	});
+
+	test('GROUP lists every series SELECT ALL took, those past the 10,000th tile included', async ({
+		page
+	}) => {
+		test.setTimeout(60_000);
+		await page.goto(`${base}/?shelf=${shelf}&sort=title`);
+		await expect(tiles(page).first()).toBeVisible();
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		await page.getByRole('button', { name: 'SELECT ALL' }).click();
+		await expect(count(page)).toHaveText(`${OWN} SELECTED`);
+		await page.getByRole('button', { name: 'GROUP', exact: true }).click();
+		const group = page.getByRole('dialog', { name: 'Group into a series' });
+		await expect(group.locator('.h-title')).toHaveText(new RegExp(`^GROUP ${OWN} `), {
+			timeout: 15_000
+		});
+		await expect(group.locator('.rows .row')).toHaveCount(OWN);
+		await expect(group.locator('input[type="hidden"][name="series"]')).toHaveCount(OWN);
+		await expect(group.locator('.rows .row').filter({ hasText: own(OWN) })).toHaveCount(1);
+		await group.getByRole('button', { name: 'CANCEL' }).click();
+		await expect(page.locator('.fold-refused')).toHaveCount(0);
 	});
 });

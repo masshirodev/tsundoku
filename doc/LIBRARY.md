@@ -329,8 +329,10 @@ though it is not drawn there.
   order of ticks). The rows stay until the sheet closes, so a slip is undone
   where it was made. Series SELECT ALL took by id from pages never loaded
   have their facts read by id: `POST /api/library` with `{ ids }` answers the
-  grid's own card shape for the cards holding those ids, read through the
-  grid's query over the whole library, so hidden means hidden as on the
+  grid's own card shape for the cards holding those ids, read by id through
+  the grid's own unit query (`tilesOf` in `src/lib/server/library.ts`: the
+  asked series and every part of their Works, a Work once), so it answers any
+  id however far down the library it sits, and hidden means hidden as on the
   screen, and `missing`: the wanted ids the library does not show now (deleted
   since, or hidden under the request's reveal), from a by-id check of just
   those ids. The read is made once SELECT ALL has the ids, and again for
@@ -374,8 +376,15 @@ though it is not drawn there.
     asks again. An answer that lands after ✕ is dropped, the id GET's too
     (`UnseenFacts` in `src/lib/library/selection.ts`, `selectionRun` in
     `+page.svelte`). One POST carries at most 10,000 ids, the grid's own cap, so
-    the client sends them in chunks of that; the cards come from the first
-    10,000 tiles.
+    the client sends them in chunks of that; the cards are read by id, so a
+    series past the grid's 10,000th tile is answered like any other.
+    GROUP opens only on the whole selection: its rows are taken once, on open,
+    and its success ends SELECT, so a series still unread when it is pressed
+    (the by-id read failed) would be counted by the bar, missing from the
+    sheet, and dropped without a word. Instead GROUP refuses over the bar,
+    `GROUP NEEDS EVERY SERIES READ · N NOT READ · TRY AGAIN`, until the
+    selection moves; the next GROUP reads again and opens whole once that read
+    lands.
 - **What ends SELECT** (and drops it): the bar's ✕, on the library or the
   search; GROUP's, HIDE's and DELETE's own success (`ondone`); the success of
   the bar's plain HIDE or UNHIDE and of UNHIDE on a Work's part (`?/showAll`,

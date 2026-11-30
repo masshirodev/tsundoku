@@ -295,6 +295,23 @@
 		for (const id of selected) formData.append('id', String(id));
 		return bulkAnswer(input);
 	};
+	/**
+	 * GROUP opens only on the whole selection: its rows are taken once, on
+	 * open, from the facts, and its success ends SELECT, so a series still
+	 * unread (the by-id read failed, and `UnseenFacts` asks again at the next
+	 * fill) would be counted by the bar and left off the sheet, then dropped
+	 * without a word. So it refuses and says why; the next GROUP reads again,
+	 * and opens whole once that read lands.
+	 */
+	function openGroup(): void {
+		const n = unread();
+		if (n > 0) {
+			notRead = `GROUP NEEDS EVERY SERIES READ · ${n} NOT READ · TRY AGAIN`;
+			return;
+		}
+		notRead = '';
+		grouping = true;
+	}
 	/** How long DELETE waits for that read before it asks without the row. */
 	const HELD_READ_MS = 3000;
 	/**
@@ -433,7 +450,7 @@
 						type="button"
 						class="group"
 						disabled={selected.size === 0}
-						onclick={() => void openWhenFilled(() => (grouping = true))}>GROUP</button
+						onclick={() => void openWhenFilled(openGroup)}>GROUP</button
 					>
 				{/if}
 				<!-- REFRESH: asks each selected series' source once, and downloads nothing. -->

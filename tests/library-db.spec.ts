@@ -16,7 +16,7 @@ vi.mock('$lib/server/dupes', async (original) => ({
 process.env.DATABASE_PATH = ':memory:';
 
 const { getDb } = await import('$lib/server/db');
-const { seedSample, SAMPLE_ROWS, HIDDEN_TITLES, BOOK_SERIES_TITLE, WORK_ROWS } =
+const { seedSample, SAMPLE_ROWS, HIDDEN_TITLES, BOOK_SERIES_TITLE, WORK_ROWS, WORK_NAME } =
 	await import('$lib/server/fixtures');
 const lib = await import('$lib/server/library');
 const filtersMod = await import('$lib/library/filters');
@@ -950,5 +950,93 @@ describe('ONE-OFF counts one book the same way everywhere', () => {
 		});
 		// The edition this case added is not part of what the fold carried.
 		db.prepare(`DELETE FROM entries WHERE id = ?`).run(edition);
+	});
+});
+
+/**
+ * The by-id read behind `POST /api/library` (`tilesOf`): the cards holding the
+ * asked series, which the POST used to take by filtering `listTiles` over the
+ * whole library's first `GRID_MAX` tiles. On a library smaller than that the
+ * two must agree exactly, for a Work and a series on its own, in both reveal
+ * states.
+ */
+describe('tilesOf answers what the grid would, by id', () => {
+	const GRID_MAX = 10_000;
+	const byFilter = (ids: number[], reveal: boolean) => {
+		const want = new Set(ids);
+		return lib
+			.listTiles({ reveal, shelf: 'all', limit: GRID_MAX, offset: 0 })
+			.filter((c) => (c.tile ? c.tile.parts.some((p) => want.has(p.seriesId)) : want.has(c.id)));
+	};
+	const byId = <T extends { id: number }>(cards: T[]) => [...cards].sort((a, b) => a.id - b.id);
+	const every = () => lib.listSeries({ reveal: true }).map((s) => s.id);
+	const idOf = (title: string) =>
+		lib.listSeries({ reveal: true }).find((s) => s.title === title)!.id;
+	const workParts = () => WORK_ROWS.map((r) => idOf(r.title));
+	const loose = () => idOf(SAMPLE_ROWS[0].title);
+
+	it('agrees with the grid over every series in the library, with reveal on and off', () => {
+		for (const reveal of [false, true]) {
+			const ids = every();
+			const got = lib.tilesOf(ids, reveal);
+			expect(got.length).toBeGreaterThan(0);
+			expect(byId(got)).toEqual(byId(byFilter(ids, reveal)));
+		}
+	});
+
+	it('agrees for a Work, asked by one part or by two, and answers it once', () => {
+		const [a, b] = workParts();
+		for (const reveal of [false, true])
+			for (const ids of [[a], [a, b]]) {
+				const got = lib.tilesOf(ids, reveal);
+				expect(got).toHaveLength(1);
+				expect(got[0].tile?.name).toBe(WORK_NAME);
+				expect(got).toEqual(byFilter(ids, reveal));
+			}
+	});
+
+	it('agrees for a series on its own, alone and beside a Work part', () => {
+		for (const reveal of [false, true]) {
+			for (const ids of [[loose()], [loose(), workParts()[0]]])
+				expect(byId(lib.tilesOf(ids, reveal))).toEqual(byId(byFilter(ids, reveal)));
+			expect(lib.tilesOf([loose()], reveal)).toEqual([
+				expect.objectContaining({ id: loose(), work: null })
+			]);
+		}
+	});
+
+	it('never answers a hidden series while reveal is off, and does with reveal on', () => {
+		const hidden = hiddenTitles.map(idOf);
+		expect(lib.tilesOf(hidden, false)).toEqual([]);
+		expect(
+			lib
+				.tilesOf(hidden, true)
+				.map((c) => c.id)
+				.sort()
+		).toEqual([...hidden].sort());
+		expect(JSON.stringify(lib.tilesOf(every(), false))).not.toContain(hiddenTitles[0]);
+	});
+
+	it('draws a Work with a part hidden on its own with only its visible parts while reveal is off', () => {
+		const [a, b] = workParts();
+		lib.setHidden([b], true);
+		try {
+			for (const reveal of [false, true]) {
+				const got = lib.tilesOf([a], reveal);
+				expect(got).toEqual(byFilter([a], reveal));
+				expect(got[0].tile!.parts.map((p) => p.seriesId)).toEqual(
+					reveal ? expect.arrayContaining([a, b]) : expect.not.arrayContaining([b])
+				);
+			}
+			// Asked by the hidden part alone, with reveal off: nothing.
+			expect(lib.tilesOf([b], false)).toEqual([]);
+		} finally {
+			lib.setHidden([b], false);
+		}
+	});
+
+	it('answers nothing for nothing, and for ids the library never held', () => {
+		expect(lib.tilesOf([], true)).toEqual([]);
+		expect(lib.tilesOf([987_654_321], true)).toEqual([]);
 	});
 });
