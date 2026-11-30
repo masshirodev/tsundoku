@@ -10,7 +10,9 @@ differs between a TV and a phone.
 
 The web side of a TV, the ten-foot layout the library draws and the focus
 layer the remote moves, is [`TV.md`](TV.md) and [`FOCUS.md`](FOCUS.md). This
-app is the container around it.
+app is the container around it. The plan to make the phone and tablet app a
+self-contained reader, with its own library and extensions on the phone, is
+[`ANDROID-EDITION.md`](ANDROID-EDITION.md); nothing of it is built yet.
 
 ## Why an app, and not the browser
 

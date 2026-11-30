@@ -234,7 +234,9 @@ automatically would flood the deck. Both OCR and Kumiko are optional.
 - **The Android app** (`android/`): one Gradle project built twice, as a TV
   app and as a phone and tablet app. Each is one activity holding a WebView,
   paired with a six-digit code instead of a typed password, with zoom off and
-  its own updates ([`ANDROID.md`](ANDROID.md)).
+  its own updates ([`ANDROID.md`](ANDROID.md)). Planned, not built: the phone
+  and tablet app running the web edition's server itself, with extensions
+  loaded natively ([`ANDROID-EDITION.md`](ANDROID-EDITION.md)).
 - **The layout** is chosen by CSS media queries, not script, so the first
   paint is right: phone, tablet, desktop (a fine pointer), and the ten-foot TV
   layout (no pointer) driven by a D-pad through a focus layer

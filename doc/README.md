@@ -68,6 +68,7 @@ One document per feature, screen or piece of the system. Start with
 ## Devices
 
 - [`ANDROID.md`](ANDROID.md): the Android app for TVs, phones and tablets: pairing, servers, updates.
+- [`ANDROID-EDITION.md`](ANDROID-EDITION.md): planned: the phone app as a self-contained reader, its library and extensions on the phone.
 - [`TV.md`](TV.md): the ten-foot layout and the remote's keys.
 - [`FOCUS.md`](FOCUS.md): D-pad focus, the mark, and how arrows move between things.
 - [`WIFI.md`](WIFI.md): letting a phone on the same Wi-Fi in with a code.
