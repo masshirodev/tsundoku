@@ -640,7 +640,14 @@ made is lost to a restart without a word: the owner marks it again.
   on a keyframe. (The handoff's Main 05 says the clip copies the video; the two
   cannot both hold, and exact won. It costs a few seconds per clip.) The release bundles an **LGPL ffmpeg with no libx264**
   (`ops/release/versions.json`), so the encoder is chosen at run time: libx264 if
-  this ffmpeg has it, else libopenh264 (the bundle's), else libvpx-vp9.
+  this ffmpeg has it, else libopenh264 (the bundle's), else libvpx-vp9. The
+  lane's spec (`tests/highlights-clips-db.spec.ts`) runs on either binary by
+  `FFMPEG` and `FFPROBE`, and has been run whole on the pinned n8.1.3
+  (`temp/lgpl/ffmpeg/bin/` after extracting the pinned archive): every case
+  passes there, frame-exact downloaded and streamed cuts past the first minute,
+  every track with its default, and the still included, and a made clip's
+  video says `ENCODER=Lavc62.28.103 libopenh264` (`Lavc63.1.101 libx264` on
+  this box's n9.0.1).
 - **A stream that stops answering** is noticed even though ffmpeg's HLS reader
   skips a segment it can't get and exits 0: its warning is read, and a file
   shorter than its segments add up to is a hole. A range ending past the last
