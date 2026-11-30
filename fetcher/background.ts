@@ -7,6 +7,7 @@ import { parseSuffixList, type SuffixRules } from '../src/lib/fetcher/psl.ts';
 import { ALLOWED_META_KEY, readMeta } from '../src/lib/fetcher/options.ts';
 import { ALLOWED_HOSTS_KEY, readAllowedHosts } from '../src/lib/fetcher/reach.ts';
 import { createFetcherService } from '../src/lib/fetcher/service.ts';
+import { openTsundoku } from '../src/lib/fetcher/open.ts';
 import type { RequestEvent } from '../src/lib/fetcher/watch.ts';
 
 const api = typeof browser === 'undefined' ? chrome : browser;
@@ -129,3 +130,6 @@ else api.tabs.onRemoved.addListener((id) => service.windowClosed(id));
 api.tabs.onUpdated.addListener((tabId, change) => {
 	if (change.status === 'loading') service.tabLoaded(tabId);
 });
+
+// The toolbar button opens tsundoku: its tab if one is open, else a new one.
+api.action.onClicked.addListener(() => void openTsundoku(api));

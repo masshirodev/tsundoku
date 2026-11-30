@@ -31,6 +31,8 @@ A web page can't read other sites or send their cookies, so the web edition can'
 
 It answers tsundoku's own pages at https://tsundoku.lt and nothing else: no other page or site can use it. It sends the cookies your browser already keeps for the site being requested, as the browser itself would, and keeps nothing but the hosts on your own network you allowed. Before it reaches an address on your own network (a NAS, a router), it asks you in a window of its own.
 
+Its toolbar button opens tsundoku, or brings its tab forward if it is already open.
+
 No analytics, no tracking, no ads, and nothing sent anywhere but the sites the tsundoku tab asks for.
 
 Privacy policy: https://tsundoku.masshiro.pro/fetcher/privacy/

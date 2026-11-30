@@ -110,8 +110,11 @@ interface WebExtApi {
 		remove(windowId: number): Promise<void>;
 		onRemoved: { addListener(listener: (windowId: number) => void): void };
 	};
+	/** The toolbar button (no popup): it opens tsundoku (src/lib/fetcher/open.ts). */
+	action: { onClicked: { addListener(listener: () => void): void } };
 	tabs: {
 		create(options: { url: string; active: boolean }): Promise<{ id?: number }>;
+		query(query: { url: string }): Promise<{ id?: number; windowId?: number }[]>;
 		update(tabId: number, options: { active: boolean }): Promise<unknown>;
 		remove(tabId: number): Promise<void>;
 		onRemoved: { addListener(listener: (tabId: number) => void): void };

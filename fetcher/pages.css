@@ -197,6 +197,14 @@ button:focus-visible {
 	font-size: 13px;
 	color: var(--text-2);
 }
+.bar a.note {
+	text-decoration: none;
+}
+.bar a.note:hover,
+.bar a.note:focus-visible {
+	color: var(--text-1);
+	text-decoration: underline;
+}
 .band {
 	display: flex;
 	min-height: 56px;
