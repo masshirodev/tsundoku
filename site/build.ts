@@ -13,6 +13,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { renderFetcherPrivacy } from './lib/fetcher-privacy.ts';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -167,6 +168,9 @@ for (const icon of ['favicon-32.png', 'apple-touch-icon.png']) {
 	writeFileSync(join(out, icons[icon]), data);
 }
 
+/** The day the fetcher's privacy policy last changed; move it with the text. */
+const FETCHER_PRIVACY_UPDATED = '2026-11-30';
+
 const html = renderPage({
 	release,
 	solver,
@@ -181,6 +185,17 @@ const html = renderPage({
 	fonts: preload
 });
 writeFileSync(join(out, 'index.html'), html);
+// The fetcher's privacy policy, which both extension stores ask for at a
+// public address (doc/WEBSITE.md, "The fetcher's privacy policy").
+mkdirSync(join(out, 'fetcher', 'privacy'), { recursive: true });
+writeFileSync(
+	join(out, 'fetcher', 'privacy', 'index.html'),
+	renderFetcherPrivacy({
+		assets: { css: cssName, favicon: icons['favicon-32.png'] },
+		fonts: preload.replaceAll('href="fonts/', 'href="/fonts/'),
+		updated: FETCHER_PRIVACY_UPDATED
+	})
+);
 writeFileSync(
 	join(out, 'version.json'),
 	JSON.stringify({ release: release.version, built: new Date().toISOString() }) + '\n'

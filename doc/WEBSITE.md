@@ -238,6 +238,19 @@ leaves as a dangling link on a runner. The site never imports kotoba.
 The web server's side (its site block and the read-only mount of the deploy
 folder) is configured outside this repository.
 
+## The fetcher's privacy policy
+
+`/fetcher/privacy/` (https://tsundoku.masshiro.pro/fetcher/privacy/) is the
+fetcher's privacy policy, the public address both extension stores ask for
+(card c1201). `site/lib/fetcher-privacy.ts` renders it with the site's
+stylesheet and wordmark, and `site/build.ts` writes it beside `index.html`,
+its assets and font preloads linked from the root since it sits two folders
+down. Its words are held to what the fetcher does (`doc/WEB-EDITION.md`, "The
+fetcher": the requests it makes, the cookies it sends, the one list it keeps):
+change one with the other, and move `FETCHER_PRIVACY_UPDATED` in
+`site/build.ts` with the text. It moves to tsundoku.lt once the web edition is
+deployed there (c1199), if that reads better to a reviewer.
+
 ## Limits
 
 - The page carries `<meta name="robots" content="noindex">`

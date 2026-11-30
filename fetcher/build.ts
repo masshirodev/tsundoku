@@ -69,6 +69,9 @@ await build({
 	}
 });
 const template = JSON.parse(readFileSync(`${here}manifest.json`, 'utf8'));
+// The icons are tsundoku's own (static/icons/icon-512.png), the 128 px one
+// padded to 96 px of artwork as the Chrome Web Store asks.
+cpSync(`${here}icons`, `${outDir}icons`, { recursive: true });
 writeFileSync(
 	`${outDir}manifest.json`,
 	`${JSON.stringify(manifestFor(template, edition), null, '\t')}\n`
