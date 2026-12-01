@@ -36,9 +36,12 @@ export type Ask = (query: string, variables: Record<string, unknown>) => Promise
 export const RELATIONS_STALE_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * How long the background fill leaves a series whose last ask failed (doc/LINKS.md,
- * "How the cache fills"). A dead link stays due for good (`relationsStale`), so
- * without this the fill would ask it every tick, forever. A link made since the
- * failed ask is another question, and is not kept waiting (`waitsItsTurn`).
+ * "How the cache fills"). An anime's dead link stays due for good
+ * (`relationsStale`), so without this the fill would ask it every tick,
+ * forever. A comic's link AniList answered nothing for is recorded instead and
+ * waits `RELATIONS_STALE_MS` (`refreshComics`); a comic whose ask threw waits
+ * this. A link made since the failed ask is another question, and is not kept
+ * waiting (`waitsItsTurn`).
  */
 export const RELATIONS_RETRY_MS = 24 * 60 * 60 * 1000;
 /** Rounds of requests one walk may take: back and forward each step once a round. */
@@ -476,15 +479,23 @@ async function refreshComics(
 		tried: number | null;
 		linked: number;
 	}[];
-	const fresh = (r: (typeof rows)[number]) =>
-		r.fetched !== null &&
-		opts.now - r.fetched < RELATIONS_STALE_MS &&
-		!!cached(r.id, db)?.nodes[String(r.anilist)]?.edges;
+	// Fresh: a graph under seven days old with this link's edges, or one that
+	// records this link as answered by nothing (a dead entry waits the seven
+	// days, as an anime's dead middle season does). A relink is another id,
+	// which the record does not name, so it is asked at once.
+	const fresh = (r: (typeof rows)[number]) => {
+		if (r.fetched === null || opts.now - r.fetched >= RELATIONS_STALE_MS) return false;
+		const g = cached(r.id, db);
+		return !!g?.nodes[String(r.anilist)]?.edges || !!g?.unanswered?.includes(r.anilist);
+	};
 	const due = rows
 		.filter((r) => ownEntry(r) !== null && !waitsItsTurn(r, opts.now, opts.retryMs) && !fresh(r))
 		.slice(0, opts.limit ?? RELATIONS_PER_PASS);
 	if (!due.length) return { asked: 0, refreshed: 0, failed: 0 };
 	let answers = new Map<number, Answered | null>();
+	// Only an ask that ended says a null is AniList's: a throw (or one partway
+	// through the re-ask) leaves nulls nobody answered.
+	let answered = false;
 	try {
 		answers = await askEntries(
 			due.map((r) => r.anilist),
@@ -493,6 +504,7 @@ async function refreshComics(
 		);
 		// One dead link must not cost the other nine their answers (`voided`).
 		if (voided(answers)) await askAlone(answers, { type: 'MANGA' }, ask);
+		answered = true;
 	} catch (e) {
 		if (opts.fatal?.(e)) throw e;
 		console.error('tsundoku: comics’ relations could not be fetched:', e);
@@ -508,7 +520,21 @@ async function refreshComics(
 				.prepare(`SELECT anilist_id AS anilist FROM series_links WHERE series_id = ?`)
 				.get(r.id) as { anilist: number | null } | undefined;
 			if (!m || now?.anilist !== r.anilist) {
-				stamp.run(opts.now, r.id);
+				// Dead, and no graph for this link to keep: recorded, so it waits
+				// the seven days. A graph this link already has is kept, stamped.
+				if (
+					answered &&
+					!m &&
+					now?.anilist === r.anilist &&
+					!cached(r.id, db)?.nodes[String(r.anilist)]?.edges
+				)
+					store.run(
+						r.id,
+						JSON.stringify({ nodes: {}, unanswered: [r.anilist] } satisfies RelGraph),
+						opts.now,
+						opts.now
+					);
+				else stamp.run(opts.now, r.id);
 				continue;
 			}
 			const edges = (m.relations?.edges ?? []).filter((e) => e?.node?.id);

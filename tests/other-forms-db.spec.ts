@@ -803,4 +803,55 @@ describe('one comic AniList answers nothing for', () => {
 		expect(rel.otherFormsOf(a, false)?.map((f) => f.anilistId)).toEqual([920_002]);
 		expect(rel.otherFormsOf(b, false)?.map((f) => f.anilistId)).toEqual([920_004]);
 	});
+
+	it('waits out the seven days when dead, as an anime’s dead season does, and a relink is asked at once', async () => {
+		fresh();
+		alive(920_103);
+		const gone = comic('Comic Gone One', 'manga', 920_101, 'MANGA');
+		comic('Comic Gone Two', 'manga', 920_102, 'MANGA');
+		comic('Comic Still Here', 'manga', 920_103, 'MANGA');
+		expect(await pass()).toMatchObject({ refreshed: 1, failed: 2 });
+		// The voided request, then each alone.
+		expect(asked).toEqual([920_101, 920_102, 920_103, 920_101, 920_102, 920_103]);
+		expect(rel.otherFormsOf(gone, false)).toBeNull();
+
+		// Another pass at the same moment asks nothing, and nor does one a
+		// millisecond short of the seven days.
+		heard();
+		await pass();
+		expect(asks).toEqual([]);
+		await rel.refreshRelations(ask, { now: NOW + rel.RELATIONS_STALE_MS - 1, limit: 50 });
+		expect(asks).toEqual([]);
+		// Seven days on, the two are asked again (and the living one, aged too).
+		await rel.refreshRelations(ask, { now: NOW + rel.RELATIONS_STALE_MS, limit: 50 });
+		expect(new Set(asked)).toEqual(new Set([920_101, 920_102, 920_103]));
+
+		// A relink is another id, which the record does not name: asked at once.
+		heard();
+		cat.link(gone, entry(920_105, 'MANGA'), 'review', NOW + rel.RELATIONS_STALE_MS);
+		await rel.refreshRelations(ask, { now: NOW + rel.RELATIONS_STALE_MS, limit: 50 });
+		expect(asked).toEqual([920_105]);
+	});
+
+	it('records nothing when the ask throws: the dead comics stay due at the next pass', async () => {
+		fresh();
+		comic('Comic Gone Three', 'manga', 920_111, 'MANGA');
+		comic('Comic Gone Four', 'manga', 920_112, 'MANGA');
+		const failing = async (q: string) => {
+			asks.push(q);
+			throw new Error('down');
+		};
+		expect(await rel.refreshRelations(failing, { now: NOW, limit: 50 })).toMatchObject({
+			refreshed: 0,
+			failed: 2
+		});
+		expect(asks).toHaveLength(1);
+		heard();
+		await pass();
+		expect(asked).toEqual([920_111, 920_112, 920_111, 920_112]);
+		// Asked and answered by nothing this time: now they wait.
+		heard();
+		await pass();
+		expect(asks).toEqual([]);
+	});
 });

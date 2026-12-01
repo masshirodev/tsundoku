@@ -389,10 +389,17 @@ describe('the fill, past every limit', () => {
 		}
 		for (const id of [...liveAnime, ...liveComics])
 			expect(graphOf(id), `series ${id}`).not.toBeNull();
-		for (const id of [...deadAnime, ...deadComics]) {
+		// A dead anime keeps no graph and stays due; a dead comic's row records
+		// it as answered by nothing, which waits the seven days.
+		for (const id of deadAnime) {
 			expect(row(id)?.graph, `series ${id}`).toBeNull();
 			expect(row(id)?.tried_at).toBeGreaterThan(NOW);
 		}
+		deadComics.forEach((id, i) => {
+			expect(graphOf(id), `series ${id}`).toEqual({ nodes: {}, unanswered: [900_101 + i] });
+			expect(row(id)?.fetched_at).toBeGreaterThan(NOW);
+			expect(row(id)?.tried_at).toBe(row(id)?.fetched_at);
+		});
 		// Comics: at most one request of ten, then ten alone if a dead one voids it.
 		expect(Math.max(...perPass)).toBeLessThanOrEqual(10 * (14 + 1) + 11);
 		// The steady state: the cache full, the dead ones waiting, nothing asked.
@@ -404,11 +411,15 @@ describe('the fill, past every limit', () => {
 			failed: 0
 		});
 		expect(requests).toBe(0);
-		// A day on, only what failed is asked again.
+		// A day on, only the dead anime are asked again: the dead comics wait.
 		heard();
 		await cat.fillRelations({ now: NOW + rel.RELATIONS_RETRY_MS + 9 * TICK });
-		expect(new Set(asked)).toEqual(new Set([900_001, 900_002, 900_101, 900_102, 900_103]));
+		expect(new Set(asked)).toEqual(new Set([900_001, 900_002]));
 		for (const id of liveAnime) expect(row(id)?.fetched_at).toBeLessThan(NOW + 9 * TICK);
+		// Seven days on, the dead comics are asked again: the oldest asks, first.
+		heard();
+		await cat.fillRelations({ now: NOW + rel.RELATIONS_STALE_MS + 9 * TICK });
+		expect(asked).toEqual(expect.arrayContaining([900_101, 900_102, 900_103]));
 	}, 60_000);
 
 	it('keeps asking a series with a good graph each seven days, and a failed refresh keeps the graph', async () => {
@@ -778,7 +789,9 @@ describe('AniList down as a whole', () => {
 		await cat.fillRelations({ now: NOW + TICK });
 		expect(graphOf(books[0])).not.toBeNull();
 		expect(graphOf(books[2])).not.toBeNull();
-		expect(row(books[1])).toMatchObject({ graph: null, tried_at: NOW + TICK });
+		// Answered by nothing this time, not thrown: recorded, so it waits.
+		expect(graphOf(books[1])).toEqual({ nodes: {}, unanswered: [600_001] });
+		expect(row(books[1])).toMatchObject({ fetched_at: NOW + TICK, tried_at: NOW + TICK });
 	});
 
 	it('a 502 while an anime’s seasons are asked alone stores and stamps nothing', async () => {
