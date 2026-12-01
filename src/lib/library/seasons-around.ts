@@ -128,28 +128,49 @@ export const when = (n: Pick<RelNode, 'status' | 'year'>): number | null =>
  * season or OVA naming season 1 its SEQUEL) had no rank, its edges were all
  * taken, and the walk back from season 1 went round the chain. A lower bound,
  * not a date: compared as one, it only ever cuts an edge into the past of
- * something the entry follows.
+ * something the entry follows. The bounds are solved for the whole graph
+ * at once, as a fixpoint, so an undated cycle is bounded by every dated
+ * entry before any of its members, whichever entry is asked first.
  */
 export function startsBy(graph: RelGraph): (n: RelNode) => number | null {
-	const known = new Map<number, number | null>();
-	const rank = (n: RelNode): number | null => {
-		const w = when(n);
-		if (w !== null) return w;
-		if (known.has(n.id)) return known.get(n.id)!;
-		// Seen before its answer: an undated cycle bounds nothing.
-		known.set(n.id, null);
+	let bounds: Map<number, number | null> | null = null;
+	/** The latest start among `n`'s aired PREQUEL neighbours, read from `b`. */
+	const boundOf = (n: RelNode, b: Map<number, number | null>): number | null => {
 		let bound: number | null = null;
 		for (const e of n.edges ?? []) {
 			if (e.type !== 'PREQUEL') continue;
 			const p = graph.nodes[String(e.id)];
 			if (!p || p.status === 'NOT_YET_RELEASED') continue;
-			const r = rank(p);
+			const r = when(p) ?? b.get(p.id) ?? null;
 			if (r !== null && (bound === null || r > bound)) bound = r;
 		}
-		known.set(n.id, bound);
 		return bound;
 	};
-	return rank;
+	// Every undated aired entry's bound at once, raised round by round until
+	// none moves: a max over a finite set of years only rises, so it ends, and
+	// no answer depends on which entry was asked first.
+	const solve = () => {
+		const b = new Map<number, number | null>();
+		const undated = Object.values(graph.nodes).filter((n) => when(n) === null);
+		for (const n of undated) b.set(n.id, null);
+		for (let moved = true; moved;) {
+			moved = false;
+			for (const n of undated) {
+				const next = boundOf(n, b);
+				if (next !== b.get(n.id)) {
+					b.set(n.id, next);
+					moved = true;
+				}
+			}
+		}
+		return b;
+	};
+	return (n) => {
+		const w = when(n);
+		if (w !== null) return w;
+		bounds ??= solve();
+		return bounds.has(n.id) ? bounds.get(n.id)! : boundOf(n, bounds);
+	};
 }
 
 /**
