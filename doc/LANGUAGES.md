@@ -59,14 +59,17 @@ Both halves list the packs, in the same order, Japanese first.
 
 - **On the device**, `src/lib/languages/index.ts`: each `Pack` has its `id`,
   its BCP 47 `lang`, the words row's face and size, the dictionary's name,
-  `segment`, `posLabel`, `inflection`, the `query` a tap sends, and `ocr`
-  (`'batch'` or `null`). `packs` is keyed by id; `packFor(locale)` answers a
+  `segment`, `posLabel`, `inflection`, the `query` a tap sends, `ocr`
+  (`'batch'` or `null`), `mining` (whether its lookups are logged) and the
+  language's `name`, for the panel's footer. `packs` is keyed by id; `packFor(locale)` answers a
   book's pack or null.
 - **On the workstation**, `src/lib/server/languages/index.ts`: each
   `ServerPack` has its `id`, `available()`, `define(query)` (the query the
-  device's `query()` built; null for an ask with nothing to look up), and its
-  OCR half or `null`. `packById(id)` answers the pack a request names, and the
-  default (`ja`) for none or an unknown one. `GET /api/define` asks it and
+  device's `query()` built; null for an ask with nothing to look up), its
+  OCR half or `null`, and `mining`, which says the same as the device's.
+  `packById(id)` answers the pack a request names, and the default (`ja`) for
+  none or an unknown one; `minesFor(id)` answers whether a lookup sent with
+  that id is logged, `ja`'s answer for none and false for an unknown one. `GET /api/define` asks it and
   names no language. `batchPacks()` answers every pack whose OCR runs in
   batches.
 
@@ -108,9 +111,11 @@ a run that throws fails the whole batch.
 
 **Which series a pack reads.** `series_ocr` (migration 83) holds one row per
 series and pack: `1` always, `0` never, and no row means "by the pack's rule".
-The shared rule is that override around the pack's `matches`, never for a
-text kind (a novel is text already; the kinds are asked of the registry's
-`medium`, so it is "not text", not "pages"). Before migration 83 the setting
+The shared rule is that override around the pack's `matches`, and only for a
+kind read in pages, the override included: a novel is text already, and an
+anime, film or show has no pages, so a video series tagged with the language
+is never queued, and a row of `1` left on a series whose kind changed reads
+nothing (the kinds are asked of the registry's `medium`). Before migration 83 the setting
 was one column, `series.ocr`, which only ever meant Japanese: the migration
 moved each value to pack `ja`, and took it out of every merge journal too, so
 a show merged before it still ungroups.
@@ -161,11 +166,16 @@ API, the one the Japanese specs call.
 
 Mining stays Japanese: a card is built from JMdict's own entries
 (`lookupJmdict`), and `/words` ranks what was logged with kotoba's Japanese
-rules. The log itself is every pack's: the panel posts each tap to
-`POST /api/lookups` whatever its pack, so an English word read in a book is
-logged too, and kotoba keeps one like "give" as a candidate (a lone "a" it
-drops), listed on `/words` with no meaning, since JMdict has none. It is
-never sent unless approved.
+rules. So **a lookup is logged only from a pack with mining**: `mining` on both
+registries, today `ja` alone. The panel sends its pack's id with each tap to
+`POST /api/lookups`, and for a pack without mining it posts nothing and queues
+nothing offline, and its footer says `NOT LOGGED · NO MINING IN ENGLISH`. The
+workstation refuses one sent anyway (`logLookup` asks `minesFor`), answering
+200 with `logged: false` as incognito does, so a device's offline queue drops
+it rather than resending it. A body with no `pack` is `ja`'s: what devices
+queued offline, and older bundles sent, before the panel named one. An
+English word looked up before this rule is still on `/words`, with no
+meaning.
 
 ## The English pack
 
@@ -285,7 +295,8 @@ English and Japanese alike. A manga keeps the tap: a page has no text to select.
 - **A pack is placed by hand.** The app doesn't download one, and Browse has
   no dictionary tab.
 - **No OCR** for a language other than Japanese (English's OCR half is
-  `null`), so a manga in English has no LOOK UP; a pack's words are not mined
-  into flashcards.
+  `null`), so a manga in English has no LOOK UP; and **no mining** for a
+  language other than Japanese (English's `mining` is false), so an English
+  lookup is not logged and never reaches `/words`.
 - **OCR runs only in batches on the workstation.** The contract has no other
   `mode`; a pack whose OCR would run on the device is not something it says.

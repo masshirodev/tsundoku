@@ -20,6 +20,12 @@ const { ensureRoot, writeSeries } = await import('$lib/server/import/write');
 const { forgetSourceUse } = await import('$lib/server/library-sources');
 const { keepPreferences, setPreference } = await import('$lib/server/engine/extensions');
 const browse = await import('$lib/server/engine/browse');
+const { setSetting } = await import('$lib/server/settings');
+
+// The cases below were written against BROWSE's languages as EN and JA, the
+// default until a fresh install began at EN alone (migration 85): set here,
+// as SETTINGS would, so every case reads what it always has.
+setSetting('browse_languages', 'en,ja');
 
 // Browsing a source on the engine (doc/BROWSE.md).
 
@@ -180,7 +186,7 @@ for (const [pkg, name, id] of [
 }
 
 // The open source's extension also has a French and a Japanese source: BROWSE
-// lists the user's languages (EN, JA by default) and leaves French out.
+// lists the user's languages (EN, JA, set above) and leaves French out.
 db.prepare(
 	`INSERT INTO engine_sources (id, pkg, name, lang, base_url) VALUES ('101', 'en.open', 'Open Source', 'fr', ''), ('102', 'en.open', 'Open Source', 'ja', '')`
 ).run();

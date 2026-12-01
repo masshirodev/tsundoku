@@ -33,6 +33,14 @@ export type Pack = {
 	 * LOOK UP. The workstation's half says the same (src/lib/server/languages/).
 	 */
 	ocr: 'batch' | null;
+	/**
+	 * Whether a lookup in the pack is logged for mining (doc/LANGUAGES.md,
+	 * "Mining"). Without it the panel posts and queues nothing, and its footer
+	 * says so; the workstation's half says the same and refuses one sent anyway.
+	 */
+	mining: boolean;
+	/** The language's name, for the footer that says it has no mining. */
+	name: string;
 };
 
 const ja: Pack = {
@@ -49,7 +57,9 @@ const ja: Pack = {
 			surface: token.surface,
 			...(token.reading ? { reading: token.reading } : {})
 		}),
-	ocr: 'batch'
+	ocr: 'batch',
+	mining: true,
+	name: 'Japanese'
 };
 
 const en: Pack = {
@@ -64,7 +74,9 @@ const en: Pack = {
 	inflection: (surface, _lemma, headword) =>
 		headword && headword.toLowerCase() !== surface.toLowerCase() ? `${surface} ← ${headword}` : '',
 	query: (token, after) => new URLSearchParams({ surface: token.surface, after }),
-	ocr: null
+	ocr: null,
+	mining: false,
+	name: 'English'
 };
 
 export const packs = { ja, en } as const;

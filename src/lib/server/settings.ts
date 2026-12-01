@@ -11,8 +11,11 @@ const DEFAULTS = {
 	edition_language: 'english',
 	downloads_paused_at: '',
 	// The languages BROWSE lists sources in, and the available extensions open
-	// filtered to (doc/BROWSE.md).
-	browse_languages: 'en,ja',
+	// filtered to (doc/BROWSE.md). 'en' only until the install's first BROWSE
+	// visit writes the visiting device's language beside it
+	// (`seedBrowseLanguages`); an install from before migration 85 keeps
+	// 'en,ja', which that rung wrote for it.
+	browse_languages: 'en',
 	// The height episodes download at (doc/ANIME.md, "Downloading"; default 3).
 	anime_download_quality: '1080',
 	// The rest are the SETTINGS page's (doc/SETTINGS.md). Where a
@@ -73,4 +76,65 @@ export function setSetting(key: SettingKey, value: string): void {
 			`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`
 		)
 		.run(key, value);
+}
+
+/** SETTINGS' own pattern for a language BROWSE can list (`browseLanguage`), lowercased. */
+const LANGUAGE_TAG = /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/;
+
+/** The language tags an `Accept-Language` header names, best first; `*` and q=0 left out. */
+function acceptedTags(header: string): string[] {
+	return header
+		.split(',')
+		.map((part, i) => {
+			const [tag, ...params] = part.split(';').map((x) => x.trim());
+			const q = params.find((p) => /^q=/i.test(p));
+			const weight = q ? Number(q.slice(2)) : 1;
+			return { tag, weight: Number.isFinite(weight) ? weight : 0, i };
+		})
+		.filter((t) => t.tag && t.tag !== '*' && t.weight > 0)
+		.sort((a, b) => b.weight - a.weight || a.i - b.i)
+		.map((t) => t.tag);
+}
+
+/**
+ * BROWSE's first languages (doc/BROWSE.md, "Which sources"), from the device
+ * that first opens it: its language by doc/I18N.md's order (the APP LANGUAGE
+ * cookie's choice, else the best tag of `Accept-Language`), plus `en`. The tag
+ * is lowercased, and a tag with a region brings its primary language too, since
+ * a source says `pt-BR` or `es-419` where another says `pt` or `es`; an English
+ * tag is `en` alone; `en` comes last, once. A tag SETTINGS could not toggle
+ * (not its pattern) is passed over. So `pt-BR` is `pt-br,pt,en`, `en-US` is
+ * `en`, and no language at all is `en`.
+ */
+export function firstBrowseLanguages(
+	choice: string | null | undefined,
+	acceptLanguage: string | null | undefined
+): string {
+	const tag = [choice ?? '', ...acceptedTags(acceptLanguage ?? '')]
+		.map((t) => t.trim().toLowerCase())
+		.find((t) => LANGUAGE_TAG.test(t));
+	const primary = tag?.split('-')[0];
+	const out = !tag || primary === 'en' ? [] : [tag, primary!];
+	return [...new Set([...out, 'en'])].join(',');
+}
+
+/**
+ * Write BROWSE's first languages once, on the install's first BROWSE visit, if
+ * they were never chosen. The setting is the install's, not the device's, so
+ * whichever device opens BROWSE first (a paired phone, a TV) decides it, until
+ * SETTINGS changes it. `DO NOTHING`, not `setSetting`'s upsert: two first
+ * visits at once, or a choice made in between, keep whichever row came first.
+ * Answers whether it wrote.
+ */
+export function seedBrowseLanguages(
+	choice: string | null | undefined,
+	acceptLanguage: string | null | undefined
+): boolean {
+	return (
+		getDb()
+			.prepare(
+				`INSERT INTO settings (key, value) VALUES ('browse_languages', ?) ON CONFLICT (key) DO NOTHING`
+			)
+			.run(firstBrowseLanguages(choice, acceptLanguage)).changes > 0
+	);
 }

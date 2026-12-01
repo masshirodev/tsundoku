@@ -18,9 +18,9 @@ import { notTextCount, storeChapter } from './text.ts';
  * are in its language, the language's name, and the runner that reads a batch
  * of pages into blocks (for Japanese, mokuro: `src/lib/server/languages/ja/ocr.ts`).
  *
- * - **Which series:** `series_ocr` per series and pack, 1 always, 0 never, no
- *   row by the pack's rule.
- *   Never a text kind's: a novel is text already.
+ * - **Which series:** only a kind read in pages, and among those `series_ocr`
+ *   per series and pack, 1 always, 0 never, no row by the pack's rule. A
+ *   novel is text already, and an episode has no pages.
  * - **How:** a batch of chapters is written, page by page, into a scratch
  *   folder on the library disk -- never inside the synced folders, which are
  *   receive-only -- and the pack's runner reads the lot at once, so its models
@@ -69,20 +69,21 @@ export function lockPath(): string {
 const RETRY_MS = 7 * 24 * 3600_000;
 
 /**
- * The kinds OCR may read: every one that is not text, asked of the registry's
- * `medium` (the registry is not a column, so the SQL spells the kinds). Not
- * "pages": a video kind tagged with the language matches as it always has.
+ * The kinds OCR may read: those read in pages, asked of the registry's
+ * `medium` (the registry is not a column, so the SQL spells the kinds). A
+ * novel is text already, and a video kind's episodes have no pages, so a show
+ * tagged with the language would only fail every batch, a week apart.
  */
-const NOT_TEXT = KINDS.filter((k) => kindFacts(k).medium !== 'text');
-const notTextSql = (alias: string) =>
-	`${alias}.kind IN (${NOT_TEXT.map((k) => `'${k}'`).join(', ')})`;
+const PAGES = KINDS.filter((k) => kindFacts(k).medium === 'pages');
+const pagesSql = (alias: string) => `${alias}.kind IN (${PAGES.map((k) => `'${k}'`).join(', ')})`;
 
 /** The pack's id as an SQL literal: ids are the registry's own, but quoted all the same. */
 const packSql = (pack: OcrPack) => `'${pack.id.replaceAll("'", "''")}'`;
 
 /**
- * Whether series `alias` is read with the pack's OCR: switched on or off by
- * hand (`series_ocr`, migration 83; no row is "by the rule"), else by its rule.
+ * Whether series `alias` is read with the pack's OCR: only a series in pages,
+ * and then switched on or off by hand (`series_ocr`, migration 83; no row is
+ * "by the rule"), else by its rule.
  */
 export function readsSql(pack: OcrPack, alias = 's'): string {
 	const own = ownSql(pack, alias);
@@ -92,13 +93,18 @@ export function readsSql(pack: OcrPack, alias = 's'): string {
 
 /**
  * The pack's own answer, before the packs ahead of it in the registry have
- * theirs. Never NULL: with no row, `override = 1` is NULL, and a series the
- * rule does not take would answer NULL rather than false, which `NOT` keeps
- * NULL and a later pack's queue would then never see.
+ * theirs. The pages clause is around the whole answer, the override included:
+ * the series screen refuses OCR for a kind not in pages, so a row of 1 on one
+ * was written before its kind changed, and it must not make an anime "read by"
+ * the pack while the queue leaves it out.
+ *
+ * Never NULL: with no row, `override = 1` is NULL, and a series the rule does
+ * not take would answer NULL rather than false, which `NOT` keeps NULL and a
+ * later pack's queue would then never see.
  */
 function ownSql(pack: OcrPack, alias: string): string {
 	const override = `(SELECT o.ocr FROM series_ocr o WHERE o.series_id = ${alias}.id AND o.pack = ${packSql(pack)})`;
-	return `IFNULL(${override} = 1 OR (${override} IS NULL AND ${notTextSql(alias)} AND ${pack.ocr.matches(alias)}), 0)`;
+	return `IFNULL(${pagesSql(alias)} AND (${override} = 1 OR (${override} IS NULL AND ${pack.ocr.matches(alias)})), 0)`;
 }
 
 /**
@@ -118,7 +124,7 @@ export function ocrQueue(pack: OcrPack, limit: number, now = Date.now()): OcrJob
 	return getDb()
 		.prepare(
 			`SELECT e.id AS entryId, s.id AS seriesId FROM entries e JOIN series s ON s.id = e.series_id
-			WHERE ${readsSql(pack)} AND ${notTextSql('s')}
+			WHERE ${readsSql(pack)}
 				AND e.available = 1 AND ${entrySql(pack, 'e.')} AND e.ocr_at IS NULL
 				AND (e.ocr_failed_at IS NULL OR e.ocr_failed_at < ?)
 			ORDER BY (SELECT MAX(x.last_opened_at) FROM entries x WHERE x.series_id = s.id) DESC NULLS LAST,

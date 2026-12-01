@@ -277,9 +277,10 @@ test('an extension not signed by its repository’s key is never installed, and 
 test('BROWSE’s languages are set once in SETTINGS, and one always stays', async ({ page }) => {
 	await page.goto('/settings');
 	const row = page.locator('section', { hasText: '07 — BROWSE' });
+	// The world's database is fresh (no rung writes en,ja) and its browser
+	// en-US, so this reads EN whether BROWSE was opened first or not: the
+	// default before, and what an English device's first visit writes.
 	await expect(row.getByRole('button', { name: 'EN' })).toHaveAttribute('aria-pressed', 'true');
-	await expect(row.getByRole('button', { name: 'JA' })).toHaveAttribute('aria-pressed', 'true');
-	await row.getByRole('button', { name: 'JA' }).click();
 	await expect(row.getByRole('button', { name: 'JA' })).toHaveAttribute('aria-pressed', 'false');
 	await expect(row.locator('.sec-right span')).toHaveText('EN');
 	// The last one can't go: BROWSE would list nothing.
@@ -287,6 +288,11 @@ test('BROWSE’s languages are set once in SETTINGS, and one always stays', asyn
 	await expect(row.getByRole('button', { name: 'EN' })).toHaveAttribute('aria-pressed', 'true');
 	await row.getByRole('button', { name: 'JA' }).click();
 	await expect(row.getByRole('button', { name: 'JA' })).toHaveAttribute('aria-pressed', 'true');
+	await expect(row.getByRole('button', { name: 'EN' })).toHaveAttribute('aria-pressed', 'true');
+	// Back as it was found: the shared world's next reader expects EN alone.
+	await row.getByRole('button', { name: 'JA' }).click();
+	await expect(row.getByRole('button', { name: 'JA' })).toHaveAttribute('aria-pressed', 'false');
+	await expect(row.locator('.sec-right span')).toHaveText('EN');
 });
 
 test('an LNReader repository is asked, added, a novel plugin installed in the host, browsed and removed', async ({

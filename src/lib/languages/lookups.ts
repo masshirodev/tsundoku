@@ -7,6 +7,11 @@ import { resolve } from '$app/paths';
  */
 
 export type LookupBody = {
+	/**
+	 * The pack it was looked up in. Optional because a body queued before the
+	 * panel sent one has none, and the workstation reads that as Japanese.
+	 */
+	pack?: string;
 	seriesId: number;
 	entryId: number | null;
 	place: string;

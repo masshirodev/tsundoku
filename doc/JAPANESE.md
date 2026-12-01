@@ -56,7 +56,9 @@ never, **no row** decides by language: a series tagged `language:japanese`
 (Hentoid's untranslated books), or downloaded from a Mihon source whose folder
 says "(JA)" (the pack's rule, `matches` in
 `src/lib/server/languages/ja/ocr.ts`; the override around it is shared,
-[`LANGUAGES.md`](LANGUAGES.md), "OCR"). Never a novel: it's text already.
+[`LANGUAGES.md`](LANGUAGES.md), "OCR"). Only a series in pages: a novel is
+text already, and an episode has no pages, so a row of 1 on either reads
+nothing.
 Until migration 83 this was the column `series.ocr`, and every value it held
 is the `ja` row now.
 
@@ -188,7 +190,10 @@ The footer says what was logged: `LOGGED · 3RD LOOKUP` / `7 THIS SESSION`
 (today, the workstation's day); incognito, `NOT LOGGED · NO CANDIDATES` under
 a dashed rule; offline, `LOGGED ON THIS DEVICE`, queued in `localStorage`
 (`tsundoku.lookups`, up to 500, `src/lib/languages/lookups.ts`) and sent with
-their own times when the workstation answers again.
+their own times when the workstation answers again. In a pack with no mining
+(English, [`LANGUAGES.md`](LANGUAGES.md), "The Japanese pack") nothing is
+logged or queued, and the footer says `NOT LOGGED` / `NO MINING IN ENGLISH`,
+the language's name taken from the pack; incognito keeps its own line.
 
 ### NOT TEXT
 
@@ -227,7 +232,9 @@ on it). In incognito and a browsing record, HIGHLIGHT and NOTE aren't offered.
 
 ## Mining
 
-Every lookup is logged (`lookups`, migration 20: series, chapter, where, the
+Every Japanese lookup is logged, because Japanese is a pack with mining (a
+lookup in English, which has none, is not; [`LANGUAGES.md`](LANGUAGES.md))
+(`lookups`, migration 20: series, chapter, where, the
 word's dictionary form, as met, its reading and part of speech, and the block
 or paragraph as its sentence). Looked-up words become **candidates**; a
 candidate becomes a card in Kumiko **only when approved**, in a batch.
