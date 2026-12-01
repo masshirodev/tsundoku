@@ -1,0 +1,330 @@
+/**
+ * A folder the web edition's reader picked, scanned (src/lib/server/import/
+ * folder.ts; doc/WEB-FOLDER.md, doc/IMPORT-FORMATS.md "A plain folder of
+ * comics"): the plain folder of comics written by the one writer, every
+ * file claimed by exactly one importer, the files it does not read named,
+ * and a RESCAN that adds a chapter and keeps what was read. On a real tree
+ * under the worktree's temp/, CBZs from the zip writer, invented titles.
+ */
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+process.env.DATABASE_PATH = ':memory:';
+
+const { getDb } = await import('$lib/server/db');
+const { runImport } = await import('$lib/server/import');
+const { pickedSources } = await import('$lib/server/import/folder');
+const { choosePicked, pickedRecord, recordPickedScan, removePicked } =
+	await import('$lib/server/import/picked');
+const { zip } = await import('./helpers/zip-writer');
+const { cbz, comicInfo } = await import('./helpers/mihon-fixture');
+const { writeHentoidFolder } = await import('./helpers/hentoid-fixture');
+
+const scratch = join(process.cwd(), 'temp');
+mkdirSync(scratch, { recursive: true });
+const base = mkdtempSync(join(scratch, 'folder-import-'));
+afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+const png = (n: number) => Buffer.alloc(24, n);
+const pages = (n: number) =>
+	zip(
+		Array.from({ length: n }, (_, i) => ({
+			name: `${String(i + 1).padStart(3, '0')}.png`,
+			data: png(i)
+		}))
+	);
+
+/** A picked folder called `name`, laid out by `fill`. */
+function folder(name: string, fill: (at: (...p: string[]) => string) => void): string {
+	const root = join(mkdtempSync(join(base, 'pick-')), name);
+	mkdirSync(root, { recursive: true });
+	fill((...p) => {
+		const path = join(root, ...p);
+		mkdirSync(join(path, '..'), { recursive: true });
+		return path;
+	});
+	return root;
+}
+
+async function scan(root: string, name: string) {
+	const report: import('$lib/server/import/folder').PickedReport = { notRead: [], files: 0 };
+	const summary = await runImport(root, { sources: () => pickedSources(root, name, report) });
+	return { summary, report };
+}
+
+const db = () => getDb();
+const seriesOf = (key: string) =>
+	db().prepare(`SELECT id, title, kind, path, source FROM series WHERE origin_key = ?`).get(key) as
+		{ id: number; title: string; kind: string; path: string; source: string } | undefined;
+const entriesOf = (id: number) =>
+	db()
+		.prepare(
+			`SELECT label, file, page_count, available, read_at FROM entries WHERE series_id = ? ORDER BY position`
+		)
+		.all(id) as {
+		label: string;
+		file: string;
+		page_count: number;
+		available: number;
+		read_at: number | null;
+	}[];
+
+describe('a plain folder of comics', () => {
+	let root = '';
+	beforeAll(async () => {
+		root = folder('Comics', (at) => {
+			// A series of CBZs.
+			writeFileSync(at('Lantern Bay', 'Lantern Bay Ch. 2.cbz'), pages(2));
+			writeFileSync(at('Lantern Bay', 'Lantern Bay Ch. 1.cbz'), pages(3));
+			writeFileSync(at('Lantern Bay', 'Lantern Bay Ch. 10.cbz'), pages(1));
+			// A series of image folders.
+			for (const c of ['Chapter 1', 'Chapter 2'])
+				for (const p of ['001.png', '002.png']) writeFileSync(at('Paper Moths', c, p), png(1));
+			// A mixed one, with a CBR, a PDF and a CBZ that ends early.
+			writeFileSync(at('Glass Orchard', 'Vol 1.cbz'), pages(4));
+			writeFileSync(at('Glass Orchard', 'Vol 2', '001.jpg'), png(2));
+			writeFileSync(at('Glass Orchard', 'Vol 3.cbr'), Buffer.from('Rar!'));
+			writeFileSync(at('Glass Orchard', 'Art book.pdf'), Buffer.from('%PDF-1.4'));
+			writeFileSync(at('Glass Orchard', 'Vol 4.cbz'), pages(4).subarray(0, 40));
+			// Not comics: neither read nor listed.
+			writeFileSync(at('Glass Orchard', 'notes.txt'), 'hi');
+			writeFileSync(at('cover.jpg'), png(9));
+		});
+		await scan(root, 'Comics');
+	});
+
+	it('writes a series per folder, chapters in a natural order', () => {
+		const bay = seriesOf('folder:Comics/Lantern Bay')!;
+		expect(bay).toMatchObject({
+			title: 'Lantern Bay',
+			source: 'folder',
+			path: join(root, 'Lantern Bay')
+		});
+		expect(entriesOf(bay.id).map((e) => [e.label, e.page_count])).toEqual([
+			['Ch. 1', 3],
+			['Ch. 2', 2],
+			['Ch. 10', 1]
+		]);
+		const moths = seriesOf('folder:Comics/Paper Moths')!;
+		expect(entriesOf(moths.id).map((e) => [e.file, e.page_count])).toEqual([
+			['Chapter 1', 2],
+			['Chapter 2', 2]
+		]);
+		const orchard = seriesOf('folder:Comics/Glass Orchard')!;
+		expect(entriesOf(orchard.id).map((e) => e.file)).toEqual(['Vol 1.cbz', 'Vol 2']);
+	});
+
+	it('names every file it did not read, with why', async () => {
+		const again = await scan(root, 'Comics');
+		expect(again.report.notRead.sort((a, b) => a.path.localeCompare(b.path))).toEqual([
+			{ path: 'Glass Orchard/Art book.pdf', why: 'pdf' },
+			{ path: 'Glass Orchard/Vol 3.cbr', why: 'cbr' },
+			{ path: 'Glass Orchard/Vol 4.cbz', why: 'broken' }
+		]);
+		// Every chapter it read is counted: 3 + 2 + 2.
+		expect(again.report.files).toBe(7);
+	});
+
+	it('a RESCAN adds a chapter and keeps what was read', async () => {
+		const bay = seriesOf('folder:Comics/Lantern Bay')!;
+		db()
+			.prepare(
+				`UPDATE entries SET read_at = 5 WHERE series_id = ? AND file = 'Lantern Bay Ch. 1.cbz'`
+			)
+			.run(bay.id);
+		writeFileSync(join(root, 'Lantern Bay', 'Lantern Bay Ch. 3.cbz'), pages(2));
+		await scan(root, 'Comics');
+		const after = entriesOf(bay.id);
+		expect(after.map((e) => e.label)).toEqual(['Ch. 1', 'Ch. 2', 'Ch. 3', 'Ch. 10']);
+		expect(after[0].read_at).toBe(5);
+		expect(seriesOf('folder:Comics/Lantern Bay')!.id).toBe(bay.id);
+	});
+
+	it('a chapter deleted from the folder is no longer available', async () => {
+		rmSync(join(root, 'Lantern Bay', 'Lantern Bay Ch. 3.cbz'));
+		await scan(root, 'Comics');
+		const bay = seriesOf('folder:Comics/Lantern Bay')!;
+		expect(entriesOf(bay.id).find((e) => e.file === 'Lantern Bay Ch. 3.cbz')?.available).toBe(0);
+	});
+});
+
+describe('an empty folder', () => {
+	it('brings nothing at all', async () => {
+		const before = (db().prepare(`SELECT COUNT(*) AS n FROM series`).get() as { n: number }).n;
+		const root = folder('Empty', () => {});
+		const { summary, report } = await scan(root, 'Empty');
+		expect((db().prepare(`SELECT COUNT(*) AS n FROM series`).get() as { n: number }).n).toBe(
+			before
+		);
+		expect(summary.sources.every((s) => s.seriesCreated === 0)).toBe(true);
+		expect(report).toEqual({ notRead: [], files: 0 });
+	});
+});
+
+describe('a folder holding all four', () => {
+	it('gives each file to exactly one importer', async () => {
+		const root = folder('Everything', (at) => {
+			writeHentoidFolder(at('placeholder'));
+			// Mihon's downloads layout, at the top.
+			writeFileSync(
+				at('Made Up Scans (EN)', 'Harbor Lights', 'Ch 1_x.cbz'),
+				cbz(
+					comicInfo({
+						title: 'Ch 1',
+						series: 'Harbor Lights',
+						number: 1,
+						web: 'https://example.invalid/c/1',
+						source: 'Made Up Scans'
+					})
+				)
+			);
+			// An EPUB, deep.
+			const { zip: z } = { zip };
+			writeFileSync(
+				at('Books', 'deep', 'a.epub'),
+				z([{ name: 'mimetype', data: 'application/epub+zip' }])
+			);
+			// The plain folder.
+			writeFileSync(at('Quiet Comet', '1.cbz'), pages(2));
+			// Mihon's backup: named, not read.
+			writeFileSync(
+				at('Mihon', 'autobackup', 'app.mihon_2026-01-01_00-00.tachibk'),
+				Buffer.from([0x1f, 0x8b])
+			);
+		});
+		// The Hentoid fixture wrote under placeholder/H/.Hentoid: move it to the top.
+		rmSync(join(root, 'placeholder'), { recursive: true, force: true });
+		writeHentoidFolder(root);
+		const { report } = await scan(root, 'Everything');
+		const keys = (
+			db().prepare(`SELECT origin_key FROM series WHERE path LIKE ?`).all(`${root}%`) as {
+				origin_key: string;
+			}[]
+		).map((r) => r.origin_key);
+		const kinds = new Set(keys.map((k) => k.split(':')[0]));
+		// Hentoid's books key by site or, without one, by their folder.
+		expect([...kinds].filter((k) => !k.startsWith('hentoid')).sort()).toEqual([
+			'epub',
+			'folder',
+			'mihon-dir'
+		]);
+		expect([...kinds].some((k) => k.startsWith('hentoid'))).toBe(true);
+		// Nothing claimed twice: no plain series made of another importer's folder.
+		expect(keys.filter((k) => k.startsWith('folder:'))).toEqual(['folder:Everything/Quiet Comet']);
+		expect(keys.filter((k) => k.startsWith('epub:'))).toEqual([
+			'epub:Everything/Books/deep/a.epub'
+		]);
+		expect(report.notRead).toContainEqual({
+			path: 'Mihon/autobackup/app.mihon_2026-01-01_00-00.tachibk',
+			why: 'backup'
+		});
+	});
+});
+
+describe('REMOVE, and the folder chosen again', () => {
+	let root = '';
+	const key = 'folder:Shelf/Quiet Comet';
+	const seed = () => {
+		const s = seriesOf(key)!;
+		db().prepare(`UPDATE series SET rating = 8, favourite = 1 WHERE id = ?`).run(s.id);
+		db()
+			.prepare(
+				`UPDATE entries SET read_at = 77, last_position = 2 WHERE series_id = ? AND file = '1.cbz'`
+			)
+			.run(s.id);
+		db().prepare(`INSERT OR IGNORE INTO collections (name, position) VALUES ('Evenings', 0)`).run();
+		db()
+			.prepare(
+				`INSERT INTO collection_series (collection_id, series_id) SELECT id, ? FROM collections WHERE name = 'Evenings'`
+			)
+			.run(s.id);
+		db()
+			.prepare(
+				`INSERT INTO reading_events (at, series_id, entry_id, kind, page) SELECT 70, ?, id, 'finish', 2 FROM entries WHERE series_id = ? AND file = '1.cbz'`
+			)
+			.run(s.id, s.id);
+		return s.id;
+	};
+	const facts = (id: number) => ({
+		series: db().prepare(`SELECT rating, favourite FROM series WHERE id = ?`).get(id),
+		read: db()
+			.prepare(`SELECT file, read_at, last_position FROM entries WHERE series_id = ? ORDER BY file`)
+			.all(id),
+		shelves: db()
+			.prepare(
+				`SELECT c.name FROM collection_series cs JOIN collections c ON c.id = cs.collection_id WHERE cs.series_id = ?`
+			)
+			.all(id),
+		events: db().prepare(`SELECT at, kind, page FROM reading_events WHERE series_id = ?`).all(id)
+	});
+
+	beforeAll(async () => {
+		root = folder('Shelf', (at) => {
+			writeFileSync(at('Quiet Comet', '1.cbz'), pages(2));
+			writeFileSync(at('Quiet Comet', '2.cbz'), pages(2));
+		});
+		choosePicked(db(), { name: 'Shelf', root, way: 'kept' }, 1);
+		const { report } = await scan(root, 'Shelf');
+		recordPickedScan(db(), { ...report, bytes: 10 }, 2);
+	});
+
+	it('the record says what the scan read', () => {
+		expect(pickedRecord(db())).toMatchObject({
+			name: 'Shelf',
+			root,
+			way: 'kept',
+			readAt: 2,
+			series: 1,
+			files: 2
+		});
+	});
+
+	it('keeping its series leaves them, read state and all, and forgets the folder', () => {
+		const id = seed();
+		const before = facts(id);
+		expect(removePicked(db(), { takeOut: false }, 3)).toEqual([]);
+		expect(pickedRecord(db())).toBeNull();
+		expect(facts(id)).toEqual(before);
+	});
+
+	it('taking them out, then choosing the same folder again, brings them back as they were', async () => {
+		choosePicked(db(), { name: 'Shelf', root, way: 'kept' }, 4);
+		const was = seriesOf(key)!.id;
+		const before = facts(was);
+		expect(before.read.find((r) => (r as { file: string }).file === '1.cbz')).toMatchObject({
+			read_at: 77
+		});
+		expect(removePicked(db(), { takeOut: true }, 5)).toEqual([was]);
+		expect(seriesOf(key)).toBeUndefined();
+		expect(db().prepare(`SELECT COUNT(*) AS n FROM remembered_series`).get()).toEqual({ n: 1 });
+		// The files on the computer are not touched.
+		expect(existsSync(join(root, 'Quiet Comet', '1.cbz'))).toBe(true);
+
+		choosePicked(db(), { name: 'Shelf', root, way: 'kept' }, 6);
+		await scan(root, 'Shelf');
+		const back = seriesOf(key)!;
+		expect(facts(back.id)).toEqual(before);
+		// The memory is spent once it is used.
+		expect(db().prepare(`SELECT COUNT(*) AS n FROM remembered_series`).get()).toEqual({ n: 0 });
+	});
+
+	it('another folder, with no remembered keys, brings nothing back', async () => {
+		choosePicked(db(), { name: 'Shelf', root, way: 'kept' }, 7);
+		removePicked(db(), { takeOut: true }, 8);
+		const other = folder('Other', (at) => writeFileSync(at('Quiet Comet', '1.cbz'), pages(2)));
+		choosePicked(db(), { name: 'Other', root: other, way: 'kept' }, 9);
+		await scan(other, 'Other');
+		const s = seriesOf('folder:Other/Quiet Comet')!;
+		expect(facts(s.id)).toEqual({
+			series: { rating: 0, favourite: 0 },
+			read: [{ file: '1.cbz', read_at: null, last_position: null }],
+			shelves: [],
+			events: []
+		});
+		// Shelf's remembered series is still waiting for Shelf.
+		expect(db().prepare(`SELECT origin_key FROM remembered_series`).all()).toEqual([
+			{ origin_key: key }
+		]);
+	});
+});

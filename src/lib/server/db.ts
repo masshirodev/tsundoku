@@ -2094,7 +2094,42 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 
 	// v85: BROWSE's languages stay `en,ja` on an install that never chose them
 	// (doc/BROWSE.md, "Which sources"; `browseLanguagesKept`).
-	browseLanguagesKept
+	browseLanguagesKept,
+
+	// v86: the web edition's folder of the reader's own (doc/WEB-FOLDER.md).
+	// `picked_folder` is the one folder the library reads, as the screens show
+	// it: its name, where it is mounted, how this browser reads it (`kept`: a
+	// folder Chrome or Edge keeps; `pick`: chosen again each visit; `copy`:
+	// copied into the browser; `files`: a phone's or tablet's files, copied
+	// in), when it was last read, its counts, and the files the scan named as
+	// NOT READ (a JSON list of {path, why}). The handle itself is not here: it
+	// can only be kept in IndexedDB.
+	// `remembered_series` is what REMOVE's "take its series out" keeps of each
+	// series, by origin key, so choosing the folder again brings it back as it
+	// was (`state`: JSON of the series' and its entries' own facts, its shelves
+	// and its reading). A series' delete cascades through some forty tables, and
+	// a tombstone would keep it out: neither is what take-out means.
+	// Plain tables: on the self-hosted app they stay empty. IF NOT EXISTS: a
+	// climb from an earlier version over a library that has them changes nothing.
+	`
+	CREATE TABLE IF NOT EXISTS picked_folder (
+		id INTEGER PRIMARY KEY CHECK (id = 1),
+		name TEXT NOT NULL,
+		root TEXT NOT NULL,
+		way TEXT NOT NULL CHECK (way IN ('kept', 'pick', 'copy', 'files')),
+		added_at INTEGER NOT NULL,
+		read_at INTEGER,
+		series INTEGER NOT NULL DEFAULT 0,
+		files INTEGER NOT NULL DEFAULT 0,
+		bytes INTEGER NOT NULL DEFAULT 0,
+		not_read TEXT NOT NULL DEFAULT '[]'
+	);
+	CREATE TABLE IF NOT EXISTS remembered_series (
+		origin_key TEXT PRIMARY KEY,
+		remembered_at INTEGER NOT NULL,
+		state TEXT NOT NULL
+	) WITHOUT ROWID;
+	`
 ];
 
 /**

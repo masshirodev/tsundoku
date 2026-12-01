@@ -14,6 +14,13 @@ step each, in one job: START SCAN on the empty library, RESCAN in the desktop
 sidebar, `/scan` typed in search, `/api/scan`, or `yarn run import` without
 the app (`scripts/import.ts`). One import or scan runs at a time.
 
+In the web edition a scan reads **the folder the reader picked** instead, with
+its own list of sources: Hentoid, Mihon's downloads layout, EPUB at any depth,
+and a plain folder of comics for the rest, each file claimed by exactly one
+of them ([`WEB-FOLDER.md`](WEB-FOLDER.md); the plain folder's format is in
+[`IMPORT-FORMATS.md`](IMPORT-FORMATS.md)). Every door above reaches it through
+the same `startScan`.
+
 ## IMPORT A BACKUP
 
 A Mihon `.tachibk` chosen on the computer or a phone, uploaded in pieces,
