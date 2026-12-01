@@ -2,9 +2,11 @@ import { composeCard, furigana, rankCandidates, type LookupRecord } from 'kotoba
 import { getDb } from '../../db.ts';
 import { VISIBLE_SQL } from '../../visibility.ts';
 import { lookupJmdict } from './dict.ts';
+import { minesFor } from '../index.ts';
 
 /**
- * Mining (doc/JAPANESE.md): every lookup is logged; looked-up words become
+ * Mining (doc/JAPANESE.md): every Japanese lookup is logged, and a lookup in a
+ * pack with no mining is not (`mining` on the pack); looked-up words become
  * candidates; a candidate becomes a card in Kumiko (a flashcard app, over its
  * HTTP API) only when approved, in a
  * batch. Nothing is ever sent without approval: auto-mining floods a deck.
@@ -14,6 +16,8 @@ import { lookupJmdict } from './dict.ts';
  */
 
 export type LookupIn = {
+	/** The pack the panel looked it up in; none is Japanese (`minesFor`). */
+	pack?: string;
 	seriesId: number;
 	entryId: number | null;
 	/** Where in the entry: "P. 14" on a page, "¶ 3" in a book. */
@@ -27,10 +31,12 @@ export type LookupIn = {
 };
 
 /**
- * Log a lookup. Only in a series the viewer can see now (hidden ones with
- * reveal on). Incognito never reaches here: the route refuses.
+ * Log a lookup. Only from a pack with mining, and only in a series the viewer
+ * can see now (hidden ones with reveal on). Incognito never reaches here: the
+ * route refuses, and it answers a pack without mining before asking this too.
  */
 export function logLookup(l: LookupIn, reveal: boolean, now = Date.now()): boolean {
+	if (!minesFor(l.pack)) return false;
 	const db = getDb();
 	const seen = db
 		.prepare(

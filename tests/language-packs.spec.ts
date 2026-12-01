@@ -136,6 +136,14 @@ describe('the OCR half of the contract', () => {
 		expect(batchPacks()[0].ocr).toBe(JA_OCR.ocr);
 		expect(JA_OCR.ocr.language).toBe('japanese');
 	});
+
+	it('has Japanese mined and English not, on both halves', () => {
+		expect(serverPacks.map((p) => [p.id, p.mining])).toEqual([
+			['ja', true],
+			['en', false]
+		]);
+		for (const p of serverPacks) expect(packs[p.id].mining, p.id).toBe(p.mining);
+	});
 });
 
 /**
@@ -150,6 +158,7 @@ function fakePack(id: string, take: (alias: string) => string) {
 		id: id as PackId,
 		available: () => true,
 		define: () => [],
+		mining: false,
 		ocr: {
 			mode: 'batch',
 			language: `language-${id}`,

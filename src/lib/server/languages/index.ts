@@ -26,6 +26,12 @@ export type ServerPack = {
 	 * OCR, whose manga has no LOOK UP.
 	 */
 	ocr: OcrHalf | null;
+	/**
+	 * Whether a lookup in the pack is logged for mining (doc/LANGUAGES.md,
+	 * "Mining"): only a pack whose words can become cards. The device's
+	 * registry says the same, and its panel posts nothing for a pack without.
+	 */
+	mining: boolean;
 };
 
 const ja: ServerPack = {
@@ -40,7 +46,8 @@ const ja: ServerPack = {
 			reading: q.get('reading') ?? undefined
 		});
 	},
-	ocr: JA_OCR.ocr
+	ocr: JA_OCR.ocr,
+	mining: true
 };
 
 const en: ServerPack = {
@@ -50,7 +57,8 @@ const en: ServerPack = {
 		const surface = q.get('surface') ?? '';
 		return surface ? english.define({ surface, after: q.get('after') ?? '' }) : [];
 	},
-	ocr: null
+	ocr: null,
+	mining: false
 };
 
 /** Every pack, in the registry's order: the order a tie between two is settled in. */
@@ -62,6 +70,17 @@ export const DEFAULT_PACK: ServerPack = ja;
 /** The pack a request names; the default for none, or for a name no pack has. */
 export function packById(id: string | null | undefined): ServerPack {
 	return serverPacks.find((p) => p.id === id) ?? DEFAULT_PACK;
+}
+
+/**
+ * Whether a lookup sent with `id` is logged for mining. No id is the default
+ * pack's, as for `packById`: the lookups a device queued offline before the
+ * panel sent its pack, and an older bundle's, are Japanese. An id no pack has
+ * is refused, unlike `packById`, which would answer it with the default.
+ */
+export function minesFor(id: string | undefined): boolean {
+	const pack = id === undefined ? DEFAULT_PACK : serverPacks.find((p) => p.id === id);
+	return pack?.mining ?? false;
 }
 
 /**

@@ -16,8 +16,9 @@
 	 * inverted. Its meanings come from the pack's dictionary on the
 	 * workstation, in one normalised entry shape: this component never asks
 	 * which language answered, and every entry ends with its source and licence
-	 * (Main 104). Every word looked up is logged for mining, except in
-	 * incognito, and on this device while offline, to send later.
+	 * (Main 104). Every word looked up in a pack with mining is logged for it,
+	 * except in incognito, and on this device while offline, to send later. A
+	 * pack without mining (English) logs nothing, and the footer says so.
 	 */
 	let {
 		pack,
@@ -139,7 +140,11 @@
 	});
 
 	async function log(t: Token, gone: () => boolean) {
+		// Nothing to mine, so nothing to log or to queue: the workstation would
+		// refuse it anyway, and a word with no meaning cannot become a card.
+		if (!pack.mining) return;
 		const body: LookupBody = {
+			pack: pack.id,
 			seriesId,
 			entryId,
 			place,
@@ -297,6 +302,9 @@
 		{#if incognito}
 			<span class="fl">NOT LOGGED · NO CANDIDATES</span>
 			<span class="fr dashed">INCOGNITO</span>
+		{:else if !pack.mining}
+			<span class="fl">NOT LOGGED</span>
+			<span class="fr">NO MINING IN {pack.name.toUpperCase()}</span>
 		{:else if !offline.online || loggedHere}
 			<span class="fl">LOGGED ON THIS DEVICE</span>
 			<span class="fr">{offline.online ? 'TO SEND' : '○ OFFLINE'}</span>

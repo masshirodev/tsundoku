@@ -135,3 +135,40 @@ test('a word the pack has not got says so, in words that name no dictionary', as
 	await panel.locator('.words').getByRole('button', { name: 'How', exact: true }).click();
 	await expect(panel.locator('.ot')).toHaveText('NOT IN THE DICTIONARY');
 });
+
+test('an English lookup is not logged: nothing is posted or queued, and the footer says why', async ({
+	page,
+	context
+}) => {
+	// English has no mining, so a word met there could never become a card.
+	const posted: string[] = [];
+	const defined: string[] = [];
+	page.on('request', (r) => {
+		const path = new URL(r.url()).pathname;
+		if (path.endsWith('/api/lookups')) posted.push(r.method());
+		if (path.endsWith('/api/define')) defined.push(r.url());
+	});
+	await openEnglish(page);
+	const panel = await lookUp(page);
+	await panel.locator('.words').getByRole('button', { name: 'large', exact: true }).click();
+	// The tap ran its effects: its define request went out, beside which a
+	// Japanese tap posts its lookup.
+	await expect(panel.locator('.lemma')).toHaveText('large');
+	expect(defined.some((u) => u.includes('surface=large'))).toBe(true);
+	const foot = panel.locator('.foot');
+	await expect(foot.locator('.fl')).toHaveText('NOT LOGGED');
+	await expect(foot.locator('.fr')).toHaveText('NO MINING IN ENGLISH');
+	await expect(foot).not.toContainText('LOGGED ·');
+	await expect(foot).not.toContainText('LOGGED ON');
+
+	// Offline, a Japanese lookup is queued on the device; an English one is not.
+	await context.setOffline(true);
+	await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+	await panel.locator('.words').getByRole('button', { name: 'asked', exact: true }).click();
+	await expect(panel.locator('.words .w.on')).toHaveText('asked');
+	await expect(foot.locator('.fl')).toHaveText('NOT LOGGED');
+	await expect(foot.locator('.fr')).toHaveText('NO MINING IN ENGLISH');
+	expect(await page.evaluate(() => localStorage.getItem('tsundoku.lookups'))).toBeNull();
+	await context.setOffline(false);
+	expect(posted).toEqual([]);
+});

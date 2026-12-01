@@ -9,6 +9,8 @@ process.env.KUMIKO_DECK = 'fdk_test';
 const { getDb } = await import('$lib/server/db');
 const { seedSample } = await import('$lib/server/fixtures');
 const mining = await import('$lib/server/languages/ja/mining');
+const { INCOGNITO_COOKIE } = await import('$lib/server/prefs');
+const { POST } = await import('../src/routes/api/lookups/+server');
 
 const db = getDb();
 seedSample(db, Date.UTC(2026, 8, 24));
@@ -143,5 +145,98 @@ describe('mining', () => {
 		expect(k.sent).toHaveLength(0);
 		process.env.KUMIKO_TOKEN = token;
 		expect(mining.candidates(false).find((c) => c.lemma === '執事')?.pending).toBe(true);
+	});
+
+	it('logs a lookup only from a pack with mining, and reads one naming no pack as Japanese', () => {
+		const rows = (lemma: string) =>
+			(db.prepare(`SELECT COUNT(*) AS n FROM lookups WHERE lemma = ?`).get(lemma) as { n: number })
+				.n;
+		const at = day + 3_000_000;
+		const lookup = (pack: string | undefined, lemma: string) =>
+			mining.logLookup(
+				{
+					pack,
+					seriesId: visible,
+					entryId: null,
+					place: '¶ 3',
+					lemma,
+					surface: lemma,
+					reading: null,
+					pos: 'verb',
+					sentence: `He would ${lemma} it back.`
+				},
+				false,
+				at
+			);
+		// English has no mining: nothing is inserted, though the series is visible.
+		expect(lookup('en', 'give')).toBe(false);
+		// A name no pack has is refused, not taken for the default pack.
+		expect(lookup('xx', 'give')).toBe(false);
+		expect(lookup('', 'give')).toBe(false);
+		expect(rows('give')).toBe(0);
+		// Japanese logs as before, named or not.
+		expect(lookup('ja', '返す')).toBe(true);
+		expect(lookup(undefined, '返す')).toBe(true);
+		expect(rows('返す')).toBe(2);
+	});
+});
+
+describe('POST /api/lookups', () => {
+	const cookies = (incognito = false) => ({
+		get: (name: string) => (incognito && name === INCOGNITO_COOKIE ? '1' : undefined)
+	});
+	const post = async (body: Record<string, unknown>, incognito = false) => {
+		const res = await POST({
+			request: new Request('http://x/api/lookups', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify(body)
+			}),
+			cookies: cookies(incognito)
+		} as unknown as Parameters<typeof POST>[0]);
+		return { status: res.status, body: (await res.json()) as { logged: boolean; nth: number } };
+	};
+	const body = (lemma: string, extra: Record<string, unknown> = {}) => ({
+		seriesId: visible,
+		entryId: null,
+		place: '¶ 1',
+		lemma,
+		surface: lemma,
+		pos: '',
+		sentence: '',
+		at: day + 4_000_000,
+		...extra
+	});
+	const rows = (lemma: string) =>
+		(db.prepare(`SELECT COUNT(*) AS n FROM lookups WHERE lemma = ?`).get(lemma) as { n: number }).n;
+
+	it('answers a pack without mining 200 and not logged, so a device does not keep resending it', async () => {
+		// flushLookups drops a body on success or 404 and keeps any other answer.
+		expect(await post(body('take', { pack: 'en' }))).toEqual({
+			status: 200,
+			body: { logged: false, nth: 0, session: 0 }
+		});
+		expect(await post(body('take', { pack: 'xx' }))).toMatchObject({
+			status: 200,
+			body: { logged: false }
+		});
+		expect(rows('take')).toBe(0);
+	});
+
+	it('logs a body with no pack as Japanese: what a device queued before the panel sent one', async () => {
+		expect(await post(body('取る'))).toMatchObject({ status: 200, body: { logged: true, nth: 1 } });
+		expect(await post(body('取る', { pack: 'ja' }))).toMatchObject({
+			status: 200,
+			body: { logged: true, nth: 2 }
+		});
+		expect(rows('取る')).toBe(2);
+	});
+
+	it('still logs nothing in incognito', async () => {
+		expect(await post(body('取る', { pack: 'ja' }), true)).toMatchObject({
+			status: 200,
+			body: { logged: false }
+		});
+		expect(rows('取る')).toBe(2);
 	});
 });
