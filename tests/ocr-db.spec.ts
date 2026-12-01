@@ -172,6 +172,51 @@ describe('OCR on the workstation', () => {
 		expect(ocr.notTextCount(chainsaw)).toBe(0);
 	});
 
+	it('never reads a series that is not in pages, even tagged Japanese or switched on by hand', () => {
+		// An anime the seed does not have: one available episode, never read.
+		const root = (db.prepare(`SELECT id FROM roots ORDER BY id LIMIT 1`).get() as { id: number })
+			.id;
+		const anime = Number(
+			db
+				.prepare(
+					`INSERT INTO series (root_id, title, kind, added_at, origin_key) VALUES (?, 'Episodes', 'anime', 0, 'ocr:anime')`
+				)
+				.run(root).lastInsertRowid
+		);
+		const episode = Number(
+			db
+				.prepare(
+					`INSERT INTO entries (series_id, position, label, added_at, file, available) VALUES (?, 1, 'Ep. 1', 0, 'ep1.mkv', 1)`
+				)
+				.run(anime).lastInsertRowid
+		);
+		const tag = (
+			db
+				.prepare(`SELECT id FROM tags WHERE namespace = 'language' AND value = 'japanese'`)
+				.get() as { id: number }
+		).id;
+		db.prepare(`INSERT INTO series_tags (series_id, tag_id) VALUES (?, ?)`).run(anime, tag);
+		const now = Date.UTC(2026, 8, 24);
+		const queued = () => ocr.ocrQueue(1_000_000, now).filter((j) => j.seriesId === anime);
+
+		expect(db.prepare(`SELECT ocr_at FROM entries WHERE id = ?`).get(episode)).toEqual({
+			ocr_at: null
+		});
+		expect(queued()).toEqual([]);
+		expect(ocr.ocrStatus(anime).japanese).toBe(false);
+		expect(ocr.ocrPlace(anime, now)).toMatchObject({ japanese: false, ahead: null });
+
+		// A row of 1 as if the series' kind had changed after it was written: the
+		// series screen refuses OCR for a video kind, so no door writes it today.
+		db.prepare(`INSERT INTO series_ocr (series_id, pack, ocr) VALUES (?, 'ja', 1)`).run(anime);
+		expect(queued()).toEqual([]);
+		expect(ocr.ocrStatus(anime).japanese).toBe(false);
+		expect(ocr.ocrPlace(anime, now)).toMatchObject({ japanese: false, ahead: null });
+
+		// The same tag on a manga still queues it: Chainsaw Man's cases above are that.
+		expect(ocr.ocrStatus(chainsaw).japanese).toBe(true);
+	});
+
 	it('keeps a hidden series’ text hidden while reveal is off', () => {
 		const hidden = (
 			db

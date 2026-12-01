@@ -108,9 +108,11 @@ a run that throws fails the whole batch.
 
 **Which series a pack reads.** `series_ocr` (migration 83) holds one row per
 series and pack: `1` always, `0` never, and no row means "by the pack's rule".
-The shared rule is that override around the pack's `matches`, never for a
-text kind (a novel is text already; the kinds are asked of the registry's
-`medium`, so it is "not text", not "pages"). Before migration 83 the setting
+The shared rule is that override around the pack's `matches`, and only for a
+kind read in pages, the override included: a novel is text already, and an
+anime, film or show has no pages, so a video series tagged with the language
+is never queued, and a row of `1` left on a series whose kind changed reads
+nothing (the kinds are asked of the registry's `medium`). Before migration 83 the setting
 was one column, `series.ocr`, which only ever meant Japanese: the migration
 moved each value to pack `ja`, and took it out of every merge journal too, so
 a show merged before it still ungroups.

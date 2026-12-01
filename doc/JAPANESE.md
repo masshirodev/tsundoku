@@ -56,7 +56,9 @@ never, **no row** decides by language: a series tagged `language:japanese`
 (Hentoid's untranslated books), or downloaded from a Mihon source whose folder
 says "(JA)" (the pack's rule, `matches` in
 `src/lib/server/languages/ja/ocr.ts`; the override around it is shared,
-[`LANGUAGES.md`](LANGUAGES.md), "OCR"). Never a novel: it's text already.
+[`LANGUAGES.md`](LANGUAGES.md), "OCR"). Only a series in pages: a novel is
+text already, and an episode has no pages, so a row of 1 on either reads
+nothing.
 Until migration 83 this was the column `series.ocr`, and every value it held
 is the `ja` row now.
 
