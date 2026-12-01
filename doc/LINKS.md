@@ -918,14 +918,22 @@ Extra Edition`, `SPIN-OFF Gun Gale Online`), whatever its format or
     and the UNDO is one transaction: a band that said UNDO and took back half
     a post would be a lie. It refuses whole, with nothing changed, if any
     part it wrote or read was linked, unlinked or decided again since
-    (`LINKED OR DECIDED AGAIN SINCE`), and says `ALREADY UNDONE` to a second
-    press. **A press that fails or is refused keeps the band and its UNDO**,
-    with the reason said in its own band above it (`… · NOTHING UNDONE`, or
+    (`LINKED OR DECIDED AGAIN SINCE`), and says `ALREADY UNDONE` when every
+    part already stands as it did before the post: the same facts' UNDO done
+    once already, in another tab (this tab's own band is gone after its
+    first). **`ALREADY UNDONE` ends the band as a successful UNDO would**:
+    the queue goes back, the offer goes, and the season is drawn again, while
+    the reason stays in its own band (`ALREADY UNDONE · NOTHING UNDONE`), so
+    the reader sees why the band left. **Every other refusal (`LINKED OR
+DECIDED AGAIN SINCE`, `SEASON N HOLDS ITS ENTRY NOW`) and a press that
+    gets no answer keep the band and its UNDO**, with the
+    reason said in its own band above it (`… · NOTHING UNDONE`, or
     `THE WORKSTATION DID NOT ANSWER · NOTHING CHANGED`), so it can be pressed
     again; so does another decision failing while the band is up. Only a
     band with nothing to take back (SKIP's) gives way to a failure. A reload
     drops the band, as single LINK's: it is the page's own state.
-  - After the UNDO the season the page is on is drawn again from the server
+  - After the UNDO, its own or another tab's (`ALREADY UNDONE`), the season
+    the page is on is drawn again from the server
     (`/links/season`, the page's own reader without its AniList walk), since
     a pair's other part may have been among the picks. The offer does not
     come back with it: LINK again on the season, or a reload, asks AniList
