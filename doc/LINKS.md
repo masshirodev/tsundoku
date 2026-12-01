@@ -864,7 +864,12 @@ HALF` or `THE LATER HALF`, never ticked, with the why
     a part placed there is asked once more, above). AniList answers every
     edge an entry has, and a chain can branch (a movie and the next TV
     season both SEQUEL of one entry) or loop back, so each entry is placed
-    once, where the walk first reaches it.
+    once, where the walk first reaches it. A ring of several entries that
+    names one AniList can't answer (deleted, or kept from the public
+    catalogue) comes back voided, every entry null, so it is asked again an
+    entry at a time (`askEntries`, `voided` and `askAlone`, shared with the
+    relation cache): a voided ring costs its one request plus one per entry,
+    and the living neighbours still place theirs.
   - **Outside the numbering**, dimmed, never ticked and never kept as a
     season's candidate (so LINK N SEASONS cannot reach one): a movie or a
     special standing on the chain, and a `SIDE STORY` or `SPIN-OFF, NOT A

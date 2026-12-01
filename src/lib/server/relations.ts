@@ -148,25 +148,35 @@ function ownEntry(
 	return sameKind(r.kind, candidateKind({ format: r.format, country: '' })) ? r.anilist : null;
 }
 
+/**
+ * What one aliased request asks of each entry: the catalogue it is read in
+ * (`type`; none asks for an id in either) and the fields, which an edge's
+ * node is asked with too. Relations' own is `NODE_FIELDS` in a catalogue;
+ * season-links.ts' LINK N SEASONS offers ask theirs with no type.
+ */
+export type Asking = { type?: 'ANIME' | 'MANGA'; fields?: string };
+
 /** One request for these entries, several to a request (aliases); null for one not answered. */
-async function askEntries(
+export async function askEntries<T extends { id: number } = Answered>(
 	ids: number[],
-	type: 'ANIME' | 'MANGA',
+	how: Asking,
 	ask: Ask
-): Promise<Map<number, Answered | null>> {
+): Promise<Map<number, T | null>> {
 	const unique = [...new Set(ids)];
+	const fields = how.fields ?? NODE_FIELDS;
+	const type = how.type ? `, type: ${how.type}` : '';
 	const query = `query (${unique.map((_, i) => `$i${i}: Int`).join(', ')}) {
 		${unique
 			.map(
 				(_, i) =>
-					`m${i}: Media(id: $i${i}, type: ${type}) { ${NODE_FIELDS} relations { edges { relationType node { ${NODE_FIELDS} } } } }`
+					`m${i}: Media(id: $i${i}${type}) { ${fields} relations { edges { relationType node { ${fields} } } } }`
 			)
 			.join('\n')}
 	}`;
 	const data = (await ask(
 		query,
 		Object.fromEntries(unique.map((id, i) => [`i${i}`, id]))
-	)) as Record<string, Answered | null> | null;
+	)) as Record<string, T | null> | null;
 	return new Map(
 		unique.map((id, i) => {
 			const m = data?.[`m${i}`];
@@ -181,21 +191,21 @@ async function askEntries(
  * good ones too; measured, quoted in tests/other-forms-db.spec.ts),
  * so this says only that one of them is dead, not which.
  */
-const voided = (answers: Map<number, Answered | null>) =>
+export const voided = (answers: Map<number, unknown>) =>
 	answers.size > 1 && [...answers.values()].every((m) => !m);
 
 /**
  * Ask a voided request's entries one at a time, into `answers`, stopping at
  * the first one `required` says the caller can't do without.
  */
-async function askAlone(
-	answers: Map<number, Answered | null>,
-	type: 'ANIME' | 'MANGA',
+export async function askAlone<T extends { id: number }>(
+	answers: Map<number, T | null>,
+	how: Asking,
 	ask: Ask,
 	required: (id: number) => boolean = () => false
 ): Promise<void> {
 	for (const id of answers.keys()) {
-		const m = (await askEntries([id], type, ask)).get(id) ?? null;
+		const m = (await askEntries<T>([id], how, ask)).get(id) ?? null;
 		answers.set(id, m);
 		if (!m && required(id)) return;
 	}
@@ -217,11 +227,11 @@ export async function fetchGraph(from: WalkFrom, ask: Ask): Promise<RelGraph | n
 	let needs = [...new Set([from.first, from.last, ...others])];
 	for (let round = 0; needs.length; round++) {
 		if (round >= MAX_ROUNDS) return null;
-		const answers = await askEntries(needs, 'ANIME', ask);
+		const answers = await askEntries(needs, { type: 'ANIME' }, ask);
 		// Only the first round holds an `others`: without one, a void is a dead
 		// `first`, `last` or need, and the walk fails as it did before them.
 		if (round === 0 && others.size && voided(answers))
-			await askAlone(answers, 'ANIME', ask, (id) => !others.has(id));
+			await askAlone(answers, { type: 'ANIME' }, ask, (id) => !others.has(id));
 		for (const id of needs) {
 			const m = answers.get(id);
 			if (!m) {
@@ -478,11 +488,11 @@ async function refreshComics(
 	try {
 		answers = await askEntries(
 			due.map((r) => r.anilist),
-			'MANGA',
+			{ type: 'MANGA' },
 			ask
 		);
 		// One dead link must not cost the other nine their answers (`voided`).
-		if (voided(answers)) await askAlone(answers, 'MANGA', ask);
+		if (voided(answers)) await askAlone(answers, { type: 'MANGA' }, ask);
 	} catch (e) {
 		if (opts.fatal?.(e)) throw e;
 		console.error('tsundoku: comics’ relations could not be fetched:', e);

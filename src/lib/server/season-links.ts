@@ -11,6 +11,7 @@ import {
 	type Via
 } from './catalogue.ts';
 import { clearAniSkip } from './anime/marks.ts';
+import { askAlone, askEntries, voided, type Ask } from './relations.ts';
 import {
 	candidateKind,
 	coverOnly,
@@ -1254,27 +1255,25 @@ type RelAnswer = {
 
 const REL_FIELDS = `id idMal format episodes seasonYear title { english romaji native }`;
 
-/** One request for several entries at once (aliases), so a chain is two round trips. */
+/**
+ * One request for several entries at once (aliases), so a chain is two round
+ * trips. AniList voids a request of several when one id can't be answered
+ * (404, every alias null, the good ones too), so a void is asked again an
+ * entry at a time (relations.ts' `voided`, `askAlone`): one deleted neighbour
+ * costs the ring one request per id, not its offers. Asked with no type, as
+ * an offer may be any anime format.
+ */
 async function mediaMany(
 	token: string | null,
 	ids: number[]
 ): Promise<Map<number, RelAnswer['Media']>> {
-	const out = new Map<number, RelAnswer['Media']>();
-	if (!ids.length) return out;
-	const vars = Object.fromEntries(ids.map((id, i) => [`i${i}`, id]));
-	const query = `query (${ids.map((_, i) => `$i${i}: Int`).join(', ')}) {
-		${ids
-			.map(
-				(_, i) =>
-					`m${i}: Media(id: $i${i}) { ${REL_FIELDS} relations { edges { relationType node { ${REL_FIELDS} } } } }`
-			)
-			.join('\n')}
-	}`;
-	const data = (await (token
-		? anilistAs(token, query, vars)
-		: anilistPublic(query, vars))) as Record<string, RelAnswer['Media']> | null;
-	ids.forEach((id, i) => out.set(id, data?.[`m${i}`] ?? null));
-	return out;
+	if (!ids.length) return new Map();
+	const ask: Ask = (query, vars) =>
+		token ? anilistAs(token, query, vars) : anilistPublic(query, vars);
+	const how = { fields: REL_FIELDS };
+	const answers = await askEntries<NonNullable<RelAnswer['Media']>>(ids, how, ask);
+	if (voided(answers)) await askAlone(answers, how, ask);
+	return answers;
 }
 
 export type RelationOffer = {
@@ -1382,7 +1381,9 @@ const seasonWords = (h: { season: number; part: number }): string =>
  * dimmed, never ticked, and never kept as a season's candidate. An entry
  * another season or part of the show already holds is listed unticked, with
  * the season that holds it. Null when the linked entry is unknown or
- * AniList can't be reached.
+ * AniList can't be reached. A ring AniList voids for one entry it can't
+ * answer is asked again an entry at a time (`mediaMany`): its one request
+ * plus one per entry, and the others' offers stand.
  *
  * A season AniList splits in two is usually chained part 1 → part 2:
  * a SEQUEL whose title says it is a part (`partNumber`) of an entry shorter
