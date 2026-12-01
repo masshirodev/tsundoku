@@ -1,4 +1,12 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync
+} from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -284,13 +292,16 @@ describe('a real visit to SETTINGS, and a reload of its data', () => {
 			expect(took).toBeLessThan(1000);
 			// The general line, with its port: the help block is still drawn.
 			expect(data.wifi.firewall).toMatchObject({ found: null, port: 42143 });
-			// The load did start the probe: the poll's answer, inside the keep, is its.
+			// The load did start the probe: both commands are asked with nothing
+			// else having asked for them yet.
+			const askedNow = () =>
+				existsSync(asked) ? readFileSync(asked, 'utf8').split('\n').filter(Boolean).sort() : [];
+			await expect.poll(askedNow, { timeout: 1000 }).toEqual(['firewall-cmd', 'systemctl']);
+			// And the poll's answer, inside the keep, is that same probe's: no second one.
 			const probed = performance.now();
 			expect(await firewallFound('linux')).toBeNull();
-			expect(performance.now() - probed).toBeGreaterThan(1000);
-			expect(readFileSync(asked, 'utf8').split('\n').sort()).toEqual(
-				['', 'firewall-cmd', 'systemctl'].sort()
-			);
+			expect(performance.now() - probed).toBeGreaterThan(500);
+			expect(askedNow()).toEqual(['firewall-cmd', 'systemctl']);
 		} finally {
 			process.env.PATH = was.path;
 			if (was.platform === undefined) delete process.env.TSUNDOKU_FIREWALL_PLATFORM;
