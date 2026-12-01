@@ -2084,7 +2084,11 @@ const MIGRATIONS: (string | ((conn: Database.Database) => void))[] = [
 	// `series.ocr` was Japanese's alone, so every value it held moves to pack
 	// `ja`, and a missing row is its NULL, "by the pack's rule". The column goes,
 	// and with it every merge journal's copy of it (`ocrPerPack`).
-	ocrPerPack
+	ocrPerPack,
+
+	// v84: a highlight's id is never handed out again (doc/HIGHLIGHTS.md,
+	// "Pages"): `highlights` rebuilt with AUTOINCREMENT (`highlightIdsNeverReused`).
+	highlightIdsNeverReused
 ];
 
 /**
@@ -2137,6 +2141,85 @@ function ocrPerPack(conn: Database.Database): void {
 		if (changed) write.run(JSON.stringify(facts), j.series_id);
 	}
 	conn.exec(`ALTER TABLE series DROP COLUMN ocr`);
+}
+
+/**
+ * Migration 84: `highlights.id` becomes `INTEGER PRIMARY KEY AUTOINCREMENT`, so
+ * an id a purge freed is never the next highlight's. Without it SQLite hands
+ * the highest id out again once its row is gone, and keepPage and keepQuote
+ * purge just before their insert, so the purged top row's id went straight to
+ * a different page or quote. That reached three things an id names:
+ *
+ * - The row itself: another tab or device still holding the old id (a
+ *   reader's highlights, a /highlights page) PATCHes or DELETEs
+ *   `/api/highlights/<id>`, and acted on the new highlight.
+ * - Its files, named by id: a page's copy `pages/<id>.webp`, a clip's
+ *   `clips/<id>.mkv` and its still `stills/<id>.webp` (highlights/clips.ts),
+ *   so the stale view showed the new highlight's picture under the old tick.
+ * - UNGROUP: a merge journals a series' `highlights` rows (books.ts,
+ *   `seriesChildTables`) and the undo inserts them back with their old ids,
+ *   which a newer highlight could have taken in between.
+ *
+ * AUTOINCREMENT needs a new table; SQLite cannot add it in place. The rebuild
+ * takes the table's own text from sqlite_schema (v72's, which no rung has
+ * altered since) with only the keyword added, copies every row with its id,
+ * and recreates the table's own indexes and trigger (`highlights_moved`) from
+ * their stored text, verbatim, since DROP TABLE takes them with it. The
+ * RENAME runs with `legacy_alter_table` on: v72's triggers on `entries`,
+ * `series` and `roots` name `highlights` in their bodies, and a modern RENAME
+ * re-checks every trigger and fails while the old table is gone ("no such
+ * table: main.highlights"); the legacy one leaves their text alone, and the
+ * name they hold is the table's again once it is renamed. Nothing references
+ * `highlights` and it references nothing, so `foreign_keys` (which cannot
+ * change inside the migration's transaction) needs no change. The sequence
+ * starts at the highest id stored, so an id purged from the very top before
+ * this rung may still be handed out once: nothing recorded a higher one.
+ */
+function highlightIdsNeverReused(conn: Database.Database): void {
+	const table = conn
+		.prepare(`SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'highlights'`)
+		.get() as { sql: string } | undefined;
+	const KEY = 'id INTEGER PRIMARY KEY,';
+	// Its own result: nothing to rebuild (a database wound back by hand and
+	// climbed again, as a spec does).
+	if (table?.sql.includes('id INTEGER PRIMARY KEY AUTOINCREMENT,')) return;
+	if (
+		!table ||
+		table.sql.split(KEY).length !== 2 ||
+		!table.sql.startsWith('CREATE TABLE highlights (')
+	)
+		throw new Error('migration 84: highlights is not the v72 table it expects');
+	const own = conn
+		.prepare(
+			`SELECT sql FROM sqlite_schema WHERE tbl_name = 'highlights' AND type IN ('index', 'trigger')
+			AND sql IS NOT NULL ORDER BY type, name`
+		)
+		.all() as { sql: string }[];
+	const columns = (conn.pragma('table_info(highlights)') as { name: string }[])
+		.map((c) => `"${c.name}"`)
+		.join(', ');
+	const count = (conn.prepare(`SELECT COUNT(*) AS n FROM highlights`).get() as { n: number }).n;
+	conn.exec(
+		table.sql
+			.replace('CREATE TABLE highlights (', 'CREATE TABLE highlights_v84 (')
+			.replace(KEY, 'id INTEGER PRIMARY KEY AUTOINCREMENT,')
+	);
+	conn.exec(
+		`INSERT INTO highlights_v84 (${columns}) SELECT ${columns} FROM highlights ORDER BY id`
+	);
+	conn.exec(`DROP TABLE highlights`);
+	conn.pragma('legacy_alter_table = ON');
+	try {
+		conn.exec(`ALTER TABLE highlights_v84 RENAME TO highlights`);
+	} finally {
+		conn.pragma('legacy_alter_table = OFF');
+	}
+	for (const { sql } of own) conn.exec(sql);
+	const moved = (conn.prepare(`SELECT COUNT(*) AS n FROM highlights`).get() as { n: number }).n;
+	if (moved !== count)
+		throw new Error(`migration 84: ${count} highlights before the rebuild, ${moved} after`);
+	const ok = conn.pragma('integrity_check', { simple: true });
+	if (ok !== 'ok') throw new Error(`migration 84: integrity check after the rebuild: ${ok}`);
 }
 
 /**

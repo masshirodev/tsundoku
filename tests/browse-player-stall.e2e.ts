@@ -278,26 +278,34 @@ type ServerSpec = { heights: number[]; stall?: boolean; broken?: boolean };
  * `stall` one answering only `KEPT` bytes and leaving the rest hanging, and a
  * `broken` one at an address that cannot answer. `fresh` is the same source's answer
  * to a `?fresh=1` ask, or a function of the ask's number (1 first), so a case
- * can bring a height back between two TRY AGAINs. A segment that stalls says so
- * in its own query, so a healthy server beside it is served whole.
+ * can bring a height back between two TRY AGAINs. `others`, when given, is every
+ * other episode's plain list (the first episode asked for keeps `servers`), so
+ * a case can play on into the next one. A segment that stalls says so in its
+ * own query, so a healthy server beside it is served whole.
  */
 async function answerServers(
 	page: Page,
 	servers: ServerSpec[],
-	fresh?: ServerSpec[] | ((ask: number) => ServerSpec[])
+	fresh?: ServerSpec[] | ((ask: number) => ServerSpec[]),
+	others?: ServerSpec[]
 ) {
 	let freshAsks = 0;
 	let clip: string | null = null;
+	let first: string | null = null;
 	await page.route('**/api/anime/episode/*/videos*', async (route) => {
 		const answer = await route.fetch();
 		const list = await answer.json();
 		const last = list.servers[list.servers.length - 1];
 		const q = last.qualities[0];
 		clip = new URL(q.src, page.url()).pathname;
-		const asked = new URL(route.request().url()).searchParams.has('fresh');
+		const url = new URL(route.request().url());
+		const asked = url.searchParams.has('fresh');
 		if (asked) freshAsks += 1;
+		const episode = /\/episode\/([^/]+)\/videos/.exec(url.pathname)?.[1] ?? '';
+		first ??= episode;
+		const plain = others && episode !== first ? others : servers;
 		const freshList = typeof fresh === 'function' ? fresh(freshAsks) : fresh;
-		const out = ((asked ? freshList : undefined) ?? servers).map((s, i) => ({
+		const out = ((asked ? freshList : undefined) ?? plain).map((s, i) => ({
 			n: i + 1,
 			name: `Server ${i + 1}`,
 			qualities: s.heights.map((h) => ({
@@ -655,6 +663,99 @@ test.describe('on a desktop', () => {
 		expect(page.url()).toBe(episode);
 		expect(server.freshAsks()).toBe(1);
 		expect((await srcs()).at(-1)).toMatch(/s=1&.*#720$/);
+		await expect(page.locator('.cells .grow')).toContainText('720P');
+	});
+
+	test("a quality chosen from CHOOSE is this episode's: kept through a fatal error, and the next episode starts on the device's", async ({
+		page
+	}) => {
+		test.setTimeout(180_000);
+		// The episode's one server is gone, and the source's first fresh list has
+		// only 720, so NEVER LOWER refuses it and CHOOSE is the way out. The second
+		// fresh list offers 1080 and 720: a cap read from the device (none on a
+		// desktop with nothing stored) would take its 1080. The next episode's own
+		// list is whole, at 1080 and 720.
+		const server = await answerServers(
+			page,
+			[{ heights: [1080], broken: true }],
+			(ask) => (ask >= 2 ? [{ heights: [1080, 720] }] : [{ heights: [720] }]),
+			[{ heights: [1080, 720] }]
+		);
+		const srcs = await attaches(page);
+		await settingsNeverLower(page, true);
+		await openPlayer(page);
+		const panel = page.locator('.inter');
+		await expect(panel).toContainText('NOTHING KEEPS THE QUALITY', { timeout: 30_000 });
+		const episode = page.url();
+		await chooseFromPanel(page, '720P', 'mouse');
+		await playsAgain(page);
+		expect((await srcs()).at(-1)).toMatch(/s=1&.*#720$/);
+		// Held still, so the 8 s clip cannot run out into the next episode by itself.
+		await page.locator('video').evaluate((v: HTMLVideoElement) => v.pause());
+		// CHOOSE's sheet stays up over the picture after the pick: closed, as a person closes it.
+		const sheet = page.getByRole('dialog', { name: 'Playback settings' });
+		await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+		await expect(sheet).toHaveCount(0);
+		// Not the device's QUALITY: only SETTINGS writes that.
+		expect(await page.evaluate(() => localStorage.getItem('tsundoku:anime:quality'))).toBeNull();
+
+		// A fatal error later in the same episode: the one fresh ask is spent, so
+		// the panel waits, at the episode's 720.
+		const before = (await srcs()).length;
+		await page.locator('video').evaluate((v: HTMLVideoElement) => {
+			v.pause();
+			v.dispatchEvent(new Event('error'));
+		});
+		await expect(panel).toContainText('NOTHING KEEPS THE QUALITY', { timeout: 30_000 });
+		await expect(panel).toContainText('waits at 720P');
+		// TRY AGAIN: the fresh list has 1080 and 720, and the episode's cap
+		// takes 720 there, not the server's top.
+		await panel.getByRole('button', { name: 'TRY AGAIN' }).click();
+		await playsAgain(page);
+		expect(server.freshAsks()).toBe(2);
+		expect(page.url()).toBe(episode);
+		expect((await srcs()).slice(before)).toEqual([expect.stringMatching(/s=1&.*#720$/)]);
+		await expect(page.locator('.cells .grow')).toContainText('720P');
+		await page.locator('video').evaluate((v: HTMLVideoElement) => v.pause());
+
+		// The next episode starts on the device's cap: none here, so its list's
+		// top, 1080.
+		const played = (await srcs()).length;
+		await page.keyboard.press('n');
+		await page.waitForURL((u) => u.href !== episode);
+		await playsAgain(page);
+		expect((await srcs()).slice(played).at(-1)).toMatch(/s=1&.*#1080$/);
+		await expect(page.locator('.cells .grow')).toContainText('1080P');
+		expect(await page.evaluate(() => localStorage.getItem('tsundoku:anime:quality'))).toBeNull();
+	});
+
+	test('with QUALITY 720 from SETTINGS, a 1080 chosen in the sheet plays here and the next episode starts at 720', async ({
+		page
+	}) => {
+		test.setTimeout(150_000);
+		await answerServers(page, [{ heights: [1080, 720] }]);
+		const srcs = await attaches(page);
+		await settingsQuality(page, '720P');
+		await openPlaying(page);
+		const episode = page.url();
+		expect((await srcs()).at(-1)).toMatch(/s=1&.*#720$/);
+		await page.locator('video').evaluate((v: HTMLVideoElement) => v.pause());
+
+		const sheet = await openSheet(page);
+		await sheet.getByRole('button', { name: '1080P', exact: true }).click();
+		await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+		await expect(sheet).toHaveCount(0);
+		await expect.poll(async () => (await srcs()).at(-1)).toMatch(/s=1&.*#1080$/);
+		await expect(page.locator('.cells .grow')).toContainText('1080P');
+		// The device's QUALITY is still SETTINGS' 720.
+		expect(await page.evaluate(() => localStorage.getItem('tsundoku:anime:quality'))).toBe('720');
+		await page.locator('video').evaluate((v: HTMLVideoElement) => v.pause());
+
+		const played = (await srcs()).length;
+		await page.keyboard.press('n');
+		await page.waitForURL((u) => u.href !== episode);
+		await playsAgain(page);
+		expect((await srcs()).slice(played).at(-1)).toMatch(/s=1&.*#720$/);
 		await expect(page.locator('.cells .grow')).toContainText('720P');
 	});
 

@@ -188,16 +188,23 @@ colours (`.cstart` in `TextReader.svelte`):
   punctuation, symbols, whitespace and a leading `Chapter 212:`, `Ch. 212 -`,
   `Chap. 12.`, `Chapter IV:`, `Chapter One:`, `1. ` or `第212話` / `第十二章`
   prefix away. A chapter number in figures, words or kanji is the same number
-  (`第一章` and `第1章`; `Chapter One` and `Chapter 1`), and words count only
+  (`第一章` and `第1章`; `Chapter One` and `Chapter 1`), leading zeros or none
+  (`Chapter 01` and `Chapter One`; `第01章` and `第一章`; `Chapter 0` and
+  `Chapter 00`), and words count only
   after `Chapter`, `Chap.` or `Ch.`, so `One Piece` is a title. A line that is
   only a kanji numeral is that number too (`一`, `第一章` and `1`). The two are
   also compared with the `1. ` left in and a spelled number left as words,
   which keeps `1. The Article` and `1 The Article` the same, and
-  `Chapter One: The Article` and `Chapter OneThe Article`, a heading split by
-  a `<br>`, which adds no text. Equal: no title in the band. Different, or no
-  heading at all (common in a web-novel chapter from a source): the title, in
-  the band. A title that is only its number compares as the number
-  (`Chapter 212` and `第212話` are the same).
+  `Chapter One: The Article` and `Chapter OneThe Article`, a book that glues
+  the number to its title. A line break in a heading counts as a space
+  (`<h1>Chapter One<br/>The Article</h1>` reads `Chapter One The Article`,
+  `leadText`), for the band's comparison only: a quote's offsets, the
+  selection and the search still count the heading's own text. Equal: no
+  title in the band. Different, or no heading at all (common in a web-novel
+  chapter from a source): the title, in the band. A title that is only its
+  number compares as the number (`Chapter 212` and `第212話` are the same,
+  and so are `01` and `Chapter 1`), though a bare number keeps its figures as
+  a title's text (`007` folds to `007`).
   **A lead that is only a number reads the lines beside it**: the short
   paragraph right before it (a title line standing over the number), and
   the next one. Many publishers' books print the number and the title in two

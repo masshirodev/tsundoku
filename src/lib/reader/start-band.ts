@@ -19,6 +19,37 @@
 /** A top-level block, as the reader sees it: its element's name and its text. */
 export type LeadBlock = { tag: string; text: string };
 
+/** The part of a DOM node `leadText` reads, so a spec can hand it a small fake tree. */
+export type LeadNode = {
+	nodeType: number;
+	nodeName: string;
+	textContent: string | null;
+	childNodes: ArrayLike<LeadNode>;
+};
+
+const ELEMENT_NODE = 1;
+const TEXT_NODE = 3;
+const CDATA_SECTION_NODE = 4;
+
+/**
+ * A block's text as the band compares it: its `textContent`, except that a
+ * `<br>` reads as a space. "<h1>Chapter One<br/>The Article</h1>" is two
+ * lines on the page, and `textContent` glues them into "Chapter OneThe
+ * Article", whose spelled number then has no boundary. Only the band's text
+ * is built this way: a quote's offsets, the selection and the search count
+ * characters in `textContent`, and a space there would move them.
+ */
+export function leadText(node: LeadNode): string {
+	let out = '';
+	for (let i = 0; i < node.childNodes.length; i++) {
+		const c = node.childNodes[i];
+		if (c.nodeType === ELEMENT_NODE) out += c.nodeName.toLowerCase() === 'br' ? ' ' : leadText(c);
+		else if (c.nodeType === TEXT_NODE || c.nodeType === CDATA_SECTION_NODE)
+			out += c.textContent ?? '';
+	}
+	return out;
+}
+
 /** A line no longer than this, with no heading before it, can be the chapter's title line. */
 export const SHORT_LINE = 100;
 /** How many blocks with text are looked at for a heading before giving up. */
@@ -157,8 +188,21 @@ const KANJI_DIGIT: Record<string, number> = {
 const KANJI_UNIT: Record<string, number> = { 十: 10, 百: 100, 千: 1000 };
 
 /**
+ * A chapter number as the comparison reads it: in figures, with no leading
+ * zero, so "01", "001", "一" and "One" are all 1, and "0" and "00" are 0.
+ * Every path that takes a number off a title's front comes through here; a
+ * title's own text is never trimmed, so "007" or "1984" as a title keep their
+ * figures.
+ */
+function chapterNumber(s: string): string {
+	const n = kanjiToArabic(s);
+	return /^\d+$/.test(n) ? n.replace(/^0+(?=\d)/, '') : n;
+}
+
+/**
  * A number the CJK prefix matched, in figures: 第一章 and 第1章 are one chapter.
- * Figures alone are left as written. Otherwise digits add up in place and a
+ * Figures alone are left as written (`chapterNumber` drops their leading
+ * zeros). Otherwise digits add up in place and a
  * unit takes what came before it, or 1: 二十一 is 21, 百二十 is 120, 二〇二 is 202.
  * One too long to be a whole number exactly stays as written, because its
  * figures would come out in exponent form and fold to something else.
@@ -191,8 +235,9 @@ const spacedPrefix = (words: string) =>
 	);
 const SPACED_PREFIX = spacedPrefix(String.raw`|(?:\.\s*|\s+)(${SPELLED})\b`);
 // A spelled number needs its boundary, so "Chapter OneThe Article" (a heading
-// split by a br, which adds no text) keeps its words: the comparison that
-// reads them as words is the only one that can still match it.
+// that glues the number to its title with no space, which a book can still
+// do; a br between them reads as a space, `leadText`) keeps its words: the
+// comparison that reads them as words is the only one that can still match it.
 const WORDLESS_PREFIX = spacedPrefix('');
 // 第212話, 第十二章, 第3回, 第4節: a Japanese or Chinese chapter's number.
 const CJK_PREFIX =
@@ -236,32 +281,43 @@ function splitTitle(s: string, withNumbered = true): { rest: string; n: string |
 	let n: string | null = null;
 	const numbered = withNumbered ? NUMBERED.exec(t) : null;
 	if (numbered) {
-		n = numbered[1];
+		n = chapterNumber(numbered[1]);
 		t = t.slice(numbered[0].length);
 	}
 	const spaced = withNumbered ? SPACED_PREFIX : WORDLESS_PREFIX;
 	for (let m = spaced.exec(t) ?? CJK_PREFIX.exec(t); m;) {
-		n = m[3] ? wordsToArabic(m[3]) : (m[2] ?? kanjiToArabic(m[1]));
+		// A Roman numeral (m[2]) is kept as written; figures and kanji are numbers.
+		n = m[3] ? wordsToArabic(m[3]) : (m[2] ?? chapterNumber(m[1]));
 		t = t.slice(m[0].length);
 		m = spaced.exec(t) ?? CJK_PREFIX.exec(t);
 	}
 	t = t.replace(NOISE, '');
 	for (let m = COMPACT_PREFIX.exec(t) ?? COMPACT_CJK.exec(t); m;) {
-		n = kanjiToArabic(m[1]);
+		n = chapterNumber(m[1]);
 		t = t.slice(m[0].length);
 		m = COMPACT_PREFIX.exec(t) ?? COMPACT_CJK.exec(t);
 	}
 	// In figures, as a bare "12" is: 第一章 and a chapter opening on 一 are one
 	// chapter, and a bare numeral is number-only (`numberOnly`).
-	if (KANJI_NUMERAL.test(t)) t = kanjiToArabic(t);
+	if (KANJI_NUMERAL.test(t)) t = chapterNumber(t);
 	return { rest: t, n };
 }
 
-/** A line that says the chapter's number and nothing else: "Chapter 1", "第一章", "12". */
-function numberOnly(s: string): boolean {
+/**
+ * The number a line says when it says nothing else ("Chapter 1", "第一章",
+ * "12", "01"), without its leading zeros; null for a line that says more. A
+ * bare number keeps its figures in `foldTitle` (a title of "007" folds to
+ * "007"), so two lines that are each only a number are compared here, by
+ * the number: "01" under "Chapter 1" says it.
+ */
+function numberOf(s: string): string | null {
 	const { rest, n } = splitTitle(s);
-	return n !== null ? rest === '' : /^\d+$/.test(rest);
+	if (n !== null) return rest === '' ? n : null;
+	return /^\d+$/.test(rest) ? chapterNumber(rest) : null;
 }
+
+/** A line that says the chapter's number and nothing else: "Chapter 1", "第一章", "12". */
+const numberOnly = (s: string) => numberOf(s) !== null;
 
 /**
  * Whether the band names the chapter: it has a title, and none of the
@@ -274,6 +330,12 @@ export function bandTitle(tocTitle: string, lead: string | readonly string[] | n
 	// the two only compare equal with the NUMBERED step left out of both. The
 	// same goes for a spelled number that lost the boundary after it.
 	const whole = fold(tocTitle, false);
+	const number = numberOf(tocTitle);
 	const lines = lead === null ? [] : typeof lead === 'string' ? [lead] : lead;
-	return lines.every((l) => foldTitle(l) !== own && fold(l, false) !== whole);
+	return lines.every(
+		(l) =>
+			foldTitle(l) !== own &&
+			fold(l, false) !== whole &&
+			(number === null || numberOf(l) !== number)
+	);
 }

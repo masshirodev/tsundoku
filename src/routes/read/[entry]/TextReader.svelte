@@ -125,7 +125,7 @@
 		widthFor,
 		widthKeyOf
 	} from '$lib/reader/text';
-	import { bandTitle, leadLines } from '$lib/reader/start-band';
+	import { bandTitle, leadLines, leadText } from '$lib/reader/start-band';
 	import EntryList from '../../series/[id]/EntryList.svelte';
 	import TextSelection from './TextSelection.svelte';
 	import QuoteSheet from './QuoteSheet.svelte';
@@ -2757,7 +2757,7 @@
 		e && ch && !e.matter
 			? bandTitle(
 					e.label,
-					leadLines(ch.blocks.map((b) => ({ tag: b.localName, text: b.textContent ?? '' })))
+					leadLines(ch.blocks.map((b) => ({ tag: b.localName, text: leadText(b) })))
 				)
 				? e.label
 				: null

@@ -1015,7 +1015,7 @@ describe('migration 83: OCR per series and language pack', () => {
 		db.pragma('user_version = 82');
 
 		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(83);
+		expect(db.pragma('user_version', { simple: true })).toBe(84);
 		books.ungroupSeasons(1, 10);
 		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
 			{ id: 1, title: 'S1' },
@@ -1027,11 +1027,173 @@ describe('migration 83: OCR per series and language pack', () => {
 			{ series_id: 3, pack: 'ja', ocr: 0 }
 		]);
 	});
+});
+
+describe('migration 84: a highlight’s id is never handed out again', () => {
+	/** A v83 library with highlights: ids with gaps, one deleted, one with a note, one orphan. */
+	function v83() {
+		const conn = new Database(':memory:');
+		conn.pragma('foreign_keys = ON');
+		climb(conn, 83);
+		conn.exec(`
+			INSERT INTO roots (id, name, path, hidden) VALUES (1, 'Mihon', '/nowhere', 0);
+			INSERT INTO series (id, root_id, title, kind, added_at, origin_key) VALUES
+				(1, 1, 'Hoshizora', 'novel', 1, 'k:1'), (2, 1, 'Kawabe', 'manga', 1, 'k:2');
+			INSERT INTO entries (id, series_id, position, label, added_at) VALUES
+				(1, 1, 3, 'Ch. 3', 1), (2, 2, 1, 'Ch. 1', 1);
+			INSERT INTO highlights (id, kind, series_id, entry_id, origin_key, number, block, block_offset,
+				end_block, end_offset, quote, colour, series_title, series_kind, made_at, note) VALUES
+				(2, 'quote', 1, 1, 'k:1', 3.0, 0, 4, 0, 9, 'words', 'yellow', 'Hoshizora', 'novel', 10, 'a note');
+			INSERT INTO highlights (id, kind, series_id, entry_id, origin_key, number, page, series_title,
+				series_kind, made_at, copy_path, copy_bytes, copy_width, copy_height, quality, deleted_at) VALUES
+				(5, 'page', 2, 2, 'k:2', 1, 4, 'Kawabe', 'manga', 20, 'pages/5.webp', 1234, 600, 900, 'webp 90', 30);
+			INSERT INTO highlights (id, kind, series_id, entry_id, origin_key, number, page, series_title,
+				series_kind, made_at, state, orphaned_at, rejoin) VALUES
+				(9, 'page', NULL, NULL, 'k:gone', 7, 0, 'Gone', 'manga', 40, 'orphan_series', 50, 0);
+			INSERT INTO highlights (id, kind, series_id, entry_id, origin_key, number, page, series_title,
+				series_kind, made_at) VALUES (12, 'page', 2, 2, 'k:2', 1, 5, 'Kawabe', 'manga', 60);
+		`);
+		// One deleted for good before the climb: the gap it leaves stays a gap.
+		conn.exec(`DELETE FROM highlights WHERE id = 12`);
+		return conn;
+	}
+	/** Every row's every column as SQLite quotes it: a REAL stays a REAL, a NULL a NULL. */
+	const bytes = (conn: Database.Database) => {
+		const cols = (conn.pragma('table_info(highlights)') as { name: string }[]).map((c) => c.name);
+		return conn
+			.prepare(
+				`SELECT ${cols.map((c) => `quote("${c}")`).join(` || char(31) || `)} AS row FROM highlights ORDER BY id`
+			)
+			.pluck()
+			.all();
+	};
+	type Schema = { type: string; name: string; tbl_name: string; sql: string };
+	const schema = (conn: Database.Database) =>
+		conn
+			.prepare(
+				`SELECT type, name, tbl_name, sql FROM sqlite_schema
+				WHERE tbl_name = 'highlights' OR sql LIKE '%highlights%' ORDER BY type, name`
+			)
+			.all() as Schema[];
+
+	it('keeps every row and column byte for byte, ids and gaps included', () => {
+		const conn = v83();
+		const before = bytes(conn);
+		expect(before).toHaveLength(3);
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBe(84);
+		expect(bytes(conn)).toEqual(before);
+		expect(conn.pragma('integrity_check', { simple: true })).toBe('ok');
+		expect(conn.pragma('foreign_key_check')).toEqual([]);
+	});
+
+	it('changes only the table’s text, by AUTOINCREMENT and the quotes a RENAME adds; every index and trigger is there as it was', () => {
+		const conn = v83();
+		const before = schema(conn);
+		climb(conn);
+		const after = schema(conn);
+		expect(after.map((r) => [r.type, r.name, r.tbl_name])).toEqual(
+			before.map((r) => [r.type, r.name, r.tbl_name])
+		);
+		for (const b of before) {
+			const a = after.find((r) => r.type === b.type && r.name === b.name)!;
+			if (b.type === 'table' && b.name === 'highlights')
+				expect(
+					a.sql
+						.replace('CREATE TABLE "highlights" (', 'CREATE TABLE highlights (')
+						.replace('id INTEGER PRIMARY KEY AUTOINCREMENT,', 'id INTEGER PRIMARY KEY,')
+				).toBe(b.sql);
+			else expect(a.sql, b.name).toBe(b.sql);
+		}
+		expect(after.find((r) => r.name === 'highlights')!.sql).toContain(
+			'id INTEGER PRIMARY KEY AUTOINCREMENT,'
+		);
+		expect(
+			before
+				.filter((r) => r.type === 'index' && r.tbl_name === 'highlights')
+				.map((r) => r.name)
+				.sort()
+		).toEqual(['highlights_entry', 'highlights_lost', 'highlights_made', 'highlights_series']);
+		expect(before.filter((r) => r.type === 'trigger').map((r) => r.name)).toContain(
+			'highlights_moved'
+		);
+		// Still no foreign key either way.
+		expect(conn.prepare(`PRAGMA foreign_key_list(highlights)`).all()).toEqual([]);
+	});
+
+	it('every trigger still fires: an entry gone, a series hidden, a highlight moved', () => {
+		const conn = v83();
+		climb(conn);
+		const row = (id: number) =>
+			conn
+				.prepare(
+					`SELECT series_id, entry_id, origin_key, hidden, state FROM highlights WHERE id = ?`
+				)
+				.get(id);
+		conn.exec(`DELETE FROM entries WHERE id = 1`);
+		expect(row(2)).toMatchObject({ entry_id: null, state: 'orphan_entry' });
+		conn.exec(`UPDATE series SET hidden = 1 WHERE id = 2`);
+		expect(row(5)).toMatchObject({ hidden: 1 });
+		conn.exec(`UPDATE series SET hidden = 0 WHERE id = 2`);
+		expect(row(5)).toMatchObject({ hidden: 0 });
+		// highlights_moved, the table's own trigger: the key and hidden follow.
+		conn.exec(`UPDATE series SET hidden = 1 WHERE id = 1`);
+		conn.exec(`UPDATE highlights SET series_id = 1 WHERE id = 5`);
+		expect(row(5)).toMatchObject({ series_id: 1, origin_key: 'k:1', hidden: 1 });
+	});
+
+	it('the top row deleted, the next insert takes a new, higher id', () => {
+		const conn = v83();
+		climb(conn);
+		const put = () =>
+			Number(
+				conn
+					.prepare(
+						`INSERT INTO highlights (kind, series_title, series_kind, made_at) VALUES ('page', 'T', 'manga', 1)`
+					)
+					.run().lastInsertRowid
+			);
+		// The sequence starts at the highest id stored, 9: the 12 deleted before
+		// the climb was recorded nowhere, so 10 is the next.
+		const a = put();
+		expect(a).toBe(10);
+		conn.prepare(`DELETE FROM highlights WHERE id = ?`).run(a);
+		const b = put();
+		expect(b).toBe(11);
+		expect(conn.prepare(`SELECT seq FROM sqlite_sequence WHERE name = 'highlights'`).get()).toEqual(
+			{
+				seq: 11
+			}
+		);
+	});
+
+	it('climbed again over its own result, it changes nothing', () => {
+		const conn = v83();
+		climb(conn);
+		const once = [schema(conn), bytes(conn)];
+		conn.pragma('user_version = 83');
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBe(84);
+		expect([schema(conn), bytes(conn)]).toEqual(once);
+	});
+
+	it('a library with no highlight climbs, and starts at 1', () => {
+		const conn = new Database(':memory:');
+		climb(conn, 83);
+		climb(conn);
+		expect(
+			conn
+				.prepare(
+					`INSERT INTO highlights (kind, series_title, series_kind, made_at) VALUES ('page', 'T', 'manga', 1)`
+				)
+				.run().lastInsertRowid
+		).toBe(1);
+	});
 
 	// The top migration's own block says it is the top; the next one moves this line.
 	it('is the top of a fresh database', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(83);
+		expect(conn.pragma('user_version', { simple: true })).toBe(84);
 	});
 });

@@ -21,9 +21,14 @@ deleting a series, the screen goes back where it was opened from, the way its
 ← does ([`NAVIGATION.md`](NAVIGATION.md)), so the shelf comes back as it was.
 
 **The end page** (the paged one, the strip's and the novel's) offers DELETE on
-a series in the library, with the same sheet, its highlights line included: a
-series and its downloads are one thing here, so taking one out of the library
-is deleting it, and the page offers no HIDE. It lands on the library, the way
+a series in the library, with the same sheet, its highlights line included.
+That line is counted again each time the sheet opens (the reader's own
+`?/deleteAsk` action): the sheet draws at once with the last count known and
+takes the new one when it lands, so a highlight made or deleted while reading
+is in it, and a count that cannot be asked (offline, a refusal) stays as it
+was, when DELETE cannot be sent either. A series and its downloads are one
+thing here, so taking one out of the library is deleting it, and the page
+offers no HIDE. It lands on the library, the way
 that page's own LIBRARY cell does: back over the reader and the series when the
 library is in the tab's history, or replacing the reader when it isn't, so ←
 never reopens a page whose series is gone. A browsing record keeps + ADD TO

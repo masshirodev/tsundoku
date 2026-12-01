@@ -532,9 +532,12 @@ screen but the video, and the subtitles, until a tap.
   →), and in the middle −1m / −10 / pause / +10 / +1m, pause two drawn bars,
   which steps aside while BUFFERING or a server's notice holds the middle, so
   the two never overlap. A movie is not clicked through 10 s at a time: a
-  minute moves either way, from these cells, from the bar's own pair on every
-  device it draws them (a TV's and a desktop's, the phone's portrait row),
-  and from a remote's ⏩ ⏪. The scrubber ticks the opening and ending. A
+  minute moves either way, from these cells, from the bar's own pair on the
+  devices that draw one (a TV's bar, the phone's portrait row), and from a
+  remote's ⏩ ⏪ (a keyboard's own media keys, KEYS' `<< >>`). A desktop's
+  bar has no minute pair: the cluster's −1m / +1m are its one place to
+  press, so while the cluster steps aside a desktop moves a minute only by
+  those media keys, where its keyboard has them, or by the scrubber. The scrubber ticks the opening and ending. A
   desktop adds play, VOL, PIP where the browser has picture-in-picture,
   ? KEYS and FULL SCREEN · F, and a time on hover, with the frame there above
   it (the seek preview, below).
@@ -689,9 +692,13 @@ screen but the video, and the subtitles, until a tap.
   last choice on any anime, then the source's first audio track (its
   original) and subtitles in the device's language (`startTracks`), worked
   out again for each server until a choice is made. Incognito keeps no
-  choice. Speed is this episode's; quality, DIM and volume are this device's,
-  mirrored on the workstation like every device setting. The sheet ends with
-  ALL SETTINGS →.
+  choice. Speed is this episode's; DIM and volume are this device's,
+  mirrored on the workstation like every device setting. QUALITY is the
+  device's from SETTINGS alone (`tsundoku:anime:quality`): the sheet's
+  QUALITY row, and the no-server panel's CHOOSE that opens it, choose for this
+  episode only, and NEVER LOWER keeps that height until the episode ends. The
+  next episode starts on the device's QUALITY again (the page keys the player
+  on the episode, so nothing carries over). The sheet ends with ALL SETTINGS →.
 - **The settings sheet's languages.** A language is its short code
   everywhere in a row -- `JA`, `EN`, `PT-BR`, `ES-419`, `ZH-HANT`, `NB` -- and
   its name in full is the cell's `title` and accessible name ("Portuguese
@@ -835,7 +842,8 @@ screen but the video, and the subtitles, until a tap.
   device setting beside QUALITY, also a row in the player's sheet, makes a
   stall keep the quality. It keeps buffering, the panel keeps counting and
   naming what it waits on and no lower step, and it tries once a window for a
-  server that keeps the chosen height under the device's cap: the quality this
+  server that keeps the chosen height under the episode's cap (a quality
+  chosen in its sheet, else the device's QUALITY): the quality this
   device would start on there (`capIndex`, the rule of every start) must be at
   least that height, and the move plays that quality. So a server is judged by
   what this device would play on it, not by its best: a phone (720) or a
@@ -853,9 +861,9 @@ screen but the video, and the subtitles, until a tap.
   server with no known quality is not a move, since moving to it could be the
   drop the setting refuses. A fatal error is filtered the same way, and asks
   the source's list afresh once: it re-attaches on the first server where the
-  quality the device's cap chooses (`capIndex`, the rule every start uses, so
-  a device on 720 or a phone comes back at 720, not at a server's 1080) is at
-  least the kept height (`keepPick`). With nowhere it ends on the no-server
+  quality the episode's cap chooses (`capIndex`, the rule every start uses, so
+  a device on 720, a phone or an episode where 720 was chosen comes back at
+  720, not at a server's 1080) is at least the kept height (`keepPick`). With nowhere it ends on the no-server
   panel — "NOTHING KEEPS THE QUALITY", the height it waits at, CHOOSE and TRY
   AGAIN — rather than a dead picture or a lower quality. The refused list
   leaves nothing current, so the height being waited at outlives the refusal:
@@ -863,7 +871,11 @@ screen but the video, and the subtitles, until a tap.
   still lacks it), as does the engine's TRY AGAIN when the sources stop
   answering mid-wait. CHOOSE opens the player's sheet over the panel, and a
   server or a quality picked there is the way out: it attaches, at the second
-  it stopped at, and the panel goes. With the setting off, `stallStep` is
+  it stopped at, and the panel goes. A quality picked there is this
+  episode's, never the device's: NEVER LOWER keeps it for the rest of the
+  episode (a later stall or fatal error waits at it, and moves or re-attaches
+  under it as its cap), and the next episode starts on the device's QUALITY,
+  so getting past one outage at 720 does not cap every later episode. With the setting off, `stallStep` is
   exactly as above.
 - **What counts as a stall** (`stallClock` in `src/lib/library/player.ts`).
   The 15 s clock runs only while the player is trying to play from a settled

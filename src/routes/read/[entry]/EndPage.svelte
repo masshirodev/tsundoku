@@ -253,6 +253,39 @@
 	let showing = $state(false);
 	let unhidden = $state(false);
 	let deleting = $state(false);
+	/**
+	 * DELETE's highlights line, as last counted: the load's until the sheet's
+	 * own ask answers. A highlight made or deleted while reading is a fetch no
+	 * load re-reads, so each opening asks again (`askHighlights`).
+	 */
+	let highlightsNow = $state<number | null>(null);
+	const highlights = $derived(highlightsNow ?? deleteAsk.highlights);
+	let highlightsAsk = 0;
+
+	/**
+	 * Counts the highlights the delete would leave, as the sheet opens. The
+	 * sheet is drawn at once with the last count known, and the answer swaps
+	 * in when it lands. Nothing waits on it, so it needs no bound: a fetch
+	 * that fails (offline, a refusal, a body that is not an action's answer)
+	 * leaves the last count, and DELETE itself cannot be sent then either. Only
+	 * the latest opening's answer counts, so an earlier one landing late does
+	 * not overwrite it.
+	 */
+	async function askHighlights() {
+		const mine = ++highlightsAsk;
+		const r = await fetch(`${location.pathname}?/deleteAsk`, {
+			method: 'POST',
+			body: new FormData(),
+			headers: { 'x-sveltekit-action': 'true' }
+		}).catch(() => null);
+		try {
+			const result = r?.ok ? deserialize(await r.text()) : null;
+			const n = result?.type === 'success' ? Number(result.data?.highlights) : NaN;
+			if (mine === highlightsAsk && Number.isInteger(n) && n >= 0) highlightsNow = n;
+		} catch {
+			// Not an action's answer: the last count stands.
+		}
+	}
 	const COULD_NOT_SAVE = 'COULD NOT SAVE';
 	const SERIES_CHANGED = 'THE SERIES CHANGED · RELOAD';
 	/** A refused row action's line, never the action's own words (`rowRefusal`). */
@@ -585,6 +618,7 @@
 							onclick={() => {
 								rowError = null;
 								deleting = true;
+								void askHighlights();
 							}}>DELETE</button
 						>
 					{/if}
@@ -676,7 +710,7 @@
 			confirm="DELETE"
 			action="{seriesHref}?/delete"
 			fields={{}}
-			highlights={deleteAsk.highlights}
+			{highlights}
 			why="THEIR QUOTES, COPIES AND NOTES STAY ON THE HIGHLIGHTS PAGE, FROM A SERIES NO LONGER IN THE LIBRARY."
 			onclose={() => (deleting = false)}
 			ondone={afterDelete}
