@@ -20,7 +20,12 @@ import { homeSubnet } from '../src/lib/server/lan.ts';
  * listeners on this machine's home address, with the e2e's seams set: the
  * platform (`TSUNDOKU_FIREWALL_PLATFORM`), the probe's answer
  * (`TSUNDOKU_FIREWALL_PROBE`) and the 30 s wait shortened
- * (`TSUNDOKU_FIREWALL_QUIET_MS`), none of which a launcher sets. In the
+ * (`TSUNDOKU_FIREWALL_QUIET_MS`), none of which a launcher sets. The two
+ * NO PHONE HAS REACHED cases also set `TSUNDOKU_LAN_SELF_REACHES`: the only
+ * "phone" a test has is this machine on its own home address, and the app
+ * never counts the computer's own requests as a phone's (local traffic never
+ * meets the firewall), so with the seam these cases prove the line's rule,
+ * and that skip is proved by tests/lan-listen.spec.ts, not here. In the
  * friend project: serve.ts is its server already, it is signed out with one
  * worker, and a plain `*.e2e.ts` would stand these up in four device
  * projects. Every install is this file's own, on a port from the OS, with
@@ -252,7 +257,9 @@ test('NO PHONE HAS REACHED THIS COMPUTER YET appears while the code waits, and c
 	at = await serve({
 		TSUNDOKU_FIREWALL_PLATFORM: 'linux',
 		TSUNDOKU_FIREWALL_PROBE: 'none',
-		TSUNDOKU_FIREWALL_QUIET_MS: '4000'
+		TSUNDOKU_FIREWALL_QUIET_MS: '4000',
+		// This file's "phone" is this machine on its own home address.
+		TSUNDOKU_LAN_SELF_REACHES: '1'
 	});
 	const phone = await switchOn(request, at);
 	// Not before the wait is over: a code just made has had no time. Asked of
@@ -296,7 +303,9 @@ test('a phone that reached this computer before NEW CODES: no NO PHONE HAS REACH
 	at = await serve({
 		TSUNDOKU_FIREWALL_PLATFORM: 'linux',
 		TSUNDOKU_FIREWALL_PROBE: 'none',
-		TSUNDOKU_FIREWALL_QUIET_MS: '4000'
+		TSUNDOKU_FIREWALL_QUIET_MS: '4000',
+		// This file's "phone" is this machine on its own home address.
+		TSUNDOKU_LAN_SELF_REACHES: '1'
 	});
 	const phone = await switchOn(request, at);
 	const fw = await openPanel(page, at);

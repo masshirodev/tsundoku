@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { networkInterfaces } from 'node:os';
 import { join } from './fspath.ts';
 import { isPrivateV4, lanReach, type LanReach } from './lan.ts';
 
@@ -35,11 +36,15 @@ export type LanStatus = {
 	/** Windows asks, once, the first time: STARTING… names the dialog until then. */
 	firstTime: boolean;
 	/**
-	 * When a request last came in by a Wi-Fi listener from a home-network
-	 * client, any request at all: proof the computer's firewall lets a
-	 * phone in, whatever the request then gets. Null until one does by the
-	 * listeners open now: closing them (OFF, a moved address) forgets it, since
-	 * new listeners can meet a new rule. Optional for the fakes that stand in for this object.
+	 * When a request last came in by a Wi-Fi listener from another
+	 * home-network client, any request at all: proof the computer's firewall
+	 * lets a phone in, whatever the request then gets. Never the computer's
+	 * own requests (`ownAddress`: the QR's link tried in a second tab), which
+	 * never meet the firewall; a second computer in the house does count, since
+	 * its request crosses the firewall as a phone's does. Null until one does by
+	 * the listeners open now: closing them (OFF, a moved address) forgets it,
+	 * since new listeners can meet a new rule. Optional for the fakes that
+	 * stand in for this object.
 	 */
 	reachedAt?: number | null;
 };
@@ -56,6 +61,28 @@ type Saved = { on: boolean; started: boolean; address: string | null };
 
 const plainV4 = (a: string | undefined) => (a ?? '').replace(/^::ffff:/, '');
 
+/**
+ * Whether a request came from this computer itself: its source is one of the
+ * computer's own IPv4 addresses, on any adapter (Docker's bridge and a VPN
+ * included, which `lanReach` leaves out: a request the computer sends from
+ * them is still its own), or the address it arrived at (a connection to
+ * one's own address takes that address as its source, even one added since
+ * the table was read). Local traffic never meets the firewall, so it proves
+ * nothing about whether a phone can come in.
+ */
+export function ownAddress(
+	remote: string | undefined,
+	local: string | undefined,
+	interfaces: ReturnType<typeof networkInterfaces> = networkInterfaces()
+): boolean {
+	const from = plainV4(remote);
+	if (!from) return false;
+	if (from === plainV4(local)) return true;
+	return Object.values(interfaces).some((list) =>
+		(list ?? []).some((a) => a.family === 'IPv4' && a.address === from)
+	);
+}
+
 export function startListeners(o: {
 	handler: Handler;
 	port: number;
@@ -63,8 +90,18 @@ export function startListeners(o: {
 	/** How often a change of address is looked for while on. */
 	every?: number;
 	reach?: () => LanReach;
+	/** Where the e2e's seam is read (process.env); a spec's own. */
+	env?: NodeJS.ProcessEnv;
 }): Promise<LanControl> {
 	const reachNow = o.reach ?? (() => lanReach());
+	// The e2e's seam, read only when set and set by no launcher
+	// (ops/release/launcher/plan.ts): the e2e's "phone" is this machine on its
+	// own home address, so its requests must count as a phone's there.
+	const selfReaches = (o.env ?? process.env).TSUNDOKU_LAN_SELF_REACHES === '1';
+	// This machine's adapters, read again on every `follow()` (15 s while on)
+	// rather than per request (about 0.3 ms a call here, on every asset of every
+	// page); an address added since is still caught by remote === local.
+	let interfaces = networkInterfaces();
 	const file = join(o.home, 'wifi.json');
 	const read = (): Saved => {
 		try {
@@ -108,7 +145,13 @@ export function startListeners(o: {
 					res.statusCode = 403;
 					return res.end('not on this network');
 				}
-				reachedAt = Date.now();
+				// A phone's request, never the computer's own (the QR's link tried in a
+				// second tab): only one from another machine crossed the firewall.
+				if (
+					selfReaches ||
+					!ownAddress(req.socket.remoteAddress, req.socket.localAddress, interfaces)
+				)
+					reachedAt = Date.now();
 				lanServe(req, res);
 			});
 			s.once('error', no);
@@ -135,6 +178,7 @@ export function startListeners(o: {
 
 	/** Listen where the home network is now; note a moved address. */
 	const follow = async () => {
+		interfaces = networkInterfaces();
 		reach = reachNow();
 		const want = reach.kind === 'home' ? reach.all : [];
 		const same = want.length === lan.size && want.every((a) => lan.has(a));

@@ -39,7 +39,9 @@ import { readFile } from 'node:fs/promises';
  * (`ops/release/launcher/plan.ts`): `TSUNDOKU_FIREWALL_PLATFORM` (`linux`,
  * `win32`, `darwin`) stands for `process.platform`,
  * `TSUNDOKU_FIREWALL_PROBE` (`ufw`, `firewalld`, `none`) for the probe, and
- * `TSUNDOKU_FIREWALL_QUIET_MS` for the 30 s a code waits for a phone.
+ * `TSUNDOKU_FIREWALL_QUIET_MS` for the 30 s a code waits for a phone; and,
+ * read in lan-listen.ts, `TSUNDOKU_LAN_SELF_REACHES=1`, the computer's own
+ * requests counting as a phone's.
  */
 
 export type FirewallPlatform = 'linux' | 'windows' | 'other';
@@ -238,9 +240,11 @@ export const quietMs = (env: NodeJS.ProcessEnv = process.env) => {
 /**
  * NO PHONE HAS REACHED THIS COMPUTER YET: a live code has been up for
  * `quiet` ms, and nothing yet shows that a phone can reach this computer.
- * "Reached" is any request at all from a home-network client by the Wi-Fi
- * listeners now open (the sign-in page, the pair link, a paired phone's
- * page): any of them proves the firewall lets a phone in. A pairing proves
+ * "Reached" is any request at all from another home-network client by the
+ * Wi-Fi listeners now open (the sign-in page, the pair link, a paired phone's
+ * page), never from the computer's own addresses (lan-listen.ts,
+ * `ownAddress`), whose requests never meet the firewall: any of them proves
+ * the firewall lets a phone in. A pairing proves
  * it too, whether or not its phone has checked in since, so a reader whose
  * phones are paired and closed is never asked. Neither depends on the code: a request before NEW CODES proves the
  * same firewall, so a new code alone doesn't start the wait again. What does
