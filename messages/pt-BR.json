@@ -1011,5 +1011,298 @@
 	"own_network_declined": "VOCÊ DISSE NÃO NESTA ABA · RECARREGUE A PÁGINA PARA SER PERGUNTADO DE NOVO",
 	"own_network_busy": "O FETCHER JÁ ESTÁ PERGUNTANDO · RESPONDA A JANELA DELE ANTES",
 	"own_network_no_press": "TOQUE EM PERMITIR DE NOVO",
-	"own_network_no_fetcher": "O FETCHER NÃO RESPONDEU · VEJA SE ESTÁ INSTALADO E ATUALIZADO"
+	"own_network_no_fetcher": "O FETCHER NÃO RESPONDEU · VEJA SE ESTÁ INSTALADO E ATUALIZADO",
+	"folder_row_label": "Pasta {name}",
+	"folder_state_read_now": "LIDA AGORA",
+	"folder_state_read_min": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "LIDA HÁ {n} MIN",
+				"countPlural=*": "LIDA HÁ {n} MIN"
+			}
+		}
+	],
+	"folder_state_read_hours": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "LIDA HÁ {n} HORA",
+				"countPlural=*": "LIDA HÁ {n} HORAS"
+			}
+		}
+	],
+	"folder_state_read_days": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "LIDA HÁ {n} DIA",
+				"countPlural=*": "LIDA HÁ {n} DIAS"
+			}
+		}
+	],
+	"folder_state_never": "AINDA NÃO LIDA",
+	"folder_state_ask": "○ PERGUNTA NO PRIMEIRO ▶ DE CADA VISITA",
+	"folder_state_moved": "○ NÃO ENCONTRADA · ESCOLHA DE NOVO",
+	"folder_state_refused": "○ NÃO PERMITIDA NESTA VISITA",
+	"folder_state_choose": "○ ESCOLHA DE NOVO PARA LER",
+	"folder_state_reading": "LENDO A PASTA…",
+	"folder_ask_title": "LER DE {name}",
+	"folder_ask_kept_h": "O {browser} pergunta antes de o tsundoku ler a pasta de novo.",
+	"folder_ask_kept_p": "Uma vez por visita, e só para abrir um capítulo: a biblioteca, as capas e o que você leu já estão aqui. Toque em PERMITIR e o {browser} faz a própria pergunta; responda, e o capítulo abre.",
+	"folder_ask_kept_note": "SE O {browser} OFERECER “PERMITIR EM TODAS AS VISITAS”, ISTO NÃO É PERGUNTADO DE NOVO",
+	"folder_not_now": "AGORA NÃO",
+	"folder_allow_read": "PERMITIR E LER →",
+	"folder_ask_pick_h": "Escolha a pasta {name} de novo para ler.",
+	"folder_ask_pick_p": "O {browser} não guarda uma pasta entre visitas. Escolha a mesma pasta e o capítulo abre onde você parou; nada é lido de novo, a menos que tenha mudado.",
+	"folder_ask_pick_note": "OU COPIE PARA O {browser} UMA VEZ · {size} · E NÃO ESCOLHA MAIS",
+	"folder_copy_instead": "COPIAR EM VEZ DISSO",
+	"folder_choose_name": "ESCOLHER {name} →",
+	"folder_wrong_folder": "ESSA ERA {picked}, NÃO {name} · ESCOLHA {name}",
+	"folder_not_same": "{name} NÃO TEM NENHUMA DAS SÉRIES DA BIBLIOTECA · ESCOLHA A MESMA PASTA",
+	"folder_moved_title": "○ {name} NÃO ESTÁ ONDE ESTAVA",
+	"folder_moved_detail": "MOVIDA OU RENOMEADA NESTE COMPUTADOR · A BIBLIOTECA FICA · OS CAPÍTULOS DELA NÃO ABREM ATÉ ELA SER ESCOLHIDA DE NOVO",
+	"folder_choose_again": "ESCOLHER DE NOVO →",
+	"folder_refused_title": "○ O {browser} NÃO PÔDE LER {name}",
+	"folder_refused_detail": "OS CAPÍTULOS DELA NÃO ABREM · O PRÓXIMO ▶ PERGUNTA DE NOVO · BLOQUEADO DE VEZ: ABRA AS CONFIGURAÇÕES DO SITE AO LADO DO ENDEREÇO E PERGUNTE DE NOVO",
+	"folder_ask_again": "PERGUNTAR DE NOVO",
+	"folder_failed": "A PASTA NÃO PÔDE SER LIDA · {why}",
+	"folder_done_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "✓ {n} SÉRIE",
+				"countPlural=*": "✓ {n} SÉRIES"
+			}
+		}
+	],
+	"folder_done_not_read": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} ARQUIVO NÃO LIDO",
+				"countPlural=*": "{n} ARQUIVOS NÃO LIDOS"
+			}
+		}
+	],
+	"folder_done_files": [
+		{
+			"declarations": ["input count", "input n", "input name", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{name} · {n} ARQUIVO LIDO",
+				"countPlural=*": "{name} · {n} ARQUIVOS LIDOS"
+			}
+		}
+	],
+	"folder_show_not_read": "MOSTRAR OS {n} →",
+	"folder_not_read_title": [
+		{
+			"declarations": ["input count", "input n", "input name", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} ARQUIVO NÃO LIDO · {name}",
+				"countPlural=*": "{n} ARQUIVOS NÃO LIDOS · {name}"
+			}
+		}
+	],
+	"folder_not_read_again": "TENTADOS DE NOVO A CADA REESCANEAMENTO",
+	"folder_why_cbr": "CBR · AINDA NÃO É LIDO",
+	"folder_why_pdf": "PDF · AINDA NÃO É LIDO",
+	"folder_why_cb7": "7Z · AINDA NÃO É LIDO",
+	"folder_why_broken": "O ARQUIVO TERMINA ANTES DA HORA · COPIE DE NOVO",
+	"folder_why_backup": "BACKUP DO MIHON · AINDA NÃO É LIDO NO NAVEGADOR",
+	"folder_not_read_foot": "CBR E PDF AINDA NÃO SÃO LIDOS · UM CBZ SALVO COMO ZIP OU COM IMAGENS EM PASTAS SERVE",
+	"folder_close": "FECHAR",
+	"folder_choice_title": "COMO LER {name}",
+	"folder_choice_detail": "LIDA NESTA ABA · O {browser} NÃO GUARDA A PASTA, ENTÃO DIGA COMO ABRI-LA DA PRÓXIMA VEZ",
+	"folder_read_from": "LER DA PASTA",
+	"folder_read_from_p": "Nada é copiado. A biblioteca, as capas e o que você leu ficam aqui. Numa próxima visita, escolha a pasta de novo para abrir um capítulo: uma escolha por visita.",
+	"folder_read_from_meta": "0 GB DO DISCO DESTE COMPUTADOR · UMA ESCOLHA POR VISITA",
+	"folder_copy_into": "COPIAR PARA O {browser}",
+	"folder_copy_into_p": "Cada arquivo é copiado para o armazenamento do {browser} para este site. Os capítulos abrem offline, sem escolher nada, e a pasta pode mudar de lugar ou sumir. Remover aqui libera o espaço.",
+	"folder_copy_meta": "{size} · O {browser} DÁ A ESTE SITE CERCA DE {quota} · {free} LIVRES DEPOIS",
+	"folder_copy_in": "COPIAR · {size}",
+	"folder_copy_no_fit": "{size} · MAIS QUE OS CERCA DE {quota} QUE ESTE NAVEGADOR DÁ · SÓ PARA LER DA PASTA",
+	"folder_choice_foot": "UMA PASTA MAIOR QUE A COTA SÓ PODE SER LIDA DA PASTA · MUDE DEPOIS EM CONFIGURAÇÕES › 05 — BIBLIOTECA",
+	"folder_share_unmeasured": "A COTA DESTE NAVEGADOR AINDA NÃO É MEDIDA",
+	"folder_copying": "COPIANDO · {done} DE {total} ARQUIVOS",
+	"folder_still_to_copy": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "FALTA COPIAR · {n} ARQUIVO",
+				"countPlural=*": "FALTA COPIAR · {n} ARQUIVOS"
+			}
+		}
+	],
+	"folder_full_title": "○ A CÓPIA PAROU · A COTA DESTE NAVEGADOR ACABOU",
+	"folder_full_detail": "{done} DE {total} ARQUIVOS COPIADOS · {used} DE CERCA DE {quota} · {left} ARQUIVOS NÃO COPIADOS, NADA DELES FICOU PELA METADE",
+	"folder_undo_all": "DESFAZER TUDO",
+	"folder_keep_n": "MANTER OS {n}",
+	"folder_not_copied": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "NÃO COPIADO · {n} ARQUIVO",
+				"countPlural=*": "NÃO COPIADOS · {n} ARQUIVOS"
+			}
+		}
+	],
+	"folder_full_foot": "LIBERE ESPAÇO REMOVENDO SÉRIES, OU LEIA O RESTO DE UM COMPUTADOR",
+	"folder_more": "+ {n} OUTROS",
+	"folder_copy_failed": "○ A CÓPIA PAROU · {why}",
+	"start_web_title": "Seus quadrinhos e livros, lidos aqui.",
+	"start_web_lede": "O tsundoku lê uma pasta deste computador nesta aba: sem conta, nada instalado, nada enviado. Fontes da web são opcionais, e vêm depois.",
+	"start_web_lede_files": "O tsundoku abre arquivos deste aparelho nesta aba: sem conta, nada instalado, nada enviado. Fontes da web são opcionais, e vêm depois.",
+	"start_part_files": "SEUS ARQUIVOS",
+	"start_part_files_title": "Seus próprios arquivos",
+	"start_part_web": "TAMBÉM: FONTES NA WEB · OPCIONAL",
+	"start_part_web_title": "Ler de sites, por extensões",
+	"start_title_folder": "Abrir uma pasta",
+	"start_title_files": "Abrir seus próprios arquivos",
+	"start_meta_todo_folder": "QUADRINHOS E LIVROS NESTE COMPUTADOR · GUARDADA PELO {browser}",
+	"start_meta_todo_folder_pick": "QUADRINHOS E LIVROS NESTE COMPUTADOR · LIDOS NESTA ABA",
+	"start_meta_todo_files": "CBZ · EPUB · COPIADOS PARA ESTE NAVEGADOR",
+	"start_meta_done_folder": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "FEITO · {n} SÉRIE DA PASTA",
+				"countPlural=*": "FEITO · {n} SÉRIES DA PASTA"
+			}
+		}
+	],
+	"start_part_web_line": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} PASSO",
+				"countPlural=*": "{n} PASSOS"
+			}
+		}
+	],
+	"start_fold_folder": "pasta",
+	"folder_open_p_kept": "Escolha a pasta onde estão seus quadrinhos ou livros. O tsundoku a lê nesta aba, e nada é enviado. O {browser} guarda a pasta: na próxima visita a biblioteca está aqui, e REESCANEAR lê a pasta de novo.",
+	"folder_open_p_pick": "Escolha a pasta onde estão seus quadrinhos ou livros. O tsundoku a lê nesta aba, e nada é enviado. Depois da leitura, diga como o {browser} a abre da próxima vez.",
+	"folder_open_p_files": "O navegador deste aparelho abre arquivos, não uma pasta. Escolha arquivos CBZ ou EPUB e eles são copiados para este navegador, para abrir offline. Nada é enviado.",
+	"folder_holds": "O QUE UMA PASTA PODE TER",
+	"folder_holds_files": "O QUE ABRE",
+	"folder_holds_plain": "Uma pasta por série, com arquivos CBZ ou pastas de imagens dentro",
+	"folder_holds_mihon": "Downloads do Mihon · Fonte (EN) / Série / Capítulo.cbz",
+	"folder_holds_hentoid": "A pasta do Hentoid · .Hentoid",
+	"folder_holds_epub": "EPUB, em qualquer nível",
+	"folder_holds_cbz": "CBZ · um por capítulo ou volume",
+	"folder_holds_epub_files": "EPUB",
+	"folder_holds_not": "CBR · PDF",
+	"folder_holds_read": "LIDO",
+	"folder_holds_not_yet": "AINDA NÃO · LISTADO, NÃO LIDO",
+	"folder_open": "ABRIR UMA PASTA →",
+	"folder_open_files": "ABRIR ARQUIVOS →",
+	"folder_open_note_kept": "O {browser} PERGUNTA UMA VEZ SE {host} PODE VER A PASTA · NADA É GRAVADO NELA",
+	"folder_open_note_pick": "A PASTA É LIDA NESTA ABA · NADA É GRAVADO NELA",
+	"folder_share_none": "COPIADOS · ESTE NAVEGADOR DÁ CERCA DE {quota} · NADA USADO AINDA",
+	"folder_share_used": "COPIADOS · {used} DE CERCA DE {quota} USADOS",
+	"folder_share_unknown": "COPIADOS · A COTA DESTE NAVEGADOR AINDA NÃO É MEDIDA",
+	"folder_whole_folder": "UMA PASTA INTEIRA · ABRA {host} NUM COMPUTADOR, NO CHROME OU NO EDGE",
+	"folder_reading": "LENDO A PASTA…",
+	"settings_folder": "PASTA",
+	"settings_files_row": "ARQUIVOS",
+	"settings_not_read": "NÃO LIDOS",
+	"folder_meta_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE",
+				"countPlural=*": "{n} SÉRIES"
+			}
+		}
+	],
+	"folder_meta_files": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} ARQUIVO",
+				"countPlural=*": "{n} ARQUIVOS"
+			}
+		}
+	],
+	"folder_meta_kept": "GUARDADA PELO {browser} · PERGUNTA UMA VEZ POR VISITA",
+	"folder_meta_pick": "ESCOLHIDA DE NOVO A CADA VISITA",
+	"folder_meta_copy": "COPIADA PARA ESTE NAVEGADOR",
+	"folder_files_name": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} arquivo, copiado",
+				"countPlural=*": "{n} arquivos, copiados"
+			}
+		}
+	],
+	"folder_meta_share": "{used} DE CERCA DE {quota}",
+	"folder_meta_added_days": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "ADICIONADOS HÁ {n} DIA",
+				"countPlural=*": "ADICIONADOS HÁ {n} DIAS"
+			}
+		}
+	],
+	"folder_meta_added_today": "ADICIONADOS HOJE",
+	"folder_change": "TROCAR",
+	"folder_remove": "REMOVER",
+	"folder_add": "ADICIONAR",
+	"folder_show": "MOSTRAR →",
+	"folder_not_read_name": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} arquivo",
+				"countPlural=*": "{n} arquivos"
+			}
+		}
+	],
+	"folder_not_read_none": "Nenhum",
+	"folder_not_read_all": "TODO ARQUIVO ESCOLHIDO FOI LIDO",
+	"folder_tablet_note": "O navegador de um tablet abre arquivos, não uma pasta, então o que foi escolhido é copiado. REMOVER libera o espaço e pergunta o mesmo que num computador: manter as séries, ou tirá-las.",
+	"folder_remove_title": "REMOVER A PASTA {name}?",
+	"folder_remove_lede": "O tsundoku para de lê-la. Os arquivos neste computador não são tocados. O que você leu, as notas e as estantes ficam de qualquer forma.",
+	"folder_remove_keep": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Manter a {n} série dela",
+				"countPlural=*": "Manter as {n} séries dela"
+			}
+		}
+	],
+	"folder_remove_keep_p": "Capas, o que você leu, notas e estantes ficam na biblioteca. Um capítulo não abre até uma pasta que o tenha ser escolhida de novo.",
+	"folder_remove_out": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Tirar a {n} série dela",
+				"countPlural=*": "Tirar as {n} séries dela"
+			}
+		}
+	],
+	"folder_remove_out_p": "Elas saem da biblioteca. O que você leu, as notas e as estantes ficam lembrados, então escolher a pasta de novo as traz de volta como estavam.",
+	"folder_cancel": "CANCELAR"
 }

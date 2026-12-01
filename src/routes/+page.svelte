@@ -66,6 +66,8 @@
 	import SelectionBar from './search/SelectionBar.svelte';
 	import { endsSelect, workAnswer, workBand } from './search/bar-answers';
 	import PersonView from './PersonView.svelte';
+	import ScanEnd from '$lib/components/web/ScanEnd.svelte';
+	import { folder as webFolder } from '$lib/web/folder-state.svelte';
 	import TagChip from '$lib/components/controls/TagChip.svelte';
 	import { tagHref } from '$lib/library/links';
 	import { hueFor } from '$lib/library/cover';
@@ -317,6 +319,8 @@
 		return () => clearInterval(timer);
 	});
 	const justImported = $derived(data.scan !== null && data.scan.finishedAt !== null);
+	/** The web edition's scan end's ✕ posts what IMPORT FINISHED's does. */
+	let scanEndForm = $state<HTMLFormElement | null>(null);
 	const isOffline = $derived(!offline.online);
 
 	// ---- pages ------------------------------------------------------------
@@ -2185,7 +2189,13 @@
 		queued={data.queue?.queued ?? null}
 		lastImport={data.lastImportAt}
 		start={data.start && !data.start.finished
-			? { done: data.start.done + data.start.skipped, total: data.start.steps.length }
+			? __WEB_EDITION__ && data.start.web
+				? // The web edition counts its own files, part one (doc/ONBOARDING.md).
+					{
+						done: data.start.parts[0].done + data.start.parts[0].skipped,
+						total: data.start.parts[0].steps.length
+					}
+				: { done: data.start.done + data.start.skipped, total: data.start.steps.length }
 			: null}
 	/>
 
@@ -2214,6 +2224,20 @@
 				? `${data.scan.sourceLabel.toUpperCase()} · ${data.scan.step} OF ${data.scan.steps}`
 				: undefined}
 		/>
+	{:else if data.scan && justImported && __WEB_EDITION__ && webFolder.now?.present}
+		<!-- The web edition's folder, read (doc/WEB-FOLDER.md): its end, NOT READ
+		     named, and Firefox's choice. ✕ clears the band as IMPORT FINISHED's does. -->
+		<form
+			bind:this={scanEndForm}
+			method="POST"
+			action="?/dismissScan"
+			use:enhance={keepForm}
+			hidden
+		>
+			<input type="hidden" name="scan" value={data.scan?.id} />
+			<input type="hidden" name="stay" value="1" />
+		</form>
+		<ScanEnd ondismiss={() => scanEndForm?.requestSubmit()} />
 	{:else if data.scan && justImported}
 		<!-- SEE LOG opens the job's entry, the same `?job=` the importing
 		     band's LOG → uses. -->
@@ -2343,8 +2367,19 @@
 					<div class="ob-k">{readLeads(data.start) ? m.start_head_read() : m.start_head()}</div>
 					<div class="ob-k">{countLine(data.start)}</div>
 				</div>
-				<h1>{readLeads(data.start) ? m.start_read_title() : m.start_empty_title()}</h1>
-				<p class="lede">{readLeads(data.start) ? m.start_read_lede() : m.start_empty_lede()}</p>
+				{#if __WEB_EDITION__}
+					<!-- The web edition's first screen (doc/ONBOARDING.md, "The web edition"):
+					     a folder on a computer, files on a phone or tablet, by CSS. -->
+					<h1>{m.start_web_title()}</h1>
+					<p class="lede">
+						<span class="on-computer">{m.start_web_lede()}</span><span class="on-touch"
+							>{m.start_web_lede_files()}</span
+						>
+					</p>
+				{:else}
+					<h1>{readLeads(data.start) ? m.start_read_title() : m.start_empty_title()}</h1>
+					<p class="lede">{readLeads(data.start) ? m.start_read_lede() : m.start_empty_lede()}</p>
+				{/if}
 				<div class="ob-list">
 					<StartList
 						view={data.start}
@@ -3497,6 +3532,17 @@
 			margin: 0 var(--pad);
 			border-left: var(--hairline);
 			border-right: var(--hairline);
+		}
+	}
+	.on-touch {
+		display: none;
+	}
+	@media (pointer: coarse) and (hover: none) {
+		.on-computer {
+			display: none;
+		}
+		.on-touch {
+			display: inline;
 		}
 	}
 </style>

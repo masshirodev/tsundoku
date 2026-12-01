@@ -22,6 +22,19 @@ const PART_STEPS: Record<PartId, StepId[]> = {
 export const partOf = (id: StepId): PartId => (PART_STEPS.read.includes(id) ? 'read' : 'setup');
 
 /**
+ * The web edition's GET STARTED (doc/ONBOARDING.md, "The web edition"; the
+ * handoff's note n1): part one, YOUR FILES, is one step, 03's place taken by
+ * opening a folder (a computer) or one's own files (a phone or tablet); part
+ * two, ALSO: SOURCES ON THE WEB · OPTIONAL, holds the repository, the
+ * extension and the fetcher, find and add, folded until opened. Pairing a
+ * phone and DOWNLOAD are not here: the library lives in one browser, and
+ * nothing downloads yet. The count is part one's, so the optional steps
+ * never read as unfinished.
+ */
+export const WEB_STEPS: StepId[] = ['library', 'repo', 'ext', 'find', 'add'];
+const webPartOf = (id: StepId): PartId => (id === 'library' ? 'setup' : 'read');
+
+/**
  * - `todo`: open to be done (and SKIP).
  * - `done`: ticked by itself, with a quiet link to where it was done.
  * - `skipped`: the friend said no; UNDO brings it back.
@@ -87,6 +100,8 @@ export type Part = {
 };
 
 export type StartView = {
+	/** The web edition's variant (`WEB_STEPS`): its count is part one's. */
+	web?: true;
 	/** What it was made from: the band says how many chapters were queued. */
 	facts: StartFacts;
 	steps: Step[];
@@ -108,7 +123,8 @@ const TITLES: Record<StepId, () => string> = {
 	download: m.start_title_download
 };
 
-const nOf = (id: StepId) => String(STEPS.indexOf(id) + 1).padStart(2, '0');
+const nOfIn = (list: StepId[], id: StepId) => String(list.indexOf(id) + 1).padStart(2, '0');
+const nOf = (id: StepId) => nOfIn(STEPS, id);
 
 /** The skips as kept (a JSON list of step ids), whatever was there. */
 export function parseSkipped(raw: string): StepId[] {
@@ -135,7 +151,8 @@ function doneOf(f: StartFacts): Record<StepId, boolean> {
 	};
 }
 
-export function startView(f: StartFacts, skipped: StepId[]): StartView {
+export function startView(f: StartFacts, skipped: StepId[], web = false): StartView {
+	if (web) return webStartView(f, skipped);
 	const skip = new Set(skipped);
 	const done = doneOf(f);
 	// A step a skipped one takes with it: 02 goes with 01, FIRST READ with 01 or 02.
@@ -174,6 +191,102 @@ export function startView(f: StartFacts, skipped: StepId[]): StartView {
 	const doneN = steps.filter((s) => s.state === 'done').length;
 	const skippedN = steps.filter((s) => s.state === 'skipped').length;
 	return {
+		facts: f,
+		steps,
+		parts,
+		done: doneN,
+		skipped: skippedN,
+		finished: doneN + skippedN === steps.length
+	};
+}
+
+/** The web edition's steps (`WEB_STEPS`), each ticked as the self-hosted ones are. */
+function webStartView(f: StartFacts, skipped: StepId[]): StartView {
+	const skip = new Set(skipped.filter((id) => WEB_STEPS.includes(id)));
+	const done = doneOf(f);
+	// In order: the extension waits on a repository, find and add on an extension.
+	const waitsOn = (id: StepId): StepId | null =>
+		id === 'ext' ? 'repo' : id === 'find' || id === 'add' ? 'ext' : null;
+	const goneWith = (id: StepId): StepId | null => {
+		if (done[id]) return null;
+		let w = waitsOn(id);
+		while (w) {
+			if (skip.has(w) && !done[w]) return w;
+			w = waitsOn(w);
+		}
+		return null;
+	};
+	const steps = WEB_STEPS.map((id): Step => {
+		const w = goneWith(id);
+		const before = waitsOn(id);
+		const state: StepState = done[id]
+			? 'done'
+			: skip.has(id) || w
+				? 'skipped'
+				: before && !done[before]
+					? 'blocked'
+					: 'todo';
+		const n = nOfIn(WEB_STEPS, id);
+		const meta =
+			id === 'library'
+				? state === 'done'
+					? m.start_meta_done_folder({ count: f.series, n: num(f.series) })
+					: state === 'skipped'
+						? m.start_meta_skipped()
+						: m.start_meta_todo_folder_pick()
+				: state === 'skipped' && w
+					? m.start_meta_skipped_with({ n: nOfIn(WEB_STEPS, w) })
+					: state === 'blocked'
+						? m.start_part_after({ n: nOfIn(WEB_STEPS, before!) })
+						: metaOf(id, state, f, null, done);
+		return {
+			id,
+			n,
+			part: webPartOf(id),
+			title: id === 'library' ? m.start_title_folder() : TITLES[id](),
+			optional: false,
+			state,
+			meta,
+			short: state === 'todo' ? (shortOf(id) ?? meta) : meta,
+			with: w
+		};
+	});
+	const own = steps.filter((s) => s.part === 'setup');
+	const web = steps.filter((s) => s.part === 'read');
+	const count = (list: Step[], state: StepState) => list.filter((s) => s.state === state).length;
+	const parts: Part[] = [
+		{
+			id: 'setup',
+			name: m.start_part_files(),
+			title: m.start_part_files_title(),
+			steps: own,
+			done: count(own, 'done'),
+			skipped: count(own, 'skipped'),
+			finished: count(own, 'done') + count(own, 'skipped') === own.length,
+			folds: false,
+			line: m.start_count_phone({ done: count(own, 'done'), total: own.length }),
+			fold: '',
+			foldShort: ''
+		},
+		{
+			id: 'read',
+			name: m.start_part_web(),
+			title: m.start_part_web_title(),
+			steps: web,
+			done: count(web, 'done'),
+			skipped: count(web, 'skipped'),
+			finished: count(web, 'done') + count(web, 'skipped') === web.length,
+			// Folded by default, whatever its state: it is optional.
+			folds: true,
+			line: m.start_part_in_order({ done: count(web, 'done'), total: web.length }),
+			fold: m.start_part_web_line({ count: web.length, n: num(web.length) }),
+			foldShort: m.start_part_web_line({ count: web.length, n: num(web.length) })
+		}
+	];
+	const doneN = count(steps, 'done');
+	const skippedN = count(steps, 'skipped');
+	return {
+		web: true,
 		facts: f,
 		steps,
 		parts,
@@ -303,6 +416,8 @@ function partView(id: PartId, all: Step[]): Part {
  * installed for. Otherwise the first step still to do.
  */
 export function firstOpen(v: StartView): StepId | null {
+	// The web edition's own files come first; part two waits, folded.
+	if (v.web) return v.steps.find((s) => s.part === 'setup' && s.state === 'todo')?.id ?? null;
 	const read = v.steps.find((s) => s.part === 'read' && s.state === 'todo');
 	return (read ?? v.steps.find((s) => s.state === 'todo'))?.id ?? null;
 }
@@ -317,6 +432,8 @@ export function withSkip(skipped: StepId[], id: StepId, on: boolean): StepId[] {
 
 /** The head's count: "2 OF 7 DONE", with skips said when there are some. */
 export function countLine(v: StartView, phone = false): string {
+	// The web edition counts part one: `0 OF 1`, optional steps never unfinished.
+	if (v.web) return m.start_count_phone({ done: v.parts[0].done, total: v.parts[0].steps.length });
 	const c = { done: v.done, total: v.steps.length, skipped: v.skipped };
 	if (phone) return v.skipped ? m.start_count_phone_skipped(c) : m.start_count_phone(c);
 	return v.skipped ? m.start_count_skipped(c) : m.start_count(c);
@@ -324,6 +441,8 @@ export function countLine(v: StartView, phone = false): string {
 
 /** SET UP finished first, FIRST READ still open: the list's head turns to it. */
 export function readLeads(v: StartView): boolean {
+	// The web edition's part two is optional: the head stays YOUR FILES'.
+	if (v.web) return false;
 	const [setup, read] = v.parts;
 	return setup.finished && !read.finished;
 }

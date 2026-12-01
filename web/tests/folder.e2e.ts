@@ -1,0 +1,540 @@
+/**
+ * The web edition's folder of the reader's own (doc/WEB-FOLDER.md), in the
+ * browsers. The native picker cannot be driven, so each way in is reached as
+ * its browser would reach it, a case per answer (doc/TESTING.md, "The web
+ * edition"):
+ *
+ * - Chromium, a kept folder: `showDirectoryPicker` answers a real directory
+ *   handle, a folder of this site's own storage (OPFS) the test filled; its
+ *   permissions are wrapped to answer `prompt`, `granted` or `denied`, on the
+ *   page by an init script and in the server worker by the worker's own
+ *   evaluate. A handle kept in IndexedDB crashes Chromium's off-the-record
+ *   contexts when read back (measured: the renderer closes), so these run in a
+ *   persistent context of their own.
+ * - Only `webkitdirectory`: Firefox for real, and Chromium with the picker
+ *   taken away (Safari's path), the folder given by `setInputFiles`.
+ * - A phone: touch and no hover, OPEN FILES copied in.
+ *
+ * Series titles are invented; CBZs come from the zip writer, their pages are
+ * real PNGs, and a chapter counts as read only when its image has drawn.
+ */
+import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import sharp from 'sharp';
+import { zip } from '../../tests/helpers/zip-writer';
+
+const scratch = join(process.cwd(), 'temp', 'web-folder-e2e');
+mkdirSync(scratch, { recursive: true });
+
+/** A real page: a small grey PNG. */
+const png = await sharp({
+	create: { width: 40, height: 60, channels: 3, background: { r: 120, g: 120, b: 120 } }
+})
+	.png()
+	.toBuffer();
+const cbz = (pages: number) =>
+	zip(
+		Array.from({ length: pages }, (_, i) => ({
+			name: `${String(i + 1).padStart(3, '0')}.png`,
+			data: png
+		}))
+	);
+
+/** The folder every case picks, as relative path → bytes: three series and three files not read. */
+const TREE: Record<string, Buffer> = {
+	'Lantern Bay/Lantern Bay Ch. 1.cbz': cbz(2),
+	'Lantern Bay/Lantern Bay Ch. 2.cbz': cbz(2),
+	'Paper Moths/Chapter 1/001.png': png,
+	'Paper Moths/Chapter 1/002.png': png,
+	'Glass Orchard/Vol 1.cbz': cbz(3),
+	'Glass Orchard/Vol 2.cbr': Buffer.from('Rar!'),
+	'Glass Orchard/Art book.pdf': Buffer.from('%PDF-1.4'),
+	'Glass Orchard/Vol 3.cbz': cbz(3).subarray(0, 60)
+};
+
+/** The same folder on disk, for `setInputFiles` (Firefox's and Safari's way). */
+function onDisk(name = 'Comics'): string {
+	const root = join(mkdtempSync(join(scratch, 'pick-')), name);
+	for (const [rel, bytes] of Object.entries(TREE)) {
+		mkdirSync(join(root, rel, '..'), { recursive: true });
+		writeFileSync(join(root, rel), bytes);
+	}
+	return root;
+}
+
+test.afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+async function ready(page: Page) {
+	await expect(page.locator('html')).toHaveAttribute('data-web-boot', 'ready', { timeout: 60_000 });
+	await expect(page.locator('#svelte-announcer')).toBeAttached({ timeout: 60_000 });
+}
+
+/** A chapter's first page, once its image has really drawn. */
+async function drawn(page: Page) {
+	const img = page.getByRole('img', { name: 'Page 1', exact: true }).first();
+	await expect(img).toBeVisible({ timeout: 30_000 });
+	await expect
+		.poll(() => img.evaluate((i) => (i as HTMLImageElement).naturalWidth), { timeout: 30_000 })
+		.toBe(40);
+}
+
+/** The server worker of the tab that leads. */
+async function serverWorker(page: Page) {
+	await expect
+		.poll(() => page.workers().some((w) => w.url().includes('/server/worker.js')))
+		.toBe(true);
+	return page.workers().find((w) => w.url().includes('/server/worker.js'))!;
+}
+
+/** A later visit in Chromium: the worker's kept handle answers `prompt`, as a real one does after a visit ends. */
+async function laterVisit(page: Page) {
+	const worker = await serverWorker(page);
+	await worker.evaluate(() => {
+		(
+			FileSystemHandle.prototype as unknown as { queryPermission: () => Promise<string> }
+		).queryPermission = async () => 'prompt';
+	});
+	await page.evaluate(() =>
+		(window as unknown as { __tsundokuFolder: (m: unknown) => Promise<unknown> }).__tsundokuFolder({
+			op: 'find'
+		})
+	);
+}
+
+/** Opens a series from the library by its invented title. */
+async function openSeries(page: Page, title: string) {
+	await page.getByText(title, { exact: true }).first().click();
+	await expect(page).toHaveURL(/\/series\/\d+/);
+}
+
+const chapterLink = (page: Page) => page.locator('a[href^="/read/"]').first();
+
+test.describe('Chromium: a kept folder', () => {
+	test.skip(
+		({ browserName }) => browserName !== 'chromium',
+		'the picker and its handles are Chromium’s'
+	);
+
+	let context: BrowserContext;
+	test.beforeEach(async ({ baseURL }) => {
+		const dir = mkdtempSync(join(scratch, 'profile-'));
+		context = await chromium.launchPersistentContext(dir, {
+			baseURL,
+			viewport: { width: 1440, height: 900 }
+		});
+		// The picker answers a folder of this site's own storage, filled below; the
+		// page's permission is what `tsundoku-test-permission` says.
+		await context.addInitScript(() => {
+			const w = window as unknown as Record<string, unknown>;
+			w.showDirectoryPicker = async () =>
+				(
+					await (await navigator.storage.getDirectory()).getDirectoryHandle('fixture')
+				).getDirectoryHandle('Comics');
+			const proto = FileSystemHandle.prototype as unknown as Record<string, unknown>;
+			proto.requestPermission = async () =>
+				localStorage.getItem('tsundoku-test-permission') ?? 'granted';
+		});
+	});
+	test.afterEach(async () => {
+		await context?.close();
+	});
+
+	async function fill(page: Page) {
+		const files = Object.entries(TREE).map(([rel, b]) => [rel, [...b]] as const);
+		await page.evaluate(async (files) => {
+			const root = await (
+				await navigator.storage.getDirectory()
+			).getDirectoryHandle('fixture', { create: true });
+			const top = await root.getDirectoryHandle('Comics', { create: true });
+			for (const [rel, bytes] of files) {
+				const parts = rel.split('/');
+				let dir = top;
+				for (const p of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(p, { create: true });
+				const w = await (await dir.getFileHandle(parts.at(-1)!, { create: true })).createWritable();
+				await w.write(new Uint8Array(bytes));
+				await w.close();
+			}
+		}, files);
+	}
+
+	test('pick, the scan’s end with NOT READ, a chapter that draws; then a later visit asks on the first ▶ only', async () => {
+		test.setTimeout(300_000);
+		const page = await context.newPage();
+		await page.goto('/');
+		await ready(page);
+		await fill(page);
+
+		// GET STARTED's web variant: one step of its own, counted 0 OF 1.
+		await expect(page.getByText('Your own comics and books, read here.')).toBeVisible();
+		await expect(page.getByText('0 OF 1').first()).toBeVisible();
+		await page.getByRole('button', { name: 'OPEN A FOLDER →' }).click();
+
+		// The scan's end: three series, three files named.
+		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 60_000 });
+		await page.getByRole('button', { name: 'SHOW THE 3 →' }).click();
+		const list = page.locator('[data-not-read]');
+		await expect(list).toContainText('Glass Orchard/Vol 2.cbr');
+		await expect(list).toContainText('CBR · NOT READ YET');
+		await expect(list).toContainText('Glass Orchard/Art book.pdf');
+		await expect(list).toContainText('Glass Orchard/Vol 3.cbz');
+		await expect(list).toContainText('THE ARCHIVE ENDS EARLY · COPY IT AGAIN');
+		await list.getByRole('button', { name: 'CLOSE' }).click();
+
+		// The sidebar's row, and GET STARTED's count now 1 / 1.
+		await expect(page.locator('[data-folder-row]')).toContainText('Comics');
+		await expect(page.locator('[data-folder-row]')).toContainText('READ JUST NOW');
+		await expect(page.locator('.sidebar').getByText('1 / 1')).toBeVisible();
+
+		// A chapter from the folder draws: the page through the mount, the zip
+		// stand-ins and the browser's inflate.
+		await openSeries(page, 'Lantern Bay');
+		await chapterLink(page).click();
+		await drawn(page);
+		await page.close();
+
+		// A later visit: the library browses, and asks nothing.
+		const later = await context.newPage();
+		await later.goto('/');
+		await ready(later);
+		await laterVisit(later);
+		await openSeries(later, 'Lantern Bay');
+		await expect(later.locator('[data-folder-row]')).toContainText(
+			'○ ASKED ON THE FIRST ▶ OF A VISIT'
+		);
+		await expect(later.locator('[data-folder-ask]')).toHaveCount(0);
+
+		// A push (a tap on a chapter): held, asked; NOT NOW stays where it was.
+		const at = later.url();
+		await chapterLink(later).click();
+		const ask = later.locator('[data-folder-ask]');
+		await expect(ask).toBeVisible();
+		await expect(ask).toContainText('READ FROM COMICS');
+		await ask.getByRole('button', { name: 'NOT NOW' }).click();
+		await expect(ask).toHaveCount(0);
+		expect(later.url()).toBe(at);
+
+		// ALLOW AND READ →: the chapter opens and draws.
+		await chapterLink(later).click();
+		await later
+			.locator('[data-folder-ask]')
+			.getByRole('button', { name: 'ALLOW AND READ →' })
+			.click();
+		await expect(later).toHaveURL(/\/read\/\d+/);
+		await drawn(later);
+
+		// A popstate into the reader: back to the series, the visit's grant gone
+		// again, then forward: asked, allowed, read.
+		await later.goBack();
+		await expect(later).toHaveURL(/\/series\/\d+/);
+		await laterVisit(later);
+		await later.goto(at);
+		await later.goForward();
+		await expect(later.locator('[data-folder-ask]')).toBeVisible();
+		await later
+			.locator('[data-folder-ask]')
+			.getByRole('button', { name: 'ALLOW AND READ →' })
+			.click();
+		await expect(later).toHaveURL(/\/read\/\d+/);
+		await drawn(later);
+		const reader = later.url();
+
+		// A whole load of the reader (a bookmark, in a second tab): no navigation
+		// to hold, so the ask opens over the reader; ALLOW reads it again.
+		await later.goto(at);
+		await laterVisit(later);
+		const tab = await context.newPage();
+		await tab.goto(reader);
+		await ready(tab);
+		await expect(tab.locator('[data-folder-ask]')).toBeVisible({ timeout: 30_000 });
+		await tab
+			.locator('[data-folder-ask]')
+			.getByRole('button', { name: 'ALLOW AND READ →' })
+			.click();
+		await drawn(tab);
+	});
+
+	test('refused on a later visit: the band, the next ▶ asks again, and RESCAN refuses rather than read nothing', async () => {
+		test.setTimeout(300_000);
+		const page = await context.newPage();
+		await page.goto('/');
+		await ready(page);
+		await fill(page);
+		await page.getByRole('button', { name: 'OPEN A FOLDER →' }).click();
+		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 60_000 });
+
+		await laterVisit(page);
+		await page.evaluate(() => localStorage.setItem('tsundoku-test-permission', 'denied'));
+		await openSeries(page, 'Paper Moths');
+		const at = page.url();
+		await chapterLink(page).click();
+		await page
+			.locator('[data-folder-ask]')
+			.getByRole('button', { name: 'ALLOW AND READ →' })
+			.click();
+		await expect(page.getByText('○ CHROME WASN’T ALLOWED TO READ COMICS')).toBeVisible();
+		expect(page.url()).toBe(at);
+		await expect(page.locator('[data-folder-row]')).toContainText('○ NOT ALLOWED THIS VISIT');
+
+		// The next ▶ asks again.
+		await chapterLink(page).click();
+		await expect(page.locator('[data-folder-ask]')).toBeVisible();
+		await page.locator('[data-folder-ask]').getByRole('button', { name: 'NOT NOW' }).click();
+
+		// A scan of a folder this visit cannot read refuses, saying why.
+		const answer = await page.evaluate(() =>
+			fetch('/api/scan', { method: 'POST' }).then((r) => r.json())
+		);
+		expect(answer).toMatchObject({ started: false });
+		expect(String(answer.message)).toContain('COMICS CAN’T BE READ IN THIS VISIT');
+		// And the chapters are all still there to read once it is allowed.
+		await page.evaluate(() => localStorage.setItem('tsundoku-test-permission', 'granted'));
+		await chapterLink(page).click();
+		await page
+			.locator('[data-folder-ask]')
+			.getByRole('button', { name: 'ALLOW AND READ →' })
+			.click();
+		await drawn(page);
+	});
+
+	test('REMOVE: keeping the series, then taking them out, and the same folder bringing them back', async () => {
+		test.setTimeout(300_000);
+		const page = await context.newPage();
+		await page.goto('/');
+		await ready(page);
+		await fill(page);
+		await page.getByRole('button', { name: 'OPEN A FOLDER →' }).click();
+		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 60_000 });
+		// Read a chapter to its first page: read state to bring back.
+		await openSeries(page, 'Lantern Bay');
+		await chapterLink(page).click();
+		await drawn(page);
+
+		await page.goto('/settings?section=library');
+		await ready(page);
+		const row = page.locator('[data-row="folder"]');
+		await expect(row).toContainText('Comics');
+		await expect(row).toContainText('3 SERIES');
+		await expect(page.locator('[data-row="not-read"]')).toContainText('3 files');
+
+		// Keep its series (the default).
+		await row.getByRole('button', { name: 'REMOVE' }).click();
+		const sheet = page.locator('[data-remove-folder]');
+		await expect(sheet.getByRole('radio', { name: /Keep its 3 series/ })).toBeChecked();
+		await sheet.getByRole('button', { name: 'REMOVE' }).click();
+		await expect(page.locator('[data-row="folder"]')).toHaveCount(0);
+		await page.goto('/');
+		await expect(page.getByText('Lantern Bay', { exact: true }).first()).toBeVisible();
+
+		// Chosen again (OPEN through SETTINGS' empty state is the library's), then taken out.
+		await page.evaluate(async () => {
+			const w = window as unknown as {
+				showDirectoryPicker: () => Promise<FileSystemDirectoryHandle>;
+			};
+			const handle = await w.showDirectoryPicker();
+			const relay = (window as unknown as { __tsundokuFolder: (m: unknown) => Promise<unknown> })
+				.__tsundokuFolder;
+			await relay({ op: 'give', name: handle.name, handle });
+			await fetch('/api/folder', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ op: 'choose', name: handle.name, way: 'kept' })
+			});
+		});
+		await page.goto('/settings?section=library');
+		await ready(page);
+		await page.locator('[data-row="folder"]').getByRole('button', { name: 'REMOVE' }).click();
+		await page
+			.locator('[data-remove-folder]')
+			.getByRole('radio', { name: /Take its 3 series out/ })
+			.check();
+		await page.locator('[data-remove-folder]').getByRole('button', { name: 'REMOVE' }).click();
+		await expect(page.locator('[data-row="folder"]')).toHaveCount(0);
+		await page.goto('/');
+		await ready(page);
+		await expect(page.getByText('Lantern Bay', { exact: true })).toHaveCount(0);
+
+		// The same folder again: the series are back, the chapter read as it was.
+		await page.getByRole('button', { name: 'OPEN A FOLDER →' }).click();
+		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 60_000 });
+		await openSeries(page, 'Lantern Bay');
+		await expect(page.locator('main')).toContainText(/CONTINUE|1 OF 2|PAGE 1/);
+	});
+});
+
+test.describe('only webkitdirectory: read from the folder, or copy it in', () => {
+	// Chromium with the picker taken away walks Safari's path; Firefox is itself.
+	test.beforeEach(async ({ page, browserName }) => {
+		if (browserName === 'chromium')
+			await page.addInitScript(() => {
+				delete (window as unknown as Record<string, unknown>).showDirectoryPicker;
+			});
+	});
+
+	async function pick(page: Page, path: string) {
+		await page.locator('[data-open-folder="pick"]').waitFor();
+		await page.locator('input[webkitdirectory]').first().setInputFiles(path);
+	}
+
+	test('READ FROM THE FOLDER, then a later visit chooses it again to read', async ({ page }) => {
+		test.setTimeout(300_000);
+		await page.goto('/');
+		await ready(page);
+		await expect(page.getByRole('button', { name: 'OPEN A FOLDER →' })).toBeVisible();
+		await pick(page, onDisk());
+		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 60_000 });
+		const choice = page.locator('[data-folder-choice]');
+		await expect(choice).toContainText('HOW TO READ COMICS');
+		await choice.getByRole('button', { name: 'READ FROM THE FOLDER' }).click();
+		await expect(choice).toHaveCount(0);
+
+		// This visit reads it.
+		await openSeries(page, 'Lantern Bay');
+		await chapterLink(page).click();
+		await drawn(page);
+
+		// A later visit (a reload: the tab's Files are gone with it).
+		await page.goto('/');
+		await page.reload();
+		await ready(page);
+		await expect(page.locator('[data-folder-row]')).toContainText('○ CHOOSE IT AGAIN TO READ');
+		await openSeries(page, 'Lantern Bay');
+		await chapterLink(page).click();
+		const ask = page.locator('[data-folder-ask]');
+		await expect(ask).toContainText('Choose the folder Comics again to read.');
+		await page.locator('input[webkitdirectory]').last().setInputFiles(onDisk());
+		await expect(page).toHaveURL(/\/read\/\d+/);
+		await drawn(page);
+	});
+
+	/** The browser's share, stubbed to `quota` bytes with nothing used. */
+	const shareOf = (page: Page, quota: number) =>
+		page.addInitScript((q) => {
+			navigator.storage.estimate = async () => ({ quota: q, usage: 0 });
+		}, quota);
+
+	test('COPY IN is offered with its size when the folder fits the share', async ({ page }) => {
+		test.setTimeout(300_000);
+		await shareOf(page, 1_000_000_000);
+		await page.goto('/');
+		await ready(page);
+		await pick(page, onDisk());
+		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 60_000 });
+		const choice = page.locator('[data-folder-choice]');
+		await expect(choice).toContainText('GRANTS THIS SITE ABOUT 1 GB');
+		await choice.getByRole('button', { name: /^COPY IN · / }).click();
+		// Copied whole, then read from the copy: no pick on a later visit.
+		await expect(page.locator('[data-folder-row]')).toContainText(/READ (JUST NOW|\d+ MIN AGO)/, {
+			timeout: 60_000
+		});
+		await page.reload();
+		await ready(page);
+		await expect(page.locator('[data-folder-row]')).not.toContainText('CHOOSE IT AGAIN');
+		await openSeries(page, 'Glass Orchard');
+		await chapterLink(page).click();
+		await expect(page.locator('[data-folder-ask]')).toHaveCount(0);
+		await drawn(page);
+	});
+
+	test('COPY IN is not offered when the folder does not fit', async ({ page }) => {
+		test.setTimeout(300_000);
+		await shareOf(page, 10);
+		await page.goto('/');
+		await ready(page);
+		await pick(page, onDisk());
+		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 60_000 });
+		const choice = page.locator('[data-folder-choice]');
+		await expect(choice).toContainText('MORE THAN THE ABOUT 10 B THIS BROWSER GRANTS');
+		await expect(choice.getByRole('button', { name: /^COPY IN/ })).toHaveCount(0);
+		// READ FROM THE FOLDER is still there, the default.
+		await expect(choice.getByRole('button', { name: 'READ FROM THE FOLDER' })).toBeVisible();
+	});
+
+	test('the share running out: stopped whole, UNDO ALL and KEEP THE N', async ({ page }) => {
+		test.setTimeout(300_000);
+		await shareOf(page, 1_000_000_000);
+		await page.goto('/');
+		await ready(page);
+		await pick(page, onDisk());
+		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 60_000 });
+		// The worker's writes refuse after the third file, as a full share does.
+		const worker = await serverWorker(page);
+		await worker.evaluate(() => {
+			const proto = (
+				globalThis as unknown as {
+					FileSystemSyncAccessHandle: { prototype: Record<string, unknown> };
+				}
+			).FileSystemSyncAccessHandle.prototype;
+			const write = proto.write as (...a: unknown[]) => number;
+			let files = 0;
+			const flush = proto.flush as (...a: unknown[]) => void;
+			proto.flush = function (this: unknown, ...a: unknown[]) {
+				files += 1;
+				return flush.apply(this, a);
+			};
+			proto.write = function (this: unknown, ...a: unknown[]) {
+				if (files >= 3) throw new DOMException('the share is full', 'QuotaExceededError');
+				return write.apply(this, a);
+			};
+		});
+		await page
+			.locator('[data-folder-choice]')
+			.getByRole('button', { name: /^COPY IN · / })
+			.click();
+		await expect(page.getByText('○ COPYING STOPPED · THIS BROWSER’S SHARE IS FULL')).toBeVisible({
+			timeout: 60_000
+		});
+		await expect(page.getByText(/3 OF \d+ FILES COPIED/)).toBeVisible();
+		await expect(page.getByText(/NOT COPIED · \d+ FILES/).first()).toBeVisible();
+		await page.getByRole('button', { name: 'UNDO ALL' }).click();
+		await expect(page.getByText('○ COPYING STOPPED · THIS BROWSER’S SHARE IS FULL')).toHaveCount(0);
+		// Nothing of the copy is left in the browser's storage.
+		const left = await page.evaluate(async () => {
+			const root = await navigator.storage.getDirectory();
+			try {
+				const all = await root.getDirectoryHandle('tsundoku-folder');
+				const names: string[] = [];
+				// @ts-expect-error entries() is on every OPFS browser
+				for await (const [n] of all.entries()) names.push(n);
+				return names;
+			} catch {
+				return [];
+			}
+		});
+		expect(left).toEqual([]);
+	});
+});
+
+test.describe('a phone: open your own files', () => {
+	test.skip(
+		({ browserName }) => browserName !== 'chromium',
+		'Firefox has no isMobile to emulate a phone with'
+	);
+	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+	test('OPEN FILES copies them in and reads them, saying a whole folder works on a computer', async ({
+		page
+	}) => {
+		test.setTimeout(300_000);
+		await page.goto('/');
+		await ready(page);
+		const open = page.locator('[data-open-folder="files"]');
+		await expect(open).toContainText('OPEN FILES →');
+		await expect(open).toContainText('A WHOLE FOLDER · OPEN');
+		const dir = mkdtempSync(join(scratch, 'phone-'));
+		const files = [
+			'Night Ferry v01.cbz',
+			'Night Ferry v02.cbz',
+			'Glass Orchard 1.cbz',
+			'Old.cbr'
+		].map((n) => {
+			writeFileSync(join(dir, n), n.endsWith('.cbr') ? Buffer.from('Rar!') : cbz(2));
+			return join(dir, n);
+		});
+		await page.locator('[data-open-files]').setInputFiles(files);
+		await expect(page.getByText('✓ 2 SERIES · 1 FILE NOT READ')).toBeVisible({ timeout: 60_000 });
+		await openSeries(page, 'Night Ferry');
+		await chapterLink(page).click();
+		await drawn(page);
+	});
+});

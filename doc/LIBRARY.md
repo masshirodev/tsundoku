@@ -1127,6 +1127,13 @@ a running scan) and `tests/library-layout.e2e.ts`.
   question), `POST /api/scan` (the sync timer's and a script's endpoint, no
   screen), and the scans that follow on their own (`engine/run.ts` after a
   download, a backup's import through `runQueued`).
+- **The web edition** reaches the same `startScan` from each of these, which
+  hands over to the picked folder (`startPickedScan`), and adds two of its own
+  that do not ask, because reading the folder is what the press is for: OPEN
+  A FOLDER → on GET STARTED and SETTINGS' FOLDER row's RESCAN (both
+  `POST /api/scan`), and a copy finished whole ([`WEB-FOLDER.md`](WEB-FOLDER.md)).
+  RESCAN's confirm is also the tap that asks Chrome again, when the folder
+  waits on it.
 
 **MORE's RESCAN** is the sidebar's, not a second one. The row sits between
 HELP and IMPORT LOG, as the sidebar keeps it beside IMPORT LOG, on the phone,
@@ -1172,6 +1179,13 @@ A backup can also be uploaded from the browser on IMPORT A BACKUP
 ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md)). A `Mihon/` with no backup in it is
 no source. With none of them present, it says where it looked. Development
 runs on `yarn run seed`'s sample titles unless you import.
+
+**In the web edition** a scan reads the folder the reader picked, mounted at
+`/folders/<its name>`, by that folder's own sources (Hentoid, Mihon's
+downloads layout, EPUB at any depth, and a plain folder of comics; each file
+claimed by one) and refuses, saying why, while this visit cannot read it
+([`WEB-FOLDER.md`](WEB-FOLDER.md), "The scan"). Its end names every file it did
+not read (NOT READ), in place of IMPORT FINISHED.
 
 ## The rest of the screen
 

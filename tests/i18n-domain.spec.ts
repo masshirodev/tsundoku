@@ -194,4 +194,55 @@ describe('in Portuguese', () => {
 			b: 'AINDA FALTA · 06 ADICIONAR À SUA BIBLIOTECA'
 		});
 	});
+
+	it('the web edition’s GET STARTED and its folder speak it, plurals and all', async () => {
+		overwriteGetLocale(() => 'pt-BR');
+		const { doneLine, folderView, readWhen } = await import('../src/lib/web/folder-view');
+		const none = {
+			repositories: 0,
+			installed: 0,
+			series: 0,
+			phones: 0,
+			records: 0,
+			added: 0,
+			queued: 0,
+			downloaded: 0
+		};
+		const v = startView(none, [], true);
+		expect(countLine(v)).toBe('0 DE 1');
+		expect(v.parts.map((p) => p.name)).toEqual([
+			'SEUS ARQUIVOS',
+			'TAMBÉM: FONTES NA WEB · OPCIONAL'
+		]);
+		expect(v.steps[0].title).toBe('Abrir uma pasta');
+		expect(startView({ ...none, series: 1 }, [], true).steps[0].meta).toBe(
+			'FEITO · 1 SÉRIE DA PASTA'
+		);
+		expect(startView({ ...none, series: 2 }, [], true).steps[0].meta).toBe(
+			'FEITO · 2 SÉRIES DA PASTA'
+		);
+		const f = (series: number, notRead: number) =>
+			folderView({
+				record: {
+					name: 'Quadrinhos',
+					way: 'kept',
+					addedAt: 0,
+					readAt: 0,
+					series,
+					files: 1,
+					bytes: 1,
+					notRead: Array.from({ length: notRead }, (_, i) => ({
+						path: `${i}.cbr`,
+						why: 'cbr' as const
+					}))
+				},
+				state: { name: 'Quadrinhos', readable: true, why: null },
+				copy: null,
+				inFolder: false
+			});
+		expect(doneLine(f(1, 1))).toBe('✓ 1 SÉRIE · 1 ARQUIVO NÃO LIDO');
+		expect(doneLine(f(1234, 3))).toBe('✓ 1.234 SÉRIES · 3 ARQUIVOS NÃO LIDOS');
+		expect(readWhen(0, 2 * 3_600_000)).toBe('LIDA HÁ 2 HORAS');
+		expect(readWhen(0, 3_600_000)).toBe('LIDA HÁ 1 HORA');
+	});
 });

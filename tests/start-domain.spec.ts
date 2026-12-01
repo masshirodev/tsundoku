@@ -291,3 +291,66 @@ describe('the way back', () => {
 		});
 	});
 });
+
+/**
+ * The web edition's GET STARTED (doc/ONBOARDING.md, "The web edition"; the
+ * handoff's note n1): one step of its own files, then the sources on the web,
+ * optional and folded. The self-hosted seven above are untouched: `web` is a
+ * parameter, false unless given.
+ */
+describe('the web edition’s steps', () => {
+	it('part one is the folder, alone; part two the four web steps, in order; no phone, no download', () => {
+		const v = startView(none, [], true);
+		expect(v.web).toBe(true);
+		expect(v.steps.map((s) => [s.n, s.id, s.state])).toEqual([
+			['01', 'library', 'todo'],
+			['02', 'repo', 'todo'],
+			['03', 'ext', 'blocked'],
+			['04', 'find', 'blocked'],
+			['05', 'add', 'blocked']
+		]);
+		expect(v.parts.map((p) => [p.id, p.name, p.steps.map((s) => s.id), p.folds])).toEqual([
+			['setup', 'YOUR FILES', ['library'], false],
+			['read', 'ALSO: SOURCES ON THE WEB · OPTIONAL', ['repo', 'ext', 'find', 'add'], true]
+		]);
+		expect(v.steps[0].title).toBe('Open a folder');
+		expect(v.steps.every((s) => !s.optional)).toBe(true);
+	});
+
+	it('counts part one only: 0 OF 1, then 1 OF 1, whatever part two holds', () => {
+		expect(countLine(startView(none, [], true))).toBe('0 OF 1');
+		expect(countLine(startView({ ...none, repositories: 3 }, [], true))).toBe('0 OF 1');
+		const read = startView({ ...none, series: 212 }, [], true);
+		expect(countLine(read)).toBe('1 OF 1');
+		expect(read.steps[0].meta).toBe('DONE · 212 SERIES FROM THE FOLDER');
+		// The list keeps its place in the sidebar until part two is done or skipped too.
+		expect(read.finished).toBe(false);
+		expect(startView({ ...setUp, series: 1, records: 1, added: 1 }, [], true).finished).toBe(true);
+	});
+
+	it('opens its own files first, and the head stays YOUR FILES', () => {
+		const v = startView({ ...none, repositories: 1, installed: 1 }, [], true);
+		expect(firstOpen(v)).toBe('library');
+		expect(readLeads(v)).toBe(false);
+		expect(firstOpen(startView({ ...none, series: 1 }, [], true))).toBeNull();
+	});
+
+	it('a skip takes what waits on it, as the self-hosted list does', () => {
+		const v = startView(none, ['repo'], true);
+		expect(v.steps.map((s) => [s.id, s.state, s.with])).toEqual([
+			['library', 'todo', null],
+			['repo', 'skipped', null],
+			['ext', 'skipped', 'repo'],
+			['find', 'skipped', 'repo'],
+			['add', 'skipped', 'repo']
+		]);
+		// A self-hosted skip of a step the web edition has not is no skip here.
+		expect(startView(none, ['phone', 'download'], true).skipped).toBe(0);
+	});
+
+	it('leaves the self-hosted view exactly as it was', () => {
+		expect(startView(setUp, ['phone'])).toEqual(startView(setUp, ['phone'], false));
+		expect(startView(setUp, []).web).toBeUndefined();
+		expect(startView(none, []).steps).toHaveLength(7);
+	});
+});

@@ -1011,5 +1011,298 @@
 	"own_network_declined": "YOU SAID NO IN THIS TAB · RELOAD THE PAGE TO BE ASKED AGAIN",
 	"own_network_busy": "THE FETCHER IS ALREADY ASKING YOU · ANSWER ITS WINDOW FIRST",
 	"own_network_no_press": "PRESS ALLOW AGAIN",
-	"own_network_no_fetcher": "THE FETCHER DIDN'T ANSWER · CHECK IT IS INSTALLED AND UP TO DATE"
+	"own_network_no_fetcher": "THE FETCHER DIDN'T ANSWER · CHECK IT IS INSTALLED AND UP TO DATE",
+	"folder_row_label": "Folder {name}",
+	"folder_state_read_now": "READ JUST NOW",
+	"folder_state_read_min": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "READ {n} MIN AGO",
+				"countPlural=*": "READ {n} MIN AGO"
+			}
+		}
+	],
+	"folder_state_read_hours": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "READ {n} HOUR AGO",
+				"countPlural=*": "READ {n} HOURS AGO"
+			}
+		}
+	],
+	"folder_state_read_days": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "READ {n} DAY AGO",
+				"countPlural=*": "READ {n} DAYS AGO"
+			}
+		}
+	],
+	"folder_state_never": "NOT READ YET",
+	"folder_state_ask": "○ ASKED ON THE FIRST ▶ OF A VISIT",
+	"folder_state_moved": "○ NOT FOUND · CHOOSE IT AGAIN",
+	"folder_state_refused": "○ NOT ALLOWED THIS VISIT",
+	"folder_state_choose": "○ CHOOSE IT AGAIN TO READ",
+	"folder_state_reading": "READING THE FOLDER…",
+	"folder_ask_title": "READ FROM {name}",
+	"folder_ask_kept_h": "{browser} asks before tsundoku reads the folder again.",
+	"folder_ask_kept_p": "Once a visit, and only to open a chapter: the library, its covers and what you’ve read are already here. Press ALLOW and {browser} shows its own question; answer it, and the chapter opens.",
+	"folder_ask_kept_note": "IF {browser} OFFERS “ALLOW ON EVERY VISIT”, THIS ISN’T ASKED AGAIN",
+	"folder_not_now": "NOT NOW",
+	"folder_allow_read": "ALLOW AND READ →",
+	"folder_ask_pick_h": "Choose the folder {name} again to read.",
+	"folder_ask_pick_p": "{browser} doesn’t keep a folder between visits. Choose the same folder and the chapter opens where you left it; nothing is read again unless it changed.",
+	"folder_ask_pick_note": "OR COPY IT INTO {browser} ONCE · {size} · THEN NO PICK",
+	"folder_copy_instead": "COPY IN INSTEAD",
+	"folder_choose_name": "CHOOSE {name} →",
+	"folder_wrong_folder": "THAT WAS {picked}, NOT {name} · CHOOSE {name}",
+	"folder_not_same": "{name} HOLDS NONE OF THE LIBRARY’S SERIES · CHOOSE THE SAME FOLDER",
+	"folder_moved_title": "○ {name} ISN’T WHERE IT WAS",
+	"folder_moved_detail": "MOVED OR RENAMED ON THIS COMPUTER · THE LIBRARY STAYS · CHAPTERS FROM IT WON’T OPEN UNTIL IT’S CHOSEN AGAIN",
+	"folder_choose_again": "CHOOSE IT AGAIN →",
+	"folder_refused_title": "○ {browser} WASN’T ALLOWED TO READ {name}",
+	"folder_refused_detail": "CHAPTERS FROM IT WON’T OPEN · THE NEXT ▶ ASKS AGAIN · BLOCKED FOR GOOD: OPEN THE SITE’S SETTINGS BESIDE THE ADDRESS, THEN ASK AGAIN",
+	"folder_ask_again": "ASK AGAIN",
+	"folder_failed": "THE FOLDER COULDN’T BE READ · {why}",
+	"folder_done_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "✓ {n} SERIES",
+				"countPlural=*": "✓ {n} SERIES"
+			}
+		}
+	],
+	"folder_done_not_read": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FILE NOT READ",
+				"countPlural=*": "{n} FILES NOT READ"
+			}
+		}
+	],
+	"folder_done_files": [
+		{
+			"declarations": ["input count", "input n", "input name", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{name} · {n} FILE READ",
+				"countPlural=*": "{name} · {n} FILES READ"
+			}
+		}
+	],
+	"folder_show_not_read": "SHOW THE {n} →",
+	"folder_not_read_title": [
+		{
+			"declarations": ["input count", "input n", "input name", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FILE NOT READ · {name}",
+				"countPlural=*": "{n} FILES NOT READ · {name}"
+			}
+		}
+	],
+	"folder_not_read_again": "TRIED AGAIN AT EACH RESCAN",
+	"folder_why_cbr": "CBR · NOT READ YET",
+	"folder_why_pdf": "PDF · NOT READ YET",
+	"folder_why_cb7": "7Z · NOT READ YET",
+	"folder_why_broken": "THE ARCHIVE ENDS EARLY · COPY IT AGAIN",
+	"folder_why_backup": "MIHON BACKUP · NOT READ IN THE BROWSER YET",
+	"folder_not_read_foot": "CBR AND PDF AREN’T READ YET · A CBZ SAVED AS ZIP OR WITH IMAGES IN FOLDERS IS FINE",
+	"folder_close": "CLOSE",
+	"folder_choice_title": "HOW TO READ {name}",
+	"folder_choice_detail": "READ IN THIS TAB · {browser} CAN’T KEEP THE FOLDER, SO SAY HOW TO OPEN IT NEXT TIME",
+	"folder_read_from": "READ FROM THE FOLDER",
+	"folder_read_from_p": "Nothing is copied. The library, its covers and what you’ve read stay here. On a later visit, choose the folder again to open a chapter: one pick per visit.",
+	"folder_read_from_meta": "0 GB OF THIS COMPUTER’S DISK · ONE PICK EACH VISIT",
+	"folder_copy_into": "COPY IT INTO {browser}",
+	"folder_copy_into_p": "Every file is copied into {browser}’s storage for this site. Chapters open offline, with no pick, and the folder can move or go. Removing it here frees the space.",
+	"folder_copy_meta": "{size} · {browser} GRANTS THIS SITE ABOUT {quota} · {free} FREE AFTER",
+	"folder_copy_in": "COPY IN · {size}",
+	"folder_copy_no_fit": "{size} · MORE THAN THE ABOUT {quota} THIS BROWSER GRANTS · ONLY READ FROM",
+	"folder_choice_foot": "A FOLDER LARGER THAN THE SHARE CAN ONLY BE READ FROM · CHANGE IT LATER IN SETTINGS › 05 — LIBRARY",
+	"folder_share_unmeasured": "THIS BROWSER’S SHARE IS NOT MEASURED YET",
+	"folder_copying": "COPYING IN · {done} OF {total} FILES",
+	"folder_still_to_copy": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "STILL TO COPY · {n} FILE",
+				"countPlural=*": "STILL TO COPY · {n} FILES"
+			}
+		}
+	],
+	"folder_full_title": "○ COPYING STOPPED · THIS BROWSER’S SHARE IS FULL",
+	"folder_full_detail": "{done} OF {total} FILES COPIED · {used} OF ABOUT {quota} · {left} FILES NOT COPIED, NOTHING OF THEM KEPT HALF-WAY",
+	"folder_undo_all": "UNDO ALL",
+	"folder_keep_n": "KEEP THE {n}",
+	"folder_not_copied": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "NOT COPIED · {n} FILE",
+				"countPlural=*": "NOT COPIED · {n} FILES"
+			}
+		}
+	],
+	"folder_full_foot": "FREE SPACE BY REMOVING SERIES, OR READ THE REST FROM A COMPUTER",
+	"folder_more": "+ {n} MORE",
+	"folder_copy_failed": "○ COPYING STOPPED · {why}",
+	"start_web_title": "Your own comics and books, read here.",
+	"start_web_lede": "tsundoku reads a folder on this computer in this tab: no account, nothing installed, nothing uploaded. Sources on the web are optional, and come after.",
+	"start_web_lede_files": "tsundoku opens files from this device in this tab: no account, nothing installed, nothing uploaded. Sources on the web are optional, and come after.",
+	"start_part_files": "YOUR FILES",
+	"start_part_files_title": "Your own files",
+	"start_part_web": "ALSO: SOURCES ON THE WEB · OPTIONAL",
+	"start_part_web_title": "Read from sites, through extensions",
+	"start_title_folder": "Open a folder",
+	"start_title_files": "Open your own files",
+	"start_meta_todo_folder": "COMICS AND BOOKS ON THIS COMPUTER · KEPT BY {browser}",
+	"start_meta_todo_folder_pick": "COMICS AND BOOKS ON THIS COMPUTER · READ IN THIS TAB",
+	"start_meta_todo_files": "CBZ · EPUB · COPIED INTO THIS BROWSER",
+	"start_meta_done_folder": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "DONE · {n} SERIES FROM THE FOLDER",
+				"countPlural=*": "DONE · {n} SERIES FROM THE FOLDER"
+			}
+		}
+	],
+	"start_part_web_line": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} STEP",
+				"countPlural=*": "{n} STEPS"
+			}
+		}
+	],
+	"start_fold_folder": "folder",
+	"folder_open_p_kept": "Choose the folder your comics or books are in. tsundoku reads it in this tab, and nothing is uploaded. {browser} keeps the folder: next visit the library is here, and RESCAN reads the folder again.",
+	"folder_open_p_pick": "Choose the folder your comics or books are in. tsundoku reads it in this tab, and nothing is uploaded. After the scan, say how {browser} opens it next time.",
+	"folder_open_p_files": "This device’s browser opens files, not a folder. Choose CBZ or EPUB files and they are copied into this browser, so they open offline. Nothing is uploaded.",
+	"folder_holds": "WHAT A FOLDER CAN HOLD",
+	"folder_holds_files": "WHAT OPENS",
+	"folder_holds_plain": "A folder per series, with CBZ files or folders of images inside",
+	"folder_holds_mihon": "Mihon’s downloads · Source (EN) / Series / Chapter.cbz",
+	"folder_holds_hentoid": "Hentoid’s folder · .Hentoid",
+	"folder_holds_epub": "EPUB, at any depth",
+	"folder_holds_cbz": "CBZ · one per chapter or volume",
+	"folder_holds_epub_files": "EPUB",
+	"folder_holds_not": "CBR · PDF",
+	"folder_holds_read": "READ",
+	"folder_holds_not_yet": "NOT YET · LISTED, NOT READ",
+	"folder_open": "OPEN A FOLDER →",
+	"folder_open_files": "OPEN FILES →",
+	"folder_open_note_kept": "{browser} ASKS ONCE TO LET {host} VIEW THE FOLDER · NOTHING IS WRITTEN TO IT",
+	"folder_open_note_pick": "THE FOLDER IS READ IN THIS TAB · NOTHING IS WRITTEN TO IT",
+	"folder_share_none": "COPIED IN · THIS BROWSER GRANTS ABOUT {quota} · NONE USED YET",
+	"folder_share_used": "COPIED IN · {used} OF ABOUT {quota} USED",
+	"folder_share_unknown": "COPIED IN · THIS BROWSER’S SHARE IS NOT MEASURED YET",
+	"folder_whole_folder": "A WHOLE FOLDER · OPEN {host} ON A COMPUTER, IN CHROME OR EDGE",
+	"folder_reading": "READING THE FOLDER…",
+	"settings_folder": "FOLDER",
+	"settings_files_row": "FILES",
+	"settings_not_read": "NOT READ",
+	"folder_meta_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIES",
+				"countPlural=*": "{n} SERIES"
+			}
+		}
+	],
+	"folder_meta_files": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FILE",
+				"countPlural=*": "{n} FILES"
+			}
+		}
+	],
+	"folder_meta_kept": "KEPT BY {browser} · ASKED ONCE A VISIT",
+	"folder_meta_pick": "CHOSEN AGAIN EACH VISIT",
+	"folder_meta_copy": "COPIED INTO THIS BROWSER",
+	"folder_files_name": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} file, copied in",
+				"countPlural=*": "{n} files, copied in"
+			}
+		}
+	],
+	"folder_meta_share": "{used} OF ABOUT {quota}",
+	"folder_meta_added_days": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "ADDED {n} DAY AGO",
+				"countPlural=*": "ADDED {n} DAYS AGO"
+			}
+		}
+	],
+	"folder_meta_added_today": "ADDED TODAY",
+	"folder_change": "CHANGE",
+	"folder_remove": "REMOVE",
+	"folder_add": "ADD",
+	"folder_show": "SHOW →",
+	"folder_not_read_name": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} file",
+				"countPlural=*": "{n} files"
+			}
+		}
+	],
+	"folder_not_read_none": "None",
+	"folder_not_read_all": "EVERY FILE CHOSEN WAS READ",
+	"folder_tablet_note": "A tablet’s browser opens files, not a folder, so what was chosen is copied in. REMOVE frees the space and asks the same as on a computer: keep the series, or take them out.",
+	"folder_remove_title": "REMOVE THE FOLDER {name}?",
+	"folder_remove_lede": "tsundoku stops reading it. The files on this computer aren’t touched. What you’ve read, ratings and shelves stay either way.",
+	"folder_remove_keep": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Keep its {n} series",
+				"countPlural=*": "Keep its {n} series"
+			}
+		}
+	],
+	"folder_remove_keep_p": "Covers, what you’ve read, ratings and shelves stay in the library. A chapter won’t open until a folder holding it is chosen again.",
+	"folder_remove_out": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Take its {n} series out",
+				"countPlural=*": "Take its {n} series out"
+			}
+		}
+	],
+	"folder_remove_out_p": "They leave the library. What you’ve read, ratings and shelves are remembered, so choosing the folder again brings them back as they were.",
+	"folder_cancel": "CANCEL"
 }

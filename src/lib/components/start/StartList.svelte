@@ -17,6 +17,7 @@
 	import { trail } from '$lib/start-trail.svelte';
 	import { m } from '$lib/paraglide/messages';
 	import { num, upper } from '$lib/i18n/format';
+	import OpenFolder from '$lib/components/web/OpenFolder.svelte';
 
 	/**
 	 * GET STARTED's seven steps in two parts (doc/ONBOARDING.md): on
@@ -105,8 +106,8 @@
 		</div>
 		<div class="rows">
 			{#if p.folds && !unfolded[p.id]}
-				<div class="sum done" data-part={p.id}>
-					<div class="st-box"><div class="num">✓</div></div>
+				<div class="sum" class:done={p.finished} data-part={p.id}>
+					<div class="st-box"><div class="num">{p.finished ? '✓' : '+'}</div></div>
 					<div class="st-text">
 						<div class="st-title">{p.title}</div>
 						<div class="st-meta">
@@ -127,7 +128,14 @@
 							</div>
 							<div class="st-text">
 								<div class="st-title">
-									{s.title}{#if s.optional}<span class="opt">{m.start_optional()}</span>{/if}
+									{#if view.web && s.id === 'library'}
+										<!-- A phone or a tablet opens files, a computer a folder: by CSS, so the first paint is right. -->
+										<span class="on-computer">{m.start_title_folder()}</span><span class="on-touch"
+											>{m.start_title_files()}</span
+										>
+									{:else}
+										{s.title}{#if s.optional}<span class="opt">{m.start_optional()}</span>{/if}
+									{/if}
 								</div>
 								<div class="st-meta">
 									<span class="long">{metaOf(s)}</span><span class="short">{s.short}</span>
@@ -244,6 +252,9 @@
 			<a class="btn primary" href={TRAIL.ext!.href} onclick={go('ext')}>{m.start_ext_go()}</a>
 			<span class="tick-note">{m.start_ticks_ext()}</span>
 		</div>
+	{:else if id === 'library' && view.web}
+		<!-- The web edition: a folder on this computer, or files on a phone (doc/WEB-FOLDER.md). -->
+		<OpenFolder />
 	{:else if id === 'library'}
 		<!-- The three backups first, IMPORT A BACKUP on the one that is read
 		     today; Aniyomi and LNReader stay NOT YET until their importers land.
@@ -1056,6 +1067,17 @@
 		}
 		.go-row .btn.primary {
 			align-self: stretch;
+		}
+	}
+	.on-touch {
+		display: none;
+	}
+	@media (pointer: coarse) and (hover: none) {
+		.on-computer {
+			display: none;
+		}
+		.on-touch {
+			display: inline;
 		}
 	}
 </style>

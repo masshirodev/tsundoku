@@ -178,6 +178,24 @@ follows reveal. On a TV the row says _From the computer or a phone_ and has no
 button and nothing to focus: the TV never imports. It is a catalogue row of
 type `account` (`src/lib/settings/catalog.ts`), drawn by the page itself.
 
+**In the web edition**, beside KEPT and CLEARED BY, the folder the library
+reads ([`WEB-FOLDER.md`](WEB-FOLDER.md); handoff `web-edition-folder`,
+Settings-Desktop, Settings-Remove-Desktop, Settings-Tablet), drawn by the page
+in the web edition only, with no catalogue row:
+
+- **FOLDER**: its name, then `READ 2 HOURS AGO · 212 SERIES · 3,960 FILES ·
+KEPT BY CHROME · ASKED ONCE A VISIT` (or `CHOSEN AGAIN EACH VISIT`, or
+  `COPIED INTO THIS BROWSER`), with RESCAN, CHANGE (a kept folder) and REMOVE.
+- **FILES** in its place on a phone or tablet: `48 files, copied in`, then
+  `3.2 GB OF ABOUT 10 GB · 31 SERIES · ADDED 2 DAYS AGO`, with ADD and REMOVE,
+  and a line saying why a tablet copies rather than reads.
+- **NOT READ**: how many files the last scan did not read, by why, `TRIED
+AGAIN AT EACH RESCAN`, with SHOW →; or `None · EVERY FILE CHOSEN WAS READ`.
+
+REMOVE asks: keep its series (the default) or take them out, remembered by
+key so the same folder brings them back as they were. The files on the
+computer are never touched, and a copy in the browser is deleted.
+
 ## 06 — Catalogues
 
 TMDB's key, the AniList and MAL sign-ins, and Ranobe's row

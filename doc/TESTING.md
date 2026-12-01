@@ -129,6 +129,19 @@ them.
   checkout tests another's build.
 - **No seeded database, token or engine**: the library starts empty in the
   browser, and nothing reaches a source.
+- **A folder of the reader's own** (`web/tests/folder.e2e.ts`,
+  [`WEB-FOLDER.md`](WEB-FOLDER.md)): the native picker cannot be driven, so
+  Chromium's `showDirectoryPicker` answers a folder of the site's own OPFS the
+  test filled, its permissions wrapped per case on the page (an init script)
+  and in the server worker (the worker's own `evaluate`); Firefox, and
+  Chromium with the picker taken away (Safari's path), get the folder by
+  `setInputFiles` on the `webkitdirectory` input, from a tree under the
+  worktree's `temp/`; a phone is Chromium with touch and no hover. A handle
+  kept in IndexedDB crashes Chromium's off-the-record contexts when it is read
+  back, so the kept-folder cases make a persistent context of their own. A
+  page counts as read only once its image has drawn (`naturalWidth`).
+  Unit specs beside it: `tests/web/fs.spec.ts`, `tests/web/zlib.spec.ts`,
+  `tests/web/mount.spec.ts`, `tests/web/folder-view.spec.ts`.
 
 Run it when `web/`, `src/service-worker.ts`, `src/lib/web/`, `vite.config.ts`
 or the forms change, and before a web edition card closes. About two minutes,
