@@ -482,21 +482,30 @@ very next pass asks for it) and the ordinary seven days (the refresh asks
 every entry again and rewrites the record, so a season answering again is
 read then, and not before). A link whose stored format is another kind's is
 never asked at all. The comics' request of ten is re-asked one at a time the
-same way, so one dead link doesn't cost the other nine theirs; the dead one
-stays due, as an anime's dead `first` does.
+same way, so one dead link doesn't cost the other nine theirs. A comic whose
+entry AniList answered nothing for, and whose row holds no graph for that
+link, is recorded as `{ "nodes": {}, "unanswered": [<its id>] }` with
+`fetched_at`, so it waits the seven days as an anime's dead middle season
+does, and draws no OTHER FORMS meanwhile; a relink is another id, which the
+record does not name, so it is asked at the next pass. A request that threw
+(AniList down for a minute, a 400) records nothing and only moves `tried_at`,
+so no comic waits a week on an outage. A comic whose old graph for its link
+is still there keeps that graph and stays due, as an anime's dead `first`
+does, which is still asked on every pass.
 
 **The table** is `series_relations` (migration 73), one row a series, gone
 with the series (`ON DELETE CASCADE`):
 
-| Column       | What it is                                                                               |
-| ------------ | ---------------------------------------------------------------------------------------- |
-| `series_id`  | The series. Primary key.                                                                 |
-| `graph`      | JSON `RelGraph` (`src/lib/library/seasons-around.ts`); NULL until a walk first succeeds. |
-| `fetched_at` | When `graph` was last written; NULL exactly when `graph` is (a CHECK).                   |
-| `tried_at`   | When the pass last asked, which a failed ask moves without touching `graph`.             |
+| Column       | What it is                                                                                                                                                     |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `series_id`  | The series. Primary key.                                                                                                                                       |
+| `graph`      | JSON `RelGraph` (`src/lib/library/seasons-around.ts`); NULL until a walk first succeeds, or (a comic) until AniList first answers its link, even with nothing. |
+| `fetched_at` | When `graph` was last written; NULL exactly when `graph` is (a CHECK).                                                                                         |
+| `tried_at`   | When the pass last asked, which a failed ask moves without touching `graph`.                                                                                   |
 
 `RelGraph` is `{ nodes: { "<anilist id>": RelNode }, unanswered?: number[] }`
-(`unanswered` above, absent when empty), and a `RelNode` is
+(`unanswered` above, absent when empty; a dead comic's row is `nodes` empty
+and its own id in `unanswered`), and a `RelNode` is
 what an edge's `node` answers: `id`, `type` (`ANIME`), `format`, `status`,
 `episodes`, `year` (`startDate.year`), `title { english romaji native }`, and
 `edges: [{ type, id }]`, AniList's `relationType` and the other entry's id,
@@ -621,7 +630,7 @@ pass is still running.
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **AniList unreachable or down**               | Down means the network failed, three 429s, any 5xx, a 403, or a body that isn't JSON (`Unreachable`, `AnilistDown`). The pass stops and nothing is stamped, so it costs no series its turn: when AniList answers, the next tick gets graphs. One line the first time, none after until a pass gets through, no faster retry. A 400, or a 200 with an `errors` array, is about the request, so it still counts against the series. A 403 was never seen; it is here because a token-less request for public ids has nothing to forbid. |
 | **A 429**                                     | The pass waits as long as it says (`post`), up to three tries; then it counts as unreachable. A tick during the wait does nothing.                                                                                                                                                                                                                                                                                                                                                                                                    |
-| **A series AniList can't answer**             | `tried_at` moves and it waits a day (`RELATIONS_RETRY_MS`) instead of being asked every ten minutes for good, and takes no turn from the rest. A link made since the failed ask ends the wait at once. A pass of `refreshLinks` ignores the wait.                                                                                                                                                                                                                                                                                     |
+| **A series AniList can't answer**             | An anime: `tried_at` moves and it waits a day (`RELATIONS_RETRY_MS`) instead of being asked every ten minutes for good, and takes no turn from the rest. A comic AniList answers nothing for is recorded as such and waits seven days (`RELATIONS_STALE_MS`), from `refreshLinks` too; one whose ask threw waits the day. A link made since the failed ask ends the wait at once. A pass of `refreshLinks` ignores the day's wait.                                                                                                    |
 | **`TSUNDOKU_ANILIST=off`** (every e2e server) | No timer at all: no request, no line, and no write.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | **`TSUNDOKU_ANILIST_URL`** (a stand-in)       | No timer unless `TSUNDOKU_RELATIONS_FILL_MS` asks for one; that value is honoured nowhere else, and an installer drops the stand-in's address, so a real install keeps ten minutes.                                                                                                                                                                                                                                                                                                                                                   |
 | **A link pass, in any process**               | `refreshLinks` (an import, `yarn run links`, `yarn run covers`) writes `settings.link_pass_until` as it runs (15 minutes, renewed; it ends by itself if the pass dies) and clears it after. A tick finding it stands aside, and a fill already running gives way at its next series. The 2.1 s queue is per process, so this is what keeps two processes from spending the limit twice.                                                                                                                                               |
@@ -864,7 +873,12 @@ HALF` or `THE LATER HALF`, never ticked, with the why
     a part placed there is asked once more, above). AniList answers every
     edge an entry has, and a chain can branch (a movie and the next TV
     season both SEQUEL of one entry) or loop back, so each entry is placed
-    once, where the walk first reaches it.
+    once, where the walk first reaches it. A ring of several entries that
+    names one AniList can't answer (deleted, or kept from the public
+    catalogue) comes back voided, every entry null, so it is asked again an
+    entry at a time (`askEntries`, `voided` and `askAlone`, shared with the
+    relation cache): a voided ring costs its one request plus one per entry,
+    and the living neighbours still place theirs.
   - **Outside the numbering**, dimmed, never ticked and never kept as a
     season's candidate (so LINK N SEASONS cannot reach one): a movie or a
     special standing on the chain, and a `SIDE STORY` or `SPIN-OFF, NOT A
@@ -918,14 +932,22 @@ Extra Edition`, `SPIN-OFF Gun Gale Online`), whatever its format or
     and the UNDO is one transaction: a band that said UNDO and took back half
     a post would be a lie. It refuses whole, with nothing changed, if any
     part it wrote or read was linked, unlinked or decided again since
-    (`LINKED OR DECIDED AGAIN SINCE`), and says `ALREADY UNDONE` to a second
-    press. **A press that fails or is refused keeps the band and its UNDO**,
-    with the reason said in its own band above it (`… · NOTHING UNDONE`, or
+    (`LINKED OR DECIDED AGAIN SINCE`), and says `ALREADY UNDONE` when every
+    part already stands as it did before the post: the same facts' UNDO done
+    once already, in another tab (this tab's own band is gone after its
+    first). **`ALREADY UNDONE` ends the band as a successful UNDO would**:
+    the queue goes back, the offer goes, and the season is drawn again, while
+    the reason stays in its own band (`ALREADY UNDONE · NOTHING UNDONE`), so
+    the reader sees why the band left. **Every other refusal (`LINKED OR
+DECIDED AGAIN SINCE`, `SEASON N HOLDS ITS ENTRY NOW`) and a press that
+    gets no answer keep the band and its UNDO**, with the
+    reason said in its own band above it (`… · NOTHING UNDONE`, or
     `THE WORKSTATION DID NOT ANSWER · NOTHING CHANGED`), so it can be pressed
     again; so does another decision failing while the band is up. Only a
     band with nothing to take back (SKIP's) gives way to a failure. A reload
     drops the band, as single LINK's: it is the page's own state.
-  - After the UNDO the season the page is on is drawn again from the server
+  - After the UNDO, its own or another tab's (`ALREADY UNDONE`), the season
+    the page is on is drawn again from the server
     (`/links/season`, the page's own reader without its AniList walk), since
     a pair's other part may have been among the picks. The offer does not
     come back with it: LINK again on the season, or a reload, asks AniList

@@ -363,19 +363,29 @@
 			facts: u.undo.facts
 		});
 		if (!r?.ok) {
-			// A refusal says why (LINK N SEASONS' too): the band
-			// keeps its UNDO, and nothing changed. No answer at all has no body.
+			// A refusal says why (LINK N SEASONS' too). No answer at all has no body.
 			const why = r
 				? ((await r.json().catch(() => ({}))) as { message?: string }).message
 				: undefined;
 			failed = why ? `${why} · NOTHING UNDONE` : NO_ANSWER;
-			busy = false;
+			// `undoSeasonLinks`' refusal when every part already stands as the
+			// facts read it before the post: another tab's UNDO did this one's
+			// work. The page ends as its own press would have, and the reason
+			// stays in its own band. Any other refusal (LINKED OR DECIDED AGAIN
+			// SINCE, also a 409) keeps the band and its UNDO, and nothing changed.
+			if (r?.status === 409 && why === 'ALREADY UNDONE') await undone(u);
+			else busy = false;
 			return;
 		}
+		await undone(u);
+	}
+
+	/** The page after its UNDO took effect, here or in another tab. */
+	async function undone(u: Undo) {
 		// The season under the band came from LINK N SEASONS' answer, which this
 		// UNDO has just taken back: its own other part may have been among the
 		// picks. Still busy, so no decision can act on the old drawing.
-		if (u.undo.kind === 'seasons' && single && season) {
+		if (u.undo?.kind === 'seasons' && single && season) {
 			await redrawSeason(u.undo.series, season.no);
 			void refreshToLink();
 		}

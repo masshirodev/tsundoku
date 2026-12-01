@@ -1381,11 +1381,12 @@ test.describe('a catalogue that answers', () => {
 		}
 	});
 
-	test('an UNDO another tab already did says ALREADY UNDONE, and takes nothing back', async ({
+	test('an UNDO another tab already did says ALREADY UNDONE, ends the band as its own UNDO would, and draws the season again', async ({
 		page
 	}) => {
 		test.slow();
 		const id = seedSeasons('Undo Twice Show', [12, 23, 12]);
+		const other = await page.context().newPage();
 		try {
 			await page.goto(`${BASE}/links?series=${id}&season=1`);
 			const linked = page.waitForResponse(
@@ -1396,22 +1397,57 @@ test.describe('a catalogue that answers', () => {
 			await expect(page.locator('.band .line').first()).toHaveText(
 				'LINKED 2 SEASONS · UNDO TWICE SHOW'
 			);
-			// The other tab's press: the same post, from the same band's facts.
-			const other = await page.request.post(`${BASE}/api/links`, {
-				data: { series: id, undo: 'seasons', facts }
-			});
-			expect(other.status()).toBe(200);
-			expect(partsOf(id)).toEqual(ONLY_SEASON_1);
+			const linkedRow = page
+				.locator('.rows .r')
+				.filter({ has: page.locator('.rl', { hasText: /^LINKED$/ }) });
+			await expect(linkedRow).toHaveText(/^LINKED\s*Chain Split Show · A NEW LINK REPLACES IT$/);
 
-			for (let press = 1; press <= 2; press++) {
-				expect((await pressUndo(page)).status(), `press ${press}`).toBe(409);
-				await expect(alertLine(page), `press ${press}`).toHaveText(
-					'ALREADY UNDONE · NOTHING UNDONE'
-				);
-				await expect(undoButton(page), `press ${press}`).toBeVisible();
-				expect(partsOf(id), `press ${press}`).toEqual(ONLY_SEASON_1);
+			// The other tab's press: a second page of the same browser, which
+			// cannot hold this page's band (it is the page's own state), posting
+			// the same band's facts from inside the page as its UNDO does.
+			await other.goto(`${BASE}/series/${id}`);
+			const status = await other.evaluate(
+				async ([series, facts]) =>
+					(
+						await fetch('/api/links', {
+							method: 'POST',
+							headers: { 'content-type': 'application/json' },
+							body: JSON.stringify({ series, undo: 'seasons', facts })
+						})
+					).status,
+				[id, facts] as const
+			);
+			expect(status).toBe(200);
+			expect(partsOf(id)).toEqual(ONLY_SEASON_1);
+			// Meanwhile season 1's own row changes the way the link pass's
+			// `resolveSeasonLinks` rewrites it: the same entry, its title read
+			// again. Only a redraw of the season can show it, so it is the
+			// evidence the page read the season after the refusal.
+			const db = new Database(dbPath);
+			try {
+				db.prepare(
+					`UPDATE series_season_links SET title = 'Chain Split Show Renamed' WHERE series_id = ? AND season = 1`
+				).run(id);
+			} finally {
+				db.close();
 			}
+
+			const redrawn = page.waitForResponse(
+				(r) => r.url().includes('/links/season?') && r.request().method() === 'GET'
+			);
+			expect((await pressUndo(page)).status()).toBe(409);
+			await expect(alertLine(page)).toHaveText('ALREADY UNDONE · NOTHING UNDONE');
+			await expect(undoButton(page)).toHaveCount(0);
+			await expect(page.getByText('LINKED 2 SEASONS · UNDO TWICE SHOW')).toHaveCount(0);
+			await expect(page.locator('.band[role="status"]')).toHaveCount(0);
+			// The band gone proves nothing by itself: the season was read again.
+			expect((await redrawn).status()).toBe(200);
+			await expect(linkedRow).toHaveText(
+				/^LINKED\s*Chain Split Show Renamed · A NEW LINK REPLACES IT$/
+			);
+			expect(partsOf(id)).toEqual(ONLY_SEASON_1);
 		} finally {
+			await other.close();
 			forgetFlatList(id);
 		}
 	});

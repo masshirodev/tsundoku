@@ -634,6 +634,53 @@ describe('an aired entry with no year', () => {
 		expect(at(1308)).toBeNull();
 	});
 
+	it('an undated cycle is bounded the same whichever of its entries is asked first', () => {
+		// 10 follows 11, and 11 follows both 10 and 12, the one dated.
+		const asked = (order: number[]) => {
+			const g = graphOf(
+				tv(1410, null, [['PREQUEL', 1411]]),
+				tv(1411, null, [
+					['PREQUEL', 1410],
+					['PREQUEL', 1412]
+				]),
+				tv(1412, 2019, [])
+			);
+			const rank = startsBy(g);
+			return Object.fromEntries(order.map((id) => [id, rank(g.nodes[String(id)])]));
+		};
+		expect(asked([1411, 1410])).toEqual({ 1410: 2019, 1411: 2019 });
+		expect(asked([1410, 1411])).toEqual({ 1410: 2019, 1411: 2019 });
+
+		// Where it shows: the walk ranks entries in the order it meets them,
+		// forward from the last held season first. 14, of 2018, names 10 its
+		// PREQUEL, which closes a loop (10 starts by 2019), so held alone it
+		// has no season before it. Held with 11 or 12 last, the walk ranks 11
+		// before 10, and 14's seasons before must not change for it.
+		const walk = (first: number, last: number) => {
+			const g = graphOf(
+				tv(1410, null, [
+					['PREQUEL', 1411],
+					['SEQUEL', 1414]
+				]),
+				tv(1411, null, [
+					['PREQUEL', 1410],
+					['PREQUEL', 1412],
+					['SEQUEL', 1415]
+				]),
+				tv(1412, 2019, [['SEQUEL', 1411]]),
+				tv(1414, 2018, [['PREQUEL', 1410]]),
+				tv(1415, 2030, [['PREQUEL', 1411]])
+			);
+			const w = walkSeasons(g, { first, last, heldBefore: 0, heldAfter: 0 });
+			return seasonsAround(g, w, { title: 'S14', inLibrary: new Map() }).before.map(
+				(h) => `${h.label}=${h.title}`
+			);
+		};
+		expect(walk(1414, 1414)).toEqual([]);
+		expect(walk(1414, 1411)).toEqual([]);
+		expect(walk(1414, 1412)).toEqual([]);
+	});
+
 	it('two undated aired seasons in a row stay on the chain', () => {
 		const g = graphOf(
 			tv(1001, 2019, [['SEQUEL', 1002]]),

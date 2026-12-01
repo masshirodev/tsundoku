@@ -176,6 +176,21 @@ add(
 );
 RELATION_TYPES.forEach((t, i) => add(node(301 + i, `Every Edge ${t}`, 'TV', 24, 2020)));
 
+/**
+ * Entries AniList lists on another entry's edge but answers nothing for when
+ * asked by id (deleted since, or kept from the public catalogue): an edge's
+ * node carries their facts, `WORLD` does not hold them.
+ */
+const GHOSTS = new Map<number, Node>();
+/**
+ * Whether a request naming an id `WORLD` lacks is voided whole, as AniList
+ * voids it: HTTP 404 and every alias null, the good ones too (measured,
+ * quoted in tests/other-forms-db.spec.ts, which builds the same body). Off,
+ * the stand-in answers null for the missing alias alone, which real AniList
+ * never does; the cases that count requests were written against that.
+ */
+let voiding = false;
+
 /** What the walk asked for, request by request. */
 let requests: number[][] = [];
 cat.setAnilistFetch(async (_url, init) => {
@@ -195,7 +210,7 @@ cat.setAnilistFetch(async (_url, init) => {
 					relations: {
 						edges: (EDGES.get(id) ?? []).map((e) => ({
 							relationType: e.type,
-							node: WORLD.get(e.to)
+							node: WORLD.get(e.to) ?? GHOSTS.get(e.to)
 						}))
 					}
 				}
@@ -223,6 +238,13 @@ cat.setAnilistFetch(async (_url, init) => {
 			media: (variables.ids as unknown as number[]).filter((id) => WORLD.has(id)).map(media)
 		};
 	if (asked.length) requests.push(asked);
+	if (voiding && asked.some((id) => !WORLD.has(id))) {
+		for (const k of Object.keys(data)) if (k.startsWith('m')) data[k] = null;
+		return new Response(
+			JSON.stringify({ errors: [{ message: 'Not Found.', status: 404 }], data }),
+			{ status: 404, headers: { 'content-type': 'application/json' } }
+		);
+	}
 	return new Response(JSON.stringify({ data }), {
 		status: 200,
 		headers: { 'content-type': 'application/json' }
@@ -702,6 +724,7 @@ describe('a split season chained part 1 → part 2, AniList’s usual shape', ()
 			'Split Show Season 2 Part 2': 2,
 			'Chain Show Season 2 Part 2': 2,
 			'Parts Show Part 2': 2,
+			'Lost Part Show Season 2 Part 2': 2,
 			'Split Show 2nd Season Part 2': 2,
 			'Chain Split Show 2nd Season Part 2': 2
 		});
@@ -721,6 +744,73 @@ describe('a split season chained part 1 → part 2, AniList’s usual shape', ()
 				'Show: Departure 2'
 			].map(t)
 		).toEqual([2, 2, 2, 2, 2, 2, null, null, null, null, null]);
+	});
+});
+
+describe('a ring AniList voids for one entry it cannot answer', () => {
+	// A chain with a neighbour AniList lists on an edge and cannot answer by
+	// id: season 1 holds two entries, one of them gone.
+	add(node(701, 'Lost Ring Show', 'TV', 12, 2019), [['SEQUEL', 702]]);
+	add(node(702, 'Lost Ring Show Season 2', 'TV', 12, 2020), [
+		['PREQUEL', 701],
+		['PREQUEL', 798],
+		['SEQUEL', 703]
+	]);
+	add(node(703, 'Lost Ring Show Season 3', 'TV', 12, 2021), [
+		['PREQUEL', 702],
+		['SEQUEL', 704]
+	]);
+	add(node(704, 'Lost Ring Show Season 4', 'TV', 12, 2022), [['PREQUEL', 703]]);
+	GHOSTS.set(798, node(798, 'Lost Ring Show Recut', 'ONA', 12, 2019));
+	// A split season 2 whose part 1 names two part 2s, one of them gone, so
+	// the third ring (the parts) is a request of two.
+	add(node(711, 'Lost Part Show', 'TV', 12, 2019), [['SEQUEL', 712]]);
+	add(node(712, 'Lost Part Show Season 2', 'TV', 12, 2020), [
+		['PREQUEL', 711],
+		['SEQUEL', 713],
+		['SEQUEL', 799]
+	]);
+	add(node(713, 'Lost Part Show Season 2 Part 2', 'TV', 11, 2021), [
+		['PREQUEL', 712],
+		['SEQUEL', 714]
+	]);
+	add(node(714, 'Lost Part Show Season 3', 'TV', 12, 2022), [['PREQUEL', 713]]);
+	GHOSTS.set(799, node(799, 'Lost Part Show Season 2 Part 2 Uncut', 'TV', 11, 2021));
+
+	it('asks the second ring again one entry at a time, so the living neighbour still reaches its season', async () => {
+		const id = show([12, 12, 12, 12]);
+		link(id, 2, 702);
+		voiding = true;
+		try {
+			const offers = shape(await seasons.seasonRelations(id, 2));
+			// 703's own SEQUEL, two seasons out, comes only from 703's answer.
+			expect(offers.filter((o) => !o.outside).map((o) => [o.season, o.part, o.id])).toEqual([
+				[1, 1, 701],
+				[1, 1, 798],
+				[3, 1, 703],
+				[4, 1, 704]
+			]);
+			// The voided request, then each of its ids alone.
+			expect(requests).toEqual([[702], [701, 798, 703], [701], [798], [703]]);
+		} finally {
+			voiding = false;
+		}
+	});
+
+	it('asks the third ring, the parts, again one entry at a time', async () => {
+		const id = show([12, 23, 12]);
+		link(id, 1, 711);
+		voiding = true;
+		try {
+			const offers = shape(await seasons.seasonRelations(id, 1));
+			// Season 3 is reached only through part 2's own answer.
+			expect(
+				offers.filter((o) => !o.outside && o.id === 714).map((o) => [o.season, o.part])
+			).toEqual([[3, 1]]);
+			expect(requests).toEqual([[711], [712], [713, 799], [713], [799]]);
+		} finally {
+			voiding = false;
+		}
 	});
 });
 

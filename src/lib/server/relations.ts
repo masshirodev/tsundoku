@@ -36,9 +36,12 @@ export type Ask = (query: string, variables: Record<string, unknown>) => Promise
 export const RELATIONS_STALE_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * How long the background fill leaves a series whose last ask failed (doc/LINKS.md,
- * "How the cache fills"). A dead link stays due for good (`relationsStale`), so
- * without this the fill would ask it every tick, forever. A link made since the
- * failed ask is another question, and is not kept waiting (`waitsItsTurn`).
+ * "How the cache fills"). An anime's dead link stays due for good
+ * (`relationsStale`), so without this the fill would ask it every tick,
+ * forever. A comic's link AniList answered nothing for is recorded instead and
+ * waits `RELATIONS_STALE_MS` (`refreshComics`); a comic whose ask threw waits
+ * this. A link made since the failed ask is another question, and is not kept
+ * waiting (`waitsItsTurn`).
  */
 export const RELATIONS_RETRY_MS = 24 * 60 * 60 * 1000;
 /** Rounds of requests one walk may take: back and forward each step once a round. */
@@ -148,25 +151,35 @@ function ownEntry(
 	return sameKind(r.kind, candidateKind({ format: r.format, country: '' })) ? r.anilist : null;
 }
 
+/**
+ * What one aliased request asks of each entry: the catalogue it is read in
+ * (`type`; none asks for an id in either) and the fields, which an edge's
+ * node is asked with too. Relations' own is `NODE_FIELDS` in a catalogue;
+ * season-links.ts' LINK N SEASONS offers ask theirs with no type.
+ */
+export type Asking = { type?: 'ANIME' | 'MANGA'; fields?: string };
+
 /** One request for these entries, several to a request (aliases); null for one not answered. */
-async function askEntries(
+export async function askEntries<T extends { id: number } = Answered>(
 	ids: number[],
-	type: 'ANIME' | 'MANGA',
+	how: Asking,
 	ask: Ask
-): Promise<Map<number, Answered | null>> {
+): Promise<Map<number, T | null>> {
 	const unique = [...new Set(ids)];
+	const fields = how.fields ?? NODE_FIELDS;
+	const type = how.type ? `, type: ${how.type}` : '';
 	const query = `query (${unique.map((_, i) => `$i${i}: Int`).join(', ')}) {
 		${unique
 			.map(
 				(_, i) =>
-					`m${i}: Media(id: $i${i}, type: ${type}) { ${NODE_FIELDS} relations { edges { relationType node { ${NODE_FIELDS} } } } }`
+					`m${i}: Media(id: $i${i}${type}) { ${fields} relations { edges { relationType node { ${fields} } } } }`
 			)
 			.join('\n')}
 	}`;
 	const data = (await ask(
 		query,
 		Object.fromEntries(unique.map((id, i) => [`i${i}`, id]))
-	)) as Record<string, Answered | null> | null;
+	)) as Record<string, T | null> | null;
 	return new Map(
 		unique.map((id, i) => {
 			const m = data?.[`m${i}`];
@@ -181,21 +194,21 @@ async function askEntries(
  * good ones too; measured, quoted in tests/other-forms-db.spec.ts),
  * so this says only that one of them is dead, not which.
  */
-const voided = (answers: Map<number, Answered | null>) =>
+export const voided = (answers: Map<number, unknown>) =>
 	answers.size > 1 && [...answers.values()].every((m) => !m);
 
 /**
  * Ask a voided request's entries one at a time, into `answers`, stopping at
  * the first one `required` says the caller can't do without.
  */
-async function askAlone(
-	answers: Map<number, Answered | null>,
-	type: 'ANIME' | 'MANGA',
+export async function askAlone<T extends { id: number }>(
+	answers: Map<number, T | null>,
+	how: Asking,
 	ask: Ask,
 	required: (id: number) => boolean = () => false
 ): Promise<void> {
 	for (const id of answers.keys()) {
-		const m = (await askEntries([id], type, ask)).get(id) ?? null;
+		const m = (await askEntries<T>([id], how, ask)).get(id) ?? null;
 		answers.set(id, m);
 		if (!m && required(id)) return;
 	}
@@ -217,11 +230,11 @@ export async function fetchGraph(from: WalkFrom, ask: Ask): Promise<RelGraph | n
 	let needs = [...new Set([from.first, from.last, ...others])];
 	for (let round = 0; needs.length; round++) {
 		if (round >= MAX_ROUNDS) return null;
-		const answers = await askEntries(needs, 'ANIME', ask);
+		const answers = await askEntries(needs, { type: 'ANIME' }, ask);
 		// Only the first round holds an `others`: without one, a void is a dead
 		// `first`, `last` or need, and the walk fails as it did before them.
 		if (round === 0 && others.size && voided(answers))
-			await askAlone(answers, 'ANIME', ask, (id) => !others.has(id));
+			await askAlone(answers, { type: 'ANIME' }, ask, (id) => !others.has(id));
 		for (const id of needs) {
 			const m = answers.get(id);
 			if (!m) {
@@ -466,23 +479,32 @@ async function refreshComics(
 		tried: number | null;
 		linked: number;
 	}[];
-	const fresh = (r: (typeof rows)[number]) =>
-		r.fetched !== null &&
-		opts.now - r.fetched < RELATIONS_STALE_MS &&
-		!!cached(r.id, db)?.nodes[String(r.anilist)]?.edges;
+	// Fresh: a graph under seven days old with this link's edges, or one that
+	// records this link as answered by nothing (a dead entry waits the seven
+	// days, as an anime's dead middle season does). A relink is another id,
+	// which the record does not name, so it is asked at once.
+	const fresh = (r: (typeof rows)[number]) => {
+		if (r.fetched === null || opts.now - r.fetched >= RELATIONS_STALE_MS) return false;
+		const g = cached(r.id, db);
+		return !!g?.nodes[String(r.anilist)]?.edges || !!g?.unanswered?.includes(r.anilist);
+	};
 	const due = rows
 		.filter((r) => ownEntry(r) !== null && !waitsItsTurn(r, opts.now, opts.retryMs) && !fresh(r))
 		.slice(0, opts.limit ?? RELATIONS_PER_PASS);
 	if (!due.length) return { asked: 0, refreshed: 0, failed: 0 };
 	let answers = new Map<number, Answered | null>();
+	// Only an ask that ended says a null is AniList's: a throw (or one partway
+	// through the re-ask) leaves nulls nobody answered.
+	let answered = false;
 	try {
 		answers = await askEntries(
 			due.map((r) => r.anilist),
-			'MANGA',
+			{ type: 'MANGA' },
 			ask
 		);
 		// One dead link must not cost the other nine their answers (`voided`).
-		if (voided(answers)) await askAlone(answers, 'MANGA', ask);
+		if (voided(answers)) await askAlone(answers, { type: 'MANGA' }, ask);
+		answered = true;
 	} catch (e) {
 		if (opts.fatal?.(e)) throw e;
 		console.error('tsundoku: comics’ relations could not be fetched:', e);
@@ -498,7 +520,21 @@ async function refreshComics(
 				.prepare(`SELECT anilist_id AS anilist FROM series_links WHERE series_id = ?`)
 				.get(r.id) as { anilist: number | null } | undefined;
 			if (!m || now?.anilist !== r.anilist) {
-				stamp.run(opts.now, r.id);
+				// Dead, and no graph for this link to keep: recorded, so it waits
+				// the seven days. A graph this link already has is kept, stamped.
+				if (
+					answered &&
+					!m &&
+					now?.anilist === r.anilist &&
+					!cached(r.id, db)?.nodes[String(r.anilist)]?.edges
+				)
+					store.run(
+						r.id,
+						JSON.stringify({ nodes: {}, unanswered: [r.anilist] } satisfies RelGraph),
+						opts.now,
+						opts.now
+					);
+				else stamp.run(opts.now, r.id);
 				continue;
 			}
 			const edges = (m.relations?.edges ?? []).filter((e) => e?.node?.id);
