@@ -160,6 +160,8 @@ test('an English lookup is not logged: nothing is posted or queued, and the foot
 	await expect(foot.locator('.fr')).toHaveText('NO MINING IN ENGLISH');
 	await expect(foot).not.toContainText('LOGGED ·');
 	await expect(foot).not.toContainText('LOGGED ON');
+	// A Japanese tap posts beside its define request, so by now one would have gone.
+	expect(posted).toEqual([]);
 
 	// Offline, a Japanese lookup is queued on the device; an English one is not.
 	await context.setOffline(true);
