@@ -114,7 +114,12 @@ export function createFs(getDb, { now = Date.now } = {}) {
 			under: db.prepare(
 				'SELECT path, dir, data, mtime FROM files WHERE path >= ? AND path < ? ORDER BY path'
 			),
-			delUnder: db.prepare('DELETE FROM files WHERE path >= ? AND path < ?')
+			delUnder: db.prepare('DELETE FROM files WHERE path >= ? AND path < ?'),
+			// A range of a file's bytes, without reading the whole row (a CBZ's
+			// directory is two small reads however large the archive).
+			part: db.prepare(
+				'SELECT dir, substr(data, ?, ?) AS part, length(data) AS size, mtime FROM files WHERE path = ?'
+			)
 		};
 		return q;
 	}
@@ -342,6 +347,44 @@ export function createFs(getDb, { now = Date.now } = {}) {
 		},
 
 		/**
+		 * `length` bytes from `position` of a file, or fewer at its end.
+		 * @param {string} target @param {number} position @param {number} length @param {string} syscall
+		 * @returns {Uint8Array<ArrayBuffer>}
+		 */
+		readRange(target, position, length, syscall) {
+			if (target === '/') throw fsError('EISDIR', syscall, target);
+			const row = store().part.get(position + 1, length, target);
+			if (!row) throw fsError('ENOENT', syscall, target);
+			if (row.dir === 1) throw fsError('EISDIR', syscall, target);
+			return row.part ? new Uint8Array(row.part) : new Uint8Array(0);
+		},
+
+		/**
+		 * A web ReadableStream of a file, in pieces read from the table as they
+		 * are pulled: `Readable.toWeb` (web/stream.js) hands it on. A missing
+		 * file errors the stream, as Node's emits an error.
+		 * @param {unknown} p @param {{ start?: number, end?: number, highWaterMark?: number }} [opts]
+		 */
+		createReadStream(p, opts = {}) {
+			const target = norm(p);
+			const chunk = opts.highWaterMark ?? 64 * 1024;
+			let at = opts.start ?? 0;
+			const end = opts.end ?? Infinity;
+			return new ReadableStream({
+				pull(controller) {
+					const want = Math.min(chunk, end - at + 1);
+					const bytes = want > 0 ? fs.readRange(target, at, want, 'read') : new Uint8Array(0);
+					if (bytes.length === 0) {
+						controller.close();
+						return;
+					}
+					at += bytes.length;
+					controller.enqueue(bytes);
+				}
+			});
+		},
+
+		/**
 		 * The space left. A browser says how much a site may store only
 		 * asynchronously (navigator.storage.estimate), and its quota is large
 		 * (Chrome: usage plus 10 GiB), so a check for room always passes here;
@@ -392,6 +435,49 @@ export function createFs(getDb, { now = Date.now } = {}) {
 		unlink: later(fs.unlinkSync),
 		copyFile: later(fs.copyFileSync),
 		cp: later(cpSync),
+		/**
+		 * A file opened for reading: the FileHandle calls src/lib/server/zip.ts,
+		 * the page reader and the covers make (`read` at a position, `stat`,
+		 * `close`). Only reading: nothing in the server opens a file to write.
+		 * @param {unknown} p @param {string | number} [flags]
+		 */
+		open: async (p, flags = 'r') => {
+			const target = norm(p);
+			if (flags !== 'r')
+				throw new Error(
+					`node:fs/promises.open with flags ${String(flags)} is not in the web edition`
+				);
+			const e = entry(target);
+			if (!e) throw fsError('ENOENT', 'open', target);
+			let cursor = 0;
+			let closed = false;
+			const live = () => {
+				if (closed)
+					throw Object.assign(new Error('file closed'), { code: 'EBADF', syscall: 'read' });
+			};
+			return {
+				/**
+				 * @param {Uint8Array<ArrayBuffer>} buffer @param {number} [offset] @param {number} [length] @param {number | null} [position]
+				 */
+				async read(buffer, offset = 0, length = buffer.byteLength - offset, position = null) {
+					live();
+					const from = typeof position === 'number' && position >= 0 ? position : cursor;
+					const bytes = fs.readRange(target, from, length, 'read');
+					buffer.set(bytes, offset);
+					if (!(typeof position === 'number' && position >= 0)) cursor += bytes.length;
+					return { bytesRead: bytes.length, buffer };
+				},
+				async stat() {
+					live();
+					const now = entry(target);
+					if (!now) throw fsError('ENOENT', 'fstat', target);
+					return stats(now);
+				},
+				async close() {
+					closed = true;
+				}
+			};
+		},
 		/** @param {unknown} p */
 		access: async (p) => {
 			if (!fs.existsSync(p)) throw fsError('ENOENT', 'access', norm(p));

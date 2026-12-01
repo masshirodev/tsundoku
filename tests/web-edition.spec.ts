@@ -261,12 +261,27 @@ describe('the Node built-in stand-ins', () => {
 		expect(fs).toMatch(/import \* as impl from ".*web\/fs\.js";/);
 		for (const call of ['readFileSync', 'writeFileSync', 'renameSync', 'promises'])
 			expect(fs).toContain(`export const ${call} = impl.${call};`);
-		// Streams serve downloaded files, which the web edition does not keep yet.
-		expect(fs).toContain('export const createReadStream = missing("createReadStream");');
+		// A page of a CBZ or an image folder is read by a stream and a FileHandle.
+		expect(fs).toContain('export const createReadStream = impl.createReadStream;');
+		expect(fs).toContain('export const createWriteStream = missing("createWriteStream");');
 		const promises = (await plugin.load('\0node-stub:fs/promises')) as string;
 		expect(promises).toMatch(/web\/fs-promises\.js/);
 		expect(promises).toContain('export const readFile = impl.readFile;');
-		expect(promises).toContain('export const open = missing("open");');
+		expect(promises).toContain('export const open = impl.open;');
+		expect(promises).toContain('export const opendir = missing("opendir");');
+	});
+
+	it('takes zlib’s inflateRaw and stream’s Readable from web/, and stubs the rest', async () => {
+		const zlib = (await plugin.load('\0node-stub:zlib')) as string;
+		expect(zlib).toMatch(/import \* as impl from ".*web\/zlib\.js";/);
+		expect(zlib).toContain('export const inflateRaw = impl.inflateRaw;');
+		// A Mihon backup is gzip: not read in the web edition yet.
+		expect(zlib).toContain('export const gunzipSync = missing("gunzipSync");');
+		expect(zlib).toContain('export const inflateRawSync = missing("inflateRawSync");');
+		expect(zlib).not.toContain('inflateRawBounded');
+		const stream = (await plugin.load('\0node-stub:stream')) as string;
+		expect(stream).toContain('export const Readable = impl.Readable;');
+		expect(stream).toContain('export const PassThrough = missing("PassThrough");');
 	});
 });
 

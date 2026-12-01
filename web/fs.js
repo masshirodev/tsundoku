@@ -28,4 +28,5 @@ export const lstatSync = fs.lstatSync;
 export const copyFileSync = fs.copyFileSync;
 export const cpSync = fs.cpSync;
 export const statfsSync = fs.statfsSync;
+export const createReadStream = fs.createReadStream;
 export const promises = fs.promises;

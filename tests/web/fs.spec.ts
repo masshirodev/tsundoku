@@ -226,3 +226,107 @@ describe('what only the stand-in says', () => {
 		expect(opened).toBe(1);
 	});
 });
+
+/**
+ * As `same`, for the FileHandle a page or an archive is read through: each
+ * step is awaited, and its outcome compared.
+ */
+function sameOpen(
+	name: string,
+	story: (fs: Fs, at: (p: string) => string) => (() => Promise<unknown>)[]
+) {
+	it(name, async () => {
+		const real = mkdtempSync(join(root, 'case-'));
+		const web = createFs(() => new BetterSqlite(':memory:'));
+		const run = async (fs: Fs, at: (p: string) => string, strip: (s: string) => string) => {
+			const out = [];
+			for (const step of story(fs, at)) {
+				try {
+					out.push({ ok: plain(await step(), strip) });
+				} catch (e) {
+					out.push({ code: (e as NodeJS.ErrnoException).code });
+				}
+			}
+			return out;
+		};
+		const realFs = { ...nodeFs, promises: nodeFs.promises };
+		const realOut = await run(
+			realFs,
+			(p) => join(real, p),
+			(s) => s
+		);
+		const webOut = await run(
+			web,
+			(p) => join('/', p),
+			(s) => s
+		);
+		expect(webOut).toEqual(realOut);
+	});
+}
+
+describe('a file opened for reading, against Node’s own', () => {
+	/** Reads `length` bytes at `position`, as zip.ts does, and says what came back. */
+	const readAt = async (fs: Fs, p: string, position: number, length: number) => {
+		const fh = await fs.promises.open(p, 'r');
+		try {
+			const buf = Buffer.alloc(length);
+			const { bytesRead } = await fh.read(buf, 0, length, position);
+			return `${bytesRead}:${buf.subarray(0, bytesRead).toString('utf8')}`;
+		} finally {
+			await fh.close();
+		}
+	};
+
+	sameOpen('a read at a position, past the end, and its size', (fs, at) => [
+		async () => fs.writeFileSync(at('a.cbz'), '0123456789'),
+		() => readAt(fs, at('a.cbz'), 2, 3),
+		() => readAt(fs, at('a.cbz'), 8, 5),
+		() => readAt(fs, at('a.cbz'), 20, 4),
+		async () => {
+			const fh = await fs.promises.open(at('a.cbz'), 'r');
+			const s = await fh.stat();
+			await fh.close();
+			return s;
+		}
+	]);
+
+	sameOpen('reads without a position go on from the last', (fs, at) => [
+		async () => fs.writeFileSync(at('b'), 'abcdef'),
+		async () => {
+			const fh = await fs.promises.open(at('b'), 'r');
+			const a = Buffer.alloc(2);
+			const b = Buffer.alloc(3);
+			await fh.read(a, 0, 2, null);
+			await fh.read(b, 0, 3, null);
+			await fh.close();
+			return `${a}${b}`;
+		}
+	]);
+
+	sameOpen('a missing file, and a folder opened then read', (fs, at) => [
+		() => fs.promises.open(at('nope'), 'r'),
+		async () => fs.mkdirSync(at('dir')),
+		() => readAt(fs, at('dir'), 0, 4)
+	]);
+});
+
+describe('a file read as a stream', () => {
+	it('gives the file’s bytes in pieces, from start to end', async () => {
+		const web = createFs(() => new BetterSqlite(':memory:'));
+		const bytes = Buffer.from(Array.from({ length: 200_000 }, (_, i) => i % 251));
+		web.writeFileSync('/p.png', bytes);
+		const whole = Buffer.from(await new Response(web.createReadStream('/p.png')).arrayBuffer());
+		expect(whole.equals(bytes)).toBe(true);
+		const part = Buffer.from(
+			await new Response(web.createReadStream('/p.png', { start: 10, end: 19 })).arrayBuffer()
+		);
+		expect(part.equals(bytes.subarray(10, 20))).toBe(true);
+	});
+
+	it('errors the stream for a missing file, as Node’s emits an error', async () => {
+		const web = createFs(() => new BetterSqlite(':memory:'));
+		await expect(new Response(web.createReadStream('/gone')).arrayBuffer()).rejects.toMatchObject({
+			code: 'ENOENT'
+		});
+	});
+});

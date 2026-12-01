@@ -16,3 +16,4 @@ export const unlink = promises.unlink;
 export const copyFile = promises.copyFile;
 export const cp = promises.cp;
 export const access = promises.access;
+export const open = promises.open;
