@@ -3,16 +3,19 @@ import type { LanControl, LanStatus } from './lan-listen.ts';
 import { homeSubnet, lanOrigin } from './lan.ts';
 import {
 	firewallFound,
+	firewallKept,
 	firewallView,
 	noPhoneYet,
 	quietMs,
 	serverPlatform,
-	type FirewallView
+	type FirewallView,
+	type Probes
 } from './firewall.ts';
 import { friendLogin } from './auth.ts';
 import {
 	CODE_MS,
 	minutesLeft,
+	pairedCount,
 	pairedDevices,
 	pairing,
 	tvBlockFor,
@@ -223,11 +226,18 @@ export function wifiView(
  * paired phone). What the load, the poll and ON, OFF and NEW CODE
  * answer, so a press never drops the line the poll drew. Null fields where
  * there is no home address to name.
+ *
+ * `wait: false` is SETTINGS' load alone: it never waits for the probe, and
+ * draws the kept answer, or `found: null` (the general line) until the
+ * panel's poll brings the probe's; with WI-FI off it starts no probe, since
+ * the panel draws no firewall line then and no poll would bring the answer.
+ * The poll and ON, OFF and NEW CODE wait, as a press answers what it found.
+ * `probes` is a spec's slow or held probe.
  */
 export type WifiAnswer = WifiView & { firewall: FirewallView | null; noPhoneYet: boolean };
 
 export async function wifiAnswer(
-	o: { renew?: boolean; fresh?: boolean; now?: number } = {}
+	o: { renew?: boolean; fresh?: boolean; now?: number; wait?: boolean; probes?: Probes } = {}
 ): Promise<WifiAnswer | null> {
 	const view = wifiView(o);
 	if (!view) return null;
@@ -240,7 +250,10 @@ export async function wifiAnswer(
 		home && c
 			? firewallView({
 					platform,
-					found: await firewallFound(platform, now),
+					found:
+						o.wait === false
+							? (firewallKept(platform, now, process.env, { ...o.probes, start: view.on }) ?? null)
+							: await firewallFound(platform, now, process.env, o.probes),
 					port: c.port,
 					subnet: homeSubnet(home)
 				})
@@ -253,7 +266,7 @@ export async function wifiAnswer(
 			live: !!view.phone && view.listening && view.code?.state === 'live',
 			madeAt: code?.madeAt ?? null,
 			reachedAt: s?.reachedAt,
-			paired: pairedDevices().size,
+			paired: pairedCount(),
 			now,
 			quiet: quietMs()
 		})

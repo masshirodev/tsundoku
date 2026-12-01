@@ -1,3 +1,14 @@
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync
+} from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -25,6 +36,7 @@ const { CODE_MS, TV_TRIES, TV_USED_SHOWN_MS, pairing, tvPairing } =
 const { settingsVisit, tvBlockHere, tvCodeNow, tvPanel, wifiView } =
 	await import('$lib/server/wifi');
 const api = await import('../src/routes/api/wifi/+server');
+const { firewallFound, forgetProbe } = await import('$lib/server/firewall');
 const settingsPage = await import('../src/routes/settings/+page.server');
 const pairTvPage = await import('../src/routes/pair/tv/+page.server');
 const pairTvApi = await import('../src/routes/api/pair/tv/+server');
@@ -253,6 +265,50 @@ describe('a real visit to SETTINGS, and a reload of its data', () => {
 		expect(opened.wifi!.tv!.code).not.toBe(code);
 		expect(opened.wifi!.tv).toMatchObject({ state: 'live', left: TV_TRIES });
 		expect(tvPairing.current()!.code).toBe(opened.wifi!.tv!.code);
+	});
+
+	it('does not wait for a firewall probe that hangs: the panel’s poll brings it', async () => {
+		// The probe's two commands as a hung system answers them: they never
+		// finish inside their 2 s. Stand-ins on PATH, so the real load runs the
+		// real probe, and nothing asks this box's own systemd.
+		const root = fileURLToPath(new URL('../', import.meta.url));
+		mkdirSync(join(root, 'temp'), { recursive: true });
+		const bin = mkdtempSync(join(root, 'temp', 'wifi-db-probe-'));
+		const asked = join(bin, 'asked');
+		for (const cmd of ['systemctl', 'firewall-cmd']) {
+			writeFileSync(join(bin, cmd), `#!/bin/sh\necho ${cmd} >> "${asked}"\nexec sleep 5\n`);
+			chmodSync(join(bin, cmd), 0o755);
+		}
+		const was = { path: process.env.PATH, platform: process.env.TSUNDOKU_FIREWALL_PLATFORM };
+		process.env.PATH = `${bin}:${was.path}`;
+		process.env.TSUNDOKU_FIREWALL_PLATFORM = 'linux';
+		forgetProbe();
+		try {
+			const t = performance.now();
+			const data = (await load(true)) as unknown as {
+				wifi: { firewall: { found: string | null; port: number } | null };
+			};
+			const took = performance.now() - t;
+			expect(took).toBeLessThan(1000);
+			// The general line, with its port: the help block is still drawn.
+			expect(data.wifi.firewall).toMatchObject({ found: null, port: 42143 });
+			// The load did start the probe: both commands are asked with nothing
+			// else having asked for them yet.
+			const askedNow = () =>
+				existsSync(asked) ? readFileSync(asked, 'utf8').split('\n').filter(Boolean).sort() : [];
+			await expect.poll(askedNow, { timeout: 1000 }).toEqual(['firewall-cmd', 'systemctl']);
+			// And the poll's answer, inside the keep, is that same probe's: no second one.
+			const probed = performance.now();
+			expect(await firewallFound('linux')).toBeNull();
+			expect(performance.now() - probed).toBeGreaterThan(500);
+			expect(askedNow()).toEqual(['firewall-cmd', 'systemctl']);
+		} finally {
+			process.env.PATH = was.path;
+			if (was.platform === undefined) delete process.env.TSUNDOKU_FIREWALL_PLATFORM;
+			else process.env.TSUNDOKU_FIREWALL_PLATFORM = was.platform;
+			forgetProbe();
+			rmSync(bin, { recursive: true, force: true });
+		}
 	});
 
 	it('a reload leaves an expired code expired, and a used one used past its 2 minutes', () => {

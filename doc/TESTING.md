@@ -1062,8 +1062,11 @@ wraps the webServer command and keeps apart the two things that collide in
 `.svelte-kit/`:
 
 - **Two builds.** The prepare step (the seed, the dictionary copy) and the
-  build run under `.svelte-kit/.build-lock`, a file naming its holder's pid. A
-  second invocation waits for it.
+  build run under `.svelte-kit/.build-lock`, a file naming its holder's pid,
+  written whole to a draft of the creator's own
+  (`.build-lock.create.<pid>`) and hard-linked into place: the link fails
+  when the lock exists, as a `wx` create does, and the lock is never seen
+  empty or half-written. A second invocation waits for it.
 - **A build under a running preview.** `vite build` empties
   `.svelte-kit/output` first, and a preview serves out of it for as long as its
   run lasts, after the lock is released. So each invocation that serves
@@ -1087,7 +1090,15 @@ stale code. A stale lock, whose holder is gone, is taken over by exactly one
 waiter: the right to replace it is a ticket named after the dead lock's bytes
 (`.build-lock.takeover.<hash>.<n>`), created with `wx`, and its winner renames
 its own record onto the lock only while the lock still holds those bytes, so
-two waiters that read the same dead holder never both build. A waiter that
+two waiters that read the same dead holder never both build. That rests on a
+lock's bytes never recurring, which holds for a full record (pid, start time,
+`at`) and not for an empty one: with the lock created by a `wx` open and then
+written, a waiter that judged an empty lock stale and stalled could take a
+fresh ticket on `''`, read `''` from a live creator between its open and its
+write, and rename over it, two holders; the draft and the link close that. A
+lock left empty by an older wrapper is still taken over, and a creator's draft
+whose creator died is removed by the next run to take the lock, never while
+its creator lives. A waiter that
 finds the ticket taken by a live writer waits, as for any holder; a ticket
 whose writer died before its rename is passed by creating the next
 (`<n + 1>`), never removed, and the winner removes every ticket once the lock

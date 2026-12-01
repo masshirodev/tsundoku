@@ -6,6 +6,7 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
+	utimesSync,
 	writeFileSync
 } from 'node:fs';
 import { createServer, type AddressInfo, type Server } from 'node:net';
@@ -117,10 +118,18 @@ function deadLock() {
 	return dead;
 }
 
-/** A folder for `BUILD_LOCK_PAUSE`, ignored by the tree's fingerprint. */
-function pauseDir(name: string) {
+/**
+ * A folder for `BUILD_LOCK_PAUSE`, ignored by the tree's fingerprint. Only the
+ * points named in `hold` stop a run until `go`; every other point is let
+ * through from the start, so a run that later creates the lock afresh (a
+ * waiter after the holder's release) is never held at `created` by a case
+ * that is about `stale` and `ticket`.
+ */
+function pauseDir(name: string, hold: string[] = ['stale', 'ticket']) {
 	const path = join(dir, `pause-${name}`);
 	mkdirSync(path);
+	for (const point of ['stale', 'ticket', 'created'])
+		if (!hold.includes(point)) writeFileSync(join(path, `${point}.go`), '');
 	return path;
 }
 
@@ -286,6 +295,82 @@ describe('build-lock', { timeout: 15_000 }, () => {
 		expect(b.log()).toContain('skipping the build');
 		expect(lines('builds')).toEqual(['a']);
 		expect(tickets()).toEqual([]);
+	});
+
+	/** An empty lock, as a creator killed between its create and its write leaves one, long settled. */
+	function emptyLock() {
+		mkdirSync(join(dir, '.svelte-kit'), { recursive: true });
+		const path = join(dir, '.svelte-kit/.build-lock');
+		writeFileSync(path, '');
+		const old = Date.now() / 1000 - 60;
+		utimesSync(path, old, old);
+		return path;
+	}
+
+	it('a waiter that read an empty lock never takes over a live creator’s lock', async () => {
+		const path = emptyLock();
+		// W is held where it judges a lock stale, C between its create and its write.
+		const atStale = pauseDir('empty-w');
+		const atCreated = pauseDir('empty-c', ['created']);
+		const w = lock('w', { env: { BUILD_LOCK_PAUSE: atStale } });
+		// W has read the empty bytes, found them stale, and stalls there.
+		await until(() => paused(atStale, 'stale', w));
+		// The empty lock goes (an earlier winner took it over and released it,
+		// its cleanup with it), and a live creator C starts its create.
+		rmSync(path);
+		const c = lock('c', { env: { BUILD_LOCK_PAUSE: atCreated } });
+		await until(() => paused(atCreated, 'created', c));
+		go(atStale, 'stale');
+		go(atStale, 'ticket');
+		// W's ticket on the empty bytes is its to take afresh; whatever it then
+		// finds, it gets as far as building once.
+		await until(() => w.log().includes('; building'), 8_000);
+		go(atCreated, 'created');
+		await until(() => serving(w)() && serving(c)(), 8_000);
+		const both = w.log() + c.log();
+		expect(both.match(/; building/g)).toHaveLength(1);
+		// C, the second, waited for W's lock and served W's build.
+		expect(c.log()).toMatch(/waiting: \.svelte-kit\/\.build-lock is held by pid \d+/);
+		expect(c.log()).toContain('skipping the build');
+		expect(lines('builds')).toEqual(['w']);
+		expect(tickets()).toEqual([]);
+	});
+
+	it('an empty lock nobody is writing is still taken over, by one waiter, and builds once', async () => {
+		emptyLock();
+		const pause = pauseDir('empty-alone');
+		const a = lock('a', { env: { BUILD_LOCK_PAUSE: pause } });
+		const b = lock('b', { env: { BUILD_LOCK_PAUSE: pause } });
+		await until(() => paused(pause, 'stale', a) && paused(pause, 'stale', b));
+		go(pause, 'stale');
+		go(pause, 'ticket');
+		await until(() => serving(a)() && serving(b)(), 8_000);
+		const both = a.log() + b.log();
+		expect(both.match(/; building/g)).toHaveLength(1);
+		expect(both.match(/taking over a stale lock from pid unknown/g)).toHaveLength(1);
+		expect(lines('builds')).toHaveLength(1);
+		expect(tickets()).toEqual([]);
+	});
+
+	it('a creator’s draft is removed once its creator is gone, never while it lives', async () => {
+		mkdirSync(join(dir, '.svelte-kit'), { recursive: true });
+		const draft = (name: string) => join(dir, `.svelte-kit/.build-lock.create.${name}`);
+		const dead = spawnSync('true').pid!;
+		// Killed after its draft and before its link, or half-way through the draft.
+		writeFileSync(draft(String(dead)), JSON.stringify({ pid: dead, at: 0 }));
+		writeFileSync(draft('1'), '');
+		const old = Date.now() / 1000 - 60;
+		utimesSync(draft('1'), old, old);
+		// A live creator about to link: this test's own process stands for it.
+		writeFileSync(draft(String(process.pid)), JSON.stringify({ pid: process.pid, at: 0 }));
+		const a = lock('a');
+		await until(serving(a));
+		expect(lines('builds')).toEqual(['a']);
+		expect(existsSync(draft(String(dead)))).toBe(false);
+		expect(existsSync(draft('1'))).toBe(false);
+		expect(existsSync(draft(String(process.pid)))).toBe(true);
+		// Its own draft is gone too: the lock was a link to it.
+		expect(existsSync(draft(String(a.child.pid)))).toBe(false);
 	});
 
 	it('a user file whose pid now names another process is stale, and the run builds', async () => {

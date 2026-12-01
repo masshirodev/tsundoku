@@ -119,6 +119,13 @@ Portuguese):
   is never named. Each command has 2 s; a missing binary, a refusal, an
   answer it doesn't know and a timeout are all unknown, which shows the
   general line. The answer is kept 30 s, since the panel asks every 5 s.
+  **The page's load never waits for it** (`firewallKept`, `wifiAnswer`'s
+  `wait: false`, SETTINGS' load alone): it shows the kept answer, or, while
+  the probe is still out, the general line an unknown answer shows, with its
+  port and its lines, until the panel's next poll brings the probe's name.
+  The poll, ON, OFF and NEW CODES do wait, so a press answers with what was
+  found. With WI-FI off the load starts no probe: the panel draws no firewall
+  line then, and no poll would bring the answer; ON waits for one.
 - **The lines carry the running app's port** (the listeners' own, the
   configured app port) **and the computer's own home network**: its address
   with its own adapter's netmask (`homeSubnet` in `src/lib/server/lan.ts`),
@@ -132,12 +139,20 @@ proto tcp`. firewalld: a rich rule in the default zone, limited to the
   has been up 30 s and nothing yet shows that a phone can reach this
   computer, the line appears over the firewall's, with its help opened
   under it. Two things show it: a **reach**, and a **paired phone**.
-  **Reached** is any request at all a Wi-Fi listener takes from a
+  **Reached** is any request at all a Wi-Fi listener takes from another
   home-network client (`reachedAt` in `src/lib/server/lan-listen.ts`): the
   sign-in page a typed address opens, the pair link, a paired phone's page.
-  Any of them proves the firewall lets a phone in. A phone paired with this
-  computer (a DEVICES row, `pairedDevices()`) proves it too, so someone whose
-  phones are paired, with none open now, is never asked on a SETTINGS visit.
+  Any of them proves the firewall lets a phone in. Never one from the
+  computer's own addresses (`ownAddress`: any adapter's IPv4 address, Docker's
+  and a VPN's included, or the address the request arrived at), such as the
+  home address typed in a second tab: local traffic never meets the firewall.
+  (The pair link opened on the computer is another matter: it pairs that tab,
+  see "Limits".) A pairing with this
+  computer, whether or not the phone has checked in since (`pairedCount()`,
+  every `paired_devices` row: a phone that redeemed the code and closed its
+  tab before it synced has no DEVICES row, but it came through the firewall
+  to redeem it), proves it too, so someone whose phones are paired, with none
+  open now, is never asked on a SETTINGS visit.
   The rule:
   - **The code doesn't restart the wait.** A reach before NEW CODES, or
     before the code SETTINGS renewed, proved the same firewall; NEW CODES
@@ -150,12 +165,14 @@ proto tcp`. firewalld: a rich rule in the default zone, limited to the
     a phone is paired. It is in every answer the panel gets (the load, the
     5 s poll, ON, OFF, NEW CODES: `wifiAnswer` in `src/lib/server/wifi.ts`),
     so a press never drops it; a phone over Wi-Fi is given none of it.
-  - A request from the computer itself to its own home address counts as a
-    reach, though local traffic bypasses a firewall ("Limits").
 - **The e2e's seams**, read only when set and set by no launcher:
   `TSUNDOKU_FIREWALL_PLATFORM` (`linux`, `win32`, `darwin`),
-  `TSUNDOKU_FIREWALL_PROBE` (`ufw`, `firewalld`, `none`) and
-  `TSUNDOKU_FIREWALL_QUIET_MS`.
+  `TSUNDOKU_FIREWALL_PROBE` (`ufw`, `firewalld`, `none`),
+  `TSUNDOKU_FIREWALL_QUIET_MS`, and `TSUNDOKU_LAN_SELF_REACHES=1` (read by
+  `startListeners`), which counts the computer's own requests as a phone's:
+  the e2e's only "phone" is this machine on its own home address, so its two
+  NO PHONE HAS REACHED cases set it, and the skip itself is proved by
+  `tests/lan-listen.spec.ts` instead.
 
 HELP's 04 says the same ([`HELP.md`](HELP.md)).
 
@@ -377,11 +394,23 @@ a time.
   the dialog only appears to someone at the desktop.
 - The console prints the Wi-Fi addresses only at start, when WI-FI is
   already on (`scripts/serve.ts`); switching it on later prints nothing.
-- A request from the computer's own address to its home address isn't told
-  apart from a phone's, so trying the QR's link in a second tab on the
-  computer clears NO PHONE HAS REACHED, though local traffic bypasses a
-  firewall. Telling them apart needs a test seam first: the e2e's "phone" is
-  the same machine on its own home address.
+- A phone that redeemed a code and never checked in (its tab closed before
+  `/api/devices/sync`) leaves a pairing with no DEVICES row. It keeps NO
+  PHONE HAS REACHED away for good, across OFF and ON and a new network, as a
+  pairing should, but SIGN OUT can't reach it (it signs out by DEVICES id),
+  and nothing else removes it: only that phone opening tsundoku again, which
+  syncs and gives it a row to sign out.
+- Opening the QR's link on the computer itself redeems the code (using it
+  up) and pairs that tab, and a pairing, synced or not, keeps NO PHONE HAS
+  REACHED away for good, across OFF and ON (`pairedCount()`). Only the home
+  address typed in a second tab is left out (`ownAddress`). The listener
+  marks the computer's own requests `x-tsundoku-self: 1` (overwritten on
+  every request, so a phone can't send it), so the pair route
+  (`src/routes/pair/[code]/+server.ts`) could refuse to redeem one, as it
+  already refuses a request off the Wi-Fi; it doesn't yet.
+- A second computer in the same house counts as a phone reaching this one,
+  which is right: its request crosses this computer's firewall as a phone's
+  does. Only this computer's own requests are left out.
 
 ## Tests
 
@@ -394,7 +423,9 @@ check, the poll and OFF leave a burned, expired or used code as it is, in
 every state a TV code can be in, and only the load's renew, NEW CODE and ON
 make one; a burned code read `burned` either side of its 10 minutes and long
 after, by `tvCodeNow`, `tvPanel`, `wifiView`, `/api/pair/tv`, `/pair/tv`'s
-load and its PAIR with the right digits, and an unburned one still expiring),
+load and its PAIR with the right digits, and an unburned one still expiring;
+and the load not waiting for a firewall probe whose commands hang, stand-ins
+on PATH),
 and `tests/friend-wifi.e2e.ts` on the friend project's install, served by
 serve.ts so the listeners are the real ones on this machine's home address:
 off, ON with a code and the address, a TV code burned by five wrong tries
@@ -442,13 +473,23 @@ file), `tests/pairing-origins.spec.ts` (the per-origin names, the move from
 the old one, the scrub); `tests/firewall-domain.spec.ts` (the probe's reading
 of each answer, a missing binary and a timeout as unknown, the commands, a
 /24, /16 and /20 network and the fallback, when NO PHONE HAS REACHED shows
-and that a reach before the code or a paired phone keeps it quiet, and the
-panel's answer over both listeners) and `tests/friend-firewall.e2e.ts` (an
+and that a reach before the code or a pairing keeps it quiet, a pairing
+never synced included, `pairedCount` against `pairedDevices`, the kept read
+answering nothing before a slow probe settles and its name after, the load's
+answer before a slow probe and the poll's name after it, no probe with WI-FI
+off, and the panel's answer over both listeners), `tests/lan-listen.spec.ts`
+(`ownAddress` over a table with Docker and a VPN, mapped addresses, a phone on
+the same /24 and an address no adapter lists yet; and the real listeners on
+this machine's home address, serving its own request without calling it a
+phone, and calling it one with the e2e's seam set) and
+`tests/friend-firewall.e2e.ts` (an
 install per case with the platform and the probe faked: the general line and
 its commands, ufw and firewalld named, Windows and its fix, the Portuguese,
 and NO PHONE HAS REACHED appearing, clearing when a phone's request arrives;
-and, on an install of its own, staying away after a scan and NEW CODES past
-the wait and a reload, then asking again after OFF and ON);
+and, on an install of its own, staying away after a typed address (a reach
+with no pairing) and NEW CODES past the wait and a reload, then asking again
+after OFF and ON; both with this machine standing for the phone by
+`TSUNDOKU_LAN_SELF_REACHES`);
 `tests/friend-pair-firefox.e2e.ts` (a pair link opened in Firefox with three
 sets of HTTPS prefs and in Chromium as a Pixel 7, through a logging relay,
 lands on the welcome screen in one navigation, signed in; and the tick on GET

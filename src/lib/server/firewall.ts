@@ -29,12 +29,19 @@ import { readFile } from 'node:fs/promises';
  *   general line, never a claim that nothing is on.
  * - **Kept 30 s**: the panel asks every 5 s, and a firewall switched on
  *   meanwhile is named within one keep.
+ * - **SETTINGS' first paint never waits for it** (`firewallKept`): the page's
+ *   load reads the kept answer if the probe has settled, and otherwise starts
+ *   one and draws `null`, the general line an unknown answer draws, until the
+ *   panel's 5 s poll (`GET /api/wifi`, which does wait) brings the name. A
+ *   hung command would otherwise hold the page for its 2 s once per keep.
  *
  * The e2e's seams, read only when set, which no launcher sets
  * (`ops/release/launcher/plan.ts`): `TSUNDOKU_FIREWALL_PLATFORM` (`linux`,
  * `win32`, `darwin`) stands for `process.platform`,
  * `TSUNDOKU_FIREWALL_PROBE` (`ufw`, `firewalld`, `none`) for the probe, and
- * `TSUNDOKU_FIREWALL_QUIET_MS` for the 30 s a code waits for a phone.
+ * `TSUNDOKU_FIREWALL_QUIET_MS` for the 30 s a code waits for a phone; and,
+ * read in lan-listen.ts, `TSUNDOKU_LAN_SELF_REACHES=1`, the computer's own
+ * requests counting as a phone's.
  */
 
 export type FirewallPlatform = 'linux' | 'windows' | 'other';
@@ -99,7 +106,7 @@ export function readFirewalld(state: Ran): ProbeAnswer {
 	return s === 'running' ? 'on' : s === 'not running' ? 'off' : 'unknown';
 }
 
-type Probes = {
+export type Probes = {
 	run?: (cmd: string, args: string[]) => Promise<Ran>;
 	read?: (path: string) => Promise<string | null>;
 };
@@ -120,19 +127,72 @@ export async function probeFirewall(o: Probes = {}): Promise<FirewallFound> {
 	return null;
 }
 
-let kept: { at: number; found: Promise<FirewallFound> } | null = null;
+/**
+ * The probe kept for 30 s: its promise, which every ask inside the keep
+ * shares, and its answer once it has settled, which a promise can't give
+ * synchronously (`firewallKept`).
+ */
+let kept: {
+	at: number;
+	found: Promise<FirewallFound>;
+	settled?: { value: FirewallFound };
+} | null = null;
+
+/** The answer that needs no probe: the e2e's stand-in, or null off Linux; undefined on Linux. */
+function answerWithoutProbe(
+	platform: FirewallPlatform,
+	env: NodeJS.ProcessEnv
+): FirewallFound | undefined {
+	const fake = env.TSUNDOKU_FIREWALL_PROBE;
+	if (fake) return fake === 'ufw' || fake === 'firewalld' ? fake : null;
+	if (platform !== 'linux') return null;
+	return undefined;
+}
+
+/** The kept probe, or a new one when none is kept or its 30 s are over. */
+function keptProbe(now: number, probes: Probes): NonNullable<typeof kept> {
+	if (!kept || now - kept.at >= PROBE_KEEP_MS) {
+		const entry: NonNullable<typeof kept> = { at: now, found: probeFirewall(probes) };
+		// probeFirewall never rejects (runCommand and readText swallow every
+		// error); a rejection would still leave the keep unsettled, never throw.
+		entry.found.then(
+			(value) => (entry.settled = { value }),
+			() => {}
+		);
+		kept = entry;
+	}
+	return kept;
+}
 
 /** The probe's answer for the panel: the e2e's stand-in, else Linux's probe, kept 30 s. */
 export function firewallFound(
 	platform: FirewallPlatform,
 	now = Date.now(),
-	env: NodeJS.ProcessEnv = process.env
+	env: NodeJS.ProcessEnv = process.env,
+	probes: Probes = {}
 ): Promise<FirewallFound> {
-	const fake = env.TSUNDOKU_FIREWALL_PROBE;
-	if (fake) return Promise.resolve(fake === 'ufw' || fake === 'firewalld' ? fake : null);
-	if (platform !== 'linux') return Promise.resolve(null);
-	if (!kept || now - kept.at >= PROBE_KEEP_MS) kept = { at: now, found: probeFirewall() };
-	return kept.found;
+	const plain = answerWithoutProbe(platform, env);
+	if (plain !== undefined) return Promise.resolve(plain);
+	return keptProbe(now, probes).found;
+}
+
+/**
+ * The same answer without waiting, for SETTINGS' load: the stand-in and the
+ * non-Linux null at once, as `firewallFound` gives them; on Linux the kept
+ * probe's answer once it has settled, else undefined (the load draws the
+ * general line, and the poll brings the name). Starts a probe when none is
+ * kept, unless `start` is false.
+ */
+export function firewallKept(
+	platform: FirewallPlatform,
+	now = Date.now(),
+	env: NodeJS.ProcessEnv = process.env,
+	o: Probes & { start?: boolean } = {}
+): FirewallFound | undefined {
+	const plain = answerWithoutProbe(platform, env);
+	if (plain !== undefined) return plain;
+	if (o.start === false && (!kept || now - kept.at >= PROBE_KEEP_MS)) return undefined;
+	return keptProbe(now, o).settled?.value;
 }
 
 /** Forgets the kept answer (a spec's, between cases). */
@@ -180,11 +240,15 @@ export const quietMs = (env: NodeJS.ProcessEnv = process.env) => {
 /**
  * NO PHONE HAS REACHED THIS COMPUTER YET: a live code has been up for
  * `quiet` ms, and nothing yet shows that a phone can reach this computer.
- * "Reached" is any request at all from a home-network client by the Wi-Fi
- * listeners now open (the sign-in page, the pair link, a paired phone's
- * page): any of them proves the firewall lets a phone in. A paired phone
- * proves it too, so a reader whose phones are paired and closed is never
- * asked. Neither depends on the code: a request before NEW CODES proves the
+ * "Reached" is any request at all from another home-network client by the
+ * Wi-Fi listeners now open (the sign-in page, the pair link, a paired phone's
+ * page), never from the computer's own addresses (lan-listen.ts,
+ * `ownAddress`: the home address typed in a second tab), whose requests
+ * never meet the firewall: any of them proves the firewall lets a phone in.
+ * A pairing proves it too, whether or not its phone has checked in since, so
+ * a reader whose phones are paired and closed is never asked. That includes
+ * the QR's link opened on the computer itself, which pairs that tab
+ * (doc/WIFI.md, "Limits"). Neither depends on the code: a request before NEW CODES proves the
  * same firewall, so a new code alone doesn't start the wait again. What does
  * is new listeners (OFF and ON, a moved address, a restart: `reachedAt`
  * resets in lan-listen.ts), since they can meet a new rule, and then only
@@ -194,7 +258,7 @@ export function noPhoneYet(o: {
 	live: boolean;
 	madeAt: number | null;
 	reachedAt: number | null | undefined;
-	/** Phones paired with this computer (`pairedDevices().size`). */
+	/** Pairings with this computer, synced or not (`pairedCount()`). */
 	paired: number;
 	now: number;
 	quiet: number;
