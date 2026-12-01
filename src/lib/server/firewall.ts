@@ -240,9 +240,9 @@ export const quietMs = (env: NodeJS.ProcessEnv = process.env) => {
  * `quiet` ms, and nothing yet shows that a phone can reach this computer.
  * "Reached" is any request at all from a home-network client by the Wi-Fi
  * listeners now open (the sign-in page, the pair link, a paired phone's
- * page): any of them proves the firewall lets a phone in. A paired phone
- * proves it too, so a reader whose phones are paired and closed is never
- * asked. Neither depends on the code: a request before NEW CODES proves the
+ * page): any of them proves the firewall lets a phone in. A pairing proves
+ * it too, whether or not its phone has checked in since, so a reader whose
+ * phones are paired and closed is never asked. Neither depends on the code: a request before NEW CODES proves the
  * same firewall, so a new code alone doesn't start the wait again. What does
  * is new listeners (OFF and ON, a moved address, a restart: `reachedAt`
  * resets in lan-listen.ts), since they can meet a new rule, and then only
@@ -252,7 +252,7 @@ export function noPhoneYet(o: {
 	live: boolean;
 	madeAt: number | null;
 	reachedAt: number | null | undefined;
-	/** Phones paired with this computer (`pairedDevices().size`). */
+	/** Pairings with this computer, synced or not (`pairedCount()`). */
 	paired: number;
 	now: number;
 	quiet: number;

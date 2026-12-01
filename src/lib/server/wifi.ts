@@ -15,6 +15,7 @@ import { friendLogin } from './auth.ts';
 import {
 	CODE_MS,
 	minutesLeft,
+	pairedCount,
 	pairedDevices,
 	pairing,
 	tvBlockFor,
@@ -265,7 +266,7 @@ export async function wifiAnswer(
 			live: !!view.phone && view.listening && view.code?.state === 'live',
 			madeAt: code?.madeAt ?? null,
 			reachedAt: s?.reachedAt,
-			paired: pairedDevices().size,
+			paired: pairedCount(),
 			now,
 			quiet: quietMs()
 		})

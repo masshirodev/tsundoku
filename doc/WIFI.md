@@ -142,9 +142,12 @@ proto tcp`. firewalld: a rich rule in the default zone, limited to the
   **Reached** is any request at all a Wi-Fi listener takes from a
   home-network client (`reachedAt` in `src/lib/server/lan-listen.ts`): the
   sign-in page a typed address opens, the pair link, a paired phone's page.
-  Any of them proves the firewall lets a phone in. A phone paired with this
-  computer (a DEVICES row, `pairedDevices()`) proves it too, so someone whose
-  phones are paired, with none open now, is never asked on a SETTINGS visit.
+  Any of them proves the firewall lets a phone in. A pairing with this
+  computer, whether or not the phone has checked in since (`pairedCount()`,
+  every `paired_devices` row: a phone that redeemed the code and closed its
+  tab before it synced has no DEVICES row, but it came through the firewall
+  to redeem it), proves it too, so someone whose phones are paired, with none
+  open now, is never asked on a SETTINGS visit.
   The rule:
   - **The code doesn't restart the wait.** A reach before NEW CODES, or
     before the code SETTINGS renewed, proved the same firewall; NEW CODES
@@ -384,6 +387,12 @@ a time.
   the dialog only appears to someone at the desktop.
 - The console prints the Wi-Fi addresses only at start, when WI-FI is
   already on (`scripts/serve.ts`); switching it on later prints nothing.
+- A phone that redeemed a code and never checked in (its tab closed before
+  `/api/devices/sync`) leaves a pairing with no DEVICES row. It keeps NO
+  PHONE HAS REACHED away for good, across OFF and ON and a new network, as a
+  pairing should, but SIGN OUT can't reach it (it signs out by DEVICES id),
+  and nothing else removes it: only that phone opening tsundoku again, which
+  syncs and gives it a row to sign out.
 - A request from the computer's own address to its home address isn't told
   apart from a phone's, so trying the QR's link in a second tab on the
   computer clears NO PHONE HAS REACHED, though local traffic bypasses a

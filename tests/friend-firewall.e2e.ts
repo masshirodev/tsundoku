@@ -298,18 +298,18 @@ test('a phone that reached this computer before NEW CODES: no NO PHONE HAS REACH
 		TSUNDOKU_FIREWALL_PROBE: 'none',
 		TSUNDOKU_FIREWALL_QUIET_MS: '4000'
 	});
-	await switchOn(request, at);
+	const phone = await switchOn(request, at);
 	const fw = await openPanel(page, at);
 	const quiet = fw.getByText('NO PHONE HAS REACHED THIS COMPUTER YET · A FIREWALL?');
-	// A phone scans the code: a request by the Wi-Fi listener, and the code used.
-	const { code } = (await (await request.get(`${at.base}/api/wifi`)).json()) as Wifi;
-	const scan = await playwright.request.newContext();
+	// A phone types the address: a request by the Wi-Fi listener, and no
+	// pairing. Not the code's link: redeeming it pairs the phone, and a
+	// pairing (synced or not) keeps the line away for good, OFF and ON too.
+	const tab = await playwright.request.newContext({ baseURL: phone });
 	try {
-		const r = await scan.get(code!.url, { maxRedirects: 0 });
-		expect(r.status()).toBe(303);
-		expect(r.headers()['location']).toBe('/welcome');
+		const r = await tab.get('/', { maxRedirects: 0 });
+		expect([200, 303]).toContain(r.status());
 	} finally {
-		await scan.dispose();
+		await tab.dispose();
 	}
 	await page.locator('.pair-foot').getByRole('button', { name: 'NEW CODES' }).click();
 	// Past the 4 s wait and two of the panel's 5 s polls: the server says no, and so does the panel.

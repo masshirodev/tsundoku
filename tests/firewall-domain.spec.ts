@@ -302,7 +302,12 @@ process.env.DATABASE_PATH = ':memory:';
 process.env.TSUNDOKU_LOGIN = 'password';
 process.env.TSUNDOKU_SERVE = 'local';
 vi.mock('$env/dynamic/private', () => ({ env: process.env }));
-const { addPaired, linkPaired, pairing, signOutDevice } = await import('$lib/server/pairing');
+const { addPaired, linkPaired, pairedCount, pairedDevices, pairing, signOutDevice } =
+	await import('$lib/server/pairing');
+const { getDb } = await import('$lib/server/db');
+/** A pairing never synced has no DEVICES row to SIGN OUT: removed by its label. */
+const unpairUnsynced = (label: string) =>
+	getDb().prepare(`DELETE FROM paired_devices WHERE device_id IS NULL AND label = ?`).run(label);
 const { wifiAnswer } = await import('$lib/server/wifi');
 const api = await import('../src/routes/api/wifi/+server');
 type LanStatus = import('$lib/server/lan-listen').LanStatus;
@@ -407,6 +412,39 @@ describe('the panel’s answer (wifiAnswer)', () => {
 			).toBe('ufw');
 			expect(slow.asked).toContain('systemctl is-active ufw');
 		});
+	});
+	it('asks nothing of a computer a phone paired with and never checked in from', async () => {
+		// Redeemed the code (a 303 to /welcome), then closed before
+		// /api/devices/sync: a row with no device_id, and no DEVICES entry.
+		// No other pairing in this database: the row below is the only proof.
+		expect(pairedCount()).toBe(0);
+		addPaired({ label: 'Phone never synced', address: '192.168.77.41' }, T0 - 60_000);
+		try {
+			expect(pairedDevices().size).toBe(0);
+			expect(pairedCount()).toBe(1);
+			// reachedAt null: OFF and ON since, and the code past its wait.
+			expect((await wifiAnswer({ now: T0 + QUIET_MS }))!.noPhoneYet).toBe(false);
+			expect((await wifiAnswer({ now: T0 + 10 * QUIET_MS }))!.noPhoneYet).toBe(false);
+		} finally {
+			unpairUnsynced('Phone never synced');
+		}
+		// The control: with the row gone, the same answer asks.
+		expect(pairedCount()).toBe(0);
+		expect((await wifiAnswer({ now: T0 + QUIET_MS }))!.noPhoneYet).toBe(true);
+	});
+	it('counts every pairing, synced or not', () => {
+		const before = pairedCount();
+		const token = addPaired({ label: 'Phone counted, synced', address: '192.168.77.42' }, T0);
+		linkPaired(token, 'dev-firewall-counted');
+		addPaired({ label: 'Phone counted, never synced', address: '192.168.77.43' }, T0);
+		try {
+			expect(pairedCount()).toBe(before + 2);
+			expect(pairedDevices().size).toBe(before + 1);
+		} finally {
+			signOutDevice('dev-firewall-counted');
+			unpairUnsynced('Phone counted, never synced');
+		}
+		expect(pairedCount()).toBe(before);
 	});
 	it('names nothing with no home address', async () => {
 		status = { ...status, reach: { kind: 'none' }, listening: [] };

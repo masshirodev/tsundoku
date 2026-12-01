@@ -456,6 +456,17 @@ export function pairedDevices(): Map<string, Paired> {
 	return new Map(rows.map((r) => [r.device_id!, shape(r)]));
 }
 
+/**
+ * Every pairing, whether or not its phone has checked in since: what NO PHONE
+ * HAS REACHED counts (`noPhoneYet`, doc/WIFI.md). A phone that redeemed the
+ * code and closed its tab before /api/devices/sync has no `device_id`, so
+ * `pairedDevices()` leaves it out, but it reached this computer through the
+ * firewall all the same. The same count as start.ts's.
+ */
+export function pairedCount(): number {
+	return (getDb().prepare(`SELECT COUNT(*) AS n FROM paired_devices`).get() as { n: number }).n;
+}
+
 /** SIGN OUT: the device's pairing goes, and its next request is signed out. At once, no confirm. */
 export function signOutDevice(deviceId: string): boolean {
 	return (
