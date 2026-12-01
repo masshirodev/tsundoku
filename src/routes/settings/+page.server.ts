@@ -94,7 +94,9 @@ export const load: PageServerLoad = async ({ cookies, url, locals, isDataRequest
 		// A phone's SETTINGS over Wi-Fi is shown no code, so it makes none either,
 		// nor the firewall's lines, which are the computer's.
 		const lan = locals.via === 'lan';
-		const w = await wifiAnswer({ renew: visit && !lan });
+		// The first paint never waits for the firewall probe (doc/WIFI.md): the
+		// panel's poll brings its answer.
+		const w = await wifiAnswer({ renew: visit && !lan, wait: false });
 		return w && lan ? { ...w, code: null, tv: null, firewall: null, noPhoneYet: false } : w;
 	})();
 	// With no WI-FI panel there is no row to carry the TV's six digits, so

@@ -119,6 +119,13 @@ Portuguese):
   is never named. Each command has 2 s; a missing binary, a refusal, an
   answer it doesn't know and a timeout are all unknown, which shows the
   general line. The answer is kept 30 s, since the panel asks every 5 s.
+  **The page's load never waits for it** (`firewallKept`, `wifiAnswer`'s
+  `wait: false`, SETTINGS' load alone): it shows the kept answer, or, while
+  the probe is still out, the general line an unknown answer shows, with its
+  port and its lines, until the panel's next poll brings the probe's name.
+  The poll, ON, OFF and NEW CODES do wait, so a press answers with what was
+  found. With WI-FI off the load starts no probe: the panel draws no firewall
+  line then, and no poll would bring the answer; ON waits for one.
 - **The lines carry the running app's port** (the listeners' own, the
   configured app port) **and the computer's own home network**: its address
   with its own adapter's netmask (`homeSubnet` in `src/lib/server/lan.ts`),

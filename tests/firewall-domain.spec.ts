@@ -5,6 +5,7 @@ import {
 	QUIET_MS,
 	firewallCommands,
 	firewallFound,
+	firewallKept,
 	forgetProbe,
 	noPhoneYet,
 	platformOf,
@@ -27,6 +28,22 @@ import { homeSubnet, networkOf, privateBlock } from '../src/lib/server/lan';
  */
 
 const ran = (out: string, code = 0): Ran => ({ code, out });
+
+/** A probe that finds ufw on after `ms`, and logs each command it was asked. */
+const heldProbe = (ms: number) => {
+	const asked: string[] = [];
+	const later = <T>(v: T) => new Promise<T>((done) => setTimeout(() => done(v), ms));
+	return {
+		asked,
+		probes: {
+			run: (cmd: string, args: string[]) => {
+				asked.push([cmd, ...args].join(' '));
+				return later<Ran>(cmd === 'systemctl' ? ran('active\n') : null);
+			},
+			read: () => later<string | null>('ENABLED=yes\n')
+		}
+	};
+};
 
 describe('the platform is the server’s', () => {
 	it('maps every platform Node names', () => {
@@ -156,6 +173,38 @@ describe('the probe the panel reads', () => {
 		expect(firewallFound('linux', 1000 + PROBE_KEEP_MS, {})).not.toBe(a);
 		// Whatever this box answers, it is a name or null, never a throw.
 		expect([null, 'ufw', 'firewalld']).toContain(await a);
+	});
+	it('reads the kept answer without waiting: nothing until the probe settles, then its name', async () => {
+		const slow = heldProbe(1000);
+		const t = performance.now();
+		expect(firewallKept('linux', 1000, {}, slow.probes)).toBeUndefined();
+		expect(performance.now() - t).toBeLessThan(100);
+		// The read started the probe, and the waiting ask inside the keep shares it.
+		expect(slow.asked).toContain('systemctl is-active ufw');
+		expect(firewallKept('linux', 1500, {}, slow.probes)).toBeUndefined();
+		expect(await firewallFound('linux', 1500, {}, slow.probes)).toBe('ufw');
+		expect(performance.now() - t).toBeGreaterThanOrEqual(900);
+		expect(firewallKept('linux', 2000, {}, slow.probes)).toBe('ufw');
+		// One probe for the whole keep.
+		expect(slow.asked.filter((a) => a === 'systemctl is-active ufw')).toHaveLength(1);
+	});
+	it('reads the stand-in and the non-Linux null at once, as the waiting ask does', () => {
+		expect(firewallKept('linux', 0, { TSUNDOKU_FIREWALL_PROBE: 'ufw' })).toBe('ufw');
+		expect(firewallKept('windows', 0, { TSUNDOKU_FIREWALL_PROBE: 'firewalld' })).toBe('firewalld');
+		expect(firewallKept('linux', 0, { TSUNDOKU_FIREWALL_PROBE: 'none' })).toBeNull();
+		expect(firewallKept('windows', 0, {})).toBeNull();
+		expect(firewallKept('other', 0, {})).toBeNull();
+	});
+	it('starts no probe for a read told not to, and still reads one kept', async () => {
+		const slow = heldProbe(0);
+		expect(firewallKept('linux', 1000, {}, { ...slow.probes, start: false })).toBeUndefined();
+		expect(slow.asked).toEqual([]);
+		await firewallFound('linux', 1000, {}, slow.probes);
+		expect(firewallKept('linux', 2000, {}, { ...slow.probes, start: false })).toBe('ufw');
+		expect(
+			firewallKept('linux', 1000 + PROBE_KEEP_MS, {}, { ...slow.probes, start: false })
+		).toBeUndefined();
+		expect(slow.asked.filter((a) => a === 'systemctl is-active ufw')).toHaveLength(1);
 	});
 });
 
@@ -314,6 +363,50 @@ describe('the panel’s answer (wifiAnswer)', () => {
 			signOutDevice('dev-firewall-paired');
 		}
 		expect((await wifiAnswer({ now: T0 + QUIET_MS }))!.noPhoneYet).toBe(true);
+	});
+	describe('SETTINGS’ load, which never waits for the probe', () => {
+		const platform = process.env.TSUNDOKU_FIREWALL_PLATFORM;
+		beforeEach(() => {
+			forgetProbe();
+			delete process.env.TSUNDOKU_FIREWALL_PROBE;
+			process.env.TSUNDOKU_FIREWALL_PLATFORM = 'linux';
+			return () => {
+				if (platform === undefined) delete process.env.TSUNDOKU_FIREWALL_PLATFORM;
+				else process.env.TSUNDOKU_FIREWALL_PLATFORM = platform;
+				forgetProbe();
+			};
+		});
+		it('answers before a slow probe with the general line, and the poll then names it', async () => {
+			const slow = heldProbe(1500);
+			const t = performance.now();
+			const w = (await wifiAnswer({ now: T0, wait: false, probes: slow.probes }))!;
+			expect(performance.now() - t).toBeLessThan(500);
+			// The help block is drawn (its port and lines), with the general line.
+			expect(w.firewall).toMatchObject({ platform: 'linux', found: null, port: 42143 });
+			// The load did start the probe the poll reads.
+			expect(slow.asked).toContain('systemctl is-active ufw');
+			const poll = (await wifiAnswer({ now: T0 + 5000, probes: slow.probes }))!;
+			expect(performance.now() - t).toBeGreaterThanOrEqual(1400);
+			expect(poll.firewall!.found).toBe('ufw');
+			// A load after it settled draws the name at once, from the same probe.
+			const again = (await wifiAnswer({ now: T0 + 6000, wait: false, probes: slow.probes }))!;
+			expect(again.firewall!.found).toBe('ufw');
+			expect(slow.asked.filter((a) => a === 'systemctl is-active ufw')).toHaveLength(1);
+		});
+		it('starts no probe with WI-FI off, where no line is drawn and no poll runs', async () => {
+			status = { ...status, on: false };
+			const slow = heldProbe(0);
+			const w = (await wifiAnswer({ now: T0, wait: false, probes: slow.probes }))!;
+			expect(w.on).toBe(false);
+			expect(w.firewall!.found).toBeNull();
+			expect(slow.asked).toEqual([]);
+			// ON, a press, waits for the probe and names what it found.
+			status = { ...status, on: true };
+			expect(
+				(await wifiAnswer({ now: T0, fresh: true, probes: slow.probes }))!.firewall!.found
+			).toBe('ufw');
+			expect(slow.asked).toContain('systemctl is-active ufw');
+		});
 	});
 	it('names nothing with no home address', async () => {
 		status = { ...status, reach: { kind: 'none' }, listening: [] };
