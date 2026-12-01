@@ -9,7 +9,15 @@ const { seedSample } = await import('$lib/server/fixtures');
 const devices = await import('$lib/server/devices');
 const choices = await import('$lib/server/anime/choices');
 const page = await import('$lib/server/settings-page');
-const { clearSetting, getSetting, setSetting } = await import('$lib/server/settings');
+const {
+	clearSetting,
+	firstBrowseLanguages,
+	getSetting,
+	isSet,
+	seedBrowseLanguages,
+	setSetting,
+	settingDefault
+} = await import('$lib/server/settings');
 const { kindDirection } = await import('$lib/server/series');
 const textDir = await import('../src/routes/read/[entry]/text-direction.server');
 
@@ -459,5 +467,83 @@ describe('which devices are kept', () => {
 		);
 		expect(devices.device(C)).toBeNull();
 		expect(devices.device(A)).not.toBeNull();
+	});
+});
+
+describe('BROWSE’s first languages', () => {
+	it('are the device’s language and en, for each shape of tag', () => {
+		const cases: [string | undefined, string][] = [
+			['pt-BR', 'pt-br,pt,en'],
+			['pt', 'pt,en'],
+			['es-419', 'es-419,es,en'],
+			['en-US', 'en'],
+			['en', 'en'],
+			['ja-JP', 'ja-jp,ja,en'],
+			['ja', 'ja,en'],
+			['zh-Hans', 'zh-hans,zh,en'],
+			[undefined, 'en'],
+			['', 'en'],
+			['*', 'en']
+		];
+		for (const [header, want] of cases)
+			expect(firstBrowseLanguages(undefined, header), String(header)).toBe(want);
+	});
+
+	it('take the best tag of Accept-Language, by weight, leaving out *, q=0 and what SETTINGS could not toggle', () => {
+		expect(firstBrowseLanguages(null, 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7')).toBe('pt-br,pt,en');
+		expect(firstBrowseLanguages(null, 'en;q=0.5, es-419')).toBe('es-419,es,en');
+		expect(firstBrowseLanguages(null, '*, ja;q=0.8')).toBe('ja,en');
+		expect(firstBrowseLanguages(null, 'fr;q=0, de;q=0.3')).toBe('de,en');
+		// Not a tag SETTINGS' pattern takes: passed over, and with nothing else, en.
+		expect(firstBrowseLanguages(null, 'x')).toBe('en');
+		expect(firstBrowseLanguages(null, 'en_US')).toBe('en');
+		expect(firstBrowseLanguages(null, 'x, ko-KR;q=0.5')).toBe('ko-kr,ko,en');
+	});
+
+	it('take the device’s own APP LANGUAGE over its browser’s', () => {
+		expect(firstBrowseLanguages('pt-BR', 'ja-JP,ja;q=0.9')).toBe('pt-br,pt,en');
+		expect(firstBrowseLanguages('en', 'pt-BR')).toBe('en');
+		// No choice (AUTO) is the browser's.
+		expect(firstBrowseLanguages(undefined, 'pt-BR')).toBe('pt-br,pt,en');
+		// A choice that is no tag falls back to the browser's, then to en.
+		expect(firstBrowseLanguages('!!', 'ja')).toBe('ja,en');
+		expect(firstBrowseLanguages('!!', undefined)).toBe('en');
+	});
+
+	it('hold on their own output: each language written is one SETTINGS can toggle, and en once', () => {
+		for (const header of ['pt-BR', 'es-419', 'zh-Hans', 'en-GB', 'ja', undefined]) {
+			const out = firstBrowseLanguages(undefined, header).split(',');
+			expect(out.every((l) => /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/.test(l))).toBe(true);
+			expect(out.filter((l) => l === 'en')).toEqual(['en']);
+			expect(out.at(-1)).toBe('en');
+		}
+	});
+
+	it('are en before any BROWSE visit', () => {
+		clearSetting('browse_languages');
+		expect(settingDefault('browse_languages')).toBe('en');
+		expect(getSetting('browse_languages')).toBe('en');
+		expect(isSet('browse_languages')).toBe(false);
+	});
+
+	it('are written once, by the first visit: a second never overwrites it', () => {
+		clearSetting('browse_languages');
+		expect(seedBrowseLanguages(undefined, 'pt-BR,pt;q=0.9')).toBe(true);
+		expect(getSetting('browse_languages')).toBe('pt-br,pt,en');
+		expect(isSet('browse_languages')).toBe(true);
+		// Another device, with another language, opens BROWSE next.
+		expect(seedBrowseLanguages(undefined, 'ja-JP')).toBe(false);
+		expect(seedBrowseLanguages('en', null)).toBe(false);
+		expect(getSetting('browse_languages')).toBe('pt-br,pt,en');
+		clearSetting('browse_languages');
+	});
+
+	it('never touch a value chosen in SETTINGS, the default’s spelling included', () => {
+		for (const chosen of ['en,ja', 'en', 'ja']) {
+			setSetting('browse_languages', chosen);
+			expect(seedBrowseLanguages(undefined, 'pt-BR')).toBe(false);
+			expect(getSetting('browse_languages')).toBe(chosen);
+		}
+		clearSetting('browse_languages');
 	});
 });

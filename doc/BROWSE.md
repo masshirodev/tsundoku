@@ -51,13 +51,29 @@ neither pinned with a shelf's name nor carries FILTER: BROWSE has neither.
 `tests/browse-anime.e2e.ts` holds it.
 
 **Which sources.** Those in the chosen languages (the `browse_languages`
-setting, `en,ja` by default; SETTINGS › 07 — BROWSE › LANGUAGES), an
+setting; SETTINGS › 07 — BROWSE › LANGUAGES), an
 extension's `all`/`multi` sources, and any other the library reads from (a
 series from MangaDex's French source keeps that one listed). Listing every
 language would be forty-odd rows of MangaDex. **An extension with no source
 in those languages shows all of them**: it was installed on purpose, and an
 installed source missing from BROWSE reads as broken. Where an extension has
 more than one source listed, each says its language: "MangaDex · EN".
+
+**The first languages** are the device's plus `en`, written once on the
+install's first BROWSE visit if the setting was never chosen
+(`seedBrowseLanguages`, `src/lib/server/settings.ts`). The device's language
+is read in [`I18N.md`](I18N.md)'s order: its APP LANGUAGE, else the best tag of
+its browser's `Accept-Language`. The tag is lowercased and, when it has a
+region, brings its primary language too, since one source says `pt-BR` and
+another `pt`; an English tag is `en` alone; `en` comes last. So a Brazilian
+browser writes `pt-br,pt,en`, a Spanish one `es-419,es,en`, a Japanese one
+`ja-jp,ja,en`, and an English one, or none, `en`. The setting is the
+install's, not the device's: whichever device opens BROWSE first (the PC, a
+paired phone, a TV) decides it, and every later visit and device reads what
+it wrote, until SETTINGS changes it. Before any visit it reads `en`, and so do
+SETTINGS and AVAILABLE. An install from before migration 85 that never chose
+keeps `en,ja`, the old default, which the rung wrote as its choice; a fresh
+database climbs the same rung and writes nothing.
 
 **A row** is the extension's icon, the source's name and a line: its language
 and how many series the library has from it, as reveal lets you see them
@@ -858,8 +874,8 @@ STOPPED ANSWERING since a date, with what's installed from it. CHECK NOW, in
 the bar, reads every repository again.
 
 **The languages** are a SETTINGS row, 07 — BROWSE · LANGUAGES: a cell per
-language the repositories list (most extensions first, twelve at most, the
-defaults EN and JA always there), toggled one at a time; one always stays.
+language the repositories list (most extensions first, twelve at most, EN
+and JA always there), toggled one at a time; one always stays.
 
 **The first run.** With no sources BROWSE is 00 — NO SOURCES YET with the
 address field, which asks REPOSITORIES what's there, and what each kind of

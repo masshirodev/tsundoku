@@ -1015,7 +1015,7 @@ describe('migration 83: OCR per series and language pack', () => {
 		db.pragma('user_version = 82');
 
 		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(84);
+		expect(db.pragma('user_version', { simple: true })).toBe(85);
 		books.ungroupSeasons(1, 10);
 		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
 			{ id: 1, title: 'S1' },
@@ -1080,7 +1080,7 @@ describe('migration 84: a highlight’s id is never handed out again', () => {
 		const conn = v83();
 		const before = bytes(conn);
 		expect(before).toHaveLength(3);
-		climb(conn);
+		climb(conn, 84);
 		expect(conn.pragma('user_version', { simple: true })).toBe(84);
 		expect(bytes(conn)).toEqual(before);
 		expect(conn.pragma('integrity_check', { simple: true })).toBe('ok');
@@ -1169,10 +1169,10 @@ describe('migration 84: a highlight’s id is never handed out again', () => {
 
 	it('climbed again over its own result, it changes nothing', () => {
 		const conn = v83();
-		climb(conn);
+		climb(conn, 84);
 		const once = [schema(conn), bytes(conn)];
 		conn.pragma('user_version = 83');
-		climb(conn);
+		climb(conn, 84);
 		expect(conn.pragma('user_version', { simple: true })).toBe(84);
 		expect([schema(conn), bytes(conn)]).toEqual(once);
 	});
@@ -1189,11 +1189,60 @@ describe('migration 84: a highlight’s id is never handed out again', () => {
 				.run().lastInsertRowid
 		).toBe(1);
 	});
+});
+
+describe('migration 85: an install that never chose BROWSE’s languages keeps en,ja', () => {
+	/** A v84 library, with its BROWSE languages chosen or not. */
+	function v84(chosen?: string) {
+		const conn = new Database(':memory:');
+		climb(conn, 84);
+		if (chosen !== undefined)
+			conn.prepare(`INSERT INTO settings (key, value) VALUES ('browse_languages', ?)`).run(chosen);
+		return conn;
+	}
+	const languages = (conn: Database.Database) =>
+		conn.prepare(`SELECT key, value FROM settings WHERE key = 'browse_languages'`).all();
+
+	it('writes en,ja on a library that never chose: what it read before, when that was the default', () => {
+		const conn = v84();
+		expect(languages(conn)).toEqual([]);
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBe(85);
+		expect(languages(conn)).toEqual([{ key: 'browse_languages', value: 'en,ja' }]);
+	});
+
+	it('keeps a choice the library made', () => {
+		const conn = v84('en,pt-br');
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBe(85);
+		expect(languages(conn)).toEqual([{ key: 'browse_languages', value: 'en,pt-br' }]);
+	});
+
+	it('writes nothing on a fresh database, so its first BROWSE visit decides', () => {
+		const conn = new Database(':memory:');
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBe(85);
+		expect(languages(conn)).toEqual([]);
+		// Nor anything else: a fresh install's settings are all at their defaults.
+		const settings = conn.prepare(`SELECT COUNT(*) AS n FROM settings`).get() as { n: number };
+		expect(settings.n).toBe(0);
+	});
+
+	it('climbed again over its own result, it changes nothing', () => {
+		for (const conn of [v84(), v84('pt-br,pt,en')]) {
+			climb(conn);
+			const once = conn.prepare(`SELECT key, value FROM settings ORDER BY key`).all();
+			conn.pragma('user_version = 84');
+			climb(conn);
+			expect(conn.pragma('user_version', { simple: true })).toBe(85);
+			expect(conn.prepare(`SELECT key, value FROM settings ORDER BY key`).all()).toEqual(once);
+		}
+	});
 
 	// The top migration's own block says it is the top; the next one moves this line.
 	it('is the top of a fresh database', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(84);
+		expect(conn.pragma('user_version', { simple: true })).toBe(85);
 	});
 });

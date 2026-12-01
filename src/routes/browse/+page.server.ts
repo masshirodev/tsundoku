@@ -10,6 +10,8 @@ import {
 	undoAdded
 } from './added.server';
 import { isRevealed } from '$lib/server/prefs';
+import { seedBrowseLanguages } from '$lib/server/settings';
+import { chosenLocale, LANG_COOKIE } from '$lib/i18n/locale';
 import { downloadsBackend } from '$lib/server/engine/run';
 import { browseList, browseSource, noteSolvedChecks } from '$lib/server/engine/browse';
 import { setPinned } from '$lib/server/engine/source-flags';
@@ -24,8 +26,14 @@ import type { Kind } from '$lib/library/kinds';
  * source in the user's languages, RECENT first, then by kind. Read from
  * tsundoku's own tables, so it draws even while the engine isn't answering.
  */
-export const load: PageServerLoad = async ({ cookies, url }) => {
+export const load: PageServerLoad = async ({ cookies, url, request }) => {
 	if (downloadsBackend() !== 'engine') error(404, 'not found');
+	// The install's first BROWSE visit writes its languages, from this device's
+	// (doc/BROWSE.md, "Which sources"); every later visit reads them.
+	seedBrowseLanguages(
+		chosenLocale(cookies.get(LANG_COOKIE)),
+		request.headers.get('accept-language')
+	);
 	const reveal = isRevealed(cookies);
 	// Sites the engine has passed a check for since it started, so their lines say so.
 	await noteSolvedChecks();

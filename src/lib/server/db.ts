@@ -69,9 +69,11 @@ export function closeDb(): void {
  * Ordered, append-only. A migration is never edited once it has shipped; a change
  * is a new migration. `user_version` records how far a database has run. A
  * migration is SQL, or, where SQL alone can't say it, a function given the
- * connection, run in the same transaction (migration 47).
+ * connection, run in the same transaction (migration 47), and the version the
+ * climb started from (`from`; 0 for a fresh database), which only a rung that
+ * must tell an existing install from a new one reads (migration 85).
  */
-const MIGRATIONS: (string | ((conn: Database.Database) => void))[] = [
+const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[] = [
 	`
 	-- A folder the scanner walks. Hidden roots hide everything inside them:
 	-- the Hentoid import lands in one by default.
@@ -2088,8 +2090,35 @@ const MIGRATIONS: (string | ((conn: Database.Database) => void))[] = [
 
 	// v84: a highlight's id is never handed out again (doc/HIGHLIGHTS.md,
 	// "Pages"): `highlights` rebuilt with AUTOINCREMENT (`highlightIdsNeverReused`).
-	highlightIdsNeverReused
+	highlightIdsNeverReused,
+
+	// v85: BROWSE's languages stay `en,ja` on an install that never chose them
+	// (doc/BROWSE.md, "Which sources"; `browseLanguagesKept`).
+	browseLanguagesKept
 ];
+
+/**
+ * Migration 85: until now `browse_languages` defaulted to `en,ja`; from now a
+ * fresh install starts at `en` and its first BROWSE visit writes the device's
+ * language beside it (`seedBrowseLanguages`, src/lib/server/settings.ts). An
+ * install that never chose must read exactly what it read before, so the rung
+ * writes the old default as its choice, and `DO NOTHING` keeps a choice made.
+ *
+ * A fresh database climbs every rung from 0, and inside a rung `user_version`
+ * is always 84, so the rung cannot see on its own whether it runs on an
+ * install or on a new database. `climb` hands it the version it started
+ * from: 0 is a new database, which has no settings to keep and must be left
+ * for its first visit. Any later start was an install (a web edition tab's
+ * stored library too, which climbs the same ladder).
+ */
+function browseLanguagesKept(conn: Database.Database, from: number): void {
+	if (from === 0) return;
+	conn
+		.prepare(
+			`INSERT INTO settings (key, value) VALUES ('browse_languages', 'en,ja') ON CONFLICT (key) DO NOTHING`
+		)
+		.run();
+}
 
 /**
  * Migration 83: `series.ocr` becomes `series_ocr`, one row per series and pack.
@@ -2363,7 +2392,7 @@ export function climb(conn: Database.Database, upTo = MIGRATIONS.length): void {
 			.transaction(() => {
 				const rung = MIGRATIONS[i];
 				if (typeof rung === 'string') conn.exec(rung);
-				else rung(conn);
+				else rung(conn, current);
 				conn.pragma(`user_version = ${i + 1}`);
 			})
 			.immediate();
