@@ -13,9 +13,11 @@
  * apart:
  *
  * - **Two builds.** `.svelte-kit/.build-lock` (a file naming its holder's pid,
- *   created with `wx` so two runners cannot both win, and taken over from a
- *   dead holder by exactly one waiter, `acquire()`) is held for the prepare
- *   and build steps. A second invocation waits for it.
+ *   written whole to a draft and hard-linked into place, which fails like
+ *   `wx` when the lock exists, so two runners cannot both win and the lock is
+ *   never seen empty; taken over from a dead holder by exactly one waiter,
+ *   `acquire()`) is held for the prepare and build steps. A second
+ *   invocation waits for it.
  * - **A build under a preview.** `vite build` empties `.svelte-kit/output`
  *   first, and a preview is serving out of that folder for as long as its run
  *   lasts, long after the lock is released. So every invocation that serves
@@ -59,6 +61,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
 	existsSync,
+	linkSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
@@ -75,6 +78,9 @@ const LOCK = join(LOCK_DIR, '.build-lock');
 /** A stale lock's takeover tickets (`acquire()`): `<name><hash>.<n>`. */
 const TICKET_NAME = '.build-lock.takeover.';
 const TICKET = join(LOCK_DIR, TICKET_NAME);
+/** A creator's draft of the lock (`acquire()`): `<name><pid>`. */
+const CREATE_NAME = '.build-lock.create.';
+const CREATE = join(LOCK_DIR, CREATE_NAME);
 const STAMP = join(LOCK_DIR, '.build-stamp');
 const USERS = join(LOCK_DIR, '.build-users');
 const OUTPUT = join(LOCK_DIR, 'output');
@@ -194,7 +200,25 @@ const settling = (path) => Date.now() - mtime(path) < 1000;
 /**
  * The lock is ours, or it is not yet (try again later).
  *
- * A free lock is taken by creating it (`wx`). A stale one, whose holder is
+ * A free lock is taken by creating it: the whole record is written to a
+ * draft of this process's own (`.build-lock.create.<pid>`), and the draft is
+ * hard-linked to the lock. `linkSync` is the atomic "create only if absent"
+ * step (it fails with EEXIST, as a `wx` open does, on local disks on Linux
+ * and macOS and on NTFS), and unlike `wx`, which opens the file and only then
+ * writes it, it never leaves the lock visible empty or half-written. That
+ * matters to the takeover below: its tickets are named after the lock's
+ * bytes, which a full record (pid, start time, `at`) never repeats, while
+ * every empty lock has the same bytes. A waiter that judged an empty lock
+ * stale and then stalled could take a ticket on `''` afresh after the
+ * winner's cleanup, read `''` again from a live creator between its `wx`
+ * create and its write, and rename over that creator's lock: two holders. A
+ * lock left empty by an older wrapper can still be on disk, and is still
+ * taken over; no creator makes a new one. The creator removes its draft
+ * whether the link won or not; a draft whose creator was killed before that
+ * is removed by the next run to take the lock (`sweepDrafts`), never while
+ * its creator lives.
+ *
+ * A stale one, whose holder is
  * gone, is the hard part. Renaming a file of one's own onto the lock and
  * reading it back loses: two waiters that both read the dead bytes before
  * either renamed both read their own name back and both built. Removing it
@@ -227,12 +251,22 @@ function acquire() {
 		at: Date.now(),
 		port
 	});
+	const created = `${CREATE}${process.pid}`;
+	writeFileSync(created, bytes);
+	pause('created');
+	let linked = false;
 	try {
-		writeFileSync(LOCK, bytes, { flag: 'wx' });
-		mine = bytes;
-		return true;
+		linkSync(created, LOCK);
+		linked = true;
 	} catch (e) {
 		if (e.code !== 'EEXIST') throw e;
+	} finally {
+		rmSync(created, { force: true });
+	}
+	if (linked) {
+		mine = bytes;
+		sweepDrafts();
+		return true;
 	}
 	const found = readText(LOCK);
 	// Released between the create and the read: the next poll creates it.
@@ -276,7 +310,23 @@ function acquire() {
 	for (const name of readdirSync(LOCK_DIR))
 		if (name.startsWith(TICKET_NAME) || /^\.build-lock\.\d+$/.test(name))
 			rmSync(join(LOCK_DIR, name), { force: true });
+	sweepDrafts();
 	return true;
+}
+
+/**
+ * Removes the creators' drafts whose creator is gone: killed between its
+ * draft and its link, or between the link and its own removal. A live
+ * creator's draft is left alone, as is one still being written (no pid yet,
+ * and less than a second old): it is that creator's to link and remove.
+ */
+function sweepDrafts() {
+	for (const name of readdirSync(LOCK_DIR)) {
+		if (!name.startsWith(CREATE_NAME)) continue;
+		const path = join(LOCK_DIR, name);
+		const creator = parseHolder(readText(path));
+		if (creator ? !running(creator) : !settling(path)) rmSync(path, { force: true });
+	}
 }
 
 function mtime(path) {
