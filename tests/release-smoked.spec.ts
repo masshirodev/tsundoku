@@ -73,6 +73,25 @@ const builtEarlier = () => {
 	age(mark, now - 1800);
 };
 
+// install-release.sh on a copy, so `repo` and the timers' checkout it derives are
+// the fixture's, with the copy's own smoked.ts beside it. A run that gets past the
+// mark stops at the archive's checksum, which isn't there.
+const install = () => {
+	const tree = join(world, 'tsundoku');
+	for (const f of [
+		'ops/workstation/install-release.sh',
+		'ops/release/smoked.ts',
+		'ops/release/smoked-mark.ts'
+	]) {
+		mkdirSync(join(tree, f, '..'), { recursive: true });
+		copyFileSync(join(root, f), join(tree, f));
+	}
+	return spawnSync('sh', [join(tree, 'ops/workstation/install-release.sh'), VERSION], {
+		encoding: 'utf8',
+		env: { ...process.env, RELEASE_OUT: join(base, 'out'), HOME: join(world, 'home') }
+	});
+};
+
 describe('the smoke test’s mark speaks for the bundles it tested (doc/RELEASE.md)', () => {
 	it('stands for bundles the test ran after', () => {
 		expect(smokedProblem(out, VERSION)).toBeNull();
@@ -297,11 +316,12 @@ describe('smoke.sh writes the marks per half (ops/release/smoke.sh, its Linux ha
 		expect(existsSync(linuxMark)).toBe(false);
 	});
 
-	it('a whole run whose Linux half failed takes both marks away though Zen never comes up', () => {
-		// A copy of the release scripts with a zen.sh that fails at `up`, so the
-		// Windows half stops the script under `set -e` before its end-of-run
-		// record, and the real Zen can never be reached from a test.
-		const tree = join(world, 'whole-run');
+	// A copy of the release scripts with a zen.sh that fails at `up`, so the
+	// Windows half stops the script under `set -e` before its end-of-run
+	// record, and the real Zen can never be reached from a test.
+	const zenCalls = join(world, 'zen-calls');
+	const copiedTree = (name: string) => {
+		const tree = join(world, name);
 		rmSync(tree, { recursive: true, force: true });
 		for (const f of ['smoke.sh', 'smoked.ts', 'smoked-mark.ts']) {
 			mkdirSync(join(tree, 'ops/release'), { recursive: true });
@@ -309,7 +329,6 @@ describe('smoke.sh writes the marks per half (ops/release/smoke.sh, its Linux ha
 		}
 		cpSync(join(root, 'ops/release/smoke'), join(tree, 'ops/release/smoke'), { recursive: true });
 		for (const d of ['tests', 'src', 'node_modules']) symlinkSync(join(root, d), join(tree, d));
-		const zenCalls = join(world, 'zen-calls');
 		rmSync(zenCalls, { force: true });
 		mkdirSync(join(tree, 'ops/winvm'), { recursive: true });
 		writeFileSync(
@@ -317,29 +336,77 @@ describe('smoke.sh writes the marks per half (ops/release/smoke.sh, its Linux ha
 			`#!/bin/sh\necho "$1" >> "${zenCalls}"\nexit 1\n`
 		);
 		chmodSync(join(tree, 'ops/winvm/zen.sh'), 0o755);
-
-		realBundle();
-		writeFileSync(linuxMark, `${VERSION} 2027-01-15T08:00:00Z\n`);
-		age(linuxMark, now - 1800);
-		expect(installProblem(out, VERSION)).toBeNull();
+		return tree;
+	};
+	const smokeCopy = (tree: string, args: string[], dockerStatus = 0) => {
 		rmSync(calls, { force: true });
-		const r = spawnSync('sh', [join(tree, 'ops/release/smoke.sh'), VERSION], {
+		return spawnSync('sh', [join(tree, 'ops/release/smoke.sh'), VERSION, ...args], {
 			cwd: tree,
 			encoding: 'utf8',
 			env: {
 				...process.env,
 				PATH: `${bin}:${process.env.PATH}`,
 				RELEASE_DIR: base,
-				FAKE_DOCKER_STATUS: '1',
+				FAKE_DOCKER_STATUS: String(dockerStatus),
 				TSUNDOKU_SMOKE_TAGGED: '1'
 			}
 		});
+	};
+	/** The first half of a real bundle: tar extracts what it can read, then fails. */
+	const unreadableBundle = () => {
+		realBundle();
+		const whole = readFileSync(bundle);
+		writeFileSync(bundle, whole.subarray(0, Math.floor(whole.length / 2)));
+		builtEarlier();
+		writeFileSync(linuxMark, `${VERSION} 2027-01-15T08:00:00Z\n`);
+		age(linuxMark, now - 1800);
+		// Both marks stand for it before the run, so the run is what takes them away.
+		expect(installProblem(out, VERSION)).toBeNull();
+		expect(smokedProblem(out, VERSION)).toBeNull();
+	};
+
+	it('a whole run whose Linux half failed takes both marks away though Zen never comes up', () => {
+		const tree = copiedTree('whole-run');
+		realBundle();
+		writeFileSync(linuxMark, `${VERSION} 2027-01-15T08:00:00Z\n`);
+		age(linuxMark, now - 1800);
+		expect(installProblem(out, VERSION)).toBeNull();
+		const r = smokeCopy(tree, [], 1);
 		expect(r.status).not.toBe(0);
 		expect(readFileSync(calls, 'utf8').trim()).toBe('run');
 		expect(readFileSync(zenCalls, 'utf8').trim()).toBe('up');
 		expect(existsSync(mark)).toBe(false);
 		expect(existsSync(linuxMark)).toBe(false);
 		expect(installProblem(out, VERSION)).not.toBeNull();
+	});
+
+	it('a Linux run whose bundle tar can’t read fails the half and takes both marks away', () => {
+		const tree = copiedTree('unreadable-linux');
+		unreadableBundle();
+		const r = smokeCopy(tree, ['linux-x64']);
+		expect(r.status).toBe(1);
+		expect(r.stdout).toContain('smoke: FAILED (linux-x64: failed, win-x64: -)');
+		// A half-extracted bundle is never started.
+		expect(existsSync(calls)).toBe(false);
+		expect(existsSync(mark)).toBe(false);
+		expect(existsSync(linuxMark)).toBe(false);
+		expect(installProblem(out, VERSION)).not.toBeNull();
+		const refused = install();
+		expect(refused.status).toBe(1);
+		expect(refused.stderr).toContain("wasn't smoke-tested");
+	});
+
+	it('a whole run whose bundle tar can’t read takes both marks away before Zen is asked', () => {
+		const tree = copiedTree('unreadable-whole');
+		unreadableBundle();
+		const r = smokeCopy(tree, []);
+		expect(r.status).not.toBe(0);
+		expect(existsSync(calls)).toBe(false);
+		// The Windows half was reached, and stopped the script at `up`.
+		expect(readFileSync(zenCalls, 'utf8').trim()).toBe('up');
+		expect(existsSync(mark)).toBe(false);
+		expect(existsSync(linuxMark)).toBe(false);
+		expect(install().stderr).toContain("wasn't smoke-tested");
 	});
 
 	it('a platform it doesn’t know is refused before anything runs, the marks untouched', () => {
@@ -392,25 +459,6 @@ describe('publishing reads the mark (ops/release/publish.ts)', () => {
 });
 
 describe('installing reads the mark (ops/workstation/install-release.sh)', () => {
-	// A copy, so `repo` and the timers' checkout it derives are the fixture's, with
-	// the copy's own smoked.ts beside it. A run that gets past the mark stops at the
-	// archive's checksum, which isn't there.
-	const install = () => {
-		const tree = join(world, 'tsundoku');
-		for (const f of [
-			'ops/workstation/install-release.sh',
-			'ops/release/smoked.ts',
-			'ops/release/smoked-mark.ts'
-		]) {
-			mkdirSync(join(tree, f, '..'), { recursive: true });
-			copyFileSync(join(root, f), join(tree, f));
-		}
-		return spawnSync('sh', [join(tree, 'ops/workstation/install-release.sh'), VERSION], {
-			encoding: 'utf8',
-			env: { ...process.env, RELEASE_OUT: join(base, 'out'), HOME: join(world, 'home') }
-		});
-	};
-
 	it('refuses a bundle rebuilt after its smoke test', () => {
 		age(bundle, T + 120);
 		const r = install();

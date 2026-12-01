@@ -473,10 +473,12 @@ What a run does to marks already there (`recordSmoke`, `ops/release/smoked.ts`):
 - A **Linux failure is recorded as soon as the Linux half ends**, before the
   Windows half starts, so the VM failing to come up (or any other unguarded
   step stopping the script under `set -e`) can't leave an earlier run's marks
-  vouching for a bundle that just failed. Only what comes after that can be
-  lost to an early stop: a run that stops before its end (say a bundle `tar`
-  can't read, or the VM not coming up after a Linux half that passed) writes
-  nothing else and deletes nothing else.
+  vouching for a bundle that just failed. **A Linux bundle `tar` can't read is
+  a failed Linux half** like a failed container run, recorded at once (both
+  marks deleted), and the container never starts on what `tar` extracted
+  before it gave up. Only what comes after the Linux record can be lost to an
+  early stop: a run that stops before its end (say the VM not coming up after
+  a Linux half that passed) writes nothing else and deletes nothing else.
 
 smoke.sh records the marks through `ops/release/smoked-mark.ts`, and
 `install-release.sh` asks the same file whether either mark stands, so the rule

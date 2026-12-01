@@ -60,8 +60,12 @@ win=-
 if [ -z "$only" ] || [ "$only" = linux-x64 ]; then
 	echo "== linux-x64"
 	linux=passed
-	tar -xJf "$out/tsundoku-$version-linux-x64.tar.xz" -C "$work"
-	docker run --rm -v "$work:/w" -v "$here/smoke:/s:ro" debian:stable-slim sh -c '
+	# A bundle tar can't read is a failed Linux half, recorded below like any
+	# other, never a stop under `set -e` that leaves an earlier run's marks
+	# vouching for it. Nor is what tar extracted before it failed (a truncated
+	# .tar.xz gives up half-way) ever started.
+	if tar -xJf "$out/tsundoku-$version-linux-x64.tar.xz" -C "$work"; then
+		docker run --rm -v "$work:/w" -v "$here/smoke:/s:ro" debian:stable-slim sh -c '
 		export HOME=/root; mkdir -p /root/.local/share/tsundoku
 		cp -r /w/library /root/.local/share/tsundoku/library
 		echo "--- fingerprint"
@@ -79,8 +83,13 @@ if [ -z "$only" ] || [ "$only" = linux-x64 ]; then
 		echo "left running after a hangup: $left"
 		[ "$left" -eq 0 ] || exit 1
 		sh /s/linux-tray.sh /w/tsundoku' || linux=failed
+	else
+		echo "smoke: tar can't read $out/tsundoku-$version-linux-x64.tar.xz" >&2
+		linux=failed
+	fi
 fi
-# A failed Linux half is recorded now, before the Windows half: under `set -e`
+# A failed Linux half (its bundle unreadable, or the container's run failing)
+# is recorded now, before the Windows half: under `set -e`
 # any of its unguarded steps (Zen not coming up, an scp) stops the script short
 # of the record at the end, and an earlier run's marks would then still vouch
 # for the bundle that just failed. The end-of-run call records it again, which
