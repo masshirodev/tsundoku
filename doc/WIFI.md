@@ -145,7 +145,9 @@ proto tcp`. firewalld: a rich rule in the default zone, limited to the
   Any of them proves the firewall lets a phone in. Never one from the
   computer's own addresses (`ownAddress`: any adapter's IPv4 address, Docker's
   and a VPN's included, or the address the request arrived at), such as the
-  QR's link tried in a second tab: local traffic never meets the firewall. A pairing with this
+  home address typed in a second tab: local traffic never meets the firewall.
+  (The pair link opened on the computer is another matter: it pairs that tab,
+  see "Limits".) A pairing with this
   computer, whether or not the phone has checked in since (`pairedCount()`,
   every `paired_devices` row: a phone that redeemed the code and closed its
   tab before it synced has no DEVICES row, but it came through the firewall
@@ -398,6 +400,14 @@ a time.
   pairing should, but SIGN OUT can't reach it (it signs out by DEVICES id),
   and nothing else removes it: only that phone opening tsundoku again, which
   syncs and gives it a row to sign out.
+- Opening the QR's link on the computer itself redeems the code (using it
+  up) and pairs that tab, and a pairing, synced or not, keeps NO PHONE HAS
+  REACHED away for good, across OFF and ON (`pairedCount()`). Only the home
+  address typed in a second tab is left out (`ownAddress`). The listener
+  marks the computer's own requests `x-tsundoku-self: 1` (overwritten on
+  every request, so a phone can't send it), so the pair route
+  (`src/routes/pair/[code]/+server.ts`) could refuse to redeem one, as it
+  already refuses a request off the Wi-Fi; it doesn't yet.
 - A second computer in the same house counts as a phone reaching this one,
   which is right: its request crosses this computer's firewall as a phone's
   does. Only this computer's own requests are left out.

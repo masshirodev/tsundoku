@@ -243,10 +243,12 @@ export const quietMs = (env: NodeJS.ProcessEnv = process.env) => {
  * "Reached" is any request at all from another home-network client by the
  * Wi-Fi listeners now open (the sign-in page, the pair link, a paired phone's
  * page), never from the computer's own addresses (lan-listen.ts,
- * `ownAddress`), whose requests never meet the firewall: any of them proves
- * the firewall lets a phone in. A pairing proves
- * it too, whether or not its phone has checked in since, so a reader whose
- * phones are paired and closed is never asked. Neither depends on the code: a request before NEW CODES proves the
+ * `ownAddress`: the home address typed in a second tab), whose requests
+ * never meet the firewall: any of them proves the firewall lets a phone in.
+ * A pairing proves it too, whether or not its phone has checked in since, so
+ * a reader whose phones are paired and closed is never asked. That includes
+ * the QR's link opened on the computer itself, which pairs that tab
+ * (doc/WIFI.md, "Limits"). Neither depends on the code: a request before NEW CODES proves the
  * same firewall, so a new code alone doesn't start the wait again. What does
  * is new listeners (OFF and ON, a moved address, a restart: `reachedAt`
  * resets in lan-listen.ts), since they can meet a new rule, and then only

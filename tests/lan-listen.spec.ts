@@ -85,8 +85,12 @@ describe('the listeners, on this machine’s home address', () => {
 		home = null;
 	});
 
-	/** WI-FI on, on the home address, on a port from the OS; and one request to it from here. */
-	async function listenAndAsk(env: NodeJS.ProcessEnv) {
+	/**
+	 * WI-FI on, on the home address, on a port from the OS; and one request to
+	 * it from here, sending `headers`. `served` is each request's listener and
+	 * its `x-tsundoku-self` as the app sees them.
+	 */
+	async function listenAndAsk(env: NodeJS.ProcessEnv, headers: Record<string, string> = {}) {
 		const reach = lanReach();
 		if (reach.kind !== 'home') return null;
 		mkdirSync(join(root, 'temp'), { recursive: true });
@@ -96,7 +100,9 @@ describe('the listeners, on this machine’s home address', () => {
 		// address's, as serve.ts runs them on its one port.
 		control = await startListeners({
 			handler: (req, res) => {
-				served.push(req.headers['x-tsundoku-via'] as string);
+				served.push(
+					`${req.headers['x-tsundoku-via']} self=${req.headers['x-tsundoku-self'] ?? '-'}`
+				);
 				res.end('ok');
 			},
 			port: await freePort(),
@@ -107,24 +113,39 @@ describe('the listeners, on this machine’s home address', () => {
 		const on = await control.setOn(true);
 		expect(on.listening).toEqual([`${reach.address}:${control.port}`]);
 		expect(on.reachedAt).toBeNull();
-		const status = await get(`http://${reach.address}:${control.port}/`);
-		return { status, served, reached: control.status().reachedAt };
+		const status = await get(`http://${reach.address}:${control.port}/`, headers);
+		const local = (h: Record<string, string>) => get(`http://127.0.0.1:${control!.port}/`, h);
+		return { status, served, reached: control.status().reachedAt, local };
 	}
 
 	it('serves the computer’s own request on its home address, and does not call it a phone', async (ctx) => {
 		const r = await listenAndAsk({});
 		if (!r) return ctx.skip('no home address on this machine: nothing to listen on');
 		expect(r.status).toBe(200);
-		// It was served, by the Wi-Fi listener: the request did arrive there.
-		expect(r.served).toEqual(['lan']);
+		// It was served, by the Wi-Fi listener: the request did arrive there,
+		// marked as the computer's own for the routes (the pair link's).
+		expect(r.served).toEqual(['lan self=1']);
 		expect(r.reached).toBeNull();
+	});
+
+	it('marks no other request as the computer’s own, whatever the client sends', async (ctx) => {
+		// The seam makes this machine's request a phone's: the one way a spec has
+		// to send the Wi-Fi listener a request it must not mark.
+		const r = await listenAndAsk({ TSUNDOKU_LAN_SELF_REACHES: '1' }, { 'x-tsundoku-self': '1' });
+		if (!r) return ctx.skip('no home address on this machine: nothing to listen on');
+		expect(r.status).toBe(200);
+		expect(r.served).toEqual(['lan self=-']);
+		// Nor is one on 127.0.0.1 marked, sent or not: that listener is the computer's anyway.
+		await r.local({ 'x-tsundoku-self': '1' });
+		await r.local({});
+		expect(r.served).toEqual(['lan self=-', 'local self=-', 'local self=-']);
 	});
 
 	it('calls it a phone with the e2e’s seam set, where the e2e’s phone is this machine', async (ctx) => {
 		const before = Date.now();
 		const r = await listenAndAsk({ TSUNDOKU_LAN_SELF_REACHES: '1' });
 		if (!r) return ctx.skip('no home address on this machine: nothing to listen on');
-		expect(r.served).toEqual(['lan']);
+		expect(r.served).toEqual(['lan self=-']);
 		expect(r.reached).toBeGreaterThanOrEqual(before);
 	});
 });
@@ -142,9 +163,9 @@ async function freePort() {
 	});
 }
 
-function get(url: string) {
+function get(url: string, headers: Record<string, string> = {}) {
 	return new Promise<number>((resolve, reject) => {
-		const req = request(url, { agent: false }, (res) => {
+		const req = request(url, { agent: false, headers }, (res) => {
 			res.resume();
 			res.on('end', () => resolve(res.statusCode ?? 0));
 		});
