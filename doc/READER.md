@@ -613,7 +613,20 @@ shown within half a second of scrolling to it.
   tell a page's new shape from a chapter arriving, which `keepPlace` has
   already put right, and the two corrections fight. The rule for the guess is
   `shapeOf` in `src/lib/reader/reader.ts`; `tests/browse-online.e2e.ts` ("tall
-  pages") reads a 600 × 3000 page, paged and on the strip. A page the reader
+  pages") reads a 600 × 3000 page, paged and on the strip. **The page's move is
+  measured in the document, as `keepPlace`'s is, never on the screen.** Every
+  guessing page wears the last shape learned, below the page being read too,
+  so one arrival can shorten the strip by chapters: Asura opens each chapter
+  with a 1200 × 800 banner and fills it with 800 × ~15,000 strips, and the
+  next chapter's banner landing turned every guessing page into a banner. The
+  document then ends above the scroll position, and the browser pulls the
+  window back to its new bottom before the strip puts the page back. Measured
+  on the screen, that pull read as part of the page's move: the page was put
+  back right, but a ↓ glide in flight was told the wrong move, kept an aim past
+  the end, and rode to the bottom of the strip, from mid-chapter to the next
+  chapter's last page in one frame (c1207, 2026-12-01; in Chromium and
+  Firefox). `tests/browse-strip-reshape.e2e.ts` and its `-firefox` twin hold
+  the banner until a glide is under way, then let it land. A page the reader
   unmounted before its image came (a switch to VERTICAL while the first page
   still loaded) does not teach its shape: that would move a box with no strip
   keeping the place.
