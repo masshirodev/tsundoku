@@ -270,7 +270,7 @@ describe('REMOVE, and the folder chosen again', () => {
 	});
 
 	it('the record says what the scan read', () => {
-		expect(pickedRecord(db())).toMatchObject({
+		expect(pickedRecord(db(), true)).toMatchObject({
 			name: 'Shelf',
 			root,
 			way: 'kept',
@@ -284,7 +284,7 @@ describe('REMOVE, and the folder chosen again', () => {
 		const id = seed();
 		const before = facts(id);
 		expect(removePicked(db(), { takeOut: false }, 3)).toEqual([]);
-		expect(pickedRecord(db())).toBeNull();
+		expect(pickedRecord(db(), true)).toBeNull();
 		expect(facts(id)).toEqual(before);
 	});
 
@@ -326,5 +326,43 @@ describe('REMOVE, and the folder chosen again', () => {
 		expect(db().prepare(`SELECT origin_key FROM remembered_series`).all()).toEqual([
 			{ origin_key: key }
 		]);
+	});
+});
+
+describe('the folder’s series and NOT READ, as the viewer may see them', () => {
+	it('count no hidden series and name no file under one while reveal is off', async () => {
+		const root = folder('Mixed', (at) => {
+			writeFileSync(at('Tide Lamp', '1.cbz'), pages(2));
+			writeFileSync(at('Tide Lamp', 'Extra.cbr'), Buffer.from('Rar!'));
+		});
+		// A Hentoid folder at the top: its galleries sit under a hidden root.
+		writeHentoidFolder(root);
+		choosePicked(db(), { name: 'Mixed', root, way: 'kept' }, 1);
+		const { report } = await scan(root, 'Mixed');
+		recordPickedScan(db(), { ...report, bytes: 1 }, 2);
+		const galleries = (
+			db()
+				.prepare(
+					`SELECT COUNT(*) AS n FROM series s JOIN roots r ON r.id = s.root_id
+					WHERE r.hidden = 1 AND s.path LIKE ?`
+				)
+				.get(`${root}/%`) as { n: number }
+		).n;
+		expect(galleries).toBeGreaterThan(0);
+
+		expect(pickedRecord(db(), false)).toMatchObject({
+			series: 1,
+			notRead: [{ path: 'Tide Lamp/Extra.cbr', why: 'cbr' }]
+		});
+		expect(pickedRecord(db(), true)?.series).toBe(1 + galleries);
+
+		// The plain series hidden by hand: neither counted nor named with reveal off.
+		db().prepare(`UPDATE series SET hidden = 1 WHERE origin_key = 'folder:Mixed/Tide Lamp'`).run();
+		expect(pickedRecord(db(), false)).toMatchObject({ series: 0, notRead: [] });
+		expect(pickedRecord(db(), true)).toMatchObject({
+			series: 1 + galleries,
+			notRead: [{ path: 'Tide Lamp/Extra.cbr', why: 'cbr' }]
+		});
+		removePicked(db(), { takeOut: false }, 3);
 	});
 });

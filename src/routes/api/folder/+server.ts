@@ -3,6 +3,7 @@ import type { RequestHandler } from './$types';
 import { getDb } from '$lib/server/db';
 import { folderBridge } from '$lib/server/import/folder';
 import { isUnder } from '$lib/server/paths';
+import { isRevealed } from '$lib/server/prefs';
 import {
 	choosePicked,
 	pickedRecord,
@@ -19,9 +20,10 @@ import { MOUNT_ROOT, folderView, type FolderAnswer } from '$lib/web/folder-view'
  * (never guessed on the page). On the self-hosted app the folder is never
  * there, and the answer says so.
  */
-function answer(entry: number | null): FolderAnswer {
+function answer(entry: number | null, reveal: boolean): FolderAnswer {
 	const db = getDb();
-	const record = pickedRecord(db);
+	// Counted and named as the viewer may see them: hidden means hidden.
+	const record = pickedRecord(db, reveal);
 	const bridge = folderBridge();
 	let inFolder = false;
 	if (record && entry !== null) {
@@ -38,9 +40,9 @@ function answer(entry: number | null): FolderAnswer {
 	});
 }
 
-export const GET: RequestHandler = ({ url }) => {
+export const GET: RequestHandler = ({ url, cookies }) => {
 	const entry = url.searchParams.get('entry');
-	return json(answer(entry === null ? null : Number(entry)));
+	return json(answer(entry === null ? null : Number(entry), isRevealed(cookies)));
 };
 
 /**
@@ -48,7 +50,7 @@ export const GET: RequestHandler = ({ url }) => {
  * (OPEN A FOLDER, CHOOSE IT AGAIN, CHANGE). `{ op: 'remove', takeOut }`:
  * REMOVE, keeping its series or taking them out. The scan is `/api/scan`'s.
  */
-export const POST: RequestHandler = async ({ request }) => {
+export const POST: RequestHandler = async ({ request, cookies }) => {
 	if (!folderBridge()) error(404, 'the folder is the web edition’s');
 	const body = (await request.json().catch(() => null)) as {
 		op?: string;
@@ -64,11 +66,11 @@ export const POST: RequestHandler = async ({ request }) => {
 			{ name: body.name, root: `${MOUNT_ROOT}/${body.name}`, way: body.way },
 			Date.now()
 		);
-		return json(answer(null));
+		return json(answer(null, isRevealed(cookies)));
 	}
 	if (body?.op === 'remove') {
 		const out = removePicked(db, { takeOut: body.takeOut === true }, Date.now());
-		return json({ ...answer(null), takenOut: out.length });
+		return json({ ...answer(null, isRevealed(cookies)), takenOut: out.length });
 	}
 	error(400, 'choose or remove');
 };

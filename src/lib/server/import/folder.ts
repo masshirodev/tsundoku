@@ -368,7 +368,7 @@ export function startPickedScan(
 	bridge: FolderBridge
 ): { started: true; waiting: boolean } | { started: false; message: string } {
 	const db = getDb();
-	const record = pickedRecord(db);
+	const record = pickedRecord(db, true);
 	if (!record) return { started: false, message: NO_FOLDER };
 	const state = bridge.state();
 	if (!state.readable || state.name !== record.name)

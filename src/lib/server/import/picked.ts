@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { isUnder } from '../paths.ts';
+import { VISIBLE_SQL } from '../visibility.ts';
 import type { NotRead } from '../../import/folder-plan.ts';
 
 /**
@@ -18,9 +19,14 @@ export type PickedRecord = {
 	way: PickedWay;
 	addedAt: number;
 	readAt: number | null;
+	/**
+	 * The series in the folder the viewer may see: counted when the record is
+	 * read, with the library's rule (hidden means hidden), never stored.
+	 */
 	series: number;
 	files: number;
 	bytes: number;
+	/** Without paths under a hidden series' folder while reveal is off: a path carries its title. */
 	notRead: NotRead[];
 };
 
@@ -30,13 +36,20 @@ type Row = {
 	way: PickedWay;
 	added_at: number;
 	read_at: number | null;
-	series: number;
 	files: number;
 	bytes: number;
 	not_read: string;
 };
 
-export function pickedRecord(db: Database.Database): PickedRecord | null {
+/** A series whose path is the folder or under it, in SQL (`@root`). */
+const UNDER_SQL = `(s.path = @root OR substr(s.path, 1, length(@root) + 1) = @root || '/')`;
+
+/**
+ * The folder as the screens read it, for a viewer with reveal on or off.
+ * The series count and NOT READ follow reveal: a hidden series (its own
+ * flag, or its root's, as a Hentoid gallery's) is neither counted nor named.
+ */
+export function pickedRecord(db: Database.Database, reveal: boolean): PickedRecord | null {
 	const r = db.prepare(`SELECT * FROM picked_folder WHERE id = 1`).get() as Row | undefined;
 	if (!r) return null;
 	let notRead: NotRead[] = [];
@@ -45,13 +58,35 @@ export function pickedRecord(db: Database.Database): PickedRecord | null {
 	} catch {
 		// A list that no longer parses is an empty one; the next scan writes it again.
 	}
+	const where = reveal ? '1' : VISIBLE_SQL;
+	const series = (
+		db
+			.prepare(
+				`SELECT COUNT(*) AS n FROM series s JOIN roots r ON r.id = s.root_id
+				WHERE s.path != '' AND ${UNDER_SQL} AND ${where}`
+			)
+			.get({ root: r.root }) as { n: number }
+	).n;
+	if (!reveal) {
+		const hidden = (
+			db
+				.prepare(
+					`SELECT s.path FROM series s JOIN roots r ON r.id = s.root_id
+					WHERE s.path != '' AND ${UNDER_SQL} AND NOT ${VISIBLE_SQL}`
+				)
+				.all({ root: r.root }) as { path: string }[]
+		).map((h) => h.path.slice(r.root.length + 1));
+		notRead = notRead.filter(
+			(n) => !hidden.some((h) => h === '' || n.path === h || n.path.startsWith(`${h}/`))
+		);
+	}
 	return {
 		name: r.name,
 		root: r.root,
 		way: r.way,
 		addedAt: r.added_at,
 		readAt: r.read_at,
-		series: r.series,
+		series,
 		files: r.files,
 		bytes: r.bytes,
 		notRead
@@ -68,7 +103,7 @@ export function choosePicked(
 	f: { name: string; root: string; way: PickedWay },
 	now: number
 ): void {
-	const was = pickedRecord(db);
+	const was = pickedRecord(db, true);
 	if (was && was.root === f.root) {
 		db.prepare(`UPDATE picked_folder SET way = ? WHERE id = 1`).run(f.way);
 		return;
@@ -84,11 +119,10 @@ export function recordPickedScan(
 	r: { files: number; bytes: number; notRead: NotRead[] },
 	now: number
 ): void {
-	const record = pickedRecord(db);
-	if (!record) return;
+	// The series count is not kept: it is counted as each screen reads it, with reveal.
 	db.prepare(
-		`UPDATE picked_folder SET read_at = ?, series = ?, files = ?, bytes = ?, not_read = ? WHERE id = 1`
-	).run(now, seriesUnder(db, record.root).length, r.files, r.bytes, JSON.stringify(r.notRead));
+		`UPDATE picked_folder SET read_at = ?, files = ?, bytes = ?, not_read = ? WHERE id = 1`
+	).run(now, r.files, r.bytes, JSON.stringify(r.notRead));
 }
 
 /** The series whose files are in the folder. */
@@ -183,7 +217,8 @@ export function removePicked(
 	opts: { takeOut: boolean },
 	now: number
 ): number[] {
-	const record = pickedRecord(db);
+	// Every series in the folder, hidden or not: REMOVE takes the folder whole.
+	const record = pickedRecord(db, true);
 	if (!record) return [];
 	return db
 		.transaction((): number[] => {

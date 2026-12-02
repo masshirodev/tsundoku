@@ -125,6 +125,13 @@ and runs the picked folder's own sources (`pickedSources`) through the same
 runner and writer as the self-hosted scan. The end is written to
 `picked_folder` (`recordPickedScan`).
 
+**What it counts is what the viewer may see.** The folder's series count is
+not kept: it is counted when the record is read (`pickedRecord(db, reveal)`),
+with the library's own rule (`VISIBLE_SQL`: the series not hidden, its root
+not hidden), so a Hentoid gallery or a series hidden by hand is not counted
+while reveal is off. NOT READ leaves out, with reveal off, every path under a
+hidden series' folder: a path carries the series' title.
+
 Not `findDuplicates`, which the self-hosted scan runs after: it asks sharp for
 raw pixels, which the web edition's sharp refuses (`web/sharp.js`), so it
 would fail on every scan.
