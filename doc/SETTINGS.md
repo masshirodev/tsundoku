@@ -189,6 +189,10 @@ KEPT BY CHROME · ASKED ONCE A VISIT` (or `CHOSEN AGAIN EACH VISIT`, or
 - **FILES** in its place on a phone or tablet: `48 files, copied in`, then
   `3.2 GB OF ABOUT 10 GB · 31 SERIES · ADDED 2 DAYS AGO`, with ADD and REMOVE,
   and a line saying why a tablet copies rather than reads.
+- **FOLDER · None** while there is no folder (none chosen yet, or after
+  REMOVE), with OPEN A FOLDER → (OPEN FILES → on a phone or tablet): once the
+  library has series, the empty library's GET STARTED is not on screen, and
+  this is where a folder is chosen again.
 - **NOT READ**: how many files the last scan did not read, by why, `TRIED
 AGAIN AT EACH RESCAN`, with SHOW →; or `None · EVERY FILE CHOSEN WAS READ`.
 

@@ -172,7 +172,9 @@ FIRST ▶ OF A VISIT`, `○ NOT FOUND · CHOOSE IT AGAIN`, `○ NOT ALLOWED THIS
 VISIT` or `○ CHOOSE IT AGAIN TO READ`. Its RESCAN opens the sidebar's own
   question.
 - **SETTINGS › 05 — LIBRARY**: FOLDER (or FILES, copied in) and NOT READ
-  beside KEPT and CLEARED BY ([`SETTINGS.md`](SETTINGS.md)).
+  beside KEPT and CLEARED BY ([`SETTINGS.md`](SETTINGS.md)); with no folder,
+  `FOLDER · None` and OPEN A FOLDER →, the way to choose one again once the
+  library is not empty.
 
 ### The later visit's ask, on the first ▶
 

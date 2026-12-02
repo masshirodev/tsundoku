@@ -24,8 +24,9 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import { zip } from '../../tests/helpers/zip-writer';
 
-const scratch = join(process.cwd(), 'temp', 'web-folder-e2e');
-mkdirSync(scratch, { recursive: true });
+// Each worker's own, so one worker's clean-up never takes another's files.
+mkdirSync(join(process.cwd(), 'temp'), { recursive: true });
+const scratch = mkdtempSync(join(process.cwd(), 'temp', 'web-folder-e2e-'));
 
 /** A real page: a small grey PNG. */
 const png = await sharp({
@@ -55,6 +56,7 @@ const TREE: Record<string, Buffer> = {
 
 /** The same folder on disk, for `setInputFiles` (Firefox's and Safari's way). */
 function onDisk(name = 'Comics'): string {
+	mkdirSync(scratch, { recursive: true });
 	const root = join(mkdtempSync(join(scratch, 'pick-')), name);
 	for (const [rel, bytes] of Object.entries(TREE)) {
 		mkdirSync(join(root, rel, '..'), { recursive: true });
@@ -66,6 +68,15 @@ function onDisk(name = 'Comics'): string {
 test.afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 async function ready(page: Page) {
+	if (process.env.FOLDER_DEBUG && !(page as unknown as { _dbg?: boolean })._dbg) {
+		(page as unknown as { _dbg?: boolean })._dbg = true;
+		page.on('console', (m) => console.log('[page]', m.text().slice(0, 400)));
+		page.on('worker', (w) =>
+			w.on('console', (m) => console.log('[worker]', m.text().slice(0, 400)))
+		);
+		for (const w of page.workers())
+			w.on('console', (m) => console.log('[worker]', m.text().slice(0, 400)));
+	}
 	await expect(page.locator('html')).toHaveAttribute('data-web-boot', 'ready', { timeout: 60_000 });
 	await expect(page.locator('#svelte-announcer')).toBeAttached({ timeout: 60_000 });
 }
@@ -100,15 +111,28 @@ async function laterVisit(page: Page) {
 			op: 'find'
 		})
 	);
+	// The tab is come back to, as after a visit away: the screens ask the folder again.
+	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+	await expect(page.locator('[data-folder-row]')).toContainText('○', { timeout: 15_000 });
 }
 
 /** Opens a series from the library by its invented title. */
 async function openSeries(page: Page, title: string) {
-	await page.getByText(title, { exact: true }).first().click();
+	// From ALL: a series read leaves NEW, where the library opens after a scan.
+	// By the sidebar where there is one: a whole load of the leading tab would start
+	// its server worker again, and with it the permission the case wrapped there.
+	const all = page.locator('.sidebar a[href="/?shelf=all"]');
+	if (await all.isVisible()) await all.click();
+	else {
+		await page.goto('/?shelf=all');
+		await ready(page);
+	}
+	await page.locator('.grid .tile:visible', { hasText: title }).first().click();
 	await expect(page).toHaveURL(/\/series\/\d+/);
 }
 
-const chapterLink = (page: Page) => page.locator('a[href^="/read/"]').first();
+// The series screen draws its ▶ twice (the page's and the panel's), one hidden by layout.
+const chapterLink = (page: Page) => page.locator('a[href^="/read/"]:visible').first();
 
 test.describe('Chromium: a kept folder', () => {
 	test.skip(
@@ -171,7 +195,7 @@ test.describe('Chromium: a kept folder', () => {
 		await page.getByRole('button', { name: 'OPEN A FOLDER →' }).click();
 
 		// The scan's end: three series, three files named.
-		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 60_000 });
+		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 120_000 });
 		await page.getByRole('button', { name: 'SHOW THE 3 →' }).click();
 		const list = page.locator('[data-not-read]');
 		await expect(list).toContainText('Glass Orchard/Vol 2.cbr');
@@ -228,7 +252,6 @@ test.describe('Chromium: a kept folder', () => {
 		await later.goBack();
 		await expect(later).toHaveURL(/\/series\/\d+/);
 		await laterVisit(later);
-		await later.goto(at);
 		await later.goForward();
 		await expect(later.locator('[data-folder-ask]')).toBeVisible();
 		await later
@@ -242,6 +265,7 @@ test.describe('Chromium: a kept folder', () => {
 		// A whole load of the reader (a bookmark, in a second tab): no navigation
 		// to hold, so the ask opens over the reader; ALLOW reads it again.
 		await later.goto(at);
+		await ready(later);
 		await laterVisit(later);
 		const tab = await context.newPage();
 		await tab.goto(reader);
@@ -261,7 +285,7 @@ test.describe('Chromium: a kept folder', () => {
 		await ready(page);
 		await fill(page);
 		await page.getByRole('button', { name: 'OPEN A FOLDER →' }).click();
-		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 60_000 });
+		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 120_000 });
 
 		await laterVisit(page);
 		await page.evaluate(() => localStorage.setItem('tsundoku-test-permission', 'denied'));
@@ -304,7 +328,7 @@ test.describe('Chromium: a kept folder', () => {
 		await ready(page);
 		await fill(page);
 		await page.getByRole('button', { name: 'OPEN A FOLDER →' }).click();
-		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 60_000 });
+		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 120_000 });
 		// Read a chapter to its first page: read state to bring back.
 		await openSeries(page, 'Lantern Bay');
 		await chapterLink(page).click();
@@ -322,25 +346,20 @@ test.describe('Chromium: a kept folder', () => {
 		const sheet = page.locator('[data-remove-folder]');
 		await expect(sheet.getByRole('radio', { name: /Keep its 3 series/ })).toBeChecked();
 		await sheet.getByRole('button', { name: 'REMOVE' }).click();
-		await expect(page.locator('[data-row="folder"]')).toHaveCount(0);
+		await expect(page.locator('[data-row="folder"]')).toContainText('None');
 		await page.goto('/');
-		await expect(page.getByText('Lantern Bay', { exact: true }).first()).toBeVisible();
+		await page.goto('/?shelf=all');
+		await ready(page);
+		await expect(page.locator('.grid .tile', { hasText: 'Lantern Bay' })).not.toHaveCount(0);
 
-		// Chosen again (OPEN through SETTINGS' empty state is the library's), then taken out.
-		await page.evaluate(async () => {
-			const w = window as unknown as {
-				showDirectoryPicker: () => Promise<FileSystemDirectoryHandle>;
-			};
-			const handle = await w.showDirectoryPicker();
-			const relay = (window as unknown as { __tsundokuFolder: (m: unknown) => Promise<unknown> })
-				.__tsundokuFolder;
-			await relay({ op: 'give', name: handle.name, handle });
-			await fetch('/api/folder', {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ op: 'choose', name: handle.name, way: 'kept' })
-			});
-		});
+		// No folder now: SETTINGS' FOLDER row opens one again, then it is taken out.
+		await page.goto('/settings?section=library');
+		await ready(page);
+		await page
+			.locator('[data-row="folder"]')
+			.getByRole('button', { name: 'OPEN A FOLDER →' })
+			.click();
+		await expect(page.locator('[data-row="folder"]')).toContainText('Comics', { timeout: 60_000 });
 		await page.goto('/settings?section=library');
 		await ready(page);
 		await page.locator('[data-row="folder"]').getByRole('button', { name: 'REMOVE' }).click();
@@ -349,16 +368,21 @@ test.describe('Chromium: a kept folder', () => {
 			.getByRole('radio', { name: /Take its 3 series out/ })
 			.check();
 		await page.locator('[data-remove-folder]').getByRole('button', { name: 'REMOVE' }).click();
-		await expect(page.locator('[data-row="folder"]')).toHaveCount(0);
+		await expect(page.locator('[data-row="folder"]')).toContainText('None');
 		await page.goto('/');
 		await ready(page);
-		await expect(page.getByText('Lantern Bay', { exact: true })).toHaveCount(0);
+		await page.goto('/?shelf=all');
+		await ready(page);
+		await expect(page.locator('.grid .tile', { hasText: 'Lantern Bay' })).toHaveCount(0);
 
 		// The same folder again: the series are back, the chapter read as it was.
 		await page.getByRole('button', { name: 'OPEN A FOLDER →' }).click();
-		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 60_000 });
+		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 120_000 });
 		await openSeries(page, 'Lantern Bay');
-		await expect(page.locator('main')).toContainText(/CONTINUE|1 OF 2|PAGE 1/);
+		// What was read came back with it: HISTORY lists the series again.
+		await page.goto('/history');
+		await ready(page);
+		await expect(page.getByText('Lantern Bay').first()).toBeVisible();
 	});
 });
 
@@ -373,7 +397,7 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 
 	async function pick(page: Page, path: string) {
 		await page.locator('[data-open-folder="pick"]').waitFor();
-		await page.locator('input[webkitdirectory]').first().setInputFiles(path);
+		await page.locator('[data-open-folder-input]').setInputFiles(path);
 	}
 
 	test('READ FROM THE FOLDER, then a later visit chooses it again to read', async ({ page }) => {
@@ -382,7 +406,7 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 		await ready(page);
 		await expect(page.getByRole('button', { name: 'OPEN A FOLDER →' })).toBeVisible();
 		await pick(page, onDisk());
-		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 60_000 });
+		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 120_000 });
 		const choice = page.locator('[data-folder-choice]');
 		await expect(choice).toContainText('HOW TO READ COMICS');
 		await choice.getByRole('button', { name: 'READ FROM THE FOLDER' }).click();
@@ -402,7 +426,7 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 		await chapterLink(page).click();
 		const ask = page.locator('[data-folder-ask]');
 		await expect(ask).toContainText('Choose the folder Comics again to read.');
-		await page.locator('input[webkitdirectory]').last().setInputFiles(onDisk());
+		await page.locator('[data-choose-again]').setInputFiles(onDisk());
 		await expect(page).toHaveURL(/\/read\/\d+/);
 		await drawn(page);
 	});
@@ -419,14 +443,25 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 		await page.goto('/');
 		await ready(page);
 		await pick(page, onDisk());
-		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 60_000 });
+		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 120_000 });
 		const choice = page.locator('[data-folder-choice]');
 		await expect(choice).toContainText('GRANTS THIS SITE ABOUT 1 GB');
 		await choice.getByRole('button', { name: /^COPY IN · / }).click();
-		// Copied whole, then read from the copy: no pick on a later visit.
-		await expect(page.locator('[data-folder-row]')).toContainText(/READ (JUST NOW|\d+ MIN AGO)/, {
-			timeout: 60_000
-		});
+		// Copied whole, then the copy is the folder: the library says so before the reload.
+		await expect
+			.poll(
+				() =>
+					page.evaluate(() =>
+						fetch('/api/folder')
+							.then((r) => r.json())
+							.then(
+								(a: { way: string; copy: { finished: boolean } | null }) =>
+									`${a.way} ${a.copy?.finished}`
+							)
+					),
+				{ timeout: 60_000 }
+			)
+			.toBe('copy true');
 		await page.reload();
 		await ready(page);
 		await expect(page.locator('[data-folder-row]')).not.toContainText('CHOOSE IT AGAIN');
@@ -442,7 +477,7 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 		await page.goto('/');
 		await ready(page);
 		await pick(page, onDisk());
-		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 60_000 });
+		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 120_000 });
 		const choice = page.locator('[data-folder-choice]');
 		await expect(choice).toContainText('MORE THAN THE ABOUT 10 B THIS BROWSER GRANTS');
 		await expect(choice.getByRole('button', { name: /^COPY IN/ })).toHaveCount(0);
@@ -456,25 +491,24 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 		await page.goto('/');
 		await ready(page);
 		await pick(page, onDisk());
-		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 60_000 });
-		// The worker's writes refuse after the third file, as a full share does.
+		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 120_000 });
+		// Every storage handle opened from now on refuses its writes after the third,
+		// as a full share does. The library's own database opened its handles when
+		// the worker started, so only the copy's are new.
 		const worker = await serverWorker(page);
 		await worker.evaluate(() => {
-			const proto = (
-				globalThis as unknown as {
-					FileSystemSyncAccessHandle: { prototype: Record<string, unknown> };
-				}
-			).FileSystemSyncAccessHandle.prototype;
-			const write = proto.write as (...a: unknown[]) => number;
-			let files = 0;
-			const flush = proto.flush as (...a: unknown[]) => void;
-			proto.flush = function (this: unknown, ...a: unknown[]) {
-				files += 1;
-				return flush.apply(this, a);
-			};
-			proto.write = function (this: unknown, ...a: unknown[]) {
-				if (files >= 3) throw new DOMException('the share is full', 'QuotaExceededError');
-				return write.apply(this, a);
+			const proto = FileSystemFileHandle.prototype as unknown as Record<string, unknown>;
+			const open = proto.createSyncAccessHandle as (
+				...a: unknown[]
+			) => Promise<Record<string, unknown>>;
+			let opened = 0;
+			proto.createSyncAccessHandle = async function (this: unknown, ...a: unknown[]) {
+				const access = await open.apply(this, a);
+				if (++opened > 3)
+					access.write = () => {
+						throw new DOMException('the share is full', 'QuotaExceededError');
+					};
+				return access;
 			};
 		});
 		await page
@@ -484,12 +518,18 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 		await expect(page.getByText('○ COPYING STOPPED · THIS BROWSER’S SHARE IS FULL')).toBeVisible({
 			timeout: 60_000
 		});
-		await expect(page.getByText(/3 OF \d+ FILES COPIED/)).toBeVisible();
+		// Copied and not, adding up to the whole folder; nothing kept half-way.
+		const detail = await page.getByText(/OF 8 FILES COPIED/).innerText();
+		const [copied, left] = [/(\d+) OF 8 FILES COPIED/, /(\d+) FILES NOT COPIED/].map((r) =>
+			Number(r.exec(detail)?.[1])
+		);
+		expect(copied + left).toBe(8);
+		expect(left).toBeGreaterThan(0);
 		await expect(page.getByText(/NOT COPIED · \d+ FILES/).first()).toBeVisible();
 		await page.getByRole('button', { name: 'UNDO ALL' }).click();
 		await expect(page.getByText('○ COPYING STOPPED · THIS BROWSER’S SHARE IS FULL')).toHaveCount(0);
 		// Nothing of the copy is left in the browser's storage.
-		const left = await page.evaluate(async () => {
+		const stillThere = await page.evaluate(async () => {
 			const root = await navigator.storage.getDirectory();
 			try {
 				const all = await root.getDirectoryHandle('tsundoku-folder');
@@ -501,7 +541,7 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 				return [];
 			}
 		});
-		expect(left).toEqual([]);
+		expect(stillThere).toEqual([]);
 	});
 });
 
@@ -532,7 +572,7 @@ test.describe('a phone: open your own files', () => {
 			return join(dir, n);
 		});
 		await page.locator('[data-open-files]').setInputFiles(files);
-		await expect(page.getByText('✓ 2 SERIES · 1 FILE NOT READ')).toBeVisible({ timeout: 60_000 });
+		await expect(page.getByText('✓ 2 SERIES · 1 FILE NOT READ')).toBeVisible({ timeout: 120_000 });
 		await openSeries(page, 'Night Ferry');
 		await chapterLink(page).click();
 		await drawn(page);

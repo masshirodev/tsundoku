@@ -925,7 +925,9 @@
 						{/each}
 						{#if s.id === 'library'}
 							{#if storeLines}{@render keptRows(storeLines)}{/if}
-							{#if __WEB_EDITION__ && picked?.present}{@render folderRows(picked)}{/if}
+							{#if __WEB_EDITION__ && picked?.present}{@render folderRows(
+									picked
+								)}{:else if __WEB_EDITION__ && picked}{@render noFolderRow()}{/if}
 							{@render report()}
 						{/if}
 						{#if s.id === 'browse' && data.browse}
@@ -1730,6 +1732,22 @@
 				<div class="who">
 					<div class="name">{k.cleared.name}</div>
 					<div class="meta">{k.cleared.meta}</div>
+				</div>
+			</div>
+		</div>
+		{#if !phone.current}<div class="scope"><span class="sa">{devName}</span></div>{/if}
+	</div>
+{/snippet}
+
+{#snippet noFolderRow()}
+	<!-- The web edition with no folder (none yet, or after REMOVE): the way to open one. -->
+	<div class="row device" data-row="folder">
+		<div class="label"><span class="full">{m.settings_folder()}</span></div>
+		<div class="ctl">
+			<div class="acct-body">
+				<div class="who">
+					<div class="name">{m.folder_not_read_none()}</div>
+					<div class="meta acts"><OpenFolder compact /></div>
 				</div>
 			</div>
 		</div>

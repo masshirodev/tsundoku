@@ -96,8 +96,14 @@
 		if (a?.inFolder && !a.readable) asking = { to: url, delta: null, whole: true };
 	}
 
-	// What another tab did (a grant, a pick, a scan) shows on the next screen.
+	// What another tab did (a grant, a pick, a scan) shows on the next screen,
+	// and when this one is come back to.
 	afterNavigate(() => void refreshFolder());
+	onMount(() => {
+		const back = () => void refreshFolder();
+		addEventListener('focus', back);
+		return () => removeEventListener('focus', back);
+	});
 
 	beforeNavigate((nav) => {
 		if (!nav.to || nav.willUnload || !nav.to.url.pathname.startsWith('/read/')) return;
@@ -119,8 +125,10 @@
 	function go(to: URL, delta: number | null) {
 		pass = to.href;
 		if (delta !== null) history.go(delta);
+		// Read again, not from a preload: a hover over ▶ preloads the reader's data
+		// while the folder could not be read yet, which would say the chapter is not there.
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- the address the reader was going to, already resolved
-		else void goto(to);
+		else void goto(to, { invalidateAll: true });
 	}
 
 	/** After the ask: on to the chapter, or, over a whole load, the reader reads again. */
@@ -150,7 +158,8 @@
 		const input = e.currentTarget as HTMLInputElement;
 		const files = [...(input.files ?? [])];
 		input.value = '';
-		if (!f || files.length === 0) return;
+		// Only a folder the library already reads is chosen again here; a first one is OPEN A FOLDER's.
+		if (!f?.present || files.length === 0) return;
 		const r = await openPickedFolder(files, { expect: f.name });
 		if (!r.opened) {
 			if (r.error)
@@ -245,6 +254,7 @@
 	multiple
 	tabindex="-1"
 	aria-hidden="true"
+	data-choose-again
 	onchange={picked}
 />
 

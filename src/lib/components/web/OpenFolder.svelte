@@ -24,7 +24,7 @@
 	 * picks files and copies them in. `add` is SETTINGS' ADD: more files into
 	 * the same copy.
 	 */
-	let { add = false }: { add?: boolean } = $props();
+	let { add = false, compact = false }: { add?: boolean; compact?: boolean } = $props();
 
 	let way = $state<WayHere>('kept');
 	let browser = $state('CHROME');
@@ -108,6 +108,7 @@
 	multiple
 	tabindex="-1"
 	aria-hidden="true"
+	data-open-folder-input
 	onchange={picked}
 />
 <input
@@ -124,6 +125,12 @@
 
 {#if add}
 	<button type="button" class="link" onclick={open} disabled={busy}>{m.folder_add()}</button>
+{:else if compact}
+	<!-- SETTINGS' FOLDER row with no folder: the same press, alone. -->
+	<button type="button" class="link" onclick={open} disabled={busy} data-open-folder={way}
+		>{busy ? m.folder_reading() : way === 'files' ? m.folder_open_files() : m.folder_open()}</button
+	>
+	{#if failed}<span class="k failed" role="status">{failed}</span>{/if}
 {:else}
 	<div class="open" data-open-folder={way}>
 		<p>

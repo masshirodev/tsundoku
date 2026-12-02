@@ -138,18 +138,30 @@ const folderWaiting = new Map();
 /** Long enough for a large folder's walk; past it, the answer is that none came. */
 const FOLDER_WAIT_MS = 300_000;
 
-/** @param {Record<string, unknown>} message */
+/** Settles once this tab knows whether it leads: a word sent before then would go to no one. */
+let routed = () => {};
+const folderRouted = new Promise((resolve) => (routed = () => resolve(undefined)));
+
+/**
+ * One word to the server worker, answered once. The bound covers the whole
+ * wait, the start of this tab included: a tab that never learns whether it
+ * leads (a start that failed) answers that no one did.
+ * @param {Record<string, unknown>} message
+ */
 function folderOp(message) {
 	const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 	return new Promise((resolve) => {
 		folderWaiting.set(id, resolve);
-		const m = { ...message, type: 'tsundoku-folder', id };
-		if (server && relayTo) server.postMessage(m);
-		else folderChannel?.postMessage(m);
 		setTimeout(() => {
 			if (folderWaiting.delete(id))
 				resolve({ ok: false, error: 'the tab that holds the library did not answer' });
 		}, FOLDER_WAIT_MS);
+		void folderRouted.then(() => {
+			if (!folderWaiting.has(id)) return;
+			const m = { ...message, type: 'tsundoku-folder', id };
+			if (server && relayTo) server.postMessage(m);
+			else folderChannel?.postMessage(m);
+		});
 	});
 }
 /** @type {any} */ (window).__tsundokuFolder = folderOp;
@@ -403,8 +415,9 @@ async function boot() {
 	sayBuild();
 
 	const first = lead({ ifAvailable: true });
-	if (await first.got) await first.serving;
+	if (await first.got) await first.serving.finally(routed);
 	else {
+		routed();
 		// Another tab's server answers this one: nothing more of its own to start.
 		reached(4);
 		status('ready');
