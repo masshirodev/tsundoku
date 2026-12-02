@@ -43,6 +43,7 @@
 	import { actionName, actionWords, takenOver } from '$lib/web/takeover';
 	import FolderLayer from '$lib/components/web/FolderLayer.svelte';
 	import FolderRow from '$lib/components/web/FolderRow.svelte';
+	import { refreshFolder } from '$lib/web/folder-state.svelte';
 
 	let { data, children } = $props();
 
@@ -169,6 +170,9 @@
 	async function rescanDone(result: ActionResult) {
 		rescanAsking = false;
 		rescanNote = result.type === 'failure' ? String(result.data?.scanMessage ?? '') : '';
+		// The web edition's folder may have been found moved by the scan's walk:
+		// the band and the row say so at once (doc/WEB-FOLDER.md).
+		if (__WEB_EDITION__) await refreshFolder();
 		if (result.type === 'failure') return;
 		if (result.type === 'success') await invalidateAll();
 		await applyAction(result);

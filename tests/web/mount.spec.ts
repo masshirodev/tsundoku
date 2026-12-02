@@ -201,3 +201,39 @@ describe('a mount with no backing this visit', () => {
 		expect(m.state().name).toBeNull();
 	});
 });
+
+describe('a folder that cannot be walked again', () => {
+	/** A handle that walks once, then fails as `error` names, with `permission` to answer. */
+	function failsLater(error: string, permission = 'prompt'): FileSystemDirectoryHandle {
+		let walks = 0;
+		return {
+			kind: 'directory',
+			name: 'Comics',
+			queryPermission: async () => permission,
+			async *entries() {
+				if (++walks > 1) throw Object.assign(new Error(error), { name: error });
+				yield ['a.cbz', { kind: 'file', getFile: async () => new File(['ab'], 'a.cbz') }];
+			}
+		} as unknown as FileSystemDirectoryHandle;
+	}
+
+	it('is withheld with why, as a later visit finds it: moved, refused, ask, unreadable', async () => {
+		for (const [error, permission, why] of [
+			['NotFoundError', 'granted', 'moved'],
+			['NotAllowedError', 'denied', 'refused'],
+			['NotAllowedError', 'prompt', 'ask'],
+			['SecurityError', 'prompt', 'ask'],
+			['InvalidStateError', 'granted', 'unreadable']
+		]) {
+			const m = createMounts();
+			await m.give('Comics', { kind: 'handle', handle: failsLater(error, permission) });
+			expect(m.state().readable).toBe(true);
+			await expect(m.rewalk()).rejects.toMatchObject({ name: error });
+			expect(m.state(), error).toMatchObject({ name: 'Comics', readable: false, why });
+			// Nothing reads from it now, so nothing can be marked gone by a scan.
+			expect(() => m.fs.readdirSync(`${MOUNT_ROOT}/Comics`)).toThrow(
+				/cannot be read in this visit/
+			);
+		}
+	});
+});

@@ -1130,8 +1130,10 @@ a running scan) and `tests/library-layout.e2e.ts`.
 - **The web edition** reaches the same `startScan` from each of these, which
   hands over to the picked folder (`startPickedScan`), and adds two of its own
   that do not ask, because reading the folder is what the press is for: OPEN
-  A FOLDER → on GET STARTED and SETTINGS' FOLDER row's RESCAN (both
-  `POST /api/scan`), and a copy finished whole ([`WEB-FOLDER.md`](WEB-FOLDER.md)).
+  A FOLDER → on GET STARTED and SETTINGS' FOLDER row's RESCAN (both post the
+  library's `?/scan`), and a copy finished whole ([`WEB-FOLDER.md`](WEB-FOLDER.md)).
+  The `?/scan` action walks the folder before it asks `startScan`, so a folder
+  that moved refuses there, saying why.
   RESCAN's confirm is also the tap that asks Chrome again, when the folder
   waits on it.
 

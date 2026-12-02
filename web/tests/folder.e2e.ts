@@ -278,6 +278,33 @@ test.describe('Chromium: a kept folder', () => {
 		await drawn(tab);
 	});
 
+	test('a folder gone since it was read: RESCAN says it isn’t where it was, and reads nothing', async () => {
+		test.setTimeout(300_000);
+		const page = await context.newPage();
+		await page.goto('/');
+		await ready(page);
+		await fill(page);
+		await page.getByRole('button', { name: 'OPEN A FOLDER →' }).click();
+		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 120_000 });
+		// Moved away on the computer: the folder is no longer there to walk.
+		await page.evaluate(async () => {
+			const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('fixture');
+			await root.removeEntry('Comics', { recursive: true });
+		});
+		await page.locator('form[data-rescan] button').click();
+		await page
+			.locator('[role="dialog"]')
+			.getByRole('button', { name: 'RESCAN', exact: true })
+			.click();
+		await expect(page.getByText('○ COMICS ISN’T WHERE IT WAS')).toBeVisible({ timeout: 60_000 });
+		await expect(page.locator('[data-folder-row]')).toContainText('○ NOT FOUND · CHOOSE IT AGAIN');
+		// The refusal says why, where RESCAN's answer goes.
+		await expect(page.getByText(/COMICS CAN’T BE READ IN THIS VISIT/).first()).toBeVisible();
+		// And the library is still there, its series as they were.
+		await page.locator('.sidebar a[href="/?shelf=all"]').click();
+		await expect(page.locator('.grid .tile', { hasText: 'Lantern Bay' })).not.toHaveCount(0);
+	});
+
 	test('refused on a later visit: the band, the next ▶ asks again, and RESCAN refuses rather than read nothing', async () => {
 		test.setTimeout(300_000);
 		const page = await context.newPage();

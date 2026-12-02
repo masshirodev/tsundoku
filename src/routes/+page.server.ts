@@ -38,6 +38,7 @@ import {
 import { setPersonFavourite, tagPage } from '$lib/server/people';
 import { showRowFacts } from '$lib/server/season-facts';
 import { libraryRoot, SCAN_WAITS, startScan } from '$lib/server/import';
+import { folderBridge, walkBeforeScan } from '$lib/server/import/folder';
 import { lastImport, tickingImport } from '$lib/server/import/log';
 import { firstReadExtras, readSources } from '$lib/server/start';
 import { refreshCovers } from '$lib/server/covers';
@@ -741,6 +742,11 @@ export const actions: Actions = {
 	},
 
 	scan: async () => {
+		// The web edition's folder is walked first, and a folder that moved or
+		// lost its permission refuses here, saying why (doc/WEB-FOLDER.md, "The
+		// scan"). The scan itself still starts through `startScan`.
+		const picked = folderBridge();
+		if (picked) await walkBeforeScan(picked);
 		const r = startScan();
 		if (!r.started) {
 			return fail(400, { scanMessage: r.message });

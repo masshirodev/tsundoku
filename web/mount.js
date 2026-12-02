@@ -158,6 +158,28 @@ async function bytesOf(n, start, end, p) {
 	}
 }
 
+/**
+ * Why a walk failed, in the words the screens read (web/folder-worker.js'
+ * `findFolder` gives the same): `moved` when the folder is not where it was,
+ * `refused` or `ask` when the browser took its permission back, else
+ * `unreadable`.
+ * @param {unknown} e @param {Backing} backing
+ * @returns {Promise<string>}
+ */
+export async function whyWalkFailed(e, backing) {
+	const name = /** @type {{ name?: string }} */ (e)?.name;
+	if (name === 'NotFoundError') return 'moved';
+	if (name === 'NotAllowedError' || name === 'SecurityError') {
+		const handle = /** @type {any} */ (backing.kind === 'handle' ? backing.handle : null);
+		const permission =
+			typeof handle?.queryPermission === 'function'
+				? await handle.queryPermission({ mode: 'read' }).catch(() => 'prompt')
+				: 'prompt';
+		return permission === 'denied' ? 'refused' : 'ask';
+	}
+	return 'unreadable';
+}
+
 /** One folder at a time: the library's own (doc/WEB-FOLDER.md, "One folder"). */
 export function createMounts() {
 	/** @type {string | null} the folder's name, once one was picked */
@@ -332,7 +354,7 @@ export function createMounts() {
 		cpSync: readOnly('cp')
 	};
 
-	return {
+	const self = {
 		fs,
 		/**
 		 * The folder's backing for this visit: walked once, now, and every read
@@ -353,8 +375,17 @@ export function createMounts() {
 		async rewalk() {
 			if (!backing || !name)
 				throw fsError('EACCES', 'scandir', `${MOUNT_ROOT}/${name ?? ''}`, 'no folder to read');
-			tree =
-				backing.kind === 'handle' ? await walkHandle(backing.handle) : treeOfFiles(backing.files);
+			const was = backing;
+			const folder = name;
+			try {
+				tree = was.kind === 'handle' ? await walkHandle(was.handle) : treeOfFiles(was.files);
+			} catch (e) {
+				// The folder moved, was renamed or lost its permission since it was
+				// read: not an empty folder, a folder this visit cannot read. The
+				// screens say so, and the next scan refuses.
+				self.withhold(folder, await whyWalkFailed(e, was));
+				throw e;
+			}
 			return count(tree);
 		},
 		/**
@@ -391,6 +422,7 @@ export function createMounts() {
 			};
 		}
 	};
+	return self;
 }
 
 /** @param {DirNode} n @returns {{ files: number, bytes: number }} */

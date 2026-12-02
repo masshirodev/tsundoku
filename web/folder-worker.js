@@ -8,7 +8,7 @@
 // storage; a folder picked for one visit (Firefox, Safari) has to be chosen
 // again. The page's messages (`tsundoku-folder`, relayed by web/boot.js) hand
 // it a backing, copy files in, or forget the folder.
-import { mounts } from './mount.js';
+import { mounts, whyWalkFailed } from './mount.js';
 import { copyFiles, freshCopy } from './copy.js';
 import {
 	COPY_DIR,
@@ -19,15 +19,6 @@ import {
 
 /** @type {import('./copy.js').CopyState | null} the copy under way or last finished */
 let copying = null;
-
-/**
- * Why a kept folder's handle cannot be read: Chrome asks again on a later
- * visit (`prompt`), or the reader said no (`denied`); a folder that moved
- * or was renamed is NotFoundError.
- * @param {unknown} e
- */
-const whyNot = (e) =>
-	/** @type {{ name?: string }} */ (e)?.name === 'NotFoundError' ? 'moved' : 'unreadable';
 
 /** This browser's copy of a folder by name, made when asked. @param {string} name @param {boolean} create */
 async function copyDir(name, create) {
@@ -47,7 +38,7 @@ export async function findFolder() {
 		try {
 			await mounts.give(kept.name, { kind: 'handle', handle: await copyDir(kept.name, false) });
 		} catch (e) {
-			mounts.withhold(kept.name, whyNot(e));
+			mounts.withhold(kept.name, await whyWalkFailed(e, { kind: 'files', files: [] }));
 		}
 		return;
 	}
@@ -64,7 +55,8 @@ export async function findFolder() {
 	try {
 		await mounts.give(kept.name, { kind: 'handle', handle });
 	} catch (e) {
-		mounts.withhold(kept.name, whyNot(e));
+		// The same reasons a RESCAN's walk gives (web/mount.js).
+		mounts.withhold(kept.name, await whyWalkFailed(e, { kind: 'handle', handle }));
 	}
 }
 

@@ -366,3 +366,80 @@ describe('the folder’s series and NOT READ, as the viewer may see them', () =>
 		removePicked(db(), { takeOut: false }, 3);
 	});
 });
+
+describe('a folder that moved since it was read', () => {
+	it('refuses the scan a screen asks for, saying why, and opens no job or marks nothing gone', async () => {
+		const { createMounts } = await import('../web/mount.js');
+		const { startScan } = await import('$lib/server/import');
+		const { walkBeforeScan } = await import('$lib/server/import/folder');
+		// The real mount, over a folder on disk read once, then gone.
+		const root = folder('Moving', (at) => writeFileSync(at('Paper Kite', '1.cbz'), pages(2)));
+		choosePicked(db(), { name: 'Moving', root, way: 'kept' }, 1);
+		await scan(root, 'Moving');
+		const kite = seriesOf('folder:Moving/Paper Kite')!;
+		const before = entriesOf(kite.id).map((e) => e.available);
+		expect(before).toEqual([1]);
+		let gone = false;
+		const handle = {
+			kind: 'directory',
+			name: 'Moving',
+			async *entries() {
+				if (gone) throw Object.assign(new Error('moved'), { name: 'NotFoundError' });
+				yield ['x', { kind: 'file', getFile: async () => new File(['x'], 'x') }];
+			}
+		} as unknown as FileSystemDirectoryHandle;
+		const m = createMounts();
+		await m.give('Moving', { kind: 'handle', handle });
+		const bridge = { state: () => m.state(), rewalk: () => m.rewalk() };
+		const jobs = () =>
+			(db().prepare(`SELECT COUNT(*) AS n FROM scan_jobs`).get() as { n: number }).n;
+		const g = globalThis as { __tsundokuFolder?: unknown };
+		g.__tsundokuFolder = bridge;
+		try {
+			gone = true;
+			const was = jobs();
+			// A screen's door: the walk is waited for, and the answer refuses.
+			await walkBeforeScan(bridge);
+			const r = startScan(root);
+			expect(r).toMatchObject({ started: false });
+			expect(r.started ? '' : r.message).toBe(
+				'MOVING CAN’T BE READ IN THIS VISIT · IT ISN’T WHERE IT WAS · CHOOSE IT AGAIN'
+			);
+			expect(m.state()).toMatchObject({ readable: false, why: 'moved' });
+			expect(jobs()).toBe(was);
+			expect(entriesOf(kite.id).map((e) => e.available)).toEqual(before);
+		} finally {
+			delete g.__tsundokuFolder;
+		}
+	});
+
+	it('a door that answers at once still withholds the folder, and the next scan refuses', async () => {
+		const { createMounts } = await import('../web/mount.js');
+		const { startScan } = await import('$lib/server/import');
+		const root = folder('Drifting', (at) => writeFileSync(at('Kite Line', '1.cbz'), pages(2)));
+		choosePicked(db(), { name: 'Drifting', root, way: 'kept' }, 1);
+		await scan(root, 'Drifting');
+		let gone = false;
+		const handle = {
+			kind: 'directory',
+			name: 'Drifting',
+			async *entries() {
+				if (gone) throw Object.assign(new Error('moved'), { name: 'NotFoundError' });
+				yield ['x', { kind: 'file', getFile: async () => new File(['x'], 'x') }];
+			}
+		} as unknown as FileSystemDirectoryHandle;
+		const m = createMounts();
+		await m.give('Drifting', { kind: 'handle', handle });
+		const g = globalThis as { __tsundokuFolder?: unknown };
+		g.__tsundokuFolder = { state: () => m.state(), rewalk: () => m.rewalk() };
+		try {
+			gone = true;
+			// `/api/scan`, the command palette: started at once, the walk after.
+			expect(startScan(root)).toMatchObject({ started: true });
+			await expect.poll(() => m.state().why).toBe('moved');
+			expect(startScan(root)).toMatchObject({ started: false });
+		} finally {
+			delete g.__tsundokuFolder;
+		}
+	});
+});

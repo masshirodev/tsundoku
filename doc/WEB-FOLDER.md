@@ -125,6 +125,19 @@ and runs the picked folder's own sources (`pickedSources`) through the same
 runner and writer as the self-hosted scan. The end is written to
 `picked_folder` (`recordPickedScan`).
 
+**The walk comes first, and is waited for, on every screen's door.** The
+library's `?/scan` (RESCAN from the sidebar and MORE, GET STARTED, OPEN A
+FOLDER, SETTINGS' RESCAN, a copy finished) walks the folder
+(`walkBeforeScan`) before it asks `startScan`, and the scan reads that walk.
+A folder moved, renamed or no longer allowed since it was read fails the walk:
+the mount withholds it with why (`moved`, `refused` or `ask`, else
+`unreadable`; the same reasons `findFolder` gives), the scan refuses with
+`<FOLDER> CAN'T BE READ IN THIS VISIT · <why>`, and the band and the
+sidebar's row say so. The doors that are not screens (`/api/scan`, the
+command palette, `/search`'s command, the engine's run) answer at once, as
+`startScan` always has; their walk fails the same way afterwards, and the
+screens say so on their next read.
+
 **What it counts is what the viewer may see.** The folder's series count is
 not kept: it is counted when the record is read (`pickedRecord(db, reveal)`),
 with the library's own rule (`VISIBLE_SQL`: the series not hidden, its root

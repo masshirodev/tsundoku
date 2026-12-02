@@ -5,6 +5,7 @@
  * through web/boot.js' relay (`window.__tsundokuFolder`), and keeps which
  * folder it is in IndexedDB (folder-idb.ts) and in the library (`/api/folder`).
  */
+import { deserialize } from '$app/forms';
 import { keepFolder, readKeptFolder, type FolderWay } from './folder-idb';
 import type { FolderAnswer } from './folder-view';
 
@@ -52,10 +53,20 @@ async function choose(name: string, way: FolderWay): Promise<FolderAnswer> {
 	return (await r.json()) as FolderAnswer;
 }
 
-/** Starts the scan of the folder: every door goes through `/api/scan` (doc/LIBRARY.md). */
+/**
+ * Starts the scan of the folder through the library's own `?/scan`, as
+ * RESCAN does (doc/LIBRARY.md, "Every place that starts a scan"): it walks
+ * the folder first and refuses, saying why, when this visit cannot read it.
+ */
 export async function scanFolder(): Promise<{ started: boolean; message?: string }> {
-	const r = await fetch('/api/scan', { method: 'POST' });
-	return (await r.json()) as { started: boolean; message?: string };
+	const r = await fetch('/?/scan', {
+		method: 'POST',
+		body: new FormData(),
+		headers: { 'x-sveltekit-action': 'true' }
+	});
+	const a = deserialize(await r.text());
+	if (a.type === 'failure') return { started: false, message: String(a.data?.scanMessage ?? '') };
+	return { started: a.type === 'redirect' || a.type === 'success' };
 }
 
 /** What the library says of the folder now. */

@@ -353,6 +353,38 @@ export function folderBridge(): FolderBridge | null {
 /** What a scan with no folder chosen says. */
 export const NO_FOLDER = 'NO FOLDER YET · OPEN A FOLDER TO READ IT';
 
+/** Why the folder cannot be read this visit, as a refused scan says it. */
+const WHY_WORDS: Record<string, string> = {
+	moved: 'IT ISN’T WHERE IT WAS · CHOOSE IT AGAIN',
+	refused: 'NOT ALLOWED THIS VISIT',
+	ask: 'ALLOW IT FIRST',
+	choose: 'CHOOSE IT AGAIN',
+	reading: 'STILL BEING READ',
+	unreadable: 'IT COULD NOT BE READ'
+};
+
+/** When the folder was last walked for a scan, so the scan right after reads that walk. */
+let walked: { at: number; bytes: number } | null = null;
+const FRESH_WALK_MS = 10_000;
+
+/**
+ * Walks the folder again before a scan is asked for, and waits for it: a
+ * folder moved, renamed or no longer allowed since it was read fails here,
+ * the mount withholds it with why (web/mount.js), and the scan that follows
+ * refuses, saying so, instead of answering that it started. The library's
+ * `?/scan` awaits this; `startPickedScan` reads the walk it leaves.
+ */
+export async function walkBeforeScan(bridge: FolderBridge): Promise<void> {
+	if (!bridge.state().readable) return;
+	try {
+		const counts = await bridge.rewalk();
+		walked = { at: Date.now(), bytes: counts.bytes };
+	} catch {
+		// The mount withheld the folder, saying why: the scan refuses with it.
+		walked = null;
+	}
+}
+
 /**
  * The web edition's scan (index.ts' `startScan` hands over to it): the picked
  * folder's mount, read with its own sources. A folder that cannot be read in
@@ -374,12 +406,16 @@ export function startPickedScan(
 	if (!state.readable || state.name !== record.name)
 		return {
 			started: false,
-			message: `${record.name.toUpperCase()} CAN’T BE READ IN THIS VISIT · ${(state.why ?? 'CHOOSE IT AGAIN').toUpperCase()}`
+			message: `${record.name.toUpperCase()} CAN’T BE READ IN THIS VISIT · ${WHY_WORDS[state.why ?? 'choose'] ?? WHY_WORDS.choose}`
 		};
 	const waiting = scanWaits();
 	const report: PickedReport = { notRead: [], files: 0 };
-	void bridge
-		.rewalk()
+	// A walk just made (`walkBeforeScan`) is read, not made again. Any other
+	// door walks here; a failure withholds the folder (web/mount.js), so the
+	// screens say why and the next scan refuses.
+	const fresh = walked && Date.now() - walked.at < FRESH_WALK_MS ? walked : null;
+	walked = null;
+	void (fresh ? Promise.resolve(fresh) : bridge.rewalk())
 		.then((walked) =>
 			runImport(record.root, {
 				covers: true,
