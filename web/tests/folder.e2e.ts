@@ -238,6 +238,31 @@ test.describe('Chromium: a kept folder', () => {
 		await expect(ask).toHaveCount(0);
 		expect(later.url()).toBe(at);
 
+		// A plain link: the library's CONTINUE, its own href to the chapter.
+		await later.locator('.sidebar a.brand').click();
+		await expect(later).toHaveURL(/\/(\?.*)?$/);
+		const put = later.getByRole('button', { name: 'Dismiss this band' });
+		// The scan's end hides CONTINUE until it is put away.
+		if (await put.first().isVisible()) await put.first().click();
+		const cont = later.locator('.cont a[href^="/read/"]:visible').first();
+		await expect(cont).toBeVisible();
+		const home = later.url();
+		await cont.click();
+		await expect(later.locator('[data-folder-ask]')).toBeVisible();
+		await later.locator('[data-folder-ask]').getByRole('button', { name: 'NOT NOW' }).click();
+		await expect(later.locator('[data-folder-ask]')).toHaveCount(0);
+		expect(later.url()).toBe(home);
+		await cont.click();
+		await later
+			.locator('[data-folder-ask]')
+			.getByRole('button', { name: 'ALLOW AND READ →' })
+			.click();
+		await expect(later).toHaveURL(/\/read\/\d+/);
+		await drawn(later);
+		// Back to the series, the visit's grant gone again, for the ▶ below.
+		await openSeries(later, 'Lantern Bay');
+		await laterVisit(later);
+
 		// ALLOW AND READ →: the chapter opens and draws.
 		await chapterLink(later).click();
 		await later
