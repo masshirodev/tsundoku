@@ -159,14 +159,26 @@
 	 */
 	async function reshaped(c: StripChapter, i: number, w: number, h: number) {
 		const anchor = stripSlotAtMiddle(root);
-		const before = anchor?.getBoundingClientRect().top;
+		// Measured in the document, as ImageReader's keepPlace does, never on
+		// the screen. A reshape changes every page still guessing (they wear
+		// the last shape learned), below the page being read too, so the
+		// document can end up shorter than the scroll position, and the browser
+		// pulls the window back to the new bottom before this runs. On screen
+		// that pull reads as part of the page's move: the correction still
+		// lands right, but a glide in flight was told the wrong move and kept
+		// an aim past the end, and rode to the bottom of the strip, the next
+		// chapter's last page (c1207: Asura's 1200 x 800 banner opening a
+		// chapter of 800 x 15,000 pages, in Firefox).
+		const y0 = scrollY;
+		const before = anchor ? anchor.getBoundingClientRect().top + y0 : undefined;
 		onshape?.(c, i, w, h);
 		await tick();
 		if (!anchor?.isConnected || before === undefined) return;
-		const moved = anchor.getBoundingClientRect().top - before;
-		if (Math.abs(moved) < 1) return;
+		const moved = anchor.getBoundingClientRect().top + scrollY - before;
+		const by = y0 + moved - scrollY;
+		if (Math.abs(by) < 1 && Math.abs(moved) < 1) return;
 		settling = true;
-		keepPlaceBy(moved);
+		keepPlaceBy(by, moved);
 		requestAnimationFrame(() =>
 			requestAnimationFrame(() => {
 				settling = false;
