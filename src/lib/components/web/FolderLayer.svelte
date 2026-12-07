@@ -23,6 +23,13 @@
 	import { refreshUnlessLeaving } from '$lib/refresh';
 
 	/**
+	 * The screens' bands (a folder moved, a copy under way or full): off over
+	 * the reader, which mounts this layer for the ask alone, since a whole load
+	 * of /read/ has no navigation for the other screens' layer to hold.
+	 */
+	let { bands = true }: { bands?: boolean } = $props();
+
+	/**
 	 * The web edition's folder, on every screen (doc/WEB-FOLDER.md): drawn by the
 	 * layout in the web edition only.
 	 *
@@ -258,89 +265,92 @@
 	onchange={picked}
 />
 
-{#if f?.present && f.why === 'moved'}
-	<Band
-		title={m.folder_moved_title({ name: f.name.toUpperCase() })}
-		detail={m.folder_moved_detail()}
-		wrap
-	>
-		{#snippet action()}
-			<button
-				type="button"
-				onclick={async () => {
-					const r = await openKeptFolder();
-					if (r.opened) await scanFolder();
-					await refreshFolder();
-				}}>{m.folder_choose_again()}</button
-			>
-		{/snippet}
-	</Band>
-{:else if f?.present && f.why === 'refused' && !refusedPut}
-	<Band
-		title={m.folder_refused_title({ browser, name: f.name.toUpperCase() })}
-		detail={m.folder_refused_detail()}
-		wrap
-		ondismiss={() => (refusedPut = true)}
-	>
-		{#snippet action()}
-			<button
-				type="button"
-				onclick={async () => {
-					await askAgain();
-					await refreshFolder();
-				}}>{m.folder_ask_again()}</button
-			>
-		{/snippet}
-	</Band>
-{/if}
+<!-- Bands sit in a screen's flow: the reader, which is the page alone, has none. -->
+{#if bands}
+	{#if f?.present && f.why === 'moved'}
+		<Band
+			title={m.folder_moved_title({ name: f.name.toUpperCase() })}
+			detail={m.folder_moved_detail()}
+			wrap
+		>
+			{#snippet action()}
+				<button
+					type="button"
+					onclick={async () => {
+						const r = await openKeptFolder();
+						if (r.opened) await scanFolder();
+						await refreshFolder();
+					}}>{m.folder_choose_again()}</button
+				>
+			{/snippet}
+		</Band>
+	{:else if f?.present && f.why === 'refused' && !refusedPut}
+		<Band
+			title={m.folder_refused_title({ browser, name: f.name.toUpperCase() })}
+			detail={m.folder_refused_detail()}
+			wrap
+			ondismiss={() => (refusedPut = true)}
+		>
+			{#snippet action()}
+				<button
+					type="button"
+					onclick={async () => {
+						await askAgain();
+						await refreshFolder();
+					}}>{m.folder_ask_again()}</button
+				>
+			{/snippet}
+		</Band>
+	{/if}
 
-{#if copy && copy.full}
-	<Band
-		title={m.folder_full_title()}
-		detail={m.folder_full_detail({
-			done: num(copy.done),
-			total: num(copy.done + copy.notCopied.length),
-			used: size(copy.bytesDone),
-			quota: quota ? size(quota.quota) : '?',
-			left: num(copy.notCopied.length)
-		})}
-		wrap
-	>
-		{#snippet action()}
-			<span class="two">
-				<button type="button" onclick={undoAll}>{m.folder_undo_all()}</button>
-				<button type="button" onclick={keepSome}>{m.folder_keep_n({ n: num(copy.done) })}</button>
-			</span>
-		{/snippet}
-	</Band>
-	<section
-		class="left"
-		aria-label={m.folder_not_copied({
-			count: copy.notCopied.length,
-			n: num(copy.notCopied.length)
-		})}
-	>
-		<div class="k">
-			{m.folder_not_copied({ count: copy.notCopied.length, n: num(copy.notCopied.length) })}
-		</div>
-		{#each copy.notCopied.slice(0, shown) as l (l.rel)}
-			<div class="row"><span>{l.rel}</span><span class="n">{size(l.size)}</span></div>
-		{/each}
-		{#if copy.notCopied.length > shown}
-			<div class="row more">
-				<span>{m.folder_more({ n: num(copy.notCopied.length - shown) })}</span>
-				<span class="n">{size(copy.notCopied.slice(shown).reduce((a, l) => a + l.size, 0))}</span>
+	{#if copy && copy.full}
+		<Band
+			title={m.folder_full_title()}
+			detail={m.folder_full_detail({
+				done: num(copy.done),
+				total: num(copy.done + copy.notCopied.length),
+				used: size(copy.bytesDone),
+				quota: quota ? size(quota.quota) : '?',
+				left: num(copy.notCopied.length)
+			})}
+			wrap
+		>
+			{#snippet action()}
+				<span class="two">
+					<button type="button" onclick={undoAll}>{m.folder_undo_all()}</button>
+					<button type="button" onclick={keepSome}>{m.folder_keep_n({ n: num(copy.done) })}</button>
+				</span>
+			{/snippet}
+		</Band>
+		<section
+			class="left"
+			aria-label={m.folder_not_copied({
+				count: copy.notCopied.length,
+				n: num(copy.notCopied.length)
+			})}
+		>
+			<div class="k">
+				{m.folder_not_copied({ count: copy.notCopied.length, n: num(copy.notCopied.length) })}
 			</div>
-		{/if}
-		<div class="k foot">{m.folder_full_foot()}</div>
-	</section>
-{:else if copy && copy.error && copy.finished}
-	<Band title={m.folder_copy_failed({ why: copy.error.toUpperCase() })} ondismiss={undoAll} />
-{:else if copy && !copy.finished}
-	<Band
-		title={m.folder_copying({ done: num(copy.done), total: num(copy.total) })}
-		detail={`${m.folder_still_to_copy({ count: copy.left.length, n: num(copy.left.length) })} · ${size(copy.bytesTotal - copy.bytesDone)}`}
-	/>
+			{#each copy.notCopied.slice(0, shown) as l (l.rel)}
+				<div class="row"><span>{l.rel}</span><span class="n">{size(l.size)}</span></div>
+			{/each}
+			{#if copy.notCopied.length > shown}
+				<div class="row more">
+					<span>{m.folder_more({ n: num(copy.notCopied.length - shown) })}</span>
+					<span class="n">{size(copy.notCopied.slice(shown).reduce((a, l) => a + l.size, 0))}</span>
+				</div>
+			{/if}
+			<div class="k foot">{m.folder_full_foot()}</div>
+		</section>
+	{:else if copy && copy.error && copy.finished}
+		<Band title={m.folder_copy_failed({ why: copy.error.toUpperCase() })} ondismiss={undoAll} />
+	{:else if copy && !copy.finished}
+		<Band
+			title={m.folder_copying({ done: num(copy.done), total: num(copy.total) })}
+			detail={`${m.folder_still_to_copy({ count: copy.left.length, n: num(copy.left.length) })} · ${size(copy.bytesTotal - copy.bytesDone)}`}
+		/>
+	{/if}
 {/if}
 
 <Sheet

@@ -338,15 +338,27 @@ export const scanWaits = (): boolean => queuedScan !== null || (running !== null
 export const scanQueued = (): boolean => queuedScan !== null;
 
 /**
+ * How a scan runs: `sources` in place of the library folder's (a folder the
+ * web edition's reader picked), and `beforeFinish`, written inside the job
+ * just before it is marked finished. A screen that sees the job finished
+ * stops asking after it, so whatever the scan's end reads must be written by
+ * then: the picked folder's own record (series, files not read) was written
+ * after, and a reload in between showed the scan over with nothing found.
+ */
+export type ScanOptions = {
+	now?: number;
+	covers?: boolean;
+	sources?: () => Source[];
+	beforeFinish?: (summary: ImportSummary) => void;
+};
+
+/**
  * Import every device folder under `library`. One at a time: a second call
  * while a scan runs gets the running one. While a backup's import runs, the
  * scan waits its turn and then reads the folder itself (one job each), and a
  * call while it waits gets the waiting one.
  */
-export function runImport(
-	library: string,
-	opts: { now?: number; covers?: boolean; sources?: () => Source[] } = {}
-): Promise<ImportSummary> {
+export function runImport(library: string, opts: ScanOptions = {}): Promise<ImportSummary> {
 	if (running && runningScan) return running;
 	if (queuedScan) return queuedScan;
 	if (!running) return claimScan(library, opts);
@@ -365,12 +377,13 @@ export function runImport(
  * the web edition's reader picked, import/folder.ts), asked for when the
  * scan claims its turn.
  */
-function claimScan(
-	library: string,
-	opts: { now?: number; covers?: boolean; sources?: () => Source[] }
-) {
+function claimScan(library: string, opts: ScanOptions) {
 	runningScan = true;
-	const job = run(opts.sources?.() ?? sourcesIn(library), opts.now ?? Date.now()).finally(() => {
+	const job = run(
+		opts.sources?.() ?? sourcesIn(library),
+		opts.now ?? Date.now(),
+		opts.beforeFinish
+	).finally(() => {
 		running = null;
 		runningScan = false;
 	});
@@ -511,7 +524,11 @@ export async function attachWritten(
 	return left;
 }
 
-async function run(sources: Source[], now: number): Promise<ImportSummary> {
+async function run(
+	sources: Source[],
+	now: number,
+	beforeFinish?: (summary: ImportSummary) => void
+): Promise<ImportSummary> {
 	const db = getDb();
 	// A job left unfinished by a process that died is over.
 	closeDeadJobs(db, now);
@@ -610,6 +627,7 @@ async function run(sources: Source[], now: number): Promise<ImportSummary> {
 		summary.failedFiles = p.failedFiles;
 		p.bytesDone = p.bytesTotal;
 		flush();
+		beforeFinish?.(summary);
 		finishJob(db, jobId, created, dropping);
 		// BROWSE's per-source counts (and so `mostlyHidden`) are asked again:
 		// the run added series, and ADDED HIDDEN may have hidden some.

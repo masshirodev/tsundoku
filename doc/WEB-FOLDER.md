@@ -123,7 +123,12 @@ hands over to `startPickedScan` when the worker has set
 when no folder is chosen or this visit cannot read it, walks the folder again,
 and runs the picked folder's own sources (`pickedSources`) through the same
 runner and writer as the self-hosted scan. The end is written to
-`picked_folder` (`recordPickedScan`).
+`picked_folder` (`recordPickedScan`) inside the scan's job, just before the
+job is marked finished (`runImport`'s `beforeFinish`). The library stops
+polling once it sees the job finished, so a record written after it left a
+reload in between showing the scan over with nothing found, until something
+else reloaded the page. In Firefox under load that took two minutes and
+more.
 
 **The walk comes first, and is waited for, on every screen's door.** The
 library's `?/scan` (RESCAN from the sidebar and MORE, GET STARTED, OPEN A
@@ -208,13 +213,17 @@ a chapter read online from a source never asks), and opens the ask: READ FROM
 raise its own question (`requestPermission`), and the chapter opens once it is
 answered yes. The four ways a screen is reached:
 
-- **a tap on ▶** and **a plain link** (CONTINUE's `href`): `beforeNavigate`
-  cancels, asks, and goes on to the same address;
+- **a tap on ▶** (a plain link, the series' chapter row) and **a `goto`**
+  (CONTINUE's Resume, from the library): `beforeNavigate` cancels, asks, and
+  goes on to the same address;
 - **a popstate** back or forward into `/read/`: cancelled the same way, and
   gone on by the same step of history (`history.go(delta)`);
 - **a whole load** of `/read/<entry>` (a reload, a bookmark) has no navigation
   to hold: the ask opens over the reader once the layout mounts, and the
-  reader reads its data again after ALLOW.
+  reader reads its data again after ALLOW. The reader is drawn without the
+  other screens' chrome, so the layout mounts the layer over it on its own,
+  with the bands off (`<FolderLayer bands={false} />`); without that the
+  ask never opened and the chapter could not be read.
 
 In Firefox and Safari the ask is CHOOSE <FOLDER> →, COPY IN INSTEAD, NOT NOW.
 A folder chosen again must have the same name; "nothing is read again unless

@@ -419,8 +419,10 @@ export function startPickedScan(
 		.then((walked) =>
 			runImport(record.root, {
 				covers: true,
-				sources: () => pickedSources(record.root, record.name, report)
-			}).then(() => recordPickedScan(db, { ...report, bytes: walked.bytes }, Date.now()))
+				sources: () => pickedSources(record.root, record.name, report),
+				// Before the job is finished, never after (ScanOptions).
+				beforeFinish: () => recordPickedScan(db, { ...report, bytes: walked.bytes }, Date.now())
+			})
 		)
 		.catch((e: unknown) => console.error('[import] the folder could not be read:', e));
 	return { started: true, waiting };

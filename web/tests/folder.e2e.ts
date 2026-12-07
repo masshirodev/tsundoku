@@ -18,7 +18,14 @@
  * Series titles are invented; CBZs come from the zip writer, their pages are
  * real PNGs, and a chapter counts as read only when its image has drawn.
  */
-import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
+import {
+	chromium,
+	expect,
+	test,
+	type BrowserContext,
+	type Locator,
+	type Page
+} from '@playwright/test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
@@ -79,6 +86,39 @@ async function ready(page: Page) {
 	}
 	await expect(page.locator('html')).toHaveAttribute('data-web-boot', 'ready', { timeout: 60_000 });
 	await expect(page.locator('#svelte-announcer')).toBeAttached({ timeout: 60_000 });
+}
+
+/**
+ * A folder given to a `webkitdirectory` input. Done once the input's `change`
+ * has fired, not when `setInputFiles` returns: in Firefox under load the call
+ * with a directory now and then never returns although the page has the
+ * files (the scan runs and its end is drawn), and every step after it then
+ * waits out the test's timeout. A real refusal of the call still fails it.
+ */
+async function handFolder(input: Locator, path: string) {
+	// Counted at the document, from before the call starts: a `change` that
+	// comes first is seen, and so is one on an input drawn anew meanwhile.
+	const page = input.page();
+	const count = () =>
+		page.evaluate(() => (window as unknown as { fileChanges?: number }).fileChanges ?? 0);
+	await page.evaluate(() => {
+		const w = window as unknown as { fileChanges?: number };
+		if (w.fileChanges !== undefined) return;
+		w.fileChanges = 0;
+		document.addEventListener(
+			'change',
+			(e) => {
+				if ((e.target as HTMLInputElement | null)?.type === 'file') w.fileChanges! += 1;
+			},
+			true
+		);
+	});
+	const before = await count();
+	const changed = expect.poll(count, { timeout: 60_000 }).toBeGreaterThan(before);
+	const set = input.setInputFiles(path);
+	// Left running when `change` wins; its end, or its error, then reaches nobody.
+	set.catch(() => {});
+	await Promise.race([set.then(() => changed), changed]);
 }
 
 /** A chapter's first page, once its image has really drawn. */
@@ -238,21 +278,22 @@ test.describe('Chromium: a kept folder', () => {
 		await expect(ask).toHaveCount(0);
 		expect(later.url()).toBe(at);
 
-		// A plain link: the library's CONTINUE, its own href to the chapter.
+		// A goto, not a link: CONTINUE's Resume, from the library.
 		await later.locator('.sidebar a.brand').click();
 		await expect(later).toHaveURL(/\/(\?.*)?$/);
-		const put = later.getByRole('button', { name: 'Dismiss this band' });
-		// The scan's end hides CONTINUE until it is put away.
-		if (await put.first().isVisible()) await put.first().click();
-		const cont = later.locator('.cont a[href^="/read/"]:visible').first();
-		await expect(cont).toBeVisible();
+		// The scan's end hides CONTINUE until it is put away, if it is still up.
+		const resume = later.getByRole('button', { name: 'Resume Lantern Bay' });
+		const put = later.getByRole('button', { name: 'Dismiss this band' }).first();
+		await expect(resume.or(put).first()).toBeVisible();
+		if (await put.isVisible()) await put.click();
+		await expect(resume).toBeVisible();
 		const home = later.url();
-		await cont.click();
+		await resume.click();
 		await expect(later.locator('[data-folder-ask]')).toBeVisible();
 		await later.locator('[data-folder-ask]').getByRole('button', { name: 'NOT NOW' }).click();
 		await expect(later.locator('[data-folder-ask]')).toHaveCount(0);
 		expect(later.url()).toBe(home);
-		await cont.click();
+		await resume.click();
 		await later
 			.locator('[data-folder-ask]')
 			.getByRole('button', { name: 'ALLOW AND READ →' })
@@ -449,7 +490,7 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 
 	async function pick(page: Page, path: string) {
 		await page.locator('[data-open-folder="pick"]').waitFor();
-		await page.locator('[data-open-folder-input]').setInputFiles(path);
+		await handFolder(page.locator('[data-open-folder-input]'), path);
 	}
 
 	test('READ FROM THE FOLDER, then a later visit chooses it again to read', async ({ page }) => {
@@ -478,7 +519,7 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 		await chapterLink(page).click();
 		const ask = page.locator('[data-folder-ask]');
 		await expect(ask).toContainText('Choose the folder Comics again to read.');
-		await page.locator('[data-choose-again]').setInputFiles(onDisk());
+		await handFolder(page.locator('[data-choose-again]'), onDisk());
 		await expect(page).toHaveURL(/\/read\/\d+/);
 		await drawn(page);
 	});

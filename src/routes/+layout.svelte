@@ -445,6 +445,7 @@
 	-->
 	{@render children()}
 	<PrivacyShield />
+	{#if __WEB_EDITION__}<FolderLayer bands={false} />{/if}
 {:else}
 	<div class="app" class:revealed={data.reveal}>
 		{#if !['/login', '/setup', '/welcome', '/pair/tv'].includes(page.url.pathname)}

@@ -455,3 +455,31 @@ describe('a folder that moved since it was read', () => {
 		}
 	});
 });
+
+describe('the scan’s end, written inside the job', () => {
+	it('runs beforeFinish while the job is open, so a finished job has the folder’s record', async () => {
+		const root = folder('Ordered', (at) => writeFileSync(at('Moth Lantern', '1.cbz'), pages(2)));
+		const open: (number | null)[] = [];
+		const report: import('$lib/server/import/folder').PickedReport = { notRead: [], files: 0 };
+		const summary = await runImport(root, {
+			sources: () => pickedSources(root, 'Ordered', report),
+			beforeFinish: (s) => {
+				open.push(
+					(
+						db().prepare(`SELECT finished_at FROM scan_jobs WHERE id = ?`).get(s.jobId) as {
+							finished_at: number | null;
+						}
+					).finished_at
+				);
+			}
+		});
+		expect(open).toEqual([null]);
+		expect(
+			(
+				db().prepare(`SELECT finished_at FROM scan_jobs WHERE id = ?`).get(summary.jobId) as {
+					finished_at: number | null;
+				}
+			).finished_at
+		).not.toBeNull();
+	});
+});
