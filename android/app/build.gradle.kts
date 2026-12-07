@@ -130,9 +130,9 @@ android {
 }
 
 /*
- * Spike (c1190, doc/ANDROID-EDITION.md): the web edition's build
- * (`yarn run build:web`, in build-web/ beside this project) carried in the
- * phone app's assets under web/, for LocalActivity to serve.
+ * The web edition's build (`yarn run build:web`, in build-web/ beside this
+ * project) carried in the phone app's assets under web/, which LocalHost
+ * serves as THIS PHONE's library (doc/ANDROID.md, "This phone's own library").
  */
 val webBuild = rootProject.file("../build-web")
 
