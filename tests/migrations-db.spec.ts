@@ -1015,7 +1015,7 @@ describe('migration 83: OCR per series and language pack', () => {
 		db.pragma('user_version = 82');
 
 		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(86);
+		expect(db.pragma('user_version', { simple: true })).toBe(87);
 		books.ungroupSeasons(1, 10);
 		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
 			{ id: 1, title: 'S1' },
@@ -1245,7 +1245,7 @@ describe('migration 86: the web edition’s picked folder, and the series REMOVE
 		const conn = new Database(':memory:');
 		climb(conn, 85);
 		conn.prepare(`INSERT INTO settings (key, value) VALUES ('browse_languages', 'en')`).run();
-		climb(conn);
+		climb(conn, 86);
 		expect(conn.pragma('user_version', { simple: true })).toBe(86);
 		expect(conn.prepare(`SELECT COUNT(*) AS n FROM picked_folder`).get()).toEqual({ n: 0 });
 		expect(conn.prepare(`SELECT COUNT(*) AS n FROM remembered_series`).get()).toEqual({ n: 0 });
@@ -1272,11 +1272,62 @@ describe('migration 86: the web edition’s picked folder, and the series REMOVE
 			series: 0
 		});
 	});
+});
+
+describe('migration 87: servers of the reader’s own (OPDS), and what their books need to be read', () => {
+	it('adds both tables, empty, to a v86 library, keeping what was there', () => {
+		const conn = new Database(':memory:');
+		climb(conn, 86);
+		conn
+			.prepare(
+				`INSERT INTO picked_folder (id, name, root, way, added_at) VALUES (1, 'Comics', '/folders/Comics', 'kept', 1)`
+			)
+			.run();
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBe(87);
+		expect(conn.prepare(`SELECT COUNT(*) AS n FROM opds_servers`).get()).toEqual({ n: 0 });
+		expect(conn.prepare(`SELECT COUNT(*) AS n FROM opds_books`).get()).toEqual({ n: 0 });
+		expect(conn.prepare(`SELECT name FROM picked_folder`).get()).toEqual({ name: 'Comics' });
+	});
+
+	it('holds a server signed in one of three ways, and a book that leaves with its entry', () => {
+		const conn = new Database(':memory:');
+		climb(conn);
+		const put = conn.prepare(
+			`INSERT INTO opds_servers (name, catalog, version, sign_in, added_at) VALUES ('K', 'http://k/opds/v2/catalog', ?, ?, 1)`
+		);
+		put.run('2.0', 'basic');
+		expect(() => put.run('3.0', 'none')).toThrow(/CHECK/);
+		expect(() => put.run('1.2', 'oauth')).toThrow(/CHECK/);
+		expect(conn.prepare(`SELECT pages, user_name, secret FROM opds_servers`).get()).toEqual({
+			pages: null,
+			user_name: '',
+			secret: ''
+		});
+		conn.pragma('foreign_keys = ON');
+		conn.prepare(`INSERT INTO roots (id, name, path) VALUES (1, 'OPDS', '/l/OPDS')`).run();
+		conn
+			.prepare(
+				`INSERT INTO series (id, root_id, title, kind, hue, added_at, indexed_at) VALUES (1, 1, 'S', 'manga', 0, 1, 1)`
+			)
+			.run();
+		conn
+			.prepare(
+				`INSERT INTO entries (id, series_id, position, label, added_at, file) VALUES (1, 1, 0, '1', 1, '')`
+			)
+			.run();
+		conn.prepare(`INSERT INTO opds_books (entry_id, stream, seen_at) VALUES (1, 'pse', 1)`).run();
+		expect(() =>
+			conn.prepare(`UPDATE opds_books SET stream = 'zip' WHERE entry_id = 1`).run()
+		).toThrow(/CHECK/);
+		conn.prepare(`DELETE FROM entries WHERE id = 1`).run();
+		expect(conn.prepare(`SELECT COUNT(*) AS n FROM opds_books`).get()).toEqual({ n: 0 });
+	});
 
 	// The top migration's own block says it is the top; the next one moves this line.
 	it('is the top of a fresh database', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(86);
+		expect(conn.pragma('user_version', { simple: true })).toBe(87);
 	});
 });

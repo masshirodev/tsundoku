@@ -5,6 +5,7 @@ import { extensionFor } from '../engine/extensions.ts';
 import { imageType } from '../engine/protocol.ts';
 import { chapterAtSource } from '../engine/worker.ts';
 import { entryOriginSql } from '../season-facts.ts';
+import { opdsManifest, opdsPage, opdsReadsOnline } from '../opds/read.ts';
 
 /**
  * A chapter read online (doc/READING-ONLINE.md, "Manga online"): a
@@ -26,8 +27,13 @@ const keepMs = () => Number(process.env.TSUNDOKU_ONLINE_KEEP_MS) || KEEP_MS;
 const MAX_KEPT = 200;
 const lists = new Map<number, { at: number; targets: string[] }>();
 
-/** Whether an entry reads online: no file, from a source an installed extension serves. */
+/**
+ * Whether an entry reads online: no file, from a source an installed
+ * extension serves, or a book a server of the reader's own streams page by
+ * page (doc/OPDS.md, "Reading"), which needs no engine.
+ */
 export function readsOnline(entryId: number, db = getDb()): boolean {
+	if (opdsReadsOnline(entryId, db)) return true;
 	if (!engineConfigured()) return false;
 	// A book grouped from a source reads its own key (doc/BOOKS.md), through
 	// the one answer to where an entry comes from.
@@ -88,6 +94,7 @@ async function listOf(entryId: number, fresh = false): Promise<{ at: number; tar
  * The version names it as online, so the page route never lets it be kept.
  */
 export async function onlineManifest(entryId: number) {
+	if (opdsReadsOnline(entryId)) return opdsManifest(entryId);
 	const l = await listOf(entryId);
 	return {
 		entryId,
@@ -107,6 +114,7 @@ export async function readOnlinePage(
 	entryId: number,
 	index: number
 ): Promise<{ body: Buffer; type: string; size: number } | null> {
+	if (opdsReadsOnline(entryId)) return opdsPage(entryId, index);
 	for (const fresh of [false, true]) {
 		const l = await listOf(entryId, fresh);
 		const target = l.targets[index];

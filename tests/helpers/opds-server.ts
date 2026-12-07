@@ -159,7 +159,7 @@ export async function startOpdsServer(o: OpdsServerOptions): Promise<OpdsServer>
 			const m = /^\/api\/opds\/([^/]+)(\/.*)?$/.exec(url.pathname);
 			if (!m) return send(404, 'text/html', '<html><head><title>Kavita</title></head></html>');
 			if (m[1] !== KAVITA_KEY) return send(401, 'text/plain', 'bad key');
-			return handle('kavita', `/api/opds/${KAVITA_KEY}`, m[2] ?? '/', url, send);
+			return handle('kavita', `/api/opds/${KAVITA_KEY}`, m[2] ?? '/', url, send, req.headers.range);
 		}
 		if (url.pathname === '/' || url.pathname === '/index.html')
 			return send(
@@ -175,8 +175,15 @@ export async function startOpdsServer(o: OpdsServerOptions): Promise<OpdsServer>
 			return send(404, 'text/html', '<html><head><title>Not found</title></head></html>');
 		if (!signedIn()) return challenge();
 		if (o.flavour === 'komga')
-			return handle(m[1] === 'v2' ? 'komga2' : 'komga', `/opds/${m[1]}`, m[2] ?? '/', url, send);
-		return handle('calibre', '/opds', m[1] ?? '/', url, send);
+			return handle(
+				m[1] === 'v2' ? 'komga2' : 'komga',
+				`/opds/${m[1]}`,
+				m[2] ?? '/',
+				url,
+				send,
+				req.headers.range
+			);
+		return handle('calibre', '/opds', m[1] ?? '/', url, send, req.headers.range);
 	});
 	await new Promise<void>((r) => server.listen(o.port ?? 0, o.host ?? '127.0.0.1', r));
 	const { port } = server.address() as AddressInfo;
@@ -214,7 +221,8 @@ function handle(
 	prefix: string,
 	path: string,
 	url: URL,
-	send: Send
+	send: Send,
+	range?: string
 ): void {
 	// Pages and files, shared by every flavour.
 	let m = /^\/books\/([^/]+)\/pages\/(\d+)$/.exec(path);
@@ -229,10 +237,23 @@ function handle(
 	if (m) {
 		const book = bookById(m[1]);
 		if (!book) return send(404, 'text/plain', 'no book');
-		if (m[2] === 'cbz')
-			return send(200, TYPES.cbz, cbzBytes(book), {
+		if (m[2] === 'cbz') {
+			const whole = cbzBytes(book);
+			// Pieces, as Calibre-Web's file route gives them: a range asked is a range sent.
+			const r = /^bytes=(\d+)-(\d+)$/.exec(range ?? '');
+			if (r) {
+				const from = Number(r[1]);
+				if (from >= whole.length)
+					return send(416, 'text/plain', '', { 'content-range': `bytes */${whole.length}` });
+				const to = Math.min(Number(r[2]), whole.length - 1);
+				return send(206, TYPES.cbz, whole.subarray(from, to + 1), {
+					'content-range': `bytes ${from}-${to}/${whole.length}`
+				});
+			}
+			return send(200, TYPES.cbz, whole, {
 				'content-disposition': `attachment; filename="${book.id}.cbz"`
 			});
+		}
 		return send(200, TYPES[m[2] as 'cbr' | 'pdf'], Buffer.from(`not really a ${m[2]}`));
 	}
 	if (flavour === 'komga2') return komga2(path, url, send);

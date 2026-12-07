@@ -2,6 +2,7 @@ import { getDb } from './db.ts';
 import { getSetting } from './settings.ts';
 import { dataPaths } from './data-dirs.ts';
 import { readLogin, sessionFor } from './login.ts';
+import { serverSecrets } from './opds/servers.ts';
 
 /**
  * Every secret this install knows, in one place, so whatever must keep them out
@@ -39,7 +40,11 @@ export function rememberSecret(value: string): void {
 	if (value) made.add(value);
 }
 
-/** What the database keeps: the TMDB key typed in SETTINGS, and the trackers' OAuth tokens. */
+/**
+ * What the database keeps: the TMDB key typed in SETTINGS, the trackers'
+ * OAuth tokens, and the sign-ins of the reader's own servers (doc/OPDS.md),
+ * a Kavita key in an address included.
+ */
 function stored(): string[] {
 	const db = getDb();
 	const tokens = db.prepare(`SELECT access_token, refresh_token FROM tracker_accounts`).all() as {
@@ -48,7 +53,8 @@ function stored(): string[] {
 	}[];
 	return [
 		getSetting('tmdb_key').trim(),
-		...tokens.flatMap((t) => [t.access_token, t.refresh_token ?? ''])
+		...tokens.flatMap((t) => [t.access_token, t.refresh_token ?? '']),
+		...serverSecrets(db)
 	];
 }
 

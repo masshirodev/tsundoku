@@ -18,6 +18,8 @@ import { engineAuth } from './engine/auth.ts';
 import { publicFetch, readCapped } from './net-guard.ts';
 import { dataPaths } from './data-dirs.ts';
 import { kindFacts, type Kind } from '../library/kinds.ts';
+import { serverFor } from './opds/servers.ts';
+import { askServer } from './opds/client.ts';
 
 /**
  * Covers (doc/COVERS.md). One thumbnail per series, made once and kept on the
@@ -317,6 +319,20 @@ function remoteSource(s: SeriesRow): Source | null {
 	return {
 		key: `url:${url}`,
 		read: async () => {
+			// A cover on a server of the reader's own carries its sign-in, and
+			// goes only to that server (opds/client.ts).
+			const server = serverFor(url);
+			if (server) {
+				try {
+					const res = await askServer(server, url, {
+						accept: 'image/avif,image/webp,image/*,*/*;q=0.8',
+						timeoutMs: 15_000
+					});
+					return res.ok ? readCapped(res, MAX_COVER_BYTES) : null;
+				} catch {
+					return null;
+				}
+			}
 			// Sites that guard their images against hotlinking accept their own
 			// origin as the referrer.
 			const origin = new URL(url).origin;

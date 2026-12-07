@@ -2129,6 +2129,47 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 		remembered_at INTEGER NOT NULL,
 		state TEXT NOT NULL
 	) WITHOUT ROWID;
+	`,
+
+	// v87: servers of the reader's own (doc/OPDS.md): Komga, Kavita,
+	// Calibre-Web, any OPDS catalog. `opds_servers` is one row per server
+	// added: its name, the catalog's address as it answered (Kavita's with its
+	// key in it), the version read there, whether its books stream page by
+	// page (NULL until a book of it was seen), its sign-in (`none`, `basic`
+	// with a name and password, or `key`), the counts FOUND read, and when it
+	// last answered or failed to. Kept in this library only, never sent
+	// anywhere but to that server.
+	// `opds_books` is what an entry from a server needs to be read: how its
+	// pages come (`pse`: an address with `{pageNumber}`; `manifest`: a 2.0
+	// page manifest; `` for none), their count, and its files (a JSON list of
+	// {href, type, format, size}). Addresses are kept with a key in them
+	// written `{key}` (src/lib/server/opds/servers.ts), so a server added
+	// again with a new key still reads them. Refreshed whenever the series'
+	// feed is read.
+	`
+	CREATE TABLE IF NOT EXISTS opds_servers (
+		id INTEGER PRIMARY KEY,
+		name TEXT NOT NULL,
+		catalog TEXT NOT NULL,
+		version TEXT NOT NULL CHECK (version IN ('1.2', '2.0')),
+		pages INTEGER,
+		sign_in TEXT NOT NULL DEFAULT 'none' CHECK (sign_in IN ('none', 'basic', 'key')),
+		user_name TEXT NOT NULL DEFAULT '',
+		secret TEXT NOT NULL DEFAULT '',
+		libraries INTEGER,
+		series INTEGER,
+		added_at INTEGER NOT NULL,
+		answered_at INTEGER,
+		failed_at INTEGER
+	);
+	CREATE TABLE IF NOT EXISTS opds_books (
+		entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+		stream TEXT NOT NULL DEFAULT '' CHECK (stream IN ('', 'pse', 'manifest')),
+		pages_href TEXT NOT NULL DEFAULT '',
+		page_count INTEGER,
+		files TEXT NOT NULL DEFAULT '[]',
+		seen_at INTEGER NOT NULL
+	);
 	`
 ];
 
