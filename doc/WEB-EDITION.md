@@ -1259,8 +1259,8 @@ What the web build does not do yet, each with its card:
 
 - **Downloads and a backup.** Nothing is downloaded to keep offline, and no
   backup is imported (a backup is gzip). A folder of the reader's own is read
-  ([`WEB-FOLDER.md`](WEB-FOLDER.md)), and so are the reader's Google Drive
-  and Dropbox ([`WEB-CLOUD.md`](WEB-CLOUD.md); OneDrive to follow).
+  ([`WEB-FOLDER.md`](WEB-FOLDER.md)), and so are the reader's Google Drive,
+  Dropbox and OneDrive ([`WEB-CLOUD.md`](WEB-CLOUD.md)).
 - **Novels, anime and the text reader** reach Node-only code (a child process,
   ffmpeg) and should say so politely (c1151).
 - **The engine-starting states** and recent answers shown while it starts

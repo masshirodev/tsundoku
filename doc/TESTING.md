@@ -64,8 +64,8 @@ from the file's header comment), and commit the result.
 public, so its runners are free), in Chromium and a real Firefox: a red there is
 the same red as here. The main Playwright suite stays local.
 
-**The cloud services.** `web/tests/cloud.e2e.ts` (Google Drive) and
-`cloud-dropbox.e2e.ts` reach no service: the test build
+**The cloud services.** `web/tests/cloud.e2e.ts` (Google Drive),
+`cloud-dropbox.e2e.ts` and `cloud-onedrive.e2e.ts` reach no service: the test build
 (`playwright.web.config.ts`'s `webServer`) carries made-up public OAuth
 values (`CLOUD_TEST_ENV`), so every service is offered, and the context
 answers each service's sign-in, token endpoint and API itself. What the

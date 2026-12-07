@@ -36,7 +36,7 @@ c1146). The owner accepted the designer's five defaults on 2026-12-07:
 | ------------ | ------------------------------------------------------------------------ |
 | Google Drive | Built and tested end to end, with Google and Drive stood in for (below). |
 | Dropbox      | Built and tested end to end, with Dropbox stood in for (below).          |
-| OneDrive     | Not built yet. It shares Dropbox's browse screen; offered once built.    |
+| OneDrive     | Built and tested end to end, with Microsoft stood in for (below).        |
 
 None of the three OAuth apps is registered yet, so no build offers any
 service until the owner registers them ("Configuration").
@@ -125,7 +125,19 @@ Two redirect addresses, the same for all three services:
 5. While the app is in development it signs in its owner and up to 500
    accounts; **Apply for production** before readers at large use it.
 
-**Microsoft**: registered when OneDrive is built; its steps are written then.
+**Microsoft** (the Microsoft Entra admin center, App registrations):
+
+1. **New registration**. Supported account types: **accounts in any
+   organizational directory and personal Microsoft accounts** (the sign-in
+   goes to the `common` endpoint, so both kinds of OneDrive work).
+2. Platform: **Single-page application**, with the two addresses above as
+   redirect URIs. It must be the SPA platform, not "Web": only an SPA
+   redirect lets the page trade the code itself (cross-origin), and it is
+   what makes the refresh token last its day.
+3. **API permissions** › Microsoft Graph › Delegated: `Files.Read`,
+   `User.Read`, `offline_access`. None needs an admin's consent.
+4. Don't create a client secret or a certificate.
+5. The **Application (client) ID** is `TSUNDOKU_ONEDRIVE_CLIENT_ID`.
 
 ## Signing in
 
@@ -251,6 +263,30 @@ and each service's client. Everything else is shared.
   (a preflight). Dropbox answers it; the "simple request" workaround in its
   documentation (the token in the URL) is not used, so the token never sits
   in an address.
+
+**OneDrive** (`src/lib/web/cloud/onedrive.ts`, Microsoft Graph v1.0 under
+`/me/drive`):
+
+- **Listing**: `/me/drive/root/children` for the top and
+  `/me/drive/items/{id}/children` for a folder, with `$select` and `$top`,
+  following `@odata.nextLink`. Graph lists one folder at a time, so a chosen
+  folder is walked a level at a time. Where an item is comes from its
+  parent's `parentReference.path` (`/drive/root:/Books`, decoded). An item by
+  id is `/me/drive/items/{id}`; a missing one answers 404.
+- **Reading never goes through `/content`**: it answers with a redirect,
+  which a browser refuses after a preflight. Instead the item's
+  `@microsoft.graph.downloadUrl` is asked for (`?$select=id,@microsoft.graph.downloadUrl`),
+  an address that carries its own permission: it is read **with no token**
+  and no preflight, with a `Range` header. It works for about an hour, so
+  each is trusted for half an hour and asked for again after that, or at
+  once when it answers 401, 403 or 404.
+- **Who signed in**: `/me`, its `mail`, else `userPrincipalName`, else
+  `displayName`.
+- **Signing in** is the `common` authority's code flow with PKCE, the scopes
+  `Files.Read User.Read offline_access`, and the code traded by the page.
+  Its refresh token lasts 24 hours from the sign-in; within it the page and
+  the worker renew with no window, after it the reader is asked on the next
+  ▶ (`○ SIGN IN AGAIN`), as with Google.
 
 ## The mount
 
@@ -474,8 +510,8 @@ building it:
 
 ## What is not here yet
 
-- **OneDrive**: its client and its registration steps. It shares Dropbox's
-  browse screen, which is built.
+- **Shared items**: OneDrive's "Shared with you" and a Dropbox team space
+  are not listed; the browse screen starts at the reader's own top.
 - **A Dropbox shared with the reader through a team space** (a
   `Dropbox-API-Path-Root` other than home) is not listed: the browse screen
   starts at the reader's own top.
@@ -512,6 +548,10 @@ building it:
   account; the browse screen's order and counts; what a choice becomes, and
   RESCAN bringing in a new volume, naming a file gone, and keeping a missing
   folder's files.
+- `tests/web/cloud-onedrive.spec.ts`: Graph's listing past a page and
+  walked a level at a time, where an item is from its parent's path, the
+  account, reads from the download address with no token, the address asked
+  for again once it stops working, and a choice made into files.
 - `tests/cloud-import-db.spec.ts`: the record, reveal, TAKE THE N OUT,
   REMOVE, a scan that refuses before it starts, and one that starts and
   records the gone files beside those already listed.
@@ -524,12 +564,18 @@ building it:
   no secret), browse past a page, choose a folder and a file, the choice
   kept across a reload, read by id and range, a chapter downloaded and drawn;
   RESCAN with a new volume and a file gone; a chosen folder gone. The browse
-  screen's frame is measured against Browse-Dropbox-Tablet. **Nothing
-  reaches Google or Dropbox**: the test build carries made-up values
-  (`CLOUD_TEST_ENV`, `playwright.web.config.ts`), and the context answers
-  Google's sign-in, its picker script, Drive v3, and Dropbox's sign-in,
-  token endpoint and API v2 itself. Playwright's `context.route` reaches the
+  screen's frame is measured against Browse-Dropbox-Tablet.
+  `web/tests/cloud-onedrive.e2e.ts`, on a phone's width: the popup blocked
+  and the sign-in made by redirect, the code traded with the verifier,
+  browsing past a page, a folder chosen, the bytes read from the download
+  address with no token, a chapter drawn; the phone's frame measured against
+  Browse-OneDrive-Phone, with nothing scrolling sideways. **Nothing
+  reaches Google, Dropbox or Microsoft**: the test build carries made-up
+  values (`CLOUD_TEST_ENV`, `playwright.web.config.ts`), and the context
+  answers Google's sign-in, its picker script, Drive v3, Dropbox's sign-in,
+  token endpoint and API v2, and Microsoft's sign-in, token endpoint, Graph
+  and download addresses itself. Playwright's `context.route` reaches the
   server worker's own requests in both browsers. The Drive screens' frame is
   asserted by measurement (the 72px bar, 60px rows and foot buttons, the
-  64px choice rows with their 56px check cell and 22px box), so a
-  later tidy that changes them fails here.
+  64px choice rows with their 56px check cell and 22px box), so a later tidy
+  that changes them fails here.

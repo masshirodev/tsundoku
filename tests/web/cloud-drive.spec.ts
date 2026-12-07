@@ -394,9 +394,10 @@ describe('Drive’s client', () => {
 		expect(await c.account(d.f, 't')).toBe('r@x');
 	});
 
-	it('has no client for a service not built yet', () => {
-		const c: ServiceClient = clientOf('dropbox');
-		expect(typeof c.relist).toBe('function');
-		expect(() => clientOf('onedrive')).toThrow(/no client/);
+	it('has a client for every service', () => {
+		for (const s of ['drive', 'dropbox', 'onedrive'] as const) {
+			const c: ServiceClient = clientOf(s);
+			expect(typeof c.relist).toBe('function');
+		}
 	});
 });
