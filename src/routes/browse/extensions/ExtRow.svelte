@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { coverPlaceholder } from '$lib/library/cover';
+	import { onScreen } from '$lib/on-screen';
 
 	/**
 	 * One row of EXTENSIONS: icon, name (18+ inside reveal),
@@ -19,7 +20,8 @@
 		pkg = '',
 		icon,
 		hue = 200,
-		state = '',
+		// Named apart from the `$state` rune, which a prop called `state` would shadow.
+		state: lead = '',
 		quiet = false,
 		sub = '',
 		kind,
@@ -59,6 +61,9 @@
 		ontoggle?: () => void;
 		actions?: Snippet;
 	} = $props();
+
+	/** The icon is asked for only once the row is near the screen (on-screen.ts). */
+	let near = $state(false);
 </script>
 
 {#snippet main()}
@@ -66,9 +71,12 @@
 		<span
 			class="icon"
 			class:repo={icon === null}
+			use:onScreen={() => (near = true)}
 			style:background={icon === null
 				? 'transparent'
-				: `center / cover no-repeat url(${icon}), ${coverPlaceholder(hue)}`}
+				: near
+					? `center / cover no-repeat url(${icon}), ${coverPlaceholder(hue)}`
+					: coverPlaceholder(hue)}
 		>
 			{#if hidden}<span class="hid">HIDDEN</span>{/if}
 		</span>
@@ -77,7 +85,7 @@
 				><span class="t">{name}</span>{#if adult}<span class="adult">18+</span>{/if}</span
 			>
 			<span class="m"
-				>{#if state}<span class="lead" class:quiet>{state}</span>{/if}{sub}</span
+				>{#if lead}<span class="lead" class:quiet>{lead}</span>{/if}{sub}</span
 			>
 		</span>
 	</span>

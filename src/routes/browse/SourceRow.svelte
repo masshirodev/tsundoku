@@ -4,6 +4,7 @@
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import { page } from '$app/state';
 	import { coverPlaceholder } from '$lib/library/cover';
+	import { onScreen } from '$lib/on-screen';
 	import type { BrowseRow } from '$lib/server/engine/browse';
 
 	/**
@@ -30,6 +31,8 @@
 		/** Draw the PIN cell (BROWSE's own list, not the empty search's offer). */
 		pin?: boolean;
 	} = $props();
+	/** The icon is asked for only once the row is near the screen (on-screen.ts). */
+	let near = $state(false);
 	/** The action keeps the page's own query (`?kind=`), so a page without script comes back to it. */
 	const pinAction = $derived(`${page.url.search ? `${page.url.search}&` : '?'}/pin`);
 	/**
@@ -72,9 +75,10 @@
 			<span class="main">
 				<span
 					class="icon"
-					style:background="center / cover no-repeat url({resolve('/api/browse/icon/[pkg]', {
-						pkg: r.pkg
-					})}), {coverPlaceholder(hue)}"
+					use:onScreen={() => (near = true)}
+					style:background={near
+						? `center / cover no-repeat url(${resolve('/api/browse/icon/[pkg]', { pkg: r.pkg })}), ${coverPlaceholder(hue)}`
+						: coverPlaceholder(hue)}
 				>
 					{#if r.mostlyHidden}<span class="hid">HIDDEN</span>{/if}
 				</span>
