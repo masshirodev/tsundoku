@@ -323,6 +323,18 @@ section (the PASSWORD form reuses the sign-in page's fields):
 The workstation has neither: its sign-in is the token and it never updates
 itself.
 
+## 09 — This phone
+
+Only in the phone and tablet app (THIS TABLET there), and only where the app
+answers `keepState`: the section is not in the catalogue's rows, since
+nothing in it is a stamped value. The app holds them. **KEPT** (the size and
+how many series, the room left under the limit, ON THIS PHONE →), **LIMIT**
+(4, 8, 16 or 32 GB, or NONE; 16 by default; 2 GB of the device is always
+left free), **DATA** (NO, CHAPTERS, ALL) and **REMOVE** (REMOVE ALL, which
+asks, and the line on Android's Clear cache and Clear storage). What each
+does: [`OFFLINE.md`](OFFLINE.md), "Kept on the phone". A link to `#s-phone`
+(a series' RAISE THE LIMIT) scrolls to it once the app has answered.
+
 ### How a device is kept
 
 - Every browser makes a random id the first time (`tsundoku.device`). There

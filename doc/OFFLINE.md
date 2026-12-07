@@ -202,6 +202,147 @@ told at the next image reader opened (or in the one open, when a pass refuses
 it), until it dismisses it. A refused page pressed again is a fresh item, and
 kept online it is forgotten; one still waiting is left exactly as it is.
 
+## Kept on the phone
+
+The phone and tablet app (doc/ANDROID.md, the `mobile` flavour) can do what
+a browser cannot: **KEEP ON PHONE** copies a computer's chapters, books and
+episodes into the app's own storage as real files, and they stay until they
+are removed. That is the line between the two kinds of offline here:
+
+|                  | Cached (above)                     | Kept                                   |
+| ---------------- | ---------------------------------- | -------------------------------------- |
+| Where            | the WebView's Cache Storage        | files under the app's `filesDir/kept/` |
+| Who decides      | the reader, ahead of where you are | you, by pressing                       |
+| How long         | until read, or pushed out at 2 GB  | until you remove it                    |
+| On a full device | the oldest go                      | nothing goes; the queue waits          |
+| Mark             | plain ↓                            | filled ↓ on the accent                 |
+
+Reading what is kept is the next slice (K2); this one copies, shows and
+removes. The app's own library (LOCAL, doc/ANDROID.md, "This phone's own
+library") is unrelated: what it serves is the phone's own, not a computer's.
+
+### Where it is pressed
+
+- **The series screen's PHONE row** (TABLET on a tablet), under FILE; on a
+  phone it is inside DETAILS, whose folded line names it and carries its
+  progress while it copies. Nothing
+  kept offers **NEXT 10** (2 for episodes) from your place, **ALL N** and
+  **SELECT**, each with its size before anything is pressed; a book is one
+  cell, **KEEP THE BOOK**. While it copies, the row is the progress with PAUSE
+  and STOP AND REMOVE; once kept, the count and size with **REMOVE READ** and
+  **REMOVE ALL**; some failed, **TRY AGAIN n**. Built by `phoneRow`
+  (`src/lib/app/keep-row.ts`); FILE's meta counts both (↓ 24 KEPT · 1 CACHED).
+- **ALL N asks first** (`KeepSheet`): all or unread only, and where the pick
+  does not fit, the part that fits or all with the rest waiting, with RAISE
+  THE LIMIT. Nothing kept is ever removed to make room.
+- **SELECT's bar** has KEEP ON PHONE and REMOVE FROM PHONE in the app (the
+  browser keeps ↓ CACHE), with the line saying what KEEP adds and what is
+  left under the limit.
+- **Each entry's ↓ cell**: filled when kept, a percentage while copying, `·`
+  waiting, `✕` failed, and the meta line says which.
+- **The library**: a **KEPT** shelf after ALL whenever anything is kept,
+  online or not (a device shelf like CACHED: the server lists everything
+  unpaged and the page narrows it); tiles carry **↓N** on the accent; and the
+  queue's band (`queueBand`): ↓ KEEPING 3 SERIES · 14 OF 40, or why it waits,
+  with the one press that moves it (RESUME, COPY NOW ON DATA, RAISE THE LIMIT,
+  FREE SPACE, TRY AGAIN).
+- **SETTINGS › 09 — THIS PHONE**, drawn only where the app answers: KEPT (with
+  ON THIS PHONE →), **LIMIT** 4, 8, 16 or 32 GB or NONE (16 by default),
+  **DATA** NO, CHAPTERS or ALL, and REMOVE ALL, which asks.
+- **ON THIS PHONE** (`/settings/phone`, also LOCAL's FREE SPACE → in MORE):
+  the meter (kept, the limit, the device's free space), COPYING with PAUSE
+  ALL, then every kept series of every computer, largest first, with SELECT
+  to remove several and REMOVE READ and REMOVE ALL pinned at the bottom. A
+  row opens its series when it is this computer's.
+
+Sizes are decimal everywhere (1 GB is 10⁹ bytes), the limits included, so
+the 16 GB the meter draws is the 16 GB the limit means.
+
+### The queue
+
+One queue for every computer, in the order things were picked, kept by the
+app in `keep.json` beside the files, so it survives the app being closed and
+the device restarting. Its rules are `KeepQueue.kt`'s, held by
+`KeepQueueTest.kt`:
+
+- An item is kept only once it is whole: a chapter's manifest and pages, a
+  book's EPUB, an episode's file, each written as `.part` and renamed.
+- **Out of room is a wait, not a failure.** The queue stops before the first
+  item that would pass the LIMIT or eat into the **2 GB** the app always
+  leaves free, and waits; removing anything lets it go on by itself.
+- **A failure is tried again** three times (30 s, 2 min, 8 min), and again
+  whenever its computer answers after being away; the rest move on
+  meanwhile. Gone from the computer (a 404) is not tried again.
+- **THE FILE CHANGED is a routine re-copy**: a kept item whose computer has a
+  newer version is queued again; the old copy stays, and counts, until the
+  new one is whole. A re-copy is weighed against the free space only, not the
+  limit, since it replaces what is already counted.
+- **PAUSE holds through a restart.** MOBILE DATA NO waits for Wi-Fi; CHAPTERS
+  lets pages and books go and holds episodes; COPY NOW ON DATA lets the queue
+  run once.
+- **STOP AND REMOVE** takes the series' waiting items and what was kept
+  since its last pick.
+
+The page side asks through the bridge's `keep*` calls (doc/ANDROID.md, "The
+bridge and its guard"); each read is null where nothing keeps (a browser,
+the TV, an older APK), and the screens then draw nothing of KEEP. The
+computer's side is two routes: `GET /api/keep/series/<id>` (the plan: each
+item, its files, its size and whether it was read; a hidden series is a 404,
+whatever the reveal) and `POST /api/keep/hidden` (which of the ids it now
+hides), both `src/lib/server/keep.ts`.
+
+### The copy runs as a foreground service, and Android 15 bounds it
+
+`KeepService` is a foreground service of type **`dataSync`**, with an ongoing
+notification (the queue, PAUSE and OPEN) and a quiet one when it ends ("Kept
+N on this phone", or how many did not copy). The app targets SDK 36, so
+Android 15's rules apply; checked against Android's documentation
+([foreground service timeouts](https://developer.android.com/develop/background-work/services/fgs/timeout),
+[Android 15's behaviour changes](https://developer.android.com/about/versions/15/behavior-changes-15)):
+
+- **Six hours in any 24**, shared by every `dataSync` service of the app; the
+  clock resets when the user brings the app to the front. At the limit
+  Android calls `Service.onTimeout(int, int)` (API 35), and the service must
+  `stopSelf()` within seconds or the app is killed with "A foreground service
+  of type dataSync did not stop within its timeout". It stops, and what is
+  left waits for the app to be opened.
+- **A `BOOT_COMPLETED` receiver may not start a `dataSync` service**: it
+  throws `ForegroundServiceStartNotAllowedException`. So a restart does not
+  resume the copy by itself; `KeepBoot` only posts a notice that something
+  waits, and the queue goes on when the app is next opened (`wake()` in
+  `onResume`).
+- **User-initiated data transfer jobs** were the alternative and are not
+  used: they can only be scheduled while the app is in front, which buys
+  nothing over a service started from a press.
+
+The service is started only from the app in front (a press, the app
+opened), which Android 12's background-start rules require too. Notifications
+need Android 13's permission; the app asks at a KEEP until it is granted
+(Android itself stops asking after two refusals), and without it the copy
+still runs, unseen.
+
+### Hidden series leave nothing
+
+The same rule as the cache: a hidden series (directly or by its root) is
+never kept, and reveal and incognito leave nothing on the device.
+
+- The plan of a hidden series is a 404, so nothing of it can be queued.
+- In reveal or incognito the series has no PHONE row and SELECT's KEEP is
+  off, with a line saying why; REMOVE stays live, since removing leaves less.
+- **Hiding removes what was kept.** HIDE on a series with kept chapters asks
+  first and says how many go; the page then removes them. Every other path
+  (a bulk HIDE, a Work's, a hide on another device) is the **sweep**: after
+  every screen, as the cache's sweep is, the page asks the app to ask this
+  computer which kept series it now hides (`keepSweep`, one request a
+  computer), and those go. The first sweep of a page's life, and ON THIS
+  PHONE's, are deep: they also read the plans of what stays, so a series kept
+  whole picks up its new chapters and a newer copy is queued.
+- A series **deleted** on the computer is never named by `/api/keep/hidden`,
+  so what was kept of it outlasts it.
+
+Android's own buttons: **Clear cache** leaves the kept files (they are not
+cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
+
 ## Tests
 
 - `tests/cache-policy.spec.ts`: the policy.
@@ -213,6 +354,12 @@ kept online it is forgotten; one still waiting is left exactly as it is.
   caches ahead, reads the next chapter with the network cut, queues the
   events, replays them when back online, and checks ↓ CACHE / REMOVE CACHE
   and the `no-store` rule.
+- `tests/keep-plan.spec.ts`: the computer's plan and which kept series it
+  hides. `tests/keep-app.spec.ts`: reading the app's answers, the sums, the
+  queue's band and the PHONE row's words. `tests/phone-app-keep.e2e.ts`: the
+  PHONE row, ALL's sheet, the ↓ marks, HIDE's line, the KEPT shelf and band,
+  SETTINGS › 09 and ON THIS PHONE, against a stand-in bridge.
+  `android/.../KeepQueueTest.kt`: the queue's rules.
 - `tests/highlights-queue.spec.ts`: the queue's rules, every answer and sending
   once, and the trying again. `tests/highlights-queue-flow.e2e.ts`: a page kept
   offline, through a reconnection, a closed app, a refusal, DON'T SEND,
@@ -225,3 +372,10 @@ kept online it is forgotten; one still waiting is left exactly as it is.
   Changes made offline (a rating, FAV) need the network: only reading
   progress and highlights ("Writes that wait", above) are queued.
 - **Hidden series can't be read offline,** by design.
+- **Kept chapters can't be read yet.** K1 copies, shows and removes; the
+  reader opening the files is K2.
+- **The copy stops after six hours in a day** of running in the background
+  (Android 15), and after a restart it waits for the app to be opened
+  ("Kept on the phone", above).
+- **ON THIS PHONE opens only this computer's series.** Another computer's row
+  says which computer it is; it is opened from SERVERS.

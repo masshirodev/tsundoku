@@ -5,9 +5,10 @@ on top of the spike's engine, which merged with it, and a new install opening
 it (c1196).** The phone and tablet app now has its own library, LOCAL, as
 the first row of SERVERS ([`ANDROID.md`](ANDROID.md), "This phone's own
 library"), and a new install lands in it, empty, with its own GET STARTED
-([`ONBOARDING.md`](ONBOARDING.md), "This phone's own library"); downloads to real
-files, novels, anime and a release with it are still to come ("The order,
-after the spike", below). The spike proved the plan on an emulator and on the
+([`ONBOARDING.md`](ONBOARDING.md), "This phone's own library"). A computer's
+chapters can be kept on the phone as files (KEEP ON PHONE, K1, c1197) but are
+not yet read offline, and novels, anime and a release with it are still to
+come ("The order, after the spike", below). The spike proved the plan on an emulator and on the
 Galaxy Z Fold6; the Pad 5 is still to try. This document is the plan
 for turning the phone and tablet app into a self-contained reader in the way
 Mihon is one: the library on the phone, extensions running on the phone, and
@@ -227,11 +228,11 @@ The recommendation is 3: build 1 first, and keep the schema's identities
 migration that rewrites them.
 
 **c843** ("Android app: keep chapters on the phone, as real files, for when
-the connection fails") overlaps this. Its design needs a local database, an
-offline library page and local files served to the reader, which the Android
-edition has as its starting point. Read c843 again against this document
-before building either one, so that the phone does not get two local
-libraries.
+the connection fails") overlapped this, and was split so the phone does not
+get two local libraries: its offline library page is LOCAL's, and its files
+are KEEP ON PHONE's (c1197, K1), kept by the app beside LOCAL, not in it.
+What the computer's chapters are on the phone is the queue's
+(`filesDir/kept/`), and reading them offline is K2.
 
 ## What waits on Node
 
@@ -430,8 +431,14 @@ dispatch layer, and anything on a real phone.
    MangaDex is slow to load there as on the PC (the source), Weeb Central quick. Merged with LOCAL in SERVERS (c1195,
    2026-12-07); the engine's sources are generated sources through AGP's
    variant API (c1194, above), the cleanup it waited on.
-2. Downloads to real files, and reading them offline (K1; THIS PHONE's
-   FREE SPACE → waits on it).
+2. Downloads to real files, and reading them offline. **K1 is built
+   (c1197, 2026-12-07)**: KEEP ON PHONE in a computer's library copies
+   chapters, books and episodes into the app's storage as files, in one queue
+   that outlives the app, run by a `dataSync` foreground service; the series'
+   PHONE row, the KEPT shelf, SETTINGS › 09 — THIS PHONE and ON THIS PHONE
+   (THIS PHONE's FREE SPACE → opens it) ([`OFFLINE.md`](OFFLINE.md), "Kept on
+   the phone"; [`ANDROID.md`](ANDROID.md), "KEEP ON PHONE"). Still to come:
+   reading the kept files offline (K2).
 3. The local library beside SERVERS, as the owner decided above. **Its first
    slice is built (c1195)**: THIS PHONE as SERVERS' first row, its options
    and RENAME, the bar's cell in both libraries, launch reopening it, and the

@@ -513,7 +513,10 @@ at 390).
 text (the path, then `13 EPUB · 6.8 MB`), and its cells: RENAME, UNGROUP on a
 series of books, a series of volumes or a merged show
 ([`WORKS.md`](WORKS.md), "UNGROUP, and taking a season out"), HIDE (UNHIDE),
-DELETE (UNFOLD in FOLDED's place).
+DELETE (UNFOLD in FOLDED's place). In the phone app, HIDE on a series with
+chapters kept on the phone asks first and says how many go, and a **PHONE**
+row (TABLET on a tablet) follows FILE: what is kept there, and KEEP ON PHONE's
+cells ([`OFFLINE.md`](OFFLINE.md), "Kept on the phone").
 
 It follows LISTS' rule: where the panel is narrow (the phone, the 440px
 landscape panel and the TV's 352px column, the same query as LISTS') two or

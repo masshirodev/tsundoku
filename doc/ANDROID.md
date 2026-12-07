@@ -272,8 +272,11 @@ what each is called in this doc:
 | The added screen                                        | A server added, in place of the computer's paired page        | the app's page, `#added=<origin>`       |
 | The not-answering screen with the other servers offered | Nothing answers, with the other servers offered               | the app's page, `#lost=<origin>`        |
 | THIS PHONE in SERVERS                                   | LOCAL, the phone's own library, as SERVERS' first row         | the web app (`MoreSheet.svelte`)        |
-| THIS PHONE's options                                    | WHERE, ITS NAME, ITS OWN, SPACE; OPEN →, RENAME, FREE SPACE   | the web app (`MoreSheet.svelte`)        |
+| THIS PHONE's options                                    | WHERE, ITS NAME, ITS OWN, SPACE; OPEN →, RENAME, FREE SPACE → | the web app (`MoreSheet.svelte`)        |
 | READ ON THIS PHONE                                      | The not-answering screen offering LOCAL above MOST LIKELY     | the app's page, `#lost=<origin>`        |
+| The PHONE row                                           | A series' KEEP ON PHONE: NEXT 10, ALL N, SELECT, the progress | the web app (`SeriesPanel.svelte`)      |
+| SETTINGS › 09 — THIS PHONE                              | KEPT, LIMIT, DATA, REMOVE ALL                                 | the web app (`settings/+page.svelte`)   |
+| ON THIS PHONE                                           | Everything kept, largest first, with the meter                | the web app (`/settings/phone`)         |
 
 SERVERS, its options and FORGET are panels over the library, so they are the
 web app's, reading the bridge at runtime, in the 420 px panel every TV sheet
@@ -817,8 +820,9 @@ in SERVERS"); the TV flavour has none.
   with the device's free space (`41.0 GB FREE ON THE PHONE`). The actions are
   OPEN →, RENAME (the app's own page, `#rename=<LOCAL>`, which says
   `01 — THIS PHONE'S OWN LIBRARY · ITS NAME`; emptied, it is THIS PHONE again)
-  and FREE SPACE →, drawn disabled with `NOT YET` until downloads to the phone
-  exist (K1 in `ANDROID-EDITION.md`'s order). There is no FORGET, and a line
+  and FREE SPACE →, which opens ON THIS PHONE: what the app keeps of every
+  computer's series, and where it is removed ([KEEP ON PHONE](#keep-on-phone)).
+  There is no FORGET, and a line
   says why (`NO FORGET: THIS PHONE’S OWN LIBRARY IS ALWAYS HERE`), so its
   absence does not read as a missing button.
 - **FORGET of the computer in use** goes to LOCAL, which always answers,
@@ -1020,8 +1024,11 @@ first, [above](#this-phones-own-library)), `open`, `rename`, `named`,
 with LOCAL in it), `holds`, `move`, `addServer`, `renameServer` and
 `welcome`; `form`,
 which says the flavour, and the phone's `keyboard`, `network`, `surface` and
-`edge`; and the updater's `appUpdate`, `appCheck`, `appDownload` and
-`appInstall` ([`UPDATES.md`](UPDATES.md)). Probes run four at a
+`edge`; the updater's `appUpdate`, `appCheck`, `appDownload` and
+`appInstall` ([`UPDATES.md`](UPDATES.md)); and KEEP ON PHONE's `keep`,
+`unkeep`, `keepState`, `keepList`, `keepControl`, `keepSettings`, `keepSet`
+and `keepSweep` ([below](#keep-on-phone), [`OFFLINE.md`](OFFLINE.md), "Kept on
+the phone"). Probes run four at a
 time so a panel's rows answer as they land. Every page the WebView loads has
 the bridge, which is how MORE reaches it; the list lives in the app, never in a
 page. `PairingBridge.answer` is the one place a call is carried out, with the
@@ -1097,7 +1104,7 @@ evaluated into the top page only while that guard trusts it.
 what the device knows is its user's): every write (`remember`, `forget`,
 `forgetServer`, `move`, `rename`, `named`, `holds`), the probe, the screens that write
 (`addServer`, `renameServer`), the reads (`servers`, `remembered`,
-`tvAddress`, `prefix`, `network`) and the updater, `appUpdate` and
+`tvAddress`, `prefix`, `network`), every `keep*` call, and the updater, `appUpdate` and
 `appCheck` included: `appUpdate` refused answers `""`, which the page reads as
 no updater, and `appCheck` refused does nothing, which also keeps an unknown
 page from making the app ask the release host again and again
@@ -1112,6 +1119,44 @@ says which app this is, and the port is a constant), `surface`, `keyboard` and
 `welcome`: FORGET of the server in use calls one of them from the page of the
 server it has just forgotten, which is no longer known, and neither goes
 anywhere but a known server or the first screen.
+
+### KEEP ON PHONE
+
+The phone and tablet app keeps a computer's chapters as files
+([`OFFLINE.md`](OFFLINE.md), "Kept on the phone", has the rules and the
+screens). In the app:
+
+- **The keeper.** `Keeper` (src/main) is what the bridge asks; the TV's
+  `keeperOf` answers null, so on the TV every `keep*` call answers as
+  refused. The phone's is `PhoneKeeper` (src/mobile): the queue
+  (`KeepQueue`, pure and JVM-tested) saved as `filesDir/kept/keep.json`, the
+  files under `filesDir/kept/<origin>/<series>/<item>/`, and the copying by
+  OkHttp (`KeepCopier`, which asks the computer for `/api/keep/series/<id>`
+  and `/api/keep/hidden`).
+- **The calls.** `keep` (origin, series, ids as JSON or `all`) and
+  `keepSweep` (origin or `""` for every computer, then `deep` or `""`) wait on
+  the network, so they answer later: on the message transport the answer is
+  sent with the message's id when it comes (`PairingBridge`'s `LATER`), and
+  the page waits up to 30 s for them (`callWithin`); on the JavaScript
+  interface the call waits on the page's thread, at most 20 s. `unkeep`
+  (origin, series, ids, `read` or `all`; `"" "" all` is everything),
+  `keepState` (one computer's series and the meter), `keepList` (every
+  computer's, for ON THIS PHONE) and `keepSettings` read or write the queue at
+  once; `keepControl` (pause, resume, retry, data, stop) and `keepSet` (limit,
+  data) answer nothing.
+- **The service.** `KeepService`, a foreground service of type `dataSync`,
+  started from the app in front, stopped when the queue empties or Android 15's
+  six hours run out (`onTimeout`). Two notification channels: `keep` (the
+  ongoing one, PAUSE and OPEN) and `keep-done` (how it ended). Receivers:
+  `KeepActions` (the notification's PAUSE and TRY AGAIN) and `KeepBoot` (after
+  a restart, a notice that something waits; it never starts the service,
+  which Android 15 forbids from `BOOT_COMPLETED`). `MainActivity.onResume`
+  wakes the queue.
+- **Permissions** (the mobile manifest only): `FOREGROUND_SERVICE`,
+  `FOREGROUND_SERVICE_DATA_SYNC`, `POST_NOTIFICATIONS` (asked at a KEEP on
+  Android 13 and later), `RECEIVE_BOOT_COMPLETED` and `ACCESS_NETWORK_STATE`
+  (Wi-Fi or mobile data, for DATA).
+- **The log tag** is `TsundokuKeep`: `adb logcat -s TsundokuKeep`.
 
 ### The app's own page
 
@@ -1457,8 +1502,14 @@ with `NotSupportedError`). Turned, a film is landscape
   from one typed; FORGET removes it.
 - **Esc on a tablet's keyboard** does not go back: a page cannot press
   Android's BACK, and nothing asks the bridge to.
-- **No offline reading in the app.** Over a friend's plain-http Wi-Fi the
-  WebView keeps the browser's rules, so a service worker still needs https.
+- **Offline reading in the app is KEEP ON PHONE's**, not the service
+  worker's: over a friend's plain-http Wi-Fi the WebView keeps the browser's
+  rules, so the cache still needs https, but kept chapters are the app's own
+  files ([KEEP ON PHONE](#keep-on-phone)). K1 copies, shows and removes them;
+  reading them offline is K2.
+- **The copy stops after six hours in a day in the background, and a restart
+  does not resume it** until the app is opened: Android 15's rules for
+  `dataSync` services ([`OFFLINE.md`](OFFLINE.md), "Kept on the phone").
 - **No instrumented tests.** The WebView half is JVM-tested where it is pure
   and browser-tested with a stand-in bridge; the rest is checked on a device
   ([below](#device-checks)).
@@ -1652,7 +1703,8 @@ On a phone and on a tablet, with the mobile APK built from this source:
    (on a 360 or 412 px phone, SELECT is then MORE's first row).
 2. SERVERS: THIS PHONE first with `NOT OPENED YET`, no CHECKING on it. Tap
    it: its library opens, and the bar now reads `THIS PHONE`.
-3. Hold THIS PHONE: its options, FREE SPACE greyed with NOT YET, no FORGET.
+3. Hold THIS PHONE: its options, FREE SPACE → (it opens ON THIS PHONE), no
+   FORGET.
    RENAME, type a name, save: SERVERS and the bar show it. Empty it again:
    THIS PHONE is back.
 4. Kill the app and start it: it opens THIS PHONE straight away, no
@@ -1679,6 +1731,42 @@ computer’s library too`, ends `This phone’s own library stays as it is.`,
    START →, then BACK: the first screen again; BACK: THIS PHONE, still
    empty. Pair a computer from START →: its library opens, and SERVERS has
    both.
+
+### KEEP ON PHONE
+
+On a phone with the mobile APK built from this source, paired with a
+computer that has downloaded chapters. `adb logcat -s TsundokuKeep` shows the
+queue.
+
+1. A manga's series screen, DETAILS opened: a PHONE row under FILE reading
+   `Nothing kept on this phone` with NEXT 10, ALL N and SELECT, each with a
+   size. Press NEXT 10: Android asks for notifications (Android 13 and on);
+   allow it. The row turns to the progress, the ongoing notification shows
+   the queue with PAUSE, and the entries' ↓ cells fill as each is whole.
+2. Close the app (swipe it away) while it copies: the notification stays
+   and the count goes on. Open it again: the row says what was kept, and the
+   library has a KEPT shelf after ALL with ↓10 on the tile.
+3. Files: `adb shell run-as dev.masshiro.tsundoku.app.spike ls -R files/kept`
+   (the debug build) lists the series' folders with `manifest.json` and the
+   pages, and no `.part` left once the queue is done.
+4. A full limit waits: SETTINGS › 09 — THIS PHONE, LIMIT 4 GB, then ALL on a
+   series larger than what is left: the sheet offers the part that fits.
+   Pick all: the band reads `4.0 GB REACHED · N WAIT`, nothing kept goes.
+   Raise the limit: the queue goes on by itself.
+5. Removing frees the space: ON THIS PHONE (SETTINGS › 09's KEPT, or MORE ›
+   SERVERS › hold THIS PHONE › FREE SPACE →), SELECT a series, REMOVE: the
+   meter drops by its size, and Android's Settings › Apps › tsundoku ›
+   Storage drops with it.
+6. A series hidden on the computer leaves nothing: keep some chapters, hide
+   the series in the computer's browser, then open any screen in the app:
+   within a few seconds its folder is gone from `files/kept` and from ON THIS
+   PHONE. HIDE on the phone itself asks first and says how many go.
+7. A restart: keep a series, reboot mid-copy. A notification says what waits
+   and nothing copies; open the app and the queue goes on.
+8. Six hours (optional, long): leave a large queue copying in the
+   background past six hours and check that the service stopped cleanly (no
+   "did not stop within its timeout" crash in logcat), and that the queue goes
+   on when the app is opened.
 
 ### The guard and the app's page
 
@@ -1991,7 +2079,7 @@ an older server's own reads against the message object.
   MORE's first row, which starts selecting); in a computer's library (the
   cell names it, LOCAL first with what it holds and no ✓, every computer
   probed and LOCAL never, a tap opening it); LOCAL's options, RENAME, FREE
-  SPACE disabled and the no-FORGET line; a renamed LOCAL; FORGET of the
+  SPACE → and the no-FORGET line; a renamed LOCAL; FORGET of the
   computer in use opening LOCAL; the tablet's `ON THIS TABLET` and its
   wording. The app's own page: the not-answering screen offering
   READ ON THIS PHONE above MOST LIKELY, never opening it by itself, a tap
@@ -2009,6 +2097,24 @@ an older server's own reads against the message object.
   `src/lib/app/servers.ts` and `local-holds.ts` in Node: the list's parse,
   names in both languages, the lines, and the fallback for an APK that
   refuses `servers('local')`.
+- `tests/phone-app-keep.e2e.ts` (phone project): KEEP ON PHONE's screens
+  with a stand-in keeper answering as `PhoneKeeper` does: the PHONE row's
+  cells and sizes, NEXT and ALL's sheet asking the app to keep, the ↓ marks
+  and REMOVE ALL, HIDE's line, no row in a browser, the KEPT shelf and ↓N,
+  the queue's band, SETTINGS › 09's rows and REMOVE ALL, ON THIS PHONE's
+  meter, COPYING, order, SELECT and REMOVE READ, and its empty and no-app
+  states. `tests/keep-app.spec.ts` and `tests/keep-plan.spec.ts` hold the
+  page's sums and words and the computer's plan.
+- `KeepQueueTest`: the queue's rules without a device: pick order, an item
+  kept only once whole and never queued twice, the limit and the 2 GB
+  reserve as a wait with nothing kept going, three tries with backoff, gone
+  (a 404) final at once and TRY AGAIN, THE FILE CHANGED as a re-copy with the
+  old copy kept until the new is whole, a series kept whole taking what is
+  added, PAUSE saved, MOBILE DATA's choices and COPY NOW ON DATA, removing,
+  hiding, STOP AND REMOVE, the `keepState` and `keepList` answers, the
+  settings, the save, and a plan with an unsafe file name refused.
+  `PairingBridgeTest` and `BridgeMessagesTest` hold the `keep*` calls' guard,
+  their later answers and `keepSweep`'s depth.
 - `tests/tv-servers.e2e.ts`: the web half in the `tv` project with a stand-in
   bridge: no SERVERS row without the bridge; MORE's SERVERS row with one server;
   SERVERS' order, mark, probes and frame; a server's options and FORGET with its
