@@ -9,11 +9,35 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
 	xmlns:tools="http://schemas.android.com/tools">
 
+	<!-- KEEP ON PHONE (doc/OFFLINE.md, "Kept on the phone"): the copy runs as
+	     a foreground service of type dataSync with its notification, and a
+	     restart only says what waits (Android 15 forbids starting a dataSync
+	     service from BOOT_COMPLETED; KeepService.kt). -->
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+	<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+	<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+	<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
 	<application>
 		<activity
 			android:name=".MainActivity"
 			android:windowSoftInputMode="adjustResize"
 			tools:node="merge" />
+		<service
+			android:name=".KeepService"
+			android:exported="false"
+			android:foregroundServiceType="dataSync" />
+		<receiver
+			android:name=".KeepActions"
+			android:exported="false" />
+		<receiver
+			android:name=".KeepBoot"
+			android:exported="true">
+			<intent-filter>
+				<action android:name="android.intent.action.BOOT_COMPLETED" />
+			</intent-filter>
+		</receiver>
 	</application>
 
 </manifest>

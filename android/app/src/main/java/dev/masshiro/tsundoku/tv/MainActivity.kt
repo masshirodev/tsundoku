@@ -107,6 +107,9 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 	 */
 	private var local: LocalLibrary? = null
 
+	/** KEEP ON PHONE's keeper (Keeper.kt): the phone and tablet app's; null on the TV. */
+	private var keeping: Keeper? = null
+
 	/** A page asked to be drawn under the camera (the bridge's `edge`); each new document starts padded. */
 	private var edge = false
 
@@ -185,6 +188,7 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 
 		configure(webView)
 		local = localLibrary(this)
+		keeping = keeperOf(applicationContext)
 		servers = Servers(PrefsKeyValue(this), local?.origin)
 		bridge = PairingBridge(this, servers, form = form)
 		updates =
@@ -292,6 +296,11 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 		}
 
 		fun update(state: Updater.State) = proxy.postMessage(BridgeMessages.updateMessage(state.toJson()))
+
+		/** A later answer (a KEEP's plan read, a sweep), from whatever thread had it. */
+		override fun post(message: String) {
+			ui.post { if (!isDestroyed) proxy.postMessage(message) }
+		}
 	}
 
 	/**
@@ -330,6 +339,9 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 		window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 		// Back from Android's "allow installs from tsundoku" switch: install now.
 		if (::updates.isInitialized) updates.resumed()
+		// The queue goes on whenever the app is in front: after a restart, or
+		// after Android's daily limit on copying in the background stopped it.
+		keeping?.wake()
 	}
 
 	override fun onPause() {
@@ -449,6 +461,16 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 	}
 
 	override fun updater(): Updater? = if (::updates.isInitialized) updates else null
+
+	override fun keeper(): Keeper? = keeping
+
+	/** At the first KEEP on Android 13 and later: the copy's progress lives in a notification. */
+	override fun askNotifications() {
+		if (android.os.Build.VERSION.SDK_INT < 33) return
+		val perm = android.Manifest.permission.POST_NOTIFICATIONS
+		if (checkSelfPermission(perm) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+		requestPermissions(arrayOf(perm), 0)
+	}
 
 	/** The device's free bytes, for LOCAL's SPACE; only a device with a LOCAL is asked. */
 	override fun freeBytes(): Long =

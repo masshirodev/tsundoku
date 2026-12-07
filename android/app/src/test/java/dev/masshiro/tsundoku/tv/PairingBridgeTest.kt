@@ -73,6 +73,14 @@ class PairingBridgeTest {
 
 		override fun updater(): PairingBridge.AppUpdates = updates
 
+		val keeping = FakeKeeper(calls)
+
+		override fun keeper(): Keeper = keeping
+
+		override fun askNotifications() {
+			calls += "askNotifications"
+		}
+
 		companion object {
 			const val STATE = """{"running":"2026.11.05","phase":"available","checkedAt":1}"""
 		}
@@ -135,7 +143,12 @@ class PairingBridgeTest {
 			"holds" to { b -> b.holds(LOCAL, "3", "4096") },
 			"probe" to { b -> b.probe("http://192.168.1.1:80") },
 			"addServer" to { b -> b.addServer() },
-			"renameServer" to { b -> b.renameServer(home) }
+			"renameServer" to { b -> b.renameServer(home) },
+			"keep" to { b -> b.keep(home, "3", "[1,2]") },
+			"unkeep" to { b -> b.unkeep(home, "3", "all") },
+			"keepControl" to { b -> b.keepControl("pause", "", "") },
+			"keepSet" to { b -> b.keepSet("limit", "0") },
+			"keepSweep" to { b -> b.keepSweep("", "") }
 		)
 
 	@Test
@@ -175,7 +188,10 @@ class PairingBridgeTest {
 			Triple("remembered", { b -> b.remembered() }, "the server in use"),
 			Triple("tvAddress", { b -> b.tvAddress() }, "192.168.1.40"),
 			Triple("prefix", { b -> b.prefix() }, "192.168.1."),
-			Triple("network", { b -> b.network() }, "home")
+			Triple("network", { b -> b.network() }, "home"),
+			Triple("keepState", { b -> b.keepState(home) }, "{\"origin\":\"$home\"}"),
+			Triple("keepList", { b -> b.keepList() }, "{\"series\":[]}"),
+			Triple("keepSettings", { b -> b.keepSettings() }, "{\"limit\":0,\"data\":\"no\"}")
 		)
 
 	@Test
@@ -339,5 +355,71 @@ class PairingBridgeTest {
 
 	private companion object {
 		const val LOCAL = "https://local.tsundoku.invalid"
+	}
+
+	// ---- KEEP ON PHONE (c1197) ----
+
+	@Test
+	fun `keep queues from a known computer, never from LOCAL or an unknown origin, and asks for notifications`() {
+		val w = world("$home/")
+		assertEquals("1", w.bridge.keep(home, "3", "[1,2,2]"))
+		assertEquals(listOf("askNotifications", "keep $home HOME 3 [1, 2]"), w.host.calls)
+		w.host.calls.clear()
+		assertEquals("1", w.bridge.keep(zen, "4", "all"))
+		assertEquals("keep $zen zen.tailnet.ts.net:8443 4 all", w.host.calls.last())
+		w.host.calls.clear()
+		for ((origin, series, which) in
+			listOf(
+				Triple(LOCAL, "3", "all"),
+				Triple("https://example.com", "3", "all"),
+				Triple(home, "0", "all"),
+				Triple(home, "x", "all"),
+				Triple(home, "3", "read"),
+				Triple(home, "3", "[]"),
+				Triple(home, "3", "nonsense")
+			)) assertEquals("$origin $series $which", "", w.bridge.keep(origin, series, which))
+		assertEquals(emptyList<String>(), w.host.calls)
+	}
+
+	@Test
+	fun `unkeep takes ids, all and read for a series, and everything only as all`() {
+		val w = world("$LOCAL/")
+		w.bridge.unkeep(home, "3", "[5]")
+		w.bridge.unkeep(home, "3", "read")
+		w.bridge.unkeep("", "", "all")
+		assertEquals("", w.bridge.unkeep("", "", "read"))
+		assertEquals("", w.bridge.unkeep(home, "", "all"))
+		assertEquals(listOf("unkeep $home 3 [5]", "unkeep $home 3 read", "unkeep  null all"), w.host.calls)
+	}
+
+	@Test
+	fun `keepControl takes only its actions, and keepSweep asks every computer or one`() {
+		val w = world("$home/")
+		w.bridge.keepControl("pause", home, "3")
+		w.bridge.keepControl("explode", home, "3")
+		w.bridge.keepControl("resume", "", "")
+		assertEquals("0", w.bridge.keepSweep("", "deep"))
+		assertEquals("0", w.bridge.keepSweep(zen, ""))
+		assertEquals("", w.bridge.keepSweep(LOCAL, ""))
+		assertEquals(listOf("control pause $home 3", "control resume  null"), w.host.calls.take(2))
+		assertEquals(setOf("sweep [$zen, $home] deep", "sweep [$home, $zen] deep").contains(w.host.calls[2]), true)
+		assertEquals("sweep [$zen]", w.host.calls[3])
+		assertEquals(4, w.host.calls.size)
+	}
+
+	@Test
+	fun `the keep calls answer as refused on a device with no keeper, as the TV is`() {
+		val w = world("$home/")
+		val plain =
+			object : PairingBridge.Host by w.host {
+				override fun keeper(): Keeper? = null
+			}
+		val bridge = PairingBridge(plain, w.servers, w.io)
+		assertEquals("", bridge.keep(home, "3", "all"))
+		assertEquals("", bridge.keepState(home))
+		assertEquals("", bridge.keepList())
+		assertEquals("", bridge.keepSettings())
+		assertEquals("", bridge.keepSweep("", ""))
+		assertEquals(emptyList<String>(), w.host.calls)
 	}
 }

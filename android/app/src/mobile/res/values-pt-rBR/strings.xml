@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="keep_channel">Guardando neste celular</string>
+	<string name="keep_channel_done">Guardado neste celular</string>
+	<string name="keep_keeping">Guardando %1$d de %2$d</string>
+	<string name="keep_waiting_wifi">Esperando o Wi-Fi · faltam %1$d</string>
+	<string name="keep_waiting_network">Esperando uma conexão · faltam %1$d</string>
+	<string name="keep_paused">Pausado · faltam %1$d</string>
+	<string name="keep_of">%1$s de %2$s</string>
+	<string name="keep_on_wifi">no Wi-Fi</string>
+	<string name="keep_on_data">nos dados móveis</string>
+	<string name="keep_pause">Pausar</string>
+	<string name="keep_open">Abrir</string>
+	<string name="keep_try_again">Tentar de novo</string>
+	<string name="keep_boot_text">Abra o tsundoku para continuar</string>
+	<plurals name="keep_waiting_room">
+		<item quantity="one">Sem espaço · %1$d espera</item>
+		<item quantity="many">Sem espaço · %1$d esperam</item>
+		<item quantity="other">Sem espaço · %1$d esperam</item>
+	</plurals>
+	<plurals name="keep_series">
+		<item quantity="one">%1$d série</item>
+		<item quantity="many">%1$d séries</item>
+		<item quantity="other">%1$d séries</item>
+	</plurals>
+	<plurals name="keep_kept">
+		<item quantity="one">%1$d guardado neste celular</item>
+		<item quantity="many">%1$d guardados neste celular</item>
+		<item quantity="other">%1$d guardados neste celular</item>
+	</plurals>
+	<plurals name="keep_failed">
+		<item quantity="one">%1$d não foi copiado</item>
+		<item quantity="many">%1$d não foram copiados</item>
+		<item quantity="other">%1$d não foram copiados</item>
+	</plurals>
+	<plurals name="keep_boot">
+		<item quantity="one">%1$d espera para ser guardado</item>
+		<item quantity="many">%1$d esperam para ser guardados</item>
+		<item quantity="other">%1$d esperam para ser guardados</item>
+	</plurals>
+</resources>

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- KEEP ON PHONE's notifications (KeepService.kt; doc/OFFLINE.md, "Kept on the phone"). -->
+<resources>
+	<string name="keep_channel">Keeping on this phone</string>
+	<string name="keep_channel_done">Kept on this phone</string>
+	<string name="keep_keeping">Keeping %1$d of %2$d</string>
+	<string name="keep_waiting_wifi">Waiting for Wi-Fi · %1$d to go</string>
+	<string name="keep_waiting_network">Waiting for a connection · %1$d to go</string>
+	<string name="keep_paused">Paused · %1$d to go</string>
+	<string name="keep_of">%1$s of %2$s</string>
+	<string name="keep_on_wifi">on Wi-Fi</string>
+	<string name="keep_on_data">on mobile data</string>
+	<string name="keep_pause">Pause</string>
+	<string name="keep_open">Open</string>
+	<string name="keep_try_again">Try again</string>
+	<string name="keep_boot_text">Open tsundoku to go on</string>
+	<plurals name="keep_waiting_room">
+		<item quantity="one">Out of room · %1$d waits</item>
+		<item quantity="other">Out of room · %1$d wait</item>
+	</plurals>
+	<plurals name="keep_series">
+		<item quantity="one">%1$d series</item>
+		<item quantity="other">%1$d series</item>
+	</plurals>
+	<plurals name="keep_kept">
+		<item quantity="one">Kept %1$d on this phone</item>
+		<item quantity="other">Kept %1$d on this phone</item>
+	</plurals>
+	<plurals name="keep_failed">
+		<item quantity="one">%1$d didn\'t copy</item>
+		<item quantity="other">%1$d didn\'t copy</item>
+	</plurals>
+	<plurals name="keep_boot">
+		<item quantity="one">%1$d waits to be kept</item>
+		<item quantity="other">%1$d wait to be kept</item>
+	</plurals>
+</resources>

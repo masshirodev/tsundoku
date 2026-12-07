@@ -64,6 +64,21 @@ import java.util.concurrent.Executors
  * | `appCheck`       | asks the release host                  | yes     |
  * | `appDownload`    | downloads and installs a release       | yes     |
  * | `appInstall`     | installs the downloaded release        | yes     |
+ * | `keep`           | writes: queues a series' items         | yes: "" |
+ * | `unkeep`         | writes: removes kept items             | yes: "" |
+ * | `keepState`      | reads what a computer's series keep    | yes: "" |
+ * | `keepList`       | reads everything kept (ON THIS PHONE)  | yes: "" |
+ * | `keepControl`    | writes: pause, resume, retry, …        | yes     |
+ * | `keepSettings`   | reads LIMIT and MOBILE DATA            | yes: "" |
+ * | `keepSet`        | writes LIMIT or MOBILE DATA            | yes     |
+ * | `keepSweep`      | asks computers what they now hide      | yes: "" |
+ *
+ * `keepSweep`'s second argument, `deep`, has it read the plans of what
+ * stays kept too. The `keep*` calls are KEEP ON PHONE's (doc/OFFLINE.md, "Kept on the
+ * phone"), done by the host's [Keeper]; the TV has none, and answers each as
+ * refused. `keep` and `keepSweep` wait on the network, so their answer comes
+ * later ([LATER], [Caller.answered]); on the JavaScript interface, whose
+ * calls run on the page's own thread, they wait for it there.
  *
  * `open` and `welcome` stay open on purpose: FORGET of the server in use calls
  * one of them from the page of the server it has just forgotten (MoreSheet's
@@ -133,6 +148,12 @@ class PairingBridge(
 
 		/** The app's own updater; none in a test, or before the activity made one. */
 		fun updater(): AppUpdates? = null
+
+		/** KEEP ON PHONE's keeper: the phone's; none on the TV or in a test that has no use for one. */
+		fun keeper(): Keeper? = null
+
+		/** Android 13's notification permission, asked once at the first KEEP: the copy's progress is a notification. */
+		fun askNotifications() {}
 	}
 
 	/** What the bridge asks of the updater (Updater.kt); an interface so a test can stand in. */
@@ -158,6 +179,12 @@ class PairingBridge(
 
 		/** This page read `appUpdate`, and hears its changes from now on. */
 		fun followUpdates() {}
+
+		/** The answer to a call that answered [LATER] ([BridgeMessages] sends it with the call's id). */
+		fun answered(value: String?) {}
+
+		/** A message to this frame as it is ([BridgeMessages] wraps a later answer in its call's id). */
+		fun post(message: String) {}
 	}
 
 	/**
@@ -191,7 +218,15 @@ class PairingBridge(
 		APP_UPDATE("appUpdate", true, NOTHING),
 		APP_CHECK("appCheck", true),
 		APP_DOWNLOAD("appDownload", true),
-		APP_INSTALL("appInstall", true);
+		APP_INSTALL("appInstall", true),
+		KEEP("keep", true, NOTHING),
+		UNKEEP("unkeep", true, NOTHING),
+		KEEP_STATE("keepState", true, NOTHING),
+		KEEP_LIST("keepList", true, NOTHING),
+		KEEP_CONTROL("keepControl", true),
+		KEEP_SETTINGS("keepSettings", true, NOTHING),
+		KEEP_SET("keepSet", true),
+		KEEP_SWEEP("keepSweep", true, NOTHING);
 
 		companion object {
 			/** By the name a page sent, or null for a name that is none of these. */
@@ -237,6 +272,16 @@ class PairingBridge(
 
 		/** `servers`' and `forgetServer`'s argument asking for LOCAL in the list. */
 		const val WITH_LOCAL = "local"
+
+		/**
+		 * What [answer] returns for a call whose answer comes later, through
+		 * [Caller.answered]: never a value a page is sent. No call answers it
+		 * as a value, since every answer is the app's own text.
+		 */
+		const val LATER = "\u0000later"
+
+		/** How long the JavaScript interface waits for a later answer: a plan, a sweep of every computer. */
+		private const val LATER_WAIT_S = 20L
 	}
 
 	/** The interface's trust: whether the WebView's top-level page is the app's own or a known server's. */
@@ -366,6 +411,107 @@ class PairingBridge(
 				host.onUi { host.updater()?.install() }
 				null
 			}
+			Call.KEEP -> {
+				val keeper = host.keeper() ?: return NOTHING
+				val computer = computerOf(args.string(0)) ?: return NOTHING
+				val series = args.string(1).toLongOrNull()?.takeIf { it > 0 } ?: return NOTHING
+				val which = whichOf(args.string(2), allowRead = false) ?: return NOTHING
+				host.onUi { host.askNotifications() }
+				later(caller) { done ->
+					keeper.keep(computer.origin, computer.shown, series, which as? Set<Long>, done)
+				}
+			}
+			Call.UNKEEP -> {
+				val keeper = host.keeper() ?: return NOTHING
+				val origin = args.string(0)
+				val which = whichOf(args.string(2), allowRead = true) ?: return NOTHING
+				if (origin.isEmpty() && args.string(1).isEmpty()) {
+					// Everything on the phone: SETTINGS' REMOVE ALL, from any trusted page.
+					if (which != KeepQueue.ALL) return NOTHING
+					keeper.unkeep("", null, KeepQueue.ALL)
+					return "1"
+				}
+				val clean = Address.originOf(origin) ?: return NOTHING
+				val series = args.string(1).toLongOrNull() ?: return NOTHING
+				keeper.unkeep(clean, series, which)
+				"1"
+			}
+			Call.KEEP_STATE -> {
+				val keeper = host.keeper() ?: return NOTHING
+				keeper.state(Address.originOf(args.string(0)) ?: return NOTHING)
+			}
+			Call.KEEP_LIST -> host.keeper()?.list() ?: NOTHING
+			Call.KEEP_CONTROL -> {
+				val keeper = host.keeper() ?: return null
+				val action = args.string(0)
+				if (action !in CONTROLS) return null
+				val origin = args.string(1).let { if (it.isEmpty()) "" else Address.originOf(it) ?: return null }
+				val series = args.string(2).let { if (it.isEmpty()) null else it.toLongOrNull() ?: return null }
+				keeper.control(action, origin, series)
+				null
+			}
+			Call.KEEP_SETTINGS -> host.keeper()?.settings() ?: NOTHING
+			Call.KEEP_SET -> {
+				host.keeper()?.set(args.string(0), args.string(1))
+				null
+			}
+			Call.KEEP_SWEEP -> {
+				val keeper = host.keeper() ?: return NOTHING
+				val asked = args.string(0)
+				val origins =
+					if (asked.isEmpty()) servers.all().map { it.origin }
+					else listOf(computerOf(asked)?.origin ?: return NOTHING)
+				val deep = args.string(1) == "deep"
+				later(caller) { done -> keeper.sweep(origins, deep, done) }
+			}
+		}
+	}
+
+	/** A computer the device knows, never LOCAL: what KEEP copies from. */
+	private fun computerOf(origin: String): Servers.Server? {
+		if (servers.isLocal(origin)) return null
+		return servers.find(origin)
+	}
+
+	/**
+	 * `which` as a page sends it: a JSON array of item ids, [KeepQueue.ALL], or
+	 * (removing only) [KeepQueue.READ]; null for anything else.
+	 */
+	private fun whichOf(raw: String, allowRead: Boolean): Any? {
+		if (raw == KeepQueue.ALL) return KeepQueue.ALL
+		if (raw == KeepQueue.READ) return if (allowRead) KeepQueue.READ else null
+		val ids =
+			runCatching {
+				val a = org.json.JSONArray(raw)
+				(0 until a.length()).map { a.getLong(it) }
+			}.getOrNull() ?: return null
+		return ids.filter { it > 0 }.toSet().takeIf { it.isNotEmpty() }
+	}
+
+	/**
+	 * A call whose work answers later: [start] is handed the one way to answer.
+	 * An answer already there when [start] returns is answered now (a keeper
+	 * with nothing to wait on, a test); otherwise [LATER], and the answer goes
+	 * to [caller] when it comes. Exactly once either way.
+	 */
+	private fun later(caller: Caller, start: ((String) -> Unit) -> Unit): String? {
+		val lock = Any()
+		var returned = false
+		var value: String? = null
+		var have = false
+		start { v ->
+			val tell =
+				synchronized(lock) {
+					if (have) return@start
+					have = true
+					value = v
+					returned
+				}
+			if (tell) caller.answered(v)
+		}
+		synchronized(lock) {
+			returned = true
+			return if (have) value else LATER
 		}
 	}
 
@@ -379,9 +525,25 @@ class PairingBridge(
 		return servers.toJson(withLocal, if (withLocal) host.freeBytes() else -1)
 	}
 
-	/** The interface's way in: [answer], trusted by the top-level URL. */
-	private fun viaInterface(call: Call, args: Args = Args.NONE): String? =
-		answer(call, args, ::trusted, interfaceCaller)
+	/**
+	 * The interface's way in: [answer], trusted by the top-level URL. A later
+	 * answer is waited for here, on the page's JavaScript thread, as the
+	 * interface has no other way to send one.
+	 */
+	private fun viaInterface(call: Call, args: Args = Args.NONE): String? {
+		val waiting = java.util.concurrent.CountDownLatch(1)
+		var later: String? = null
+		val caller =
+			object : Caller by interfaceCaller {
+				override fun answered(value: String?) {
+					later = value
+					waiting.countDown()
+				}
+			}
+		val now = answer(call, args, ::trusted, caller)
+		if (now != LATER) return now
+		return if (waiting.await(LATER_WAIT_S, java.util.concurrent.TimeUnit.SECONDS)) later else call.refused
+	}
 
 	// ---- The JavaScript interface: kept for a WebView without the listener ----
 	// Each is [answer] by name and nothing more, so the table above is the
@@ -547,6 +709,9 @@ class PairingBridge(
 	fun forgetServer(origin: String, which: String): String =
 		viaInterface(Call.FORGET_SERVER, Args.of(origin, which)) ?: NOTHING
 
+	/** keepControl's actions. */
+	private val CONTROLS = setOf("pause", "resume", "retry", "data", "stop")
+
 	/** One server and its cookies, with the guard already asked by the caller. */
 	private fun forgetOne(origin: String) {
 		val clean = Address.originOf(origin) ?: return
@@ -579,6 +744,44 @@ class PairingBridge(
 	fun welcome() {
 		viaInterface(Call.WELCOME)
 	}
+
+	/** KEEP ON PHONE: [which] is a JSON array of item ids, or `all`. "1" once queued, "" otherwise. */
+	@JavascriptInterface
+	fun keep(origin: String, series: String, which: String): String =
+		viaInterface(Call.KEEP, Args.of(origin, series, which)) ?: NOTHING
+
+	/** REMOVE FROM PHONE: ids, `all` or `read`; "", "", `all` is everything on the phone. */
+	@JavascriptInterface
+	fun unkeep(origin: String, series: String, which: String): String =
+		viaInterface(Call.UNKEEP, Args.of(origin, series, which)) ?: NOTHING
+
+	/** What this computer's series keep, the meter and the queue (KeepQueue.stateJson). */
+	@JavascriptInterface
+	fun keepState(origin: String): String = viaInterface(Call.KEEP_STATE, Args.of(origin)) ?: NOTHING
+
+	/** ON THIS PHONE: everything kept, largest first (KeepQueue.listJson). */
+	@JavascriptInterface
+	fun keepList(): String = viaInterface(Call.KEEP_LIST) ?: NOTHING
+
+	/** pause, resume, retry, data or stop; "" for every computer or series. */
+	@JavascriptInterface
+	fun keepControl(action: String, origin: String, series: String) {
+		viaInterface(Call.KEEP_CONTROL, Args.of(action, origin, series))
+	}
+
+	/** LIMIT and MOBILE DATA. */
+	@JavascriptInterface
+	fun keepSettings(): String = viaInterface(Call.KEEP_SETTINGS) ?: NOTHING
+
+	@JavascriptInterface
+	fun keepSet(name: String, value: String) {
+		viaInterface(Call.KEEP_SET, Args.of(name, value))
+	}
+
+	/** Ask [origin] ("" for every computer) what it now hides; answers how many series went. */
+	@JavascriptInterface
+	fun keepSweep(origin: String, depth: String): String =
+		viaInterface(Call.KEEP_SWEEP, Args.of(origin, depth)) ?: NOTHING
 
 	/** Probe `origin` off the page's thread; the answer comes to `window.tsundokuProbe`. */
 	@JavascriptInterface

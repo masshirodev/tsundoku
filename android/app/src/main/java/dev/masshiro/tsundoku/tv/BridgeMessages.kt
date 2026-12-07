@@ -58,10 +58,18 @@ class BridgeMessages(private val bridge: PairingBridge) {
 		val m = runCatching { JSONObject(message ?: return null) }.getOrNull() ?: return null
 		val id = if (m.opt("id") is Number) m.getLong("id") else null
 		val call = PairingBridge.Call.of(m.opt("method") as? String)
+		// A later answer goes back through the frame with this message's id.
+		val frame =
+			object : PairingBridge.Caller by caller {
+				override fun answered(value: String?) {
+					if (id != null) caller.post(reply(id, value))
+				}
+			}
 		val value =
 			call?.let {
-				bridge.answer(it, argsOf(m.optJSONArray("args")), { bridge.trustsMessage(sourceOrigin, isMainFrame) }, caller)
+				bridge.answer(it, argsOf(m.optJSONArray("args")), { bridge.trustsMessage(sourceOrigin, isMainFrame) }, frame)
 			}
+		if (value == PairingBridge.LATER) return null
 		return id?.let { reply(it, value) }
 	}
 

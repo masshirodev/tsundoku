@@ -54,7 +54,7 @@ class BridgeMessagesTest {
 		}
 	}
 
-	private class Host(val updates: Updates) : PairingBridge.Host {
+	private open class Host(val updates: Updates) : PairingBridge.Host {
 		val calls = mutableListOf<String>()
 
 		// The listener never reads the top-level URL: a call that did would be
@@ -99,6 +99,8 @@ class BridgeMessagesTest {
 		}
 
 		override fun updater(): PairingBridge.AppUpdates = updates
+
+		override fun keeper(): Keeper = FakeKeeper(calls)
 	}
 
 	private class Held : AbstractExecutorService() {
@@ -200,7 +202,15 @@ class BridgeMessagesTest {
 			"edge" to listOf(true),
 			"appUpdate" to emptyList(),
 			"appCheck" to emptyList(),
-			"appInstall" to emptyList()
+			"appInstall" to emptyList(),
+			"keep" to listOf(home, "3", "[1]"),
+			"unkeep" to listOf(home, "3", "all"),
+			"keepState" to listOf(home),
+			"keepList" to emptyList(),
+			"keepControl" to listOf("pause", "", ""),
+			"keepSettings" to emptyList(),
+			"keepSet" to listOf("data", "all"),
+			"keepSweep" to listOf("")
 		)
 
 	@Test
@@ -404,5 +414,37 @@ class BridgeMessagesTest {
 		assertEquals("idle", update.getJSONObject("state").getString("phase"))
 		assertEquals("""{"id":3,"value":null}""", BridgeMessages.reply(3, null))
 		assertEquals("""{"id":3,"value":"[]"}""", BridgeMessages.reply(3, "[]"))
+	}
+
+	@Test
+	fun `a keep whose plan comes later is answered with the message's id, through the frame`() {
+		val w = world()
+		val posted = mutableListOf<String>()
+		var finish: ((String) -> Unit)? = null
+		val slow =
+			object : Host(w.updates) {
+				override fun keeper(): Keeper =
+					object : Keeper by FakeKeeper(calls) {
+						override fun keep(origin: String, server: String, series: Long, which: Set<Long>?, done: (String) -> Unit) {
+							finish = done
+						}
+					}
+			}
+		val bridge = PairingBridge(slow, w.servers, w.io, Form.MOBILE)
+		val frame =
+			object : PairingBridge.Caller {
+				override fun probed(origin: String, ok: Boolean) {}
+
+				override fun post(message: String) {
+					posted += message
+				}
+			}
+		val m = JSONObject().put("id", 41).put("method", "keep").put("args", JSONArray(listOf(home, "3", "all")))
+		assertNull("nothing is answered before the plan is read", BridgeMessages(bridge).answer(m.toString(), home, true, frame))
+		finish!!("1")
+		finish!!("again")
+		assertEquals(1, posted.size)
+		assertEquals(41, JSONObject(posted[0]).getInt("id"))
+		assertEquals("1", JSONObject(posted[0]).getString("value"))
 	}
 }
