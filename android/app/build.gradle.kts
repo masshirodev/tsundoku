@@ -75,6 +75,11 @@ android {
 		create("mobile") {
 			dimension = "form"
 			applicationId = "dev.masshiro.tsundoku.app"
+			// Spike (c1190): Mihon's floor. Below 24, D8 rewrites the host's
+			// interface default methods into helper classes, and an extension
+			// compiled against the real interfaces (kotlinx.serialization's
+			// GeneratedSerializer) fails with AbstractMethodError.
+			minSdk = 26
 			buildConfigField("String", "FORM", "\"mobile\"")
 		}
 	}
@@ -91,6 +96,11 @@ android {
 	}
 
 	buildTypes {
+		// Spike (c1190): a debug build installs beside the released app (same
+		// application id, another signature) instead of refusing to.
+		debug {
+			applicationIdSuffix = ".spike"
+		}
 		release {
 			isMinifyEnabled = false
 			proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -102,6 +112,12 @@ android {
 		buildConfig = true
 	}
 
+	// aapt's default pattern drops every folder starting with `_` (`<dir>_*`),
+	// which is SvelteKit's whole `_app/`. The rest of the default stays.
+	androidResources {
+		ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
+	}
+
 	compileOptions {
 		sourceCompatibility = JavaVersion.VERSION_17
 		targetCompatibility = JavaVersion.VERSION_17
@@ -111,6 +127,80 @@ android {
 		unitTests.isReturnDefaultValues = true
 	}
 }
+
+/*
+ * Spike (c1190, doc/ANDROID-EDITION.md): the web edition's build
+ * (`yarn run build:web`, in build-web/ beside this project) carried in the
+ * phone app's assets under web/, for LocalActivity to serve.
+ */
+val webAssets = layout.buildDirectory.dir("generated/webAssets")
+val syncWebAssets by tasks.registering(Sync::class) {
+	from(rootProject.file("../build-web"))
+	into(webAssets.map { it.dir("web") })
+}
+android.sourceSets.getByName("mobile").assets.srcDir(webAssets)
+
+
+/*
+ * The extension engine, compiled into the phone app (c1192;
+ * doc/ANDROID-EDITION.md, "Why the engine is native"). Its sources are
+ * tsundoku-engine's, from a checkout of it (the Gradle property
+ * tsundoku.engine.dir, by default beside this repository's): the desktop's
+ * routes, dispatch, proxies and Mihon's and Aniyomi's source APIs, unchanged,
+ * with the engine's Android target (android/, its doc/FORK.md, "The Android
+ * target") in place of what is the desktop's own (the dex2jar loader, the
+ * headless Chromium, the network client, the listener and the window).
+ */
+val engineDir = rootProject.file(
+	(project.findProperty("tsundoku.engine.dir") as String?) ?: "../../tsundoku-engine"
+)
+// Without the engine the phone app has no extensions at all: say so, rather
+// than compile an empty folder and fail at the first class it names.
+if (!engineDir.resolve("android/src/main/kotlin").isDirectory)
+	throw GradleException(
+		"No tsundoku-engine checkout with its Android target at $engineDir: clone it there, " +
+			"or pass -Ptsundoku.engine.dir=<path> (doc/ANDROID-EDITION.md)"
+	)
+val hostSources = layout.buildDirectory.dir("generated/engineSources")
+val syncHostSources by tasks.registering(Sync::class) {
+	from(engineDir.resolve("server/src/main/kotlin")) {
+		exclude(
+			// The desktop's own: the Android target has its own of each.
+			"eu/kanade/tachiyomi/App.kt",
+			"eu/kanade/tachiyomi/AppModule.kt",
+			"eu/kanade/tachiyomi/BuildConfig.kt",
+			"eu/kanade/tachiyomi/network/NetworkHelper.kt",
+			"eu/kanade/tachiyomi/network/JavaScriptEngine.kt",
+			"eu/kanade/tachiyomi/network/interceptor/CloudflareInterceptor.kt",
+			"eu/kanade/tachiyomi/network/interceptor/UserAgentInterceptor.kt",
+			"mextensionserver/impl/MExtensionServerLoader.kt",
+			"mextensionserver/impl/PreferenceAccess.kt",
+			// The desktop's alone: its listener, window, start, dex2jar and Chromium.
+			"mextensionserver/Main.kt",
+			"mextensionserver/EmbeddedBridge.kt",
+			"mextensionserver/ui/**",
+			"mextensionserver/controller/MExtensionServerController.kt",
+			"mextensionserver/impl/WebViewSupport.kt",
+			"mextensionserver/util/BytecodeEditor.kt",
+			"mextensionserver/util/PackageTools.kt"
+		)
+	}
+	// The browser target's frames and session: the Android engine is it.
+	from(engineDir.resolve("browser/src/main/kotlin")) {
+		include(
+			"tsundoku/browser/BrowserEngine.kt",
+			"tsundoku/browser/BrowserSession.kt",
+			"tsundoku/browser/Frames.kt"
+		)
+	}
+	from(engineDir.resolve("AndroidCompat/src/main/java")) {
+		include("xyz/nulldev/androidcompat/webkit/WebViewIncidents.kt")
+	}
+	from(engineDir.resolve("android/src/main/kotlin"))
+	into(hostSources)
+}
+android.sourceSets.getByName("mobile").kotlin.srcDir(hostSources)
+tasks.named("preBuild") { dependsOn(syncWebAssets, syncHostSources) }
 
 kotlin {
 	compilerOptions {
@@ -129,6 +219,33 @@ dependencies {
 	// WebViewAssetLoader: the app's own page is served at an https
 	// origin a message listener's origin rule can name, not from file://.
 	implementation("androidx.webkit:webkit:1.14.0")
+	// Spike (c1190): what Mihon extensions expect their host to provide.
+	// Versions are tsundoku-engine's (gradle/libs.versions.toml).
+	"mobileImplementation"("com.squareup.okhttp3:okhttp:5.3.2")
+	"mobileImplementation"("com.squareup.okhttp3:logging-interceptor:5.3.2")
+	"mobileImplementation"("com.squareup.okhttp3:okhttp-dnsoverhttps:5.3.2")
+	"mobileImplementation"("com.squareup.okhttp3:okhttp-brotli:5.3.2")
+	"mobileImplementation"("com.squareup.okhttp3:okhttp-zstd:5.3.2")
+	"mobileImplementation"("org.jsoup:jsoup:1.21.2")
+	"mobileImplementation"("io.reactivex:rxjava:1.3.8")
+	"mobileImplementation"("com.github.null2264.injekt:injekt-core:4135455a2a")
+	"mobileImplementation"("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+	"mobileImplementation"("org.jetbrains.kotlinx:kotlinx-serialization-json-okio:1.9.0")
+	"mobileImplementation"("org.jetbrains.kotlinx:kotlinx-serialization-protobuf:1.9.0")
+	"mobileImplementation"("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+	"mobileImplementation"("androidx.preference:preference-ktx:1.2.1")
+	"mobileImplementation"("com.fasterxml.jackson.core:jackson-annotations:2.18.3")
+	// The engine's dispatch: its JSON and its logging (no binding on Android,
+	// so a no-op, as an engine with nobody reading its log should be).
+	"mobileImplementation"("com.fasterxml.jackson.core:jackson-databind:2.18.3")
+	"mobileImplementation"("com.fasterxml.jackson.module:jackson-module-kotlin:2.18.3")
+	"mobileImplementation"("io.github.oshai:kotlin-logging-jvm:7.0.13")
+	"mobileImplementation"("org.slf4j:slf4j-api:2.0.17")
+	// QuickJS, as Mihon ships it: extensions call it directly, and
+	// JavaScriptEngine runs on it.
+	"mobileImplementation"("app.cash.quickjs:quickjs-android:0.9.2")
+	// Aniyomi's extension-run HttpServer.
+	"mobileImplementation"("org.nanohttpd:nanohttpd:2.3.1")
 	testImplementation("junit:junit:4.13.2")
 	// org.json for real in the JVM tests: android.jar's stubs return nothing.
 	testImplementation("org.json:json:20240303")
