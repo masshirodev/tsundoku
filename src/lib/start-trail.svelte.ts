@@ -1,4 +1,4 @@
-import { invalidate } from '$app/navigation';
+import { refreshInBackground } from './refresh';
 import {
 	partOf,
 	readTrail,
@@ -103,7 +103,7 @@ export const START_POLL_MS = 5000;
  * `$effect` to hand back.
  */
 export function pollStart(every = START_POLL_MS): () => void {
-	const ask = () => void invalidate('tsundoku:start');
+	const ask = () => void refreshInBackground('tsundoku:start');
 	const t = setInterval(() => {
 		if (document.visibilityState === 'visible') ask();
 	}, every);

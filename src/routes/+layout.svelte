@@ -20,7 +20,7 @@
 	import { shelfHref, withParam } from '$lib/library/links';
 	import { flushPending } from '$lib/cache/pending';
 	import { onMount, tick } from 'svelte';
-	import { afterNavigate, beforeNavigate, goto, invalidate, invalidateAll } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto, invalidateAll } from '$app/navigation';
 	import { installPress } from '$lib/press';
 	import { screenMove, type ScreenMove } from '$lib/motion';
 	import { saveFocus, restoreFocus, installFocusLayer } from '$lib/focus';
@@ -45,6 +45,7 @@
 	import FolderRow from '$lib/components/web/FolderRow.svelte';
 	import { refreshFolder } from '$lib/web/folder-state.svelte';
 	import { saveThroughServer } from '$lib/web/download';
+	import { refreshInBackground } from '$lib/refresh';
 
 	let { data, children } = $props();
 
@@ -109,7 +110,7 @@
 	if (__WEB_EDITION__)
 		onMount(() => {
 			void flushPending().then((taken) => {
-				if (taken > 0) void invalidateAll();
+				if (taken > 0) void refreshInBackground();
 			});
 		});
 
@@ -146,7 +147,7 @@
 	// no other page follows the queue, and the line must not outlive the wait.
 	$effect(() => {
 		if (!data.scanWaits) return;
-		const timer = setInterval(() => void invalidate('tsundoku:scan'), 2000);
+		const timer = setInterval(() => void refreshInBackground('tsundoku:scan'), 2000);
 		return () => clearInterval(timer);
 	});
 

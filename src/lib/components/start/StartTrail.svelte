@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { onMount } from 'svelte';
-	import { invalidate } from '$app/navigation';
+	import { refreshInBackground } from '$lib/refresh';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import {
@@ -49,7 +49,7 @@
 
 	$effect(() => {
 		if (!here || !waiting) return;
-		const t = setInterval(() => void invalidate('tsundoku:start'), 5000);
+		const t = setInterval(() => void refreshInBackground('tsundoku:start'), 5000);
 		return () => clearInterval(t);
 	});
 </script>
