@@ -35,8 +35,8 @@ c1146). The owner accepted the designer's five defaults on 2026-12-07:
 | Service      | State                                                                    |
 | ------------ | ------------------------------------------------------------------------ |
 | Google Drive | Built and tested end to end, with Google and Drive stood in for (below). |
-| Dropbox      | Not built yet. Its row is drawn, and offered once a build has its key.   |
-| OneDrive     | Not built yet. Its row is drawn, and offered once a build has its id.    |
+| Dropbox      | Built and tested end to end, with Dropbox stood in for (below).          |
+| OneDrive     | Not built yet. It shares Dropbox's browse screen; offered once built.    |
 
 None of the three OAuth apps is registered yet, so no build offers any
 service until the owner registers them ("Configuration").
@@ -111,8 +111,21 @@ Two redirect addresses, the same for all three services:
 5. The project's **number** (on the project's dashboard, not its ID) is
    `TSUNDOKU_GOOGLE_PROJECT_NUMBER`.
 
-**Dropbox** and **Microsoft**: registered when their services are built;
-their steps are written then.
+**Dropbox** (the App Console, `https://www.dropbox.com/developers/apps`):
+
+1. **Create app** › Scoped access › **Full Dropbox** (the reader browses
+   their whole Dropbox; owner's answer 2 left the App folder out). Name it.
+2. **Permissions**: tick `account_info.read`, `files.metadata.read` and
+   `files.content.read`, nothing that writes, and **Submit**. A token only
+   carries scopes ticked here before the reader signs in.
+3. **Settings** › OAuth 2 › **Redirect URIs**: add the two addresses above.
+   **Allow public clients (Implicit Grant & PKCE)**: Allow. Leave the app
+   secret unused: nothing here takes it.
+4. The **App key** is `TSUNDOKU_DROPBOX_APP_KEY`.
+5. While the app is in development it signs in its owner and up to 500
+   accounts; **Apply for production** before readers at large use it.
+
+**Microsoft**: registered when OneDrive is built; its steps are written then.
 
 ## Signing in
 
@@ -128,11 +141,12 @@ popup and who chose SIGN IN IN THIS TAB →, goes by **redirect**.
   in to Google in this browser, and refuses otherwise. With third-party
   cookies gone, that renewal needs a window of its own, so it needs a tap
   ("Departures").
-- **Dropbox and Microsoft** (not built yet) use the code flow with PKCE. The
-  code is traded for tokens by the page itself, with the verifier only this
-  tab held, and no secret. Dropbox's refresh token keeps until the reader
-  removes the app, so it renews with no window. Microsoft's refresh token for
-  a single-page app lasts 24 hours from the sign-in.
+- **Dropbox and Microsoft** use the code flow with PKCE (S256). The code is
+  traded for tokens by the page itself (`exchangeCode`), with the verifier
+  only this tab held, and no secret. Dropbox's refresh token
+  (`token_access_type=offline`) keeps until the reader removes the app, so
+  the page and the server worker renew with no window at all. Microsoft's
+  refresh token for a single-page app lasts 24 hours from the sign-in.
 
 **The callback address**, `/oauth/callback`, is answered by `web/boot.js`
 before anything of the app starts (`answerCallback`,
@@ -180,6 +194,63 @@ select a folder's files rather than the folder.
 - **Reading**: `files.get ?alt=media` with a `Range` header. **RESCAN** asks
   each picked file as it is now (`?fields=size,modifiedTime,trashed`); one
   that answers 404 or `trashed` is gone ("When things go wrong").
+
+## Dropbox and OneDrive
+
+Both are browsed in tsundoku's look, on one screen
+(`src/lib/components/web/BrowseCloud.svelte`, on `/cloud/dropbox` and
+`/cloud/onedrive`). What differs between them is only how a folder is listed
+and a file read: `Browse` (`stat` and `list`, `src/lib/web/cloud/browse.ts`)
+and each service's client. Everything else is shared.
+
+- **The screen** (Browse-Dropbox-Tablet, Browse-OneDrive-Phone): ↑ UP and
+  where the reader is; the folder's entries in ruled rows, folders first, a
+  check cell each and OPEN → on a folder. CBR and PDF show, dimmed and named
+  (`CBR · NOT READ YET`), never hidden, with nothing to tick. Other files
+  (a `.txt`, a cover JPEG) are not listed at all. Inside a chosen folder every
+  row reads `IN A CHOSEN FOLDER · READ WITH IT`, ticked and locked. The foot
+  says what is chosen (`1 FOLDER · 1 FILE · 120 MB`, then their names) and
+  carries READ IT → or READ THEM →.
+- **A chosen folder is listed whole at once**, so its row can say what it
+  holds (`FOLDER · 24 FOLDERS INSIDE · 31 GB`) and the foot its total. READ
+  waits until every chosen folder is listed. Choosing a folder takes in
+  anything chosen inside it.
+- **The choice is kept in this browser** as it changes (`keepChoice`,
+  `page.ts`, into the service's IndexedDB record as `folders` and `chosen`),
+  so a later visit shows it again.
+- **What a choice becomes** under `/cloud/<service>` (`relistBrowsed`): a
+  chosen folder's files under **the folder's name as it was chosen**, at
+  their own paths inside it (`Manga/Series A/v01.cbz`), so a folder renamed
+  in the service later keeps its series where they were; a file chosen on
+  its own at the top, loose. Everything is asked for by the service's id,
+  which survives a rename or a move.
+- **RESCAN** lists each chosen folder whole again, so a volume added in the
+  service comes in by itself. A file chosen on its own is asked for by id.
+  A file that went is **gone** (Err-Gone). A chosen folder that isn't there
+  any more is **missing**: its files stay listed as they were, so its
+  chapters stay, and the sidebar row says `○ /Comics/Manga NOT FOUND` (the
+  folder's ISN'T WHERE IT WAS).
+
+**Dropbox** (`src/lib/web/cloud/dropbox.ts`, HTTP API v2):
+
+- **Listing**: `files/list_folder` on api.dropboxapi.com with the folder's id
+  (the empty path is the top), `recursive` for a chosen folder, followed by
+  `files/list_folder/continue` while `has_more`. A deep listing names the
+  folder itself among its entries; it is dropped. An item by id is
+  `files/get_metadata`; a missing one answers 409 with `path/not_found`,
+  which `call` (`http.ts`) reads as gone.
+- **Reading**: `files/download` on content.dropboxapi.com, a POST with the
+  argument (`{"path":"id:…"}`) in the `Dropbox-API-Arg` header and a `Range`
+  header; content-download endpoints honour ranges. The header must be
+  HTTP-header-safe, so every character from 0x7F up is a `\uXXXX` escape
+  (`headerJson`); ids are ASCII, but a path would not be.
+- **Who signed in**: `users/get_current_account`, a POST with no body and no
+  content type, as an RPC without arguments must be. The email, else the
+  display name.
+- **CORS**: every call sends `Authorization`, so the browser asks first
+  (a preflight). Dropbox answers it; the "simple request" workaround in its
+  documentation (the token in the URL) is not used, so the token never sits
+  in an address.
 
 ## The mount
 
@@ -319,6 +390,9 @@ GOOGLE’S WINDOW` with SHOW IT AGAIN and CANCEL.
   is forgotten in this browser and what was kept here is deleted. **SIGN
   OUT** alone keeps the picks and anything kept: those chapters still open,
   and RESCAN asks to sign in.
+- **The bands on a narrow window**: the popup band's two actions (SIGN IN
+  IN THIS TAB → and TRY AGAIN) stack under 600px, so the band's text keeps
+  a line beside them instead of being squeezed to nothing.
 
 ## When things go wrong
 
@@ -381,11 +455,30 @@ building it:
   set; the cloud is the first section under it on a phone.
 - **The scan's end shows the service read last** when the library reads
   both a folder and a service: the folder's end wins.
+- **A folder's row says what it holds only once it is chosen.** The mock
+  draws every folder with its size (`FOLDER · 24 FOLDERS INSIDE · 31 GB`).
+  Neither Dropbox nor OneDrive's listing carries a folder's size, and
+  counting one means listing all of it, so a folder not chosen reads
+  `FOLDER`, and choosing it lists it whole (`FOLDER · LISTING…` meanwhile).
+  A folder with no folders inside says its files instead
+  (`FOLDER · 40 FILES · 0.3 GB`), where the mock says `40 EPUB`.
+- **Rows inside a chosen folder are drawn ticked and locked**, reading
+  `IN A CHOSEN FOLDER · READ WITH IT`. The mock doesn't draw that case; the
+  alternative, letting a file be chosen twice, would mean two paths for one
+  file.
+- **The foot counts files chosen on their own beside folders**
+  (`1 FOLDER · 1 FILE · 120 MB`); the mock shows folders only.
+- **On a phone the browse screen keeps GET STARTED's ← and SIGN OUT in its
+  bar**, where Browse-OneDrive-Phone draws `← BACK` and the service alone:
+  the bar is the same screen's at every width.
 
 ## What is not here yet
 
-- **Dropbox and OneDrive**: the browse screen, their clients, their
-  registration steps.
+- **OneDrive**: its client and its registration steps. It shares Dropbox's
+  browse screen, which is built.
+- **A Dropbox shared with the reader through a team space** (a
+  `Dropbox-API-Path-Root` other than home) is not listed: the browse screen
+  starts at the reader's own top.
 - **CBR, PDF and 7z** are named, not read, as in the folder.
 - **Novels' text reader**: an EPUB from the cloud is scanned, and its
   reading reaches the same Node-only code the folder's does
@@ -414,6 +507,11 @@ building it:
   store), and the screens' shared answer: RESCAN asked again until a
   service is read after it or ten minutes pass, and what keeps the screens
   polling.
+- `tests/web/cloud-dropbox.spec.ts`: Dropbox's listing followed past a
+  page, an item by id, ranged reads with a header-safe argument, the
+  account; the browse screen's order and counts; what a choice becomes, and
+  RESCAN bringing in a new volume, naming a file gone, and keeping a missing
+  folder's files.
 - `tests/cloud-import-db.spec.ts`: the record, reveal, TAKE THE N OUT,
   REMOVE, a scan that refuses before it starts, and one that starts and
   records the gone files beside those already listed.
@@ -421,11 +519,17 @@ building it:
 - `web/tests/cloud.e2e.ts`, in Chromium and Firefox: sign in, pick, read,
   a chapter downloaded once and drawn; refused; the popup blocked and SIGN
   IN IN THIS TAB; the scan's end, SETTINGS, SIGN OUT and REMOVE; RESCAN
-  finding a file gone; a sign-in that ran out. **Nothing reaches Google**:
-  the test build carries made-up values (`CLOUD_TEST_ENV`,
-  `playwright.web.config.ts`), and the context answers Google's sign-in,
-  its picker script and Drive v3 itself. Playwright's `context.route`
-  reaches the server worker's own requests in both browsers. The Drive
-  screens' frame is asserted by measurement (the 72px bar, 60px rows and
-  foot buttons, the 64px choice rows with their 56px check cell and 22px
-  box), so a later tidy that changes them fails here.
+  finding a file gone; a sign-in that ran out. `web/tests/cloud-dropbox.e2e.ts`,
+  in both browsers: sign in with PKCE (the code traded with the verifier,
+  no secret), browse past a page, choose a folder and a file, the choice
+  kept across a reload, read by id and range, a chapter downloaded and drawn;
+  RESCAN with a new volume and a file gone; a chosen folder gone. The browse
+  screen's frame is measured against Browse-Dropbox-Tablet. **Nothing
+  reaches Google or Dropbox**: the test build carries made-up values
+  (`CLOUD_TEST_ENV`, `playwright.web.config.ts`), and the context answers
+  Google's sign-in, its picker script, Drive v3, and Dropbox's sign-in,
+  token endpoint and API v2 itself. Playwright's `context.route` reaches the
+  server worker's own requests in both browsers. The Drive screens' frame is
+  asserted by measurement (the 72px bar, 60px rows and foot buttons, the
+  64px choice rows with their 56px check cell and 22px box), so a
+  later tidy that changes them fails here.

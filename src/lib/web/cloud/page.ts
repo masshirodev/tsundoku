@@ -7,7 +7,8 @@
  */
 import { deserialize } from '$app/forms';
 import { OAUTH_CHANNEL, RETURNED_KEY, SIGNIN_KEY, type Pending } from './callback';
-import { clientOf, tokenFor, type TokenStore } from './client';
+import { browseOf, clientOf, tokenFor, withToken, type TokenStore } from './client';
+import type { BrowseEntry } from './browse';
 import {
 	addPicks,
 	driveFiles,
@@ -17,7 +18,14 @@ import {
 	type PickerAnswer,
 	picksOf
 } from './drive';
-import { readKept, updateKept, type CloudKept, type CloudWay } from './kept';
+import {
+	readKept,
+	updateKept,
+	type ChosenFile,
+	type ChosenFolder,
+	type CloudKept,
+	type CloudWay
+} from './kept';
 import {
 	authorizeUrl,
 	challengeOf,
@@ -351,13 +359,24 @@ async function post(body: Record<string, unknown>): Promise<boolean> {
 	return r.ok;
 }
 
-/** The files as listed now become the service's folder, here and in the library. */
+/**
+ * The files as listed now become the service's folder, here and in the
+ * library: Drive's from its picks, Dropbox's and OneDrive's by listing each
+ * chosen folder whole.
+ */
 export async function bringIn(service: CloudService, way: CloudWay): Promise<boolean> {
-	const k = await updateKept(service, (was) => ({
-		...was,
-		way,
-		files: service === 'drive' ? driveFiles(was.picks, was.names) : was.files
-	}));
+	const was = (await readKept(service)) ?? null;
+	const files =
+		service === 'drive'
+			? driveFiles(was?.picks ?? [], was?.names ?? {})
+			: was
+				? (
+						await withToken(service, cloudConfig(), tokenStore, pageFetch, (t) =>
+							clientOf(service).relist(pageFetch, t, was)
+						)
+					).files
+				: [];
+	const k = await updateKept(service, (x) => ({ ...x, way, files }));
 	const a = await tell({ op: 'give', service, files: k.files });
 	if (!a.ok) return false;
 	const folders =
@@ -376,9 +395,26 @@ export async function bringIn(service: CloudService, way: CloudWay): Promise<boo
 		service,
 		account: k.account,
 		way,
-		picked: { files: service === 'drive' ? k.files.length : k.chosen.length, folders }
+		picked: { files: k.files.length, folders }
 	});
 }
+
+/** A folder of a browsed service, for its screen: its own entries, or all under it. */
+export const browseList = (
+	service: CloudService,
+	id: string | null,
+	deep = false
+): Promise<BrowseEntry[]> =>
+	withToken(service, cloudConfig(), tokenStore, pageFetch, (t) =>
+		browseOf(service).list(pageFetch, t, id, deep)
+	);
+
+/** What the reader chose in the browse screen, kept so a later visit shows it again. */
+export const keepChoice = (
+	service: CloudService,
+	folders: ChosenFolder[],
+	chosen: ChosenFile[]
+): Promise<CloudKept> => updateKept(service, (k) => ({ ...k, folders, chosen }));
 
 /** CHANGE: copied in, or read from the cloud; a copy starts at once. */
 export async function changeWay(service: CloudService, way: CloudWay): Promise<void> {

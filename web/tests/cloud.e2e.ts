@@ -25,24 +25,19 @@
  * real PNGs, and a chapter counts as read only when its image has drawn.
  */
 import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
-import sharp from 'sharp';
-import { zip } from '../../tests/helpers/zip-writer';
 import { CLOUD_TEST_ENV } from '../../playwright.web.config';
-
-const png = await sharp({
-	create: { width: 40, height: 60, channels: 3, background: { r: 120, g: 120, b: 120 } }
-})
-	.png()
-	.toBuffer();
-const cbz = (pages: number) =>
-	zip(
-		Array.from({ length: pages }, (_, i) => ({
-			name: `${String(i + 1).padStart(3, '0')}.png`,
-			data: png
-		}))
-	);
-
-const ACCOUNT = 'reader@example.com';
+import {
+	ACCOUNT,
+	CORS,
+	cbz,
+	chapterRows,
+	drawn,
+	height,
+	minHeight,
+	openSeries,
+	ready,
+	width
+} from './cloud-helpers';
 
 /** The Drive every case reads: a folder of two chapters, a loose volume, and a PDF it lists as not read. */
 type DriveFile = { name: string; parentId: string | null; bytes: Buffer; mime: string };
@@ -107,13 +102,6 @@ window.gapi = {
 		done();
 	}
 };`;
-
-const CORS = {
-	'access-control-allow-origin': '*',
-	'access-control-allow-headers': 'authorization, range, content-type',
-	'access-control-allow-methods': 'GET, POST, OPTIONS',
-	'access-control-expose-headers': 'content-range, content-length'
-};
 
 /** What the fake services saw, and what a case changes in them. */
 type Google = {
@@ -187,44 +175,6 @@ async function drive(route: Route, g: Google) {
 	return json({ error: { code: 400 } }, 400);
 }
 
-async function ready(page: Page) {
-	if (process.env.CLOUD_DEBUG && !(page as unknown as { _dbg?: boolean })._dbg) {
-		(page as unknown as { _dbg?: boolean })._dbg = true;
-		page.on('console', (m) => console.log('[page]', m.text().slice(0, 400)));
-		page.on('worker', (w) =>
-			w.on('console', (m) => console.log('[worker]', m.text().slice(0, 400)))
-		);
-	}
-	await expect(page.locator('html')).toHaveAttribute('data-web-boot', 'ready', { timeout: 60_000 });
-	await expect(page.locator('#svelte-announcer')).toBeAttached({ timeout: 60_000 });
-}
-
-/** A chapter's first page, once its image has really drawn. */
-async function drawn(page: Page) {
-	const img = page.getByRole('img', { name: 'Page 1', exact: true }).first();
-	await expect(img).toBeVisible({ timeout: 30_000 });
-	await expect
-		.poll(() => img.evaluate((i) => (i as HTMLImageElement).naturalWidth), { timeout: 30_000 })
-		.toBe(40);
-}
-
-const height = (page: Page, selector: string) =>
-	page
-		.locator(selector)
-		.first()
-		.evaluate((e) => e.getBoundingClientRect().height);
-const width = (page: Page, selector: string) =>
-	page
-		.locator(selector)
-		.first()
-		.evaluate((e) => e.getBoundingClientRect().width);
-
-const minHeight = (page: Page, selector: string) =>
-	page
-		.locator(selector)
-		.first()
-		.evaluate((e) => getComputedStyle(e).minHeight);
-
 /** GET STARTED's Drive row, its sheet, and Google's window: on to Drive-Pick. */
 async function signInToDrive(page: Page, g: Google) {
 	const row = page.locator('[data-cloud-service="drive"]');
@@ -259,14 +209,6 @@ async function readFromDrive(page: Page, g: Google, ids: string[]) {
 	await expect(page.locator('[data-cloud-row="drive"]')).toContainText('READ JUST NOW', {
 		timeout: 120_000
 	});
-}
-
-/** Opens a series from ALL by its invented title. */
-async function openSeries(page: Page, title: string) {
-	await page.goto('/?shelf=all');
-	await ready(page);
-	await page.locator('.grid .tile:visible', { hasText: title }).first().click();
-	await expect(page).toHaveURL(/\/series\/\d+/);
 }
 
 test.describe('Google Drive', () => {
@@ -464,12 +406,9 @@ test.describe('Google Drive', () => {
 		await sheet.locator('[data-cloud-take-out]').click();
 		await expect(row).toContainText('READ', { timeout: 30_000 });
 		await expect(row).not.toContainText('GONE');
-		// One chapter left: every way to read in the series names the same one.
+		// One chapter left in the series' CHAPTERS.
 		await openSeries(page, 'Harbor Lights');
-		const chapters = await page
-			.locator('a[href^="/read/"]')
-			.evaluateAll((as) => [...new Set(as.map((a) => a.getAttribute('href')!.split('?')[0]))]);
-		expect(chapters).toHaveLength(1);
+		await expect(chapterRows(page)).toHaveCount(1);
 	});
 
 	test('a sign-in that ran out: the ▶ asks, then the chapter downloads and draws', async ({

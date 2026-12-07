@@ -1767,6 +1767,68 @@
 	"cloud_remove_either_kept": "os capítulos guardados aqui são apagados",
 	"cloud_remove_either_c": ", e nada no seu {name} é tocado.",
 	"cloud_remove_foot": "SÓ SAIR MANTÉM AS ESCOLHAS E A CÓPIA · CAPÍTULOS GUARDADOS AINDA ABREM · REVARRER PEDE PARA ENTRAR",
+	"cloud_browse_label": "ESCOLHA O QUE LER",
+	"cloud_browse_chosen": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} ESCOLHIDO",
+				"countPlural=*": "{n} ESCOLHIDOS"
+			}
+		}
+	],
+	"cloud_up": "ACIMA",
+	"cloud_up_label": "Subir uma pasta",
+	"cloud_folder": "PASTA",
+	"cloud_folder_listing": "PASTA · LISTANDO…",
+	"cloud_folder_inside": [
+		{
+			"declarations": ["input count", "input n", "input size", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "PASTA · {n} PASTA DENTRO · {size}",
+				"countPlural=*": "PASTA · {n} PASTAS DENTRO · {size}"
+			}
+		}
+	],
+	"cloud_folder_files": [
+		{
+			"declarations": ["input count", "input n", "input size", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "PASTA · {n} ARQUIVO · {size}",
+				"countPlural=*": "PASTA · {n} ARQUIVOS · {size}"
+			}
+		}
+	],
+	"cloud_browse_folders": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} PASTA",
+				"countPlural=*": "{n} PASTAS"
+			}
+		}
+	],
+	"cloud_browse_files": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} ARQUIVO",
+				"countPlural=*": "{n} ARQUIVOS"
+			}
+		}
+	],
+	"cloud_browse_none": "NADA ESCOLHIDO AINDA",
+	"cloud_browse_note": "UMA PASTA ESCOLHIDA É LIDA INTEIRA, COM AS PASTAS DENTRO DELA · ARQUIVOS NOVOS ENTRAM NA NOVA LEITURA",
+	"cloud_browse_empty": "NADA AQUI PARA LER",
+	"cloud_browse_loading": "LISTANDO…",
+	"cloud_browse_in_chosen": "EM UMA PASTA ESCOLHIDA · LIDO COM ELA",
+	"cloud_aria_choose": "Escolher",
+	"cloud_aria_chosen": "Escolhido",
 	"opds_add_title": "ADICIONAR UM SERVIDOR",
 	"opds_add_in_browse": "EM EXPLORAR",
 	"opds_back": "Voltar",

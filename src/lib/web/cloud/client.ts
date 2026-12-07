@@ -10,6 +10,8 @@ import type { CloudConfig, CloudService } from './services.ts';
 import type { CloudFile } from './files.ts';
 import type { ChosenFolder, CloudKept } from './kept.ts';
 import { driveAccount, driveDownload, driveFiles, driveRead, driveStat } from './drive.ts';
+import { dropbox, dropboxBrowse } from './dropbox.ts';
+import type { Browse } from './browse.ts';
 
 /** A file that was there and is not now, found at RESCAN (Err-Gone). */
 export type GoneFile = { id: string; path: string };
@@ -49,11 +51,14 @@ const drive: ServiceClient = {
 	}
 };
 
-const CLIENTS: Partial<Record<CloudService, ServiceClient>> = { drive };
+const CLIENTS: Partial<Record<CloudService, ServiceClient>> = { drive, dropbox };
+const BROWSE: Partial<Record<CloudService, Browse>> = { dropbox: dropboxBrowse };
 
-/** Registers a service's client: Dropbox's and OneDrive's are added beside Drive's. */
-export function register(service: CloudService, c: ServiceClient): void {
-	CLIENTS[service] = c;
+/** How a browsed service (Dropbox, OneDrive) lists a folder for the browse screen. */
+export function browseOf(service: CloudService): Browse {
+	const b = BROWSE[service];
+	if (!b) throw new Error(`${service} is not browsed`);
+	return b;
 }
 
 export function clientOf(service: CloudService): ServiceClient {

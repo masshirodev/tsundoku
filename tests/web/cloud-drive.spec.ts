@@ -28,7 +28,6 @@ import { bytesOf, listed, safeName, uniquePaths } from '$lib/web/cloud/files';
 import { CloudError, call, failureOfStatus, range, rangedBytes } from '$lib/web/cloud/http';
 import {
 	clientOf,
-	register,
 	tokenFor,
 	withToken,
 	type ServiceClient,
@@ -395,10 +394,9 @@ describe('Drive’s client', () => {
 		expect(await c.account(d.f, 't')).toBe('r@x');
 	});
 
-	it('has no client for a service not registered, until it is', () => {
-		const fake = { account: async () => 'x' } as unknown as ServiceClient;
+	it('has no client for a service not built yet', () => {
+		const c: ServiceClient = clientOf('dropbox');
+		expect(typeof c.relist).toBe('function');
 		expect(() => clientOf('onedrive')).toThrow(/no client/);
-		register('onedrive', fake);
-		expect(clientOf('onedrive')).toBe(fake);
 	});
 });

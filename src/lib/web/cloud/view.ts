@@ -6,8 +6,10 @@
  */
 import { m } from '../../paraglide/messages.js';
 import { num } from '../../i18n/format.ts';
-import type { NotRead } from '../../import/folder-plan.ts';
-import { readWhen, size } from '../folder-view.ts';
+import { notReadByName, type NotRead } from '../../import/folder-plan.ts';
+import { readWhen, size, whyLine } from '../folder-view.ts';
+import type { BrowseEntry, FolderCount } from './browse.ts';
+import { READS } from './files.ts';
 import { COMPANY, RENEWS, SERVICE_NAME, type CloudService } from './services.ts';
 
 export type CloudCopy = {
@@ -131,8 +133,12 @@ export function pickedLines(a: CloudAnswer): { name: string; meta: string } {
 				: '';
 		return { name, meta: [from, series].filter(Boolean).join(' · ') };
 	}
+	// Files chosen on their own, and none of their folders: said as files.
 	return {
-		name: m.cloud_picked_folders({ count: folders.length, n: num(folders.length) }),
+		name:
+			folders.length > 0
+				? m.cloud_picked_folders({ count: folders.length, n: num(folders.length) })
+				: m.cloud_picked_files({ count: a.picked.files, n: num(a.picked.files) }),
 		meta: [...folders.slice(0, 3).map((f) => f.replace(/^\//, '').toUpperCase()), series].join(
 			' · '
 		)
@@ -189,4 +195,41 @@ export function defaultWay(
 /** The download's line over the reader (Later-Open): `14 OF 38 MB`. */
 export function downloadLine(done: number, total: number): string {
 	return m.cloud_download_of({ done: size(done), total: size(total) });
+}
+
+/**
+ * A row's second line in the browse screen (Browse-Dropbox, Browse-OneDrive):
+ * a folder's contents once listed (`FOLDER · 24 FOLDERS INSIDE · 31 GB`),
+ * a file's kind and size, or why it isn't read. A folder not listed yet is
+ * just FOLDER: its size is only known by listing all of it, which choosing it
+ * does.
+ */
+export function browseDetail(e: BrowseEntry, count?: FolderCount | 'listing'): string {
+	if (e.folder) {
+		if (count === 'listing') return m.cloud_folder_listing();
+		if (!count) return m.cloud_folder();
+		return count.folders > 0
+			? m.cloud_folder_inside({
+					count: count.folders,
+					n: num(count.folders),
+					size: size(count.bytes)
+				})
+			: m.cloud_folder_files({ count: count.files, n: num(count.files), size: size(count.bytes) });
+	}
+	const why = notReadByName(e.name);
+	if (why) return whyLine(why);
+	const ext = (/\.([^.]+)$/.exec(e.name)?.[1] ?? '').toUpperCase();
+	return `${ext} · ${size(e.size)}`;
+}
+
+/** Whether a browsed file can be chosen: one the scan reads. */
+export const choosable = (e: BrowseEntry): boolean => e.folder || READS.test(e.name);
+
+/** The browse screen's foot: `2 FOLDERS · 34.4 GB`, a file chosen on its own counted beside. */
+export function browseTotal(folders: number, files: number, bytes: number): string {
+	const parts: string[] = [];
+	if (folders > 0) parts.push(m.cloud_browse_folders({ count: folders, n: num(folders) }));
+	if (files > 0) parts.push(m.cloud_browse_files({ count: files, n: num(files) }));
+	if (parts.length === 0) return m.cloud_browse_none();
+	return `${parts.join(' · ')} · ${size(bytes)}`;
 }

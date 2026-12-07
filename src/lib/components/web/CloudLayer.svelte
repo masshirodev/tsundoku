@@ -504,6 +504,20 @@
 		gap: 0;
 		height: 100%;
 	}
+	/* A narrow window: the two actions side by side would leave the band's
+	   text no width at all, so they stack and the text keeps its line. */
+	@media (max-width: 600px) {
+		.two {
+			flex-direction: column;
+		}
+		.two > :global(button) {
+			flex: 1;
+			min-height: var(--hit-min);
+		}
+		.two > :global(button + button) {
+			border-top: var(--hairline);
+		}
+	}
 	.k {
 		font-family: var(--font-mono);
 		font-size: var(--type-meta);

@@ -6,6 +6,7 @@
 	import { num } from '$lib/i18n/format';
 	import { backLink } from '$lib/back';
 	import SectionLabel from '$lib/components/chrome/SectionLabel.svelte';
+	import BrowseCloud from '$lib/components/web/BrowseCloud.svelte';
 	import { share } from '$lib/web/folder';
 	import { size } from '$lib/web/folder-view';
 	import { readKept, type CloudKept } from '$lib/web/cloud/kept';
@@ -24,7 +25,7 @@
 	import { SignInError } from '$lib/web/cloud/oauth';
 	import { PICKS, SERVICE_NAME, type CloudService } from '$lib/web/cloud/services';
 	import { cloud, refreshCloud } from '$lib/web/cloud/state.svelte';
-	import { copyFits, defaultWay, upperName } from '$lib/web/cloud/view';
+	import { browseTotal, copyFits, defaultWay, upperName } from '$lib/web/cloud/view';
 	import type { CloudWay } from '$lib/web/cloud/kept';
 
 	/**
@@ -58,7 +59,14 @@
 	const summary = $derived<PickSummary | null>(
 		kept && service === 'drive' ? pickSummary(kept.picks, kept.names) : null
 	);
-	let browsed = $state({ files: 0, bytes: 0, folders: 0, names: [] as string[] });
+	let browsed = $state({
+		files: 0,
+		bytes: 0,
+		folders: 0,
+		loose: 0,
+		names: [] as string[],
+		listing: false
+	});
 	/** What READ brings in: the files and their bytes, by the service's own way of choosing. */
 	const total = $derived(
 		service === 'drive'
@@ -147,8 +155,9 @@
 			<div class="pad">
 				<p>{m.cloud_not_signed_in_p({ name: SERVICE_NAME[service] })}</p>
 			</div>
-		{:else if PICKS[service] === 'browse'}
-			<div class="pad k">{m.cloud_not_offered()}</div>
+		{:else if kept && PICKS[service] === 'browse'}
+			<!-- Browse-Dropbox, Browse-OneDrive: the service's folders in tsundoku's look. -->
+			<BrowseCloud {service} {kept} onchange={(b) => (browsed = b)} />
 		{:else if summary && summary.groups.length === 0 && summary.empty.length === 0}
 			<!-- Drive-Pick: what to do in Google's picker, said before it opens. -->
 			<SectionLabel index={1} text={m.cloud_pick_label()} />
@@ -316,7 +325,30 @@
 		{#if failed}<div class="pad k failed" role="status">{failed}</div>{/if}
 	</main>
 
-	{#if signedIn}
+	{#if signedIn && PICKS[service] === 'browse'}
+		<!-- The bar pinned at the foot: the total, what it is, and the one primary action. -->
+		<footer class="foot browse" data-browse-foot>
+			<div class="sum">
+				<div class="t">
+					{browseTotal(browsed.folders, browsed.loose, browsed.bytes)}
+				</div>
+				{#if browsed.names.length > 0}<div class="k names">
+						{browsed.names.map((n) => n.toUpperCase()).join(' · ')}
+					</div>{/if}
+			</div>
+			<button
+				type="button"
+				class="go"
+				disabled={busy || browsed.listing || total.files === 0}
+				onclick={read}
+				data-cloud-read
+				>{m.cloud_read_them({
+					count: browsed.folders + browsed.loose,
+					n: num(browsed.folders + browsed.loose)
+				})}</button
+			>
+		</footer>
+	{:else if signedIn}
 		<footer class="foot">
 			{#if service === 'drive' && total.files === 0}
 				<button type="button" class="go" disabled={busy} onclick={pick} data-open-picker
@@ -333,10 +365,7 @@
 					class="go"
 					disabled={busy || total.files === 0}
 					onclick={read}
-					data-cloud-read
-					>{service === 'drive'
-						? m.cloud_read_files({ count: total.files, n: num(total.files) })
-						: m.cloud_read_them({ count: browsed.folders, n: num(browsed.folders) })}</button
+					data-cloud-read>{m.cloud_read_files({ count: total.files, n: num(total.files) })}</button
 				>
 			{/if}
 		</footer>
@@ -547,10 +576,56 @@
 	.foot button:disabled {
 		opacity: 0.5;
 	}
+	/* Browse-Dropbox-Tablet: 72px, the total on the left, READ THEM → on the right. */
+	.foot.browse {
+		height: 72px;
+		align-items: stretch;
+	}
+	.foot.browse .sum {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		justify-content: center;
+		gap: 4px;
+		padding: 0 24px;
+	}
+	.foot.browse .t {
+		font: 500 14px/1.3 var(--font-mono);
+		letter-spacing: 0.04em;
+		color: var(--text-1);
+	}
+	.foot.browse .names {
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.foot.browse button {
+		flex: none;
+		height: auto;
+		padding: 0 32px;
+		border-left: 1px solid var(--line-1);
+	}
 	@media (max-width: 600px) {
 		.back,
 		.out {
 			padding: 0 16px;
+		}
+		.bar {
+			height: 60px;
+		}
+		.foot.browse {
+			height: 64px;
+		}
+		.foot.browse .sum {
+			padding: 0 16px;
+			gap: 2px;
+		}
+		.foot.browse .names {
+			font-size: 12px;
+		}
+		.foot.browse button {
+			padding: 0 22px;
 		}
 		.pad {
 			padding: 0 16px;

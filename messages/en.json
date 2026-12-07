@@ -1767,6 +1767,68 @@
 	"cloud_remove_either_kept": "the chapters kept here are deleted",
 	"cloud_remove_either_c": ", and nothing in your {name} is touched.",
 	"cloud_remove_foot": "SIGN OUT ALONE KEEPS THE PICKS AND THE COPY · KEPT CHAPTERS STILL OPEN · RESCAN ASKS TO SIGN IN",
+	"cloud_browse_label": "CHOOSE WHAT TO READ",
+	"cloud_browse_chosen": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CHOSEN",
+				"countPlural=*": "{n} CHOSEN"
+			}
+		}
+	],
+	"cloud_up": "UP",
+	"cloud_up_label": "Up a folder",
+	"cloud_folder": "FOLDER",
+	"cloud_folder_listing": "FOLDER · LISTING…",
+	"cloud_folder_inside": [
+		{
+			"declarations": ["input count", "input n", "input size", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "FOLDER · {n} FOLDER INSIDE · {size}",
+				"countPlural=*": "FOLDER · {n} FOLDERS INSIDE · {size}"
+			}
+		}
+	],
+	"cloud_folder_files": [
+		{
+			"declarations": ["input count", "input n", "input size", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "FOLDER · {n} FILE · {size}",
+				"countPlural=*": "FOLDER · {n} FILES · {size}"
+			}
+		}
+	],
+	"cloud_browse_folders": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FOLDER",
+				"countPlural=*": "{n} FOLDERS"
+			}
+		}
+	],
+	"cloud_browse_files": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FILE",
+				"countPlural=*": "{n} FILES"
+			}
+		}
+	],
+	"cloud_browse_none": "NOTHING CHOSEN YET",
+	"cloud_browse_note": "A CHOSEN FOLDER IS READ WHOLE, FOLDERS INSIDE IT TOO · NEW FILES COME IN AT RESCAN",
+	"cloud_browse_empty": "NOTHING HERE TO READ",
+	"cloud_browse_loading": "LISTING…",
+	"cloud_browse_in_chosen": "IN A CHOSEN FOLDER · READ WITH IT",
+	"cloud_aria_choose": "Choose",
+	"cloud_aria_chosen": "Chosen",
 	"opds_add_title": "ADD A SERVER",
 	"opds_add_in_browse": "IN BROWSE",
 	"opds_back": "Back",

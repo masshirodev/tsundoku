@@ -391,3 +391,72 @@ describe('the server worker and the library', () => {
 		expect(records.get('drive')!.picks).toHaveLength(3);
 	});
 });
+
+describe('a browsed service from the page', () => {
+	const signedIn = async (service: 'dropbox' | 'onedrive') => ({
+		...(await import('$lib/web/cloud/kept')).emptyKept(service),
+		account: 'reader@example.com',
+		token: { access: 'tok', expiresAt: Date.now() + 3600_000, refresh: 'r', refreshUntil: null }
+	});
+	const dropboxAnswers = (url: string, init?: RequestInit) => {
+		const body = init?.body ? JSON.parse(String(init.body)) : {};
+		if (url.endsWith('/files/get_metadata'))
+			return json(
+				body.path === 'id:a'
+					? { '.tag': 'folder', id: 'id:a', name: 'Series A', path_display: '/Comics/Series A' }
+					: { '.tag': 'file', id: 'id:l', name: 'Loose.cbz', path_display: '/Loose.cbz', size: 4 }
+			);
+		if (url.endsWith('/files/list_folder'))
+			return json({
+				entries:
+					body.path === 'id:a'
+						? [
+								{
+									'.tag': 'file',
+									id: 'id:a1',
+									name: 'v01.cbz',
+									path_display: '/Comics/Series A/v01.cbz',
+									size: 10
+								}
+							]
+						: [{ '.tag': 'folder', id: 'id:c', name: 'Comics', path_display: '/Comics' }],
+				cursor: 'c',
+				has_more: false
+			});
+		return json({});
+	};
+
+	it('lists a folder with the kept token', async () => {
+		records.set('dropbox', await signedIn('dropbox'));
+		answer = dropboxAnswers;
+		const top = await page.browseList('dropbox', null);
+		expect(top.map((e) => e.name)).toEqual(['Comics']);
+		expect((requests[0]!.init!.headers as Record<string, string>).authorization).toBe('Bearer tok');
+	});
+
+	it('keeps what was chosen, and brings it in listed whole', async () => {
+		records.set('dropbox', await signedIn('dropbox'));
+		answer = dropboxAnswers;
+		await page.keepChoice(
+			'dropbox',
+			[{ id: 'id:a', path: '/Comics/Series A', name: 'Series A' }],
+			[{ id: 'id:l', path: '/Loose.cbz', name: 'Loose.cbz', size: 4, mtime: 0 }]
+		);
+		expect(await page.bringIn('dropbox', 'cloud')).toBe(true);
+		expect((told[0]!.files as { path: string }[]).map((f) => f.path)).toEqual([
+			'Loose.cbz',
+			'Series A/v01.cbz'
+		]);
+		expect(JSON.parse(String(requests.at(-1)!.init!.body))).toMatchObject({
+			op: 'choose',
+			service: 'dropbox',
+			picked: { files: 2, folders: ['/Comics/Series A'] }
+		});
+	});
+
+	it('brings in nothing for a service never signed in to', async () => {
+		answer = () => json({});
+		expect(await page.bringIn('onedrive', 'cloud')).toBe(true);
+		expect(told[0]).toEqual({ op: 'give', service: 'onedrive', files: [] });
+	});
+});

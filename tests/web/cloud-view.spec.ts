@@ -7,6 +7,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+	browseDetail,
+	browseTotal,
+	choosable,
 	copyFits,
 	cloudRowLine,
 	defaultWay,
@@ -241,5 +244,48 @@ describe('the callback address', () => {
 		w.storage.set(`${SIGNIN_KEY}st`, '{not json');
 		expect(answerCallback(w.win)).toBe(true);
 		expect(w.win.location.replaced).toBe('/');
+	});
+});
+
+describe('the browse screen’s words', () => {
+	const e = (name: string, o: { folder?: boolean; size?: number } = {}) => ({
+		id: name,
+		name,
+		folder: o.folder ?? false,
+		path: `/${name}`,
+		size: o.size ?? 0,
+		mtime: 0
+	});
+
+	it('says a folder plainly until listed, then what it holds', () => {
+		const f = e('Manga', { folder: true });
+		expect(browseDetail(f)).toBe('FOLDER');
+		expect(browseDetail(f, 'listing')).toBe('FOLDER · LISTING…');
+		expect(browseDetail(f, { files: 120, folders: 24, bytes: 31e9 })).toBe(
+			'FOLDER · 24 FOLDERS INSIDE · 31 GB'
+		);
+		expect(browseDetail(f, { files: 1, folders: 0, bytes: 3e8 })).toBe('FOLDER · 1 FILE · 300 MB');
+	});
+
+	it('says a file’s kind and size, or why it isn’t read', () => {
+		expect(browseDetail(e('v01.cbz', { size: 64e6 }))).toBe('CBZ · 64 MB');
+		expect(browseDetail(e('old.cbr'))).toBe('CBR · NOT READ YET');
+		expect(choosable(e('v01.epub'))).toBe(true);
+		expect(choosable(e('old.pdf'))).toBe(false);
+		expect(choosable(e('Any', { folder: true }))).toBe(true);
+	});
+
+	it('totals the foot', () => {
+		expect(browseTotal(0, 0, 0)).toBe('NOTHING CHOSEN YET');
+		expect(browseTotal(2, 0, 34.4e9)).toBe('2 FOLDERS · 34.4 GB');
+		expect(browseTotal(1, 1, 120e6)).toBe('1 FOLDER · 1 FILE · 120 MB');
+		expect(browseTotal(0, 3, 1e6)).toBe('3 FILES · 1 MB');
+	});
+
+	it('says files chosen on their own as files in SETTINGS', () => {
+		const a = answer({ service: 'dropbox', picked: { files: 2, folders: [] }, series: 2 });
+		expect(pickedLines(a).name).toBe('2 files');
+		const b = answer({ service: 'onedrive', picked: { files: 9, folders: ['/Books/Manga'] } });
+		expect(pickedLines(b)).toEqual({ name: '1 folder', meta: 'BOOKS/MANGA · 38 SERIES' });
 	});
 });
