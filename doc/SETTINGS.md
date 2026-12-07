@@ -200,6 +200,17 @@ REMOVE asks: keep its series (the default) or take them out, remembered by
 key so the same folder brings them back as they were. The files on the
 computer are never touched, and a copy in the browser is deleted.
 
+**Servers** (`#servers`, in every edition; [`OPDS.md`](OPDS.md), "SETTINGS"),
+after the folders, drawn by the page with no catalogue row
+(`src/routes/settings/ServerRows.svelte`). A row per OPDS server: its name, its
+address (a key in it by its last four), when it last answered, and SIGNED IN
+AS the name or BY THE KEY IN THE ADDRESS, never a password. CHANGE SIGN-IN
+(CHANGE ADDRESS for a key in the address) opens a form in the row and keeps
+nothing the server refuses. REMOVE opens a sheet: KEEP ITS n SERIES (the
+default) or TAKE THEM OUT TOO, remembered so that adding the server again
+brings them back. Under the rows, KEPT OFFLINE counts the books kept from
+servers and their size. + ADD A SERVER opens `/browse/server/add`.
+
 ## 06 — Catalogues
 
 TMDB's key, the AniList and MAL sign-ins, and Ranobe's row

@@ -1,0 +1,196 @@
+# A server of your own: OPDS catalogs
+
+Comics already kept on a NAS or a home server (Komga, Kavita, Calibre-Web, or anything else that publishes an OPDS catalog) can be read in tsundoku without copying them over. The reader adds the server once, by its address. From then on it appears in BROWSE like a source: its libraries, its series, and a search when the server has one. A series can be read from the server page by page, added to the library, and kept offline.
+
+This document covers the whole feature: adding a server, signing in, the server's page, a series, reading, keeping books offline, the library's series page, REMOVE, and GET STARTED. It covers each edition (the self-hosted app, the web edition and the phone's LOCAL). The design is the handoff `web-edition-opds` (25 boards, notes n1 to n6, and the owner's answers), in `~/projects/tsundoku-design/handoffs/web-edition-opds/`, with its brief at `~/projects/tsundoku-design/briefs/WEB-EDITION-OPDS.md`. Where this build departs from the boards, "Departures from the design" below says what differs and why.
+
+## The owner's answers this follows
+
+1. **A sign-in is asked for only on a 401.** It can be a name and password (HTTP Basic) or an API key. Kavita's address, which carries its key, needs no form at all.
+2. **A series is read from the server each time.** KEEP OFFLINE downloads it. A book the server sends only as a whole file is downloaded to be read, and stays kept.
+3. **The same series from another source stays apart.** Its page says SAME TITLE on the meta line. Nothing is merged.
+4. **Nothing is sent back to the server.** Reading progress stays in tsundoku (card c1229, "Sync reading progress back to an OPDS server", holds the follow-up). Two editions of a series are not joined either (card c1228).
+5. **The self-hosted app gets the same screens, without the fetcher's step.** Its FOUND says REACHED BY THIS COMPUTER.
+
+## Where it lives in the code
+
+| Where                                           | What                                                                                                   |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `src/lib/opds/address.ts`                       | Reading what the reader typed; the places servers keep their catalog; masking a key to its last four   |
+| `src/lib/opds/auth.ts`                          | The two ways to sign in, and the headers each sends                                                    |
+| `src/lib/opds/check.ts`                         | CHECK: https then http, the usual catalog paths, OPDS 2.0 first, a 401 as the sign-in's cue            |
+| `src/lib/opds/feed.ts`                          | Reading a 1.2 (Atom) or 2.0 (JSON) feed into one shape: navigation, books, groups                      |
+| `src/lib/opds/formats.ts`                       | What a book's files are, and how tsundoku reads it (`howRead`)                                         |
+| `src/lib/opds/tabs.ts`                          | The server page's tabs, from the root feed's well-known links                                          |
+| `src/lib/server/opds/servers.ts`                | The servers kept (`opds_servers`), their sign-in, kept and live addresses                              |
+| `src/lib/server/opds/client.ts`                 | Asking a server, with its sign-in sent to its own origin and nowhere else                              |
+| `src/lib/server/opds/add.ts`                    | ADD A SERVER's server half: CHECK, the held FOUND, CHANGE SIGN-IN and CHANGE ADDRESS                   |
+| `src/lib/server/opds/views.ts`                  | What BROWSE's server pages and SETTINGS' rows draw                                                     |
+| `src/lib/server/opds/library.ts`                | ADD: the series in the library, one entry per book (`opds_books`); SAME TITLE; the library page's view |
+| `src/lib/server/opds/read.ts`                   | Reading page by page (OPDS-PSE in 1.2, a page manifest in 2.0)                                         |
+| `src/lib/server/opds/keep.ts`                   | Keeping a book offline, one at a time or a whole series                                                |
+| `src/lib/server/opds/remove.ts`                 | REMOVE, keeping or taking out its series, and bringing them back                                       |
+| `src/routes/browse/server/`                     | ADD A SERVER (`add/`), a server's page (`[id]/`), a series on it (`[id]/series/`), BROWSE's rows       |
+| `src/routes/read/[entry]/download/`             | 00 — DOWNLOADING THE FILE, for a book sent whole                                                       |
+| `src/routes/settings/ServerRows.svelte`         | SETTINGS › 05 — LIBRARY's servers, CHANGE SIGN-IN, REMOVE                                              |
+| `src/routes/series/[id]/OpdsStrip.svelte`       | The library series page's READ FROM line and KEEP OFFLINE                                              |
+| `src/lib/components/start/ConnectServer.svelte` | GET STARTED's "OR · Connect a server of your own"                                                      |
+| `src/routes/api/opds/`                          | `where` (the address field's live line) and `[server]/image` (covers, asked with the sign-in)          |
+
+Two tables hold it (migration 87, `src/lib/server/db.ts`):
+
+- **`opds_servers`** holds one row per server: its name, its catalog address, the OPDS version, whether it streams pages, its sign-in (`none`, `basic` or `key`, with the secret), and when it last answered or failed.
+- **`opds_books`** holds one row per entry of a server's series: how its pages come (`pse`, `manifest`, or none), its page address and count, and its files as JSON.
+
+Migration 87 was the next free number when this branch was cut. Another branch that also takes 87 must be renumbered at integration.
+
+## Adding a server
+
+ADD A SERVER is `/browse/server/add`. It is reached from BROWSE's "+ ADD A SERVER" row, from SETTINGS' servers, and from GET STARTED (`?from=start`, which returns to `/start`).
+
+**The address.** A host and a port are enough (`nas.lan:25600`). tsundoku tries https first, then http. It then asks the places servers keep their catalog, newest first: `/opds/v2/catalog`, `/opds/v1.2/catalog`, `/api/opds` and `/opds`. A whole address is tried as typed first. Kavita's address carries its API key in the path; that key is shown everywhere by its last four (`••••c0de`), including in every link the server's feeds give, because the key is replaced by `{key}` in every address that is kept or sent to the page. As the reader types, `/api/opds/where` says where the host is: on the reader's own network, or on the internet.
+
+**The steps.** The web edition draws three steps:
+
+1. **01 ALLOW.** Only when the host is on the reader's own network. The fetcher must let the browser reach it. This step is folded into the button as "ALLOW AND CHECK →": the page calls `askToAllow` (`$lib/web/own-network.svelte`), then submits.
+2. **02 REACH.** The address.
+3. **03 READ.** FOUND.
+
+The self-hosted app and the phone's LOCAL reach the server themselves, so they draw two steps, without 01.
+
+**Signing in.** A sign-in is asked for only when the server answers 401. Komga and Calibre-Web send a 401 with a Basic challenge. The form has two tabs: NAME AND PASSWORD (sent as `Authorization: Basic`) and API KEY (sent as `X-API-Key`, which Komga reads). A refused sign-in keeps nothing and says REFUSED THIS NAME AND PASSWORD.
+
+**FOUND.** When the catalog answers, the page shows:
+
+- the name, which can be changed before adding;
+- REACHED BY THIS COMPUTER, in the self-hosted app;
+- how it is signed in: SIGNED IN AS the name, or SIGNED IN BY THE KEY IN THE ADDRESS;
+- the libraries, the series and SEARCH, as far as the feed says.
+
+The password is never shown again. What CHECK found is held on the server for ten minutes under a random ticket, and ADD THE SERVER → sends only the ticket, never the password a second time. When the ticket has gone, CHECK must be run again.
+
+**Adding a server already held once.** When a server whose series were taken out is added again, those series come back as they were (see "REMOVE").
+
+## Through the fetcher
+
+In the web edition, every request to a server goes through the fetcher, the browser extension that lets the page reach what a browser would refuse. This was checked before the screens were built: the fetcher passes `Authorization` and `X-API-Key` through to the server unchanged. A 401 with a Basic challenge reaches the page as a plain 401; it does not open the browser's own password dialog. No change to the fetcher was needed. `fetcher/test/browsers.e2e.ts` asserts both, in Chromium and Firefox.
+
+## A server reads as a source
+
+A server's page is `/browse/server/<id>`, and BROWSE lists the servers first, as **01 — YOUR SERVERS**. That section is always drawn, with "+ ADD A SERVER" as its last row, so the sections after it are numbered from 02.
+
+- **The tabs.** They come from the root feed's well-known links, read by their titles: Komga's "Keep Reading", Kavita's "On Deck", Calibre-Web's "Latest books", "Recently Added", "All series" and "Series". A server with none of them has HOME alone. SEARCH appears when the server publishes OpenSearch or a search template.
+- **HOME.** It draws the root's groups (OPDS 2.0) as cover grids with ALL →. A 1.2 server's first tab is drawn the same way. The root's other links follow as ruled rows with their counts.
+- **A feed.** A feed of links is drawn as rows, and a feed of books as the cover grid. A feed of books only, reached from a row (one series in a library's list), goes straight to that series' page. MORE ↓ loads the feed's next page and counts what is loaded so far, never a total the feed doesn't give.
+- **A tile.** It shows the cover (asked through `/api/opds/<id>/image` with the sign-in), the volume, the format, NOT READ YET where tsundoku can't read it, and IN LIBRARY for a series already added. Hidden series are left out in SQL outside reveal.
+
+**A server away from home.** When it doesn't answer, its page waits with a band: "<name> ISN'T ANSWERING" and TRY AGAIN. When its sign-in is refused, the band offers CHANGE SIGN-IN instead. Nothing is marked gone, and its series stay in the library.
+
+## A series from a server
+
+The series page is `/browse/server/<id>/series?feed=…`. It has:
+
+- the cover and the name, with A SERIES ON THE SERVER;
+- the book count;
+- SAME TITLE, when another source holds a series by this title;
+- **+ ADD TO LIBRARY**, or IN LIBRARY → once it is there;
+- **01 — BOOKS**: a row per book, with its format, its size and how it reads here.
+
+How a book reads here (the handoff's note n4):
+
+- **PAGES FROM THE SERVER.** The server streams pages (OPDS-PSE, or a 2.0 page manifest), so any comic reads page by page, whatever its file. A CBR or a PDF pictured page by page says so ("A CBR READS HERE").
+- **DOWNLOADED FIRST.** The server only sends whole files, and the file is a CBZ. When a book comes in two formats, the CBZ is the one read ("THE CBZ IS READ").
+- **NOT READ YET.** A whole file tsundoku can't open yet (a CBR or PDF sent whole, an EPUB). The book is listed, never left out, and has no READ.
+
+**ADD** keeps the series and its place on the server: one entry per book, nothing downloaded. Its key is `opds:<the feed's kept address>` and a book's is `<series key>#<book id>`, so the series is found again whichever server holding it is added. **READ** before ADD writes a browsing record, as a source's preview does, and ADD after it promotes the same series.
+
+## Reading
+
+A book streamed by page opens in the ordinary reader. Its manifest version starts `online-`, so the page route never caches it, and each page passes through on its way (`src/lib/server/pages/online.ts` asks `opdsReadsOnline` first). Komga counts pages from 1, and tsundoku from 0; `read.ts` turns one into the other.
+
+### A book sent whole
+
+READ on a book the server sends only whole opens **00 — DOWNLOADING THE FILE** at `/read/<entry>/download`. It shows how far the download has got and a CANCEL button, and the reader opens by itself once the book is kept. The file comes in 8 MB `Range` pieces, so a large file never crosses the fetcher as one message (Chromium caps one at 64 MB). It is written beside the target as `.partial` and renamed when complete. A book bigger than the room left (the browser's share in the web edition, the disk elsewhere) is refused before anything is written: TOO BIG FOR THIS BROWSER'S SHARE. A failed or cancelled download keeps nothing and offers DOWNLOAD AGAIN.
+
+## Kept offline
+
+Kept books are written to `<library>/OPDS/<series>/<entry>.cbz`, a folder no scan reads. The entry becomes available and is then read like any file, with or without the server. A book streamed by page is kept by fetching its pages and zipping them into a CBZ.
+
+**KEEP OFFLINE** on a series keeps every book the server serves that has no file here. It runs one book after another, so a long series never opens fifty downloads at once. A book that fails, or is too big, is passed over and the rest go on. While it runs, the page says KEEPING BOOK n OF m, with CANCEL. SETTINGS shows how much is kept in all (KEPT OFFLINE · n BOOKS · size).
+
+## In the library
+
+The library's series page (`/series/<id>`) treats a server's series as read from the server:
+
+- Its rows without a file say ONLINE, and a tap reads them from the server.
+- A book sent whole is the exception: a tap on its row starts its download and opens 00 — DOWNLOADING THE FILE.
+- A line above the list says READ FROM <server>, how many books are kept offline out of how many, and offers KEEP OFFLINE.
+- When the server has been removed with its series kept, the line says so; what is kept still reads.
+
+The library page doesn't ask the server anything when it opens, so it has no away band. The reader says when the server doesn't answer.
+
+## SETTINGS
+
+SETTINGS › 05 — LIBRARY lists the servers after the folders, at `#servers`. Each row has:
+
+- the name, the address (a key shown by its last four), when it last answered, and who it is signed in as (never a password);
+- **CHANGE SIGN-IN**, or CHANGE ADDRESS for a server whose key is in its address. It opens a form inline, with CHECK AND SAVE. The server checks the new sign-in first, and nothing it refuses is kept.
+- **REMOVE**, which opens a sheet, described below.
+
+## REMOVE
+
+REMOVE opens a sheet: "Remove <name> from tsundoku?". It offers two choices:
+
+- **KEEP ITS n SERIES · THE DEFAULT.** The series stay, with what was read, the ratings and the shelves, as a folder's REMOVE keeps its series. Kept books still read. The others wait for a server holding them to be added again.
+- **TAKE THEM OUT TOO.** The series are deleted, and their kept files go with them. Each series is first remembered in `remembered_series`, the same memory a source's take-out writes, with whether it was in the library or only a browsing record (READ without ADD).
+
+The sign-in is deleted either way, and nothing on the server is touched. When a server is added again, every remembered `opds:` series it holds is written again and restored from that memory (`bringBack`), in the background after ADD THE SERVER. A browsing record comes back as a record, never into the library.
+
+## GET STARTED
+
+GET STARTED's 01 ("your library") offers, under the folder, **OR · Connect a server of your own**. It lists the kinds (KOMGA · KAVITA · CALIBRE-WEB · ANY OPDS) and CONNECT A SERVER →. In the web edition it also says which reach needs the fetcher. Either a folder or a server ticks 01: `StartFacts.servers` counts the servers added. A server's series counts as the library's own, never as a find on the web, so it ticks 01 and not 06. The phone's LOCAL shows the same block under what it reads.
+
+## Editions
+
+- **The self-hosted app.** All of the above, without the fetcher's step. FOUND says REACHED BY THIS COMPUTER.
+- **The web edition.** All of the above. A server on the reader's own network needs the fetcher's ALLOW, folded into "ALLOW AND CHECK →". Without the fetcher, the page says the fetcher is missing.
+- **The phone's LOCAL edition.** It gets OPDS too, decided while building this. Its server is the phone itself, so it reaches a server on the home Wi-Fi directly, with no fetcher step, as the self-hosted app does. Its GET STARTED shows the block with the phone's own line.
+
+BROWSE itself is still engine-only (it is a 404 without the engine, as before). The server pages (`/browse/server/…`) work in every edition, whatever backend serves downloads.
+
+## Departures from the design
+
+Where the boards and the repository disagree, the repository wins. These are the places this build departs, and why:
+
+- **No PIN on a server's row in BROWSE.** BROWSE's pins are a source's: they are keyed by an extension's id and kept in the engine's settings. A server is not an extension, and pinning one would need a second pin store. The server rows sit at the top of BROWSE anyway.
+- **RECENT doesn't list servers.** RECENT is built from the engine's history of sources opened. Opening a server writes no such row.
+- **No A–Z letter strip on a server's HOME.** A feed gives no index of its titles, and building one would mean walking every page of the feed.
+- **EPUB is NOT READ YET.** The boards read an EPUB sent whole in the text reader. Reading one kept from a server needs the text reader to take a downloaded book rather than a file from a scan, which is left for a follow-up. The book is listed, never hidden.
+- **BROWSE stays engine-only.** A build without the engine still 404s on BROWSE, as it did. The server pages don't depend on the engine and can be reached from SETTINGS and GET STARTED.
+- **GET THE FETCHER → links to nothing new.** There is no install page in the repo to link to, so the band only says the fetcher is missing.
+- **The ADDED band sits on the server's series page,** not on the library's: ADD keeps the reader where they were, with OPEN →.
+- **A library series' rows say ONLINE, not "ON <server>".** The row and its words are the series page's shared EntryList's, used by sources too. The server's name is on the READ FROM line above the list.
+- **YOUR SERVERS is always drawn** and renumbers BROWSE's sections (PINNED is 02, RECENT and the kinds after it). The BROWSE and TV specs that named a section by number were updated.
+- **The download page is `/read/<entry>/download`,** beside the reader it opens into, rather than a sheet over the series page. It survives a reload, and the reader's dark tokens are pinned on it as on the reader.
+- **FOUND doesn't count BOOKS.** A catalog's root says how many libraries and series it has, at most. Counting books would mean walking every series.
+- **The library's series page has no away band.** It never asks the server when it opens (see "In the library").
+
+## What is not done
+
+- **The web edition's own end-to-end walk** (ALLOW through the development fetcher, then the sign-in, with the fake server) is not written. The fetcher's Authorization pass-through is tested in `fetcher/test/browsers.e2e.ts`, and the screens are tested in the self-hosted build (`tests/browse-opds.e2e.ts`). See "Tests".
+- **EPUB from a server** (see Departures).
+- **A book from a 1.2 list opens as a series of one.** Only Komga's OPDS 2.0 feed links a book to its series (`metadata.belongsTo.series`). Komga's 1.2 lists (On Deck, Keep Reading, Latest books) and Kavita's chapter entries carry no series link: the series is only in Komga's title (`<series> <n>: <title>`). Calibre-Web puts it only in the entry's content (`SERIES: <name> [<index>]`). A tile from such a list opens a page holding that one book. Reading the series from the title or content text would join them, which is left for a follow-up. Kavita's own lists are of series, so they are not affected.
+- **A book listed NOT READ YET still says ONLINE on the library's series page.** The page's rows take one READ ONLINE answer for the whole series, as a source's do, so a CBR or PDF a server sends only whole is drawn as ONLINE there, and opening it fails. The server's own series page lists it correctly as NOT READ YET. A per-row answer needs a change to the shared entry list.
+- **GET STARTED's block has no end-to-end test of its own.** Its facts are tested (`tests/opds-flow-db.spec.ts`, `tests/start-domain.spec.ts`) and its way back (`?from=start` returns to `/start`) is walked in `tests/browse-opds.e2e.ts`.
+- **Progress sync back to the server** (card c1229) and **joining editions** (card c1228), by the owner's answer 4.
+
+## Tests
+
+- **`tests/opds-domain.spec.ts`**: the pure half. It covers reading an address, CHECK against the fake servers, both feed versions, formats, and the tabs.
+- **`tests/opds-library-db.spec.ts`**: the servers kept; the sign-in sent to its own origin only; ADD; reading over PSE and a manifest; keeping a book (streamed, and sent whole in pieces); too big, CANCEL; SAME TITLE; covers.
+- **`tests/opds-flow-db.spec.ts`**: the screens' server half. It covers CHECK and the held ticket, the key masked in every address FOUND shows, CHANGE SIGN-IN refused, a server's page and a series (hidden kept out), REMOVE keeping or taking out and bringing back, KEEP OFFLINE on a series and CANCEL, and GET STARTED's facts.
+- **`tests/browse-opds.e2e.ts`** (the `browse` project): the screens in the self-hosted build. It covers adding Komga with the sign-in asked only after the 401, Kavita's key never in the page or a link, ADD and READ page by page with the sign-in on every page request, Calibre-Web's whole file downloaded and then read, a server away with TRY AGAIN, and SETTINGS' row and REMOVE. Then, from the library's series page: READ FROM the server, its rows ONLINE, KEEP OFFLINE keeping all three books, and a whole-file book's row downloading it before the reader opens, after an ADD from GET STARTED that returns to `/start`. Its last step resets the fake engine, because SETTINGS asks the engine what it can do, and the next file reads the engine's calls as its own.
+- **`tests/browse-server-add-frame.e2e.ts`, `browse-server-frame.e2e.ts`, `browse-server-series-frame.e2e.ts`**: generated by `gen-conformance` from the boards Add-Address, Server-Landscape and Series-Tablet (maps in `temp/design/`, untracked). They pin the frame and the measurements of ADD A SERVER, a server's page and a series on it. The server pages are measured against **Frame Shelf**, a fake Kavita that `tests/browse-setup.ts` starts and adds as server 900 before any spec runs; `browse-opds.e2e.ts` removes every server but that one. Regions a self-hosted page doesn't draw (step 01, the fetcher's) or that need a typed address (the live WHERE line) are left out of the maps.
+- **`fetcher/test/browsers.e2e.ts`**: the fetcher passes `Authorization` and `X-API-Key`, and a 401 Basic challenge reaches the page without a browser dialog.
+
+The fake servers (`tests/helpers/opds-server.ts`) speak as Komga (OPDS 2.0, Basic sign-in), Kavita (1.2 with PSE, its key in the address) and Calibre-Web (1.2, whole files only, Basic sign-in, a search template), with invented titles only. They support `Range`, record every request with its headers, and can be taken down (`setDown`) to test a server away.

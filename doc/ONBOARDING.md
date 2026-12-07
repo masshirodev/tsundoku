@@ -278,6 +278,27 @@ its GET STARTED is its own (the handoff `web-edition-folder`'s note n1;
 `tests/start-domain.spec.ts` ("the web edition's steps") and
 `tests/i18n-domain.spec.ts` hold the variant, in English and Portuguese.
 
+## A server of your own
+
+01's body, in the self-hosted app and the web edition, ends with **OR · Connect
+a server of your own** (`src/lib/components/start/ConnectServer.svelte`; the
+handoff `web-edition-opds`, boards Main and Start-Phone; [`OPDS.md`](OPDS.md),
+"GET STARTED"): the kinds (KOMGA · KAVITA · CALIBRE-WEB · ANY OPDS), a
+sentence on what it does, and CONNECT A SERVER → to
+`/browse/server/add?from=start`, which comes back here once the server is
+added. The web edition adds two lines on reach: a server on your own network
+needs the fetcher; one on the internet over https, the fetcher most often.
+
+**Either way ticks 01.** `StartFacts.servers` counts the servers added, and
+01 is done on `series > 0 || servers > 0`, its meta `DONE · 1 SERVER` when
+only a server did it. A series ADD made from a server is the reader's own
+library, not a find on the web: `fromSource` leaves `opds:` keys out, so it
+counts toward 01's series and never ticks 06.
+
+This phone's own library (below) shows the same block under what it reads,
+with the phone's line: it reads the catalog page by page, with nothing copied
+to the phone.
+
 ## This phone's own library
 
 Inside the phone and tablet app, the web edition is LOCAL, THIS PHONE's own

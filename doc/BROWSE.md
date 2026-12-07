@@ -12,8 +12,10 @@ repositories that supply the sources, and each source's settings.
 SOURCES ("/ search every source", or "/ search the 6 pinned sources" once any
 are pinned), and EXTENSIONS over its count of updates
 waiting (MANAGE when there are none, rather than "0 UPDATES"), as QUEUE counts
-chapters. Then the sources, one list with the kinds as sections: **01 —
-PINNED** when anything is (what a search of the sources asks by default,
+chapters. First **01 — YOUR SERVERS**, the reader's own OPDS servers
+(Komga, Kavita, Calibre-Web), always drawn, with + ADD A SERVER as its last
+row ([`OPDS.md`](OPDS.md), "A server reads as a source"). Then the sources,
+one list with the kinds as sections: **02 — PINNED** when anything is (what a search of the sources asks by default,
 c1142; _A SEARCH ASKS THESE · 6_), then **RECENT** (the last four browsed, any
 kind, "MANGA · EN · BROWSED 2 H AGO"), then **MANGA**, **ANIME** and
 **NOVELS**, a section only where it has a source. A pinned source stays in its

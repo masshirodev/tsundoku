@@ -757,6 +757,13 @@ test aims at. How the reader adds to the list is "Asking the reader", below;
 the options page shows it, and keeps beside it where each entry came from
 (`allowedHostsMeta`: `asked` or `hand`, and when).
 
+An OPDS server the reader adds themselves (Komga on a NAS) is the one fetch
+here that _is_ meant for the reader's own network. Adding it asks the fetcher
+to ALLOW its host first, folded into ALLOW AND CHECK →, and every request to
+it carries its sign-in, which the fetcher passes through unchanged
+(`Authorization`, `X-API-Key`; a 401 reaches the page with no browser dialog).
+[`OPDS.md`](OPDS.md), "Adding a server" and "Through the fetcher".
+
 #### Asking the reader
 
 A refusal is only met by a reader who keeps something on their own network,
