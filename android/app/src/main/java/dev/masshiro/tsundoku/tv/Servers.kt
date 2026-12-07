@@ -12,8 +12,23 @@ package dev.masshiro.tsundoku.tv
  * from the single `address` older versions of this app kept, and the launch choice
  * without an Android runtime. The activity and the bridge share one instance
  * over the `pairing` SharedPreferences.
+ *
+ * **LOCAL** (doc/ANDROID.md, "This phone's own library"), on the phone and
+ * tablet app only: the web edition the app serves at its own [local] origin,
+ * THIS PHONE on screen. It is not a line of the list. It has no address to
+ * probe, move or forget, no paired cookie and no launcher shortcut, so it is
+ * kept under its own key ([KEY_LOCAL]) and [all], [others], [add], [forget],
+ * [move] and [named] never see it. What it does share with the computers is
+ * being opened, renamed, found and launched: [opened], [rename], [find] and
+ * [lastUsed] take it like any server, and [toJson] lists it first for a page
+ * that asks for it. With [local] null (the TV) there is none.
  */
-class Servers(private val kv: KeyValue, private val clock: () -> Long = System::currentTimeMillis) {
+class Servers(
+	private val kv: KeyValue,
+	/** LOCAL's origin on the phone and tablet app (LocalSite.ORIGIN); null on the TV. */
+	val local: String? = null,
+	private val clock: () -> Long = System::currentTimeMillis
+) {
 	/** The storage the list lives in: SharedPreferences on the TV, a map in the tests. */
 	interface KeyValue {
 		fun get(key: String): String?
@@ -50,6 +65,13 @@ class Servers(private val kv: KeyValue, private val clock: () -> Long = System::
 		 * first screen.
 		 */
 		const val KEY_ADDRESS = "address"
+
+		/**
+		 * LOCAL's own line: the device's name for it, when its library last
+		 * opened, and what it last said it holds (series, bytes; -1 before it
+		 * has said). Never in [KEY_SERVERS].
+		 */
+		const val KEY_LOCAL = "local"
 
 		/** A rename longer than a row can show is still kept whole up to this. */
 		const val MAX_NAME = 60
@@ -185,13 +207,81 @@ class Servers(private val kv: KeyValue, private val clock: () -> Long = System::
 		return list.sortedWith(compareByDescending<Server> { it.opened }.thenByDescending { it.added })
 	}
 
-	/** The server launch opens: the last used. Null: nothing is paired (the first screen). */
-	@Synchronized
-	fun lastUsed(): Server? = all().firstOrNull()
+	/** What LOCAL last said it holds: its series and its bytes on the device, -1 before it said. */
+	data class Holds(val series: Long = -1, val bytes: Long = -1)
 
+	/** LOCAL's stored line, read; a missing or broken one is LOCAL never opened nor renamed. */
+	private data class LocalLine(val tvName: String = "", val opened: Long = 0, val holds: Holds = Holds())
+
+	private fun localLine(): LocalLine {
+		val f = fields(kv.get(KEY_LOCAL) ?: return LocalLine())
+		return LocalLine(
+			tvName = f.getOrNull(0).orEmpty(),
+			opened = f.getOrNull(1)?.toLongOrNull() ?: 0,
+			holds = Holds(f.getOrNull(2)?.toLongOrNull() ?: -1, f.getOrNull(3)?.toLongOrNull() ?: -1)
+		)
+	}
+
+	private fun saveLocal(line: LocalLine) {
+		kv.put(
+			KEY_LOCAL,
+			listOf(line.tvName, line.opened.toString(), line.holds.series.toString(), line.holds.bytes.toString())
+				.joinToString("\t", transform = ::escape)
+		)
+	}
+
+	/**
+	 * LOCAL as a server: its origin, the device's name for it, when it last
+	 * opened. Its `shown` is that name alone, "" when it has none: THIS PHONE
+	 * or THIS TABLET, in the page's language, is the page's to write (it knows
+	 * its width and its locale; this store knows neither). Null on the TV.
+	 */
+	@Synchronized
+	fun local(): Server? {
+		val origin = local ?: return null
+		val line = localLine()
+		return Server(origin = origin, tvName = line.tvName, opened = line.opened)
+	}
+
+	/** What LOCAL holds, as its own page last said. */
+	@Synchronized
+	fun holds(): Holds = if (local == null) Holds() else localLine().holds
+
+	/** Whether [origin] is LOCAL's. */
+	fun isLocal(origin: String?): Boolean = local != null && Address.originOf(origin) == local
+
+	/**
+	 * LOCAL's own page says what it holds (the library's layout, on each
+	 * load). True when that changed anything.
+	 */
+	@Synchronized
+	fun held(series: Long, bytes: Long): Boolean {
+		if (local == null) return false
+		val line = localLine()
+		val now = Holds(series.coerceAtLeast(-1), bytes.coerceAtLeast(-1))
+		if (line.holds == now) return false
+		saveLocal(line.copy(holds = now))
+		return true
+	}
+
+	/**
+	 * The library launch opens: the last used, LOCAL included. Null: nothing
+	 * is paired and LOCAL was never opened (the first screen). LOCAL wins only
+	 * by having been opened later; one never opened loses to any computer,
+	 * even one added and not opened yet, as launch did before LOCAL.
+	 */
+	@Synchronized
+	fun lastUsed(): Server? {
+		val computer = all().firstOrNull()
+		val here = local()?.takeIf { it.opened > 0 } ?: return computer
+		return if (computer == null || here.opened > computer.opened) here else computer
+	}
+
+	/** A known server by its origin, LOCAL included: what the bridge's guard and `open` ask. */
 	@Synchronized
 	fun find(origin: String): Server? {
 		val clean = Address.originOf(origin) ?: return null
+		if (clean == local) return local()
 		return all().firstOrNull { it.origin == clean }
 	}
 
@@ -211,23 +301,43 @@ class Servers(private val kv: KeyValue, private val clock: () -> Long = System::
 	@Synchronized
 	fun add(origin: String): Boolean {
 		val clean = Address.originOf(origin) ?: return false
+		// LOCAL is never a line of the list: it has no address to pair with.
+		if (clean == local) return false
 		val list = all()
 		if (list.any { it.origin == clean }) return false
 		save(list + Server(origin = clean, added = clock()))
 		return true
 	}
 
-	/** Its library opened: it is the one in use now, and on the next launch. */
+	/** Its library opened: it is the one in use now, and on the next launch. LOCAL too. */
 	@Synchronized
-	fun opened(origin: String) = update(origin) { it.copy(opened = clock()) }
+	fun opened(origin: String): Boolean {
+		if (isLocal(origin)) {
+			saveLocal(localLine().copy(opened = clock()))
+			return true
+		}
+		return update(origin) { it.copy(opened = clock()) }
+	}
 
 	/** What the server calls itself (the paired page, or the library's own page saying it). */
 	@Synchronized
 	fun named(origin: String, name: String) = update(origin) { it.copy(name = cleanName(name).uppercase()) }
 
-	/** The TV's name for it; empty gives the server's own name back. Kept on the TV only. */
+	/**
+	 * The TV's name for it; empty gives the server's own name back (LOCAL's:
+	 * THIS PHONE again). Kept on the device only.
+	 */
 	@Synchronized
-	fun rename(origin: String, tvName: String) = update(origin) { it.copy(tvName = cleanName(tvName)) }
+	fun rename(origin: String, tvName: String): Boolean {
+		if (isLocal(origin)) {
+			val line = localLine()
+			val name = cleanName(tvName)
+			if (line.tvName == name) return false
+			saveLocal(line.copy(tvName = name))
+			return true
+		}
+		return update(origin) { it.copy(tvName = cleanName(tvName)) }
+	}
 
 	/** Removes it. The caller clears its cookies (the WebView's, not this store's). */
 	@Synchronized
@@ -251,6 +361,8 @@ class Servers(private val kv: KeyValue, private val clock: () -> Long = System::
 		val old = Address.originOf(from) ?: return false
 		val new = Address.originOf(to) ?: return false
 		if (old == new) return false
+		// A computer never takes LOCAL's origin, and LOCAL has no address to change.
+		if (old == local || new == local) return false
 		val list = all()
 		val was = list.firstOrNull { it.origin == old } ?: return false
 		val there = list.firstOrNull { it.origin == new }
@@ -266,12 +378,24 @@ class Servers(private val kv: KeyValue, private val clock: () -> Long = System::
 		return true
 	}
 
-	/** The list as the pages read it (`window.TsundokuTV.servers()`), the one in use first. */
+	/**
+	 * The list as the pages read it (`window.TsundokuTV.servers()`), the one in
+	 * use first.
+	 *
+	 * [withLocal] is a page that asks for LOCAL (`servers('local')`, this
+	 * app's pages and a computer's from c1195 on): LOCAL is then the first
+	 * entry, always, whichever is in use (doc/ANDROID.md, "Servers"), marked
+	 * `"local": true`, with what it holds and the device's [free] bytes, and
+	 * `inUse` is the newest opened of all of them. A page that does not ask
+	 * (a computer serving an older web app) gets the list exactly as before
+	 * LOCAL: it would probe LOCAL's address and offer to FORGET it.
+	 */
 	@Synchronized
-	fun toJson(): String {
+	fun toJson(withLocal: Boolean = false, free: Long = -1): String {
 		val list = all()
-		val inUse = list.firstOrNull()?.origin
-		return list.joinToString(",", "[", "]") {
+		val here = if (withLocal) local() else null
+		val inUse = (if (here != null) lastUsed() else list.firstOrNull())?.origin
+		val rows = list.map {
 			"{" +
 				"\"origin\":${json(it.origin)}," +
 				"\"name\":${json(it.name)}," +
@@ -281,6 +405,23 @@ class Servers(private val kv: KeyValue, private val clock: () -> Long = System::
 				"\"inUse\":${it.origin == inUse}" +
 				"}"
 		}
+		val first =
+			here?.let {
+				val holds = holds()
+				"{" +
+					"\"origin\":${json(it.origin)}," +
+					"\"name\":\"\"," +
+					"\"tvName\":${json(it.tvName)}," +
+					"\"shown\":${json(it.tvName)}," +
+					"\"opened\":${it.opened}," +
+					"\"inUse\":${it.origin == inUse}," +
+					"\"local\":true," +
+					"\"series\":${holds.series}," +
+					"\"bytes\":${holds.bytes}," +
+					"\"free\":$free" +
+					"}"
+			}
+		return (listOfNotNull(first) + rows).joinToString(",", "[", "]")
 	}
 
 	private fun update(origin: String, change: (Server) -> Server): Boolean {

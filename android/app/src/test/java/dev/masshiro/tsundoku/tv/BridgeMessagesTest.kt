@@ -138,7 +138,8 @@ class BridgeMessagesTest {
 
 	private class World(form: Form) {
 		val store = Store()
-		val servers = Servers(store) { 1_000L }
+		// A phone has LOCAL, as the phone and tablet app does; a TV has none.
+		val servers = Servers(store, if (form == Form.MOBILE) "https://local.tsundoku.invalid" else null) { 1_000L }
 		val updates = Updates()
 		val host = Host(updates)
 		val io = Held()
@@ -189,6 +190,7 @@ class BridgeMessagesTest {
 			"remembered" to emptyList(),
 			"rename" to listOf(home, "Living room"),
 			"named" to listOf(home, "EVIL"),
+			"holds" to listOf("https://local.tsundoku.invalid", "3", "4096"),
 			"addServer" to emptyList(),
 			"renameServer" to listOf(home),
 			"form" to emptyList(),

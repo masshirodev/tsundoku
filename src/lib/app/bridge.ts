@@ -74,6 +74,13 @@ function shape(): Shape {
 /** True when the page is inside the app, whichever shape its bridge has. */
 export const hasBridge = (): boolean => shape() !== null;
 
+/**
+ * Which shape the bridge has: the message transport, the old JavaScript
+ * interface, or none. A caller needs it only where the two differ in what
+ * an older APK answers (`readServers`, src/lib/app/servers.ts).
+ */
+export const bridgeKind = (): 'message' | 'legacy' | null => shape()?.kind ?? null;
+
 /** The answers still awaited, by id; one listener per channel. */
 const waiting = new Map<number, (value: string | null) => void>();
 let nextId = 1;

@@ -35,6 +35,7 @@
 	import SeriesOutline from './series/[id]/SeriesOutline.svelte';
 	import { followSurface } from '$lib/app/surface';
 	import { hasBridge, send as sendToApp } from '$lib/app/bridge';
+	import { tellHolds } from '$lib/app/local-holds';
 	import { appUpdater } from '$lib/app/update.svelte';
 	import { offline } from '$lib/offline.svelte';
 	import { flushHighlights } from '$lib/cache/pending-highlights';
@@ -99,6 +100,14 @@
 	// a name, and only a page inside the app tells it (src/lib/app/bridge.ts).
 	onMount(() => {
 		if (data.computer && hasBridge()) sendToApp('named', location.origin, data.computer);
+	});
+
+	// LOCAL, the web edition inside the phone app, has no name to say: it says
+	// what it holds instead, for its SERVERS row (src/lib/app/local-holds.ts).
+	// Read on every count the library shows, so the row follows what is added.
+	const allCount = $derived(data.shelves.find((s) => s.key === 'all')?.count ?? null);
+	$effect(() => {
+		if (__WEB_EDITION__ && allCount !== null) void tellHolds(allCount);
 	});
 
 	// The phone app's camera band takes the page's colour, dark or light, and

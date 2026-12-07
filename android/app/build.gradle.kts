@@ -96,8 +96,9 @@ android {
 	}
 
 	buildTypes {
-		// Spike (c1190): a debug build installs beside the released app (same
-		// application id, another signature) instead of refusing to.
+		// A debug build installs beside the released app (same application id,
+		// another signature) instead of refusing to. The suffix is the spike's
+		// (c1190) and is kept so a device that has one keeps its library.
 		debug {
 			applicationIdSuffix = ".spike"
 		}

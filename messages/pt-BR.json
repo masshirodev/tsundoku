@@ -358,6 +358,37 @@
 	"tv_servers_forget_devices": "O COMPUTADOR LISTA ESTA TV EM 08 — DISPOSITIVOS ATÉ ELA SER DESCONECTADA LÁ",
 	"tv_servers_keep": "MANTER",
 	"tv_servers_forget_name": "ESQUECER {name}",
+	"servers_hint_touch": "TOQUE ABRE · SEGURE PARA AS OPÇÕES",
+	"local_this_phone": "ESTE CELULAR",
+	"local_this_tablet": "ESTE TABLET",
+	"local_cell_on": "NESTE",
+	"local_cell_tablet": "TABLET",
+	"local_add_computer": "{n} · ADICIONAR UM COMPUTADOR",
+	"local_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE",
+				"countPlural=*": "{n} SÉRIES"
+			}
+		}
+	],
+	"local_not_opened": "AINDA NÃO ABERTO",
+	"local_nothing_yet": "NADA AQUI AINDA",
+	"local_nothing_short": "NADA AINDA",
+	"local_where": "ONDE",
+	"local_on_phone": "NESTE CELULAR",
+	"local_on_tablet": "NESTE TABLET",
+	"local_not_renamed": "SEM NOME PRÓPRIO",
+	"local_its_own": "DELE MESMO",
+	"local_space": "ESPAÇO",
+	"local_free_phone": "{size} LIVRES NO CELULAR",
+	"local_free_tablet": "{size} LIVRES NO TABLET",
+	"local_free_space": "LIBERAR ESPAÇO",
+	"local_not_yet": "AINDA NÃO",
+	"local_no_forget_phone": "SEM ESQUECER: A BIBLIOTECA DESTE CELULAR ESTÁ SEMPRE AQUI",
+	"local_no_forget_tablet": "SEM ESQUECER: A BIBLIOTECA DESTE TABLET ESTÁ SEMPRE AQUI",
 	"band_dismiss": "Dispensar este aviso",
 	"chrome_close": "Fechar",
 	"chrome_cancel": "CANCELAR",

@@ -88,10 +88,12 @@ export const load: LayoutServerLoad = async ({ cookies, locals, depends, request
 	// The app's name for this computer: what /pair/tv calls it, said
 	// to the app's bridge by the layout so a server paired before the list
 	// existed gets its name too. Only the app is told, on a TV or a phone:
-	// it is the only reader.
-	const computer = isTsundokuApp(request.headers.get('user-agent') ?? '')
-		? (hostname() || 'computer').toUpperCase()
-		: null;
+	// it is the only reader. The web edition is no computer: inside the app
+	// it is LOCAL, which the page names (THIS PHONE), never the server.
+	const computer =
+		!__WEB_EDITION__ && isTsundokuApp(request.headers.get('user-agent') ?? '')
+			? (hostname() || 'computer').toUpperCase()
+			: null;
 	return {
 		reveal,
 		incognito: isIncognito(cookies),

@@ -14,19 +14,6 @@
 			android:name=".MainActivity"
 			android:windowSoftInputMode="adjustResize"
 			tools:node="merge" />
-		<!-- Spike (c1190, doc/ANDROID-EDITION.md): the web edition inside the
-		     app, with no computer. A launcher entry of its own beside the app's. -->
-		<activity
-			android:name=".LocalActivity"
-			android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
-			android:exported="true"
-			android:label="tsundoku local"
-			android:windowSoftInputMode="adjustResize">
-			<intent-filter>
-				<action android:name="android.intent.action.MAIN" />
-				<category android:name="android.intent.category.LAUNCHER" />
-			</intent-filter>
-		</activity>
 	</application>
 
 </manifest>

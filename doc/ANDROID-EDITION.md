@@ -1,7 +1,12 @@
-# The Android edition (planned)
+# The Android edition (in progress)
 
-**Nothing here is built into the app yet. A spike has proven the plan on an
-emulator and on the Galaxy Z Fold6; the Pad 5 is still to try.** This document is the plan
+**The first slice is built: THIS PHONE in SERVERS (c1195, 2026-12-07), on
+top of the spike's engine, which merged with it.** The phone and tablet app
+now has its own library, LOCAL, as the first row of SERVERS
+([`ANDROID.md`](ANDROID.md), "This phone's own library"); downloads to real
+files, novels, anime and a release with it are still to come ("The order,
+after the spike", below). The spike proved the plan on an emulator and on the
+Galaxy Z Fold6; the Pad 5 is still to try. This document is the plan
 for turning the phone and tablet app into a self-contained reader in the way
 Mihon is one: the library on the phone, extensions running on the phone, and
 no computer needed. Today the app is a WebView around a server somewhere else
@@ -182,8 +187,11 @@ phone's library its own, or the computer's?"): the app stays a wrapper as
 well. SERVERS lists the computers it knows plus a **LOCAL** entry, selected
 by default, which is the phone's own library (way 1 below); a server is a
 computer's library, as today. Sync (way 2) is not decided and is not needed
-for this. What LOCAL looks like in SERVERS and in the bar's server cell is a
-design question for the brief. The three ways that were weighed:
+for this. What LOCAL looks like in SERVERS and in the bar's server cell was
+designed in the `android-local` handoff and built in c1195 ([`ANDROID.md`](ANDROID.md),
+"This phone's own library"). LOCAL is not opened on a first start yet: an
+install with no computer still shows the first screen, and opening LOCAL
+there is a later slice. The three ways that were weighed:
 
 1. **Its own library, as Mihon has.** The phone's database is the phone's,
    and the SERVERS list still opens a computer's library in the same app.
@@ -238,11 +246,14 @@ computer. The Android edition is the `mobile` flavour's.
 
 c1190 ("Spike: the web edition's build running inside the phone app's
 WebView, server and SQLite included") decides whether the rest goes ahead. Its
-code is on the branch `spike/android-edition` and never merges: a second
-launcher entry in the phone app, TSUNDOKU LOCAL (`LocalActivity`), that serves
-`build-web/` from the APK's assets, logs what it measures under the tag
-`tsundoku-spike`, and runs extensions natively (`ExtensionHost`). Its debug
-build is `dev.masshiro.tsundoku.app.spike`, so it installs beside the released
+code was on the branch `spike/android-edition`: a second launcher entry in
+the phone app, TSUNDOKU LOCAL (`LocalActivity`), that served `build-web/` from
+the APK's assets, logged what it measured under the tag `tsundoku-spike`, and
+ran extensions natively (`ExtensionHost`). The branch merged with c1195
+(2026-12-07), and `LocalActivity` went with it: LOCAL is now served inside
+the one `MainActivity` by `LocalHost` (mobile flavour), opened from SERVERS,
+and logs under `TsundokuLocal`. The debug build keeps the suffix `.spike`
+(`dev.masshiro.tsundoku.app.spike`) so it still installs beside the released
 app.
 
 **Run on 2026-11-30, on an emulator only**: Android 14 (API 34, x86_64), its
@@ -385,10 +396,16 @@ dispatch layer, and anything on a real phone.
    series opened and a chapter read on tsundoku's own screens, on an
    Android 14 emulator. On the Fold6 too (2026-11-30): a repository
    added, extensions installed, browsing, a series and reading all work;
-   MangaDex is slow to load there as on the PC (the source), Weeb Central quick. Not yet merged: it waits on LOCAL in SERVERS (c1191)
-   and the cleanup below.
-2. Downloads to real files, and reading them offline.
-3. The local library beside SERVERS, as the owner decides above.
+   MangaDex is slow to load there as on the PC (the source), Weeb Central quick. Merged with LOCAL in SERVERS (c1195,
+   2026-12-07); the cleanup above (the engine's sources as generated
+   sources) is still to do.
+2. Downloads to real files, and reading them offline (K1; THIS PHONE's
+   FREE SPACE → waits on it).
+3. The local library beside SERVERS, as the owner decided above. **Its first
+   slice is built (c1195)**: THIS PHONE as SERVERS' first row, its options
+   and RENAME, the bar's cell in both libraries, launch reopening it, and the
+   not-answering screen offering it. Still to come: opening it on a first
+   start, and its FROM ‹computer› rows once series are kept from a computer.
 4. Novels, then anime and video.
 5. A release with it. The APK grows by about the web build's size: the
    client's 11 MB and the server's 5.3 MB, minified, and SQLite's WebAssembly.

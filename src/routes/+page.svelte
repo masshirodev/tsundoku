@@ -71,7 +71,7 @@
 	import TagChip from '$lib/components/controls/TagChip.svelte';
 	import { tagHref } from '$lib/library/links';
 	import { hueFor } from '$lib/library/cover';
-	import { desktop, phone, wide } from '$lib/device.svelte';
+	import { desktop, phone, tv, wide } from '$lib/device.svelte';
 	import { offline } from '$lib/offline.svelte';
 	import {
 		continueSub,
@@ -108,7 +108,14 @@
 		type ShowFacts
 	} from '$lib/library/selection';
 	import { kindFacts } from '$lib/library/kinds';
-	import { call as callApp } from '$lib/app/bridge';
+	import {
+		isTablet,
+		localDefault,
+		parseServers,
+		readServers,
+		shownOf,
+		type AppServer
+	} from '$lib/app/servers';
 	import type { Snapshot } from './$types';
 
 	let { data, form } = $props();
@@ -819,15 +826,20 @@
 
 	// ---- the server in use (doc/ANDROID.md, "Servers") -------------
 	/*
-	 * Inside the TV app with two or more servers, the bar says whose library this
-	 * is: ON LIVING ROOM beside the wordmark, OK opening SERVERS. The list is the
-	 * app's bridge's (PairingBridge.servers(), Servers.kt's toJson). Anything
-	 * else draws no cell: a page with no bridge (a phone, a computer, a browser
-	 * on the TV), an older APK (no `servers`), an answer that is not
-	 * a list of servers, and one server, which changes nothing.
+	 * Inside the Android app with two or more libraries, the bar says whose
+	 * library this is: ON LIVING ROOM beside the wordmark, OK opening SERVERS.
+	 * The list is the app's bridge's (PairingBridge.servers(), Servers.kt's
+	 * toJson), read through src/lib/app/servers.ts, LOCAL (THIS PHONE)
+	 * included on the phone and tablet app, so a phone paired with one
+	 * computer has the cell in both libraries. Anything else draws no cell: a
+	 * page with no bridge (a computer, a browser), an older APK (no
+	 * `servers`), an answer that is not a list of servers, and one library,
+	 * which changes nothing.
 	 */
-	type TvServer = { origin: string; shown: string; inUse: boolean };
+	type TvServer = AppServer;
 	let tvServers = $state<TvServer[] | null>(null);
+	/** THIS PHONE or THIS TABLET, by the screen's short side (src/lib/app/servers.ts). */
+	const tablet = isTablet();
 
 	/**
 	 * The bridge's answer as a list of servers, or null for anything that is
@@ -836,23 +848,7 @@
 	 * bridge, no `servers`, or no answer within its bound.
 	 */
 	async function readTvServers(): Promise<TvServer[] | null> {
-		const answer = await callApp('servers');
-		if (answer === null) return null;
-		try {
-			const list: unknown = JSON.parse(answer);
-			if (!Array.isArray(list)) return null;
-			const ok = (s: unknown): s is TvServer =>
-				!!s &&
-				typeof s === 'object' &&
-				typeof (s as TvServer).origin === 'string' &&
-				typeof (s as TvServer).shown === 'string' &&
-				typeof (s as TvServer).inUse === 'boolean';
-			return list.every(ok)
-				? list.map((s) => ({ origin: s.origin, shown: s.shown, inUse: s.inUse }))
-				: null;
-		} catch {
-			return null;
-		}
+		return parseServers(await readServers());
 	}
 
 	/**
@@ -871,14 +867,30 @@
 	}
 
 	/**
-	 * The cell's name, or null for no cell: two or more servers, one of them in
-	 * use. In use is this page's own server (`inUseOf`), not the bridge's flag,
-	 * which right after a switch still names the server just left.
+	 * The cell, or null for no cell: two or more libraries, one of them in
+	 * use. In use is this page's own (`inUseOf`), not the bridge's flag, which
+	 * right after a switch still names the library just left.
+	 *
+	 * `on` is the word before the name, in the second ink: the TV's and a
+	 * tablet's (from 600 px), never a phone's, whose bar has room for the name
+	 * alone (doc/ANDROID.md, "The bar's server cell"). LOCAL unrenamed on a
+	 * tablet has its own pair, since Portuguese contracts EM + ESTE TABLET to
+	 * NESTE TABLET.
 	 */
-	const onServer = $derived.by(() => {
+	const onServer = $derived.by((): { on: string | null; name: string } | null => {
 		if (!tvServers || tvServers.length < 2) return null;
-		const shown = inUseOf(tvServers, pageOrigin())?.shown.trim();
-		return shown ? upper(shown) : null;
+		const used = inUseOf(tvServers, pageOrigin());
+		if (!used) return null;
+		const narrow = phone.current && !tv.current;
+		const plainLocal = !!used.local && !used.tvName.trim();
+		if (plainLocal)
+			return narrow
+				? { on: null, name: localDefault(tablet) }
+				: tablet
+					? { on: m.local_cell_on(), name: m.local_cell_tablet() }
+					: { on: m.tv_servers_on(), name: localDefault(tablet) };
+		const shown = shownOf(used, tablet).trim();
+		return shown ? { on: narrow ? null : m.tv_servers_on(), name: upper(shown) } : null;
 	});
 
 	onMount(() => {
@@ -1992,7 +2004,8 @@
 						data-focus-mark="in"
 						data-focus-id="library-server"
 						onclick={() => openMore('servers')}
-						><span class="srv-on">{m.tv_servers_on()}</span><span class="srv-name">{onServer}</span
+						>{#if onServer.on}<span class="srv-on">{onServer.on}</span>{/if}<span class="srv-name"
+							>{onServer.name}</span
 						></button
 					>
 				{/if}
@@ -2054,9 +2067,12 @@
 						/>
 					</div>
 				{/if}
+				<!-- Under 420 px with the server cell, SELECT is MORE's first row
+				     instead (the CSS below; MoreSheet's `onselect`). -->
 				<button
 					type="button"
 					class="cell-btn select-cell"
+					class:in-more={!!onServer}
 					data-focus-mark="in"
 					onclick={startSelecting}
 					disabled={data.empty}>SELECT</button
@@ -2186,6 +2202,12 @@
 		open={moreOpen}
 		initial={moreAt}
 		onclose={closeMore}
+		onselect={onServer && !data.empty
+			? () => {
+					closeMore();
+					startSelecting();
+				}
+			: null}
 		queued={data.queue?.queued ?? null}
 		lastImport={data.lastImportAt}
 		start={data.start && !data.start.finished
@@ -3271,6 +3293,22 @@
 	.server-cell.on .srv-on {
 		color: inherit;
 	}
+	/*
+	 * A phone's cell (doc/ANDROID.md, "The bar's server cell"): the name
+	 * alone, 14 px a side as MORE's, clipped at 112 px. At 360 the wordmark
+	 * takes about 119 px and MORE 62, so THIS PHONE and LIVING ROOM fit and a
+	 * longer name ends in an ellipsis. The TV's bar is wider than this, so a
+	 * TV never matches.
+	 */
+	@media (max-width: 599px) {
+		.server-cell {
+			padding: 0 14px;
+			gap: 0;
+		}
+		.srv-name {
+			max-width: 112px;
+		}
+	}
 	/* The phone's bar cells are 14px a side. */
 	@media (max-width: 599px) {
 		.more-cell {
@@ -3280,6 +3318,16 @@
 	/* A narrow phone's bar is the brand, /, SELECT and MORE: the word doesn't fit. */
 	@media (max-width: 419px) {
 		.search-hint .word {
+			display: none;
+		}
+		/*
+		 * With the server cell as well there is no room for SELECT: the brand
+		 * (123), the cell (112), SELECT (80) and MORE (61) are 376 px before
+		 * the search cell. SELECT becomes MORE's first row instead (MoreSheet,
+		 * `onselect`), and the bar is the brand, the cell, / and MORE
+		 * (doc/ANDROID.md, "The bar's server cell").
+		 */
+		.select-cell.in-more {
 			display: none;
 		}
 	}

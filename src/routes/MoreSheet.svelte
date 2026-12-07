@@ -19,7 +19,20 @@
 	import { num, upper } from '$lib/i18n/format';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { pageOrigin, withInUse } from './servers-in-use';
-	import { call, hasBridge, onPush, send } from '$lib/app/bridge';
+	import { hasBridge, onPush, send } from '$lib/app/bridge';
+	import {
+		forgetServer,
+		isTablet,
+		localFree,
+		localMeta,
+		localSpace,
+		parseServers,
+		readServers,
+		serversLine as lineOf,
+		shownOf,
+		type AppServer
+	} from '$lib/app/servers';
+	import { tv } from '$lib/device.svelte';
 
 	/**
 	 * MORE (doc/SETTINGS.md, "Getting there"): the desktop sidebar's foot as a
@@ -31,7 +44,8 @@
 		queued,
 		start = null,
 		lastImport = null,
-		initial = 'more'
+		initial = 'more',
+		onselect = null
 	}: {
 		open: boolean;
 		/**
@@ -45,6 +59,13 @@
 		start?: { done: number; total: number } | null;
 		/** When the last backup came in: IMPORT LOG's row says LAST 2 NOV. */
 		lastImport?: number | null;
+		/**
+		 * SELECT, where the library's bar has no room for it: a phone under
+		 * 420 px with the server cell (doc/ANDROID.md, "The bar's server
+		 * cell"). Null draws no row; the row shows only under 420 px, where
+		 * the bar hides its own SELECT.
+		 */
+		onselect?: (() => void) | null;
 	} = $props();
 
 	/** 2 NOV, in the device's language. */
@@ -57,24 +78,24 @@
 
 	// ---- SERVERS (doc/ANDROID.md, "Servers") ----
 	/*
-	 * The TV app's list of servers, read from its bridge (PairingBridge.kt):
+	 * The Android app's list of servers, read from its bridge (PairingBridge.kt):
 	 * MORE's last row, SERVERS, a server's options and FORGET, all inside
 	 * this one sheet, which on a TV is the 420 px panel the
-	 * design draws them in. A page without the bridge (a phone, a computer, a
-	 * browser on the TV) never draws any of it, and nothing is drawn until the
+	 * design draws them in. A page without the bridge (a computer, a browser)
+	 * never draws any of it, and nothing is drawn until the
 	 * bridge has answered, so the first paint cannot flash a row. Every call
 	 * goes through the app's client (src/lib/app/bridge.ts), which answers
 	 * later on the message transport: the list read on mount is what an
 	 * opening draws at once, and each opening reads it again behind that.
+	 *
+	 * On the phone and tablet app the list has LOCAL first, THIS PHONE
+	 * (src/lib/app/servers.ts; doc/ANDROID.md, "This phone's own library"):
+	 * never probed, its row saying what it holds, its options its own, and no
+	 * FORGET.
 	 */
-	type Server = {
-		origin: string;
-		name: string;
-		tvName: string;
-		shown: string;
-		opened: number;
-		inUse: boolean;
-	};
+	type Server = AppServer;
+	/** THIS PHONE or THIS TABLET, by the screen's short side, read once: it does not turn with the screen. */
+	const tablet = isTablet();
 	/** Null: no bridge, or not asked yet. */
 	let servers = $state<Server[] | null>(null);
 	type View = 'more' | 'servers' | 'options' | 'forget';
@@ -92,29 +113,15 @@
 	/** FORGET is not pressable for its first 0.6 s, so a held OK can't fall through. */
 	let armed = $state(false);
 
-	/** The bridge's answer as a list, or null for anything that is not one (a refusal is ""). */
-	function listOf(answer: string | null): Server[] | null {
-		if (answer === null) return null;
-		try {
-			const list = JSON.parse(answer) as unknown;
-			return Array.isArray(list) ? (list as Server[]) : null;
-		} catch {
-			return null;
-		}
-	}
-
 	/** The list, or null with no bridge, an APK with no list, or no answer in time. */
 	async function read(): Promise<Server[] | null> {
-		const answer = await call('servers');
+		const answer = await readServers();
 		if (answer === null) return null;
-		try {
-			const list = JSON.parse(answer) as unknown;
-			// In use is this page's own server, not the bridge's newest opened,
-			// which right after a switch is the one just left (servers-in-use.ts).
-			return Array.isArray(list) ? withInUse(list as Server[], pageOrigin()) : [];
-		} catch {
-			return [];
-		}
+		const list = parseServers(answer);
+		// In use is this page's own server, not the bridge's newest opened,
+		// which right after a switch is the one just left (servers-in-use.ts).
+		// An answer that is not a list of servers is read as none.
+		return list ? withInUse(list, pageOrigin()) : [];
 	}
 
 	/**
@@ -153,8 +160,8 @@
 	/** HIGHLIGHTS' count, from the layout: its row shows while there are any. */
 	const highlights = $derived(Number(page.data.highlights ?? 0));
 
-	// `read` has already set `inUse` on the page's own server (withInUse).
-	const inUse = $derived(servers?.find((s) => s.inUse) ?? null);
+	// `read` has already set `inUse` on the page's own server (withInUse); the
+	// row's line names it (serversLine, src/lib/app/servers.ts).
 	/**
 	 * Where SERVERS' mark lands: the first one not in use, the one most likely
 	 * come for; with only one server, + ADD A SERVER. Said in the markup too
@@ -162,16 +169,7 @@
 	 * a frame after it opens (focusScope), after `land` has run.
 	 */
 	const arrival = $derived(servers?.find((s) => !s.inUse)?.origin ?? null);
-	const serversLine = $derived(
-		!servers
-			? ''
-			: servers.length <= 1
-				? m.tv_servers_add_another({ n: num(servers.length) })
-				: m.tv_servers_in_use_line({
-						n: num(servers.length),
-						name: upper(inUse?.shown ?? '')
-					})
-	);
+	const serversLine = $derived(servers ? lineOf(servers, tablet) : '');
 
 	/** Focus a thing in the pane once it is drawn: each view says where the mark lands. */
 	async function land(selector: string) {
@@ -191,7 +189,8 @@
 	function probeAll(fresh: boolean) {
 		if (!servers || !hasBridge()) return;
 		const next: Record<string, 'checking' | 'ok' | 'no'> = fresh ? {} : { ...answers };
-		const asking = servers.filter((s) => fresh || !(s.origin in next));
+		// LOCAL is never probed: it is in the app, and its row says what it holds instead.
+		const asking = servers.filter((s) => !s.local && (fresh || !(s.origin in next)));
 		for (const s of asking) next[s.origin] = 'checking';
 		answers = next;
 		offProbe ??= onPush('probe', ({ origin, ok }) => {
@@ -265,7 +264,7 @@
 		armed = false;
 		forgetting = true;
 		const was = { opening, view };
-		const answer = listOf(await call('forgetServer', s.origin));
+		const answer = parseServers(await forgetServer(s.origin));
 		forgetting = false;
 		const here = alive && open && was.opening === opening && view === was.view;
 		if (!answer) {
@@ -290,7 +289,9 @@
 		if (s.inUse) {
 			// The one in use: the next that answers, else the next by when it
 			// was last opened, whose nothing-answers screen then offers the rest.
-			const next = left.find((x) => answers[x.origin] === 'ok') ?? left[0];
+			// LOCAL always answers, and is first: a phone forgetting the
+			// computer it was in goes to its own library.
+			const next = left.find((x) => x.local || answers[x.origin] === 'ok') ?? left[0];
 			send('open', next.origin);
 			return;
 		}
@@ -399,6 +400,15 @@
 				onclick={onclose}>✕</button
 			>
 		</div>
+		{#if onselect}
+			<button
+				type="button"
+				class="row select-row"
+				data-focus-mark="in"
+				data-more-select
+				onclick={onselect}><span>SELECT</span><span class="n"></span></button
+			>
+		{/if}
 		{#if start}
 			<a class="row start" data-focus-mark="in" href={resolve('/start')}
 				><span>{m.name_get_started()}</span><span class="n">{start.done} / {start.total} →</span></a
@@ -466,7 +476,7 @@
 				<!-- SERVERS -->
 				<div class="p-head"><b>{m.tv_servers_title()}</b><span>{num(servers.length)}</span></div>
 				{#each servers as s (s.origin)}
-					{@const a = answers[s.origin] ?? 'checking'}
+					{@const a = s.local ? 'local' : (answers[s.origin] ?? 'checking')}
 					<button
 						type="button"
 						class="srv"
@@ -479,22 +489,26 @@
 							options(s);
 						}}
 					>
+						<!-- LOCAL (THIS PHONE) has no probe: ✓ in use, else nothing, and
+						     what it holds where a computer has its address. -->
 						<div class="g" class:acc={s.inUse} class:t2={!s.inUse && a !== 'ok'}>
 							{s.inUse ? '✓' : a === 'ok' ? '●' : a === 'no' ? '○' : ''}
 						</div>
 						<div class="b">
 							<div class="n">
-								<span>{s.shown}</span><span class="st" class:acc={s.inUse}
+								<span>{shownOf(s, tablet)}</span><span class="st" class:acc={s.inUse}
 									>{s.inUse
 										? m.tv_servers_in_use()
-										: a === 'ok'
-											? m.tv_servers_answers()
-											: a === 'no'
-												? m.tv_servers_no_answer()
-												: m.tv_servers_checking()}</span
+										: a === 'local'
+											? ''
+											: a === 'ok'
+												? m.tv_servers_answers()
+												: a === 'no'
+													? m.tv_servers_no_answer()
+													: m.tv_servers_checking()}</span
 								>
 							</div>
-							<div class="meta">{hostOf(s.origin)}</div>
+							<div class="meta">{s.local ? localMeta(s) : hostOf(s.origin)}</div>
 						</div>
 					</button>
 				{/each}
@@ -508,11 +522,68 @@
 					><div class="g">+</div>
 					<div class="b">{m.tv_servers_add()}</div></button
 				>
-				<div class="p-foot hints">
-					<span><span class="key">OK</span>{m.tv_servers_hint_open()}</span>
-					<span><span class="key">MENU</span>{m.tv_servers_hint_options()}</span>
-					<span><span class="key">BACK</span>{m.tv_servers_hint_close()}</span>
+				{#if tv.current}
+					<div class="p-foot hints">
+						<span><span class="key">OK</span>{m.tv_servers_hint_open()}</span>
+						<span><span class="key">MENU</span>{m.tv_servers_hint_options()}</span>
+						<span><span class="key">BACK</span>{m.tv_servers_hint_close()}</span>
+					</div>
+				{:else}
+					<!-- A touch screen has no keys to name: a tap opens, a hold is the options. -->
+					<div class="p-foot hints touch">{m.servers_hint_touch()}</div>
+				{/if}
+			{:else if view === 'options' && chosen?.local}
+				<!-- LOCAL's options: what it holds, not whether it answers, and no FORGET. -->
+				{@const here = chosen}
+				<div class="p-head">
+					<b>{upper(shownOf(here, tablet))}</b><span>{m.tv_servers_options()}</span>
 				</div>
+				<div class="p-row">
+					<div class="k">{m.local_where()}</div>
+					<div class="v">{tablet ? m.local_on_tablet() : m.local_on_phone()}</div>
+				</div>
+				<div class="p-row">
+					<div class="k">{m.tv_servers_its_name()}</div>
+					<div class="v">{here.tvName.trim() || m.local_not_renamed()}</div>
+				</div>
+				<div class="p-row">
+					<div class="k">{m.local_its_own()}</div>
+					<div class="v">{localMeta(here)}</div>
+				</div>
+				<div class="p-row">
+					<div class="k">{m.local_space()}</div>
+					<div class="v">{localSpace(here)}</div>
+				</div>
+				{#if localFree(here, tablet)}
+					<div class="meta wrap p-note" data-free>{localFree(here, tablet)}</div>
+				{/if}
+				<button
+					type="button"
+					class="p-act first"
+					data-focus-mark="in"
+					data-act="open"
+					onclick={() => choose(here)}>{m.tv_servers_open()} <span>→</span></button
+				>
+				<button
+					type="button"
+					class="p-act"
+					data-focus-mark="in"
+					data-act="rename"
+					onclick={() => send('renameServer', here.origin)}>{m.tv_servers_rename()}</button
+				>
+				<!-- FREE SPACE is keep-on-phone's ON THIS PHONE screen, not built yet:
+				     drawn so the place is learned, and said to be not yet. -->
+				<button type="button" class="p-act" data-act="free" disabled
+					>{m.local_free_space()} <span>{m.local_not_yet()}</span></button
+				>
+				<div class="meta wrap p-note" data-no-forget>
+					{tablet ? m.local_no_forget_tablet() : m.local_no_forget_phone()}
+				</div>
+				{#if tv.current}
+					<div class="p-foot hints">
+						<span><span class="key">BACK</span>{m.tv_servers_hint_list()}</span>
+					</div>
+				{/if}
 			{:else if view === 'options' && chosen}
 				{@const a = answers[chosen.origin] ?? 'checking'}
 				<!-- A server's options -->
@@ -661,6 +732,15 @@
 		background: none;
 		text-align: left;
 		cursor: pointer;
+	}
+	/* SELECT's row stands in for the bar's cell only where the bar hides it. */
+	.row.select-row {
+		display: none;
+	}
+	@media (max-width: 419px) {
+		.row.select-row {
+			display: flex;
+		}
 	}
 
 	/*
@@ -818,6 +898,16 @@
 	}
 	.p-act:disabled {
 		cursor: default;
+	}
+	.p-act[data-act='free'] {
+		color: var(--text-2);
+	}
+	/* A line under a row or an action: SPACE's free bytes, LOCAL's missing FORGET. */
+	.p-note {
+		padding: 12px 22px 0;
+	}
+	.hints.touch {
+		padding-bottom: 14px;
 	}
 	.p-row + .p-act.first {
 		margin-top: 20px;

@@ -103,7 +103,7 @@ class PairingBridgeTest {
 
 	private class World(top: String?) {
 		val kv = Map()
-		val servers = Servers(kv) { 1_000L }
+		val servers = Servers(kv, LOCAL) { 1_000L }
 		val host = FakeHost(top)
 		val io = Held()
 
@@ -132,6 +132,7 @@ class PairingBridgeTest {
 			"move" to { b -> b.move(home, "http://192.168.1.99:42143") },
 			"rename" to { b -> b.rename(home, "Living room") },
 			"named" to { b -> b.named(home, "EVIL") },
+			"holds" to { b -> b.holds(LOCAL, "3", "4096") },
 			"probe" to { b -> b.probe("http://192.168.1.1:80") },
 			"addServer" to { b -> b.addServer() },
 			"renameServer" to { b -> b.renameServer(home) }
@@ -281,5 +282,62 @@ class PairingBridgeTest {
 		w.bridge.forget()
 		assertEquals(emptyList<Servers.Server>(), w.servers.all())
 		assertTrue(w.host.calls.contains("clearCookies $zen"))
+	}
+
+	// ---- LOCAL (c1195) ----
+
+	@Test
+	fun `servers lists LOCAL only for a page that asks, first, with the device's free bytes`() {
+		val w = world("$home/")
+		val host =
+			object : PairingBridge.Host by w.host {
+				override fun freeBytes() = 41_000L
+			}
+		val bridge = PairingBridge(host, w.servers, w.io)
+		assertTrue(!bridge.servers().contains(LOCAL))
+		val with = org.json.JSONArray(bridge.servers("local"))
+		assertEquals(LOCAL, with.getJSONObject(0).getString("origin"))
+		assertEquals(41_000L, with.getJSONObject(0).getLong("free"))
+		// Anything else is the plain list.
+		assertTrue(!bridge.servers("LOCAL").contains(LOCAL))
+	}
+
+	@Test
+	fun `forgetServer answers in the shape the page asked for`() {
+		val w = world("$home/")
+		val answer = org.json.JSONArray(w.bridge.forgetServer(zen, "local"))
+		assertEquals(listOf(LOCAL, home), (0 until answer.length()).map { answer.getJSONObject(it).getString("origin") })
+		assertTrue(!w.bridge.forgetServer(home).contains(LOCAL))
+	}
+
+	@Test
+	fun `holds is LOCAL's own, and a computer's origin is ignored`() {
+		val w = world("$home/")
+		w.bridge.holds(home, "9", "9")
+		assertEquals(Servers.Holds(), w.servers.holds())
+		w.bridge.holds(LOCAL, "14", "not a number")
+		assertEquals(Servers.Holds(14, -1), w.servers.holds())
+		assertTrue(w.host.calls.contains("serversChanged"))
+	}
+
+	@Test
+	fun `LOCAL is trusted, opened and renamed like a known server, and FORGET leaves it`() {
+		val w = world("$LOCAL/")
+		assertTrue(w.bridge.trustsMessage(LOCAL, true))
+		w.bridge.open(LOCAL)
+		w.bridge.renameServer(LOCAL)
+		w.bridge.rename(LOCAL, "Pocket")
+		// The hash's encoding is android.net.Uri's, a stub in a JVM test: its start is what is ours.
+		assertEquals(3, w.host.calls.size)
+		assertEquals("openServer $LOCAL", w.host.calls[0])
+		assertTrue(w.host.calls[1].startsWith("showAsset #rename="))
+		assertEquals("serversChanged", w.host.calls[2])
+		assertEquals("Pocket", w.servers.local()?.tvName)
+		w.bridge.forgetServer(LOCAL, "local")
+		assertEquals(LOCAL, w.servers.local()?.origin)
+	}
+
+	private companion object {
+		const val LOCAL = "https://local.tsundoku.invalid"
 	}
 }

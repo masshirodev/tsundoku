@@ -252,6 +252,9 @@ what each is called in this doc:
 | ADD A SERVER                                            | The address screen, step `ADD A SERVER · 1 OF 2`              | the app's page, `#add`                  |
 | The added screen                                        | A server added, in place of the computer's paired page        | the app's page, `#added=<origin>`       |
 | The not-answering screen with the other servers offered | Nothing answers, with the other servers offered               | the app's page, `#lost=<origin>`        |
+| THIS PHONE in SERVERS                                   | LOCAL, the phone's own library, as SERVERS' first row         | the web app (`MoreSheet.svelte`)        |
+| THIS PHONE's options                                    | WHERE, ITS NAME, ITS OWN, SPACE; OPEN →, RENAME, FREE SPACE   | the web app (`MoreSheet.svelte`)        |
+| READ ON THIS PHONE                                      | The not-answering screen offering LOCAL above MOST LIKELY     | the app's page, `#lost=<origin>`        |
 
 SERVERS, its options and FORGET are panels over the library, so they are the
 web app's, reading the bridge at runtime, in the 420 px panel every TV sheet
@@ -284,6 +287,14 @@ its URL fragment, the entry points below: `#connect=`, `#ask=`, `#bad=`,
   and offers the other servers beside the reasons (not answering, with other
   servers). It never silently opens another.
 - **No server at all, remembered or given,** shows the first screen.
+- **On a phone or tablet, LOCAL** ([below](#this-phones-own-library)) counts
+  as a library like any other: when it was the one open last, launch opens it
+  at once, with no probe, since it is in the app and always answers. A LOCAL
+  never opened loses launch to any computer in the list. An install with no
+  computer and LOCAL never opened still shows the first screen: opening LOCAL
+  on a first start is a later slice. A computer that does not answer is never
+  replaced by LOCAL on its own; its not-answering screen offers LOCAL, and only
+  a tap opens it.
 
 ### Handing the app an address
 
@@ -735,6 +746,75 @@ between them as Jellyfin's TV app does.
   for it, on the device only; emptied, the server's name comes back; never named
   at all, the row shows its address.
 
+### This phone's own library
+
+The phone and tablet app has one library that is not a computer's: **LOCAL**,
+the web edition's build ([`ANDROID-EDITION.md`](ANDROID-EDITION.md)) served
+from the APK at `https://local.tsundoku.invalid` (`LocalSite.ORIGIN`), with its
+own database in the app's storage. On screen it is **THIS PHONE** or
+**THIS TABLET** (Portuguese ESTE CELULAR, ESTE TABLET), read from the screen's
+short side (600 px or more is a tablet, so a phone on its side stays a phone),
+until the device renames it. Built in c1195 ("Android edition L1: THIS PHONE
+in SERVERS"); the TV flavour has none.
+
+- **It is asked for.** `servers()` answers the computers only, as before;
+  `servers('local')` answers LOCAL first, then the computers. The web app
+  always asks with `local` (`src/lib/app/servers.ts`), and the app's own page
+  too, so an older computer's pages, which ask without it, never meet an entry
+  they cannot open or probe. An APK from before LOCAL refuses the extra
+  argument (the JavaScript interface matches methods by their argument count
+  and throws), so on that transport the client asks again without it.
+- **Its entry** carries `local: true`, `series`, `bytes` and `free` beside
+  the usual fields. `series` and `bytes` are what LOCAL last said it holds
+  (`holds`, below), `-1` until it has said; `free` is the device's free space
+  (`StatFs` on the app's files folder), read as the list is asked for. `shown`
+  is the device's rename only: the page names an unrenamed LOCAL itself, in
+  the page's language.
+- **Its own store.** LOCAL is kept under its own prefs key, `local`
+  (`tvName`, `opened`, `series` and `bytes`, tab-separated), never in
+  `servers`, so an older APK installed over this one reads a list without it
+  and opens exactly as it did. `add` and `move` refuse its origin; `opened`
+  and `rename` take it as any entry.
+- **What it holds.** The web edition's layout tells the app the size of its
+  ALL shelf whenever it loads, with the storage the origin uses
+  (`navigator.storage.estimate().usage`): `holds(origin, series, bytes)`
+  (`src/lib/app/local-holds.ts`). It is guarded like every write, and the
+  app keeps it only when the origin it names is LOCAL's.
+- **In SERVERS** it is the first row, always. It is never probed: no
+  CHECKING, no ANSWERS, just ✓ and IN USE while it is the library open. Its
+  meta is `14 SERIES · 3.4 GB`, `NOTHING HERE YET` when empty, or
+  `NOT OPENED YET` before it has said anything. A tap opens it, like any row.
+  On a touch screen the panel's foot reads `TAP OPENS · HOLD FOR ITS OPTIONS`
+  in place of the remote's keys.
+- **MORE's row** counts it: alone, `1 · ADD A COMPUTER`; with computers,
+  `2 · THIS PHONE IN USE` or `3 · ZEN IN USE`. The TV keeps `ADD ANOTHER`.
+- **Its options** (a long press): WHERE (`ON THIS PHONE`), ITS NAME
+  (`NOT RENAMED` or the rename), ITS OWN (what it holds), SPACE, and a line
+  with the device's free space (`41.0 GB FREE ON THE PHONE`). The actions are
+  OPEN →, RENAME (the app's own page, `#rename=<LOCAL>`, which says
+  `01 — THIS PHONE'S OWN LIBRARY · ITS NAME`; emptied, it is THIS PHONE again)
+  and FREE SPACE →, drawn disabled with `NOT YET` until downloads to the phone
+  exist (K1 in `ANDROID-EDITION.md`'s order). There is no FORGET, and a line
+  says why (`NO FORGET: THIS PHONE’S OWN LIBRARY IS ALWAYS HERE`), so its
+  absence does not read as a missing button.
+- **FORGET of the computer in use** goes to LOCAL, which always answers,
+  before trying the other computers.
+- **The not-answering screen** offers it between the band and MOST LIKELY:
+  `READ ON THIS PHONE`, its name and what it holds (`14 SERIES`, or
+  `NOTHING HERE YET · GET STARTED THERE`). With LOCAL there, the band no
+  longer says nothing answers: it reads `○ ZEN DOESN'T ANSWER`. TRY AGAIN
+  stays the main action, and the app never opens LOCAL by itself.
+- **How the app serves it** (`LocalHost.kt`, mobile flavour only; the TV's
+  `localLibrary()` is null): it answers every request to LOCAL's origin from
+  the APK's `web/` assets, the service worker's included; it registers a
+  `tsundokuNative` listener for that origin alone, main frame only, through
+  which the page reaches the native engine and `NativeFetch`; and once a page
+  has loaded it compares the page's build with the one the APK carries and,
+  when they differ, unregisters the service worker and loads again once, so an
+  app update never starts on the last version's pages. Its log tag is
+  `TsundokuLocal`. The spike's separate launcher entry, `LocalActivity`, is
+  gone: LOCAL opens in the one `MainActivity`, from SERVERS.
+
 ### On the remote
 
 - **SERVERS** lists the one in use first (✓, IN USE in the accent), then the
@@ -788,6 +868,20 @@ hairline either side.
   `location.origin`), and falls back to the bridge's flag only when no entry is
   this page's. The cell, SERVERS' ✓ and IN USE, its arrival, OK on the one in
   use and FORGET all read it.
+- **On a phone, the name alone.** Under 600 px the cell drops `ON`, is 14 px
+  a side like MORE, and clips the name at 112 px: `THIS PHONE` or `ZEN`. From
+  600 px (a tablet) it is `ON NAME` as on the TV; LOCAL unrenamed reads
+  `ON THIS TABLET` (`NESTE TABLET` in Portuguese, hence its own pair of
+  strings). With LOCAL, a phone paired with one computer has two libraries, so
+  the cell shows in both.
+- **Under 420 px, SELECT moves into MORE.** The narrow bar is the wordmark
+  (123 px), the search cell (`/`), SELECT (80) and MORE (61); with the cell
+  as well it needs 376 px before the search cell, more than a 360 or 412 px
+  phone has. So while the cell is drawn, the bar hides SELECT and MORE's
+  first row is SELECT (MoreSheet's `onselect`), which closes the sheet and
+  starts selecting. Without the cell, or from 420 px, SELECT stays in the
+  bar and the row is not drawn. The owner's choice, 2026-12-07, over a
+  narrower cell or taking search out of the bar.
 - **↑ reaches it.** From the library's start, ↑ lands on the cell. The wordmark
   is a link in this bar and stands over the shelf, so while the cell is drawn
   the wordmark carries `data-focus-skip`: it is not an arrow stop, and Tab and
@@ -886,8 +980,11 @@ opened and when it was added. Pure apart from its key-value store, so
 `PairingBridge.kt` is what every page the WebView loads reaches as
 `window.TsundokuTV`. Its KDoc has every method in a table, and
 `PairingBridge.Call` is that table in code: beside pairing's calls it has
-`servers()` (JSON, the one in use first), `open`, `rename`, `named`,
-`forgetServer`, `move`, `addServer`, `renameServer` and `welcome`; `form`,
+`servers()` (JSON, the one in use first; `servers('local')` with LOCAL
+first, [above](#this-phones-own-library)), `open`, `rename`, `named`,
+`forgetServer` (whose second argument, `local`, asks for the list it answers
+with LOCAL in it), `holds`, `move`, `addServer`, `renameServer` and
+`welcome`; `form`,
 which says the flavour, and the phone's `keyboard`, `network`, `surface` and
 `edge`; and the updater's `appUpdate`, `appCheck`, `appDownload` and
 `appInstall` ([`UPDATES.md`](UPDATES.md)). Probes run four at a
@@ -917,7 +1014,8 @@ So every frame gets the object, and **each message** is decided by
 - **A main frame** follows the table. A guarded call is trusted only when
   `BridgeGuard.allowsMessage` trusts the frame's origin: exactly
   `https://appassets.androidplatform.net` (the app's own page,
-  [below](#the-apps-own-page)) or the origin of a server in the list, through
+  [below](#the-apps-own-page)), LOCAL's origin on a phone or tablet, or the
+  origin of a server in the list, through
   `Address.originOf` (another port, or the http/https twin, is not it).
   Refused, it does nothing and answers what a device that knows nothing would
   (`[]` for `servers`, `""` for the reads, `appUpdate` and `forgetServer`,
@@ -963,7 +1061,7 @@ evaluated into the top page only while that guard trusts it.
 
 **Guarded on both** (the owner's decision on c549, 2026-11-05, option (a):
 what the device knows is its user's): every write (`remember`, `forget`,
-`forgetServer`, `move`, `rename`, `named`), the probe, the screens that write
+`forgetServer`, `move`, `rename`, `named`, `holds`), the probe, the screens that write
 (`addServer`, `renameServer`), the reads (`servers`, `remembered`,
 `tvAddress`, `prefix`, `network`) and the updater, `appUpdate` and
 `appCheck` included: `appUpdate` refused answers `""`, which the page reads as
@@ -1511,6 +1609,27 @@ page, and that `evaluateJavascript` hands it back on a device is the claim. If
 neither is there, the added screen does not appear (the computer's paired page
 stays) and the name arrives from the library instead.
 
+### THIS PHONE
+
+On a phone and on a tablet, with the mobile APK built from this source:
+
+1. A phone paired with one computer: MORE's last row reads
+   `SERVERS → 2 · ZEN IN USE`, and the bar shows `ZEN` beside the wordmark
+   (on a 360 or 412 px phone, SELECT is then MORE's first row).
+2. SERVERS: THIS PHONE first with `NOT OPENED YET`, no CHECKING on it. Tap
+   it: its library opens, and the bar now reads `THIS PHONE`.
+3. Hold THIS PHONE: its options, FREE SPACE greyed with NOT YET, no FORGET.
+   RENAME, type a name, save: SERVERS and the bar show it. Empty it again:
+   THIS PHONE is back.
+4. Kill the app and start it: it opens THIS PHONE straight away, no
+   not-answering screen.
+5. Open the computer, stop its tsundoku, kill and start the app: the
+   not-answering screen reads `○ ZEN DOESN'T ANSWER` with READ ON THIS PHONE
+   above MOST LIKELY; it does not open THIS PHONE by itself, and a tap does.
+6. Install a newer APK over it and open THIS PHONE: the first load drops the
+   old build once (`adb logcat -s TsundokuLocal`: "stale build"), and the
+   library is still there.
+
 ### The guard and the app's page
 
 These run in the WebView's inspector (`chrome://inspect`, a debug build).
@@ -1664,7 +1783,10 @@ The JVM unit tests in `android/app/src/test/` run once per flavour
   read back lower case and found by its page's origin, an add typed in capitals
   stored lower case, two entries differing only in case folded to the one opened
   last with the names it lacked, forget down to the first screen, a server that
-  moved, and the JSON the pages read.
+  moved, and the JSON the pages read. LOCAL: never a line in `servers`, `add`
+  and `move` refusing it, its rename (a backslash and a tab in it kept) and
+  emptying, launch order against the computers (never opened loses, opened
+  last wins), `holds`, and `toJson` with and without it.
 - `ShortcutsTest`: one per server, four at most, each link read back through
   `givenAddress`'s decoding and `Address.intentOrigin` to the same origin.
 - `ForgetTest`: FORGET's cookie lines, one paired name per origin read from the
@@ -1808,6 +1930,25 @@ an older server's own reads against the message object.
   THE ADDRESS moves the entry; the added screen and RENAME (from the added
   screen and from the library, saved, cancelled and emptied); and a bridge with
   no list is the page without servers.
+- `tests/phone-app-local.e2e.ts` (phone project, its own viewports): LOCAL
+  on a phone at 360 and 412 and a tablet at 800 × 1280, with a stand-in
+  bridge answering as the phone app does. LOCAL alone (no cell, MORE's
+  `1 · ADD A COMPUTER`, its row unprobed with the touch hint); in LOCAL with
+  a computer (the cell `THIS PHONE` without `ON`, 14 px a side and at most
+  112 px, the bar's cells side by side inside the screen with SELECT as
+  MORE's first row, which starts selecting); in a computer's library (the
+  cell names it, LOCAL first with what it holds and no ✓, every computer
+  probed and LOCAL never, a tap opening it); LOCAL's options, RENAME, FREE
+  SPACE disabled and the no-FORGET line; a renamed LOCAL; FORGET of the
+  computer in use opening LOCAL; the tablet's `ON THIS TABLET` and its
+  wording. The app's own page: the not-answering screen offering
+  READ ON THIS PHONE above MOST LIKELY, never opening it by itself, a tap
+  opening it, the empty and renamed wording, an APK list with no LOCAL
+  unchanged, RENAME of LOCAL, and the tablet's THIS TABLET.
+  `tests/app-servers.spec.ts` and `tests/local-holds.spec.ts` drive
+  `src/lib/app/servers.ts` and `local-holds.ts` in Node: the list's parse,
+  names in both languages, the lines, and the fallback for an APK that
+  refuses `servers('local')`.
 - `tests/tv-servers.e2e.ts`: the web half in the `tv` project with a stand-in
   bridge: no SERVERS row without the bridge; MORE's SERVERS row with one server;
   SERVERS' order, mark, probes and frame; a server's options and FORGET with its

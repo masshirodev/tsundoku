@@ -1079,6 +1079,24 @@
 					<div id="lost-title">○ NOTHING ANSWERS</div>
 					<div class="meta" id="lost-meta">TRIED 0 TIMES · STILL TRYING EVERY 5 S</div>
 				</div>
+				<!-- THIS PHONE, offered (doc/ANDROID.md, "On launch"): the phone and
+				     tablet app's own library, the one row that can't fail, above
+				     the reasons. Offered, never opened by itself; the TV has none. -->
+				<div class="lab others-label" id="local-label" hidden>
+					<div id="local-label-text">READ ON THIS PHONE</div>
+					<div></div>
+				</div>
+				<div class="others" id="local-box" hidden>
+					<button class="srv" type="button" data-focus id="local-open">
+						<div class="g">→</div>
+						<div class="b">
+							<div class="n">
+								<span id="local-name">THIS PHONE</span><span class="st">OPEN →</span>
+							</div>
+							<div class="meta" id="local-meta"></div>
+						</div>
+					</button>
+				</div>
 				<div class="safe lost-label lab">
 					<div>MOST LIKELY</div>
 					<div></div>
@@ -1275,6 +1293,12 @@
 			 * that knows nothing says.
 			 */
 			let LIST = [];
+			/*
+			 * LOCAL, THIS PHONE (Servers.kt): the phone and tablet app's own
+			 * library, asked for with `servers('local')` and kept apart from the
+			 * computers, which every screen here is about. Null on the TV.
+			 */
+			let LOCAL = null;
 			let own = '';
 			let PREFIX = '';
 			let NETWORK = '';
@@ -1286,22 +1310,28 @@
 					return [];
 				}
 			};
+			/** The bridge's list, LOCAL taken out of it. */
+			function takeList(answer) {
+				const all = listOf(answer);
+				LOCAL = all.find((s) => s && s.local === true) || null;
+				LIST = all.filter((s) => !(s && s.local === true));
+			}
 			async function readAll() {
 				if (!bridge) return;
 				const [list, address, prefix, network] = await Promise.all([
-					bridge.call('servers'),
+					bridge.call('servers', 'local'),
 					bridge.call('tvAddress'),
 					bridge.call('prefix'),
 					bridge.call('network')
 				]);
-				LIST = listOf(list);
+				takeList(list);
 				own = address || '';
 				PREFIX = prefix || '';
 				NETWORK = network || '';
 			}
 			/** The list again, after this page changed it (RENAME). */
 			async function readList() {
-				if (bridge) LIST = listOf(await bridge.call('servers'));
+				if (bridge) takeList(await bridge.call('servers', 'local'));
 			}
 			const screens = {
 				welcome: document.getElementById('welcome'),
@@ -1350,8 +1380,19 @@
 			 */
 			const serverList = () => LIST;
 			const hostOf = (o) => String(o).replace(/^https?:\/\//i, '');
-			const known = (at) => serverList().find((s) => atOrigin(s.origin) === atOrigin(at)) || null;
-			const inUse = () => serverList()[0] || null;
+			const isLocal = (at) => !!LOCAL && atOrigin(LOCAL.origin) === atOrigin(at);
+			/** A computer in the list, or LOCAL: what RENAME and the way back find. */
+			const known = (at) =>
+				serverList().find((s) => atOrigin(s.origin) === atOrigin(at)) ||
+				(isLocal(at) ? LOCAL : null);
+			/** The library the device is in: the newest opened, LOCAL included, else the first computer. */
+			const inUse = () =>
+				(LOCAL && LOCAL.inUse ? LOCAL : null) ||
+				serverList().find((s) => s.inUse) ||
+				serverList()[0] ||
+				null;
+			/** LOCAL's name: the device's rename, else THIS PHONE or THIS TABLET. */
+			const localName = () => (LOCAL && String(LOCAL.tvName || '').trim()) || `THIS ${UPPER}`;
 			/** "LIVING ROOM, MASSHIRO'S, STUDIO": the names a meta line lists. */
 			const names = (list) => list.map((s) => String(s.shown).toUpperCase()).join(', ');
 			/** Back to the library the TV was in: the server in use. */
@@ -1867,7 +1908,11 @@
 			function lost(at) {
 				lastOrigin = at;
 				lostFor = at;
-				lostTitle.textContent = '○ NOTHING ANSWERS AT ' + hostOf(at);
+				// With THIS PHONE always answering, NOTHING ANSWERS is no longer
+				// true: the band names the computer that doesn't.
+				lostTitle.textContent = LOCAL
+					? `○ ${hostOf(at).toUpperCase()} DOESN'T ANSWER`
+					: '○ NOTHING ANSWERS AT ' + hostOf(at);
 				const prefix = prefixOf(own);
 				const wanted = prefixOf(hostOf(at).replace(/:\d+.*$/, ''));
 				// A phone may be on mobile data, with no Wi-Fi to be "another" one
@@ -1880,9 +1925,35 @@
 						? `This ${WORD} isn't on a Wi-Fi, so it's on mobile data: connect it to the computer's Wi-Fi, or type a Tailscale address`
 						: `This ${WORD} has no Wi-Fi address: connect it to the Wi-Fi the computer is on.`;
 				show('lost');
+				paintLocal();
 				paintOthers(at);
 				startRetry();
 			}
+
+			/* ---- THIS PHONE, offered on #lost ------------------------------------ */
+			const localLabel = document.getElementById('local-label');
+			const localBox = document.getElementById('local-box');
+
+			/** What LOCAL holds, as its row on #lost says it: 14 SERIES, or where to begin. */
+			function localLostMeta() {
+				const n = Number(LOCAL && LOCAL.series);
+				if (!(n > 0)) return 'NOTHING HERE YET · GET STARTED THERE';
+				return `${n.toLocaleString('en-US')} SERIES`;
+			}
+
+			function paintLocal() {
+				localLabel.hidden = localBox.hidden = !LOCAL;
+				if (!LOCAL) return;
+				document.getElementById('local-label-text').textContent = `READ ON THIS ${UPPER}`;
+				document.getElementById('local-name').textContent = localName().toUpperCase();
+				document.getElementById('local-meta').textContent = localLostMeta();
+			}
+
+			document.getElementById('local-open').addEventListener('click', () => {
+				if (!LOCAL || !bridge) return;
+				stopRetry();
+				bridge.send('open', LOCAL.origin);
+			});
 
 			/* ---- the other servers, under #lost --------------------------------- */
 			const othersBox = document.getElementById('others');
@@ -1906,7 +1977,9 @@
 				const here = known(at);
 				// #lost's title names the server by its name once it has one.
 				if (here)
-					lostTitle.textContent = `○ NOTHING ANSWERS AT ${String(here.shown).toUpperCase()} · ${hostOf(at)}`;
+					lostTitle.textContent = LOCAL
+						? `○ ${String(here.shown).toUpperCase()} DOESN'T ANSWER`
+						: `○ NOTHING ANSWERS AT ${String(here.shown).toUpperCase()} · ${hostOf(at)}`;
 				screens.lost.classList.toggle('with-others', list.length > 0);
 				othersBox.hidden = othersLabel.hidden = list.length === 0;
 				document.getElementById('others-count').textContent = list.length
@@ -2039,12 +2112,25 @@
 				renaming = s.origin;
 				renameFrom = from;
 				show('rename');
-				document.getElementById('rename-label').textContent =
-					`THIS ${UPPER}'S NAME FOR ${hostOf(s.origin).toUpperCase()}`;
 				renameField.value = s.tvName || '';
-				document.getElementById('rename-meta').textContent = s.name
-					? `THE SERVER CALLS ITSELF ${s.name} · EMPTY GOES BACK TO THAT · KEPT ON THIS ${UPPER} ONLY`
-					: `THE SERVER HAS NOT SAID ITS NAME YET · EMPTY GOES BACK TO ITS ADDRESS · KEPT ON THIS ${UPPER} ONLY`;
+				if (s.local) {
+					// THIS PHONE's own library: no server to name it, so emptied it
+					// is THIS PHONE again (the page writes that, Servers.kt keeps "").
+					step.textContent = 'RENAME';
+					document.getElementById('rename-label').textContent =
+						`01 — THIS ${UPPER}'S OWN LIBRARY · ITS NAME`;
+					renameField.setAttribute('aria-label', `This ${WORD}'s own library's name`);
+					document.getElementById('rename-meta').textContent =
+						`KEPT ON THIS ${UPPER} ONLY · EMPTIED, IT IS THIS ${UPPER} AGAIN · SHOWN IN SERVERS AND THE LIBRARY'S BAR`;
+				} else {
+					step.textContent = STEPS.rename;
+					if (MOBILE) renameField.setAttribute('aria-label', `This ${WORD}'s name for the server`);
+					document.getElementById('rename-label').textContent =
+						`THIS ${UPPER}'S NAME FOR ${hostOf(s.origin).toUpperCase()}`;
+					document.getElementById('rename-meta').textContent = s.name
+						? `THE SERVER CALLS ITSELF ${s.name} · EMPTY GOES BACK TO THAT · KEPT ON THIS ${UPPER} ONLY`
+						: `THE SERVER HAS NOT SAID ITS NAME YET · EMPTY GOES BACK TO ITS ADDRESS · KEPT ON THIS ${UPPER} ONLY`;
+				}
 				// The field takes focus at once: the keyboard rising is the point
 				// of this screen, unlike #address's, where it covered the buttons.
 				renameField.focus();

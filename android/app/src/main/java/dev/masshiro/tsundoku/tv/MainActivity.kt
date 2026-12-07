@@ -101,6 +101,12 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 	/** Which app this build is: every TV-or-phone difference asks it. */
 	private val form = Form.of(BuildConfig.FORM)
 
+	/**
+	 * LOCAL, THIS PHONE's own library (LocalLibrary.kt): the phone and tablet
+	 * app's, served from the APK; null on the TV, which has none.
+	 */
+	private var local: LocalLibrary? = null
+
 	/** A page asked to be drawn under the camera (the bridge's `edge`); each new document starts padded. */
 	private var edge = false
 
@@ -178,7 +184,8 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 		if (form.padsInsets) padForInsets()
 
 		configure(webView)
-		servers = Servers(PrefsKeyValue(this))
+		local = localLibrary(this)
+		servers = Servers(PrefsKeyValue(this), local?.origin)
 		bridge = PairingBridge(this, servers, form = form)
 		updates =
 			Updater(this, form, BuildConfig.VERSION_NAME, BuildConfig.UPDATES_URL, updateIo) { state ->
@@ -188,6 +195,8 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 		// Before the first loadUrl below: the listener injects the object into
 		// "every navigation after this call" (androidx's WebViewCompat).
 		listen()
+		// LOCAL's own listener and its service worker's requests, before the first load too.
+		local?.attach(webView)
 		// At most once a day, and never for a build that is no release (Updater.launched).
 		updates.launched()
 		webView.webViewClient = client()
@@ -196,6 +205,7 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 
 		// The last used server: a TV paired before the list existed
 		// has its one address migrated into a list of one here (Servers.all).
+		// LOCAL counts when it was the last opened (Servers.lastUsed).
 		val remembered = servers.lastUsed()?.origin.orEmpty()
 		serversChanged()
 		// A given address belongs to this launch. Android recreating the
@@ -207,6 +217,10 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 		} else if (remembered.isEmpty()) {
 			// The first screen: nothing has been paired yet.
 			loadAsset()
+		} else if (servers.isLocal(remembered)) {
+			// LOCAL always answers: it is in the APK, so there is nothing to probe.
+			attempts.begin()
+			open(remembered)
 		} else {
 			// On launch the last used server that answers opens its library;
 			// one that doesn't shows the not-answering screen for it, with the
@@ -327,6 +341,7 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 	override fun onDestroy() {
 		if (Updater.current === updates) Updater.current = null
 		bridge.shutdown()
+		local?.close()
 		io.shutdownNow()
 		updateIo.shutdownNow()
 		webView.destroy()
@@ -432,6 +447,10 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 	}
 
 	override fun updater(): Updater? = if (::updates.isInitialized) updates else null
+
+	/** The device's free bytes, for LOCAL's SPACE; only a device with a LOCAL is asked. */
+	override fun freeBytes(): Long =
+		if (local == null) -1 else runCatching { android.os.StatFs(filesDir.path).availableBytes }.getOrDefault(-1)
 
 	/** The bridge's `edge`: padding off or on again, asked of the insets anew. */
 	override fun setEdge(on: Boolean) {
@@ -540,6 +559,8 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 				view: WebView,
 				request: WebResourceRequest
 			): WebResourceResponse? {
+				// LOCAL's every request is answered from the APK, its host never the network's.
+				local?.respond(request.url)?.let { return it }
 				if (!BridgeGuard.isAssetHost(request.url.toString())) return null
 				if (BridgeGuard.refusesAssetRequest(
 						request.url.toString(),
@@ -597,6 +618,8 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 				// Subresources are the page's business, and so is the app's own
 				// page: it has no server to lose.
 				if (!request.isForMainFrame || !isServerPage(request.url)) return
+				// LOCAL is in the APK: there is no computer to have lost.
+				if (local.owns(request.url)) return
 				failedLoad.failed(originOf(request.url))
 				showLost(originOf(request.url))
 			}
@@ -615,6 +638,7 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 				// load never got to say edge(false).
 				if (edge) setEdge(false)
 				val uri = Uri.parse(url)
+				if (local.owns(uri)) local?.loading()
 				if (isServerPage(uri)) failedLoad.started(originOf(uri))
 			}
 
@@ -640,6 +664,7 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 				// The app's own page is no server's: it is neither a
 				// visit nor a paired page, and its URL is not an origin.
 				if (!isServerPage(uri)) return
+				if (local.owns(uri)) local?.loaded(view)
 				val origin = originOf(uri)
 				val known = servers.find(origin)
 				// A failed load finishes too: it must not become the last used,

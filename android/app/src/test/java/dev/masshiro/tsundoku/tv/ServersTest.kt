@@ -301,4 +301,127 @@ class ServersTest {
 		assertEquals("NEWTV", zen.tvName)
 		assertEquals(9L, zen.opened)
 	}
+
+	// ---- LOCAL, THIS PHONE's own library (c1195) ----
+
+	private val localOrigin = "https://local.tsundoku.invalid"
+	private val phone = Servers(kv, localOrigin) { now }
+
+	@Test
+	fun `the TV has no LOCAL, and a phone's LOCAL is never a line of the list`() {
+		assertNull(servers.local())
+		assertFalse(servers.isLocal(localOrigin))
+		assertEquals(localOrigin, phone.local()?.origin)
+		phone.add(home)
+		// Neither added, nor moved onto, nor forgotten: it has no address.
+		assertFalse(phone.add(localOrigin))
+		assertFalse(phone.move(home, localOrigin))
+		assertFalse(phone.move(localOrigin, studio))
+		assertFalse(phone.forget(localOrigin))
+		assertFalse(phone.named(localOrigin, "EVIL"))
+		assertEquals(listOf(home), phone.all().map { it.origin })
+		assertEquals(listOf(home), phone.others(localOrigin).map { it.origin })
+		assertFalse(kv.m["servers"].orEmpty().contains("local"))
+	}
+
+	@Test
+	fun `LOCAL is found, opened, renamed and emptied back like a computer`() {
+		assertEquals(localOrigin, phone.find(localOrigin)?.origin)
+		assertEquals("", phone.find(localOrigin)?.tvName)
+		assertTrue(phone.rename(localOrigin, "  Pocket  "))
+		assertEquals("Pocket", phone.local()?.tvName)
+		// The same name again changes nothing.
+		assertFalse(phone.rename(localOrigin, "Pocket"))
+		assertTrue(phone.rename(localOrigin, ""))
+		assertEquals("", phone.local()?.tvName)
+		now = 50
+		assertTrue(phone.opened(localOrigin))
+		assertEquals(50L, phone.local()?.opened)
+	}
+
+	@Test
+	fun `launch opens LOCAL only when it was opened after every computer`() {
+		// A new install: nothing paired, LOCAL never opened, so the first screen.
+		assertNull(phone.lastUsed())
+		now = 10
+		phone.opened(localOrigin)
+		assertEquals(localOrigin, phone.lastUsed()?.origin)
+		// A computer added but never opened does not take launch from LOCAL...
+		now = 20
+		phone.add(home)
+		assertEquals(localOrigin, phone.lastUsed()?.origin)
+		// ...its library opening does.
+		now = 30
+		phone.opened(home)
+		assertEquals(home, phone.lastUsed()?.origin)
+		now = 40
+		phone.opened(localOrigin)
+		assertEquals(localOrigin, phone.lastUsed()?.origin)
+	}
+
+	@Test
+	fun `a LOCAL never opened loses launch even to a computer never opened`() {
+		phone.add(home)
+		assertEquals(home, phone.lastUsed()?.origin)
+	}
+
+	@Test
+	fun `what LOCAL holds is kept as its page last said`() {
+		assertEquals(Servers.Holds(-1, -1), phone.holds())
+		assertTrue(phone.held(14, 3_400_000_000))
+		assertFalse(phone.held(14, 3_400_000_000))
+		assertEquals(Servers.Holds(14, 3_400_000_000), phone.holds())
+		// Held, then renamed and opened: each keeps the others.
+		phone.rename(localOrigin, "Pocket")
+		phone.opened(localOrigin)
+		assertEquals(Servers.Holds(14, 3_400_000_000), phone.holds())
+		assertEquals("Pocket", phone.local()?.tvName)
+		// The TV holds nothing and is never written.
+		assertFalse(servers.held(1, 1))
+	}
+
+	@Test
+	fun `a backslash in LOCAL's name survives its line`() {
+		phone.rename(localOrigin, "a\\b")
+		phone.held(3, 4)
+		assertEquals("a\\b", phone.local()?.tvName)
+		assertEquals(Servers.Holds(3, 4), phone.holds())
+	}
+
+	@Test
+	fun `a page that asks for LOCAL gets it first, always, and one that does not never sees it`() {
+		now = 10
+		phone.add(home)
+		phone.opened(home)
+		now = 20
+		phone.add(zen)
+		phone.opened(zen)
+		phone.held(14, 2048)
+		val plain = org.json.JSONArray(phone.toJson())
+		assertEquals(listOf(zen, home), (0 until plain.length()).map { plain.getJSONObject(it).getString("origin") })
+		assertFalse(plain.getJSONObject(0).has("local"))
+
+		val with = org.json.JSONArray(phone.toJson(withLocal = true, free = 41_000))
+		val origins = (0 until with.length()).map { with.getJSONObject(it).getString("origin") }
+		assertEquals(listOf(localOrigin, zen, home), origins)
+		val here = with.getJSONObject(0)
+		assertTrue(here.getBoolean("local"))
+		assertFalse(here.getBoolean("inUse"))
+		assertEquals(14L, here.getLong("series"))
+		assertEquals(2048L, here.getLong("bytes"))
+		assertEquals(41_000L, here.getLong("free"))
+		// Named by the page: "" until renamed.
+		assertEquals("", here.getString("shown"))
+		assertTrue(with.getJSONObject(1).getBoolean("inUse"))
+
+		// LOCAL opened last: still first, and now the one in use.
+		now = 30
+		phone.opened(localOrigin)
+		val after = org.json.JSONArray(phone.toJson(withLocal = true))
+		assertEquals(localOrigin, after.getJSONObject(0).getString("origin"))
+		assertTrue(after.getJSONObject(0).getBoolean("inUse"))
+		assertEquals(1, (0 until after.length()).count { after.getJSONObject(it).getBoolean("inUse") })
+		// The TV, asked the same, has no LOCAL to give.
+		assertFalse(servers.toJson(withLocal = true).contains("local"))
+	}
 }

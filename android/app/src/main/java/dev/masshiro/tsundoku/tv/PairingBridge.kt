@@ -42,13 +42,14 @@ import java.util.concurrent.Executors
  * | `prefix`         | reads it, as the address prefix        | yes: "" |
  * | `defaultPort`    | reads a constant                       | no      |
  * | `remembered`     | reads the server in use                | yes: "" |
- * | `servers`        | reads the list                         | yes: [] |
+ * | `servers`        | reads the list (`'local'`: and LOCAL)  | yes: [] |
  * | `remember`       | writes: adds a server                  | yes     |
  * | `forget`         | writes: forgets every server, cookies  | yes     |
  * | `forgetServer`   | writes: forgets one, and its cookies   | yes: "" |
  * | `move`           | writes: an entry takes a new origin    | yes     |
  * | `rename`         | writes: the TV's name for a server     | yes     |
  * | `named`          | writes: the server's own name          | yes     |
+ * | `holds`          | writes: what LOCAL holds, from LOCAL   | yes     |
  * | `probe`          | asks any address on the network        | yes     |
  * | `addServer`      | opens ADD A SERVER, which writes       | yes     |
  * | `renameServer`   | opens RENAME, which writes             | yes     |
@@ -118,6 +119,9 @@ class PairingBridge(
 		/** A probe's answer for the JavaScript interface: `window.tsundokuProbe` in a trusted top page. */
 		fun postProbe(origin: String, ok: Boolean)
 
+		/** The device's free bytes, for LOCAL's SPACE; -1 where it cannot say (a test, the TV). */
+		fun freeBytes(): Long = -1
+
 		/** The camera band takes the page's colour; a TV has none to paint. */
 		fun paintSurface(color: Int) {}
 
@@ -173,6 +177,7 @@ class PairingBridge(
 		MOVE("move", true),
 		RENAME("rename", true),
 		NAMED("named", true),
+		HOLDS("holds", true),
 		PROBE("probe", true),
 		ADD_SERVER("addServer", true),
 		RENAME_SERVER("renameServer", true),
@@ -229,6 +234,9 @@ class PairingBridge(
 
 		/** A refused list: Servers.toJson of no servers. */
 		const val NO_SERVERS = "[]"
+
+		/** `servers`' and `forgetServer`'s argument asking for LOCAL in the list. */
+		const val WITH_LOCAL = "local"
 	}
 
 	/** The interface's trust: whether the WebView's top-level page is the app's own or a known server's. */
@@ -264,7 +272,7 @@ class PairingBridge(
 			Call.PREFIX -> Address.prefixOf(ownIpv4()) ?: NOTHING
 			Call.DEFAULT_PORT -> DEFAULT_PORT.toString()
 			Call.REMEMBERED -> servers.lastUsed()?.origin.orEmpty()
-			Call.SERVERS -> servers.toJson()
+			Call.SERVERS -> listFor(args.string(0))
 			Call.REMEMBER -> {
 				val clean = Address.originOf(args.string(0))
 				if (clean != null && servers.add(clean)) host.serversChanged()
@@ -278,7 +286,9 @@ class PairingBridge(
 			}
 			Call.FORGET_SERVER -> {
 				forgetOne(args.string(0))
-				servers.toJson()
+				// In the shape the page reads its list in, so a page that asked
+				// with LOCAL is answered with LOCAL still there.
+				listFor(args.string(1))
 			}
 			Call.MOVE -> {
 				if (servers.move(args.string(0), args.string(1))) host.serversChanged()
@@ -290,6 +300,15 @@ class PairingBridge(
 			}
 			Call.NAMED -> {
 				nameServer(args.string(0), args.string(1))
+				null
+			}
+			Call.HOLDS -> {
+				// Only LOCAL's own counts: a computer's page saying them is ignored.
+				if (servers.isLocal(args.string(0))) {
+					val series = args.string(1).toLongOrNull() ?: -1
+					val bytes = args.string(2).toLongOrNull() ?: -1
+					if (servers.held(series, bytes)) host.serversChanged()
+				}
 				null
 			}
 			Call.PROBE -> {
@@ -348,6 +367,16 @@ class PairingBridge(
 				null
 			}
 		}
+	}
+
+	/**
+	 * The list a page asked for: with LOCAL when it said `'local'` (and this is
+	 * the phone and tablet app), else the computers alone, as every page read
+	 * it before LOCAL ([Servers.toJson] says why).
+	 */
+	private fun listFor(which: String): String {
+		val withLocal = which == WITH_LOCAL && servers.local != null
+		return servers.toJson(withLocal, if (withLocal) host.freeBytes() else -1)
 	}
 
 	/** The interface's way in: [answer], trusted by the top-level URL. */
@@ -463,6 +492,16 @@ class PairingBridge(
 	@JavascriptInterface
 	fun servers(): String = viaInterface(Call.SERVERS) ?: NO_SERVERS
 
+	/** The list, with LOCAL first when [which] is `'local'` (a page from c1195 on). */
+	@JavascriptInterface
+	fun servers(which: String): String = viaInterface(Call.SERVERS, Args.of(which)) ?: NO_SERVERS
+
+	/** What LOCAL holds, said by LOCAL's own page; ignored from any other. */
+	@JavascriptInterface
+	fun holds(origin: String, series: String, bytes: String) {
+		viaInterface(Call.HOLDS, Args.of(origin, series, bytes))
+	}
+
 	/**
 	 * Open that server's library. It becomes the one in use once its page has
 	 * loaded (MainActivity marks it), so a server that does not answer gets the
@@ -502,6 +541,11 @@ class PairingBridge(
 	 */
 	@JavascriptInterface
 	fun forgetServer(origin: String): String = viaInterface(Call.FORGET_SERVER, Args.of(origin)) ?: NOTHING
+
+	/** FORGET answered in [which]'s shape: `'local'` keeps LOCAL in the answer. */
+	@JavascriptInterface
+	fun forgetServer(origin: String, which: String): String =
+		viaInterface(Call.FORGET_SERVER, Args.of(origin, which)) ?: NOTHING
 
 	/** One server and its cookies, with the guard already asked by the caller. */
 	private fun forgetOne(origin: String) {
