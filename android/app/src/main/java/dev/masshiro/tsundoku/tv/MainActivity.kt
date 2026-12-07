@@ -205,8 +205,10 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 
 		// The last used server: a TV paired before the list existed
 		// has its one address migrated into a list of one here (Servers.all).
-		// LOCAL counts when it was the last opened (Servers.lastUsed).
-		val remembered = servers.lastUsed()?.origin.orEmpty()
+		// LOCAL counts when it was the last opened (Servers.lastUsed), and a
+		// phone with nothing else opens it (Servers.launch): a new install's
+		// first screen is this phone's own library.
+		val remembered = servers.launch()?.origin.orEmpty()
 		serversChanged()
 		// A given address belongs to this launch. Android recreating the
 		// activity would otherwise hand it to a TV that already paired and
@@ -215,7 +217,7 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 		if (given != null) {
 			takeGiven(given)
 		} else if (remembered.isEmpty()) {
-			// The first screen: nothing has been paired yet.
+			// The first screen: a TV with nothing paired yet.
 			loadAsset()
 		} else if (servers.isLocal(remembered)) {
 			// LOCAL always answers: it is in the APK, so there is nothing to probe.

@@ -300,7 +300,7 @@ describe('the way back', () => {
  */
 describe('the web edition’s steps', () => {
 	it('part one is the folder, alone; part two the four web steps, in order; no phone, no download', () => {
-		const v = startView(none, [], true);
+		const v = startView(none, [], 'web');
 		expect(v.web).toBe(true);
 		expect(v.steps.map((s) => [s.n, s.id, s.state])).toEqual([
 			['01', 'library', 'todo'],
@@ -318,25 +318,25 @@ describe('the web edition’s steps', () => {
 	});
 
 	it('counts part one only: 0 OF 1, then 1 OF 1, whatever part two holds', () => {
-		expect(countLine(startView(none, [], true))).toBe('0 OF 1');
-		expect(countLine(startView({ ...none, repositories: 3 }, [], true))).toBe('0 OF 1');
-		const read = startView({ ...none, series: 212 }, [], true);
+		expect(countLine(startView(none, [], 'web'))).toBe('0 OF 1');
+		expect(countLine(startView({ ...none, repositories: 3 }, [], 'web'))).toBe('0 OF 1');
+		const read = startView({ ...none, series: 212 }, [], 'web');
 		expect(countLine(read)).toBe('1 OF 1');
 		expect(read.steps[0].meta).toBe('DONE · 212 SERIES FROM THE FOLDER');
 		// The list keeps its place in the sidebar until part two is done or skipped too.
 		expect(read.finished).toBe(false);
-		expect(startView({ ...setUp, series: 1, records: 1, added: 1 }, [], true).finished).toBe(true);
+		expect(startView({ ...setUp, series: 1, records: 1, added: 1 }, [], 'web').finished).toBe(true);
 	});
 
 	it('opens its own files first, and the head stays YOUR FILES', () => {
-		const v = startView({ ...none, repositories: 1, installed: 1 }, [], true);
+		const v = startView({ ...none, repositories: 1, installed: 1 }, [], 'web');
 		expect(firstOpen(v)).toBe('library');
 		expect(readLeads(v)).toBe(false);
-		expect(firstOpen(startView({ ...none, series: 1 }, [], true))).toBeNull();
+		expect(firstOpen(startView({ ...none, series: 1 }, [], 'web'))).toBeNull();
 	});
 
 	it('a skip takes what waits on it, as the self-hosted list does', () => {
-		const v = startView(none, ['repo'], true);
+		const v = startView(none, ['repo'], 'web');
 		expect(v.steps.map((s) => [s.id, s.state, s.with])).toEqual([
 			['library', 'todo', null],
 			['repo', 'skipped', null],
@@ -345,12 +345,62 @@ describe('the web edition’s steps', () => {
 			['add', 'skipped', 'repo']
 		]);
 		// A self-hosted skip of a step the web edition has not is no skip here.
-		expect(startView(none, ['phone', 'download'], true).skipped).toBe(0);
+		expect(startView(none, ['phone', 'download'], 'web').skipped).toBe(0);
 	});
 
 	it('leaves the self-hosted view exactly as it was', () => {
-		expect(startView(setUp, ['phone'])).toEqual(startView(setUp, ['phone'], false));
+		expect(startView(setUp, ['phone'])).toEqual(startView(setUp, ['phone'], 'self'));
 		expect(startView(setUp, []).web).toBeUndefined();
 		expect(startView(none, []).steps).toHaveLength(7);
+	});
+});
+
+/**
+ * THIS PHONE's GET STARTED (doc/ONBOARDING.md, "This phone's own library";
+ * the handoff `android-local`, board 4): the web edition inside the phone
+ * app has two steps, a repository and then an extension, as one part.
+ */
+describe('THIS PHONE’s steps', () => {
+	it('two steps, the extension waiting on the repository; no folder, no phone, no FIRST READ', () => {
+		const v = startView(none, [], 'local');
+		expect(v.local).toBe(true);
+		expect(v.web).toBeUndefined();
+		expect(v.steps.map((s) => [s.n, s.id, s.state, s.meta])).toEqual([
+			['01', 'repo', 'todo', 'Where extensions come from · tsundoku ships none'],
+			['02', 'ext', 'blocked', 'After 01 · no repository, so nothing to install']
+		]);
+		expect(v.parts.map((p) => [p.id, p.steps.map((s) => s.id), p.folds])).toEqual([
+			['setup', ['repo', 'ext'], false]
+		]);
+		expect(countLine(v)).toBe('0 OF 2');
+		expect(firstOpen(v)).toBe('repo');
+		expect(readLeads(v)).toBe(false);
+		expect(v.finished).toBe(false);
+	});
+
+	it('ticks as the computer’s list does, and is finished with both', () => {
+		const repo = startView({ ...none, repositories: 1 }, [], 'local');
+		expect(repo.steps.map((s) => s.state)).toEqual(['done', 'todo']);
+		expect(countLine(repo)).toBe('1 OF 2');
+		expect(firstOpen(repo)).toBe('ext');
+		const both = startView({ ...none, repositories: 1, installed: 1 }, [], 'local');
+		expect(both.steps.map((s) => s.state)).toEqual(['done', 'done']);
+		expect(both.finished).toBe(true);
+		expect(countLine(both)).toBe('2 OF 2');
+		expect(firstOpen(both)).toBeNull();
+	});
+
+	it('reads no skips: the design draws no SKIP, and a kept one is the computer’s', () => {
+		const v = startView(none, ['repo', 'ext', 'library'], 'local');
+		expect(v.skipped).toBe(0);
+		expect(v.steps.map((s) => s.state)).toEqual(['todo', 'blocked']);
+	});
+
+	it('numbers the way back by its own two steps', () => {
+		const v = startView({ ...none, repositories: 1 }, [], 'local');
+		expect(trailDone(v, 'repo')).toEqual({
+			a: '✓ 01 DONE · A REPOSITORY ADDED',
+			b: 'STILL OPEN · 02 INSTALL AN EXTENSION'
+		});
 	});
 });

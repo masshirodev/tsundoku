@@ -31,6 +31,9 @@ const app = appBridge(window);
 // @ts-expect-error the spike's measurements reach it from the app
 window.__tsundokuApp = app;
 
+/** The server worker's name inside the app: LOCAL, THIS PHONE's own library (web/process.js). */
+const LOCAL_WORKER = 'tsundoku-local';
+
 /** This tab's fetcher, shared by the engine and the server's site requests. */
 const fetcherLink = fetcherConnection(() => connectFetcher());
 
@@ -208,7 +211,12 @@ function sayBuild() {
 /** Starts the server worker; resolves once it is ready to answer. */
 function startServer() {
 	status('starting the server');
-	const worker = new Worker('/server/worker.js', { type: 'module' });
+	// Inside the app this server is LOCAL, and its name says so before any of
+	// its code runs (web/process.js; src/lib/server/edition.ts).
+	const worker = new Worker('/server/worker.js', {
+		type: 'module',
+		...(app ? { name: LOCAL_WORKER } : {})
+	});
 	/** @type {Map<number, MessagePort>} */
 	const pending = new Map();
 	/** @type {Map<number, { path: string, sent: number, head?: number, status?: number }>} when each request left (and its head came back), for the timing log */

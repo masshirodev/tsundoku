@@ -15,6 +15,7 @@
 	import UpdateModal from './UpdateModal.svelte';
 	import StartList from '$lib/components/start/StartList.svelte';
 	import StartFirstDay from '$lib/components/start/StartFirstDay.svelte';
+	import LocalStart from '$lib/components/start/LocalStart.svelte';
 	import { countLine, readLeads } from '$lib/library/start';
 	import { pollStart } from '$lib/start-trail.svelte';
 	import { updateRun } from '$lib/update-run.svelte';
@@ -2382,8 +2383,13 @@
 
 	{#if data.empty}
 		<!-- GET STARTED (doc/ONBOARDING.md): until every step is done or
-		     skipped the empty library is the list; then the first day's sources. -->
-		{#if data.start && !data.start.finished}
+		     skipped the empty library is the list; then the first day's sources.
+		     LOCAL, the phone app's own library, is its own two steps and a
+		     computer to pair, for as long as it is empty: the first day's
+		     library folder is not a phone's. -->
+		{#if data.start?.local}
+			<LocalStart view={data.start} />
+		{:else if data.start && !data.start.finished}
 			<section class="ob" aria-label={m.start_page_label()}>
 				<div class="ob-head">
 					<div class="ob-k">{readLeads(data.start) ? m.start_head_read() : m.start_head()}</div>

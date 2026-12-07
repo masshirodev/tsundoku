@@ -1,0 +1,21 @@
+/**
+ * Which tsundoku this server is (doc/ANDROID-EDITION.md, "How the server
+ * knows it is LOCAL"): the self-hosted one, the web edition in a browser tab,
+ * or the web edition inside the phone app, where it is LOCAL, THIS PHONE.
+ *
+ * The build says self-hosted or web (`__WEB_EDITION__`). Inside the app it is
+ * the same web build, so the tab says it at run time: the page that starts
+ * the server worker names it `tsundoku-local` when the app's native side is
+ * there (web/boot.js), and web/process.js turns that name into
+ * `TSUNDOKU_EDITION=local` before any server code runs. A self-hosted server
+ * never reads it, so no environment of a computer's can make it LOCAL.
+ */
+import type { Edition } from '../library/start.ts';
+
+export function edition(
+	web: boolean = __WEB_EDITION__,
+	said: string | undefined = globalThis.process?.env?.TSUNDOKU_EDITION
+): Edition {
+	if (!web) return 'self';
+	return said === 'local' ? 'local' : 'web';
+}

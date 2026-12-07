@@ -277,6 +277,16 @@ class Servers(
 		return if (computer == null || here.opened > computer.opened) here else computer
 	}
 
+	/**
+	 * What a launch with no address opens: the last used ([lastUsed]), else
+	 * LOCAL on the phone and tablet app, so a new install lands in this
+	 * phone's own library, empty, with its GET STARTED. Null only on the TV
+	 * with nothing paired: the first screen. A computer known but never opened
+	 * still wins over a LOCAL never opened, as [lastUsed] says.
+	 */
+	@Synchronized
+	fun launch(): Server? = lastUsed() ?: local()
+
 	/** A known server by its origin, LOCAL included: what the bridge's guard and `open` ask. */
 	@Synchronized
 	fun find(origin: String): Server? {

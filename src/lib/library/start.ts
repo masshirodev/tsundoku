@@ -35,6 +35,24 @@ export const WEB_STEPS: StepId[] = ['library', 'repo', 'ext', 'find', 'add'];
 const webPartOf = (id: StepId): PartId => (id === 'library' ? 'setup' : 'read');
 
 /**
+ * THIS PHONE's GET STARTED (doc/ONBOARDING.md, "This phone's own library";
+ * the handoff `android-local`, board 4): the web edition inside the phone
+ * app, LOCAL, has two steps where the computer has seven. A repository, then
+ * an extension, in order, as one part with no head of its own. There is no
+ * library folder to scan on a phone, READ ON YOUR PHONE is what this already
+ * is, and FIRST READ is the library itself once a source is installed.
+ */
+export const LOCAL_STEPS: StepId[] = ['repo', 'ext'];
+
+/**
+ * Which tsundoku the list is for: the self-hosted server (`self`), the web
+ * edition in a browser tab (`web`), or the web edition inside the phone app,
+ * where it is LOCAL (`local`; src/lib/server/edition.ts says how a server
+ * knows).
+ */
+export type Edition = 'self' | 'web' | 'local';
+
+/**
  * - `todo`: open to be done (and SKIP).
  * - `done`: ticked by itself, with a quiet link to where it was done.
  * - `skipped`: the friend said no; UNDO brings it back.
@@ -102,6 +120,8 @@ export type Part = {
 export type StartView = {
 	/** The web edition's variant (`WEB_STEPS`): its count is part one's. */
 	web?: true;
+	/** THIS PHONE's variant (`LOCAL_STEPS`), the web edition inside the phone app. */
+	local?: true;
 	/** What it was made from: the band says how many chapters were queued. */
 	facts: StartFacts;
 	steps: Step[];
@@ -151,8 +171,9 @@ function doneOf(f: StartFacts): Record<StepId, boolean> {
 	};
 }
 
-export function startView(f: StartFacts, skipped: StepId[], web = false): StartView {
-	if (web) return webStartView(f, skipped);
+export function startView(f: StartFacts, skipped: StepId[], edition: Edition = 'self'): StartView {
+	if (edition === 'web') return webStartView(f, skipped);
+	if (edition === 'local') return localStartView(f);
 	const skip = new Set(skipped);
 	const done = doneOf(f);
 	// A step a skipped one takes with it: 02 goes with 01, FIRST READ with 01 or 02.
@@ -296,6 +317,54 @@ function webStartView(f: StartFacts, skipped: StepId[]): StartView {
 	};
 }
 
+/**
+ * THIS PHONE's two steps (`LOCAL_STEPS`), ticked as the self-hosted ones are.
+ * No skips: the design draws no SKIP, and a phone that wants only a
+ * computer's library pairs one from the same screen. A skip kept from before
+ * is the computer's setting, never this library's, so none is read.
+ */
+function localStartView(f: StartFacts): StartView {
+	const done = doneOf(f);
+	const steps = LOCAL_STEPS.map((id): Step => {
+		const state: StepState = done[id] ? 'done' : id === 'ext' && !done.repo ? 'blocked' : 'todo';
+		const meta = metaOf(id, state, f, null, done);
+		return {
+			id,
+			n: nOfIn(LOCAL_STEPS, id),
+			part: 'setup',
+			title: TITLES[id](),
+			optional: false,
+			state,
+			meta,
+			short: meta,
+			with: null
+		};
+	});
+	const doneN = steps.filter((s) => s.state === 'done').length;
+	const part: Part = {
+		id: 'setup',
+		name: m.start_head_local(),
+		title: m.start_head_local(),
+		steps,
+		done: doneN,
+		skipped: 0,
+		finished: doneN === steps.length,
+		folds: false,
+		line: m.start_count_phone({ done: doneN, total: steps.length }),
+		fold: '',
+		foldShort: ''
+	};
+	return {
+		local: true,
+		facts: f,
+		steps,
+		parts: [part],
+		done: doneN,
+		skipped: 0,
+		finished: part.finished
+	};
+}
+
 function metaOf(
 	id: StepId,
 	state: StepState,
@@ -433,6 +502,8 @@ export function withSkip(skipped: StepId[], id: StepId, on: boolean): StepId[] {
 /** The head's count: "2 OF 7 DONE", with skips said when there are some. */
 export function countLine(v: StartView, phone = false): string {
 	// The web edition counts part one: `0 OF 1`, optional steps never unfinished.
+	// THIS PHONE's two steps say `0 OF 2` wherever they are.
+	if (v.local) return m.start_count_phone({ done: v.done, total: v.steps.length });
 	if (v.web) return m.start_count_phone({ done: v.parts[0].done, total: v.parts[0].steps.length });
 	const c = { done: v.done, total: v.steps.length, skipped: v.skipped };
 	if (phone) return v.skipped ? m.start_count_phone_skipped(c) : m.start_count_phone(c);
@@ -442,7 +513,8 @@ export function countLine(v: StartView, phone = false): string {
 /** SET UP finished first, FIRST READ still open: the list's head turns to it. */
 export function readLeads(v: StartView): boolean {
 	// The web edition's part two is optional: the head stays YOUR FILES'.
-	if (v.web) return false;
+	// THIS PHONE's list has no FIRST READ part at all.
+	if (v.web || v.local) return false;
 	const [setup, read] = v.parts;
 	return setup.finished && !read.finished;
 }

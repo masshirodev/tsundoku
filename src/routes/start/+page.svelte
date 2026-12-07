@@ -3,6 +3,7 @@
 	import { backLink } from '$lib/back';
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
 	import StartList from '$lib/components/start/StartList.svelte';
+	import LocalStart from '$lib/components/start/LocalStart.svelte';
 	import { countLine, readLeads } from '$lib/library/start';
 	import { pollStart, trail } from '$lib/start-trail.svelte';
 	import { m } from '$lib/paraglide/messages';
@@ -41,7 +42,10 @@
 		{/snippet}
 	</TopBar>
 
-	{#if data.start}
+	{#if data.start?.local}
+		<!-- LOCAL, the phone app's own library: the same list its empty library shows. -->
+		<LocalStart view={data.start} />
+	{:else if data.start}
 		<section class="ob" aria-label={m.start_page_label()}>
 			<div class="ob-head">
 				<div class="k">{leads ? m.start_head_read() : m.start_head()}</div>

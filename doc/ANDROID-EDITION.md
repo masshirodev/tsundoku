@@ -1,9 +1,11 @@
 # The Android edition (in progress)
 
-**The first slice is built: THIS PHONE in SERVERS (c1195, 2026-12-07), on
-top of the spike's engine, which merged with it.** The phone and tablet app
-now has its own library, LOCAL, as the first row of SERVERS
-([`ANDROID.md`](ANDROID.md), "This phone's own library"); downloads to real
+**The first two slices are built: THIS PHONE in SERVERS (c1195, 2026-12-07),
+on top of the spike's engine, which merged with it, and a new install opening
+it (c1196).** The phone and tablet app now has its own library, LOCAL, as
+the first row of SERVERS ([`ANDROID.md`](ANDROID.md), "This phone's own
+library"), and a new install lands in it, empty, with its own GET STARTED
+([`ONBOARDING.md`](ONBOARDING.md), "This phone's own library"); downloads to real
 files, novels, anime and a release with it are still to come ("The order,
 after the spike", below). The spike proved the plan on an emulator and on the
 Galaxy Z Fold6; the Pad 5 is still to try. This document is the plan
@@ -151,6 +153,19 @@ too. On the desktop, the engine is a process of its own. Running extensions in
 a separate Android process (`android:process`) would keep that separation,
 but costs a second hop for every call. Decide this when the engine is built.
 
+## How the server knows it is LOCAL
+
+Inside the app the build is the web edition's, so `__WEB_EDITION__` says
+`web` there as it does in a tab. Where LOCAL differs (its GET STARTED, so
+far), the server asks `edition()` (`src/lib/server/edition.ts`): the tab
+that starts the server worker names it `tsundoku-local` when the app's
+native side, `tsundokuNative`, is there (`web/boot.js`; the app injects it
+on LOCAL's origin only), and `web/process.js` turns that name into
+`TSUNDOKU_EDITION=local` before any server code runs. A name rather than a
+message, because a worker has its name before its first line, so no request
+can be answered before the server knows. A self-hosted server never reads
+the variable.
+
 ## The bridge
 
 The server worker cannot talk to the app directly. As in the web edition, it
@@ -189,9 +204,10 @@ by default, which is the phone's own library (way 1 below); a server is a
 computer's library, as today. Sync (way 2) is not decided and is not needed
 for this. What LOCAL looks like in SERVERS and in the bar's server cell was
 designed in the `android-local` handoff and built in c1195 ([`ANDROID.md`](ANDROID.md),
-"This phone's own library"). LOCAL is not opened on a first start yet: an
-install with no computer still shows the first screen, and opening LOCAL
-there is a later slice. The three ways that were weighed:
+"This phone's own library"). A new install opens LOCAL (c1196): its empty
+library is GET STARTED for the phone, a repository, then an extension, and a
+computer to pair, whose PAIR → is the app's first screen. The three ways
+that were weighed:
 
 1. **Its own library, as Mihon has.** The phone's database is the phone's,
    and the SERVERS list still opens a computer's library in the same app.
@@ -419,8 +435,11 @@ dispatch layer, and anything on a real phone.
 3. The local library beside SERVERS, as the owner decided above. **Its first
    slice is built (c1195)**: THIS PHONE as SERVERS' first row, its options
    and RENAME, the bar's cell in both libraries, launch reopening it, and the
-   not-answering screen offering it. Still to come: opening it on a first
-   start, and its FROM ‹computer› rows once series are kept from a computer.
+   not-answering screen offering it. **Its second (c1196)**: a new install
+   opens it, empty, with GET STARTED for the phone and PAIR → to a computer;
+   the server knows it is LOCAL by its worker's name (below, "How the server
+   knows it is LOCAL"). Still to come: its FROM ‹computer› rows once series
+   are kept from a computer.
 4. Novels, then anime and video.
 5. A release with it. The APK grows by about the web build's size: the
    client's 11 MB and the server's 5.3 MB, minified, and SQLite's WebAssembly.

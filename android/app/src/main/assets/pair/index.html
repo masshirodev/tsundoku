@@ -984,7 +984,7 @@
 			<section class="screen" id="welcome" hidden>
 				<div class="safe welcome-head">
 					<h1 id="welcome-title">Read from the couch</h1>
-					<p>
+					<p id="welcome-prose">
 						<span id="welcome-device">This TV</span> opens the library on your computer, over your
 						home Wi-Fi or Tailscale. The computer gives you an address and six digits; you type them
 						here.
@@ -1013,6 +1013,8 @@
 					</div>
 				</div>
 				<div class="safe welcome-actions">
+					<!-- First in the markup: the phone stacks this row's children in reverse, so it reads last. -->
+					<div class="meta" id="welcome-back" hidden></div>
 					<button class="btn pri" type="button" data-focus data-start id="start">START →</button>
 					<div class="meta">OVER TAILSCALE INSTEAD: TYPE THE WHOLE ADDRESS ON THE NEXT SCREEN</div>
 				</div>
@@ -1395,6 +1397,30 @@
 			const localName = () => (LOCAL && String(LOCAL.tvName || '').trim()) || `THIS ${UPPER}`;
 			/** "LIVING ROOM, MASSHIRO'S, STUDIO": the names a meta line lists. */
 			const names = (list) => list.map((s) => String(s.shown).toUpperCase()).join(', ');
+			/*
+			 * #welcome. On the phone and tablet app it is no longer where an
+			 * install lands: a new one opens LOCAL, THIS PHONE's own library, and
+			 * #welcome is reached from its PAIR →. So with LOCAL there it says
+			 * that library stays, and BACK goes to it, nothing changed.
+			 */
+			function welcome() {
+				show('welcome');
+				const back = document.getElementById('welcome-back');
+				back.hidden = !LOCAL;
+				if (!LOCAL) return;
+				document.getElementById('welcome-title').textContent = 'Read a computer’s library too';
+				document.getElementById('welcome-prose').textContent =
+					`This ${WORD} opens the library on your computer as well, over your home Wi-Fi or Tailscale. The computer gives you an address and six digits; you type them here. This ${WORD}’s own library stays as it is.`;
+				back.textContent = `BACK · THIS ${UPPER}’S LIBRARY, NOTHING CHANGED`;
+				backStep = backToLocal;
+			}
+			/** BACK from #welcome: THIS PHONE's own library, whichever library was in use. */
+			function backToLocal() {
+				if (!LOCAL || !bridge) return false;
+				bridge.send('open', LOCAL.origin);
+				return true;
+			}
+
 			/** Back to the library the TV was in: the server in use. */
 			function backToLibrary() {
 				const here = inUse();
@@ -2054,6 +2080,13 @@
 			});
 			document.getElementById('start').addEventListener('click', () => {
 				addressAs('pair');
+				// Pairing from LOCAL's PAIR →: BACK is #welcome again, and from
+				// there THIS PHONE's library.
+				if (LOCAL)
+					backStep = () => {
+						welcome();
+						return true;
+					};
 			});
 
 			/* ---- added ---------------------------------------------------------- */
@@ -2061,7 +2094,7 @@
 			function added(origin) {
 				const s = known(origin);
 				if (!s) {
-					show('welcome');
+					welcome();
 					return;
 				}
 				addedOrigin = s.origin;
@@ -2106,7 +2139,7 @@
 			function renameScreen(origin, from) {
 				const s = known(origin);
 				if (!s) {
-					show('welcome');
+					welcome();
 					return;
 				}
 				renaming = s.origin;
@@ -2263,7 +2296,7 @@
 				else if (hash === 'add') addressAs('add');
 				else if (hash.startsWith('added=')) added(decode(hash.slice(6)));
 				else if (hash.startsWith('rename=')) renameScreen(decode(hash.slice(7)), '');
-				else show('welcome');
+				else welcome();
 			}
 			/*
 			 * Read what the bridge says, then draw: on load and on every hash

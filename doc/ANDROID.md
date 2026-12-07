@@ -256,6 +256,8 @@ what each is called in this doc:
 | Screen name                                             | What it shows                                                 | Whose                                   |
 | ------------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------- |
 | The first screen                                        | Welcome: what the app does and the three steps, START →       | the app's page (`#welcome`)             |
+| THIS PHONE's GET STARTED                                | LOCAL empty: two steps, WHAT READS HERE, PAIR →               | the web app (`LocalStart.svelte`)       |
+| The first screen from PAIR →                            | `#welcome` saying this phone's library stays, BACK to it      | the app's page (`#welcome`)             |
 | The address screen                                      | The computer's address                                        | the app's page (`#address`)             |
 | The code screen                                         | The six digits                                                | the computer's `/pair/tv`               |
 | The not-answering screen                                | Nothing answers: what was tried, the likely reasons, retrying | the app's page (`#lost`)                |
@@ -303,13 +305,18 @@ its URL fragment, the entry points below: `#connect=`, `#ask=`, `#bad=`,
   for it, what it tried and the three likely reasons, keeps probing every 5 s,
   and offers the other servers beside the reasons (not answering, with other
   servers). It never silently opens another.
-- **No server at all, remembered or given,** shows the first screen.
+- **No server at all, remembered or given,** shows the first screen on the
+  TV. On a phone or tablet it opens LOCAL instead (below).
 - **On a phone or tablet, LOCAL** ([below](#this-phones-own-library)) counts
   as a library like any other: when it was the one open last, launch opens it
   at once, with no probe, since it is in the app and always answers. A LOCAL
-  never opened loses launch to any computer in the list. An install with no
-  computer and LOCAL never opened still shows the first screen: opening LOCAL
-  on a first start is a later slice. A computer that does not answer is never
+  never opened loses launch to any computer in the list. **A new install**,
+  with no computer and LOCAL never opened, opens LOCAL too
+  (`Servers.launch`, c1196): THIS PHONE's empty library, whose GET STARTED
+  is a repository, then an extension, and a computer to pair
+  ([`ONBOARDING.md`](ONBOARDING.md), "This phone's own library"). The first
+  screen is then reached from its PAIR → ([below](#this-phones-own-library)).
+  A computer that does not answer is never
   replaced by LOCAL on its own; its not-answering screen offers LOCAL, and only
   a tap opens it.
 
@@ -821,6 +828,16 @@ in SERVERS"); the TV flavour has none.
   `NOTHING HERE YET · GET STARTED THERE`). With LOCAL there, the band no
   longer says nothing answers: it reads `○ ZEN DOESN'T ANSWER`. TRY AGAIN
   stays the main action, and the app never opens LOCAL by itself.
+- **A new install opens it** (`Servers.launch`): its empty library is
+  THIS PHONE's GET STARTED ([`ONBOARDING.md`](ONBOARDING.md), "This phone's
+  own library"), whose PAIR → calls the bridge's `welcome`, the app's own
+  first screen. With LOCAL in the list, `#welcome` says so: its title is
+  `Read a computer’s library too`, its prose ends `This phone’s own library
+stays as it is.`, and a line under START → reads `BACK · THIS PHONE’S
+LIBRARY, NOTHING CHANGED`. BACK there opens LOCAL (the bridge's `open`,
+  whichever library was in use), and BACK on the address screen START →
+  opened goes to `#welcome` again. An APK list with no LOCAL (the TV) keeps
+  `#welcome` as it was.
 - **How the app serves it** (`LocalHost.kt`, mobile flavour only; the TV's
   `localLibrary()` is null): it answers every request to LOCAL's origin from
   the APK's `web/` assets, the service worker's included; it registers a
@@ -1646,6 +1663,22 @@ On a phone and on a tablet, with the mobile APK built from this source:
 6. Install a newer APK over it and open THIS PHONE: the first load drops the
    old build once (`adb logcat -s TsundokuLocal`: "stale build"), and the
    library is still there.
+7. A fresh install (`adb uninstall dev.masshiro.tsundoku.app.spike` first,
+   or Clear storage): the app opens THIS PHONE, not the first screen:
+   `01 — GET STARTED`, `0 OF 2`, `A library on this phone.`, 01 open with
+   ADD A REPOSITORY →, 02 greyed, WHAT READS HERE, then `02 — A COMPUTER’S
+LIBRARY` with PAIR →. No SERVERS cell in the bar.
+8. ADD A REPOSITORY →: EXTENSIONS › REPOSITORIES with the band `01 OF 02`.
+   Add Keiyoushi (`https://github.com/keiyoushi/extensions/raw/repo/index.pb`):
+   the band says `✓ 01 DONE`; BACK TO GET STARTED → shows 02 open. AVAILABLE
+   EXTENSIONS →, install one (MangaDex), BROWSE → on 02's done row, open a
+   series and read a chapter, with no computer paired.
+9. PAIR → on an empty THIS PHONE: the app's first screen reads `Read a
+computer’s library too`, ends `This phone’s own library stays as it is.`,
+   and `BACK · THIS PHONE’S LIBRARY, NOTHING CHANGED` is under START →.
+   START →, then BACK: the first screen again; BACK: THIS PHONE, still
+   empty. Pair a computer from START →: its library opens, and SERVERS has
+   both.
 
 ### The guard and the app's page
 
@@ -1803,7 +1836,9 @@ The JVM unit tests in `android/app/src/test/` run once per flavour
   moved, and the JSON the pages read. LOCAL: never a line in `servers`, `add`
   and `move` refusing it, its rename (a backslash and a tab in it kept) and
   emptying, launch order against the computers (never opened loses, opened
-  last wins), `holds`, and `toJson` with and without it.
+  last wins), `launch` (a new install into LOCAL, the TV with nothing into
+  the first screen, the last used otherwise), `holds`, and `toJson` with
+  and without it.
 - `ShortcutsTest`: one per server, four at most, each link read back through
   `givenAddress`'s decoding and `Address.intentOrigin` to the same origin.
 - `ForgetTest`: FORGET's cookie lines, one paired name per origin read from the
@@ -1961,7 +1996,15 @@ an older server's own reads against the message object.
   wording. The app's own page: the not-answering screen offering
   READ ON THIS PHONE above MOST LIKELY, never opening it by itself, a tap
   opening it, the empty and renamed wording, an APK list with no LOCAL
-  unchanged, RENAME of LOCAL, and the tablet's THIS TABLET.
+  unchanged, RENAME of LOCAL, the tablet's THIS TABLET, and `#welcome`
+  reached from LOCAL's PAIR → (its words, BACK from the address screen to
+  it and from it to LOCAL; an APK list with no LOCAL keeping the old words).
+- `web/tests/local-start.e2e.ts` (`yarn run test:web`, Chromium): THIS
+  PHONE's GET STARTED on the web build with the app stood in for
+  (`tsundokuNative` and the pairing bridge): a new install's list, PAIR →
+  calling `welcome`, MORE's `0 / 2` and `/start`, a repository added through
+  it ticking 01, and a tab with no app keeping the web edition's list
+  ([`ONBOARDING.md`](ONBOARDING.md), "This phone's own library").
   `tests/app-servers.spec.ts` and `tests/local-holds.spec.ts` drive
   `src/lib/app/servers.ts` and `local-holds.ts` in Node: the list's parse,
   names in both languages, the lines, and the fallback for an APK that

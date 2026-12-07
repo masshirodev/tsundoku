@@ -135,7 +135,7 @@ test.describe('on a phone, 360 x 780', () => {
 		expect(start.bottom).toBe(780 - 12);
 		expect(start.right - start.left).toBe(360 - 32);
 		expect(start.height).toBeGreaterThanOrEqual(56);
-		const meta = await box(page, '.welcome-actions .meta');
+		const meta = await box(page, '.welcome-actions .meta:not(#welcome-back)');
 		expect(meta.bottom).toBeLessThanOrEqual(start.top);
 	});
 
@@ -262,7 +262,7 @@ test.describe('on a tablet, 1280 x 800', () => {
 			.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
 		expect(new Set(tops).size).toBe(1);
 		const start = await box(page, '#start');
-		const meta = await box(page, '.welcome-actions .meta');
+		const meta = await box(page, '.welcome-actions .meta:not(#welcome-back)');
 		expect(meta.left).toBeGreaterThan(start.right);
 		// The 24 px page margin, and the 36 px top of landscape.
 		expect(start.left).toBe(24);

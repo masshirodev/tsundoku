@@ -8,7 +8,10 @@ const env = {
 	NODE_ENV: 'production',
 	DATABASE_PATH: '/tsundoku.sqlite',
 	TSUNDOKU_HOME: '/tsundoku',
-	TSUNDOKU_EDITION: 'web',
+	// Inside the phone app the tab names this worker `tsundoku-local`
+	// (web/boot.js, LOCAL_WORKER): the same build is then LOCAL, THIS PHONE's
+	// own library, and says so where it differs (src/lib/server/edition.ts).
+	TSUNDOKU_EDITION: globalThis.name === 'tsundoku-local' ? 'local' : 'web',
 	// The extension engine runs in a worker of the tab, reached by an origin
 	// that exists nowhere (web/engine-port.js). The client sends the token as
 	// it always does; there is no listener for anyone else to reach.

@@ -6,6 +6,7 @@ import { recordView } from './browsing.ts';
 import { previewIdOf } from './downloads.ts';
 import { browseList } from './engine/browse.ts';
 import { downloadsBackend } from './engine/run.ts';
+import { edition } from './edition.ts';
 import {
 	parseSkipped,
 	startView,
@@ -65,9 +66,9 @@ export function startFacts(reveal: boolean): StartFacts {
 export const skippedSteps = () => parseSkipped(getSetting('start_skipped'));
 
 export function startNow(reveal: boolean): StartView {
-	// The web edition's variant is a parameter of the pure rule, so the unit
-	// specs (where `__WEB_EDITION__` is false) can hold both.
-	return startView(startFacts(reveal), skippedSteps(), __WEB_EDITION__);
+	// The web edition's variants are a parameter of the pure rule, so the unit
+	// specs (where `__WEB_EDITION__` is false) can hold all three.
+	return startView(startFacts(reveal), skippedSteps(), edition());
 }
 
 /** SKIP, or UNDO a skip. */

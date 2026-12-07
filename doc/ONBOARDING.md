@@ -277,3 +277,58 @@ its GET STARTED is its own (the handoff `web-edition-folder`'s note n1;
 
 `tests/start-domain.spec.ts` ("the web edition's steps") and
 `tests/i18n-domain.spec.ts` hold the variant, in English and Portuguese.
+
+## This phone's own library
+
+Inside the phone and tablet app, the web edition is LOCAL, THIS PHONE's own
+library ([`ANDROID.md`](ANDROID.md), "This phone's own library"), and a new
+install opens it. Its GET STARTED is its own again (the handoff
+`android-local`, board 4 and call 05; c1196;
+`src/lib/components/start/LocalStart.svelte`, `startView(facts, skipped,
+'local')`):
+
+- **How the server knows.** The build is the web edition's, so
+  `__WEB_EDITION__` cannot tell a tab from the app. The tab that starts the
+  server worker names it `tsundoku-local` when the app's native side
+  (`tsundokuNative`) is there (`web/boot.js`), `web/process.js` turns the
+  name into `TSUNDOKU_EDITION=local`, and `edition()`
+  (`src/lib/server/edition.ts`) answers `local`. A self-hosted server never
+  reads it.
+- **`01 — GET STARTED`, `0 OF 2`**: `A library on this phone.` (`tablet` by
+  the screen's short side, as LOCAL is named) and `Series you add are kept
+here and read here, with no computer. Nothing is uploaded.` Then two
+  steps, in a closed box: **01 Add a repository**, open, with one sentence
+  and ADD A REPOSITORY →, the screen's one primary action (EXTENSIONS ›
+  REPOSITORIES, starting the trip as 01's ASK does); **02 Install an
+  extension**, `After 01 · no repository, so nothing to install` until a
+  repository is kept, then open with AVAILABLE EXTENSIONS →. They tick as the
+  computer's 01 and 02 do; a done row says so and keeps its quiet link
+  (REPOSITORIES →, BROWSE →). The trip's band numbers them `01 OF 02`.
+- **No folder, no READ ON YOUR PHONE, no FIRST READ.** There is no library
+  folder to scan on a phone (a reader's own files are the web edition's
+  PICK FILES, a later card), and the phone is what reads. A Mihon backup
+  import belongs here eventually and is not drawn.
+- **No SKIP, no folding.** The design draws neither; a phone that wants only
+  a computer's library pairs one from the same screen. Skips kept on a
+  computer are not read: `local` takes none.
+- **WHAT READS HERE**, one closed box: MANGA · MANHWA · DOUJIN `READ`,
+  NOVELS and ANIME · VIDEO `NOT YET`, and under it `NOVELS AND ANIME COME
+WITH A LATER VERSION OF THE APP · A COMPUTER’S LIBRARY READS THEM NOW`.
+- **`02 — A COMPUTER’S LIBRARY`, `OPTIONAL`**: one row, `+`, Pair a
+  computer, `TSUNDOKU ON A COMPUTER · HOME WI-FI OR TAILSCALE`, PAIR →, which
+  asks the app for its own first screen (the bridge's `welcome`). Under it:
+  `ITS LIBRARY OPENS IN THIS APP, BESIDE THIS ONE · MORE › SERVERS SWITCHES
+BETWEEN THEM`.
+- **For as long as LOCAL is empty**, the list stays, both steps done
+  included: the first day's library folder and START SCAN are not a phone's,
+  and BROWSE → on 02's done row is the way to a source. `/start` is the same
+  component, and MORE's and the sidebar's GET STARTED count the two steps
+  (`0 / 2`) until both are done.
+- On a landscape tablet the two sections stand side by side.
+
+`tests/start-domain.spec.ts` ("THIS PHONE’s steps") holds the rules,
+`tests/server-edition.spec.ts` how a server knows, and
+`web/tests/local-start.e2e.ts` the screen on the web build with the app
+stood in for: a new install's list at 360 px, PAIR →, MORE's count and
+`/start`, a repository added through it ticking 01, and a tab with no app
+keeping the web edition's own list.

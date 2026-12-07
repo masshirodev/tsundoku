@@ -368,7 +368,7 @@ const page9 = pathToFileURL(
 	join(process.cwd(), 'android/app/src/main/assets/pair/index.html')
 ).href;
 
-type PairCalls = { opened: string[]; renamed: [string, string][] };
+type PairCalls = { opened: string[]; renamed: [string, string][]; remembered: string[] };
 declare global {
 	interface Window {
 		__pair?: PairCalls;
@@ -382,7 +382,7 @@ async function pairBridge(
 ) {
 	await page.addInitScript(
 		({ series, tvName, withLocal }) => {
-			const calls: PairCalls = { opened: [], renamed: [] };
+			const calls: PairCalls = { opened: [], renamed: [], remembered: [] };
 			window.__pair = calls;
 			const zen = {
 				origin: 'http://192.168.1.23:42143',
@@ -414,7 +414,7 @@ async function pairBridge(
 				open: (at: string) => calls.opened.push(at),
 				rename: (at: string, name: string) => calls.renamed.push([at, name]),
 				probe: (at: string) => setTimeout(() => window.__tvProbe?.(at, false), 50),
-				remember: () => undefined,
+				remember: (at: string) => calls.remembered.push(at),
 				surface: () => undefined
 			};
 		},
@@ -473,6 +473,43 @@ test.describe("the app's own page on a phone", () => {
 		await expect(page.locator('#lost-title')).toHaveText(/^○ NOTHING ANSWERS AT ZEN/);
 		await expect(page.locator('#local-box')).toBeHidden();
 		await expect(page.locator('#local-label')).toBeHidden();
+	});
+
+	test("#welcome from LOCAL's PAIR →: this phone's library stays, and BACK goes to it", async ({
+		page
+	}) => {
+		await pairBridge(page);
+		await open9(page, page9);
+		await expect(page.locator('#welcome')).toBeVisible();
+		await expect(page.locator('#welcome-title')).toHaveText('Read a computer’s library too');
+		await expect(page.locator('#welcome-prose')).toHaveText(
+			'This phone opens the library on your computer as well, over your home Wi-Fi or Tailscale. The computer gives you an address and six digits; you type them here. This phone’s own library stays as it is.'
+		);
+		const back = page.locator('#welcome-back');
+		await expect(back).toHaveText('BACK · THIS PHONE’S LIBRARY, NOTHING CHANGED');
+		// Under START →, the phone's column read from the top.
+		const start = await page.locator('#start').boundingBox();
+		const line = await back.boundingBox();
+		expect(line!.y).toBeGreaterThanOrEqual(start!.y + start!.height - 0.5);
+
+		// START → is pairing; BACK there is #welcome again, nothing stored.
+		await page.locator('#start').click();
+		await expect(page.locator('#address')).toBeVisible();
+		expect(await page.evaluate(() => window.tsundokuBack!())).toBe(true);
+		await expect(page.locator('#welcome')).toBeVisible();
+		// BACK on #welcome is THIS PHONE's own library, opened by the app.
+		expect(await page.evaluate(() => window.tsundokuBack!())).toBe(true);
+		const calls = await page.evaluate(() => window.__pair!);
+		expect(calls.opened).toEqual(['https://local.tsundoku.invalid']);
+		expect(calls.remembered).toEqual([]);
+	});
+
+	test('#welcome with no LOCAL (an older APK) keeps the words it had', async ({ page }) => {
+		await pairBridge(page, { local: false });
+		await open9(page, page9);
+		await expect(page.locator('#welcome-title')).toHaveText('Read in the app');
+		await expect(page.locator('#welcome-back')).toBeHidden();
+		expect(await page.evaluate(() => window.tsundokuBack!())).toBe(false);
 	});
 
 	test('RENAME of THIS PHONE: its own words, and emptied it is THIS PHONE again', async ({

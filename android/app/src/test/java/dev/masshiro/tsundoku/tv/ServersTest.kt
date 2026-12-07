@@ -341,7 +341,8 @@ class ServersTest {
 
 	@Test
 	fun `launch opens LOCAL only when it was opened after every computer`() {
-		// A new install: nothing paired, LOCAL never opened, so the first screen.
+		// A new install: nothing paired, LOCAL never opened. Nothing is the last
+		// used, and launch opens LOCAL anyway (`launch`, below).
 		assertNull(phone.lastUsed())
 		now = 10
 		phone.opened(localOrigin)
@@ -363,6 +364,30 @@ class ServersTest {
 	fun `a LOCAL never opened loses launch even to a computer never opened`() {
 		phone.add(home)
 		assertEquals(home, phone.lastUsed()?.origin)
+	}
+
+	@Test
+	fun `a new install launches into LOCAL, and the TV with nothing paired into the first screen`() {
+		assertEquals(localOrigin, phone.launch()?.origin)
+		assertTrue(phone.isLocal(phone.launch()?.origin))
+		// The TV has no LOCAL: nothing paired is still the first screen, and
+		// a server paired is what it opens.
+		assertNull(servers.launch())
+		servers.add(zen)
+		assertEquals(zen, servers.launch()?.origin)
+	}
+
+	@Test
+	fun `launch is the last used whenever there is one, LOCAL never opened included`() {
+		// A computer paired and never opened still wins, as it did before LOCAL.
+		phone.add(home)
+		assertEquals(home, phone.launch()?.origin)
+		now = 10
+		phone.opened(localOrigin)
+		assertEquals(localOrigin, phone.launch()?.origin)
+		now = 20
+		phone.opened(home)
+		assertEquals(home, phone.launch()?.origin)
 	}
 
 	@Test

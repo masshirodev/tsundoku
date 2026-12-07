@@ -208,17 +208,17 @@ describe('in Portuguese', () => {
 			queued: 0,
 			downloaded: 0
 		};
-		const v = startView(none, [], true);
+		const v = startView(none, [], 'web');
 		expect(countLine(v)).toBe('0 DE 1');
 		expect(v.parts.map((p) => p.name)).toEqual([
 			'SEUS ARQUIVOS',
 			'TAMBÉM: FONTES NA WEB · OPCIONAL'
 		]);
 		expect(v.steps[0].title).toBe('Abrir uma pasta');
-		expect(startView({ ...none, series: 1 }, [], true).steps[0].meta).toBe(
+		expect(startView({ ...none, series: 1 }, [], 'web').steps[0].meta).toBe(
 			'FEITO · 1 SÉRIE DA PASTA'
 		);
-		expect(startView({ ...none, series: 2 }, [], true).steps[0].meta).toBe(
+		expect(startView({ ...none, series: 2 }, [], 'web').steps[0].meta).toBe(
 			'FEITO · 2 SÉRIES DA PASTA'
 		);
 		const f = (series: number, notRead: number) =>
