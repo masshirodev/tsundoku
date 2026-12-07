@@ -134,12 +134,21 @@ android {
  * (`yarn run build:web`, in build-web/ beside this project) carried in the
  * phone app's assets under web/, for LocalActivity to serve.
  */
-val webAssets = layout.buildDirectory.dir("generated/webAssets")
-val syncWebAssets by tasks.registering(Sync::class) {
-	from(rootProject.file("../build-web"))
-	into(webAssets.map { it.dir("web") })
+val webBuild = rootProject.file("../build-web")
+
+/**
+ * A Sync whose destination is a [DirectoryProperty], so AGP's variant API can
+ * own it: `addGeneratedSourceDirectory` picks the folder and records the task
+ * as the producer of that variant's sources. Kotlin's compile task then takes
+ * the copied files as a tracked input, and incremental compilation compiles a
+ * file the copy adds or changes. A plain `srcDir` with the copy hung on
+ * `preBuild` is not tracked that way, and can leave a new class out of the APK
+ * until a full rebuild (doc/ANDROID-EDITION.md).
+ */
+abstract class GeneratedSync : Sync() {
+	@get:OutputDirectory
+	abstract val outputDir: DirectoryProperty
 }
-android.sourceSets.getByName("mobile").assets.srcDir(webAssets)
 
 
 /*
@@ -162,8 +171,9 @@ if (!engineDir.resolve("android/src/main/kotlin").isDirectory)
 		"No tsundoku-engine checkout with its Android target at $engineDir: clone it there, " +
 			"or pass -Ptsundoku.engine.dir=<path> (doc/ANDROID-EDITION.md)"
 	)
-val hostSources = layout.buildDirectory.dir("generated/engineSources")
-val syncHostSources by tasks.registering(Sync::class) {
+
+/** What the phone app compiles of the engine; [GeneratedSync] copies it per variant. */
+fun CopySpec.engineSources() {
 	from(engineDir.resolve("server/src/main/kotlin")) {
 		exclude(
 			// The desktop's own: the Android target has its own of each.
@@ -198,10 +208,30 @@ val syncHostSources by tasks.registering(Sync::class) {
 		include("xyz/nulldev/androidcompat/webkit/WebViewIncidents.kt")
 	}
 	from(engineDir.resolve("android/src/main/kotlin"))
-	into(hostSources)
 }
-android.sourceSets.getByName("mobile").kotlin.srcDir(hostSources)
-tasks.named("preBuild") { dependsOn(syncWebAssets, syncHostSources) }
+
+// Both copies belong to the phone flavour alone, one task per variant: AGP
+// gives each variant's generated folder its own path under build/generated/.
+// The engine's Kotlin goes in as java sources, not `sources.kotlin`: the Kotlin
+// plugin (2.2) compiles every .kt in the variant's java folders, but does not
+// read generated folders added to `sources.kotlin`, which leave the compile
+// with none of the engine's classes.
+androidComponents {
+	onVariants { variant ->
+		if (variant.flavorName != "mobile") return@onVariants
+		val name = variant.name.replaceFirstChar { it.uppercase() }
+		val engine = tasks.register<GeneratedSync>("sync${name}EngineSources") {
+			engineSources()
+			into(outputDir)
+		}
+		variant.sources.java?.addGeneratedSourceDirectory(engine, GeneratedSync::outputDir)
+		val web = tasks.register<GeneratedSync>("sync${name}WebAssets") {
+			from(webBuild)
+			into(outputDir.dir("web"))
+		}
+		variant.sources.assets?.addGeneratedSourceDirectory(web, GeneratedSync::outputDir)
+	}
+}
 
 kotlin {
 	compilerOptions {

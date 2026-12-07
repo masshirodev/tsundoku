@@ -377,12 +377,27 @@ and the repository adds with its 1,723 listings. An extension then installs
 not answering: the native engine is not yet behind `ENGINE_URL`, which is
 the first step after the spike.
 
-**Cleanup before the app's engine merges** (c1192): the engine's sources are
-copied into the build by a Sync task, and Kotlin's incremental compilation
-once missed a file that task wrote (`AppInfo`, found as a
-`NoClassDefFoundError` at run time until a full rebuild); they should be
-registered as generated sources through AGP's variant API instead. An
-extension installed while the app had no engine keeps its failure until
+**The engine's sources are generated sources** (c1194). The spike copied the
+engine's files into the build with a Sync task, added the folder as a Kotlin
+source folder and hung the copy on `preBuild`; Kotlin's incremental
+compilation once missed a file that copy wrote (`AppInfo`, found as a
+`NoClassDefFoundError` at run time until a full rebuild). Now
+`android/app/build.gradle.kts` registers one copy per phone variant through
+AGP's variant API (`androidComponents.onVariants`, `addGeneratedSourceDirectory`,
+a task whose output is a `DirectoryProperty`), so AGP picks the folder
+(`build/generated/java/sync<Variant>EngineSources`) and records the task as
+the producer of those sources, and the Kotlin compile tracks them as inputs.
+They are added as the variant's **java** sources, not `sources.kotlin`: the
+Kotlin plugin (2.2.20, with AGP 8.13) compiles every `.kt` in the java
+folders but does not read a generated folder added to `sources.kotlin`, and
+the compile then has none of the engine's classes. The web edition's build
+(`build-web/`, the assets under `web/`) is registered the same way, as the
+variant's generated assets. Checked by adding a class to one copied file and
+a new file to the engine's Android target: the incremental build (8 s)
+recompiled them and both classes were in the phone APK's dex, and removing
+them took them out again.
+
+An extension installed while the app had no engine keeps its failure until
 TRY AGAIN.
 
 **Not tried in the spike:** a source behind Cloudflare, image bytes through a
@@ -397,8 +412,8 @@ dispatch layer, and anything on a real phone.
    Android 14 emulator. On the Fold6 too (2026-11-30): a repository
    added, extensions installed, browsing, a series and reading all work;
    MangaDex is slow to load there as on the PC (the source), Weeb Central quick. Merged with LOCAL in SERVERS (c1195,
-   2026-12-07); the cleanup above (the engine's sources as generated
-   sources) is still to do.
+   2026-12-07); the engine's sources are generated sources through AGP's
+   variant API (c1194, above), the cleanup it waited on.
 2. Downloads to real files, and reading them offline (K1; THIS PHONE's
    FREE SPACE → waits on it).
 3. The local library beside SERVERS, as the owner decided above. **Its first

@@ -132,6 +132,23 @@ cd android
 ./gradlew --stop                 # always: a daemon outlives the build otherwise
 ```
 
+The phone flavour needs two things from outside `android/`:
+
+- **tsundoku-engine's checkout**, whose sources the phone app compiles
+  (`doc/ANDROID-EDITION.md`, "The engine's code is shared"). It is looked for
+  beside this repository; pass `-Ptsundoku.engine.dir=<path>` for another.
+  Any build stops without one, a TV-only build included, saying so: the
+  check runs when Gradle configures the project, which covers both flavours.
+- **The web edition's build**, `build-web/` at the repository's root, from
+  `yarn run build:web`. It becomes the phone app's `assets/web/`. Without it
+  the APK builds with no web edition in it.
+
+Both are copied into `app/build/generated/` by a task per phone variant
+(`syncMobileDebugEngineSources`, `syncMobileDebugWebAssets`), registered as
+the variant's generated sources and assets through AGP's variant API, so an
+incremental build picks up a changed or added engine file without
+`--rerun-tasks`.
+
 The SDK is found by `ANDROID_HOME` or a `local.properties`, which is
 gitignored. Gradle's downloads go to `~/.gradle`; everything the build writes
 stays under `android/` and is gitignored. No APK is committed.
