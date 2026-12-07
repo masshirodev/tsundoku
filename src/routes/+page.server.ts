@@ -76,6 +76,10 @@ export const load: PageServerLoad = async ({ url, cookies, parent }) => {
 	// While a scan is running or just finished, the grid defaults to what it
 	// brought in: "02 — ARRIVING" / "02 — JUST IMPORTED".
 	const shelf = url.searchParams.get('shelf') ?? (scan ? 'new' : 'all');
+	// CACHED and KEPT are the device's shelves (doc/OFFLINE.md): only the
+	// device knows what it holds, so the server lists every series, unpaged
+	// and unfiltered, and the page narrows it.
+	const onDevice = shelf === 'cached' || shelf === 'kept';
 	// FAVOURITES, RATED and DOWNLOADED are filters (doc/FILTERS.md), and
 	// SERIES, ONE-OFF and the kind shelves (FORM and the KIND band's
 	// ?kind=): an old link lands on the same books, permanently.
@@ -86,7 +90,7 @@ export const load: PageServerLoad = async ({ url, cookies, parent }) => {
 	// LANGUAGE offers what the shelf holds; the shelf's own size is what
 	// "44 OF 188" is out of, counted only while a filter narrows it.
 	const languages =
-		shelf === 'people' || shelf === 'cached'
+		shelf === 'people' || onDevice
 			? []
 			: languagesOn({ reveal, shelf, tag, kind: tag ? null : filters.kind });
 	// The KIND band (doc/LIBRARY.md, "The KIND band"): this shelf's
@@ -95,12 +99,10 @@ export const load: PageServerLoad = async ({ url, cookies, parent }) => {
 	// so the kind chosen on TO READ is still chosen on DROPPED. A person's page
 	// filters on the device and draws no band.
 	const kindBand =
-		shelf === 'people' || shelf === 'cached' || tag
-			? null
-			: kindCounts({ reveal, shelf, tag, filters });
+		shelf === 'people' || onDevice || tag ? null : kindCounts({ reveal, shelf, tag, filters });
 	// A language this shelf doesn't hold drops, rather than emptying the grid
 	// (Library Filters 1c: MANHWA offers none, so switching to it drops JA).
-	if (filters.lang && shelf !== 'cached' && !languages.includes(filters.lang)) {
+	if (filters.lang && !onDevice && !languages.includes(filters.lang)) {
 		const next = new URLSearchParams(url.searchParams);
 		next.delete('lang');
 		redirect(307, `/?${next}`);
@@ -162,12 +164,12 @@ export const load: PageServerLoad = async ({ url, cookies, parent }) => {
 					reveal,
 					shelf,
 					tag,
-					// CACHED narrows on the device, filters and all.
-					filters: shelf === 'cached' ? undefined : filters,
+					// CACHED and KEPT narrow on the device, filters and all.
+					filters: onDevice ? undefined : filters,
 					sort,
 					dir,
 					seed,
-					limit: shelf === 'cached' ? undefined : pageSize
+					limit: onDevice ? undefined : pageSize
 				});
 	// A person's page is finding, so its series keep their own tiles -- each
 	// wearing the Work it is a part of (doc/WORKS.md, "The one rule"). A
@@ -186,7 +188,7 @@ export const load: PageServerLoad = async ({ url, cookies, parent }) => {
 		languages,
 		kindBand,
 		shelfTotal:
-			activeCount(filters) > 0 && shelf !== 'people' && shelf !== 'cached'
+			activeCount(filters) > 0 && shelf !== 'people' && !onDevice
 				? countListed({ reveal, shelf, tag })
 				: null,
 		person,
