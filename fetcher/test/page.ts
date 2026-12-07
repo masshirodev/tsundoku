@@ -112,6 +112,23 @@ async function main() {
 			)
 		)
 	);
+	// A server of the reader's own (OPDS; doc/OPDS.md, "Through the fetcher"):
+	// its sign-in goes as the page asked, and a 401 that asks for Basic comes
+	// back to the page as an answer, never as the browser's own sign-in window.
+	cases.signedIn = await attempt(async () =>
+		summary(
+			await fetcher.fetch({
+				url: `${plainSite}/echo?case=signed-in`,
+				headers: [
+					['Authorization', 'Basic cmVhZGVyOm9wZW4tc2VzYW1l'],
+					['X-API-Key', 'komga-key']
+				]
+			})
+		)
+	);
+	cases.challenge = await attempt(async () =>
+		summary(await fetcher.fetch({ url: `${plainSite}/challenge` }))
+	);
 	cases.unreachable = await attempt(() => fetcher.fetch({ url: 'http://127.0.0.1:1/' }));
 	// The reader's own network (c1140). The development build allows
 	// 127.0.0.1, localhost and [::1] for this test; 127.0.0.2 is loopback all

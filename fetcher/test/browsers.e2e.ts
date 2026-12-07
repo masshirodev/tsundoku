@@ -188,6 +188,18 @@ function assertRun(
 		expect(r.headers.referer).toMatch(new RegExp(`/ref/${n}$`));
 	}
 
+	// An OPDS server's sign-in (doc/OPDS.md): Authorization and an API key
+	// reach the server as asked, and a Basic challenge is the page's to answer.
+	expect(cases.signedIn.ok, cases.signedIn.error).toBe(true);
+	const signedIn = only(received, '/echo?case=signed-in');
+	expect(signedIn.headers.authorization).toBe('Basic cmVhZGVyOm9wZW4tc2VzYW1l');
+	expect(signedIn.headers['x-api-key']).toBe('komga-key');
+	expect(cases.challenge).toMatchObject({ ok: true, value: { status: 401 } });
+	expect(
+		cases.challenge.value!.headers.find(([name]) => name.toLowerCase() === 'www-authenticate')?.[1]
+	).toBe('Basic realm="Realm"');
+	only(received, '/challenge');
+
 	expect(cases.unreachable.ok).toBe(false);
 	expect(cases.unreachable.error).toMatch(/^network error/);
 	expect(cases.notHttp).toEqual({ ok: false, error: 'only http and https are fetched, not file:' });

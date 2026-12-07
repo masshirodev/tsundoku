@@ -65,6 +65,12 @@ export async function startServer(pageScript: string) {
 				received.push(record());
 				res.writeHead(302, { location: `http://127.0.0.2:${url.port}/echo?case=hop` });
 				return res.end();
+			case '/challenge':
+				// An OPDS server asking for a sign-in, as Komga and Calibre-Web do.
+				received.push(record());
+				return send(401, 'text/plain', 'sign in', {
+					'www-authenticate': 'Basic realm="Realm"'
+				});
 			case '/redirect':
 				received.push(record());
 				res.writeHead(302, { location: '/echo?case=redirected' });

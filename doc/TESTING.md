@@ -320,8 +320,11 @@ SameSite=None; Partitioned`. Partitioned needs Secure, and both browsers
   `Accept-Encoding` not sent; bytes intact both ways; a gzip answer decoded
   without its encoding headers; a redirect's final URL; eight concurrent
   requests to one URL each with its own Referer, and eight to different URLs
-  each with its own User-Agent; a network failure and a `file:` URL refused in
-  words; no fetcher on a foreign origin; and how the browser carried bytes
+  each with its own User-Agent; an OPDS server's sign-in (an `Authorization`
+  and an `X-API-Key` header reach it as asked, and its 401 with a Basic
+  challenge reaches the page as a 401, with no sign-in window of the
+  browser's; doc/OPDS.md, "Through the fetcher"); a network failure and a
+  `file:` URL refused in words; no fetcher on a foreign origin; and how the browser carried bytes
   (base64 in Chromium, binary in Firefox).
 - **Nothing is left behind**: both browser profiles are under
   `test-results/fetcher/` and removed when each test ends, and the Firefox
