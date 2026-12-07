@@ -1490,6 +1490,283 @@
 	"keep_n_books": "{n} BOOKS",
 	"keep_hide_others": "OTHER PHONES AND TABLETS REMOVE THEIRS WHEN THEY NEXT CONNECT",
 	"keep_hide_nothing": "HIDDEN SERIES LEAVE NOTHING ON A DEVICE",
+	"cloud_sees_drive": "SEES ONLY THE FILES YOU PICK, IN GOOGLE’S OWN WINDOW",
+	"cloud_sees_drive_short": "ONLY THE FILES YOU PICK",
+	"cloud_sees_browse": "SEES THE FOLDERS YOU CHOOSE TO READ · READ ONLY",
+	"cloud_sees_browse_short": "WHAT YOU CHOOSE · READ ONLY",
+	"cloud_lasts_hourly": "AN HOUR AT A TIME · RENEWED QUIETLY WHILE YOU’RE SIGNED IN TO {company} HERE",
+	"cloud_lasts_daily": "A DAY AT A TIME · RENEWED QUIETLY WHILE YOU’RE SIGNED IN TO {company} HERE",
+	"cloud_lasts_kept": "UNTIL YOU SIGN OUT OR REMOVE IT",
+	"cloud_row_missing": "○ {path} NOT FOUND",
+	"cloud_row_gone": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "○ {n} FILE GONE · SHOW",
+				"countPlural=*": "○ {n} FILES GONE · SHOW"
+			}
+		}
+	],
+	"cloud_row_sign_in": "○ SIGN IN AGAIN · ASKED ON THE NEXT ▶",
+	"cloud_signed_out": "SIGNED OUT · KEPT CHAPTERS STILL OPEN",
+	"cloud_signed_ran_out": "THE SIGN-IN RAN OUT · ASKED ON THE NEXT ▶",
+	"cloud_signed_hourly": "SIGNED IN · AN HOUR AT A TIME, RENEWED QUIETLY",
+	"cloud_signed_daily": "SIGNED IN · A DAY AT A TIME, RENEWED QUIETLY",
+	"cloud_signed_kept": "SIGNED IN · KEPT UNTIL SIGNED OUT",
+	"cloud_picked_files_in": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input folders",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} file in {folders} folders",
+				"countPlural=*": "{n} files in {folders} folders"
+			}
+		}
+	],
+	"cloud_picked_files": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} file",
+				"countPlural=*": "{n} files"
+			}
+		}
+	],
+	"cloud_picked_from": "FROM {names}",
+	"cloud_picked_folders": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} folder",
+				"countPlural=*": "{n} folders"
+			}
+		}
+	],
+	"cloud_kept_copy": "Copied into this browser",
+	"cloud_kept_of": "{size} OF ABOUT {quota}",
+	"cloud_kept_cloud": "Read from {name}",
+	"cloud_kept_each": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "EACH CHAPTER WHEN OPENED · {n} KEPT",
+				"countPlural=*": "EACH CHAPTER WHEN OPENED · {n} KEPT"
+			}
+		}
+	],
+	"cloud_done_from": "FROM {name}",
+	"cloud_done_copied": "COPIED INTO THIS BROWSER",
+	"cloud_done_cloud": "READ FROM THE CLOUD",
+	"cloud_download_of": "{done} OF {total} · THE CHAPTER OPENS ONCE IT’S HERE",
+	"cloud_way_title": "From your cloud storage",
+	"cloud_way_files": "Open files from this device",
+	"cloud_not_offered": "NOT OFFERED IN THIS BUILD",
+	"cloud_row_signing": "SIGNING IN, IN {company}’S WINDOW",
+	"cloud_row_cancelled": "SIGN-IN CANCELLED · NOTHING KEPT",
+	"cloud_row_signed": "SIGNED IN · {account}",
+	"cloud_waiting": "WAITING…",
+	"cloud_open": "OPEN →",
+	"cloud_sign_in": "SIGN IN →",
+	"cloud_start_kicker": "GOOGLE DRIVE · DROPBOX · ONEDRIVE · READ IN THIS TAB",
+	"cloud_start_p_a": "Sign in to the service your comics and books are kept in, then choose what to read. The files go from the service straight to this tab:",
+	"cloud_start_p_b": "nothing is uploaded",
+	"cloud_start_p_c": ", and the sign-in stays in this browser.",
+	"cloud_start_p_short": "Sign in where your comics are kept, then choose what to read. The sign-in stays in this browser.",
+	"cloud_start_through": "NOTHING PASSES THROUGH {host}’S SERVER · NO ACCOUNT HERE",
+	"cloud_wait_title": "○ WAITING FOR {company}’S WINDOW",
+	"cloud_wait_detail": "SIGN IN THERE · THIS TAB GOES ON BY ITSELF · CANCEL STOPS IT",
+	"cloud_show_again": "SHOW IT AGAIN",
+	"cloud_cancel": "CANCEL",
+	"cloud_refused_title": "○ {name} WASN’T ALLOWED · NOTHING WAS READ",
+	"cloud_refused_detail": "THE PERMISSION WAS REFUSED IN {company}’S WINDOW · TSUNDOKU ASKS ONLY TO READ, NEVER TO CHANGE · NOTHING WAS KEPT",
+	"cloud_try_again": "TRY AGAIN",
+	"cloud_popup_title": "○ THE BROWSER BLOCKED {company}’S WINDOW",
+	"cloud_popup_detail": "ALLOW POP-UPS FOR {host} BESIDE THE ADDRESS AND TRY AGAIN · OR SIGN IN IN THIS TAB: IT GOES TO {company} AND COMES BACK HERE",
+	"cloud_in_this_tab": "SIGN IN IN THIS TAB →",
+	"cloud_failed_title": "○ {name} COULDN’T SIGN IN",
+	"cloud_offline_title": "○ OFFLINE",
+	"cloud_offline_detail": "COPIED AND KEPT CHAPTERS OPEN · THE REST WAITS FOR A CONNECTION",
+	"cloud_down_title": "○ {name} ISN’T ANSWERING",
+	"cloud_down_detail": "THE SERVICE OR THIS NETWORK · CHAPTERS KEPT IN THIS BROWSER STILL OPEN",
+	"cloud_missing_title": "○ {path} ISN’T IN {name} ANY MORE",
+	"cloud_missing_detail": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "MOVED, RENAMED OR DELETED THERE · ITS {n} SERIES STAYS · CHAPTERS NOT KEPT HERE WON’T OPEN UNTIL IT’S CHOSEN AGAIN",
+				"countPlural=*": "MOVED, RENAMED OR DELETED THERE · ITS {n} SERIES STAY · CHAPTERS NOT KEPT HERE WON’T OPEN UNTIL IT’S CHOSEN AGAIN"
+			}
+		}
+	],
+	"cloud_choose_again": "CHOOSE IT AGAIN →",
+	"cloud_read_rest": "READ THE {n} FROM THE CLOUD",
+	"cloud_copying": "COPYING IN FROM {name} · {done} OF {total} FILES",
+	"cloud_sheet_kicker": "SIGN IN · {name}",
+	"cloud_sheet_steps": "1 OF 3 · SIGN IN · PICK · READ",
+	"cloud_sheet_h_popup": "{company} asks you to sign in, in its own window.",
+	"cloud_sheet_h_redirect": "{company} asks you to sign in, on its own page.",
+	"cloud_sheet_p_redirect": "This tab leaves for {company} and comes back here once you’ve answered.",
+	"cloud_sheet_p_drive": "Then tsundoku can see only the files you pick and read them. It can’t see the rest of your Drive.",
+	"cloud_sheet_p_browse": "Then tsundoku can list your {name} folders and read the ones you choose. It can’t change anything there.",
+	"cloud_fact_sees": "SEES",
+	"cloud_fact_sees_drive": "Only the files you pick",
+	"cloud_fact_sees_drive_k": "IN GOOGLE’S PICKER · ADD MORE LATER, THE SAME WAY",
+	"cloud_fact_sees_browse": "The folders you choose",
+	"cloud_fact_sees_browse_k": "READ ONLY · NEVER CHANGED",
+	"cloud_fact_can": "CAN",
+	"cloud_fact_can_v": "Read them",
+	"cloud_fact_can_k": "NOT CHANGE, MOVE OR DELETE ANYTHING",
+	"cloud_fact_signin": "SIGN-IN",
+	"cloud_fact_signin_v": "Kept in this browser only",
+	"cloud_fact_through": "GOES THROUGH",
+	"cloud_fact_through_v": "Nothing but this tab",
+	"cloud_fact_through_k": "NOT {host}’S SERVER · NO ACCOUNT OF OURS",
+	"cloud_sheet_foot": "THE WINDOW IS {company}’S · WHAT IT ASKS IS BETWEEN YOU AND {company}",
+	"cloud_continue": "CONTINUE TO {company} →",
+	"cloud_downloading": "DOWNLOADING FROM {name}",
+	"cloud_download_kept": "THEN KEPT IN THIS BROWSER · OPENS OFFLINE NEXT TIME",
+	"cloud_again_kicker": "READ FROM {name}",
+	"cloud_again_h": "{company} wants you to sign in again.",
+	"cloud_again_p": "The sign-in this browser had ran out and couldn’t be renewed quietly: you may have signed out of {company} here. The library, its covers and what you’ve read are already here; only this chapter needs it.",
+	"cloud_again_note": "CHAPTERS ALREADY KEPT IN THIS BROWSER OPEN WITHOUT SIGNING IN · BROWSING NEVER ASKS",
+	"cloud_again_go": "SIGN IN AGAIN AND READ →",
+	"cloud_sign_out": "SIGN OUT",
+	"cloud_not_signed_in": "NOT SIGNED IN",
+	"cloud_not_signed_in_p": "This browser isn’t signed in to {name}. What was picked stays, and chapters kept here still open; sign in to pick more or read the rest.",
+	"cloud_pick_label": "PICK WHAT TO READ",
+	"cloud_pick_h": "Signed in. Now pick the files, in Google’s picker.",
+	"cloud_pick_p_a": "Google draws its own window over this tab. tsundoku sees only what you select there, so",
+	"cloud_pick_p_b": "select the files themselves",
+	"cloud_pick_p_c": ": a folder picked on its own opens nothing.",
+	"cloud_pick_1": "Open the folder your comics are in",
+	"cloud_pick_1_k": "A FOLDER PER SERIES IS FINE · OPEN ONE AT A TIME",
+	"cloud_pick_2": "Select its files",
+	"cloud_pick_2_k": "TAP THE FIRST, THEN THE REST · OR SELECT ALL WHERE GOOGLE OFFERS IT",
+	"cloud_pick_3": "Press SELECT",
+	"cloud_pick_3_k": "THE WINDOW CLOSES AND THE FILES ARE LISTED HERE",
+	"cloud_pick_more": "More folders?",
+	"cloud_pick_more_k": "PICK AGAIN · EACH PICK ADDS, NOTHING IS REPLACED",
+	"cloud_pick_formats": "CBZ · IMAGE FOLDERS AS ZIP · EPUB · CBR AND PDF ARE LISTED, NOT READ YET",
+	"cloud_pick_why": "WHY NOT THE WHOLE DRIVE · GOOGLE LETS AN APP READ ALL OF IT ONLY AFTER A PAID REVIEW EACH YEAR · PICKING NEEDS NONE, AND SHOWS TSUNDOKU NOTHING ELSE",
+	"cloud_picked_label": "PICKED",
+	"cloud_picked_total": [
+		{
+			"declarations": ["input count", "input n", "input size", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FILE · {size}",
+				"countPlural=*": "{n} FILES · {size}"
+			}
+		}
+	],
+	"cloud_loose_files": "Loose files",
+	"cloud_group_folder": [
+		{
+			"declarations": ["input count", "input n", "input size", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "FOLDER · {n} FILE SELECTED · {size}",
+				"countPlural=*": "FOLDER · {n} FILES SELECTED · {size}"
+			}
+		}
+	],
+	"cloud_group_loose": "{cbz} CBZ · {epub} EPUB · {size}",
+	"cloud_group_empty": "A FOLDER, NOT ITS FILES · NOTHING IN IT CAN BE OPENED",
+	"cloud_select_files": "SELECT ITS FILES →",
+	"cloud_picked_not_read": "{list} PICKED · LISTED AT THE END AS NOT READ YET",
+	"cloud_keep_label": "HOW TO KEEP THEM",
+	"cloud_keep_right": "DECIDED ONCE · CHANGED IN SETTINGS",
+	"cloud_way_copy": "Copy into this browser",
+	"cloud_way_copy_device": "Copy into this device",
+	"cloud_way_default": " · the default here",
+	"cloud_way_copy_share": "{size} · THIS BROWSER GRANTS ABOUT {quota} · {free} FREE AFTER",
+	"cloud_way_copy_k": "OPENS OFFLINE · ON A TRAIN TOO · RESCAN FETCHES WHAT’S NEW",
+	"cloud_way_cloud": "Read from {name}",
+	"cloud_way_cloud_k": "0 GB NOW · EACH CHAPTER DOWNLOADED WHEN OPENED, THEN KEPT",
+	"cloud_way_cloud_k2": "NEEDS A CONNECTION FOR ANY CHAPTER NOT OPENED YET",
+	"cloud_way_note": "COPYING IN IS OFFERED ONLY WHEN IT FITS THE BROWSER’S SHARE",
+	"cloud_read_failed": "THE LIBRARY COULDN’T TAKE THE FILES · TRY AGAIN",
+	"cloud_open_picker": "OPEN GOOGLE’S PICKER →",
+	"cloud_add_more": "ADD MORE",
+	"cloud_read_files": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "READ THE {n} FILE →",
+				"countPlural=*": "READ THE {n} FILES →"
+			}
+		}
+	],
+	"cloud_read_them": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "READ IT →",
+				"countPlural=*": "READ THEM →"
+			}
+		}
+	],
+	"cloud_row_reading": "READING…",
+	"cloud_choose": "CHOOSE",
+	"cloud_kept_label": "KEPT",
+	"cloud_gone_title": [
+		{
+			"declarations": ["input count", "input n", "input name", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FILE GONE FROM {name}",
+				"countPlural=*": "{n} FILES GONE FROM {name}"
+			}
+		}
+	],
+	"cloud_gone_found": "FOUND AT RESCAN",
+	"cloud_gone_why": "DELETED, MOVED OR NO LONGER SHARED IN {name}",
+	"cloud_gone_pick_again": "PICK IT AGAIN →",
+	"cloud_gone_choose_again": "CHOOSE IT AGAIN →",
+	"cloud_gone_foot_drive": "THEIR CHAPTERS STAY IN THE LIBRARY UNTIL TAKEN OUT · ONES KEPT HERE STILL OPEN · GOOGLE’S PICKER IS THE ONLY WAY BACK",
+	"cloud_gone_foot_browse": "THEIR CHAPTERS STAY IN THE LIBRARY UNTIL TAKEN OUT · ONES KEPT HERE STILL OPEN",
+	"cloud_take_out": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "TAKE IT OUT",
+				"countPlural=*": "TAKE THE {n} OUT"
+			}
+		}
+	],
+	"cloud_remove_title": "REMOVE {name}",
+	"cloud_remove_q": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "What happens to its {n} series?",
+				"countPlural=*": "What happens to its {n} series?"
+			}
+		}
+	],
+	"cloud_remove_keep": "Keep its series",
+	"cloud_remove_keep_p": "COVERS, READ STATE, RATINGS AND SHELVES STAY · A CHAPTER OPENS ONLY IF IT’S KEPT HERE, OR ONCE THE FILE IS PICKED AGAIN",
+	"cloud_remove_out": "Take its series out",
+	"cloud_remove_out_p": "THEY LEAVE THE LIBRARY · READ STATE, RATINGS AND SHELVES ARE REMEMBERED, SO PICKING THE SAME FILES BRINGS THEM BACK",
+	"cloud_remove_either_a": "Either way: the sign-in is forgotten in this browser, ",
+	"cloud_remove_either_copy": "the {size} copied in is deleted",
+	"cloud_remove_either_kept": "the chapters kept here are deleted",
+	"cloud_remove_either_c": ", and nothing in your {name} is touched.",
+	"cloud_remove_foot": "SIGN OUT ALONE KEEPS THE PICKS AND THE COPY · KEPT CHAPTERS STILL OPEN · RESCAN ASKS TO SIGN IN",
 	"opds_add_title": "ADD A SERVER",
 	"opds_add_in_browse": "IN BROWSE",
 	"opds_back": "Back",

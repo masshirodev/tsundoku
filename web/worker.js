@@ -7,6 +7,7 @@ import { keepCookies, setCookiesOf, withCookie } from './cookies.js';
 import { enginePort } from './engine-port.js';
 import { siteFetch } from './site-fetch.js';
 import { bridge, findFolder, onFolderMessage } from './folder-worker.js';
+import { cloudBridge, findClouds, onCloudMessage } from './cloud-worker.js';
 import { ready } from './sqlite.js';
 import { laneOf, requestLanes } from './request-lanes.js';
 import { Server } from 'tsundoku-web:server';
@@ -47,6 +48,9 @@ const started = (async () => {
 // taking the lead reads the same IndexedDB record (doc/WEB-FOLDER.md).
 /** @type {any} */ (globalThis).__tsundokuFolder = bridge;
 started.then(() => findFolder()).catch((e) => console.error('the folder could not be found', e));
+// The cloud services the browser keeps, the same way (doc/WEB-CLOUD.md).
+/** @type {any} */ (globalThis).__tsundokuCloud = cloudBridge;
+started.then(() => findClouds()).catch((e) => console.error('the cloud could not be found', e));
 
 // Before any server code runs a request: its calls to ENGINE_URL go to the
 // engine's worker, another site's through the tab's fetcher, this origin's
@@ -69,6 +73,7 @@ self.onmessage = async ({ data, ports }) => {
 	if (data?.type === 'tsundoku-site-fetched') return sites.answered(data);
 	if (data?.type === 'tsundoku-folder')
 		return void onFolderMessage(data, (m) => self.postMessage(m));
+	if (data?.type === 'tsundoku-cloud') return void onCloudMessage(data, (m) => self.postMessage(m));
 	if (data?.type !== 'tsundoku-request') return;
 	const { id, url, method, headers, body, cookie, destination } = data;
 	const lane = laneOf({ url, method, destination });

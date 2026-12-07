@@ -50,7 +50,12 @@ export function holdTheStart(html) {
 	);
 }
 
-export default function webAdapter({ out = 'build-web' } = {}) {
+/**
+ * @param {{ out?: string, define?: Record<string, string> }} [opts] `define`:
+ * the build's constants (vite.config.ts) for the tab's and the server worker's
+ * own bundles too, which are built here outside the app's Vite config.
+ */
+export default function webAdapter({ out = 'build-web', define = {} } = {}) {
 	return {
 		name: 'tsundoku-web',
 		/** @param {import('@sveltejs/kit').Builder} builder */
@@ -86,6 +91,7 @@ export default function webAdapter({ out = 'build-web' } = {}) {
 				build({
 					configFile: false,
 					logLevel: 'warn',
+					define,
 					resolve: { alias: { $lib: lib } },
 					build: {
 						outDir: out,
@@ -128,7 +134,7 @@ export default function webAdapter({ out = 'build-web' } = {}) {
 					}
 				],
 				resolve: { conditions: ['worker', 'browser', 'import', 'module', 'default'] },
-				define: { 'process.env.NODE_ENV': '"production"' },
+				define: { ...define, 'process.env.NODE_ENV': '"production"' },
 				build: {
 					outDir: out,
 					emptyOutDir: false,

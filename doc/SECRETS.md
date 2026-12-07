@@ -41,6 +41,20 @@ check, so it is on whoever adds it.
 | `ENGINE_URL`                        | The extension engine ([`EXTENSION-ENGINE.md`](EXTENSION-ENGINE.md)); not a secret, `http://127.0.0.1:4590`                             |
 | `ENGINE_TOKEN`                      | The engine's bearer token: the compose file requires it, tsundoku sends it                                                             |
 | `NOVEL_SOLVER_URL`                  | Where the app reaches the solver for a novel plugin's site check ([`NOVELS.md`](NOVELS.md)); `http://127.0.0.1:8193/v1` in development |
+| `TSUNDOKU_GOOGLE_CLIENT_ID`         | The web edition's Google sign-in; public, not a secret ([`WEB-CLOUD.md`](WEB-CLOUD.md), "Configuration")                               |
+| `TSUNDOKU_GOOGLE_PICKER_API_KEY`    | The web edition's Google picker; public, not a secret, despite its name                                                                |
+| `TSUNDOKU_GOOGLE_PROJECT_NUMBER`    | The picker's app ID; public                                                                                                            |
+| `TSUNDOKU_DROPBOX_APP_KEY`          | The web edition's Dropbox sign-in; public, not a secret, despite its name                                                              |
+| `TSUNDOKU_ONEDRIVE_CLIENT_ID`       | The web edition's Microsoft sign-in; public                                                                                            |
+
+**The five cloud values are read at build time, by the web build only**
+(`vite.config.ts`), and set into the page, where anyone can read them: a
+browser-only OAuth app has no secret, and none of the three services is given
+a client secret. So they are not in `SECRET_ENV`, and SAVE A REPORT doesn't
+take them out. `tests/secrets.spec.ts` doesn't flag the two named `*_KEY`,
+because nothing in `src/` reads them from the environment. The deployed
+build takes them from GitHub repository variables, not secrets
+([`WEB-CLOUD.md`](WEB-CLOUD.md), "Configuration").
 
 The serving settings (`HOST`, `PORT`, `TSUNDOKU_SERVE`, `TSUNDOKU_HTTPS_PORT`,
 `TSUNDOKU_BIND_ANY`) and the data folders' overrides are in `.env.example`

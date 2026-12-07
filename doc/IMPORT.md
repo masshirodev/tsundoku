@@ -19,7 +19,9 @@ its own list of sources: Hentoid, Mihon's downloads layout, EPUB at any depth,
 and a plain folder of comics for the rest, each file claimed by exactly one
 of them ([`WEB-FOLDER.md`](WEB-FOLDER.md); the plain folder's format is in
 [`IMPORT-FORMATS.md`](IMPORT-FORMATS.md)). Every door above reaches it through
-the same `startScan`.
+the same `startScan`. The reader's cloud storage is read by the plain
+folder's sources too, one mount per service, through `startCloudScan`
+([`WEB-CLOUD.md`](WEB-CLOUD.md), "The scan").
 
 ## IMPORT A BACKUP
 

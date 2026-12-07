@@ -294,6 +294,14 @@ series again (the source's `written` hook), and the memory is spent. A
 tombstone would keep the series out, the opposite of what take-out means, so
 none is written.
 
+## Beside the folder: the cloud
+
+The reader's Google Drive, Dropbox or OneDrive is the other way into YOUR
+FILES ([`WEB-CLOUD.md`](WEB-CLOUD.md)). It shares this mount's read-only fs
+(`mountFs`, `web/mount.js`), the plain folder's importers (`pickedSources`,
+whose EPUB keys take a `keyBase`), and REMOVE's take-out (`takeOutUnder`,
+`picked.ts`). GET STARTED shows the two ways together.
+
 ## What is not here yet
 
 - **CBR, PDF and 7z** are named, not read (decision 2).

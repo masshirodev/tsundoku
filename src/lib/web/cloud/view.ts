@@ -1,0 +1,192 @@
+/**
+ * What the screens say about the web edition's cloud storage
+ * (doc/WEB-CLOUD.md): the answer `/api/cloud` gives, and the lines each
+ * screen draws from it. Pure: the words are the reader's language
+ * (doc/I18N.md), asked for when a line is made.
+ */
+import { m } from '../../paraglide/messages.js';
+import { num } from '../../i18n/format.ts';
+import type { NotRead } from '../../import/folder-plan.ts';
+import { readWhen, size } from '../folder-view.ts';
+import { COMPANY, RENEWS, SERVICE_NAME, type CloudService } from './services.ts';
+
+export type CloudCopy = {
+	service: string;
+	total: number;
+	done: number;
+	bytesTotal: number;
+	bytesDone: number;
+	left: { rel: string; size: number }[];
+	notCopied: { rel: string; size: number }[];
+	full: boolean;
+	finished: boolean;
+	error: string | null;
+};
+
+/** Whether the service can be read now with no window (web/cloud-worker.js, `signIn`). */
+export type SignInNow = 'ok' | 'signin' | 'signedout' | 'none';
+
+/** One service, as `/api/cloud` answers for the screens. */
+export type CloudAnswer = {
+	service: CloudService;
+	/** The build has the service's OAuth app: offered at all. */
+	offered: boolean;
+	/** The library reads it. */
+	present: boolean;
+	account: string;
+	way: 'cloud' | 'copy' | null;
+	picked: { files: number; folders: string[] };
+	addedAt: number | null;
+	readAt: number | null;
+	series: number;
+	files: number;
+	bytes: number;
+	notRead: NotRead[];
+	gone: { path: string; why: 'gone' }[];
+	missing: string[];
+	signIn: SignInNow;
+	/** Files kept in this browser: copied in, or opened once. */
+	kept: number;
+	copy: CloudCopy | null;
+};
+
+/** A chapter's file in a service, as the ▶ asks after it. */
+export type CloudEntry = {
+	service: CloudService;
+	/** Null when the service's listing no longer has it (gone at a RESCAN). */
+	id: string | null;
+	size: number;
+	kept: boolean;
+	signIn: SignInNow;
+} | null;
+
+export const nameOf = (s: CloudService): string => SERVICE_NAME[s];
+export const upperName = (s: CloudService): string => SERVICE_NAME[s].toUpperCase();
+export const companyOf = (s: CloudService): string => COMPANY[s].toUpperCase();
+
+/** What a service lets tsundoku see, in GET STARTED's row (Main, Start-Phone). */
+export function seesLine(s: CloudService, short = false): string {
+	if (s === 'drive') return short ? m.cloud_sees_drive_short() : m.cloud_sees_drive();
+	return short ? m.cloud_sees_browse_short() : m.cloud_sees_browse();
+}
+
+/** How long the sign-in lasts, as the sign-in sheet and SETTINGS say it (note n5). */
+export function lastsLine(s: CloudService): string {
+	switch (RENEWS[s]) {
+		case 'hourly':
+			return m.cloud_lasts_hourly({ company: companyOf(s) });
+		case 'daily':
+			return m.cloud_lasts_daily({ company: companyOf(s) });
+		default:
+			return m.cloud_lasts_kept();
+	}
+}
+
+/**
+ * The sidebar's row of a service, under the shelves (Settings-Desktop,
+ * Later-SignIn-Desktop, Err-Gone-Desktop): when it was read and RESCAN, or
+ * what stops it.
+ */
+export function cloudRowLine(a: CloudAnswer, now: number): { line: string; rescan: boolean } {
+	if (a.missing.length > 0)
+		return { line: m.cloud_row_missing({ path: a.missing[0]! }), rescan: false };
+	if (a.gone.length > 0)
+		return {
+			line: m.cloud_row_gone({ count: a.gone.length, n: num(a.gone.length) }),
+			rescan: false
+		};
+	if (a.signIn === 'signin' || a.signIn === 'signedout')
+		return { line: m.cloud_row_sign_in(), rescan: false };
+	if (a.readAt === null) return { line: m.cloud_row_reading(), rescan: false };
+	return { line: readWhen(a.readAt, now), rescan: true };
+}
+
+/** SETTINGS' account line: `SIGNED IN · AN HOUR AT A TIME, RENEWED QUIETLY`. */
+export function signedLine(a: CloudAnswer): string {
+	if (a.signIn === 'signedout') return m.cloud_signed_out();
+	if (a.signIn === 'signin') return m.cloud_signed_ran_out();
+	switch (RENEWS[a.service]) {
+		case 'hourly':
+			return m.cloud_signed_hourly();
+		case 'daily':
+			return m.cloud_signed_daily();
+		default:
+			return m.cloud_signed_kept();
+	}
+}
+
+/** SETTINGS' PICKED row: `46 files in 4 folders` and `FROM A, B, C · 38 SERIES`. */
+export function pickedLines(a: CloudAnswer): { name: string; meta: string } {
+	const folders = a.picked.folders;
+	const series = m.folder_meta_series({ count: a.series, n: num(a.series) });
+	if (a.service === 'drive') {
+		const files = a.picked.files;
+		const name =
+			folders.length > 1
+				? m.cloud_picked_files_in({ count: files, n: num(files), folders: num(folders.length) })
+				: m.cloud_picked_files({ count: files, n: num(files) });
+		const from =
+			folders.length > 0
+				? m.cloud_picked_from({ names: folders.slice(0, 3).join(', ').toUpperCase() })
+				: '';
+		return { name, meta: [from, series].filter(Boolean).join(' · ') };
+	}
+	return {
+		name: m.cloud_picked_folders({ count: folders.length, n: num(folders.length) }),
+		meta: [...folders.slice(0, 3).map((f) => f.replace(/^\//, '').toUpperCase()), series].join(
+			' · '
+		)
+	};
+}
+
+/** SETTINGS' KEPT row: `Copied into this browser` · `4.2 GB OF ABOUT 10 GB · READ 2 HOURS AGO`. */
+export function keptLines(
+	a: CloudAnswer,
+	share: { quota: number; usage: number } | null,
+	now: number
+): { name: string; meta: string } {
+	const when = readWhen(a.readAt, now);
+	if (a.way === 'copy')
+		return {
+			name: m.cloud_kept_copy(),
+			meta: [
+				share ? m.cloud_kept_of({ size: size(a.bytes), quota: size(share.quota) }) : size(a.bytes),
+				when
+			].join(' · ')
+		};
+	return {
+		name: m.cloud_kept_cloud({ name: nameOf(a.service) }),
+		meta: [m.cloud_kept_each({ count: a.kept, n: num(a.kept) }), when].join(' · ')
+	};
+}
+
+/** The scan's end, a service's: `FROM GOOGLE DRIVE · COPIED INTO THIS BROWSER · 4.2 GB`. */
+export function doneDetail(a: CloudAnswer): string {
+	return [
+		m.cloud_done_from({ name: upperName(a.service) }),
+		a.way === 'copy' ? m.cloud_done_copied() : m.cloud_done_cloud(),
+		size(a.bytes)
+	].join(' · ');
+}
+
+/** Whether a copy of `bytes` fits the browser's share (the folder's rule, owner's answer 3). */
+export function copyFits(bytes: number, share: { quota: number; usage: number } | null): boolean {
+	return !!share && share.quota > 0 && bytes <= share.quota - share.usage;
+}
+
+/**
+ * How a service is kept by default (owner's answer 3): COPY IN on a phone or
+ * a tablet, only when it fits the share; READ FROM THE CLOUD on a computer.
+ */
+export function defaultWay(
+	touch: boolean,
+	bytes: number,
+	share: { quota: number; usage: number } | null
+): 'copy' | 'cloud' {
+	return touch && copyFits(bytes, share) ? 'copy' : 'cloud';
+}
+
+/** The download's line over the reader (Later-Open): `14 OF 38 MB`. */
+export function downloadLine(done: number, total: number): string {
+	return m.cloud_download_of({ done: size(done), total: size(total) });
+}

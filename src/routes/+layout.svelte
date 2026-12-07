@@ -45,6 +45,8 @@
 	import { actionName, actionWords, takenOver } from '$lib/web/takeover';
 	import FolderLayer from '$lib/components/web/FolderLayer.svelte';
 	import FolderRow from '$lib/components/web/FolderRow.svelte';
+	import CloudLayer from '$lib/components/web/CloudLayer.svelte';
+	import CloudRow from '$lib/components/web/CloudRow.svelte';
 	import { refreshFolder } from '$lib/web/folder-state.svelte';
 	import { saveThroughServer } from '$lib/web/download';
 	import { refreshInBackground } from '$lib/refresh';
@@ -458,7 +460,7 @@
 	-->
 	{@render children()}
 	<PrivacyShield />
-	{#if __WEB_EDITION__}<FolderLayer bands={false} />{/if}
+	{#if __WEB_EDITION__}<FolderLayer bands={false} /><CloudLayer bands={false} />{/if}
 {:else}
 	<div class="app" class:revealed={data.reveal}>
 		{#if !['/login', '/setup', '/welcome', '/pair/tv'].includes(page.url.pathname)}
@@ -517,6 +519,7 @@
 					{#if __WEB_EDITION__}
 						<!-- The web edition's folder of the reader's own, under the shelves (doc/WEB-FOLDER.md). -->
 						<FolderRow onrescan={() => (rescanAsking = true)} />
+						<CloudRow />
 					{/if}
 				</div>
 				<div class="side-foot">
@@ -692,7 +695,7 @@
 					{/if}
 				</div>
 			{/if}
-			{#if __WEB_EDITION__}<FolderLayer />{/if}
+			{#if __WEB_EDITION__}<FolderLayer /><CloudLayer />{/if}
 			<StalledBand onback={stay} />
 			{#if cover === 'series'}
 				<SeriesOutline preview={waiting.preview ?? blankPreview} />

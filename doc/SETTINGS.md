@@ -211,6 +211,26 @@ default) or TAKE THEM OUT TOO, remembered so that adding the server again
 brings them back. Under the rows, KEPT OFFLINE counts the books kept from
 servers and their size. + ADD A SERVER opens `/browse/server/add`.
 
+**The cloud services** follow, in the web edition only
+([`WEB-CLOUD.md`](WEB-CLOUD.md), "The screens"; handoff `web-edition-cloud`,
+Settings-Desktop, Settings-Remove-Desktop). A service signed in has three
+rows:
+
+- **GOOGLE DRIVE** (or DROPBOX, ONEDRIVE): the account, then how long the
+  sign-in lasts (`SIGNED IN · AN HOUR AT A TIME, RENEWED QUIETLY`), with SIGN
+  OUT and REMOVE. Signed out, it says so, with SIGN IN →.
+- **PICKED**: `46 files in 4 folders`, `FROM A, B, C · 38 SERIES`, with ADD
+  MORE (CHOOSE for Dropbox and OneDrive).
+- **KEPT**: `Copied into this browser` with its size against the share, or
+  `Read from Google Drive` with how many chapters are kept here, with RESCAN
+  and CHANGE.
+
+A service not signed in has GET STARTED's row, with SIGN IN →, or `NOT
+OFFERED IN THIS BUILD` when the build has no OAuth app for it. One **NOT
+READ** row covers every service. REMOVE asks as the folder's does, and
+either way forgets the sign-in and deletes what was kept here; nothing in
+the cloud is touched.
+
 ## 06 — Catalogues
 
 TMDB's key, the AniList and MAL sign-ins, and Ranobe's row

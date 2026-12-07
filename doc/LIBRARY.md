@@ -1191,7 +1191,9 @@ runs on `yarn run seed`'s sample titles unless you import.
 downloads layout, EPUB at any depth, and a plain folder of comics; each file
 claimed by one) and refuses, saying why, while this visit cannot read it
 ([`WEB-FOLDER.md`](WEB-FOLDER.md), "The scan"). Its end names every file it did
-not read (NOT READ), in place of IMPORT FINISHED.
+not read (NOT READ), in place of IMPORT FINISHED. A cloud service's scan
+ends the same way, saying where it read from (`FROM GOOGLE DRIVE · READ FROM
+THE CLOUD · 4.2 GB`; [`WEB-CLOUD.md`](WEB-CLOUD.md), "The scan").
 
 ## The rest of the screen
 

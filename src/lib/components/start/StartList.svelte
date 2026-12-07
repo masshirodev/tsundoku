@@ -19,6 +19,7 @@
 	import { num, upper } from '$lib/i18n/format';
 	import OpenFolder from '$lib/components/web/OpenFolder.svelte';
 	import ConnectServer from './ConnectServer.svelte';
+	import CloudStart from '$lib/components/web/CloudStart.svelte';
 
 	/**
 	 * GET STARTED's seven steps in two parts (doc/ONBOARDING.md): on
@@ -254,8 +255,29 @@
 			<span class="tick-note">{m.start_ticks_ext()}</span>
 		</div>
 	{:else if id === 'library' && view.web}
-		<!-- The web edition: a folder on this computer, or files on a phone (doc/WEB-FOLDER.md). -->
-		<OpenFolder />
+		<!-- The web edition: either way ticks it (note n1). On a phone or a tablet
+		     the cloud comes first, since it holds the whole library where the
+		     device opens files one by one; on a computer the folder stays first.
+		     Which comes first is the device rule, as CSS (doc/WEB-CLOUD.md). -->
+		<div class="ways">
+			<section class="fw cloud-way">
+				<h3>
+					<span class="fn"><span class="touch">01</span><span class="mouse">02</span></span>
+					{m.cloud_way_title()}
+				</h3>
+				<CloudStart />
+			</section>
+			<section class="fw folder-way">
+				<h3>
+					<span class="fn"><span class="touch">02</span><span class="mouse">01</span></span>
+					<span class="touch">{m.cloud_way_files()}</span><span class="mouse"
+						>{m.start_title_folder()}</span
+					>
+				</h3>
+				<!-- doc/WEB-FOLDER.md -->
+				<OpenFolder />
+			</section>
+		</div>
 		<ConnectServer edition="web" />
 	{:else if id === 'library'}
 		<!-- The three backups first, IMPORT A BACKUP on the one that is read
@@ -1081,6 +1103,48 @@
 		}
 		.on-touch {
 			display: inline;
+		}
+	}
+	/* The web edition's two ways into YOUR FILES (doc/WEB-CLOUD.md, note n1). */
+	.ways {
+		display: flex;
+		flex-direction: column;
+		gap: 18px;
+	}
+	.fw h3 {
+		display: flex;
+		align-items: baseline;
+		gap: 12px;
+		margin: 0;
+		font-size: var(--type-body);
+		font-weight: 500;
+	}
+	.fw h3 .fn {
+		font-family: var(--font-mono);
+		font-size: var(--type-meta);
+		color: var(--text-2);
+	}
+	.fw .touch {
+		display: none;
+	}
+	.cloud-way {
+		order: 2;
+	}
+	.folder-way {
+		order: 1;
+	}
+	@media (pointer: coarse) and (hover: none) {
+		.fw .touch {
+			display: inline;
+		}
+		.fw .mouse {
+			display: none;
+		}
+		.cloud-way {
+			order: 1;
+		}
+		.folder-way {
+			order: 2;
 		}
 	}
 </style>

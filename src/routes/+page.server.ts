@@ -39,6 +39,9 @@ import { setPersonFavourite, tagPage } from '$lib/server/people';
 import { showRowFacts } from '$lib/server/season-facts';
 import { libraryRoot, SCAN_WAITS, startScan } from '$lib/server/import';
 import { folderBridge, walkBeforeScan } from '$lib/server/import/folder';
+import { cloudBridge, cloudRecords, startCloudScan } from '$lib/server/import/cloud';
+import { pickedRecord } from '$lib/server/import/picked';
+import { isService } from '$lib/web/cloud/services';
 import { lastImport, tickingImport } from '$lib/server/import/log';
 import { firstReadExtras, readSources } from '$lib/server/start';
 import { refreshCovers } from '$lib/server/covers';
@@ -743,7 +746,26 @@ export const actions: Actions = {
 		return { n, series };
 	},
 
-	scan: async () => {
+	scan: async (event) => {
+		// The web edition's cloud services (doc/WEB-CLOUD.md, "The scan"): a
+		// service's RESCAN names it (`cloud`); with no folder, the library's
+		// own RESCAN reads every service it has. Each is listed again first.
+		const clouds = cloudBridge();
+		if (clouds) {
+			const form = await event.request.formData().catch(() => null);
+			const named = String(form?.get('cloud') ?? '');
+			const services = isService(named)
+				? [named]
+				: !pickedRecord(getDb(), true)
+					? cloudRecords(getDb(), true).map((c) => c.service)
+					: [];
+			if (services.length > 0) {
+				const c = await startCloudScan(services, clouds);
+				if (!c.started) return fail(400, { scanMessage: c.message });
+				if (c.waiting) return { scanMessage: SCAN_WAITS };
+				redirect(303, '/');
+			}
+		}
 		// The web edition's folder is walked first, and a folder that moved or
 		// lost its permission refuses here, saying why (doc/WEB-FOLDER.md, "The
 		// scan"). The scan itself still starts through `startScan`.

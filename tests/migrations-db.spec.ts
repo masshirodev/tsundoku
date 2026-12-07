@@ -1015,7 +1015,7 @@ describe('migration 83: OCR per series and language pack', () => {
 		db.pragma('user_version = 82');
 
 		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(87);
+		expect(db.pragma('user_version', { simple: true })).toBe(88);
 		books.ungroupSeasons(1, 10);
 		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
 			{ id: 1, title: 'S1' },
@@ -1283,7 +1283,7 @@ describe('migration 87: servers of the reader’s own (OPDS), and what their boo
 				`INSERT INTO picked_folder (id, name, root, way, added_at) VALUES (1, 'Comics', '/folders/Comics', 'kept', 1)`
 			)
 			.run();
-		climb(conn);
+		climb(conn, 87);
 		expect(conn.pragma('user_version', { simple: true })).toBe(87);
 		expect(conn.prepare(`SELECT COUNT(*) AS n FROM opds_servers`).get()).toEqual({ n: 0 });
 		expect(conn.prepare(`SELECT COUNT(*) AS n FROM opds_books`).get()).toEqual({ n: 0 });
@@ -1323,11 +1323,43 @@ describe('migration 87: servers of the reader’s own (OPDS), and what their boo
 		conn.prepare(`DELETE FROM entries WHERE id = 1`).run();
 		expect(conn.prepare(`SELECT COUNT(*) AS n FROM opds_books`).get()).toEqual({ n: 0 });
 	});
+});
+
+describe('migration 88: the web edition’s cloud services', () => {
+	it('adds the table, empty, to a v87 library, keeping its picked folder', () => {
+		const conn = new Database(':memory:');
+		climb(conn, 87);
+		conn
+			.prepare(
+				`INSERT INTO picked_folder (id, name, root, way, added_at) VALUES (1, 'Comics', '/folders/Comics', 'kept', 1)`
+			)
+			.run();
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBe(88);
+		expect(conn.prepare(`SELECT COUNT(*) AS n FROM cloud_source`).get()).toEqual({ n: 0 });
+		expect(conn.prepare(`SELECT name FROM picked_folder`).get()).toEqual({ name: 'Comics' });
+	});
+
+	it('holds one row per service, read one of two ways', () => {
+		const conn = new Database(':memory:');
+		climb(conn);
+		const put = conn.prepare(`INSERT INTO cloud_source (service, way, added_at) VALUES (?, ?, 1)`);
+		put.run('drive', 'cloud');
+		put.run('dropbox', 'copy');
+		expect(() => put.run('drive', 'copy')).toThrow(/UNIQUE|PRIMARY/);
+		expect(() => put.run('box', 'cloud')).toThrow(/CHECK/);
+		expect(() => put.run('onedrive', 'upload')).toThrow(/CHECK/);
+		expect(
+			conn
+				.prepare(`SELECT picked, not_read, gone, missing FROM cloud_source WHERE service = 'drive'`)
+				.get()
+		).toEqual({ picked: '{}', not_read: '[]', gone: '[]', missing: '[]' });
+	});
 
 	// The top migration's own block says it is the top; the next one moves this line.
 	it('is the top of a fresh database', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(87);
+		expect(conn.pragma('user_version', { simple: true })).toBe(88);
 	});
 });

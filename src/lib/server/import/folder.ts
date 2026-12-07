@@ -247,15 +247,21 @@ async function bytesUnder(path: string, claimed: string[] = []): Promise<number>
 
 /**
  * The sources of a picked folder mounted at `root` (web/mount.js), in the claim
- * order above. `report` is filled as the scan reads: what it read, and every
- * file it did not, by name. `folder` is the picked folder's own name, which
- * the plain folder's keys carry.
+ * order above, or of a cloud service's folder (web/cloud-mount.js). `report`
+ * is filled as the scan reads: what it read, and every file it did not, by
+ * name. `folder` is the picked folder's own name, which the plain folder's
+ * keys carry; `keyBase` is what an EPUB's key is relative to.
  *
  * All but Hentoid are named `Folder`: they share the folder's one root (a
  * root is found by its path, write.ts' `ensureRoot`), and the band says
  * FOLDER for the scan. Hentoid keeps its own, hidden root, as everywhere.
  */
-export function pickedSources(root: string, folder: string, report: PickedReport): Source[] {
+export function pickedSources(
+	root: string,
+	folder: string,
+	report: PickedReport,
+	keyBase: string = dirname(root)
+): Source[] {
 	const out: Source[] = [];
 	const hentoid = hentoidRoot(root);
 	const sourceDirs = mihonSourceDirs(root);
@@ -295,8 +301,10 @@ export function pickedSources(root: string, folder: string, report: PickedReport
 			const series: PlannedSeries[] = [];
 			for (const p of await epubsUnder(root, claimed)) {
 				// Keyed from the folder's parent, so the key carries the folder's
-				// name: `epub:<folder>/<path>`, the same on every pick of it.
-				series.push(await planEpubFile(p, dirname(root), progress, now));
+				// name: `epub:<folder>/<path>`, the same on every pick of it. A
+				// cloud service's are keyed from `/`: `epub:cloud/drive/<path>`,
+				// never one a picked folder's could be (import/cloud.ts).
+				series.push(await planEpubFile(p, keyBase, progress, now));
 				report.files += 1;
 			}
 			return { series, skipped: 0 };

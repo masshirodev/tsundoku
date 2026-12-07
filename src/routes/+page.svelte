@@ -69,6 +69,8 @@
 	import PersonView from './PersonView.svelte';
 	import ScanEnd from '$lib/components/web/ScanEnd.svelte';
 	import { folder as webFolder } from '$lib/web/folder-state.svelte';
+	import CloudScanEnd from '$lib/components/web/CloudScanEnd.svelte';
+	import { cloud as webCloud } from '$lib/web/cloud/state.svelte';
 	import TagChip from '$lib/components/controls/TagChip.svelte';
 	import { tagHref } from '$lib/library/links';
 	import { hueFor } from '$lib/library/cover';
@@ -2299,6 +2301,19 @@
 			<input type="hidden" name="stay" value="1" />
 		</form>
 		<ScanEnd ondismiss={() => scanEndForm?.requestSubmit()} />
+	{:else if data.scan && justImported && __WEB_EDITION__ && webCloud.now.some((a) => a.present && a.readAt !== null)}
+		<!-- A cloud service, read (doc/WEB-CLOUD.md): its end in the same place. -->
+		<form
+			bind:this={scanEndForm}
+			method="POST"
+			action="?/dismissScan"
+			use:enhance={keepForm}
+			hidden
+		>
+			<input type="hidden" name="scan" value={data.scan?.id} />
+			<input type="hidden" name="stay" value="1" />
+		</form>
+		<CloudScanEnd ondismiss={() => scanEndForm?.requestSubmit()} />
 	{:else if data.scan && justImported}
 		<!-- SEE LOG opens the job's entry, the same `?job=` the importing
 		     band's LOG → uses. -->

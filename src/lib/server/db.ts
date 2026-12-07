@@ -2170,6 +2170,32 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 		files TEXT NOT NULL DEFAULT '[]',
 		seen_at INTEGER NOT NULL
 	);
+	`,
+
+	// v88: the web edition's cloud storage (doc/WEB-CLOUD.md). `cloud_source`
+	// is one row per service the library reads (`drive`, `dropbox`,
+	// `onedrive`), as the screens show it: who signed in, how this browser
+	// keeps it (`cloud`: each chapter downloaded when opened, then kept;
+	// `copy`: every file copied in), what was picked (a JSON summary: the
+	// folders' names and paths, never the sign-in), when it was last read, its
+	// counts, the files the scan named as NOT READ, the files a RESCAN found
+	// gone, and chosen folders no longer there (JSON lists). The sign-in itself
+	// is not here: it is the browser's, in IndexedDB, so no backup or saved
+	// report ever carries it. A plain table: on the self-hosted app it stays empty.
+	`
+	CREATE TABLE IF NOT EXISTS cloud_source (
+		service TEXT PRIMARY KEY CHECK (service IN ('drive', 'dropbox', 'onedrive')),
+		account TEXT NOT NULL DEFAULT '',
+		way TEXT NOT NULL DEFAULT 'cloud' CHECK (way IN ('cloud', 'copy')),
+		picked TEXT NOT NULL DEFAULT '{}',
+		added_at INTEGER NOT NULL,
+		read_at INTEGER,
+		files INTEGER NOT NULL DEFAULT 0,
+		bytes INTEGER NOT NULL DEFAULT 0,
+		not_read TEXT NOT NULL DEFAULT '[]',
+		gone TEXT NOT NULL DEFAULT '[]',
+		missing TEXT NOT NULL DEFAULT '[]'
+	) WITHOUT ROWID;
 	`
 ];
 

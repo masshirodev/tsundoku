@@ -80,12 +80,22 @@ jobs:
       # The token and login are set to prove the build ignores them: it renders
       # its fallback page with the build machine's environment, and the web
       # edition has no sign-in (doc/WEB-EDITION.md, "The build").
+      #
+      # The cloud services' OAuth values are repository variables, not
+      # secrets: each ships in the page by design, and a browser-only app has
+      # no secret to keep (doc/WEB-CLOUD.md, "Configuration"). A variable not
+      # set builds an edition that doesn't offer that service.
       - name: Build
         working-directory: tsundoku
         env:
           TSUNDOKU_ENGINE_JAR: ${{ github.workspace }}/tsundoku-engine/browser/build/libs/engine-browser.jar
           TSUNDOKU_TOKEN: a-token-the-web-edition-must-ignore
           TSUNDOKU_LOGIN: password
+          TSUNDOKU_GOOGLE_CLIENT_ID: ${{ vars.TSUNDOKU_GOOGLE_CLIENT_ID }}
+          TSUNDOKU_GOOGLE_PICKER_API_KEY: ${{ vars.TSUNDOKU_GOOGLE_PICKER_API_KEY }}
+          TSUNDOKU_GOOGLE_PROJECT_NUMBER: ${{ vars.TSUNDOKU_GOOGLE_PROJECT_NUMBER }}
+          TSUNDOKU_DROPBOX_APP_KEY: ${{ vars.TSUNDOKU_DROPBOX_APP_KEY }}
+          TSUNDOKU_ONEDRIVE_CLIENT_ID: ${{ vars.TSUNDOKU_ONEDRIVE_CLIENT_ID }}
         run: |
           yarn run build:web
           test -s build-web/index.html

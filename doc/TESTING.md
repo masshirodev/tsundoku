@@ -64,6 +64,14 @@ from the file's header comment), and commit the result.
 public, so its runners are free), in Chromium and a real Firefox: a red there is
 the same red as here. The main Playwright suite stays local.
 
+**The cloud services.** `web/tests/cloud.e2e.ts` reaches no service: the
+test build (`playwright.web.config.ts`'s `webServer`) carries made-up public
+OAuth values (`CLOUD_TEST_ENV`), so every service is offered, and the
+context answers Google's sign-in, its picker script and Drive's API itself.
+`context.route` reaches the server worker's own requests in Chromium and
+Firefox alike. A real client id or key is never written there
+([`WEB-CLOUD.md`](WEB-CLOUD.md), "Testing").
+
 **The reader's own network.** `web/tests/own-network.e2e.ts` (c1156) needs no
 engine: a repository on `127.0.0.2`, which the development fetcher refuses, is
 added under REPOSITORIES, refused, allowed in the fetcher's own window, and

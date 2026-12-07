@@ -10,6 +10,21 @@ import { defineConfig, devices } from '@playwright/test';
 
 const port = Number.parseInt(process.env.PLAYWRIGHT_WEB_PORT ?? '4185', 10);
 
+// The cloud services' public OAuth values, made up: the build offers all
+// three, and web/tests/cloud.e2e.ts stands in for each service's sign-in and
+// API, so no request ever reaches one (doc/WEB-CLOUD.md, "Testing"). A real
+// value is never written here.
+export const CLOUD_TEST_ENV: Record<string, string> = {
+	TSUNDOKU_GOOGLE_CLIENT_ID: 'e2e-google-client',
+	TSUNDOKU_GOOGLE_PICKER_API_KEY: 'e2e-google-picker',
+	TSUNDOKU_GOOGLE_PROJECT_NUMBER: '000000000000',
+	TSUNDOKU_DROPBOX_APP_KEY: 'e2e-dropbox-app',
+	TSUNDOKU_ONEDRIVE_CLIENT_ID: 'e2e-onedrive-client'
+};
+const cloudEnv = Object.entries(CLOUD_TEST_ENV)
+	.map(([k, v]) => `${k}=${v}`)
+	.join(' ');
+
 export default defineConfig({
 	testDir: 'web/tests',
 	testMatch: '**/*.e2e.ts',
@@ -60,7 +75,7 @@ export default defineConfig({
 				// (scripts/build-lock.mjs).
 				command:
 					`node scripts/build-lock.mjs --port ${port} ` +
-					`--build "yarn run build:web" ` +
+					`--build "${cloudEnv} yarn run build:web" ` +
 					`--serve "PORT=${port} yarn run serve:web"`,
 				port,
 				reuseExistingServer: !process.env.CI,

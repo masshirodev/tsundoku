@@ -25,6 +25,7 @@ import { NO_FETCHER, fetcherConnection } from './site-fetch.js';
 import { appBridge, appEngine } from './app-bridge.js';
 import { pathOf, timingOn, timings } from './timing.js';
 import { withoutKeepalive } from './keepalive.js';
+import { answerCallback } from '$lib/web/cloud/callback';
 
 /** The Android app's native side, inside the app (doc/ANDROID-EDITION.md); else null. */
 const app = appBridge(window);
@@ -140,63 +141,72 @@ let server = null;
 // console reads window.__tsundokuTimings.
 const timing = timings({ on: timingOn(), into: (globalThis.__tsundokuTimings = []) });
 
-/**
- * The page's word on the picked folder (doc/WEB-FOLDER.md, src/lib/web/folder.ts)
- * goes to the server worker, which lives in the tab that leads: this tab's
- * own, or another's over a BroadcastChannel (a handle and Files both travel
- * by structured clone). Each message is answered once, or given up on.
- */
-const folderChannel =
-	typeof BroadcastChannel === 'function' ? new BroadcastChannel('tsundoku-folder') : null;
-/** @type {Map<string, (answer: any) => void>} */
-const folderWaiting = new Map();
-/** Long enough for a large folder's walk; past it, the answer is that none came. */
-const FOLDER_WAIT_MS = 300_000;
-
 /** Settles once this tab knows whether it leads: a word sent before then would go to no one. */
 let routed = () => {};
 const folderRouted = new Promise((resolve) => (routed = () => resolve(undefined)));
 
 /**
- * One word to the server worker, answered once. The bound covers the whole
- * wait, the start of this tab included: a tab that never learns whether it
- * leads (a start that failed) answers that no one did.
- * @param {Record<string, unknown>} message
+ * The page's words to the server worker on what it reads besides the library:
+ * the picked folder (`tsundoku-folder`, doc/WEB-FOLDER.md, src/lib/web/folder.ts)
+ * and the cloud services (`tsundoku-cloud`, doc/WEB-CLOUD.md,
+ * src/lib/web/cloud/page.ts). Each goes to the server worker, which lives in
+ * the tab that leads: this tab's own, or another's over a BroadcastChannel (a
+ * handle and Files both travel by structured clone). Each message is
+ * answered once (`<type>-done`), or given up on.
+ * @param {string} type
  */
-function folderOp(message) {
-	const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-	return new Promise((resolve) => {
-		folderWaiting.set(id, resolve);
-		setTimeout(() => {
-			if (folderWaiting.delete(id))
-				resolve({ ok: false, error: 'the tab that holds the library did not answer' });
-		}, FOLDER_WAIT_MS);
-		void folderRouted.then(() => {
-			if (!folderWaiting.has(id)) return;
-			const m = { ...message, type: 'tsundoku-folder', id };
-			if (server && relayTo) server.postMessage(m);
-			else folderChannel?.postMessage(m);
+function workerWords(type) {
+	const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(type) : null;
+	/** @type {Map<string, (answer: any) => void>} */
+	const waiting = new Map();
+	/** Long enough for a large folder's walk or a chapter's download; past it, the answer is that none came. */
+	const WAIT_MS = 300_000;
+
+	/**
+	 * One word to the server worker, answered once. The bound covers the whole
+	 * wait, the start of this tab included: a tab that never learns whether it
+	 * leads (a start that failed) answers that no one did.
+	 * @param {Record<string, unknown>} message
+	 */
+	function op(message) {
+		const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+		return new Promise((resolve) => {
+			waiting.set(id, resolve);
+			setTimeout(() => {
+				if (waiting.delete(id))
+					resolve({ ok: false, error: 'the tab that holds the library did not answer' });
+			}, WAIT_MS);
+			void folderRouted.then(() => {
+				if (!waiting.has(id)) return;
+				const m = { ...message, type, id };
+				if (server && relayTo) server.postMessage(m);
+				else channel?.postMessage(m);
+			});
 		});
-	});
-}
-/** @type {any} */ (window).__tsundokuFolder = folderOp;
+	}
 
-/** An answer from the server worker: this tab's, or another tab's to send on. @param {any} data */
-function folderAnswered(data) {
-	const resolve = folderWaiting.get(data.id);
-	if (resolve) {
-		folderWaiting.delete(data.id);
-		resolve(data);
-	} else folderChannel?.postMessage(data);
+	/** An answer from the server worker: this tab's, or another tab's to send on. @param {any} data */
+	function answered(data) {
+		const resolve = waiting.get(data.id);
+		if (resolve) {
+			waiting.delete(data.id);
+			resolve(data);
+		} else channel?.postMessage(data);
+	}
+
+	if (channel)
+		channel.onmessage = ({ data }) => {
+			// Another tab's message, for this tab's server when it leads.
+			if (data?.type === type && server && relayTo) server.postMessage(data);
+			else if (data?.type === `${type}-done` && waiting.has(data.id)) answered(data);
+		};
+	return { op, answered };
 }
 
-if (folderChannel)
-	folderChannel.onmessage = ({ data }) => {
-		// Another tab's message, for this tab's server when it leads.
-		if (data?.type === 'tsundoku-folder' && server && relayTo) server.postMessage(data);
-		else if (data?.type === 'tsundoku-folder-done' && folderWaiting.has(data.id))
-			folderAnswered(data);
-	};
+const folderWords = workerWords('tsundoku-folder');
+const cloudWords = workerWords('tsundoku-cloud');
+/** @type {any} */ (window).__tsundokuFolder = folderWords.op;
+/** @type {any} */ (window).__tsundokuCloud = cloudWords.op;
 
 /** Tells the service worker this tab's server takes the requests. */
 function announce() {
@@ -261,7 +271,8 @@ function startServer() {
 					})
 				);
 			else if (data.type === 'tsundoku-site-fetch') void answerSite(worker, data);
-			else if (data.type === 'tsundoku-folder-done') folderAnswered(data);
+			else if (data.type === 'tsundoku-folder-done') folderWords.answered(data);
+			else if (data.type === 'tsundoku-cloud-done') cloudWords.answered(data);
 			else if (data.type === 'tsundoku-response') {
 				// What the server set goes into the browser's own jar before the
 				// answer is passed on, so the next request carries it.
@@ -489,4 +500,6 @@ function fail(/** @type {unknown} */ e) {
 	console.error(e);
 }
 
-boot().catch(fail);
+// A cloud service's sign-in coming back (doc/WEB-CLOUD.md, "Signing in"): this
+// tab holds only the answer, so nothing of the app starts here.
+if (!answerCallback(/** @type {any} */ (window))) boot().catch(fail);

@@ -24,13 +24,13 @@ export const MOUNT_ROOT = '/folders';
 
 /**
  * @typedef {{ dir: true, mtime: number, children: Map<string, Node> }} DirNode
- * @typedef {{ dir: false, size: number, mtime: number, file: () => Promise<File> }} FileNode
+ * @typedef {{ dir: false, size: number, mtime: number, file?: () => Promise<File>, read?: (start: number, end: number) => Promise<Uint8Array> }} FileNode
  * @typedef {DirNode | FileNode} Node
  * @typedef {{ kind: 'handle', handle: FileSystemDirectoryHandle } | { kind: 'files', files: File[] }} Backing
  */
 
 /** @param {string} code @param {string} syscall @param {string} p @param {string} [message] */
-function fsError(code, syscall, p, message) {
+export function fsError(code, syscall, p, message) {
 	const words = {
 		ENOENT: 'no such file or directory',
 		ENOTDIR: 'not a directory',
@@ -46,7 +46,7 @@ function fsError(code, syscall, p, message) {
 }
 
 /** @returns {DirNode} */
-const emptyDir = () => ({ dir: true, mtime: 0, children: new Map() });
+export const emptyDir = () => ({ dir: true, mtime: 0, children: new Map() });
 
 /**
  * Walks a directory handle into a tree. Hidden names are kept: Hentoid's
@@ -141,8 +141,10 @@ function stats(n) {
  * @param {FileNode} n @param {number} start @param {number} end @param {string} p
  */
 async function bytesOf(n, start, end, p) {
+	// A cloud file reads its own bytes, and says its own failures (web/cloud-mount.js).
+	if (n.read) return n.read(start, end);
 	try {
-		const f = await n.file();
+		const f = await /** @type {() => Promise<File>} */ (n.file)();
 		return new Uint8Array(await f.slice(start, end).arrayBuffer());
 	} catch (e) {
 		const name = /** @type {{ name?: string }} */ (e)?.name;
@@ -180,62 +182,21 @@ export async function whyWalkFailed(e, backing) {
 	return 'unreadable';
 }
 
-/** One folder at a time: the library's own (doc/WEB-FOLDER.md, "One folder"). */
-export function createMounts() {
-	/** @type {string | null} the folder's name, once one was picked */
-	let name = null;
-	/** @type {DirNode | null} its tree, when this visit can read it */
-	let tree = null;
-	/** @type {Backing | null} */
-	let backing = null;
-	/** @type {string | null} why the folder cannot be read now */
-	let why = null;
-
-	const owns = (/** @type {unknown} */ p) => {
-		const s = path.resolve('/', String(p));
-		return s === MOUNT_ROOT || s.startsWith(`${MOUNT_ROOT}/`);
-	};
-
-	/**
-	 * The node at a path under the mount. The mount root lists the folder by
-	 * name, backed or not; anything inside a folder that cannot be read now
-	 * throws, saying why.
-	 * @param {string} p @param {string} syscall
-	 * @returns {Node}
-	 */
-	function at(p, syscall) {
-		const s = path.resolve('/', p);
-		if (s === MOUNT_ROOT) {
-			const root = emptyDir();
-			if (name) root.children.set(name, tree ?? emptyDir());
-			return root;
-		}
-		const parts = s.slice(MOUNT_ROOT.length + 1).split('/');
-		if (parts[0] !== name) throw fsError('ENOENT', syscall, s);
-		if (!tree)
-			throw fsError(
-				'EACCES',
-				syscall,
-				s,
-				`the folder ${name} cannot be read in this visit (${why ?? 'not chosen yet'})`
-			);
-		/** @type {Node} */
-		let node = tree;
-		for (const part of parts.slice(1)) {
-			if (!node.dir) throw fsError('ENOTDIR', syscall, s);
-			const next = node.children.get(part);
-			if (!next) throw fsError('ENOENT', syscall, s);
-			node = next;
-		}
-		return node;
-	}
-
+/**
+ * A read-only `node:fs` over a tree of nodes (doc/WEB-FOLDER.md, "The mount"):
+ * the listing calls answer from the tree at once, the bytes come from each
+ * file node, and every write throws EROFS. The folder's mount and the cloud's
+ * (web/cloud-mount.js) both answer through it.
+ * @param {(p: unknown) => boolean} owns whether a path is this mount's
+ * @param {(p: string, syscall: string) => Node} at the node at a path, or a throw saying why not
+ */
+export function mountFs(owns, at) {
 	/** @param {string} syscall @returns {(p: unknown) => never} */
 	const readOnly = (syscall) => (p) => {
 		throw fsError('EROFS', syscall, path.resolve('/', String(p)));
 	};
 
-	const fs = {
+	return {
 		owns,
 		/** @param {unknown} p */
 		existsSync(p) {
@@ -353,6 +314,59 @@ export function createMounts() {
 		copyFileSync: readOnly('copyfile'),
 		cpSync: readOnly('cp')
 	};
+}
+
+/** One folder at a time: the library's own (doc/WEB-FOLDER.md, "One folder"). */
+export function createMounts() {
+	/** @type {string | null} the folder's name, once one was picked */
+	let name = null;
+	/** @type {DirNode | null} its tree, when this visit can read it */
+	let tree = null;
+	/** @type {Backing | null} */
+	let backing = null;
+	/** @type {string | null} why the folder cannot be read now */
+	let why = null;
+
+	const owns = (/** @type {unknown} */ p) => {
+		const s = path.resolve('/', String(p));
+		return s === MOUNT_ROOT || s.startsWith(`${MOUNT_ROOT}/`);
+	};
+
+	/**
+	 * The node at a path under the mount. The mount root lists the folder by
+	 * name, backed or not; anything inside a folder that cannot be read now
+	 * throws, saying why.
+	 * @param {string} p @param {string} syscall
+	 * @returns {Node}
+	 */
+	function at(p, syscall) {
+		const s = path.resolve('/', p);
+		if (s === MOUNT_ROOT) {
+			const root = emptyDir();
+			if (name) root.children.set(name, tree ?? emptyDir());
+			return root;
+		}
+		const parts = s.slice(MOUNT_ROOT.length + 1).split('/');
+		if (parts[0] !== name) throw fsError('ENOENT', syscall, s);
+		if (!tree)
+			throw fsError(
+				'EACCES',
+				syscall,
+				s,
+				`the folder ${name} cannot be read in this visit (${why ?? 'not chosen yet'})`
+			);
+		/** @type {Node} */
+		let node = tree;
+		for (const part of parts.slice(1)) {
+			if (!node.dir) throw fsError('ENOTDIR', syscall, s);
+			const next = node.children.get(part);
+			if (!next) throw fsError('ENOENT', syscall, s);
+			node = next;
+		}
+		return node;
+	}
+
+	const fs = mountFs(owns, at);
 
 	const self = {
 		fs,

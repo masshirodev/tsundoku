@@ -8,6 +8,7 @@
 import Database from './sqlite.js';
 import { createFs } from './fs-store.js';
 import { mounts } from './mount.js';
+import { clouds } from './cloud-worker.js';
 
 /** The files' own database, beside the library's in the same OPFS pool. */
 export const FILES_DATABASE = '/tsundoku-files.sqlite';
@@ -25,11 +26,26 @@ const store = createFs(() => new Database(FILES_DATABASE));
 const either =
 	(inStore, inMount, two = false) =>
 	(/** @type {any[]} */ ...args) =>
-		mounts.fs.owns(args[0]) || (two && mounts.fs.owns(args[1]))
-			? inMount(...args)
-			: inStore(...args);
+		m.owns(args[0]) || (two && m.owns(args[1])) ? inMount(...args) : inStore(...args);
 
-const m = mounts.fs;
+const folder = mounts.fs;
+const cloud = clouds.fs;
+
+/**
+ * The picked folder's mount and the cloud's, as one: each answers for its
+ * own paths (`/folders/`, `/cloud/`; doc/WEB-CLOUD.md, "The mount").
+ * @type {typeof folder}
+ */
+const m = new Proxy(folder, {
+	get(target, key) {
+		const f = /** @type {any} */ (target)[key];
+		const c = /** @type {any} */ (cloud)[key];
+		if (key === 'owns') return (/** @type {unknown} */ p) => target.owns(p) || cloud.owns(p);
+		if (typeof f !== 'function') return f;
+		return (/** @type {any[]} */ ...args) =>
+			cloud.owns(args[0]) || (cloud.owns(args[1]) && key !== 'owns') ? c(...args) : f(...args);
+	}
+});
 
 export const existsSync = either(store.existsSync, m.existsSync);
 export const mkdirSync = either(store.mkdirSync, m.mkdirSync);

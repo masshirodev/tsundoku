@@ -1000,6 +1000,9 @@ and its journal).
 name>` (`web/mount.js`): `web/fs.js` sends every call for a path under it
   there, and every other to the table ([`WEB-FOLDER.md`](WEB-FOLDER.md), "The
   mount").
+- **The reader's cloud storage** is a read-only folder per service at
+  `/cloud/<service>` (`web/cloud-mount.js`), routed by `web/fs.js` the same
+  way ([`WEB-CLOUD.md`](WEB-CLOUD.md), "The mount").
 - **The calls the server code makes**: `existsSync`, `mkdirSync`,
   `writeFileSync`, `appendFileSync`, `readFileSync`, `renameSync`, `rmSync`,
   `rmdirSync`, `unlinkSync`, `readdirSync` (with file types), `statSync`,
@@ -1256,7 +1259,8 @@ What the web build does not do yet, each with its card:
 
 - **Downloads and a backup.** Nothing is downloaded to keep offline, and no
   backup is imported (a backup is gzip). A folder of the reader's own is read
-  ([`WEB-FOLDER.md`](WEB-FOLDER.md)).
+  ([`WEB-FOLDER.md`](WEB-FOLDER.md)), and so is the reader's Google Drive
+  ([`WEB-CLOUD.md`](WEB-CLOUD.md); Dropbox and OneDrive to follow).
 - **Novels, anime and the text reader** reach Node-only code (a child process,
   ffmpeg) and should say so politely (c1151).
 - **The engine-starting states** and recent answers shown while it starts
@@ -1343,7 +1347,11 @@ It:
 2. builds `yarn run build:web` with `TSUNDOKU_ENGINE_JAR` pointing at it
    (and `TSUNDOKU_TOKEN` / `TSUNDOKU_LOGIN` set, to prove the build ignores
    them), and checks the shell, `boot.js`, the service worker and the jar
-   are there; the run's summary names both commits;
+   are there; the run's summary names both commits. The cloud services'
+   public OAuth values come from the repository's variables
+   (`vars.TSUNDOKU_GOOGLE_CLIENT_ID` and the other four; a service whose
+   variables aren't set isn't offered, [`WEB-CLOUD.md`](WEB-CLOUD.md),
+   "Configuration");
 3. rsyncs `build-web/` to `public/` with `--delete-delay --delay-updates`, so
    a visitor mid-deploy gets one build or the other, and reads
    https://tsundoku.lt/boot.js back.
@@ -1632,5 +1640,7 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   the page or by the server worker's pool, a missing part found by the
   server worker, anything else), and a write lost
   in a takeover. `web/tests/folder.e2e.ts` reads a folder of the reader's own
-  ([`WEB-FOLDER.md`](WEB-FOLDER.md), "Testing"). doc/TESTING.md, "The web
+  ([`WEB-FOLDER.md`](WEB-FOLDER.md), "Testing"), and `web/tests/cloud.e2e.ts`
+  the reader's cloud storage, every service stood in for
+  ([`WEB-CLOUD.md`](WEB-CLOUD.md), "Testing"). doc/TESTING.md, "The web
   edition".

@@ -1490,6 +1490,283 @@
 	"keep_n_books": "{n} LIVROS",
 	"keep_hide_others": "OUTROS CELULARES E TABLETS REMOVEM OS SEUS QUANDO SE CONECTAREM",
 	"keep_hide_nothing": "SÉRIES OCULTAS NÃO DEIXAM NADA NUM APARELHO",
+	"cloud_sees_drive": "VÊ SÓ OS ARQUIVOS QUE VOCÊ ESCOLHER, NA JANELA DO PRÓPRIO GOOGLE",
+	"cloud_sees_drive_short": "SÓ OS ARQUIVOS QUE VOCÊ ESCOLHER",
+	"cloud_sees_browse": "VÊ AS PASTAS QUE VOCÊ ESCOLHER LER · SÓ LEITURA",
+	"cloud_sees_browse_short": "O QUE VOCÊ ESCOLHER · SÓ LEITURA",
+	"cloud_lasts_hourly": "UMA HORA POR VEZ · RENOVADO SEM AVISO ENQUANTO VOCÊ ESTIVER CONECTADO AO {company} AQUI",
+	"cloud_lasts_daily": "UM DIA POR VEZ · RENOVADO SEM AVISO ENQUANTO VOCÊ ESTIVER CONECTADO À {company} AQUI",
+	"cloud_lasts_kept": "ATÉ VOCÊ SAIR OU REMOVER",
+	"cloud_row_missing": "○ {path} NÃO ENCONTRADA",
+	"cloud_row_gone": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "○ {n} ARQUIVO SUMIU · MOSTRAR",
+				"countPlural=*": "○ {n} ARQUIVOS SUMIRAM · MOSTRAR"
+			}
+		}
+	],
+	"cloud_row_sign_in": "○ ENTRE DE NOVO · PERGUNTADO NO PRÓXIMO ▶",
+	"cloud_signed_out": "DESCONECTADO · CAPÍTULOS GUARDADOS AINDA ABREM",
+	"cloud_signed_ran_out": "A ENTRADA EXPIROU · PERGUNTADO NO PRÓXIMO ▶",
+	"cloud_signed_hourly": "CONECTADO · UMA HORA POR VEZ, RENOVADO SEM AVISO",
+	"cloud_signed_daily": "CONECTADO · UM DIA POR VEZ, RENOVADO SEM AVISO",
+	"cloud_signed_kept": "CONECTADO · GUARDADO ATÉ VOCÊ SAIR",
+	"cloud_picked_files_in": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input folders",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} arquivo em {folders} pastas",
+				"countPlural=*": "{n} arquivos em {folders} pastas"
+			}
+		}
+	],
+	"cloud_picked_files": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} arquivo",
+				"countPlural=*": "{n} arquivos"
+			}
+		}
+	],
+	"cloud_picked_from": "DE {names}",
+	"cloud_picked_folders": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} pasta",
+				"countPlural=*": "{n} pastas"
+			}
+		}
+	],
+	"cloud_kept_copy": "Copiado para este navegador",
+	"cloud_kept_of": "{size} DE CERCA DE {quota}",
+	"cloud_kept_cloud": "Lido do {name}",
+	"cloud_kept_each": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "CADA CAPÍTULO AO ABRIR · {n} GUARDADO",
+				"countPlural=*": "CADA CAPÍTULO AO ABRIR · {n} GUARDADOS"
+			}
+		}
+	],
+	"cloud_done_from": "DO {name}",
+	"cloud_done_copied": "COPIADO PARA ESTE NAVEGADOR",
+	"cloud_done_cloud": "LIDO DA NUVEM",
+	"cloud_download_of": "{done} DE {total} · O CAPÍTULO ABRE ASSIM QUE CHEGAR",
+	"cloud_way_title": "Do seu armazenamento na nuvem",
+	"cloud_way_files": "Abrir arquivos deste aparelho",
+	"cloud_not_offered": "NÃO OFERECIDO NESTA VERSÃO",
+	"cloud_row_signing": "ENTRANDO, NA JANELA DE {company}",
+	"cloud_row_cancelled": "ENTRADA CANCELADA · NADA GUARDADO",
+	"cloud_row_signed": "CONECTADO · {account}",
+	"cloud_waiting": "AGUARDANDO…",
+	"cloud_open": "ABRIR →",
+	"cloud_sign_in": "ENTRAR →",
+	"cloud_start_kicker": "GOOGLE DRIVE · DROPBOX · ONEDRIVE · LIDO NESTA ABA",
+	"cloud_start_p_a": "Entre no serviço onde seus quadrinhos e livros estão guardados e escolha o que ler. Os arquivos vão do serviço direto para esta aba:",
+	"cloud_start_p_b": "nada é enviado",
+	"cloud_start_p_c": ", e a entrada fica neste navegador.",
+	"cloud_start_p_short": "Entre onde seus quadrinhos estão guardados e escolha o que ler. A entrada fica neste navegador.",
+	"cloud_start_through": "NADA PASSA PELO SERVIDOR DE {host} · NENHUMA CONTA AQUI",
+	"cloud_wait_title": "○ AGUARDANDO A JANELA DE {company}",
+	"cloud_wait_detail": "ENTRE POR LÁ · ESTA ABA CONTINUA SOZINHA · CANCELAR INTERROMPE",
+	"cloud_show_again": "MOSTRAR DE NOVO",
+	"cloud_cancel": "CANCELAR",
+	"cloud_refused_title": "○ {name} NÃO FOI PERMITIDO · NADA FOI LIDO",
+	"cloud_refused_detail": "A PERMISSÃO FOI RECUSADA NA JANELA DE {company} · O TSUNDOKU SÓ PEDE PARA LER, NUNCA PARA MUDAR · NADA FOI GUARDADO",
+	"cloud_try_again": "TENTAR DE NOVO",
+	"cloud_popup_title": "○ O NAVEGADOR BLOQUEOU A JANELA DE {company}",
+	"cloud_popup_detail": "PERMITA POP-UPS PARA {host} AO LADO DO ENDEREÇO E TENTE DE NOVO · OU ENTRE NESTA ABA: ELA VAI PARA {company} E VOLTA AQUI",
+	"cloud_in_this_tab": "ENTRAR NESTA ABA →",
+	"cloud_failed_title": "○ NÃO FOI POSSÍVEL ENTRAR EM {name}",
+	"cloud_offline_title": "○ SEM CONEXÃO",
+	"cloud_offline_detail": "CAPÍTULOS COPIADOS E GUARDADOS ABREM · O RESTO ESPERA UMA CONEXÃO",
+	"cloud_down_title": "○ {name} NÃO ESTÁ RESPONDENDO",
+	"cloud_down_detail": "O SERVIÇO OU ESTA REDE · CAPÍTULOS GUARDADOS NESTE NAVEGADOR AINDA ABREM",
+	"cloud_missing_title": "○ {path} NÃO ESTÁ MAIS EM {name}",
+	"cloud_missing_detail": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "MOVIDA, RENOMEADA OU APAGADA LÁ · SUA {n} SÉRIE FICA · CAPÍTULOS NÃO GUARDADOS AQUI NÃO ABREM ATÉ ELA SER ESCOLHIDA DE NOVO",
+				"countPlural=*": "MOVIDA, RENOMEADA OU APAGADA LÁ · SUAS {n} SÉRIES FICAM · CAPÍTULOS NÃO GUARDADOS AQUI NÃO ABREM ATÉ ELA SER ESCOLHIDA DE NOVO"
+			}
+		}
+	],
+	"cloud_choose_again": "ESCOLHER DE NOVO →",
+	"cloud_read_rest": "LER OS {n} DA NUVEM",
+	"cloud_copying": "COPIANDO DE {name} · {done} DE {total} ARQUIVOS",
+	"cloud_sheet_kicker": "ENTRAR · {name}",
+	"cloud_sheet_steps": "1 DE 3 · ENTRAR · ESCOLHER · LER",
+	"cloud_sheet_h_popup": "{company} pede que você entre, na própria janela.",
+	"cloud_sheet_h_redirect": "{company} pede que você entre, na própria página.",
+	"cloud_sheet_p_redirect": "Esta aba vai para {company} e volta aqui quando você responder.",
+	"cloud_sheet_p_drive": "Depois o tsundoku vê só os arquivos que você escolher, e os lê. Ele não vê o resto do seu Drive.",
+	"cloud_sheet_p_browse": "Depois o tsundoku pode listar suas pastas do {name} e ler as que você escolher. Ele não pode mudar nada lá.",
+	"cloud_fact_sees": "VÊ",
+	"cloud_fact_sees_drive": "Só os arquivos que você escolher",
+	"cloud_fact_sees_drive_k": "NO SELETOR DO GOOGLE · ADICIONE MAIS DEPOIS, DO MESMO JEITO",
+	"cloud_fact_sees_browse": "As pastas que você escolher",
+	"cloud_fact_sees_browse_k": "SÓ LEITURA · NUNCA ALTERADAS",
+	"cloud_fact_can": "PODE",
+	"cloud_fact_can_v": "Lê-los",
+	"cloud_fact_can_k": "NÃO MUDA, MOVE NEM APAGA NADA",
+	"cloud_fact_signin": "ENTRADA",
+	"cloud_fact_signin_v": "Guardada só neste navegador",
+	"cloud_fact_through": "PASSA POR",
+	"cloud_fact_through_v": "Nada além desta aba",
+	"cloud_fact_through_k": "NÃO PELO SERVIDOR DE {host} · NENHUMA CONTA NOSSA",
+	"cloud_sheet_foot": "A JANELA É DE {company} · O QUE ELA PERGUNTA É ENTRE VOCÊ E {company}",
+	"cloud_continue": "CONTINUAR PARA {company} →",
+	"cloud_downloading": "BAIXANDO DE {name}",
+	"cloud_download_kept": "DEPOIS GUARDADO NESTE NAVEGADOR · ABRE SEM CONEXÃO NA PRÓXIMA VEZ",
+	"cloud_again_kicker": "LER DE {name}",
+	"cloud_again_h": "{company} quer que você entre de novo.",
+	"cloud_again_p": "A entrada deste navegador expirou e não pôde ser renovada sem aviso: talvez você tenha saído de {company} aqui. A biblioteca, as capas e o que você leu já estão aqui; só este capítulo precisa dela.",
+	"cloud_again_note": "CAPÍTULOS JÁ GUARDADOS NESTE NAVEGADOR ABREM SEM ENTRAR · NAVEGAR NUNCA PERGUNTA",
+	"cloud_again_go": "ENTRAR DE NOVO E LER →",
+	"cloud_sign_out": "SAIR",
+	"cloud_not_signed_in": "NÃO CONECTADO",
+	"cloud_not_signed_in_p": "Este navegador não está conectado ao {name}. O que foi escolhido fica, e os capítulos guardados aqui ainda abrem; entre para escolher mais ou ler o resto.",
+	"cloud_pick_label": "ESCOLHA O QUE LER",
+	"cloud_pick_h": "Conectado. Agora escolha os arquivos, no seletor do Google.",
+	"cloud_pick_p_a": "O Google desenha a própria janela sobre esta aba. O tsundoku vê só o que você selecionar lá, então",
+	"cloud_pick_p_b": "selecione os próprios arquivos",
+	"cloud_pick_p_c": ": uma pasta escolhida sozinha não abre nada.",
+	"cloud_pick_1": "Abra a pasta onde estão seus quadrinhos",
+	"cloud_pick_1_k": "UMA PASTA POR SÉRIE SERVE · ABRA UMA DE CADA VEZ",
+	"cloud_pick_2": "Selecione os arquivos dela",
+	"cloud_pick_2_k": "TOQUE NO PRIMEIRO, DEPOIS NO RESTO · OU SELECIONE TODOS ONDE O GOOGLE OFERECER",
+	"cloud_pick_3": "Toque em SELECIONAR",
+	"cloud_pick_3_k": "A JANELA FECHA E OS ARQUIVOS APARECEM AQUI",
+	"cloud_pick_more": "Mais pastas?",
+	"cloud_pick_more_k": "ESCOLHA DE NOVO · CADA ESCOLHA SOMA, NADA É SUBSTITUÍDO",
+	"cloud_pick_formats": "CBZ · PASTAS DE IMAGENS EM ZIP · EPUB · CBR E PDF SÃO LISTADOS, AINDA NÃO LIDOS",
+	"cloud_pick_why": "POR QUE NÃO O DRIVE INTEIRO · O GOOGLE SÓ DEIXA UM APP LER TUDO DEPOIS DE UMA REVISÃO PAGA TODO ANO · ESCOLHER NÃO PRECISA DE NENHUMA, E NÃO MOSTRA MAIS NADA AO TSUNDOKU",
+	"cloud_picked_label": "ESCOLHIDO",
+	"cloud_picked_total": [
+		{
+			"declarations": ["input count", "input n", "input size", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} ARQUIVO · {size}",
+				"countPlural=*": "{n} ARQUIVOS · {size}"
+			}
+		}
+	],
+	"cloud_loose_files": "Arquivos soltos",
+	"cloud_group_folder": [
+		{
+			"declarations": ["input count", "input n", "input size", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "PASTA · {n} ARQUIVO SELECIONADO · {size}",
+				"countPlural=*": "PASTA · {n} ARQUIVOS SELECIONADOS · {size}"
+			}
+		}
+	],
+	"cloud_group_loose": "{cbz} CBZ · {epub} EPUB · {size}",
+	"cloud_group_empty": "UMA PASTA, NÃO OS ARQUIVOS DELA · NADA NELA PODE SER ABERTO",
+	"cloud_select_files": "SELECIONAR OS ARQUIVOS →",
+	"cloud_picked_not_read": "{list} ESCOLHIDOS · LISTADOS NO FIM COMO AINDA NÃO LIDOS",
+	"cloud_keep_label": "COMO GUARDAR",
+	"cloud_keep_right": "DECIDIDO UMA VEZ · MUDA EM AJUSTES",
+	"cloud_way_copy": "Copiar para este navegador",
+	"cloud_way_copy_device": "Copiar para este aparelho",
+	"cloud_way_default": " · o padrão aqui",
+	"cloud_way_copy_share": "{size} · ESTE NAVEGADOR CONCEDE CERCA DE {quota} · {free} LIVRES DEPOIS",
+	"cloud_way_copy_k": "ABRE SEM CONEXÃO · NO TREM TAMBÉM · REVARRER BUSCA O QUE É NOVO",
+	"cloud_way_cloud": "Ler do {name}",
+	"cloud_way_cloud_k": "0 GB AGORA · CADA CAPÍTULO BAIXADO AO ABRIR, DEPOIS GUARDADO",
+	"cloud_way_cloud_k2": "PRECISA DE CONEXÃO PARA QUALQUER CAPÍTULO AINDA NÃO ABERTO",
+	"cloud_way_note": "COPIAR SÓ É OFERECIDO QUANDO CABE NA COTA DO NAVEGADOR",
+	"cloud_read_failed": "A BIBLIOTECA NÃO RECEBEU OS ARQUIVOS · TENTE DE NOVO",
+	"cloud_open_picker": "ABRIR O SELETOR DO GOOGLE →",
+	"cloud_add_more": "ADICIONAR MAIS",
+	"cloud_read_files": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "LER O {n} ARQUIVO →",
+				"countPlural=*": "LER OS {n} ARQUIVOS →"
+			}
+		}
+	],
+	"cloud_read_them": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "LER →",
+				"countPlural=*": "LER →"
+			}
+		}
+	],
+	"cloud_row_reading": "LENDO…",
+	"cloud_choose": "ESCOLHER",
+	"cloud_kept_label": "GUARDADO",
+	"cloud_gone_title": [
+		{
+			"declarations": ["input count", "input n", "input name", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} ARQUIVO SUMIU DO {name}",
+				"countPlural=*": "{n} ARQUIVOS SUMIRAM DO {name}"
+			}
+		}
+	],
+	"cloud_gone_found": "ENCONTRADO AO REVARRER",
+	"cloud_gone_why": "APAGADO, MOVIDO OU NÃO MAIS COMPARTILHADO NO {name}",
+	"cloud_gone_pick_again": "ESCOLHER DE NOVO →",
+	"cloud_gone_choose_again": "ESCOLHER DE NOVO →",
+	"cloud_gone_foot_drive": "OS CAPÍTULOS FICAM NA BIBLIOTECA ATÉ SEREM TIRADOS · OS GUARDADOS AQUI AINDA ABREM · O SELETOR DO GOOGLE É O ÚNICO CAMINHO DE VOLTA",
+	"cloud_gone_foot_browse": "OS CAPÍTULOS FICAM NA BIBLIOTECA ATÉ SEREM TIRADOS · OS GUARDADOS AQUI AINDA ABREM",
+	"cloud_take_out": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "TIRAR",
+				"countPlural=*": "TIRAR OS {n}"
+			}
+		}
+	],
+	"cloud_remove_title": "REMOVER {name}",
+	"cloud_remove_q": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "O que acontece com a {n} série?",
+				"countPlural=*": "O que acontece com as {n} séries?"
+			}
+		}
+	],
+	"cloud_remove_keep": "Manter as séries",
+	"cloud_remove_keep_p": "CAPAS, LEITURA, NOTAS E ESTANTES FICAM · UM CAPÍTULO SÓ ABRE SE ESTIVER GUARDADO AQUI, OU QUANDO O ARQUIVO FOR ESCOLHIDO DE NOVO",
+	"cloud_remove_out": "Tirar as séries",
+	"cloud_remove_out_p": "ELAS SAEM DA BIBLIOTECA · LEITURA, NOTAS E ESTANTES SÃO LEMBRADAS, ENTÃO ESCOLHER OS MESMOS ARQUIVOS AS TRAZ DE VOLTA",
+	"cloud_remove_either_a": "De qualquer forma: a entrada é esquecida neste navegador, ",
+	"cloud_remove_either_copy": "os {size} copiados são apagados",
+	"cloud_remove_either_kept": "os capítulos guardados aqui são apagados",
+	"cloud_remove_either_c": ", e nada no seu {name} é tocado.",
+	"cloud_remove_foot": "SÓ SAIR MANTÉM AS ESCOLHAS E A CÓPIA · CAPÍTULOS GUARDADOS AINDA ABREM · REVARRER PEDE PARA ENTRAR",
 	"opds_add_title": "ADICIONAR UM SERVIDOR",
 	"opds_add_in_browse": "EM EXPLORAR",
 	"opds_back": "Voltar",

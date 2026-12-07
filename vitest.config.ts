@@ -12,7 +12,16 @@ import { paraglide } from './paraglide.config.js';
 // webServer builds, so test-only settings there would reach production.
 export default defineConfig({
 	// The self-hosted build's value (vite.config.ts): specs run its rules.
-	define: { __WEB_EDITION__: 'false' },
+	define: {
+		__WEB_EDITION__: 'false',
+		__CLOUD_CONFIG__: JSON.stringify({
+			googleClientId: '',
+			googlePickerKey: '',
+			googleProjectNumber: '',
+			dropboxAppKey: '',
+			onedriveClientId: ''
+		})
+	},
 	// `svelte()` for the `.svelte.ts` transform only. configFile: false because
 	// there is no svelte.config.js; the compiler options live in vite.config.ts.
 	// Paraglide so the specs find src/lib/paraglide compiled (doc/I18N.md).

@@ -222,20 +222,32 @@ export function removePicked(
 	if (!record) return [];
 	return db
 		.transaction((): number[] => {
-			const ids = opts.takeOut ? seriesUnder(db, record.root) : [];
-			const key = db.prepare(`SELECT origin_key FROM series WHERE id = ?`);
-			const keep = db.prepare(
-				`INSERT OR REPLACE INTO remembered_series (origin_key, remembered_at, state) VALUES (?, ?, ?)`
-			);
-			for (const id of ids) {
-				const k = (key.get(id) as { origin_key: string | null }).origin_key;
-				if (k) keep.run(k, now, JSON.stringify(remember(db, id)));
-				db.prepare(`DELETE FROM series WHERE id = ?`).run(id);
-			}
+			const ids = opts.takeOut ? takeOutUnder(db, record.root, now) : [];
 			db.prepare(`DELETE FROM picked_folder WHERE id = 1`).run();
 			return ids;
 		})
 		.immediate();
+}
+
+/**
+ * Takes every series under `root` out of the library, remembering what the
+ * reader made of each by its key (`remembered_series`), so bringing the same
+ * files back restores it. REMOVE's "take its series out", for the folder and
+ * for a cloud service (import/cloud.ts) alike. Runs inside the caller's
+ * transaction. Returns the series taken out.
+ */
+export function takeOutUnder(db: Database.Database, root: string, now: number): number[] {
+	const ids = seriesUnder(db, root);
+	const key = db.prepare(`SELECT origin_key FROM series WHERE id = ?`);
+	const keep = db.prepare(
+		`INSERT OR REPLACE INTO remembered_series (origin_key, remembered_at, state) VALUES (?, ?, ?)`
+	);
+	for (const id of ids) {
+		const k = (key.get(id) as { origin_key: string | null }).origin_key;
+		if (k) keep.run(k, now, JSON.stringify(remember(db, id)));
+		db.prepare(`DELETE FROM series WHERE id = ?`).run(id);
+	}
+	return ids;
 }
 
 /**

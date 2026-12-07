@@ -68,6 +68,18 @@
 	import ServerRows from './ServerRows.svelte';
 	import NotReadSheet from '$lib/components/web/NotReadSheet.svelte';
 	import OpenFolder from '$lib/components/web/OpenFolder.svelte';
+	import CloudStart from '$lib/components/web/CloudStart.svelte';
+	import RemoveCloudSheet from '$lib/components/web/RemoveCloudSheet.svelte';
+	import { cloud as cloudState, refreshCloud, scanStarted } from '$lib/web/cloud/state.svelte';
+	import { changeWay, scanCloud, signOut } from '$lib/web/cloud/page';
+	import { SERVICES, SERVICE_NAME as CLOUD_NAME, type CloudService } from '$lib/web/cloud/services';
+	import {
+		keptLines,
+		pickedLines,
+		signedLine,
+		upperName,
+		type CloudAnswer
+	} from '$lib/web/cloud/view';
 	import { folder as folderState, refreshFolder } from '$lib/web/folder-state.svelte';
 	import { askAgain as askFolder, openKeptFolder, scanFolder, share } from '$lib/web/folder';
 	import { folderMeta, notReadMeta, size as folderSize } from '$lib/web/folder-view';
@@ -463,6 +475,32 @@
 			const t = setInterval(() => (wfNow = Date.now()), 60_000);
 			return () => clearInterval(t);
 		});
+	// The cloud services (doc/WEB-CLOUD.md, "SETTINGS"): one block of rows each.
+	let removingCloud = $state<CloudService | null>(null);
+	let cloudNotReadOpen = $state(false);
+	let cloudNote = $state('');
+	const cloudAnswers = $derived(cloudState.now);
+	const cloudNotRead = $derived(
+		cloudAnswers
+			.filter((a) => a.present)
+			.flatMap((a) => a.notRead.map((n) => ({ ...n, path: `${CLOUD_NAME[a.service]}/${n.path}` })))
+	);
+	if (__WEB_EDITION__) onMount(() => void refreshCloud());
+	async function rescanCloud(service: CloudService) {
+		cloudNote = '';
+		const r = await scanCloud(service);
+		if (r.started) scanStarted();
+		await refreshCloud();
+		if (!r.started) cloudNote = r.message ?? '';
+	}
+	async function changeCloudWay(a: CloudAnswer) {
+		await changeWay(a.service, a.way === 'copy' ? 'cloud' : 'copy');
+		await refreshCloud();
+	}
+	async function signOutCloud(service: CloudService) {
+		await signOut(service);
+		await refreshCloud();
+	}
 	/** CHANGE: another folder, the old one's series kept as REMOVE's default keeps them. */
 	async function changeFolder() {
 		const r = await openKeptFolder();
@@ -1008,6 +1046,7 @@
 								now={data.now}
 								failed={form && 'opds' in form ? (form.opds ?? null) : null}
 							/>
+							{#if __WEB_EDITION__}{@render cloudRows()}{/if}
 							{@render report()}
 						{/if}
 						{#if s.id === 'browse' && data.browse}
@@ -1929,6 +1968,123 @@
 		</div>
 		{#if !phone.current}<div class="scope"><span class="sa">{devName}</span></div>{/if}
 	</div>
+{/snippet}
+
+{#snippet cloudRows()}
+	<!-- The web edition only: each cloud service, signed in or not (doc/WEB-CLOUD.md, "SETTINGS"). -->
+	{#each SERVICES as service (service)}
+		{@const a = cloudAnswers.find((x) => x.service === service)}
+		{#if a?.present}
+			<div class="row device" data-row="cloud-{service}">
+				<div class="label"><span class="full">{upperName(service)}</span></div>
+				<div class="ctl">
+					<div class="acct-body">
+						<div class="who">
+							<div class="name">{a.account || CLOUD_NAME[service]}</div>
+							<div class="meta">{signedLine(a)}</div>
+							<div class="meta acts">
+								{#if a.signIn === 'ok'}<button
+										type="button"
+										class="link"
+										onclick={() => signOutCloud(service)}>{m.cloud_sign_out()}</button
+									>&#32;·&#32;{:else}<button
+										type="button"
+										class="link"
+										onclick={() => (cloudState.asking = service)}>{m.cloud_sign_in()}</button
+									>&#32;·&#32;{/if}<button
+									type="button"
+									class="link"
+									data-cloud-remove={service}
+									onclick={() => (removingCloud = service)}>{m.folder_remove()}</button
+								>
+							</div>
+						</div>
+					</div>
+				</div>
+				{#if !phone.current}<div class="scope"><span class="sa">{devName}</span></div>{/if}
+			</div>
+			{@const p = pickedLines(a)}
+			<div class="row device" data-row="cloud-{service}-picked">
+				<div class="label"><span class="full">{m.cloud_picked_label()}</span></div>
+				<div class="ctl">
+					<div class="acct-body">
+						<div class="who">
+							<div class="name">{p.name}</div>
+							<div class="meta">{p.meta}</div>
+							<div class="meta acts">
+								<a class="link" href={resolve('/cloud/[service]', { service })}
+									>{service === 'drive' ? m.cloud_add_more() : m.cloud_choose()}</a
+								>
+							</div>
+						</div>
+					</div>
+				</div>
+				{#if !phone.current}<div class="scope"><span class="sa">{devName}</span></div>{/if}
+			</div>
+			{@const k = keptLines(a, wfShare, wfNow)}
+			<div class="row device" data-row="cloud-{service}-kept">
+				<div class="label"><span class="full">{m.cloud_kept_label()}</span></div>
+				<div class="ctl">
+					<div class="acct-body">
+						<div class="who">
+							<div class="name">{k.name}</div>
+							<div class="meta">{k.meta}</div>
+							<div class="meta acts">
+								<button type="button" class="link" onclick={() => rescanCloud(service)}
+									>{m.nav_rescan()}</button
+								>&#32;·&#32;<button
+									type="button"
+									class="link"
+									data-cloud-change={service}
+									onclick={() => changeCloudWay(a)}>{m.folder_change()}</button
+								>
+							</div>
+						</div>
+					</div>
+				</div>
+				{#if !phone.current}<div class="scope"><span class="sa">{devName}</span></div>{/if}
+			</div>
+			<RemoveCloudSheet
+				open={removingCloud === service}
+				answer={a}
+				onclose={() => (removingCloud = null)}
+			/>
+		{:else}
+			<div class="row device" data-row="cloud-{service}">
+				<div class="label"><span class="full">{upperName(service)}</span></div>
+				<div class="ctl"><CloudStart only={service} /></div>
+				{#if !phone.current}<div class="scope"><span class="sa">{devName}</span></div>{/if}
+			</div>
+		{/if}
+	{/each}
+	{#if cloudNote}<p class="folder-note" role="status">{cloudNote}</p>{/if}
+	{#if cloudNotRead.length > 0}
+		{@const nr = notReadMeta(cloudNotRead)}
+		<div class="row device" data-row="cloud-not-read">
+			<div class="label"><span class="full">{m.settings_not_read()}</span></div>
+			<div class="ctl">
+				<div class="acct-body">
+					<div class="who">
+						<div class="name">{nr.name}</div>
+						<div class="meta">
+							{nr.meta}&#32;·&#32;<button
+								type="button"
+								class="link"
+								onclick={() => (cloudNotReadOpen = true)}>{m.folder_show()}</button
+							>
+						</div>
+					</div>
+				</div>
+			</div>
+			{#if !phone.current}<div class="scope"><span class="sa">{devName}</span></div>{/if}
+		</div>
+		<NotReadSheet
+			open={cloudNotReadOpen}
+			name={m.cloud_way_title()}
+			list={cloudNotRead}
+			onclose={() => (cloudNotReadOpen = false)}
+		/>
+	{/if}
 {/snippet}
 
 {#snippet folderRows(f: FolderAnswer)}

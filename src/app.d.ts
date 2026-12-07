@@ -2,6 +2,12 @@
 declare global {
 	/** True only in the web edition's build (vite.config.ts, doc/WEB-EDITION.md). */
 	const __WEB_EDITION__: boolean;
+	/**
+	 * The web edition's public OAuth values for the cloud services
+	 * (vite.config.ts, doc/WEB-CLOUD.md "Configuration"): empty strings where
+	 * the build was given none, and in the self-hosted build.
+	 */
+	const __CLOUD_CONFIG__: import('$lib/web/cloud/services').CloudConfig;
 	namespace App {
 		interface Locals {
 			authed: boolean;

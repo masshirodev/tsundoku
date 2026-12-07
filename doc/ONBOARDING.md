@@ -260,9 +260,15 @@ its GET STARTED is its own (the handoff `web-edition-folder`'s note n1;
   hover). Its body is `OpenFolder.svelte`: what a folder can hold (a folder
   per series, Mihon's downloads, Hentoid's folder, EPUB at any depth: READ;
   CBR · PDF: NOT YET · LISTED, NOT READ), that nothing is uploaded, and the
-  one press, OPEN A FOLDER → or OPEN FILES →. It ticks when a scan has brought
-  a series in, `DONE · 212 SERIES FROM THE FOLDER`
-  ([`WEB-FOLDER.md`](WEB-FOLDER.md)).
+  one press, OPEN A FOLDER → or OPEN FILES →. Beside it, **From your cloud
+  storage** (`CloudStart.svelte`): Google Drive, Dropbox and OneDrive, each
+  with what it lets tsundoku see and SIGN IN →
+  ([`WEB-CLOUD.md`](WEB-CLOUD.md)). Either way ticks the step (the handoff
+  `web-edition-cloud`'s note n1). On a phone or tablet the cloud is 01 and
+  the device's own files 02; on a computer the folder stays 01. The order is
+  the device rule in CSS. The step ticks when a scan has brought a series in,
+  `DONE · 212 SERIES FROM THE FOLDER` (the words say the folder even when the
+  series came from the cloud; [`WEB-FOLDER.md`](WEB-FOLDER.md)).
 - **Part two, ALSO: SOURCES ON THE WEB · OPTIONAL**, holds 02 Add a
   repository, 03 Install an extension, 04 Find something to read and 05 Add it
   to your library, in order, and folds by default to one row with `+`.
