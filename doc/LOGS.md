@@ -55,7 +55,8 @@ by stream: `console.log` is INFO, `console.error` is ERROR.
 ## SAVE A REPORT
 
 SETTINGS › 05 — LIBRARY › REPORT › SAVE downloads `tsundoku-report-<date>.txt`
-(`/api/report`, `src/lib/server/report.ts`): the version, the system, how it
+(`/api/report`, `src/lib/server/report.ts`; in the web edition the click is
+fetched through the tab's server, doc/WEB-EDITION.md "Saving a file"): the version, the system, how it
 serves and signs in, Wi-Fi, updates, whether the engine answers and whether
 FlareSolverr is installed, then the last 300 lines of each log. The friend
 sends it however they like.

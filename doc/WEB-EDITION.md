@@ -969,6 +969,26 @@ name>` (`web/mount.js`): `web/fs.js` sends every call for a path under it
   quota is known only asynchronously, so `statfsSync` answers plenty.
 - Clearing the site's data clears the files with the library.
 
+## Saving a file
+
+A file the server makes for the reader to keep (SAVE A REPORT's
+`/api/report`, a highlight's copy) is an `<a href="/api/…" download>`, and
+in the web edition that link does not reach the tab's server by itself.
+Chromium sends a `download` link's request to the network, not to the
+service worker, so the host answers with the app's page and the reader saves
+`report.html`. Firefox saves nothing. Both were measured on tsundoku.lt on
+2026-12-07.
+
+So the layout takes the click over, in the web edition only
+(`src/lib/web/download.ts`). A plain click on a same-origin `download` link
+is fetched with `fetch()`, which always goes through the service worker, and
+saved from a blob under the name the answer's `Content-Disposition` gives. A
+modified click, another site's link and the blob link it makes itself are
+left to the browser. When the fetch fails, the address is opened as a page
+instead. The service worker sends an `/api/` address navigated to on to the
+server rather than answering it with the shell, so the reader at least sees
+the answer. `web/tests/web-edition.e2e.ts` saves the report in both browsers.
+
 ## Other sites
 
 Server code fetches other sites as it does on a computer: a repository's

@@ -59,6 +59,15 @@ function scrubbing(): Scrub {
 	};
 }
 
+/**
+ * What runs the server. In the web edition it is the reader's browser, whose
+ * user agent names it and its version; node:os has no stand-in in a tab.
+ */
+function system(): string {
+	if (__WEB_EDITION__) return `browser, ${navigator.userAgent}`;
+	return `${platform()} ${release()} ${arch()}, node ${process.versions.node}`;
+}
+
 /** The report, scrubbed whole. */
 export async function buildReport(now = new Date()): Promise<string> {
 	const home = dataPaths().home;
@@ -79,7 +88,7 @@ export async function buildReport(now = new Date()): Promise<string> {
 		`tsundoku report, ${now.toISOString()}`,
 		'',
 		`version     ${version}`,
-		`system      ${platform()} ${release()} ${arch()}, node ${process.versions.node}`,
+		`system      ${system()}`,
 		`serving     ${env.TSUNDOKU_SERVE ?? 'https'}${friendLogin() ? `, sign-in: ${login?.kind ?? 'not set up'}` : ''}`,
 		`wi-fi       ${wifi ? (wifi.on ? `on, ${wifi.listening.length ? 'listening' : 'no address'}` : 'off') : 'not here'}`,
 		`updates     ${updates ? (updates.available ? `${updates.available.version} out` : 'up to date') : 'off'}${updates?.error ? `, last check failed: ${updates.error}` : ''}`,

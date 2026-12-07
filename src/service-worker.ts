@@ -282,8 +282,11 @@ sw.addEventListener('fetch', (event) => {
 		return;
 	}
 	if (web && STATIC.has(path)) return;
-	if (web && req.mode === 'navigate') {
+	if (web && req.mode === 'navigate' && !path.startsWith('/api/')) {
 		// Every screen is the shell, which then asks the server for its data.
+		// An /api/ address navigated to is a file, not a screen: a `download`
+		// link (SAVE A REPORT, a backup, a clip) arrives as a navigation in
+		// Chromium and Firefox alike, and the shell would be saved in its place.
 		event.respondWith(webShellFile('/index.html', '/index.html'));
 		return;
 	}

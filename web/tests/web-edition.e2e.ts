@@ -8,6 +8,7 @@
  * Shelf names are invented; nothing here is a real library.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 
 /**
  * Opens the app: web/boot.js has handed over to it, and it has hydrated
@@ -81,6 +82,19 @@ test('a second tab uses the first one’s server, and takes over when it closes'
 	await started(second);
 	await expect(shelfTab(second, 'After The Takeover')).toBeVisible();
 	await expect(shelfTab(second, 'From The First Tab')).toBeVisible();
+});
+
+test('SETTINGS › SAVE saves the report, not the app’s page', async ({ page }) => {
+	// A `download` link is a navigation to the service worker, which answers
+	// screens with the shell: an /api/ file must still reach the server.
+	await open(page, '/settings');
+	const saved = page.waitForEvent('download');
+	await page.locator('a[href="/api/report"]').click();
+	const download = await saved;
+	expect(download.suggestedFilename()).toMatch(/^tsundoku-report-\d{4}-\d{2}-\d{2}\.txt$/);
+	const text = readFileSync((await download.path())!, 'utf8');
+	expect(text).not.toContain('<!doctype html>');
+	expect(text).toContain('tsundoku');
 });
 
 test('static files stay static: the server answers only the app’s own requests', async ({

@@ -44,6 +44,7 @@
 	import FolderLayer from '$lib/components/web/FolderLayer.svelte';
 	import FolderRow from '$lib/components/web/FolderRow.svelte';
 	import { refreshFolder } from '$lib/web/folder-state.svelte';
+	import { saveThroughServer } from '$lib/web/download';
 
 	let { data, children } = $props();
 
@@ -311,6 +312,13 @@
 			else location.href = nav.to.url.href;
 		}
 	});
+	// A `download` link must reach the tab's server, which only fetch() does
+	// in every browser (src/lib/web/download.ts).
+	if (__WEB_EDITION__)
+		$effect(() => {
+			document.addEventListener('click', saveThroughServer);
+			return () => document.removeEventListener('click', saveThroughServer);
+		});
 	// A deploy seen: the web edition fetches the new service worker now, so it
 	// is in by the time the reader goes somewhere.
 	if (__WEB_EDITION__)
