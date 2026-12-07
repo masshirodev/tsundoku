@@ -1,31 +1,76 @@
 // The web edition's `node:fs` (doc/WEB-EDITION.md, "Files"): the calls the
 // server code makes, on a SQLite table in the browser's own storage
-// (web/fs-store.js). The stand-in plugin (web/node-stubs.js) takes every name
-// exported here as the real call and stubs the rest of `node:fs`, each
-// throwing "not in the web edition" when called.
+// (web/fs-store.js), and, under `/folders/`, on the folder the reader picked
+// (web/mount.js, read-only; doc/WEB-FOLDER.md). The stand-in plugin
+// (web/node-stubs.js) takes every name exported here as the real call and
+// stubs the rest of `node:fs`, each throwing "not in the web edition" when
+// called.
 import Database from './sqlite.js';
 import { createFs } from './fs-store.js';
+import { mounts } from './mount.js';
 
 /** The files' own database, beside the library's in the same OPFS pool. */
 export const FILES_DATABASE = '/tsundoku-files.sqlite';
 
 // Opened on first use: the server worker opens the pool (ready()) before any
 // server code runs, so the first file call finds it open.
-const fs = createFs(() => new Database(FILES_DATABASE));
+const store = createFs(() => new Database(FILES_DATABASE));
 
-export const existsSync = fs.existsSync;
-export const mkdirSync = fs.mkdirSync;
-export const writeFileSync = fs.writeFileSync;
-export const appendFileSync = fs.appendFileSync;
-export const readFileSync = fs.readFileSync;
-export const renameSync = fs.renameSync;
-export const rmSync = fs.rmSync;
-export const rmdirSync = fs.rmdirSync;
-export const unlinkSync = fs.unlinkSync;
-export const readdirSync = fs.readdirSync;
-export const statSync = fs.statSync;
-export const lstatSync = fs.lstatSync;
-export const copyFileSync = fs.copyFileSync;
-export const cpSync = fs.cpSync;
-export const statfsSync = fs.statfsSync;
-export const promises = fs.promises;
+/**
+ * A call answered by the mount for a path under `/folders/`, by the store
+ * for any other. A call naming two paths (rename, copy) under the mount
+ * either way is a write to the folder, which the mount refuses.
+ * @param {(...a: any[]) => any} inStore @param {(...a: any[]) => any} inMount @param {boolean} [two]
+ */
+const either =
+	(inStore, inMount, two = false) =>
+	(/** @type {any[]} */ ...args) =>
+		mounts.fs.owns(args[0]) || (two && mounts.fs.owns(args[1]))
+			? inMount(...args)
+			: inStore(...args);
+
+const m = mounts.fs;
+
+export const existsSync = either(store.existsSync, m.existsSync);
+export const mkdirSync = either(store.mkdirSync, m.mkdirSync);
+export const writeFileSync = either(store.writeFileSync, m.writeFileSync);
+export const appendFileSync = either(store.appendFileSync, m.appendFileSync);
+export const readFileSync = either(store.readFileSync, m.readFileSync);
+export const renameSync = either(store.renameSync, m.renameSync, true);
+export const rmSync = either(store.rmSync, m.rmSync);
+export const rmdirSync = either(store.rmdirSync, m.rmdirSync);
+export const unlinkSync = either(store.unlinkSync, m.unlinkSync);
+export const readdirSync = either(store.readdirSync, m.readdirSync);
+export const statSync = either(store.statSync, m.statSync);
+export const lstatSync = either(store.lstatSync, m.statSync);
+export const copyFileSync = either(store.copyFileSync, m.copyFileSync, true);
+export const cpSync = either(store.cpSync, m.cpSync, true);
+export const statfsSync = store.statfsSync;
+export const createReadStream = either(store.createReadStream, m.createReadStream);
+
+/** @param {(...a: any[]) => any} fn */
+const later =
+	(fn) =>
+	async (/** @type {any[]} */ ...args) =>
+		fn(...args);
+
+const sp = store.promises;
+export const promises = {
+	stat: either(sp.stat, later(m.statSync)),
+	lstat: either(sp.lstat, later(m.statSync)),
+	readFile: either(sp.readFile, m.readFile),
+	readdir: either(sp.readdir, later(m.readdirSync)),
+	mkdir: either(sp.mkdir, later(m.mkdirSync)),
+	writeFile: either(sp.writeFile, later(m.writeFileSync)),
+	appendFile: either(sp.appendFile, later(m.appendFileSync)),
+	rm: either(sp.rm, later(m.rmSync)),
+	rmdir: either(sp.rmdir, later(m.rmdirSync)),
+	rename: either(sp.rename, later(m.renameSync), true),
+	unlink: either(sp.unlink, later(m.unlinkSync)),
+	copyFile: either(sp.copyFile, later(m.copyFileSync), true),
+	cp: either(sp.cp, later(m.cpSync), true),
+	access: either(sp.access, async (/** @type {unknown} */ p) => {
+		if (!m.existsSync(p)) m.statSync(p);
+	}),
+	open: either(sp.open, m.open)
+};

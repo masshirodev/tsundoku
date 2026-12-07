@@ -64,6 +64,14 @@
 	import { WebViewWatch } from '$lib/webview-watch.svelte';
 	import { CHROMIUM_MB, sizeWords } from '$lib/webview';
 	import type { WebViewView } from '$lib/server/engine/webview';
+	import RemoveFolderSheet from '$lib/components/web/RemoveFolderSheet.svelte';
+	import NotReadSheet from '$lib/components/web/NotReadSheet.svelte';
+	import OpenFolder from '$lib/components/web/OpenFolder.svelte';
+	import { folder as folderState, refreshFolder } from '$lib/web/folder-state.svelte';
+	import { askAgain as askFolder, openKeptFolder, scanFolder, share } from '$lib/web/folder';
+	import { folderMeta, notReadMeta, size as folderSize } from '$lib/web/folder-view';
+	import { browserName } from '$lib/web/keep';
+	import type { FolderAnswer } from '$lib/web/folder-view';
 	import { askToKeep, keepLines, readKeep, type KeepLines, type KeepState } from '$lib/web/keep';
 
 	/**
@@ -419,6 +427,37 @@
 	if (__WEB_EDITION__) onMount(() => void readKeep().then((k) => (keep = k)));
 	async function askAgain() {
 		keep = await askToKeep();
+	}
+	/**
+	 * The folder of the reader's own, in the web edition (doc/WEB-FOLDER.md,
+	 * "SETTINGS"; handoff `web-edition-folder`, Settings-Desktop and
+	 * Settings-Tablet): FOLDER (or FILES, copied in on a phone or tablet) and
+	 * NOT READ, beside KEPT and CLEARED BY.
+	 */
+	const picked = $derived(folderState.now);
+	let removing = $state(false);
+	let notReadOpen = $state(false);
+	let wfShare = $state<{ quota: number; usage: number } | null>(null);
+	let wfBrowser = $state('THE BROWSER');
+	let wfNow = $state(Date.now());
+	if (__WEB_EDITION__)
+		onMount(() => {
+			void refreshFolder();
+			void share().then((x) => (wfShare = x));
+			wfBrowser = browserName(navigator.userAgent) ?? 'THE BROWSER';
+			const t = setInterval(() => (wfNow = Date.now()), 60_000);
+			return () => clearInterval(t);
+		});
+	/** CHANGE: another folder, the old one's series kept as REMOVE's default keeps them. */
+	async function changeFolder() {
+		const r = await openKeptFolder();
+		if (r.opened) await scanFolder();
+		await refreshFolder();
+	}
+	async function rescanFolder() {
+		if (picked?.why === 'ask' || picked?.why === 'refused') await askFolder();
+		await scanFolder();
+		await refreshFolder();
 	}
 	const kindWord = (k: DeviceKind) => k.toUpperCase();
 
@@ -886,6 +925,9 @@
 						{/each}
 						{#if s.id === 'library'}
 							{#if storeLines}{@render keptRows(storeLines)}{/if}
+							{#if __WEB_EDITION__ && picked?.present}{@render folderRows(
+									picked
+								)}{:else if __WEB_EDITION__ && picked}{@render noFolderRow()}{/if}
 							{@render report()}
 						{/if}
 						{#if s.id === 'browse' && data.browse}
@@ -1695,6 +1737,120 @@
 		</div>
 		{#if !phone.current}<div class="scope"><span class="sa">{devName}</span></div>{/if}
 	</div>
+{/snippet}
+
+{#snippet noFolderRow()}
+	<!-- The web edition with no folder (none yet, or after REMOVE): the way to open one. -->
+	<div class="row device" data-row="folder">
+		<div class="label"><span class="full">{m.settings_folder()}</span></div>
+		<div class="ctl">
+			<div class="acct-body">
+				<div class="who">
+					<div class="name">{m.folder_not_read_none()}</div>
+					<div class="meta acts"><OpenFolder compact /></div>
+				</div>
+			</div>
+		</div>
+		{#if !phone.current}<div class="scope"><span class="sa">{devName}</span></div>{/if}
+	</div>
+{/snippet}
+
+{#snippet folderRows(f: FolderAnswer)}
+	<!-- The web edition only: the folder the library reads (doc/WEB-FOLDER.md, "SETTINGS"). -->
+	{#if f.way === 'files'}
+		<div class="row device" data-row="files">
+			<div class="label"><span class="full">{m.settings_files_row()}</span></div>
+			<div class="ctl">
+				<div class="acct-body">
+					<div class="who">
+						<div class="name">{m.folder_files_name({ count: f.files, n: num(f.files) })}</div>
+						<div class="meta">
+							{[
+								wfShare
+									? m.folder_meta_share({
+											used: folderSize(wfShare.usage),
+											quota: folderSize(wfShare.quota)
+										})
+									: folderSize(f.bytes),
+								m.folder_meta_series({ count: f.series, n: num(f.series) }),
+								f.addedAt !== null && wfNow - f.addedAt >= 86_400_000
+									? m.folder_meta_added_days({
+											count: Math.floor((wfNow - f.addedAt) / 86_400_000),
+											n: num(Math.floor((wfNow - f.addedAt) / 86_400_000))
+										})
+									: m.folder_meta_added_today()
+							].join(' · ')}
+						</div>
+						<div class="meta acts">
+							<OpenFolder add />&#32;·&#32;<button
+								type="button"
+								class="link"
+								onclick={() => (removing = true)}>{m.folder_remove()}</button
+							>
+						</div>
+					</div>
+				</div>
+			</div>
+			{#if !phone.current}<div class="scope"><span class="sa">{devName}</span></div>{/if}
+		</div>
+	{:else}
+		<div class="row device" data-row="folder">
+			<div class="label"><span class="full">{m.settings_folder()}</span></div>
+			<div class="ctl">
+				<div class="acct-body">
+					<div class="who">
+						<div class="name">{f.name}</div>
+						<div class="meta">{folderMeta(f, wfBrowser, wfNow)}</div>
+						<div class="meta acts">
+							<button type="button" class="link" onclick={rescanFolder}>{m.nav_rescan()}</button
+							>{#if f.way === 'kept'}&#32;·&#32;<button
+									type="button"
+									class="link"
+									onclick={changeFolder}>{m.folder_change()}</button
+								>{/if}&#32;·&#32;<button
+								type="button"
+								class="link"
+								onclick={() => (removing = true)}>{m.folder_remove()}</button
+							>
+						</div>
+					</div>
+				</div>
+			</div>
+			{#if !phone.current}<div class="scope"><span class="sa">{devName}</span></div>{/if}
+		</div>
+	{/if}
+	{@const nr = notReadMeta(f.notRead)}
+	<div class="row device" data-row="not-read">
+		<div class="label"><span class="full">{m.settings_not_read()}</span></div>
+		<div class="ctl">
+			<div class="acct-body">
+				<div class="who">
+					<div class="name">{nr.name}</div>
+					<div class="meta">
+						{nr.meta}{#if f.notRead.length > 0}&#32;·&#32;<button
+								type="button"
+								class="link"
+								onclick={() => (notReadOpen = true)}>{m.folder_show()}</button
+							>{/if}
+					</div>
+				</div>
+			</div>
+		</div>
+		{#if !phone.current}<div class="scope"><span class="sa">{devName}</span></div>{/if}
+	</div>
+	{#if f.way === 'files'}<p class="folder-note">{m.folder_tablet_note()}</p>{/if}
+	<RemoveFolderSheet
+		open={removing}
+		name={f.name}
+		series={f.series}
+		onclose={() => (removing = false)}
+	/>
+	<NotReadSheet
+		open={notReadOpen}
+		name={f.name}
+		list={f.notRead}
+		onclose={() => (notReadOpen = false)}
+	/>
 {/snippet}
 
 {#snippet report()}
@@ -3311,5 +3467,12 @@
 	}
 	.pw-p.alert {
 		color: var(--text-1);
+	}
+	/* The web edition's FILES row says why a tablet copies rather than reads. */
+	.folder-note {
+		margin: 0;
+		padding: 8px var(--pad);
+		color: var(--text-2);
+		border-bottom: var(--hairline);
 	}
 </style>

@@ -1,5 +1,5 @@
 import { open, type FileHandle } from 'node:fs/promises';
-import { inflateRawSync } from 'node:zlib';
+import { inflateRaw, type ZlibOptions } from 'node:zlib';
 
 /**
  * Enough of ZIP to read CBZs: the central directory, and one member at a
@@ -16,6 +16,11 @@ import { inflateRawSync } from 'node:zlib';
  * only up to MAX_MEMBER_BYTES, and it inflates to at most the size the
  * directory gives it, so a few kilobytes that inflate to gigabytes stop at
  * what they claimed to be.
+ *
+ * Inflating is asynchronous: the web edition reads archives in a browser,
+ * where nothing inflates synchronously without an inflater in JavaScript, and
+ * its `node:zlib` (web/zlib.js) answers `inflateRaw` from the browser's own
+ * DecompressionStream, held to the same `maxOutputLength`.
  */
 
 export type ZipMember = {
@@ -35,6 +40,13 @@ export const MAX_MEMBER_BYTES = 256 * 1024 * 1024;
 const EOCD = 0x06054b50;
 const CENTRAL = 0x02014b50;
 const LOCAL = 0x04034b50;
+
+/** `inflateRaw` as a promise. Not `util.promisify`: the web edition's `util` is a stand-in that does not pass a callback. */
+function inflate(data: Buffer, options: ZlibOptions): Promise<Buffer> {
+	return new Promise((resolve, reject) =>
+		inflateRaw(data, options, (e, out) => (e ? reject(e) : resolve(out)))
+	);
+}
 
 async function readAt(fh: FileHandle, position: number, length: number): Promise<Buffer> {
 	const buf = Buffer.alloc(length);
@@ -115,7 +127,7 @@ export async function readMember(
 	}
 	try {
 		// zlib needs a limit of at least one byte; an empty member inflates to none.
-		return inflateRawSync(data, { maxOutputLength: Math.max(1, member.size) });
+		return await inflate(data, { maxOutputLength: Math.max(1, member.size) });
 	} catch (e) {
 		if ((e as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE')
 			throw new ZipError(`${member.name} inflates past the ${member.size} bytes it claims`);

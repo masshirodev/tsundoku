@@ -1,0 +1,314 @@
+# The web edition's folder of the reader's own
+
+The self-hosted app reads library folders on the workstation. The web edition
+([`WEB-EDITION.md`](WEB-EDITION.md)) has no workstation: its server runs in
+the tab. This is how it reads a folder on the reader's own computer instead,
+or files from a phone or tablet: CBZ, image folders and EPUB, scanned by the
+same importers into the tab's library. Nothing is uploaded and nothing is
+written to the folder.
+
+Designed in the handoff `web-edition-folder` (in the design repository; 18
+boards), which answers the brief `WEB-EDITION-FOLDER.md`. The owner accepted
+the designer's four defaults on 2026-11-27:
+
+1. Firefox and Safari: offer both ways, defaulting to READ FROM THE FOLDER;
+   COPY IN offered with its size against the browser's share, only when it
+   fits.
+2. A plain folder of comics (a folder per series, CBZ files or image folders
+   inside) is read everywhere. CBR and PDF are not read yet: they are listed by
+   name as NOT READ YET.
+3. Downloads into the same folder: not now. The mount is read-only.
+4. Phones and tablets pick files, which are copied in; each says a whole
+   folder works on a computer.
+
+## Which way a browser gets
+
+Decided by what the browser has, never by its name (`wayHere`,
+`src/lib/web/folder.ts`):
+
+| The browser has                                     | The way                                         |
+| --------------------------------------------------- | ----------------------------------------------- |
+| a coarse pointer and no hover (a phone or a tablet) | **files**: OPEN FILES →, copied in              |
+| `showDirectoryPicker` (Chrome, Edge)                | **kept**: the folder, kept across visits        |
+| neither (Firefox; Safari by the same rule)          | **pick**: `<input webkitdirectory>`, each visit |
+
+The phone test comes first and is the house's own device rule written as a
+media query, `(pointer: coarse) and (hover: none)`: Chrome on Android and
+Safari on an iPad have no folder picker. The first paint of GET STARTED's
+title and lede says the right thing by CSS, before any script runs.
+
+## The mount
+
+The server code reads files with `node:fs`, mostly synchronously
+(`existsSync`, `readdirSync` while a scan lists its sources), and a picked
+folder can only be read asynchronously. So the picked folder is **one
+read-only folder in the web edition's fs**, at `/folders/<the folder's own
+name>` (`web/mount.js`, routed by `web/fs.js`):
+
+- When the mount is given its backing it **walks it once** and keeps the
+  tree in memory: names, kinds, sizes, times. `existsSync`, `readdirSync`,
+  `statSync` and their promise forms answer from the tree at once.
+- Only the bytes go to the backing: `open` and `read` at a position,
+  `readFile`, `createReadStream`, each a `File.slice()`. The importers and
+  the page reader run on the mount unchanged.
+- **Every write throws `EROFS`**: `writeFileSync`, `mkdirSync`, `rmSync`,
+  `renameSync`, `copyFileSync`, `open(…, 'w')`, and the rest.
+- One folder at a time. The path carries the folder's own name, so the same
+  folder mounts at the same path on every pick, and the series the scan wrote
+  (whose paths are absolute) are found where they were.
+
+A backing is one of:
+
+- a `FileSystemDirectoryHandle` the reader picked (Chrome, Edge);
+- the `File`s of `<input webkitdirectory>` (Firefox, Safari), this visit only;
+- a directory in this browser's own storage (OPFS) the files were copied
+  into (COPY IN, and a phone's files), which is a handle too.
+
+**A mount that cannot be read is not an empty folder.** Before a later
+visit's ALLOW, after a refusal, after the folder moved, or in Firefox before
+it is chosen again, the mount knows the folder by name and has no backing:
+every read throws `EACCES`, saying why, and **a scan refuses** before it
+starts (`startPickedScan`, `src/lib/server/import/folder.ts`). A scan of an
+absent mount would see no files, and a source that marks what is missing
+would mark every chapter gone.
+
+**A file changed since the walk.** Chrome's `File` from `getFile()` stops
+reading once the file on disk changes. The mount asks the handle for a fresh
+`File` on each read, so only a file changed in shape or removed fails; it
+fails as a page that could not be read (the reader's RETRY), and RESCAN walks
+the folder again before it scans.
+
+## Between the page and the server worker
+
+The server runs in a dedicated worker of the tab that leads
+([`WEB-EDITION.md`](WEB-EDITION.md), "One tab leads"). The page's word on the
+folder (`window.__tsundokuFolder`, `web/boot.js`) goes to that worker: this
+tab's own, or another tab's over a `BroadcastChannel` (a handle and `File`s
+both travel by structured clone). Each message is answered once
+(`tsundoku-folder-done`), or given up on after five minutes, long enough for a
+large folder's walk. The worker's side is `web/folder-worker.js`:
+
+| Message     | What the worker does                                         |
+| ----------- | ------------------------------------------------------------ |
+| `give`      | walks a handle or `File`s and makes them the mount's backing |
+| `refused`   | the reader said no: the mount withholds, saying so           |
+| `find`      | looks for the folder again, as at its start                  |
+| `copy`      | copies files into OPFS (below)                               |
+| `keep-copy` | the copy is the folder from now on                           |
+| `undo-copy` | the copy is deleted                                          |
+| `forget`    | REMOVE: no folder, and a copy in OPFS deleted                |
+
+**What the browser keeps** is one IndexedDB record (`src/lib/web/folder-idb.ts`):
+the folder's name, its way, and, for a kept folder, its handle (a handle
+cannot be kept in SQLite). A dedicated worker has IndexedDB, so **the worker
+finds the folder by itself** when it starts: on a first open, a reload, and a
+tab taking the lead. A kept handle is read only once Chrome says it may be
+(`queryPermission` is `granted`; `prompt` is the later visit's ask, `denied`
+the reader's no); a copy is found in OPFS by name; a folder picked for one
+visit has to be chosen again, because its `File`s die with the tab that
+picked them, a takeover's included.
+
+**What the library keeps** is migration 86's `picked_folder`: the name, the
+mount path, the way, when it was added and last read, its counts, and the
+NOT READ list. The screens read it through `/api/folder`, which also answers
+`?entry=<id>`: whether that chapter's file is in the folder.
+
+## The scan
+
+Every door that starts a scan (the library's `?/scan` from RESCAN, MORE and
+GET STARTED, `/api/scan`, the command palette, `/search`'s command) reaches
+`startScan` (`src/lib/server/import/index.ts`), which in the web edition
+hands over to `startPickedScan` when the worker has set
+`globalThis.__tsundokuFolder` (absent on the self-hosted app). It refuses
+when no folder is chosen or this visit cannot read it, walks the folder again,
+and runs the picked folder's own sources (`pickedSources`) through the same
+runner and writer as the self-hosted scan. The end is written to
+`picked_folder` (`recordPickedScan`).
+
+**The walk comes first, and is waited for, on every screen's door.** The
+library's `?/scan` (RESCAN from the sidebar and MORE, GET STARTED, OPEN A
+FOLDER, SETTINGS' RESCAN, a copy finished) walks the folder
+(`walkBeforeScan`) before it asks `startScan`, and the scan reads that walk.
+A folder moved, renamed or no longer allowed since it was read fails the walk:
+the mount withholds it with why (`moved`, `refused` or `ask`, else
+`unreadable`; the same reasons `findFolder` gives), the scan refuses with
+`<FOLDER> CAN'T BE READ IN THIS VISIT · <why>`, and the band and the
+sidebar's row say so. The doors that are not screens (`/api/scan`, the
+command palette, `/search`'s command, the engine's run) answer at once, as
+`startScan` always has; their walk fails the same way afterwards, and the
+screens say so on their next read.
+
+**What it counts is what the viewer may see.** The folder's series count is
+not kept: it is counted when the record is read (`pickedRecord(db, reveal)`),
+with the library's own rule (`VISIBLE_SQL`: the series not hidden, its root
+not hidden), so a Hentoid gallery or a series hidden by hand is not counted
+while reveal is off. NOT READ leaves out, with reveal off, every path under a
+hidden series' folder: a path carries the series' title.
+
+Not `findDuplicates`, which the self-hosted scan runs after: it asks sharp for
+raw pixels, which the web edition's sharp refuses (`web/sharp.js`), so it
+would fail on every scan.
+
+### What it reads, and in what order
+
+Each file is claimed by exactly one importer, in this order
+(`src/lib/server/import/folder.ts`):
+
+1. **Hentoid**: `H/.Hentoid/`, `.Hentoid/` or `Hentoid/` at the folder's top
+   ([`IMPORT-HENTOID.md`](IMPORT-HENTOID.md)). Hidden, as everywhere.
+2. **Mihon's downloads**: `<Source> (<LANG>)/<Series>/<Chapter>.cbz` at the
+   top, and `Mihon/downloads*/<Source>/…`. All of `Mihon/` is Mihon's: a
+   backup there is NOT READ (it is gzip, which the web edition's `node:zlib`
+   does not inflate yet).
+3. **EPUB**, at any depth outside those, keyed `epub:<folder>/<path>`.
+4. **The plain folder of comics** for the rest
+   ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A plain folder of comics").
+
+All but Hentoid's source are named `Folder`: they share the folder's one root
+(a root is found by its path), and the band says FOLDER.
+
+### NOT READ
+
+Every file the scan meets and does not read is named, with why, never skipped
+silently: a CBR, a PDF or a 7z (`· NOT READ YET`), a CBZ that is not a whole
+zip (`THE ARCHIVE ENDS EARLY · COPY IT AGAIN`), a Mihon backup. Pictures and
+text outside a chapter are neither read nor listed: they were never comics.
+The list is tried again at each RESCAN.
+
+## The screens
+
+All under `__WEB_EDITION__`; the self-hosted app draws none of them.
+
+- **The empty library** is GET STARTED's web variant
+  ([`ONBOARDING.md`](ONBOARDING.md), "The web edition"): 01 Open a folder
+  (`OpenFolder.svelte`), with what a folder can hold, that nothing is
+  uploaded, and that Chrome asks once.
+- **The scan's end** replaces IMPORT FINISHED: `✓ <N> SERIES · <M> FILES NOT
+READ` with SHOW THE <M> →, opening the NOT READ list (`ScanEnd.svelte`,
+  `NotReadSheet.svelte`).
+- **The sidebar's folder row**, under the shelves (`FolderRow.svelte`): the
+  folder's name and series, then `READ JUST NOW · RESCAN`, `○ ASKED ON THE
+FIRST ▶ OF A VISIT`, `○ NOT FOUND · CHOOSE IT AGAIN`, `○ NOT ALLOWED THIS
+VISIT` or `○ CHOOSE IT AGAIN TO READ`. Its RESCAN opens the sidebar's own
+  question.
+- **SETTINGS › 05 — LIBRARY**: FOLDER (or FILES, copied in) and NOT READ
+  beside KEPT and CLEARED BY ([`SETTINGS.md`](SETTINGS.md)); with no folder,
+  `FOLDER · None` and OPEN A FOLDER →, the way to choose one again once the
+  library is not empty.
+
+### The later visit's ask, on the first ▶
+
+The handoff's note n3: "on the first ▶ of a visit, not a band. A library that
+only browses never sees it." The library, its covers and what was read are
+already in the tab's database, so browsing asks nothing. `FolderLayer.svelte`
+(drawn by the layout) holds a way into the reader when the folder cannot be
+read and the chapter is the folder's (the server's word, `/api/folder?entry=`;
+a chapter read online from a source never asks), and opens the ask: READ FROM
+<FOLDER>, NOT NOW, ALLOW AND READ →. ALLOW's press is the tap Chrome needs to
+raise its own question (`requestPermission`), and the chapter opens once it is
+answered yes. The four ways a screen is reached:
+
+- **a tap on ▶** and **a plain link** (CONTINUE's `href`): `beforeNavigate`
+  cancels, asks, and goes on to the same address;
+- **a popstate** back or forward into `/read/`: cancelled the same way, and
+  gone on by the same step of history (`history.go(delta)`);
+- **a whole load** of `/read/<entry>` (a reload, a bookmark) has no navigation
+  to hold: the ask opens over the reader once the layout mounts, and the
+  reader reads its data again after ALLOW.
+
+In Firefox and Safari the ask is CHOOSE <FOLDER> →, COPY IN INSTEAD, NOT NOW.
+A folder chosen again must have the same name; "nothing is read again unless
+it changed": a re-pick gives the mount its backing and does not scan.
+
+**RESCAN asks the same way**: the confirm of RESCAN's question, posting
+`/?/scan`, is held while Chrome's question is raised by that same tap, then
+posted as it was, and the server says what the folder allows.
+
+### Errors
+
+- **The folder moved or was renamed** (`NotFoundError` on the walk): a band
+  over every screen, `○ <FOLDER> ISN'T WHERE IT WAS`, with CHOOSE IT AGAIN →;
+  the library stays.
+- **Chrome was refused**: `○ CHROME WASN'T ALLOWED TO READ <FOLDER>` with ASK
+  AGAIN and ✕, and the line for a folder blocked for good (the site's
+  settings beside the address). The next ▶ asks again.
+
+Neither band polls the library's load; the folder's own answer is asked again
+every 1.5 s only while the folder is being read or copied, for ten minutes at
+most.
+
+## Copying in
+
+Firefox's and Safari's second way, and a phone's only one. After the scan a
+folder read this visit offers the choice (FF-Choice-Desktop): READ FROM THE
+FOLDER, the default, or COPY IT INTO <BROWSER> with its size against the
+browser's share (`navigator.storage.estimate()`), offered only when it fits;
+a share not measured offers nothing and says so.
+
+The copy runs in the server worker (`web/copy.js`), file by file, through a
+sync access handle in pieces of a megabyte, never a whole file in memory: the
+one way every OPFS browser shares. **A file is either whole or absent**: a
+write the browser refuses part-way (`QuotaExceededError`) removes the file it
+was writing and stops the copy, and the band says `○ COPYING STOPPED · THIS
+BROWSER'S SHARE IS FULL` with the counts, the files not copied, UNDO ALL and
+KEEP THE <N>. A copy that finished becomes the folder: the mount's backing is
+the OPFS directory, with no pick on later visits.
+
+A phone's files are copied into a folder called `Files`; ADD on SETTINGS copies
+more into it. Loose files group into series by ComicInfo.xml's `Series`, else
+by what the file's name says, else one series each
+([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md)).
+
+## REMOVE
+
+The handoff's note n5. REMOVE asks (`RemoveFolderSheet.svelte`):
+
+- **Keep its series** (checked by default): covers, read state, ratings and
+  shelves stay; a chapter will not open until a folder holding it is chosen
+  again.
+- **Take its series out**: they leave the library, and what the reader made
+  of each is remembered by its key in migration 86's `remembered_series`,
+  so choosing the folder again brings it back as it was.
+
+In both, the files on the computer are not touched, and a copy in OPFS is
+deleted, freeing its space. **CHANGE** picks another folder; the old folder's
+series stay, as REMOVE's default keeps them.
+
+What a take-out remembers (`src/lib/server/import/picked.ts`): the series'
+title, kind, direction, rating, favourite and hidden as the reader left them;
+its shelves, by name; each entry's read state, rating and favourite, by the
+entry's key; and its reading log, so HISTORY and the counts come back. A
+series' delete cascades through some forty tables (`REFERENCES series(id)`);
+tags (a RESCAN finds them again), catalogue links (asked again), highlights
+and Works are not remembered. The restore runs when the scan creates the
+series again (the source's `written` hook), and the memory is spent. A
+tombstone would keep the series out, the opposite of what take-out means, so
+none is written.
+
+## What is not here yet
+
+- **CBR, PDF and 7z** are named, not read (decision 2).
+- **A Mihon backup** in the folder is named, not read: the web edition's
+  `node:zlib` inflates only raw deflate (`inflateRaw`, for CBZ and EPUB), not
+  gzip.
+- **Novels and the text reader**: an EPUB in the folder is scanned, and its
+  reading reaches the Node-only code [`WEB-EDITION.md`](WEB-EDITION.md)'s
+  "The thin path" names (c1151).
+- **A renamed folder** chosen again mounts under its new name, so its series
+  are new ones; the old name's stay, as CHANGE leaves them.
+- **Safari** is not run by any test project: its path is Firefox's by the
+  feature rule, and its share is not measured.
+
+## Testing
+
+- `tests/web/fs.spec.ts`: `open`, `read` at a position and past the end, a
+  folder opened then read, a stream, against Node's own fs.
+- `tests/web/zlib.spec.ts`: `inflateRaw` on DecompressionStream, its bound,
+  and a CBZ's member read by `zip.ts` through it.
+- `tests/web/mount.spec.ts`: the mount over a fake handle tree and fake
+  `File`s, `EROFS` on every write, a mount with no backing refusing.
+- `tests/web/folder-view.spec.ts`: every line the screens draw, and `wayHere`.
+- `tests/folder-plan.spec.ts`, `tests/folder-import-db.spec.ts`: the plain
+  folder, NOT READ, the claim order, RESCAN, REMOVE and the restore.
+- `web/tests/folder.e2e.ts`: the browser cases ([`TESTING.md`](TESTING.md),
+  "The web edition").

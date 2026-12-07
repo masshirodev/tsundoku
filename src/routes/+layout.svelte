@@ -41,6 +41,9 @@
 	import { sweepSoon } from '$lib/cache/sweep';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { actionName, actionWords, takenOver } from '$lib/web/takeover';
+	import FolderLayer from '$lib/components/web/FolderLayer.svelte';
+	import FolderRow from '$lib/components/web/FolderRow.svelte';
+	import { refreshFolder } from '$lib/web/folder-state.svelte';
 
 	let { data, children } = $props();
 
@@ -167,6 +170,9 @@
 	async function rescanDone(result: ActionResult) {
 		rescanAsking = false;
 		rescanNote = result.type === 'failure' ? String(result.data?.scanMessage ?? '') : '';
+		// The web edition's folder may have been found moved by the scan's walk:
+		// the band and the row say so at once (doc/WEB-FOLDER.md).
+		if (__WEB_EDITION__) await refreshFolder();
 		if (result.type === 'failure') return;
 		if (result.type === 'success') await invalidateAll();
 		await applyAction(result);
@@ -485,16 +491,23 @@
 							href={(k) => shelfHref(page.url, k)}
 						/>
 					{/if}
+					{#if __WEB_EDITION__}
+						<!-- The web edition's folder of the reader's own, under the shelves (doc/WEB-FOLDER.md). -->
+						<FolderRow onrescan={() => (rescanAsking = true)} />
+					{/if}
 				</div>
 				<div class="side-foot">
 					{#if data.start && !data.start.finished}
-						<!-- The quiet way back to GET STARTED, until every step is done or skipped (doc/ONBOARDING.md). -->
+						<!-- The quiet way back to GET STARTED, until every step is done or skipped (doc/ONBOARDING.md).
+						     The web edition counts its own files, part one: 0 / 1, then 1 / 1. -->
 						<a
 							class="with-n start"
 							href={resolve('/start')}
 							aria-current={page.url.pathname === '/start' ? 'page' : undefined}
 							>{m.name_get_started()}<span class="n"
-								>{data.start.done + data.start.skipped} / {data.start.steps.length}</span
+								>{#if __WEB_EDITION__ && data.start.web}{data.start.parts[0].done +
+										data.start.parts[0].skipped} / {data.start.parts[0].steps.length}{:else}{data
+										.start.done + data.start.skipped} / {data.start.steps.length}{/if}</span
 							></a
 						>
 					{/if}
@@ -656,6 +669,7 @@
 					{/if}
 				</div>
 			{/if}
+			{#if __WEB_EDITION__}<FolderLayer />{/if}
 			<StalledBand onback={stay} />
 			{#if cover === 'series'}
 				<SeriesOutline preview={waiting.preview ?? blankPreview} />

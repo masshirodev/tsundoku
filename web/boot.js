@@ -125,6 +125,64 @@ let server = null;
 // console reads window.__tsundokuTimings.
 const timing = timings({ on: timingOn(), into: (globalThis.__tsundokuTimings = []) });
 
+/**
+ * The page's word on the picked folder (doc/WEB-FOLDER.md, src/lib/web/folder.ts)
+ * goes to the server worker, which lives in the tab that leads: this tab's
+ * own, or another's over a BroadcastChannel (a handle and Files both travel
+ * by structured clone). Each message is answered once, or given up on.
+ */
+const folderChannel =
+	typeof BroadcastChannel === 'function' ? new BroadcastChannel('tsundoku-folder') : null;
+/** @type {Map<string, (answer: any) => void>} */
+const folderWaiting = new Map();
+/** Long enough for a large folder's walk; past it, the answer is that none came. */
+const FOLDER_WAIT_MS = 300_000;
+
+/** Settles once this tab knows whether it leads: a word sent before then would go to no one. */
+let routed = () => {};
+const folderRouted = new Promise((resolve) => (routed = () => resolve(undefined)));
+
+/**
+ * One word to the server worker, answered once. The bound covers the whole
+ * wait, the start of this tab included: a tab that never learns whether it
+ * leads (a start that failed) answers that no one did.
+ * @param {Record<string, unknown>} message
+ */
+function folderOp(message) {
+	const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+	return new Promise((resolve) => {
+		folderWaiting.set(id, resolve);
+		setTimeout(() => {
+			if (folderWaiting.delete(id))
+				resolve({ ok: false, error: 'the tab that holds the library did not answer' });
+		}, FOLDER_WAIT_MS);
+		void folderRouted.then(() => {
+			if (!folderWaiting.has(id)) return;
+			const m = { ...message, type: 'tsundoku-folder', id };
+			if (server && relayTo) server.postMessage(m);
+			else folderChannel?.postMessage(m);
+		});
+	});
+}
+/** @type {any} */ (window).__tsundokuFolder = folderOp;
+
+/** An answer from the server worker: this tab's, or another tab's to send on. @param {any} data */
+function folderAnswered(data) {
+	const resolve = folderWaiting.get(data.id);
+	if (resolve) {
+		folderWaiting.delete(data.id);
+		resolve(data);
+	} else folderChannel?.postMessage(data);
+}
+
+if (folderChannel)
+	folderChannel.onmessage = ({ data }) => {
+		// Another tab's message, for this tab's server when it leads.
+		if (data?.type === 'tsundoku-folder' && server && relayTo) server.postMessage(data);
+		else if (data?.type === 'tsundoku-folder-done' && folderWaiting.has(data.id))
+			folderAnswered(data);
+	};
+
 /** Tells the service worker this tab's server takes the requests. */
 function announce() {
 	navigator.serviceWorker.controller?.postMessage({ type: MSG.leader, build: BUILD });
@@ -181,6 +239,7 @@ function startServer() {
 					})
 				);
 			else if (data.type === 'tsundoku-site-fetch') void answerSite(worker, data);
+			else if (data.type === 'tsundoku-folder-done') folderAnswered(data);
 			else if (data.type === 'tsundoku-response') {
 				// What the server set goes into the browser's own jar before the
 				// answer is passed on, so the next request carries it.
@@ -356,8 +415,9 @@ async function boot() {
 	sayBuild();
 
 	const first = lead({ ifAvailable: true });
-	if (await first.got) await first.serving;
+	if (await first.got) await first.serving.finally(routed);
 	else {
+		routed();
 		// Another tab's server answers this one: nothing more of its own to start.
 		reached(4);
 		status('ready');

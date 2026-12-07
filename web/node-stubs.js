@@ -34,7 +34,9 @@ const IMPLEMENTED = {
 	fs: here('./fs.js'),
 	'fs/promises': here('./fs-promises.js'),
 	crypto: here('./crypto.js'),
-	net: here('./net.js')
+	net: here('./net.js'),
+	zlib: here('./zlib.js'),
+	stream: here('./stream.js')
 };
 
 /** The names a file of ours exports, read from its text (`export const name`, `export function name`). @param {string} file */

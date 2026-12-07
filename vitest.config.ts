@@ -23,7 +23,8 @@ export default defineConfig({
 			'$app/paths': fileURLToPath(new URL('./tests/stubs/app-paths.ts', import.meta.url)),
 			'$app/environment': fileURLToPath(
 				new URL('./tests/stubs/app-environment.ts', import.meta.url)
-			)
+			),
+			'$app/forms': fileURLToPath(new URL('./tests/stubs/app-forms.ts', import.meta.url))
 		}
 	},
 	test: {

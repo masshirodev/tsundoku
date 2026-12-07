@@ -290,8 +290,10 @@ The first ask comes after the first series is added (the owner's choice,
 Departure from the handoff: it offers Chrome on a desktop a second place,
 **a folder** the visitor picks, "which moves the library there". The
 database cannot move there: `opfs-sahpool` needs OPFS's synchronous file
-handles, which a picked folder does not have. The folder is for downloaded
-content, and arrives with downloading in the browser (after the thin path).
+handles, which a picked folder does not have. A folder the reader picks is
+read, never written ([`WEB-FOLDER.md`](WEB-FOLDER.md)); writing downloads
+into it is for later, as a separate yes under a `tsundoku/` subfolder (the
+owner's decision 3 there).
 
 ## The build
 
@@ -385,6 +387,15 @@ TypeScript. Each part is checked against the real thing in
   `plan()`, held to real sharp's output in `tests/web-edition.spec.ts`. Any
   other call (stats, raw pixels for duplicates, metadata) says it is not in
   the web edition yet; the settings calls are accepted.
+- **`node:zlib` → `web/zlib.js`**, `inflateRaw` alone: a CBZ's or an EPUB's
+  deflated member, inflated on the browser's own `DecompressionStream`
+  (`deflate-raw`) and held to Node's `maxOutputLength`, stopping with Node's
+  `ERR_BUFFER_TOO_LARGE` as soon as the output passes it (`src/lib/server/zip.ts`
+  inflates asynchronously in both editions). Every other name, gzip
+  included, stays a stub. `tests/web/zlib.spec.ts`.
+- **`node:stream` → `web/stream.js`**, `Readable.toWeb` alone, which hands back
+  the web stream the web edition's `createReadStream` already made (a page
+  image's route); everything else about `Readable` still throws.
 - **`process`, `Buffer` and timers → `web/process.js`**, set before any server
   code loads. The environment names the database (`/tsundoku.sqlite`, in
   OPFS). Timers get Node's `unref()`, which the background jobs call.
@@ -931,6 +942,15 @@ on the same `opfs-sahpool` VFS as the library, which is synchronous in the
 server worker. The pool keeps ten files ready (each database is two: itself
 and its journal).
 
+- **Reading part of a file**: `open(path, 'r')` gives a FileHandle with
+  `read` at a position (SQLite's `substr` on the row's bytes, never the whole
+  row), `stat` and `close`, and `createReadStream` a web ReadableStream read
+  in pieces: what `src/lib/server/zip.ts`, the page reader and the covers ask.
+  So a CBZ's pages and an image folder's open in a tab.
+- **The folder the reader picked** is a read-only folder at `/folders/<its
+name>` (`web/mount.js`): `web/fs.js` sends every call for a path under it
+  there, and every other to the table ([`WEB-FOLDER.md`](WEB-FOLDER.md), "The
+  mount").
 - **The calls the server code makes**: `existsSync`, `mkdirSync`,
   `writeFileSync`, `appendFileSync`, `readFileSync`, `renameSync`, `rmSync`,
   `rmdirSync`, `unlinkSync`, `readdirSync` (with file types), `statSync`,
@@ -1165,9 +1185,9 @@ whole of it in both browsers against a made-up site ("Testing").
 
 What the web build does not do yet, each with its card:
 
-- **Downloads and import.** Nothing is downloaded to keep offline, and no
-  library folder or backup is imported (the plan's next steps; c1144 for a
-  folder of the reader's own).
+- **Downloads and a backup.** Nothing is downloaded to keep offline, and no
+  backup is imported (a backup is gzip). A folder of the reader's own is read
+  ([`WEB-FOLDER.md`](WEB-FOLDER.md)).
 - **Novels, anime and the text reader** reach Node-only code (a child process,
   ffmpeg) and should say so politely (c1151).
 - **The engine-starting states** and recent answers shown while it starts
@@ -1539,4 +1559,6 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   failure it can force (no service workers, no Web Locks, storage refused by
   the page or by the server worker's pool, a missing part found by the
   server worker, anything else), and a write lost
-  in a takeover. doc/TESTING.md, "The web edition".
+  in a takeover. `web/tests/folder.e2e.ts` reads a folder of the reader's own
+  ([`WEB-FOLDER.md`](WEB-FOLDER.md), "Testing"). doc/TESTING.md, "The web
+  edition".

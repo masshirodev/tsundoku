@@ -65,7 +65,9 @@ export function startFacts(reveal: boolean): StartFacts {
 export const skippedSteps = () => parseSkipped(getSetting('start_skipped'));
 
 export function startNow(reveal: boolean): StartView {
-	return startView(startFacts(reveal), skippedSteps());
+	// The web edition's variant is a parameter of the pure rule, so the unit
+	// specs (where `__WEB_EDITION__` is false) can hold both.
+	return startView(startFacts(reveal), skippedSteps(), __WEB_EDITION__);
 }
 
 /** SKIP, or UNDO a skip. */

@@ -21,6 +21,7 @@ import { closeDeadJobs, ensureRoot, ensureNamedRoot, finishJob, writeSeries } fr
 import { droppedLine, type Dropped } from './fold.ts';
 import type { KeptDrop } from './log.ts';
 import { reconcileDuplicates } from '../duplicates.ts';
+import { folderBridge, startPickedScan } from './folder.ts';
 import { forgetSourceUse } from '../library-sources.ts';
 import { refreshCovers } from '../covers.ts';
 import { refreshLinks } from '../catalogue.ts';
@@ -43,7 +44,7 @@ export function libraryRoot(): string {
 }
 
 export type Source = {
-	name: 'Mihon' | 'Hentoid' | 'Library' | (typeof VIDEO_STORAGE)[number]['folder'];
+	name: 'Mihon' | 'Hentoid' | 'Library' | 'Folder' | (typeof VIDEO_STORAGE)[number]['folder'];
 	/** What the band and the log call the job, when not the source's name: MIHON BACKUP. */
 	label?: string;
 	/** The job opened for it: IMPORT A BACKUP ties its row to the job. */
@@ -180,6 +181,37 @@ function entriesIn(
 		.map((r) => ({ id: r.id, rel: relative(folder, r.abs) }));
 }
 
+/**
+ * A Hentoid folder as a source: the library folder's, a device's, or one
+ * inside a folder the web edition's reader picked (import/folder.ts).
+ */
+export function hentoidSource(hentoid: string, device: string | null): Source {
+	return {
+		name: 'Hentoid',
+		device,
+		root: hentoid,
+		hidden: true,
+		markMissing: false,
+		bytes: () => hentoidBytes(hentoid),
+		plan: async (progress, now) => {
+			const { series, folders, pageless } = await planHentoidFolder(hentoid, progress, now);
+			return {
+				series,
+				skipped: 0,
+				after: (db, rootId) => {
+					// A book folder deleted from the device: its entries stay, not downloaded.
+					for (const r of entriesIn(db, rootId, hentoid))
+						if (!folders.has(r.rel))
+							db.prepare(`UPDATE entries SET available = 0 WHERE id = ?`).run(r.id);
+					// A folder with no pages was never a book: what an earlier
+					// import made of it goes, unless the user touched it.
+					prunePageless(db, rootId, hentoid, pageless);
+				}
+			};
+		}
+	};
+}
+
 function sourcesAt(library: string, device: string | null): Source[] {
 	const out: Source[] = [];
 	const mihon = mihonRoot(library);
@@ -215,31 +247,7 @@ function sourcesAt(library: string, device: string | null): Source[] {
 			planOne: (file, now) => planMihonSeries(mihon, file, now)
 		});
 	const hentoid = hentoidRoot(library);
-	if (hentoid)
-		out.push({
-			name: 'Hentoid',
-			device,
-			root: hentoid,
-			hidden: true,
-			markMissing: false,
-			bytes: () => hentoidBytes(hentoid),
-			plan: async (progress, now) => {
-				const { series, folders, pageless } = await planHentoidFolder(hentoid, progress, now);
-				return {
-					series,
-					skipped: 0,
-					after: (db, rootId) => {
-						// A book folder deleted from the device: its entries stay, not downloaded.
-						for (const r of entriesIn(db, rootId, hentoid))
-							if (!folders.has(r.rel))
-								db.prepare(`UPDATE entries SET available = 0 WHERE id = ?`).run(r.id);
-						// A folder with no pages was never a book: what an earlier
-						// import made of it goes, unless the user touched it.
-						prunePageless(db, rootId, hentoid, pageless);
-					}
-				};
-			}
-		});
+	if (hentoid) out.push(hentoidSource(hentoid, device));
 	// Moon+ Reader's books: every EPUB under Library/ (doc/IMPORT-EPUB.md).
 	const books = epubRoot(library);
 	if (books)
@@ -337,7 +345,7 @@ export const scanQueued = (): boolean => queuedScan !== null;
  */
 export function runImport(
 	library: string,
-	opts: { now?: number; covers?: boolean } = {}
+	opts: { now?: number; covers?: boolean; sources?: () => Source[] } = {}
 ): Promise<ImportSummary> {
 	if (running && runningScan) return running;
 	if (queuedScan) return queuedScan;
@@ -351,10 +359,18 @@ export function runImport(
 	return turn;
 }
 
-/** Open the scan's own job; nothing runs (the caller has made sure). */
-function claimScan(library: string, opts: { now?: number; covers?: boolean }) {
+/**
+ * Open the scan's own job; nothing runs (the caller has made sure). The
+ * sources are the library folder's, or what `opts.sources` names (a folder
+ * the web edition's reader picked, import/folder.ts), asked for when the
+ * scan claims its turn.
+ */
+function claimScan(
+	library: string,
+	opts: { now?: number; covers?: boolean; sources?: () => Source[] }
+) {
 	runningScan = true;
-	const job = run(sourcesIn(library), opts.now ?? Date.now()).finally(() => {
+	const job = run(opts.sources?.() ?? sourcesIn(library), opts.now ?? Date.now()).finally(() => {
 		running = null;
 		runningScan = false;
 	});
@@ -641,6 +657,13 @@ export function nothingToImport(l: Looked): string {
 export function startScan(
 	root = libraryRoot()
 ): { started: true; waiting: boolean } | ({ started: false; message: string } & Looked) {
+	// The web edition reads the folder its reader picked, by its own sources
+	// (import/folder.ts): every door that starts a scan comes here.
+	const picked = folderBridge();
+	if (picked) {
+		const r = startPickedScan(picked);
+		return r.started ? r : { ...r, looked: root, backups: null };
+	}
 	if (sourcesIn(root).length === 0) {
 		const looked = whereItLooked(root);
 		return { started: false, ...looked, message: nothingToImport(looked) };

@@ -88,3 +88,43 @@ WebToEpub-style web-novel compilations (`<Title> c1-591.epub`). Standard
 OPF + NCX, images under `OEBPS/Images`. Moon+ Reader keeps its positions in its
 own database, which is not reachable from shared storage; text progress starts
 fresh.
+
+## A plain folder of comics
+
+What the web edition reads from a folder its reader picked, for whatever no
+other importer there claims ([`WEB-FOLDER.md`](WEB-FOLDER.md), "What it reads,
+and in what order"). Not read from the self-hosted library folder, whose top
+holds `Mihon/`, `H/` and `Library/`, which a plain-folder importer would take
+for series.
+
+- **A folder per series**, its name the series' title (ComicInfo.xml's
+  `Series` wins when a chapter has one). Inside it, **one chapter or volume
+  per CBZ** (`.cbz`, or a `.zip` of pages) **or per folder of images**. A
+  folder holding only folders is looked into, so `Comics/Series A/` is a
+  series too.
+- **Loose files** at the folder's top, and a phone's files, which have no
+  series folder, group into series: by ComicInfo.xml's `Series`, else by what
+  the file's name says without its extension, volume and chapter numbers and
+  bracketed tags (`Night Ferry v02 c011.cbz` and `Night Ferry - Ch. 12.cbz`
+  are both `Night Ferry`), else one series each under the file's own name.
+- **Order and numbers.** Chapters sort by a natural sort of their names
+  (`Ch 9` before `Ch 10`), never a raw string sort. A number comes from
+  ComicInfo.xml's `Number`, else from the name (`chapter-number.ts`), since a
+  file name is not a reliable number; a chapter with neither slots in after
+  the one before it.
+- **The kind** is what ComicInfo.xml's genres say (`Manhwa`, `Manga`), else
+  the default, through `kindOf` (`mihon-plan.ts`): a value, never a
+  comparison with a kind's name.
+- **The key.** A series is `folder:<the picked folder's name>/<the series'
+path inside it>` (`folder:<name>//<title>` for a loose group), and a chapter
+  `<series key>#<file name>`. Nothing the browser makes up per visit is in it,
+  so a RESCAN and a pick of the same folder again, on another visit or after
+  REMOVE took the series out, find the same series.
+- **Not read, and named**: a CBR or `.rar`, a PDF, a `.cb7`, `.7z` or `.cbt`,
+  a CBZ that is not a whole zip, and a Mihon backup. Each is listed by its
+  path in the folder and why (NOT READ), never skipped silently.
+- Pictures and text beside the chapters are neither read nor listed.
+
+`src/lib/import/folder-plan.ts` plans a series from its listing;
+`src/lib/server/import/folder.ts` reads the disk. Tests:
+`tests/folder-plan.spec.ts`, `tests/folder-import-db.spec.ts`.

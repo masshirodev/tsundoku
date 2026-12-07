@@ -54,6 +54,22 @@ describe('a member of an archive', () => {
 		await a.close();
 	});
 
+	it('inflating is asynchronous and still stops at the claimed size, however large the claim', async () => {
+		// The same bomb claiming a megabyte: the inflate runs past it and stops
+		// there, and a member inflating to exactly its claim is whole.
+		const bytes = zip([
+			{ name: 'bomb.bin', data: Buffer.alloc(10 * 1024 * 1024), deflate: true },
+			{ name: 'exact.bin', data: Buffer.alloc(1024 * 1024, 9), deflate: true }
+		]);
+		bytes.writeUInt32LE(1024 * 1024, centralOf(bytes) + 24);
+		const a = await archive(bytes);
+		const pending = a.read(a.members[0]);
+		expect(pending).toBeInstanceOf(Promise);
+		await expect(pending).rejects.toThrow(/inflates past the 1048576 bytes/);
+		expect((await a.read(a.members[1])).length).toBe(1024 * 1024);
+		await a.close();
+	});
+
 	it('is refused past the largest a member may be, before anything is read', async () => {
 		const a = await archive(
 			zip([{ name: 'big.bin', data: Buffer.alloc(64 * 1024), deflate: true }])

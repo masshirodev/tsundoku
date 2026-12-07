@@ -247,3 +247,33 @@ drawn, after it is left, after the library fills and on a library with
 series. Generated from the design's frames: `tests/start-frame.e2e.ts` (SET
 UP's 01 open) and `tests/first-read-frame.e2e.ts` (the parts' heads and every
 row), on `/start`.
+
+## The web edition
+
+The web edition ([`WEB-EDITION.md`](WEB-EDITION.md)) has no workstation, so
+its GET STARTED is its own (the handoff `web-edition-folder`'s note n1;
+`startView(facts, skipped, true)`, which `server/start.ts` asks with
+`__WEB_EDITION__`; the self-hosted seven steps are exactly as above):
+
+- **Part one, YOUR FILES**, is one step: **01 Open a folder** on a computer,
+  **Open your own files** on a phone or tablet (by CSS: a coarse pointer and no
+  hover). Its body is `OpenFolder.svelte`: what a folder can hold (a folder
+  per series, Mihon's downloads, Hentoid's folder, EPUB at any depth: READ;
+  CBR · PDF: NOT YET · LISTED, NOT READ), that nothing is uploaded, and the
+  one press, OPEN A FOLDER → or OPEN FILES →. It ticks when a scan has brought
+  a series in, `DONE · 212 SERIES FROM THE FOLDER`
+  ([`WEB-FOLDER.md`](WEB-FOLDER.md)).
+- **Part two, ALSO: SOURCES ON THE WEB · OPTIONAL**, holds 02 Add a
+  repository, 03 Install an extension, 04 Find something to read and 05 Add it
+  to your library, in order, and folds by default to one row with `+`.
+  Pairing a phone and DOWNLOAD are not here: the library lives in one
+  browser, and nothing downloads yet.
+- **The count is part one's**: `0 OF 1`, then `1 OF 1`, so the optional
+  steps never read as unfinished. The sidebar and MORE say `0 / 1` and
+  `1 / 1`, and GET STARTED stays there until part two is done or skipped too.
+- The empty library's head says `Your own comics and books, read here.`, and
+  that the folder is read in this tab: no account, nothing installed,
+  nothing uploaded.
+
+`tests/start-domain.spec.ts` ("the web edition's steps") and
+`tests/i18n-domain.spec.ts` hold the variant, in English and Portuguese.

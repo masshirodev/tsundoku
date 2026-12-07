@@ -356,6 +356,28 @@ describe('a Mihon folder with no backup in it', () => {
 	});
 });
 
+/**
+ * The web edition's plain folder of comics is read only from a folder its
+ * reader picked (import/folder.ts): the self-hosted library folder keeps
+ * exactly the sources it had, a plain series folder at its top or not.
+ */
+describe('a plain series folder at the top of the library folder', () => {
+	it('is no source of the self-hosted scan, and changes none of its sources', () => {
+		const lib = mkdtempSync(join(tmpdir(), 'tsundoku-plain-top-'));
+		writeMihonFolder(join(lib, 'devices', 'tsundoku'));
+		writeHentoidFolder(lib);
+		const before = sourcesIn(lib).map((s) => [s.name, s.device, s.root, s.markMissing]);
+		mkdirSync(join(lib, 'Lantern Bay', 'Chapter 1'), { recursive: true });
+		writeFileSync(join(lib, 'Lantern Bay', 'Chapter 1', '001.png'), Buffer.alloc(8));
+		writeFileSync(join(lib, 'Lantern Bay', 'Chapter 2.cbz'), Buffer.alloc(8));
+		const after = sourcesIn(lib).map((s) => [s.name, s.device, s.root, s.markMissing]);
+		expect(after).toEqual(before);
+		expect(after.map((s) => s[0])).toEqual(['Hentoid', 'Mihon']);
+		expect(after.some((s) => s[0] === 'Folder')).toBe(false);
+		rmSync(lib, { recursive: true });
+	});
+});
+
 describe('an import a dead process left open', () => {
 	const open = (found: number) =>
 		Number(
