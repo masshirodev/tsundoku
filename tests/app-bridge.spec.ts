@@ -126,6 +126,27 @@ describe('the message transport', () => {
 		await expect(next).resolves.toBe('[now]');
 	});
 
+	it('callWithin waits its own bound: a KEEP that reads a plan outlasts the 10 s', async () => {
+		let answer: (v: string) => void = () => undefined;
+		standUp('message', { keep: () => new Promise<string>((r) => (answer = r)) });
+		const b = await client();
+		const asked = b.callWithin(30_000, 'keep', 'http://x:1', '3', 'all');
+		let got: string | null | undefined;
+		void asked.then((v) => (got = v));
+		await vi.advanceTimersByTimeAsync(b.CALL_TIMEOUT_MS + 5_000);
+		expect(got).toBeUndefined();
+		answer('1');
+		await vi.advanceTimersByTimeAsync(100);
+		expect(got).toBe('1');
+		// And it is still a bound: one that never answers is null at 30 s.
+		standUp('message', { keep: () => new Promise<string>(() => undefined) });
+		const never = b.callWithin(30_000, 'keep');
+		let late: string | null | undefined;
+		void never.then((v) => (late = v));
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect(late).toBeNull();
+	});
+
 	it('bounds the wait at 10 s: no shorter than a probe, which is a push and never waited for', async () => {
 		const b = await client();
 		expect(b.CALL_TIMEOUT_MS).toBe(10_000);

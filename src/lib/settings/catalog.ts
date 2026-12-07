@@ -230,7 +230,8 @@ export type SectionId =
 	| 'library'
 	| 'catalogues'
 	| 'browse'
-	| 'devices';
+	| 'devices'
+	| 'phone';
 
 export type SectionDef = {
 	id: SectionId;
@@ -898,6 +899,17 @@ export const SECTIONS: SectionDef[] = [
 				meta: "AUTO FOLLOWS THE BROWSER'S LANGUAGE"
 			}
 		]
+	},
+	{
+		// The phone app's own: what it keeps of a computer's series. No rows
+		// of the catalogue's, as nothing here is a stamped value: the app
+		// holds the limit and the data choice, and the page draws the section
+		// only where the app answers (doc/OFFLINE.md, "Kept on the phone").
+		id: 'phone',
+		n: '09',
+		title: 'THIS PHONE',
+		words: ['kept', 'keep', 'limit', 'tablet'],
+		rows: []
 	}
 ];
 

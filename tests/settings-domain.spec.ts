@@ -45,7 +45,7 @@ describe('TYPEFACE', () => {
 });
 
 describe('the catalogue', () => {
-	it('has the eight sections in the design’s order, numbered', () => {
+	it('has the nine sections in the design’s order, numbered', () => {
 		expect(SECTIONS.map((s) => `${s.n} ${s.id}`)).toEqual([
 			'01 images',
 			'02 novels',
@@ -54,7 +54,8 @@ describe('the catalogue', () => {
 			'05 library',
 			'06 catalogues',
 			'07 browse',
-			'08 devices'
+			'08 devices',
+			'09 phone'
 		]);
 	});
 

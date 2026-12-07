@@ -253,9 +253,7 @@ for (const size of [
 			await expect.poll(async () => (await calls(page)).opened).toEqual([LOCAL]);
 		});
 
-		test("LOCAL's options: what it holds, RENAME, FREE SPACE not yet, and no FORGET", async ({
-			page
-		}) => {
+		test("LOCAL's options: what it holds, RENAME, FREE SPACE, and no FORGET", async ({ page }) => {
 			await phoneBridge(page, [
 				local({ origin: HERE, opened: now }),
 				{ origin: ZEN, name: 'ZEN', opened: now - 3_600_000 }
@@ -274,8 +272,8 @@ for (const size of [
 				/SPACE\s*3.4 GB/
 			]);
 			await expect(sheet.locator('[data-free]')).toHaveText('41.0 GB FREE ON THE PHONE');
-			await expect(sheet.locator('[data-act="free"]')).toBeDisabled();
-			await expect(sheet.locator('[data-act="free"]')).toHaveText(/FREE SPACE\s*NOT YET/);
+			await expect(sheet.locator('[data-act="free"]')).toBeEnabled();
+			await expect(sheet.locator('[data-act="free"]')).toHaveText(/FREE SPACE\s*→/);
 			await expect(sheet.locator('[data-act="forget"]')).toHaveCount(0);
 			await expect(sheet.locator('[data-no-forget]')).toHaveText(
 				'NO FORGET: THIS PHONE’S OWN LIBRARY IS ALWAYS HERE'

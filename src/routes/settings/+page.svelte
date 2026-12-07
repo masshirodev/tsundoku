@@ -8,7 +8,7 @@
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
 	import HelpMark from '$lib/components/help/HelpMark.svelte';
 	import HelpSheet from '$lib/components/help/HelpSheet.svelte';
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { enhance, deserialize } from '$app/forms';
 	import { afterNavigate, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -73,6 +73,20 @@
 	import { browserName } from '$lib/web/keep';
 	import type { FolderAnswer } from '$lib/web/folder-view';
 	import { askToKeep, keepLines, readKeep, type KeepLines, type KeepState } from '$lib/web/keep';
+	import { keeping } from '$lib/app/keep.svelte';
+	import {
+		LIMITS,
+		DATA_CHOICES,
+		readKeepList,
+		roomLeft,
+		setKeepData,
+		setKeepLimit,
+		unkeepEverything,
+		type KeepData,
+		type KeepList
+	} from '$lib/app/keep';
+	import KeepSheet from '$lib/components/chrome/KeepSheet.svelte';
+	import { formatBytes } from '$lib/library/series';
 
 	/**
 	 * SETTINGS, one page (doc/SETTINGS.md): every setting once, in eight
@@ -663,8 +677,9 @@
 
 	// ---- the section index (landscape and desktop) ----------------------------------------------
 	let active = $state<SectionId>('images');
+	let io: IntersectionObserver | null = null;
 	onMount(() => {
-		const io = new IntersectionObserver(
+		io = new IntersectionObserver(
 			(entries) => {
 				const seen = entries.filter((e) => e.isIntersecting);
 				if (seen.length) active = seen[0].target.id.slice(2) as SectionId;
@@ -673,9 +688,9 @@
 		);
 		for (const s of SECTIONS) {
 			const el = document.getElementById(`s-${s.id}`);
-			if (el) io.observe(el);
+			if (el) io!.observe(el);
 		}
-		return () => io.disconnect();
+		return () => io?.disconnect();
 	});
 
 	/**
@@ -696,8 +711,63 @@
 		replaceState(`${location.pathname}${location.search}#s-${id}`, page.state);
 	}
 
-	const sections = $derived(SECTIONS.filter((s) => s.id !== 'browse' || data.browse));
-	const titleOf = (s: SectionDef) => (phone.current && s.short ? s.short : s.title);
+	const sections = $derived(
+		SECTIONS.filter(
+			(s) => (s.id !== 'browse' || data.browse) && (s.id !== 'phone' || keeping.state !== null)
+		)
+	);
+	const titleOf = (s: SectionDef) =>
+		s.id === 'phone'
+			? keeping.tablet
+				? 'THIS TABLET'
+				: s.title
+			: phone.current && s.short
+				? s.short
+				: s.title;
+
+	// ---- 09 — THIS PHONE (doc/OFFLINE.md, "Kept on the phone") -----------
+	// Only the app answers `keepState`; anywhere else the section is never drawn.
+	$effect(() => keeping.follow());
+	/** Every computer's kept series, for the count: `keepState` knows only this one's. */
+	let keptList = $state<KeepList | null>(null);
+	async function readList() {
+		keptList = await readKeepList();
+	}
+	let phoneShown = false;
+	$effect(() => {
+		if (!keeping.state || phoneShown) return;
+		phoneShown = true;
+		void readList();
+		// Drawn after the first answer, so the observer and a #s-phone link
+		// (the series' RAISE THE LIMIT) find it only now.
+		void tick().then(() => {
+			const el = document.getElementById('s-phone');
+			if (!el) return;
+			io?.observe(el);
+			if (location.hash === '#s-phone') el.scrollIntoView();
+		});
+	});
+	const keptSeriesN = $derived(keptList ? keptList.series.filter((r) => r.kept > 0).length : 0);
+	function setLimit(bytes: number) {
+		setKeepLimit(bytes);
+		keeping.kick();
+	}
+	function setData(d: KeepData) {
+		setKeepData(d);
+		keeping.kick();
+	}
+	const DATA_WORD: Record<KeepData, () => string> = {
+		no: m.keep_data_no,
+		chapters: m.keep_data_chapters,
+		all: m.keep_data_all
+	};
+	let removeAsk = $state(false);
+	async function removeEverything() {
+		await unkeepEverything();
+		removeAsk = false;
+		keeping.kick();
+		await readList();
+	}
 
 	// ---- CATALOGUES (doc/TRACKING.md) -----------------------------------
 	const count = (n: number) => n.toLocaleString('en-US');
@@ -898,6 +968,7 @@
 									>{data.browse.chosen.map((l) => l.toUpperCase()).join(', ')}</span
 								>
 							{:else if s.id === 'devices'}<span>{data.devices.length} KEPT</span>
+							{:else if s.id === 'phone'}<span>{m.keep_settings_only()}</span>
 							{:else if n}<span>{n} CHANGED ·</span><button
 									type="button"
 									class="link"
@@ -953,6 +1024,9 @@
 							{#if data.signIn}
 								{@render signIn(data.signIn)}
 							{/if}
+						{/if}
+						{#if s.id === 'phone' && keeping.state}
+							{@render phoneRows(keeping.state)}
 						{/if}
 					</div>
 				</section>
@@ -1703,6 +1777,99 @@
 			{/if}
 		</form>
 	{/if}
+{/snippet}
+
+{#snippet phoneRows(k: NonNullable<typeof keeping.state>)}
+	{@const room = roomLeft(k)}
+	<div class="row device" data-row="phone-kept">
+		<div class="label"><span class="full">{m.keep_settings_kept()}</span></div>
+		<div class="ctl">
+			<div class="acct-body">
+				<div class="who">
+					<div class="name">
+						{m.keep_settings_kept_v({ size: formatBytes(k.kept) || '0 B', n: num(keptSeriesN) })}
+					</div>
+					{#if k.limit > 0}
+						<div class="meta">
+							{m.keep_settings_kept_meta({ left: formatBytes(room) || '0 B' })}
+						</div>
+					{/if}
+				</div>
+				<a class="cell" data-phone-open href={resolve('/settings/phone')}
+					>{keeping.tablet ? m.local_on_tablet() : m.local_on_phone()} →</a
+				>
+			</div>
+		</div>
+	</div>
+	<div class="row device" data-row="phone-limit">
+		<div class="label"><span class="full">{m.keep_settings_limit()}</span></div>
+		<div class="ctl">
+			<div class="seg" role="group" aria-label={m.keep_settings_limit()}>
+				{#each LIMITS as l (l)}
+					<button
+						type="button"
+						aria-pressed={k.limit === l}
+						class:on={k.limit === l}
+						data-limit={l}
+						onclick={() => setLimit(l)}>{l ? formatBytes(l) : m.keep_settings_none()}</button
+					>
+				{/each}
+			</div>
+			<div class="meta">
+				{keeping.tablet ? m.keep_settings_limit_meta_tablet() : m.keep_settings_limit_meta_phone()}
+			</div>
+		</div>
+	</div>
+	<div class="row device" data-row="phone-data">
+		<div class="label"><span class="full">{m.keep_settings_data()}</span></div>
+		<div class="ctl">
+			<div class="seg" role="group" aria-label={m.keep_settings_data()}>
+				{#each DATA_CHOICES as d (d)}
+					<button
+						type="button"
+						aria-pressed={k.data === d}
+						class:on={k.data === d}
+						data-data={d}
+						onclick={() => setData(d)}>{DATA_WORD[d]()}</button
+					>
+				{/each}
+			</div>
+			<div class="meta">{m.keep_settings_data_meta()}</div>
+		</div>
+	</div>
+	<div class="row device" data-row="phone-remove">
+		<div class="label"><span class="full">{m.keep_settings_remove()}</span></div>
+		<div class="ctl">
+			<div class="acct-body">
+				<div class="who"><div class="meta">{m.keep_settings_android()}</div></div>
+				<button
+					type="button"
+					class="cell"
+					data-phone-remove
+					disabled={k.kept === 0}
+					onclick={() => (removeAsk = true)}
+					>{m.keep_remove_all()}&#32;<span class="n">{formatBytes(k.kept)}</span></button
+				>
+			</div>
+		</div>
+	</div>
+	<KeepSheet
+		open={removeAsk}
+		title={keeping.tablet ? m.keep_remove_everything_tablet() : m.keep_remove_everything_phone()}
+		lines={[
+			{
+				t: m.keep_remove_everything_count({
+					n: num(keptSeriesN),
+					size: formatBytes(k.kept) || '0 B'
+				}),
+				strong: true
+			},
+			{ t: m.keep_remove_everything_stays() },
+			{ t: m.keep_remove_everything_offline() }
+		]}
+		right={{ label: m.keep_remove_all(), onclick: removeEverything }}
+		onclose={() => (removeAsk = false)}
+	/>
 {/snippet}
 
 {#snippet keptRows(k: KeepLines)}

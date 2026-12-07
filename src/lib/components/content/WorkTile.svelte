@@ -23,6 +23,7 @@
 	let {
 		tile,
 		cached = null,
+		kept = null,
 		selectable = false,
 		selected = false,
 		dimmed = false,
@@ -34,6 +35,8 @@
 		tile: WorkTile;
 		/** The device's own cached chapters for this Work, when offline (doc/OFFLINE.md). */
 		cached?: number | null;
+		/** Chapters kept on the phone (doc/OFFLINE.md, "Kept on the phone"): ↓N on the accent, online or not. */
+		kept?: number | null;
 		selectable?: boolean;
 		selected?: boolean;
 		dimmed?: boolean;
@@ -85,7 +88,9 @@
 				{#if tile.newCount > 0 && !hidden}
 					<Badge corner="bottom-left">+{tile.newCount}</Badge>
 				{/if}
-				{#if cached != null && cached > 0}
+				{#if kept != null && kept > 0}
+					<Badge tone="accent" corner="bottom-right">↓ {kept}</Badge>
+				{:else if cached != null && cached > 0}
 					<Badge tone="inverse" corner="bottom-right">↓ {cached}</Badge>
 				{/if}
 				{#if selectable}

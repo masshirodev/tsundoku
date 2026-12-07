@@ -88,6 +88,8 @@
 	} from '$lib/library/downloads';
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
+	import type { PhoneAct, PhoneRowModel } from '$lib/app/keep-row';
+	import KeepSheet from '$lib/components/chrome/KeepSheet.svelte';
 
 	/**
 	 * The series' metadata: a header that scrolls away in portrait, a 440px
@@ -101,6 +103,11 @@
 		ringDownload = false,
 		shelves,
 		cached,
+		kept = 0,
+		phone = null,
+		onphone,
+		keptLine = '',
+		onhidden,
 		onedit,
 		ondelete,
 		suggestion = null,
@@ -147,6 +154,20 @@
 		shelves: Shelf[];
 		/** Entries of this series cached on the device. */
 		cached: number;
+		/** Items of this series kept on the phone (doc/OFFLINE.md, "Kept on the phone"). */
+		kept?: number;
+		/** The PHONE row under FILE (src/lib/app/keep-row.ts): only the phone app draws one. */
+		phone?: PhoneRowModel | null;
+		/** A PHONE row cell, pressed. */
+		onphone?: (act: PhoneAct) => void;
+		/**
+		 * What hiding takes off this phone, said before HIDE (Keep-on-phone
+		 * board 5E): "ITS 10 KEPT ON THIS PHONE (220 MB) ARE REMOVED", or ''
+		 * with nothing kept, where HIDE stays the one press it was.
+		 */
+		keptLine?: string;
+		/** A HIDE went through: the page lets go of what this phone kept. */
+		onhidden?: () => void;
 		onedit: () => void;
 		/** DELETE: the page asks first (doc/DELETING.md). */
 		ondelete?: () => void;
@@ -274,6 +295,8 @@
 	let workSheet = $state(false);
 	/** HIDE on a part asks first (W4). */
 	let hiding = $state(false);
+	let hidingKept = $state(false);
+	let hideKeptForm = $state<HTMLFormElement | null>(null);
 	/** The moment this Work was made, as the Work controls post it back. */
 	const workMade = $derived(work?.createdAt ?? null);
 	/**
@@ -320,8 +343,10 @@
 		// The same form UNHIDEs a hidden series, which must not take a name away.
 		const hiding = !series.hidden;
 		return async ({ result, update }) => {
-			if (hiding && (result.type === 'success' || result.type === 'redirect'))
+			if (hiding && (result.type === 'success' || result.type === 'redirect')) {
 				saves.unname([series.id]);
+				onhidden?.();
+			}
 			await settleReplacing({ result, update });
 		};
 	};
@@ -572,7 +597,8 @@
 			link && 'COVER',
 			move?.eligible && 'SOURCE',
 			'TAGS',
-			editions && opening ? 'FOLDED' : 'FILE'
+			editions && opening ? 'FOLDED' : 'FILE',
+			phone?.label
 		].filter((n): n is string => !!n)
 	);
 	/** Work under way inside: a chapter downloading, else OCR running. */
@@ -585,6 +611,9 @@
 		}
 		if (ocr?.running && ocrRow?.bar != null)
 			return { word: `OCR ${ocrRow.a}`, fraction: ocrRow.bar };
+		// The PHONE row copying, folded on a phone: its progress on the line and the bar.
+		if (phone && phone.bar !== null)
+			return { word: `${phone.label} · ${phone.text.toUpperCase()}`, fraction: phone.bar };
 		return null;
 	});
 	const detailsState = $derived(
@@ -1459,10 +1488,20 @@
 									<button type="submit" class="edit">UNHIDE</button>
 								</form>
 							{:else}
-								<form method="POST" action="?/hide" use:enhance={hid} class="hide-form">
-									<input type="hidden" name="on" value={series.hidden ? '0' : '1'} />
-									<button type="submit" class="edit">{series.hidden ? 'UNHIDE' : 'HIDE'}</button>
-								</form>
+								{#if keptLine && !series.hidden}
+									<!-- Kept chapters go with a HIDE, so it says so first (doc/OFFLINE.md). -->
+									<button
+										type="button"
+										class="edit"
+										data-hide-kept
+										onclick={() => (hidingKept = true)}>HIDE</button
+									>
+								{:else}
+									<form method="POST" action="?/hide" use:enhance={hid} class="hide-form">
+										<input type="hidden" name="on" value={series.hidden ? '0' : '1'} />
+										<button type="submit" class="edit">{series.hidden ? 'UNHIDE' : 'HIDE'}</button>
+									</form>
+								{/if}
 							{/if}
 						</div>
 					</div>
@@ -1475,10 +1514,11 @@
 						<div class="file">
 							{#if series.path}<div class="path">{series.path}</div>{/if}
 							<div class="file-meta">
-								{fileMeta(series.entries, dlFile)}{kindFacts(series.kind).grouping !== 'books' &&
-								cached > 0
-									? ` · ↓ ${cached} CACHED`
-									: ''}{elsewhere}
+								{fileMeta(series.entries, dlFile)}{kept > 0
+									? ` · ↓ ${kept} ${m.keep_row_kept()}${cached > 0 ? ` · ${cached} CACHED` : ''}`
+									: kindFacts(series.kind).grouping !== 'books' && cached > 0
+										? ` · ↓ ${cached} CACHED`
+										: ''}{elsewhere}
 							</div>
 						</div>
 						<div class="cells">
@@ -1510,15 +1550,53 @@
 									<button type="submit" class="edit">UNHIDE</button>
 								</form>
 							{:else}
-								<form method="POST" action="?/hide" use:enhance={hid} class="hide-form">
-									<input type="hidden" name="on" value={series.hidden ? '0' : '1'} />
-									<button type="submit" class="edit">{series.hidden ? 'UNHIDE' : 'HIDE'}</button>
-								</form>
+								{#if keptLine && !series.hidden}
+									<!-- Kept chapters go with a HIDE, so it says so first (doc/OFFLINE.md). -->
+									<button
+										type="button"
+										class="edit"
+										data-hide-kept
+										onclick={() => (hidingKept = true)}>HIDE</button
+									>
+								{:else}
+									<form method="POST" action="?/hide" use:enhance={hid} class="hide-form">
+										<input type="hidden" name="on" value={series.hidden ? '0' : '1'} />
+										<button type="submit" class="edit">{series.hidden ? 'UNHIDE' : 'HIDE'}</button>
+									</form>
+								{/if}
 							{/if}
 							<button type="button" class="edit" onclick={ondelete}>DELETE</button>
 						</div>
 					</div>
 					{#if renaming}{@render renameField()}{/if}
+				{/if}
+				{#if phone}
+					<!-- PHONE (TABLET on a tablet): what is kept on this device, built
+					     like FILE (doc/OFFLINE.md, "Kept on the phone"). -->
+					<div class="row file-row many phone-row" data-phone-row>
+						<div class="label">{phone.label}</div>
+						<div class="file">
+							<div class="file-meta" data-phone-text>{phone.text}</div>
+							{#if phone.meta}<div data-phone-meta>{phone.meta}</div>{/if}
+							{#if phone.bar !== null}
+								<span class="phone-bar" aria-hidden="true"
+									><span style:width="{Math.round(phone.bar * 100)}%"></span></span
+								>
+							{/if}
+						</div>
+						<div class="cells">
+							{#each phone.cells as c (c.act)}
+								<button
+									type="button"
+									class="edit"
+									data-phone-act={c.act}
+									disabled={c.dim}
+									onclick={() => onphone?.(c.act)}
+									>{c.label}{#if c.n}<span class="phone-n">{c.n}</span>{/if}</button
+								>
+							{/each}
+						</div>
+					</div>
 				{/if}
 			</div>
 		{/if}
@@ -1885,11 +1963,42 @@
 	</Sheet>
 {/if}
 
+{#if keptLine && !work}
+	<form
+		method="POST"
+		action="?/hide"
+		use:enhance={hid}
+		bind:this={hideKeptForm}
+		class="hide-form"
+		hidden
+	>
+		<input type="hidden" name="on" value="1" />
+	</form>
+	<KeepSheet
+		open={hidingKept}
+		title="HIDE {series.title.toUpperCase()}?"
+		lines={[
+			{ t: keptLine, strong: true },
+			{ t: m.keep_hide_others() },
+			{ t: m.keep_hide_nothing() }
+		]}
+		right={{
+			label: 'HIDE',
+			onclick: () => {
+				hidingKept = false;
+				hideKeptForm?.requestSubmit();
+			}
+		}}
+		onclose={() => (hidingKept = false)}
+	/>
+{/if}
+
 {#if work && hiding}
 	<HideSheet
 		open
 		title="HIDE {series.title.toUpperCase()}?"
 		detail="IT'S PART {work.part} OF {work.name.toUpperCase()}"
+		{keptLine}
 		ids={[String(series.id)]}
 		wholeCount={work.of}
 		remainCount={work.of - 1}
@@ -1900,6 +2009,7 @@
 			// The sheet's `update` does not re-read on success: the
 			// screen must, since HIDE ALL n changes the Work it draws.
 			hiding = false;
+			onhidden?.();
 			await invalidateAll();
 		}}
 		onclose={() => (hiding = false)}
@@ -2860,6 +2970,25 @@
 	}
 	.file-meta {
 		color: var(--text-1);
+	}
+	/* The PHONE row's progress, in the accent: it is the reader's own copy. */
+	.phone-bar {
+		display: block;
+		height: 3px;
+		background: var(--line-1);
+	}
+	.phone-bar > span {
+		display: block;
+		height: 100%;
+		background: var(--accent);
+	}
+	.phone-n {
+		margin-left: 8px;
+		color: var(--text-2);
+	}
+	.phone-row .edit:disabled {
+		opacity: 0.35;
+		cursor: default;
 	}
 	.ring {
 		box-shadow: inset 0 0 0 2px var(--accent);

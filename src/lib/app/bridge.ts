@@ -138,12 +138,16 @@ function listen(channel: Channel) {
 }
 
 /** A promise that is null after the bound if [answer] has not settled by then. */
-function bounded(answer: Promise<string | null>, onTimeout?: () => void): Promise<string | null> {
+function bounded(
+	answer: Promise<string | null>,
+	onTimeout?: () => void,
+	ms = CALL_TIMEOUT_MS
+): Promise<string | null> {
 	return new Promise((resolve) => {
 		const timer = setTimeout(() => {
 			onTimeout?.();
 			resolve(null);
-		}, CALL_TIMEOUT_MS);
+		}, ms);
 		answer.then(
 			(v) => {
 				clearTimeout(timer);
@@ -166,6 +170,15 @@ const asValue = (v: unknown): string | null =>
  * such method, an error, or no answer within `CALL_TIMEOUT_MS`.
  */
 export function call(method: string, ...args: unknown[]): Promise<string | null> {
+	return callWithin(CALL_TIMEOUT_MS, method, ...args);
+}
+
+/**
+ * [call] with its own bound, for a call the app answers only once it has
+ * been to the network (KEEP ON PHONE's `keep` and `keepSweep`, which read a
+ * computer's plan first): 10 s is a read's bound, not a download's.
+ */
+export function callWithin(ms: number, method: string, ...args: unknown[]): Promise<string | null> {
 	const s = shape();
 	if (!s) return Promise.resolve(null);
 	if (s.kind === 'legacy') {
@@ -174,7 +187,7 @@ export function call(method: string, ...args: unknown[]): Promise<string | null>
 		try {
 			// Called now, so its effect lands in the order the page asked.
 			const v: unknown = (fn as (...a: unknown[]) => unknown).apply(s.object, args);
-			return bounded(Promise.resolve(v).then(asValue));
+			return bounded(Promise.resolve(v).then(asValue), undefined, ms);
 		} catch {
 			return Promise.resolve(null);
 		}
@@ -188,7 +201,7 @@ export function call(method: string, ...args: unknown[]): Promise<string | null>
 		waiting.delete(id);
 		return Promise.resolve(null);
 	}
-	return bounded(answer, () => waiting.delete(id));
+	return bounded(answer, () => waiting.delete(id), ms);
 }
 
 /** Tell the app, wanting no answer: a write, a probe, a screen to open. */

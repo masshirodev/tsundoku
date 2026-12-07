@@ -24,6 +24,7 @@
 		actionAll,
 		actionPart,
 		workMade = null,
+		keptLine = '',
 		onanswer,
 		ondone,
 		onclose
@@ -59,6 +60,8 @@
 		 * parts of several Works and `?/hideAll` writes by id.
 		 */
 		workMade?: number | null;
+		/** What hiding takes off this phone, said first (doc/OFFLINE.md, "Kept on the phone"). */
+		keptLine?: string;
 		/** The action's own answer, for a page SvelteKit does not apply it to (`/search`). */
 		onanswer?: (data: Record<string, unknown>) => void;
 		ondone?: () => void;
@@ -98,6 +101,7 @@
 		</div>
 		<button type="button" class="cancel" onclick={onclose}>CANCEL</button>
 	</div>
+	{#if keptLine}<p class="kept-line" data-hide-kept-line>{keptLine}</p>{/if}
 
 	<form method="POST" action={actionAll} use:enhance={after} class="row">
 		{#each ids as id (id)}<input type="hidden" name="id" value={id} />{/each}
@@ -134,6 +138,14 @@
 </Sheet>
 
 <style>
+	.kept-line {
+		margin: 0;
+		padding: 14px 24px;
+		border-bottom: var(--hairline);
+		font: 400 12px/1.5 var(--font-mono);
+		letter-spacing: 0.04em;
+		color: var(--text-1);
+	}
 	.head {
 		flex-shrink: 0;
 		display: flex;

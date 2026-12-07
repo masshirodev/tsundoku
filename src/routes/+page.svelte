@@ -74,6 +74,8 @@
 	import { hueFor } from '$lib/library/cover';
 	import { desktop, phone, tv, wide } from '$lib/device.svelte';
 	import { offline } from '$lib/offline.svelte';
+	import { keeping } from '$lib/app/keep.svelte';
+	import { keepControl, queueBand } from '$lib/app/keep';
 	import {
 		continueSub,
 		count,
@@ -330,6 +332,12 @@
 	/** The web edition's scan end's ✕ posts what IMPORT FINISHED's does. */
 	let scanEndForm = $state<HTMLFormElement | null>(null);
 	const isOffline = $derived(!offline.online);
+	/**
+	 * CACHED and KEPT are the device's shelves: only the tablet or phone knows
+	 * what they hold, so the server lists everything unpaged and the page
+	 * narrows it (doc/OFFLINE.md).
+	 */
+	const deviceShelf = $derived(data.shelf === 'cached' || data.shelf === 'kept');
 
 	// ---- pages ------------------------------------------------------------
 	// The grid arrives a page at a time (doc/LIBRARY.md, "Pages"): the server
@@ -375,7 +383,7 @@
 	 * can shrink after the first page (a series hidden, volumes grouped).
 	 */
 	let ended = $state(false);
-	const hasMore = $derived(!ended && data.shelf !== 'cached' && series.length < data.total);
+	const hasMore = $derived(!ended && !deviceShelf && series.length < data.total);
 	/** `?dir=`, only when the sort is turned from its own direction. */
 	const dirParam = $derived(data.dir === naturalDir(data.sort) ? undefined : data.dir);
 	const listKey = $derived(
@@ -1521,6 +1529,23 @@
 	const cachedOn = (c: { id: number; tile?: LibraryCard['tile'] }) =>
 		c.tile ? c.tile.parts.reduce((n, p) => n + cachedCount(p.seriesId), 0) : cachedCount(c.id);
 
+	// Followed in the app, never in LOCAL's own library: what LOCAL serves is
+	// already on the device (doc/OFFLINE.md, "Kept on the phone").
+	$effect(() => (__WEB_EDITION__ ? undefined : keeping.follow()));
+	const keptCount = (id: number) => keeping.state?.series[String(id)]?.kept ?? 0;
+	/** What a tile keeps on the phone, a Work's parts summed like `cachedOn`. */
+	const keptOn = (c: { id: number; tile?: LibraryCard['tile'] }) =>
+		c.tile ? c.tile.parts.reduce((n, p) => n + keptCount(p.seriesId), 0) : keptCount(c.id);
+	const keptSeries = $derived(
+		keeping.state ? Object.values(keeping.state.series).filter((k) => k.kept > 0).length : 0
+	);
+	/** The queue's band: copying, or why it waits, with the one press that moves it. */
+	const keepBand = $derived(keeping.state && !__WEB_EDITION__ ? queueBand(keeping.state) : null);
+	async function keepPress(action: 'resume' | 'data' | 'retry') {
+		keepControl(action);
+		keeping.kick();
+	}
+
 	/**
 	 * The TV focus line's second line: the kind, the counts and where
 	 * you are, +N NEW, and FAV -- the same facts the cover's sheet opens with
@@ -1536,9 +1561,11 @@
 	 * server lists everything and this narrows it, filters included: the
 	 * device can answer every one of them.
 	 */
-	const cachedSeries = $derived(series.filter((s) => cachedOn(s) > 0));
+	const cachedSeries = $derived(
+		series.filter((s) => (data.shelf === 'kept' ? keptOn(s) : cachedOn(s)) > 0)
+	);
 	const shown = $derived(
-		data.shelf === 'cached'
+		deviceShelf
 			? cachedSeries.filter((s) => matches({ ...s, languages: codesOf(s) }, data.filters))
 			: series
 	);
@@ -1553,9 +1580,9 @@
 		) as [string, string][]
 	);
 	/** The shelf the grid shows, before and after filtering: "44 OF 188". */
-	const showing = $derived(data.shelf === 'cached' ? shown.length : data.total);
+	const showing = $derived(deviceShelf ? shown.length : data.total);
 	const shelfSize = $derived.by(() => {
-		if (data.shelf === 'cached') return cachedSeries.length;
+		if (deviceShelf) return cachedSeries.length;
 		return data.shelfTotal ?? data.total;
 	});
 	const outOf = $derived(
@@ -1564,14 +1591,16 @@
 	const shelfName = $derived(
 		data.shelf === 'cached'
 			? 'Cached'
-			: (data.shelves.find((s) => s.key === data.shelf)?.name ?? 'Shelves')
+			: data.shelf === 'kept'
+				? m.keep_shelf()
+				: (data.shelves.find((s) => s.key === data.shelf)?.name ?? 'Shelves')
 	);
 	/** An empty shelf offers nothing to filter: no FILTER cell, one line on filling it. */
 	const canFilter = $derived(
 		data.shelf !== 'people' && !data.tag && (nFilters > 0 || shelfSize > 0)
 	);
 	const languagesHere = $derived(
-		data.shelf === 'cached'
+		deviceShelf
 			? [...new Set(cachedSeries.flatMap((s) => codesOf(s)).map((l) => l.toLowerCase()))].sort()
 			: data.languages
 	);
@@ -1596,7 +1625,7 @@
 	 * only the device can answer, the cached tiles with every filter but KIND.
 	 */
 	const bandCounts = $derived.by(() => {
-		if (data.shelf !== 'cached') return data.kindBand;
+		if (!deviceShelf) return data.kindBand;
 		const loose = { ...data.filters, kind: null };
 		const here = cachedSeries.filter((s) => matches({ ...s, languages: codesOf(s) }, loose));
 		const kinds: Partial<Record<FilterKind, number>> = {};
@@ -1785,7 +1814,16 @@
 	);
 
 	const tabs = $derived.by((): Shelf[] => {
-		if (!isOffline) return shelves;
+		// KEPT, after ALL, whenever anything is kept: online or not, it is what
+		// the phone holds.
+		const withKept = (list: Shelf[]): Shelf[] => {
+			if (keptSeries === 0 && data.shelf !== 'kept') return list;
+			const kept: Shelf = { key: 'kept', name: m.keep_shelf(), kind: 'smart', count: keptSeries };
+			if (data.shelf === 'kept' && nFilters > 0) kept.countText = outOf;
+			const at = list.findIndex((s) => s.key === 'all');
+			return [...list.slice(0, at + 1), kept, ...list.slice(at + 1)];
+		};
+		if (!isOffline) return withKept(shelves);
 		const cached: Shelf = {
 			key: 'cached',
 			name: 'Cached',
@@ -1793,7 +1831,7 @@
 			count: Object.keys(offline.cached).length
 		};
 		if (data.shelf === 'cached' && nFilters > 0) cached.countText = outOf;
-		return [cached, ...shelves.filter((s) => s.key !== 'new')];
+		return withKept([cached, ...shelves.filter((s) => s.key !== 'new')]);
 	});
 
 	const activeShelf = $derived(data.tag ? '' : data.shelf);
@@ -1828,8 +1866,8 @@
 		// tile over its parts, doc/WORKS.md).
 		for (const s of shown) for (const id of cardIds(s)) selected.add(id);
 		// CACHED narrows on the device: only the tablet knows what it holds, so
-		// the server cannot answer its ids.
-		if (data.shelf === 'cached') return;
+		// the server cannot answer its ids. KEPT likewise.
+		if (deviceShelf) return;
 		const q = pageQuery({
 			shelf: data.shelf,
 			tag: data.tag,
@@ -2294,6 +2332,46 @@
 		<Banner kind="info" title="○ OFFLINE" detail="CACHED STILL OPENS" />
 	{/if}
 
+	{#if keepBand}
+		{#if keepBand.wait === null && keepBand.bar !== null}
+			<Banner
+				kind="progress"
+				title={keepBand.title}
+				progress={keepBand.bar}
+				meta={keepBand.detail}
+				metaRight="{keeping.tablet ? m.local_on_tablet() : m.local_on_phone()} →"
+				metaHref={resolve('/settings/phone')}
+			/>
+		{:else}
+			<Banner
+				kind="action"
+				title={keepBand.title}
+				detail={keepBand.detail}
+				detailHref={resolve('/settings/phone')}
+			>
+				{#snippet action()}
+					{#if keepBand.wait === 'paused' || keepBand.wait === 'offline'}
+						<button type="button" data-keep-band="resume" onclick={() => keepPress('resume')}
+							>{m.keep_resume()}</button
+						>
+					{:else if keepBand.wait === 'wifi'}
+						<button type="button" data-keep-band="data" onclick={() => keepPress('data')}
+							>{m.keep_copy_on_data()}</button
+						>
+					{:else if keepBand.wait === 'limit'}
+						<a data-keep-band="raise" href="{resolve('/settings')}#s-phone">{m.keep_raise()}</a>
+					{:else if keepBand.wait === 'full'}
+						<a data-keep-band="free" href={resolve('/settings/phone')}>{m.local_free_space()}</a>
+					{:else}
+						<button type="button" data-keep-band="retry" onclick={() => keepPress('retry')}
+							>{m.keep_try_again()}</button
+						>
+					{/if}
+				{/snippet}
+			</Banner>
+		{/if}
+	{/if}
+
 	{#if hiddenRun}
 		<Banner kind="action" title={hiddenRun.title} detail={hiddenRun.detail}>
 			{#snippet action()}
@@ -2599,11 +2677,13 @@
 			<div class="grid" data-back-climb=".kinds .kc.on">
 				{#each shown as s, i (s.id)}
 					{@const cached = cachedOn(s)}
+					{@const kept = keptOn(s)}
 					{#if s.tile}
 						<!-- Browsing shows the run as one tile (doc/WORKS.md). -->
 						<WorkTile
 							tile={s.tile}
 							cached={isOffline && cached > 0 ? cached : null}
+							kept={kept || null}
 							dimmed={isOffline && cached === 0}
 							selectable={selecting}
 							selected={cardSelected(s)}
@@ -2626,6 +2706,7 @@
 							indexing={!s.indexed}
 							languages={s.languages}
 							cached={isOffline && cached > 0 ? cached : null}
+							kept={kept || null}
 							dimmed={isOffline && cached === 0}
 							selectable={selecting}
 							selected={selected.has(s.id)}

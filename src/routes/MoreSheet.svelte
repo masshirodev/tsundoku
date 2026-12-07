@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
 	import { resolve } from '$app/paths';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { registerBack } from '$lib/focus';
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
@@ -227,6 +228,12 @@
 		if (!list || !open) return false;
 		showServers(list);
 		return true;
+	}
+
+	/** FREE SPACE →: ON THIS PHONE, on the screen in use (every edition has the route). */
+	async function freeSpace() {
+		onclose();
+		await goto(resolve('/settings/phone'));
 	}
 
 	function choose(s: Server) {
@@ -571,10 +578,10 @@
 					data-act="rename"
 					onclick={() => send('renameServer', here.origin)}>{m.tv_servers_rename()}</button
 				>
-				<!-- FREE SPACE is keep-on-phone's ON THIS PHONE screen, not built yet:
-				     drawn so the place is learned, and said to be not yet. -->
-				<button type="button" class="p-act" data-act="free" disabled
-					>{m.local_free_space()} <span>{m.local_not_yet()}</span></button
+				<!-- FREE SPACE is ON THIS PHONE: what the app keeps of every computer's
+				     series, and where it is removed (doc/OFFLINE.md, "Kept on the phone"). -->
+				<button type="button" class="p-act" data-focus-mark="in" data-act="free" onclick={freeSpace}
+					>{m.local_free_space()} <span>→</span></button
 				>
 				<div class="meta wrap p-note" data-no-forget>
 					{tablet ? m.local_no_forget_tablet() : m.local_no_forget_phone()}
@@ -898,9 +905,6 @@
 	}
 	.p-act:disabled {
 		cursor: default;
-	}
-	.p-act[data-act='free'] {
-		color: var(--text-2);
 	}
 	/* A line under a row or an action: SPACE's free bytes, LOCAL's missing FORGET. */
 	.p-note {

@@ -40,6 +40,7 @@
 	import { offline } from '$lib/offline.svelte';
 	import { flushHighlights } from '$lib/cache/pending-highlights';
 	import { sweepSoon } from '$lib/cache/sweep';
+	import { keepSweepSoon } from '$lib/app/keep.svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { actionName, actionWords, takenOver } from '$lib/web/takeover';
 	import FolderLayer from '$lib/components/web/FolderLayer.svelte';
@@ -87,7 +88,10 @@
 	// is what a HIDE anywhere ends in. Debounced, so a burst asks once.
 	$effect(() => {
 		void page.data;
-		if (offline.online) sweepSoon();
+		if (!offline.online) return;
+		sweepSoon();
+		// LOCAL keeps nothing of its own: only a computer's pages ask.
+		if (!__WEB_EDITION__ && hasBridge()) keepSweepSoon();
 	});
 
 	// D-pad focus for the whole app (src/lib/focus, doc/FOCUS.md): one key

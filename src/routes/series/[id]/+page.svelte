@@ -39,6 +39,22 @@
 	import { offline } from '$lib/offline.svelte';
 	import { watchQueue } from '$lib/downloads-live.svelte';
 	import { cacheMany, dropMany } from '$lib/cache/device';
+	import KeepSheet from '$lib/components/chrome/KeepSheet.svelte';
+	import { keeping } from '$lib/app/keep.svelte';
+	import {
+		keepControl,
+		keepItems,
+		readPlan,
+		reasonWords,
+		roomLeft,
+		selectLine,
+		sizeOf,
+		thatFit,
+		unkeepItems,
+		type KeepPlan,
+		type PlanItem
+	} from '$lib/app/keep';
+	import { entryKeep, nextItems, phoneRow, type KeptMark, type PhoneAct } from '$lib/app/keep-row';
 	import { orderBooks } from '$lib/library/books';
 	import { kindFacts } from '$lib/library/kinds';
 	import { partDone } from '$lib/library/works';
@@ -407,6 +423,273 @@
 		} finally {
 			caching = false;
 		}
+	}
+
+	// ---- kept on the phone (doc/OFFLINE.md, "Kept on the phone") --------------------------
+	// The phone and tablet app copies chosen chapters into its own storage as
+	// real files. Only the app answers `keepState`, so in a browser, on the TV
+	// and in LOCAL (which keeps nothing of itself) none of this is drawn, and
+	// SELECT keeps today's ↓ CACHE.
+	$effect(() => (__WEB_EDITION__ ? undefined : keeping.follow()));
+	const meter = $derived(__WEB_EDITION__ ? null : keeping.state);
+	const keepOn = $derived(!!meter);
+	const tablet = $derived(keeping.tablet);
+	const keptHere = $derived(meter?.series[String(series.id)]);
+	/** What the computer would copy, with each item's size: read once a keeper answers. */
+	let plan = $state<KeepPlan | null>(null);
+	function readPlanNow(id: number) {
+		void readPlan(id).then((p) => {
+			if (series.id === id) plan = p;
+		});
+	}
+	// Once per series a keeper answers for; again after each KEEP, since a
+	// chapter downloaded meanwhile is a new item.
+	$effect(() => {
+		if (keepOn && !series.hidden) readPlanNow(series.id);
+	});
+	/** Each entry's item: a chapter's own, every chapter of a book its book's. */
+	const itemOfEntry = $derived(
+		new Map((plan?.items ?? []).flatMap((i) => i.entries.map((e) => [e, i] as const)))
+	);
+	const keptMarks = $derived.by(() => {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local to this derivation, never reactive state
+		const out = new Map<number, KeptMark>();
+		if (!keptHere) return out;
+		for (const [entry, item] of itemOfEntry) {
+			const st = keptHere.items[String(item.id)];
+			const mark = entryKeep(st, item.entries.length > 1);
+			if (!mark) continue;
+			out.set(
+				entry,
+				mark.mark === 'fail' ? { ...mark, words: `✕ ${reasonWords(st?.r, tablet)}` } : mark
+			);
+		}
+		// An item the plan has not listed yet (read before the plan arrived) is its entry's.
+		for (const [id, st] of Object.entries(keptHere.items))
+			if (!out.has(Number(id))) {
+				const mark = entryKeep(st, false);
+				if (mark) out.set(Number(id), mark);
+			}
+		return out;
+	});
+	/**
+	 * Each entry's size while selecting, before anything is pressed: a
+	 * chapter or an episode not yet kept. A book is kept whole, so its
+	 * chapters say nothing of their own; its size is on KEEP THE BOOK.
+	 */
+	const keepSizes = $derived.by(() => {
+		if (!selecting || !plan) return null;
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local to this derivation, never reactive state
+		const out = new Map<number, string>();
+		for (const i of plan.items)
+			if (i.entries.length === 1 && i.bytes > 0 && !keptHere?.items[String(i.id)])
+				out.set(i.entries[0], formatBytes(i.bytes));
+		return out;
+	});
+	/** Reveal and incognito leave nothing on the device, and a hidden series is never kept. */
+	const mayKeep = $derived(!series.hidden && !data.reveal && !data.incognito);
+	/** SELECT's KEEP: the selection's items with a file, not kept or on their way; a book whole. */
+	const toKeep = $derived.by(() => {
+		if (!mayKeep || !plan) return [] as PlanItem[];
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local to this derivation, never reactive state
+		const out = new Map<number, PlanItem>();
+		for (const id of selected) {
+			const item = itemOfEntry.get(id);
+			if (item && !keptHere?.items[String(item.id)]) out.set(item.id, item);
+		}
+		return [...out.values()];
+	});
+	/** SELECT's REMOVE FROM PHONE: kept or on their way. Live in every mode: removing leaves less. */
+	const toUnkeep = $derived.by(() => {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local to this derivation, never reactive state
+		const out = new Set<number>();
+		for (const id of selected) {
+			const item = itemOfEntry.get(id);
+			const key = item ? item.id : id;
+			if (keptHere?.items[String(key)]) out.add(key);
+		}
+		return [...out];
+	});
+	const keepLine = $derived.by(() => {
+		if (!meter) return '';
+		if (series.hidden || data.reveal)
+			return tablet ? m.keep_select_reveal_tablet() : m.keep_select_reveal_phone();
+		if (data.incognito)
+			return tablet ? m.keep_select_incognito_tablet() : m.keep_select_incognito_phone();
+		return selectLine(toKeep, meter);
+	});
+	const phone = $derived(
+		meter
+			? phoneRow({
+					plan,
+					kept: keptHere,
+					tablet,
+					data: meter.data,
+					hidden: series.hidden || !mayKeep
+				})
+			: null
+	);
+	let keepBusy = $state(false);
+	async function keepNow(which: number[] | 'all') {
+		keepBusy = true;
+		try {
+			await keepItems(series.id, which);
+		} finally {
+			keepBusy = false;
+			keeping.kick();
+			readPlanNow(series.id);
+		}
+	}
+	async function unkeepNow(which: number[] | 'all' | 'read') {
+		await unkeepItems(series.id, which);
+		keeping.kick();
+	}
+	/** HIDE's first line where this phone keeps any of the series: it goes with the hide. */
+	const hideKeptLine = $derived(
+		keptHere && keptHere.kept > 0
+			? (tablet ? m.keep_hide_kept_tablet : m.keep_hide_kept_phone)({
+					n: num(keptHere.kept),
+					size: formatBytes(keptHere.bytes) || '0 B'
+				})
+			: ''
+	);
+	/** RAISE THE LIMIT: SETTINGS › 09, where the limit is. */
+	function raiseLimit() {
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve()
+		void goto(`${resolve('/settings')}#s-phone`);
+	}
+	let keepAllOpen = $state(false);
+	let keepChoice = $state('all');
+	const room = $derived(meter ? roomLeft(meter) : -1);
+	const allItems = $derived(plan?.items ?? []);
+	const allBytes = $derived(allItems.reduce((t, i) => t + Math.max(0, i.bytes), 0));
+	const allFits = $derived(room < 0 || allBytes <= room);
+	const fitting = $derived(thatFit(allItems, room));
+	const unread = $derived(allItems.filter((i) => !i.read));
+	function onphone(act: PhoneAct) {
+		if (!plan) return;
+		switch (act) {
+			case 'next':
+				void keepNow(nextItems(plan, keptHere?.items).map((i) => i.id));
+				break;
+			case 'book':
+				void keepNow('all');
+				break;
+			case 'all':
+				keepChoice = allFits ? 'all' : 'fit';
+				keepAllOpen = true;
+				break;
+			case 'select':
+				selecting = true;
+				break;
+			case 'remove-read':
+				void unkeepNow('read');
+				break;
+			case 'remove-all':
+				void unkeepNow('all');
+				break;
+			case 'stop':
+				keepControl('stop', series.id);
+				keeping.kick();
+				break;
+			default:
+				keepControl(act, series.id);
+				keeping.kick();
+		}
+	}
+	const sheetTitle = $derived(
+		tablet
+			? m.keep_sheet_title_tablet({ n: num(allItems.length) })
+			: m.keep_sheet_title_phone({ n: num(allItems.length) })
+	);
+	const sheetOptions = $derived(
+		allFits
+			? [
+					{
+						id: 'all',
+						t: m.keep_sheet_all({ n: num(allItems.length) }),
+						m: m.keep_sheet_all_meta({ size: sizeOf(allItems) || '—' })
+					},
+					...(unread.length && unread.length < allItems.length
+						? [
+								{
+									id: 'unread',
+									t: m.keep_sheet_unread({ n: num(unread.length) }),
+									m: m.keep_sheet_unread_meta({
+										size: sizeOf(unread) || '—',
+										range: [unread[0].label, unread.at(-1)!.label]
+											.filter((x, i, a) => a.indexOf(x) === i)
+											.join('–')
+											.toUpperCase()
+									})
+								}
+							]
+						: [])
+				]
+			: [
+					...(fitting.length
+						? [
+								{
+									id: 'fit',
+									t: m.keep_sheet_fit({ n: num(fitting.length) }),
+									m: sizeOf(fitting) || '—'
+								}
+							]
+						: []),
+					{
+						id: 'all',
+						t: m.keep_sheet_rest({ n: num(allItems.length) }),
+						m: m.keep_sheet_rest_meta({
+							size: sizeOf(allItems) || '—',
+							wait: num(allItems.length - fitting.length)
+						})
+					}
+				]
+	);
+	const sheetLines = $derived.by(() => {
+		if (!meter) return [];
+		const kept = formatBytes(meter.kept) || '0 B';
+		const meterLine =
+			meter.limit > 0
+				? m.keep_sheet_meter({
+						kept,
+						limit: formatBytes(meter.limit),
+						left: formatBytes(Math.max(0, room)) || '0 B'
+					})
+				: m.keep_sheet_meter_none({ kept });
+		if (!allFits)
+			return [
+				{
+					t: m.keep_sheet_over({
+						size: sizeOf(allItems) || '—',
+						left: formatBytes(Math.max(0, room)) || '0 B',
+						limit: formatBytes(meter.limit)
+					}),
+					strong: true
+				},
+				{ t: m.keep_nothing_removed() }
+			];
+		return [
+			{ t: meterLine },
+			{ t: meter.data === 'no' ? m.keep_sheet_wifi() : m.keep_sheet_kept() }
+		];
+	});
+	const sheetGoCount = $derived(
+		keepChoice === 'fit'
+			? fitting.length
+			: keepChoice === 'unread'
+				? unread.length
+				: allItems.length
+	);
+	async function keepFromSheet() {
+		const which =
+			keepChoice === 'fit'
+				? fitting.map((i) => i.id)
+				: keepChoice === 'unread'
+					? unread.map((i) => i.id)
+					: ('all' as const);
+		await keepNow(which);
+		keepAllOpen = false;
 	}
 
 	// ---- downloading (doc/DOWNLOADS.md) ----------------------------------------------------
@@ -923,6 +1206,11 @@
 					readOnline={!!dlStates && offline.online}
 					shelves={data.shelves}
 					cached={cachedCount}
+					kept={keptHere?.kept ?? 0}
+					{phone}
+					{onphone}
+					keptLine={hideKeptLine}
+					onhidden={() => (keeping.state ? void unkeepNow('all') : undefined)}
 					bind:cta
 					onedit={() => (editing = true)}
 					ondelete={() => (deletingSeries = true)}
@@ -1008,6 +1296,8 @@
 					{selecting}
 					{selected}
 					cached={cachedEntries}
+					kept={keepOn ? keptMarks : null}
+					sizes={keepOn && mayKeep ? keepSizes : null}
 					{onrow}
 					onselect={() => (selecting = true)}
 					onlong={markThrough}
@@ -1025,6 +1315,8 @@
 					{selecting}
 					{selected}
 					cached={cachedEntries}
+					kept={keepOn ? keptMarks : null}
+					sizes={keepOn && mayKeep ? keepSizes : null}
 					bind:descending={() => descending, setDescending}
 					{onrow}
 					onselect={() => (selecting = true)}
@@ -1048,7 +1340,7 @@
 					update({ reset: false })}
 			class="bulk"
 			class:wrap={!!dlStates}
-			class:noted={noCache}
+			class:noted={(noCache && !keepOn) || (keepOn && !!keepLine)}
 		>
 			{#each [...selected] as id (id)}<input type="hidden" name="entry" value={id} />{/each}
 			{#if dlStates}
@@ -1063,24 +1355,55 @@
 			<button type="submit" name="read" value="0" disabled={counts.markUnread === 0}>
 				<span>MARK UNREAD</span><span class="n">{counts.markUnread}</span>
 			</button>
-			<!-- The device cache (doc/OFFLINE.md): counts are what each would change. -->
-			<button
-				type="button"
-				class="cache"
-				disabled={noCache || toCache.length === 0 || caching}
-				onclick={cacheSelection}
-			>
-				<span>{caching ? '↓ CACHING…' : '↓ CACHE'}</span><span class="n">{toCache.length}</span>
-			</button>
-			<button
-				type="button"
-				class="cache"
-				disabled={noCache || toDrop.length === 0}
-				onclick={() => dropMany(toDrop)}
-			>
-				<span>REMOVE CACHE</span><span class="n">{toDrop.length}</span>
-			</button>
-			{#if noCache}
+			{#if keepOn}
+				<!-- In the app, a pick made by hand is meant to stay: KEEP ON PHONE and
+				     REMOVE FROM PHONE take ↓ CACHE's place (doc/OFFLINE.md, "Kept on the
+				     phone"), counted the same way. No https needed, so no Wi-Fi line. -->
+				<button
+					type="button"
+					class="cache"
+					data-keep-select
+					disabled={toKeep.length === 0 || keepBusy}
+					onclick={() => keepNow(toKeep.map((i) => i.id))}
+				>
+					<span
+						>{keepBusy ? m.keep_keeping() : tablet ? m.keep_on_tablet() : m.keep_on_phone()}</span
+					><span class="n">{toKeep.length}</span>
+				</button>
+				<button
+					type="button"
+					class="cache"
+					data-unkeep-select
+					disabled={toUnkeep.length === 0}
+					onclick={() => unkeepNow(toUnkeep)}
+				>
+					<span>{tablet ? m.keep_remove_tablet() : m.keep_remove_phone()}</span><span class="n"
+						>{toUnkeep.length}</span
+					>
+				</button>
+				{#if keepLine}
+					<div class="no-cache" data-keep-line>{keepLine}</div>
+				{/if}
+			{:else}
+				<!-- The device cache (doc/OFFLINE.md): counts are what each would change. -->
+				<button
+					type="button"
+					class="cache"
+					disabled={noCache || toCache.length === 0 || caching}
+					onclick={cacheSelection}
+				>
+					<span>{caching ? '↓ CACHING…' : '↓ CACHE'}</span><span class="n">{toCache.length}</span>
+				</button>
+				<button
+					type="button"
+					class="cache"
+					disabled={noCache || toDrop.length === 0}
+					onclick={() => dropMany(toDrop)}
+				>
+					<span>REMOVE CACHE</span><span class="n">{toDrop.length}</span>
+				</button>
+			{/if}
+			{#if noCache && !keepOn}
 				<div class="no-cache">
 					OVER WI-FI THE PHONE CAN'T KEEP CHAPTERS · TAILSCALE CAN, OR READ THEM ON THE COMPUTER
 				</div>
@@ -1088,6 +1411,19 @@
 		</form>
 	{/if}
 </div>
+
+<!-- ALL N asks first (Keep-on-phone 1B, 3E): the total, a second choice, and what
+     it leaves under the limit; a pick that doesn't fit offers the part that does. -->
+<KeepSheet
+	open={keepAllOpen && !!plan}
+	title={sheetTitle}
+	options={sheetOptions}
+	bind:chosen={keepChoice}
+	lines={sheetLines}
+	left={allFits ? undefined : { label: m.keep_raise(), onclick: raiseLimit }}
+	right={{ label: m.keep_sheet_go({ n: num(sheetGoCount) }), onclick: keepFromSheet }}
+	onclose={() => (keepAllOpen = false)}
+/>
 
 <BookSheet
 	{series}

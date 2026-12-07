@@ -30,6 +30,7 @@
 		newCount = 0,
 		hidden = false,
 		cached = null,
+		kept = null,
 		selectable = false,
 		selected = false,
 		dimmed = false,
@@ -58,6 +59,8 @@
 		newCount?: number;
 		hidden?: boolean;
 		cached?: number | null;
+		/** Chapters kept on the phone (doc/OFFLINE.md, "Kept on the phone"): ↓N on the accent, online or not. */
+		kept?: number | null;
 		selectable?: boolean;
 		selected?: boolean;
 		dimmed?: boolean;
@@ -209,7 +212,9 @@
 				{#if newCount > 0}<Badge corner="bottom-left">+{newCount}</Badge>
 				{:else if languages.length > 1}<Badge corner="bottom-left">{languages.join(' · ')}</Badge
 					>{/if}
-				{#if cached != null}<Badge tone="inverse" corner="bottom-right">↓ {cached}</Badge>{/if}
+				{#if kept != null && kept > 0}<Badge tone="accent" corner="bottom-right">↓ {kept}</Badge
+					>{:else if cached != null}<Badge tone="inverse" corner="bottom-right">↓ {cached}</Badge
+					>{/if}
 				{#if selectable}
 					<span class="check" class:on={selected} aria-hidden="true">{selected ? '✓' : ''}</span>
 				{/if}

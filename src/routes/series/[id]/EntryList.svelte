@@ -8,6 +8,7 @@
 	import OtherForms from './OtherForms.svelte';
 	import type { GroupOther, OtherFormRow } from './other-forms.server';
 	import { offline } from '$lib/offline.svelte';
+	import type { KeptMark } from '$lib/app/keep-row';
 	import { coverPlaceholder } from '$lib/library/cover';
 	import { resolve } from '$app/paths';
 	import {
@@ -40,6 +41,8 @@
 		selecting,
 		selected,
 		cached,
+		kept = null,
+		sizes = null,
 		descending = $bindable(false),
 		onrow,
 		onselect,
@@ -59,6 +62,14 @@
 		selected: Set<number>;
 		/** Entry ids cached on the device. */
 		cached: Set<number>;
+		/**
+		 * Entries kept on the phone, or on their way (doc/OFFLINE.md, "Kept on
+		 * the phone"): the ↓ cell's mark and the words the status adds. Null
+		 * outside the phone app.
+		 */
+		kept?: Map<number, KeptMark> | null;
+		/** While selecting in the phone app: what keeping each entry not yet kept would take. */
+		sizes?: Map<number, string> | null;
 		descending?: boolean;
 		onrow: (entry: SeriesEntry) => void;
 		onselect: () => void;
@@ -252,7 +263,26 @@
 		}
 		return null;
 	}
+
+	/** The words a kept entry's status adds: · KEPT, · COPYING, · WAITING, or why it didn't copy. */
+	function keepWords(id: number): string {
+		const k = kept?.get(id);
+		if (k?.words) return ` · ${k.words}`;
+		const size = selecting ? sizes?.get(id) : undefined;
+		return size ? ` · ${size}` : '';
+	}
 </script>
+
+<!-- The row's ↓ cell (Keep-on-phone Calls 00): kept is ↓ on an accent
+     square, copying its percent, waiting ·, failed ✕; cached stays the plain ↓. -->
+{#snippet keepCell(id: number, cls: string)}
+	{@const k = kept?.get(id)}
+	<span class={cls} aria-hidden="true"
+		>{#if k}<span class="keep-mark" class:kept={k.mark === 'kept'} class:pct={k.mark === 'pct'}
+				>{k.cell}</span
+			>{:else}{cached.has(id) ? '↓' : ''}{/if}</span
+	>
+{/snippet}
 
 <!-- The row that is the button ("The row is the button"): a form post, so it works without script. -->
 {#if canDownload}<form
@@ -428,7 +458,7 @@
 												? offline.online
 													? 'ONLINE'
 													: '○ ONLINE ONLY'
-												: entryStatus(e, row.state, series.kind))}</span
+												: entryStatus(e, row.state, series.kind))}{keepWords(e.id)}</span
 									>
 									<span class="short"
 										>{downloadStatus(dl, true) ??
@@ -440,8 +470,7 @@
 									>
 								{/if}
 							</span>
-							{#if !novel && !readOnline}<span class="cache">{cached.has(e.id) ? '↓' : ''}</span
-								>{/if}
+							{#if !novel && !readOnline}{@render keepCell(e.id, 'cache')}{/if}
 						</button>
 						{#if readOnline}
 							<!-- The ↓ cell: downloading's own target; empty on a row
@@ -459,9 +488,13 @@
 									>{act === 'retry' ? 'RETRY' : '↓'}</button
 								>
 							{:else}
-								<span class="dl-cell empty" aria-hidden="true"
-									>{e.available && cached.has(e.id) && !offline.online ? '↓' : ''}</span
-								>
+								{#if kept?.get(e.id)}
+									{@render keepCell(e.id, 'dl-cell empty')}
+								{:else}
+									<span class="dl-cell empty" aria-hidden="true"
+										>{e.available && cached.has(e.id) && !offline.online ? '↓' : ''}</span
+									>
+								{/if}
 							{/if}
 						{/if}
 					</li>
@@ -1001,6 +1034,23 @@
 	.entry.online-only .entry-btn,
 	.entry.online-only .dl-cell {
 		opacity: 0.35;
+	}
+	.keep-mark {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 22px;
+		height: 22px;
+		color: var(--text-1);
+	}
+	/* Kept: ↓ on the accent, "yours, and you chose it"; it differs from
+	   the cache's plain ↓ in lightness as well as colour. */
+	.keep-mark.kept {
+		background: var(--accent);
+		color: var(--on-accent);
+	}
+	.keep-mark.pct {
+		font-size: 11px;
 	}
 	.cache {
 		width: 40px;

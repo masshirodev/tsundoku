@@ -22,6 +22,7 @@
 	} from '$lib/library/series';
 	import { coverPlaceholder } from '$lib/library/cover';
 	import { offline } from '$lib/offline.svelte';
+	import type { KeptMark } from '$lib/app/keep-row';
 	import { resolve } from '$app/paths';
 	import { seriesHref } from '$lib/library/links';
 	import { tagSearchHref } from '$lib/library/tag-search';
@@ -42,6 +43,8 @@
 		selecting,
 		selected,
 		cached,
+		kept = null,
+		sizes = null,
 		onrow,
 		onselect,
 		onlong,
@@ -56,6 +59,10 @@
 		selected: Set<number>;
 		/** Episode ids cached on the device: ↓. */
 		cached: Set<number>;
+		/** Episodes kept on the phone, or on their way (EntryList says how they draw). */
+		kept?: Map<number, KeptMark> | null;
+		/** While selecting in the phone app: what keeping each episode not yet kept would take. */
+		sizes?: Map<number, string> | null;
 		onrow: (entry: SeriesEntry) => void;
 		onselect: () => void;
 		/** A long press on a row: mark it and everything before it watched. */
@@ -259,10 +266,20 @@
 								<!-- An episode kept from the source the series left (doc/MOVE.md). -->
 								<span class="src">{e.originSource.toUpperCase()}</span>
 							{:else}
-								{status(e, row.current, dl)}
+								{status(e, row.current, dl)}{kept?.get(e.id)?.words
+									? ` · ${kept.get(e.id)!.words}`
+									: selecting && sizes?.get(e.id)
+										? ` · ${sizes.get(e.id)}`
+										: ''}
 							{/if}
 						</span>
-						<span class="cache">{cached.has(e.id) ? '↓' : ''}</span>
+						<span class="cache"
+							>{#if kept?.get(e.id)}<span
+									class="keep-mark"
+									class:kept={kept.get(e.id)!.mark === 'kept'}
+									class:pct={kept.get(e.id)!.mark === 'pct'}>{kept.get(e.id)!.cell}</span
+								>{:else}{cached.has(e.id) ? '↓' : ''}{/if}</span
+						>
 					</button>
 				</li>
 			{/if}
@@ -606,6 +623,22 @@
 	}
 	.entry.dl-failed .entry-btn {
 		box-shadow: inset 3px 0 0 var(--text-1);
+	}
+	/* Kept on the phone: ↓ on the accent (EntryList's mark). */
+	.keep-mark {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 22px;
+		height: 22px;
+		color: var(--text-1);
+	}
+	.keep-mark.kept {
+		background: var(--accent);
+		color: var(--on-accent);
+	}
+	.keep-mark.pct {
+		font-size: 11px;
 	}
 	.cache {
 		width: 40px;
