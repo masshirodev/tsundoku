@@ -72,13 +72,14 @@ export type Feed = {
 	total: number | null;
 };
 
+// Fields are declared, not parameter properties: Node's type stripping, which
+// the repo's scripts run under, refuses those.
 export class NotOpds extends Error {
-	constructor(
-		message: string,
-		/** A web page's own title, when it was one (`<title>`), for NOT A CATALOG's sentence. */
-		readonly pageTitle: string | null = null
-	) {
+	/** A web page's own title, when it was one (`<title>`), for NOT A CATALOG's sentence. */
+	readonly pageTitle: string | null;
+	constructor(message: string, pageTitle: string | null = null) {
 		super(message);
+		this.pageTitle = pageTitle;
 		this.name = 'NotOpds';
 	}
 }

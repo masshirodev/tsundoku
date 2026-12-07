@@ -631,8 +631,8 @@ test('PIN on BROWSE: a row is two stops, → reaches PIN, OK toggles it (c1142)'
 	await page.keyboard.press('ArrowRight');
 	await expect(row.getByRole('button', { name: `Pin ${SOURCE.name}` })).toBeFocused();
 	await page.keyboard.press('Enter');
-	// Pinned: 01 — PINNED leads BROWSE, and the remote is still on that PIN.
-	await expect(page.locator('.label').first()).toContainText('01 — PINNED');
+	// Pinned: 02 — PINNED leads the sources, and the remote is still on that PIN.
+	await expect(page.locator('.label').nth(1)).toContainText('02 — PINNED');
 	const pinned = page.getByRole('button', { name: `Pinned ${SOURCE.name}` });
 	await expect(pinned.first()).toBeVisible();
 	await expect
@@ -642,5 +642,5 @@ test('PIN on BROWSE: a row is two stops, → reaches PIN, OK toggles it (c1142)'
 	await pinned.first().focus();
 	await page.keyboard.press('Enter');
 	await expect(pinned).toHaveCount(0);
-	await expect(page.getByText('01 — PINNED')).toHaveCount(0);
+	await expect(page.getByText('02 — PINNED')).toHaveCount(0);
 });

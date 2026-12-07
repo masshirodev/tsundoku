@@ -20,6 +20,7 @@ import { mark } from '$lib/server/engine/webview';
 import { kindOfSource } from '../downloads/search/kinds.server';
 import { kindAsked, kindsServed } from '../downloads/search/source-kinds';
 import type { Kind } from '$lib/library/kinds';
+import { serverRows } from '$lib/server/opds/views';
 
 /**
  * BROWSE (sources; doc/BROWSE.md): every installed
@@ -64,6 +65,9 @@ export const load: PageServerLoad = async ({ cookies, url, request }) => {
 	const rows = [...list.recent, ...list.manga, ...list.anime];
 	return {
 		list,
+		// 01 — YOUR SERVERS (doc/OPDS.md, "Where a server sits"): the reader's
+		// own servers, above the sources, + ADD A SERVER its last row.
+		servers: serverRows(reveal),
 		// The bar's hint names what a search asks (c1142): every pin, any kind.
 		pins: all.pinned.length,
 		// One kind or none to tell apart draws no band, as SEARCH THE SOURCES'.

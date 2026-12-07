@@ -42,6 +42,7 @@ export type KeepState = {
 
 let piece = 8 * 1024 * 1024;
 const jobs = new Map<number, KeepState & { stop: boolean }>();
+const ends = new Map<number, Promise<void>>();
 
 /**
  * The room left for kept books: the browser's share, in the web edition
@@ -119,7 +120,10 @@ export function keepBook(entryId: number): KeepState | null {
 		stop: false
 	};
 	jobs.set(entryId, job);
-	void run(b, job);
+	ends.set(
+		entryId,
+		run(b, job).finally(() => ends.delete(entryId))
+	);
 	return keepState(entryId);
 }
 
@@ -277,4 +281,63 @@ export function forgetKept(entryIds: number[], db = getDb()): number {
 export function forgetKeeps(pieceBytes = 8 * 1024 * 1024): void {
 	jobs.clear();
 	piece = pieceBytes;
+}
+
+/**
+ * KEEP OFFLINE on a series in the library (doc/OPDS.md, "Kept offline"):
+ * every book of it the server serves and this library has no file of, one
+ * after another, so a long series never opens fifty downloads at once. A
+ * book that fails or is too big is passed, and the rest go on.
+ */
+const seriesJobs = new Map<number, { ids: number[]; at: number; stop: boolean }>();
+
+export function keepSeries(seriesId: number, db = getDb()): void {
+	if (seriesJobs.has(seriesId)) return;
+	const ids = (
+		db
+			.prepare(
+				`SELECT e.id FROM entries e JOIN opds_books b ON b.entry_id = e.id
+				WHERE e.series_id = ? AND e.available = 0 AND e.shadowed = 0 ORDER BY e.position`
+			)
+			.all(seriesId) as { id: number }[]
+	)
+		.map((r) => r.id)
+		.filter((id) => {
+			const b = opdsBook(id, db);
+			return !!b && readWayOf(b).way !== 'none';
+		});
+	if (!ids.length) return;
+	const job = { ids, at: 0, stop: false };
+	seriesJobs.set(seriesId, job);
+	void (async () => {
+		try {
+			for (const id of ids) {
+				if (job.stop) break;
+				keepBook(id);
+				await ends.get(id);
+				job.at++;
+			}
+		} finally {
+			seriesJobs.delete(seriesId);
+		}
+	})();
+}
+
+/** CANCEL on KEEP OFFLINE: the book downloading stops, and no other starts. */
+export function cancelSeriesKeep(seriesId: number): void {
+	const job = seriesJobs.get(seriesId);
+	if (!job) return;
+	job.stop = true;
+	const now = job.ids[job.at];
+	if (now !== undefined) cancelKeep(now);
+}
+
+/** How KEEP OFFLINE goes for a series: which book of how many, or null when it isn't running. */
+export function seriesKeepState(
+	seriesId: number
+): { at: number; of: number; book: KeepState | null } | null {
+	const job = seriesJobs.get(seriesId);
+	if (!job) return null;
+	const now = job.ids[job.at];
+	return { at: job.at, of: job.ids.length, book: now === undefined ? null : keepState(now) };
 }

@@ -27,6 +27,7 @@
 	import { tickedHere } from '$lib/library/browse-select';
 	import { KIND_TAB } from '../downloads/search/source-kinds';
 	import type { Kind } from '$lib/library/kinds';
+	import ServerRows from './server/ServerRows.svelte';
 
 	/**
 	 * BROWSE: a place, with extensions as its back room, and one list with the
@@ -91,8 +92,8 @@
 	const band = $derived(data.kindBand);
 	const kindHref = (k: Kind | null) => resolve('/browse') + (k ? `?kind=${k}` : '');
 	const pad = (n: number) => String(n).padStart(2, '0');
-	/** The sections before RECENT's number: 01 — PINNED when anything is pinned (c1142). */
-	const lead = $derived(list.pinned.length ? 1 : 0);
+	/** The sections before RECENT's number: YOUR SERVERS (always drawn, for its + ADD A SERVER), then PINNED when anything is pinned (c1142). */
+	const lead = $derived(1 + (list.pinned.length ? 1 : 0));
 	const extensionsHref = resolve('/browse/extensions');
 
 	/**
@@ -255,6 +256,9 @@
 		/>
 	{/if}
 
+	<!-- 01 — YOUR SERVERS (doc/OPDS.md): the reader's own, read from the server; always drawn, for + ADD A SERVER. -->
+	<ServerRows servers={data.servers} />
+
 	{#if total === 0}
 		<!-- The first run: no repository ships. -->
 		<div class="empty">
@@ -296,8 +300,8 @@
 		{#if list.pinned.length}
 			<!-- 01 — PINNED (c1142): what a search asks by default. Pinned sources
 			     also stay in their kind's section, marked, so a kind's list is whole. -->
-			<div class="label first">
-				<span>01 — PINNED</span>
+			<div class="label">
+				<span>02 — PINNED</span>
 				<span
 					>A SEARCH ASKS THESE · {list.pinned.length}{list.pinned.length > 12
 						? ' · A SEARCH ASKS THEM ALL'
@@ -321,7 +325,6 @@
 			<button
 				type="button"
 				class="label fold"
-				class:first={!list.pinned.length}
 				class:shut={recentShut}
 				aria-expanded={!recentShut}
 				aria-controls="browse-recent"
@@ -348,7 +351,7 @@
 			</div>
 		{/if}
 		{#each sections as s, i (s.title)}
-			<div class="label" class:first={i === 0 && !list.recent.length && !list.pinned.length}>
+			<div class="label">
 				<span>{pad(i + 1 + lead + (list.recent.length ? 1 : 0))} — {s.title}</span>
 				<span>{s.right}</span>
 			</div>

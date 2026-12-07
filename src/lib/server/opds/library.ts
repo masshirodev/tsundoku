@@ -360,3 +360,67 @@ export function readWayOf(b: OpdsBook) {
 			: null
 	});
 }
+
+/**
+ * How many series of the library each server holds, as BROWSE's rows say it
+ * (41 SERIES HERE). Hidden means not counted outside reveal.
+ */
+export function seriesHere(reveal: boolean, db = getDb()): Map<number, number> {
+	const rows = db
+		.prepare(
+			`SELECT s.origin_key FROM series s JOIN roots r ON r.id = s.root_id
+			WHERE ${IN_LIBRARY_SQL} AND (? OR ${VISIBLE_SQL}) AND s.origin_key LIKE 'opds:%'`
+		)
+		.all(reveal ? 1 : 0) as { origin_key: string }[];
+	const counts = new Map<number, number>();
+	for (const r of rows) {
+		const f = feedOfKey(r.origin_key);
+		const s = f ? serverFor(f.feed, db) : null;
+		if (s) counts.set(s.id, (counts.get(s.id) ?? 0) + 1);
+	}
+	return counts;
+}
+
+/**
+ * A server's series as the library's series page draws it (doc/OPDS.md,
+ * "In the library"): which server, which books are read by downloading their
+ * file first (their row opens the download, not the reader), how many could
+ * still be kept offline, and how many are. Null for a series no server holds.
+ */
+export type LibraryOpds = {
+	server: string | null;
+	files: number[];
+	keepable: number;
+	kept: number;
+};
+
+export function libraryOpds(seriesId: number, db = getDb()): LibraryOpds | null {
+	const s = db.prepare(`SELECT origin_key FROM series WHERE id = ?`).get(seriesId) as
+		{ origin_key: string | null } | undefined;
+	if (!isOpdsKey(s?.origin_key)) return null;
+	const ids = db
+		.prepare(
+			`SELECT e.id FROM entries e JOIN opds_books b ON b.entry_id = e.id
+			WHERE e.series_id = ? AND e.shadowed = 0`
+		)
+		.all(seriesId) as { id: number }[];
+	const out: LibraryOpds = {
+		server: serverOfSeries(seriesId, db)?.name ?? null,
+		files: [],
+		keepable: 0,
+		kept: 0
+	};
+	for (const { id } of ids) {
+		const b = opdsBook(id, db);
+		if (!b) continue;
+		if (b.available) {
+			out.kept++;
+			continue;
+		}
+		const way = readWayOf(b).way;
+		if (way === 'none') continue;
+		out.keepable++;
+		if (way === 'file') out.files.push(id);
+	}
+	return out;
+}

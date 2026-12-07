@@ -36,6 +36,10 @@ import { MIN_PASSWORD, makeLogin, sessionFor, verifyPassword, writeLogin } from 
 import { checkIfStale, updateView } from '$lib/server/updates';
 import { settingsVisit, wifiAnswer, wifiView, tvBlockHere, tvPanel } from '$lib/server/wifi';
 import { pairedDevices, signOutDevice } from '$lib/server/pairing';
+import { serverRows } from '$lib/server/opds/views';
+import { keptOffline } from '$lib/server/opds/keep';
+import { serverActions } from './servers.server';
+import { edition } from '$lib/server/edition';
 
 /** The languages the repositories list, most extensions first: the BROWSE row's cells. */
 function listedLanguages(): string[] {
@@ -201,7 +205,13 @@ export const load: PageServerLoad = async ({ cookies, url, locals, isDataRequest
 		// WEBVIEW (doc/SETTINGS.md, "07 — BROWSE"): the engine's headless browser
 		// for the extensions that need one, off unless this install turns it on.
 		// Drawn wherever 07 is and an engine is set up.
-		webview: downloadsBackend() === 'engine' && engineConfigured() ? await webviewView() : null
+		webview: downloadsBackend() === 'engine' && engineConfigured() ? await webviewView() : null,
+		// 05 — LIBRARY's SERVERS (doc/OPDS.md, "SETTINGS"): never a password, a key by its last four.
+		servers: serverRows(reveal),
+		keptOffline: keptOffline(),
+		// The fetcher's words (ALLOWED IN THE FETCHER, KEPT IN THIS BROWSER) are the web edition's only.
+		edition: edition(),
+		now: Date.now()
 	};
 };
 
@@ -222,6 +232,7 @@ function posted(form: FormData): { ok: true; v: Json | undefined } | { ok: false
 }
 
 export const actions: Actions = {
+	...serverActions,
 	/**
 	 * SAVE on TMDB's row: checked with TMDB first,
 	 * kept only if TMDB takes it. Offline is its own answer, so a good key is

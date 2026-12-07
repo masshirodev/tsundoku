@@ -25,6 +25,7 @@ const none: StartFacts = {
 	repositories: 0,
 	installed: 0,
 	series: 0,
+	servers: 0,
 	phones: 0,
 	records: 0,
 	added: 0,

@@ -177,7 +177,7 @@ type Remembered = {
 /** The key an entry is found by again: its source URL, else its file. */
 const entryKeySql = `CASE WHEN e.source_url != '' THEN e.source_url ELSE 'file:' || e.file END`;
 
-function remember(db: Database.Database, id: number): Remembered {
+export function remember(db: Database.Database, id: number): Remembered {
 	const series = db
 		.prepare(`SELECT title, kind, direction, rating, favourite, hidden FROM series WHERE id = ?`)
 		.get(id) as Remembered['series'];

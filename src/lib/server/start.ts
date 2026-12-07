@@ -30,7 +30,9 @@ export function startFacts(reveal: boolean): StartFacts {
 		n(`SELECT COUNT(*) AS n FROM series s JOIN roots r ON r.id = s.root_id WHERE ${where}${seen}`);
 	// A series from a source carries its key and no scan; one a scan or a backup
 	// brought in has the scan's id, or no key at all (doc/ONBOARDING.md, "03 and 06").
-	const fromSource = `s.scan_job_id IS NULL AND s.origin_key IS NOT NULL`;
+	// A series from a server of the reader's own is their library, not a find
+	// on the web, so it ticks 01 rather than 06 (doc/OPDS.md, "GET STARTED").
+	const fromSource = `s.scan_job_id IS NULL AND s.origin_key IS NOT NULL AND s.origin_key NOT LIKE 'opds:%'`;
 	const entriesOf = (table: string, where = '1') =>
 		`SELECT COUNT(*) FROM ${table} t JOIN entries e ON e.id = t.entry_id
 			JOIN series s ON s.id = e.series_id JOIN roots r ON r.id = s.root_id WHERE ${where}${seen}`;
@@ -42,6 +44,7 @@ export function startFacts(reveal: boolean): StartFacts {
 			`SELECT (SELECT COUNT(*) FROM engine_extensions) + (SELECT COUNT(*) FROM novel_plugins) AS n`
 		),
 		series: series(`s.in_library = 1 AND NOT (${fromSource})`),
+		servers: n(`SELECT COUNT(*) AS n FROM opds_servers`),
 		// Which way a device came in isn't recorded, so a phone, tablet or TV
 		// that has checked in at all stands for "a second device over Tailscale".
 		phones: n(

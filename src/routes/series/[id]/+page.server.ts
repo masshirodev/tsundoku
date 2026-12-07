@@ -112,6 +112,8 @@ import { join } from '$lib/server/fspath';
 import { originLabel, sourceOrigin } from '$lib/library/origin';
 import { keepOrigin } from '$lib/library/tag-search';
 import { tagSourceOf } from './tag-source.server';
+import { libraryOpds } from '$lib/server/opds/library';
+import { cancelSeriesKeep, keepBook, keepSeries, seriesKeepState } from '$lib/server/opds/keep';
 import { seasonsAroundOf } from '$lib/server/relations';
 import { otherFormsView } from './other-forms.server';
 import {
@@ -299,6 +301,11 @@ export const load: PageServerLoad = async ({ params, cookies, url, parent }) => 
 		// (`readsOnline`), never the group's state, so a book whose source has no
 		// extension -- or which holds no key at all -- is not offered it.
 		readOnline: openBook ? readsOnline(openBook.id) : false,
+		// A series from a server of the reader's own (doc/OPDS.md, "In the
+		// library"): its rows read from the server, a book sent whole is
+		// downloaded first, and KEEP OFFLINE keeps the lot.
+		opds: libraryOpds(series.id),
+		opdsKeep: seriesKeepState(series.id),
 		// Only a single book can be suggested into a series.
 		suggestion: single ? suggestionFor(series.id, reveal) : null,
 		// Where a book can move to, or singles can be added: same root only.
@@ -495,6 +502,21 @@ const entryIds = (form: FormData) =>
 		.filter((n) => Number.isInteger(n) && n > 0);
 
 export const actions: Actions = {
+	/** KEEP OFFLINE: every book of a server's series kept here, one at a time. */
+	opdsKeep: ({ params }) => {
+		keepSeries(Number(params.id));
+		return { opdsKeeping: true };
+	},
+	opdsKeepCancel: ({ params }) => {
+		cancelSeriesKeep(Number(params.id));
+		return { opdsCancelled: true };
+	},
+	/** A row of a book sent whole: its download starts, and its page follows it. */
+	opdsKeepOne: async ({ request }) => {
+		const id = Number((await request.formData()).get('entry'));
+		if (Number.isInteger(id)) keepBook(id);
+		return { opdsKeepingOne: id };
+	},
 	/**
 	 * MAKE IT A SHOW: the files move, then the kind. TMDB is asked
 	 * again as the new kind with a reader's search, which never links by itself

@@ -22,13 +22,14 @@ import {
  * carry the reader's password elsewhere.
  */
 
+// Fields are declared, not parameter properties: Node's type stripping, which
+// the repo's scripts run under, refuses those.
 export class ServerAway extends Error {
-	constructor(
-		message: string,
-		/** The fetcher refused it: the reader's own network, not allowed in the fetcher. */
-		readonly refused = false
-	) {
+	/** The fetcher refused it: the reader's own network, not allowed in the fetcher. */
+	readonly refused: boolean;
+	constructor(message: string, refused = false) {
 		super(message);
+		this.refused = refused;
 		this.name = 'ServerAway';
 	}
 }

@@ -302,13 +302,15 @@ test('BROWSE lists the sources by kind, RECENT once one is visited, and no hidde
 	await page.getByRole('link', { name: 'Back to BROWSE' }).click();
 	await expect(page).toHaveURL(/\/browse$/);
 	const labels = page.locator('.screen > .label');
-	await expect(labels.nth(0)).toContainText('01 — RECENT');
-	await expect(labels.nth(1)).toContainText('02 — MANGA');
-	// The newest visit first (an earlier test visited the broken one too).
-	await expect(page.locator('.rows').first().locator('.row').first()).toContainText('Open Source');
+	// 01 — YOUR SERVERS leads (doc/OPDS.md), drawn even with none for + ADD A SERVER.
+	await expect(labels.nth(0)).toContainText('01 — YOUR SERVERS');
+	await expect(labels.nth(1)).toContainText('02 — RECENT');
+	await expect(labels.nth(2)).toContainText('03 — MANGA');
+	// The newest visit first (an earlier test visited the broken one too); YOUR SERVERS' rows are the first.
+	await expect(page.locator('.rows').nth(1).locator('.row').first()).toContainText('Open Source');
 	// The failed extension has a failed row, which leads to EXTENSIONS, not its page.
 	// (In RECENT too, from an earlier test: the MANGA section's is the one checked.)
-	const broken = page.locator('.rows').nth(1).locator('.row', { hasText: 'Broken Source' });
+	const broken = page.locator('.rows').nth(2).locator('.row', { hasText: 'Broken Source' });
 	await expect(broken).toContainText('FAILED TO LOAD · PROTOBUF');
 	await expect(broken).toHaveAttribute('href', '/browse/extensions');
 	// Toonily is mostly hidden: not listed, named or counted.
@@ -439,6 +441,6 @@ test('a site’s browser check is named at once, and BROWSE says a first visit w
 
 	await page.goto('/browse');
 	await expect(
-		page.locator('.rows').nth(1).locator('.row', { hasText: 'Open Source' })
+		page.locator('.rows').nth(2).locator('.row', { hasText: 'Open Source' })
 	).toContainText("FIRST VISIT WAITS FOR THE SITE'S CHECK");
 });

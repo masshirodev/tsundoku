@@ -65,6 +65,7 @@
 	import { CHROMIUM_MB, sizeWords } from '$lib/webview';
 	import type { WebViewView } from '$lib/server/engine/webview';
 	import RemoveFolderSheet from '$lib/components/web/RemoveFolderSheet.svelte';
+	import ServerRows from './ServerRows.svelte';
 	import NotReadSheet from '$lib/components/web/NotReadSheet.svelte';
 	import OpenFolder from '$lib/components/web/OpenFolder.svelte';
 	import { folder as folderState, refreshFolder } from '$lib/web/folder-state.svelte';
@@ -999,6 +1000,14 @@
 							{#if __WEB_EDITION__ && picked?.present}{@render folderRows(
 									picked
 								)}{:else if __WEB_EDITION__ && picked}{@render noFolderRow()}{/if}
+							<!-- SERVERS (doc/OPDS.md, "SETTINGS"): under FOLDER, every edition. -->
+							<ServerRows
+								servers={data.servers}
+								kept={data.keptOffline}
+								web={data.edition === 'web'}
+								now={data.now}
+								failed={form && 'opds' in form ? (form.opds ?? null) : null}
+							/>
 							{@render report()}
 						{/if}
 						{#if s.id === 'browse' && data.browse}

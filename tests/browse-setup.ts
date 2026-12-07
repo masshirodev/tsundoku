@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { E2E_TOKEN } from '../playwright.config';
+import { startOpdsServer } from './helpers/opds-server';
 import {
 	BROWSE_PORT,
 	ENGINE_PORT,
@@ -797,7 +798,21 @@ export default async function setup() {
 		}
 	}
 	if (!up) throw new Error('the browse preview never answered');
+	// A server of the reader's own, added before any spec runs, for the
+	// generated frame specs of a server's pages (doc/OPDS.md, "Tests"): a
+	// fake Kavita, its key in its address, at id 900, so a spec can name its
+	// page. The preview has answered, so its database is migrated.
+	const shelf = await startOpdsServer({ flavour: 'kavita' });
+	const sdb = new Database(dbPath);
+	sdb
+		.prepare(
+			`INSERT INTO opds_servers (id, name, catalog, version, pages, sign_in, libraries, added_at)
+		VALUES (900, 'Frame Shelf', ?, '1.2', 1, 'none', 2, ?)`
+		)
+		.run(shelf.url, Date.now());
+	sdb.close();
 	return async () => {
+		await shelf.close();
 		preview.kill();
 		engine.closeAllConnections();
 		engine.close();

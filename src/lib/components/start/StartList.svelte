@@ -18,6 +18,7 @@
 	import { m } from '$lib/paraglide/messages';
 	import { num, upper } from '$lib/i18n/format';
 	import OpenFolder from '$lib/components/web/OpenFolder.svelte';
+	import ConnectServer from './ConnectServer.svelte';
 
 	/**
 	 * GET STARTED's seven steps in two parts (doc/ONBOARDING.md): on
@@ -255,6 +256,7 @@
 	{:else if id === 'library' && view.web}
 		<!-- The web edition: a folder on this computer, or files on a phone (doc/WEB-FOLDER.md). -->
 		<OpenFolder />
+		<ConnectServer edition="web" />
 	{:else if id === 'library'}
 		<!-- The three backups first, IMPORT A BACKUP on the one that is read
 		     today; Aniyomi and LNReader stay NOT YET until their importers land.
@@ -295,6 +297,7 @@
 			</form>
 		</div>
 		<span class="tick-note">{m.start_ticks_scan()}</span>
+		<ConnectServer edition="self" />
 	{:else if id === 'find'}
 		<p class="long">
 			{m.start_find_body_a()} <b>{m.start_find_body_b()}</b>{m.start_find_body_c()}

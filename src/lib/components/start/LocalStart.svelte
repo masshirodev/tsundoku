@@ -1,5 +1,6 @@
 <script lang="ts">
 	import SectionLabel from '$lib/components/chrome/SectionLabel.svelte';
+	import ConnectServer from './ConnectServer.svelte';
 	import { countLine, firstOpen, TRAIL, type StartView, type StepId } from '$lib/library/start';
 	import { trail } from '$lib/start-trail.svelte';
 	import { send } from '$lib/app/bridge';
@@ -94,6 +95,7 @@
 				</div>
 				<div class="meta">{m.local_reads_meta()}</div>
 			</div>
+			<ConnectServer edition="local" />
 		</div>
 		<div class="col computer">
 			<SectionLabel index={2} text={m.local_computer_label()}>

@@ -70,6 +70,8 @@ export type StartFacts = {
 	 * see. Not one ADD made: that's 06's, and would tick 03 for nothing.
 	 */
 	series: number;
+	/** Servers of the reader's own (OPDS) added: either this or a folder ticks 01. */
+	servers: number;
 	/** Phones paired over Wi-Fi, and phones or tablets that have checked in at all. */
 	phones: number;
 	/** Browsing records: series opened from a source and read or watched there, not added. */
@@ -163,7 +165,7 @@ function doneOf(f: StartFacts): Record<StepId, boolean> {
 	return {
 		repo: f.repositories > 0,
 		ext: f.installed > 0,
-		library: f.series > 0,
+		library: f.series > 0 || f.servers > 0,
 		phone: f.phones > 0,
 		find: f.records > 0 || add,
 		add,
@@ -380,7 +382,10 @@ function metaOf(
 		return {
 			repo: () => m.start_meta_done_repo({ count: f.repositories, n: num(f.repositories) }),
 			ext: () => m.start_meta_done_ext({ count: f.installed, n: num(f.installed) }),
-			library: () => m.start_meta_done_library({ count: f.series, n: num(f.series) }),
+			library: () =>
+				f.series === 0 && f.servers > 0
+					? m.opds_start_meta_done({ count: f.servers, n: num(f.servers) })
+					: m.start_meta_done_library({ count: f.series, n: num(f.series) }),
 			phone: m.start_meta_done_phone,
 			find: () =>
 				f.records > 0

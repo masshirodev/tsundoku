@@ -20,7 +20,7 @@ const sourceTabs = (page: Page) => page.getByRole('navigation', { name: 'Sources
 
 /**
  * Unpins every source BROWSE lists as pinned, by its own PIN cells. A pinned
- * source shows twice (01 — PINNED and its kind's section), so the count is
+ * source shows twice (02 — PINNED and its kind's section), so the count is
  * read again after each press rather than counted down.
  */
 async function unpinEvery(page: Page) {
@@ -38,22 +38,22 @@ test.afterEach(async ({ page }) => {
 	await unpinEvery(page);
 });
 
-test('PIN on BROWSE: 01 — PINNED, and a search asks the pinned, the rest on ASK THEM', async ({
+test('PIN on BROWSE: 02 — PINNED, and a search asks the pinned, the rest on ASK THEM', async ({
 	page
 }) => {
 	await unpinEvery(page);
 	await page.goto('/browse');
 	const pin = page.getByRole('button', { name: `Pin ${SOURCES.open.name}` }).first();
 	await pin.click();
-	// 01 — PINNED leads BROWSE, the source marked there and in its kind's section.
-	await expect(page.locator('.label').first()).toContainText('01 — PINNED');
-	await expect(page.locator('.label').first()).toContainText('A SEARCH ASKS THESE · 1');
+	// 02 — PINNED leads the sources, under YOUR SERVERS, the source marked there and in its kind's section.
+	await expect(page.locator('.label').nth(1)).toContainText('02 — PINNED');
+	await expect(page.locator('.label').nth(1)).toContainText('A SEARCH ASKS THESE · 1');
 	// Every copy of its row is marked: PINNED's, its kind's, and RECENT's when
 	// an earlier case browsed it.
 	await expect(
 		page
 			.locator('.rows')
-			.first()
+			.nth(1)
 			.getByRole('button', { name: `Pinned ${SOURCES.open.name}` })
 	).toBeVisible();
 	await expect(page.getByRole('button', { name: `Pin ${SOURCES.open.name}` })).toHaveCount(0);

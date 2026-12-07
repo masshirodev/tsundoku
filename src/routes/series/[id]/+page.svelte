@@ -63,6 +63,7 @@
 	import type { UnlinkFacts } from '$lib/server/catalogue';
 	import type { PendingFailed, Refusal } from '$lib/server/dupes';
 	import { withParam, readHref } from '$lib/library/links';
+	import OpdsStrip from './OpdsStrip.svelte';
 	import {
 		BAND_SHELVES,
 		SHELF_KEY,
@@ -349,8 +350,26 @@
 	let anchor = $state<number | null>(null);
 	let rangeArmed = $state(false);
 
+	/**
+	 * A book its server sends only whole: its download starts, and the
+	 * download's page opens the reader once it is kept (doc/OPDS.md, "A book
+	 * sent whole").
+	 */
+	async function keepThenOpen(id: number) {
+		const body = new FormData();
+		body.set('entry', String(id));
+		await fetch('?/opdsKeepOne', {
+			method: 'POST',
+			body,
+			headers: { 'x-sveltekit-action': 'true' }
+		});
+		await goto(resolve('/read/[entry]/download', { entry: String(id) }));
+	}
+
 	function onrow(e: SeriesEntry) {
 		// A tap on a chapter reads it; while selecting, it selects.
+		if (!selecting && !e.available && data.opds?.files.includes(e.id))
+			return void keepThenOpen(e.id);
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- readHref() resolves
 		if (!selecting) return void goto(readHref(e.id));
 		if (rangeArmed && anchor !== null) {
@@ -1310,6 +1329,7 @@
 					ongroup={(b) => (groupingForm = b)}
 				/>
 			{:else}
+				{#if data.opds}<OpdsStrip opds={data.opds} keeping={data.opdsKeep} />{/if}
 				<EntryList
 					{series}
 					{selecting}
@@ -1323,7 +1343,7 @@
 					onlong={markThrough}
 					downloads={dlStates}
 					{canDownload}
-					readOnline={!!dlStates}
+					readOnline={!!dlStates || !!data.opds?.server}
 					otherForms={data.otherForms?.rows ?? null}
 					ongroup={(b) => (groupingForm = b)}
 				/>

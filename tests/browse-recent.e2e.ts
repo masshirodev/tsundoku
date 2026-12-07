@@ -14,7 +14,7 @@ import { resetEngine, SOURCES } from './browse-world';
 const OPEN = `/browse/${SOURCES.open.id}`;
 const KEY = 'tsundoku:browse-recent';
 
-const toggle = (page: Page) => page.getByRole('button', { name: /^01 — RECENT/ });
+const toggle = (page: Page) => page.getByRole('button', { name: /^02 — RECENT/ });
 const recentRows = (page: Page) => page.locator('#browse-recent');
 /** What the label's right half shows (both words are in the markup; the fold shows one pair). */
 const shown = (page: Page) => toggle(page).locator('.right > span:visible');
@@ -45,7 +45,7 @@ test('RECENT folds, stays folded across a reload, and unfolds', async ({ page })
 	await expect(toggle(page)).not.toHaveAccessibleName(/HIDE|LAST BROWSED/);
 	expect(await stored(page)).toBe('folded');
 	// The sections after it keep their numbers.
-	await expect(page.locator('.screen > .label').nth(1)).toContainText('02 — MANGA');
+	await expect(page.locator('.screen > .label').nth(2)).toContainText('03 — MANGA');
 
 	await page.reload();
 	await expect(recentRows(page)).toBeHidden();
@@ -137,7 +137,7 @@ test('another tab’s fold is not undone by this one’s stale mark', async ({ p
 	await other.close();
 	// This document's head marked it folded; arriving at BROWSE again inside
 	// it (no document load, so the mark stays) reads the word, not the mark.
-	await page.locator('.rows').nth(1).locator('.row', { hasText: 'Open Source' }).click();
+	await page.locator('.rows').nth(2).locator('.row', { hasText: 'Open Source' }).click();
 	await expect(page).toHaveURL(new RegExp(`${OPEN}$`));
 	await page.getByRole('link', { name: 'Back to BROWSE' }).click();
 	await expect(page).toHaveURL(/\/browse$/);
