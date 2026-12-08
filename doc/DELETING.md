@@ -69,7 +69,8 @@ A hidden series is only deleted with reveal on, as it's only seen then.
    ([`SYNC.md`](SYNC.md)), so without it the next scan or sync would bring it
    back. The importer passes by anything buried (`writeSeries`), a deleted
    book inside a series too. A chapter whose file another series still reads
-   isn't buried: it isn't gone.
+   isn't buried: it isn't gone. Only an ADD the reader presses lifts one
+   ("Adding it back", below).
 
 4. **Highlights are kept** ([`HIGHLIGHTS.md`](HIGHLIGHTS.md)). A series or a
    book with highlights says so in its confirmation, **14 HIGHLIGHTS ARE
@@ -91,6 +92,45 @@ When the library folder is a Syncthing receive-only folder, a file moved out of
 it shows up as a local change. Leave it: **Revert Local Changes** would fetch
 it from the device again, if the device still has it.
 
+## Adding it back
+
+**An ADD the reader presses brings a deleted series back.** The tombstones are
+there so that a scan, a sync or a backup restore never brings back what the
+reader deleted; pressing ADD on its source's preview is the reader changing
+their mind, so it lifts them, and only those it needs: the series' origin key
+and the source URLs of the chapters it brings (`writeSeries`' `tombstones:
+'lift'`, in the write's own transaction; `src/lib/server/tombstones.ts`).
+Every other deleted series and book stays buried, and so do the deleted
+series' keys at any other source.
+
+| What                                                                         | The tombstones                                                                                                 |
+| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| A scan, a sync, a Mihon backup restore, FOLLOW                               | Honoured: the series is passed by, and so is a deleted chapter or book in a series that stayed.                |
+| + ADD TO LIBRARY on a preview (a source's, an OPDS server's), a BROWSE press | Lifted for that series and its chapters; it is written whole.                                                  |
+| A chapter read online from the preview, without ADD (OPDS's READ)            | Passed, not lifted: the browsing record is written whole, and a scan still passes the series by until its ADD. |
+| ADD on that browsing record (`keepOrPromote`)                                | Lifted for the record's key, its chapters' URLs and its grouped books' own keys (`liftSeries`).                |
+
+It comes back as a first ADD makes a series: every chapter NOT DOWNLOADED, unread,
+unrated, on no shelf, in no Work. A delete keeps none of that (above, "What a
+delete does"); the files are still in the trash, and putting them back is the
+by-hand undo below. **Highlights the delete kept rejoin it** by its key, as any
+re-add does ([`HIGHLIGHTS.md`](HIGHLIGHTS.md)). UNDO right after that ADD
+deletes it without a tombstone, as any UNDO of an ADD does, so it can be added
+again.
+
+A chapter's tombstone is its bare source URL, which two sources serving the same
+site (mirrors) share. Deleting at one buried the chapters' URLs at both, so
+adding the series from the other was refused as `its chapters are already in
+another series here` though no series held them: that was the owner's walk
+that found this. ADD now lifts those URLs too, and the first source's series
+key stays buried: an ADD lifts no other series' key, at its own source or
+another. An ADD is also found by its key alone, so chapters another live
+series holds are no refusal either ([`BROWSE.md`](BROWSE.md), "One series per
+source"): neither refusal is left.
+
+`tests/readd-db.spec.ts` (each row above, a Work's part, UNDO, highlights) and
+`tests/browse-readd.e2e.ts` (the walk on the preview, and through a record).
+
 ## Undoing one
 
 There's no UNDO in the app; that's what the confirmation is for. By hand:
@@ -102,6 +142,8 @@ mv "$TRASH_DIR/<time>/<path>" "$LIBRARY_ROOT/<path>"
 sqlite3 "$DATABASE_PATH" "DELETE FROM tombstones WHERE title = '<title>'"
 # 3. START SCAN (or wait for the sync timer)
 ```
+
+For a series from a source, ADD on its preview does step 2 itself.
 
 The reading log that went with it doesn't come back; Mihon's backup restores
 what it knows (read chapters, progress).

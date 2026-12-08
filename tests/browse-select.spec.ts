@@ -296,7 +296,7 @@ describe('the press', () => {
 		const reports: [string, string, boolean][] = [];
 		await runLanes(
 			[a, b, c],
-			async (t) => (t.id === c.id ? { status: 'failed', reason: 'deleted' } : added(1)),
+			async (t) => (t.id === c.id ? { status: 'failed', reason: 'gone' } : added(1)),
 			(t, answer, final) => reports.push([t.id, answer.status, final])
 		);
 		expect(most).toBe(1);
@@ -306,7 +306,7 @@ describe('the press', () => {
 		expect(asked.filter((id) => id === c.id)).toHaveLength(2);
 		// A failure that would answer the same is not asked again.
 		expect(reports.filter((r) => r[0] === c.id)).toEqual([[c.id, 'failed', true]]);
-		expect(retriable('deleted')).toBe(false);
+		expect(retriable('gone')).toBe(false);
 		expect(retriable('no-answer')).toBe(true);
 	});
 
@@ -544,7 +544,7 @@ describe('the selection in this tab', { timeout: 30_000 }, () => {
 			const reply = (v: unknown) => ({ ok: true, status: 200, json: async () => v });
 			if (path === '/api/browse/press') {
 				if (body.id.endsWith('flaky') && failOnce) {
-					return reply({ status: 'failed', reason: 'deleted' });
+					return reply({ status: 'failed', reason: 'gone' });
 				}
 				return reply(added(5));
 			}
@@ -556,7 +556,7 @@ describe('the selection in this tab', { timeout: 30_000 }, () => {
 		const run = new PressRun([flaky], 'none');
 		run.shelves = [{ id: 3, name: 'Tonight' }];
 		await run.go();
-		expect(run.items[0].answer).toEqual({ status: 'failed', reason: 'deleted' });
+		expect(run.items[0].answer).toEqual({ status: 'failed', reason: 'gone' });
 		failOnce = false;
 		run.retry();
 		await vi.waitFor(() => expect(run.items[0].answer?.status).toBe('added'));

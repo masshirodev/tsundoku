@@ -10,6 +10,7 @@ import { isUnder } from './paths.ts';
 import { SAMPLE_PREFIX } from './pages/sample.ts';
 import { dataPaths } from './data-dirs.ts';
 import { heldBy, heldByEntry, removeHighlightRows, unlinkCopies } from './highlights.ts';
+import { bury } from './tombstones.ts';
 
 /**
  * Deleting books and series (doc/DELETING.md). A delete does three things:
@@ -21,6 +22,7 @@ import { heldBy, heldByEntry, removeHighlightRows, unlinkCopies } from './highli
  * 3. a tombstone keeps it gone: the importers find things by their origin key
  *    and source URLs, and both stay in Mihon's backup and on the other
  *    devices, so without one the next scan or sync would bring it back.
+ *    Only an ADD the reader presses lifts it (tombstones.ts).
  *
  * Highlights are kept (doc/HIGHLIGHTS.md): migration 72's triggers mark
  * them ORPHAN as the rows go, whatever deletes them. DELETE THEM TOO
@@ -105,13 +107,6 @@ async function moveToTrash(files: string[], stamp: string): Promise<number> {
 		moved += 1;
 	}
 	return moved;
-}
-
-function bury(db: Database.Database, keys: string[], title: string, now: number) {
-	const put = db.prepare(
-		`INSERT OR REPLACE INTO tombstones (key, title, deleted_at) VALUES (?, ?, ?)`
-	);
-	for (const k of keys) if (k) put.run(k, title, now);
 }
 
 const stampOf = (now: number) => new Date(now).toISOString().replace(/[:.]/g, '-');

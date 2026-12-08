@@ -220,6 +220,25 @@ describe('ADD and reading page by page', () => {
 		expect(library.seriesOfFeed(v, href)).toEqual({ id, inLibrary: true });
 	});
 
+	it('adds a deleted series back on ADD, and lifts its tombstones (doc/DELETING.md)', async () => {
+		const { deleteSeries } = await import('$lib/server/delete');
+		const v = await added(kavita);
+		const href = `${kavita.url}/x/series-s2`;
+		const feed = await client.feedOf(v, href);
+		const first = library.addSeries(v, href, feed);
+		await deleteSeries([first], true);
+		const key = library.seriesKey(v, href);
+		const buried = () => !!getDb().prepare(`SELECT 1 FROM tombstones WHERE key = ?`).get(key);
+		expect(buried()).toBe(true);
+		// READ before ADD writes the record past them, and leaves them.
+		const record = library.addSeries(v, href, feed, { browsing: true });
+		expect(library.seriesOfFeed(v, href)).toEqual({ id: record, inLibrary: false });
+		expect(buried()).toBe(true);
+		expect(library.addSeries(v, href, feed)).toBe(record);
+		expect(library.seriesOfFeed(v, href)).toEqual({ id: record, inLibrary: true });
+		expect(buried()).toBe(false);
+	});
+
 	it('makes a book whose series the feed doesn’t name a series of its own', async () => {
 		const v = await added(kavita);
 		const href = `${kavita.url}/x/latest`;

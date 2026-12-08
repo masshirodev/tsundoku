@@ -183,23 +183,26 @@ export function addSeries(
 	const held = seriesHolding(plan.originKey, db);
 	const rootId = ensureNamedRoot(db, 'OPDS', join(dataPaths().library, 'OPDS'), false);
 	// Written whether or not it was here: a book the server added since is
-	// added to the series, as a source's REFRESH adds chapters.
+	// added to the series, as a source's REFRESH adds chapters. Asked for by
+	// the reader: ADD lifts what a DELETE of it buried, READ passes it, and it
+	// is found by its key alone (doc/DELETING.md, "Adding it back").
 	writeSeries(
 		plan,
-		{ rootId, jobId: null, now, browsing: opts.browsing ?? false, markMissing: false },
+		{
+			rootId,
+			jobId: null,
+			now,
+			browsing: opts.browsing ?? false,
+			markMissing: false,
+			asked: opts.browsing ? 'browse' : 'add'
+		},
 		db
 	);
 	const row = db
 		.prepare(`SELECT id, in_library FROM series WHERE origin_key = ?`)
 		.get(plan.originKey) as { id: number; in_library: number } | undefined;
-	if (!row) {
-		const buried = db.prepare(`SELECT 1 FROM tombstones WHERE key = ?`).get(plan.originKey);
-		throw new AddRefused(
-			buried
-				? 'that series was deleted here once, and stays gone'
-				: 'its books are already in another series here'
-		);
-	}
+	// An asked write always leaves a row: none is a broken invariant.
+	if (!row) throw new AddRefused('it couldn’t be added');
 	if (held) keepOrPromote(held, opts.browsing ?? false, now, db);
 	else if (!opts.browsing) {
 		db.prepare(`UPDATE series SET arrived_at = ? WHERE id = ?`).run(now, row.id);

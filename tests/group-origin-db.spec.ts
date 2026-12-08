@@ -882,16 +882,20 @@ describe('every other reader of a key', () => {
 		expect(flags.hiddenByKey(one.key)).toEqual({ id: seriesId, hidden: true });
 	});
 
-	it('deleting a group buries each book’s key: neither comes back by ADD', async () => {
+	it('deleting a group buries each book’s key, and ADD brings back that book alone', async () => {
 		const { seriesId, one, two } = await pair();
 		await deleteSeries([seriesId], true, deps.now());
-		for (const o of [one, two]) {
-			expect(db.prepare(`SELECT 1 FROM tombstones WHERE key = ?`).get(o.key)).toBeTruthy();
-			await expect(
-				engine.addToLibrary(engine.sourceMangaId(NH.id, o.url), deps.now())
-			).rejects.toThrow(/deleted here/);
-		}
+		const buried = (key: string) => !!db.prepare(`SELECT 1 FROM tombstones WHERE key = ?`).get(key);
+		expect(buried(one.key) && buried(two.key)).toBe(true);
 		expect(db.prepare(`SELECT COUNT(*) AS n FROM entry_origins`).get()).toEqual({ n: 0 });
+		// The reader changing their mind about one book (doc/DELETING.md, "Adding it back"):
+		// it comes back as a series of its own, and the other stays deleted.
+		const back = await engine.addToLibrary(engine.sourceMangaId(NH.id, one.url), deps.now());
+		expect(db.prepare(`SELECT origin_key FROM series WHERE id = ?`).get(back)).toEqual({
+			origin_key: one.key
+		});
+		expect(buried(one.key)).toBe(false);
+		expect(buried(two.key)).toBe(true);
 	});
 
 	it('deleting one book of a group buries that book’s key alone', async () => {

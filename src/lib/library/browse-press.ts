@@ -15,7 +15,7 @@ import { sourcesOf, type Tick, type TickSource } from './browse-select.ts';
 export type Which = 'none' | 'first' | 'all';
 
 /** Why a series was not added, in a word the band can say. */
-export type FailReason = 'refused' | 'no-answer' | 'gone' | 'deleted' | 'clash' | 'failed';
+export type FailReason = 'refused' | 'no-answer' | 'gone' | 'failed';
 
 /** What the server answered for one series (`pressOne`). */
 export type PressAnswer =
@@ -40,16 +40,16 @@ export const FAIL_WORDS: Record<FailReason, string> = {
 	refused: 'REFUSED',
 	'no-answer': 'DID NOT ANSWER',
 	gone: 'IS NOT AT ITS SOURCE',
-	deleted: 'WAS DELETED HERE ONCE',
-	clash: 'IS ANOTHER SERIES HERE',
 	failed: 'FAILED'
 };
 
 /**
  * Asked once more at the end of its lane:
- * a refusal or no answer may be a moment's. A series deleted here once, whose
- * chapters are another series', or that its source no longer has would answer
- * the same again, so it is not asked twice.
+ * a refusal or no answer may be a moment's. A series its source no longer
+ * has would answer the same again, so it is not asked twice. Neither a series
+ * deleted here nor one whose title or chapters another source's series has is
+ * a reason: the press is an ADD, which adds both (doc/DELETING.md, "Adding it
+ * back"; doc/BROWSE.md, "One series per source").
  */
 export const retriable = (r: FailReason) => r === 'refused' || r === 'no-answer' || r === 'failed';
 

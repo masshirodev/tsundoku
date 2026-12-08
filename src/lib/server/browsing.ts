@@ -3,6 +3,7 @@ import { getDb } from './db.ts';
 import { forgetSourceUse } from './library-sources.ts';
 import { hideIfAddedHidden } from './engine/source-flags.ts';
 import { KEEP_DAYS } from '../library/keep.ts';
+import { liftSeries } from './tombstones.ts';
 
 /**
  * Browsing records, past their first open (doc/READING-ONLINE.md):
@@ -149,9 +150,14 @@ export function keepOrPromote(
 	if (s.in_library === 0) {
 		if (browsing) touchRecord(s.id, now, db);
 		else {
-			db.prepare(
-				`UPDATE series SET in_library = 1, browsed_at = NULL, pruned_at = NULL, added_at = ?, arrived_at = ? WHERE id = ?`
-			).run(now, now, s.id);
+			db.transaction(() => {
+				db.prepare(
+					`UPDATE series SET in_library = 1, browsed_at = NULL, pruned_at = NULL, added_at = ?, arrived_at = ? WHERE id = ?`
+				).run(now, now, s.id);
+				// A record opened past a DELETE's tombstones (writeSeries' `asked: 'browse'`):
+				// ADD is the reader changing their mind, so they go now (doc/DELETING.md).
+				liftSeries(db, s.id);
+			})();
 			// ADD from a source that adds hidden: it starts hidden.
 			hideIfAddedHidden(s.id, db);
 			forgetSourceUse();

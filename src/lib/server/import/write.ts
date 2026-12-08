@@ -9,6 +9,7 @@ import type { PlannedEntry, PlannedSeries } from '../../import/plan.ts';
 import { adoptFolder, adoptFormer, adoptNamed, folderSourceId, type Dropped } from './fold.ts';
 import { hideIfAddedHidden, sourceFlags } from '../engine/source-flags.ts';
 import { sourceKindOfKey } from '../engine/source-kind.ts';
+import { buriedTest, lift } from '../tombstones.ts';
 
 /**
  * The one writer every importer uses (doc/IMPORT-MIHON.md, doc/IMPORT-HENTOID.md):
@@ -128,13 +129,36 @@ export function writeSeries(
 		 * themselves, after their own reads.
 		 */
 		addedHidden?: boolean;
+		/**
+		 * The reader asked for this series by its key, from its source's
+		 * preview: `add` is ADD TO LIBRARY, `browse` a chapter opened online
+		 * without it. Unset, every importer's write.
+		 *
+		 * - Deletes (doc/DELETING.md, "Adding it back"): an importer passes by a
+		 *   deleted series, and by its deleted chapters or books. `add` lifts
+		 *   the tombstones of this key and of the planned chapters' URLs, in
+		 *   this write's transaction; `browse` writes the record past them and
+		 *   leaves them, so a scan still passes the series by until its ADD.
+		 * - Identity (doc/BROWSE.md, "One series per source"): the series is
+		 *   found by its key only. An importer also follows a key a MOVE left
+		 *   and chapter URLs another series holds; a series asked for at one
+		 *   source is never written into another source's series, so the same
+		 *   title added from three sources is three series.
+		 */
+		asked?: 'add' | 'browse';
 	},
 	db: Database.Database = getDb()
 ): WriteResult {
+	const asked = opts.asked !== undefined;
+	if (opts.asked === 'add')
+		return db.transaction((): WriteResult => {
+			lift(db, [s.originKey, ...s.entries.map((e) => e.sourceUrl)]);
+			// Lifted: the rest is a write past no tombstones, as `browse`'s is.
+			return writeSeries(s, { ...opts, asked: 'browse' }, db);
+		})();
 	// Deleted by the reader (doc/DELETING.md): passed by, and so are its deleted
 	// chapters or books, however many backups and devices still carry them.
-	const buried = db.prepare(`SELECT 1 FROM tombstones WHERE key = ?`);
-	const gone = (key: string) => key !== '' && !!buried.get(key);
+	const gone = asked ? () => false : buriedTest(db);
 	if (gone(s.originKey)) return { created: false, entriesAdded: 0, filesAttached: 0 };
 	if (s.entries.some((e) => gone(e.sourceUrl))) {
 		s = { ...s, entries: s.entries.filter((e) => !gone(e.sourceUrl)) };
@@ -155,7 +179,7 @@ export function writeSeries(
 			// series somehow list one key, the most recent move away wins: a key
 			// has one series that left it last.
 			let leftKey = false;
-			if (seriesId === null) {
+			if (seriesId === null && !asked) {
 				const former = db
 					.prepare(
 						`SELECT series_id AS id FROM series_former_keys WHERE origin_key = ?
@@ -181,7 +205,7 @@ export function writeSeries(
 			// Grouped since the last scan: the entries are in another series, in
 			// this source or another -- a Hentoid book grouped with another
 			// root's is in a series of that root (doc/BOOKS.md).
-			if (seriesId === null) {
+			if (seriesId === null && !asked) {
 				const moved = s.entries
 					.filter((e) => e.sourceUrl !== '')
 					.map(

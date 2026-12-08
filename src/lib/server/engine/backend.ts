@@ -696,17 +696,14 @@ export async function addToLibrary(
 		m.cover && engineUrl
 			? `${engineUrl}${m.cover.replace('/api/downloads/engine-image/', '/image/')}`
 			: undefined;
-	writeSeries(plan, { rootId, jobId: null, now, browsing });
+	// The reader asked for this series by name: ADD lifts what a DELETE of it
+	// buried, and an online read passes it (doc/DELETING.md, "Adding it back").
+	writeSeries(plan, { rootId, jobId: null, now, browsing, asked: browsing ? 'browse' : 'add' });
 	const row = db().prepare(`SELECT id FROM series WHERE origin_key = ?`).get(key) as
 		{ id: number } | undefined;
-	if (!row) {
-		const buried = db().prepare(`SELECT 1 FROM tombstones WHERE key = ?`).get(key);
-		throw new AddError(
-			buried
-				? 'that series was deleted here once, and stays gone'
-				: 'its chapters are already in another series here'
-		);
-	}
+	// An asked write is found by its key alone and passes every tombstone, so
+	// it always leaves a row: none is a broken invariant, not a reason to give.
+	if (!row) throw new AddError('it couldn’t be added');
 	if (!browsing) {
 		db().prepare(`UPDATE series SET arrived_at = ? WHERE id = ?`).run(now, row.id);
 		// ADD from a source that adds hidden: it starts hidden.

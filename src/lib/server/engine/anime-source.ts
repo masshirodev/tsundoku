@@ -197,15 +197,11 @@ async function writeAnime(
 	// under Movies/, is scanned by the root that holds the series.
 	const st = storageOf(sourceKindOfKey(key, db) ?? plan.kind);
 	const rootId = ensureNamedRoot(db, st.folder, join(libraryRoot(), st.folder), false);
-	writeSeries(plan, { rootId, jobId: null, now, browsing });
+	// ADD lifts what a DELETE buried; an online watch passes it (doc/DELETING.md).
+	writeSeries(plan, { rootId, jobId: null, now, browsing, asked: browsing ? 'browse' : 'add' });
 	const row = db.prepare(`SELECT id FROM series WHERE origin_key = ?`).get(key) as
 		{ id: number } | undefined;
-	if (!row) {
-		const buried = db.prepare(`SELECT 1 FROM tombstones WHERE key = ?`).get(key);
-		throw new AddError(
-			buried ? 'that anime was deleted here once, and stays gone' : 'it couldn’t be added'
-		);
-	}
+	if (!row) throw new AddError('it couldn’t be added');
 	if (!browsing) forgetSourceUse();
 	void refreshCovers({ ids: [row.id], remote: true });
 	return row.id;

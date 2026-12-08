@@ -285,6 +285,29 @@ titled so and another only was, the titled one's source is named. Anything
 else opens the source's preview (`/downloads/source/<manga>?from=<this
 page>`), whose back cell then says BROWSE and returns here.
 
+### One series per source
+
+**ADD adds the series at the source it was pressed at, as a series of its
+own.** The same title added from three sources is three series in the library,
+each with its own chapters, read marks and downloads; SAME TITLE (above) only
+says so, and joining them as editions of one is a later card's (c1228). A
+series asked for from a preview (ADD, a BROWSE press, a chapter opened online)
+is found by its key alone (`writeSeries`' `asked`, `src/lib/server/import/write.ts`):
+
+- not by a key a MOVE left (`series_former_keys`), which an importer follows
+  because a Mihon backup still names the old source ([`MOVE.md`](MOVE.md)):
+  the series moved away is one series, and ADD at the old source is another;
+- not by chapter URLs another series holds, which an importer follows for a
+  book grouped since the last scan ([`BOOKS.md`](BOOKS.md)): two sources
+  serving one site's paths (mirrors) list the same URLs.
+
+A download folder of that same source is still adopted (`adoptFolder`, the
+importer's own rule: same source, same title), since it is the same series.
+ADD again at a source that has the series opens it, never a second one. A
+series deleted here comes back the same way ([`DELETING.md`](DELETING.md),
+"Adding it back"). `tests/readd-db.spec.ts` and `tests/browse-readd.e2e.ts`
+add one title from three sources.
+
 ### The add replaces the preview
 
 **+ ADD TO LIBRARY and ADD AND DOWNLOAD end the preview, so they take its
@@ -659,9 +682,11 @@ QUEUED · DOWNLOADING ISN’T ANSWERING`.
 
 A failed series is asked **once more at the end of its lane**, then left NOT
 ADDED with its reason in a word (`REFUSED`, `DID NOT ANSWER`, `IS NOT AT ITS
-SOURCE`, `WAS DELETED HERE ONCE`, `IS ANOTHER SERIES HERE`, `FAILED`). A series
-deleted here once, one whose chapters are another series', or one its source
-does not have would answer the same again, so it is not asked twice. **One
+SOURCE`, `FAILED`). A series its source does not have would answer the same
+again, so it is not asked twice. A series deleted here, or one another
+source's series shares a title or chapters with, is no reason: the press is an
+ADD, which adds both ([`DELETING.md`](DELETING.md), "Adding it back"; "One
+series per source", above). **One
 press at a time**: while a run is adding, ticking goes on but the bulk bar's
 cells wait (`ONE PRESS AT A TIME · THE BAND SAYS WHEN IT ENDS`), since the band
 holds one run and a second would replace its band and take its UNDO away.

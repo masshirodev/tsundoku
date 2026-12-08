@@ -88,9 +88,11 @@ their own: browse's first ADD of a series never seen (`addToLibrary`,
 `anime-source.ts`), and the books' new series (`books.ts`): each is an INSERT
 with `in_library = 1` and a key, which is the case `highlights_series_back`
 fires on. A browsing record (`in_library = 0`) never re-resolves; its ADD does.
-And a series deleted by `deleteSeries` is tombstoned
-([`DELETING.md`](DELETING.md)), so nothing in the app adds it again until its
-tombstone goes: its highlights stay ORPHAN.
+A series deleted by `deleteSeries` is tombstoned
+([`DELETING.md`](DELETING.md)), so no scan or restore adds it again and its
+highlights stay ORPHAN; an ADD the reader presses lifts the tombstones
+(DELETING.md, "Adding it back"), and they rejoin the series it makes
+(`tests/readd-db.spec.ts`).
 
 The import's fold reaches highlights because their columns are named
 `series_id` and `entry_id`, as every table its sweep re-points (`tablesWith`,

@@ -156,10 +156,13 @@ describe('one series of a press', () => {
 		db.prepare(`INSERT INTO tombstones (key, title, deleted_at) VALUES (?, 'x', 1)`).run(
 			`mihon:${OPEN}:/m/buried`
 		);
-		expect(await press.pressOne(result(OPEN, '/m/buried'), 'none', false)).toEqual({
-			status: 'failed',
-			reason: 'deleted'
+		// Deleted here once is no reason: a press is an ADD, and brings it back.
+		expect(await press.pressOne(result(OPEN, '/m/buried'), 'none', false)).toMatchObject({
+			status: 'added'
 		});
+		expect(
+			db.prepare(`SELECT 1 FROM tombstones WHERE key = ?`).get(`mihon:${OPEN}:/m/buried`)
+		).toBeUndefined();
 		expect(await press.pressOne(result(OPEN, '/m/vanished'), 'none', false)).toEqual({
 			status: 'failed',
 			reason: 'gone'

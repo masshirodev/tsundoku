@@ -182,6 +182,11 @@ never makes a twin — whichever move it names, not only the last.
 the table is the record. If two series somehow both list a key, the most
 recent `left_at` wins: a key has one series that left it last.
 
+**ADD at the source a series left is not a backup.** The old source's preview
+offers + ADD TO LIBRARY (the key is no series' now), and pressing it makes a
+series of that source, beside the one that moved away: an ADD is found by its
+key alone ([`BROWSE.md`](BROWSE.md), "One series per source").
+
 The chapters it plans still name the old source's URLs. Each matched entry keeps
 the address it had in `entry_former_urls` as well as `former_url`, so after
 A → B → C an entry still answers to A's address and the writer updates it rather

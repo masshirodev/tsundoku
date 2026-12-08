@@ -48,8 +48,6 @@ function reasonOf(e: unknown): FailReason {
 	}
 	if (e instanceof AddError || e instanceof NovelAddError) {
 		const m = (e as Error).message;
-		if (/deleted here once/.test(m)) return 'deleted';
-		if (/another series here/.test(m)) return 'clash';
 		if (/isn’t at its source/.test(m)) return 'gone';
 		return 'failed';
 	}

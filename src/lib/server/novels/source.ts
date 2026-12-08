@@ -412,15 +412,11 @@ export async function addNovel(id: string, now = Date.now(), browsing = false): 
 	const plan = planNovel({ ...n, path: ref.path }, { plugin: p.id, name: p.name }, now);
 	plan.coverUrl = await publicCover(n.cover);
 	const rootId = ensureNamedRoot(db, 'Library', novelRoot(), false);
-	writeSeries(plan, { rootId, jobId: null, now, browsing });
+	// ADD lifts what a DELETE buried; an online read passes it (doc/DELETING.md).
+	writeSeries(plan, { rootId, jobId: null, now, browsing, asked: browsing ? 'browse' : 'add' });
 	const row = db.prepare(`SELECT id FROM series WHERE origin_key = ?`).get(key) as
 		{ id: number } | undefined;
-	if (!row) {
-		const buried = db.prepare(`SELECT 1 FROM tombstones WHERE key = ?`).get(key);
-		throw new NovelAddError(
-			buried ? 'that novel was deleted here once, and stays gone' : 'it couldn’t be added'
-		);
-	}
+	if (!row) throw new NovelAddError('it couldn’t be added');
 	if (!browsing) {
 		db.prepare(`UPDATE series SET arrived_at = ? WHERE id = ?`).run(now, row.id);
 		// ADD from a source that adds hidden: it starts hidden.
