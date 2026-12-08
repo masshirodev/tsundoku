@@ -296,7 +296,9 @@ series moves to is a real choice. The language is the engine's
 **TRY AGAIN and TRY ALL AGAIN ask only the sources that failed**, one call each
 to `series/[id]/move/ask` (which answers only for a source MOVE asks for this
 series), and each answer joins the list as it would have. Without script they
-are links to the page, which asks every source again.
+are links to the page, whose listing asks again every source that did not
+answer (a failure is never kept: "Asked once, asked again", below) and takes
+the kept answers of the rest.
 
 **Beside the comparison only the list scrolls** (1024px and up): the page
 under the top bar is the viewport's height (`.frame`), so the search, OTHER
@@ -400,6 +402,40 @@ Every cover MOVE draws is made on the server as one of tsundoku's own routes
 can carry a `file:` URL. The series' own `cover` is a timestamp (`cover_at`),
 not an address, and is not sent to this page.
 
+### Asked once, asked again
+
+A source's answer to a query is kept for ten minutes, the promise itself
+(`keptSearch`, `src/lib/server/search-kept.ts`; [`DOWNLOADS.md`](DOWNLOADS.md),
+"One search, asked once"), and MOVE's asks go through it like SEARCH THE
+SOURCES'. Who is asking decides whether the kept answer will do
+(`askOne`'s `fresh`, `series/[id]/move/access.server.ts`):
+
+- **The listing shares.** Opening MOVE, reopening it, or a reload within the
+  ten minutes is answered from what a search or an earlier listing kept for
+  the same words, and a listing that opens while another is still asking
+  waits on that call rather than starting its own. MOVE asks every installed
+  source of the medium, and in the web edition each is seconds of Java, one
+  call at a time; the reader who searched a title under SEARCH THE SOURCES and
+  then opens its MOVE has just had those answers. An answer up to ten minutes
+  old is a fair account of where a series lives, and a source that has
+  changed since is one search away (change the words, or wait).
+- **TRY AGAIN and TRY ALL AGAIN ask afresh** (`series/[id]/move/ask` passes
+  `fresh`): the reader asked that source again, so neither the kept answer
+  nor a call still in flight for someone else is it. The fresh answer is the
+  one kept for the next listing. Before this, the ask route took the kept
+  path, and a re-ask that met a kept or in-flight answer never reached the
+  source.
+- **A failure is never kept.** A source that did not answer is asked again by
+  the next listing, so a kept answer can never show a source as answered that
+  failed since it was kept, and a TRY AGAIN that fails again leaves nothing
+  behind (the answer it replaced is gone too).
+
+What this means for a test: in one server, a second case searching the same
+words gets the first case's answers. A case that counts what the listing asks,
+or makes a source fail on it, searches words of its own
+(`tests/browse-move-pick.e2e.ts`' `ownWords`, `tests/browse-move.e2e.ts`'
+`failedFold`).
+
 ### Hidden series
 
 With reveal off the move page answers 404, as the series does. Inside reveal it
@@ -473,6 +509,11 @@ checks the copy, the current-one rule, and the cascade.
   another series' and another source's picks dropping nothing, the same pick
   twice, a newer pick itself aborted, an ask with no signal, TRY AGAIN after a
   `DROPPED`, and a slow source's late answer.
+- `tests/move-ask.spec.ts` — who is asked afresh, over the real `keptSearch`:
+  a second listing answered from what was kept, TRY AGAIN (the `ask` route)
+  asking again and keeping its answer, TRY AGAIN not joining a listing's call
+  in flight, a failure never kept, a TRY AGAIN that fails again leaving nothing
+  kept, and the route refusing a source MOVE doesn't ask.
 - `tests/move-rung57-db.spec.ts` — migration 57 on a file.
 - `tests/move-rung58-db.spec.ts` — migration 58 on a file: the copy, the
   current-one rule, the cascade.

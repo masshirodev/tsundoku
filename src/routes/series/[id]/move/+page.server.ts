@@ -21,6 +21,7 @@ import { isDownloadsError } from '$lib/server/downloads';
  * Each source's answer as a Settled (never rejecting), streamed with script;
  * without it the server waits for every source (as the download search
  * does). A site behind a browser check takes 20–45 s on a first call.
+ * The listing shares the answers kept for these words (`askOne`'s `fresh`).
  */
 async function groups(
 	asked: { id: string; name: string; lang: string }[],
@@ -28,7 +29,7 @@ async function groups(
 	reveal: boolean,
 	script: boolean
 ) {
-	const all = asked.map((s) => ({ ...s, hits: askOne(s.id, q, reveal) }));
+	const all = asked.map((s) => ({ ...s, hits: askOne(s.id, q, reveal, false) }));
 	if (script) return all;
 	return Promise.all(all.map(async (g) => ({ ...g, hits: await g.hits })));
 }

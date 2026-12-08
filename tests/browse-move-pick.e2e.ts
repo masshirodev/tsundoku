@@ -298,6 +298,16 @@ async function open(page: Page, query = '', waitUntil: 'load' | 'commit' = 'load
 	if (waitUntil === 'load') await hydrated(page);
 }
 
+/**
+ * A query of the case's own, for a case that counts or steers what the
+ * listing asks. The listing shares the answers kept for its words for ten
+ * minutes (doc/MOVE.md, "Asked once, asked again"), and every case here
+ * searches the series' title against one server, so under the title an
+ * earlier case's answers are what the listing shows and nothing is asked.
+ * The fake engine answers any words the same.
+ */
+const ownWords = () => `?q=${encodeURIComponent(`${SERIES_TITLE} ${Date.now().toString(36)}`)}`;
+
 const searches = () => state.calls.filter((c) => c.method === 'getSearchManga');
 const heads = (page: Page) => page.locator('.scroll > .ghead').allTextContents();
 const settledList = (page: Page) => expect(page.locator('.scroll .asking')).toHaveCount(0);
@@ -356,7 +366,7 @@ test('the matches come first, each source with its language, and the empty and t
 test('TRY ALL AGAIN asks only the sources that did not answer, and TRY AGAIN only its own', async ({
 	page
 }) => {
-	await open(page);
+	await open(page, ownWords());
 	await settledList(page);
 	expect(searches()).toHaveLength(7);
 	state.calls = [];
@@ -389,7 +399,7 @@ test('a source that answers late joins below, and the hit under the pointer stay
 	// `vite preview`, which gzips every response whole, so a streamed page
 	// arrives at once. TRY AGAIN's answer comes the same way as the list's.)
 	state.failNext.add(LATE);
-	await open(page);
+	await open(page, ownWords());
 	await settledList(page);
 	const failed = page.locator('details.fold.unanswered');
 	await failed.locator('summary').click();
@@ -816,7 +826,9 @@ test('without script a pick is a page of its own, with its comparison', async ({
 		storageState: test.info().project.use.storageState
 	});
 	const page = await ctx.newPage();
-	await page.goto(`${base}/series/${seriesId}/move`);
+	// Its own words: DOWN SCANS fails only its first time, and an earlier case's
+	// second ask under the title kept its answer.
+	await page.goto(`${base}/series/${seriesId}/move${ownWords()}`);
 	await expect(page.locator('.lab')).toContainText('01 — 5 OF 7 SOURCES ANSWERED');
 	await expect(page.locator('details.fold.unanswered summary')).toContainText('2 DID NOT ANSWER');
 	await page.locator('a.cand', { hasText: CAND.b.title }).click();

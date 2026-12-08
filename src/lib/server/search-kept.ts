@@ -14,7 +14,8 @@
  * rather than starting its own. What is kept is the source's own answer, not
  * the hits made from it, so IN LIBRARY and SAME TITLE are worked out again
  * each time (an ADD in between shows). A failure is not kept: the next load
- * asks again. TRY AGAIN asks afresh (`fresh`), and its answer is the one kept.
+ * asks again. TRY AGAIN, here and on MOVE's page, asks afresh (`fresh`), and
+ * its answer is the one kept; MOVE's listing shares what is kept (doc/MOVE.md).
  * Nothing here is written to the library; a restart forgets it all.
  */
 

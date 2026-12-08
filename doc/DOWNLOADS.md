@@ -391,7 +391,9 @@ rather than search it, BROWSE ([`BROWSE.md`](BROWSE.md)).
   picked while ALL is still asking waits on ALL's call. What is kept is the
   source's own answer, not the hits: IN LIBRARY and SAME TITLE are worked out
   again on every load. A failure is not kept, so the next load asks again;
-  TRY AGAIN (`/downloads/search/ask`) asks afresh and keeps that answer. A
+  TRY AGAIN (`/downloads/search/ask`, and MOVE's `series/[id]/move/ask`)
+  asks afresh and keeps that answer; MOVE's listing shares the kept answers
+  ([`MOVE.md`](MOVE.md), "Asked once, asked again"). A
   reload within the ten minutes is answered from what is kept. Nothing is
   written to the library, and a restart forgets it all.
   `tests/browse-search-kinds.e2e.ts` counts the engine's calls: ALL, ANIME, a

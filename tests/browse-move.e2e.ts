@@ -281,22 +281,36 @@ test.describe('TRY AGAIN under a hovering pointer', () => {
 	void _b;
 	test.use({ ...desktop, viewport: { width: 1440, height: 900 } });
 
-	/** How many times the page asked the source for this series' own title. */
+	/**
+	 * The words this case searches: the series' title and a mark of its own.
+	 * The listing shares what a search kept for its words for ten minutes
+	 * (doc/MOVE.md, "Asked once, asked again"), and every spec in the browse
+	 * world searches this title against the same server, so under the bare
+	 * title the source's answer kept by an earlier case is what the listing
+	 * shows, engine down or not. The fake engine answers any words naming
+	 * Movenberg with the series' two entries.
+	 */
+	let words = TITLE;
+
+	/** How many times the page asked the source for this case's words. */
 	const asks = async () =>
-		(await engineCalls()).filter((c) => c.method === 'getSearchManga' && c.search === TITLE).length;
+		(await engineCalls()).filter((c) => c.method === 'getSearchManga' && c.search === words).length;
 
 	/**
 	 * The move page with its one source's search failed, drawn, and the engine
 	 * up and counting again: every call after this is the page's own.
 	 */
 	async function failedFold(page: Page) {
+		words = `${TITLE} ${Date.now().toString(36)}`;
 		await engineDown();
 		try {
 			await openSeries(page);
-			await page
+			const move = page
 				.getByRole('region', { name: 'About this series' })
-				.getByRole('link', { name: 'MOVE →' })
-				.click();
+				.getByRole('link', { name: 'MOVE →' });
+			const href = await move.getAttribute('href');
+			expect(href).toMatch(/\/series\/\d+\/move$/);
+			await page.goto(`${href}?q=${encodeURIComponent(words)}`);
 			await expect(page).toHaveURL(/\/series\/\d+\/move/);
 			const fold = page.locator('details.fold.unanswered');
 			await expect(fold.locator('summary')).toContainText('DID NOT ANSWER');

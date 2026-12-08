@@ -148,9 +148,19 @@ export async function inTurn<T>(
 	}
 }
 
-/** One source's answer to the query, as the list keeps it (never rejecting). */
-export const askOne = (sourceId: string, q: string, reveal: boolean) =>
-	searchSource(sourceId, q, reveal).then(
+/**
+ * One source's answer to the query, as the list keeps it (never rejecting).
+ *
+ * [fresh] says who is asking (doc/MOVE.md, "Asked once, asked again"). The
+ * page's listing shares the answer SEARCH THE SOURCES or an earlier listing
+ * kept for these words (search-kept.ts): every source of the medium is asked,
+ * and in the web edition each costs seconds. TRY AGAIN is the reader asking
+ * that source again, so it is fresh: never the kept answer, and never a call
+ * already in flight for someone else. A failure is never kept, so a source
+ * that did not answer is asked again by the next listing either way.
+ */
+export const askOne = (sourceId: string, q: string, reveal: boolean, fresh: boolean) =>
+	searchSource(sourceId, q, reveal, fresh).then(
 		(value): Settled<SearchHit[]> => ({ ok: true, value }),
 		(e): Settled<SearchHit[]> => ({ ok: false, error: (e as Error).message })
 	);
