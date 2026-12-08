@@ -4,7 +4,8 @@
 // test (or a console) reads; nothing is sent anywhere.
 //
 // Three kinds of record, each with `at`, ms since the page started:
-//   request  an app request, the service worker to the server and back: path, ms, status
+//   request  an app request, the service worker to the server and back: path, ms, status,
+//            and `waited` when the server worker held a picture back (web/request-lanes.js)
 //   call     a call into the engine: path, waited (in the queue), ran (in Java)
 //   site     one of the engine's fetches through the fetcher: host, path, ms, status, bytes
 

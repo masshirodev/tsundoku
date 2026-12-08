@@ -18,7 +18,13 @@ import {
 } from '$lib/web/relay';
 
 type Sent = {
-	data: { type: string; url?: string; method?: string; body?: ArrayBuffer | null };
+	data: {
+		type: string;
+		url?: string;
+		method?: string;
+		destination?: string;
+		body?: ArrayBuffer | null;
+	};
 	port?: MessagePort;
 };
 
@@ -74,6 +80,19 @@ describe('the relay', () => {
 		const res = await answer;
 		expect(res.status).toBe(201);
 		expect(await res.text()).toBe('from a');
+	});
+
+	it('says what the page asked for it as, so the server lets pages before pictures', async () => {
+		const a = windowClient('a');
+		const { r, leads } = world(a);
+		leads(a);
+		const img = new Request('https://t.test/api/browse/icon/x');
+		// A service worker's <img> request says "image"; a test's Request can't be made one.
+		Object.defineProperty(img, 'destination', { value: 'image' });
+		void r.send(img);
+		void r.send(new Request('https://t.test/browse/__data.json'));
+		await vi.waitFor(() => expect(requests(a)).toHaveLength(2));
+		expect(requests(a).map((s) => s.data.destination)).toEqual(['image', '']);
 	});
 
 	it('carries a write’s body', async () => {

@@ -219,7 +219,7 @@ function startServer() {
 	});
 	/** @type {Map<number, MessagePort>} */
 	const pending = new Map();
-	/** @type {Map<number, { path: string, sent: number, head?: number, status?: number }>} when each request left (and its head came back), for the timing log */
+	/** @type {Map<number, { path: string, sent: number, head?: number, status?: number, waited?: number }>} when each request left (and its head came back), for the timing log */
 	const sentAt = new Map();
 	let next = 1;
 	/** @type {(message: any, ports: readonly MessagePort[]) => void} */
@@ -244,6 +244,8 @@ function startServer() {
 			ms: Math.round(now - sent.sent),
 			// A streamed answer's head, when the page could start drawing.
 			...(sent.head ? { head: Math.round(sent.head - sent.sent) } : {}),
+			// Held in the server worker's picture lane (web/request-lanes.js).
+			...(sent.waited ? { waited: sent.waited } : {}),
 			status: status ?? sent.status
 		});
 	};
@@ -265,9 +267,10 @@ function startServer() {
 				// answer is passed on, so the next request carries it.
 				for (const c of data.setCookies ?? []) document.cookie = forDocument(c);
 				pending.get(data.id)?.postMessage(data, data.body ? [data.body] : []);
+				const sent = sentAt.get(data.id);
+				if (sent && data.waited) sent.waited = data.waited;
 				// A streamed body follows in pieces, passed on as they come.
 				if (data.stream) {
-					const sent = sentAt.get(data.id);
 					if (sent) Object.assign(sent, { head: performance.now(), status: data.status });
 				} else finish(data.id, data.status);
 			} else if (data.type === 'tsundoku-chunk') {

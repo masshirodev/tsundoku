@@ -98,7 +98,9 @@ A row asks for its icon only once it comes within 400px of the screen
 placeholder. A big repository lists 800 rows and more, and asking for every
 icon at once held up everything else the server answers: in the web edition
 the tab's own server took them in turn, and 150 icons kept a navigation, an
-INSTALL and SAVE A REPORT waiting half a minute and more (c1149).
+INSTALL and SAVE A REPORT waiting half a minute and more (c1149). The web edition's
+server also lets a page's own data through before pictures, at most four of
+which run at once (doc/WEB-EDITION.md, "Pages before pictures").
 
 **RECENT** is migration 42's `browse_recent` table, a row a source, moved to
 now on each visit to its page; a visit in incognito leaves nothing. Who may see

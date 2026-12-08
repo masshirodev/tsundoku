@@ -77,6 +77,48 @@ off part-way by the server ends in an error, and so does one whose tab is
 lost part-way, rather than hanging; the timing log ("Measuring") keeps both a
 streamed answer's head and its end.
 
+### Pages before pictures
+
+The server worker answers many requests at once, but they share one thread
+(an icon or a cover is fetched through the fetcher, then decoded and redrawn
+in the worker, `web/sharp.js`), one fetcher and one network. A screen asks for
+its pictures all together, and before c1149 they all started together: on
+2026-11-26 BROWSE › EXTENSIONS › AVAILABLE asked for about 150 extension icons
+at once, they finished together after about 27 s, and the list's own
+`__data.json` waited 15–25 s behind them. So the worker starts requests in two
+lanes (`web/request-lanes.js`):
+
+- **The page lane**: everything that is not a picture, a page's data, a form
+  action, an API call made with `fetch()`, a video's slice. It starts at once
+  and never waits.
+- **The picture lane**: a request the page made for a picture (the browser's
+  `destination` is `image`, which an `<img>` and a CSS background both are;
+  the service worker passes it on, `src/lib/web/relay.ts`). For a request that
+  came without one (a service worker from an older build), the routes that
+  only serve pictures, by path: icons, covers, page thumbnails, engine images.
+  A write (anything but GET or HEAD) is never a picture.
+- **At most four pictures run at once**, first come, first served; the rest
+  wait in the worker. **While a page waits for its answer, only one does.** A
+  page counts until its answer's head is out, not until its streamed body
+  ends, so a search streaming its sources' results for half a minute does not
+  hold pictures to one all that time.
+- **Pictures are never stopped**: the lane always keeps one slot, so a stream
+  of page requests slows them and nothing more. A picture already running is
+  never paused; the lower limit holds back only the next.
+- **What it does not do.** A picture the page no longer wants (its row
+  scrolled away, the screen left) still runs once its turn comes: the page's
+  cancelling does not reach the worker. Since part 1 of c1149 a row asks for
+  its icon only near the screen (doc/BROWSE.md), so the queue is a screen's
+  worth, not a repository's. Nor does it order the engine: calls into Java
+  have their own queue, which puts a page's call before covers the same way
+  ("The engine", `web/engine-queue.js`).
+
+The timing log ("Measuring") gives a picture that waited its `waited`, in ms.
+`tests/web/request-lanes.spec.ts` holds the policy, and
+`web/tests/pictures-wait.e2e.ts` shows it in Chromium with the real fetcher:
+forty icons held unanswered, four reach the site, and REPOSITORIES opens
+meanwhile.
+
 ### One service worker
 
 The web edition's service worker is the app's own, `src/service-worker.ts`,
@@ -1236,11 +1278,11 @@ log, `web/timing.js`, is off unless the browser's `localStorage` has
 `tsundoku-timing` set to `"1"`; it then keeps, in the leading tab, as
 `window.__tsundokuTimings`:
 
-| kind      | what                                              | from                  |
-| --------- | ------------------------------------------------- | --------------------- |
-| `request` | an app request, service worker to server and back | `web/boot.js`         |
-| `call`    | a call into the engine: time queued, time in Java | `web/engine-queue.js` |
-| `site`    | one of the engine's fetches through the fetcher   | `web/engine-start.js` |
+| kind      | what                                                                                             | from                  |
+| --------- | ------------------------------------------------------------------------------------------------ | --------------------- |
+| `request` | an app request, service worker to server and back; `waited`, a picture held in the server worker | `web/boot.js`         |
+| `call`    | a call into the engine: time queued, time in Java                                                | `web/engine-queue.js` |
+| `site`    | one of the engine's fetches through the fetcher                                                  | `web/engine-start.js` |
 
 Paths only, never a query (a search or a token can be private), and nothing
 leaves the browser. To take one by hand, in the console:
@@ -1566,7 +1608,10 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   module against Node's, the stand-in plugin, the shell's held start.
 - `tests/web/relay.spec.ts`, in the unit suite: the relay's half in the
   service worker, with fake windows: a request reaching the leader, waiting
-  for one, finding one after the worker forgot, and a takeover's lost requests.
+  for one, finding one after the worker forgot, and a takeover's lost requests, and the
+  `destination` it passes on.
+- `tests/web/request-lanes.spec.ts`, in the unit suite: which lane a request
+  goes in and the lanes' order ("Pages before pictures").
 - `tests/web/start.spec.ts`, in the unit suite: the starting screen's
   rules (`web/start.js`): where a start is and what it carries over a
   reload, what the screen says at each step (drawn on stand-in elements,

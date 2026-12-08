@@ -75,6 +75,16 @@ Any test that calls `fetcherBrowser` without that build fails at once, naming
 the command, rather than waiting a minute for a fetcher that isn't there (PR
 #18's first CI run did the waiting).
 
+**Pages before pictures.** `web/tests/pictures-wait.e2e.ts` (c1149) needs no
+engine either: a repository of forty made-up extensions whose icons the test
+holds unanswered, served as `www.webtoons.com`, which the test browser
+resolves to this machine (the server fetches an icon only from a name, never
+from a loopback address). At most four icons reach the site, and
+REPOSITORIES opens while they hang. Without the lanes six reach it, Chromium's
+own limit for one plain-http host, and the test fails there (checked on
+2026-12-07); a real repository's icons, on HTTP/2, have no such limit. Chromium only, and it needs the
+development fetcher built, as above.
+
 **With the engine.** `web/tests/install.e2e.ts`, `web/tests/browse.e2e.ts` and
 `web/tests/read.e2e.ts` need the real engine and the fetcher, so they are skipped unless the web build
 is given a jar. `browse.e2e.ts` and `read.e2e.ts` answer every request to the extension's site

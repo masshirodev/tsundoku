@@ -200,6 +200,9 @@ export function relay(clients: Clients, { waitMs = LEADER_WAIT_MS } = {}) {
 					url: request.url,
 					method: request.method,
 					headers: [...request.headers],
+					// What the page asked for it as ("image" for an <img>): the server
+					// worker lets a page's data through before pictures (web/request-lanes.js).
+					destination: request.destination,
 					body
 				},
 				[channel.port2, ...(body ? [body] : [])]

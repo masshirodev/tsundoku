@@ -8,6 +8,7 @@ import { enginePort } from './engine-port.js';
 import { siteFetch } from './site-fetch.js';
 import { bridge, findFolder, onFolderMessage } from './folder-worker.js';
 import { ready } from './sqlite.js';
+import { laneOf, requestLanes } from './request-lanes.js';
 import { Server } from 'tsundoku-web:server';
 import { manifest } from 'tsundoku-web:manifest';
 
@@ -58,6 +59,9 @@ const sites = siteFetch({
 const engine = enginePort(sites.fetch);
 globalThis.fetch = engine.fetch;
 
+// A page's data before the pictures already waiting (web/request-lanes.js).
+const lanes = requestLanes();
+
 self.onmessage = async ({ data, ports }) => {
 	// The tab's word on the engine (web/boot.js): a port when it starts one,
 	// then each change of state.
@@ -66,7 +70,9 @@ self.onmessage = async ({ data, ports }) => {
 	if (data?.type === 'tsundoku-folder')
 		return void onFolderMessage(data, (m) => self.postMessage(m));
 	if (data?.type !== 'tsundoku-request') return;
-	const { id, url, method, headers, body, cookie } = data;
+	const { id, url, method, headers, body, cookie, destination } = data;
+	const lane = laneOf({ url, method, destination });
+	const { done, waited } = await lanes.admit(lane);
 	try {
 		const server = await started;
 		const request = withCookie(
@@ -84,8 +90,12 @@ self.onmessage = async ({ data, ports }) => {
 			status: response.status,
 			statusText: response.statusText,
 			headers: [...response.headers],
-			setCookies: setCookiesOf(response.headers)
+			setCookies: setCookiesOf(response.headers),
+			// How long the picture lane held it, for the timing log (web/timing.js).
+			...(waited > 0 ? { waited } : {})
 		};
+		// A page's own answer is out: it no longer needs to go first.
+		if (lane === 'page') done();
 		if (!response.body) {
 			self.postMessage({ ...head, body: null });
 			return;
@@ -117,6 +127,8 @@ self.onmessage = async ({ data, ports }) => {
 			},
 			[text]
 		);
+	} finally {
+		done();
 	}
 };
 
