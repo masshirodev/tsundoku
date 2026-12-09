@@ -111,6 +111,28 @@ signed() {
 
 SRC="$BASE/work/android-$VERSION"
 
+# The phone app compiles the engine's sources in (doc/ANDROID-EDITION.md), and
+# Gradle looks for them beside the repository: from the worktree below that is
+# $BASE/work/tsundoku-engine, which nothing makes. So name the checkout the
+# bundles take theirs from (release.ts: this checkout's sibling), and hold it to
+# the same terms: clean, and its HEAD on a remote branch, since the engine is
+# MPL-2.0 and a friend may ask for the source of what their app runs.
+ENGINE=${TSUNDOKU_ENGINE_DIR:-$ROOT/../tsundoku-engine}
+if [ ! -d "$ENGINE/android/src/main/kotlin" ]; then
+	echo "no tsundoku-engine checkout with its Android target at $ENGINE (set TSUNDOKU_ENGINE_DIR)" >&2
+	exit 1
+fi
+ENGINE=$(cd "$ENGINE" && pwd)
+if [ -n "$(git -C "$ENGINE" status --porcelain)" ]; then
+	echo "tsundoku-engine at $ENGINE has uncommitted or untracked files: the apps would ship what no commit holds" >&2
+	exit 1
+fi
+ENGINE_COMMIT=$(git -C "$ENGINE" rev-parse HEAD)
+if [ -z "$(git -C "$ENGINE" branch -r --contains "$ENGINE_COMMIT")" ]; then
+	echo "tsundoku-engine ${ENGINE_COMMIT} isn't on any remote branch: push it first" >&2
+	exit 1
+fi
+
 # A Gradle daemon outlives a failed build, and this machine's java processes
 # are not ours to kill by name (AGENTS.md): --stop, and by pid only if needed.
 cleanup() {
@@ -147,7 +169,8 @@ for f in $FLAVORS; do
 	TASKS="$TASKS :app:assemble$cap$typ"
 done
 # shellcheck disable=SC2086 # one word per task
-./gradlew --no-daemon $TASKS -PversionName="$VERSION"
+echo "with tsundoku-engine $ENGINE_COMMIT from $ENGINE"
+./gradlew --no-daemon $TASKS -PversionName="$VERSION" -Ptsundoku.engine.dir="$ENGINE"
 
 mkdir -p "$OUT"
 for f in $FLAVORS; do

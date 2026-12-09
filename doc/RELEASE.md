@@ -76,6 +76,16 @@ ops/release/android-apk.sh 0.0.0-trial --ref HEAD --out temp/apk # a trial
   ships. To try uncommitted work on a device, run Gradle directly
   ([`ANDROID.md`](ANDROID.md)). `tests/release-apk.spec.ts` runs the script
   against a pretend gradlew in a throwaway repository.
+- **With the engine the bundles take**: the phone app compiles
+  tsundoku-engine's sources in ([`ANDROID-EDITION.md`](ANDROID-EDITION.md)),
+  and Gradle looks for them beside the repository, which from the release
+  worktree is `$RELEASE_DIR/work/tsundoku-engine`, a folder nothing makes. So
+  the script passes `-Ptsundoku.engine.dir` with this checkout's sibling
+  `../tsundoku-engine` (or `TSUNDOKU_ENGINE_DIR`), the checkout `release.ts`
+  takes `engine.jar` from, and holds it to the same terms: clean, and its HEAD
+  on a remote branch (MPL-2.0: a friend may ask for the source). It prints the
+  engine commit it built with. The first release with the phone's own library,
+  2026.12.09, failed here before this existed.
 - **Signed** when `TSUNDOKU_TV_KEYSTORE`, `TSUNDOKU_TV_KEYSTORE_PASSWORD`,
   `TSUNDOKU_TV_KEY_ALIAS` and `TSUNDOKU_TV_KEY_PASSWORD` are set and the
   keystore exists; the keystore is the publisher's and never in the

@@ -45,12 +45,15 @@ let world: string;
 let repo: string;
 let base: string;
 let gradleLog: string;
+/** The engine checkout beside the repository, where release.ts takes it from too. */
+let engine: string;
 
 /** A commit-capable, hook-free git: a pre-push hook's GIT_* must not reach the fixture. */
 function cleanEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = { ...process.env };
 	for (const k of Object.keys(env))
-		if (k.startsWith('GIT_') || k.startsWith('TSUNDOKU_TV_')) delete env[k];
+		if (k.startsWith('GIT_') || k.startsWith('TSUNDOKU_TV_') || k === 'TSUNDOKU_ENGINE_DIR')
+			delete env[k];
 	return {
 		...env,
 		ANDROID_HOME: join(world, 'sdk'),
@@ -60,15 +63,17 @@ function cleanEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
 	};
 }
 
-function git(...args: string[]) {
+function gitIn(cwd: string, ...args: string[]) {
 	const r = spawnSync(
 		'git',
 		['-c', 'user.name=spec', '-c', 'user.email=spec@example.invalid', ...args],
-		{ cwd: repo, env: cleanEnv(), encoding: 'utf8' }
+		{ cwd, env: cleanEnv(), encoding: 'utf8' }
 	);
 	if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
 	return r.stdout;
 }
+
+const git = (...args: string[]) => gitIn(repo, ...args);
 
 function apk(args: string[], extra: Record<string, string> = {}, script = 'android-apk.sh') {
 	rmSync(gradleLog, { force: true });
@@ -101,6 +106,19 @@ beforeAll(() => {
 	writeFileSync(join(repo, 'android/source.txt'), 'a later commit');
 	git('commit', '-qam', 'later');
 	writeFileSync(join(repo, 'android/source.txt'), 'uncommitted work');
+
+	// The engine beside it: its Android target, committed and pushed.
+	engine = join(world, 'tsundoku-engine');
+	const remote = join(world, 'engine-remote.git');
+	mkdirSync(remote);
+	gitIn(remote, 'init', '-q', '--bare');
+	mkdirSync(join(engine, 'android/src/main/kotlin'), { recursive: true });
+	writeFileSync(join(engine, 'android/src/main/kotlin/Engine.kt'), 'object Engine');
+	gitIn(engine, 'init', '-q', '-b', 'main');
+	gitIn(engine, 'add', '.');
+	gitIn(engine, 'commit', '-q', '-m', 'engine');
+	gitIn(engine, 'remote', 'add', 'origin', remote);
+	gitIn(engine, 'push', '-q', 'origin', 'main');
 });
 
 afterAll(() => rmSync(world, { recursive: true, force: true }));
@@ -174,6 +192,33 @@ describe('the Android apps are built from the tag (doc/RELEASE.md)', () => {
 		expect(gradleCalls()).not.toContain('Mobile');
 		expect(gradleCalls()).toContain(`-PversionName=${VERSION}`);
 		expect(readFileSync(join(out(), `tsundoku-tv-${VERSION}.apk`), 'utf8')).toBe(TAGGED);
+	});
+
+	it('hands Gradle the engine checkout beside the repository, by its full path', () => {
+		const r = apk([VERSION, '--app', 'phone']);
+		expect(r.status, r.stderr).toBe(0);
+		expect(gradleCalls()).toContain(`-Ptsundoku.engine.dir=${engine}`);
+		expect(r.stdout).toContain(`with tsundoku-engine ${gitIn(engine, 'rev-parse', 'HEAD').trim()}`);
+	});
+
+	it('refuses an engine that is missing, has uncommitted files, or is not pushed, before any build', () => {
+		const refused = (extra: Record<string, string>, says: string) => {
+			const r = apk([VERSION], extra);
+			expect(r.status).toBe(1);
+			expect(r.stderr).toContain(says);
+			expect(gradleCalls()).toBe('');
+		};
+		refused({ TSUNDOKU_ENGINE_DIR: join(world, 'nowhere') }, 'no tsundoku-engine checkout');
+
+		writeFileSync(join(engine, 'stray.txt'), 'not committed');
+		refused({}, 'uncommitted or untracked');
+		rmSync(join(engine, 'stray.txt'));
+
+		writeFileSync(join(engine, 'android/src/main/kotlin/Engine.kt'), 'object Engine2');
+		gitIn(engine, 'commit', '-qam', 'local only');
+		refused({}, "isn't on any remote branch");
+		gitIn(engine, 'push', '-q', 'origin', 'main');
+		expect(apk([VERSION, '--app', 'tv']).status).toBe(0);
 	});
 
 	it('leaves no worktree or Gradle daemon behind, even when the build fails', () => {
