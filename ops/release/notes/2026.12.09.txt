@@ -1,0 +1,17 @@
+Your own server: BROWSE › YOUR SERVERS adds a Komga, Kavita, Calibre-Web or any OPDS server by its address. Its series read page by page from the server, ADD to the library, and KEEP OFFLINE.
+
+ADD after DELETE works again: a series you deleted comes back when you add it, fresh. The same title can be added from several sources, one series each.
+
+The phone app: THIS PHONE in SERVERS is a library of its own on the phone, which a new install opens. KEEP ON PHONE copies a computer's chapters to the phone to read offline, under KEPT.
+
+The player: MARK IN, MARK OUT and KEEP save a clip of up to three minutes to your highlights, and SAVE CLIP makes an MP4 with the subtitles in it. NEVER LOWER waits through a stall rather than drop the quality.
+
+Search: pin a few sources, so a search asks those instead of every source. Asking again within ten minutes reuses the answers, and MOVE's TRY AGAIN really asks the source again.
+
+Reading a strip online keeps your place across chapters, and a zoomed strip scrolls down in the phone app too.
+
+OCR is set per series and language, and an anime tagged Japanese no longer queues its episodes for it.
+
+The ← on SETTINGS, HISTORY, HELP, BROWSE and the other screens goes back like the browser's back, instead of opening the screen anew.
+
+Wi-Fi pairing: the QR's link opened on the computer itself still pairs, and the count of phones that reached it includes every pairing.
