@@ -604,26 +604,16 @@
 	/*
 	 * Measurements are the design's, transcribed and pinned by
 	 * tests/highlights-frame.e2e.ts: hand-set, not the spacing ladder, so a
-	 * tidy-up must not round them. The three marker colours are the design's
-	 * new ones, kept on this page until the tokens have them
-	 * (doc/HIGHLIGHTS.md, Gaps).
+	 * tidy-up must not round them. The marker's colours (`--mk-*`) are tokens,
+	 * mapped by the app's theme (src/lib/styles/markers.css).
 	 */
 	.hl-page {
-		--mk-y: oklch(0.5 0.09 95);
-		--mk-o: oklch(0.44 0.1 52);
-		--mk-b: oklch(0.38 0.08 250);
-		--mk-ink: var(--text-1);
 		display: flex;
 		flex-direction: column;
 		flex: 1;
 		min-width: 0;
 		min-height: 100dvh;
 		color: var(--text-1);
-	}
-	:global([data-theme='light']) .hl-page {
-		--mk-y: oklch(0.9 0.12 98);
-		--mk-o: oklch(0.85 0.09 62);
-		--mk-b: oklch(0.82 0.06 240);
 	}
 	.bar {
 		flex-shrink: 0;

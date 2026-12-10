@@ -282,9 +282,14 @@ other. Nothing about a kept quote is a file: no copy, no bytes on the disk line.
 
 ### The marker
 
-The three colours are defined where they are drawn, per theme: on the
-`/highlights` page, and on `.text-reader` (`TextReader.svelte`) for the reader,
-not in `src/lib/styles/`. A vertical marker sits on the column's left
+The three colours and the ink drawn on them are tokens in
+`src/lib/styles/markers.css`: a dark set and a light set
+(`--marker-dark-y` … `--marker-light-ink`), mapped onto `--mk-y`, `--mk-o`,
+`--mk-b` and `--mk-ink` by the app's theme, which is what `/highlights` reads.
+The text reader has a theme of its own, so `.text-reader` maps the dark set
+and `.text-reader.paper` the light one whatever the app's theme is (a paper
+reader in a dark app draws the light marker), and its quote sheet inherits
+them; the player is always dark, and its clip marks map the dark set. A vertical marker sits on the column's left
 two-thirds. The 1 px padding either side of a marker has a matching negative
 margin, so a marker is drawn without moving a word when one is made.
 

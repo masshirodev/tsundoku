@@ -4674,9 +4674,10 @@
 		background: var(--accent);
 	}
 	/* The clip's marks (Anime.dc.html, the hl.css `.scrub` rules). Above the
-	   track, so the opening and ending ticks below it never overlap them. */
+	   track, so the opening and ending ticks below it never overlap them.
+	   The player is always dark, so the marker's dark set. */
 	.track {
-		--mk-y: oklch(0.5 0.09 95);
+		--mk-y: var(--marker-dark-y);
 	}
 	.track .mr,
 	.track .kr {

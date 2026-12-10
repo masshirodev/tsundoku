@@ -1,0 +1,37 @@
+/*
+ * The marker: three highlight colours and the ink drawn on them, in both
+ * themes (the design's hl.css). Declared once here, as two named sets, and
+ * mapped onto `--mk-y`, `--mk-o`, `--mk-b` and `--mk-ink` by theme, so every
+ * screen that draws a mark reads one source:
+ *
+ * - `/highlights` reads the app's theme, through the mapping below.
+ * - The text reader has a theme of its own (`.text-reader` dark,
+ *   `.text-reader.paper` light, whatever the app's is), so it maps the sets
+ *   itself, and a paper reader in a dark app draws the light marker.
+ * - The player is always dark: its clip marks map the dark set.
+ *
+ * The inks are the theme's `--text-1` (graphite-100 dark, paper-950 light),
+ * named here so a screen with its own theme gets the right one.
+ */
+:root {
+	--marker-dark-y: oklch(0.5 0.09 95);
+	--marker-dark-o: oklch(0.44 0.1 52);
+	--marker-dark-b: oklch(0.38 0.08 250);
+	--marker-dark-ink: var(--graphite-100);
+	--marker-light-y: oklch(0.9 0.12 98);
+	--marker-light-o: oklch(0.85 0.09 62);
+	--marker-light-b: oklch(0.82 0.06 240);
+	--marker-light-ink: var(--paper-950);
+
+	--mk-y: var(--marker-dark-y);
+	--mk-o: var(--marker-dark-o);
+	--mk-b: var(--marker-dark-b);
+	--mk-ink: var(--marker-dark-ink);
+}
+
+[data-theme='light'] {
+	--mk-y: var(--marker-light-y);
+	--mk-o: var(--marker-light-o);
+	--mk-b: var(--marker-light-b);
+	--mk-ink: var(--marker-light-ink);
+}
