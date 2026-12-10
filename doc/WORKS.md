@@ -909,6 +909,18 @@ SERIES a 104px row like the parts above it. The bar has no `⋯` cell: RENAME
 and UNGROUP are in the FILE row, and a menu with nothing new in it would be a
 second way to the same two.
 
+**CONTINUE rows and tile titles on a phone** follow Work-Phone (`wk.css`,
+`.phone .cr` and `.phone .grid .tile .tt`), for a Work's row and a series'
+alike: the row is 79px, 10px top and bottom and the page's 16px at the
+sides, a 12px gap, a 40px cover at the board's 2:2.9 (58px tall), a 15px title
+and a 12px meta (`ContinueRow.svelte`'s phone block; the band's margins and
+padding follow, so the link still runs from the row's edge to ▶). The grid's
+tile titles are 12px on a 15px line (`--type-tile` in
+`src/lib/styles/typography.css`, written `12px/1.25` so the line grows with the
+phone app's text zoom), in the board's 32px box. The ended series' title on
+the end page is the reader's (`EndPage.svelte`). `tests/works-library-frame.e2e.ts`'s
+"on a phone" describe measures each value at 412x915.
+
 ### The frames
 
 The seed holds one Work (`WORK_NAME` and `WORK_ROWS` in

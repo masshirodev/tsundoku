@@ -194,6 +194,14 @@
 		   tile's 13 px, in em so a larger text size grows the box. */
 		height: calc(32em / 13);
 	}
+	/* At the phone's 12px tile type (typography.css) 32em/13 is 29.5px, short
+	   of two 15px lines, and the clamp's second line is cut: the board's box
+	   stays 32px (wk.css, `.tile .tt`), in em for the same text zoom. */
+	@media (max-width: 599px) {
+		.title {
+			height: calc(32em / 12);
+		}
+	}
 	.ft {
 		height: 16px;
 		display: flex;

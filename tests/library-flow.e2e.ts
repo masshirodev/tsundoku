@@ -464,10 +464,12 @@ test.describe('two quick taps on a tile', () => {
 	 * viewport and the page size are pinned for the case.
 	 */
 	async function gridOnAPhone(page: Page) {
-		// 360x600: three columns, so a page of six is two rows. Taller and the
+		// 360x572: three columns, so a page of six is two rows. Taller and the
 		// end stays in reach until the shelf is whole; shorter and only the
 		// first two pages come, which a refill cannot be told from a loadMore by.
-		await page.setViewportSize({ width: 360, height: 600 });
+		// The window is narrow: it was 600 until the phone's CONTINUE rows
+		// became Work-Phone's 79px, which drew the grid 28px higher.
+		await page.setViewportSize({ width: 360, height: 572 });
 		await page
 			.context()
 			.addCookies([{ name: 'tsundoku_grid_page', value: '6', url: 'http://localhost' }]);

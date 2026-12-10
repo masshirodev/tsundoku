@@ -268,3 +268,103 @@ test('The library with Works: the tile stands two hairline frames behind the cov
 	expect(shadow).toContain('5px -5px');
 	expect(shadow).toContain('10px -10px');
 });
+
+/**
+ * Hand-written, never regenerated: the phone's CONTINUE rows and tile titles,
+ * from Work-Phone (wk.css, `.phone .cr` and `.phone .grid .tile .tt`), at the
+ * owner's phone width. The project runs at 1280, so this describe sets the
+ * width itself, as tests/work-end-frame.e2e.ts's "on a phone" does; the cases
+ * above stay the 1280 frame.
+ */
+test.describe('on a phone', () => {
+	test.use({ viewport: { width: 412, height: 915 } });
+
+	/** A CONTINUE row's frame, cover, title and meta, as drawn. */
+	async function rowFrame(page: Page, row: string) {
+		const r = page.locator(row).first();
+		await expect(r).toBeVisible();
+		return r.evaluate((node) => {
+			const cs = getComputedStyle(node);
+			const cover = node.querySelector('.cover')!.getBoundingClientRect();
+			const title = getComputedStyle(node.querySelector('.title')!);
+			const meta = getComputedStyle(node.querySelector('.meta')!);
+			return {
+				height: node.getBoundingClientRect().height,
+				padding: [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft],
+				gap: cs.columnGap,
+				cover: [cover.width, cover.height],
+				title: [title.fontSize, title.fontWeight],
+				meta: meta.fontSize
+			};
+		});
+	}
+
+	for (const [which, row] of [
+		['a Work’s', '.cont .row.work'],
+		['a series’', '.cont .row:not(.work)']
+	] as const) {
+		test(`${which} CONTINUE row is Work-Phone’s: 79 tall, 10/16, gap 12, a 40px cover, 15px and 12px`, async ({
+			page
+		}) => {
+			await page.goto('/');
+			await hydrated(page);
+			// A phone draws CONTINUE's first two rows, and the seed's Work is the
+			// fourth (the preamble). This file writes nothing to make it first, so
+			// the page's two-row cap is lifted to measure the row's own rules.
+			await page.addStyleTag({ content: '.cont > .row { display: flex !important; }' });
+			const got = await rowFrame(page, row);
+			expect(got.height).toBe(79);
+			expect(got.padding).toEqual(['10px', '16px', '10px', '16px']);
+			expect(got.gap).toBe('12px');
+			expect(got.cover).toEqual([40, 58]);
+			expect(got.title).toEqual(['15px', '500']);
+			expect(got.meta).toBe('12px');
+		});
+	}
+
+	/**
+	 * A tile title's type and box, and how far a second line's box would run
+	 * past it (positive is cut), with how many lines the longest title draws.
+	 */
+	async function titleFrame(page: Page, tile: string) {
+		const titles = page.locator(`${tile} .title`);
+		await expect(titles.first()).toBeVisible();
+		return titles.evaluateAll((nodes) => {
+			const lines = nodes.map((node) => {
+				const range = document.createRange();
+				range.selectNodeContents(node);
+				return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+			});
+			const node = nodes[Math.max(0, lines.indexOf(Math.max(...lines)))];
+			const cs = getComputedStyle(node);
+			const box = node.getBoundingClientRect();
+			return {
+				font: [cs.fontSize, cs.lineHeight],
+				box: box.height,
+				secondLineCut: 2 * parseFloat(cs.lineHeight) - box.height,
+				lines: Math.max(...lines)
+			};
+		});
+	}
+
+	for (const [which, tile] of [
+		['a Work tile’s', '.grid .tile.work'],
+		['a plain tile’s', '.grid .tile:not(.work)']
+	] as const) {
+		test(`${which} title is 12px on a 15px line, and its box keeps two lines whole`, async ({
+			page
+		}) => {
+			await page.goto('/');
+			await hydrated(page);
+			const got = await titleFrame(page, tile);
+			expect(got.font).toEqual(['12px', '15px']);
+			// The board's box is 32px (wk.css, `.tile .tt`): the clamp's second
+			// line ends inside it, not through its descenders.
+			expect(got.box).toBeCloseTo(32, 0);
+			expect(got.secondLineCut).toBeLessThanOrEqual(0);
+			// The plain tiles hold a title the clamp draws on two lines, so the
+			// box is measured against a second line that is really there.
+			if (tile === '.grid .tile:not(.work)') expect(got.lines).toBeGreaterThanOrEqual(2);
+		});
+	}
+});
