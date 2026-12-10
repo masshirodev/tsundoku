@@ -1,3 +1,6 @@
+import Database from 'better-sqlite3';
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { devices, type Locator, type Page } from '@playwright/test';
 import { lineClear, TODAYS_LOOK } from '../src/lib/library/player';
 import { expect, test } from './fixtures';
@@ -425,5 +428,87 @@ test.describe('the subtitle look’s size on a phone', () => {
 		await page.setViewportSize({ width: 844, height: 390 });
 		await openEpisode(page);
 		await expect(page.locator('.player .subs .line')).toHaveCSS('font-size', '20px');
+	});
+});
+
+/**
+ * SAVE CLIP's MP4 says the look the track is burned in (doc/HIGHLIGHTS.md,
+ * "The MP4"): the library's look of the day, read when the sheet asks. A clip
+ * kept of S2 EP. 5, the episode browse-player-clip.e2e.ts cuts, and taken out
+ * of its database again, row and job, so that spec starts from no clip.
+ */
+test.describe('the burned-in clip', () => {
+	test.use({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+
+	const dbPath = () => {
+		const dir = process.env.TMPDIR!;
+		const file = readdirSync(dir).find((f) => /^tsundoku-e2e-browse-.*\.sqlite$/.test(f));
+		if (!file) throw new Error(`no browse database in ${dir}`);
+		return join(dir, file);
+	};
+	const episode = () => {
+		const db = new Database(dbPath(), { readonly: true });
+		try {
+			return (
+				db
+					.prepare(
+						`SELECT e.id FROM entries e JOIN series s ON s.id = e.series_id
+						WHERE s.title = 'Tsukiakari no Ryokōsha' AND e.season = 2 AND e.episode_number = 5`
+					)
+					.get() as { id: number }
+			).id;
+		} finally {
+			db.close();
+		}
+	};
+
+	test('SAVE CLIP names the look an MP4’s track is burned in', async ({ page }) => {
+		const entry = episode();
+		try {
+			const set = await page.request.post('/api/anime/look', {
+				data: { look: { ...TODAYS_LOOK, size: 125, color: 'yellow', bg: 80, pos: 'top' } }
+			});
+			expect(set.ok()).toBe(true);
+			const kept = await page.request.post('/api/highlights/clips', {
+				data: { entry, from: 1, to: 3 }
+			});
+			expect(kept.ok()).toBe(true);
+			let id = 0;
+			await expect
+				.poll(
+					async () => {
+						const jobs = (await (
+							await page.request.get(`/api/highlights/clips?entry=${entry}`)
+						).json()) as { step: string; highlightId: number | null }[];
+						id = jobs.find((j) => j.step === 'made')?.highlightId ?? 0;
+						return id;
+					},
+					{ timeout: 60_000 }
+				)
+				.toBeGreaterThan(0);
+
+			await page.goto(`/highlights?open=${id}`);
+			await page.getByRole('button', { name: 'SAVE CLIP' }).click();
+			const sheet = page.getByRole('dialog', { name: 'Save clip' });
+			await sheet.getByRole('radio', { name: /MP4 · SUBTITLES BURNED IN/ }).click();
+			const burn = sheet.getByRole('radiogroup', { name: 'Burn in' });
+			await burn.getByRole('radio', { name: 'EN' }).click();
+			await expect(sheet).toContainText('BURNED IN AT 125% · YELLOW · BOX 80% · TOP');
+			// NONE burns nothing, so there is no look to name.
+			await burn.getByRole('radio', { name: 'NONE' }).click();
+			await expect(sheet).not.toContainText('BURNED IN AT');
+		} finally {
+			await todaysLook(page);
+			const left = (await (
+				await page.request.get(`/api/highlights/clips?entry=${entry}`)
+			).json()) as { id: string }[];
+			for (const j of left) await page.request.delete(`/api/highlights/clips/${j.id}`);
+			const db = new Database(dbPath());
+			try {
+				db.prepare(`DELETE FROM highlights WHERE kind = 'clip' AND entry_id = ?`).run(entry);
+			} finally {
+				db.close();
+			}
+		}
 	});
 });
