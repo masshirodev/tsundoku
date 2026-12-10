@@ -907,8 +907,9 @@ accent, and **SETTINGS** opens [`SETTINGS.md`](SETTINGS.md)'s screen.
 
 ## The links band
 
-**N SERIES TO LINK** has a ✕ after REVIEW →: a plain cell, ruled on its left,
-not a second accent action. Put away, it stays away until the count **grows**
+**N SERIES TO LINK** has a ✕ after REVIEW →: the `Banner`'s own ✕ cell, the
+house's 48px one, ruled on its left, not a second accent action
+([`BANDS.md`](BANDS.md), "Banners"). Put away, it stays away until the count **grows**
 past the count it was put away at: a new series to link brings it back, the
 same ones again do not. When the queue shrinks meanwhile (series reviewed,
 linked, or settled), the count it waits on follows it down, so the next new one

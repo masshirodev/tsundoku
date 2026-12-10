@@ -1,6 +1,8 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { onDestroy, type Snippet } from 'svelte';
+	import { m } from '$lib/paraglide/messages';
 	import ProgressBar from '../content/ProgressBar.svelte';
+	import { dismissed, mayDismiss } from './Band.svelte';
 
 	/**
 	 * The status band under (or, for reveal, above) the header. Measurements
@@ -9,7 +11,8 @@
 	 *
 	 * - `reveal`: 52px magenta, `● HIDDEN SHOWN`, an outlined HIDE AGAIN.
 	 * - `progress`: panel band, title + detail, a 4px bar, a second meta row.
-	 * - `action`: 60px panel band, two stacked lines, an accent action cell.
+	 * - `action`: 60px panel band, two stacked lines, an accent action cell,
+	 *   and with `ondismiss` `Band`'s plain ✕ cell after it (doc/BANDS.md).
 	 * - `info`: 48px panel band, one line, detail on the right.
 	 */
 	type Kind = 'reveal' | 'progress' | 'action' | 'info';
@@ -23,6 +26,8 @@
 		metaHref,
 		progress,
 		action,
+		ondismiss,
+		dismissLabel,
 		children
 	}: {
 		kind: Kind;
@@ -38,8 +43,26 @@
 		progress?: number;
 		/** The action cell: a form button or a link, supplied by the caller. */
 		action?: Snippet;
+		/**
+		 * The `action` kind's ✕ cell, after the action (doc/BANDS.md): what
+		 * clearing this band does. `Band`'s cell, with `Band`'s double-tap guard.
+		 */
+		ondismiss?: () => void;
+		/** The ✕'s name when the caller's says more than "Dismiss this band". */
+		dismissLabel?: string;
 		children?: Snippet;
 	} = $props();
+
+	let pressed = false;
+	function dismiss(e: MouseEvent) {
+		if (!mayDismiss(e.timeStamp)) return;
+		pressed = true;
+		ondismiss?.();
+	}
+	// As `Band`: only a ✕ starts the wait, when its band goes.
+	onDestroy(() => {
+		if (pressed) dismissed();
+	});
 </script>
 
 {#if kind === 'reveal'}
@@ -71,7 +94,20 @@
 				<a class="meta" href={detailHref}>{detail}</a>
 			{:else if detail}<div class="meta">{detail}</div>{/if}
 		</div>
-		{@render action?.()}
+		{#if ondismiss}
+			<div class="end">
+				{@render action?.()}
+				<button
+					type="button"
+					class="x"
+					aria-label={dismissLabel ?? m.band_dismiss()}
+					data-focus-mark="in"
+					onclick={dismiss}>✕</button
+				>
+			</div>
+		{:else}
+			{@render action?.()}
+		{/if}
 	</div>
 {:else}
 	<div class="band info" role="status">
@@ -164,7 +200,18 @@
 		align-self: stretch;
 		display: flex;
 	}
-	.act :global(:is(button, a)) {
+	/* The action and the ✕ as one block at the band's end: the band spreads
+	   its children apart, so without it the action would sit in the middle. */
+	.end {
+		align-self: stretch;
+		display: flex;
+		flex-shrink: 0;
+	}
+	.end > :global(form) {
+		display: flex;
+	}
+	/* Every caller's button and link is the accent cell; the ✕ is not one. */
+	.act :global(:is(button, a):not(.x)) {
 		align-self: stretch;
 		display: flex;
 		align-items: center;
@@ -187,6 +234,24 @@
 		font: var(--type-control);
 		white-space: nowrap;
 		opacity: 0.35;
+	}
+	/* Band's ✕ cell: 48px, its own hairline, plain, inside the band's height. */
+	.x {
+		width: 48px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		border: 0;
+		border-left: var(--hairline);
+		border-radius: 0;
+		background: none;
+		color: var(--text-1);
+		font: var(--type-control);
+		cursor: pointer;
+	}
+	.x:active {
+		background: var(--surface-inverse);
+		color: var(--text-inverse);
 	}
 	.info {
 		align-items: center;

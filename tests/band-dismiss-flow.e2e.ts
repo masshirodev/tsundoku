@@ -505,6 +505,196 @@ test('IMPORT FINISHED’s ✕ leaves a HIDE band on screen, and its UNDO', async
 	expect(row.hidden).toBe(0);
 });
 
+/** A finished import, as the scan writes it: the library draws IMPORT FINISHED for it. */
+function stageScan(): number {
+	const db = new Database(dbPath);
+	const now = Date.now();
+	const id = Number(
+		db
+			.prepare(
+				`INSERT INTO scan_jobs (started_at, finished_at, source_label, series_found) VALUES (?, ?, 'MIHON', 3)`
+			)
+			.run(now - 60_000, now - 1_000).lastInsertRowid
+	);
+	db.close();
+	return id;
+}
+function scanDismissedAt(id: number): number | null {
+	const db = new Database(dbPath, { readonly: true });
+	const row = db.prepare(`SELECT dismissed_at FROM scan_jobs WHERE id = ?`).get(id) as {
+		dismissed_at: number | null;
+	};
+	db.close();
+	return row.dismissed_at;
+}
+
+/**
+ * A `Banner`'s ✕ is `Band`'s cell (doc/BANDS.md): the last thing in the band,
+ * after the action and flush with the band's end, 48px behind its own hairline,
+ * and plain, where every caller's button or link in an action band is accent.
+ */
+async function expectSharedCell(banner: Locator, cell: Locator, action: Locator) {
+	await expect(cell).toHaveCount(1);
+	const accent = await action.evaluate((n) => getComputedStyle(n).backgroundColor);
+	await expect(cell).not.toHaveCSS('background-color', accent);
+	await expect(cell).toHaveCSS('border-left-width', '1px');
+	await expect(cell).toHaveCSS('width', '48px');
+	await expect(cell).toHaveAttribute('data-focus-mark', 'in');
+	const a = (await action.boundingBox())!;
+	const c = (await cell.boundingBox())!;
+	const b = (await banner.boundingBox())!;
+	expect(Math.abs(c.x - (a.x + a.width))).toBeLessThanOrEqual(1);
+	expect(Math.abs(c.x + c.width - (b.x + b.width))).toBeLessThanOrEqual(1);
+	expect(Math.abs(c.height - b.height)).toBeLessThanOrEqual(1);
+	// A pad's → from the action lands on it: the focus layer's walk, which a
+	// TV's remote takes (tests/tv-servers.e2e.ts does the same for Band's).
+	await action.focus();
+	await action.page().keyboard.press('ArrowRight');
+	await expect(cell).toBeFocused();
+	// The band's last button: nothing of the caller's comes after it.
+	expect(
+		await banner.evaluate(
+			(n, el) => [...n.querySelectorAll('button, a')].at(-1) === el,
+			await cell.elementHandle()
+		)
+	).toBe(true);
+}
+
+test('IMPORT FINISHED’s ✕ is the band’s own plain cell, after TIDY NEW', async ({ page }) => {
+	const id = stageScan();
+	await page.goto(`${BASE}/?shelf=all`);
+	const finished = page.locator('.band.act:visible', { hasText: 'IMPORT FINISHED' });
+	await expect(finished).toBeVisible();
+	await expectSharedCell(
+		finished,
+		x(finished),
+		finished.getByRole('button', { name: 'TIDY NEW →' })
+	);
+	await x(finished).click();
+	await expect(finished).toHaveCount(0);
+	await expect.poll(() => scanDismissedAt(id)).not.toBeNull();
+});
+
+test('SERIES TO LINK’s ✕ is the band’s own plain cell too, under its own name', async ({
+	page
+}) => {
+	// One series in the review queue, as the cover pass leaves it: searched,
+	// nothing found. Its own row, so nothing of the seed's is written.
+	const title = 'Band Link Queue';
+	const db = new Database(dbPath);
+	db.prepare(
+		`INSERT INTO series (root_id, title, kind, source, hue, added_at, indexed_at, origin_key, in_library, cover_key)
+		SELECT root_id, ?, kind, source, hue, added_at, indexed_at, 'band-link:1', 1, '' FROM series WHERE title = 'Isekai Ojisan'`
+	).run(title);
+	db.prepare(
+		`INSERT INTO link_searches (series_id, query, searched_at, found)
+		SELECT id, title, ?, 0 FROM series WHERE title = ?`
+	).run(Date.now(), title);
+	db.close();
+	try {
+		await page.goto(`${BASE}/?shelf=all`);
+		const links = page.locator('.band.act:visible', { hasText: 'SERIES TO LINK' });
+		await expect(links).toBeVisible();
+		const putAway = links.getByRole('button', {
+			name: 'Put away the series to link until the count grows'
+		});
+		await expectSharedCell(
+			links,
+			putAway,
+			links.getByRole('link', { name: 'Review the series to link' })
+		);
+		// The caller's name, not the house's: one ✕ in the band, named once.
+		await expect(x(links)).toHaveCount(0);
+		await putAway.click();
+		await expect(links).toHaveCount(0);
+	} finally {
+		const back = new Database(dbPath);
+		back
+			.prepare(
+				`DELETE FROM link_searches WHERE series_id = (SELECT id FROM series WHERE title = ?)`
+			)
+			.run(title);
+		back.prepare(`DELETE FROM series WHERE title = ?`).run(title);
+		back.close();
+	}
+});
+
+test('a Band over a Banner: a double press on the first ✕ does not reach the ✕ that moves up', async ({
+	page
+}) => {
+	// HIDDEN (a form answer's `Band`) is drawn over IMPORT FINISHED (a
+	// `Banner`): its ✕ going brings IMPORT FINISHED's up to where it was, and
+	// the one guard both cells share must refuse the second press there.
+	const id = stageScan();
+	await page.goto(`${BASE}/?shelf=all`);
+	const finished = page.locator('.band.act:visible', { hasText: 'IMPORT FINISHED' });
+	await expect(finished).toBeVisible();
+	await page.evaluate((sid) => {
+		const f = document.createElement('form');
+		f.method = 'POST';
+		f.action = '?/hideAll';
+		f.innerHTML = `<input type="hidden" name="id" value="${sid}">`;
+		document.body.append(f);
+		f.submit();
+	}, seriesId);
+	const hidden = band(page, 'HIDDEN · 1 SERIES');
+	const posted: string[] = [];
+	page.on('request', (r) => {
+		if (r.method() === 'POST' && new URL(r.url()).search === '?/dismissScan') posted.push(r.url());
+	});
+	try {
+		await expect(hidden).toBeVisible();
+		await expect(finished).toBeVisible();
+		const first = (await x(hidden).boundingBox())!;
+		const below = (await finished.boundingBox())!;
+		expect(first.y + first.height).toBeLessThanOrEqual(below.y + 0.5);
+
+		const secondPress = page.evaluate(
+			([px, py, title]) =>
+				new Promise<boolean>((done) => {
+					const gone = () =>
+						![...document.querySelectorAll('.band')].some((b) => b.textContent?.includes(title));
+					const seen = new MutationObserver(() => {
+						if (!gone()) return;
+						seen.disconnect();
+						const at = document.elementFromPoint(px, py) as HTMLElement | null;
+						const hitsNext =
+							at?.getAttribute('aria-label') === 'Dismiss this band' &&
+							!!at.closest('.band')?.textContent?.includes('IMPORT FINISHED');
+						at?.click();
+						done(hitsNext);
+					});
+					seen.observe(document.body, { childList: true, subtree: true });
+				}),
+			[first.x + first.width / 2, first.y + first.height / 2, 'HIDDEN · 1 SERIES'] as const
+		);
+		await x(hidden).click();
+		// The second press landed on IMPORT FINISHED's ✕, and did nothing.
+		expect(await secondPress).toBe(true);
+		await expect(hidden).toHaveCount(0);
+		// Asserting that nothing is posted: a beat for a POST that would (doc/TESTING.md, "Load").
+		await page.waitForTimeout(500);
+		await expect(finished).toBeVisible();
+		expect(posted).toEqual([]);
+		expect(scanDismissedAt(id)).toBeNull();
+
+		// Past the double tap's window the same ✕ is the user's own again,
+		// and posts: the refusal above was the guard, not a dead cell.
+		await x(finished).click();
+		await expect(finished).toHaveCount(0);
+		expect(posted).toHaveLength(1);
+		await expect.poll(() => scanDismissedAt(id)).not.toBeNull();
+	} finally {
+		const db = new Database(dbPath);
+		db.prepare(
+			`UPDATE series SET hidden = 0,
+				public = (SELECT r.hidden FROM roots r WHERE r.id = series.root_id)
+			WHERE id = ?`
+		).run(seriesId);
+		db.close();
+	}
+});
+
 /** A quote on the first series, through the columns `tests/highlights-flow.e2e.ts` writes. */
 function putHighlight(quote: string): number {
 	const db = new Database(dbPath);

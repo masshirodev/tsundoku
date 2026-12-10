@@ -141,8 +141,22 @@ band on screen").
 
 ### Banners
 
-`Banner.svelte` has no dismiss cell, so the update bands carry no ✕. Two
-`Banner`s carry one of their own in their action cell:
-`SERIES TO LINK` ([`LINKS.md`](LINKS.md)), and `IMPORT FINISHED`, whose ✕ sits
-beside TIDY NEW. Moving `IMPORT FINISHED` onto `Band` would lose TIDY NEW's
-accent cell and SEE LOG's link in the detail line.
+`Banner.svelte`'s `action` kind takes the same optional ✕ cell as `Band`
+(`ondismiss`): after the action cell, its own hairline, 48px, plain rather
+than accent, `data-focus-mark="in"`, named `m.band_dismiss()` unless the caller
+passes a `dismissLabel` that says more. Two `Banner`s use it: `IMPORT FINISHED`,
+whose ✕ follows TIDY NEW → (the accent action stays, and SEE LOG stays the
+detail line's link), and `SERIES TO LINK` ([`LINKS.md`](LINKS.md)), whose ✕
+follows REVIEW → under its own name, "Put away the series to link until the
+count grows". `IMPORT FINISHED`'s ✕ is still a stored band's: it submits a
+hidden `?/dismissScan` form with `stay=1` through `keepForm`, as the web
+edition's scan end does, so its answer never becomes `form`. The update bands
+and the other kinds have no ✕; only `action` takes one, because the others
+are either true now (`progress`, `info`) or reveal's own (HIDE AGAIN).
+
+**The double-tap guard is one, shared.** `Band.svelte`'s module script holds
+when a band last went (`lastGone`) and exports `mayDismiss(timeStamp)` and
+`dismissed()`; `Band` and `Banner` both use them, so a double press on one ✕
+cannot reach the ✕ that moves up under it, whichever component each band is
+(a form answer's `Band` over `IMPORT FINISHED`, for one).
+`tests/band-dismiss-flow.e2e.ts` holds the cells and the guard.
