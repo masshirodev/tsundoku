@@ -640,19 +640,12 @@
 	}
 
 	// ---- what a row says ------------------------------------------------------------------------
-	const lastSize = $derived(data.last.subsize?.v ?? null);
 	function metaOf(row: RowDef): string {
 		if (row.id === 'audio')
 			return audioLine((data.values['anime.audio'] as string) || undefined, data.last.audio);
 		if (row.id === 'subtitles') {
 			const s = data.values['anime.subs'] as string | undefined;
-			return subsLine(
-				{
-					subs: s ? (s === 'off' ? null : s) : undefined,
-					size: (data.values['anime.subsize'] as string) || undefined
-				},
-				{ subs: data.last.subs, size: data.last.subsize }
-			);
+			return subsLine({ subs: s ? (s === 'off' ? null : s) : undefined }, { subs: data.last.subs });
 		}
 		if (row.id === 'audio-kept')
 			return values['dl.audio'] === ORIGINAL_ONLY
@@ -667,7 +660,6 @@
 	function shown(id: ValueId): Json {
 		const v = values[id];
 		if (v !== undefined) return v;
-		if (id === 'anime.subsize') return lastSize ?? 'M';
 		return valueDef(id).def;
 	}
 	const needsWorkstation = (row: RowDef) => off && (row.where === 'all' || row.where === 'default');

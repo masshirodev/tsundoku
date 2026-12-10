@@ -221,16 +221,17 @@ describe('the page’s lines', () => {
 		);
 	});
 
-	it('says what SUBTITLES start in, with the size', () => {
-		const last = { subs: { v: 'EN', title: null, at: 0 }, size: { v: 'M', title: null, at: 0 } };
-		expect(subsLine({ subs: 'EN' }, last)).toBe('ENGLISH, AT M, UNLESS A SERIES DIFFERS');
-		expect(subsLine({ subs: null }, last)).toBe('NO SUBTITLES, UNLESS A SERIES DIFFERS');
+	it('says what SUBTITLES start in, the track alone: the look is the next row', () => {
+		const last = { subs: { v: 'EN', title: null, at: 0 } };
+		const which = (line: string) => `WHICH TRACK, ONLY · ${line} · HOW IT LOOKS IS THE NEXT ROW`;
+		expect(subsLine({ subs: 'EN' }, last)).toBe(which('ENGLISH, UNLESS A SERIES DIFFERS'));
+		expect(subsLine({ subs: null }, last)).toBe(which('NO SUBTITLES, UNLESS A SERIES DIFFERS'));
 		expect(subsLine({ subs: 'ZH-HANT' }, last)).toBe(
-			'CHINESE (TRADITIONAL), AT M, UNLESS A SERIES DIFFERS'
+			which('CHINESE (TRADITIONAL), UNLESS A SERIES DIFFERS')
 		);
-		expect(subsLine({}, last)).toBe("NONE SET · THE PLAYER'S LAST CHOICE STANDS IN: EN, M");
-		expect(subsLine({}, { subs: null, size: null })).toBe(
-			"NONE SET · THE DEVICE'S LANGUAGE, WHERE THE SOURCE HAS IT"
+		expect(subsLine({}, last)).toBe(which("NONE SET · THE PLAYER'S LAST CHOICE STANDS IN: EN"));
+		expect(subsLine({}, { subs: null })).toBe(
+			which("NONE SET · THE DEVICE'S LANGUAGE, WHERE THE SOURCE HAS IT")
 		);
 	});
 

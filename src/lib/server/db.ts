@@ -2196,8 +2196,85 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 		gone TEXT NOT NULL DEFAULT '[]',
 		missing TEXT NOT NULL DEFAULT '[]'
 	) WITHOUT ROWID;
-	`
+	`,
+
+	// v89: the subtitle look, one for the whole library (doc/ANIME.md,
+	// "Subtitles"): S M L, kept per series and as SETTINGS' default, becomes the
+	// look's size, once (`subtitleSizeIntoLook`).
+	subtitleSizeIntoLook
 ];
+
+/**
+ * Migration 89: the subtitle size stops being a per-series choice. The look
+ * (`anime_sub_look`, JSON) is one value for the whole library, so the size
+ * kept today is taken once: SETTINGS' default (`anime_subsize_default`) if
+ * set, else the player's last choice (`anime_last`'s `subsize`), else M. S,
+ * M and L are 80, 100 and 125 % (the handoff's steps), written into the look
+ * unless that is today's whole look (M), which is stored as nothing, as
+ * every default is. A look already set is never overwritten.
+ *
+ * Then `subsize` leaves every `series_player` row (a row left with no choice
+ * is deleted, as `clearOverride` does), leaves `anime_last`, and
+ * `anime_subsize_default` goes. The per-series sizes cannot be kept: one look
+ * for the library is the owner's decision. A database that never had a
+ * choice changes nothing.
+ */
+function subtitleSizeIntoLook(conn: Database.Database): void {
+	const get = (key: string) =>
+		(
+			conn.prepare(`SELECT value FROM settings WHERE key = ?`).get(key) as
+				{ value: string } | undefined
+		)?.value ?? '';
+	const parse = (raw: string): Record<string, unknown> => {
+		try {
+			const v = JSON.parse(raw) as unknown;
+			return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+		} catch {
+			return {};
+		}
+	};
+	const STEP: Record<string, number> = { S: 80, M: 100, L: 125 };
+	const last = parse(get('anime_last'));
+	const lastSize = (last.subsize as { v?: unknown } | undefined)?.v;
+	const size =
+		[get('anime_subsize_default'), lastSize].find(
+			(v): v is string => typeof v === 'string' && Object.hasOwn(STEP, v)
+		) ?? 'M';
+	if (STEP[size] !== 100 && !get('anime_sub_look'))
+		conn.prepare(`INSERT INTO settings (key, value) VALUES ('anime_sub_look', ?)`).run(
+			JSON.stringify({
+				size: STEP[size],
+				color: 'white',
+				bg: 60,
+				outline: 'none',
+				pos: 'bottom'
+			})
+		);
+
+	if ('subsize' in last) {
+		delete last.subsize;
+		if (Object.keys(last).length)
+			conn
+				.prepare(`UPDATE settings SET value = ? WHERE key = 'anime_last'`)
+				.run(JSON.stringify(last));
+		else conn.prepare(`DELETE FROM settings WHERE key = 'anime_last'`).run();
+	}
+	conn.prepare(`DELETE FROM settings WHERE key = 'anime_subsize_default'`).run();
+
+	const rows = conn.prepare(`SELECT series_id, choice FROM series_player`).all() as {
+		series_id: number;
+		choice: string;
+	}[];
+	const put = conn.prepare(`UPDATE series_player SET choice = ? WHERE series_id = ?`);
+	const drop = conn.prepare(`DELETE FROM series_player WHERE series_id = ?`);
+	for (const r of rows) {
+		const c = parse(r.choice);
+		if (!('subsize' in c)) continue;
+		delete c.subsize;
+		if (Object.keys(c).length) put.run(JSON.stringify(c), r.series_id);
+		else drop.run(r.series_id);
+	}
+}
 
 /**
  * Migration 85: until now `browse_languages` defaulted to `en,ja`; from now a

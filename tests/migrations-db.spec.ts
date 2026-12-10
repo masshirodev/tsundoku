@@ -1015,7 +1015,7 @@ describe('migration 83: OCR per series and language pack', () => {
 		db.pragma('user_version = 82');
 
 		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(88);
+		expect(db.pragma('user_version', { simple: true })).toBe(89);
 		books.ungroupSeasons(1, 10);
 		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
 			{ id: 1, title: 'S1' },
@@ -1334,7 +1334,7 @@ describe('migration 88: the web edition’s cloud services', () => {
 				`INSERT INTO picked_folder (id, name, root, way, added_at) VALUES (1, 'Comics', '/folders/Comics', 'kept', 1)`
 			)
 			.run();
-		climb(conn);
+		climb(conn, 88);
 		expect(conn.pragma('user_version', { simple: true })).toBe(88);
 		expect(conn.prepare(`SELECT COUNT(*) AS n FROM cloud_source`).get()).toEqual({ n: 0 });
 		expect(conn.prepare(`SELECT name FROM picked_folder`).get()).toEqual({ name: 'Comics' });
@@ -1355,11 +1355,120 @@ describe('migration 88: the web edition’s cloud services', () => {
 				.get()
 		).toEqual({ picked: '{}', not_read: '[]', gone: '[]', missing: '[]' });
 	});
+});
+
+describe('migration 89: the subtitle size becomes the library’s look', () => {
+	const LOOK = { color: 'white', bg: 60, outline: 'none', pos: 'bottom' };
+	/** A v88 library, its settings and its series' kept choices as given. */
+	const old = (settings: Record<string, string>, choices: Record<number, object> = {}) => {
+		const conn = new Database(':memory:');
+		climb(conn, 88);
+		conn.exec(`INSERT INTO roots (id, name, path) VALUES (1, 'Anime', '/nowhere')`);
+		const series = conn.prepare(
+			`INSERT INTO series (id, root_id, title, kind, added_at) VALUES (?, 1, ?, 'anime', 1)`
+		);
+		const choice = conn.prepare(
+			`INSERT INTO series_player (series_id, choice, chosen_at) VALUES (?, ?, 1)`
+		);
+		for (const [id, c] of Object.entries(choices)) {
+			series.run(Number(id), `Show ${id}`);
+			choice.run(Number(id), JSON.stringify(c));
+		}
+		const set = conn.prepare(`INSERT INTO settings (key, value) VALUES (?, ?)`);
+		for (const [k, v] of Object.entries(settings)) set.run(k, v);
+		return conn;
+	};
+	const setting = (conn: Database.Database, key: string) =>
+		(
+			conn.prepare(`SELECT value FROM settings WHERE key = ?`).get(key) as
+				{ value: string } | undefined
+		)?.value;
+	const lastOf = (subsize: string) =>
+		JSON.stringify({
+			audio: { v: 'JA', seriesId: 1, at: 5 },
+			subsize: { v: subsize, seriesId: 1, at: 6 }
+		});
+
+	it('takes SETTINGS’ default size first, as S 80, M 100 or L 125', () => {
+		for (const [size, step] of [
+			['S', 80],
+			['L', 125]
+		] as const) {
+			const conn = old({ anime_subsize_default: size, anime_last: lastOf('M') });
+			climb(conn);
+			expect(JSON.parse(setting(conn, 'anime_sub_look')!), size).toEqual({ size: step, ...LOOK });
+			expect(setting(conn, 'anime_subsize_default')).toBeUndefined();
+		}
+	});
+
+	it('else the player’s last size, and stores nothing for M, today’s whole look', () => {
+		const conn = old({ anime_last: lastOf('L') });
+		climb(conn);
+		expect(JSON.parse(setting(conn, 'anime_sub_look')!)).toEqual({ size: 125, ...LOOK });
+		// The last choice keeps its tracks and loses its size.
+		expect(JSON.parse(setting(conn, 'anime_last')!)).toEqual({
+			audio: { v: 'JA', seriesId: 1, at: 5 }
+		});
+
+		const m = old({ anime_subsize_default: 'M', anime_last: lastOf('L') });
+		climb(m);
+		expect(setting(m, 'anime_sub_look')).toBeUndefined();
+		expect(setting(m, 'anime_subsize_default')).toBeUndefined();
+	});
+
+	it('takes the size from nowhere else: an unknown stored word is M', () => {
+		const conn = old({ anime_subsize_default: 'XL', anime_last: '{not json' });
+		climb(conn);
+		expect(setting(conn, 'anime_sub_look')).toBeUndefined();
+		// An unreadable last choice is left as it was.
+		expect(setting(conn, 'anime_last')).toBe('{not json');
+		// A last choice that held only the size goes with it.
+		const only = old({ anime_last: JSON.stringify({ subsize: { v: 'S', seriesId: 1, at: 1 } }) });
+		climb(only);
+		expect(JSON.parse(setting(only, 'anime_sub_look')!)).toEqual({ size: 80, ...LOOK });
+		expect(setting(only, 'anime_last')).toBeUndefined();
+	});
+
+	it('strips the size from every series, deleting a choice left empty', () => {
+		const conn = old(
+			{},
+			{
+				1: { audio: 'JA', subs: 'EN', subsize: 'L' },
+				2: { subsize: 'S' },
+				3: { subs: null },
+				4: { subs: 'EN', subsize: 'M' }
+			}
+		);
+		climb(conn);
+		expect(
+			conn.prepare(`SELECT series_id, choice FROM series_player ORDER BY series_id`).all()
+		).toEqual([
+			{ series_id: 1, choice: JSON.stringify({ audio: 'JA', subs: 'EN' }) },
+			{ series_id: 3, choice: JSON.stringify({ subs: null }) },
+			{ series_id: 4, choice: JSON.stringify({ subs: 'EN' }) }
+		]);
+		// A per-series size is not the library's: nothing was taken from them.
+		expect(setting(conn, 'anime_sub_look')).toBeUndefined();
+	});
+
+	it('changes nothing on a v88 library that never chose, and keeps a look already set', () => {
+		const conn = old({});
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBe(89);
+		expect(conn.prepare(`SELECT key FROM settings ORDER BY key`).all()).toEqual([]);
+		expect(conn.prepare(`SELECT COUNT(*) AS n FROM series_player`).get()).toEqual({ n: 0 });
+
+		const set = JSON.stringify({ size: 140, ...LOOK, color: 'cyan' });
+		const kept = old({ anime_sub_look: set, anime_subsize_default: 'S' });
+		climb(kept);
+		expect(setting(kept, 'anime_sub_look')).toBe(set);
+	});
 
 	// The top migration's own block says it is the top; the next one moves this line.
 	it('is the top of a fresh database', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(88);
+		expect(conn.pragma('user_version', { simple: true })).toBe(89);
+		expect(conn.prepare(`SELECT key FROM settings ORDER BY key`).all()).toEqual([]);
 	});
 });

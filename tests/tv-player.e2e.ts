@@ -302,6 +302,77 @@ test('the settings cell opens the 420px panel, ← → changes a row, BACK gives
 });
 
 /**
+ * SUBTITLES › LOOK by pad (Sub-Look 2C, 2D; doc/ANIME.md, "Subtitles"): − and
+ * + are two stops, OK on + steps and keeps focus, and at 140% + dims and focus
+ * goes to −; ↑ ↓ land on the cell that is on; a dimmed cell is passed over;
+ * BACK climbs to the LOOK cell, and BACK again closes the panel. Incognito
+ * (beforeEach), so no press reaches the library's look.
+ */
+test('LOOK by pad: + steps and keeps focus, ↑ ↓ land on the cell that is on, BACK climbs out', async ({
+	page
+}) => {
+	await openEpisode(page);
+	await play(page);
+	await page.locator('video').evaluate((v: HTMLVideoElement) => v.pause());
+	await expect(page.locator('.cells .pause')).toHaveAttribute('aria-label', 'Play');
+	const settings = page.locator('.cells .grow');
+	await settings.focus();
+	await page.keyboard.press('Enter');
+	const panel = page.getByRole('dialog', { name: 'Playback settings' });
+	await expect(panel).toBeVisible();
+	const cell = panel.locator('.lookcell');
+	await expect(cell).toContainText('100% · WHITE · BOX 60%');
+	await cell.focus();
+	await page.keyboard.press('Enter');
+	const look = panel.getByRole('group', { name: 'Subtitle look' });
+	const plus = look.getByRole('button', { name: 'Larger' });
+	const minus = look.getByRole('button', { name: 'Smaller' });
+	await expect(plus).toBeFocused();
+	await expect(look.locator('.lnow')).toContainText('26 PX ON THIS TV');
+
+	// OK on + steps and keeps focus; at 140% + dims and focus is on −.
+	await page.keyboard.press('Enter');
+	await expect(look.locator('.lnow')).toContainText('110%');
+	await expect(plus).toBeFocused();
+	await page.keyboard.press('Enter');
+	await page.keyboard.press('Enter');
+	await expect(look.locator('.lnow')).toContainText('140%');
+	await expect(plus).toBeDisabled();
+	await expect(minus).toBeFocused();
+	await expect(page.locator('.subs .line')).toHaveCSS('font-size', '36px');
+
+	// ↓ lands on the cell that is on in each row.
+	await page.keyboard.press('ArrowDown');
+	await expect(
+		look.getByRole('group', { name: 'Colour' }).getByRole('button', { name: 'WHITE' })
+	).toBeFocused();
+	await page.keyboard.press('ArrowDown');
+	const bg = look.getByRole('group', { name: 'BACKGROUND' });
+	await expect(bg.getByRole('button', { name: '60%' })).toBeFocused();
+	// ← → walk the row: NONE takes the box away, and the outline moves to THIN.
+	await page.keyboard.press('ArrowLeft');
+	await expect(bg.getByRole('button', { name: 'NONE' })).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(look.locator('.lband:not(.incog)')).toContainText('OUTLINE NONE → THIN');
+	await page.keyboard.press('ArrowDown');
+	const outline = look.getByRole('group', { name: 'OUTLINE' });
+	await expect(outline.getByRole('button', { name: 'THIN' })).toBeFocused();
+	// NONE and SHADOW are dimmed with no box: ← passes over them.
+	await page.keyboard.press('ArrowLeft');
+	await expect(outline.getByRole('button', { name: 'THIN' })).toBeFocused();
+	await page.keyboard.press('ArrowUp');
+	await expect(bg.getByRole('button', { name: 'NONE' })).toBeFocused();
+
+	// BACK climbs to the LOOK cell, which names the look; BACK again closes the panel.
+	await page.keyboard.press('Escape');
+	await expect(cell).toBeFocused();
+	await expect(cell).toContainText('140% · WHITE · NO BOX · THIN');
+	await page.keyboard.press('Escape');
+	await expect(panel).toHaveCount(0);
+	await expect(settings).toBeFocused();
+});
+
+/**
  * KEYS' ten 56px rows and its head are 616px, past the 540px panel, and
  * the sheet is `overflow: hidden`, so the last rows would be cut off with no
  * way to reach them. The rows scroll, under the head, and each is a stop: the

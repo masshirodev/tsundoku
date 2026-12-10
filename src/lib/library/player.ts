@@ -364,8 +364,6 @@ export function streamCellName(o: {
 }
 
 export const SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const;
-export const SUB_SIZES = ['S', 'M', 'L'] as const;
-export type SubSize = (typeof SUB_SIZES)[number];
 
 /*
  * ---- The subtitle look (doc/ANIME.md, "Subtitles") ------------------------------------------
@@ -375,7 +373,7 @@ export type SubSize = (typeof SUB_SIZES)[number];
  * was: 100%, white, on a 60% black box, no outline, at the bottom.
  */
 
-/** The size's steps, a share of the device's base (`subtitleStepPx`). Today's S M L are 80, 100, 125. */
+/** The size's steps, a share of the device's base (`subtitlePx`). Today's S M L are 80, 100, 125. */
 export const SUB_STEPS = [70, 80, 90, 100, 110, 125, 140] as const;
 export type SubStep = (typeof SUB_STEPS)[number];
 
@@ -510,7 +508,7 @@ export function lookSummary(look: SubLook): string {
 export const SUB_MIN_PX = 12;
 
 /** A step of a device's base in px (the handoff's table, 05): never under 12. */
-export function subtitleStepPx(step: SubStep, base: number): number {
+export function subtitlePx(step: SubStep, base: number): number {
 	return Math.max(SUB_MIN_PX, Math.round((base * step) / 100));
 }
 
@@ -591,11 +589,6 @@ export function lineClear(
 	};
 }
 
-/** Per device: the tablet's 30px, the phone's 20px, the desktop's 26/34. */
-export function subtitlePx(size: SubSize, base: number): number {
-	return Math.round(base * (size === 'S' ? 0.8 : size === 'L' ? 1.25 : 1));
-}
-
 /**
  * The challenge's scale (Player Waiting 3a): 0 to 60 s, the known 20–45 s
  * range marked, and where the wait is now. Never a fill toward an end it
@@ -626,7 +619,7 @@ export function preferredLang(
 }
 
 /** Where a choice comes from: a series', SETTINGS' default, or the last on any anime. */
-export type TrackChoice = { audio?: string; subs?: string | null; subsize?: SubSize };
+export type TrackChoice = { audio?: string; subs?: string | null };
 
 /**
  * The tracks an anime starts on (doc/ANIME.md, "The player"): the series' own
@@ -642,7 +635,7 @@ export function startTracks(o: {
 	defaults: TrackChoice;
 	last: TrackChoice;
 	device?: string;
-}): { audio: string | null; subs: string | null; subsize: SubSize } {
+}): { audio: string | null; subs: string | null } {
 	const chain = [o.series, o.defaults, o.last];
 	const audio = preferredLang(
 		o.audio,
@@ -651,8 +644,7 @@ export function startTracks(o: {
 	const subs = preferredLang(o.subs, [...chain.map((c) => c.subs), o.device]);
 	return {
 		audio: audio ?? null,
-		subs: subs === undefined ? (o.subs[0] ?? null) : subs,
-		subsize: o.series.subsize ?? o.defaults.subsize ?? o.last.subsize ?? 'M'
+		subs: subs === undefined ? (o.subs[0] ?? null) : subs
 	};
 }
 

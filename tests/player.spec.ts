@@ -47,7 +47,6 @@ import {
 	pressLook,
 	stepLook,
 	lookSummary,
-	subtitleStepPx,
 	lookBackground,
 	lookShadow,
 	lineClear,
@@ -78,10 +77,6 @@ describe('subtitles', () => {
 		expect(cueAt(cues, 1.2)).toBe("There's a town past this ridge");
 		expect(cueAt(cues, 2.7)).toBe("There's a town past this ridge\nthat neither of us & has seen.");
 		expect(cueAt(cues, 4)).toBeNull();
-	});
-
-	it('are sized per device, S M L', () => {
-		expect([subtitlePx('S', 30), subtitlePx('M', 30), subtitlePx('L', 30)]).toEqual([24, 30, 38]);
 	});
 });
 
@@ -311,36 +306,27 @@ describe('the tracks an anime starts on', () => {
 	const none = { series: {}, defaults: {}, last: {} };
 
 	it('plays the source’s original before anything is chosen, subtitles in the device’s language', () => {
-		expect(startTracks({ ...offered, ...none, device: 'JA' })).toEqual({
-			audio: null,
-			subs: 'JA',
-			subsize: 'M'
-		});
-		expect(startTracks({ ...offered, ...none })).toEqual({ audio: null, subs: 'EN', subsize: 'M' });
+		expect(startTracks({ ...offered, ...none, device: 'JA' })).toEqual({ audio: null, subs: 'JA' });
+		expect(startTracks({ ...offered, ...none })).toEqual({ audio: null, subs: 'EN' });
 	});
 
 	it('follows the series, then SETTINGS’ default, then the last choice on any anime', () => {
-		const last = { audio: 'EN', subs: 'JA', subsize: 'L' as const };
+		const last = { audio: 'EN', subs: 'JA' };
 		expect(startTracks({ ...offered, series: {}, defaults: {}, last })).toEqual({
 			audio: 'EN',
-			subs: 'JA',
-			subsize: 'L'
+			subs: 'JA'
 		});
 		expect(
 			startTracks({ ...offered, series: {}, defaults: { audio: 'JA', subs: null }, last })
-		).toEqual({
-			audio: 'JA',
-			subs: null,
-			subsize: 'L'
-		});
+		).toEqual({ audio: 'JA', subs: null });
 		expect(
 			startTracks({
 				...offered,
-				series: { audio: 'EN', subsize: 'S' },
+				series: { audio: 'EN' },
 				defaults: { audio: 'JA' },
 				last
 			})
-		).toMatchObject({ audio: 'EN', subsize: 'S' });
+		).toMatchObject({ audio: 'EN' });
 	});
 
 	it('passes over a choice the source doesn’t offer', () => {
@@ -706,7 +692,7 @@ describe('the subtitle look', () => {
 		];
 		for (const [device, base, px] of table)
 			expect(
-				SUB_STEPS.map((s) => subtitleStepPx(s, base)),
+				SUB_STEPS.map((s) => subtitlePx(s, base)),
 				device
 			).toEqual(px);
 	});

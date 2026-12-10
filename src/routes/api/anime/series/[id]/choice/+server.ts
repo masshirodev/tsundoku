@@ -8,8 +8,9 @@ import { WHATS, choose, cleanChoice, type What } from '$lib/server/anime/choices
 
 /**
  * A choice made in the player's sheet (doc/ANIME.md, "The player"): the series'
- * audio, subtitles or their size, kept on the server so SETTINGS can list the
- * series that differ. Incognito keeps nothing.
+ * audio or subtitle track, kept on the server so SETTINGS can list the series
+ * that differ. How the subtitles look is the library's, not a series'
+ * (`api/anime/look`). Incognito keeps nothing.
  */
 export const POST: RequestHandler = async ({ params, request, cookies }) => {
 	const id = Number(params.id);

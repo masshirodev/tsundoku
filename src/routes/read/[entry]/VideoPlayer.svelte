@@ -63,16 +63,30 @@
 		capIndex,
 		keepPick,
 		type StallStep,
-		SUB_SIZES,
 		cleanVolume,
 		verticalFraction,
 		KEY_STEP,
 		WHEEL_STEP,
 		spriteTile,
 		type Sprite,
-		subtitlePx,
 		type Cue,
-		type SubSize
+		SUB_COLORS,
+		SUB_BGS,
+		SUB_OUTLINES,
+		SUB_POSITIONS,
+		SUB_STEPS,
+		TODAYS_LOOK,
+		lineClear,
+		lookBackground,
+		lookShadow,
+		lookSummary,
+		outlineAllowed,
+		pressLook,
+		readLook,
+		sameLook,
+		stepLook,
+		subtitlePx,
+		type SubLook
 	} from '$lib/library/player';
 	import { startSecond } from '$lib/library/highlights';
 	import { CLIP_WHY, ClipMarks, type ClipJob } from './clip-marks.svelte';
@@ -153,7 +167,7 @@
 			/** Whether MOVE opens for the series (`moveOpens`): NO SERVER's ANOTHER SOURCE. */
 			canMove?: boolean;
 			/** What it starts in: the series', SETTINGS', the last choice. */
-			player: { series: TrackChoice; defaults: TrackChoice; last: TrackChoice };
+			player: { series: TrackChoice; defaults: TrackChoice; last: TrackChoice; look: SubLook };
 			/** The Work's next part, where the last episode ends (doc/WORKS.md, W6). */
 			work?: WorkEnd | null;
 		};
@@ -309,7 +323,7 @@
 	// The series' choice, else SETTINGS' default, else the last on any anime;
 	// quality and dim per device, speed per episode.
 	/** A choice made here counts for this series and, as the last one, for every other. */
-	const choose = (what: 'audio' | 'subs' | 'subsize', v: string | null) => {
+	const choose = (what: 'audio' | 'subs', v: string | null) => {
 		void fetch(`/api/anime/series/${data.series.id}/choice`, {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
@@ -326,7 +340,15 @@
 	const save = (k: string, v: Json) => writeLocal(k, v);
 	let audioLang = $state<string | null>(null);
 	let subLang = $state<string | null>(null);
-	let subSize = $state<SubSize>('M');
+	/**
+	 * How every line looks (doc/ANIME.md, "Subtitles"): the library's one look,
+	 * from the page's data so the first line is already drawn in it. In
+	 * incognito, the session's look stands in until incognito ends (`SESSION_LOOK`).
+	 */
+	// The page's look is where it starts: presses change it here, and the page
+	// keys the player on the episode, so a new page brings a fresh one.
+	// svelte-ignore state_referenced_locally
+	let look = $state<SubLook>(readLook(JSON.stringify(data.player.look)));
 	let speed = $state(1);
 	let dim = $state(0);
 	let volume = $state(1);
@@ -427,9 +449,13 @@
 				keysOpen = false;
 				return true;
 			}
-			// MORE's list climbs before the sheet closes.
+			// MORE's list and the LOOK page climb before the sheet closes.
 			if (sheet && moreOf) {
 				void closeMore();
+				return true;
+			}
+			if (sheet && lookOpen) {
+				void closeLook();
 				return true;
 			}
 			if (sheet) {
@@ -1732,6 +1758,7 @@
 		if (keysOpen || sheet) {
 			// BACK closes MORE's list before the sheet, and gives MORE its focus back.
 			if (e.key === 'Escape' && moreOf) closeMore();
+			else if (e.key === 'Escape' && lookOpen) void closeLook();
 			else if (e.key === 'Escape') keysOpen = sheet = false;
 			return;
 		}
@@ -1941,10 +1968,182 @@
 		// The pick is a cell of the row now (what is on always is): focus goes there.
 		langCell(which, lang)?.focus();
 	}
-	function setSubSize(z: SubSize) {
-		subSize = z;
-		choose('subsize', z);
+	// ---- the subtitle look's page (SUBTITLES › LOOK, Sub-Look) -----------------------------------
+	/**
+	 * A look changed in incognito is kept by nobody: it lasts in this tab's
+	 * session, read only while the page is incognito, and the first player page
+	 * that is not drops it. KEEP IT is the one way it reaches the workstation.
+	 */
+	const SESSION_LOOK = 'tsundoku:anime:incognito-look';
+	/** SUBTITLES › LOOK is open in the sheet, in place of its rows. */
+	let lookOpen = $state(false);
+	/** The band that says the outline moved to THIN, with UNDO: the look before the press. */
+	let lookBand = $state<{ before: SubLook } | null>(null);
+	/** KEEP IT was pressed: the look shown is the library's now. */
+	let lookKept = $state(false);
+	const lookChanged = $derived(!sameLook(look, TODAYS_LOOK));
+	/** The look is the workstation's: offline the page shows it, and nothing changes it. */
+	const lookOffline = $derived(!offline.online && !data.incognito);
+	function keepLook(next: SubLook, keep = false) {
+		if (data.incognito && !keep) {
+			try {
+				sessionStorage.setItem(SESSION_LOOK, JSON.stringify(next));
+			} catch {
+				// No session storage: the look lasts this page.
+			}
+			return;
+		}
+		void fetch('/api/anime/look', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ look: next, keep }),
+			// A press and then ← at once: leaving cancels a plain request in flight.
+			keepalive: true
+		}).catch(() => {
+			// Offline: the cells are dimmed, so nothing is pressed then.
+		});
 	}
+	function setLook(next: SubLook) {
+		if (sameLook(next, look)) return;
+		look = next;
+		lookKept = false;
+		keepLook(next);
+	}
+	function pressLookCell<K extends keyof SubLook>(field: K, value: SubLook[K]) {
+		const r = pressLook(look, field, value);
+		if (sameLook(r.look, look)) return;
+		lookBand = r.moved ? { before: look } : null;
+		setLook(r.look);
+	}
+	function stepLookSize(by: -1 | 1, e: MouseEvent) {
+		lookBand = null;
+		setLook(stepLook(look, by));
+		// At an end its own cell dims: focus goes to the other, so OK, OK, OK walks back.
+		const end = by > 0 ? look.size === SUB_STEPS[SUB_STEPS.length - 1] : look.size === SUB_STEPS[0];
+		if (end)
+			(e.currentTarget as HTMLElement)
+				.closest('.lsize')
+				?.querySelector<HTMLElement>(by > 0 ? '[data-look="minus"]' : '[data-look="plus"]')
+				?.focus();
+	}
+	function undoLook() {
+		if (!lookBand) return;
+		const before = lookBand.before;
+		lookBand = null;
+		setLook(before);
+	}
+	function resetLook() {
+		lookBand = null;
+		setLook({ ...TODAYS_LOOK });
+	}
+	function keepIt() {
+		keepLook(look, true);
+		lookKept = true;
+	}
+	async function openLook() {
+		lookOpen = true;
+		await tick();
+		// Into the page, on the size's +, the control a remote reaches first.
+		root?.querySelector<HTMLElement>('.lookpage [data-look="plus"]:not([disabled])')?.focus();
+	}
+	async function closeLook() {
+		lookOpen = false;
+		lookBand = null;
+		await tick();
+		root?.querySelector<HTMLElement>('.lookcell')?.focus();
+	}
+	/**
+	 * The page's own arrows on a TV (Sub-Look 2C, 2D): ↑ ↓ move a row,
+	 * landing on the cell that is on; ← → walk a row; a dimmed cell is passed
+	 * over. The page is `data-focus-off`, so the focus layer leaves these to it;
+	 * BACK stays the layer's.
+	 */
+	function lookKeys(e: KeyboardEvent) {
+		if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+		const page = e.currentTarget as HTMLElement;
+		const rows = [...page.querySelectorAll<HTMLElement>('[data-look-row]')].filter((r) =>
+			r.querySelector('button:not([disabled])')
+		);
+		const here = document.activeElement as HTMLElement | null;
+		const at = rows.findIndex((r) => here && r.contains(here));
+		const stops = (r: HTMLElement) => [
+			...r.querySelectorAll<HTMLElement>('button:not([disabled])')
+		];
+		e.preventDefault();
+		if (at < 0) return void stops(rows[0] ?? page)[0]?.focus();
+		if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+			const row = stops(rows[at]);
+			const i = row.indexOf(here!);
+			row[i + (e.key === 'ArrowRight' ? 1 : -1)]?.focus();
+			return;
+		}
+		const to = rows[at + (e.key === 'ArrowDown' ? 1 : -1)];
+		if (!to) return;
+		(to.querySelector<HTMLElement>('button.on:not([disabled])') ?? stops(to)[0])?.focus();
+	}
+	/** This device's px at the size chosen, as the line is drawn: what the size's middle cell says. */
+	let linePx = $state(0);
+	let lineEl = $state<HTMLElement | null>(null);
+	$effect(() => {
+		void [look.size, lookOpen, portraitBand, stageH];
+		const el = lineEl;
+		if (el)
+			void tick().then(() => (linePx = Math.round(parseFloat(getComputedStyle(el).fontSize))));
+	});
+	const pxWords = $derived.by(() => {
+		if (!linePx) return '';
+		const upright = portraitBand && !tv.current;
+		return upright
+			? `${linePx} PX UPRIGHT · ${subtitlePx(look.size, 20)} TURNED`
+			: `${linePx} PX ON THIS ${tv.current ? 'TV' : mouse ? 'WINDOW' : 'SCREEN'}`;
+	});
+	/** Held upright, the picture a band under the bar: the line's size and place are the band's. */
+	let portraitBand = $state(false);
+	/**
+	 * The line shown while the page is open never leaves (Sub-Look's "SEEN AT
+	 * ONCE"): the cue on screen, else the last one shown, else the next in the
+	 * track, else, before the track has loaded, a sample line.
+	 */
+	let lastLine = $state<string | null>(null);
+	$effect(() => {
+		if (line) lastLine = line;
+	});
+	const SAMPLE_LINE = 'Before the lanterns go out, we cross the river.';
+	const shownLine = $derived(
+		line ?? (lookOpen ? (lastLine ?? cues.find((c) => c.start >= time)?.text ?? SAMPLE_LINE) : null)
+	);
+	/**
+	 * Where the line's edge sits (`lineClear`): measured against what is up,
+	 * the bar and an offer over it, or the top bar for TOP, each time one of
+	 * them comes or goes, the sheet opens or the picture's size changes.
+	 */
+	let lineEdge = $state<{ edge: 'bottom' | 'top'; px: number } | null>(null);
+	let stageH = $state(0);
+	function measureLine() {
+		if (!stage || !root) return;
+		const s = stage.getBoundingClientRect();
+		if (inDocPip || !s.height) {
+			lineEdge = lineClear(look.pos, { picture: s.height || stage.clientHeight });
+			return;
+		}
+		// The controls are hidden while the sheet is open, whatever `chrome` says.
+		const up = chrome && !sheet;
+		const top = root.querySelector<HTMLElement>('header.top');
+		const bar = root.querySelector<HTMLElement>('footer.bottom');
+		const offers = [...root.querySelectorAll<HTMLElement>('.skip, .endcard, .resume')].map(
+			(el) => s.bottom - el.getBoundingClientRect().top
+		);
+		lineEdge = lineClear(look.pos, {
+			picture: s.height,
+			bar: up && bar ? s.bottom - bar.getBoundingClientRect().top : 0,
+			top: up && top ? top.getBoundingClientRect().bottom - s.top : 0,
+			offer: Math.max(0, ...offers)
+		});
+	}
+	$effect(() => {
+		void [chrome, sheet, skipShown, endcardShown, resumedAt, look.pos, stageH, inDocPip];
+		void tick().then(measureLine);
+	});
 	function setDim(v: number) {
 		dim = v;
 		save('tsundoku:anime:dim', v);
@@ -1989,7 +2188,19 @@
 	}
 
 	onMount(() => {
-		subSize = startTracks({ audio: [], subs: [], ...data.player }).subsize;
+		// Incognito's look, while it lasts; any other player page drops it.
+		try {
+			if (data.incognito) {
+				const kept = sessionStorage.getItem(SESSION_LOOK);
+				if (kept) look = readLook(kept);
+			} else sessionStorage.removeItem(SESSION_LOOK);
+		} catch {
+			// No session storage: nothing was kept there.
+		}
+		const upright = matchMedia('(orientation: portrait)');
+		const band = () => (portraitBand = upright.matches);
+		band();
+		upright.addEventListener('change', band);
 		dim = load<number>('tsundoku:anime:dim', 0);
 		keepQuality = load<boolean>('tsundoku:anime:keep', false);
 		wantedQuality = load<number | null>('tsundoku:anime:quality', null);
@@ -2147,6 +2358,149 @@
 			{/each}
 		</div>
 	{/if}
+{/snippet}
+
+<!--
+	SUBTITLES › LOOK (the handoff's Sub-Look): five controls and RESET, every
+	press redrawing the held line. Its own arrows on a TV (`lookKeys`).
+-->
+{#snippet lookPage()}
+	<!-- A group of buttons whose arrows the group moves between on a TV (the
+	     focus layer leaves a `data-focus-off` subtree to it): the keys reach
+	     the buttons, the group only routes them. -->
+	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+	<div
+		class="srows lookpage"
+		role="group"
+		aria-label="Subtitle look"
+		data-focus-off
+		onkeydown={lookKeys}
+	>
+		{#if data.incognito && !lookKept}
+			<div class="lband incog" role="status">
+				<div class="lb-t">
+					<div>INCOGNITO · THIS LOOK IS FOR NOW</div>
+					<div class="mut">GONE WHEN YOU END IT · THE LIBRARY'S STAYS AS IT WAS</div>
+				</div>
+				<button type="button" class="lb-c" onclick={keepIt}>KEEP IT</button>
+			</div>
+		{/if}
+		{#if lookBand}
+			<div class="lband" role="status">
+				<div class="lb-t">
+					<div>OUTLINE {lookBand.before.outline.toUpperCase()} → THIN</div>
+					<div class="mut">A LINE WITH NO BOX NEEDS AN OUTLINE</div>
+				</div>
+				<button type="button" class="lb-c" onclick={undoLook}>UNDO</button>
+			</div>
+		{/if}
+		<div class="srow2" data-look-row>
+			<div class="lab">SIZE</div>
+			<div class="val">
+				<div class="seg lsize" role="group" aria-label="Size">
+					<button
+						type="button"
+						data-look="minus"
+						aria-label="Smaller"
+						disabled={lookOffline || look.size === SUB_STEPS[0]}
+						onclick={(e) => stepLookSize(-1, e)}>−</button
+					>
+					<div class="lnow">
+						<span>{look.size}%</span><span class="px">{pxWords}</span>
+					</div>
+					<button
+						type="button"
+						data-look="plus"
+						aria-label="Larger"
+						disabled={lookOffline || look.size === SUB_STEPS[SUB_STEPS.length - 1]}
+						onclick={(e) => stepLookSize(1, e)}>+</button
+					>
+				</div>
+				<div class="note">70% TO 140% · 100% WAS M</div>
+			</div>
+		</div>
+		<div class="srow2" data-look-row>
+			<div class="lab">COLOUR</div>
+			<div class="val">
+				<div class="seg lcolors" role="group" aria-label="Colour">
+					{#each Object.entries(SUB_COLORS) as [c, hex] (c)}
+						<button
+							type="button"
+							class:on={look.color === c}
+							aria-pressed={look.color === c}
+							disabled={lookOffline}
+							onclick={() => pressLookCell('color', c as SubLook['color'])}
+							><i style:background={hex} aria-hidden="true"></i>{c.toUpperCase()}</button
+						>
+					{/each}
+				</div>
+			</div>
+		</div>
+		{@render lookSeg(
+			'BACKGROUND',
+			'bg',
+			SUB_BGS.map((v) => ({ v, t: v === 'none' ? 'NONE' : v === 100 ? 'SOLID' : `${v}%` })),
+			'A BLACK BOX BEHIND THE LINE'
+		)}
+		{@render lookSeg(
+			'OUTLINE',
+			'outline',
+			SUB_OUTLINES.map((v) => ({ v, t: v.toUpperCase() })),
+			look.bg === 'none' ? 'WITH NO BOX, THIN OR THICK' : 'BLACK, ROUND EVERY LETTER'
+		)}
+		{@render lookSeg(
+			'POSITION',
+			'pos',
+			SUB_POSITIONS.map((v) => ({ v, t: v.toUpperCase() })),
+			'CLEAR OF THE CONTROLS WHEREVER IT SITS'
+		)}
+		<div class="srow2" data-look-row>
+			<div class="lab"></div>
+			<div class="val">
+				<button
+					type="button"
+					class="lreset"
+					disabled={lookOffline || !lookChanged}
+					onclick={resetLook}
+					><span>RESET · TODAY'S LOOK</span><span class="mut">{lookSummary(TODAYS_LOOK)}</span
+					></button
+				>
+			</div>
+		</div>
+	</div>
+	<div class="sfoot">
+		{lookOffline
+			? '○ NEEDS THE WORKSTATION · THE LAST LOOK THIS PAGE HAD'
+			: data.incognito && !lookKept
+				? "INCOGNITO KEEPS NO CHOICE · KEEP IT MAKES THIS THE LIBRARY'S LOOK"
+				: "THE LIBRARY'S LOOK · EVERY DEVICE, THE TV TOO · KEPT ON THE WORKSTATION · ALSO IN SETTINGS › WATCHING"}
+	</div>
+{/snippet}
+
+{#snippet lookSeg(
+	label: string,
+	field: 'bg' | 'outline' | 'pos',
+	opts: { v: SubLook['bg'] | SubLook['outline'] | SubLook['pos']; t: string }[],
+	note: string
+)}
+	<div class="srow2" data-look-row>
+		<div class="lab">{label}</div>
+		<div class="val">
+			<div class="seg" role="group" aria-label={label}>
+				{#each opts as o (o.v)}
+					<button
+						type="button"
+						class:on={look[field] === o.v}
+						aria-pressed={look[field] === o.v}
+						disabled={lookOffline ||
+							(field === 'outline' && !outlineAllowed(look.bg, o.v as SubLook['outline']))}
+						onclick={() => pressLookCell(field, o.v as never)}>{o.t}</button
+					>
+				{/each}
+			</div>
+			<div class="note">{note}</div>
+		</div>
+	</div>
 {/snippet}
 
 <!-- MARK IN, MARK OUT, KEEP and ✕ (Anime A1-A3). -->
@@ -2362,7 +2716,7 @@
 	onfocusin={onFocusIn}
 	onpointermove={pointerMoved}
 >
-	<div class="stage" bind:this={stage}>
+	<div class="stage" class:pip={inDocPip} bind:this={stage} bind:clientHeight={stageH}>
 		<!-- Subtitles are drawn by tsundoku from the WebVTT (Anime Calls, "Subtitles"), in the
 		     page and in a Document Picture-in-Picture window alike. The <track> is the same
 		     WebVTT for the browser's own picture-in-picture only, which moves the <video>
@@ -2419,9 +2773,29 @@
 		></button>
 		{#if dim > 0}<div class="dim" style:opacity={dim} aria-hidden="true"></div>{/if}
 
-		{#if line}
-			<div class="subs" aria-live="off">
-				<div class="line" style:--sub-size="{subtitlePx(subSize, 30)}px">{line}</div>
+		{#if shownLine}
+			<!-- The look (doc/ANIME.md, "Subtitles"): the size a share of this device's
+			     base (`--sub-base`), the rest the line's own values; the edge from
+			     `lineClear`. -->
+			<div
+				class="subs"
+				class:top={lineEdge?.edge === 'top'}
+				class:sheeted={sheet}
+				style:--line-at={lineEdge ? `${lineEdge.px}px` : undefined}
+				aria-live="off"
+			>
+				<div
+					class="line"
+					class:held={!line}
+					data-look={lookSummary(look)}
+					style:--sub-scale={look.size / 100}
+					style:--sub-color={SUB_COLORS[look.color]}
+					style:--sub-bg={lookBackground(look.bg)}
+					style:--sub-shadow={lookShadow(look.outline)}
+					bind:this={lineEl}
+				>
+					{shownLine}
+				</div>
 			</div>
 		{/if}
 	</div>
@@ -2431,6 +2805,12 @@
 		<div class="pipnote" role="status">
 			<div>IN PICTURE-IN-PICTURE</div>
 			<div class="mut">PIP · ON BRINGS IT BACK</div>
+		</div>
+	{:else if inNativePip}
+		<!-- The browser's own: only the <video> went, and the look promises nothing there. -->
+		<div class="pipnote" role="status">
+			<div>IN PICTURE-IN-PICTURE</div>
+			<div class="mut">SUBTITLES THERE ARE THE BROWSER'S, IF IT SHOWS THEM</div>
 		</div>
 	{/if}
 
@@ -3075,145 +3455,167 @@
 		<button
 			type="button"
 			class="scrim appear"
+			class:looking={lookOpen}
 			out:leave
 			aria-label="Close the settings"
 			onclick={() => (sheet = false)}
 		></button>
 		<div
 			class="sheet rise rise-right"
+			class:looking={lookOpen}
 			out:leave={'right'}
 			role="dialog"
 			aria-label="Playback settings"
 			use:focusScope
 		>
 			<div class="shead">
-				<div>PLAYBACK · {epShort(ep)}</div>
+				{#if lookOpen}
+					<button type="button" class="lback" aria-label="Back to subtitles" onclick={closeLook}
+						>←</button
+					>
+					<div>SUBTITLES › LOOK</div>
+				{:else}
+					<div>PLAYBACK · {epShort(ep)}</div>
+				{/if}
 				<button type="button" aria-label="Close" onclick={() => (sheet = false)}>✕</button>
 			</div>
-			<div class="srows">
-				<div class="srow2">
-					<div class="lab">QUALITY</div>
-					<div class="val">
-						<div class="seg">
-							{#each server?.qualities ?? [] as q, i (q.src)}
-								<button
-									type="button"
-									class:on={i === qualityIndex}
-									data-focus-start={i === 0 ? '' : undefined}
-									onclick={() => setQuality(i)}>{qualityName(q)}</button
-								>
-							{/each}
-						</div>
-						<div class="note">
-							THIS SERVER'S {server?.qualities.length} · THIS EPISODE ONLY · SETTINGS SETS THE DEVICE'S
-						</div>
-					</div>
-				</div>
-				<div class="srow2">
-					<div class="lab">NEVER LOWER</div>
-					<div class="val">
-						<div class="seg">
-							<button type="button" class:on={!keepQuality} onclick={() => setKeepQuality(false)}
-								>OFF</button
-							>
-							<button type="button" class:on={keepQuality} onclick={() => setKeepQuality(true)}
-								>ON</button
-							>
-						</div>
-						<div class="note">
-							A STALL WAITS · ON MOVES ONLY TO A SERVER WITH THIS QUALITY OR BETTER
-						</div>
-					</div>
-				</div>
-				<div class="srow2">
-					<div class="lab">SERVER</div>
-					<div class="val">
-						{#each streams.servers as s (s.n)}
-							<button
-								type="button"
-								class="li"
-								class:on={s.n === serverN && !!quality}
-								class:off={failed.has(s.n)}
-								onclick={() => chooseServer(s.n)}
-							>
-								<span>{(s.name || `SERVER ${s.n}`).toUpperCase()}</span>
-								<span class="r"
-									>{s.n === serverN && quality
-										? `● PLAYING · ${qualitiesLine(s.qualities)}`
-										: failed.has(s.n)
-											? `STOPPED ${clock(failedAt[s.n] ?? 0)}`
-											: qualitiesLine(s.qualities)}</span
-								>
-							</button>
-						{/each}
-						<div class="note">
-							STALLS FOR {STALL_S} S → THE NEXT{keepQuality ? ' THAT KEEPS IT' : ''}, BY ITSELF
-						</div>
-					</div>
-				</div>
-				{#if quality && quality.audio.length > 1}
+			{#if lookOpen}{@render lookPage()}{:else}
+				<div class="srows">
 					<div class="srow2">
-						<div class="lab">AUDIO</div>
+						<div class="lab">QUALITY</div>
 						<div class="val">
-							{@render langGrid('audio', quality.audio, audioRow, audioOn, (l) => l && setAudio(l))}
-						</div>
-					</div>
-				{/if}
-				<div class="srow2">
-					<div class="lab">SUBTITLES</div>
-					<div class="val">
-						{#if quality && quality.subtitles.length}
-							{@render langGrid('subs', quality.subtitles, subRow, subOn, setSub)}
 							<div class="seg">
-								{#each SUB_SIZES as z (z)}
-									<button type="button" class:on={subSize === z} onclick={() => setSubSize(z)}
-										>{z}</button
+								{#each server?.qualities ?? [] as q, i (q.src)}
+									<button
+										type="button"
+										class:on={i === qualityIndex}
+										data-focus-start={i === 0 ? '' : undefined}
+										onclick={() => setQuality(i)}>{qualityName(q)}</button
 									>
 								{/each}
 							</div>
-						{:else}
-							<div class="note">IN THE PICTURE · NOTHING TO SWITCH</div>
-						{/if}
+							<div class="note">
+								THIS SERVER'S {server?.qualities.length} · THIS EPISODE ONLY · SETTINGS SETS THE DEVICE'S
+							</div>
+						</div>
 					</div>
-				</div>
-				<div class="srow2">
-					<div class="lab">SPEED</div>
-					<div class="val">
-						<div class="seg">
-							{#each SPEEDS as s (s)}
-								<button type="button" class:on={speed === s} onclick={() => setSpeed(s)}
-									>{s === 1 ? '1×' : s}</button
+					<div class="srow2">
+						<div class="lab">NEVER LOWER</div>
+						<div class="val">
+							<div class="seg">
+								<button type="button" class:on={!keepQuality} onclick={() => setKeepQuality(false)}
+									>OFF</button
 								>
+								<button type="button" class:on={keepQuality} onclick={() => setKeepQuality(true)}
+									>ON</button
+								>
+							</div>
+							<div class="note">
+								A STALL WAITS · ON MOVES ONLY TO A SERVER WITH THIS QUALITY OR BETTER
+							</div>
+						</div>
+					</div>
+					<div class="srow2">
+						<div class="lab">SERVER</div>
+						<div class="val">
+							{#each streams.servers as s (s.n)}
+								<button
+									type="button"
+									class="li"
+									class:on={s.n === serverN && !!quality}
+									class:off={failed.has(s.n)}
+									onclick={() => chooseServer(s.n)}
+								>
+									<span>{(s.name || `SERVER ${s.n}`).toUpperCase()}</span>
+									<span class="r"
+										>{s.n === serverN && quality
+											? `● PLAYING · ${qualitiesLine(s.qualities)}`
+											: failed.has(s.n)
+												? `STOPPED ${clock(failedAt[s.n] ?? 0)}`
+												: qualitiesLine(s.qualities)}</span
+									>
+								</button>
 							{/each}
+							<div class="note">
+								STALLS FOR {STALL_S} S → THE NEXT{keepQuality ? ' THAT KEEPS IT' : ''}, BY ITSELF
+							</div>
+						</div>
+					</div>
+					{#if quality && quality.audio.length > 1}
+						<div class="srow2">
+							<div class="lab">AUDIO</div>
+							<div class="val">
+								{@render langGrid(
+									'audio',
+									quality.audio,
+									audioRow,
+									audioOn,
+									(l) => l && setAudio(l)
+								)}
+							</div>
+						</div>
+					{/if}
+					<div class="srow2">
+						<div class="lab">SUBTITLES</div>
+						<div class="val">
+							{#if quality && quality.subtitles.length}
+								{@render langGrid('subs', quality.subtitles, subRow, subOn, setSub)}
+								<!-- S M L became one cell naming the look, a step away (Sub-Look 2A). -->
+								<button
+									type="button"
+									class="lookcell"
+									aria-label="Look: {lookSummary(look)}"
+									onclick={openLook}
+									><span class="k">LOOK</span><span class="v">{lookSummary(look)} →</span></button
+								>
+								<div class="note">THE TRACK IS THIS SERIES' · THE LOOK IS THE LIBRARY'S</div>
+							{:else}
+								<div class="note">IN THE PICTURE · NOTHING TO SWITCH</div>
+								<div class="note">
+									NO LINE OF OURS TO STYLE · THE LOOK IS SET WHERE A TRACK PLAYS, OR IN SETTINGS
+								</div>
+							{/if}
+						</div>
+					</div>
+					<div class="srow2">
+						<div class="lab">SPEED</div>
+						<div class="val">
+							<div class="seg">
+								{#each SPEEDS as s (s)}
+									<button type="button" class:on={speed === s} onclick={() => setSpeed(s)}
+										>{s === 1 ? '1×' : s}</button
+									>
+								{/each}
+							</div>
+						</div>
+					</div>
+					<div class="srow2">
+						<div class="lab">DIM</div>
+						<div class="val">
+							<div class="dimrow">
+								<input
+									type="range"
+									min="0"
+									max="0.8"
+									step="0.05"
+									value={dim}
+									aria-label="Dim"
+									oninput={(e) => setDim(Number((e.currentTarget as HTMLInputElement).value))}
+								/>
+								<div>{Math.round(dim * 100)}%</div>
+							</div>
 						</div>
 					</div>
 				</div>
-				<div class="srow2">
-					<div class="lab">DIM</div>
-					<div class="val">
-						<div class="dimrow">
-							<input
-								type="range"
-								min="0"
-								max="0.8"
-								step="0.05"
-								value={dim}
-								aria-label="Dim"
-								oninput={(e) => setDim(Number((e.currentTarget as HTMLInputElement).value))}
-							/>
-							<div>{Math.round(dim * 100)}%</div>
-						</div>
-					</div>
+				<div class="sfoot">
+					THE TRACK CARRIES TO EVERY EPISODE OF THE SERIES · THE LOOK TO THE WHOLE LIBRARY · SPEED
+					TO THIS EPISODE · QUALITY AND NEVER LOWER TO THIS DEVICE
 				</div>
-			</div>
-			<div class="sfoot">
-				AUDIO AND SUBTITLES CARRY TO EVERY EPISODE OF THE SERIES · SPEED TO THIS ONE · QUALITY AND
-				NEVER LOWER TO THIS DEVICE
-			</div>
-			<!-- ALL SETTINGS →: the page, at WATCHING (readerSheet). -->
-			<a class="all-settings" href="{resolve('/settings')}?section=watching"
-				><span>ALL SETTINGS →</span><span class="n">DEFAULTS, AND WHAT EACH ROW KEEPS</span></a
-			>
+				<!-- ALL SETTINGS →: the page, at WATCHING (readerSheet). -->
+				<a class="all-settings" href="{resolve('/settings')}?section=watching"
+					><span>ALL SETTINGS →</span><span class="n">DEFAULTS, AND WHAT EACH ROW KEEPS</span></a
+				>
+			{/if}
 		</div>
 	{/if}
 
@@ -3302,7 +3704,11 @@
 		--play-font: 24px;
 		--bar-w: 7px;
 		--bar-h: 26px;
+		/* The line's 100% (doc/ANIME.md, "Subtitles"; the handoff's 05): a share
+		   of the picture's height seen from each device's distance. A tablet's
+		   720px picture, 4.17%. */
 		--sub-base: 30px;
+		--sheet-w: 520px;
 	}
 	/* CURSOR on, playing, and the controls gone: the cursor goes
 	   with them, on the class the chrome's own state already gives, and comes
@@ -3324,16 +3730,32 @@
 			--play-font: 18px;
 			--bar-w: 5px;
 			--bar-h: 18px;
+			/* A turned phone's 390px picture, 5.1%. */
 			--sub-base: 20px;
 		}
 	}
-	/* The desktop in a window: 2d. */
+	/* The desktop in a window: 2d. Its window can be any size, so its line
+	   follows the picture: 3.15% of a 16:9 picture's height in the viewport
+	   (the player is the whole window), 26px in a 1440 × 900 window and 34px
+	   full screen at 1080. */
 	@media (pointer: fine) and (min-height: 500px) {
 		.player {
 			--top-h: 56px;
 			--cell-h: 56px;
+			--sub-base: calc(0.0315 * min(100vh, 56.25vw));
+		}
+	}
+	/* A TV's 540px picture, 4.8%. */
+	@media (pointer: none) and (min-width: 900px) {
+		.player {
 			--sub-base: 26px;
 		}
+	}
+	/* Our own picture-in-picture window (pip.ts): 4.2% of the window's
+	   picture, never under 14 at 100%. The stage is moved there whole, so its
+	   own declaration is the one the line reads. */
+	.stage.pip {
+		--sub-base: max(14px, calc(0.042 * min(100vh, 56.25vw)));
 	}
 	.stage {
 		position: absolute;
@@ -3389,28 +3811,51 @@
 	.pipnote .mut {
 		color: var(--text-2);
 	}
+	/* The line's edge is `lineClear`'s (--line-at): BOTTOM and RAISED from the
+	   picture's bottom, so more lines grow upward; TOP from its top, growing
+	   down. 7% until the first measure. */
 	.subs {
 		position: absolute;
 		left: 0;
 		right: 0;
-		bottom: 7%;
+		bottom: var(--line-at, 7%);
 		display: flex;
 		justify-content: center;
 		pointer-events: none;
-		transition: bottom 0.15s;
+		transition:
+			bottom 0.15s,
+			top 0.15s,
+			right 0.15s;
 	}
-	.player.chrome .subs {
-		bottom: calc(var(--scrub-h) + var(--cell-h) + 1px + 20px);
+	.subs.top {
+		top: var(--line-at, 7%);
+		bottom: auto;
 	}
+	/* With the sheet open, the line centres in the picture beside it. */
+	.subs.sheeted {
+		right: min(var(--sheet-w), 100%);
+	}
+	/* The look's values, today's look where none is set (player.ts). The size
+	   is this device's base times the step, never under 12, whole pixels where
+	   the browser can round. */
 	.line {
 		max-width: 80%;
 		padding: 4px 14px;
-		background: rgba(0, 0, 0, 0.6);
-		font: 500 var(--sub-size, var(--sub-base)) / 1.35 var(--font-sans);
-		color: #fff;
+		background: var(--sub-bg, rgba(0, 0, 0, 0.6));
+		font-family: var(--font-sans);
+		font-weight: 500;
+		line-height: 1.35;
+		font-size: max(12px, calc(var(--sub-base) * var(--sub-scale, 1)));
+		color: var(--sub-color, #fff);
+		text-shadow: var(--sub-shadow, none);
 		text-align: center;
 		text-wrap: balance;
 		white-space: pre-line;
+	}
+	@supports (width: round(1.5px, 1px)) {
+		.line {
+			font-size: max(12px, round(calc(round(var(--sub-base), 1px) * var(--sub-scale, 1)), 1px));
+		}
 	}
 	.resume {
 		position: absolute;
@@ -4188,6 +4633,107 @@
 		font: 400 12px/1.4 var(--font-mono);
 		color: var(--text-2);
 	}
+	/* SUBTITLES › LOOK (Sub-Look). */
+	.lookcell {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		min-height: 44px;
+		padding: 0 12px;
+		border: 1px solid var(--line-2);
+		font: 500 14px var(--font-mono);
+		text-align: left;
+	}
+	.lookcell .v {
+		flex: 1;
+		font-weight: 400;
+		font-size: 13px;
+		color: var(--text-2);
+		text-align: right;
+	}
+	.lback {
+		width: 56px;
+		border-right: var(--hairline);
+		font: 500 18px var(--font-mono);
+	}
+	.lsize .lnow {
+		flex: 2;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		border-left: 1px solid var(--line-2);
+		border-right: 1px solid var(--line-2);
+		font: 500 14px var(--font-mono);
+	}
+	.lsize .px {
+		font-size: 11px;
+		color: var(--text-2);
+	}
+	.lsize button + .lnow + button {
+		border-left: 0;
+	}
+	.lcolors button {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		font-size: 13px;
+	}
+	.lcolors i {
+		width: 12px;
+		height: 12px;
+		border: 1px solid var(--line-2);
+	}
+	.lookpage .seg button:disabled {
+		opacity: 0.35;
+	}
+	.lreset {
+		display: flex;
+		flex-direction: column;
+		justify-content: center;
+		align-items: flex-start;
+		min-height: 44px;
+		padding: 4px 12px;
+		border: 1px solid var(--line-2);
+		font: 500 14px var(--font-mono);
+		text-align: left;
+	}
+	.lreset:disabled {
+		opacity: 0.4;
+	}
+	.lreset .mut,
+	.lband .mut {
+		font-weight: 400;
+		font-size: 12px;
+		color: var(--text-2);
+	}
+	.lband {
+		display: flex;
+		align-items: stretch;
+		margin: 12px 16px 0;
+		border: 1px solid var(--text-1);
+		font: 500 13px var(--font-mono);
+	}
+	.lband.incog {
+		border-style: dashed;
+	}
+	.lband .lb-t {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		padding: 10px 14px;
+	}
+	.lband .lb-c {
+		padding: 0 18px;
+		border-left: 1px solid var(--line-2);
+		font: 500 13px var(--font-mono);
+	}
+	/* While LOOK is open the line beside the sheet is seen as it will be watched. */
+	.scrim.looking {
+		background: transparent;
+	}
 	.dimrow {
 		display: flex;
 		align-items: center;
@@ -4413,12 +4959,26 @@
 		.player:not(.filled) > .upn {
 			display: none;
 		}
-		.player:not(.filled) .subs,
-		.player.chrome:not(.filled) .subs {
-			bottom: 8px;
+		/* Held upright the picture is a band, and nothing is over it: BOTTOM and
+		   RAISED are both 8px over its bottom, TOP 8px under its top, and 100%
+		   is 4.2% of the band, never under 14 (14 on a phone, 19 on a tablet). */
+		.player:not(.filled) {
+			--sub-base: max(14px, calc(0.042 * 100vw * 9 / 16));
 		}
-		.player:not(.filled) .line {
-			font-size: 14px;
+		.player:not(.filled) .subs {
+			top: auto;
+			bottom: 8px;
+			right: 0;
+		}
+		.player:not(.filled) .subs.top {
+			top: 8px;
+			bottom: auto;
+		}
+		/* SUBTITLES › LOOK held upright: the sheet starts under the band, so
+		   the line each press redraws is seen over the picture. */
+		.player:not(.filled) .sheet.looking,
+		.player:not(.filled) .scrim.looking {
+			top: calc(56px + 100vw * 9 / 16);
 		}
 		/* A layer of its own over the picture, letting taps through to it. */
 		.player:not(.filled) .portrait {
@@ -4861,6 +5421,9 @@
 	 * the panel starts.
 	 */
 	@media (pointer: none) and (min-width: 900px) {
+		.player {
+			--sheet-w: var(--tv-panel-w);
+		}
 		.scrim {
 			right: var(--tv-panel-w);
 		}

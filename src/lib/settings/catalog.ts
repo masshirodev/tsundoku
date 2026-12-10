@@ -130,7 +130,6 @@ export const VALUES = {
 	// 03 — watching (VideoPlayer.svelte). '' is FOLLOW THE PLAYER, the "none set" state.
 	'anime.audio': { where: 'library', key: 'anime_audio_default', def: '' },
 	'anime.subs': { where: 'library', key: 'anime_subs_default', def: '' },
-	'anime.subsize': { where: 'library', key: 'anime_subsize_default', def: '' },
 	// Null: the highest the server offers.
 	'anime.quality': { where: 'device', key: 'tsundoku:anime:quality', def: null },
 	// A stall never drops to a lower quality; it waits, and only moves to a
@@ -645,15 +644,6 @@ export const SECTIONS: SectionDef[] = [
 								{ value: 'off', label: 'OFF' },
 								{ value: 'EN', label: 'EN' },
 								{ value: 'JA', label: 'JA' }
-							]
-						},
-						{
-							k: 'SIZE',
-							value: 'anime.subsize',
-							opts: [
-								{ value: 'S', label: 'S' },
-								{ value: 'M', label: 'M' },
-								{ value: 'L', label: 'L' }
 							]
 						}
 					]
