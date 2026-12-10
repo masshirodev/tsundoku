@@ -33,6 +33,20 @@
 	 */
 	let lastGone = -Infinity;
 	const DOUBLE_TAP_MS = 400;
+
+	/**
+	 * Whether a ✕ pressed at this event's time may clear its band: not when
+	 * another band's ✕ went within a double tap. One guard for every ✕ cell,
+	 * `Band`'s and `Banner`'s, because the two stack (IMPORT FINISHED over
+	 * HIDDEN): a guard each would let a double tap through from one to the other.
+	 */
+	export function mayDismiss(timeStamp: number): boolean {
+		return timeStamp - lastGone >= DOUBLE_TAP_MS;
+	}
+	/** A band cleared by its ✕ has gone: the double tap's window starts now. */
+	export function dismissed(): void {
+		lastGone = performance.now();
+	}
 </script>
 
 <script lang="ts">
@@ -75,7 +89,7 @@
 
 	let pressed = false;
 	function dismiss(e: MouseEvent) {
-		if (e.timeStamp - lastGone < DOUBLE_TAP_MS) return;
+		if (!mayDismiss(e.timeStamp)) return;
 		pressed = true;
 		ondismiss?.();
 	}
@@ -83,7 +97,7 @@
 	// Only a ✕ starts the wait: a band replaced by a new answer has not just
 	// been pressed, and the next ✕ is the user's own.
 	onDestroy(() => {
-		if (pressed) lastGone = performance.now();
+		if (pressed) dismissed();
 	});
 </script>
 

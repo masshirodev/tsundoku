@@ -148,6 +148,44 @@ fails:
 
 The value only goes back if you ask.
 
+### The stack covers nothing: sheets sit above it
+
+The stack is pinned to the bottom of every screen but the readers (the
+layout mounts `SaveBand` outside `/read`), at `z-index` 45, over every sheet.
+**The owner's rule (2026-11-30): the band pushes sheets up.** While a save
+band is up, every sheet and the bulk bar sit above it by the stack's height,
+so the band stays visible on every screen and covers nothing: a sheet's last
+row (the long-press sheet's HIDE on a tablet) and the bar's last row are
+pressed as they are without it.
+
+How: `SaveBand` observes its stack's height with a `ResizeObserver` (it
+changes with every band, the two-line clamp and the 60dvh cap) and publishes it
+as `--save-band-h` on the document root, removing it when the stack goes. It
+is a CSS variable, not a store, because every reader is a stylesheet: the
+media queries and the first paint stay in CSS. Readers write
+`var(--save-band-h, 0px)`:
+
+- `Sheet.svelte`: `bottom` and `max-height` (92dvh less the stack), and on a
+  TV the right-hand panel's `bottom` and `height`. The scrim stays the whole
+  screen, under the stack, so RETRY and PUT BACK stay pressable while a sheet
+  is open.
+- `BulkBar.svelte`: `bottom`.
+- `/search`'s `SelectionBar.svelte`: the refusal line and REFRESH's band,
+  pinned over the bulk bar at 121px, rise by it too; and `/search`'s 122px
+  room under its rows while selecting.
+- The library (`src/routes/+page.svelte`): the room it keeps under the grid
+  for the bar (122px, 182px with REFRESH's band) and for BACK TO TOP, and BACK
+  TO TOP itself.
+- `NewShelfSheet.svelte`, the library's one sheet that is not a `Sheet`.
+
+The stack is not a stop the focus layer moves: `src/lib/focus/geometry.ts`
+keeps treating it as pinned over the bottom edge, and nothing there reads the
+variable. The lift is a jump, not a slide: the sheet's `bottom` follows the
+variable at once, with no transition of its own (doc/MOTION.md has no token
+for it). `tests/library-flow.e2e.ts` ("a failed save’s band pushes sheets and
+the bulk bar up") presses HIDE on the long-press sheet and on the bulk bar with
+a band up, on a tablet and a phone.
+
 ## The reader
 
 Between chapters, the reader keeps its page box. On a chapter's first page the

@@ -2315,6 +2315,21 @@
 		</form>
 		<CloudScanEnd ondismiss={() => scanEndForm?.requestSubmit()} />
 	{:else if data.scan && justImported}
+		<!-- TIDY NEW also goes to the NEW shelf; the ✕ only clears the band. It
+		     is the Banner's own cell (doc/BANDS.md), posting a stored band's ✕,
+		     not a form answer: its answer is not applied as `form`, which would
+		     retire a HIDE band on screen, UNDO and all. The page is read again,
+		     so the band goes as the workstation says (`keepForm`). -->
+		<form
+			bind:this={scanEndForm}
+			method="POST"
+			action="?/dismissScan"
+			use:enhance={keepForm}
+			hidden
+		>
+			<input type="hidden" name="scan" value={data.scan?.id} />
+			<input type="hidden" name="stay" value="1" />
+		</form>
 		<!-- SEE LOG opens the job's entry, the same `?job=` the importing
 		     band's LOG → uses. -->
 		<Banner
@@ -2324,20 +2339,12 @@
 				? `${count(data.scan.failedFiles)} FILES FAILED · SEE LOG`
 				: undefined}
 			detailHref={data.scan.failedFiles > 0 ? `/import/log?job=${data.scan.id}` : undefined}
+			ondismiss={() => scanEndForm?.requestSubmit()}
 		>
 			{#snippet action()}
 				<form method="POST" action="?/dismissScan" use:enhance>
 					<input type="hidden" name="scan" value={data.scan?.id} />
 					<button type="submit">TIDY NEW →</button>
-				</form>
-				<!-- TIDY NEW also goes to the NEW shelf; this only clears the band.
-				     A stored band's ✕, not a form answer: its answer is not applied
-				     as `form`, which would retire a HIDE band on screen, UNDO and all.
-				     The page is read again, so the band goes as the workstation says. -->
-				<form method="POST" action="?/dismissScan" use:enhance={keepForm}>
-					<input type="hidden" name="scan" value={data.scan?.id} />
-					<input type="hidden" name="stay" value="1" />
-					<button type="submit" aria-label={m.band_dismiss()}>✕</button>
 				</form>
 			{/snippet}
 		</Banner>
@@ -2447,29 +2454,22 @@
 
 	{#if linksBand}
 		<!-- Below duplicates, which are older and fewer (doc/LINKS.md). -->
+		<!-- The ✕ is the Banner's own cell (doc/BANDS.md). Its name says
+		     "grows", never "more": a name holding MORE is a second button for
+		     anyone asking for the bar's MORE by name. -->
 		<Banner
 			kind="action"
 			title="{String(data.toLink).padStart(2, '0')} SERIES TO LINK"
 			detail={isOffline ? 'THE REVIEW NEEDS THE WORKSTATION' : 'FOUND ON ANILIST, NOT FOR CERTAIN'}
+			ondismiss={putLinksAway}
+			dismissLabel="Put away the series to link until the count grows"
 		>
 			{#snippet action()}
-				<!-- One block at the band's end: the band spreads its children apart. -->
-				<span class="link-acts">
-					{#if isOffline}
-						<span class="dimmed" aria-disabled="true">REVIEW →</span>
-					{:else}
-						<a href={resolve('/links')} aria-label="Review the series to link">REVIEW →</a>
-					{/if}
-					<!-- The name says "grows", never "more": a name holding MORE is a
-					     second button for anyone asking for the bar's MORE by name. -->
-					<button
-						type="button"
-						class="put-away"
-						aria-label="Put away the series to link until the count grows"
-						data-focus-mark="in"
-						onclick={putLinksAway}>✕</button
-					>
-				</span>
+				{#if isOffline}
+					<span class="dimmed" aria-disabled="true">REVIEW →</span>
+				{:else}
+					<a href={resolve('/links')} aria-label="Review the series to link">REVIEW →</a>
+				{/if}
 			{/snippet}
 		</Banner>
 	{/if}
@@ -2915,7 +2915,8 @@
 	.to-top {
 		position: fixed;
 		right: 0;
-		bottom: 0;
+		/* Above a failed save's band stack, which covers nothing (doc/WAITING.md). */
+		bottom: var(--save-band-h, 0px);
 		z-index: 8;
 		display: flex;
 		align-items: center;
@@ -2932,7 +2933,7 @@
 		cursor: pointer;
 	}
 	.library:not(.selecting) {
-		padding-bottom: calc(53px + env(safe-area-inset-bottom));
+		padding-bottom: calc(53px + env(safe-area-inset-bottom) + var(--save-band-h, 0px));
 	}
 	/* Not while FILTER's panel or SORT's list is open: their scrims sit in a
 	   pinned bar's stacking context, so the cell, at the bar's z-index later in
@@ -2979,28 +2980,14 @@
 			padding-top: 7px;
 		}
 	}
-	/* The SERIES TO LINK band's ✕: a plain cell after REVIEW, not a
-	   second accent action. */
-	.link-acts {
-		align-self: stretch;
-		display: flex;
-	}
-	.library .put-away {
-		min-width: 60px;
-		justify-content: center;
-		padding: 0 18px;
-		border-left: var(--hairline);
-		background: transparent;
-		color: var(--text-1);
-		font: 500 18px var(--font-mono);
-	}
-	/* Room for the pinned bulk bar: two 60px rows and the rule above them. */
+	/* Room for the pinned bulk bar (two 60px rows and the rule above them), and
+	   for a failed save's band stack under it. */
 	.library.selecting {
-		padding-bottom: 122px;
+		padding-bottom: calc(122px + var(--save-band-h, 0px));
 	}
 	/* And the extra row REFRESH's band takes above it. */
 	.library.selecting.has-band {
-		padding-bottom: 182px;
+		padding-bottom: calc(182px + var(--save-band-h, 0px));
 	}
 	.brand {
 		padding: 0 var(--pad);

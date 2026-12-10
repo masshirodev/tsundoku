@@ -447,6 +447,119 @@ test('a Work’s RATING and FAV are the parts’, set together while they agree,
 	}
 });
 
+test('FAV on a read that sees only some parts draws no count, and a whole mixed read keeps N OF M', async ({
+	page
+}) => {
+	// The seed's two favourites, rated 8 each: both parts agree.
+	await makeWork(
+		page,
+		['Drawing: Saikyou Mangaka wa Oekaki Skill de Isekai Musou Suru', 'Hikaru ga Shinda Natsu'],
+		'Fav Run'
+	);
+	const workId = await openWork(page, 'Fav Run');
+	const [, other] = await partIds(page, `/work/${workId}`);
+	const fav = page.locator('.fav');
+	const write = (q: string, ...args: number[]) => {
+		const db = new Database(dbPath);
+		try {
+			db.prepare(q).run(...args);
+		} finally {
+			db.close();
+		}
+	};
+
+	// One part hidden, as `setHidden` writes it (the half-hidden Work of the
+	// "one rule at every action that writes hidden" cases below), reveal off.
+	write(`UPDATE series SET hidden = 1, public = 0 WHERE id = ?`, other);
+	try {
+		await page.goto(`/work/${workId}`);
+		await expect(page.locator('.run .part')).toHaveCount(1);
+		// Not settable, so not pressed, and no fraction of the one visible part:
+		// `1 OF 1` would read as the whole Work.
+		await expect(fav).toHaveAttribute('aria-pressed', 'false');
+		await expect(fav).toBeDisabled();
+		await expect(fav.locator('.n')).toHaveCount(0);
+		await expect(fav).toHaveText('FAV');
+		await expect(fav).toHaveAccessibleName('FAV');
+		// The one visible part agrees with itself, so the label stays RATING;
+		// the line says why nothing is settable.
+		await expect(page.locator('.rs .lab-top')).toHaveText('RATING');
+		await expect(page.locator('.mix')).toHaveText(
+			'THIS PAGE SEES ONLY SOME OF THE PARTS, SO IT CANNOT SET THEM'
+		);
+		await expect(page.locator('.rrow')).not.toContainText(/\bOF\b/);
+
+		// Reveal on: the whole read, both favourites, pressed and no count.
+		await revealOn(page);
+		await page.goto(`/work/${workId}`);
+		await expect(page.locator('.run .part')).toHaveCount(2);
+		await expect(fav).toHaveAttribute('aria-pressed', 'true');
+		await expect(fav.locator('.n')).toHaveCount(0);
+		await expect(page.locator('.mix')).toHaveCount(0);
+	} finally {
+		write(
+			`UPDATE series SET hidden = 0,
+				public = (SELECT r.hidden FROM roots r WHERE r.id = series.root_id)
+			WHERE id = ?`,
+			other
+		);
+	}
+
+	// A whole read with mixed parts: nothing hidden, one of two a favourite.
+	// The fraction is the Work's whole, so the button keeps it.
+	write(`UPDATE series SET favourite = 0 WHERE id = ?`, other);
+	try {
+		await page.goto(`/work/${workId}`);
+		await expect(page.locator('.run .part')).toHaveCount(2);
+		await expect(fav).toHaveAttribute('aria-pressed', 'false');
+		await expect(fav.locator('.n')).toHaveText('1 OF 2');
+		await expect(page.locator('.rs .lab-top')).toHaveText('RATING');
+		await expect(page.locator('.mix')).toHaveText('THE PARTS DIFFER · 1 OF 2 FAVOURITE');
+	} finally {
+		write(`UPDATE series SET favourite = 1 WHERE id = ?`, other);
+	}
+	await page.goto(`/work/${workId}`);
+	await endWork(page);
+});
+
+test('a read that sees only some parts says PARTS DIFFER when the parts it sees differ', async ({
+	page
+}) => {
+	// Rated 8 and 10, the two that stay visible; the third (rated 6) is hidden.
+	// Visible parts that differ make the Work's parts differ whatever the
+	// hidden one holds, so the label may say so.
+	const hiddenTitle = 'Isekai Ojisan';
+	await makeWork(page, ['Hikaru ga Shinda Natsu', 'Dungeon Meshi', hiddenTitle], 'Split Run');
+	const workId = await openWork(page, 'Split Run');
+	await expect(page.locator('.run .part')).toHaveCount(3);
+	const fav = page.locator('.fav');
+	const db = new Database(dbPath);
+	const write = (q: string) => db.prepare(q).run(hiddenTitle);
+	try {
+		write(`UPDATE series SET hidden = 1, public = 0 WHERE title = ?`);
+		try {
+			await page.goto(`/work/${workId}`);
+			await expect(page.locator('.run .part')).toHaveCount(2);
+			await expect(page.locator('.rs .lab-top')).toHaveText('PARTS DIFFER');
+			await expect(fav).toBeDisabled();
+			await expect(fav.locator('.n')).toHaveCount(0);
+			await expect(page.locator('.mix')).toHaveText(
+				'THIS PAGE SEES ONLY SOME OF THE PARTS, SO IT CANNOT SET THEM'
+			);
+		} finally {
+			write(
+				`UPDATE series SET hidden = 0,
+					public = (SELECT r.hidden FROM roots r WHERE r.id = series.root_id)
+				WHERE title = ?`
+			);
+		}
+	} finally {
+		db.close();
+	}
+	await page.goto(`/work/${workId}`);
+	await endWork(page);
+});
+
 test('a hidden Work is the same 404 as one that does not exist', async ({ page }) => {
 	await page.goto('/');
 	await expect(page.getByText('HENTOID')).toHaveCount(0);

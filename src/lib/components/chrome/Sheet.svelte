@@ -97,12 +97,18 @@
 		z-index: 20;
 		cursor: default;
 	}
+	/*
+	 * A failed save's band stack (SaveBand) sits under the sheet, not over it:
+	 * the sheet rises by the stack's height, `--save-band-h`, which SaveBand
+	 * publishes while a band is up (doc/WAITING.md, "Writes that fail"). The
+	 * scrim stays the whole screen, under the stack.
+	 */
 	.sheet {
 		position: fixed;
 		left: var(--sheet-left, 0);
 		right: 0;
-		bottom: 0;
-		max-height: 92dvh;
+		bottom: var(--save-band-h, 0px);
+		max-height: calc(92dvh - var(--save-band-h, 0px));
 		overflow-y: auto;
 		/* Its own scroll ends at its edge rather than passing to the page. */
 		overscroll-behavior: contain;
@@ -138,10 +144,10 @@
 			left: auto;
 			right: 0;
 			top: 0;
-			bottom: 0;
+			bottom: var(--save-band-h, 0px);
 			width: var(--tv-panel-w);
 			max-height: none;
-			height: 100dvh;
+			height: calc(100dvh - var(--save-band-h, 0px));
 			border-top: 0;
 			border-left: var(--rule-strong);
 			padding: var(--safe-y) var(--pad) var(--safe-y) 0;

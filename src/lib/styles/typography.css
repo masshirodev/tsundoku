@@ -17,3 +17,15 @@
 	--type-body: 400 18px/1.5 var(--font-sans);
 	--tracking-label: 0.06em;
 }
+
+/*
+ * The phone's tile title is Work-Phone's (wk.css, `.phone .grid .tile .tt`):
+ * 12px on the board's 15px line, written as 1.25 so the line grows with the
+ * phone app's text zoom as the type does. A TV is wider than 599px, so
+ * layout.css's TV scale never meets this query.
+ */
+@media (max-width: 599px) {
+	:root {
+		--type-tile: 500 12px/1.25 var(--font-sans);
+	}
+}

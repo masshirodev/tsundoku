@@ -192,6 +192,14 @@ shows two rows of it. A series of books reads "DOUJIN · Book 3 of 4", counted
 in the series' own order, and a single book reads just "DOUJIN", not "Book 1
 of 1".
 
+**On a phone the row is Work-Phone's**, not Index Library's: 79px, 10/16
+padding, a 12px gap, a 40px cover, a 15px title and a 12px meta
+([`WORKS.md`](WORKS.md), "The phone"). The two boards disagree: Index Library
+(2026-09-22) draws the phone's row at 48x68 with 12px padding, 17px and 13px,
+and Work-Phone (2026-11-02) draws every CONTINUE row, a series' as much as a
+Work's, at the smaller size. The newer board is the one followed, so a Work's
+row and a series' are one size.
+
 **▶ is drawn, not typed**: a text `▶` is placed by the font's metrics and sits
 2 px right of its cell, so the cell draws a 14 px SVG triangle whose centroid,
 not its box, is the middle of the cell. An unavailable row keeps its `—` in the
@@ -899,8 +907,9 @@ accent, and **SETTINGS** opens [`SETTINGS.md`](SETTINGS.md)'s screen.
 
 ## The links band
 
-**N SERIES TO LINK** has a ✕ after REVIEW →: a plain cell, ruled on its left,
-not a second accent action. Put away, it stays away until the count **grows**
+**N SERIES TO LINK** has a ✕ after REVIEW →: the `Banner`'s own ✕ cell, the
+house's 48px one, ruled on its left, not a second accent action
+([`BANDS.md`](BANDS.md), "Banners"). Put away, it stays away until the count **grows**
 past the count it was put away at: a new series to link brings it back, the
 same ones again do not. When the queue shrinks meanwhile (series reviewed,
 linked, or settled), the count it waits on follows it down, so the next new one

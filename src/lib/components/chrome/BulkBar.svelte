@@ -28,11 +28,12 @@
 </div>
 
 <style>
+	/* Above a failed save's band stack, by its height (doc/WAITING.md). */
 	.bulk {
 		position: fixed;
 		left: var(--sheet-left, 0);
 		right: 0;
-		bottom: 0;
+		bottom: var(--save-band-h, 0px);
 		z-index: 10;
 		background: var(--surface-page);
 		border-top: var(--rule-strong);

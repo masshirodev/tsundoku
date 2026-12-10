@@ -200,17 +200,26 @@ test.describe('SELECT ALL past one page', () => {
 		});
 		return seen;
 	};
+	/**
+	 * SELECT ALL on the title sort, waited out: `n` is the shelf's whole
+	 * count, read from the answer to SELECT ALL's own id GET, as
+	 * `selectAllHeld` reads it. SELECT ALL counts in two steps (the loaded
+	 * pages, then every id the shelf holds), and the loaded pages alone can
+	 * already be past any fixed number once the seed grows, so the wait is for
+	 * the answer the app read, never for a threshold.
+	 */
 	async function selectAllOnTitles(page: Page): Promise<number> {
 		await page.goto(`${base}/?sort=title`);
 		await expect(tiles(page).first()).toBeVisible();
 		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		const idRead = page.waitForResponse(
+			(r) => r.request().method() === 'GET' && isIdRead(new URL(r.url()))
+		);
 		await page.getByRole('button', { name: 'SELECT ALL' }).click();
-		await expect(count(page)).not.toHaveText('0 SELECTED');
-		// The loaded pages first, then every id the shelf holds.
-		await expect
-			.poll(async () => Number((await count(page).textContent())!.split(' ')[0]))
-			.toBeGreaterThan(120);
-		return Number((await count(page).textContent())!.split(' ')[0]);
+		const n = ((await (await idRead).json()) as { ids: number[] }).ids.length;
+		expect(n).toBeGreaterThan(0);
+		await expect(count(page)).toHaveText(`${n} SELECTED`);
+		return n;
 	}
 
 	test.beforeAll(async () => {

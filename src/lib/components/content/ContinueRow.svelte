@@ -262,10 +262,30 @@
 	.pct {
 		font: var(--type-control);
 	}
+	/* The phone's row is Work-Phone's (wk.css, `.phone .cr`): 10/16 padding, a
+	   12px gap, a 40px cover at the board's 2:2.9, a 15px title and a 12px meta,
+	   so the row is 79px. Index Library's older phone row (48x68, 12px) is
+	   retired (doc/LIBRARY.md, "The CONTINUE row"). The band's margins and
+	   padding mirror the row's, as above, so the link still runs edge to ▶. */
 	@media (max-width: 599px) {
+		.row {
+			gap: 12px;
+			padding: 10px var(--pad);
+		}
+		.band {
+			gap: 12px;
+			margin: -10px -12px -10px calc(-1 * var(--pad));
+			padding: 10px 12px 10px var(--pad);
+		}
 		.cover {
-			width: 48px;
-			height: 68px;
+			width: 40px;
+			height: 58px;
+		}
+		.title {
+			font-size: 15px;
+		}
+		.meta {
+			font-size: 12px;
 		}
 		.inline-progress {
 			display: block;
