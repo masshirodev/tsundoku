@@ -1307,8 +1307,8 @@ test.describe('on a phone', () => {
 			});
 			return { width: Math.round(col.width), over: el.scrollWidth - el.clientWidth, cells };
 		}, box);
-		// A phone's block: 412 less the page's 24px either side.
-		expect(got.width, 'the block').toBeLessThanOrEqual(364);
+		// A phone's block: 412 less the page's 20px either side.
+		expect(got.width, 'the block').toBeLessThanOrEqual(372);
 		expect(got.over, `the row overflows: ${JSON.stringify(got)}`).toBeLessThanOrEqual(0);
 		for (const c of got.cells) {
 			expect(c.left, `${c.text}: ${JSON.stringify(got)}`).toBeGreaterThanOrEqual(0);
@@ -1317,6 +1317,18 @@ test.describe('on a phone', () => {
 		}
 		return got;
 	}
+
+	test('the ended series’ title is 28 on a 34 line, in a 20px column with a 22px gap', async ({
+		page
+	}) => {
+		await openEnd(page);
+		const got = await page.locator(SEL.title).evaluate((node) => {
+			const cs = getComputedStyle(node);
+			const body = getComputedStyle(node.closest('.body')!);
+			return [cs.fontSize, cs.lineHeight, body.paddingLeft, body.paddingRight, body.rowGap];
+		});
+		expect(got).toEqual(['28px', '34px', '20px', '20px', '22px']);
+	});
 
 	test('the online-only block and its refused cell fit the column', async ({ page }) => {
 		await openEnd(page, 8);

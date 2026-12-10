@@ -60,6 +60,22 @@
 	import { audioLine, differ, inUse, overrideLine, subsLine, when } from '$lib/settings/lines';
 	import { clampZoom, stepZoom, zoomLabel } from '$lib/reader/zoom';
 	import { modeLine } from './mode-line';
+	import {
+		SUB_BGS,
+		SUB_COLORS,
+		SUB_OUTLINES,
+		SUB_POSITIONS,
+		SUB_STEPS,
+		lookBackground,
+		lookShadow,
+		outlineAllowed,
+		pressLook,
+		readLook,
+		sameLook,
+		stepLook,
+		subtitlePx,
+		type SubLook
+	} from '$lib/library/player';
 	import { SIZE_MAX, SIZE_MIN, baseFontSize, deviceOf } from '$lib/reader/text';
 	import { WebViewWatch } from '$lib/webview-watch.svelte';
 	import { CHROMIUM_MB, sizeWords } from '$lib/webview';
@@ -640,19 +656,12 @@
 	}
 
 	// ---- what a row says ------------------------------------------------------------------------
-	const lastSize = $derived(data.last.subsize?.v ?? null);
 	function metaOf(row: RowDef): string {
 		if (row.id === 'audio')
 			return audioLine((data.values['anime.audio'] as string) || undefined, data.last.audio);
 		if (row.id === 'subtitles') {
 			const s = data.values['anime.subs'] as string | undefined;
-			return subsLine(
-				{
-					subs: s ? (s === 'off' ? null : s) : undefined,
-					size: (data.values['anime.subsize'] as string) || undefined
-				},
-				{ subs: data.last.subs, size: data.last.subsize }
-			);
+			return subsLine({ subs: s ? (s === 'off' ? null : s) : undefined }, { subs: data.last.subs });
 		}
 		if (row.id === 'audio-kept')
 			return values['dl.audio'] === ORIGINAL_ONLY
@@ -661,13 +670,14 @@
 					? 'A DOWNLOAD KEEPS THE ORIGINAL AND THESE · NEW DOWNLOADS ONLY'
 					: 'A DOWNLOAD KEEPS EVERY TRACK THE SOURCE HAS · CHOOSE TO KEEP THE ORIGINAL AND A FEW';
 		if (phone.current && row.id === 'mode') return '';
+		if (phone.current && row.id === 'look')
+			return "ONE LOOK FOR THE LIBRARY, THE TV TOO · NOT THIS PHONE'S";
 		return row.meta ?? '';
 	}
 	/** The value a segment shows pressed: the set one, else what stands in for an unset default. */
 	function shown(id: ValueId): Json {
 		const v = values[id];
 		if (v !== undefined) return v;
-		if (id === 'anime.subsize') return lastSize ?? 'M';
 		return valueDef(id).def;
 	}
 	const needsWorkstation = (row: RowDef) => off && (row.where === 'all' || row.where === 'default');
@@ -698,6 +708,59 @@
 	);
 	const stepSize = (d: 1 | -1) =>
 		set('text.size', Math.min(SIZE_MAX, Math.max(SIZE_MIN, size + d)));
+
+	// ---- the subtitle look (03's LOOK; doc/SETTINGS.md) ----------------------------------------
+	/** The library's look, as the player draws it: unset is today's. */
+	const look = $derived(readLook(JSON.stringify(values['anime.look'] ?? null)));
+	/**
+	 * The preview's line, at this device's size as a share of its picture,
+	 * drawn into a 132px frame: a phone's turned picture is 390px with a 20px
+	 * line, a tablet's 720 with 30.
+	 */
+	const lookScale = $derived(
+		sizeDevice === 'phone' ? { base: 20, pic: 390 } : { base: 30, pic: 720 }
+	);
+	const previewPx = $derived(
+		Math.max(7, Math.round((subtitlePx(look.size, lookScale.base) * 132) / lookScale.pic))
+	);
+	const lookPx = $derived(
+		sizeDevice === 'phone'
+			? `${subtitlePx(look.size, 20)} PX TURNED · ${subtitlePx(look.size, 14)} UPRIGHT`
+			: sizeDevice === 'tablet'
+				? `${subtitlePx(look.size, 30)} PX ON THIS TABLET · ${subtitlePx(look.size, 26)} ON THE TV`
+				: `${subtitlePx(look.size, 30)} PX ON A TABLET · ${subtitlePx(look.size, 26)} ON THE TV`
+	);
+	const LOOK_GROUPS = [
+		{
+			k: 'BACKGROUND',
+			field: 'bg',
+			opts: SUB_BGS.map((v) => ({ v, t: v === 'none' ? 'NONE' : v === 100 ? 'SOLID' : `${v}%` }))
+		},
+		{ k: 'OUTLINE', field: 'outline', opts: SUB_OUTLINES.map((v) => ({ v, t: v.toUpperCase() })) },
+		{ k: 'POSITION', field: 'pos', opts: SUB_POSITIONS.map((v) => ({ v, t: v.toUpperCase() })) }
+	] as const;
+	/**
+	 * A press on the row: the look with one field changed, through the
+	 * player's own rule. Taking the box away with no outline moves it to THIN,
+	 * and the row's band says so with UNDO, which puts the look back.
+	 */
+	function pressLookRow<K extends keyof SubLook>(field: K, v: SubLook[K]) {
+		const r = pressLook(look, field, v);
+		if (sameLook(r.look, look)) return;
+		if (r.moved)
+			band = {
+				at: 'look',
+				a: `OUTLINE ${look.outline.toUpperCase()} → THIN`,
+				b: 'A LINE WITH NO BOX NEEDS AN OUTLINE',
+				undo: [{ id: 'anime.look', v: { ...look } as Json }]
+			};
+		else if (band?.at === 'look') band = null;
+		void set('anime.look', { ...r.look } as Json);
+	}
+	function stepLookRow(by: -1 | 1) {
+		if (band?.at === 'look') band = null;
+		void set('anime.look', { ...stepLook(look, by) } as Json);
+	}
 
 	// ---- AUDIO KEPT ------------------------------------------------------------------------
 	const KEPT_CHIPS = ['EN', 'ES', 'PT', 'FR', 'DE', 'IT', 'AR'];
@@ -1127,6 +1190,7 @@
 		(c.type === 'seg' && c.groups.length > 1) ||
 		c.type === 'zoom' ||
 		c.type === 'chips' ||
+		c.type === 'look' ||
 		open === row.id}
 	{@const meta = metaOf(row)}
 	{@const list = open === row.id ? itemsOf(row) : null}
@@ -1203,6 +1267,8 @@
 					>
 					<button type="button" disabled={size >= SIZE_MAX} onclick={() => stepSize(1)}>A +</button>
 				</div>
+			{:else if c.type === 'look'}
+				{@render lookControl(dim)}
 			{:else if c.type === 'info'}
 				<div class="info">
 					{c.value === 'speed' ? '1×' : valueLabel(c.value, values[c.value])}
@@ -1246,6 +1312,84 @@
 			<div class="scope">{@render scope(row)}</div>
 		{/if}
 	</div>
+{/snippet}
+
+<!--
+	03's LOOK (the handoff's Sub-Settings): the line on a bright and a dark
+	frame, redrawn on each press, then SIZE and the four groups. On a phone
+	each group's label is a line above its cells.
+-->
+{#snippet lookControl(dim: boolean)}
+	<div class="lprev" aria-hidden="true">
+		{#each ['bright', 'dark'] as scene (scene)}
+			<div class="lframe {scene}">
+				<span class="ltag">{scene.toUpperCase()}</span>
+				<div
+					class="lline"
+					data-look-preview={scene}
+					style:font-size="{previewPx}px"
+					style:color={SUB_COLORS[look.color]}
+					style:background={lookBackground(look.bg)}
+					style:text-shadow={lookShadow(look.outline)}
+				>
+					We cross the river.
+				</div>
+			</div>
+		{/each}
+	</div>
+	<div class="lgrp">
+		<div class="k">SIZE</div>
+		<div class="seg lsize" role="group" aria-label="Size">
+			<button
+				type="button"
+				aria-label="Smaller"
+				disabled={dim || look.size === SUB_STEPS[0]}
+				onclick={() => stepLookRow(-1)}>−</button
+			>
+			<div class="lnow"><span>{look.size}%</span><span class="px">{lookPx}</span></div>
+			<button
+				type="button"
+				aria-label="Larger"
+				disabled={dim || look.size === SUB_STEPS[SUB_STEPS.length - 1]}
+				onclick={() => stepLookRow(1)}>+</button
+			>
+		</div>
+	</div>
+	<div class="lgrp">
+		<div class="k">COLOUR</div>
+		<div class="seg" role="group" aria-label="Colour">
+			{#each Object.entries(SUB_COLORS) as [c, hex] (c)}
+				{@const on = look.color === c}
+				<button
+					type="button"
+					class="lsw"
+					class:on
+					aria-pressed={on}
+					disabled={dim}
+					onclick={() => pressLookRow('color', c as SubLook['color'])}
+					><i style:background={hex} aria-hidden="true"></i>{c.toUpperCase()}</button
+				>
+			{/each}
+		</div>
+	</div>
+	{#each LOOK_GROUPS as g (g.k)}
+		<div class="lgrp">
+			<div class="k">{g.k}</div>
+			<div class="seg" role="group" aria-label={g.k}>
+				{#each g.opts as o (o.v)}
+					{@const on = look[g.field] === o.v}
+					<button
+						type="button"
+						class:on
+						aria-pressed={on}
+						disabled={dim ||
+							(g.field === 'outline' && !outlineAllowed(look.bg, o.v as SubLook['outline']))}
+						onclick={() => pressLookRow(g.field, o.v as never)}>{o.t}</button
+					>
+				{/each}
+			</div>
+		</div>
+	{/each}
 {/snippet}
 
 {#snippet account(row: RowDef)}
@@ -3021,6 +3165,127 @@
 	.chips {
 		display: flex;
 		flex-wrap: wrap;
+	}
+	/* 03's LOOK. The frames are scenes, not the app's surfaces: a bright
+	   picture and a dark one, so a look is seen where it is hardest. */
+	.lprev {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		border-bottom: var(--hairline);
+	}
+	.lframe {
+		position: relative;
+		height: 132px;
+		overflow: hidden;
+	}
+	.lframe + .lframe {
+		border-left: var(--hairline);
+	}
+	.lframe.bright {
+		background: linear-gradient(180deg, #cfd8dc 0%, #e9e4d6 55%, #b9a98a 100%);
+	}
+	.lframe.dark {
+		background: linear-gradient(180deg, #1b2230 0%, #10141b 60%, #07080a 100%);
+	}
+	.ltag {
+		position: absolute;
+		left: 8px;
+		top: 8px;
+		padding: 2px 6px;
+		background: var(--surface-page);
+		font: 500 11px var(--font-mono);
+		letter-spacing: 0.04em;
+		color: var(--text-2);
+	}
+	.lline {
+		position: absolute;
+		left: 50%;
+		bottom: 7%;
+		transform: translateX(-50%);
+		max-width: 80%;
+		padding: 0.13em 0.47em;
+		font-family: var(--font-sans);
+		font-weight: 500;
+		line-height: 1.35;
+		text-align: center;
+		white-space: nowrap;
+	}
+	.lgrp {
+		display: flex;
+	}
+	.lgrp + .lgrp {
+		border-top: var(--hairline);
+	}
+	.lgrp .k {
+		width: 104px;
+	}
+	.lgrp .seg {
+		flex: 1;
+	}
+	.lsize .lnow {
+		flex: 1;
+		display: flex;
+		align-items: baseline;
+		justify-content: center;
+		gap: 8px;
+		align-self: center;
+		white-space: nowrap;
+		font: 500 16px var(--font-mono);
+	}
+	.lsize .px {
+		font: 400 12px var(--font-mono);
+		color: var(--text-2);
+	}
+	.lsize button {
+		flex: 0 0 52px;
+		font-size: 18px;
+	}
+	.lsize button:first-child {
+		border-right: var(--hairline);
+	}
+	.lsize button:last-child {
+		border-left: var(--hairline);
+	}
+	.lsw {
+		gap: 6px;
+	}
+	.lsw i {
+		width: 10px;
+		height: 10px;
+		flex-shrink: 0;
+		outline: 1px solid var(--line-2);
+	}
+	.lgrp button:disabled {
+		opacity: 0.35;
+	}
+	@media (max-width: 599px) {
+		.lgrp {
+			flex-direction: column;
+		}
+		.lgrp .k {
+			width: auto;
+			min-height: 30px;
+			border-right: 0;
+			border-bottom: var(--hairline);
+		}
+		.lsw {
+			gap: 4px;
+			padding: 0 2px;
+		}
+		/* 274px of control on a 360px phone: the px words wrap under the step
+		   rather than push the row past the screen. */
+		.lsize .lnow {
+			flex-direction: column;
+			align-items: center;
+			gap: 2px;
+			min-width: 0;
+			padding: 4px 0;
+			white-space: normal;
+			text-align: center;
+		}
+		.lgrp .seg button {
+			min-width: 0;
+		}
 	}
 	.chips button {
 		flex: 0 0 auto;

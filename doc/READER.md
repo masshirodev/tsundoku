@@ -828,7 +828,13 @@ screen: on the text reader FULL SCREEN would be off the right edge at 100%
 text, and on the image reader `CH. 28 →` at 130%. The cells keep their size
 and order and the bar keeps its 64 px (a second row would take the reading
 area's); SETTINGS ↑ keeps its whole width, with the summary ellipsized beside
-it, and a sideways drag on the row reaches the rest.
+it, and a sideways drag on the row reaches the rest. While more of the row
+lies past the right edge, a 28 px fade of the bar's own ground covers that
+edge, and it is gone once the row is scrolled to its end: it follows the
+scroll (`more-edge.ts` sets `data-more="right"` on the row from its
+`scrollLeft`), since a fade that stayed would say there is more on a row that
+has none. It is drawn over the cells, so a pressed cell at the edge does not
+hide it, and only under 600 px; a TV's and a tablet's row are untouched.
 
 ## Loading, failure, missing
 

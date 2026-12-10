@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Kind } from '$lib/library/types';
+import { TODAYS_LOOK } from '$lib/library/player';
 
 // Before anything imports db.ts: getDb() reads this once and memoises.
 process.env.DATABASE_PATH = ':memory:';
@@ -128,7 +129,8 @@ describe('what the player starts an anime in', () => {
 		expect(choices.playerStart(ferry)).toEqual({
 			series: { audio: 'EN', subs: null },
 			defaults: {},
-			last: { audio: 'EN', subs: null }
+			last: { audio: 'EN', subs: null },
+			look: TODAYS_LOOK
 		});
 		expect(choices.playerStart(salt).series).toEqual({});
 		expect(choices.lastChoice('audio', false)).toEqual({
@@ -154,8 +156,7 @@ describe('what the player starts an anime in', () => {
 		expect(choices.defaults()).toEqual({});
 	});
 
-	it('puts a series back on the default, its subtitle size with its track', () => {
-		choices.choose(ferry, 'subsize', 'L', 3000);
+	it('puts a series back on the default, one track at a time', () => {
 		choices.clearOverride('subs', [ferry]);
 		expect(choices.playerStart(ferry).series).toEqual({ audio: 'EN' });
 		choices.clearOverride('audio', [ferry, salt]);
@@ -183,7 +184,9 @@ describe('what the player starts an anime in', () => {
 				[`tsundoku:anime:${salt}:audio`]: 'EN',
 				'tsundoku:anime:audio': 'EN',
 				'tsundoku:anime:dim': 0.2,
-				[`tsundoku:anime:${ferry}:subsize`]: 'XL'
+				// A size kept before the look: the look is the library's, so it is passed over.
+				[`tsundoku:anime:${ferry}:subsize`]: 'L',
+				'tsundoku:anime:subsize': 'S'
 			},
 			6000
 		);
@@ -191,6 +194,34 @@ describe('what the player starts an anime in', () => {
 		expect(choices.playerStart(ferry).series).toEqual({ audio: 'EN', subs: null });
 		expect(choices.playerStart(salt).series).toEqual({ audio: 'JA' });
 		expect(choices.playerStart(salt).last).toEqual({ audio: 'EN' });
+		expect(
+			db.prepare(`SELECT choice FROM series_player WHERE choice LIKE '%subsize%'`).all()
+		).toEqual([]);
+		expect(choices.look()).toEqual(TODAYS_LOOK);
+	});
+
+	it('keeps one subtitle look for the library, refusing what the player would refuse', () => {
+		expect(choices.look()).toEqual(TODAYS_LOOK);
+		expect(choices.playerStart(ferry).look).toEqual(TODAYS_LOOK);
+		const yellow = { ...TODAYS_LOOK, color: 'yellow', size: 125 };
+		expect(choices.setLook(yellow)).toEqual(TODAYS_LOOK);
+		expect(choices.look()).toEqual(yellow);
+		// The same look for every series.
+		expect(choices.playerStart(salt).look).toEqual(yellow);
+		// Unknown values, and a boxless line with no edge, are refused, and change nothing.
+		expect(choices.setLook({ ...yellow, color: 'red' })).toBe(false);
+		expect(choices.setLook({ ...yellow, bg: 'none', outline: 'none' })).toBe(false);
+		expect(choices.setLook('{}')).toBe(false);
+		expect(choices.look()).toEqual(yellow);
+		// Today's look is stored as nothing, as every default is.
+		expect(choices.setLook(TODAYS_LOOK)).toEqual(yellow);
+		expect(db.prepare(`SELECT value FROM settings WHERE key = 'anime_sub_look'`).get()).toBe(
+			undefined
+		);
+		// Whatever is stored that cannot be read is today's look, never a throw.
+		db.prepare(`INSERT INTO settings (key, value) VALUES ('anime_sub_look', '{oops')`).run();
+		expect(choices.look()).toEqual(TODAYS_LOOK);
+		db.prepare(`DELETE FROM settings WHERE key = 'anime_sub_look'`).run();
 	});
 });
 
@@ -216,6 +247,29 @@ describe('the library’s values', () => {
 		expect(page.setLibraryValue('dl.audio', undefined)).toBe('EN,ES');
 		expect(getSetting('anime_download_audio')).toBe('');
 		expect(page.parseKept('en, ja,zz')).toEqual(['EN', 'JA']);
+	});
+
+	it('keeps LOOK through the player’s own check, and hands the page the look itself', () => {
+		const cyan = { ...TODAYS_LOOK, color: 'cyan', outline: 'thin' };
+		expect(page.setLibraryValue('anime.look', cyan)).toBeUndefined();
+		expect(JSON.parse(getSetting('anime_sub_look'))).toEqual(cyan);
+		expect(page.libraryValues()['anime.look']).toEqual(cyan);
+		// The player reads the same value.
+		expect(choices.look()).toEqual(cyan);
+		// Not a look, or one with no box and no edge: refused, nothing changed.
+		expect(page.setLibraryValue('anime.look', 'cyan')).toBe(false);
+		expect(page.setLibraryValue('anime.look', { ...cyan, bg: 'none', outline: 'shadow' })).toBe(
+			false
+		);
+		expect(page.setLibraryValue('anime.look', { ...cyan, size: 105 })).toBe(false);
+		expect(choices.look()).toEqual(cyan);
+		// Today's look, set or reset, is stored as nothing.
+		page.setLibraryValue('anime.look', { ...TODAYS_LOOK });
+		expect(page.libraryValues()['anime.look']).toBeUndefined();
+		page.setLibraryValue('anime.look', cyan);
+		page.setLibraryValue('anime.look', undefined);
+		expect(page.libraryValues()['anime.look']).toBeUndefined();
+		expect(choices.look()).toEqual(TODAYS_LOOK);
 	});
 
 	it('counts and lists the series reading against their kind, and puts them back', () => {

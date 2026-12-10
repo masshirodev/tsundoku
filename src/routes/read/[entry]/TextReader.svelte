@@ -3190,11 +3190,12 @@
 		--pl1: var(--graphite-700);
 		--pl2: var(--graphite-600);
 		--ill: 0.85;
-		/* The marker's three colours and its ink, and a selection's tint. */
-		--mk-y: oklch(0.5 0.09 95);
-		--mk-o: oklch(0.44 0.1 52);
-		--mk-b: oklch(0.38 0.08 250);
-		--mk-ink: #e8e8e6;
+		/* The marker (src/lib/styles/markers.css): the reader's own theme
+		   picks the set, not the app's. And a selection's tint. */
+		--mk-y: var(--marker-dark-y);
+		--mk-o: var(--marker-dark-o);
+		--mk-b: var(--marker-dark-b);
+		--mk-ink: var(--marker-dark-ink);
 		--hl-accent: var(--lime-400);
 		--hl-select: oklch(0.86 0.17 125 / 0.24);
 		position: fixed;
@@ -3221,10 +3222,10 @@
 		--pl1: var(--paper-200);
 		--pl2: var(--paper-300);
 		--ill: 1;
-		--mk-y: oklch(0.9 0.12 98);
-		--mk-o: oklch(0.85 0.09 62);
-		--mk-b: oklch(0.82 0.06 240);
-		--mk-ink: oklch(0.2 0.01 95);
+		--mk-y: var(--marker-light-y);
+		--mk-o: var(--marker-light-o);
+		--mk-b: var(--marker-light-b);
+		--mk-ink: var(--marker-light-ink);
 		--hl-accent: var(--green-600);
 		--hl-select: oklch(0.52 0.13 150 / 0.22);
 	}

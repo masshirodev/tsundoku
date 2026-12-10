@@ -96,7 +96,7 @@ NOVEL · CHOSEN IN THE READER`, `src/routes/settings/mode-line.ts`). ✕ and
 
 ## 03 — Watching
 
-- **AUDIO** and **SUBTITLES** (track and size) start on **FOLLOW THE PLAYER**,
+- **AUDIO** and **SUBTITLES** (the track alone) start on **FOLLOW THE PLAYER**,
   the "none set" state. The meta line says what stands in: the last choice,
   where and when (`JA, ON HOLLIN'S FERRY YESTERDAY`). A hidden series is
   never named while reveal is off.
@@ -108,6 +108,25 @@ NOVEL · CHOSEN IN THE READER`, `src/routes/settings/mode-line.ts`). ✕ and
     `series_player` (migration 53, `server/anime/choices.ts`).
   - **N SERIES DIFFER →** lists each series, what it keeps, and when it was
     chosen in the player.
+  - SUBTITLES' line starts `WHICH TRACK, ONLY` and ends `HOW IT LOOKS IS THE
+NEXT ROW`: a series keeps a track, never a look.
+- **LOOK**, under SUBTITLES, scoped **ALL DEVICES**: the library's one
+  subtitle look, the TV's too (`anime.look`, kept as JSON under
+  `anime_sub_look`; [`ANIME.md`](ANIME.md), "The look"). A control of its own
+  (`type: 'look'`): the line "We cross the river." on a bright and a dark
+  frame at this device's size, redrawn on each press, then SIZE's − and +
+  with the step and this device's pixels ("30 PX ON THIS TABLET · 26 ON THE
+  TV", on a phone "20 PX TURNED · 14 UPRIGHT"), COLOUR, BACKGROUND, OUTLINE
+  and POSITION. On a phone each group's label is a line above its cells.
+  `setLibraryValue` takes the look through the player's own `validLook`
+  (a row's options cannot list it), and `libraryValues()` hands the page
+  the look itself, parsed. NONE with no outline moves it to THIN, and the
+  row's band says `OUTLINE NONE → THIN` with UNDO. **RESET · TODAY'S LOOK**
+  is the row's RESET, with the band's UNDO, and the row counts in N CHANGED.
+  The player's SUBTITLES › LOOK sets the same value, and another device's
+  settings shown here draw the same row: there is one look. Cases in
+  `tests/settings-flow.e2e.ts`, `tests/settings-db.spec.ts` and
+  `tests/settings-domain.spec.ts`.
 - **QUALITY** is the device's: what a stream starts at. Only this row
   writes it: a quality chosen in the player's sheet (or through the
   no-server panel's CHOOSE) lasts that episode only, and the next one starts

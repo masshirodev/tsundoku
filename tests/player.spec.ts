@@ -24,6 +24,7 @@ import {
 	pictureClick,
 	placeLabel,
 	playingLabel,
+	streamCellName,
 	preferredLang,
 	startTracks,
 	seekFor,
@@ -34,7 +35,23 @@ import {
 	type StallClock,
 	type StallEvent,
 	subtitlePx,
-	TAP_SLOP_PX
+	TAP_SLOP_PX,
+	SUB_STEPS,
+	SUB_COLORS,
+	SUB_BGS,
+	SUB_OUTLINES,
+	SUB_POSITIONS,
+	TODAYS_LOOK,
+	validLook,
+	readLook,
+	pressLook,
+	stepLook,
+	lookSummary,
+	lookBackground,
+	lookShadow,
+	lineClear,
+	sameLook,
+	type SubLook
 } from '$lib/library/player';
 
 // The player's decisions (doc/ANIME.md, "The player").
@@ -60,10 +77,6 @@ describe('subtitles', () => {
 		expect(cueAt(cues, 1.2)).toBe("There's a town past this ridge");
 		expect(cueAt(cues, 2.7)).toBe("There's a town past this ridge\nthat neither of us & has seen.");
 		expect(cueAt(cues, 4)).toBeNull();
-	});
-
-	it('are sized per device, S M L', () => {
-		expect([subtitlePx('S', 30), subtitlePx('M', 30), subtitlePx('L', 30)]).toEqual([24, 30, 38]);
 	});
 });
 
@@ -118,6 +131,22 @@ describe('an episode', () => {
 		expect(
 			playingLabel({ audio: null, subtitles: null, burnedIn: true, quality: '720p', speed: 1.5 })
 		).toBe('SUBS IN THE PICTURE · 720P · 1.5×');
+	});
+
+	it('names the phone’s stream cell with both values, whatever it draws', () => {
+		expect(streamCellName({ subtitles: 'English', burnedIn: false, quality: '720P' })).toBe(
+			'Playback settings, English subtitles, 720P'
+		);
+		expect(streamCellName({ subtitles: null, burnedIn: false, quality: '1080p' })).toBe(
+			'Playback settings, subtitles off, 1080P'
+		);
+		expect(streamCellName({ subtitles: null, burnedIn: true, quality: '720P' })).toBe(
+			'Playback settings, subtitles in the picture, 720P'
+		);
+		// Before a stream is chosen there is no quality to name.
+		expect(streamCellName({ subtitles: null, burnedIn: false, quality: null })).toBe(
+			'Playback settings, subtitles off'
+		);
 	});
 });
 
@@ -277,36 +306,27 @@ describe('the tracks an anime starts on', () => {
 	const none = { series: {}, defaults: {}, last: {} };
 
 	it('plays the source’s original before anything is chosen, subtitles in the device’s language', () => {
-		expect(startTracks({ ...offered, ...none, device: 'JA' })).toEqual({
-			audio: null,
-			subs: 'JA',
-			subsize: 'M'
-		});
-		expect(startTracks({ ...offered, ...none })).toEqual({ audio: null, subs: 'EN', subsize: 'M' });
+		expect(startTracks({ ...offered, ...none, device: 'JA' })).toEqual({ audio: null, subs: 'JA' });
+		expect(startTracks({ ...offered, ...none })).toEqual({ audio: null, subs: 'EN' });
 	});
 
 	it('follows the series, then SETTINGS’ default, then the last choice on any anime', () => {
-		const last = { audio: 'EN', subs: 'JA', subsize: 'L' as const };
+		const last = { audio: 'EN', subs: 'JA' };
 		expect(startTracks({ ...offered, series: {}, defaults: {}, last })).toEqual({
 			audio: 'EN',
-			subs: 'JA',
-			subsize: 'L'
+			subs: 'JA'
 		});
 		expect(
 			startTracks({ ...offered, series: {}, defaults: { audio: 'JA', subs: null }, last })
-		).toEqual({
-			audio: 'JA',
-			subs: null,
-			subsize: 'L'
-		});
+		).toEqual({ audio: 'JA', subs: null });
 		expect(
 			startTracks({
 				...offered,
-				series: { audio: 'EN', subsize: 'S' },
+				series: { audio: 'EN' },
 				defaults: { audio: 'JA' },
 				last
 			})
-		).toMatchObject({ audio: 'EN', subsize: 'S' });
+		).toMatchObject({ audio: 'EN' });
 	});
 
 	it('passes over a choice the source doesn’t offer', () => {
@@ -545,5 +565,179 @@ describe('the stall clock', () => {
 	it('counts whole seconds, so 15 is a full 15 s', () => {
 		expect(stallElapsed(0, 14_999)).toBe(14);
 		expect(stallElapsed(0, 15_000)).toBe(15);
+	});
+});
+
+// The subtitle look (doc/ANIME.md, "Subtitles"; the handoff's subtitle-look).
+describe('the subtitle look', () => {
+	/** Every look the five controls can name, readable or not. */
+	const every: SubLook[] = SUB_STEPS.flatMap((size) =>
+		(Object.keys(SUB_COLORS) as SubLook['color'][]).flatMap((color) =>
+			SUB_BGS.flatMap((bg) =>
+				SUB_OUTLINES.flatMap((outline) =>
+					SUB_POSITIONS.map((pos) => ({ size, color, bg, outline, pos }))
+				)
+			)
+		)
+	);
+
+	it('is today’s look by default: 100%, white, a 60% box, no outline, at the bottom', () => {
+		expect(TODAYS_LOOK).toEqual({
+			size: 100,
+			color: 'white',
+			bg: 60,
+			outline: 'none',
+			pos: 'bottom'
+		});
+		expect(SUB_STEPS).toEqual([70, 80, 90, 100, 110, 125, 140]);
+		expect(SUB_COLORS).toEqual({
+			white: '#FFFFFF',
+			soft: '#D6D6D2',
+			yellow: '#FFE45C',
+			cyan: '#8AE6F0'
+		});
+	});
+
+	it('keeps only known values, and never a boxless line without an edge', () => {
+		// All of the domain: 7 × 4 × 4 × 4 × 3 = 1344 looks.
+		expect(every).toHaveLength(1344);
+		for (const look of every) {
+			const readable = look.bg !== 'none' || look.outline === 'thin' || look.outline === 'thick';
+			expect(validLook(look), JSON.stringify(look)).toEqual(readable ? look : null);
+		}
+		for (const bad of [
+			null,
+			'x',
+			[],
+			{},
+			{ ...TODAYS_LOOK, size: 75 },
+			{ ...TODAYS_LOOK, size: '100' },
+			{ ...TODAYS_LOOK, color: 'red' },
+			{ ...TODAYS_LOOK, color: 'toString' },
+			{ ...TODAYS_LOOK, bg: 40 },
+			{ ...TODAYS_LOOK, bg: '60' },
+			{ ...TODAYS_LOOK, outline: 'glow' },
+			{ ...TODAYS_LOOK, pos: 'middle' }
+		])
+			expect(validLook(bad), JSON.stringify(bad)).toBeNull();
+		// Extra fields are not kept.
+		expect(validLook({ ...TODAYS_LOOK, font: 'Comic' })).toEqual(TODAYS_LOOK);
+	});
+
+	it('reads a stored value defensively: anything unreadable is today’s look', () => {
+		expect(readLook(null)).toEqual(TODAYS_LOOK);
+		expect(readLook('')).toEqual(TODAYS_LOOK);
+		expect(readLook('{not json')).toEqual(TODAYS_LOOK);
+		expect(readLook('"M"')).toEqual(TODAYS_LOOK);
+		expect(readLook(JSON.stringify({ ...TODAYS_LOOK, bg: 'none' }))).toEqual(TODAYS_LOOK);
+		const set = { size: 125, color: 'yellow', bg: 'none', outline: 'thick', pos: 'top' };
+		expect(readLook(JSON.stringify(set))).toEqual(set);
+		// A normaliser holds on its own output.
+		for (const look of every.filter((l) => validLook(l)))
+			expect(readLook(JSON.stringify(readLook(JSON.stringify(look))))).toEqual(look);
+	});
+
+	it('moves the outline to THIN when the box goes and the line would have no edge', () => {
+		for (const outline of SUB_OUTLINES) {
+			const before = { ...TODAYS_LOOK, outline };
+			const got = pressLook(before, 'bg', 'none');
+			const moved = outline === 'none' || outline === 'shadow';
+			expect(got, outline).toEqual({
+				look: { ...before, bg: 'none', outline: moved ? 'thin' : outline },
+				moved
+			});
+		}
+		// With no box, NONE and SHADOW are refused: the look stays as it was.
+		const boxless: SubLook = { ...TODAYS_LOOK, bg: 'none', outline: 'thick' };
+		expect(pressLook(boxless, 'outline', 'none')).toEqual({ look: boxless, moved: false });
+		expect(pressLook(boxless, 'outline', 'shadow')).toEqual({ look: boxless, moved: false });
+		expect(pressLook(boxless, 'outline', 'thin').look.outline).toBe('thin');
+		// A value no control offers changes nothing.
+		expect(pressLook(TODAYS_LOOK, 'size', 75 as never).look).toEqual(TODAYS_LOOK);
+		// Every press on every look ends readable.
+		for (const look of every.filter((l) => validLook(l)))
+			for (const bg of SUB_BGS) expect(validLook(pressLook(look, 'bg', bg).look)).not.toBeNull();
+	});
+
+	it('steps the size, held at 70% and 140%', () => {
+		expect(stepLook(TODAYS_LOOK, 1).size).toBe(110);
+		expect(stepLook(TODAYS_LOOK, -1).size).toBe(90);
+		expect(stepLook({ ...TODAYS_LOOK, size: 140 }, 1).size).toBe(140);
+		expect(stepLook({ ...TODAYS_LOOK, size: 70 }, -1).size).toBe(70);
+	});
+
+	it('names itself in a line, leaving out the outline and the position while they are today’s', () => {
+		expect(lookSummary(TODAYS_LOOK)).toBe('100% · WHITE · BOX 60%');
+		expect(lookSummary({ size: 125, color: 'cyan', bg: 100, outline: 'thin', pos: 'raised' })).toBe(
+			'125% · CYAN · SOLID BOX · THIN · RAISED'
+		);
+		expect(lookSummary({ size: 70, color: 'soft', bg: 'none', outline: 'thick', pos: 'top' })).toBe(
+			'70% · SOFT · NO BOX · THICK · TOP'
+		);
+		expect(sameLook(TODAYS_LOOK, { ...TODAYS_LOOK })).toBe(true);
+		expect(sameLook(TODAYS_LOOK, { ...TODAYS_LOOK, pos: 'top' })).toBe(false);
+	});
+
+	it('draws each step of each device’s base as the handoff’s table, never under 12', () => {
+		// The handoff's 05: the base, then the px at 70 … 140%.
+		const table: [string, number, number[]][] = [
+			['phone, turned', 20, [14, 16, 18, 20, 22, 25, 28]],
+			['phone, upright', 14, [12, 12, 13, 14, 15, 18, 20]],
+			['tablet', 30, [21, 24, 27, 30, 33, 38, 42]],
+			['tablet, upright', 19, [13, 15, 17, 19, 21, 24, 27]],
+			['desktop window', 26, [18, 21, 23, 26, 29, 33, 36]],
+			['desktop full', 34, [24, 27, 31, 34, 37, 43, 48]],
+			['TV', 26, [18, 21, 23, 26, 29, 33, 36]],
+			['PiP window', 14, [12, 12, 13, 14, 15, 18, 20]]
+		];
+		for (const [device, base, px] of table)
+			expect(
+				SUB_STEPS.map((s) => subtitlePx(s, base)),
+				device
+			).toEqual(px);
+	});
+
+	it('draws the box and the outline in black', () => {
+		expect(SUB_BGS.map(lookBackground)).toEqual([
+			'transparent',
+			'rgba(0, 0, 0, 0.6)',
+			'rgba(0, 0, 0, 0.8)',
+			'#000'
+		]);
+		expect(lookShadow('none')).toBe('none');
+		expect(lookShadow('shadow')).toBe('0 max(1px, 0.06em) max(2px, 0.14em) rgba(0, 0, 0, 0.9)');
+		// THIN: 5% of the size round every letter, eight ways, never under a pixel.
+		const thin = lookShadow('thin').split(/, (?=calc\(|0 )/);
+		expect(thin).toHaveLength(8);
+		expect(thin[0]).toBe('calc(1 * max(1px, 0.05em)) 0 0 #000');
+		expect(thin[7]).toBe('calc(-0.7 * max(1px, 0.05em)) calc(-0.7 * max(1px, 0.05em)) 0 #000');
+		// THICK: 9% (never under two pixels) over the thin ring.
+		const thick = lookShadow('thick').split(/, (?=calc\(|0 )/);
+		expect(thick).toHaveLength(16);
+		expect(thick[0]).toBe('calc(1 * max(2px, 0.09em)) 0 0 #000');
+		expect(thick.slice(8)).toEqual(thin);
+	});
+
+	it('keeps the line clear of whatever is up on its side', () => {
+		// A tablet's 800px picture: BOTTOM 7% (56), RAISED 18% (144), TOP 7%.
+		const picture = 800;
+		expect(lineClear('bottom', { picture })).toEqual({ edge: 'bottom', px: 56 });
+		expect(lineClear('raised', { picture })).toEqual({ edge: 'bottom', px: 144 });
+		expect(lineClear('top', { picture })).toEqual({ edge: 'top', px: 56 });
+		// The controls up: 56 + 64 + 1 = 121px of bar, and 20 clear of it.
+		expect(lineClear('bottom', { picture, bar: 121 })).toEqual({ edge: 'bottom', px: 141 });
+		// RAISED already clears a tablet's bar, so it holds still.
+		expect(lineClear('raised', { picture, bar: 121 })).toEqual({ edge: 'bottom', px: 144 });
+		// SKIP INTRO 24px over the bar, 56 tall: its top at 201, 16 clear.
+		expect(lineClear('bottom', { picture, bar: 121, offer: 201 })).toEqual({
+			edge: 'bottom',
+			px: 217
+		});
+		expect(lineClear('raised', { picture, bar: 121, offer: 201 }).px).toBe(217);
+		// TOP drops under the 64px top bar, and nothing at the bottom moves it.
+		expect(lineClear('top', { picture, top: 64 })).toEqual({ edge: 'top', px: 84 });
+		expect(lineClear('top', { picture, bar: 121, offer: 400 })).toEqual({ edge: 'top', px: 56 });
+		// A big picture's share beats the clearance.
+		expect(lineClear('top', { picture: 2160, top: 64 }).px).toBe(151);
 	});
 });

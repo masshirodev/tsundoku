@@ -129,8 +129,7 @@ export const load: PageServerLoad = async ({ cookies, url, locals, isDataRequest
 		// What FOLLOW THE PLAYER stands in with, said on WATCHING's meta line.
 		last: {
 			audio: lastChoice('audio', reveal),
-			subs: lastChoice('subs', reveal),
-			subsize: lastChoice('subsize', reveal)
+			subs: lastChoice('subs', reveal)
 		},
 		// Reading on a phone over Wi-Fi (doc/WIFI.md): a local friend's install
 		// only. Opening the page on the computer shows a code that works

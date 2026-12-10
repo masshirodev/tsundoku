@@ -197,10 +197,10 @@ test.describe('the settings sheet with many languages, tablet landscape', () => 
 			const subs = sheet.getByRole('group', { name: 'Subtitles' }).getByRole('button');
 			await expect(subs).toHaveText(['OFF', 'EN', 'MORE · 29']);
 			await cellsFit(subs);
-			// The S M L row is untouched.
+			// The LOOK cell under them is untouched by how many there are.
 			await expect(
-				sheet.locator('.srow2', { hasText: 'SUBTITLES' }).locator('.seg button')
-			).toHaveText(['S', 'M', 'L']);
+				sheet.locator('.srow2', { hasText: 'SUBTITLES' }).locator('.lookcell')
+			).toHaveText(/^LOOK\s*100% · WHITE · BOX 60% →$/);
 
 			// MORE opens the whole list in the sheet, one language a line, in full.
 			await sheet.getByRole('button', { name: 'MORE · 29' }).click();

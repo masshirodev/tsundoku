@@ -92,6 +92,24 @@ describe('the catalogue', () => {
 		expect(isChanged('anime.quality', 720)).toBe(true);
 	});
 
+	it('counts LOOK changed only off today’s look, and says its move in the look’s own words', () => {
+		const today = { size: 100, color: 'white', bg: 60, outline: 'none', pos: 'bottom' };
+		const big = { ...today, size: 125, color: 'yellow', outline: 'thin', pos: 'top' };
+		expect(isChanged('anime.look', undefined)).toBe(false);
+		expect(isChanged('anime.look', today)).toBe(false);
+		expect(isChanged('anime.look', big)).toBe(true);
+		expect(sectionChanged(section('watching'), { 'anime.look': big })).toBe(1);
+		expect(movesLine(resetMoves(section('watching').rows, { 'anime.look': big }))).toBe(
+			'LOOK 125% · YELLOW · BOX 60% · THIN · TOP → 100% · WHITE · BOX 60%'
+		);
+		const look = section('watching').rows.find((r) => r.id === 'look')!;
+		expect(look.where).toBe('all');
+		expect(rowValues(look)).toEqual(['anime.look']);
+		// SUBTITLES is the track alone now.
+		const subs = section('watching').rows.find((r) => r.id === 'subtitles')!;
+		expect(rowValues(subs)).toEqual(['anime.subs']);
+	});
+
 	it('counts a section’s changed rows, a row once however many values it holds', () => {
 		const v = { 'zoom.paged.wide': 1.25, 'zoom.vertical.wide': 1.5, 'reader.crop': true };
 		expect(sectionChanged(section('images'), v)).toBe(2);
@@ -221,16 +239,17 @@ describe('the page’s lines', () => {
 		);
 	});
 
-	it('says what SUBTITLES start in, with the size', () => {
-		const last = { subs: { v: 'EN', title: null, at: 0 }, size: { v: 'M', title: null, at: 0 } };
-		expect(subsLine({ subs: 'EN' }, last)).toBe('ENGLISH, AT M, UNLESS A SERIES DIFFERS');
-		expect(subsLine({ subs: null }, last)).toBe('NO SUBTITLES, UNLESS A SERIES DIFFERS');
+	it('says what SUBTITLES start in, the track alone: the look is the next row', () => {
+		const last = { subs: { v: 'EN', title: null, at: 0 } };
+		const which = (line: string) => `WHICH TRACK, ONLY · ${line} · HOW IT LOOKS IS THE NEXT ROW`;
+		expect(subsLine({ subs: 'EN' }, last)).toBe(which('ENGLISH, UNLESS A SERIES DIFFERS'));
+		expect(subsLine({ subs: null }, last)).toBe(which('NO SUBTITLES, UNLESS A SERIES DIFFERS'));
 		expect(subsLine({ subs: 'ZH-HANT' }, last)).toBe(
-			'CHINESE (TRADITIONAL), AT M, UNLESS A SERIES DIFFERS'
+			which('CHINESE (TRADITIONAL), UNLESS A SERIES DIFFERS')
 		);
-		expect(subsLine({}, last)).toBe("NONE SET · THE PLAYER'S LAST CHOICE STANDS IN: EN, M");
-		expect(subsLine({}, { subs: null, size: null })).toBe(
-			"NONE SET · THE DEVICE'S LANGUAGE, WHERE THE SOURCE HAS IT"
+		expect(subsLine({}, last)).toBe(which("NONE SET · THE PLAYER'S LAST CHOICE STANDS IN: EN"));
+		expect(subsLine({}, { subs: null })).toBe(
+			which("NONE SET · THE DEVICE'S LANGUAGE, WHERE THE SOURCE HAS IT")
 		);
 	});
 

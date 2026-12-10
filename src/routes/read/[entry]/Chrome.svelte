@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { moreEdge } from './more-edge';
 	import { leave } from '$lib/motion';
 	import { fullscreen } from '$lib/reader/fullscreen.svelte';
 	import { enhance } from '$app/forms';
@@ -241,60 +242,62 @@
 		</div>
 		<span class="end right">{mode === 'rtl' ? 1 : total}</span>
 	</div>
-	<div class="cells">
-		{#if cells.left}
-			<button
-				type="button"
-				class="cell"
-				data-focus-mark="in"
-				onclick={() => onchapter(cells.left!.to)}>{cells.left.label}</button
+	<div class="row-edge">
+		<div class="cells" use:moreEdge>
+			{#if cells.left}
+				<button
+					type="button"
+					class="cell"
+					data-focus-mark="in"
+					onclick={() => onchapter(cells.left!.to)}>{cells.left.label}</button
+				>
+			{:else}
+				<span class="cell empty"></span>
+			{/if}
+			<!-- The summary, and what tapping it does: alone it reads as a status line. -->
+			<button type="button" class="cell grow opens" data-focus-mark="in" onclick={onsheet}
+				><span class="sum">{settings}</span><span class="opens-k">SETTINGS ↑</span></button
 			>
-		{:else}
-			<span class="cell empty"></span>
-		{/if}
-		<!-- The summary, and what tapping it does: alone it reads as a status line. -->
-		<button type="button" class="cell grow opens" data-focus-mark="in" onclick={onsheet}
-			><span class="sum">{settings}</span><span class="opens-k">SETTINGS ↑</span></button
-		>
-		{#if shift}<button type="button" class="cell" data-focus-mark="in" onclick={onshift}
-				>SHIFT PAIRING</button
-			>{/if}
-		{#if highlight}
-			<!-- HIGHLIGHT joins the row before FULL SCREEN. Kept, it reads
-			     ✓ HIGHLIGHTED, inverted, and opens the page's sheet: a page kept for
-			     good is never unmarked by a stray tap. -->
-			<button
-				type="button"
-				class="cell hl {highlight.state}"
-				bind:this={hlCell}
-				aria-haspopup="dialog"
-				disabled={highlight.state === 'incognito'}
-				aria-disabled={(highlight.state === 'keeping' && !highlight.waiting) || undefined}
-				data-focus-mark="in"
-				onclick={() => (highlight?.state !== 'keeping' || highlight.waiting) && onhighlight?.()}
-				>{highlight.label}</button
-			>
-		{/if}
-		{#if fullscreen.available}
-			<!-- The browser's bars gone (doc/READER.md, "Full screen"); not on an iPhone, nor in the app. -->
-			<button
-				type="button"
-				class="cell"
-				aria-pressed={fullscreen.on}
-				data-focus-mark="in"
-				onclick={() => fullscreen.toggle()}>{fullscreen.on ? 'EXIT FULL' : 'FULL SCREEN'}</button
-			>
-		{/if}
-		{#if cells.right}
-			<button
-				type="button"
-				class="cell last"
-				data-focus-mark="in"
-				onclick={() => onchapter(cells.right!.to)}>{cells.right.label}</button
-			>
-		{:else}
-			<span class="cell empty last"></span>
-		{/if}
+			{#if shift}<button type="button" class="cell" data-focus-mark="in" onclick={onshift}
+					>SHIFT PAIRING</button
+				>{/if}
+			{#if highlight}
+				<!-- HIGHLIGHT joins the row before FULL SCREEN. Kept, it reads
+				     ✓ HIGHLIGHTED, inverted, and opens the page's sheet: a page kept for
+				     good is never unmarked by a stray tap. -->
+				<button
+					type="button"
+					class="cell hl {highlight.state}"
+					bind:this={hlCell}
+					aria-haspopup="dialog"
+					disabled={highlight.state === 'incognito'}
+					aria-disabled={(highlight.state === 'keeping' && !highlight.waiting) || undefined}
+					data-focus-mark="in"
+					onclick={() => (highlight?.state !== 'keeping' || highlight.waiting) && onhighlight?.()}
+					>{highlight.label}</button
+				>
+			{/if}
+			{#if fullscreen.available}
+				<!-- The browser's bars gone (doc/READER.md, "Full screen"); not on an iPhone, nor in the app. -->
+				<button
+					type="button"
+					class="cell"
+					aria-pressed={fullscreen.on}
+					data-focus-mark="in"
+					onclick={() => fullscreen.toggle()}>{fullscreen.on ? 'EXIT FULL' : 'FULL SCREEN'}</button
+				>
+			{/if}
+			{#if cells.right}
+				<button
+					type="button"
+					class="cell last"
+					data-focus-mark="in"
+					onclick={() => onchapter(cells.right!.to)}>{cells.right.label}</button
+				>
+			{:else}
+				<span class="cell empty last"></span>
+			{/if}
+		</div>
 	</div>
 	{#if choices}
 		<!-- A spread asks which: the pages in reading order, then BOTH. -->
@@ -587,6 +590,9 @@
 	.ch-w {
 		color: var(--text-2);
 	}
+	.row-edge {
+		position: relative;
+	}
 	.cells {
 		display: flex;
 		align-items: stretch;
@@ -654,6 +660,19 @@
 		color: var(--text-inverse);
 	}
 	@media (max-width: 599px) {
+		/* More of the row past the right edge (more-edge.ts): the bar's own
+		   ground fading over the cut cell, drawn over the cells so a pressed
+		   one at the edge does not hide it. */
+		.row-edge:has(> .cells:global([data-more='right']))::after {
+			content: '';
+			position: absolute;
+			top: 1px;
+			right: 0;
+			bottom: 0;
+			width: 28px;
+			background: linear-gradient(to right, transparent, var(--surface-page));
+			pointer-events: none;
+		}
 		.lang {
 			width: 52px;
 		}

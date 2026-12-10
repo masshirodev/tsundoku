@@ -15,6 +15,7 @@
  */
 
 import { ENDONYMS, LOCALES } from '../i18n/locale.ts';
+import { lookSummary, readLook, TODAYS_LOOK } from '../library/player.ts';
 
 export type Json = string | number | boolean | null | Json[] | { [k: string]: Json };
 
@@ -130,7 +131,14 @@ export const VALUES = {
 	// 03 — watching (VideoPlayer.svelte). '' is FOLLOW THE PLAYER, the "none set" state.
 	'anime.audio': { where: 'library', key: 'anime_audio_default', def: '' },
 	'anime.subs': { where: 'library', key: 'anime_subs_default', def: '' },
-	'anime.subsize': { where: 'library', key: 'anime_subsize_default', def: '' },
+	// How every subtitle line looks, the TV's too: one look, the five
+	// controls as an object (player.ts' SubLook), stored as JSON.
+	'anime.look': {
+		where: 'library',
+		key: 'anime_sub_look',
+		def: { ...TODAYS_LOOK },
+		label: (v) => lookSummary(readLook(JSON.stringify(v)))
+	},
 	// Null: the highest the server offers.
 	'anime.quality': { where: 'device', key: 'tsundoku:anime:quality', def: null },
 	// A stall never drops to a lower quality; it waits, and only moves to a
@@ -198,6 +206,8 @@ export type Control =
 	| { type: 'zoom'; cells: { h: string; value: ValueId }[] }
 	/** A − / + stepper with the value between (novel SIZE). */
 	| { type: 'step'; value: ValueId }
+	/** The subtitle look: SIZE's stepper, four groups and a preview, one value. */
+	| { type: 'look'; value: ValueId }
 	/** Shown, set elsewhere: DIM, SPEED. */
 	| { type: 'info'; value: ValueId | 'speed' }
 	/** A catalogue's sign-in, a device: the page's own rows, drawn from the server's data. */
@@ -646,19 +656,18 @@ export const SECTIONS: SectionDef[] = [
 								{ value: 'EN', label: 'EN' },
 								{ value: 'JA', label: 'JA' }
 							]
-						},
-						{
-							k: 'SIZE',
-							value: 'anime.subsize',
-							opts: [
-								{ value: 'S', label: 'S' },
-								{ value: 'M', label: 'M' },
-								{ value: 'L', label: 'L' }
-							]
 						}
 					]
 				},
 				reset: 'RESET · FOLLOW'
+			},
+			{
+				id: 'look',
+				label: 'LOOK',
+				where: 'all',
+				control: { type: 'look', value: 'anime.look' },
+				meta: "ONE LOOK FOR THE WHOLE LIBRARY, THE TV TOO · NOT THIS DEVICE'S OWN, AND NOT A SERIES' · THE PLAYER'S SUBTITLES › LOOK SETS THIS SAME VALUE",
+				reset: "RESET · TODAY'S LOOK"
 			},
 			{
 				id: 'quality',
@@ -929,7 +938,7 @@ export function rowValues(row: RowDef): ValueId[] {
 	const c = row.control;
 	if (c.type === 'seg') return c.groups.map((g) => g.value);
 	if (c.type === 'zoom') return c.cells.map((z) => z.value);
-	if (c.type === 'step') return [c.value];
+	if (c.type === 'step' || c.type === 'look') return [c.value];
 	if (c.type === 'chips' && c.value !== 'browse.languages') return [c.value];
 	// DIM and SPEED are shown, not set here; the accounts and BROWSE's languages
 	// have their own actions and no default to go back to.

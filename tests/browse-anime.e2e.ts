@@ -581,10 +581,12 @@ test('episodes download into their folder through the episode lane, and play fro
 	// run can't reach the 8 s clip's end.
 	await page.keyboard.press('Space');
 	await page.waitForFunction(() => document.querySelector('video')?.paused === true);
-	await page
+	// The stream cell draws `EN` and is named with both values and what it opens.
+	const stream = page
 		.getByRole('region', { name: 'Controls' })
-		.getByRole('button', { name: 'EN', exact: true })
-		.click();
+		.getByRole('button', { name: /^Playback settings, English subtitles, \d+P$/ });
+	await expect(stream).toHaveText('EN');
+	await stream.click();
 	await expect(
 		page.getByRole('dialog', { name: 'Playback settings' }).locator('.li.on')
 	).toContainText('DOWNLOADED');

@@ -45,17 +45,18 @@ export function audioLine(def: string | undefined, last: Stand, now = Date.now()
 	return `NONE SET · THE PLAYER'S LAST CHOICE STANDS IN: ${last.v}${where} ${when(last.at, now)} · BEFORE ANY CHOICE, THE SOURCE'S ORIGINAL`;
 }
 
-/** SUBTITLES' meta line, with the size beside the track. */
-export function subsLine(
-	def: { subs?: string | null; size?: string },
-	last: { subs: Stand; size: Stand }
-): string {
+/**
+ * SUBTITLES' meta line: the track alone. How a line looks is the next row's,
+ * LOOK, the library's one value (doc/SETTINGS.md, "03 — Watching").
+ */
+export function subsLine(def: { subs?: string | null }, last: { subs: Stand }): string {
+	const which = (line: string) => `WHICH TRACK, ONLY · ${line} · HOW IT LOOKS IS THE NEXT ROW`;
 	if (def.subs !== undefined) {
 		const t = def.subs === null ? 'NO SUBTITLES' : langName(def.subs);
-		return `${t}${def.subs !== null ? `, AT ${def.size ?? last.size?.v ?? 'M'}` : ''}, UNLESS A SERIES DIFFERS`;
+		return which(`${t}, UNLESS A SERIES DIFFERS`);
 	}
-	if (!last.subs) return "NONE SET · THE DEVICE'S LANGUAGE, WHERE THE SOURCE HAS IT";
-	return `NONE SET · THE PLAYER'S LAST CHOICE STANDS IN: ${track(last.subs.v)}, ${def.size ?? last.size?.v ?? 'M'}`;
+	if (!last.subs) return which("NONE SET · THE DEVICE'S LANGUAGE, WHERE THE SOURCE HAS IT");
+	return which(`NONE SET · THE PLAYER'S LAST CHOICE STANDS IN: ${track(last.subs.v)}`);
 }
 
 /** An override's line in the opened list: "EN AUDIO · CHOSEN IN THE PLAYER, 12 OCT". */

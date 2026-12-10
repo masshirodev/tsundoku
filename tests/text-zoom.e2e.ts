@@ -220,3 +220,60 @@ test('the bottom bar keeps every cell reachable on a 360 px phone, on both reade
 	await zoomText(page, 1.3);
 	await expectBarReachable(page, 'image, 130%');
 });
+
+/**
+ * The row's right-edge hint at this moment: what the row says (`data-more`)
+ * and whether the fade over its edge is drawn (the wrapper's `::after`).
+ */
+const edgeHint = (page: Page) =>
+	page.locator(BAR).evaluate((row) => {
+		const after = getComputedStyle(row.parentElement!, '::after');
+		return {
+			more: (row as HTMLElement).dataset.more ?? null,
+			drawn: after.content !== 'none' && after.content !== 'normal',
+			width: after.width
+		};
+	});
+
+test('the bottom row hints at the cells past its right edge until it is scrolled to its end, on both readers', async ({
+	page
+}) => {
+	test.setTimeout(90_000);
+	// Incognito, read only: as the case above.
+	await page
+		.context()
+		.addCookies([{ name: 'tsundoku_incognito', value: '1', url: 'http://localhost' }]);
+	for (const [title, where] of [
+		['Mushoku Tensei', 'text'],
+		['Hikaru ga Shinda Natsu', 'image']
+	] as const) {
+		await openReaderBy(page, title);
+		await showControls(page);
+		const row = page.locator(BAR);
+		// At 360 px the row is wider than the bar: the case is about a row that scrolls.
+		expect(
+			await row.evaluate((r) => r.scrollWidth > r.clientWidth + 1),
+			`${where}: the row overflows`
+		).toBe(true);
+		await expect
+			.poll(() => edgeHint(page), { message: `${where}: at the start` })
+			.toEqual({
+				more: 'right',
+				drawn: true,
+				width: '28px'
+			});
+		await row.evaluate((r) => (r.scrollLeft = r.scrollWidth));
+		await expect
+			.poll(() => edgeHint(page).then((h) => [h.more, h.drawn]), {
+				message: `${where}: at the end`
+			})
+			.toEqual([null, false]);
+		// And back: the hint follows the scroll both ways.
+		await row.evaluate((r) => (r.scrollLeft = 0));
+		await expect
+			.poll(() => edgeHint(page).then((h) => [h.more, h.drawn]), {
+				message: `${where}: back at the start`
+			})
+			.toEqual(['right', true]);
+	}
+});

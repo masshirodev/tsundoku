@@ -6,6 +6,15 @@ import { highlightsArea } from '../data-dirs.ts';
 import { langCode } from '../../library/streams.ts';
 import { progressSeconds } from '../../library/anime-files.ts';
 import { h264Args, holdPart } from './clips.ts';
+import { look as libraryLook } from '../anime/choices.ts';
+import {
+	LINE_SHARE,
+	LOOK_OUTLINE_SHARE,
+	SUB_COLORS,
+	lookSummary,
+	subtitlePx,
+	type SubLook
+} from '../../library/player.ts';
 
 /**
  * SAVE CLIP's MP4 (doc/HIGHLIGHTS.md, "The MP4"; Out.dc.html X2): the kept MKV
@@ -71,6 +80,8 @@ export type ExportFacts = {
 	mkvBytes: number;
 	/** The export running now, of this clip: its percent. */
 	making: number | null;
+	/** The look a track is burned in, as the player names it: "100% · WHITE · BOX 60%". */
+	look: string;
 };
 
 export type ExportFailure =
@@ -90,12 +101,81 @@ export class ExportError extends Error {
 	}
 }
 
+/**
+ * The burned-in line's 100% as a share of the clip's own frame height: a
+ * picture on its own, seen as our picture-in-picture window and a tablet
+ * are (4.2%, the handoff's 05). Never under 12px, as everywhere.
+ */
+export const BURN_SHARE = 0.042;
+
+/** An ASS colour, `&HAABBGGRR`, from `#RRGGBB`: alpha 00 is opaque. */
+export function assColour(hex: string, opacity = 1): string {
+	const [r, g, b] = [1, 3, 5].map((i) => hex.slice(i, i + 2).toUpperCase());
+	const a = Math.round(255 * (1 - opacity))
+		.toString(16)
+		.toUpperCase()
+		.padStart(2, '0');
+	return `&H${a}${b}${g}${r}`;
+}
+
+/**
+ * The look as libass's `force_style` for a clip of [frame] (doc/HIGHLIGHTS.md,
+ * "The MP4"). The play resolution is the frame, so every size is its pixels:
+ * the size a share of its height; the colour; a box as `BorderStyle=3` in
+ * black at the box's opacity, padded 4px; with no box the outline's width
+ * round the letters (THIN 5%, THICK 9% of the size) or a soft shadow beneath;
+ * BOTTOM and RAISED along the bottom (`Alignment=2`), TOP along the top,
+ * 7% or 18% of the frame from that edge, with no controls to clear. TOP is
+ * `Alignment=6`: ffmpeg hands `force_style`'s alignment to libass in the old
+ * SSA numbering, for a converted SRT and a v4.00+ ASS track alike (measured
+ * on n9.0.1: 8, the numpad's top centre, drew the line mid-frame). libass
+ * draws a box or an outline, not both, so a boxed line has no outline. The
+ * face is asked for by name; a machine without it draws its own sans.
+ */
+export function forceStyle(look: SubLook, frame: { width: number; height: number }): string {
+	const px = subtitlePx(look.size, Math.round(frame.height * BURN_SHARE));
+	const boxed = look.bg !== 'none';
+	const ring = look.outline === 'thin' || look.outline === 'thick';
+	const fields: [string, string | number][] = [
+		['PlayResX', frame.width],
+		['PlayResY', frame.height],
+		['FontName', 'IBM Plex Sans'],
+		['Fontsize', px],
+		['PrimaryColour', assColour(SUB_COLORS[look.color])],
+		['BorderStyle', boxed ? 3 : 1],
+		['OutlineColour', assColour('#000000', boxed ? Number(look.bg) / 100 : 1)],
+		['BackColour', assColour('#000000', 0.9)],
+		[
+			'Outline',
+			boxed ? 4 : ring ? Math.max(1, Math.round(px * LOOK_OUTLINE_SHARE[look.outline])) : 0
+		],
+		['Shadow', !boxed && look.outline === 'shadow' ? Math.max(1, Math.round(px * 0.06)) : 0],
+		['Alignment', look.pos === 'top' ? 6 : 2],
+		['MarginV', Math.round(LINE_SHARE[look.pos] * frame.height)]
+	];
+	return fields.map(([k, v]) => `${k}=${v}`).join(',');
+}
+
+/**
+ * The `-vf` that burns track [si] of [name] in [look]. `force_style`'s value
+ * holds `,` and `=`, so it is quoted; [name] is the clip's bare hex name in
+ * its own folder (the cwd), never a path.
+ */
+export const burnFilter = (
+	name: string,
+	si: number,
+	look: SubLook,
+	frame: { width: number; height: number }
+) => `subtitles=${name}:si=${si}:force_style='${forceStyle(look, frame)}'`;
+
 type Probe = {
 	format?: { duration?: string };
 	streams?: {
 		index: number;
 		codec_type: string;
 		codec_name?: string;
+		width?: number;
+		height?: number;
 		disposition?: { default?: number };
 		tags?: { language?: string; title?: string };
 	}[];
@@ -109,7 +189,7 @@ function probe(path: string, cwd?: string): Promise<Probe> {
 				'-v',
 				'error',
 				'-show_entries',
-				'format=duration:stream=index,codec_type,codec_name:stream_disposition=default:stream_tags=language,title',
+				'format=duration:stream=index,codec_type,codec_name,width,height:stream_disposition=default:stream_tags=language,title',
 				'-of',
 				'json',
 				path
@@ -171,7 +251,8 @@ export async function exportFacts(h: {
 		defaultTrack: def >= 0 ? def : null,
 		h264: (await h264Args()) !== null,
 		mkvBytes: bytes,
-		making: running?.highlightId === h.id ? running.percent : null
+		making: running?.highlightId === h.id ? running.percent : null,
+		look: lookSummary(libraryLook())
 	};
 }
 
@@ -221,6 +302,9 @@ export async function makeMp4(
 		mkdirSync(area.clips, { recursive: true });
 		const source = await probe(name, area.clips);
 		const length = Number(source.format?.duration) || 0;
+		// The line is sized and placed in the frame's own pixels.
+		const picture = (source.streams ?? []).find((s) => s.codec_type === 'video');
+		const frame = { width: picture?.width || 1280, height: picture?.height || 720 };
 		// One audio track: the clip's default, which the lane set to the one heard at KEEP.
 		const audio = (source.streams ?? []).filter((s) => s.codec_type === 'audio');
 		const heard = Math.max(
@@ -244,7 +328,8 @@ export async function makeMp4(
 				`0:a:${heard}?`,
 				// The cwd is the clip's folder and the name its bare hex: a path with
 				// `:`, `\`, `'` or `,` (every Windows path) would break the filter string.
-				...(burn !== null ? ['-vf', `subtitles=${name}:si=${burn}`] : []),
+				// The line is cut in the library's look of the day.
+				...(burn !== null ? ['-vf', burnFilter(name, burn, libraryLook(), frame)] : []),
 				...video,
 				'-c:a',
 				'aac',

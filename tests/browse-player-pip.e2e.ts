@@ -67,7 +67,12 @@ const inWindow = (page: Page) =>
 			// Scoped styles came with it: the scrim and the sans face, not a bare div's.
 			background: style?.backgroundColor ?? null,
 			font: style?.fontFamily ?? null,
-			bottom: line ? w.getComputedStyle(line.parentElement!).bottom : null
+			bottom: line ? w.getComputedStyle(line.parentElement!).bottom : null,
+			// The look, at the window's own size (doc/ANIME.md, "Picture-in-picture").
+			size: style?.fontSize ?? null,
+			color: style?.color ?? null,
+			w: w.innerWidth,
+			h: w.innerHeight
 		};
 	});
 
@@ -98,6 +103,11 @@ test.describe('Document Picture-in-Picture (Chromium)', () => {
 		).toBe(true);
 		expect(w.background).toBe('rgba(0, 0, 0, 0.6)');
 		expect(w.font).toMatch(/plex|sans/i);
+		// The line follows the look in the window, its 100% 4.2% of the window's
+		// picture and never under 14, not the page's size.
+		const base = Math.round(Math.max(14, 0.042 * Math.min(w.h, w.w * 0.5625)));
+		expect(w.size).toBe(`${base}px`);
+		expect(w.color).toBe('rgb(255, 255, 255)');
 		// No controls in the window: the subtitles sit where the page puts them
 		// with the controls hidden, 7 % from the bottom, and don't rise.
 		expect(w.bottom).not.toBe('0px');
@@ -137,6 +147,55 @@ test.describe('Document Picture-in-Picture (Chromium)', () => {
 		expect(await inWindow(page)).toBeNull();
 		await showControls(page);
 		await expect(page.getByRole('button', { name: 'Picture in picture' })).toHaveText('PIP');
+	});
+
+	test('the window draws the library’s look, its line at the same share of the window', async ({
+		page
+	}) => {
+		test.setTimeout(90_000);
+		const look = { size: 125, color: 'yellow', bg: 'none', outline: 'thick', pos: 'top' };
+		expect((await page.request.post('/api/anime/look', { data: { look } })).ok()).toBe(true);
+		try {
+			await openEpisode(page);
+			await showControls(page);
+			await page.getByRole('button', { name: 'Picture in picture' }).click();
+			await expect.poll(() => inWindow(page)).toMatchObject({ video: true, line: CUE });
+			const got = await page.evaluate(() => {
+				const w = (window as Window & { documentPictureInPicture?: { window: Window | null } })
+					.documentPictureInPicture!.window!;
+				const line = w.document.querySelector('.subs .line') as HTMLElement;
+				const subs = line.parentElement!;
+				const s = w.getComputedStyle(line);
+				return {
+					color: s.color,
+					background: s.backgroundColor,
+					shadow: s.textShadow,
+					size: parseFloat(s.fontSize),
+					top: w.getComputedStyle(subs).top,
+					stage: w.document.querySelector('.stage')!.getBoundingClientRect().height,
+					w: w.innerWidth,
+					h: w.innerHeight
+				};
+			});
+			expect(got.color).toBe('rgb(255, 228, 92)');
+			expect(got.background).toBe('rgba(0, 0, 0, 0)');
+			expect(got.shadow).toMatch(/rgb\(0, 0, 0\)/);
+			const base = Math.round(Math.max(14, 0.042 * Math.min(got.h, got.w * 0.5625)));
+			expect(got.size).toBe(Math.max(12, Math.round(base * 1.25)));
+			// TOP is 7% of the window's picture from its top: no bar there to clear.
+			expect(got.top).toBe(`${Math.round(0.07 * got.stage)}px`);
+			await page.evaluate(() =>
+				(
+					window as Window & { documentPictureInPicture?: { window: Window | null } }
+				).documentPictureInPicture!.window!.close()
+			);
+			await expect.poll(() => inWindow(page)).toBeNull();
+		} finally {
+			const today = { size: 100, color: 'white', bg: 60, outline: 'none', pos: 'bottom' };
+			expect((await page.request.post('/api/anime/look', { data: { look: today } })).ok()).toBe(
+				true
+			);
+		}
 	});
 
 	test('the window answers on its own: a click on the picture and the keys play and pause', async ({
@@ -309,10 +368,15 @@ test.describe('a video’s own picture-in-picture (no Document PiP: Safari’s c
 		);
 		await expect.poll(async () => (await state()).cueless).toBe(false);
 		expect((await state()).modes).toEqual(['showing']);
+		// The look promises nothing there, and the page says so where the picture was.
+		await expect(page.locator('.pipnote')).toContainText(
+			"SUBTITLES THERE ARE THE BROWSER'S, IF IT SHOWS THEM"
+		);
 		await page.evaluate(() =>
 			document.querySelector('video')!.dispatchEvent(new Event('leavepictureinpicture'))
 		);
 		await expect.poll(async () => (await state()).cueless).toBe(true);
+		await expect(page.locator('.pipnote')).toHaveCount(0);
 
 		// Subtitles off in the sheet: no track at all, so none shows anywhere.
 		await page.keyboard.press('c');

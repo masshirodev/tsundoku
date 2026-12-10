@@ -30,6 +30,7 @@ vi.mock('$lib/server/anime/streams', async (orig) => ({
 const { getDb } = await import('$lib/server/db');
 const clips = await import('$lib/server/highlights/clips');
 const exp = await import('$lib/server/highlights/export');
+const choices = await import('$lib/server/anime/choices');
 const { getHighlight } = await import('$lib/server/highlights');
 const { GET } = await import('../src/routes/api/highlights/[id]/mp4/+server');
 
@@ -46,6 +47,8 @@ const TO = 8;
 /** One cue a track, 3 s to 5 s of the episode: 1 s to 3 s of the clip. */
 const CUE = { from: 3, to: 5 };
 const BINARIES = { ffmpeg: process.env.FFMPEG, ffprobe: process.env.FFPROBE };
+/** Today's look, the default every other case burns in. */
+const TODAY = { size: 100, color: 'white', bg: 60, outline: 'none', pos: 'bottom' } as const;
 let entry = 0;
 
 const ffmpeg = (args: string[]) =>
@@ -80,10 +83,10 @@ function frameAt(path: string, t: number): Buffer {
 	);
 }
 /** The mean difference of two frames inside the bottom third, where a subtitle is drawn. */
-function cueRegionDifference(a: Buffer, b: Buffer): number {
+function cueRegionDifference(a: Buffer, b: Buffer, from = Math.floor((H * 2) / 3), to = H): number {
 	let n = 0;
 	let sum = 0;
-	for (let y = Math.floor((H * 2) / 3); y < H; y++)
+	for (let y = from; y < to; y++)
 		for (let x = 0; x < W; x++) {
 			sum += Math.abs(a[y * W + x] - b[y * W + x]);
 			n++;
@@ -200,6 +203,71 @@ const alive = (pid: number) => {
 		return false;
 	}
 };
+
+describe('the look a track is burned in', () => {
+	it('is libass’s force_style in the frame’s own pixels: size, colour, box or edge, and place', () => {
+		expect(exp.forceStyle({ ...TODAY }, { width: 1920, height: 1080 })).toBe(
+			'PlayResX=1920,PlayResY=1080,FontName=IBM Plex Sans,Fontsize=45,PrimaryColour=&H00FFFFFF,' +
+				'BorderStyle=3,OutlineColour=&H66000000,BackColour=&H19000000,Outline=4,Shadow=0,' +
+				'Alignment=2,MarginV=76'
+		);
+		// No box: the outline round the letters, 9% of 21px; TOP from the top.
+		expect(
+			exp.forceStyle(
+				{ size: 140, color: 'yellow', bg: 'none', outline: 'thick', pos: 'top' },
+				{ width: W, height: H }
+			)
+		).toBe(
+			'PlayResX=640,PlayResY=360,FontName=IBM Plex Sans,Fontsize=21,PrimaryColour=&H005CE4FF,' +
+				'BorderStyle=1,OutlineColour=&H00000000,BackColour=&H19000000,Outline=2,Shadow=0,' +
+				'Alignment=6,MarginV=25'
+		);
+		// The smallest step never under 12px; SHADOW a drop, RAISED 18% up.
+		const small = exp.forceStyle(
+			{ size: 70, color: 'cyan', bg: 'none', outline: 'shadow', pos: 'raised' },
+			{ width: W, height: H }
+		);
+		expect(small).toContain('Fontsize=12,PrimaryColour=&H00F0E68A');
+		expect(small).toContain('Outline=0,Shadow=1,Alignment=2,MarginV=65');
+		// A solid box is opaque.
+		expect(exp.forceStyle({ ...TODAY, bg: 100 }, { width: W, height: H })).toContain(
+			'OutlineColour=&H00000000'
+		);
+	});
+
+	it('is quoted inside the filter, whose `,` and `=` would otherwise end it', () => {
+		expect(exp.burnFilter('0a1b.mkv', 1, { ...TODAY }, { width: W, height: H })).toBe(
+			`subtitles=0a1b.mkv:si=1:force_style='${exp.forceStyle({ ...TODAY }, { width: W, height: H })}'`
+		);
+	});
+
+	it('is the library’s of the day: a clip cut with TOP has its line along the top', async () => {
+		const id = await keptClip();
+		const out = mkdtempSync(join(work, 'look-'));
+		const none = await exported(id, null, join(out, 'none.mp4'));
+		const bottom = await exported(id, 0, join(out, 'bottom.mp4'));
+		expect((await exp.exportFacts(highlight(id))).look).toBe('100% · WHITE · BOX 60%');
+		expect(choices.setLook({ ...TODAY, pos: 'top', color: 'yellow' })).not.toBe(false);
+		try {
+			expect((await exp.exportFacts(highlight(id))).look).toBe('100% · YELLOW · BOX 60% · TOP');
+			const top = await exported(id, 0, join(out, 'top.mp4'));
+			const inside = 2;
+			const third = Math.floor(H / 3);
+			const plain = frameAt(none, inside);
+			// Cut in today's look the line is in the bottom third and not the top;
+			// cut with TOP it is in the top third and not the bottom.
+			const b = frameAt(bottom, inside);
+			const t = frameAt(top, inside);
+			expect(cueRegionDifference(b, plain, 0, third)).toBeLessThan(1.5);
+			expect(cueRegionDifference(b, plain)).toBeGreaterThan(2);
+			expect(cueRegionDifference(t, plain, 0, third)).toBeGreaterThan(2);
+			expect(cueRegionDifference(t, plain)).toBeLessThan(1.5);
+		} finally {
+			choices.setLook({ ...TODAY });
+		}
+		expect(partsLeft()).toEqual([]);
+	}, 120_000);
+});
 
 describe('the MP4', () => {
 	it('with each track and with none: H.264 and AAC, one audio, no subtitle stream, the clip’s length, and the track in the pixels', async () => {

@@ -1,7 +1,7 @@
 import { getDb } from '../db.ts';
 import { clearSetting, getSetting, setSetting } from '../settings.ts';
 import { visibleWhere } from '../visibility.ts';
-import { SUB_SIZES, type SubSize } from '../../library/player.ts';
+import { readLook, sameLook, TODAYS_LOOK, validLook, type SubLook } from '../../library/player.ts';
 
 /**
  * What the player starts an anime in (doc/ANIME.md, "The player";
@@ -14,13 +14,17 @@ import { SUB_SIZES, type SubSize } from '../../library/player.ts';
  * default set on SETTINGS, the last choice made on any anime (FOLLOW THE
  * PLAYER), then the source's original for audio (question 3) and the
  * device's language for subtitles.
+ *
+ * How a subtitle looks is not a choice of the series': it is the library's
+ * one look (`anime_sub_look`, `look()` below), the same on every series and
+ * every device.
  */
 
-export type What = 'audio' | 'subs' | 'subsize';
-export const WHATS: What[] = ['audio', 'subs', 'subsize'];
+export type What = 'audio' | 'subs';
+export const WHATS: What[] = ['audio', 'subs'];
 
-/** A choice: a track's language, null for subtitles off, or a subtitle size. */
-export type Choice = { audio?: string; subs?: string | null; subsize?: SubSize };
+/** A choice: a track's language, or null for subtitles off. */
+export type Choice = { audio?: string; subs?: string | null };
 
 export type PlayerStart = {
 	/** This series' own choice, field by field. */
@@ -29,6 +33,8 @@ export type PlayerStart = {
 	defaults: Choice;
 	/** The last choice on any anime. */
 	last: Choice;
+	/** How every line looks, the library's (`look`): drawn from the first line. */
+	look: SubLook;
 };
 
 type Last = Partial<Record<What, { v: string | null; seriesId: number; at: number }>>;
@@ -45,8 +51,7 @@ const isLang = (v: unknown): v is string =>
 /** Only what a choice can be: a browser's word is checked. */
 export function cleanChoice(what: What, v: unknown): string | null | undefined {
 	if (what === 'audio') return isLang(v) ? v : undefined;
-	if (what === 'subs') return v === null ? null : isLang(v) ? v : undefined;
-	return (SUB_SIZES as readonly unknown[]).includes(v) ? (v as SubSize) : undefined;
+	return v === null ? null : isLang(v) ? v : undefined;
 }
 
 function seriesChoice(seriesId: number): Choice {
@@ -63,8 +68,7 @@ function last(): Last {
 
 const DEFAULT_KEY = {
 	audio: 'anime_audio_default',
-	subs: 'anime_subs_default',
-	subsize: 'anime_subsize_default'
+	subs: 'anime_subs_default'
 } as const;
 
 /** SETTINGS' defaults; '' is none set, and subtitles 'off' is off. */
@@ -74,8 +78,6 @@ export function defaults(): Choice {
 	if (audio) out.audio = audio;
 	const subs = getSetting('anime_subs_default');
 	if (subs) out.subs = subs === 'off' ? null : subs;
-	const size = getSetting('anime_subsize_default');
-	if (size) out.subsize = size as SubSize;
 	return out;
 }
 
@@ -84,8 +86,7 @@ export function playerStart(seriesId: number): PlayerStart {
 	const lastChoice: Choice = {};
 	if (l.audio?.v) lastChoice.audio = l.audio.v;
 	if (l.subs) lastChoice.subs = l.subs.v;
-	if (l.subsize?.v) lastChoice.subsize = l.subsize.v as SubSize;
-	return { series: seriesChoice(seriesId), defaults: defaults(), last: lastChoice };
+	return { series: seriesChoice(seriesId), defaults: defaults(), last: lastChoice, look: look() };
 }
 
 /** A choice made in the player's sheet: this series', and the last on any anime. */
@@ -147,8 +148,6 @@ export function clearOverride(what: 'audio' | 'subs', seriesIds: number[]): void
 			if (!r) continue;
 			const c = JSON.parse(r.choice) as Choice;
 			delete c[what];
-			// The size goes with the track: it was chosen for it.
-			if (what === 'subs') delete c.subsize;
 			if (Object.keys(c).length) put.run(JSON.stringify(c), id);
 			else drop.run(id);
 		}
@@ -176,7 +175,8 @@ export function lastChoice(
 /**
  * What a browser kept before the server did (`tsundoku:anime:<series>:<what>`,
  * and `tsundoku:anime:<what>` for the last choice), taken once: a series' choice
- * here already is newer, so it stays.
+ * here already is newer, so it stays. A browser's old `subsize` is passed
+ * over: the size is the library's look now, never a series'.
  */
 export function adoptLegacy(keys: Record<string, unknown>, now = Date.now()): number {
 	const db = getDb();
@@ -188,7 +188,7 @@ export function adoptLegacy(keys: Record<string, unknown>, now = Date.now()): nu
 	const bySeries = new Map<number, Choice>();
 	const lastOut: Choice = {};
 	for (const [k, raw] of Object.entries(keys)) {
-		const m = /^tsundoku:anime:(?:(\d+):)?(audio|subs|subsize)$/.exec(k);
+		const m = /^tsundoku:anime:(?:(\d+):)?(audio|subs)$/.exec(k);
 		if (!m) continue;
 		const what = m[2] as What;
 		const v = cleanChoice(what, raw);
@@ -217,4 +217,26 @@ export function adoptLegacy(keys: Record<string, unknown>, now = Date.now()): nu
 			);
 	})();
 	return n;
+}
+
+/**
+ * The library's subtitle look (doc/ANIME.md, "Subtitles"): one value for
+ * every series and device, the TV included, kept as JSON under
+ * `anime_sub_look`. Unset, or anything unreadable, is today's look.
+ */
+export const look = (): SubLook => readLook(getSetting('anime_sub_look'));
+
+/**
+ * The look set from the player or SETTINGS: refused (false) unless every
+ * field is a known value and the line stays readable (`validLook`, the
+ * player's own check). Today's look is stored as nothing, as every default
+ * is. Returns the look it replaced, for UNDO.
+ */
+export function setLook(raw: unknown): SubLook | false {
+	const next = validLook(raw);
+	if (!next) return false;
+	const was = look();
+	if (sameLook(next, TODAYS_LOOK)) clearSetting('anime_sub_look');
+	else setSetting('anime_sub_look', JSON.stringify(next));
+	return was;
 }

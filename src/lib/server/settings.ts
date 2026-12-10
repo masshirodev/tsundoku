@@ -28,7 +28,9 @@ const DEFAULTS = {
 	// on any anime stands in (anime_last), else the source's original.
 	anime_audio_default: '',
 	anime_subs_default: '',
-	anime_subsize_default: '',
+	// How every subtitle line looks, the TV's too (doc/ANIME.md, "Subtitles"):
+	// JSON of the five controls, '' for today's look.
+	anime_sub_look: '',
 	// The player's last choice on any anime, with where and when: JSON, or ''.
 	anime_last: '',
 	// Audio a download keeps beside the original, comma-separated; '' keeps
