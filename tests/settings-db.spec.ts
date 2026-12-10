@@ -249,6 +249,29 @@ describe('the library’s values', () => {
 		expect(page.parseKept('en, ja,zz')).toEqual(['EN', 'JA']);
 	});
 
+	it('keeps LOOK through the player’s own check, and hands the page the look itself', () => {
+		const cyan = { ...TODAYS_LOOK, color: 'cyan', outline: 'thin' };
+		expect(page.setLibraryValue('anime.look', cyan)).toBeUndefined();
+		expect(JSON.parse(getSetting('anime_sub_look'))).toEqual(cyan);
+		expect(page.libraryValues()['anime.look']).toEqual(cyan);
+		// The player reads the same value.
+		expect(choices.look()).toEqual(cyan);
+		// Not a look, or one with no box and no edge: refused, nothing changed.
+		expect(page.setLibraryValue('anime.look', 'cyan')).toBe(false);
+		expect(page.setLibraryValue('anime.look', { ...cyan, bg: 'none', outline: 'shadow' })).toBe(
+			false
+		);
+		expect(page.setLibraryValue('anime.look', { ...cyan, size: 105 })).toBe(false);
+		expect(choices.look()).toEqual(cyan);
+		// Today's look, set or reset, is stored as nothing.
+		page.setLibraryValue('anime.look', { ...TODAYS_LOOK });
+		expect(page.libraryValues()['anime.look']).toBeUndefined();
+		page.setLibraryValue('anime.look', cyan);
+		page.setLibraryValue('anime.look', undefined);
+		expect(page.libraryValues()['anime.look']).toBeUndefined();
+		expect(choices.look()).toEqual(TODAYS_LOOK);
+	});
+
 	it('counts and lists the series reading against their kind, and puts them back', () => {
 		const ids = (
 			db.prepare(`SELECT id FROM series WHERE kind = 'manga' LIMIT 2`).all() as { id: number }[]

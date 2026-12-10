@@ -15,6 +15,7 @@ import {
 	type Values
 } from '../settings/catalog.ts';
 import type { Kind } from '../library/types.ts';
+import { readLook, validLook } from '../library/player.ts';
 import { KINDS, kindFacts } from '../library/kinds.ts';
 
 /**
@@ -35,7 +36,9 @@ export function libraryValues(): Values {
 	const out: Values = {};
 	for (const id of LIBRARY_IDS) {
 		const key = valueDef(id).key;
-		if (isSettingKey(key) && isSet(key)) out[id] = getSetting(key);
+		if (!isSettingKey(key) || !isSet(key)) continue;
+		// The look is kept as JSON: the page is handed the look itself.
+		out[id] = id === 'anime.look' ? (readLook(getSetting(key)) as Json) : getSetting(key);
 	}
 	return out;
 }
@@ -69,13 +72,18 @@ export function setLibraryValue(id: ValueId, v: Json | undefined): Json | undefi
 				if (langs.join(',') !== v.toUpperCase()) return false;
 				v = langs.join(',');
 			}
+		} else if (id === 'anime.look') {
+			// Not one of a row's options: the look's own check, the player's too.
+			const look = validLook(v);
+			if (!look) return false;
+			v = look as Json;
 		} else {
 			const want = v;
 			if (!(optionsOf(id) ?? []).some((o) => equal(o, want))) return false;
 		}
 	}
 	if (v === undefined || equal(v, valueDef(id).def)) clearSetting(key);
-	else setSetting(key, String(v));
+	else setSetting(key, typeof v === 'object' ? JSON.stringify(v) : String(v));
 	return was;
 }
 

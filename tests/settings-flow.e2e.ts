@@ -108,6 +108,104 @@ test('WATCHING follows the player until a default is set, and says what that mea
 	);
 });
 
+test('LOOK: one look for every device, its preview redrawn on each press, RESET and UNDO', async ({
+	page
+}) => {
+	await page.goto('/settings?section=watching');
+	const look = row(page, 'LOOK');
+	const line = look.locator('[data-look-preview="dark"]');
+	const kept = () =>
+		page.waitForResponse(
+			(r) => r.url().includes('/settings?/set') && r.request().method() === 'POST'
+		);
+	try {
+		// SUBTITLES says the track alone, and that the look is the next row.
+		await expect(row(page, 'SUBTITLES').locator('.meta')).toContainText(
+			'HOW IT LOOKS IS THE NEXT ROW'
+		);
+		await expect(row(page, 'SUBTITLES').getByRole('group', { name: 'SIZE' })).toHaveCount(0);
+		await expect(look.locator('.scope .sa')).toHaveText('ALL DEVICES');
+		await expect(look).not.toHaveClass(/changed/);
+		await expect(look.locator('.lnow')).toContainText('100%');
+		await expect(look.locator('.lnow')).toContainText('30 PX ON THIS TABLET · 26 ON THE TV');
+		await expect(line).toHaveCSS('color', 'rgb(255, 255, 255)');
+		await expect(line).toHaveCSS('background-color', 'rgba(0, 0, 0, 0.6)');
+
+		// A press is kept, and the preview is redrawn in it.
+		let k = kept();
+		await look
+			.getByRole('group', { name: 'Colour' })
+			.getByRole('button', { name: 'YELLOW' })
+			.click();
+		await k;
+		await expect(line).toHaveCSS('color', 'rgb(255, 228, 92)');
+		await expect(look.locator('[data-look-preview="bright"]')).toHaveCSS(
+			'color',
+			'rgb(255, 228, 92)'
+		);
+		k = kept();
+		await look.getByRole('button', { name: 'Larger' }).click();
+		await k;
+		await expect(look.locator('.lnow')).toContainText('110%');
+		await expect(look.locator('.lnow')).toContainText('33 PX ON THIS TABLET · 29 ON THE TV');
+		await expect(look).toHaveClass(/changed/);
+		// Kept on the workstation: another visit sees it.
+		await page.reload();
+		await expect(row(page, 'LOOK').locator('[data-look-preview="dark"]')).toHaveCSS(
+			'color',
+			'rgb(255, 228, 92)'
+		);
+
+		// NONE with no outline: THIN, and the band says so with UNDO.
+		k = kept();
+		await look
+			.getByRole('group', { name: 'BACKGROUND' })
+			.getByRole('button', { name: 'NONE' })
+			.click();
+		await k;
+		const band = page.locator('.secband', { hasText: 'OUTLINE NONE → THIN' });
+		await expect(band).toContainText('A LINE WITH NO BOX NEEDS AN OUTLINE');
+		const outline = look.getByRole('group', { name: 'OUTLINE' });
+		await expect(outline.getByRole('button', { name: 'THIN' })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
+		await expect(outline.getByRole('button', { name: 'NONE' })).toBeDisabled();
+		await expect(outline.getByRole('button', { name: 'SHADOW' })).toBeDisabled();
+		await expect(line).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+		k = kept();
+		await band.getByRole('button', { name: 'UNDO' }).click();
+		await k;
+		await expect(band).toHaveCount(0);
+		await expect(
+			look.getByRole('group', { name: 'BACKGROUND' }).getByRole('button', { name: '60%' })
+		).toHaveAttribute('aria-pressed', 'true');
+		await expect(outline.getByRole('button', { name: 'NONE' })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
+
+		// RESET · TODAY'S LOOK, with the band's UNDO.
+		k = kept();
+		await look.getByRole('button', { name: "RESET · TODAY'S LOOK" }).click();
+		await k;
+		await expect(line).toHaveCSS('color', 'rgb(255, 255, 255)');
+		await expect(look).not.toHaveClass(/changed/);
+		const reset = page.locator('.secband', { hasText: 'LOOK RESET' });
+		await expect(reset).toContainText('110% · YELLOW · BOX 60% → 100% · WHITE · BOX 60%');
+		k = kept();
+		await reset.getByRole('button', { name: 'UNDO' }).click();
+		await k;
+		await expect(line).toHaveCSS('color', 'rgb(255, 228, 92)');
+		await expect(look.locator('.lnow')).toContainText('110%');
+	} finally {
+		const r = await page.request.post('/api/anime/look', {
+			data: { look: { size: 100, color: 'white', bg: 60, outline: 'none', pos: 'bottom' } }
+		});
+		expect(r.ok()).toBe(true);
+	}
+});
+
 test('AUDIO KEPT: the original always, a choice of the rest, and back to all', async ({ page }) => {
 	await page.goto('/settings');
 	const kept = row(page, 'AUDIO KEPT');
@@ -193,7 +291,15 @@ test.describe('the phone', () => {
 		await expect(page.locator('section .sec-head h2').first()).toHaveText('01 — READING · IMAGES');
 		await expect(row(page, 'FIT').locator('.scope.inline')).toBeVisible();
 		await expect(row(page, 'AUDIO').getByRole('button', { name: 'PLAYER' })).toBeVisible();
-		await expect(row(page, 'FIT').locator('.label')).toHaveCSS('width', '84px');
+		await expect(row(page, 'FIT').locator('.label')).toHaveCSS('width', '84px'); // LOOK's groups put their label on a line above the cells.
+		const look = row(page, 'LOOK');
+		const k = await look.locator('.lgrp .k', { hasText: 'BACKGROUND' }).boundingBox();
+		const cells = await look.getByRole('group', { name: 'BACKGROUND' }).boundingBox();
+		expect(cells!.y).toBeGreaterThanOrEqual(k!.y + k!.height - 1);
+		await expect(look.locator('.meta')).toHaveText(
+			"ONE LOOK FOR THE LIBRARY, THE TV TOO · NOT THIS PHONE'S"
+		);
+		await expect(look.locator('.lnow')).toContainText('20 PX TURNED · 14 UPRIGHT');
 	});
 
 	test('nothing scrolls sideways: TYPEFACE wraps a label, and a device with two actions puts them under its name', async ({

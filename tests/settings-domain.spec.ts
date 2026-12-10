@@ -92,6 +92,24 @@ describe('the catalogue', () => {
 		expect(isChanged('anime.quality', 720)).toBe(true);
 	});
 
+	it('counts LOOK changed only off today’s look, and says its move in the look’s own words', () => {
+		const today = { size: 100, color: 'white', bg: 60, outline: 'none', pos: 'bottom' };
+		const big = { ...today, size: 125, color: 'yellow', outline: 'thin', pos: 'top' };
+		expect(isChanged('anime.look', undefined)).toBe(false);
+		expect(isChanged('anime.look', today)).toBe(false);
+		expect(isChanged('anime.look', big)).toBe(true);
+		expect(sectionChanged(section('watching'), { 'anime.look': big })).toBe(1);
+		expect(movesLine(resetMoves(section('watching').rows, { 'anime.look': big }))).toBe(
+			'LOOK 125% · YELLOW · BOX 60% · THIN · TOP → 100% · WHITE · BOX 60%'
+		);
+		const look = section('watching').rows.find((r) => r.id === 'look')!;
+		expect(look.where).toBe('all');
+		expect(rowValues(look)).toEqual(['anime.look']);
+		// SUBTITLES is the track alone now.
+		const subs = section('watching').rows.find((r) => r.id === 'subtitles')!;
+		expect(rowValues(subs)).toEqual(['anime.subs']);
+	});
+
 	it('counts a section’s changed rows, a row once however many values it holds', () => {
 		const v = { 'zoom.paged.wide': 1.25, 'zoom.vertical.wide': 1.5, 'reader.crop': true };
 		expect(sectionChanged(section('images'), v)).toBe(2);
