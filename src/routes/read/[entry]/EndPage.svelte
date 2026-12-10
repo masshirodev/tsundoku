@@ -1182,13 +1182,16 @@
 		flex: 1;
 	}
 	@media (max-width: 599px) {
-		.body {
-			padding: 0 24px;
-			gap: 28px;
+		/* The board's one phone gap (wk.css .phone .end .body), the ended
+		   series' page too: `.body.series` outranks a bare `.body`. */
+		.body,
+		.body.series {
+			padding: 0 20px;
+			gap: 22px;
 		}
 		.big {
-			font-size: 32px;
-			line-height: 38px;
+			font-size: 28px;
+			line-height: 34px;
 		}
 		.big.m {
 			font-size: 20px;
