@@ -24,6 +24,7 @@ import {
 	pictureClick,
 	placeLabel,
 	playingLabel,
+	streamCellName,
 	preferredLang,
 	startTracks,
 	seekFor,
@@ -118,6 +119,22 @@ describe('an episode', () => {
 		expect(
 			playingLabel({ audio: null, subtitles: null, burnedIn: true, quality: '720p', speed: 1.5 })
 		).toBe('SUBS IN THE PICTURE · 720P · 1.5×');
+	});
+
+	it('names the phone’s stream cell with both values, whatever it draws', () => {
+		expect(streamCellName({ subtitles: 'English', burnedIn: false, quality: '720P' })).toBe(
+			'Playback settings, English subtitles, 720P'
+		);
+		expect(streamCellName({ subtitles: null, burnedIn: false, quality: '1080p' })).toBe(
+			'Playback settings, subtitles off, 1080P'
+		);
+		expect(streamCellName({ subtitles: null, burnedIn: true, quality: '720P' })).toBe(
+			'Playback settings, subtitles in the picture, 720P'
+		);
+		// Before a stream is chosen there is no quality to name.
+		expect(streamCellName({ subtitles: null, burnedIn: false, quality: null })).toBe(
+			'Playback settings, subtitles off'
+		);
 	});
 });
 

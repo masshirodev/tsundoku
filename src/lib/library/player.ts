@@ -343,6 +343,26 @@ export function playingLabel(o: {
 	return parts.join(' · ');
 }
 
+/**
+ * The phone's stream cell's accessible name. The cell draws one short value
+ * (the subtitle code, or the quality with subtitles off) to fit six cells at
+ * 360 px; its name carries both, and says the cell opens the sheet:
+ * "Playback settings, English subtitles, 720P". `subtitles` is the track's
+ * name in full, as the language cells name themselves.
+ */
+export function streamCellName(o: {
+	subtitles: string | null;
+	burnedIn: boolean;
+	quality: string | null;
+}): string {
+	const subs = o.subtitles
+		? `${o.subtitles} subtitles`
+		: o.burnedIn
+			? 'subtitles in the picture'
+			: 'subtitles off';
+	return ['Playback settings', subs, o.quality?.toUpperCase()].filter(Boolean).join(', ');
+}
+
 export const SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const;
 export const SUB_SIZES = ['S', 'M', 'L'] as const;
 export type SubSize = (typeof SUB_SIZES)[number];

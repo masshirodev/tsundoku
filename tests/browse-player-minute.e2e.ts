@@ -215,8 +215,12 @@ for (const width of [390, 360]) {
 			expect(fit.map((f) => f.name).slice(0, 2)).toEqual(['Back a minute', 'Back 10 seconds']);
 			expect(fit[2].name).toMatch(/Pause|Play/);
 			expect(fit.map((f) => f.name).slice(3, 5)).toEqual(['On 10 seconds', 'On a minute']);
-			// The stream's own cell keeps a label of its own in the last column.
+			// The stream's own cell draws the code alone, and its name carries
+			// both values and says what it opens.
 			expect(fit[5].name).not.toBe('');
+			await expect(cells.locator('.small')).toHaveAccessibleName(
+				'Playback settings, English subtitles, 360P'
+			);
 			expect(fit.filter((f) => f.over)).toEqual([]);
 			// Wrapped text never makes scrollWidth exceed clientWidth, so the
 			// overlap check above cannot see it: a Range over the cell's text

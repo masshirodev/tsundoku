@@ -974,6 +974,25 @@ and 30 subtitles, MORE, a pick remembered on the next episode) in
 is `tests/fixtures/video/clip.webm`, VP9 and Opus: Playwright's Chromium has
 no H.264.
 
+### Where it departs from the handoff
+
+- **A phone's portrait row is six cells, not four.** `Index Player.dc.html`
+  (the design repository's `design/handoff/`, :284-289) draws four cells
+  under the picture, the stream's reading `EN · 720P`. The row is −1m, −10,
+  ▶❚❚, +10, +1m and the stream, so that both minute steps are a tap away, and
+  six cells at 360 px leave the stream 60 px, where `EN · 720P` wraps. So the
+  stream cell shows the subtitle code alone with subtitles on (`EN`) and the
+  quality alone without them (`720P`): the owner kept that short label
+  (2026-11-30), and the quality is read in the sheet. The cell's accessible
+  name carries both values and what it opens, "Playback settings, English
+  subtitles, 720P" (the track's name in full, as the language cells name
+  themselves; "subtitles off" with none, "subtitles in the picture" for a
+  burned-in stream; `streamCellName` in `src/lib/library/player.ts`). The
+  handoff is a verbatim mirror and is not edited for this; the design
+  repository's notes carry the departure. The tablet's and desktop's bar and
+  a TV's row are the one `.cell.grow`, which reads the whole of `playing`
+  ("JA · EN SUBS · 1080P · 1×") as its text and its name.
+
 ## Downloading
 
 Streaming is the default; DOWNLOAD and SELECT keep episodes, for keeping a

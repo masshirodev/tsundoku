@@ -50,6 +50,7 @@
 		seekFor,
 		SKIP_ALONE_MS,
 		SPEEDS,
+		streamCellName,
 		STALL_S,
 		NO_STALL,
 		stallClock,
@@ -536,6 +537,21 @@
 			burnedIn: !!quality && quality.subtitles.length === 0,
 			quality: quality ? qualityName(quality) : null,
 			speed
+		})
+	);
+
+	/** The phone's stream cell names both values, though it draws one (doc/ANIME.md, "Portrait"). */
+	const streamName = $derived(
+		streamCellName({
+			subtitles: subLang
+				? (() => {
+						// The track's name in full, as its language cell names itself (fullName).
+						const t = quality?.subtitles.find((x) => x.lang === subLang);
+						return t?.name ?? langName(subLang);
+					})()
+				: null,
+			burnedIn: !!quality && quality.subtitles.length === 0,
+			quality: quality ? qualityName(quality) : null
 		})
 	);
 
@@ -2846,7 +2862,7 @@
 					<!-- Six 60 px cells at 360 px: 'EN · 720P'
 					     wraps there, so the phone's cell shows the code alone; the
 					     sheet's own rows carry the language and the quality. -->
-					<button type="button" class="small" onclick={() => (sheet = true)}
+					<button type="button" class="small" aria-label={streamName} onclick={() => (sheet = true)}
 						>{subLang || (quality ? qualityName(quality) : '')}</button
 					>
 				</div>
