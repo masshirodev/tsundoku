@@ -367,6 +367,230 @@ export const SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const;
 export const SUB_SIZES = ['S', 'M', 'L'] as const;
 export type SubSize = (typeof SUB_SIZES)[number];
 
+/*
+ * ---- The subtitle look (doc/ANIME.md, "Subtitles") ------------------------------------------
+ * One look for the whole library, the TV included, kept on the workstation
+ * under one settings key (`anime_sub_look`). Five controls: size, colour,
+ * background, outline and position. Left alone it is the line as it always
+ * was: 100%, white, on a 60% black box, no outline, at the bottom.
+ */
+
+/** The size's steps, a share of the device's base (`subtitleStepPx`). Today's S M L are 80, 100, 125. */
+export const SUB_STEPS = [70, 80, 90, 100, 110, 125, 140] as const;
+export type SubStep = (typeof SUB_STEPS)[number];
+
+/**
+ * The line's colours. All light, so one black serves every one of them as
+ * box and outline. These are the line's own values, drawn over a picture,
+ * not app tokens: no theme changes them.
+ */
+export const SUB_COLORS = {
+	white: '#FFFFFF',
+	soft: '#D6D6D2',
+	yellow: '#FFE45C',
+	cyan: '#8AE6F0'
+} as const;
+export type SubColor = keyof typeof SUB_COLORS;
+/** The box behind the line: none, or black at that opacity (100 is SOLID). */
+export const SUB_BGS = ['none', 60, 80, 100] as const;
+export type SubBg = (typeof SUB_BGS)[number];
+export const SUB_OUTLINES = ['none', 'shadow', 'thin', 'thick'] as const;
+export type SubOutline = (typeof SUB_OUTLINES)[number];
+export const SUB_POSITIONS = ['bottom', 'raised', 'top'] as const;
+export type SubPosition = (typeof SUB_POSITIONS)[number];
+
+export type SubLook = {
+	size: SubStep;
+	color: SubColor;
+	bg: SubBg;
+	outline: SubOutline;
+	pos: SubPosition;
+};
+
+/** Today's look, and the default: the line as it was before it could be set. */
+export const TODAYS_LOOK: SubLook = Object.freeze({
+	size: 100,
+	color: 'white',
+	bg: 60,
+	outline: 'none',
+	pos: 'bottom'
+}) as SubLook;
+
+const isIn = <T>(list: readonly T[], v: unknown): v is T => list.includes(v as T);
+
+/** With no box, a line keeps its own black edge: THIN or THICK. */
+export const outlineAllowed = (bg: SubBg, outline: SubOutline) =>
+	bg !== 'none' || outline === 'thin' || outline === 'thick';
+
+/**
+ * A look as written by anyone (the player, SETTINGS, a stored value): every
+ * field a known value, and readable (`outlineAllowed`). Anything else is
+ * null, and is never kept. The one check, on the server and in the player.
+ */
+export function validLook(raw: unknown): SubLook | null {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+	const o = raw as Record<string, unknown>;
+	if (
+		!isIn(SUB_STEPS, o.size) ||
+		!(typeof o.color === 'string' && Object.hasOwn(SUB_COLORS, o.color)) ||
+		!isIn(SUB_BGS, o.bg) ||
+		!isIn(SUB_OUTLINES, o.outline) ||
+		!isIn(SUB_POSITIONS, o.pos)
+	)
+		return null;
+	const look: SubLook = {
+		size: o.size,
+		color: o.color as SubColor,
+		bg: o.bg,
+		outline: o.outline,
+		pos: o.pos
+	};
+	return outlineAllowed(look.bg, look.outline) ? look : null;
+}
+
+/** The stored look: a value that is missing, not JSON or not a valid look is today's, never a crash. */
+export function readLook(stored: string | null | undefined): SubLook {
+	if (!stored) return { ...TODAYS_LOOK };
+	try {
+		return validLook(JSON.parse(stored)) ?? { ...TODAYS_LOOK };
+	} catch {
+		return { ...TODAYS_LOOK };
+	}
+}
+
+export const sameLook = (a: SubLook, b: SubLook) =>
+	a.size === b.size &&
+	a.color === b.color &&
+	a.bg === b.bg &&
+	a.outline === b.outline &&
+	a.pos === b.pos;
+
+/**
+ * A press on the LOOK page or SETTINGS' row: the look with one field
+ * changed, kept readable. Taking the box away while the outline is NONE or
+ * SHADOW moves the outline to THIN, and `moved` says so (the band with
+ * UNDO, which puts the box back: UNDO is the look before the press). An
+ * outline that would leave a boxless line unreadable is refused (its cell
+ * is dimmed), and so is a value that is not one of the control's.
+ */
+export function pressLook<K extends keyof SubLook>(
+	look: SubLook,
+	field: K,
+	value: SubLook[K]
+): { look: SubLook; moved: boolean } {
+	const next = validLook({ ...look, [field]: value });
+	if (next) return { look: next, moved: false };
+	if (field === 'bg' && value === 'none') {
+		const guarded = validLook({ ...look, bg: 'none', outline: 'thin' });
+		if (guarded) return { look: guarded, moved: true };
+	}
+	return { look, moved: false };
+}
+
+/** − and + on SIZE: one step, held at the ends. */
+export function stepLook(look: SubLook, by: -1 | 1): SubLook {
+	const i = SUB_STEPS.indexOf(look.size) + by;
+	return i < 0 || i >= SUB_STEPS.length ? look : { ...look, size: SUB_STEPS[i] };
+}
+
+/**
+ * The look in a line, for the LOOK cell and the burned-in clip:
+ * "100% · WHITE · BOX 60%", the outline and the position only when they are
+ * not today's.
+ */
+export function lookSummary(look: SubLook): string {
+	const bg = look.bg === 'none' ? 'NO BOX' : look.bg === 100 ? 'SOLID BOX' : `BOX ${look.bg}%`;
+	const parts = [`${look.size}%`, look.color.toUpperCase(), bg];
+	if (look.outline !== 'none') parts.push(look.outline.toUpperCase());
+	if (look.pos !== 'bottom') parts.push(look.pos.toUpperCase());
+	return parts.join(' · ');
+}
+
+/** The smallest a line is ever drawn, at any step on any device. */
+export const SUB_MIN_PX = 12;
+
+/** A step of a device's base in px (the handoff's table, 05): never under 12. */
+export function subtitleStepPx(step: SubStep, base: number): number {
+	return Math.max(SUB_MIN_PX, Math.round((base * step) / 100));
+}
+
+/** The box's black, as the line's `background`. */
+export const lookBackground = (bg: SubBg) =>
+	bg === 'none' ? 'transparent' : bg === 100 ? '#000' : `rgba(0, 0, 0, ${bg / 100})`;
+
+/** Eight ways round a letter, at [o] (a CSS length). */
+const ring = (o: string) =>
+	(
+		[
+			['1', '0'],
+			['-1', '0'],
+			['0', '1'],
+			['0', '-1'],
+			['0.7', '0.7'],
+			['-0.7', '0.7'],
+			['0.7', '-0.7'],
+			['-0.7', '-0.7']
+		] as const
+	)
+		.map(([x, y]) => [x, y].map((k) => (k === '0' ? '0' : `calc(${k} * ${o})`)).join(' '))
+		.map((xy) => `${xy} 0 #000`)
+		.join(', ');
+
+/**
+ * The outline as a `text-shadow`, in `em` of the line, so it follows the
+ * size each device draws without the page knowing it: THIN a black ring of
+ * 5% of the size round every letter (never under a pixel), THICK one of 9%
+ * (never under two) over the thin one, SHADOW a soft drop beneath (the
+ * handoff's Sub-Frame).
+ */
+export function lookShadow(outline: SubOutline): string {
+	const thin = ring('max(1px, 0.05em)');
+	if (outline === 'thin') return thin;
+	if (outline === 'thick') return `${ring('max(2px, 0.09em)')}, ${thin}`;
+	if (outline === 'shadow') return '0 max(1px, 0.06em) max(2px, 0.14em) rgba(0, 0, 0, 0.9)';
+	return 'none';
+}
+
+/** The outline's width as a share of the size, for a burned-in clip (libass's `Outline`). */
+export const LOOK_OUTLINE_SHARE: Record<SubOutline, number> = {
+	none: 0,
+	shadow: 0,
+	thin: 0.05,
+	thick: 0.09
+};
+
+/** BOTTOM and TOP sit 7% from the picture's edge, RAISED 18% up. */
+export const LINE_SHARE: Record<SubPosition, number> = { bottom: 0.07, raised: 0.18, top: 0.07 };
+/** Clear of the bar or the top bar, and of an offer over the bar. */
+export const LINE_CLEAR_PX = 20;
+export const LINE_OFFER_CLEAR_PX = 16;
+
+/**
+ * Where the line's edge sits (the handoff's 04): the larger of its
+ * position's share of the picture and clearing what is up on its side. For
+ * BOTTOM and RAISED that is the bar (20px over its top edge) and an offer
+ * over it, SKIP INTRO, the next-episode card or RESUMED AT (16px over the
+ * offer's top edge); for TOP, the top bar (20px under it). TOP is never
+ * pushed by what sits at the bottom. Every distance is from the picture's
+ * edge on the line's side, in px; a side that is not up is 0.
+ */
+export function lineClear(
+	pos: SubPosition,
+	sides: { picture: number; bar?: number; offer?: number; top?: number }
+): { edge: 'bottom' | 'top'; px: number } {
+	const share = Math.round(LINE_SHARE[pos] * sides.picture);
+	if (pos === 'top')
+		return { edge: 'top', px: Math.max(share, sides.top ? sides.top + LINE_CLEAR_PX : 0) };
+	return {
+		edge: 'bottom',
+		px: Math.max(
+			share,
+			sides.bar ? sides.bar + LINE_CLEAR_PX : 0,
+			sides.offer ? sides.offer + LINE_OFFER_CLEAR_PX : 0
+		)
+	};
+}
+
 /** Per device: the tablet's 30px, the phone's 20px, the desktop's 26/34. */
 export function subtitlePx(size: SubSize, base: number): number {
 	return Math.round(base * (size === 'S' ? 0.8 : size === 'L' ? 1.25 : 1));
