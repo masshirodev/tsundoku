@@ -77,11 +77,12 @@
 		z-index: 20;
 		background: var(--scrim);
 	}
+	/* Above a failed save's band stack, as `Sheet` is (doc/WAITING.md). */
 	.sheet {
 		position: fixed;
 		left: 0;
 		right: 0;
-		bottom: 0;
+		bottom: var(--save-band-h, 0px);
 		z-index: 21;
 		display: flex;
 		flex-direction: column;

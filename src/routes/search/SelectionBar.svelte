@@ -633,11 +633,13 @@
 			display: inline;
 		}
 	}
+	/* Over the bulk bar, which itself sits over a failed save's band stack by
+	   `--save-band-h` (doc/WAITING.md): the line rises with it. */
 	.fold-refused {
 		position: fixed;
 		left: var(--sheet-left, 0);
 		right: 0;
-		bottom: calc(121px + env(safe-area-inset-bottom));
+		bottom: calc(121px + env(safe-area-inset-bottom) + var(--save-band-h, 0px));
 		z-index: 10;
 		padding: 14px var(--pad, 24px);
 		background: var(--surface-panel);
@@ -653,7 +655,7 @@
 		position: fixed;
 		left: var(--sheet-left, 0);
 		right: 0;
-		bottom: calc(121px + env(safe-area-inset-bottom));
+		bottom: calc(121px + env(safe-area-inset-bottom) + var(--save-band-h, 0px));
 		z-index: 10;
 		pointer-events: none;
 	}

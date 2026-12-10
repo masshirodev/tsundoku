@@ -1410,8 +1410,8 @@ test.describe('a tile save that fails draws its value unsaved', () => {
 	// answered after the save failed takes it off the band at once: the band
 	// outlives the screen, and with reveal off the title must not stay on it.
 	// HIDE on the series screen (`hid`); the library's own HIDE answers drop it
-	// the same way (`hideFacts`). Not by the long-press sheet: a save band
-	// covers a sheet's last row, HIDE (c1105).
+	// the same way (`hideFacts`). The long-press sheet's HIDE with a band up is
+	// "a failed save’s band pushes sheets and the bulk bar up", below.
 	test('a series hidden after its save failed stops being named on its band', async ({ page }) => {
 		await page.goto('/?shelf=all&sort=title');
 		const tile = page.locator('.grid .tile', { hasText: TITLE });
@@ -2413,5 +2413,139 @@ test.describe('the empty library’s GET STARTED asks again', () => {
 		const before = seen.length;
 		await page.clock.runFor(11_000);
 		expect(seen.length).toBe(before);
+	});
+});
+
+/**
+ * A failed save's band stack covers nothing (doc/WAITING.md, "Writes that
+ * fail"): while it is up every sheet and the bulk bar sit above it by its
+ * height, so a sheet's last row and the bar's last row are pressed as a finger
+ * presses them. Once at the file's tablet-portrait, where the long-press
+ * sheet's HIDE was measured wholly under the band, and once at a phone's width.
+ */
+test.describe('a failed save’s band pushes sheets and the bulk bar up', () => {
+	const VISIBLE = 'Hoshi no Umi no Tabibito';
+	const STACK = '.stack:has(> .band[role="alert"])';
+	const isFav = (u: URL) => u.pathname === '/' && u.search === '?/favourite';
+
+	/** One FAV lost, as a dropped connection loses it: its band is up. */
+	async function raiseBand(page: Page) {
+		await page.route(isFav, (route) => route.abort());
+		await page.goto('/?shelf=all&sort=title');
+		const tile = page.locator('.grid .tile', { hasText: VISIBLE });
+		await expect(tile).toBeVisible();
+		await page.waitForLoadState('networkidle');
+		// The tile may be under where the stack will be; the stack is what is tested.
+		await tile.getByRole('button', { name: 'Favourite' }).evaluate((b: HTMLElement) => b.click());
+		const band = page.locator('[role="alert"]');
+		await expect(band).toHaveCount(1);
+		return band;
+	}
+	/** The band PUT BACK, as the seed had it, and the lost POSTs let through again. */
+	async function lowerBand(page: Page) {
+		const band = page.locator('[role="alert"]');
+		await band.getByRole('button', { name: /PUT BACK/ }).click();
+		await expect(band).toHaveCount(0);
+		await page.unroute(isFav);
+	}
+	/**
+	 * `above` ends where the stack starts, and the stack is whole on screen.
+	 * Read once `above` has finished rising (a sheet's `rise`): read mid-rise,
+	 * a sheet is still on its way up and the gap is the animation's, not the lift's.
+	 */
+	async function sitsOnStack(page: Page, above: string) {
+		await page
+			.locator(above)
+			.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+		const got = await page.evaluate(
+			([sel, stackSel]) => {
+				const a = document.querySelector(sel)!.getBoundingClientRect();
+				const s = document.querySelector(stackSel)!.getBoundingClientRect();
+				return { bottom: a.bottom, top: s.top, end: s.bottom, height: s.height, vh: innerHeight };
+			},
+			[above, STACK] as const
+		);
+		expect(got.height).toBeGreaterThanOrEqual(76);
+		expect(Math.abs(got.bottom - got.top)).toBeLessThanOrEqual(1);
+		expect(Math.abs(got.end - got.vh)).toBeLessThanOrEqual(1);
+		expect(got.top).toBeGreaterThanOrEqual(0);
+	}
+
+	/**
+	 * TITLE shown again as UNHIDE writes it, straight to the shared database, so
+	 * a red after HIDE cannot leave it hidden for every later case that reads
+	 * the seed (band-dismiss-flow's cleanup writes the same row).
+	 */
+	function showAgain() {
+		const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { timeout: 30_000 });
+		try {
+			db.prepare(
+				`UPDATE series SET hidden = 0,
+					public = (SELECT r.hidden FROM roots r WHERE r.id = series.root_id)
+				WHERE title = ?`
+			).run(TITLE);
+		} finally {
+			db.close();
+		}
+	}
+
+	function cases() {
+		test('the long-press sheet’s last row, HIDE, is pressed with the band up', async ({ page }) => {
+			const band = await raiseBand(page);
+			try {
+				const sheet = await longPress(page, TITLE);
+				const hide = sheet.getByRole('button', { name: 'HIDE', exact: true });
+				// The sheet's last row: nothing of it below HIDE.
+				const last = await sheet.evaluate(
+					(s, b) => {
+						const rows = [...s.querySelectorAll('button, a')].filter(
+							(n) => (n as HTMLElement).offsetParent !== null
+						);
+						return rows.at(-1) === b;
+					},
+					await hide.elementHandle()
+				);
+				expect(last).toBe(true);
+				await sitsOnStack(page, '.sheet[role="dialog"]');
+				// A plain click: Playwright presses where a finger would, and refuses
+				// one the band would take.
+				await hide.click({ timeout: 5_000 });
+				await expect(page.locator('.grid .tile', { hasText: TITLE })).toHaveCount(0);
+				await expect(band).toHaveCount(1);
+				await lowerBand(page);
+			} finally {
+				showAgain();
+			}
+		});
+
+		test('the bulk bar sits on the band, and its last row’s HIDE is pressed', async ({ page }) => {
+			const band = await raiseBand(page);
+			try {
+				await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+				await page.locator('.grid .tile', { hasText: TITLE }).locator('.open').click();
+				const bar = page.getByRole('toolbar');
+				await expect(bar).toBeVisible();
+				await sitsOnStack(page, '.bulk');
+				const hide = bar.getByRole('button', { name: 'HIDE', exact: true });
+				// A plain series' HIDE is `?/bulk`: it hides and ends SELECT, with no
+				// band of its own (the HIDDEN band is `?/hideAll`'s, for a Work's part).
+				const posted = page.waitForResponse(
+					(r) => r.request().method() === 'POST' && new URL(r.url()).search === '?/bulk'
+				);
+				await hide.click({ timeout: 5_000 });
+				expect((await posted).ok()).toBe(true);
+				await expect(page.locator('.grid .tile', { hasText: TITLE })).toHaveCount(0);
+				await expect(band).toHaveCount(1);
+				await lowerBand(page);
+			} finally {
+				showAgain();
+			}
+		});
+	}
+
+	cases();
+	test.describe('on a phone', () => {
+		test.use({ viewport: { width: 412, height: 915 } });
+		cases();
 	});
 });

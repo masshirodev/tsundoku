@@ -936,8 +936,9 @@
 />
 
 <style>
+	/* The pinned bulk bar's two rows, and the failed-save stack it sits on. */
 	.bar-room {
-		height: 122px;
+		height: calc(122px + var(--save-band-h, 0px));
 	}
 	.page-cmd {
 		display: flex;

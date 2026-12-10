@@ -160,3 +160,11 @@ when a band last went (`lastGone`) and exports `mayDismiss(timeStamp)` and
 cannot reach the ✕ that moves up under it, whichever component each band is
 (a form answer's `Band` over `IMPORT FINISHED`, for one).
 `tests/band-dismiss-flow.e2e.ts` holds the cells and the guard.
+
+### The save stack and sheets
+
+A failed save's bands (`SaveBand`, [`WAITING.md`](WAITING.md), "Writes that
+fail") are pinned to the bottom of every screen, over the scrim, and every
+sheet and the bulk bar sit above them by their height (`--save-band-h`), so the
+stack covers nothing and stays pressable while a sheet is open. Which pinned
+things follow it, and why a CSS variable, is `WAITING.md`'s.

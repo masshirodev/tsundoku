@@ -2915,7 +2915,8 @@
 	.to-top {
 		position: fixed;
 		right: 0;
-		bottom: 0;
+		/* Above a failed save's band stack, which covers nothing (doc/WAITING.md). */
+		bottom: var(--save-band-h, 0px);
 		z-index: 8;
 		display: flex;
 		align-items: center;
@@ -2932,7 +2933,7 @@
 		cursor: pointer;
 	}
 	.library:not(.selecting) {
-		padding-bottom: calc(53px + env(safe-area-inset-bottom));
+		padding-bottom: calc(53px + env(safe-area-inset-bottom) + var(--save-band-h, 0px));
 	}
 	/* Not while FILTER's panel or SORT's list is open: their scrims sit in a
 	   pinned bar's stacking context, so the cell, at the bar's z-index later in
@@ -2979,13 +2980,14 @@
 			padding-top: 7px;
 		}
 	}
-	/* Room for the pinned bulk bar: two 60px rows and the rule above them. */
+	/* Room for the pinned bulk bar (two 60px rows and the rule above them), and
+	   for a failed save's band stack under it. */
 	.library.selecting {
-		padding-bottom: 122px;
+		padding-bottom: calc(122px + var(--save-band-h, 0px));
 	}
 	/* And the extra row REFRESH's band takes above it. */
 	.library.selecting.has-band {
-		padding-bottom: 182px;
+		padding-bottom: calc(182px + var(--save-band-h, 0px));
 	}
 	.brand {
 		padding: 0 var(--pad);

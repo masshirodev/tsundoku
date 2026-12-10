@@ -22,6 +22,29 @@
 		drawn = new Set(now);
 		if (added && stack) stack.scrollTop = stack.scrollHeight;
 	});
+
+	/**
+	 * The stack's height, as the CSS variable `--save-band-h` on the root:
+	 * every sheet and the bulk bar sit above the stack by it, so the band
+	 * covers nothing (doc/WAITING.md, "Writes that fail"). A variable, not a
+	 * store, because every reader is a stylesheet: the media queries and the
+	 * first paint stay in CSS. It changes with every band, the two-line clamp
+	 * and the 60dvh cap, so it is observed, and removed when the stack goes.
+	 */
+	$effect(() => {
+		const el = stack;
+		if (!el) return;
+		const root = document.documentElement;
+		const put = () =>
+			root.style.setProperty('--save-band-h', `${el.getBoundingClientRect().height}px`);
+		const seen = new ResizeObserver(put);
+		seen.observe(el);
+		put();
+		return () => {
+			seen.disconnect();
+			root.style.removeProperty('--save-band-h');
+		};
+	});
 </script>
 
 {#if saves.failed.length > 0}
