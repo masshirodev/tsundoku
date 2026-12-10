@@ -680,12 +680,15 @@ screen but the video, and the subtitles, until a tap.
 - **The settings sheet**, the middle cell ("JA · EN SUBS · 1080P · 1×"): a
   520px side sheet with the picture playing beside it. QUALITY (this
   server's), SERVER (the hosters by name, the one playing and the ones that
-  stopped), AUDIO where there's a choice, SUBTITLES (OFF, each language, S M
-  L; "IN THE PICTURE" where there are no tracks), SPEED, DIM. Qualities are
+  stopped), AUDIO where there's a choice, SUBTITLES (OFF, each language, and
+  the LOOK cell, below; "IN THE PICTURE" where there are no tracks, with a
+  second line saying the look is set where a track plays, or in SETTINGS),
+  SPEED, DIM. Qualities are
   named by height (`2160P`, `qualityName`), never a source's
-  "2160p (3840x2160) - 7.42 Mbps", and a server says "UP TO 2160P". Audio,
-  subtitles and their size carry to every episode of the series and to every
-  other anime. The workstation keeps them (`series_player`, migration 53;
+  "2160p (3840x2160) - 7.42 Mbps", and a server says "UP TO 2160P". Audio and
+  subtitle tracks carry to every episode of the series and to every other
+  anime; how the subtitles look is the library's, one value for every series
+  (below). The workstation keeps the tracks (`series_player`, migration 53;
   `server/anime/choices.ts`), so SETTINGS can set a default and list the
   series that differ ([`SETTINGS.md`](SETTINGS.md), "03 — Watching"). An
   episode starts on this series' choice, else SETTINGS' default, else the
@@ -748,11 +751,74 @@ screen but the video, and the subtitles, until a tap.
   where only one Spanish is offered. Downloads keep and tag tracks by the
   language alone, since AUDIO KEPT names languages and Matroska's tag has no
   variant.
-- **Subtitles** are drawn by tsundoku from the WebVTT: IBM Plex on a scrim
-  box, rising above the controls while they show. The one place the browser
+- **Subtitles** are drawn by tsundoku from the WebVTT, in IBM Plex Sans,
+  in **the library's look**. The one place the browser
   may draw them instead is its own picture-in-picture (below), from a native
   `<track>` of the same WebVTT, which the page keeps showing but draws
   invisibly, so the page never shows a line twice.
+- **The look** (the handoff's `Sub-Look`, `Sub-Frame` and `Sub-Settings`, in
+  the design repository's `handoffs/subtitle-look/`) is one value for the
+  whole library, the TV included, kept on the workstation as JSON under
+  `anime_sub_look` (`look()` and `setLook()` in `server/anime/choices.ts`):
+  SIZE 70 % to 140 % in seven steps (80, 100 and 125 were S, M and L),
+  COLOUR white, soft, yellow or cyan (the line's own values, `SUB_COLORS` in
+  `player.ts`, never app tokens and never the accent), BACKGROUND a black box
+  at none, 60 %, 80 % or solid, OUTLINE none, shadow, thin or thick, and
+  POSITION bottom, raised or top. Left alone it is today's look, `100% ·
+WHITE · BOX 60%`, the default, and stored as nothing. Every write, from the
+  player or SETTINGS, goes through one pure check, `validLook`: known values
+  only, and **the readability guard**: with no box the outline is THIN or
+  THICK, so pressing NONE while the outline is NONE or SHADOW moves it to
+  THIN (`pressLook`), and the page says so in a band with UNDO, which puts
+  the box back. A stored value that is not a look reads as today's
+  (`readLook`), never a crash. The look arrives with the page's data beside
+  the tracks, so the first line is already drawn in it.
+- **SUBTITLES › LOOK.** The SUBTITLES row's LOOK cell names the look,
+  leaving out what is today's ("110% · YELLOW · BOX 60%"), and opens the
+  look's page in the same sheet, as MORE does: ← and BACK go back to the
+  LOOK cell, and a second BACK closes the sheet. SIZE is − and + with the
+  step and this device's pixels between ("33 PX ON THIS SCREEN", "14 PX
+  UPRIGHT · 20 TURNED"); COLOUR, BACKGROUND, OUTLINE and POSITION are rows of
+  cells; RESET · TODAY'S LOOK goes back to the default. While the page is
+  open the line never leaves: the cue on screen, else the last one shown,
+  else the next in the track, else a sample line, held through a pause, at
+  its position with the controls hidden; the scrim is clear, so the picture
+  beside the sheet is seen as it will be watched, and held upright the sheet
+  starts under the picture's band. Each press posts the whole look to
+  `POST /api/anime/look` (`keepalive`, as a track's choice does). Offline the
+  page shows the last look it had with its cells dimmed and `○ NEEDS THE
+WORKSTATION`. **In incognito** the look applies and a change lasts until
+  incognito ends: it is kept in the tab's session storage, read only while
+  the page is incognito and dropped by the first player page that is not, so
+  it can never outlive incognito; the page says so with incognito's dashed
+  edge and offers **KEEP IT**, which posts the look on purpose (the route
+  keeps nothing from incognito without it). **On a TV** − and + are two
+  stops: OK on + steps and keeps focus, and at 140 % + dims and focus goes to
+  −; ↑ ↓ move a row, landing on the cell that is on; ← → walk a row, passing
+  over a dimmed cell. The page is `data-focus-off`, so these are its own
+  keys; BACK stays the focus layer's.
+- **The line's size** is the look's step of each device's base, the
+  handoff's 05: a share of the picture's height as seen from that device's
+  distance. A tablet's 720px picture draws 30px at 100 % (4.2 %), a turned
+  phone's 390px 20px (5.1 %), a TV's 540px 26px (4.8 %), and a desktop
+  follows its window, 3.15 % of the 16:9 picture the viewport holds (26px in
+  a 1440 × 900 window, 34px full screen at 1080). Held upright the picture is
+  a band and 100 % is 4.2 % of it, never under 14 (14 on a phone, 19 on a
+  tablet). No step is ever under 12px. The bases are CSS (`--sub-base` per
+  device in the player's media blocks), so the first paint is right; whole
+  pixels where the browser has `round()`. Before this the line carried an
+  inline 30px that beat every device's own base, so with nothing changed a
+  turned phone's line is now 20 and a desktop window's 26, as the handoff
+  says: the colour, box, outline and position are exactly as they were.
+- **The line's place** is `lineClear(position, sides)` in `player.ts`: the
+  edge is the larger of the position's share of the picture (BOTTOM and TOP
+  7 %, RAISED 18 %) and 20px clear of what is up on that side (the bar; 16px
+  above SKIP INTRO, the next-episode card or RESUMED AT; for TOP, the top
+  bar). It is measured each time one of them comes or goes, the sheet opens
+  or the picture's size changes, and moves in 0.15 s. More lines grow away
+  from the edge that clears. With the sheet open the line centres in the
+  picture beside it. Held upright, BOTTOM and RAISED both sit 8px over the
+  band's bottom and TOP 8px under its top: nothing is over the band.
 - **Picture-in-picture.** A video's own picture-in-picture moves only the
   `<video>`, which would leave tsundoku's drawn subtitles on the page. So, by
   browser (`src/routes/read/[entry]/pip.ts`):
@@ -764,10 +830,10 @@ screen but the video, and the subtitles, until a tap.
     subtitles, the dim -- into a floating window of its own, with the page's
     stylesheets copied in (Svelte's scoped styles live there, and a node
     moved into another document no longer sees them), and the page says IN
-    PICTURE-IN-PICTURE where the picture was. The subtitles keep tsundoku's
-    face, scrim and S M L there; with no controls in the window they sit 7 %
-    from its bottom, where the page puts them while the controls are hidden,
-    and never rise. A subtitle change on the page (the sheet, C) shows in the
+    PICTURE-IN-PICTURE where the picture was. The line follows the look
+    there: its 100 % is 4.2 % of the window's picture (never under 14), and
+    with no controls in the window it sits at its position's share of the
+    window's picture, never moving (`.stage.pip`). A subtitle change on the page (the sheet, C) shows in the
     window at once: it is the same element. The window answers on its own: a
     mouse's click on the picture plays or pauses it, as on the page, and the
     player's keys (Space, ← →, ↑ ↓, M, C, N) work with the window focused,
@@ -795,7 +861,9 @@ screen but the video, and the subtitles, until a tap.
     once. What is tested is the page's side, in Chromium and Firefox: the
     track showing with its cue active, no native cue box on the page, and
     the plain drawing between enter and leave. Whether a browser's own PiP
-    window draws the track is under "Limits".
+    window draws the track is under "Limits". The look promises nothing
+    there: the page's notice where the picture was says "SUBTITLES THERE ARE
+    THE BROWSER'S, IF IT SHOWS THEM", and the LOOK page says nothing of it.
   - **A system caption style** (Windows, macOS or Android's accessibility
     captions): Chromium writes it as inline style on the native cue box, and
     inline style beats a normal author rule, so the three declarations of
@@ -970,7 +1038,13 @@ drag, hit area and tip at a 390×844 touch phone in
 `tests/browse-player-portrait.e2e.ts`, and the sheet's languages (11 audio
 and 30 subtitles, MORE, a pick remembered on the next episode) in
 `tests/browse-player-languages.e2e.ts`, at the TV's 420px panel by D-pad in
-`tests/tv-player.e2e.ts`, and their codes in `tests/streams.spec.ts`. The clip
+`tests/tv-player.e2e.ts`, and their codes in `tests/streams.spec.ts`. The
+subtitle look: its domain in `tests/player.spec.ts`, its storage in
+`tests/settings-db.spec.ts` and `tests/migrations-db.spec.ts` (migration 89),
+the page, each control on the line, RESET, the guard, incognito and the
+sizes per device in `tests/browse-player-look.e2e.ts`, by pad in
+`tests/tv-player.e2e.ts`, and our picture-in-picture window in
+`tests/browse-player-pip.e2e.ts`. The clip
 is `tests/fixtures/video/clip.webm`, VP9 and Opus: Playwright's Chromium has
 no H.264.
 
@@ -992,6 +1066,28 @@ no H.264.
   repository's notes carry the departure. The tablet's and desktop's bar and
   a TV's row are the one `.cell.grow`, which reads the whole of `playing`
   ("JA · EN SUBS · 1080P · 1×") as its text and its name.
+- **A clip played here promises nothing of the look.** The handoff (Q2)
+  asks the look of a clip played in the app and of one burned in. A clip on
+  `/highlights` plays in a plain `<video controls>`, which draws no line of
+  ours, so nothing is built for playback: the handoff's own "if only the
+  latter, the clip promises nothing". A clip burned into an MP4 is cut in the
+  look ([`HIGHLIGHTS.md`](HIGHLIGHTS.md), "The MP4").
+- **The burned line's face is the machine's.** libass reads TTF and OTF
+  through fontconfig, and the app's IBM Plex is woff2 only, so a workstation
+  without IBM Plex Sans installed burns its own sans; the size, colour, box,
+  outline and place are the look's.
+- **Each series' subtitle size is gone.** The handoff makes the look the
+  library's, so migration 89 took the size once (SETTINGS' default if set,
+  else the last choice, else M), wrote it into the look as 80, 100 or 125 %,
+  and dropped it from every series' choice: the owner's decision.
+
+### What it does not do yet
+
+- A clip played on `/highlights` draws the browser's own controls and no
+  line of ours, so it does not follow the look.
+- The burned-in line is not drawn in IBM Plex unless the machine has it.
+- The browser's own picture-in-picture draws the track its own way: the
+  look cannot reach it.
 
 ## Downloading
 

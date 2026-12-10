@@ -770,6 +770,24 @@ the copy does not.
   runs with its working folder the clip's folder and the clip by its bare name
   (`<id>.mkv`, digits), `si=<n>` naming the track; nothing is escaped. The spec
   runs with a highlights folder whose path holds a space, a `'` and a `:`.
+- **The look of the day** ([`ANIME.md`](ANIME.md), "The look"). The line is
+  burned in the library's subtitle look as it is when the MP4 is made, as
+  libass's `force_style` (`forceStyle`, `burnFilter`), quoted inside the
+  filter string since it holds `,` and `=`. Sizes are the frame's own pixels
+  (`PlayResX`/`PlayResY` from the probed video): the size is the look's step
+  of 4.2 % of the frame's height (a picture alone, as our picture-in-picture
+  window and a tablet see one; never under 12), the colour the line's, a box
+  as `BorderStyle=3` in black at the box's opacity, else the outline's width
+  round the letters (THIN 5 %, THICK 9 % of the size) or a soft shadow, and
+  BOTTOM and RAISED along the bottom, TOP along the top, at 7 % or 18 % of
+  the frame from that edge. libass draws a box or an outline, not both, so a
+  boxed line has no outline. The sheet's MP4 foot says it while a track is
+  chosen: `BURNED IN AT 100% · WHITE · BOX 60%`. **The face is not
+  promised**: libass reads TTF and OTF through fontconfig, the app's IBM Plex
+  is woff2 only, and the bundle's ffmpeg is the release's, so a machine
+  without IBM Plex Sans installed draws its own sans. A clip played on
+  `/highlights` is a plain `<video controls>` and promises nothing of the
+  look.
 - **Track kinds.** A streamed clip's tracks are SRT (the lane writes
   `-c:s srt`); a downloaded episode's are copied as they were, so ASS and
   picture tracks (PGS, DVD) reach a clip too. Text tracks (SRT, ASS, WebVTT and
