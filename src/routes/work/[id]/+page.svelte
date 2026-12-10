@@ -43,6 +43,14 @@
 	);
 	const rating = $derived(workRating(parts, data.total));
 	const fav = $derived(workFavourite(parts, data.total));
+	// A read that sees only some parts (reveal off, a hidden part): its numbers
+	// are the visible parts', so FAV draws no `N OF M` (a `1 OF 1` reads as the
+	// whole Work). The label says RATING while the visible parts agree, and
+	// PARTS DIFFER when they do not: two visible parts that differ make the
+	// Work's parts differ whatever the hidden one holds, so saying so reveals
+	// nothing. The `.mix` line says why neither is settable (doc/WORKS.md).
+	const partial = $derived(parts.length < data.total);
+	const visibleSame = $derived(parts.every((p) => p.rating === parts[0]?.rating));
 	const finishedAt = $derived(Math.max(0, ...parts.map((p) => p.finishedAt ?? 0)));
 	const month = (ms: number) =>
 		new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).toUpperCase();
@@ -266,7 +274,7 @@
 						<input type="hidden" name="made" value={work.createdAt} />
 						<RatingSlider
 							value={rating.shown}
-							label={rating.settable ? 'RATING' : 'PARTS DIFFER'}
+							label={rating.settable || (partial && visibleSame) ? 'RATING' : 'PARTS DIFFER'}
 							name="rating"
 							height={64}
 							phoneHeight={52}
@@ -287,7 +295,7 @@
 							class:on={fav.value === true}
 							disabled={!fav.settable}
 							aria-pressed={fav.value === true}
-							>FAV{#if fav.value === null}
+							>FAV{#if fav.value === null && !partial}
 								<span class="n">{fav.count} OF {fav.of}</span>
 							{/if}</button
 						>
@@ -296,7 +304,7 @@
 
 				{#if rating.value === null || fav.value === null}
 					<p class="mix">
-						{parts.length < data.total
+						{partial
 							? 'THIS PAGE SEES ONLY SOME OF THE PARTS, SO IT CANNOT SET THEM'
 							: `THE PARTS DIFFER · ${fav.count} OF ${fav.of} FAVOURITE`}
 					</p>

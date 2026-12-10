@@ -350,13 +350,23 @@ table and change no existing one.
   it cannot know they agree. **FAV** follows the same agreement rule, and mixed
   parts say how many are.
 - **Both numbers are of the parts given**: the average is of the rated parts
-  the read can see, and FAV's `N OF M` counts the favourites among those parts
-  out of those parts (`WorkFavourite.of`). On a reveal-off read of a Work with
-  a hidden part, the screen shows the visible parts' numbers beside `THIS PAGE
-SEES ONLY SOME OF THE PARTS`, never the Work's own: a Work-wide average or
-  count would move when the hidden part is rated or favourited, which tells a
-  reveal-off page what that part holds. `tests/works-db.spec.ts` rates and
-  un-favourites the hidden part and asserts the reveal-off read unchanged.
+  the read can see, and `WorkFavourite` counts the favourites among those parts
+  out of those parts (`count` and `of`). On a reveal-off read of a Work with a
+  hidden part, the screen shows the visible parts' average beside `THIS PAGE
+SEES ONLY SOME OF THE PARTS, SO IT CANNOT SET THEM`, never the Work's own: a
+  Work-wide average or count would move when the hidden part is rated or
+  favourited, which tells a reveal-off page what that part holds.
+  `tests/works-db.spec.ts` rates and un-favourites the hidden part and asserts
+  the reveal-off read unchanged. **FAV draws no count on such a read**: a
+  fraction of the visible parts (`1 OF 1` when the one visible part is a
+  favourite) reads as the whole Work's, so the button says only `FAV`,
+  unpressed. The RATING label says `RATING` while the visible parts agree and
+  `PARTS DIFFER` when they do not: visible parts that differ make the Work's
+  parts differ whatever the hidden part holds, so the label reveals nothing
+  about it. The `.mix` line says why neither is settable.
+  `N OF M` stays on the button for a whole read whose parts differ, where `M`
+  is the Work's every part (`tests/works-flow.e2e.ts`, "FAV on a read that
+  sees only some parts").
 - **The default name** is the words every title starts with (`sharedStart` in
   `src/lib/library/books.ts`), or empty when they share none, which
   `defaultWorkName` (`src/lib/library/works.ts`) checks before keeping it. The
@@ -503,7 +513,11 @@ a linked part still sends its tracker. FAV follows the same rule and never
 goes to a tracker; mixed parts show `PARTS DIFFER` and say how many are. A
 page that can see only some parts (reveal off, a hidden part) shows and does
 not offer: `workPage.total` is what tells it so. What it shows is the visible
-parts' average and `N OF M` over the visible parts (the Rules above).
+parts' average, under `RATING` while the visible parts agree and `PARTS
+DIFFER` when they do not (true of the Work whatever the hidden part holds), and
+FAV with no count, beside the line
+`THIS PAGE SEES ONLY SOME OF THE PARTS, SO IT CANNOT SET THEM` (the Rules
+above).
 
 ### Making one
 
