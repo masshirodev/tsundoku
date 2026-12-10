@@ -11,6 +11,46 @@ import type { Page } from '@playwright/test';
  */
 
 const pageTop = (page: Page) => page.evaluate(() => window.scrollY);
+
+/**
+ * The strip's page under the middle of the screen, looked for through
+ * whatever covers it (READING's sheet), as `stripSlotAt` finds the place
+ * being read: its entry, its index, and its top on screen. On the strip,
+ * `scrollY` is not the place: the chapter above arrives late and `keepPlace`
+ * scrolls the window by its height so that nothing on screen moves.
+ */
+const pageUnderMiddle = (page: Page) =>
+	page.evaluate(() => {
+		for (const e of document.elementsFromPoint(innerWidth / 2, innerHeight / 2)) {
+			const p = e.closest<HTMLElement>('[data-role="page"]');
+			if (p?.closest('[data-role="strip"]'))
+				return {
+					entry: p.dataset.entry ?? '',
+					index: p.dataset.index ?? '',
+					top: p.getBoundingClientRect().top
+				};
+		}
+		return null;
+	});
+
+/**
+ * Until the strip is still: no `↓ LOADING` band left in it, and no kept
+ * place (`tsundoku:kept-place`) for 500 ms. The kept places are counted from
+ * an init script, so one that landed before this was asked is seen too.
+ */
+async function stripSettled(page: Page) {
+	await expect(page.locator('[data-role="strip"]', { hasText: '↓ LOADING' })).toHaveCount(0);
+	await expect
+		.poll(
+			() =>
+				page.evaluate(() => {
+					const at = (window as unknown as { keptAt?: number }).keptAt ?? 0;
+					return performance.now() - at;
+				}),
+			{ timeout: 15_000 }
+		)
+		.toBeGreaterThan(500);
+}
 const rootOverflow = (page: Page) =>
 	page.evaluate(() => getComputedStyle(document.documentElement).overflowY);
 
@@ -108,6 +148,11 @@ test('the strip does not scroll under READING, and scrolls again once it closes'
 	page
 }) => {
 	test.setTimeout(60_000);
+	await page.addInitScript(() =>
+		addEventListener('tsundoku:kept-place', () => {
+			(window as unknown as { keptAt?: number }).keptAt = performance.now();
+		})
+	);
 	await page
 		.context()
 		.addCookies([{ name: 'tsundoku_incognito', value: '1', url: 'http://localhost' }]);
@@ -128,15 +173,33 @@ test('the strip does not scroll under READING, and scrolls again once it closes'
 	await expect(sheet).toBeVisible();
 	expect(await rootOverflow(page)).toBe('hidden');
 
-	const before = await pageTop(page);
+	// What the case means is the page on screen, not `scrollY`: the chapter
+	// above arrives after VERTICAL, and keeping the place scrolls the window by
+	// its height while nothing on screen moves. Measuring the page under the
+	// middle is the fix; waiting for the strip to settle first is belt and
+	// braces, so a keep cannot land between the wheel and the check either.
+	await stripSettled(page);
+	const before = (await pageUnderMiddle(page))!;
+	expect(before, 'a page under the middle').not.toBeNull();
 	await page.mouse.move(page.viewportSize()!.width / 2, 20);
 	await page.mouse.wheel(0, 600);
 	await page.waitForTimeout(150);
-	expect(await pageTop(page)).toBe(before);
+	const held = (await pageUnderMiddle(page))!;
+	expect([held.entry, held.index]).toEqual([before.entry, before.index]);
+	expect(Math.abs(held.top - before.top), 'the page on screen moved').toBeLessThanOrEqual(1);
 
 	await page.keyboard.press('Escape');
 	await expect(sheet).toHaveCount(0);
 	expect(await page.evaluate(() => document.documentElement.style.overflow)).toBe('');
 	await page.mouse.wheel(0, 600);
-	await expect.poll(() => pageTop(page)).toBeGreaterThan(before);
+	// The wheel moves the strip again: the page rises, or another is under the middle.
+	await expect
+		.poll(async () => {
+			const now = await pageUnderMiddle(page);
+			return (
+				!!now &&
+				(now.entry !== before.entry || now.index !== before.index || now.top < before.top - 100)
+			);
+		})
+		.toBe(true);
 });
