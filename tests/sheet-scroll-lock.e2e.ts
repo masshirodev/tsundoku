@@ -176,8 +176,9 @@ test('the strip does not scroll under READING, and scrolls again once it closes'
 	// What the case means is the page on screen, not `scrollY`: the chapter
 	// above arrives after VERTICAL, and keeping the place scrolls the window by
 	// its height while nothing on screen moves. Measuring the page under the
-	// middle is the fix; waiting for the strip to settle first is belt and
-	// braces, so a keep cannot land between the wheel and the check either.
+	// middle is the fix. Waiting for the strip to settle first only makes a keep
+	// there rarer: with the check read from `scrollY` instead, a kept chapter
+	// still landed between the wheel and the check on three of four devices.
 	await stripSettled(page);
 	const before = (await pageUnderMiddle(page))!;
 	expect(before, 'a page under the middle').not.toBeNull();
