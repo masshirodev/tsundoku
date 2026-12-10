@@ -918,6 +918,8 @@ test('SAVE CLIP offers the MKV as kept and an MP4 with EN burned in, and saves e
 	await expect(burn.getByRole('radio')).toHaveText(['EN', 'NONE']);
 	await burn.getByRole('radio', { name: 'EN' }).click();
 	await expect(burn.getByRole('radio', { name: 'EN' })).toHaveAttribute('aria-checked', 'true');
+	// The track is burned in the library's look, and the sheet says which.
+	await expect(sheet).toContainText('BURNED IN AT 100% · WHITE · BOX 60%');
 	await expect(sheet).toContainText('MP4 IS MADE ON THE WORKSTATION');
 
 	const asked = page.waitForRequest((r) => /\/api\/highlights\/\d+\/mp4\?burn=0$/.test(r.url()));

@@ -287,6 +287,8 @@
 			{/if}
 		</div>
 		{#if shape === 'mp4'}
+			<!-- The line is cut in the library's look of the day (doc/HIGHLIGHTS.md, "The MP4"). -->
+			{#if burn !== null}<div class="meta">BURNED IN AT {facts.look}</div>{/if}
 			<div class="meta">MP4 IS MADE ON THE WORKSTATION · UP TO A FEW MINUTES</div>
 		{/if}
 	{/if}
