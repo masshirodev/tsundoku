@@ -311,6 +311,14 @@ test('the settings cell opens the 420px panel, ← → changes a row, BACK gives
 test('LOOK by pad: + steps and keeps focus, ↑ ↓ land on the cell that is on, BACK climbs out', async ({
 	page
 }) => {
+	// browse-player-look.e2e.ts rewrites the library's look on this server while
+	// this runs; incognito's session look makes the player start from today's.
+	await page.addInitScript(() =>
+		sessionStorage.setItem(
+			'tsundoku:anime:incognito-look',
+			JSON.stringify({ size: 100, color: 'white', bg: 60, outline: 'none', pos: 'bottom' })
+		)
+	);
 	await openEpisode(page);
 	await play(page);
 	await page.locator('video').evaluate((v: HTMLVideoElement) => v.pause());
