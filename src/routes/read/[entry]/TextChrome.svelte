@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { moreEdge } from './more-edge';
 	import { leave } from '$lib/motion';
 	import { fullscreen } from '$lib/reader/fullscreen.svelte';
 	import { backLink } from '$lib/back';
@@ -188,29 +189,32 @@
 			</div>
 			<div class="end right">{rtl ? 1 : pages}</div>
 		</div>
-		<div class="cells">
-			{#each cells as c (c.key)}
-				<button
-					type="button"
-					class="cell"
-					class:grow={c.grow}
-					disabled={!c.on}
-					data-focus-mark="in"
-					onclick={() => c.on?.()}
-					>{#if c.grow}<span class="sum">{c.text}</span><span class="opens-k">SETTINGS ↑</span
-						>{:else}{c.text}{/if}</button
-				>
-			{/each}
-			{#if fullscreen.available}
-				<!-- The browser's bars gone (doc/READER.md, "Full screen"); not on an iPhone, nor in the app. -->
-				<button
-					type="button"
-					class="cell"
-					aria-pressed={fullscreen.on}
-					data-focus-mark="in"
-					onclick={() => fullscreen.toggle()}>{fullscreen.on ? 'EXIT FULL' : 'FULL SCREEN'}</button
-				>
-			{/if}
+		<div class="row-edge">
+			<div class="cells" use:moreEdge>
+				{#each cells as c (c.key)}
+					<button
+						type="button"
+						class="cell"
+						class:grow={c.grow}
+						disabled={!c.on}
+						data-focus-mark="in"
+						onclick={() => c.on?.()}
+						>{#if c.grow}<span class="sum">{c.text}</span><span class="opens-k">SETTINGS ↑</span
+							>{:else}{c.text}{/if}</button
+					>
+				{/each}
+				{#if fullscreen.available}
+					<!-- The browser's bars gone (doc/READER.md, "Full screen"); not on an iPhone, nor in the app. -->
+					<button
+						type="button"
+						class="cell"
+						aria-pressed={fullscreen.on}
+						data-focus-mark="in"
+						onclick={() => fullscreen.toggle()}
+						>{fullscreen.on ? 'EXIT FULL' : 'FULL SCREEN'}</button
+					>
+				{/if}
+			</div>
 		</div>
 	</footer>
 {/if}
@@ -389,6 +393,9 @@
 		margin-left: -2px;
 		background: var(--text-1);
 	}
+	.row-edge {
+		position: relative;
+	}
 	.cells {
 		display: flex;
 		align-items: stretch;
@@ -426,6 +433,19 @@
 		cursor: default;
 	}
 	@media (max-width: 599px) {
+		/* More of the row past the right edge (more-edge.ts): the bar's own
+		   ground fading over the cut cell, drawn over the cells so a pressed
+		   one at the edge does not hide it. */
+		.row-edge:has(> .cells:global([data-more='right']))::after {
+			content: '';
+			position: absolute;
+			top: 1px;
+			right: 0;
+			bottom: 0;
+			width: 28px;
+			background: linear-gradient(to right, transparent, var(--surface-page));
+			pointer-events: none;
+		}
 		.bars {
 			display: none;
 		}

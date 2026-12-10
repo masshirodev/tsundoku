@@ -602,7 +602,10 @@ reload, SCROLL untouched, vertical Japanese's row),
   would leave the last ones (FULL SCREEN at 100% text) unreachable. The cells keep their size and
   order, READING's summary ellipsizes but SETTINGS ↑ keeps its width, and a
   sideways drag on the row reaches the rest; the bar keeps its height, so the
-  reading area under it does too.
+  reading area under it does too. While more lies past the right edge, a fade
+  of the bar's ground over that edge says so, gone once the row is scrolled
+  to its end, so it never claims more on a row that has none (the image
+  reader's, [`READER.md`](READER.md), "A phone's bottom row scrolls").
 - **READING** is the image reader's sheet with rows for text: LAYOUT (the
   series', with REMEMBER), DIRECTION (the series', with REMEMBER),
   COLUMNS, THEME, FONT, SIZE, LINE, MARGINS, WIDTH ("Pages" above),
