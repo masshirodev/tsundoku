@@ -4,6 +4,8 @@
 // of the app's code has loaded, so it is plain HTML and CSS reading the app's
 // own tokens (the shell links the app's stylesheets). web/boot.js moves it on
 // as each step really finishes, and the app then opens in place over it.
+// Tsumiko, the screens' own character (handoff `starting-mascot`), is part of
+// the markup and its CSS: no script of hers, no file.
 //
 // Three kinds of code live here, each for its own runtime:
 // - the markup and its CSS, put into index.html by the adapter at build time;
@@ -394,6 +396,70 @@ export function drawFailure(doc, kind, screen, acts) {
 	at.hidden = false;
 }
 
+/* Tsumiko (積子), the starting screens' own (doc/WEB-EDITION.md, "Tsumiko";
+ * handoff `starting-mascot`, pasted from its build/). Plain strings, like the
+ * rest of the markup, so nothing here imports a file and the bundle that takes
+ * only the rules drops her. Declared above START_MARKUP, which reads them as
+ * the module loads. */
+
+/** Her drawing: one `<g>` per expression, the rest shared, hidden from
+ * assistive technology. Which `<g>` shows is TSUMIKO_STYLE's. */
+export const TSUMIKO_SVG = `<svg class="tk" viewBox="0 0 200 220" aria-hidden="true"><path class="a" d="M48 76C46 34 72 14 100 14C128 14 154 34 152 76L154 128C146 132 136 130 130 124L70 124C64 130 54 132 46 128Z"/><path class="b" d="M90 112V142H110V112Z"/><path class="d" d="M40 220V176C40 150 66 136 100 136C134 136 160 150 160 176V220Z"/><path class="b" d="M86 137L100 156L114 137Z"/><path class="j" d="M86 137L95 176M114 137L105 176"/><path class="b" d="M60 70C60 100 76 122 100 128C124 122 140 100 140 70C140 50 122 40 100 40C78 40 60 50 60 70Z"/><path class="a" d="M58 56C54 92 58 116 52 134L64 128C68 108 68 88 68 58Z"/><path class="a" d="M142 56C146 92 144 122 150 146L138 142C134 116 132 90 132 58Z"/><path class="a" d="M56 74C52 40 74 24 100 24C126 24 148 40 144 74L136 56L130 68L122 50L114 68L104 48L96 68L86 50L80 68L70 54L64 70Z"/><path class="k" d="M100 26C96 34 94 40 95 46M101 26C110 32 114 38 114 46M78 36C74 44 72 50 72 56"/><path class="q" d="M132 119L147 117L147.6 121L132.6 123Z"/><path class="q" d="M138 122L144 121.5L149 170L145.5 164L142 171Z"/><path class="i" d="M99 101L98 104"/><g class="tk-wait"><path class="l" d="M72 26H94V40H72ZM106 26H128V40H106ZM94 32H106M72 30L64 34M128 30L136 34"/><path class="m" d="M69 104L73 99M74 104L78 99M79 104L83 99M117 104L121 99M122 104L126 99M127 104L131 99"/><path class="h" d="M72 75L90 79M128 75L110 79"/><ellipse class="o" cx="77" cy="90" rx="4.5" ry="5.5"/><ellipse class="o" cx="113" cy="90" rx="4.5" ry="5.5"/><circle class="p" cx="75.5" cy="88" r="1.6"/><circle class="p" cx="111.5" cy="88" r="1.6"/><path class="h" d="M71 86Q82 81 93 86M107 86Q118 81 129 86"/><path class="i" d="M76 96Q82 97 88 96M112 96Q118 97 124 96"/><path class="h" d="M94 113Q97 110 100 113Q103 116 106 113"/></g><g class="tk-peek"><path class="l" d="M72 26H94V40H72ZM106 26H128V40H106ZM94 32H106M72 30L64 34M128 30L136 34"/><path class="m" d="M69 104L73 99M74 104L78 99M79 104L83 99M117 104L121 99M122 104L126 99M127 104L131 99"/><path class="h" d="M72 73Q81 69 90 72M110 72Q119 69 128 73"/><ellipse class="o" cx="82" cy="89" rx="5" ry="6.5"/><ellipse class="o" cx="118" cy="89" rx="5" ry="6.5"/><circle class="p" cx="80.5" cy="87" r="1.6"/><circle class="p" cx="116.5" cy="87" r="1.6"/><path class="h" d="M71 84Q82 78 93 84M107 84Q118 78 129 84"/><path class="i" d="M76 97Q82 98 88 97M112 97Q118 98 124 97"/><ellipse class="h" cx="100" cy="113" rx="2.5" ry="3"/></g><g class="tk-pleased"><path class="l" d="M72 26H94V40H72ZM106 26H128V40H106ZM94 32H106M72 30L64 34M128 30L136 34"/><path class="m" d="M69 104L73 99M74 104L78 99M79 104L83 99M117 104L121 99M122 104L126 99M127 104L131 99"/><path class="h" d="M72 74Q81 71 90 74M110 74Q119 71 128 74"/><path class="h" d="M73 91Q82 82 91 91M109 91Q118 82 127 91"/><path class="h" d="M93 110Q101 117 108 108"/></g><g class="tk-cross"><path class="l" d="M72 26H94V40H72ZM106 26H128V40H106ZM94 32H106M72 30L64 34M128 30L136 34"/><path class="h" d="M70 73L92 82M130 73L108 82"/><ellipse class="o" cx="83" cy="91" rx="4.5" ry="4"/><ellipse class="o" cx="117" cy="91" rx="4.5" ry="4"/><path class="h" d="M71 86L93 89M107 89L129 86"/><path class="i" d="M76 96H89M111 96H124"/><path class="h" d="M93 115Q100 109 107 115"/><path class="n" d="M164 18Q170 24 176 18M164 34Q170 28 176 34M162 20Q168 26 162 32M178 20Q172 26 178 32"/></g><g class="tk-fluster"><path class="l" d="M72 26H94V40H72ZM106 26H128V40H106ZM94 32H106M72 30L64 34M128 30L136 34"/><path class="m" d="M66 104L70 99M71 104L75 99M76 104L80 99M81 104L85 99M115 104L119 99M120 104L124 99M125 104L129 99M130 104L134 99"/><path class="c" d="M52 62C57 71 57 78 52 78C47 78 47 71 52 62Z"/><path class="h" d="M72 75L90 70M128 75L110 70"/><circle class="o" cx="82" cy="90" r="3"/><circle class="o" cx="118" cy="90" r="3"/><path class="h" d="M71 85Q82 77 93 85M107 85Q118 77 129 85"/><path class="i" d="M76 97Q82 99 88 97M112 97Q118 99 124 97"/><path class="h" d="M91 114Q94 110 97 114Q100 118 103 114Q106 110 109 114"/></g><g class="tk-weary"><path class="h" d="M71 82H93V96H71ZM107 82H129V96H107ZM93 88H107"/><path class="h" d="M72 75H90M110 75H128"/><path class="o" d="M77 89Q82 95 87 89ZM113 89Q118 95 123 89Z"/><path class="h" d="M74 89H90M110 89H126"/><path class="h" d="M95 113H105"/><path class="m" d="M80 116Q74 113 71 117Q68 121 73 122Q70 126 76 126"/></g><g class="tk-sorry"><path class="l" d="M72 26H94V40H72ZM106 26H128V40H106ZM94 32H106M72 30L64 34M128 30L136 34"/><path class="m" d="M69 104L73 99M74 104L78 99M79 104L83 99M117 104L121 99M122 104L126 99M127 104L131 99"/><path class="c" d="M52 62C57 71 57 78 52 78C47 78 47 71 52 62Z"/><path class="h" d="M72 77L90 71M128 77L110 71"/><ellipse class="o" cx="82" cy="93" rx="4.5" ry="4"/><ellipse class="o" cx="118" cy="93" rx="4.5" ry="4"/><circle class="p" cx="80.5" cy="91" r="1.6"/><circle class="p" cx="116.5" cy="91" r="1.6"/><path class="h" d="M71 88Q82 84 93 88M107 88Q118 84 129 88"/><path class="h" d="M94 114Q96 111 98 114Q100 117 102 114Q104 111 106 114"/></g><path class="d" d="M44 186V176C44 160 70 154 100 158C130 154 156 160 156 176V186Z"/><path class="j" d="M100 158C105 166 105 178 100 186M58 162V186M142 162V186"/><path class="f" d="M30 186H170V196H30Z"/><path class="e" d="M22 196H172V208H22Z"/><path class="d" d="M34 208H170V220H34Z"/><path class="g" d="M120 189H142V193H120ZM38 200H68V204H38ZM144 212H160V216H144Z"/><path class="j" d="M150 196V208M60 208V220"/></svg>`;
+
+/** Her block, after `.ws-fail` inside `.ws-main`: the drawing, her name and
+ * one line per expression, all hidden until the screen is revealed or fails. */
+export const TSUMIKO_BLOCK = `<div class="ws-she"><div class="ws-she-fig">${TSUMIKO_SVG}</div><div class="ws-she-text"><div class="ws-she-name">TSUMIKO<span lang="ja">積子</span></div><p class="ws-she-line" data-for="wait">I wasn’t waiting for you. I just happened to be here.</p><p class="ws-she-line" data-for="peek">Don’t stare at me. Watch the steps.</p><p class="ws-she-line" data-for="pleased">There. Not that I did it for you.</p><p class="ws-she-line" data-for="private">A private window? Everything I keep would be thrown out.</p><p class="ws-she-line" data-for="storage">No storage, no shelves. Take it up with your browser.</p><p class="ws-she-line" data-for="old">This browser is older than half my stack.</p><p class="ws-she-line" data-for="unknown">That wasn’t supposed to happen. Try again. Please.</p></div></div>`;
+
+/** Her CSS: her palette as aliases onto the app's tokens, and the expression
+ * and line each `data-step` and `data-failed` picks. No script picks them.
+ * The `max-height` rule stays last in START_STYLE: under 520px tall she is
+ * not drawn, whatever else says `display`. */
+export const TSUMIKO_STYLE = `.tk{display:block;width:100%;height:auto;stroke-linecap:round;stroke-linejoin:round;--tk-hair:var(--line-2);--tk-hair-line:var(--text-2);--tk-skin:var(--text-1);--tk-face:var(--surface-page);--tk-shine:var(--text-1);--tk-cloth:var(--surface-panel);--tk-edge:var(--text-2);--tk-mark:var(--text-2);--tk-ribbon:var(--text-2)}
+[data-theme=light] .tk{--tk-hair:var(--text-1);--tk-hair-line:var(--text-1);--tk-skin:var(--surface-page);--tk-face:var(--text-1);--tk-shine:var(--surface-page);--tk-cloth:var(--line-2);--tk-edge:var(--text-1);--tk-mark:var(--text-2)}
+.tk .a{fill:var(--tk-hair);stroke:var(--tk-hair-line);stroke-width:2}
+.tk .b{fill:var(--tk-skin);stroke:var(--tk-face);stroke-width:2}
+.tk .c{fill:var(--tk-skin);stroke:var(--tk-mark);stroke-width:1.5}
+.tk .d{fill:var(--tk-cloth);stroke:var(--tk-edge);stroke-width:2}
+.tk .e{fill:var(--surface-panel);stroke:var(--tk-edge);stroke-width:2}
+.tk .f{fill:var(--line-1);stroke:var(--tk-edge);stroke-width:2}
+.tk .g{fill:var(--text-2)}
+.tk .h{fill:none;stroke:var(--tk-face);stroke-width:2.5}
+.tk .i{fill:none;stroke:var(--tk-face);stroke-width:1.5}
+.tk .j{fill:none;stroke:var(--tk-edge);stroke-width:1.5}
+.tk .k{fill:none;stroke:var(--tk-shine);stroke-width:1.5}
+.tk .l{fill:none;stroke:var(--tk-shine);stroke-width:2.5}
+.tk .m{fill:none;stroke:var(--tk-mark);stroke-width:1.5}
+.tk .n{fill:none;stroke:var(--tk-mark);stroke-width:2}
+.tk .o{fill:var(--tk-face)}
+.tk .p{fill:var(--tk-shine)}
+.tk .q{fill:var(--tk-ribbon);stroke:var(--tk-hair-line);stroke-width:1.5}
+.tk>g{display:none}
+.ws:not([data-failed]) .tk-wait{display:inline}
+.ws:is([data-step="2"],[data-step="3"],[data-step="4"]):not([data-failed]) .tk-wait{display:none}
+.ws:is([data-step="2"],[data-step="3"]):not([data-failed]) .tk-peek{display:inline}
+.ws[data-step="4"]:not([data-failed]) .tk-pleased{display:inline}
+.ws[data-step="4"]:not([data-failed]) .tk{--tk-ribbon:var(--accent)}
+.ws[data-failed=private] .tk-fluster,.ws[data-failed=storage] .tk-cross,.ws[data-failed=old] .tk-weary,.ws[data-failed=unknown] .tk-sorry{display:inline}
+.ws-she{display:none;align-items:stretch;max-width:560px;margin:28px var(--pad) var(--pad);border:1px solid var(--line-1)}
+.ws[data-revealed] .ws-she,.ws[data-failed] .ws-she{display:flex}
+.ws-she-fig{width:136px;flex-shrink:0;display:flex;align-items:flex-end;padding:14px 12px 0;border-right:1px solid var(--line-1)}
+.ws-she-text{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:8px;padding:16px 18px}
+.ws-she-name{display:flex;align-items:baseline;gap:10px;font:var(--type-label);letter-spacing:var(--tracking-label);color:var(--text-2)}
+.ws-she-name span{font:400 13px var(--font-mono);letter-spacing:0}
+.ws .ws-she-line{margin:0;font:400 17px/1.45 var(--font-sans);color:var(--text-1)}
+.ws-she-line{display:none}
+.ws:not([data-failed]) .ws-she-line[data-for=wait]{display:block}
+.ws:is([data-step="2"],[data-step="3"],[data-step="4"]):not([data-failed]) .ws-she-line[data-for=wait]{display:none}
+.ws:is([data-step="2"],[data-step="3"]):not([data-failed]) .ws-she-line[data-for=peek],.ws[data-step="4"]:not([data-failed]) .ws-she-line[data-for=pleased],.ws[data-failed=private] .ws-she-line[data-for=private],.ws[data-failed=storage] .ws-she-line[data-for=storage],.ws[data-failed=old] .ws-she-line[data-for=old],.ws[data-failed=unknown] .ws-she-line[data-for=unknown]{display:block}
+@media (max-width:599px){
+.ws-she-fig{width:104px;padding:12px 10px 0}
+.ws-she-text{padding:14px}
+.ws .ws-she-line{font-size:16px}
+}
+@media (max-height:519px){
+.ws-she{display:none!important}
+}`;
+
 const wordmark = (/** @type {string} */ cls) =>
 	`<span class="ws-wordmark ${cls}"><span class="ws-latin">TSUNDOKU</span><span class="ws-jp" lang="ja">積ん読</span></span>`;
 
@@ -412,6 +478,7 @@ export const START_MARKUP = `<div id="web-start" class="ws" data-step="0">
 ).join('')}</ol></div>
 </div>
 <div class="ws-fail" hidden></div>
+${TSUMIKO_BLOCK}
 </div>
 </div>`;
 
@@ -422,7 +489,8 @@ export const START_MARKUP = `<div id="web-start" class="ws" data-step="0">
  * bar's cells and height (`TopBar`), the wordmark (`Wordmark`, 17px in the
  * desktop's sidebar), the section label (`SectionLabel`), the header's rule
  * (`NavLine`). The interior is the handoff's, transcribed
- * (doc/WEB-EDITION.md, "Where it departs from the handoff").
+ * (doc/WEB-EDITION.md, "Where it departs from the handoff"). Tsumiko's comes
+ * last, so her short-window rule is the last word on her `display`.
  */
 export const START_STYLE = `
 .ws{position:fixed;inset:0;z-index:100;display:flex;overflow-y:auto;background:var(--surface-page);color:var(--text-1);font-family:var(--font-sans)}
@@ -487,6 +555,7 @@ export const START_STYLE = `
 .ws-prose{flex:0 1 560px}
 .ws-steps-at{flex:0 0 440px}
 }
+${TSUMIKO_STYLE}
 `;
 
 /**

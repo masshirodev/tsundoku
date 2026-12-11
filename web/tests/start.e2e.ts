@@ -29,6 +29,8 @@ type Moment = {
 	right: string;
 	fill: string;
 	mark: [number, number] | null;
+	/** Tsumiko is drawn (her block's computed display is not `none`). */
+	she: boolean;
 };
 
 /**
@@ -48,6 +50,7 @@ async function logTheStart(context: BrowserContext) {
 				(e) => e.getBoundingClientRect().width > 0
 			);
 			const r = latin?.getBoundingClientRect();
+			const she = s.querySelector('.ws-she');
 			const all = JSON.parse(sessionStorage.getItem('test.start') ?? '[]');
 			all.push({
 				load: loads,
@@ -61,7 +64,8 @@ async function logTheStart(context: BrowserContext) {
 				left: text('.ws-label-left'),
 				right: text('.ws-label-right'),
 				fill: (s.querySelector('.ws-fill') as HTMLElement | null)?.style.width ?? '',
-				mark: r ? [Math.round(r.x), Math.round(r.y)] : null
+				mark: r ? [Math.round(r.x), Math.round(r.y)] : null,
+				she: !!she && getComputedStyle(she).display !== 'none'
 			});
 			sessionStorage.setItem('test.start', JSON.stringify(all));
 		};
@@ -121,6 +125,10 @@ async function standInServer(context: BrowserContext, messages: object[]) {
 
 const failure = (page: Page) => page.locator('#web-start .ws-fail');
 
+/** Tsumiko's one line on screen. Read through her block: her unknown line says
+ * "Try again", like the could-not-start screen's own button. */
+const she = (page: Page) => page.locator('#web-start .ws-she .ws-she-line:visible');
+
 test('a first visit says so at once, fills the rule step by step, and carries on over its reload', async ({
 	context,
 	page
@@ -165,6 +173,9 @@ test('a first visit says so at once, fills the rule step by step, and carries on
 	for (const m of log.slice(shown)) expect(m.revealed).toBe(true);
 	for (const m of log.filter((m) => m.revealed)) expect(m.t - origin).toBeGreaterThanOrEqual(1500);
 	expect(log[log.length - 1].right).toMatch(/^4 OF 4 · /);
+	// Tsumiko comes with the reveal, never before it, and stays from then on.
+	for (const m of log.slice(0, shown)) expect(m.she).toBe(false);
+	for (const m of log.slice(shown)) expect(m.she).toBe(true);
 
 	// The app opens in place on GET STARTED: its wordmark where the screen's was.
 	await expect(page.getByText('GET STARTED').first()).toBeVisible();
@@ -216,6 +227,8 @@ test('a later visit says only STARTING · OPENING THE LIBRARY', async ({ context
 			right: 'OPENING THE LIBRARY'
 		});
 	expect(later[later.length - 1].step).toBe('4');
+	// Nor is Tsumiko: a face seen for a second would read as a flicker.
+	for (const m of later) expect(m.she).toBe(false);
 });
 
 test.describe('on a phone', () => {
@@ -314,6 +327,129 @@ test('the screen is the handoff’s, measured: the frame, the line, the steps', 
 	expect(marks).toEqual(['done:DONE', 'done:DONE', 'now:NOW', 'todo:']);
 });
 
+/** Holds a first visit at step 2, revealed: a server that loads and never opens the library. */
+async function holdRevealed(context: BrowserContext, page: Page) {
+	await standInServer(context, [{ type: 'tsundoku-step', step: 'server' }]);
+	await page.goto('/');
+	const screen = page.locator('#web-start');
+	await expect(screen).toHaveAttribute('data-revealed', '', { timeout: 30_000 });
+	await expect(screen).toHaveAttribute('data-step', '2');
+	return screen;
+}
+
+/** Tsumiko's faces and lines drawn now: every `<g>` and line whose computed display is not `none`. */
+const drawnNow = (page: Page) =>
+	page.evaluate(() => {
+		const shown = (e: Element) => getComputedStyle(e).display !== 'none';
+		const s = document.getElementById('web-start')!;
+		return {
+			faces: [...s.querySelectorAll('.tk > g')].filter(shown).map((g) => g.getAttribute('class')),
+			lines: [...s.querySelectorAll('.ws-she-line')]
+				.filter(shown)
+				.map((l) => (l as HTMLElement).dataset.for)
+		};
+	});
+
+/** Tsumiko's colours as drawn: her face lines' alias, her ribbon's fill, and
+ * `--accent` resolved as a fill in the same place, so the two compare alike. */
+const tsumikoColours = (page: Page) =>
+	page.evaluate(() => {
+		const tk = document.querySelector('#web-start .tk')!;
+		const probe = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+		probe.style.fill = 'var(--accent)';
+		tk.append(probe);
+		const accent = getComputedStyle(probe).fill;
+		probe.remove();
+		return {
+			face: getComputedStyle(tk).getPropertyValue('--tk-face').trim(),
+			accent,
+			ribbon: getComputedStyle(tk.querySelector('.q')!).fill
+		};
+	});
+
+test.describe('Tsumiko', () => {
+	test('shows one face and one line for each step and each failure', async ({ context, page }) => {
+		const screen = await holdRevealed(context, page);
+		await expect(screen.locator('.ws-she')).toBeVisible();
+		// Nothing redraws over these attributes: the stand-in posts nothing more,
+		// and the reveal has already fired.
+		const set = (name: string, value: string) =>
+			screen.evaluate((s, [n, v]) => s.setAttribute(n, v), [name, value]);
+		const byStep = ['wait', 'wait', 'peek', 'peek', 'pleased'];
+		for (const [step, face] of byStep.entries()) {
+			await set('data-step', String(step));
+			expect(await drawnNow(page), `step ${step}`).toEqual({
+				faces: [`tk-${face}`],
+				lines: [face]
+			});
+		}
+		// A failure after the reveal shows its own face, whatever the step.
+		const byFailure = { private: 'fluster', storage: 'cross', old: 'weary', unknown: 'sorry' };
+		for (const step of ['0', '2', '4']) {
+			await set('data-step', step);
+			for (const [kind, face] of Object.entries(byFailure)) {
+				await set('data-failed', kind);
+				expect(await drawnNow(page), `${kind} at step ${step}`).toEqual({
+					faces: [`tk-${face}`],
+					lines: [kind]
+				});
+			}
+			await screen.evaluate((s) => s.removeAttribute('data-failed'));
+		}
+	});
+
+	for (const [theme, other] of [
+		['dark', 'light'],
+		['light', 'dark']
+	] as const)
+		test(`is drawn in the ${theme} theme, her ribbon lit only when the library opens`, async ({
+			context,
+			page
+		}) => {
+			// The theme the shell's first script reads, as the app keeps it (JSON).
+			if (theme === 'light')
+				await context.addInitScript(() => localStorage.setItem('tsundoku.theme', '"light"'));
+			const screen = await holdRevealed(context, page);
+			if (theme === 'light')
+				await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+			else await expect(page.locator('html')).not.toHaveAttribute('data-theme', 'light');
+			const at = await tsumikoColours(page);
+			expect(at.ribbon).not.toBe(at.accent);
+			await screen.evaluate((s) => s.setAttribute('data-step', '4'));
+			const lit = await tsumikoColours(page);
+			expect(lit.ribbon).toBe(lit.accent);
+			// The other theme on the same screen: her face is drawn in its colours.
+			await page.evaluate((t) => (document.documentElement.dataset.theme = t), other);
+			const flipped = await tsumikoColours(page);
+			expect(flipped.face).not.toBe(at.face);
+			expect(flipped.accent).not.toBe(lit.accent);
+			expect(flipped.ribbon).toBe(flipped.accent);
+		});
+});
+
+test.describe('Tsumiko, under 520px tall', () => {
+	test.use({ viewport: { width: 844, height: 390 } });
+
+	test('is not drawn, and the four steps are', async ({ context, page }) => {
+		const screen = await holdRevealed(context, page);
+		await expect(screen.locator('.ws-steps')).toBeVisible();
+		await expect(screen.locator('.ws-step')).toHaveCount(4);
+		for (const row of await screen.locator('.ws-step').all()) await expect(row).toBeVisible();
+		await expect(screen.locator('.ws-she')).toBeHidden();
+	});
+
+	test('is not drawn on a could-not-start screen either', async ({ context, page }) => {
+		await context.addInitScript(() => {
+			StorageManager.prototype.getDirectory = () =>
+				Promise.reject(new DOMException('The operation is insecure.', 'SecurityError'));
+		});
+		await page.goto('/');
+		await expect(page.locator('#web-start')).toHaveAttribute('data-failed', 'storage');
+		await expect(failure(page)).toContainText('SITE DATA BLOCKED');
+		await expect(page.locator('#web-start .ws-she')).toBeHidden();
+	});
+});
+
 test.describe('could not start', () => {
 	test('without service workers: Firefox’s private window, a browser too old elsewhere', async ({
 		context,
@@ -334,9 +470,13 @@ test.describe('could not start', () => {
 			);
 			await expect(failure(page)).toContainText('FIREFOX · PRIVATE WINDOW · NO SERVICE WORKERS');
 			await expect(failure(page).getByRole('button', { name: 'Copy the address' })).toBeVisible();
+			await expect(she(page)).toHaveText(
+				'A private window? Everything I keep would be thrown out.'
+			);
 		} else {
 			await expect(label).toContainText('BROWSER TOO OLD');
 			await expect(failure(page)).toContainText('MISSING · SERVICE WORKERS');
+			await expect(she(page)).toHaveText('This browser is older than half my stack.');
 		}
 		// Under the same bar, with no rule: nothing is under way.
 		await expect(page.locator('#web-start .ws-bar')).toBeVisible();
@@ -351,6 +491,7 @@ test.describe('could not start', () => {
 		await expect(page.locator('#web-start .ws-label')).toContainText('BROWSER TOO OLD');
 		await expect(failure(page).locator('h1')).toHaveText('This browser is too old for tsundoku.');
 		await expect(failure(page)).toContainText('MISSING · WEB LOCKS');
+		await expect(she(page)).toHaveText('This browser is older than half my stack.');
 		await expect(failure(page).getByRole('link', { name: 'What it needs →' })).toHaveAttribute(
 			'href',
 			/WEB-EDITION\.md#a-browser-too-old$/
@@ -371,6 +512,7 @@ test.describe('could not start', () => {
 		await expect(failure(page)).toContainText('MISSING · SYNCHRONOUS FILE ACCESS', {
 			timeout: 30_000
 		});
+		await expect(she(page)).toHaveText('This browser is older than half my stack.');
 	});
 
 	test('storage turned off, as the page finds it, and TRY AGAIN starts again', async ({
@@ -387,6 +529,7 @@ test.describe('could not start', () => {
 			/^This browser isn’t letting localhost:\d+ keep anything\.$/
 		);
 		await expect(failure(page)).toContainText('SITE DATA BLOCKED');
+		await expect(she(page)).toHaveText('No storage, no shelves. Take it up with your browser.');
 		const again = page.waitForEvent('load');
 		await failure(page).getByRole('button', { name: 'Try again' }).click();
 		await again;
@@ -410,6 +553,7 @@ test.describe('could not start', () => {
 		await expect(page.locator('#web-start .ws-label')).toContainText('STORAGE TURNED OFF', {
 			timeout: 30_000
 		});
+		await expect(she(page)).toHaveText('No storage, no shelves. Take it up with your browser.');
 	});
 
 	test('anything else shows what it said, selectable and copied whole', async ({
@@ -435,6 +579,7 @@ test.describe('could not start', () => {
 		await expect(report).toContainText(browserName === 'firefox' ? /Firefox \d+/ : /Chrome \d+/);
 		expect(await report.evaluate((e) => getComputedStyle(e).userSelect)).not.toBe('none');
 		await expect(failure(page)).toContainText('NOTHING IN THE LIBRARY WAS CHANGED');
+		await expect(she(page)).toHaveText('That wasn’t supposed to happen. Try again. Please.');
 		await failure(page).getByRole('button', { name: 'COPY' }).click();
 		await expect(failure(page).getByRole('button', { name: 'COPIED' })).toBeVisible();
 		if (browserName === 'chromium')

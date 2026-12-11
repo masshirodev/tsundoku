@@ -4,13 +4,18 @@
  * the screen says at each step, and what a failure was. The screens themselves are drawn in a real browser by
  * web/tests/start.e2e.ts.
  */
+import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
 	OPENED_KEY,
 	REVEAL_MS,
 	START_KEY,
 	START_MARKUP,
+	START_STYLE,
 	STEPS,
+	TSUMIKO_BLOCK,
+	TSUMIKO_STYLE,
+	TSUMIKO_SVG,
 	classify,
 	describeBrowser,
 	drawStart,
@@ -386,9 +391,82 @@ describe('the shell', () => {
 		expect(html).toContain('dataset.build = "2026.11.25"');
 		// The screen comes before the element the app mounts in.
 		expect(html.indexOf('id="web-start"')).toBeLessThan(html.indexOf('display: contents'));
+		// Tsumiko comes with the shell's first bytes, not later.
+		expect(html.slice(html.indexOf('<body'))).toContain('class="ws-she"');
 	});
 
 	it('refuses a shell it cannot paint in', () => {
 		expect(() => paintTheStart('<html></html>', { build: 'x' })).toThrow('no <head> or <body>');
+	});
+});
+
+describe('Tsumiko, on the starting screens', () => {
+	const count = (text: string, part: string) => text.split(part).length - 1;
+
+	it('sits after the could-not-start screen, inside the screen’s main column', () => {
+		const fail = START_MARKUP.indexOf('<div class="ws-fail" hidden></div>');
+		const she = START_MARKUP.indexOf(TSUMIKO_BLOCK);
+		expect(fail).toBeGreaterThan(-1);
+		expect(she).toBeGreaterThan(fail);
+		expect(START_MARKUP.slice(fail, she)).toBe('<div class="ws-fail" hidden></div>\n');
+		// Then `.ws-main` closes, then the screen.
+		expect(START_MARKUP.slice(she + TSUMIKO_BLOCK.length)).toBe('\n</div>\n</div>');
+		expect(TSUMIKO_BLOCK).toContain(`<div class="ws-she-fig">${TSUMIKO_SVG}</div>`);
+		expect(count(START_MARKUP, 'class="ws-she"')).toBe(1);
+	});
+
+	it('is a drawing hidden from assistive technology, one group per expression', () => {
+		expect(TSUMIKO_SVG).toMatch(/^<svg class="tk" viewBox="0 0 200 220" aria-hidden="true">/);
+		expect(TSUMIKO_SVG.endsWith('</svg>')).toBe(true);
+		const groups = [...TSUMIKO_SVG.matchAll(/<g class="([^"]+)"/g)].map((g) => g[1]);
+		expect(groups.sort()).toEqual(
+			['tk-cross', 'tk-fluster', 'tk-peek', 'tk-pleased', 'tk-sorry', 'tk-wait', 'tk-weary'].sort()
+		);
+		// Nothing for the page to fetch: no image, link or script in her.
+		expect(TSUMIKO_BLOCK).not.toMatch(/<(img|image|use|script|link)\b|href=|src=|url\(/);
+	});
+
+	it('has one line for each step’s face and each failure, in English', () => {
+		const lines = [
+			...TSUMIKO_BLOCK.matchAll(/<p class="ws-she-line" data-for="([^"]+)">([^<]+)<\/p>/g)
+		];
+		expect(lines.map((l) => l[1])).toEqual([
+			'wait',
+			'peek',
+			'pleased',
+			'private',
+			'storage',
+			'old',
+			'unknown'
+		]);
+		expect(count(TSUMIKO_BLOCK, 'class="ws-she-line"')).toBe(7);
+		expect(lines.find((l) => l[1] === 'storage')?.[2]).toBe(
+			'No storage, no shelves. Take it up with your browser.'
+		);
+		expect(TSUMIKO_BLOCK).toContain('TSUMIKO<span lang="ja">積子</span>');
+	});
+
+	it('is styled with the screen, her short-window rule last', () => {
+		expect(START_STYLE).toContain(TSUMIKO_STYLE);
+		expect(TSUMIKO_STYLE).toContain(
+			'@media (max-height:519px){\n.ws-she{display:none!important}\n}'
+		);
+		expect(
+			START_STYLE.trim().endsWith('@media (max-height:519px){\n.ws-she{display:none!important}\n}')
+		).toBe(true);
+		// Every expression and every line is picked only where the start has not failed,
+		// or by the failure itself.
+		for (const rule of TSUMIKO_STYLE.split('\n').filter((r) =>
+			/tk-(wait|peek|pleased)|data-for=(wait|peek|pleased)/.test(r)
+		))
+			for (const sel of rule.slice(0, rule.indexOf('{')).split(','))
+				if (/tk-(wait|peek|pleased)|data-for=(wait|peek|pleased)/.test(sel))
+					expect(sel).toContain(':not([data-failed])');
+	});
+
+	it('weighs what the handoff budgets: the drawing under 8 KB, all of her under 3 KB gzipped', () => {
+		const own = TSUMIKO_BLOCK.replace(TSUMIKO_SVG, '');
+		expect(Buffer.byteLength(TSUMIKO_SVG)).toBeLessThan(8 * 1024);
+		expect(gzipSync(TSUMIKO_SVG + TSUMIKO_STYLE + own).length).toBeLessThan(3 * 1024);
 	});
 });
