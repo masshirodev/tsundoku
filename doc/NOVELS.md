@@ -31,7 +31,10 @@ and `id`, `name`, `site`, `version`, `filters` (five types: `Text`, `Picker`,
 LNReader's 328: `@libs/fetch` (all of them), `cheerio` (133),
 `@libs/novelStatus` (120), `@libs/defaultCover` (103), `@libs/filterInputs`
 (94), `dayjs` (20), `@libs/storage` (17), `htmlparser2` (7),
-`@libs/isAbsoluteUrl` (3), `@libs/aes` (2). The libraries are pinned to the
+`@libs/isAbsoluteUrl` (3), `@libs/aes` (2), and `@libs/pluginError`, which
+LNReader added in late 2026 so its plugins fail one way (`PluginError`'s codes,
+`checkResponse`, `httpError`, `assertNoChallenge`): a plugin rebuilt since then
+requires it, and without it does not load. The libraries are pinned to the
 ranges lnreader-plugins builds against (`cheerio` ^1, `dayjs` ^1.11,
 `htmlparser2` ^9, `@noble/ciphers` ^2, `protobufjs` ^7).
 

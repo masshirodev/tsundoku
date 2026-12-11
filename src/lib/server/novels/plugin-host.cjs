@@ -602,6 +602,125 @@ const defaultCover =
 	'https://github.com/LNReader/lnreader-plugins/blob/main/icons/src/coverNotAvailable.jpg?raw=true';
 const isUrlAbsolute = (url) => /^(?:[a-z][a-z\d+\-.]*:)?\/\//i.test(url);
 
+/**
+ * `@libs/pluginError`: the errors LNReader's plugins throw since its plugins
+ * moved to one way of failing. Written from upstream's `src/lib/pluginError.ts`;
+ * the messages are upstream's, since they are what the reader is shown.
+ */
+const pluginError = (() => {
+	const PluginError = Object.freeze({
+		Captcha: 'Captcha error, please open in webview',
+		Cloudflare: 'Cloudflare is blocking requests. Try again later.',
+		RateLimited: 'Too many requests (429). Please try again later.',
+		NotFound: 'Content not found (404), it may have been removed from this source.',
+		NovelNotFound: 'Novel not found (404), it may have been removed from this source.',
+		ChapterNotFound: 'Chapter not found (404), it may have been removed from this source.',
+		AuthRequired: 'Authentication required. Please log in via WebView.',
+		EmptyContent: 'No readable content was found.',
+		InvalidResponse: 'Invalid response from source.',
+		NetworkError: 'Could not reach site, please try to open in webview.'
+	});
+	const codes = Object.values(PluginError);
+	const byStatus = {
+		401: PluginError.AuthRequired,
+		403: PluginError.Cloudflare,
+		404: PluginError.NotFound,
+		429: PluginError.RateLimited,
+		503: PluginError.Cloudflare
+	};
+	const challengeTitles = [
+		'bot verification',
+		'you are being redirected...',
+		'un instant...',
+		'one moment...',
+		'just a moment...',
+		'redirecting...',
+		'attention required! | cloudflare'
+	];
+	const appStore = /^https?:\/\/(?:play\.google\.com|apps\.apple\.com)(?:[/?#]|$)/i;
+	const isAppStore = (url) => Boolean(url && appStore.test(url));
+	const hostBase = (url) => {
+		const match = /^https?:\/\/([^/?#]+)/i.exec(url);
+		const host = (match ? match[1] : '').toLowerCase().replace(/^www\./, '');
+		if (!host) return '';
+		const parts = host.split('.');
+		if (parts.length > 1) parts.pop();
+		return parts.join('.');
+	};
+	function createPluginError(code, options) {
+		const error = new Error((options && options.message) || code);
+		error.name = 'PluginError';
+		error.code = code;
+		if (options && options.status !== undefined) error.status = options.status;
+		if (options && options.url) error.url = options.url;
+		return error;
+	}
+	function httpError(status, message, url) {
+		const code = byStatus[status] || PluginError.NetworkError;
+		const fallback =
+			code === PluginError.NetworkError && status
+				? `Could not reach site (${status}), please try to open in webview.`
+				: code;
+		return createPluginError(code, { status, message: message || fallback, url });
+	}
+	function checkResponse(response, options) {
+		if (response.ok || (options && options.search && response.status === 404)) return response;
+		if (response.status === 404 && options && options.notFoundCode) {
+			throw createPluginError(options.notFoundCode, {
+				status: response.status,
+				message: options.message,
+				url: response.url || undefined
+			});
+		}
+		throw httpError(response.status, options && options.message, response.url || undefined);
+	}
+	function isChallengeHtml(html, requestUrl, responseUrl) {
+		if (isAppStore(responseUrl)) return false;
+		if (requestUrl && responseUrl) {
+			const asked = hostBase(requestUrl);
+			const answered = hostBase(responseUrl);
+			if (asked && answered && asked !== answered) return true;
+		}
+		const title = (/<title[^>]*>([^<]*)<\/title>/i.exec(String(html)) || [])[1];
+		const said = title ? title.trim().toLowerCase() : '';
+		if (!said) return false;
+		return challengeTitles.includes(said) || /\bcloudflare\b/i.test(said);
+	}
+	function assertNoChallenge(html, requestUrl, responseUrl, message) {
+		if (isAppStore(responseUrl)) {
+			throw createPluginError(PluginError.InvalidResponse, {
+				message: message || 'Site redirected to an app store; content is unavailable on the web.',
+				url: responseUrl
+			});
+		}
+		if (isChallengeHtml(html, requestUrl, responseUrl)) {
+			throw createPluginError(PluginError.Captcha, {
+				status: 403,
+				message,
+				url: responseUrl || requestUrl
+			});
+		}
+	}
+	// By shape, not `instanceof`: an error a plugin made is its context's
+	// Error, not this realm's.
+	function isPluginError(error) {
+		return (
+			Object.prototype.toString.call(error) === '[object Error]' &&
+			typeof error.code === 'string' &&
+			codes.includes(error.code)
+		);
+	}
+	return {
+		PluginError,
+		createPluginError,
+		httpError,
+		checkResponse,
+		isChallengeHtml,
+		assertNoChallenge,
+		isPluginError
+	};
+})();
+
 /** The npm libraries a plugin may require, loaded on first use. */
 const lent = {
 	'@libs/aes': () => require('@noble/ciphers/aes.js'),
@@ -620,6 +739,7 @@ function makeRequire() {
 		'@libs/defaultCover': { defaultCover },
 		'@libs/filterInputs': { FilterTypes },
 		'@libs/isAbsoluteUrl': { isUrlAbsolute },
+		'@libs/pluginError': pluginError,
 		...lent
 	};
 	return (name) => {

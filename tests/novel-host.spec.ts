@@ -964,3 +964,91 @@ describe('a plugin trying to leave its box', () => {
 		expect(await host.call(good, 'parseChapter', ['/still'])).toBe('<p>/still</p>');
 	});
 });
+
+describe('@libs/pluginError, as a plugin built since LNReader moved to it requires it', () => {
+	const ERRORS = `
+var errors = require('@libs/pluginError');
+var PluginError = errors.PluginError;
+function Errors() {
+	this.id = 'errors';
+	this.name = 'Errors';
+	this.site = 'https://example.org/';
+	this.version = '1.0.0';
+	this.filters = {};
+}
+function said(fn) {
+	try { fn(); return null; } catch (e) { return { message: e.message, code: e.code, status: e.status, url: e.url, mine: errors.isPluginError(e) }; }
+}
+Errors.prototype.popularNovels = async function () {
+	return [{
+		exports: Object.keys(errors).sort(),
+		notFound: said(function () {
+			errors.checkResponse({ ok: false, status: 404, url: 'https://example.org/n/x' }, { notFoundCode: PluginError.NovelNotFound });
+		}),
+		limited: said(function () { errors.checkResponse({ ok: false, status: 429, url: '' }); }),
+		unreachable: errors.httpError(502).message,
+		searchMiss: errors.checkResponse({ ok: false, status: 404 }, { search: true }).status,
+		challenge: errors.isChallengeHtml('<title> Just a moment... </title>'),
+		movedHost: errors.isChallengeHtml('<p>hi</p>', 'https://a.example.org/x', 'https://other.net/y'),
+		plainPage: errors.isChallengeHtml('<title>Chapter 1</title>'),
+		appStore: said(function () { errors.assertNoChallenge('', 'https://a.org/', 'https://play.google.com/store'); }),
+		mineMadeHere: errors.isPluginError(Object.assign(new Error('x'), { code: PluginError.EmptyContent })),
+		notMine: errors.isPluginError(Object.assign(new Error('x'), { code: 'other' }))
+	}];
+};
+Errors.prototype.parseChapter = async function () {
+	throw errors.createPluginError(PluginError.Captcha);
+};
+module.exports.default = new Errors();
+`;
+	let errorsPlugin = '';
+	beforeAll(() => {
+		errorsPlugin = join(store, 'errors.js');
+		writeFileSync(errorsPlugin, ERRORS);
+	});
+
+	it('loads, and gives every export upstream has', async () => {
+		const [got] = (await host.call(errorsPlugin, 'popularNovels', [1, {}])) as Record<
+			string,
+			unknown
+		>[];
+		expect(got.exports).toEqual([
+			'PluginError',
+			'assertNoChallenge',
+			'checkResponse',
+			'createPluginError',
+			'httpError',
+			'isChallengeHtml',
+			'isPluginError'
+		]);
+		expect(got.notFound).toEqual({
+			message: 'Novel not found (404), it may have been removed from this source.',
+			code: 'Novel not found (404), it may have been removed from this source.',
+			status: 404,
+			url: 'https://example.org/n/x',
+			mine: true
+		});
+		expect(got.limited).toMatchObject({
+			message: 'Too many requests (429). Please try again later.',
+			status: 429,
+			mine: true
+		});
+		expect(got.unreachable).toBe('Could not reach site (502), please try to open in webview.');
+		expect(got.searchMiss).toBe(404);
+		expect(got.challenge).toBe(true);
+		expect(got.movedHost).toBe(true);
+		expect(got.plainPage).toBe(false);
+		expect(got.appStore).toMatchObject({
+			message: 'Site redirected to an app store; content is unavailable on the web.',
+			code: 'Invalid response from source.'
+		});
+		expect(got.mineMadeHere).toBe(true);
+		expect(got.notMine).toBe(false);
+	});
+
+	it('says what the plugin threw', async () => {
+		await expect(host.call(errorsPlugin, 'parseChapter', ['/c/1'])).rejects.toThrow(
+			'Captcha error, please open in webview'
+		);
+	});
+});
