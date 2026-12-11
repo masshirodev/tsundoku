@@ -88,7 +88,7 @@
 	} from '$lib/reader/reader';
 	import { BookFailure, bookUrl, openBook, type OpenBook } from '$lib/reader/book';
 	import { OnePointer } from '$lib/reader/pointer';
-	import { focusScope, registerBack } from '$lib/focus';
+	import { focusScope, registerBack, takesEnter } from '$lib/focus';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { TV } from '$lib/device.svelte';
 	import {
@@ -2550,6 +2550,9 @@
 				}
 			}
 		}
+		// Enter on a focused control is the control's own press: a keyboard's
+		// Tab reaches the chrome's cells, and taking Enter here would cancel it.
+		if (e.key === 'Enter' && takesEnter(e.target)) return;
 		if (e.key === 'Enter' && !e.repeat) {
 			// OK on a TV: the chrome, as it is in the image reader (doc/TV.md).
 			e.preventDefault();

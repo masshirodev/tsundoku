@@ -142,7 +142,7 @@
 	import { packs } from '$lib/languages';
 	import { readerPackId, type ReaderOcrData } from '$lib/ocr/place';
 	import { between } from '$lib/library/editions';
-	import { registerBack } from '$lib/focus';
+	import { registerBack, takesEnter } from '$lib/focus';
 
 	/**
 	 * The image reader (Index Reader; doc/READER.md). The page is the
@@ -2223,6 +2223,9 @@
 			return true;
 		}
 		if (e.key !== 'Enter' || e.defaultPrevented) return false;
+		// Enter on a focused control is the control's own press (a keyboard's
+		// Tab reaches the chrome's cells): taking it would cancel the press.
+		if (takesEnter(e.target)) return true;
 		e.preventDefault();
 		if (e.repeat) return true;
 		held = false;

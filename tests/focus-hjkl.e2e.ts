@@ -199,12 +199,16 @@ test('letters typed into search are typed, and on a result l moves as → does',
 });
 
 /**
+ * The readers on a computer, where their root is opted out of the layer.
  * A text reader with a selection: H keeps it (the reader's own key), with
  * focus on the page. The first letter with nothing focused would otherwise be
  * the first arrow's "focus the start", which must find no stop outside the
- * reader's opted-out root. Seeds its own database: it keeps a highlight.
+ * reader's opted-out root. And Enter on a control of the chrome (reached by
+ * Escape, then Tab) presses it: the reader's own Enter is the TV's OK, and
+ * must not cancel a button's activation. Seeds its own database: it keeps a
+ * highlight and reading progress.
  */
-test.describe('a text reader’s selection', () => {
+test.describe('the readers on a computer', () => {
 	test.describe.configure({ mode: 'serial', timeout: 60_000 });
 
 	const port = new Promise<number>((resolve, reject) => {
@@ -321,5 +325,58 @@ test.describe('a text reader’s selection', () => {
 		await expect(page.locator('.mk')).toHaveCount(1);
 		expect(quotes()).toBe(1);
 		expect((await focused(page)).key).toBe(before.key);
+	});
+
+	function firstOf(where: string): number {
+		const d = new Database(dbPath, { readonly: true });
+		try {
+			return (
+				d
+					.prepare(
+						`SELECT e.id FROM entries e JOIN series s ON s.id = e.series_id
+						WHERE ${where} AND e.matter = '' ORDER BY s.id, e.position LIMIT 1`
+					)
+					.get() as { id: number }
+			).id;
+		} finally {
+			d.close();
+		}
+	}
+
+	/** Escape brings the chrome; Tab until `name` has focus; Enter on it. */
+	async function enterOn(page: Page, name: RegExp) {
+		await page.keyboard.press('Escape');
+		await expect(page.locator('footer.bottom')).toBeVisible();
+		for (let i = 0; i < 20; i++) {
+			const label = await page.evaluate(() => {
+				const el = document.activeElement as HTMLElement | null;
+				if (!el || el === document.body) return '';
+				return el.getAttribute('aria-label') ?? el.textContent ?? '';
+			});
+			if (name.test(label.replace(/\s+/g, ' ').trim())) break;
+			await page.keyboard.press('Tab');
+		}
+		await expect(page.locator(':focus')).toHaveText(name);
+		await page.keyboard.press('Enter');
+	}
+
+	test('Enter on the text reader’s READING cell opens its sheet', async ({ page }) => {
+		await page.goto(`${base}/read/${firstOf(`s.source = 'epub'`)}`);
+		await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
+		await enterOn(page, /^(PAGED|SCROLL) · /);
+		const sheet = page.getByRole('dialog', { name: 'Reading settings' });
+		await expect(sheet).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(sheet).toHaveCount(0);
+	});
+
+	test('Enter on the image reader’s SETTINGS cell opens its sheet', async ({ page }) => {
+		await page.goto(`${base}/read/${firstOf(`s.kind = 'manga'`)}?p=1`);
+		await expect(page.locator('.stage [data-page]').first()).toBeVisible({ timeout: 15_000 });
+		await enterOn(page, /SETTINGS ↑/);
+		const sheet = page.getByRole('dialog', { name: 'Reading settings' });
+		await expect(sheet).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(sheet).toHaveCount(0);
 	});
 });

@@ -128,3 +128,21 @@ export function keepsLetter(key: string, target: Element | null, focused: Elemen
 		(host) => !!host && keptLetters(host.getAttribute('data-focus-keeps')).has(letter)
 	);
 }
+
+/**
+ * Whether Enter on this target is the control's own press: a link, a button,
+ * a form control, a summary, or a thing with a role that a press acts on.
+ * A screen that reads Enter itself (the readers' "OK brings the chrome")
+ * leaves those alone: on a computer the layer does not run under the
+ * screen's `data-focus-off`, so a `preventDefault` there is what would
+ * cancel the button's own activation, and Enter on a focused cell would do
+ * nothing at all.
+ */
+export function takesEnter(target: EventTarget | null): boolean {
+	return (
+		target instanceof Element &&
+		!!target.closest(
+			'a[href], button, summary, input, select, textarea, [contenteditable]:not([contenteditable="false"]), [role="button"], [role="link"], [role="switch"], [role="checkbox"], [role="radio"], [role="menuitem"], [role="option"], [role="tab"]'
+		)
+	);
+}
