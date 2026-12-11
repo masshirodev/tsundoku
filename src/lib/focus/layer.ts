@@ -232,23 +232,33 @@ function inViewport(el: HTMLElement): boolean {
 const declaredStarts = new WeakMap<HTMLElement, () => readonly string[]>();
 
 /**
+ * The start a scope declares, if any: the first of `selectors` that finds a
+ * stop, else its `data-focus-start`. Shared by `startOf` and by `handOff`,
+ * which judges a stop by its own rule (`usable`).
+ */
+function declaredStartIn(
+	scope: HTMLElement,
+	selectors: readonly string[],
+	usable: (el: HTMLElement) => boolean
+): HTMLElement | null {
+	for (const selector of selectors) {
+		const named = [...scope.querySelectorAll<HTMLElement>(selector)].find(usable);
+		if (named) return named;
+	}
+	const declared = [...scope.querySelectorAll<HTMLElement>('[data-focus-start]')].filter(usable);
+	// A screen can draw its start twice (the series' ▶ in the bar and in its
+	// panel); the one on screen wins, or the first if neither is.
+	return declared.find(inViewport) ?? declared[0] ?? null;
+}
+
+/**
  * Where the first arrow lands on a screen, or where a sheet puts focus when it
  * opens: the screen's declared start (`data-focus-start`), else the first stop
  * in the scope, else the top-left one on the page.
  */
 function startOf(scope: HTMLElement): HTMLElement | null {
-	for (const selector of declaredStarts.get(scope)?.() ?? []) {
-		const named = [...scope.querySelectorAll<HTMLElement>(selector)].find(isFocusable);
-		if (named) return named;
-	}
-	const declared = [...scope.querySelectorAll<HTMLElement>('[data-focus-start]')].filter(
-		isFocusable
-	);
-	if (declared.length > 0) {
-		// A screen can draw its start twice (the series' ▶ in the bar and in its
-		// panel); the one on screen wins, or the first if neither is.
-		return declared.find(inViewport) ?? declared[0];
-	}
+	const declared = declaredStartIn(scope, declaredStarts.get(scope)?.() ?? [], isFocusable);
+	if (declared) return declared;
 
 	const stops = focusablesIn(scope);
 	if (stops.length === 0) return null;
@@ -840,14 +850,19 @@ export function installFocusLayer(): () => void {
  * reader's READING) is not a scope: the screen reads its own keys there. But
  * opened from the keyboard on a computer it must still be where focus goes,
  * or Tab walks the whole bar before it reaches the sheet, and closing it drops
- * focus to the page. So, only when the last input was a key: focus goes to the
- * sheet's first control as it opens, and back to what opened it when it starts
- * to leave, if focus was lost (in the sheet or on the page) rather than
- * placed by the screen. A pointer's sheet, and a TV's (whose screens
- * place their own focus), are left as they were. Nothing here
+ * focus to the page. So, only when the last input was a key: one frame after it
+ * opens, a sheet that has not placed focus itself (the clip's NOTE focuses its
+ * field as it mounts) gets it on its declared start, as a scope would (`start`,
+ * then `data-focus-start`), else on its first control; and focus goes back to
+ * what opened it when it starts to leave, if focus was lost (in the sheet or on
+ * the page) rather than placed by the screen. A pointer's sheet, and a TV's
+ * (whose screens place their own focus), are left as they were. Nothing here
  * takes a key.
+ *
+ * `start` is read once, in that frame: the frame is the only time it is used,
+ * so a later change to it has nothing to follow.
  */
-function handOff(node: HTMLElement): { destroy(): void; update(): void } {
+function handOff(node: HTMLElement, start: readonly string[]): { destroy(): void; update(): void } {
 	if (lastInput !== 'key' || window.matchMedia(TV).matches)
 		return { destroy: () => undefined, update: () => undefined };
 	const opener =
@@ -858,9 +873,13 @@ function handOff(node: HTMLElement): { destroy(): void; update(): void } {
 			: null;
 	const frame = requestAnimationFrame(() => {
 		if (!node.isConnected || node.inert) return;
-		const first = [...node.querySelectorAll<HTMLElement>(FOCUSABLE)].find(
-			(el) => el.getClientRects().length > 0 && !el.closest('[inert], [hidden]')
-		);
+		// The sheet put focus where it wants it (a field to type in): leave it.
+		if (node.contains(document.activeElement)) return;
+		const usable = (el: HTMLElement) =>
+			el.matches(FOCUSABLE) && el.getClientRects().length > 0 && !el.closest('[inert], [hidden]');
+		const first =
+			declaredStartIn(node, start, usable) ??
+			[...node.querySelectorAll<HTMLElement>(FOCUSABLE)].find(usable);
 		first?.focus({ preventScroll: true });
 	});
 	let done = false;
@@ -888,9 +907,10 @@ function handOff(node: HTMLElement): { destroy(): void; update(): void } {
 /**
  * A sheet's scope: `use:focusScope`. It traps Tab and the arrows, starts on
  * its first row (or the first of \`start\`'s selectors that finds one), and puts focus back where it was when it closes. A sheet
- * inside an opted-out screen (a reader's READING panel) does nothing: that
- * screen owns its keys, unless the sheet says `force` -- a dialog the pad has
- * to reach even over a page that reads its own arrows.
+ * inside an opted-out screen (a reader's READING panel) is no scope: that
+ * screen owns its keys, and the sheet only gets focus handed to it after a key
+ * (`handOff`), unless it says `force` -- a dialog the pad has to reach even
+ * over a page that reads its own arrows.
  *
  * It closes when it starts to leave, not when it is gone. A sheet with
  * `out:leave` stays in the page for its exit, and Svelte makes it `inert` the
@@ -904,7 +924,7 @@ export function focusScope(
 	node: HTMLElement,
 	options: { force?: boolean; start?: readonly string[] } = {}
 ): { destroy(): void; update(next: { force?: boolean; start?: readonly string[] }): void } {
-	if (!options.force && node.closest('[data-focus-off]')) return handOff(node);
+	if (!options.force && node.closest('[data-focus-off]')) return handOff(node, options.start ?? []);
 	let start = options.start ?? [];
 	declaredStarts.set(node, () => start);
 

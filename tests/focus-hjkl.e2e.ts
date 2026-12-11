@@ -425,9 +425,35 @@ test.describe('the readers on a computer', () => {
 			const sheet = page.getByRole('dialog', { name: 'Reading settings' });
 			await expect(sheet).toBeVisible();
 			await expect.poll(() => focusIn(page)).toBe('in Reading settings');
+			// On the choice in use, the sheet's declared start, not its first control.
+			await expect(sheet.locator('[data-focus-start]')).toBeFocused();
 			await page.keyboard.press('Escape');
 			await expect(sheet).toHaveCount(0);
 			await expect.poll(() => focusIn(page)).toMatch(cell);
 		});
 	}
+
+	test('the text reader’s CONTENTS opened by a key lands on the chapter being read', async ({
+		page
+	}) => {
+		// The book's last chapter: never the list's first row, and never in the
+		// fold the list makes of the chapters read before the one in progress.
+		const d = new Database(dbPath, { readonly: true });
+		const last = (
+			d
+				.prepare(
+					`SELECT e.id FROM entries e JOIN series s ON s.id = e.series_id
+					WHERE s.source = 'epub' AND e.matter = '' ORDER BY s.id, e.position DESC LIMIT 1`
+				)
+				.get() as { id: number }
+		).id;
+		d.close();
+		await page.goto(`${base}/read/${last}`);
+		await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
+		await enterOn(page, /^CONTENTS$/);
+		await expect(page.locator(`#entry-${last} .entry-btn`)).toBeFocused();
+		await page.keyboard.press('Escape');
+		await expect(page.locator(`#entry-${last}`)).toHaveCount(0);
+		await expect.poll(() => focusIn(page)).toBe('CONTENTS');
+	});
 });

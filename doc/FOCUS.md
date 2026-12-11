@@ -381,13 +381,23 @@ inside a reader whose chrome is up is a plain scope, the way it is on a tablet
 
 **Opened from a computer's keyboard, such a sheet still takes focus.** It is
 not a scope (the screen reads its own keys, Tab is not trapped), but when the
-last input was a key and the device is not a TV, `focusScope` hands focus to
-the sheet's first control as it opens and back to what opened it as it
-leaves, if focus was lost in the sheet or on the page (`handOff` in
-`layer.ts`). Without it the player's PLAYBACK and KEYS sheets and a reader's
-READING opened by Enter left focus on the bar, Tab walked the whole bar
-before reaching them, and closing one dropped focus to the page. A pointer's
-sheet, and a TV's, are as they were.
+last input was a key and the device is not a TV, `focusScope` hands it focus
+one frame after it opens, and back to what opened it as it leaves, if focus
+was lost in the sheet or on the page (`handOff` in `layer.ts`). Without it the
+player's PLAYBACK and KEYS sheets and a reader's READING opened by Enter left
+focus on the bar, Tab walked the whole bar before reaching them, and closing
+one dropped focus to the page. A pointer's sheet, and a TV's, are as they
+were. Where the focus goes follows the sheet, as a scope's start does:
+
+- **A sheet that has already placed focus keeps it.** The clip's NOTE sheet
+  in the player focuses its field as it mounts, so Enter on NOTE leaves the
+  field focused and the words typed land in it; the hand-off moves nothing,
+  and the field's save on leaving does not fire for nothing.
+- **Otherwise its declared start wins**: the `start` selectors it gave
+  `focusScope`, then its `data-focus-start`, then its first control. So a
+  reader's READING opens on the mode or layout in use, the text reader's
+  CONTENTS on the chapter being read, the player's PLAYBACK on its first
+  quality and KEYS on its first row, rather than each one's ✕.
 
 **Enter on a reader's control is the control's.** The readers read Enter
 themselves (a TV's OK brings the chrome), and on a computer the layer does
@@ -687,7 +697,14 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   and progress), h with a text reader's selection keeping it, focus
   unmoved, the root naming the letters its keydown reads, Enter on each
   reader's settings cell opening its sheet, and that sheet, opened by a key,
-  taking focus and giving it back to the cell.
+  taking focus on its declared start and giving it back to the cell; and
+  the text reader's CONTENTS, opened by a key, landing on the chapter being
+  read (the `start` it gives `focusScope`).
+- `tests/browse-player-clip.e2e.ts` (the `browse` project) has the hand-off's
+  case of a sheet that places its own focus: NOTE pressed by Enter keeps the
+  note field focused, nothing is saved before a word is typed, the letters
+  land in the field and none reaches the player, and Escape gives focus back
+  to NOTE.
   `tests/tv-highlights-manga.e2e.ts` has the TV's half: h on the image
   reader's HIGHLIGHT cell keeps the page and leaves focus there.
 - `tests/focus.e2e.ts`: keyboard only: an arrow starts focus and the mark is an
