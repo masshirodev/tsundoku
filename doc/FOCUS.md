@@ -166,16 +166,19 @@ letter from an arrow, because a letter has rules of its own:
   target is the page, outside every screen's root, so then any
   `data-focus-keeps` on the page counts. Two screens say it:
 
-  | Screen       | Keeps                         | When                                                                                        |
-  | ------------ | ----------------------------- | ------------------------------------------------------------------------------------------- |
-  | Image reader | H (keep the page)             | Not at the end, and with no lookup, page menu, highlight sheet, spread question or sheet up |
-  | Text reader  | H, N, L (keep, note, look up) | While a selection is up                                                                     |
+  | Screen       | Keeps                         | When                                                                                                                                                              |
+  | ------------ | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | Image reader | H (keep the page)             | Not at the end, and with no lookup, page menu, highlight sheet, spread question or sheet up                                                                       |
+  | Text reader  | H, N, L (keep, note, look up) | While a selection is up and nothing else has the keys (lookup, quote, image, sheet, CONTENTS); H N only where a span can be kept, L only where a pack looks it up |
 
-  The layer runs in a reader only where its root is not `data-focus-off`: on
-  a TV with the chrome (or the image reader's page menu or highlight sheet)
-  up, and at the end page. On a computer a reader's page never sees the layer
-  at all; the attribute is what keeps a keyboard's h on a TV's chrome the
-  reader's H (`tests/tv-highlights-manga.e2e.ts`).
+  A reader's root is `data-focus-off` except on a TV with the chrome (or the
+  image reader's page menu or highlight sheet) up, and at the end page. On a
+  computer the layer still runs when nothing has focus, because the key's
+  target is then the page itself, outside the opted-out root; it finds no
+  stop outside that root, so a letter moves nothing, and any
+  `data-focus-keeps` on the page counts besides (`keepsLetter` in `dom.ts`).
+  The attribute is what keeps a keyboard's h on a TV's chrome the reader's H
+  (`tests/tv-highlights-manga.e2e.ts`).
 
 - **A thing that keeps the arrow keeps the letter**, and does nothing with
   it: h and l on a slider or a `data-focus-adjust` row are left alone, never
@@ -375,6 +378,22 @@ A sheet inside an opted-out screen is left alone too, unless it forces the
 scope in (`use:focusScope={{ force: true }}`, the reader's page menu). A sheet
 inside a reader whose chrome is up is a plain scope, the way it is on a tablet
 (the reader's READING, the text reader's).
+
+**Opened from a computer's keyboard, such a sheet still takes focus.** It is
+not a scope (the screen reads its own keys, Tab is not trapped), but when the
+last input was a key and the device is not a TV, `focusScope` hands focus to
+the sheet's first control as it opens and back to what opened it as it
+leaves, if focus was lost in the sheet or on the page (`handOff` in
+`layer.ts`). Without it the player's PLAYBACK and KEYS sheets and a reader's
+READING opened by Enter left focus on the bar, Tab walked the whole bar
+before reaching them, and closing one dropped focus to the page. A pointer's
+sheet, and a TV's, are as they were.
+
+**Enter on a reader's control is the control's.** The readers read Enter
+themselves (a TV's OK brings the chrome), and on a computer the layer does
+not run under their root to take it first, so the readers leave Enter to a
+focused link, button or control (`takesEnter` in `dom.ts`); without that,
+Enter on a chrome cell reached by Tab did nothing.
 
 **A forced scope.** A dialog opened over a screen that reads its own keys can
 say `use:focusScope={{ force: true }}`: the reader's page menu is that. Force
@@ -601,7 +620,8 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   closes; SELECT, ticking tiles by Enter, and its ✕; search's box, results
   and SELECT; a series' bar, panel, MORE ↓ (it becomes LESS ↑ and keeps
   focus), its tags (under MORE), its chapter rows and page cells; a
-  reader's controls (Escape brings them, then Tab walks them); SETTINGS'
+  reader's controls (Escape brings them, then Tab walks them, Enter presses
+  them, and their sheets take focus and give it back); SETTINGS'
   groups by Tab; browse's tiles and its FILTER link. Nothing in the app shows
   a control only on hover (`:hover` is a colour, but the player's volume
   slider, which ↑ ↓ and M set from the keyboard anyway); nothing is
@@ -618,9 +638,30 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   sidebar's TSUNDOKU link: HELP, `/links`, DOWNLOADS, GET STARTED, IMPORT,
   HISTORY, SETTINGS, BROWSE, a source and its preview. ↓ then walks the
   sidebar and → enters the page. Filed as a card.
-- **Not walked live.** The player: the shared seed has no anime. On a
+- **The player** (walked in the `browse` world, which plays an anime). On a
   computer it is `data-focus-off` throughout and reads its own keys (the
-  KEYS sheet lists them); by its markup its bar's cells are buttons.
+  KEYS sheet lists them). Tab walks its bar: ▶❚❚, the previous episode, VOL,
+  Mark in, the playback cell, PiP, ? KEYS, the next episode, and the
+  position slider and FULL SCREEN above. Enter on the playback cell opens
+  PLAYBACK with focus in it; Tab walks quality, servers, subtitles, the
+  Look cell, speed, dim and ALL SETTINGS; Enter on Look opens SUBTITLES ›
+  LOOK on its first control, whose arrows are its own (`lookKeys`); Escape
+  goes back to the Look cell, then closes the sheet onto the playback cell.
+  `?` (or Enter on ? KEYS) opens KEYS with focus in it, and Escape gives
+  focus back. The end card's STAY and PLAY NOW → are Tab stops; after STAY
+  focus is on the page, where the player's own keys work (the picture keeps
+  them, as on a TV with the bar hidden). The volume slider is the pointer's;
+  ↑ ↓ and M set the volume from anywhere.
+- **The text reader** (in a world of its own). Focus is on the page as it
+  opens and Tab reaches nothing while the chrome is hidden; Escape brings
+  it, and Tab walks ← to the series, FAV, the page slider, CONTENTS, READING,
+  the next chapter and FULL SCREEN. READING and CONTENTS open by Enter with
+  focus in them and give it back on Escape. The end page, reached by
+  PageDown alone, is walked by ↓ (the rating, the switch, DELETE, ← SERIES)
+  and by Tab.
+- **Not trapped.** Tab is not held inside a sheet of an opted-out screen (it
+  is not a scope): past its last control it goes on to the page behind the
+  scrim.
 
 ## Tests
 
@@ -642,8 +683,11 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   first letter on a screen putting focus on its start; Shift+H and H moving
   nothing where h does; j and k down and up a series screen from ▶ CONTINUE,
   step for step with ↓ ↑; letters typed into search staying in the box, and
-  h j k l on the results; and h with a text reader's selection keeping it,
-  focus unmoved (a world of its own: it keeps a highlight).
+  h j k l on the results; and, in a world of its own (it keeps a highlight
+  and progress), h with a text reader's selection keeping it, focus
+  unmoved, the root naming the letters its keydown reads, Enter on each
+  reader's settings cell opening its sheet, and that sheet, opened by a key,
+  taking focus and giving it back to the cell.
   `tests/tv-highlights-manga.e2e.ts` has the TV's half: h on the image
   reader's HIGHLIGHT cell keeps the page and leaves focus there.
 - `tests/focus.e2e.ts`: keyboard only: an arrow starts focus and the mark is an
