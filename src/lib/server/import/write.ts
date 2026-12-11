@@ -9,7 +9,7 @@ import type { PlannedEntry, PlannedSeries } from '../../import/plan.ts';
 import { adoptFolder, adoptFormer, adoptNamed, folderSourceId, type Dropped } from './fold.ts';
 import { hideIfAddedHidden, sourceFlags } from '../engine/source-flags.ts';
 import { sourceKindOfKey } from '../engine/source-kind.ts';
-import { buriedTest, lift } from '../tombstones.ts';
+import { buriedTest, lift, scopeOf } from '../tombstones.ts';
 
 /**
  * The one writer every importer uses (doc/IMPORT-MIHON.md, doc/IMPORT-HENTOID.md):
@@ -152,13 +152,18 @@ export function writeSeries(
 	const asked = opts.asked !== undefined;
 	if (opts.asked === 'add')
 		return db.transaction((): WriteResult => {
-			lift(db, [s.originKey, ...s.entries.map((e) => e.sourceUrl)]);
+			// At this plan's own source and at no source's, never a mirror's: a
+			// delete there stays.
+			lift(db, [s.originKey, ...s.entries.map((e) => e.sourceUrl)], scopeOf(s.originKey));
 			// Lifted: the rest is a write past no tombstones, as `browse`'s is.
 			return writeSeries(s, { ...opts, asked: 'browse' }, db);
 		})();
 	// Deleted by the reader (doc/DELETING.md): passed by, and so are its deleted
-	// chapters or books, however many backups and devices still carry them.
-	const gone = asked ? () => false : buriedTest(db);
+	// chapters or books, however many backups and devices still carry them. A
+	// chapter is gone for this plan when it was deleted at this plan's source,
+	// or at no source in particular; a plan whose key names no source (a
+	// folder) passes by a chapter deleted at any (tombstones.ts).
+	const gone = asked ? () => false : buriedTest(db, s.originKey);
 	if (gone(s.originKey)) return { created: false, entriesAdded: 0, filesAttached: 0 };
 	if (s.entries.some((e) => gone(e.sourceUrl))) {
 		s = { ...s, entries: s.entries.filter((e) => !gone(e.sourceUrl)) };

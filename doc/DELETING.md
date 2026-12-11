@@ -72,6 +72,48 @@ A hidden series is only deleted with reveal on, as it's only seen then.
    isn't buried: it isn't gone. Only an ADD the reader presses lifts one
    ("Adding it back", below).
 
+   **A chapter's tombstone names the source it was deleted at** (migration
+   90: `tombstones` is `(key, scope)`). Two sources that serve one site
+   (mirrors, two extensions of the same site) list the same chapter paths, so
+   a bare URL deleted at one would keep the same chapters from ever arriving
+   or refreshing at the other. The series' own key, and each grouped book's
+   own key, are buried at scope `''`: they name their source themselves. Each
+   chapter's or book's URL is buried at its series' source (`scopeOf`,
+   `tombstones.ts`): `mihon:<source>`, `aniyomi:<source>` or
+   `lnreader:<plugin>`, and at the source of every other key the series is
+   found by (its seasons' keys, the keys a MOVE left). A series whose key
+   names no source (a Mihon download folder's `mihon-dir:`, a folder, an
+   EPUB, a Hentoid gallery, a server's or a cloud's book, or no key) buries
+   its URLs at `''`, gone at every source, as before. `deleteBook` buries the
+   book's URL the same way, at its series' sources and its own key's.
+
+   Whether a URL is gone depends on the plan that brings it (`buriedTest`
+   with the plan's key, in `writeSeries`):
+
+   | The plan's key                                                    | A URL is gone when it is buried at                                     |
+   | ----------------------------------------------------------------- | ---------------------------------------------------------------------- |
+   | `mihon:<source>:…` (a backup, BROWSE, FOLLOW)                     | `''`, or that source: a mirror's delete does not reach it              |
+   | `aniyomi:<source>:…`, a season's key in a merged show included    | `''`, or that source (a season of the same source's series is covered) |
+   | `lnreader:<plugin>:…`                                             | `''`, or that plugin                                                   |
+   | a MOVE's former key (`series_former_keys`)                        | `''`, or its source: the delete buried at the former keys' sources too |
+   | `mihon-dir:` (a download folder before the backup knows it)       | any scope: a folder can be no mirror, and the phone still has the book |
+   | `epub:`, `hentoid:`, `hentoid-dir:`, `folder:`, `opds:`, `cloud:` | any scope, as above                                                    |
+
+   A series' key is always at `''`, so a plan whose own key was deleted is
+   passed by whatever its source.
+
+   **Migration 90 attributes what was already buried.** Nothing recorded
+   which series a URL was buried for, but a series delete wrote its key and
+   its URLs in one call, with one title and one time. So each URL row goes to
+   the source of every row with the same `title` and `deleted_at` whose key
+   names a source (a series' key or a grouped book's own key, which stay at
+   `''`); two such rows (a bulk delete of two same-titled series at two
+   mirrors) give it both. **A URL with none stays at `''`**, gone at every
+   source as before: every book deleted alone without an own key that names
+   a source (`deleteBook` wrote no series key, so nothing names its series),
+   every series whose key named no source, and any row whose partner key is
+   not there. A URL's `''` row is removed only once it has a source.
+
 4. **Highlights are kept** ([`HIGHLIGHTS.md`](HIGHLIGHTS.md)). A series or a
    book with highlights says so in its confirmation, **14 HIGHLIGHTS ARE
    KEPT**, with **DELETE THEM TOO** as a switch under it, off. Kept, they stay
@@ -98,17 +140,18 @@ it from the device again, if the device still has it.
 there so that a scan, a sync or a backup restore never brings back what the
 reader deleted; pressing ADD on its source's preview is the reader changing
 their mind, so it lifts them, and only those it needs: the series' origin key
-and the source URLs of the chapters it brings (`writeSeries`' `tombstones:
-'lift'`, in the write's own transaction; `src/lib/server/tombstones.ts`).
-Every other deleted series and book stays buried, and so do the deleted
-series' keys at any other source.
+and the source URLs of the chapters it brings, at scope `''` and at its own
+source, never at another source's (`writeSeries`' `asked: 'add'`, in the
+write's own transaction; `src/lib/server/tombstones.ts`). Every other deleted
+series and book stays buried, and so do the deleted series' keys and
+chapters at any other source.
 
-| What                                                                         | The tombstones                                                                                                 |
-| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| A scan, a sync, a Mihon backup restore, FOLLOW                               | Honoured: the series is passed by, and so is a deleted chapter or book in a series that stayed.                |
-| + ADD TO LIBRARY on a preview (a source's, an OPDS server's), a BROWSE press | Lifted for that series and its chapters; it is written whole.                                                  |
-| A chapter read online from the preview, without ADD (OPDS's READ)            | Passed, not lifted: the browsing record is written whole, and a scan still passes the series by until its ADD. |
-| ADD on that browsing record (`keepOrPromote`)                                | Lifted for the record's key, its chapters' URLs and its grouped books' own keys (`liftSeries`).                |
+| What                                                                         | The tombstones                                                                                                     |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| A scan, a sync, a Mihon backup restore, FOLLOW                               | Honoured: the series is passed by, and so is a deleted chapter or book in a series that stayed.                    |
+| + ADD TO LIBRARY on a preview (a source's, an OPDS server's), a BROWSE press | Lifted for that series and its chapters; it is written whole.                                                      |
+| A chapter read online from the preview, without ADD (OPDS's READ)            | Passed, not lifted: the browsing record is written whole, and a scan still passes the series by until its ADD.     |
+| ADD on that browsing record (`keepOrPromote`)                                | Lifted for the record's key, its chapters' URLs and its grouped books' own keys, at its own source (`liftSeries`). |
 
 It comes back as a first ADD makes a series: every chapter NOT DOWNLOADED, unread,
 unrated, on no shelf, in no Work. A delete keeps none of that (above, "What a
@@ -118,13 +161,14 @@ re-add does ([`HIGHLIGHTS.md`](HIGHLIGHTS.md)). UNDO right after that ADD
 deletes it without a tombstone, as any UNDO of an ADD does, so it can be added
 again.
 
-A chapter's tombstone is its bare source URL, which two sources serving the same
-site (mirrors) share. Deleting at one buried the chapters' URLs at both, so
-adding the series from the other was refused as `its chapters are already in
-another series here` though no series held them: that was the owner's walk
-that found this. ADD now lifts those URLs too, and the first source's series
-key stays buried: an ADD lifts no other series' key, at its own source or
-another. An ADD is also found by its key alone, so chapters another live
+A chapter's tombstone was once its bare source URL, which two sources serving
+the same site (mirrors) share. Deleting at one buried the chapters' URLs at
+both, so adding the series from the other was refused as `its chapters are
+already in another series here` though no series held them: that was the
+owner's walk that found this. ADD lifts its own URLs, and a scan or restore at
+the mirror brings its chapters since migration 90 (scopes, above); the first
+source's series key and chapters stay buried: an ADD lifts no other series'
+key, at its own source or another, and no other source's chapters. An ADD is also found by its key alone, so chapters another live
 series holds are no refusal either ([`BROWSE.md`](BROWSE.md), "One series per
 source"): neither refusal is left.
 

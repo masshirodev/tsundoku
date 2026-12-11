@@ -135,3 +135,200 @@ describe('deleting one book of a series of books', () => {
 		expect(hentoid).toBeTruthy();
 	});
 });
+
+/**
+ * Two sources that serve one site (mirrors, two extensions of the same site)
+ * list the same chapter paths. A delete at one keeps its chapters gone there,
+ * and only there: the mirror's series still scans and restores in full
+ * (doc/DELETING.md, "A tombstone keeps it gone"). Plans come from the
+ * importer's own planner, as a backup restore writes them; a source that
+ * stores its chapters' whole addresses is the shape a ComicInfo `Web` shares.
+ */
+const { writeSeries, ensureRoot } = await import('$lib/server/import/write');
+const { planMihon } = await import('$lib/import/mihon-plan');
+
+describe('a delete at one source, and its mirror', () => {
+	const ONE = '7100000000000000001';
+	const TWO = '7100000000000000002';
+	const T = 1_800_000_500_000;
+	const root = ensureRoot(db, 'Mirrors', join(library, 'mirrors'), false);
+	const url = (slug: string, n: number) => `https://mirror.example/chapters/${slug}-${n}`;
+	const chapter = (slug: string, n: number, at: number, read: boolean) => ({
+		url: url(slug, n),
+		name: `Chapter ${n}`,
+		scanlator: '',
+		read,
+		bookmark: false,
+		lastPageRead: 0,
+		dateFetch: at,
+		dateUpload: at,
+		number: n,
+		sourceOrder: 3 - n
+	});
+	/** One source's backup entry for the series, `n` chapters long, read through or not. */
+	const backupPlan = (source: string, slug: string, n: number, read = false, at = T) =>
+		planMihon(
+			{
+				manga: [
+					{
+						source,
+						url: `/series/${slug}`,
+						title: `Mirrored ${slug}`,
+						artist: '',
+						author: '',
+						description: '',
+						genres: [],
+						status: 1,
+						thumbnailUrl: '',
+						dateAdded: null,
+						viewer: 0,
+						chapters: Array.from({ length: n }, (_, i) => chapter(slug, i + 1, at, read)),
+						categories: [],
+						favorite: true,
+						history: [],
+						trackers: []
+					}
+				],
+				categories: [],
+				sources: new Map([[source, 'Mirror']])
+			},
+			[],
+			at
+		).series[0];
+	/** A scan or a restore: the importer's write, tombstones honoured. */
+	const write = (plan: ReturnType<typeof backupPlan>) =>
+		writeSeries(plan, { rootId: root, jobId: null, now: T });
+	/**
+	 * ADD TO LIBRARY at that source: found by its key alone, so the same paths at
+	 * two sources are two series (doc/BROWSE.md, "One series per source"). A
+	 * scan finds a series by the chapter URLs it holds too, so only ADD makes a
+	 * mirror's series beside the first: the owner's two series came that way.
+	 */
+	const add = (plan: ReturnType<typeof backupPlan>) =>
+		writeSeries(plan, { rootId: root, jobId: null, now: T, asked: 'add' });
+	const keyAt = (source: string, slug: string) => `mihon:${source}:/series/${slug}`;
+	const seriesAt = (key: string) =>
+		(
+			db.prepare(`SELECT id FROM series WHERE origin_key = ?`).get(key) as
+				{ id: number } | undefined
+		)?.id;
+	const urlsOf = (id: number) =>
+		(
+			db
+				.prepare(`SELECT source_url AS u FROM entries WHERE series_id = ? ORDER BY position`)
+				.all(id) as { u: string }[]
+		).map((r) => r.u);
+	const scopes = (key: string) =>
+		(
+			db.prepare(`SELECT scope FROM tombstones WHERE key = ? ORDER BY scope`).all(key) as {
+				scope: string;
+			}[]
+		).map((r) => r.scope);
+
+	it('buries the chapters at their own source, and the mirror’s scan brings its own in full', async () => {
+		add(backupPlan(ONE, 'pair', 2));
+		add(backupPlan(TWO, 'pair', 2));
+		const one = seriesAt(keyAt(ONE, 'pair'))!;
+		const two = seriesAt(keyAt(TWO, 'pair'))!;
+		expect(urlsOf(two)).toEqual([url('pair', 1), url('pair', 2)]);
+
+		await deleteSeries([one], false, T + 1);
+		// The series' key names its source; its chapters' URLs are kept gone there.
+		expect(scopes(keyAt(ONE, 'pair'))).toEqual(['']);
+		expect(scopes(url('pair', 1))).toEqual([`mihon:${ONE}`]);
+
+		// A restore of the mirror, read through on the phone and a chapter longer:
+		// the new chapter arrives, and those it had are refreshed (read), not passed by.
+		const r = write(backupPlan(TWO, 'pair', 3, true));
+		expect(r).toMatchObject({ created: false, entriesAdded: 1 });
+		expect(urlsOf(two)).toEqual([url('pair', 1), url('pair', 2), url('pair', 3)]);
+		expect(
+			db
+				.prepare(`SELECT COUNT(*) AS n FROM entries WHERE series_id = ? AND read_at IS NULL`)
+				.get(two)
+		).toEqual({ n: 0 });
+
+		// The same restore of the deleted one's still passes it by, chapters and all.
+		expect(write(backupPlan(ONE, 'pair', 3))).toMatchObject({ created: false, entriesAdded: 0 });
+		expect(seriesAt(keyAt(ONE, 'pair'))).toBeUndefined();
+	});
+
+	it('a mirror deleted too, at the same moment, keeps the chapters gone at both', async () => {
+		add(backupPlan(ONE, 'both', 2));
+		add(backupPlan(TWO, 'both', 2));
+		await deleteSeries(
+			[seriesAt(keyAt(ONE, 'both'))!, seriesAt(keyAt(TWO, 'both'))!],
+			false,
+			T + 2
+		);
+		expect(scopes(url('both', 1))).toEqual([`mihon:${ONE}`, `mihon:${TWO}`]);
+		for (const s of [ONE, TWO]) {
+			expect(write(backupPlan(s, 'both', 2))).toMatchObject({ entriesAdded: 0 });
+			expect(seriesAt(keyAt(s, 'both'))).toBeUndefined();
+		}
+	});
+
+	it('a folder rescanning what a source’s series was deleted with still passes every chapter by', async () => {
+		add(backupPlan(ONE, 'folded', 2));
+		await deleteSeries([seriesAt(keyAt(ONE, 'folded'))!], false, T + 3);
+		// The phone's download folder for it, named by its ComicInfo before any backup
+		// knows it: a `mihon-dir:` key names no source, so it can be no mirror.
+		const info = (n: number) => ({
+			title: `Chapter ${n}`,
+			series: 'Mirrored folded',
+			number: n,
+			summary: '',
+			writer: '',
+			penciller: '',
+			translator: '',
+			genres: [],
+			web: [url('folded', n)],
+			status: '',
+			categories: [],
+			source: 'Mirror'
+		});
+		const folder = planMihon(
+			null,
+			[
+				{
+					sourceDir: 'Mirror (EN)',
+					dir: 'Mirrored folded',
+					path: join(library, 'mirrors', 'Mirror (EN)', 'Mirrored folded'),
+					chapters: [1, 2].map((n) => ({
+						file: `Chapter ${n}.cbz`,
+						bytes: 1,
+						pages: 1,
+						info: info(n)
+					}))
+				}
+			],
+			T
+		).series[0];
+		expect(folder.originKey).toBe('mihon-dir:Mirror (EN)/Mirrored folded');
+		expect(folder.entries.map((e) => e.sourceUrl)).toEqual([url('folded', 1), url('folded', 2)]);
+		expect(write(folder)).toMatchObject({ created: false, entriesAdded: 0 });
+		expect(seriesAt(folder.originKey)).toBeUndefined();
+	});
+
+	it('a book deleted alone is buried at its series’ source, and its mirror’s copy still arrives', async () => {
+		add(backupPlan(ONE, 'single', 2));
+		add(backupPlan(TWO, 'single', 2));
+		const one = seriesAt(keyAt(ONE, 'single'))!;
+		const first = (
+			db
+				.prepare(`SELECT id FROM entries WHERE series_id = ? ORDER BY position LIMIT 1`)
+				.get(one) as { id: number }
+		).id;
+		await deleteBook(one, first, false, T + 4);
+		expect(scopes(url('single', 1))).toEqual([`mihon:${ONE}`]);
+		const two = seriesAt(keyAt(TWO, 'single'))!;
+		db.prepare(`DELETE FROM entries WHERE series_id = ? AND source_url = ?`).run(
+			two,
+			url('single', 1)
+		);
+		expect(write(backupPlan(TWO, 'single', 2))).toMatchObject({ entriesAdded: 1 });
+		// At its own source it stays gone.
+		expect(write(backupPlan(ONE, 'single', 2))).toMatchObject({ entriesAdded: 0 });
+		expect(urlsOf(one)).toEqual([url('single', 2)]);
+	});
+});

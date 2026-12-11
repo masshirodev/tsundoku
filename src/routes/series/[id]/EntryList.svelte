@@ -51,6 +51,7 @@
 		downloads = null,
 		canDownload = false,
 		readOnline = false,
+		notYet = [],
 		otherForms = null,
 		ongroup
 	}: {
@@ -94,6 +95,11 @@
 		 * a ↓ cell of its own at the end of the row.
 		 */
 		readOnline?: boolean;
+		/**
+		 * A server's books in no format tsundoku reads yet (doc/OPDS.md, "In the
+		 * library"): listed, saying NOT READ YET in ink, and opening nothing.
+		 */
+		notYet?: number[];
 	} = $props();
 
 	const sheet = $derived(onclose !== undefined);
@@ -393,8 +399,10 @@
 					{@const e = row.entry}
 					{@const on = selected.has(e.id)}
 					{@const dl = withLive(downloads?.get(e.id))}
-					{@const act = !selecting && canDownload && !e.available ? rowAction(dl) : null}
-					{@const online = readOnline && !e.available}
+					<!-- A server's book in a format not read here yet: nothing to read or fetch. -->
+					{@const later = !e.available && notYet.includes(e.id)}
+					{@const act = !selecting && canDownload && !e.available && !later ? rowAction(dl) : null}
+					{@const online = readOnline && !e.available && !later}
 					<!-- Offline, a chapter read online can't open: ○ ONLINE ONLY. -->
 					{@const opens = selecting || e.available || (online && offline.online)}
 					<!-- Read online, the row reads and the ↓ cell downloads; otherwise a tap on a
@@ -404,7 +412,8 @@
 						id="entry-{e.id}"
 						class="entry {row.state} {dl ? `dl-${dl.kind}` : ''}"
 						class:under-head={underHead.has(String(e.id))}
-						class:missing={!e.available && !(online && offline.online)}
+						class:missing={!e.available && !(online && offline.online) && !later}
+						class:not-yet={later}
 						class:online-only={online && !offline.online}
 						class:matter={!!e.matter}
 						class:selected={selecting && on}
@@ -451,6 +460,9 @@
 								{#if e.originSource}
 									<!-- A chapter kept from the source the series left (doc/MOVE.md). -->
 									<span class="src">{e.originSource.toUpperCase()}</span>
+								{:else if later}
+									<span class="long">NOT READ YET</span>
+									<span class="short">NOT READ YET</span>
 								{:else}
 									<span class="long"
 										>{downloadStatus(dl) ??
@@ -970,6 +982,10 @@
 	}
 	.entry.progress .status {
 		color: var(--accent);
+	}
+	/* NOT READ YET in ink, as the server's own page says it: listed, never missing. */
+	.entry.not-yet .status {
+		color: var(--text-1);
 	}
 	/* A chapter kept from the source the series left (doc/MOVE.md; the design's
 	   22px `.src` cell), its own box in the status column. */

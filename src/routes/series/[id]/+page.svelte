@@ -87,6 +87,7 @@
 		continueAction,
 		fileMeta,
 		isBookSeries,
+		notReadYet,
 		rangeBetween,
 		formatBytes,
 		type SeriesEntry
@@ -366,8 +367,15 @@
 		await goto(resolve('/read/[entry]/download', { entry: String(id) }));
 	}
 
+	/** A server's books not read here yet; a page held from before the field has none. */
+	const notYet = $derived(data.opds?.notYet ?? []);
+	/** The bar's ▶ refuses what the panel's CTA refuses (`notReadYet`, one rule for both). */
+	const goNotYet = $derived(notReadYet(action.entry, notYet));
+
 	function onrow(e: SeriesEntry) {
-		// A tap on a chapter reads it; while selecting, it selects.
+		// A tap on a chapter reads it; while selecting, it selects. A server's
+		// book in a format not read here yet opens nothing.
+		if (!selecting && !e.available && notYet.includes(e.id)) return;
 		if (!selecting && !e.available && data.opds?.files.includes(e.id))
 			return void keepThenOpen(e.id);
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- readHref() resolves
@@ -946,11 +954,15 @@
 			<!-- eslint-disable svelte/no-navigation-without-resolve -- readHref() resolves -->
 			<a
 				class="cell go"
-				href={action.entry ? readHref(action.entry.id) : undefined}
+				class:not-yet={goNotYet}
+				href={action.entry && !goNotYet ? readHref(action.entry.id) : undefined}
+				aria-disabled={goNotYet || undefined}
+				tabindex={goNotYet ? 0 : undefined}
 				data-focus-mark="in"
 				data-focus-id="series-continue"
 				data-focus-start="true"
-				>{quiet ? '↺' : '▶'} {quiet ? 'READ AGAIN' : action.short || action.label}</a
+				>{quiet ? '↺' : '▶'}
+				{quiet ? 'READ AGAIN' : goNotYet ? 'NOT READ YET' : action.short || action.label}</a
 			>
 			<!-- eslint-enable svelte/no-navigation-without-resolve -->
 			<NavLine />
@@ -1223,6 +1235,7 @@
 					ringDownload={ring === 'download'}
 					highlights={data.highlights}
 					readOnline={!!dlStates && offline.online}
+					{notYet}
 					shelves={data.shelves}
 					cached={cachedCount}
 					kept={keptHere?.kept ?? 0}
@@ -1344,6 +1357,7 @@
 					downloads={dlStates}
 					{canDownload}
 					readOnline={!!dlStates || !!data.opds?.server}
+					{notYet}
 					otherForms={data.otherForms?.rows ?? null}
 					ongroup={(b) => (groupingForm = b)}
 				/>
@@ -1870,6 +1884,10 @@
 	}
 	.bar.compact .go {
 		display: flex;
+	}
+	/* A NOT READ YET book: dimmed and inert, as the panel's CTA is for it. */
+	.go.not-yet {
+		opacity: 0.4;
 	}
 	.bar.compact .back-label {
 		display: none;

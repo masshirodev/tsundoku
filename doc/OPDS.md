@@ -124,6 +124,7 @@ The library's series page (`/series/<id>`) treats a server's series as read from
 
 - Its rows without a file say ONLINE, and a tap reads them from the server.
 - A book sent whole is the exception: a tap on its row starts its download and opens 00 — DOWNLOADING THE FILE.
+- A book nothing here reads yet (an EPUB, or a CBR or PDF the server sends only whole) says **NOT READ YET** in ink, as the server's own page does: listed, never dimmed as missing, with no ↓, and a tap opens nothing (in SELECT it still selects, so DELETE and the rest reach it). The verdict is the server's own (`readWayOf`, `howRead`), carried as `LibraryOpds.notYet`, the books whose way is none and that are not kept; a kept one is a file like any other. When ▶ START or CONTINUE lands on such a book, the cell names it (`… · NOT READ YET`) and opens nothing, as NO FILE does, rather than skip to a later book. The top bar's ▶, drawn once that cell has scrolled away, does the same (`▶ NOT READ YET`, dimmed, no link): both cells ask one rule, `notReadYet` in `src/lib/library/series.ts`, so they cannot disagree. A page held from before `notYet` (a device's copy, the service worker's) reads it as empty and draws those rows as it used to.
 - A line above the list says READ FROM <server>, how many books are kept offline out of how many, and offers KEEP OFFLINE.
 - When the server has been removed with its series kept, the line says so; what is kept still reads.
 
@@ -169,7 +170,7 @@ Where the boards and the repository disagree, the repository wins. These are the
 - **BROWSE stays engine-only.** A build without the engine still 404s on BROWSE, as it did. The server pages don't depend on the engine and can be reached from SETTINGS and GET STARTED.
 - **GET THE FETCHER → links to nothing new.** There is no install page in the repo to link to, so the band only says the fetcher is missing.
 - **The ADDED band sits on the server's series page,** not on the library's: ADD keeps the reader where they were, with OPEN →.
-- **A library series' rows say ONLINE, not "ON <server>".** The row and its words are the series page's shared EntryList's, used by sources too. The server's name is on the READ FROM line above the list.
+- **A library series' readable rows say ONLINE, not "ON <server>".** The row and its words are the series page's shared EntryList's, used by sources too. The server's name is on the READ FROM line above the list.
 - **YOUR SERVERS is always drawn** and renumbers BROWSE's sections (PINNED is 02, RECENT and the kinds after it). The BROWSE and TV specs that named a section by number were updated.
 - **The download page is `/read/<entry>/download`,** beside the reader it opens into, rather than a sheet over the series page. It survives a reload, and the reader's dark tokens are pinned on it as on the reader.
 - **FOUND doesn't count BOOKS.** A catalog's root says how many libraries and series it has, at most. Counting books would mean walking every series.
@@ -180,7 +181,6 @@ Where the boards and the repository disagree, the repository wins. These are the
 - **The web edition's own end-to-end walk** (ALLOW through the development fetcher, then the sign-in, with the fake server) is not written. The fetcher's Authorization pass-through is tested in `fetcher/test/browsers.e2e.ts`, and the screens are tested in the self-hosted build (`tests/browse-opds.e2e.ts`). See "Tests".
 - **EPUB from a server** (see Departures).
 - **A book from a 1.2 list opens as a series of one.** Only Komga's OPDS 2.0 feed links a book to its series (`metadata.belongsTo.series`). Komga's 1.2 lists (On Deck, Keep Reading, Latest books) and Kavita's chapter entries carry no series link: the series is only in Komga's title (`<series> <n>: <title>`). Calibre-Web puts it only in the entry's content (`SERIES: <name> [<index>]`). A tile from such a list opens a page holding that one book. Reading the series from the title or content text would join them, which is left for a follow-up. Kavita's own lists are of series, so they are not affected.
-- **A book listed NOT READ YET still says ONLINE on the library's series page.** The page's rows take one READ ONLINE answer for the whole series, as a source's do, so a CBR or PDF a server sends only whole is drawn as ONLINE there, and opening it fails. The server's own series page lists it correctly as NOT READ YET. A per-row answer needs a change to the shared entry list.
 - **GET STARTED's block has no end-to-end test of its own.** Its facts are tested (`tests/opds-flow-db.spec.ts`, `tests/start-domain.spec.ts`) and its way back (`?from=start` returns to `/start`) is walked in `tests/browse-opds.e2e.ts`.
 - **Progress sync back to the server** (card c1229) and **joining editions** (card c1228), by the owner's answer 4.
 

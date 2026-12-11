@@ -242,7 +242,7 @@ test('in the library: READ FROM the server, its rows read online, and KEEP OFFLI
 	await expect(page.locator('.entry', { hasText: 'ONLINE' })).toHaveCount(0);
 });
 
-test('a book sent whole, from the library’s series page: its row downloads it, then the reader opens', async ({
+test('a book sent whole, from the library’s series page: its row downloads it, then the reader opens, and one read nowhere yet says NOT READ YET', async ({
 	page
 }) => {
 	await page.goto('/browse/server/add?from=start');
@@ -263,11 +263,92 @@ test('a book sent whole, from the library’s series page: its row downloads it,
 	// the server again brought it back as one, not into the library.
 	await page.getByRole('button', { name: '+ ADD TO LIBRARY' }).click();
 	await page.getByRole('link', { name: 'IN LIBRARY →' }).click();
+	await expect(page).toHaveURL(/\/series\/\d+$/);
+	// Vol. 2 is a CBR the server sends whole: nothing here reads it yet. Its row
+	// says so in ink, as the server's own page does, offers no ↓ and opens nothing.
+	const later = page.locator('.entry', { hasText: /Vol\. 2\b/ });
+	await expect(later.locator('.status')).toHaveText(/NOT READ YET/);
+	await expect(later).not.toContainText('ONLINE');
+	await expect(later.locator('button.dl-cell')).toHaveCount(0);
+	await expect(later.locator('.entry-btn')).toHaveAttribute('aria-disabled', 'true');
+	// In ink, not the accent and not dimmed: the colour a probe in --text-1 takes.
+	const [ink, drawn] = await later.locator('.status').evaluate((n) => {
+		const probe = document.createElement('span');
+		probe.style.color = 'var(--text-1)';
+		n.append(probe);
+		const out = [getComputedStyle(probe).color, getComputedStyle(n).color];
+		probe.remove();
+		return out;
+	});
+	expect(drawn).toBe(ink);
+	const here = page.url();
+	const asked: string[] = [];
+	page.on('request', (r) => {
+		if (new URL(r.url()).pathname.startsWith('/read/')) asked.push(r.url());
+	});
+	await later.locator('.entry-btn').click({ force: true });
+	await page.waitForLoadState('networkidle');
+	expect(asked).toEqual([]);
+	expect(page.url()).toBe(here);
 	await page
 		.locator('.entry', { hasText: /Vol\. 1\b/ })
 		.locator('.entry-btn')
 		.click();
 	await expect(page).toHaveURL(/\/read\/\d+(\/download)?$/);
+	// The watch above sees a row that does open: its silence on Vol. 2 meant something.
+	expect(asked.length).toBeGreaterThan(0);
 	await expect(page).toHaveURL(/\/read\/\d+$/, { timeout: 15_000 });
 	await expect(page.locator('img').first()).toBeVisible();
+});
+
+test('CONTINUE on a book read nowhere yet: the compact bar’s ▶ says NOT READ YET and opens nothing, as the panel’s cell does', async ({
+	page
+}) => {
+	await page.goto('/browse/server/add');
+	await page.getByLabel('ADDRESS').fill(`${hostOf(calibre)}/opds`);
+	await page.getByRole('button', { name: 'CHECK →' }).click();
+	await page.getByLabel('NAME', { exact: true }).fill(OPDS_USER);
+	await page.getByLabel('PASSWORD').fill(OPDS_PASSWORD);
+	await page.getByRole('button', { name: 'SIGN IN AND CHECK →' }).click();
+	await page.getByRole('button', { name: 'ADD THE SERVER →' }).click();
+	await page.getByRole('searchbox').fill('orchard');
+	await page.getByRole('searchbox').press('Enter');
+	await page.locator('a.row', { hasText: 'Quiet Orchard' }).click();
+	// The cases above read it, so it may be back as a browsing record or in already.
+	const add = page.getByRole('button', { name: '+ ADD TO LIBRARY' });
+	const inLibrary = page.getByRole('link', { name: 'IN LIBRARY →' });
+	await expect(add.or(inLibrary)).toBeVisible();
+	if (await add.isVisible()) await add.click();
+	await inLibrary.click();
+	await expect(page).toHaveURL(/\/series\/\d+$/);
+	// Vol. 1 read through: CONTINUE lands on Vol. 2, the CBR the server sends whole.
+	await page
+		.locator('.entry', { hasText: /Vol\. 1\b/ })
+		.locator('.entry-btn')
+		.click({ button: 'right' });
+	await expect(page.getByText(/MARKED READ THROUGH/)).toBeVisible();
+	const cta = page.locator('a.cta');
+	await expect(cta.locator('.short')).toHaveText('NOT READ YET');
+	await expect(cta).toHaveAttribute('aria-disabled', 'true');
+	await expect(cta).not.toHaveAttribute('href');
+	// Three books are less than a tall screen: a short one lets the cell scroll away.
+	await page.setViewportSize({ width: 800, height: 420 });
+	await page.locator('.entry').last().scrollIntoViewIfNeeded();
+	await page.mouse.wheel(0, 3000);
+	const bar = page.locator('header.bar');
+	await expect(bar).toHaveClass(/compact/);
+	const go = bar.locator('a.cell.go');
+	await expect(go).toBeVisible();
+	await expect(go).toHaveText(/^▶\s+NOT READ YET$/);
+	await expect(go).toHaveAttribute('aria-disabled', 'true');
+	await expect(go).not.toHaveAttribute('href');
+	const here = page.url();
+	const asked: string[] = [];
+	page.on('request', (r) => {
+		if (new URL(r.url()).pathname.startsWith('/read/')) asked.push(r.url());
+	});
+	await go.click();
+	await page.waitForLoadState('networkidle');
+	expect(asked).toEqual([]);
+	expect(page.url()).toBe(here);
 });

@@ -212,6 +212,9 @@ test.describe('on a phone', () => {
 		expect(await lines()).toBe(3);
 		const more = page.locator('.panel .about:visible .more');
 		await expect(more).toHaveText('MORE ↓');
+		// On a touch screen it is a hit target, not a line of 12px type.
+		if (await page.evaluate(() => matchMedia('(pointer: coarse)').matches))
+			expect((await more.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 		await expect(async () => {
 			await more.click();
 			await expect(more).toHaveText('LESS ↑', { timeout: 1_000 });
@@ -783,6 +786,99 @@ test.describe('every tag can be read and opened', () => {
 		expect(shape.language.lines).toBe(1);
 		// However long the namespace, the values keep one left edge.
 		expect(new Set(Object.values(shape).map((l) => l.vals)).size).toBe(1);
+	});
+
+	/**
+	 * The common namespaces a gallery's tags carry, each a word longer than
+	 * `language`. On a phone they used to break a letter short of their end
+	 * (`characte|r`), because the column was sized for the design's five.
+	 */
+	test('the common long namespaces stand whole, one line each, clear of their values', async ({
+		page
+	}) => {
+		const WORDS = ['character', 'publisher', 'cosplayer', 'translator'];
+		await visit(page, world.ids.missing);
+		await addTags(page, ['character:Aki', 'publisher:Bel', 'cosplayer:Cal', 'translator:Dee']);
+		// Past the cap whether or not the case before tagged this series: open the rest.
+		const more = row(page).locator('button.more');
+		if ((await more.textContent())?.includes('MORE')) await more.click();
+		await expect(more).toHaveText('LESS ↑');
+		for (const w of WORDS) await expect(lines(page).filter({ hasText: w })).toHaveCount(1);
+		const shape = await row(page).evaluate(
+			(n, words) =>
+				words.map((w) => {
+					const ns = [...n.querySelectorAll<HTMLElement>('.tag-line .ns')].find(
+						(e) => e.textContent === w
+					)!;
+					const text = document.createRange();
+					text.selectNodeContents(ns);
+					// The word's own width on one line, in the namespace's own type.
+					const probe = Object.assign(document.createElement('span'), { textContent: w });
+					probe.style.cssText = `position:absolute;white-space:nowrap;font:${getComputedStyle(ns).font};letter-spacing:${getComputedStyle(ns).letterSpacing}`;
+					document.body.append(probe);
+					const width = probe.getBoundingClientRect().width;
+					probe.remove();
+					return { w, lines: text.getClientRects().length, width, box: ns.clientWidth };
+				}),
+			WORDS
+		);
+		expect(shape.filter((s) => s.lines !== 1)).toEqual([]);
+		expect(await clipped(page)).toEqual([]);
+		// The narrowest phone the app is drawn for: the words stay whole, and the
+		// values keep a column of their own.
+		if ((page.viewportSize()?.width ?? 0) < 600) {
+			await page.setViewportSize({ width: 360, height: 780 });
+			const narrow = await row(page).evaluate((n) =>
+				[...n.querySelectorAll<HTMLElement>('.tag-line')].map((l) => {
+					const ns = l.querySelector<HTMLElement>('.ns')!;
+					const text = document.createRange();
+					text.selectNodeContents(ns);
+					return {
+						ns: ns.textContent!,
+						lines: text.getClientRects().length,
+						vals: l.querySelector<HTMLElement>('.vals')!.getBoundingClientRect().width
+					};
+				})
+			);
+			expect(narrow.filter((l) => WORDS.includes(l.ns) && l.lines !== 1)).toEqual([]);
+			// 97px there (113 with the old 56px column): never narrower than the namespaces'.
+			expect(Math.min(...narrow.map((l) => l.vals))).toBeGreaterThanOrEqual(80);
+			expect(await clipped(page)).toEqual([]);
+		}
+	});
+
+	/**
+	 * `+ N MORE ↓` is the only way to the tags past the cap, and it was one line
+	 * of 12px type tall. On a touch screen its box is a hit target's height,
+	 * with its text where it stood; the TV moves by focus and the desktop by a
+	 * fine pointer, so neither changes.
+	 */
+	test('on a touch screen, + N MORE ↓ is a hit target, its text still under the values', async ({
+		page
+	}) => {
+		await visit(page, world.ids.gallery);
+		test.skip(
+			!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)),
+			'a fine pointer keeps the line of type'
+		);
+		await addTags(page, ['circle:h', 'artist:i', 'language:j', 'source:k', 'zzz:l']);
+		const more = row(page).locator('button.more');
+		await expect(more).toHaveText(/MORE ↓$/);
+		const box = (await more.boundingBox())!;
+		expect(box.height).toBeGreaterThanOrEqual(44);
+		expect(box.width).toBeGreaterThanOrEqual(44);
+		const vals = (await row(page).locator('.vals').first().boundingBox())!;
+		expect(Math.abs(box.x - vals.x)).toBeLessThanOrEqual(1);
+		// A tap on the last tag's bottom edge, just above MORE, still opens that tag.
+		const last = row(page).locator('.tag-line').last().locator('a').last();
+		const name = (await last.textContent())!;
+		const at = (await last.boundingBox())!;
+		await last.click({ position: { x: 2, y: at.height - 1 } });
+		const sheet = page.getByRole('dialog', { name: `Look for ${name}` });
+		await expect(sheet).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(sheet).toBeHidden();
+		await expect(more).toHaveText(/MORE ↓$/);
 	});
 
 	test('no tags at all says NO TAGS', async ({ page }) => {

@@ -184,11 +184,16 @@ describe('ADD after DELETE', () => {
 	it('adds the same paths from another source after a delete at the first, which stays gone', async () => {
 		const id = await downloads.addToLibrary(idAt(A, 'mirrored'), NOW);
 		await deleteSeries([id], false, NOW);
-		// Its chapters' URLs were buried bare, so the mirror's ADD was refused
-		// as "already in another series" though no series held them.
+		// The same chapter URLs as the deleted series': the mirror's ADD is not
+		// refused as "already in another series", since no series holds them.
 		const there = await downloads.addToLibrary(idAt(B, 'mirrored'), NOW + 1);
 		expect(seriesAt(keyAt(B, 'mirrored'))!.id).toBe(there);
 		expect(chaptersOf(there)).toHaveLength(3);
+		// The mirror's ADD lifts its own source's tombstones, never the first's:
+		// its chapters stay gone at the first source.
+		expect(
+			db.prepare(`SELECT scope FROM tombstones WHERE key = ?`).all('/chapters/mirrored-1')
+		).toEqual([{ scope: `mihon:${A}` }]);
 		// The first source's series is still deleted: a scan of it passes by.
 		expect(buried(keyAt(A, 'mirrored'))).toBe(true);
 		expect(await rescan(A, 'mirrored')).toMatchObject({ created: false });
@@ -258,6 +263,22 @@ describe('ADD after DELETE', () => {
 		expect(seriesAt(keyAt(A, 'browsed'))!.in_library).toBe(1);
 		expect(buried(keyAt(A, 'browsed'))).toBe(false);
 		expect(buried('/chapters/browsed-1')).toBe(false);
+	});
+
+	it('ADD on a record read online lifts its own source’s chapters, not a deleted mirror’s', async () => {
+		const a = await downloads.addToLibrary(idAt(A, 'lift-here'), NOW);
+		const b = await downloads.addToLibrary(idAt(B, 'lift-here'), NOW);
+		await deleteSeries([a, b], false, NOW);
+		const scopes = () =>
+			db
+				.prepare(`SELECT scope FROM tombstones WHERE key = ? ORDER BY scope`)
+				.all('/chapters/lift-here-1');
+		expect(scopes()).toEqual([{ scope: `mihon:${A}` }, { scope: `mihon:${B}` }]);
+		const record = await downloads.addToLibrary(idAt(A, 'lift-here'), NOW + 1, true);
+		expect(await downloads.addToLibrary(idAt(A, 'lift-here'), NOW + 2)).toBe(record);
+		expect(scopes()).toEqual([{ scope: `mihon:${B}` }]);
+		expect(buried(keyAt(B, 'lift-here'))).toBe(true);
+		expect(await rescan(B, 'lift-here')).toMatchObject({ created: false });
 	});
 
 	it('brings back a part of a Work on its own: the Work keeps the others', async () => {
