@@ -2584,7 +2584,9 @@
 
 <!-- The opt-out is lifted on a TV while the page menu or a highlight's sheet is
      open: both are drawn inside the reader, and the focus layer counts
-     nothing under data-focus-off as a stop, so MENU's rows were never the pad's. -->
+     nothing under data-focus-off as a stop, so MENU's rows were never the pad's.
+     H is the reader's whenever its keydown reads it, so a keyboard's h on a TV's
+     chrome keeps the page rather than moving left (doc/FOCUS.md, "h j k l"). -->
 <div
 	class="reader"
 	class:vertical={mode === 'vertical'}
@@ -2592,6 +2594,7 @@
 	class:cursor-idle={idle}
 	bind:this={root}
 	data-focus-off={!atEnd && !(tvScreen.current && (chrome || menu || hlOpen)) ? '' : undefined}
+	data-focus-keeps={!atEnd && !(lookup || menu || hlOpen || choices || sheet) ? 'h' : undefined}
 >
 	{#if !data.manifest}
 		<div class="missing">

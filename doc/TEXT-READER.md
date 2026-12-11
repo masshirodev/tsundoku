@@ -501,7 +501,10 @@ position is unaffected by a mark on or off.
   else (no band, no toast: the stroke says so), and the marker takes the colour last
   chosen here. NOTE keeps it and opens its sheet on the note. H and N are the keys
   (shown on a mouse's bar), L is LOOK UP (the Japanese bar), Ctrl+C copies, Esc
-  clears; with nothing selected H does nothing and the arrows still turn.
+  clears; with nothing selected H does nothing and the arrows still turn. While a
+  selection is up H, N and L stay the reader's where the focus layer runs (a TV
+  with the controls up), never the layer's h and l for ← and →: the reader's root
+  says so with `data-focus-keeps` ([`FOCUS.md`](FOCUS.md), "h j k l").
 - **The bar** sits over the first selected line, below it near the page's top
   (`barPlace`), across the top of a vertical book. LOOK UP only where a pack answers;
   incognito leaves HIGHLIGHT and NOTE out and adds an INCOGNITO cell, and a browsing

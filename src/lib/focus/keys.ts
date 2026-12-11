@@ -142,3 +142,96 @@ export function arrowKept(chain: readonly SliderShape[], direction: Direction): 
 	const owner = chain.find(adjusts);
 	return owner ? sliderKeeps(owner, direction) : null;
 }
+
+// ---- h j k l -----------------------------------------------------------------
+
+/**
+ * A key held with Alt, Ctrl or Meta is the browser's or the system's, never
+ * the layer's: Ctrl+L is the address bar, Ctrl+H the history, Ctrl+K the
+ * search, Alt+← a history step. Shift is not in it: Shift+Tab is the layer's,
+ * and Shift+H is simply `H`, which no rule here reads.
+ */
+export function browserOwns(mods: {
+	altKey: boolean;
+	ctrlKey: boolean;
+	metaKey: boolean;
+}): boolean {
+	return mods.altKey || mods.ctrlKey || mods.metaKey;
+}
+
+const LETTERS: Readonly<Record<string, Direction>> = {
+	h: 'left',
+	j: 'down',
+	k: 'up',
+	l: 'right'
+};
+
+/**
+ * A keyboard's h j k l as ← ↓ ↑ → (doc/FOCUS.md, "h j k l"). Lower case only:
+ * Shift (or Caps Lock) gives `H`, which stays free for a screen to read. The
+ * key's value is read, not its position (`e.key`, never `e.code`), so on a
+ * Dvorak or AZERTY layout it is the key labelled h that goes left.
+ *
+ * Kept apart from `directionOf` on purpose: a letter has rules of its own (a
+ * text entry types it, a screen can keep it), so the layer must know which
+ * one it got.
+ */
+export function letterDirection(key: string): Direction | null {
+	return LETTERS[key] ?? null;
+}
+
+/** What a text entry is to a letter: read off the element by `dom.ts`. */
+export type EntryShape = {
+	/** The tag name, upper case as the DOM gives it. */
+	tag: string;
+	/** An `<input>`'s `type`, lower case; '' for anything else. */
+	type: string;
+	/** `isContentEditable`. */
+	editable: boolean;
+};
+
+/**
+ * The input types that take no typed text, so a letter on one is a move: a
+ * box to tick, a button, a range (whose arrows are its own, and whose letters
+ * mean nothing to it), a colour or a file picker.
+ */
+const NO_TEXT = new Set([
+	'checkbox',
+	'radio',
+	'range',
+	'button',
+	'submit',
+	'reset',
+	'image',
+	'color',
+	'file'
+]);
+
+/**
+ * Whether a letter typed here is text, not a move. A textarea, a
+ * contenteditable and a `<select>` (its type-ahead) keep every letter, and so
+ * does an input of any type that takes text, including one the list above
+ * does not know: a type a browser adds later types its letters rather than
+ * losing them to the layer.
+ */
+export function entryKeepsLetters(shape: EntryShape): boolean {
+	if (shape.editable) return true;
+	if (shape.tag === 'TEXTAREA' || shape.tag === 'SELECT') return true;
+	if (shape.tag !== 'INPUT') return false;
+	return !NO_TEXT.has(shape.type);
+}
+
+/**
+ * `data-focus-keeps`' value as a set of letters: the screen reads these keys
+ * itself, and the layer leaves them (the image reader's H). Space-separated,
+ * any case (`"h n l"`); an empty value keeps nothing.
+ */
+export function keptLetters(value: string | null): ReadonlySet<string> {
+	if (!value) return new Set();
+	return new Set(
+		value
+			.toLowerCase()
+			.split(/\s+/)
+			.filter((s) => s.length > 0)
+	);
+}

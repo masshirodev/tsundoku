@@ -4,7 +4,7 @@
  */
 
 import type { Direction, Rect } from './geometry';
-import { arrowKept, type SliderShape } from './keys';
+import { arrowKept, entryKeepsLetters, keptLetters, type SliderShape } from './keys';
 
 /**
  * What a D-pad can land on. A tabindex of -1 is deliberately absent: those are
@@ -91,4 +91,40 @@ export function keepsArrow(target: Element, direction: Direction): boolean {
 	// A range never gets here: it is a slider, decided above.
 	const type = (entry as HTMLInputElement).type;
 	return (direction === 'left' || direction === 'right') && type !== 'checkbox' && type !== 'radio';
+}
+
+/**
+ * Whether a letter the layer would read as an arrow (h j k l) is not the
+ * layer's here, so it leaves it alone (doc/FOCUS.md, "h j k l").
+ *
+ * A text entry types it: a search box, a note, a select's type-ahead
+ * (`entryKeepsLetters`, keys.ts). A box to tick or a button does not, so a
+ * letter on a filter's radio moves on. And a screen that reads the letter
+ * itself says so with `data-focus-keeps` around the key's target or the
+ * focused thing (the image reader's H). With nothing focused the target is
+ * the page itself, outside every screen's root, so then any
+ * `data-focus-keeps` on the page counts: a text reader's selection is made
+ * with focus on the page, and its H must not become the first arrow's
+ * "focus the start".
+ */
+export function keepsLetter(key: string, target: Element | null, focused: Element | null): boolean {
+	const entry = target?.closest<HTMLElement>(
+		'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
+	);
+	if (
+		entry &&
+		entryKeepsLetters({
+			tag: entry.tagName,
+			type: entry instanceof HTMLInputElement ? entry.type.toLowerCase() : '',
+			editable: entry.isContentEditable
+		})
+	)
+		return true;
+	const letter = key.toLowerCase();
+	const hosts = [target, focused].map((el) => el?.closest('[data-focus-keeps]') ?? null);
+	if (!focused || focused === document.body || focused === document.documentElement)
+		hosts.push(...document.querySelectorAll('[data-focus-keeps]'));
+	return hosts.some(
+		(host) => !!host && keptLetters(host.getAttribute('data-focus-keeps')).has(letter)
+	);
 }

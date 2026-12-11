@@ -2787,6 +2787,8 @@
 <svelte:head><title>{series.title} · {entry?.label ?? ''}</title></svelte:head>
 <svelte:window onkeydown={keydown} onpointermove={hover} onmousedown={wakeCursor} />
 
+<!-- With a selection up, H N L are the reader's (keep, keep with a note, look
+     up), so the focus layer never reads them as ← and → (doc/FOCUS.md, "h j k l"). -->
 <div
 	class="text-reader"
 	class:cursor-idle={idle}
@@ -2805,6 +2807,7 @@
 	role="presentation"
 	bind:this={readerEl}
 	data-focus-off={!atEnd && !(tvScreen.current && chrome) ? '' : undefined}
+	data-focus-keeps={selection ? 'h n l' : undefined}
 	onpointerdown={pointerdown}
 	onpointermove={pointermove}
 	onpointerup={pointerup}

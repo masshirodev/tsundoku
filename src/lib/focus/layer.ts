@@ -22,8 +22,8 @@ import {
 	type Direction,
 	type ScrollView
 } from './geometry';
-import { focusablesIn, isFocusable, isVisible, keepsArrow, rectOf } from './dom';
-import { isBackKey, isOkKey, isOptionsKey, OkPress } from './keys';
+import { focusablesIn, isFocusable, isVisible, keepsArrow, keepsLetter, rectOf } from './dom';
+import { browserOwns, isBackKey, isOkKey, isOptionsKey, letterDirection, OkPress } from './keys';
 import { TV } from '$lib/device.svelte';
 
 type Scope = {
@@ -562,7 +562,7 @@ function trapTab(e: KeyboardEvent, scope: HTMLElement): void {
 
 function handleKeydown(e: KeyboardEvent): void {
 	if (e.defaultPrevented || e.isComposing || replaying) return;
-	if (e.altKey || e.ctrlKey || e.metaKey) return;
+	if (browserOwns(e)) return;
 
 	const target = e.target instanceof Element ? e.target : null;
 
@@ -658,10 +658,17 @@ function handleKeydown(e: KeyboardEvent): void {
 		}
 	}
 
-	const direction = directionOf(e.key);
+	// h j k l are the arrows too, where they are nobody else's: not typed into
+	// a text entry, and not a letter the screen says it reads itself.
+	const letter = letterDirection(e.key);
+	const direction = directionOf(e.key) ?? letter;
 
 	if (!direction) return;
 
+	if (letter && keepsLetter(e.key, target, document.activeElement)) return;
+
+	// A slider keeps h and l as it keeps ← →, and does nothing with them; a
+	// letter is never turned into an arrow for it.
 	if (target && keepsArrow(target, direction)) return;
 
 	const current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -735,10 +742,17 @@ function handleKeydown(e: KeyboardEvent): void {
 		if (isManagedScope(scope)) {
 			e.preventDefault();
 			e.stopPropagation();
-		} else if ((direction === 'up' || direction === 'down') && window.matchMedia(TV).matches) {
+		} else if (
+			!letter &&
+			(direction === 'up' || direction === 'down') &&
+			window.matchMedia(TV).matches
+		) {
 			// Not taken here: a screen may read this arrow itself (the player
 			// with SKIP up, a reader's chrome), so the step waits until the key
-			// has been through every listener.
+			// has been through every listener. Not for j or k at all: those
+			// screens guard only the arrows, and an untaken j would scroll a
+			// reader's strip under its chrome. Inside a section (above) the
+			// letters scroll as the arrows do.
 			stepWhenUntaken(e, current, direction);
 		}
 		return;
