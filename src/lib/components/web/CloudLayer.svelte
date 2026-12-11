@@ -539,16 +539,19 @@
 		margin: 0;
 		max-width: 60ch;
 	}
+	/* Inside the sheet's padding: a block, framed, with a hairline between rows. */
 	.facts {
 		margin: 0;
-		border-top: var(--hairline);
+		border: var(--hairline);
 	}
 	.facts > div {
 		display: grid;
 		grid-template-columns: 120px 1fr;
 		gap: 12px;
-		padding: 10px 0;
-		border-bottom: var(--hairline);
+		padding: 10px 12px;
+	}
+	.facts > div + div {
+		border-top: var(--hairline);
 	}
 	.facts dd {
 		margin: 0;

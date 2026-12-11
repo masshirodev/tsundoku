@@ -131,6 +131,18 @@
 		padding: 6px 0;
 		border-bottom: var(--hairline);
 	}
+	/* GET STARTED's list sits inside the step's padding: a block, framed. SETTINGS'
+	   one row (`only`) runs edge to edge of its control and keeps its rules. */
+	.cloud .services {
+		border: var(--hairline);
+	}
+	.cloud .services li {
+		padding: 6px 12px;
+		border-bottom: 0;
+	}
+	.cloud .services li + li {
+		border-top: var(--hairline);
+	}
 	.services li.off .a {
 		color: var(--text-2);
 	}

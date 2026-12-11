@@ -59,6 +59,14 @@
 		min-height: 56px;
 		border-bottom: var(--hairline);
 	}
+	/* On a TV the list under it is framed inside the body's padding: the strip
+	   takes the frame's sides and top, and the list's top rule is its bottom. */
+	@media (pointer: none) and (min-width: 900px) {
+		.strip {
+			border: var(--hairline);
+			border-bottom: 0;
+		}
+	}
 	.text {
 		flex: 1;
 		min-width: 0;

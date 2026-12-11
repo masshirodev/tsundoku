@@ -3,11 +3,12 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type Locator, type Page } from '@playwright/test';
+import { chromium, type Locator, type Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { expect, test } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
 import { startPreview } from './highlights-preview';
+import { HOST_ARGS } from './helpers/host-args';
 
 /**
  * Cells and closed blocks (doc/design/README.md, "Cell" and the house rule
@@ -80,6 +81,53 @@ function dividesRow(r: Read) {
 	expect(r.width).toEqual({ top: '0px', right: '0px', bottom: '0px', left: '1px' });
 	expect(r.color.left).toBe(r.line1);
 	expect(r.rect.height).toBeGreaterThanOrEqual(r.hit);
+}
+
+/**
+ * The scope hash Svelte gave one component's styles, found in the stylesheets
+ * the page has loaded: the one hash every class in `classes` carries.
+ */
+const hashOf = (page: Page, classes: string[]) =>
+	page.evaluate((classes) => {
+		const seen = new Map<string, Set<string>>();
+		const walk = (rules: CSSRuleList) => {
+			for (const rule of rules) {
+				if (rule instanceof CSSStyleRule) {
+					for (const m of rule.selectorText.matchAll(/\.([\w-]+)\.(svelte-[a-z0-9]+)/g)) {
+						if (!seen.has(m[2])) seen.set(m[2], new Set());
+						seen.get(m[2])!.add(m[1]);
+					}
+				}
+				if ('cssRules' in rule) walk((rule as CSSGroupingRule).cssRules);
+			}
+		};
+		for (const sheet of document.styleSheets) walk(sheet.cssRules);
+		const hashes = [...seen].filter(([, has]) => classes.every((c) => has.has(c)));
+		if (hashes.length !== 1) throw new Error(`${classes.join(' ')}: ${hashes.length} hashes`);
+		return hashes[0][0];
+	}, classes);
+
+/**
+ * A block no test world draws, drawn by its own shipped styles: `html` is put
+ * on the page with `{h}` standing for the component's scope hash (`hashOf`),
+ * and the element marked `data-block` is returned (each its own mark, since a
+ * locator is read when it is used, not when it is made).
+ */
+let placed = 0;
+async function place(page: Page, classes: string[], html: string): Promise<Locator> {
+	const hash = await hashOf(page, classes);
+	const mark = `${classes[0]}-${placed++}`;
+	await page.evaluate(
+		(html) => document.body.insertAdjacentHTML('beforeend', html),
+		html.replaceAll('{h}', hash).replace('data-block', `data-block="${mark}"`)
+	);
+	return page.locator(`[data-block="${mark}"]`);
+}
+
+/** Four 1px sides in --line-1. */
+function framed(r: Read) {
+	expect(r.width).toEqual({ top: '1px', right: '1px', bottom: '1px', left: '1px' });
+	expect(r.color).toEqual({ top: r.line1, right: r.line1, bottom: r.line1, left: r.line1 });
 }
 
 /** The CONTINUE label's height, measured on each device with the cell in it and without. */
@@ -332,4 +380,147 @@ test.describe('screens of a world of its own', () => {
 		expect(s.width.bottom).toBe('0px');
 		near(s.rect.bottom, page.viewportSize()!.height, 'the sheet’s foot');
 	});
+	test('a release’s panel, anchored to no edge, is framed on all four sides', async ({ page }) => {
+		// The offer comes from the release check, which no world answers.
+		await page.goto(`${base}/`);
+		const modal = await place(
+			page,
+			['modal', 'm-head', 'm-foot'],
+			`<div data-block class="modal {h}"><div class="m-head {h}">HEAD</div></div>`
+		);
+		const m = await read(modal);
+		expect(m.width).toEqual({ top: '1px', right: '1px', bottom: '1px', left: '1px' });
+		expect([m.color.right, m.color.bottom, m.color.left]).toEqual([m.line1, m.line1, m.line1]);
+		// The top keeps the strong rule, in ink rather than the line colour.
+		expect(m.color.top).not.toBe(m.line1);
+	});
+
+	/** Any chapter of the seeded book: the reader's route carries all three readers' styles. */
+	function bookChapter(offset: number): number {
+		const db = new Database(dbPath, { readonly: true });
+		try {
+			return (
+				db
+					.prepare(
+						`SELECT e.id FROM entries e JOIN series s ON s.id = e.series_id
+						WHERE s.source = 'epub' AND e.matter = '' ORDER BY s.id, e.position LIMIT 1 OFFSET ?`
+					)
+					.get(offset) as { id: number }
+			).id;
+		} finally {
+			db.close();
+		}
+	}
+
+	test('a book’s wide table, opened whole, is framed inside the pane', async ({ page }) => {
+		await page.goto(`${base}/read/${bookChapter(1)}`);
+		const open = page.locator('.wide:not(.code) .open').first();
+		await open.scrollIntoViewIfNeeded();
+		await open.click();
+		const view = page.getByRole('dialog', { name: 'Table' });
+		await expect(view).toBeVisible();
+		const table = view.locator('.pane table');
+		const t = await read(table);
+		framed(t);
+		// The last row's rule and the frame's bottom are one line, not two.
+		const last = await read(table.locator('tr').last().locator('td, th').first());
+		expect(t.rect.bottom - last.rect.bottom).toBeLessThanOrEqual(1);
+		// Inside the pane's padding: the frame is a block, not an edge.
+		const pane = await read(view.locator('.pane'));
+		expect(t.rect.left).toBeGreaterThan(pane.rect.left);
+	});
+
+	test('the end page’s quiet-source line is framed on all four sides', async ({ page }) => {
+		// A source quiet long enough to offer a move is the engine's to say.
+		await page.goto(`${base}/read/${bookChapter(0)}`);
+		const stale = await place(
+			page,
+			['stale', 'scell'],
+			`<div data-block class="stale {h}"><span>QUIET SINCE</span></div>`
+		);
+		framed(await read(stale));
+	});
+
+	test('the clip’s NOTE sheet draws its sides from the moment it floats free of the screen’s', async ({
+		page
+	}) => {
+		// The player plays only in the browse world; its sheet's styles ride the reader's route.
+		await page.goto(`${base}/read/${bookChapter(0)}`);
+		const sheet = await place(
+			page,
+			['nsheet', 'nhead'],
+			`<div data-block class="nsheet {h}" style="position:fixed;bottom:0;left:0;right:0;animation:none">NOTE</div>`
+		);
+		for (const [width, sides] of [
+			[560, '0px'],
+			[561, '1px'],
+			[580, '1px'],
+			[600, '1px']
+		] as const) {
+			await page.setViewportSize({ width, height: 800 });
+			const s = await read(sheet);
+			expect([s.width.left, s.width.right], `${width}px`).toEqual([sides, sides]);
+			if (sides === '1px') {
+				expect([s.color.left, s.color.right]).toEqual([s.line1, s.line1]);
+				expect(s.rect.left, `${width}px`).toBeGreaterThan(0);
+			} else expect(s.rect.left).toBe(0);
+		}
+	});
+});
+
+test('on a TV, the OPDS strip and the series’ loading list are framed as the list is', async ({
+	page
+}) => {
+	test.skip(
+		test.info().project.name !== 'desktop',
+		'a TV of its own is launched once, from the desktop'
+	);
+	// Any series the shared seed draws: the series screen's route carries both styles.
+	await page.goto('/');
+	const href = await page.locator('a[href^="/series/"]').first().getAttribute('href');
+	const draw = async (p: Page) => {
+		await p.goto(href!);
+		const strip = await place(
+			p,
+			['strip', 'text', 'go'],
+			`<div data-block class="strip {h}"><div class="text {h}">OPDS</div></div>`
+		);
+		const list = await place(
+			p,
+			['list-col', 'more-cell', 'row', 'head'],
+			`<div data-block class="list-col {h}"><div class="head {h}">01</div></div>`
+		);
+		return { strip: await read(strip), list: await read(list) };
+	};
+
+	// The TV's Chromium, as the `tv` project launches it: no pointer, no hover.
+	const tv = await chromium.launch({
+		args: [...HOST_ARGS, '--blink-settings=availablePointerTypes=none,availableHoverTypes=none']
+	});
+	try {
+		const context = await tv.newContext({
+			baseURL: test.info().project.use.baseURL,
+			viewport: { width: 960, height: 540 },
+			storageState: await page.context().storageState()
+		});
+		const p = await context.newPage();
+		expect(await p.evaluate(() => matchMedia('(pointer: none)').matches)).toBe(true);
+		const on = await draw(p);
+		// The list under the strip is framed; the strip takes the frame's sides
+		// and top, and the list's top rule is its bottom.
+		expect(on.strip.width).toEqual({ top: '1px', right: '1px', bottom: '0px', left: '1px' });
+		expect([on.strip.color.top, on.strip.color.right, on.strip.color.left]).toEqual([
+			on.strip.line1,
+			on.strip.line1,
+			on.strip.line1
+		]);
+		framed(on.list);
+	} finally {
+		await tv.close();
+	}
+
+	// Off a TV both run edge to edge of their column, as before.
+	const off = await draw(page);
+	expect(off.strip.width).toEqual({ top: '0px', right: '0px', bottom: '1px', left: '0px' });
+	expect(off.list.width).toEqual({ top: '0px', right: '0px', bottom: '0px', left: '0px' });
 });

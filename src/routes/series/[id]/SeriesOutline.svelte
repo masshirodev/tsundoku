@@ -237,8 +237,10 @@
 			overflow: hidden;
 			border-right: 0;
 		}
+		/* Framed as the EntryList it stands in for is on a TV. */
 		.list-col {
 			flex: 1;
+			border: var(--hairline);
 		}
 		.head {
 			height: 36px;
