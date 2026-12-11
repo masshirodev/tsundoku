@@ -1,3 +1,4 @@
+import type { Locator } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { rmSync } from 'node:fs';
@@ -107,9 +108,18 @@ test('ABOUT and TAGS stand above the other rows, where the fold is not in the wa
 			.locator('.panel .label:visible', { hasText: new RegExp(`^${label}`) })
 			.first()
 			.evaluate((n) => n.getBoundingClientRect().top + window.scrollY);
+	if (tv) {
+		// On a TV neither stands in the column, nor is there a line: both are
+		// MORE's, ABOUT its first row, TAGS after SOURCE (tv-series-more.e2e.ts).
+		await expect(details).toBeHidden();
+		await expect(page.locator('.panel .about:visible')).toHaveCount(0);
+		await expect(page.locator('.panel .tags:visible')).toHaveCount(0);
+		await expect(page.locator('header[aria-label="Series"] [data-more]')).toBeVisible();
+		return;
+	}
 	if (await details.isVisible()) {
-		// On the phone and the TV: ABOUT above the line, TAGS inside it.
-		expect(['phone', 'tv']).toContain(info.project.name);
+		// On the phone: ABOUT above the line, TAGS inside it.
+		expect(info.project.name).toBe('phone');
 		expect(await at('ABOUT')).toBeLessThan(
 			(await details.boundingBox())!.y + (await page.evaluate(() => window.scrollY))
 		);
@@ -145,24 +155,43 @@ test('hovering the fold keeps its stripes', async ({ page }, info) => {
 });
 
 /**
- * DETAILS folds FILE on a phone and a TV: open it the way the user
- * does, by its line, and wait for the answer, which comes once the page runs.
+ * DETAILS folds FILE on a phone, and a TV draws it in MORE's panel: open
+ * either the way the user does, by its line or the header's MORE, and wait
+ * for the answer, which comes once the page runs. Returns where the rows are:
+ * MORE's panel on a TV, the page elsewhere.
  */
-async function openDetails(page: import('@playwright/test').Page) {
+async function openDetails(page: import('@playwright/test').Page): Promise<Locator> {
+	// The TV first, before DETAILS_FOLDS is read: its query still names the
+	// TV (tests/helpers/details-folds.ts), where there is no fold any more.
+	if (test.info().project.name === 'tv') {
+		const more = page.locator('header[aria-label="Series"] [data-more]');
+		await expect(more).toBeVisible();
+		const panel = page.getByRole('dialog', { name: 'MORE', exact: true });
+		await expect(async () => {
+			if (!(await panel.isVisible())) await more.click();
+			await expect(panel).toBeVisible({ timeout: 1_000 });
+		}).toPass();
+		// It rises from the right: measured once its motion has ended.
+		await panel.evaluate((n) =>
+			Promise.all(n.getAnimations({ subtree: true }).map((a) => a.finished))
+		);
+		return panel;
+	}
 	const line = page.locator('[data-row="details"]');
 	// Whether DETAILS folds rows here is SeriesPanel.svelte's media query (a
-	// phone's width, or a TV), known before the panel draws; the query lives
+	// phone's width), known before the panel draws; the query lives
 	// once, in tests/helpers/details-folds.ts, so it cannot drift from the
 	// app's. Read once with `isVisible()`, a line not drawn yet read as "no
-	// fold" on a loaded phone and TV, and LAYOUT stayed folded away (2 runs
-	// of 20).
+	// fold" on a loaded phone, and LAYOUT stayed folded away (2 runs of 20).
 	const folds = await page.evaluate((query) => matchMedia(query).matches, DETAILS_FOLDS);
-	if (!folds) return;
-	await expect(line).toBeVisible();
-	await expect(async () => {
-		if ((await line.getAttribute('aria-expanded')) !== 'true') await line.click();
-		await expect(line).toHaveAttribute('aria-expanded', 'true', { timeout: 1_000 });
-	}).toPass();
+	if (folds) {
+		await expect(line).toBeVisible();
+		await expect(async () => {
+			if ((await line.getAttribute('aria-expanded')) !== 'true') await line.click();
+			await expect(line).toHaveAttribute('aria-expanded', 'true', { timeout: 1_000 });
+		}).toPass();
+	}
+	return page.locator('body');
 }
 
 /*
@@ -181,8 +210,8 @@ test('FILE keeps its text whole, and its cells drop under it where the panel is 
 	await page.goto('/?sort=title');
 	await page.locator('.grid .tile', { hasText: 'Tower of God' }).click();
 	await page.waitForURL(/\/series\/\d+/);
-	await openDetails(page);
-	const row = page.locator('.file-row');
+	const rows = await openDetails(page);
+	const row = rows.locator('.file-row');
 	await row.scrollIntoViewIfNeeded();
 	const box = (await row.boundingBox())!;
 	const label = (await row.locator('.label').boundingBox())!;
@@ -199,8 +228,14 @@ test('FILE keeps its text whole, and its cells drop under it where the panel is 
 		expect(Math.round(cells[cells.length - 1].right)).toBe(Math.round(box.x + box.width));
 		return;
 	}
-	// The 440 panel's own right rule takes a pixel from its rows.
-	const panel = name === 'phone' ? 390 : (FRAMES[name].panel ?? 440);
+	// The 440 panel's own right rule takes a pixel from its rows. On a TV the
+	// rows are MORE's: the 420px panel less its strong left rule and 48px margin.
+	const panel =
+		name === 'phone'
+			? 390
+			: name === 'tv'
+				? await rows.evaluate((n) => (n.firstElementChild as HTMLElement).clientWidth)
+				: (FRAMES[name].panel ?? 440);
 	expect(box.width).toBeGreaterThanOrEqual(panel - 1);
 	expect(box.width).toBeLessThanOrEqual(panel);
 	// The text has the whole line after the label.
@@ -241,11 +276,13 @@ test('a novel shows its contents without numbers, and a typeset cover', async ({
 	await page.locator('.grid .tile', { hasText: 'Mushoku Tensei' }).click();
 	await expect(page.getByText('01 — CONTENTS')).toBeVisible();
 	await expect(page.getByText('NO COVER · EPUB')).toBeVisible();
-	// LAYOUT is a row DETAILS folds on a phone and a TV.
-	await openDetails(page);
+	// LAYOUT is a row DETAILS folds on a phone, and MORE holds on a TV.
+	const rows = await openDetails(page);
 	// The row itself: while the series is still arriving its outline draws the same
 	// label, in both copies of the bands, and a text locator refuses two.
-	await expect(page.locator('form.row .label', { hasText: /^LAYOUT$/ })).toBeVisible();
+	await expect(
+		rows.locator('form.row .label', { hasText: /^LAYOUT$/ }).filter({ visible: true })
+	).toBeVisible();
 	await expect(page.locator('.entry .num')).toHaveCount(0);
 });
 

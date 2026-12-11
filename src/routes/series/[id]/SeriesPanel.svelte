@@ -1,3 +1,12 @@
+<script module lang="ts">
+	/**
+	 * The TV header's MORE (doc/TV.md, "The series screen"): its accessible
+	 * name, `MORE` or `MORE · <state>` while a mark or running work is there,
+	 * its ink mark, and running work's bar.
+	 */
+	export type MoreMark = { label: string; ink: boolean; bar: number | null };
+</script>
+
 <script lang="ts">
 	import HelpMark from '$lib/components/help/HelpMark.svelte';
 	import HelpSheet from '$lib/components/help/HelpSheet.svelte';
@@ -61,7 +70,6 @@
 	import ListsRow from './ListsRow.svelte';
 	import {
 		DETAILS_KEY,
-		TV_NAMES,
 		detailsLine,
 		detailsOpen,
 		listsMarks,
@@ -144,8 +152,14 @@
 		takenOut = null,
 		dropAnswer = () => undefined,
 		hideFacts = null,
-		highlights = null
+		highlights = null,
+		moreOpen = $bindable(false),
+		onmore
 	}: {
+		/** MORE's panel on a TV, opened from the page's header cell. */
+		moreOpen?: boolean;
+		/** What the header's MORE draws and says: DETAILS' state line's marks and running work. */
+		onmore?: (mark: MoreMark) => void;
 		/** FIRST READ's next step is this row: a 2px accent ring while its trip lasts (doc/ONBOARDING.md). */
 		ringDownload?: boolean;
 		/**
@@ -567,7 +581,7 @@
 	// Rating and FAV show their new value at once and save behind it. A save
 	// that fails keeps the value, drawn dashed, with RETRY and PUT BACK in the
 	// layout's band.
-	// ---- DETAILS: the fold on a phone and a TV ----------------------------------------
+	// ---- DETAILS: the fold on a phone (a TV has MORE instead) ------------------------
 	// Closed by default and remembered for the device, not the series
 	// (`DETAILS_KEY`): wanting the settings showing is the user's habit. The
 	// server draws it closed, so the first paint is never a flash of it open; a
@@ -636,6 +650,19 @@
 			running: detailsRunning
 		})
 	);
+
+	// MORE carries what the folded line told: a mark (something needs the
+	// user) or running work draws on the header's cell and is in its name;
+	// the quiet state (FOLLOWING, the direction, what was sent) is not, since
+	// the rows inside say it and the block's FOLLOW says it too.
+	$effect(() => {
+		const loud = detailsState.ink || detailsState.bar !== null;
+		onmore?.({
+			label: loud && detailsState.state ? `MORE · ${detailsState.state}` : 'MORE',
+			ink: detailsState.ink,
+			bar: detailsState.bar
+		});
+	});
 
 	// RENAME's field, opened in place by its cell, as the Work screen's
 	// is. A rename that lands closes it; a refusal leaves it open with its word.
@@ -1251,7 +1278,10 @@
 	{/if}
 
 	<!-- DETAILS (doc/SERIES.md, "DETAILS"):
-	     on a phone and a TV the rows a visit rarely touches fold behind one line.
+	     on a phone the rows a visit rarely touches fold behind one line. A TV
+	     takes the fold's order for what stays in the column (the bands and
+	     HIGHLIGHTS), and draws neither the line nor the rows in place: they are
+	     in MORE's panel, from the same snippets (the TV query at the end).
 	     The screen's order is the markup's where nothing folds, and the fold's
 	     where it applies, so Tab and a screen reader read what is drawn. The four
 	     groups the two orders place differently (the bands, SHELVES, ABOUT and
@@ -1269,7 +1299,8 @@
 		{/if}
 		{#if highlights}
 			<!-- HIGHLIGHTS on the phone and the TV: after ABOUT, above the
-			     DETAILS fold. The tablet's and the desktop's is after LISTS (below). -->
+			     DETAILS fold (on a TV, under the block). The tablet's and the
+			     desktop's is after LISTS (below). -->
 			{@render highlightsRow('hl-fold')}
 		{/if}
 		{@render detailsLineCell()}
@@ -1288,383 +1319,17 @@
 		{/if}
 		<div class="o o2 screen-only">{@render bandsGroup(false)}</div>
 		<div class="o o3">
-			{#if !outline && editions && opening}
-				<!-- LANGUAGE: which edition it opens in. The default language clears the book's own choice. -->
-				<form method="POST" action="?/language" use:enhance class="row">
-					<div class="label">LANGUAGE</div>
-					<div class="seg">
-						{#each editions.editions as e (e.entryId)}
-							<button
-								type="submit"
-								name="language"
-								value={e.language === defaultLanguage ? '' : e.language}
-								class:on={e === opening}
-								aria-pressed={e === opening}
-								><span class="lg-long">{e.code} · {langName(e.language)}</span><span
-									class="lg-short">{e.code}</span
-								></button
-							>
-						{/each}
-					</div>
-				</form>
-				{#if editions.own && editions.own !== defaultLanguage}
-					<form method="POST" action="?/language" use:enhance class="row panel-row override">
-						<div class="ov">
-							THIS BOOK OPENS IN {langName(editions.own)} · OTHERS IN {langName(editions.preferred)}
-						</div>
-						<button type="submit" name="language" value="" class="edit">RESET</button>
-					</form>
-				{/if}
-			{/if}
-
-			<!-- KIND: in DIRECTION's slot, which a video has no use for.
-			     CHANGE opens the switch's sheet, which moves the file. -->
-			{#if !outline && kindLine && onkind}
-				<div class="row link-row kind-row">
-					<div class="label">KIND</div>
-					<div class="lk">
-						<div class="lk-a">{kindLine.title}</div>
-						<div class="lk-b">{kindLine.meta}</div>
-					</div>
-					<!-- One cell at the row's end on every device, as SHELVES' EDIT. -->
-					<button type="button" class="edit" disabled={!offline.online} onclick={onkind}
-						>CHANGE</button
-					>
-				</div>
-			{/if}
-			<!-- A video has no reading direction: an anime series has no such row. -->
-			{#if !outline && !anime}
-				<form method="POST" action="?/direction" use:enhance class="row">
-					<div class="label">{directionRowLabel(series.kind)}</div>
-					<div class="seg">
-						{#each directionOptions(series.kind) as d (d.value)}
-							<button
-								type="submit"
-								name="direction"
-								value={d.value}
-								class:on={d.value === direction}
-								aria-pressed={d.value === direction}>{d.label}</button
-							>
-						{/each}
-					</div>
-				</form>
-			{/if}
-			{#if !outline}
-				{#if ocrRow}
-					<!-- Japanese (doc/JAPANESE.md): how far OCR has read it, on the panel ground. -->
-					<form method="POST" action="?/ocr" use:enhance class="row panel-row ocr-row">
-						<div class="label">OCR</div>
-						<div class="ocr">
-							<div class="oa">{ocrRow.a}</div>
-							{#if ocrRow.bar !== null}
-								<div class="obar"><div style:width="{ocrRow.bar * 100}%"></div></div>
-							{/if}
-							{#if ocrRow.b}<div class="ob">{ocrRow.b}</div>{/if}
-							{#if ocr && ocr.notText > 0}
-								<div class="ob">{ocr.notText} MARKED NOT TEXT</div>
-							{/if}
-						</div>
-						{#if ocrRow.offer}<button type="submit" class="edit">OCR</button>{/if}
-						{#if ocr && ocr.notText > 0}
-							<!-- NOT TEXT is kept, not deleted: this puts every such block back. -->
-							<button type="submit" class="edit" formaction="?/restoreText">RESTORE</button>
-						{/if}
-					</form>
-					{#if ocr?.reads && words && (words.toReview > 0 || words.sent > 0)}
-						<div class="row panel-row">
-							<div class="label">WORDS</div>
-							<div class="wcount">
-								<span>{words.toReview} TO REVIEW</span><span class="ws">{words.sent} SENT</span>
-							</div>
-							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve() -->
-							<a class="edit" href="{resolve('/words')}?series={series.id}">REVIEW →</a>
-						</div>
-					{/if}
-				{/if}
-
-				{#if series.duplicates > 0 && series.scanlators.length > 1}
-					<!-- One chapter, several scanlators (doc/DUPLICATE-CHAPTERS.md): whose copy the list shows. -->
-					<form method="POST" action="?/scanlator" use:enhance class="row top">
-						<div class="label">SCANLATOR</div>
-						<div class="picks">
-							<button
-								type="submit"
-								name="scanlator"
-								value=""
-								class:on={series.scanlator === null}
-								aria-pressed={series.scanlator === null}>AUTO</button
-							>
-							{#each series.scanlators as s (s.name)}
-								<button
-									type="submit"
-									name="scanlator"
-									value={s.name}
-									class:on={series.scanlator === s.name}
-									aria-pressed={series.scanlator === s.name}>{s.name} · {s.count}</button
-								>
-							{/each}
-							<span class="none"
-								>{series.duplicates} DUPLICATE{series.duplicates === 1 ? '' : 'S'} HIDDEN</span
-							>
-						</div>
-					</form>
-				{/if}
-			{/if}
+			{@render o3Rows()}
 		</div>
 		{#if !outline}
 			<div class="o o4 screen-only">{@render shelvesGroup()}</div>
 			<div class="o o5">
-				<!-- LISTS (doc/SERIES.md): LINK and TRACKING as one row, a line per
-			     list, each with its entry, its list's word and its cells. EDIT opens the
-			     sheet on that line's entry and season. COVER stays its own row. -->
-				{#if lists}
-					<ListsRow
-						{lists}
-						onedit={(at) => {
-							sheetAt = at;
-							trackingOpen = true;
-						}}
-						onexpand={() => (seasonsOpen = !seasonsOpen)}
-					/>
-					<TrackingSheet
-						open={trackingOpen}
-						at={sheetAt}
-						{tracking}
-						{link}
-						{ranobe}
-						kind={link?.linked?.kind ?? series.kind}
-						{seasons}
-						seriesId={series.id}
-						linksHref={resolve('/links')}
-						offline={linkOff}
-						onclose={() => (trackingOpen = false)}
-					/>
-				{/if}
-				{#if showView}
-					<!-- SEASONS: under LISTS on a show TMDB knows. No key, no row. -->
-					<div class="row link-row seasons-row">
-						<div class="label">SEASONS</div>
-						<div class="lk">
-							<div class="lk-a">{showView.row.title}</div>
-							<div class="lk-b">{showView.row.meta}</div>
-						</div>
-						{#if showView.row.findRest && showFind}
-							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- tagSearchHref resolves -->
-							<a class="edit" href={showFind}>FIND THE REST →</a>
-						{/if}
-					</div>
-				{/if}
-				{#if highlights}
-					<!-- HIGHLIGHTS where nothing folds (Series S2): after LISTS, in the
-					     o5 group, so `order` keeps it there. The phone's is after ABOUT. -->
-					{@render highlightsRow('hl-wide')}
-				{/if}
-				{#if link}
-					<div class="row cover-row">
-						<div class="label">COVER</div>
-						<div class="cv">
-							<div class="cv-a">{link.cover.a}</div>
-							{#if link.cover.b}<div>{link.cover.b}</div>{/if}
-						</div>
-					</div>
-				{/if}
-
-				{#if !outline && move?.eligible}
-					<!-- SOURCE (doc/MOVE.md; Migrate-Start): where the series comes from, its
-				     trouble in ink, and the way to another source. Rare enough to sit
-				     away from CONTINUE, next to FILE. -->
-					{#snippet sourceCells()}
-						{#if move.former}
-							<form method="POST" action="?/moveBack" use:enhance class="lc-form">
-								<button type="submit" class="lc" data-focus-mark="in">MOVE BACK</button>
-							</form>
-						{/if}
-						<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve() -->
-						<a class="lc" href={moveHref} data-focus-mark="in">MOVE →</a>
-					{/snippet}
-					<div class="row link-row source-row">
-						<div class="label">SOURCE</div>
-						<div class="lk">
-							<div class="lk-a">{move.source}</div>
-							<div class="lk-b" class:ink={!!move.trouble}>{move.trouble ?? move.meta}</div>
-							{#if move.former}
-								<div class="lk-b">WAS {move.former.name.toUpperCase()} · UNTIL {formerUntil}</div>
-							{/if}
-						</div>
-						<div class="lcs inline">{@render sourceCells()}</div>
-					</div>
-					<div class="lcs stack">{@render sourceCells()}</div>
-				{/if}
+				{@render o5Rows()}
 			</div>
-			<!-- TAGS inside DETAILS, where it stays on a phone and a TV. -->
+			<!-- TAGS inside DETAILS, where it stays on a phone (a TV's is in MORE). -->
 			<div class="o o8 fold-only">{@render tagsGroup()}</div>
 			<div class="o o7">
-				{#if editions && opening}
-					<!-- EDITIONS: each language's copy, what only it has, and where it is. -->
-					<div class="row top">
-						<div class="label">EDITIONS</div>
-						<div class="eds">
-							{#each editions.editions as e (e.entryId)}
-								<div class="ed">
-									<div class="ed-cell" class:on={e === opening}>{e.code}</div>
-									<div class="ed-text">
-										<div class="ed-line">
-											{[e.site.toUpperCase(), `${e.pages} PAGES`, sameSize ? '' : e.size]
-												.filter(Boolean)
-												.join(' · ')}
-										</div>
-										<div class="ed-note" class:only={e.only.length > 0}>
-											{e.only.length
-												? `P. ${e.only.join(', ')} · ONLY IN ${e.code}`
-												: 'EVERY PAGE MATCHED'}
-										</div>
-										<div class="path">{e.file}</div>
-									</div>
-								</div>
-							{/each}
-							{#if sameSize}<div class="ed-shared">
-									EVERY EDITION · {editions.editions[0].size}
-								</div>{/if}
-						</div>
-					</div>
-					<!-- Its cells follow LISTS' rule: two or more drop under the line in
-				     equal columns where the panel is narrow, so the text keeps its width. -->
-					<div class="row file-row many">
-						<div class="label">FOLDED</div>
-						<div class="file">{foldedOn ? `${foldedOn} · ` : ''}FROM THE DUPLICATES REVIEW</div>
-						<div class="cells">
-							<button
-								type="button"
-								class="edit"
-								aria-expanded={renaming}
-								onclick={() => (renaming = !renaming)}>RENAME</button
-							>
-							<button type="button" class="edit" onclick={() => (unfolding = true)}>UNFOLD</button>
-							{#if work && !series.hidden}
-								<!-- A Work is hidden or shown whole (W4): on a part, HIDE asks. -->
-								<button type="button" class="edit" onclick={() => (hiding = true)}>HIDE</button>
-							{:else if work && series.hidden}
-								<!-- Showing one part would leave the Work half-hidden, so this shows it whole. -->
-								<form
-									method="POST"
-									action="?/showWork"
-									use:enhance={replacingStale}
-									class="hide-form"
-								>
-									<input type="hidden" name="made" value={work.createdAt} />
-									<button type="submit" class="edit">UNHIDE</button>
-								</form>
-							{:else}
-								{#if keptLine && !series.hidden}
-									<!-- Kept chapters go with a HIDE, so it says so first (doc/OFFLINE.md). -->
-									<button
-										type="button"
-										class="edit"
-										data-hide-kept
-										onclick={() => (hidingKept = true)}>HIDE</button
-									>
-								{:else}
-									<form method="POST" action="?/hide" use:enhance={hid} class="hide-form">
-										<input type="hidden" name="on" value={series.hidden ? '0' : '1'} />
-										<button type="submit" class="edit">{series.hidden ? 'UNHIDE' : 'HIDE'}</button>
-									</form>
-								{/if}
-							{/if}
-						</div>
-					</div>
-					{#if renaming}{@render renameField()}{/if}
-				{:else}
-					<!-- FILE: the text keeps the row's width; its cells drop under it in
-				     equal columns where the panel is narrow (LISTS' rule, doc/SERIES.md). -->
-					<div class="row file-row many">
-						<div class="label">FILE</div>
-						<div class="file">
-							{#if series.path}<div class="path">{series.path}</div>{/if}
-							<div class="file-meta">
-								{fileMeta(series.entries, dlFile)}{kept > 0
-									? ` · ↓ ${kept} ${m.keep_row_kept()}${cached > 0 ? ` · ${cached} CACHED` : ''}`
-									: kindFacts(series.kind).grouping !== 'books' && cached > 0
-										? ` · ↓ ${cached} CACHED`
-										: ''}{elsewhere}
-							</div>
-						</div>
-						<div class="cells">
-							<button
-								type="button"
-								class="edit"
-								aria-expanded={renaming}
-								onclick={() => (renaming = !renaming)}>RENAME</button
-							>
-							{#if merged || isBookSeries(series) || isVolumeSeries(series)}
-								<!-- Every book (or volume) back out on its own; the series goes.
-								     A merged show's seasons go back under their own ids. -->
-								<form method="POST" action="?/ungroup" use:enhance={replacing} class="hide-form">
-									<button type="submit" class="edit">UNGROUP</button>
-								</form>
-							{/if}
-							{#if work && !series.hidden}
-								<!-- A Work is hidden or shown whole (W4): on a part, HIDE asks. -->
-								<button type="button" class="edit" onclick={() => (hiding = true)}>HIDE</button>
-							{:else if work && series.hidden}
-								<!-- Showing one part would leave the Work half-hidden, so this shows it whole. -->
-								<form
-									method="POST"
-									action="?/showWork"
-									use:enhance={replacingStale}
-									class="hide-form"
-								>
-									<input type="hidden" name="made" value={work.createdAt} />
-									<button type="submit" class="edit">UNHIDE</button>
-								</form>
-							{:else}
-								{#if keptLine && !series.hidden}
-									<!-- Kept chapters go with a HIDE, so it says so first (doc/OFFLINE.md). -->
-									<button
-										type="button"
-										class="edit"
-										data-hide-kept
-										onclick={() => (hidingKept = true)}>HIDE</button
-									>
-								{:else}
-									<form method="POST" action="?/hide" use:enhance={hid} class="hide-form">
-										<input type="hidden" name="on" value={series.hidden ? '0' : '1'} />
-										<button type="submit" class="edit">{series.hidden ? 'UNHIDE' : 'HIDE'}</button>
-									</form>
-								{/if}
-							{/if}
-							<button type="button" class="edit" onclick={ondelete}>DELETE</button>
-						</div>
-					</div>
-					{#if renaming}{@render renameField()}{/if}
-				{/if}
-				{#if phone}
-					<!-- PHONE (TABLET on a tablet): what is kept on this device, built
-					     like FILE (doc/OFFLINE.md, "Kept on the phone"). -->
-					<div class="row file-row many phone-row" data-phone-row>
-						<div class="label">{phone.label}</div>
-						<div class="file">
-							<div class="file-meta" data-phone-text>{phone.text}</div>
-							{#if phone.meta}<div data-phone-meta>{phone.meta}</div>{/if}
-							{#if phone.bar !== null}
-								<span class="phone-bar" aria-hidden="true"
-									><span style:width="{Math.round(phone.bar * 100)}%"></span></span
-								>
-							{/if}
-						</div>
-						<div class="cells">
-							{#each phone.cells as c (c.act)}
-								<button
-									type="button"
-									class="edit"
-									data-phone-act={c.act}
-									disabled={c.dim}
-									onclick={() => onphone?.(c.act)}
-									>{c.label}{#if c.n}<span class="phone-n">{c.n}</span>{/if}</button
-								>
-							{/each}
-						</div>
-					</div>
-				{/if}
+				{@render o7Rows()}
 			</div>
 		{/if}
 	</div>
@@ -1697,6 +1362,400 @@
 		{/if}
 	</div>
 </Sheet>
+
+<!-- MORE (TV-Series' bar): on a TV the rows DETAILS folds elsewhere, but
+     DOWNLOAD (the block's panel), and ABOUT first, in a 420px panel opened
+     from the header's MORE (`bind:moreOpen`). The same snippets as the rows
+     in place, mounted only while it is open; never remembered (a sheet is
+     not), so it opens closed after every load. -->
+<Sheet
+	open={moreOpen}
+	onclose={() => closeUnlessCovered('more', () => (moreOpen = false))}
+	label="MORE"
+>
+	<div class="tvp" data-tv-panel="more">
+		<div class="sh-head">
+			<div class="sh-title">
+				<div class="t">MORE</div>
+				<div class="s">{series.title}</div>
+			</div>
+		</div>
+		{#if !outline}
+			{#if series.description}{@render aboutGroup()}{/if}
+			{@render o3Rows()}
+			{@render o5Rows()}
+			{@render tagsGroup()}
+			{@render o7Rows()}
+		{/if}
+	</div>
+</Sheet>
+
+<!-- LISTS' EDIT sheet, once, for the row in place and the one in MORE. -->
+{#if !outline && lists}
+	<TrackingSheet
+		open={trackingOpen}
+		at={sheetAt}
+		{tracking}
+		{link}
+		{ranobe}
+		kind={link?.linked?.kind ?? series.kind}
+		{seasons}
+		seriesId={series.id}
+		linksHref={resolve('/links')}
+		offline={linkOff}
+		onclose={() => (trackingOpen = false)}
+	/>
+{/if}
+
+{#snippet o3Rows()}
+	<!-- LANGUAGE to SCANLATOR (o3): in place, and in MORE's panel on a TV. -->
+	{#if !outline && editions && opening}
+		<!-- LANGUAGE: which edition it opens in. The default language clears the book's own choice. -->
+		<form method="POST" action="?/language" use:enhance class="row">
+			<div class="label">LANGUAGE</div>
+			<div class="seg">
+				{#each editions.editions as e (e.entryId)}
+					<button
+						type="submit"
+						name="language"
+						value={e.language === defaultLanguage ? '' : e.language}
+						class:on={e === opening}
+						aria-pressed={e === opening}
+						><span class="lg-long">{e.code} · {langName(e.language)}</span><span class="lg-short"
+							>{e.code}</span
+						></button
+					>
+				{/each}
+			</div>
+		</form>
+		{#if editions.own && editions.own !== defaultLanguage}
+			<form method="POST" action="?/language" use:enhance class="row panel-row override">
+				<div class="ov">
+					THIS BOOK OPENS IN {langName(editions.own)} · OTHERS IN {langName(editions.preferred)}
+				</div>
+				<button type="submit" name="language" value="" class="edit">RESET</button>
+			</form>
+		{/if}
+	{/if}
+
+	<!-- KIND: in DIRECTION's slot, which a video has no use for.
+	     CHANGE opens the switch's sheet, which moves the file. -->
+	{#if !outline && kindLine && onkind}
+		<div class="row link-row kind-row">
+			<div class="label">KIND</div>
+			<div class="lk">
+				<div class="lk-a">{kindLine.title}</div>
+				<div class="lk-b">{kindLine.meta}</div>
+			</div>
+			<!-- One cell at the row's end on every device, as SHELVES' EDIT. -->
+			<button type="button" class="edit" disabled={!offline.online} onclick={onkind}>CHANGE</button>
+		</div>
+	{/if}
+	<!-- A video has no reading direction: an anime series has no such row. -->
+	{#if !outline && !anime}
+		<form method="POST" action="?/direction" use:enhance class="row">
+			<div class="label">{directionRowLabel(series.kind)}</div>
+			<div class="seg">
+				{#each directionOptions(series.kind) as d (d.value)}
+					<button
+						type="submit"
+						name="direction"
+						value={d.value}
+						class:on={d.value === direction}
+						aria-pressed={d.value === direction}>{d.label}</button
+					>
+				{/each}
+			</div>
+		</form>
+	{/if}
+	{#if !outline}
+		{#if ocrRow}
+			<!-- Japanese (doc/JAPANESE.md): how far OCR has read it, on the panel ground. -->
+			<form method="POST" action="?/ocr" use:enhance class="row panel-row ocr-row">
+				<div class="label">OCR</div>
+				<div class="ocr">
+					<div class="oa">{ocrRow.a}</div>
+					{#if ocrRow.bar !== null}
+						<div class="obar"><div style:width="{ocrRow.bar * 100}%"></div></div>
+					{/if}
+					{#if ocrRow.b}<div class="ob">{ocrRow.b}</div>{/if}
+					{#if ocr && ocr.notText > 0}
+						<div class="ob">{ocr.notText} MARKED NOT TEXT</div>
+					{/if}
+				</div>
+				{#if ocrRow.offer}<button type="submit" class="edit">OCR</button>{/if}
+				{#if ocr && ocr.notText > 0}
+					<!-- NOT TEXT is kept, not deleted: this puts every such block back. -->
+					<button type="submit" class="edit" formaction="?/restoreText">RESTORE</button>
+				{/if}
+			</form>
+			{#if ocr?.reads && words && (words.toReview > 0 || words.sent > 0)}
+				<div class="row panel-row">
+					<div class="label">WORDS</div>
+					<div class="wcount">
+						<span>{words.toReview} TO REVIEW</span><span class="ws">{words.sent} SENT</span>
+					</div>
+					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve() -->
+					<a class="edit" href="{resolve('/words')}?series={series.id}">REVIEW →</a>
+				</div>
+			{/if}
+		{/if}
+
+		{#if series.duplicates > 0 && series.scanlators.length > 1}
+			<!-- One chapter, several scanlators (doc/DUPLICATE-CHAPTERS.md): whose copy the list shows. -->
+			<form method="POST" action="?/scanlator" use:enhance class="row top">
+				<div class="label">SCANLATOR</div>
+				<div class="picks">
+					<button
+						type="submit"
+						name="scanlator"
+						value=""
+						class:on={series.scanlator === null}
+						aria-pressed={series.scanlator === null}>AUTO</button
+					>
+					{#each series.scanlators as s (s.name)}
+						<button
+							type="submit"
+							name="scanlator"
+							value={s.name}
+							class:on={series.scanlator === s.name}
+							aria-pressed={series.scanlator === s.name}>{s.name} · {s.count}</button
+						>
+					{/each}
+					<span class="none"
+						>{series.duplicates} DUPLICATE{series.duplicates === 1 ? '' : 'S'} HIDDEN</span
+					>
+				</div>
+			</form>
+		{/if}
+	{/if}
+{/snippet}
+
+{#snippet o5Rows()}
+	<!-- LISTS to SOURCE (o5): in place, and in MORE's panel on a TV. -->
+	<!-- LISTS (doc/SERIES.md): LINK and TRACKING as one row, a line per
+			     list, each with its entry, its list's word and its cells. EDIT opens the
+			     sheet on that line's entry and season. COVER stays its own row. -->
+	{#if lists}
+		<ListsRow
+			{lists}
+			onedit={(at) => {
+				sheetAt = at;
+				trackingOpen = true;
+			}}
+			onexpand={() => (seasonsOpen = !seasonsOpen)}
+		/>
+	{/if}
+	{#if showView}
+		<!-- SEASONS: under LISTS on a show TMDB knows. No key, no row. -->
+		<div class="row link-row seasons-row">
+			<div class="label">SEASONS</div>
+			<div class="lk">
+				<div class="lk-a">{showView.row.title}</div>
+				<div class="lk-b">{showView.row.meta}</div>
+			</div>
+			{#if showView.row.findRest && showFind}
+				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- tagSearchHref resolves -->
+				<a class="edit" href={showFind}>FIND THE REST →</a>
+			{/if}
+		</div>
+	{/if}
+	{#if highlights}
+		<!-- HIGHLIGHTS where nothing folds (Series S2): after LISTS, in the
+		     o5 group, so `order` keeps it there. The phone's is after ABOUT. -->
+		{@render highlightsRow('hl-wide')}
+	{/if}
+	{#if link}
+		<div class="row cover-row">
+			<div class="label">COVER</div>
+			<div class="cv">
+				<div class="cv-a">{link.cover.a}</div>
+				{#if link.cover.b}<div>{link.cover.b}</div>{/if}
+			</div>
+		</div>
+	{/if}
+
+	{#if !outline && move?.eligible}
+		<!-- SOURCE (doc/MOVE.md; Migrate-Start): where the series comes from, its
+	     trouble in ink, and the way to another source. Rare enough to sit
+	     away from CONTINUE, next to FILE. -->
+		{#snippet sourceCells()}
+			{#if move.former}
+				<form method="POST" action="?/moveBack" use:enhance class="lc-form">
+					<button type="submit" class="lc" data-focus-mark="in">MOVE BACK</button>
+				</form>
+			{/if}
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve() -->
+			<a class="lc" href={moveHref} data-focus-mark="in">MOVE →</a>
+		{/snippet}
+		<div class="row link-row source-row">
+			<div class="label">SOURCE</div>
+			<div class="lk">
+				<div class="lk-a">{move.source}</div>
+				<div class="lk-b" class:ink={!!move.trouble}>{move.trouble ?? move.meta}</div>
+				{#if move.former}
+					<div class="lk-b">WAS {move.former.name.toUpperCase()} · UNTIL {formerUntil}</div>
+				{/if}
+			</div>
+			<div class="lcs inline">{@render sourceCells()}</div>
+		</div>
+		<div class="lcs stack">{@render sourceCells()}</div>
+	{/if}
+{/snippet}
+
+{#snippet o7Rows()}
+	<!-- EDITIONS, FILE or FOLDED, RENAME's field and PHONE (o7): in place, and in MORE's panel on a TV. -->
+	{#if editions && opening}
+		<!-- EDITIONS: each language's copy, what only it has, and where it is. -->
+		<div class="row top">
+			<div class="label">EDITIONS</div>
+			<div class="eds">
+				{#each editions.editions as e (e.entryId)}
+					<div class="ed">
+						<div class="ed-cell" class:on={e === opening}>{e.code}</div>
+						<div class="ed-text">
+							<div class="ed-line">
+								{[e.site.toUpperCase(), `${e.pages} PAGES`, sameSize ? '' : e.size]
+									.filter(Boolean)
+									.join(' · ')}
+							</div>
+							<div class="ed-note" class:only={e.only.length > 0}>
+								{e.only.length
+									? `P. ${e.only.join(', ')} · ONLY IN ${e.code}`
+									: 'EVERY PAGE MATCHED'}
+							</div>
+							<div class="path">{e.file}</div>
+						</div>
+					</div>
+				{/each}
+				{#if sameSize}<div class="ed-shared">
+						EVERY EDITION · {editions.editions[0].size}
+					</div>{/if}
+			</div>
+		</div>
+		<!-- Its cells follow LISTS' rule: two or more drop under the line in
+	     equal columns where the panel is narrow, so the text keeps its width. -->
+		<div class="row file-row many">
+			<div class="label">FOLDED</div>
+			<div class="file">{foldedOn ? `${foldedOn} · ` : ''}FROM THE DUPLICATES REVIEW</div>
+			<div class="cells">
+				<button
+					type="button"
+					class="edit"
+					aria-expanded={renaming}
+					onclick={() => (renaming = !renaming)}>RENAME</button
+				>
+				<button type="button" class="edit" onclick={() => (unfolding = true)}>UNFOLD</button>
+				{#if work && !series.hidden}
+					<!-- A Work is hidden or shown whole (W4): on a part, HIDE asks. -->
+					<button type="button" class="edit" onclick={() => (hiding = true)}>HIDE</button>
+				{:else if work && series.hidden}
+					<!-- Showing one part would leave the Work half-hidden, so this shows it whole. -->
+					<form method="POST" action="?/showWork" use:enhance={replacingStale} class="hide-form">
+						<input type="hidden" name="made" value={work.createdAt} />
+						<button type="submit" class="edit">UNHIDE</button>
+					</form>
+				{:else}
+					{#if keptLine && !series.hidden}
+						<!-- Kept chapters go with a HIDE, so it says so first (doc/OFFLINE.md). -->
+						<button type="button" class="edit" data-hide-kept onclick={() => (hidingKept = true)}
+							>HIDE</button
+						>
+					{:else}
+						<form method="POST" action="?/hide" use:enhance={hid} class="hide-form">
+							<input type="hidden" name="on" value={series.hidden ? '0' : '1'} />
+							<button type="submit" class="edit">{series.hidden ? 'UNHIDE' : 'HIDE'}</button>
+						</form>
+					{/if}
+				{/if}
+			</div>
+		</div>
+		{#if renaming}{@render renameField()}{/if}
+	{:else}
+		<!-- FILE: the text keeps the row's width; its cells drop under it in
+	     equal columns where the panel is narrow (LISTS' rule, doc/SERIES.md). -->
+		<div class="row file-row many">
+			<div class="label">FILE</div>
+			<div class="file">
+				{#if series.path}<div class="path">{series.path}</div>{/if}
+				<div class="file-meta">
+					{fileMeta(series.entries, dlFile)}{kept > 0
+						? ` · ↓ ${kept} ${m.keep_row_kept()}${cached > 0 ? ` · ${cached} CACHED` : ''}`
+						: kindFacts(series.kind).grouping !== 'books' && cached > 0
+							? ` · ↓ ${cached} CACHED`
+							: ''}{elsewhere}
+				</div>
+			</div>
+			<div class="cells">
+				<button
+					type="button"
+					class="edit"
+					aria-expanded={renaming}
+					onclick={() => (renaming = !renaming)}>RENAME</button
+				>
+				{#if merged || isBookSeries(series) || isVolumeSeries(series)}
+					<!-- Every book (or volume) back out on its own; the series goes.
+					     A merged show's seasons go back under their own ids. -->
+					<form method="POST" action="?/ungroup" use:enhance={replacing} class="hide-form">
+						<button type="submit" class="edit">UNGROUP</button>
+					</form>
+				{/if}
+				{#if work && !series.hidden}
+					<!-- A Work is hidden or shown whole (W4): on a part, HIDE asks. -->
+					<button type="button" class="edit" onclick={() => (hiding = true)}>HIDE</button>
+				{:else if work && series.hidden}
+					<!-- Showing one part would leave the Work half-hidden, so this shows it whole. -->
+					<form method="POST" action="?/showWork" use:enhance={replacingStale} class="hide-form">
+						<input type="hidden" name="made" value={work.createdAt} />
+						<button type="submit" class="edit">UNHIDE</button>
+					</form>
+				{:else}
+					{#if keptLine && !series.hidden}
+						<!-- Kept chapters go with a HIDE, so it says so first (doc/OFFLINE.md). -->
+						<button type="button" class="edit" data-hide-kept onclick={() => (hidingKept = true)}
+							>HIDE</button
+						>
+					{:else}
+						<form method="POST" action="?/hide" use:enhance={hid} class="hide-form">
+							<input type="hidden" name="on" value={series.hidden ? '0' : '1'} />
+							<button type="submit" class="edit">{series.hidden ? 'UNHIDE' : 'HIDE'}</button>
+						</form>
+					{/if}
+				{/if}
+				<button type="button" class="edit" onclick={ondelete}>DELETE</button>
+			</div>
+		</div>
+		{#if renaming}{@render renameField()}{/if}
+	{/if}
+	{#if phone}
+		<!-- PHONE (TABLET on a tablet): what is kept on this device, built
+		     like FILE (doc/OFFLINE.md, "Kept on the phone"). -->
+		<div class="row file-row many phone-row" data-phone-row>
+			<div class="label">{phone.label}</div>
+			<div class="file">
+				<div class="file-meta" data-phone-text>{phone.text}</div>
+				{#if phone.meta}<div data-phone-meta>{phone.meta}</div>{/if}
+				{#if phone.bar !== null}
+					<span class="phone-bar" aria-hidden="true"
+						><span style:width="{Math.round(phone.bar * 100)}%"></span></span
+					>
+				{/if}
+			</div>
+			<div class="cells">
+				{#each phone.cells as c (c.act)}
+					<button
+						type="button"
+						class="edit"
+						data-phone-act={c.act}
+						disabled={c.dim}
+						onclick={() => onphone?.(c.act)}
+						>{c.label}{#if c.n}<span class="phone-n">{c.n}</span>{/if}</button
+					>
+				{/each}
+			</div>
+		</div>
+	{/if}
+{/snippet}
 
 {#snippet bandsGroup(folded: boolean)}
 	{#if !outline && noVideo}
@@ -2024,9 +2083,8 @@
 			{#if !detailsShown && detailsState.state}<span class="dt-state">{detailsState.state}</span
 				>{/if}
 			<span class="dt-names dt-all">{namesLine(detailsState.names)}</span>
-			<span class="dt-names dt-tv">{namesLine(detailsState.names, TV_NAMES)}</span>
 		</span>
-		<span class="dt-go"><span class="dt-ok">OK · </span>{detailsShown ? 'HIDE ↑' : 'SHOW ↓'}</span>
+		<span class="dt-go">{detailsShown ? 'HIDE ↑' : 'SHOW ↓'}</span>
 		{#if !detailsShown && detailsState.bar !== null}
 			<span class="dt-bar" aria-hidden="true"
 				><span style:width="{Math.round(detailsState.bar * 100)}%"></span></span
@@ -2043,6 +2101,10 @@
 				display: contents !important;
 			}
 			.details-line {
+				display: none !important;
+			}
+			/* A TV's MORE (the page's bar) opens nothing without script either. */
+			[data-more] {
 				display: none !important;
 			}
 		</style>
@@ -3264,7 +3326,8 @@
 			display: none;
 		}
 	}
-	/* The phone and the TV: SHELVES, ABOUT, then one 64px line. */
+	/* The phone: SHELVES, ABOUT, then one 64px line. The TV shares the fold's
+	   order, and hides the line and the rows in place at the end. */
 	@media (max-width: 599px), (pointer: none) and (min-width: 900px) {
 		.details {
 			display: none;
@@ -3316,10 +3379,6 @@
 			font: 400 11px/1.45 var(--font-mono);
 			letter-spacing: 0.02em;
 			color: var(--text-2);
-		}
-		.dt-tv,
-		.dt-ok {
-			display: none;
 		}
 		.dt-go {
 			display: flex;
@@ -3408,33 +3467,16 @@
 		.picks button {
 			font-size: 15px;
 		}
-		/* DETAILS on the TV: one stop, its text a size up, the
-		   names cut to four and a count, and OK named on the cell. ABOUT is
-		   the design's two lines. */
-		.dt {
-			gap: 4px;
-			padding: 10px 14px;
-		}
-		.dt-state {
-			font-size: 14px;
-		}
-		.dt-names {
-			font-size: 12px;
-			line-height: 1.4;
-		}
-		.dt-all {
+		/* No DETAILS on the TV: MORE in the header is the one way to the rows
+		   it folds (MORE's panel, above), so neither the line nor the rows in
+		   place are drawn, and ABOUT is MORE's first row. SHELVES is the
+		   block's panel. ABOUT is the design's two lines, in MORE. */
+		.details,
+		.details.open,
+		.details-line,
+		.o4.fold-only,
+		.o6.fold-only {
 			display: none;
-		}
-		.dt-tv {
-			display: block;
-		}
-		.dt-ok {
-			display: inline;
-		}
-		.dt-go {
-			padding: 0 18px;
-			font-size: 14px;
-			letter-spacing: 0;
 		}
 		.about p {
 			-webkit-line-clamp: 2;
@@ -3451,10 +3493,6 @@
 		   DOWNLOAD | FOLLOW, 16px under CONTINUE, one closed box of 56px cells
 		   on 1px rules. The identity carries the rating as bars instead. */
 		.rate-here {
-			display: none;
-		}
-		/* SHELVES is the block's panel on a TV: its row leaves the column. */
-		.o4.fold-only {
 			display: none;
 		}
 		.tv-rb {
@@ -3552,11 +3590,6 @@
 		.tb:disabled {
 			color: color-mix(in oklab, var(--text-1) 35%, var(--surface-page));
 			cursor: default;
-		}
-		/* FIRST READ's ring is the block's DOWNLOAD cell's on a TV, not the
-		   folded line's (doc/ONBOARDING.md). */
-		.details-line.ring:not(:focus-visible) {
-			box-shadow: none;
 		}
 	}
 </style>

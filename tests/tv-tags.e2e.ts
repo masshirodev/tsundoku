@@ -4,8 +4,8 @@ import { GENRE, SOURCE, startTagWorld, type TagWorld } from './helpers/tag-world
 
 /**
  * A tag on the series screen with the remote (doc/FOCUS.md): at
- * 960×540 with no pointer, the D-pad reaches a tag value (through DETAILS,
- * which folds TAGS on a TV), OK opens its sheet
+ * 960×540 with no pointer, the D-pad reaches a tag value (through MORE,
+ * the header's panel that holds TAGS on a TV), OK opens its sheet
  * with the first row focused, and BACK closes it and gives focus back to the
  * tag. On its own world (tests/helpers/tag-world.ts), so it opens no series
  * the shared database's specs touch, and writes nothing.
@@ -86,18 +86,23 @@ const mark = (page: Page, value: string) =>
 		};
 	}, value);
 
-/** Whether the focus is on DETAILS while it is folded. */
-const onFoldedDetails = (page: Page) =>
-	page.evaluate(
-		() => document.activeElement?.matches('[data-row="details"][aria-expanded="false"]') ?? false
-	);
+/** Where the focus is outside the rows: MORE's panel, the header's MORE, or the bar. */
+const outside = (page: Page) =>
+	page.evaluate(() => {
+		const a = document.activeElement as HTMLElement | null;
+		return {
+			inMore: !!a?.closest('[data-tv-panel="more"]'),
+			onMore: !!a?.matches('[data-more]'),
+			inBar: !!a?.closest('header[aria-label="Series"]')
+		};
+	});
 
 /**
- * The way a remote reaches a tag: ↓ down the panel, OK on DETAILS where it is
- * folded (on a TV TAGS is one of the rows it folds), ↓ on to the TAGS row
- * (the pad meets it at its EDIT cell, on the right), ← into its values, then
- * the arrow toward the value, one press at a time. At most `n` presses; the
- * path is the error.
+ * The way a remote reaches a tag: from the column ↑ to the bar, → to MORE
+ * (the header's panel, which holds TAGS on a TV), OK; inside it ↓ on to the
+ * TAGS row (the pad meets it at its EDIT cell, on the right), ← into its
+ * values, then the arrow toward the value, one press at a time. At most `n`
+ * presses; the path is the error.
  */
 async function padTo(page: Page, value: string, n = 40) {
 	const path: string[] = [];
@@ -105,8 +110,13 @@ async function padTo(page: Page, value: string, n = 40) {
 		const m = await mark(page, value);
 		path.push(`${m.row}:${m.text.slice(0, 16)}`);
 		if (m.inTags && m.text === value) return;
-		const key = (await onFoldedDetails(page))
-			? 'Enter'
+		const o = await outside(page);
+		const key = !o.inMore
+			? o.onMore
+				? 'Enter'
+				: o.inBar
+					? 'ArrowRight'
+					: 'ArrowUp'
 			: m.row === 'TAGS' && !m.inTags
 				? 'ArrowLeft'
 				: m.inTags
@@ -187,11 +197,11 @@ test('the pad reaches every tag past a wrapped line and through + N MORE ↓, an
 }) => {
 	await page.goto(`${world.base}/series/${world.ids.gallery}`);
 	await page.waitForLoadState('networkidle');
-	const details = page.locator('[data-row="details"]');
-	await details.focus();
+	await page.locator('[data-more]').focus();
 	await page.keyboard.press('Enter');
-	await expect(details).toHaveAttribute('aria-expanded', 'true');
-	const row = page.locator('.panel .row:visible', {
+	const panel = page.getByRole('dialog', { name: 'MORE', exact: true });
+	await expect(panel).toBeVisible();
+	const row = panel.locator('.row', {
 		has: page.locator('.label', { hasText: /^TAGS$/ })
 	});
 	await row.getByRole('button', { name: 'EDIT', exact: true }).click();
@@ -218,8 +228,8 @@ test('the pad reaches every tag past a wrapped line and through + N MORE ↓, an
 	await page.keyboard.press('Escape');
 	await expect(edit).toBeHidden();
 
-	// BACK out of the sheet leaves the pad on the row's EDIT, the opener; ← is the
-	// values, and each is reached with arrows from there.
+	// BACK out of the sheet leaves the pad on the row's EDIT, the opener, in
+	// MORE's panel under it; ← is the values, and each is reached with arrows from there.
 	await expect(row.getByRole('button', { name: 'EDIT', exact: true })).toBeFocused();
 	for (const value of [long, 'Second', 'Romance', 'Circle One', 'Artist One', 'japanese']) {
 		await padTo(page, value);

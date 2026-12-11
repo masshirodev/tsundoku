@@ -18,7 +18,7 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { tick } from 'svelte';
 	import { browser } from '$app/environment';
-	import SeriesPanel from './SeriesPanel.svelte';
+	import SeriesPanel, { type MoreMark } from './SeriesPanel.svelte';
 	import EntryList from './EntryList.svelte';
 	import PageGrid from './PageGrid.svelte';
 	import EditSheet from './EditSheet.svelte';
@@ -327,6 +327,13 @@
 	// Once CONTINUE has scrolled away, the top bar carries the title and a ▶ cell.
 
 	let cta = $state<HTMLElement | null>(null);
+	/**
+	 * MORE, the TV's way to the series' other rows (doc/TV.md, "The series
+	 * screen"): the panel's sheet, opened from this bar, and what the cell
+	 * draws (the panel's DETAILS marks). Never remembered: it opens closed.
+	 */
+	let moreOpen = $state(false);
+	let more = $state<MoreMark>({ label: 'MORE', ink: false, bar: null });
 	let ctaVisible = $state(true);
 	$effect(() => {
 		if (!cta) return;
@@ -965,6 +972,25 @@
 				{quiet ? 'READ AGAIN' : goNotYet ? 'NOT READ YET' : action.short || action.label}</a
 			>
 			<!-- eslint-enable svelte/no-navigation-without-resolve -->
+			<!-- MORE (TV-Series' bar): on a TV only, the one way to the rows the
+			     panel's block leaves out; it opens the panel's own sheet. A mark
+			     DETAILS would have shown is drawn on it and named in it. -->
+			{#if twoColumns}
+				<button
+					type="button"
+					class="cell more-cell"
+					class:ink={more.ink}
+					data-focus-mark="in"
+					data-more
+					aria-haspopup="dialog"
+					aria-expanded={moreOpen}
+					aria-label={more.label}
+					onclick={() => (moreOpen = true)}
+					>MORE{#if more.bar !== null}<span class="more-bar" aria-hidden="true"
+							><span style:width="{Math.round(more.bar * 100)}%"></span></span
+						>{/if}</button
+				>
+			{/if}
 			<NavLine />
 		</header>
 	{/if}
@@ -1244,6 +1270,8 @@
 					keptLine={hideKeptLine}
 					onhidden={() => (keeping.state ? void unkeepNow('all') : undefined)}
 					bind:cta
+					bind:moreOpen
+					onmore={(m) => (more = m)}
 					onedit={() => (editing = true)}
 					ondelete={() => (deletingSeries = true)}
 					suggestion={data.suggestion}
@@ -1892,6 +1920,10 @@
 	.bar.compact .back-label {
 		display: none;
 	}
+	/* MORE is the TV's (its query, below): elsewhere the rows are in the panel. */
+	.more-cell {
+		display: none;
+	}
 	@media (max-width: 599px) {
 		.back-label {
 			font-size: 13px;
@@ -2013,6 +2045,38 @@
 	@media (pointer: none) and (min-width: 900px) {
 		.bar {
 			margin-top: var(--safe-y);
+		}
+		/* MORE at the bar's right end, ruled off what is before it. Something
+		   that needs the user (DETAILS' ink) is an 8px ink square before the
+		   word; running work, 3px of accent along its foot. */
+		.more-cell {
+			position: relative;
+			display: flex;
+			margin-left: auto;
+			/* The word ends on the safe margin, as ← LIBRARY starts on it. */
+			padding: 0 var(--pad) 0 22px;
+			border-left: var(--hairline);
+			color: var(--text-1);
+		}
+		.more-cell.ink::before {
+			content: '';
+			width: 8px;
+			height: 8px;
+			flex-shrink: 0;
+			background: var(--text-1);
+		}
+		.more-bar {
+			position: absolute;
+			left: 0;
+			right: 0;
+			bottom: 0;
+			height: 3px;
+			background: var(--line-1);
+		}
+		.more-bar > span {
+			display: block;
+			height: 3px;
+			background: var(--accent);
 		}
 		.cell {
 			font: var(--type-control);

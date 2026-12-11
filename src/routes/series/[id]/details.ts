@@ -1,8 +1,8 @@
 import type { Lists } from './lists';
 
 /**
- * DETAILS, the fold on a phone and a TV (doc/SERIES.md, "DETAILS", which
- * says why the tablet in portrait does not fold): the rows a
+ * DETAILS, the fold on a phone (doc/SERIES.md, "DETAILS", which says why
+ * the tablet in portrait does not fold; a TV has MORE instead): the rows a
  * visit rarely touches fold behind one 64px line, and the line says enough
  * that a problem isn't hidden. Everything here is read from facts the panel
  * already has (each mark's source is named on its function); nothing asks the
@@ -37,13 +37,9 @@ export const DETAILS_KEY = 'tsundoku:series-details';
 /** The stored word, read back: anything but '1' is the default, closed. */
 export const detailsOpen = (stored: string | null | undefined): boolean => stored === '1';
 
-/** How many names the TV's 352px column spells out before `· N MORE`. */
-export const TV_NAMES = 4;
-
-/** The names line: all of them, or the first `max` and how many more. */
-export function namesLine(names: string[], max = Infinity): string {
-	if (names.length <= max) return names.join(' · ');
-	return [...names.slice(0, max), `${names.length - max} MORE`].join(' · ');
+/** The names line: all of them, in their order. */
+export function namesLine(names: string[]): string {
+	return names.join(' · ');
 }
 
 const MAL_LEAD = /^MAL · /;

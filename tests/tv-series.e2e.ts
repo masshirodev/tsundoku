@@ -21,18 +21,16 @@ async function open(page: import('@playwright/test').Page) {
 }
 
 /**
- * DETAILS: on a TV the settings-like rows fold behind
- * one stop, and OK opens them in place. A remote reaches it, so does this.
+ * MORE: on a TV the rows the block leaves out are in the header's panel, one
+ * stop and OK away. A remote reaches it, so does this.
  */
-async function openDetails(page: import('@playwright/test').Page) {
-	const details = page.locator('[data-row="details"]');
-	await details.focus();
-	await expect(async () => {
-		if ((await details.getAttribute('aria-expanded')) !== 'true')
-			await page.keyboard.press('Enter');
-		await expect(details).toHaveAttribute('aria-expanded', 'true', { timeout: 1_000 });
-	}).toPass();
+async function openMore(page: import('@playwright/test').Page) {
+	await page.locator('header[aria-label="Series"] [data-more]').focus();
+	await page.keyboard.press('Enter');
+	await expect(morePanel(page)).toBeVisible();
 }
+const morePanel = (page: import('@playwright/test').Page) =>
+	page.getByRole('dialog', { name: 'MORE', exact: true });
 
 test('the first arrow lands on ▶ CONTINUE', async ({ page }) => {
 	await open(page);
@@ -85,51 +83,63 @@ test('RATING keeps ← →: the value moves, the mark does not walk the halves',
 	expect((await back).ok()).toBe(true);
 });
 
-test('every row of the panel fits its 352px column, and nothing sits over ▶ CONTINUE', async ({
+test('every row of the column fits its 352px, nothing sits over ▶ CONTINUE, and MORE’s rows fit its panel', async ({
 	page
 }) => {
 	await open(page);
 	// On a real TV the rows must not take the tablet's full-width layout,
 	// where cells run past the column and over CONTINUE and labels are cut.
-	// Folded, and then with DETAILS open, every row it holds.
-	const report = () =>
-		page.evaluate(() => {
-			const panel = document.querySelector('section.panel')!.getBoundingClientRect();
-			const cta = document.querySelector('.panel .cta')!.getBoundingClientRect();
-			const out: string[] = [];
-			for (const el of document.querySelectorAll<HTMLElement>(
-				'.panel .row, .panel .lc, .panel .label, .panel .lcs, .panel [data-row="lists"], .panel [data-row="lists"] .c, .panel [data-row="lists"] .tag, .panel .tv-block, .panel .tv-block .rs, .panel .tb'
-			)) {
-				const r = el.getBoundingClientRect();
-				if (r.width === 0 || getComputedStyle(el).display === 'none') continue;
-				const name = `${el.className} "${el.textContent?.trim().slice(0, 20)}"`;
-				if (r.left < panel.left - 1 || r.right > panel.right + 1) out.push(`outside: ${name}`);
-				if (!el.closest('.cta') && r.bottom > cta.top + 1 && r.top < cta.bottom - 1)
-					out.push(`over CONTINUE: ${name}`);
-				if (
-					el.scrollWidth > el.clientWidth + 1 &&
-					(el.classList.contains('label') ||
-						el.classList.contains('tag') ||
-						el.classList.contains('tb'))
-				)
-					out.push(`cut: ${name}`);
-			}
-			return out;
-		});
-	expect(await report()).toEqual([]);
-	await openDetails(page);
-	await expect(page.locator('[data-row="lists"]')).toBeVisible();
-	expect(await report()).toEqual([]);
+	// The column, then MORE's panel with every row it holds, against its own box.
+	const SELECTOR =
+		'.row, .lc, .label, .lcs, [data-row="lists"], [data-row="lists"] .c, [data-row="lists"] .tag, .tv-block, .tb-rate, .tb';
+	const report = (within: 'section.panel' | '[data-tv-panel="more"]') =>
+		page.evaluate(
+			({ within, SELECTOR }) => {
+				const root = document.querySelector(within)!;
+				const box = root.getBoundingClientRect();
+				const cta = document.querySelector('.panel .cta')!.getBoundingClientRect();
+				const out: string[] = [];
+				for (const el of root.querySelectorAll<HTMLElement>(SELECTOR)) {
+					const r = el.getBoundingClientRect();
+					if (r.width === 0 || getComputedStyle(el).display === 'none') continue;
+					const name = `${el.className} "${el.textContent?.trim().slice(0, 20)}"`;
+					if (r.left < box.left - 1 || r.right > box.right + 1) out.push(`outside: ${name}`);
+					if (
+						within === 'section.panel' &&
+						!el.closest('.cta') &&
+						r.bottom > cta.top + 1 &&
+						r.top < cta.bottom - 1
+					)
+						out.push(`over CONTINUE: ${name}`);
+					if (
+						el.scrollWidth > el.clientWidth + 1 &&
+						(el.classList.contains('label') ||
+							el.classList.contains('tag') ||
+							el.classList.contains('tb'))
+					)
+						out.push(`cut: ${name}`);
+				}
+				return out;
+			},
+			{ within, SELECTOR }
+		);
+	expect(await report('section.panel')).toEqual([]);
+	await openMore(page);
+	await expect(morePanel(page).locator('[data-row="lists"]')).toBeVisible();
+	await morePanel(page).evaluate((n) =>
+		Promise.all(n.getAnimations({ subtree: true }).map((a) => a.finished))
+	);
+	expect(await report('[data-tv-panel="more"]')).toEqual([]);
 });
 
 test('LISTS on the TV: a strip, 56px lines with no meta, and ← → between a line’s cells', async ({
 	page
 }) => {
 	await open(page);
-	await openDetails(page);
+	await openMore(page);
 	// The design: the label is a 36px strip, the tag 56, the line 56, the
 	// title 16 and the cells 15; a line drops its meta (one OK away, in EDIT).
-	const row = page.locator('[data-row="lists"]');
+	const row = morePanel(page).locator('[data-row="lists"]');
 	const line = row.locator('[data-line="anilist"]');
 	await expect(row.locator('.strip')).toBeVisible();
 	expect((await row.locator('.strip').boundingBox())!.height).toBe(36);

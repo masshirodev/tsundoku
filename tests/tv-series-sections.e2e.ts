@@ -459,32 +459,54 @@ test('a row that is gone is forgotten: the way back takes the nearest', async ({
 	expect(now.text, 'on a row that exists').not.toBe(left);
 });
 
-test('a row in a closed fold is forgotten', async ({ page }) => {
+/*
+ * On a TV the column has no fold any more (its rows are in MORE's panel), so
+ * "a fold closes under the focus" has become "MORE's sheet closes with the
+ * focus inside it". A sheet is a scope, never a section's, so a row inside it
+ * is never the row a crossing remembers: it closes onto MORE, its opener, and
+ * the column's way back is the row it was before.
+ */
+test('MORE closing with the focus inside lands on MORE, and the column’s way back is untouched', async ({
+	page
+}) => {
 	await open(page);
 	await padToShelves(page);
+	await page.keyboard.press('ArrowRight');
 	await page.keyboard.press('ArrowDown');
-	await expect.poll(() => row(page)).toContain('DETAILS');
-	await page.keyboard.press('Enter');
-	await expect(page.locator('[data-row="details"]')).toHaveAttribute('aria-expanded', 'true');
-	await page.keyboard.press('ArrowDown');
-	const inFold = await page.evaluate(
-		() => !!document.activeElement?.closest('.details') && document.activeElement?.tagName
-	);
-	expect(inFold, 'the pad is on a row inside the fold').toBeTruthy();
-	// A row of the fold can hold two controls; the row left is the last one → stopped on.
-	let left = await row(page);
-	for (let i = 0; i < 4 && (await where(page)).col !== 'list'; i++) {
-		left = await row(page);
-		await page.keyboard.press('ArrowRight');
-	}
-	expect((await where(page)).col, '→ crossed out of the fold').toBe('list');
-	// The pad cannot close it from here; a finger or a script can, which is why it is checked.
-	await page.evaluate(() => document.querySelector<HTMLElement>('[data-row="details"]')?.click());
-	await expect(page.locator('[data-row="details"]')).toHaveAttribute('aria-expanded', 'false');
+	const listRow = await row(page);
+	expect((await where(page)).col).toBe('list');
 	await page.keyboard.press('ArrowLeft');
-	const now = await where(page);
-	expect(now.col).toBe('panel');
-	expect(now.text, 'not the row inside the closed fold').not.toBe(left);
+	await expect.poll(() => row(page), 'back to the row left in the panel').toBe('SHELVES');
+
+	await page.locator('[data-more]').focus();
+	await page.keyboard.press('Enter');
+	const more = page.getByRole('dialog', { name: 'MORE', exact: true });
+	await expect(more).toBeVisible();
+	await expect
+		.poll(() => page.evaluate(() => !!document.activeElement?.closest('[data-tv-panel="more"]')))
+		.toBe(true);
+	for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
+	const inside = await row(page);
+	expect(
+		await page.evaluate(() => !!document.activeElement?.closest('[data-tv-panel="more"]')),
+		'the pad is on a row inside MORE'
+	).toBe(true);
+	await page.keyboard.press('ArrowRight');
+	expect(
+		await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]')),
+		'→ stays in the sheet: it is a scope, not the column'
+	).toBe(true);
+	// A finger or a script can close it as well as BACK; BACK is the remote's.
+	await page.keyboard.press('Escape');
+	await expect(more).toHaveCount(0);
+	await expect
+		.poll(() => page.evaluate(() => document.activeElement?.matches('[data-more]') ?? false))
+		.toBe(true);
+	expect(await row(page), 'not the row inside the closed sheet').not.toBe(inside);
+	// The column's crossing memory was never MORE's: SHELVES → the list row left.
+	await page.locator('.tv-block [data-tb="shelves"]').focus();
+	await page.keyboard.press('ArrowRight');
+	await expect.poll(() => row(page), 'the row left is still remembered').toBe(listRow);
 });
 
 test('a sheet owns ↑ ↓ over a section, and leaves the memory alone', async ({ page }) => {
@@ -1146,6 +1168,14 @@ test('the band covers the details column’s last stop: ↓ there takes nothing,
 	page
 }) => {
 	await open(page, world.short);
+	// On a TV the column ends at the block (its rows are in MORE), well above
+	// the band. Prose above the block stands in for a real series' long
+	// identity and bands, so its last stop is at the column's foot, under the band.
+	await page.evaluate(() => {
+		const prose = Object.assign(document.createElement('div'), { id: 'prose-above' });
+		prose.style.height = '400px';
+		document.querySelector('.panel .tv-block')?.before(prose);
+	});
 	await failFav(page);
 	const columns: string[] = [];
 	for (let i = 0; i < 12; i++) {
@@ -1154,7 +1184,7 @@ test('the band covers the details column’s last stop: ↓ there takes nothing,
 	}
 	expect(new Set(columns), 'through the panel alone, never the list').toEqual(new Set(['panel']));
 	const end = await where(page);
-	expect(end.text, 'on the column’s last stop').toContain('DETAILS');
+	expect(end.text, 'on the column’s last stop').toBe('SHELVES');
 	expect(end.panel.top, 'having read the column first').toBeGreaterThan(0);
 	expect(end.panel.top + end.panel.client).toBeGreaterThanOrEqual(end.panel.scroll - 1);
 	const covered = await page.evaluate(

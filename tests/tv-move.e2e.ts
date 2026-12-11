@@ -38,16 +38,13 @@ async function openMove(page: import('@playwright/test').Page): Promise<void> {
 	await page.goto('/?sort=title');
 	await page.locator('.grid .tile', { hasText: TITLE }).click();
 	await page.waitForURL(/\/series\/\d+/);
-	// SOURCE is folded under DETAILS on a TV: one stop, OK opens it in place.
-	const details = page.locator('[data-row="details"]');
-	await details.focus();
-	await expect(async () => {
-		if ((await details.getAttribute('aria-expanded')) !== 'true')
-			await page.keyboard.press('Enter');
-		await expect(details).toHaveAttribute('aria-expanded', 'true', { timeout: 1_000 });
-	}).toPass();
+	// SOURCE is in MORE's panel on a TV: the header's MORE, then OK.
+	await page.locator('[data-more]').focus();
+	await page.keyboard.press('Enter');
+	const more = page.getByRole('dialog', { name: 'MORE', exact: true });
+	await expect(more).toBeVisible();
 	// The SOURCE row's way out is a ruled cell of the panel, and a stop.
-	await page.getByRole('link', { name: 'MOVE →' }).focus();
+	await more.getByRole('link', { name: 'MOVE →' }).focus();
 	await page.keyboard.press('Enter');
 	await page.waitForURL(/\/series\/\d+\/move/);
 }
