@@ -329,6 +329,39 @@ describe('keeping a book', () => {
 		expect(calibre.requests.every((r) => r.headers.authorization)).toBe(true);
 	});
 
+	it('names the books not read here yet for the library’s series page: sent whole as a CBR, or an EPUB', async () => {
+		const c = await added(calibre, BASIC);
+		const href = `${calibre.url}/opds/x/series-s3`;
+		const id = library.addSeries(c, href, await client.feedOf(c, href));
+		const key = library.seriesKey(c, href);
+		const books = library.entriesOfBooks(id, key);
+		const [one, two, three] = ['urn:fake:b31', 'urn:fake:b32', 'urn:fake:b33'].map(
+			(u) => books.get(u)!.id
+		);
+		// Calibre-Web sends every book whole: the CBZs download first, the CBR reads nowhere.
+		expect(library.libraryOpds(id)).toMatchObject({
+			files: [one, three],
+			notYet: [two],
+			keepable: 2,
+			kept: 0
+		});
+		// An EPUB, as a server lists one: the fake servers have none, so the
+		// stored book is given one, the way the room case above rewrites its size.
+		getDb()
+			.prepare(
+				`UPDATE opds_books SET files = json_array(json_object('href', ?, 'type', 'application/epub+zip', 'format', 'epub', 'size', 12)) WHERE entry_id = ?`
+			)
+			.run(`${calibre.url}/opds/x/b31.epub`, one);
+		expect(library.libraryOpds(id)).toMatchObject({
+			files: [three],
+			notYet: [one, two],
+			keepable: 1
+		});
+		// A kept book is read from its file, whatever the server sends.
+		getDb().prepare(`UPDATE entries SET available = 1 WHERE id = ?`).run(two);
+		expect(library.libraryOpds(id)).toMatchObject({ notYet: [one], kept: 1 });
+	});
+
 	it('refuses a book bigger than the room left, and keeps nothing of a failed one', async () => {
 		const c = await added(calibre, BASIC);
 		const href = `${calibre.url}/opds/x/series-s3`;

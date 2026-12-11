@@ -135,6 +135,7 @@
 		tagSource = null,
 		noVideo = null,
 		readOnline = false,
+		notYet = [],
 		work = null,
 		merged = false,
 		readMs = 0,
@@ -239,6 +240,8 @@
 		noVideo?: { title: string; detail: string } | null;
 		/** A chapter with no file reads online (doc/READING-ONLINE.md): START opens it, as an episode streams. */
 		readOnline?: boolean;
+		/** A server's books not read here yet (doc/OPDS.md): START names one and opens nothing. */
+		notYet?: number[];
 		/** Where this series sits in its Work (W5; doc/WORKS.md): the WORK row and its sheet. */
 		work?: SeriesWorkRow | null;
 		/** Time read, ms, from the reading log: READ 12 H 40, or WATCHED. */
@@ -828,11 +831,19 @@
 	// A novel without a cover image of its own is set in type, not striped.
 	const noCover = $derived(kindFacts(series.kind).medium === 'text' && !series.cover);
 	let aboutOpen = $state(false);
+	/**
+	 * The book START or CONTINUE lands on is a server's, in a format not read
+	 * here yet: the cell names it and opens nothing, as its row does, rather
+	 * than pass over it to a later book.
+	 */
+	const notYetCta = $derived(
+		!opening && !!action.entry && !action.entry.available && notYet.includes(action.entry.id)
+	);
 	/** Where the cover goes: the same place as ▶ CONTINUE, once it's known. */
 	const resumeHref = $derived(
 		opening && !outline
 			? readHref(opening.entryId)
-			: action.entry && !outline && (anime || readOnline || action.entry.available)
+			: action.entry && !outline && !notYetCta && (anime || readOnline || action.entry.available)
 				? readHref(action.entry.id)
 				: undefined
 	);
@@ -840,7 +851,13 @@
 	// START is dimmed until it has one, as a row with no file doesn't open. An
 	// episode streams, so it plays either way ("Two kinds of have").
 	const noFile = $derived(
-		!anime && !readOnline && !outline && !opening && !!action.entry && !action.entry.available
+		!anime &&
+			!readOnline &&
+			!outline &&
+			!opening &&
+			!notYetCta &&
+			!!action.entry &&
+			!action.entry.available
 	);
 	const ctaLabel = $derived(
 		opening && editions && !editions.read && openingAt !== null
@@ -928,7 +945,7 @@
 	<!-- eslint-disable svelte/no-navigation-without-resolve -- readHref() resolves -->
 	<a
 		class="cta"
-		class:nofile={noFile}
+		class:nofile={noFile || notYetCta}
 		class:quiet
 		bind:this={cta}
 		href={resumeHref}
@@ -961,12 +978,15 @@
 					<span class="short">{opening.code}</span>
 				{:else}
 					<span class="long"
-						>{action.meta}{noFile ? ' · NOT DOWNLOADED' : ''}{kindFacts(series.kind).grouping ===
-							'books' && cached > 0
+						>{action.meta}{noFile ? ' · NOT DOWNLOADED' : ''}{notYetCta
+							? ' · NOT READ YET'
+							: ''}{kindFacts(series.kind).grouping === 'books' && cached > 0
 							? ' · ↓ CACHED'
 							: ''}</span
 					>
-					<span class="short">{noFile ? 'NO FILE' : action.short || action.meta}</span>
+					<span class="short"
+						>{noFile ? 'NO FILE' : notYetCta ? 'NOT READ YET' : action.short || action.meta}</span
+					>
 				{/if}
 			</span>
 		{/if}

@@ -366,8 +366,13 @@
 		await goto(resolve('/read/[entry]/download', { entry: String(id) }));
 	}
 
+	/** A server's books not read here yet; a page held from before the field has none. */
+	const notYet = $derived(data.opds?.notYet ?? []);
+
 	function onrow(e: SeriesEntry) {
-		// A tap on a chapter reads it; while selecting, it selects.
+		// A tap on a chapter reads it; while selecting, it selects. A server's
+		// book in a format not read here yet opens nothing.
+		if (!selecting && !e.available && notYet.includes(e.id)) return;
 		if (!selecting && !e.available && data.opds?.files.includes(e.id))
 			return void keepThenOpen(e.id);
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- readHref() resolves
@@ -1223,6 +1228,7 @@
 					ringDownload={ring === 'download'}
 					highlights={data.highlights}
 					readOnline={!!dlStates && offline.online}
+					{notYet}
 					shelves={data.shelves}
 					cached={cachedCount}
 					kept={keptHere?.kept ?? 0}
@@ -1344,6 +1350,7 @@
 					downloads={dlStates}
 					{canDownload}
 					readOnline={!!dlStates || !!data.opds?.server}
+					{notYet}
 					otherForms={data.otherForms?.rows ?? null}
 					ongroup={(b) => (groupingForm = b)}
 				/>

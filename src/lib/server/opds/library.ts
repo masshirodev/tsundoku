@@ -387,12 +387,19 @@ export function seriesHere(reveal: boolean, db = getDb()): Map<number, number> {
 /**
  * A server's series as the library's series page draws it (doc/OPDS.md,
  * "In the library"): which server, which books are read by downloading their
- * file first (their row opens the download, not the reader), how many could
- * still be kept offline, and how many are. Null for a series no server holds.
+ * file first (their row opens the download, not the reader), which cannot be
+ * read here yet, how many could still be kept offline, and how many are. Null for a series no server holds.
  */
 export type LibraryOpds = {
 	server: string | null;
 	files: number[];
+	/**
+	 * Books in no format tsundoku reads yet (an EPUB, or a CBR or PDF the
+	 * server sends whole), not kept: their rows say NOT READ YET and open
+	 * nothing, as the server's own page draws them. A page held from before
+	 * this field reads it as empty.
+	 */
+	notYet: number[];
 	keepable: number;
 	kept: number;
 };
@@ -410,6 +417,7 @@ export function libraryOpds(seriesId: number, db = getDb()): LibraryOpds | null 
 	const out: LibraryOpds = {
 		server: serverOfSeries(seriesId, db)?.name ?? null,
 		files: [],
+		notYet: [],
 		keepable: 0,
 		kept: 0
 	};
@@ -421,7 +429,10 @@ export function libraryOpds(seriesId: number, db = getDb()): LibraryOpds | null 
 			continue;
 		}
 		const way = readWayOf(b).way;
-		if (way === 'none') continue;
+		if (way === 'none') {
+			out.notYet.push(id);
+			continue;
+		}
 		out.keepable++;
 		if (way === 'file') out.files.push(id);
 	}
