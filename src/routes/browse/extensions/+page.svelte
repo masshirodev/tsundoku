@@ -447,6 +447,7 @@
 					method="POST"
 					action="{base}?/check"
 					class="cell check"
+					data-hover={checking || data.counts.repos === 0 ? undefined : 'group'}
 					use:enhance={() => {
 						checking = true;
 						return async ({ update }) => {
@@ -458,7 +459,11 @@
 					<span class="top"
 						>{data.checkedAt ? `CHECKED ${ago(data.checkedAt, data.now)}` : 'NEVER CHECKED'}</span
 					>
-					<button type="submit" disabled={checking || data.counts.repos === 0}
+					<button
+						type="submit"
+						data-press="fill"
+						data-hover="off"
+						disabled={checking || data.counts.repos === 0}
 						>{checking ? 'CHECKING…' : 'CHECK NOW'}</button
 					>
 				</form>
@@ -1331,6 +1336,11 @@
 		font: 500 11px/1 var(--font-mono);
 		letter-spacing: 0.06em;
 	}
+	/* The cell is the target, as SELECT's beside it is: the button reads as a
+	   line of text, so its own box would take only a press on the words. */
+	.check {
+		position: relative;
+	}
 	.check button {
 		padding: 0;
 		border: 0;
@@ -1340,8 +1350,29 @@
 		text-align: left;
 		cursor: pointer;
 	}
+	.check button::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+	}
 	.check button:disabled {
 		opacity: 0.4;
+		cursor: default;
+	}
+	/* The press layer marks the button; the whole cell shows it, as SELECT does. */
+	.check:has(button[data-pressed]) {
+		background-color: var(--surface-inverse);
+		color: var(--text-inverse);
+	}
+	.check:has(button[data-pressed]) .top {
+		color: inherit;
+	}
+	/* The ring goes round the cell it now answers for, inset as SELECT's. */
+	.check button:focus-visible {
+		box-shadow: none;
+	}
+	.check button:focus-visible::after {
+		box-shadow: var(--focus-ring-in);
 	}
 	.tabs {
 		flex-shrink: 0;

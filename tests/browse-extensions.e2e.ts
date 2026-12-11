@@ -190,7 +190,12 @@ test('a repository is added, an extension installed, updated, taken back and rem
 	await page.goto('/browse/extensions');
 	await expect(row('Webtoons.com')).toContainText('1.6.2');
 	await bumpWebtoons();
-	await page.getByRole('button', { name: 'CHECK NOW' }).click();
+	// The whole cell checks, not only the words: pressed in its corner, on the
+	// CHECKED line, which the button now covers.
+	const cell = page.locator('form.check');
+	const top = (await cell.locator('.top').boundingBox())!;
+	const box = (await cell.boundingBox())!;
+	await cell.click({ position: { x: 4, y: top.y - box.y + top.height / 2 } });
 	await expect(page.locator('.label', { hasText: 'UPDATES' })).toContainText('UPDATE ALL 1');
 	await expect(row('Webtoons.com')).toContainText('1.6.2 → 1.6.3');
 	await row('Webtoons.com').getByRole('button', { name: 'UPDATE' }).click();
