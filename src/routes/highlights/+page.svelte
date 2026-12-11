@@ -1091,10 +1091,12 @@
 		width: 100%;
 		border-left: var(--hairline);
 	}
+	/* At least 44px: EXPORT → is a cell of the line's full height, and a cell
+	   is --hit-min tall under the line's own rule (45px here, 57px on a TV). */
 	.disk {
 		display: flex;
 		gap: 18px;
-		height: 44px;
+		min-height: 44px;
 		align-items: center;
 		padding: 0 24px;
 		border-top: var(--hairline);
@@ -1106,14 +1108,27 @@
 	.disk .fill {
 		flex: 1;
 	}
+	/* EXPORT → is the disk line's end cell: its divider, the line's rule above,
+	   and out to the screen's edge, as a cell in a ruled row is drawn. */
 	.exp {
+		align-self: stretch;
+		display: flex;
+		align-items: center;
+		min-height: var(--hit-min);
+		margin-right: -24px;
+		padding: 0 24px;
 		border: 0;
+		border-left: var(--hairline);
+		border-radius: 0;
 		background: none;
-		color: var(--text-2);
+		color: var(--text-1);
 		font: inherit;
 		letter-spacing: inherit;
 		cursor: pointer;
-		padding: 0;
+	}
+	.exp:active {
+		background: var(--surface-inverse);
+		color: var(--text-inverse);
 	}
 	.empty {
 		display: flex;

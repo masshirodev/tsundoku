@@ -163,6 +163,24 @@
 		color: var(--text-2);
 		text-decoration: none;
 	}
+	/* EXTENSIONS → is a cell standing on the rows' top rule: four sides and
+	   --hit-min tall. Its bottom side lies on that rule (12px of the label's
+	   padding and the rule's 1px), and it takes the rest of its height from
+	   the label's 36px above, so the label keeps its height. The label's line
+	   is 15.6px (13px/1.2), laid out as 15.58: counting it as 13px leaves the
+	   stretched cell 2.6px past --hit-min, never a rounding under it. */
+	.lab a.r {
+		display: flex;
+		align-items: center;
+		margin: calc(13px + 13px - var(--hit-min)) 0 -13px;
+		padding: 0 16px;
+		border: var(--hairline);
+		color: var(--text-1);
+	}
+	.lab a.r:active {
+		background: var(--surface-inverse);
+		color: var(--text-inverse);
+	}
 	.rows {
 		border-top: var(--hairline);
 	}
