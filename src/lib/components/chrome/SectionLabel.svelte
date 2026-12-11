@@ -92,5 +92,14 @@
 			min-height: 36px;
 			--label-bottom: 9px;
 		}
+		/* A TV insets the CONTINUE rows by its safe margin and frames them:
+		   the cell stops at the safe line, over the frame's right side, and
+		   closes its end there rather than run into the overscan margin. It
+		   stays the 36px band's height, under the TV's --hit-min
+		   (doc/design/README.md, "Departures"). */
+		.right :global(a) {
+			margin-right: 0;
+			border-right: var(--hairline);
+		}
 	}
 </style>
