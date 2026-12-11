@@ -66,6 +66,35 @@ export async function fetchAnime(id: string): Promise<{
 	};
 }
 
+type Fetched = NonNullable<Awaited<ReturnType<typeof fetchAnime>>>;
+
+/**
+ * What a preview was just shown, for the ▶ or ADD pressed on it. Asking the
+ * source again seconds later is a second round of the site's pages, and a
+ * site that lets the first through can turn the second away: Movies Mod then
+ * answers "Only Zip Pack Available" for a show whose episodes the preview
+ * listed. The press acts on the list the reader saw; FOLLOW and REFRESH still
+ * ask afresh, since finding what is new is their whole point.
+ */
+export const SHOWN_MS = 10 * 60_000;
+const shown = new Map<string, { at: number; anime: Fetched }>();
+
+function rememberShown(id: string, anime: Fetched) {
+	shown.delete(id);
+	shown.set(id, { at: Date.now(), anime });
+	if (shown.size > 100) shown.delete(shown.keys().next().value!);
+}
+
+function lastShown(id: string): Fetched | null {
+	const s = shown.get(id);
+	if (!s) return null;
+	if (Date.now() - s.at > SHOWN_MS) {
+		shown.delete(id);
+		return null;
+	}
+	return s.anime;
+}
+
 /** The plan both the preview and ADD read, so the preview numbers episodes as the series will. */
 export function planOf(a: NonNullable<Awaited<ReturnType<typeof fetchAnime>>>, now: number) {
 	return planAnime(
@@ -94,6 +123,7 @@ const STATUS_NAME = ['', 'ONGOING', 'COMPLETED', 'LICENSED', 'COMPLETED', 'CANCE
 export async function animeManga(id: string): Promise<SourceManga | null> {
 	const a = await fetchAnime(id);
 	if (!a) return null;
+	rememberShown(id, a);
 	const now = Date.now();
 	const plan = planOf(a, now);
 	// "S3" in the preview wherever the plan knows a season at all, which
@@ -185,7 +215,7 @@ async function writeAnime(
 	browsing: boolean
 ): Promise<number> {
 	const db = getDb();
-	const a = await fetchAnime(id);
+	const a = lastShown(id) ?? (await fetchAnime(id));
 	if (!a) throw new AddError('That anime isn’t at its source');
 	const plan = planOf(a, now);
 	// The key is the URL asked for, as a novel's is the path: an answer with

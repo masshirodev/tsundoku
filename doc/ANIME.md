@@ -141,6 +141,13 @@ its SETTINGS, search inside it.
   `$LIBRARY_ROOT/Anime`; `series.source` the source's name, so the meta line
   reads "ANIME · ANIMEPAHE · ONGOING"; every episode NOT DOWNLOADED, known by
   its URL.
+- **ADD and ▶ act on the list the preview showed**, for ten minutes
+  (`SHOWN_MS`, `anime-source.ts`), not on a second ask of the source. A site
+  that lets the preview's round of pages through can turn away the same round
+  seconds later, and the extension then refuses with something untrue: Movies
+  Mod finds its season pages but no episode links on them, and says "Only Zip
+  Pack Available" for a show whose episodes the preview had just listed.
+  FOLLOW and REFRESH still ask afresh, as does a preview older than that.
 - **Seasons.** A season comes from the episode's own name where the engine
   flattens a source's seasons into one entry ("Season 2 - Episode 3", or with
   no dash when the episode follows the season straight away, "Season 4 Ep 8",

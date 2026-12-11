@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -20,6 +20,7 @@ const downloads = await import('$lib/server/downloads');
 const animeFollow = await import('$lib/server/anime/follow');
 const queue = await import('$lib/server/engine/queue');
 const { forgetSourceUse } = await import('$lib/server/library-sources');
+const { SHOWN_MS } = await import('$lib/server/engine/anime-source');
 
 // An Aniyomi source on the engine (doc/ANIME.md): the same
 // questions a Mihon source answers, under their anime names, and an anime
@@ -205,7 +206,11 @@ describe('an anime, previewed and added', () => {
 	});
 
 	it('adds an anime series, every episode NOT DOWNLOADED, numbered within its season', async () => {
+		// ADD acts on the list the preview just showed: the source isn't asked
+		// for it a second time, which a site can turn away.
+		calls = [];
 		const seriesId = await downloads.addToLibrary(id);
+		expect(calls.filter((c) => c.method === 'getEpisodeList')).toEqual([]);
 		const s = db
 			.prepare(`SELECT kind, source, origin_key, root_id FROM series WHERE id = ?`)
 			.get(seriesId);
@@ -270,6 +275,19 @@ describe('an anime, previewed and added', () => {
 		browse.forgetAll();
 		const again = await browse.shelf(ANIME, 'popular', { pages: 1, reveal: false });
 		expect(again.hits[1].match).toMatchObject({ kind: 'in-library', seriesId });
+	});
+
+	it('asks the source again once what the preview showed is old', async () => {
+		const other = `${ANIME}~${Buffer.from('/anime/2').toString('base64url')}`;
+		await downloads.sourceManga(other);
+		vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + SHOWN_MS + 1000 });
+		try {
+			calls = [];
+			await downloads.addToLibrary(other);
+			expect(calls.filter((c) => c.method === 'getEpisodeList')).toHaveLength(1);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('is searched with the library’s other sources', async () => {
