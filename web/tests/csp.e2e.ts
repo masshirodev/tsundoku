@@ -199,6 +199,57 @@ test.describe('the script sandbox', () => {
 	});
 });
 
+/** A one-pixel PNG, for a catalogue's picture answered here. */
+const PIXEL = Buffer.from(
+	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==',
+	'base64'
+);
+
+test('a catalogue’s pictures drawn straight from its host are not refused', async ({
+	context,
+	page,
+	browserName
+}) => {
+	// The links screen draws AniList's covers as AniList gives them
+	// (src/lib/server/catalogue.ts, coverUrl), and a film's stage draws TMDB's
+	// backdrop (src/lib/server/tmdb.ts). Answered here, so nothing reaches
+	// either; the policy is checked before the request is made, so the answer
+	// does not hide a refusal.
+	const hosts = ['https://s4.anilist.co', 'https://image.tmdb.org'];
+	for (const h of hosts)
+		await context.route(`${h}/**`, (route) =>
+			route.fulfill({ status: 200, contentType: 'image/png', body: PIXEL })
+		);
+	const before = host.reports.length;
+	await watchViolations(page);
+	await page.goto(`${host.base}/`);
+	await started(page);
+	const drawn = await page.evaluate(
+		(urls) =>
+			Promise.all(
+				urls.map(
+					(url) =>
+						new Promise<string>((resolve) => {
+							const img = new Image();
+							img.onload = () => resolve(`${url} ${img.naturalWidth}`);
+							img.onerror = () => resolve(`${url} refused`);
+							img.src = url;
+							document.body.append(img);
+						})
+				)
+			),
+		[
+			'https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/invented.png',
+			'https://image.tmdb.org/t/p/w1280/invented.png'
+		]
+	);
+	expect(drawn).toEqual([
+		'https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/invented.png 1',
+		'https://image.tmdb.org/t/p/w1280/invented.png 1'
+	]);
+	expect(await settledRefusals(page, before, browserName)).toEqual({ page: [], reports: [] });
+});
+
 test('the document quotes the policy tsundoku.lt is to send', () => {
 	const doc = readFileSync('doc/WEB-EDITION.md', 'utf8');
 	expect(doc).toContain(`Content-Security-Policy "${POLICY}"`);

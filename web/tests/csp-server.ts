@@ -35,7 +35,10 @@ export const CSP: Record<string, string[]> = {
 	// SvelteKit's start): no hash in a host's fixed header can name them.
 	'script-src': ["'self'", "'unsafe-inline'", "'wasm-unsafe-eval'", 'https://apis.google.com'],
 	'style-src': ["'self'", "'unsafe-inline'"],
-	'img-src': ["'self'", 'blob:', 'data:'],
+	// Catalogues' pictures drawn straight from their hosts: AniList's covers on
+	// the links screen, TMDB's backdrop on a film's stage. A list would miss
+	// the next catalogue, as connect-src would; a picture runs no script.
+	'img-src': ["'self'", 'blob:', 'data:', 'https:'],
 	'font-src': ["'self'", 'data:'],
 	// The server worker reads a site straight when no fetcher answers: any
 	// repository, catalogue or cloud service that allows it.
