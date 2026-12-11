@@ -96,6 +96,8 @@
 			<span class="back-label">LIBRARY</span>
 		</a>
 		<div class="mid"></div>
+		<!-- The TV's MORE, drawn dim until the series is known (TV-Series' outline). -->
+		<span class="cell more-cell" aria-hidden="true">MORE</span>
 		<NavLine force />
 	</header>
 	<div class="body">
@@ -208,9 +210,19 @@
 		}
 	}
 	/* ---- the TV ------------------------------- */
+	.more-cell {
+		display: none;
+	}
 	@media (pointer: none) and (min-width: 900px) {
 		.bar {
 			margin-top: var(--safe-y);
+		}
+		.more-cell {
+			display: flex;
+			padding: 0 var(--pad) 0 22px;
+			border-right: 0;
+			border-left: var(--hairline);
+			opacity: 0.35;
 		}
 		.body {
 			flex-direction: row;

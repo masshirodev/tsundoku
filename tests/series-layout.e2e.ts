@@ -1,3 +1,4 @@
+import type { Locator } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { rmSync } from 'node:fs';
@@ -60,6 +61,119 @@ test('the series frame matches the design for this device', async ({ page }, inf
 	expect(rail.width).toBe(frame.rail);
 });
 
+/*
+ * TV-Series draws RATING and FAV in a block under ▶ CONTINUE, with SHELVES,
+ * DOWNLOAD and FOLLOW under them; the other devices keep the slider above
+ * CONTINUE and their rows. Both are in the DOM everywhere, and CSS draws one.
+ */
+test('the block under CONTINUE is the TV’s alone, and the slider above it everyone else’s', async ({
+	page
+}, info) => {
+	test.skip(!FRAMES[info.project.name], 'no frame drawn for this project');
+	const tv = info.project.name === 'tv';
+	await page.goto('/?sort=title');
+	await page.locator('.grid .tile', { hasText: 'Tower of God' }).click();
+	await page.waitForURL(/\/series\/\d+/);
+	await expect(page.getByRole('heading', { name: 'Tower of God' })).toBeVisible();
+	await screenSettled(page);
+	const block = page.locator('.panel .tv-block');
+	const slider = page.locator('.panel .rate-here .rs');
+	const cta = (await page.locator('.panel .cta').boundingBox())!;
+	if (tv) {
+		await expect(block).toBeVisible();
+		await expect(slider).toBeHidden();
+		await expect(page.locator('.panel .rs').filter({ visible: true })).toHaveCount(1);
+		expect((await block.boundingBox())!.y).toBeGreaterThan(cta.y + cta.height);
+		return;
+	}
+	await expect(block).toBeHidden();
+	await expect(page.locator('.panel .tb').filter({ visible: true })).toHaveCount(0);
+	await expect(slider).toBeVisible();
+	const s = (await slider.boundingBox())!;
+	expect(s.y + s.height).toBeLessThanOrEqual(cta.y + 1);
+});
+
+/*
+ * The block's board measurements (TV-Series, the `acts` grid at 338): hand-set
+ * in the mock, so hand-written here, beside the generated frame
+ * (doc/TESTING.md, "Regenerating the frame spec"). 16px under CONTINUE, the
+ * column's 352, closed by the hairline on 1px rules, 56px cells, RATING two
+ * columns and FAV one; MORE at the bar's right end. FAV's accent when on is
+ * tv-series.e2e.ts' FAV case, which turns it on and back on its own series.
+ */
+test('TV-Series: the block’s box under CONTINUE, and MORE in the bar', async ({ page }, info) => {
+	test.skip(info.project.name !== 'tv', 'the TV’s board');
+	await page.goto('/?sort=title');
+	await page.locator('.grid .tile', { hasText: 'Tower of God' }).click();
+	await page.waitForURL(/\/series\/\d+/);
+	await expect(page.getByRole('heading', { name: 'Tower of God' })).toBeVisible();
+	await screenSettled(page);
+	const got = await page.evaluate(() => {
+		const r = (sel: string) => document.querySelector(sel)!.getBoundingClientRect().toJSON();
+		const probe = document.createElement('i');
+		probe.style.color = 'var(--line-1)';
+		document.body.appendChild(probe);
+		const line1 = getComputedStyle(probe).color;
+		probe.remove();
+		const block = document.querySelector('.panel .tv-block')!;
+		const cs = getComputedStyle(block);
+		return {
+			line1,
+			cta: r('.panel .cta'),
+			block: r('.panel .tv-block'),
+			border: ['top', 'right', 'bottom', 'left'].map((side) => [
+				cs.getPropertyValue(`border-${side}-width`),
+				cs.getPropertyValue(`border-${side}-style`),
+				cs.getPropertyValue(`border-${side}-color`)
+			]),
+			gap: [cs.rowGap, cs.columnGap],
+			ground: cs.backgroundColor,
+			columns: cs.gridTemplateColumns.split(' ').length,
+			rate: r('.panel .tv-block .tb-rate'),
+			fav: r('.panel .tv-block .rs .fav'),
+			cells: [...document.querySelectorAll('.panel .tv-block .tb')].map((n) =>
+				n.getBoundingClientRect().toJSON()
+			),
+			font: getComputedStyle(document.querySelector('.panel .tv-block .tb')!).font,
+			control: getComputedStyle(document.documentElement).getPropertyValue('--type-control'),
+			bar: r('header[aria-label="Series"]'),
+			more: r('header[aria-label="Series"] [data-more]')
+		};
+	});
+	// 16px under CONTINUE, the column's width.
+	expect(got.block.top).toBeCloseTo(got.cta.bottom + 16, 0);
+	expect(got.block.width).toBe(352);
+	expect(Math.round(got.block.left)).toBe(Math.round(got.cta.left));
+	// Closed by the hairline, its cells on 1px rules of the same line.
+	for (const [width, style, color] of got.border) {
+		expect(width).toBe('1px');
+		expect(style).toBe('solid');
+		expect(color).toBe(got.line1);
+	}
+	expect(got.gap).toEqual(['1px', '1px']);
+	expect(got.ground).toBe(got.line1);
+	expect(got.columns).toBe(3);
+	// Two rows of 56px cells, the second 1px under the first, and the box ends with them.
+	expect(got.rate.height).toBe(56);
+	expect(got.cells.map((c) => c.height)).toEqual([56, 56, 56]);
+	for (const c of got.cells) expect(c.top).toBeCloseTo(got.rate.bottom + 1, 0);
+	expect(got.block.height).toBeCloseTo(1 + 56 + 1 + 56 + 1, 0);
+	// Three equal columns inside the hairline: (352 - 2 - 2) / 3.
+	for (const c of got.cells) expect(c.width).toBeCloseTo(116, 0);
+	// RATING spans the first two columns, FAV the third.
+	expect(got.rate.left).toBeCloseTo(got.cells[0].left, 0);
+	expect(got.fav.left).toBeCloseTo(got.cells[2].left, 0);
+	expect(got.fav.width).toBeCloseTo(got.cells[2].width, 0);
+	// RATING is two columns and the rule between them; FAV starts one rule past it.
+	expect(got.fav.left - got.rate.left).toBeCloseTo(got.cells[1].right - got.cells[0].left + 1, 0);
+	// The cells' type is the TV's control size.
+	expect(got.font).toContain('17px');
+	expect(got.control).toContain('17px');
+	// MORE: the bar's last cell, its height, at its right end.
+	expect(got.more.height).toBeCloseTo(got.bar.height - 1, 0);
+	expect(Math.round(got.more.right)).toBe(Math.round(got.bar.right));
+});
+
 test('ABOUT and TAGS stand above the other rows, where the fold is not in the way', async ({
 	page
 }, info) => {
@@ -75,9 +189,18 @@ test('ABOUT and TAGS stand above the other rows, where the fold is not in the wa
 			.locator('.panel .label:visible', { hasText: new RegExp(`^${label}`) })
 			.first()
 			.evaluate((n) => n.getBoundingClientRect().top + window.scrollY);
+	if (tv) {
+		// On a TV neither stands in the column, nor is there a line: both are
+		// MORE's, ABOUT its first row, TAGS after SOURCE (tv-series-more.e2e.ts).
+		await expect(details).toBeHidden();
+		await expect(page.locator('.panel .about:visible')).toHaveCount(0);
+		await expect(page.locator('.panel .tags:visible')).toHaveCount(0);
+		await expect(page.locator('header[aria-label="Series"] [data-more]')).toBeVisible();
+		return;
+	}
 	if (await details.isVisible()) {
-		// On the phone and the TV: ABOUT above the line, TAGS inside it.
-		expect(['phone', 'tv']).toContain(info.project.name);
+		// On the phone: ABOUT above the line, TAGS inside it.
+		expect(info.project.name).toBe('phone');
 		expect(await at('ABOUT')).toBeLessThan(
 			(await details.boundingBox())!.y + (await page.evaluate(() => window.scrollY))
 		);
@@ -113,24 +236,43 @@ test('hovering the fold keeps its stripes', async ({ page }, info) => {
 });
 
 /**
- * DETAILS folds FILE on a phone and a TV: open it the way the user
- * does, by its line, and wait for the answer, which comes once the page runs.
+ * DETAILS folds FILE on a phone, and a TV draws it in MORE's panel: open
+ * either the way the user does, by its line or the header's MORE, and wait
+ * for the answer, which comes once the page runs. Returns where the rows are:
+ * MORE's panel on a TV, the page elsewhere.
  */
-async function openDetails(page: import('@playwright/test').Page) {
+async function openDetails(page: import('@playwright/test').Page): Promise<Locator> {
+	// The TV first, before DETAILS_FOLDS is read: its query still names the
+	// TV (tests/helpers/details-folds.ts), where there is no fold any more.
+	if (test.info().project.name === 'tv') {
+		const more = page.locator('header[aria-label="Series"] [data-more]');
+		await expect(more).toBeVisible();
+		const panel = page.getByRole('dialog', { name: 'MORE', exact: true });
+		await expect(async () => {
+			if (!(await panel.isVisible())) await more.click();
+			await expect(panel).toBeVisible({ timeout: 1_000 });
+		}).toPass();
+		// It rises from the right: measured once its motion has ended.
+		await panel.evaluate((n) =>
+			Promise.all(n.getAnimations({ subtree: true }).map((a) => a.finished))
+		);
+		return panel;
+	}
 	const line = page.locator('[data-row="details"]');
 	// Whether DETAILS folds rows here is SeriesPanel.svelte's media query (a
-	// phone's width, or a TV), known before the panel draws; the query lives
+	// phone's width), known before the panel draws; the query lives
 	// once, in tests/helpers/details-folds.ts, so it cannot drift from the
 	// app's. Read once with `isVisible()`, a line not drawn yet read as "no
-	// fold" on a loaded phone and TV, and LAYOUT stayed folded away (2 runs
-	// of 20).
+	// fold" on a loaded phone, and LAYOUT stayed folded away (2 runs of 20).
 	const folds = await page.evaluate((query) => matchMedia(query).matches, DETAILS_FOLDS);
-	if (!folds) return;
-	await expect(line).toBeVisible();
-	await expect(async () => {
-		if ((await line.getAttribute('aria-expanded')) !== 'true') await line.click();
-		await expect(line).toHaveAttribute('aria-expanded', 'true', { timeout: 1_000 });
-	}).toPass();
+	if (folds) {
+		await expect(line).toBeVisible();
+		await expect(async () => {
+			if ((await line.getAttribute('aria-expanded')) !== 'true') await line.click();
+			await expect(line).toHaveAttribute('aria-expanded', 'true', { timeout: 1_000 });
+		}).toPass();
+	}
+	return page.locator('body');
 }
 
 /*
@@ -149,8 +291,8 @@ test('FILE keeps its text whole, and its cells drop under it where the panel is 
 	await page.goto('/?sort=title');
 	await page.locator('.grid .tile', { hasText: 'Tower of God' }).click();
 	await page.waitForURL(/\/series\/\d+/);
-	await openDetails(page);
-	const row = page.locator('.file-row');
+	const rows = await openDetails(page);
+	const row = rows.locator('.file-row');
 	await row.scrollIntoViewIfNeeded();
 	const box = (await row.boundingBox())!;
 	const label = (await row.locator('.label').boundingBox())!;
@@ -167,8 +309,14 @@ test('FILE keeps its text whole, and its cells drop under it where the panel is 
 		expect(Math.round(cells[cells.length - 1].right)).toBe(Math.round(box.x + box.width));
 		return;
 	}
-	// The 440 panel's own right rule takes a pixel from its rows.
-	const panel = name === 'phone' ? 390 : (FRAMES[name].panel ?? 440);
+	// The 440 panel's own right rule takes a pixel from its rows. On a TV the
+	// rows are MORE's: the 420px panel less its strong left rule and 48px margin.
+	const panel =
+		name === 'phone'
+			? 390
+			: name === 'tv'
+				? await rows.evaluate((n) => (n.firstElementChild as HTMLElement).clientWidth)
+				: (FRAMES[name].panel ?? 440);
 	expect(box.width).toBeGreaterThanOrEqual(panel - 1);
 	expect(box.width).toBeLessThanOrEqual(panel);
 	// The text has the whole line after the label.
@@ -209,11 +357,13 @@ test('a novel shows its contents without numbers, and a typeset cover', async ({
 	await page.locator('.grid .tile', { hasText: 'Mushoku Tensei' }).click();
 	await expect(page.getByText('01 — CONTENTS')).toBeVisible();
 	await expect(page.getByText('NO COVER · EPUB')).toBeVisible();
-	// LAYOUT is a row DETAILS folds on a phone and a TV.
-	await openDetails(page);
+	// LAYOUT is a row DETAILS folds on a phone, and MORE holds on a TV.
+	const rows = await openDetails(page);
 	// The row itself: while the series is still arriving its outline draws the same
 	// label, in both copies of the bands, and a text locator refuses two.
-	await expect(page.locator('form.row .label', { hasText: /^LAYOUT$/ })).toBeVisible();
+	await expect(
+		rows.locator('form.row .label', { hasText: /^LAYOUT$/ }).filter({ visible: true })
+	).toBeVisible();
 	await expect(page.locator('.entry .num')).toHaveCount(0);
 });
 

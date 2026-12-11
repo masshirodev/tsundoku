@@ -22,8 +22,7 @@ import {
 	listsMarks,
 	namesLine,
 	sentWord,
-	sourceMark,
-	TV_NAMES
+	sourceMark
 } from '../src/routes/series/[id]/details';
 import type { SeasonRow } from '$lib/library/catalogue';
 import type { TrackFacts } from '$lib/library/tracking';
@@ -1060,11 +1059,9 @@ describe('DETAILS: the folded line', () => {
 		expect(sourceMark(null)).toEqual([]);
 	});
 
-	it('the names: all of them, or the TV’s first four and how many more', () => {
+	it('the names: all of them, in their order', () => {
 		expect(namesLine(names)).toBe(names.join(' · '));
-		expect(namesLine(names, TV_NAMES)).toBe('DOWNLOAD · DIRECTION · OCR · LISTS · 4 MORE');
-		expect(namesLine(names.slice(0, 4), TV_NAMES)).toBe('DOWNLOAD · DIRECTION · OCR · LISTS');
-		expect(namesLine([], TV_NAMES)).toBe('');
+		expect(namesLine([])).toBe('');
 	});
 
 	it('is remembered under one key for the device; anything but "1" is closed, the default', () => {

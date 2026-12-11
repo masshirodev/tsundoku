@@ -18,8 +18,10 @@ import { expect, test } from './fixtures';
  * database of its own and serves the build on a port the OS hands out, with
  * Ranobe configured (a token) and every catalogue switched off: the lines are
  * drawn from the database, and nothing here can reach a real service. Read
- * only: nothing is linked, sent or written, so its series are its own and no
- * other spec opens them.
+ * only: nothing is linked, sent or written by the cases (a third series is
+ * seeded linked, for MORE's quiet name), so its series are its own and no
+ * other spec opens them. The header's MORE carries DETAILS' marks on a TV:
+ * the comic's AniList line, not linked, is one.
  */
 
 const work = mkdtempSync(join(process.env.TMPDIR ?? join(process.cwd(), 'temp'), 'tsundoku-tvl-'));
@@ -37,8 +39,8 @@ function freePort(): Promise<number> {
 	});
 }
 
-/** The sample library, then this file's two series: rows only, nothing linked. */
-function seed(): { comic: number; anime: number } {
+/** The sample library, then this file's series: rows only, and one linked in the seed. */
+function seed(): { comic: number; anime: number; linked: number } {
 	rmSync(dbPath, { force: true });
 	execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/seed.ts'], {
 		env: {
@@ -81,7 +83,15 @@ function seed(): { comic: number; anime: number } {
 				position += 1;
 				episode.run(anime, position, `Episode ${e}`, s, e, now, `/a/${anime}/${s}/${e}`);
 			}
-		return { comic, anime };
+		// Linked on AniList in the seed (a made-up id; no catalogue is asked):
+		// its line is not a mark, so MORE says nothing more than its word.
+		const linked = series('Remote Walk Linked', 'manhwa', 'mihon', 'mihon:1:/remote-walk-linked');
+		chapter.run(linked, 1, 'Chapter 1', now, `tvl/${linked}/1.cbz`, `/c/${linked}/1`);
+		db.prepare(
+			`INSERT INTO series_links (series_id, anilist_id, mal_id, via, title, linked_at, resolved_at)
+			VALUES (?, 990001, NULL, 'review', 'Remote Walk Linked', ?, ?)`
+		).run(linked, now, now);
+		return { comic, anime, linked };
 	} finally {
 		db.close();
 	}
@@ -129,18 +139,17 @@ test.afterAll(() => {
 	rmSync(work, { recursive: true, force: true });
 });
 
-/** DETAILS folds LISTS behind one stop on a TV: OK opens it in place. */
+/** LISTS is in MORE's panel on a TV: the header's MORE, then OK, as a remote does. */
 async function openLists(page: Page, id: number) {
 	await page.goto(`${BASE}/series/${id}`);
-	const details = page.locator('[data-row="details"]');
-	await details.focus();
-	await expect(async () => {
-		if ((await details.getAttribute('aria-expanded')) !== 'true')
-			await page.keyboard.press('Enter');
-		await expect(details).toHaveAttribute('aria-expanded', 'true', { timeout: 1_000 });
-	}).toPass();
-	await expect(page.locator('[data-row="lists"]')).toBeVisible();
+	await page.locator('[data-more]').focus();
+	await page.keyboard.press('Enter');
+	await expect(lists(page)).toBeVisible();
 }
+
+/** LISTS in MORE's panel (the copy in place is hidden on a TV). */
+const lists = (page: Page) =>
+	page.getByRole('dialog', { name: 'MORE', exact: true }).locator('[data-row="lists"]');
 
 /**
  * Where the focus is inside LISTS: the line's key and the cell's words, the
@@ -160,7 +169,7 @@ test('a comic: ↓ is one stop a line, ANILIST then RNB, and ← → walk a line
 	page
 }) => {
 	await openLists(page, ids.comic);
-	const row = page.locator('[data-row="lists"]');
+	const row = lists(page);
 	// The line that tracks comes first: AniList on a comic, then Ranobe's.
 	await expect(row.locator('[data-line]')).toHaveCount(2);
 	expect(
@@ -211,7 +220,7 @@ test('an anime of four seasons: the open season, the fold as one stop, then RNB'
 	page
 }) => {
 	await openLists(page, ids.anime);
-	const row = page.locator('[data-row="lists"]');
+	const row = lists(page);
 	// Four seasons fold round the open one (S1): its line, one fold for S2-S4,
 	// then Ranobe's line.
 	await expect(row.locator('.fold')).toHaveCount(1);
@@ -231,4 +240,76 @@ test('an anime of four seasons: the open season, the fold as one stop, then RNB'
 	await expect.poll(() => at(page)).toBe(`fold ${fold?.trim()}`);
 	await page.keyboard.press('ArrowUp');
 	await expect.poll(() => at(page)).toMatch(new RegExp(`^${firstKey} `));
+});
+
+test('MORE carries what DETAILS told: a mark drawn on it and named in it, and plain MORE when quiet', async ({
+	page
+}) => {
+	const more = page.locator('header[aria-label="Series"] [data-more]');
+	// The comic's AniList line is not linked: DETAILS' mark, in ink.
+	await page.goto(`${BASE}/series/${ids.comic}`);
+	await expect(more).toHaveAttribute('aria-label', /^MORE · ANILIST NOT LINKED/);
+	await expect(
+		page.getByRole('button', { name: /^MORE · ANILIST NOT LINKED/ }),
+		'its accessible name'
+	).toBeVisible();
+	await expect(more).toHaveText('MORE');
+	// The mark: an 8px square in ink before the word.
+	const drawn = () =>
+		more.evaluate((n) => {
+			const b = getComputedStyle(n, '::before');
+			return {
+				content: b.content,
+				w: b.width,
+				bg: b.backgroundColor,
+				ink: getComputedStyle(n).color
+			};
+		});
+	const mark = await drawn();
+	expect(mark.content).not.toBe('none');
+	expect(mark.w).toBe('8px');
+	expect(mark.bg).toBe(mark.ink);
+	// A series with nothing to look at: MORE is its word alone, no mark.
+	await page.goto(`${BASE}/series/${ids.linked}`);
+	await expect(page.getByRole('heading', { name: 'Remote Walk Linked' })).toBeVisible();
+	await expect(more).toHaveAttribute('aria-label', 'MORE');
+	await expect(page.getByRole('button', { name: 'MORE', exact: true })).toBeVisible();
+	expect((await drawn()).content).toBe('none');
+});
+
+test('LISTS’ EDIT sheet over MORE keeps the screen’s 48px margin, and no label is cut', async ({
+	page
+}) => {
+	// The linked series' AniList line has EDIT, the cell that opens the sheet
+	// (an unlinked line's FIND and PASTE A LINK are links).
+	await openLists(page, ids.linked);
+	const edit = lists(page).locator('button.c').filter({ visible: true }).first();
+	await edit.focus();
+	await page.keyboard.press('Enter');
+	const sheet = page.getByRole('dialog', { name: 'Tracking', exact: true });
+	await expect(sheet).toBeVisible();
+	await sheet.evaluate((n) =>
+		Promise.all(n.getAnimations({ subtree: true }).map((a) => a.finished))
+	);
+	const bad = await sheet.evaluate((n) => {
+		const out: string[] = [];
+		const box = n.getBoundingClientRect();
+		if (Math.round(box.width) !== 420) out.push(`width ${box.width}`);
+		for (const el of n.querySelectorAll<HTMLElement>('*')) {
+			const r = el.getBoundingClientRect();
+			if (r.width === 0 || r.height === 0) continue;
+			const name = `${el.tagName}.${el.className} "${el.textContent?.trim().slice(0, 20)}"`;
+			if (r.right > 960 - 48 + 1)
+				out.push(`past the safe margin (${Math.round(r.right)}): ${name}`);
+			if (/\blabel\b/.test(el.className) && el.scrollWidth > el.clientWidth + 1)
+				out.push(`cut: ${name}`);
+		}
+		return out;
+	});
+	expect(bad).toEqual([]);
+	// BACK closes it onto the cell, inside MORE.
+	await page.keyboard.press('Escape');
+	await expect(sheet).toHaveCount(0);
+	await expect(page.getByRole('dialog', { name: 'MORE', exact: true })).toBeVisible();
+	await expect(edit).toBeFocused();
 });
