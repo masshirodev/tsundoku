@@ -1801,7 +1801,9 @@ test.describe('a catalogue that answers', () => {
 		}
 	});
 
-	test('+ A SECOND PART links a season’s part 2 by hand, FROM EP. 13', async ({ page }) => {
+	test('+ A SECOND PART links a season’s part 2 by hand, FROM EP. 13, and a PART 2 row leads back to it', async ({
+		page
+	}) => {
 		// A walk, a second tab and a LINK: past 30 s on a box loaded past 70
 		// with four workers, at the base too, so three times it.
 		test.slow();
@@ -1863,10 +1865,35 @@ test.describe('a catalogue that answers', () => {
 				{ season: 2, part: 1, anilist_id: 9801 },
 				{ season: 2, part: 2, anilist_id: 9802 }
 			]);
-			// Linked: the season's page no longer offers a second part.
+			// Linked: the season's page no longer offers a second part, and names
+			// part 2 instead, with the way to its page (a whole load draws it).
 			await page.goto(`${BASE}/links?series=${id}&season=2`);
 			await expect(page.locator('.heading .long')).toHaveText('LINK · SEASON 2');
 			await expect(page.getByRole('link', { name: '+ A SECOND PART' })).toHaveCount(0);
+			await expect(row).toHaveText(
+				/^PART 2\s*Hand Split Show Final Chapter · FROM EP\. 13 · GO TO PART 2 →$/
+			);
+			// A click lands on part 2's own page, its UNLINK among its tools.
+			await row.getByRole('link', { name: 'GO TO PART 2 →' }).click();
+			await page.waitForURL(new RegExp(`/links\\?series=${id}&season=2&part=2$`));
+			await expect(page.locator('.heading .long')).toHaveText('LINK · SEASON 2 · PART 2');
+			await expect(
+				page.locator('.rows .r').filter({ has: page.locator('.rl', { hasText: /^PART 2$/ }) })
+			).toHaveText(/^PART 2\s*Hand Split Show Final Chapter · A NEW LINK REPLACES IT$/);
+			// Back, a history step: the season's page again, the row drawn.
+			await page.goBack();
+			await page.waitForURL(new RegExp(`/links\\?series=${id}&season=2$`));
+			await expect(page.locator('.heading .long')).toHaveText('LINK · SEASON 2');
+			await expect(row).toHaveText(/GO TO PART 2 →$/);
+			// Forward, then part 2's UNLINK: only part 2's row goes.
+			await page.goForward();
+			await page.waitForURL(/&part=2$/);
+			await expect(page.locator('.heading .long')).toHaveText('LINK · SEASON 2 · PART 2');
+			await page.getByRole('button', { name: 'UNLINK', exact: true }).click();
+			await expect.poll(() => partsOf(id)).toEqual([{ season: 2, part: 1, anilist_id: 9801 }]);
+			// With part 2 gone, the season's page offers a second part again.
+			await page.goto(`${BASE}/links?series=${id}&season=2`);
+			await expect(row).toHaveText(/^PART 2\s*AFTER PART 1’S 12 EPISODES · \+ A SECOND PART$/);
 		} finally {
 			forgetFlatList(id);
 		}

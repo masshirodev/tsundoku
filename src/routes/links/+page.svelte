@@ -187,6 +187,12 @@
 			!season.second.linked &&
 			!!item
 	);
+	/**
+	 * Part 2, once linked, from the season's own page: a row naming its entry
+	 * and the way to its page, where its UNLINK and CHANGE are. A full load, as
+	 * `+ A SECOND PART`'s, so that page opens on part 2's own state.
+	 */
+	const toSecond = $derived(!!season && season.part === 1 && !!season.second?.linked && !!item);
 	const secondHref = $derived(
 		item && season ? `${resolve('/links')}?series=${item.seriesId}&season=${season.no}&part=2` : ''
 	);
@@ -1332,6 +1338,16 @@
 									<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- secondHref is resolve('/links') with its query -->
 									<a class="relink" href={secondHref} data-sveltekit-reload>+ A SECOND PART</a
 									></span
+								>
+							</div>
+						{/if}
+						{#if toSecond}
+							<div class="r">
+								<span class="rl">PART 2</span>
+								<span
+									>{season?.second?.name || 'LINKED'} · FROM EP. {season?.second?.from} ·
+									<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- secondHref is resolve('/links') with its query -->
+									<a class="relink" href={secondHref} data-sveltekit-reload>GO TO PART 2 →</a></span
 								>
 							</div>
 						{/if}

@@ -992,9 +992,18 @@ SEASON 2 · PART 2`, a `PART 1` row naming part 1's entry and its
     alone and writes no decision (part 1 is still linked, so the season is).
     That UNLINK sits in the tool row beside the candidates (SEARCH AGAIN,
     PASTE A LINK, UNLINK), where every linked season's is, since part 2's own
-    entry is always one of its candidates; but once part 2 is linked `+ A
-SECOND PART` steps aside, so the page is reached only at its `&part=2`
-    address: no cell on the season's page leads back to it.
+    entry is always one of its candidates.
+  - **The way back to part 2.** Once part 2 is linked, `+ A SECOND PART`
+    steps aside and the season's page draws a `PART 2` row in its place,
+    under the LINKED row, naming part 2's entry as that row names part 1's:
+    `Hand Split Show Final Chapter · FROM EP. 13 · GO TO PART 2 →`. The link
+    opens `&part=2` as `+ A SECOND PART` does (a full load, so the page opens
+    on part 2's own state), and a back step from there returns to the
+    season's page with the row drawn. It is a link, so on a TV it is one more
+    stop the pad reaches. The row reads part 2's entry from the season's
+    `second.name` (`review-state.server.ts`); a page held from before that
+    field says `LINKED` there instead. `tests/links-flow.e2e.ts` walks it to
+    part 2's UNLINK and back.
   - **An orphaned part 2.** A season whose only row is part 2 (part 1
     unlinked) has no second part to add: the page stands on part 2 and posts
     `part: 2`, and its search, its candidates and its paste are part 2's own

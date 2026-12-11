@@ -62,7 +62,16 @@ export function seasonReview(
 					 * whether one is linked. Null when the season can have none.
 					 */
 					second: two
-						? { from: two.from, after: two.after, part1: two.part1, linked: !!two.linked }
+						? {
+								from: two.from,
+								after: two.after,
+								part1: two.part1,
+								linked: !!two.linked,
+								/** Part 2's entry, as its own page's PART 2 row names it. */
+								name: two.linked
+									? two.linked.title || idsLine(two.linked.anilistId, two.linked.malId)
+									: null
+							}
 						: null
 				}
 			: null
