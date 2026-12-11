@@ -57,6 +57,8 @@ const HOSTS: Record<
 };
 /** Set to make a host answer something else from now on. */
 let changed: Record<string, string> = {};
+/** While set, a host that was asked waits on it before its answer leaves. */
+let held: Promise<void> | null = null;
 const hostOf = (url: string) => {
 	const name = /\/host\/([^?]+)/.exec(url)?.[1];
 	return name ? HOSTS[changed[name] ?? name] : undefined;
@@ -70,7 +72,11 @@ beforeAll(async () => {
 			range: (req.headers.range as string) ?? ''
 		});
 		const host = hostOf(req.url ?? '');
-		if (host) return res.writeHead(host.status, host.headers).end(host.body);
+		if (host) {
+			const wait = held;
+			const send = () => res.writeHead(host.status, host.headers).end(host.body);
+			return wait ? void wait.then(send) : void send();
+		}
 		if (req.url === '/video/master.m3u8')
 			return res
 				.writeHead(200, { 'content-type': 'application/vnd.apple.mpegurl' })
@@ -152,6 +158,7 @@ vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit)
 	if (!url.startsWith('https://site.example/')) return realFetch(input, init);
 	siteSeen.push({ url, referer: new Headers(init?.headers).get('referer') ?? '' });
 	const host = hostOf(url);
+	if (host && held) await held;
 	if (host)
 		return new Response(host.body ? new Uint8Array(Buffer.from(host.body)) : null, {
 			status: host.status,
@@ -588,18 +595,34 @@ describe.each([
 		await (await streams.serveMedia(ok, null)).arrayBuffer();
 		expect(streams.hostFailureOf(top)).toBe('refused');
 		// ...but the segment itself answering on a retry does.
+		await new Promise((ok) => setTimeout(ok, 5));
 		changed = { '400.mkv': 'ok.mkv' };
 		await (await streams.serveMedia(refused, null)).arrayBuffer();
 		expect([top, list, refused].map((t) => streams.hostFailureOf(t))).toEqual([null, null, null]);
 	});
 
-	it('is forgotten when the stream is asked for again, whatever comes of it', async () => {
+	it('is forgotten once the stream answers anything else, and never by an answer to an earlier request', async () => {
 		const token = at('429.mkv');
 		await expect(streams.serveMedia(token, null)).rejects.toMatchObject({ host: 'limit' });
 		// A fresh list registers the same address again: why it failed still stands.
 		expect(at('429.mkv')).toBe(token);
 		expect(streams.hostFailureOf(token)).toBe('limit');
 		expect(streams.hostFailureOf(token, Date.now() + 1)).toBeNull();
+		// A request already on its way when the host gave out answers late.
+		let release = () => {};
+		held = new Promise((ok) => (release = ok));
+		changed = { '429.mkv': 'ok.mkv' };
+		const early = streams.serveMedia(token, null);
+		await new Promise((ok) => setTimeout(ok, 20));
+		changed = {};
+		const gate = held;
+		held = null;
+		await expect(streams.serveMedia(token, null)).rejects.toMatchObject({ host: 'limit' });
+		release();
+		await gate;
+		await (await early).arrayBuffer();
+		expect(streams.hostFailureOf(token)).toBe('limit');
+		await new Promise((ok) => setTimeout(ok, 5));
 		changed = { '429.mkv': '500.mkv' };
 		await expect(streams.serveMedia(token, null)).rejects.toMatchObject({ host: null });
 		expect(streams.hostFailureOf(token)).toBeNull();
@@ -614,7 +637,7 @@ describe.each([
 		expect(streams.hostFailureAt(streams.mediaRoute(token))).toBe('limit');
 	});
 
-	it('of a video with separate audio is its video’s or its audio’s, until it is played again', async () => {
+	it('of a video with separate audio is its video’s or its audio’s, from this try alone', async () => {
 		const audio = at('429.mkv');
 		const master = streams.register({
 			url: `master:${base}`,
@@ -625,19 +648,19 @@ describe.each([
 		expect(streams.hostFailureOf(master)).toBeNull();
 		await expect(streams.serveMedia(audio, null)).rejects.toMatchObject({ host: 'limit' });
 		expect(streams.hostFailureOf(master)).toBe('limit');
-		await (await streams.serveMedia(master, null)).text();
-		expect(streams.hostFailureOf(master)).toBeNull();
+		expect(streams.hostFailureOf(master, Date.now() + 1)).toBeNull();
 	});
 });
 
 describe('the media routes', () => {
-	const get = async (path: '' | '/why', token: string) => {
+	const get = async (path: '' | '/why', token: string, query = '') => {
 		const { GET } =
 			path === '/why'
 				? await import('../src/routes/api/anime/media/[token]/why/+server')
 				: await import('../src/routes/api/anime/media/[token]/+server');
 		return (GET as (e: unknown) => Response | Promise<Response>)({
 			params: { token },
+			url: new URL(`http://localhost/${query}`),
 			request: new Request('http://localhost/')
 		});
 	};
@@ -653,6 +676,10 @@ describe('the media routes', () => {
 		expect(r.status).toBe(502);
 		expect(await r.json()).toEqual({ message: 'the stream answered 400', host: 'refused' });
 		expect(await (await get('/why', token)).json()).toEqual({ host: 'refused' });
+		// Only what happened while the player was on it.
+		expect(await (await get('/why', token, '?within=60000')).json()).toEqual({ host: 'refused' });
+		await new Promise((ok) => setTimeout(ok, 30));
+		expect(await (await get('/why', token, '?within=5')).json()).toEqual({ host: null });
 	});
 
 	it('know nothing of a token that was forgotten', async () => {

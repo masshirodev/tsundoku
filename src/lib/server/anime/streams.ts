@@ -146,20 +146,25 @@ function noteFailure(token: string, kind: HostFailure): void {
 }
 
 /**
- * [token] is being asked for again, so what it last failed with is over: the
- * new answer says. A playlist keeps what another of its addresses left, until
- * the playlist itself is asked for again.
+ * [token], asked for at [asked], got another answer than its host turning it
+ * away, so what it failed with before is over, for the playlists above it too.
+ * What another address of theirs left stays. So does a failure newer than the
+ * asking: a `<video>` asks for one address several times at once, and an
+ * answer to an earlier request must not take back the one that ended it.
  */
-function forgetFailure(token: string): void {
-	failures.delete(token);
-	for (const t of upFrom(token)) if (failures.get(t)?.by === token) failures.delete(t);
+function forgetFailure(token: string, asked: number): void {
+	for (const t of upFrom(token)) {
+		const f = failures.get(t);
+		if (f?.by === token && f.at < asked) failures.delete(t);
+	}
 }
 
 const tokenOf = (src: string) => /\/api\/anime\/media\/([A-Za-z0-9_-]{32})$/.exec(src)?.[1];
 
 /**
  * Why a stream's host last turned it away, or null: no failure, or one that
- * wasn't the host's. [since] leaves out what was already there before a try.
+ * wasn't the host's. [since] leaves out what was there before a try, which may
+ * have ended without any answer at all.
  * A video with separate audio (tsundoku's own master) is its video and its
  * audio, whichever failed last.
  */
@@ -254,8 +259,11 @@ async function askHost(
 	t: Target,
 	range: string | null
 ): Promise<{ res: Response; url: string }> {
-	forgetFailure(token);
-	const got = await fetchTarget(t, range);
+	const asked = Date.now();
+	const got = await fetchTarget(t, range).catch((e: unknown) => {
+		forgetFailure(token, asked);
+		throw e;
+	});
 	const { status } = got.res;
 	const type = got.res.headers.get('content-type') ?? '';
 	let { res } = got;
@@ -264,6 +272,7 @@ async function askHost(
 		({ head, res } = await peek(res));
 	const kind = hostFailure({ status, url: got.landed, redirected: got.redirected, type, head });
 	if (kind) noteFailure(token, kind);
+	else forgetFailure(token, asked);
 	if (kind || !res.ok) {
 		await res.body?.cancel().catch(() => {});
 		throw new StreamError(
@@ -343,8 +352,6 @@ export async function serveMedia(token: string, range: string | null): Promise<R
 async function serveMaster(m: NonNullable<Target['master']>): Promise<Response> {
 	const video = targetOf(m.video);
 	if (!video) throw new StreamError('not found', 404);
-	// A play begins here: what its video or its audio failed with before is over.
-	for (const t of [m.video, ...m.audio.map((a) => a.token)]) forgetFailure(t);
 	let head = '';
 	try {
 		const { res } = await fetchTarget(video, null);
