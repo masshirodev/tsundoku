@@ -225,6 +225,18 @@ export function volumePlace(
 	return { volume: v + 1, chapter: at < 0 ? null : at + 1, of: chapters.length };
 }
 
+/**
+ * The book CONTINUE lands on is a server's, in a format not read here yet
+ * (`notYet`, `libraryOpds`; doc/OPDS.md): every CONTINUE that would open it
+ * (the panel's cell and the header bar's ▶) names it and opens nothing, as
+ * its row does. One rule, so the two cells cannot disagree. A kept book has
+ * a file and opens whatever its format was on the server.
+ */
+export const notReadYet = (
+	entry: Pick<SeriesEntry, 'id' | 'available'> | null | undefined,
+	notYet: readonly number[]
+): boolean => !!entry && !entry.available && notYet.includes(entry.id);
+
 /** A doujin series of two or more books: its contents are a cover grid of books. */
 export const isBookSeries = (s: Pick<SeriesPage, 'kind' | 'entries'>) =>
 	kindFacts(s.kind).grouping === 'books' && s.entries.filter((e) => e.matter === '').length > 1;

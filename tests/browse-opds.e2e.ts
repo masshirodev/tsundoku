@@ -300,3 +300,55 @@ test('a book sent whole, from the library’s series page: its row downloads it,
 	await expect(page).toHaveURL(/\/read\/\d+$/, { timeout: 15_000 });
 	await expect(page.locator('img').first()).toBeVisible();
 });
+
+test('CONTINUE on a book read nowhere yet: the compact bar’s ▶ says NOT READ YET and opens nothing, as the panel’s cell does', async ({
+	page
+}) => {
+	await page.goto('/browse/server/add');
+	await page.getByLabel('ADDRESS').fill(`${hostOf(calibre)}/opds`);
+	await page.getByRole('button', { name: 'CHECK →' }).click();
+	await page.getByLabel('NAME', { exact: true }).fill(OPDS_USER);
+	await page.getByLabel('PASSWORD').fill(OPDS_PASSWORD);
+	await page.getByRole('button', { name: 'SIGN IN AND CHECK →' }).click();
+	await page.getByRole('button', { name: 'ADD THE SERVER →' }).click();
+	await page.getByRole('searchbox').fill('orchard');
+	await page.getByRole('searchbox').press('Enter');
+	await page.locator('a.row', { hasText: 'Quiet Orchard' }).click();
+	// The cases above read it, so it may be back as a browsing record or in already.
+	const add = page.getByRole('button', { name: '+ ADD TO LIBRARY' });
+	const inLibrary = page.getByRole('link', { name: 'IN LIBRARY →' });
+	await expect(add.or(inLibrary)).toBeVisible();
+	if (await add.isVisible()) await add.click();
+	await inLibrary.click();
+	await expect(page).toHaveURL(/\/series\/\d+$/);
+	// Vol. 1 read through: CONTINUE lands on Vol. 2, the CBR the server sends whole.
+	await page
+		.locator('.entry', { hasText: /Vol\. 1\b/ })
+		.locator('.entry-btn')
+		.click({ button: 'right' });
+	await expect(page.getByText(/MARKED READ THROUGH/)).toBeVisible();
+	const cta = page.locator('a.cta');
+	await expect(cta.locator('.short')).toHaveText('NOT READ YET');
+	await expect(cta).toHaveAttribute('aria-disabled', 'true');
+	await expect(cta).not.toHaveAttribute('href');
+	// Three books are less than a tall screen: a short one lets the cell scroll away.
+	await page.setViewportSize({ width: 800, height: 420 });
+	await page.locator('.entry').last().scrollIntoViewIfNeeded();
+	await page.mouse.wheel(0, 3000);
+	const bar = page.locator('header.bar');
+	await expect(bar).toHaveClass(/compact/);
+	const go = bar.locator('a.cell.go');
+	await expect(go).toBeVisible();
+	await expect(go).toHaveText(/^▶\s+NOT READ YET$/);
+	await expect(go).toHaveAttribute('aria-disabled', 'true');
+	await expect(go).not.toHaveAttribute('href');
+	const here = page.url();
+	const asked: string[] = [];
+	page.on('request', (r) => {
+		if (new URL(r.url()).pathname.startsWith('/read/')) asked.push(r.url());
+	});
+	await go.click();
+	await page.waitForLoadState('networkidle');
+	expect(asked).toEqual([]);
+	expect(page.url()).toBe(here);
+});

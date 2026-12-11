@@ -16,6 +16,7 @@
 		effectiveDirection,
 		fileMeta,
 		formatNumber,
+		notReadYet,
 		seriesMeta,
 		tagGroups,
 		type SeriesPage
@@ -836,9 +837,7 @@
 	 * here yet: the cell names it and opens nothing, as its row does, rather
 	 * than pass over it to a later book.
 	 */
-	const notYetCta = $derived(
-		!opening && !!action.entry && !action.entry.available && notYet.includes(action.entry.id)
-	);
+	const notYetCta = $derived(!opening && notReadYet(action.entry, notYet));
 	/** Where the cover goes: the same place as ▶ CONTINUE, once it's known. */
 	const resumeHref = $derived(
 		opening && !outline

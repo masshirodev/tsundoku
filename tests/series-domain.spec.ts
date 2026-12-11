@@ -18,6 +18,7 @@ import {
 	findByNumber,
 	listCount,
 	listRows,
+	notReadYet,
 	parseDirection,
 	parseTag,
 	railTicks,
@@ -146,6 +147,18 @@ describe('continue', () => {
 	it('gives a novel its percentage', () => {
 		const novel = chapters(591, 211, 38, 100);
 		expect(continueAction({ kind: 'novel', entries: novel }).meta).toBe('CH. 212 · 38%');
+	});
+
+	it('refuses a server’s book not read here yet, for every cell that opens it (notReadYet)', () => {
+		const [a, b] = chapters(2, 0);
+		const away = { ...a, available: false };
+		// Only a book with no file here, listed as not read yet, is refused.
+		expect(notReadYet(away, [away.id])).toBe(true);
+		expect(notReadYet({ ...away, available: true }, [away.id])).toBe(false);
+		expect(notReadYet(away, [b.id])).toBe(false);
+		expect(notReadYet(away, [])).toBe(false);
+		// Nothing to continue (everything read) refuses nothing.
+		expect(notReadYet(null, [away.id])).toBe(false);
 	});
 });
 
