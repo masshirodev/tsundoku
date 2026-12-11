@@ -427,6 +427,18 @@ test.describe('Tsumiko', () => {
 		});
 });
 
+test('Tsumiko ships once, in the shell, and not again in boot.js', async ({ page }) => {
+	// boot.js imports start.js's rules only; her markup and CSS are the shell's.
+	const shell = await (await page.request.get('/index.html')).text();
+	const boot = await (await page.request.get('/boot.js')).text();
+	expect(shell).toContain('<div class="ws-she">');
+	expect(shell).toContain('.tk{display:block');
+	// The bundle is the real one: it does carry the rules it imported.
+	expect(boot).toContain('tsundoku-step');
+	expect(boot).toContain('ws-label-right');
+	for (const part of ['ws-she', 'tk-wait', '.tk{', 'TSUMIKO']) expect(boot).not.toContain(part);
+});
+
 test.describe('Tsumiko, under 520px tall', () => {
 	test.use({ viewport: { width: 844, height: 390 } });
 

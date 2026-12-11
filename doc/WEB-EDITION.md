@@ -1566,8 +1566,17 @@ and `failScreen` did not change, nothing moves or loops, and there is nothing
 for the service worker to keep. Her palette is aliases onto the system's
 tokens (`--tk-face` and the rest, on `.tk`), set again under
 `[data-theme=light]`, which the shell's first script puts on `<html>` before
-the first paint. Being plain strings, she ships once, in `index.html`: the
-bundled `boot.js` takes only the rules and drops her.
+the first paint.
+
+**She ships once, in `index.html`.** The bundled `boot.js` imports only the
+rules, and drops her only because `START_MARKUP` and `START_STYLE` are built
+in calls marked `/* @__PURE__ */`: a bare template literal whose
+interpolations call something (`STEPS.map`) or name another constant is kept
+by the bundler for their sake, so her block and her CSS were in `boot.js` as
+well (the first build of this work: `grep -c TSUMIKO build-web/boot.js` gave
+1). The same rule took the steps' row markup out of `boot.js`, which had
+carried it since the screen was built. The browser spec fetches both files
+and checks it.
 
 **Her weight**, measured by the unit spec (`gzipSync`): the drawing 5,359
 bytes (budget 8 KB), and the drawing, her CSS (3,570 bytes, split one rule
@@ -1712,7 +1721,8 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   the page or by the server worker's pool, a missing part found by the
   server worker, anything else), Tsumiko (one face and one line per step and
   per failure, her line on each real failure, not before the reveal nor on a
-  later visit nor under 520 px tall, both themes and the ribbon), and a write
+  later visit nor under 520 px tall, both themes and the ribbon, and that she
+  is in the served `index.html` and not in `boot.js`), and a write
   lost in a takeover. `web/tests/folder.e2e.ts` reads a folder of the reader's own
   ([`WEB-FOLDER.md`](WEB-FOLDER.md), "Testing"), and `web/tests/cloud.e2e.ts`
   the reader's cloud storage, every service stood in for

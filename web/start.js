@@ -399,8 +399,9 @@ export function drawFailure(doc, kind, screen, acts) {
 /* Tsumiko (積子), the starting screens' own (doc/WEB-EDITION.md, "Tsumiko";
  * handoff `starting-mascot`, pasted from its build/). Plain strings, like the
  * rest of the markup, so nothing here imports a file and the bundle that takes
- * only the rules drops her. Declared above START_MARKUP, which reads them as
- * the module loads. */
+ * only the rules drops her (with START_MARKUP and START_STYLE, which are built
+ * in calls marked pure for that). Declared above START_MARKUP, which reads
+ * them as the module loads. */
 
 /** Her drawing: one `<g>` per expression, the rest shared, hidden from
  * assistive technology. Which `<g>` shows is TSUMIKO_STYLE's. */
@@ -464,8 +465,14 @@ const wordmark = (/** @type {string} */ cls) =>
 	`<span class="ws-wordmark ${cls}"><span class="ws-latin">TSUNDOKU</span><span class="ws-jp" lang="ja">積ん読</span></span>`;
 
 /** The screen as the shell first paints it: a later visit's picture, which
- * `drawStart` turns into a first visit's before anything is drawn. */
-export const START_MARKUP = `<div id="web-start" class="ws" data-step="0">
+ * `drawStart` turns into a first visit's before anything is drawn.
+ *
+ * Built in a call marked pure, as START_STYLE is, so the bundle of boot.js,
+ * which imports only the rules, drops it whole: a bare template whose
+ * interpolations call something (`STEPS.map`) or name another constant is
+ * kept for them, and Tsumiko would ship twice, once in index.html and once
+ * in boot.js. */
+export const START_MARKUP = /* @__PURE__ */ (() => `<div id="web-start" class="ws" data-step="0">
 <aside class="ws-side">${wordmark('ws-side-mark')}</aside>
 <div class="ws-main">
 <header class="ws-bar"><div class="ws-left">${wordmark('ws-bar-mark')}</div><div class="ws-middle"></div><div class="ws-rule" aria-hidden="true"><div class="ws-fill"></div></div></header>
@@ -480,7 +487,7 @@ export const START_MARKUP = `<div id="web-start" class="ws" data-step="0">
 <div class="ws-fail" hidden></div>
 ${TSUMIKO_BLOCK}
 </div>
-</div>`;
+</div>`)();
 
 /**
  * The screen's CSS. The app's tokens (the shell links the app's stylesheets,
@@ -492,7 +499,7 @@ ${TSUMIKO_BLOCK}
  * (doc/WEB-EDITION.md, "Where it departs from the handoff"). Tsumiko's comes
  * last, so her short-window rule is the last word on her `display`.
  */
-export const START_STYLE = `
+export const START_STYLE = /* @__PURE__ */ (() => `
 .ws{position:fixed;inset:0;z-index:100;display:flex;overflow-y:auto;background:var(--surface-page);color:var(--text-1);font-family:var(--font-sans)}
 .ws-side{display:none}
 .ws-main{flex:1;min-width:0;display:flex;flex-direction:column}
@@ -556,7 +563,7 @@ export const START_STYLE = `
 .ws-steps-at{flex:0 0 440px}
 }
 ${TSUMIKO_STYLE}
-`;
+`)();
 
 /**
  * Puts the starting screen into the shell (adapter, at build time): its CSS
