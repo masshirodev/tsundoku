@@ -1376,8 +1376,144 @@ build it runs in its own cache until it moves ("A new build").
   `www.tsundoku.lt` redirected. It is not the website's `static_site`
   snippet: that CSP would stop the edition, which runs WebAssembly, workers
   (one from a `data:` URL, `web/script-sandbox.js`) and CheerpJ from its CDN.
-  So there is **no Content-Security-Policy yet**; one fitted to the edition is
+  Its own policy is below; **tsundoku.lt does not send it yet** (card c1202
+  waits on the owner's change to the site block).
+
+### The Content-Security-Policy
+
+Two policies, fitted to what the edition loads and measured against it (card
+c1202): **the page's**, sent with every file but one, and **the engine
+worker's**, sent with `/engine-worker.js` alone, since it is the one place
+that needs `eval`. A worker takes the policy its own script was answered
+with, so the split holds: the shell, the service worker and the server
+worker run without `eval`, and CheerpJ runs with it. They live in
+`web/tests/csp-server.ts` (`CSP`, `ENGINE_CSP`), which the tests send, and
+`web/tests/csp.e2e.ts` checks that this section quotes them exactly.
+
+**What tsundoku.lt is to send**, in the site block (`caddy/Caddyfile` in the
+homelab repository), beside its two headers:
+
+```
+	@engine path /engine-worker.js
+	header @engine Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' https://cjrtnc.leaningtech.com; connect-src 'self' https://cjrtnc.leaningtech.com; worker-src data:"
+	@page not path /engine-worker.js
+	header @page Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' https: data:; worker-src 'self' blob:; frame-src https://docs.google.com; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+```
+
+The two matchers exclude each other, so neither header depends on the order
+Caddy runs them in, and `not path` reaches a deep link that `try_files`
+answers with the shell.
+
+**The page's policy, source by source:**
+
+| Directive         | Allows                    | Because                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `default-src`     | `'self'`                  | Anything not named below comes from tsundoku.lt or not at all.                                                                                                                                                                                                                                                                                           |
+| `script-src`      | `'self'`                  | The shell's `boot.js`, the app's chunks, the service worker and the server worker.                                                                                                                                                                                                                                                                       |
+|                   | `'unsafe-inline'`         | The shell's five inline scripts: the theme and the starting screen's (`web/start.js`), SvelteKit's start, and two of `src/app.html`'s. Two change with every build (the build's version, SvelteKit's start), so no hash in a host's fixed header can name them (below, "What it does not cover").                                                        |
+|                   | `'wasm-unsafe-eval'`      | SQLite's WebAssembly in the server worker.                                                                                                                                                                                                                                                                                                               |
+|                   | `https://apis.google.com` | Google's picker (`apis.google.com/js/api.js`, and the modules it loads from there), for Google Drive ([`WEB-CLOUD.md`](WEB-CLOUD.md)).                                                                                                                                                                                                                   |
+| `style-src`       | `'self' 'unsafe-inline'`  | The app's stylesheets; the starting screen's `<style>` and the `style` attributes Svelte writes.                                                                                                                                                                                                                                                         |
+| `img-src`         | `'self' blob: data:`      | Covers, pages and icons from the in-tab server; pictures handed over as blobs; small pictures inlined.                                                                                                                                                                                                                                                   |
+| `font-src`        | `'self' data:`            | Plex from the app; the build inlines IBM Plex Sans JP's subsets into the stylesheet as `data:` fonts.                                                                                                                                                                                                                                                    |
+| `connect-src`     | `'self' https: data:`     | The server worker reads another site straight from the browser when no fetcher answers ("Other sites", `web/site-fetch.js`): any repository, a catalogue (AniList), Google Drive, Dropbox, OneDrive and their download addresses. It cannot be a list. It also fetches `data:` addresses.                                                                |
+| `worker-src`      | `'self' blob:`            | The service worker, the server worker and the engine worker; `boot.js` asks whether module workers are understood with an empty `blob:` worker. Without `blob:` the start still works (the browser reads the option before it refuses), but Chromium refuses and logs it on every start, which would bury real refusals while the policy is report-only. |
+| `frame-src`       | `https://docs.google.com` | Google's picker draws in its frame.                                                                                                                                                                                                                                                                                                                      |
+| `manifest-src`    | `'self'`                  | The web app manifest.                                                                                                                                                                                                                                                                                                                                    |
+| `object-src`      | `'none'`                  | Nothing embeds a plugin.                                                                                                                                                                                                                                                                                                                                 |
+| `base-uri`        | `'none'`                  | No `<base>`.                                                                                                                                                                                                                                                                                                                                             |
+| `form-action`     | `'self'`                  | Every form posts to the in-tab server.                                                                                                                                                                                                                                                                                                                   |
+| `frame-ancestors` | `'none'`                  | Nobody frames the edition.                                                                                                                                                                                                                                                                                                                               |
+
+**The engine worker's**: `script-src` `'self'`, CheerpJ's CDN
+(`https://cjrtnc.leaningtech.com`, its loader by `importScripts`),
+`'wasm-unsafe-eval'` and `'unsafe-eval'`, for two reasons: CheerpJ compiles
+the engine's Java to JavaScript as it runs (`new Function`, measured in
+`cj3.js`), and the script sandbox (`web/script-sandbox.js`) runs an
+extension's script with `eval` in a `data:` worker the engine worker makes,
+which takes this policy. `connect-src` `'self'` (the jar) and the CDN (its
+runtime); `worker-src data:` for the sandbox. The sandbox keeps its opaque
+origin (`self.origin` is `null`), so the extension's script still reaches
+nothing of tsundoku.lt's.
+
+**A policy reaches a returning tab with the next build.** The service worker
+answers every screen with its own copy of the shell, kept with the headers it
+was fetched with, and fetches the shell again only for a new build ("A new
+build"). So a header added, changed or taken back reaches a first visit at
+once, and a returning visitor with the next deploy of the edition; a bad
+policy is not undone by taking the header off alone. That is why it goes
+report-only first.
+
+**What the owner does** (card c1202, `Action needed`):
+
+1. Put the four lines above in the site block with
+   `Content-Security-Policy-Report-Only` in place of both
+   `Content-Security-Policy`, and `docker compose up -d --build` in
+   `~/projects/caddy`, as for c1199.
+2. Deploy the edition (`gh workflow run web.yml`), so returning tabs fetch the
+   shell with it, and use it: open it in Chrome and Firefox, browse and read a
+   source, open a cloud service. Each browser's console names every report
+   ("[Report Only] Refused to …").
+3. With nothing reported, change both to `Content-Security-Policy`, reload
+   Caddy, deploy the edition once more, and check `curl -sI
+https://tsundoku.lt/ | grep -i content-security` and the same for
+   `/engine-worker.js`.
+
+**How the policy was fitted.** `web/tests/csp-server.ts` serves `build-web/`
+as `web/serve.js` does, with a policy on every answer, and keeps every report
+the browsers post (`report-uri`). The whole web suite was run against it, the
+engine's jar in the build and the development fetcher built, so install,
+browse and read went through CheerpJ from its CDN:
+
+```
+node web/tests/csp-server.ts --port 4185 --mode report-only --log reports.jsonl &
+PLAYWRIGHT_NO_SERVER=1 TSUNDOKU_ENGINE_JAR=<the jar> yarn run test:web
+```
+
+The first run sent a strict policy, report-only (no inline code, no `eval`,
+no `blob:` worker, no data fonts, connections to the app and CheerpJ only).
+Every source above that is not in it came from a report of that run: the
+five inline scripts, the inline style and attribute, the `blob:` worker, the
+`data:` fonts, `new Function` in `cj3.js` in the engine worker (17,303 reports
+in Firefox), the server worker's straight reads (AniList, Drive, Dropbox,
+OneDrive, `data:`), and Google's picker script.
+
+**Chromium posts fewer reports than it refuses.** It posted none for a worker,
+and none from a page the service worker controls, which after a first visit's
+first moments is every page (measured with a picture from a host the policy
+does not name: Chromium refused it and fired the page's
+`securitypolicyviolation` event, and posted nothing; Firefox did all three).
+So the workers' needs are Firefox's reports, and Chromium's say is that the
+suite passes under the enforced policies. On tsundoku.lt the console is where
+Chromium's refusals show, report-only or not.
+
+Then the same suite ran with these two policies, report-only and then
+enforced, in Chromium and Firefox: report-only, three reports, all Firefox's
+server worker reading the test's own repository over plain `http://127.0.0.1`
+(the no-fetcher fallback, which tsundoku.lt, on `https:`, refuses as mixed
+content anyway); enforced, none, and install, browse and read, the cloud
+services and the rest passed in both browsers.
+
+**Not measured here**, and so the first thing to read in the reports once the
+site block sends it: **what Google, Dropbox and Microsoft load in fact.** The
+cloud specs stand in for them under their real host names, but they cannot
+know what Google's real picker script loads after `api.js` (the
+`apis.google.com` and `docs.google.com` sources follow Google's own picker),
+and OneDrive's download addresses are made up there (they are `https:`, which
+the policy allows whatever their host). `web/tests/new-build.e2e.ts` serves
+its own two builds and runs without a policy.
+
+**What it does not cover:**
+
+- **`'unsafe-inline'` scripts.** The shell's inline scripts could become
+  files, or the build could write their hashes where the host reads them;
+  either is a change to the adapter (`web/adapter.js`), not to the host, and
   its own card.
+- **`connect-src` is open to `https:`.** A list would break the server
+  worker's straight reads of a repository or a catalogue nobody listed.
+- **Answers the in-tab server gives a navigation** (a form posted without
+  script, an `/api/` address opened as a file) are made in the tab, not by
+  the host, and carry no policy.
 
 ## Starting, and when it cannot
 
@@ -1723,7 +1859,7 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   per failure, her line on each real failure, not before the reveal nor on a
   later visit nor under 520 px tall, both themes and the ribbon, and that she
   is in the served `index.html` and not in `boot.js`), and a write
-  lost in a takeover. `web/tests/folder.e2e.ts` reads a folder of the reader's own
+  lost in a takeover. `web/tests/csp.e2e.ts` runs the build under its Content-Security-Policy, from a host of its own (`web/tests/csp-server.ts`): the start, a write and a reload with nothing refused, both policies on what ran, the script sandbox under the engine worker's policy and refused under the page's, and this document quoting both ("The Content-Security-Policy"). `web/tests/folder.e2e.ts` reads a folder of the reader's own
   ([`WEB-FOLDER.md`](WEB-FOLDER.md), "Testing"), and `web/tests/cloud.e2e.ts`
   the reader's cloud storage, every service stood in for
   ([`WEB-CLOUD.md`](WEB-CLOUD.md), "Testing"). doc/TESTING.md, "The web
