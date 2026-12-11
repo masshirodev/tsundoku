@@ -293,11 +293,11 @@ test.describe('the readers on a computer', () => {
 		}
 	}
 
-	test('h with a selection up keeps it, and moves no focus', async ({ page }) => {
+	/** Open the book and press and hold a word, as highlights-novel-frame does. */
+	async function selectAWord(page: Page) {
 		await page.goto(`${base}/read/${chapter()}?at=2.0`);
 		await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
 		await page.waitForFunction(() => document.fonts.status === 'loaded');
-		// Press and hold a word, as highlights-novel-frame does.
 		const p = await page.evaluate(() => {
 			const b = document.querySelector<HTMLElement>('.blocks p')!;
 			const walk = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
@@ -314,8 +314,15 @@ test.describe('the readers on a computer', () => {
 		await page.waitForTimeout(550);
 		await page.mouse.up();
 		await expect(page.getByRole('toolbar', { name: 'Selection' })).toBeVisible();
+	}
+
+	test('h with a selection up keeps it, and moves no focus', async ({ page }) => {
+		await selectAWord(page);
 		const before = await focused(page);
 		expect(quotes()).toBe(0);
+		// The root names what its keydown reads now: H and N (a span can be
+		// kept) and L (the book's language has a pack to look words up in).
+		await expect(page.locator('.text-reader')).toHaveAttribute('data-focus-keeps', 'h n l');
 
 		const kept = page.waitForResponse(
 			(r) => r.request().method() === 'POST' && r.url().includes('/api/highlights')
@@ -325,6 +332,18 @@ test.describe('the readers on a computer', () => {
 		await expect(page.locator('.mk')).toHaveCount(1);
 		expect(quotes()).toBe(1);
 		expect((await focused(page)).key).toBe(before.key);
+	});
+
+	test('in incognito the text reader keeps only the L it still reads', async ({
+		page,
+		context
+	}) => {
+		// Incognito keeps nothing, so the reader's keydown reads no H or N: the
+		// root must not hold them back from the layer either.
+		await context.addCookies([{ name: 'tsundoku_incognito', value: '1', url: base }]);
+		await selectAWord(page);
+		await expect(page.getByRole('toolbar', { name: 'Selection' })).toContainText('INCOGNITO');
+		await expect(page.locator('.text-reader')).toHaveAttribute('data-focus-keeps', 'l');
 	});
 
 	function firstOf(where: string): number {

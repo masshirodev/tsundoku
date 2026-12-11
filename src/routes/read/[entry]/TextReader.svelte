@@ -2508,6 +2508,19 @@
 		hadSheet = open;
 	});
 
+	/**
+	 * The letters `keydown` reads with a selection up, as `data-focus-keeps`
+	 * names them for the focus layer: none while the lookup, a quote, an
+	 * image, a sheet or CONTENTS has the keyboard (it returns before reading
+	 * them), H and N only where a span can be kept, L only where a pack looks
+	 * it up.
+	 */
+	const selectionKeys = $derived(
+		!selection || lookup || openQuote || fullImage || wide || sheet || contents
+			? ''
+			: [canKeep ? 'h n' : '', lookupPack ? 'l' : ''].filter(Boolean).join(' ')
+	);
+
 	function keydown(e: KeyboardEvent) {
 		// The lookup, and DELETE's confirmation, have the keyboard (their own Escape).
 		if (lookup || endSheetOpen()) return;
@@ -2791,7 +2804,8 @@
 <svelte:window onkeydown={keydown} onpointermove={hover} onmousedown={wakeCursor} />
 
 <!-- With a selection up, H N L are the reader's (keep, keep with a note, look
-     up), so the focus layer never reads them as ← and → (doc/FOCUS.md, "h j k l"). -->
+     up), so the focus layer never reads them as ← and → (doc/FOCUS.md, "h j k l").
+     Only the letters its keydown would act on (`selectionKeys`). -->
 <div
 	class="text-reader"
 	class:cursor-idle={idle}
@@ -2810,7 +2824,7 @@
 	role="presentation"
 	bind:this={readerEl}
 	data-focus-off={!atEnd && !(tvScreen.current && chrome) ? '' : undefined}
-	data-focus-keeps={selection ? 'h n l' : undefined}
+	data-focus-keeps={selectionKeys || undefined}
 	onpointerdown={pointerdown}
 	onpointermove={pointermove}
 	onpointerup={pointerup}
