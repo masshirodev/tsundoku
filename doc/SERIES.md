@@ -165,11 +165,18 @@ links, MOVE and TAKE OUT) and in [`WORKS.md`](WORKS.md)'s flow.
   the pad compares boxes and an inline link's is the whole wrapped area, and so
   that no line starts on a dot. A namespace may be any length (`parseTag`), so
   a long one wraps inside its column and never reaches its values, whose left
-  edge does not move. Four namespaces show; past that, `+ N MORE ↓` (`N`
+  edge does not move. The column (`--ns-w`) is 72px on every device, the
+  phone included, so the common long namespaces (`character`, `publisher`,
+  `cosplayer`, `translator`, up to 77px at 12px mono) stand whole on one line;
+  only a longer one wraps. Four namespaces show; past that, `+ N MORE ↓` (`N`
   counts values, as `tagGroups`' `more` does) opens the rest and `LESS ↑`
   folds them, ABOUT's own control and look, set under the values and not the
   namespaces so ↑ and ↓ on a TV meet the lines instead of passing them. It is
   never remembered and belongs to the series it was opened on (`tagsOpenOn`).
+  On a touch screen (`pointer: coarse`) this MORE and ABOUT's are a hit
+  target's height (`--hit-min`, 44px), the box growing to the right and down
+  so the text stays under the values; the TV and a fine pointer keep the line
+  of type.
 - **Every tag value is a link**: to the library's person page for a person and
   its tag page for the rest (`/?tag=<namespace>:<value>`, or the bare value
   for a tag with none). On a series whose origin key names a source BROWSE can
@@ -480,7 +487,8 @@ so the chapter list is not pushed below every row.
   runs, a frame later. **Without script** a `<noscript>` rule shows every
   row and no line, since nothing could open it.
 - **ABOUT** clamps to three lines with MORE ↓ / LESS ↑ on a phone (two
-  elsewhere, and two on the TV), never remembered. On the TV its MORE is one
+  elsewhere, and two on the TV), never remembered. On a touch screen its MORE
+  is a 44px hit target, as TAGS' is. On the TV its MORE is one
   more stop. A source's synopsis often ends in its tracker links
   (`- [MangaUpdates](https://www.mangaupdates.com/series/…)`), whose addresses
   hold no break narrow enough for a phone's column, so ABOUT breaks a word

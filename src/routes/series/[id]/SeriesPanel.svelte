@@ -2068,7 +2068,11 @@
 			--cov-w: 104px;
 			--title-size: 20px;
 			--cta-h: 56px;
-			--ns-w: 56px;
+			/* The common long namespaces (`character`, `publisher`, `cosplayer`,
+			   `translator`: 69 to 77px at 12px mono with its tracking) stand
+			   whole in the 80px box this gives `.ns`; at 56 they broke a letter
+			   short of their end. A longer one still wraps (`overflow-wrap`). */
+			--ns-w: 72px;
 		}
 		/* Only the ← → cells narrow on a phone: 52px to 44px. The row itself keeps
 		   the board's 64px (`wk.css`'s `.prow`; the note's "52px" is the cell's
@@ -2573,6 +2577,19 @@
 	   and in the namespaces' column the pad would pass every line of tags. */
 	.tags-more {
 		margin-left: calc(var(--ns-w) + 12px);
+	}
+	/* On a touch screen MORE ↓ is a hit target's height, not a line of 12px type:
+	   it is the only way to the tags past the cap and to ABOUT's rest. The box
+	   grows to the right and downwards only, so its text stays under the values
+	   and nothing overlaps the tag line above it. A `div.more` is a note, not a
+	   control, and keeps its line. */
+	@media (pointer: coarse) {
+		button.more {
+			display: inline-flex;
+			align-items: center;
+			min-height: var(--hit-min);
+			min-width: var(--hit-min);
+		}
 	}
 	.about {
 		flex: 1;
