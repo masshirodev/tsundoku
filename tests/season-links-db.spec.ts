@@ -1169,7 +1169,13 @@ describe('a season’s second part by hand: + A SECOND PART, FROM EP. n', () => 
 			single: { linked: string | null };
 			season: {
 				part: number;
-				second: { from: number; after: number; part1: string; linked: boolean } | null;
+				second: {
+					from: number;
+					after: number;
+					part1: string;
+					linked: boolean;
+					name: string | null;
+				} | null;
 			};
 			relations: unknown;
 		};
@@ -1214,7 +1220,8 @@ describe('a season’s second part by hand: + A SECOND PART, FROM EP. n', () => 
 			from: 13,
 			after: 12,
 			part1: 'Hand Show Season 2',
-			linked: false
+			linked: false,
+			name: null
 		});
 		// `&part=2`: the same search, part 2's own, with nothing found yet.
 		const two = await page(id, 2, 2);
@@ -1249,8 +1256,12 @@ describe('a season’s second part by hand: + A SECOND PART, FROM EP. n', () => 
 			{ part: 1, from: 1, to: 12 },
 			{ part: 2, from: 13, to: 23 }
 		]);
-		// Linked: no second + A SECOND PART on the season's page.
-		expect((await page(id, 2)).season.second!.linked).toBe(true);
+		// Linked: no second + A SECOND PART on the season's page, but a PART 2
+		// row naming part 2's entry, the way back to its page.
+		expect((await page(id, 2)).season.second).toMatchObject({
+			linked: true,
+			name: 'Hand Show Final Chapter'
+		});
 		// Part 1's last episode completes part 1, and nothing goes to part 2.
 		watch(id, 2, 12);
 		expect(tr.queueProgress(id, NOW)).toBe(1);
