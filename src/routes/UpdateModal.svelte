@@ -223,6 +223,8 @@
 		display: flex;
 		flex-direction: column;
 		background: var(--surface-page);
+		/* A panel anchored to no edge of the screen: framed on all four sides. */
+		border: var(--hairline);
 		border-top: var(--rule-strong);
 		color: var(--text-1);
 	}

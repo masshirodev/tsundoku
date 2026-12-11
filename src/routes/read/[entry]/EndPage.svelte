@@ -857,8 +857,8 @@
 		display: flex;
 		align-items: stretch;
 		min-height: 56px;
-		border-top: var(--hairline);
-		border-bottom: var(--hairline);
+		/* Inside the page's padding: a block, closed on all four sides. */
+		border: var(--hairline);
 	}
 	.stale span {
 		flex: 1;

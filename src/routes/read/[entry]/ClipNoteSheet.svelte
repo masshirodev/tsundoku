@@ -161,7 +161,8 @@
 		background: var(--surface-page);
 		color: var(--text-1);
 	}
-	@media (min-width: 600px) {
+	/* Past its 560px it floats free of the box's sides, so it draws its own. */
+	@media (min-width: 561px) {
 		.nsheet {
 			border-left: var(--hairline);
 			border-right: var(--hairline);

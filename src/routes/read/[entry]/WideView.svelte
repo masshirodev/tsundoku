@@ -102,7 +102,10 @@
 		white-space: pre;
 		font: 400 15px/1.8 var(--font-mono);
 	}
+	/* Inside the pane's padding: framed, its row hairlines inside. Collapsed
+	   borders make the last row's rule and the frame's bottom one line. */
 	.pane :global(table) {
+		border: var(--hairline);
 		border-collapse: collapse;
 		font: 400 15px var(--font-sans);
 	}
