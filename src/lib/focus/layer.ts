@@ -22,7 +22,15 @@ import {
 	type Direction,
 	type ScrollView
 } from './geometry';
-import { focusablesIn, isFocusable, isVisible, keepsArrow, keepsLetter, rectOf } from './dom';
+import {
+	FOCUSABLE,
+	focusablesIn,
+	isFocusable,
+	isVisible,
+	keepsArrow,
+	keepsLetter,
+	rectOf
+} from './dom';
 import { browserOwns, isBackKey, isOkKey, isOptionsKey, letterDirection, OkPress } from './keys';
 import { TV } from '$lib/device.svelte';
 
@@ -828,6 +836,56 @@ export function installFocusLayer(): () => void {
 }
 
 /**
+ * A sheet inside an opted-out screen (the player's PLAYBACK and KEYS, a
+ * reader's READING) is not a scope: the screen reads its own keys there. But
+ * opened from the keyboard on a computer it must still be where focus goes,
+ * or Tab walks the whole bar before it reaches the sheet, and closing it drops
+ * focus to the page. So, only when the last input was a key: focus goes to the
+ * sheet's first control as it opens, and back to what opened it when it starts
+ * to leave, if focus was lost (in the sheet or on the page) rather than
+ * placed by the screen. A pointer's sheet, and a TV's (whose screens
+ * place their own focus), are left as they were. Nothing here
+ * takes a key.
+ */
+function handOff(node: HTMLElement): { destroy(): void; update(): void } {
+	if (lastInput !== 'key' || window.matchMedia(TV).matches)
+		return { destroy: () => undefined, update: () => undefined };
+	const opener =
+		document.activeElement instanceof HTMLElement &&
+		document.activeElement !== document.body &&
+		!node.contains(document.activeElement)
+			? document.activeElement
+			: null;
+	const frame = requestAnimationFrame(() => {
+		if (!node.isConnected || node.inert) return;
+		const first = [...node.querySelectorAll<HTMLElement>(FOCUSABLE)].find(
+			(el) => el.getClientRects().length > 0 && !el.closest('[inert], [hidden]')
+		);
+		first?.focus({ preventScroll: true });
+	});
+	let done = false;
+	const giveBack = () => {
+		if (done) return;
+		done = true;
+		cancelAnimationFrame(frame);
+		const now = document.activeElement;
+		const lost = !(now instanceof HTMLElement) || now === document.body || node.contains(now);
+		if (lost && opener?.isConnected) opener.focus({ preventScroll: true });
+	};
+	const leaving = new MutationObserver(() => {
+		if (node.inert) giveBack();
+	});
+	leaving.observe(node, { attributes: true, attributeFilter: ['inert'] });
+	return {
+		update: () => undefined,
+		destroy() {
+			leaving.disconnect();
+			giveBack();
+		}
+	};
+}
+
+/**
  * A sheet's scope: `use:focusScope`. It traps Tab and the arrows, starts on
  * its first row (or the first of \`start\`'s selectors that finds one), and puts focus back where it was when it closes. A sheet
  * inside an opted-out screen (a reader's READING panel) does nothing: that
@@ -846,8 +904,7 @@ export function focusScope(
 	node: HTMLElement,
 	options: { force?: boolean; start?: readonly string[] } = {}
 ): { destroy(): void; update(next: { force?: boolean; start?: readonly string[] }): void } {
-	if (!options.force && node.closest('[data-focus-off]'))
-		return { destroy: () => undefined, update: () => undefined };
+	if (!options.force && node.closest('[data-focus-off]')) return handOff(node);
 	let start = options.start ?? [];
 	declaredStarts.set(node, () => start);
 

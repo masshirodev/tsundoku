@@ -10,7 +10,7 @@ import { arrowKept, entryKeepsLetters, keptLetters, type SliderShape } from './k
  * What a D-pad can land on. A tabindex of -1 is deliberately absent: those are
  * programmatic targets (the series cover's finger shortcut), not stops.
  */
-const FOCUSABLE = [
+export const FOCUSABLE = [
 	'a[href]',
 	'area[href]',
 	'button:not([disabled])',

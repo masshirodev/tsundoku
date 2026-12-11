@@ -379,4 +379,36 @@ test.describe('the readers on a computer', () => {
 		await page.keyboard.press('Escape');
 		await expect(sheet).toHaveCount(0);
 	});
+
+	/** The focused thing's dialog, or its words when it is in none. */
+	const focusIn = (page: Page) =>
+		page.evaluate(() => {
+			const el = document.activeElement as HTMLElement | null;
+			if (!el || el === document.body) return '(nothing)';
+			const d = el.closest('[role="dialog"]');
+			return d
+				? `in ${d.getAttribute('aria-label')}`
+				: (el.getAttribute('aria-label') ?? el.textContent ?? '').replace(/\s+/g, ' ').trim();
+		});
+
+	for (const [reader, where, cell] of [
+		['text', `s.source = 'epub'`, /^(PAGED|SCROLL) · /],
+		['image', `s.kind = 'manga'`, /SETTINGS ↑/]
+	] as const) {
+		test(`the ${reader} reader’s sheet opened by a key takes focus, and gives it back`, async ({
+			page
+		}) => {
+			await page.goto(`${base}/read/${firstOf(where)}${reader === 'image' ? '?p=1' : ''}`);
+			await expect(
+				page.locator(reader === 'image' ? '.stage [data-page]' : '.blocks p').first()
+			).toBeVisible({ timeout: 15_000 });
+			await enterOn(page, cell);
+			const sheet = page.getByRole('dialog', { name: 'Reading settings' });
+			await expect(sheet).toBeVisible();
+			await expect.poll(() => focusIn(page)).toBe('in Reading settings');
+			await page.keyboard.press('Escape');
+			await expect(sheet).toHaveCount(0);
+			await expect.poll(() => focusIn(page)).toMatch(cell);
+		});
+	}
 });
