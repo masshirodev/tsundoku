@@ -10,7 +10,8 @@
  * - `kavita`: 1.2 only, at `/api/opds/<key>`, the key in the address its only
  *   sign-in; PSE pages typed `image/jpeg` whatever they are.
  * - `calibre`: 1.2 at `/opds`, behind Basic, whole files only: a CBZ, a CBR,
- *   and a book in both CBZ and PDF.
+ *   a book in both CBZ and PDF, and an EPUB (NOT READ YET there; Komga and
+ *   Kavita stream it page by page, as they stream every book).
  *
  * Every request is recorded, with its headers, so a spec can say what a
  * server was sent (an Authorization header, through the fetcher too).
@@ -27,7 +28,12 @@ export const KAVITA_KEY = 'kavitakey0123456789c0de';
 
 export type Flavour = 'komga' | 'kavita' | 'calibre';
 
-type FakeBook = { id: string; title: string; pages: number; formats: ('cbz' | 'cbr' | 'pdf')[] };
+type FakeBook = {
+	id: string;
+	title: string;
+	pages: number;
+	formats: ('cbz' | 'cbr' | 'pdf' | 'epub')[];
+};
 type FakeSeries = { id: string; title: string; library: string; books: FakeBook[] };
 
 /** Invented titles only (AGENTS.md: never a real series' title). */
@@ -58,7 +64,8 @@ export const LIBRARY: FakeSeries[] = [
 		books: [
 			{ id: 'b31', title: 'Quiet Orchard Vol. 1', pages: 3, formats: ['cbz'] },
 			{ id: 'b32', title: 'Quiet Orchard Vol. 2', pages: 3, formats: ['cbr'] },
-			{ id: 'b33', title: 'Quiet Orchard Vol. 3', pages: 2, formats: ['cbz', 'pdf'] }
+			{ id: 'b33', title: 'Quiet Orchard Vol. 3', pages: 2, formats: ['cbz', 'pdf'] },
+			{ id: 'b34', title: 'Quiet Orchard Vol. 4', pages: 2, formats: ['epub'] }
 		]
 	}
 ];
@@ -66,7 +73,8 @@ export const LIBRARY: FakeSeries[] = [
 const TYPES = {
 	cbz: 'application/vnd.comicbook+zip',
 	cbr: 'application/vnd.comicbook-rar',
-	pdf: 'application/pdf'
+	pdf: 'application/pdf',
+	epub: 'application/epub+zip'
 };
 
 const pageCache = new Map<string, Buffer>();
@@ -233,7 +241,7 @@ function handle(
 		if (!book || n < 0 || n >= book.pages) return send(404, 'text/plain', 'no page');
 		return send(200, 'image/png', pageBytes(book.id, n));
 	}
-	m = /^\/books\/([^/]+)\/file\/(cbz|cbr|pdf)$/.exec(path);
+	m = /^\/books\/([^/]+)\/file\/(cbz|cbr|pdf|epub)$/.exec(path);
 	if (m) {
 		const book = bookById(m[1]);
 		if (!book) return send(404, 'text/plain', 'no book');
@@ -254,7 +262,7 @@ function handle(
 				'content-disposition': `attachment; filename="${book.id}.cbz"`
 			});
 		}
-		return send(200, TYPES[m[2] as 'cbr' | 'pdf'], Buffer.from(`not really a ${m[2]}`));
+		return send(200, TYPES[m[2] as 'cbr' | 'pdf' | 'epub'], Buffer.from(`not really a ${m[2]}`));
 	}
 	if (flavour === 'komga2') return komga2(path, url, send);
 	const self = url.pathname + url.search;
