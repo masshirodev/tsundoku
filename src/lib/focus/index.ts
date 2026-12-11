@@ -19,3 +19,4 @@ export {
 export type { BackStep } from './layer';
 export { directionOf, nextIndex, nextInDirection, type Direction, type Rect } from './geometry';
 export { HOLD_MS, isBackKey, isOkKey, isOptionsKey, OkPress } from './keys';
+export { takesEnter } from './dom';

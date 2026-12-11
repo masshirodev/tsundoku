@@ -837,6 +837,46 @@ test('NOTE’s ESC closes the sheet and nothing else: the range stays and so doe
 	expect(sent).toHaveLength(1);
 });
 
+test('NOTE pressed by ENTER keeps the note field focused, and the letters typed land in it', async ({
+	page
+}) => {
+	await open(page);
+	const id = await keepOneToThree(page);
+	const before = await videoState(page);
+	const sent = countNotes(page);
+	const posts = countPosts(page);
+	// A key, never a click: the focus layer hands a sheet focus only after a key,
+	// so a click is how the cases above missed a sheet losing its own focus.
+	const note = band(page).getByRole('button', { name: 'NOTE' });
+	await note.focus();
+	await page.keyboard.press('Enter');
+	await expect(noteSheet(page)).toBeVisible();
+	// Two frames: the layer's hand-off runs one frame after the sheet mounts.
+	await page.evaluate(
+		() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+	);
+	await expect(noteField(page)).toBeFocused();
+	// Focus that left the field and came back would have saved on the way out.
+	expect(sent).toEqual([]);
+
+	await page.keyboard.type('abc');
+	await expect(noteField(page)).toHaveValue('abc');
+	// None of it reached the player: still paused, no full screen, no new range, no cut.
+	const after = await videoState(page);
+	expect(after).toEqual({ ...before, time: after.time });
+	expect(after.time).toBeCloseTo(before.time, 1);
+	await expect(page.locator('.scrubrow .track .in-mark')).toHaveCount(0);
+	await expect(page.locator('.scrubrow .track .mr')).toHaveCount(0);
+	expect(posts).toEqual([]);
+
+	await page.keyboard.press('Escape');
+	await expect(noteSheet(page)).toHaveCount(0);
+	await expect.poll(() => sent.map((s) => s.note)).toEqual(['abc']);
+	expect(sent[0].url).toMatch(new RegExp(`/api/highlights/${id}$`));
+	// The sheet hands focus back to what opened it.
+	await expect(note).toBeFocused();
+});
+
 test('NOTE whose save fails keeps the words and says so, and a second ✕ lets them go', async ({
 	page
 }) => {

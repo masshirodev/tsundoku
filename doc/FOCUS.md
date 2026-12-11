@@ -5,7 +5,8 @@ D-pad sends arrow keys, OK sends Enter, Back is a history back or Escape. Tab
 order is not how a D-pad moves (the arrows go to the nearest focusable thing
 _in that direction_), and Android's WebView does not expose Chromium's own
 spatial navigation. So this is tsundoku's own small layer, for the whole app.
-Desktop keyboard users get it too, with the same focus mark.
+Desktop keyboard users get it too, with the same focus mark, and h j k l move
+as ← ↓ ↑ → do wherever the arrows move focus ("h j k l", below).
 
 ## What runs
 
@@ -14,8 +15,8 @@ Desktop keyboard users get it too, with the same focus mark.
 | File          | What                                                                                                            |
 | ------------- | --------------------------------------------------------------------------------------------------------------- |
 | `geometry.ts` | The pure decision: given the focused rect, a direction and candidate rects, pick the next. No DOM, unit-tested. |
-| `dom.ts`      | What counts as a stop, what is visible, and which keys a text entry owns.                                       |
-| `keys.ts`     | The remote's keys as decisions: BACK, MENU, and OK's press-versus-hold (`OkPress`). Unit-tested.                |
+| `dom.ts`      | What counts as a stop, what is visible, and which keys (arrows and letters) a text entry or a screen owns.      |
+| `keys.ts`     | The remote's keys as decisions: BACK, MENU, OK's press-versus-hold (`OkPress`), and h j k l. Unit-tested.       |
 | `layer.ts`    | The key listener, scopes, the start of a screen, scrolling, BACK's climb, and focus across history.             |
 | `index.ts`    | What the app imports.                                                                                           |
 
@@ -132,6 +133,84 @@ lists, `/links`' candidates and siblings, the layout's own scrollers, the
 readers' READING and text sheets and their views, the lookup panel and the
 page menu. A `Sheet.svelte` panel is one too, but a sheet is a scope, so its
 arrows are swallowed before they get here.
+
+## h j k l
+
+A keyboard's **h j k l** are **← ↓ ↑ →**: the same decision from the same
+place, the same mark, the same scopes and sections, the first one on a
+screen putting focus on its start as the first arrow does. They are for a
+keyboard on a computer (and a keyboard plugged into a TV); a remote has no
+letters. The letter is read from `e.key` (`letterDirection` in `keys.ts`),
+never from `e.code`, so on a Dvorak or AZERTY layout it is the key labelled
+h that goes left. `directionOf` stays arrows only: the layer must know a
+letter from an arrow, because a letter has rules of its own:
+
+- **Lower case only.** Shift+H, and H with Caps Lock on, are `H`, which the
+  layer does not read; a screen may give them a meaning of their own. Alt,
+  Ctrl and Meta leave every key to the browser as they always did
+  (`browserOwns`): Ctrl+L is the address bar, Ctrl+H the history, Ctrl+K the
+  search.
+- **A text entry types every letter** (`entryKeepsLetters`, read off the
+  element by `keepsLetter` in `dom.ts`): a textarea, a contenteditable, a
+  `<select>` (its type-ahead), and an `<input>` of any type that takes text,
+  a type the list does not know included. Not `keepsArrow`'s rule: a
+  single-line field lets ↑ ↓ leave, but a `j` typed into the search box is a
+  `j`. A box to tick, a radio, a range, a button (`button`, `submit`,
+  `reset`, `image`), a colour or a file picker types nothing, so a letter
+  there moves on (the browse filter's radios, a source's settings
+  checkboxes). An IME's composition never reaches the layer
+  (`e.isComposing`).
+- **A screen keeps the letters it reads itself** by saying so:
+  `data-focus-keeps="h n l"` (space-separated, any case) on an element
+  around the key's target or the focused thing. With nothing focused the
+  target is the page, outside every screen's root, so then any
+  `data-focus-keeps` on the page counts. Two screens say it:
+
+  | Screen       | Keeps                         | When                                                                                                                                                              |
+  | ------------ | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | Image reader | H (keep the page)             | Not at the end, and with no lookup, page menu, highlight sheet, spread question or sheet up                                                                       |
+  | Text reader  | H, N, L (keep, note, look up) | While a selection is up and nothing else has the keys (lookup, quote, image, sheet, CONTENTS); H N only where a span can be kept, L only where a pack looks it up |
+
+  A reader's root is `data-focus-off` except on a TV with the chrome (or the
+  image reader's page menu or highlight sheet) up, and at the end page. On a
+  computer the layer still runs when nothing has focus, because the key's
+  target is then the page itself, outside the opted-out root; it finds no
+  stop outside that root, so a letter moves nothing, and any
+  `data-focus-keeps` on the page counts besides (`keepsLetter` in `dom.ts`).
+  The attribute is what keeps a keyboard's h on a TV's chrome the reader's H
+  (`tests/tv-highlights-manga.e2e.ts`).
+
+- **A thing that keeps the arrow keeps the letter**, and does nothing with
+  it: h and l on a slider or a `data-focus-adjust` row are left alone, never
+  turned into a value change (a synthetic arrow would move no native range
+  and no caret), and j k on a horizontal slider leave it, as ↓ ↑ do.
+- **The screens that read the arrows themselves gain no letters**: the
+  layer leaves their arrows, so it leaves the letters there too, and the
+  screen ignores them. They are the series' scrub rail (`EntryList.svelte`,
+  `role="slider"` under `data-focus-off`), the reorder grids
+  (`BookGrid.svelte`, `work/[id]/Run.svelte`, `data-focus-off` while
+  reordering), the readers' page scrubbers (`Chrome.svelte`,
+  `TextChrome.svelte`), the dim sliders (`TextSheet.svelte`,
+  `ReadingSheet.svelte`), `RatingSlider.svelte`, the TV's FILTER panel ← →
+  (`FilterPanel.svelte`), and the player's LOOK page (`lookKeys` in
+  `VideoPlayer.svelte`).
+- **No other screen reads h, j, k or l.** The player's own keys are F I O M
+  C S N and ?, with no h j k l, and on a computer the player is
+  `data-focus-off` throughout. The image reader's + = - 0, the library's `/`
+  while selecting and Delete in an open quote are not letters the layer
+  maps. (`rg -n "e\.key|event\.key" src` lists them.)
+- **Nothing that way, a letter scrolls nothing outside a section.** An
+  untaken ↓ on a computer is the browser's own scroll; an untaken `j` is not
+  a key the browser scrolls on, and the layer leaves it so. On a TV an
+  untaken ↑ ↓ past a screen's last stop is scrolled by the layer
+  (`stepWhenUntaken`), but j and k are not: a reader's chrome guards only
+  the arrows against that step, and a j would scroll a strip under its
+  chrome. Inside a section (the series' columns on a TV) j and k step and
+  scroll exactly as ↓ ↑ do.
+
+The player's KEYS sheet has no h j k l row: on a computer the player is
+`data-focus-off`, its ← → seek and its ↑ ↓ set the volume, and nothing in it
+moves focus by the arrows.
 
 ## Sections
 
@@ -300,6 +379,32 @@ scope in (`use:focusScope={{ force: true }}`, the reader's page menu). A sheet
 inside a reader whose chrome is up is a plain scope, the way it is on a tablet
 (the reader's READING, the text reader's).
 
+**Opened from a computer's keyboard, such a sheet still takes focus.** It is
+not a scope (the screen reads its own keys, Tab is not trapped), but when the
+last input was a key and the device is not a TV, `focusScope` hands it focus
+one frame after it opens, and back to what opened it as it leaves, if focus
+was lost in the sheet or on the page (`handOff` in `layer.ts`). Without it the
+player's PLAYBACK and KEYS sheets and a reader's READING opened by Enter left
+focus on the bar, Tab walked the whole bar before reaching them, and closing
+one dropped focus to the page. A pointer's sheet, and a TV's, are as they
+were. Where the focus goes follows the sheet, as a scope's start does:
+
+- **A sheet that has already placed focus keeps it.** The clip's NOTE sheet
+  in the player focuses its field as it mounts, so Enter on NOTE leaves the
+  field focused and the words typed land in it; the hand-off moves nothing,
+  and the field's save on leaving does not fire for nothing.
+- **Otherwise its declared start wins**: the `start` selectors it gave
+  `focusScope`, then its `data-focus-start`, then its first control. So a
+  reader's READING opens on the mode or layout in use, the text reader's
+  CONTENTS on the chapter being read, the player's PLAYBACK on its first
+  quality and KEYS on its first row, rather than each one's ✕.
+
+**Enter on a reader's control is the control's.** The readers read Enter
+themselves (a TV's OK brings the chrome), and on a computer the layer does
+not run under their root to take it first, so the readers leave Enter to a
+focused link, button or control (`takesEnter` in `dom.ts`); without that,
+Enter on a chrome cell reached by Tab did nothing.
+
 **A forced scope.** A dialog opened over a screen that reads its own keys can
 say `use:focusScope={{ force: true }}`: the reader's page menu is that. Force
 lets the dialog take the keys; it does not make its rows stops while they sit
@@ -391,7 +496,11 @@ of them in `keys.ts`, and `tests/tv-keys.e2e.ts` walks them.
 - **The continue row** (`ContinueRow.svelte`) answers a held OK, on the band
   and on ▶, with the options sheet a grid tile opens.
 - **MENU** (`ContextMenu`) is the same event at once, where the remote has the
-  key.
+  key. A computer's keyboard without a Menu key has **Shift+F10**, the
+  platform's own: Chromium fires a native `contextmenu` on the focused thing
+  for it, so it opens the same sheet with nothing in the layer (measured on a
+  library tile: one `contextmenu` event, the options sheet open with focus
+  in it). It is not in `isOptionsKey`, which stays the remote's key.
 - **BACK** is Escape, `BrowserBack` or `GoBack`, and it climbs the screen
   before it leaves:
 
@@ -502,7 +611,67 @@ what the layer adds is where the pad lands and how the mark is drawn.
   inside. Rows in the other sheets are buttons, links, chips or a rating
   slider; the scope makes them reachable and trapped.
 - **Readers and player.** Opted out (above), so their arrows are untouched
-  while their chrome is hidden.
+  while their chrome is hidden. Where the layer does run in a reader, its
+  root says which letters are its own with `data-focus-keeps` (the image
+  reader's H, the text reader's H N L with a selection: "h j k l").
+
+## Keyboard only, on a computer
+
+Measured by walking every screen with the keyboard alone, at the desktop's
+1440 × 900 (no click, hover or pointer), on 2026-12-11:
+
+- **What works.** The library (Tab order: the sidebar, Search, FILTER,
+  SELECT, the banner's link and ✕, CONTINUE, SORT, the KIND band, the tiles
+  with their rating and FAV, which are Tab stops, not arrow stops); SORT
+  (Enter opens, the arrows walk, Enter picks, focus comes back to SORT); the
+  library's FILTER (its choices and ✕ by Tab and Enter, focus kept on a
+  choice); a KIND or a shelf chosen by Enter keeps focus on it; a tile's
+  options by MENU or Shift+F10, focus back on the tile when the sheet
+  closes; SELECT, ticking tiles by Enter, and its ✕; search's box, results
+  and SELECT; a series' bar, panel, MORE ↓ (it becomes LESS ↑ and keeps
+  focus), its tags (under MORE), its chapter rows and page cells; a
+  reader's controls (Escape brings them, then Tab walks them, Enter presses
+  them, and their sheets take focus and give it back); SETTINGS'
+  groups by Tab; browse's tiles and its FILTER link. Nothing in the app shows
+  a control only on hover (`:hover` is a colour, but the player's volume
+  slider, which ↑ ↓ and M set from the keyboard anyway); nothing is
+  drag-only (the import page's drop zone has CHOOSE A FILE beside it, and the
+  reorder grids take the arrows).
+- **Where focus falls to the page.** SELECT and its ✕ (library, search,
+  browse), the SERIES TO LINK banner's ✕, a chapter row's MARK READ THROUGH
+  (its long press, so MENU, a held OK or Shift+F10) and the UNDO after it,
+  and browse's FILTER panel, which opens without taking focus. Reachable
+  again (the next arrow lands on the screen's start), but the place is lost.
+  Filed as cards.
+- **Where the first arrow lands in the sidebar.** A screen with no
+  `data-focus-start` starts at its top-left stop, which on a computer is the
+  sidebar's TSUNDOKU link: HELP, `/links`, DOWNLOADS, GET STARTED, IMPORT,
+  HISTORY, SETTINGS, BROWSE, a source and its preview. ↓ then walks the
+  sidebar and → enters the page. Filed as a card.
+- **The player** (walked in the `browse` world, which plays an anime). On a
+  computer it is `data-focus-off` throughout and reads its own keys (the
+  KEYS sheet lists them). Tab walks its bar: ▶❚❚, the previous episode, VOL,
+  Mark in, the playback cell, PiP, ? KEYS, the next episode, and the
+  position slider and FULL SCREEN above. Enter on the playback cell opens
+  PLAYBACK with focus in it; Tab walks quality, servers, subtitles, the
+  Look cell, speed, dim and ALL SETTINGS; Enter on Look opens SUBTITLES ›
+  LOOK on its first control, whose arrows are its own (`lookKeys`); Escape
+  goes back to the Look cell, then closes the sheet onto the playback cell.
+  `?` (or Enter on ? KEYS) opens KEYS with focus in it, and Escape gives
+  focus back. The end card's STAY and PLAY NOW → are Tab stops; after STAY
+  focus is on the page, where the player's own keys work (the picture keeps
+  them, as on a TV with the bar hidden). The volume slider is the pointer's;
+  ↑ ↓ and M set the volume from anywhere.
+- **The text reader** (in a world of its own). Focus is on the page as it
+  opens and Tab reaches nothing while the chrome is hidden; Escape brings
+  it, and Tab walks ← to the series, FAV, the page slider, CONTENTS, READING,
+  the next chapter and FULL SCREEN. READING and CONTENTS open by Enter with
+  focus in them and give it back on Escape. The end page, reached by
+  PageDown alone, is walked by ↓ (the rating, the switch, DELETE, ← SERIES)
+  and by Tab.
+- **Not trapped.** Tab is not held inside a sheet of an opted-out screen (it
+  is not a scope): past its last control it goes on to the page behind the
+  scrim.
 
 ## Tests
 
@@ -514,7 +683,30 @@ what the layer adds is where the pad lands and how the mark is drawn.
   repeated or cancelled; and the arrows a slider keeps, every shape in every
   direction: a role, a range, a vertical one, the attribute on a slider and
   on a thing that is not one, `none`, and the nearest deciding (a slider
-  inside an adjusting row, a button inside one, a slider's thumb).
+  inside an adjusting row, a button inside one, a slider's thumb). And h j k
+  l: the four letters, their upper case and the arrows giving none, Ctrl,
+  Alt and Meta leaving a key to the browser and Shift not, every input type
+  a text entry keeps letters in and every one it does not, and
+  `data-focus-keeps`' parse.
+- `tests/focus-hjkl.e2e.ts` (the desktop project): each letter landing where
+  its arrow lands from the same tile on the library grid, with the mark; the
+  first letter on a screen putting focus on its start; Shift+H and H moving
+  nothing where h does; j and k down and up a series screen from ▶ CONTINUE,
+  step for step with ↓ ↑; letters typed into search staying in the box, and
+  h j k l on the results; and, in a world of its own (it keeps a highlight
+  and progress), h with a text reader's selection keeping it, focus
+  unmoved, the root naming the letters its keydown reads, Enter on each
+  reader's settings cell opening its sheet, and that sheet, opened by a key,
+  taking focus on its declared start and giving it back to the cell; and
+  the text reader's CONTENTS, opened by a key, landing on the chapter being
+  read (the `start` it gives `focusScope`).
+- `tests/browse-player-clip.e2e.ts` (the `browse` project) has the hand-off's
+  case of a sheet that places its own focus: NOTE pressed by Enter keeps the
+  note field focused, nothing is saved before a word is typed, the letters
+  land in the field and none reaches the player, and Escape gives focus back
+  to NOTE.
+  `tests/tv-highlights-manga.e2e.ts` has the TV's half: h on the image
+  reader's HIGHLIGHT cell keeps the page and leaves focus there.
 - `tests/focus.e2e.ts`: keyboard only: an arrow starts focus and the mark is an
   ink frame (all devices); a sheet is a scope and gives focus back (tablet and
   phone bars); library → series → reader → back, focus restored (the reader leg
@@ -568,6 +760,12 @@ what the layer adds is where the pad lands and how the mark is drawn.
 - Only the series screen uses sections. `work/[id]` (a panel beside a list)
   and the two-column settings on a TV would fit them.
 - A tile's rating and FAV are Tab stops, not arrow stops, on the desktop.
+- h j k l are lower case only, so with Caps Lock on they are `H J K L` and
+  move nothing; the layer cannot tell Caps Lock from Shift by the key's
+  value, and a screen's own H must stay free.
+- On a computer a letter scrolls nothing: with nothing that way, ↓ is the
+  browser's scroll and j does nothing (no prose scrolls on j). On a TV a
+  letter scrolls only inside a section.
 - `PersonView`, `/history`, `/settings`, `/browse`, `/downloads`, `/links` and
   `/duplicates` do not draw the inside mark everywhere: their actions are
   buttons and links, and their layouts are not built for the couch.

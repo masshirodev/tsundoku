@@ -1,15 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	arrowKept,
+	browserOwns,
+	entryKeepsLetters,
 	HOLD_MS,
 	isBackKey,
 	isOkKey,
 	isOptionsKey,
+	keptLetters,
+	letterDirection,
 	OkPress,
 	sliderKeeps,
+	type EntryShape,
 	type SliderShape
 } from '$lib/focus/keys';
-import type { Direction } from '$lib/focus/geometry';
+import { directionOf, type Direction } from '$lib/focus/geometry';
 
 /**
  * The remote's keys, as decisions (doc/TV.md): which key is BACK,
@@ -195,6 +200,110 @@ describe('the arrows a slider keeps', () => {
 
 		it('the thumb inside a slider is the slider', () => {
 			expect(at([{}, { slider: true }, {}])).toEqual([true, true, false, false]);
+		});
+	});
+});
+
+describe('h j k l', () => {
+	it('the four lower-case letters are ← ↓ ↑ →, as a vi user expects', () => {
+		expect(letterDirection('h')).toBe('left');
+		expect(letterDirection('j')).toBe('down');
+		expect(letterDirection('k')).toBe('up');
+		expect(letterDirection('l')).toBe('right');
+	});
+
+	it('the upper case is not a letter the layer reads: Shift (and Caps Lock) leave it free', () => {
+		for (const key of ['H', 'J', 'K', 'L']) expect(letterDirection(key)).toBeNull();
+	});
+
+	it('the arrows are directionOf’s, not a letter, and directionOf stays arrows only', () => {
+		for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']) {
+			expect(letterDirection(key)).toBeNull();
+			expect(directionOf(key)).not.toBeNull();
+		}
+		for (const key of ['h', 'j', 'k', 'l']) expect(directionOf(key)).toBeNull();
+	});
+
+	it('nothing else is a direction: Enter, another letter, the empty key', () => {
+		for (const key of ['Enter', 'g', 'n', ' ', '', 'Escape', 'KeyH']) {
+			expect(letterDirection(key)).toBeNull();
+		}
+	});
+
+	it('Ctrl, Alt or Meta with any key is the browser’s: Ctrl+L stays the address bar', () => {
+		const none = { altKey: false, ctrlKey: false, metaKey: false };
+		expect(browserOwns(none)).toBe(false);
+		expect(browserOwns({ ...none, ctrlKey: true })).toBe(true);
+		expect(browserOwns({ ...none, altKey: true })).toBe(true);
+		expect(browserOwns({ ...none, metaKey: true })).toBe(true);
+		// Shift is not a modifier the layer leaves for: Shift+Tab is its own.
+		expect(browserOwns({ ...none, shiftKey: true } as typeof none)).toBe(false);
+	});
+
+	describe('a text entry types every letter', () => {
+		const input = (type: string): EntryShape => ({ tag: 'INPUT', type, editable: false });
+
+		it('an input that takes text keeps them (the search box)', () => {
+			for (const type of [
+				'text',
+				'search',
+				'email',
+				'url',
+				'tel',
+				'password',
+				'number',
+				'date',
+				'time',
+				'datetime-local',
+				'month',
+				'week'
+			])
+				expect(entryKeepsLetters(input(type)), type).toBe(true);
+		});
+
+		it('an input type no browser has drawn yet keeps them too: typed, not lost', () => {
+			expect(entryKeepsLetters(input('some-future-type'))).toBe(true);
+		});
+
+		it('a box to tick, a button, a range, a colour or a file picker does not: a letter there moves', () => {
+			for (const type of [
+				'checkbox',
+				'radio',
+				'range',
+				'button',
+				'submit',
+				'reset',
+				'image',
+				'color',
+				'file'
+			])
+				expect(entryKeepsLetters(input(type)), type).toBe(false);
+		});
+
+		it('a textarea, a contenteditable and a select (its type-ahead) keep them', () => {
+			expect(entryKeepsLetters({ tag: 'TEXTAREA', type: '', editable: false })).toBe(true);
+			expect(entryKeepsLetters({ tag: 'DIV', type: '', editable: true })).toBe(true);
+			expect(entryKeepsLetters({ tag: 'SELECT', type: '', editable: false })).toBe(true);
+		});
+
+		it('anything else is not an entry', () => {
+			expect(entryKeepsLetters({ tag: 'BUTTON', type: '', editable: false })).toBe(false);
+			expect(entryKeepsLetters({ tag: 'A', type: '', editable: false })).toBe(false);
+			expect(entryKeepsLetters({ tag: 'DIV', type: '', editable: false })).toBe(false);
+		});
+	});
+
+	describe('data-focus-keeps', () => {
+		it('a space-separated list, in any case', () => {
+			expect([...keptLetters('h n l')].sort()).toEqual(['h', 'l', 'n']);
+			expect([...keptLetters('H')]).toEqual(['h']);
+			expect([...keptLetters('  h   l ')].sort()).toEqual(['h', 'l']);
+		});
+
+		it('no value, or an empty one, keeps nothing', () => {
+			expect(keptLetters(null).size).toBe(0);
+			expect(keptLetters('').size).toBe(0);
+			expect(keptLetters('   ').size).toBe(0);
 		});
 	});
 });

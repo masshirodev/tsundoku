@@ -343,7 +343,10 @@ A page kept for good, as a copy on the workstation and a way back
 
 - **HIGHLIGHT** in the bottom row, before FULL SCREEN; **H** on a keyboard;
   **HIGHLIGHT THIS PAGE**, the page menu's first row; on a TV, OK on the cell
-  (it is a stop in the controls' row) or MENU and OK on the row.
+  (it is a stop in the controls' row) or MENU and OK on the row. H stays the
+  reader's where the focus layer runs (a TV with the controls up), never the
+  layer's h for ←: the reader's root says so with `data-focus-keeps`
+  ([`FOCUS.md`](FOCUS.md), "h j k l").
 - **Which page.** Paged, the one on screen; a spread asks, in reading order,
   then BOTH as one image. The strip keeps the page under the middle of the
   screen (the one it reads as the page being read), outlined while the

@@ -22,8 +22,16 @@ import {
 	type Direction,
 	type ScrollView
 } from './geometry';
-import { focusablesIn, isFocusable, isVisible, keepsArrow, rectOf } from './dom';
-import { isBackKey, isOkKey, isOptionsKey, OkPress } from './keys';
+import {
+	FOCUSABLE,
+	focusablesIn,
+	isFocusable,
+	isVisible,
+	keepsArrow,
+	keepsLetter,
+	rectOf
+} from './dom';
+import { browserOwns, isBackKey, isOkKey, isOptionsKey, letterDirection, OkPress } from './keys';
 import { TV } from '$lib/device.svelte';
 
 type Scope = {
@@ -224,23 +232,33 @@ function inViewport(el: HTMLElement): boolean {
 const declaredStarts = new WeakMap<HTMLElement, () => readonly string[]>();
 
 /**
+ * The start a scope declares, if any: the first of `selectors` that finds a
+ * stop, else its `data-focus-start`. Shared by `startOf` and by `handOff`,
+ * which judges a stop by its own rule (`usable`).
+ */
+function declaredStartIn(
+	scope: HTMLElement,
+	selectors: readonly string[],
+	usable: (el: HTMLElement) => boolean
+): HTMLElement | null {
+	for (const selector of selectors) {
+		const named = [...scope.querySelectorAll<HTMLElement>(selector)].find(usable);
+		if (named) return named;
+	}
+	const declared = [...scope.querySelectorAll<HTMLElement>('[data-focus-start]')].filter(usable);
+	// A screen can draw its start twice (the series' ▶ in the bar and in its
+	// panel); the one on screen wins, or the first if neither is.
+	return declared.find(inViewport) ?? declared[0] ?? null;
+}
+
+/**
  * Where the first arrow lands on a screen, or where a sheet puts focus when it
  * opens: the screen's declared start (`data-focus-start`), else the first stop
  * in the scope, else the top-left one on the page.
  */
 function startOf(scope: HTMLElement): HTMLElement | null {
-	for (const selector of declaredStarts.get(scope)?.() ?? []) {
-		const named = [...scope.querySelectorAll<HTMLElement>(selector)].find(isFocusable);
-		if (named) return named;
-	}
-	const declared = [...scope.querySelectorAll<HTMLElement>('[data-focus-start]')].filter(
-		isFocusable
-	);
-	if (declared.length > 0) {
-		// A screen can draw its start twice (the series' ▶ in the bar and in its
-		// panel); the one on screen wins, or the first if neither is.
-		return declared.find(inViewport) ?? declared[0];
-	}
+	const declared = declaredStartIn(scope, declaredStarts.get(scope)?.() ?? [], isFocusable);
+	if (declared) return declared;
 
 	const stops = focusablesIn(scope);
 	if (stops.length === 0) return null;
@@ -562,7 +580,7 @@ function trapTab(e: KeyboardEvent, scope: HTMLElement): void {
 
 function handleKeydown(e: KeyboardEvent): void {
 	if (e.defaultPrevented || e.isComposing || replaying) return;
-	if (e.altKey || e.ctrlKey || e.metaKey) return;
+	if (browserOwns(e)) return;
 
 	const target = e.target instanceof Element ? e.target : null;
 
@@ -658,10 +676,17 @@ function handleKeydown(e: KeyboardEvent): void {
 		}
 	}
 
-	const direction = directionOf(e.key);
+	// h j k l are the arrows too, where they are nobody else's: not typed into
+	// a text entry, and not a letter the screen says it reads itself.
+	const letter = letterDirection(e.key);
+	const direction = directionOf(e.key) ?? letter;
 
 	if (!direction) return;
 
+	if (letter && keepsLetter(e.key, target, document.activeElement)) return;
+
+	// A slider keeps h and l as it keeps ← →, and does nothing with them; a
+	// letter is never turned into an arrow for it.
 	if (target && keepsArrow(target, direction)) return;
 
 	const current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -735,10 +760,17 @@ function handleKeydown(e: KeyboardEvent): void {
 		if (isManagedScope(scope)) {
 			e.preventDefault();
 			e.stopPropagation();
-		} else if ((direction === 'up' || direction === 'down') && window.matchMedia(TV).matches) {
+		} else if (
+			!letter &&
+			(direction === 'up' || direction === 'down') &&
+			window.matchMedia(TV).matches
+		) {
 			// Not taken here: a screen may read this arrow itself (the player
 			// with SKIP up, a reader's chrome), so the step waits until the key
-			// has been through every listener.
+			// has been through every listener. Not for j or k at all: those
+			// screens guard only the arrows, and an untaken j would scroll a
+			// reader's strip under its chrome. Inside a section (above) the
+			// letters scroll as the arrows do.
 			stepWhenUntaken(e, current, direction);
 		}
 		return;
@@ -814,11 +846,71 @@ export function installFocusLayer(): () => void {
 }
 
 /**
+ * A sheet inside an opted-out screen (the player's PLAYBACK and KEYS, a
+ * reader's READING) is not a scope: the screen reads its own keys there. But
+ * opened from the keyboard on a computer it must still be where focus goes,
+ * or Tab walks the whole bar before it reaches the sheet, and closing it drops
+ * focus to the page. So, only when the last input was a key: one frame after it
+ * opens, a sheet that has not placed focus itself (the clip's NOTE focuses its
+ * field as it mounts) gets it on its declared start, as a scope would (`start`,
+ * then `data-focus-start`), else on its first control; and focus goes back to
+ * what opened it when it starts to leave, if focus was lost (in the sheet or on
+ * the page) rather than placed by the screen. A pointer's sheet, and a TV's
+ * (whose screens place their own focus), are left as they were. Nothing here
+ * takes a key.
+ *
+ * `start` is read once, in that frame: the frame is the only time it is used,
+ * so a later change to it has nothing to follow.
+ */
+function handOff(node: HTMLElement, start: readonly string[]): { destroy(): void; update(): void } {
+	if (lastInput !== 'key' || window.matchMedia(TV).matches)
+		return { destroy: () => undefined, update: () => undefined };
+	const opener =
+		document.activeElement instanceof HTMLElement &&
+		document.activeElement !== document.body &&
+		!node.contains(document.activeElement)
+			? document.activeElement
+			: null;
+	const frame = requestAnimationFrame(() => {
+		if (!node.isConnected || node.inert) return;
+		// The sheet put focus where it wants it (a field to type in): leave it.
+		if (node.contains(document.activeElement)) return;
+		const usable = (el: HTMLElement) =>
+			el.matches(FOCUSABLE) && el.getClientRects().length > 0 && !el.closest('[inert], [hidden]');
+		const first =
+			declaredStartIn(node, start, usable) ??
+			[...node.querySelectorAll<HTMLElement>(FOCUSABLE)].find(usable);
+		first?.focus({ preventScroll: true });
+	});
+	let done = false;
+	const giveBack = () => {
+		if (done) return;
+		done = true;
+		cancelAnimationFrame(frame);
+		const now = document.activeElement;
+		const lost = !(now instanceof HTMLElement) || now === document.body || node.contains(now);
+		if (lost && opener?.isConnected) opener.focus({ preventScroll: true });
+	};
+	const leaving = new MutationObserver(() => {
+		if (node.inert) giveBack();
+	});
+	leaving.observe(node, { attributes: true, attributeFilter: ['inert'] });
+	return {
+		update: () => undefined,
+		destroy() {
+			leaving.disconnect();
+			giveBack();
+		}
+	};
+}
+
+/**
  * A sheet's scope: `use:focusScope`. It traps Tab and the arrows, starts on
  * its first row (or the first of \`start\`'s selectors that finds one), and puts focus back where it was when it closes. A sheet
- * inside an opted-out screen (a reader's READING panel) does nothing: that
- * screen owns its keys, unless the sheet says `force` -- a dialog the pad has
- * to reach even over a page that reads its own arrows.
+ * inside an opted-out screen (a reader's READING panel) is no scope: that
+ * screen owns its keys, and the sheet only gets focus handed to it after a key
+ * (`handOff`), unless it says `force` -- a dialog the pad has to reach even
+ * over a page that reads its own arrows.
  *
  * It closes when it starts to leave, not when it is gone. A sheet with
  * `out:leave` stays in the page for its exit, and Svelte makes it `inert` the
@@ -832,8 +924,7 @@ export function focusScope(
 	node: HTMLElement,
 	options: { force?: boolean; start?: readonly string[] } = {}
 ): { destroy(): void; update(next: { force?: boolean; start?: readonly string[] }): void } {
-	if (!options.force && node.closest('[data-focus-off]'))
-		return { destroy: () => undefined, update: () => undefined };
+	if (!options.force && node.closest('[data-focus-off]')) return handOff(node, options.start ?? []);
 	let start = options.start ?? [];
 	declaredStarts.set(node, () => start);
 

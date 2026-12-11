@@ -183,3 +183,37 @@ test('MENU opens the page menu with HIGHLIGHT THIS PAGE first, and OK on it keep
 	expect((await answered).status()).toBe(201);
 	expect(kept(entry)).toEqual([{ page: 0, page_end: null }]);
 });
+
+test('a keyboard’s h with the controls up is the reader’s H: it keeps the page, and focus stays', async ({
+	page
+}) => {
+	// The second chapter: the cases above keep pages on the first ones.
+	const db = new Database(dbPath, { readonly: true });
+	const entry = (
+		db
+			.prepare(
+				`SELECT e.id FROM entries e JOIN series s ON s.id = e.series_id WHERE s.title = ?
+				ORDER BY e.position LIMIT 1 OFFSET 1`
+			)
+			.get('Dungeon Meshi') as { id: number }
+	).id;
+	db.close();
+	await page.goto(`/read/${entry}?p=1`);
+	await readerReady(page);
+	await page.waitForLoadState('networkidle');
+	// On HIGHLIGHT, which has cells to its left: an h read as ← would leave it.
+	const cell = await toHighlight(page);
+	const left = await page.evaluate(
+		() =>
+			[...document.querySelectorAll('footer[aria-label="Reader controls"] .cell')].indexOf(
+				document.activeElement as Element
+			) > 0
+	);
+	expect(left).toBe(true);
+	const answered = page.waitForResponse((r) => r.url().endsWith('/api/highlights/pages'));
+	await page.keyboard.press('h');
+	await expect(cell).toBeFocused();
+	await expect(cell).toHaveText('✓ HIGHLIGHTED');
+	expect((await answered).status()).toBe(201);
+	expect(kept(entry)).toEqual([{ page: 0, page_end: null }]);
+});

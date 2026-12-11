@@ -1,0 +1,459 @@
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { mkdirSync, rmSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Page } from '@playwright/test';
+import Database from 'better-sqlite3';
+import { expect, test } from './fixtures';
+import { E2E_TOKEN } from '../playwright.config';
+import { startPreview } from './highlights-preview';
+
+/**
+ * A keyboard's h j k l move focus as ← ↓ ↑ → do (doc/FOCUS.md, "h j k l"):
+ * on the library grid, down a series screen, and on a search result, each
+ * letter lands where its arrow lands from the same place. A letter typed
+ * into the search box is typed, Shift+H is free, and a text reader's
+ * selection keeps its own H. Desktop only: the card is a computer's
+ * keyboard, and a TV's own case (H on the image reader's controls) is in
+ * tv-highlights-manga. The shared seed is only read here; the text reader's
+ * case keeps a highlight, so it seeds a database of its own and serves the
+ * build on a port the OS gives it.
+ */
+
+test.beforeEach(() => {
+	test.skip(test.info().project.name !== 'desktop', 'a computer’s keyboard: the desktop project');
+});
+
+type Focused = { key: string; id: string | null; visible: boolean };
+
+/** The focused thing: its `data-focus-id` where it has one, else its tag and words. */
+async function focused(page: Page): Promise<Focused> {
+	return page.evaluate(() => {
+		const el = document.activeElement as HTMLElement | null;
+		if (!el || el === document.body) return { key: '(nothing)', id: null, visible: false };
+		const host = el.closest<HTMLElement>('[data-focus-id]');
+		const id = host?.getAttribute('data-focus-id') ?? null;
+		const words = (el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+		return {
+			key: id ?? `${el.tagName}:${el.getAttribute('aria-label') ?? words}`,
+			id,
+			visible: el.matches(':focus-visible')
+		};
+	});
+}
+
+async function press(page: Page, key: string): Promise<Focused> {
+	await page.keyboard.press(key);
+	return focused(page);
+}
+
+/** Remember the focused element, to come back to it between the arrow and the letter. */
+async function mark(page: Page): Promise<void> {
+	await page.evaluate(() => {
+		(window as unknown as { __from: Element | null }).__from = document.activeElement;
+	});
+}
+async function backToMark(page: Page): Promise<void> {
+	await page.evaluate(() => {
+		((window as unknown as { __from: HTMLElement }).__from as HTMLElement).focus();
+	});
+}
+
+const PAIRS = [
+	['l', 'ArrowRight'],
+	['j', 'ArrowDown'],
+	['h', 'ArrowLeft'],
+	['k', 'ArrowUp']
+] as const;
+
+/**
+ * From the focused thing, each letter against its arrow: the arrow first,
+ * then back, then the letter. Returns how many of the four moved at all, so
+ * a caller can say the walk was not four non-moves agreeing.
+ */
+async function lettersMatchArrows(page: Page): Promise<number> {
+	await mark(page);
+	const from = await focused(page);
+	let moved = 0;
+	for (const [letter, arrow] of PAIRS) {
+		const byArrow = await press(page, arrow);
+		await backToMark(page);
+		expect((await focused(page)).key).toBe(from.key);
+		const byLetter = await press(page, letter);
+		expect(byLetter.key, `${letter} lands where ${arrow} does`).toBe(byArrow.key);
+		if (byLetter.key !== from.key) {
+			moved++;
+			expect(byLetter.visible, `${letter} draws the mark`).toBe(true);
+		}
+		await backToMark(page);
+	}
+	return moved;
+}
+
+/** Press ↓ until a library tile has focus (past the CONTINUE cards). */
+async function gridFocus(page: Page): Promise<Focused> {
+	await page.keyboard.press('ArrowDown');
+	for (let i = 0; i < 14; i++) {
+		const now = await focused(page);
+		if (now.id?.startsWith('series-')) return now;
+		await page.keyboard.press('ArrowDown');
+	}
+	throw new Error('the arrows never reached the grid');
+}
+
+test('on the library grid, h j k l land where ← ↓ ↑ → land, with the mark', async ({ page }) => {
+	await page.goto('/?shelf=all&sort=title');
+	await gridFocus(page);
+	// A tile inside the grid, so all four ways have somewhere to go.
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('ArrowRight');
+	const inside = await focused(page);
+	expect(inside.id).toMatch(/^(series|work)-/);
+	expect(await lettersMatchArrows(page)).toBe(4);
+});
+
+test('the first letter puts focus on the screen’s start, as the first arrow does', async ({
+	page
+}) => {
+	await page.goto('/?shelf=all&sort=title');
+	await expect(page.locator('[data-focus-id^="series-"]').first()).toBeVisible();
+	expect((await focused(page)).key).toBe('(nothing)');
+	const byArrow = await press(page, 'ArrowDown');
+	expect(byArrow.key).not.toBe('(nothing)');
+	await page.goto('/?shelf=all&sort=title');
+	await expect(page.locator('[data-focus-id^="series-"]').first()).toBeVisible();
+	expect((await press(page, 'j')).key).toBe(byArrow.key);
+});
+
+test('Shift+H on a tile moves nothing; h from the same tile does', async ({ page }) => {
+	await page.goto('/?shelf=all&sort=title');
+	await gridFocus(page);
+	await page.keyboard.press('ArrowRight');
+	const tile = await focused(page);
+	expect((await press(page, 'Shift+H')).key).toBe(tile.key);
+	// Caps Lock's H is the same key value, and is free the same way.
+	expect((await press(page, 'H')).key).toBe(tile.key);
+	// And the letter did reach the page: h from the same tile moves.
+	expect((await press(page, 'h')).key).not.toBe(tile.key);
+});
+
+test('down a series screen from ▶ CONTINUE, j and k walk as ↓ and ↑ do', async ({ page }) => {
+	await page.goto('/?shelf=all&sort=title');
+	const tile = await gridFocus(page);
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/\/series\/\d+/);
+	await page.waitForLoadState('networkidle');
+	const series = page.url();
+
+	async function walk(first: string, key: string, steps: number): Promise<string[]> {
+		await page.goto(series);
+		await expect(page.locator('[data-focus-id="series-continue"]:visible').first()).toBeVisible();
+		await page.waitForLoadState('networkidle');
+		const start = await press(page, first);
+		expect(start.id).toBe('series-continue');
+		const seen = [start.key];
+		for (let i = 0; i < steps; i++) seen.push((await press(page, key)).key);
+		return seen;
+	}
+
+	const down = await walk('ArrowDown', 'ArrowDown', 6);
+	// The walk left CONTINUE and went somewhere: through the bar and the rows.
+	expect(new Set(down).size).toBeGreaterThan(3);
+	expect(await walk('j', 'j', 6)).toEqual(down);
+
+	// And back up, from the walk's end.
+	async function upFrom(downKey: string, upKey: string): Promise<string[]> {
+		await walk(downKey, downKey, 6);
+		const seen: string[] = [];
+		for (let i = 0; i < 6; i++) seen.push((await press(page, upKey)).key);
+		return seen;
+	}
+	const up = await upFrom('ArrowDown', 'ArrowUp');
+	expect(up).toContain('series-continue');
+	expect(await upFrom('j', 'k')).toEqual(up);
+	expect(tile.id).toMatch(/^series-/);
+});
+
+test('letters typed into search are typed, and on a result l moves as → does', async ({ page }) => {
+	await page.goto('/search');
+	const box = page.locator('input[type="search"]');
+	await box.focus();
+	await page.keyboard.type('hjkl');
+	await expect(box).toHaveValue('hjkl');
+	await expect(box).toBeFocused();
+	await box.fill('');
+	await page.keyboard.type('Hello');
+	await expect(box).toHaveValue('Hello');
+	await expect(box).toBeFocused();
+
+	// A query with several results: ↓ leaves the single-line box for the first.
+	await box.fill('no');
+	const rows = page.getByRole('button', { name: /· TITLE$/ });
+	await expect(rows.nth(2)).toBeVisible();
+	await page.keyboard.press('ArrowDown');
+	await expect(rows.first()).toBeFocused();
+	// Down the results and across: each letter where its arrow goes.
+	expect(await lettersMatchArrows(page)).toBeGreaterThan(0);
+	await expect(box).toHaveValue('no');
+});
+
+/**
+ * The readers on a computer, where their root is opted out of the layer.
+ * A text reader with a selection: H keeps it (the reader's own key), with
+ * focus on the page. The first letter with nothing focused would otherwise be
+ * the first arrow's "focus the start", which must find no stop outside the
+ * reader's opted-out root. And Enter on a control of the chrome (reached by
+ * Escape, then Tab) presses it: the reader's own Enter is the TV's OK, and
+ * must not cancel a button's activation. Seeds its own database: it keeps a
+ * highlight and reading progress.
+ */
+test.describe('the readers on a computer', () => {
+	test.describe.configure({ mode: 'serial', timeout: 60_000 });
+
+	const port = new Promise<number>((resolve, reject) => {
+		const probe = createServer();
+		probe.once('error', reject);
+		probe.listen(0, '127.0.0.1', () => {
+			const { port } = probe.address() as AddressInfo;
+			probe.close(() => resolve(port));
+		});
+	});
+	const scratch = join(tmpdir(), `tsundoku-e2e-focus-hjkl-${process.pid}`);
+	const dbPath = join(scratch, 'library.sqlite');
+	let server: ChildProcess | null = null;
+	let base = '';
+
+	test.use({ serviceWorkers: 'block', hasTouch: false, isMobile: false });
+
+	test.beforeAll(async () => {
+		if (test.info().project.name !== 'desktop') return;
+		test.setTimeout(120_000);
+		base = `http://localhost:${await port}`;
+		rmSync(scratch, { recursive: true, force: true });
+		mkdirSync(scratch, { recursive: true });
+		execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/seed.ts'], {
+			env: { ...process.env, DATABASE_PATH: dbPath, NODE_NO_WARNINGS: '1' },
+			stdio: 'pipe'
+		});
+		server = await startPreview(
+			() =>
+				spawn('npx', ['vite', 'preview', '--port', String(new URL(base).port), '--strictPort'], {
+					env: {
+						...process.env,
+						DATABASE_PATH: dbPath,
+						TSUNDOKU_TOKEN: E2E_TOKEN,
+						TSUNDOKU_ANILIST: 'off',
+						LIBRARY_ROOT: join(scratch, 'library'),
+						TRASH_DIR: join(scratch, 'trash'),
+						TSUNDOKU_HOME: join(scratch, 'home')
+					},
+					stdio: 'ignore'
+				}),
+			base,
+			'the h j k l preview'
+		);
+	});
+
+	test.afterAll(() => {
+		server?.kill();
+		server = null;
+		rmSync(scratch, { recursive: true, force: true });
+	});
+
+	/** The seed's novel with a book behind it: the one the text reader opens. */
+	function chapter(): number {
+		const d = new Database(dbPath, { readonly: true });
+		try {
+			return (
+				d
+					.prepare(
+						`SELECT e.id FROM entries e JOIN series s ON s.id = e.series_id
+						WHERE s.source = 'epub' AND e.matter = '' ORDER BY s.id, e.position LIMIT 1`
+					)
+					.get() as { id: number }
+			).id;
+		} finally {
+			d.close();
+		}
+	}
+
+	function quotes(): number {
+		const d = new Database(dbPath, { readonly: true });
+		try {
+			return (
+				d
+					.prepare(
+						`SELECT count(*) AS n FROM highlights WHERE kind = 'quote' AND deleted_at IS NULL`
+					)
+					.get() as { n: number }
+			).n;
+		} finally {
+			d.close();
+		}
+	}
+
+	/** Open the book and press and hold a word, as highlights-novel-frame does. */
+	async function selectAWord(page: Page) {
+		await page.goto(`${base}/read/${chapter()}?at=2.0`);
+		await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
+		await page.waitForFunction(() => document.fonts.status === 'loaded');
+		const p = await page.evaluate(() => {
+			const b = document.querySelector<HTMLElement>('.blocks p')!;
+			const walk = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+			let t = walk.nextNode()!;
+			while (t.textContent!.length < 4) t = walk.nextNode()!;
+			const r = document.createRange();
+			r.setStart(t, 2);
+			r.setEnd(t, 3);
+			const c = r.getClientRects()[0];
+			return { x: c.left + c.width / 2, y: c.top + c.height / 2 };
+		});
+		await page.mouse.move(p.x, p.y);
+		await page.mouse.down();
+		await page.waitForTimeout(550);
+		await page.mouse.up();
+		await expect(page.getByRole('toolbar', { name: 'Selection' })).toBeVisible();
+	}
+
+	test('h with a selection up keeps it, and moves no focus', async ({ page }) => {
+		await selectAWord(page);
+		const before = await focused(page);
+		expect(quotes()).toBe(0);
+		// The root names what its keydown reads now: H and N (a span can be
+		// kept) and L (the book's language has a pack to look words up in).
+		await expect(page.locator('.text-reader')).toHaveAttribute('data-focus-keeps', 'h n l');
+
+		const kept = page.waitForResponse(
+			(r) => r.request().method() === 'POST' && r.url().includes('/api/highlights')
+		);
+		await page.keyboard.press('h');
+		expect((await kept).ok()).toBe(true);
+		await expect(page.locator('.mk')).toHaveCount(1);
+		expect(quotes()).toBe(1);
+		expect((await focused(page)).key).toBe(before.key);
+	});
+
+	test('in incognito the text reader keeps only the L it still reads', async ({
+		page,
+		context
+	}) => {
+		// Incognito keeps nothing, so the reader's keydown reads no H or N: the
+		// root must not hold them back from the layer either.
+		await context.addCookies([{ name: 'tsundoku_incognito', value: '1', url: base }]);
+		await selectAWord(page);
+		await expect(page.getByRole('toolbar', { name: 'Selection' })).toContainText('INCOGNITO');
+		await expect(page.locator('.text-reader')).toHaveAttribute('data-focus-keeps', 'l');
+	});
+
+	function firstOf(where: string): number {
+		const d = new Database(dbPath, { readonly: true });
+		try {
+			return (
+				d
+					.prepare(
+						`SELECT e.id FROM entries e JOIN series s ON s.id = e.series_id
+						WHERE ${where} AND e.matter = '' ORDER BY s.id, e.position LIMIT 1`
+					)
+					.get() as { id: number }
+			).id;
+		} finally {
+			d.close();
+		}
+	}
+
+	/** Escape brings the chrome; Tab until `name` has focus; Enter on it. */
+	async function enterOn(page: Page, name: RegExp) {
+		await page.keyboard.press('Escape');
+		await expect(page.locator('footer.bottom')).toBeVisible();
+		for (let i = 0; i < 20; i++) {
+			const label = await page.evaluate(() => {
+				const el = document.activeElement as HTMLElement | null;
+				if (!el || el === document.body) return '';
+				return el.getAttribute('aria-label') ?? el.textContent ?? '';
+			});
+			if (name.test(label.replace(/\s+/g, ' ').trim())) break;
+			await page.keyboard.press('Tab');
+		}
+		await expect(page.locator(':focus')).toHaveText(name);
+		await page.keyboard.press('Enter');
+	}
+
+	test('Enter on the text reader’s READING cell opens its sheet', async ({ page }) => {
+		await page.goto(`${base}/read/${firstOf(`s.source = 'epub'`)}`);
+		await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
+		await enterOn(page, /^(PAGED|SCROLL) · /);
+		const sheet = page.getByRole('dialog', { name: 'Reading settings' });
+		await expect(sheet).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(sheet).toHaveCount(0);
+	});
+
+	test('Enter on the image reader’s SETTINGS cell opens its sheet', async ({ page }) => {
+		await page.goto(`${base}/read/${firstOf(`s.kind = 'manga'`)}?p=1`);
+		await expect(page.locator('.stage [data-page]').first()).toBeVisible({ timeout: 15_000 });
+		await enterOn(page, /SETTINGS ↑/);
+		const sheet = page.getByRole('dialog', { name: 'Reading settings' });
+		await expect(sheet).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(sheet).toHaveCount(0);
+	});
+
+	/** The focused thing's dialog, or its words when it is in none. */
+	const focusIn = (page: Page) =>
+		page.evaluate(() => {
+			const el = document.activeElement as HTMLElement | null;
+			if (!el || el === document.body) return '(nothing)';
+			const d = el.closest('[role="dialog"]');
+			return d
+				? `in ${d.getAttribute('aria-label')}`
+				: (el.getAttribute('aria-label') ?? el.textContent ?? '').replace(/\s+/g, ' ').trim();
+		});
+
+	for (const [reader, where, cell] of [
+		['text', `s.source = 'epub'`, /^(PAGED|SCROLL) · /],
+		['image', `s.kind = 'manga'`, /SETTINGS ↑/]
+	] as const) {
+		test(`the ${reader} reader’s sheet opened by a key takes focus, and gives it back`, async ({
+			page
+		}) => {
+			await page.goto(`${base}/read/${firstOf(where)}${reader === 'image' ? '?p=1' : ''}`);
+			await expect(
+				page.locator(reader === 'image' ? '.stage [data-page]' : '.blocks p').first()
+			).toBeVisible({ timeout: 15_000 });
+			await enterOn(page, cell);
+			const sheet = page.getByRole('dialog', { name: 'Reading settings' });
+			await expect(sheet).toBeVisible();
+			await expect.poll(() => focusIn(page)).toBe('in Reading settings');
+			// On the choice in use, the sheet's declared start, not its first control.
+			await expect(sheet.locator('[data-focus-start]')).toBeFocused();
+			await page.keyboard.press('Escape');
+			await expect(sheet).toHaveCount(0);
+			await expect.poll(() => focusIn(page)).toMatch(cell);
+		});
+	}
+
+	test('the text reader’s CONTENTS opened by a key lands on the chapter being read', async ({
+		page
+	}) => {
+		// The book's last chapter: never the list's first row, and never in the
+		// fold the list makes of the chapters read before the one in progress.
+		const d = new Database(dbPath, { readonly: true });
+		const last = (
+			d
+				.prepare(
+					`SELECT e.id FROM entries e JOIN series s ON s.id = e.series_id
+					WHERE s.source = 'epub' AND e.matter = '' ORDER BY s.id, e.position DESC LIMIT 1`
+				)
+				.get() as { id: number }
+		).id;
+		d.close();
+		await page.goto(`${base}/read/${last}`);
+		await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
+		await enterOn(page, /^CONTENTS$/);
+		await expect(page.locator(`#entry-${last} .entry-btn`)).toBeFocused();
+		await page.keyboard.press('Escape');
+		await expect(page.locator(`#entry-${last}`)).toHaveCount(0);
+		await expect.poll(() => focusIn(page)).toBe('CONTENTS');
+	});
+});
