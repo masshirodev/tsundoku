@@ -150,3 +150,36 @@ test('Library on a TV: coverGrid matches the design', async ({ page }) => {
 	expect(coverGridStyle.borderBottomWidth).toBe('1px');
 	expect(coverGridStyle.borderLeftWidth).toBe('1px');
 });
+
+/**
+ * Hand-written beside the generated cases: the CONTINUE label's
+ * OPEN · HISTORY → cell on a TV, where the rows under it are inset by the
+ * safe margin and framed. The cell stops at the safe line, over the frame's
+ * right side, and closes its end there (doc/design/README.md, "Cell" and
+ * "Departures"), read off the rects and the borders as drawn.
+ */
+test('Library on a TV: the HISTORY cell ends on the CONTINUE frame, closed', async ({ page }) => {
+	await page.goto(`${base}/`);
+	const cell = page.getByRole('link', { name: /OPEN · HISTORY →/ });
+	await expect(cell).toBeVisible();
+	const got = await cell.evaluate((n) => {
+		const probe = document.createElement('i');
+		probe.style.color = 'var(--line-1)';
+		n.appendChild(probe);
+		const line1 = getComputedStyle(probe).color;
+		probe.remove();
+		const cs = getComputedStyle(n);
+		const cont = document.querySelector('.cont-section > .cont')!;
+		return {
+			line1,
+			left: [cs.borderLeftWidth, cs.borderLeftColor],
+			right: [cs.borderRightWidth, cs.borderRightColor],
+			cell: n.getBoundingClientRect().toJSON(),
+			cont: cont.getBoundingClientRect().toJSON()
+		};
+	});
+	expect(Math.abs(got.cell.right - got.cont.right)).toBeLessThan(0.05);
+	expect(Math.abs(got.cell.bottom - got.cont.top)).toBeLessThan(0.05);
+	expect(got.left).toEqual(['1px', got.line1]);
+	expect(got.right).toEqual(['1px', got.line1]);
+});

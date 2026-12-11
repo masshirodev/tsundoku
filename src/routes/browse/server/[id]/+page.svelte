@@ -218,9 +218,36 @@
 	.label .r {
 		white-space: nowrap;
 	}
+	/* ALL → is a cell standing on the label's own rule, at its end: four
+	   sides, --hit-min tall. Its bottom side lies on the rule (12px of padding
+	   and the rule's 1px) and it takes the rest from the 18px above, so the
+	   label keeps its height. The label's line is 15.6px (13px/1.2), laid
+	   out as 15.58: counting it as 13px leaves the stretched cell 2.6px past
+	   --hit-min, never a rounding under it. */
+	.label .r {
+		display: flex;
+		align-items: stretch;
+		gap: 0.5em;
+	}
 	.label a {
+		display: flex;
+		align-items: center;
+		margin: calc(13px + 13px - var(--hit-min)) 0 -13px;
+		padding: 0 16px;
+		border: var(--hairline);
 		color: var(--text-1);
 		text-decoration: none;
+	}
+	.label a:active {
+		background: var(--surface-inverse);
+		color: var(--text-inverse);
+	}
+	/* A TV's --hit-min (56px) is taller than the label: the cell stops at
+	   the label's top edge rather than reach into the rows above. */
+	@media (pointer: none) and (min-width: 900px) {
+		.label a {
+			margin-top: -18px;
+		}
 	}
 	.grid {
 		flex-shrink: 0;

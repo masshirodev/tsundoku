@@ -54,6 +54,13 @@
 		flex-direction: column;
 		border-bottom: var(--hairline);
 	}
+	/* On a TV the grid list it ends is framed (BookGrid, PageGrid): its
+	   bottom rule would lie on the frame's. */
+	@media (pointer: none) and (min-width: 900px) {
+		.rows {
+			border-bottom: 0;
+		}
+	}
 	.row {
 		display: flex;
 		align-items: center;

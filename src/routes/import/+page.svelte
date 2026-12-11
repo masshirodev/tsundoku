@@ -341,10 +341,23 @@
 		font-size: 15px;
 		line-height: 1.55;
 	}
+	/* PAIR A PHONE is a cell standing alone in its ruled box: four sides and
+	   the house's hit height, not accent text. */
 	.go {
+		align-self: flex-start;
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--hit-min);
+		padding: 0 16px;
+		border: var(--hairline);
+		color: var(--text-1);
 		font: 500 13px var(--font-mono);
-		color: var(--accent);
+		letter-spacing: 0.04em;
 		text-decoration: none;
+	}
+	.go:active {
+		background: var(--surface-inverse);
+		color: var(--text-inverse);
 	}
 	.narrow {
 		display: none;

@@ -350,6 +350,17 @@
 		background: var(--line-1);
 		border-bottom: var(--hairline);
 	}
+	/* A TV draws the list inside the body's 48px safe margin, open at both
+	   ends without a frame of its own: framed, as EntryList's is there. The
+	   grid's own bottom rule would lie on the frame's when it ends the list. */
+	@media (pointer: none) and (min-width: 900px) {
+		.list {
+			border: var(--hairline);
+		}
+		.grid:last-child {
+			border-bottom: 0;
+		}
+	}
 	.page {
 		position: relative;
 		aspect-ratio: var(--cover-ratio);

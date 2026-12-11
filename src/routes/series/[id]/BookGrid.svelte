@@ -230,6 +230,17 @@
 			grid-template-columns: repeat(3, minmax(0, 1fr));
 		}
 	}
+	/* A TV draws the list inside the body's 48px safe margin, open at both
+	   ends without a frame of its own: framed, as EntryList's is there. The
+	   grid's own bottom rule would lie on the frame's when it ends the list. */
+	@media (pointer: none) and (min-width: 900px) {
+		.list {
+			border: var(--hairline);
+		}
+		.grid:last-child {
+			border-bottom: 0;
+		}
+	}
 	.cell {
 		display: flex;
 		min-width: 0;

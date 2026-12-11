@@ -855,6 +855,62 @@ test('a book’s page grid is one column: no section, and ↓ walks it to its en
 	expect(await cell(), 'the grid still takes →').toBeGreaterThan(0);
 });
 
+/**
+ * The books' and a book's pages' lists sit inside the body's safe margin on a
+ * TV, as the chapter list does, so they are framed as it is (doc/design/README.md,
+ * "Close every block"): four 1px sides in --line-1, one line where the head
+ * meets the grid, and none doubled at the bottom, read off the rects.
+ */
+for (const [what, path] of [
+	['the books', () => `/series/${world.pages}`],
+	['a book’s pages', () => `/series/${world.pages}?book=${world.book}`]
+] as const) {
+	test(`${what}: the list is a closed block inside the safe margin`, async ({ page }) => {
+		await page.goto(`${world.base}${path()}`);
+		const list = page.locator('section.list').first();
+		await expect(list.locator('.grid li').first()).toBeVisible();
+		const got = await list.evaluate((n) => {
+			const probe = document.createElement('i');
+			probe.style.color = 'var(--line-1)';
+			n.appendChild(probe);
+			const line1 = getComputedStyle(probe).color;
+			probe.remove();
+			const cs = getComputedStyle(n);
+			const sides = ['top', 'right', 'bottom', 'left'].map((s) => [
+				cs.getPropertyValue(`border-${s}-width`),
+				cs.getPropertyValue(`border-${s}-color`)
+			]);
+			const head = n.querySelector(':scope > .head')!.getBoundingClientRect();
+			const grid = n.querySelector(':scope > .grid')!;
+			const g = grid.getBoundingClientRect();
+			const last = n.lastElementChild!;
+			return {
+				line1,
+				sides,
+				headBottom: head.bottom,
+				headRule: getComputedStyle(n.querySelector(':scope > .head')!).borderBottomWidth,
+				gridTop: g.top,
+				gridTopRule: getComputedStyle(grid).borderTopWidth,
+				lastRule: getComputedStyle(last).borderBottomWidth,
+				list: n.getBoundingClientRect().toJSON()
+			};
+		});
+		for (const [width, color] of got.sides) {
+			expect(width).toBe('1px');
+			expect(color).toBe(got.line1);
+		}
+		// One line between the head and the grid: the head's rule, the grid flush under it.
+		expect(got.headRule).toBe('1px');
+		expect(got.gridTopRule).toBe('0px');
+		expect(Math.abs(got.gridTop - got.headBottom)).toBeLessThan(0.05);
+		// The frame's bottom is the only rule there.
+		expect(got.lastRule).toBe('0px');
+		// It is inside the safe margin, not edge to edge: the frame is what closes it.
+		expect(got.list.left).toBeGreaterThan(40);
+		expect(got.list.right).toBeLessThan(960 - 40);
+	});
+}
+
 test('off a TV the columns are not sections: ↓ runs on into the list', async ({ page }) => {
 	await page.setViewportSize({ width: 800, height: 540 });
 	await open(page);

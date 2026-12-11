@@ -3001,13 +3001,6 @@
 	.cont-section {
 		display: contents;
 	}
-	.to-history {
-		color: inherit;
-		text-decoration: none;
-	}
-	.to-history:active {
-		color: var(--text-1);
-	}
 	/* Phone: the Japanese wordmark, four continue rows and the long search hint
 	   do not fit, and multi-select needs the room the continue shelf takes. */
 	@media (max-width: 599px) {
