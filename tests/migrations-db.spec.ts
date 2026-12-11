@@ -1015,7 +1015,7 @@ describe('migration 83: OCR per series and language pack', () => {
 		db.pragma('user_version = 82');
 
 		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(89);
+		expect(db.pragma('user_version', { simple: true })).toBe(90);
 		books.ungroupSeasons(1, 10);
 		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
 			{ id: 1, title: 'S1' },
@@ -1453,7 +1453,7 @@ describe('migration 89: the subtitle size becomes the library’s look', () => {
 
 	it('changes nothing on a v88 library that never chose, and keeps a look already set', () => {
 		const conn = old({});
-		climb(conn);
+		climb(conn, 89);
 		expect(conn.pragma('user_version', { simple: true })).toBe(89);
 		expect(conn.prepare(`SELECT key FROM settings ORDER BY key`).all()).toEqual([]);
 		expect(conn.prepare(`SELECT COUNT(*) AS n FROM series_player`).get()).toEqual({ n: 0 });
@@ -1464,11 +1464,156 @@ describe('migration 89: the subtitle size becomes the library’s look', () => {
 		expect(setting(kept, 'anime_sub_look')).toBe(set);
 	});
 
+	// Migration 90 is the top now: its own block says so.
+	it('leaves a fresh database with no settings', () => {
+		const conn = new Database(':memory:');
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBe(90);
+		expect(conn.prepare(`SELECT key FROM settings ORDER BY key`).all()).toEqual([]);
+	});
+});
+
+describe('migration 90: chapter tombstones keyed by their series’ source', () => {
+	/**
+	 * A v89 library, its tombstones as v89's `bury` wrote them: a series delete
+	 * puts the series' key, each grouped book's own key and its chapters' URLs
+	 * in one call, under the series' title and one time; a bulk delete passes
+	 * one time for every series; a book deleted alone writes its URL and its
+	 * own key under the book's title, and no series key.
+	 */
+	const old = (rows: [key: string, title: string, at: number][]) => {
+		const conn = new Database(':memory:');
+		climb(conn, 89);
+		const put = conn.prepare(`INSERT INTO tombstones (key, title, deleted_at) VALUES (?, ?, ?)`);
+		for (const r of rows) put.run(...r);
+		return conn;
+	};
+	const all = (conn: Database.Database) =>
+		conn.prepare(`SELECT key, scope, title, deleted_at FROM tombstones ORDER BY key, scope`).all();
+	const scopes = (conn: Database.Database, key: string) =>
+		(
+			conn.prepare(`SELECT scope FROM tombstones WHERE key = ? ORDER BY scope`).all(key) as {
+				scope: string;
+			}[]
+		).map((r) => r.scope);
+
+	it('gives a series delete’s chapter URLs its source, and keeps its key at no source', () => {
+		const conn = old([
+			['mihon:71:/series/walk', 'Invented Walk', 5],
+			['/chapters/walk-1', 'Invented Walk', 5],
+			['https://site.example/chapters/walk-2', 'Invented Walk', 5]
+		]);
+		climb(conn);
+		expect(all(conn)).toEqual([
+			{ key: '/chapters/walk-1', scope: 'mihon:71', title: 'Invented Walk', deleted_at: 5 },
+			{
+				key: 'https://site.example/chapters/walk-2',
+				scope: 'mihon:71',
+				title: 'Invented Walk',
+				deleted_at: 5
+			},
+			{ key: 'mihon:71:/series/walk', scope: '', title: 'Invented Walk', deleted_at: 5 }
+		]);
+		// Every reader that asks by key alone still finds each one.
+		for (const k of ['mihon:71:/series/walk', '/chapters/walk-1'])
+			expect(conn.prepare(`SELECT 1 AS y FROM tombstones WHERE key = ?`).get(k)).toEqual({ y: 1 });
+	});
+
+	it('leaves a book deleted alone at no source: nothing recorded its series', () => {
+		const conn = old([
+			['/g/900/', 'A Book Alone', 6],
+			['hentoid:nhentai:/g/900/', 'A Book Alone', 6],
+			// The same series' key deleted at another moment is not its delete.
+			['mihon:71:/series/other', 'A Book Alone', 7]
+		]);
+		climb(conn);
+		expect(scopes(conn, '/g/900/')).toEqual(['']);
+		expect(scopes(conn, 'hentoid:nhentai:/g/900/')).toEqual(['']);
+	});
+
+	it('gives a bulk delete of two same-titled series at two mirrors both sources', () => {
+		const conn = old([
+			['mihon:71:/series/twin', 'Twin', 8],
+			['mihon:72:/series/twin', 'Twin', 8],
+			['/chapters/twin-1', 'Twin', 8],
+			['lnreader:novel.site:/n/twin', 'Twin Novel', 8],
+			['/n/twin/1', 'Twin Novel', 8],
+			['aniyomi:73:/a/twin', 'Twin Show', 8],
+			['/a/twin/ep-1', 'Twin Show', 8]
+		]);
+		climb(conn);
+		expect(scopes(conn, '/chapters/twin-1')).toEqual(['mihon:71', 'mihon:72']);
+		expect(scopes(conn, '/n/twin/1')).toEqual(['lnreader:novel.site']);
+		expect(scopes(conn, '/a/twin/ep-1')).toEqual(['aniyomi:73']);
+		for (const k of ['mihon:71:/series/twin', 'mihon:72:/series/twin'])
+			expect(scopes(conn, k)).toEqual(['']);
+	});
+
+	it('keeps a grouped book’s own key a series key, and a key that names no source keeps its URLs everywhere', () => {
+		const conn = old([
+			['mihon:71:/g/1/', 'Grouped', 9],
+			['mihon:71:/g/2/', 'Grouped', 9],
+			['/g/1/', 'Grouped', 9],
+			['/g/2/', 'Grouped', 9],
+			// A download folder's series, an EPUB's and a Hentoid gallery's: no source.
+			['mihon-dir:Mirror (EN)/Folded', 'Folded', 9],
+			['https://mirror.example/chapters/folded-1', 'Folded', 9],
+			['epub:Novels/Book.epub', 'Book', 9],
+			['epub:Novels/Book.epub!ch1.xhtml', 'Book', 9],
+			['hentoid:nhentai:/g/3/', 'Gallery', 9],
+			['hentoid:nhentai:/g/3/#1', 'Gallery', 9]
+		]);
+		climb(conn);
+		expect(scopes(conn, 'mihon:71:/g/2/')).toEqual(['']);
+		expect(scopes(conn, '/g/1/')).toEqual(['mihon:71']);
+		expect(scopes(conn, '/g/2/')).toEqual(['mihon:71']);
+		for (const k of [
+			'mihon-dir:Mirror (EN)/Folded',
+			'https://mirror.example/chapters/folded-1',
+			'epub:Novels/Book.epub!ch1.xhtml',
+			'hentoid:nhentai:/g/3/#1'
+		])
+			expect(scopes(conn, k), k).toEqual(['']);
+	});
+
+	it('rebuilds a library with no tombstones as one with the new table, empty', () => {
+		const conn = old([]);
+		climb(conn);
+		expect(all(conn)).toEqual([]);
+		const cols = conn.prepare(`PRAGMA table_info(tombstones)`).all() as {
+			name: string;
+			pk: number;
+		}[];
+		expect(cols.map((c) => [c.name, c.pk])).toEqual([
+			['key', 1],
+			['scope', 2],
+			['title', 0],
+			['deleted_at', 0]
+		]);
+		// A writer that names no scope writes at none, as the specs that seed tombstones do.
+		conn.prepare(`INSERT INTO tombstones (key, title, deleted_at) VALUES ('k', 't', 1)`).run();
+		expect(scopes(conn, 'k')).toEqual(['']);
+	});
+
+	it('changes nothing when it runs again', () => {
+		const conn = old([
+			['mihon:71:/series/again', 'Again', 10],
+			['mihon:72:/series/again', 'Again', 10],
+			['/chapters/again-1', 'Again', 10],
+			['/g/901/', 'Alone', 11]
+		]);
+		climb(conn);
+		const once = all(conn);
+		conn.pragma('user_version = 89');
+		climb(conn);
+		expect(all(conn)).toEqual(once);
+		expect(conn.pragma('user_version', { simple: true })).toBe(90);
+	});
+
 	// The top migration's own block says it is the top; the next one moves this line.
 	it('is the top of a fresh database', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(89);
-		expect(conn.prepare(`SELECT key FROM settings ORDER BY key`).all()).toEqual([]);
+		expect(conn.pragma('user_version', { simple: true })).toBe(90);
 	});
 });

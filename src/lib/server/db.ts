@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { mkdirSync } from 'node:fs';
 import { dirname } from './fspath.ts';
 import { snapshotBeforeMigration } from './backup.ts';
+import { isSourceSeriesKey, scopeOf } from './tombstones.ts';
 
 /**
  * The library database. One file, one connection per process.
@@ -2201,8 +2202,71 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 	// v89: the subtitle look, one for the whole library (doc/ANIME.md,
 	// "Subtitles"): S M L, kept per series and as SETTINGS' default, becomes the
 	// look's size, once (`subtitleSizeIntoLook`).
-	subtitleSizeIntoLook
+	subtitleSizeIntoLook,
+
+	// v90: a chapter's tombstone keeps it gone at the source its series was
+	// deleted from, not at a mirror serving the same paths (doc/DELETING.md,
+	// "A tombstone keeps it gone"): the table gains a scope, and each URL a
+	// series delete buried goes to its series' source (`tombstoneScopes`).
+	tombstoneScopes
 ];
+
+/**
+ * Migration 90: tombstones keyed by their scope as well as their key. The
+ * table is rebuilt as `(key, scope)`, every row at scope `''` (today's
+ * meaning: gone at every source), and then each URL a series delete buried is
+ * attributed to that series' source. Nothing recorded which series a URL row
+ * was buried for, but a delete writes the series' key and its URLs in one
+ * `bury`, under one title and one time: so a URL row goes to the scope
+ * (`scopeOf`) of every series-key row sharing its `title` and `deleted_at`
+ * whose key names a source (`isSourceSeriesKey`). Two such rows (a bulk delete
+ * of two same-titled series at two mirrors, one time) give the URL both
+ * scopes: both were deleted, so both keep it gone. A URL with none -- a book
+ * deleted alone (`deleteBook` buries no series key), a series whose key named
+ * no source, or a row whose series row is not there -- stays at `''`, gone
+ * everywhere, as it was. A URL's `''` row goes only once it is attributed.
+ * Idempotent: a second run finds no `''` URL row beside a source's key.
+ */
+function tombstoneScopes(conn: Database.Database): void {
+	const cols = conn.prepare(`PRAGMA table_info(tombstones)`).all() as { name: string }[];
+	if (!cols.some((c) => c.name === 'scope'))
+		conn.exec(`
+			CREATE TABLE tombstones_scoped (
+				key TEXT NOT NULL,
+				scope TEXT NOT NULL DEFAULT '',
+				title TEXT NOT NULL DEFAULT '',
+				deleted_at INTEGER NOT NULL,
+				PRIMARY KEY (key, scope)
+			) WITHOUT ROWID;
+			INSERT INTO tombstones_scoped (key, scope, title, deleted_at)
+				SELECT key, '', title, deleted_at FROM tombstones;
+			DROP TABLE tombstones;
+			ALTER TABLE tombstones_scoped RENAME TO tombstones;
+		`);
+	const rows = conn
+		.prepare(`SELECT key, title, deleted_at FROM tombstones WHERE scope = ''`)
+		.all() as { key: string; title: string; deleted_at: number }[];
+	const groups = new Map<string, { scopes: Set<string>; urls: string[] }>();
+	for (const r of rows) {
+		const id = JSON.stringify([r.title, r.deleted_at]);
+		const g = groups.get(id) ?? { scopes: new Set<string>(), urls: [] };
+		groups.set(id, g);
+		if (isSourceSeriesKey(r.key)) g.scopes.add(scopeOf(r.key));
+		else g.urls.push(r.key);
+	}
+	const put = conn.prepare(
+		`INSERT OR REPLACE INTO tombstones (key, scope, title, deleted_at) VALUES (?, ?, ?, ?)`
+	);
+	const drop = conn.prepare(`DELETE FROM tombstones WHERE key = ? AND scope = ''`);
+	for (const [id, g] of groups) {
+		if (g.scopes.size === 0) continue;
+		const [title, at] = JSON.parse(id) as [string, number];
+		for (const url of g.urls) {
+			for (const scope of g.scopes) put.run(url, scope, title, at);
+			drop.run(url);
+		}
+	}
+}
 
 /**
  * Migration 89: the subtitle size stops being a per-series choice. The look

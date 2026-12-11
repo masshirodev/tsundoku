@@ -10,7 +10,7 @@ import { isUnder } from './paths.ts';
 import { SAMPLE_PREFIX } from './pages/sample.ts';
 import { dataPaths } from './data-dirs.ts';
 import { heldBy, heldByEntry, removeHighlightRows, unlinkCopies } from './highlights.ts';
-import { bury } from './tombstones.ts';
+import { bury, scopesOf } from './tombstones.ts';
 
 /**
  * Deleting books and series (doc/DELETING.md). A delete does three things:
@@ -122,6 +122,27 @@ export type DeleteResult = {
 export type DeleteOptions = { now?: number; highlights?: boolean };
 
 /** `now` alone is how older callers pass it; both shapes are taken. */
+/**
+ * The scopes a series' chapters are buried at (`scopesOf`): its own key's
+ * source, and every source it is also found by, its seasons' keys and the
+ * keys a MOVE left, so a scan of any of them still passes a deleted chapter
+ * by. Read before the series row goes, which takes those rows with it.
+ */
+function seriesScopes(
+	db: Database.Database,
+	seriesId: number,
+	originKey: string | null,
+	...more: (string | null)[]
+): string[] {
+	const others = db
+		.prepare(
+			`SELECT origin_key AS k FROM series_season_facts WHERE series_id = ?
+			UNION ALL SELECT origin_key FROM series_former_keys WHERE series_id = ?`
+		)
+		.all(seriesId, seriesId) as { k: string | null }[];
+	return scopesOf(originKey, [...others.map((r) => r.k), ...more]);
+}
+
 const optionsOf = (o: number | DeleteOptions | undefined): Required<DeleteOptions> =>
 	typeof o === 'number'
 		? { now: o, highlights: false }
@@ -176,7 +197,11 @@ export async function deleteSeries(
 						)
 						.all(id) as { k: string }[]
 				).map((r) => r.k);
-				bury(db, [row.origin_key ?? '', ...ownKeys, ...buried], row.title, now);
+				bury(db, [row.origin_key ?? '', ...ownKeys], row.title, now);
+				// Its chapters at its own source, and at every source it is found by:
+				// the same paths at a mirror are another series' (tombstones.ts).
+				for (const scope of seriesScopes(db, id, row.origin_key))
+					bury(db, buried, row.title, now, scope);
 				db.prepare(`DELETE FROM series WHERE id = ?`).run(id);
 				const { gone, files } = removeHighlightRows(theirs, db);
 				result.highlights += gone;
@@ -205,9 +230,12 @@ export async function deleteBook(
 	const { now, highlights } = optionsOf(options);
 	const db = getDb();
 	if (!seriesDetail(seriesId, reveal)) throw new DeleteError('no such series');
-	const row = db.prepare(`SELECT path, title FROM series WHERE id = ?`).get(seriesId) as {
+	const row = db
+		.prepare(`SELECT path, title, origin_key FROM series WHERE id = ?`)
+		.get(seriesId) as {
 		path: string;
 		title: string;
+		origin_key: string | null;
 	};
 	const entries = entriesOf(db, seriesId, entryId);
 	if (entries.length === 0) throw new DeleteError('that book is not in this series');
@@ -229,7 +257,10 @@ export async function deleteBook(
 			const own = db
 				.prepare(`SELECT origin_key AS k FROM entry_origins WHERE entry_id = ?`)
 				.get(entryId) as { k: string } | undefined;
-			bury(db, [entries[0].source_url, own?.k ?? ''], title || row.title, now);
+			bury(db, [own?.k ?? ''], title || row.title, now);
+			// Its URL at its series' sources and its own key's: a mirror's copy stays.
+			for (const scope of seriesScopes(db, seriesId, row.origin_key, own?.k ?? null))
+				bury(db, [entries[0].source_url], title || row.title, now, scope);
 			db.prepare(`DELETE FROM entries WHERE id = ?`).run(entryId);
 			const left = db
 				.prepare(`SELECT id FROM entries WHERE series_id = ? ORDER BY position, id`)
