@@ -5,7 +5,10 @@ import { expect, test } from './fixtures';
  * flow file writes: the flow files run beside the `tv` project on the shared
  * preview's one database (doc/TESTING.md, "The readers beside the flows"). The
  * RATING test moves the rating one half-bar down and back, so the series ends
- * where it started (8).
+ * where it started (8), and the FAV test presses FAV twice, so it ends as it
+ * started. The block's DOWNLOAD and FOLLOW panels need a series with a
+ * source, which the seed has none of: those open Lindenborough Heir on the
+ * browse world's server (tv-move's), and only read.
  */
 
 const TITLE = 'Boku no Kokoro no Yabai Yatsu';
@@ -40,18 +43,24 @@ test('the first arrow lands on ▶ CONTINUE', async ({ page }) => {
 
 test('RATING keeps ← →: the value moves, the mark does not walk the halves', async ({ page }) => {
 	await open(page);
+	// On a TV the slider is the block's copy, under CONTINUE (the other is hidden).
+	const halves = page.locator('.tv-block .rs .half');
 	// Which half-cell is the chosen one: its index is the value, in half-bars.
 	const chosen = () =>
-		page
-			.locator('.rs .half')
-			.evaluateAll((cells) => cells.findIndex((c) => c.getAttribute('aria-pressed') === 'true'));
+		halves.evaluateAll((cells) =>
+			cells.findIndex((c) => c.getAttribute('aria-pressed') === 'true')
+		);
 	const before = await chosen();
 	expect(before).toBeGreaterThan(0);
-	const first = page.locator('.rs .half').first();
-	await first.focus();
+	await expect(page.locator('.rs:visible')).toHaveCount(1);
+	// ↓ from CONTINUE enters the block on RATING, as the board's hint says.
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('ArrowDown');
+	const first = halves.first();
+	expect(await first.evaluate((n) => n === document.activeElement)).toBe(true);
 	// The row says it owns ← → (src/lib/focus/dom.ts, keepsArrow).
 	expect(
-		await page.locator('.rs .track').evaluate((n) => n.hasAttribute('data-focus-adjust'))
+		await page.locator('.tv-block .rs .track').evaluate((n) => n.hasAttribute('data-focus-adjust'))
 	).toBe(true);
 
 	await page.keyboard.press('ArrowLeft');
@@ -59,10 +68,21 @@ test('RATING keeps ← →: the value moves, the mark does not walk the halves',
 	await expect.poll(chosen).toBe(before - 1);
 	expect(await first.evaluate((n) => n === document.activeElement)).toBe(true);
 
+	const back = page.waitForResponse(
+		(r) =>
+			r.url().endsWith('?/rate') &&
+			r.request().method() === 'POST' &&
+			// The chosen half's index is the value less one ("Rate 1 of 10" is the first).
+			r
+				.request()
+				.postData()
+				?.includes(`\r\n\r\n${before + 1}\r\n`) === true
+	);
 	await page.keyboard.press('ArrowRight');
-	// And back: the series is as it was.
+	// And back: the series is as it was, and stored so (the page is not left mid-save).
 	await expect.poll(chosen).toBe(before);
 	expect(await first.evaluate((n) => n === document.activeElement)).toBe(true);
+	expect((await back).ok()).toBe(true);
 });
 
 test('every row of the panel fits its 352px column, and nothing sits over ▶ CONTINUE', async ({
@@ -78,7 +98,7 @@ test('every row of the panel fits its 352px column, and nothing sits over ▶ CO
 			const cta = document.querySelector('.panel .cta')!.getBoundingClientRect();
 			const out: string[] = [];
 			for (const el of document.querySelectorAll<HTMLElement>(
-				'.panel .row, .panel .lc, .panel .label, .panel .lcs, .panel [data-row="lists"], .panel [data-row="lists"] .c, .panel [data-row="lists"] .tag'
+				'.panel .row, .panel .lc, .panel .label, .panel .lcs, .panel [data-row="lists"], .panel [data-row="lists"] .c, .panel [data-row="lists"] .tag, .panel .tv-block, .panel .tv-block .rs, .panel .tb'
 			)) {
 				const r = el.getBoundingClientRect();
 				if (r.width === 0 || getComputedStyle(el).display === 'none') continue;
@@ -88,7 +108,9 @@ test('every row of the panel fits its 352px column, and nothing sits over ▶ CO
 					out.push(`over CONTINUE: ${name}`);
 				if (
 					el.scrollWidth > el.clientWidth + 1 &&
-					(el.classList.contains('label') || el.classList.contains('tag'))
+					(el.classList.contains('label') ||
+						el.classList.contains('tag') ||
+						el.classList.contains('tb'))
 				)
 					out.push(`cut: ${name}`);
 			}
@@ -132,4 +154,194 @@ test('LISTS on the TV: a strip, 56px lines with no meta, and ← → between a l
 	await expect
 		.poll(() => page.evaluate(() => !document.activeElement?.closest('[data-line="anilist"]')))
 		.toBe(true);
+});
+
+// ---- the block (TV-Series' `acts`) ------------------------------------------------
+
+const box = async (page: import('@playwright/test').Page, sel: string) =>
+	(await page.locator(sel).boundingBox())!;
+
+/** A panel rises from the right: measure it once its motion has ended. */
+const settled = (panel: import('@playwright/test').Locator) =>
+	panel.evaluate((n) => Promise.all(n.getAnimations({ subtree: true }).map((a) => a.finished)));
+
+test('the block sits under ▶ CONTINUE, one closed box, its two rows in the board’s three columns', async ({
+	page
+}) => {
+	await open(page);
+	const block = page.locator('.tv-block');
+	await expect(block).toBeVisible();
+	const cta = await box(page, '.panel .cta');
+	const b = await box(page, '.tv-block');
+	// Under CONTINUE, the column's width, closed by its hairline.
+	expect(b.y).toBeGreaterThan(cta.y + cta.height);
+	expect(b.width).toBe(352);
+	await expect(block).toHaveCSS('border-top-width', '1px');
+	await expect(block).toHaveCSS('border-bottom-width', '1px');
+	// RATING | FAV, then SHELVES | DOWNLOAD | FOLLOW, in the DOM's order.
+	const rs = await box(page, '.tv-block .tb-rate');
+	const fav = await box(page, '.tv-block .rs .fav');
+	const cells = await page
+		.locator('.tv-block .tb')
+		.evaluateAll((ns) => ns.map((n) => n.getBoundingClientRect().toJSON() as DOMRect));
+	await expect(page.locator('.tv-block .tb')).toHaveText(['SHELVES', 'DOWNLOAD', /^FOLLOW/]);
+	expect(cells).toHaveLength(3);
+	// The second row under the first, three equal columns.
+	for (const c of cells) expect(Math.round(c.y)).toBe(Math.round(rs.y + rs.height + 1));
+	for (const c of cells) expect(Math.round(c.width)).toBe(Math.round(cells[0].width));
+	// FAV is the third column, RATING the first two: their edges are the cells'.
+	expect(Math.round(fav.x)).toBe(Math.round(cells[2].x));
+	expect(Math.round(fav.width)).toBe(Math.round(cells[2].width));
+	expect(Math.round(rs.x)).toBe(Math.round(cells[0].x));
+	// Nothing of it runs out of the box.
+	expect(Math.round(cells[2].x + cells[2].width)).toBe(Math.round(b.x + b.width - 1));
+	// The identity carries the rating as read-only bars, the slider having moved below.
+	await expect(page.locator('.identity .tv-rb [role="img"]')).toHaveAttribute(
+		'aria-label',
+		/^Rated \d+ of 10$/
+	);
+	// The seed's series has no DOWNLOAD row: DOWNLOAD and FOLLOW are dim and inert, never missing.
+	await expect(page.locator('[data-tb="download"]')).toBeDisabled();
+	await expect(page.locator('[data-tb="follow"]')).toBeDisabled();
+	await expect(page.locator('[data-tb="shelves"]')).toBeEnabled();
+});
+
+test('FAV toggles from the block and reads FAV ✓, and back', async ({ page }) => {
+	await open(page);
+	const fav = page.locator('.tv-block .rs .fav');
+	const was = (await fav.getAttribute('aria-pressed')) === 'true';
+	const words = (on: boolean) => (on ? 'FAV ✓' : 'FAV');
+	// Each press posts; the next waits for its answer, so a reload never cuts one off.
+	const saved = () =>
+		page.waitForResponse((r) => r.url().endsWith('?/favourite') && r.request().method() === 'POST');
+	await fav.focus();
+	let answer = saved();
+	await page.keyboard.press('Enter');
+	await expect(fav).toHaveText(words(!was));
+	await expect(fav).toHaveAttribute('aria-pressed', String(!was));
+	expect(await fav.evaluate((n) => n === document.activeElement)).toBe(true);
+	expect((await answer).ok()).toBe(true);
+	// Stored: a reload reads it back. Then put back, and read back again.
+	await page.reload();
+	await expect(page.locator('.tv-block .rs .fav')).toHaveText(words(!was));
+	await page.locator('.tv-block .rs .fav').focus();
+	answer = saved();
+	await page.keyboard.press('Enter');
+	await expect(page.locator('.tv-block .rs .fav')).toHaveText(words(was));
+	expect((await answer).ok()).toBe(true);
+	await page.reload();
+	await expect(page.locator('.tv-block .rs .fav')).toHaveText(words(was));
+});
+
+test('SHELVES opens its 420px panel with the row, and BACK puts the focus back on the cell', async ({
+	page
+}) => {
+	await open(page);
+	const cell = page.locator('[data-tb="shelves"]');
+	await cell.focus();
+	await page.keyboard.press('Enter');
+	const panel = page.getByRole('dialog', { name: 'SHELVES', exact: true });
+	await expect(panel).toBeVisible();
+	await settled(panel);
+	expect(Math.round((await panel.boundingBox())!.width)).toBe(420);
+	await expect(panel.locator('.sh-title .t')).toHaveText('SHELVES');
+	await expect(panel.locator('.row .label')).toHaveText(['SHELVES']);
+	// Focus is in the panel, on the row's EDIT.
+	await expect
+		.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]')))
+		.toBe(true);
+	await page.keyboard.press('Escape');
+	await expect(panel).toHaveCount(0);
+	await expect.poll(() => cell.evaluate((n) => n === document.activeElement)).toBe(true);
+});
+
+test('SHELVES’ EDIT opens its sheet over the panel: BACK closes that onto EDIT, then the panel onto the cell', async ({
+	page
+}) => {
+	await open(page);
+	const cell = page.locator('[data-tb="shelves"]');
+	await cell.focus();
+	await page.keyboard.press('Enter');
+	const panel = page.getByRole('dialog', { name: 'SHELVES', exact: true });
+	const editCell = panel.getByRole('button', { name: 'EDIT', exact: true });
+	await expect(editCell).toBeFocused();
+	await page.keyboard.press('Enter');
+	const edit = page.getByRole('dialog', { name: 'Shelves and tags' });
+	await expect(edit).toBeVisible();
+	await expect(panel).toBeVisible();
+	// One BACK is the edit sheet's alone, though both sheets hear its Escape.
+	await page.keyboard.press('Escape');
+	await expect(edit).toHaveCount(0);
+	await expect(panel).toBeVisible();
+	await expect(editCell).toBeFocused();
+	await page.keyboard.press('Escape');
+	await expect(panel).toHaveCount(0);
+	await expect.poll(() => cell.evaluate((n) => n === document.activeElement)).toBe(true);
+});
+
+test.describe('the block on a series with a source', () => {
+	const BROWSE = `http://localhost:${process.env.PLAYWRIGHT_BROWSE_PORT ?? '4194'}`;
+	const LINDEN = 'Lindenborough Heir';
+	test.use({ baseURL: BROWSE });
+
+	async function openLinden(page: import('@playwright/test').Page) {
+		await page.goto('/?sort=title');
+		await page.locator('.grid .tile', { hasText: LINDEN }).first().click();
+		await page.waitForURL(/\/series\/\d+/);
+		await expect(page.getByRole('heading', { name: LINDEN })).toBeVisible();
+	}
+
+	for (const which of ['download', 'follow'] as const)
+		test(`${which.toUpperCase()} opens its 420px panel with the DOWNLOAD row's own words, and BACK puts the focus back`, async ({
+			page
+		}) => {
+			await openLinden(page);
+			const cell = page.locator(`[data-tb="${which}"]`);
+			await expect(cell).toBeEnabled();
+			await cell.focus();
+			await page.keyboard.press('Enter');
+			const panel = page.getByRole('dialog', { name: which.toUpperCase(), exact: true });
+			await expect(panel).toBeVisible();
+			await settled(panel);
+			expect(Math.round((await panel.boundingBox())!.width)).toBe(420);
+			// Drawn with the row: its label, its state line, its cells.
+			const row = panel.locator('.dl-row');
+			await expect(row).toHaveCount(1);
+			// DOWNLOAD's label carries its ? (HelpMark), as the row does in the column.
+			await expect(row.locator('.label')).toHaveText(new RegExp(`^${which.toUpperCase()}`));
+			await expect(row.locator('.lk-a')).not.toBeEmpty();
+			const cells = panel.locator('.lcs.stack .lc');
+			if (which === 'follow') await expect(cells).toHaveText([/^(FOLLOW|FOLLOWING ✓)$/]);
+			else await expect(cells.filter({ hasText: /^REFRESH$/i })).toHaveCount(1);
+			// Every row ends inside the screen's 48px margin.
+			for (const r of await panel
+				.locator('.row, .lcs.stack')
+				.evaluateAll((ns) => ns.map((n) => n.getBoundingClientRect().right)))
+				expect(r).toBeLessThanOrEqual(960 - 48);
+			await page.keyboard.press('Escape');
+			await expect(panel).toHaveCount(0);
+			await expect.poll(() => cell.evaluate((n) => n === document.activeElement)).toBe(true);
+		});
+
+	test('DOWNLOAD’s ? opens HELP over its panel, and BACK walks back out one sheet at a time', async ({
+		page
+	}) => {
+		await openLinden(page);
+		const cell = page.locator('[data-tb="download"]');
+		await cell.focus();
+		await page.keyboard.press('Enter');
+		const panel = page.getByRole('dialog', { name: 'DOWNLOAD', exact: true });
+		const ask = panel.getByRole('button', { name: 'Help: downloading' });
+		await ask.focus();
+		await page.keyboard.press('Enter');
+		const help = page.getByRole('dialog', { name: 'Help', exact: true });
+		await expect(help).toBeVisible();
+		await expect(panel).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(help).toHaveCount(0);
+		await expect(ask).toBeFocused();
+		await page.keyboard.press('Escape');
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+		await expect.poll(() => cell.evaluate((n) => n === document.activeElement)).toBe(true);
+	});
 });

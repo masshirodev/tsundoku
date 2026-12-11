@@ -60,6 +60,38 @@ test('the series frame matches the design for this device', async ({ page }, inf
 	expect(rail.width).toBe(frame.rail);
 });
 
+/*
+ * TV-Series draws RATING and FAV in a block under ▶ CONTINUE, with SHELVES,
+ * DOWNLOAD and FOLLOW under them; the other devices keep the slider above
+ * CONTINUE and their rows. Both are in the DOM everywhere, and CSS draws one.
+ */
+test('the block under CONTINUE is the TV’s alone, and the slider above it everyone else’s', async ({
+	page
+}, info) => {
+	test.skip(!FRAMES[info.project.name], 'no frame drawn for this project');
+	const tv = info.project.name === 'tv';
+	await page.goto('/?sort=title');
+	await page.locator('.grid .tile', { hasText: 'Tower of God' }).click();
+	await page.waitForURL(/\/series\/\d+/);
+	await expect(page.getByRole('heading', { name: 'Tower of God' })).toBeVisible();
+	await screenSettled(page);
+	const block = page.locator('.panel .tv-block');
+	const slider = page.locator('.panel .rate-here .rs');
+	const cta = (await page.locator('.panel .cta').boundingBox())!;
+	if (tv) {
+		await expect(block).toBeVisible();
+		await expect(slider).toBeHidden();
+		await expect(page.locator('.panel .rs').filter({ visible: true })).toHaveCount(1);
+		expect((await block.boundingBox())!.y).toBeGreaterThan(cta.y + cta.height);
+		return;
+	}
+	await expect(block).toBeHidden();
+	await expect(page.locator('.panel .tb').filter({ visible: true })).toHaveCount(0);
+	await expect(slider).toBeVisible();
+	const s = (await slider.boundingBox())!;
+	expect(s.y + s.height).toBeLessThanOrEqual(cta.y + 1);
+});
+
 test('ABOUT and TAGS stand above the other rows, where the fold is not in the way', async ({
 	page
 }, info) => {

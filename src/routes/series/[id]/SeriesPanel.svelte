@@ -9,6 +9,7 @@
 	import Badge from '$lib/components/content/Badge.svelte';
 	import { coverPlaceholder } from '$lib/library/cover';
 	import RatingSlider from '$lib/components/controls/RatingSlider.svelte';
+	import RatingBars from '$lib/components/content/RatingBars.svelte';
 	import {
 		continueAction,
 		directionOptions,
@@ -44,7 +45,7 @@
 	import type { LinkState } from '$lib/server/catalogue';
 	import type { TmdbLinkState } from '$lib/server/tmdb-links';
 	import type { FilmPage } from './film.server';
-	import type { DownloadRow } from '$lib/library/downloads';
+	import type { DownloadCell, DownloadRow } from '$lib/library/downloads';
 	import {
 		filmAction,
 		filmCountLine,
@@ -772,6 +773,43 @@
 	const ratingUnsaved = $derived(saves.unsaved(`rating:${series.id}`));
 	const favUnsaved = $derived(saves.unsaved(`fav:${series.id}`));
 
+	// ---- the TV's block (doc/TV.md, "The series screen") ----------------------------
+	// Under ▶ CONTINUE on a TV: RATING | FAV, then SHELVES | DOWNLOAD | FOLLOW,
+	// the last three each opening a 420px panel drawn with the row's own
+	// snippet. CSS decides where it is drawn; the other devices keep their rows.
+	type TvPanel = 'shelves' | 'download' | 'follow';
+	let tvPanel = $state<TvPanel | null>(null);
+	/** What the panel draws: kept through its exit, so it does not empty as it leaves. */
+	let shownPanel = $state<TvPanel>('shelves');
+	/** The DOWNLOAD row's FOLLOW or FOLLOWING cell: the block's FOLLOW, read from the row, never the kind. */
+	const followCell = $derived(
+		dlRow?.cells.find((c) => c.which === 'follow' || c.which === 'unfollow') ?? null
+	);
+	/**
+	 * A sheet opened from a row inside a TV panel (DOWNLOAD's ?, SHELVES' EDIT,
+	 * a tag) opens over it, and BACK closes that one first, the focus going
+	 * back to the row inside the panel (its scope's opener, doc/FOCUS.md "A
+	 * scope is a stack"). Every `Sheet` closes on Escape from the window, so
+	 * one BACK reaches both: the panel lets that one pass while another
+	 * dialog is open over it, and closes on the next.
+	 */
+	function closeUnlessCovered(marker: string, close: () => void) {
+		const mine = document.querySelector(`[data-tv-panel="${marker}"]`)?.closest('[role="dialog"]');
+		const covered = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].some(
+			(d) => d !== mine && !d.inert && d.getClientRects().length > 0
+		);
+		if (!covered) close();
+	}
+	function openPanel(which: TvPanel) {
+		shownPanel = which;
+		tvPanel = which;
+	}
+	const panelHead: Record<TvPanel, string> = {
+		shelves: 'SHELVES',
+		download: 'DOWNLOAD',
+		follow: 'FOLLOW'
+	};
+
 	// An anime series' CONTINUE is its episode and the time left (doc/ANIME.md).
 	const action = $derived(
 		filmed ?? (anime ? animeContinue(series.entries) : continueAction(series))
@@ -928,18 +966,25 @@
 			{#if !outline && readMs > 0}
 				<div class="count readtime">{kindUnit(series.kind).done} {readTime(readMs)}</div>
 			{/if}
+			<!-- On a TV the slider is the block's, under CONTINUE, so the identity
+			     carries the rating as the tiles do: five read-only bars. -->
+			<div class="tv-rb"><RatingBars value={rating} height={6} gap={3} /></div>
 		</div>
 	</div>
 
-	<!-- RATING: the blocky slider, FAV at its end. -->
-	<RatingSlider
-		value={rating}
-		unsaved={ratingUnsaved}
-		height={64}
-		phoneHeight={52}
-		onchange={(n) => rate(n as Rating)}
-		fav={{ on: favourite, onclick: toggleFav, unsaved: favUnsaved }}
-	/>
+	<!-- RATING: the blocky slider, FAV at its end. On a TV it is drawn in the
+	     block under CONTINUE instead (`.tv-block`), so this copy is hidden there:
+	     two markups, each the screen's order, as DETAILS' groups are. -->
+	<div class="rate-here">
+		<RatingSlider
+			value={rating}
+			unsaved={ratingUnsaved}
+			height={64}
+			phoneHeight={52}
+			onchange={(n) => rate(n as Rating)}
+			fav={{ on: favourite, onclick: toggleFav, unsaved: favUnsaved }}
+		/>
+	</div>
 
 	<!-- eslint-disable svelte/no-navigation-without-resolve -- readHref() resolves -->
 	<a
@@ -951,6 +996,7 @@
 		aria-disabled={!resumeHref}
 		data-focus-id="series-continue"
 		data-focus-start="true"
+		data-focus-down=".tv-block .half"
 	>
 		<span
 			>{quiet
@@ -991,6 +1037,70 @@
 		{/if}
 	</a>
 	<!-- eslint-enable svelte/no-navigation-without-resolve -->
+
+	<!-- The TV's block (TV-Series): one closed box under CONTINUE, RATING | FAV,
+	     then SHELVES | DOWNLOAD | FOLLOW, each of those opening a panel with
+	     its row. Drawn on a TV only, after the slider above in the DOM, so the
+	     other devices' first `.rs` is still theirs. A series with no DOWNLOAD
+	     row, or no FOLLOW on it, draws that cell dim and inert, never missing.
+	     In outline the rating and FAV are real (the tile knew them) and the
+	     three panels wait, dim. -->
+	<div class="tv-block" role="group" aria-label="Rating and actions">
+		<!-- RATING's words are drawn by CSS from these attributes, not as text: the
+		     block is in every device's DOM, and a second UNRATED or NOT SAVED
+		     there, hidden, would be a second match for the slider's own words
+		     (`getByText`, which counts hidden copies). The halves name the value
+		     for a screen reader. -->
+		<div class="tb-rate">
+			<span
+				class="tb-lab"
+				class:alert={ratingUnsaved}
+				aria-hidden="true"
+				data-word={ratingUnsaved ? 'NOT SAVED' : rating === 0 ? 'UNRATED' : 'RATING'}
+				data-num={rating > 0 && !ratingUnsaved ? String(rating) : ''}
+			></span>
+			<RatingSlider
+				value={rating}
+				unsaved={ratingUnsaved}
+				label={null}
+				height={56}
+				phoneHeight={52}
+				borderTop={false}
+				borderBottom={false}
+				onchange={(n) => rate(n as Rating)}
+				fav={{ on: favourite, onclick: toggleFav, unsaved: favUnsaved }}
+			/>
+		</div>
+		<button
+			type="button"
+			class="tb"
+			data-tb="shelves"
+			data-focus-mark="in"
+			aria-haspopup="dialog"
+			disabled={outline}
+			onclick={() => openPanel('shelves')}>SHELVES</button
+		>
+		<button
+			type="button"
+			class="tb"
+			class:ring={ringDownload}
+			data-tb="download"
+			data-focus-mark="in"
+			aria-haspopup="dialog"
+			disabled={outline || !dlRow}
+			onclick={() => openPanel('download')}>DOWNLOAD</button
+		>
+		<button
+			type="button"
+			class="tb"
+			data-tb="follow"
+			data-focus-mark="in"
+			aria-haspopup="dialog"
+			disabled={outline || !followCell || followCell.dim}
+			onclick={() => openPanel('follow')}
+			>{followCell?.which === 'unfollow' ? 'FOLLOW ✓' : 'FOLLOW'}</button
+		>
+	</div>
 
 	{#if !outline && declined}
 		<Band
@@ -1167,69 +1277,7 @@
 
 	<div class="details" class:open={detailsShown} id="series-details" data-details>
 		<div class="o o1">
-			{#if !outline && dlRow}
-				<!-- DOWNLOAD: under CONTINUE, as LINK's shape. NEXT never asks; ALL opens its confirmation by URL. -->
-				{#snippet dlCells()}
-					{#each dlRow?.cells ?? [] as c (c.which)}
-						{#if c.dim}
-							<span class="lc dim" class:acc={c.acc} aria-disabled="true">{c.label}</span>
-						{:else if c.which === 'follow' || c.which === 'unfollow'}
-							<form method="POST" action="?/follow" use:enhance class="lc-form">
-								<input type="hidden" name="on" value={c.which === 'follow' ? '1' : '0'} />
-								<button type="submit" class="lc" class:acc={c.acc}>{c.label}</button>
-							</form>
-						{:else if c.which === 'refresh'}
-							<!-- REFRESH asks the source once and downloads nothing: the band says what arrived. -->
-							<form method="POST" action="?/refresh" use:enhance={refreshAfter} class="lc-form">
-								<button type="submit" class="lc" class:acc={c.acc} disabled={c.dim}
-									>{c.label}</button
-								>
-							</form>
-						{:else if c.which === 'cancel' || c.which === 'retry'}
-							<!-- A film's one file: out of the queue, or tried again. -->
-							<form
-								method="POST"
-								action={c.which === 'cancel' ? '?/cancelDownload' : '?/retryDownload'}
-								use:enhance
-								class="lc-form"
-							>
-								<input type="hidden" name="entry" value={series.entries[0]?.id} />
-								<button type="submit" class="lc" class:acc={c.acc}>{c.label}</button>
-							</form>
-						{:else if c.which === 'all'}
-							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- withParam() keeps the current, resolved path -->
-							<a class="lc" href={withParam(page.url, 'download', 'all')} data-sveltekit-noscroll
-								>{c.label}</a
-							>
-						{:else}
-							<form method="POST" action="?/download" use:enhance class="lc-form">
-								<input type="hidden" name="which" value="next" />
-								<button type="submit" class="lc" class:acc={c.acc}>{c.label}</button>
-							</form>
-						{/if}
-					{/each}
-				{/snippet}
-				<div
-					class="row link-row dl-row"
-					class:solo={dlRow.cells.length === 0}
-					class:ring={ringDownload}
-				>
-					<!-- The "?" in the label (doc/HELP.md): 03 — FINDING AND DOWNLOADING, at ADD, DOWNLOAD, FOLLOW. -->
-					<button
-						type="button"
-						class="label ask"
-						aria-label="Help: downloading"
-						aria-expanded={helpOpen}
-						onclick={() => (helpOpen = true)}>DOWNLOAD<HelpMark /></button
-					>
-					<div class="lk">
-						<div class="lk-a">{dlRow.a}</div>
-						<div class="lk-b">{dlRow.b}</div>
-					</div>
-					{#if dlRow.cells.length}<div class="lcs inline">{@render dlCells()}</div>{/if}
-				</div>
-				{#if dlRow.cells.length}<div class="lcs stack">{@render dlCells()}</div>{/if}
-			{/if}
+			{#if !outline && dlRow}{@render dlGroup(dlRow)}{/if}
 		</div>
 		{#if !outline}
 			<!-- ABOUT and TAGS under REFRESH and FOLLOW where nothing folds. -->
@@ -1622,6 +1670,34 @@
 	</div>
 </section>
 
+<!-- The TV block's panels (TV-Series): SHELVES, DOWNLOAD and FOLLOW, each a
+     420px panel holding its row, drawn from the row's own snippet. Out of
+     `.panel`, so the panel's right edge keeps the screen's 48px margin; the
+     rows inside pad as the column's do (`.tvp`). Mounted only while open
+     (`Sheet`), so the TV never holds two live copies of a form. Before every
+     other sheet here, so one opened from a row inside is drawn over it. -->
+<Sheet
+	open={tvPanel !== null}
+	onclose={() => closeUnlessCovered(shownPanel, () => (tvPanel = null))}
+	label={panelHead[tvPanel ?? shownPanel]}
+>
+	<div class="tvp" data-tv-panel={shownPanel}>
+		<div class="sh-head">
+			<div class="sh-title">
+				<div class="t">{panelHead[shownPanel]}</div>
+				<div class="s">{series.title}</div>
+			</div>
+		</div>
+		{#if shownPanel === 'shelves'}
+			{@render shelvesGroup()}
+		{:else if shownPanel === 'download' && dlRow}
+			{@render dlGroup(dlRow)}
+		{:else if shownPanel === 'follow' && dlRow && followCell}
+			{@render followGroup(dlRow, followCell)}
+		{/if}
+	</div>
+</Sheet>
+
 {#snippet bandsGroup(folded: boolean)}
 	{#if !outline && noVideo}
 		<!-- NO VIDEO (doc/MOVE.md; Migrate-Start): the MIGHT BE ONE SERIES idiom,
@@ -1763,6 +1839,85 @@
 			</div>
 		</div>
 	{/if}
+{/snippet}
+
+{#snippet dlGroup(row: DownloadRow)}
+	<!-- DOWNLOAD: under CONTINUE, as LINK's shape. NEXT never asks; ALL opens its confirmation by URL. -->
+	<div class="row link-row dl-row" class:solo={row.cells.length === 0} class:ring={ringDownload}>
+		<!-- The "?" in the label (doc/HELP.md): 03 — FINDING AND DOWNLOADING, at ADD, DOWNLOAD, FOLLOW. -->
+		<button
+			type="button"
+			class="label ask"
+			aria-label="Help: downloading"
+			aria-expanded={helpOpen}
+			onclick={() => (helpOpen = true)}>DOWNLOAD<HelpMark /></button
+		>
+		<div class="lk">
+			<div class="lk-a">{row.a}</div>
+			<div class="lk-b">{row.b}</div>
+		</div>
+		{#if row.cells.length}<div class="lcs inline">{@render dlCells(row)}</div>{/if}
+	</div>
+	{#if row.cells.length}<div class="lcs stack">{@render dlCells(row)}</div>{/if}
+{/snippet}
+
+{#snippet dlCells(row: DownloadRow)}
+	{#each row.cells as c (c.which)}
+		{#if c.dim}
+			<span class="lc dim" class:acc={c.acc} aria-disabled="true">{c.label}</span>
+		{:else if c.which === 'follow' || c.which === 'unfollow'}
+			<form method="POST" action="?/follow" use:enhance class="lc-form">
+				<input type="hidden" name="on" value={c.which === 'follow' ? '1' : '0'} />
+				<button type="submit" class="lc" class:acc={c.acc}>{c.label}</button>
+			</form>
+		{:else if c.which === 'refresh'}
+			<!-- REFRESH asks the source once and downloads nothing: the band says what arrived. -->
+			<form method="POST" action="?/refresh" use:enhance={refreshAfter} class="lc-form">
+				<button type="submit" class="lc" class:acc={c.acc} disabled={c.dim}>{c.label}</button>
+			</form>
+		{:else if c.which === 'cancel' || c.which === 'retry'}
+			<!-- A film's one file: out of the queue, or tried again. -->
+			<form
+				method="POST"
+				action={c.which === 'cancel' ? '?/cancelDownload' : '?/retryDownload'}
+				use:enhance
+				class="lc-form"
+			>
+				<input type="hidden" name="entry" value={series.entries[0]?.id} />
+				<button type="submit" class="lc" class:acc={c.acc}>{c.label}</button>
+			</form>
+		{:else if c.which === 'all'}
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- withParam() keeps the current, resolved path -->
+			<a class="lc" href={withParam(page.url, 'download', 'all')} data-sveltekit-noscroll
+				>{c.label}</a
+			>
+		{:else}
+			<form method="POST" action="?/download" use:enhance class="lc-form">
+				<input type="hidden" name="which" value="next" />
+				<button type="submit" class="lc" class:acc={c.acc}>{c.label}</button>
+			</form>
+		{/if}
+	{/each}
+{/snippet}
+
+{#snippet followGroup(row: DownloadRow, cell: DownloadCell)}
+	<!-- The TV's FOLLOW panel: the DOWNLOAD row's state line and its FOLLOW or
+	     FOLLOWING cell, drawn as that row is (dlCells' form, one cell). -->
+	{#snippet followCellForm()}
+		<form method="POST" action="?/follow" use:enhance class="lc-form">
+			<input type="hidden" name="on" value={cell.which === 'follow' ? '1' : '0'} />
+			<button type="submit" class="lc" class:acc={cell.acc}>{cell.label}</button>
+		</form>
+	{/snippet}
+	<div class="row link-row dl-row follow-row">
+		<div class="label">FOLLOW</div>
+		<div class="lk">
+			<div class="lk-a">{row.a}</div>
+			<div class="lk-b">{row.b}</div>
+		</div>
+		<div class="lcs inline">{@render followCellForm()}</div>
+	</div>
+	<div class="lcs stack">{@render followCellForm()}</div>
 {/snippet}
 
 {#snippet shelvesGroup()}
@@ -2073,6 +2228,23 @@
 		--title-size: 28px;
 		--cta-h: 64px;
 		--ns-w: 72px;
+	}
+	/* The TV's panels draw the column's rows: the same measures (doc/TV.md). */
+	.tvp {
+		display: flex;
+		flex-direction: column;
+		--label-w: 120px;
+		--ns-w: 72px;
+	}
+	/* Drawn on a TV only (the TV query at the end of this sheet): the
+	   identity's read-only bars and the block; the slider's own copy is the
+	   other devices'. */
+	.tv-rb,
+	.tv-block {
+		display: none;
+	}
+	.rate-here {
+		display: contents;
 	}
 	/* Landscape: a narrower cover and title in the 440px panel. */
 	@media (min-width: 1024px) {
@@ -3267,6 +3439,124 @@
 		.about p {
 			-webkit-line-clamp: 2;
 			line-clamp: 2;
+		}
+		/* The panels' rows pad as the column's do, inside the panel's own
+		   48px right margin (the Sheet reads the screen's --pad, above this). */
+		.tvp {
+			--pad: 16px;
+			--label-w: 116px;
+			--ns-w: 72px;
+		}
+		/* ---- the block (TV-Series, the `acts`): RATING | FAV over SHELVES |
+		   DOWNLOAD | FOLLOW, 16px under CONTINUE, one closed box of 56px cells
+		   on 1px rules. The identity carries the rating as bars instead. */
+		.rate-here {
+			display: none;
+		}
+		/* SHELVES is the block's panel on a TV: its row leaves the column. */
+		.o4.fold-only {
+			display: none;
+		}
+		.tv-rb {
+			display: block;
+			width: 120px;
+			margin-top: 4px;
+		}
+		.tv-block {
+			display: grid;
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+			gap: 1px;
+			margin-top: 16px;
+			background: var(--line-1);
+			border: var(--hairline);
+		}
+		/* RATING spans two columns and FAV one: the label and the slider are one
+		   item over the row, FAV a column wide ((350 - 2) / 3), its left rule
+		   the grid's. No 0 cell: on a TV ← from the first half already clears it. */
+		.tb-rate {
+			position: relative;
+			grid-column: 1 / -1;
+			display: flex;
+			background: var(--surface-page);
+		}
+		.tb-lab {
+			display: flex;
+			flex-direction: column;
+			justify-content: center;
+			gap: 5px;
+			min-width: 84px;
+			flex-shrink: 0;
+			padding: 0 12px 0 16px;
+			border-right: var(--hairline);
+		}
+		.tb-lab::before {
+			content: attr(data-word);
+			font: var(--type-label);
+			letter-spacing: 0.06em;
+			color: var(--text-2);
+			white-space: nowrap;
+		}
+		.tb-lab.alert::before {
+			color: var(--text-1);
+		}
+		.tb-lab::after {
+			content: attr(data-num);
+			font: 500 17px/1 var(--font-mono);
+		}
+		.tb-lab[data-num='']::after {
+			display: none;
+		}
+		.tb-rate :global(.rs) {
+			flex: 1;
+			min-width: 0;
+			--rs-fav-w: 116px !important;
+		}
+		.tb-rate :global(.rs .zero) {
+			display: none;
+		}
+		/* The mark frames the cell the pad is on: RATING (label and blocks),
+		   or FAV, never both as the slider's own row-wide mark would. */
+		.tb-rate :global(.rs:has(.half:focus-visible)),
+		.tb-rate :global(.rs:has(.fav:focus-visible)) {
+			box-shadow: none !important;
+		}
+		.tb-rate:has(:global(.half:focus-visible))::after {
+			content: '';
+			position: absolute;
+			inset: 0 116px 0 0;
+			box-shadow: var(--focus-ring-in);
+			pointer-events: none;
+		}
+		.tb-rate :global(.rs .fav:focus-visible) {
+			box-shadow: var(--focus-ring-in) !important;
+		}
+		.tb {
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			min-width: 0;
+			height: 56px;
+			margin: 0;
+			padding: 0 8px;
+			border: 0;
+			border-radius: 0;
+			background: var(--surface-page);
+			color: var(--text-1);
+			font: var(--type-control);
+			letter-spacing: 0.02em;
+			white-space: nowrap;
+			cursor: pointer;
+		}
+		/* Dim and inert, never missing, so the block keeps its shape. The ink is
+		   dimmed rather than the cell, whose ground would let the rules show. */
+		.tb:disabled {
+			color: color-mix(in oklab, var(--text-1) 35%, var(--surface-page));
+			cursor: default;
+		}
+		/* FIRST READ's ring is the block's DOWNLOAD cell's on a TV, not the
+		   folded line's (doc/ONBOARDING.md). */
+		.details-line.ring:not(:focus-visible) {
+			box-shadow: none;
 		}
 	}
 </style>

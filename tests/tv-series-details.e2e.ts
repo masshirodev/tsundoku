@@ -60,9 +60,9 @@ test('â†“ reaches DETAILS under ABOUT; folded, no row under it is a stop, and â†
 }) => {
 	await open(page);
 	const path = await padToDetails(page);
-	// The stop before it is above the fold (SHELVES' EDIT on the right, or
-	// ABOUT's MORE on the left), and it sits under ABOUT, the last row there.
-	expect(path.at(-2)).toMatch(/^(SHELVES|ABOUT):/);
+	// The stop before it is above the fold (the block's second row, or
+	// ABOUT's MORE), and it sits under ABOUT, the last row there.
+	expect(path.at(-2)).toMatch(/^(ABOUT:|:SHELVES$|:DOWNLOAD$|:FOLLOW)/);
 	const about = await page
 		.locator('.panel .about:visible')
 		.evaluate((n) => n.getBoundingClientRect().bottom);

@@ -230,11 +230,37 @@ async function open(page: Page, id = world.id) {
 	await expect(page.locator('.list-col .entry').first()).toBeVisible();
 }
 
-/** The pad on the panel's EDIT, the second stop down from its start. */
-async function padToEdit(page: Page) {
+/**
+ * The pad on the block's SHELVES (doc/TV.md, "The series screen"): ▶ CONTINUE
+ * from the start, RATING under it, then the block's second row.
+ */
+async function padToShelves(page: Page) {
 	await page.keyboard.press('ArrowDown');
 	await page.keyboard.press('ArrowDown');
-	await expect.poll(() => row(page)).toContain('EDIT');
+	await page.keyboard.press('ArrowDown');
+	await expect.poll(() => row(page)).toBe('SHELVES');
+}
+
+/**
+ * From SHELVES, its panel and then its EDIT: the shelves-and-tags sheet, a
+ * long one, over the panel. BACK closes it onto EDIT in the panel, and the
+ * next BACK the panel onto SHELVES (`closePanel`).
+ */
+async function openEditSheet(page: Page) {
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('dialog', { name: 'SHELVES', exact: true })).toBeVisible();
+	await expect.poll(() => row(page)).toBe('EDIT');
+	await page.keyboard.press('Enter');
+	const sheet = page.getByRole('dialog', { name: 'Shelves and tags' });
+	await expect(sheet).toBeVisible();
+	return sheet;
+}
+
+/** BACK from EDIT inside SHELVES' panel: the panel closes onto the block's cell. */
+async function closePanel(page: Page) {
+	await expect.poll(() => row(page)).toBe('EDIT');
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog', { name: 'SHELVES', exact: true })).toHaveCount(0);
 }
 
 /**
@@ -255,7 +281,7 @@ test('↓ brings the whole details column on screen, and at its end does nothing
 }) => {
 	await open(page);
 	await addProse(page);
-	await padToEdit(page);
+	await padToShelves(page);
 	const columns: string[] = [];
 	let last = await where(page);
 	for (let i = 0; i < 60; i++) {
@@ -310,7 +336,7 @@ test('↑ walks the details column back to its top, then the bar, never the list
 }) => {
 	await open(page);
 	await addProse(page);
-	await padToEdit(page);
+	await padToShelves(page);
 	for (let i = 0; i < 60; i++) await page.keyboard.press('ArrowDown');
 	const down = await where(page);
 	expect(down.panel.top, 'started from the end').toBeGreaterThan(0);
@@ -330,7 +356,7 @@ test('↑ walks the details column back to its top, then the bar, never the list
 
 test('a long chapter list keeps ↓ to its last row and ↑ back up to its first', async ({ page }) => {
 	await open(page);
-	await padToEdit(page);
+	await padToShelves(page);
 	await page.keyboard.press('ArrowRight');
 	expect((await where(page)).col, '→ crossed into the list').toBe('list');
 
@@ -381,7 +407,7 @@ test('a long chapter list keeps ↓ to its last row and ↑ back up to its first
 
 test('← and → cross, and crossing back lands on the row left', async ({ page }) => {
 	await open(page);
-	await padToEdit(page);
+	await padToShelves(page);
 	await page.keyboard.press('ArrowRight');
 	await page.keyboard.press('ArrowDown');
 	await page.keyboard.press('ArrowDown');
@@ -389,7 +415,7 @@ test('← and → cross, and crossing back lands on the row left', async ({ page
 	expect((await where(page)).col).toBe('list');
 
 	await page.keyboard.press('ArrowLeft');
-	await expect.poll(() => row(page), 'back to the row left in the panel').toContain('EDIT');
+	await expect.poll(() => row(page), 'back to the row left in the panel').toBe('SHELVES');
 	await page.keyboard.press('ArrowRight');
 	await expect.poll(() => row(page), 'and back to the row left in the list').toBe(left);
 });
@@ -417,7 +443,7 @@ test('← then ← again at a panel row with nothing left of it keeps the way ba
 
 test('a row that is gone is forgotten: the way back takes the nearest', async ({ page }) => {
 	await open(page);
-	await padToEdit(page);
+	await padToShelves(page);
 	await page.keyboard.press('ArrowRight');
 	for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
 	const left = await row(page);
@@ -435,7 +461,7 @@ test('a row that is gone is forgotten: the way back takes the nearest', async ({
 
 test('a row in a closed fold is forgotten', async ({ page }) => {
 	await open(page);
-	await padToEdit(page);
+	await padToShelves(page);
 	await page.keyboard.press('ArrowDown');
 	await expect.poll(() => row(page)).toContain('DETAILS');
 	await page.keyboard.press('Enter');
@@ -463,17 +489,15 @@ test('a row in a closed fold is forgotten', async ({ page }) => {
 
 test('a sheet owns ↑ ↓ over a section, and leaves the memory alone', async ({ page }) => {
 	await open(page);
-	await padToEdit(page);
+	await padToShelves(page);
 	await page.keyboard.press('ArrowRight');
 	await page.keyboard.press('ArrowDown');
 	const left = await row(page);
 	expect((await where(page)).col).toBe('list');
 	await page.keyboard.press('ArrowLeft');
-	await expect.poll(() => row(page)).toContain('EDIT');
+	await expect.poll(() => row(page)).toBe('SHELVES');
 
-	await page.keyboard.press('Enter');
-	const sheet = page.getByRole('dialog').last();
-	await expect(sheet).toBeVisible();
+	const sheet = await openEditSheet(page);
 	await expect
 		.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]')))
 		.toBe(true);
@@ -487,7 +511,9 @@ test('a sheet owns ↑ ↓ over a section, and leaves the memory alone', async (
 	expect(await row(page), 'and moved inside it').not.toBe(first);
 	await page.keyboard.press('Escape');
 	await expect(sheet).toBeHidden();
-	await expect.poll(() => row(page), 'the sheet gave focus back').toContain('EDIT');
+	await expect.poll(() => row(page), 'the sheet gave focus back').toBe('EDIT');
+	await closePanel(page);
+	await expect.poll(() => row(page), 'and the panel').toBe('SHELVES');
 	await page.keyboard.press('ArrowRight');
 	await expect.poll(() => row(page), 'the row left is still remembered').toBe(left);
 });
@@ -551,7 +577,7 @@ test('a sheet inside the column keeps its keys, and the column behind it stays',
 
 test('a reload, and the next series, start with no row remembered', async ({ page }) => {
 	await open(page);
-	await padToEdit(page);
+	await padToShelves(page);
 	await page.keyboard.press('ArrowRight');
 	const nearest = await row(page);
 	for (let i = 0; i < 12; i++) await page.keyboard.press('ArrowDown');
@@ -560,7 +586,7 @@ test('a reload, and the next series, start with no row remembered', async ({ pag
 	await page.keyboard.press('ArrowLeft');
 	await page.reload();
 	await expect(page.locator('.list-col .entry').first()).toBeVisible();
-	await padToEdit(page);
+	await padToShelves(page);
 	await page.keyboard.press('ArrowRight');
 	expect(await row(page), 'a reload forgot it').not.toBe(deep);
 
@@ -581,7 +607,7 @@ test('a reload, and the next series, start with no row remembered', async ({ pag
 		(document.querySelector('.list-col') as HTMLElement).scrollTop = 0;
 	});
 	await page.locator('.panel-col a, .panel-col button').first().focus();
-	await padToEdit(page);
+	await padToShelves(page);
 	await page.keyboard.press('ArrowRight');
 	const landed = await page.evaluate(() => {
 		const rows = [...document.querySelectorAll('.list-col .entry-btn')];
@@ -613,13 +639,13 @@ for (const [name, offset] of [
 ] as const) {
 	test(`crossing back to a list row ${name} brings it whole on screen`, async ({ page }) => {
 		await open(page);
-		await padToEdit(page);
+		await padToShelves(page);
 		await page.keyboard.press('ArrowRight');
 		for (let i = 0; i < 20; i++) await page.keyboard.press('ArrowDown');
 		const left = await row(page);
 		expect(left).toMatch(/^\d+ Chapter /);
 		await page.keyboard.press('ArrowLeft');
-		await expect.poll(() => row(page)).toContain('EDIT');
+		await expect.poll(() => row(page)).toBe('SHELVES');
 
 		const columnTop = await page.evaluate(
 			() => (document.querySelector('.list-col') as HTMLElement).getBoundingClientRect().top
@@ -645,7 +671,7 @@ test('crossing back to a panel row the column clips brings it whole on screen', 
 }) => {
 	await open(page);
 	await addProse(page);
-	await padToEdit(page);
+	await padToShelves(page);
 	await page.keyboard.press('ArrowRight');
 	expect((await where(page)).col).toBe('list');
 
@@ -657,14 +683,14 @@ test('crossing back to a panel row the column clips brings it whole on screen', 
 		page,
 		'.panel-col',
 		'.panel-col a, .panel-col button',
-		'EDIT',
+		'SHELVES',
 		columnTop - 12
 	);
 	expect(placed.top, 'clipped at the column, not off the screen').toBeGreaterThan(0);
 	expect(placed.top).toBeLessThan(columnTop);
 
 	await page.keyboard.press('ArrowLeft');
-	await expect.poll(() => row(page), 'back to the row left').toContain('EDIT');
+	await expect.poll(() => row(page), 'back to the row left').toBe('SHELVES');
 	expect(await seen(page), 'the row left is drawn whole').toMatchObject({ whole: true });
 });
 
@@ -672,16 +698,16 @@ test('a sheet is a scroller too: ↑ inside it keeps the row drawn, and the page
 	page
 }) => {
 	await open(page);
-	await padToEdit(page);
-	await page.keyboard.press('Enter');
-	const sheet = page.getByRole('dialog').last();
-	await expect(sheet).toBeVisible();
+	await padToShelves(page);
+	const sheet = await openEditSheet(page);
 	await expect
 		.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]')))
 		.toBe(true);
 	const metrics = () =>
 		page.evaluate(() => {
-			const s = document.querySelector('[role="dialog"]') as HTMLElement;
+			const s = document.querySelector(
+				'[role="dialog"][aria-label="Shelves and tags"]'
+			) as HTMLElement;
 			return {
 				sheet: Math.round(s.scrollTop),
 				room: s.scrollHeight - s.clientHeight,
@@ -709,19 +735,20 @@ test('a sheet is a scroller too: ↑ inside it keeps the row drawn, and the page
 	});
 	await page.keyboard.press('Escape');
 	await expect(sheet).toBeHidden();
+	await closePanel(page);
 });
 
 test('a row the column clips at its bottom, with no bar over it, is brought whole on screen', async ({
 	page
 }) => {
 	await open(page);
-	await padToEdit(page);
+	await padToShelves(page);
 	await page.keyboard.press('ArrowRight');
 	for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowDown');
 	const left = await row(page);
 	expect(left).toMatch(/^\d+ Chapter /);
 	await page.keyboard.press('ArrowLeft');
-	await expect.poll(() => row(page)).toContain('EDIT');
+	await expect.poll(() => row(page)).toBe('SHELVES');
 
 	// A band's height is what shortens the column: below it, nothing is pinned to find.
 	await page.evaluate(() =>
@@ -745,7 +772,7 @@ test('a row the column clips at its bottom, with no bar over it, is brought whol
 /** From the screen's start into SELECT by its own button, with a row picked by OK. */
 async function selectOneRow(page: Page) {
 	await open(page);
-	await padToEdit(page);
+	await padToShelves(page);
 	await page.keyboard.press('ArrowRight');
 	// ↑ along the rows to the list's head, then → along its tools.
 	for (let i = 0; i < 12 && /^\d+ Chapter /.test((await row(page)) ?? ''); i++)
@@ -808,7 +835,7 @@ test('when SELECT ends the columns are two sections again', async ({ page }) => 
 	await expect(page.locator('.list-col')).toHaveAttribute('data-focus-section', 'list');
 
 	await page.locator('.panel-col a, .panel-col button').first().focus();
-	await padToEdit(page);
+	await padToShelves(page);
 	await page.keyboard.press('ArrowRight');
 	expect((await where(page)).col, '→ crossed into the list').toBe('list');
 	for (let i = 0; i < 80; i++) await page.keyboard.press('ArrowDown');
@@ -1168,8 +1195,10 @@ test('two failed saves: ↓ reaches the upper band first, then the lower', async
 		.focus();
 	await page.keyboard.press('Enter');
 	await expect(page.locator('.stack .band')).toHaveCount(2);
-	// → from a rating walks the rating's own cells, so the pad crosses from FAV.
-	await favOf(page).focus();
+	// → from a rating walks the rating's own cells, and → from FAV, low in the
+	// column on a TV (the block under CONTINUE), meets the two bands' cells
+	// first: the pad crosses from CONTINUE, above them.
+	await page.locator('.panel .cta').focus();
 	await page.keyboard.press('ArrowRight');
 	expect((await where(page)).col, '→ crossed into the list').toBe('list');
 	expect((await downToBand(page)).reached).toBe(true);
