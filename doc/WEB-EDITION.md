@@ -1385,9 +1385,9 @@ What a tab shows from the first byte until the app opens, and in place of the
 app when it cannot start (handoff `web-edition-start`, its Start-, Fail- and
 Takeover boards; built in card c1128). The pieces:
 
-- **`web/start.js`**: the screen's markup and CSS, the two scripts the shell
-  runs before its first paint, and the rules (where a start is, what a
-  failure was). The adapter puts the screen into `index.html`
+- **`web/start.js`**: the screen's markup and CSS (Tsumiko's included,
+  "Tsumiko" below), the two scripts the shell runs before its first paint,
+  and the rules (where a start is, what a failure was). The adapter puts the screen into `index.html`
   (`paintTheStart`, after `holdTheStart`); `boot.js` imports the rest, and
   the build bundles it into `boot.js`.
 - **`web/boot.js`** moves the screen on as each step really finishes, draws a
@@ -1520,6 +1520,84 @@ happening, COPY the text under WHAT IT SAID and send it with a report: it
 says where the start stopped, what the browser said, and which browser and
 build it was.
 
+### Tsumiko
+
+**Tsumiko (積子)** is the starting screens' own character, from handoff
+`starting-mascot` in the design repository (card c1137): the library's
+keeper, who bought every book in her stack and read none of them, and a
+tsundere about it. She is drawn flat in the system's ink, with a bookmark
+ribbon in her hair as her only colour, which takes `--accent` only once all
+four steps are done. She is an original character, nobody's lookalike; the
+handoff's `Sheet.dc.html` says what she was steered away from.
+
+**Where she shows.** In a closed block under the steps (inside `.ws-main`,
+after `.ws-fail`), on these screens and no others:
+
+| Screen                                      | Tsumiko                                   | Face and line |
+| ------------------------------------------- | ----------------------------------------- | ------------- |
+| A first visit, before the reveal (1.5 s)    | not drawn                                 |               |
+| A first visit, revealed, 0 or 1 steps done  | drawn                                     | waiting       |
+| A first visit, revealed, 2 or 3 steps done  | drawn                                     | peeking       |
+| A first visit, revealed, all 4 done         | drawn, ribbon in `--accent`               | pleased       |
+| A later visit                               | not drawn (it is never revealed)          |               |
+| Could not start: a private window           | drawn, a later visit's included           | flustered     |
+| Could not start: storage turned off         | drawn, a later visit's included           | cross         |
+| Could not start: a browser too old          | drawn, a later visit's included           | weary         |
+| Could not start: something else             | drawn, a later visit's included           | sorry         |
+| Any of these, under 520 px tall             | not drawn                                 |               |
+| The app's own screens (the reader included) | never: she leaves with the starting layer |               |
+
+A failure after the reveal shows the failure's face, not the step's: every
+step's rule carries `:not([data-failed])`. Why not on a later visit: it is
+over in a second or two, and a face seen for one second reads as a flicker,
+not a welcome. Why not under 520 px tall (a phone held sideways): her block
+would push the four steps below the fold. That rule is the last in the
+screen's CSS and `!important`, so nothing later can draw her back. She never
+replaces an instruction: on a could-not-start screen she comes after its own
+words and buttons.
+
+**How she is built.** Inline SVG and CSS in `web/start.js`, three plain
+string constants (`TSUMIKO_SVG`, `TSUMIKO_BLOCK`, `TSUMIKO_STYLE`) pasted
+from the handoff's `build/`, interpolated into `START_MARKUP` and
+`START_STYLE`. No script of hers and no file: her face and line are picked by
+CSS from the attributes the screen already sets (`data-step`,
+`data-revealed`, `data-failed`), so `drawStart`, `drawFailure`, `classify`
+and `failScreen` did not change, nothing moves or loops, and there is nothing
+for the service worker to keep. Her palette is aliases onto the system's
+tokens (`--tk-face` and the rest, on `.tk`), set again under
+`[data-theme=light]`, which the shell's first script puts on `<html>` before
+the first paint.
+
+**She ships once, in `index.html`.** The bundled `boot.js` imports only the
+rules, and drops her only because `START_MARKUP` and `START_STYLE` are built
+in calls marked `/* @__PURE__ */`: a bare template literal whose
+interpolations call something (`STEPS.map`) or name another constant is kept
+by the bundler for their sake, so her block and her CSS were in `boot.js` as
+well (the first build of this work: `grep -c TSUMIKO build-web/boot.js` gave
+1). The same rule took the steps' row markup out of `boot.js`, which had
+carried it since the screen was built. The browser spec fetches both files
+and checks it.
+
+**Her weight**, measured by the unit spec (`gzipSync`): the drawing 5,359
+bytes (budget 8 KB), and the drawing, her CSS (3,570 bytes, split one rule
+per line like the rest of the screen's) and her block's own markup (793
+bytes) 2,844 bytes gzipped together (budget 3 KB). The handoff measured
+2,811 with its CSS on one line.
+
+**English only, as built**, like the rest of the screens (they draw before
+the app's language loads; "What it does not do yet"). Her Portuguese lines,
+from the handoff's sheet, for when the screens are translated:
+
+| Line      | English                                                  | Portuguese                                                |
+| --------- | -------------------------------------------------------- | --------------------------------------------------------- |
+| `wait`    | I wasn’t waiting for you. I just happened to be here.    | Não estava te esperando. Só calhei de estar aqui.         |
+| `peek`    | Don’t stare at me. Watch the steps.                      | Não fica me olhando. Olha os passos.                      |
+| `pleased` | There. Not that I did it for you.                        | Pronto. Não que eu tenha feito por você.                  |
+| `private` | A private window? Everything I keep would be thrown out. | Janela privada? Tudo que eu guardar vai pro lixo.         |
+| `storage` | No storage, no shelves. Take it up with your browser.    | Sem armazenamento, sem estantes. Reclama com o navegador. |
+| `old`     | This browser is older than half my stack.                | Esse navegador é mais velho que metade da minha pilha.    |
+| `unknown` | That wasn’t supposed to happen. Try again. Please.       | Isso não era pra acontecer. Tenta de novo. Por favor.     |
+
 ### A private window in Chrome: not built, waiting on the owner
 
 Chrome's incognito runs the web edition, and throws the library away when the
@@ -1573,18 +1651,20 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
 
 ### Where it departs from the handoff
 
-| Where                              | Departs because                                                                                                                                                                                         |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Padding on a desktop               | The handoff's desktop board pads the label and the content 32px; the screen uses `--pad` (24px), which is what the library under it uses, so the app opens without the label moving.                    |
-| The top bar's left cell on a phone | The handoff pads it 24px and shows 積ん読; the library pads it `--pad` (16px) and hides 積ん読 on a phone, and the screen does what the library does, so the wordmark does not move when the app opens. |
-| Where the band sits                | The handoff draws the takeover band under the screen's bar. A takeover can come from any screen, so the layout draws it, and the layout's bands sit above the screen's bar (where incognito's is).      |
-| The action's name                  | "NEW SHELF" is the form action's own name in words (`newShelf`), not a label written for it, and stays English in the Portuguese app.                                                                   |
-| The site's name                    | The handoff writes tsundoku.lt; the screens say the address they are on (`location.host`).                                                                                                              |
-| COPY and COPY THE ADDRESS          | Say COPIED for 2 s after copying; the handoff draws no answer.                                                                                                                                          |
-| "Read more" buttons                | The handoff gives them no destination; they open the sections of this document above, in the public repository.                                                                                         |
-| The unknown failure's error line   | The handoff's `Error: [TEXT]`; the error is printed as the browser prints it, its name first (`TypeError: …`), so a server worker's `Error: …` is not doubled.                                          |
-| A failure's title on a desktop     | Not drawn; the tablet's 28px.                                                                                                                                                                           |
-| Wide layouts                       | The handoff's landscape board (text beside the steps, 48px apart, steps 460px) applies from 1024px wide; its desktop board (56px, 440px) where the app has its desktop layout (a fine pointer as well). |
+| Where                              | Departs because                                                                                                                                                                                                                                                                              |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Padding on a desktop               | The handoff's desktop board pads the label and the content 32px; the screen uses `--pad` (24px), which is what the library under it uses, so the app opens without the label moving.                                                                                                         |
+| The top bar's left cell on a phone | The handoff pads it 24px and shows 積ん読; the library pads it `--pad` (16px) and hides 積ん読 on a phone, and the screen does what the library does, so the wordmark does not move when the app opens.                                                                                      |
+| Where the band sits                | The handoff draws the takeover band under the screen's bar. A takeover can come from any screen, so the layout draws it, and the layout's bands sit above the screen's bar (where incognito's is).                                                                                           |
+| The action's name                  | "NEW SHELF" is the form action's own name in words (`newShelf`), not a label written for it, and stays English in the Portuguese app.                                                                                                                                                        |
+| The site's name                    | The handoff writes tsundoku.lt; the screens say the address they are on (`location.host`).                                                                                                                                                                                                   |
+| COPY and COPY THE ADDRESS          | Say COPIED for 2 s after copying; the handoff draws no answer.                                                                                                                                                                                                                               |
+| "Read more" buttons                | The handoff gives them no destination; they open the sections of this document above, in the public repository.                                                                                                                                                                              |
+| The unknown failure's error line   | The handoff's `Error: [TEXT]`; the error is printed as the browser prints it, its name first (`TypeError: …`), so a server worker's `Error: …` is not doubled.                                                                                                                               |
+| A failure's title on a desktop     | Not drawn; the tablet's 28px.                                                                                                                                                                                                                                                                |
+| Tsumiko's per-state check          | The handoff asks a unit check that each step and failure shows one face and one line. The unit runner (Node, no DOM) has no CSS engine, so that check is in the browser spec, with real CSS in both browsers; the unit spec checks her markup, her CSS's presence and order, and her weight. |
+| Tsumiko's CSS                      | Split one rule per line, like the rest of `START_STYLE`; no value changed. 3,570 bytes rather than the handoff's 3,526, 2,844 gzipped with the rest of her rather than 2,811.                                                                                                                |
+| Wide layouts                       | The handoff's landscape board (text beside the steps, 48px apart, steps 460px) applies from 1024px wide; its desktop board (56px, 440px) where the app has its desktop layout (a fine pointer as well).                                                                                      |
 
 ### What it does not do yet
 
@@ -1624,7 +1704,8 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   rules (`web/start.js`): where a start is and what it carries over a
   reload, what the screen says at each step (drawn on stand-in elements,
   from the function's own text as the shell inlines it), what each failure
-  was, the could-not-start screens' words, the shell's painting. `tests/web/takeover.spec.ts`: a lost write's answer, and
+  was, the could-not-start screens' words, the shell's painting, and
+  Tsumiko's markup, CSS and weight. `tests/web/takeover.spec.ts`: a lost write's answer, and
   the band's words for it.
 - **`yarn run test:web`**: the web build in Chromium and Firefox
   (`playwright.web.config.ts`, specs in `web/tests/`). It builds `build-web/`
@@ -1638,8 +1719,11 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   wordmark moving (desktop and phone), the screen's measurements, each
   failure it can force (no service workers, no Web Locks, storage refused by
   the page or by the server worker's pool, a missing part found by the
-  server worker, anything else), and a write lost
-  in a takeover. `web/tests/folder.e2e.ts` reads a folder of the reader's own
+  server worker, anything else), Tsumiko (one face and one line per step and
+  per failure, her line on each real failure, not before the reveal nor on a
+  later visit nor under 520 px tall, both themes and the ribbon, and that she
+  is in the served `index.html` and not in `boot.js`), and a write
+  lost in a takeover. `web/tests/folder.e2e.ts` reads a folder of the reader's own
   ([`WEB-FOLDER.md`](WEB-FOLDER.md), "Testing"), and `web/tests/cloud.e2e.ts`
   the reader's cloud storage, every service stood in for
   ([`WEB-CLOUD.md`](WEB-CLOUD.md), "Testing"). doc/TESTING.md, "The web
