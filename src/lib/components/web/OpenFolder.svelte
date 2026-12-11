@@ -202,18 +202,21 @@
 	.failed {
 		color: var(--text-1);
 	}
+	/* Inside GET STARTED's step: a block, framed, with a hairline between rows. */
 	.holds {
 		list-style: none;
 		margin: 0;
 		padding: 0;
-		border-top: var(--hairline);
+		border: var(--hairline);
 	}
 	.holds li {
 		display: flex;
 		justify-content: space-between;
 		gap: 12px;
-		padding: 6px 0;
-		border-bottom: var(--hairline);
+		padding: 6px 12px;
+	}
+	.holds li + li {
+		border-top: var(--hairline);
 	}
 	.holds li.not span:first-child {
 		color: var(--text-2);

@@ -55,17 +55,21 @@
 		text-transform: uppercase;
 		letter-spacing: var(--tracking-label);
 	}
+	/* Inside the sheet's padding: a block, framed, with a hairline between rows. */
 	ul {
 		list-style: none;
 		margin: 0;
 		padding: 0;
+		border: var(--hairline);
 	}
 	li {
 		display: flex;
 		justify-content: space-between;
 		gap: 12px;
-		padding: 8px 0;
-		border-bottom: var(--hairline);
+		padding: 8px 12px;
+	}
+	li + li {
+		border-top: var(--hairline);
 	}
 	.p {
 		overflow-wrap: anywhere;
