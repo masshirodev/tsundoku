@@ -93,6 +93,87 @@ test('the block under CONTINUE is the TV’s alone, and the slider above it ever
 	expect(s.y + s.height).toBeLessThanOrEqual(cta.y + 1);
 });
 
+/*
+ * The block's board measurements (TV-Series, the `acts` grid at 338): hand-set
+ * in the mock, so hand-written here, beside the generated frame
+ * (doc/TESTING.md, "Regenerating the frame spec"). 16px under CONTINUE, the
+ * column's 352, closed by the hairline on 1px rules, 56px cells, RATING two
+ * columns and FAV one; MORE at the bar's right end. FAV's accent when on is
+ * tv-series.e2e.ts' FAV case, which turns it on and back on its own series.
+ */
+test('TV-Series: the block’s box under CONTINUE, and MORE in the bar', async ({ page }, info) => {
+	test.skip(info.project.name !== 'tv', 'the TV’s board');
+	await page.goto('/?sort=title');
+	await page.locator('.grid .tile', { hasText: 'Tower of God' }).click();
+	await page.waitForURL(/\/series\/\d+/);
+	await expect(page.getByRole('heading', { name: 'Tower of God' })).toBeVisible();
+	await screenSettled(page);
+	const got = await page.evaluate(() => {
+		const r = (sel: string) => document.querySelector(sel)!.getBoundingClientRect().toJSON();
+		const probe = document.createElement('i');
+		probe.style.color = 'var(--line-1)';
+		document.body.appendChild(probe);
+		const line1 = getComputedStyle(probe).color;
+		probe.remove();
+		const block = document.querySelector('.panel .tv-block')!;
+		const cs = getComputedStyle(block);
+		return {
+			line1,
+			cta: r('.panel .cta'),
+			block: r('.panel .tv-block'),
+			border: ['top', 'right', 'bottom', 'left'].map((side) => [
+				cs.getPropertyValue(`border-${side}-width`),
+				cs.getPropertyValue(`border-${side}-style`),
+				cs.getPropertyValue(`border-${side}-color`)
+			]),
+			gap: [cs.rowGap, cs.columnGap],
+			ground: cs.backgroundColor,
+			columns: cs.gridTemplateColumns.split(' ').length,
+			rate: r('.panel .tv-block .tb-rate'),
+			fav: r('.panel .tv-block .rs .fav'),
+			cells: [...document.querySelectorAll('.panel .tv-block .tb')].map((n) =>
+				n.getBoundingClientRect().toJSON()
+			),
+			font: getComputedStyle(document.querySelector('.panel .tv-block .tb')!).font,
+			control: getComputedStyle(document.documentElement).getPropertyValue('--type-control'),
+			bar: r('header[aria-label="Series"]'),
+			more: r('header[aria-label="Series"] [data-more]')
+		};
+	});
+	// 16px under CONTINUE, the column's width.
+	expect(got.block.top).toBeCloseTo(got.cta.bottom + 16, 0);
+	expect(got.block.width).toBe(352);
+	expect(Math.round(got.block.left)).toBe(Math.round(got.cta.left));
+	// Closed by the hairline, its cells on 1px rules of the same line.
+	for (const [width, style, color] of got.border) {
+		expect(width).toBe('1px');
+		expect(style).toBe('solid');
+		expect(color).toBe(got.line1);
+	}
+	expect(got.gap).toEqual(['1px', '1px']);
+	expect(got.ground).toBe(got.line1);
+	expect(got.columns).toBe(3);
+	// Two rows of 56px cells, the second 1px under the first, and the box ends with them.
+	expect(got.rate.height).toBe(56);
+	expect(got.cells.map((c) => c.height)).toEqual([56, 56, 56]);
+	for (const c of got.cells) expect(c.top).toBeCloseTo(got.rate.bottom + 1, 0);
+	expect(got.block.height).toBeCloseTo(1 + 56 + 1 + 56 + 1, 0);
+	// Three equal columns inside the hairline: (352 - 2 - 2) / 3.
+	for (const c of got.cells) expect(c.width).toBeCloseTo(116, 0);
+	// RATING spans the first two columns, FAV the third.
+	expect(got.rate.left).toBeCloseTo(got.cells[0].left, 0);
+	expect(got.fav.left).toBeCloseTo(got.cells[2].left, 0);
+	expect(got.fav.width).toBeCloseTo(got.cells[2].width, 0);
+	// RATING is two columns and the rule between them; FAV starts one rule past it.
+	expect(got.fav.left - got.rate.left).toBeCloseTo(got.cells[1].right - got.cells[0].left + 1, 0);
+	// The cells' type is the TV's control size.
+	expect(got.font).toContain('17px');
+	expect(got.control).toContain('17px');
+	// MORE: the bar's last cell, its height, at its right end.
+	expect(got.more.height).toBeCloseTo(got.bar.height - 1, 0);
+	expect(Math.round(got.more.right)).toBe(Math.round(got.bar.right));
+});
+
 test('ABOUT and TAGS stand above the other rows, where the fold is not in the way', async ({
 	page
 }, info) => {

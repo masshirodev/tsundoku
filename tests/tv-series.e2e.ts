@@ -224,11 +224,34 @@ test('FAV toggles from the block and reads FAV ✓, and back', async ({ page }) 
 	// Each press posts; the next waits for its answer, so a reload never cuts one off.
 	const saved = () =>
 		page.waitForResponse((r) => r.url().endsWith('?/favourite') && r.request().method() === 'POST');
+	// On, FAV is the block's accent cell (TV-Series' `acts`: --accent on --on-accent).
+	const tokens = await page.evaluate(() => {
+		const probe = document.createElement('i');
+		document.body.appendChild(probe);
+		probe.style.color = 'var(--accent)';
+		const accent = getComputedStyle(probe).color;
+		probe.style.color = 'var(--on-accent)';
+		const on = getComputedStyle(probe).color;
+		probe.remove();
+		return { accent, on };
+	});
+	const looks = () =>
+		fav.evaluate((n) => ({
+			bg: getComputedStyle(n).backgroundColor,
+			fg: getComputedStyle(n).color
+		}));
+	const accented = async (on: boolean) => {
+		const l = await looks();
+		if (on) expect(l).toEqual({ bg: tokens.accent, fg: tokens.on });
+		else expect(l.bg).not.toBe(tokens.accent);
+	};
+	await accented(was);
 	await fav.focus();
 	let answer = saved();
 	await page.keyboard.press('Enter');
 	await expect(fav).toHaveText(words(!was));
 	await expect(fav).toHaveAttribute('aria-pressed', String(!was));
+	await accented(!was);
 	expect(await fav.evaluate((n) => n === document.activeElement)).toBe(true);
 	expect((await answer).ok()).toBe(true);
 	// Stored: a reload reads it back. Then put back, and read back again.

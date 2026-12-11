@@ -149,23 +149,87 @@ pressed ([`ANDROID.md`](ANDROID.md), "Handing the app an address").
   pointer's tap on a band cell (or a script's click) is what leaves a tile
   holding the mark while the navigation it starts outlines the grid, so the
   case is reachable by a finger, not by a remote.
-- **The series screen.** The metadata is a 352 px column at the left, with
-  ▶ CONTINUE 64 px tall and focused on arrival; the chapter or episode list
-  sits 32 px beside it with 56 px rows and its scrub rail (56 px of a 480 px
-  column). RATING keeps ← →: `data-focus-adjust` tells the focus layer
-  (`src/lib/focus/dom.ts`) that a left or right moves its value by half a bar
-  and ↑ ↓ leave. The actions are `SeriesPanel`'s ruled rows in its own order
-  (identity, the blocky rating slider with FAV, CONTINUE, then the DOWNLOAD,
-  direction, SHELVES, TAGS, LINK, ABOUT and FILE rows), with the rows a visit
-  rarely touches folded behind DETAILS, as on a phone
-  ([`SERIES.md`](SERIES.md), "DETAILS"). The rows take the narrow column's
-  layout on a TV, cells dropped under their row in equal columns, as on the
-  phone and in the 440 px desktop column, and pad 16 px, not the screen's 48:
-  at 960 wide the TV meets neither narrow width, and the tablet's full-width
-  rows would run out of the column and over ▶ CONTINUE
-  (`tests/tv-series.e2e.ts`, "fits its 352px column"). LISTS: ↑ ↓ move a line
-  at a time, ← → between a line's cells; a line drops its meta on the TV (one
-  OK away, in EDIT), and two cells drop under the line in equal columns.
+- **The series screen** (`TV-Series.dc.html`). The metadata is a 352 px
+  column at the left: the identity (a 96 px cover, a 22 px title, the meta
+  and the rating as the tiles' five read-only bars, `RatingBars`), then
+  ▶ CONTINUE, 64 px tall and focused on arrival, then **the block**, one
+  closed box 16 px under it: RATING | FAV, then SHELVES | DOWNLOAD | FOLLOW,
+  three columns of 56 px cells on 1 px rules (`border: var(--hairline)`,
+  `--type-control`), RATING two columns wide and FAV one, FAV on in the
+  accent. Under the block stand only what is not a setting: the WORK row, the
+  bands and HIGHLIGHTS. The chapter or episode list sits 32 px beside the
+  column with 56 px rows and its scrub rail (56 px of a 480 px column).
+  - **RATING** is a second `RatingSlider` mount with FAV at its end, drawn
+    on a TV only; the slider above CONTINUE is the other devices' and hidden
+    here (two markups, as DETAILS' groups are: the DOM's order is each
+    screen's). It keeps ← →: `data-focus-adjust` tells the focus layer
+    (`src/lib/focus/dom.ts`) that a left or right moves its value by half a
+    bar, saved as it changes, and ↑ ↓ leave. ↓ from CONTINUE lands on it
+    (CONTINUE's `data-focus-down`), not on FAV, which is wider than a half.
+    Its words (RATING, UNRATED, NOT SAVED and the value) are drawn by CSS,
+    so the hidden copy on the other devices never doubles the slider's text.
+  - **SHELVES, DOWNLOAD and FOLLOW** each open a 420 px panel holding the
+    row the other devices draw, from the same snippet: SHELVES' row with
+    EDIT; the DOWNLOAD row with its `?`, its cells and forms; and FOLLOW,
+    that row's state line with its FOLLOW or FOLLOWING ✓ cell. The cell
+    reads `FOLLOW ✓` while the series is followed. A series with no
+    DOWNLOAD row (an import with no source), or no FOLLOW on it (a film), or
+    still in outline, draws the cell dim and inert, never missing. FIRST
+    READ's ring sits on the block's DOWNLOAD ([`ONBOARDING.md`](ONBOARDING.md)).
+    The panels sit outside the column's `.panel`, so they keep the screen's
+    48 px right margin, and their rows pad 16 px as the column's do.
+  - **MORE**, at the bar's right end (`← LIBRARY | title | MORE`), opens a
+    420 px panel with every other row, in the fold's order: ABOUT first,
+    then LANGUAGE, KIND, DIRECTION or LAYOUT, OCR and WORDS, SCANLATOR,
+    LISTS (and SEASONS), COVER, SOURCE, TAGS, EDITIONS, FILE or FOLDED with
+    RENAME's field ([`SERIES.md`](SERIES.md), "DETAILS"). On a TV there is
+    no DETAILS line: MORE is the one way to them. It opens closed after
+    every load (a sheet is never remembered; DETAILS' key stays the phone's).
+    It carries what the folded line told: while something needs the user
+    (DETAILS' marks: a send that failed, a list not linked, a source not
+    answering) an 8 px ink square stands before the word and its name is
+    `MORE · <the state>`, and running work (a download, OCR) draws 3 px of
+    accent along its foot. The quiet state (FOLLOWING, the direction, what
+    was sent) is not on it; the rows say it. The outline's bar draws MORE
+    dim.
+  - **A sheet from a panel's row** (DOWNLOAD's `?`, EDIT, a tag, LISTS'
+    EDIT, UNFOLD, HIDE, DELETE) opens over the panel. Every `Sheet` closes on
+    Escape from the window, so the panel lets the BACK meant for the sheet
+    over it pass, and closes on the next: BACK walks back out one sheet at a
+    time, to the row inside the panel, then to the cell or MORE.
+  - **The pad's walk** (measured at 960×540). CONTINUE has the focus on
+    arrival; ↓ is RATING, ↓ again the block's SHELVES (DOWNLOAD and FOLLOW
+    when they are not dim); → from CONTINUE or the block is the list. ↑ from
+    CONTINUE is `← LIBRARY`, and → from there is MORE. From the list, ↑ off
+    its first row walks its head (a fold of read chapters, then the head's
+    cells), and ↑ from the head is MORE, above it at the bar's right. BACK
+    from MORE's panel puts the focus back on MORE. Inside the panel the
+    geometry decides, as in the column: ↓ from a row's left cell goes to the
+    next row with a cell under it (from LISTS' FIND past a TAGS row whose
+    only stop is EDIT, on the right, to FILE's RENAME), and → then ↓ reach
+    the right-hand ones.
+  - The rows take the narrow column's layout on a TV, in the column and in
+    the panels: cells dropped under their row in equal columns, as on the
+    phone and in the 440 px desktop column, and pad 16 px, not the screen's
+    48 (at 960 wide the TV meets neither narrow width, and the tablet's
+    full-width rows would run out of the column; `tests/tv-series.e2e.ts`,
+    "fits its 352px"). LISTS: ↑ ↓ move a line at a time, ← → between a
+    line's cells; a line drops its meta on the TV (one OK away, in EDIT),
+    and two cells drop under the line in equal columns.
+- **Departures from the handoff** (`TV-Series.dc.html`), each a choice made
+  building it:
+  - The hint line under the block (`→ THE LIST · ↓ RATING, FAV, SHELVES ·
+BACK · LIBRARY`, and RATING's `← → ONE HALF-BAR · OK OR BACK DONE`) is
+    not drawn: no series screen draws one, and the focus line that would
+    carry it is the library's.
+  - RATING's cell is the slider (its label, the value, the ten halves), not
+    the board's `RATING · 9 →` readout over read-only bars: the same keys
+    (← → by half a bar, ↑ ↓ out), with no edit mode to enter or leave.
+  - The column is a little lower than the board's: CONTINUE at 271, not 258,
+    since the identity keeps its 16 px padding under the bars (its content
+    ends at 239, inside the board's 100–258), and the block at 351–466.
+  - The FOLLOW cell reads `FOLLOW ✓` when followed, as FAV does, in ink: the
+    accent stays CONTINUE's and FAV's.
 - **Panels.** Every `Sheet` is a 420 px panel from the right, full height,
   with the strong rule on its left edge; the screen it opened over stays in
   view at the left. The scrim still dims the whole screen, as the sheet
@@ -486,9 +550,22 @@ the TV.
   `reader-layout`'s device tables have a `tv` row; `tests/tv-screens`,
   `tv-reader` and `tv-series` cover the focus line, the panel, search, reveal,
   spreads and the rating keys.
+- The series screen's block and MORE: `tests/tv-series.e2e.ts` (the block
+  under CONTINUE, RATING's ← → from it, FAV, each panel at 420 px and BACK
+  onto its cell, a sheet over a panel, every row inside its column and inside
+  MORE's panel), `tests/tv-series-more.e2e.ts` (MORE in the bar, no DETAILS,
+  its panel's order, a row worked from the pad, the walk to MORE, a reload),
+  `tests/tv-series-lists.e2e.ts` (MORE's mark and name), and
+  `tests/series-layout.e2e.ts`' `tv` case (the block's board measurements:
+  16 px under CONTINUE, 352 wide, the hairline, 56 px cells, RATING two
+  columns and FAV one, FAV's accent, MORE in the bar). `tv-move`, `tv-tags`
+  and `tv-series-sections` reach SOURCE, a tag and the column through MORE.
 - `tests/tv-library-frame.e2e.ts` and `tests/tv-series-frame.e2e.ts` are
   generated frame specs ([`TESTING.md`](TESTING.md), "Regenerating the frame
-  spec"). Their one hand-edit is the import: `./fixtures`, whose `page.goto`
+  spec"). `tv-series-frame` still pins the body, the identity, the names and
+  CONTINUE: regenerating it from `TV-Series.dc.html` against the block waits
+  on the generator writing `./fixtures` (c542), and until then the block's
+  measurements are hand-written in `series-layout`. Their one hand-edit is the import: `./fixtures`, whose `page.goto`
   waits for hydration. With `@playwright/test`'s own `test` they clicked
   server-rendered tiles before SvelteKit had answered, and one of them failed
   about every third run of the `tv` project. Regenerating reverts it; the

@@ -26,10 +26,16 @@ sheet.
   DOWNLOAD's REFRESH and FOLLOW, then the bands, direction, shelves, and the
   FILE row with RENAME and HIDE, as far from CONTINUE as it can be. LISTS and
   COVER sit under SHELVES, and SOURCE after them ([`MOVE.md`](MOVE.md)).
-- **On a phone and a TV** the rows a visit rarely touches fold behind DETAILS
+- **On a phone** the rows a visit rarely touches fold behind DETAILS
   ("DETAILS", below): SHELVES and ABOUT stay above it, so the order there is
   identity, RATING, CONTINUE, the WORK row and the bands, SHELVES, ABOUT,
   DETAILS, then the list.
+- **On a TV** the column is identity (the rating as read-only bars),
+  CONTINUE, then the block (RATING | FAV, SHELVES | DOWNLOAD | FOLLOW), and
+  under it only what is not a setting: the WORK row, the bands and
+  HIGHLIGHTS. SHELVES, DOWNLOAD and FOLLOW open their rows in panels; every
+  other row, ABOUT first, is in MORE's panel, from the header. There is no
+  DETAILS line on a TV ([`TV.md`](TV.md), "The series screen").
 - **On a phone, `#` and SELECT stay in the list header**, and only the sort cell
   is dropped. The count shortens to the total so it isn't cut mid-word.
 
@@ -234,9 +240,9 @@ links, MOVE and TAKE OUT) and in [`WORKS.md`](WORKS.md)'s flow.
     (`?tag=x` and `?tag=tag%3Ax`). Each link is built from its stored tag, in
     `tagGroups`' order, never looked up by its value, which would find the
     first for both and link both to `?tag=x`.
-  - On a TV the pad reaches the values (↓ to the row meets its EDIT, ← into
-    them), OK opens the sheet on its first row, and BACK closes it onto the
-    tag.
+  - On a TV TAGS is in MORE's panel: the pad reaches the values there (↓ to
+    the row meets its EDIT, ← into them), OK opens the sheet over the panel
+    on its first row, and BACK closes it onto the tag.
 - **SOURCE sits after LISTS and COVER**, before EDITIONS and FILE (and, in the
   fold, before TAGS), on every series whose chapters or episodes come from a
   Mihon or Aniyomi source: MOVE → to another source, and for 30 days after a
@@ -442,8 +448,9 @@ is a browser's stand-in and does not run on a phone.
 
 ## DETAILS
 
-On a phone and a TV the settings-like rows of the panel fold behind one line,
-so the chapter list is not pushed below every row.
+On a phone the settings-like rows of the panel fold behind one line, so the
+chapter list is not pushed below every row. A TV has MORE instead ("On the
+TV", below).
 
 - **What stays above:** identity, RATING and FAV, ▶ CONTINUE, the WORK row and
   every band (NO VIDEO, MIGHT BE ONE SERIES, MIGHT CONTINUE <WORK>, SAME BOOK
@@ -452,11 +459,15 @@ so the chapter list is not pushed below every row.
   (with REFRESH and FOLLOW), LANGUAGE, DIRECTION or LAYOUT, OCR and WORDS,
   SCANLATOR, LISTS, COVER, SOURCE, TAGS, EDITIONS, FILE (or FOLDED) and
   RENAME's field. One fold, not one per group, and CONTINUE stays at the top.
-- **Where:** the phone (`max-width: 599px`) and the TV (`(pointer: none) and
-(min-width: 900px)`), by CSS media queries alone. The tablet in either
-  orientation and the desktop do not fold: the fold is for the phone (and
-  the TV, which keeps its own), the owner's decision, and a tablet in
-  portrait stays unfolded, with ABOUT and TAGS at the top ("Limits").
+- **Where:** the phone (`max-width: 599px`), by CSS media queries alone.
+  The tablet in either orientation and the desktop do not fold: the fold is
+  for the phone, the owner's decision, and a tablet in portrait stays
+  unfolded, with ABOUT and TAGS at the top ("Limits"). The TV (`(pointer:
+none) and (min-width: 900px)`) does not fold either: it shares the fold's
+  order for what stays in its column (the bands and HIGHLIGHTS) and hides
+  the line and every row in place, which MORE's panel draws instead, from
+  the same snippets (`o3Rows`, `o5Rows`, `o7Rows`, `aboutGroup`,
+  `tagsGroup`; LISTS' EDIT sheet is mounted once, for both).
 - **Two markups.** Where nothing folds the DOM's order is the screen's:
   DOWNLOAD, ABOUT, TAGS, the bands, LANGUAGE to SCANLATOR, SHELVES, LISTS to
   SOURCE, EDITIONS and FILE. Where the fold applies, the bands, SHELVES and
@@ -516,32 +527,35 @@ so the chapter list is not pushed below every row.
   runs, a frame later. **Without script** a `<noscript>` rule shows every
   row and no line, since nothing could open it.
 - **ABOUT** clamps to three lines with MORE ↓ / LESS ↑ on a phone (two
-  elsewhere, and two on the TV), never remembered. On a touch screen its MORE
-  is a 44px hit target, as TAGS' is. On the TV its MORE is one
-  more stop. A source's synopsis often ends in its tracker links
+  elsewhere, and two on the TV, in MORE's panel), never remembered. On a
+  touch screen its MORE is a 44px hit target, as TAGS' is. On the TV its
+  MORE ↓ is one more stop, the first in the header MORE's panel. A source's synopsis often ends in its tracker links
   (`- [MangaUpdates](https://www.mangaupdates.com/series/…)`), whose addresses
   hold no break narrow enough for a phone's column, so ABOUT breaks a word
   anywhere rather than widen the page; the sample synopsis ends that way
   (`src/lib/server/fixtures.ts`).
-- **On the TV** DETAILS is one stop; OK opens or closes it in place and the
-  focus stays on it; ↓ goes into the first opened row. Folded, nothing under
-  it is a stop (a row with no box is not one), and → is the list beside the
-  column. Its text is a size up (state 14, names 12, the cell 14 with 18px
-  sides), the cell reads `OK · SHOW ↓`, and the names are cut to four and a
-  count (`DIRECTION · LISTS · COVER · TAGS · 1 MORE`). The rest of the TV
-  column keeps its own measurements (a 96px cover, a 22px title, a 116px label
-  column); `tests/tv-series-frame.e2e.ts` pins them.
+- **On the TV** there is no DETAILS: the block under CONTINUE holds RATING,
+  FAV, SHELVES, DOWNLOAD and FOLLOW, and MORE in the header opens every other
+  row in a 420px panel, ABOUT first, then the fold's order (LANGUAGE to FILE
+  and RENAME's field). MORE opens closed after every load: a sheet is not
+  remembered, and `DETAILS_KEY` stays the phone's. It carries the folded
+  line's marks and running work, not its quiet state ([`TV.md`](TV.md),
+  "The series screen", which has the block, the panels, MORE's mark and the
+  pad's walk). The rest of the TV column keeps its own measurements (a 96px
+  cover, a 22px title, a 116px label column); `tests/tv-series-frame.e2e.ts`
+  and `tests/series-layout.e2e.ts` pin them.
 - **FIRST READ's ring** on DOWNLOAD ([`ONBOARDING.md`](ONBOARDING.md)) sits on
   the DETAILS line while the fold is closed, the way in, since the fold never
-  opens itself.
+  opens itself. On a TV it sits on the block's DOWNLOAD.
 
 Specs: `tests/series-lists.spec.ts` (the marks over `listsRow`'s real output,
 the line, the names, the key), `tests/series-details.e2e.ts` (the phone, and
 the order where nothing folds; "what the folded line draws for the rows
 inside" draws running work's 3px bar and FIRST READ's ring moving from the
 line to DOWNLOAD, on a world of its own with an engine and GET STARTED's 07
-still to do), `tests/tv-series-details.e2e.ts` (the TV
-stop) and `tests/series-phone-frame.e2e.ts` (ABOUT's body and the line's text
+still to do), `tests/tv-series-more.e2e.ts` (the TV's
+MORE in place of the line: no DETAILS, the panel's order, a row worked from the
+pad, a reload), `tests/tv-series-lists.e2e.ts` (MORE's mark and name) and `tests/series-phone-frame.e2e.ts` (ABOUT's body and the line's text
 at 390).
 
 ## FILE and RENAME
@@ -622,7 +636,8 @@ manga's `6 PAGES`, an anime's `4 CLIPS`. It opens `/highlights?series=<id>`,
 the series' highlights in reading order. The feature is
 [`HIGHLIGHTS.md`](HIGHLIGHTS.md).
 
-- **Where:** after ABOUT and above the DETAILS fold on the phone and the TV,
+- **Where:** after ABOUT and above the DETAILS fold on the phone (on the TV,
+  under the block, ABOUT being MORE's),
   because highlights are the reader's own, like ABOUT and SHELVES, and a line
   folded away would never be found; after LISTS on the tablet and the desktop.
   The two places want different neighbours, and the screen places rows by
@@ -1010,9 +1025,14 @@ hands it to this screen (`ondone`) for the band and its UNDO. A refused UNDO
   image reader ([`READER.md`](READER.md)), and a novel's the text reader
   ([`TEXT-READER.md`](TEXT-READER.md)).
 - **The tablet in portrait does not fold behind DETAILS, by the owner's
-  decision**: the fold is for the phone, and the TV keeps its own. A tablet in
-  portrait has the room to stand every row, so it stays unfolded, with ABOUT
-  and TAGS at the top under REFRESH and FOLLOW.
+  decision**: the fold is for the phone. A tablet in portrait has the room to
+  stand every row, so it stays unfolded, with ABOUT and TAGS at the top under
+  REFRESH and FOLLOW. The TV keeps its own: the block under CONTINUE and MORE
+  in the header (TV-Series), not the fold.
+- **A TV without script** hides MORE (nothing could open it) and draws the
+  rows in place, as the phone does without script; ABOUT and SHELVES' row,
+  whose TV copies are the panels', are not drawn there, and the block's
+  SHELVES, DOWNLOAD and FOLLOW open nothing. The TV app always runs script.
 - **A download that failed is not a DETAILS mark.** The rows already say
   FAILED; a series with failed chapters folds quiet.
 - **A film's screen fetches nothing more from TMDB than the link holds**: no
