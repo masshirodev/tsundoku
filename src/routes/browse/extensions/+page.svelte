@@ -1360,11 +1360,11 @@
 		cursor: default;
 	}
 	/* The press layer marks the button; the whole cell shows it, as SELECT does. */
-	.check:has(button[data-pressed]) {
+	.check:has(:global(button[data-pressed])) {
 		background-color: var(--surface-inverse);
 		color: var(--text-inverse);
 	}
-	.check:has(button[data-pressed]) .top {
+	.check:has(:global(button[data-pressed])) .top {
 		color: inherit;
 	}
 	/* The ring goes round the cell it now answers for, inset as SELECT's. */

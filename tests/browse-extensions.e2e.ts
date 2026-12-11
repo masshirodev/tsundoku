@@ -195,7 +195,13 @@ test('a repository is added, an extension installed, updated, taken back and rem
 	const cell = page.locator('form.check');
 	const top = (await cell.locator('.top').boundingBox())!;
 	const box = (await cell.boundingBox())!;
-	await cell.click({ position: { x: 4, y: top.y - box.y + top.height / 2 } });
+	const ground = () => cell.evaluate((el) => getComputedStyle(el).backgroundColor);
+	const resting = await ground();
+	await page.mouse.move(box.x + 4, top.y + top.height / 2);
+	await page.mouse.down();
+	// The press shows on the cell, not only on the words.
+	await expect.poll(ground).not.toBe(resting);
+	await page.mouse.up();
 	await expect(page.locator('.label', { hasText: 'UPDATES' })).toContainText('UPDATE ALL 1');
 	await expect(row('Webtoons.com')).toContainText('1.6.2 → 1.6.3');
 	await row('Webtoons.com').getByRole('button', { name: 'UPDATE' }).click();
