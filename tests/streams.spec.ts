@@ -3,6 +3,8 @@ import {
 	chaptersOf,
 	headersOf,
 	heightOf,
+	hostFailure,
+	isPage,
 	LANGS,
 	LANG_ROW_MAX,
 	langCode,
@@ -450,5 +452,75 @@ describe('a track’s language: one short code, the name in full beside it', () 
 		const id = langRow(dup, ['ID', 'EN']);
 		expect(id.shown).toEqual(['EN', 'ID']);
 		expect(id.more).toBe(dup.length - 2);
+	});
+});
+
+describe('a host that turned a stream away', () => {
+	const PAGE = '<!DOCTYPE html><html><body>Not here</body></html>';
+	const answer = (a: Partial<Parameters<typeof hostFailure>[0]>) =>
+		hostFailure({
+			status: 200,
+			url: 'https://host.example/v/1.mkv',
+			redirected: false,
+			type: 'video/x-matroska',
+			head: '',
+			...a
+		});
+
+	it('refused it with any 4xx but a 429', () => {
+		for (const status of [400, 401, 403, 404, 410, 416, 451])
+			expect(answer({ status }), String(status)).toBe('refused');
+	});
+
+	it('is over its limit on a 429, or where a redirect ends on a quota or error page', () => {
+		expect(answer({ status: 429 })).toBe('limit');
+		const ends = (url: string, o: object = {}) =>
+			answer({ url, redirected: true, type: 'text/html', head: PAGE, ...o });
+		for (const url of [
+			'https://host.example/404?msg=Quota exceeded for metric Requests per minute',
+			'https://host.example/404',
+			'https://host.example/error.html',
+			'https://host.example/errors/',
+			'https://host.example/sorry?reason=rate-limit',
+			'https://host.example/download_quota_exceeded'
+		]) {
+			expect(ends(url), url).toBe('limit');
+			// The page may answer 404 itself rather than 200.
+			expect(ends(url, { status: 404 }), `404 ${url}`).toBe('limit');
+		}
+		// The address says nothing, and the page does.
+		expect(ends('https://host.example/sorry', { head: `${PAGE}Too many requests` })).toBe('limit');
+	});
+
+	it('is not called over its limit for an address a redirect merely passes through', () => {
+		const at = (url: string) => answer({ status: 403, url, redirected: true });
+		// A signed address that expired, an id that reads 404, a page size.
+		expect(at('https://cdn.example/v/1.mkv?expire=1&ratebypass=yes')).toBe('refused');
+		expect(at('https://cdn.example/show/404/ep1.mkv')).toBe('refused');
+		expect(at('https://cdn.example/unlimited/v.mkv?limit=20')).toBe('refused');
+		// No redirect: its own 404 is a refusal, whatever the address says.
+		expect(answer({ status: 404, url: 'https://host.example/404' })).toBe('refused');
+	});
+
+	it('sent a page where a video should be, by its type and its first bytes together', () => {
+		expect(answer({ type: 'text/html; charset=utf-8', head: PAGE })).toBe('not-video');
+		expect(answer({ type: 'text/html', head: '\n\t <HTML lang="en">' })).toBe('not-video');
+		// A segment dressed as a page plays; so does a video nobody looked into.
+		expect(answer({ type: 'text/html', head: 'G@\u0011\u0010' })).toBeNull();
+		expect(answer({ type: 'video/mp4', head: PAGE })).toBeNull();
+	});
+
+	it('said nothing about the video with a 5xx, or with the video itself, redirected or not', () => {
+		for (const status of [500, 502, 503, 504]) expect(answer({ status })).toBeNull();
+		expect(answer({ status: 206 })).toBeNull();
+		expect(answer({ redirected: true, url: 'https://cdn.example/quota/v.mkv' })).toBeNull();
+		expect(answer({ status: 503, redirected: true, url: 'https://host.example/404' })).toBeNull();
+	});
+
+	it('is read past a byte-order mark, and not from a word that only starts as a tag', () => {
+		expect(isPage('\uFEFF<!doctype html>')).toBe(true);
+		expect(isPage('<html>')).toBe(true);
+		expect(isPage('<htmlish>')).toBe(false);
+		expect(isPage('<?xml version="1.0"?><MPD>')).toBe(false);
 	});
 });

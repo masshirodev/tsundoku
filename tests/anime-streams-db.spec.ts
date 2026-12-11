@@ -17,6 +17,51 @@ let server: Server;
 // What the engine itself hands out: its loopback address, inside its container.
 const ENGINE_SELF = 'http://127.0.0.1:34567';
 
+/**
+ * Hosts that turn a video away, by the last part of the address, each as a
+ * real one was seen to or may: the engine's proxy and the site both answer
+ * from here, so both ways a stream is fetched meet the same hosts.
+ */
+const PAGE = '<!DOCTYPE html><html><body>Not here</body></html>';
+const SEGMENT = Buffer.concat([Buffer.from([0x47, 0x40, 0x11, 0x10]), Buffer.alloc(5000, 7)]);
+const HOSTS: Record<
+	string,
+	{ status: number; headers?: Record<string, string>; body?: string | Buffer }
+> = {
+	'400.mkv': { status: 400, body: 'Bad Request' },
+	'429.mkv': { status: 429, body: 'slow down' },
+	'500.mkv': { status: 500, body: 'oops' },
+	// The host's own quota, spent: a redirect to a page that answers 200, or 404.
+	'quota.mkv': { status: 301, headers: { location: '404?msg=Quota+exceeded' } },
+	'404': { status: 200, headers: { 'content-type': 'text/html' }, body: PAGE },
+	'gone.mkv': { status: 302, headers: { location: 'error' } },
+	error: { status: 404, headers: { 'content-type': 'text/html' }, body: PAGE },
+	'page.mkv': { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body: PAGE },
+	'ok.mkv': {
+		status: 206,
+		headers: { 'content-type': 'video/x-matroska', 'content-range': 'bytes 0-3/4' },
+		body: Buffer.from([1, 2, 3, 4])
+	},
+	// A segment dressed as a page, as some hosts do: it plays.
+	'dressed.ts': { status: 200, headers: { 'content-type': 'text/html' }, body: SEGMENT },
+	'list.m3u8': {
+		status: 200,
+		headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+		body: ['#EXTM3U', '#EXTINF:6,', '400.mkv', '#EXTINF:6,', 'ok.mkv', '#EXT-X-ENDLIST'].join('\n')
+	},
+	'top.m3u8': {
+		status: 200,
+		headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+		body: ['#EXTM3U', '#EXT-X-STREAM-INF:BANDWIDTH=1000', 'list.m3u8'].join('\n')
+	}
+};
+/** Set to make a host answer something else from now on. */
+let changed: Record<string, string> = {};
+const hostOf = (url: string) => {
+	const name = /\/host\/([^?]+)/.exec(url)?.[1];
+	return name ? HOSTS[changed[name] ?? name] : undefined;
+};
+
 beforeAll(async () => {
 	server = createServer((req, res) => {
 		engineSeen.push({
@@ -24,6 +69,8 @@ beforeAll(async () => {
 			auth: req.headers.authorization ?? '',
 			range: (req.headers.range as string) ?? ''
 		});
+		const host = hostOf(req.url ?? '');
+		if (host) return res.writeHead(host.status, host.headers).end(host.body);
 		if (req.url === '/video/master.m3u8')
 			return res
 				.writeHead(200, { 'content-type': 'application/vnd.apple.mpegurl' })
@@ -104,6 +151,12 @@ vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit)
 	}
 	if (!url.startsWith('https://site.example/')) return realFetch(input, init);
 	siteSeen.push({ url, referer: new Headers(init?.headers).get('referer') ?? '' });
+	const host = hostOf(url);
+	if (host)
+		return new Response(host.body ? new Uint8Array(Buffer.from(host.body)) : null, {
+			status: host.status,
+			headers: host.headers
+		});
 	if (url.endsWith('/master.m3u8'))
 		return new Response(
 			[
@@ -186,6 +239,7 @@ const KWIK_AND_VIDSTREAM = [
 // memory to the next, so the order decided what a case saw.
 beforeEach(() => {
 	videoAnswer = KWIK_AND_VIDSTREAM;
+	changed = {};
 	streams.forgetStreams();
 });
 
@@ -471,5 +525,139 @@ describe('an episode’s streams', () => {
 		} finally {
 			videoAnswer = saved;
 		}
+	});
+});
+
+// Both ways a stream is fetched (doc/ANIME.md, "Two ways to fetch"): the
+// engine's proxy follows a redirect itself, and the site's is followed by
+// net-guard.ts, so where an answer really came from is learnt differently.
+describe.each([
+	['the engine’s proxy', `${ENGINE_SELF}/video/host/`, true],
+	['the site', 'https://site.example/host/', false]
+])('a host that turns the stream away, through %s', (_, base, engine) => {
+	const at = (name: string) => streams.register({ url: base + name, headers: {}, engine });
+	const fails = async (name: string) => {
+		const token = at(name);
+		const e = await streams.serveMedia(token, 'bytes=0-').then(
+			() => null,
+			(e: unknown) => e as InstanceType<typeof streams.StreamError>
+		);
+		return { status: e?.status, host: e?.host, why: streams.hostFailureOf(token) };
+	};
+	const inside = async (token: string) =>
+		(await (await streams.serveMedia(token, null)).text())
+			.split('\n')
+			.filter((l) => l.startsWith('/api/'))
+			.map((l) => l.split('/').pop()!);
+
+	it('is told apart by what the host answered, and kept for the player to ask', async () => {
+		expect(await fails('400.mkv')).toEqual({ status: 502, host: 'refused', why: 'refused' });
+		expect(await fails('429.mkv')).toEqual({ status: 502, host: 'limit', why: 'limit' });
+		expect(await fails('quota.mkv')).toEqual({ status: 502, host: 'limit', why: 'limit' });
+		expect(await fails('gone.mkv')).toEqual({ status: 502, host: 'limit', why: 'limit' });
+		expect(await fails('page.mkv')).toEqual({
+			status: 502,
+			host: 'not-video',
+			why: 'not-video'
+		});
+		// Not the host's word on this video: what it always was.
+		expect(await fails('500.mkv')).toEqual({ status: 502, host: null, why: null });
+	});
+
+	it('streams what answers untouched, a segment dressed as a page whole', async () => {
+		const ok = await streams.serveMedia(at('ok.mkv'), 'bytes=0-3');
+		expect([ok.status, ok.headers.get('content-range')]).toEqual([206, 'bytes 0-3/4']);
+		expect([...new Uint8Array(await ok.arrayBuffer())]).toEqual([1, 2, 3, 4]);
+		const token = at('dressed.ts');
+		const dressed = await streams.serveMedia(token, null);
+		expect(Buffer.from(await dressed.arrayBuffer()).equals(SEGMENT)).toBe(true);
+		expect(streams.hostFailureOf(token)).toBeNull();
+	});
+
+	it('is the stream’s reason when one of its segments is refused, up to the master', async () => {
+		const top = at('top.m3u8');
+		const [list] = await inside(top);
+		const [refused, ok] = await inside(list);
+		await expect(streams.serveMedia(refused, null)).rejects.toMatchObject({ host: 'refused' });
+		expect([top, list, refused].map((t) => streams.hostFailureOf(t))).toEqual([
+			'refused',
+			'refused',
+			'refused'
+		]);
+		// Another segment answering doesn't take back why that one failed...
+		await (await streams.serveMedia(ok, null)).arrayBuffer();
+		expect(streams.hostFailureOf(top)).toBe('refused');
+		// ...but the segment itself answering on a retry does.
+		changed = { '400.mkv': 'ok.mkv' };
+		await (await streams.serveMedia(refused, null)).arrayBuffer();
+		expect([top, list, refused].map((t) => streams.hostFailureOf(t))).toEqual([null, null, null]);
+	});
+
+	it('is forgotten when the stream is asked for again, whatever comes of it', async () => {
+		const token = at('429.mkv');
+		await expect(streams.serveMedia(token, null)).rejects.toMatchObject({ host: 'limit' });
+		// A fresh list registers the same address again: why it failed still stands.
+		expect(at('429.mkv')).toBe(token);
+		expect(streams.hostFailureOf(token)).toBe('limit');
+		expect(streams.hostFailureOf(token, Date.now() + 1)).toBeNull();
+		changed = { '429.mkv': '500.mkv' };
+		await expect(streams.serveMedia(token, null)).rejects.toMatchObject({ host: null });
+		expect(streams.hostFailureOf(token)).toBeNull();
+	});
+
+	it('is learnt by the length probe too, which still answers nothing', async () => {
+		const token = at('quota.mkv');
+		expect(await streams.probe(streams.mediaRoute(token))).toEqual({
+			seconds: null,
+			bandwidth: null
+		});
+		expect(streams.hostFailureAt(streams.mediaRoute(token))).toBe('limit');
+	});
+
+	it('of a video with separate audio is its video’s or its audio’s, until it is played again', async () => {
+		const audio = at('429.mkv');
+		const master = streams.register({
+			url: `master:${base}`,
+			headers: {},
+			engine: false,
+			master: { video: at('list.m3u8'), audio: [{ lang: 'JA', token: audio }] }
+		});
+		expect(streams.hostFailureOf(master)).toBeNull();
+		await expect(streams.serveMedia(audio, null)).rejects.toMatchObject({ host: 'limit' });
+		expect(streams.hostFailureOf(master)).toBe('limit');
+		await (await streams.serveMedia(master, null)).text();
+		expect(streams.hostFailureOf(master)).toBeNull();
+	});
+});
+
+describe('the media routes', () => {
+	const get = async (path: '' | '/why', token: string) => {
+		const { GET } =
+			path === '/why'
+				? await import('../src/routes/api/anime/media/[token]/why/+server')
+				: await import('../src/routes/api/anime/media/[token]/+server');
+		return (GET as (e: unknown) => Response | Promise<Response>)({
+			params: { token },
+			request: new Request('http://localhost/')
+		});
+	};
+
+	it('answer a host’s failure with its kind, and say why when asked after', async () => {
+		const token = streams.register({
+			url: 'https://site.example/host/400.mkv',
+			headers: {},
+			engine: false
+		});
+		expect(await (await get('/why', token)).json()).toEqual({ host: null });
+		const r = await get('', token);
+		expect(r.status).toBe(502);
+		expect(await r.json()).toEqual({ message: 'the stream answered 400', host: 'refused' });
+		expect(await (await get('/why', token)).json()).toEqual({ host: 'refused' });
+	});
+
+	it('know nothing of a token that was forgotten', async () => {
+		expect(await (await get('/why', 'x'.repeat(32))).json()).toEqual({ host: null });
+		await expect(get('/why', 'short')).rejects.toMatchObject({ status: 404 });
+		await expect(get('', 'x'.repeat(32))).rejects.toMatchObject({ status: 404 });
 	});
 });

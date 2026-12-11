@@ -218,6 +218,72 @@ export function variantsOf(text: string): { bandwidth: number; height: number | 
 	return out.sort((a, b) => b.bandwidth - a.bandwidth);
 }
 
+// ---- a host that turned the stream away ---------------------------------------------------------
+
+/**
+ * Why a stream's host sent no video (doc/ANIME.md, "Streams"):
+ * [refused], it answered 4xx; [limit], it is over its own limit (a 429, or a
+ * redirect that ends on a quota or error page); [not-video], it sent a web
+ * page where the video should be. A 5xx, a timeout and the engine being down
+ * are none of these: they say nothing about the host's answer to this video.
+ */
+export type HostFailure = 'refused' | 'limit' | 'not-video';
+
+/** How much of a body's start says whether it is a web page (`isPage`). */
+export const PAGE_SNIFF = 1024;
+
+/** A body's first bytes as a web page's: its doctype, or its root element. */
+export const isPage = (head: string) => /^[\s\uFEFF]*<(?:!doctype\s+html|html)\b/i.test(head);
+
+const LIMIT_WORDS =
+	/\b(?:quota\w*|rate limit(?:ed|s)?|limit (?:exceeded|reached)|over (?:the |its )?limit|too many requests|requests per)\b/i;
+
+/**
+ * Whether an address a redirect ended at is a quota or error page:
+ * `/404?msg=Quota exceeded`. `404` and `error` count only as the last part of
+ * the path, since a video's own address may hold either as an id.
+ */
+function errorAddress(url: string): boolean {
+	let u: URL;
+	try {
+		u = new URL(url);
+	} catch {
+		return false;
+	}
+	if (/\/(?:404|429|errors?)(?:\.\w+)?\/?$/i.test(u.pathname)) return true;
+	let words = u.pathname;
+	try {
+		words = decodeURIComponent(words);
+	} catch {
+		// Not valid escapes: read as written.
+	}
+	words += ` ${[...u.searchParams.values()].join(' ')}`;
+	return LIMIT_WORDS.test(words.replace(/[^a-z0-9]+/gi, ' '));
+}
+
+/**
+ * What a host's answer was, when it wasn't the video: null for an answer that
+ * may be one, and for a failure that isn't the host's word on this video.
+ * [url] is where the answer came from in the end and [redirected] whether that
+ * is somewhere else than asked; [head] is the body's start, read only where it
+ * decides. A content type alone proves nothing: some hosts dress segments as
+ * `text/html`, and they play.
+ */
+export function hostFailure(a: {
+	status: number;
+	url: string;
+	redirected: boolean;
+	type: string;
+	head: string;
+}): HostFailure | null {
+	if (a.status === 429) return 'limit';
+	const refused = a.status >= 400 && a.status < 500;
+	const page = a.status >= 200 && a.status < 300 && /html/i.test(a.type) && isPage(a.head);
+	if (!refused && !page) return null;
+	if (a.redirected && (errorAddress(a.url) || LIMIT_WORDS.test(a.head))) return 'limit';
+	return refused ? 'refused' : 'not-video';
+}
+
 // ---- subtitles -------------------------------------------------------------------------------
 
 const vttTime = (t: string) => t.replace(',', '.');
