@@ -467,7 +467,11 @@ of them in `keys.ts`, and `tests/tv-keys.e2e.ts` walks them.
 - **The continue row** (`ContinueRow.svelte`) answers a held OK, on the band
   and on ▶, with the options sheet a grid tile opens.
 - **MENU** (`ContextMenu`) is the same event at once, where the remote has the
-  key.
+  key. A computer's keyboard without a Menu key has **Shift+F10**, the
+  platform's own: Chromium fires a native `contextmenu` on the focused thing
+  for it, so it opens the same sheet with nothing in the layer (measured on a
+  library tile: one `contextmenu` event, the options sheet open with focus
+  in it). It is not in `isOptionsKey`, which stays the remote's key.
 - **BACK** is Escape, `BrowserBack` or `GoBack`, and it climbs the screen
   before it leaves:
 
@@ -581,6 +585,42 @@ what the layer adds is where the pad lands and how the mark is drawn.
   while their chrome is hidden. Where the layer does run in a reader, its
   root says which letters are its own with `data-focus-keeps` (the image
   reader's H, the text reader's H N L with a selection: "h j k l").
+
+## Keyboard only, on a computer
+
+Measured by walking every screen with the keyboard alone, at the desktop's
+1440 × 900 (no click, hover or pointer), on 2026-12-11:
+
+- **What works.** The library (Tab order: the sidebar, Search, FILTER,
+  SELECT, the banner's link and ✕, CONTINUE, SORT, the KIND band, the tiles
+  with their rating and FAV, which are Tab stops, not arrow stops); SORT
+  (Enter opens, the arrows walk, Enter picks, focus comes back to SORT); the
+  library's FILTER (its choices and ✕ by Tab and Enter, focus kept on a
+  choice); a KIND or a shelf chosen by Enter keeps focus on it; a tile's
+  options by MENU or Shift+F10, focus back on the tile when the sheet
+  closes; SELECT, ticking tiles by Enter, and its ✕; search's box, results
+  and SELECT; a series' bar, panel, MORE ↓ (it becomes LESS ↑ and keeps
+  focus), its tags (under MORE), its chapter rows and page cells; a
+  reader's controls (Escape brings them, then Tab walks them); SETTINGS'
+  groups by Tab; browse's tiles and its FILTER link. Nothing in the app shows
+  a control only on hover (`:hover` is a colour, but the player's volume
+  slider, which ↑ ↓ and M set from the keyboard anyway); nothing is
+  drag-only (the import page's drop zone has CHOOSE A FILE beside it, and the
+  reorder grids take the arrows).
+- **Where focus falls to the page.** SELECT and its ✕ (library, search,
+  browse), the SERIES TO LINK banner's ✕, a chapter row's MARK READ THROUGH
+  (its long press, so MENU, a held OK or Shift+F10) and the UNDO after it,
+  and browse's FILTER panel, which opens without taking focus. Reachable
+  again (the next arrow lands on the screen's start), but the place is lost.
+  Filed as cards.
+- **Where the first arrow lands in the sidebar.** A screen with no
+  `data-focus-start` starts at its top-left stop, which on a computer is the
+  sidebar's TSUNDOKU link: HELP, `/links`, DOWNLOADS, GET STARTED, IMPORT,
+  HISTORY, SETTINGS, BROWSE, a source and its preview. ↓ then walks the
+  sidebar and → enters the page. Filed as a card.
+- **Not walked live.** The player: the shared seed has no anime. On a
+  computer it is `data-focus-off` throughout and reads its own keys (the
+  KEYS sheet lists them); by its markup its bar's cells are buttons.
 
 ## Tests
 
