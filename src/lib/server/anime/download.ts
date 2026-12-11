@@ -38,7 +38,8 @@ import { kindFacts, storageOf } from '../../library/kinds.ts';
 import { tmdbQuery } from '../../library/tmdb.ts';
 import { tmdbFacts } from '../tmdb-links.ts';
 import type { SeriesDownloads } from '../download-types.ts';
-import { episodeStreams, probe, type StreamServer } from './streams.ts';
+import { hostLine } from '../../library/player.ts';
+import { episodeStreams, hostFailureAt, probe, type StreamServer } from './streams.ts';
 
 /**
  * Downloading episodes (doc/ANIME.md, "Downloading"): one at a
@@ -477,9 +478,12 @@ export async function downloadEpisode(entryId: number, d: AnimeDeps): Promise<st
 	let last: unknown = null;
 	for (const pick of tries) {
 		progress.run(0, entryId);
+		const began = Date.now();
 		// How long the episode is, so the queue's share means something.
 		const length =
 			(await probe(pick.quality.src).catch(() => null))?.seconds ?? e.duration_s ?? null;
+		// The length is asked first, so it may be what met the host's refusal.
+		const probed = hostFailureAt(pick.quality.src, began);
 		try {
 			await run(
 				FFMPEG(),
@@ -524,7 +528,13 @@ export async function downloadEpisode(entryId: number, d: AnimeDeps): Promise<st
 			break;
 		} catch (err) {
 			rmSync(partial, { force: true });
-			last = err;
+			// ffmpeg says only that its input failed: why is what the host answered,
+			// in the player's words. A disk that failed is the disk's.
+			const host = hostFailureAt(pick.quality.src, began) ?? probed;
+			last =
+				host && err instanceof AnimeDownloadError && err.failure === 'source'
+					? new AnimeDownloadError(hostLine(host, pick.server.name), 'source')
+					: err;
 		}
 	}
 	if (!got)

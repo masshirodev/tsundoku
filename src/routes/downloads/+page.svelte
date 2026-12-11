@@ -160,10 +160,11 @@
 				<li class="fail">
 					<div class="f-text">
 						<div class="f-t">{f.title} · {chapterLabel(f.number, f.name)}</div>
-						<!-- How it failed, in a word, and how often it tried. -->
-						<div class="f-m">
-							<span class="f-why">FAILED</span> · {f.tries}
-							{f.tries === 1 ? 'TRY' : 'TRIES'}
+						<!-- How it failed, in a word, and how often it tried; why, for an
+						     episode whose host said, which may take a second line. -->
+						<div class="f-m" class:said={f.why}>
+							<span class="f-why">FAILED</span>{f.why ? ` · ${f.why}` : ''} ·
+							<span class="f-n">{f.tries} {f.tries === 1 ? 'TRY' : 'TRIES'}</span>
 						</div>
 					</div>
 					<form method="POST" action="?/retry" use:enhance class="cell-form">
@@ -415,6 +416,12 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+	.f-m.said {
+		white-space: normal;
+	}
+	.f-n {
+		white-space: nowrap;
 	}
 	.f-why {
 		color: var(--text-1);
