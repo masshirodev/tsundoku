@@ -196,7 +196,7 @@ links, MOVE and TAKE OUT) and in [`WORKS.md`](WORKS.md)'s flow.
   a long one wraps inside its column and never reaches its values, whose left
   edge does not move. The column (`--ns-w`) is 72px on every device, the
   phone included, so the common long namespaces (`character`, `publisher`,
-  `cosplayer`, `translator`, up to 77px at 12px mono) stand whole on one line;
+  `cosplayer`, `translator`, up to 75px at 12px mono) stand whole on one line;
   only a longer one wraps. Four namespaces show; past that, `+ N MORE ↓` (`N`
   counts values, as `tagGroups`' `more` does) opens the rest and `LESS ↑`
   folds them, ABOUT's own control and look, set under the values and not the

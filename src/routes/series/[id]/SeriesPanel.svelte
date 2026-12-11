@@ -2089,7 +2089,7 @@
 			--title-size: 20px;
 			--cta-h: 56px;
 			/* The common long namespaces (`character`, `publisher`, `cosplayer`,
-			   `translator`: 69 to 77px at 12px mono with its tracking) stand
+			   `translator`: 67 to 75px at 12px mono with its tracking) stand
 			   whole in the 80px box this gives `.ns`; at 56 they broke a letter
 			   short of their end. A longer one still wraps (`overflow-wrap`). */
 			--ns-w: 72px;
