@@ -186,7 +186,7 @@ test.describe('an OPDS server’s page', () => {
 /**
  * GET STARTED's first day and the highlights page, which the shared seed
  * cannot draw: an empty library whose steps are all skipped, two engine
- * sources, and one highlight, on a preview of its own (as
+ * sources, a quote and a clip kept, on a preview of its own (as
  * tests/highlights-frame.e2e.ts serves one).
  */
 test.describe('screens of a world of its own', () => {
@@ -194,6 +194,8 @@ test.describe('screens of a world of its own', () => {
 	const dbPath = join(scratch, 'library.sqlite');
 	let server: ChildProcess | null = null;
 	let base = '';
+	/** A clip kept with a copy, so the highlights page offers SAVE CLIP. */
+	let clipId = 0;
 
 	test.describe.configure({ mode: 'serial' });
 
@@ -239,6 +241,17 @@ test.describe('screens of a world of its own', () => {
 				VALUES ('quote', NULL, NULL, 3, 3, 0, NULL, NULL, NULL, 'Lantern Street', 'novel', 'Ch. 3',
 					'A line kept', 'A line kept, in its paragraph.', '', NULL, '', ?)`
 			).run(Date.now());
+			clipId = Number(
+				db
+					.prepare(
+						`INSERT INTO highlights (kind, series_id, entry_id, number, block, block_offset, page, clip_in,
+							clip_out, series_title, series_kind, entry_label, quote, paragraph, context, colour, note,
+							made_at, copy_path)
+						VALUES ('clip', NULL, NULL, 7, NULL, 0, NULL, 724, 816, 'Harbour Lights', 'anime', 'Ep. 7',
+							'', '', '', NULL, '', ?, 'clips/kept.mkv')`
+					)
+					.run(Date.now() - 60_000).lastInsertRowid
+			);
 		} finally {
 			db.close();
 		}
@@ -300,5 +313,23 @@ test.describe('screens of a world of its own', () => {
 		near(c.rect.top, d.rect.top + 1, 'the cell under the line’s rule');
 		near(c.rect.bottom, d.rect.bottom, 'the cell’s bottom');
 		near(c.rect.right, d.rect.right, 'the cell at the edge');
+	});
+
+	test('SAVE CLIP’s sheet, narrower than the screen, has its sides drawn', async ({ page }) => {
+		await page.goto(`${base}/highlights?open=${clipId}`);
+		await page.getByRole('button', { name: 'SAVE CLIP' }).click();
+		const sheet = page.locator('.save');
+		await expect(sheet).toBeVisible();
+		// Read it risen, not mid-entrance.
+		await sheet.evaluate((n) => Promise.all(n.getAnimations().map((a) => a.finished)));
+		const s = await read(sheet);
+		expect(s.rect.left).toBeGreaterThan(0);
+		expect(s.width.left).toBe('1px');
+		expect(s.width.right).toBe('1px');
+		expect(s.color.left).toBe(s.line1);
+		expect(s.color.right).toBe(s.line1);
+		// Its top keeps the sheet's strong rule; its foot is the screen's bottom edge.
+		expect(s.width.bottom).toBe('0px');
+		near(s.rect.bottom, page.viewportSize()!.height, 'the sheet’s foot');
 	});
 });

@@ -319,6 +319,15 @@
 		color: var(--text-1);
 		border-top: var(--rule-strong);
 	}
+	/* Past its 560px the sheet floats over the scrim, centred, touching
+	   neither side of the screen: its sides are drawn. Its foot is the
+	   screen's bottom edge. */
+	@media (min-width: 561px) {
+		.save {
+			border-left: var(--hairline);
+			border-right: var(--hairline);
+		}
+	}
 	.sh {
 		display: flex;
 		align-items: stretch;
