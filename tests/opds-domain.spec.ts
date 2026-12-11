@@ -264,7 +264,7 @@ describe('feeds', () => {
 		expect(root.nav.map((n) => n.title)).toEqual(['Browse', 'Libraries']);
 		expect(root.groups.map((g) => [g.title, g.count, g.books.length])).toEqual([
 			['Keep Reading', 2, 2],
-			['Latest Books', null, 8]
+			['Latest Books', null, 9]
 		]);
 		expect(root.search).toEqual({
 			kind: 'template',
@@ -300,8 +300,10 @@ describe('feeds', () => {
 		});
 		expect(tabsOf(cw).map((t) => t.id)).toEqual(['latest', 'series']);
 		const orchard = await get(`${calibre.url}/opds/x/series-s3`);
-		expect(orchard.books.map((b) => howRead(b).way)).toEqual(['file', 'none', 'file']);
+		expect(orchard.books.map((b) => howRead(b).way)).toEqual(['file', 'none', 'file', 'none']);
 		expect(howRead(orchard.books[2])).toMatchObject({ file: { format: 'cbz' }, others: ['pdf'] });
+		// An EPUB sent whole: listed, NOT READ YET, straight from the feed.
+		expect(howRead(orchard.books[3])).toMatchObject({ way: 'none', format: 'epub' });
 	});
 
 	it('finds the template in an OpenSearch description', async () => {

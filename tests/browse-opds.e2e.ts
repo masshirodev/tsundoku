@@ -12,8 +12,8 @@
  * fetcher's ALLOW) is not drawn. The web edition's ALLOW has no end-to-end
  * spec yet (doc/OPDS.md, "What is not done").
  */
-import type { Page } from '@playwright/test';
-import { expect, test } from './fixtures';
+import type { Locator, Page } from '@playwright/test';
+import { expect, hydrated, test } from './fixtures';
 import { resetEngine } from './browse-world';
 import {
 	KAVITA_KEY,
@@ -47,6 +47,41 @@ const hostOf = (s: OpdsServer) => new URL(s.url).host;
  * Every server this file added goes again, so a rerun starts from none. The
  * setup's own (Frame Shelf, tests/browse-setup.ts) stays for the frame specs.
  */
+/**
+ * A book the library's series page cannot read yet: its row says NOT READ YET
+ * in ink, as the server's own page does, offers no ↓, and its button is off.
+ */
+async function saysNotReadYet(row: Locator) {
+	await expect(row.locator('.status')).toHaveText(/NOT READ YET/);
+	await expect(row).not.toContainText('ONLINE');
+	await expect(row.locator('button.dl-cell')).toHaveCount(0);
+	await expect(row.locator('.entry-btn')).toHaveAttribute('aria-disabled', 'true');
+	// In ink, not the accent and not dimmed: the colour a probe in --text-1 takes.
+	const [ink, drawn] = await row.locator('.status').evaluate((n) => {
+		const probe = document.createElement('span');
+		probe.style.color = 'var(--text-1)';
+		n.append(probe);
+		const out = [getComputedStyle(probe).color, getComputedStyle(n).color];
+		probe.remove();
+		return out;
+	});
+	expect(drawn).toBe(ink);
+}
+
+/**
+ * Searches a server's page for a term. ADD THE SERVER lands there by a whole
+ * page load (its form posts and is redirected), which the fixture's waits do
+ * not cover: a term typed before the page hydrates is reset to the empty value
+ * the server drew, and Enter then searches for nothing.
+ */
+async function searchServer(page: Page, term: string) {
+	await expect(page).toHaveURL(/\/browse\/server\/\d+/);
+	await hydrated(page);
+	await page.getByRole('searchbox').fill(term);
+	await page.getByRole('searchbox').press('Enter');
+	await expect(page).toHaveURL(new RegExp(`[?&]q=${term}(&|$)`));
+}
+
 async function removeEvery(page: Page) {
 	await page.goto('/settings#servers');
 	const remove = page.getByRole('button', { name: /^Remove (?!Frame Shelf)/ });
@@ -165,14 +200,17 @@ test('a server that sends whole files: the book downloads first, then opens', as
 	await page.getByRole('button', { name: 'SIGN IN AND CHECK →' }).click();
 	await page.getByRole('button', { name: 'ADD THE SERVER →' }).click();
 	// Its search is a template (Calibre-Web's): a series' row opens its page.
-	await page.getByRole('searchbox').fill('orchard');
-	await page.getByRole('searchbox').press('Enter');
+	await searchServer(page, 'orchard');
 	await page.locator('a.row', { hasText: 'Quiet Orchard' }).click();
 	await expect(page.getByText('THIS SERVER SENDS FILES, NOT PAGES')).toBeVisible();
 	// A CBR sent whole is listed, NOT READ YET, with no READ.
 	const cbr = page.locator('.book', { hasText: 'Quiet Orchard Vol. 2' });
 	await expect(cbr).toContainText('NOT READ YET');
 	await expect(cbr.getByRole('button')).toHaveCount(0);
+	// So is an EPUB, which the text reader does not take from a server yet.
+	const epub = page.locator('.book', { hasText: 'Quiet Orchard Vol. 4' });
+	await expect(epub).toContainText('NOT READ YET');
+	await expect(epub.getByRole('button')).toHaveCount(0);
 	// A book in two formats reads the one tsundoku can.
 	await expect(page.locator('.book', { hasText: 'Quiet Orchard Vol. 3' })).toContainText(
 		'THE CBZ IS READ'
@@ -256,48 +294,44 @@ test('a book sent whole, from the library’s series page: its row downloads it,
 	await expect(page).toHaveURL(/\/start$/);
 	await page.goto('/browse');
 	await page.locator('a.row', { hasText: 'Calibre' }).first().click();
-	await page.getByRole('searchbox').fill('orchard');
-	await page.getByRole('searchbox').press('Enter');
+	await searchServer(page, 'orchard');
 	await page.locator('a.row', { hasText: 'Quiet Orchard' }).click();
 	// The case above read Vol. 1, so the series is a browsing record: adding
 	// the server again brought it back as one, not into the library.
 	await page.getByRole('button', { name: '+ ADD TO LIBRARY' }).click();
 	await page.getByRole('link', { name: 'IN LIBRARY →' }).click();
 	await expect(page).toHaveURL(/\/series\/\d+$/);
-	// Vol. 2 is a CBR the server sends whole: nothing here reads it yet. Its row
-	// says so in ink, as the server's own page does, offers no ↓ and opens nothing.
-	const later = page.locator('.entry', { hasText: /Vol\. 2\b/ });
-	await expect(later.locator('.status')).toHaveText(/NOT READ YET/);
-	await expect(later).not.toContainText('ONLINE');
-	await expect(later.locator('button.dl-cell')).toHaveCount(0);
-	await expect(later.locator('.entry-btn')).toHaveAttribute('aria-disabled', 'true');
-	// In ink, not the accent and not dimmed: the colour a probe in --text-1 takes.
-	const [ink, drawn] = await later.locator('.status').evaluate((n) => {
-		const probe = document.createElement('span');
-		probe.style.color = 'var(--text-1)';
-		n.append(probe);
-		const out = [getComputedStyle(probe).color, getComputedStyle(n).color];
-		probe.remove();
-		return out;
-	});
-	expect(drawn).toBe(ink);
+	// Vol. 2 is a CBR the server sends whole, and Vol. 4 an EPUB: nothing here
+	// reads either yet. Each row says so and opens nothing.
+	const cbr = page.locator('.entry', { hasText: /Vol\. 2\b/ });
+	const epub = page.locator('.entry', { hasText: /Vol\. 4\b/ });
+	await saysNotReadYet(cbr);
+	await saysNotReadYet(epub);
 	const here = page.url();
 	const asked: string[] = [];
 	page.on('request', (r) => {
 		if (new URL(r.url()).pathname.startsWith('/read/')) asked.push(r.url());
 	});
-	await later.locator('.entry-btn').click({ force: true });
+	await cbr.locator('.entry-btn').click({ force: true });
 	await page.waitForLoadState('networkidle');
 	expect(asked).toEqual([]);
 	expect(page.url()).toBe(here);
-	await page
-		.locator('.entry', { hasText: /Vol\. 1\b/ })
-		.locator('.entry-btn')
-		.click();
-	await expect(page).toHaveURL(/\/read\/\d+(\/download)?$/);
-	// The watch above sees a row that does open: its silence on Vol. 2 meant something.
+	await epub.locator('.entry-btn').click({ force: true });
+	await page.waitForLoadState('networkidle');
+	expect(asked).toEqual([]);
+	expect(page.url()).toBe(here);
+	const first = page.locator('.entry', { hasText: /Vol\. 1\b/ });
+	const opened = Number((await first.getAttribute('id'))!.replace('entry-', ''));
+	await first.locator('.entry-btn').click();
+	await expect(page).toHaveURL(new RegExp(`/read/${opened}(/download)?$`));
+	// The watch above sees a row that does open: its silence on Vols. 2 and 4
+	// meant something. A refused row's late navigation would land first, so
+	// everything asked of /read/ is Vol. 1's.
 	expect(asked.length).toBeGreaterThan(0);
-	await expect(page).toHaveURL(/\/read\/\d+$/, { timeout: 15_000 });
+	expect(
+		asked.filter((u) => !new RegExp(`^/read/${opened}(/|$)`).test(new URL(u).pathname))
+	).toEqual([]);
+	await expect(page).toHaveURL(new RegExp(`/read/${opened}$`), { timeout: 15_000 });
 	await expect(page.locator('img').first()).toBeVisible();
 });
 
@@ -311,8 +345,7 @@ test('CONTINUE on a book read nowhere yet: the compact bar’s ▶ says NOT READ
 	await page.getByLabel('PASSWORD').fill(OPDS_PASSWORD);
 	await page.getByRole('button', { name: 'SIGN IN AND CHECK →' }).click();
 	await page.getByRole('button', { name: 'ADD THE SERVER →' }).click();
-	await page.getByRole('searchbox').fill('orchard');
-	await page.getByRole('searchbox').press('Enter');
+	await searchServer(page, 'orchard');
 	await page.locator('a.row', { hasText: 'Quiet Orchard' }).click();
 	// The cases above read it, so it may be back as a browsing record or in already.
 	const add = page.getByRole('button', { name: '+ ADD TO LIBRARY' });
@@ -331,7 +364,7 @@ test('CONTINUE on a book read nowhere yet: the compact bar’s ▶ says NOT READ
 	await expect(cta.locator('.short')).toHaveText('NOT READ YET');
 	await expect(cta).toHaveAttribute('aria-disabled', 'true');
 	await expect(cta).not.toHaveAttribute('href');
-	// Three books are less than a tall screen: a short one lets the cell scroll away.
+	// Four books are less than a tall screen: a short one lets the cell scroll away.
 	await page.setViewportSize({ width: 800, height: 420 });
 	await page.locator('.entry').last().scrollIntoViewIfNeeded();
 	await page.mouse.wheel(0, 3000);
