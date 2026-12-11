@@ -13,7 +13,7 @@
  * spec yet (doc/OPDS.md, "What is not done").
  */
 import type { Locator, Page } from '@playwright/test';
-import { expect, test } from './fixtures';
+import { expect, hydrated, test } from './fixtures';
 import { resetEngine } from './browse-world';
 import {
 	KAVITA_KEY,
@@ -66,6 +66,20 @@ async function saysNotReadYet(row: Locator) {
 		return out;
 	});
 	expect(drawn).toBe(ink);
+}
+
+/**
+ * Searches a server's page for a term. ADD THE SERVER lands there by a whole
+ * page load (its form posts and is redirected), which the fixture's waits do
+ * not cover: a term typed before the page hydrates is reset to the empty value
+ * the server drew, and Enter then searches for nothing.
+ */
+async function searchServer(page: Page, term: string) {
+	await expect(page).toHaveURL(/\/browse\/server\/\d+/);
+	await hydrated(page);
+	await page.getByRole('searchbox').fill(term);
+	await page.getByRole('searchbox').press('Enter');
+	await expect(page).toHaveURL(new RegExp(`[?&]q=${term}(&|$)`));
 }
 
 async function removeEvery(page: Page) {
@@ -186,8 +200,7 @@ test('a server that sends whole files: the book downloads first, then opens', as
 	await page.getByRole('button', { name: 'SIGN IN AND CHECK →' }).click();
 	await page.getByRole('button', { name: 'ADD THE SERVER →' }).click();
 	// Its search is a template (Calibre-Web's): a series' row opens its page.
-	await page.getByRole('searchbox').fill('orchard');
-	await page.getByRole('searchbox').press('Enter');
+	await searchServer(page, 'orchard');
 	await page.locator('a.row', { hasText: 'Quiet Orchard' }).click();
 	await expect(page.getByText('THIS SERVER SENDS FILES, NOT PAGES')).toBeVisible();
 	// A CBR sent whole is listed, NOT READ YET, with no READ.
@@ -281,8 +294,7 @@ test('a book sent whole, from the library’s series page: its row downloads it,
 	await expect(page).toHaveURL(/\/start$/);
 	await page.goto('/browse');
 	await page.locator('a.row', { hasText: 'Calibre' }).first().click();
-	await page.getByRole('searchbox').fill('orchard');
-	await page.getByRole('searchbox').press('Enter');
+	await searchServer(page, 'orchard');
 	await page.locator('a.row', { hasText: 'Quiet Orchard' }).click();
 	// The case above read Vol. 1, so the series is a browsing record: adding
 	// the server again brought it back as one, not into the library.
@@ -333,8 +345,7 @@ test('CONTINUE on a book read nowhere yet: the compact bar’s ▶ says NOT READ
 	await page.getByLabel('PASSWORD').fill(OPDS_PASSWORD);
 	await page.getByRole('button', { name: 'SIGN IN AND CHECK →' }).click();
 	await page.getByRole('button', { name: 'ADD THE SERVER →' }).click();
-	await page.getByRole('searchbox').fill('orchard');
-	await page.getByRole('searchbox').press('Enter');
+	await searchServer(page, 'orchard');
 	await page.locator('a.row', { hasText: 'Quiet Orchard' }).click();
 	// The cases above read it, so it may be back as a browsing record or in already.
 	const add = page.getByRole('button', { name: '+ ADD TO LIBRARY' });
