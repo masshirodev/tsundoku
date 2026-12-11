@@ -165,7 +165,9 @@ pressed ([`ANDROID.md`](ANDROID.md), "Handing the app an address").
     screen's). It keeps ← →: `data-focus-adjust` tells the focus layer
     (`src/lib/focus/dom.ts`) that a left or right moves its value by half a
     bar, saved as it changes, and ↑ ↓ leave. ↓ from CONTINUE lands on it
-    (CONTINUE's `data-focus-down`), not on FAV, which is wider than a half.
+    (CONTINUE's `data-focus-down`), not on FAV, which is wider than a half,
+    and on the chosen half (the first while unrated), so the focused half is
+    the stored value on arrival.
     Its words (RATING, UNRATED, NOT SAVED and the value) are drawn by CSS,
     so the hidden copy on the other devices never doubles the slider's text.
   - **SHELVES, DOWNLOAD and FOLLOW** each open a 420 px panel holding the
@@ -177,7 +179,10 @@ pressed ([`ANDROID.md`](ANDROID.md), "Handing the app an address").
     still in outline, draws the cell dim and inert, never missing. FIRST
     READ's ring sits on the block's DOWNLOAD ([`ONBOARDING.md`](ONBOARDING.md)).
     The panels sit outside the column's `.panel`, so they keep the screen's
-    48 px right margin, and their rows pad 16 px as the column's do.
+    48 px right margin, and their rows pad 16 px as the column's do. LISTS'
+    EDIT sheet is mounted once, outside `.panel` too, so it also keeps the
+    48 px margin (inside the column it had the column's 16 and ran to 944);
+    its rows end at 912 and no label is cut (`tests/tv-series-lists.e2e.ts`).
   - **MORE**, at the bar's right end (`← LIBRARY | title | MORE`), opens a
     420 px panel with every other row, in the fold's order: ABOUT first,
     then LANGUAGE, KIND, DIRECTION or LAYOUT, OCR and WORDS, SCANLATOR,
@@ -224,7 +229,12 @@ BACK · LIBRARY`, and RATING's `← → ONE HALF-BAR · OK OR BACK DONE`) is
     carry it is the library's.
   - RATING's cell is the slider (its label, the value, the ten halves), not
     the board's `RATING · 9 →` readout over read-only bars: the same keys
-    (← → by half a bar, ↑ ↓ out), with no edit mode to enter or leave.
+    (← → by half a bar, ↑ ↓ out), with no edit mode to enter or leave. OK is
+    not the board's "OK … DONE": OK on a TV is a click, and it commits the
+    focused half. ↓ from CONTINUE puts the focus on the stored value's half,
+    so OK on arrival stores what was there; after ← or → the focus stays on
+    the half it came in on while the value moves, and OK then sets that
+    half's value back. `tests/tv-series.e2e.ts` pins the first.
   - The column is a little lower than the board's: CONTINUE at 271, not 258,
     since the identity keeps its 16 px padding under the bars (its content
     ends at 239, inside the board's 100–258), and the block at 351–466.
@@ -551,14 +561,15 @@ the TV.
   `tv-reader` and `tv-series` cover the focus line, the panel, search, reveal,
   spreads and the rating keys.
 - The series screen's block and MORE: `tests/tv-series.e2e.ts` (the block
-  under CONTINUE, RATING's ← → from it, FAV, each panel at 420 px and BACK
+  under CONTINUE, RATING's ← → from it and OK on arrival, FAV, each panel at 420 px and BACK
   onto its cell, a sheet over a panel, every row inside its column and inside
   MORE's panel), `tests/tv-series-more.e2e.ts` (MORE in the bar, no DETAILS,
   its panel's order, a row worked from the pad, the walk to MORE, a reload),
   `tests/tv-series-lists.e2e.ts` (MORE's mark and name), and
   `tests/series-layout.e2e.ts`' `tv` case (the block's board measurements:
   16 px under CONTINUE, 352 wide, the hairline, 56 px cells, RATING two
-  columns and FAV one, FAV's accent, MORE in the bar). `tv-move`, `tv-tags`
+  columns and FAV one, MORE in the bar; FAV's accent when on is
+  `tv-series`' FAV case). `tv-move`, `tv-tags`
   and `tv-series-sections` reach SOURCE, a tag and the column through MORE.
 - `tests/tv-library-frame.e2e.ts` and `tests/tv-series-frame.e2e.ts` are
   generated frame specs ([`TESTING.md`](TESTING.md), "Regenerating the frame

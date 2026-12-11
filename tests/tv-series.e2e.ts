@@ -51,10 +51,12 @@ test('RATING keeps ← →: the value moves, the mark does not walk the halves',
 	const before = await chosen();
 	expect(before).toBeGreaterThan(0);
 	await expect(page.locator('.rs:visible')).toHaveCount(1);
-	// ↓ from CONTINUE enters the block on RATING, as the board's hint says.
+	// ↓ from CONTINUE enters the block on RATING, as the board's hint says, on
+	// the chosen half (its index is the value less one).
 	await page.keyboard.press('ArrowDown');
 	await page.keyboard.press('ArrowDown');
-	const first = halves.first();
+	const first = halves.nth(before);
+	await expect(first).toHaveAttribute('aria-pressed', 'true');
 	expect(await first.evaluate((n) => n === document.activeElement)).toBe(true);
 	// The row says it owns ← → (src/lib/focus/dom.ts, keepsArrow).
 	expect(
@@ -81,6 +83,39 @@ test('RATING keeps ← →: the value moves, the mark does not walk the halves',
 	await expect.poll(chosen).toBe(before);
 	expect(await first.evaluate((n) => n === document.activeElement)).toBe(true);
 	expect((await back).ok()).toBe(true);
+});
+
+test('↓ ↓ from arrival lands on the chosen half, and OK there leaves the rating as it was', async ({
+	page
+}) => {
+	await open(page);
+	const halves = page.locator('.tv-block .rs .half');
+	const chosen = () =>
+		halves.evaluateAll((cells) =>
+			cells.findIndex((c) => c.getAttribute('aria-pressed') === 'true')
+		);
+	const before = await chosen();
+	expect(before).toBeGreaterThan(0);
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('ArrowDown');
+	const focused = await page.evaluate(() => {
+		const a = document.activeElement as HTMLElement | null;
+		return a?.matches('.tv-block .half') ? (a.getAttribute('aria-label') ?? '') : '';
+	});
+	expect(focused).toBe(`Rate ${before + 1} of 10`);
+	// OK is a click on a TV: it commits the half it is on, which is the stored value.
+	const posted = page
+		.waitForResponse((r) => r.url().endsWith('?/rate') && r.request().method() === 'POST', {
+			timeout: 3_000
+		})
+		.catch(() => null);
+	await page.keyboard.press('Enter');
+	const answer = await posted;
+	if (answer) expect(answer.ok()).toBe(true);
+	await expect.poll(chosen).toBe(before);
+	await page.reload();
+	await expect(page.getByRole('heading', { name: TITLE })).toBeVisible();
+	await expect.poll(chosen).toBe(before);
 });
 
 test('every row of the column fits its 352px, nothing sits over ▶ CONTINUE, and MORE’s rows fit its panel', async ({

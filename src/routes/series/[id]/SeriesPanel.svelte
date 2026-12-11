@@ -1013,6 +1013,8 @@
 		/>
 	</div>
 
+	<!-- ↓ from CONTINUE on a TV lands on the block's chosen half, not the first:
+	     OK there clicks the half it is on, and on the first that would rate 1. -->
 	<!-- eslint-disable svelte/no-navigation-without-resolve -- readHref() resolves -->
 	<a
 		class="cta"
@@ -1023,7 +1025,7 @@
 		aria-disabled={!resumeHref}
 		data-focus-id="series-continue"
 		data-focus-start="true"
-		data-focus-down=".tv-block .half"
+		data-focus-down={rating > 0 ? '.tv-block .half[aria-pressed="true"]' : '.tv-block .half'}
 	>
 		<span
 			>{quiet

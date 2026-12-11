@@ -276,3 +276,40 @@ test('MORE carries what DETAILS told: a mark drawn on it and named in it, and pl
 	await expect(page.getByRole('button', { name: 'MORE', exact: true })).toBeVisible();
 	expect((await drawn()).content).toBe('none');
 });
+
+test('LISTS’ EDIT sheet over MORE keeps the screen’s 48px margin, and no label is cut', async ({
+	page
+}) => {
+	// The linked series' AniList line has EDIT, the cell that opens the sheet
+	// (an unlinked line's FIND and PASTE A LINK are links).
+	await openLists(page, ids.linked);
+	const edit = lists(page).locator('button.c').filter({ visible: true }).first();
+	await edit.focus();
+	await page.keyboard.press('Enter');
+	const sheet = page.getByRole('dialog', { name: 'Tracking', exact: true });
+	await expect(sheet).toBeVisible();
+	await sheet.evaluate((n) =>
+		Promise.all(n.getAnimations({ subtree: true }).map((a) => a.finished))
+	);
+	const bad = await sheet.evaluate((n) => {
+		const out: string[] = [];
+		const box = n.getBoundingClientRect();
+		if (Math.round(box.width) !== 420) out.push(`width ${box.width}`);
+		for (const el of n.querySelectorAll<HTMLElement>('*')) {
+			const r = el.getBoundingClientRect();
+			if (r.width === 0 || r.height === 0) continue;
+			const name = `${el.tagName}.${el.className} "${el.textContent?.trim().slice(0, 20)}"`;
+			if (r.right > 960 - 48 + 1)
+				out.push(`past the safe margin (${Math.round(r.right)}): ${name}`);
+			if (/\blabel\b/.test(el.className) && el.scrollWidth > el.clientWidth + 1)
+				out.push(`cut: ${name}`);
+		}
+		return out;
+	});
+	expect(bad).toEqual([]);
+	// BACK closes it onto the cell, inside MORE.
+	await page.keyboard.press('Escape');
+	await expect(sheet).toHaveCount(0);
+	await expect(page.getByRole('dialog', { name: 'MORE', exact: true })).toBeVisible();
+	await expect(edit).toBeFocused();
+});
