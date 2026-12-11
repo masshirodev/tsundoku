@@ -191,7 +191,13 @@ colour.
   ends and reads as loose lines, not a box. The one exception is a block that
   runs edge to edge of its container (a bar under the header, a list flush
   against the sidebar's rule, a band across the main column), where the
-  container's edges close it. Code that breaks this is a bug.
+  container's edges close it. Code that breaks this is a bug. Closed against
+  it after the audit: the series screen's book and page grids on a TV, SAVE
+  CLIP's and the clip NOTE's sheets once they float free of the screen's
+  sides, a release's panel, the end page's quiet-source line, a wide table
+  opened whole, the OPDS strip and the series' loading list on a TV, and the
+  web edition's cloud facts, NOT READ list, cloud services and folder holds.
+  What the audit left open is a question for this file, not a fix.
 - **Words read as a catalogue card**: uppercase mono for chrome, sentence
   case for titles, a middle dot between facts, bare numbers for counts
   (`src/lib/library/labels.ts`).
