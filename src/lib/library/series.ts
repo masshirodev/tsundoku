@@ -204,6 +204,27 @@ export function volumesIn(entries: SeriesEntry[]): SeriesEntry[][] {
 export const isVolumeSeries = (s: Pick<SeriesPage, 'kind' | 'entries'>) =>
 	kindFacts(s.kind).grouping === 'volumes' && volumesIn(s.entries).length > 1;
 
+/**
+ * Where an entry stands in a grouped novel: its volume's place in the series
+ * (`VOL. n`, as the volume's head numbers it) and its chapter's place inside
+ * that volume, front and back matter not counted, out of the volume's
+ * chapters (the head's `n CHAPTERS`). A chapter is counted inside its volume
+ * everywhere, never series-wide. `chapter` is null for front or back matter.
+ * Null when the series is not grouped, or the entry is not in it.
+ */
+export function volumePlace(
+	series: Pick<SeriesPage, 'kind' | 'entries'>,
+	entry: Pick<SeriesEntry, 'id'>
+): { volume: number; chapter: number | null; of: number } | null {
+	if (!isVolumeSeries(series)) return null;
+	const vols = volumesIn(series.entries);
+	const v = vols.findIndex((vol) => vol.some((e) => e.id === entry.id));
+	if (v < 0) return null;
+	const chapters = chaptersOf(vols[v]);
+	const at = chapters.findIndex((e) => e.id === entry.id);
+	return { volume: v + 1, chapter: at < 0 ? null : at + 1, of: chapters.length };
+}
+
 /** A doujin series of two or more books: its contents are a cover grid of books. */
 export const isBookSeries = (s: Pick<SeriesPage, 'kind' | 'entries'>) =>
 	kindFacts(s.kind).grouping === 'books' && s.entries.filter((e) => e.matter === '').length > 1;
@@ -306,7 +327,14 @@ export function continueAction(series: Pick<SeriesPage, 'kind' | 'entries'>): {
 			entry: first
 		};
 	}
-	const where = cur.label.toUpperCase();
+	// A grouped novel names the volume and counts the chapter inside it, as its
+	// head does; matter has no chapter number, so it keeps its own label.
+	const place = volumePlace(series, cur);
+	const where = !place
+		? cur.label.toUpperCase()
+		: place.chapter === null
+			? `VOL. ${place.volume} · ${cur.label.toUpperCase()}`
+			: `VOL. ${place.volume} · CH. ${place.chapter}`;
 	const started = entries.some((e) => e.readAt !== null || e.lastOpenedAt !== null);
 	const p = entryProgress(cur);
 	const detail =

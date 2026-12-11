@@ -17,7 +17,8 @@ sheet.
 
 - **Portrait:** metadata is a header that scrolls away with the list. Once
   CONTINUE has scrolled out of view, the top bar carries the title and a
-  `▶ CH. N` cell (an `IntersectionObserver` on the CONTINUE bar).
+  `▶ CH. N` cell (`▶ VOL. n · CH. m` in a grouped novel; an
+  `IntersectionObserver` on the CONTINUE bar).
 - **Landscape and desktop** (≥1024px): metadata is a 440px panel that scrolls on
   its own, and the list keeps the full height with its own scroll.
 - The order inside the metadata is identity, then rating and FAV, then CONTINUE,
@@ -81,6 +82,34 @@ V1 included. A pointer's tap focuses the row and moves nothing.
 
 `tests/volume-head-frame.e2e.ts` pins the widths and the tap,
 `tests/tv-volume-head.e2e.ts` the pad and each upward walk.
+
+**CONTINUE names the volume and counts inside it**: `VOL. 2 · CH. 2 · 41%`
+beside ▶ CONTINUE (the phone's short line drops the percentage), where a
+novel that is not grouped says its entry's own label. The chapter is the
+entry's place among its volume's chapters, front and back matter not
+counted, the same set the head counts as `n CHAPTERS`, so it is never more
+than that head's number; the volume is the head's `VOL. n`. Matter has no
+chapter number: the current entry being matter (a book of nothing else)
+reads `VOL. 1 · COVER`. The count is written once, `volumePlace` in
+`src/lib/library/series.ts`, and asks the registry (`isVolumeSeries`); the
+library's CONTINUE rows (`NOVEL · VOL. 3 · CH. 4 OF 11`, not built yet) take
+it from there, `of` included. READ AGAIN keeps the first entry's label: no
+board draws it for a grouped novel.
+
+Departures from the `grouped-volumes` boards (the design repository's
+`handoffs/grouped-volumes/`):
+
+- Head-TV draws the accent cell `CONTINUE` / `VOL. 3 · CH. 34`, the
+  series-wide chapter; the cell counts inside the volume (`CH. 4` there),
+  which is the rule the volumes follow everywhere.
+- The boards draw no top bar. Its compact cell, shown once CONTINUE has
+  scrolled out on every device, is `▶ {short}`: `▶ VOL. 3 · CH. 4`, without
+  the board's word CONTINUE. The cell's shape is unchanged.
+- Head-Devices' phone draws `▶ CONTINUE · 34`; the phone's short line reads
+  `VOL. 3 · CH. 4`, the volume named, since a chapter number alone is
+  ambiguous across volumes.
+- The text medium's percentage (`· 41%`) stays on the long line, as for
+  every novel; the boards draw none.
 
 ## The WORK row
 

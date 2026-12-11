@@ -25,6 +25,7 @@ import {
 	seriesMeta,
 	tagGroups,
 	volumeMeta,
+	volumePlace,
 	type SeriesEntry
 } from '$lib/library/series';
 import { SerialSaves } from '../src/lib/serial-saves';
@@ -344,6 +345,90 @@ describe('volumes of a novel', () => {
 		expect(
 			isVolumeSeries({ kind: 'novel', entries: volumes().filter((e) => e.file === 'Vol 1.epub') })
 		).toBe(false);
+	});
+
+	it('places an entry by its volume and its chapter inside that volume, matter not counted', () => {
+		const entries = volumes();
+		const series = { kind: 'novel' as const, entries };
+		// Each volume's front matter is no chapter; the second volume's first chapter is CH. 1.
+		expect(volumePlace(series, entries[0])).toEqual({ volume: 1, chapter: null, of: 11 });
+		expect(volumePlace(series, entries[1])).toEqual({ volume: 1, chapter: 1, of: 11 });
+		expect(volumePlace(series, entries[11])).toEqual({ volume: 1, chapter: 11, of: 11 });
+		expect(volumePlace(series, entries[12])).toEqual({ volume: 2, chapter: null, of: 11 });
+		expect(volumePlace(series, entries[13])).toEqual({ volume: 2, chapter: 1, of: 11 });
+		expect(volumePlace(series, entries[23])).toEqual({ volume: 2, chapter: 11, of: 11 });
+		// Never past the head's own count, for every entry in the series.
+		for (const e of entries) {
+			const p = volumePlace(series, e)!;
+			expect(p.chapter ?? 0).toBeLessThanOrEqual(p.of);
+		}
+		// Not grouped, or not in the series: no place.
+		expect(volumePlace({ kind: 'novel', entries: chapters(5, 0) }, { id: 1001 })).toBeNull();
+		expect(volumePlace(series, { id: 1 })).toBeNull();
+		expect(
+			volumePlace(
+				{ kind: 'novel', entries: entries.filter((e) => e.file === 'Vol 1.epub') },
+				entries[1]
+			)
+		).toBeNull();
+	});
+
+	it('CONTINUE names the volume and counts the chapter inside it, not across the series', () => {
+		const entries = volumes();
+		// The 15th entry: the second volume's second chapter, three pages into 54.
+		expect(continueAction({ kind: 'novel', entries })).toMatchObject({
+			label: 'CONTINUE',
+			meta: 'VOL. 2 · CH. 2 · 6%',
+			short: 'VOL. 2 · CH. 2',
+			entry: { id: 1015 }
+		});
+		// Unstarted, it starts on the first volume's first chapter, past its front matter.
+		const fresh = entries.map((e) => ({
+			...e,
+			readAt: null,
+			lastOpenedAt: null,
+			lastPosition: null
+		}));
+		expect(continueAction({ kind: 'novel', entries: fresh })).toMatchObject({
+			label: 'START',
+			meta: 'VOL. 1 · CH. 1',
+			short: 'VOL. 1 · CH. 1',
+			entry: { id: 1002 }
+		});
+	});
+
+	it('a series that is not grouped keeps the entry’s own label', () => {
+		expect(continueAction({ kind: 'novel', entries: chapters(24, 14, 3) })).toMatchObject({
+			meta: 'CH. 15 · 6%',
+			short: 'CH. 15'
+		});
+		// One volume alone is not a series of volumes.
+		const one = volumes().filter((e) => e.file === 'Vol 2.epub');
+		expect(continueAction({ kind: 'novel', entries: one })).toMatchObject({
+			meta: 'CH. 15 · 6%',
+			short: 'CH. 15'
+		});
+		// Nor is a manga whose chapters name a volume: its kind groups no volumes.
+		expect(continueAction({ kind: 'manga', entries: volumes() })).toMatchObject({
+			short: 'CH. 15'
+		});
+	});
+
+	it('a volume of nothing but matter has no chapter number: the volume and the label', () => {
+		const matter = volumes().map((e) => ({
+			...e,
+			matter: 'front' as const,
+			label: e.number % 2 ? 'Cover' : 'Afterword',
+			readAt: null,
+			lastOpenedAt: null,
+			lastPosition: null
+		}));
+		expect(continueAction({ kind: 'novel', entries: matter })).toMatchObject({
+			label: 'START',
+			meta: 'VOL. 1 · COVER',
+			short: 'VOL. 1 · COVER',
+			entry: { id: 1001 }
+		});
 	});
 });
 
