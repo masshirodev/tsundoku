@@ -82,6 +82,8 @@ let pages = 3;
 let chapters = [3, 2, 1];
 let reply: (n: number) => Promise<{ status?: number; body: Buffer }>;
 let marks: (string | undefined)[] = [];
+/** The APKs the engine was sent, base64. */
+let sent: string[] = [];
 
 beforeAll(async () => {
 	server = createServer((req, res) => {
@@ -115,6 +117,10 @@ beforeAll(async () => {
 						imageUrl: `http://127.0.0.1:8080/image/p${i + 1}`
 					}))
 				);
+			if (b.method === 'extensionInfo') {
+				sent.push((b as { data?: string }).data ?? '');
+				return json([]);
+			}
 			res.writeHead(404).end('{}');
 		});
 	});
@@ -222,6 +228,7 @@ beforeEach(() => {
 	online = true;
 	written = [];
 	marks = [];
+	sent = [];
 	pages = 3;
 	chapters = [3, 2, 1];
 	reply = async (n) => ({ body: page(n) });
@@ -719,6 +726,19 @@ describe('on the phone, where the app downloads', () => {
 		expect(await round(app)).toEqual([place, place]);
 		expect(queue.queueRows()).toEqual([]);
 		expect(app.items).toEqual([]);
+	});
+
+	it('an extension the app’s engine lost is sent once, for every chapter of it, and they go on', async () => {
+		const app = theApp();
+		queue.enqueue([idOf(1), idOf(2)]);
+		await round(app);
+		for (const i of app.items) i.reason = 'apk';
+		await round(app);
+		expect(sent.map((s) => Buffer.from(s, 'base64').toString())).toEqual(['apk']);
+		expect(app.said.at(-1)).toBe('queue-control ready');
+		expect(app.items.map((i) => i.reason)).toEqual([null, null]);
+		await round(app);
+		expect(sent).toHaveLength(1);
 	});
 
 	it('a chapter whose site wants a person to pass its check waits, with no try', async () => {
