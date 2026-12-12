@@ -16,7 +16,7 @@ import {
 } from '../src/lib/library-file/container.ts';
 import { AS_IS, isInside, key, path, ref, web } from '../src/lib/library-file/fields.ts';
 import { BLOCK_BYTES, LIMITS, type Limits } from '../src/lib/library-file/limits.ts';
-import { pack, unpack, type Item } from '../src/lib/library-file/pieces.ts';
+import { pack, SLICE_BYTES, unpack, type Item } from '../src/lib/library-file/pieces.ts';
 import { openLibraryFile, type ReadOptions } from '../src/lib/library-file/read.ts';
 import { depthOf, noCounts, type Counts } from '../src/lib/library-file/records.ts';
 import { LibraryFileRefused, type Refusal } from '../src/lib/library-file/refusal.ts';
@@ -324,6 +324,40 @@ describe('the inside', () => {
 			(await refusal(async () => drain(await piece(1, await deflate(new Uint8Array(50_000_000))))))
 				.reason
 		).toBe('too-large');
+	});
+
+	it('refuses a piece that goes wrong in a later slice of it, and takes the same one whole', async () => {
+		/** A deflate block of bytes as they are; one that isn't the last unless said. */
+		const stored = (bytes: Uint8Array, last = false) =>
+			Buffer.concat([
+				Uint8Array.of(
+					last ? 1 : 0,
+					bytes.length & 255,
+					bytes.length >> 8,
+					~bytes.length & 255,
+					(~bytes.length >> 8) & 255
+				),
+				bytes
+			]);
+		const text = (n: number) => Buffer.alloc(n, 'a line of it\n').fill('\n', n - 1);
+		// The first part ends exactly on a slice's edge, so what follows is another chunk.
+		const first = stored(text(2 * SLICE_BYTES - 5));
+		const alone = stored(text(2 * SLICE_BYTES - 5), true);
+		const rest = stored(text(SLICE_BYTES), true);
+		expect(await drain(await piece(1, Buffer.concat([first, rest])))).toBeGreaterThan(40_000);
+		await drain(await piece(1, alone));
+		for (const [what, bytes] of [
+			['cut on a slice’s edge', first],
+			['cut inside a slice', Buffer.concat([first, rest.subarray(0, 900)])],
+			['a block of no kind', Buffer.concat([first, Uint8Array.of(7), noise(SLICE_BYTES * 2)])],
+			[
+				'bytes after its end, in a slice of their own',
+				Buffer.concat([alone, noise(SLICE_BYTES * 2)])
+			]
+		] as const)
+			expect((await refusal(async () => drain(await piece(1, bytes)))).reason, what).toBe(
+				'damaged'
+			);
 	});
 
 	it('refuses what no writer makes', async () => {

@@ -26,19 +26,37 @@ function piece(kind: number, bytes: Uint8Array): Uint8Array {
 	return out;
 }
 
-/** One chunk through a (de)compressor, stopped past `limit`: what it would grow to is never made. */
+/**
+ * How much of a piece the decompressor is given at a time. A browser inflates
+ * a whole chunk before its first answer can be read, so given the piece as one,
+ * 1 MiB of it would be a gigabyte in memory before any limit is asked. In
+ * slices, it waits for what it made to be read before it takes the next.
+ */
+export const SLICE_BYTES = 16 * 1024;
+
+/**
+ * Bytes through a (de)compressor, `slice` at a time, stopped past `limit`
+ * (null). What is made past the limit is at most one slice's worth: deflate
+ * grows at most about 1,032 times, so 16 KiB make about 16 MiB.
+ */
 async function through(
 	bytes: Uint8Array,
 	by: CompressionStream | DecompressionStream,
-	limit: number
+	limit: number,
+	slice: number
 ): Promise<Uint8Array | null> {
-	const from = new ReadableStream<BufferSource>({
-		start(c) {
-			c.enqueue(bytes as Uint8Array<ArrayBuffer>);
-			c.close();
-		}
-	});
-	const reader = from.pipeThrough(by).getReader();
+	let from = 0;
+	const source = new ReadableStream<BufferSource>(
+		{
+			pull(c) {
+				if (from < bytes.length)
+					c.enqueue(bytes.subarray(from, (from += slice)) as Uint8Array<ArrayBuffer>);
+				if (from >= bytes.length) c.close();
+			}
+		},
+		{ highWaterMark: 0 }
+	);
+	const reader = source.pipeThrough(by).getReader();
 	const parts: Uint8Array[] = [];
 	let total = 0;
 	for (;;) {
@@ -61,7 +79,7 @@ async function through(
 }
 
 const deflated = async (text: Uint8Array) =>
-	piece(TEXT, (await through(text, new CompressionStream('deflate-raw'), Infinity))!);
+	piece(TEXT, (await through(text, new CompressionStream('deflate-raw'), Infinity, text.length))!);
 
 /** The writer's half: lines gathered into pieces, pictures passed on as they come. */
 export async function* pack(
@@ -150,7 +168,12 @@ export async function* unpack(
 			}
 			let text: Uint8Array | null;
 			try {
-				text = await through(bytes, new DecompressionStream('deflate-raw'), limits.pieceBytes);
+				text = await through(
+					bytes,
+					new DecompressionStream('deflate-raw'),
+					limits.pieceBytes,
+					SLICE_BYTES
+				);
 			} catch {
 				throw damaged('a piece that doesn’t unpack');
 			}

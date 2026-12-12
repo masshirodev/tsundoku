@@ -26,6 +26,37 @@ async function code() {
 
 export type Asked = { file: Blob; password: string | null; by: never };
 
+/**
+ * How much of the compressed input the decompressors were given. A browser
+ * inflates every chunk it is given whole, so this is what says how much was
+ * made, which nothing in a page can ask.
+ */
+let taken = 0;
+const Native = globalThis.DecompressionStream;
+globalThis.DecompressionStream = class {
+	readable: ReadableStream;
+	writable: WritableStream;
+	constructor(format: CompressionFormat) {
+		const real = new Native(format);
+		const to = real.writable.getWriter();
+		// The stream's own refusal is the reader's to see, on `readable`.
+		to.closed.catch(() => {});
+		this.readable = real.readable;
+		this.writable = new WritableStream<BufferSource>({
+			write(chunk) {
+				taken += chunk.byteLength;
+				return to.write(chunk);
+			},
+			close: () => to.close(),
+			abort: (why) => to.abort(why)
+		});
+	}
+} as typeof DecompressionStream;
+
+/** Rejections nobody took: a piece refused half-way must leave none. */
+let unhandled = 0;
+self.addEventListener('unhandledrejection', () => unhandled++);
+
 const post = (message: unknown) => (self as unknown as Worker).postMessage(message);
 
 self.onmessage = async ({ data }: MessageEvent<Asked>) => {
@@ -87,7 +118,10 @@ self.onmessage = async ({ data }: MessageEvent<Asked>) => {
 			}
 		});
 	} catch (e) {
-		if (e instanceof Error && 'refusal' in e) post({ refusal: e.refusal });
-		else post({ error: String((e as Error)?.stack ?? e) });
+		if (e instanceof Error && 'refusal' in e) {
+			// A turn of the loop, after which a rejection nobody took has been told.
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			post({ refusal: e.refusal, taken, unhandled });
+		} else post({ error: String((e as Error)?.stack ?? e) });
 	}
 };

@@ -183,17 +183,17 @@ the counts and the pictures' bytes before one, by the same rule.
   a file as one row. One at a time, so the longest clip is the limit there.
 
 Measured on the workstation (Ryzen 5 5600X, Node 24.16.0) while other work kept
-its load at 25 to 28, so the times are high: 7,000 series, 50,000 entries,
+its load at 11 to 20, so the times are high: 7,000 series, 50,000 entries,
 210,000 readings and 342 MB of pictures, to a sink that throws the bytes away.
 
 | Pass                  | Time   | Peak heap | Peak buffers | File     |
 | --------------------- | ------ | --------- | ------------ | -------- |
-| Save without pictures | 8.9 s  | 41 MB     | 8 MB         | 3.4 MB   |
-| Save with pictures    | 12.6 s | 44 MB     | 53 MB        | 345.1 MB |
-| Check                 | 6.2 s  | 90 MB     | 43 MB        |          |
-| Fill                  | 16.5 s | 84 MB     | 38 MB        |          |
+| Save without pictures | 5.9 s  | 43 MB     | 8 MB         | 3.4 MB   |
+| Save with pictures    | 8.2 s  | 44 MB     | 43 MB        | 345.1 MB |
+| Check                 | 4.4 s  | 78 MB     | 73 MB        |          |
+| Fill                  | 11.8 s | 79 MB     | 43 MB        |          |
 
-The process stood at 26 to 30 MB of heap before each, and at most 352 MB of RSS.
+The process stood at 26 to 30 MB of heap before each, and at most 375 MB of RSS.
 The script makes the library, then times `saveLibrary`, `checked()` and
 `fillLibrary` while a 5 ms timer reads `process.memoryUsage()`, run with
 `node --expose-gc --experimental-strip-types`. A phone and a tab were not
@@ -268,6 +268,11 @@ come through `web/fs-promises.js`; the file's own half needs no stand-in.
 can make a reader keep has an end, far above a real library: 1 MiB a piece, 32
 million characters a record, 12 brackets deep, 1 GiB of text, 2 GiB a picture,
 200,000 series, 5 million entries, 20 million readings, 500,000 highlights.
+
+A piece stops unpacking at its limit. It is given to the decompressor 16 KiB at
+a time (`through`, `pieces.ts`), because a browser inflates a whole chunk before
+its first answer can be read. What is made past the limit is at most one
+slice's worth: deflate grows at most about 1,032 times, so about 16 MiB.
 
 ## Refusals
 

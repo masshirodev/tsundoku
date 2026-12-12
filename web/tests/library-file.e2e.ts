@@ -9,6 +9,7 @@
  */
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import Database from 'better-sqlite3';
+import { randomBytes } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -16,7 +17,8 @@ import { extname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { build } from 'vite';
 import { backup } from '../../tests/helpers/mihon-fixture';
-import { fromBlob } from '../../src/lib/library-file/container.ts';
+import { fromBlob, seal } from '../../src/lib/library-file/container.ts';
+import { SLICE_BYTES } from '../../src/lib/library-file/pieces.ts';
 import { openLibraryFile } from '../../src/lib/library-file/read.ts';
 import { highlightsArea } from '../../src/lib/server/data-dirs.ts';
 import { climb } from '../../src/lib/server/db.ts';
@@ -288,6 +290,8 @@ test.describe('the reader in a browser’s worker', () => {
 		series?: number;
 		counts?: Values;
 		refusal?: Values;
+		taken?: number;
+		unhandled?: number;
 		error?: string;
 		ms?: Values;
 	};
@@ -370,6 +374,70 @@ test.describe('the reader in a browser’s worker', () => {
 		bad[200] ^= 1;
 		expect(await refusal(bad, 'right')).toMatchObject({ reason: 'damaged' });
 		expect((await opens(page, whole, 'right', by)).series).toBeGreaterThan(5);
+	});
+
+	test('stops a piece that unpacks to hundreds of MiB before it is made', async ({ page }) => {
+		const MiB = 1024 * 1024;
+		const packed = async (parts: Uint8Array[]) => {
+			const source = new ReadableStream<BufferSource>({
+				pull(c) {
+					const next = parts.shift();
+					if (next) c.enqueue(next as Uint8Array<ArrayBuffer>);
+					else c.close();
+				}
+			});
+			return Buffer.from(
+				await new Response(source.pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()
+			);
+		};
+		/** An open file, sealed as any, with this one piece of text inside. */
+		const fileOf = async (deflated: Buffer) => {
+			const head = Buffer.alloc(5);
+			head[0] = 1;
+			head.writeUInt32BE(deflated.length, 1);
+			const parts: Uint8Array[] = [];
+			const inside = async function* () {
+				yield Buffer.concat([head, deflated]);
+			};
+			for await (const p of seal(inside(), null)) parts.push(p);
+			return Buffer.concat(parts);
+		};
+		const start = Buffer.from(
+			`${JSON.stringify({ t: 'library', format: 1, app: '2.1', install: 'x', edition: 'self' })}\n`
+		);
+		const spaces = new Uint8Array(MiB).fill(32);
+		const bomb = await packed([start, ...Array<Uint8Array>(400).fill(spaces)]);
+		// Small enough to be taken for a piece, and many slices long.
+		expect(bomb.length).toBeLessThan(MiB);
+		expect(bomb.length).toBeGreaterThan(10 * SLICE_BYTES);
+
+		const stopped = await opens(page, await fileOf(bomb), null, {});
+		expect(stopped.error).toBeUndefined();
+		expect(stopped.refusal).toEqual({ reason: 'too-large', what: 'piece', limit: MiB });
+		// What was given is what was made: one slice, and at most one more on its way.
+		expect(stopped.taken).toBeGreaterThan(0);
+		expect(stopped.taken).toBeLessThanOrEqual(2 * SLICE_BYTES);
+		expect(stopped.unhandled).toBe(0);
+
+		// Cut, and wrong, past the first slice: damaged, and no rejection left over.
+		const noise = randomBytes(60_000).toString('base64');
+		const good = await packed([start, Buffer.from(noise)]);
+		expect(good.length).toBeGreaterThan(3 * SLICE_BYTES);
+		const block = Buffer.concat([Buffer.from([0, 0, 0x80, 0xff, 0x7f]), Buffer.alloc(0x8000, 32)]);
+		for (const bad of [
+			good.subarray(0, 2 * SLICE_BYTES),
+			good.subarray(0, good.length - 5),
+			// Two blocks of plain bytes, then one of a kind deflate doesn't have.
+			Buffer.concat([block, block, Buffer.alloc(40_000, 7)])
+		]) {
+			const answer = await opens(page, await fileOf(bad), null, {});
+			expect(answer.error).toBeUndefined();
+			expect(answer.refusal).toEqual({
+				reason: 'damaged',
+				what: 'a piece that doesn’t unpack'
+			});
+			expect(answer.unhandled).toBe(0);
+		}
 	});
 });
 
