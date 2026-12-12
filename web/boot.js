@@ -232,6 +232,31 @@ function sayBuild() {
 	navigator.serviceWorker.controller?.postMessage({ type: MSG.build, build: BUILD });
 }
 
+/** @type {HTMLIFrameElement | null} */
+let pluginBox = null;
+
+/**
+ * The box LNReader plugins run in (web/plugin-frame.html; doc/NOVELS.md, "The
+ * browser host"), made when the server worker first needs one and again when
+ * the last stopped answering. This tab only makes the frame and hands it the
+ * server worker's port: the two speak to each other, never to this page.
+ * `allow-same-origin` must never join the sandbox: with it the frame would be
+ * this origin, its library and its cookies included.
+ * @param {MessagePort} port
+ */
+function openPluginBox(port) {
+	pluginBox?.remove();
+	const frame = document.createElement('iframe');
+	pluginBox = frame;
+	frame.setAttribute('sandbox', 'allow-scripts');
+	frame.style.display = 'none';
+	frame.addEventListener('load', () => frame.contentWindow?.postMessage(null, '*', [port]), {
+		once: true
+	});
+	frame.src = '/plugin-frame.html';
+	document.body.append(frame);
+}
+
 /** Starts the server worker; resolves once it is ready to answer. */
 function startServer() {
 	status('starting the server');
@@ -274,7 +299,7 @@ function startServer() {
 		});
 	};
 	return new Promise((resolve, reject) => {
-		worker.onmessage = ({ data }) => {
+		worker.onmessage = ({ data, ports }) => {
 			if (data.type === 'tsundoku-ready') resolve(relay);
 			else if (data.type === 'tsundoku-step') reached(data.step === 'server' ? 2 : 3);
 			else if (data.type === 'tsundoku-failed')
@@ -285,6 +310,7 @@ function startServer() {
 					})
 				);
 			else if (data.type === 'tsundoku-site-fetch') void answerSite(worker, data);
+			else if (data.type === 'tsundoku-plugin-box') openPluginBox(ports[0]);
 			else if (data.type === 'tsundoku-folder-done') folderWords.answered(data);
 			else if (data.type === 'tsundoku-cloud-done') cloudWords.answered(data);
 			else if (data.type === 'tsundoku-response') {

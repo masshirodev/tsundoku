@@ -8,8 +8,10 @@
  * The start, the server worker and its database, a write and a reload all
  * run under it with nothing reported; the script sandbox's `data:` worker
  * still runs a script under the engine worker's policy, with an opaque
- * origin, and is refused under the page's; and the document quotes both
- * policies the test sends. Chromium and Firefox, as every web spec.
+ * origin, and is refused under the page's; the novel plugins' box opens under
+ * its own and compiles a script; and the document quotes the three policies the
+ * test sends. What a plugin can't do in that box is novels.e2e.ts', run under
+ * these policies and without any. Chromium and Firefox, as every web spec.
  *
  * What it cannot reach here: the engine (CheerpJ from its CDN) needs the jar,
  * which test:web's build has not got, so the engine's part was measured by
@@ -23,6 +25,7 @@ import { SANDBOX_SOURCE } from '../script-sandbox.js';
 import {
 	ENGINE_POLICY,
 	ENGINE_PROBE_PATH,
+	FRAME_POLICY,
 	POLICY,
 	startCspServer,
 	type CspReport,
@@ -107,8 +110,8 @@ test('the edition starts, writes and reloads under the policy, and nothing is re
 	await started(page);
 	await expect(page.getByRole('link', { name: /Invented Shelf/i }).first()).toBeVisible();
 
-	// The host sends the page's policy with everything but the engine worker,
-	// and the engine worker's with it. Asked of the host itself: the service
+	// The host sends the page's policy with everything but the engine worker
+	// and the plugin box, and each of those its own. Asked of the host itself: the service
 	// worker answers some of these addresses from its copy or the in-tab server.
 	const sent = async (path: string) =>
 		(await page.request.get(`${host.base}${path}`)).headers()['content-security-policy'];
@@ -122,6 +125,7 @@ test('the edition starts, writes and reloads under the policy, and nothing is re
 	])
 		expect(await sent(path), path).toBe(`${POLICY}; report-uri /__csp-report`);
 	expect(await sent('/engine-worker.js')).toBe(`${ENGINE_POLICY}; report-uri /__csp-report`);
+	expect(await sent('/plugin-frame.html')).toBe(`${FRAME_POLICY}; report-uri /__csp-report`);
 	// The tab is controlled by the service worker, and the page it shows came
 	// from its copy; the marker in settledRefusals is refused, so that copy
 	// carries the policy.
@@ -199,6 +203,48 @@ test.describe('the script sandbox', () => {
 	});
 });
 
+test('the plugin box opens on a later visit, with no origin, and compiles what it is given', async ({
+	page,
+	browserName
+}) => {
+	const before = host.reports.length;
+	await watchViolations(page);
+	await page.goto(`${host.base}/`);
+	await started(page);
+	// A later visit, its page the service worker's: the box must still come
+	// from the host, since that worker answers a screen with the app's shell.
+	await page.reload();
+	await started(page);
+	expect(await page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+	// Made as web/boot.js makes it, and spoken to as web/plugin-host.js does.
+	const said = await page.evaluate(
+		() =>
+			new Promise((resolve, reject) => {
+				setTimeout(() => reject(new Error('the box said nothing')), 20_000);
+				const control = new MessageChannel();
+				const worker = new MessageChannel();
+				const frame = document.createElement('iframe');
+				frame.setAttribute('sandbox', 'allow-scripts');
+				frame.style.display = 'none';
+				frame.onload = () => frame.contentWindow!.postMessage(null, '*', [control.port2]);
+				frame.src = '/plugin-frame.html';
+				control.port1.onmessage = ({ data }) => {
+					if (data.said !== 'ready') return reject(new Error(JSON.stringify(data)));
+					const source = `onmessage = ({ ports }) => ports[0].postMessage([
+						new Function('return 6 * 7')(), (0, eval)('1 + 1'), self.origin])`;
+					control.port1.postMessage({ do: 'start', key: 1, source }, [worker.port2]);
+				};
+				worker.port1.onmessage = ({ data }) => {
+					frame.remove();
+					resolve(data);
+				};
+				document.body.append(frame);
+			})
+	);
+	expect(said).toEqual([42, 2, 'null']);
+	expect(await settledRefusals(page, before, browserName)).toEqual({ page: [], reports: [] });
+});
+
 /** A one-pixel PNG, for a catalogue's picture answered here. */
 const PIXEL = Buffer.from(
 	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==',
@@ -250,8 +296,9 @@ test('a catalogue’s pictures drawn straight from its host are not refused', as
 	expect(await settledRefusals(page, before, browserName)).toEqual({ page: [], reports: [] });
 });
 
-test('the document quotes the policy tsundoku.lt is to send', () => {
+test('the document quotes the policies tsundoku.lt is to send', () => {
 	const doc = readFileSync('doc/WEB-EDITION.md', 'utf8');
 	expect(doc).toContain(`Content-Security-Policy "${POLICY}"`);
 	expect(doc).toContain(`Content-Security-Policy "${ENGINE_POLICY}"`);
+	expect(doc).toContain(`Content-Security-Policy "${FRAME_POLICY}"`);
 });

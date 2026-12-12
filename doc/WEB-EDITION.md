@@ -1435,13 +1435,16 @@ build it runs in its own cache until it moves ("A new build").
 
 ### The Content-Security-Policy
 
-Two policies, fitted to what the edition loads and measured against it (card
-c1202): **the page's**, sent with every file but one, and **the engine
-worker's**, sent with `/engine-worker.js` alone, since it is the one place
-that needs `eval`. A worker takes the policy its own script was answered
-with, so the split holds: the shell, the service worker and the server
-worker run without `eval`, and CheerpJ runs with it. They live in
-`web/tests/csp-server.ts` (`CSP`, `ENGINE_CSP`), which the tests send, and
+Three policies, fitted to what the edition loads and measured against it (card
+c1202): **the page's**, sent with every file but two; **the engine
+worker's**, sent with `/engine-worker.js` alone; and **the plugin box's**, sent
+with `/plugin-frame.html` alone, where novel plugins run
+([`NOVELS.md`](NOVELS.md), "The browser host"). Those two are the places that
+need `eval`. A worker takes the policy its own script was answered
+with, and one made from a `blob:` its maker's, so the split holds: the shell,
+the service worker and the server worker run without `eval`, and CheerpJ and
+the plugins run with it. They live in
+`web/tests/csp-server.ts` (`CSP`, `ENGINE_CSP`, `FRAME_CSP`), which the tests send, and
 `web/tests/csp.e2e.ts` checks that this section quotes them exactly.
 
 **What tsundoku.lt is to send**, in the site block (`caddy/Caddyfile` in the
@@ -1450,11 +1453,18 @@ homelab repository), beside its two headers:
 ```
 	@engine path /engine-worker.js
 	header @engine Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' https://cjrtnc.leaningtech.com; connect-src 'self' https://cjrtnc.leaningtech.com; worker-src data:"
-	@page not path /engine-worker.js
-	header @page Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; font-src 'self' data:; connect-src 'self' https: data:; worker-src 'self' blob:; frame-src https://docs.google.com; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	@plugins path /plugin-frame.html
+	header @plugins Content-Security-Policy "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:; frame-ancestors 'self'"
+	@page not path /engine-worker.js /plugin-frame.html
+	header @page Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; font-src 'self' data:; connect-src 'self' https: data:; worker-src 'self' blob:; frame-src 'self' https://docs.google.com; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 ```
 
-The two matchers exclude each other, so neither header depends on the order
+**No `X-Frame-Options: DENY`** may be sent with `/plugin-frame.html`, by these
+lines or by the block's own two headers: the app frames that page itself, and
+with it every novel source fails with `The page novel sources run in did not
+open`. `frame-ancestors` above says who may.
+
+The three matchers exclude each other, so no header depends on the order
 Caddy runs them in, and `not path` reaches a deep link that `try_files`
 answers with the shell.
 
@@ -1472,7 +1482,8 @@ answers with the shell.
 | `font-src`        | `'self' data:`              | Plex from the app; the build inlines IBM Plex Sans JP's subsets into the stylesheet as `data:` fonts.                                                                                                                                                                                                                                                                                                                  |
 | `connect-src`     | `'self' https: data:`       | The server worker reads another site straight from the browser when no fetcher answers ("Other sites", `web/site-fetch.js`): any repository, a catalogue (AniList), Google Drive, Dropbox, OneDrive and their download addresses. It cannot be a list. It also fetches `data:` addresses.                                                                                                                              |
 | `worker-src`      | `'self' blob:`              | The service worker, the server worker and the engine worker; `boot.js` asks whether module workers are understood with an empty `blob:` worker. Without `blob:` the start still works (the browser reads the option before it refuses), but Chromium refuses and logs it on every start, which would bury real refusals while the policy is report-only.                                                               |
-| `frame-src`       | `https://docs.google.com`   | Google's picker draws in its frame.                                                                                                                                                                                                                                                                                                                                                                                    |
+| `frame-src`       | `'self'`                    | The box novel plugins run in (`/plugin-frame.html`), which has a policy of its own.                                                                                                                                                                                                                                                                                                                                    |
+|                   | `https://docs.google.com`   | Google's picker draws in its frame.                                                                                                                                                                                                                                                                                                                                                                                    |
 | `manifest-src`    | `'self'`                    | The web app manifest.                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `object-src`      | `'none'`                    | Nothing embeds a plugin.                                                                                                                                                                                                                                                                                                                                                                                               |
 | `base-uri`        | `'none'`                    | No `<base>`.                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -1490,6 +1501,16 @@ runtime); `worker-src data:` for the sandbox. The sandbox keeps its opaque
 origin (`self.origin` is `null`), so the extension's script still reaches
 nothing of tsundoku.lt's.
 
+**The plugin box's**: `default-src 'none'`, so nothing made in it may connect
+anywhere, whatever it tries (`fetch`, a socket, `import()`, a worker of its
+own); `script-src` `'unsafe-inline'` for the page's one script, `blob:` for the
+worker it makes, and `'unsafe-eval'`, with which that worker compiles the
+plugin; `worker-src blob:`; and `frame-ancestors 'self'`. The page carries the
+same rules, but the last, in a `<meta>` of its own, and that is what holds
+today, on every host: this header only says who may frame it. It needs a line
+of its own because the page's policy would refuse it twice, with
+`frame-ancestors 'none'` and with no `'unsafe-eval'`.
+
 **A policy reaches a returning tab with the next build.** The service worker
 answers every screen with its own copy of the shell, kept with the headers it
 was fetched with, and fetches the shell again only for a new build ("A new
@@ -1500,15 +1521,15 @@ report-only first.
 
 **What the owner does** (card c1202, `Action needed`):
 
-1. Put the four lines above in the site block with
-   `Content-Security-Policy-Report-Only` in place of both
+1. Put the six lines above in the site block with
+   `Content-Security-Policy-Report-Only` in place of each
    `Content-Security-Policy`, and `docker compose up -d --build` in
    `~/projects/caddy`, as for c1199.
 2. Deploy the edition (`gh workflow run web.yml`), so returning tabs fetch the
    shell with it, and use it: open it in Chrome and Firefox, browse and read a
    source, open a cloud service. Each browser's console names every report
    ("[Report Only] Refused to …").
-3. With nothing reported, change both to `Content-Security-Policy`, reload
+3. With nothing reported, change the three to `Content-Security-Policy`, reload
    Caddy, deploy the edition once more, and check `curl -sI
 https://tsundoku.lt/ | grep -i content-security` and the same for
    `/engine-worker.js`.

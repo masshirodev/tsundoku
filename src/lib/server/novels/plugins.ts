@@ -11,7 +11,7 @@ import {
 	repoUrl,
 	type NovelListing
 } from '../../library/lnreader-index.ts';
-import { NovelHost, type HostOptions } from './host.ts';
+import { BridgedHost, NovelHost, pluginBridge, type HostOptions, type PluginHost } from './host.ts';
 import { fetchPage, solveChallenge } from './solver.ts';
 import { dataPaths } from '../data-dirs.ts';
 import { originOf, readCappedText, trustingFetch } from '../net-guard.ts';
@@ -32,7 +32,7 @@ export const KEEP_PREVIOUS_MS = 7 * 24 * 60 * 60 * 1000;
 const storeDir = () => dataPaths().novelStore;
 export const pluginPath = (hash: string) => join(storeDir(), `${hash}.js`);
 
-let host: NovelHost | null = null;
+let host: PluginHost | null = null;
 /**
  * The options the app's one host runs with: this store to read, and the app's
  * own solve for a site's check — never the host's, since it refuses local
@@ -45,9 +45,14 @@ export function hostOptions(): HostOptions {
 	return { store: storeDir(), solve: solveChallenge, page: fetchPage };
 }
 
-/** The one plugin host, reading this store. */
-export function novelHost(): NovelHost {
-	host ??= new NovelHost(hostOptions());
+/**
+ * The one plugin host, reading this store: the browser's where the web
+ * edition's server worker set one, which has no solver to be given
+ * (`hostOptions`' asks FlareSolverr on loopback), else the child process.
+ */
+export function novelHost(): PluginHost {
+	const bridge = pluginBridge();
+	host ??= bridge ? new BridgedHost(bridge) : new NovelHost(hostOptions());
 	return host;
 }
 
@@ -503,7 +508,7 @@ export async function reloadPlugin(
 		{ hash: string } | undefined;
 	if (!row || !existsSync(pluginPath(row.hash))) return false;
 	// A fresh host: the old one may hold the file as it failed.
-	host?.stop();
+	host?.stop(pluginPath(row.hash));
 	try {
 		const info = await loader(pluginPath(row.hash));
 		db.prepare(`UPDATE novel_plugins SET failed = '', name = ? WHERE id = ?`).run(info.name, id);

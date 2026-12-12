@@ -1,12 +1,13 @@
 /**
  * The web edition's Content-Security-Policy (doc/WEB-EDITION.md, "The
- * Content-Security-Policy"), two policies, and a static host that sends them:
- * build-web/ served as web/serve.js serves it (the shell for any address,
- * byte ranges for the engine's jar), the engine worker with its own policy
- * and every other answer with the page's, as the Caddy site block sends
- * them, and every violation report the browsers post kept for the test.
+ * Content-Security-Policy"), three policies, and a static host that sends
+ * them: build-web/ served as web/serve.js serves it (the shell for any
+ * address, byte ranges for the engine's jar), the engine worker and the novel
+ * plugins' box each with its own policy and every other answer with the
+ * page's, as the Caddy site block sends them, and every violation report the
+ * browsers post kept for the test.
  *
- * Used by web/tests/csp.e2e.ts on a port of its own, and by hand to run the
+ * Used by web/tests/csp.e2e.ts and novels.e2e.ts on ports of their own, and by hand to run the
  * whole web suite against a host carrying the policy (doc/WEB-EDITION.md,
  * "How the policy was fitted"):
  *
@@ -24,7 +25,7 @@ import { extname, join, normalize } from 'node:path';
 const CHEERPJ = 'https://cjrtnc.leaningtech.com';
 
 /**
- * The policy for everything but the engine worker: the shell and every page,
+ * The policy for everything but the engine worker and the plugin box: the shell and every page,
  * the service worker and the server worker. Each source is here for something
  * the edition really loads; doc/WEB-EDITION.md says what, and how it was
  * measured.
@@ -44,7 +45,8 @@ export const CSP: Record<string, string[]> = {
 	// repository, catalogue or cloud service that allows it.
 	'connect-src': ["'self'", 'https:', 'data:'],
 	'worker-src': ["'self'", 'blob:'],
-	'frame-src': ['https://docs.google.com'],
+	// The box novel plugins run in (FRAME_CSP), and Google's picker.
+	'frame-src': ["'self'", 'https://docs.google.com'],
 	'manifest-src': ["'self'"],
 	'object-src': ["'none'"],
 	'base-uri': ["'none'"],
@@ -65,6 +67,20 @@ export const ENGINE_CSP: Record<string, string[]> = {
 	'worker-src': ['data:']
 };
 
+/**
+ * The plugin box's own (`/plugin-frame.html`, doc/NOVELS.md, "The browser
+ * host"). The page carries the same rules in a `<meta>` of its own, since no
+ * host has to send any; this says who may frame it, which a `<meta>` can't,
+ * and the page's policy would refuse it: its `frame-ancestors` is nobody, and
+ * it has no `'unsafe-eval'`, which a plugin is compiled with.
+ */
+export const FRAME_CSP: Record<string, string[]> = {
+	'default-src': ["'none'"],
+	'script-src': ["'unsafe-inline'", "'unsafe-eval'", 'blob:'],
+	'worker-src': ['blob:'],
+	'frame-ancestors': ["'self'"]
+};
+
 /** A policy as one header value, its directives in the order given. */
 export const policyText = (csp: Record<string, string[]>) =>
 	Object.entries(csp)
@@ -74,9 +90,11 @@ export const policyText = (csp: Record<string, string[]>) =>
 /** The policies as the Caddy site block sends them. */
 export const POLICY = policyText(CSP);
 export const ENGINE_POLICY = policyText(ENGINE_CSP);
+export const FRAME_POLICY = policyText(FRAME_CSP);
 
-/** The one path that takes ENGINE_POLICY. */
+/** The one path that takes ENGINE_POLICY, and the one that takes FRAME_POLICY. */
 export const ENGINE_PATH = '/engine-worker.js';
+export const FRAME_PATH = '/plugin-frame.html';
 
 /**
  * A worker of this host's own, for the test only, served with ENGINE_POLICY
@@ -129,7 +147,7 @@ export type CspServer = {
 
 /**
  * Serves build-web/ with `policy` as `Content-Security-Policy` (the engine
- * worker with `enginePolicy`), or as `Content-Security-Policy-Report-Only`
+ * worker with `enginePolicy`, the plugin box with `framePolicy`), or as `Content-Security-Policy-Report-Only`
  * when `reportOnly`, reporting to this host. Port 0 takes a free one from the
  * OS.
  */
@@ -137,12 +155,14 @@ export async function startCspServer({
 	port = 0,
 	policy = POLICY,
 	enginePolicy = ENGINE_POLICY,
+	framePolicy = FRAME_POLICY,
 	reportOnly = false,
 	log
 }: {
 	port?: number;
 	policy?: string;
 	enginePolicy?: string;
+	framePolicy?: string;
 	reportOnly?: boolean;
 	/** A file each report is appended to, one JSON object a line. */
 	log?: string;
@@ -151,6 +171,7 @@ export async function startCspServer({
 	const header = reportOnly ? 'Content-Security-Policy-Report-Only' : 'Content-Security-Policy';
 	const value = `${policy}; report-uri ${REPORT_PATH}`;
 	const engineValue = `${enginePolicy}; report-uri ${REPORT_PATH}`;
+	const frameValue = `${framePolicy}; report-uri ${REPORT_PATH}`;
 	const reports: CspReport[] = [];
 	const server: Server = createServer((req, res) => {
 		const url = new URL(req.url ?? '/', 'http://x');
@@ -183,7 +204,8 @@ export async function startCspServer({
 		let file = normalize(join(root, path === '/' ? 'index.html' : path));
 		if (!file.startsWith(root) || !existsSync(file) || statSync(file).isDirectory())
 			file = join(root, 'index.html');
-		res.setHeader(header, url.pathname === ENGINE_PATH ? engineValue : value);
+		const own: Record<string, string> = { [ENGINE_PATH]: engineValue, [FRAME_PATH]: frameValue };
+		res.setHeader(header, own[url.pathname] ?? value);
 		res.setHeader('Content-Type', types[extname(file)] ?? 'application/octet-stream');
 		res.setHeader('Accept-Ranges', 'bytes');
 		const size = statSync(file).size;
@@ -216,7 +238,8 @@ export async function startCspServer({
 }
 
 // By hand: `node web/tests/csp-server.ts --port <n> [--mode report-only|enforce]
-// [--policy '<text>'] [--engine-policy '<text>'] [--log <file>]`.
+// [--policy '<text>'] [--engine-policy '<text>'] [--frame-policy '<text>']
+// [--log <file>]`.
 if (import.meta.filename === process.argv[1]) {
 	const arg = (name: string) => {
 		const i = process.argv.indexOf(`--${name}`);
@@ -226,6 +249,7 @@ if (import.meta.filename === process.argv[1]) {
 		port: Number(arg('port') ?? 4185),
 		policy: arg('policy') ?? POLICY,
 		enginePolicy: arg('engine-policy') ?? ENGINE_POLICY,
+		framePolicy: arg('frame-policy') ?? FRAME_POLICY,
 		reportOnly: arg('mode') === 'report-only',
 		log: arg('log')
 	});

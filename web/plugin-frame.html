@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<!--
+			The box LNReader plugins run in (doc/NOVELS.md, "The browser host").
+			web/boot.js opens this page in an iframe with `sandbox="allow-scripts"`,
+			so it has an origin of its own that is nobody's: no storage, no cookies,
+			nothing of tsundoku's. This policy is the other half, and it is first in
+			the page on purpose: it allows no connection of any kind, and the worker
+			made below takes it, so plugin code has no way onto the network but to ask
+			web/plugin-host.js. A host that sends this page a policy of its own can
+			only add to it.
+		-->
+		<meta
+			http-equiv="Content-Security-Policy"
+			content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:"
+		/>
+		<title>tsundoku's plugin box</title>
+		<script>
+			// Starts and ends workers for whoever holds the port, and nothing else.
+			// This page is fetched from the host on each visit while a tab may still
+			// run an older build, so it knows nothing of either: what a worker runs is
+			// text it is sent. Plugin code never runs here, only in a worker: this
+			// page may share the app's own thread, and a worker can be ended.
+			addEventListener('message', ({ source, ports: [control] }) => {
+				if (source !== parent || !control) return;
+				const workers = new Map();
+				control.onmessage = ({ data, ports }) => {
+					if (data.do === 'end') {
+						workers.get(data.key)?.end();
+						workers.delete(data.key);
+					} else if (data.do === 'start') {
+						const url = URL.createObjectURL(new Blob([data.source], { type: 'text/javascript' }));
+						const worker = new Worker(url);
+						workers.set(data.key, {
+							end() {
+								worker.terminate();
+								URL.revokeObjectURL(url);
+							}
+						});
+						worker.onerror = (e) => {
+							e.preventDefault();
+							control.postMessage({ said: 'error', key: data.key, why: String(e.message || '') });
+						};
+						// The worker speaks to the host through this port alone.
+						worker.postMessage(null, ports);
+					}
+				};
+				control.postMessage({ said: 'ready' });
+			});
+		</script>
+	</head>
+	<body></body>
+</html>
