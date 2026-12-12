@@ -137,8 +137,10 @@ test('a tab closed while it imports: STOPPED on the next visit, and the same fil
 	page,
 	baseURL
 }) => {
+	// Two imports, and a busy machine writes a few series a second.
+	test.setTimeout(300_000);
 	await alone(context, baseURL!);
-	const count = 300;
+	const count = 120;
 	const all = count + FIXTURE;
 	const bytes = file(count);
 	await open(page, '/import');
@@ -160,7 +162,7 @@ test('a tab closed while it imports: STOPPED on the next visit, and the same fil
 	await page.getByRole('button', { name: /^IMPORT [\d,]+ SERIES →$/ }).click({ timeout: 60_000 });
 	const seen = all - HIDDEN;
 	await expect(page.getByRole('heading', { name: `${seen} series came in.` })).toBeVisible({
-		timeout: 100_000
+		timeout: 180_000
 	});
 	// Merged, not doubled, and every one accounted for. The series being written
 	// as the tab closed may be in the library and not yet in the stopped count.

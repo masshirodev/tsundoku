@@ -338,7 +338,7 @@ differs:
   after it, so its own backups read the same in both.
 
 `web/tests/import.e2e.ts` picks, previews and imports one in Chromium and
-Firefox, with every other site refused; closes the tab in the middle of 300
+Firefox, with every other site refused; closes the tab in the middle of 120
 series; and refuses a file cut short.
 
 The result page's merged row says READING ONLY MOVED FORWARD with no count:

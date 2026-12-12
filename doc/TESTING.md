@@ -175,7 +175,7 @@ them.
 - **A Mihon backup** (`web/tests/import.e2e.ts`,
   [`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "In the web edition"), in both browsers
   with no engine and no fetcher: a made-up backup of more than twenty series,
-  one closed in the middle of 300, and a file cut short. After an import the
+  one closed in the middle of 120, and a file cut short. After an import the
   app asks catalogues for links and covers; the context refuses every request
   off the app's own origin, and the first case asserts none was answered. Unit
   specs beside it: `tests/web/zlib.spec.ts`, `tests/web/process.spec.ts`,
