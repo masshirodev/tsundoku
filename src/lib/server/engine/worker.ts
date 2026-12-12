@@ -940,8 +940,12 @@ async function handOver(entryId: number, d: Deps) {
 	};
 }
 
-/** Where each chapter with no file would have one, by its path under `downloads/`. */
-export function expectedFiles(db: Database.Database): Map<string, number> {
+/**
+ * Where each chapter with no file would have one, under `downloads/`. Two of one
+ * place are possible: Mihon names a folder by its source and its series' title,
+ * and a source can have two series of one title.
+ */
+function placesOf(db: Database.Database): { id: number; path: string }[] {
 	const rows = db
 		.prepare(
 			`SELECT e.id, e.label, e.title, e.scanlator, src.name, src.lang,
@@ -965,8 +969,12 @@ export function expectedFiles(db: Database.Database): Map<string, number> {
 		lang: string;
 		series: string;
 	}[];
-	return new Map(rows.map((r) => [chapterPath(r, r.series, r), r.id]));
+	return rows.map((r) => ({ id: r.id, path: chapterPath(r, r.series, r) }));
 }
+
+/** The same by path: whose a file is, when it is somebody's. */
+export const expectedFiles = (db: Database.Database): Map<string, number> =>
+	new Map(placesOf(db).map((p) => [p.path, p.id]));
 
 /** The app's word for a failure, as the queue keeps one. */
 const PHONE_FAILURE = { offline: 'down', gone: 'not-at-source', error: 'source', apk: '' } as const;
@@ -1011,7 +1019,9 @@ export async function phoneRound(d: Deps, phone: PhoneBridge): Promise<string[]>
 		// Finished while nobody here was looking, or never handed over: the files say which.
 		await phone.refresh();
 		const root = join(mihonDir(d), 'downloads');
-		const there = new Map([...expectedFiles(d.db)].map(([path, id]) => [id, join(root, path)]));
+		// By chapter, not by path: of two with one place both have landed, or the
+		// other would be handed over again for ever.
+		const there = new Map(placesOf(d.db).map((p) => [p.id, join(root, p.path)]));
 		const done = d.db.prepare(`DELETE FROM download_queue WHERE entry_id = ?`);
 		const mark = d.db.prepare(`UPDATE engine_chapters SET downloaded_at = ? WHERE entry_id = ?`);
 		for (const id of [...unknown]) {

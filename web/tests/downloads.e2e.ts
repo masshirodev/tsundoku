@@ -235,7 +235,12 @@ const kept = (page: Page) =>
 			.getDirectoryHandle('tsundoku-kept')
 			.catch(() => null)) as unknown as AsyncIterable<[string, FileSystemFileHandle]> | null;
 		const out: number[] = [];
-		if (dir) for await (const [, f] of dir) out.push((await f.getFile()).size);
+		// One that goes while this reads them is not kept.
+		if (dir)
+			for await (const [, f] of dir) {
+				const file = await f.getFile().catch(() => null);
+				if (file) out.push(file.size);
+			}
 		return out;
 	});
 

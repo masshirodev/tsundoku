@@ -708,6 +708,19 @@ describe('on the phone, where the app downloads', () => {
 		expect(queue.queueRows()).toHaveLength(1);
 	});
 
+	it('two series of one title at one source share a file’s place, and neither is fetched for ever', async () => {
+		const app = theApp();
+		const other = addSeries(`mihon:${SOURCE}:/m/b`, 'A Strip', ['/m/b/1']);
+		const both = [idOf(1), idOf(1, other)];
+		queue.enqueue(both);
+		await round(app);
+		for (const id of both) app.land(id);
+		const place = join(downloadsFolder(), 'Made Up (EN)', 'A Strip', 'Ch. 1.cbz');
+		expect(await round(app)).toEqual([place, place]);
+		expect(queue.queueRows()).toEqual([]);
+		expect(app.items).toEqual([]);
+	});
+
 	it('says the app’s tries, its PAUSE and why it waits, never its own', async () => {
 		const app = theApp();
 		queue.enqueue([idOf(1), idOf(2)]);
