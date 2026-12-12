@@ -11,7 +11,7 @@ import {
 	writeFileSync
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Edition } from '$lib/library/start';
 import type { Room } from '$lib/web/room';
 
@@ -242,17 +242,17 @@ async function have(...ns: number[]) {
 }
 
 describe('what each edition downloads', () => {
-	it('is every family on a computer, manga in a tab, and nothing yet on the phone', () => {
+	it('is every family on a computer, and manga in a tab and on the phone', () => {
 		const families = ['mihon', 'lnreader', 'aniyomi'] as const;
 		const of = (e: Edition) => families.filter((f) => downloadsHere(e, f));
-		expect([of('self'), of('web'), of('local')]).toEqual([[...families], ['mihon'], []]);
+		expect([of('self'), of('web'), of('local')]).toEqual([[...families], ['mihon'], ['mihon']]);
 		expect([hasDisk('self'), hasDisk('web'), hasDisk('local')]).toEqual([true, false, false]);
 	});
 
 	it.each([
 		['self', [1, 1, 1]],
 		['web', [1, 0, 0]],
-		['local', [0, 0, 0]]
+		['local', [1, 0, 0]]
 	] as [Edition, number[]][])('%s: the queue takes no other, whoever asks', (edition, taken) => {
 		on.edition = edition;
 		const novel = addSeries('lnreader:made.up:/novel', 'A Novel', ['/novel/1']);
@@ -571,6 +571,217 @@ describe('after a visit that ended midway', () => {
 				)
 				.get()
 		).toEqual({ n: 0 });
+	});
+});
+
+describe('on the phone, where the app downloads', () => {
+	/**
+	 * The app's queue as KeepQueue.kt answers it, files on this disk. It differs
+	 * from the real one in that nothing copies by itself: a case says when a
+	 * chapter lands, fails, or that the app is paused.
+	 */
+	function theApp() {
+		type Item = {
+			id: number;
+			path: string;
+			body: string;
+			stamp: string;
+			tries: number;
+			reason: string | null;
+		};
+		const app = {
+			items: [] as Item[],
+			paused: false,
+			waiting: null as string | null,
+			said: [] as string[],
+			refreshes: 0,
+			/** Chapter `id` lands: a whole file, and out of the app's queue. */
+			land(id: number) {
+				const item = app.items.find((i) => i.id === id)!;
+				const path = join(downloadsFolder(), item.path);
+				mkdirSync(dirname(path), { recursive: true });
+				writeFileSync(
+					path,
+					zip([
+						{ name: '001.jpg', data: page(1) },
+						{ name: 'ComicInfo.xml', data: infos.get(id)! }
+					])
+				);
+				app.items = app.items.filter((i) => i !== item);
+			},
+			bridge: {
+				async call(op: string, ...args: string[]) {
+					app.said.push(`${op} ${op === 'queue' ? args[1] : args.join(' ')}`.trim());
+					if (op === 'queue-control') {
+						if (args[0] === 'pause' || args[0] === 'resume') app.paused = args[0] === 'pause';
+						if (args[0] === 'ready') for (const i of app.items) i.reason = null;
+						return '{}';
+					}
+					const { order, add } = JSON.parse(args[0]) as {
+						order: number[];
+						add: (Item & { info: string })[];
+					};
+					for (const a of add) {
+						infos.set(a.id, a.info);
+						const had = app.items.findIndex((i) => i.id === a.id);
+						if (had >= 0) app.items[had] = { ...a, tries: 0, reason: null };
+						else app.items.push({ ...a, tries: 0, reason: null });
+					}
+					app.items = order.flatMap((id) => app.items.find((i) => i.id === id) ?? []);
+					return JSON.stringify({
+						items: app.items.map((i) => ({
+							id: i.id,
+							s: i.tries > 3 ? 'failed' : 'waiting',
+							tries: i.tries,
+							nextAt: 0,
+							reason: i.reason,
+							done: 0,
+							pages: 0,
+							stamp: i.stamp
+						})),
+						paused: app.paused,
+						waiting: app.waiting,
+						limit: 4000,
+						reserve: 100,
+						free: 1000,
+						kept: 3500,
+						unknown: order.filter((id) => !app.items.some((i) => i.id === id))
+					});
+				},
+				async refresh() {
+					app.refreshes++;
+				}
+			}
+		};
+		const infos = new Map<number, string>();
+		return app;
+	}
+	const round = (app: ReturnType<typeof theApp>) => worker.phoneRound(tab, app.bridge);
+	const row = (n: number) => queue.queueRows().find((r) => r.entryId === idOf(n));
+	beforeEach(() => void (on.edition = 'local'));
+
+	it('hands a chapter over as the engine’s own call, with its file’s name, once', async () => {
+		const app = theApp();
+		queue.enqueue([idOf(1), idOf(2)]);
+		expect(await round(app)).toEqual([]);
+		expect(app.items.map((i) => i.path)).toEqual([
+			'Made Up (EN)/A Strip/Ch. 1.cbz',
+			'Made Up (EN)/A Strip/Ch. 2.cbz'
+		]);
+		expect(JSON.parse(Buffer.from(app.items[0].body, 'base64').toString())).toMatchObject({
+			method: 'getPageList',
+			sourceId: SOURCE,
+			extensionId: 'b'.repeat(64),
+			chapterData: { url: '/m/a/1' }
+		});
+		expect(marks).toEqual([]);
+		expect(app.said).toEqual(['queue', 'queue 1']);
+		await round(app);
+		expect(app.said).toEqual(['queue', 'queue 1', 'queue']);
+	});
+
+	it('finds what finished with this library closed, and attaches it to its own chapter', async () => {
+		const app = theApp();
+		queue.enqueue([idOf(1), idOf(2)]);
+		await round(app);
+		app.land(idOf(1));
+		const landed = await round(app);
+		expect(landed).toEqual([join(downloadsFolder(), 'Made Up (EN)', 'A Strip', 'Ch. 1.cbz')]);
+		expect(queue.queueRows().map((r) => r.entryId)).toEqual([idOf(2)]);
+		worker.nameWritten(tab, true);
+		expect(await attachWritten(library, landed)).toEqual([]);
+		expect(entryOf(1).available).toBe(1);
+		expect(db.prepare(`SELECT COUNT(*) AS n FROM series`).get()).toEqual({ n: 1 });
+		// Said twice, it changes nothing.
+		expect(await round(app)).toEqual([]);
+		expect(queue.queueRows()).toHaveLength(1);
+	});
+
+	it('says the app’s tries, its PAUSE and why it waits, never its own', async () => {
+		const app = theApp();
+		queue.enqueue([idOf(1), idOf(2)]);
+		await round(app);
+		Object.assign(app.items[0], { tries: 4, reason: 'error' });
+		app.waiting = 'limit';
+		app.paused = true;
+		await round(app);
+		expect(row(1)).toMatchObject({ state: 'failed', tries: 4, failure: 'source' });
+		expect(row(2)).toMatchObject({ state: 'queued', tries: 0, failure: '' });
+		expect(queue.isPaused()).toBe(true);
+		expect(worker.phoneQueue()).toEqual({ waiting: 'limit', limit: 4000, kept: 3500, left: 500 });
+		app.paused = false;
+		await round(app);
+		expect(queue.isPaused()).toBe(false);
+	});
+
+	it('what is cancelled here leaves the app, and the order here is the app’s', async () => {
+		const app = theApp();
+		queue.enqueue([idOf(1), idOf(2), idOf(3)]);
+		await round(app);
+		queue.dequeue([idOf(2)]);
+		db.prepare(`UPDATE download_queue SET position = -1 WHERE entry_id = ?`).run(idOf(3));
+		await round(app);
+		expect(app.items.map((i) => i.id)).toEqual([idOf(3), idOf(1)]);
+	});
+
+	it('a chapter waiting when its extension is updated is handed over again, with the new one', async () => {
+		const app = theApp();
+		queue.enqueue([idOf(1), idOf(2)]);
+		await round(app);
+		app.items[0].tries = 4;
+		const updated = 'd'.repeat(64);
+		writeFileSync(join(scratch, 'store', `${updated}.apk`), 'newer');
+		db.prepare(`UPDATE engine_extensions SET handle = ?`).run(updated);
+		try {
+			await round(app);
+			for (const i of app.items)
+				expect(JSON.parse(Buffer.from(i.body, 'base64').toString()).extensionId).toBe(updated);
+			expect(row(1)).toMatchObject({ state: 'queued', tries: 0 });
+			app.said.length = 0;
+			await round(app);
+			expect(app.said).toEqual(['queue']);
+		} finally {
+			db.prepare(`UPDATE engine_extensions SET handle = ?`).run('b'.repeat(64));
+		}
+	});
+
+	it('an app that lost its record is told again', async () => {
+		const app = theApp();
+		queue.enqueue([idOf(1)]);
+		await round(app);
+		app.items = [];
+		await round(app);
+		expect(app.items.map((i) => i.id)).toEqual([idOf(1)]);
+	});
+
+	it('an app that does not answer leaves every row as it was', async () => {
+		const app = theApp();
+		queue.enqueue([idOf(1)]);
+		app.bridge.call = async () => {
+			throw new Error('the app did not answer queue');
+		};
+		await expect(round(app)).rejects.toThrow('did not answer');
+		expect(row(1)).toMatchObject({ state: 'queued', tries: 0 });
+	});
+
+	it('a folder the app has not answered for marks no chapter gone', async () => {
+		await have(1);
+		const folder = downloadsFolder();
+		rmSync(folder, { recursive: true });
+		// Any refusal but "no such folder" stops it, as the mount's EACCES does (tests/web/phone-files.spec.ts).
+		writeFileSync(folder, '');
+		await expect(settleDownloaded()).rejects.toMatchObject({ code: 'ENOTDIR' });
+		expect(entryOf(1).available).toBe(1);
+	});
+});
+
+describe('a file that is no chapter’s here', () => {
+	it('is erased at the start, not made a series of its own', async () => {
+		queue.enqueue([idOf(1)]);
+		await worker.runOnce(tab);
+		await deleteSeries([seriesId], true);
+		expect(await settleDownloaded()).toEqual([]);
+		expect(readdirSync(join(downloadsFolder(), 'Made Up (EN)', 'A Strip'))).toEqual([]);
 	});
 });
 

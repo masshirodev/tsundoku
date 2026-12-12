@@ -1175,7 +1175,7 @@ screens). In the app:
   sent with the message's id when it comes (`PairingBridge`'s `LATER`), and
   the page waits up to 30 s for them (`callWithin`); on the JavaScript
   interface the call waits on the page's thread, at most 20 s. `unkeep`
-  (origin, series, ids, `read` or `all`; `"" "" all` is everything),
+  (origin, series, ids, `read` or `all`; `"" "" all` is everything kept from a computer),
   `keepState` (one computer's series and the meter), `keepList` (every
   computer's, for ON THIS PHONE) and `keepSettings` read or write the queue at
   once; `keepControl` (pause, resume, retry, data, stop) and `keepSet` (limit,
@@ -1193,6 +1193,37 @@ screens). In the app:
   Android 13 and later), `RECEIVE_BOOT_COMPLETED` and `ACCESS_NETWORK_STATE`
   (Wi-Fi or mobile data, for DATA).
 - **The log tag** is `TsundokuKeep`: `adb logcat -s TsundokuKeep`.
+
+### A download on THIS PHONE
+
+THIS PHONE's own chapters go through the same keeper
+([`OFFLINE.md`](OFFLINE.md), "Downloaded on this phone", has the rules and who
+owns which fact). In the app:
+
+- **The calls** are LOCAL's alone: on `tsundokuNative` (`LocalHost`), which
+  LOCAL's origin and main frame have and no computer's page does. Each is answered
+  off the main thread, `ERR …` when it can't be:
+
+  | Call            | Takes                                                                            | Answers                                                                                                                                       |
+  | --------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `queue`         | `{order: [ids], add: [{id, path, head, body, info, bytes}]}`; `1` to ask Android | the queue as it stands: each item's state, tries and pages; `paused`, `waiting`, the meter; `unknown`, the ids it was never told how to fetch |
+  | `queue-control` | `pause`, `resume`, `retry` or `ready`; ids                                       | the same                                                                                                                                      |
+  | `files`         |                                                                                  | every whole chapter, `[{path, size, at}]`                                                                                                     |
+  | `file-read`     | path, start, end                                                                 | those bytes, base64                                                                                                                           |
+  | `file-remove`   | path                                                                             | `1` once there is no such file                                                                                                                |
+
+- **Who does what.** `PhoneKeeper` keeps the queue and the files; `LocalCopier`
+  fetches one chapter; `LocalFiles` is the one door to the folder, and refuses a
+  path that isn't three plain names inside it; `LocalEngine` starts the engine
+  once a process, for LOCAL's page and for a chapter fetched with no activity.
+  `LocalHost`'s threads end with the activity; the copy is on the keeper's own.
+- **Pages at a site's own address** go through `NativeFetch` marked as somebody
+  else's choice: to the internet or nowhere ([What a plugin may
+  reach](#what-a-novel-plugin-may-reach)).
+- **The permission for notifications** is asked at a first download too
+  (`askToNotify`).
+- **THIS PHONE's row in SERVERS** counts the files: the page says what its own
+  storage holds, and the app adds them.
 
 ### The app's own page
 
@@ -1815,6 +1846,40 @@ dev.masshiro.tsundoku.app` read at the start and at the end: the total stays
 7. FULL: the picture fills the screen, BACK leaves it, and the episode plays on.
 8. Turn the network off mid-episode: what is buffered plays, then the player says
    what stopped; back on, TRY AGAIN goes on from the same second.
+
+### A download on THIS PHONE
+
+**Seen on an emulator** (2026-12-12: Android 14, WebView 113, a software GPU), with
+the made-up extension and site of `android/app/src/device/` (its README says how
+to build and serve them): 1 to 6 below. **Nobody has seen any of it on a phone**,
+with a real source, on Android 15 or over mobile data: that is what 7 to 10 are
+for. `adb logcat -s TsundokuKeep TsundokuLocal` beside it.
+
+1. THIS PHONE › BROWSE › EXTENSIONS: add a repository, INSTALL a source, open it
+   and a series, + ADD, then DETAILS › DOWNLOAD › FIRST 10. Android asks about
+   notifications at the first one; the rows say QUEUED, then DOWNLOADING, then turn
+   plain.
+2. `adb shell run-as dev.masshiro.tsundoku.app.spike find files/kept/local -type f`
+   (the debug build): a `.cbz` a chapter under `<Source> (EN)/<Series>/`, and no
+   `.part` once the queue is done.
+3. Queue several, and kill the app from a shell midway
+   (`run-as … kill -9 <pid>`). Open it: what had landed is attached, under its own
+   series, and the rest goes on by itself.
+4. Flight mode on, and the app killed and opened again on a downloaded chapter:
+   every page draws. One that isn't downloaded says ONLINE ONLY.
+5. SELECT, a downloaded chapter, REMOVE FILE: the row says ONLINE again and the
+   file is gone from 2's list.
+6. Fill the phone to under 2 GB free: DOWNLOADS says `NO ROOM LEFT · N WAIT` with no
+   try counted. Free some and come back to the app: it goes on.
+7. Close the app (swipe it away) right after FIRST 10 on a real source: the
+   notification stays, counts up and names no title. PAUSE on it, then open the
+   app: DOWNLOADS says PAUSED, and RESUME there starts it again.
+8. On mobile data, with MOBILE DATA at NO (a paired computer's SETTINGS › 09):
+   DOWNLOADS says `WAITING FOR WI-FI`. Turn Wi-Fi on: it goes on by itself.
+9. A source behind a login or with a setting (a data saver): change the setting
+   while its chapters wait, and the ones that land after it have it.
+10. MORE › SERVERS: THIS PHONE's size counts the chapters. ON THIS PHONE's meter
+    does too, and lists none of them; its REMOVE ALL leaves them.
 
 ### KEEP ON PHONE
 

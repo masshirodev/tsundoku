@@ -1,6 +1,7 @@
 import { configured, queue } from './downloads.ts';
 import { edition, hasDisk } from './edition.ts';
 import { waitsForRoom } from './engine/queue.ts';
+import { phoneQueue, syncPhone } from './engine/worker.ts';
 import { arrivedSince, seriesForKey } from './library-sources.ts';
 import { queueView, type QueueItem } from '../library/downloads.ts';
 
@@ -35,10 +36,12 @@ const STARTED = Date.now();
  * ends there and is opened again every few seconds (STREAM_MS), so a chapter can
  * be queued and land in between and leave the queue as it was last heard: what
  * has arrived is told too, as the viewer may see it. And the whole queue can
- * stand still for want of room with nothing in it changed.
+ * stand still with nothing in it changed: no room, or the app's reason.
  */
 const besides = (reveal: boolean): string =>
-	hasDisk(edition()) ? '' : `|${arrivedSince(STARTED, reveal)}|${waitsForRoom() ? 'full' : ''}`;
+	hasDisk(edition())
+		? ''
+		: `|${arrivedSince(STARTED, reveal)}|${phoneQueue()?.waiting ?? (waitsForRoom() ? 'full' : '')}`;
 
 /** What one viewer can see of the queue, reduced to a version and the chapter downloading. */
 function messageFor(items: QueueItem[], running: boolean, reveal: boolean): LiveMessage {
@@ -67,6 +70,8 @@ async function tick() {
 	if (ticking) return schedule();
 	ticking = true;
 	try {
+		// On THIS PHONE the queue is the app's to move: asked what it did since.
+		await syncPhone();
 		const q = await queue();
 		for (const reveal of [false, true]) {
 			const mine = [...listeners].filter((l) => l.reveal === reveal);

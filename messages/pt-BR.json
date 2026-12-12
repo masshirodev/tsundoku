@@ -2124,6 +2124,7 @@
 	"downloads_need_internet": "BAIXAR PRECISA DA INTERNET",
 	"downloads_place": "NESTE APARELHO",
 	"downloads_remove": "REMOVER ARQUIVO",
+	"downloads_space_used": "CERCA DE {used} USADOS",
 	"downloads_space": "CERCA DE {used} USADOS · {left} LIVRES",
 	"delete_files_erased": "OS ARQUIVOS SÃO APAGADOS DESTE APARELHO."
 }

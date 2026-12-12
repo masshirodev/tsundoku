@@ -25,6 +25,7 @@ import type { SourceFamily } from '../library/kinds.ts';
 import { followOrigin } from './season-facts.ts';
 import { whileAdding } from './engine/adding.ts';
 import { downloadsHere, edition } from './edition.ts';
+import { syncPhone, tellPhone } from './engine/worker.ts';
 
 /**
  * What the download screens ask (doc/DOWNLOADS.md):
@@ -117,7 +118,9 @@ export const enqueue = async (
 	// A quality of its own is the episode downloader's alone.
 	if (height !== null && seriesFamily(seriesId) === 'aniyomi')
 		animeDownloads.rememberQuality(entryIds, height);
-	return engine.enqueue(seriesId, entryIds);
+	const queued = engine.enqueue(seriesId, entryIds);
+	void syncPhone();
+	return queued;
 };
 /**
  * DOWNLOAD's NEXT 10, ALL N, or chosen chapters, on a library series, or the
@@ -182,10 +185,25 @@ const firstUnread = (entries: Parameters<typeof nextToDownload>[0], n = 10) =>
 /** Queued, downloading, or downloaded and waiting to be imported: in hand, not to ask for again. */
 const underWay = (s: DownloadState | undefined) =>
 	s?.kind === 'queued' || s?.kind === 'downloading' || s?.kind === 'importing';
-export const retry = async (ids: number[]) => engine.retry(ids);
-export const dequeue = async (ids: number[]) => engine.dequeue(ids);
-export const toTheTop = async (ids: number[]) => engine.toTheTop(ids);
-export const setPaused = async (paused: boolean) => engine.setPaused(paused);
+// Each of these on THIS PHONE is the app's too (engine/worker.ts): RETRY and
+// PAUSE wait for it, since its word would undo them; the order is said again.
+export const retry = async (ids: number[]) => {
+	if (ids.length === 0) return;
+	engine.retry(ids);
+	await tellPhone('retry', ids);
+};
+export const dequeue = async (ids: number[]) => {
+	engine.dequeue(ids);
+	await syncPhone();
+};
+export const toTheTop = async (ids: number[]) => {
+	engine.toTheTop(ids);
+	await syncPhone();
+};
+export const setPaused = async (paused: boolean) => {
+	engine.setPaused(paused);
+	await tellPhone(paused ? 'pause' : 'resume');
+};
 /** When the queue was paused from tsundoku; null while it runs. */
 export function pausedAt(): number | null {
 	const v = Number(getSetting('downloads_paused_at'));
@@ -242,7 +260,12 @@ export const addToLibrary = (id: string): Promise<number> =>
 				? anime.addAnime(id)
 				: engine.addToLibrary(id)
 	);
-export const undoAdd = async (seriesId: number) => engine.undoAdd(seriesId);
+export const undoAdd = async (seriesId: number) => {
+	const undone = engine.undoAdd(seriesId);
+	// What ADD AND DOWNLOAD queued went with it: the app hears now, not at its next round.
+	void syncPhone();
+	return undone;
+};
 
 /** A chapter's or episode's address as its entry keeps it: without the engine's memo. */
 export const entryKey = (url: string) => splitMemo(url).url;

@@ -826,9 +826,8 @@ handoff `web-edition-states`): a dim label, the line, and the link
 `IN THE SELF-HOSTED APP ↗` (`SELF-HOSTED ↗` where the row is narrow). It is a
 fact, not an error.
 
-- **Downloading**, where an edition keeps nothing of the source's family: novels
-  and episodes in a tab, everything on the phone. A manga downloads in a tab as
-  it does anywhere ([`DOWNLOADS.md`](DOWNLOADS.md), "Where each edition
+- **Downloading a novel or an episode.** A manga downloads in both as it does
+  anywhere ([`DOWNLOADS.md`](DOWNLOADS.md), "Where each edition
   downloads"). The preview's and the series' DOWNLOAD rows are the row;
   the series keeps REFRESH, which downloads nothing, and can end a FOLLOW but
   not begin one, since FOLLOW queues what arrives. The bulk bar's DOWNLOAD,

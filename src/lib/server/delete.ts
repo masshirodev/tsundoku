@@ -12,7 +12,7 @@ import { dataPaths } from './data-dirs.ts';
 import { heldBy, heldByEntry, removeHighlightRows, unlinkCopies } from './highlights.ts';
 import { bury, scopesOf } from './tombstones.ts';
 import { edition, hasDisk } from './edition.ts';
-import { roomMayHaveCome } from './engine/worker.ts';
+import { roomMayHaveCome, syncPhone } from './engine/worker.ts';
 
 /**
  * Deleting books and series (doc/DELETING.md). A delete does three things:
@@ -231,6 +231,8 @@ export async function deleteSeries(
 		result.series += 1;
 		result.entries += entries.length;
 	}
+	// Its queued chapters went with it: on THIS PHONE the app stops fetching them now.
+	void syncPhone();
 	return result;
 }
 

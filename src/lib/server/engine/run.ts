@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs';
 import {
 	attachWritten,
 	importRunning,
@@ -7,8 +8,8 @@ import {
 } from '../import/index.ts';
 import { getDb } from '../db.ts';
 import { engineConfigured } from './client.ts';
-import { nameWritten, startWorker } from './worker.ts';
-import { settled, settleDownloaded } from '../downloaded.ts';
+import { nameWritten, phoneBridge, startPhone, startWorker } from './worker.ts';
+import { downloadsFolder, settled, settleDownloaded } from '../downloaded.ts';
 import { downloadsHere, edition, hasDisk } from '../edition.ts';
 import { followNew } from '../downloads.ts';
 import { pruneRecords } from '../browsing.ts';
@@ -68,9 +69,13 @@ async function importNow() {
 	if (hasDisk(edition())) return void startScan();
 	// There START SCAN reads the folder the reader picked (import/folder.ts),
 	// never the app's own downloads.
-	await runImport(libraryRoot(), { covers: true }).catch((e) =>
-		console.warn(`tsundoku: importing the downloads: ${(e as Error).message}`)
-	);
+	try {
+		// A folder the app hasn't answered for is not an empty one.
+		statSync(downloadsFolder(), { throwIfNoEntry: false });
+		await runImport(libraryRoot(), { covers: true });
+	} catch (e) {
+		console.warn(`tsundoku: importing the downloads: ${(e as Error).message}`);
+	}
 }
 
 /** Chapters written but not imported yet: a restart dropped their import. */
@@ -117,6 +122,16 @@ process.once('SIGTERM', () => {
  */
 async function settle() {
 	try {
+		// On the phone the files are the app's, and it has to say which first.
+		for (let wait = 1000; phoneBridge(); wait = Math.min(wait * 2, 60_000)) {
+			try {
+				await phoneBridge()!.refresh();
+				break;
+			} catch (e) {
+				console.warn(`tsundoku: ${(e as Error).message}`);
+				await new Promise((r) => setTimeout(r, wait));
+			}
+		}
 		const left = await settleDownloaded();
 		if (left.length > 0) {
 			// Named before they are attached, or each makes a series of its own.
@@ -146,7 +161,9 @@ export function ensureEngineWorker(): void {
 	// Only the families downloaded here: a row an older build left for another
 	// would reach what this edition can't run.
 	const start = () => {
-		if (downloadsHere(on, 'mihon')) startWorker(libraryRoot(), onArrived);
+		const phone = phoneBridge();
+		if (phone) startPhone(libraryRoot(), phone, onArrived);
+		else if (downloadsHere(on, 'mihon')) startWorker(libraryRoot(), onArrived);
 		if (downloadsHere(on, 'lnreader')) startNovelWorker(libraryRoot(), onArrived);
 		if (downloadsHere(on, 'aniyomi')) startAnimeWorker(libraryRoot(), onArrived);
 	};

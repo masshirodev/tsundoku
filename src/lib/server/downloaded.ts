@@ -1,11 +1,11 @@
 import type Database from 'better-sqlite3';
-import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { readdirSync, rmSync, statSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { getDb } from './db.ts';
 import { heldElsewhere, holdersOf } from './delete.ts';
 import { TSUNDOKU_DEVICE } from './engine/device.ts';
-import { roomMayHaveCome } from './engine/worker.ts';
-import { join } from './fspath.ts';
+import { expectedFiles, roomMayHaveCome } from './engine/worker.ts';
+import { join, relative } from './fspath.ts';
 import { libraryRoot } from './import/index.ts';
 import { isUnder } from './paths.ts';
 
@@ -92,9 +92,13 @@ export async function removeDownloaded(
 	return removed;
 }
 
-/** Every file under a folder, whole paths. */
+/**
+ * Every file under a folder, whole paths; none when there is no such folder.
+ * One that can't be read now throws: on THIS PHONE that is an app that has not
+ * said what it keeps, and taken for an empty folder it would mark every chapter gone.
+ */
 function filesUnder(folder: string): string[] {
-	if (!existsSync(folder)) return [];
+	if (!statSync(folder, { throwIfNoEntry: false })) return [];
 	return readdirSync(folder, { withFileTypes: true }).flatMap((d) => {
 		const path = join(folder, d.name);
 		return d.isDirectory() ? filesUnder(path) : [path];
@@ -103,8 +107,10 @@ function filesUnder(folder: string): string[] {
 
 /**
  * Makes the library and the downloads agree at the start of a visit: what was
- * being written goes, a chapter whose file is gone says so, and the files no
- * chapter names are answered, to be attached.
+ * being written goes, a chapter whose file is gone says so, and the files of
+ * chapters not attached yet are answered, to be attached. A file that is no
+ * chapter's here (its series was deleted as it landed) is erased: attached, it
+ * would bring the series back under its folder's name.
  */
 export async function settleDownloaded(db: Database.Database = getDb()): Promise<string[]> {
 	const folder = downloadsFolder();
@@ -123,7 +129,12 @@ export async function settleDownloaded(db: Database.Database = getDb()): Promise
 		if (!whole.has(abs)) lost.push(r.id);
 	}
 	if (lost.length > 0) noFile(db, lost);
-	return [...whole].filter((f) => !named.has(f));
+	const left = [...whole].filter((f) => !named.has(f));
+	if (left.length === 0) return left;
+	const expected = expectedFiles(db);
+	const known = (f: string) => expected.has(relative(folder, f));
+	for (const f of left) if (!known(f)) await rm(f, { force: true });
+	return left.filter(known);
 }
 
 /**

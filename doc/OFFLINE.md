@@ -219,7 +219,8 @@ are removed. That is the line between the two kinds of offline here:
 
 Reading what is kept is the next slice (K2); this one copies, shows and
 removes. The app's own library (LOCAL, doc/ANDROID.md, "This phone's own
-library") is unrelated: what it serves is the phone's own, not a computer's.
+library") downloads chapters from its own sources into the same storage, through
+the same queue, and reads them: "Downloaded on this phone", below.
 
 ### Where it is pressed
 
@@ -321,6 +322,70 @@ need Android 13's permission; the app asks at a KEEP until it is granted
 (Android itself stops asking after two refusals), and without it the copy
 still runs, unseen.
 
+### Downloaded on this phone
+
+THIS PHONE's own series (LOCAL, [`ANDROID.md`](ANDROID.md), "This phone's own
+library") download from their own sources, manga first
+([`DOWNLOADS.md`](DOWNLOADS.md), "Where each edition downloads"). The screens are
+the ones every edition has: DOWNLOAD, DOWNLOADS, SELECT's DOWNLOAD and REMOVE
+FILE. The work is the app's, in the queue above, so it goes on with LOCAL
+closed, under the same LIMIT, MOBILE DATA, 2 GB, tries and six hours, behind the
+same notification, which names no title.
+
+**A chapter is handed over as the call that lists its pages**, not as a list of
+addresses: a page's address is a token of the engine's, gone with its process.
+The app asks its engine (`getPageList`, the very frame LOCAL would have sent),
+then fetches each page and writes the CBZ the server writes on a computer, page
+by page, as `.part`, then renamed (`LocalCopier`). A page is judged by its bytes.
+The call carries the source's settings, which can hold a password: it is kept in
+the app's private storage, never logged, and gone with the item. LOCAL hands over
+the first 200 of its queue; the rest follow as those land, while it is open.
+
+**The files** are real ones, `filesDir/kept/local/<Source>/<Series>/<Chapter>.cbz`,
+beside the computers' folders and never touched by their rules: a start's tidying
+and REMOVE ALL pass LOCAL's folder by. Every path is the page's word, so it has to
+be three plain names that stay inside that folder once links are followed
+(`LocalFiles`). The server sees them through a mount
+(`web/phone-files.js`) at the folder its own downloader writes to on a computer,
+so the importer, the reader and REMOVE FILE work unchanged. The mount's list comes
+from the app at the start; until it has, the folder **can't be read**, which is
+not the same as empty: a start that took it for empty would mark every chapter
+gone. The server waits for that first list, up to five seconds, before it answers
+anything, or the app opened straight on a chapter would say it isn't downloaded.
+
+**Two records, and who owns what.** `download_queue` in LOCAL's database is what
+the screens read and the reader orders; `keep.json` is what the app works from.
+They meet in a _round_ (`phoneRound`, `engine/worker.ts`): LOCAL says its whole
+order, the app answers its queue as it stands. One runs at the start, after every
+press, and every three seconds while a screen listens.
+
+| Fact                | Whose              | If the other side was not there                                                                                      |
+| ------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| Picked              | LOCAL              | the app's record was lost: it answers that it doesn't know the chapter, and is told again                            |
+| Cancelled, deleted  | LOCAL              | it is no longer in the order said, so it leaves the app's queue at the next round                                    |
+| ↑ TO THE TOP        | LOCAL              | the order said is the order taken, among LOCAL's own: a computer's items keep their places                           |
+| PAUSE, RESUME       | the app            | it is the one queue's, the computers' part too. Pressed on the notification, DOWNLOADS says PAUSED at the next round |
+| RETRY               | the app, when told | the press fails, and says so, if the app doesn't answer                                                              |
+| Tries, FAILED       | the app            | LOCAL counts none of its own: its rows are written from the answer                                                   |
+| Why it waits        | the app            | DOWNLOADS says it in KEEP's words: the limit reached, no room, waiting for Wi-Fi                                     |
+| A finished file     | the disk           | the chapter is in neither queue and its file is there: attached at the next round. Said twice, it changes nothing    |
+| A file gone         | the disk           | the start's list doesn't have it: the chapter is NOT DOWNLOADED again                                                |
+| The extension's APK | LOCAL              | the engine answers 409: the chapter waits for LOCAL to send it, with no try spent, and the ones after it go on       |
+
+A chapter handed over carries a stamp of its extension and settings. After an UPDATE
+or a change of settings LOCAL finds the stamp old and hands it over again, its
+failed tries forgotten.
+
+A file that landed as its series was deleted is no chapter's, so the next start
+erases it. LOCAL's hidden series download as any other, and nothing outside LOCAL
+says so: the app cannot know which they are, so **ON THIS PHONE doesn't list
+LOCAL's downloads**. They count in its meter and against the LIMIT, and its
+REMOVE ALL leaves them alone; they are removed in LOCAL.
+
+An older APK installed over this one reads the rest of `keep.json` and passes
+LOCAL's items by: each is a plan with no files, which it already skips. It also
+deletes LOCAL's folder at its next start, as a folder its queue doesn't name.
+
 ### Hidden series leave nothing
 
 The same rule as the cache: a hidden series (directly or by its root) is
@@ -359,7 +424,13 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   queue's band and the PHONE row's words. `tests/phone-app-keep.e2e.ts`: the
   PHONE row, ALL's sheet, the ↓ marks, HIDE's line, the KEPT shelf and band,
   SETTINGS › 09 and ON THIS PHONE, against a stand-in bridge.
-  `android/.../KeepQueueTest.kt`: the queue's rules.
+  `android/.../KeepQueueTest.kt`: the queue's rules, LOCAL's items among them.
+- Downloaded on this phone: `LocalFilesTest.kt` (what no path may reach),
+  `LocalCopierTest.kt` (a chapter fetched from a made-up engine),
+  `tests/web/phone-files.spec.ts` (the mount, with answers late, refused and
+  never), `tests/downloads-editions-db.spec.ts` (the round, and each row of the
+  table above), `web/tests/phone-downloads.e2e.ts` (LOCAL with a made-up app:
+  finished with the page closed, read with no network).
 - `tests/highlights-queue.spec.ts`: the queue's rules, every answer and sending
   once, and the trying again. `tests/highlights-queue-flow.e2e.ts`: a page kept
   offline, through a reconnection, a closed app, a refusal, DON'T SEND,

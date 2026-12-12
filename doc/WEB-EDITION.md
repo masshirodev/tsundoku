@@ -2006,5 +2006,11 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   folder ([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md), "In the web edition"), and
   `web/tests/cloud.e2e.ts`
   the reader's cloud storage, every service stood in for
-  ([`WEB-CLOUD.md`](WEB-CLOUD.md), "Testing"). doc/TESTING.md, "The web
-  edition".
+  ([`WEB-CLOUD.md`](WEB-CLOUD.md), "Testing"). `web/tests/downloads.e2e.ts`
+  downloads a manga's chapters into the tab and reads them with the network off,
+  and `web/tests/phone-downloads.e2e.ts` does it in LOCAL with the app stood in for
+  ([`DOWNLOADS.md`](DOWNLOADS.md), "Where each edition downloads"). doc/TESTING.md,
+  "The web edition".
+- `tests/web/fs.spec.ts`, `kept-files.spec.ts` and `phone-files.spec.ts`, in the
+  unit suite: the files, against Node's own; the large ones beside the table; and
+  the phone app's folder ("Files").

@@ -166,6 +166,10 @@ export function queueRows(db: Database.Database = getDb()): QueueRow[] {
 	}));
 }
 
+/** One worker's chapters, in the queue's order. */
+export const queueOf = (kind: QueueKind, db: Database.Database = getDb()): QueueRow[] =>
+	queueRows(db).filter((r) => ofKind(r, kind));
+
 /**
  * The chapters to start now: the first ready one of each source not already
  * downloading, up to [lanes] sources at once. One chapter per source at a
@@ -179,7 +183,7 @@ export function nextUp(
 	db: Database.Database = getDb(),
 	kind?: QueueKind
 ): QueueRow[] {
-	const rows = queueRows(db).filter((r) => ofKind(r, kind));
+	const rows = kind === undefined ? queueRows(db) : queueOf(kind, db);
 	const busy = new Set(rows.filter((r) => r.state === 'downloading').map((r) => r.sourceId));
 	const picked: QueueRow[] = [];
 	for (const r of rows) {

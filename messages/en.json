@@ -2124,6 +2124,7 @@
 	"downloads_need_internet": "DOWNLOADING NEEDS THE INTERNET",
 	"downloads_place": "ON THIS DEVICE",
 	"downloads_remove": "REMOVE FILE",
+	"downloads_space_used": "ABOUT {used} USED",
 	"downloads_space": "ABOUT {used} USED · {left} LEFT",
 	"delete_files_erased": "ITS FILES ARE ERASED FROM THIS DEVICE."
 }

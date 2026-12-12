@@ -71,20 +71,36 @@
 			: { fraction: d.progress, page: Math.round(d.progress * d.pages), pages: d.pages };
 	});
 	/**
-	 * How much this site keeps here and what downloads may still use, where the
-	 * browser is the disk (doc/DOWNLOADS.md, "A full device waits"). Asked
-	 * again whenever the queue is read again: a chapter landed, or one went.
+	 * How much is kept here and what downloads may still use, on a device that is
+	 * the server too (doc/DOWNLOADS.md, "A full device waits"). In a tab the
+	 * browser says, asked again whenever the queue is read again: a chapter
+	 * landed, or one went. On THIS PHONE the app has said it.
 	 */
 	let room = $state.raw<Room | null>(null);
 	$effect(() => {
-		if (!data.space || !data.recent) return;
+		if (data.space !== 'browser' || !data.recent) return;
 		void readRoom().then((r) => (room = r));
 	});
-	const spaceLine = $derived(
-		room
-			? m.downloads_space({ used: formatBytes(room.used), left: formatBytes(roomLeft(room)) })
-			: ''
+	const space = $derived(
+		data.space === 'browser' ? room && { used: room.used, left: roomLeft(room) } : data.space
 	);
+	/** A size said even when it is nothing, which is what a full device has left. */
+	const size = (bytes: number) => formatBytes(bytes) || '0 MB';
+	const spaceLine = $derived(
+		!space
+			? ''
+			: space.left === null
+				? m.downloads_space_used({ used: size(space.used) })
+				: m.downloads_space({ used: size(space.used), left: size(space.left) })
+	);
+	/** Why everything waits, in KEEP ON PHONE's words for the same states. */
+	const waitTitle = $derived.by(() => {
+		if (!v?.waits) return '';
+		const n = count(v.queued);
+		if (v.waits.why === 'wifi') return m.keep_band_wifi({ n });
+		if (v.waits.why === 'limit') return m.keep_band_limit({ limit: formatBytes(v.waits.limit), n });
+		return m.keep_band_full({ n });
+	});
 	const chapterLabel = (n: number, name: string) =>
 		n >= 0 ? `Chapter ${formatNumber(n)}` : name || 'Chapter';
 </script>
@@ -142,13 +158,9 @@
 			title={engineDownLine(__WEB_EDITION__)}
 			detail="SINCE {clock(data.down.since)}"
 		/>
-	{:else if v && v.full && !paused}
-		<!-- Out of room: everything waits, and goes on by itself when there is some. -->
-		<Banner
-			kind="info"
-			title={m.keep_band_full({ n: count(v.queued) })}
-			detail={spaceLine || m.keep_band_room()}
-		/>
+	{:else if v && v.waits && !paused}
+		<!-- Out of room, or on mobile data: everything waits, and goes on by itself when that ends. -->
+		<Banner kind="info" title={waitTitle} detail={spaceLine || m.keep_band_room()} />
 	{:else if v && v.downloading && !paused}
 		{@const d = v.downloading}
 		{@const p = progress ?? { fraction: d.progress, page: 0, pages: 0 }}

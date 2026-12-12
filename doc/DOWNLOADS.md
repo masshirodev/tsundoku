@@ -11,22 +11,23 @@ and the same screens. This file is how the queue, the workers and the files
 work, and the screens that drive them on every device. Finding series and
 managing extensions is [`BROWSE.md`](BROWSE.md).
 
-It is written for the self-hosted app. A browser tab downloads manga with the
-same queue and screens, and differs in what [Where each edition
+It is written for the self-hosted app. A browser tab and THIS PHONE download manga
+with the same queue and screens, and differ in what [Where each edition
 downloads](#where-each-edition-downloads) says.
 
 ## Where each edition downloads
 
-|                        | Self-hosted                                  | In a tab (the web edition)                                        | THIS PHONE  |
-| ---------------------- | -------------------------------------------- | ----------------------------------------------------------------- | ----------- |
-| What                   | manga, novels, episodes                      | manga                                                             | nothing yet |
-| Where the bytes go     | `$LIBRARY_ROOT/devices/tsundoku/`            | the browser's own storage, a file each (`web/kept-files.js`)      | —           |
-| Who runs the queue     | the server, always                           | the tab that leads, while it is open                              | —           |
-| What stops it          | PAUSE                                        | PAUSE; no tab open; no network or no engine; no room              | —           |
-| How many at once       | 3 sources, a chapter each, 6 pages at a time | 1 chapter, 2 pages at a time, behind whatever the reader asks for | —           |
-| No room left           | the try fails, as any other                  | it waits, with no try spent, and goes on by itself                | —           |
-| Taking one chapter off | delete the file in the folder, and scan      | SELECT › REMOVE FILE                                              | —           |
-| DELETE a series        | its files go to the trash folder             | its files are erased                                              | erased      |
+|                        | Self-hosted                                  | In a tab (the web edition)                                        | THIS PHONE (LOCAL)                                                                     |
+| ---------------------- | -------------------------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| What                   | manga, novels, episodes                      | manga                                                             | manga                                                                                  |
+| Where the bytes go     | `$LIBRARY_ROOT/devices/tsundoku/`            | the browser's own storage, a file each (`web/kept-files.js`)      | the app's storage, real files ([`OFFLINE.md`](OFFLINE.md), "Downloaded on this phone") |
+| Who runs the queue     | the server, always                           | the tab that leads, while it is open                              | the app, with LOCAL closed too                                                         |
+| What stops it          | PAUSE                                        | PAUSE; no tab open; no network or no engine; no room              | PAUSE; the LIMIT; mobile data; no network; six hours a day in the background           |
+| How many at once       | 3 sources, a chapter each, 6 pages at a time | 1 chapter, 2 pages at a time, behind whatever the reader asks for | 1 item of the one queue, a page at a time                                              |
+| No room left           | the try fails, as any other                  | it waits, with no try spent, and goes on by itself                | the same, under the LIMIT or 2 GB free                                                 |
+| Tries                  | 3, from 15 s apart                           | 3, from 15 s apart                                                | KEEP ON PHONE's: 4, 30 s, 2 min and 8 min apart                                        |
+| Taking one chapter off | delete the file in the folder, and scan      | SELECT › REMOVE FILE                                              | SELECT › REMOVE FILE                                                                   |
+| DELETE a series        | its files go to the trash folder             | its files are erased                                              | erased                                                                                 |
 
 One function answers whether an edition keeps what a source family serves,
 `downloadsHere(edition, family)` (`src/lib/web/room.ts`, read through
@@ -54,6 +55,11 @@ leads ([`WEB-EDITION.md`](WEB-EDITION.md), "One tab leads"). What is different:
   `src/lib/server/downloaded.ts`), since nothing scans by itself there: what was
   half written goes, a file no chapter names is attached, and a chapter whose
   file is gone is NOT DOWNLOADED again.
+- **A tab behind another keeps its pace.** The worker's clock is a worker's, which
+  neither browser slowed: in a tab hidden for six and a half minutes its 3 s timer
+  came round at most 0.06 s late in Chromium 153 and 0.35 s in Firefox 155
+  (2026-12-12). What was not measured: hours behind, a laptop on battery, a browser
+  that puts tabs to sleep, a phone's.
 - **The reader goes first.** The engine in a tab takes one call at a time
   (about 3 MB a second, [`ANIME.md`](ANIME.md)). A download's pages carry a
   header (`x-tsundoku-download`) that puts them in a line of their own in
@@ -61,7 +67,10 @@ leads ([`WEB-EDITION.md`](WEB-EDITION.md), "One tab leads"). What is different:
   slice; after twelve pictures or slices have passed one that waits, it goes, so
   an episode playing doesn't hold the queue for an hour.
 - **One chapter, two pages at a time.** More would only wait in that line, each
-  holding a page in memory: one comes while the one before it is written.
+  holding a page in memory: one comes while the one before it is written. A strip
+  of 150 pages of 2 MB (a 300 MB chapter) peaked at 114 MB of buffers this way, and
+  at 168 MB six at a time; held whole, as it was before, it was the chapter twice
+  over (Node, this repository's worker against a local engine, 2026-12-12).
 - **No network and no engine are waits, not failures.** The queue stands still
   with no network, and a chapter whose engine doesn't answer is asked again in
   30 s, its tries untouched.
@@ -98,7 +107,7 @@ guessed at its series' own average, and at 25 MB when the series has none.
 
 ### Removing a chapter
 
-In a tab nobody can open the folder, so SELECT has **REMOVE FILE** beside
+In a tab and on THIS PHONE nobody can open the folder, so SELECT has **REMOVE FILE** beside
 DOWNLOAD, counted like it (`?/removeFiles`, `removeDownloaded`). The chapter
 stays in the series and reads online again; its progress, its log, its
 highlights and the day it first arrived stay. It works offline and with no
