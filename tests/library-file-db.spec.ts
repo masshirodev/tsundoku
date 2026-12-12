@@ -7,7 +7,7 @@
 import Database from 'better-sqlite3';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -19,6 +19,7 @@ const { seedSample } = await import('$lib/server/fixtures');
 const { workDismissalKey } = await import('$lib/server/works');
 const { fillLibrary } = await import('$lib/server/library-file/fill');
 const { rootsUnder } = await import('$lib/server/library-file/roots');
+const { fileName, installName } = await import('$lib/server/library-file/name');
 const { pictureBytes, sampleLibrary, T0 } = await import('$lib/server/library-file/sample');
 const { saveLibrary } = await import('$lib/server/library-file/write');
 const { fromBlob } = await import('$lib/library-file/container');
@@ -561,9 +562,31 @@ describe('what is in and what is out', () => {
 	});
 });
 
+describe('the file’s name', () => {
+	it('is the install’s and the day, in safe characters', () => {
+		const at = new Date(2026, 0, 9, 23, 59);
+		expect(fileName('zen', at)).toBe('tsundoku-zen-2026-01-09.tsundoku');
+		expect(fileName('Café "PC"/../\r\nx', at)).toBe('tsundoku-cafe-pc-x-2026-01-09.tsundoku');
+		expect(fileName('積ん読', at)).toBe('tsundoku-library-2026-01-09.tsundoku');
+	});
+
+	it('names a browser by itself, not by the ones it says it is', () => {
+		const chrome =
+			'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/153.0.0.0 Safari/537.36';
+		expect(installName('web', 'Mozilla/5.0 (X11; rv:155.0) Gecko/20100101 Firefox/155.0')).toBe(
+			'web-firefox'
+		);
+		expect(installName('web', chrome)).toBe('web-chrome');
+		expect(installName('web', `${chrome} Edg/153.0.0.0`)).toBe('web-edge');
+		expect(installName('web', '')).toBe('web-browser');
+		expect(installName('local', chrome)).toBe('phone');
+		expect(installName('self', chrome)).toBe(hostname());
+	});
+});
+
 it('loads under Node’s own type stripping, with no word of the app’s', () => {
 	const files = ['read.ts', 'container.ts'].map((f) => `src/lib/library-file/${f}`);
-	const server = ['write.ts', 'fill.ts', 'roots.ts', 'rule.ts', 'sample.ts'].map(
+	const server = ['write.ts', 'fill.ts', 'name.ts', 'roots.ts', 'rule.ts', 'sample.ts'].map(
 		(f) => `src/lib/server/library-file/${f}`
 	);
 	const run = (list: string[]) =>

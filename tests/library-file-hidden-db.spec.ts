@@ -15,7 +15,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 process.env.DATABASE_PATH = ':memory:';
 process.env.TSUNDOKU_TOKEN = 'plant-tsundoku-token-1111';
@@ -309,6 +309,21 @@ describe('while other requests run', () => {
 		expect(text).not.toContain('Harbour again');
 		// The shelf it names is still in the file.
 		expect(lines.filter((l) => l.startsWith('{"t":"shelf"')).join()).toContain('Late trains');
+	});
+
+	it('lets them in once the reads have run for a while', async () => {
+		// A clock that says each series took longer than the reads may run.
+		let at = 0;
+		const clock = vi.spyOn(performance, 'now').mockImplementation(() => (at += 1_000));
+		let turns = 0;
+		const other = setInterval(() => turns++, 0);
+		try {
+			for await (const i of libraryItems(db, { ...options('shown'), pictures: false })) void i;
+		} finally {
+			clearInterval(other);
+			clock.mockRestore();
+		}
+		expect(turns).toBeGreaterThan(2);
 	});
 
 	it('a highlight whose series left after it was written is in once', async () => {
