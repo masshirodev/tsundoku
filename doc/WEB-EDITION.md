@@ -573,8 +573,8 @@ pings and waits for the hello that answers its ping, and answers one of five:
 - `no-access`: installed, but allowed to reach no site. The visitor grants it
   in the browser's extension settings; connect again afterwards (on focus,
   say), and no reload is needed;
-- `missing`: no hello within the timeout (1.5 s by default): not installed, not
-  allowed on this origin, or its background not answering;
+- `missing`: no hello in time (how long that is: "Other sites"): not installed,
+  not allowed on this origin, or its background not answering;
 - `too-old`: the extension speaks an older protocol than the page. Update the
   extension;
 - `too-new`: the extension is newer than the page. Reload for the new app.
@@ -1058,9 +1058,29 @@ cookies. So the server worker's `fetch` (`web/site-fetch.js`) sends:
   as a computer with no network would.
 
 The tab keeps one connection to the fetcher for the engine and these
-requests together (`fetcherConnection`); a missing fetcher is remembered
-until the tab is focused again, so a screen of site requests does not wait
-for the fetcher's hello once per request.
+requests together (`fetcherConnection`). Finding the fetcher is a question
+with a time limit (`connectFetcher`, `src/lib/web/fetcher-client.ts`), because
+a browser without one never answers:
+
+- **A browser that never had a fetcher waits 1.5 s.** Every reader without one
+  pays it, at the first request to a site and again after each focus.
+- **One whose fetcher has answered on this origin before waits up to 10 s**
+  (a mark in localStorage, `tsundoku:fetcher-answered`). The hello comes back
+  through the browser's own process, which is busy while the app starts:
+  measured in Firefox on 2026-12-11, the same fetcher answered within 0.15 s on a
+  first visit and in 0.3 to 2.2 s on the visits after it, awake, with the page's
+  main thread never stalled for more than 0.15 s. Past the old fixed 1.5 s, the
+  request went out as the browser's own and the site seemed to refuse it.
+- **A fetcher that stays silent for the 10 s is gone**, and the mark with it: an
+  uninstalled fetcher costs one long wait.
+- **A hello after the 1.5 s still counts**, for as long as the long wait would
+  have lasted: the requests after it use the fetcher, with no focus needed, and
+  the next visit waits longer. The engine, told `off` meanwhile, starts at the
+  next focus or visit.
+
+A missing fetcher is remembered until the tab is focused again, so a screen of
+site requests does not wait for the hello once per request.
+`web/tests/install.e2e.ts` holds a hello back for 4 s in both browsers.
 
 ## Installing an extension
 

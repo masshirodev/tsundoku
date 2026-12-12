@@ -69,25 +69,50 @@ export function siteFetch({ native, origin, post }) {
 }
 
 /**
+ * @template F
+ * @typedef {{ state: string, fetcher?: F, late?: Promise<Link<F> | null> }} Link
+ */
+
+/**
  * The leading tab's one connection to the fetcher, shared by the engine and
  * the server's site requests. A missing fetcher is remembered until `retry()`
  * (the tab calls it on focus), so a page of site requests does not wait for
- * the fetcher's hello once per request.
- * @template F
- * @param {() => Promise<{ state: string, fetcher?: F }>} connect
+ * the fetcher's hello once per request; but one whose hello came after the
+ * wait (`late`, src/lib/web/fetcher-client.ts) is used from then on, with no
+ * focus needed.
+ * @template {{ close?: () => void }} F
+ * @param {() => Promise<Link<F>>} connect
  */
 export function fetcherConnection(connect) {
-	/** @type {Promise<{ state: string, fetcher?: F }> | null} */
+	/** @type {Promise<Link<F>> | null} */
 	let connection = null;
+
+	function open() {
+		const mine = connect();
+		connection = mine;
+		void mine.then(
+			(first) =>
+				first.late?.then((hello) => {
+					if (!hello) return;
+					// Asked again meanwhile: that connection has its own hello.
+					if (connection === mine) connection = Promise.resolve(hello);
+					else hello.fetcher?.close?.();
+				}),
+			() => {}
+		);
+		return mine;
+	}
+
 	return {
 		get() {
-			connection ??= connect();
-			return connection;
+			return connection ?? open();
 		},
 		/** Ask again on the next `get()`, unless one is ready already. */
 		async retry() {
-			const now = await connection;
-			if (now?.state !== 'ready') connection = null;
+			const asked = connection;
+			const now = await asked;
+			// Unless a late hello, or another retry, has replaced it meanwhile.
+			if (now?.state !== 'ready' && connection === asked) connection = null;
 		}
 	};
 }

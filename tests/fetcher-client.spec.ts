@@ -10,7 +10,7 @@ import { FETCHER_CHANNEL, FETCHER_PROTOCOL, type SiteAccess } from '../src/lib/f
 import { startRelay, type MessageWindow } from '../src/lib/fetcher/relay.ts';
 import { parseSuffixList } from '../src/lib/fetcher/psl.ts';
 import { createFetcherService, type RuntimeReply } from '../src/lib/fetcher/service.ts';
-import { connectFetcher, FetcherRefused } from '../src/lib/web/fetcher-client.ts';
+import { ANSWERED_KEY, connectFetcher, FetcherRefused } from '../src/lib/web/fetcher-client.ts';
 
 type Listener = (event: MessageEvent) => void;
 
@@ -246,6 +246,104 @@ describe('the handshake', () => {
 		const { win } = extension('firefox');
 		await new Promise((r) => setTimeout(r, 10));
 		expect((await connectFetcher(win)).state).toBe('ready');
+	});
+});
+
+describe('how long a fetcher is waited for', () => {
+	const stored = (marked: boolean) => {
+		const map = new Map(marked ? [[ANSWERED_KEY, '1']] : []);
+		return {
+			map,
+			getItem: (k: string) => map.get(k) ?? null,
+			setItem: (k: string, v: string) => void map.set(k, v),
+			removeItem: (k: string) => void map.delete(k)
+		};
+	};
+	const waits = { firstWaitMs: 20, knownWaitMs: 300 };
+	/** A fetcher that answers [after] ms past the ping, as a busy browser carries it. */
+	function slow(after: number) {
+		const win = fakeWindow();
+		startRelay({
+			win,
+			version: '0.1.0',
+			edition: 'store',
+			pressed: () => true,
+			send: async (message) => {
+				await new Promise((r) => setTimeout(r, after));
+				return message.kind === 'probe'
+					? { kind: 'probe', bytes: message.bytes, access: 'all' }
+					: undefined;
+			}
+		});
+		return win;
+	}
+
+	it('one that has answered here before is waited for past the first wait', async () => {
+		const store = stored(true);
+		const connection = await connectFetcher(slow(80), { store, ...waits });
+		expect(connection.state).toBe('ready');
+		expect(store.map.has(ANSWERED_KEY)).toBe(true);
+	});
+
+	it('a browser that never had one waits no longer than the first wait', async () => {
+		const store = stored(false);
+		const started = performance.now();
+		const connection = await connectFetcher(fakeWindow(), { store, firstWaitMs: 20 });
+		expect(connection.state).toBe('missing');
+		expect(performance.now() - started).toBeLessThan(1000);
+		expect(store.map.size).toBe(0);
+	});
+
+	it('a first hello that comes late still counts, and is remembered for the next visit', async () => {
+		const store = stored(false);
+		const connection = await connectFetcher(slow(80), { store, ...waits });
+		if (connection.state !== 'missing') throw new Error(connection.state);
+		expect((await connection.late)?.state).toBe('ready');
+		expect(store.map.has(ANSWERED_KEY)).toBe(true);
+		expect((await connectFetcher(slow(80), { store, ...waits })).state).toBe('ready');
+	});
+
+	it('one gone silent costs one long wait, and is forgotten', async () => {
+		const store = stored(true);
+		const win = fakeWindow();
+		expect((await connectFetcher(win, { store, ...waits })).state).toBe('missing');
+		expect(store.map.size).toBe(0);
+		expect(win.listeners.size).toBe(0);
+	});
+
+	it('a wait no hello ever ends stops listening, and forgets nothing it did not rely on', async () => {
+		const store = stored(false);
+		const win = fakeWindow();
+		const connection = await connectFetcher(win, { store, ...waits });
+		// Installed meanwhile: another connection of this page has had its hello.
+		store.map.set(ANSWERED_KEY, '1');
+		expect(connection.state === 'missing' && (await connection.late)).toBeNull();
+		expect(win.listeners.size).toBe(0);
+		expect(store.map.has(ANSWERED_KEY)).toBe(true);
+	});
+
+	it('a fetcher with no site access, or on another protocol, is there all the same', async () => {
+		const store = stored(false);
+		const { win } = extension('firefox', fakeWindow(), { now: 'none' });
+		expect((await connectFetcher(win, { store })).state).toBe('no-access');
+		expect(store.map.has(ANSWERED_KEY)).toBe(true);
+	});
+
+	it('a wait of the caller’s own leaves the mark alone', async () => {
+		const store = stored(true);
+		const connection = await connectFetcher(fakeWindow(), { store, timeoutMs: 20 });
+		expect(connection).toEqual({ state: 'missing' });
+		expect(store.map.has(ANSWERED_KEY)).toBe(true);
+	});
+
+	it('storage that refuses is a browser that never had one', async () => {
+		const refuse = () => {
+			throw new Error('denied');
+		};
+		const store = { getItem: refuse, setItem: refuse, removeItem: refuse };
+		const { win } = extension('chromium');
+		expect((await connectFetcher(win, { store, ...waits })).state).toBe('ready');
+		expect((await connectFetcher(fakeWindow(), { store, ...waits })).state).toBe('missing');
 	});
 });
 
