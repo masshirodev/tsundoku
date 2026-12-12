@@ -1,6 +1,7 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { isRevealed } from '$lib/server/prefs';
+import { isIncognito, isRevealed } from '$lib/server/prefs';
+import { edition } from '$lib/server/edition';
 import { seriesPage } from '$lib/server/series';
 import {
 	addToLibrary,
@@ -17,7 +18,7 @@ import {
 	entryKey
 } from '$lib/server/downloads';
 import { forgetRecord, recordView } from '$lib/server/browsing';
-import { browseSource } from '$lib/server/engine/browse';
+import { browseSource, keepSeriesTitle, keptSeriesTitle } from '$lib/server/engine/browse';
 import { sourceMedium } from '$lib/server/engine/backend';
 import { addWatchingHidden } from '$lib/server/engine/source-flags';
 import { searchOrigin, seriesWithOrigin, sourceOrigin } from '$lib/library/origin';
@@ -68,7 +69,13 @@ export const load: PageServerLoad = async ({ params, cookies, url }) => {
 	}
 	// Hidden means hidden: a mostly-hidden source's series isn't previewed with reveal off.
 	const sourceId = sourceOfMangaId(id);
-	if (!sourceId || !browseSource(sourceId, isRevealed(cookies))) error(404, 'not found');
+	const source = sourceId ? browseSource(sourceId, isRevealed(cookies)) : null;
+	if (!sourceId || !source) error(404, 'not found');
+	// Its title from an earlier visit, while the tab's engine starts
+	// (doc/BROWSE.md, "While the engine starts"). Incognito keeps none.
+	const inTab = edition() === 'web';
+	const keptTitle = inTab ? keptSeriesTitle(sourceId, id) : null;
+	const keeps = inTab && !isIncognito(cookies);
 	// A browsing record of it (doc/READING-ONLINE.md): what was watched, where it
 	// stopped, and when it goes. Rows are matched by their address at the source.
 	const record = recordView(key);
@@ -77,16 +84,17 @@ export const load: PageServerLoad = async ({ params, cookies, url }) => {
 	// answer. So it isn't asked: a failure nobody waits for would reach the tab
 	// as an unhandled one, which ends a start still under way (web/boot.js).
 	const asked = __WEB_EDITION__ && medium === 'text' ? Promise.resolve(null) : sourceManga(id);
-	const manga = asked.then((m) =>
-		m && record
+	const manga = asked.then((m) => {
+		if (m && keeps) keepSeriesTitle(sourceId, id, m.title);
+		return m && record
 			? {
 					...m,
 					states: Object.fromEntries(
 						m.chapters.map((c) => [c.id, record.entries[entryKey(c.url)] ?? null])
 					)
 				}
-			: m
-	);
+			: m;
+	});
 	manga.catch(() => {});
 	return {
 		id,
@@ -95,6 +103,8 @@ export const load: PageServerLoad = async ({ params, cookies, url }) => {
 		origin,
 		// What its source serves, known before it answers (doc/KINDS.md).
 		medium,
+		sourceName: source.name,
+		keptTitle,
 		record: record && { ...record, entries: undefined },
 		manga
 	};

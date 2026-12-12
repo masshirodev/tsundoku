@@ -110,11 +110,57 @@ describe('ENGINE_URL in the server worker', () => {
 		const engine = fakeEngine(() => encodeAnswer(200, [], bytes('hi')));
 		const e = enginePort(fetch);
 		e.set({ state: 'starting' }, engine.port);
-		const call = e.fetch(`${ENGINE_ORIGIN}/capabilities`);
+		const call = e.fetch(`${ENGINE_ORIGIN}/dalvik`, { method: 'POST', body: '{}' });
 		await new Promise((r) => setTimeout(r, 20));
 		expect(engine.seen).toHaveLength(0);
 		e.set({ state: 'ready' });
 		expect(await (await call).text()).toBe('hi');
+		engine.close();
+	});
+
+	it('starting: the app’s questions about the engine itself fail at once, and go once it is ready', async () => {
+		const engine = fakeEngine(() => encodeAnswer(200, [], bytes('{}')));
+		const e = enginePort(fetch);
+		e.set({ state: 'starting' }, engine.port);
+		for (const path of ['/challenges', '/capabilities', '/webview'])
+			await expect(e.fetch(`${ENGINE_ORIGIN}${path}`), path).rejects.toThrow(/engine is starting/);
+		e.set({ state: 'ready' });
+		for (const path of ['/challenges', '/capabilities', '/webview'])
+			expect((await e.fetch(`${ENGINE_ORIGIN}${path}`)).status, path).toBe(200);
+		engine.close();
+	});
+
+	it('starting: the time a call allows its source does not run out while the engine starts', async () => {
+		const engine = fakeEngine(() => encodeAnswer(200, [], bytes('late')));
+		const e = enginePort(fetch);
+		e.set({ state: 'starting' }, engine.port);
+		const call = e.fetch(`${ENGINE_ORIGIN}/dalvik`, {
+			method: 'POST',
+			body: '{"method":"popular"}',
+			signal: AbortSignal.timeout(10)
+		});
+		await new Promise((r) => setTimeout(r, 60));
+		e.set({ state: 'ready' });
+		expect(await (await call).text()).toBe('late');
+		expect(text(fromBase64(engine.seen[0].body))).toBe('{"method":"popular"}');
+		engine.close();
+	});
+
+	it('before the tab’s first word a call is held, and that word answers it', async () => {
+		// As web/worker.js makes it: the tab is still looking for the jar and the fetcher.
+		const held = () => {
+			const e = enginePort(fetch);
+			e.set({ state: 'starting', why: 'the tab has not said' });
+			return { e, call: e.fetch(`${ENGINE_ORIGIN}/dalvik`, { method: 'POST', body: '{}' }) };
+		};
+		const engine = fakeEngine(() => encodeAnswer(200, [], bytes('hi')));
+		const up = held();
+		up.e.set({ state: 'starting' }, engine.port);
+		up.e.set({ state: 'ready' });
+		expect(await (await up.call).text()).toBe('hi');
+		const none = held();
+		none.e.set({ state: 'off', why: 'the fetcher is missing' });
+		await expect(none.call).rejects.toThrow(/engine is off \(the fetcher is missing\)/);
 		engine.close();
 	});
 

@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { backLink } from '$lib/back';
 	import { engineDownLine } from '$lib/waiting';
+	import EngineStarting from '$lib/components/web/EngineStarting.svelte';
+	import { engineState } from '$lib/web/engine-state.svelte';
+	import { engineWait } from '$lib/web/engine-state';
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -115,6 +118,17 @@
 		for (const c of checks.values()) c.stop();
 	});
 
+	/**
+	 * The web edition's engine starting: every source of the engine's is still
+	 * asking, so each is drawn waiting. Once it is up, they answer one by one
+	 * and the line below counts them, as ever. A novel plugin never waits on it.
+	 */
+	const waitsOnEngine = (id: string) => engineState.starting && !id.startsWith('ln:');
+	const engineOn = $derived(
+		engineState.starting && everyGroup.some((g) => !answers.has(g.id) && waitsOnEngine(g.id))
+			? engineWait(engineState.now, 0)
+			: null
+	);
 	const counts = $derived(answerCounts(answers));
 	/**
 	 * Whether each fold is open, kept here: a fold whose sources are all being
@@ -238,6 +252,7 @@
 	</div>
 {:else if data.q && data.asks}
 	{@const a = data.asks}
+	{#if engineOn}<EngineStarting wait={engineOn} />{/if}
 	<!-- The KIND band, the sources' tabs' idiom above them: ALL is every
 	     source; a kind asks only its own. It ends in ASKS (c1142): what the
 	     search asked first, and ALL SOURCES. One row on a TV. -->
@@ -315,17 +330,7 @@
 		{/each}
 	</nav>
 
-	<div class="label">
-		<div>
-			01 — {#if data.only || a.mode === 'all'}{firstCounts.answered} OF {data.groups.length} SOURCE{data
-					.groups.length === 1
-					? ''
-					: 'S'} ANSWERED{:else if a.mode === 'recent'}ASKED THE {data.groups.length} LAST BROWSED · {firstCounts.answered}
-				ANSWERED{:else}ASKED {data.groups.length} PINNED · {firstCounts.answered}
-				ANSWERED{/if}
-		</div>
-		<div>{count(firstCounts.found)} FOUND</div>
-	</div>
+	{#if !engineOn || counts.answered > 0}{@render firstLabel(a)}{/if}
 	{@render results(arranged, foldOpen.first)}
 
 	{#if !data.only && a.rest > 0}
@@ -353,6 +358,20 @@
 			SOURCES ARE ASKED{/if}
 	</div>
 {/if}
+
+{#snippet firstLabel(a: NonNullable<typeof data.asks>)}
+	<div class="label">
+		<div>
+			01 — {#if data.only || a.mode === 'all'}{firstCounts.answered} OF {data.groups.length} SOURCE{data
+					.groups.length === 1
+					? ''
+					: 'S'} ANSWERED{:else if a.mode === 'recent'}ASKED THE {data.groups.length} LAST BROWSED · {firstCounts.answered}
+				ANSWERED{:else}ASKED {data.groups.length} PINNED · {firstCounts.answered}
+				ANSWERED{/if}
+		</div>
+		<div>{count(firstCounts.found)} FOUND</div>
+	</div>
+{/snippet}
 
 {#snippet results(ar: typeof arranged, fold: { nothing: boolean; failed: boolean })}
 	<!-- The order MOVE's candidates share (doc/READING-ONLINE.md, the search
@@ -396,10 +415,23 @@
 			>
 		{/if}
 	{/each}
-	{#if ar.asking.length}
-		{@const checking = ar.asking.find((s) => checks.get(s.id)?.since != null)}
+	{@const held = ar.asking.filter((s) => waitsOnEngine(s.id))}
+	{@const asking = ar.asking.filter((s) => !waitsOnEngine(s.id))}
+	{#each held as s, i (s.id)}
+		<div class="label held" data-waiting-source={s.id}>
+			<span>{String(i + 1).padStart(2, '0')} — {sourceTitle(s)}</span>
+			<span>WAITING FOR THE ENGINE</span>
+		</div>
+		<div class="one-row" aria-hidden="true">
+			{#each { length: 12 }, t (t)}
+				<div class="tile"><i class="cv"></i><i class="tt"></i></div>
+			{/each}
+		</div>
+	{/each}
+	{#if asking.length}
+		{@const checking = asking.find((s) => checks.get(s.id)?.since != null)}
 		<div class="asking" role="status">
-			<span>{ar.asking.length} STILL ASKING</span>
+			<span>{asking.length} STILL ASKING</span>
 			<span class="dim">
 				{#if checking}{sourceTitle(checking)} · BROWSER CHECK · ASKED {Math.floor(
 						(checks.get(checking.id)?.elapsed ?? 0) / 1000
@@ -500,6 +532,44 @@
 		font: 500 13px/1.2 var(--font-mono);
 		letter-spacing: var(--tracking-label);
 		color: var(--text-2);
+	}
+	/* A source waiting for the engine (handoff web-edition-states, EngineSearch):
+	   its name, and one row of the grid in outline. */
+	.held span {
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.held span:last-child {
+		flex-shrink: 0;
+	}
+	.one-row {
+		display: grid;
+		grid-template-columns: repeat(var(--grid-cols), minmax(0, 1fr));
+		/* Twelve are drawn, for the widest grid; what wraps has no height. */
+		grid-template-rows: auto;
+		grid-auto-rows: 0;
+		column-gap: 1px;
+		background: var(--line-1);
+		border-top: var(--hairline);
+		border-bottom: var(--hairline);
+		overflow: hidden;
+	}
+	.tile {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		padding: 10px 10px 36px;
+		background: var(--surface-page);
+	}
+	.tile .cv {
+		aspect-ratio: 2 / 2.9;
+		background: var(--surface-panel);
+	}
+	.tile .tt {
+		width: 70%;
+		height: 10px;
+		background: var(--line-1);
 	}
 	.g-head {
 		display: flex;

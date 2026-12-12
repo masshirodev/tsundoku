@@ -2208,7 +2208,26 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 	// deleted from, not at a mirror serving the same paths (doc/DELETING.md,
 	// "A tombstone keeps it gone"): the table gains a scope, and each URL a
 	// series delete buried goes to its series' source (`tombstoneScopes`).
-	tombstoneScopes
+	tombstoneScopes,
+
+	// v91: what a source last answered, for the web edition, whose engine
+	// starts again on every visit (doc/BROWSE.md, "While the engine starts"):
+	// page 1 of its POPULAR and LATEST (`what`), and the titles of series
+	// previewed from it (`series:<id>`), as the source gave them. `settings` is
+	// a hash of the source's settings when it answered. A row goes with its
+	// source's, which an install, an update and a removal all take away. A
+	// plain table: on the self-hosted app it stays empty.
+	`
+	CREATE TABLE IF NOT EXISTS kept_answers (
+		source_id TEXT NOT NULL REFERENCES engine_sources(id) ON DELETE CASCADE,
+		what TEXT NOT NULL,
+		is_list INTEGER NOT NULL,
+		settings TEXT NOT NULL,
+		answer TEXT NOT NULL,
+		kept_at INTEGER NOT NULL,
+		PRIMARY KEY (source_id, what)
+	);
+	`
 ];
 
 /**
