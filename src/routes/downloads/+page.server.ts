@@ -14,8 +14,10 @@ import {
 	toTheTop,
 	isDownloadsError
 } from '$lib/server/downloads';
-import { queueRows } from '$lib/server/engine/queue';
-import { queueView, type QueueView } from '$lib/library/downloads';
+import { queueRows, waitsForRoom } from '$lib/server/engine/queue';
+import { downloadsHere, edition, hasDisk } from '$lib/server/edition';
+import { keyFamily, queueView, type QueueView } from '$lib/library/downloads';
+import { SOURCE_FAMILIES } from '$lib/library/kinds';
 import { hostLineIn } from '$lib/library/player';
 
 /**
@@ -38,13 +40,29 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 		hour: arrivedSince(now - 3_600_000, reveal),
 		day: arrivedSince(now - 86_400_000, reveal)
 	};
+	const on = edition();
+	/** Whether this edition downloads anything at all (doc/DOWNLOADS.md, "Where each edition downloads"). */
+	const here = SOURCE_FAMILIES.some((f) => downloadsHere(on, f));
 	let q;
 	try {
 		q = await queue();
 	} catch {
-		return { down: { since: notAnsweringSince() ?? now }, recent, view: null };
+		return {
+			down: { since: notAnsweringSince() ?? now },
+			recent,
+			here,
+			stuck: false,
+			space: !hasDisk(on),
+			view: null
+		};
 	}
 	const v = queueView(q.items, seriesForKey, reveal);
+	// What an older build queued and this one never fetches: still listed, so it
+	// can be emptied. Asked of what the viewer sees, so nothing hidden shows.
+	const stuck = v.groups.some((g) => {
+		const family = keyFamily(g.key);
+		return family !== null && !downloadsHere(on, family);
+	});
 	// Why an episode failed, where its host said (doc/ANIME.md, "Downloading"):
 	// only the episode lane writes such a line, so a chapter never has one.
 	const why = new Map(
@@ -59,10 +77,16 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 	return {
 		down: null,
 		recent,
+		here,
+		stuck,
+		/** The space used and left is the browser's to say, on a device that is the server too. */
+		space: !hasDisk(on),
 		view: {
 			running: q.running,
 			pausedAt: q.running ? null : pausedAt(),
 			queued: v.queued,
+			/** Out of room, so everything listed waits; said only of what the viewer sees. */
+			full: v.queued > 0 && !hasDisk(on) && waitsForRoom(),
 			downloading: v.downloading && {
 				chapterId: v.downloading.chapterId,
 				title: v.downloading.series?.title ?? v.downloading.mangaTitle,

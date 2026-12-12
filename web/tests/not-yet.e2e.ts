@@ -4,24 +4,34 @@
  * NotYetDownload and PhoneNotYet). A case per kind, so a kind that starts
  * working takes its own case with it:
  *
- * - downloading, at every door that would queue;
+ * - downloading an episode, and a novel's chapter, at every door that would
+ *   queue one;
  * - and an EPUB of the reader's own, which is read: no state, its text.
  *
- * Watching an episode works, and is anime.e2e.ts'.
+ * Watching and reading work, and are anime.e2e.ts' and novels.e2e.ts';
+ * downloading a manga's chapter works, and is downloads.e2e.ts'.
  *
- * The engine is a stand-in: the tab's `new Worker('/engine-worker.js')` is
- * answered here, with answers in the shapes tests/browse-setup.ts gives, so
- * no jar and no network is needed. It differs from the real one in that it is
- * ready at once, keeps no extension and runs none. The fetcher is the real
- * development build (`yarn run build:fetcher --dev`). Titles are invented.
+ * The anime source and the engine are stand-ins (video/world.ts), so no jar and
+ * no network is needed; the novel plugin is a real one, run by the real host,
+ * that answers from itself. The fetcher is the real development build
+ * (`yarn run build:fetcher --dev`). Titles are invented.
  */
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { expect, test, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:https';
+import type { AddressInfo } from 'node:net';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import sharp from 'sharp';
-import { decodeHead, encodeAnswer, fromBase64 } from '../engine-frame.js';
 import { sampleEpub } from '../../src/lib/server/pages/sample-epub';
-import { fetcherBrowser, installWebtoons, startRepo } from './extension';
+import { extensionRow, fetcherBrowser, type FakeSite } from './extension';
+import {
+	animeEngine,
+	animeRepo,
+	inATab,
+	installAnime,
+	SHOWS,
+	SOURCE as ANIME
+} from './video/world';
 
 // Each worker's own, so one worker's clean-up never takes another's files. Made
 // again for each case: the clean-up runs after every case a worker is given.
@@ -50,200 +60,243 @@ async function says(page: Page, label: string, line: string) {
 	await expect(row.getByRole('link')).toHaveAttribute('href', SELF_HOSTED);
 }
 
-type Call = { method: string; mangaData?: { url: string } };
+/** A novel plugin that answers from itself, so no site is needed: two novels of two chapters. */
+const NOVELS = `
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+var novels = { "/comet": "Paper Comet", "/lamp": "Night Lamp" };
+exports.default = {
+	id: "shelf", name: "Shelf Novels", site: "https://shelf.example/", version: "1.0.0",
+	popularNovels: async function (page) {
+		return page > 1 ? [] : Object.keys(novels).map(function (p) { return { name: novels[p], path: p } });
+	},
+	searchNovels: async function () { return []; },
+	parseNovel: async function (path) {
+		return { path: path, name: novels[path], status: "Ongoing", chapters: [1, 2].map(function (n) {
+			return { name: "Chapter " + n, path: path + "/" + n, chapterNumber: n };
+		}) };
+	},
+	parseChapter: async function (path) { return "<p>The lamp went out. (" + path + ")</p>"; }
+};`;
 
-/** Every picture the stand-in engine serves: a page, so a chapter read online ends. */
-const PNG = await sharp({ create: { width: 40, height: 60, channels: 3, background: '#777' } })
-	.png()
-	.toBuffer();
-
-/** The engine's worker, answered by `answer`; the calls it was sent, by method. */
-async function standInEngine(
-	context: BrowserContext,
-	answer: (method: string, mangaUrl: string) => unknown
-): Promise<string[]> {
+/**
+ * The plugin's repository, over https as the app asks of one, with a certificate
+ * made for this run. Chromium's requests for it are answered by Playwright, and
+ * Firefox, whose extension requests Playwright can't answer, takes the
+ * certificate as it is.
+ */
+async function novelRepo(): Promise<FakeSite & { address: string }> {
+	const dir = mkdtempSync(join(scratch, 'tls-'));
+	const [key, cert] = [join(dir, 'key.pem'), join(dir, 'cert.pem')];
+	execFileSync(
+		'openssl',
+		[
+			...'req -x509 -newkey rsa:2048 -nodes -days 1 -keyout'.split(' '),
+			key,
+			'-out',
+			cert,
+			...['-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1']
+		],
+		{ stdio: 'ignore' }
+	);
+	let base = '';
 	const asked: string[] = [];
-	await context.exposeBinding('__standInEngine', (_source, head: string, body: string) => {
-		const path = new URL(decodeHead(head).url, 'http://x').pathname;
-		if (path.startsWith('/image/')) return encodeAnswer(200, [['content-type', 'image/png']], PNG);
-		const call =
-			path === '/dalvik'
-				? (JSON.parse(new TextDecoder().decode(fromBase64(body))) as Call)
-				: { method: path };
-		const { method } = call;
-		asked.push(method);
-		const said =
-			path === '/challenges'
-				? { solving: {}, solved: {} }
-				: answer(method, call.mangaData?.url ?? '');
-		return encodeAnswer(
-			200,
-			[['content-type', 'application/json']],
-			new TextEncoder().encode(JSON.stringify(said ?? null))
-		);
+	const answer = (path: string) => {
+		asked.push(path);
+		const body =
+			path === '/shelf.js'
+				? NOVELS
+				: path === '/plugins.min.json'
+					? JSON.stringify([
+							{
+								id: 'shelf',
+								name: 'Shelf Novels',
+								site: 'https://shelf.example/',
+								lang: 'English',
+								version: '1.0.0',
+								url: `${base}/shelf.js`,
+								iconUrl: ''
+							}
+						])
+					: null;
+		// Any page may read it, as GitHub's raw files allow.
+		return {
+			status: body ? 200 : 404,
+			headers: { 'access-control-allow-origin': '*' },
+			body: body ?? ''
+		};
+	};
+	const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (req, res) => {
+		const a = answer(req.url ?? '');
+		res.writeHead(a.status, a.headers).end(a.body);
 	});
-	await context.addInitScript(() => {
-		const ask = (head: string, body: string) =>
-			(
-				window as unknown as { __standInEngine: (h: string, b: string) => Promise<string> }
-			).__standInEngine(head, body);
-		const RealWorker = window.Worker;
-		class EngineWorker {
-			onmessage: ((e: { data: unknown }) => void) | null = null;
-			terminate() {}
-			postMessage(message: { type?: string }, [port]: MessagePort[] = []) {
-				if (message.type !== 'engine-start') return;
-				port.onmessage = async ({ data }) =>
-					port.postMessage({ id: data.id, answer: await ask(data.head, data.body ?? '') });
-				for (const said of [{ state: 'starting', step: 'runtime' }, { state: 'ready' }])
-					queueMicrotask(() => this.onmessage?.({ data: { type: 'engine-state', ...said } }));
-			}
-		}
-		window.Worker = new Proxy(RealWorker, {
-			construct: (real, args) =>
-				String(args[0]).endsWith('/engine-worker.js')
-					? new EngineWorker()
-					: Reflect.construct(real, args)
-		});
-		// The tab starts an engine only where the build has its jar.
-		const realFetch = window.fetch.bind(window);
-		window.fetch = (input, init) =>
-			input === '/engine/engine-browser.jar'
-				? Promise.resolve(
-						new Response('x', {
-							status: 206,
-							headers: { 'content-type': 'application/java-archive' }
-						})
-					)
-				: realFetch(input, init);
-	});
-	return asked;
+	await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+	base = `https://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	return {
+		address: `${base}/plugins.min.json`,
+		asked,
+		route: (context) =>
+			context.route(`${base}/**`, (route) =>
+				route.fulfill(answer(new URL(route.request().url()).pathname))
+			),
+		firefoxPrefs: {},
+		close: () => void server.close()
+	};
 }
-
-const engineUp = (page: Page) =>
-	expect(page.locator('html')).toHaveAttribute('data-web-engine', 'ready', { timeout: 60_000 });
 
 // ---- downloading ------------------------------------------------------------
 
-const mangaAnswers = (method: string, url: string): unknown =>
-	({
-		extensionInfo: {
-			name: 'Webtoons.com',
-			versionName: '1.6.2',
-			sources: [{ id: '1', name: 'Webtoons.com', lang: 'en', baseUrl: 'https://example.org' }]
-		},
-		supportLatestManga: false,
-		filterSchemaManga: [],
-		preferencesManga: [],
-		getPopularManga: {
-			mangas: [
-				{ url: '/lantern', title: 'Lantern Bay', status: 1 },
-				{ url: '/moths', title: 'Paper Moths', status: 1 }
-			],
-			hasNextPage: false
-		},
-		getDetailsManga: { url, title: url === '/moths' ? 'Paper Moths' : 'Lantern Bay', status: 1 },
-		getPageList: [{ index: 0, url: '', imageUrl: 'http://127.0.0.1:8080/image/page0' }],
-		// More than NEXT 10's ten, so a row that still queued would say ALL 12 too.
-		getChapterList: Array.from({ length: 12 }, (_, i) => ({
-			url: `${url}/${12 - i}`,
-			name: `Chapter ${12 - i}`,
-			chapter_number: 12 - i
-		}))
-	})[method];
+/** Every cell that would queue something, on any screen. */
+const queues = (page: Page) =>
+	page.getByRole('button', { name: /^(FIRST|NEXT|ALL|DOWNLOAD)\b/ }).locator('visible=true');
 
-test('downloading: every door says where it is, and reading online and REFRESH stay', async ({
+/**
+ * A source's series, at every door that would queue it: BROWSE's SELECT, the
+ * preview, the series once added, ALL's question by its address and the bulk
+ * bar. Answers the series' address.
+ */
+async function nothingIsKept(
+	page: Page,
+	{ source, title, online }: { source: string; title: string; online: string }
+): Promise<string> {
+	// BROWSE's SELECT: with one ticked, ADD TO LIBRARY alone.
+	await open(page, `/browse/${source}`);
+	const tile = page.locator('a[href^="/downloads/source/"]', { hasText: title });
+	await expect(tile).toBeVisible({ timeout: 60_000 });
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	const bar = page.getByRole('toolbar', { name: 'Add the selection' });
+	await page.locator('.tile', { hasText: title }).first().click();
+	await expect(bar.getByRole('button')).toHaveCount(1);
+	await expect(bar.getByRole('button')).toContainText('ADD TO LIBRARY');
+	await expect(bar.getByRole('link')).toHaveAttribute('href', SELF_HOSTED);
+	await page.keyboard.press('Escape');
+
+	// The preview: the board itself.
+	await open(page, `/browse/${source}`);
+	await tile.click();
+	await expect(page.getByRole('heading', { name: title })).toBeVisible({ timeout: 60_000 });
+	await says(page, 'download', 'DOWNLOADING TO THIS DEVICE');
+	await expect(page.locator('[data-not-yet="download"]')).toContainText(
+		`${online} ABOVE · NOTHING IS KEPT HERE`
+	);
+	await expect(queues(page)).toHaveCount(0);
+
+	// On a phone the link is the short one, and the row is no wider than the screen.
+	await page.setViewportSize({ width: 390, height: 844 });
+	const link = page.locator('[data-not-yet="download"]').getByRole('link');
+	await expect(link.getByText('SELF-HOSTED ↗', { exact: true })).toBeVisible();
+	await expect(link.getByText('IN THE SELF-HOSTED APP ↗')).toBeHidden();
+	expect(
+		await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+	).toBeLessThanOrEqual(0);
+	await page.setViewportSize({ width: 1440, height: 900 });
+
+	// The series: REFRESH stays, FOLLOW and the queue's cells go.
+	await page.getByRole('button', { name: /^\+ ADD/ }).click();
+	await expect(page).toHaveURL(/\/series\/\d+/, { timeout: 60_000 });
+	const series = new URL(page.url()).pathname;
+	await says(page, 'download', 'DOWNLOADING TO THIS DEVICE');
+	const panel = page.locator('.panel-col');
+	await expect(panel.getByRole('button', { name: 'REFRESH' })).toBeVisible();
+	await expect(panel.getByRole('button', { name: /^FOLLOW/ }).locator('visible=true')).toHaveCount(
+		0
+	);
+	await expect(queues(page)).toHaveCount(0);
+
+	// ALL's question by its address, and the action behind every door.
+	await open(page, `${series}?download=all`);
+	await expect(page.getByRole('button', { name: 'REFRESH' }).first()).toBeVisible();
+	await expect(page.getByRole('button', { name: /^DOWNLOAD \d/ })).toHaveCount(0);
+	const asked = await page.evaluate(
+		(at) =>
+			fetch(`${at}?/download`, {
+				method: 'POST',
+				headers: {
+					'content-type': 'application/x-www-form-urlencoded',
+					'x-sveltekit-action': 'true'
+				},
+				body: 'which=all'
+			}).then((r) => r.text()),
+		series
+	);
+	expect(asked).toContain('success');
+	await open(page, '/downloads');
+	await expect(page.getByText('Nothing is downloading.')).toBeVisible();
+	await expect(page.locator('[data-not-yet]')).toHaveCount(0);
+	await open(page, series);
+	return series;
+}
+
+test('downloading an episode: every door says where it is, and watching and REFRESH stay', async ({
 	baseURL,
 	browserName
 }) => {
 	test.setTimeout(300_000);
-	const repo = await startRepo();
-	const browser = await fetcherBrowser(baseURL, 'not-yet-download', browserName);
+	const repo = await animeRepo();
+	const browser = await fetcherBrowser(baseURL, 'not-yet-episodes', browserName);
 	try {
 		const { page, context } = browser;
-		await standInEngine(context, mangaAnswers);
+		await inATab(context, animeEngine());
 		// A step that cannot happen fails in a minute, not at the test's end.
 		page.setDefaultTimeout(60_000);
-		await open(page, '/');
-		await engineUp(page);
-		await installWebtoons(page, repo.base);
-
-		// BROWSE's SELECT: ADD TO LIBRARY alone.
-		await open(page, '/browse/1');
-		const tile = page.locator('a[href^="/downloads/source/"]', { hasText: 'Lantern Bay' });
-		await expect(tile).toBeVisible({ timeout: 60_000 });
-		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
-		const bar = page.getByRole('toolbar', { name: 'Add the selection' });
-		await expect(bar.getByRole('button')).toHaveCount(1);
-		await expect(bar.getByRole('button')).toContainText('ADD TO LIBRARY');
-		await expect(bar.getByRole('link')).toHaveAttribute('href', SELF_HOSTED);
-		await page.keyboard.press('Escape');
-
-		// The preview: the board itself.
-		await tile.click();
-		await expect(page.getByRole('heading', { name: 'Lantern Bay' })).toBeVisible();
-		await says(page, 'download', 'DOWNLOADING TO THIS DEVICE');
-		await expect(page.locator('[data-not-yet="download"]')).toContainText(
-			'READ ONLINE ABOVE · NOTHING IS KEPT HERE'
-		);
-		const queues = page.getByRole('button', { name: /^(FIRST|NEXT|ALL|DOWNLOAD)\b/ });
-		await expect(queues).toHaveCount(0);
-
-		// On a phone the link is the short one, and the row is no wider than the screen.
-		await page.setViewportSize({ width: 390, height: 844 });
-		const link = page.locator('[data-not-yet="download"]').getByRole('link');
-		await expect(link.getByText('SELF-HOSTED ↗', { exact: true })).toBeVisible();
-		await expect(link.getByText('IN THE SELF-HOSTED APP ↗')).toBeHidden();
-		expect(
-			await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
-		).toBeLessThanOrEqual(0);
-		await page.setViewportSize({ width: 1440, height: 900 });
-
-		// The series: REFRESH stays, FOLLOW and the queue's cells go, and its
-		// chapters still open online.
-		await page.getByRole('button', { name: /^\+ ADD/ }).click();
-		await expect(page).toHaveURL(/\/series\/\d+/, { timeout: 60_000 });
-		await says(page, 'download', 'DOWNLOADING TO THIS DEVICE');
-		const panel = page.locator('.panel-col');
-		await expect(panel.getByRole('button', { name: 'REFRESH' })).toBeVisible();
-		await expect(
-			panel.getByRole('button', { name: /^FOLLOW/ }).locator('visible=true')
-		).toHaveCount(0);
-		await expect(queues.locator('visible=true')).toHaveCount(0);
+		await installAnime(page, repo.address);
+		await nothingIsKept(page, {
+			source: ANIME.id,
+			title: SHOWS.mp4,
+			online: 'WATCH ONLINE'
+		});
 		await expect(page.locator('a[href^="/read/"]:visible').first()).toBeVisible();
+	} catch (e) {
+		console.log(browser.report());
+		throw e;
+	} finally {
+		await browser.close();
+		repo.close();
+	}
+});
 
-		// ALL's question by its address, and the bulk bar.
-		const series = new URL(page.url()).pathname;
-		await open(page, `${series}?download=all`);
-		await expect(page.getByRole('button', { name: 'REFRESH' }).first()).toBeVisible();
-		await expect(page.getByRole('button', { name: /^DOWNLOAD \d/ })).toHaveCount(0);
+test('downloading a novel: every door says where it is, the end page’s too, and reading stays', async ({
+	baseURL,
+	browserName
+}) => {
+	test.setTimeout(300_000);
+	const repo = await novelRepo();
+	const browser = await fetcherBrowser(baseURL, 'not-yet-novel', browserName, repo);
+	try {
+		const { page, context } = browser;
+		await inATab(context, animeEngine());
+		page.setDefaultTimeout(60_000);
+		await expect(async () => {
+			await open(page, `/browse/extensions?tab=repos&add=${encodeURIComponent(repo.address)}`);
+			await expect(page.locator('.found')).toContainText('NOVEL PLUGIN', { timeout: 15_000 });
+		}).toPass({ timeout: 150_000 });
+		await page.getByRole('button', { name: /^ADD / }).click();
+		await expect(extensionRow(page, '127.0.0.1')).toBeVisible();
+		await open(page, '/browse/extensions?tab=available&kind=novels');
+		const row = extensionRow(page, 'Shelf Novels');
+		await row.getByRole('button', { name: 'INSTALL' }).click();
+		await expect(row).toContainText('INSTALLED ✓');
+
+		const source = 'ln:shelf';
+		const first = await nothingIsKept(page, {
+			source,
+			title: 'Paper Comet',
+			online: 'READ ONLINE'
+		});
+		// SELECT's bar marks, and neither downloads nor removes.
 		await page.getByRole('button', { name: 'SELECT', exact: true }).first().click();
 		const bulk = page.locator('form.bulk');
 		await expect(bulk.getByRole('button', { name: /^MARK READ/ })).toBeVisible();
-		await expect(bulk.getByRole('button', { name: /^DOWNLOAD/ })).toHaveCount(0);
-
-		// A book's own page: the source's KIND makes the next series one of books.
-		await open(page, '/browse/1/settings');
-		const doujin = page.getByRole('radio', { name: 'DOUJIN' });
-		await doujin.click();
-		await expect(doujin).toBeChecked();
-		await open(page, '/browse/1');
-		await page.locator('a[href^="/downloads/source/"]', { hasText: 'Paper Moths' }).click();
-		await page.getByRole('button', { name: /^\+ ADD/ }).click({ timeout: 60_000 });
-		await expect(page).toHaveURL(/\/series\/\d+/, { timeout: 60_000 });
-		const books = new URL(page.url()).pathname;
-		const idOf = (path: string) => path.split('/')[2];
-		const book = new URL(
-			(await page.locator('a.cta').first().getAttribute('href'))!,
-			page.url()
-		).pathname.split('/')[2];
-		await open(page, `${books}?book=${book}`);
-		const offer = page.locator('.book-offer');
-		await expect(offer.getByRole('link', { name: '▶ READ ONLINE' })).toBeVisible();
-		await expect(offer.getByRole('button')).toHaveCount(0);
+		await expect(bulk.getByRole('button', { name: /^(DOWNLOAD|REMOVE FILE)/ })).toHaveCount(0);
+		const second = await nothingIsKept(page, {
+			source,
+			title: 'Night Lamp',
+			online: 'READ ONLINE'
+		});
 
 		// The end page, where a Work leads on to a part with no file: the two
 		// made one by the action GROUP's sheet posts.
+		const idOf = (path: string) => path.split('/')[2];
 		const made = await page.evaluate(
 			(body) =>
 				fetch('/?/work', {
@@ -254,29 +307,26 @@ test('downloading: every door says where it is, and reading online and REFRESH s
 					},
 					body
 				}).then((r) => r.json()),
-			`series=${idOf(series)}&series=${idOf(books)}&name=The+Run`
+			`series=${idOf(first)}&series=${idOf(second)}&name=The+Run`
 		);
 		expect(made.type).toBe('success');
-		await open(page, series);
-		await page.getByRole('button', { name: /Chapter 12\b/ }).click();
-		await expect(page).toHaveURL(/\/read\/\d+/, { timeout: 60_000 });
-		await open(page, `${new URL(page.url()).pathname}?p=last`);
+		await open(page, first);
+		await page.locator('.entry').nth(1).locator('.entry-btn').click();
+		await expect(page).toHaveURL(/\/read\/\d+/);
+		await expect(page.getByText('The lamp went out.').first()).toBeVisible();
 		const next = page.locator('[data-end-page] .nextw');
-		await expect(page.locator('img').first()).toBeVisible({ timeout: 60_000 });
-		for (let i = 0; i < 12 && !(await next.isVisible()); i++) {
-			await page.keyboard.press(i % 2 ? 'ArrowLeft' : 'PageDown');
+		for (let i = 0; i < 20 && !(await next.isVisible()); i++) {
+			await page.keyboard.press('PageDown');
 			await page.waitForTimeout(500);
 		}
-		await expect(next).toContainText('Paper Moths');
-		await expect(next.getByRole('link', { name: /READ ONLINE/ })).toBeVisible();
+		await expect(next).toContainText('Night Lamp');
+		await expect(next).toContainText('NOT DOWNLOADED');
 		await expect(next.getByRole('link', { name: 'WORK →' })).toBeVisible();
 		await expect(next.getByRole('button')).toHaveCount(0);
-
-		await open(page, '/downloads');
-		await says(page, 'download', 'DOWNLOADING TO THIS DEVICE');
-		await expect(page.getByText('Nothing is downloading.')).toHaveCount(0);
+	} catch (e) {
+		console.log(browser.report());
+		throw e;
 	} finally {
-		if (test.info().status !== test.info().expectedStatus) console.log(browser.report());
 		await browser.close();
 		repo.close();
 	}

@@ -2120,5 +2120,10 @@
 	"opds_lib_gone": "ITS SERVER WAS REMOVED · WHAT IS KEPT STILL READS",
 	"opds_lib_kept": "{n} OF {of} KEPT OFFLINE · THE REST READS FROM THE SERVER",
 	"opds_lib_all_kept": "ALL KEPT OFFLINE",
-	"opds_lib_keeping": "KEEPING BOOK {at} OF {of}"
+	"opds_lib_keeping": "KEEPING BOOK {at} OF {of}",
+	"downloads_need_internet": "DOWNLOADING NEEDS THE INTERNET",
+	"downloads_place": "ON THIS DEVICE",
+	"downloads_remove": "REMOVE FILE",
+	"downloads_space": "ABOUT {used} USED · {left} LEFT",
+	"delete_files_erased": "ITS FILES ARE ERASED FROM THIS DEVICE."
 }

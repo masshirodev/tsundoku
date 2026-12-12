@@ -13,10 +13,15 @@
 	import { backLink } from '$lib/back';
 	import { coverSrc, seriesHref, withParam } from '$lib/library/links';
 	import { formatNumber } from '$lib/library/series';
-	import { count } from '$lib/library/downloads';
+	import { count, offlineNeeds } from '$lib/library/downloads';
+	import { formatBytes } from '$lib/library/series';
+	import { m } from '$lib/paraglide/messages';
+	import { readRoom, roomLeft, type Room } from '$lib/web/room';
+	import KeepAsk from '$lib/components/web/KeepAsk.svelte';
 	import { clock } from '$lib/library/tracking';
 	import { offline } from '$lib/offline.svelte';
-	import { invalidateAll } from '$app/navigation';
+	import { refreshUnlessLeaving } from '$lib/refresh';
+	import { engineState } from '$lib/web/engine-state.svelte';
 	import { live, watchQueue } from '$lib/downloads-live.svelte';
 
 	/**
@@ -44,7 +49,17 @@
 	// Live, but quiet: the band's bar moves; anything else reads the page again.
 	$effect(() => {
 		if (!v || !offline.online) return;
-		return watchQueue(() => void invalidateAll());
+		// In a browser the queue runs in the tab that leads: another one took over,
+		// so the old one's stream has ended and what it said is old.
+		void engineState.now?.since;
+		return watchQueue(() => void refreshUnlessLeaving());
+	});
+	let ledSince = engineState.now?.since ?? null;
+	$effect(() => {
+		const since = engineState.now?.since ?? null;
+		if (since === null || since === ledSince) return;
+		ledSince = since;
+		void refreshUnlessLeaving();
 	});
 	/** The downloading chapter's progress, live when the stream has it. */
 	const progress = $derived.by(() => {
@@ -55,6 +70,21 @@
 			? { fraction: l.fraction, page: l.page, pages: l.pages || d.pages }
 			: { fraction: d.progress, page: Math.round(d.progress * d.pages), pages: d.pages };
 	});
+	/**
+	 * How much this site keeps here and what downloads may still use, where the
+	 * browser is the disk (doc/DOWNLOADS.md, "A full device waits"). Asked
+	 * again whenever the queue is read again: a chapter landed, or one went.
+	 */
+	let room = $state.raw<Room | null>(null);
+	$effect(() => {
+		if (!data.space || !data.recent) return;
+		void readRoom().then((r) => (room = r));
+	});
+	const spaceLine = $derived(
+		room
+			? m.downloads_space({ used: formatBytes(room.used), left: formatBytes(roomLeft(room)) })
+			: ''
+	);
 	const chapterLabel = (n: number, name: string) =>
 		n >= 0 ? `Chapter ${formatNumber(n)}` : name || 'Chapter';
 </script>
@@ -87,7 +117,12 @@
 		<Band title={refusal} detail="NOTHING CHANGED" ondismiss={dropAnswer} />
 	{/if}
 
-	{#if __WEB_EDITION__}
+	{#if __WEB_EDITION__ && v && v.queued > 0}
+		<!-- A library never asked about (an import, a picked folder) is asked about once it downloads. -->
+		<KeepAsk />
+	{/if}
+
+	{#if !data.here || data.stuck}
 		<!-- Said above a queue an older build filled, which is still listed, so it can be emptied. -->
 		<NotYet
 			label="DOWNLOAD"
@@ -97,7 +132,7 @@
 	{/if}
 
 	{#if !offline.online}
-		<Banner kind="info" title="○ OFFLINE" detail="DOWNLOADING NEEDS THE WORKSTATION" />
+		<Banner kind="info" title="○ OFFLINE" detail={offlineNeeds(__WEB_EDITION__)} />
 	{/if}
 
 	{#if data.down}
@@ -106,6 +141,13 @@
 			kind="info"
 			title={engineDownLine(__WEB_EDITION__)}
 			detail="SINCE {clock(data.down.since)}"
+		/>
+	{:else if v && v.full && !paused}
+		<!-- Out of room: everything waits, and goes on by itself when there is some. -->
+		<Banner
+			kind="info"
+			title={m.keep_band_full({ n: count(v.queued) })}
+			detail={spaceLine || m.keep_band_room()}
 		/>
 	{:else if v && v.downloading && !paused}
 		{@const d = v.downloading}
@@ -118,7 +160,7 @@
 				title="DOWNLOADING · {d.title.toUpperCase()}"
 				detail="CH. {formatNumber(d.number)}{pages}"
 				progress={p.fraction}
-				meta="{count(v.queued)} QUEUED · {v.series} SERIES"
+				meta="{count(v.queued)} QUEUED · {v.series} SERIES{spaceLine && ` · ${spaceLine}`}"
 				metaRight="{count(data.recent.hour)} DOWNLOADED IN THE LAST HOUR · NEW →"
 				metaHref={newHref}
 			/>
@@ -300,7 +342,7 @@
 		</ol>
 	{/snippet}
 
-	{#if v && v.queued === 0 && v.failures.length === 0 && !__WEB_EDITION__}
+	{#if v && v.queued === 0 && v.failures.length === 0 && data.here}
 		<!-- Empty. A queue of hidden series alone draws this too, with reveal off. -->
 		<section class="empty">
 			<div class="empty-label">00 — NOTHING QUEUED</div>
@@ -308,7 +350,7 @@
 			<p>A series' DOWNLOAD row queues its chapters.</p>
 		</section>
 		<div class="recent-row">
-			<span>{count(data.recent.day)} DOWNLOADED IN 24 H</span>
+			<span>{count(data.recent.day)} DOWNLOADED IN 24 H{spaceLine && ` · ${spaceLine}`}</span>
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve() -->
 			<a href={newHref}>NEW SHELF →</a>
 		</div>

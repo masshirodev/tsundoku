@@ -15,7 +15,7 @@ export type SeriesDownloads =
 	| { kind: 'none' }
 	/** A Mihon source no installed extension has (Bato.to, Hitomi): tsundoku cannot download it. */
 	| { kind: 'elsewhere'; source: string }
-	| { kind: 'down'; since: number }
+	| { kind: 'down'; since: number; notHere?: true }
 	| {
 			kind: 'ok';
 			states: Record<number, DownloadState>;
@@ -28,6 +28,12 @@ export type SeriesDownloads =
 			 * the library. False for a folder-scanned series, which has none.
 			 */
 			refreshable?: boolean;
+			/**
+			 * This edition keeps nothing of the series' family (`downloadsHere`), so
+			 * no door queues it. Absent where it does, as in every answer the
+			 * self-hosted app gives.
+			 */
+			notHere?: true;
 	  };
 
 export type QueueSummary = {

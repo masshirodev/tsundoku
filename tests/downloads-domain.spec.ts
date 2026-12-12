@@ -14,12 +14,14 @@ import {
 	downloadCounts,
 	downloadRow,
 	downloadStatus,
+	fileOpensOffline,
 	fileQueueMeta,
 	followQueue,
 	highlight,
 	mostlyHidden,
 	nextToDownload,
 	normTitle,
+	offlineNeeds,
 	parseKey,
 	previewConfirm,
 	previewDownload,
@@ -630,5 +632,44 @@ describe('SEARCH THE SOURCES’ KIND band', () => {
 
 	it('names every kind, so a kind added to the registry needs its word here', () => {
 		for (const k of KINDS) expect(KIND_TAB[k]).toMatch(/^[A-Z]+$/);
+	});
+});
+
+describe('the words and rules where the server is the reader’s own device', () => {
+	it('say what is out of reach: the workstation, or the internet', () => {
+		expect(offlineNeeds(false)).toBe('DOWNLOADING NEEDS THE WORKSTATION');
+		expect(offlineNeeds(true)).toBe('DOWNLOADING NEEDS THE INTERNET');
+		expect(previewDownload(3, false, false).b).toBe(
+			'○ OFFLINE · DOWNLOADING NEEDS THE WORKSTATION'
+		);
+		expect(previewDownload(3, false, false, true).b).toBe(
+			'○ OFFLINE · DOWNLOADING NEEDS THE INTERNET'
+		);
+	});
+
+	it('ALL says where the files go, and a computer’s words stay', () => {
+		const entries = [
+			{ id: 1, number: 1, readAt: null, available: true, bytes: 1_000_000, matter: '' as const },
+			{ id: 2, number: 2, readAt: null, available: false, bytes: 0, matter: '' as const }
+		];
+		expect(confirmLines(entries, [2], 0).lines[1]).toMatch(/^ABOUT .+ ON \/MNT\/HDD2 · /);
+		expect(confirmLines(entries, [2], 0, 'ON THIS DEVICE').lines[1]).toMatch(
+			/^ABOUT .+ ON THIS DEVICE · /
+		);
+		expect(confirmLines([entries[1]], [2], 0).lines[1]).toBe(
+			'SIZE UNKNOWN · NOTHING OF THIS SERIES IS ON DISK YET'
+		);
+		expect(confirmLines([entries[1]], [2], 0, 'ON THIS DEVICE').lines[1]).toBe(
+			'SIZE UNKNOWN · NOTHING OF THIS SERIES IS ON THIS DEVICE YET'
+		);
+	});
+
+	it('a chapter whose file is here opens offline; one read online, or on a computer, does not', () => {
+		expect(fileOpensOffline({ available: true }, true)).toBe(true);
+		expect(fileOpensOffline({ available: true, online: false }, true)).toBe(true);
+		expect(fileOpensOffline({ available: true, online: true }, true)).toBe(false);
+		expect(fileOpensOffline({ available: false }, true)).toBe(false);
+		expect(fileOpensOffline(null, true)).toBe(false);
+		expect(fileOpensOffline({ available: true }, false)).toBe(false);
 	});
 });

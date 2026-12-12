@@ -262,14 +262,13 @@ describe('what each edition downloads', () => {
 		);
 	});
 
-	it('FOLLOW queues a manga’s new chapter in a tab, and not on the phone', async () => {
+	it('FOLLOW queues a manga’s new chapter in a tab, and nothing of a family not kept there', async () => {
 		db.prepare(`UPDATE series SET followed_at = 5 WHERE id = ?`).run(seriesId);
-		on.edition = 'local';
 		chapters = [4, 3, 2, 1];
-		expect(await followNew(10)).toEqual({ series: 1, queued: 0 });
-		on.edition = 'web';
-		chapters = [5, 4, 3, 2, 1];
-		expect(await followNew(10 + 7 * 60 * 60 * 1000)).toEqual({ series: 1, queued: 1 });
+		expect(await followNew(10)).toEqual({ series: 1, queued: 1 });
+		// The step of a novel's or an anime's FOLLOW ends at the same queue.
+		const novel = addSeries('lnreader:made.up:/novel', 'A Novel', ['/novel/1']);
+		expect(queue.enqueue([idOf(1, novel)])).toBe(0);
 	});
 });
 
@@ -572,5 +571,57 @@ describe('after a visit that ended midway', () => {
 				)
 				.get()
 		).toEqual({ n: 0 });
+	});
+});
+
+describe('a screen listening to the queue', () => {
+	it('hears of a chapter that was queued and landed while its stream was being opened again', async () => {
+		const { listen } = await import('$lib/server/downloads-watch');
+		const hears = async () => {
+			const said: string[] = [];
+			const stop = listen(
+				true,
+				(m) => void said.push(m.version),
+				() => {}
+			);
+			await vi.waitFor(() => expect(said.length).toBeGreaterThan(0));
+			stop();
+			return said[0];
+		};
+		const before = await hears();
+		await have(1);
+		const after = await hears();
+		expect(after).not.toBe(before);
+		// And that everything waits, though nothing in the queue changed.
+		queue.enqueue([idOf(2)]);
+		const queued = await hears();
+		room = { used: 1000 * MB, free: 0 };
+		await worker.runOnce(tab);
+		expect(await hears()).not.toBe(queued);
+		queue.dequeue([idOf(2)]);
+		// A hidden one changes nothing for a viewer who can't see it, and a computer's
+		// version is as it always was.
+		on.edition = 'self';
+		expect(await hears()).toBe('run|0||');
+	});
+
+	it('is let go after a while where the server is the browser’s own, to ask again; never on a computer', async () => {
+		const { listen } = await import('$lib/server/downloads-watch');
+		vi.useFakeTimers();
+		try {
+			const [web, self] = [vi.fn(), vi.fn()];
+			listen(true, () => {}, web);
+			on.edition = 'self';
+			const stop = listen(true, () => {}, self);
+			// Before Firefox ends the service worker the stream goes through: 30 s.
+			await vi.advanceTimersByTimeAsync(20_000);
+			expect(web).toHaveBeenCalledTimes(1);
+			await vi.advanceTimersByTimeAsync(3_600_000);
+			expect(web).toHaveBeenCalledTimes(1);
+			expect(self).not.toHaveBeenCalled();
+			stop();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

@@ -487,11 +487,15 @@
 				)
 			: null
 	);
+	/** This edition downloads nothing of the series' family (doc/DOWNLOADS.md, "Where each edition downloads"). */
+	const notHere = $derived(
+		(downloads?.kind === 'ok' || downloads?.kind === 'down') && !!downloads.notHere
+	);
 	/** The DOWNLOAD row as drawn: a film's one file, or the series'. */
 	const dlRow = $derived.by((): DownloadRow | null => {
 		const row = filmDl ?? seriesDl;
-		if (!__WEB_EDITION__ || !row) return row;
-		// The web edition keeps no chapter, so no cell of its row queues one.
+		if (!notHere || !row) return row;
+		// This edition keeps none of them, so no cell of its row queues one.
 		// REFRESH only asks the source; FOLLOW queues what arrives, so it can
 		// be ended here and not begun.
 		return {
@@ -1914,7 +1918,7 @@
 {/snippet}
 
 {#snippet dlGroup(row: DownloadRow)}
-	{#if __WEB_EDITION__}
+	{#if notHere}
 		<NotYet
 			label="DOWNLOAD"
 			line="DOWNLOADING TO THIS DEVICE"

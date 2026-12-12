@@ -227,7 +227,9 @@ export function allToDownload(entries: Entry[], states: Map<number, DownloadStat
 export function confirmLines(
 	entries: Entry[],
 	ids: number[],
-	queuedElsewhere: number
+	queuedElsewhere: number,
+	/** Where the files go, as the reader knows it. */
+	place = 'ON /MNT/HDD2'
 ): { title: string; lines: string[] } {
 	const picked = entries.filter((e) => ids.includes(e.id));
 	const have = entries.filter((e) => e.available && e.bytes > 0);
@@ -246,8 +248,8 @@ export function confirmLines(
 		lines: [
 			`${span} · EVERY UNREAD CHAPTER WITH NO FILE`,
 			avg > 0
-				? `ABOUT ${formatBytes(avg * picked.length)} ON /MNT/HDD2 · ${formatBytes(avg)} A CHAPTER IN THIS SERIES`
-				: 'SIZE UNKNOWN · NOTHING OF THIS SERIES IS ON DISK YET',
+				? `ABOUT ${formatBytes(avg * picked.length)} ${place} · ${formatBytes(avg)} A CHAPTER IN THIS SERIES`
+				: `SIZE UNKNOWN · NOTHING OF THIS SERIES IS ${place === 'ON /MNT/HDD2' ? 'ON DISK' : place} YET`,
 			queuedElsewhere > 0
 				? `QUEUED BEHIND ${queuedElsewhere.toLocaleString('en-US')} CHAPTERS OF OTHER SERIES`
 				: 'NOTHING ELSE IS QUEUED',
@@ -481,6 +483,25 @@ export function addedDetail(n: number, queued: string | null, anime = false): st
 	return `${all} · NONE DOWNLOADED`;
 }
 
+/**
+ * Why nothing can be queued with no network, under its ○ OFFLINE. The
+ * self-hosted app's downloader is on the workstation, which the device can't
+ * reach; in a tab and on the phone it is right here, and the sources are what is
+ * out of reach.
+ */
+export const offlineNeeds = (web: boolean): string =>
+	web ? m.downloads_need_internet() : 'DOWNLOADING NEEDS THE WORKSTATION';
+
+/**
+ * Whether a chapter opens with no network where the server runs on the device
+ * itself: its file is here, whoever put it there. On the self-hosted app's
+ * devices only what is cached does (`offline.entries`).
+ */
+export const fileOpensOffline = (
+	e: { available: boolean; online?: boolean } | null | undefined,
+	web: boolean
+): boolean => web && !!e?.available && !e.online;
+
 export const EPISODES: RowNoun = {
 	one: 'unwatched episode',
 	many: 'unwatched episodes',
@@ -494,7 +515,7 @@ export const EPISODES: RowNoun = {
  * browsing record has read. Every cell asks first, since a download lives in
  * the library, and ADD alone was too small a button to find it by.
  */
-export function previewDownload(unread: number, anime = false, online = true) {
+export function previewDownload(unread: number, anime = false, online = true, web = false) {
 	const noun = anime ? EPISODES : CHAPTERS;
 	const cells: { label: string; which: 'next' | 'all'; acc: boolean }[] = [];
 	if (unread > 0) cells.push({ label: `FIRST ${Math.min(10, unread)}`, which: 'next', acc: true });
@@ -503,9 +524,7 @@ export function previewDownload(unread: number, anime = false, online = true) {
 		a: unread
 			? `${count(unread)} ${unread === 1 ? noun.one : noun.many} not downloaded`
 			: `Nothing ${anime ? 'unwatched' : 'unread'} to download`,
-		b: online
-			? 'ADDS IT TO YOUR LIBRARY FIRST · IT ASKS'
-			: '○ OFFLINE · DOWNLOADING NEEDS THE WORKSTATION',
+		b: online ? 'ADDS IT TO YOUR LIBRARY FIRST · IT ASKS' : `○ OFFLINE · ${offlineNeeds(web)}`,
 		cells
 	};
 }
@@ -573,7 +592,7 @@ export function downloadRow(
 		return {
 			a: missing ? chapters(missing) : `${noun.every} downloaded`,
 			b: !online
-				? '○ OFFLINE · DOWNLOADING NEEDS THE WORKSTATION'
+				? `○ OFFLINE · ${offlineNeeds(web)}`
 				: `${engineDownLine(web)} · SINCE ${clock((facts as { since: number }).since)}`,
 			cells: [
 				...(missing

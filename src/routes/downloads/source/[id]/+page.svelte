@@ -210,7 +210,7 @@
 				.join(' · ')}
 			<!-- What DOWNLOAD counts: the source's list less what a record has read. -->
 			{@const unread = m.chapters.filter((c) => !('states' in m) || !m.states[c.id]?.read).length}
-			{@const dl = previewDownload(unread, anime, offline.online)}
+			{@const dl = previewDownload(unread, anime, offline.online, __WEB_EDITION__)}
 			{@const ask = previewConfirm(m.title, unread, asking ?? 'next', anime)}
 			<div class="body">
 				<section class="panel" aria-label="About this series">
@@ -267,7 +267,7 @@
 						</form>
 					</div>
 
-					{#if __WEB_EDITION__}
+					{#if !data.downloadsHere}
 						<NotYet
 							label="DOWNLOAD"
 							line="DOWNLOADING TO THIS DEVICE"

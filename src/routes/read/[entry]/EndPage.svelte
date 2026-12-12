@@ -6,6 +6,9 @@
 	import { kindVerb, nextPartWords, workPartMeta, type WorkEnd } from '$lib/library/works';
 	import type { Kind } from '$lib/library/types';
 	import { offline } from '$lib/offline.svelte';
+	import { fileOpensOffline } from '$lib/library/downloads';
+	import { kindFacts } from '$lib/library/kinds';
+	import { downloadsHere, editionHere } from '$lib/web/room';
 	import type { Mode } from '$lib/reader/reader';
 	import { libraryCells } from '$lib/reader/library-row';
 	import { deserialize, enhance } from '$app/forms';
@@ -165,7 +168,12 @@
 	const firstCached = $derived(
 		!!work?.next && !!first && (offline.entries[work.next.seriesId] ?? []).includes(first.id)
 	);
-	const offlineState = $derived(!!work?.next && !offline.online && !firstCached);
+	const firstHere = $derived(fileOpensOffline(first, __WEB_EDITION__));
+	const offlineState = $derived(!!work?.next && !offline.online && !firstCached && !firstHere);
+	/** Whether this edition keeps the next part's chapters (doc/DOWNLOADS.md, "Where each edition downloads"). */
+	const keepsNext = $derived(
+		!!work?.next && kindFacts(work.next.kind).sources.some((f) => downloadsHere(editionHere(), f))
+	);
 	const onlineOnly = $derived(!!first && !first.available && first.online && offline.online);
 	const unreadable = $derived(!!first && !first.available && !first.online);
 	const nextVerb = $derived(work?.next ? kindVerb(work.next.kind) : 'READ');
@@ -492,7 +500,7 @@
 									></a
 								>
 							{/if}
-							{#if !__WEB_EDITION__ && (unreadable || onlineOnly)}
+							{#if keepsNext && (unreadable || onlineOnly)}
 								<button
 									type="button"
 									class="dl"
@@ -512,18 +520,18 @@
 				     named for why, so a screen reader hears it as one thing,
 				     and its one stop is the block's own DOWNLOAD FIRST 10: offline
 				     there is nothing to queue, so offline it has none, and neither
-				     has the web edition, which keeps no chapter. -->
+				     has an edition that keeps nothing of the part's source. -->
 				{#if offlineState || unreadable}
 					<!-- aria-disabled reaches what a group holds, so only the row with no cell says it. -->
 					<div
 						class="wrow dim"
 						role="group"
-						aria-disabled={offlineState || __WEB_EDITION__ ? 'true' : undefined}
+						aria-disabled={offlineState || !keepsNext ? 'true' : undefined}
 						aria-label={meanwhileLabel}
 					>
 						<span class="wl">MEANWHILE</span>
 						<span class="wn">{meanwhileLine}<span class="b">{meanwhileSub}</span></span>
-						{#if offlineState || __WEB_EDITION__}
+						{#if offlineState || !keepsNext}
 							<span class="wr">{meanwhileAction}</span>
 						{:else}
 							<button

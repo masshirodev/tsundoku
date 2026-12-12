@@ -24,6 +24,7 @@ import type { SeriesDownloads } from './download-types.ts';
 import type { SourceFamily } from '../library/kinds.ts';
 import { followOrigin } from './season-facts.ts';
 import { whileAdding } from './engine/adding.ts';
+import { downloadsHere, edition } from './edition.ts';
 
 /**
  * What the download screens ask (doc/DOWNLOADS.md):
@@ -82,12 +83,16 @@ export const seriesDownloads = async (
 	entries: { id: number; available: boolean }[]
 ): Promise<SeriesDownloads> => {
 	const fromEngine = () => engine.seriesDownloads(seriesId, entries);
-	const d = byDownloader(seriesId, {
+	const found = byDownloader(seriesId, {
 		lnreader: () => novelDownloads.novelSeriesDownloads(seriesId, entries),
 		aniyomi: () => animeDownloads.animeSeriesDownloads(seriesId, entries),
 		mihon: fromEngine,
 		none: fromEngine
 	});
+	// A group has no family of its own: its books' are the engine's.
+	const here = downloadsHere(edition(), seriesFamily(seriesId) ?? 'mihon');
+	const d: SeriesDownloads =
+		!here && (found.kind === 'ok' || found.kind === 'down') ? { ...found, notHere: true } : found;
 	// REFRESH: the row offers it wherever the series has a source to
 	// ask and is in the library. A folder-scanned series has nothing to ask, and
 	// a browsing record is not kept.

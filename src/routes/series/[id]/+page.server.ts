@@ -86,6 +86,8 @@ import {
 	setFollowed,
 	undoAdd as undoSourceAdd
 } from '$lib/server/downloads';
+import { downloadedHere, removeDownloaded } from '$lib/server/downloaded';
+import { edition, hasDisk } from '$lib/server/edition';
 import {
 	kindSwitchTargets,
 	planKindSwitch,
@@ -354,6 +356,10 @@ export const load: PageServerLoad = async ({ params, cookies, url, parent }) => 
 		ranobe: ranobeSeries(series.id),
 		// Downloading (doc/DOWNLOADS.md): the DOWNLOAD row and each chapter's state.
 		downloads: await seriesDownloads(series.id, series.entries),
+		// The chapters whose files this device downloaded for itself, which
+		// REMOVE FILE may erase; null on the self-hosted app, whose files are a
+		// folder's.
+		filesHere: hasDisk(edition()) ? null : downloadedHere(series.id),
 		// An anime's ALL asks its QUALITY (doc/ANIME.md, "Downloading"): SETTINGS' height, and where it goes.
 		anime:
 			kindFacts(series.kind).medium === 'video'
@@ -1327,6 +1333,17 @@ export const actions: Actions = {
 		}
 		if (!result) return fail(400, { message: 'this series has nothing to download from' });
 		return { downloaded: result };
+	},
+
+	/**
+	 * REMOVE FILE on a selection, in a tab and on the phone: the chapters'
+	 * files, and their space, off this device. They stay in the series and read
+	 * online again (doc/DOWNLOADS.md, "Removing a chapter").
+	 */
+	removeFiles: async ({ request, params, cookies }) => {
+		const s = target(params, cookies);
+		if (hasDisk(edition())) return fail(400, { message: 'the files are the folder’s' });
+		return { filesRemoved: await removeDownloaded(s.id, entryIds(await request.formData())) };
 	},
 
 	/** FOLLOW and FOLLOWING ✓: new chapters download as the source lists them (doc/DOWNLOADS.md). */

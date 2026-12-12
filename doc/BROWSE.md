@@ -826,14 +826,17 @@ handoff `web-edition-states`): a dim label, the line, and the link
 `IN THE SELF-HOSTED APP ↗` (`SELF-HOSTED ↗` where the row is narrow). It is a
 fact, not an error.
 
-- **Downloading.** The preview's and the series' DOWNLOAD rows are the row;
+- **Downloading**, where an edition keeps nothing of the source's family: novels
+  and episodes in a tab, everything on the phone. A manga downloads in a tab as
+  it does anywhere ([`DOWNLOADS.md`](DOWNLOADS.md), "Where each edition
+  downloads"). The preview's and the series' DOWNLOAD rows are the row;
   the series keeps REFRESH, which downloads nothing, and can end a FOLLOW but
   not begin one, since FOLLOW queues what arrives. The bulk bar's DOWNLOAD,
   ALL's question, a chapter's ↓, the DOWNLOAD beside READ ONLINE on a book's own
-  page, the end page's DOWNLOAD FIRST 10 for a Work's next part, and SELECT's
-  ADD + FIRST 10 and ADD + ALL go.
-  DOWNLOADS has the row above whatever an older build queued, so that can still
-  be emptied.
+  page, the end page's DOWNLOAD FIRST 10 for a Work's next part go, and so do
+  SELECT's ADD + FIRST 10 and ADD + ALL once nothing ticked can be kept.
+  DOWNLOADS has the row where nothing downloads at all, and above a queue that
+  holds what an older build put there, so that can still be emptied.
 
 **Novels work in both**, from a source (an LNReader plugin runs in a browser
 worker: [`NOVELS.md`](NOVELS.md), "The browser host") and from a picked folder's

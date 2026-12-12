@@ -44,6 +44,7 @@
 	import { resolve } from '$app/paths';
 	import { page as appPage } from '$app/state';
 	import { offline } from '$lib/offline.svelte';
+	import { fileOpensOffline } from '$lib/library/downloads';
 	import { keepAhead } from '$lib/cache/device';
 	import { closeReading, flushPending, postReading } from '$lib/cache/pending';
 	import {
@@ -985,10 +986,12 @@
 		if (then && !leavingReader()) void turn(then);
 	}
 
-	/** The next chapter is on the tablet: it opens with no network. */
-	const nextCached = $derived(
-		data.next ? (offline.entries[data.series.id] ?? []).includes(data.next.id) : false
-	);
+	/** A chapter on this device: it opens with no network. */
+	const opensHere = (n: typeof data.next) =>
+		!!n &&
+		((offline.entries[data.series.id] ?? []).includes(n.id) ||
+			fileOpensOffline(n, __WEB_EDITION__));
+	const nextCached = $derived(opensHere(data.next));
 	const endVariant = $derived(
 		!data.next
 			? 'series'
@@ -1107,10 +1110,9 @@
 
 	const chapterPosition = (id: number) =>
 		`${data.series.entries.findIndex((e) => e.id === id) + 1} OF ${data.series.count}`;
-	const isCached = (id: number) => (offline.entries[data.series.id] ?? []).includes(id);
 	/** A neighbour the strip can show: on disk, and reachable from here. */
 	const readable = (n: typeof data.next) =>
-		n?.available && (offline.online || isCached(n.id)) ? n : null;
+		n?.available && (offline.online || opensHere(n)) ? n : null;
 	const stripChapter = (
 		n: NonNullable<typeof data.next>,
 		pages: Page[] | null = null,
@@ -1121,7 +1123,7 @@
 		title: n.title,
 		pageCount: n.pageCount,
 		position: chapterPosition(n.id),
-		cached: isCached(n.id),
+		cached: (offline.entries[data.series.id] ?? []).includes(n.id),
 		pages,
 		version
 	});

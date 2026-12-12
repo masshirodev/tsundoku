@@ -38,6 +38,8 @@
 	import { page } from '$app/state';
 	import { offline } from '$lib/offline.svelte';
 	import { watchQueue } from '$lib/downloads-live.svelte';
+	import { refreshUnlessLeaving } from '$lib/refresh';
+	import { engineState } from '$lib/web/engine-state.svelte';
 	import { cacheMany, dropMany } from '$lib/cache/device';
 	import KeepSheet from '$lib/components/chrome/KeepSheet.svelte';
 	import { keeping } from '$lib/app/keep.svelte';
@@ -734,12 +736,22 @@
 				)
 			: null
 	);
-	/** The web edition keeps no chapter: its doors to the queue go, and reading online, which asks `dlStates`, stays. */
-	const canDownload = $derived(!__WEB_EDITION__ && !!dlStates && offline.online);
+	/** An edition that keeps nothing of this family: its doors to the queue go, and reading online, which asks `dlStates`, stays. */
+	const notHere = $derived('notHere' in data.downloads && !!data.downloads.notHere);
+	const keepsIt = $derived(data.downloads.kind === 'ok' && !notHere);
+	const canDownload = $derived(keepsIt && !!dlStates && offline.online);
 	/** The bulk bar's DOWNLOAD: selected chapters it would queue or retry. */
 	const toDownload = $derived(
 		canDownload ? [...selected].filter((id) => rowAction(dlStates!.get(id)) !== null) : []
 	);
+	/**
+	 * SELECT's REMOVE FILE, beside DOWNLOAD where the files are this device's own
+	 * (doc/DOWNLOADS.md, "Removing a chapter"); null on the self-hosted app, whose
+	 * files are a folder's. Offline and with no engine it still works: it only
+	 * takes away.
+	 */
+	const removable = $derived(data.filesHere ? new Set(data.filesHere) : null);
+	const toRemove = $derived(removable ? [...selected].filter((id) => removable.has(id)) : []);
 	const allIds = $derived(dlStates ? allToDownload(series.entries, dlStates) : []);
 	// An anime's ALL chooses its QUALITY, with each height's ABOUT size.
 	let allQuality = $state(0);
@@ -772,7 +784,8 @@
 			: confirmLines(
 					series.entries,
 					allIds,
-					data.downloads.kind === 'ok' ? data.downloads.queuedElsewhere : 0
+					data.downloads.kind === 'ok' ? data.downloads.queuedElsewhere : 0,
+					data.filesHere ? m.downloads_place() : undefined
 				)
 	);
 	const downloaded = $derived(latest && 'downloaded' in latest ? latest.downloaded : null);
@@ -780,7 +793,17 @@
 	const watching = $derived(canDownload);
 	$effect(() => {
 		if (!watching) return;
-		return watchQueue(() => void invalidateAll());
+		// In a browser the queue runs in the tab that leads: another one took over,
+		// so the old one's stream has ended and what it said is old.
+		void engineState.now?.since;
+		return watchQueue(() => void refreshUnlessLeaving());
+	});
+	let ledSince = engineState.now?.since ?? null;
+	$effect(() => {
+		const since = engineState.now?.since ?? null;
+		if (since === null || since === ledSince) return;
+		ledSince = since;
+		void refreshUnlessLeaving();
 	});
 	/** ALL's confirmation lives in the URL; closing it takes the parameter away. */
 	function closeAll(reload = false) {
@@ -789,6 +812,17 @@
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- the current, resolved path
 		return goto(u, { replaceState: true, noScroll: true, keepFocus: true, invalidateAll: reload });
 	}
+
+	/**
+	 * What DELETE does with the files. On the device itself they are erased, and
+	 * only its own: a file in the reader's folder stays, so nothing is said of it.
+	 */
+	const filesGo = (ids: number[]) =>
+		!removable
+			? ['ITS FILES MOVE TO THE TRASH FOLDER ON THE WORKSTATION.']
+			: ids.some((id) => removable.has(id))
+				? [m.delete_files_erased()]
+				: [];
 
 	// `?edit=tags` (the library sheet's TAGS button) opens straight into editing.
 	// svelte-ignore state_referenced_locally
@@ -1116,6 +1150,9 @@
 		/>
 	{/if}
 
+	<!-- A library never asked about (an import, a picked folder) is asked about at its first download. -->
+	{#if __WEB_EDITION__ && !data.addedFrom && downloaded && downloaded.queued > 0}<KeepAsk />{/if}
+
 	{#if refreshed}
 		<!-- REFRESH's answer: it downloads nothing, so the band names the way to keep them. -->
 		<Band
@@ -1126,7 +1163,7 @@
 					: m.series_refresh_new({ count: refreshed.added, n: num(refreshed.added) })}
 			detail={refreshed.added === 0
 				? m.series_refresh_none_detail()
-				: __WEB_EDITION__
+				: notHere
 					? 'NOTHING IS KEPT HERE'
 					: m.series_refresh_detail()}
 			ondismiss={dropAnswer}
@@ -1402,18 +1439,28 @@
 		<form
 			method="POST"
 			action="?/mark"
-			use:enhance={() =>
-				async ({ update }) =>
-					update({ reset: false })}
+			use:enhance={({ action }) => {
+				const removing = action.search === '?/removeFiles' ? [...toRemove] : [];
+				return async ({ result, update }) => {
+					// The reader's own second copy goes too (↓ CACHE), or the space doesn't come back.
+					if (result.type === 'success' && removing.length) await dropMany(removing);
+					await update({ reset: false });
+				};
+			}}
 			class="bulk"
-			class:wrap={!__WEB_EDITION__ && !!dlStates}
+			class:wrap={(keepsIt && !!dlStates) || !!removable?.size}
 			class:noted={(noCache && !keepOn) || (keepOn && !!keepLine)}
 		>
 			{#each [...selected] as id (id)}<input type="hidden" name="entry" value={id} />{/each}
-			{#if !__WEB_EDITION__ && dlStates}
+			{#if keepsIt && dlStates}
 				<!-- DOWNLOAD first, counted like the others. -->
 				<button type="submit" formaction="?/download" disabled={toDownload.length === 0}>
 					<span>DOWNLOAD</span><span class="n">{toDownload.length}</span>
+				</button>
+			{/if}
+			{#if removable?.size || (removable && keepsIt)}
+				<button type="submit" formaction="?/removeFiles" disabled={toRemove.length === 0}>
+					<span>{m.downloads_remove()}</span><span class="n">{toRemove.length}</span>
 				</button>
 			{/if}
 			<button type="submit" name="read" value="1" disabled={counts.markRead === 0}>
@@ -1510,7 +1557,7 @@
 
 <!-- ALL N asks first, with the count, the size and the queue it joins; NEXT 10 never does. -->
 <ConfirmSheet
-	open={!__WEB_EDITION__ && data.confirmAll && allIds.length > 0}
+	open={keepsIt && data.confirmAll && allIds.length > 0}
 	title={allConfirm.title}
 	lines={allConfirm.lines}
 	confirm="DOWNLOAD {allIds.length}"
@@ -1546,7 +1593,7 @@
 	title="DELETE {series.title.toUpperCase()}?"
 	lines={[
 		entriesLine(series.entries),
-		'ITS FILES MOVE TO THE TRASH FOLDER ON THE WORKSTATION.',
+		...filesGo(series.entries.map((e) => e.id)),
 		'ITS READING HISTORY GOES WITH IT.',
 		'A SCAN OR A SYNC WON’T BRING IT BACK.'
 	]}
@@ -1563,7 +1610,7 @@
 	title="DELETE {(deletingBook?.title || 'THIS BOOK').toUpperCase()}?"
 	lines={[
 		`FROM ${series.title.toUpperCase()} · ${deletingBook ? fileMeta([deletingBook]) : ''}`,
-		'ITS FILES MOVE TO THE TRASH FOLDER ON THE WORKSTATION.',
+		...filesGo(deletingBook ? [deletingBook.id] : []),
 		'THE SERIES KEEPS ITS OTHER BOOKS.',
 		'A SCAN OR A SYNC WON’T BRING IT BACK.'
 	]}

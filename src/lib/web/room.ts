@@ -1,3 +1,24 @@
+import type { SourceFamily } from '../library/kinds.ts';
+import type { Edition } from '../library/start.ts';
+
+/**
+ * What each edition keeps of the sources (doc/DOWNLOADS.md, "Where each edition
+ * downloads"), by family, never by kind. The one answer behind every door that
+ * would queue: the queue refuses a chapter it would never fetch, and each
+ * screen is handed it with what it loads (src/lib/server/edition.ts).
+ */
+const DOWNLOADS: Record<Edition, readonly SourceFamily[]> = {
+	self: ['mihon', 'lnreader', 'aniyomi'],
+	web: ['mihon'],
+	local: []
+};
+export const downloadsHere = (on: Edition, family: SourceFamily): boolean =>
+	DOWNLOADS[on].includes(family);
+
+/** Which edition a page is, for a bar that no load answers: web/boot.js leaves the app's bridge there. */
+export const editionHere = (web: boolean = __WEB_EDITION__): Edition =>
+	!web ? 'self' : (globalThis as { __tsundokuApp?: unknown }).__tsundokuApp ? 'local' : 'web';
+
 /**
  * The room a browser leaves this site (doc/DOWNLOADS.md, "A full device
  * waits"). `navigator.storage.estimate()` answers for the whole origin: the
