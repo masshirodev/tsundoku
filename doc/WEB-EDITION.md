@@ -1199,7 +1199,7 @@ the leading tab (web/engine-start.js) → the fetcher extension → the site
   missing 'await'"), and a browse grid asks for its 32 covers at once. So
   `web/engine-queue.js` runs the calls one by one, a page's call (a list, a
   series, a chapter) before any waiting cover or video slice, covers and slices
-  in turn, the newest slice first, and answers a call that throws with `ERR`,
+  in turn, the slices of the stream started last first, and answers a call that throws with `ERR`,
   never stalling the rest. The cost is that the
   engine works one request at a time; doing several at once needs the engine
   to run them on Java threads of its own (c1139).

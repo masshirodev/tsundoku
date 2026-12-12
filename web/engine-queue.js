@@ -9,11 +9,18 @@
 //
 // A page's call (a list, a series, a chapter) goes before a waiting cover or
 // video slice, so opening a series never waits behind a grid of covers. Pages
-// and covers each go first come, first served. A video's slices go newest
-// first: a seek leaves the slices of the place before it waiting, and nothing
-// says they are no longer wanted (a page that gives up a request tells its
-// service worker nothing), so the one asked last is the one being watched.
-// Covers and slices take turns, so an episode playing never starves a grid.
+// and covers each go first come, first served. Covers and a video's slices take
+// turns, so an episode playing never starves a grid.
+//
+// A video's slices go by when their stream was first asked for, newest first.
+// After a seek the segment of the old place is still being read to its end:
+// a page that gives up a request tells its service worker nothing. Its next
+// slice is asked only when the last has landed (web/engine-port.js, inSlices),
+// so it is always the call queued last, and by that order the segment being
+// watched would wait for it. So a slice that starts where an answered one ended
+// goes on from it and keeps its rank; any other is a new start, and ranks first.
+
+import { decodeHead } from './engine-frame.js';
 
 /** A request frame's path, without its query. @param {string} head */
 function siteOfFrame(head) {
@@ -26,6 +33,37 @@ function siteOfFrame(head) {
 
 /** Whether a media call is a video's, not a picture's. @param {string} head */
 const isVideo = (head) => /^\/video\//i.test(siteOfFrame(head));
+
+/** A video call's range as it was asked, or null: none, or one with no start. @param {string} head */
+function rangeAsked(head) {
+	const range = decodeHead(head).headers.find(([k]) => k.toLowerCase() === 'range')?.[1] ?? '';
+	const m = /^bytes=(\d+)-(\d*)$/.exec(range);
+	return m && { start: Number(m[1]), end: m[2] === '' ? null : Number(m[2]) };
+}
+
+/**
+ * The byte after the last one [answer] holds, or null when nothing can go on
+ * from it: not a part of a file, or the file's last. A host may send less than
+ * was asked, so its own word comes first.
+ * @param {string} head
+ * @param {string} answer
+ */
+function endOf(head, answer) {
+	if (!answer.startsWith('206\n')) return null;
+	const says = answer.slice(0, answer.indexOf('\n\n'));
+	const m = /^content-range:\s*bytes\s+\d+-(\d+)\/(\d+|\*)\s*$/im.exec(says);
+	if (m) return m[2] !== '*' && Number(m[1]) + 1 >= Number(m[2]) ? null : Number(m[1]) + 1;
+	const end = rangeAsked(head)?.end;
+	return end == null ? null : end + 1;
+}
+
+/**
+ * How many more video answers the end of one is remembered for. The slice that
+ * goes on from it is asked the moment it lands, so it comes within the next one
+ * or two. Kept longer, a seek back to where an old slice ended would be taken
+ * for the old stream going on, and wait behind the place it left.
+ */
+const KEPT_ANSWERS = 4;
 
 /** Whether a request frame (web/engine-frame.js: METHOD, then the URL) is media. @param {string} head */
 export function isMedia(head) {
@@ -60,7 +98,7 @@ function why(e) {
  *   a call that throws answers `ERR <why>` (web/engine-frame.js) instead
  */
 export function engineQueue(handle, { onTiming, now = () => performance.now() } = {}) {
-	/** @typedef {{ head: string, body: string, done: (answer: string) => void, queued: number }} Call */
+	/** @typedef {{ head: string, body: string, done: (answer: string) => void, queued: number, rank: number }} Call */
 	/** @type {Call[]} */
 	const pages = [];
 	/** @type {Call[]} */
@@ -71,11 +109,40 @@ export function engineQueue(handle, { onTiming, now = () => performance.now() } 
 	/** Whether the last media call was a video's: the next is a picture's, if one waits. */
 	let videoLast = false;
 
+	/** The rank of the last stream started: higher is newer. */
+	let newest = 0;
+	/** Where the last answers ended, oldest first: at most KEPT_ANSWERS of them.
+	 * @type {{ path: string, next: number, rank: number }[]} */
+	const ends = [];
+
+	/** A video call's rank: its stream's, when it goes on from one. @param {string} head */
+	function rankOf(head) {
+		const start = rangeAsked(head)?.start;
+		const path = siteOfFrame(head);
+		const i = ends.findIndex((e) => e.path === path && e.next === start);
+		return i < 0 ? ++newest : ends.splice(i, 1)[0].rank;
+	}
+
+	/** Keeps where a video call's answer ended, for the slice that goes on from it. @param {Call} call @param {string} answer */
+	function keepEnd(call, answer) {
+		const next = endOf(call.head, answer);
+		// Every answer ages the ones before it, one that can't go on included.
+		ends.push({ path: siteOfFrame(call.head), next: next ?? -1, rank: call.rank });
+		if (ends.length > KEPT_ANSWERS) ends.shift();
+	}
+
+	/** Takes the waiting video call of the newest stream, and of one stream the first asked. */
+	function nextVideo() {
+		let at = 0;
+		for (let i = 1; i < video.length; i++) if (video[i].rank > video[at].rank) at = i;
+		return video.splice(at, 1)[0];
+	}
+
 	/** The call to run now. */
 	function following() {
 		const page = pages.shift();
 		if (page) return page;
-		const call = videoLast ? (pictures.shift() ?? video.pop()) : (video.pop() ?? pictures.shift());
+		const call = videoLast ? (pictures.shift() ?? nextVideo()) : (nextVideo() ?? pictures.shift());
 		if (call) videoLast = isVideo(call.head);
 		return call;
 	}
@@ -98,6 +165,7 @@ export function engineQueue(handle, { onTiming, now = () => performance.now() } 
 					waited: Math.round(started - call.queued),
 					ran: Math.round(now() - started)
 				});
+				if (isVideo(call.head)) keepEnd(call, answer);
 				call.done(answer);
 			}
 		} finally {
@@ -108,7 +176,8 @@ export function engineQueue(handle, { onTiming, now = () => performance.now() } 
 	return (head, body) =>
 		new Promise((done) => {
 			const line = !isMedia(head) ? pages : isVideo(head) ? video : pictures;
-			line.push({ head, body, done, queued: now() });
+			const rank = line === video ? rankOf(head) : 0;
+			line.push({ head, body, done, queued: now(), rank });
 			void drain();
 		});
 }

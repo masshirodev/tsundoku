@@ -260,18 +260,20 @@ function videoHost(
 const bodyOf = async (r: Response) => new Uint8Array(await r.arrayBuffer());
 const sha = async (b: Uint8Array) =>
 	Buffer.from(await crypto.subtle.digest('SHA-256', b as BufferSource)).toString('hex');
-/** Bytes that differ everywhere, so a slice out of place shows. */
-const noise = (length: number) => {
-	const out = new Uint8Array(length);
+/** Bytes that differ everywhere, so a slice out of place shows: made once, megabytes of them. */
+const NOISE = (() => {
+	const out = new Uint8Array(VIDEO_SLICE * 5);
 	let x = 12345;
-	for (let i = 0; i < length; i++) {
+	for (let i = 0; i < out.length; i++) {
 		x = (x * 1103515245 + 12345) & 0x7fffffff;
 		out[i] = x >> 16;
 	}
 	return out;
-};
+})();
+const noise = (length: number) => NOISE.slice(0, length);
 
-describe('a video, a slice at a time', () => {
+// Megabytes through base64 and back: seconds on a busy machine.
+describe('a video, a slice at a time', { timeout: 30_000 }, () => {
 	const SLICE = VIDEO_SLICE;
 	const end = SLICE - 1;
 

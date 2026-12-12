@@ -1322,8 +1322,11 @@ same segment behind itself. In these editions it waits a minute and asks again
 once (`hlsConfig` in `src/lib/library/player.ts`); a server that sends nothing is
 the stall clock's to leave, at 15 s as anywhere. In a tab the engine answers one
 call at a time: pages first, then covers and slices in turn, and of the waiting
-slices the newest first, which after a seek is the one being watched
-(`web/engine-queue.js`).
+slices the one whose stream started last (`web/engine-queue.js`). Which call was
+queued last would not do: the segment a seek left is still read to its end, each
+next slice asked as the last lands, so its slice is always the latest. A slice
+that starts where an answered one ended goes on from it and keeps its place in
+the order; any other range, a seek in an MP4 included, is a new start.
 
 **No second picture in a tab.** The seek preview's hidden picture shares the one
 call with the one that is playing. Measured with the stand-in engine, a pointer
