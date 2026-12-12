@@ -394,6 +394,19 @@ describe('the clocks, kept outside the worker', () => {
 		await expect(h.call('a', 'searchNovels', [])).resolves.toEqual(['ok']);
 	});
 
+	it('a runtime that never arrives fails the call, and is asked for again', async () => {
+		let asked = 0;
+		const { h } = host(
+			{ a: plugin(`searchNovels: async () => ['ok']`) },
+			{
+				runtime: () => (asked++ ? Promise.resolve(runtime) : new Promise<string>(() => {})),
+				limits: { boxMs: 1_000 }
+			}
+		);
+		await expect(h.info('a')).rejects.toThrow('What novel sources run on did not load');
+		await expect(h.call('a', 'searchNovels', [])).resolves.toEqual(['ok']);
+	});
+
 	it('a runtime that does not start fails the call, not the ones after', async () => {
 		let text = 'throw new Error("no")';
 		const { h } = host(

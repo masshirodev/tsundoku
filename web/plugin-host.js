@@ -124,7 +124,8 @@ const STOPPED = 'The plugin host stopped';
  *   `fetchForPlugin`; `local` on the phone
  */
 export function pluginHost({ open, runtime, read, fetch, local = false, limits = {} }) {
-	const max = { ...LIMITS, ...limits };
+	// The app answers the engine and every site with eight threads: one plugin takes half at most.
+	const max = { ...LIMITS, ...(local ? { requests: 4 } : {}), ...limits };
 	/** @type {Map<string, Plugin>} */
 	const plugins = new Map();
 	/** @type {{ control: MessagePort, ready: Promise<MessagePort> } | null} */
@@ -198,7 +199,7 @@ export function pluginHost({ open, runtime, read, fetch, local = false, limits =
 	async function started(p) {
 		if (p.live) return p.live;
 		const stops = p.stops;
-		const source = await runtime();
+		const source = await within(runtime(), max.boxMs, 'What novel sources run on did not load');
 		const control = await boxed();
 		if (p.stops !== stops) throw new Error(STOPPED);
 		makeRoom();

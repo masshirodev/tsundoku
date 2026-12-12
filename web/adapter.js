@@ -89,7 +89,13 @@ export async function pluginRuntime() {
 		Array.isArray(built) ? built[0] : built
 	);
 	if (output.length !== 1) throw new Error('tsundoku-web: the plugin runtime is not one script');
-	return output[0].code;
+	// Its shims are lnreader-plugins', whose licence goes with every copy; the
+	// minifier drops the notice the source carries.
+	const licence = readFileSync(
+		here('../src/lib/server/novels/LICENSE-lnreader-plugins.txt'),
+		'utf8'
+	).trim();
+	return `/*! The @libs shims, from lnreader-plugins:\n${licence}\n*/\n${output[0].code}`;
 }
 
 /**
