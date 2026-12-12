@@ -842,7 +842,9 @@ without the others.
 - **Downloading.** The preview's and the series' DOWNLOAD rows are the row;
   the series keeps REFRESH, which downloads nothing, and can end a FOLLOW but
   not begin one, since FOLLOW queues what arrives. The bulk bar's DOWNLOAD,
-  ALL's question, a chapter's ↓ and SELECT's ADD + FIRST 10 and ADD + ALL go.
+  ALL's question, a chapter's ↓, the DOWNLOAD beside READ ONLINE on a book's own
+  page, the end page's DOWNLOAD FIRST 10 for a Work's next part, and SELECT's
+  ADD + FIRST 10 and ADD + ALL go.
   DOWNLOADS has the row above whatever an older build queued, so that can still
   be emptied.
 

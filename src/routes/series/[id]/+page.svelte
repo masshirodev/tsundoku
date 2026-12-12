@@ -1330,7 +1330,7 @@
 					{series}
 					book={data.book}
 					cover={data.cover}
-					downloads={dlStates}
+					downloads={canDownload ? dlStates : null}
 					readOnline={data.readOnline && offline.online}
 				/>
 			{:else if books}

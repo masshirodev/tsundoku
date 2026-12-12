@@ -23,6 +23,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
+import sharp from 'sharp';
 import { decodeHead, encodeAnswer, fromBase64 } from '../engine-frame.js';
 import { sampleEpub } from '../../src/lib/server/pages/sample-epub';
 import {
@@ -64,24 +65,34 @@ async function says(page: Page, label: string, line: string) {
 /** What the app prints when one of Node's own calls is reached in a tab. */
 const STUB = /IS NOT IN THE WEB EDITION|FAILED TO LOAD|CHILD_PROCESS/i;
 
-type Call = { method: string };
+type Call = { method: string; mangaData?: { url: string } };
+
+/** Every picture the stand-in engine serves: a page, so a chapter read online ends. */
+const PNG = await sharp({ create: { width: 40, height: 60, channels: 3, background: '#777' } })
+	.png()
+	.toBuffer();
 
 /** The engine's worker, answered by `answer`; the calls it was sent, by method. */
 async function standInEngine(
 	context: BrowserContext,
-	answer: (method: string) => unknown
+	answer: (method: string, mangaUrl: string) => unknown
 ): Promise<string[]> {
 	const asked: string[] = [];
 	await context.exposeBinding('__standInEngine', (_source, head: string, body: string) => {
 		const path = new URL(decodeHead(head).url, 'http://x').pathname;
-		const method =
+		if (path.startsWith('/image/')) return encodeAnswer(200, [['content-type', 'image/png']], PNG);
+		const call =
 			path === '/dalvik'
-				? (JSON.parse(new TextDecoder().decode(fromBase64(body))) as Call).method
-				: path;
+				? (JSON.parse(new TextDecoder().decode(fromBase64(body))) as Call)
+				: { method: path };
+		const { method } = call;
 		asked.push(method);
-		const said = path === '/challenges' ? { solving: {}, solved: {} } : answer(method);
+		const said =
+			path === '/challenges'
+				? { solving: {}, solved: {} }
+				: answer(method, call.mangaData?.url ?? '');
 		return encodeAnswer(
-			path.startsWith('/image/') ? 404 : 200,
+			200,
 			[['content-type', 'application/json']],
 			new TextEncoder().encode(JSON.stringify(said ?? null))
 		);
@@ -368,7 +379,7 @@ test('an anime source still browses; its episode says where it plays, and its so
 
 // ---- downloading ------------------------------------------------------------
 
-const mangaAnswers = (method: string): unknown =>
+const mangaAnswers = (method: string, url: string): unknown =>
 	({
 		extensionInfo: {
 			name: 'Webtoons.com',
@@ -385,10 +396,11 @@ const mangaAnswers = (method: string): unknown =>
 			],
 			hasNextPage: false
 		},
-		getDetailsManga: { url: '/lantern', title: 'Lantern Bay', status: 1 },
+		getDetailsManga: { url, title: url === '/moths' ? 'Paper Moths' : 'Lantern Bay', status: 1 },
+		getPageList: [{ index: 0, url: '', imageUrl: 'http://127.0.0.1:8080/image/page0' }],
 		// More than NEXT 10's ten, so a row that still queued would say ALL 12 too.
 		getChapterList: Array.from({ length: 12 }, (_, i) => ({
-			url: `/lantern/${12 - i}`,
+			url: `${url}/${12 - i}`,
 			name: `Chapter ${12 - i}`,
 			chapter_number: 12 - i
 		}))
@@ -404,6 +416,8 @@ test('downloading: every door says where it is, and reading online and REFRESH s
 	try {
 		const { page, context } = browser;
 		await standInEngine(context, mangaAnswers);
+		// A step that cannot happen fails in a minute, not at the test's end.
+		page.setDefaultTimeout(60_000);
 		await open(page, '/');
 		await engineUp(page);
 		await installWebtoons(page, repo.base);
@@ -461,6 +475,56 @@ test('downloading: every door says where it is, and reading online and REFRESH s
 		const bulk = page.locator('form.bulk');
 		await expect(bulk.getByRole('button', { name: /^MARK READ/ })).toBeVisible();
 		await expect(bulk.getByRole('button', { name: /^DOWNLOAD/ })).toHaveCount(0);
+
+		// A book's own page: the source's KIND makes the next series one of books.
+		await open(page, '/browse/1/settings');
+		const doujin = page.getByRole('radio', { name: 'DOUJIN' });
+		await doujin.click();
+		await expect(doujin).toBeChecked();
+		await open(page, '/browse/1');
+		await page.locator('a[href^="/downloads/source/"]', { hasText: 'Paper Moths' }).click();
+		await page.getByRole('button', { name: /^\+ ADD/ }).click({ timeout: 60_000 });
+		await expect(page).toHaveURL(/\/series\/\d+/, { timeout: 60_000 });
+		const books = new URL(page.url()).pathname;
+		const idOf = (path: string) => path.split('/')[2];
+		const book = new URL(
+			(await page.locator('a.cta').first().getAttribute('href'))!,
+			page.url()
+		).pathname.split('/')[2];
+		await open(page, `${books}?book=${book}`);
+		const offer = page.locator('.book-offer');
+		await expect(offer.getByRole('link', { name: '▶ READ ONLINE' })).toBeVisible();
+		await expect(offer.getByRole('button')).toHaveCount(0);
+
+		// The end page, where a Work leads on to a part with no file: the two
+		// made one by the action GROUP's sheet posts.
+		const made = await page.evaluate(
+			(body) =>
+				fetch('/?/work', {
+					method: 'POST',
+					headers: {
+						'content-type': 'application/x-www-form-urlencoded',
+						'x-sveltekit-action': 'true'
+					},
+					body
+				}).then((r) => r.json()),
+			`series=${idOf(series)}&series=${idOf(books)}&name=The+Run`
+		);
+		expect(made.type).toBe('success');
+		await open(page, series);
+		await page.getByRole('button', { name: /Chapter 12\b/ }).click();
+		await expect(page).toHaveURL(/\/read\/\d+/, { timeout: 60_000 });
+		await open(page, `${new URL(page.url()).pathname}?p=last`);
+		const next = page.locator('[data-end-page] .nextw');
+		await expect(page.locator('img').first()).toBeVisible({ timeout: 60_000 });
+		for (let i = 0; i < 12 && !(await next.isVisible()); i++) {
+			await page.keyboard.press(i % 2 ? 'ArrowLeft' : 'PageDown');
+			await page.waitForTimeout(500);
+		}
+		await expect(next).toContainText('Paper Moths');
+		await expect(next.getByRole('link', { name: /READ ONLINE/ })).toBeVisible();
+		await expect(next.getByRole('link', { name: 'WORK →' })).toBeVisible();
+		await expect(next.getByRole('button')).toHaveCount(0);
 
 		await open(page, '/downloads');
 		await says(page, 'download', 'DOWNLOADING TO THIS DEVICE');

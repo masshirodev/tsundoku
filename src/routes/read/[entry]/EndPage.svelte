@@ -492,7 +492,7 @@
 									></a
 								>
 							{/if}
-							{#if unreadable || onlineOnly}
+							{#if !__WEB_EDITION__ && (unreadable || onlineOnly)}
 								<button
 									type="button"
 									class="dl"
@@ -511,18 +511,19 @@
 				     that lands on the reader's IS NOT DOWNLOADED page. It is a group
 				     named for why, so a screen reader hears it as one thing,
 				     and its one stop is the block's own DOWNLOAD FIRST 10: offline
-				     there is nothing to queue, so offline it has none. -->
+				     there is nothing to queue, so offline it has none, and neither
+				     has the web edition, which keeps no chapter. -->
 				{#if offlineState || unreadable}
 					<!-- aria-disabled reaches what a group holds, so only the row with no cell says it. -->
 					<div
 						class="wrow dim"
 						role="group"
-						aria-disabled={offlineState ? 'true' : undefined}
+						aria-disabled={offlineState || __WEB_EDITION__ ? 'true' : undefined}
 						aria-label={meanwhileLabel}
 					>
 						<span class="wl">MEANWHILE</span>
 						<span class="wn">{meanwhileLine}<span class="b">{meanwhileSub}</span></span>
-						{#if offlineState}
+						{#if offlineState || __WEB_EDITION__}
 							<span class="wr">{meanwhileAction}</span>
 						{:else}
 							<button
