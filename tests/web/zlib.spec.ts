@@ -3,7 +3,8 @@
  * `inflateRaw` and `gunzip` on the browser's DecompressionStream, held to the
  * same `maxOutputLength` as Node's; a CBZ's deflated member and a Mihon backup
  * read through them by the server code, exactly as the server worker does. And
- * the two calls that write a zip, `crc32` and `deflateRawSync`, held to Node's.
+ * the calls that write a zip and the downloader's backup, `crc32`,
+ * `deflateRawSync` and `gzipSync`, held to Node's.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -131,6 +132,26 @@ describe('a Mihon backup read through the web edition’s zlib', () => {
 			app: 'mihon',
 			reason: 'BOMB.TACHIBK · IT UNPACKS TO MORE THAN THE 1 MB A BACKUP MAY HOLD · NOTHING CHANGED'
 		});
+	});
+});
+
+describe('gzipSync in the web edition', () => {
+	it.each([0, 1, 0xffff, 0xffff + 1, 200_000])('%i bytes come back whole from Node', async (n) => {
+		const data = Buffer.from(Uint8Array.from({ length: n }, (_, i) => (i * 31) & 0xff));
+		const node = await vi.importActual<typeof NodeZlib>('node:zlib');
+		const made = ours.gzipSync(data);
+		expect(node.gunzipSync(made).equals(data)).toBe(true);
+		const back = await new Promise<Buffer>((done, fail) =>
+			ours.gunzip(made, {}, (e, out) => (e ? fail(e) : done(out!)))
+		);
+		expect(back.equals(data)).toBe(true);
+	});
+
+	it('is a backup the import reads, as the downloader writes it', async () => {
+		const { readBackupFile } = await import('$lib/server/import/backup');
+		const { backup } = await import('../helpers/mihon-fixture');
+		const file = new Uint8Array(ours.gzipSync(backup()));
+		expect(await readBackupFile(file, 'a.tachibk')).toMatchObject({ ok: true, app: 'mihon' });
 	});
 });
 

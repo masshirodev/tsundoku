@@ -7,7 +7,7 @@ import { keepCookies, setCookiesOf, withCookie } from './cookies.js';
 import { enginePort } from './engine-port.js';
 import { siteFetch } from './site-fetch.js';
 import { pluginHost } from './plugin-host.js';
-import { readFileSync } from './fs.js';
+import { readFileSync, tidyFiles } from './fs.js';
 import { bridge, findFolder, onFolderMessage } from './folder-worker.js';
 import { cloudBridge, findClouds, onCloudMessage } from './cloud-worker.js';
 import { ready } from './sqlite.js';
@@ -36,6 +36,9 @@ const started = (async () => {
 	if (lacking.length > 0)
 		throw Object.assign(new Error(`missing: ${lacking.join(', ')}`), { missing: lacking });
 	await ready();
+	// The pool is this worker's alone now, so no other tab's worker is still
+	// writing: what one left half done goes (web/kept-files.js).
+	await tidyFiles().catch((e) => console.error('the kept files could not be looked through', e));
 	self.postMessage({ type: 'tsundoku-step', step: 'library' });
 	const server = new Server(manifest);
 	await server.init({

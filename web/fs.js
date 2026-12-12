@@ -1,6 +1,7 @@
 // The web edition's `node:fs` (doc/WEB-EDITION.md, "Files"): the calls the
 // server code makes, on a SQLite table in the browser's own storage
-// (web/fs-store.js), and, under `/folders/`, on the folder the reader picked
+// (web/fs-store.js), with a large file's bytes beside it (web/kept-files.js),
+// and, under `/folders/`, on the folder the reader picked
 // (web/mount.js, read-only; doc/WEB-FOLDER.md). The stand-in plugin
 // (web/node-stubs.js) takes every name exported here as the real call and
 // stubs the rest of `node:fs`, each throwing "not in the web edition" when
@@ -9,13 +10,19 @@ import Database from './sqlite.js';
 import { createFs } from './fs-store.js';
 import { mounts } from './mount.js';
 import { clouds } from './cloud-worker.js';
+import { createKept } from './kept-files.js';
 
 /** The files' own database, beside the library's in the same OPFS pool. */
 export const FILES_DATABASE = '/tsundoku-files.sqlite';
 
 // Opened on first use: the server worker opens the pool (ready()) before any
 // server code runs, so the first file call finds it open.
-const store = createFs(() => new Database(FILES_DATABASE));
+const store = createFs(() => new Database(FILES_DATABASE), {
+	kept: createKept(() => navigator.storage.getDirectory())
+});
+
+/** What a visit that ended midway left, put right: once, before the server starts (web/worker.js). */
+export const tidyFiles = store.tidy;
 
 /**
  * A call answered by the mount for a path under `/folders/`, by the store
