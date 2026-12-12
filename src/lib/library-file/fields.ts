@@ -305,3 +305,14 @@ export const key: Field<string | null> = (() => {
 		}
 	};
 })();
+
+/** A key that must be there. The writer leaves out a row whose key doesn't stand. */
+export const keyNeeded: Field<string> = {
+	def: undefined,
+	read(v) {
+		const k = key.read(v);
+		if (k === null) throw bad('a key');
+		return k;
+	},
+	mend: (v, clean) => key.mend(v, clean) ?? ''
+};

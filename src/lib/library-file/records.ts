@@ -205,7 +205,8 @@ export const RECORDS = {
 } as const satisfies Record<string, Shape>;
 
 export type RecordType = keyof typeof RECORDS;
-export type LibraryRecord = { t: RecordType; v: Values };
+/** `size` is its line's length, for whoever holds several. */
+export type LibraryRecord = { t: RecordType; v: Values; size: number };
 
 export type Manifest = {
 	format: number;
@@ -255,8 +256,8 @@ export function parseLine(line: string, depth: number): Values & { t: string } {
 }
 
 /** The object as this format's record. */
-export function readRecord(v: Values & { t: string }): LibraryRecord {
+export function readRecord(v: Values & { t: string }, size = 0): LibraryRecord {
 	if (!Object.hasOwn(RECORDS, v.t)) throw damaged(`a record of no known type`);
 	const t = v.t as RecordType;
-	return { t, v: readShape(RECORDS[t], v) };
+	return { t, v: readShape(RECORDS[t], v), size };
 }

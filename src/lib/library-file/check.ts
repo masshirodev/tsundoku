@@ -275,7 +275,7 @@ export async function* check(
 			climbed = climbed.flatMap(step);
 		}
 		for (const c of climbed) {
-			const record = readRecord(c as Values & { t: string });
+			const record = readRecord(c as Values & { t: string }, item.line.length);
 			if (picture && record.t !== 'picture-end') throw damaged('a record inside a picture');
 			if (!manifest) {
 				if (record.t !== 'library') throw damaged('a start that isn’t a library’s');

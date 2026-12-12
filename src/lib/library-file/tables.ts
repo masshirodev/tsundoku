@@ -6,6 +6,7 @@ import {
 	flag,
 	json,
 	key,
+	keyNeeded,
 	list,
 	needed,
 	object,
@@ -138,7 +139,7 @@ export const TABLES = {
 		}
 	},
 	series_former_keys: {
-		cols: { origin_key: needed(key), source: text(500), left_at: time },
+		cols: { origin_key: keyNeeded, source: text(500), left_at: time },
 		by: { series_id: 'its series’ record' }
 	},
 	series_links: {
@@ -302,7 +303,7 @@ export const TABLES = {
 		}
 	},
 	entry_origins: {
-		cols: { origin_key: needed(key), source_title: text(2_000) },
+		cols: { origin_key: keyNeeded, source_title: text(2_000) },
 		by: { entry_id: 'its entry’s record' },
 		out: { engine_url: AGAIN, engine_title: AGAIN, resolved_at: AGAIN }
 	},
