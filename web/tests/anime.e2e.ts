@@ -109,6 +109,16 @@ async function walk({ page, engine }: World, show: Show, { app = false } = {}) {
 	const before = engine.videos.length;
 	let start = () => {};
 	if (!app) engine.starting = new Promise((ok) => (start = ok));
+	// The app's engine is up before the page, so what the last visit kept is
+	// still on its way when the videos could be there: held, it must be waited for.
+	if (app)
+		await page.addInitScript(() => {
+			const real = window.fetch.bind(window);
+			window.fetch = async (input, init) => {
+				if (String(input).endsWith('/api/reading')) await new Promise((r) => setTimeout(r, 2000));
+				return real(input, init);
+			};
+		});
 	await page.reload();
 	if (!app) {
 		// The videos are held while the engine starts, and the player says it is

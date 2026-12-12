@@ -1271,7 +1271,7 @@ same player.
 `src/lib/server/edition.ts`, asked by `pictures.ts`, `skip-marks.ts`,
 `sprites.ts` and `streams.ts`). Each of those doors used to ask the source for
 the episode's videos first and find out afterwards: opening a series asked once
-for every episode without a picture, and playing one asked for the next three.
+for every episode without a picture, and playing one asked for the next two.
 An episode that has a file lists it with no subtitle tracks and no height, since
 ffprobe reads those, and with no error. `tests/anime-editions-db.spec.ts` counts what the
 source is asked.
