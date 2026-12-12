@@ -70,6 +70,40 @@ describe('the engine queue', () => {
 		]);
 	});
 
+	it('runs the newest of a video’s waiting slices first, and a page before any', async () => {
+		const java = fakeJava();
+		const call = engineQueue(java.handle);
+		for (const path of ['/video/1', '/video/2', '/video/3', '/dalvik']) void call(frame(path), '');
+		for (let i = 0; i < 4; i++) await java.step();
+		expect(java.log.filter((l) => l.startsWith('start'))).toEqual([
+			'start /video/1',
+			'start /dalvik',
+			'start /video/3',
+			'start /video/2'
+		]);
+	});
+
+	it('covers and slices take turns, so a video that keeps asking starves no cover', async () => {
+		const java = fakeJava();
+		const call = engineQueue(java.handle);
+		for (const n of [1, 2, 3]) void call(frame(`/image/${n}`), '');
+		// A player that asks for the next slice as each one lands.
+		for (let n = 1; n <= 4; n++) {
+			void call(frame(`/video/${n}`), '');
+			await java.step();
+		}
+		for (let i = 0; i < 4; i++) await java.step();
+		expect(java.log.filter((l) => l.startsWith('start'))).toEqual([
+			'start /image/1',
+			'start /video/1',
+			'start /image/2',
+			'start /video/3',
+			'start /image/3',
+			'start /video/4',
+			'start /video/2'
+		]);
+	});
+
 	it('answers a call that throws with ERR, and carries on', async () => {
 		const java = fakeJava();
 		const call = engineQueue(java.handle);

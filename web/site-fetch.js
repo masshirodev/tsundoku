@@ -20,6 +20,7 @@
 // browser's fetch, and a plugin may do neither.
 import { ipVersion, isLocalName, isPublicIp } from '../src/lib/server/public-ip.ts';
 import { decodeAnswer, encodeHead, toBase64 } from './engine-frame.js';
+import { boundedRange } from './engine-port.js';
 
 /** What the tab answers when it has no fetcher to send a request through. */
 export const NO_FETCHER = 'ERR no fetcher';
@@ -64,6 +65,24 @@ export function pluginAddress(address, own) {
 	return url;
 }
 
+/** What a `Request` made in a browser drops without a word, and a video's host checks. */
+const DROPPED = new Set(['referer', 'origin', 'cookie']);
+
+/**
+ * The headers of `given` that the `Request` made from it has not `kept`. Their
+ * values were checked when it was made, less the space around them.
+ * @param {HeadersInit | undefined} given
+ * @param {Headers} kept
+ * @returns {[string, string][]}
+ */
+function droppedHeaders(given, kept) {
+	if (!given || given instanceof Headers) return [];
+	const pairs = Array.isArray(given) ? given : Object.entries(given);
+	return pairs
+		.map(([k, v]) => /** @type {[string, string]} */ ([k.toLowerCase(), String(v).trim()]))
+		.filter(([k]) => DROPPED.has(k) && !kept.has(k));
+}
+
 /**
  * @param {{
  *   native: typeof fetch,
@@ -94,6 +113,9 @@ export function siteFetch({ native, origin, post, local = false }) {
 		});
 
 	/**
+	 * The app's own server code fetching a site. A video's open range is asked
+	 * a slice at a time, as the engine's is (web/engine-port.js): the fetcher
+	 * holds an answer whole.
 	 * @param {RequestInfo | URL} input
 	 * @param {RequestInit} [init]
 	 * @returns {Promise<Response>}
@@ -105,7 +127,10 @@ export function siteFetch({ native, origin, post, local = false }) {
 			request.method === 'GET' || request.method === 'HEAD'
 				? ''
 				: toBase64(new Uint8Array(await request.clone().arrayBuffer()));
-		const answer = await ask(encodeHead(request.method, request.url, [...request.headers]), body);
+		const headers = [...request.headers, ...droppedHeaders(init?.headers, request.headers)].map(
+			([k, v]) => /** @type {[string, string]} */ ([k, k === 'range' ? boundedRange(v) : v])
+		);
+		const answer = await ask(encodeHead(request.method, request.url, headers), body);
 		if (answer === NO_FETCHER) return native(request);
 		const r = decodeAnswer(answer);
 		// What fetch throws when the network fails: the server code already
