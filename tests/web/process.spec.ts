@@ -1,8 +1,8 @@
 /**
  * The globals the server code expects in a browser (web/process.js): here
  * `setImmediate`, which Node has and a browser does not. The import waits on
- * it between batches so that requests run, so it must be a turn of the event
- * loop of its own, never a microtask.
+ * it between batches so that requests run, and a request takes many turns of
+ * the event loop, so it must leave room for more than one.
  */
 import { afterAll, expect, it, vi } from 'vitest';
 
@@ -24,22 +24,18 @@ it('is defined where the browser has none, and is not Node’s own', () => {
 	expect(web).not.toBe(node.setImmediate);
 });
 
-it('lets a message in between batches, as a request to the server worker is', async () => {
-	const order: string[] = [];
+it('leaves room between batches for a request that takes many turns', async () => {
 	const { port1, port2 } = new MessageChannel();
-	port1.onmessage = () => order.push('request');
+	let turns = 0;
+	// Each step of the answer waits for the one before, as a screen's data does.
+	port1.onmessage = () => {
+		turns += 1;
+		if (turns < 20) setTimeout(() => port2.postMessage('next step'), 0);
+	};
 	port2.postMessage('a screen asks');
-	// The import's own loop: a batch, then a wait. A browser delivers one
-	// message a turn; Node hands a busy port up to a thousand, so the loop is
-	// longer than that. Waiting on microtasks, it would end with none delivered.
-	const BATCHES = 3000;
-	for (let batch = 1; batch <= BATCHES; batch++) {
-		order.push(`batch ${batch}`);
-		await new Promise((resolve) => web(resolve));
-	}
+	await new Promise((resolve) => web(resolve));
 	port1.close();
-	expect(order).toContain('request');
-	expect(order.indexOf('request')).toBeLessThan(order.indexOf(`batch ${BATCHES}`));
+	expect(turns).toBe(20);
 });
 
 it('runs each callback once, in order, with its arguments', async () => {

@@ -443,9 +443,11 @@ TypeScript. Each part is checked against the real thing in
 - **`process`, `Buffer` and timers → `web/process.js`**, set before any server
   code loads. The environment names the database (`/tsundoku.sqlite`, in
   OPFS). Timers get Node's `unref()`, which the background jobs call, and
-  `setImmediate`, which a browser lacks, is a message to itself: a turn of the
-  event loop, so the requests of the screen run between an import's batches of
-  twenty series (`tests/web/process.spec.ts`). Until it was there, an import
+  `setImmediate`, which a browser lacks, is a pause of 100 ms, so the requests of
+  the screen run between an import's batches of twenty series
+  (`tests/web/process.spec.ts`). One turn of the event loop was not enough: the
+  import's progress page came up after 18 to 30 s in Firefox, and after 4 s with
+  the pause (2026-12-11, 164 series). Until it was there, an import
   or a picked folder of twenty series or more stopped at the twentieth.
 - **`node:buffer` → `web/buffer.js`**: the `buffer` package (v6, for the
   BigInt reads an APK's signing block needs), taught `base64url`, which it
