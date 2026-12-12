@@ -30,16 +30,23 @@ import {
  *
  * Specs steer the fake over HTTP: POST /__reset, POST /__down (it stops
  * answering), POST /__novideo (every episode's video list comes back empty,
- * the player's NO SERVER), POST /__slowpages?ms= (every chapter's page list
- * takes that long, as a slow source's does), POST /__manhwa?pages= (every
- * chapter is that many tall pages of differing heights), GET /__calls (what
- * it was asked, filters included). /__reset undoes all of them.
+ * the player's NO SERVER), POST /__hostfail?ep=&clip= (that one episode gets
+ * two servers whose hosts turn the video away, a 400 and a redirect to a quota
+ * page, then the clip unless clip=0), POST /__slowpages?ms= (every chapter's
+ * page list takes that long, as a slow source's does), POST /__manhwa?pages=
+ * (every chapter is that many tall pages of differing heights), GET /__calls
+ * (what it was asked, filters included). /__reset undoes all of them.
  */
 
 let calls: EngineCall[] = [];
 let down = false;
 /** /__novideo: the source answers, with no video for any episode. */
 let noVideo = false;
+/**
+ * /__hostfail: the episodes, by address, whose first two servers' hosts turn
+ * the video away, and whether a server with the clip follows them.
+ */
+const hostFail = new Map<string, { clip: boolean }>();
 /** /__check: the next search takes this long, while example.org's "check" is solved. */
 let checkMs = 0;
 /**
@@ -163,6 +170,7 @@ const manga = (sourceId: string, page: number, i: number, title?: string) => ({
 function answer(b: EngineCall): unknown {
 	const page = b.page ?? 1;
 	const animeData = (b as { animeData?: { url: string } }).animeData;
+	const refusing = hostFail.get((b as { episodeData?: { url: string } }).episodeData?.url ?? '');
 	switch (b.method) {
 		// The anime source (tests/browse-anime.e2e.ts): two shows, two seasons of two
 		// each. Kōri is added; Yuki is only ever played from its preview.
@@ -204,7 +212,12 @@ function answer(b: EngineCall): unknown {
 		case 'getVideoList':
 			if (noVideo) return [];
 			return [
-				{ quality: 'Broken - 360p', videoUrl: 'http://127.0.0.1:1/video/broken.webm' },
+				...(refusing
+					? [
+							{ quality: 'Rosebay - 360p', videoUrl: 'http://127.0.0.1:1/video/refused.webm' },
+							{ quality: 'Tidewater - 360p', videoUrl: 'http://127.0.0.1:1/video/limited' }
+						]
+					: [{ quality: 'Broken - 360p', videoUrl: 'http://127.0.0.1:1/video/broken.webm' }]),
 				{
 					quality: 'Kwik - 360p',
 					videoUrl: 'http://127.0.0.1:1/video/clip.webm',
@@ -215,7 +228,7 @@ function answer(b: EngineCall): unknown {
 						{ start: 6, end: 8, name: 'Ending', type: 'Ending' }
 					]
 				}
-			];
+			].slice(0, refusing?.clip === false ? 2 : undefined);
 		case 'getEpisodeList': {
 			// Each show's episodes are its own: the writer folds a series onto whichever
 			// already holds its episodes' addresses, as a real source's never collide.
@@ -392,6 +405,17 @@ const SUBS = readFileSync('tests/fixtures/video/en.vtt');
 function video(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) {
 	if (req.url === '/video/en.vtt')
 		return res.writeHead(200, { 'content-type': 'text/vtt' }).end(SUBS);
+	// /__hostfail's two: a host that refuses, and one whose quota is spent, which
+	// sends every request on to a page of its own that answers 200. The second's
+	// address has no extension, as many download links have none, so the player
+	// takes it for HLS: the first fails in the <video>, the second in hls.js.
+	if (req.url === '/video/refused.webm') return res.writeHead(400).end('Bad Request');
+	if (req.url === '/video/limited')
+		return res.writeHead(301, { location: '/video/404?msg=Quota+exceeded' }).end();
+	if (req.url?.startsWith('/video/404'))
+		return res
+			.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+			.end('<!DOCTYPE html><html><body>Not here</body></html>');
 	if (req.url !== '/video/clip.webm') return res.writeHead(404).end('gone');
 	const m = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? '');
 	if (!m)
@@ -422,6 +446,7 @@ function startEngine(): Promise<Server> {
 			calls = [];
 			down = false;
 			noVideo = false;
+			hostFail.clear();
 			checkMs = 0;
 			pageListMs = 0;
 			manhwaPages = 0;
@@ -437,6 +462,11 @@ function startEngine(): Promise<Server> {
 		}
 		if (req.url === '/__novideo') {
 			noVideo = true;
+			return json(200, {});
+		}
+		if (req.url?.startsWith('/__hostfail')) {
+			const q = new URL(req.url, 'http://x').searchParams;
+			hostFail.set(q.get('ep') ?? '', { clip: q.get('clip') !== '0' });
 			return json(200, {});
 		}
 		if (req.url === '/__calls') return json(200, calls);

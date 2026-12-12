@@ -24,6 +24,13 @@ const SELF = 'http://127.0.0.1:34567';
 let server: Server;
 const seen: string[] = [];
 let empty = 0;
+/**
+ * Set to have getVideoList name these servers instead, each a host that turns
+ * the file away, or the clip under another name.
+ */
+let servers: { name: string; file: string }[] | null = null;
+/** How often a host answered, for one that refuses only the first request. */
+const asked = new Map<string, number>();
 beforeAll(async () => {
 	server = createServer((req, res) => {
 		seen.push(req.url ?? '');
@@ -31,6 +38,20 @@ beforeAll(async () => {
 			return res.writeHead(200, { 'content-type': 'video/webm' }).end(CLIP);
 		if (req.url === '/video/en.vtt')
 			return res.writeHead(200, { 'content-type': 'text/vtt' }).end(SUBS);
+		if (req.url === '/video/refused.webm') return res.writeHead(400).end('Bad Request');
+		if (req.url === '/video/down.webm') return res.writeHead(503).end('down');
+		if (req.url === '/video/limited.webm')
+			return res.writeHead(301, { location: '/video/404?msg=Quota+exceeded' }).end();
+		// Over its limit for the length probe, and broken its own way for ffmpeg.
+		if (req.url === '/video/first.webm') {
+			const n = (asked.get(req.url) ?? 0) + 1;
+			asked.set(req.url, n);
+			return res.writeHead(n === 1 ? 429 : 503).end();
+		}
+		if (req.url === '/video/page.webm' || req.url?.startsWith('/video/404'))
+			return res
+				.writeHead(200, { 'content-type': 'text/html' })
+				.end('<!DOCTYPE html><html><body>Not here</body></html>');
 		if (req.url?.startsWith('/video/')) return res.writeHead(404).end('gone');
 		let raw = '';
 		req.on('data', (c) => (raw += c));
@@ -42,6 +63,15 @@ beforeAll(async () => {
 				empty--;
 				return res.writeHead(200, { 'content-type': 'application/json' }).end('[]');
 			}
+			if (servers)
+				return res.writeHead(200, { 'content-type': 'application/json' }).end(
+					JSON.stringify(
+						servers.map((s) => ({
+							quality: `${s.name} - 360p`,
+							videoUrl: `${SELF}/video/${s.file}.webm`
+						}))
+					)
+				);
 			res.writeHead(200, { 'content-type': 'application/json' }).end(
 				JSON.stringify([
 					{ quality: 'Broken - 720p', videoUrl: `${SELF}/video/broken.webm` },
@@ -237,6 +267,74 @@ describe('downloading an episode', () => {
 		expect(
 			db.prepare(`SELECT state, tries, error FROM download_queue WHERE entry_id = ?`).get(ep4)
 		).toEqual({ state: 'queued', tries: 1, error: 'No server answered' });
+	});
+
+	it('fails with the player’s line when the host turned the file away, and only then', async () => {
+		const tries = async (n: number, list: NonNullable<typeof servers>) => {
+			db.prepare(`DELETE FROM download_queue`).run();
+			const id = episode(shown, n, `Turned Away ${n}`);
+			await downloads.enqueue(shown, [id], 720);
+			servers = list;
+			try {
+				const arrived = await anime.runAnimeOnce(deps);
+				const row = db
+					.prepare(`SELECT state, tries, failure, error FROM download_queue WHERE entry_id = ?`)
+					.get(id) as { state: string; tries: number; failure: string; error: string } | undefined;
+				return { arrived, row };
+			} finally {
+				servers = null;
+			}
+		};
+		const refused = { name: 'Rosebay', file: 'refused' };
+		const limited = { name: 'Tidewater', file: 'limited' };
+		expect((await tries(40, [refused])).row).toEqual({
+			state: 'queued',
+			tries: 1,
+			failure: 'source',
+			error: 'ROSEBAY · THE HOST REFUSED THIS VIDEO'
+		});
+		// Each server is tried, and the last one's reason is the try's.
+		expect((await tries(41, [refused, limited])).row?.error).toBe(
+			'TIDEWATER · THE HOST IS OVER ITS LIMIT · TRY LATER'
+		);
+		expect((await tries(42, [{ name: 'Fernhill', file: 'page' }])).row?.error).toBe(
+			'FERNHILL · THE HOST SENT A PAGE, NOT A VIDEO'
+		);
+		// The length is asked first, and may be what met the quota.
+		expect((await tries(43, [{ name: 'Millrace', file: 'first' }])).row?.error).toBe(
+			'MILLRACE · THE HOST IS OVER ITS LIMIT · TRY LATER'
+		);
+		// A host that is down said nothing about the video, whatever the one before it did.
+		const down = (await tries(44, [refused, { name: 'Saltmarsh', file: 'down' }])).row;
+		expect(down).toMatchObject({ failure: 'source', tries: 1 });
+		expect(down?.error).not.toMatch(/THE HOST/);
+		// And a host that refused is no failure when the next one sends the episode.
+		expect(await tries(45, [refused, { name: 'Kwik', file: 'clip' }])).toEqual({
+			arrived: 1,
+			row: undefined
+		});
+	});
+
+	it('says why on the queue screen where a host said, and nothing more where none did', async () => {
+		db.prepare(`DELETE FROM download_queue`).run();
+		const said = episode(shown, 50, 'Said');
+		const unsaid = episode(shown, 51, 'Unsaid');
+		await downloads.enqueue(shown, [said, unsaid], 720);
+		const put = db.prepare(
+			`UPDATE download_queue SET state = 'failed', tries = 3, failure = 'source', error = ? WHERE entry_id = ?`
+		);
+		put.run('ROSEBAY · THE HOST REFUSED THIS VIDEO', said);
+		put.run('Server returned 5XX Server Error reply', unsaid);
+		const { load } = await import('../src/routes/downloads/+page.server');
+		const out = (await (load as (e: unknown) => unknown)({
+			cookies: { get: () => undefined },
+			url: new URL('http://localhost/downloads')
+		})) as { view: { failures: { chapterId: number; why: string | null; tries: number }[] } };
+		expect(out.view.failures.map((f) => [f.chapterId, f.why, f.tries])).toEqual([
+			[said, 'THE HOST REFUSED THIS VIDEO', 3],
+			[unsaid, null, 3]
+		]);
+		db.prepare(`DELETE FROM download_queue`).run();
 	});
 
 	it('names its catalogue entry to Jellyfin only when the link is an anime’s', async () => {

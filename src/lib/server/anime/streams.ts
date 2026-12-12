@@ -18,9 +18,11 @@ import type { Sprite } from '../../library/player.ts';
 import {
 	chaptersOf,
 	headersOf,
+	hostFailure,
 	isPlaylist,
 	langName,
 	onePerLanguage,
+	PAGE_SNIFF,
 	playlistSeconds,
 	rewritePlaylist,
 	serversOf,
@@ -29,6 +31,7 @@ import {
 	variantsOf,
 	videoKind,
 	type EngineVideo,
+	type HostFailure,
 	type Range
 } from '../../library/streams.ts';
 
@@ -59,6 +62,11 @@ type Target = {
 	 * the player switches them as any HLS stream's.
 	 */
 	master?: { video: string; audio: { lang: string; token: string }[] };
+	/**
+	 * The playlist this address was found in, as a token: a segment a host
+	 * refuses is why its playlist's stream stopped (`noteFailure`).
+	 */
+	parent?: string;
 };
 
 const KEPT = 50_000;
@@ -70,8 +78,10 @@ export function register(t: Target): string {
 		.update(`${t.engine ? 'e' : 's'}\n${t.url}\n${JSON.stringify(t.headers)}`)
 		.digest('base64url')
 		.slice(0, 32);
+	// An address the source lists and one of its playlists names keeps that playlist.
+	const parent = t.parent ?? targets.get(token)?.parent;
 	targets.delete(token);
-	targets.set(token, t);
+	targets.set(token, parent ? { ...t, parent } : t);
 	if (targets.size > KEPT) targets.delete(targets.keys().next().value!);
 	return token;
 }
@@ -84,7 +94,7 @@ export const targetOf = (token: string) => targets.get(token) ?? null;
  * picture takes a frame from it without fetching the audio.
  */
 export function videoOnly(src: string): string {
-	const token = /\/api\/anime\/media\/([A-Za-z0-9_-]{32})$/.exec(src)?.[1];
+	const token = tokenOf(src);
 	const master = token ? targetOf(token)?.master : undefined;
 	return master ? mediaRoute(master.video) : src;
 }
@@ -93,24 +103,103 @@ export const subtitleRoute = (token: string) => `/api/anime/subtitle/${token}`;
 
 export class StreamError extends Error {
 	readonly status: number;
-	constructor(message: string, status: number) {
+	/** Set when the stream's own host turned it away, and how (`hostFailure`). */
+	readonly host: HostFailure | null;
+	constructor(message: string, status: number, host: HostFailure | null = null) {
 		super(message);
 		this.status = status;
+		this.host = host;
 	}
+}
+
+// ---- why a stream's host turned it away ---------------------------------------------------------
+
+/**
+ * Each token's last answer from its host, while that answer is a failure. A
+ * `<video>` and hls.js are told nothing but that it failed, and ffmpeg little
+ * more, so the reason is kept here and asked for (`hostFailureOf`). Beside the
+ * targets rather than in them: a fresh list registers the same address again,
+ * and why it last failed still stands. [by] is the address that failed, which
+ * for a playlist is one of its segments.
+ */
+type Failure = { kind: HostFailure; at: number; by: string };
+const failures = new Map<string, Failure>();
+
+/** A token, the playlist it was found in, and so on up. */
+function upFrom(token: string): string[] {
+	const up: string[] = [];
+	for (let t: string | undefined = token; t && !up.includes(t); t = targets.get(t)?.parent)
+		up.push(t);
+	return up;
+}
+
+/**
+ * [token]'s host turned it away: kept for it and for every playlist above it,
+ * since the player knows only the address it opened.
+ */
+function noteFailure(token: string, kind: HostFailure): void {
+	for (const t of upFrom(token)) {
+		failures.delete(t);
+		failures.set(t, { kind, at: Date.now(), by: token });
+		if (failures.size > KEPT) failures.delete(failures.keys().next().value!);
+	}
+}
+
+/**
+ * [token], asked for at [asked], got another answer than its host turning it
+ * away, so what it failed with before is over, for the playlists above it too.
+ * What another address of theirs left stays. So does a failure newer than the
+ * asking: a `<video>` asks for one address several times at once, and an
+ * answer to an earlier request must not take back the one that ended it.
+ */
+function forgetFailure(token: string, asked: number): void {
+	for (const t of upFrom(token)) {
+		const f = failures.get(t);
+		if (f?.by === token && f.at < asked) failures.delete(t);
+	}
+}
+
+const tokenOf = (src: string) => /\/api\/anime\/media\/([A-Za-z0-9_-]{32})$/.exec(src)?.[1];
+
+/**
+ * Why a stream's host last turned it away, or null: no failure, or one that
+ * wasn't the host's. [since] leaves out what was there before a try, which may
+ * have ended without any answer at all.
+ * A video with separate audio (tsundoku's own master) is its video and its
+ * audio, whichever failed last.
+ */
+export function hostFailureOf(token: string, since = 0): HostFailure | null {
+	const m = targets.get(token)?.master;
+	const last = [token, ...(m ? [m.video, ...m.audio.map((a) => a.token)] : [])]
+		.map((t) => failures.get(t))
+		.filter((f): f is Failure => !!f && f.at >= since)
+		.sort((a, b) => b.at - a.at)[0];
+	return last?.kind ?? null;
+}
+
+/** `hostFailureOf` by a stream's address, as a download holds it. */
+export function hostFailureAt(src: string, since = 0): HostFailure | null {
+	const token = tokenOf(src);
+	return token ? hostFailureOf(token, since) : null;
 }
 
 /**
  * The bytes behind a token: the engine's /video/ proxy through ENGINE_URL,
  * anything else from the site with the source's headers, internet only,
- * every redirect too. Returns the response and the address it ended at.
+ * every redirect too. Returns the response, the address its playlists resolve
+ * against, and [landed], where it really ended: the engine's own address is
+ * never a playlist's base, but a redirect behind it says what the host did.
  */
 async function fetchTarget(
 	t: Target,
 	range: string | null
-): Promise<{ res: Response; url: string }> {
+): Promise<{ res: Response; url: string; landed: string; redirected: boolean }> {
 	const path = t.engine ? engineMediaPath(t.url) : null;
-	if (path) return { res: await engineMedia(path, { range }), url: t.url };
-	return publicFetchAt(t.url, {
+	if (path) {
+		const res = await engineMedia(path, { range });
+		return { res, url: t.url, landed: res.url || t.url, redirected: res.redirected };
+	}
+	const { res, url } = await publicFetchAt(t.url, {
 		headers: {
 			'user-agent': USER_AGENT,
 			...t.headers,
@@ -118,6 +207,81 @@ async function fetchTarget(
 		},
 		signal: AbortSignal.timeout(60_000)
 	});
+	return { res, url, landed: url, redirected: url !== t.url };
+}
+
+/**
+ * The start of [res]'s body as text, and a response that still has all of it:
+ * what was read is put back in front of the rest, and no more than the start
+ * is ever held (an episode is hundreds of megabytes).
+ */
+async function peek(res: Response): Promise<{ head: string; res: Response }> {
+	if (!res.body) return { head: '', res };
+	const reader = res.body.getReader();
+	const read: Uint8Array[] = [];
+	let size = 0;
+	let ended = false;
+	while (size < PAGE_SNIFF) {
+		const { done, value } = await reader.read();
+		if (done) {
+			ended = true;
+			break;
+		}
+		read.push(value);
+		size += value.byteLength;
+	}
+	const body = new ReadableStream<Uint8Array>({
+		start(c) {
+			for (const chunk of read) c.enqueue(chunk);
+			if (ended) c.close();
+		},
+		async pull(c) {
+			const { done, value } = await reader.read();
+			if (done) c.close();
+			else c.enqueue(value);
+		},
+		cancel: (why) => reader.cancel(why)
+	});
+	return {
+		head: Buffer.concat(read).subarray(0, PAGE_SNIFF).toString('utf8'),
+		res: new Response(body, { status: res.status, headers: res.headers })
+	};
+}
+
+/**
+ * `fetchTarget`, with a host that turned it away told from one that answered:
+ * that throws a StreamError carrying the kind, and is kept for whoever asks
+ * why (`hostFailureOf`). The body is looked into only where it can decide: a
+ * page where a video should be, or where a redirect ended.
+ */
+async function askHost(
+	token: string,
+	t: Target,
+	range: string | null
+): Promise<{ res: Response; url: string }> {
+	const asked = Date.now();
+	const got = await fetchTarget(t, range).catch((e: unknown) => {
+		forgetFailure(token, asked);
+		throw e;
+	});
+	const { status } = got.res;
+	const type = got.res.headers.get('content-type') ?? '';
+	let { res } = got;
+	let head = '';
+	if ((res.ok && /html/i.test(type)) || (got.redirected && status >= 400 && status < 500))
+		({ head, res } = await peek(res));
+	const kind = hostFailure({ status, url: got.landed, redirected: got.redirected, type, head });
+	if (kind) noteFailure(token, kind);
+	else forgetFailure(token, asked);
+	if (kind || !res.ok) {
+		await res.body?.cancel().catch(() => {});
+		throw new StreamError(
+			res.ok ? 'the stream answered with a web page' : `the stream answered ${status}`,
+			502,
+			kind
+		);
+	}
+	return { res, url: got.url };
 }
 
 const MAX_PLAYLIST = 5 * 1024 * 1024;
@@ -132,12 +296,12 @@ export async function serveMedia(token: string, range: string | null): Promise<R
 	if (t.master) return serveMaster(t.master);
 	let got: { res: Response; url: string };
 	try {
-		got = await fetchTarget(t, range);
+		got = await askHost(token, t, range);
 	} catch (e) {
+		if (e instanceof StreamError) throw e;
 		throw new StreamError((e as Error).message, e instanceof EngineError ? 503 : 502);
 	}
 	const { res, url } = got;
-	if (!res.ok) throw new StreamError(`the stream answered ${res.status}`, 502);
 	const type = res.headers.get('content-type') ?? '';
 	const length = Number(res.headers.get('content-length') ?? 0);
 	const looksLikePlaylist =
@@ -157,7 +321,8 @@ export async function serveMedia(token: string, range: string | null): Promise<R
 						register({
 							url: abs,
 							headers: t.headers,
-							engine: t.engine && engineMediaPath(abs) !== null
+							engine: t.engine && engineMediaPath(abs) !== null,
+							parent: token
 						})
 					)
 				),
@@ -547,18 +712,23 @@ export async function episodeStreams(
 export async function probe(
 	src: string
 ): Promise<{ seconds: number | null; bandwidth: number | null }> {
-	const token = /\/api\/anime\/media\/([A-Za-z0-9_-]{32})$/.exec(src)?.[1];
+	const token = tokenOf(src);
 	const t = token ? targetOf(token) : null;
-	if (!t) return { seconds: null, bandwidth: null };
+	if (!token || !t) return { seconds: null, bandwidth: null };
 	// tsundoku's own master (separate audio) is as long as the video it names.
 	if (t.master) return probe(mediaRoute(t.master.video));
-	const text = async (target: Target) => {
-		const { res, url } = await fetchTarget(target, null);
-		// A file that is not a playlist (an MP4) is not read to its end to find that out.
-		const text = res.ok ? await readCappedText(res, MAX_PLAYLIST).catch(() => '') : '';
-		return { text, url };
+	const text = async (token: string, target: Target) => {
+		try {
+			const { res, url } = await askHost(token, target, null);
+			// A file that is not a playlist (an MP4) is not read to its end to find that out.
+			return { text: await readCappedText(res, MAX_PLAYLIST).catch(() => ''), url };
+		} catch (e) {
+			// An answer that wasn't the stream says nothing about its length.
+			if (e instanceof StreamError) return { text: '', url: target.url };
+			throw e;
+		}
 	};
-	const top = await text(t);
+	const top = await text(token, t);
 	if (!isPlaylist(top.text)) return { seconds: null, bandwidth: null };
 	const variants = variantsOf(top.text);
 	if (variants.length === 0) return { seconds: playlistSeconds(top.text), bandwidth: null };
@@ -568,18 +738,22 @@ export async function probe(
 		if (hint === 'playlist' && !first) first = abs;
 		return abs;
 	});
-	const media = first
-		? await text({
-				url: first,
-				headers: t.headers,
-				engine: t.engine && engineMediaPath(first) !== null
-			})
-		: null;
+	let media: { text: string } | null = null;
+	if (first) {
+		const at = register({
+			url: first,
+			headers: t.headers,
+			engine: t.engine && engineMediaPath(first) !== null,
+			parent: token
+		});
+		media = await text(at, targetOf(at)!);
+	}
 	return { seconds: media ? playlistSeconds(media.text) : null, bandwidth: variants[0].bandwidth };
 }
 
 /** For tests: forget what's kept. */
 export function forgetStreams(): void {
 	targets.clear();
+	failures.clear();
 	resolved.clear();
 }

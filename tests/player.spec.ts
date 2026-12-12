@@ -10,6 +10,10 @@ import {
 	CHROME_MOVE_PX,
 	cueAt,
 	deviceLang,
+	hostLine,
+	hostLineIn,
+	hostReasons,
+	hostShort,
 	isTap,
 	leftLabel,
 	movedEnough,
@@ -739,5 +743,42 @@ describe('the subtitle look', () => {
 		expect(lineClear('top', { picture, bar: 121, offer: 400 })).toEqual({ edge: 'top', px: 56 });
 		// A big picture's share beats the clearance.
 		expect(lineClear('top', { picture: 2160, top: 64 }).px).toBe(151);
+	});
+});
+
+describe('a host that turned the stream away, in words', () => {
+	it('names the server and what its host did', () => {
+		expect(hostLine('refused', 'Rosebay')).toBe('ROSEBAY · THE HOST REFUSED THIS VIDEO');
+		expect(hostLine('limit', 'Tidewater')).toBe(
+			'TIDEWATER · THE HOST IS OVER ITS LIMIT · TRY LATER'
+		);
+		// A source without hosters has one server and no name for it.
+		expect(hostLine('not-video')).toBe('THE HOST SENT A PAGE, NOT A VIDEO');
+	});
+
+	it('is short enough for a row on a phone, beside STOPPED AT', () => {
+		for (const kind of ['refused', 'limit', 'not-video'] as const)
+			expect(hostShort(kind).length).toBeLessThanOrEqual('STOPPED AT 0:00'.length);
+	});
+
+	it('is read back out of a failed download, whatever the server is called, and nothing else is', () => {
+		for (const kind of ['refused', 'limit', 'not-video'] as const)
+			for (const server of ['', 'Rosebay', 'A · B'])
+				expect(hostLineIn(hostLine(kind, server))).toBe(hostLine(kind));
+		expect(hostLineIn('')).toBeNull();
+		expect(hostLineIn('No server answered')).toBeNull();
+		expect(hostLineIn('Error opening input: Server returned 5XX Server Error reply')).toBeNull();
+	});
+
+	it('counts the servers for NO SERVER, and says nothing when no host said', () => {
+		expect(hostReasons([])).toBe('');
+		expect(hostReasons([null, undefined])).toBe('');
+		expect(hostReasons(['refused'])).toBe('1 was refused by its host');
+		expect(hostReasons(['refused', 'limit', null])).toBe(
+			'1 was refused by its host and 1 has a host over its limit'
+		);
+		expect(hostReasons(['limit', 'refused', 'not-video', 'refused', 'limit'])).toBe(
+			'2 were refused by their hosts, 2 have hosts over their limits and 1 sent a page, not a video'
+		);
 	});
 });

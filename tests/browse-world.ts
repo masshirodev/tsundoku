@@ -83,6 +83,16 @@ export const resetEngine = () => fetch(`${ENGINE}/__reset`, { method: 'POST' });
 export const engineDown = () => fetch(`${ENGINE}/__down`, { method: 'POST' });
 /** Every episode's video list comes back empty until the next reset: the player's NO SERVER. */
 export const noVideo = () => fetch(`${ENGINE}/__novideo`, { method: 'POST' });
+/**
+ * The servers of the episode at [url] until the next reset: Rosebay, whose
+ * host answers 400; Tidewater, whose host redirects to its own quota page;
+ * and, unless [clip] is false, Kwik with the clip. One episode's, so the
+ * specs of another project playing on this engine meet what they always did.
+ */
+export const hostsRefuse = (url: string, clip = true) =>
+	fetch(`${ENGINE}/__hostfail?ep=${encodeURIComponent(url)}&clip=${clip ? 1 : 0}`, {
+		method: 'POST'
+	});
 /** The next search waits [ms] while the engine "passes" example.org's browser check. */
 /** Every chapter's page list from the fake source takes [ms], as a slow source's does (c1158). */
 export const slowPageLists = (ms = 2000) =>

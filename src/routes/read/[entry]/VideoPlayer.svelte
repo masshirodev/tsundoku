@@ -37,6 +37,8 @@
 		isTap,
 		leftLabel,
 		movedEnough,
+		hostReasons,
+		hostShort,
 		nextServer,
 		offerNextAt,
 		openAt,
@@ -97,7 +99,14 @@
 	import Cover from '$lib/components/content/Cover.svelte';
 	import { count as grouped, kindLabel, unitLabel } from '$lib/library/labels';
 	import { kindVerb, type WorkEnd, type WorkNextPart } from '$lib/library/works';
-	import { langName, langRow, matchLang, qualitiesLine, qualityName } from '$lib/library/streams';
+	import {
+		type HostFailure,
+		langName,
+		langRow,
+		matchLang,
+		qualitiesLine,
+		qualityName
+	} from '$lib/library/streams';
 	import { page } from '$app/state';
 	import { offline } from '$lib/offline.svelte';
 	import { keepEpisodesAhead } from '$lib/cache/device';
@@ -248,6 +257,8 @@
 	let qualityIndex = $state(0);
 	const failed = new SvelteSet<number>();
 	let failedAt = $state<Record<number, number>>({});
+	/** What each failed server's host did, where it said (`askWhy`): a late answer fills the row in. */
+	let hostSaid = $state<Record<number, HostFailure>>({});
 	let freshTried = false;
 	/**
 	 * The servers this outage has already moved to. NEVER LOWER's keep branch
@@ -274,12 +285,17 @@
 	let paused = $state(true);
 	let stalled = $state<number | null>(null);
 	let stallSeconds = $state(0);
-	let serverNotice = $state<{ from: number; at: number } | null>(null);
+	/** [landed]: the server it moved to is playing, which a notice held past its 4 s lives to see. */
+	let serverNotice = $state<{ from: number; at: number; landed: boolean } | null>(null);
+	/** Focus is on the notice (its CHOOSE), so it stays until focus leaves (`holdNotice`). */
+	let noticeHeld = $state(false);
 	let qualityNotice = $state<{ from: string; to: string; at: number } | null>(null);
 
 	const server = $derived(streams?.servers.find((s) => s.n === serverN) ?? null);
 	const quality = $derived(server?.qualities[qualityIndex] ?? null);
 	const order = $derived(streams?.servers.map((s) => s.n) ?? []);
+	/** NO SERVER's reasons, counted over the servers that failed; empty when no host said. */
+	const whyNone = $derived(hostReasons(order.map((n) => (failed.has(n) ? hostSaid[n] : null))));
 	/**
 	 * NEVER LOWER: a stall waits rather than drop the quality, and moves only
 	 * to a server with the chosen one or better. This device's, as quality is;
@@ -460,6 +476,12 @@
 			}
 			if (sheet) {
 				sheet = false;
+				return true;
+			}
+			// A notice held by the pad goes first, and the pad back to the bar.
+			if (serverNotice && noticeHeld) {
+				closeNotice();
+				if (chrome) barStart()?.focus();
 				return true;
 			}
 			// FULL comes down before the player is left, on any device.
@@ -869,6 +891,7 @@
 		streams = got;
 		failed.clear();
 		failedAt = {};
+		hostSaid = {};
 		holdTried.clear();
 		// NEVER LOWER's fresh ask after a fatal error: re-attach only where the
 		// quality this episode's cap chooses (as any start) keeps the height. A
@@ -938,8 +961,11 @@
 	}
 
 	// ---- playing -----------------------------------------------------------------------------------
+	/** When the stream now in the player was asked for (`performance.now()`). */
+	let attachedAt = 0;
 	async function attach(at: number) {
 		if (!video || !quality) return;
+		attachedAt = performance.now();
 		reloadingTo = at;
 		detach();
 		const src = quality.src;
@@ -999,19 +1025,99 @@
 	 */
 	const position = () => reloadingTo ?? video?.currentTime ?? time;
 
+	const NOTICE_MS = 4000;
+	let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+	/** The notice's 4 s are over, and only focus is keeping it. */
+	let noticeDue = false;
+
+	/** SERVER n STOPPED SENDING, for 4 s; a second server stopping starts them again. */
+	function showNotice(from: number, at: number) {
+		serverNotice = { from, at, landed: false };
+		noticeDue = false;
+		clearTimeout(noticeTimer);
+		noticeTimer = setTimeout(() => {
+			noticeDue = true;
+			if (!noticeHeld) closeNotice();
+		}, NOTICE_MS);
+	}
+	/**
+	 * CHOOSE: the sheet, with the bar up under it as from the bar's own cell.
+	 * Reached with the bar hidden, the sheet would open inside a player that
+	 * reads its own keys (`data-focus-off`), where the pad has no stop.
+	 */
+	function chooseHere() {
+		sheet = true;
+		showChrome();
+		closeNotice();
+	}
+	function closeNotice() {
+		clearTimeout(noticeTimer);
+		serverNotice = null;
+	}
+	/**
+	 * Focus keeps the notice up: 4 s are too few to read a reason and press
+	 * CHOOSE with a pad, and a cell that goes from under the mark drops it to
+	 * nothing. It goes when focus leaves it, if its time is over.
+	 */
+	function holdNotice(panel: HTMLElement) {
+		const enter = () => (noticeHeld = true);
+		const leave = (e: FocusEvent) => {
+			if (e.relatedTarget instanceof Node && panel.contains(e.relatedTarget)) return;
+			noticeHeld = false;
+			if (noticeDue) closeNotice();
+		};
+		panel.addEventListener('focusin', enter);
+		panel.addEventListener('focusout', leave);
+		return () => {
+			panel.removeEventListener('focusin', enter);
+			panel.removeEventListener('focusout', leave);
+			// Taken away while held (the end, a quality's own notice): not kept for later.
+			noticeHeld = false;
+			if (noticeDue) closeNotice();
+		};
+	}
+
+	/** How often each server's reason was asked for: only the last answer is its row's. */
+	const whyAsked: Record<number, number> = {};
+	/**
+	 * Why server [n] sent nothing, from what the server kept of its host's
+	 * answer (`/api/anime/media/<token>/why`): a `<video>` and hls.js say only
+	 * that it failed. Nothing waits for it, and no answer leaves the row's
+	 * plain STOPPED. One that comes after a fresh list is about the old one.
+	 */
+	async function askWhy(n: number, src: string | undefined) {
+		// A second more, for a slow link between here and the workstation.
+		const within = Math.ceil(performance.now() - attachedAt) + 1000;
+		const ask = (whyAsked[n] = (whyAsked[n] ?? 0) + 1);
+		const list = streams;
+		delete hostSaid[n];
+		const token = /^\/api\/anime\/media\/([A-Za-z0-9_-]{32})(?:#|$)/.exec(src ?? '')?.[1];
+		if (!token) return;
+		try {
+			const r = await fetch(
+				`${resolve('/api/anime/media/[token]/why', { token })}?within=${within}`
+			);
+			if (!r.ok) return;
+			const { host } = (await r.json()) as { host: HostFailure | null };
+			if (host && list === streams && whyAsked[n] === ask) hostSaid[n] = host;
+		} catch {
+			// Said as it always was: STOPPED, with no reason.
+		}
+	}
+
 	/** A server that stopped: the next at the same second, by itself; only the last failure stops playback. */
 	async function fail() {
 		const at = position();
 		failed.add(serverN);
 		failedAt = { ...failedAt, [serverN]: at };
+		void askWhy(serverN, quality?.src);
 		// NEVER LOWER: only a server that can keep the quality is a move, at the
 		// quality this episode's cap picks there; a lower one would be the
 		// fall-back the setting refuses.
 		const keep = keepQuality ? keepTo() : null;
 		const to = keepQuality ? (keep?.n ?? null) : nextServer(order, serverN, failed);
 		if (to !== null) {
-			serverNotice = { from: serverN, at };
-			setTimeout(() => (serverNotice = null), 4000);
+			showNotice(serverN, at);
 			switchServer(to, at, keep?.i);
 			return;
 		}
@@ -1808,9 +1914,12 @@
 				}
 			} else {
 				// The key brings the bar and puts focus on ▶❚❚, so the next
-				// press is the one that acts.
+				// press is the one that acts. While a server's notice is up, ↑ goes
+				// straight to its CHOOSE: by way of the bar it is three presses, and
+				// the notice is up for 4 s.
 				showChrome();
-				barStart()?.focus();
+				const choose = k === 'ArrowUp' ? chooseCell() : null;
+				(choose ?? barStart())?.focus();
 			}
 			return;
 		}
@@ -2152,6 +2261,7 @@
 	let root = $state<HTMLElement | null>(null);
 	/** The bar's own start: ▶❚❚. */
 	const barStart = () => root?.querySelector<HTMLElement>('.cells [data-focus-start]') ?? null;
+	const chooseCell = () => root?.querySelector<HTMLElement>('[data-player-choose]') ?? null;
 	/**
 	 * Inside tsundoku's Android app. Its window is the screen already, and a
 	 * fullscreen element there is a bare picture the WebView swaps itself for,
@@ -2234,7 +2344,7 @@
 		previewAsk++;
 		preview?.destroy();
 		for (const t of [waitTimer, checkTimer, stallTimer]) clearInterval(t);
-		for (const t of [hideTimer, flashTimer, previewTimer]) clearTimeout(t);
+		for (const t of [hideTimer, flashTimer, previewTimer, noticeTimer]) clearTimeout(t);
 	});
 
 	// The tracks to start with, once the source says which it has (startTracks:
@@ -2712,7 +2822,9 @@
 	class:cursor-idle={cursorIdle}
 	bind:this={root}
 	role="presentation"
-	data-focus-off={!tv.current || (phase === 'playing' && !chrome && !overlay) ? '' : undefined}
+	data-focus-off={!tv.current || (phase === 'playing' && !chrome && !overlay && !noticeHeld)
+		? ''
+		: undefined}
 	onfocusin={onFocusIn}
 	onpointermove={pointerMoved}
 >
@@ -2737,7 +2849,10 @@
 				watch.stop();
 				onStall('paused');
 			}}
-			onplaying={() => onStall('playing')}
+			onplaying={() => {
+				if (serverNotice) serverNotice.landed = true;
+				onStall('playing');
+			}}
 			onprogress={() =>
 				(buffered = video ? bufferedTo(rangesOf(video.buffered), video.currentTime) : 0)}
 			onended={onEnded}
@@ -2856,7 +2971,7 @@
 				<div class="to">{clock(seekFlash.to)}</div>
 			</div>
 		{/if}
-		{#if stalled !== null && stallSeconds >= 2}
+		{#if stalled !== null && stallSeconds >= 2 && !noticeHeld}
 			{@const step = stallNext()}
 			{@const to = step && 'server' in step ? step.server : null}
 			{@const down = step && 'quality' in step ? server?.qualities[step.quality] : undefined}
@@ -2908,27 +3023,31 @@
 				</div>
 			</div>
 		{:else if serverNotice}
-			<div class="panel servers" role="status">
+			<div class="panel servers" class:over={!sheet} role="status" {@attach holdNotice}>
 				<div class="head">
 					<div>SERVER {serverNotice.from} STOPPED SENDING</div>
 					<div class="mut">AT {clock(serverNotice.at)}</div>
 				</div>
 				{#each streams?.servers ?? [] as s (s.n)}
 					<div class="srow" class:on={s.n === serverN} class:off={failed.has(s.n)}>
-						<div class="mk">{failed.has(s.n) ? '✕' : s.n === serverN ? '…' : ''}</div>
+						<div class="mk">
+							{failed.has(s.n) ? '✕' : s.n === serverN ? (serverNotice.landed ? '●' : '…') : ''}
+						</div>
 						<div class="t">SERVER {s.n} · {qualitiesLine(s.qualities)}</div>
 						<div class="r">
-							{failed.has(s.n)
-								? `STOPPED AT ${clock(failedAt[s.n] ?? 0)}`
-								: s.n === serverN
-									? 'ASKING'
-									: ''}
+							{#if failed.has(s.n)}
+								<!-- Why on a line of its own: side by side a phone has no room for both. -->
+								<span>STOPPED AT {clock(failedAt[s.n] ?? 0)}</span>
+								{#if hostSaid[s.n]}<span class="why">{hostShort(hostSaid[s.n])}</span>{/if}
+							{:else if s.n === serverN}
+								{serverNotice.landed ? 'PLAYING' : 'ASKING'}
+							{/if}
 						</div>
 					</div>
 				{/each}
 				<div class="foot">
 					<div class="m">PICKS UP AT {clock(serverNotice.at)} ON THE NEXT ONE TO ANSWER</div>
-					<button type="button" onclick={() => ((sheet = true), (serverNotice = null))}
+					<button type="button" data-player-choose data-focus-mark="in" onclick={chooseHere}
 						>CHOOSE</button
 					>
 				</div>
@@ -3377,8 +3496,8 @@
 							its list afresh.
 						{:else}
 							The source listed {order.length || 'no'} server{order.length === 1 ? '' : 's'} for this
-							episode and none of them sent video. TRY AGAIN asks the source for its list afresh. Servers
-							often come back within the hour.
+							episode and none of them sent video{whyNone ? `: ${whyNone}` : ''}. TRY AGAIN asks the
+							source for its list afresh. Servers often come back within the hour.
 						{/if}
 					</div>
 					{#if failureLine}
@@ -3531,7 +3650,12 @@
 										>{s.n === serverN && quality
 											? `● PLAYING · ${qualitiesLine(s.qualities)}`
 											: failed.has(s.n)
-												? `STOPPED ${clock(failedAt[s.n] ?? 0)}`
+												? `STOPPED ${clock(failedAt[s.n] ?? 0)}${
+														// No break inside it: a narrow sheet breaks before the reason.
+														hostSaid[s.n]
+															? ` · ${hostShort(hostSaid[s.n]).replaceAll(' ', '\u00a0')}`
+															: ''
+													}`
 												: qualitiesLine(s.qualities)}</span
 									>
 								</button>
@@ -3991,6 +4115,9 @@
 		border-bottom: var(--hairline);
 		font: 500 15px var(--font-mono);
 	}
+	.servers .head .mut {
+		white-space: nowrap;
+	}
 	.mut {
 		color: var(--text-2);
 	}
@@ -4022,10 +4149,24 @@
 	}
 	.srow .r {
 		display: flex;
-		align-items: center;
+		flex-direction: column;
+		align-items: flex-end;
+		justify-content: center;
 		padding: 0 24px;
 		font-weight: 400;
 		font-size: 13px;
+	}
+	.srow .why {
+		color: var(--text-1);
+	}
+	/* A phone's row: two lines a side, so the reason stands beside its server. */
+	@media (max-width: 499px) {
+		.srow .mk {
+			width: 40px;
+		}
+		.srow :is(.t, .r) {
+			padding: 0 12px;
+		}
 	}
 	.servers .foot {
 		display: flex;
@@ -4606,7 +4747,7 @@
 		display: flex;
 		align-items: center;
 		gap: 12px;
-		height: 44px;
+		min-height: 44px;
 		padding: 0 12px !important;
 		border: 1px solid var(--line-2) !important;
 		font: 500 14px var(--font-mono);
@@ -4618,6 +4759,8 @@
 	.li .r {
 		font-weight: 400;
 		font-size: 12px;
+		line-height: 1.35;
+		text-align: right;
 		color: var(--text-2);
 	}
 	.li.on {
@@ -4979,6 +5122,27 @@
 		.player:not(.filled) .sheet.looking,
 		.player:not(.filled) .scrim.looking {
 			top: calc(56px + 100vw * 9 / 16);
+		}
+		/* A server's notice is taller than the band, so for its few seconds it
+		   is drawn over the controls under the seek bar (56 px of bar, the band,
+		   the scrubber and its rule): beneath them, its reasons and CHOOSE could be
+		   neither read nor pressed. Never over the sheet. Many servers scroll,
+		   and CHOOSE stays in sight. */
+		.player:not(.filled) .servers.over {
+			--under: calc(56px + 100vw * 9 / 16 + 45px);
+			z-index: 1;
+			top: var(--under);
+			max-height: calc(100% - var(--under) - 8px);
+			transform: translateX(-50%);
+			overflow-y: auto;
+		}
+		.player:not(.filled) .servers.over > * {
+			flex-shrink: 0;
+		}
+		.player:not(.filled) .servers.over .foot {
+			position: sticky;
+			bottom: 0;
+			background: var(--surface-page);
 		}
 		/* A layer of its own over the picture, letting taps through to it. */
 		.player:not(.filled) .portrait {

@@ -1,5 +1,6 @@
 import { clock, isWatchedAt } from './anime.ts';
 import { formatNumber } from './series.ts';
+import type { HostFailure } from './streams.ts';
 
 /**
  * The player's decisions, the pure part (doc/ANIME.md, "The player"): where
@@ -140,6 +141,52 @@ export function nextServer(order: number[], current: number, failed: Set<number>
 	const i = order.indexOf(current);
 	const rest = [...order.slice(i + 1), ...order.slice(0, Math.max(0, i))];
 	return rest.find((n) => !failed.has(n)) ?? null;
+}
+
+/**
+ * What a host that turned a stream away did, in the player's words: [line]
+ * where there is room for it, [short] beside STOPPED on a server's row
+ * (doc/ANIME.md, "Servers fail all the time"). `/downloads` says the same line.
+ */
+const HOST_WORDS: Record<HostFailure, { line: string; short: string }> = {
+	refused: { line: 'THE HOST REFUSED THIS VIDEO', short: 'HOST REFUSED' },
+	limit: { line: 'THE HOST IS OVER ITS LIMIT · TRY LATER', short: 'HOST OVER LIMIT' },
+	'not-video': { line: 'THE HOST SENT A PAGE, NOT A VIDEO', short: 'NOT A VIDEO' }
+};
+
+/** "KWIK · THE HOST REFUSED THIS VIDEO": which server, and what its host did. */
+export const hostLine = (kind: HostFailure, server = '') =>
+	[server.toUpperCase(), HOST_WORDS[kind].line].filter(Boolean).join(' · ');
+
+export const hostShort = (kind: HostFailure) => HOST_WORDS[kind].short;
+
+/**
+ * The host's part of a failed download's stored error, or null when that was
+ * something else (ffmpeg's own words, a disk): `hostLine` wrote it, so the
+ * line is its end, after the server's name.
+ */
+export const hostLineIn = (error: string): string | null =>
+	Object.values(HOST_WORDS)
+		.map((w) => w.line)
+		.find((l) => error === l || error.endsWith(` · ${l}`)) ?? null;
+
+/**
+ * Why none of an episode's servers sent video, for NO SERVER's prose: "2 were
+ * refused by the host, 1 is over its limit". Empty when no host said. [kinds]
+ * is one a server, null for one that stopped for a reason of its own.
+ */
+export function hostReasons(kinds: (HostFailure | null | undefined)[]): string {
+	const n = (k: HostFailure) => kinds.filter((x) => x === k).length;
+	const say = (count: number, one: string, many: string) =>
+		count ? [`${count} ${count === 1 ? one : many}`] : [];
+	const parts = [
+		...say(n('refused'), 'was refused by its host', 'were refused by their hosts'),
+		...say(n('limit'), 'has a host over its limit', 'have hosts over their limits'),
+		...say(n('not-video'), 'sent a page, not a video', 'sent pages, not videos')
+	];
+	return parts.length > 1
+		? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
+		: (parts[0] ?? '');
 }
 
 /**

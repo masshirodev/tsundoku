@@ -14,7 +14,9 @@ import {
 	toTheTop,
 	isDownloadsError
 } from '$lib/server/downloads';
+import { queueRows } from '$lib/server/engine/queue';
 import { queueView, type QueueView } from '$lib/library/downloads';
+import { hostLineIn } from '$lib/library/player';
 
 /**
  * The download queue (Index Downloads 8–9, 12; doc/DOWNLOADS.md): what's
@@ -43,6 +45,15 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 		return { down: { since: notAnsweringSince() ?? now }, recent, view: null };
 	}
 	const v = queueView(q.items, seriesForKey, reveal);
+	// Why an episode failed, where its host said (doc/ANIME.md, "Downloading"):
+	// only the episode lane writes such a line, so a chapter never has one.
+	const why = new Map(
+		v.failures.length
+			? queueRows()
+					.filter((r) => r.state === 'failed')
+					.map((r) => [r.entryId, hostLineIn(r.error)])
+			: []
+	);
 	const open = Number(url.searchParams.get('open')) || null;
 	const all = url.searchParams.get('more') === '1';
 	return {
@@ -71,7 +82,8 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 				title: f.series?.title ?? f.mangaTitle,
 				name: f.name,
 				number: f.number,
-				tries: f.tries
+				tries: f.tries,
+				why: why.get(f.chapterId) ?? null
 			})),
 			groups: (all ? v.groups : v.groups.slice(0, SHOWN)).map((g) => ({
 				mangaId: g.mangaId,

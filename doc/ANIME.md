@@ -242,6 +242,25 @@ once a candidate is picked, and MOVE never waits on it.
   `http://127.0.0.1/video/…` is fetched as a site address, and refused.
   Segments stream through with their Range and content type (KickAssAnime's
   are MPEG-TS dressed as `.jpg`).
+- **A host that turns the video away is told by how** (`hostFailure` in
+  `src/lib/library/streams.ts`; `StreamError.host`). **refused**: it answered
+  4xx. **limit**: it is over its own limit, a 429, or an answer reached through
+  a redirect that ends on a quota or error page (`/404?msg=Quota exceeded`: the
+  final address, or the page's first words, say so). **not-video**: a 2xx that
+  is a web page where media was expected, by its content type **and** its first
+  bytes, since some hosts dress segments as `text/html` and they play; the
+  bytes read to tell are put back, never the file buffered. A playlist that
+  isn't one is passed on as it came. A 5xx, a timeout and the engine being down
+  are none of these. The media route answers a host's failure 502 with
+  `{ message, host }`, which a `<video>` and hls.js never show the player, so
+  the last one is kept in memory beside the token, and beside every playlist it
+  was found in: `GET /api/anime/media/<token>/why?within=<ms>` answers
+  `{ host }`, or null, for what failed while the player was on the stream. It
+  asks the host nothing, which may be over its limit already. An answer that
+  isn't a refusal takes the record back, unless it was asked for before the
+  refusal came. Where the engine follows a host's redirect inside its own
+  proxy, the address it ended at isn't known here: such a page is not-video,
+  and a 404 refused.
 - **Subtitles**, `/api/anime/subtitle/<token>`, are always WebVTT: SubRip's
   commas become dots, SubStation's Dialogue lines become plain cues (the
   player draws its own style). Languages are read as codes (English, eng →
@@ -902,8 +921,20 @@ WORKSTATION`. **In incognito** the look applies and a change lasts until
 - **Servers fail all the time.** A stall of 15 s, or a server that stops,
   moves to the next at the same second by itself; BUFFERING says what it
   waits on and offers SERVER 2 NOW →, and a switch says which stopped where.
-  After the last, the list is asked for afresh once (a stream that stopped
-  may have gone stale), then NO SERVER ANSWERED with TRY AGAIN. **With no
+  **Where its host said why, so does the player** ("Streams" has the three
+  kinds; the words are `hostLine`, `hostShort` and `hostReasons` in
+  `src/lib/library/player.ts`): HOST REFUSED, HOST OVER LIMIT or NOT A VIDEO
+  under STOPPED AT on the server's row of that notice, after its STOPPED on the
+  sheet's SERVER row, where it stays, and counted in NO SERVER's prose ("none
+  of them sent video: 2 were refused by their hosts …"). The move never waits
+  for the reason: it fills the row in when it comes. **The notice is up for 4 s,
+  and for as long as its CHOOSE has focus**, when it says PLAYING once the next
+  server does; BACK or moving on puts it away. On a TV with
+  the bar hidden, ↑ goes straight to CHOOSE while the notice is up; with it
+  shown, ↑ past the seek bar does. Off a TV, Tab does.
+  Held upright it is taller than the picture, so it is drawn under the seek
+  bar, over the controls there. After the last, the list is asked for afresh once (a stream that
+  stopped may have gone stale), then NO SERVER ANSWERED with TRY AGAIN. **With no
   server left to move to, a stall first drops one quality on the same
   server** (`stallStep`), at the same second, for this episode only, saying
   "1080P COULDN'T KEEP UP"; BUFFERING names the drop and offers 720P NOW →.
@@ -1045,7 +1076,10 @@ drag, hit area and tip at a 390×844 touch phone in
 `tests/browse-player-portrait.e2e.ts`, and the sheet's languages (11 audio
 and 30 subtitles, MORE, a pick remembered on the next episode) in
 `tests/browse-player-languages.e2e.ts`, at the TV's 420px panel by D-pad in
-`tests/tv-player.e2e.ts`, and their codes in `tests/streams.spec.ts`. The
+`tests/tv-player.e2e.ts`, and their codes in `tests/streams.spec.ts`. A
+host's reason, and CHOOSE by the keyboard, are in
+`tests/browse-player-host-refused.e2e.ts`, and by a remote in
+`tests/tv-player-host-refused.e2e.ts`. The
 subtitle look: its domain in `tests/player.spec.ts`, its storage in
 `tests/settings-db.spec.ts` and `tests/migrations-db.spec.ts` (migration 89),
 the page, each control on the line, RESET, the guard, incognito and the
@@ -1179,6 +1213,14 @@ pure parts in `src/lib/library/anime-files.ts`).
   EPISODES and CHAPTERS apart, each lane its own band. The episode lane's
   band says a percentage, not bytes and a speed: ffmpeg reports time, not
   bytes, and the size is an estimate.
+- **A host that turned the file away is the try's reason**, in the player's
+  words with the server's name (`ROSEBAY · THE HOST REFUSED THIS VIDEO`,
+  in `download_queue.error`): ffmpeg says only that its input failed, so
+  what the host answered during the try is read from the streams' own record
+  ("Streams"), the length probe's request included. With several servers it is
+  the last one's. `/downloads` says it on an episode's FAILED row, without the
+  server: `FAILED · THE HOST REFUSED THIS VIDEO · 3 TRIES`. The queue's
+  `failure` stays `source`, so it is tried again as any source's failure is.
 - **Quality**: SETTINGS · EPISODES (1080P by default, 720P, 360P); ALL's
   confirmation asks again for its episodes, with each height's ABOUT size
   from the source's bitrate (`/api/anime/series/<id>/sizes`: one episode's
