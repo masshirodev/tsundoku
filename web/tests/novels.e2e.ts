@@ -7,7 +7,12 @@
  *   the network around the guard and the network through it, and reports each
  *   try, while servers of this test count what arrives; with no policy from
  *   the host, as tsundoku.lt serves the edition today, and under the enforced
- *   ones (web/tests/csp-server.ts).
+ *   ones (web/tests/csp-server.ts);
+ * - a reader's walk with an honest one: installed, browsed, read in the text
+ *   reader, added, and there after a reload; then updated and put back,
+ *   searched, refreshed, used from a second tab, and removed;
+ * - a site that answers with its browser check, a tab with no fetcher, and the
+ *   phone's own library, its app stood in for.
  *
  * The fetcher is the real development build (`yarn run build:fetcher --dev`),
  * which may reach 127.0.0.1 and so stands wider open than the one readers
@@ -21,6 +26,8 @@ import { connect, type AddressInfo } from 'node:net';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import sharp from 'sharp';
+import { decodeHead, encodeAnswer } from '../engine-frame.js';
 import { startCspServer } from './csp-server';
 import { extensionRow, fetcherBrowser, type FakeSite } from './extension';
 
@@ -32,7 +39,7 @@ test.afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const HOST = 'lantern-novels.example';
 const SITE = `https://${HOST}/`;
 
-type Answer = { status?: number; headers?: Record<string, string>; body?: string };
+type Answer = { status?: number; headers?: Record<string, string>; body?: string | Buffer };
 
 async function listening(server: Server, host = '127.0.0.1'): Promise<number> {
 	await new Promise<void>((resolve) => server.listen(0, host, resolve));
@@ -49,7 +56,7 @@ async function listening(server: Server, host = '127.0.0.1'): Promise<number> {
 async function novelWorld(
 	plugins: Record<string, string>,
 	site: (url: URL) => Answer | undefined = () => undefined
-): Promise<FakeSite & { address: string }> {
+): Promise<FakeSite & { address: string; answer: (url: URL) => Required<Answer> }> {
 	const dir = mkdtempSync(join(scratch, 'tls-'));
 	const [key, cert] = [join(dir, 'key.pem'), join(dir, 'cert.pem')];
 	execFileSync(
@@ -78,7 +85,8 @@ async function novelWorld(
 						name: `${id[0].toUpperCase()}${id.slice(1)} Novels`,
 						site: SITE,
 						lang: 'English',
-						version: '1.0.0',
+						// As its own code says, so a case updates a plugin by its code alone.
+						version: /version = "([\d.]+)"/.exec(plugins[id])?.[1] ?? '1.0.0',
 						url: `${base}/${id}.js`,
 						iconUrl: ''
 					}))
@@ -125,6 +133,7 @@ async function novelWorld(
 	const proxyPort = await listening(proxy);
 	return {
 		address: `${base}/plugins.min.json`,
+		answer,
 		asked,
 		async route(context) {
 			for (const at of [`${base}/**`, `${SITE}**`])
@@ -456,3 +465,384 @@ for (const enforced of [false, true])
 			}
 		});
 	});
+
+// ---- a reader's walk -----------------------------------------------------------
+
+/** What the made-up site holds, changed by a case as a site changes. */
+type Shelf = { chapters: number; checked: boolean; moved: boolean };
+const WORDS = ['tide', 'lamp', 'harbour', 'letter', 'comet'];
+const CHECK = '<html><head><title>Just a moment...</title></head><body>__cf_chl_opt</body></html>';
+const PICTURE = await sharp({ create: { width: 60, height: 40, channels: 3, background: '#357' } })
+	.png()
+	.toBuffer();
+
+/**
+ * The made-up site's pages. Where the site has `moved`, a chapter's address
+ * redirects to another folder, and its picture is relative to where it ended,
+ * as on sites that renumber. Chromium's answers come through Playwright's
+ * routing, which answers no request a redirect makes, so there it has not.
+ */
+const lanternSite =
+	(shelf: Shelf) =>
+	(url: URL): Answer | undefined => {
+		const path = url.pathname;
+		if (path.endsWith('.png'))
+			return path === '/cover.png' ||
+				path === (shelf.moved ? '/read/comet/moon.png' : '/c/moon.png')
+				? { headers: { 'content-type': 'image/png' }, body: PICTURE }
+				: undefined;
+		if (shelf.checked) return { status: 403, body: CHECK };
+		const listed = `<div class="n"><a href="/novel/paper-comet"><img src="${SITE}cover.png">Paper Comet</a></div>`;
+		if (path === '/list')
+			return { body: url.searchParams.get('page') === '1' ? listed : '<p>no more</p>' };
+		if (path === '/search')
+			return { body: /comet/i.test(url.searchParams.get('q') ?? '') ? listed : '<p>none</p>' };
+		if (path === '/novel/paper-comet')
+			return {
+				body: `<h1>Paper Comet</h1><i class="by">A. Writer</i><ol>${Array.from(
+					{ length: shelf.chapters },
+					(_, i) => `<li><a href="/c/${i + 1}">Chapter ${i + 1}: The ${WORDS[i]}</a></li>`
+				).join('')}</ol>`
+			};
+		const asked = /^\/c\/(\d+)$/.exec(path);
+		if (asked && shelf.moved)
+			return { status: 302, headers: { location: `/read/comet/${asked[1]}` } };
+		const n = shelf.moved ? /^\/read\/comet\/(\d+)$/.exec(path) : asked;
+		if (n)
+			return {
+				body: `<div id="text"><p>The ${WORDS[Number(n[1]) - 1]} came in at night. (${n[1]})</p><p><img src="moon.png"></p><script>track()</script></div>`
+			};
+	};
+
+/** A plugin as LNReader's are built: cheerio over what fetchText brought. */
+const lantern = (version: string, name = 'Lantern Novels') => `
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+var cheerio_1 = require("cheerio");
+var fetch_1 = require("@libs/fetch");
+var novelStatus_1 = require("@libs/novelStatus");
+function Lantern() { this.id = "lantern"; this.name = ${JSON.stringify(name)}; this.site = ${JSON.stringify(SITE)}; this.version = "${version}"; }
+Lantern.prototype.list = async function (path) {
+	var $ = (0, cheerio_1.load)(await (0, fetch_1.fetchText)(this.site + path));
+	return $(".n a").map(function (_, a) { return { name: $(a).text(), path: $(a).attr("href"), cover: $(a).find("img").attr("src") } }).get();
+};
+Lantern.prototype.popularNovels = function (page) { return this.list("list?page=" + page) };
+Lantern.prototype.searchNovels = function (q, page) { return page > 1 ? [] : this.list("search?q=" + encodeURIComponent(q)) };
+Lantern.prototype.parseNovel = async function (path) {
+	var html = await (0, fetch_1.fetchText)(new URL(path, this.site).href);
+	var $ = (0, cheerio_1.load)(html);
+	return { path: path, name: $("h1").text(), author: $(".by").text(), status: novelStatus_1.NovelStatus.Ongoing,
+		chapters: $("li a").map(function (i, a) { return { name: $(a).text(), path: $(a).attr("href"), chapterNumber: i + 1 } }).get() };
+};
+Lantern.prototype.parseChapter = async function (path) {
+	return (0, cheerio_1.load)(await (0, fetch_1.fetchText)(new URL(path, this.site).href))("#text").html() || "";
+};
+exports.default = new Lantern();`;
+
+const tile = (page: Page) => page.locator('.grid .tile', { hasText: 'Paper Comet' });
+/** A chapter's row on the series screen, by its title. */
+const chapter = (page: Page, title: string) => page.locator('[id^="entry-"]', { hasText: title });
+const NOVEL = `/downloads/source/ln:lantern~${Buffer.from('/novel/paper-comet').toString('base64url')}`;
+
+/** INSTALL in AVAILABLE, pressed as a reader does. */
+async function install(page: Page) {
+	await open(page, '/browse/extensions?tab=available&kind=novels');
+	const row = extensionRow(page, 'Lantern Novels');
+	await row.getByRole('button', { name: 'INSTALL' }).click();
+	await expect(row).toContainText('INSTALLED ✓', { timeout: 60_000 });
+}
+
+/** The chapter on screen: its own text and its picture, and nothing of the site's page. */
+async function reads(page: Page, n: number) {
+	await expect(page).toHaveURL(/\/read\/\d+/, { timeout: 60_000 });
+	const text = page.locator('.blocks');
+	await expect(text).toContainText(`The ${WORDS[n - 1]} came in at night. (${n})`, {
+		timeout: 60_000
+	});
+	await expect(text).not.toContainText('track()');
+	await expect
+		.poll(() =>
+			text
+				.locator('img')
+				.first()
+				.evaluate((i) => (i as HTMLImageElement).naturalWidth)
+		)
+		.toBe(60);
+}
+
+test('a plugin is installed, browsed, opened, read and added, and the series is there after a reload', async ({
+	baseURL,
+	browserName
+}) => {
+	test.setTimeout(300_000);
+	const world = await novelWorld(
+		{ lantern: lantern('1.0.0') },
+		lanternSite({ chapters: 3, checked: false, moved: browserName === 'firefox' })
+	);
+	const browser = await fetcherBrowser(baseURL, 'novels-walk', browserName, world);
+	try {
+		const { page } = browser;
+		page.setDefaultTimeout(60_000);
+		await open(page, '/');
+		await addRepository(page, world.address);
+		await install(page);
+		await expect(page.locator('[data-not-yet]')).toHaveCount(0);
+
+		// INSTALLED lists it as any other, and its page its novels.
+		await open(page, '/browse/extensions');
+		const row = extensionRow(page, 'Lantern Novels');
+		await expect(row).toContainText('1 SOURCE');
+		await expect(row).not.toContainText('SELF-HOSTED');
+		await open(page, '/browse/ln:lantern');
+		await expect(tile(page)).toBeVisible({ timeout: 60_000 });
+		await expect(page.locator('[data-not-yet]')).toHaveCount(0);
+
+		// The preview, and its first chapter, read before anything is added.
+		await tile(page).click();
+		await expect(page.getByRole('heading', { name: 'Paper Comet' })).toBeVisible();
+		await expect(page.locator('.list .head')).toContainText('3');
+		await expect(page.locator('[data-not-yet="novels"]')).toHaveCount(0);
+		await page.locator('.cta-go .cta').click();
+		await reads(page, 1);
+		expect(world.asked).toContain(
+			browserName === 'firefox' ? '/read/comet/moon.png' : '/c/moon.png'
+		);
+
+		// A whole load of the preview, then ADD.
+		await open(page, NOVEL);
+		await page.getByRole('button', { name: /^\+ ADD/ }).click();
+		await expect(page).toHaveURL(/\/series\/\d+/);
+		const series = new URL(page.url()).pathname;
+		await page.reload();
+		await open(page, series);
+		await expect(page.getByRole('heading', { name: 'Paper Comet' }).first()).toBeVisible();
+		await chapter(page, 'The lamp').locator('.entry-btn').click();
+		await reads(page, 2);
+		// The chapter itself loaded whole: a start whose first screen waits on a plugin.
+		await page.reload();
+		await reads(page, 2);
+		await open(page, '/?shelf=all');
+		await expect(page.locator('.grid .tile:visible', { hasText: 'Paper Comet' })).toBeVisible();
+	} finally {
+		if (test.info().status !== test.info().expectedStatus) console.log(browser.report());
+		await browser.close();
+		world.close();
+	}
+});
+
+test('what a reader does with a plugin later: update, back, search, refresh, a second tab, remove', async ({
+	baseURL,
+	browserName
+}) => {
+	test.setTimeout(420_000);
+	const shelf = { chapters: 3, checked: false, moved: false };
+	const plugins = { lantern: lantern('1.0.0') };
+	const world = await novelWorld(plugins, lanternSite(shelf));
+	const browser = await fetcherBrowser(baseURL, 'novels-later', browserName, world);
+	try {
+		const { page, context } = browser;
+		page.setDefaultTimeout(60_000);
+		await open(page, '/');
+		await addRepository(page, world.address);
+		await install(page);
+		const row = extensionRow(page, 'Lantern Novels');
+
+		// A newer version in the repository: UPDATE, then BACK TO.
+		plugins.lantern = lantern('1.0.1');
+		expect((await posts(page, '/browse/extensions?/check', {})).type).toBe('success');
+		await open(page, '/browse/extensions');
+		await row.getByRole('button', { name: 'UPDATE', exact: true }).click();
+		await expect(row.getByRole('button', { name: 'BACK TO 1.0.0' })).toBeVisible();
+		await row.getByRole('button', { name: 'BACK TO 1.0.0' }).click();
+		await expect(row.getByRole('button', { name: 'UPDATE', exact: true })).toBeVisible();
+
+		// SEARCH THE SOURCES, from a tab that does not lead: the first one's host answers.
+		await open(page, NOVEL);
+		await page.getByRole('button', { name: /^\+ ADD/ }).click();
+		await expect(page).toHaveURL(/\/series\/\d+/);
+		const series = new URL(page.url()).pathname;
+		const second = await context.newPage();
+		second.setDefaultTimeout(60_000);
+		await open(second, '/downloads/search?q=comet');
+		await expect(second.locator('a.hit', { hasText: 'Paper Comet' })).toContainText('IN LIBRARY');
+		await open(second, '/browse/ln:lantern?q=comet');
+		await expect(tile(second)).toBeVisible({ timeout: 60_000 });
+		expect(await second.locator('iframe').count()).toBe(0);
+		expect(await page.locator('iframe').count()).toBe(1);
+
+		// REFRESH brings the chapter the site has since.
+		shelf.chapters = 4;
+		await open(second, series);
+		await expect(chapter(second, 'The harbour')).toBeVisible();
+		await expect(chapter(second, 'The letter')).toHaveCount(0);
+		await second.locator('.panel-col').getByRole('button', { name: 'REFRESH' }).click();
+		await expect(chapter(second, 'The letter')).toBeVisible({ timeout: 60_000 });
+
+		// The tab that led closes: the other takes over, with a box of its own.
+		await page.close();
+		await expect(async () => {
+			await open(second, '/browse/ln:lantern');
+			await expect(tile(second)).toBeVisible({ timeout: 20_000 });
+		}).toPass({ timeout: 120_000 });
+		expect(await second.locator('iframe').count()).toBe(1);
+
+		// REMOVE: gone, its series kept.
+		await open(second, '/browse/extensions?remove=ln:lantern');
+		await second
+			.getByRole('button', { name: /^REMOVE/ })
+			.last()
+			.click();
+		await expect(extensionRow(second, 'Lantern Novels')).toHaveCount(0);
+		await open(second, series);
+		await expect(second.getByRole('heading', { name: 'Paper Comet' }).first()).toBeVisible();
+	} finally {
+		if (test.info().status !== test.info().expectedStatus) console.log(browser.report());
+		await browser.close();
+		world.close();
+	}
+});
+
+test('a site that answers with its browser check says what to do, and TRY AGAIN works once it is passed', async ({
+	baseURL,
+	browserName
+}) => {
+	test.setTimeout(300_000);
+	const shelf = { chapters: 3, checked: true, moved: false };
+	const world = await novelWorld({ lantern: lantern('1.0.0') }, lanternSite(shelf));
+	const browser = await fetcherBrowser(baseURL, 'novels-check', browserName, world);
+	try {
+		const { page } = browser;
+		page.setDefaultTimeout(60_000);
+		await open(page, '/');
+		await addRepository(page, world.address);
+		await install(page);
+		await open(page, '/browse/ln:lantern');
+		const screen = page.locator('.screen');
+		await expect(screen).toContainText(
+			`${HOST.toUpperCase()} ASKS FOR A BROWSER CHECK: OPEN IT IN A TAB, PASS IT, THEN TRY AGAIN`,
+			{ timeout: 60_000 }
+		);
+		// What the self-hosted app's solver can do is not offered here.
+		await expect(screen).not.toContainText('SOLVES THE CHECK');
+
+		// Its preview by a whole load while it fails: the tab still starts.
+		await open(page, NOVEL);
+		await expect(page.locator('.preview')).toContainText('THE SOURCE DID NOT ANSWER');
+
+		await open(page, '/browse/ln:lantern');
+		const again = page.getByRole('link', { name: /TRY AGAIN/ });
+		await expect(again).toBeVisible({ timeout: 60_000 });
+		shelf.checked = false;
+		await again.click();
+		await expect(tile(page)).toBeVisible({ timeout: 60_000 });
+	} finally {
+		if (test.info().status !== test.info().expectedStatus) console.log(browser.report());
+		await browser.close();
+		world.close();
+	}
+});
+
+test('with no fetcher a source says it needs one, and its site is not asked by the browser', async ({
+	context,
+	page
+}) => {
+	test.setTimeout(300_000);
+	const world = await novelWorld(
+		{ lantern: lantern('1.0.0') },
+		lanternSite({ chapters: 3, checked: false, moved: false })
+	);
+	try {
+		// A repository that allows any site to read it, as GitHub's raw files do.
+		await world.route(context);
+		page.setDefaultTimeout(60_000);
+		await open(page, '/');
+		await addRepository(page, world.address);
+		await install(page);
+		await open(page, '/browse/ln:lantern');
+		await expect(page.locator('.screen')).toContainText(
+			'A NOVEL SOURCE IS READ THROUGH THE TSUNDOKU FETCHER, AND THIS BROWSER HAS NONE',
+			{ timeout: 60_000 }
+		);
+		expect(world.asked).toEqual([]);
+	} finally {
+		world.close();
+	}
+});
+
+/**
+ * THIS PHONE, as far as a browser can stand in for it: the app's native side
+ * answered by this test, as local-start.e2e.ts does. It differs from the app
+ * in what matters most: the app's HTTP client refuses a private address when
+ * asked to (NativeFetch.kt, PublicAddressTest.kt), and this one refuses
+ * nothing, so what is held here is that it is asked. Chromium only, as the
+ * app's WebView is one.
+ */
+test('on the phone: installed and read through the app’s own client, each request marked', async ({
+	context,
+	page,
+	browserName
+}) => {
+	test.skip(browserName !== 'chromium', "the phone app's WebView is a Chromium");
+	test.setTimeout(300_000);
+	const shelf = { chapters: 3, checked: false, moved: true };
+	const world = await novelWorld({ lantern: lantern('1.0.0') }, lanternSite(shelf));
+	const heads: { url: URL; headers: Map<string, string> }[] = [];
+	try {
+		await context.exposeFunction('__appFetch', (head: string) => {
+			const { url, headers } = decodeHead(head);
+			let at = new URL(url);
+			heads.push({ url: at, headers: new Map(headers.map(([k, v]) => [k.toLowerCase(), v])) });
+			let a = world.answer(at);
+			// Redirects are the client's to follow, as OkHttp's and the app's own are.
+			while (a.status === 302) a = world.answer((at = new URL(a.headers.location, at)));
+			const moved: [string, string][] = at.href === url ? [] : [['X-Tsundoku-Final-Url', at.href]];
+			return encodeAnswer(
+				a.status,
+				[...Object.entries(a.headers), ...moved],
+				new Uint8Array(Buffer.from(a.body))
+			);
+		});
+		await context.addInitScript(() => {
+			const SEP = '\u0001';
+			const port = {
+				onmessage: null as ((e: { data: string }) => void) | null,
+				postMessage(text: string) {
+					const [id, op, ...args] = text.split(SEP);
+					const reply = (answer: string) => port.onmessage?.({ data: id + SEP + answer });
+					const ask = (window as unknown as { __appFetch(h: string): Promise<string> }).__appFetch;
+					if (op === 'fetch') void ask(args[0]).then(reply);
+					else reply('ERR no engine in this test');
+				}
+			};
+			// The app gives it to its own origin's main frame alone.
+			if (window === top) (window as unknown as { tsundokuNative: unknown }).tsundokuNative = port;
+		});
+		page.setDefaultTimeout(60_000);
+		await open(page, '/');
+		await addRepository(page, world.address);
+		await install(page);
+		await open(page, '/browse/ln:lantern');
+		await expect(tile(page)).toBeVisible({ timeout: 60_000 });
+		await tile(page).click();
+		await page.locator('.cta-go .cta').click();
+		await reads(page, 1);
+
+		const marked = (h: (typeof heads)[number]) => h.headers.get('x-tsundoku-public') === '1';
+		const plugin = heads.filter((h) => h.url.hostname === HOST && !h.url.pathname.endsWith('.png'));
+		expect(plugin.length).toBeGreaterThan(2);
+		expect(plugin.every(marked)).toBe(true);
+		expect(plugin.every((h) => /Android/.test(h.headers.get('user-agent') ?? ''))).toBe(true);
+		// The repository the reader typed may be on their own network.
+		const typed = heads.filter((h) => h.url.hostname === '127.0.0.1');
+		expect(typed.length).toBeGreaterThan(1);
+		expect(typed.some(marked)).toBe(false);
+
+		shelf.checked = true;
+		await open(page, '/browse/ln:lantern?q=moth');
+		await expect(page.locator('.screen')).toContainText("CAN'T BE PASSED ON THIS PHONE YET", {
+			timeout: 60_000
+		});
+	} finally {
+		world.close();
+	}
+});

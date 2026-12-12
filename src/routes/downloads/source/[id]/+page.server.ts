@@ -79,12 +79,7 @@ export const load: PageServerLoad = async ({ params, cookies, url }) => {
 	// A browsing record of it (doc/READING-ONLINE.md): what was watched, where it
 	// stopped, and when it goes. Rows are matched by their address at the source.
 	const record = recordView(key);
-	const medium = sourceMedium(sourceId);
-	// A novel's plugin can't run in a tab, and the page says so without its
-	// answer. So it isn't asked: a failure nobody waits for would reach the tab
-	// as an unhandled one, which ends a start still under way (web/boot.js).
-	const asked = __WEB_EDITION__ && medium === 'text' ? Promise.resolve(null) : sourceManga(id);
-	const manga = asked.then((m) => {
+	const manga = sourceManga(id).then((m) => {
 		if (m) keep?.(m.title);
 		return m && record
 			? {
@@ -102,7 +97,7 @@ export const load: PageServerLoad = async ({ params, cookies, url }) => {
 		from: browsed,
 		origin,
 		// What its source serves, known before it answers (doc/KINDS.md).
-		medium,
+		medium: sourceMedium(sourceId),
 		sourceName: source.name,
 		keptTitle,
 		record: record && { ...record, entries: undefined },

@@ -351,7 +351,25 @@ export type InstalledPlugin = {
 	file: string;
 };
 
+/**
+ * What a plugin installed in a tab or on the phone failed with while neither
+ * had a host: the child process's stand-in, throwing (web/node-stubs.js). It
+ * says nothing of the plugin, and a failed plugin is never asked again, so
+ * once there is a host the mark is taken off and the plugin's next call says
+ * how it does. Any other failure is the plugin's own and stays.
+ */
+export const NO_HOST_YET = 'node:child_process.fork is not in the web edition';
+
+function forgetNoHostYet(db: Database.Database): void {
+	if (
+		pluginBridge() &&
+		db.prepare(`SELECT 1 FROM novel_plugins WHERE failed = ? LIMIT 1`).get(NO_HOST_YET)
+	)
+		db.prepare(`UPDATE novel_plugins SET failed = '' WHERE failed = ?`).run(NO_HOST_YET);
+}
+
 export function installedPlugins(db: Database.Database = getDb()): InstalledPlugin[] {
+	forgetNoHostYet(db);
 	const listings = new Map(novelListings(db).map((l) => [l.id, l]));
 	return (
 		db
