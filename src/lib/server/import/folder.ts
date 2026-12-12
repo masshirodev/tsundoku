@@ -32,8 +32,8 @@ import { pickedRecord, recordPickedScan, restoreRemembered } from './picked.ts';
  * 1. Hentoid: `H/.Hentoid/`, `.Hentoid/` or `Hentoid/` at the folder's top.
  * 2. Mihon's downloads: `<Source> (<LANG>)/<Series>/<Chapter>.cbz`, at the
  *    top or under `Mihon/downloads/`. `Mihon/` is Mihon's whole: its backup
- *    is listed as NOT READ (a backup is gzip, which the web edition does not
- *    inflate yet).
+ *    is listed as NOT READ, because a folder's scan imports no backup; IMPORT A
+ *    BACKUP does, from the file picked there (doc/IMPORT-BACKUP.md).
  * 3. EPUBs, at any depth outside those.
  * 4. The plain folder of comics: whatever is left. A folder holding CBZs or
  *    folders of images is a series; one holding only folders is looked into;
@@ -319,8 +319,8 @@ export function pickedSources(
 		bytes: () => bytesUnder(root, claimed),
 		plan: async (progress, now) => {
 			const series = await plainSeries(root, root, folder, claimed, report, progress, now);
-			// What Mihon's folder holds and no importer reads: its backup (gzip,
-			// not inflated in the web edition yet), and any CBR or PDF in it.
+			// What Mihon's folder holds and no importer here reads: its backup
+			// (IMPORT A BACKUP's), and any CBR or PDF in it.
 			try {
 				await notReadUnder(mihonDir, root, report, sourceDirs);
 			} catch {

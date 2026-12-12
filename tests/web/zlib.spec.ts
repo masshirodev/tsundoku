@@ -1,15 +1,15 @@
 /**
  * The web edition's `node:zlib` and `node:stream` (web/zlib.js, web/stream.js):
- * `inflateRaw` on the browser's DecompressionStream, held to the same
- * `maxOutputLength` as Node's, and a CBZ's deflated member read through it by
- * src/lib/server/zip.ts exactly as the server worker reads one.
+ * `inflateRaw` and `gunzip` on the browser's DecompressionStream, held to the
+ * same `maxOutputLength` as Node's; a CBZ's deflated member and a Mihon backup
+ * read through them by the server code, exactly as the server worker does.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
-import { deflateRawSync } from 'node:zlib';
-import { inflateRaw, inflateRawBounded } from '../../web/zlib.js';
+import { deflateRawSync, gzipSync } from 'node:zlib';
+import { gunzip, inflateRaw } from '../../web/zlib.js';
 import { Readable } from '../../web/stream.js';
 import { zip } from '../helpers/zip-writer';
 
@@ -20,37 +20,71 @@ vi.mock('node:zlib', async (real) => ({
 	...(await import('../../web/zlib.js')),
 	inflateRawSync: () => {
 		throw new Error('node:zlib.inflateRawSync is not in the web edition');
+	},
+	gunzipSync: () => {
+		throw new Error('node:zlib.gunzipSync is not in the web edition');
 	}
 }));
 
-describe('inflateRaw in the web edition', () => {
-	it('inflates what Node deflated', async () => {
+/** A call in Node's callback form, as a promise. */
+const asked = (call: typeof gunzip, data: Uint8Array, options = {}) =>
+	new Promise<Buffer>((resolve, reject) =>
+		call(data, options, (e, out) => (e ? reject(e) : resolve(out!)))
+	);
+
+describe.each([
+	['inflateRaw', inflateRaw, deflateRawSync],
+	['gunzip', gunzip, gzipSync]
+] as const)('%s in the web edition', (_, call, pack) => {
+	it('reads what Node packed', async () => {
 		const text = 'a page of a chapter '.repeat(200);
-		const out = await inflateRawBounded(deflateRawSync(Buffer.from(text)));
-		expect(Buffer.from(out).toString()).toBe(text);
+		expect((await asked(call, pack(Buffer.from(text)))).toString()).toBe(text);
 	});
 
 	it('stops at maxOutputLength with Node’s code, before inflating the rest', async () => {
-		const bomb = deflateRawSync(Buffer.alloc(10 * 1024 * 1024));
-		await expect(inflateRawBounded(bomb, { maxOutputLength: 100 })).rejects.toMatchObject({
+		const bomb = pack(Buffer.alloc(10 * 1024 * 1024));
+		await expect(asked(call, bomb, { maxOutputLength: 100 })).rejects.toMatchObject({
 			code: 'ERR_BUFFER_TOO_LARGE'
 		});
-		// Exactly the bound is still whole.
-		const exact = await inflateRawBounded(deflateRawSync(Buffer.alloc(100, 7)), {
-			maxOutputLength: 100
-		});
+		// Exactly the bound is still whole; one byte past it is not.
+		const exact = await asked(call, pack(Buffer.alloc(100, 7)), { maxOutputLength: 100 });
 		expect(exact.length).toBe(100);
+		await expect(
+			asked(call, pack(Buffer.alloc(101, 7)), { maxOutputLength: 100 })
+		).rejects.toMatchObject({ code: 'ERR_BUFFER_TOO_LARGE' });
 	});
 
-	it('answers through a callback, as Node’s inflateRaw does', async () => {
-		const out = await new Promise<Buffer>((resolve, reject) =>
-			inflateRaw(deflateRawSync(Buffer.from('hi')), {}, (e, b) => (e ? reject(e) : resolve(b!)))
+	it('refuses a file cut off, and bytes that are not one, with an Error', async () => {
+		const whole = pack(Buffer.from('a page of a chapter '.repeat(200)));
+		await expect(asked(call, whole.subarray(0, whole.length - 9))).rejects.toBeInstanceOf(Error);
+		await expect(asked(call, Buffer.from([0xff, 0xff, 0xff]))).rejects.toBeInstanceOf(Error);
+	});
+
+	it('takes the callback in the options’ place, as Node’s does', async () => {
+		const out = await new Promise((resolve) =>
+			call(pack(Buffer.from('hi')), (_e, b) => resolve(b?.toString()))
 		);
-		expect(out.toString()).toBe('hi');
-		const err = await new Promise<Error | null>((resolve) =>
-			inflateRaw(Buffer.from([0xff, 0xff, 0xff]), (e) => resolve(e))
-		);
-		expect(err).toBeInstanceOf(Error);
+		expect(out).toBe('hi');
+	});
+});
+
+describe('a Mihon backup read through the web edition’s zlib', () => {
+	it('reads a whole one, and says the same of a bad one as the self-hosted app', async () => {
+		const { readBackupFile } = await import('$lib/server/import/backup');
+		const { backup } = await import('../helpers/mihon-fixture');
+		const file = new Uint8Array(gzipSync(backup()));
+		expect(await readBackupFile(file, 'a.tachibk')).toMatchObject({ ok: true, app: 'mihon' });
+		expect(await readBackupFile(file.subarray(0, file.length - 40), 'cut.tachibk')).toEqual({
+			ok: false,
+			app: 'mihon',
+			reason: 'CUT.TACHIBK · A .tachibk THAT ISN’T WHOLE (CUT OFF IN THE COPY) · NOTHING CHANGED'
+		});
+		const bomb = new Uint8Array(gzipSync(Buffer.alloc(3 * 1024 * 1024)));
+		expect(await readBackupFile(bomb, 'bomb.tachibk', 1024 * 1024)).toEqual({
+			ok: false,
+			app: 'mihon',
+			reason: 'BOMB.TACHIBK · IT UNPACKS TO MORE THAN THE 1 MB A BACKUP MAY HOLD · NOTHING CHANGED'
+		});
 	});
 });
 

@@ -1,7 +1,9 @@
-// The web edition's `node:zlib` (doc/WEB-EDITION.md, "Files"): `inflateRaw`,
-// which src/lib/server/zip.ts calls to read a deflated member of a CBZ or an
-// EPUB, on the browser's own DecompressionStream. Every other zlib name stays
-// a stub that throws, naming the call (web/node-stubs.js, IMPLEMENTED).
+// The web edition's `node:zlib` (doc/WEB-EDITION.md, "The stand-ins"), on the
+// browser's own DecompressionStream: `inflateRaw`, which src/lib/server/zip.ts
+// calls to read a deflated member of a CBZ or an EPUB, and `gunzip`, which the
+// import calls to read a Mihon backup (src/lib/server/import/mihon.ts). Every
+// other zlib name stays a stub that throws, naming the call
+// (web/node-stubs.js, IMPLEMENTED).
 //
 // The bound is the point (zip.ts' header): an archive's directory can claim
 // any size, and a few kilobytes can inflate to gigabytes. Node stops at
@@ -22,16 +24,22 @@ function tooLarge(max) {
 }
 
 /**
- * Inflates raw deflate data, to at most `maxOutputLength` bytes.
+ * @typedef {{ maxOutputLength?: number }} Options
+ * @typedef {(e: Error | null, out?: Buffer) => void} Callback
+ */
+
+/**
+ * Decompresses [data], to at most `maxOutputLength` bytes.
+ * @param {CompressionFormat} format
  * @param {Uint8Array} data
- * @param {{ maxOutputLength?: number }} [options]
+ * @param {Options} options
  * @returns {Promise<Buffer>}
  */
-export async function inflateRawBounded(data, options = {}) {
+async function bounded(format, data, options) {
 	const max = options.maxOutputLength ?? UNBOUNDED;
 	const stream = new Blob([/** @type {Uint8Array<ArrayBuffer>} */ (data)])
 		.stream()
-		.pipeThrough(new DecompressionStream('deflate-raw'));
+		.pipeThrough(new DecompressionStream(format));
 	const reader = stream.getReader();
 	/** @type {Uint8Array[]} */
 	const parts = [];
@@ -50,18 +58,38 @@ export async function inflateRawBounded(data, options = {}) {
 }
 
 /**
- * Node's callback form: `inflateRaw(data, [options], callback)`.
- * @param {Uint8Array} data
- * @param {{ maxOutputLength?: number } | ((e: Error | null, out?: Buffer) => void)} options
- * @param {(e: Error | null, out?: Buffer) => void} [callback]
+ * Node's callback form: `call(data, [options], callback)`.
+ * @param {CompressionFormat} format
+ * @returns {(data: Uint8Array, options: Options | Callback, callback?: Callback) => void}
  */
-export function inflateRaw(data, options, callback) {
+const calledBack = (format) => (data, options, callback) => {
 	const cb = typeof options === 'function' ? options : callback;
 	const opts = typeof options === 'function' ? {} : (options ?? {});
 	if (typeof cb !== 'function')
 		throw new TypeError('The "callback" argument must be of type function');
-	inflateRawBounded(data, opts).then(
+	bounded(format, data, opts).then(
 		(out) => cb(null, out),
 		(e) => cb(e instanceof Error ? e : new Error(String(e)))
 	);
+};
+
+/**
+ * Raw deflate, as a zip's member is: `inflateRaw(data, [options], callback)`.
+ * @param {Uint8Array} data
+ * @param {Options | Callback} options
+ * @param {Callback} [callback]
+ */
+export function inflateRaw(data, options, callback) {
+	calledBack('deflate-raw')(data, options, callback);
+}
+
+/**
+ * One gzip file: `gunzip(data, [options], callback)`. Bytes after the file's
+ * end are an error here, where Node skips zeros and reads a second file on.
+ * @param {Uint8Array} data
+ * @param {Options | Callback} options
+ * @param {Callback} [callback]
+ */
+export function gunzip(data, options, callback) {
+	calledBack('gzip')(data, options, callback);
 }

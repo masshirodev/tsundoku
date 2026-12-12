@@ -163,8 +163,8 @@ Each file is claimed by exactly one importer, in this order
    ([`IMPORT-HENTOID.md`](IMPORT-HENTOID.md)). Hidden, as everywhere.
 2. **Mihon's downloads**: `<Source> (<LANG>)/<Series>/<Chapter>.cbz` at the
    top, and `Mihon/downloads*/<Source>/…`. All of `Mihon/` is Mihon's: a
-   backup there is NOT READ (it is gzip, which the web edition's `node:zlib`
-   does not inflate yet).
+   backup there is NOT READ: a folder's scan imports no backup, and IMPORT A
+   BACKUP does, from the file picked there ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md)).
 3. **EPUB**, at any depth outside those, keyed `epub:<folder>/<path>`.
 4. **The plain folder of comics** for the rest
    ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A plain folder of comics").
@@ -305,9 +305,9 @@ whose EPUB keys take a `keyBase`), and REMOVE's take-out (`takeOutUnder`,
 ## What is not here yet
 
 - **CBR, PDF and 7z** are named, not read (decision 2).
-- **A Mihon backup** in the folder is named, not read: the web edition's
-  `node:zlib` inflates only raw deflate (`inflateRaw`, for CBZ and EPUB), not
-  gzip.
+- **A Mihon backup** in the folder is named, not read: it comes in through
+  IMPORT A BACKUP, which reads it in this edition too
+  ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "In the web edition").
 - **Novels and the text reader**: an EPUB in the folder is scanned, and its
   reading reaches the Node-only code [`WEB-EDITION.md`](WEB-EDITION.md)'s
   "The thin path" names (c1151).
@@ -320,8 +320,8 @@ whose EPUB keys take a `keyBase`), and REMOVE's take-out (`takeOutUnder`,
 
 - `tests/web/fs.spec.ts`: `open`, `read` at a position and past the end, a
   folder opened then read, a stream, against Node's own fs.
-- `tests/web/zlib.spec.ts`: `inflateRaw` on DecompressionStream, its bound,
-  and a CBZ's member read by `zip.ts` through it.
+- `tests/web/zlib.spec.ts`: `inflateRaw` and `gunzip` on DecompressionStream,
+  their bound, and a CBZ's member read by `zip.ts` through it.
 - `tests/web/mount.spec.ts`: the mount over a fake handle tree and fake
   `File`s, `EROFS` on every write, a mount with no backing refusing.
 - `tests/web/folder-view.spec.ts`: every line the screens draw, and `wayHere`.

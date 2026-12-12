@@ -1,0 +1,173 @@
+/**
+ * IMPORT A BACKUP in the web edition (doc/IMPORT-BACKUP.md): a Mihon
+ * `.tachibk` picked in the browser, read, previewed and imported by the server
+ * in the tab, with no engine and no fetcher. More than twenty series, because
+ * the writer lets requests in after every twenty, and a file that small would
+ * not show it stopping there.
+ *
+ * After an import tsundoku asks catalogues for links and covers. Every request
+ * to another site is answered here with a refusal, as a tab with no fetcher
+ * meets one, and none may reach a real site. The series are invented.
+ */
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { gzipSync } from 'node:zlib';
+import { backup } from '../../tests/helpers/mihon-fixture';
+
+const NAME = 'app.mihon_2026-11-02_03-14.tachibk';
+/** The series the fixture has in its library, beside the ones made here, and how many of them are hidden. */
+const FIXTURE = 4;
+const HIDDEN = 1;
+const title = (i: number) => `Paper Lantern ${String(i).padStart(4, '0')}`;
+
+/** A backup with [count] invented series beside the fixture's, two chapters each, the first read. */
+function file(count: number): Buffer {
+	const more = Array.from({ length: count }, (_, i) => [
+		[1, 2131019126180322627n],
+		[2, `/series/paper-lantern-${i}`],
+		[3, title(i)],
+		...[1, 2].map((n) => [
+			16,
+			[
+				[1, `/chapters/paper-lantern-${i}-${n}`],
+				[2, `Chapter ${n}`],
+				[9, { f32: n }],
+				[4, n === 1]
+			]
+		]),
+		[100, true]
+	]);
+	return gzipSync(backup([], more as never));
+}
+
+/** Refuses every request that leaves the app's own origin; `left` is any that got an answer. */
+async function alone(context: BrowserContext, baseURL: string) {
+	const origin = new URL(baseURL).origin;
+	const away = (url: string) => /^https?:/.test(url) && new URL(url).origin !== origin;
+	const asked: string[] = [];
+	const left: string[] = [];
+	context.on('response', (r) => {
+		if (away(r.url())) left.push(r.url());
+	});
+	await context.route(
+		(url) => away(url.href),
+		(route) => {
+			asked.push(new URL(route.request().url()).host);
+			return route.abort();
+		}
+	);
+	return { asked, left };
+}
+
+async function open(page: Page, path: string) {
+	await page.goto(path);
+	await started(page);
+}
+async function started(page: Page) {
+	await expect(page.locator('html')).toHaveAttribute('data-web-boot', 'ready', { timeout: 60_000 });
+	await expect(page.locator('#svelte-announcer')).toBeAttached({ timeout: 60_000 });
+}
+
+const choose = (page: Page, buffer: Buffer, name = NAME) =>
+	page
+		.getByLabel('The backup file')
+		.setInputFiles({ name, mimeType: 'application/octet-stream', buffer });
+
+test('a backup picked in the browser is read, previewed and imported, and is there after a reload', async ({
+	context,
+	page,
+	baseURL
+}) => {
+	const net = await alone(context, baseURL!);
+	const count = 45;
+	const all = count + FIXTURE;
+	await open(page, '/import');
+	// What the page says of the file and the phone is this edition's.
+	await expect(page.getByText('Copy the file to this computer')).toBeVisible();
+	await expect(page.getByText('PAIR A PHONE')).toHaveCount(0);
+
+	await choose(page, file(count));
+	await expect(page.getByRole('heading', { name: `${all} series, from` })).toBeVisible({
+		timeout: 30_000
+	});
+	await page.getByRole('button', { name: `IMPORT ${all} SERIES →` }).click();
+
+	// The result counts what the viewer may see, and says the rest is hidden.
+	const seen = all - HIDDEN;
+	await expect(page.getByRole('heading', { name: `${seen} series came in.` })).toBeVisible({
+		timeout: 60_000
+	});
+	// No folder on a computer to copy downloads into.
+	await expect(page.getByText('it is read online, from its source')).toBeVisible();
+	await expect(page.locator('.path')).toHaveCount(0);
+
+	// In the library, its reading with it, and still after a reload.
+	const tile = page.locator('.grid .tile:visible', { hasText: title(count - 1) }).first();
+	await open(page, '/?shelf=all&sort=title');
+	await expect(tile).toBeVisible({ timeout: 30_000 });
+	await page.reload();
+	await started(page);
+	await expect(tile).toBeVisible({ timeout: 30_000 });
+	await tile.click();
+	await expect(page).toHaveURL(/\/series\/\d+/);
+	await expect(page.getByText('2 · 1 READ').first()).toBeVisible({ timeout: 30_000 });
+
+	// What follows an import did ask other sites, and none of them answered.
+	await expect.poll(() => net.asked.length, { timeout: 30_000 }).toBeGreaterThan(0);
+	expect(net.left).toEqual([]);
+});
+
+test('a file that is not a whole backup is refused with its sentence, and nothing comes in', async ({
+	context,
+	page,
+	baseURL
+}) => {
+	await alone(context, baseURL!);
+	await open(page, '/import');
+	const whole = file(1);
+	await choose(page, whole.subarray(0, whole.length - 60));
+	await expect(page.getByRole('alert')).toContainText('THAT ISN’T WHOLE (CUT OFF IN THE COPY)', {
+		timeout: 30_000
+	});
+	await choose(page, Buffer.from('some notes'), 'notes.txt');
+	await expect(page.getByRole('alert')).toContainText('NOT A MIHON BACKUP', { timeout: 30_000 });
+});
+
+test('a tab closed while it imports: STOPPED on the next visit, and the same file brings in the rest', async ({
+	context,
+	page,
+	baseURL
+}) => {
+	await alone(context, baseURL!);
+	const count = 300;
+	const all = count + FIXTURE;
+	const bytes = file(count);
+	await open(page, '/import');
+	await choose(page, bytes);
+	await page.getByRole('button', { name: /^IMPORT [\d,]+ SERIES →$/ }).click({ timeout: 60_000 });
+	// The page is answered while the import runs: the count moves.
+	await expect(page.getByText('so keep tsundoku open until it')).toBeVisible({ timeout: 30_000 });
+	await expect(page.locator('.count')).toHaveText(/^\d\d+ OF/, { timeout: 60_000 });
+	await page.reload();
+	await started(page);
+	const stopped = page.getByRole('heading', { name: /^The import stopped after [\d,]+ series\.$/ });
+	await expect(stopped).toBeVisible({ timeout: 30_000 });
+	const wrote = Number((await stopped.innerText()).replace(/\D/g, ''));
+	expect(wrote).toBeGreaterThan(0);
+	expect(wrote).toBeLessThan(all);
+
+	await open(page, '/import');
+	await choose(page, bytes);
+	await page.getByRole('button', { name: /^IMPORT [\d,]+ SERIES →$/ }).click({ timeout: 60_000 });
+	const seen = all - HIDDEN;
+	await expect(page.getByRole('heading', { name: `${seen} series came in.` })).toBeVisible({
+		timeout: 100_000
+	});
+	// Merged, not doubled, and every one accounted for. The series being written
+	// as the tab closed may be in the library and not yet in the stopped count.
+	const numbers = page.getByLabel('The result').locator('.v');
+	const fresh = Number(await numbers.nth(0).innerText());
+	const merged = Number(await numbers.nth(1).innerText());
+	expect(fresh + merged).toBe(seen);
+	expect(merged - wrote).toBeGreaterThanOrEqual(0);
+	expect(merged - wrote).toBeLessThanOrEqual(1);
+});

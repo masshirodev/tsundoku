@@ -61,3 +61,18 @@ for (const name of ['setTimeout', 'setInterval']) {
 			}
 		});
 }
+
+// Node's setImmediate, which browsers lack: an import writing hundreds of
+// series waits on it every twenty, so the requests of the screen following it
+// run in between. A message is a turn of the event loop of its own, where a
+// microtask would run before any request; and, unlike setTimeout, it is not
+// slowed to one a second in a tab out of sight.
+if (typeof globalThis.setImmediate !== 'function') {
+	const { port1, port2 } = new MessageChannel();
+	const turns = [];
+	port1.onmessage = () => turns.shift()?.();
+	globalThis.setImmediate = (fn, ...args) => {
+		turns.push(() => fn(...args));
+		port2.postMessage(null);
+	};
+}

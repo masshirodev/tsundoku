@@ -290,14 +290,14 @@ describe('the Node built-in stand-ins', () => {
 		expect(promises).toContain('export const opendir = missing("opendir");');
 	});
 
-	it('takes zlib’s inflateRaw and stream’s Readable from web/, and stubs the rest', async () => {
+	it('takes zlib’s inflateRaw and gunzip and stream’s Readable from web/, and stubs the rest', async () => {
 		const zlib = (await plugin.load('\0node-stub:zlib')) as string;
 		expect(zlib).toMatch(/import \* as impl from ".*web\/zlib\.js";/);
 		expect(zlib).toContain('export const inflateRaw = impl.inflateRaw;');
-		// A Mihon backup is gzip: not read in the web edition yet.
+		// A Mihon backup is gzip, read asynchronously: a browser has no other way.
+		expect(zlib).toContain('export const gunzip = impl.gunzip;');
 		expect(zlib).toContain('export const gunzipSync = missing("gunzipSync");');
 		expect(zlib).toContain('export const inflateRawSync = missing("inflateRawSync");');
-		expect(zlib).not.toContain('inflateRawBounded');
 		const stream = (await plugin.load('\0node-stub:stream')) as string;
 		expect(stream).toContain('export const Readable = impl.Readable;');
 		expect(stream).toContain('export const PassThrough = missing("PassThrough");');
