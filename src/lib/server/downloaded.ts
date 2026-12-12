@@ -44,12 +44,14 @@ export function downloadedHere(seriesId: number, db: Database.Database = getDb()
 /**
  * A chapter with no file again: NOT DOWNLOADED, as it was before its download.
  * What the reader did with it stays: its progress, its log, its highlights, and
- * when it first arrived. `downloaded_at` goes with the file, or it would read
+ * when it first arrived; and what it weighed, which no screen says of a chapter
+ * with no file, and which is the best guess at the next one's
+ * (engine/worker.ts, `likelySize`). `downloaded_at` goes with the file, or it would read
  * IMPORTING for ever. Its place in the queue goes too, if it had one, or it
  * would be fetched straight back.
  */
 function noFile(db: Database.Database, ids: number[]): void {
-	const entry = db.prepare(`UPDATE entries SET available = 0, file = '', bytes = 0 WHERE id = ?`);
+	const entry = db.prepare(`UPDATE entries SET available = 0, file = '' WHERE id = ?`);
 	const mark = db.prepare(`UPDATE engine_chapters SET downloaded_at = NULL WHERE entry_id = ?`);
 	const queued = db.prepare(`DELETE FROM download_queue WHERE entry_id = ?`);
 	db.transaction(() => {

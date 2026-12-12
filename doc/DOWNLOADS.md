@@ -90,7 +90,8 @@ database is in it: filled to the last byte, the page just read could not be
 saved. So the worker asks `navigator.storage.estimate()` before each chapter
 (`src/lib/web/room.ts`) and stops while there is still room, 256 MB of it, or a
 tenth of the whole where the browser gives less than 2.5 GB. A chapter is
-guessed at its series' own average, and at 25 MB when the series has none.
+guessed at the average of those its series has had here, removed since or not, and
+at 25 MB when it never had one.
 
 - **Waiting spends no try.** The chapter stays QUEUED with `failure = 'full'`,
   and the whole lane waits with it: the next chapter would fit no better.

@@ -712,12 +712,10 @@ let refusedAt: number | null = null;
 /** Space was given back (REMOVE, a DELETE): what was refused is asked again. */
 export const roomMayHaveCome = (): void => void (refusedAt = null);
 
-/** A chapter's likely size: this series' own average, else a guess. */
+/** A chapter's likely size: the average of every one this series has had here, removed since or not, else a guess. */
 function likelySize(seriesId: number, db: Database.Database): number {
 	const r = db
-		.prepare(
-			`SELECT AVG(bytes) AS n FROM entries WHERE series_id = ? AND available = 1 AND bytes > 0`
-		)
+		.prepare(`SELECT AVG(bytes) AS n FROM entries WHERE series_id = ? AND bytes > 0`)
 		.get(seriesId) as { n: number | null };
 	return r.n ?? UNKNOWN_CHAPTER;
 }

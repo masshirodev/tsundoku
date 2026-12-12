@@ -424,6 +424,18 @@ describe('a full device', () => {
 		expect(await worker.runOnce(refusing)).toBe(1);
 	});
 
+	it('goes on once the only chapter is removed, guessing the next by what that one weighed', async () => {
+		await have(1);
+		db.prepare(`UPDATE entries SET bytes = ? WHERE id = ?`).run(8 * MB, idOf(1));
+		queue.enqueue([idOf(2)]);
+		// Room for half of one, past the tenth kept back.
+		room = { used: 50 * MB, free: 10 * MB };
+		expect(await worker.runOnce(tab)).toBe(0);
+		await removeDownloaded(seriesId, [idOf(1)]);
+		room = { used: 42 * MB, free: 18 * MB };
+		expect(await worker.runOnce(tab)).toBe(1);
+	});
+
 	it('PAUSE and CANCEL work over the wait', async () => {
 		room = { used: 1000 * MB, free: 0 };
 		queue.enqueue([idOf(1), idOf(2)]);
@@ -455,7 +467,6 @@ describe('REMOVE', () => {
 		expect(entryOf(1)).toMatchObject({
 			available: 0,
 			file: '',
-			bytes: 0,
 			read_at: 50,
 			last_position: 2,
 			arrived_at: arrived
