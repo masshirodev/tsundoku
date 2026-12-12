@@ -3,7 +3,7 @@
  * piece in the browser build must answer as that piece does. Each part is
  * checked against the real thing where Node has it.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import BetterSqlite from 'better-sqlite3';
 // web/ is plain JavaScript with JSDoc types, checked by svelte-check through
 // these imports.
@@ -12,7 +12,7 @@ import { randomBytes } from 'node:crypto';
 import realSharp from 'sharp';
 import * as nodeNet from 'node:net';
 import * as webNet from '../web/net.js';
-import webSharp, { plan, resizeOf } from '../web/sharp.js';
+import webSharp, { asStored, greyPixels, pixelStats, plan, resizeOf } from '../web/sharp.js';
 
 type Resize = import('sharp').ResizeOptions & { fit?: 'cover'; position?: 'top' };
 import WebSqlite, { load, ready } from '../web/sqlite.js';
@@ -250,8 +250,276 @@ describe('the sharp stand-in', () => {
 	});
 
 	it('says which call is not in the web edition', () => {
-		expect(() => webSharp(new Uint8Array()).stats()).toThrow(
-			/sharp\.stats .*not in the web edition/
+		for (const call of ['metadata', 'trim', 'composite', 'extract', 'png', 'jpeg', 'toFile'])
+			expect(() => (webSharp(new Uint8Array()) as any)[call](), call).toThrow(
+				new RegExp(`sharp\\.${call} .*not in the web edition`)
+			);
+	});
+});
+
+/**
+ * Pages drawn for these cases: panels, curves, half-transparent shapes and a
+ * screentone, different for each seed, at sizes pages really have. A flat
+ * picture has no hash (`usable`), so it would prove nothing.
+ */
+async function drawnPage(seed: number, w: number, h: number): Promise<Buffer> {
+	let state = seed * 2_654_435_761;
+	const r = () => {
+		state = (Math.imul(state ^ (state >>> 15), 2_246_822_519) + 0x9e37_79b9) >>> 0;
+		return state / 2 ** 32;
+	};
+	const ink = () => `rgb(${[0, 0, 0].map(() => Math.floor(r() * 256)).join()})`;
+	const shapes = Array.from({ length: 40 }, (_, i) => {
+		const [x, y] = [r() * w, r() * h];
+		if (i % 3 === 0)
+			return `<rect x="${x}" y="${y}" width="${r() * w * 0.5}" height="${r() * h * 0.3}" fill="${ink()}"/>`;
+		if (i % 3 === 1)
+			return `<circle cx="${x}" cy="${y}" r="${r() * w * 0.25}" fill="${ink()}" fill-opacity="${0.4 + r() * 0.6}"/>`;
+		return `<path d="M${x} ${y} L${r() * w} ${r() * h} L${r() * w} ${r() * h}" stroke="${ink()}" stroke-width="${2 + r() * 20}" fill="none"/>`;
+	}).join('');
+	return realSharp(
+		Buffer.from(
+			`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><defs><pattern id="t" width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.4" fill="#222"/></pattern></defs><rect width="${w}" height="${h}" fill="#f4f1ea"/>${shapes}<rect x="${w * 0.1}" y="${h * 0.5}" width="${w * 0.6}" height="${h * 0.2}" fill="url(#t)"/></svg>`
+		)
+	)
+		.flatten()
+		.png()
+		.toBuffer();
+}
+
+/** A picture's pixels, RGBA, decoded by real sharp: what a canvas hands back. */
+async function rgba(image: Buffer) {
+	const { data, info } = await realSharp(image)
+		.ensureAlpha()
+		.raw()
+		.toBuffer({ resolveWithObject: true });
+	return { data: new Uint8Array(data), width: info.width, height: info.height };
+}
+
+/** The chain dupes.ts asks, on real sharp. */
+const realGrey = (image: Buffer) =>
+	realSharp(image, { failOn: 'none' }).grayscale().resize(9, 8, { fit: 'fill' }).raw().toBuffer();
+
+/** The bits of a page's hash (`imageHash`): each pixel brighter than its right neighbour. */
+const hashBits = (px: Uint8Array) =>
+	Array.from({ length: 64 }, (_, i) => {
+		const at = Math.floor(i / 8) * 9 + (i % 8);
+		return px[at] > px[at + 1];
+	});
+
+describe('grey pixels without sharp', () => {
+	/** How far the stand-in is from sharp: the furthest grey level, and the bits of the hash that differ. */
+	async function apart(image: Buffer) {
+		const { data, width, height } = await rgba(image);
+		const ours = greyPixels(data, width, height, 9, 8);
+		const real = await realGrey(image);
+		expect(ours.length).toBe(real.length);
+		const [a, b] = [hashBits(ours), hashBits(real)];
+		return {
+			levels: Math.max(...ours.map((v, i) => Math.abs(v - real[i]))),
+			bits: a.filter((bit, i) => bit !== b[i]).length
+		};
+	}
+
+	it('weighs colours as sharp does: by their light, transparency dropped', async () => {
+		for (const background of [
+			{ r: 255, g: 0, b: 0, alpha: 1 },
+			{ r: 0, g: 255, b: 0, alpha: 1 },
+			{ r: 0, g: 0, b: 255, alpha: 1 },
+			{ r: 128, g: 128, b: 128, alpha: 1 },
+			{ r: 255, g: 0, b: 0, alpha: 0.5 }
+		]) {
+			const image = await realSharp({ create: { width: 90, height: 80, channels: 4, background } })
+				.png()
+				.toBuffer();
+			expect((await apart(image)).levels, JSON.stringify(background)).toBeLessThanOrEqual(2);
+		}
+	});
+
+	// A page matches within PAGE_BITS, 12 bits; a different page is 23 and up.
+	// From the same pixels, the stand-in is within 3 levels and 3 bits of sharp.
+	// A JPEG or a WebP sharp does not shrink from the same pixels: it has the
+	// decoder make a smaller picture first, so those are further, and still
+	// inside the threshold with room for a browser's own decoder.
+	const SIZES = [
+		[1200, 1700],
+		[1115, 1600],
+		[640, 960],
+		[2000, 3000],
+		[800, 9000]
+	] as const;
+	it.each(SIZES)(
+		'a %i x %i page hashes as sharp hashes it',
+		async (w, h) => {
+			for (const seed of [1, 2]) {
+				const png = await drawnPage(seed * w, w, h);
+				const exact = await apart(png);
+				expect(exact.levels).toBeLessThanOrEqual(3);
+				expect(exact.bits).toBeLessThanOrEqual(3);
+				for (const lossy of [
+					await realSharp(png).jpeg({ quality: 85 }).toBuffer(),
+					await realSharp(png).webp({ quality: 80 }).toBuffer()
+				])
+					expect((await apart(lossy)).bits).toBeLessThanOrEqual(9);
+			}
+		},
+		60_000
+	);
+
+	it('a picture part see-through is weighed by what shows, and black where nothing does', async () => {
+		const svg = (under: string) =>
+			realSharp(
+				Buffer.from(
+					`<svg xmlns="http://www.w3.org/2000/svg" width="900" height="800">${under}<circle cx="300" cy="300" r="280" fill="#c33" fill-opacity="0.6"/><rect x="400" y="350" width="450" height="400" fill="#28f"/></svg>`
+				)
+			)
+				.png()
+				.toBuffer();
+		const covered = await svg('<rect width="900" height="800" fill="#ddd" fill-opacity="0.5"/>');
+		expect((await apart(covered)).levels).toBeLessThanOrEqual(11);
+		const { data, width, height } = await rgba(await svg(''));
+		expect(greyPixels(data, width, height, 9, 8)[0]).toBe(0);
+		expect((await realGrey(await svg('')))[0]).toBe(0);
+	});
+});
+
+describe('picture statistics without sharp', () => {
+	it.each([
+		['a drawn page', () => drawnPage(5, 640, 360)],
+		[
+			'a black card',
+			() =>
+				realSharp({ create: { width: 320, height: 180, channels: 3, background: '#000' } })
+					.png()
+					.toBuffer()
+		]
+	])('says the mean and deviation sharp says of %s', async (_, make) => {
+		const image = await make();
+		const real = (await realSharp(image).stats()).channels;
+		const ours = pixelStats((await rgba(image)).data).channels;
+		expect(ours.length).toBe(real.length);
+		ours.forEach((c, i) => {
+			expect(c.mean).toBeCloseTo(real[i].mean, 3);
+			expect(c.stdev).toBeCloseTo(real[i].stdev, 3);
+		});
+	});
+
+	it('counts the transparency only where there is some', () => {
+		expect(pixelStats(new Uint8Array([9, 9, 9, 255, 9, 9, 9, 255])).channels).toHaveLength(3);
+		expect(pixelStats(new Uint8Array([9, 9, 9, 255, 9, 9, 9, 0])).channels).toHaveLength(4);
+	});
+});
+
+describe('the sharp stand-in’s chains, on a browser stood in for', () => {
+	/**
+	 * createImageBitmap and OffscreenCanvas as the worker has them, on real sharp.
+	 * It turns a picture by its orientation whatever it is asked, as Chromium and
+	 * Firefox do ('none' included).
+	 */
+	function browser() {
+		const sizes: string[] = [];
+		const open = { bitmaps: 0 };
+		vi.stubGlobal('createImageBitmap', async (blob: Blob) => {
+			const bytes = Buffer.from(await blob.arrayBuffer());
+			const picture = await rgba(await realSharp(bytes).rotate().png().toBuffer());
+			sizes.push(`${picture.width}x${picture.height}`);
+			open.bitmaps++;
+			return { ...picture, close: () => open.bitmaps-- };
+		});
+		vi.stubGlobal(
+			'OffscreenCanvas',
+			class {
+				getContext() {
+					let drawn: Awaited<ReturnType<typeof rgba>>;
+					return {
+						drawImage: (bitmap: typeof drawn) => (drawn = bitmap),
+						getImageData: () => {
+							if (drawn.width === 13) throw new Error('no memory');
+							return { data: drawn.data };
+						}
+					};
+				}
+				convertToBlob = async () => new Blob(['webp']);
+			}
+		);
+		return { sizes, open };
+	}
+	afterEach(() => vi.unstubAllGlobals());
+
+	it.each([
+		['a PNG', (s: import('sharp').Sharp) => s.png()],
+		[
+			'a PNG said to be on its side',
+			(s: import('sharp').Sharp) => s.png().withMetadata({ orientation: 6 })
+		],
+		[
+			'a JPEG said to be on its side',
+			(s: import('sharp').Sharp) => s.jpeg().withMetadata({ orientation: 8 })
+		]
+	])(
+		'answers dupes.ts’ chain for %s: 72 grey bytes of the picture as it is stored',
+		async (_, as) => {
+			const { sizes, open } = browser();
+			const image = await as(realSharp(await drawnPage(3, 640, 960))).toBuffer();
+			const px = await webSharp(image).grayscale().resize(9, 8, { fit: 'fill' }).raw().toBuffer();
+			expect(px.length).toBe(72);
+			const real = hashBits(await realGrey(image));
+			expect(hashBits(px).filter((bit, i) => bit !== real[i]).length).toBeLessThanOrEqual(9);
+			// No rotate() in the chain, so no turn.
+			expect(sizes).toEqual(['640x960']);
+			expect(open.bitmaps).toBe(0);
+		}
+	);
+
+	it('turns a thumbnail upright when its chain asks it to, and only then', async () => {
+		const { sizes, open } = browser();
+		const image = await realSharp(await drawnPage(3, 64, 96))
+			.jpeg()
+			.withMetadata({ orientation: 6 })
+			.toBuffer();
+		await webSharp(image).rotate().resize({ width: 32 }).webp().toBuffer();
+		await webSharp(image).resize(80, 80, { fit: 'cover' }).webp().toBuffer();
+		expect(sizes).toEqual(['96x64', '64x96']);
+		expect(open.bitmaps).toBe(0);
+	});
+
+	it('takes only the orientation’s part out of a file, and leaves one it cannot read whole', async () => {
+		const plain = realSharp(await drawnPage(3, 64, 96));
+		for (const image of [
+			await plain.clone().jpeg().withMetadata({ orientation: 6 }).toBuffer(),
+			await plain.clone().png().withMetadata({ orientation: 6 }).toBuffer()
+		]) {
+			expect((await realSharp(image).metadata()).orientation).toBe(6);
+			const bare = Buffer.from(asStored(image));
+			expect(bare.length).toBeLessThan(image.length);
+			expect((await realSharp(bare).metadata()).orientation).toBeUndefined();
+			expect((await rgba(bare)).data).toEqual((await rgba(image)).data);
+			// Cut anywhere, it neither throws nor runs on.
+			for (const cut of [0, 1, 3, 9, 21, 40])
+				expect(asStored(image.subarray(0, cut)).length).toBeLessThanOrEqual(cut);
+		}
+		const webp = await plain.clone().webp().toBuffer();
+		expect(asStored(webp)).toBe(webp);
+	});
+
+	it('answers pictures.ts’ stats, and lets go of a picture it could not read', async () => {
+		const { open } = browser();
+		const image = await drawnPage(4, 320, 180);
+		const { channels } = await webSharp(image).stats();
+		expect(channels[0].mean).toBeCloseTo((await realSharp(image).stats()).channels[0].mean, 3);
+		await expect(webSharp(await drawnPage(4, 13, 20)).stats()).rejects.toThrow('no memory');
+		expect(open.bitmaps).toBe(0);
+	});
+
+	it('refuses raw pixels of any other kind, naming them', async () => {
+		browser();
+		const image = await drawnPage(4, 32, 18);
+		await expect(webSharp(image).raw().toBuffer()).rejects.toThrow(/not in the web edition/);
+		await expect(webSharp(image).grayscale().webp().toBuffer()).rejects.toThrow(
+			/not in the web edition/
+		);
+		await expect(webSharp(image).grayscale().resize(9, 8).raw().toBuffer()).rejects.toThrow(
+			/not in the web edition/
 		);
 	});
 });

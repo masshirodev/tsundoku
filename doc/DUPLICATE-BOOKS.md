@@ -40,8 +40,25 @@ thumbnail (`readPageThumb`, kept on disk), so the review never waits on them;
 the review itself fetches the next pair's covers and first pages while the
 current pair is being decided, and draws each pair afresh, so the last pair's
 images never linger under the next one's text. Pages already hashed aren't
-hashed again; lining them up again is cheap and follows any change in how pages
+hashed again, and **a page that would not read or draw is tried again the next
+time**, once a scan: no hash is stored for it, because its file may be whole or
+its folder allowed by then. (It was stored as an empty hash and never tried
+again; an empty one still in `page_hashes` counts as none.) Lining them up again is cheap and follows any change in how pages
 are matched. It logs counts, never titles.
+
+### In the web edition
+
+The same finder, in the tab, after a scan of **the folder the reader picked**
+([`WEB-FOLDER.md`](WEB-FOLDER.md)); sharp is stood in for, and its hashes match
+the ones made on a computer ([`WEB-EDITION.md`](WEB-EDITION.md), "The
+stand-ins"). It decodes one page at a time on the worker that answers the
+screens: for two books of 30 full-size pages it took 10 s in Chromium and 15 s
+in Firefox, and a screen asked meanwhile answered as fast as before (median 30
+and 77 ms, worst 179 and 391).
+
+**Cloud storage is left out** ([`WEB-CLOUD.md`](WEB-CLOUD.md)): its scan does not
+look for duplicates, because hashing would download every page of both books.
+Its books have no cover hash either, so a folder's scan never compares them.
 
 ## The pair
 
@@ -195,6 +212,12 @@ reveal off, a pair with a hidden book isn't in any list or count.
   and delete. `tests/dupes-group-db.spec.ts`: GROUP AS A SERIES.
   `tests/duplicates-db.spec.ts`: the scanlator collapse, and a fold the state
   refuses (answered under `refused`, dropped, and not tried again).
+- `tests/folder-import-db.spec.ts` ("duplicate books in a picked folder"): found
+  after a picked folder's scan, and a page that would not draw hashed at the next.
+- `web/tests/duplicates.e2e.ts`: in Chromium and Firefox, the same book twice in
+  a picked folder, resized and re-encoded, found with reveal on and not said with
+  it off; and the hashes each browser makes of PNG, JPEG, WebP and a turned JPEG,
+  against sharp's.
 - `tests/duplicates-flow.e2e.ts`: on the seed's hidden twins (Rakugaki
   Collection Vol. 3 and its [Digital] copy): no band with reveal off, the pick
   and its reason, choosing the other side, KEEP and UNDO, the series band,

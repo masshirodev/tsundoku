@@ -165,6 +165,13 @@ them.
   Unit specs beside it: `tests/web/fs.spec.ts`, `tests/web/zlib.spec.ts`,
   `tests/web/mount.spec.ts`, `tests/web/folder-view.spec.ts`.
 
+- **Duplicate books** (`web/tests/duplicates.e2e.ts`,
+  [`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md), "In the web edition"), in both
+  browsers: a folder laid out as Hentoid's, since only Hentoid says a cover's
+  hash, with drawn pages, since a flat page has no hash. It waits for the line the
+  server worker logs when the finder ends, then reads the review with reveal off
+  and on. A second case runs `web/sharp.js` itself in the page and compares its
+  hashes with real sharp's, made in Node.
 - **A Mihon backup** (`web/tests/import.e2e.ts`,
   [`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "In the web edition"), in both browsers
   with no engine and no fetcher: a made-up backup of more than twenty series,

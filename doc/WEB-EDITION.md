@@ -422,13 +422,37 @@ TypeScript. Each part is checked against the real thing in
   leaves every other name to the browser. Installing from a real repository
   failed on this until 2026-11-26. Where such a name leads is checked by the
   fetcher ("The reader's own network", below).
-- **`sharp` → `web/sharp.js`.** Native code cannot load in a tab. The one
-  chain the thumbnails use (`rotate().resize().webp().toBuffer()`: a browse
-  cover, a page thumbnail, an episode still) is drawn with `createImageBitmap`
-  and `OffscreenCanvas` in the server worker; its cut and size are a pure
-  `plan()`, held to real sharp's output in `tests/web-edition.spec.ts`. Any
-  other call (stats, raw pixels for duplicates, metadata) says it is not in
-  the web edition yet; the settings calls are accepted.
+- **`sharp` → `web/sharp.js`.** Native code cannot load in a tab, so the
+  server worker answers three of its chains from `createImageBitmap` and
+  `OffscreenCanvas`:
+  - **`rotate().resize().webp().toBuffer()`**, a thumbnail (a browse cover, a
+    page, an episode still, an icon), drawn by the browser. Its cut and size are
+    a pure `plan()`, held to real sharp's output.
+  - **`grayscale().resize(9, 8, { fit: 'fill' }).raw().toBuffer()`**, the grey
+    pixels a page's hash is made of ([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md)).
+    The browser only decodes; `greyPixels` shrinks, the way libvips does, because
+    each browser smooths in its own way. Without `rotate()` in the chain sharp
+    reads the picture as it is stored. A browser turns it by its EXIF orientation
+    whatever it is asked (`imageOrientation: 'none'` included, in Chromium 153 and
+    Firefox 155), so the orientation is taken out of the bytes first (`asStored`).
+  - **`stats()`**, each channel's `mean` and `stdev` only
+    (`anime/pictures.ts`). Nothing reaches it in a tab today: the frame it
+    measures comes from ffmpeg.
+
+  **A hash made here matches one made by sharp**, so a library could move
+  between editions and keep its hashes. A page matches another within 12 bits
+  (`PAGE_BITS`; a different page is 23 and up). From the same pixels the shrink
+  is within 3 grey levels and 3 bits of sharp's; from a JPEG or a WebP, which
+  sharp has its decoder make smaller first, within 9 bits. `tests/web-edition.spec.ts`
+  holds both on drawn pages from 640 × 960 to 2000 × 3000 and a strip of
+  800 × 9000, and `web/tests/duplicates.e2e.ts` holds each browser's own decoders
+  to the same numbers. (A plain average of the pixels was tried: up to 14 bits.)
+
+  Every other call still throws, naming itself: `png` and `trim` (crop
+  borders), `png` and `composite` (a highlight's copy of the page), `jpeg` and
+  `toFile` (a poster), and `metadata` and `extract`, which nothing asks for. The
+  settings calls are accepted.
+
 - **`node:zlib` → `web/zlib.js`**, two calls in Node's callback form:
   `inflateRaw`, a CBZ's or an EPUB's deflated member (`src/lib/server/zip.ts`),
   and `gunzip`, a Mihon backup (`src/lib/server/import/mihon.ts`). Both run on
@@ -1261,8 +1285,9 @@ Open, each for the card that needs it:
 
 - **File streams.** `createReadStream` and `open` still throw: they serve
   downloaded files, which arrive with downloading in the browser.
-- **Images.** Thumbnails are drawn with `OffscreenCanvas` (`web/sharp.js`);
-  duplicate detection's raw pixels and an image's statistics still throw.
+- **Images.** Thumbnails, duplicate detection's grey pixels and a picture's
+  statistics come from `OffscreenCanvas` (`web/sharp.js`); what else sharp does
+  (crop borders, a highlight's copy of the page) still throws.
 - **Processes.** `child_process` (ffmpeg, OCR, starting the engine) has no
   browser equivalent; the engine runs in the tab, and the rest are later
   decisions.
@@ -1908,7 +1933,9 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   lost in a takeover. `web/tests/csp.e2e.ts` runs the build under its Content-Security-Policy, from a host of its own (`web/tests/csp-server.ts`): the start, a write and a reload with nothing refused, both policies on what ran, the script sandbox under the engine worker's policy and refused under the page's, and this document quoting both ("The Content-Security-Policy"). `web/tests/folder.e2e.ts` reads a folder of the reader's own
   ([`WEB-FOLDER.md`](WEB-FOLDER.md), "Testing"), `web/tests/import.e2e.ts`
   imports a Mihon backup ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "In the web
-  edition"), and `web/tests/cloud.e2e.ts`
+  edition"), `web/tests/duplicates.e2e.ts` finds the same book twice in a picked
+  folder ([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md), "In the web edition"), and
+  `web/tests/cloud.e2e.ts`
   the reader's cloud storage, every service stood in for
   ([`WEB-CLOUD.md`](WEB-CLOUD.md), "Testing"). doc/TESTING.md, "The web
   edition".

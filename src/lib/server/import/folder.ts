@@ -393,16 +393,23 @@ export async function walkBeforeScan(bridge: FolderBridge): Promise<void> {
 	}
 }
 
+/** New books compared with the rest (doc/DUPLICATE-BOOKS.md), loaded on demand as index.ts does. */
+async function lookForDuplicates(): Promise<void> {
+	try {
+		const { findDuplicates } = await import('../dupes.ts');
+		await findDuplicates({ log: (line) => console.log(`[import] ${line}`) });
+	} catch (e) {
+		console.error('[import] looking for duplicates failed:', e);
+	}
+}
+
 /**
  * The web edition's scan (index.ts' `startScan` hands over to it): the picked
  * folder's mount, read with its own sources. A folder that cannot be read in
  * this visit refuses, saying why: a scan of it would see no files, and a
  * source that marks what is missing would mark every chapter gone. The folder
  * is walked again first, so a file changed since the last walk reads anew.
- *
- * Not `findDuplicates`, which the self-hosted scan runs after: it asks sharp
- * for raw pixels, which the web edition's sharp refuses (web/sharp.js), so it
- * would fail on every scan.
+ * Duplicate books are looked for after it, as after the self-hosted scan.
  */
 export function startPickedScan(
 	bridge: FolderBridge
@@ -432,6 +439,9 @@ export function startPickedScan(
 				beforeFinish: () => recordPickedScan(db, { ...report, bytes: walked.bytes }, Date.now())
 			})
 		)
-		.catch((e: unknown) => console.error('[import] the folder could not be read:', e));
+		.then(
+			() => lookForDuplicates(),
+			(e: unknown) => console.error('[import] the folder could not be read:', e)
+		);
 	return { started: true, waiting };
 }

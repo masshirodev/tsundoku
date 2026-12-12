@@ -150,9 +150,10 @@ not hidden), so a Hentoid gallery or a series hidden by hand is not counted
 while reveal is off. NOT READ leaves out, with reveal off, every path under a
 hidden series' folder: a path carries the series' title.
 
-Not `findDuplicates`, which the self-hosted scan runs after: it asks sharp for
-raw pixels, which the web edition's sharp refuses (`web/sharp.js`), so it
-would fail on every scan.
+After the scan, duplicate books are looked for (`findDuplicates`), as after the
+self-hosted one ([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md), "In the web
+edition"). It reads the folder's pages, so it needs the folder for as long as it
+runs; closed before it ends, it goes on at the next scan.
 
 ### What it reads, and in what order
 
