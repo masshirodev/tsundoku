@@ -153,7 +153,11 @@ FINISH on its way with it. In the web edition every reading event is kept in
 the browser's storage before it is sent and let go only once the server's own
 JSON answers it; the reader's close is kept, not beaconed, and the next start
 sends what is left (`postReading`, `closeReading` and `flushPending` in
-`src/lib/cache/pending.ts`; `tests/pending-queue.spec.ts`).
+`src/lib/cache/pending.ts`; `tests/pending-queue.spec.ts`). The player keeps its
+last second the same way. A beacon would not do in Firefox: from a page that lives
+on it goes through the service worker, but from one being closed or reloaded it
+goes to the static host, and so does a plain `fetch` (measured in Firefox 155;
+Chromium sends all of them through).
 
 ### One tab leads
 
@@ -441,8 +445,9 @@ TypeScript. Each part is checked against the real thing in
     whatever it is asked (`imageOrientation: 'none'` included, in Chromium 153 and
     Firefox 155), so the orientation is taken out of the bytes first (`asStored`).
   - **`stats()`**, each channel's `mean` and `stdev` only
-    (`anime/pictures.ts`). Nothing reaches it in a tab today: the frame it
-    measures comes from ffmpeg.
+    (`anime/pictures.ts`). Nothing reaches it in a tab: the frame it measures
+    comes from ffmpeg, which is never asked for one here
+    ([`ANIME.md`](ANIME.md), "In a tab and on THIS PHONE").
 
   **A hash made here matches one made by sharp**, so a library could move
   between editions and keep its hashes. A page matches another within 12 bits
@@ -1098,6 +1103,11 @@ cookies. So the server worker's `fetch` (`web/site-fetch.js`) sends:
   files does) still answers, and one that does not fails as a network error,
   as a computer with no network would.
 
+The headers go as they were given, so a video's host gets the `Referer` the source
+asked for: a `Request` made in a browser drops that one, `Origin` and `Cookie`
+without a word. (The fetcher sends the browser's own cookies whatever it is
+asked.) An open range is asked a slice at a time, as the engine's is.
+
 **A novel plugin's requests take another door**, `fetchForPlugin` in the same
 file: never this origin or the engine's, never a private address, and never the
 browser's own fetch ([`NOVELS.md`](NOVELS.md), "Its requests").
@@ -1188,8 +1198,9 @@ the leading tab (web/engine-start.js) → the fetcher extension → the site
   into Java while another is running ("Java code still running, check for a
   missing 'await'"), and a browse grid asks for its 32 covers at once. So
   `web/engine-queue.js` runs the calls one by one, a page's call (a list, a
-  series, a chapter) before any waiting cover or video slice, and answers a
-  call that throws with `ERR`, never stalling the rest. The cost is that the
+  series, a chapter) before any waiting cover or video slice, covers and slices
+  in turn, the newest slice first, and answers a call that throws with `ERR`,
+  never stalling the rest. The cost is that the
   engine works one request at a time; doing several at once needs the engine
   to run them on Java threads of its own (c1139).
 - **No second client.** The server code's engine client
@@ -1254,8 +1265,10 @@ the leading tab (web/engine-start.js) → the fetcher extension → the site
     (`engineHeaders` in `web/engine-port.js`): a site's check is the visitor's
     to pass in a tab of their own.
   - **Bounded video**: the engine answers a call whole, in memory, so a
-    `/video/` call always asks for at most 8 MB; a player asks again for the
-    rest.
+    `/video/` call asks for a slice of 2 MB at most. An open range is answered
+    with one, and a player asks again for the rest; a request with no range, or
+    a longer bounded one, gets all of it, slice after slice
+    ([`ANIME.md`](ANIME.md), "In a tab and on THIS PHONE").
 - **Its storage.** CheerpJ's `/files/` is persistent (IndexedDB): the engine's
   data folder is `/files/engine`, so an extension converted once stays
   converted.
@@ -1335,9 +1348,9 @@ What the web build does not do yet, each with its card:
   folder of the reader's own is read ([`WEB-FOLDER.md`](WEB-FOLDER.md)), and so
   are the reader's Google Drive, Dropbox and OneDrive
   ([`WEB-CLOUD.md`](WEB-CLOUD.md)).
-- **Watching an episode**: it says it is in the self-hosted app
-  ([`BROWSE.md`](BROWSE.md), "What the web edition can't do yet"). A novel reads,
-  from a source and from the reader's own EPUB.
+- **What needs ffmpeg**: an episode plays from its source, but fingerprints, frames
+  as pictures and clips are the self-hosted app's ([`ANIME.md`](ANIME.md), "In a
+  tab and on THIS PHONE").
 - **The last strings.** The engine not answering says where it runs, `IN THIS TAB`
   (`engineDownLine`, `src/lib/waiting.ts`; c1152); about 50 other strings
   that name the workstation still need a sentence each (c1155).
@@ -1476,7 +1489,7 @@ homelab repository), beside its two headers:
 	@plugins path /plugin-frame.html
 	header @plugins Content-Security-Policy "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:; frame-ancestors 'self'"
 	@page not path /engine-worker.js /plugin-frame.html
-	header @page Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; font-src 'self' data:; connect-src 'self' https: data:; worker-src 'self' blob:; frame-src 'self' https://docs.google.com; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	header @page Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; font-src 'self' data:; connect-src 'self' https: data:; media-src 'self' blob:; worker-src 'self' blob:; frame-src 'self' https://docs.google.com; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 ```
 
 **No `X-Frame-Options: DENY`** may be sent with `/plugin-frame.html`, by these
@@ -1501,6 +1514,7 @@ answers with the shell.
 | `img-src`         | `'self' blob: data: https:` | Covers, pages and icons from the in-tab server; pictures handed over as blobs; small pictures inlined; and catalogues' pictures drawn straight from their hosts: AniList's covers on the links screen (`src/routes/links/+page.svelte`, `coverUrl`), and TMDB's backdrop on a film's stage once a TMDB key is set. Not a list, for `connect-src`'s reason: it would miss the next catalogue; a picture runs no script. |
 | `font-src`        | `'self' data:`              | Plex from the app; the build inlines IBM Plex Sans JP's subsets into the stylesheet as `data:` fonts.                                                                                                                                                                                                                                                                                                                  |
 | `connect-src`     | `'self' https: data:`       | The server worker reads another site straight from the browser when no fetcher answers ("Other sites", `web/site-fetch.js`): any repository, a catalogue (AniList), Google Drive, Dropbox, OneDrive and their download addresses. It cannot be a list. It also fetches `data:` addresses.                                                                                                                              |
+| `media-src`       | `'self' blob:`              | An episode. Its video, sound and subtitles all come from the in-tab server, never from a host; hls.js plays a playlist by attaching a `blob:` the page made.                                                                                                                                                                                                                                                           |
 | `worker-src`      | `'self' blob:`              | The service worker, the server worker and the engine worker; `boot.js` asks whether module workers are understood with an empty `blob:` worker. Without `blob:` the start still works (the browser reads the option before it refuses), but Chromium refuses and logs it on every start, which would bury real refusals while the policy is report-only.                                                               |
 | `frame-src`       | `'self'`                    | The box novel plugins run in (`/plugin-frame.html`), which has a policy of its own.                                                                                                                                                                                                                                                                                                                                    |
 |                   | `https://docs.google.com`   | Google's picker draws in its frame.                                                                                                                                                                                                                                                                                                                                                                                    |
@@ -1597,7 +1611,7 @@ added by reading what the screens draw, with a sweep of every `<img>`,
 (`src/routes`, `src/lib/components`): only `/links`' covers and the film
 stage's TMDB backdrop come straight from another host; OPDS covers, a move's
 candidates, pages and thumbnails go through `/api/…`, and the player's
-pictures wait for video (below). `web/tests/csp.e2e.ts` draws a picture from
+pictures go through the in-tab server too. `web/tests/csp.e2e.ts` draws a picture from
 each of the two hosts under the policy.
 
 **Not measured here**, and so the first thing to read in the reports once the
@@ -1610,12 +1624,6 @@ the policy allows whatever their host). `web/tests/new-build.e2e.ts` serves
 its own two builds and runs without a policy.
 
 **What it does not cover:**
-
-- **Video.** When anime reaches the web edition (card c1282), the player
-  needs `media-src 'self' blob:` (hls.js attaches a `blob:` MediaSource) and
-  the hosters' `https:` sources, and its thumbnails and stills are pictures
-  from those hosts. Today `media-src` falls back to `default-src 'self'`;
-  that card changes the policy with the player.
 
 - **`'unsafe-inline'` scripts.** The shell's inline scripts could become
   files, or the build could write their hashes where the host reads them;
@@ -1971,7 +1979,7 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   per failure, her line on each real failure, not before the reveal nor on a
   later visit nor under 520 px tall, both themes and the ribbon, and that she
   is in the served `index.html` and not in `boot.js`), and a write
-  lost in a takeover. `web/tests/csp.e2e.ts` runs the build under its Content-Security-Policy, from a host of its own (`web/tests/csp-server.ts`): the start, a write and a reload with nothing refused, the three policies on what ran, the script sandbox under the engine worker's policy and refused under the page's, the plugin box under its own on a later visit, and this document quoting the three ("The Content-Security-Policy"). `web/tests/novels.e2e.ts` runs novel plugins, a hostile one among them, with no policy from the host and under these ([`NOVELS.md`](NOVELS.md), "Its tests"). `web/tests/folder.e2e.ts` reads a folder of the reader's own
+  lost in a takeover. `web/tests/csp.e2e.ts` runs the build under its Content-Security-Policy, from a host of its own (`web/tests/csp-server.ts`): the start, a write and a reload with nothing refused, the three policies on what ran, the script sandbox under the engine worker's policy and refused under the page's, the plugin box under its own on a later visit, an HLS episode playing, and this document quoting the three ("The Content-Security-Policy"). `web/tests/novels.e2e.ts` runs novel plugins, a hostile one among them, with no policy from the host and under these ([`NOVELS.md`](NOVELS.md), "Its tests"). `web/tests/anime.e2e.ts` plays an episode, HLS and MP4, from a source and an engine stood in for ([`ANIME.md`](ANIME.md), "In a tab and on THIS PHONE"). `web/tests/folder.e2e.ts` reads a folder of the reader's own
   ([`WEB-FOLDER.md`](WEB-FOLDER.md), "Testing"), `web/tests/import.e2e.ts`
   imports a Mihon backup ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "In the web
   edition"), `web/tests/duplicates.e2e.ts` finds the same book twice in a picked

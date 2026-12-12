@@ -9,7 +9,7 @@
  * run under it with nothing reported; the script sandbox's `data:` worker
  * still runs a script under the engine worker's policy, with an opaque
  * origin, and is refused under the page's; the novel plugins' box opens under
- * its own and compiles a script; and the document quotes the three policies the
+ * its own and compiles a script; an HLS episode plays; and the document quotes the three policies the
  * test sends. What a plugin can't do in that box is novels.e2e.ts', run under
  * these policies and without any. Chromium and Firefox, as every web spec.
  *
@@ -31,6 +31,8 @@ import {
 	type CspReport,
 	type CspServer
 } from './csp-server';
+import { fetcherBrowser } from './extension';
+import { animeEngine, animeRepo, inATab, installAnime, playFirst, playsFrom } from './video/world';
 
 let host: CspServer;
 test.beforeAll(async () => {
@@ -294,6 +296,28 @@ test('a catalogue’s pictures drawn straight from its host are not refused', as
 		'https://image.tmdb.org/t/p/w1280/invented.png 1'
 	]);
 	expect(await settledRefusals(page, before, browserName)).toEqual({ page: [], reports: [] });
+});
+
+test('an HLS episode plays: the player attaches a blob: of its own', async ({ browserName }) => {
+	test.setTimeout(300_000);
+	const repo = await animeRepo();
+	const browser = await fetcherBrowser(host.base, 'csp-anime', browserName);
+	try {
+		await inATab(browser.context, animeEngine());
+		const { page } = browser;
+		page.setDefaultTimeout(60_000);
+		await installAnime(page, repo.address);
+		const before = host.reports.length;
+		await watchViolations(page);
+		await playFirst(page, 'hls');
+		await playsFrom(page, 0);
+		expect(await page.locator('video').evaluate((v: HTMLVideoElement) => v.src)).toMatch(/^blob:/);
+		expect(await settledRefusals(page, before, browserName)).toEqual({ page: [], reports: [] });
+	} finally {
+		if (test.info().status !== test.info().expectedStatus) console.log(browser.report());
+		await browser.close();
+		repo.close();
+	}
 });
 
 test('the document quotes the policies tsundoku.lt is to send', () => {
