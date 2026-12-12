@@ -350,11 +350,16 @@ to package an app for a runtime; this one uses only the builder's public calls
 | `_app/`                           | the client, exactly as the self-hosted build has it                                     |
 | `service-worker.js`               | the app's own service worker, built with `__WEB_EDITION__`                              |
 | `boot.js`                         | starts a tab: the service worker, the lead, the server                                  |
+| `plugin-frame.html`               | the box a novel plugin's worker is made in, as it is in `web/`                          |
 | `server/worker.js` and its chunks | SvelteKit's `Server` and all server code, bundled and minified                          |
 | `server/files.json`               | the shell, `boot.js` and the server's files, for the offline copy                       |
 
 `yarn run serve:web` serves it locally at `http://localhost:42160/` (port 42160
 is the web edition's on the workstation).
+
+What a novel plugin runs on (`web/plugin-worker.js` and its libraries, 480 KB) is
+bundled apart into one text, which the server worker imports as a chunk of its
+own when the first plugin is asked, so a start doesn't load it.
 
 The web build differs from the self-hosted one in `vite.config.ts` only, never
 by `if (web)` in a screen:
@@ -453,14 +458,18 @@ TypeScript. Each part is checked against the real thing in
   `toFile` (a poster), and `metadata` and `extract`, which nothing asks for. The
   settings calls are accepted.
 
-- **`node:zlib` → `web/zlib.js`**, two calls in Node's callback form:
+- **`node:zlib` → `web/zlib.js`**, four calls. Two read, in Node's callback form:
   `inflateRaw`, a CBZ's or an EPUB's deflated member (`src/lib/server/zip.ts`),
   and `gunzip`, a Mihon backup (`src/lib/server/import/mihon.ts`). Both run on
   the browser's own `DecompressionStream`, held to Node's `maxOutputLength`:
   they stop with Node's `ERR_BUFFER_TOO_LARGE` as soon as the output passes it.
   A browser inflates only asynchronously, so the server code does in every
-  edition. Every other name (`gunzipSync`, `gzipSync`, …) stays a stub.
-  `tests/web/zlib.spec.ts`.
+  edition. Two write a zip (`zip-write.ts`; a novel's chapter read online is made
+  a book in memory): `crc32`, and `deflateRawSync`, which packs nothing. It
+  writes the format's stored blocks, since a browser deflates only
+  asynchronously, its caller is synchronous, and the book is kept for ten
+  minutes. Every other name (`gunzipSync`, `gzipSync`, …) stays a stub.
+  `tests/web/zlib.spec.ts` holds each to Node's.
 - **`node:stream` → `web/stream.js`**, `Readable.toWeb` alone, which hands back
   the web stream the web edition's `createReadStream` already made (a page
   image's route); everything else about `Readable` still throws.
@@ -1089,6 +1098,10 @@ cookies. So the server worker's `fetch` (`web/site-fetch.js`) sends:
   files does) still answers, and one that does not fails as a network error,
   as a computer with no network would.
 
+**A novel plugin's requests take another door**, `fetchForPlugin` in the same
+file: never this origin or the engine's, never a private address, and never the
+browser's own fetch ([`NOVELS.md`](NOVELS.md), "Its requests").
+
 The tab keeps one connection to the fetcher for the engine and these
 requests together (`fetcherConnection`). Finding the fetcher is a question
 with a time limit (`connectFetcher`, `src/lib/web/fetcher-client.ts`), because
@@ -1195,7 +1208,13 @@ the leading tab (web/engine-start.js) → the fetcher extension → the site
   engine that is down does for the self-hosted app, so its screens say what
   they already say; starting holds a call (up to two minutes) until the engine
   is ready, so a source's page fills in rather than failing in the first
-  seconds. `<html data-web-engine>` carries the state.
+  seconds. The server worker holds calls the same way until the tab's first word
+  on the engine. The app's questions about the engine itself (`/challenges`,
+  `/capabilities`, `/webview`) are not held: they fail at once while it starts,
+  so BROWSE draws without it. `<html data-web-engine>` carries the state in the
+  tab that leads, and every tab knows it (`engineBoard`,
+  `src/lib/web/engine-state.ts`, over a BroadcastChannel):
+  [`BROWSE.md`](BROWSE.md), "While the engine starts".
 - **When it starts.** The leading tab starts it once its server is up and a
   fetcher answers (the owner's choice, 2026-11-25: without a fetcher it could
   reach no site). A tab without one tries again when it is focused, so a fetcher
@@ -1289,7 +1308,8 @@ Open, each for the card that needs it:
   statistics come from `OffscreenCanvas` (`web/sharp.js`); what else sharp does
   (crop borders, a highlight's copy of the page) still throws.
 - **Processes.** `child_process` (ffmpeg, OCR, starting the engine) has no
-  browser equivalent; the engine runs in the tab, and the rest are later
+  browser equivalent; the engine and the novel plugins run in the tab
+  ([`NOVELS.md`](NOVELS.md), "The browser host"), and the rest are later
   decisions.
 - **Background jobs** started by `init` in `hooks.server.ts` (the relations and
   TMDB fills) run in the tab and need the network above.
@@ -1315,10 +1335,10 @@ What the web build does not do yet, each with its card:
   folder of the reader's own is read ([`WEB-FOLDER.md`](WEB-FOLDER.md)), and so
   are the reader's Google Drive, Dropbox and OneDrive
   ([`WEB-CLOUD.md`](WEB-CLOUD.md)).
-- **Novels, anime and the text reader** reach Node-only code (a child process,
-  ffmpeg) and should say so politely (c1151).
-- **The engine-starting states** and recent answers shown while it starts
-  (c1150). The engine not answering says where it runs, `IN THIS TAB`
+- **Watching an episode**: it says it is in the self-hosted app
+  ([`BROWSE.md`](BROWSE.md), "What the web edition can't do yet"). A novel reads,
+  from a source and from the reader's own EPUB.
+- **The last strings.** The engine not answering says where it runs, `IN THIS TAB`
   (`engineDownLine`, `src/lib/waiting.ts`; c1152); about 50 other strings
   that name the workstation still need a sentence each (c1155).
 - **Speed.** About 5 s of Java for each page of a site an extension parses
@@ -1591,7 +1611,7 @@ its own two builds and runs without a policy.
 
 **What it does not cover:**
 
-- **Video.** When anime reaches the web edition (card c1151), the player
+- **Video.** When anime reaches the web edition (card c1282), the player
   needs `media-src 'self' blob:` (hls.js attaches a `blob:` MediaSource) and
   the hosters' `https:` sources, and its thumbnails and stills are pictures
   from those hosts. Today `media-src` falls back to `default-src 'self'`;
@@ -1951,7 +1971,7 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   per failure, her line on each real failure, not before the reveal nor on a
   later visit nor under 520 px tall, both themes and the ribbon, and that she
   is in the served `index.html` and not in `boot.js`), and a write
-  lost in a takeover. `web/tests/csp.e2e.ts` runs the build under its Content-Security-Policy, from a host of its own (`web/tests/csp-server.ts`): the start, a write and a reload with nothing refused, both policies on what ran, the script sandbox under the engine worker's policy and refused under the page's, and this document quoting both ("The Content-Security-Policy"). `web/tests/folder.e2e.ts` reads a folder of the reader's own
+  lost in a takeover. `web/tests/csp.e2e.ts` runs the build under its Content-Security-Policy, from a host of its own (`web/tests/csp-server.ts`): the start, a write and a reload with nothing refused, the three policies on what ran, the script sandbox under the engine worker's policy and refused under the page's, the plugin box under its own on a later visit, and this document quoting the three ("The Content-Security-Policy"). `web/tests/novels.e2e.ts` runs novel plugins, a hostile one among them, with no policy from the host and under these ([`NOVELS.md`](NOVELS.md), "Its tests"). `web/tests/folder.e2e.ts` reads a folder of the reader's own
   ([`WEB-FOLDER.md`](WEB-FOLDER.md), "Testing"), `web/tests/import.e2e.ts`
   imports a Mihon backup ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "In the web
   edition"), `web/tests/duplicates.e2e.ts` finds the same book twice in a picked

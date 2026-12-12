@@ -820,19 +820,13 @@ these. [`WEB-EDITION.md`](WEB-EDITION.md), "Where tsundoku meets a refusal".
 ### What the web edition can't do yet
 
 Both editions whose server runs in a browser (the tab and the Android app)
-lack three things the self-hosted app has. Each is said where it would have
+lack two things the self-hosted app has. Each is said where it would have
 been, in one quiet row (`NotYet`, `src/lib/components/web/NotYet.svelte`,
 handoff `web-edition-states`): a dim label, the line, and the link
 `IN THE SELF-HOSTED APP ↗` (`SELF-HOSTED ↗` where the row is narrow). It is a
 fact, not an error. Each kind's condition is in its own screen, so one can go
 without the others.
 
-- **Novels from a source.** An LNReader plugin runs in a child process. NOVELS
-  in AVAILABLE has the row above its list and the link in place of INSTALL,
-  since an install would keep a plugin that can't load. One already installed
-  is listed under INSTALLED with no FAILED TO LOAD, TRY AGAIN or UPDATE;
-  REMOVE… stays. Its page has the row in place of the list, and its preview
-  in place of everything: the source is not asked.
 - **Watching an episode.** An anime source is browsed and added as any other,
   with the row above its list and on its preview. An episode opens on the row
   in the player's place (`src/routes/read/[entry]/+page.svelte`). The player
@@ -848,8 +842,12 @@ without the others.
   DOWNLOADS has the row above whatever an older build queued, so that can still
   be emptied.
 
-A novel of the reader's own, an EPUB in a picked folder, is read: the text
-reader needs nothing of Node's. `web/tests/not-yet.e2e.ts` holds a case per kind.
+**Novels work in both**, from a source (an LNReader plugin runs in a browser
+worker: [`NOVELS.md`](NOVELS.md), "The browser host") and from a picked folder's
+EPUB. Two things are said there that the self-hosted app never says: a tab with
+no fetcher needs one for any novel source, and a site's browser check is passed
+by the reader, not by a solver. `web/tests/not-yet.e2e.ts` holds a case per kind
+that is missing, and `web/tests/novels.e2e.ts` the novels.
 
 ## A site's check
 
