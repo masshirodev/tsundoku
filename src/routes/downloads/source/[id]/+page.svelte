@@ -268,17 +268,10 @@
 					</div>
 
 					{#if __WEB_EDITION__}
-						{#if anime}
-							<NotYet
-								label="ANIME"
-								line="WATCHING EPISODES"
-								sub="ADDING IT STILL WORKS · EPISODES DON'T PLAY HERE"
-							/>
-						{/if}
 						<NotYet
 							label="DOWNLOAD"
 							line="DOWNLOADING TO THIS DEVICE"
-							sub={anime ? 'NOTHING IS KEPT HERE' : 'READ ONLINE ABOVE · NOTHING IS KEPT HERE'}
+							sub="{anime ? 'WATCH' : 'READ'} ONLINE ABOVE · NOTHING IS KEPT HERE"
 						/>
 					{:else}
 						{@render downloadRow()}

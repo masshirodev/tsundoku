@@ -1,0 +1,329 @@
+/**
+ * An episode played online in the web edition (doc/ANIME.md, "In a tab and on
+ * THIS PHONE"), where no program can be started and every hop holds an answer
+ * whole: HLS through hls.js and a plain MP4, from a source that does not exist
+ * (web/tests/video/world.ts says how its engine is like the real one, and how
+ * it is not). Each plays, seeks ahead and back, draws its subtitles, and goes
+ * on from its place after a reload; then what a player meets when hosts turn it
+ * away, what the edition leaves out, and the bytes, counted.
+ *
+ * The same walk runs once as the phone app sees it, its bridge stood in for.
+ *
+ * It needs the development fetcher (`yarn run build:fetcher --dev`), for the
+ * repository, and no engine jar.
+ */
+import { createHash } from 'node:crypto';
+import { expect, test, type Page } from '@playwright/test';
+import { VIDEO_SLICE } from '../engine-port.js';
+import { fetcherBrowser } from './extension';
+import {
+	MP4_BYTES,
+	SEGMENT_BYTES,
+	animeEngine,
+	animeRepo,
+	clock,
+	inATab,
+	inTheApp,
+	installAnime,
+	playFirst,
+	playsFrom,
+	up,
+	type AnimeEngine,
+	type Show
+} from './video/world';
+
+test.setTimeout(300_000);
+
+type World = { page: Page; engine: AnimeEngine };
+/** A browser with the source installed, and whatever goes wrong printed. */
+async function world(
+	{ baseURL, browserName }: { baseURL: string | undefined; browserName: string },
+	name: string,
+	run: (w: World) => Promise<void>
+) {
+	const repo = await animeRepo();
+	const engine = animeEngine();
+	const browser = await fetcherBrowser(baseURL, `anime-${name}`, browserName);
+	try {
+		await inATab(browser.context, engine);
+		const { page } = browser;
+		page.setDefaultTimeout(60_000);
+		await installAnime(page, repo.address);
+		await run({ page, engine });
+	} catch (e) {
+		console.log(browser.report());
+		console.log(JSON.stringify(engine.videos.slice(-40)));
+		throw e;
+	} finally {
+		await browser.close();
+		repo.close();
+	}
+}
+
+/** The controls drawn, as a mouse over the picture draws them. */
+async function wake(page: Page) {
+	await page.mouse.move(300, 250);
+	await page.mouse.move(310, 255);
+}
+
+/** The bar, pressed at a part of its length, as a seek is made with a mouse. */
+async function seekTo(page: Page, part: number) {
+	await wake(page);
+	const bar = page.locator('.track[role="slider"]:visible');
+	const box = (await bar.boundingBox())!;
+	await page.mouse.click(box.x + box.width * part, box.y + box.height / 2);
+}
+
+/** The place saved after 15 s of playing, once the server has it: the first is at the start. */
+const isSave = (e: { kind: string; durationMs: number }) =>
+	e.kind === 'page' && e.durationMs > 10_000;
+const saves = (page: Page) =>
+	page.waitForResponse(
+		(r) => r.url().endsWith('/api/reading') && isSave(r.request().postDataJSON()) && r.ok(),
+		{ timeout: 90_000 }
+	);
+
+/** Plays, seeks both ways, reads its subtitles, and goes on from its place after a reload. */
+async function walk({ page, engine }: World, show: Show, { app = false } = {}) {
+	const saved = saves(page);
+	await playFirst(page, show);
+	await playsFrom(page, 0);
+	const subs = page.locator('.subs');
+	await expect(subs).toHaveText('Line 1');
+
+	// Ahead, past anything fetched by now, and back.
+	await seekTo(page, 0.6);
+	await playsFrom(page, 35.5);
+	await expect(subs).toHaveText('Line 4');
+	await seekTo(page, 0.04);
+	await playsFrom(page, 2);
+	await expect(subs).toHaveText('Line 1');
+	await saved;
+	// Not near the end: an episode flows into the next, which would be asked for.
+	await seekTo(page, 0.45);
+	await playsFrom(page, 26.5);
+
+	// The tab starts all over, its server's tokens and its engine's forgotten
+	// with it. The place is the one it was left at, seconds after the last save.
+	const at = await clock(page);
+	const before = engine.videos.length;
+	let start = () => {};
+	if (!app) engine.starting = new Promise((ok) => (start = ok));
+	await page.reload();
+	if (!app) {
+		// The videos are held while the engine starts, and the player says it is
+		// looking; that ends in the picture.
+		await expect(page.locator('.player')).toContainText('FINDING THE VIDEO', { timeout: 60_000 });
+		start();
+	}
+	await playsFrom(page, at - 1.5);
+	expect(engine.videos.length).toBeGreaterThan(before);
+	// No token of the old engine's was asked for, and only this episode's videos
+	// ever were: none for another's picture, none for the season's fingerprints.
+	expect(engine.videos.filter((v) => v.status === 404)).toEqual([]);
+	expect(new Set(engine.resolved)).toEqual(new Set([`/ep/${show}/1`]));
+}
+
+/** The most a `/video/` call was answered with: every hop holds it whole. */
+const largest = (engine: AnimeEngine) => Math.max(...engine.videos.map((v) => v.bytes));
+const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+
+test('an HLS episode plays, seeks, draws its subtitles and goes on after a reload', async ({
+	baseURL,
+	browserName
+}) =>
+	world({ baseURL, browserName }, 'hls', async (w) => {
+		await walk(w, 'hls');
+		const { page, engine } = w;
+		expect(largest(engine)).toBe(VIDEO_SLICE);
+
+		// A segment longer than two slices, asked for as hls.js does: every byte,
+		// and a 200 that says it is all of it.
+		const got = await page.evaluate(async () => {
+			const entry = location.pathname.split('/')[2];
+			const list = await (await fetch(`/api/anime/episode/${entry}/videos`)).json();
+			const playlist = await (await fetch(list.servers[0].qualities[0].src)).text();
+			const segment = playlist.split('\n').find((l) => l && !l.startsWith('#'))!;
+			const res = await fetch(segment);
+			const bytes = await res.arrayBuffer();
+			const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+			return {
+				status: res.status,
+				length: bytes.byteLength,
+				hash: [...hash].map((b) => b.toString(16).padStart(2, '0')).join('')
+			};
+		});
+		expect(got).toEqual({
+			status: 200,
+			length: SEGMENT_BYTES,
+			hash: sha(engine.host('/hls/360/0.m4s'))
+		});
+
+		// A pointer resting on the bar shows its time and fetches no second
+		// picture: the lowest quality, which nothing has asked for yet.
+		await wake(page);
+		const bar = (await page.locator('.track[role="slider"]:visible').boundingBox())!;
+		await page.mouse.move(bar.x + bar.width * 0.8, bar.y + bar.height / 2);
+		await page.mouse.move(bar.x + bar.width * 0.9, bar.y + bar.height / 2);
+		await expect(page.locator('.tip:visible')).toContainText('0:54');
+		await page.waitForTimeout(1500);
+		expect(engine.videos.filter((v) => v.url.includes('180'))).toEqual([]);
+
+		// The sheet: each server, and the qualities of the one playing.
+		await seekTo(page, 0.2);
+		await playsFrom(page, 11.5);
+		await wake(page);
+		await page.locator('.cells .cell.grow').click();
+		const sheet = page.locator('.sheet');
+		await expect(sheet.locator('.li')).toHaveCount(2);
+		await expect(sheet.locator('.li').first()).toContainText('LANTERN');
+		await expect(sheet.locator('.li').nth(1)).toContainText('HARBOUR');
+		const at = await clock(page);
+		const asked = engine.videos.length;
+		await sheet.getByRole('button', { name: '360P', exact: true }).click();
+		// The lower one is read by byte ranges of one file.
+		await expect
+			.poll(() => engine.videos.slice(asked).map((v) => new URL(v.url).pathname))
+			.toContain('/hls/hls-180.mp4');
+		await playsFrom(page, at, 15);
+	}));
+
+test('an MP4 episode plays, seeks, draws its subtitles and goes on after a reload', async ({
+	baseURL,
+	browserName
+}) =>
+	world({ baseURL, browserName }, 'mp4', async (w) => {
+		const { page, engine } = w;
+		await playFirst(page, 'mp4');
+		await playsFrom(page, 0);
+		// A few seconds in, nothing like the whole file was asked for, and no
+		// answer was longer than a slice of it.
+		const asked = engine.videos.filter((v) => v.url.endsWith('.mp4'));
+		expect(largest(engine)).toBe(VIDEO_SLICE);
+		expect(asked.reduce((sum, v) => sum + v.bytes, 0)).toBeLessThan(MP4_BYTES / 2);
+		await page.goto('/');
+		await up(page);
+		await walk(w, 'mp4');
+		expect(largest(engine)).toBe(VIDEO_SLICE);
+	}));
+
+test('SETTINGS’ QUALITY is the one asked for, and what needs ffmpeg says where it is', async ({
+	baseURL,
+	browserName
+}) =>
+	world({ baseURL, browserName }, 'quality', async ({ page, engine }) => {
+		await page.goto('/settings?section=watching');
+		const low = page
+			.getByRole('region', { name: 'WATCHING' })
+			.getByRole('button', { name: '360P' });
+		await low.click();
+		await expect(low).toHaveAttribute('aria-pressed', 'true');
+		await playFirst(page, 'hls');
+		await playsFrom(page, 0);
+		// The better one's playlist is read for the episode's length (AniSkip
+		// wants it), and none of its picture.
+		const asked = engine.videos.map((v) => new URL(v.url).pathname);
+		expect(asked).toContain('/hls/hls-180.mp4');
+		expect(asked.filter((p) => p.startsWith('/hls/360/'))).toEqual([]);
+
+		await wake(page);
+		const mark = page.getByRole('button', { name: 'Mark in: SELF-HOSTED ONLY' });
+		await expect(mark.locator('visible=true')).toHaveAttribute('aria-disabled', 'true');
+		// I marks nothing, so there is no range for O and ENTER.
+		await page.keyboard.press('i');
+		await page.keyboard.press('o');
+		await page.keyboard.press('Enter');
+		await expect(page.getByRole('button', { name: /^Mark in at/ })).toHaveCount(0);
+		await expect(page.getByText(/WASN'T MADE/)).toHaveCount(0);
+		// The server still answers for the clips it has none of.
+		expect(
+			await page.evaluate(async () => {
+				const entry = location.pathname.split('/')[2];
+				const r = await fetch(`/api/highlights/clips?entry=${entry}`);
+				return [r.status, await r.json()];
+			})
+		).toEqual([200, []]);
+
+		// On a phone held upright it is a third of a 360 px row: one line, whole.
+		await page.setViewportSize({ width: 360, height: 780 });
+		const cell = page.locator('.pmarks button').first();
+		await expect(cell).toHaveText('SELF-HOSTED ONLY');
+		expect(
+			await cell.evaluate((el) => {
+				const range = document.createRange();
+				range.selectNodeContents(el);
+				const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
+				return [lines.size, el.scrollWidth <= el.clientWidth];
+			})
+		).toEqual([1, true]);
+	}));
+
+test('hosts that turn the video away are named, and the last one ends at NO SERVER', async ({
+	baseURL,
+	browserName
+}) =>
+	world({ baseURL, browserName }, 'refused', async ({ page, engine }) => {
+		await playFirst(page, 'refused');
+		const notice = page.locator('.panel.servers');
+		await expect(notice).toContainText('STOPPED SENDING');
+		const middle = page.locator('.player .imid');
+		await expect(middle).toContainText('NO SERVER ANSWERED');
+		await expect(middle.locator('.prose')).toContainText(
+			'none of them sent video: 1 was refused by its host, 1 has a host over its limit and 1 sent'
+		);
+		// Each of the three was tried, and the list asked afresh once.
+		const tried = new Set(engine.videos.map((v) => new URL(v.url).pathname));
+		expect(tried).toEqual(new Set(['/refused.mp4', '/limit.m3u8', '/page.mp4']));
+		expect(engine.resolved).toEqual(['/ep/refused/1', '/ep/refused/1']);
+	}));
+
+test('a host that ignores Range is played from the whole it sends, asked for once', async ({
+	baseURL,
+	browserName
+}) =>
+	world({ baseURL, browserName }, 'whole', async ({ page, engine }) => {
+		await playFirst(page, 'whole');
+		await playsFrom(page, 0);
+		const whole = engine.videos.filter((v) => v.url.endsWith('/whole.mp4'));
+		expect(new Set(whole.map((v) => [v.status, v.bytes].join()))).toEqual(
+			new Set([`200,${engine.host('/whole.mp4').length}`])
+		);
+	}));
+
+test('a tab that plays on from another’s server asks afresh when that tab closes', async ({
+	baseURL,
+	browserName
+}) =>
+	world({ baseURL, browserName }, 'lead', async ({ page, engine }) => {
+		// This tab leads; another plays through it.
+		const other = await page.context().newPage();
+		other.setDefaultTimeout(60_000);
+		await playFirst(other, 'mp4');
+		await playsFrom(other, 0);
+		await page.close();
+		// The new leader's server and engine know none of the old addresses.
+		await up(other);
+		await seekTo(other, 0.7);
+		await playsFrom(other, 41.5);
+		expect(engine.resolved).toEqual(['/ep/mp4/1', '/ep/mp4/1']);
+	}));
+
+test.describe('as the phone app sees it', () => {
+	test.skip(({ browserName }) => browserName !== 'chromium', 'the app’s WebView is a Chromium');
+	test.use({ viewport: { width: 360, height: 780 }, isMobile: true, hasTouch: true });
+
+	for (const show of ['hls', 'mp4'] as const)
+		test(`an episode plays on THIS PHONE: ${show}`, async ({ context, page }) => {
+			const repo = await animeRepo();
+			const engine = animeEngine();
+			try {
+				await inTheApp(context, engine);
+				page.setDefaultTimeout(60_000);
+				await installAnime(page, repo.address);
+				await walk({ page, engine }, show, { app: true });
+				expect(largest(engine)).toBe(VIDEO_SLICE);
+			} finally {
+				repo.close();
+			}
+		});
+});

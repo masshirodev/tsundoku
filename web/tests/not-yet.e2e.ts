@@ -4,9 +4,10 @@
  * NotYetDownload and PhoneNotYet). A case per kind, so a kind that starts
  * working takes its own case with it:
  *
- * - an anime episode, where the player would be;
  * - downloading, at every door that would queue;
  * - and an EPUB of the reader's own, which is read: no state, its text.
+ *
+ * Watching an episode works, and is anime.e2e.ts'.
  *
  * The engine is a stand-in: the tab's `new Worker('/engine-worker.js')` is
  * answered here, with answers in the shapes tests/browse-setup.ts gives, so
@@ -15,14 +16,12 @@
  * development build (`yarn run build:fetcher --dev`). Titles are invented.
  */
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { createServer } from 'node:http';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { AddressInfo } from 'node:net';
 import sharp from 'sharp';
 import { decodeHead, encodeAnswer, fromBase64 } from '../engine-frame.js';
 import { sampleEpub } from '../../src/lib/server/pages/sample-epub';
-import { KEIYOUSHI, extensionRow, fetcherBrowser, installWebtoons, startRepo } from './extension';
+import { fetcherBrowser, installWebtoons, startRepo } from './extension';
 
 // Each worker's own, so one worker's clean-up never takes another's files. Made
 // again for each case: the clean-up runs after every case a worker is given.
@@ -123,122 +122,6 @@ async function standInEngine(
 
 const engineUp = (page: Page) =>
 	expect(page.locator('html')).toHaveAttribute('data-web-engine', 'ready', { timeout: 60_000 });
-
-async function listening(server: ReturnType<typeof createServer>): Promise<number> {
-	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-	return (server.address() as AddressInfo).port;
-}
-
-// ---- anime ------------------------------------------------------------------
-
-const ANIME_PKG = 'eu.kanade.tachiyomi.animeextension.en.lanternshows';
-const ANIME_SOURCE = {
-	id: '77',
-	name: 'Lantern Shows',
-	lang: 'en',
-	baseUrl: 'https://example.org'
-};
-
-/** An Aniyomi repository of one extension: its package name is what makes it anime. */
-async function animeRepo() {
-	const files: Record<string, string | Buffer> = {
-		'/repo.json': JSON.stringify({
-			meta: { name: 'Anime Repo', signingKeyFingerprint: KEIYOUSHI }
-		}),
-		'/index.min.json': JSON.stringify([
-			{
-				name: ANIME_SOURCE.name,
-				pkg: ANIME_PKG,
-				apk: 'shows.apk',
-				lang: 'en',
-				code: 2,
-				version: '14.2',
-				nsfw: 0,
-				sources: [ANIME_SOURCE]
-			}
-		]),
-		// Any APK the repository's key signed: the stand-in engine never reads it.
-		'/apk/shows.apk': readFileSync('tests/fixtures/apk/tachiyomi-all.webtoons-v1.6.2.apk')
-	};
-	const server = createServer((req, res) => {
-		const file = files[new URL(req.url ?? '/', 'http://x').pathname];
-		res.writeHead(file ? 200 : 404).end(file ?? '');
-	});
-	return {
-		address: `http://127.0.0.1:${await listening(server)}/index.min.json`,
-		close: () => void server.close()
-	};
-}
-
-const animeAnswers = (method: string): unknown =>
-	({
-		extensionInfo: { name: ANIME_SOURCE.name, versionName: '14.2', sources: [ANIME_SOURCE] },
-		supportLatestAnime: false,
-		filterSchemaAnime: [],
-		preferencesAnime: [],
-		getPopularAnime: {
-			animes: [{ url: '/show/comet', title: 'Paper Comet', status: 2 }],
-			hasNextPage: false
-		},
-		getDetailsAnime: { url: '/show/comet', title: 'Paper Comet', genre: 'Fantasy', status: 2 },
-		getEpisodeList: [
-			{ url: '/ep/2', name: 'Episode 2', episode_number: 2 },
-			{ url: '/ep/1', name: 'Episode 1', episode_number: 1 }
-		],
-		getVideoList: []
-	})[method];
-
-test('an anime source still browses; its episode says where it plays, and its source is asked for no video', async ({
-	baseURL,
-	browserName
-}) => {
-	test.setTimeout(300_000);
-	const repo = await animeRepo();
-	const browser = await fetcherBrowser(baseURL, 'not-yet-anime', browserName);
-	try {
-		const { page, context } = browser;
-		const asked = await standInEngine(context, animeAnswers);
-		await open(page, '/');
-		await engineUp(page);
-		await open(page, `/browse/extensions?tab=repos&add=${encodeURIComponent(repo.address)}`);
-		await page.getByRole('button', { name: 'ADD Anime Repo' }).click({ timeout: 60_000 });
-		await expect(extensionRow(page, 'Anime Repo')).toBeVisible();
-		await open(page, '/browse/extensions?tab=available&kind=anime');
-		const row = extensionRow(page, ANIME_SOURCE.name);
-		await row.getByRole('button', { name: 'INSTALL' }).click();
-		await expect(row).toContainText('INSTALLED ✓', { timeout: 60_000 });
-
-		// The source: the row, over a list that is still drawn.
-		await open(page, `/browse/${ANIME_SOURCE.id}`);
-		await says(page, 'anime', 'WATCHING EPISODES');
-		const tile = page.locator('a[href^="/downloads/source/"]', { hasText: 'Paper Comet' });
-		await expect(tile).toBeVisible({ timeout: 60_000 });
-
-		await tile.click();
-		await expect(page.getByRole('heading', { name: 'Paper Comet' })).toBeVisible();
-		await says(page, 'anime', 'WATCHING EPISODES');
-		await says(page, 'download', 'DOWNLOADING TO THIS DEVICE');
-
-		// The episode: the row in the player's place, and no server asked for.
-		await page.locator('.cta-go .cta').click();
-		await expect(page).toHaveURL(/\/read\/\d+/, { timeout: 60_000 });
-		await says(page, 'anime', 'WATCHING EPISODES');
-		await expect(page.getByRole('heading', { name: 'Paper Comet' })).toBeVisible();
-		await expect(page.locator('video')).toHaveCount(0);
-		// A whole load of the same address draws the same, and the link back is there.
-		await page.reload();
-		await booted(page);
-		await says(page, 'anime', 'WATCHING EPISODES');
-		expect(asked).toContain('getEpisodeList');
-		expect(asked).not.toContain('getVideoList');
-		await page.locator('a.back').click();
-		await expect(page).not.toHaveURL(/\/read\//);
-	} finally {
-		if (test.info().status !== test.info().expectedStatus) console.log(browser.report());
-		await browser.close();
-		repo.close();
-	}
-});
 
 // ---- downloading ------------------------------------------------------------
 

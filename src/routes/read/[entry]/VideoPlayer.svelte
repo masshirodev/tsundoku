@@ -29,6 +29,8 @@
 	import { playerCursorOn } from '$lib/reader/cursor';
 	import {
 		challengeScale,
+		clipReason,
+		hlsConfig,
 		bufferedTo,
 		cueAt,
 		deviceLang,
@@ -110,6 +112,8 @@
 	import { page } from '$app/state';
 	import { offline } from '$lib/offline.svelte';
 	import { keepEpisodesAhead } from '$lib/cache/device';
+	import { closeReading, flushPending, postReading } from '$lib/cache/pending';
+	import { refreshInBackground } from '$lib/refresh';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { tv } from '$lib/device.svelte';
 	import { fullscreen } from '$lib/reader/fullscreen.svelte';
@@ -755,12 +759,17 @@
 	// svelte-ignore state_referenced_locally
 	const clips = new ClipMarks(ep.id, data.clips ?? []);
 	$effect(() => {
-		clips.start();
+		// Nothing is ever on the way where no clip can be made.
+		if (!__WEB_EDITION__) clips.start();
 		return () => clips.stopPolling();
 	});
 	/** Where a clip can't be made, in the player's words; null when it can. */
 	const clipRefused = $derived(
-		data.incognito ? 'INCOGNITO' : !offline.online ? '○ NEEDS THE WORKSTATION' : null
+		clipReason({
+			ffmpeg: !__WEB_EDITION__,
+			incognito: data.incognito,
+			online: offline.online
+		})
 	);
 	const clipRange$ = $derived(clips.range(time));
 	const hasRange = $derived(!!clipRange$ && clipRange$.length > 0);
@@ -880,6 +889,15 @@
 		setTimeout(() => (resumedAt = null), RESUME_MS);
 	}
 
+	/**
+	 * The web edition's last visit kept what it was sending as it closed
+	 * (`send`), its place among it, and this page loaded before that was sent.
+	 * So it goes first, and the page is read again where there was any.
+	 */
+	async function sendKept() {
+		if (await flushPending()) await refreshInBackground();
+	}
+
 	async function start(fresh = false, at?: number, keepAtLeast: number | null = null) {
 		const got = await resolveVideos(fresh);
 		// Offline, whatever didn't come is an episode the device doesn't keep.
@@ -929,7 +947,8 @@
 		const open =
 			at === undefined
 				? openAt({
-						...ep,
+						// The place the last visit left may have come with `sendKept`.
+						...(__WEB_EDITION__ ? (data.episodes[index] ?? ep) : ep),
 						durationS: duration || ep.durationS,
 						endingAt: got.ending?.start ?? ep.endingAt
 					})
@@ -972,7 +991,7 @@
 		const { default: HlsClass } = await import('hls.js');
 		// A file a hoster links to plays as it is; HLS through hls.js, or the browser's own.
 		if (quality.kind === 'hls' && HlsClass.isSupported()) {
-			const h = new HlsClass({ startPosition: at, maxBufferLength: 60 });
+			const h = new HlsClass(hlsConfig(at, __WEB_EDITION__));
 			hls = h;
 			h.on(HlsClass.Events.ERROR, (_e, d) => {
 				if (d.fatal) fail();
@@ -1306,7 +1325,8 @@
 	 * page are not watching (WatchClock). A picture in a floating window is.
 	 */
 	const watch = new WatchClock();
-	async function send(kind: 'open' | 'page' | 'finish' | 'close') {
+	/** [leaving]: the page itself is going, not just the player. */
+	async function send(kind: 'open' | 'page' | 'finish' | 'close', leaving = false) {
 		if (data.incognito) return;
 		const durationMs = kind === 'open' ? 0 : watch.lap();
 		const body = JSON.stringify({
@@ -1318,6 +1338,14 @@
 			durationMs,
 			at: Date.now()
 		});
+		// The web edition's server goes with the tab, and Firefox sends what a
+		// closing page says past the service worker, so it is kept for the next
+		// start, as the readers keep theirs (src/lib/cache/pending.ts).
+		if (__WEB_EDITION__) {
+			if (leaving) closeReading(body, offline.online);
+			else await postReading(body);
+			return;
+		}
 		if (kind === 'close') {
 			navigator.sendBeacon?.(
 				resolve('/api/reading'),
@@ -1582,6 +1610,11 @@
 	function wantPreview(at: number) {
 		// The downloaded server (0) has a file: its sprite, or nothing to fetch.
 		if (sprite || !server || server.n === 0) return;
+		// In a tab the engine answers one call at a time, so every stop takes the
+		// place of the episode's own next slice: on a slow link the picture
+		// stalled for it (doc/ANIME.md, "In a tab and on THIS PHONE"). The phone
+		// app's engine answers several, and the same build in it keeps this.
+		if (__WEB_EDITION__ && !inApp) return;
 		const q = previewQuality(server.qualities);
 		if (!q) return;
 		clearTimeout(previewTimer);
@@ -2324,10 +2357,16 @@
 		mouse = matchMedia('(pointer: fine)').matches;
 		cursorOn = playerCursorOn();
 		pipable = canPip();
-		void start();
-		const close = () => opened && void send('close');
+		let gone = false;
+		if (__WEB_EDITION__)
+			void sendKept()
+				.catch(() => undefined)
+				.then(() => gone || start());
+		else void start();
+		const close = () => opened && void send('close', true);
 		addEventListener('pagehide', close);
 		return () => {
+			gone = true;
 			removeEventListener('pagehide', close);
 			// NEXT and leaving the page destroy the player: the picture comes back
 			// first, and the floating window goes with it rather than staying
