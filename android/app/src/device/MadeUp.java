@@ -139,7 +139,10 @@ public class MadeUp implements SourceFactory {
 			// An address with a fragment is one the engine hands out through its own
 			// proxy, so it is fetched by this source's client. As it is, it would go out
 			// to the internet or nowhere, and this site is on a loopback address.
-			for (String[] l : lines(response)) out.add(new Page(out.size(), "", getBaseUrl() + l[0] + "#page", null));
+			// Behind the check the address is as it is: the engine's proxy is then what
+			// a host whose check was passed gets, and the clearance with it.
+			String mark = under.equals("/checked") ? "" : "#page";
+			for (String[] l : lines(response)) out.add(new Page(out.size(), "", getBaseUrl() + l[0] + mark, null));
 			return out;
 		}
 

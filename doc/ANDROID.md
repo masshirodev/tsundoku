@@ -1225,6 +1225,88 @@ owns which fact). In the app:
 - **THIS PHONE's row in SERVERS** counts the files: the page says what its own
   storage holds, and the app adds them.
 
+### A site's browser check
+
+Some sites answer a stranger with a Cloudflare check. A computer's engine passes
+it through FlareSolverr; THIS PHONE opens it in a WebView of its own, as Mihon
+does ([`BROWSE.md`](BROWSE.md), "A site's check", has what the screens say).
+
+- **What is a check**: a 403 or 503 whose `Server` is Cloudflare's, the desktop
+  engine's rule. `CloudflareInterceptor` (the app's own, under `src/mobile`, in
+  place of the engine's, which passes every request through) sees it, has it
+  passed, and sends the request once more. A check after that is the site's
+  answer.
+- **First out of sight.** The page is put under the app's own, which covers it,
+  for 12 s: most checks pass by themselves. With the app put away it is nowhere at
+  all, at a phone's size.
+- **Then a person is asked**: the page comes over the app, with nothing of the
+  app's round it. It goes by itself once the site lets it in, BACK gives up, and
+  after five minutes it goes anyway. Turning the phone or putting the app away
+  leaves it there; the activity ending ends it.
+- **One a host.** The other requests that meet the check wait for it and use what
+  it earned (`Checks`). A call has two minutes, a check included; when it runs out
+  its source says so, the page stays, and the next try finds the site open. For
+  10 s after somebody gave up, the rest of the same page's requests are told no
+  without a page of their own, and so is a TRY AGAIN pressed that soon.
+- **A download never opens the page over another app.** Its source's chapters wait,
+  with no try spent, until the app is in front (`KeepQueue.needsCheck`); then one
+  of them asks. Given up with BACK, they wait for the next time the app is opened,
+  or for RESUME. DOWNLOADS shows them as QUEUED: it has no words for this wait.
+- **The name.** A clearance holds only for the User-Agent that earned it. The
+  server names a desktop browser with each call to the engine, and the app takes
+  that out (`LocalEngine.withoutUserAgent`), so a source with no name of its own
+  goes out by the WebView's. The check's page is opened under the name the refused
+  request had, and the retry goes out under it.
+- **The cookies** go to the engine's client for the host that set them
+  (`SiteCheck.cookies`): a domain is believed only when the host is under it and it
+  is no public suffix. A WebView that gives names and values alone has them kept
+  for the one host. `NativeFetch`, which fetches for the server and for novel
+  plugins, gets none. The engine's cookies are in memory, so a check is passed
+  again once the app has been ended.
+- **Pictures** of a host that let the WebView in go through the source's own
+  client (`NetworkHelper.hasSolvedClearance`, the app's own too), or they would be
+  asked for without the clearance.
+
+**What that page may not have.** It is a stranger's, run inside the app
+(`checkWebView`, the one place such a WebView is made):
+
+- No bridge: neither `TsundokuTV` nor `tsundokuNative` is added to it
+  (`CheckWebViewTest`), and the made-up check page finds neither.
+- No files, content addresses, new windows, permissions, downloads or dialogs, and
+  no third-party cookies.
+- **Not the pairing cookies.** Where the WebView has profiles (`MULTI_PROFILE`), the
+  page is in one of its own, with its own cookies and service workers. An older
+  WebView has one cookie jar for the whole app, the computers' sign-ins included,
+  and there `CheckRules` keeps the page away from them. They apply in both.
+- **`CheckRules`**: not a computer the app is paired with, by host; not this phone,
+  its network or a tailnet, by address or by what a name resolves to
+  (`PublicAddress`); not LOCAL or the app's own page. Asked of every navigation,
+  redirect and page start, and of every request the page or a frame of it makes.
+- **LOCAL can't be framed by it**: its pages say `X-Frame-Options: SAMEORIGIN`,
+  from the APK (`LocalSite`) and from its own server (`web/worker.js`).
+- **No service worker of its own** in a shared profile: its requests are asked of
+  nobody. `LocalHost` refuses a script to register from any host but LOCAL and the
+  paired computers.
+
+What it can still do, as any page in any browser can: have a picture of its own
+redirected to an address on the reader's network, since a WebView does not ask
+the app about a sub-request's redirects, and open a WebSocket there. It can't read
+the first's answer, and in a shared profile neither carries the pairing cookie,
+which is `SameSite=Lax`.
+
+**A WebView an extension makes itself is another matter, and there the pairing
+cookies are not out of reach.** It is the system's class, made by the extension:
+the app can't give it a profile, and it shares the app's cookie jar on every
+WebView version. Its code runs in the app's process with the app's rights, so it
+could read the jar without a WebView ([`ANDROID-EDITION.md`](ANDROID-EDITION.md),
+"Trust"). Moving the app's own WebView to another profile would leave LOCAL's
+library and every pairing behind. What would close it is the engine in an Android
+process of its own, with a WebView data directory of its own
+(`WebView.setDataDirectorySuffix`).
+
+The log tag is `TsundokuCheck`: each check, how it ended, which cookies were taken
+and for which host, what the page was refused; never a cookie's value.
+
 ### The app's own page
 
 The pairing page is served by `WebViewAssetLoader` at
@@ -1881,6 +1963,46 @@ for. `adb logcat -s TsundokuKeep TsundokuLocal` beside it.
 10. MORE › SERVERS: THIS PHONE's size counts the chapters. ON THIS PHONE's meter
     does too, and lists none of them; its REMOVE ALL leaves them.
 
+### A site's check on THIS PHONE
+
+**Seen on an emulator** (2026-12-12: Android 14, WebView 113, which has no
+profiles, so the rules alone kept the page in), with the made-up site of
+`android/app/src/device/`: 1 to 7 below. **Nobody has seen a real site's check
+passed this way, on a phone or anywhere, nor a WebView with profiles**: 8 to 13
+are for that. `adb logcat -s TsundokuCheck` beside it; `curl
+'http://127.0.0.1:8791/mode?is=…'` says what the made-up check asks for, and
+forgets every clearance.
+
+1. `alone`: open Made Up Check. Its list comes after a second or two with nothing
+   shown, and the log says `passed`. The site's own log says what the page saw:
+   `bridge=` and `cookies=` empty, `window=null`, `worker=refused`, and never
+   `REACHED FROM THE CHECK PAGE`.
+2. `tap`: open it again. After 12 s the check's page is over the app. Turn the
+   device, press HOME and come back: it is still there. Press its button: the list
+   comes, and the page is gone.
+3. `tap`, then BACK on the page: the source says DID NOT ANSWER with TRY AGAIN, which
+   after ten seconds asks again. BACK does the same after HOME and back.
+4. `leave`: the page tries to go to this machine's address. It stays where it is.
+5. Read a chapter of Made Up Check online: its pictures draw, and the site's log says
+   `cleared` beside each.
+6. Queue three chapters of it, `tap`, and press HOME at once. Nothing opens over the
+   launcher, and the log says `nobody`. Open the app: the page comes; press its
+   button, and the chapters land.
+7. Open Made Up WebView: its list is there, read by a script in a WebView the
+   extension made.
+8. A real source whose site has a check, on a phone: its list comes, with or without
+   the page shown. Note which, and how long.
+9. The log's `cf_clearance for …` line for that site names the site's own domain,
+   and another source's requests go on as before.
+10. With `Don't keep activities` on in the developer options: a check's page up, HOME,
+    and the app opened again. It opens as it should, and the source asks afresh.
+11. A check that asks to press and hold, or to choose pictures: it can be done in
+    the page, and the keyboard comes up if it has a field.
+12. A WebView with profiles (any phone's, updated): the log has no `this WebView has
+no profiles`, and 1 to 7 still hold.
+13. With a computer paired: pass a check, then open the computer. It is still
+    signed in.
+
 ### KEEP ON PHONE
 
 On a phone with the mobile APK built from this source, paired with a
@@ -2053,6 +2175,17 @@ has not got:
   numeric spelling of one and a name that leads there refused with nothing
   sent, an unmarked request reaching it as before, and a redirect's method and
   headers.
+
+- `SiteCheckTest` (phone only): what is a browser check; whose its cookies are (a
+  sibling host, a host under it, `notexample.org` for `example.org`, a domain that
+  isn't the site's and a public suffix, given to the rule by the test, since
+  OkHttp's list is one of Android's assets); where its page may go, by address and
+  by what a name leads to; the emulator's site being a debug build's alone; one
+  solve for every call that meets it, a call that runs out, somebody who gave up,
+  nobody there. No WebView in it.
+- `CheckWebViewTest` (phone only): read from the source, as `ListenerWiringTest` is:
+  no bridge on a check's WebView, its profile before anything else, what it is
+  refused.
 
 - `AddressTest`: a host and a scheme typed in capitals come back lower case,
   the same origin `intentOrigin` gives, and `originOf` holds on its own output.

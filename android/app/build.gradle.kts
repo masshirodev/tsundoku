@@ -207,7 +207,14 @@ fun CopySpec.engineSources() {
 	from(engineDir.resolve("AndroidCompat/src/main/java")) {
 		include("xyz/nulldev/androidcompat/webkit/WebViewIncidents.kt")
 	}
-	from(engineDir.resolve("android/src/main/kotlin"))
+	from(engineDir.resolve("android/src/main/kotlin")) {
+		// The app's own of each, under src/mobile: they pass a site's browser
+		// check in a WebView (doc/ANDROID.md, "A site's browser check").
+		exclude(
+			"eu/kanade/tachiyomi/network/NetworkHelper.kt",
+			"eu/kanade/tachiyomi/network/interceptor/CloudflareInterceptor.kt"
+		)
+	}
 }
 
 // Both copies belong to the phone flavour alone, one task per variant: AGP

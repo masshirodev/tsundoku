@@ -31,6 +31,15 @@ object LocalEngine {
 	/** One call, in the engine's frame, once it has started. Off the main thread: it can wait on a site. */
 	fun handle(app: Application, head: String, body: String): String {
 		startOf(app).apply { run() }.get()
-		return AndroidEngine.handle(head, body)
+		return AndroidEngine.handle(withoutUserAgent(head), body)
 	}
+
+	/**
+	 * A call's frame with no User-Agent. The server names a desktop browser with
+	 * each, and the engine takes that for the name a source with none of its own
+	 * goes out by. Here that is the WebView's: a site's browser check lets in
+	 * the browser that passed it, under the name it passed with.
+	 */
+	fun withoutUserAgent(head: String): String =
+		head.split('\n').filterIndexed { i, line -> i < 2 || !line.substringBefore(':').trim().equals("user-agent", true) }.joinToString("\n")
 }

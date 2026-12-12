@@ -148,6 +148,9 @@ class KeepQueue {
 
 		/** The engine has no copy of its extension: LOCAL has to send it ([localReady]). */
 		val needsApk get() = reason == REASON_APK
+
+		/** Its site wants a person to pass its browser check, and none has ([checksReady]). */
+		val needsCheck get() = reason == REASON_CHECK
 	}
 
 	/** What the queue does next. */
@@ -336,6 +339,31 @@ class KeepQueue {
 		item.nextAt = Long.MAX_VALUE
 	}
 
+	/**
+	 * The site of [item] has a browser check only a person can pass, and nobody
+	 * did: it waits for the app to be in front, with no try spent. So does every
+	 * other chapter of its source, or each would ask in turn.
+	 */
+	fun needsCheck(item: Queued) {
+		if (item !in queue) return
+		val source = item.plan.fetch?.stamp.orEmpty()
+		for (q in queue)
+			if (q === item || (q.origin == LOCAL && !q.failed && source.isNotEmpty() && q.plan.fetch?.stamp == source)) {
+				q.reason = REASON_CHECK
+				q.nextAt = Long.MAX_VALUE
+			}
+	}
+
+	/** Somebody is there to be asked: what waited for that goes on. Answers whether anything did. */
+	fun checksReady(): Boolean {
+		val waited = queue.filter { it.needsCheck }
+		for (q in waited) {
+			q.reason = null
+			q.nextAt = 0
+		}
+		return waited.isNotEmpty()
+	}
+
 	/** RETRY in LOCAL: these of its chapters go back in line, their tries fresh. */
 	fun retryLocal(ids: Collection<Long>) {
 		for (q in queue)
@@ -360,7 +388,7 @@ class KeepQueue {
 					.put("id", q.id)
 					.put("s", if (q.failed) "failed" else if (q === current) "copying" else "waiting")
 					.put("tries", q.tries)
-					.put("nextAt", if (q.needsApk) 0 else q.nextAt)
+					.put("nextAt", if (q.needsApk || q.needsCheck) 0 else q.nextAt)
 					.put("reason", q.reason ?: JSONObject.NULL)
 					.put("done", if (q === current) q.pagesDone else 0)
 					.put("pages", if (q === current) q.pages else 0)
@@ -401,7 +429,7 @@ class KeepQueue {
 		if (due.isEmpty()) {
 			val at = allowed.minOf { it.nextAt }
 			waiting = null
-			// Nothing left but what only LOCAL's page can help: no clock ends that.
+			// Nothing left but what only LOCAL's page or a person can help: no clock ends that.
 			return if (at == Long.MAX_VALUE) Decision.Wait(WAIT_LOCAL) else Decision.Wait(WAIT_RETRY, at)
 		}
 		val first = due.first()
@@ -798,13 +826,14 @@ class KeepQueue {
 		/** A failure's wait before its next try: not a band of its own. */
 		const val WAIT_RETRY = "retry"
 
-		/** What is left waits for LOCAL's page ([needsApk]). */
+		/** What is left waits for LOCAL's page ([needsApk]), or for the app to be in front ([needsCheck]). */
 		const val WAIT_LOCAL = "local"
 
 		const val REASON_OFFLINE = "offline"
 		const val REASON_GONE = "gone"
 		const val REASON_ERROR = "error"
 		const val REASON_APK = "apk"
+		const val REASON_CHECK = "check"
 
 		/** The waits between tries: 30 s, 2 min, 8 min; the fourth failure is final. */
 		val BACKOFF_MS = longArrayOf(30_000, 120_000, 480_000)

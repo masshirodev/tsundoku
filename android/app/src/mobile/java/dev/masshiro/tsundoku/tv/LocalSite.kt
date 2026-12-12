@@ -43,7 +43,11 @@ object LocalSite {
 		if (url.scheme != "https" || url.host != HOST) return null
 		val wanted = assetFor(url.path ?: "/")
 		val (name, stream) = open(assets, wanted) ?: open(assets, "web/index.html")!!
-		return WebResourceResponse(typeOf(name), null, 200, "OK", mapOf("Cache-Control" to "no-cache"), stream)
+		val headers = mutableMapOf("Cache-Control" to "no-cache")
+		// LOCAL frames its own pages (a plugin's) and nobody else does: a site's
+		// check is a stranger's page in the same app.
+		if (name.endsWith(".html")) headers["X-Frame-Options"] = "SAMEORIGIN"
+		return WebResourceResponse(typeOf(name), null, 200, "OK", headers, stream)
 	}
 
 	private fun open(assets: AssetManager, name: String?) =

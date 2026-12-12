@@ -72,7 +72,7 @@ the app's Kotlin side
 | The database     | SQLite (WebAssembly) on OPFS                    | the same, first; a native SQLite behind the bridge only if OPFS fails |
 | The engine       | tsundoku-engine in CheerpJ, in a worker         | a native engine in the app, speaking the same contract                |
 | The network      | the fetcher, a browser extension                | the app's own HTTP client; nothing to install                         |
-| Cloudflare       | the visitor passes the check in a tab of theirs | a real WebView, the way Mihon passes it                               |
+| Cloudflare       | the visitor passes the check in a tab of theirs | a real WebView, the way Mihon passes it ([`ANDROID.md`](ANDROID.md))  |
 | Downloaded files | a file each in the browser's storage, manga     | real files in the app's storage, fetched by the app, manga            |
 | CheerpJ credit   | a row in SETTINGS › 07 — BROWSE                 | not shown: no CheerpJ                                                 |
 
@@ -154,6 +154,9 @@ and can read its files, the library database included. That is Mihon's model
 too. On the desktop, the engine is a process of its own. Running extensions in
 a separate Android process (`android:process`) would keep that separation,
 but costs a second hop for every call. Decide this when the engine is built.
+It would also keep the computers' pairing cookies from an extension, which a
+WebView it makes shares today ([`ANDROID.md`](ANDROID.md), "A site's browser
+check").
 
 ## How the server knows it is LOCAL
 
@@ -339,8 +342,8 @@ failure until it was there):
 - **Two interceptors, found by their class names.** Extensions refuse a
   client without a `CloudflareInterceptor` and a `UserAgentInterceptor` in it
   ("… must be present in default client"). The spike's Cloudflare one passes
-  every request through; the real one solves a challenge in a WebView, as
-  Mihon's does.
+  every request through; the app's own now solves a challenge in a WebView, as
+  Mihon's does ([`ANDROID.md`](ANDROID.md), "A site's browser check").
 - **Mihon's User-Agent rule, not the desktop's.** The engine's interceptor
   puts the client's User-Agent over an extension's own, since tsundoku sends
   one with every call. On Android, MangaDex then answered 403. Mihon lets an
@@ -424,7 +427,10 @@ TRY AGAIN.
 
 **Not tried in the spike:** a source behind Cloudflare, image bytes through a
 source's own client (`/image/`), anime, a WebView extension, the engine's
-dispatch layer, and anything on a real phone.
+dispatch layer, and anything on a real phone. Since then, on an emulator and with
+a made-up extension and site (2026-12-12, c1286): a source behind a check, its
+pictures through its own client, and a source that reads its list in a WebView
+all work. A real site's check has not been tried.
 
 ## The order, after the spike
 

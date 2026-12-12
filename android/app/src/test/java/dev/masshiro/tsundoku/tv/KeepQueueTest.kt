@@ -483,6 +483,28 @@ class KeepQueueTest {
 	}
 
 	@Test
+	fun `a site's check nobody passed holds its whole source, with no try, until somebody is there`() {
+		val q = KeepQueue()
+		q.pick(zen, "ZEN", plan(item(1)), null, now)
+		q.local(listOf(7, 8, 9), listOf(mine(7), mine(8), mine(9, stamp = "two")))
+		q.needsCheck(q.queuedOf(KeepQueue.LOCAL, 0, 7)!!)
+		// Another source's goes on, and so does a computer's.
+		assertEquals(listOf("check", "check", null), listOf(7L, 8L, 9L).map { q.queuedOf(KeepQueue.LOCAL, 0, it)!!.reason })
+		q.copyNext()
+		q.fetched((q.next(KeepQueue.NET_WIFI, plenty, now) as Decision.Copy).item, mb)
+		assertEquals(Decision.Wait(KeepQueue.WAIT_LOCAL), q.next(KeepQueue.NET_WIFI, plenty, now))
+		val said = q.localJson(KeepQueue.NET_WIFI, null).getJSONArray("items").getJSONObject(0)
+		assertEquals("check", said.getString("reason"))
+		assertEquals("waiting", said.getString("s"))
+		assertEquals(0, said.getInt("tries"))
+		assertEquals(0, said.getInt("nextAt"))
+		val back = KeepQueue.fromJson(q.toJson())
+		assertTrue(back.checksReady())
+		assertFalse("once", back.checksReady())
+		assertEquals(7L, (back.next(KeepQueue.NET_WIFI, plenty, now) as Decision.Copy).item.id)
+	}
+
+	@Test
 	fun `REMOVE ALL, a hidden series and a sweep leave LOCAL's alone`() {
 		val q = KeepQueue()
 		q.localBytes = 5 * mb

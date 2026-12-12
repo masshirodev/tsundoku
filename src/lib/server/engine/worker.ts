@@ -870,7 +870,7 @@ type PhoneState = {
 		s: 'waiting' | 'copying' | 'failed';
 		tries: number;
 		nextAt: number;
-		reason: 'offline' | 'gone' | 'error' | 'apk' | null;
+		reason: 'offline' | 'gone' | 'error' | 'apk' | 'check' | null;
 		done: number;
 		pages: number;
 		/** What the call it holds was made for (`stampOf`). */
@@ -976,8 +976,18 @@ function placesOf(db: Database.Database): { id: number; path: string }[] {
 export const expectedFiles = (db: Database.Database): Map<string, number> =>
 	new Map(placesOf(db).map((p) => [p.path, p.id]));
 
-/** The app's word for a failure, as the queue keeps one. */
-const PHONE_FAILURE = { offline: 'down', gone: 'not-at-source', error: 'source', apk: '' } as const;
+/**
+ * The app's word for a failure, as the queue keeps one. `check` is no failure: the
+ * site wants a person to pass its browser check, and the app asks once it is in
+ * front (doc/ANDROID.md, "A site's browser check").
+ */
+const PHONE_FAILURE = {
+	offline: 'down',
+	gone: 'not-at-source',
+	error: 'source',
+	apk: '',
+	check: 'check'
+} as const;
 
 /**
  * One round with the app: LOCAL's queue said, its answer taken. A chapter whose

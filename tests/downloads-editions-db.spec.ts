@@ -721,6 +721,18 @@ describe('on the phone, where the app downloads', () => {
 		expect(app.items).toEqual([]);
 	});
 
+	it('a chapter whose site wants a person to pass its check waits, with no try', async () => {
+		const app = theApp();
+		queue.enqueue([idOf(1)]);
+		await round(app);
+		app.items[0].reason = 'check';
+		await round(app);
+		expect(row(1)).toMatchObject({ state: 'queued', tries: 0, failure: 'check' });
+		app.items[0].reason = null;
+		await round(app);
+		expect(row(1)).toMatchObject({ state: 'queued', failure: '' });
+	});
+
 	it('says the app’s tries, its PAUSE and why it waits, never its own', async () => {
 		const app = theApp();
 		queue.enqueue([idOf(1), idOf(2)]);

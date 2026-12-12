@@ -179,7 +179,11 @@ class PhoneKeeper private constructor(private val context: Context) : Keeper {
 		}
 	}
 
-	override fun wake() = kick()
+	/** The app is in front: what waited for somebody to pass a site's check asks again. */
+	override fun wake() {
+		synchronized(lock) { if (q.checksReady()) save() }
+		kick()
+	}
 
 	override fun localBytes(): Long = synchronized(lock) { q.localBytes }
 
@@ -212,7 +216,12 @@ class PhoneKeeper private constructor(private val context: Context) : Keeper {
 	/** PAUSE and RESUME, RETRY of [ids], or the engine having been sent what it lacked. */
 	fun localControl(action: String, ids: List<Long>): String {
 		when (action) {
-			"pause", "resume" -> control(action, "", null)
+			"pause" -> control(action, "", null)
+			"resume" -> {
+				// A press, so somebody is there.
+				synchronized(lock) { q.checksReady() }
+				control(action, "", null)
+			}
 			"retry" -> {
 				synchronized(lock) {
 					q.retryLocal(ids)
@@ -404,6 +413,7 @@ class PhoneKeeper private constructor(private val context: Context) : Keeper {
 		}
 		current = item
 		share = 0.0
+		val began = SiteChecks.now()
 		val had = if (file.isFile) file.length() else 0
 		val result =
 			runCatching {
@@ -439,7 +449,13 @@ class PhoneKeeper private constructor(private val context: Context) : Keeper {
 						file.delete()
 						q.localBytes -= had
 					}
-				is LocalCopier.Result.Failed -> q.failed(item, result.reason, System.currentTimeMillis())
+				is LocalCopier.Result.Failed -> {
+					// The site wants a person: nobody to ask with the app put away, or one who said no.
+					val missed = SiteChecks.missedSince(began)
+					if (missed == null) q.failed(item, result.reason, System.currentTimeMillis()) else q.needsCheck(item)
+					// Brought to the front while the page was still trying by itself.
+					if (missed == Checks.Outcome.NOBODY && SiteChecks.someoneThere()) q.checksReady()
+				}
 				LocalCopier.Result.NeedsApk -> q.needsApk(item)
 				LocalCopier.Result.Cancelled -> Unit
 			}

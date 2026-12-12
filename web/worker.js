@@ -76,6 +76,18 @@ started.then(() => findFolder()).catch((e) => console.error('the folder could no
 /** @type {any} */ (globalThis).__tsundokuCloud = cloudBridge;
 started.then(() => findClouds()).catch((e) => console.error('the cloud could not be found', e));
 
+/**
+ * An answer's headers. On THIS PHONE a page of this library's may be framed by
+ * this library alone: the app opens strangers' pages too, to pass a site's
+ * browser check (doc/ANDROID.md), and the service worker would answer a frame.
+ */
+const headersOf = (/** @type {Response} */ response) => {
+	const said = [...response.headers];
+	if (local && response.headers.get('content-type')?.startsWith('text/html'))
+		said.push(['x-frame-options', 'SAMEORIGIN']);
+	return said;
+};
+
 // Before any server code runs a request: its calls to ENGINE_URL go to the
 // engine's worker, another site's through the tab's fetcher, this origin's
 // to the browser.
@@ -133,7 +145,7 @@ self.onmessage = async ({ data, ports }) => {
 			id,
 			status: response.status,
 			statusText: response.statusText,
-			headers: [...response.headers],
+			headers: headersOf(response),
 			setCookies: setCookiesOf(response.headers),
 			// How long the picture lane held it, for the timing log (web/timing.js).
 			...(waited > 0 ? { waited } : {})

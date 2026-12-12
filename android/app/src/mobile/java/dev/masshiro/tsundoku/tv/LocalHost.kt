@@ -1,6 +1,5 @@
 package dev.masshiro.tsundoku.tv
 
-import android.app.Activity
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -10,6 +9,7 @@ import android.util.Log
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import androidx.activity.ComponentActivity
 import androidx.webkit.ServiceWorkerClientCompat
 import androidx.webkit.ServiceWorkerControllerCompat
 import androidx.webkit.WebViewCompat
@@ -19,7 +19,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /** The phone and tablet app's LOCAL. */
-fun localLibrary(activity: Activity): LocalLibrary? = LocalHost(activity)
+fun localLibrary(activity: ComponentActivity): LocalLibrary? = LocalHost(activity)
 
 /**
  * LOCAL on the phone and tablet (LocalLibrary says what it is): the web
@@ -30,7 +30,7 @@ fun localLibrary(activity: Activity): LocalLibrary? = LocalHost(activity)
  * now inside the one activity, so LOCAL is a library SERVERS switches to
  * like any computer's (c1195).
  */
-private class LocalHost(private val activity: Activity) : LocalLibrary {
+private class LocalHost(private val activity: ComponentActivity) : LocalLibrary {
 	override val origin: String = LocalSite.ORIGIN
 
 	private val main = Handler(Looper.getMainLooper())
@@ -52,6 +52,7 @@ private class LocalHost(private val activity: Activity) : LocalLibrary {
 	override fun respond(url: Uri): WebResourceResponse? = LocalSite.respond(activity.assets, url)
 
 	override fun attach(web: WebView) {
+		SiteChecks.on(SiteChecks.Stage(activity, web))
 		// LOCAL's service worker fetches its own scripts and the build's files
 		// through this client, not the WebView's: without it they would go to
 		// the network at a host that can never resolve.
@@ -59,7 +60,10 @@ private class LocalHost(private val activity: Activity) : LocalLibrary {
 			ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(
 				object : ServiceWorkerClientCompat() {
 					override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? =
-						respond(request.url)
+						respond(request.url) ?: refusal().takeIf {
+							// A site's check may be in this profile too (checkWebView).
+							CheckRules.refusesWorker(request.url.toString(), request.requestHeaders.orEmpty(), computers())
+						}
 				}
 			)
 		} else {
@@ -116,6 +120,9 @@ private class LocalHost(private val activity: Activity) : LocalLibrary {
 		}
 	}
 
+	/** The hosts of the computers the app is paired with, whose own pages may have a service worker. */
+	private fun computers() = Servers(PrefsKeyValue(activity)).all().mapNotNull { Uri.parse(it.origin).host }
+
 	/** An answer of the keeper's, or that there was none: the page waits on every call it makes. */
 	private fun said(call: () -> String): String =
 		runCatching(call).getOrElse {
@@ -158,6 +165,7 @@ private class LocalHost(private val activity: Activity) : LocalLibrary {
 	}
 
 	override fun close() {
+		SiteChecks.off(activity)
 		work.shutdownNow()
 	}
 

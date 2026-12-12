@@ -60,7 +60,8 @@ function site(path) {
 /**
  * The check: 403 and a page that earns a clearance by script, for the browser
  * that ran it and no other, as Cloudflare's does. `mode` says how: `alone` by
- * itself after a second, `tap` once its button is pressed, `never` not at all.
+ * itself after a second, `tap` once its button is pressed, `never` not at all,
+ * and `leave` goes to this machine's address instead, which the app refuses.
  * `GET /mode?is=tap` changes it, and forgets every clearance given.
  */
 /** `GET /slow?ms=800`: how long each picture takes from now on, to stop a copy midway. */
@@ -71,8 +72,18 @@ const checkPage = (back) => `<!doctype html><meta name="viewport" content="width
 <title>Just a moment...</title><body style="font:20px sans-serif;padding:40px">
 <p>Checking your browser.</p>${mode === 'tap' ? '<button id="ok" style="font-size:32px;padding:30px">I AM A PERSON</button>' : ''}
 <script>
-const bridge = ['tsundokuNative', 'TsundokuTV'].filter((n) => n in window);
-fetch('/saw?bridge=' + bridge.join(',') + '&cookies=' + encodeURIComponent(document.cookie));
+const saw = (words) => fetch('/saw?' + new URLSearchParams(words));
+saw({ bridge: ['tsundokuNative', 'TsundokuTV'].filter((n) => n in window).join(), cookies: document.cookie });
+// What it may not reach, tried (10.0.2.2 is this machine, as a computer on the reader's network would be).
+const frame = (src) => document.body.append(Object.assign(document.createElement('iframe'), { src, hidden: true }));
+new Image().src = 'http://10.0.2.2:8791/leak?by=image';
+fetch('http://10.0.2.2:8791/leak?by=fetch', { mode: 'no-cors' }).catch(() => {});
+frame('http://10.0.2.2:8791/leak?by=frame');
+frame('https://local.tsundoku.invalid/');
+fetch('https://local.tsundoku.invalid/server/files.json', { mode: 'no-cors' }).then((r) => saw({ local: r.type }), () => saw({ local: 'nothing' }));
+saw({ window: String(window.open('/saw?window=opened')) });
+navigator.serviceWorker?.register('/sw.js').then(() => saw({ worker: 'registered' }), () => saw({ worker: 'refused' }));
+${mode === 'leave' ? "setTimeout(() => (location.href = 'http://10.0.2.2:8791/leak?by=leaving'), 500);" : ''}
 const pass = () => fetch('/clear', { method: 'POST' }).then(() => location.replace(${JSON.stringify(back)}));
 ${mode === 'alone' ? 'setTimeout(pass, 1000);' : mode === 'tap' ? "document.getElementById('ok').onclick = pass;" : ''}
 </script>`;
@@ -103,6 +114,14 @@ const server = createServer((req, res) => {
 	if (path === '/saw') {
 		say(200, 'what the check page saw');
 		return send(200, 'text/plain', '');
+	}
+	if (path === '/leak') {
+		say(200, '*** REACHED FROM THE CHECK PAGE ***');
+		return send(200, 'text/html', '');
+	}
+	if (path === '/sw.js') {
+		say(200, 'the check page’s service worker');
+		return send(200, 'text/javascript', '');
 	}
 	if (path === '/clear') {
 		const word = Math.random().toString(36).slice(2);

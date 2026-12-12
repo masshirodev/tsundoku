@@ -859,6 +859,10 @@ fork records which hosts' checks are being solved and when each last was
 tsundoku asks (`checkingSince`, through `/api/browse/check/<source>`),
 matching a host to a source's site by domain, subdomains included.
 
+**THIS PHONE has no FlareSolverr**: the app passes the check in a WebView, and
+shows it when it needs a person ([`ANDROID.md`](ANDROID.md), "A site's browser
+check"). The lines below are the same there.
+
 **A novel is named too.** An LNReader plugin's check is solved by the app
 itself, since the plugin host refuses local addresses and a solver is one
 ([`NOVELS.md`](NOVELS.md), "Past a site's bot check"): the novel's site is its

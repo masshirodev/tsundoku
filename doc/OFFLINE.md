@@ -359,22 +359,27 @@ They meet in a _round_ (`phoneRound`, `engine/worker.ts`): LOCAL says its whole
 order, the app answers its queue as it stands. One runs at the start, after every
 press, and every three seconds while a screen listens.
 
-| Fact                | Whose              | If the other side was not there                                                                                      |
-| ------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| Picked              | LOCAL              | the app's record was lost: it answers that it doesn't know the chapter, and is told again                            |
-| Cancelled, deleted  | LOCAL              | it is no longer in the order said, so it leaves the app's queue at the next round                                    |
-| ↑ TO THE TOP        | LOCAL              | the order said is the order taken, among LOCAL's own: a computer's items keep their places                           |
-| PAUSE, RESUME       | the app            | it is the one queue's, the computers' part too. Pressed on the notification, DOWNLOADS says PAUSED at the next round |
-| RETRY               | the app, when told | the press fails, and says so, if the app doesn't answer                                                              |
-| Tries, FAILED       | the app            | LOCAL counts none of its own: its rows are written from the answer                                                   |
-| Why it waits        | the app            | DOWNLOADS says it in KEEP's words: the limit reached, no room, waiting for Wi-Fi                                     |
-| A finished file     | the disk           | the chapter is in neither queue and its file is there: attached at the next round. Said twice, it changes nothing    |
-| A file gone         | the disk           | the start's list doesn't have it: the chapter is NOT DOWNLOADED again                                                |
-| The extension's APK | LOCAL              | the engine answers 409: the chapter waits for LOCAL to send it, with no try spent, and the ones after it go on       |
+| Fact                | Whose              | If the other side was not there                                                                                                                         |
+| ------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Picked              | LOCAL              | the app's record was lost: it answers that it doesn't know the chapter, and is told again                                                               |
+| Cancelled, deleted  | LOCAL              | it is no longer in the order said, so it leaves the app's queue at the next round                                                                       |
+| ↑ TO THE TOP        | LOCAL              | the order said is the order taken, among LOCAL's own: a computer's items keep their places                                                              |
+| PAUSE, RESUME       | the app            | it is the one queue's, the computers' part too. Pressed on the notification, DOWNLOADS says PAUSED at the next round                                    |
+| RETRY               | the app, when told | the press fails, and says so, if the app doesn't answer                                                                                                 |
+| Tries, FAILED       | the app            | LOCAL counts none of its own: its rows are written from the answer                                                                                      |
+| Why it waits        | the app            | DOWNLOADS says it in KEEP's words: the limit reached, no room, waiting for Wi-Fi                                                                        |
+| A finished file     | the disk           | the chapter is in neither queue and its file is there: attached at the next round. Said twice, it changes nothing                                       |
+| A file gone         | the disk           | the start's list doesn't have it: the chapter is NOT DOWNLOADED again                                                                                   |
+| The extension's APK | LOCAL              | the engine answers 409: the chapter waits for LOCAL to send it, with no try spent, and the ones after it go on                                          |
+| A site's check      | the app            | the site wants a person ([`ANDROID.md`](ANDROID.md), "A site's browser check"): its source's chapters wait until the app is in front, with no try spent |
 
 A chapter handed over carries a stamp of its extension and settings. After an UPDATE
 or a change of settings LOCAL finds the stamp old and hands it over again, its
 failed tries forgotten.
+
+Two series of one title at one source share a folder, as they do in Mihon, so one's
+chapter takes the place of the other's of the same name. The first to land is the
+one attached; the other leaves the queue and stays ONLINE.
 
 A file that landed as its series was deleted is no chapter's, so the next start
 erases it. LOCAL's hidden series download as any other, and nothing outside LOCAL
