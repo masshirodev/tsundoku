@@ -21,6 +21,7 @@
 	import type { Snapshot } from './$types';
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
 	import Band from '$lib/components/chrome/Band.svelte';
+	import NotYet from '$lib/components/web/NotYet.svelte';
 	import OwnNetwork from '$lib/components/web/OwnNetwork.svelte';
 	import { ownNetwork } from '$lib/web/own-network.svelte';
 	import GridOutline from '$lib/components/waiting/GridOutline.svelte';
@@ -314,6 +315,10 @@
 	// An LNReader plugin (doc/NOVELS.md): its search takes no filters, and its
 	// settings page has only tsundoku's own switches. The family is asked, not the kind.
 	const novel = $derived(data.source.family === 'lnreader');
+	/** A novel source where its plugin can't run: the not-yet row in place of its list. */
+	const novelNotYet = $derived(__WEB_EDITION__ && novel);
+	/** An anime source there: its list is drawn, and the row says where an episode plays. */
+	const animeNotYet = $derived(__WEB_EDITION__ && data.source.family === 'aniyomi');
 	const tabTitle = $derived(
 		data.q
 			? `“${data.q.toUpperCase()}”`
@@ -595,7 +600,15 @@
 		/>
 	{/if}
 
-	{#if failedAgain}
+	{#if animeNotYet}
+		<NotYet
+			label="ANIME"
+			line="WATCHING EPISODES"
+			sub="THE LIST STILL BROWSES · EPISODES DON'T PLAY HERE"
+		/>
+	{/if}
+
+	{#if failedAgain && !novelNotYet}
 		<!-- Asked again and refused: what it sent before stays drawn below. -->
 		<Band
 			title="{name.toUpperCase()} DID NOT ANSWER"
@@ -603,7 +616,13 @@
 			ondismiss={() => (failedAgain = null)}
 		/>
 	{/if}
-	{#if shown && !shown.ok}
+	{#if novelNotYet}
+		<NotYet
+			label="NOVELS"
+			line="READING NOVELS FROM A SOURCE"
+			sub="ITS PLUGIN DOESN'T RUN HERE · NOTHING WAS ASKED"
+		/>
+	{:else if shown && !shown.ok}
 		{#if webviewFailed}
 			{@render webviewBand(webviewFailed)}
 		{:else if shown.error === 'down'}

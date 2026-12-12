@@ -5,6 +5,7 @@
 	import { applyAction, enhance } from '$app/forms';
 	import { backLink, settleReplacing } from '$lib/back';
 	import Band from '$lib/components/chrome/Band.svelte';
+	import NotYet from '$lib/components/web/NotYet.svelte';
 	import { formatNumber } from '$lib/library/series';
 	import { kindFacts } from '$lib/library/kinds';
 	import { resolve } from '$app/paths';
@@ -127,6 +128,19 @@
 
 	{#if refusal}<Band title={refusal} detail="NOTHING CHANGED" ondismiss={dropAnswer} />{/if}
 
+	{#if __WEB_EDITION__ && data.medium === 'text'}
+		<!-- A novel's plugin doesn't run in this edition, so its source is never heard from. -->
+		<NotYet
+			label="NOVELS"
+			line="READING NOVELS FROM A SOURCE"
+			sub="ITS PLUGIN DOESN'T RUN HERE · NOTHING WAS ASKED"
+		/>
+	{:else}
+		{@render preview()}
+	{/if}
+</div>
+
+{#snippet preview()}
 	{#await data.manga}
 		<div class="asking">ASKING THE SOURCE…</div>
 	{:then m}
@@ -198,44 +212,62 @@
 						</form>
 					</div>
 
+					{#if __WEB_EDITION__}
+						{#if anime}
+							<NotYet
+								label="ANIME"
+								line="WATCHING EPISODES"
+								sub="ADDING IT STILL WORKS · EPISODES DON'T PLAY HERE"
+							/>
+						{/if}
+						<NotYet
+							label="DOWNLOAD"
+							line="DOWNLOADING TO THIS DEVICE"
+							sub={anime ? 'NOTHING IS KEPT HERE' : 'READ ONLINE ABOVE · NOTHING IS KEPT HERE'}
+						/>
+					{:else}
+						{@render downloadRow()}
+					{/if}
 					<!-- DOWNLOAD: the library series' row, every cell asking first. -->
-					{#snippet dlCells()}
-						{#each dl.cells as c (c.which)}
-							<button
-								type="button"
-								class="lc"
-								class:acc={c.acc}
-								disabled={!offline.online}
-								onclick={() => (asking = c.which)}>{c.label}</button
-							>
-						{/each}
-					{/snippet}
-					<div
-						class="row dl-row"
-						class:solo={dl.cells.length === 0}
-						class:ring={ring === 'download'}
-					>
-						<div class="label">DOWNLOAD</div>
-						<div class="lk">
-							<div class="lk-a">{dl.a}</div>
-							<div class="lk-b">{dl.b}</div>
+					{#snippet downloadRow()}
+						{#snippet dlCells()}
+							{#each dl.cells as c (c.which)}
+								<button
+									type="button"
+									class="lc"
+									class:acc={c.acc}
+									disabled={!offline.online}
+									onclick={() => (asking = c.which)}>{c.label}</button
+								>
+							{/each}
+						{/snippet}
+						<div
+							class="row dl-row"
+							class:solo={dl.cells.length === 0}
+							class:ring={ring === 'download'}
+						>
+							<div class="label">DOWNLOAD</div>
+							<div class="lk">
+								<div class="lk-a">{dl.a}</div>
+								<div class="lk-b">{dl.b}</div>
+							</div>
+							{#if dl.cells.length}<div class="lcs inline">{@render dlCells()}</div>{/if}
 						</div>
-						{#if dl.cells.length}<div class="lcs inline">{@render dlCells()}</div>{/if}
-					</div>
-					{#if dl.cells.length}<div class="lcs stack">{@render dlCells()}</div>{/if}
-					<ConfirmSheet
-						open={asking !== null}
-						title={ask.title}
-						lines={ask.lines}
-						confirm={ask.confirm}
-						action="?/addDownload"
-						fields={{ which: asking ?? 'next', from: data.origin }}
-						onclose={() => (asking = null)}
-						ondone={(result) =>
-							// The same: ADD AND DOWNLOAD ends the preview. A failure is drawn
-							// in its band, as `update()` would.
-							settleReplacing({ result, update: () => applyAction(result) })}
-					/>
+						{#if dl.cells.length}<div class="lcs stack">{@render dlCells()}</div>{/if}
+						<ConfirmSheet
+							open={asking !== null}
+							title={ask.title}
+							lines={ask.lines}
+							confirm={ask.confirm}
+							action="?/addDownload"
+							fields={{ which: asking ?? 'next', from: data.origin }}
+							onclose={() => (asking = null)}
+							ondone={(result) =>
+								// The same: ADD AND DOWNLOAD ends the preview. A failure is drawn
+								// in its band, as `update()` would.
+								settleReplacing({ result, update: () => applyAction(result) })}
+						/>
+					{/snippet}
 
 					{#if data.record}
 						<div class="row record">
@@ -364,7 +396,7 @@
 	{:catch}
 		<div class="asking">○ THE SOURCE DID NOT ANSWER · TRY AGAIN FROM THE SEARCH</div>
 	{/await}
-</div>
+{/snippet}
 
 <style>
 	.preview {

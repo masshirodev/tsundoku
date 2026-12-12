@@ -762,6 +762,38 @@ allow; and when several sites answered from one address, a proxy, with ALLOW
 for that address. BROWSE shows the proxy too. The self-hosted app never meets
 these. [`WEB-EDITION.md`](WEB-EDITION.md), "Where tsundoku meets a refusal".
 
+### What the web edition can't do yet
+
+Both editions whose server runs in a browser (the tab and the Android app)
+lack three things the self-hosted app has. Each is said where it would have
+been, in one quiet row (`NotYet`, `src/lib/components/web/NotYet.svelte`,
+handoff `web-edition-states`): a dim label, the line, and the link
+`IN THE SELF-HOSTED APP ↗` (`SELF-HOSTED ↗` where the row is narrow). It is a
+fact, not an error. Each kind's condition is in its own screen, so one can go
+without the others.
+
+- **Novels from a source.** An LNReader plugin runs in a child process. NOVELS
+  in AVAILABLE has the row above its list and the link in place of INSTALL,
+  since an install would keep a plugin that can't load. One already installed
+  is listed under INSTALLED with no FAILED TO LOAD, TRY AGAIN or UPDATE;
+  REMOVE… stays. Its page has the row in place of the list, and its preview
+  in place of everything: the source is not asked.
+- **Watching an episode.** An anime source is browsed and added as any other,
+  with the row above its list and on its preview. An episode opens on the row
+  in the player's place (`src/routes/read/[entry]/+page.svelte`). The player
+  is never mounted under it: it would ask the source for servers, and one
+  this edition can't play would count as the source's failure
+  ([`MOVE.md`](MOVE.md)).
+- **Downloading.** The preview's and the series' DOWNLOAD rows are the row;
+  the series keeps REFRESH, which downloads nothing, and can end a FOLLOW but
+  not begin one, since FOLLOW queues what arrives. The bulk bar's DOWNLOAD,
+  ALL's question, a chapter's ↓ and SELECT's ADD + FIRST 10 and ADD + ALL go.
+  DOWNLOADS has the row above whatever an older build queued, so that can still
+  be emptied.
+
+A novel of the reader's own, an EPUB in a picked folder, is read: the text
+reader needs nothing of Node's. `web/tests/not-yet.e2e.ts` holds a case per kind.
+
 ## A site's check
 
 Some sites sit behind a Cloudflare check, and the engine passes it through

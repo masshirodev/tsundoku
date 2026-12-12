@@ -18,6 +18,7 @@ import {
 } from '$lib/server/downloads';
 import { forgetRecord, recordView } from '$lib/server/browsing';
 import { browseSource } from '$lib/server/engine/browse';
+import { sourceMedium } from '$lib/server/engine/backend';
 import { addWatchingHidden } from '$lib/server/engine/source-flags';
 import { searchOrigin, seriesWithOrigin, sourceOrigin } from '$lib/library/origin';
 // Where ADD lands and the band it leaves: BROWSE's, since the band is drawn there.
@@ -71,7 +72,12 @@ export const load: PageServerLoad = async ({ params, cookies, url }) => {
 	// A browsing record of it (doc/READING-ONLINE.md): what was watched, where it
 	// stopped, and when it goes. Rows are matched by their address at the source.
 	const record = recordView(key);
-	const manga = sourceManga(id).then((m) =>
+	const medium = sourceMedium(sourceId);
+	// A novel's plugin can't run in a tab, and the page says so without its
+	// answer. So it isn't asked: a failure nobody waits for would reach the tab
+	// as an unhandled one, which ends a start still under way (web/boot.js).
+	const asked = __WEB_EDITION__ && medium === 'text' ? Promise.resolve(null) : sourceManga(id);
+	const manga = asked.then((m) =>
 		m && record
 			? {
 					...m,
@@ -87,6 +93,8 @@ export const load: PageServerLoad = async ({ params, cookies, url }) => {
 		q,
 		from: browsed,
 		origin,
+		// What its source serves, known before it answers (doc/KINDS.md).
+		medium,
 		record: record && { ...record, entries: undefined },
 		manga
 	};

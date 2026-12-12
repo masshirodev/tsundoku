@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
+	import { SELF_HOSTED } from '$lib/components/web/NotYet.svelte';
 	import { count } from '$lib/library/labels';
 	import { addOnlyLine, firstTenLine, pressLine } from '$lib/library/browse-select';
 	import { browseSelection } from '$lib/library/browse-selection.svelte';
@@ -55,7 +56,7 @@
 			>
 		{/if}
 	</div>
-	<div class="acts">
+	<div class="acts" class:add-only={__WEB_EDITION__}>
 		<button type="button" disabled={off} onclick={() => go('none')}>
 			<span class="wide">ADD TO LIBRARY</span><span class="phone">ADD</span>
 			<small
@@ -63,19 +64,34 @@
 				></small
 			>
 		</button>
-		<button type="button" class="acc" disabled={off} onclick={() => go('first')}>
-			<span class="wide">ADD + FIRST 10 EACH</span><span class="phone">ADD + 10</span>
-			<small
-				><span class="wide">{firstTenLine(ticks)}</span><span class="phone">FIRST 10 EACH</span
-				></small
-			>
-		</button>
-		<button type="button" disabled={off} onclick={() => (asking = true)}>
-			ADD + ALL
-			<small><span class="wide">ASKS FIRST</span><span class="phone">ASKS</span></small>
-		</button>
+		{#if __WEB_EDITION__}
+			<!-- Nothing downloads in this edition: ADD TO LIBRARY is the one press. -->
+			<a href={SELF_HOSTED} target="_blank" rel="noopener noreferrer external">
+				<span class="wide">DOWNLOADING TO THIS DEVICE</span><span class="phone">DOWNLOADING</span>
+				<small
+					><span class="wide">IN THE SELF-HOSTED APP ↗</span><span class="phone">SELF-HOSTED ↗</span
+					></small
+				>
+			</a>
+		{:else}
+			{@render downloading()}
+		{/if}
 	</div>
 </div>
+
+{#snippet downloading()}
+	<button type="button" class="acc" disabled={off} onclick={() => go('first')}>
+		<span class="wide">ADD + FIRST 10 EACH</span><span class="phone">ADD + 10</span>
+		<small
+			><span class="wide">{firstTenLine(ticks)}</span><span class="phone">FIRST 10 EACH</span
+			></small
+		>
+	</button>
+	<button type="button" disabled={off} onclick={() => (asking = true)}>
+		ADD + ALL
+		<small><span class="wide">ASKS FIRST</span><span class="phone">ASKS</span></small>
+	</button>
+{/snippet}
 
 <Sheet open={asking} onclose={() => (asking = false)} label="Add and download all">
 	<div class="head">
@@ -133,7 +149,11 @@
 		display: grid;
 		grid-template-columns: repeat(3, minmax(0, 1fr));
 	}
-	.acts button {
+	.acts.add-only {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.acts button,
+	.acts a {
 		height: 60px;
 		display: flex;
 		flex-direction: column;
@@ -149,7 +169,12 @@
 		white-space: nowrap;
 		cursor: pointer;
 	}
-	.acts button:last-child {
+	.acts a {
+		color: var(--text-2);
+		text-decoration: none;
+	}
+	.acts button:last-child,
+	.acts a {
 		border-right: 0;
 	}
 	.acts small {
@@ -177,7 +202,8 @@
 		.phone {
 			display: inline;
 		}
-		.acts button {
+		.acts button,
+		.acts a {
 			font-size: 12px;
 		}
 	}

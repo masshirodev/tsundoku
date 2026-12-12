@@ -3,6 +3,10 @@
 	import TextReader from './TextReader.svelte';
 	import VideoPlayer from './VideoPlayer.svelte';
 	import OnlineWait from './OnlineWait.svelte';
+	import NotYet from '$lib/components/web/NotYet.svelte';
+	import TopBar from '$lib/components/chrome/TopBar.svelte';
+	import { backLink } from '$lib/back';
+	import { resolve } from '$app/paths';
 	import type { ComponentProps } from 'svelte';
 
 	/**
@@ -76,7 +80,29 @@
 	);
 </script>
 
-{#if 'video' in data && data.video}
+{#if __WEB_EDITION__ && 'video' in data && data.video}
+	<!-- In place of the player, never over it: a mounted player asks the source
+	     for servers, and one this edition can't play would be counted as the
+	     source's failure (doc/MOVE.md, "Not just this episode"). -->
+	{@const ep = data.episodes[data.index]}
+	<TopBar label="Episode {ep.number}">
+		{#snippet left()}
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved here -->
+			<a class="back" href={resolve('/series/[id]', { id: String(data.series.id) })} use:backLink
+				>← <span data-back-word>SERIES</span></a
+			>
+		{/snippet}
+	</TopBar>
+	<div class="what">
+		<div class="meta">EP. {ep.number}{ep.title ? ` · ${ep.title.toUpperCase()}` : ''}</div>
+		<h1>{data.series.title}</h1>
+	</div>
+	<NotYet
+		label="ANIME"
+		line="WATCHING EPISODES"
+		sub="EPISODES DON'T PLAY HERE · ITS SOURCE WASN'T ASKED"
+	/>
+{:else if 'video' in data && data.video}
 	{#key data.episodes[data.index].id}
 		<VideoPlayer {data} />
 	{/key}
@@ -91,3 +117,33 @@
 	     the chapter streams in (doc/READING-ONLINE.md). -->
 	<OnlineWait {...data.wait} failed={settled && !settled.ok ? settled : undefined} />
 {/if}
+
+<style>
+	.back {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		height: 100%;
+		padding: 0 var(--pad);
+		color: var(--text-1);
+		font: 500 14px var(--font-mono);
+		letter-spacing: 0.04em;
+		text-decoration: none;
+	}
+	.what {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		padding: 24px var(--pad);
+		border-bottom: var(--hairline);
+	}
+	.meta {
+		font: 400 13px/1.3 var(--font-mono);
+		color: var(--text-2);
+	}
+	h1 {
+		margin: 0;
+		font: 500 28px/1.2 var(--font-sans);
+		text-wrap: pretty;
+	}
+</style>
