@@ -820,19 +820,12 @@ these. [`WEB-EDITION.md`](WEB-EDITION.md), "Where tsundoku meets a refusal".
 ### What the web edition can't do yet
 
 Both editions whose server runs in a browser (the tab and the Android app)
-lack two things the self-hosted app has. Each is said where it would have
+lack one thing of BROWSE's the self-hosted app has. It is said where it would have
 been, in one quiet row (`NotYet`, `src/lib/components/web/NotYet.svelte`,
 handoff `web-edition-states`): a dim label, the line, and the link
 `IN THE SELF-HOSTED APP ↗` (`SELF-HOSTED ↗` where the row is narrow). It is a
-fact, not an error. Each kind's condition is in its own screen, so one can go
-without the others.
+fact, not an error.
 
-- **Watching an episode.** An anime source is browsed and added as any other,
-  with the row above its list and on its preview. An episode opens on the row
-  in the player's place (`src/routes/read/[entry]/+page.svelte`). The player
-  is never mounted under it: it would ask the source for servers, and one
-  this edition can't play would count as the source's failure
-  ([`MOVE.md`](MOVE.md)).
 - **Downloading.** The preview's and the series' DOWNLOAD rows are the row;
   the series keeps REFRESH, which downloads nothing, and can end a FOLLOW but
   not begin one, since FOLLOW queues what arrives. The bulk bar's DOWNLOAD,
@@ -846,8 +839,14 @@ without the others.
 worker: [`NOVELS.md`](NOVELS.md), "The browser host") and from a picked folder's
 EPUB. Two things are said there that the self-hosted app never says: a tab with
 no fetcher needs one for any novel source, and a site's browser check is passed
-by the reader, not by a solver. `web/tests/not-yet.e2e.ts` holds a case per kind
-that is missing, and `web/tests/novels.e2e.ts` the novels.
+by the reader, not by a solver.
+
+**Episodes play in both**, online ([`ANIME.md`](ANIME.md), "In a tab and on THIS
+PHONE", says what each leaves out). In the player only MARK IN still says that a
+thing is the self-hosted app's.
+
+`web/tests/not-yet.e2e.ts` holds what is missing, `web/tests/novels.e2e.ts` the
+novels and `web/tests/anime.e2e.ts` the episodes.
 
 ## A site's check
 

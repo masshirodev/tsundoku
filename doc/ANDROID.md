@@ -1791,6 +1791,31 @@ With `adb logcat -s TsundokuLocal chromium` beside it:
 5. Put the app in the background for a minute while a source is being asked,
    and come back: the list is there, or a TRY AGAIN that works.
 
+### An episode on THIS PHONE
+
+Nothing here has been seen on a device or an emulator: the same build is tested
+in Chromium with the app and its engine stood in for (`web/tests/anime.e2e.ts`),
+and the bridge in `tests/web/app-bridge.spec.ts`. No anime extension has been run
+in the app's engine. With `adb logcat -s TsundokuLocal chromium` beside it:
+
+1. THIS PHONE › BROWSE › EXTENSIONS › REPOSITORIES: add an Aniyomi repository,
+   install a source whose servers are HLS, and open a show and an episode: the
+   picture and the sound play, and the sheet lists its servers and qualities.
+2. Drag the bar to the middle and back near the start: each plays on from there
+   within a few seconds, and the app answers a tap meanwhile.
+3. The same with a server that is a plain MP4 (the sheet's other servers, or
+   another source). Play it ten minutes with `adb shell dumpsys meminfo
+dev.masshiro.tsundoku.app` read at the start and at the end: the total stays
+   within a hundred megabytes or so, never near the episode's size.
+4. Subtitles on: a line is drawn at its time, in the sheet's look.
+5. Note the second, kill the app from the recent apps, open it and the episode
+   again: it goes on from there, or from at most 15 s before.
+6. Lock the screen while it plays, and unlock it a minute later: it plays on, or
+   ▶ plays it. If the app was ended meanwhile, the player finds the video again.
+7. FULL: the picture fills the screen, BACK leaves it, and the episode plays on.
+8. Turn the network off mid-episode: what is buffered plays, then the player says
+   what stopped; back on, TRY AGAIN goes on from the same second.
+
 ### KEEP ON PHONE
 
 On a phone with the mobile APK built from this source, paired with a

@@ -1246,6 +1246,116 @@ folder, a deleted file streaming again) and the download test in
 `tests/browse-anime.e2e.ts` (FIRST 4 on the series screen, the episode lane,
 the import, played from the file).
 
+## In a tab and on THIS PHONE
+
+The web edition ([`WEB-EDITION.md`](WEB-EDITION.md)) runs tsundoku's server in
+a browser tab, and the phone app's own library, THIS PHONE, is the same build
+([`ANDROID-EDITION.md`](ANDROID-EDITION.md)). Neither can start a program, so
+neither has ffmpeg or ffprobe. An episode plays in both from its source, in the
+same player.
+
+|                                                          | Self-hosted                   | A tab                                                  | THIS PHONE                                 |
+| -------------------------------------------------------- | ----------------------------- | ------------------------------------------------------ | ------------------------------------------ |
+| HLS and a plain file, servers, qualities, separate audio | yes                           | yes, with the fetcher                                  | yes                                        |
+| Subtitles                                                | yes                           | yes                                                    | yes                                        |
+| Why a host turned the video away                         | yes                           | yes                                                    | yes                                        |
+| Opening and ending from the source, or from AniSkip      | yes                           | yes                                                    | yes                                        |
+| Opening and ending from a fingerprint                    | yes                           | no: ffmpeg reads the sound                             | no                                         |
+| An episode's picture from its source                     | yes                           | yes                                                    | yes                                        |
+| An episode's picture from a frame                        | yes                           | no: ffmpeg takes the frame, so the placeholder stays   | no                                         |
+| The seek preview                                         | a sprite, or a second picture | the time alone: no second picture                      | the second picture, where a pointer hovers |
+| Clips                                                    | yes                           | no: ffmpeg cuts them. MARK IN reads `SELF-HOSTED ONLY` | no, the same                               |
+| Keeping an episode                                       | yes                           | not yet ([`BROWSE.md`](BROWSE.md))                     | not yet                                    |
+
+**What needs ffmpeg is never begun** (`runsFfmpeg` in
+`src/lib/server/edition.ts`, asked by `pictures.ts`, `skip-marks.ts`,
+`sprites.ts` and `streams.ts`). Each of those doors used to ask the source for
+the episode's videos first and find out afterwards: opening a series asked once
+for every episode without a picture, and playing one asked for the next three.
+An episode that has a file lists it with no subtitle tracks and no height, since
+ffprobe reads those, and with no error. `tests/anime-editions-db.spec.ts` counts what the
+source is asked.
+
+**How a video travels.** The source's videos, their tracks and every address in
+their playlists come back from the engine as its own `/video/` addresses, so a
+`<video>` or hls.js asks the service worker, which asks the tab's server, which
+asks the engine, which asks the host
+([`WEB-EDITION.md`](WEB-EDITION.md), "How a request travels"). Everything below
+the server holds an answer **whole**, as text. So `web/engine-port.js` never asks
+for more than a **slice** of 2 MB (`VIDEO_SLICE`):
+
+- **An open range** (`bytes=N-`, what a `<video>` asks) is answered with one
+  slice and the file's true length. That is a whole answer to it: the browser
+  plays it and asks again from where it ended, in Chromium and Firefox, with the
+  file's index at its start or at its end.
+- **No range** (a segment) and **a bounded range longer than a slice**
+  (`#EXT-X-BYTERANGE`) get all of what they asked for, slice after slice, as one
+  body. Their asker takes what comes as everything: a segment cut short used to
+  arrive as a success, and the picture broke with no error. A slice that fails,
+  or comes from another place, ends the body in an error.
+- **A playlist** is asked for whole. The engine rewrites its addresses and leaves
+  the original's `Content-Range` on it, which is then not that body's.
+- **No body in this chain waits for its reader**: the server worker reads one as
+  fast as it comes. An open-ended body would put the whole episode in memory.
+
+**Why 2 MB.** Nothing reaches the page before a whole slice has, and in a tab a
+page's own call waits behind the one that is running. Timed through the real engine
+in a tab (2026-12-12: Chromium 153 on a Ryzen 5 5600X under load, the host on the same
+machine, a picture of each size through `/image/`, which takes the same road; the
+median of three):
+
+| Slice | One call into the engine | Of it, the fetcher and the host | A second moves |
+| ----- | ------------------------ | ------------------------------- | -------------- |
+| 1 MB  | 0.59 s                   | 0.18 s                          | 1.7 MB         |
+| 2 MB  | 0.67 s                   | 0.33 s                          | 3.0 MB         |
+| 4 MB  | 1.26 s                   | 0.59 s                          | 3.2 MB         |
+| 8 MB  | 2.37 s                   | 1.21 s                          | 3.4 MB         |
+
+So 2 MB moves nearly as much as 8 and holds a page's call for under a second. Those
+3 MB, about 24 Mbit/s, are also the most a tab can play on such a machine however
+fast the link: a 1080p stream heavier than that stalls, and the player steps down.
+
+**The waits above it.** hls.js gives up on a segment after 10 s with no first
+byte and asks again, and an abort never reaches the server (a service worker's
+request is not told, in either browser), so on a slow link each try queued the
+same segment behind itself. In these editions it waits a minute and asks again
+once (`hlsConfig` in `src/lib/library/player.ts`); a server that sends nothing is
+the stall clock's to leave, at 15 s as anywhere. In a tab the engine answers one
+call at a time: pages first, then covers and slices in turn, and of the waiting
+slices the newest first, which after a seek is the one being watched
+(`web/engine-queue.js`).
+
+**No second picture in a tab.** The seek preview's hidden picture shares the one
+call with the one that is playing. Measured with the stand-in engine, a pointer
+moved along the bar for 25 s as a 5 MB-a-segment episode began: with 0.1 s a slice,
+nothing stalled and 18 of 19 stops drew a frame; with 0.9 s (2 MB in that time is a
+link of about 19 Mbit/s), none of 19 did, the episode got 3 slices instead of 17, and in
+Chromium it stood still for about 3.5 s. So the tip there says the time alone.
+
+**The place.** The server goes with the tab that leads, and Firefox sends what a
+closing page says to the static host instead (a beacon and a plain `fetch`
+alike), so the player keeps its last word in the browser, as the readers do
+(`src/lib/cache/pending.ts`), and the next one sends it and reads the page again
+before it picks its second (`sendKept`). A reload goes on from where it was. In
+another tab, when the one that led closes, the old addresses are gone: the
+player's next request fails and it asks for the list afresh, at the same second.
+
+**Limits.**
+
+- **A host that ignores `Range` is gathered whole**, each time it is asked. The
+  first answer is already everything, so there is nothing to refuse early; a
+  short video plays, and a long one costs its whole size in memory.
+- **A site's own address** (a source that names no `videoUrl`) goes through the
+  fetcher instead of the engine, in slices too. Its playlist's relative addresses
+  are read against the address asked for, not the one a redirect ended at.
+- **No anime extension has been run in the engine's browser build here.** The
+  tests' engine is a stand-in with the real one's habits
+  (`web/tests/video/world.ts`).
+
+`web/tests/anime.e2e.ts` plays, seeks, subtitles and resumes an HLS and an MP4
+episode in Chromium and Firefox, counts the bytes, and walks it once as the phone
+app sees it; `tests/web/engine.spec.ts` holds the slices.
+
 ## Episode pictures
 
 Neither KickAssAnime's nor AnimePahe's extension gives an episode a picture:
