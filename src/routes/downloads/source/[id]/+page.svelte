@@ -196,7 +196,10 @@
 			<div class="asking">ASKING THE SOURCE…</div>
 		{/if}
 	{:then m}
-		{#if !m}
+		{#if m && 'failed' in m}
+			<!-- The web edition's failure is an answer (+page.server.ts); the self-hosted app's is caught below. -->
+			{@render unanswered()}
+		{:else if !m}
 			<div class="asking">THE SOURCE NO LONGER HAS IT</div>
 		{:else}
 			<!-- Episodes, or chapters: the preview's medium. Only an Aniyomi preview names its kind. -->
@@ -446,8 +449,12 @@
 			</div>
 		{/if}
 	{:catch}
-		<div class="asking">○ THE SOURCE DID NOT ANSWER · TRY AGAIN FROM THE SEARCH</div>
+		{@render unanswered()}
 	{/await}
+{/snippet}
+
+{#snippet unanswered()}
+	<div class="asking">○ THE SOURCE DID NOT ANSWER · TRY AGAIN FROM THE SEARCH</div>
 {/snippet}
 
 <style>

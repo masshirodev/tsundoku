@@ -316,6 +316,16 @@ solves afresh.
 - **What it sends to the internet.** It can send any public site what it knows:
   what it was asked, and what it fetched.
 
+### A preview whose plugin fails
+
+A plugin marked failed refuses its novel's preview at once, sooner than the page
+can be there to take the refusal, and while a tab starts, a refusal nobody takes
+is a broken start, which ends the library's worker (`handOver`, `web/boot.js`).
+So where the server runs in the browser, the preview's load answers a source's
+failure, an extension's included, as a value (`{ failed: true }`,
+`downloads/source/[id]/+page.server.ts`), and the page draws the line it draws
+for a refusal on a computer. The reason is in the log.
+
 ### A plugin installed before there was a host
 
 INSTALL in an earlier build of the web edition kept the plugin as failed, with
@@ -338,7 +348,8 @@ mark is taken off as the plugins are read (`forgetNoHostYet`,
 - `web/tests/novels.e2e.ts`, in Chromium and Firefox: a hostile plugin tries
   every way out and reports each try, while servers of the test's own count what
   arrives, with no policy from the host and under the enforced ones; then a
-  reader's walk with an honest one, a site's check, a tab with no fetcher, and
+  reader's walk with an honest one, a plugin that fails as it loads (its preview
+  loaded whole, after which the same page must still get answers), a site's check, a tab with no fetcher, and
   the phone with its app stood in for.
 
 ## Past a site's bot check

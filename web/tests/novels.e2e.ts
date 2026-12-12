@@ -11,6 +11,7 @@
  * - a reader's walk with an honest one: installed, browsed, read in the text
  *   reader, added, and there after a reload; then updated and put back,
  *   searched, refreshed, used from a second tab, and removed;
+ * - a plugin that fails as it loads, whose preview must not end the start;
  * - a site that answers with its browser check, a tab with no fetcher, and the
  *   phone's own library, its app stood in for.
  *
@@ -702,6 +703,55 @@ test('what a reader does with a plugin later: update, back, search, refresh, a s
 	}
 });
 
+/**
+ * A preview whose source failed, on a tab that still works: the start was not
+ * taken for a broken one (web/boot.js, `handOver`), which ends the library's
+ * worker while the app draws on. `open()` can't tell: it waits for the mark
+ * that comes just before. So the mark is read again once the failure is drawn,
+ * and then the library is asked, by a link and with no other load.
+ */
+async function failsAlone(page: Page) {
+	await expect(page.locator('.preview')).toContainText('THE SOURCE DID NOT ANSWER');
+	// A refusal nobody waited for is reported a task later; a start it broke says so at once.
+	await page.waitForTimeout(500);
+	await expect(page.locator('html')).toHaveAttribute('data-web-boot', 'ready');
+	await page.evaluate(() => ((window as unknown as { same: boolean }).same = true));
+	await page.locator('a[href="/browse"]:visible').first().click();
+	await expect(page).toHaveURL(/\/browse$/, { timeout: 15_000 });
+	// Its source's row, a link only while its plugin loads.
+	await expect(page.locator('.screen').getByText('Lantern Novels').first()).toBeVisible();
+	expect(await page.evaluate(() => (window as unknown as { same?: boolean }).same)).toBe(true);
+}
+
+test('a plugin that fails as it loads: its preview, loaded whole, says so and the library still answers', async ({
+	baseURL,
+	browserName
+}) => {
+	test.setTimeout(300_000);
+	const world = await novelWorld({ lantern: 'throw new Error("broken");' });
+	const browser = await fetcherBrowser(baseURL, 'novels-broken', browserName, world);
+	try {
+		const { page } = browser;
+		page.setDefaultTimeout(60_000);
+		await open(page, '/');
+		await addRepository(page, world.address);
+		await posts(page, '/browse/extensions?/install', { pkg: 'ln:lantern' });
+		await open(page, '/browse/extensions');
+		await expect(extensionRow(page, 'Lantern Novels')).toContainText('FAILED TO LOAD · BROKEN');
+		// The failure races the page's first draw, so once is not enough.
+		for (let i = 0; i < 4; i++) {
+			await open(page, NOVEL);
+			await failsAlone(page);
+		}
+		// The reason is kept for whoever reads the log.
+		expect(browser.report()).toContain('No installed plugin has this source');
+	} finally {
+		if (test.info().status !== test.info().expectedStatus) console.log(browser.report());
+		await browser.close();
+		world.close();
+	}
+});
+
 test('a site that answers with its browser check says what to do, and TRY AGAIN works once it is passed', async ({
 	baseURL,
 	browserName
@@ -727,7 +777,7 @@ test('a site that answers with its browser check says what to do, and TRY AGAIN 
 
 		// Its preview by a whole load while it fails: the tab still starts.
 		await open(page, NOVEL);
-		await expect(page.locator('.preview')).toContainText('THE SOURCE DID NOT ANSWER');
+		await failsAlone(page);
 
 		await open(page, '/browse/ln:lantern');
 		const again = page.getByRole('link', { name: /TRY AGAIN/ });
@@ -735,6 +785,17 @@ test('a site that answers with its browser check says what to do, and TRY AGAIN 
 		shelf.checked = false;
 		await again.click();
 		await expect(tile(page)).toBeVisible({ timeout: 60_000 });
+
+		// The same failure reached by a link from the list, by back and by forward.
+		shelf.checked = true;
+		const failed = page.locator('.preview', { hasText: 'THE SOURCE DID NOT ANSWER' });
+		await tile(page).click();
+		await expect(failed).toBeVisible();
+		await page.goBack();
+		await expect(page).toHaveURL(/\/browse\/ln:lantern/);
+		await page.goForward();
+		await expect(failed).toBeVisible();
+		await failsAlone(page);
 	} finally {
 		if (test.info().status !== test.info().expectedStatus) console.log(browser.report());
 		await browser.close();
