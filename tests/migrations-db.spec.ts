@@ -1015,7 +1015,7 @@ describe('migration 83: OCR per series and language pack', () => {
 		db.pragma('user_version = 82');
 
 		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(90);
+		expect(db.pragma('user_version', { simple: true })).toBe(91);
 		books.ungroupSeasons(1, 10);
 		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
 			{ id: 1, title: 'S1' },
@@ -1464,11 +1464,11 @@ describe('migration 89: the subtitle size becomes the library’s look', () => {
 		expect(setting(kept, 'anime_sub_look')).toBe(set);
 	});
 
-	// Migration 90 is the top now: its own block says so.
+	// Migration 91 is the top now: its own block says so.
 	it('leaves a fresh database with no settings', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(90);
+		expect(conn.pragma('user_version', { simple: true })).toBe(91);
 		expect(conn.prepare(`SELECT key FROM settings ORDER BY key`).all()).toEqual([]);
 	});
 });
@@ -1607,13 +1607,42 @@ describe('migration 90: chapter tombstones keyed by their series’ source', () 
 		conn.pragma('user_version = 89');
 		climb(conn);
 		expect(all(conn)).toEqual(once);
-		expect(conn.pragma('user_version', { simple: true })).toBe(90);
+	});
+});
+
+describe('migration 91: what a source last answered, for the web edition', () => {
+	it('comes empty, and a row goes with its source', () => {
+		const conn = new Database(':memory:');
+		conn.pragma('foreign_keys = ON');
+		climb(conn, 90);
+		conn.exec(`
+			INSERT INTO engine_extensions (pkg, name, kind, version_code, version_name, lib, adult, handle, installed_at, updated_at)
+				VALUES ('p', 'P', 'manga', 1, '1', '1.6', 0, 'h', 1, 1);
+			INSERT INTO engine_sources (id, pkg, name, lang) VALUES ('7', 'p', 'P', 'en');
+		`);
+		climb(conn);
+		const rows = () => conn.prepare(`SELECT source_id, what FROM kept_answers`).all();
+		expect(rows()).toEqual([]);
+		conn.exec(
+			`INSERT INTO kept_answers (source_id, what, is_list, settings, answer, kept_at) VALUES ('7', 'popular', 1, 's', '[]', 1)`
+		);
+		expect(rows()).toEqual([{ source_id: '7', what: 'popular' }]);
+		conn.exec(`DELETE FROM engine_extensions WHERE pkg = 'p'`);
+		expect(rows()).toEqual([]);
+	});
+
+	it('changes nothing when it runs again', () => {
+		const conn = new Database(':memory:');
+		climb(conn);
+		conn.pragma('user_version = 90');
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBe(91);
 	});
 
 	// The top migration's own block says it is the top; the next one moves this line.
 	it('is the top of a fresh database', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(90);
+		expect(conn.pragma('user_version', { simple: true })).toBe(91);
 	});
 });

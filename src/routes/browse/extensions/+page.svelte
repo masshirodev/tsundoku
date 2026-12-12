@@ -10,6 +10,7 @@
 	import { page } from '$app/state';
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
 	import Band from '$lib/components/chrome/Band.svelte';
+	import NotYet, { SELF_HOSTED } from '$lib/components/web/NotYet.svelte';
 	import OwnNetwork from '$lib/components/web/OwnNetwork.svelte';
 	import { ownNetwork } from '$lib/web/own-network.svelte';
 	import { m } from '$lib/paraglide/messages';
@@ -397,6 +398,13 @@
 
 <!-- eslint-disable svelte/no-navigation-without-resolve -- every href below is built from resolve(), by base, link() or icon() -->
 
+{#snippet selfHosted()}
+	<!-- A plugin's cell where the edition can't run one: the fact, not a button that fails. -->
+	<a class="act" href={SELF_HOSTED} target="_blank" rel="noopener noreferrer external"
+		>SELF-HOSTED ↗</a
+	>
+{/snippet}
+
 <div class="screen" class:selecting>
 	{#if selecting}
 		<!-- SELECT's bar: ✕, the count, SELECT ALL. -->
@@ -671,7 +679,21 @@
 			</ExtRow>
 		{/snippet}
 
-		{@const pv = data.plugins ?? { needsHand: [], updates: [], current: [] }}
+		<!-- Novel plugins run on a computer only. Here one that is installed has
+		     nothing to try again or update: it is listed, and it can be removed. -->
+		{@const plugins = data.plugins ?? { needsHand: [], updates: [], current: [] }}
+		{@const pv = __WEB_EDITION__
+			? {
+					needsHand: [],
+					updates: [],
+					current: [...plugins.needsHand, ...plugins.updates, ...plugins.current].map((p) => ({
+						...p,
+						failed: '',
+						update: null,
+						backTo: null
+					}))
+				}
+			: plugins}
 		{#snippet pluginRow(
 			p: (typeof pv.current)[number],
 			section: 'hand' | 'updates' | 'current',
@@ -708,13 +730,15 @@
 								: ''}
 				sub={p.obsolete && !p.failed
 					? " · GONE FROM ITS REPOSITORY · STILL LOADS, WON'T UPDATE"
-					: `${p.failed || busy === key ? ' · ' : ''}1 SOURCE${p.series ? ` · ${hereLine(p.series, p.hidden)}` : ''}`}
+					: `${p.failed || busy === key ? ' · ' : ''}1 SOURCE${__WEB_EDITION__ ? ' · READ IN THE SELF-HOSTED APP' : ''}${p.series ? ` · ${hereLine(p.series, p.hidden)}` : ''}`}
 				kind="NOVELS · {p.lang.toUpperCase() || '—'}"
 				version={p.update ? `${p.version} → ${p.update}` : p.version}
 				versionInk={!!p.update}
 			>
 				{#snippet actions()}
-					{#if p.failed}
+					{#if __WEB_EDITION__}
+						{@render selfHosted()}
+					{:else if p.failed}
 						<form method="POST" action="{base}?/retry" use:enhance={working(key)}>
 							<input type="hidden" name="pkg" value={key} />
 							<button class="act" disabled={busy === key}>TRY AGAIN</button>
@@ -942,6 +966,13 @@
 				>
 			{/if}
 		</div>
+		{#if __WEB_EDITION__ && a.family === 'lnreader'}
+			<NotYet
+				label="NOVELS"
+				line="READING NOVELS FROM A SOURCE"
+				sub="THEIR PLUGINS DON'T RUN HERE · NOTHING IS INSTALLED"
+			/>
+		{/if}
 		<div class="cols" aria-hidden="true">
 			<span class="c0">NAME</span><span class="c1">KIND · LANGUAGE</span><span class="c2"
 				>VERSION</span
@@ -964,6 +995,8 @@
 						<span class="act muted"></span>
 						{#if l.installed}
 							<span class="act muted">INSTALLED ✓</span>
+						{:else if __WEB_EDITION__}
+							{@render selfHosted()}
 						{:else}
 							<form method="POST" action="{base}?/install" use:enhance={working(key)}>
 								<input type="hidden" name="pkg" value={key} />

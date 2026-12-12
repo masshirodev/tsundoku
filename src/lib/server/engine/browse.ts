@@ -23,6 +23,7 @@ import {
 import { installedPlugins } from '../novels/plugins.ts';
 import { solvingSince } from '../novels/solver.ts';
 import { isAdding } from './adding.ts';
+import { forgetKept, keepList, keepTitle, keptList, keptTitle } from './kept-answers.ts';
 
 /**
  * Browsing a source (doc/BROWSE.md): its POPULAR and LATEST
@@ -372,6 +373,7 @@ async function keep<T>(key: string, ask: () => Promise<T>): Promise<T> {
 /** Forgets what a source answered: after a setting changes, or an update. */
 export function forgetSource(sourceId: string): void {
 	for (const k of [...kept.keys()]) if (k.startsWith(`${sourceId}\n`)) kept.delete(k);
+	forgetKept(sourceId);
 }
 
 // A plugin has no settings here; its version is what changes its answers.
@@ -452,7 +454,14 @@ export async function shelf(
 	sourceId: string,
 	mode: Mode,
 	/** `applied`: the panel's choices, on the filtered tab only. */
-	opts: { pages: number; query?: string; applied?: FilterField[]; reveal: boolean }
+	opts: {
+		pages: number;
+		query?: string;
+		applied?: FilterField[];
+		reveal: boolean;
+		/** Keep page 1 of POPULAR or LATEST for the next visit (kept-answers.ts). */
+		keep?: boolean;
+	}
 ): Promise<Shelf> {
 	const want = Math.min(Math.max(1, Math.floor(opts.pages) || 1), MAX_PAGES);
 	if (isNovelSource(sourceId)) {
@@ -475,9 +484,13 @@ export async function shelf(
 	const mangas: EngineManga[] = [];
 	let more = false;
 	let pages = 0;
+	// Read before asking: a setting saved while the source answers must not have
+	// the old one's answer kept under it.
+	const settings = opts.keep ? settingsKey(sourceId) : '';
 	for (let p = 1; p <= want; p++) {
 		const got = await askPage(sourceId, mode, p, opts.query ?? '', opts.applied);
 		mangas.push(...got.mangas);
+		if (p === 1 && opts.keep && mode !== 'filtered') keepList(sourceId, mode, settings, got.mangas);
 		pages = p;
 		more = got.hasNextPage && got.mangas.length > 0;
 		if (!more) break;
@@ -488,6 +501,30 @@ export async function shelf(
 		pages
 	};
 }
+
+/**
+ * What a source's POPULAR or LATEST began with on an earlier visit, drawn while
+ * the web edition's engine starts. Made into results now, as a fresh answer
+ * is, so a series hidden since is left out. Null when nothing is kept: never
+ * for a novel source, which does not wait for the engine.
+ */
+export function keptShelf(sourceId: string, mode: Mode, reveal: boolean): SearchHit[] | null {
+	if (mode === 'filtered' || isNovelSource(sourceId)) return null;
+	const rows = keptList(sourceId, mode, settingsKey(sourceId));
+	return rows && asHits(sourceId, rows, reveal);
+}
+
+/**
+ * A previewed series' title, for the same wait: asked for before the source is,
+ * so it is kept under the settings the source answers with.
+ */
+export function titleKeeper(sourceId: string, id: string): (title: string) => void {
+	if (isNovelSource(sourceId)) return () => {};
+	const settings = settingsKey(sourceId);
+	return (title) => keepTitle(sourceId, id, settings, title);
+}
+export const keptSeriesTitle = (sourceId: string, id: string): string | null =>
+	isNovelSource(sourceId) ? null : keptTitle(sourceId, id, settingsKey(sourceId));
 
 /**
  * A result being added right now says so: asked as the list is

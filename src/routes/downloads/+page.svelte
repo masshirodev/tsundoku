@@ -9,6 +9,7 @@
 	import Band from '$lib/components/chrome/Band.svelte';
 	import SectionLabel from '$lib/components/chrome/SectionLabel.svelte';
 	import Cover from '$lib/components/content/Cover.svelte';
+	import NotYet from '$lib/components/web/NotYet.svelte';
 	import { backLink } from '$lib/back';
 	import { coverSrc, seriesHref, withParam } from '$lib/library/links';
 	import { formatNumber } from '$lib/library/series';
@@ -84,6 +85,15 @@
 
 	{#if refusal}
 		<Band title={refusal} detail="NOTHING CHANGED" ondismiss={dropAnswer} />
+	{/if}
+
+	{#if __WEB_EDITION__}
+		<!-- Said above a queue an older build filled, which is still listed, so it can be emptied. -->
+		<NotYet
+			label="DOWNLOAD"
+			line="DOWNLOADING TO THIS DEVICE"
+			sub="READ ONLINE FROM A SERIES · NOTHING IS KEPT HERE"
+		/>
 	{/if}
 
 	{#if !offline.online}
@@ -290,7 +300,7 @@
 		</ol>
 	{/snippet}
 
-	{#if v && v.queued === 0 && v.failures.length === 0}
+	{#if v && v.queued === 0 && v.failures.length === 0 && !__WEB_EDITION__}
 		<!-- Empty. A queue of hidden series alone draws this too, with reveal off. -->
 		<section class="empty">
 			<div class="empty-label">00 — NOTHING QUEUED</div>

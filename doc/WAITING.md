@@ -96,6 +96,12 @@ on. ← BACK stays where you are: it navigates to the current URL, which
 replaces the stalled navigation and costs nothing. These bands say what is
 true now, so they carry no ✕ ([`BANDS.md`](BANDS.md)).
 
+A page that has arrived and still waits on a source has its own words
+([`BROWSE.md`](BROWSE.md), "Waiting, and without script"). In the web edition
+the first of those is the engine's start, which every visit has: its steps
+and seconds are `engineStartingLine`'s, beside the other lines here
+([`BROWSE.md`](BROWSE.md), "While the engine starts").
+
 The band has no CACHED · N →: reaching the cached shelf is itself a request to
 the workstation that isn't answering. The offline states
 ([`OFFLINE.md`](OFFLINE.md)) take over once the device knows it's offline.

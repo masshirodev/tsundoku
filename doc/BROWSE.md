@@ -516,6 +516,61 @@ sets a `tsundoku_js` cookie once its script runs (`routes/+layout.svelte`;
 answer awaited on the server and handed over as a value: the page arrives
 complete, only later. A first visit with script waits once, the same way.
 
+### While the engine starts
+
+The web edition's engine runs in the tab and starts again on every visit
+([`WEB-EDITION.md`](WEB-EDITION.md), "The engine"). A page that waits for it
+says so (`EngineStarting`, handoff `web-edition-states`, the Engine boards):
+a band with the step, the seconds since the start began and what a start
+takes, over a three-part meter.
+
+| Step                               | The engine                               |
+| ---------------------------------- | ---------------------------------------- |
+| `1 OF 3 · LOADING THE ENGINE`      | CheerpJ's runtime is loading             |
+| `2 OF 3 · THE EXTENSION'S CLASSES` | the engine's own classes are             |
+| `3 OF 3 · THE FIRST CALL`          | ready, and this page asked before it was |
+
+- **Who knows.** The tab that leads starts the engine, and another tab's
+  sources wait on it all the same, so the leader says each change to every tab
+  and answers one that asks on opening (`engineBoard`,
+  `src/lib/web/engine-state.ts`, over a BroadcastChannel). A tab that takes the
+  lead says at once that it has no word yet. The screens read it through
+  `engineState` and `SourceWait` (`engine-state.svelte.ts`). Before the first
+  word, off, failed, or ready before the page asked, they say what they say
+  everywhere. Inside the Android app the engine is ready from the start.
+- **A source's page** has the band above its tabs and `WAITING FOR THE ENGINE`
+  at the label's right, in place of STILL ASKING and ASKING <NAME>. At step 3
+  a site's check is named instead. A novel source doesn't wait for the engine.
+- **SEARCH THE SOURCES** draws each of the engine's sources as a section of its
+  own, waiting, over one row of the grid in outline. Once the engine is up they
+  answer one by one, and the `N STILL ASKING` line counts them as ever.
+- **A preview** has the band, its buttons dim and its chapters in outline.
+- **BROWSE doesn't wait.** The app's questions about the engine itself (its
+  checks, whether it runs WebViews) fail at once while it starts.
+
+**What it said last time** is drawn meanwhile (`kept-answers.ts`, the
+`kept_answers` table): page 1 of POPULAR and of LATEST, marked `FROM YOUR LAST
+VISIT`, and a preview's title. The visit's own answer replaces it, and a
+failure does too.
+
+- **Kept:** the source's own rows (address, title, author, status), never a
+  search, a filtered list, a page past the first or a cover, whose address is
+  the engine's to answer. At most 60 lists and 200 titles, the oldest going
+  first.
+- **Drawn through today's rules:** the rows become results when they are drawn,
+  so a series hidden since is left out, and one added says IN LIBRARY. They are
+  read only after the page's own checks, so a hidden source's are never.
+- **Only to look at:** the kept list is not `shown`. It has no MORE ↓, gives
+  way to the outline while selecting, and a way back's outline wins over it,
+  since that holds the place.
+- **Incognito** may draw what another visit kept, and keeps nothing.
+- **Gone** when the source's settings change (a hash of them is part of the
+  row), and with the extension: an install, an update and a removal take its
+  sources' rows, and these go with them.
+
+Only the web edition in a tab keeps any: the routes decide (`edition()`), and
+the table stays empty everywhere else.
+
 ### What it costs the site
 
 `src/lib/server/engine/browse.ts` asks a source one page at a time and keeps
@@ -761,6 +816,40 @@ page loads itself again; for a redirect, where it was sent and nothing to
 allow; and when several sites answered from one address, a proxy, with ALLOW
 for that address. BROWSE shows the proxy too. The self-hosted app never meets
 these. [`WEB-EDITION.md`](WEB-EDITION.md), "Where tsundoku meets a refusal".
+
+### What the web edition can't do yet
+
+Both editions whose server runs in a browser (the tab and the Android app)
+lack three things the self-hosted app has. Each is said where it would have
+been, in one quiet row (`NotYet`, `src/lib/components/web/NotYet.svelte`,
+handoff `web-edition-states`): a dim label, the line, and the link
+`IN THE SELF-HOSTED APP ↗` (`SELF-HOSTED ↗` where the row is narrow). It is a
+fact, not an error. Each kind's condition is in its own screen, so one can go
+without the others.
+
+- **Novels from a source.** An LNReader plugin runs in a child process. NOVELS
+  in AVAILABLE has the row above its list and the link in place of INSTALL,
+  since an install would keep a plugin that can't load. One already installed
+  is listed under INSTALLED with no FAILED TO LOAD, TRY AGAIN or UPDATE;
+  REMOVE… stays. Its page has the row in place of the list, and its preview
+  in place of everything: the source is not asked.
+- **Watching an episode.** An anime source is browsed and added as any other,
+  with the row above its list and on its preview. An episode opens on the row
+  in the player's place (`src/routes/read/[entry]/+page.svelte`). The player
+  is never mounted under it: it would ask the source for servers, and one
+  this edition can't play would count as the source's failure
+  ([`MOVE.md`](MOVE.md)).
+- **Downloading.** The preview's and the series' DOWNLOAD rows are the row;
+  the series keeps REFRESH, which downloads nothing, and can end a FOLLOW but
+  not begin one, since FOLLOW queues what arrives. The bulk bar's DOWNLOAD,
+  ALL's question, a chapter's ↓, the DOWNLOAD beside READ ONLINE on a book's own
+  page, the end page's DOWNLOAD FIRST 10 for a Work's next part, and SELECT's
+  ADD + FIRST 10 and ADD + ALL go.
+  DOWNLOADS has the row above whatever an older build queued, so that can still
+  be emptied.
+
+A novel of the reader's own, an EPUB in a picked folder, is read: the text
+reader needs nothing of Node's. `web/tests/not-yet.e2e.ts` holds a case per kind.
 
 ## A site's check
 

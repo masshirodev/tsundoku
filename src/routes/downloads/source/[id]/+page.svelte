@@ -5,6 +5,9 @@
 	import { applyAction, enhance } from '$app/forms';
 	import { backLink, settleReplacing } from '$lib/back';
 	import Band from '$lib/components/chrome/Band.svelte';
+	import NotYet from '$lib/components/web/NotYet.svelte';
+	import EngineStarting from '$lib/components/web/EngineStarting.svelte';
+	import { SourceWait } from '$lib/web/engine-state.svelte';
 	import { formatNumber } from '$lib/library/series';
 	import { kindFacts } from '$lib/library/kinds';
 	import { resolve } from '$app/paths';
@@ -27,6 +30,20 @@
 	let { data, form } = $props();
 	/** FIRST READ's next control, ringed while its trip lasts (doc/ONBOARDING.md, "The way back"). */
 	const ring = $derived(trail.ring(data.start, page.url.pathname));
+	/** The web edition's engine starting, while this preview waits on it (doc/BROWSE.md, "While the engine starts"). */
+	const engineWait = new SourceWait();
+	$effect(() => {
+		let live = true;
+		const done = () => {
+			if (live) engineWait.stop();
+		};
+		engineWait.start();
+		data.manga.then(done, done);
+		return () => {
+			live = false;
+			engineWait.stop();
+		};
+	});
 	let adding = $state(false);
 	/** Which DOWNLOAD cell is asking: its sheet is open while this is set. */
 	let asking = $state<'next' | 'all' | null>(null);
@@ -127,8 +144,64 @@
 
 	{#if refusal}<Band title={refusal} detail="NOTHING CHANGED" ondismiss={dropAnswer} />{/if}
 
+	{#if __WEB_EDITION__ && data.medium === 'text'}
+		<!-- A novel's plugin doesn't run in this edition, so its source is never heard from. -->
+		<NotYet
+			label="NOVELS"
+			line="READING NOVELS FROM A SOURCE"
+			sub="ITS PLUGIN DOESN'T RUN HERE · NOTHING WAS ASKED"
+		/>
+	{:else}
+		{@render preview()}
+	{/if}
+</div>
+
+{#snippet starting(wait: NonNullable<typeof engineWait.on>)}
+	{@const video = data.medium === 'video'}
+	<EngineStarting {wait} />
+	<div class="body">
+		<section class="panel" aria-label="About this series">
+			<div class="identity">
+				<span class="cover" style:background={coverPlaceholder(160)}></span>
+				<div class="names">
+					<div class="meta">{data.sourceName.toUpperCase()} · NOT IN LIBRARY</div>
+					{#if data.keptTitle}<h1>{data.keptTitle}</h1>{:else}<span
+							class="bar-title"
+							aria-hidden="true"
+						></span>{/if}
+				</div>
+			</div>
+			<!-- Neither is a button yet: the chapter to open, and the series to add, are the source's to say. -->
+			<div class="cta-bar" aria-hidden="true">
+				<span class="cta dim">{continueCell(data.record?.next ?? null, video).label}</span>
+				<span class="add dim"
+					><span class="long">+ ADD TO LIBRARY</span><span class="short">+ ADD</span></span
+				>
+			</div>
+		</section>
+		<section class="list waits" aria-label={video ? 'Episodes' : 'Chapters'}>
+			<div class="head">
+				<span>{video ? 'EPISODES' : 'CHAPTERS'}</span>
+				<span class="n wait-n"
+					>{#if data.keptTitle}<span class="wide"
+							>WAITING FOR THE ENGINE · THE TITLE IS FROM YOUR LAST VISIT</span
+						><span class="narrow">LAST VISIT'S TITLE</span>{:else}WAITING FOR THE ENGINE{/if}</span
+				>
+			</div>
+			<div aria-hidden="true">
+				{#each { length: 6 }, i (i)}<div class="ch"><span class="bar-row"></span></div>{/each}
+			</div>
+		</section>
+	</div>
+{/snippet}
+
+{#snippet preview()}
 	{#await data.manga}
-		<div class="asking">ASKING THE SOURCE…</div>
+		{#if engineWait.on}
+			{@render starting(engineWait.on)}
+		{:else}
+			<div class="asking">ASKING THE SOURCE…</div>
+		{/if}
 	{:then m}
 		{#if !m}
 			<div class="asking">THE SOURCE NO LONGER HAS IT</div>
@@ -198,44 +271,62 @@
 						</form>
 					</div>
 
+					{#if __WEB_EDITION__}
+						{#if anime}
+							<NotYet
+								label="ANIME"
+								line="WATCHING EPISODES"
+								sub="ADDING IT STILL WORKS · EPISODES DON'T PLAY HERE"
+							/>
+						{/if}
+						<NotYet
+							label="DOWNLOAD"
+							line="DOWNLOADING TO THIS DEVICE"
+							sub={anime ? 'NOTHING IS KEPT HERE' : 'READ ONLINE ABOVE · NOTHING IS KEPT HERE'}
+						/>
+					{:else}
+						{@render downloadRow()}
+					{/if}
 					<!-- DOWNLOAD: the library series' row, every cell asking first. -->
-					{#snippet dlCells()}
-						{#each dl.cells as c (c.which)}
-							<button
-								type="button"
-								class="lc"
-								class:acc={c.acc}
-								disabled={!offline.online}
-								onclick={() => (asking = c.which)}>{c.label}</button
-							>
-						{/each}
-					{/snippet}
-					<div
-						class="row dl-row"
-						class:solo={dl.cells.length === 0}
-						class:ring={ring === 'download'}
-					>
-						<div class="label">DOWNLOAD</div>
-						<div class="lk">
-							<div class="lk-a">{dl.a}</div>
-							<div class="lk-b">{dl.b}</div>
+					{#snippet downloadRow()}
+						{#snippet dlCells()}
+							{#each dl.cells as c (c.which)}
+								<button
+									type="button"
+									class="lc"
+									class:acc={c.acc}
+									disabled={!offline.online}
+									onclick={() => (asking = c.which)}>{c.label}</button
+								>
+							{/each}
+						{/snippet}
+						<div
+							class="row dl-row"
+							class:solo={dl.cells.length === 0}
+							class:ring={ring === 'download'}
+						>
+							<div class="label">DOWNLOAD</div>
+							<div class="lk">
+								<div class="lk-a">{dl.a}</div>
+								<div class="lk-b">{dl.b}</div>
+							</div>
+							{#if dl.cells.length}<div class="lcs inline">{@render dlCells()}</div>{/if}
 						</div>
-						{#if dl.cells.length}<div class="lcs inline">{@render dlCells()}</div>{/if}
-					</div>
-					{#if dl.cells.length}<div class="lcs stack">{@render dlCells()}</div>{/if}
-					<ConfirmSheet
-						open={asking !== null}
-						title={ask.title}
-						lines={ask.lines}
-						confirm={ask.confirm}
-						action="?/addDownload"
-						fields={{ which: asking ?? 'next', from: data.origin }}
-						onclose={() => (asking = null)}
-						ondone={(result) =>
-							// The same: ADD AND DOWNLOAD ends the preview. A failure is drawn
-							// in its band, as `update()` would.
-							settleReplacing({ result, update: () => applyAction(result) })}
-					/>
+						{#if dl.cells.length}<div class="lcs stack">{@render dlCells()}</div>{/if}
+						<ConfirmSheet
+							open={asking !== null}
+							title={ask.title}
+							lines={ask.lines}
+							confirm={ask.confirm}
+							action="?/addDownload"
+							fields={{ which: asking ?? 'next', from: data.origin }}
+							onclose={() => (asking = null)}
+							ondone={(result) =>
+								// The same: ADD AND DOWNLOAD ends the preview. A failure is drawn
+								// in its band, as `update()` would.
+								settleReplacing({ result, update: () => applyAction(result) })}
+						/>
+					{/snippet}
 
 					{#if data.record}
 						<div class="row record">
@@ -364,7 +455,7 @@
 	{:catch}
 		<div class="asking">○ THE SOURCE DID NOT ANSWER · TRY AGAIN FROM THE SEARCH</div>
 	{/await}
-</div>
+{/snippet}
 
 <style>
 	.preview {
@@ -401,6 +492,47 @@
 	}
 	.arrow {
 		font-size: 17px;
+	}
+	/* While the engine starts (handoff web-edition-states, EnginePreview). */
+	.dim {
+		box-sizing: border-box;
+		display: flex;
+		align-items: center;
+		opacity: 0.45;
+		cursor: default;
+	}
+	.bar-title {
+		width: 60%;
+		height: 28px;
+		background: var(--line-1);
+	}
+	.bar-row {
+		width: 40%;
+		height: 10px;
+		margin-left: var(--pad);
+		background: var(--line-1);
+	}
+	.wait-n {
+		min-width: 0;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	/* Beside the panel the list can be narrower than a phone's is wide: its own width chooses the words. */
+	.wait-n .narrow {
+		display: none;
+	}
+	.waits {
+		min-width: 0;
+		container-type: inline-size;
+	}
+	@container (max-width: 599px) {
+		.wait-n .wide {
+			display: none;
+		}
+		.wait-n .narrow {
+			display: inline;
+		}
 	}
 	.asking {
 		padding: 48px var(--pad);

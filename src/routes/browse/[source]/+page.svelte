@@ -21,6 +21,9 @@
 	import type { Snapshot } from './$types';
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
 	import Band from '$lib/components/chrome/Band.svelte';
+	import NotYet from '$lib/components/web/NotYet.svelte';
+	import EngineStarting from '$lib/components/web/EngineStarting.svelte';
+	import { SourceWait } from '$lib/web/engine-state.svelte';
 	import OwnNetwork from '$lib/components/web/OwnNetwork.svelte';
 	import { ownNetwork } from '$lib/web/own-network.svelte';
 	import GridOutline from '$lib/components/waiting/GridOutline.svelte';
@@ -293,6 +296,28 @@
 		return () => check.stop();
 	});
 
+	/**
+	 * The web edition's engine starting, while this page waits on it
+	 * (doc/BROWSE.md, "While the engine starts"). At its last step a site's
+	 * check is what the source is at, so the check is named instead.
+	 */
+	const engineWait = new SourceWait();
+	$effect(() => {
+		if (shown || novel) return;
+		engineWait.start();
+		return () => engineWait.stop();
+	});
+	const starting = $derived(
+		!shown && !(engineWait.on?.step === 3 && check.since !== null) ? engineWait.on : null
+	);
+	/**
+	 * What this list began with on an earlier visit, drawn only while the
+	 * engine starts. Never `shown`, which is this visit's own answer and what
+	 * MORE, SELECT and the kept place go by; and a way back's outline (`held`)
+	 * wins over it, since it holds the place.
+	 */
+	const keptHits = $derived(starting && !held && !browseSelection.selecting ? data.keptHits : null);
+
 	// A WebView source (doc/BROWSE.md, "Extensions that need a WebView"): while
 	// it waits, or after a call failed for want of the browser, the engine's
 	// first download of it is watched, so the page says how far it is, and
@@ -314,6 +339,10 @@
 	// An LNReader plugin (doc/NOVELS.md): its search takes no filters, and its
 	// settings page has only tsundoku's own switches. The family is asked, not the kind.
 	const novel = $derived(data.source.family === 'lnreader');
+	/** A novel source where its plugin can't run: the not-yet row in place of its list. */
+	const novelNotYet = $derived(__WEB_EDITION__ && novel);
+	/** An anime source there: its list is drawn, and the row says where an episode plays. */
+	const animeNotYet = $derived(__WEB_EDITION__ && data.source.family === 'aniyomi');
 	const tabTitle = $derived(
 		data.q
 			? `“${data.q.toUpperCase()}”`
@@ -546,6 +575,8 @@
 		/>
 	{/if}
 
+	{#if starting}<EngineStarting wait={starting} />{/if}
+
 	<nav class="tabs" aria-label="Lists">
 		<div class="tab-list">
 			{#if selecting}
@@ -595,7 +626,15 @@
 		/>
 	{/if}
 
-	{#if failedAgain}
+	{#if animeNotYet}
+		<NotYet
+			label="ANIME"
+			line="WATCHING EPISODES"
+			sub="THE LIST STILL BROWSES · EPISODES DON'T PLAY HERE"
+		/>
+	{/if}
+
+	{#if failedAgain && !novelNotYet}
 		<!-- Asked again and refused: what it sent before stays drawn below. -->
 		<Band
 			title="{name.toUpperCase()} DID NOT ANSWER"
@@ -603,7 +642,13 @@
 			ondismiss={() => (failedAgain = null)}
 		/>
 	{/if}
-	{#if shown && !shown.ok}
+	{#if novelNotYet}
+		<NotYet
+			label="NOVELS"
+			line="READING NOVELS FROM A SOURCE"
+			sub="ITS PLUGIN DOESN'T RUN HERE · NOTHING WAS ASKED"
+		/>
+	{:else if shown && !shown.ok}
 		{#if webviewFailed}
 			{@render webviewBand(webviewFailed)}
 		{:else if shown.error === 'down'}
@@ -666,13 +711,16 @@
 				title="{name.toUpperCase()} · PASSING THE SITE'S BROWSER CHECK"
 				detail={checkLine(check.elapsed)}
 			/>
-		{:else if !results && check.elapsed >= 10_000}
+		{:else if !results && !starting && check.elapsed >= 10_000}
 			<Band title="STILL ASKING {name.toUpperCase()}" detail={askedLine(check.elapsed)} />
 		{/if}
 		<div class="label">
 			<div>01 — {tabTitle}</div>
 			<div class="r">
-				{#if !results && check.since !== null}WAITING FOR THE SITE{:else if !results}ASKING {name.toUpperCase()}{:else if results.more}<span
+				{#if starting}{#if keptHits}<span class="long">WAITING FOR THE ENGINE ·&nbsp;</span><span
+							>FROM YOUR LAST VISIT</span
+						>{:else}WAITING FOR THE ENGINE{/if}{:else if !results && check.since !== null}WAITING
+					FOR THE SITE{:else if !results}ASKING {name.toUpperCase()}{:else if results.more}<span
 						>{count(results.hits.length)} SO FAR</span
 					>{#if js}<span class="long">&nbsp;· MORE AS YOU SCROLL</span>{/if}{:else}{count(
 						results.hits.length
@@ -685,6 +733,12 @@
 				<!-- The kept list's size, no title and no cover: the place a
 				     way back holds while this visit's answer is on its way. -->
 				<KeptOutline count={held.count} more={held.more} />
+			{:else if keptHits?.length}
+				<div class="grid" data-kept-list>
+					{#each keptHits as h (h.mangaId)}
+						<ResultTile hit={h} href={tileHref(h)} hue={hue(h.mangaId)} />
+					{/each}
+				</div>
 			{:else}
 				<GridOutline />
 			{/if}

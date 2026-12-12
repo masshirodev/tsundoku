@@ -21,6 +21,7 @@ import { connectFetcher } from '$lib/web/fetcher-client';
 import { forDocument } from './cookies.js';
 import { ENGINE_ORIGIN } from './engine-port.js';
 import { ENGINE_JAR, engineStarter, relay as relayToSite } from './engine-start.js';
+import { engineBoard } from '$lib/web/engine-state';
 import { NO_FETCHER, fetcherConnection } from './site-fetch.js';
 import { appBridge, appEngine } from './app-bridge.js';
 import { pathOf, timingOn, timings } from './timing.js';
@@ -208,6 +209,19 @@ const cloudWords = workerWords('tsundoku-cloud');
 /** @type {any} */ (window).__tsundokuFolder = folderWords.op;
 /** @type {any} */ (window).__tsundokuCloud = cloudWords.op;
 
+/**
+ * The engine's state in every tab (src/lib/web/engine-state.ts): the leader
+ * says it, and the screens of each tab read `window.__tsundokuEngine`.
+ */
+const engineNews = engineBoard({
+	channel:
+		typeof BroadcastChannel === 'function' ? new BroadcastChannel('tsundoku-engine-state') : null,
+	show: (news) => {
+		/** @type {any} */ (window).__tsundokuEngine = news;
+		window.dispatchEvent(new Event('tsundoku:engine'));
+	}
+});
+
 /** Tells the service worker this tab's server takes the requests. */
 function announce() {
 	navigator.serviceWorker.controller?.postMessage({ type: MSG.leader, build: BUILD });
@@ -320,6 +334,8 @@ function lead(options) {
 		.request(LOCK, options, async (lock) => {
 			if (!lock) return decide(false);
 			decide(true);
+			// Whatever the last leader said of its engine went with it.
+			engineNews.lead();
 			relayTo = await startServer();
 			reached(4);
 			status('ready');
@@ -346,6 +362,7 @@ function startEngine() {
 	if (app) {
 		appEngine(app, server);
 		document.documentElement.dataset.webEngine = 'ready';
+		engineNews.say({ state: 'ready' });
 		return;
 	}
 	const starter = engineStarter({
@@ -363,6 +380,7 @@ function startEngine() {
 		timing,
 		onNews: (news) => {
 			document.documentElement.dataset.webEngine = news.state;
+			engineNews.say(news);
 		}
 	});
 	void starter.attempt();
@@ -458,6 +476,7 @@ async function boot() {
 	if (await first.got) await first.serving.finally(routed);
 	else {
 		routed();
+		engineNews.ask();
 		// Another tab's server answers this one: nothing more of its own to start.
 		reached(4);
 		status('ready');

@@ -3,6 +3,7 @@ import {
 	askedLine,
 	destinationOf,
 	engineDownLine,
+	engineStartingLine,
 	fillOf,
 	nextChangeIn,
 	phaseAt,
@@ -66,5 +67,19 @@ describe('destinationOf', () => {
 		expect(engineDownLine(false)).toBe('○ NOT ANSWERING · THE EXTENSION ENGINE ON THE WORKSTATION');
 		// The web edition's engine runs in the reader's own tab: no workstation.
 		expect(engineDownLine(true)).toBe('○ NOT ANSWERING · THE EXTENSION ENGINE IN THIS TAB');
+	});
+
+	it('says which step an engine starting is on, and how long it has been', () => {
+		expect(engineStartingLine(1, 4_000)).toBe(
+			'1 OF 3 · LOADING THE ENGINE · 4 S SO FAR · ABOUT 20 S EACH VISIT'
+		);
+		expect(engineStartingLine(2, 14_900)).toBe(
+			"2 OF 3 · THE EXTENSION'S CLASSES · 14 S SO FAR · ABOUT 20 S EACH VISIT"
+		);
+		expect(engineStartingLine(3, 19_000)).toBe(
+			'3 OF 3 · THE FIRST CALL · 19 S SO FAR · ABOUT 20 S EACH VISIT'
+		);
+		// Another tab's clock a moment behind this one's never counts below nothing.
+		expect(engineStartingLine(1, -300)).toContain(' · 0 S SO FAR · ');
 	});
 });

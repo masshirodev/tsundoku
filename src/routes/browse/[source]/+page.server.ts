@@ -2,10 +2,12 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { hasScript, isIncognito, isRevealed } from '$lib/server/prefs';
 import { downloadsBackend } from '$lib/server/engine/run';
+import { edition } from '$lib/server/edition';
 import { EngineError } from '$lib/server/engine/client';
 import {
 	browseSource,
 	filterSchema,
+	keptShelf,
 	noteBrowsed,
 	shelf,
 	supportsLatest,
@@ -90,6 +92,13 @@ export const load: PageServerLoad = async ({ params, url, cookies }) => {
 		q || asked === 'filtered' ? 'filtered' : asked === 'latest' ? 'latest' : 'popular';
 	const pages = Math.max(1, Math.min(20, Number(url.searchParams.get('pages')) || 1));
 
+	// The tab's engine starts again on every visit (doc/BROWSE.md, "While the
+	// engine starts"): what this list began with last time is drawn meanwhile.
+	// Read after the checks above, and before this visit's own answer replaces
+	// it. Incognito may read what another visit kept, and keeps nothing.
+	const inTab = edition() === 'web';
+	const keptHits = inTab && !q ? keptShelf(source.id, mode, reveal) : null;
+
 	const ask = async (): Promise<Answer> => {
 		if (source.failed) throw new Error(source.failed);
 		const [schema, latest] = await Promise.all([
@@ -102,7 +111,8 @@ export const load: PageServerLoad = async ({ params, url, cookies }) => {
 			pages,
 			query: q,
 			applied: mode === 'filtered' ? applied : undefined,
-			reveal
+			reveal,
+			keep: inTab && !isIncognito(cookies)
 		});
 		return { schema, applied, changed: changedCount(schema, applied), latest, results };
 	};
@@ -124,6 +134,7 @@ export const load: PageServerLoad = async ({ params, url, cookies }) => {
 		mode,
 		pages,
 		q,
+		keptHits,
 		panel: url.searchParams.get('panel') === '1',
 		find: url.searchParams.get('find') === '1',
 		// ADD from a source that adds hidden, with reveal off: the

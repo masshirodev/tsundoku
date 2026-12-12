@@ -11,9 +11,17 @@
 // call at once, as an engine that is down does for the self-hosted app, so its
 // screens say what they already say; starting holds the call until it is
 // ready, so a source's page fills in instead of failing in the first seconds.
+// The app's questions about the engine itself (STATUS) are not held: each is
+// asked with a second or so to answer, and its asker reads a failure as
+// nothing to say. Held, BROWSE, which asks one, waited for the whole start.
+// The call's own signal is not read: the time it allows a source would run
+// out while the engine starts, and the source would be blamed for it.
 import { decodeAnswer, encodeHead, toBase64 } from './engine-frame.js';
 
 export const ENGINE_ORIGIN = 'http://engine.tsundoku.invalid';
+
+/** The engine's own state, asked by screens that draw without it. */
+const STATUS = new Set(['/challenges', '/capabilities', '/webview']);
 
 /** How long a call waits for an engine that is starting. */
 export const STARTING_WAIT_MS = 120_000;
@@ -115,7 +123,7 @@ export function enginePort(browserFetch, { waitMs = STARTING_WAIT_MS } = {}) {
 
 	/** @param {Request} request */
 	async function call(request) {
-		await untilSettled();
+		if (!STATUS.has(new URL(request.url).pathname)) await untilSettled();
 		if (state !== 'ready' || !port)
 			// What fetch throws when nothing listens: the client's "engine down".
 			throw new TypeError(`fetch failed: the engine is ${state} (${why})`);

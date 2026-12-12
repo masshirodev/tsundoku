@@ -61,6 +61,10 @@ const sites = siteFetch({
 	post: (message) => self.postMessage(message)
 });
 const engine = enginePort(sites.fetch);
+// The tab's first word comes a moment after this worker is ready (it looks for
+// the engine's jar and the fetcher), so a source opened right after the page
+// loads would find an engine that is off. Held until that word instead.
+engine.set({ state: 'starting', why: 'the tab has not said whether it has an engine' });
 globalThis.fetch = engine.fetch;
 
 // A page's data before the pictures already waiting (web/request-lanes.js).

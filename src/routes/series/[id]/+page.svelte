@@ -734,7 +734,8 @@
 				)
 			: null
 	);
-	const canDownload = $derived(!!dlStates && offline.online);
+	/** The web edition keeps no chapter: its doors to the queue go, and reading online, which asks `dlStates`, stays. */
+	const canDownload = $derived(!__WEB_EDITION__ && !!dlStates && offline.online);
 	/** The bulk bar's DOWNLOAD: selected chapters it would queue or retry. */
 	const toDownload = $derived(
 		canDownload ? [...selected].filter((id) => rowAction(dlStates!.get(id)) !== null) : []
@@ -1123,7 +1124,11 @@
 				: kindFacts(refreshed.kind).medium === 'video'
 					? m.series_refresh_new_episode({ count: refreshed.added, n: num(refreshed.added) })
 					: m.series_refresh_new({ count: refreshed.added, n: num(refreshed.added) })}
-			detail={refreshed.added === 0 ? m.series_refresh_none_detail() : m.series_refresh_detail()}
+			detail={refreshed.added === 0
+				? m.series_refresh_none_detail()
+				: __WEB_EDITION__
+					? 'NOTHING IS KEPT HERE'
+					: m.series_refresh_detail()}
 			ondismiss={dropAnswer}
 		/>
 	{:else if markedThrough}
@@ -1325,7 +1330,7 @@
 					{series}
 					book={data.book}
 					cover={data.cover}
-					downloads={dlStates}
+					downloads={canDownload ? dlStates : null}
 					readOnline={data.readOnline && offline.online}
 				/>
 			{:else if books}
@@ -1401,11 +1406,11 @@
 				async ({ update }) =>
 					update({ reset: false })}
 			class="bulk"
-			class:wrap={!!dlStates}
+			class:wrap={!__WEB_EDITION__ && !!dlStates}
 			class:noted={(noCache && !keepOn) || (keepOn && !!keepLine)}
 		>
 			{#each [...selected] as id (id)}<input type="hidden" name="entry" value={id} />{/each}
-			{#if dlStates}
+			{#if !__WEB_EDITION__ && dlStates}
 				<!-- DOWNLOAD first, counted like the others. -->
 				<button type="submit" formaction="?/download" disabled={toDownload.length === 0}>
 					<span>DOWNLOAD</span><span class="n">{toDownload.length}</span>
@@ -1505,7 +1510,7 @@
 
 <!-- ALL N asks first, with the count, the size and the queue it joins; NEXT 10 never does. -->
 <ConfirmSheet
-	open={data.confirmAll && allIds.length > 0}
+	open={!__WEB_EDITION__ && data.confirmAll && allIds.length > 0}
 	title={allConfirm.title}
 	lines={allConfirm.lines}
 	confirm="DOWNLOAD {allIds.length}"

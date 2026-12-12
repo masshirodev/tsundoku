@@ -8,6 +8,7 @@
 </script>
 
 <script lang="ts">
+	import NotYet from '$lib/components/web/NotYet.svelte';
 	import HelpMark from '$lib/components/help/HelpMark.svelte';
 	import HelpSheet from '$lib/components/help/HelpSheet.svelte';
 	import { animeContinue, seriesCountLine } from '$lib/library/anime';
@@ -487,7 +488,17 @@
 			: null
 	);
 	/** The DOWNLOAD row as drawn: a film's one file, or the series'. */
-	const dlRow = $derived(filmDl ?? seriesDl);
+	const dlRow = $derived.by((): DownloadRow | null => {
+		const row = filmDl ?? seriesDl;
+		if (!__WEB_EDITION__ || !row) return row;
+		// The web edition keeps no chapter, so no cell of its row queues one.
+		// REFRESH only asks the source; FOLLOW queues what arrives, so it can
+		// be ended here and not begun.
+		return {
+			...row,
+			cells: row.cells.filter((c) => c.which === 'refresh' || c.which === 'unfollow')
+		};
+	});
 	/** The KIND row: the kind, its folder and how many files it holds. */
 	const kindLine = $derived(
 		film
@@ -1903,6 +1914,29 @@
 {/snippet}
 
 {#snippet dlGroup(row: DownloadRow)}
+	{#if __WEB_EDITION__}
+		<NotYet
+			label="DOWNLOAD"
+			line="DOWNLOADING TO THIS DEVICE"
+			sub={anime ? 'NOTHING IS KEPT HERE' : 'READ ONLINE ABOVE · NOTHING IS KEPT HERE'}
+		/>
+		{#if row.cells.length}
+			<div class="row link-row dl-row">
+				<div class="label">{anime ? 'EPISODES' : 'CHAPTERS'}</div>
+				<div class="lk">
+					<div class="lk-a">Ask the source for new ones</div>
+					{#if downloads?.kind === 'down'}<div class="lk-b">{row.b}</div>{/if}
+				</div>
+				<div class="lcs inline">{@render dlCells(row)}</div>
+			</div>
+			<div class="lcs stack">{@render dlCells(row)}</div>
+		{/if}
+	{:else}
+		{@render queueRow(row)}
+	{/if}
+{/snippet}
+
+{#snippet queueRow(row: DownloadRow)}
 	<!-- DOWNLOAD: under CONTINUE, as LINK's shape. NEXT never asks; ALL opens its confirmation by URL. -->
 	<div class="row link-row dl-row" class:solo={row.cells.length === 0} class:ring={ringDownload}>
 		<!-- The "?" in the label (doc/HELP.md): 03 — FINDING AND DOWNLOADING, at ADD, DOWNLOAD, FOLLOW. -->
