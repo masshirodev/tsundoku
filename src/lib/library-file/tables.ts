@@ -621,9 +621,16 @@ export const TABLES = {
 
 export type TableName = keyof typeof TABLES;
 
-/** A column's name in the file: `added_at` is `addedAt`. */
-export const camel = (column: string) =>
-	column.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase());
+const names = new Map<string, string>();
+/** A column's name in the file: `added_at` is `addedAt`. Kept, since it is asked for every value of every row. */
+export function camel(column: string): string {
+	let name = names.get(column);
+	if (name === undefined) {
+		name = column.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase());
+		names.set(column, name);
+	}
+	return name;
+}
 
 /** The columns of a table that are in, and the shape they take in the file. */
 export type Columns = { names: string[]; shape: Shape; sql: string };

@@ -59,6 +59,12 @@ export type SaveOptions = {
 
 type Row = Values;
 
+/**
+ * How long the reads run before other requests are let in, in ms. Rarely: in a
+ * browser `setImmediate` is a pause of 100 ms (web/process.js).
+ */
+const HELD_MOST = 200;
+
 /** What one picture read gives at a time. */
 const PICTURE_READ = 1024 * 1024;
 
@@ -175,12 +181,17 @@ export async function* libraryItems(
 	}
 
 	yield { line: line('library', { format: FORMAT, ...opts.by }) };
+	let since = performance.now();
 	const series = seriesReader(db, rule, line, clean, written, counts);
 	for (let last = 0; ;) {
 		const next = series(last);
 		if (!next) break;
 		last = next.id;
 		yield* out(next.lines);
+		if (performance.now() - since > HELD_MOST) {
+			await new Promise((resolve) => setImmediate(resolve));
+			since = performance.now();
+		}
 	}
 	// Read before the orphans' pictures: what they point at is as it is now.
 	const rest = restOf(db, rule, line, written, counts);
@@ -219,8 +230,9 @@ function seriesReader(
 	);
 	const shelves = db
 		.prepare(
-			`SELECT c.name FROM collection_series cs JOIN collections c ON c.id = cs.collection_id
-			WHERE cs.series_id = ? ORDER BY c.position, c.id`
+			// From the few shelves to the series: the other way has no index.
+			`SELECT c.name FROM collections c CROSS JOIN collection_series cs
+			ON cs.collection_id = c.id AND cs.series_id = ? ORDER BY c.position, c.id`
 		)
 		.pluck();
 	const order = (c: Child) => (c.unique ? ` ORDER BY ${c.unique.join(', ')}` : '');
@@ -448,16 +460,16 @@ function restOf(
 	const all = (sql: string, ...args: unknown[]) => db.prepare(sql).all(...args) as Row[];
 
 	// Shelves, in the sidebar's order: the position itself would show a gap.
-	const named_ = new Map(written.shelves);
+	const asked = new Map(written.shelves);
 	for (const c of all(
 		`SELECT c.name, (SELECT COUNT(*) FROM collection_series cs WHERE cs.collection_id = c.id) AS held
 		FROM collections c ORDER BY c.position, c.id`
 	)) {
 		const k = noCase(c.name as string);
-		if (named_.delete(k) || rule.standsFor(c.held as number, 0)) put('shelf', c, 'shelves');
+		if (asked.delete(k) || rule.standsFor(c.held as number, 0)) put('shelf', c, 'shelves');
 	}
 	// Renamed or deleted since a series named it: the series still does.
-	for (const name of named_.values()) put('shelf', { name }, 'shelves');
+	for (const name of asked.values()) put('shelf', { name }, 'shelves');
 
 	// Works, with the parts that were written and still show, numbered afresh.
 	const workAt = new Map<number, number>();
@@ -603,8 +615,8 @@ function putSources(
 	const plugins = all(
 		`SELECT repo_id, ${columnsOf('novel_plugins').sql} FROM novel_plugins ORDER BY id`
 	);
-	const named_ = sources.filter((s) => shown(s.id as string, true));
-	const withShown = new Set(named_.map((s) => s.extension));
+	const shownSources = sources.filter((s) => shown(s.id as string, true));
+	const withShown = new Set(shownSources.map((s) => s.extension));
 	const withAny = new Set(sources.map((s) => s.extension));
 	// One with no sources at all failed to load, and EXTENSIONS lists it (`installedView`).
 	const extensionsIn = extensions.filter((e) => withShown.has(e.pkg) || !withAny.has(e.pkg));
@@ -643,7 +655,7 @@ function putSources(
 		put('plugin', { ...named(p), repo: pluginRepos.get(p.repo_id as number) }, 'plugins');
 
 	// Each source's own rows of `settings`, on its record and nowhere else.
-	const records = new Map<string, Values>(named_.map((s) => [s.id as string, { ...s }]));
+	const records = new Map<string, Values>(shownSources.map((s) => [s.id as string, { ...s }]));
 	for (const { key, value } of all(
 		`SELECT key, value FROM settings WHERE key LIKE 'source.%' ORDER BY key`
 	) as { key: string; value: string }[]) {
