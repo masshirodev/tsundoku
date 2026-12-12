@@ -80,7 +80,7 @@ describe('the server fetching a site', () => {
 
 describe('the tab’s one fetcher connection', () => {
 	it('connects once, however many ask', async () => {
-		const connect = vi.fn(async () => ({ state: 'ready', fetcher: 'f' }));
+		const connect = vi.fn(async () => ({ state: 'ready', fetcher: {} }));
 		const link = fetcherConnection(connect);
 		await Promise.all([link.get(), link.get(), link.get()]);
 		expect(connect).toHaveBeenCalledOnce();
@@ -100,11 +100,68 @@ describe('the tab’s one fetcher connection', () => {
 	});
 
 	it('a ready fetcher is kept through a retry', async () => {
-		const connect = vi.fn(async () => ({ state: 'ready', fetcher: 'f' }));
+		const connect = vi.fn(async () => ({ state: 'ready', fetcher: {} }));
 		const link = fetcherConnection(connect);
 		await link.get();
 		await link.retry();
 		await link.get();
+		expect(connect).toHaveBeenCalledOnce();
+	});
+
+	it('uses a fetcher whose hello came after the wait, with no retry', async () => {
+		let arrive!: (hello: { state: string; fetcher?: object }) => void;
+		const late = new Promise<{ state: string; fetcher?: object }>((r) => (arrive = r));
+		const connect = vi.fn(async () => ({ state: 'missing', late }));
+		const link = fetcherConnection(connect);
+		expect((await link.get()).state).toBe('missing');
+		arrive({ state: 'ready', fetcher: {} });
+		await late;
+		await Promise.resolve();
+		expect((await link.get()).state).toBe('ready');
+		// And a focus now leaves it alone.
+		await link.retry();
+		expect((await link.get()).state).toBe('ready');
+		expect(connect).toHaveBeenCalledOnce();
+	});
+
+	it('a late hello that never comes changes nothing', async () => {
+		const late = Promise.resolve(null);
+		const connect = vi.fn(async () => ({ state: 'missing', late }));
+		const link = fetcherConnection(connect);
+		await link.get();
+		await late;
+		await Promise.resolve();
+		expect((await link.get()).state).toBe('missing');
+		expect(connect).toHaveBeenCalledOnce();
+	});
+
+	it('a hello late for a connection asked again since is closed, not used', async () => {
+		type Link = { state: string; fetcher?: { close(): void }; late?: Promise<Link> };
+		let arrive!: (hello: Link) => void;
+		const late = new Promise<Link>((r) => (arrive = r));
+		const close = vi.fn();
+		const answers: Link[] = [
+			{ state: 'missing', late },
+			{ state: 'ready', fetcher: { close: vi.fn() } }
+		];
+		const link = fetcherConnection(async () => answers.shift()!);
+		await link.get();
+		await link.retry();
+		const second = await link.get();
+		arrive({ state: 'ready', fetcher: { close } });
+		await late;
+		await Promise.resolve();
+		expect(close).toHaveBeenCalledOnce();
+		expect(await link.get()).toBe(second);
+	});
+
+	it('a focus before the first request does not throw that request’s connection away', async () => {
+		const connect = vi.fn(async () => ({ state: 'ready', fetcher: {} }));
+		const link = fetcherConnection(connect);
+		const focused = link.retry();
+		const asked = link.get();
+		await focused;
+		expect(await link.get()).toBe(await asked);
 		expect(connect).toHaveBeenCalledOnce();
 	});
 });

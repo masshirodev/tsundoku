@@ -538,10 +538,19 @@
 				<div class="cl wide">WITH EACH SERIES</div>
 			</div>
 		</div>
-		<p class="prose spaced">
-			It runs on the computer, so closing this tab or the phone doesn't stop it. The library's band
-			follows it, and the <b>IMPORT LOG</b> keeps the result.
-		</p>
+		{#if data.edition === 'web' || data.edition === 'local'}
+			<p class="prose spaced">
+				It runs {data.edition === 'local' ? 'in this app' : 'in this browser'}, so keep tsundoku
+				open until it's done. Closed before then, it stops: what came in stays, and importing the
+				same file again brings in the rest. The library's band follows it, and the
+				<b>IMPORT LOG</b> keeps the result.
+			</p>
+		{:else}
+			<p class="prose spaced">
+				It runs on the computer, so closing this tab or the phone doesn't stop it. The library's
+				band follows it, and the <b>IMPORT LOG</b> keeps the result.
+			</p>
+		{/if}
 	</section>
 {:else}
 	{@const e = data.entry}
@@ -691,25 +700,33 @@
 		</div>
 		<div class="blk">
 			<div class="dl">
-				<p class="prose">
-					A backup holds the list, the reading and the categories, never the chapters themselves.
-					Every chapter came in listed, <b>NOT DOWNLOADED</b>: DOWNLOAD on a series fetches it from
-					its source.
-				</p>
-				<p class="prose">
-					Chapters already downloaded on the phone can come too. Copy Mihon's <b>downloads</b>
-					folder from the phone into this folder on the computer, then <b>RESCAN</b>. They attach to
-					these series by source and title.
-				</p>
-				<div class="path">
-					<div class="p">{data.downloads}</div>
-					<button type="button" onclick={() => copyPath(data.downloads)}
-						>{copied ? 'COPIED' : 'COPY'}</button
-					>
-				</div>
-				<div class="note">
-					ON THE PHONE IT'S MIHON'S STORAGE FOLDER › downloads, ONE FOLDER PER SOURCE
-				</div>
+				{#if data.downloads}
+					{@const folder = data.downloads}
+					<p class="prose">
+						A backup holds the list, the reading and the categories, never the chapters themselves.
+						Every chapter came in listed, <b>NOT DOWNLOADED</b>: DOWNLOAD on a series fetches it
+						from its source.
+					</p>
+					<p class="prose">
+						Chapters already downloaded on the phone can come too. Copy Mihon's <b>downloads</b>
+						folder from the phone into this folder on the computer, then <b>RESCAN</b>. They attach
+						to these series by source and title.
+					</p>
+					<div class="path">
+						<div class="p">{folder}</div>
+						<button type="button" onclick={() => copyPath(folder)}
+							>{copied ? 'COPIED' : 'COPY'}</button
+						>
+					</div>
+					<div class="note">
+						ON THE PHONE IT'S MIHON'S STORAGE FOLDER › downloads, ONE FOLDER PER SOURCE
+					</div>
+				{:else}
+					<p class="prose">
+						A backup holds the list, the reading and the categories, never the chapters themselves.
+						Every chapter came in listed: open one and it is read online, from its source.
+					</p>
+				{/if}
 			</div>
 		</div>
 

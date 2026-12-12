@@ -1,18 +1,29 @@
 // sharp, the native image library, for the web edition's server worker
 // (doc/WEB-EDITION.md, "The stand-ins"). A tab cannot load native code, but a
 // worker has createImageBitmap and OffscreenCanvas, which do what tsundoku
-// asks of sharp for its thumbnails: one chain,
+// asks of sharp here. Three chains:
 //
 //   sharp(input, opts).rotate().resize({...}).webp({ quality }).toBuffer()
+//     a browse cover, a page thumbnail, an episode still, an icon
+//   sharp(input, opts).grayscale().resize(w, h, { fit: 'fill' }).raw().toBuffer()
+//     the grey pixels a page's hash is made of (src/lib/server/dupes.ts)
+//   sharp(input).stats()
+//     each channel's mean and deviation (src/lib/server/anime/pictures.ts)
 //
-// (a browse cover, a page thumbnail, an episode still). That chain is
-// implemented here; every other call (stats, raw pixels for duplicate
-// detection, metadata, files) says it is not in the web edition yet. The
-// settings sharp takes while modules load (cache, concurrency) are accepted
-// and ignored.
+// Every other call (metadata, trim, composite, files) says it is not in the
+// web edition yet. The settings sharp takes while modules load (cache,
+// concurrency) are accepted and ignored.
+//
+// The browser draws a thumbnail, whose exact pixels nobody compares. It does
+// not shrink the grey pixels: browsers smooth a page drawn at 9 x 8 each in
+// its own way, and a hash made here has to match one sharp made. So those are
+// read at full size and shrunk by `greyPixels`, the way sharp does it.
 //
 // rotate() is sharp's "upright by the EXIF orientation", which
-// createImageBitmap already does by default (imageOrientation: 'from-image').
+// createImageBitmap does by itself. Without it sharp leaves the picture as it
+// is stored, and no option makes a browser do that: `imageOrientation: 'none'`
+// turns it all the same (Chromium 153 and Firefox 155), so `asStored` takes
+// the orientation out of the bytes first.
 // The encoder is the browser's: WebP in Chromium and Firefox; a browser
 // without a WebP encoder hands back PNG, which still shows.
 
@@ -64,16 +75,254 @@ export function plan(w0, h0, r) {
 	return { ...whole, dw: Math.max(1, dw), dh: Math.max(1, dh) };
 }
 
-/** @param {Uint8Array | ArrayBuffer} input */
+/**
+ * What `resize` was called with: sharp takes `(options)` or
+ * `(width, height, options)`, a side given as null or undefined left open.
+ * @param {number | Resize | null} [width] @param {number | null} [height] @param {Resize} [options]
+ * @returns {Resize | undefined}
+ */
+export function resizeOf(width, height, options) {
+	if (typeof width === 'object' && width !== null) return width;
+	return { width: width ?? undefined, height: height ?? undefined, ...options };
+}
+
+// ---- grey pixels, as sharp makes them -------------------------------------
+
+/** Each channel's share of the light, per 8-bit value: sRGB decoded, times its weight. */
+const light = (/** @type {number} */ weight) =>
+	Float64Array.from({ length: 256 }, (_, i) => {
+		const v = i / 255;
+		return weight * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+	});
+/** @type {{ r: Float64Array, g: Float64Array, b: Float64Array, grey: Uint8Array } | undefined} */
+let tables;
+/** Made on the first picture, not while the module loads: the second is 64 KB. */
+const greyTables = () =>
+	(tables ??= {
+		r: light(0.2126),
+		g: light(0.7152),
+		b: light(0.0722),
+		grey: Uint8Array.from({ length: 65_536 }, (_, i) => {
+			const y = i / 65_535;
+			return Math.round(255 * (y <= 0.0031308 ? 12.92 * y : 1.055 * y ** (1 / 2.4) - 0.055));
+		})
+	});
+
+const sinc = (/** @type {number} */ x) => (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x));
+const lanczos3 = (/** @type {number} */ x) => (Math.abs(x) < 3 ? sinc(x) * sinc(x / 3) : 0);
+
+/**
+ * One direction of the shrink: [from] samples to [to], each output the
+ * Lanczos-weighted sum of those around it, [factor] inputs an output.
+ * @param {Float64Array} src @param {number} lines how many rows (or columns) to do
+ * @param {number} from @param {number} to @param {number} factor
+ * @param {number} step from one sample to the next @param {number} stride from one line to the next
+ */
+function reduce(src, lines, from, to, factor, step, stride) {
+	const out = new Float64Array(lines * to);
+	const spread = Math.max(1, factor);
+	for (let x = 0; x < to; x++) {
+		const centre = (x + 0.5) * factor - 0.5;
+		const first = Math.ceil(centre - 3 * spread);
+		const weights = [];
+		let sum = 0;
+		for (let i = first; i <= centre + 3 * spread; i++) {
+			const k = lanczos3((i - centre) / spread);
+			weights.push(k);
+			sum += k;
+		}
+		for (let line = 0; line < lines; line++) {
+			let v = 0;
+			for (let i = 0; i < weights.length; i++) {
+				const at = Math.min(from - 1, Math.max(0, first + i));
+				v += weights[i] * src[line * stride + at * step];
+			}
+			out[line * to + x] = v / sum;
+		}
+	}
+	return out;
+}
+
+/**
+ * RGBA pixels as sharp's `.grayscale().resize(dw, dh, { fit: 'fill' }).raw()`
+ * gives them: one grey byte a pixel, transparency dropped. Grey is the
+ * luminance of the light, not the usual weighting of the stored values (pure
+ * red is 127, not 76), and the shrink is libvips': a plain average down to
+ * about twice the size asked for, then Lanczos. Held to sharp's own answers in
+ * `tests/web-edition.spec.ts`.
+ * @param {Uint8ClampedArray | Uint8Array} px @param {number} w @param {number} h
+ * @param {number} dw @param {number} dh
+ * @returns {Uint8Array}
+ */
+export function greyPixels(px, w, h, dw, dh) {
+	const { r, g, b, grey } = greyTables();
+	const bw = Math.max(1, Math.floor(w / dw / 2));
+	const bh = Math.max(1, Math.floor(h / dh / 2));
+	const mw = Math.ceil(w / bw);
+	const mh = Math.ceil(h / bh);
+	// Weighted by how opaque each pixel is, as sharp's is.
+	const value = new Float64Array(mw * mh);
+	const opacity = new Float64Array(mw * mh);
+	for (let y = 0; y < mh * bh; y++) {
+		const row = Math.min(h - 1, y) * w;
+		const into = Math.floor(y / bh) * mw;
+		for (let x = 0; x < mw * bw; x++) {
+			const i = (row + Math.min(w - 1, x)) * 4;
+			const a = px[i + 3];
+			const at = into + Math.floor(x / bw);
+			value[at] += a * grey[Math.round((r[px[i]] + g[px[i + 1]] + b[px[i + 2]]) * 65_535)];
+			opacity[at] += a;
+		}
+	}
+	const shrink = (/** @type {Float64Array} */ plane) => {
+		// Rows first: mh lines of dw; then each of those columns, dw lines of dh.
+		const rows = reduce(plane, mh, mw, dw, w / bw / dw, 1, mw);
+		return reduce(rows, dw, mh, dh, h / bh / dh, dw, 1);
+	};
+	const v = shrink(value);
+	const o = shrink(opacity);
+	// Where nothing shows (opacity rounds to 0), sharp answers black.
+	const out = new Uint8Array(dw * dh);
+	for (let y = 0; y < dh; y++)
+		for (let x = 0; x < dw; x++) {
+			const i = x * dh + y;
+			out[y * dw + x] = o[i] >= 0.5 ? Math.min(255, Math.max(0, Math.round(v[i] / o[i]))) : 0;
+		}
+	return out;
+}
+
+/**
+ * Each channel's mean and deviation over RGBA pixels, as sharp's `stats()`
+ * counts them: red, green and blue, and the transparency only where there is
+ * some (a browser gives every picture four channels, so a grey or an opaque
+ * file cannot be told from a coloured one).
+ * @param {Uint8ClampedArray | Uint8Array} px
+ * @returns {{ channels: { mean: number, stdev: number }[] }}
+ */
+export function pixelStats(px) {
+	const n = px.length / 4;
+	const channels = [0, 1, 2, 3].map((c) => {
+		let sum = 0;
+		let squares = 0;
+		for (let i = c; i < px.length; i += 4) {
+			sum += px[i];
+			squares += px[i] * px[i];
+		}
+		const mean = sum / n;
+		return { mean, stdev: n > 1 ? Math.sqrt(Math.max(0, squares - sum * mean) / (n - 1)) : 0 };
+	});
+	const { mean, stdev } = channels[3];
+	return { channels: mean === 255 && stdev === 0 ? channels.slice(0, 3) : channels };
+}
+
+// ---- the chains -------------------------------------------------------------
+
+/**
+ * @typedef {Uint8Array | ArrayBuffer} Input
+ */
+
+/** Whether [bytes] hold [text] at [at]. @param {Uint8Array} bytes @param {number} at @param {string} text */
+const holds = (bytes, at, text) => [...text].every((c, i) => bytes[at + i] === c.charCodeAt(0));
+
+/**
+ * [bytes] without the part that says which way up the picture goes: a JPEG's
+ * Exif segments, a PNG's eXIf chunk, the two a browser turns by. Anything else,
+ * and a file that does not read as either, is left as it is.
+ * @param {Uint8Array} bytes
+ * @returns {Uint8Array} one piece, never a Blob's several parts: Firefox tells a
+ *   picture's type from the first part alone, and two bytes are not enough
+ */
+export function asStored(bytes) {
+	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+	/** @type {Uint8Array[]} */
+	const kept = [];
+	let from = 0;
+	const drop = (/** @type {number} */ start, /** @type {number} */ end) => {
+		kept.push(bytes.subarray(from, start));
+		from = end;
+	};
+	if (bytes[0] === 0xff && bytes[1] === 0xd8) {
+		// Segments, each a marker and its length, up to the first scan (0xda).
+		let at = 2;
+		while (at + 4 <= bytes.length && bytes[at] === 0xff && bytes[at + 1] !== 0xda) {
+			if (bytes[at + 1] === 0xff) {
+				at++; // padding before a marker
+				continue;
+			}
+			const end = at + 2 + view.getUint16(at + 2);
+			if (bytes[at + 1] === 0xe1 && holds(bytes, at + 4, 'Exif\0')) drop(at, end);
+			at = end;
+		}
+	} else if (bytes[0] === 0x89 && holds(bytes, 1, 'PNG')) {
+		// Chunks: a length, a name, that many bytes and a checksum.
+		let at = 8;
+		while (at + 8 <= bytes.length) {
+			const end = at + 12 + view.getUint32(at);
+			if (holds(bytes, at + 4, 'eXIf')) drop(at, end);
+			at = end;
+		}
+	}
+	if (kept.length === 0) return bytes;
+	kept.push(bytes.subarray(from));
+	const out = new Uint8Array(kept.reduce((n, piece) => n + piece.length, 0));
+	let at = 0;
+	for (const piece of kept) {
+		out.set(piece, at);
+		at += piece.length;
+	}
+	return out;
+}
+
+/** @param {Input} input @param {boolean} upright whether to turn it by its EXIF orientation */
+const decode = (input, upright) => {
+	const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+	return createImageBitmap(new Blob([/** @type {BlobPart} */ (upright ? bytes : asStored(bytes))]));
+};
+
+/**
+ * Every pixel of [input], RGBA.
+ * @param {Input} input @param {boolean} upright
+ */
+async function pixels(input, upright) {
+	const bitmap = await decode(input, upright);
+	try {
+		const { width, height } = bitmap;
+		const canvas = new OffscreenCanvas(width, height);
+		const ctx = /** @type {OffscreenCanvasRenderingContext2D} */ (
+			canvas.getContext('2d', { willReadFrequently: true })
+		);
+		ctx.drawImage(bitmap, 0, 0);
+		return { width, height, data: ctx.getImageData(0, 0, width, height).data };
+	} finally {
+		bitmap.close();
+	}
+}
+
+/** @param {Input} input */
 function pipeline(input) {
 	/** @type {Resize | undefined} */
 	let size;
 	let quality = 0.8;
+	let upright = false;
+	let grey = false;
+	let raw = false;
 	const self = {
-		rotate: () => self,
-		/** @param {Resize} r */
-		resize: (r) => {
-			size = r;
+		rotate: () => {
+			upright = true;
+			return self;
+		},
+		grayscale: () => {
+			grey = true;
+			return self;
+		},
+		greyscale: () => self.grayscale(),
+		raw: () => {
+			raw = true;
+			return self;
+		},
+		/** @param {Parameters<typeof resizeOf>} how */
+		resize: (...how) => {
+			size = resizeOf(...how);
 			return self;
 		},
 		/** @param {{ quality?: number }} [o] */
@@ -81,8 +330,18 @@ function pipeline(input) {
 			quality = (o?.quality ?? 80) / 100;
 			return self;
 		},
+		async stats() {
+			return pixelStats((await pixels(input, upright)).data);
+		},
 		async toBuffer() {
-			const bitmap = await createImageBitmap(new Blob([/** @type {BlobPart} */ (input)]));
+			if (grey || raw) {
+				// The one chain of either: both, stretched to a size.
+				if (!grey || !raw || !size?.width || !size.height || size.fit !== 'fill')
+					return notYet('grayscale and raw, but for a filled size,')();
+				const { width, height, data } = await pixels(input, upright);
+				return Buffer.from(greyPixels(data, width, height, size.width, size.height));
+			}
+			const bitmap = await decode(input, upright);
 			try {
 				const p = plan(bitmap.width, bitmap.height, size);
 				const canvas = new OffscreenCanvas(p.dw, p.dh);
@@ -95,11 +354,9 @@ function pipeline(input) {
 				bitmap.close();
 			}
 		},
-		stats: notYet('stats'),
 		metadata: notYet('metadata'),
-		raw: notYet('raw'),
-		greyscale: notYet('greyscale'),
-		grayscale: notYet('grayscale'),
+		trim: notYet('trim'),
+		composite: notYet('composite'),
 		extract: notYet('extract'),
 		png: notYet('png'),
 		jpeg: notYet('jpeg'),
@@ -109,7 +366,7 @@ function pipeline(input) {
 }
 
 const sharp = Object.assign(
-	/** @param {Uint8Array | ArrayBuffer} input */
+	/** @param {Input} input */
 	(input) => pipeline(input),
 	{
 		cache: () => ({}),

@@ -58,8 +58,12 @@ export type AllowAnswer = { allowed: true } | { allowed: false; why: AllowRefusa
 
 export type FetcherConnection =
 	| { state: 'ready'; fetcher: Fetcher }
-	/** No fetcher answered: not installed, or not allowed on this origin. */
-	| { state: 'missing' }
+	/**
+	 * No fetcher answered in time: not installed, not allowed on this origin,
+	 * or still on its way. `late` (there only when the wait was this module's
+	 * own) settles with its hello if one comes after all, or with null.
+	 */
+	| { state: 'missing'; late?: Promise<FetcherConnection | null> }
 	/**
 	 * Installed, but with no site access: Firefox makes it opt-in. The visitor
 	 * grants it in the browser's add-on settings; connect again afterwards
@@ -71,20 +75,71 @@ export type FetcherConnection =
 	/** The extension is newer than this page: reload the page for the new app. */
 	| { state: 'too-new'; protocol: number; version: string };
 
+/** Set while a fetcher is known to answer in this browser, on this origin. */
+export const ANSWERED_KEY = 'tsundoku:fetcher-answered';
+/** How long a browser that never had a fetcher waits for one: every reader without it pays this. */
+export const FIRST_WAIT_MS = 1500;
+/** How long a fetcher that has answered here before is waited for, and how long a late hello still counts. */
+export const KNOWN_WAIT_MS = 10_000;
+
+/** The part of `Storage` the mark uses, so a spec passes a map. */
+export interface AnsweredStore {
+	getItem(key: string): string | null;
+	setItem(key: string, value: string): void;
+	removeItem(key: string): void;
+}
+
 export interface ConnectOptions {
-	/** How long to wait for the fetcher's hello. */
+	/** How long to wait for the fetcher's hello: a wait of the caller's own, which neither reads nor keeps the mark. */
 	timeoutMs?: number;
+	/** Where the mark is kept; localStorage, where there is one. */
+	store?: AnsweredStore | null;
+	firstWaitMs?: number;
+	knownWaitMs?: number;
+}
+
+/** localStorage, or null where the browser has none or refuses it (reading it can throw). */
+function browserStore(): AnsweredStore | null {
+	try {
+		return globalThis.localStorage ?? null;
+	} catch {
+		return null;
+	}
 }
 
 /**
- * Asks for the fetcher and waits for its hello. The content script runs at
- * document start, so on a page that has loaded it answers at once; the
- * timeout only decides how long "missing" takes to say.
+ * Asks for the fetcher and waits for its hello.
+ *
+ * The content script answers only once the extension's background has, through
+ * the browser's own process, and while the app starts that process is busy:
+ * Firefox took 0.8 to 2.1 s over it, with the fetcher awake and the page's
+ * main thread free. A wait short enough for a reader with no fetcher is
+ * therefore too short for one who has it, so a fetcher that has answered on
+ * this origin before is waited for longer. If it then stays silent it is gone,
+ * and forgotten, so an uninstalled fetcher costs one long wait.
  */
 export function connectFetcher(
 	win: MessageWindow = window,
-	{ timeoutMs = 1500 }: ConnectOptions = {}
+	{
+		timeoutMs,
+		store = browserStore(),
+		firstWaitMs = FIRST_WAIT_MS,
+		knownWaitMs = KNOWN_WAIT_MS
+	}: ConnectOptions = {}
 ): Promise<FetcherConnection> {
+	const marks = timeoutMs === undefined ? store : null;
+	/** @returns what [use] gives, or undefined where storage is refused. */
+	const mark = <T>(use: (store: AnsweredStore) => T): T | undefined => {
+		try {
+			return marks ? use(marks) : undefined;
+		} catch {
+			return undefined;
+		}
+	};
+	const known = !!mark((s) => s.getItem(ANSWERED_KEY));
+	const wait = timeoutMs ?? (known ? knownWaitMs : firstWaitMs);
+	// A hello after the wait is still heard until the long one would be over.
+	const lateFor = timeoutMs === undefined ? Math.max(0, knownWaitMs - wait) : 0;
 	const origin = win.location.origin;
 	const post = (message: PageMessage) => win.postMessage(message, origin);
 	// Unique per client: two clients on one page see each other's answers.
@@ -97,8 +152,10 @@ export function connectFetcher(
 	>();
 	const asks = new Map<string, (answer: AllowAnswer) => void>();
 
-	return new Promise((resolve) => {
+	return new Promise((answer) => {
 		let connected = false;
+		/** Where the hello goes: the caller, or, after `missing`, its `late`. */
+		let resolve: (connection: FetcherConnection) => void = answer;
 		const listener = (event: MessageEvent) => {
 			if (event.source !== win || event.origin !== origin) return;
 			const message = event.data;
@@ -107,6 +164,7 @@ export function connectFetcher(
 				if (connected || message.to !== nonce) return;
 				connected = true;
 				clearTimeout(timer);
+				mark((s) => s.setItem(ANSWERED_KEY, '1'));
 				const { protocol, version, transport, access } = message;
 				if (protocol !== FETCHER_PROTOCOL) {
 					win.removeEventListener('message', listener);
@@ -187,10 +245,26 @@ export function connectFetcher(
 			}
 		});
 
-		const timer = setTimeout(() => {
+		const giveUp = () => {
 			win.removeEventListener('message', listener);
-			resolve({ state: 'missing' });
-		}, timeoutMs);
+			// Only what this wait itself relied on: a fetcher installed while an
+			// unmarked wait ran has answered another connection since.
+			if (known) mark((s) => s.removeItem(ANSWERED_KEY));
+		};
+		let timer = setTimeout(() => {
+			if (!lateFor) {
+				giveUp();
+				return answer({ state: 'missing' });
+			}
+			const late = new Promise<FetcherConnection | null>((settle) => {
+				resolve = settle;
+				timer = setTimeout(() => {
+					giveUp();
+					settle(null);
+				}, lateFor);
+			});
+			answer({ state: 'missing', late });
+		}, wait);
 		win.addEventListener('message', listener);
 		post({ channel: FETCHER_CHANNEL, from: 'page', kind: 'ping', nonce });
 	});

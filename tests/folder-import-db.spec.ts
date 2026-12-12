@@ -9,6 +9,7 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import sharp from 'sharp';
 
 process.env.DATABASE_PATH = ':memory:';
 
@@ -482,4 +483,88 @@ describe('the scan’s end, written inside the job', () => {
 			).finished_at
 		).not.toBeNull();
 	});
+});
+
+describe('duplicate books in a picked folder', () => {
+	/** A drawn page: shapes over a gradient, its own for each [seed]. */
+	const drawn = (seed: number, width: number) => {
+		const at = (n: number) => (seed * 37 + n * 53) % 100;
+		return sharp(
+			Buffer.from(
+				`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 140" width="${width}" height="${width * 1.4}">
+				<rect width="100" height="140" fill="hsl(${at(1) * 3} 40% 70%)"/>
+				${[1, 2, 3, 4, 5, 6].map((n) => `<circle cx="${at(n)}" cy="${at(n + 7) * 1.4}" r="${10 + (at(n + 3) % 20)}" fill="hsl(0 0% ${at(n * 5)}%)"/>`).join('')}
+				</svg>`
+			)
+		)
+			.png()
+			.toBuffer();
+	};
+	const hentoidBook = (
+		root: string,
+		dir: string,
+		title: string,
+		pHash: bigint,
+		files: Buffer[]
+	) => {
+		const names = files.map((_, i) => `${String(i + 1).padStart(4, '0')}.png`);
+		const json = content({
+			title,
+			site: 'NHENTAI',
+			url: `/g/${title.length}${files.length}${pHash % 997n}/`,
+			pages: names.map((name) => ({ name }))
+		});
+		json.imageFiles[0].pHash = Number(pHash);
+		book(root, dir, json, names);
+		files.forEach((bytes, i) => writeFileSync(join(root, dir, names[i]), bytes));
+	};
+	const HASH = 0x5a3c_1e0f_5a3c_1c00n;
+
+	it('are looked for after the scan; a page that will not draw is tried again at the next', async () => {
+		const { startScan } = await import('$lib/server/import');
+		const { reviewQueue } = await import('$lib/server/dupes');
+		const broken = Buffer.from('not a picture');
+		let root = '';
+		const one = await Promise.all([1, 2, 3, 4].map((n) => drawn(n, 500)));
+		const two = await Promise.all([1, 2, 3, 4].map((n) => drawn(n, 320)));
+		root = folder('Shelf', () => {});
+		const top = join(root, 'Hentoid', 'made-up');
+		hentoidBook(top, 'a - Paper Comet - [1]', 'Paper Comet', HASH, one);
+		hentoidBook(top, 'b - Paper Comet - [22]', 'Paper Comet (small)', HASH ^ (7n << 40n), [
+			...two.slice(0, 3),
+			broken
+		]);
+		choosePicked(db(), { name: 'Shelf', root, way: 'kept' }, 1);
+		const g = globalThis as { __tsundokuFolder?: unknown };
+		g.__tsundokuFolder = {
+			state: () => ({ name: 'Shelf', root, readable: true, backing: 'handle', why: null }),
+			rewalk: async () => ({ files: 10, bytes: 1000 })
+		};
+		const hashes = () =>
+			db()
+				.prepare(
+					`SELECT h.page, h.hash FROM page_hashes h JOIN entries e ON e.id = h.entry_id
+					JOIN series s ON s.id = e.series_id WHERE s.title = 'Paper Comet (small)' ORDER BY h.page`
+				)
+				.all() as { page: number; hash: string }[];
+		const pair = () => reviewQueue(true).find((p) => p.a.title.startsWith('Paper Comet'));
+		try {
+			expect(startScan(root)).toMatchObject({ started: true });
+			await expect.poll(() => pair()?.rows.length, { timeout: 20_000 }).toBeGreaterThan(0);
+			// Hentoid's root is hidden: with reveal off nothing says so.
+			expect(reviewQueue(false)).toEqual([]);
+			// The page that would not draw has no hash, and nothing is kept of it.
+			expect(hashes().map((h) => h.page)).toEqual([0, 1, 2]);
+			const matched = () => pair()!.rows.filter((r) => r.a !== null && r.b !== null).length;
+			expect(matched()).toBe(3);
+
+			// Its file is whole again by the next scan.
+			writeFileSync(join(top, 'b - Paper Comet - [22]', '0004.png'), two[3]);
+			expect(startScan(root)).toMatchObject({ started: true });
+			await expect.poll(matched, { timeout: 20_000 }).toBe(4);
+			expect(hashes().map((h) => h.page)).toEqual([0, 1, 2, 3]);
+		} finally {
+			delete g.__tsundokuFolder;
+		}
+	}, 60_000);
 });

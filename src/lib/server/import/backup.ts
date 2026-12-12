@@ -11,12 +11,12 @@ import {
 	statSync,
 	writeFileSync
 } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
 import { getDb } from '../db.ts';
 import { visibleWhere } from '../visibility.ts';
 import { join } from '../fspath.ts';
 import { importArea } from '../data-dirs.ts';
 import { libraryRoot, runQueued, type Source } from './index.ts';
+import { gunzipTo } from './mihon.ts';
 import {
 	MAX_UNPACKED_BACKUP_BYTES,
 	readBackupLenient,
@@ -189,7 +189,11 @@ export function madeAtOf(name: string): number | null {
 /** The most a file may inflate to: ten times the upload limit (mihon-backup.ts says why). */
 export const MAX_RAW_BYTES = MAX_UNPACKED_BACKUP_BYTES;
 
-export function readBackupFile(bytes: Uint8Array, name: string, maxRaw = MAX_RAW_BYTES): Reading {
+export async function readBackupFile(
+	bytes: Uint8Array,
+	name: string,
+	maxRaw = MAX_RAW_BYTES
+): Promise<Reading> {
 	const upper = name.toUpperCase();
 	const notOne = (why: string, app: BackupApp | '' = ''): Reading => ({
 		ok: false,
@@ -204,7 +208,7 @@ export function readBackupFile(bytes: Uint8Array, name: string, maxRaw = MAX_RAW
 		return notOne('NOT A MIHON BACKUP: A .tachibk IS GZIPPED, THIS ISN’T');
 	let raw: Uint8Array;
 	try {
-		raw = gunzipSync(bytes, { maxOutputLength: maxRaw });
+		raw = await gunzipTo(bytes, maxRaw);
 	} catch (e) {
 		if ((e as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE')
 			return notOne(
@@ -239,8 +243,23 @@ export function readBackupFile(bytes: Uint8Array, name: string, maxRaw = MAX_RAW
 
 // ---- the upload ----------------------------------------------------------------
 
-type Upload = { name: string; size: number; origin: ImportOrigin; path: string; written: number };
+type Upload = {
+	name: string;
+	size: number;
+	origin: ImportOrigin;
+	path: string;
+	written: number;
+	/** Its last piece is in, and the file is being read. */
+	reading: boolean;
+};
+/**
+ * The uploads under way, until each is a row: one whose last piece is in stays
+ * here while its file is read, so a CANCEL meanwhile still finds it, and
+ * clearStale leaves its file alone.
+ */
 const uploads = new Map<string, Upload>();
+
+const INTERRUPTED = 'THE UPLOAD WAS INTERRUPTED · CHOOSE THE FILE AGAIN';
 
 export type ChunkAnswer =
 	| { state: 'more'; token: string; written: number }
@@ -267,11 +286,11 @@ export const tooLarge = (name: string, size: number) =>
  * answers its token; each next one must start where the last ended. The last
  * piece reads the whole file and answers what it is.
  */
-export function receiveChunk(
+export async function receiveChunk(
 	head: { token: string | null; name: string; size: number; offset: number; origin: ImportOrigin },
 	bytes: Uint8Array,
 	now = Date.now()
-): ChunkAnswer {
+): Promise<ChunkAnswer> {
 	if (!Number.isSafeInteger(head.size) || head.size < 0)
 		return { state: 'refused', id: null, reason: 'NO SIZE GIVEN · NOTHING CHANGED' };
 	if (head.size > MAX_BACKUP_BYTES)
@@ -281,12 +300,7 @@ export function receiveChunk(
 	let token = head.token;
 	let u = token ? uploads.get(token) : undefined;
 	if (!u) {
-		if (head.offset !== 0 || token)
-			return {
-				state: 'refused',
-				id: null,
-				reason: 'THE UPLOAD WAS INTERRUPTED · CHOOSE THE FILE AGAIN'
-			};
+		if (head.offset !== 0 || token) return { state: 'refused', id: null, reason: INTERRUPTED };
 		token = randomBytes(12).toString('hex');
 		mkdirSync(area(), { recursive: true });
 		u = {
@@ -294,24 +308,27 @@ export function receiveChunk(
 			size: head.size,
 			origin: head.origin,
 			path: join(area(), `upload-${token}.part`),
-			written: 0
+			written: 0,
+			reading: false
 		};
 		writeFileSync(u.path, '');
 		uploads.set(token, u);
 	}
+	// A piece sent twice: refused, and the file the first one completed goes on.
+	if (u.reading) return { state: 'refused', id: null, reason: INTERRUPTED };
 	if (head.offset !== u.written || u.written + bytes.length > u.size) {
 		cancelUpload(token!);
-		return {
-			state: 'refused',
-			id: null,
-			reason: 'THE UPLOAD WAS INTERRUPTED · CHOOSE THE FILE AGAIN'
-		};
+		return { state: 'refused', id: null, reason: INTERRUPTED };
 	}
 	appendFileSync(u.path, bytes);
 	u.written += bytes.length;
 	if (u.written < u.size) return { state: 'more', token: token!, written: u.written };
-	uploads.delete(token!);
-	return finish(u, now);
+	u.reading = true;
+	try {
+		return await finish(token!, u, now);
+	} finally {
+		uploads.delete(token!);
+	}
 }
 
 export function cancelUpload(token: string): void {
@@ -326,11 +343,13 @@ export function cancelUpload(token: string): void {
  * refused file is deleted and its row is kept, for the IMPORT LOG ("NOT
  * READ"). Previews nobody imported are cleared after a day.
  */
-function finish(u: Upload, now: number): ChunkAnswer {
+async function finish(token: string, u: Upload, now: number): Promise<ChunkAnswer> {
 	const db = getDb();
 	clearStale(db, now);
 	const bytes = readFileSync(u.path);
-	const r = readBackupFile(bytes, u.name);
+	const r = await readBackupFile(bytes, u.name);
+	// CANCELLED while it was read: the file is gone, and no row is made of it.
+	if (uploads.get(token) !== u) return { state: 'refused', id: null, reason: INTERRUPTED };
 	const id = Number(
 		db
 			.prepare(
@@ -367,6 +386,8 @@ function clearStale(db: Database.Database, now: number): void {
 		.prepare(`SELECT id, stored FROM imports WHERE state = 'read' AND created_at < ?`)
 		.all(now - DAY) as { id: number; stored: string }[];
 	for (const s of stale) {
+		// IMPORT was pressed on it, and its file is being read.
+		if (live.has(s.id)) continue;
 		if (s.stored) rmSync(s.stored, { force: true });
 		db.prepare(`DELETE FROM imports WHERE id = ?`).run(s.id);
 	}
@@ -375,15 +396,15 @@ function clearStale(db: Database.Database, now: number): void {
 	for (const n of readdirSync(area()))
 		if (n.startsWith('upload-') && n.endsWith('.part')) {
 			const path = join(area(), n);
-			const live = [...uploads.values()].some((u) => u.path === path);
-			if (!live && statSync(path).mtimeMs < now - DAY) rmSync(path, { force: true });
+			const arriving = [...uploads.values()].some((u) => u.path === path);
+			if (!arriving && statSync(path).mtimeMs < now - DAY) rmSync(path, { force: true });
 		}
 }
 
 // ---- the preview ---------------------------------------------------------------
 
 /** The stored file read again: a preview is cheap next to an import. */
-function readStored(row: ImportRow): Reading {
+async function readStored(row: ImportRow): Promise<Reading> {
 	if (!row.stored || !existsSync(row.stored))
 		return { ok: false, app: row.app, reason: 'THE FILE IS GONE · CHOOSE IT AGAIN' };
 	return readBackupFile(readFileSync(row.stored), row.fileName);
@@ -467,11 +488,15 @@ export type Previewed =
 	| { ok: true; row: ImportRow; preview: BackupPreview }
 	| { ok: false; row: ImportRow; reason: string };
 
-export function previewImport(id: number, reveal: boolean, now = Date.now()): Previewed | null {
+export async function previewImport(
+	id: number,
+	reveal: boolean,
+	now = Date.now()
+): Promise<Previewed | null> {
 	const row = importRow(id);
 	if (!row) return null;
 	if (row.state === 'refused') return { ok: false, row, reason: row.refusal };
-	const r = readStored(row);
+	const r = await readStored(row);
 	if (!r.ok) return { ok: false, row, reason: r.reason };
 	const plan = planMihon(r.backup, [], now);
 	return {
@@ -490,28 +515,34 @@ export function previewImport(id: number, reveal: boolean, now = Date.now()): Pr
 
 /**
  * IMPORT: the file runs as a scan job of one step, after any scan or import
- * running (one at a time). Returns at once; the page follows the row. Refused
- * when the row is not a preview waiting for it.
+ * running (one at a time). Returns once the file is read and queued; the page
+ * follows the row. Refused when the row is not a preview waiting for it.
  */
-export function startBackupImport(
+export async function startBackupImport(
 	id: number,
 	opts: { leaveOut?: string[]; covers?: boolean } = {}
-): { started: true } | { started: false; reason: string } {
+): Promise<{ started: true } | { started: false; reason: string }> {
 	const db = getDb();
 	const row = importRow(id, db);
-	if (!row || row.state !== 'read') return { started: false, reason: 'NOT A PREVIEW WAITING' };
-	const reading = readStored(row);
-	if (!reading.ok) return { started: false, reason: reading.reason };
+	// Live already: another press has it, and is reading its file.
+	if (!row || row.state !== 'read' || live.has(id))
+		return { started: false, reason: 'NOT A PREVIEW WAITING' };
 	const leaveOut = new Set(opts.leaveOut ?? []);
 	const set = (sql: string, ...args: unknown[]) => db.prepare(sql).run(...args, id);
-	// Live from here until its promise settles; a row read meanwhile stays as written.
+	// Live from here until its promise settles; a row read meanwhile stays as
+	// written. Taken before the file is read, which is awaited: this is what
+	// refuses a second press meanwhile.
 	live.add(id);
-	// Everything up to the queue runs here, synchronously, and only the queue's
-	// then/catch below takes the row out of `live`: a throw in between (a
-	// malformed `engine_listings` row read by `libraryFacts`) left the row
-	// `running` and live, so its page polled until a restart. Now it fails
-	// where it stands, with a reason the page draws.
+	// Only the queue's then/catch below takes a started row out of `live`: a
+	// throw before it (a malformed `engine_listings` row read by
+	// `libraryFacts`) left the row `running` and live, so its page polled until
+	// a restart. Now it fails where it stands, with a reason the page draws.
 	try {
+		const reading = await readStored(row);
+		if (!reading.ok) {
+			live.delete(id);
+			return { started: false, reason: reading.reason };
+		}
 		return queueBackupImport(id, row, reading, leaveOut, set, opts.covers);
 	} catch (e) {
 		live.delete(id);

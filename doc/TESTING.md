@@ -76,8 +76,8 @@ Firefox alike. A real client id or key is never written there
 
 **The reader's own network.** `web/tests/own-network.e2e.ts` (c1156) needs no
 engine: a repository on `127.0.0.2`, which the development fetcher refuses, is
-added under REPOSITORIES, refused, allowed in the fetcher's own window, and
-found. Chromium only, since Firefox's add-on window can't be driven ("Asking
+added under REPOSITORIES, refused, allowed in the fetcher's own window, found,
+and its extension's icon drawn at 80 px. Chromium only, since Firefox's add-on window can't be driven ("Asking
 the reader", under "The fetcher extension"). It runs in `browsers.yml`'s
 `web` job, which builds the development fetcher for it (`yarn run
 build:fetcher --dev`) before `yarn run test:web`; by hand, build it first too.
@@ -88,8 +88,10 @@ the command, rather than waiting a minute for a fetcher that isn't there (PR
 **Pages before pictures.** `web/tests/pictures-wait.e2e.ts` (c1149) needs no
 engine either: a repository of forty made-up extensions whose icons the test
 holds unanswered, served as `www.webtoons.com`, which the test browser
-resolves to this machine (the server fetches an icon only from a name, never
-from a loopback address). At most four icons reach the site, and
+resolves to this machine: a host other than the repository's, from which the
+server fetches an icon only when it is on the internet (one the repository
+serves from its own origin may be local, and `own-network.e2e.ts` sees it
+drawn). At most four icons reach the site, and
 REPOSITORIES opens while they hang. Without the lanes six reach it, Chromium's
 own limit for one plain-http host, and the test fails there (checked on
 2026-12-07); a real repository's icons, on HTTP/2, have no such limit. Chromium only, and it needs the
@@ -162,6 +164,22 @@ them.
   page counts as read only once its image has drawn (`naturalWidth`).
   Unit specs beside it: `tests/web/fs.spec.ts`, `tests/web/zlib.spec.ts`,
   `tests/web/mount.spec.ts`, `tests/web/folder-view.spec.ts`.
+
+- **Duplicate books** (`web/tests/duplicates.e2e.ts`,
+  [`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md), "In the web edition"), in both
+  browsers: a folder laid out as Hentoid's, since only Hentoid says a cover's
+  hash, with drawn pages, since a flat page has no hash. It waits for the line the
+  server worker logs when the finder ends, then reads the review with reveal off
+  and on. A second case runs `web/sharp.js` itself in the page and compares its
+  hashes with real sharp's, made in Node.
+- **A Mihon backup** (`web/tests/import.e2e.ts`,
+  [`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "In the web edition"), in both browsers
+  with no engine and no fetcher: a made-up backup of more than twenty series,
+  one closed in the middle of 120, and a file cut short. After an import the
+  app asks catalogues for links and covers; the context refuses every request
+  off the app's own origin, and the first case asserts none was answered. Unit
+  specs beside it: `tests/web/zlib.spec.ts`, `tests/web/process.spec.ts`,
+  `tests/import-upload-db.spec.ts`.
 
 Run it when `web/`, `src/service-worker.ts`, `src/lib/web/`, `vite.config.ts`
 or the forms change, and before a web edition card closes. About two minutes,

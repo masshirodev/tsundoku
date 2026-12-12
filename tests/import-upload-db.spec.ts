@@ -39,13 +39,13 @@ const NAME = 'app.mihon_2026-11-02_03-14.tachibk';
 const gz = (raw: Uint8Array) => new Uint8Array(gzipSync(raw));
 
 /** The browser's side: the file in pieces of CHUNK_BYTES, as /import/upload takes them. */
-function upload(bytes: Uint8Array, name = NAME, origin: 'desktop' | 'phone' = 'desktop') {
+async function upload(bytes: Uint8Array, name = NAME, origin: 'desktop' | 'phone' = 'desktop') {
 	let token: string | null = null;
 	let offset = 0;
 	let pieces = 0;
 	for (;;) {
 		const piece = bytes.subarray(offset, offset + b.CHUNK_BYTES);
-		const a = b.receiveChunk({ token, name, size: bytes.length, offset, origin }, piece);
+		const a = await b.receiveChunk({ token, name, size: bytes.length, offset, origin }, piece);
 		pieces += 1;
 		if (a.state !== 'more') return { ...a, pieces };
 		token = a.token;
@@ -69,7 +69,7 @@ const shelvesOf = (id: number) =>
 afterAll(() => rmSync(home, { recursive: true, force: true }));
 
 describe('the upload', () => {
-	it('takes a multi-megabyte file in pieces under adapter-node’s 512 KB limit', () => {
+	it('takes a multi-megabyte file in pieces under adapter-node’s 512 KB limit', async () => {
 		// A real backup is megabytes (the board's is 2.4 MB): padding the
 		// fixture's manga list with browsed-only series makes it one.
 		const more = Array.from({ length: 6000 }, (_, i) => [
@@ -85,7 +85,7 @@ describe('the upload', () => {
 		const file = new Uint8Array(gzipSync(bytes, { level: 0 }));
 		expect(file.length).toBeGreaterThan(2 * 1024 * 1024);
 		expect(b.CHUNK_BYTES).toBeLessThan(512 * 1024);
-		const r = upload(file);
+		const r = await upload(file);
 		expect(r.state).toBe('read');
 		expect(r.pieces).toBe(Math.ceil(file.length / b.CHUNK_BYTES));
 		const row = b.importRow(r.state === 'read' ? r.id : -1)!;
@@ -95,9 +95,9 @@ describe('the upload', () => {
 		expect(readdirSync(library)).toEqual([]);
 	});
 
-	it('refuses a file over the limit with a sentence, keeping nothing', () => {
+	it('refuses a file over the limit with a sentence, keeping nothing', async () => {
 		const before = readdirSync(area).length;
-		const r = b.receiveChunk(
+		const r = await b.receiveChunk(
 			{
 				token: null,
 				name: 'huge.tachibk',
@@ -115,8 +115,8 @@ describe('the upload', () => {
 		expect(readdirSync(area).length).toBe(before);
 	});
 
-	it('takes a file of exactly the limit’s size as far as its first piece', () => {
-		const r = b.receiveChunk(
+	it('takes a file of exactly the limit’s size as far as its first piece', async () => {
+		const r = await b.receiveChunk(
 			{ token: null, name: 'edge.tachibk', size: b.MAX_BACKUP_BYTES, offset: 0, origin: 'desktop' },
 			new Uint8Array(10)
 		);
@@ -124,15 +124,15 @@ describe('the upload', () => {
 		if (r.state === 'more') b.cancelUpload(r.token);
 	});
 
-	it('refuses a piece that does not start where the last ended, and drops what it had', () => {
+	it('refuses a piece that does not start where the last ended, and drops what it had', async () => {
 		const file = gz(backup());
-		const first = b.receiveChunk(
+		const first = await b.receiveChunk(
 			{ token: null, name: NAME, size: file.length, offset: 0, origin: 'desktop' },
 			file.subarray(0, 100)
 		);
 		expect(first.state).toBe('more');
 		const token = first.state === 'more' ? first.token : '';
-		const skip = b.receiveChunk(
+		const skip = await b.receiveChunk(
 			{ token, name: NAME, size: file.length, offset: 200, origin: 'desktop' },
 			file.subarray(200, 300)
 		);
@@ -140,8 +140,8 @@ describe('the upload', () => {
 		expect(readdirSync(area).some((n) => n.includes(token))).toBe(false);
 	});
 
-	it('CANCEL removes the pieces kept so far', () => {
-		const first = b.receiveChunk(
+	it('CANCEL removes the pieces kept so far', async () => {
+		const first = await b.receiveChunk(
 			{ token: null, name: NAME, size: 1000, offset: 0, origin: 'desktop' },
 			new Uint8Array(100)
 		);
@@ -153,13 +153,13 @@ describe('the upload', () => {
 });
 
 describe('a file that is not a backup it reads', () => {
-	const refused = (bytes: Uint8Array, name: string) => {
-		const r = upload(bytes, name);
+	const refused = async (bytes: Uint8Array, name: string) => {
+		const r = await upload(bytes, name);
 		expect(r.state).toBe('refused');
 		return r.state === 'refused' ? r : null!;
 	};
 
-	it('is refused on the pick screen with what it was taken for, and nothing kept', () => {
+	it('is refused on the pick screen with what it was taken for, and nothing kept', async () => {
 		const series0 = (db().prepare(`SELECT COUNT(*) n FROM series`).get() as { n: number }).n;
 		const cases: [Uint8Array, string, RegExp, string][] = [
 			[new TextEncoder().encode('just some notes'), 'notes.txt', /NOT A MIHON BACKUP/, ''],
@@ -191,7 +191,7 @@ describe('a file that is not a backup it reads', () => {
 			[new Uint8Array(), 'empty.tachibk', /AN EMPTY FILE/, '']
 		];
 		for (const [bytes, name, reason, app] of cases) {
-			const r = refused(bytes, name);
+			const r = await refused(bytes, name);
 			expect(r.reason, name).toMatch(reason);
 			expect(r.reason, name).toMatch(/NOTHING CHANGED$/);
 			const row = b.importRow(r.id!)!;
@@ -201,11 +201,11 @@ describe('a file that is not a backup it reads', () => {
 		expect((db().prepare(`SELECT COUNT(*) n FROM series`).get() as { n: number }).n).toBe(series0);
 	});
 
-	it('a small file that unpacks past the cap is refused with a sentence', () => {
+	it('a small file that unpacks past the cap is refused with a sentence', async () => {
 		// 2 MB of zeros gzips to about 2 KB; with a 1 MB cap it never inflates whole.
 		const bomb = gz(new Uint8Array(2 * 1024 * 1024));
 		expect(bomb.length).toBeLessThan(10_000);
-		const r = b.readBackupFile(bomb, 'bomb.tachibk', 1024 * 1024);
+		const r = await b.readBackupFile(bomb, 'bomb.tachibk', 1024 * 1024);
 		expect(r).toMatchObject({ ok: false, app: 'mihon' });
 		expect(!r.ok && r.reason).toBe(
 			'BOMB.TACHIBK · IT UNPACKS TO MORE THAN THE 1 MB A BACKUP MAY HOLD · NOTHING CHANGED'
@@ -214,7 +214,7 @@ describe('a file that is not a backup it reads', () => {
 		expect(b.MAX_RAW_BYTES).toBe(10 * b.MAX_BACKUP_BYTES);
 	});
 
-	it('a backup whose library is empty says there is nothing to bring in', () => {
+	it('a backup whose library is empty says there is nothing to bring in', async () => {
 		const onlyBrowsed = encodeBackup({
 			manga: [
 				{
@@ -239,7 +239,7 @@ describe('a file that is not a backup it reads', () => {
 			categories: [{ name: 'Good', order: 0 }],
 			sources: new Map([['1', 'Somewhere']])
 		});
-		const r = refused(gz(onlyBrowsed), 'empty-library.tachibk');
+		const r = await refused(gz(onlyBrowsed), 'empty-library.tachibk');
 		expect(r.reason).toBe(
 			'NOTHING TO BRING IN · MIHON BACKUP · 0 SERIES IN ITS LIBRARY · 1 ONLY BROWSED'
 		);
@@ -248,13 +248,13 @@ describe('a file that is not a backup it reads', () => {
 
 describe('the preview, and IMPORT', () => {
 	let first: number;
-	beforeAll(() => {
-		const r = upload(gz(backup()), NAME, 'phone');
+	beforeAll(async () => {
+		const r = await upload(gz(backup()), NAME, 'phone');
 		first = r.state === 'read' ? r.id : -1;
 	});
 
-	it('counts the file before anything is written', () => {
-		const p = b.previewImport(first, true)!;
+	it('counts the file before anything is written', async () => {
+		const p = (await b.previewImport(first, true))!;
 		expect(p.ok).toBe(true);
 		if (!p.ok) return;
 		// The fixture's library: four series in it, one only browsed, one local.
@@ -285,16 +285,16 @@ describe('the preview, and IMPORT', () => {
 		expect(b.importRow(first)).toMatchObject({ state: 'read', origin: 'phone', seriesTotal: 4 });
 	});
 
-	it('a category named like an existing shelf adds to it', () => {
+	it('a category named like an existing shelf adds to it', async () => {
 		db().prepare(`INSERT INTO collections (name, position) VALUES ('To Read', 0)`).run();
-		const p = b.previewImport(first, true)!;
+		const p = (await b.previewImport(first, true))!;
 		expect(p.ok && p.preview.categories.find((c) => c.name === 'To Read')).toMatchObject({
 			effect: 'adds'
 		});
 	});
 
 	it('IMPORT brings the series in as a job, leaves an unticked category off the shelves, and keeps hiding', async () => {
-		expect(b.startBackupImport(first, { leaveOut: ['Dropped', 'Good+'] })).toEqual({
+		expect(await b.startBackupImport(first, { leaveOut: ['Dropped', 'Good+'] })).toEqual({
 			started: true
 		});
 		await b.settled();
@@ -351,7 +351,7 @@ describe('a second backup of the same library', () => {
 		firstId = log.lastImport(true)!.id;
 	});
 
-	it('is called the same library, with what is new, here, newer and gone', () => {
+	it('is called the same library, with what is new, here, newer and gone', async () => {
 		// The user reads on in the app: Drawing's chapter 3 read, and one more
 		// series added; Bunk Beds deleted on the phone.
 		const raw = backup([4], [
@@ -369,9 +369,9 @@ describe('a second backup of the same library', () => {
 				]
 			]
 		] as never);
-		const r = upload(gz(raw), 'app.mihon_2026-11-03_08-00.tachibk');
+		const r = await upload(gz(raw), 'app.mihon_2026-11-03_08-00.tachibk');
 		second = r.state === 'read' ? r.id : -1;
-		const p = b.previewImport(second, true)!;
+		const p = (await b.previewImport(second, true))!;
 		expect(p.ok).toBe(true);
 		if (!p.ok) return;
 		expect(p.preview.same).toMatchObject({ importId: firstId, fresh: 1, here: 4, gone: 0 });
@@ -396,7 +396,7 @@ describe('a second backup of the same library', () => {
 		db().prepare(`UPDATE series SET title = 'My Title', kind = 'manhwa' WHERE id = ?`).run(bunk.id);
 		const before = (db().prepare(`SELECT COUNT(*) n FROM series`).get() as { n: number }).n;
 
-		b.startBackupImport(second);
+		await b.startBackupImport(second);
 		await b.settled();
 		expect(b.importRow(second)).toMatchObject({ state: 'done' });
 		const after = (db().prepare(`SELECT COUNT(*) n FROM series`).get() as { n: number }).n;
@@ -422,7 +422,7 @@ describe('a second backup of the same library', () => {
 		expect(log.importCounts(second, true)).toMatchObject({ fresh: 1, merged: 4 });
 	});
 
-	it('a series deleted in the app is counted as gone, and stays', () => {
+	it('a series deleted in the app is counted as gone, and stays', async () => {
 		// The app's library without Bunk Beds and the "+" series: three of the
 		// five the last import brought, enough to be the same library.
 		const { decodeBackup } = mihonBackup;
@@ -439,16 +439,16 @@ describe('a second backup of the same library', () => {
 			...full,
 			manga: full.manga.filter((m) => !['Bunk Beds', 'Myst, Might, Mayhem'].includes(m.title))
 		});
-		const r = upload(gz(lean), 'app.mihon_2026-11-04_08-00.tachibk');
-		const p = b.previewImport(r.state === 'read' ? r.id : -1, true)!;
+		const r = await upload(gz(lean), 'app.mihon_2026-11-04_08-00.tachibk');
+		const p = (await b.previewImport(r.state === 'read' ? r.id : -1, true))!;
 		expect(p.ok && p.preview.same).toMatchObject({ importId: second, gone: 2, fresh: 0 });
 		// Bunk Beds is hidden: with reveal off it is neither here nor gone.
-		const off = b.previewImport(r.state === 'read' ? r.id : -1, false)!;
+		const off = (await b.previewImport(r.state === 'read' ? r.id : -1, false))!;
 		expect(off.ok && off.preview.same).toMatchObject({ importId: second, gone: 1, fresh: 0 });
 		expect(series('Bunk Beds') ?? series('My Title')).toBeDefined();
 	});
 
-	it('another library is not called the same', () => {
+	it('another library is not called the same', async () => {
 		const other = encodeBackup({
 			manga: [
 				{
@@ -473,8 +473,8 @@ describe('a second backup of the same library', () => {
 			categories: [],
 			sources: new Map([['77', 'Elsewhere']])
 		});
-		const r = upload(gz(other), 'friend.tachibk');
-		const p = b.previewImport(r.state === 'read' ? r.id : -1, true)!;
+		const r = await upload(gz(other), 'friend.tachibk');
+		const p = (await b.previewImport(r.state === 'read' ? r.id : -1, true))!;
 		expect(p.ok && p.preview.same).toBeNull();
 	});
 });
@@ -486,10 +486,13 @@ describe('one import or scan at a time', () => {
 		mkdirSync(join(library, 'Mihon', 'autobackup'), { recursive: true });
 		writeFileSync(join(library, 'Mihon', 'autobackup', NAME), gzipSync(backup()));
 		expect(sourcesIn(library).length).toBe(1);
-		const r = upload(gz(backup([5])), 'app.mihon_2026-11-05_08-00.tachibk');
+		const r = await upload(gz(backup([5])), 'app.mihon_2026-11-05_08-00.tachibk');
 		const id = r.state === 'read' ? r.id : -1;
+		// Pressed as the scan starts: its file is read while the scan reads the
+		// folder, so the scan is still running when the import is queued.
+		const pressed = b.startBackupImport(id);
 		const scan = runImport(library);
-		b.startBackupImport(id);
+		await pressed;
 		expect(b.importRow(id)!.state).toBe('waiting');
 		await scan;
 		await b.settled();
@@ -546,14 +549,16 @@ const jobs = () =>
 	}[];
 
 describe('an import whose process died', () => {
-	it('reads as stopped, and the log has nothing live', () => {
+	it('reads as stopped, and the log has nothing live', async () => {
 		// Rows left `running` and `waiting` by a process that is gone: no queue here holds them.
-		const ids = ['app.mihon_2026-11-06_01-00.tachibk', 'app.mihon_2026-11-06_02-00.tachibk'].map(
-			(name) => {
-				const r = upload(gz(backup()), name);
-				return r.state === 'read' ? r.id : -1;
-			}
-		);
+		const ids: number[] = [];
+		for (const name of [
+			'app.mihon_2026-11-06_01-00.tachibk',
+			'app.mihon_2026-11-06_02-00.tachibk'
+		]) {
+			const r = await upload(gz(backup()), name);
+			ids.push(r.state === 'read' ? r.id : -1);
+		}
 		db()
 			.prepare(`UPDATE imports SET state = 'running', started_at = ? WHERE id = ?`)
 			.run(1, ids[0]);
@@ -574,9 +579,9 @@ describe('an import whose process died', () => {
 
 	it('an import really queued behind a running job still waits, then runs', async () => {
 		const held = heldBackup();
-		const r = upload(gz(backup([5])), 'app.mihon_2026-11-06_03-00.tachibk');
+		const r = await upload(gz(backup([5])), 'app.mihon_2026-11-06_03-00.tachibk');
 		const id = r.state === 'read' ? r.id : -1;
-		expect(b.startBackupImport(id)).toEqual({ started: true });
+		expect(await b.startBackupImport(id)).toEqual({ started: true });
 		// Read through every path that reconciles: still waiting, in the log too.
 		expect(b.importRow(id)!.state).toBe('waiting');
 		expect(log.liveImport()!.id).toBe(id);
@@ -681,7 +686,7 @@ describe('a scan asked for during a backup’s import', () => {
 
 describe('an IMPORT that throws before its run', () => {
 	it('fails where it stands, with a reason, and leaves nothing live', async () => {
-		const r = upload(gz(backup([7])), 'app.mihon_2026-11-07_01-00.tachibk');
+		const r = await upload(gz(backup([7])), 'app.mihon_2026-11-07_01-00.tachibk');
 		const id = r.state === 'read' ? r.id : -1;
 		// An added repository's listing the preview read, then spoiled: what
 		// `libraryFacts` parses between the row's `running` and the queue.
@@ -698,7 +703,7 @@ describe('an IMPORT that throws before its run', () => {
 			)
 			.run(repo);
 		try {
-			expect(b.startBackupImport(id)).toEqual({ started: false, reason: b.COULD_NOT_START });
+			expect(await b.startBackupImport(id)).toEqual({ started: false, reason: b.COULD_NOT_START });
 			const row = b.importRow(id)!;
 			expect(row.state).toBe('failed');
 			expect(row.finishedAt).not.toBeNull();
@@ -706,7 +711,10 @@ describe('an IMPORT that throws before its run', () => {
 			expect(log.liveImport()).toBeNull();
 			await b.settled(500);
 			// The second press: refused as what it now is, not run.
-			expect(b.startBackupImport(id)).toEqual({ started: false, reason: 'NOT A PREVIEW WAITING' });
+			expect(await b.startBackupImport(id)).toEqual({
+				started: false,
+				reason: 'NOT A PREVIEW WAITING'
+			});
 		} finally {
 			db().prepare(`DELETE FROM engine_repos WHERE id = ?`).run(repo);
 		}
@@ -731,9 +739,9 @@ describe('IMPORT A BACKUP from a source with ADDED HIDDEN', () => {
 			[17, 1]
 		];
 		const importFile = async (name: string, titles: string[]) => {
-			const r = upload(gz(backup([], titles.map(manga) as never)), name);
+			const r = await upload(gz(backup([], titles.map(manga) as never)), name);
 			const id = r.state === 'read' ? r.id : -1;
-			expect(b.startBackupImport(id)).toEqual({ started: true });
+			expect(await b.startBackupImport(id)).toEqual({ started: true });
 			await b.settled();
 			expect(b.importRow(id)!.state).toBe('done');
 		};
@@ -747,6 +755,99 @@ describe('IMPORT A BACKUP from a source with ADDED HIDDEN', () => {
 		} finally {
 			setSourceFlag(String(SWITCHED), 'addedHidden', false, db());
 		}
+	});
+});
+
+describe('what can happen while a file is being read', () => {
+	const DAY = 24 * 60 * 60 * 1000;
+	const rows = () => (db().prepare(`SELECT COUNT(*) n FROM imports`).get() as { n: number }).n;
+	/** A file whose first piece is in, and what sends its last. */
+	async function almost(name: string) {
+		const file = gz(backup([8]));
+		const head = { name, size: file.length, origin: 'desktop' as const };
+		const cut = file.length - 10;
+		const first = await b.receiveChunk({ ...head, token: null, offset: 0 }, file.subarray(0, cut));
+		if (first.state !== 'more') throw new Error(first.state);
+		const last = () =>
+			b.receiveChunk({ ...head, token: first.token, offset: cut }, file.subarray(cut));
+		return { token: first.token, last };
+	}
+
+	it('IMPORT pressed twice at once: one starts, the other is refused, and it runs once', async () => {
+		const r = await upload(gz(backup([8])), 'app.mihon_2026-11-10_01-00.tachibk');
+		const id = r.state === 'read' ? r.id : -1;
+		const before = jobs().length;
+		const answers = await Promise.all([b.startBackupImport(id), b.startBackupImport(id)]);
+		expect(answers).toEqual([
+			{ started: true },
+			{ started: false, reason: 'NOT A PREVIEW WAITING' }
+		]);
+		await b.settled();
+		expect(b.importRow(id)!.state).toBe('done');
+		expect(jobs().length - before).toBe(1);
+	});
+
+	it('a press refused because its file is gone can be pressed again', async () => {
+		const r = await upload(gz(backup([8])), 'app.mihon_2026-11-10_02-00.tachibk');
+		const id = r.state === 'read' ? r.id : -1;
+		rmSync(b.importRow(id)!.stored);
+		const gone = { started: false, reason: 'THE FILE IS GONE · CHOOSE IT AGAIN' };
+		expect(await b.startBackupImport(id)).toEqual(gone);
+		expect(b.importRow(id)!.state).toBe('read');
+		expect(await b.startBackupImport(id)).toEqual(gone);
+	});
+
+	it('the last piece sent twice makes one row, and the file it completed is kept', async () => {
+		const { last } = await almost('app.mihon_2026-11-10_03-00.tachibk');
+		const before = rows();
+		const [one, two] = await Promise.all([last(), last()]);
+		expect(one.state).toBe('read');
+		expect(two).toMatchObject({ state: 'refused', id: null });
+		expect(rows() - before).toBe(1);
+		const p = await b.previewImport(one.state === 'read' ? one.id : -1, true);
+		expect(p?.ok).toBe(true);
+	});
+
+	it('CANCEL while it is read keeps neither the file nor a row', async () => {
+		const { token, last } = await almost('app.mihon_2026-11-10_04-00.tachibk');
+		const before = rows();
+		const files = b.storedFiles().length;
+		const answer = last();
+		b.cancelUpload(token);
+		expect(await answer).toMatchObject({ state: 'refused', id: null });
+		expect(rows()).toBe(before);
+		// The pieces kept before the last are gone too.
+		expect(b.storedFiles().length).toBe(files - 1);
+	});
+
+	it('clearing what is a day old leaves a file being read, and a preview being imported', async () => {
+		const r = await upload(gz(backup([8])), 'app.mihon_2026-11-10_05-00.tachibk');
+		const id = r.state === 'read' ? r.id : -1;
+		const { last } = await almost('app.mihon_2026-11-10_06-00.tachibk');
+		// Another upload ends two days on, and clears, while both are read.
+		const other = gz(backup([9]));
+		const [pressed, read, cleared] = await Promise.all([
+			b.startBackupImport(id),
+			last(),
+			b.receiveChunk(
+				{
+					token: null,
+					name: 'app.mihon_2026-11-10_07-00.tachibk',
+					size: other.length,
+					offset: 0,
+					origin: 'desktop'
+				},
+				other,
+				Date.now() + 2 * DAY
+			)
+		]);
+		expect(pressed).toEqual({ started: true });
+		expect(read.state).toBe('read');
+		expect(cleared.state).toBe('read');
+		await b.settled();
+		expect(b.importRow(id)!.state).toBe('done');
+		const p = await b.previewImport(read.state === 'read' ? read.id : -1, true);
+		expect(p?.ok).toBe(true);
 	});
 });
 
@@ -770,7 +871,9 @@ describe('the TV never imports, refused on the server', () => {
 		one = await import('../src/routes/import/[id]/+page.server');
 		uploadRoute = await import('../src/routes/import/upload/+server');
 		tv = await import('$lib/server/import/tv');
-		const r = (await import('$lib/server/import/backup')).receiveChunk(
+		const r = await (
+			await import('$lib/server/import/backup')
+		).receiveChunk(
 			{
 				token: null,
 				name: 'app.mihon_2026-11-09_01-00.tachibk',
@@ -849,7 +952,7 @@ describe('the TV never imports, refused on the server', () => {
 	});
 
 	it('IMPORT refuses a TV, and starts nothing', async () => {
-		const r = upload(gz(backup()), 'app.mihon_2026-11-09_02-00.tachibk');
+		const r = await upload(gz(backup()), 'app.mihon_2026-11-09_02-00.tachibk');
 		const read = r.state === 'read' ? r.id : -1;
 		const form = () => {
 			const f = new FormData();

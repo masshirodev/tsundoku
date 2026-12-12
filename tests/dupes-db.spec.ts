@@ -52,6 +52,26 @@ describe('finding duplicate books', () => {
 		expect(r.pairs).toBeGreaterThanOrEqual(1);
 		expect(dupes.reviewQueue(true).map((p) => p.key)).toContain(key());
 	});
+
+	it('hashes again a page stored as one that would not read, and finds the pair', async () => {
+		const ids = [entryOf(ONE), entryOf(TWO)];
+		const stored = () =>
+			db
+				.prepare(
+					`SELECT entry_id, page, hash FROM page_hashes WHERE entry_id IN (?, ?) ORDER BY 1, 2`
+				)
+				.all(...ids) as { hash: string }[];
+		const before = stored();
+		expect(before.length).toBeGreaterThan(0);
+		// What a web library that tried FOLD AS LANGUAGES holds, from when its
+		// sharp could not hash.
+		db.prepare(`UPDATE page_hashes SET hash = '' WHERE entry_id IN (?, ?)`).run(...ids);
+		db.prepare(`DELETE FROM dupe_pairs`).run();
+		await dupes.findDuplicates({ now: Date.UTC(2026, 8, 24) });
+		expect(dupes.reviewQueue(true).map((p) => p.key)).toContain(key());
+		expect(stored().length).toBe(before.length);
+		expect(stored().every((r) => /^[0-9a-f]{16}$/.test(r.hash))).toBe(true);
+	});
 });
 
 describe('deciding', () => {

@@ -29,7 +29,7 @@ export const POST: RequestHandler = async ({ request, url }) => {
 	const origin = (q.get('from') ?? 'desktop') as ImportOrigin;
 	const body = new Uint8Array(await request.arrayBuffer());
 	if (body.length > CHUNK_BYTES) error(413, 'a piece larger than the upload sends');
-	const answer = receiveChunk(
+	const answer = await receiveChunk(
 		{
 			token: q.get('token') || null,
 			name: (q.get('name') ?? '').slice(0, 300) || 'backup',

@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join } from '../fspath.ts';
-import { gunzipSync } from 'node:zlib';
+import { gunzip } from 'node:zlib';
 import { pageMembers, readMember, withZip } from '../zip.ts';
 import { parseComicInfo, type ComicInfo } from '../../import/comicinfo.ts';
 import {
@@ -80,13 +80,25 @@ export function hasBackup(root: string): boolean {
 	}
 }
 
+/**
+ * A gzip inflated to at most [max] bytes; past it, Node's
+ * ERR_BUFFER_TOO_LARGE. Asynchronous because a browser inflates no other way
+ * (web/zlib.js), and not `util.promisify`, which the web edition's `util`
+ * does not have: zip.ts's `inflate` says the same.
+ */
+export function gunzipTo(bytes: Uint8Array, max: number): Promise<Buffer> {
+	return new Promise((resolve, reject) =>
+		gunzip(bytes, { maxOutputLength: max }, (e, out) => (e ? reject(e) : resolve(out)))
+	);
+}
+
 export async function readBackup(
 	path: string,
 	maxRaw = MAX_UNPACKED_BACKUP_BYTES
 ): Promise<MihonBackup> {
 	// Inflated to a limit, as an uploaded backup is (import/backup.ts): the
 	// file on the library disk is no more trustworthy than one uploaded.
-	return decodeBackup(gunzipSync(await readFile(path), { maxOutputLength: maxRaw }));
+	return decodeBackup(await gunzipTo(await readFile(path), maxRaw));
 }
 
 async function readChapter(path: string, file: string): Promise<DownloadedChapter> {

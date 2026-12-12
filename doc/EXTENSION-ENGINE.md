@@ -579,8 +579,8 @@ screens):
 
 ### Repositories on your own network
 
-A repository's index, an APK, and an LNReader plugin's file are fetched
-through the address guard (`trustingFetch`, `src/lib/server/net-guard.ts`),
+A repository's index, an APK, an LNReader plugin's file, and the icon of
+either (`/api/browse/icon/<pkg>`) are fetched through the address guard (`trustingFetch`, `src/lib/server/net-guard.ts`),
 as pages, covers and streams are: every hop, redirects included, must be on
 the internet, checked both when the address is read and when the socket
 connects, and the body is read to a limit (`readCapped`). An index can name
@@ -596,7 +596,14 @@ same host load. Anything the index names on another host, another port, or
 the same machine spelled another way (`[::ffff:127.0.0.1]` for `127.0.0.1`),
 and any redirect away from the typed origin, is checked as any other address
 and refused when it is local. Repositories are only ever added from that
-form, so the trusted origin is always one the reader chose.
+form, so the trusted origin is always one the reader chose. An icon refused
+this way leaves the row's plain colour, and nothing else is affected.
+
+The exception stops at what a repository serves. A source's covers and pages
+come through the engine, and any other address a source, a plugin or a backup
+names (`covers.ts`, `fetchProxied`, a novel's cover) has to be on the
+internet: no reader typed it. An OPDS server is typed too, and has a door of
+its own (`askServer`).
 
 **In the web edition** the same fetches go through the fetcher extension in
 the reader's browser, which refuses the reader's own network by the same
@@ -610,7 +617,9 @@ network" and "Asking the reader").
 Tests: `tests/net-guard.spec.ts` ("a repository on the reader's own
 network"), and, through the real fetch, `tests/engine-extensions-db.spec.ts`
 (a loopback repository installs the APK it serves itself, and its index's
-mapped-IPv6 APK is refused) and `tests/novel-plugins-db.spec.ts` (the same
+mapped-IPv6 APK is refused), `tests/browse-icon-route.spec.ts` (the icons: the
+typed origin, and the same host on another port, another scheme or spelled
+another way) and `tests/novel-plugins-db.spec.ts` (the same
 for a plugin's file, and a local plugin from a repository on the internet).
 
 ## The sources, through the engine

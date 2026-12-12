@@ -112,6 +112,17 @@ because the log names it. A refused file is deleted at once (its row stays,
 for the log). A preview nobody imported within a day is cleared, file and row,
 at the next upload, as are pieces a restart left behind.
 
+**The file is inflated asynchronously** (`gunzipTo`, `import/mihon.ts`), in every
+edition, so other requests run while it is read. What may arrive meanwhile:
+
+- **the last piece a second time** is refused, and the file the first one
+  completed goes on to its one row;
+- **CANCEL** drops the file, and no row is made of it;
+- **a second IMPORT** of the same preview is refused (`NOT A PREVIEW WAITING`):
+  the first took the row before it read the file;
+- **another upload's clearing** leaves a file being read, and a preview being
+  imported, alone.
+
 ## Reading the file
 
 Nothing is written while a file is read. `readBackupFile`
@@ -267,8 +278,8 @@ SCAN STARTS WHEN THE BACKUP’S IMPORT ENDS` (`SCAN_WAITS`), and `/api/scan`
   Never from `run()`'s `closeDeadJobs`, where a second import is rightly
   waiting while the first one's job opens. Its `scan_jobs` row is closed by
   `closeDeadJobs` as any dead job's is.
-- **An IMPORT that throws before its run** (everything from the row's
-  `running` to the queue is synchronous, and `libraryFacts` parses every
+- **An IMPORT that throws before its run** (while it reads the file, or between
+  the row's `running` and the queue, where `libraryFacts` parses every
   `engine_listings` row) fails where it stands: out of the live set, `failed`
   with its `finished_at`, and the action answers `COULD_NOT_START` (`THE
 LIBRARY’S OWN RECORDS COULD NOT BE READ · SEE THE SERVER’S LOG`), drawn as
@@ -304,6 +315,31 @@ LIBRARY’S OWN RECORDS COULD NOT BE READ · SEE THE SERVER’S LOG`), drawn as
   in step ([`RANOBE.md`](RANOBE.md)), and covers ([`COVERS.md`](COVERS.md)).
   `TSUNDOKU_IMPORT_COVERS=0` turns that off, for a spec that must not reach
   the internet.
+
+### In the web edition
+
+The same page, the same code, in the tab ([`WEB-EDITION.md`](WEB-EDITION.md)) and
+in THIS PHONE: the file is picked in the browser and goes to the server in the
+tab, the import area is a folder of the browser's files database, and gzip is
+inflated by the browser (`web/zlib.js`). It needs no engine and no fetcher. What
+differs:
+
+- **The words** (`edition` in both loads). The file stays in this browser or on
+  this phone; the progress page says to keep tsundoku open; the pick screen
+  offers no pairing, and the result no folder to copy Mihon's downloads into.
+- **Closing the tab stops it**, as a server's restart does: the next visit says
+  STOPPED with what it wrote, and the same file imported again merges those and
+  brings in the rest.
+- **After it, links and covers** ask other sites through the fetcher. Without
+  one, a site that refuses cross-site reads leaves its series uncovered, and
+  `covers.ts` waits a week before it asks again.
+- **Bytes after the gzip's end** make the file NOT WHOLE here, where Node skips
+  zeros there and reads a second gzip on. Mihon writes one gzip with nothing
+  after it, so its own backups read the same in both.
+
+`web/tests/import.e2e.ts` picks, previews and imports one in Chromium and
+Firefox, with every other site refused; closes the tab in the middle of 120
+series; and refuses a file cut short.
 
 The result page's merged row says READING ONLY MOVED FORWARD with no count:
 how many series' reading moved is not measured by the writer.

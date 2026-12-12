@@ -61,3 +61,15 @@ for (const name of ['setTimeout', 'setInterval']) {
 			}
 		});
 }
+
+// Node's setImmediate, which browsers lack: an import writing hundreds of
+// series waits on it every twenty, so the requests of the screen following it
+// run in between. Here it is a pause, not one turn of the event loop: twenty
+// series take one to three seconds to write in a browser, and a screen's answer
+// takes many turns, so at one turn a batch the import's own progress page came
+// up after 18 to 30 s in Firefox. With this pause it took 4 s, for a tenth of a
+// second more a batch.
+const PAUSE_MS = 100;
+globalThis.setImmediate ??= (fn, ...args) => {
+	setTimeout(() => fn(...args), PAUSE_MS);
+};

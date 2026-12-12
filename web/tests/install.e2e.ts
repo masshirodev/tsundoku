@@ -53,3 +53,41 @@ test('a repository added and an extension installed, kept across a reload and lo
 		await browser.close();
 	}
 });
+
+test('a fetcher slow to answer is waited for, once it has answered here before', async ({
+	baseURL,
+	browserName
+}) => {
+	test.setTimeout(180_000);
+	const browser = await fetcherBrowser(baseURL, 'slow-hello', browserName);
+	try {
+		const { page } = browser;
+		const add = `/browse/extensions?tab=repos&add=${encodeURIComponent(`${repo.base}/good/index.min.json`)}`;
+		await page.goto(add);
+		await expect(page.locator('.found')).toContainText('FOUND · Fake Repo', { timeout: 60_000 });
+
+		// From here on a hello reaches the page 4 s late, as a busy browser
+		// carries it: this listener is the window's first, so it can hold one back.
+		await page.addInitScript(() => {
+			const late = new WeakSet<Event>();
+			window.addEventListener('message', (event) => {
+				if (event.data?.kind !== 'hello' || late.has(event)) return;
+				event.stopImmediatePropagation();
+				const { data, origin } = event;
+				setTimeout(() => {
+					const again = new MessageEvent('message', { data, origin, source: window });
+					late.add(again);
+					document.documentElement.dataset.helloHeld = 'yes';
+					window.dispatchEvent(again);
+				}, 4000);
+			});
+		});
+		await page.goto(add);
+		await expect(page.locator('.found')).toContainText('FOUND · Fake Repo', { timeout: 60_000 });
+		// The repository answers no cross-site read, so the fetcher brought it.
+		await expect(page.locator('html')).toHaveAttribute('data-hello-held', 'yes');
+	} finally {
+		if (test.info().status !== test.info().expectedStatus) console.log(browser.report());
+		await browser.close();
+	}
+});

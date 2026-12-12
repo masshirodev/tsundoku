@@ -422,25 +422,57 @@ TypeScript. Each part is checked against the real thing in
   leaves every other name to the browser. Installing from a real repository
   failed on this until 2026-11-26. Where such a name leads is checked by the
   fetcher ("The reader's own network", below).
-- **`sharp` → `web/sharp.js`.** Native code cannot load in a tab. The one
-  chain the thumbnails use (`rotate().resize().webp().toBuffer()`: a browse
-  cover, a page thumbnail, an episode still) is drawn with `createImageBitmap`
-  and `OffscreenCanvas` in the server worker; its cut and size are a pure
-  `plan()`, held to real sharp's output in `tests/web-edition.spec.ts`. Any
-  other call (stats, raw pixels for duplicates, metadata) says it is not in
-  the web edition yet; the settings calls are accepted.
-- **`node:zlib` → `web/zlib.js`**, `inflateRaw` alone: a CBZ's or an EPUB's
-  deflated member, inflated on the browser's own `DecompressionStream`
-  (`deflate-raw`) and held to Node's `maxOutputLength`, stopping with Node's
-  `ERR_BUFFER_TOO_LARGE` as soon as the output passes it (`src/lib/server/zip.ts`
-  inflates asynchronously in both editions). Every other name, gzip
-  included, stays a stub. `tests/web/zlib.spec.ts`.
+- **`sharp` → `web/sharp.js`.** Native code cannot load in a tab, so the
+  server worker answers three of its chains from `createImageBitmap` and
+  `OffscreenCanvas`:
+  - **`rotate().resize().webp().toBuffer()`**, a thumbnail (a browse cover, a
+    page, an episode still, an icon), drawn by the browser. Its cut and size are
+    a pure `plan()`, held to real sharp's output.
+  - **`grayscale().resize(9, 8, { fit: 'fill' }).raw().toBuffer()`**, the grey
+    pixels a page's hash is made of ([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md)).
+    The browser only decodes; `greyPixels` shrinks, the way libvips does, because
+    each browser smooths in its own way. Without `rotate()` in the chain sharp
+    reads the picture as it is stored. A browser turns it by its EXIF orientation
+    whatever it is asked (`imageOrientation: 'none'` included, in Chromium 153 and
+    Firefox 155), so the orientation is taken out of the bytes first (`asStored`).
+  - **`stats()`**, each channel's `mean` and `stdev` only
+    (`anime/pictures.ts`). Nothing reaches it in a tab today: the frame it
+    measures comes from ffmpeg.
+
+  **A hash made here matches one made by sharp**, so a library could move
+  between editions and keep its hashes. A page matches another within 12 bits
+  (`PAGE_BITS`; a different page is 23 and up). From the same pixels the shrink
+  is within 3 grey levels and 3 bits of sharp's; from a JPEG or a WebP, which
+  sharp has its decoder make smaller first, within 9 bits. `tests/web-edition.spec.ts`
+  holds both on drawn pages from 640 × 960 to 2000 × 3000 and a strip of
+  800 × 9000, and `web/tests/duplicates.e2e.ts` holds each browser's own decoders
+  to the same numbers. (A plain average of the pixels was tried: up to 14 bits.)
+
+  Every other call still throws, naming itself: `png` and `trim` (crop
+  borders), `png` and `composite` (a highlight's copy of the page), `jpeg` and
+  `toFile` (a poster), and `metadata` and `extract`, which nothing asks for. The
+  settings calls are accepted.
+
+- **`node:zlib` → `web/zlib.js`**, two calls in Node's callback form:
+  `inflateRaw`, a CBZ's or an EPUB's deflated member (`src/lib/server/zip.ts`),
+  and `gunzip`, a Mihon backup (`src/lib/server/import/mihon.ts`). Both run on
+  the browser's own `DecompressionStream`, held to Node's `maxOutputLength`:
+  they stop with Node's `ERR_BUFFER_TOO_LARGE` as soon as the output passes it.
+  A browser inflates only asynchronously, so the server code does in every
+  edition. Every other name (`gunzipSync`, `gzipSync`, …) stays a stub.
+  `tests/web/zlib.spec.ts`.
 - **`node:stream` → `web/stream.js`**, `Readable.toWeb` alone, which hands back
   the web stream the web edition's `createReadStream` already made (a page
   image's route); everything else about `Readable` still throws.
 - **`process`, `Buffer` and timers → `web/process.js`**, set before any server
   code loads. The environment names the database (`/tsundoku.sqlite`, in
-  OPFS). Timers get Node's `unref()`, which the background jobs call.
+  OPFS). Timers get Node's `unref()`, which the background jobs call, and
+  `setImmediate`, which a browser lacks, is a pause of 100 ms, so the requests of
+  the screen run between an import's batches of twenty series
+  (`tests/web/process.spec.ts`). One turn of the event loop was not enough: the
+  import's progress page came up after 18 to 30 s in Firefox, and after 4 s with
+  the pause (2026-12-11, 164 series). Until it was there, an import
+  or a picked folder of twenty series or more stopped at the twentieth.
 - **`node:buffer` → `web/buffer.js`**: the `buffer` package (v6, for the
   BigInt reads an APK's signing block needs), taught `base64url`, which it
   lacks and the server code uses for ids, tokens and MACs (a source's browse
@@ -573,8 +605,8 @@ pings and waits for the hello that answers its ping, and answers one of five:
 - `no-access`: installed, but allowed to reach no site. The visitor grants it
   in the browser's extension settings; connect again afterwards (on focus,
   say), and no reload is needed;
-- `missing`: no hello within the timeout (1.5 s by default): not installed, not
-  allowed on this origin, or its background not answering;
+- `missing`: no hello in time (how long that is: "Other sites"): not installed,
+  not allowed on this origin, or its background not answering;
 - `too-old`: the extension speaks an older protocol than the page. Update the
   extension;
 - `too-new`: the extension is newer than the page. Reload for the new app.
@@ -1058,9 +1090,29 @@ cookies. So the server worker's `fetch` (`web/site-fetch.js`) sends:
   as a computer with no network would.
 
 The tab keeps one connection to the fetcher for the engine and these
-requests together (`fetcherConnection`); a missing fetcher is remembered
-until the tab is focused again, so a screen of site requests does not wait
-for the fetcher's hello once per request.
+requests together (`fetcherConnection`). Finding the fetcher is a question
+with a time limit (`connectFetcher`, `src/lib/web/fetcher-client.ts`), because
+a browser without one never answers:
+
+- **A browser that never had a fetcher waits 1.5 s.** Every reader without one
+  pays it, at the first request to a site and again after each focus.
+- **One whose fetcher has answered on this origin before waits up to 10 s**
+  (a mark in localStorage, `tsundoku:fetcher-answered`). The hello comes back
+  through the browser's own process, which is busy while the app starts:
+  measured in Firefox on 2026-12-11, the same fetcher answered within 0.15 s on a
+  first visit and in 0.3 to 2.2 s on the visits after it, awake, with the page's
+  main thread never stalled for more than 0.15 s. Past the old fixed 1.5 s, the
+  request went out as the browser's own and the site seemed to refuse it.
+- **A fetcher that stays silent for the 10 s is gone**, and the mark with it: an
+  uninstalled fetcher costs one long wait.
+- **A hello after the 1.5 s still counts**, for as long as the long wait would
+  have lasted: the requests after it use the fetcher, with no focus needed, and
+  the next visit waits longer. The engine, told `off` meanwhile, starts at the
+  next focus or visit.
+
+A missing fetcher is remembered until the tab is focused again, so a screen of
+site requests does not wait for the hello once per request.
+`web/tests/install.e2e.ts` holds a hello back for 4 s in both browsers.
 
 ## Installing an extension
 
@@ -1233,8 +1285,9 @@ Open, each for the card that needs it:
 
 - **File streams.** `createReadStream` and `open` still throw: they serve
   downloaded files, which arrive with downloading in the browser.
-- **Images.** Thumbnails are drawn with `OffscreenCanvas` (`web/sharp.js`);
-  duplicate detection's raw pixels and an image's statistics still throw.
+- **Images.** Thumbnails, duplicate detection's grey pixels and a picture's
+  statistics come from `OffscreenCanvas` (`web/sharp.js`); what else sharp does
+  (crop borders, a highlight's copy of the page) still throws.
 - **Processes.** `child_process` (ffmpeg, OCR, starting the engine) has no
   browser equivalent; the engine runs in the tab, and the rest are later
   decisions.
@@ -1257,10 +1310,11 @@ whole of it in both browsers against a made-up site ("Testing").
 
 What the web build does not do yet, each with its card:
 
-- **Downloads and a backup.** Nothing is downloaded to keep offline, and no
-  backup is imported (a backup is gzip). A folder of the reader's own is read
-  ([`WEB-FOLDER.md`](WEB-FOLDER.md)), and so are the reader's Google Drive,
-  Dropbox and OneDrive ([`WEB-CLOUD.md`](WEB-CLOUD.md)).
+- **Downloads.** Nothing is downloaded to keep offline. A Mihon backup is
+  imported ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "In the web edition"), a
+  folder of the reader's own is read ([`WEB-FOLDER.md`](WEB-FOLDER.md)), and so
+  are the reader's Google Drive, Dropbox and OneDrive
+  ([`WEB-CLOUD.md`](WEB-CLOUD.md)).
 - **Novels, anime and the text reader** reach Node-only code (a child process,
   ffmpeg) and should say so politely (c1151).
 - **The engine-starting states** and recent answers shown while it starts
@@ -1877,7 +1931,11 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   later visit nor under 520 px tall, both themes and the ribbon, and that she
   is in the served `index.html` and not in `boot.js`), and a write
   lost in a takeover. `web/tests/csp.e2e.ts` runs the build under its Content-Security-Policy, from a host of its own (`web/tests/csp-server.ts`): the start, a write and a reload with nothing refused, both policies on what ran, the script sandbox under the engine worker's policy and refused under the page's, and this document quoting both ("The Content-Security-Policy"). `web/tests/folder.e2e.ts` reads a folder of the reader's own
-  ([`WEB-FOLDER.md`](WEB-FOLDER.md), "Testing"), and `web/tests/cloud.e2e.ts`
+  ([`WEB-FOLDER.md`](WEB-FOLDER.md), "Testing"), `web/tests/import.e2e.ts`
+  imports a Mihon backup ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "In the web
+  edition"), `web/tests/duplicates.e2e.ts` finds the same book twice in a picked
+  folder ([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md), "In the web edition"), and
+  `web/tests/cloud.e2e.ts`
   the reader's cloud storage, every service stood in for
   ([`WEB-CLOUD.md`](WEB-CLOUD.md), "Testing"). doc/TESTING.md, "The web
   edition".

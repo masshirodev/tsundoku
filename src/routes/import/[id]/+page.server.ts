@@ -6,6 +6,7 @@ import { backupEntry, sourcesLacking } from '$lib/server/import/log';
 import { getDb } from '$lib/server/db';
 import { libraryRoot } from '$lib/server/import';
 import { join } from '$lib/server/fspath';
+import { edition } from '$lib/server/edition';
 import { fromTv, TV_REFUSAL } from '$lib/server/import/tv';
 
 /**
@@ -14,7 +15,7 @@ import { fromTv, TV_REFUSAL } from '$lib/server/import/tv';
  * Import-File-States E), its result once it has (Import-Result). The page
  * follows the row's state; a refused file shows why.
  */
-export const load: PageServerLoad = ({ params, cookies, request }) => {
+export const load: PageServerLoad = async ({ params, cookies, request }) => {
 	// The TV never imports: refused before anything is read, its
 	// preview, its IMPORT and its result alike.
 	if (fromTv(request)) return { view: 'tv' as const, reason: TV_REFUSAL };
@@ -23,21 +24,24 @@ export const load: PageServerLoad = ({ params, cookies, request }) => {
 	if (!row) error(404, 'no such import');
 	const reveal = isRevealed(cookies);
 	if (row.state === 'read' || row.state === 'refused') {
-		const p = previewImport(id, reveal);
+		const p = await previewImport(id, reveal);
 		if (!p) error(404, 'no such import');
 		return p.ok
 			? { view: 'preview' as const, row, preview: p.preview, running: otherJob(id) }
 			: { view: 'refused' as const, row, reason: p.reason };
 	}
 	if (row.state === 'running' || row.state === 'waiting')
-		return { view: 'progress' as const, row, running: otherJob(id) };
+		return { view: 'progress' as const, row, running: otherJob(id), edition: edition() };
 	return {
 		view: 'result' as const,
 		row,
 		entry: backupEntry(row, reveal),
 		lacking: sourcesLacking(id, reveal),
-		// The one Mihon folder tsundoku reads downloads from (doc/IMPORT-MIHON.md).
-		downloads: join(libraryRoot(), 'devices', 'tsundoku', 'Mihon', 'downloads')
+		// The one Mihon folder tsundoku reads downloads from (doc/IMPORT-MIHON.md):
+		// a folder of the computer's, so nothing to copy into where a browser or
+		// the phone is all there is.
+		downloads:
+			edition() === 'self' ? join(libraryRoot(), 'devices', 'tsundoku', 'Mihon', 'downloads') : null
 	};
 };
 
@@ -71,12 +75,12 @@ function otherJob(id: number): { label: string; progress: number } | null {
 }
 
 export const actions: Actions = {
-	/** IMPORT: with the categories left out. Runs on the computer; the page follows it. */
+	/** IMPORT: with the categories left out. Runs on the server; the page follows it. */
 	import: async ({ params, request }) => {
 		if (fromTv(request)) return fail(403, { message: TV_REFUSAL });
 		const form = await request.formData();
 		const leaveOut = form.getAll('leaveOut').map(String);
-		const r = startBackupImport(Number(params.id), {
+		const r = await startBackupImport(Number(params.id), {
 			leaveOut,
 			// Covers and links follow, as after START SCAN: never in a spec.
 			covers: process.env.TSUNDOKU_IMPORT_COVERS !== '0'

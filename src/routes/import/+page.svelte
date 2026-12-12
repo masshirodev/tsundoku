@@ -7,7 +7,7 @@
 	import { refusalLines, sizeWords } from '$lib/import/backup-preview';
 
 	/**
-	 * IMPORT A BACKUP, the pick screen. The file goes to the computer in pieces
+	 * IMPORT A BACKUP, the pick screen. The file goes to the server in pieces
 	 * (doc/IMPORT-BACKUP.md, "The upload"); the last piece answers what it is, and a
 	 * backup it reads opens its preview. Nothing is written to the library
 	 * here: a file that is not a backup is refused with what it was taken for.
@@ -180,7 +180,11 @@
 				<div class="sm wide">.tachibk FROM MIHON OR ANIYOMI · .zip FROM LNREADER</div>
 			</div>
 			<div class="note narrow">
-				OPENS THE PHONE'S OWN FILE PICKER · THE FILE GOES TO YOUR COMPUTER, WHERE THE LIBRARY IS
+				OPENS THE PHONE'S OWN FILE PICKER · {data.edition === 'local'
+					? 'THE FILE STAYS ON THIS PHONE, WHERE THE LIBRARY IS'
+					: data.edition === 'web'
+						? 'THE FILE STAYS IN THIS BROWSER, WHERE THE LIBRARY IS'
+						: 'THE FILE GOES TO YOUR COMPUTER, WHERE THE LIBRARY IS'}
 			</div>
 		{:else if pick.kind === 'uploading'}
 			<div class="drop has" role="status">
@@ -248,16 +252,26 @@
 			ANIYOMI AND LNREADER BACKUPS ARE NOT READ YET: THEIR IMPORTERS ARE STILL BEING BUILT
 		</div>
 
-		<div class="two wide">
-			<div>
-				<div class="k">THE BACKUP IS ON THE PHONE?</div>
-				<p class="prose">
-					Open tsundoku on the phone and choose it there, from Downloads. No cable, no folder.
-				</p>
-				<a class="go" href="{resolve('/settings')}#s-devices"
-					>PAIR A PHONE · SETTINGS › 08 — DEVICES →</a
-				>
-			</div>
+		<div class="two wide" class:alone={data.edition === 'local'}>
+			<!-- Inside the app the backup is on this device already, and nothing pairs with a browser's library. -->
+			{#if data.edition !== 'local'}
+				<div>
+					<div class="k">THE BACKUP IS ON THE PHONE?</div>
+					{#if data.edition === 'web'}
+						<p class="prose">
+							Copy the file to this computer, then choose it here. tsundoku opened in the phone's
+							browser reads it too, into a library of that browser's own.
+						</p>
+					{:else}
+						<p class="prose">
+							Open tsundoku on the phone and choose it there, from Downloads. No cable, no folder.
+						</p>
+						<a class="go" href="{resolve('/settings')}#s-devices"
+							>PAIR A PHONE · SETTINGS › 08 — DEVICES →</a
+						>
+					{/if}
+				</div>
+			{/if}
 			<div>
 				<div class="k">NOTHING IS WRITTEN YET</div>
 				<p class="prose">
@@ -331,6 +345,9 @@
 		gap: 10px;
 		padding: 20px;
 		background: var(--surface-page);
+	}
+	.two.alone {
+		grid-template-columns: minmax(0, 1fr);
 	}
 	.two .k {
 		font: 500 14px var(--font-mono);

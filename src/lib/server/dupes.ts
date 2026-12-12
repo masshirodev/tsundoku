@@ -3,6 +3,7 @@ import type { ReadStream } from 'node:fs';
 import { getDb } from './db.ts';
 import { VISIBLE_SQL } from './visibility.ts';
 import { manifest, readPage } from './pages/index.ts';
+import { EngineError } from './engine/client.ts';
 import { readPageThumb, refreshCovers } from './covers.ts';
 // Deleting and grouping are loaded only to carry a decision out: finding runs
 // from a plain node script (scripts/dupes.ts), and they bring the app's
@@ -146,7 +147,28 @@ export async function imageHash(image: Buffer): Promise<string | null> {
 	}
 }
 
-/** A book's pages' hashes, hashing the ones not stored yet. '' for a page that wouldn't read. */
+/**
+ * One page's hash, or null for a page that wouldn't read or draw: never a
+ * failed scan. An engine that isn't answering does fail, or a book read online
+ * would wait on it again for each of its pages.
+ */
+async function pageHash(entryId: number, index: number): Promise<string | null> {
+	try {
+		const page = await readPage(entryId, index, true);
+		return page ? await imageHash(await bytesOf(page.body)) : null;
+	} catch (e) {
+		if (e instanceof EngineError) throw e;
+		return null;
+	}
+}
+
+/**
+ * A book's pages' hashes, hashing the ones not stored yet. '' for a page that
+ * wouldn't read, which is not stored, so it is tried again the next time: its
+ * file may be back, or its folder allowed, by then. A '' stored before (the web
+ * edition kept one for every page while its sharp could not hash) counts as not
+ * stored.
+ */
 async function pageHashes(entryId: number): Promise<string[]> {
 	const db = getDb();
 	const m = await manifest(entryId, true);
@@ -164,11 +186,10 @@ async function pageHashes(entryId: number): Promise<string[]> {
 	);
 	const out: string[] = [];
 	for (let i = 0; i < count; i++) {
-		let h = have.get(i);
-		if (h === undefined) {
-			const page = await readPage(entryId, i, true);
-			h = (page ? await imageHash(await bytesOf(page.body)) : null) ?? '';
-			put.run(entryId, i, h);
+		let h = have.get(i) ?? '';
+		if (!h) {
+			h = (await pageHash(entryId, i)) ?? '';
+			if (h) put.run(entryId, i, h);
 		}
 		out.push(h);
 	}
