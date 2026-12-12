@@ -156,7 +156,11 @@ describe('the container', () => {
 				const tail = file.subarray(file.length - 8);
 				const put = (...parts: Uint8Array[]) => new Uint8Array(Buffer.concat(parts));
 				expect(Buffer.compare(put(head, a, b, c, tail), file)).toBe(0);
+				// The same place of another file, sealed the same way: whole in itself.
+				const other = await all(seal(each([noise(BLOCK_BYTES * 3, 8)]), how));
+				const theirs = other.subarray(header + size, header + 2 * size);
 				for (const bad of [
+					put(head, a, theirs, c, tail),
 					put(head, b, a, c, tail),
 					put(head, a, c, b, tail),
 					put(head, a, b, b, c, tail),

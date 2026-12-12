@@ -562,7 +562,11 @@ function restOf(
 	return out;
 }
 
-/** The last choice on any anime, without which one, and not at all when that one isn't here. */
+/**
+ * The last choice on any anime, without which one it was made on, and not at
+ * all when that one isn't here. One that names none (a library opened from a
+ * file, and choices.ts' own 0) says nothing of any.
+ */
 function lastOf(value: string, written: Written) {
 	let v: unknown;
 	try {
@@ -573,9 +577,10 @@ function lastOf(value: string, written: Written) {
 	if (typeof v !== 'object' || v === null) return {};
 	return lastChoice(
 		Object.fromEntries(
-			Object.entries(v).filter(([, c]) =>
-				written.series.has((c as { seriesId?: number } | null)?.seriesId ?? 0)
-			)
+			Object.entries(v).filter(([, c]) => {
+				const on = (c as { seriesId?: number } | null)?.seriesId;
+				return !on || written.series.has(on);
+			})
 		)
 	);
 }

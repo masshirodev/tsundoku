@@ -152,7 +152,7 @@ export function sampleLibrary(db: Database.Database, { hidden, area }: Options):
 			series_id: seriesId,
 			position,
 			label: `Ch. ${position}`,
-			added_at: T0 + position,
+			added_at: T0 + Math.floor(position),
 			...row
 		});
 		return id;
@@ -270,7 +270,8 @@ export function sampleLibrary(db: Database.Database, { hidden, area }: Options):
 				former_source: 'Older Comics',
 				former_offset: 2,
 				cover_page: 4,
-				rating5: 4
+				rating5: 4,
+				move_dismissed_at: T0 + 2
 			},
 			[
 				['', 'drama'],
@@ -324,6 +325,9 @@ export function sampleLibrary(db: Database.Database, { hidden, area }: Options):
 			via: 'review',
 			title: 'Glass Harbour',
 			linked_at: T0,
+			resolved_at: T0 + 1,
+			filled_rating: 8,
+			cover_url: 'https://pictures.example/glass.jpg',
 			score: 7.5,
 			format: 'MANGA',
 			country: 'JP',
@@ -354,6 +358,8 @@ export function sampleLibrary(db: Database.Database, { hidden, area }: Options):
 			kind: 'page',
 			series_title: 'Harbour of Glass',
 			entry_label: 'Ch. 1',
+			entry_title: 'Ice',
+			volume: '1',
 			note: 'The pier, before.',
 			copy_path: file('pages/1.webp', 1, 3_000),
 			copy_bytes: 3_000,
@@ -365,6 +371,7 @@ export function sampleLibrary(db: Database.Database, { hidden, area }: Options):
 			series_id: harbour,
 			state: 'orphan_entry',
 			orphaned_at: T0 + 3,
+			rejoin: 1,
 			origin_key: 'mihon:660101:/harbour',
 			number: 9,
 			series_title: 'Harbour of Glass',
@@ -381,13 +388,19 @@ export function sampleLibrary(db: Database.Database, { hidden, area }: Options):
 			edition_lang: 'english',
 			edition_read: 'english'
 		});
-		const s1 = entry(salt, 1, { locator: 'ch1.xhtml#a', matter: '', last_position: 12 });
+		const s1 = entry(salt, 1, {
+			locator: 'ch1.xhtml#a',
+			matter: 'front',
+			arrived_at: T0 + 11,
+			last_position: 12
+		});
 		insert('ranobe_links', {
 			series_id: salt,
 			work: 'w-77',
 			edition: 'e-1',
 			lang: 'en',
-			volume: null,
+			volume: 'v-2',
+			mapped_at: T0 + 3,
 			via: 'lookup',
 			title: 'Salt Road',
 			linked_at: T0
@@ -449,6 +462,12 @@ export function sampleLibrary(db: Database.Database, { hidden, area }: Options):
 				via: 'relations',
 				title: `Lamps season ${season}`,
 				linked_at: T0,
+				resolved_at: T0 + 2,
+				filled_rating: 6,
+				mal_id: 60 + season,
+				cover_url: `https://pictures.example/lamps-${season}.jpg`,
+				score: 8.25,
+				format: 'TV',
 				episodes: 12,
 				year: 2020 + season
 			});
@@ -498,6 +517,11 @@ export function sampleLibrary(db: Database.Database, { hidden, area }: Options):
 			at: T0,
 			applied_at: T0 + 1
 		});
+		insert('entry_origins', {
+			entry_id: books[1].entry,
+			origin_key: 'hentoid:made-up:/g/other/',
+			source_title: 'Tea, for Two Foxes'
+		});
 		const dismiss = (ids: number[], at: number) =>
 			insert('suggestion_dismissals', {
 				series_ids: [...ids].sort((a, b) => a - b).join(','),
@@ -513,6 +537,7 @@ export function sampleLibrary(db: Database.Database, { hidden, area }: Options):
 			origin_key: 'folder:Comics/The Open Window'
 		});
 		entry(out, 1);
+		insert('link_decisions', { series_id: out, decision: 'none', at: T0 });
 		// Hidden by that root alone.
 		const inside = only(() => {
 			const id = series({
@@ -570,8 +595,44 @@ export function sampleLibrary(db: Database.Database, { hidden, area }: Options):
 			insert('cloud_source', { service: 'dropbox', account: NEVER.cloudAccount, added_at: T0 })
 		);
 
-		// 9 and 10: opened without ADD. The second was never read, so it is in no log.
-		const passing = series({ title: 'Passing By', in_library: 0, browsed_at: T0 + 4 });
+		// 9: a film, linked by hand to its own catalogue.
+		const film = series({ title: 'A Film of Rain', kind: 'movie' });
+		entry(film, 1, { label: 'Film' });
+		insert('series_tmdb_links', {
+			series_id: film,
+			tmdb_id: 71,
+			media: 'movie',
+			via: 'pasted',
+			title: 'Rain',
+			original_title: 'Pluie',
+			year: 2004,
+			overview: 'It rains.',
+			poster_url: 'https://pictures.example/rain.jpg',
+			backdrop_url: 'https://pictures.example/rain-wide.jpg',
+			runtime: 94,
+			seasons: 1,
+			collection_id: 72,
+			collection_name: 'Weathers',
+			linked_at: T0
+		});
+		insert('tmdb_link_searches', {
+			series_id: film,
+			query: 'rain film',
+			year: 2004,
+			searched_at: T0,
+			found: 3,
+			decision: 'unlinked',
+			decided_at: T0 + 1
+		});
+		insert('tmdb_offers_declined', { series_id: film, offer: 'season:4', at: T0 });
+
+		// 10 and 11: opened without ADD. The second was never read, so it is in no log.
+		const passing = series({
+			title: 'Passing By',
+			in_library: 0,
+			browsed_at: T0 + 4,
+			pruned_at: T0 + 5
+		});
 		read(passing, entry(passing, 1));
 		series({ title: 'Never Opened', in_library: 0, browsed_at: T0 + 4 });
 
@@ -636,7 +697,13 @@ export function sampleLibrary(db: Database.Database, { hidden, area }: Options):
 
 		// Repositories, extensions and what was set on their sources.
 		const repo = (base: string, name: string, at: number) =>
-			insert('engine_repos', { base, name, fingerprint: 'ab'.repeat(32), added_at: at });
+			insert('engine_repos', {
+				base,
+				name,
+				fingerprint: 'ab'.repeat(32),
+				website: base.includes('@') ? 'https://repo.example' : '',
+				added_at: at
+			});
 		const hiddenRepo = only(() => repo(PLANTED.repository, PLANTED.repositoryName, T0 - 9));
 		const firstRepo = repo(
 			`https://someone:${NEVER.repositoryPassword}@repo.example/one?token=${NEVER.repositoryToken}`,

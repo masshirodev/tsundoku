@@ -107,7 +107,7 @@ describe('with reveal off', () => {
 		expect(items).toEqual(wants);
 		const clean = await save(never, 'shown');
 		expect(Buffer.compare(had, clean)).toBe(0);
-		expect((await records(had)).counts).toMatchObject({ series: 8, hidden: 0, browsed: 1 });
+		expect((await records(had)).counts).toMatchObject({ series: 9, hidden: 0, browsed: 1 });
 	});
 
 	it('counts what it wrote, as the screen before it says', async () => {
