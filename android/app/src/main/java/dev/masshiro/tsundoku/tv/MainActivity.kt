@@ -464,13 +464,7 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 
 	override fun keeper(): Keeper? = keeping
 
-	/** At the first KEEP on Android 13 and later: the copy's progress lives in a notification. */
-	override fun askNotifications() {
-		if (android.os.Build.VERSION.SDK_INT < 33) return
-		val perm = android.Manifest.permission.POST_NOTIFICATIONS
-		if (checkSelfPermission(perm) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
-		requestPermissions(arrayOf(perm), 0)
-	}
+	override fun askNotifications() = askToNotify(this)
 
 	/** The device's free bytes, for LOCAL's SPACE; only a device with a LOCAL is asked. */
 	override fun freeBytes(): Long =

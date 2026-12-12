@@ -375,4 +375,183 @@ class KeepQueueTest {
 		assertNull(KeepQueue.parsePlan("""{"id":1}"""))
 		assertNull(KeepQueue.parsePlan(null))
 	}
+
+	// ---- THIS PHONE's own downloads, in the same queue (doc/OFFLINE.md, "Downloaded on this phone") ----
+
+	private fun mine(id: Long, bytes: Long = 20 * mb, path: String = "Made Up (EN)/A Strip/Ch. $id.cbz", stamp: String = "one") =
+		KeepQueue.localPlan(
+			JSONObject()
+				.put("id", id).put("path", path).put("bytes", bytes)
+				.put("head", "POST\n/dalvik\n").put("body", "cGFzc3dvcmQ=").put("info", "<ComicInfo/>")
+				.put("stamp", stamp)
+		)!!
+
+	private fun KeepQueue.order() = queue.map { (if (it.origin == KeepQueue.LOCAL) "local " else "") + it.id }
+
+	@Test
+	fun `LOCAL's chapters stand in the one queue, and change places among themselves alone`() {
+		val q = KeepQueue()
+		q.pick(zen, "ZEN", plan(item(1)), null, now)
+		assertTrue(q.local(listOf(7, 8), listOf(mine(7), mine(8))).isEmpty())
+		q.pick(zen, "ZEN", plan(item(1), item(2)), null, now)
+		assertEquals(listOf("1", "local 7", "local 8", "2"), q.order())
+		// TO THE TOP in LOCAL, and a third: the computer's keep their places.
+		q.local(listOf(8, 7, 9), listOf(mine(9)))
+		assertEquals(listOf("1", "local 8", "local 7", "2", "local 9"), q.order())
+		assertEquals(5, q.batch.items)
+	}
+
+	@Test
+	fun `the same word said twice changes nothing, and what LOCAL no longer lists leaves`() {
+		val q = KeepQueue()
+		q.local(listOf(7, 8), listOf(mine(7), mine(8)))
+		q.failed(q.queue.first(), KeepQueue.REASON_ERROR, now)
+		val before = q.toJson()
+		assertTrue(q.local(listOf(7, 8), listOf(mine(7))).isEmpty())
+		assertEquals(before, q.toJson())
+		assertEquals(listOf(9L), q.unknown(listOf(7, 8, 9)))
+		assertEquals(listOf(7L), q.local(listOf(8), emptyList()).map { it.id })
+		assertEquals(listOf("local 8"), q.order())
+		// A chapter it was never told how to fetch is not made up.
+		q.local(listOf(8, 9), emptyList())
+		assertEquals(listOf("local 8"), q.order())
+	}
+
+	@Test
+	fun `a chapter said again for an updated extension is fetched with it, its old failures forgotten`() {
+		val q = KeepQueue()
+		q.local(listOf(7, 8), listOf(mine(7), mine(8)))
+		repeat(4) { q.failed(q.queue.first(), KeepQueue.REASON_ERROR, now) }
+		val stamps = { q.localJson(KeepQueue.NET_WIFI, null).getJSONArray("items").let { a -> (0 until a.length()).map { a.getJSONObject(it).getString("stamp") } } }
+		assertEquals(listOf("one", "one"), stamps())
+		q.local(listOf(7, 8), listOf(mine(7, stamp = "two")))
+		assertEquals(listOf("two", "one"), stamps())
+		assertEquals(listOf("local 7", "local 8"), q.order())
+		assertFalse(q.queue.first().failed)
+		assertEquals(0, q.queue.first().tries)
+		assertEquals(2, q.batch.items)
+		assertEquals(listOf("two", "one"), KeepQueue.fromJson(q.toJson()).queue.map { it.plan.fetch!!.stamp })
+	}
+
+	@Test
+	fun `a fetched chapter counts against the LIMIT, and no list names it`() {
+		val q = KeepQueue()
+		q.limit = 4 * KeepQueue.GB
+		q.local(listOf(7, 8), listOf(mine(7, 3 * KeepQueue.GB), mine(8, 2 * KeepQueue.GB)))
+		val first = (q.next(KeepQueue.NET_WIFI, plenty, now) as Decision.Copy).item
+		q.fetched(first, 3 * KeepQueue.GB)
+		assertEquals(Decision.Wait(KeepQueue.WAIT_LIMIT), q.next(KeepQueue.NET_WIFI, plenty, now))
+		assertEquals("limit", q.localJson(KeepQueue.NET_WIFI, null).getString("waiting"))
+		val list = JSONObject(q.listJson(plenty, KeepQueue.NET_WIFI))
+		assertEquals(3 * KeepQueue.GB, list.getLong("kept"))
+		assertEquals(0, list.getJSONArray("series").length())
+		assertFalse(list.toString().contains("Strip"))
+		// Out of the phone's own room waits the same, with no try spent.
+		q.limit = 0
+		assertEquals(Decision.Wait(KeepQueue.WAIT_FULL), q.next(KeepQueue.NET_WIFI, 3 * KeepQueue.GB, now))
+		assertEquals(0, q.queue.single().tries)
+	}
+
+	@Test
+	fun `its tries are the queue's own, and RETRY in LOCAL touches no computer's`() {
+		val q = KeepQueue()
+		q.pick(zen, "ZEN", plan(item(7)), null, now)
+		q.local(listOf(7), listOf(mine(7)))
+		for (i in q.queue.toList()) repeat(4) { q.failed(i, KeepQueue.REASON_ERROR, now) }
+		assertTrue(q.queue.all { it.failed && it.tries == 4 })
+		q.retryLocal(listOf(7))
+		assertEquals(listOf(true, false), q.queue.map { it.failed })
+	}
+
+	@Test
+	fun `an extension the engine lost waits for LOCAL with no try, and the rest go on`() {
+		val q = KeepQueue()
+		q.local(listOf(7, 8), listOf(mine(7), mine(8)))
+		q.needsApk(q.queue.first())
+		val next = (q.next(KeepQueue.NET_WIFI, plenty, now) as Decision.Copy).item
+		assertEquals(8L, next.id)
+		q.fetched(next, mb)
+		assertEquals(Decision.Wait(KeepQueue.WAIT_LOCAL), q.next(KeepQueue.NET_WIFI, plenty, now))
+		val said = q.localJson(KeepQueue.NET_WIFI, null).getJSONArray("items").getJSONObject(0)
+		assertEquals("apk", said.getString("reason"))
+		assertEquals(0, said.getInt("tries"))
+		// Through a restart too: the engine may have it by then, but only LOCAL can say so.
+		val back = KeepQueue.fromJson(q.toJson())
+		assertEquals(Decision.Wait(KeepQueue.WAIT_LOCAL), back.next(KeepQueue.NET_WIFI, plenty, now))
+		back.localReady()
+		assertTrue(back.next(KeepQueue.NET_WIFI, plenty, now) is Decision.Copy)
+	}
+
+	@Test
+	fun `REMOVE ALL, a hidden series and a sweep leave LOCAL's alone`() {
+		val q = KeepQueue()
+		q.localBytes = 5 * mb
+		q.pick(zen, "ZEN", plan(item(1), item(2)), null, now)
+		q.local(listOf(7), listOf(mine(7)))
+		q.copyNext()
+		q.hidden(zen, setOf(0, 12))
+		assertEquals(listOf("local 7"), q.order())
+		q.pick(zen, "ZEN", plan(item(1)), null, now)
+		val gone = q.remove("", null, KeepQueue.ALL)
+		assertTrue(gone.queued.none { it.origin == KeepQueue.LOCAL })
+		assertEquals(listOf("local 7"), q.order())
+		assertEquals(5 * mb, q.keptBytes())
+		// No series of LOCAL's is on record, so no computer is ever asked about one.
+		assertTrue(q.series.none { it.origin == KeepQueue.LOCAL })
+	}
+
+	@Test
+	fun `PAUSE is the one queue's, and holds through a restart`() {
+		val q = KeepQueue()
+		q.local(listOf(7), listOf(mine(7)))
+		q.pause("", null)
+		val back = KeepQueue.fromJson(q.toJson())
+		assertEquals(Decision.Wait(KeepQueue.WAIT_PAUSED), back.next(KeepQueue.NET_WIFI, plenty, now))
+		assertTrue(back.localJson(KeepQueue.NET_WIFI, null).getBoolean("paused"))
+		assertEquals(0, back.unpausedWork())
+	}
+
+	/**
+	 * What an app from before LOCAL's downloads does with a saved item: its own
+	 * reading of `plan` (planOf: no files is no plan), passed over, and nothing of
+	 * it known to the rest of what it reads.
+	 */
+	@Test
+	fun `an older app reads the rest of a queue that holds LOCAL's, and this one reads an older app's`() {
+		val q = KeepQueue()
+		q.local(listOf(7), listOf(mine(7)))
+		q.pick(zen, "ZEN", plan(item(1), item(2)), null, now)
+		q.local(listOf(7, 8), listOf(mine(8)))
+		val saved = JSONObject(q.toJson())
+		val items = saved.getJSONArray("queue")
+		assertEquals(4, items.length())
+		for (i in 0 until items.length()) {
+			val e = items.getJSONObject(i)
+			// Everything an older app takes from an entry without asking is there.
+			for (key in listOf("origin", "series", "plan")) assertTrue(e.has(key))
+			assertEquals(e.has("local"), e.getJSONObject("plan").getJSONArray("files").length() == 0)
+		}
+		assertEquals(0, saved.getJSONArray("kept").length())
+		assertEquals(1, saved.getJSONArray("series").length())
+
+		// This app, both ways: whole, and from a save with none of LOCAL's in it.
+		val back = KeepQueue.fromJson(q.toJson())
+		assertEquals(listOf("local 7", "1", "2", "local 8"), back.order())
+		assertEquals(q.toJson(), back.toJson())
+		assertEquals("cGFzc3dvcmQ=", back.queue.first().plan.fetch!!.body)
+		val older = KeepQueue().also { it.pick(zen, "ZEN", plan(item(1)), null, now) }.toJson()
+		assertFalse(older.contains("\"local\""))
+		assertEquals(listOf("1"), KeepQueue.fromJson(older).order())
+	}
+
+	@Test
+	fun `a chapter with no place of its own is none, said by the page or saved`() {
+		for (bad in listOf("", "a/b.cbz", "a/../b.cbz", "../b/c.cbz", "/a/b/c.cbz", "a/b/c/d.cbz", "a/b/c.zip", "a/b/.cbz", "a//c.cbz", "a\\b/c/d.cbz"))
+			assertNull(bad, KeepQueue.localPlan(JSONObject().put("id", 1).put("path", bad)))
+		assertNull(KeepQueue.localPlan(JSONObject().put("id", 0).put("path", "a/b/c.cbz")))
+		val q = KeepQueue()
+		q.local(listOf(7, 8), listOf(mine(7), mine(8)))
+		val tampered = q.toJson().replace("Ch. 7.cbz", "..").replace("\\/", "/")
+		assertEquals(listOf("local 8"), KeepQueue.fromJson(tampered).order())
+	}
 }

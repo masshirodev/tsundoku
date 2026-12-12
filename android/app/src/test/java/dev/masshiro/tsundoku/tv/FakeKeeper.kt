@@ -37,4 +37,6 @@ class FakeKeeper(private val log: MutableList<String>) : Keeper {
 	override fun wake() {
 		log += "wake"
 	}
+
+	override fun localBytes() = 5_000L
 }

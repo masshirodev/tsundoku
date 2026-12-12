@@ -401,7 +401,7 @@ class Servers(
 	 * LOCAL: it would probe LOCAL's address and offer to FORGET it.
 	 */
 	@Synchronized
-	fun toJson(withLocal: Boolean = false, free: Long = -1): String {
+	fun toJson(withLocal: Boolean = false, free: Long = -1, downloaded: Long = 0): String {
 		val list = all()
 		val here = if (withLocal) local() else null
 		val inUse = (if (here != null) lastUsed() else list.firstOrNull())?.origin
@@ -427,7 +427,8 @@ class Servers(
 					"\"inUse\":${it.origin == inUse}," +
 					"\"local\":true," +
 					"\"series\":${holds.series}," +
-					"\"bytes\":${holds.bytes}," +
+					// Its page counts its own storage; the chapters it downloaded are the app's files.
+					"\"bytes\":${if (holds.bytes < 0) holds.bytes else holds.bytes + downloaded}," +
 					"\"free\":$free" +
 					"}"
 			}
