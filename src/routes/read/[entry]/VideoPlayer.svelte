@@ -896,6 +896,8 @@
 	 */
 	async function sendKept() {
 		if (await flushPending()) await refreshInBackground();
+		// Its FINISH may have been among it: watched again, it isn't logged twice.
+		finished ||= (data.episodes[index] ?? ep).readAt !== null;
 	}
 
 	async function start(fresh = false, at?: number, keepAtLeast: number | null = null) {

@@ -307,6 +307,38 @@ test('a host that ignores Range is played from the whole it sends, asked for onc
 		);
 	}));
 
+test('a FINISH the last visit kept is not logged again when the episode is watched once more', async ({
+	baseURL,
+	browserName
+}) =>
+	world({ baseURL, browserName }, 'finish', async ({ page }) => {
+		const finished: number[] = [];
+		page.on('request', (r) => {
+			if (!r.url().endsWith('/api/reading') || r.method() !== 'POST') return;
+			const e = r.postDataJSON() as { kind: string; entryId: number };
+			if (e.kind === 'finish') finished.push(e.entryId);
+		});
+		const opened = page.waitForRequest(
+			(r) => r.url().endsWith('/api/reading') && r.postDataJSON().kind === 'open'
+		);
+		await playFirst(page, 'mp4');
+		await plays(page);
+		const event = (await opened).postDataJSON() as { entryId: number };
+		// As a tab closed on the episode's last second leaves it (src/lib/cache/pending.ts).
+		await page.evaluate((e) => {
+			const body = JSON.stringify({ ...e, kind: 'finish', page: 59, at: Date.now() });
+			localStorage.setItem('tsundoku.pending', JSON.stringify([body]));
+		}, event);
+		await page.reload();
+		await plays(page);
+		expect(finished).toEqual([event.entryId]);
+		// To its end, so far that it flows into the next episode.
+		const here = page.url();
+		await seekTo(page, 0.95);
+		await expect.poll(() => page.url(), { timeout: 60_000 }).not.toBe(here);
+		expect(finished).toEqual([event.entryId]);
+	}));
+
 test('a tab that plays on from another’s server asks afresh when that tab closes', async ({
 	baseURL,
 	browserName
