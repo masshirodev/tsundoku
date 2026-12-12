@@ -856,6 +856,39 @@ LIBRARY, NOTHING CHANGED`. BACK there opens LOCAL (the bridge's `open`,
   `TsundokuLocal`. The spike's separate launcher entry, `LocalActivity`, is
   gone: LOCAL opens in the one `MainActivity`, from SERVERS.
 
+### What a novel plugin may reach
+
+THIS PHONE runs LNReader plugins in a worker of the WebView with no way onto the
+network but to ask ([`NOVELS.md`](NOVELS.md), "The browser host"), and what they
+ask for goes through the app's own HTTP client (`NativeFetch`). That client
+refuses no address for the app's other requests, since a repository or an OPDS
+server the reader typed may be on their own network. A plugin chose its address,
+so the page marks each of its requests with a header, `X-Tsundoku-Public`, which
+the app drops before sending, and a marked request goes to the internet or
+nowhere (`PublicAddress.kt`):
+
+- **Before each hop**, its scheme, and its host when that is an address or a
+  name that can only be local. Redirects are followed by hand, six at most, so
+  every hop is checked before it is sent.
+- **At the connection**, every address the name resolved to: OkHttp connects to
+  the very list that was checked (its `Dns`), so a name can't answer one thing
+  to the check and another to the connection. One private address among public
+  ones refuses the name.
+- **OkHttp never asks its `Dns` about a host it takes for an address, and that is
+  any host of digits and dots**: `127.1` and `2130706433` are loopback to it. One
+  that isn't four numbers is refused unread. Measured with OkHttp 5.3.2
+  (`PublicAddressTest`).
+- **The ranges** are `src/lib/server/public-ip.ts`'s, the rule the self-hosted
+  server and the fetcher share. `InetAddress`'s own questions miss several,
+  carrier-grade NAT (a tailnet) among them.
+- **Its own client**: the plugins' cookies are theirs, and none of what the
+  app's other requests were given. No proxy, since a proxy would be the one
+  resolving the name. 30 s a request, and 32 MB an answer.
+
+A chapter's pictures and a novel's cover are fetched by the server code
+(`publicFetch`), not the plugin, and reach the client unmarked: their address is
+checked in the page, a redirect's is not.
+
 ### On the remote
 
 - **SERVERS** lists the one in use first (✓, IN USE in the accent), then the
@@ -1735,6 +1768,29 @@ computer’s library too`, ends `This phone’s own library stays as it is.`,
    empty. Pair a computer from START →: its library opens, and SERVERS has
    both.
 
+### A novel on THIS PHONE
+
+Nothing here has been seen on a device or an emulator: the same build is tested
+in Chromium with the app stood in for, and the client's rules in the JVM tests.
+With `adb logcat -s TsundokuLocal chromium` beside it:
+
+1. THIS PHONE › BROWSE › EXTENSIONS › REPOSITORIES: add LNReader's
+   (`https://raw.githubusercontent.com/LNReader/lnreader-plugins/plugins/v3.0.0/.dist/plugins.min.json`).
+   AVAILABLE › NOVELS, INSTALL one: `INSTALLED ✓` means the box's page loaded
+   from the APK. `The page novel sources run in did not open` means it didn't.
+2. Open the source, a novel and a chapter: the text is there, with its
+   pictures. + ADD, kill the app, open it: the series is there and reads.
+3. A plugin whose requests aim home: serve, from a computer on the same Wi-Fi
+   over https, an index of one plugin whose `popularNovels` calls
+   `fetchApi('http://<the computer's address>:<port>/')` and returns `[]`.
+   Its page says `refused: … is not on the internet`, and the computer's server
+   logs no request. The same with a public name that redirects there.
+4. A plugin whose `popularNovels` is `for (;;) {}`: its page says
+   `The plugin did not answer in time` after two minutes. Meanwhile the app
+   scrolls, and another novel source answers.
+5. Put the app in the background for a minute while a source is being asked,
+   and come back: the list is there, or a TRY AGAIN that works.
+
 ### KEEP ON PHONE
 
 On a phone with the mobile APK built from this source, paired with a
@@ -1895,7 +1951,18 @@ const ask = (method, ...args) =>
 ## Tests
 
 The JVM unit tests in `android/app/src/test/` run once per flavour
-(`./gradlew testTvDebugUnitTest testMobileDebugUnitTest`):
+(`./gradlew testTvDebugUnitTest testMobileDebugUnitTest`), and those in
+`android/app/src/testMobile/` for the phone's alone, whose client the TV app
+has not got:
+
+- `PublicAddressTest` (phone only): what a novel plugin's request may reach:
+  both ends of every range and the address on either side, an IPv4 address
+  inside an IPv6 one, local names, a name with one public and one private
+  address, a redirect home never sent, and one that goes round given up. Then
+  through OkHttp itself, against a server on loopback: an address, a short or
+  numeric spelling of one and a name that leads there refused with nothing
+  sent, an unmarked request reaching it as before, and a redirect's method and
+  headers.
 
 - `AddressTest`: a host and a scheme typed in capitals come back lower case,
   the same origin `intentOrigin` gives, and `originOf` holds on its own output.

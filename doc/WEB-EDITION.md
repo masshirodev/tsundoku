@@ -350,11 +350,16 @@ to package an app for a runtime; this one uses only the builder's public calls
 | `_app/`                           | the client, exactly as the self-hosted build has it                                     |
 | `service-worker.js`               | the app's own service worker, built with `__WEB_EDITION__`                              |
 | `boot.js`                         | starts a tab: the service worker, the lead, the server                                  |
+| `plugin-frame.html`               | the box a novel plugin's worker is made in, as it is in `web/`                          |
 | `server/worker.js` and its chunks | SvelteKit's `Server` and all server code, bundled and minified                          |
 | `server/files.json`               | the shell, `boot.js` and the server's files, for the offline copy                       |
 
 `yarn run serve:web` serves it locally at `http://localhost:42160/` (port 42160
 is the web edition's on the workstation).
+
+What a novel plugin runs on (`web/plugin-worker.js` and its libraries, 480 KB) is
+bundled apart into one text, which the server worker imports as a chunk of its
+own when the first plugin is asked, so a start doesn't load it.
 
 The web build differs from the self-hosted one in `vite.config.ts` only, never
 by `if (web)` in a screen:
@@ -453,14 +458,18 @@ TypeScript. Each part is checked against the real thing in
   `toFile` (a poster), and `metadata` and `extract`, which nothing asks for. The
   settings calls are accepted.
 
-- **`node:zlib` → `web/zlib.js`**, two calls in Node's callback form:
+- **`node:zlib` → `web/zlib.js`**, four calls. Two read, in Node's callback form:
   `inflateRaw`, a CBZ's or an EPUB's deflated member (`src/lib/server/zip.ts`),
   and `gunzip`, a Mihon backup (`src/lib/server/import/mihon.ts`). Both run on
   the browser's own `DecompressionStream`, held to Node's `maxOutputLength`:
   they stop with Node's `ERR_BUFFER_TOO_LARGE` as soon as the output passes it.
   A browser inflates only asynchronously, so the server code does in every
-  edition. Every other name (`gunzipSync`, `gzipSync`, …) stays a stub.
-  `tests/web/zlib.spec.ts`.
+  edition. Two write a zip (`zip-write.ts`; a novel's chapter read online is made
+  a book in memory): `crc32`, and `deflateRawSync`, which packs nothing. It
+  writes the format's stored blocks, since a browser deflates only
+  asynchronously, its caller is synchronous, and the book is kept for ten
+  minutes. Every other name (`gunzipSync`, `gzipSync`, …) stays a stub.
+  `tests/web/zlib.spec.ts` holds each to Node's.
 - **`node:stream` → `web/stream.js`**, `Readable.toWeb` alone, which hands back
   the web stream the web edition's `createReadStream` already made (a page
   image's route); everything else about `Readable` still throws.
@@ -1089,6 +1098,10 @@ cookies. So the server worker's `fetch` (`web/site-fetch.js`) sends:
   files does) still answers, and one that does not fails as a network error,
   as a computer with no network would.
 
+**A novel plugin's requests take another door**, `fetchForPlugin` in the same
+file: never this origin or the engine's, never a private address, and never the
+browser's own fetch ([`NOVELS.md`](NOVELS.md), "Its requests").
+
 The tab keeps one connection to the fetcher for the engine and these
 requests together (`fetcherConnection`). Finding the fetcher is a question
 with a time limit (`connectFetcher`, `src/lib/web/fetcher-client.ts`), because
@@ -1195,7 +1208,13 @@ the leading tab (web/engine-start.js) → the fetcher extension → the site
   engine that is down does for the self-hosted app, so its screens say what
   they already say; starting holds a call (up to two minutes) until the engine
   is ready, so a source's page fills in rather than failing in the first
-  seconds. `<html data-web-engine>` carries the state.
+  seconds. The server worker holds calls the same way until the tab's first word
+  on the engine. The app's questions about the engine itself (`/challenges`,
+  `/capabilities`, `/webview`) are not held: they fail at once while it starts,
+  so BROWSE draws without it. `<html data-web-engine>` carries the state in the
+  tab that leads, and every tab knows it (`engineBoard`,
+  `src/lib/web/engine-state.ts`, over a BroadcastChannel):
+  [`BROWSE.md`](BROWSE.md), "While the engine starts".
 - **When it starts.** The leading tab starts it once its server is up and a
   fetcher answers (the owner's choice, 2026-11-25: without a fetcher it could
   reach no site). A tab without one tries again when it is focused, so a fetcher
@@ -1289,7 +1308,8 @@ Open, each for the card that needs it:
   statistics come from `OffscreenCanvas` (`web/sharp.js`); what else sharp does
   (crop borders, a highlight's copy of the page) still throws.
 - **Processes.** `child_process` (ffmpeg, OCR, starting the engine) has no
-  browser equivalent; the engine runs in the tab, and the rest are later
+  browser equivalent; the engine and the novel plugins run in the tab
+  ([`NOVELS.md`](NOVELS.md), "The browser host"), and the rest are later
   decisions.
 - **Background jobs** started by `init` in `hooks.server.ts` (the relations and
   TMDB fills) run in the tab and need the network above.
@@ -1315,10 +1335,10 @@ What the web build does not do yet, each with its card:
   folder of the reader's own is read ([`WEB-FOLDER.md`](WEB-FOLDER.md)), and so
   are the reader's Google Drive, Dropbox and OneDrive
   ([`WEB-CLOUD.md`](WEB-CLOUD.md)).
-- **Novels, anime and the text reader** reach Node-only code (a child process,
-  ffmpeg) and should say so politely (c1151).
-- **The engine-starting states** and recent answers shown while it starts
-  (c1150). The engine not answering says where it runs, `IN THIS TAB`
+- **Watching an episode**: it says it is in the self-hosted app
+  ([`BROWSE.md`](BROWSE.md), "What the web edition can't do yet"). A novel reads,
+  from a source and from the reader's own EPUB.
+- **The last strings.** The engine not answering says where it runs, `IN THIS TAB`
   (`engineDownLine`, `src/lib/waiting.ts`; c1152); about 50 other strings
   that name the workstation still need a sentence each (c1155).
 - **Speed.** About 5 s of Java for each page of a site an extension parses
@@ -1435,13 +1455,16 @@ build it runs in its own cache until it moves ("A new build").
 
 ### The Content-Security-Policy
 
-Two policies, fitted to what the edition loads and measured against it (card
-c1202): **the page's**, sent with every file but one, and **the engine
-worker's**, sent with `/engine-worker.js` alone, since it is the one place
-that needs `eval`. A worker takes the policy its own script was answered
-with, so the split holds: the shell, the service worker and the server
-worker run without `eval`, and CheerpJ runs with it. They live in
-`web/tests/csp-server.ts` (`CSP`, `ENGINE_CSP`), which the tests send, and
+Three policies, fitted to what the edition loads and measured against it (card
+c1202): **the page's**, sent with every file but two; **the engine
+worker's**, sent with `/engine-worker.js` alone; and **the plugin box's**, sent
+with `/plugin-frame.html` alone, where novel plugins run
+([`NOVELS.md`](NOVELS.md), "The browser host"). Those two are the places that
+need `eval`. A worker takes the policy its own script was answered
+with, and one made from a `blob:` its maker's, so the split holds: the shell,
+the service worker and the server worker run without `eval`, and CheerpJ and
+the plugins run with it. They live in
+`web/tests/csp-server.ts` (`CSP`, `ENGINE_CSP`, `FRAME_CSP`), which the tests send, and
 `web/tests/csp.e2e.ts` checks that this section quotes them exactly.
 
 **What tsundoku.lt is to send**, in the site block (`caddy/Caddyfile` in the
@@ -1450,11 +1473,18 @@ homelab repository), beside its two headers:
 ```
 	@engine path /engine-worker.js
 	header @engine Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' https://cjrtnc.leaningtech.com; connect-src 'self' https://cjrtnc.leaningtech.com; worker-src data:"
-	@page not path /engine-worker.js
-	header @page Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; font-src 'self' data:; connect-src 'self' https: data:; worker-src 'self' blob:; frame-src https://docs.google.com; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	@plugins path /plugin-frame.html
+	header @plugins Content-Security-Policy "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:; frame-ancestors 'self'"
+	@page not path /engine-worker.js /plugin-frame.html
+	header @page Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; font-src 'self' data:; connect-src 'self' https: data:; worker-src 'self' blob:; frame-src 'self' https://docs.google.com; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 ```
 
-The two matchers exclude each other, so neither header depends on the order
+**No `X-Frame-Options: DENY`** may be sent with `/plugin-frame.html`, by these
+lines or by the block's own two headers: the app frames that page itself, and
+with it every novel source fails with `The page novel sources run in did not
+open`. `frame-ancestors` above says who may.
+
+The three matchers exclude each other, so no header depends on the order
 Caddy runs them in, and `not path` reaches a deep link that `try_files`
 answers with the shell.
 
@@ -1472,7 +1502,8 @@ answers with the shell.
 | `font-src`        | `'self' data:`              | Plex from the app; the build inlines IBM Plex Sans JP's subsets into the stylesheet as `data:` fonts.                                                                                                                                                                                                                                                                                                                  |
 | `connect-src`     | `'self' https: data:`       | The server worker reads another site straight from the browser when no fetcher answers ("Other sites", `web/site-fetch.js`): any repository, a catalogue (AniList), Google Drive, Dropbox, OneDrive and their download addresses. It cannot be a list. It also fetches `data:` addresses.                                                                                                                              |
 | `worker-src`      | `'self' blob:`              | The service worker, the server worker and the engine worker; `boot.js` asks whether module workers are understood with an empty `blob:` worker. Without `blob:` the start still works (the browser reads the option before it refuses), but Chromium refuses and logs it on every start, which would bury real refusals while the policy is report-only.                                                               |
-| `frame-src`       | `https://docs.google.com`   | Google's picker draws in its frame.                                                                                                                                                                                                                                                                                                                                                                                    |
+| `frame-src`       | `'self'`                    | The box novel plugins run in (`/plugin-frame.html`), which has a policy of its own.                                                                                                                                                                                                                                                                                                                                    |
+|                   | `https://docs.google.com`   | Google's picker draws in its frame.                                                                                                                                                                                                                                                                                                                                                                                    |
 | `manifest-src`    | `'self'`                    | The web app manifest.                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `object-src`      | `'none'`                    | Nothing embeds a plugin.                                                                                                                                                                                                                                                                                                                                                                                               |
 | `base-uri`        | `'none'`                    | No `<base>`.                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -1490,6 +1521,16 @@ runtime); `worker-src data:` for the sandbox. The sandbox keeps its opaque
 origin (`self.origin` is `null`), so the extension's script still reaches
 nothing of tsundoku.lt's.
 
+**The plugin box's**: `default-src 'none'`, so nothing made in it may connect
+anywhere, whatever it tries (`fetch`, a socket, `import()`, a worker of its
+own); `script-src` `'unsafe-inline'` for the page's one script, `blob:` for the
+worker it makes, and `'unsafe-eval'`, with which that worker compiles the
+plugin; `worker-src blob:`; and `frame-ancestors 'self'`. The page carries the
+same rules, but the last, in a `<meta>` of its own, and that is what holds
+today, on every host: this header only says who may frame it. It needs a line
+of its own because the page's policy would refuse it twice, with
+`frame-ancestors 'none'` and with no `'unsafe-eval'`.
+
 **A policy reaches a returning tab with the next build.** The service worker
 answers every screen with its own copy of the shell, kept with the headers it
 was fetched with, and fetches the shell again only for a new build ("A new
@@ -1500,15 +1541,15 @@ report-only first.
 
 **What the owner does** (card c1202, `Action needed`):
 
-1. Put the four lines above in the site block with
-   `Content-Security-Policy-Report-Only` in place of both
+1. Put the six lines above in the site block with
+   `Content-Security-Policy-Report-Only` in place of each
    `Content-Security-Policy`, and `docker compose up -d --build` in
    `~/projects/caddy`, as for c1199.
 2. Deploy the edition (`gh workflow run web.yml`), so returning tabs fetch the
    shell with it, and use it: open it in Chrome and Firefox, browse and read a
    source, open a cloud service. Each browser's console names every report
    ("[Report Only] Refused to …").
-3. With nothing reported, change both to `Content-Security-Policy`, reload
+3. With nothing reported, change the three to `Content-Security-Policy`, reload
    Caddy, deploy the edition once more, and check `curl -sI
 https://tsundoku.lt/ | grep -i content-security` and the same for
    `/engine-worker.js`.
@@ -1570,7 +1611,7 @@ its own two builds and runs without a policy.
 
 **What it does not cover:**
 
-- **Video.** When anime reaches the web edition (card c1151), the player
+- **Video.** When anime reaches the web edition (card c1282), the player
   needs `media-src 'self' blob:` (hls.js attaches a `blob:` MediaSource) and
   the hosters' `https:` sources, and its thumbnails and stills are pictures
   from those hosts. Today `media-src` falls back to `default-src 'self'`;
@@ -1930,7 +1971,7 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   per failure, her line on each real failure, not before the reveal nor on a
   later visit nor under 520 px tall, both themes and the ribbon, and that she
   is in the served `index.html` and not in `boot.js`), and a write
-  lost in a takeover. `web/tests/csp.e2e.ts` runs the build under its Content-Security-Policy, from a host of its own (`web/tests/csp-server.ts`): the start, a write and a reload with nothing refused, both policies on what ran, the script sandbox under the engine worker's policy and refused under the page's, and this document quoting both ("The Content-Security-Policy"). `web/tests/folder.e2e.ts` reads a folder of the reader's own
+  lost in a takeover. `web/tests/csp.e2e.ts` runs the build under its Content-Security-Policy, from a host of its own (`web/tests/csp-server.ts`): the start, a write and a reload with nothing refused, the three policies on what ran, the script sandbox under the engine worker's policy and refused under the page's, the plugin box under its own on a later visit, and this document quoting the three ("The Content-Security-Policy"). `web/tests/novels.e2e.ts` runs novel plugins, a hostile one among them, with no policy from the host and under these ([`NOVELS.md`](NOVELS.md), "Its tests"). `web/tests/folder.e2e.ts` reads a folder of the reader's own
   ([`WEB-FOLDER.md`](WEB-FOLDER.md), "Testing"), `web/tests/import.e2e.ts`
   imports a Mihon backup ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "In the web
   edition"), `web/tests/duplicates.e2e.ts` finds the same book twice in a picked

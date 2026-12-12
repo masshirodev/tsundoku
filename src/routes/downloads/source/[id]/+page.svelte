@@ -33,6 +33,8 @@
 	/** The web edition's engine starting, while this preview waits on it (doc/BROWSE.md, "While the engine starts"). */
 	const engineWait = new SourceWait();
 	$effect(() => {
+		// A novel's plugin runs without the engine, so nothing here waits on it.
+		if (data.medium === 'text') return;
 		let live = true;
 		const done = () => {
 			if (live) engineWait.stop();
@@ -144,16 +146,7 @@
 
 	{#if refusal}<Band title={refusal} detail="NOTHING CHANGED" ondismiss={dropAnswer} />{/if}
 
-	{#if __WEB_EDITION__ && data.medium === 'text'}
-		<!-- A novel's plugin doesn't run in this edition, so its source is never heard from. -->
-		<NotYet
-			label="NOVELS"
-			line="READING NOVELS FROM A SOURCE"
-			sub="ITS PLUGIN DOESN'T RUN HERE · NOTHING WAS ASKED"
-		/>
-	{:else}
-		{@render preview()}
-	{/if}
+	{@render preview()}
 </div>
 
 {#snippet starting(wait: NonNullable<typeof engineWait.on>)}
@@ -203,7 +196,10 @@
 			<div class="asking">ASKING THE SOURCE…</div>
 		{/if}
 	{:then m}
-		{#if !m}
+		{#if m && 'failed' in m}
+			<!-- The web edition's failure is an answer (+page.server.ts); the self-hosted app's is caught below. -->
+			{@render unanswered()}
+		{:else if !m}
 			<div class="asking">THE SOURCE NO LONGER HAS IT</div>
 		{:else}
 			<!-- Episodes, or chapters: the preview's medium. Only an Aniyomi preview names its kind. -->
@@ -453,8 +449,12 @@
 			</div>
 		{/if}
 	{:catch}
-		<div class="asking">○ THE SOURCE DID NOT ANSWER · TRY AGAIN FROM THE SEARCH</div>
+		{@render unanswered()}
 	{/await}
+{/snippet}
+
+{#snippet unanswered()}
+	<div class="asking">○ THE SOURCE DID NOT ANSWER · TRY AGAIN FROM THE SEARCH</div>
 {/snippet}
 
 <style>

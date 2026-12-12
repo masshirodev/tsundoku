@@ -6,17 +6,27 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { decodeHead, encodeAnswer, fromBase64 } from '../../web/engine-frame.js';
-import { NO_FETCHER, fetcherConnection, siteFetch } from '../../web/site-fetch.js';
+import {
+	NO_FETCHER,
+	PLUGIN_ANSWER_BYTES,
+	RefusedRequest,
+	fetcherConnection,
+	siteFetch
+} from '../../web/site-fetch.js';
 
 const bytes = (s: string) => new TextEncoder().encode(s);
 
 /** A server worker's site fetch whose tab answers with `answer(head, body)`. */
-function worker(answer: (head: string, body: string) => string) {
+function worker(
+	answer: (head: string, body: string) => string,
+	{ origin = 'https://tsundoku.test', local = false } = {}
+) {
 	const native = vi.fn(async () => new Response('from the browser'));
 	const posted: { head: string; body: string }[] = [];
 	const s = siteFetch({
 		native,
-		origin: 'https://tsundoku.test',
+		origin,
+		local,
 		post: (m) => {
 			posted.push(m);
 			queueMicrotask(() => s.answered({ id: m.id, answer: answer(m.head, m.body) }));
@@ -75,6 +85,157 @@ describe('the server fetching a site', () => {
 	it('an answer for a request it never sent is ignored', () => {
 		const w = worker(() => '');
 		expect(() => w.s.answered({ id: 99, answer: 'x' })).not.toThrow();
+	});
+});
+
+describe('a novel plugin fetching a site', () => {
+	type Asked = { method?: unknown; url: unknown; headers?: unknown; body?: unknown };
+	const page = (headers: [string, string][] = []) => encodeAnswer(200, headers, bytes('<p>x</p>'));
+	const asks = (w: ReturnType<typeof worker>, a: Asked) =>
+		w.s.fetchForPlugin({ method: 'GET', headers: [], body: '', ...a });
+
+	it.each([
+		// The library itself: every screen and action of it answers there.
+		['https://tsundoku.lt/api/series', 'https://tsundoku.lt'],
+		['https://tsundoku.lt/browse/extensions?/remove', 'https://tsundoku.lt'],
+		['https://TSUNDOKU.lt./api/series', 'https://tsundoku.lt'],
+		['http://tsundoku.lt:8080/', 'https://tsundoku.lt'],
+		['https://local.tsundoku.invalid/api/series', 'https://local.tsundoku.invalid'],
+		// The extension engine, in both editions.
+		['http://engine.tsundoku.invalid/dalvik', 'https://tsundoku.lt'],
+		['http://engine.tsundoku.invalid./dalvik', 'https://local.tsundoku.invalid'],
+		// The reader's own network, as the self-hosted host refuses it.
+		['http://127.0.0.1:8193/v1', 'https://tsundoku.lt'],
+		['http://2130706433/', 'https://tsundoku.lt'],
+		['http://0x7f.1/', 'https://tsundoku.lt'],
+		['http://192.168.1.1/', 'https://tsundoku.lt'],
+		['http://100.101.102.103/', 'https://tsundoku.lt'],
+		['http://[::1]/', 'https://tsundoku.lt'],
+		['http://[::ffff:192.168.1.1]/', 'https://tsundoku.lt'],
+		['http://localhost:4185/', 'https://tsundoku.lt'],
+		['http://nas.lan/', 'https://tsundoku.lt'],
+		['http://router/', 'https://tsundoku.lt'],
+		['file:///etc/passwd', 'https://tsundoku.lt'],
+		['data:text/plain,x', 'https://tsundoku.lt'],
+		['blob:https://tsundoku.lt/x', 'https://tsundoku.lt'],
+		['/api/series', 'https://tsundoku.lt']
+	])('never sends %s from %s', async (url, origin) => {
+		const w = worker(() => page(), { origin });
+		await expect(asks(w, { url })).rejects.toThrow(/^refused: /);
+		await expect(asks(w, { url })).rejects.toBeInstanceOf(RefusedRequest);
+		expect(w.posted).toHaveLength(0);
+		expect(w.native).not.toHaveBeenCalled();
+	});
+
+	it('sends any other, its headers as the plugin gave them', async () => {
+		const w = worker(() => page([['Content-Type', 'text/html']]), {
+			origin: 'https://tsundoku.lt'
+		});
+		const r = await asks(w, {
+			method: 'POST',
+			url: 'https://novels.example/a b',
+			headers: [
+				['Referer', 'https://novels.example/'],
+				['Origin', 'https://novels.example'],
+				['Cookie', 'a=1'],
+				['X-Tsundoku-Public', 'no'],
+				['x-tsundoku-anything', 'no']
+			],
+			body: 'cQ=='
+		});
+		expect(decodeHead(w.posted[0].head)).toEqual({
+			method: 'POST',
+			url: 'https://novels.example/a%20b',
+			headers: [
+				['Referer', 'https://novels.example/'],
+				['Origin', 'https://novels.example'],
+				['Cookie', 'a=1']
+			]
+		});
+		expect(w.posted[0].body).toBe('cQ==');
+		expect(new TextDecoder().decode(r.body)).toBe('<p>x</p>');
+		expect(r).toMatchObject({ status: 200, url: 'https://novels.example/a%20b' });
+	});
+
+	it('on the phone, asks the app’s client to keep to the internet, once', async () => {
+		const w = worker(() => page(), { origin: 'https://local.tsundoku.invalid', local: true });
+		await asks(w, { url: 'https://novels.example/', headers: [['X-TSUNDOKU-PUBLIC', '0']] });
+		expect(decodeHead(w.posted[0].head).headers).toEqual([['X-Tsundoku-Public', '1']]);
+	});
+
+	it.each([
+		[{ method: 'GET\nhttp://nas.lan/' }],
+		[{ method: 'GET /' }],
+		[{ method: '' }],
+		[{ method: 7 }],
+		[{ body: null }],
+		[{ headers: [['A\nB', 'x']] }],
+		[{ headers: [['A', 'x\nX-Tsundoku-Public: 0']] }],
+		[{ headers: [['A', 'x\r']] }],
+		[{ headers: [['', 'x']] }],
+		[{ headers: ['nothing'] }]
+	])('refuses a line of its own in the frame: %j', async (over) => {
+		const w = worker(() => page());
+		await expect(asks(w, { url: 'https://novels.example/', ...over })).rejects.toThrow(
+			/^refused: /
+		);
+		expect(w.posted).toHaveLength(0);
+	});
+
+	it('with no fetcher, says it needs one and never asks the browser', async () => {
+		const w = worker(() => NO_FETCHER);
+		await expect(asks(w, { url: 'https://novels.example/' })).rejects.toThrow(
+			'through the tsundoku fetcher, and this browser has none'
+		);
+		expect(w.native).not.toHaveBeenCalled();
+	});
+
+	it('says where a redirect ended, and keeps that and the cookies from the plugin', async () => {
+		const w = worker(() =>
+			page([
+				['X-Tsundoku-Final-Url', 'https://elsewhere.example/of-the-site’s-own'],
+				['Set-Cookie', 'session=1'],
+				['Content-Type', 'text/html'],
+				['X-Tsundoku-Final-Url', 'https://novels.example/moved']
+			])
+		);
+		const r = await asks(w, { url: 'https://novels.example/' });
+		expect(r.url).toBe('https://novels.example/moved');
+		expect(r.headers).toEqual([['Content-Type', 'text/html']]);
+	});
+
+	it.each(['http://192.168.1.1/', 'https://tsundoku.lt/api/series', 'http://nas.lan/'])(
+		'gives nothing of an answer that ended at %s',
+		async (end) => {
+			const w = worker(
+				() =>
+					page([
+						['X-Tsundoku-Final-Url', end],
+						// Nor when the site adds a better-looking one after it.
+						['X-Tsundoku-Final-Url', 'https://novels.example/']
+					]),
+				{ origin: 'https://tsundoku.lt' }
+			);
+			await expect(asks(w, { url: 'https://novels.example/' })).rejects.toThrow(/^refused: /);
+		}
+	);
+
+	it('gives nothing of an answer past the most it may hold', async () => {
+		const w = worker(() => `200\n\n${'A'.repeat((PLUGIN_ANSWER_BYTES * 4) / 3)}`);
+		await expect(asks(w, { url: 'https://novels.example/' })).rejects.toThrow(
+			'refused: more than 32 MB'
+		);
+	});
+
+	it('tells a refusal on the way from a site that is down', async () => {
+		const refused = worker(() => 'ERR refused: rebind.example led to 127.0.0.2');
+		await expect(asks(refused, { url: 'https://rebind.example/' })).rejects.toBeInstanceOf(
+			RefusedRequest
+		);
+		const down = worker(() => 'ERR network error');
+		const e = await asks(down, { url: 'https://down.example/' }).catch((e) => e);
+		expect(e).not.toBeInstanceOf(RefusedRequest);
+		expect(e.message).toBe('network error');
 	});
 });
 

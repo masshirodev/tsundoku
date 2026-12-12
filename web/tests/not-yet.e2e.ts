@@ -4,8 +4,6 @@
  * NotYetDownload and PhoneNotYet). A case per kind, so a kind that starts
  * working takes its own case with it:
  *
- * - a novel source, whose LNReader plugin runs in a child process: its install
- *   cell, an installed plugin's row, its page, its preview;
  * - an anime episode, where the player would be;
  * - downloading, at every door that would queue;
  * - and an EPUB of the reader's own, which is read: no state, its text.
@@ -17,23 +15,14 @@
  * development build (`yarn run build:fetcher --dev`). Titles are invented.
  */
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { createServer as createHttpsServer } from 'node:https';
-import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import sharp from 'sharp';
 import { decodeHead, encodeAnswer, fromBase64 } from '../engine-frame.js';
 import { sampleEpub } from '../../src/lib/server/pages/sample-epub';
-import {
-	KEIYOUSHI,
-	extensionRow,
-	fetcherBrowser,
-	installWebtoons,
-	startRepo,
-	type FakeSite
-} from './extension';
+import { KEIYOUSHI, extensionRow, fetcherBrowser, installWebtoons, startRepo } from './extension';
 
 // Each worker's own, so one worker's clean-up never takes another's files. Made
 // again for each case: the clean-up runs after every case a worker is given.
@@ -61,9 +50,6 @@ async function says(page: Page, label: string, line: string) {
 	await expect(row).toContainText(line);
 	await expect(row.getByRole('link')).toHaveAttribute('href', SELF_HOSTED);
 }
-
-/** What the app prints when one of Node's own calls is reached in a tab. */
-const STUB = /IS NOT IN THE WEB EDITION|FAILED TO LOAD|CHILD_PROCESS/i;
 
 type Call = { method: string; mangaData?: { url: string } };
 
@@ -142,129 +128,6 @@ async function listening(server: ReturnType<typeof createServer>): Promise<numbe
 	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
 	return (server.address() as AddressInfo).port;
 }
-
-// ---- novels -----------------------------------------------------------------
-
-/**
- * An LNReader repository of one plugin. LNReader's are served over https
- * only, so Firefox reaches a server with a certificate made for this run, and
- * Chromium the same answers through Playwright's routing.
- */
-async function novelRepo(): Promise<FakeSite & { address: string }> {
-	const dir = mkdtempSync(join(scratch, 'tls-'));
-	const [key, cert] = [join(dir, 'key.pem'), join(dir, 'cert.pem')];
-	const subject = ['-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1'];
-	execFileSync(
-		'openssl',
-		`req -x509 -newkey rsa:2048 -nodes -days 1 -keyout ${key} -out ${cert}`
-			.split(' ')
-			.concat(subject),
-		{ stdio: 'ignore' }
-	);
-	let base = '';
-	const answer = (path: string) =>
-		path === '/plugins.min.json'
-			? JSON.stringify([
-					{
-						id: 'lanternnovels',
-						name: 'Lantern Novels',
-						site: 'https://example.org/',
-						lang: 'English',
-						version: '1.0.0',
-						url: `${base}/lanternnovels.js`,
-						iconUrl: ''
-					}
-				])
-			: path === '/lanternnovels.js'
-				? 'exports.default = { id: "lanternnovels", name: "Lantern Novels", version: "1.0.0" };'
-				: null;
-	const server = createHttpsServer(
-		{ key: readFileSync(key), cert: readFileSync(cert) },
-		(req: IncomingMessage, res: ServerResponse) => {
-			const body = answer(req.url ?? '/');
-			res.writeHead(body === null ? 404 : 200, { 'content-type': 'text/plain' }).end(body ?? '');
-		}
-	);
-	base = `https://127.0.0.1:${await listening(server)}`;
-	return {
-		address: `${base}/plugins.min.json`,
-		asked: [],
-		firefoxPrefs: {},
-		route: (context) =>
-			context.route(`${base}/**`, (route) => {
-				const body = answer(new URL(route.request().url()).pathname);
-				return route.fulfill({ status: body === null ? 404 : 200, body: body ?? '' });
-			}),
-		close: () => void server.close()
-	};
-}
-
-test('a novel source: its install cell, its row, its page and its preview say where novels are read', async ({
-	baseURL,
-	browserName
-}) => {
-	test.setTimeout(300_000);
-	const repo = await novelRepo();
-	const browser = await fetcherBrowser(baseURL, 'not-yet-novel', browserName, repo);
-	try {
-		const { page } = browser;
-		await open(page, '/');
-		// Asked again if the tab missed the fetcher's hello: Firefox's temporary
-		// add-on can be late to a page that loads beside others, and the app
-		// remembers it as missing until the next load.
-		await expect(async () => {
-			await open(page, `/browse/extensions?tab=repos&add=${encodeURIComponent(repo.address)}`);
-			await expect(page.locator('.found')).toContainText('1 NOVEL PLUGIN', { timeout: 15_000 });
-		}).toPass({ timeout: 150_000 });
-		await page.getByRole('button', { name: /^ADD / }).click();
-		await expect(extensionRow(page, '127.0.0.1')).toBeVisible();
-
-		// The door: no INSTALL, which would keep a plugin that can't load.
-		await open(page, '/browse/extensions?tab=available&kind=novels');
-		const listed = extensionRow(page, 'Lantern Novels');
-		await expect(listed).toBeVisible();
-		await says(page, 'novels', 'READING NOVELS FROM A SOURCE');
-		await expect(page.getByRole('button', { name: 'INSTALL' })).toHaveCount(0);
-		await expect(listed.getByRole('link')).toHaveAttribute('href', SELF_HOSTED);
-
-		// A library an earlier build installed one in: the action that build's
-		// button posted, which is still there.
-		const posted = await page.evaluate(() =>
-			fetch('/browse/extensions?/install', {
-				method: 'POST',
-				headers: {
-					'content-type': 'application/x-www-form-urlencoded',
-					'x-sveltekit-action': 'true'
-				},
-				body: 'pkg=ln%3Alanternnovels'
-			}).then((r) => r.json())
-		);
-		expect(posted.type).toBe('success');
-		await open(page, '/browse/extensions');
-		const row = extensionRow(page, 'Lantern Novels');
-		await expect(row).toContainText('READ IN THE SELF-HOSTED APP');
-		await expect(row).not.toContainText(STUB);
-		await expect(page.getByText('NEEDS A HAND')).toHaveCount(0);
-		await expect(row.getByRole('button', { name: 'TRY AGAIN' })).toHaveCount(0);
-		await expect(row.getByRole('link', { name: 'REMOVE…' })).toBeVisible();
-
-		await open(page, '/browse/ln:lanternnovels');
-		await says(page, 'novels', 'READING NOVELS FROM A SOURCE');
-		await expect(page.locator('.screen')).not.toContainText(STUB);
-		await expect(page.locator('.screen')).not.toContainText('EXTENSIONS');
-
-		const novel = Buffer.from('/novel/paper-comet').toString('base64url');
-		await open(page, `/downloads/source/ln:lanternnovels~${novel}`);
-		await says(page, 'novels', 'READING NOVELS FROM A SOURCE');
-		await expect(page.locator('.preview')).not.toContainText('DID NOT ANSWER');
-		// Nothing was asked: a failure nobody waits for ends a start under way.
-		expect(browser.report()).not.toMatch(/pageerror|No installed plugin/);
-	} finally {
-		if (test.info().status !== test.info().expectedStatus) console.log(browser.report());
-		await browser.close();
-		repo.close();
-	}
-});
 
 // ---- anime ------------------------------------------------------------------
 

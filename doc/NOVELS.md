@@ -40,8 +40,15 @@ ranges lnreader-plugins builds against (`cheerio` ^1, `dayjs` ^1.11,
 
 ## The plugin host
 
-Plugin code is downloaded from the internet and runs on the workstation, so it
-never runs in the app (`src/lib/server/novels/`):
+Plugin code is downloaded from the internet, so it never runs in the app. There
+are two hosts behind one interface (`PluginHost`, `src/lib/server/novels/host.ts`):
+a child process on a computer, below, and a browser worker where there is no
+process to start, in the web edition and on THIS PHONE ("The browser host").
+`novelHost()` (`novels/plugins.ts`) takes the browser's when the server worker
+has set one on `globalThis`, as the picked folder's bridge is, and nothing else
+in the app knows which it has.
+
+The self-hosted app's (`src/lib/server/novels/`):
 
 - **A child process of its own** (`plugin-host.cjs`, started by `host.ts` on
   the first call and again after it dies), **under Node's permission model**:
@@ -193,9 +200,161 @@ mode, a secure clearance is not sent over http, and a plain 403 stays the
 site's own answer — Cloudflare's headers or not. Page mode's own cases are
 listed with it below.
 
+## The browser host
+
+A tab and the phone app's own library run the server in a browser worker
+([`WEB-EDITION.md`](WEB-EDITION.md), [`ANDROID-EDITION.md`](ANDROID-EDITION.md)),
+which has no child process. There a plugin runs in a worker of its own:
+
+| Part                                        | Where it runs                       | What it does                                                                                       |
+| ------------------------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `web/plugin-host.js`                        | the server worker                   | Reads the plugin's file from the store, sends the calls, keeps the clocks, and makes every request |
+| `openPluginBox` in `web/boot.js`            | the tab that leads                  | Makes the frame and hands it a port, nothing else                                                  |
+| `web/plugin-frame.html`                     | a sandboxed frame, "the box"        | Starts and ends workers; its policy lets nothing out                                               |
+| `web/plugin-worker.js`, handed over as text | a worker in the box, one per plugin | LNReader's shims, the libraries, and the plugin's code                                             |
+
+**Two things make the box, and both are needed.**
+
+- **`sandbox="allow-scripts"`, never `allow-same-origin`.** The frame's origin
+  is nobody's (`self.origin` is `null`), so OPFS, IndexedDB, caches, locks,
+  cookies and BroadcastChannels of tsundoku's are not there to open. The app's
+  native bridge isn't either: it is given to LOCAL's origin, main frame only.
+- **A policy that allows no connection**, in a `<meta>` first in the page. The
+  worker is made from a `blob:` and takes its maker's policy. A worker with no
+  origin but no policy still reaches the network: measured in Chromium 153 and
+  Firefox 155, one made from a `data:` URL got `fetch`, `XMLHttpRequest`,
+  `importScripts` and `import()` through to `127.0.0.1`. The answer can't always
+  be read, but the request arrives at the router or the NAS, and `import()` is
+  syntax, so deleting names from the worker's global would not stop it.
+
+The policy is in the page since no host has to send one; the header
+[`WEB-EDITION.md`](WEB-EDITION.md) gives for it ("The Content-Security-Policy")
+adds who may frame it. The box is a file rather than a `srcdoc`, which would take
+the page's own policy too, and that has no `'unsafe-eval'`: the plugin is compiled
+with `new Function`, and `protobufjs` (`fetchProto`) compiles with it as well. It
+is fetched from the host on each visit while a tab may still run an older build,
+so it knows nothing of either: it starts the text it is sent.
+
+**Why not a second WebView**, the other way
+[`ANDROID-EDITION.md`](ANDROID-EDITION.md) named: it would serve the phone
+alone, and the tab would need a second host beside it. This one is the same
+code in both, so it is tested in a browser.
+
+**A worker's word is its plugin's word.** The plugin shares its worker with the
+shims and can forge anything they say. So nothing it says is believed: each
+worker speaks on a port of its own, which is how the host knows which plugin it
+is; an answer counts only for the call that is running; a message is text, of
+48 MB at most; and one that sends a hundred messages that answer nothing is
+ended. The rules below are all kept outside it.
+
+### What each host keeps
+
+| The Node host                                                        | The browser host                                                                                                                                                                         |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A process with an empty environment, and no file but its own         | **Kept another way.** No environment and no files exist there; the library is out of reach by the origin                                                                                 |
+| No writes, child processes or addons                                 | **Kept.** Storage is refused, and there are none of the others. A plugin may make workers: they take the same policy and end with it                                                     |
+| `require` gives LNReader's shims and the libraries, nothing else     | **Kept**, in the same words. cheerio is its browser build, without what reads files and streams                                                                                          |
+| The host's function constructors are shut                            | **Not kept, not needed.** They guard the process around the vm context; here nothing around the plugin is worth reaching                                                                 |
+| One process for every plugin, whose prototypes one can change        | **Better.** A worker each, so a plugin can change nothing of another's, and a stuck one takes only itself down                                                                           |
+| Only global addresses, on every redirect hop                         | **Kept another way** ("Its requests")                                                                                                                                                    |
+| The check repeated on the address each connection uses               | On the phone, **kept**. In a tab, the fetcher's: Firefox refuses before sending; **Chromium sends one request first** ([`WEB-EDITION.md`](WEB-EDITION.md), "The reader's own network")   |
+| 5 s for a plugin's own code to load, the libraries read before it    | **Kept.** Counted from the runtime's word that it is up, which has 30 s                                                                                                                  |
+| 60 s a call by default, 120 s for a plugin's methods, 30 s a request | **Kept**, the worker ended from outside. One call at a time per plugin, its clock started when it is sent: a browser has no `AsyncLocalStorage` to tell two calls' failed requests apart |
+| A phone's User-Agent always                                          | On the phone, **kept**. In a tab only when the plugin names one: a site's clearance is bound to the browser's own                                                                        |
+| A check passed by the solver, and page mode                          | **Not kept.** There is no solver ("A site's check there"); `forgetRefused` answers 0 and `pageHosts` nothing                                                                             |
+| The reader's cookies never sent                                      | On the phone, **kept** (a client of the plugins' own). In a tab **not kept** (below)                                                                                                     |
+| `@libs/storage` kept while the process lives                         | **For less long.** A worker with nothing to do for a minute is ended, and past eight the one that rested longest goes: each holds its own copy of the libraries                          |
+
+### Its requests
+
+A plugin's `fetch` is a message to `web/plugin-host.js`, which sends it through
+`fetchForPlugin` (`web/site-fetch.js`), never through the server worker's own
+`fetch`: that one gives the app's origin to the app, which is the whole library,
+and the engine's name to the engine. `fetchForPlugin`:
+
+- refuses this origin, every `.invalid` name (the engine's, and LOCAL's own),
+  and what `checkPublic` refuses in a tab: an address that isn't global, a name
+  that can only be local, a scheme that isn't http(s). Nothing is sent;
+- refuses a line break in a method or a header, since the frame it writes is
+  text split on lines, and drops a plugin's own `X-Tsundoku-…`;
+- goes to the fetcher, or on the phone to the app's client, or fails. With no
+  fetcher it never falls back to the browser's fetch, which would follow a
+  redirect with nobody checking the hops;
+- checks the address a redirect ended at by the same rule, and hands it over as
+  `res.url`, which a chapter's pictures are relative to; takes `Set-Cookie` out;
+  and refuses an answer over 32 MB.
+
+Eight requests of a plugin are out at once (four on the phone, whose app answers
+the engine and every site with eight threads), and 256 more may wait.
+
+**On the phone** the app's client follows the redirects itself, so each request
+is marked (`X-Tsundoku-Public`) and the app checks every hop and every address
+it connects to ([`ANDROID.md`](ANDROID.md), "What a novel plugin may reach").
+
+### A site's check there
+
+A response is a check by the same rule as in "Past a site's bot check": a 403 or
+a 503 with Cloudflare's marker. With no solver, the source's page says what the
+reader can do: `<host> asks for a browser check: open it in a tab, pass it, then
+try again`, which works because the fetcher sends the browser's own cookies. On
+the phone: `… which can't be passed on this phone yet`. That sentence is the
+answer even when the plugin words the check itself. It never contains "its check
+could not be passed", which the source page reads as a check its TRY AGAIN
+solves afresh.
+
+### What the browser host doesn't stop
+
+- **The reader's own cookies, in a tab.** The fetcher sends the browser's
+  cookies for a site, as it does for an extension, so a plugin can read a page
+  as the signed-in reader, of any site it names.
+- **One request to the reader's own network, in Chromium**, when a public name
+  is pointed at a private address: the fetcher throws the answer away, but the
+  request has arrived. And an address the reader allowed in the fetcher's
+  options is reached by any public name that leads there.
+- **Memory and the processor.** A plugin can use as much as a browser gives a
+  worker until its clock runs out; a tab that runs out of memory is the tab's.
+- **What it sends to the internet.** It can send any public site what it knows:
+  what it was asked, and what it fetched.
+
+### A preview whose plugin fails
+
+A plugin marked failed refuses its novel's preview at once, sooner than the page
+can be there to take the refusal, and while a tab starts, a refusal nobody takes
+is a broken start, which ends the library's worker (`handOver`, `web/boot.js`).
+So where the server runs in the browser, the preview's load answers a source's
+failure, an extension's included, as a value (`{ failed: true }`,
+`downloads/source/[id]/+page.server.ts`), and the page draws the line it draws
+for a refusal on a computer. The reason is in the log.
+
+### A plugin installed before there was a host
+
+INSTALL in an earlier build of the web edition kept the plugin as failed, with
+the stand-in's own words (`node:child_process.fork is not in the web edition`),
+and a failed plugin is never asked again. Where there is a host now, that one
+mark is taken off as the plugins are read (`forgetNoHostYet`,
+`novels/plugins.ts`). Any other failure is the plugin's own and stays.
+
+### Its tests
+
+- `tests/web/plugin-host.spec.ts`: one plugin through both hosts and the answers
+  compared (each library's names, `pluginError`'s codes and messages, the fetch
+  shims, the filters' defaults, what is refused and in which words), and the two
+  copies of the shims held to one text; then the clocks, the idle and the most
+  kept, forged and flooding messages, and a site's check. The runtime is the
+  build's bundle, in a real worker that is really ended.
+- `tests/web/site-fetch.spec.ts`, "a novel plugin fetching a site": each address
+  refused, with `https://tsundoku.lt` as the origin, since a test build's own is
+  refused as local and would hide that rule.
+- `web/tests/novels.e2e.ts`, in Chromium and Firefox: a hostile plugin tries
+  every way out and reports each try, while servers of the test's own count what
+  arrives, with no policy from the host and under the enforced ones; then a
+  reader's walk with an honest one, a plugin that fails as it loads (its preview
+  loaded whole, after which the same page must still get answers), a site's check, a tab with no fetcher, and
+  the phone with its app stood in for.
+
 ## Past a site's bot check
 
-Some novel sites answer a non-browser request with a Cloudflare check. The
+The self-hosted app's. Some novel sites answer a non-browser request with a Cloudflare check. The
 engine passes one for a Mihon extension through FlareSolverr; a novel
 plugin's goes through the app, without giving the host a way to a local
 address.

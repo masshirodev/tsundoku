@@ -1,9 +1,10 @@
 // The web edition's `node:zlib` (doc/WEB-EDITION.md, "The stand-ins"), on the
 // browser's own DecompressionStream: `inflateRaw`, which src/lib/server/zip.ts
 // calls to read a deflated member of a CBZ or an EPUB, and `gunzip`, which the
-// import calls to read a Mihon backup (src/lib/server/import/mihon.ts). Every
-// other zlib name stays a stub that throws, naming the call
-// (web/node-stubs.js, IMPLEMENTED).
+// import calls to read a Mihon backup (src/lib/server/import/mihon.ts); and, to
+// write a zip (src/lib/server/zip-write.ts: a novel's chapter read online is
+// made a book in memory), `crc32` and `deflateRawSync`. Every other zlib name
+// stays a stub that throws, naming the call (web/node-stubs.js, IMPLEMENTED).
 //
 // The bound is the point (zip.ts' header): an archive's directory can claim
 // any size, and a few kilobytes can inflate to gigabytes. Node stops at
@@ -92,4 +93,49 @@ export function inflateRaw(data, options, callback) {
  */
 export function gunzip(data, options, callback) {
 	calledBack('gzip')(data, options, callback);
+}
+
+/** CRC-32's table, the polynomial zlib's and zip's. */
+const CRC = Uint32Array.from({ length: 256 }, (_, n) => {
+	for (let k = 0; k < 8; k++) n = n & 1 ? (n >>> 1) ^ 0xedb88320 : n >>> 1;
+	return n;
+});
+
+/** @param {Uint8Array | string} data */
+const bytesOf = (data) => (typeof data === 'string' ? Buffer.from(data) : data);
+
+/**
+ * `crc32(data, [value])`, carried on from [value].
+ * @param {Uint8Array | string} data
+ * @param {number} [value]
+ */
+export function crc32(data, value = 0) {
+	let c = ~value;
+	for (const b of bytesOf(data)) c = (c >>> 8) ^ CRC[(c ^ b) & 0xff];
+	return ~c >>> 0;
+}
+
+/** The most one stored block holds: its length is two bytes. */
+const STORED = 0xffff;
+
+/**
+ * Raw deflate that packs nothing: the format's stored blocks, the data as it
+ * is behind five bytes each. A browser deflates asynchronously only, and the
+ * one caller is synchronous and keeps what it makes in memory for minutes, so
+ * a right answer matters here and a small one does not.
+ * @param {Uint8Array | string} data
+ */
+export function deflateRawSync(data) {
+	const bytes = bytesOf(data);
+	const blocks = Math.max(1, Math.ceil(bytes.length / STORED));
+	const out = Buffer.alloc(bytes.length + blocks * 5);
+	for (let i = 0, at = 0; i < blocks; i++) {
+		const part = bytes.subarray(i * STORED, (i + 1) * STORED);
+		out[at] = i === blocks - 1 ? 1 : 0;
+		out.writeUInt16LE(part.length, at + 1);
+		out.writeUInt16LE(~part.length & 0xffff, at + 3);
+		out.set(part, at + 5);
+		at += 5 + part.length;
+	}
+	return out;
 }

@@ -45,6 +45,80 @@ import type { PageAnswer, PageRequest } from './solver.ts';
 
 export class NovelHostError extends Error {}
 
+/** A plugin's own description: name, site, version, filters, whether it pages. */
+export type PluginInfo = {
+	id: string;
+	name: string;
+	site: string;
+	version: string;
+	filters: Record<string, unknown> | null;
+	paged: boolean;
+};
+
+/**
+ * What the app asks of a host, whichever one it has: this file's, a child
+ * process, or the browser's (`BridgedHost` below). `file` is a plugin's path
+ * in the store.
+ */
+export interface PluginHost {
+	info(file: string): Promise<PluginInfo>;
+	call<T>(file: string, method: string, args: unknown[], timeoutMs?: number): Promise<T>;
+	chapter(
+		file: string,
+		path: string,
+		timeoutMs?: number
+	): Promise<{ html: unknown; url: string | null }>;
+	forgetRefused(site: string): Promise<number>;
+	pageHosts(): Promise<Record<string, number>>;
+	/** Ends what runs, so the next call starts afresh: [file]'s alone, where a host can. */
+	stop(file?: string): void;
+}
+
+/**
+ * The web edition's host (web/plugin-host.js), set on `globalThis` by
+ * web/worker.js as the picked folder's bridge is; absent on the self-hosted
+ * app. A tab and the phone's own library have no child processes: there a
+ * plugin runs in a browser worker (doc/NOVELS.md, "The browser host").
+ */
+export const pluginBridge = (): PluginHost | null =>
+	(globalThis as { __tsundokuPlugins?: PluginHost }).__tsundokuPlugins ?? null;
+
+/** That host, failing as this one does: the screens band a `NovelHostError` as the source's trouble. */
+export class BridgedHost implements PluginHost {
+	readonly #bridge: PluginHost;
+
+	constructor(bridge: PluginHost) {
+		this.#bridge = bridge;
+	}
+
+	async #said<T>(answer: Promise<T>): Promise<T> {
+		try {
+			return await answer;
+		} catch (e) {
+			throw new NovelHostError(String((e as Error)?.message || e));
+		}
+	}
+
+	info(file: string) {
+		return this.#said(this.#bridge.info(file));
+	}
+	call<T>(file: string, method: string, args: unknown[], timeoutMs?: number) {
+		return this.#said(this.#bridge.call<T>(file, method, args, timeoutMs));
+	}
+	chapter(file: string, path: string, timeoutMs?: number) {
+		return this.#said(this.#bridge.chapter(file, path, timeoutMs));
+	}
+	forgetRefused(site: string) {
+		return this.#bridge.forgetRefused(site);
+	}
+	pageHosts() {
+		return this.#bridge.pageHosts();
+	}
+	stop(file?: string) {
+		this.#bridge.stop(file);
+	}
+}
+
 /** What the app hands back for a host's check: its clearance cookies and user agent, nothing else. */
 export type Clearance = { cookies: string; userAgent: string; httpsOnly?: boolean };
 
@@ -94,7 +168,7 @@ export function hostExecArgv(store: string): string[] {
 	];
 }
 
-export class NovelHost {
+export class NovelHost implements PluginHost {
 	#child: ChildProcess | null = null;
 	#pending = new Map<number, Pending>();
 	#next = 1;
@@ -256,14 +330,7 @@ export class NovelHost {
 
 	/** The plugin's own description: name, site, version, filters, whether it pages. */
 	info(file: string) {
-		return this.#send<{
-			id: string;
-			name: string;
-			site: string;
-			version: string;
-			filters: Record<string, unknown> | null;
-			paged: boolean;
-		}>({ op: 'info', file });
+		return this.#send<PluginInfo>({ op: 'info', file });
 	}
 
 	call<T>(file: string, method: string, args: unknown[], timeoutMs?: number): Promise<T> {

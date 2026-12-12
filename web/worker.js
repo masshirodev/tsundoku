@@ -6,6 +6,8 @@ import './process.js';
 import { keepCookies, setCookiesOf, withCookie } from './cookies.js';
 import { enginePort } from './engine-port.js';
 import { siteFetch } from './site-fetch.js';
+import { pluginHost } from './plugin-host.js';
+import { readFileSync } from './fs.js';
 import { bridge, findFolder, onFolderMessage } from './folder-worker.js';
 import { cloudBridge, findClouds, onCloudMessage } from './cloud-worker.js';
 import { ready } from './sqlite.js';
@@ -55,10 +57,22 @@ started.then(() => findClouds()).catch((e) => console.error('the cloud could not
 // Before any server code runs a request: its calls to ENGINE_URL go to the
 // engine's worker, another site's through the tab's fetcher, this origin's
 // to the browser.
+/** Whether this is the phone app's own library, whose sites the app's client asks. */
+const local = globalThis.process.env.TSUNDOKU_EDITION === 'local';
 const sites = siteFetch({
 	native: globalThis.fetch.bind(globalThis),
 	origin: self.location.origin,
-	post: (message) => self.postMessage(message)
+	post: (message) => self.postMessage(message),
+	local
+});
+// The novel plugins' host, as the server code asks for it (novels/host.ts,
+// pluginBridge). What a plugin runs on is loaded with the first one asked.
+/** @type {any} */ (globalThis).__tsundokuPlugins = pluginHost({
+	open: (port) => self.postMessage({ type: 'tsundoku-plugin-box' }, [port]),
+	runtime: () => import('tsundoku-web:plugin-runtime').then((m) => m.default),
+	read: (file) => String(readFileSync(file, 'utf8')),
+	fetch: sites.fetchForPlugin,
+	local
 });
 const engine = enginePort(sites.fetch);
 // The tab's first word comes a moment after this worker is ready (it looks for

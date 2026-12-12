@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -193,6 +193,52 @@ describe('the host the app builds', () => {
 		// Nothing a spec sets for itself leaks into the app's own host.
 		expect(opts.refusedMs).toBeUndefined();
 		expect(opts.allow).toBeUndefined();
+	});
+});
+
+describe('a plugin installed where there was no host yet', () => {
+	const bridge = globalThis as { __tsundokuPlugins?: unknown };
+	afterEach(() => delete bridge.__tsundokuPlugins);
+	const failedWith = async (why: string) => {
+		await plugins.addNovelRepo(REPO, 1_000, fetcher);
+		await plugins.installPlugin('royalroad', 1_000, fetcher, async () => {
+			throw new Error(why);
+		});
+	};
+	const stored = () =>
+		(db.prepare(`SELECT failed FROM novel_plugins`).get() as { failed: string }).failed;
+
+	it('names the failure the stand-in really throws', async () => {
+		// The build's own stand-in for the child process (web/node-stubs.js).
+		const { nodeStubs } = await import('../web/node-stubs.js');
+		const code = await nodeStubs().load('\0node-stub:child_process');
+		const mod = await import(`data:text/javascript,${encodeURIComponent(code!)}`);
+		expect(() => mod.fork('x')).toThrow(plugins.NO_HOST_YET);
+	});
+
+	it('works again once there is one, for good', async () => {
+		await failedWith(plugins.NO_HOST_YET);
+		expect(plugins.installedPlugins()[0].failed).toBe(plugins.NO_HOST_YET);
+		bridge.__tsundokuPlugins = {};
+		expect(plugins.installedPlugins()[0].failed).toBe('');
+		expect(plugins.pluginView(false).current.map((p) => p.id)).toEqual(['royalroad']);
+		expect(stored()).toBe('');
+	});
+
+	it('keeps a failure of its own', async () => {
+		bridge.__tsundokuPlugins = {};
+		for (const why of ['SyntaxError', `${plugins.NO_HOST_YET}, it says`]) {
+			db.exec(`DELETE FROM novel_plugins; DELETE FROM novel_repos;`);
+			await failedWith(why);
+			expect(plugins.installedPlugins()[0].failed).toBe(why);
+			expect(stored()).toBe(why);
+		}
+	});
+
+	it('is left alone on a self-hosted server', async () => {
+		await failedWith(plugins.NO_HOST_YET);
+		plugins.installedPlugins();
+		expect(stored()).toBe(plugins.NO_HOST_YET);
 	});
 });
 

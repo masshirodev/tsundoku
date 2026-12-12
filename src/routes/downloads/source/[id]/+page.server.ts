@@ -79,12 +79,7 @@ export const load: PageServerLoad = async ({ params, cookies, url }) => {
 	// A browsing record of it (doc/READING-ONLINE.md): what was watched, where it
 	// stopped, and when it goes. Rows are matched by their address at the source.
 	const record = recordView(key);
-	const medium = sourceMedium(sourceId);
-	// A novel's plugin can't run in a tab, and the page says so without its
-	// answer. So it isn't asked: a failure nobody waits for would reach the tab
-	// as an unhandled one, which ends a start still under way (web/boot.js).
-	const asked = __WEB_EDITION__ && medium === 'text' ? Promise.resolve(null) : sourceManga(id);
-	const manga = asked.then((m) => {
+	const asked = sourceManga(id).then((m) => {
 		if (m) keep?.(m.title);
 		return m && record
 			? {
@@ -95,14 +90,27 @@ export const load: PageServerLoad = async ({ params, cookies, url }) => {
 				}
 			: m;
 	});
-	manga.catch(() => {});
+	asked.catch(() => {});
+	// Where the server runs in the browser, a refusal can reach the page before
+	// its `{#await}` is there to take it, and a refusal nobody takes while the
+	// tab starts is a broken start, which ends the library (web/boot.js,
+	// `handOver`). So there a source's failure is an answer, drawn as the same
+	// line, whatever failed and however soon; its reason goes to the log.
+	const manga = __WEB_EDITION__
+		? asked.catch((e: unknown) => {
+				console.error(
+					`tsundoku: ${source.name} did not answer a preview: ${(e as Error)?.message ?? e}`
+				);
+				return { failed: true as const };
+			})
+		: asked;
 	return {
 		id,
 		q,
 		from: browsed,
 		origin,
 		// What its source serves, known before it answers (doc/KINDS.md).
-		medium,
+		medium: sourceMedium(sourceId),
 		sourceName: source.name,
 		keptTitle,
 		record: record && { ...record, entries: undefined },

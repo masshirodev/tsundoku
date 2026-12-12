@@ -2,14 +2,15 @@
  * The web edition's `node:zlib` and `node:stream` (web/zlib.js, web/stream.js):
  * `inflateRaw` and `gunzip` on the browser's DecompressionStream, held to the
  * same `maxOutputLength` as Node's; a CBZ's deflated member and a Mihon backup
- * read through them by the server code, exactly as the server worker does.
+ * read through them by the server code, exactly as the server worker does. And
+ * the two calls that write a zip, `crc32` and `deflateRawSync`, held to Node's.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
-import { deflateRawSync, gzipSync } from 'node:zlib';
-import { gunzip, inflateRaw } from '../../web/zlib.js';
+import type * as NodeZlib from 'node:zlib';
+import * as ours from '../../web/zlib.js';
 import { Readable } from '../../web/stream.js';
 import { zip } from '../helpers/zip-writer';
 
@@ -25,6 +26,11 @@ vi.mock('node:zlib', async (real) => ({
 		throw new Error('node:zlib.gunzipSync is not in the web edition');
 	}
 }));
+
+// Node's own, past the mock above.
+const { crc32, deflateRawSync, gzipSync, inflateRawSync } =
+	await vi.importActual<typeof NodeZlib>('node:zlib');
+const { gunzip, inflateRaw } = ours;
 
 /** A call in Node's callback form, as a promise. */
 const asked = (call: typeof gunzip, data: Uint8Array, options = {}) =>
@@ -65,6 +71,46 @@ describe.each([
 			call(pack(Buffer.from('hi')), (_e, b) => resolve(b?.toString()))
 		);
 		expect(out).toBe('hi');
+	});
+});
+
+describe('writing a zip in the web edition', () => {
+	const noise = (n: number) =>
+		Buffer.from(Uint8Array.from({ length: n }, (_, i) => (i * 7919) >> 3));
+	const sizes = [0, 1, 65_534, 65_535, 65_536, 131_070, 131_071, 300_000];
+
+	it.each(sizes)('crc32 and deflateRawSync of %i bytes are what Node reads', (n) => {
+		const data = noise(n);
+		expect(ours.crc32(data)).toBe(crc32(data));
+		const packed = ours.deflateRawSync(data);
+		expect(inflateRawSync(packed).equals(data)).toBe(true);
+	});
+
+	it('takes text and a running value, as Node’s do', () => {
+		expect(ours.crc32('灯の湾')).toBe(crc32('灯の湾'));
+		expect(ours.crc32('b', ours.crc32('a'))).toBe(crc32('ab'));
+		expect(inflateRawSync(ours.deflateRawSync('灯の湾')).toString()).toBe('灯の湾');
+	});
+
+	it('zip() writes a book every other tool reads, deflated members included', async () => {
+		const { zip: write } = await import('$lib/server/zip-write');
+		const { listZip, readMember } = await import('$lib/server/zip');
+		const data = noise(70_000);
+		const file = join(mkdtempSync(join(process.cwd(), 'temp', 'web-zlib-')), 'a.epub');
+		const bytes = write([
+			{ name: 'mimetype', data: 'application/epub+zip' },
+			{ name: 'a.bin', data, deflate: true }
+		]);
+		writeFileSync(file, bytes);
+		const fh = await open(file, 'r');
+		try {
+			const members = await listZip(fh, bytes.length);
+			expect((await readMember(fh, members[1])).equals(data)).toBe(true);
+			expect(bytes.readUInt32LE(14)).toBe(crc32('application/epub+zip'));
+		} finally {
+			await fh.close();
+			rmSync(join(file, '..'), { recursive: true, force: true });
+		}
 	});
 });
 
