@@ -759,3 +759,51 @@ export function spriteTile(sprite: Sprite, t: number): { x: number; y: number } 
 	const i = Math.max(0, Math.min(sprite.count - 1, Math.round(at / sprite.everyS)));
 	return { x: (i % sprite.cols) * sprite.w, y: Math.floor(i / sprite.cols) * sprite.h };
 }
+
+// ---- an edition with no Node ------------------------------------------------------------------
+
+/**
+ * hls.js's settings for an episode that starts at [at]. [inBrowser]: the web
+ * edition, in a tab or on THIS PHONE, where nothing of a segment reaches the
+ * page before its first slice has come whole (web/engine-port.js), and a
+ * request given up on is still answered to the end, one after another. hls.js
+ * allows 10 s without a first byte and then asks again, which on a slow link
+ * only puts the same segment behind itself. So it waits, and asks again once:
+ * a server that really sends nothing is the stall clock's to leave (STALL_S).
+ */
+export function hlsConfig(at: number, inBrowser: boolean) {
+	const own = { startPosition: at, maxBufferLength: 60 };
+	if (!inBrowser) return own;
+	const errors = { retryDelayMs: 1000, maxRetryDelayMs: 8000 };
+	const patient = (maxLoadTimeMs: number, errorTries: number) => ({
+		default: {
+			maxTimeToFirstByteMs: 60_000,
+			maxLoadTimeMs,
+			timeoutRetry: { maxNumRetry: 1, retryDelayMs: 0, maxRetryDelayMs: 0 },
+			errorRetry: { maxNumRetry: errorTries, ...errors }
+		}
+	});
+	// The tries after an error are hls.js's own for each.
+	return {
+		...own,
+		manifestLoadPolicy: patient(60_000, 1),
+		playlistLoadPolicy: patient(60_000, 2),
+		keyLoadPolicy: patient(60_000, 8),
+		fragLoadPolicy: patient(240_000, 6)
+	};
+}
+
+/**
+ * Why no clip can be marked here, in the MARK IN cell's words, or null. A clip
+ * is cut by ffmpeg, so an edition without it ([ffmpeg] false) makes none,
+ * whatever else holds.
+ */
+export function clipReason(is: {
+	ffmpeg: boolean;
+	incognito: boolean;
+	online: boolean;
+}): string | null {
+	if (!is.ffmpeg) return 'SELF-HOSTED ONLY';
+	if (is.incognito) return 'INCOGNITO';
+	return is.online ? null : '○ NEEDS THE WORKSTATION';
+}

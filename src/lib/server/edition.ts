@@ -19,3 +19,11 @@ export function edition(
 	if (!web) return 'self';
 	return said === 'local' ? 'local' : 'web';
 }
+
+/**
+ * Whether this edition can run ffmpeg and ffprobe: only the self-hosted one
+ * starts a program. Asked before anything that needs one is begun, since
+ * finding out at the end costs the source a request each time (doc/ANIME.md,
+ * "In a tab and on THIS PHONE").
+ */
+export const runsFfmpeg = (on: Edition): boolean => on === 'self';

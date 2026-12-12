@@ -132,13 +132,18 @@ test('a new install opens THIS PHONE’s GET STARTED: two steps, what reads here
 	await expect(page.getByText('Open your own files')).toHaveCount(0);
 	await expect(page.getByText('Read on your phone')).toHaveCount(0);
 
-	// WHAT READS HERE: manga reads, novels and anime not yet.
+	// WHAT READS HERE: manga and novels read, anime plays.
 	await expect(ls.getByText('WHAT READS HERE')).toBeVisible();
 	await expect(ls.locator('.cell')).toHaveText([
 		'MANGA · MANHWA · DOUJINREAD',
-		'NOVELSNOT YET',
-		'ANIME · VIDEONOT YET'
+		'NOVELSREAD',
+		'ANIME · VIDEOPLAYS'
 	]);
+	// Nothing left to come, so no line under the box, and each cell is one line.
+	await expect(ls.locator('.reads')).not.toContainText('LATER');
+	expect(
+		await ls.locator('.cell').evaluateAll((cells) => cells.map((c) => c.clientHeight < 60))
+	).toEqual([true, true, true]);
 
 	// 02 — A COMPUTER'S LIBRARY, OPTIONAL: PAIR → asks the app for its pairing screens.
 	await expect(ls.getByText('02 — A COMPUTER’S LIBRARY')).toBeVisible();

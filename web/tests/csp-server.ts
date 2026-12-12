@@ -44,6 +44,9 @@ export const CSP: Record<string, string[]> = {
 	// The server worker reads a site straight when no fetcher answers: any
 	// repository, catalogue or cloud service that allows it.
 	'connect-src': ["'self'", 'https:', 'data:'],
+	// An episode: every address is this origin's, and hls.js plays one by
+	// attaching a `blob:` made here. `default-src` alone would refuse that.
+	'media-src': ["'self'", 'blob:'],
 	'worker-src': ["'self'", 'blob:'],
 	// The box novel plugins run in (FRAME_CSP), and Google's picker.
 	'frame-src': ["'self'", 'https://docs.google.com'],

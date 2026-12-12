@@ -12,6 +12,9 @@ import {
 	deviceLang,
 	hostLine,
 	hostLineIn,
+	clipReason,
+	hlsConfig,
+	STALL_S,
 	hostReasons,
 	hostShort,
 	isTap,
@@ -780,5 +783,40 @@ describe('a host that turned the stream away, in words', () => {
 		expect(hostReasons(['limit', 'refused', 'not-video', 'refused', 'limit'])).toBe(
 			'2 were refused by their hosts, 2 have hosts over their limits and 1 sent a page, not a video'
 		);
+	});
+});
+
+describe('an edition with no Node', () => {
+	it('leaves hls.js as it was in the self-hosted player', () => {
+		expect(hlsConfig(12, false)).toEqual({ startPosition: 12, maxBufferLength: 60 });
+	});
+
+	it('gives a segment that arrives all at once the time to, and asks again once', () => {
+		const c = hlsConfig(12, true);
+		expect(c).toMatchObject({ startPosition: 12, maxBufferLength: 60 });
+		if (!('fragLoadPolicy' in c)) throw new Error('no policies');
+		for (const policy of [
+			c.manifestLoadPolicy,
+			c.playlistLoadPolicy,
+			c.keyLoadPolicy,
+			c.fragLoadPolicy
+		]) {
+			// Past the player's own clock, which is the one to leave a silent server.
+			expect(policy.default.maxTimeToFirstByteMs).toBeGreaterThan(STALL_S * 2000);
+			expect(policy.default.maxLoadTimeMs).toBeGreaterThanOrEqual(
+				policy.default.maxTimeToFirstByteMs
+			);
+			expect(policy.default.timeoutRetry.maxNumRetry).toBe(1);
+			// A refusal is tried again as often as hls.js does, so it is named as soon.
+			expect(policy.default.errorRetry.maxNumRetry).toBeGreaterThan(0);
+		}
+	});
+
+	it('says why no clip can be marked: the edition before anything that may pass', () => {
+		const here = { ffmpeg: true, incognito: false, online: true };
+		expect(clipReason(here)).toBeNull();
+		expect(clipReason({ ...here, incognito: true, online: false })).toBe('INCOGNITO');
+		expect(clipReason({ ...here, online: false })).toBe('○ NEEDS THE WORKSTATION');
+		expect(clipReason({ ffmpeg: false, incognito: true, online: false })).toBe('SELF-HOSTED ONLY');
 	});
 });

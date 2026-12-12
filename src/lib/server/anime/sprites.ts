@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from '../fspath.ts';
 import { coverDir } from '../covers.ts';
+import { edition, runsFfmpeg } from '../edition.ts';
 import { episodeFile } from './streams.ts';
 import {
 	SPRITE_COLS,
@@ -240,6 +241,7 @@ let draining: Promise<void> | null = null;
  * too: the file is local, and reading it tells nobody anything.
  */
 export function wantSprite(entryId: number): void {
+	if (!runsFfmpeg(edition())) return;
 	const at = failedAt.get(entryId);
 	if (at !== undefined && Date.now() - at < SPRITE_RETRY_MS) return;
 	if (!episodeFile(entryId)) return;

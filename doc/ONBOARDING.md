@@ -338,9 +338,9 @@ here and read here, with no computer. Nothing is uploaded.` Then two
 - **No SKIP, no folding.** The design draws neither; a phone that wants only
   a computer's library pairs one from the same screen. Skips kept on a
   computer are not read: `local` takes none.
-- **WHAT READS HERE**, one closed box: MANGA · MANHWA · DOUJIN `READ`,
-  NOVELS and ANIME · VIDEO `NOT YET`, and under it `NOVELS AND ANIME COME
-WITH A LATER VERSION OF THE APP · A COMPUTER’S LIBRARY READS THEM NOW`.
+- **WHAT READS HERE**, one closed box: MANGA · MANHWA · DOUJIN and NOVELS
+  `READ`, ANIME · VIDEO `PLAYS`. The design drew a line under it for what was
+  still to come; nothing in the box is.
 - **`02 — A COMPUTER’S LIBRARY`, `OPTIONAL`**: one row, `+`, Pair a
   computer, `TSUNDOKU ON A COMPUTER · HOME WI-FI OR TAILSCALE`, PAIR →, which
   asks the app for its own first screen (the bridge's `welcome`). Under it:

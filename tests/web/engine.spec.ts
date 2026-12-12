@@ -14,7 +14,7 @@ import {
 	fromBase64,
 	toBase64
 } from '../../web/engine-frame.js';
-import { ENGINE_ORIGIN, enginePort } from '../../web/engine-port.js';
+import { ENGINE_ORIGIN, VIDEO_SLICE, enginePort } from '../../web/engine-port.js';
 import { ENGINE_JAR, engineStarter, relay } from '../../web/engine-start.js';
 import { timings } from '../../web/timing.js';
 
@@ -79,6 +79,13 @@ describe('ENGINE_URL in the server worker', () => {
 		const e = enginePort(browser);
 		expect(await (await e.fetch('https://example.org/x')).text()).toBe('site');
 		expect(browser).toHaveBeenCalledOnce();
+	});
+
+	it('hands another origin’s request on as it was given, its headers not looked at', async () => {
+		const browser = vi.fn(async () => new Response('site'));
+		const init = { headers: { referer: 'https://a.example/' } };
+		await enginePort(browser as unknown as typeof fetch).fetch('https://example.org/x', init);
+		expect(browser).toHaveBeenCalledWith('https://example.org/x', init);
 	});
 
 	it('off: a call fails at once, as an engine that is down does', async () => {
@@ -195,6 +202,217 @@ describe('ENGINE_URL in the server worker', () => {
 		expect((await e.fetch(`${ENGINE_ORIGIN}/b`)).status).toBe(204);
 		expect(e.state).toBe('ready');
 		engine.close();
+	});
+});
+
+/**
+ * The engine's `/video/` over a host's file, as the real one answers
+ * (tsundoku-engine, MihonVideoProxy): the host's status and Content-Range
+ * passed on, no Content-Length, a playlist rewritten with the original's
+ * Content-Range still on it.
+ */
+function videoHost(
+	file: Uint8Array,
+	{
+		type = 'video/mp2t',
+		ignoresRange = false,
+		total = String(file.length),
+		rewritten,
+		answer
+	}: {
+		type?: string;
+		ignoresRange?: boolean;
+		total?: string;
+		rewritten?: Uint8Array;
+		/** Another answer to the `n`th call, from 1. */
+		answer?: (n: number, range: string | null) => string | null;
+	} = {}
+) {
+	const asked: (string | null)[] = [];
+	const engine = fakeEngine((head) => {
+		const range = decodeHead(head).headers.find(([k]) => k === 'range')?.[1] ?? null;
+		asked.push(range);
+		const own = answer?.(asked.length, range);
+		if (own) return own;
+		const whole: [string, string][] = [['content-type', type]];
+		const m = /^bytes=(\d+)-(\d*)$/.exec(range ?? '');
+		if (!m || ignoresRange) return encodeAnswer(200, whole, rewritten ?? file);
+		const from = Number(m[1]);
+		if (from >= file.length)
+			return encodeAnswer(416, [['content-range', `bytes */${total}`]], bytes(''));
+		const to = Math.min(m[2] ? Number(m[2]) : Infinity, file.length - 1);
+		return encodeAnswer(
+			206,
+			[...whole, ['content-range', `bytes ${from}-${to}/${total}`]],
+			rewritten ?? file.slice(from, to + 1)
+		);
+	});
+	const e = enginePort(fetch);
+	e.set({ state: 'ready' }, engine.port);
+	return {
+		asked,
+		close: engine.close,
+		get: (range?: string, path = '/video/t.ts') =>
+			e.fetch(`${ENGINE_ORIGIN}${path}`, { headers: range ? { range } : {} })
+	};
+}
+
+const bodyOf = async (r: Response) => new Uint8Array(await r.arrayBuffer());
+const sha = async (b: Uint8Array) =>
+	Buffer.from(await crypto.subtle.digest('SHA-256', b as BufferSource)).toString('hex');
+/** Bytes that differ everywhere, so a slice out of place shows: made once, megabytes of them. */
+const NOISE = (() => {
+	const out = new Uint8Array(VIDEO_SLICE * 5);
+	let x = 12345;
+	for (let i = 0; i < out.length; i++) {
+		x = (x * 1103515245 + 12345) & 0x7fffffff;
+		out[i] = x >> 16;
+	}
+	return out;
+})();
+const noise = (length: number) => NOISE.slice(0, length);
+
+// Megabytes through base64 and back: seconds on a busy machine.
+describe('a video, a slice at a time', { timeout: 30_000 }, () => {
+	const SLICE = VIDEO_SLICE;
+	const end = SLICE - 1;
+
+	it('an open range answers one slice with the file’s true length, and asks for no more', async () => {
+		const file = noise(SLICE * 3);
+		const v = videoHost(file, { type: 'video/mp4' });
+		const r = await v.get('bytes=0-', '/video/t.mp4');
+		expect(r.status).toBe(206);
+		expect(r.headers.get('content-range')).toBe(`bytes 0-${end}/${file.length}`);
+		expect((await bodyOf(r)).length).toBe(SLICE);
+		expect((await v.get('bytes=7-', '/video/t.mp4')).headers.get('content-range')).toBe(
+			`bytes 7-${7 + end}/${file.length}`
+		);
+		expect(v.asked).toEqual([`bytes=0-${end}`, `bytes=7-${7 + end}`]);
+		v.close();
+	});
+
+	it.each([
+		['shorter than a slice', 1000, 1],
+		['exactly a slice', SLICE, 1],
+		['a byte over', SLICE + 1, 2],
+		['exactly two', SLICE * 2, 2],
+		['several', SLICE * 2 + 345, 3]
+	])('no range: a segment %s comes whole, every byte, as a 200', async (_n, length, calls) => {
+		const file = noise(length);
+		for (const total of [String(length), '*']) {
+			const v = videoHost(file, { total });
+			const r = await v.get();
+			expect(r.status).toBe(200);
+			expect(r.headers.get('content-range')).toBeNull();
+			if (total !== '*') expect(r.headers.get('content-length')).toBe(String(length));
+			expect(await sha(await bodyOf(r))).toBe(await sha(file));
+			// With no length told, a full last slice is asked past.
+			expect(v.asked).toHaveLength(calls + (total === '*' && length % SLICE === 0 ? 1 : 0));
+			expect(v.asked[0]).toBe(`bytes=0-${end}`);
+			v.close();
+		}
+	});
+
+	it('a bounded range longer than a slice comes whole, as a 206 of what was asked', async () => {
+		const file = noise(SLICE * 3);
+		const v = videoHost(file);
+		const to = 100 + SLICE * 2;
+		const r = await v.get(`bytes=100-${to}`);
+		expect(r.status).toBe(206);
+		expect(r.headers.get('content-range')).toBe(`bytes 100-${to}/${file.length}`);
+		expect(await sha(await bodyOf(r))).toBe(await sha(file.slice(100, to + 1)));
+		expect(v.asked).toEqual([
+			`bytes=100-${100 + end}`,
+			`bytes=${100 + SLICE}-${100 + SLICE + end}`,
+			`bytes=${100 + SLICE * 2}-${to}`
+		]);
+		// Past the file's end, what there is.
+		const past = await v.get(`bytes=100-${SLICE * 9}`);
+		expect(past.headers.get('content-range')).toBe(`bytes 100-${file.length - 1}/${file.length}`);
+		expect((await bodyOf(past)).length).toBe(file.length - 100);
+		// Within a slice, or a suffix: as it was asked.
+		v.asked.length = 0;
+		await v.get('bytes=10-20');
+		await v.get('bytes=-500');
+		expect(v.asked).toEqual(['bytes=10-20', 'bytes=-500']);
+		v.close();
+	});
+
+	it('stops asking once the reader has gone, and asks nothing ahead of it', async () => {
+		const v = videoHost(noise(SLICE * 5));
+		const reader = (await v.get()).body!.getReader();
+		expect((await reader.read()).value!.length).toBe(SLICE);
+		await new Promise((r) => setTimeout(r, 20));
+		expect(v.asked).toHaveLength(1);
+		await reader.read();
+		await reader.cancel();
+		await new Promise((r) => setTimeout(r, 20));
+		expect(v.asked).toHaveLength(2);
+		v.close();
+	});
+
+	it('a host that ignores Range is passed on once, and never asked for a rest', async () => {
+		const file = noise(SLICE * 2 + 5);
+		const v = videoHost(file, { ignoresRange: true });
+		const r = await v.get();
+		expect(r.status).toBe(200);
+		expect(await sha(await bodyOf(r))).toBe(await sha(file));
+		expect((await v.get('bytes=0-')).status).toBe(200);
+		expect(v.asked).toHaveLength(2);
+		v.close();
+	});
+
+	it('a playlist keeps the body the engine rewrote, whatever its Content-Range says', async () => {
+		const type = 'application/vnd.apple.mpegurl';
+		const rewritten = bytes(`#EXTM3U\n${'/video/a-long-token-of-the-engine.ts\n'.repeat(50)}`);
+		// No name says it is one: asked by range, answered rewritten.
+		const v = videoHost(noise(300), { type, rewritten });
+		const r = await v.get(undefined, '/video/t');
+		expect(r.status).toBe(200);
+		expect(r.headers.get('content-range')).toBeNull();
+		expect(await bodyOf(r)).toEqual(rewritten);
+		expect(v.asked).toHaveLength(1);
+		// Named one: no range at all.
+		await v.get(undefined, '/video/t.m3u8');
+		expect(v.asked[1]).toBeNull();
+		v.close();
+		// Longer than a slice: the engine rewrote only its start, so it is asked whole.
+		const long = videoHost(noise(SLICE + 9), { type, rewritten });
+		expect(await bodyOf(await long.get(undefined, '/video/t'))).toEqual(rewritten);
+		expect(long.asked).toEqual([`bytes=0-${end}`, null]);
+		long.close();
+	});
+
+	it.each([
+		['a refusal', () => encodeAnswer(403, [], bytes('no'))],
+		['the whole file again', () => encodeAnswer(200, [], noise(SLICE * 3))],
+		[
+			'another place',
+			() => encodeAnswer(206, [['content-range', `bytes 0-9/${SLICE * 3}`]], noise(10))
+		],
+		['nothing', () => encodeAnswer(206, [], bytes(''))],
+		['an engine error', () => 'ERR the network went']
+	])(
+		'a later slice answered with %s ends the body in an error, not in silence',
+		async (_n, bad) => {
+			const v = videoHost(noise(SLICE * 3), { answer: (n) => (n === 2 ? bad() : null) });
+			const r = await v.get();
+			expect(r.status).toBe(200);
+			await expect(r.arrayBuffer()).rejects.toThrow();
+			expect(v.asked).toHaveLength(2);
+			v.close();
+		}
+	);
+
+	it('a refusal of the first slice keeps its status, and an empty file is empty', async () => {
+		const no = videoHost(noise(10), { answer: () => encodeAnswer(403, [], bytes('no')) });
+		expect((await no.get()).status).toBe(403);
+		expect(no.asked).toHaveLength(1);
+		no.close();
+		const empty = videoHost(new Uint8Array());
+		const r = await empty.get();
+		expect([r.status, (await bodyOf(r)).length]).toEqual([200, 0]);
+		empty.close();
 	});
 });
 

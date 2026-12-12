@@ -13,6 +13,7 @@ import {
 	fetcherConnection,
 	siteFetch
 } from '../../web/site-fetch.js';
+import { VIDEO_SLICE } from '../../web/engine-port.js';
 
 const bytes = (s: string) => new TextEncoder().encode(s);
 
@@ -60,6 +61,60 @@ describe('the server fetching a site', () => {
 		expect(headers).toContainEqual(['accept', 'application/json']);
 		expect(new TextDecoder().decode(fromBase64(w.posted[0].body))).toBe('q');
 		expect(w.native).not.toHaveBeenCalled();
+	});
+
+	it('keeps the Referer, the Origin and the Cookie a source asked for, which a browser’s Request drops', async () => {
+		// As a browser's: Node's keeps them.
+		const RealRequest = globalThis.Request;
+		class BrowserRequest extends RealRequest {
+			constructor(input: RequestInfo | URL, init?: RequestInit) {
+				super(input, init);
+				for (const name of ['referer', 'origin', 'cookie']) this.headers.delete(name);
+			}
+		}
+		vi.stubGlobal('Request', BrowserRequest);
+		try {
+			const w = worker(() => encodeAnswer(200, [], bytes('')));
+			await w.s.fetch('https://video.example/1.mp4', {
+				headers: {
+					Referer: 'https://site.example/ep/1 ',
+					origin: 'https://site.example',
+					cookie: 'a=1',
+					accept: '*/*'
+				}
+			});
+			const { headers } = decodeHead(w.posted[0].head);
+			expect(headers).toContainEqual(['referer', 'https://site.example/ep/1']);
+			expect(headers).toContainEqual(['origin', 'https://site.example']);
+			expect(headers).toContainEqual(['cookie', 'a=1']);
+			expect(headers.filter(([k]) => k === 'accept')).toHaveLength(1);
+			// A line of its own in the frame is refused before anything is sent.
+			await expect(
+				w.s.fetch('https://video.example/1.mp4', { headers: { referer: 'a\r\nx-evil: 1' } })
+			).rejects.toThrow();
+			expect(w.posted).toHaveLength(1);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it('sends each header once where the Request kept them', async () => {
+		const w = worker(() => encodeAnswer(200, [], bytes('')));
+		await w.s.fetch('https://video.example/1.mp4', { headers: { referer: 'https://a.example/' } });
+		const { headers } = decodeHead(w.posted[0].head);
+		expect(headers.filter(([k]) => k === 'referer')).toEqual([['referer', 'https://a.example/']]);
+	});
+
+	it('asks a slice of an open range, and all of any other', async () => {
+		const asked = async (range: string) => {
+			const w = worker(() => encodeAnswer(206, [], bytes('x')));
+			await w.s.fetch('https://video.example/1.mp4', { headers: { range } });
+			return decodeHead(w.posted[0].head).headers.find(([k]) => k === 'range')?.[1];
+		};
+		expect(await asked('bytes=0-')).toBe(`bytes=0-${VIDEO_SLICE - 1}`);
+		expect(await asked('bytes=100-')).toBe(`bytes=100-${VIDEO_SLICE + 99}`);
+		expect(await asked(`bytes=5-${VIDEO_SLICE * 3}`)).toBe(`bytes=5-${VIDEO_SLICE * 3}`);
+		expect(await asked('bytes=-500')).toBe('bytes=-500');
 	});
 
 	it('no fetcher: the browser’s own fetch after all', async () => {

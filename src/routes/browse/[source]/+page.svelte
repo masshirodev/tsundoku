@@ -21,7 +21,6 @@
 	import type { Snapshot } from './$types';
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
 	import Band from '$lib/components/chrome/Band.svelte';
-	import NotYet from '$lib/components/web/NotYet.svelte';
 	import EngineStarting from '$lib/components/web/EngineStarting.svelte';
 	import { SourceWait } from '$lib/web/engine-state.svelte';
 	import OwnNetwork from '$lib/components/web/OwnNetwork.svelte';
@@ -339,8 +338,6 @@
 	// An LNReader plugin (doc/NOVELS.md): its search takes no filters, and its
 	// settings page has only tsundoku's own switches. The family is asked, not the kind.
 	const novel = $derived(data.source.family === 'lnreader');
-	/** An anime source in the web edition: its list is drawn, and the row says where an episode plays. */
-	const animeNotYet = $derived(__WEB_EDITION__ && data.source.family === 'aniyomi');
 	const tabTitle = $derived(
 		data.q
 			? `“${data.q.toUpperCase()}”`
@@ -621,14 +618,6 @@
 			keep={fromPair}
 			{resetHref}
 			cancelHref={link({ panel: null })}
-		/>
-	{/if}
-
-	{#if animeNotYet}
-		<NotYet
-			label="ANIME"
-			line="WATCHING EPISODES"
-			sub="THE LIST STILL BROWSES · EPISODES DON'T PLAY HERE"
 		/>
 	{/if}
 

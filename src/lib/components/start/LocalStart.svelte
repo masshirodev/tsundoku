@@ -11,7 +11,7 @@
 	 * THIS PHONE's GET STARTED (doc/ONBOARDING.md, "This phone's own library";
 	 * the handoff `android-local`, board 4): what LOCAL, the phone app's own
 	 * library, shows while it is empty, and on /start. Two steps, a repository
-	 * and then an extension; what reads here and what does not yet; and the
+	 * and then an extension; what reads and plays here; and the
 	 * other way in, a computer's library, whose PAIR → opens the app's own
 	 * pairing screens (#welcome) through the bridge.
 	 *
@@ -87,13 +87,12 @@
 						<span>{m.local_reads_manga()}</span><span class="yes">{m.local_reads_read()}</span>
 					</div>
 					<div class="cell">
-						<span>{m.local_reads_novels()}</span><span class="no">{m.local_not_yet()}</span>
+						<span>{m.local_reads_novels()}</span><span class="yes">{m.local_reads_read()}</span>
 					</div>
 					<div class="cell">
-						<span>{m.local_reads_anime()}</span><span class="no">{m.local_not_yet()}</span>
+						<span>{m.local_reads_anime()}</span><span class="yes">{m.local_reads_plays()}</span>
 					</div>
 				</div>
-				<div class="meta">{m.local_reads_meta()}</div>
 			</div>
 			<ConnectServer edition="local" />
 		</div>
@@ -268,16 +267,10 @@
 	.cell + .cell {
 		border-top: var(--hairline);
 	}
-	.cell .yes,
-	.cell .no {
+	.cell .yes {
 		font: 500 13px var(--font-mono);
 		letter-spacing: 0.04em;
-	}
-	.cell .yes {
 		color: var(--accent);
-	}
-	.cell .no {
-		color: var(--text-2);
 	}
 	.pair {
 		all: unset;

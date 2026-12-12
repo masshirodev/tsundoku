@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { videoKindsSql } from '../../library/kinds.ts';
 import { getDb } from '../db.ts';
+import { edition, runsFfmpeg } from '../edition.ts';
 import { HIDDEN_SQL } from '../visibility.ts';
 import { chosenMarks, needsLookup, saveAttempt, saveMark } from './marks.ts';
 import { episodeFile, episodeStreams, probe } from './streams.ts';
@@ -376,9 +377,11 @@ const keyOf = (j: Job) => `${j.seriesId}:${j.playingEntryId}`;
 /**
  * Asks for a season's openings and endings, in the background: the player
  * asks, never the functions it calls, so a spec that resolves streams starts
- * nothing. Hidden series are left alone, and incognito never gets here.
+ * nothing. Hidden series are left alone, and incognito never gets here. An
+ * edition without ffmpeg reads no sound, so it asks for none of the streams.
  */
 export function wantSkipMarks(entryId: number, opts: { db?: Database.Database } = {}): void {
+	if (!runsFfmpeg(edition())) return;
 	const db = opts.db ?? getDb();
 	const row = db.prepare(`SELECT series_id FROM entries WHERE id = ?`).get(entryId) as
 		{ series_id: number } | undefined;
