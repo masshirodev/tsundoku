@@ -12,7 +12,7 @@ import { randomBytes } from 'node:crypto';
 import realSharp from 'sharp';
 import * as nodeNet from 'node:net';
 import * as webNet from '../web/net.js';
-import webSharp, { plan } from '../web/sharp.js';
+import webSharp, { plan, resizeOf } from '../web/sharp.js';
 
 type Resize = import('sharp').ResizeOptions & { fit?: 'cover'; position?: 'top' };
 import WebSqlite, { load, ready } from '../web/sqlite.js';
@@ -228,6 +228,25 @@ describe('the sharp stand-in', () => {
 		// The source piece has the output's aspect, to a pixel's rounding.
 		expect(Math.abs(p.sw / p.sh - p.dw / p.dh)).toBeLessThan(0.01 + 1 / Math.min(p.sw, p.sh));
 		if (r.position === 'top') expect(p.sy).toBe(0);
+	});
+
+	it.each([
+		[[80, 80, { fit: 'cover' }]],
+		[[400]],
+		[[null, 120]],
+		[[undefined, 120]],
+		[[{ width: 400, height: 225, fit: 'cover' }]],
+		[[320, 180]]
+	] as [Parameters<typeof resizeOf>][])('takes resize(…%j) as sharp does', async (how) => {
+		const real = await realSharp({
+			create: { width: 640, height: 480, channels: 3, background: '#808080' }
+		})
+			.resize(...(how as Parameters<import('sharp').Sharp['resize']>))
+			.toBuffer({ resolveWithObject: true })
+			.catch(() => null);
+		expect(real).not.toBeNull();
+		const p = plan(640, 480, resizeOf(...how));
+		expect([p.dw, p.dh]).toEqual([real!.info.width, real!.info.height]);
 	});
 
 	it('says which call is not in the web edition', () => {

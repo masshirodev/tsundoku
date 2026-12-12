@@ -64,6 +64,17 @@ export function plan(w0, h0, r) {
 	return { ...whole, dw: Math.max(1, dw), dh: Math.max(1, dh) };
 }
 
+/**
+ * What `resize` was called with: sharp takes `(options)` or
+ * `(width, height, options)`, a side given as null or undefined left open.
+ * @param {number | Resize | null} [width] @param {number | null} [height] @param {Resize} [options]
+ * @returns {Resize | undefined}
+ */
+export function resizeOf(width, height, options) {
+	if (typeof width === 'object' && width !== null) return width;
+	return { width: width ?? undefined, height: height ?? undefined, ...options };
+}
+
 /** @param {Uint8Array | ArrayBuffer} input */
 function pipeline(input) {
 	/** @type {Resize | undefined} */
@@ -71,9 +82,9 @@ function pipeline(input) {
 	let quality = 0.8;
 	const self = {
 		rotate: () => self,
-		/** @param {Resize} r */
-		resize: (r) => {
-			size = r;
+		/** @param {Parameters<typeof resizeOf>} how */
+		resize: (...how) => {
+			size = resizeOf(...how);
 			return self;
 		},
 		/** @param {{ quality?: number }} [o] */

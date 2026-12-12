@@ -7,7 +7,7 @@ import { isRevealed } from '$lib/server/prefs';
 import { findListing, iconsDir } from '$lib/server/engine/extensions';
 import { browseSources } from '$lib/server/engine/browse';
 import { USER_AGENT } from '$lib/server/engine/protocol';
-import { publicFetch, readCapped } from '$lib/server/net-guard';
+import { originOf, readCapped, trustingFetch } from '$lib/server/net-guard';
 import { findNovelListing, installedPlugins } from '$lib/server/novels/plugins';
 
 /**
@@ -43,15 +43,29 @@ function mayShow(pkg: string, reveal: boolean): boolean {
 	return !!listing;
 }
 
+/** An icon's address, and the origin of the repository the reader typed, which lists it. */
+function iconOf(pkg: string): { url: string; trusted: string | null } | null {
+	const db = getDb();
+	if (!pkg.startsWith('ln:')) {
+		const listing = findListing(pkg, db);
+		return listing?.iconUrl ? { url: listing.iconUrl, trusted: originOf(listing.repoBase) } : null;
+	}
+	const listing = findNovelListing(pkg.slice(3), db);
+	if (!listing?.iconUrl) return null;
+	const repo = db.prepare(`SELECT url FROM novel_repos WHERE id = ?`).get(listing.repoId) as
+		{ url: string } | undefined;
+	return { url: listing.iconUrl, trusted: repo ? originOf(repo.url) : null };
+}
+
 async function fetchIcon(pkg: string): Promise<Buffer | null> {
-	const iconUrl = pkg.startsWith('ln:')
-		? findNovelListing(pkg.slice(3))?.iconUrl
-		: findListing(pkg, getDb())?.iconUrl;
-	if (!iconUrl) return null;
+	const icon = iconOf(pkg);
+	if (!icon) return null;
 	try {
 		// The address is the repository's to name, so it stays on the internet,
-		// as any address a source names does (net-guard.ts).
-		const res = await publicFetch(iconUrl, {
+		// as any address a source names does; what the repository serves from its
+		// own origin may be local, as its index and its APKs may
+		// (doc/EXTENSION-ENGINE.md, "Repositories on your own network").
+		const res = await trustingFetch(icon.url, icon.trusted, {
 			headers: { 'user-agent': USER_AGENT },
 			signal: AbortSignal.timeout(10_000)
 		});

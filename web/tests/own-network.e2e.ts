@@ -3,12 +3,13 @@
  * revision 1), through the web edition's own screens and the real fetcher:
  * the fetcher refuses it, REPOSITORIES offers ALLOW, the fetcher asks in its
  * own window, the reader allows it there, and the form looks again by itself
- * and finds the repository. Chromium only: Firefox's add-on window can't be
+ * and finds the repository. Added, its extension shows the icon the repository
+ * serves beside its index. Chromium only: Firefox's add-on window can't be
  * driven (doc/TESTING.md, "Asking the reader"). Needs no engine: finding a
  * repository is the server worker's request, relayed by the tab.
  */
 import { expect, test } from '@playwright/test';
-import { fetcherBrowser, startRepo } from './extension';
+import { extensionRow, fetcherBrowser, startRepo } from './extension';
 
 let repo: Awaited<ReturnType<typeof startRepo>>;
 test.beforeAll(async () => {
@@ -17,7 +18,7 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => repo?.close());
 
-test('a repository on the reader’s own network: refused, allowed in the fetcher’s window, then found', async ({
+test('a repository on the reader’s own network: refused, allowed in the fetcher’s window, then found, its icons too', async ({
 	baseURL,
 	browserName
 }) => {
@@ -55,6 +56,27 @@ test('a repository on the reader’s own network: refused, allowed in the fetche
 		// The form looked again by itself, and says what was allowed, once.
 		await expect(page.locator('.found')).toContainText('FOUND · Fake Repo', { timeout: 60_000 });
 		await expect(page.locator('.found')).toContainText(`ALLOWED IN THE FETCHER · ${host}`);
+
+		await page.getByRole('button', { name: 'ADD Fake Repo' }).click();
+		await expect(extensionRow(page, 'Fake Repo')).toBeVisible();
+		await page.locator('a.tab', { hasText: 'AVAILABLE' }).click();
+		const icon = extensionRow(page, 'Webtoons.com').locator('.icon');
+		// The row draws it as a background, so it is measured by loading the
+		// address the row names: 80 px, as the route keeps it, not its own 200.
+		await expect
+			.poll(
+				() =>
+					icon.evaluate(async (el) => {
+						const url = /url\("([^"]+)"\)/.exec(getComputedStyle(el).backgroundImage)?.[1];
+						if (!url) return 'not asked for yet';
+						const img = new Image();
+						img.src = url;
+						await img.decode().catch(() => {});
+						return `${img.naturalWidth}x${img.naturalHeight}`;
+					}),
+				{ timeout: 60_000 }
+			)
+			.toBe('80x80');
 	} finally {
 		if (test.info().status !== test.info().expectedStatus) console.log(browser.report());
 		await browser.close();

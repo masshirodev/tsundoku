@@ -24,7 +24,7 @@ export const FETCHER = join(process.cwd(), 'build-fetcher', 'development');
 export const FETCHER_FIREFOX = join(process.cwd(), 'build-fetcher', 'development-firefox');
 
 /** The test's repository, as Mihon's index v2 shapes one. */
-function repoAnswer(path: string): { type: string; body: Buffer | string } | null {
+function repoAnswer(path: string, icon: Buffer): { type: string; body: Buffer | string } | null {
 	if (path === '/good/repo.json')
 		return {
 			type: 'application/json',
@@ -53,6 +53,7 @@ function repoAnswer(path: string): { type: string; body: Buffer | string } | nul
 			type: 'application/vnd.android.package-archive',
 			body: readFileSync('tests/fixtures/apk/tachiyomi-all.webtoons-v1.6.2.apk')
 		};
+	if (path === `/good/icon/${PKG}.png`) return { type: 'image/png', body: icon };
 	return null;
 }
 
@@ -62,8 +63,11 @@ function repoAnswer(path: string): { type: string; body: Buffer | string } | nul
  * reader's own network the fetcher refuses until allowed (own-network.e2e.ts).
  */
 export async function startRepo(host = '127.0.0.1'): Promise<{ base: string; close: () => void }> {
+	// Larger than the 80 px it is kept at, and not square, so an icon left at its
+	// own size shows.
+	const icon = await image(200, 120, '#2f7d5b');
 	const repo: Server = createServer((req, res) => {
-		const answer = repoAnswer(new URL(req.url ?? '/', 'http://x').pathname);
+		const answer = repoAnswer(new URL(req.url ?? '/', 'http://x').pathname, icon);
 		if (!answer) return void res.writeHead(404).end();
 		res.writeHead(200, { 'content-type': answer.type }).end(answer.body);
 	});

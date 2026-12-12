@@ -8,9 +8,10 @@
  *
  * Needs the development fetcher but no engine: the list and its icons are the
  * server worker's own requests. The icons' host is www.webtoons.com, which the
- * test browser resolves to this machine (extension.ts, FAKED_HOSTS), because
- * the server refuses to fetch an icon from an address that is not on the
- * internet. Chromium only: Firefox resolves that name to whichever loopback
+ * test browser resolves to this machine (extension.ts, FAKED_HOSTS): a host
+ * other than the repository's, as a real index often names, from which the
+ * server fetches an icon only when it is on the internet (from the typed
+ * repository's own origin it may be local: own-network.e2e.ts). Chromium only: Firefox resolves that name to whichever loopback
  * it likes, and the lanes are the same script in both.
  */
 import { expect, test } from '@playwright/test';
