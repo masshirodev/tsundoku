@@ -1,4 +1,5 @@
 import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { open, rm, type FileHandle } from 'node:fs/promises';
 import { join } from '../fspath.ts';
 import { gzipSync } from 'node:zlib';
 import type Database from 'better-sqlite3';
@@ -9,9 +10,11 @@ import { encodeBackup, type MihonBackup, type MihonManga } from '../../import/mi
 import { mihonFolderName } from '../../import/mihon-plan.ts';
 import { parseKey } from '../../library/downloads.ts';
 import { SOURCE_KINDS } from '../../library/kinds.ts';
-import { call, fetchProxied, EngineError } from './client.ts';
+import { call, engineMediaPath, fetchProxied, EngineError, MAX_PAGE_BYTES } from './client.ts';
+import { engineAuth } from './auth.ts';
+import { readCapped } from '../net-guard.ts';
 import { extensionFor, preferences } from './extensions.ts';
-import { imageType } from './protocol.ts';
+import { imageType, USER_AGENT } from './protocol.ts';
 import {
 	absoluteUrl,
 	backupName,
@@ -23,7 +26,9 @@ import {
 	TSUNDOKU_DEVICE,
 	type SourceChapter
 } from './device.ts';
-import { failed, isPaused, nextUp, recover } from './queue.ts';
+import { failed, isPaused, nextUp, recover, roomCame, waitFor, type QueueRow } from './queue.ts';
+import { edition } from '../edition.ts';
+import { fits, isFull, readRoom, UNKNOWN_CHAPTER, type Room } from '../../web/room.ts';
 import { bookOrigin, entryOriginSql } from '../season-facts.ts';
 
 /**
@@ -34,10 +39,21 @@ import { bookOrigin, entryOriginSql } from '../season-facts.ts';
  * it reads any device.
  */
 
-/** Sources downloading at once; one chapter each. */
-const LANES = 3;
-/** A chapter's pages fetched at once: six were fine in the spike, 200 pages in 15 s. */
-const PAGE_LANES = 6;
+/** How hard this edition downloads. */
+export type Pace = {
+	/** Sources downloading at once; one chapter each. */
+	lanes: number;
+	/** A chapter's pages fetched at once. */
+	pages: number;
+};
+/** Six pages were fine in the spike, 200 pages in 15 s. */
+const PACE: Pace = { lanes: 3, pages: 6 };
+/**
+ * In a tab the engine takes one call at a time, so more would only wait in
+ * its line, each holding a page in memory: one page comes while the one before
+ * it is written (doc/DOWNLOADS.md, "In a tab").
+ */
+const TAB_PACE: Pace = { lanes: 1, pages: 2 };
 /** A series' chapter list is asked again after this. */
 const RESOLVE_TTL = 6 * 60 * 60 * 1000;
 
@@ -48,6 +64,20 @@ type Deps = {
 	now: () => number;
 	/** Each file written, as it lands: attached at once (engine/run.ts). */
 	arrived?: (file: string) => void;
+	pace?: Pace;
+	/**
+	 * Where what the worker runs on can run out or go away, the tab: it waits
+	 * for both, where a computer's downloader counts a try.
+	 */
+	waits?: Waits;
+};
+
+/** What the tab's downloader asks before a chapter, and when one fails. */
+export type Waits = {
+	/** The room the browser leaves this site; null where it doesn't say. */
+	room: () => Promise<Room | null>;
+	/** Whether there is a network at all. */
+	online: () => boolean;
 };
 
 const mihonDir = (d: Deps) => join(d.library, 'devices', TSUNDOKU_DEVICE, 'Mihon');
@@ -244,11 +274,6 @@ async function pooled<T, R>(
 }
 
 /**
- * Downloads one queued chapter into the device folder. Throws an
- * EngineError (the queue counts the try) when anything doesn't hold;
- * writes nothing half-done: the CBZ is written beside its place and renamed.
- */
-/**
  * A chapter at its source, right now: the entry, its source and extension, and
  * the page list the engine hands out for it (asked fresh: page tokens die with
  * an engine restart). What a download zips and what reading online shows
@@ -314,6 +339,87 @@ export async function chapterAtSource(entryId: number, d: Pick<Deps, 'db' | 'now
 	return { e, source, series, pages };
 }
 
+/** Says a request is a download's, so the tab's engine queue lets a reader's page go first (web/engine-queue.js). */
+const DOWNLOAD_HEADER = 'x-tsundoku-download';
+
+/**
+ * A page's bytes. In a tab, where one line leads to the engine, a page of the
+ * engine's own is asked for as a download, behind whatever the reader waits
+ * for; the line takes the header off. Anything else is `fetchProxied`'s.
+ */
+async function fetchPage(url: string, behind: boolean): Promise<Uint8Array> {
+	const path = behind ? engineMediaPath(url) : null;
+	if (!path) return (await fetchProxied(url)).bytes;
+	const address = `${(process.env.ENGINE_URL ?? '').replace(/\/$/, '')}${path}`;
+	let res: Response;
+	try {
+		res = await fetch(address, {
+			headers: { 'user-agent': USER_AGENT, ...engineAuth(address), [DOWNLOAD_HEADER]: '1' }
+		});
+	} catch (e) {
+		throw new EngineError(`The engine is not answering (${(e as Error).message})`, 'down');
+	}
+	if (!res.ok)
+		throw new EngineError(
+			(await res.text().catch(() => '')) || `The engine answered ${res.status}`,
+			res.status === 404 ? 'not-found' : 'source',
+			res.status
+		);
+	try {
+		return new Uint8Array(await readCapped(res, MAX_PAGE_BYTES));
+	} catch (e) {
+		throw new EngineError(`The page is too large (${(e as Error).message})`, 'source');
+	}
+}
+
+/** The end of a zip with no comment: what `zip` closes an archive with. */
+const ZIP_END = 22;
+
+/**
+ * A CBZ written member by member, the same bytes `zip` makes of them all, so a
+ * chapter is never held whole. Each member is `zip`'s own archive of one, its
+ * directory entry kept for the end and moved to where the member went.
+ */
+async function cbzWriter(path: string) {
+	const fh: FileHandle = await open(path, 'w');
+	const directory: Buffer[] = [];
+	let at = 0;
+	const put = async (bytes: Buffer) => {
+		for (let done = 0; done < bytes.length;)
+			done += (await fh.write(bytes.subarray(done))).bytesWritten;
+	};
+	return {
+		async add(member: Parameters<typeof zip>[0][number]) {
+			const one = zip([member]);
+			const body = one.readUInt32LE(one.length - ZIP_END + 16);
+			const entry = Buffer.from(one.subarray(body, one.length - ZIP_END));
+			entry.writeUInt32LE(at, 42);
+			directory.push(entry);
+			await put(one.subarray(0, body));
+			at += body;
+		},
+		/** The directory, and the file closed: whole from here on. */
+		async finish() {
+			const dir = Buffer.concat(directory);
+			const end = zip([]);
+			end.writeUInt16LE(directory.length, 8);
+			end.writeUInt16LE(directory.length, 10);
+			end.writeUInt32LE(dir.length, 12);
+			end.writeUInt32LE(at, 16);
+			await put(Buffer.concat([dir, end]));
+			await fh.close();
+		},
+		/** Closes what will not be finished; the file is the caller's to remove. */
+		abandon: () => fh.close().catch(() => {})
+	};
+}
+
+/**
+ * Downloads one queued chapter into the device folder. Throws an
+ * EngineError (the queue counts the try) when anything doesn't hold;
+ * writes nothing half-done: the CBZ is written beside its place, its pages in
+ * order as they come, and renamed.
+ */
 export async function downloadChapter(entryId: number, d: Deps): Promise<string> {
 	const { e, source, series, pages } = await chapterAtSource(entryId, d);
 	d.db
@@ -323,31 +429,57 @@ export async function downloadChapter(entryId: number, d: Deps): Promise<string>
 	const progress = d.db.prepare(
 		`UPDATE download_queue SET done_pages = done_pages + 1 WHERE entry_id = ?`
 	);
-	const images = await pooled(pages, PAGE_LANES, async (p) => {
-		const target = p.imageUrl || p.url;
-		let last: unknown;
-		for (let attempt = 0; attempt < 2; attempt++) {
-			try {
-				const { bytes } = await fetchProxied(target);
-				const type = imageType(bytes);
-				if (!type)
-					throw new EngineError('A page came back as something other than an image', 'source');
-				progress.run(entryId);
-				return { bytes, type };
-			} catch (err) {
-				last = err;
-			}
-		}
-		throw last;
-	});
+	const folder = join(
+		mihonDir(d),
+		'downloads',
+		sourceDir(source.name, source.lang),
+		mihonFolderName(series.title)
+	);
+	mkdirSync(folder, { recursive: true });
+	const path = join(folder, chapterFile(e));
+	const partial = `${path}.partial`;
+	const cbz = await cbzWriter(partial);
+	const digits = Math.max(3, String(pages.length).length);
 
-	const width = String(images.length).length;
-	const cbz = zip([
-		...images.map((img, i) => ({
-			name: `${String(i + 1).padStart(Math.max(3, width), '0')}.${img.type}`,
-			data: Buffer.from(img.bytes)
-		})),
-		{
+	/** Pages that came before their turn, by place. */
+	const held = new Map<number, { data: Buffer; type: string }>();
+	let next = 0;
+	let stopped = false;
+	let writing = Promise.resolve();
+	/** Writes every page whose turn has come. */
+	const flush = async () => {
+		for (let page = held.get(next); page && !stopped; page = held.get(next)) {
+			held.delete(next);
+			next++;
+			await cbz.add({
+				name: `${String(next).padStart(digits, '0')}.${page.type}`,
+				data: page.data
+			});
+		}
+	};
+	try {
+		await pooled(pages, (d.pace ?? PACE).pages, async (p, i) => {
+			const target = p.imageUrl || p.url;
+			let last: unknown;
+			for (let attempt = 0; attempt < 2 && !stopped; attempt++) {
+				try {
+					const bytes = await fetchPage(target, !!d.waits);
+					const type = imageType(bytes);
+					if (!type)
+						throw new EngineError('A page came back as something other than an image', 'source');
+					held.set(i, { data: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length), type });
+					progress.run(entryId);
+					last = undefined;
+					break;
+				} catch (err) {
+					last = err;
+				}
+			}
+			if (last) throw last;
+			writing = writing.then(flush);
+			await writing;
+		});
+		await cbz.add({
 			name: 'ComicInfo.xml',
 			deflate: true,
 			data: comicInfoXml({
@@ -358,18 +490,17 @@ export async function downloadChapter(entryId: number, d: Deps): Promise<string>
 				translator: e.scanlator,
 				source: source.name
 			})
-		}
-	]);
-	const folder = join(
-		mihonDir(d),
-		'downloads',
-		sourceDir(source.name, source.lang),
-		mihonFolderName(series.title)
-	);
-	mkdirSync(folder, { recursive: true });
-	const path = join(folder, chapterFile(e));
-	writeFileSync(`${path}.partial`, cbz);
-	renameSync(`${path}.partial`, path);
+		});
+		await cbz.finish();
+	} catch (err) {
+		// The other pages still coming are not asked again, nor written.
+		stopped = true;
+		await writing.catch(() => {});
+		await cbz.abandon();
+		await rm(partial, { force: true }).catch(() => {});
+		throw err;
+	}
+	renameSync(partial, path);
 	// IMPORTING until the import attaches the file.
 	d.db
 		.prepare(`UPDATE engine_chapters SET downloaded_at = ? WHERE entry_id = ?`)
@@ -516,15 +647,75 @@ export function writeDeviceBackup(d: Deps): string {
 }
 
 /**
- * One pass: starts what can start (one chapter per source, LANES sources),
+ * Whether a chapter is written that the device's backup on disk doesn't name
+ * yet. Attached before it is, a chapter's file says only its folder's name, and
+ * the importer makes a second series of it (`mihon-dir:`). So a backup that
+ * could not be written holds back its chapters, IMPORTING, and is tried again
+ * before anything else is downloaded.
+ */
+let unnamed = false;
+
+/** Writes the backup a written chapter is waiting for, if one is. Throws when it can't. */
+export function nameWritten(d: Deps, force = false): void {
+	if (!unnamed && !force) return;
+	unnamed = true;
+	writeDeviceBackup(d);
+	unnamed = false;
+}
+
+/** The room there was when a write found none, whatever the browser had said; null when none has. */
+let refusedAt: number | null = null;
+
+/** Space was given back (REMOVE, a DELETE): what was refused is asked again. */
+export const roomMayHaveCome = (): void => void (refusedAt = null);
+
+/** A chapter's likely size: this series' own average, else a guess. */
+function likelySize(seriesId: number, db: Database.Database): number {
+	const r = db
+		.prepare(
+			`SELECT AVG(bytes) AS n FROM entries WHERE series_id = ? AND available = 1 AND bytes > 0`
+		)
+		.get(seriesId) as { n: number | null };
+	return r.n ?? UNKNOWN_CHAPTER;
+}
+
+/** Whether there is room for this chapter, by what the browser says and what it last refused. */
+async function roomFor(job: QueueRow, d: Deps, waits: Waits): Promise<boolean> {
+	const room = await waits.room();
+	if (!room) return refusedAt === null;
+	// It said there was room and a write found none: only more than it said
+	// then is news.
+	if (refusedAt !== null && room.free <= refusedAt + 1024 * 1024) return false;
+	return fits(room, likelySize(job.seriesId, d.db));
+}
+
+/** How long a chapter waits for an engine or a network that isn't there. */
+const DOWN_WAIT_MS = 30_000;
+
+/**
+ * One pass: starts what can start (one chapter per source, `lanes` sources),
  * and waits for those. Each finished chapter leaves the queue; a failed one
- * counts a try. Returns how many finished.
+ * counts a try, but for what `waits` says to wait for. Returns how many
+ * finished.
  */
 export async function runOnce(d: Deps): Promise<number> {
 	if (isPaused()) return 0;
+	if (d.waits && !d.waits.online()) return 0;
 	// A novel's chapters are the novel worker's (novels/downloader.ts).
-	const jobs = nextUp(LANES, d.now(), d.db, SOURCE_KINDS.mihon);
+	const jobs = nextUp((d.pace ?? PACE).lanes, d.now(), d.db, SOURCE_KINDS.mihon);
 	if (jobs.length === 0) return 0;
+	if (d.waits) {
+		// The whole lane waits, not this chapter: the next one would fit no better.
+		if (!(await roomFor(jobs[0], d, d.waits))) {
+			if (jobs[0].failure !== 'full') {
+				roomCame(d.db);
+				waitFor(jobs[0].entryId, 'full', 0, d.db);
+			}
+			return 0;
+		}
+		refusedAt = null;
+		roomCame(d.db);
+	}
 	const mark = d.db.prepare(`UPDATE download_queue SET state = 'downloading' WHERE entry_id = ?`);
 	for (const j of jobs) mark.run(j.entryId);
 	let done = 0;
@@ -537,11 +728,16 @@ export async function runOnce(d: Deps): Promise<number> {
 				done++;
 			} catch (err) {
 				const f = err instanceof EngineError ? err.failure : 'source';
-				failed(j.entryId, f, (err as Error).message, d.now(), d.db);
+				if (d.waits && isFull(err)) {
+					refusedAt = (await d.waits.room())?.free ?? 0;
+					waitFor(j.entryId, 'full', 0, d.db);
+				} else if (d.waits && (f === 'down' || !d.waits.online()))
+					waitFor(j.entryId, 'down', d.now() + DOWN_WAIT_MS, d.db);
+				else failed(j.entryId, f, (err as Error).message, d.now(), d.db);
 			}
 		})
 	);
-	if (done > 0) writeDeviceBackup(d);
+	if (done > 0) nameWritten(d, true);
 	return done;
 }
 
@@ -549,6 +745,9 @@ export async function runOnce(d: Deps): Promise<number> {
 
 let loop: ReturnType<typeof setTimeout> | null = null;
 let running = false;
+
+/** What the tab waits for (doc/DOWNLOADS.md, "In a tab"); nothing on a computer. */
+const tabWaits: Waits = { room: () => readRoom(), online: () => navigator.onLine !== false };
 
 /**
  * Starts the downloader in the app, once, when downloading is on (the
@@ -562,18 +761,36 @@ export function startWorker(
 ): void {
 	if (loop || running) return;
 	recover(db, SOURCE_KINDS.mihon);
-	const d: Deps = { db, library, now: Date.now };
+	const inTab = edition() === 'web';
+	/** Written, and not handed on yet: the backup has to name them first. */
+	const written: string[] = [];
+	const d: Deps = {
+		db,
+		library,
+		now: Date.now,
+		arrived: (file) => written.push(file),
+		...(inTab ? { pace: TAB_PACE, waits: tabWaits } : {})
+	};
+	/** A pass ended without settling its rows: the database refused even that. */
+	let unsettled = false;
 	const tick = async () => {
 		running = true;
+		let wait = 3000;
 		try {
-			const written: string[] = [];
-			d.arrived = (file) => written.push(file);
-			if ((await runOnce(d)) > 0) onArrived(written);
+			if (unsettled) recover(db, SOURCE_KINDS.mihon);
+			unsettled = true;
+			nameWritten(d);
+			if (written.length > 0) onArrived(written.splice(0));
+			await runOnce(d);
+			unsettled = false;
+			if (written.length > 0) onArrived(written.splice(0));
 		} catch (err) {
+			// The disk, most likely: asked again soon, not every three seconds.
+			wait = 30_000;
 			console.warn(`tsundoku: downloader: ${(err as Error).message}`);
 		} finally {
 			running = false;
-			loop = setTimeout(() => void tick(), 3000);
+			loop = setTimeout(() => void tick(), wait);
 			loop.unref();
 		}
 	};

@@ -11,6 +11,7 @@
  * never reads it, so no environment of a computer's can make it LOCAL.
  */
 import type { Edition } from '../library/start.ts';
+import type { SourceFamily } from '../library/kinds.ts';
 
 export function edition(
 	web: boolean = __WEB_EDITION__,
@@ -27,3 +28,24 @@ export function edition(
  * "In a tab and on THIS PHONE").
  */
 export const runsFfmpeg = (on: Edition): boolean => on === 'self';
+
+/**
+ * Whether this edition keeps what a source family serves (doc/DOWNLOADS.md,
+ * "Where each edition downloads"). The one answer behind every door that would
+ * queue: the queue refuses a chapter it would never fetch, and each screen is
+ * handed this with what it loads. Asked by family, never by kind.
+ */
+const DOWNLOADS: Record<Edition, readonly SourceFamily[]> = {
+	self: ['mihon', 'lnreader', 'aniyomi'],
+	web: ['mihon'],
+	local: []
+};
+export const downloadsHere = (on: Edition, family: SourceFamily): boolean =>
+	DOWNLOADS[on].includes(family);
+
+/**
+ * Whether the reader can open the folder the server writes to. Where they
+ * can't, a trash folder would only hold the space a DELETE was meant to give
+ * back, so there a file goes for good (doc/DELETING.md).
+ */
+export const hasDisk = (on: Edition): boolean => on === 'self';

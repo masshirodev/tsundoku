@@ -1,7 +1,15 @@
-import { attachWritten, importRunning, libraryRoot, startScan } from '../import/index.ts';
+import {
+	attachWritten,
+	importRunning,
+	libraryRoot,
+	runImport,
+	startScan
+} from '../import/index.ts';
 import { getDb } from '../db.ts';
 import { engineConfigured } from './client.ts';
-import { startWorker } from './worker.ts';
+import { nameWritten, startWorker } from './worker.ts';
+import { settled, settleDownloaded } from '../downloaded.ts';
+import { downloadsHere, edition, hasDisk } from '../edition.ts';
 import { followNew } from '../downloads.ts';
 import { pruneRecords } from '../browsing.ts';
 import { pendingNovelImports, startNovelWorker } from '../novels/downloader.ts';
@@ -22,6 +30,9 @@ export const downloadsBackend = (): 'engine' | 'none' => (engineConfigured() ? '
  */
 async function arrived(files: string[]) {
 	let left = files;
+	// Only a computer's scan reads the folder these are in, so only there can it
+	// put right what a scan under way would mark gone: elsewhere that is waited out.
+	if (!hasDisk(edition())) await importRunning()?.catch(() => {});
 	try {
 		left = await attachWritten(libraryRoot(), files);
 	} catch (e) {
@@ -54,7 +65,12 @@ async function importNow() {
 	importTimer = null;
 	await importRunning()?.catch(() => {});
 	lastImport = Date.now();
-	startScan();
+	if (hasDisk(edition())) return void startScan();
+	// There START SCAN reads the folder the reader picked (import/folder.ts),
+	// never the app's own downloads.
+	await runImport(libraryRoot(), { covers: true }).catch((e) =>
+		console.warn(`tsundoku: importing the downloads: ${(e as Error).message}`)
+	);
 }
 
 /** Chapters written but not imported yet: a restart dropped their import. */
@@ -94,6 +110,26 @@ process.once('SIGTERM', () => {
 	if (followTimer) clearInterval(followTimer);
 });
 
+/**
+ * What the last visit left, where the server is a tab or the phone's: files
+ * written and not attached, and chapters whose files are gone. A computer's
+ * next scan finds both; here nothing scans by itself.
+ */
+async function settle() {
+	try {
+		const left = await settleDownloaded();
+		if (left.length > 0) {
+			// Named before they are attached, or each makes a series of its own.
+			nameWritten({ db: getDb(), library: libraryRoot(), now: Date.now }, true);
+			await importRunning()?.catch(() => {});
+			await attachWritten(libraryRoot(), left);
+		}
+		settled();
+	} catch (e) {
+		console.warn(`tsundoku: what the last visit left: ${(e as Error).message}`);
+	}
+}
+
 let started = false;
 
 /**
@@ -106,10 +142,19 @@ export function ensureEngineWorker(): void {
 	if (downloadsBackend() !== 'engine' || started) return;
 	started = true;
 	const onArrived = (files: string[]) => void arrived(files);
-	startWorker(libraryRoot(), onArrived);
-	startNovelWorker(libraryRoot(), onArrived);
-	startAnimeWorker(libraryRoot(), onArrived);
-	if (pendingImports() + pendingNovelImports() + pendingAnimeImports() > 0) importSoon();
+	const on = edition();
+	// Only the families downloaded here: a row an older build left for another
+	// would reach what this edition can't run.
+	const start = () => {
+		if (downloadsHere(on, 'mihon')) startWorker(libraryRoot(), onArrived);
+		if (downloadsHere(on, 'lnreader')) startNovelWorker(libraryRoot(), onArrived);
+		if (downloadsHere(on, 'aniyomi')) startAnimeWorker(libraryRoot(), onArrived);
+	};
+	if (!hasDisk(on)) void settle().then(start);
+	else {
+		start();
+		if (pendingImports() + pendingNovelImports() + pendingAnimeImports() > 0) importSoon();
+	}
 	followTimer = setInterval(() => void followStep(), FOLLOW_STEP_MS);
 	followTimer.unref();
 }

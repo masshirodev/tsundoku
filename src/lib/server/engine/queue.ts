@@ -1,7 +1,8 @@
 import type Database from 'better-sqlite3';
 import { getDb } from '../db.ts';
 import { getSetting, setSetting } from '../settings.ts';
-import { keyKind, sourceOfKey } from '../../library/downloads.ts';
+import { keyFamily, keyKind, sourceOfKey } from '../../library/downloads.ts';
+import { downloadsHere, edition } from '../edition.ts';
 import { SOURCE_KINDS, type SourceKind } from '../../library/kinds.ts';
 import { entryOriginSql } from '../season-facts.ts';
 
@@ -53,14 +54,16 @@ export type QueueRow = {
 /**
  * Queues [entryIds] after everything already queued, in the order given.
  * Only what can be downloaded: a chapter of a series from a source (a Mihon
- * one or a novel plugin's), with no file, not queued already. Returns how
- * many were queued.
+ * one or a novel plugin's) whose family this edition downloads, with no file,
+ * not queued already. Every door ends here, FOLLOW's step included. Returns
+ * how many were queued.
  */
 export function enqueue(
 	entryIds: number[],
 	now = Date.now(),
 	db: Database.Database = getDb()
 ): number {
+	const on = edition();
 	const row = db.prepare(
 		`SELECT e.id, e.series_id, ${entryOriginSql('e', 's')} AS origin_key
 		FROM entries e JOIN series s ON s.id = e.series_id
@@ -80,7 +83,8 @@ export function enqueue(
 		for (const id of entryIds) {
 			const r = row.get(id) as
 				{ id: number; series_id: number; origin_key: string | null } | undefined;
-			if (!r || !sourceOfKey(r.origin_key)) continue;
+			const family = keyFamily(r?.origin_key ?? null);
+			if (!r || !family || !downloadsHere(on, family)) continue;
 			put.run(r.id, r.series_id, ++at, now);
 			n++;
 		}
@@ -224,6 +228,34 @@ export function failed(
 		entryId
 	);
 }
+
+/** What a chapter waits for, that is no fault of its own and spends no try. */
+export type Wait =
+	/** No room left (doc/DOWNLOADS.md, "A full device waits"). */
+	| 'full'
+	/** Nothing to ask with: no network, or no engine. */
+	| 'down';
+
+/** Puts a chapter back as it was, waiting for `why`: queued, its tries untouched. */
+export function waitFor(
+	entryId: number,
+	why: Wait,
+	nextAt = 0,
+	db: Database.Database = getDb()
+): void {
+	db.prepare(
+		`UPDATE download_queue SET state = 'queued', failure = ?, error = '', next_at = ?, done_pages = 0 WHERE entry_id = ?`
+	).run(why, nextAt, entryId);
+}
+
+/** Whether the queue stands still for want of room, whichever chapter found it out. */
+export const waitsForRoom = (db: Database.Database = getDb()): boolean =>
+	db.prepare(`SELECT 1 FROM download_queue WHERE state = 'queued' AND failure = 'full'`).get() !==
+	undefined;
+
+/** There is room again: no chapter waits for it any more. */
+export const roomCame = (db: Database.Database = getDb()): void =>
+	void db.prepare(`UPDATE download_queue SET failure = '' WHERE failure = 'full'`).run();
 
 /**
  * PAUSE and RESUME, the setting Suwayomi's backend keeps
