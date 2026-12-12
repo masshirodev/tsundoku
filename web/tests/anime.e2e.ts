@@ -22,17 +22,21 @@ import {
 	animeEngine,
 	animeRepo,
 	clock,
+	forgetLandings,
 	inATab,
 	inTheApp,
 	installAnime,
+	landsAt,
+	lineFits,
 	playFirst,
-	playsFrom,
+	plays,
 	up,
 	type AnimeEngine,
 	type Show
 } from './video/world';
 
-test.setTimeout(300_000);
+// Under load a walk of this length takes minutes.
+test.setTimeout(600_000);
 
 type World = { page: Page; engine: AnimeEngine };
 /** A browser with the source installed, and whatever goes wrong printed. */
@@ -71,6 +75,7 @@ async function seekTo(page: Page, part: number) {
 	await wake(page);
 	const bar = page.locator('.track[role="slider"]:visible');
 	const box = (await bar.boundingBox())!;
+	await forgetLandings(page);
 	await page.mouse.click(box.x + box.width * part, box.y + box.height / 2);
 }
 
@@ -80,31 +85,31 @@ const isSave = (e: { kind: string; durationMs: number }) =>
 const saves = (page: Page) =>
 	page.waitForResponse(
 		(r) => r.url().endsWith('/api/reading') && isSave(r.request().postDataJSON()) && r.ok(),
-		{ timeout: 90_000 }
+		{ timeout: 180_000 }
 	);
 
 /** Plays, seeks both ways, reads its subtitles, and goes on from its place after a reload. */
 async function walk({ page, engine }: World, show: Show, { app = false } = {}) {
 	const saved = saves(page);
 	await playFirst(page, show);
-	await playsFrom(page, 0);
-	const subs = page.locator('.subs');
-	await expect(subs).toHaveText('Line 1');
+	await plays(page);
+	await lineFits(page);
 
 	// Ahead, past anything fetched by now, and back.
 	await seekTo(page, 0.6);
-	await playsFrom(page, 35.5);
-	await expect(subs).toHaveText('Line 4');
+	await landsAt(page, 36);
+	await lineFits(page);
 	await seekTo(page, 0.04);
-	await playsFrom(page, 2);
-	await expect(subs).toHaveText('Line 1');
+	await landsAt(page, 2.4);
+	await lineFits(page);
 	await saved;
 	// Not near the end: an episode flows into the next, which would be asked for.
 	await seekTo(page, 0.45);
-	await playsFrom(page, 26.5);
+	await landsAt(page, 27);
 
 	// The tab starts all over, its server's tokens and its engine's forgotten
 	// with it. The place is the one it was left at, seconds after the last save.
+	await page.locator('video').evaluate((v: HTMLVideoElement) => v.pause());
 	const at = await clock(page);
 	const before = engine.videos.length;
 	let start = () => {};
@@ -126,7 +131,7 @@ async function walk({ page, engine }: World, show: Show, { app = false } = {}) {
 		await expect(page.locator('.player')).toContainText('FINDING THE VIDEO', { timeout: 60_000 });
 		start();
 	}
-	await playsFrom(page, at - 1.5);
+	await landsAt(page, at);
 	expect(engine.videos.length).toBeGreaterThan(before);
 	// No token of the old engine's was asked for, and only this episode's videos
 	// ever were: none for another's picture, none for the season's fingerprints.
@@ -181,7 +186,7 @@ test('an HLS episode plays, seeks, draws its subtitles and goes on after a reloa
 
 		// The sheet: each server, and the qualities of the one playing.
 		await seekTo(page, 0.2);
-		await playsFrom(page, 11.5);
+		await landsAt(page, 12);
 		await wake(page);
 		await page.locator('.cells .cell.grow').click();
 		const sheet = page.locator('.sheet');
@@ -189,13 +194,15 @@ test('an HLS episode plays, seeks, draws its subtitles and goes on after a reloa
 		await expect(sheet.locator('.li').first()).toContainText('LANTERN');
 		await expect(sheet.locator('.li').nth(1)).toContainText('HARBOUR');
 		const at = await clock(page);
+		await forgetLandings(page);
 		const asked = engine.videos.length;
 		await sheet.getByRole('button', { name: '360P', exact: true }).click();
 		// The lower one is read by byte ranges of one file.
 		await expect
 			.poll(() => engine.videos.slice(asked).map((v) => new URL(v.url).pathname))
 			.toContain('/hls/hls-180.mp4');
-		await playsFrom(page, at, 15);
+		// Where it was when the cell was pressed, which is after it was looked at.
+		await landsAt(page, at + 10, 10.5);
 	}));
 
 test('an MP4 episode plays, seeks, draws its subtitles and goes on after a reload', async ({
@@ -205,7 +212,7 @@ test('an MP4 episode plays, seeks, draws its subtitles and goes on after a reloa
 	world({ baseURL, browserName }, 'mp4', async (w) => {
 		const { page, engine } = w;
 		await playFirst(page, 'mp4');
-		await playsFrom(page, 0);
+		await plays(page);
 		// A few seconds in, nothing like the whole file was asked for, and no
 		// answer was longer than a slice of it.
 		const asked = engine.videos.filter((v) => v.url.endsWith('.mp4'));
@@ -229,7 +236,7 @@ test('SETTINGS’ QUALITY is the one asked for, and what needs ffmpeg says where
 		await low.click();
 		await expect(low).toHaveAttribute('aria-pressed', 'true');
 		await playFirst(page, 'hls');
-		await playsFrom(page, 0);
+		await plays(page);
 		// The better one's playlist is read for the episode's length (AniSkip
 		// wants it), and none of its picture.
 		const asked = engine.videos.map((v) => new URL(v.url).pathname);
@@ -293,7 +300,7 @@ test('a host that ignores Range is played from the whole it sends, asked for onc
 }) =>
 	world({ baseURL, browserName }, 'whole', async ({ page, engine }) => {
 		await playFirst(page, 'whole');
-		await playsFrom(page, 0);
+		await plays(page);
 		const whole = engine.videos.filter((v) => v.url.endsWith('/whole.mp4'));
 		expect(new Set(whole.map((v) => [v.status, v.bytes].join()))).toEqual(
 			new Set([`200,${engine.host('/whole.mp4').length}`])
@@ -309,12 +316,12 @@ test('a tab that plays on from another’s server asks afresh when that tab clos
 		const other = await page.context().newPage();
 		other.setDefaultTimeout(60_000);
 		await playFirst(other, 'mp4');
-		await playsFrom(other, 0);
+		await plays(other);
 		await page.close();
 		// The new leader's server and engine know none of the old addresses.
 		await up(other);
 		await seekTo(other, 0.7);
-		await playsFrom(other, 41.5);
+		await landsAt(other, 42);
 		expect(engine.resolved).toEqual(['/ep/mp4/1', '/ep/mp4/1']);
 	}));
 

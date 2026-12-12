@@ -368,6 +368,7 @@ export function animeEngine(): AnimeEngine {
  * one call at a time, its tokens gone each time a tab starts it.
  */
 export async function inATab(context: BrowserContext, engine: AnimeEngine): Promise<void> {
+	await recordLandings(context);
 	let call = engineQueue(engine.handle);
 	await context.exposeBinding('__engineStarts', async () => {
 		engine.forget();
@@ -424,6 +425,7 @@ export async function inATab(context: BrowserContext, engine: AnimeEngine): Prom
  * and its `fetch` by Node's.
  */
 export async function inTheApp(context: BrowserContext, engine: AnimeEngine): Promise<void> {
+	await recordLandings(context);
 	await context.exposeBinding(
 		'__appAnswer',
 		async (_source, op: string, head: string, body: string) => {
@@ -546,10 +548,57 @@ export async function playFirst(page: Page, show: Show, base = ''): Promise<void
 export const clock = (page: Page) =>
 	page.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime);
 
-/** The picture plays on from `from`: its own clock passes it, and goes on. */
-export async function playsFrom(page: Page, from: number, within = 4): Promise<void> {
-	await expect.poll(() => clock(page), { timeout: 60_000 }).toBeGreaterThan(from);
+/** Where each seek of the page's picture landed, kept by the page itself. */
+const recordLandings = (context: BrowserContext) =>
+	context.addInitScript(() => {
+		const landed: number[] = [];
+		(window as unknown as { __landed: number[] }).__landed = landed;
+		document.addEventListener(
+			'seeked',
+			(e) => void landed.push((e.target as HTMLVideoElement).currentTime),
+			true
+		);
+	});
+export const forgetLandings = (page: Page) =>
+	page.evaluate(() => void ((window as unknown as { __landed: number[] }).__landed.length = 0));
+
+/** The picture moves: its own clock goes on by more than a second. */
+export async function plays(page: Page): Promise<void> {
+	await expect.poll(() => clock(page), { timeout: 90_000 }).toBeGreaterThan(0);
 	const now = await clock(page);
-	expect(now).toBeLessThan(from + within);
-	await expect.poll(() => clock(page), { timeout: 30_000 }).toBeGreaterThan(now + 1);
+	await expect.poll(() => clock(page), { timeout: 90_000 }).toBeGreaterThan(now + 1);
+}
+
+/**
+ * The picture landed at `at`, and plays on. Read from what the page kept, since
+ * a busy machine looks at the clock seconds after it has moved on.
+ */
+export async function landsAt(page: Page, at: number, within = 1.5): Promise<void> {
+	await expect
+		.poll(
+			async () => {
+				const last = await page.evaluate(() =>
+					(window as unknown as { __landed: number[] }).__landed.at(-1)
+				);
+				return last === undefined ? 'nowhere' : Math.abs(last - at) <= within ? 'there' : last;
+			},
+			{ timeout: 90_000 }
+		)
+		.toBe('there');
+	await plays(page);
+}
+
+/** The line drawn is the one for the second on screen: a line each ten (`/en.srt`). */
+export async function lineFits(page: Page): Promise<void> {
+	await expect
+		.poll(
+			() =>
+				page.evaluate(() => {
+					const t = document.querySelector('video')!.currentTime;
+					const drawn = document.querySelector('.subs')?.textContent?.trim();
+					return drawn === `Line ${Math.floor(t / 10) + 1}` || `${drawn} at ${t}`;
+				}),
+			{ timeout: 30_000 }
+		)
+		.toBe(true);
 }

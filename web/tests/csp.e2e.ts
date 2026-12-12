@@ -32,7 +32,7 @@ import {
 	type CspServer
 } from './csp-server';
 import { fetcherBrowser } from './extension';
-import { animeEngine, animeRepo, inATab, installAnime, playFirst, playsFrom } from './video/world';
+import { animeEngine, animeRepo, inATab, installAnime, playFirst, plays } from './video/world';
 
 let host: CspServer;
 test.beforeAll(async () => {
@@ -310,7 +310,7 @@ test('an HLS episode plays: the player attaches a blob: of its own', async ({ br
 		const before = host.reports.length;
 		await watchViolations(page);
 		await playFirst(page, 'hls');
-		await playsFrom(page, 0);
+		await plays(page);
 		expect(await page.locator('video').evaluate((v: HTMLVideoElement) => v.src)).toMatch(/^blob:/);
 		expect(await settledRefusals(page, before, browserName)).toEqual({ page: [], reports: [] });
 	} finally {
