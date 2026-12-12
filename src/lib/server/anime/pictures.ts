@@ -4,6 +4,7 @@ import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { join } from '../fspath.ts';
 import type Database from 'better-sqlite3';
 import { getDb } from '../db.ts';
+import { edition, runsFfmpeg } from '../edition.ts';
 import { coverDir, loadSharp } from '../covers.ts';
 import { engineMedia, engineMediaPath } from '../engine/client.ts';
 import { publicFetch, readCapped } from '../net-guard.ts';
@@ -17,8 +18,9 @@ import { episodeFile, episodeStreams, probe, videoOnly } from './streams.ts';
  * KickAssAnime nor AnimePahe gives one, so an episode's picture is, best
  * first: the source's own (`thumb_url`, through the engine's /image/ proxy,
  * for an extension that sets one), else a frame of the downloaded file, else
- * a frame of one segment of the stream at its lowest quality. Each is kept as
- * covers/episodes/<id>.webp, stamped `thumb_at`. One at a time, in the
+ * a frame of one segment of the stream at its lowest quality. The two frames
+ * are ffmpeg's, so an edition without it has the source's own or none. Each is
+ * kept as covers/episodes/<id>.webp, stamped `thumb_at`. One at a time, in the
  * background: a frame of a stream costs a source call and a segment.
  *
  * ffmpeg fetches nothing itself, as for downloads: a stream is read through
@@ -184,12 +186,15 @@ export async function makePicture(
 		const body = b ? await still(b).catch(() => null) : null;
 		if (body) made = { from: 'source', body };
 	}
-	if (!made) {
+	// Before the source is asked where the stream is: a series' screen wants
+	// every episode's picture, and each would be one getVideoList for nothing.
+	const ffmpeg = runsFfmpeg(edition());
+	if (!made && ffmpeg) {
 		const file = episodeFile(entryId);
 		const png = file ? await frame(file, row.duration_s) : null;
 		if (png) made = { from: 'file', body: await still(png) };
 	}
-	if (!made) {
+	if (!made && ffmpeg) {
 		const png = await streamFrame(entryId, row.duration_s).catch(() => null);
 		if (png) made = { from: 'stream', body: await still(png) };
 	}

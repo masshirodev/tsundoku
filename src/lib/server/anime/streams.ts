@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { join } from '../fspath.ts';
 import { getDb } from '../db.ts';
+import { edition, runsFfmpeg } from '../edition.ts';
 import { VISIBLE_SQL } from '../visibility.ts';
 import { publicFetchAt, readCappedText } from '../net-guard.ts';
 import { engineMedia, engineMediaPath, EngineError } from '../engine/client.ts';
@@ -465,8 +466,12 @@ export function episodeFile(entryId: number): string | null {
 	}
 }
 
-/** A file's subtitle tracks, by their place among its subtitle streams, and its picture's height. */
+/**
+ * A file's subtitle tracks, by their place among its subtitle streams, and its
+ * picture's height. Without ffprobe the file plays with neither told.
+ */
 async function fileTracks(path: string): Promise<{ subtitles: string[]; height: number | null }> {
+	if (!runsFfmpeg(edition())) return { subtitles: [], height: null };
 	const out = await new Promise<string>((ok) => {
 		const p = spawn(process.env.FFPROBE ?? 'ffprobe', [
 			'-v',
