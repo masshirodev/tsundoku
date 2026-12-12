@@ -484,11 +484,13 @@ export async function shelf(
 	const mangas: EngineManga[] = [];
 	let more = false;
 	let pages = 0;
+	// Read before asking: a setting saved while the source answers must not have
+	// the old one's answer kept under it.
+	const settings = opts.keep ? settingsKey(sourceId) : '';
 	for (let p = 1; p <= want; p++) {
 		const got = await askPage(sourceId, mode, p, opts.query ?? '', opts.applied);
 		mangas.push(...got.mangas);
-		if (p === 1 && opts.keep && mode !== 'filtered')
-			keepList(sourceId, mode, settingsKey(sourceId), got.mangas);
+		if (p === 1 && opts.keep && mode !== 'filtered') keepList(sourceId, mode, settings, got.mangas);
 		pages = p;
 		more = got.hasNextPage && got.mangas.length > 0;
 		if (!more) break;
@@ -512,10 +514,15 @@ export function keptShelf(sourceId: string, mode: Mode, reveal: boolean): Search
 	return rows && asHits(sourceId, rows, reveal);
 }
 
-/** A previewed series' title, for the same wait. */
-export const keepSeriesTitle = (sourceId: string, id: string, title: string): void => {
-	if (!isNovelSource(sourceId)) keepTitle(sourceId, id, settingsKey(sourceId), title);
-};
+/**
+ * A previewed series' title, for the same wait: asked for before the source is,
+ * so it is kept under the settings the source answers with.
+ */
+export function titleKeeper(sourceId: string, id: string): (title: string) => void {
+	if (isNovelSource(sourceId)) return () => {};
+	const settings = settingsKey(sourceId);
+	return (title) => keepTitle(sourceId, id, settings, title);
+}
 export const keptSeriesTitle = (sourceId: string, id: string): string | null =>
 	isNovelSource(sourceId) ? null : keptTitle(sourceId, id, settingsKey(sourceId));
 

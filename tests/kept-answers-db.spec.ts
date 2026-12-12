@@ -25,6 +25,9 @@ const SOURCE = '100';
 let server: Server;
 /** What the fake engine lists next, by method. */
 let lists: Record<string, { url: string; title: string }[]> = {};
+/** Holds the fake engine's next answers until it settles; `asked` says one is held. */
+let hold: Promise<void> | null = null;
+let asked = () => {};
 
 const rows = () =>
 	getDb().prepare(`SELECT source_id, what FROM kept_answers ORDER BY rowid`).all() as {
@@ -48,7 +51,9 @@ beforeAll(async () => {
 	server = createServer((req, res) => {
 		let raw = '';
 		req.on('data', (c) => (raw += c));
-		req.on('end', () => {
+		req.on('end', async () => {
+			asked();
+			await hold;
 			const { method, page } = JSON.parse(raw || '{}') as { method: string; page?: number };
 			const mangas = (lists[method] ?? []).map((m) => ({
 				...m,
@@ -162,6 +167,33 @@ describe('a source’s kept lists', () => {
 		expect(titles('popular')).toBeNull();
 	});
 
+	it('are not kept for settings saved while the source was answering', async () => {
+		const pass = (value: string) => ({
+			key: 'pass',
+			editTextPreference: { title: 'P', summary: '', value, text: value }
+		});
+		keepPreferences(SOURCE, [pass('old')] as never);
+		let answer = () => {};
+		hold = new Promise((resolve) => (answer = resolve));
+		const reached = new Promise<void>((resolve) => (asked = resolve));
+		const keepOld = browse.titleKeeper(SOURCE, '100~abc');
+		const call = ask('popular');
+		await reached;
+		// SETTINGS' own save: the value, then everything kept of the source goes.
+		setPreference(SOURCE, 'pass', 'new');
+		browse.forgetSource(SOURCE);
+		answer();
+		hold = null;
+		expect((await call).hits).toHaveLength(2);
+		keepOld('Lantern Bay');
+		expect(titles('popular')).toBeNull();
+		expect(browse.keptSeriesTitle(SOURCE, '100~abc')).toBeNull();
+		// It was kept, under the settings it answers for.
+		setPreference(SOURCE, 'pass', 'old');
+		expect(titles('popular')).toEqual(['Lantern Bay', 'Paper Moths']);
+		expect(browse.keptSeriesTitle(SOURCE, '100~abc')).toBe('Lantern Bay');
+	});
+
 	it('go when the source is forgotten, and with its extension', async () => {
 		await ask('popular');
 		browse.forgetSource(SOURCE);
@@ -176,10 +208,10 @@ describe('a source’s kept lists', () => {
 
 describe('a previewed series’ kept title', () => {
 	it('is its own source’s, and never a novel plugin’s', () => {
-		browse.keepSeriesTitle(SOURCE, '100~abc', 'Lantern Bay');
+		browse.titleKeeper(SOURCE, '100~abc')('Lantern Bay');
 		expect(browse.keptSeriesTitle(SOURCE, '100~abc')).toBe('Lantern Bay');
 		expect(browse.keptSeriesTitle(SOURCE, '100~abd')).toBeNull();
-		browse.keepSeriesTitle('ln:x', 'ln:x~abc', 'A Novel');
+		browse.titleKeeper('ln:x', 'ln:x~abc')('A Novel');
 		expect(browse.keptSeriesTitle('ln:x', 'ln:x~abc')).toBeNull();
 	});
 });

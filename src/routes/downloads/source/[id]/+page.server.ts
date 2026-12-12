@@ -18,7 +18,7 @@ import {
 	entryKey
 } from '$lib/server/downloads';
 import { forgetRecord, recordView } from '$lib/server/browsing';
-import { browseSource, keepSeriesTitle, keptSeriesTitle } from '$lib/server/engine/browse';
+import { browseSource, keptSeriesTitle, titleKeeper } from '$lib/server/engine/browse';
 import { sourceMedium } from '$lib/server/engine/backend';
 import { addWatchingHidden } from '$lib/server/engine/source-flags';
 import { searchOrigin, seriesWithOrigin, sourceOrigin } from '$lib/library/origin';
@@ -75,7 +75,7 @@ export const load: PageServerLoad = async ({ params, cookies, url }) => {
 	// (doc/BROWSE.md, "While the engine starts"). Incognito keeps none.
 	const inTab = edition() === 'web';
 	const keptTitle = inTab ? keptSeriesTitle(sourceId, id) : null;
-	const keeps = inTab && !isIncognito(cookies);
+	const keep = inTab && !isIncognito(cookies) ? titleKeeper(sourceId, id) : null;
 	// A browsing record of it (doc/READING-ONLINE.md): what was watched, where it
 	// stopped, and when it goes. Rows are matched by their address at the source.
 	const record = recordView(key);
@@ -85,7 +85,7 @@ export const load: PageServerLoad = async ({ params, cookies, url }) => {
 	// as an unhandled one, which ends a start still under way (web/boot.js).
 	const asked = __WEB_EDITION__ && medium === 'text' ? Promise.resolve(null) : sourceManga(id);
 	const manga = asked.then((m) => {
-		if (m && keeps) keepSeriesTitle(sourceId, id, m.title);
+		if (m) keep?.(m.title);
 		return m && record
 			? {
 					...m,
