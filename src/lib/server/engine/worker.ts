@@ -35,6 +35,7 @@ import {
 	type SourceChapter
 } from './device.ts';
 import {
+	backoffMs,
 	failed,
 	isPaused,
 	nextUp,
@@ -894,9 +895,22 @@ export const phoneQueue = (): PhoneQueue | null => lastSaid;
 /**
  * The most chapters the app is handed at once: several nights of its queue,
  * and each carries its source's settings. The rest follow as those land, while
- * this library is open.
+ * this library is open. As many that FAILED are said beside them, which only
+ * wait for RETRY: counted with the rest, enough of them would keep it all back.
  */
 const HANDED = 200;
+
+/**
+ * What a round was refused and no row says: until when it isn't asked again,
+ * longer each time, as a chapter's own tries are. A round comes every few seconds.
+ */
+const holds = new Map<string, { tries: number; until: number }>();
+const held = (key: string, now: number): boolean => (holds.get(key)?.until ?? 0) > now;
+function hold(key: string, e: unknown, now: number): void {
+	const tries = (holds.get(key)?.tries ?? 0) + 1;
+	const why = e instanceof EngineError ? e.failure : 'source';
+	holds.set(key, { tries, until: now + backoffMs(tries, why) });
+}
 
 /**
  * Which extension, and which of its settings, a source is asked with now: a
@@ -996,9 +1010,18 @@ const PHONE_FAILURE = {
  * tries included. Nothing depends on having been here: a chapter that finished
  * with this library closed is found the same way, and an answer that comes twice
  * changes nothing.
+ *
+ * Handing one over can ask its source, so one that can't be is this side's to
+ * hold back: it spends its tries here, waits its time between them, and once
+ * FAILED waits for RETRY.
  */
 export async function phoneRound(d: Deps, phone: PhoneBridge): Promise<string[]> {
-	const rows = queueOf(SOURCE_KINDS.mihon, d.db).slice(0, HANDED);
+	const all = queueOf(SOURCE_KINDS.mihon, d.db);
+	const some = new Set([
+		...all.filter((r) => r.state !== 'failed').slice(0, HANDED),
+		...all.filter((r) => r.state === 'failed').slice(0, HANDED)
+	]);
+	const rows = all.filter((r) => some.has(r));
 	const order = rows.map((r) => r.entryId);
 	const say = async (add: unknown[], asks = '') =>
 		JSON.parse(await phone.call('queue', JSON.stringify({ order, add }), asks)) as PhoneState;
@@ -1017,10 +1040,14 @@ export async function phoneRound(d: Deps, phone: PhoneBridge): Promise<string[]>
 	if (old.length > 0) {
 		const add: Awaited<ReturnType<typeof handOver>>[] = [];
 		for (const i of old) {
+			const key = `stamp ${i.id} ${stamps.get(sourceOf.get(i.id) ?? '')}`;
+			if (held(key, d.now())) continue;
 			try {
 				add.push(await handOver(i.id, d));
-			} catch {
+				holds.delete(key);
+			} catch (e) {
 				// The source can't be asked now: the app goes on with the call it has.
+				hold(key, e, d.now());
 			}
 		}
 		if (add.length > 0) state = await say(add);
@@ -1045,7 +1072,13 @@ export async function phoneRound(d: Deps, phone: PhoneBridge): Promise<string[]>
 			unknown.delete(id);
 		}
 		const add: Awaited<ReturnType<typeof handOver>>[] = [];
+		// As it is now: the ones before it took time, and a press may have come. One
+		// the app lost midway still says it is downloading.
+		const ready = d.db.prepare(
+			`SELECT 1 FROM download_queue WHERE entry_id = ? AND state != 'failed' AND next_at <= ?`
+		);
 		for (const id of unknown) {
+			if (!ready.get(id, d.now())) continue;
 			try {
 				add.push(await handOver(id, d));
 			} catch (e) {
@@ -1092,26 +1125,36 @@ export async function phoneRound(d: Deps, phone: PhoneBridge): Promise<string[]>
 			)
 		)
 	};
-	await sendMissing(state, d, phone);
+	await sendMissing(state, sourceOf, d, phone);
 	return landed;
 }
 
 /** The engine lost an extension the app is waiting for: only this library has its APK. */
-async function sendMissing(state: PhoneState, d: Deps, phone: PhoneBridge): Promise<void> {
-	const handles = new Set<string>();
+async function sendMissing(
+	state: PhoneState,
+	sourceOf: Map<number, string>,
+	d: Deps,
+	phone: PhoneBridge
+): Promise<void> {
+	const asked = new Set<string>();
+	let sent = false;
 	for (const i of state.items) {
 		if (i.reason !== 'apk') continue;
+		const ext = extensionFor(sourceOf.get(i.id) ?? '', d.db);
+		if (!ext || asked.has(ext.handle)) continue;
+		asked.add(ext.handle);
+		const key = `apk ${ext.handle}`;
+		if (held(key, d.now())) continue;
 		try {
-			const { ext } = await atSource(i.id, d);
-			if (handles.has(ext.handle)) continue;
-			handles.add(ext.handle);
 			await load(await ext.apk());
+			holds.delete(key);
+			sent = true;
 		} catch (e) {
+			hold(key, e, d.now());
 			console.warn(`tsundoku: an extension could not be sent again: ${(e as Error).message}`);
-			return;
 		}
 	}
-	if (handles.size > 0) await phone.call('queue-control', 'ready', '');
+	if (sent) await phone.call('queue-control', 'ready', '');
 }
 
 /** The rounds, one at a time; null until `startPhone`. */

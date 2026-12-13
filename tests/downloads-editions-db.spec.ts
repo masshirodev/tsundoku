@@ -84,6 +84,9 @@ let reply: (n: number) => Promise<{ status?: number; body: Buffer }>;
 let marks: (string | undefined)[] = [];
 /** The APKs the engine was sent, base64. */
 let sent: string[] = [];
+/** Every call the engine was asked for, by method, and what it answers instead when it is broken. */
+let asks: string[] = [];
+let broken: string | null = null;
 
 beforeAll(async () => {
 	server = createServer((req, res) => {
@@ -99,6 +102,8 @@ beforeAll(async () => {
 			const b = JSON.parse(raw || '{}') as { method?: string };
 			const json = (v: unknown) =>
 				res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(v));
+			asks.push(b.method ?? '');
+			if (broken !== null) return void res.writeHead(500).end(broken);
 			if (b.method === 'getDetailsManga') return json({ url: '/m/a', title: 'A Strip' });
 			if (b.method === 'getChapterList')
 				return json(
@@ -229,6 +234,8 @@ beforeEach(() => {
 	written = [];
 	marks = [];
 	sent = [];
+	asks = [];
+	broken = null;
 	pages = 3;
 	chapters = [3, 2, 1];
 	reply = async (n) => ({ body: page(n) });
@@ -808,6 +815,187 @@ describe('on the phone, where the app downloads', () => {
 		app.items = [];
 		await round(app);
 		expect(app.items.map((i) => i.id)).toEqual([idOf(1)]);
+	});
+
+	describe('a chapter that can’t be handed over', () => {
+		let now = tab.now();
+		const roundAt = (app: ReturnType<typeof theApp>, after = 0) => {
+			now += after;
+			return worker.phoneRound({ ...tab, now: () => now }, app.bridge);
+		};
+		beforeEach(() => void (now = tab.now()));
+
+		it('its source no longer lists: asked for once, FAILED, and again at RETRY alone', async () => {
+			const app = theApp();
+			chapters = [3, 2];
+			queue.enqueue([idOf(1)]);
+			await roundAt(app);
+			const once = asks.length;
+			expect(once).toBeGreaterThan(0);
+			for (let i = 0; i < 7; i++) await roundAt(app, 60_000);
+			expect(asks).toHaveLength(once);
+			expect(row(1)).toMatchObject({ state: 'failed', tries: 1, failure: 'not-at-source' });
+			queue.retry([idOf(1)]);
+			await roundAt(app);
+			expect(asks).toHaveLength(once * 2);
+			await roundAt(app);
+			expect(asks).toHaveLength(once * 2);
+		});
+
+		it('its engine answers with an error: three tries, each after its wait, then none', async () => {
+			const app = theApp();
+			broken = 'it broke';
+			queue.enqueue([idOf(1)]);
+			await roundAt(app);
+			expect(row(1)).toMatchObject({ state: 'queued', tries: 1, nextAt: now + 15_000 });
+			let n = asks.length;
+			await roundAt(app, 14_999);
+			expect(asks).toHaveLength(n);
+			expect(row(1)).toMatchObject({ tries: 1 });
+			await roundAt(app, 1);
+			expect(asks.length).toBeGreaterThan(n);
+			expect(row(1)).toMatchObject({ state: 'queued', tries: 2, nextAt: now + 30_000 });
+			n = asks.length;
+			await roundAt(app, 29_999);
+			expect(asks).toHaveLength(n);
+			await roundAt(app, 1);
+			expect(row(1)).toMatchObject({ state: 'failed', tries: 3 });
+			n = asks.length;
+			for (let i = 0; i < 3; i++) await roundAt(app, 3_600_000);
+			expect(asks).toHaveLength(n);
+			expect(row(1)).toMatchObject({ state: 'failed', tries: 3 });
+		});
+
+		it('there is no engine: no second ask for 30 s, and no try', async () => {
+			const app = theApp();
+			let met = 0;
+			const gone = createServer((req) => {
+				met++;
+				req.socket.destroy();
+			});
+			await new Promise<void>((ok) => gone.listen(0, '127.0.0.1', ok));
+			const was = process.env.ENGINE_URL;
+			process.env.ENGINE_URL = `http://127.0.0.1:${(gone.address() as AddressInfo).port}`;
+			try {
+				queue.enqueue([idOf(1)]);
+				await roundAt(app);
+				const once = met;
+				expect(once).toBeGreaterThan(0);
+				expect(row(1)).toMatchObject({ state: 'queued', tries: 0, failure: 'down' });
+				await roundAt(app, 29_999);
+				expect(met).toBe(once);
+				await roundAt(app, 1);
+				expect(met).toBeGreaterThan(once);
+			} finally {
+				process.env.ENGINE_URL = was;
+				await new Promise((ok) => gone.close(ok));
+			}
+			await roundAt(app, 30_000);
+			expect(app.items.map((i) => i.id)).toEqual([idOf(1)]);
+		});
+
+		it('is FAILED, behind a long queue, and its file is there: found, and nothing asked', async () => {
+			const app = theApp();
+			const urls = Array.from({ length: 200 }, (_, i) => `/m/c/${i + 1}`);
+			const many = addSeries(`mihon:${SOURCE}:/m/c`, 'A Long One', urls);
+			queue.enqueue([idOf(1)]);
+			await roundAt(app);
+			queue.enqueue(urls.map((_, i) => idOf(i + 1, many)));
+			db.prepare(`UPDATE download_queue SET next_at = ? WHERE series_id = ?`).run(now + 1, many);
+			queue.toTheTop(many);
+			app.land(idOf(1));
+			queue.failed(idOf(1), 'not-at-source', '', now, db);
+			const n = asks.length;
+			const landed = await roundAt(app);
+			expect(landed).toHaveLength(1);
+			expect(asks).toHaveLength(n);
+			worker.nameWritten(tab, true);
+			expect(await attachWritten(library, landed)).toEqual([]);
+			expect(entryOf(1).available).toBe(1);
+		});
+
+		it('the app refuses its name: handed over once, and again at RETRY alone', async () => {
+			const app = theApp();
+			const call = app.bridge.call;
+			let offered = 0;
+			app.bridge.call = async (op, ...args) => {
+				if (op !== 'queue') return call(op, ...args);
+				const said = JSON.parse(args[0]) as { order: number[]; add: unknown[] };
+				offered += said.add.length;
+				return call(op, JSON.stringify({ ...said, add: [] }), ...args.slice(1));
+			};
+			queue.enqueue([idOf(1)]);
+			for (let i = 0; i < 4; i++) await roundAt(app, 60_000);
+			expect(offered).toBe(1);
+			expect(row(1)).toMatchObject({ state: 'failed', tries: 1 });
+			queue.retry([idOf(1)]);
+			await roundAt(app);
+			expect(offered).toBe(2);
+		});
+
+		it('cancelled while the one before it was asked for: not handed over', async () => {
+			const app = theApp();
+			queue.enqueue([idOf(1), idOf(2)]);
+			const call = app.bridge.call;
+			app.bridge.call = async (op, ...args) => {
+				const answer = await call(op, ...args);
+				queue.dequeue([idOf(2)]);
+				return answer;
+			};
+			await roundAt(app);
+			expect(app.items.map((i) => i.id)).toEqual([idOf(1)]);
+		});
+
+		it('two hundred that FAILED keep none of the rest back', async () => {
+			const app = theApp();
+			const urls = Array.from({ length: 202 }, (_, i) => `/m/c/${i + 1}`);
+			const many = addSeries(`mihon:${SOURCE}:/m/c`, 'A Long One', urls);
+			const ids = urls.map((_, i) => idOf(i + 1, many));
+			queue.enqueue([...ids, idOf(1)]);
+			for (const id of ids) queue.failed(id, 'not-at-source', '', now, db);
+			await roundAt(app);
+			expect(app.items.map((i) => i.id)).toEqual([idOf(1)]);
+		});
+
+		it('was handed over before an update, and the source can’t say it now: not asked each round', async () => {
+			const app = theApp();
+			queue.enqueue([idOf(1)]);
+			await roundAt(app);
+			db.prepare(`DELETE FROM engine_chapters WHERE entry_id = ?`).run(idOf(1));
+			chapters = [3, 2];
+			const updated = 'e'.repeat(64);
+			db.prepare(`UPDATE engine_extensions SET handle = ?`).run(updated);
+			try {
+				await roundAt(app);
+				const once = asks.length;
+				for (let i = 0; i < 4; i++) await roundAt(app, 3_000);
+				expect(asks).toHaveLength(once);
+				// The app goes on with the call it has.
+				expect(row(1)).toMatchObject({ state: 'queued', tries: 0 });
+				chapters = [3, 2, 1];
+				await roundAt(app, 15_000);
+				expect(asks.length).toBeGreaterThan(once);
+				expect(JSON.parse(Buffer.from(app.items[0].body, 'base64').toString()).extensionId).toBe(
+					updated
+				);
+			} finally {
+				db.prepare(`UPDATE engine_extensions SET handle = ?`).run('b'.repeat(64));
+			}
+		});
+
+		it('its extension can’t be sent to the app’s engine: tried again after a wait', async () => {
+			const app = theApp();
+			queue.enqueue([idOf(1)]);
+			await roundAt(app);
+			app.items[0].reason = 'apk';
+			broken = 'it broke';
+			asks = [];
+			for (let i = 0; i < 4; i++) await roundAt(app, 3_000);
+			expect(asks).toEqual(['extensionInfo']);
+			broken = null;
+			await roundAt(app, 15_000);
+			expect(app.items[0].reason).toBeNull();
+		});
 	});
 
 	it('an app that does not answer leaves every row as it was', async () => {
