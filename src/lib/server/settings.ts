@@ -51,7 +51,9 @@ const DEFAULTS = {
 	// The last library file saved (doc/LIBRARY-FILE.md, "What is remembered"):
 	// JSON, or ''. It says how many hidden series went in, so it reaches a page
 	// only through `lastSaved` (library-file/record.ts).
-	library_file_saved: ''
+	library_file_saved: '',
+	// Whether to remind about it (library-file/remind.ts): JSON, or ''.
+	library_file_reminder: ''
 } as const;
 export type SettingKey = keyof typeof DEFAULTS;
 

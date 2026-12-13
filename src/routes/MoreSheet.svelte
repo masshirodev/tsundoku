@@ -34,6 +34,8 @@
 		type AppServer
 	} from '$lib/app/servers';
 	import { tv } from '$lib/device.svelte';
+	import ReminderRow from '$lib/components/library-file/ReminderRow.svelte';
+	import type { Reminder } from '$lib/library-file/reminder';
 
 	/**
 	 * MORE (doc/SETTINGS.md, "Getting there"): the desktop sidebar's foot as a
@@ -46,7 +48,8 @@
 		start = null,
 		lastImport = null,
 		initial = 'more',
-		onselect = null
+		onselect = null,
+		reminder = null
 	}: {
 		open: boolean;
 		/**
@@ -67,6 +70,8 @@
 		 * the bar hides its own SELECT.
 		 */
 		onselect?: (() => void) | null;
+		/** The reminder to save the library, where it can be lost: MORE's first row (doc/LIBRARY-FILE.md). */
+		reminder?: Reminder | null;
 	} = $props();
 
 	/** 2 NOV, in the device's language. */
@@ -407,6 +412,7 @@
 				onclick={onclose}>✕</button
 			>
 		</div>
+		{#if reminder}<ReminderRow {reminder} sheet />{/if}
 		{#if onselect}
 			<button
 				type="button"

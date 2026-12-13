@@ -34,9 +34,23 @@ describe('the browser’s name', () => {
 	});
 });
 
+const NEVER = 'NEVER SAVED TO A FILE';
+
 describe('what SETTINGS says', () => {
+	it('CLEARED BY ends with whether it was saved to a file, in all three answers', () => {
+		for (const [persisted, asked] of [
+			[true, true],
+			[false, false],
+			[false, true]
+		])
+			for (const saved of [NEVER, 'SAVED 3 DEC'])
+				expect(
+					keepLines({ persisted, asked, browser: 'CHROME' }, 'THIS DESKTOP', saved).cleared.meta
+				).toBe(`NOTHING IS UPLOADED · NO OTHER COPY · ${saved}`);
+	});
+
 	it('kept: no band, and only clearing the site’s data removes it', () => {
-		const l = keepLines({ persisted: true, asked: true, browser: 'FIREFOX' }, 'THIS TABLET');
+		const l = keepLines({ persisted: true, asked: true, browser: 'FIREFOX' }, 'THIS TABLET', NEVER);
 		expect(l.band).toBeNull();
 		expect(l.kept).toEqual({
 			name: 'In this browser, on this tablet',
@@ -47,7 +61,11 @@ describe('what SETTINGS says', () => {
 	});
 
 	it('never asked: no band (asking waits for the first series), and ASK', () => {
-		const l = keepLines({ persisted: false, asked: false, browser: 'CHROME' }, 'THIS COMPUTER');
+		const l = keepLines(
+			{ persisted: false, asked: false, browser: 'CHROME' },
+			'THIS COMPUTER',
+			NEVER
+		);
 		expect(l.band).toBeNull();
 		expect(l.kept.meta).toBe('NOT KEPT FOR SURE · NOT ASKED YET');
 		expect(l.kept.ask).toBe('ASK');
@@ -55,7 +73,7 @@ describe('what SETTINGS says', () => {
 	});
 
 	it('asked and refused: the standing band, naming the browser, and ASK AGAIN', () => {
-		const l = keepLines({ persisted: false, asked: true, browser: 'FIREFOX' }, 'THIS PHONE');
+		const l = keepLines({ persisted: false, asked: true, browser: 'FIREFOX' }, 'THIS PHONE', NEVER);
 		expect(l.band?.title).toBe('○ THIS BROWSER CAN CLEAR THE LIBRARY');
 		expect(l.band?.detail).toMatch(/^FIREFOX WAS ASKED TO KEEP IT AND SAID NO\./);
 		expect(l.band?.detail).toMatch(/THIS BROWSER HOLDS THE ONLY COPY\.$/);
@@ -67,7 +85,7 @@ describe('what SETTINGS says', () => {
 	});
 
 	it('an unknown browser is “the browser”, never a blank', () => {
-		const l = keepLines({ persisted: false, asked: true, browser: null }, 'THIS TABLET');
+		const l = keepLines({ persisted: false, asked: true, browser: null }, 'THIS TABLET', NEVER);
 		expect(l.band?.detail).toMatch(/^IT WAS ASKED/);
 		expect(l.kept.meta).toBe('NOT KEPT FOR SURE · THE BROWSER SAID NO');
 	});

@@ -63,6 +63,7 @@ export const SETTINGS_OUT: Record<string, string> = {
 	reveal_key: 'a secret',
 	downloads_paused_at: 'this install’s own queue',
 	library_file_saved: 'about this install’s own files, and it tells of hidden series',
+	library_file_reminder: 'this install’s own reminder',
 	start_skipped: 'this install’s own first steps',
 	link_pass_until: 'bookkeeping',
 	ranobe_pass_at: 'bookkeeping'

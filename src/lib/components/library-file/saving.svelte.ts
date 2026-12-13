@@ -2,6 +2,7 @@ import { madeShare } from '$lib/library-file/estimate';
 import { filenameFrom } from '$lib/web/download';
 import type { Progress } from '$lib/server/library-file/saves';
 import type { End, Out } from './out';
+import { readReminder } from './remind.svelte';
 
 /**
  * One save, from the press to the file (doc/LIBRARY-FILE.md, "Following a
@@ -214,7 +215,9 @@ export class LibrarySaving {
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({ name, bytes }),
 			keepalive: KEEPALIVE
-		}).catch(() => {});
+		})
+			.then(readReminder)
+			.catch(() => {});
 	}
 
 	#follow(now: Job, choices: Choices, since: number): void {

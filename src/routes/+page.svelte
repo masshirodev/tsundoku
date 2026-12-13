@@ -2236,6 +2236,7 @@
 			: null}
 		queued={data.queue?.queued ?? null}
 		lastImport={data.lastImportAt}
+		reminder={data.reminder}
 		start={data.start && !data.start.finished
 			? __WEB_EDITION__ && data.start.web
 				? // The web edition counts its own files, part one (doc/ONBOARDING.md).

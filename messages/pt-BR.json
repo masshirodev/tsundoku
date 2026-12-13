@@ -2414,5 +2414,31 @@
 	"help_backups_file_para_3": "Uma biblioteca levada por um arquivo salvo enquanto elas não estavam à mostra também perde o que foi definido nas fontes sobre ocultar: HIDDEN SOURCE e ADDED HIDDEN são definidos de novo lá.",
 	"save_how_label": "Ajuda: um arquivo da biblioteca",
 	"save_hidden_why_short": "REVELAR ATIVO",
-	"save_file_left": "PARTE DO ARQUIVO PODE TER FICADO LÁ · APAGUE"
+	"save_file_left": "PARTE DO ARQUIVO PODE TER FICADO LÁ · APAGUE",
+	"remind_series_days": "{series}, {days}",
+	"remind_days": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} DIA",
+				"countPlural=*": "{n} DIAS"
+			}
+		}
+	],
+	"remind_reads": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} LEITURA DESDE ENTÃO",
+				"countPlural=*": "{n} LEITURAS DESDE ENTÃO"
+			}
+		}
+	],
+	"remind_put_away": "Agora não, por 30 dias",
+	"remind_stop": "PARAR DE LEMBRAR",
+	"remind_again": "ME LEMBRAR",
+	"keep_never_saved": "NUNCA SALVA EM UM ARQUIVO",
+	"keep_saved": "SALVA EM {when}"
 }

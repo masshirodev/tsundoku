@@ -19,7 +19,7 @@ import { openLibraryFile } from '../src/lib/library-file/read.ts';
 import { climb } from '../src/lib/server/db.ts';
 import { pictureBytes, sampleLibrary } from '../src/lib/server/library-file/sample.ts';
 import { stamp } from '../src/lib/backup/retention.ts';
-import { expect, test } from './fixtures';
+import { expect, test, waitsForHydration } from './fixtures';
 import { revealOn } from './helpers/reveal';
 
 // In order and in one worker, but a red hides none after it: the next starts on a world of its own.
@@ -165,6 +165,50 @@ async function fits(page: Page) {
 
 test.describe('the seed’s library', () => {
 	test.use({ baseURL: main.base });
+
+	// First, while it was never saved: more than 20 series, and no row anywhere.
+	test('a computer’s library is never reminded about, at any width nor on its TV', async ({
+		page,
+		browser
+	}) => {
+		const none = async (on: Page, width: number) => {
+			await on.goto('/');
+			const wide =
+				width >= 1024 && (await on.evaluate(() => matchMedia('(pointer: fine)').matches));
+			if (!wide) await on.getByRole('button', { name: 'MORE', exact: true }).click();
+			await expect(
+				on.locator(
+					wide ? '.side-foot a[href="/import/log"]' : '[role="dialog"] a[href="/import/log"]'
+				)
+			).toBeVisible();
+			await expect(on.locator('[data-remind]')).toHaveCount(0);
+		};
+		for (const [width, height] of [
+			[1440, 900],
+			[800, 1280],
+			[1280, 800],
+			[412, 915],
+			[360, 780]
+		]) {
+			await page.setViewportSize({ width, height });
+			await none(page, width);
+		}
+		const context = await browser.newContext({
+			baseURL: main.base,
+			userAgent: 'Mozilla/5.0 TsundokuTV/1.0',
+			storageState: test.info().project.use.storageState,
+			viewport: { width: 960, height: 540 }
+		});
+		// A page of its own making waits for nothing unless told to.
+		await none(waitsForHydration(await context.newPage()), 960);
+		await context.close();
+		expect(
+			(await page.request.post('/api/library-file/reminder', { data: { act: 'stop' } })).status()
+		).toBe(404);
+		await page.goto('/settings');
+		await expect(saveRow(page)).toContainText('NEVER SAVED');
+		await expect(saveRow(page)).not.toContainText(/REMIND/);
+	});
 
 	test('SETTINGS’ row, the screen, the file on disk, and the row after it', async ({ page }) => {
 		await page.goto('/settings');

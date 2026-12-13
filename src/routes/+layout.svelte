@@ -49,6 +49,8 @@
 	import FolderRow from '$lib/components/web/FolderRow.svelte';
 	import CloudLayer from '$lib/components/web/CloudLayer.svelte';
 	import CloudRow from '$lib/components/web/CloudRow.svelte';
+	import ReminderRow from '$lib/components/library-file/ReminderRow.svelte';
+	import { readOwedReminder } from '$lib/components/library-file/remind.svelte';
 	import { refreshFolder } from '$lib/web/folder-state.svelte';
 	import { saveThroughServer } from '$lib/web/download';
 	import { refreshInBackground } from '$lib/refresh';
@@ -390,6 +392,7 @@
 		trail.load();
 		trail.follow(page.url.pathname);
 		waiting.end();
+		readOwedReminder();
 		// Something reached the workstation: a failed save tries again.
 		saves.nudge();
 	});
@@ -620,6 +623,10 @@
 						<button type="submit">{m.nav_rescan()}</button>
 						{#if rescanShown}<div class="rescan-note" role="status">{rescanShown}</div>{/if}
 					</form>
+					{#if data.reminder}
+						<!-- The reminder to save the library (doc/LIBRARY-FILE.md), where it can be lost. -->
+						<div><ReminderRow reminder={data.reminder} /></div>
+					{/if}
 					<!-- IMPORT LOG: live, counting a running
 					     import or scan in accent. -->
 					<a

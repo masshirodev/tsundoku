@@ -192,7 +192,10 @@ the folded books. Counts follow reveal.
 last did ([`LIBRARY-FILE.md`](LIBRARY-FILE.md), "The rows"). Its screen is
 `/settings/save`. It comes after BOOKS OPEN IN, and in the web edition under KEPT
 and CLEARED BY. Drawn by the page (`SaveRow.svelte`), as IMPORT A BACKUP is, with
-nothing to press on a TV or in a computer's page inside the phone app.
+nothing to press on a TV or in a computer's page inside the phone app. In the web
+edition and on THIS PHONE its scope cell has STOP REMINDING, or REMIND ME once
+stopped ([`LIBRARY-FILE.md`](LIBRARY-FILE.md), "The reminder"), and CLEARED BY ends
+with whether the library was ever saved.
 
 **IMPORT A BACKUP** ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md)) is the way in for a later
 import: _Mihon, Aniyomi or LNReader_, when the last one came in

@@ -2414,5 +2414,31 @@
 	"help_backups_file_para_3": "A library moved with a file saved while they were not shown also loses what was set on its sources about hiding: HIDDEN SOURCE and ADDED HIDDEN are set again there.",
 	"save_how_label": "Help: a library file",
 	"save_hidden_why_short": "REVEAL IS ON",
-	"save_file_left": "PART OF THE FILE MAY STILL BE THERE · DELETE IT"
+	"save_file_left": "PART OF THE FILE MAY STILL BE THERE · DELETE IT",
+	"remind_series_days": "{series}, {days}",
+	"remind_days": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} DAY",
+				"countPlural=*": "{n} DAYS"
+			}
+		}
+	],
+	"remind_reads": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} READ SINCE",
+				"countPlural=*": "{n} READS SINCE"
+			}
+		}
+	],
+	"remind_put_away": "Not now, for 30 days",
+	"remind_stop": "STOP REMINDING",
+	"remind_again": "REMIND ME",
+	"keep_never_saved": "NEVER SAVED TO A FILE",
+	"keep_saved": "SAVED {when}"
 }

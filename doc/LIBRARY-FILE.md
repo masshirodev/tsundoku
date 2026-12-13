@@ -327,6 +327,40 @@ the file is the rest of the cost. The largest a tab’s own server made whole he
 (`web/tests/library-save.e2e.ts`). No
 phone was measured.
 
+## The reminder
+
+Where one press can lose the whole library, a browser's and THIS PHONE's, a row in
+the sidebar's foot says so: **SAVE THIS LIBRARY** over `NEVER SAVED · 212 SERIES, 14
+DAYS` or `LAST SAVED 3 OCT · 1,204 READS SINCE`, above IMPORT LOG, and first in MORE
+on a phone or a tablet (boards C8, C8b, P4). It is a link to the screen with ✕
+beside it, two focus stops. Never a band, a sheet or accent. `reminder()`
+(`src/lib/library-file/reminder.ts`) is the whole rule, with the clock given:
+
+| Rule          |                                                                                                |
+| ------------- | ---------------------------------------------------------------------------------------------- |
+| It shows      | never saved, from 20 series or 7 days; or the last file is 30 days old and 500 were read since |
+| It goes       | once saved; with ✕, for 30 days; with STOP REMINDING in SETTINGS' SAVE row, for good           |
+| It comes back | REMIND ME, in STOP's place; at once, if it is due, whatever ✕ said                             |
+| Never         | on a self-hosted computer, on a TV, or for a library with no series that shows                 |
+
+- **Every count is of what shows with reveal off, whatever reveal is**, so it is the
+  same row with the same words either way.
+- **The library's age** is that of its oldest series by `indexed_at`, written when a
+  series is first stored and never again. `added_at` is the source's date and
+  `arrived_at` moves with each chapter.
+- **A read** is a chapter or an episode with a `finish` or a `mark_read` after the
+  last file, once however often. An import writes the dates it was given, so what was
+  read before doesn't count.
+- ✕ and STOP are the library's, one key of `settings` (`library_file_reminder`).
+  Saving clears ✕ and leaves STOP. STOP REMINDING is drawn while the library was
+  never saved or the reminder is due; just saved, there is nothing to stop.
+- **Every screen's load asks it**, so nothing is counted that the answer doesn't hang
+  on, and nothing at all on a computer's. At 7,000 series with 24,500 read since the
+  last file: 24 ms.
+
+In the web edition SETTINGS' CLEARED BY ends with `NEVER SAVED TO A FILE` or `SAVED 3
+DEC`. On THIS PHONE that row and KEPT still speak of a browser ([`PARITY.md`](PARITY.md)).
+
 ## Opening
 
 Nothing in the app reads a file yet: there is no route that takes one.
@@ -440,6 +474,9 @@ its size isn't in it.
   on disk, at each drawn width in both themes, and the same comparison drawn.
 - `web/tests/library-save.e2e.ts`: a tab's download, CANCEL ending the worker's
   work, a takeover, and THIS PHONE with the app stood in for.
+- `tests/library-reminder.spec.ts`: the reminder's rules, each at its edge and one
+  past it, and its facts of a library with hidden series.
+- `web/tests/library-reminder.e2e.ts`: its row at each width, ✕, STOP and back.
 - `LibrarySaveTest.kt`: the app's half, but for the sheet, which is a person's.
 - `web/tests/library-file.e2e.ts`: a library made in a tab and read by Node, the
   reader in a worker of Chromium and Firefox given Node's file, and the same

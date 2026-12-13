@@ -17,6 +17,9 @@ import { ranobeQueueCount } from '$lib/server/ranobe-review';
 import { isTsundokuApp } from '$lib/settings/catalog';
 import { scanWaitsLine } from '$lib/server/import';
 import { highlightCount } from '$lib/server/highlights';
+import { edition } from '$lib/server/edition';
+import { tvAsks } from '$lib/server/library-file/view';
+import { reminderNow } from '$lib/server/library-file/remind';
 
 export const load: LayoutServerLoad = async ({ cookies, locals, depends, request }) => {
 	const reveal = isRevealed(cookies);
@@ -41,7 +44,8 @@ export const load: LayoutServerLoad = async ({ cookies, locals, depends, request
 			highlights: 0,
 			lastScanMs: null,
 			computer: null,
-			scanWaits: null
+			scanWaits: null,
+			reminder: null
 		};
 	depends('tsundoku:scan');
 	const scan = currentScan();
@@ -85,6 +89,10 @@ export const load: LayoutServerLoad = async ({ cookies, locals, depends, request
 	// HISTORY, with the count, absent at zero. A hidden series' are not
 	// counted without reveal, deleted series' included (the stored flag).
 	const highlights = highlightCount(reveal);
+	// The reminder to save, where the library can be lost (doc/LIBRARY-FILE.md, "The
+	// reminder"): the same with reveal on as off. Nothing is asked on a computer's.
+	depends('tsundoku:reminder');
+	const reminder = reminderNow(edition(), tvAsks(request));
 	// The app's name for this computer: what /pair/tv calls it, said
 	// to the app's bridge by the layout so a server paired before the list
 	// existed gets its name too. Only the app is told, on a TV or a phone:
@@ -109,6 +117,7 @@ export const load: LayoutServerLoad = async ({ cookies, locals, depends, request
 		start,
 		toLink,
 		highlights,
+		reminder,
 		// RESCAN's question says roughly how long the last scan took.
 		lastScanMs: lastScanTook(),
 		computer,

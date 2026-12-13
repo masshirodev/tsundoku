@@ -3,6 +3,7 @@
 	import { num } from '$lib/i18n/format';
 	import type { Edition } from '$lib/library/start';
 	import { line, series, size, uninstalling, when } from '$lib/components/library-file/words';
+	import { answerReminder } from '$lib/components/library-file/remind.svelte';
 	import { m } from '$lib/paraglide/messages';
 	import type { SaveRow } from '$lib/server/library-file/view';
 	import LibraryRow from './LibraryRow.svelte';
@@ -16,12 +17,15 @@
 	let {
 		row,
 		edition,
+		reminding,
 		dim,
 		how,
 		onhow
 	}: {
 		row: SaveRow;
 		edition: Edition;
+		/** What can be said of the reminder: STOP, or the way back; null says nothing. */
+		reminding: 'stop' | 'again' | null;
 		/** The server is out of reach. */
 		dim: boolean;
 		/** HOW ?'s sheet is open. */
@@ -75,6 +79,11 @@
 {/snippet}
 {#snippet scope()}
 	<span>{here ? m.save_row_scope() : m.save_row_scope_all()}</span>
+	{#if here && reminding}
+		<button type="button" class="quiet" onclick={() => answerReminder(reminding)}
+			>{reminding === 'stop' ? m.remind_stop() : m.remind_again()}</button
+		>
+	{/if}
 {/snippet}
 
 <LibraryRow
@@ -103,6 +112,10 @@
 	}
 	.rv {
 		color: var(--reveal);
+	}
+	button.quiet {
+		color: var(--text-2);
+		letter-spacing: inherit;
 	}
 	button {
 		padding: 0;

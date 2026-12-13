@@ -1,6 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { tvAsks } from '$lib/server/library-file/view';
+import { savedNow } from '$lib/server/library-file/remind';
 import { keepSaved } from '$lib/server/library-file/record';
 import { progressOf, SAVE_ID, stop, taken } from '$lib/server/library-file/saves';
 import { isRevealed } from '$lib/server/prefs';
@@ -44,6 +45,9 @@ export const POST: RequestHandler = async ({ request, params }) => {
 	} | null;
 	if (typeof body?.name !== 'string' || typeof body.bytes !== 'number') error(400, 'not a file');
 	const made = taken(params.id, body.bytes);
-	if (made) keepSaved(made, body.name, Date.now());
+	if (made) {
+		keepSaved(made, body.name, Date.now());
+		savedNow();
+	}
 	return new Response(null, { status: 204, headers: QUIET });
 };

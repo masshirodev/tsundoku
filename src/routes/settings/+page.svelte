@@ -86,6 +86,7 @@
 	import ServerRows from './ServerRows.svelte';
 	import NightlyRow from './NightlyRow.svelte';
 	import SaveRow from './SaveRow.svelte';
+	import { when as savedWhen } from '$lib/components/library-file/words';
 	import NotReadSheet from '$lib/components/web/NotReadSheet.svelte';
 	import OpenFolder from '$lib/components/web/OpenFolder.svelte';
 	import CloudStart from '$lib/components/web/CloudStart.svelte';
@@ -475,7 +476,17 @@
 	 * library is a file on the computer, so none of this is drawn there.
 	 */
 	let keep = $state<KeepState | null>(null);
-	const storeLines = $derived(keep ? keepLines(keep, devName) : null);
+	const storeLines = $derived(
+		keep
+			? keepLines(
+					keep,
+					devName,
+					data.save.last
+						? m.keep_saved({ when: savedWhen(data.save.last.at) })
+						: m.keep_never_saved()
+				)
+			: null
+	);
 	if (__WEB_EDITION__) onMount(() => void readKeep().then((k) => (keep = k)));
 	async function askAgain() {
 		keep = await askToKeep();
@@ -1113,6 +1124,7 @@
 								<SaveRow
 									row={data.save}
 									edition={data.edition}
+									reminding={data.reminding}
 									dim={off}
 									how={helpAt?.part === 'library-file'}
 									onhow={() => (helpAt = { topic: 'backups', part: 'library-file' })}
