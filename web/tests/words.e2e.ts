@@ -178,8 +178,11 @@ async function selectAWord(page: Page): Promise<string> {
 		} finally {
 			await page.mouse.up();
 		}
+		// A selection still up from the press before makes this one a tap, which clears it.
+		await expect(page.getByRole('toolbar', { name: 'Selection' })).toBeVisible({
+			timeout: 2_000
+		});
 	}).toPass({ timeout: 30_000 });
-	await expect(page.getByRole('toolbar', { name: 'Selection' })).toBeVisible();
 	return at!.word;
 }
 const onTheBar = (page: Page, name: string) =>
