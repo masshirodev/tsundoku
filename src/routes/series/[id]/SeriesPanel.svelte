@@ -534,7 +534,7 @@
 	);
 
 	// ---- LISTS: LINK and TRACKING as one row, a line per list ------------------------
-	const linkOff = $derived(!offline.online);
+	const linkOff = $derived(offline.serverOut);
 	/** EDIT's sheet, and the line it was opened from. */
 	let trackingOpen = $state(false);
 	let sheetAt = $state<SheetAt>({ list: 'anilist', season: null });
@@ -1465,7 +1465,9 @@
 				<div class="lk-b">{kindLine.meta}</div>
 			</div>
 			<!-- One cell at the row's end on every device, as SHELVES' EDIT. -->
-			<button type="button" class="edit" disabled={!offline.online} onclick={onkind}>CHANGE</button>
+			<button type="button" class="edit" disabled={offline.serverOut} onclick={onkind}
+				>CHANGE</button
+			>
 		</div>
 	{/if}
 	<!-- A video has no reading direction: an anime series has no such row. -->

@@ -2,6 +2,7 @@ import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { getDb } from '$lib/server/db';
 import { isRevealed } from '$lib/server/prefs';
+import { edition, runsFfmpeg } from '$lib/server/edition';
 import {
 	deleteHighlight,
 	diskUse,
@@ -77,6 +78,8 @@ export const load: PageServerLoad = async ({ url, cookies }) => {
 				: null,
 		open: open ? { ...open, of } : null,
 		disk: diskUse(reveal),
+		// SAVE CLIP's MP4 is ffmpeg's (doc/HIGHLIGHTS.md, "The MP4").
+		mp4: runsFfmpeg(edition()),
 		reveal,
 		now: Date.now()
 	};

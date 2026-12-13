@@ -12,6 +12,7 @@ One document per feature, screen or piece of the system. Start with
 - [`SETTINGS.md`](SETTINGS.md): `/settings`, every setting on one page.
 - [`NAVIGATION.md`](NAVIGATION.md): going back returns to the screen as it was left.
 - [`I18N.md`](I18N.md): the app's words in English and Brazilian Portuguese, per device.
+- [`PARITY.md`](PARITY.md): what each edition can do (self-hosted, web, THIS PHONE), feature by feature, and what each still lacks.
 
 ## Features
 
@@ -68,7 +69,7 @@ One document per feature, screen or piece of the system. Start with
 ## Devices
 
 - [`ANDROID.md`](ANDROID.md): the Android app for TVs, phones and tablets: pairing, servers, updates.
-- [`ANDROID-EDITION.md`](ANDROID-EDITION.md): planned: the phone app as a self-contained reader, its library and extensions on the phone.
+- [`ANDROID-EDITION.md`](ANDROID-EDITION.md): the phone app as a self-contained reader, its library and extensions on the phone; in progress, not released.
 - [`TV.md`](TV.md): the ten-foot layout and the remote's keys.
 - [`FOCUS.md`](FOCUS.md): D-pad focus, the mark, and how arrows move between things.
 - [`WIFI.md`](WIFI.md): letting a phone on the same Wi-Fi in with a code.
@@ -81,9 +82,10 @@ One document per feature, screen or piece of the system. Start with
 - [`RELEASE.md`](RELEASE.md): how a release is built, what is in it, and how it is tested.
 - [`UPDATES.md`](UPDATES.md): how an install learns of a new version and installs it.
 - [`BACKUPS.md`](BACKUPS.md): backing up the database and the highlights' copies, and restoring them.
+- [`LIBRARY-FILE.md`](LIBRARY-FILE.md): the `.tsundoku` file a library is saved to: its format, what is in it and never in it, and the hidden rule.
 - [`LOGS.md`](LOGS.md): what an install writes down, and how a report reaches the developer.
 - [`WEBSITE.md`](WEBSITE.md): the static page that presents tsundoku and its downloads.
-- [`WEB-EDITION.md`](WEB-EDITION.md): tsundoku built to run in a browser tab, its server in a worker; not built yet.
+- [`WEB-EDITION.md`](WEB-EDITION.md): tsundoku built to run in a browser tab, its server in a worker.
 - [`SECRETS.md`](SECRETS.md): where the live `.env` comes from.
 - [`WINDOWS-VM.md`](WINDOWS-VM.md): the Windows machine releases are tested on.
 

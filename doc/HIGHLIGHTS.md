@@ -193,6 +193,15 @@ Nothing waits from a hidden series or with reveal on: those presses keep `○
 OFFLINE · HIGHLIGHT NEEDS THE WORKSTATION`. Incognito keeps nothing, online or
 off.
 
+**In a tab and on THIS PHONE** the server is in the browser, so a press with no
+network goes straight to it ([`OFFLINE.md`](OFFLINE.md), "Two questions"): a
+passage is kept at once. A page is not kept in either edition yet, with a network or
+without: its copy needs a part of `sharp` the browser's stand-in hasn't got, and the
+band says `P. 1 NOT KEPT · TSUNDOKU REFUSED IT` ([`PARITY.md`](PARITY.md)). The lines
+here that name the workstation say this browser or this device there
+(`src/lib/web/words.ts`), and SAVE CLIP saves the MKV as kept, since no ffmpeg makes
+an MP4.
+
 ### The copy, and one per page
 
 `highlights/pages/<id>.webp`, WebP (quality 90) at the page's own size, made

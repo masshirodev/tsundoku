@@ -309,9 +309,6 @@ whose EPUB keys take a `keyBase`), and REMOVE's take-out (`takeOutUnder`,
 - **A Mihon backup** in the folder is named, not read: it comes in through
   IMPORT A BACKUP, which reads it in this edition too
   ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "In the web edition").
-- **Novels and the text reader**: an EPUB in the folder is scanned, and its
-  reading reaches the Node-only code [`WEB-EDITION.md`](WEB-EDITION.md)'s
-  "The thin path" names (c1151).
 - **A renamed folder** chosen again mounts under its new name, so its series
   are new ones; the old name's stay, as CHANGE leaves them.
 - **Safari** is not run by any test project: its path is Firefox's by the

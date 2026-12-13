@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { editionHere } from '$lib/web/room';
+	import { SERVER_OUT, noDictionary } from '$lib/web/words';
 	import { resolve } from '$app/paths';
 	import { offline } from '$lib/offline.svelte';
 	import { firstWord, ordinal, type Placement } from '$lib/languages/panel';
@@ -70,6 +72,8 @@
 	let failed = $state(false);
 	let selected = $state(0);
 	let entries = $state<Entry[] | null>(null);
+	/** The pack's dictionary isn't here at all: nobody was asked (`/api/define`). */
+	let absent = $state(false);
 	let counts = $state<{ nth: number; session: number } | null>(null);
 	let loggedHere = $state(false);
 
@@ -116,10 +120,11 @@
 		const t = token;
 		if (!t || !t.lookupable) return;
 		entries = null;
+		absent = false;
 		counts = null;
 		loggedHere = false;
 		let gone = false;
-		if (offline.online) {
+		if (!offline.serverOut) {
 			const range = selectedRange();
 			// The text after the word, so the dictionary can complete a phrase
 			// ("give up" for a tap on "give"); each pack asks for what it needs.
@@ -127,9 +132,13 @@
 			const q = pack.query(t, after.slice(0, 80));
 			q.set('pack', pack.id);
 			void fetch(`${resolve('/api/define')}?${q}`)
-				.then((r) => (r.ok ? (r.json() as Promise<{ entries: Entry[] }>) : null))
+				.then((r) =>
+					r.ok ? (r.json() as Promise<{ entries: Entry[]; available?: boolean }>) : null
+				)
 				.then((r) => {
-					if (!gone) entries = r?.entries ?? [];
+					if (gone) return;
+					entries = r?.entries ?? [];
+					absent = r?.available === false;
 				})
 				.catch(() => undefined);
 		}
@@ -155,7 +164,7 @@
 			sentence: text,
 			at: Date.now()
 		};
-		if (!offline.online) {
+		if (offline.serverOut) {
 			queueLookup(body);
 			if (!gone()) loggedHere = true;
 			return;
@@ -174,6 +183,8 @@
 		}
 	}
 
+	/** What is said when there is no dictionary; null on the self-hosted app. */
+	const missing = $derived(noDictionary(editionHere(), pack.dictionary));
 	const head = $derived(entries?.[0] ?? null);
 	const shown = $derived((entries ?? []).slice(0, 3));
 	/** The form met and the one answered: "gave ← give", "描いた ← 描く". */
@@ -251,13 +262,17 @@
 			{#if inflection}
 				<div class="infl" lang={pack.lang}>{inflection}</div>
 			{/if}
-			{#if !offline.online}
+			{#if offline.serverOut}
 				<div class="offline">
 					<div class="ot">○ NO MEANINGS OFFLINE</div>
 					<p>
-						The words and readings come from this device. The meanings are in {pack.dictionary} on the
-						workstation, and show once it is reachable.
+						{SERVER_OUT.meanings(pack.dictionary)}
 					</p>
+				</div>
+			{:else if absent && missing}
+				<div class="offline">
+					<div class="ot">{missing.title}</div>
+					<p>{missing.body}</p>
 				</div>
 			{:else if entries && shown.length === 0}
 				<div class="offline"><div class="ot">NOT IN THE DICTIONARY</div></div>
@@ -305,9 +320,9 @@
 		{:else if !pack.mining}
 			<span class="fl">NOT LOGGED</span>
 			<span class="fr">NO MINING IN {pack.name.toUpperCase()}</span>
-		{:else if !offline.online || loggedHere}
+		{:else if offline.serverOut || loggedHere}
 			<span class="fl">LOGGED ON THIS DEVICE</span>
-			<span class="fr">{offline.online ? 'TO SEND' : '○ OFFLINE'}</span>
+			<span class="fr">{offline.serverOut ? '○ OFFLINE' : 'TO SEND'}</span>
 		{:else}
 			<span class="fl">LOGGED{counts ? ` · ${ordinal(counts.nth)} LOOKUP` : ''}</span>
 			<span class="fr">{counts ? `${counts.session} THIS SESSION` : ''}</span>

@@ -2005,6 +2005,36 @@ no profiles`, and 1 to 7 still hold.
 13. With a computer paired: pass a check, then open the computer. It is still
     signed in.
 
+### A file of the reader's own
+
+The app gives its WebView no file picker, so on THIS PHONE SETTINGS › 05's CHOOSE A FILE →
+(IMPORT A BACKUP) and OPEN A FOLDER → should do nothing when pressed
+([`PARITY.md`](PARITY.md)). That was read from the code: press both, and say what happens.
+
+### What a spike measured only on a computer
+
+[`PARITY.md`](PARITY.md) has a computer's figures for ffmpeg's jobs and for reading a page's text,
+both in a browser's worker. The WebView is the same engine on a smaller machine. From the
+console of an attached `chrome://inspect`, on THIS PHONE's own page:
+
+1. `await VideoDecoder.isConfigSupported({ codec: 'avc1.640028', codedWidth: 1920, codedHeight: 1080 })`
+   and `await AudioDecoder.isConfigSupported({ codec: 'mp4a.40.2', sampleRate: 44100, numberOfChannels: 2 })`:
+   `supported` must be true for both, or an episode needs Android's own `MediaCodec`.
+2. `await navigator.gpu?.requestAdapter()`: whether there is a GPU for the models at all.
+3. Once a build has either job: the seconds a page or an episode takes, whether the phone
+   grows hot, and whether the app is killed for memory (0.6 GB for a page here, up to 1.9 GB
+   for an episode made an MP4).
+
+### Saving the library
+
+`web/tests/library-file.e2e.ts` saves THIS PHONE's library with the app stood in
+for, in desktop Chromium. On a phone, with a library of its own and one
+highlight with a picture, ask `POST /api/library-file` from the console of an
+attached `chrome://inspect` and read how long it takes and how many bytes come;
+then with `{"password": "…"}`, since a phone derives the key more slowly than a
+computer (140 ms there). The WebView must have `CompressionStream` with
+`deflate-raw` (Chromium 103).
+
 ### KEEP ON PHONE
 
 On a phone with the mobile APK built from this source, paired with a

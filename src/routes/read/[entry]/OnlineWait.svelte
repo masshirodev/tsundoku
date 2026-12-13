@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { editionHere } from '$lib/web/room';
+	import { checkHolds, checking, thisOpensOnce } from '$lib/web/words';
+	import { enginePartLine } from '$lib/waiting';
 	import { backLink } from '$lib/back';
 	import { onDestroy, onMount } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
@@ -87,7 +90,7 @@
 					: phase === 'asking'
 						? 'ASKING THE SOURCE'
 						: phase === 'challenge'
-							? 'THE SOURCE IS CHECKING THE WORKSTATION'
+							? checking(editionHere())
 							: phase === 'still'
 								? 'STILL ASKING'
 								: phase === 'slow'
@@ -110,7 +113,7 @@
 						: phase === 'slow'
 							? `ASKING AGAIN IN ${countdown} S`
 							: phase === 'engine'
-								? 'THE WORKSTATION ANSWERED · THE PART THAT TALKS TO SOURCES DID NOT'
+								? enginePartLine(editionHere())
 								: phase === 'failed'
 									? `${name} · ${(failed?.message ?? '').toUpperCase().slice(0, 120)}`
 									: ''}
@@ -134,7 +137,7 @@
 			</div>
 			<div class="prose">
 				{source?.name} checks a new visitor before it answers. Once it has, its chapters open in seconds
-				until the workstation restarts.
+				{checkHolds(editionHere())}.
 			</div>
 		{:else if phase === 'slow'}
 			<div class="prose">
@@ -146,8 +149,9 @@
 			</div>
 		{:else if phase === 'offline'}
 			<div class="prose">
-				{entryName} is read from the source, and nothing of it is kept on this device. It opens once the
-				workstation is reachable.
+				{entryName} is read from the source, and nothing of it is kept on this device. {thisOpensOnce(
+					editionHere()
+				)}
 			</div>
 		{/if}
 	</div>

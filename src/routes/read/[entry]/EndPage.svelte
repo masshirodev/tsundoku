@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { filesOf, notHere, opensOnce } from '$lib/web/words';
 	import RatingSlider from '$lib/components/controls/RatingSlider.svelte';
 	import Cover from '$lib/components/content/Cover.svelte';
 	import { coverSrc, readHref } from '$lib/library/links';
@@ -134,7 +135,7 @@
 		 * Required: a reader that forgets it fails `yarn run check` rather than
 		 * asking with a blank sheet.
 		 */
-		deleteAsk: { entries: string; highlights: number };
+		deleteAsk: { entries: string; highlights: number; erases?: boolean };
 	} = $props();
 
 	const back = $derived(mode === 'rtl' ? '→' : '←');
@@ -687,11 +688,10 @@
 				</div>
 			{:else if variant === 'missing'}
 				<p class="why">
-					{nextTitle} isn't on the workstation: it was read online, or hasn't been copied over yet. A
-					scan picks it up once it is.
+					{notHere(editionHere(), nextTitle)}
 				</p>
 			{:else}
-				<p class="why">{nextTitle} opens once the workstation is reachable.</p>
+				<p class="why">{opensOnce(editionHere(), nextTitle)}</p>
 			{/if}
 		{/if}
 
@@ -712,7 +712,8 @@
 			title="DELETE {seriesTitle.toUpperCase()}?"
 			lines={[
 				deleteAsk.entries,
-				'ITS FILES MOVE TO THE TRASH FOLDER ON THE WORKSTATION.',
+				// As on the series screen: a file in the reader's own folder stays, and nothing is said of it.
+				...(editionHere() === 'self' || deleteAsk.erases ? [filesOf(editionHere(), true)] : []),
 				'ITS READING HISTORY GOES WITH IT.',
 				'A SCAN OR A SYNC WON’T BRING IT BACK.'
 			]}

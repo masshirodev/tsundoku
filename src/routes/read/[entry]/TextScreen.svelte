@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { editionHere } from '$lib/web/room';
+	import { bookNoAnswer, fileGone } from '$lib/web/words';
 	import { backLink } from '$lib/back';
 	import RatingSlider from '$lib/components/controls/RatingSlider.svelte';
 	import { formatBytes } from '$lib/library/series';
@@ -41,9 +43,8 @@
 		drm: 'This file is encrypted for another reading app. tsundoku opens DRM-free EPUBs only, so nothing in it can be shown.',
 		broken:
 			'The file is damaged: part of what makes it an EPUB is missing, so its text can’t be found.',
-		missing:
-			'The workstation has no file at this place any more. A rescan will mark it not downloaded.',
-		offline: 'The workstation did not answer, and this book isn’t kept on the tablet yet.',
+		missing: fileGone(editionHere()),
+		offline: bookNoAnswer(editionHere()),
 		undownloaded:
 			'Only part of this novel is downloaded. Download this chapter from the series page, and it opens here.',
 		online:

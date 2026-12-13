@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { editionHere } from '$lib/web/room';
+	import { SERVER_OUT, keptPlace, logsPlace, oneValue, signInsNeed } from '$lib/web/words';
 	import { updateRun } from '$lib/update-run.svelte';
 	import { kindFacts } from '$lib/library/kinds';
 	import { appUpdater } from '$lib/app/update.svelte';
@@ -397,7 +399,10 @@
 	const phone = new MediaQuery('(max-width: 599px)', false);
 	const wide = new MediaQuery('(min-width: 1024px)', false);
 	const desktop = new MediaQuery('(min-width: 1024px) and (pointer: fine)', false);
-	const off = $derived(!offline.online);
+	/** The server is out of reach: nothing it keeps can change. */
+	const off = $derived(offline.serverOut);
+	/** No internet: what asks a catalogue waits, wherever the server runs. */
+	const netOff = $derived(!offline.online);
 	/** TMDB's row: its field open, what is typed, SHOW, the check under way, REMOVE asked. */
 	let keyOpen = $state(false);
 	let keyValue = $state('');
@@ -684,8 +689,7 @@
 	}
 	const needsWorkstation = (row: RowDef) => off && (row.where === 'all' || row.where === 'default');
 	function scopeOf(row: RowDef): string {
-		if (needsWorkstation(row))
-			return `○ ${row.where === 'all' ? 'ALL DEVICES' : 'DEFAULT'} · NEEDS THE WORKSTATION`;
+		if (needsWorkstation(row)) return row.where === 'all' ? SERVER_OUT.all : SERVER_OUT.default;
 		return scopeLabel(row, devName);
 	}
 	const resetWord = (row: RowDef) => row.reset ?? 'RESET';
@@ -1024,7 +1028,7 @@
 			<div class="tb-text">
 				<div class="a">○ OFFLINE</div>
 				<div class="b">
-					{devName}'S ROWS STILL CHANGE, AND REACH THE WORKSTATION WHEN IT'S BACK
+					{devName}{SERVER_OUT.rows}
 				</div>
 			</div>
 		</div>
@@ -1057,7 +1061,7 @@
 				<div class="legend">
 					<div class="lg">
 						<div class="lg-a">ALL DEVICES</div>
-						<div class="lg-b">KEPT ON THE WORKSTATION · ONE VALUE EVERYWHERE</div>
+						<div class="lg-b">{oneValue(editionHere())}</div>
 					</div>
 					<div class="lg">
 						<div class="lg-a">{devName}</div>
@@ -1078,8 +1082,8 @@
 						<span class="sec-right">
 							{#if s.id === 'library'}<span>{count(data.folded)} FOLDED</span>
 							{:else if s.id === 'catalogues'}<span
-									>{off
-										? '○ OFFLINE · SIGN-INS NEED THE WORKSTATION'
+									>{netOff
+										? signInsNeed(editionHere())
 										: `${count(data.catalogues.linked)} LINKED · ${data.catalogues.toReview} TO REVIEW`}</span
 								>
 							{:else if s.id === 'browse' && data.browse}<span
@@ -1446,7 +1450,7 @@
 			new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
 		<!-- TMDB: a key typed here, checked with TMDB before it is kept
 		     and never shown again. The environment's key wins and has no cells. A TV reads it. -->
-		<div class="row acct tmdb" id="tmdb" class:dim={off && !keyOpen}>
+		<div class="row acct tmdb" id="tmdb" class:dim={netOff && !keyOpen}>
 			<div class="label">TMDB</div>
 			<div class="ctl">
 				<div class="acct-body">
@@ -1559,7 +1563,7 @@
 					>
 				</span>
 				<p class="pw-p" class:alert={!!form?.tmdbKey && form.tmdbKey !== 'saved'}>
-					{#if off}
+					{#if netOff}
 						OFFLINE · A KEY IS CHECKED BEFORE IT'S KEPT, SO SAVE WAITS FOR THE CONNECTION
 					{:else if form?.tmdbKey === 'refused'}
 						TMDB DIDN'T TAKE THAT KEY · NOTHING SAVED<br />CHECK IT'S THE WHOLE KEY, WITH NOTHING
@@ -1576,7 +1580,7 @@
 						type="submit"
 						class="pw-go"
 						class:waiting={keyChecking}
-						disabled={off || keyChecking || !keyValue.trim()}
+						disabled={netOff || keyChecking || !keyValue.trim()}
 						>{keyChecking ? 'CHECKING WITH TMDB' : 'SAVE'}</button
 					>
 					<button
@@ -1588,7 +1592,7 @@
 			</form>
 		{/if}
 	{:else if row.id === 'ranobe'}
-		<div class="row acct ranobe" class:dim={off}>
+		<div class="row acct ranobe" class:dim={netOff}>
 			<div class="label">RANOBE</div>
 			<div class="ctl">
 				<div class="acct-body">
@@ -1611,7 +1615,7 @@
 					</div>
 					{#if rb.configured && rb.failed.count}
 						<form method="POST" action="?/retryRanobe" use:enhance class="cell-form">
-							<button type="submit" class="cell" disabled={off}>TRY AGAIN</button>
+							<button type="submit" class="cell" disabled={netOff}>TRY AGAIN</button>
 						</form>
 					{/if}
 				</div>
@@ -1622,7 +1626,7 @@
 		{@const a = data.catalogues.accounts.find((x) => x.service === row.id)}
 		{#if a}
 			{@const m = accountMeta(a)}
-			<div class="row acct" class:dim={off}>
+			<div class="row acct" class:dim={netOff}>
 				<div class="label">{SERVICE_NAME[a.service]}</div>
 				<div class="ctl">
 					<div class="acct-body">
@@ -1638,7 +1642,7 @@
 							{#if a.failed.count}
 								<form method="POST" action="?/retry" use:enhance class="cell-form">
 									<input type="hidden" name="service" value={a.service} />
-									<button type="submit" class="cell" disabled={off}>TRY AGAIN</button>
+									<button type="submit" class="cell" disabled={netOff}>TRY AGAIN</button>
 								</form>
 							{/if}
 							<form method="POST" action="?/signOut" use:enhance class="cell-form">
@@ -1646,7 +1650,7 @@
 								<button type="submit" class="cell" disabled={off}>SIGN OUT</button>
 							</form>
 						{:else if a.configured}
-							{#if off}
+							{#if netOff}
 								<span class="cell acc dim" aria-disabled="true">SIGN IN →</span>
 							{:else}
 								<!-- A full navigation: off to the catalogue and back (doc/TRACKING.md). -->
@@ -2369,7 +2373,7 @@
 			</div>
 		</div>
 		{#if !phone.current}<div class="scope">
-				<span class="sa">THIS COMPUTER'S LOGS</span>
+				<span class="sa">{logsPlace(editionHere())}</span>
 			</div>{/if}
 	</div>
 {/snippet}
@@ -2774,7 +2778,7 @@
 				</div>
 			</div>
 			{#if !phone.current}<div class="scope">
-					<span class="sa">KEPT ON THE WORKSTATION</span>
+					<span class="sa">{keptPlace(editionHere())}</span>
 				</div>{/if}
 		</div>
 	{/each}

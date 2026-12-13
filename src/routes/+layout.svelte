@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { editionHere } from '$lib/web/room';
+	import { rescanReads } from '$lib/web/words';
 	import { onLocalChange, readLocal, syncDevice, writeLocal } from '$lib/settings/local';
 	const THEME_KEY = 'tsundoku.theme';
 	const LANG_KEY = 'tsundoku.lang';
@@ -81,7 +83,10 @@
 	// no further press (doc/OFFLINE.md): on opening the app, and each time
 	// the connection comes back. While anything waits, the call keeps itself going.
 	$effect(() => {
-		if (offline.online) void flushHighlights();
+		// In a tab and on the phone a passage needs no network to be sent, and a
+		// page read online still waits for one (src/lib/cache/pending-highlights.ts):
+		// so it is asked again when the network is back.
+		if (offline.online || !offline.serverOut) void flushHighlights();
 	});
 
 	// What the device keeps of a series hidden since (or deleted) goes
@@ -90,7 +95,7 @@
 	// is what a HIDE anywhere ends in. Debounced, so a burst asks once.
 	$effect(() => {
 		void page.data;
-		if (!offline.online) return;
+		if (offline.serverOut) return;
 		sweepSoon();
 		// LOCAL keeps nothing of its own: only a computer's pages ask.
 		if (!__WEB_EDITION__ && hasBridge()) keepSweepSoon();
@@ -181,7 +186,7 @@
 				: ms < 60_000
 					? [m.nav_rescan_took_short()]
 					: [m.nav_rescan_took({ n: num(Math.round(ms / 60_000)) })];
-		return [m.nav_rescan_reads(), m.nav_rescan_new(), m.nav_rescan_keeps(), ...took];
+		return [rescanReads(editionHere()), m.nav_rescan_new(), m.nav_rescan_keeps(), ...took];
 	});
 	/** The scan's answer, as the sidebar's form took it before it asked: the note, then the page. */
 	async function rescanDone(result: ActionResult) {

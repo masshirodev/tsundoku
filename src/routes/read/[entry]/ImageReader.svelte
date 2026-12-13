@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { editionHere } from '$lib/web/room';
+	import { SERVER_OUT, noAnswer, nobodyAnswered, refusedIt, unsure } from '$lib/web/words';
 	import { END_PAGE_CONTROLS, endSheetOpen, holdWheelForEndSheet } from '$lib/reader/library-row';
 	import { kindFacts } from '$lib/library/kinds';
 	import { leave } from '$lib/motion';
@@ -150,6 +152,7 @@
 	 * interface: nothing is on screen but the art until a tap in the middle
 	 * asks for the controls.
 	 */
+	const thisEdition = editionHere();
 	let {
 		data
 	}: {
@@ -799,7 +802,13 @@
 			else for (const i of pagesAhead(groups, g)) preload(src(i));
 			// The end in sight: the next chapter's first pages too.
 			const n = data.next;
-			if (!nearEnd(groups, g) || !n?.available || nextFirst === n.id || !offline.online) return;
+			if (
+				!nearEnd(groups, g) ||
+				!n?.available ||
+				nextFirst === n.id ||
+				!(offline.online || opensHere(n))
+			)
+				return;
 			nextFirst = n.id;
 			void fetch(resolve('/api/entries/[id]/pages', { id: String(n.id) }))
 				.then((r) => (r.ok ? (r.json() as Promise<{ pages: Page[]; version: string }>) : null))
@@ -1451,7 +1460,7 @@
 	});
 	// The end page's WORDS row counts this chapter's lookups, these included.
 	$effect(() => {
-		if (atEnd && ocrPack && offline.online) untrack(() => void loadText(data.entry.id));
+		if (atEnd && ocrPack && !offline.serverOut) untrack(() => void loadText(data.entry.id));
 	});
 	onMount(() => {
 		void flushLookups();
@@ -1786,6 +1795,9 @@
 	// page asked for twice is one ask here, and one highlight there.
 	/** Pages kept by this reader since it loaded, by entry: the strip reads into the next chapter. */
 	let keptLocal = $state<Record<number, KeptPage[]>>({});
+	/** Its file is here, so its pages need no source; a folded book's edition is not in the list, and is. */
+	const onDisk = (entry: number) =>
+		data.series.entries.find((e) => e.id === entry)?.available ?? true;
 	const keptOf = (entry: number): KeptPage[] =>
 		keptLocal[entry] ?? (entry === data.entry.id ? (data.highlights ?? []) : []);
 	const keptHere = $derived(keptOf(data.entry.id));
@@ -1825,7 +1837,7 @@
 			kept: keptHere,
 			group,
 			keeping: groupKeeping,
-			online: offline.online,
+			online: !offline.serverOut,
 			incognito: data.incognito
 		})
 	);
@@ -1872,12 +1884,12 @@
 		if (data.incognito) return;
 		const key = keepKey(entry, page, pageEnd);
 		if (waitingKeys.includes(key)) return showWaiting(key, page, pageEnd);
-		if (!offline.online) {
+		if (offline.serverOut) {
 			// Nowhere it may wait (a hidden series, reveal, storage refused).
 			if (!(await waitOnDevice(key, entry, page, pageEnd)))
 				showHlBand({
 					title: '○ OFFLINE',
-					detail: 'HIGHLIGHT NEEDS THE WORKSTATION',
+					detail: SERVER_OUT.highlight,
 					action: null
 				});
 			return;
@@ -1906,19 +1918,21 @@
 			return;
 		}
 		// No answer at all is the workstation out of reach, whatever the device reports.
+		if (nobodyAnswered(thisEdition, answer)) answer = null;
 		if (answer === null && (await waitOnDevice(key, entry, page, pageEnd))) return;
 		const p = pageName(page, pageEnd);
+		const lost = !answer;
 		showHlBand(
 			{
-				title: `${p} NOT KEPT`,
+				title: lost ? `${p} · ${unsure(thisEdition, 'keep')}` : `${p} NOT KEPT`,
 				detail:
 					answer?.status === 502
 						? 'THE SOURCE DID NOT SEND IT'
 						: answer?.status === 403
 							? 'INCOGNITO MAKES NONE'
-							: answer
-								? 'THE WORKSTATION REFUSED IT'
-								: 'THE WORKSTATION DID NOT ANSWER',
+							: lost
+								? noAnswer(thisEdition)
+								: refusedIt(thisEdition),
 				action:
 					answer?.status === 403
 						? null
@@ -2043,7 +2057,11 @@
 			() => false
 		);
 		if (!ok) {
-			showHlBand({ title: 'NOT DELETED', detail: 'THE WORKSTATION DID NOT ANSWER', action: null });
+			showHlBand({
+				title: unsure(thisEdition, 'delete'),
+				detail: noAnswer(thisEdition),
+				action: null
+			});
 			return;
 		}
 		setKept(
@@ -2078,8 +2096,8 @@
 							);
 						else if (back === 'failed')
 							showHlBand({
-								title: 'NOT PUT BACK',
-								detail: 'THE WORKSTATION DID NOT ANSWER',
+								title: unsure(thisEdition, 'undo'),
+								detail: noAnswer(thisEdition),
 								action: null
 							});
 					}
@@ -2827,7 +2845,7 @@
 			meta={menu.meta}
 			preview={menu.preview}
 			rows={menuRowsNow}
-			offline={!offline.online}
+			offline={offline.serverOut || (!offline.online && !onDisk(menu.entry))}
 			onchoose={choose}
 			onclose={() => (menu = null)}
 		/>
@@ -2837,7 +2855,7 @@
 		<HighlightSheet
 			kept={hlOpen.kept}
 			entryName={hlOpen.entryName}
-			offline={!offline.online}
+			offline={offline.serverOut}
 			onnote={noteKept}
 			ondelete={() => void deleteKept()}
 			onclose={() => (hlOpen = null)}

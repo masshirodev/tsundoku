@@ -45,6 +45,9 @@ and its lines. It runs on the workstation's GPU, from a virtualenv in the data
 folder (`TSUNDOKU_HOME/mokuro/venv`; torch with CUDA, 5.9GB; `MOKURO_BIN`
 points elsewhere).
 
+Neither a browser tab nor THIS PHONE runs it; what could read a page there was
+measured ([`PARITY.md`](PARITY.md), "Reading a page's text, without a workstation").
+
 Measured on an RTX 3050, on a manga's first chapter: 54 pages in 88 seconds,
 455 blocks, text on 51 pages (the others are covers and splashes). The
 dialogue reads clean; stylised title lettering doesn't.
@@ -182,7 +185,10 @@ page: the words become wide tap targets in reading order. Tokenizing and
 readings run **on the device** (kotoba, kuromoji), so they work offline; the
 meanings come from JMdict on the workstation (`/api/define`), up to three
 entries with three senses each, COMMON only where JMdict says so. Offline the
-panel says **○ NO MEANINGS OFFLINE**. An inflected word shows its base form
+panel says **○ NO MEANINGS OFFLINE**. In the web edition and on THIS PHONE there is no
+JMdict to ask, with a network or without, and the panel says **○ NO DICTIONARY IN THIS
+EDITION** in the same place (`noDictionary`, `src/lib/web/words.ts`;
+[`PARITY.md`](PARITY.md), "Looking words up"). An inflected word shows its base form
 (`描いた ← 描く`) but not the conjugation's name: kuromoji gives the base form,
 not what the inflection is called.
 

@@ -6,6 +6,22 @@ workstation asleep. It's Mihon's download-ahead and delete-after-read, done in
 the browser. All of it needs a secure context, so it needs HTTPS or localhost
 ([`SERVING.md`](SERVING.md)).
 
+## Two questions
+
+"Offline" is two questions, and `src/lib/offline.svelte.ts` answers them apart:
+
+- **Is there a network?** `offline.online`, the browser's own word. A source, a
+  site, a catalogue and a download ask it, in every edition.
+- **Is the server out of reach?** `offline.serverOut`. On a computer's app the two
+  are the same, since the network is how a device reaches the workstation. In the
+  web edition and on THIS PHONE the server runs in the browser that asks, so it is
+  never out of reach: with the network off the library scrolls on and opens its
+  series, a rating and a setting are saved, LISTS and KIND can be changed, a
+  passage is kept at once, and a word is looked up. The offline shelf, the dimmed
+  tiles and `○ OFFLINE · CACHED STILL OPENS` are the self-hosted app's alone.
+
+What is below is the self-hosted app's, unless a section names another edition.
+
 ## What is kept
 
 **While a chapter is open,** the reader keeps it and the next two available
@@ -199,7 +215,9 @@ What each answer does (`arrival`): 2xx sent; a dropped connection, a 401, a 403
 pass and everything waits for the next one; a 502 waits and the rest go on, and
 after three tries is told; any other 4xx is refused for good, and the reader is
 told at the next image reader opened (or in the one open, when a pass refuses
-it), until it dismisses it. A refused page pressed again is a fresh item, and
+it), until it dismisses it. Where the server is in the browser ("Two questions"), a
+pass runs with the network off too: a passage goes, a page waits for the network
+(it may have to come from its source), and a 5xx stops only its own item. A refused page pressed again is a fresh item, and
 kept online it is forgotten; one still waiting is left exactly as it is.
 
 ## Kept on the phone

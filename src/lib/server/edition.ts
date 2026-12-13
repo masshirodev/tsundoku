@@ -31,6 +31,13 @@ export function edition(
 export const runsFfmpeg = (on: Edition): boolean => on === 'self';
 
 /**
+ * Whether anything here reads the text of a page (OCR): a child process on the
+ * workstation's timer (scripts/ocr.ts). Where nothing ever will, a series has no
+ * OCR row to offer it and a page no blocks to wait for (doc/JAPANESE.md).
+ */
+export const runsOcr = (on: Edition): boolean => on === 'self';
+
+/**
  * Whether the reader can open the folder the server writes to. Where they
  * can't, a trash folder would only hold the space a DELETE was meant to give
  * back, so there a file goes for good (doc/DELETING.md).

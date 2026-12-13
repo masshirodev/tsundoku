@@ -463,17 +463,18 @@ TypeScript. Each part is checked against the real thing in
   `toFile` (a poster), and `metadata` and `extract`, which nothing asks for. The
   settings calls are accepted.
 
-- **`node:zlib` → `web/zlib.js`**, four calls. Two read, in Node's callback form:
+- **`node:zlib` → `web/zlib.js`**, five calls. Two read, in Node's callback form:
   `inflateRaw`, a CBZ's or an EPUB's deflated member (`src/lib/server/zip.ts`),
   and `gunzip`, a Mihon backup (`src/lib/server/import/mihon.ts`). Both run on
   the browser's own `DecompressionStream`, held to Node's `maxOutputLength`:
   they stop with Node's `ERR_BUFFER_TOO_LARGE` as soon as the output passes it.
   A browser inflates only asynchronously, so the server code does in every
-  edition. Two write a zip (`zip-write.ts`; a novel's chapter read online is made
-  a book in memory): `crc32`, and `deflateRawSync`, which packs nothing. It
+  edition. Three write: `crc32` and `deflateRawSync` a zip (`zip-write.ts`; a novel's chapter
+  read online is made a book in memory), and `gzipSync` the backup the downloader keeps
+  beside its chapters. None of them packs anything. It
   writes the format's stored blocks, since a browser deflates only
   asynchronously, its caller is synchronous, and the book is kept for ten
-  minutes. Every other name (`gunzipSync`, `gzipSync`, …) stays a stub.
+  minutes. Every other name (`gunzipSync`, `deflateSync`, …) stays a stub.
   `tests/web/zlib.spec.ts` holds each to Node's.
 - **`node:stream` → `web/stream.js`**, `Readable.toWeb` alone, which hands back
   the web stream the web edition's `createReadStream` already made (a page
@@ -1333,17 +1334,12 @@ Found and handled in the proof:
 4. **The relay's own files are static.** `/boot.js` handed to the page it is
    meant to start would wait for ever.
 
-Open, each for the card that needs it:
+What is still open is in [`PARITY.md`](PARITY.md), feature by feature. Two facts
+under it:
 
-- **Images.** Thumbnails, duplicate detection's grey pixels and a picture's
-  statistics come from `OffscreenCanvas` (`web/sharp.js`); what else sharp does
-  (crop borders, a highlight's copy of the page) still throws.
 - **Processes.** `child_process` (ffmpeg, OCR, starting the engine) has no
   browser equivalent; the engine and the novel plugins run in the tab
-  ([`NOVELS.md`](NOVELS.md), "The browser host"), and the rest are later
-  decisions.
-- **Background jobs** started by `init` in `hooks.server.ts` (the relations and
-  TMDB fills) run in the tab and need the network above.
+  ([`NOVELS.md`](NOVELS.md), "The browser host").
 - **No server-rendered HTML.** Every page is the shell, then its data. Layout
   is CSS media queries, so the first paint is still right for the device.
 
@@ -1359,28 +1355,8 @@ keep the library (Firefox by the `Keep-Ask` band, Chrome and Edge silently;
 `src/lib/components/web/KeepAsk.svelte`). `web/tests/read.e2e.ts` walks the
 whole of it in both browsers against a made-up site ("Testing").
 
-What the web build does not do yet, each with its card:
-
-- **Novels and episodes are not kept offline**; a manga's chapters are, and read
-  with the network off ([`DOWNLOADS.md`](DOWNLOADS.md), "In a tab"). Nothing is
-  downloaded into the reader's own folder. A Mihon backup is
-  imported ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "In the web edition"), a
-  folder of the reader's own is read ([`WEB-FOLDER.md`](WEB-FOLDER.md)), and so
-  are the reader's Google Drive, Dropbox and OneDrive
-  ([`WEB-CLOUD.md`](WEB-CLOUD.md)).
-- **What needs ffmpeg**: an episode plays from its source, but fingerprints, frames
-  as pictures and clips are the self-hosted app's ([`ANIME.md`](ANIME.md), "In a
-  tab and on THIS PHONE").
-- **The last strings.** The engine not answering says where it runs, `IN THIS TAB`
-  (`engineDownLine`, `src/lib/waiting.ts`; c1152); about 50 other strings
-  that name the workstation still need a sentence each (c1155).
-- **Speed.** About 5 s of Java for each page of a site an extension parses
-  ("Measuring"); covers and pages one at a time through the engine (c1139).
-- **Before the first deploy:** the fetcher's options page, where the reader
-  allows hosts on their own network (c1156). What the fetcher may reach there
-  ("The reader's own network", c1140), the "Built with CheerpJ" credit (c1135)
-  and a new build under an open tab ("A new build", c1138) are settled.
-- **Accounts and sync:** the library lives in one browser only.
+**What the web build does not do yet is [`PARITY.md`](PARITY.md)'s table**, one row a
+feature, each gap with its reason and its card.
 
 ## Measuring
 
@@ -1902,6 +1878,30 @@ reports the usage plus a fixed 10 GiB to every site, normal or incognito,
 precisely so that incognito cannot be told apart this way. Edge is not
 installed on the workstation and was not measured. Firefox needs no band: its
 private windows cannot start at all ("A private window", above).
+
+### Where a sentence says the server is
+
+About fifty sentences of the app name the workstation: what did not answer, what
+must be reachable, where a thing is kept. None of them is true here, where the server
+is in the browser, so each has its own answer for a tab and for THIS PHONE (c1155):
+
+- **They live in `src/lib/web/words.ts`**, a function a sentence, which takes the
+  edition (`editionHere()` in a page, `edition()` on the server). The self-hosted
+  answer is the sentence the app always had; the others are messages. The engine's
+  are in `src/lib/waiting.ts` and downloading's in `src/lib/library/downloads.ts`.
+- **A write nobody answered is not denied.** A tab can close after its server made a
+  change and before it said so ("Taking over", below), so here the line is `DELETE NOT
+CONFIRMED · TSUNDOKU DID NOT ANSWER`, where a computer's app says `NOT DELETED`.
+- **What needs the server is never "offline" here** ([`OFFLINE.md`](OFFLINE.md), "Two
+  questions"): those sentences are not drawn at all (`SERVER_OUT`).
+- **A site's check** (`THE SOURCE IS CHECKING …`) is of this browser or this device. In
+  a tab nothing passes one, so the engine never says one is under way and the line
+  is not reached: it is there so that it would be true.
+
+`tests/web/words.spec.ts` holds each in the three editions, and sweeps `src/` and
+`messages/`: a new sentence that says "workstation" anywhere else is red until it has
+an answer here or a reason in the spec's list. `web/tests/words.e2e.ts` walks the
+screens with the network off and reads every word they draw.
 
 ### Taking over
 

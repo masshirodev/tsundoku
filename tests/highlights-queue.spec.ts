@@ -25,6 +25,13 @@ import {
 	type QueueStore
 } from '$lib/cache/pending-highlights';
 
+/** Which edition the page is: the self-hosted app's, unless a case says a tab's. */
+const here = vi.hoisted(() => ({ on: 'self' as 'self' | 'web' | 'local' }));
+vi.mock('$lib/web/room', async (original) => ({
+	...(await original<typeof import('$lib/web/room')>()),
+	editionHere: () => here.on
+}));
+
 /**
  * The offline queue's rules (doc/OFFLINE.md): one item per highlight, what
  * each answer means, and sending once. IndexedDB itself and the reconnection
@@ -85,6 +92,7 @@ const answer = (status: number, body: unknown = { highlight: { id: 1 } }) =>
 	new Response(status === 204 ? null : JSON.stringify(body), { status });
 
 beforeEach(() => {
+	here.on = 'self';
 	store = memory();
 	useQueueStore(store);
 	fetchMock.mockReset();
@@ -1122,5 +1130,64 @@ describe('a quote waits like a page', () => {
 			expect(JSON.parse((patch[1] as RequestInit).body as string)).toEqual({ colour: 'blue' });
 			expect(await waitingHighlights()).toEqual([]);
 		});
+	});
+});
+
+describe('where the server is in the browser itself', () => {
+	const quote: NewHighlight = {
+		key: quoteKey(7, 2, 0, 2, 5),
+		url: '/api/highlights/quotes',
+		body: { entry: 7, block: 2, offset: 0, endBlock: 2, endOffset: 5, quote: 'words' },
+		entry: 7,
+		label: '¶ 3'
+	};
+	const asked = () => fetchMock.mock.calls.map((c) => String(c[0]));
+
+	it.each(['web', 'local'] as const)(
+		'%s: with no network a passage goes, and a page waits without spending a try',
+		async (on) => {
+			here.on = on;
+			vi.stubGlobal('navigator', { onLine: false });
+			fetchMock.mockImplementation(async () => answer(201));
+			await queueHighlight(page(1), 10);
+			await queueHighlight(quote, 20);
+			await flushHighlights();
+			expect(asked()).toEqual(['/api/highlights/quotes']);
+			expect((await waitingHighlights()).map((i) => [i.key, i.tries])).toEqual([[page(1).key, 0]]);
+
+			vi.stubGlobal('navigator', { onLine: true });
+			await flushHighlights();
+			expect(asked()).toEqual(['/api/highlights/quotes', '/api/highlights/pages']);
+			expect(await waitingHighlights()).toEqual([]);
+		}
+	);
+
+	it('one the server fails on does not hold the ones behind it', async () => {
+		here.on = 'web';
+		fetchMock.mockImplementation(async (url) => answer(String(url).endsWith('/pages') ? 500 : 201));
+		await queueHighlight(page(1), 10);
+		await queueHighlight(quote, 20);
+		await flushHighlights();
+		expect((await waitingHighlights()).map((i) => i.key)).toEqual([page(1).key]);
+	});
+
+	it('a computer’s app still asks nothing with no network, and stops at a server that fails', async () => {
+		vi.stubGlobal('navigator', { onLine: false });
+		await queueHighlight(page(1), 10);
+		await queueHighlight(quote, 20);
+		await flushHighlights();
+		expect(asked()).toEqual([]);
+
+		vi.stubGlobal('navigator', { onLine: true });
+		fetchMock.mockImplementation(async () => answer(500));
+		await flushHighlights();
+		expect(asked()).toEqual(['/api/highlights/pages']);
+		expect(await waitingHighlights()).toHaveLength(2);
+	});
+
+	it('says who refused it', () => {
+		expect(refusedDetail('refused')).toBe('THE WORKSTATION REFUSED IT');
+		here.on = 'web';
+		expect(refusedDetail('refused')).toBe('TSUNDOKU REFUSED IT');
 	});
 });

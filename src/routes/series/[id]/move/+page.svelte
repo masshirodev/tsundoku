@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { editionHere } from '$lib/web/room';
+	import { answered, asSentence, checking, unanswered } from '$lib/web/words';
 	import { moveLine } from '$lib/library/highlights';
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
 	import Cover from '$lib/components/content/Cover.svelte';
@@ -85,9 +87,9 @@
 				.then(async (r): Promise<Settled<SearchHit[]>> =>
 					r.ok
 						? ((await r.json()) as Settled<SearchHit[]>)
-						: { ok: false, error: `the workstation answered ${r.status}` }
+						: { ok: false, error: answered(editionHere(), r.status) }
 				)
-				.catch((): Settled<SearchHit[]> => ({ ok: false, error: 'the workstation did not answer' }))
+				.catch((): Settled<SearchHit[]> => ({ ok: false, error: unanswered(editionHere()) }))
 				.then((s) => gen === generation && answers.set(id, s));
 		}
 	}
@@ -171,10 +173,10 @@
 	/** Each ask's number: an answer to an earlier pick that arrives late is dropped. */
 	let compareSeq = 0;
 	/** What a streamed comparison that threw, or a fetch that failed, becomes: TRY AGAIN. */
-	const unanswered: Settled<MoveComparison> = {
+	const noComparison = (): Settled<MoveComparison> => ({
 		ok: false,
-		error: 'The workstation did not answer'
-	};
+		error: asSentence(unanswered(editionHere()))
+	});
 	async function fetchCompare(
 		to: string,
 		offset: number | null,
@@ -183,10 +185,10 @@
 		const u = new URLSearchParams(offset === null ? { to } : { to, offset: String(offset) });
 		try {
 			const r = await fetch(`${base}/compare?${u}`, { cache: 'no-store', signal });
-			if (!r.ok) return { ok: false, error: `The workstation answered ${r.status}` };
+			if (!r.ok) return { ok: false, error: asSentence(answered(editionHere(), r.status)) };
 			return (await r.json()) as Settled<MoveComparison>;
 		} catch {
-			return unanswered;
+			return noComparison();
 		}
 	}
 	$effect(() => {
@@ -209,11 +211,11 @@
 		const asking = new AbortController();
 		// The load's streamed comparison can reject (an unexpected throw in
 		// `moveComparison`); unhandled, ASKING THE SOURCE stayed for good.
-		void (
-			fromLoad ? fromLoad.catch(() => unanswered) : fetchCompare(to, offset, asking.signal)
-		).then((s) => {
-			if (mine === compareSeq) answer = settledView(to, offset, s);
-		});
+		void (fromLoad ? fromLoad.catch(noComparison) : fetchCompare(to, offset, asking.signal)).then(
+			(s) => {
+				if (mine === compareSeq) answer = settledView(to, offset, s);
+			}
+		);
 		return () => asking.abort();
 	});
 	/**
@@ -255,7 +257,7 @@
 	});
 	const waitLine = $derived(
 		wait.since !== null
-			? 'THE SOURCE IS CHECKING THE WORKSTATION · THE FIRST CALL OF THE DAY TAKES 20–45 S · THEN SECONDS'
+			? `${checking(editionHere())} · THE FIRST CALL OF THE DAY TAKES 20–45 S · THEN SECONDS`
 			: `${Math.floor(wait.elapsed / 1000)} S · USUALLY A FEW SECONDS`
 	);
 	const comparison = $derived(view?.state === 'ok' ? view.value : null);
@@ -744,9 +746,7 @@
 				{#if view.state === 'pending'}
 					<div class="empty wait" role="status" aria-busy="true">
 						<div class="k">
-							02 — {wait.since !== null
-								? 'THE SOURCE IS CHECKING THE WORKSTATION'
-								: 'ASKING THE SOURCE'}
+							02 — {wait.since !== null ? checking(editionHere()) : 'ASKING THE SOURCE'}
 							· {(pickedSource?.name ?? 'THE SOURCE').toUpperCase()}
 						</div>
 						<div class="big">{pickedHit?.title ?? 'The candidate'}</div>

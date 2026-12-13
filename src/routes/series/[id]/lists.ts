@@ -9,6 +9,7 @@
  * component only draws. No database, no network, no Svelte.
  */
 
+import { SERVER_OUT } from '$lib/web/words';
 import { kindFacts, kindUnit } from '$lib/library/kinds';
 import { anilistUrl, isAnime, malUrl, viaLabel, type SeasonRow } from '$lib/library/catalogue';
 import { partsLabel, seasonPlan } from '$lib/library/anime';
@@ -149,7 +150,7 @@ const neverTrackedLine = (): StateLine => ({
 });
 
 /** The strip's words offline: the one place the row says why every cell dims. */
-export const OFFLINE_NOTE = '○ OFFLINE · CHANGES NEED THE WORKSTATION';
+export const OFFLINE_NOTE = SERVER_OUT.lists;
 
 /** "MANGA", "ONE SHOT", "TV SHORT": a stored AniList format, as a line says it. */
 export const formatWords = (format: string | null | undefined) =>

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { editionHere } from '$lib/web/room';
+	import { saveNoAnswer } from '$lib/web/words';
 	import { saves, type FailedSave } from '$lib/saves.svelte';
 
 	/** Writes that didn't go through (Loading States 1o), pinned to the bottom, one band each. */
@@ -55,7 +57,7 @@
 				<div class="text">
 					<!-- Clamped to two lines; the whole words stay in the alert's text and its title. -->
 					<div class="what" title={saves.words(f)}>{saves.words(f)}</div>
-					<div class="why">WORKSTATION DID NOT ANSWER · TRIES AGAIN WITH THE NEXT REQUEST</div>
+					<div class="why">{saveNoAnswer(editionHere())}</div>
 				</div>
 				<button type="button" class="put" onclick={() => saves.putBack(f.key)}
 					>{f.putBackLabel}</button

@@ -1,5 +1,7 @@
 import { KINDS, kindUnit, type Kind } from './kinds.ts';
 import { formatNumber } from './series.ts';
+import type { Edition } from './start.ts';
+import { copyPlace, keptPlace } from '../web/words.ts';
 
 /**
  * Highlights (doc/HIGHLIGHTS.md): the rules the
@@ -639,9 +641,12 @@ export function pageSheetHead(entryName: string, k: Pick<KeptPage, 'page' | 'pag
 	return ['HIGHLIGHT', entryName.toUpperCase(), p].filter(Boolean).join(' · ');
 }
 
-/** The page sheet's line: MADE 4 NOV · A COPY ON THE WORKSTATION · 1 MB. */
-export const pageSheetLine = (k: Pick<KeptPage, 'madeAt' | 'bytes'>, now: number) =>
-	`MADE ${dayWord(k.madeAt, now)} · A COPY ON THE WORKSTATION · ${sizeWord(k.bytes)}`;
+/** The page sheet's line: MADE 4 NOV · A COPY ON THE WORKSTATION · 1 MB, or where else [on] keeps it. */
+export const pageSheetLine = (
+	k: Pick<KeptPage, 'madeAt' | 'bytes'>,
+	now: number,
+	on: Edition = 'self'
+) => `MADE ${dayWord(k.madeAt, now)} · ${copyPlace(on)} · ${sizeWord(k.bytes)}`;
 
 // ---- a passage kept from the text reader -----------------------------------------------
 
@@ -969,9 +974,9 @@ export function wordAround(text: string, at: number, locale?: string): Word | nu
 export const quoteSheetHead = (entryName: string, q: Pick<TextSpan, 'block'>) =>
 	['HIGHLIGHT', entryName.toUpperCase(), `¶ ${q.block + 1}`].filter(Boolean).join(' · ');
 
-/** The sheet's line: MADE 2 NOV · KEPT ON THE WORKSTATION. */
-export const quoteSheetLine = (madeAt: number, now: number) =>
-	`MADE ${dayWord(madeAt, now)} · KEPT ON THE WORKSTATION`;
+/** The sheet's line: MADE 2 NOV · KEPT ON THE WORKSTATION, or where else [on] keeps it. */
+export const quoteSheetLine = (madeAt: number, now: number, on: Edition = 'self') =>
+	`MADE ${dayWord(madeAt, now)} · ${keptPlace(on)}`;
 
 /** How long the end handle waits at the page's end before the page turns. */
 export const HOLD_TURN_MS = 600;

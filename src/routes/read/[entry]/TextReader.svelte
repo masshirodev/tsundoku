@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { editionHere } from '$lib/web/room';
+	import { SERVER_OUT, nobodyAnswered, notDone } from '$lib/web/words';
 	import { END_PAGE_CONTROLS, endSheetOpen, holdWheelForEndSheet } from '$lib/reader/library-row';
 	import { leave } from '$lib/motion';
 	import { readLocal, writeLocal } from '$lib/settings/local';
@@ -144,6 +146,7 @@
 	 * downloads behind it (src/lib/reader/book.ts); moving between chapters
 	 * happens here, without a page load.
 	 */
+	const thisEdition = editionHere();
 	let { data }: { data: Extract<PageData, { text: true }> } = $props();
 
 	const series = $derived(data.series);
@@ -1334,7 +1337,7 @@
 		// of the app, or this one from another chapter): its row is not in the list
 		// and the device no longer holds it, so it was drawn nowhere. Asked
 		// again now that the device has been read, what is new is drawn.
-		if (early && offline.online) void redrawNewer(id, load);
+		if (early && !offline.serverOut) void redrawNewer(id, load);
 	}
 
 	const spanOf = (q: TextSpan) => `${q.block}.${q.offset}-${q.endBlock}.${q.endOffset}`;
@@ -1371,7 +1374,7 @@
 			return { ...q, ...span, state: 'ok' };
 		});
 		// Incognito moves nothing; offline, the next open finds the same thing again.
-		if (changes.length && !data.incognito && offline.online)
+		if (changes.length && !data.incognito && !offline.serverOut)
 			void fetch(QUOTES_URL, {
 				method: 'PUT',
 				headers: { 'content-type': 'application/json' },
@@ -1728,9 +1731,9 @@
 		drawMarks();
 		const body: QuoteBody = { ...temp, entry: entry.id };
 		// Offline too: a DELETE during the device's own write has to find it in flight.
-		const going = offline.online
-			? sendQuote(temp.id, body)
-			: waitOnDevice(temp.id, body).then((): Sent => ({ row: null, unreachable: true }));
+		const going = offline.serverOut
+			? waitOnDevice(temp.id, body).then((): Sent => ({ row: null, unreachable: true }))
+			: sendQuote(temp.id, body);
 		inFlight.set(
 			temp.id,
 			going.finally(() => inFlight.delete(temp.id))
@@ -1785,7 +1788,11 @@
 			// no longer queue still owes the quotes the press took in their place.
 			restoreJoinedWaiting(id, body.entry);
 			settleQuote(id, null, [], body.entry);
-			say('○ OFFLINE · HIGHLIGHT NEEDS THE WORKSTATION');
+			say(
+				thisEdition === 'self'
+					? `○ OFFLINE · ${SERVER_OUT.highlight}`
+					: notDone(thisEdition, 'keep')
+			);
 			return;
 		}
 		const key = quoteKey(body.entry, body.block, body.offset, body.endBlock, body.endOffset);
@@ -1809,7 +1816,7 @@
 			// The browser won't keep it: nothing here may claim that it waits.
 			restoreJoinedWaiting(id, body.entry);
 			settleQuote(id, null, [], body.entry);
-			say('NOT KEPT · THE WORKSTATION DID NOT ANSWER');
+			say(notDone(thisEdition, 'keep'));
 			return;
 		}
 		// Deleted while the device was writing it down: the item goes, but what it
@@ -1924,6 +1931,9 @@
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify(body)
 			});
+			// Lost with the tab that ran the server: it waits, and is sent again. The
+			// same words twice are the one highlight, if it had been made after all.
+			if (nobodyAnswered(thisEdition, res)) throw new Error('nobody answered');
 			if (!res.ok) {
 				restoreJoinedWaiting(id, body.entry);
 				settleQuote(id, null, [], body.entry);
@@ -2064,7 +2074,7 @@
 		colourSure = null;
 		if (ok) return;
 		changeQuote(currentOf(held).id, { colour: sure });
-		say('COLOUR NOT CHANGED · THE WORKSTATION DID NOT ANSWER');
+		say(notDone(thisEdition, 'colour'));
 	}
 
 	async function copyQuote(q: KeptQuote) {
@@ -2122,7 +2132,7 @@
 				...(carried?.revised?.length ? { revised: carried.revised } : {})
 			}).then((queued) => {
 				if (queued) putBack({ ...q, waiting: key }, of);
-				else say('NOT BROUGHT BACK · THE WORKSTATION DID NOT ANSWER');
+				else say(notDone(thisEdition, 'back'));
 			});
 		});
 	}
@@ -2175,7 +2185,7 @@
 		);
 		if (!ok) {
 			putBack({ ...q, id, waiting: undefined }, of);
-			say('NOT DELETED · THE WORKSTATION DID NOT ANSWER');
+			say(notDone(thisEdition, 'delete'));
 			return;
 		}
 		if (of === entry?.id) goneHere.add(id);
@@ -2195,7 +2205,7 @@
 			() => false
 		);
 		if (!ok) {
-			say('NOT BROUGHT BACK · THE WORKSTATION DID NOT ANSWER');
+			say(notDone(thisEdition, 'back'));
 			return;
 		}
 		// Its row and its note, where its words still are.
@@ -2950,7 +2960,7 @@
 		></div>
 	{/if}
 	{#if data.incognito}<div class="dashed" aria-hidden="true"></div>{/if}
-	{#if !offline.online && chapter && page >= pages - 1 && !chrome}
+	{#if offline.serverOut && chapter && page >= pages - 1 && !chrome}
 		<div class="offline-band">
 			<div>○ OFFLINE</div>
 			<div class="m">CACHED STILL OPENS</div>
@@ -3057,7 +3067,7 @@
 			quote={openQuote.quote}
 			colour={openQuote.colour}
 			note={openQuote.note}
-			line={quoteSheetLine(openQuote.madeAt, Date.now())}
+			line={quoteSheetLine(openQuote.madeAt, Date.now(), thisEdition)}
 			side={sheetSide}
 			focusNote={openNoteFocus}
 			copied={quoteCopied}

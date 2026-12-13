@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { editionHere } from '$lib/web/room';
+	import { filesOf, notDone } from '$lib/web/words';
 	import { deserialize, enhance } from '$app/forms';
 	import { kindFacts } from '$lib/library/kinds';
 	import { invalidateAll } from '$app/navigation';
@@ -416,11 +418,7 @@
 		{#each [...selected] as id (id)}<input type="hidden" name="id" value={id} />{/each}
 		{#if foldMessage || deleteFailed || notRead}
 			<div class="fold-refused" role="status">
-				{deleteFailed
-					? 'NOT DELETED · THE WORKSTATION DID NOT ANSWER'
-					: notRead
-						? notRead
-						: foldMessage}
+				{deleteFailed ? notDone(editionHere(), 'delete') : notRead ? notRead : foldMessage}
 			</div>
 		{/if}
 		<BulkBar columns={7}>
@@ -556,7 +554,7 @@
 		>
 	</div>
 	<div class="del-body">
-		{#each [`${selected.size} SELECTED${deletingTitles ? ` · ${deletingTitles}` : ''}`, 'THEIR FILES MOVE TO THE TRASH FOLDER ON THE WORKSTATION.', 'THEIR READING HISTORY GOES WITH THEM.', 'A SCAN OR A SYNC WON’T BRING THEM BACK.'] as line (line)}<p
+		{#each [`${selected.size} SELECTED${deletingTitles ? ` · ${deletingTitles}` : ''}`, filesOf(editionHere(), false), 'THEIR READING HISTORY GOES WITH THEM.', 'A SCAN OR A SYNC WON’T BRING THEM BACK.'] as line (line)}<p
 			>
 				{line}
 			</p>{/each}

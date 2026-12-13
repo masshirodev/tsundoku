@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { editionHere } from '$lib/web/room';
+	import { takenOver } from '$lib/web/takeover';
+	import { notDone } from '$lib/web/words';
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
 	import { settleReplacing } from '$lib/back';
@@ -342,6 +345,12 @@
 				busy = false;
 				if (result.type === 'failure') {
 					const data = result.data as Record<string, unknown> | undefined;
+					// Lost with the tab that ran the server: no refusal, and the group may
+					// have been made, so the sheet stays open and doesn't deny it.
+					if (takenOver(result.data)) {
+						refused = notDone(editionHere(), 'group');
+						return;
+					}
 					// The Work the sheet was drawn with is gone, or another Work holds
 					// its id now: nothing in the sheet can be answered
 					// any more, so it closes, the page says why, and the page is read
@@ -362,7 +371,7 @@
 					return;
 				}
 				if (result.type === 'error') {
-					refused = 'DID NOT GROUP · THE WORKSTATION DID NOT ANSWER';
+					refused = notDone(editionHere(), 'group');
 					return;
 				}
 				// From a singleton's own screen, that series is gone once grouped: the

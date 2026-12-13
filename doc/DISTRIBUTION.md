@@ -292,7 +292,8 @@ bundle carries `LICENSE` whole, so it does.
 The rest of what ships isn't under that licence, and that decides what handing
 a build to someone obliges:
 
-- **The LNReader shims** in `src/lib/server/novels/plugin-host.cjs` (the
+- **The LNReader shims** in `src/lib/server/novels/plugin-host.cjs` and
+  `web/plugin-worker.js` (the
   `@libs/*` fetch and storage that plugins are written against) are adapted
   from [lnreader-plugins](https://github.com/LNReader/lnreader-plugins), MIT.
   MIT allows that inside a noncommercial project, on the condition that its

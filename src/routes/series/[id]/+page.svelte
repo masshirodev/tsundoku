@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { editionHere } from '$lib/web/room';
+	import { filesOf } from '$lib/web/words';
 	import { animeConfirm, animeContinue } from '$lib/library/anime';
 	import { resolve } from '$app/paths';
 	import EpisodeList from './EpisodeList.svelte';
@@ -819,9 +821,9 @@
 	 */
 	const filesGo = (ids: number[]) =>
 		!removable
-			? ['ITS FILES MOVE TO THE TRASH FOLDER ON THE WORKSTATION.']
+			? [filesOf('self', true)]
 			: ids.some((id) => removable.has(id))
-				? [m.delete_files_erased()]
+				? [filesOf(editionHere(), true)]
 				: [];
 
 	// `?edit=tags` (the library sheet's TAGS button) opens straight into editing.
