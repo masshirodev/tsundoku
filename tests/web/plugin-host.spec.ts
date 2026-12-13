@@ -411,12 +411,14 @@ describe('the clocks, kept outside the worker', () => {
 		let text = 'throw new Error("no")';
 		const { h } = host(
 			{ a: plugin(`searchNovels: async () => ['ok']`) },
-			{ runtime: async () => text, limits: { upMs: 300 } }
+			// The second call starts a real worker inside this limit, so it has to
+			// hold on a busy machine: at 300 ms a push failed here three times.
+			{ runtime: async () => text, limits: { upMs: 3_000 } }
 		);
 		await expect(h.info('a')).rejects.toThrow('The plugin host did not start');
 		text = runtime;
 		await expect(h.call('a', 'searchNovels', [])).resolves.toEqual(['ok']);
-	});
+	}, 20_000);
 });
 
 describe('how many run', () => {
