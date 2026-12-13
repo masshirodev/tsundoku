@@ -45,6 +45,9 @@ and its lines. It runs on the workstation's GPU, from a virtualenv in the data
 folder (`TSUNDOKU_HOME/mokuro/venv`; torch with CUDA, 5.9GB; `MOKURO_BIN`
 points elsewhere).
 
+Neither a browser tab nor THIS PHONE runs it; what could read a page there was
+measured ([`PARITY.md`](PARITY.md), "Reading a page's text, without a workstation").
+
 Measured on an RTX 3050, on a manga's first chapter: 54 pages in 88 seconds,
 455 blocks, text on 51 pages (the others are covers and splashes). The
 dialogue reads clean; stylised title lettering doesn't.

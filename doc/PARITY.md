@@ -87,7 +87,7 @@ without.
 | -------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
 | LOOK UP in a novel: the words split, with furigana | WORKS                                                     | WORKS in English. Japanese asks the host for kuromoji's files (17.8 MB) at the first look-up, so that one needs a network                   | WORKS · UNCHECKED, when the build carries those files |
 | Its meanings                                       | WORKS: JMdict and the English pack, built on the computer | NOT YET: neither dictionary is in the edition, and the panel says so. No card                                                               | NOT YET · the same                                    |
-| OCR: LOOK UP on a page of manga                    | WORKS: mokuro, on a timer                                 | NOT YET: a child process. No row offers it                                                                                                  | NOT YET · the same                                    |
+| OCR: LOOK UP on a page of manga                    | WORKS: mokuro, on a timer                                 | NOT YET: a child process. No row offers it ("Reading a page's text", below)                                                                 | NOT YET · the same                                    |
 | WORDS: look-ups logged, cards sent to Kumiko       | WORKS                                                     | PARTLY: they are logged and listed. Nothing can be sent: there is no meaning to put on a card, and no place to say where Kumiko is. No card | PARTLY · the same                                     |
 
 ## Catalogues
@@ -186,3 +186,78 @@ as one MP4. Reference points: BtbN's LGPL n8.1.4-18 (the pinned n8.1.3-25 is no 
 published). H.264 and AAC decoded in Playwright's Chromium too. AAC **encoding** was
 offered by none of the three, so an export copies the sound. Memory is the largest
 process of the browser, and a job's figure includes what the one before it left.
+
+## Reading a page's text, without a workstation
+
+A spike (c1288): nothing here is built. On a computer mokuro finds the text on a page and
+reads it ([`JAPANESE.md`](JAPANESE.md)). Both halves were tried in a browser.
+
+**It works, in a worker, on one thread, under the web edition's policy.** Two models, both
+run by onnxruntime-web 1.31.1 (MIT):
+
+1. **Finding the text:** `ogkalu/comic-text-and-bubble-detector`, the small int8 model
+   (RT-DETR, Apache-2.0). It gives a box for each block, which the reader needs.
+2. **Reading it:** manga-ocr's 2025 fine-tune, as ONNX, its decoder made int8 here.
+
+| What ran                                | Where                             | A page                 | Characters wrong | Blocks found, missed, invented | Models    | Peak memory |
+| --------------------------------------- | --------------------------------- | ---------------------- | ---------------- | ------------------------------ | --------- | ----------- |
+| **Small detector, 2025 reader, int8**   | Chromium, WebAssembly             | **9 to 10 s**          | **0.9 %**        | 45, 0, 0                       | **63 MB** | 0.6 GB      |
+| The same                                | Firefox, WebAssembly              | 12 s                   | 1.1 %            | 45, 0, 0                       | 63 MB     | 0.5 GB      |
+| Large detector, 2025 reader, full size  | Chrome, WebGPU (NVIDIA, "ampere") | 5.7 s                  | 0.7 %            | 45, 0, 0                       | 309 MB    | 1.3 GB      |
+| Larger detector, manga-ocr base, int8   | Chromium, WebAssembly             | 22 s                   | 1.3 %            | 45, 0, 1                       | 160 MB    | 0.7 GB      |
+| mokuro 0.2.5, what the workstation runs | Python, CPU                       | not comparable (below) | 2.7 %            | 45, 0, 2                       | 524 MB    | 1.4 GB      |
+
+- **A block takes about 1.1 s and finding them about 2 s**, so a page costs by its text.
+  mokuro on the workstation's GPU takes 1.6 s a page (54 pages in 88 s).
+- **The pages** are seven made for this: 45 blocks, 565 characters of vertical Japanese in
+  bubbles and captions, with furigana, small type and tilted shouts, over line art and
+  tone, drawn by a browser from HTML. The four lines
+  it got wrong were a kanji taken for one that looks like it (島 for 息, 箱 for 絹) and a
+  dropped mark.
+- **Real lettering is harder, and was barely tested.** Two pages of Pepper&Carrot in
+  Japanese (David Revoy, CC BY 4.0): 2.4 % wrong in its bubbles, which are horizontal and
+  in colour, and sound effects mostly unread (20 of 24 blocks found, 78 % of those characters
+  wrong, one of them read as a whole sentence that is not there). No freely licensed page of hand-lettered vertical manga was found, so **how it
+  reads a real manga is not known.**
+- **WebGPU is a bonus, not the plan.** Headless Chromium had no adapter, and Firefox on
+  Linux none by default; forced on, it had not finished a page in 90 s. The half-size
+  models need `shader-f16`, which this card's driver did not offer.
+- **Threads were not measured.** The page is not cross-origin isolated, so there is no
+  `SharedArrayBuffer`. The headers that would isolate it ask every other site's file for its
+  consent: CheerpJ's, the cloud pickers' and covers from sources would stop loading.
+
+**What a first use downloads:** 63 MB of models and the 15 MB runtime (about 53 MB in all,
+gzipped). They would be kept in the browser's storage, beside the library and in its quota.
+
+**Licences.** The detector and manga-ocr (`kha-white/manga-ocr-base`, and
+`jzhang533/manga-ocr-base-2025`, which the reader above comes from) are Apache-2.0. The ONNX copy
+measured names no licence of its own, so a build would export the Apache one itself.
+mokuro is GPL-3.0, and so is the text detector inside it: neither can be linked into
+tsundoku, which starts mokuro as a program of its own.
+
+**The phone.** The same two models in the WebView are the first thing to try, since it is the
+same code; a native runtime should be faster and grows the app: `onnxruntime-android`
+1.32.0 (MIT) adds 36.4 MB for arm64 to a debug APK of 63.9 MB, 151 MB for the four ABIs it
+ships in one file, the models apart. Android's own text
+recognition (ML Kit, `text-recognition-japanese` 16.0.1) reads Japanese on the device,
+needs no model beside it, and adds 13.7 MB for arm64, 43.7 MB for the four. Its
+[documentation](https://developers.google.com/ml-kit/vision/text-recognition/v2) says nothing about
+vertical text, and its [terms](https://developers.google.com/ml-kit/terms) say "The ML Kit APIs also
+send metrics about the performance and utilization of the APIs in your app to Google", which an
+app that says nothing is uploaded can't do. All UNCHECKED: no device was used.
+
+**Without OCR: a word in a novel.** It is split on the device in both editions, and there
+is no dictionary to look it up in, so the panel says so. **The dictionary comes before OCR**:
+without it, a page's text would open a panel with no meanings. JMdict as the app reads it is
+a SQLite file of 74 MB, 24 MB gzipped, built on a computer; the web edition's SQLite could
+open it from the browser's storage, after one download the reader agrees to.
+
+**Recommendation.** WEB: build the dictionary first, then OCR a chapter at a time, asked for
+by the reader, on one thread, with the 63 MB models downloaded at that first ask. THIS PHONE:
+the same, once a device has timed a page. Another answer to the same wish is c982 ("Shared OCR
+corpus: borrow a chapter's OCR by edition fingerprint, from a tailnet-only repo").
+
+**How it was measured.** Ryzen 5 5600X and an RTX 3050, 2026-12-13, Chromium 153.0.8010.12,
+Chrome 153.0.8010.36, Firefox 155.0, load 25 to 35. A character is wrong by edit distance
+against the known text, after NFKC and with dots and brackets set aside. mokuro ran on four
+threads at a load of 50 and took 39 minutes for the seven pages, so its time says nothing.
