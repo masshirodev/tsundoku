@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { editionHere } from '$lib/web/room';
+	import { SERVER_OUT, catalogueOut, noChange } from '$lib/web/words';
 	import { backLink, entryBehind } from '$lib/back';
 	import { goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -239,7 +241,8 @@
 		return i.cutShort ? i.title.replace(/\s*(\.\.\.|…)$/, '') : i.query;
 	}
 
-	const off = $derived(!offline.online);
+	/** The server is out of reach. A catalogue that is, is `nonet`, and LINK still works. */
+	const off = $derived(offline.serverOut);
 	/** Hidden series are never searched: only a pasted link. */
 	const noSearch = $derived(!!single?.hidden);
 	const cands = $derived<Cand[]>(
@@ -269,7 +272,6 @@
 			return null;
 		}
 	}
-	const NO_ANSWER = 'THE WORKSTATION DID NOT ANSWER · NOTHING CHANGED';
 	/** Why a decision didn't happen: the catalogue unreachable, refusing, or no answer at all. */
 	const failText = (r: Response | null, service: Service, what = 'NOTHING CHANGED') =>
 		r?.status === 503
@@ -280,7 +282,7 @@
 					? // Not this season's to take: another season of the show holds the
 						// entry, or it is no longer among the candidates.
 						`NOT OFFERED FOR THIS ONE · ${what}`
-					: NO_ANSWER;
+					: noChange(editionHere());
 
 	/**
 	 * A decision that ends the review of one series goes back to it. The review
@@ -373,7 +375,7 @@
 			const why = r
 				? ((await r.json().catch(() => ({}))) as { message?: string }).message
 				: undefined;
-			failed = why ? `${why} · NOTHING UNDONE` : NO_ANSWER;
+			failed = why ? `${why} · NOTHING UNDONE` : noChange(editionHere());
 			// `undoSeasonLinks`' refusal when every part already stands as the
 			// facts read it before the post: another tab's UNDO did this one's
 			// work. The page ends as its own press would have, and the reason
@@ -693,7 +695,7 @@
 		busy = false;
 		searchingNow = false;
 		if (!r?.ok) {
-			failed = NO_ANSWER;
+			failed = noChange(editionHere());
 			return;
 		}
 		const a = (await r.json()) as {
@@ -839,7 +841,7 @@
 		});
 		if (mine !== reading) return;
 		if (!r) {
-			pasteNote = NO_ANSWER;
+			pasteNote = noChange(editionHere());
 			return;
 		}
 		if (r.status === 503) {
@@ -1169,7 +1171,7 @@
 	{#if off}
 		<div class="band two" role="status">
 			<div class="bt">
-				<div class="line">○ OFFLINE · LINKING NEEDS THE WORKSTATION</div>
+				<div class="line">{SERVER_OUT.linking}</div>
 				<div class="line dim">
 					AS FOUND IN THE LAST COVER PASS · NOTHING CAN BE DECIDED UNTIL IT ANSWERS
 				</div>
@@ -1180,7 +1182,7 @@
 			<div class="bt">
 				<div class="line">○ {SERVICE_NAME[nonet]} UNREACHABLE · LINK STILL WORKS</div>
 				<div class="line dim">
-					THE WORKSTATION HAS NO INTERNET · SEARCH AGAIN AND PASTE A LINK WAIT FOR IT
+					{catalogueOut(editionHere())}
 				</div>
 			</div>
 		</div>

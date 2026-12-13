@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { editionHere } from '$lib/web/room';
+	import { pageNoAnswer } from '$lib/web/words';
 	import { croppedSize, viewBox, type Inset } from '$lib/reader/crop';
 	import type { Ring } from '$lib/ocr/blocks';
 	/**
@@ -221,7 +223,7 @@
 				<div class="msg">
 					<div class="t">{name} DID NOT LOAD</div>
 					<div class="d">
-						{online ? 'THE SOURCE DID NOT SEND IT · TRIED TWICE' : 'WORKSTATION DID NOT ANSWER'}
+						{online ? 'THE SOURCE DID NOT SEND IT · TRIED TWICE' : pageNoAnswer(editionHere())}
 					</div>
 				</div>
 				<button

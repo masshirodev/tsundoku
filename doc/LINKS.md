@@ -674,7 +674,7 @@ POSSIBLE DUPLICATES, which are older and fewer.
   stays in the queue, so with reveal on the count can be higher: reveal does
   change it.
 - It's gone at zero.
-- Offline, it keeps the last count, says **THE REVIEW NEEDS THE WORKSTATION**,
+- Offline (on a computer's app: [`OFFLINE.md`](OFFLINE.md), "Two questions"), it keeps the last count, says **THE REVIEW NEEDS THE WORKSTATION**,
   and dims its REVIEW cell.
 
 #### Putting the band away

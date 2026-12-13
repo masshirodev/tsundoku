@@ -23,6 +23,8 @@ import { EngineError } from '$lib/server/engine/client';
 import { previewIdOf } from '$lib/server/downloads';
 import { moveOpens, noVideoLine, staleSource } from '$lib/server/move';
 import { workEndOf } from '$lib/server/works';
+import { edition as editionOf, hasDisk, runsOcr } from '$lib/server/edition';
+import { downloadedHere } from '$lib/server/downloaded';
 import { pageHighlights } from '$lib/server/highlights/pages';
 import { quoteHighlights } from '$lib/server/highlights/quotes';
 import { keptClipRanges } from '$lib/server/highlights/clips';
@@ -40,7 +42,13 @@ import { setTextDirection, takesTextDirection, textDirectionOf } from './text-di
 function deleteAsk(series: SeriesPage, reveal: boolean) {
 	return {
 		entries: entriesLine(series.entries),
-		highlights: seriesHighlights(series.id, reveal).length
+		highlights: seriesHighlights(series.id, reveal).length,
+		/**
+		 * Where the server is on the device itself, whether the delete erases
+		 * anything: what was downloaded there goes, and a file of the reader's own
+		 * folder stays (the series screen's `filesHere`).
+		 */
+		erases: !hasDisk(editionOf()) && downloadedHere(series.id).length > 0
 	};
 }
 
@@ -321,7 +329,7 @@ export const load: PageServerLoad = async ({ params, url, cookies }) => {
 			next: neighbour(index + 1),
 			/** Japanese: its pages get text blocks to look words up in (doc/JAPANESE.md). */
 			// The pack that reads its pages, if any (doc/LANGUAGES.md, "OCR").
-			ocr: readerOcr(series.id),
+			ocr: runsOcr(editionOf()) ? readerOcr(series.id) : { pack: null, done: 0, total: 0 },
 			incognito: isIncognito(cookies),
 			// The Work's next part, at the end of this series (doc/WORKS.md, "The end of a series").
 			work: workEndOf(series.id, reveal),

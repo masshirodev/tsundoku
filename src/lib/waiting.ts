@@ -9,6 +9,12 @@
  * - from 10 s a band says the workstation isn't answering (in the web
  *   edition, that it is still working), while the request carries on.
  */
+// `__WEB_EDITION__`'s type, for the site's build, whose program has no src/app.d.ts.
+import type {} from '../app.d.ts';
+import type { Edition } from './library/start.ts';
+import { m } from './paraglide/messages.js';
+import { editionHere } from './web/room.ts';
+
 export type Phase = 'idle' | 'pressed' | 'line' | 'outline' | 'stalled';
 
 export const LINE_MS = 150;
@@ -77,10 +83,25 @@ export const stalledLine = (web: boolean) =>
  * source's SETTINGS and a series' DOWNLOAD row say it: "the extension engine"
  * is one of the few places the app names it (doc/BROWSE.md). Where it runs is
  * the edition's: the self-hosted app's on the workstation, the web edition's
- * in the reader's own tab, where there is no workstation (c1152).
+ * in the reader's own tab, THIS PHONE's in the app. A page asks its own edition
+ * (`editionHere`); code on a server passes its own.
  */
-export const engineDownLine = (web: boolean) =>
-	`○ NOT ANSWERING · THE EXTENSION ENGINE ${web ? 'IN THIS TAB' : 'ON THE WORKSTATION'}`;
+export const engineDownLine = (web: boolean, on: Edition = editionHere(web)) =>
+	`○ NOT ANSWERING · ${engineWhere(on)}`;
+const engineWhere = (on: Edition) =>
+	on === 'local'
+		? m.words_engine_device()
+		: `THE EXTENSION ENGINE ${on === 'web' ? 'IN THIS TAB' : 'ON THE WORKSTATION'}`;
+
+/**
+ * The same under SOURCES NOT ANSWERING, where a chapter or an episode waits. On
+ * a computer's app the server did answer, and the line says so; in a tab and on
+ * the phone there is only the engine to name.
+ */
+export const enginePartLine = (on: Edition) =>
+	on === 'self'
+		? 'THE WORKSTATION ANSWERED · THE PART THAT TALKS TO SOURCES DID NOT'
+		: `NOT ANSWERING · ${engineWhere(on)}`;
 
 /** What an engine that is starting is doing (handoff `web-edition-states`, the Engine boards). */
 export const ENGINE_STEPS = ['LOADING THE ENGINE', "THE EXTENSION'S CLASSES", 'THE FIRST CALL'];

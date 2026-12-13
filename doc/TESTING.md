@@ -109,6 +109,14 @@ files in memory and copies when a case says so.
 `web/tests/not-yet.e2e.ts` holds what neither edition downloads: an episode and a
 novel's chapter.
 
+**The network off.** `web/tests/words.e2e.ts` picks a folder of forty-one series, sets
+the browser offline (and asks the host for a file, to see that it really is), and then
+uses the app: the grid past its first page, a FAV and a setting that are there after a
+reload, LISTS, the page menu, DELETE's sheets, a passage kept at once, one an earlier
+failure left waiting sent by the timer, and a word with no dictionary. Every screen's
+`innerText` is read, and the word "workstation" in any case is red. THIS PHONE has a
+case of its own in Chromium. It needs no fetcher and no jar.
+
 **With the engine.** `web/tests/install.e2e.ts`, `web/tests/browse.e2e.ts` and
 `web/tests/read.e2e.ts` need the real engine and the fetcher, so they are skipped unless the web build
 is given a jar. `browse.e2e.ts` and `read.e2e.ts` answer every request to the extension's site

@@ -60,7 +60,9 @@ A hidden series is only deleted with reveal on, as it's only seen then.
    (`hasDisk`, `src/lib/server/edition.ts`). The sheet says so, `ITS FILES ARE
 ERASED FROM THIS DEVICE`, and says nothing of files when the series has none
    of the device's own: one read from a folder the reader picked keeps its
-   files. Taking a chapter's file off and keeping the chapter is REMOVE FILE
+   files. The reader's end page says the same as the series screen. A selection can hold
+   both kinds, so its sheet says `FILES DOWNLOADED HERE ARE ERASED. YOUR OWN FILES STAY`
+   (`filesOf`, `src/lib/web/words.ts`). Taking a chapter's file off and keeping the chapter is REMOVE FILE
    ([`DOWNLOADS.md`](DOWNLOADS.md), "Removing a chapter").
 
    **A file another series still reads stays.** Two series can share a folder:

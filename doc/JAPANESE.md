@@ -182,7 +182,9 @@ page: the words become wide tap targets in reading order. Tokenizing and
 readings run **on the device** (kotoba, kuromoji), so they work offline; the
 meanings come from JMdict on the workstation (`/api/define`), up to three
 entries with three senses each, COMMON only where JMdict says so. Offline the
-panel says **○ NO MEANINGS OFFLINE**. An inflected word shows its base form
+panel says **○ NO MEANINGS OFFLINE**. In the web edition and on THIS PHONE there is no
+JMdict to ask, with a network or without, and the panel says **○ NO DICTIONARY IN THIS
+EDITION** in the same place (`noDictionary`, `src/lib/web/words.ts`). An inflected word shows its base form
 (`描いた ← 描く`) but not the conjugation's name: kuromoji gives the base form,
 not what the inflection is called.
 

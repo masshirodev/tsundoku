@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { editionHere } from '$lib/web/room';
+	import { place } from '$lib/web/words';
 	import { backLink } from '$lib/back';
 	import { enhance } from '$app/forms';
 	import { goto, invalidateAll } from '$app/navigation';
@@ -516,6 +518,12 @@
 									copied = 1;
 								}}>COPY</button
 							>
+						{:else if open.copyPath && open.kind === 'clip' && !data.mp4}
+							<!-- No ffmpeg here to make an MP4 with, so the clip is saved as it was kept. -->
+							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve() -->
+							<a class="cell g" href={copyHref(open, 'copy', true)} download data-focus-mark="in"
+								>SAVE CLIP</a
+							>
 						{:else if open.copyPath && open.kind === 'clip'}
 							<!-- X2: the MKV as kept, or an MP4 with a track burned in. -->
 							<button
@@ -540,7 +548,7 @@
 		</div>
 
 		<footer class="disk meta" data-disk>
-			<span>ON THE WORKSTATION</span>
+			<span>{place(editionHere())}</span>
 			<span class="ink">PAGES {sizeWord(data.disk.pages)}</span>
 			<span class="ink">CLIPS {sizeWord(data.disk.clips)}</span>
 			<span class="wide-only">QUOTES TAKE NONE</span>

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { editionHere } from '$lib/web/room';
+	import { notDone } from '$lib/web/words';
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
 	import { settleReplacing } from '$lib/back';
@@ -362,7 +364,7 @@
 					return;
 				}
 				if (result.type === 'error') {
-					refused = 'DID NOT GROUP · THE WORKSTATION DID NOT ANSWER';
+					refused = notDone(editionHere(), 'group');
 					return;
 				}
 				// From a singleton's own screen, that series is gone once grouped: the

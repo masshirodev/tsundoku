@@ -87,7 +87,7 @@ import {
 	undoAdd as undoSourceAdd
 } from '$lib/server/downloads';
 import { downloadedHere, removeDownloaded } from '$lib/server/downloaded';
-import { edition, hasDisk } from '$lib/server/edition';
+import { edition, hasDisk, runsOcr } from '$lib/server/edition';
 import {
 	kindSwitchTargets,
 	planKindSwitch,
@@ -319,7 +319,10 @@ export const load: PageServerLoad = async ({ params, cookies, url, parent }) => 
 		// OCR's progress with the pack that reads its pages (doc/LANGUAGES.md, "OCR"),
 		// and the words looked up. Never for novels, which are text, nor anime,
 		// which has no pages (doc/ANIME.md).
-		ocr: kindFacts(series.kind).medium === 'pages' ? seriesOcrPlace(series.id) : null,
+		ocr:
+			runsOcr(edition()) && kindFacts(series.kind).medium === 'pages'
+				? seriesOcrPlace(series.id)
+				: null,
 		// The PAGES grid's page menu: where the covers come from now.
 		cover: coverState(series.id),
 		// A book here with a likely twin (doc/DUPLICATE-BOOKS.md): the band.
@@ -640,6 +643,7 @@ export const actions: Actions = {
 	 */
 	ocr: async ({ params, cookies }) => {
 		const s = target(params, cookies);
+		if (!runsOcr(edition())) return fail(400, { message: 'nothing here reads pages' });
 		if (kindFacts(s.kind).medium === 'text')
 			return fail(400, { message: 'novels are text already' });
 		if (kindFacts(s.kind).medium === 'video')

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { editionHere } from '$lib/web/room';
 	import { leave } from '$lib/motion';
 	import { lockPage } from '$lib/scroll-lock';
 	import { focusScope } from '$lib/focus';
@@ -104,7 +105,7 @@
 			{#if failed}<span class="nf">NOTE NOT SAVED · IT STAYS HERE</span>{/if}
 		</label>
 	</div>
-	<div class="made">{pageSheetLine(kept, Date.now())}</div>
+	<div class="made">{pageSheetLine(kept, Date.now(), editionHere())}</div>
 	<div class="foot">
 		<a class="act" href="{copy}?save=1" download data-focus-mark="in" data-focus-start=""
 			>SAVE IMAGE</a

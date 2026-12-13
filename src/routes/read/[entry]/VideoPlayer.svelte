@@ -14,6 +14,17 @@
 </script>
 
 <script lang="ts">
+	import { m } from '$lib/paraglide/messages';
+	import { editionHere } from '$lib/web/room';
+	import {
+		SERVER_OUT,
+		checkHolds,
+		checking,
+		lookKept as lookKeptLine,
+		playsOnce,
+		thisPlaysOnce
+	} from '$lib/web/words';
+	import { enginePartLine } from '$lib/waiting';
 	import { leave } from '$lib/motion';
 	import { readLocal, writeLocal } from '$lib/settings/local';
 	import type { Json } from '$lib/settings/catalog';
@@ -2127,7 +2138,7 @@
 	let lookKept = $state(false);
 	const lookChanged = $derived(!sameLook(look, TODAYS_LOOK));
 	/** The look is the workstation's: offline the page shows it, and nothing changes it. */
-	const lookOffline = $derived(!offline.online && !data.incognito);
+	const lookOffline = $derived(offline.serverOut && !data.incognito);
 	function keepLook(next: SubLook, keep = false) {
 		if (data.incognito && !keep) {
 			try {
@@ -2442,7 +2453,7 @@
 	const pct = (v: number) => (duration > 0 ? `${Math.min(100, (v / duration) * 100)}%` : '0%');
 	const scale = $derived(challengeScale(waited));
 	const waitLabel = $derived(
-		checkingSince !== null ? 'THE SOURCE IS CHECKING THE WORKSTATION' : 'FINDING THE VIDEO'
+		checkingSince !== null ? checking(editionHere()) : 'FINDING THE VIDEO'
 	);
 </script>
 
@@ -2621,10 +2632,10 @@
 	</div>
 	<div class="sfoot">
 		{lookOffline
-			? '○ NEEDS THE WORKSTATION · THE LAST LOOK THIS PAGE HAD'
+			? SERVER_OUT.look
 			: data.incognito && !lookKept
 				? "INCOGNITO KEEPS NO CHOICE · KEEP IT MAKES THIS THE LIBRARY'S LOOK"
-				: "THE LIBRARY'S LOOK · EVERY DEVICE, THE TV TOO · KEPT ON THE WORKSTATION · ALSO IN SETTINGS › WATCHING"}
+				: lookKeptLine(editionHere())}
 	</div>
 {/snippet}
 
@@ -3098,7 +3109,8 @@
 		{#if !offline.online}
 			<div class="offband">
 				<div>○ OFFLINE</div>
-				<div class="mut">CACHED STILL PLAYS</div>
+				<!-- A tab and the phone keep no episode: what plays on is what has loaded. -->
+				<div class="mut">{__WEB_EDITION__ ? m.words_loaded_plays() : 'CACHED STILL PLAYS'}</div>
 			</div>
 		{/if}
 
@@ -3489,7 +3501,7 @@
 									: phase === 'noServer'
 										? `${order.length || 'NO'} TRIED`
 										: phase === 'engine'
-											? 'THE WORKSTATION ANSWERED · THE PART THAT TALKS TO SOURCES DID NOT'
+											? enginePartLine(editionHere())
 											: next
 												? [epShort(next), metaOf(next), next.available ? 'DOWNLOADED' : '']
 														.filter(Boolean)
@@ -3515,14 +3527,14 @@
 					</div>
 					<div class="prose">
 						{data.source?.name} checks a new visitor before it answers. Once it has, its episodes start
-						in seconds until the workstation restarts.
+						in seconds {checkHolds(editionHere())}.
 					</div>
 				{/if}
 				{#if phase === 'offline' || (phase === 'ended' && next && !playable(next))}
 					<div class="prose">
 						{phase === 'offline'
-							? 'It plays once the workstation is reachable. Downloaded episodes the device keeps play offline.'
-							: `Episode ${next?.number} plays once the workstation is reachable.`}
+							? thisPlaysOnce(editionHere())
+							: playsOnce(editionHere(), `Episode ${next?.number}`)}
 					</div>
 				{/if}
 				{#if phase === 'ended' && !next && workNext && !workClosed}

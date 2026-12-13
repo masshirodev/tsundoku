@@ -15,7 +15,18 @@ export const CACHE_NAME = 'tsundoku-entries';
 const EPISODE_CACHE = 'tsundoku-episodes';
 
 class OfflineState {
+	/** Whether this device has a network: what a source, a site or a catalogue needs. */
 	online = $state(true);
+	/**
+	 * Whether the **server** is out of reach, as far as the device can tell. On a
+	 * computer's app that is the same as having no network. In a tab and on THIS
+	 * PHONE the server runs in this very browser, so it never is: the library, a
+	 * setting, a rating, a passage kept all work with the network off, and only
+	 * what asks the internet asks `online` (doc/OFFLINE.md, "Two questions").
+	 */
+	get serverOut(): boolean {
+		return !__WEB_EDITION__ && !this.online;
+	}
 	/**
 	 * Series id -> cached entry count. A plain record replaced wholesale on
 	 * refresh, never mutated in place, so it needs no reactive collection.

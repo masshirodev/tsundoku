@@ -253,7 +253,7 @@
 		{pages}
 		rect={menu.rect}
 		{rows}
-		offline={!offline.online}
+		offline={offline.serverOut || (!offline.online && !book.available)}
 		readHref={readHref(book.id, menu.page + 1)}
 		onchoose={choose}
 		onclose={() => (menu = null)}

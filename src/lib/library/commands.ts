@@ -1,6 +1,8 @@
 import { goto, invalidateAll } from '$app/navigation';
 import { resolve } from '$app/paths';
 import { TV } from '../device.svelte.ts';
+import { editionHere } from '../web/room.ts';
+import { noChange } from '../web/words.ts';
 import { parseBar, type BarInput } from './search.ts';
 
 /**
@@ -93,9 +95,7 @@ async function run(input: Exclude<BarInput, { type: 'filter' | 'unknown' }>) {
 	if (!answer?.ok) {
 		return {
 			type: 'refused',
-			message: String(
-				answer?.message ?? 'THE WORKSTATION DID NOT ANSWER · NOTHING CHANGED'
-			).toUpperCase()
+			message: String(answer?.message ?? noChange(editionHere())).toUpperCase()
 		} as const;
 	}
 	if (answer.href) {

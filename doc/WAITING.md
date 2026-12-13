@@ -102,6 +102,9 @@ the first of those is the engine's start, which every visit has: its steps
 and seconds are `engineStartingLine`'s, beside the other lines here
 ([`BROWSE.md`](BROWSE.md), "While the engine starts").
 
+The engine not answering is said with where it runs (`engineDownLine`): `ON THE
+WORKSTATION`, `IN THIS TAB`, or on THIS PHONE `ON THIS DEVICE`.
+
 The band has no CACHED · N →: reaching the cached shelf is itself a request to
 the workstation that isn't answering. The offline states
 ([`OFFLINE.md`](OFFLINE.md)) take over once the device knows it's offline.
@@ -138,7 +141,8 @@ fails:
   the page no longer holds the tap, and the mark means "this value is not
   stored", not "a save of this field failed";
 - a band at the bottom says "RATING 4 NOT SAVED · WORKSTATION DID NOT ANSWER ·
-  TRIES AGAIN WITH THE NEXT REQUEST", with PUT BACK 3 and RETRY (a library
+  TRIES AGAIN WITH THE NEXT REQUEST" (`TSUNDOKU DID NOT ANSWER` in the web edition
+  and on THIS PHONE), with PUT BACK 3 and RETRY (a library
   tile's band names the tile, since several can be up at once, unless the
   card is hidden when the save fails: the band outlives reveal, and with
   reveal off a hidden title does not reach the browser. The name is kept apart

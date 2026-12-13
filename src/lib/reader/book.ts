@@ -8,6 +8,8 @@ import {
 } from '$lib/epub/epub';
 import { BookZip, MemberUnavailable, RemoteZip, type BookFile } from '$lib/epub/remote';
 import { UnzipError, Zip, type ZipReader } from '$lib/epub/unzip';
+import { editionHere } from '$lib/web/room';
+import { noAnswer } from '$lib/web/words';
 import { isVerticalBook } from './text';
 import { bookImages, type Images } from './text-dom';
 
@@ -64,7 +66,7 @@ async function download(url: string, progress: (f: number) => void): Promise<Uin
 	try {
 		res = await fetch(url);
 	} catch {
-		throw new BookFailure('offline', 'THE WORKSTATION DID NOT ANSWER');
+		throw new BookFailure('offline', noAnswer(editionHere()));
 	}
 	if (!res.ok) throw new BookFailure('missing', `THE FILE IS NOT THERE · ${res.status}`);
 	const total = Number(res.headers.get('content-length')) || 0;
@@ -96,7 +98,7 @@ async function listing(url: string): Promise<BookFile[]> {
 	try {
 		res = await fetch(url);
 	} catch {
-		throw new BookFailure('offline', 'THE WORKSTATION DID NOT ANSWER');
+		throw new BookFailure('offline', noAnswer(editionHere()));
 	}
 	if (res.status === 422) {
 		const why = ((await res.json().catch(() => null)) as { message?: string } | null)?.message;
@@ -111,8 +113,7 @@ async function parse(zip: OpenBook['zip'], whole: Promise<Uint8Array | null>): P
 		try {
 			return await zip.textOf(name);
 		} catch (e) {
-			if (e instanceof MemberUnavailable)
-				throw new BookFailure('offline', 'THE WORKSTATION DID NOT ANSWER');
+			if (e instanceof MemberUnavailable) throw new BookFailure('offline', noAnswer(editionHere()));
 			if (e instanceof UnzipError) throw new BookFailure('broken', e.message);
 			throw e;
 		}

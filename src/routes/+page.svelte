@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { editionHere } from '$lib/web/room';
+	import { SERVER_OUT, scanning as scanningLine } from '$lib/web/words';
 	import { m } from '$lib/paraglide/messages';
 	import Band, { clearBandUrl } from '$lib/components/chrome/Band.svelte';
 	import { backLink } from '$lib/back';
@@ -333,7 +335,7 @@
 	const justImported = $derived(data.scan !== null && data.scan.finishedAt !== null);
 	/** The web edition's scan end's ✕ posts what IMPORT FINISHED's does. */
 	let scanEndForm = $state<HTMLFormElement | null>(null);
-	const isOffline = $derived(!offline.online);
+	const isOffline = $derived(offline.serverOut);
 	/**
 	 * CACHED and KEPT are the device's shelves: only the tablet or phone knows
 	 * what they hold, so the server lists everything unpaged and the page
@@ -2279,7 +2281,7 @@
 	{:else if data.scan && scanning}
 		<Banner
 			kind="progress"
-			title="SCANNING ON WORKSTATION"
+			title={scanningLine(editionHere())}
 			detail="{gb(data.scan.bytesDone)} / {gb(data.scan.bytesTotal)} GB"
 			progress={data.scan.bytesTotal > 0 ? data.scan.bytesDone / data.scan.bytesTotal : 0}
 			meta="{count(data.scan.seriesFound)} SERIES SO FAR"
@@ -2460,7 +2462,7 @@
 		<Banner
 			kind="action"
 			title="{String(data.toLink).padStart(2, '0')} SERIES TO LINK"
-			detail={isOffline ? 'THE REVIEW NEEDS THE WORKSTATION' : 'FOUND ON ANILIST, NOT FOR CERTAIN'}
+			detail={isOffline ? SERVER_OUT.review : 'FOUND ON ANILIST, NOT FOR CERTAIN'}
 			ondismiss={putLinksAway}
 			dismissLabel="Put away the series to link until the count grows"
 		>
@@ -2750,8 +2752,7 @@
 						<button type="button" onclick={() => void loadMore()}>RETRY</button>
 					{:else if isOffline}
 						<span
-							>{series.length.toLocaleString('en-US')} OF {data.total.toLocaleString('en-US')} · THE REST
-							NEEDS THE WORKSTATION</span
+							>{series.length.toLocaleString('en-US')} OF {data.total.toLocaleString('en-US')} · {SERVER_OUT.rest}</span
 						>
 					{:else}
 						<span

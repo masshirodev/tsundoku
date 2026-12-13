@@ -1371,9 +1371,6 @@ What the web build does not do yet, each with its card:
 - **What needs ffmpeg**: an episode plays from its source, but fingerprints, frames
   as pictures and clips are the self-hosted app's ([`ANIME.md`](ANIME.md), "In a
   tab and on THIS PHONE").
-- **The last strings.** The engine not answering says where it runs, `IN THIS TAB`
-  (`engineDownLine`, `src/lib/waiting.ts`; c1152); about 50 other strings
-  that name the workstation still need a sentence each (c1155).
 - **Speed.** About 5 s of Java for each page of a site an extension parses
   ("Measuring"); covers and pages one at a time through the engine (c1139).
 - **Before the first deploy:** the fetcher's options page, where the reader
@@ -1902,6 +1899,30 @@ reports the usage plus a fixed 10 GiB to every site, normal or incognito,
 precisely so that incognito cannot be told apart this way. Edge is not
 installed on the workstation and was not measured. Firefox needs no band: its
 private windows cannot start at all ("A private window", above).
+
+### Where a sentence says the server is
+
+About fifty sentences of the app name the workstation: what did not answer, what
+must be reachable, where a thing is kept. None of them is true here, where the server
+is in the browser, so each has its own answer for a tab and for THIS PHONE (c1155):
+
+- **They live in `src/lib/web/words.ts`**, a function a sentence, which takes the
+  edition (`editionHere()` in a page, `edition()` on the server). The self-hosted
+  answer is the sentence the app always had; the others are messages. The engine's
+  are in `src/lib/waiting.ts` and downloading's in `src/lib/library/downloads.ts`.
+- **A write nobody answered is not denied.** A tab can close after its server made a
+  change and before it said so ("Taking over", below), so here the line is `DELETE NOT
+CONFIRMED · TSUNDOKU DID NOT ANSWER`, where a computer's app says `NOT DELETED`.
+- **What needs the server is never "offline" here** ([`OFFLINE.md`](OFFLINE.md), "Two
+  questions"): those sentences are not drawn at all (`SERVER_OUT`).
+- **A site's check** (`THE SOURCE IS CHECKING …`) is of this browser or this device. In
+  a tab nothing passes one, so the engine never says one is under way and the line
+  is not reached: it is there so that it would be true.
+
+`tests/web/words.spec.ts` holds each in the three editions, and sweeps `src/` and
+`messages/`: a new sentence that says "workstation" anywhere else is red until it has
+an answer here or a reason in the spec's list. `web/tests/words.e2e.ts` walks the
+screens with the network off and reads every word they draw.
 
 ### Taking over
 

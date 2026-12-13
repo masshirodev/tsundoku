@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { editionHere } from '$lib/web/room';
+	import { pageNeeds } from '$lib/web/words';
 	import { leave } from '$lib/motion';
 	import type { MenuRow } from '$lib/library/cover-menu';
 	import { focusScope } from '$lib/focus';
@@ -97,7 +99,7 @@
 	{/if}
 	{#if offline}
 		<div class="off">
-			<span>○ OFFLINE</span><span class="dim">COVERS NEED THE WORKSTATION</span>
+			<span>○ OFFLINE</span><span class="dim">{pageNeeds(editionHere(), false)}</span>
 		</div>
 	{/if}
 	{#each rows as row, i (row.target)}

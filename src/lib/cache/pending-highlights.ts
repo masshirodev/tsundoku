@@ -28,6 +28,8 @@
  */
 
 import { mergeNotes } from '$lib/library/highlights';
+import { editionHere } from '$lib/web/room';
+import { refusedIt } from '$lib/web/words';
 
 export type RefusedWhy = 'gone' | 'source' | 'refused';
 
@@ -127,7 +129,7 @@ export function refusedDetail(why: RefusedWhy): string {
 		? 'ITS SERIES OR CHAPTER IS GONE'
 		: why === 'source'
 			? 'THE SOURCE DID NOT SEND IT'
-			: 'THE WORKSTATION REFUSED IT';
+			: refusedIt(editionHere());
 }
 
 const DB = 'tsundoku.highlights-queue';
@@ -514,10 +516,19 @@ async function landed(item: QueuedHighlight, answer: unknown): Promise<unknown> 
 	return { ...a, highlight: row };
 }
 
-async function sendAll(): Promise<void> {
+/**
+ * [here]: the server runs in this very browser (a tab, THIS PHONE), so having no
+ * network keeps nothing from it. A passage goes at once; a page may have to come
+ * from its source, so it waits for the network rather than spend its tries. And
+ * one item the server fails on says nothing of the rest, where a workstation
+ * that fails is not ready for any.
+ */
+async function sendAll(here: boolean): Promise<void> {
 	const refused: QueuedHighlight[] = [];
 	let moved = false;
+	const offline = deviceOffline();
 	for (const listed of await waitingHighlights()) {
+		if (offline && !isQuoteKey(listed.key)) continue;
 		if (listed.after && Date.now() < listed.after) continue;
 		// Read again: taken back or revised since the list was.
 		const item = await store.get(listed.key).catch(() => undefined);
@@ -541,6 +552,7 @@ async function sendAll(): Promise<void> {
 			// A taken-back item is gone, and nothing will ever read its record: this
 			// POST's own end is the last chance to clear it.
 			superseded.delete(item.key);
+			if (here) continue;
 			break;
 		}
 		moved = true;
@@ -603,17 +615,21 @@ let sending = false;
 /** A flush asked for during a pass: it may have found what that pass's list didn't. */
 let again = false;
 
+const deviceOffline = () =>
+	(globalThis.navigator as { onLine?: boolean } | undefined)?.onLine === false;
+
 async function pass(): Promise<void> {
-	const device = globalThis.navigator as { locks?: Locks; onLine?: boolean } | undefined;
+	const device = globalThis.navigator as { locks?: Locks } | undefined;
+	const here = editionHere() !== 'self';
 	// Said to be offline: asking would only fail, and the timer is still there.
-	if (device?.onLine === false) return;
+	if (!here && deviceOffline()) return;
 	try {
 		if (device?.locks)
 			await device.locks.request(DB, { ifAvailable: true }, async (lock) => {
 				// Another tab is sending: this one's timer comes back to it.
-				if (lock) await sendAll();
+				if (lock) await sendAll(here);
 			});
-		else await sendAll();
+		else await sendAll(here);
 	} catch {
 		// Tried again by the timer, the next connection or the next open.
 	}

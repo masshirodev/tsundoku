@@ -356,7 +356,8 @@ and keeps nothing in `settings` (BROWSE.md, "Conceal its series").
 PORTUGUÊS (BRASIL): [`I18N.md`](I18N.md); THEME's row again), then a row per device that has checked in: this one first (THIS), then the rest, most recently seen first. Each row
 says what the device is (`Android tablet · Chrome`, from its browser's user
 agent), when it was last opened, and how many of its rows changed. Its
-scope cell is KEPT ON THE WORKSTATION.
+scope cell is KEPT ON THE WORKSTATION (KEPT IN THIS BROWSER in a tab, KEPT ON THIS
+DEVICE on THIS PHONE; `keptPlace`, `src/lib/web/words.ts`).
 
 On a friend's local install, **WI-FI** comes between APP LANGUAGE and the devices
 ([`WIFI.md`](WIFI.md)): OFF | ON and, on, the pairing panel;
@@ -431,6 +432,11 @@ A band says ○ OFFLINE. ALL DEVICES and DEFAULT rows dim to 0.4, their scope
 cell says ○ NEEDS THE WORKSTATION, and their controls are disabled. This
 device's rows still change: they're kept here and sent when the
 workstation is back.
+
+In the web edition and on THIS PHONE the server is in the browser, so with no
+network there is no band and every row still saves ([`OFFLINE.md`](OFFLINE.md), "Two
+questions"). Only 06's sign-ins, the TMDB key and TRY AGAIN wait, and its head says
+`○ OFFLINE · SIGN-INS NEED THE INTERNET`.
 
 ## Getting there
 

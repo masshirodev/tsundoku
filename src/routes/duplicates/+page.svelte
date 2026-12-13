@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { editionHere } from '$lib/web/room';
+	import { couldNot, noChange } from '$lib/web/words';
 	import { backLink } from '$lib/back';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -207,7 +209,7 @@
 			});
 			busy = false;
 			if (!answer) {
-				failed = 'THE WORKSTATION DID NOT ANSWER · NOTHING CHANGED';
+				failed = noChange(editionHere());
 				return;
 			}
 			// A decision waiting from before is carried out first, and it may be
@@ -234,7 +236,7 @@
 		const answer = await post({ undo: u.pair });
 		busy = false;
 		if (!answer) {
-			failed = 'THE WORKSTATION DID NOT ANSWER · NOTHING CHANGED';
+			failed = noChange(editionHere());
 			return;
 		}
 		// `{undone: false}` with a 200: a load carried the decision out
@@ -387,7 +389,7 @@
 		const blocked =
 			!!own && (refused.some((r) => r.pair === own) || stuck.some((f) => f.pair === own));
 		if (!answer || blocked) {
-			if (!answer) failed = 'THE WORKSTATION DID NOT ANSWER · NOTHING CHANGED';
+			if (!answer) failed = noChange(editionHere());
 			return;
 		}
 		undo = null;
@@ -427,7 +429,7 @@
 	{#each refused as r (r.pair)}
 		<div class="band refused" role="alert">
 			<div class="bt">
-				<div class="line">{REFUSED[r.decision] ?? 'THE WORKSTATION COULDN’T CARRY THAT OUT'}</div>
+				<div class="line">{REFUSED[r.decision] ?? couldNot(editionHere())}</div>
 				<div class="line dim">{r.reason.toUpperCase()} · IT COMES BACK TO THE REVIEW</div>
 			</div>
 		</div>
@@ -437,7 +439,7 @@
 		nothing is lost, and saying "did not answer" would be false. -->
 		<div class="band failed" role="alert">
 			<div class="bt">
-				<div class="line">THE WORKSTATION COULDN’T CARRY THAT OUT</div>
+				<div class="line">{couldNot(editionHere())}</div>
 				<div class="line dim">{f.error.toUpperCase()} · IT STAYS WAITING</div>
 			</div>
 		</div>

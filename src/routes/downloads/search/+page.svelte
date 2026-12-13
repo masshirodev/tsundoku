@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { editionHere } from '$lib/web/room';
+	import { answered, unanswered } from '$lib/web/words';
 	import { backLink } from '$lib/back';
 	import { engineDownLine } from '$lib/waiting';
 	import EngineStarting from '$lib/components/web/EngineStarting.svelte';
@@ -87,9 +89,9 @@
 				.then(async (r): Promise<Settled<SearchHit[]>> =>
 					r.ok
 						? ((await r.json()) as Settled<SearchHit[]>)
-						: { ok: false, error: `the workstation answered ${r.status}` }
+						: { ok: false, error: answered(editionHere(), r.status) }
 				)
-				.catch((): Settled<SearchHit[]> => ({ ok: false, error: 'the workstation did not answer' }))
+				.catch((): Settled<SearchHit[]> => ({ ok: false, error: unanswered(editionHere()) }))
 				.then((s) => gen === generation && answers.set(id, s));
 		}
 	}

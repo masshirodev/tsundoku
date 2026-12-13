@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { editionHere } from '$lib/web/room';
+	import { waitsToGo } from '$lib/web/words';
 	import { leave } from '$lib/motion';
 	import { lockPage } from '$lib/scroll-lock';
 	import { COLOURS, type Colour } from '$lib/library/highlights';
@@ -132,7 +134,7 @@
 			onblur={() => void save()}></textarea>
 		{#if failed}<div class="lbl nf">NOTE NOT SAVED · IT STAYS HERE</div>{/if}
 		{#if waiting}<div class="lbl">
-				○ WAITING TO BE SENT · ON THIS DEVICE UNTIL THE WORKSTATION ANSWERS
+				{waitsToGo(editionHere())}
 			</div>{/if}
 		<div class="meta">{line}</div>
 	</div>
