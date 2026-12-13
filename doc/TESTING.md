@@ -111,9 +111,10 @@ novel's chapter.
 
 **The network off.** `web/tests/words.e2e.ts` picks a folder of forty-one series, sets
 the browser offline (and asks the host for a file, to see that it really is), and then
-uses the app: the grid past its first page, a FAV and a setting that are there after a
-reload, LISTS, the page menu, DELETE's sheets, a passage kept at once, one an earlier
-failure left waiting sent by the timer, and a word with no dictionary. Every screen's
+uses the app: the grid past its first page, a rating and a setting that are there after
+a reload, LISTS, the page menu, DELETE's sheets, a passage kept at once, one an earlier
+failure left waiting sent by the timer, and a word with no dictionary. A Work lost with the tab that ran the
+server is not denied, and a real refusal keeps its reason. Every screen's
 `innerText` is read, and the word "workstation" in any case is red. THIS PHONE has a
 case of its own in Chromium. It needs no fetcher and no jar.
 

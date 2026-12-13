@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import { sampleEpub } from '../../src/lib/server/pages/sample-epub';
 import { zip } from '../../tests/helpers/zip-writer';
-import { LOST_TEXT } from '../../src/lib/web/takeover';
+import { LOST_TEXT, lostAnswer } from '../../src/lib/web/takeover';
 import { animeEngine, inTheApp } from './video/world';
 
 const scratch = join(process.cwd(), 'temp', `web-words-e2e-${process.pid}`);
@@ -406,6 +406,78 @@ test('the network off: a passage is kept at once, one that waited goes by itself
 	await expect(panel).toContainText('○ NO DICTIONARY IN THIS EDITION');
 	await expect(panel).not.toContainText('NOT IN THE DICTIONARY');
 	await saysNoWorkstation(page, 'the lookup');
+});
+
+test('a Work lost with the tab that ran the server is not denied, and a real refusal says its own reason', async ({
+	page,
+	context,
+	baseURL
+}) => {
+	test.setTimeout(300_000);
+	await withALibrary(page, context, baseURL!);
+	await toLibrary(page);
+	await page.getByRole('button', { name: 'SELECT', exact: true }).first().click();
+	for (const n of [1, 2]) await tile(page, title(n)).click();
+	await page.getByRole('button', { name: 'GROUP', exact: true }).click();
+	const sheet = page.getByRole('dialog', { name: 'Group into a series' });
+	await sheet.getByRole('radio', { name: /^A WORK · SERIES/ }).click();
+	await sheet.getByRole('textbox', { name: 'Work name' }).fill('The Long Evening');
+	const create = sheet.getByRole('button', { name: /^CREATE WORK/ });
+
+	// The relay's own answer to this very post, for a server that went with its tab.
+	const lost = lostAnswer(
+		new Request(`${baseURL}/?/work`, {
+			method: 'POST',
+			headers: { 'x-sveltekit-action': 'true' },
+			body: ''
+		})
+	);
+	await page.evaluate(
+		({ body, status, type }) => {
+			const real = window.fetch;
+			window.fetch = (input, init) => {
+				if (init?.method !== 'POST' || !String(input).endsWith('?/work')) return real(input, init);
+				window.fetch = real;
+				return Promise.resolve(new Response(body, { status, headers: { 'content-type': type } }));
+			};
+		},
+		{ body: await lost.text(), status: lost.status, type: lost.headers.get('content-type')! }
+	);
+	await create.click();
+	const said = sheet.getByRole('alert');
+	await expect(said).toHaveText('GROUPING NOT CONFIRMED · TSUNDOKU DID NOT ANSWER');
+	await expect(sheet).not.toContainText('DID NOT GROUP');
+
+	// The sheet is still open, and what the server does refuse keeps its reason: each
+	// of the two has been put in a Work of its own meanwhile.
+	const made = await page.evaluate(
+		async (pairs) => {
+			const all = (await (await fetch('/api/library?shelf=all&limit=100')).json()) as {
+				series: { id: number; title: string }[];
+			};
+			const id = (t: string) => all.series.find((s) => s.title === t)!.id;
+			const answers: string[] = [];
+			for (const [a, b] of pairs) {
+				const r = await fetch('/?/work', {
+					method: 'POST',
+					headers: {
+						'content-type': 'application/x-www-form-urlencoded',
+						'x-sveltekit-action': 'true'
+					},
+					body: `series=${id(a)}&series=${id(b)}&name=${encodeURIComponent(`With ${b}`)}`
+				});
+				answers.push(((await r.json()) as { type: string }).type);
+			}
+			return answers;
+		},
+		[
+			[title(1), title(3)],
+			[title(2), title(4)]
+		] as [string, string][]
+	);
+	expect(made).toEqual(['success', 'success']);
+	await create.click();
+	await expect(said).toHaveText('A WORK KEEPS ITS PARTS · MOVE ONE FROM ITS OWN SCREEN');
 });
 
 test('THIS PHONE: a setting is saved with the network off, and every screen says this device', async ({
