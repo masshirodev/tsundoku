@@ -191,7 +191,10 @@ ENROLLED for `/lock`), so the next press can try again.
 
 `/browse/<source id>`. The bar is ← (BROWSE, or the preview or series a tag
 was tapped on: "Arriving from a tag"), the source's name and kind, a field
-that searches this source with its filters, and SETTINGS. Under it,
+that searches this source with its filters, and SETTINGS. It stays at the
+window's top on every device, the desktop included, as BROWSE's own bar and EXTENSIONS' do,
+and a screen down the grid BACK TO TOP ↑ is in the corner (doc/LIBRARY.md),
+except while selecting or with FILTER open. Under it,
 POPULAR, LATEST (only where the source has it: `supportLatestManga`) and,
 once filters are applied or a search is typed, FILTERED (SEARCH for a
 search), with FILTER pinned at the right end, counting the choices that
@@ -1523,6 +1526,8 @@ are found by those words and a locator matches by substring.
 
 ## Tests
 
+- `tests/browse-top.e2e.ts`: the bars that stay on a desktop (BROWSE, a
+  source's page, EXTENSIONS), KIND right under BROWSE's, and BACK TO TOP.
 - `tests/browse-filters.spec.ts`: the round trip (schema to URL and back,
   unchanged) over every real fixture, at defaults and with every choice
   moved; one choice moved is one key and one count; out-of-range values

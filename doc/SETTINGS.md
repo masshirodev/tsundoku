@@ -409,7 +409,9 @@ does: [`OFFLINE.md`](OFFLINE.md), "Kept on the phone". A link to `#s-phone`
   The language is the same, as `tsundoku.lang` and the cookie
   `tsundoku_lang`; AUTO clears the cookie, and a change reloads the page.
 - **SHOW** switches the page to that device's settings. The top bar
-  says SHOWING: DESKTOP, and a band offers BACK TO THIS TABLET. The scope
+  says SHOWING: DESKTOP, and a band offers BACK TO THIS TABLET. The band stays
+  at the window's top while you scroll, since SHOW is pressed far below the
+  rows it changes. The scope
   cells read THE DESKTOP. A change made here is stamped now, and the device
   takes it the next time it opens, unless it changed the same key since.
   ALL DEVICES rows are the same everywhere.

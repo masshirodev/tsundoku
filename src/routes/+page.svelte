@@ -31,6 +31,7 @@
 		type Later
 	} from '$lib/updates';
 	import SectionLabel from '$lib/components/chrome/SectionLabel.svelte';
+	import BackToTop from '$lib/components/chrome/BackToTop.svelte';
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
 	import Wordmark from '$lib/components/chrome/Wordmark.svelte';
 	import ContinueRow from '$lib/components/content/ContinueRow.svelte';
@@ -45,7 +46,6 @@
 	import ShelfTabs from '$lib/components/controls/ShelfTabs.svelte';
 	import FilterPanel from '$lib/components/controls/FilterPanel.svelte';
 	import ChoiceMenu from '$lib/components/controls/ChoiceMenu.svelte';
-	import { leave } from '$lib/motion';
 	import NewShelfSheet from './NewShelfSheet.svelte';
 	import MoreSheet from './MoreSheet.svelte';
 	import { inUseOf, pageOrigin } from './servers-in-use';
@@ -303,25 +303,8 @@
 				(data.reveal && linksPutAway.all !== null && data.toLink > linksPutAway.all))
 	);
 
-	/**
-	 * BACK TO TOP: a corner cell once the grid is about a screen down,
-	 * gone again near the top. Not on a TV, where the focus layer moves the
-	 * page and BACK climbs to the top (doc/LIBRARY.md, "The top bar").
-	 */
 	let winY = $state(0);
 	let winH = $state(0);
-	const farDown = $derived(winH > 0 && winY > winH);
-	function toTop() {
-		const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-		// The cell goes as the page passes a screen: focus moves to the bar
-		// first, or a keyboard's would drop to the page with it.
-		const bar = document.querySelector<HTMLElement>('.library > header.bar');
-		const first = [...(bar?.querySelectorAll<HTMLElement>('a[href], button') ?? [])].find(
-			(el) => el.getClientRects().length > 0
-		);
-		first?.focus({ preventScroll: true });
-		scrollTo({ top: 0, behavior: reduced ? 'instant' : 'smooth' });
-	}
 
 	// While an import runs on the workstation, follow it: the band's bytes and
 	// the arriving grid come from the job row, re-read every two seconds.
@@ -1962,7 +1945,7 @@
 	{#if appModalOpen && appOffer}<UpdateModal offer={appOffer} onlater={snoozeApp} app />{/if}
 
 	{#if selecting}
-		<TopBar inverse sticky label="Selection">
+		<TopBar inverse label="Selection">
 			{#snippet left()}
 				<button
 					type="button"
@@ -2009,7 +1992,7 @@
 			{/snippet}
 		</TopBar>
 	{:else if data.person}
-		<TopBar sticky label="Library">
+		<TopBar label="Library">
 			{#snippet left()}
 				<a class="cell-btn back" href={resolve('/')} aria-label="Back to library" use:backLink>←</a>
 			{/snippet}
@@ -2023,7 +2006,7 @@
 			{/snippet}
 		</TopBar>
 	{:else}
-		<TopBar sticky label="Library">
+		<TopBar label="Library">
 			{#snippet left()}
 				<!-- The app's name goes home: the library as it opens. -->
 				<!-- With the server cell, the wordmark is not an arrow stop: in the
@@ -2815,11 +2798,7 @@
 			<p class="none">NOTHING ON THIS SHELF</p>
 		{/if}
 	{/if}
-	{#if farDown && !selecting}
-		<button type="button" class="to-top appear" data-focus-mark="in" onclick={toTop} out:leave
-			>BACK TO TOP ↑</button
-		>
-	{/if}
+	{#if !selecting}<BackToTop room={false} />{/if}
 </div>
 
 <SelectionBar
@@ -2900,38 +2879,7 @@
 		flex-direction: column;
 		flex: 1;
 	}
-	/* The top bar stays on a desktop too: the sidebar stays, and so
-	   does the search beside it. TopBar pins it on a phone, the tablet and a
-	   TV already, and lets it go on a desktop. */
-	@media (min-width: 1024px) and (pointer: fine) {
-		.library > :global(header.bar.sticky) {
-			position: sticky;
-			z-index: 8;
-		}
-	}
-	/* BACK TO TOP: a corner cell, ruled on its two inner sides, over
-	   the tiles and under the bulk bar and sheets, as the top bar is. The
-	   page keeps room under the last row for it. Not on a TV. */
-	.to-top {
-		position: fixed;
-		right: 0;
-		/* Above a failed save's band stack, which covers nothing (doc/WAITING.md). */
-		bottom: var(--save-band-h, 0px);
-		z-index: 8;
-		display: flex;
-		align-items: center;
-		height: 52px;
-		padding: 0 var(--pad) env(safe-area-inset-bottom);
-		border: 0;
-		border-top: var(--hairline);
-		border-left: var(--hairline);
-		border-radius: 0;
-		background: var(--surface-page);
-		color: var(--text-1);
-		font: var(--type-control);
-		white-space: nowrap;
-		cursor: pointer;
-	}
+	/* BACK TO TOP's room, under the last row. */
 	.library:not(.selecting) {
 		padding-bottom: calc(53px + env(safe-area-inset-bottom) + var(--save-band-h, 0px));
 	}
@@ -2943,24 +2891,21 @@
 	   desktop, the KIND band's elsewhere. A <details> CSS has hidden stays
 	   open, so a FILTER left open at 1200px and the window narrowed to 900px
 	   hid BACK TO TOP for good. A person's page's FILTER is drawn everywhere. */
-	.library:has(:global(.menu > .cell[aria-expanded='true'])) .to-top,
-	.library:has(:global(details.filter[open]:not(.filter-desk *):not(.kfilter *))) .to-top {
+	.library:has(:global(.menu > .cell[aria-expanded='true'])) :global(.to-top),
+	.library:has(:global(details.filter[open]:not(.filter-desk *):not(.kfilter *))) :global(.to-top) {
 		display: none;
 	}
 	@media (min-width: 1024px) and (pointer: fine) {
-		.library:has(.filter-desk :global(details.filter[open])) .to-top {
+		.library:has(.filter-desk :global(details.filter[open])) :global(.to-top) {
 			display: none;
 		}
 	}
 	@media (max-width: 1023px), (pointer: coarse), (pointer: none) {
-		.library:has(.kfilter :global(details.filter[open])) .to-top {
+		.library:has(.kfilter :global(details.filter[open])) :global(.to-top) {
 			display: none;
 		}
 	}
 	@media (pointer: none) and (min-width: 900px) {
-		.to-top {
-			display: none;
-		}
 		/* The room above is BACK TO TOP's, which a TV does not draw; it keeps
 		   its own safe margin instead, as the TV block below sets for every
 		   other case. This rule outranks that one, so it says it again. */

@@ -118,7 +118,7 @@
 <!-- eslint-disable svelte/no-navigation-without-resolve -- every href below is built from resolve() -->
 
 <div class="screen">
-	<TopBar sticky label="Settings for {s.name}">
+	<TopBar label="Settings for {s.name}">
 		{#snippet middle()}
 			<a class="cell back" href={back} aria-label={backLabel} use:backLink={{ label: backLabel }}
 				>←</a

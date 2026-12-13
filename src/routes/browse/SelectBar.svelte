@@ -27,7 +27,7 @@
 	const c = $derived(barCount(sel.list));
 </script>
 
-<TopBar inverse sticky label="Selection">
+<TopBar inverse label="Selection">
 	{#snippet middle()}
 		<!-- Every cell in the middle, each with its own left rule, as the design builds the bar. -->
 		<button

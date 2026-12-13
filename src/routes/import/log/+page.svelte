@@ -1,4 +1,5 @@
 <script lang="ts">
+	import BackToTop from '$lib/components/chrome/BackToTop.svelte';
 	import { untrack } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
@@ -275,6 +276,8 @@
 		{/if}
 	{/each}
 </section>
+
+<BackToTop />
 
 <style>
 	.detail {

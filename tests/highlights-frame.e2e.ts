@@ -710,3 +710,66 @@ test('/HIGHLIGHTS · DESKTOP 1440 WITH THE SIDEBAR, PHONE 390 — Every highligh
 	expect(diskStyle.letterSpacing).toBe('0.48px');
 	expect(diskStyle.lineHeight).toBe('15.6px');
 });
+
+test('the open highlight’s foot stays in the window, however tall the item is and wherever the list is scrolled', async ({
+	page
+}) => {
+	await page.goto(p1());
+	const panel = page.locator('[data-open-highlight]');
+	await expect(panel).toBeVisible();
+	// A kept page is taller than the panel; the seed's has no picture, so one stands in.
+	await panel.locator('.scroll').evaluate((e) => {
+		const tall = document.createElement('div');
+		tall.style.height = '2000px';
+		e.prepend(tall);
+	});
+	const where = () =>
+		page.evaluate(() => {
+			const box = (s: string) => document.querySelector(s)!.getBoundingClientRect();
+			const p = box('[data-open-highlight]');
+			return {
+				top: p.top,
+				column: box('.body').top,
+				foot: box('[data-open-highlight] .bar.b').bottom,
+				disk: box('[data-disk]').top,
+				window: innerHeight
+			};
+		});
+
+	// A short list: under the header, and down to the disk line, which keeps its place.
+	let at = await where();
+	expect(at.column).toBeGreaterThan(0);
+	expect(at.top).toBeCloseTo(at.column, 0);
+	expect(at.foot).toBeCloseTo(at.disk, 0);
+	expect(at.disk).toBeLessThan(at.window);
+	await panel.locator('#hl-note').scrollIntoViewIfNeeded();
+	await expect(panel.locator('#hl-note')).toBeInViewport({ ratio: 1 });
+
+	// A smaller window takes its room from the panel, not from its foot.
+	await page.setViewportSize({ width: 1440, height: 640 });
+	await expect.poll(async () => (await where()).foot).toBeLessThan(640);
+	await page.setViewportSize({ width: 1440, height: 900 });
+
+	// A long list: to the window's end, at its start, halfway and at its end.
+	await page.locator('.list').evaluate((e) => {
+		const more = document.createElement('div');
+		more.style.height = '3000px';
+		e.append(more);
+		window.dispatchEvent(new Event('resize'));
+	});
+	at = await where();
+	expect(at.foot).toBeCloseTo(at.window, 0);
+	await page.evaluate(() => scrollTo(0, 1200));
+	await expect.poll(async () => (await where()).foot).toBeCloseTo(900, 0);
+	expect((await where()).top).toBeCloseTo(64, 0);
+	await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+	await expect
+		.poll(async () => {
+			const w = await where();
+			return w.foot - w.disk;
+		})
+		.toBeCloseTo(0, 0);
+	at = await where();
+	expect(at.top).toBeCloseTo(64, 0);
+	expect(at.disk).toBeLessThan(at.window);
+});

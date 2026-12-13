@@ -1,4 +1,5 @@
 <script lang="ts">
+	import BackToTop from '$lib/components/chrome/BackToTop.svelte';
 	import { backLink } from '$lib/back';
 	import { enhance } from '$app/forms';
 	import { goto, invalidateAll } from '$app/navigation';
@@ -30,6 +31,7 @@
 		type Highlight
 	} from '$lib/library/highlights';
 	import { desktop } from '$lib/device.svelte';
+	import { panelFit } from '$lib/panel-fit';
 	import { lockPage } from '$lib/scroll-lock';
 	import type { PageProps } from './$types';
 	import SaveClipSheet from './SaveClipSheet.svelte';
@@ -417,7 +419,12 @@
 			{#if open}
 				{@const back = wayBackHref(open)}
 				{@const tag = stateTag(open)}
-				<aside class="open" aria-label="The open highlight" data-open-highlight={open.id}>
+				<aside
+					class="open"
+					aria-label="The open highlight"
+					data-open-highlight={open.id}
+					{@attach panelFit}
+				>
 					<div class="sh">
 						<span class="lbl"
 							>{kindWord(open.kind)} · {open.seriesTitle.toUpperCase()} · {placeOf(open)}</span
@@ -594,6 +601,9 @@
 	</div>
 {/if}
 
+<!-- The open item, beside the list or over it, has that corner. -->
+{#if !open}<BackToTop />{/if}
+
 <style>
 	.keeping {
 		padding: 10px 16px;
@@ -614,6 +624,12 @@
 		min-width: 0;
 		min-height: 100dvh;
 		color: var(--text-1);
+	}
+	/* It stays, as every TopBar does, and the open item beside the list stays under it. */
+	.hl-page > .bar {
+		position: sticky;
+		top: 0;
+		z-index: 8;
 	}
 	.bar {
 		flex-shrink: 0;
@@ -1217,11 +1233,13 @@
 		.back {
 			display: none;
 		}
-		/* The open item stays beside the list while the list scrolls. */
+		/* The open item stays beside the list while the list scrolls, in the room
+		   it really has: under the header until the page scrolls (panelFit). */
 		.open {
 			position: sticky;
-			top: 0;
-			max-height: 100dvh;
+			top: 64px;
+			align-self: flex-start;
+			height: var(--panel-room, 100dvh);
 		}
 		.title {
 			border-left: 0;
