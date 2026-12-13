@@ -43,6 +43,21 @@ export const answered = (on: Edition, status: number): string =>
 export const asSentence = (line: string): string =>
 	line.startsWith('the ') ? `T${line.slice(1)}` : line;
 
+/**
+ * Whether a request had no answer at all. In a tab the relay answers for a
+ * server that went with its tab (`lostAnswer`, takeover.ts): a 503 in plain
+ * words, where the app's own 503 (a catalogue out of reach) is JSON. Taken for a
+ * refusal, it would deny a write that may have been made.
+ */
+export const nobodyAnswered = (
+	on: Edition,
+	answer: Pick<Response, 'status' | 'headers'> | null
+): boolean =>
+	!answer ||
+	(on !== 'self' &&
+		answer.status === 503 &&
+		!/json/.test(answer.headers.get('content-type') ?? ''));
+
 /** What a write was, as the self-hosted app says it failed. */
 const FAILED = {
 	change: 'NOTHING CHANGED',

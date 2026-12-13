@@ -6,6 +6,7 @@ import type { Edition } from '$lib/library/start';
 import { offlineNeeds } from '$lib/library/downloads';
 import { pageSheetLine, quoteSheetLine } from '$lib/library/highlights';
 import { enginePartLine, engineDownLine, stalledLine } from '$lib/waiting';
+import { lostAnswer } from '$lib/web/takeover';
 import * as words from '$lib/web/words';
 import { runsFfmpeg, runsOcr } from '$lib/server/edition';
 
@@ -345,7 +346,7 @@ describe('a sentence about the server', () => {
 		const source = read('src/lib/web/words.ts');
 		const named = [...source.matchAll(/^export (?:const|function) (\w+)/gm)].map((f) => f[1]);
 		const table = read('tests/web/words.spec.ts').split('const NAMES')[0];
-		const elsewhere = ['SERVER_OUT', 'noDictionary'];
+		const elsewhere = ['SERVER_OUT', 'noDictionary', 'nobodyAnswered'];
 		expect(named.filter((n) => !elsewhere.includes(n) && !table.includes(`words.${n}`))).toEqual(
 			[]
 		);
@@ -367,6 +368,24 @@ describe('a sentence about the server', () => {
 			expect(said?.title).toBe('○ NO DICTIONARY IN THIS EDITION');
 			expect(said?.body).toContain('JMdict');
 		}
+	});
+
+	it('tells a request lost with its tab from the app’s own 503', () => {
+		const lost = lostAnswer(new Request('http://x/api/links', { method: 'POST', body: '{}' }));
+		const own = new Response('{"message":"unreachable"}', {
+			status: 503,
+			headers: { 'content-type': 'application/json' }
+		});
+		expect(lost.status).toBe(503);
+		for (const on of ['web', 'local'] as const) {
+			expect(words.nobodyAnswered(on, lost)).toBe(true);
+			expect(words.nobodyAnswered(on, own)).toBe(false);
+			expect(words.nobodyAnswered(on, new Response('', { status: 500 }))).toBe(false);
+			expect(words.nobodyAnswered(on, null)).toBe(true);
+		}
+		// No relay stands before a computer's app: any answer there is an answer.
+		expect(words.nobodyAnswered('self', lost)).toBe(false);
+		expect(words.nobodyAnswered('self', null)).toBe(true);
 	});
 
 	it('that only a computer’s app is out of reach of, word for word', () => {

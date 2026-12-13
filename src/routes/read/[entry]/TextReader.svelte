@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { editionHere } from '$lib/web/room';
-	import { SERVER_OUT, notDone } from '$lib/web/words';
+	import { SERVER_OUT, nobodyAnswered, notDone } from '$lib/web/words';
 	import { END_PAGE_CONTROLS, endSheetOpen, holdWheelForEndSheet } from '$lib/reader/library-row';
 	import { leave } from '$lib/motion';
 	import { readLocal, writeLocal } from '$lib/settings/local';
@@ -1931,6 +1931,9 @@
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify(body)
 			});
+			// Lost with the tab that ran the server: it waits, and is sent again. The
+			// same words twice are the one highlight, if it had been made after all.
+			if (nobodyAnswered(thisEdition, res)) throw new Error('nobody answered');
 			if (!res.ok) {
 				restoreJoinedWaiting(id, body.entry);
 				settleQuote(id, null, [], body.entry);

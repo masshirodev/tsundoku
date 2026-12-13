@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { editionHere } from '$lib/web/room';
-	import { SERVER_OUT, noAnswer, refusedIt, unsure } from '$lib/web/words';
+	import { SERVER_OUT, noAnswer, nobodyAnswered, refusedIt, unsure } from '$lib/web/words';
 	import { END_PAGE_CONTROLS, endSheetOpen, holdWheelForEndSheet } from '$lib/reader/library-row';
 	import { kindFacts } from '$lib/library/kinds';
 	import { leave } from '$lib/motion';
@@ -1918,10 +1918,10 @@
 			return;
 		}
 		// No answer at all is the workstation out of reach, whatever the device reports.
+		if (nobodyAnswered(thisEdition, answer)) answer = null;
 		if (answer === null && (await waitOnDevice(key, entry, page, pageEnd))) return;
 		const p = pageName(page, pageEnd);
-		// In a tab the server can go with the tab that ran it: a 503 of the relay's.
-		const lost = !answer || (thisEdition !== 'self' && answer.status === 503);
+		const lost = !answer;
 		showHlBand(
 			{
 				title: lost ? `${p} · ${unsure(thisEdition, 'keep')}` : `${p} NOT KEPT`,

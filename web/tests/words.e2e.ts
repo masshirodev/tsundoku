@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import { sampleEpub } from '../../src/lib/server/pages/sample-epub';
 import { zip } from '../../tests/helpers/zip-writer';
+import { LOST_TEXT } from '../../src/lib/web/takeover';
 import { animeEngine, inTheApp } from './video/world';
 
 const scratch = join(process.cwd(), 'temp', `web-words-e2e-${process.pid}`);
@@ -323,18 +324,21 @@ test('the network off: a passage is kept at once, one that waited goes by itself
 	await expect(page.locator('.blocks p').first()).toBeAttached({ timeout: 60_000 });
 	const entry = entryOf(page);
 
-	// One that could not be sent, by the reader's own hand: its request dies on the way.
-	await page.evaluate(() => {
+	// One lost on its way: the relay's own answer for a server that went with its tab.
+	await page.evaluate((lost) => {
 		const w = window as unknown as { __fetch: typeof fetch };
 		w.__fetch = window.fetch;
 		window.fetch = (input, init) =>
 			init?.method === 'POST' && String(input).includes('/api/highlights/')
-				? Promise.reject(new TypeError('the way there is gone'))
+				? Promise.resolve(
+						new Response(lost, { status: 503, headers: { 'content-type': 'text/plain' } })
+					)
 				: w.__fetch(input, init);
-	});
+	}, LOST_TEXT);
 	await selectAWord(page);
 	await onTheBar(page, 'HIGHLIGHT').click();
 	await expect.poll(() => waiting(page)).toBe(1);
+	await expect(page.getByText('REFUSED IT')).toHaveCount(0);
 	expect(await keptQuotes(page, entry)).toBe(0);
 	// A page that will never go waits in front of it, as an older visit could have left one.
 	await page.evaluate(

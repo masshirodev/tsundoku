@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { editionHere } from '$lib/web/room';
-	import { SERVER_OUT, catalogueOut, noChange } from '$lib/web/words';
+	import { SERVER_OUT, catalogueOut, noChange, nobodyAnswered } from '$lib/web/words';
 	import { backLink, entryBehind } from '$lib/back';
 	import { goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -263,11 +263,12 @@
 	};
 	async function post(service: Service, body: object): Promise<Response | null> {
 		try {
-			return await fetch(API[service], {
+			const r = await fetch(API[service], {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify(body)
 			});
+			return nobodyAnswered(editionHere(), r) ? null : r;
 		} catch {
 			return null;
 		}
