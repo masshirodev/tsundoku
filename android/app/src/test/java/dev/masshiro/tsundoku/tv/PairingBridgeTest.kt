@@ -314,6 +314,11 @@ class PairingBridgeTest {
 		val with = org.json.JSONArray(bridge.servers("local"))
 		assertEquals(LOCAL, with.getJSONObject(0).getString("origin"))
 		assertEquals(41_000L, with.getJSONObject(0).getLong("free"))
+		// Its page never said what it holds: the chapters the app has are not a guess at that.
+		assertEquals(-1L, with.getJSONObject(0).getLong("bytes"))
+		bridge.holds(LOCAL, "14", "3000")
+		val said = org.json.JSONArray(bridge.servers("local")).getJSONObject(0).getLong("bytes")
+		assertEquals(3000 + (host.keeper()?.localBytes() ?: 0), said)
 		// Anything else is the plain list.
 		assertTrue(!bridge.servers("LOCAL").contains(LOCAL))
 	}

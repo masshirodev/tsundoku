@@ -522,7 +522,7 @@ class PairingBridge(
 	 */
 	private fun listFor(which: String): String {
 		val withLocal = which == WITH_LOCAL && servers.local != null
-		return servers.toJson(withLocal, if (withLocal) host.freeBytes() else -1)
+		return servers.toJson(withLocal, if (withLocal) host.freeBytes() else -1, host.keeper()?.localBytes() ?: 0)
 	}
 
 	/**

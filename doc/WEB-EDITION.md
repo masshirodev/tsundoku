@@ -1038,10 +1038,25 @@ server worker. The pool keeps ten files ready (each database is two: itself
 and its journal).
 
 - **Reading part of a file**: `open(path, 'r')` gives a FileHandle with
-  `read` at a position (SQLite's `substr` on the row's bytes, never the whole
-  row), `stat` and `close`, and `createReadStream` a web ReadableStream read
-  in pieces: what `src/lib/server/zip.ts`, the page reader and the covers ask.
-  So a CBZ's pages and an image folder's open in a tab.
+  `read` at a position, `stat` and `close`, and `createReadStream` a web
+  ReadableStream read in pieces: what `src/lib/server/zip.ts`, the page reader
+  and the covers ask. So a CBZ's pages and an image folder's open in a tab.
+- **A large file's bytes are not in the table.** A file opened to be written
+  (`open(path, 'w')`, a downloaded chapter) keeps them in a file of its own in
+  the browser's storage (`web/kept-files.js`, the folder `tsundoku-kept` beside
+  the pool's), and its row holds that file's name and size. SQLite reads a value
+  whole to give any part of it: with ten files of 50 MB in the table, 64 KB
+  from the middle of one took 33 to 36 ms, listing their folder read all 500 MB
+  (about 450 ms), and deleting half gave nothing back (better-sqlite3,
+  2026-12-12). Kept apart, a read is a slice, a rename moves only the row, and a
+  delete gives the space back at once. These files are read asynchronously
+  only: a `*Sync` read of one throws `ENOTSUP`, as a picked folder's does.
+- **Listing never reads a file.** `existsSync`, `statSync` and `readdirSync` ask
+  a row's length, not its bytes; `tests/web/kept-files.spec.ts` holds it.
+- **A tab closed midway** leaves the two stores disagreeing, so the bytes are
+  written whole before a row names them, and a row goes before its bytes do. The
+  next start, once the pool is this worker's alone, drops bytes no row names and
+  rows whose bytes are gone (`tidyFiles`).
 - **The folder the reader picked** is a read-only folder at `/folders/<its
 name>` (`web/mount.js`): `web/fs.js` sends every call for a path under it
   there, and every other to the table ([`WEB-FOLDER.md`](WEB-FOLDER.md), "The
@@ -1064,7 +1079,11 @@ name>` (`web/mount.js`): `web/fs.js` sends every call for a path under it
   (`web/node-stubs.js`) takes every name `web/fs.js` and `web/fs-promises.js`
   export as the real call and stubs the rest of the module.
 - **Room on the disk** is the browser's to refuse, at the write: a site's
-  quota is known only asynchronously, so `statfsSync` answers plenty.
+  quota is known only asynchronously, so `statfsSync` answers plenty. The
+  downloader asks `navigator.storage.estimate()` itself, and waits
+  ([`DOWNLOADS.md`](DOWNLOADS.md), "A full device waits"). A write to a file of
+  its own that finds no room throws `ENOSPC`; through SQLite it is
+  `SQLITE_IOERR`.
 - Clearing the site's data clears the files with the library.
 
 ## Saving a file
@@ -1199,7 +1218,8 @@ the leading tab (web/engine-start.js) → the fetcher extension → the site
   missing 'await'"), and a browse grid asks for its 32 covers at once. So
   `web/engine-queue.js` runs the calls one by one, a page's call (a list, a
   series, a chapter) before any waiting cover or video slice, covers and slices
-  in turn, the slices of the stream started last first, and answers a call that throws with `ERR`,
+  in turn, the slices of the stream started last first, a chapter being
+  downloaded behind them all ([`DOWNLOADS.md`](DOWNLOADS.md), "In a tab"), and answers a call that throws with `ERR`,
   never stalling the rest. The cost is that the
   engine works one request at a time; doing several at once needs the engine
   to run them on Java threads of its own (c1139).
@@ -1315,8 +1335,6 @@ Found and handled in the proof:
 
 Open, each for the card that needs it:
 
-- **File streams.** `createReadStream` and `open` still throw: they serve
-  downloaded files, which arrive with downloading in the browser.
 - **Images.** Thumbnails, duplicate detection's grey pixels and a picture's
   statistics come from `OffscreenCanvas` (`web/sharp.js`); what else sharp does
   (crop borders, a highlight's copy of the page) still throws.
@@ -1343,7 +1361,9 @@ whole of it in both browsers against a made-up site ("Testing").
 
 What the web build does not do yet, each with its card:
 
-- **Downloads.** Nothing is downloaded to keep offline. A Mihon backup is
+- **Novels and episodes are not kept offline**; a manga's chapters are, and read
+  with the network off ([`DOWNLOADS.md`](DOWNLOADS.md), "In a tab"). Nothing is
+  downloaded into the reader's own folder. A Mihon backup is
   imported ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "In the web edition"), a
   folder of the reader's own is read ([`WEB-FOLDER.md`](WEB-FOLDER.md)), and so
   are the reader's Google Drive, Dropbox and OneDrive
@@ -1986,5 +2006,11 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   folder ([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md), "In the web edition"), and
   `web/tests/cloud.e2e.ts`
   the reader's cloud storage, every service stood in for
-  ([`WEB-CLOUD.md`](WEB-CLOUD.md), "Testing"). doc/TESTING.md, "The web
-  edition".
+  ([`WEB-CLOUD.md`](WEB-CLOUD.md), "Testing"). `web/tests/downloads.e2e.ts`
+  downloads a manga's chapters into the tab and reads them with the network off,
+  and `web/tests/phone-downloads.e2e.ts` does it in LOCAL with the app stood in for
+  ([`DOWNLOADS.md`](DOWNLOADS.md), "Where each edition downloads"). doc/TESTING.md,
+  "The web edition".
+- `tests/web/fs.spec.ts`, `kept-files.spec.ts` and `phone-files.spec.ts`, in the
+  unit suite: the files, against Node's own; the large ones beside the table; and
+  the phone app's folder ("Files").

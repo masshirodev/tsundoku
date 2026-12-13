@@ -20,7 +20,40 @@
 // watched would wait for it. So a slice that starts where an answered one ended
 // goes on from it and keeps its rank; any other is a new start, and ranks first.
 
-import { decodeHead } from './engine-frame.js';
+//
+// A page of a chapter being downloaded looks like any other picture, so the
+// downloader says what it is (DOWNLOAD_HEADER, src/lib/server/engine/worker.ts)
+// and it waits in a line of its own, behind everything: a reader turning pages
+// is never behind a queue of chapters. It still moves, since one that has
+// been passed DOWNLOAD_PASSES times goes next, or an episode playing for an
+// hour would hold the queue for an hour.
+
+import { decodeHead, encodeHead } from './engine-frame.js';
+
+/** Marks a download's call; taken off before the engine sees it. */
+export const DOWNLOAD_HEADER = 'x-tsundoku-download';
+
+/** How many pictures and slices of video may go before a download that waits. Pages always may. */
+export const DOWNLOAD_PASSES = 12;
+
+/**
+ * A call's frame as the engine takes it, and whether it is a download's.
+ * @param {string} head
+ * @returns {{ head: string, download: boolean }}
+ */
+export function unmarked(head) {
+	// Most calls have no mark, and a frame is short: looked for before it is taken apart.
+	if (!head.toLowerCase().includes(`\n${DOWNLOAD_HEADER}:`)) return { head, download: false };
+	const { method, url, headers } = decodeHead(head);
+	return {
+		head: encodeHead(
+			method,
+			url,
+			headers.filter(([k]) => k.toLowerCase() !== DOWNLOAD_HEADER)
+		),
+		download: true
+	};
+}
 
 /** A request frame's path, without its query. @param {string} head */
 function siteOfFrame(head) {
@@ -105,6 +138,10 @@ export function engineQueue(handle, { onTiming, now = () => performance.now() } 
 	const pictures = [];
 	/** @type {Call[]} */
 	const video = [];
+	/** @type {Call[]} */
+	const downloads = [];
+	/** Pictures and slices that went since the last download did, while one waited. */
+	let passed = 0;
 	let running = false;
 	/** Whether the last media call was a video's: the next is a picture's, if one waits. */
 	let videoLast = false;
@@ -142,9 +179,17 @@ export function engineQueue(handle, { onTiming, now = () => performance.now() } 
 	function following() {
 		const page = pages.shift();
 		if (page) return page;
+		if (downloads.length > 0 && passed >= DOWNLOAD_PASSES) return nextDownload();
 		const call = videoLast ? (pictures.shift() ?? nextVideo()) : (nextVideo() ?? pictures.shift());
-		if (call) videoLast = isVideo(call.head);
+		if (!call) return nextDownload();
+		videoLast = isVideo(call.head);
+		if (downloads.length > 0) passed++;
 		return call;
+	}
+
+	function nextDownload() {
+		passed = 0;
+		return downloads.shift();
 	}
 
 	async function drain() {
@@ -173,9 +218,10 @@ export function engineQueue(handle, { onTiming, now = () => performance.now() } 
 		}
 	}
 
-	return (head, body) =>
+	return (given, body) =>
 		new Promise((done) => {
-			const line = !isMedia(head) ? pages : isVideo(head) ? video : pictures;
+			const { head, download } = unmarked(given);
+			const line = download ? downloads : !isMedia(head) ? pages : isVideo(head) ? video : pictures;
 			const rank = line === video ? rankOf(head) : 0;
 			line.push({ head, body, done, queued: now(), rank });
 			void drain();

@@ -6,6 +6,8 @@
 	import { addOnlyLine, firstTenLine, pressLine } from '$lib/library/browse-select';
 	import { browseSelection } from '$lib/library/browse-selection.svelte';
 	import type { Which } from '$lib/library/browse-press';
+	import { SOURCE_FAMILIES } from '$lib/library/kinds';
+	import { downloadsHere, editionHere } from '$lib/web/room';
 
 	/**
 	 * The bulk bar while selecting in a catalog: a line saying what the press
@@ -30,6 +32,17 @@
 	const busy = $derived(sel.running);
 	const off = $derived(none || busy);
 	let asking = $state(false);
+	const on = editionHere();
+	/**
+	 * What of the selection this edition keeps (doc/DOWNLOADS.md, "Where each
+	 * edition downloads"). A press adds every series and queues these alone, so
+	 * the count beside FIRST 10 is theirs; with none of them ticked the cells give
+	 * way to where the rest are downloaded.
+	 */
+	const kept = $derived(ticks.filter((t) => downloadsHere(on, t.source.family)));
+	const keeps = $derived(
+		none ? SOURCE_FAMILIES.some((f) => downloadsHere(on, f)) : kept.length > 0
+	);
 
 	function go(which: Which) {
 		asking = false;
@@ -56,7 +69,7 @@
 			>
 		{/if}
 	</div>
-	<div class="acts" class:add-only={__WEB_EDITION__}>
+	<div class="acts" class:add-only={!keeps}>
 		<button type="button" disabled={off} onclick={() => go('none')}>
 			<span class="wide">ADD TO LIBRARY</span><span class="phone">ADD</span>
 			<small
@@ -64,8 +77,8 @@
 				></small
 			>
 		</button>
-		{#if __WEB_EDITION__}
-			<!-- Nothing downloads in this edition: ADD TO LIBRARY is the one press. -->
+		{#if !keeps}
+			<!-- Nothing ticked downloads in this edition: ADD TO LIBRARY is the one press. -->
 			<a href={SELF_HOSTED} target="_blank" rel="noopener noreferrer external">
 				<span class="wide">DOWNLOADING TO THIS DEVICE</span><span class="phone">DOWNLOADING</span>
 				<small
@@ -83,8 +96,7 @@
 	<button type="button" class="acc" disabled={off} onclick={() => go('first')}>
 		<span class="wide">ADD + FIRST 10 EACH</span><span class="phone">ADD + 10</span>
 		<small
-			><span class="wide">{firstTenLine(ticks)}</span><span class="phone">FIRST 10 EACH</span
-			></small
+			><span class="wide">{firstTenLine(kept)}</span><span class="phone">FIRST 10 EACH</span></small
 		>
 	</button>
 	<button type="button" disabled={off} onclick={() => (asking = true)}>

@@ -2120,5 +2120,11 @@
 	"opds_lib_gone": "O SERVIDOR FOI REMOVIDO · O QUE FOI GUARDADO AINDA É LIDO",
 	"opds_lib_kept": "{n} DE {of} GUARDADOS OFFLINE · O RESTO É LIDO DO SERVIDOR",
 	"opds_lib_all_kept": "TUDO GUARDADO OFFLINE",
-	"opds_lib_keeping": "GUARDANDO O LIVRO {at} DE {of}"
+	"opds_lib_keeping": "GUARDANDO O LIVRO {at} DE {of}",
+	"downloads_need_internet": "BAIXAR PRECISA DA INTERNET",
+	"downloads_place": "NESTE APARELHO",
+	"downloads_remove": "REMOVER ARQUIVO",
+	"downloads_space_used": "CERCA DE {used} USADOS",
+	"downloads_space": "CERCA DE {used} USADOS · {left} LIVRES",
+	"delete_files_erased": "OS ARQUIVOS SÃO APAGADOS DESTE APARELHO."
 }

@@ -826,14 +826,16 @@ handoff `web-edition-states`): a dim label, the line, and the link
 `IN THE SELF-HOSTED APP ↗` (`SELF-HOSTED ↗` where the row is narrow). It is a
 fact, not an error.
 
-- **Downloading.** The preview's and the series' DOWNLOAD rows are the row;
+- **Downloading a novel or an episode.** A manga downloads in both as it does
+  anywhere ([`DOWNLOADS.md`](DOWNLOADS.md), "Where each edition
+  downloads"). The preview's and the series' DOWNLOAD rows are the row;
   the series keeps REFRESH, which downloads nothing, and can end a FOLLOW but
   not begin one, since FOLLOW queues what arrives. The bulk bar's DOWNLOAD,
   ALL's question, a chapter's ↓, the DOWNLOAD beside READ ONLINE on a book's own
-  page, the end page's DOWNLOAD FIRST 10 for a Work's next part, and SELECT's
-  ADD + FIRST 10 and ADD + ALL go.
-  DOWNLOADS has the row above whatever an older build queued, so that can still
-  be emptied.
+  page, the end page's DOWNLOAD FIRST 10 for a Work's next part go, and so do
+  SELECT's ADD + FIRST 10 and ADD + ALL once nothing ticked can be kept.
+  DOWNLOADS has the row where nothing downloads at all, and above a queue that
+  holds what an older build put there, so that can still be emptied.
 
 **Novels work in both**, from a source (an LNReader plugin runs in a browser
 worker: [`NOVELS.md`](NOVELS.md), "The browser host") and from a picked folder's
@@ -856,6 +858,10 @@ fork records which hosts' checks are being solved and when each last was
 (`GET /challenges`, [`EXTENSION-ENGINE.md`](EXTENSION-ENGINE.md)), and
 tsundoku asks (`checkingSince`, through `/api/browse/check/<source>`),
 matching a host to a source's site by domain, subdomains included.
+
+**THIS PHONE has no FlareSolverr**: the app passes the check in a WebView, and
+shows it when it needs a person ([`ANDROID.md`](ANDROID.md), "A site's browser
+check"). The lines below are the same there.
 
 **A novel is named too.** An LNReader plugin's check is solved by the app
 itself, since the plugin host refuses local addresses and a solver is one

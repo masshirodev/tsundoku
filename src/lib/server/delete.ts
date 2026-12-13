@@ -11,6 +11,8 @@ import { SAMPLE_PREFIX } from './pages/sample.ts';
 import { dataPaths } from './data-dirs.ts';
 import { heldBy, heldByEntry, removeHighlightRows, unlinkCopies } from './highlights.ts';
 import { bury, scopesOf } from './tombstones.ts';
+import { edition, hasDisk } from './edition.ts';
+import { roomMayHaveCome, syncPhone } from './engine/worker.ts';
 
 /**
  * Deleting books and series (doc/DELETING.md). A delete does three things:
@@ -18,7 +20,9 @@ import { bury, scopesOf } from './tombstones.ts';
  * 1. the rows go: the series or book, its chapters, its reading log;
  * 2. its files move to the trash folder on the library disk, under the path
  *    they had in the library folder, never erased: a slip is undone by moving
- *    them back;
+ *    them back. In a browser tab and on the phone nobody can open that folder,
+ *    and it would hold the space the reader wanted back, so there they are
+ *    erased (`hasDisk`);
  * 3. a tombstone keeps it gone: the importers find things by their origin key
  *    and source URLs, and both stay in Mihon's backup and on the other
  *    devices, so without one the next scan or sync would bring it back.
@@ -67,7 +71,7 @@ function filesOf(path: string, entries: EntryFile[]): string[] {
  * its URL (doc/IMPORT-MIHON.md), and both point at the same CBZs. Deleting one
  * must leave the other's files where they are.
  */
-function holdersOf(db: Database.Database): Map<string, number[]> {
+export function holdersOf(db: Database.Database): Map<string, number[]> {
 	const rows = db
 		.prepare(
 			`SELECT e.id, s.path, e.file FROM entries e JOIN series s ON s.id = e.series_id
@@ -85,13 +89,26 @@ function holdersOf(db: Database.Database): Map<string, number[]> {
 }
 
 /** True when an entry outside `gone` still reads this file. */
-function heldElsewhere(holders: Map<string, number[]>, abs: string, gone: Set<number>): boolean {
+export function heldElsewhere(
+	holders: Map<string, number[]>,
+	abs: string,
+	gone: Set<number>
+): boolean {
 	return (holders.get(abs) ?? []).some((id) => !gone.has(id));
 }
 
 async function moveToTrash(files: string[], stamp: string): Promise<number> {
 	const library = libraryRoot();
 	let moved = 0;
+	if (!hasDisk(edition())) {
+		for (const abs of files) {
+			if (!existsSync(abs)) continue;
+			await rm(abs, { recursive: true, force: true });
+			moved += 1;
+		}
+		if (moved > 0) roomMayHaveCome();
+		return moved;
+	}
 	for (const abs of files) {
 		if (!existsSync(abs)) continue;
 		const dest = join(trashDir(), stamp, relative(library, abs));
@@ -214,6 +231,8 @@ export async function deleteSeries(
 		result.series += 1;
 		result.entries += entries.length;
 	}
+	// Its queued chapters went with it: on THIS PHONE the app stops fetching them now.
+	void syncPhone();
 	return result;
 }
 

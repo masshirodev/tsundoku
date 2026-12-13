@@ -1,5 +1,22 @@
 package dev.masshiro.tsundoku.tv
 
+import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
+
+/**
+ * At the first KEEP, and the first download on THIS PHONE, on Android 13 and
+ * later: the queue's progress lives in a notification. Refused, the queue
+ * works the same and nothing is drawn (KeepService.notify).
+ */
+fun askToNotify(activity: Activity) {
+	if (Build.VERSION.SDK_INT < 33) return
+	val perm = Manifest.permission.POST_NOTIFICATIONS
+	if (activity.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED) return
+	activity.requestPermissions(arrayOf(perm), 0)
+}
+
 /**
  * KEEP ON PHONE as the bridge reaches it (doc/OFFLINE.md, "Kept on the
  * phone"; PairingBridge's `keep*` calls). The phone and tablet app has one
@@ -47,4 +64,7 @@ interface Keeper {
 
 	/** The app came to the front: the queue goes on if it has work (a restart, the 6 h limit). */
 	fun wake()
+
+	/** What THIS PHONE's own downloaded chapters weigh: its library's row counts them, and its page cannot. */
+	fun localBytes(): Long
 }

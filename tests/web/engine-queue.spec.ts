@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { decodeHead, encodeAnswer, encodeHead } from '../../web/engine-frame.js';
 import { ENGINE_ORIGIN, VIDEO_SLICE, enginePort } from '../../web/engine-port.js';
-import { engineQueue, isMedia } from '../../web/engine-queue.js';
+import {
+	DOWNLOAD_HEADER,
+	DOWNLOAD_PASSES,
+	engineQueue,
+	isMedia,
+	unmarked
+} from '../../web/engine-queue.js';
 
 /** A request frame as web/engine-frame.js writes one. */
 const frame = (path: string) => `GET\nhttp://engine.tsundoku.invalid${path}\nAccept: */*`;
@@ -348,5 +354,73 @@ describe('the engine queue', () => {
 			};
 		});
 		expect(await call(frame('/dalvik'), '')).toBe('ERR the engine failed');
+	});
+});
+
+describe('a download’s pages in the engine queue', () => {
+	const download = (path: string) => `${frame(path)}\n${DOWNLOAD_HEADER}: 1\n`;
+	const started = (log: string[]) =>
+		log.filter((l) => l.startsWith('start')).map((l) => l.slice('start '.length));
+
+	it('wait behind a page the reader turned to, and behind covers and video', async () => {
+		const java = fakeJava();
+		const call = engineQueue(java.handle);
+		for (const f of [
+			download('/image/d1'),
+			download('/image/d2'),
+			download('/image/d3'),
+			frame('/image/turned'),
+			frame('/video/v'),
+			frame('/dalvik')
+		])
+			void call(f, '');
+		for (let i = 0; i < 6; i++) await java.step();
+		// The first was already in Java; everything the reader waits for passes the rest.
+		expect(started(java.log)).toEqual([
+			'/image/d1',
+			'/dalvik',
+			'/video/v',
+			'/image/turned',
+			'/image/d2',
+			'/image/d3'
+		]);
+	});
+
+	it('still move while an episode plays: one after every few that pass', async () => {
+		const java = fakeJava();
+		const call = engineQueue(java.handle);
+		void call(frame('/video/0'), '');
+		void call(download('/image/d1'), '');
+		void call(download('/image/d2'), '');
+		for (let i = 1; i <= DOWNLOAD_PASSES * 2; i++) void call(frame(`/video/${i}`), '');
+		for (let i = 0; i < DOWNLOAD_PASSES * 2 + 3; i++) await java.step();
+		const order = started(java.log);
+		expect(order.indexOf('/image/d1')).toBe(1 + DOWNLOAD_PASSES);
+		expect(order.indexOf('/image/d2')).toBe(2 + DOWNLOAD_PASSES * 2);
+		expect(order).toHaveLength(DOWNLOAD_PASSES * 2 + 3);
+	});
+
+	it('reach the engine without the mark, and the rest of the frame as it was', async () => {
+		const seen: string[] = [];
+		const call = engineQueue(async (head: string) => {
+			seen.push(head);
+			return 'ok';
+		});
+		const headers: [string, string][] = [
+			['user-agent', 'tsundoku'],
+			['X-Tsundoku-Download', '1'],
+			['authorization', 'Bearer t']
+		];
+		await call(encodeHead('GET', '/image/a', headers), '');
+		expect(decodeHead(seen[0])).toEqual({
+			method: 'GET',
+			url: '/image/a',
+			headers: [
+				['user-agent', 'tsundoku'],
+				['authorization', 'Bearer t']
+			]
+		});
+		// One with no mark is not taken apart at all.
+		expect(unmarked(frame('/image/a'))).toEqual({ head: frame('/image/a'), download: false });
 	});
 });

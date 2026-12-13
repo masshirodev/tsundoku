@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+	package="eu.kanade.tachiyomi.extension.en.madeup">
+	<uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
+	<uses-feature android:name="tachiyomi.extension" />
+	<application android:label="Tachiyomi: Made Up" android:allowBackup="false">
+		<meta-data android:name="tachiyomi.extension.class" android:value=".MadeUp" />
+		<meta-data android:name="tachiyomi.extension.nsfw" android:value="0" />
+	</application>
+</manifest>

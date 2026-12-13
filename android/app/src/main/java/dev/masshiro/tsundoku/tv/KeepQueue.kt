@@ -35,10 +35,32 @@ import org.json.JSONObject
  * - **MOBILE DATA**: NO waits for Wi-Fi, CHAPTERS lets pages and books go and
  *   holds episodes, ALL lets everything go; COPY NOW ON DATA lets this queue
  *   run once, until it empties or Wi-Fi returns.
+ *
+ * THIS PHONE's own downloads stand in the same queue, under the same rules
+ * (doc/OFFLINE.md, "Downloaded on this phone"): a chapter of LOCAL's, fetched
+ * from its source by the app's engine ([Fetch]) where a computer's is copied
+ * from its computer. What is different is what is kept of it. LOCAL's library
+ * says which chapters those are, and what each is called, so here one is only
+ * in line; once it is whole its file is LOCAL's, counted ([localBytes]) and
+ * never listed: the app cannot know which of LOCAL's series are hidden.
  */
 class KeepQueue {
 	/** One file of an item: fetched from [url] on its computer, kept under [name] in the item's folder. */
 	data class FileRef(val url: String, val name: String)
+
+	/**
+	 * How a chapter of LOCAL's is fetched: the engine's own `getPageList` call,
+	 * as the frame it takes ([head], [body] in base64), since a page's address
+	 * dies with the engine's process and a plan of addresses would be stale by
+	 * its turn. [path] is where its CBZ goes under LOCAL's folder
+	 * ([LocalFiles]), [info] the ComicInfo.xml inside it. [stamp] says which
+	 * extension and settings the call was made for: LOCAL reads it back, and says
+	 * the chapter again when an update or a setting has made it old.
+	 *
+	 * [body] carries the source's preferences, which can hold a password: kept
+	 * in the app's private storage only, never logged, and gone with the item.
+	 */
+	data class Fetch(val path: String, val head: String, val body: String, val info: String, val stamp: String = "")
 
 	/** One item of a series' plan (`GET /api/keep/series/<id>`): a chapter, a book or an episode. */
 	data class Plan(
@@ -49,7 +71,9 @@ class KeepQueue {
 		/** What the computer says it weighs; -1 when it cannot say. */
 		val bytes: Long,
 		val read: Boolean,
-		val files: List<FileRef>
+		val files: List<FileRef>,
+		/** A chapter of LOCAL's, which has no [files]. */
+		val fetch: Fetch? = null
 	)
 
 	/** A series' plan: what it is, and every item it can keep, in reading order. */
@@ -109,7 +133,28 @@ class KeepQueue {
 		var failed: Boolean = false
 	) {
 		val id get() = plan.id
+
+		/** Pages in, and pages in all, while LOCAL's is being fetched. */
+		var pagesDone = 0
+		var pages = 0
+
+		/** Back in line as if never tried. */
+		fun afresh() {
+			failed = false
+			tries = 0
+			nextAt = 0
+			reason = null
+		}
+
+		/** The engine has no copy of its extension: LOCAL has to send it ([localReady]). */
+		val needsApk get() = reason == REASON_APK
+
+		/** Its site wants a person to pass its browser check, and none has ([checksReady]). */
+		val needsCheck get() = reason == REASON_CHECK
 	}
+
+	/** What LOCAL's word did: the items that [left], for the caller to stop, and whether anything [changed]. */
+	class Heard(val left: List<Queued>, val changed: Boolean)
 
 	/** What the queue does next. */
 	sealed class Decision {
@@ -130,6 +175,9 @@ class KeepQueue {
 	var dataOnce = false
 	val batch = Batch()
 
+	/** What LOCAL's downloaded chapters weigh, read from the disk ([LocalFiles.bytes]), never saved. */
+	var localBytes: Long = 0
+
 	/** What the queue last decided, for the band; null while it copies or has nothing. */
 	var waiting: String? = null
 
@@ -147,8 +195,8 @@ class KeepQueue {
 	fun queuedOf(origin: String, series: Long, id: Long): Queued? =
 		queue.firstOrNull { it.origin == origin && it.series == series && it.id == id }
 
-	/** Every byte kept, all computers: what the LIMIT is weighed against. */
-	fun keptBytes(): Long = kept.sumOf { it.bytes }
+	/** Every byte kept, all computers and LOCAL's own: what the LIMIT is weighed against. */
+	fun keptBytes(): Long = kept.sumOf { it.bytes } + localBytes
 
 	/** Whether there is anything the queue would copy, paused or not: the boot notice asks. */
 	fun hasWork(): Boolean = queue.any { !it.failed }
@@ -231,6 +279,138 @@ class KeepQueue {
 		return added
 	}
 
+	// ---- this phone's own ----------------------------------------------------------------------
+
+	/**
+	 * LOCAL's queue as LOCAL has it: [order] is every chapter it waits for, first
+	 * to last, and [added] the ones it says how to fetch. What it no longer
+	 * lists leaves; what is already here stays as it is, its tries and its
+	 * progress with it, so the same word said twice changes nothing. LOCAL's
+	 * items change places among themselves only: a computer's keep theirs.
+	 * Answers what it did: a queue that stopped for want of room looks again
+	 * after a change, since the chapter that didn't fit may be gone or no longer
+	 * first, and not after the same word, which comes every few seconds.
+	 */
+	fun local(order: List<Long>, added: List<Plan>): Heard {
+		val before = queue.filter { it.origin == LOCAL }.map { it.id to it.plan }
+		val mine = queue.filter { it.origin == LOCAL }.associateBy { it.id }.toMutableMap()
+		if (queue.none { !it.failed }) {
+			batch.reset()
+			dataOnce = false
+		}
+		for (p in added) {
+			if (p.id !in order) continue
+			val had = mine[p.id]
+			if (had != null) {
+				// Another extension or other settings: what failed with the old ones
+				// says nothing of these, so its tries start again.
+				if (had.plan.fetch?.stamp != p.fetch?.stamp) had.afresh()
+				had.plan = p
+				continue
+			}
+			mine[p.id] = Queued(LOCAL, 0, UNIT_CHAPTER, p)
+			batch.items++
+			batch.bytes += p.bytes.coerceAtLeast(0)
+		}
+		val wanted = order.distinct().mapNotNull { mine[it] }
+		val gone = queue.filter { q -> q.origin == LOCAL && wanted.none { it === q } }
+		val next = ArrayDeque(wanted)
+		val out = queue.filter { it !in gone }.map { if (it.origin == LOCAL) next.removeFirst() else it }
+		queue.clear()
+		queue += out
+		queue += next
+		return Heard(gone, queue.filter { it.origin == LOCAL }.map { it.id to it.plan } != before)
+	}
+
+	/** The chapters of [order] this queue was never told how to fetch. */
+	fun unknown(order: List<Long>): List<Long> =
+		order.filter { id -> queue.none { it.origin == LOCAL && it.id == id } }
+
+	/** [item] of LOCAL's is whole on the phone: it leaves the queue, its file LOCAL's to attach. */
+	fun fetched(item: Queued, bytes: Long) {
+		if (!queue.remove(item)) return
+		localBytes += bytes
+		batch.done++
+		batch.doneBytes += bytes
+		if (queue.none { !it.failed }) dataOnce = false
+	}
+
+	/**
+	 * The engine has lost the extension of [item]: only LOCAL has the APK, so it
+	 * waits for LOCAL, with no try spent, and the ones after it go on.
+	 */
+	fun needsApk(item: Queued) {
+		if (item !in queue) return
+		item.reason = REASON_APK
+		item.nextAt = Long.MAX_VALUE
+	}
+
+	/**
+	 * The site of [item] has a browser check only a person can pass, and nobody
+	 * did: it waits for the app to be in front, with no try spent. So does every
+	 * other chapter of its source, or each would ask in turn.
+	 */
+	fun needsCheck(item: Queued) {
+		if (item !in queue) return
+		val source = item.plan.fetch?.stamp.orEmpty()
+		for (q in queue)
+			if (q === item || (q.origin == LOCAL && !q.failed && source.isNotEmpty() && q.plan.fetch?.stamp == source)) {
+				q.reason = REASON_CHECK
+				q.nextAt = Long.MAX_VALUE
+			}
+	}
+
+	/** Somebody is there to be asked: what waited for that goes on. Answers whether anything did. */
+	fun checksReady(): Boolean {
+		val waited = queue.filter { it.needsCheck }
+		for (q in waited) {
+			q.reason = null
+			q.nextAt = 0
+		}
+		return waited.isNotEmpty()
+	}
+
+	/** RETRY in LOCAL: these of its chapters go back in line, their tries fresh. */
+	fun retryLocal(ids: Collection<Long>) {
+		for (q in queue)
+			if (q.origin == LOCAL && q.failed && q.id in ids) q.afresh()
+	}
+
+	/** LOCAL sent the engine what it lacked: what waited for that goes on. */
+	fun localReady() {
+		for (q in queue)
+			if (q.needsApk) {
+				q.reason = null
+				q.nextAt = 0
+			}
+	}
+
+	/** LOCAL's queue as LOCAL draws it, and why the whole queue waits, if it does. */
+	fun localJson(network: String, current: Queued?, free: Long = -1): JSONObject {
+		val items = JSONArray()
+		for (q in queue.filter { it.origin == LOCAL })
+			items.put(
+				JSONObject()
+					.put("id", q.id)
+					.put("s", if (q.failed) "failed" else if (q === current) "copying" else "waiting")
+					.put("tries", q.tries)
+					.put("nextAt", if (q.needsApk || q.needsCheck) 0 else q.nextAt)
+					.put("reason", q.reason ?: JSONObject.NULL)
+					.put("done", if (q === current) q.pagesDone else 0)
+					.put("pages", if (q === current) q.pages else 0)
+					.put("stamp", q.plan.fetch?.stamp.orEmpty())
+			)
+		return JSONObject()
+			.put("items", items)
+			.put("paused", paused)
+			.put("waiting", waiting ?: JSONObject.NULL)
+			.put("limit", limit)
+			.put("reserve", RESERVE)
+			.put("free", free)
+			.put("kept", keptBytes())
+			.put("network", network)
+	}
+
 	// ---- the queue ---------------------------------------------------------------------------
 
 	/**
@@ -252,7 +432,12 @@ class KeepQueue {
 			}
 		if (allowed.isEmpty()) return Decision.Wait(WAIT_WIFI).also { waiting = it.reason }
 		val due = allowed.filter { it.nextAt <= now }
-		if (due.isEmpty()) return Decision.Wait(WAIT_RETRY, allowed.minOf { it.nextAt }).also { waiting = null }
+		if (due.isEmpty()) {
+			val at = allowed.minOf { it.nextAt }
+			waiting = null
+			// Nothing left but what only LOCAL's page or a person can help: no clock ends that.
+			return if (at == Long.MAX_VALUE) Decision.Wait(WAIT_LOCAL) else Decision.Wait(WAIT_RETRY, at)
+		}
 		val first = due.first()
 		val need = first.plan.bytes.coerceAtLeast(0)
 		// A re-copy replaces what is already counted, so only the phone's own
@@ -321,15 +506,17 @@ class KeepQueue {
 	/**
 	 * REMOVE FROM PHONE. [which]: item ids, [ALL] (the series, and it stops
 	 * following new items), or [READ] (what its last plan said was read).
-	 * [origin] and [seriesId] both empty with [ALL]: everything on the phone.
+	 * [origin] and [seriesId] both empty with [ALL]: everything kept from a
+	 * computer. LOCAL's own chapters are no part of it: they are in LOCAL's
+	 * library, which is where they are removed.
 	 */
 	fun remove(origin: String, seriesId: Long?, which: Any): Removed {
 		if (origin.isEmpty() && seriesId == null && which == ALL) {
-			val out = Removed(kept.toList(), queue.toList())
+			val out = Removed(kept.toList(), queue.filter { it.origin != LOCAL })
 			kept.clear()
-			queue.clear()
+			queue.removeAll { it.origin != LOCAL }
 			series.clear()
-			batch.reset()
+			if (queue.isEmpty()) batch.reset()
 			return out
 		}
 		val sid = seriesId ?: return Removed(emptyList(), emptyList())
@@ -604,6 +791,7 @@ class KeepQueue {
 						.put("nextAt", it.nextAt)
 						.put("reason", it.reason ?: JSONObject.NULL)
 						.put("failed", it.failed)
+						.also { o -> it.plan.fetch?.let { f -> o.put("local", fetchJson(f)) } }
 				}
 			)
 		)
@@ -630,6 +818,10 @@ class KeepQueue {
 		const val NET_NONE = "none"
 
 		const val UNIT_EPISODE = "episode"
+		const val UNIT_CHAPTER = "chapter"
+
+		/** LOCAL's items' [Queued.origin]: no address of a computer's ([Address.originOf]) can be this word. */
+		const val LOCAL = "local"
 
 		const val WAIT_WIFI = "wifi"
 		const val WAIT_LIMIT = "limit"
@@ -640,9 +832,14 @@ class KeepQueue {
 		/** A failure's wait before its next try: not a band of its own. */
 		const val WAIT_RETRY = "retry"
 
+		/** What is left waits for LOCAL's page ([needsApk]), or for the app to be in front ([needsCheck]). */
+		const val WAIT_LOCAL = "local"
+
 		const val REASON_OFFLINE = "offline"
 		const val REASON_GONE = "gone"
 		const val REASON_ERROR = "error"
+		const val REASON_APK = "apk"
+		const val REASON_CHECK = "check"
 
 		/** The waits between tries: 30 s, 2 min, 8 min; the fourth failure is final. */
 		val BACKOFF_MS = longArrayOf(30_000, 120_000, 480_000)
@@ -716,6 +913,21 @@ class KeepQueue {
 				.put("read", p.read)
 				.put("files", JSONArray(p.files.map { JSONObject().put("url", it.url).put("as", it.name) }))
 
+		private fun fetchJson(f: Fetch): JSONObject =
+			JSONObject().put("path", f.path).put("head", f.head).put("body", f.body).put("info", f.info).put("stamp", f.stamp)
+
+		/**
+		 * One chapter of LOCAL's, as its page says it or as it was saved: null for
+		 * one with no place of its own, whose path is not one LOCAL may write.
+		 */
+		fun localPlan(o: JSONObject): Plan? {
+			val id = o.optLong("id", 0)
+			val path = o.optString("path")
+			if (id <= 0 || !LocalFiles.safe(path)) return null
+			val fetch = Fetch(path, o.optString("head"), o.optString("body"), o.optString("info"), o.optString("stamp"))
+			return Plan(id, listOf(id), "", "", o.optLong("bytes", -1), false, emptyList(), fetch)
+		}
+
 		private fun batchJson(b: Batch) =
 			JSONObject().put("items", b.items).put("done", b.done).put("bytes", b.bytes).put("doneBytes", b.doneBytes)
 
@@ -774,7 +986,15 @@ class KeepQueue {
 				val qs = o.optJSONArray("queue") ?: JSONArray()
 				for (i in 0 until qs.length()) {
 					val e = qs.getJSONObject(i)
-					val plan = planOf(e.getJSONObject("plan")) ?: continue
+					// A chapter of LOCAL's is a plan with no files beside `local`. An app
+					// from before it reads such a plan as none, passes it, and keeps the
+					// rest of the queue: that is why it is written so.
+					val said = e.getJSONObject("plan")
+					val local = e.optJSONObject("local")
+					val plan =
+						(if (local == null) planOf(said)
+						else localPlan(JSONObject(local.toString()).put("id", said.optLong("id")).put("bytes", said.optLong("bytes", -1))))
+							?: continue
 					q.queue +=
 						Queued(
 							e.getString("origin"),

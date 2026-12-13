@@ -7,7 +7,7 @@ import { keepCookies, setCookiesOf, withCookie } from './cookies.js';
 import { enginePort } from './engine-port.js';
 import { siteFetch } from './site-fetch.js';
 import { pluginHost } from './plugin-host.js';
-import { readFileSync } from './fs.js';
+import { readFileSync, tidyFiles, usePhone } from './fs.js';
 import { bridge, findFolder, onFolderMessage } from './folder-worker.js';
 import { cloudBridge, findClouds, onCloudMessage } from './cloud-worker.js';
 import { ready } from './sqlite.js';
@@ -31,11 +31,33 @@ function missing() {
 	return handle && 'createSyncAccessHandle' in handle.prototype ? [] : ['SYNCHRONOUS FILE ACCESS'];
 }
 
+/** Whether this is the phone app's own library, whose sites the app's client asks. */
+const local = globalThis.process.env.TSUNDOKU_EDITION === 'local';
+/** The app's side of it, there only. @type {ReturnType<typeof usePhone> | null} */
+let phone = null;
+
 const started = (async () => {
 	const lacking = missing();
 	if (lacking.length > 0)
 		throw Object.assign(new Error(`missing: ${lacking.join(', ')}`), { missing: lacking });
 	await ready();
+	// The pool is this worker's alone now, so no other tab's worker is still
+	// writing: what one left half done goes (web/kept-files.js).
+	await tidyFiles().catch((e) => console.error('the kept files could not be looked through', e));
+	if (local) {
+		phone = usePhone((message) => self.postMessage(message));
+		// The app's queue and files, as the server code asks for them
+		// (src/lib/server/engine/worker.ts, `phoneBridge`).
+		/** @type {any} */ (globalThis).__tsundokuPhone = phone;
+		// Before the first page is answered: the app opened on a chapter asks for
+		// its pages at once, and until the app has said what it keeps that
+		// chapter would read NOT DOWNLOADED. An app that doesn't say holds the
+		// library for this long and no longer; it is asked again (engine/run.ts).
+		await Promise.race([
+			phone.refresh().catch((e) => console.warn(`tsundoku: ${e?.message ?? e}`)),
+			new Promise((resolve) => setTimeout(resolve, 5_000))
+		]);
+	}
 	self.postMessage({ type: 'tsundoku-step', step: 'library' });
 	const server = new Server(manifest);
 	await server.init({
@@ -54,11 +76,21 @@ started.then(() => findFolder()).catch((e) => console.error('the folder could no
 /** @type {any} */ (globalThis).__tsundokuCloud = cloudBridge;
 started.then(() => findClouds()).catch((e) => console.error('the cloud could not be found', e));
 
+/**
+ * An answer's headers. On THIS PHONE a page of this library's may be framed by
+ * this library alone: the app opens strangers' pages too, to pass a site's
+ * browser check (doc/ANDROID.md), and the service worker would answer a frame.
+ */
+const headersOf = (/** @type {Response} */ response) => {
+	const said = [...response.headers];
+	if (local && response.headers.get('content-type')?.startsWith('text/html'))
+		said.push(['x-frame-options', 'SAMEORIGIN']);
+	return said;
+};
+
 // Before any server code runs a request: its calls to ENGINE_URL go to the
 // engine's worker, another site's through the tab's fetcher, this origin's
 // to the browser.
-/** Whether this is the phone app's own library, whose sites the app's client asks. */
-const local = globalThis.process.env.TSUNDOKU_EDITION === 'local';
 const sites = siteFetch({
 	native: globalThis.fetch.bind(globalThis),
 	origin: self.location.origin,
@@ -89,6 +121,7 @@ self.onmessage = async ({ data, ports }) => {
 	// then each change of state.
 	if (data?.type === 'tsundoku-engine') return engine.set(data, ports[0]);
 	if (data?.type === 'tsundoku-site-fetched') return sites.answered(data);
+	if (data?.type === 'tsundoku-app-answer') return phone?.answered(data);
 	if (data?.type === 'tsundoku-folder')
 		return void onFolderMessage(data, (m) => self.postMessage(m));
 	if (data?.type === 'tsundoku-cloud') return void onCloudMessage(data, (m) => self.postMessage(m));
@@ -112,7 +145,7 @@ self.onmessage = async ({ data, ports }) => {
 			id,
 			status: response.status,
 			statusText: response.statusText,
-			headers: [...response.headers],
+			headers: headersOf(response),
 			setCookies: setCookiesOf(response.headers),
 			// How long the picture lane held it, for the timing log (web/timing.js).
 			...(waited > 0 ? { waited } : {})

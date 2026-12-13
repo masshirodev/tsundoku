@@ -7,8 +7,9 @@ the first row of SERVERS ([`ANDROID.md`](ANDROID.md), "This phone's own
 library"), and a new install lands in it, empty, with its own GET STARTED
 ([`ONBOARDING.md`](ONBOARDING.md), "This phone's own library"). A computer's
 chapters can be kept on the phone as files (KEEP ON PHONE, K1, c1197) but are
-not yet read offline, and novels, anime and a release with it are still to
-come ("The order, after the spike", below). The spike proved the plan on an emulator and on the
+not yet read offline, and a release with it is still to come ("The order, after
+the spike", below). LOCAL's own chapters download to files and read with no
+network ([`OFFLINE.md`](OFFLINE.md), "Downloaded on this phone"; c1284). The spike proved the plan on an emulator and on the
 Galaxy Z Fold6; the Pad 5 is still to try. This document is the plan
 for turning the phone and tablet app into a self-contained reader in the way
 Mihon is one: the library on the phone, extensions running on the phone, and
@@ -71,8 +72,8 @@ the app's Kotlin side
 | The database     | SQLite (WebAssembly) on OPFS                    | the same, first; a native SQLite behind the bridge only if OPFS fails |
 | The engine       | tsundoku-engine in CheerpJ, in a worker         | a native engine in the app, speaking the same contract                |
 | The network      | the fetcher, a browser extension                | the app's own HTTP client; nothing to install                         |
-| Cloudflare       | the visitor passes the check in a tab of theirs | a real WebView, the way Mihon passes it                               |
-| Downloaded files | not there yet                                   | real files in the app's storage                                       |
+| Cloudflare       | the visitor passes the check in a tab of theirs | a real WebView, the way Mihon passes it ([`ANDROID.md`](ANDROID.md))  |
+| Downloaded files | a file each in the browser's storage, manga     | real files in the app's storage, fetched by the app, manga            |
 | CheerpJ credit   | a row in SETTINGS › 07 — BROWSE                 | not shown: no CheerpJ                                                 |
 
 The screens do not change. They do not know which server answers them in the
@@ -153,6 +154,9 @@ and can read its files, the library database included. That is Mihon's model
 too. On the desktop, the engine is a process of its own. Running extensions in
 a separate Android process (`android:process`) would keep that separation,
 but costs a second hop for every call. Decide this when the engine is built.
+It would also keep the computers' pairing cookies from an extension, which a
+WebView it makes shares today ([`ANDROID.md`](ANDROID.md), "A site's browser
+check").
 
 ## How the server knows it is LOCAL
 
@@ -241,16 +245,20 @@ The web edition lists what still reaches Node-only code
 path"). The same list applies here. The difference is that the app has a
 native side that can stand in for some of it:
 
-- **Novels.** The LNReader plugin host is a Node child process. Sandboxed
-  scripts in a worker, as the web edition runs a site's JavaScript, are one
-  way. A second WebView with no access to the app's storage is another.
-- **Anime and video**: what needs ffmpeg (downloads, remuxing). The engine's
-  `/video/` proxy is native here.
+- **Novels** read here since c1281: a plugin runs in a worker of the WebView,
+  inside a sandboxed frame with no way onto the network ([`NOVELS.md`](NOVELS.md),
+  "The browser host"), and its requests go through the app's client, which refuses
+  a private address ([`ANDROID.md`](ANDROID.md), "What a novel plugin may reach").
+  Not yet seen on a device.
+- **Anime and video**: an episode plays online since c1282, through the engine's
+  native `/video/` proxy, 2 MB at a time ([`ANIME.md`](ANIME.md), "In a tab and on
+  THIS PHONE"). Not yet seen on a device. What needs ffmpeg waits: downloads, clips,
+  fingerprints, and frames as pictures.
 - **OCR** (`scripts/ocr.ts`, a child process) and the image statistics that
   `sharp` gives the server.
 
-Manga comes first. Every other kind says it is not there yet, politely, the
-way the web edition does (c1151), until its part arrives.
+Manga, novels and episodes are all there, online; manga downloads too. What is
+missing says so politely, the way the web edition does (c1151).
 
 ## The TV
 
@@ -334,8 +342,8 @@ failure until it was there):
 - **Two interceptors, found by their class names.** Extensions refuse a
   client without a `CloudflareInterceptor` and a `UserAgentInterceptor` in it
   ("… must be present in default client"). The spike's Cloudflare one passes
-  every request through; the real one solves a challenge in a WebView, as
-  Mihon's does.
+  every request through; the app's own now solves a challenge in a WebView, as
+  Mihon's does ([`ANDROID.md`](ANDROID.md), "A site's browser check").
 - **Mihon's User-Agent rule, not the desktop's.** The engine's interceptor
   puts the client's User-Agent over an extension's own, since tsundoku sends
   one with every call. On Android, MangaDex then answered 403. Mihon lets an
@@ -419,7 +427,10 @@ TRY AGAIN.
 
 **Not tried in the spike:** a source behind Cloudflare, image bytes through a
 source's own client (`/image/`), anime, a WebView extension, the engine's
-dispatch layer, and anything on a real phone.
+dispatch layer, and anything on a real phone. Since then, on an emulator and with
+a made-up extension and site (2026-12-12, c1286): a source behind a check, its
+pictures through its own client, and a source that reads its list in a WebView
+all work. A real site's check has not been tried.
 
 ## The order, after the spike
 
@@ -437,8 +448,10 @@ dispatch layer, and anything on a real phone.
    that outlives the app, run by a `dataSync` foreground service; the series'
    PHONE row, the KEPT shelf, SETTINGS › 09 — THIS PHONE and ON THIS PHONE
    (THIS PHONE's FREE SPACE → opens it) ([`OFFLINE.md`](OFFLINE.md), "Kept on
-   the phone"; [`ANDROID.md`](ANDROID.md), "KEEP ON PHONE"). Still to come:
-   reading the kept files offline (K2).
+   the phone"; [`ANDROID.md`](ANDROID.md), "KEEP ON PHONE"). **LOCAL's own
+   chapters are too (c1284)**: they go through the same queue, from their own
+   sources, and the reader opens them with no network. Still to come: reading
+   offline what was kept from a computer (K2).
 3. The local library beside SERVERS, as the owner decided above. **Its first
    slice is built (c1195)**: THIS PHONE as SERVERS' first row, its options
    and RENAME, the bar's cell in both libraries, launch reopening it, and the
@@ -447,7 +460,8 @@ dispatch layer, and anything on a real phone.
    the server knows it is LOCAL by its worker's name (below, "How the server
    knows it is LOCAL"). Still to come: its FROM ‹computer› rows once series
    are kept from a computer.
-4. Novels, then anime and video.
+4. Novels, then anime and video. (Done online: c1281 and c1282. Keeping them is
+   still to come.)
 5. A release with it. The APK grows by about the web build's size: the
    client's 11 MB and the server's 5.3 MB, minified, and SQLite's WebAssembly.
    The app's own updates ([`UPDATES.md`](UPDATES.md)) carry it as they carry

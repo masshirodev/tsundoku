@@ -1,6 +1,7 @@
 // The web edition's `node:fs` (doc/WEB-EDITION.md, "Files"): the calls the
 // server code makes, on a SQLite table in the browser's own storage
-// (web/fs-store.js), and, under `/folders/`, on the folder the reader picked
+// (web/fs-store.js), with a large file's bytes beside it (web/kept-files.js),
+// and, under `/folders/`, on the folder the reader picked
 // (web/mount.js, read-only; doc/WEB-FOLDER.md). The stand-in plugin
 // (web/node-stubs.js) takes every name exported here as the real call and
 // stubs the rest of `node:fs`, each throwing "not in the web edition" when
@@ -9,13 +10,20 @@ import Database from './sqlite.js';
 import { createFs } from './fs-store.js';
 import { mounts } from './mount.js';
 import { clouds } from './cloud-worker.js';
+import { createKept } from './kept-files.js';
+import { appCalls, phoneFiles, PHONE_ROOT } from './phone-files.js';
 
 /** The files' own database, beside the library's in the same OPFS pool. */
 export const FILES_DATABASE = '/tsundoku-files.sqlite';
 
 // Opened on first use: the server worker opens the pool (ready()) before any
 // server code runs, so the first file call finds it open.
-const store = createFs(() => new Database(FILES_DATABASE));
+const store = createFs(() => new Database(FILES_DATABASE), {
+	kept: createKept(() => navigator.storage.getDirectory())
+});
+
+/** What a visit that ended midway left, put right: once, before the server starts (web/worker.js). */
+export const tidyFiles = store.tidy;
 
 /**
  * A call answered by the mount for a path under `/folders/`, by the store
@@ -28,22 +36,49 @@ const either =
 	(/** @type {any[]} */ ...args) =>
 		m.owns(args[0]) || (two && m.owns(args[1])) ? inMount(...args) : inStore(...args);
 
-const folder = mounts.fs;
-const cloud = clouds.fs;
+/**
+ * THIS PHONE's own downloads, inside the app only: `usePhone` (web/worker.js)
+ * gives them, before the server starts.
+ * @type {ReturnType<typeof phoneFiles> | null}
+ */
+let phone = null;
 
 /**
- * The picked folder's mount and the cloud's, as one: each answers for its
- * own paths (`/folders/`, `/cloud/`; doc/WEB-CLOUD.md, "The mount").
+ * Inside the app (LOCAL): the folder its downloads are in becomes the app's
+ * (web/phone-files.js). The folder above it is the table's, so it is made there
+ * too, or a listing of that one would not name it.
+ * @param {(message: object) => void} post how a call reaches the tab
+ */
+export function usePhone(post) {
+	const calls = appCalls(post);
+	phone = phoneFiles(calls.call);
+	store.mkdirSync(PHONE_ROOT, { recursive: true });
+	return { ...calls, refresh: phone.refresh };
+}
+
+const folder = mounts.fs;
+const cloud = clouds.fs;
+const byApp = (/** @type {unknown} */ p) => phone !== null && phone.owns(p);
+
+/**
+ * The mounts as one, each answering for its own paths: the picked folder's
+ * (`/folders/`), the cloud's (`/cloud/`; doc/WEB-CLOUD.md, "The mount") and,
+ * inside the app, the phone's own downloads (web/phone-files.js).
  * @type {typeof folder}
  */
 const m = new Proxy(folder, {
 	get(target, key) {
 		const f = /** @type {any} */ (target)[key];
 		const c = /** @type {any} */ (cloud)[key];
-		if (key === 'owns') return (/** @type {unknown} */ p) => target.owns(p) || cloud.owns(p);
+		if (key === 'owns')
+			return (/** @type {unknown} */ p) => target.owns(p) || cloud.owns(p) || byApp(p);
 		if (typeof f !== 'function') return f;
 		return (/** @type {any[]} */ ...args) =>
-			cloud.owns(args[0]) || (cloud.owns(args[1]) && key !== 'owns') ? c(...args) : f(...args);
+			byApp(args[0]) || byApp(args[1])
+				? /** @type {any} */ (phone).fs[key](...args)
+				: cloud.owns(args[0]) || (cloud.owns(args[1]) && key !== 'owns')
+					? c(...args)
+					: f(...args);
 	}
 });
 
@@ -79,7 +114,10 @@ export const promises = {
 	mkdir: either(sp.mkdir, later(m.mkdirSync)),
 	writeFile: either(sp.writeFile, later(m.writeFileSync)),
 	appendFile: either(sp.appendFile, later(m.appendFileSync)),
-	rm: either(sp.rm, later(m.rmSync)),
+	// The one write a mount takes: the app removes a chapter of its own when asked.
+	rm: either(sp.rm, async (/** @type {any[]} */ ...args) =>
+		phone && byApp(args[0]) ? phone.rm(args[0], args[1]) : m.rmSync(...args)
+	),
 	rmdir: either(sp.rmdir, later(m.rmdirSync)),
 	rename: either(sp.rename, later(m.renameSync), true),
 	unlink: either(sp.unlink, later(m.unlinkSync)),

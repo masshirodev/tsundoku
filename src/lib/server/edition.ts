@@ -12,6 +12,8 @@
  */
 import type { Edition } from '../library/start.ts';
 
+export { downloadsHere } from '../web/room.ts';
+
 export function edition(
 	web: boolean = __WEB_EDITION__,
 	said: string | undefined = globalThis.process?.env?.TSUNDOKU_EDITION
@@ -27,3 +29,10 @@ export function edition(
  * "In a tab and on THIS PHONE").
  */
 export const runsFfmpeg = (on: Edition): boolean => on === 'self';
+
+/**
+ * Whether the reader can open the folder the server writes to. Where they
+ * can't, a trash folder would only hold the space a DELETE was meant to give
+ * back, so there a file goes for good (doc/DELETING.md).
+ */
+export const hasDisk = (on: Edition): boolean => on === 'self';

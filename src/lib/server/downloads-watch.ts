@@ -1,5 +1,8 @@
 import { configured, queue } from './downloads.ts';
-import { seriesForKey } from './library-sources.ts';
+import { edition, hasDisk } from './edition.ts';
+import { waitsForRoom } from './engine/queue.ts';
+import { phoneQueue, syncPhone } from './engine/worker.ts';
+import { arrivedSince, seriesForKey } from './library-sources.ts';
 import { queueView, type QueueItem } from '../library/downloads.ts';
 
 /**
@@ -25,6 +28,21 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let lastSent = new Map<boolean, string>();
 let ticking = false;
 
+/** When this server started: what arrived since is part of a version (below). */
+const STARTED = Date.now();
+
+/**
+ * What else changes a screen where the server is the device itself. A stream
+ * ends there and is opened again every few seconds (STREAM_MS), so a chapter can
+ * be queued and land in between and leave the queue as it was last heard: what
+ * has arrived is told too, as the viewer may see it. And the whole queue can
+ * stand still with nothing in it changed: no room, or the app's reason.
+ */
+const besides = (reveal: boolean): string =>
+	hasDisk(edition())
+		? ''
+		: `|${arrivedSince(STARTED, reveal)}|${phoneQueue()?.waiting ?? (waitsForRoom() ? 'full' : '')}`;
+
 /** What one viewer can see of the queue, reduced to a version and the chapter downloading. */
 function messageFor(items: QueueItem[], running: boolean, reveal: boolean): LiveMessage {
 	const v = queueView(items, seriesForKey, reveal);
@@ -35,7 +53,9 @@ function messageFor(items: QueueItem[], running: boolean, reveal: boolean): Live
 			v.queued,
 			v.failures.map((f) => f.chapterId).join(','),
 			v.groups.map((g) => `${g.mangaId}:${g.count}`).join(',')
-		].join('|'),
+		]
+			.join('|')
+			.concat(besides(reveal)),
 		downloading: d && {
 			chapterId: d.chapterId,
 			fraction: d.progress,
@@ -50,6 +70,8 @@ async function tick() {
 	if (ticking) return schedule();
 	ticking = true;
 	try {
+		// On THIS PHONE the queue is the app's to move: asked what it did since.
+		await syncPhone();
 		const q = await queue();
 		for (const reveal of [false, true]) {
 			const mine = [...listeners].filter((l) => l.reveal === reveal);
@@ -78,6 +100,16 @@ export function ensureWatcher() {
 	if (configured() && !timer) schedule();
 }
 
+/**
+ * How long one stream lasts where the server is the browser's own. Firefox ends
+ * a service worker, and the stream it is passing on, after about 30 s, and that
+ * EventSource never tries again: the screen stood still with the queue going on.
+ * And a screen that closes tells this server nothing, so its listener would
+ * stay for good. Ended here first, a stream is opened again by the screen that
+ * still wants one, which remembers what it last heard.
+ */
+const STREAM_MS = 15_000;
+
 /** A screen listening for the queue's changes. Returns the way to stop. */
 export function listen(
 	reveal: boolean,
@@ -86,11 +118,18 @@ export function listen(
 ): () => void {
 	const l = { reveal, send, close };
 	listeners.add(l);
+	const end = hasDisk(edition())
+		? null
+		: setTimeout(() => {
+				listeners.delete(l);
+				close();
+			}, STREAM_MS);
 	// The first message at once, so the screen has its baseline.
 	if (timer) clearTimeout(timer);
 	timer = null;
 	void tick();
 	return () => {
+		if (end) clearTimeout(end);
 		listeners.delete(l);
 		if (!listeners.size) lastSent = new Map();
 	};

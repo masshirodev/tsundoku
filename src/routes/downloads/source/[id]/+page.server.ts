@@ -1,7 +1,7 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { isIncognito, isRevealed } from '$lib/server/prefs';
-import { edition } from '$lib/server/edition';
+import { downloadsHere, edition } from '$lib/server/edition';
 import { seriesPage } from '$lib/server/series';
 import {
 	addToLibrary,
@@ -19,7 +19,7 @@ import {
 } from '$lib/server/downloads';
 import { forgetRecord, recordView } from '$lib/server/browsing';
 import { browseSource, keptSeriesTitle, titleKeeper } from '$lib/server/engine/browse';
-import { sourceMedium } from '$lib/server/engine/backend';
+import { sourceFamily, sourceMedium } from '$lib/server/engine/backend';
 import { addWatchingHidden } from '$lib/server/engine/source-flags';
 import { searchOrigin, seriesWithOrigin, sourceOrigin } from '$lib/library/origin';
 // Where ADD lands and the band it leaves: BROWSE's, since the band is drawn there.
@@ -76,6 +76,7 @@ export const load: PageServerLoad = async ({ params, cookies, url }) => {
 	const inTab = edition() === 'web';
 	const keptTitle = inTab ? keptSeriesTitle(sourceId, id) : null;
 	const keep = inTab && !isIncognito(cookies) ? titleKeeper(sourceId, id) : null;
+	const family = sourceFamily(sourceId);
 	// A browsing record of it (doc/READING-ONLINE.md): what was watched, where it
 	// stopped, and when it goes. Rows are matched by their address at the source.
 	const record = recordView(key);
@@ -111,6 +112,8 @@ export const load: PageServerLoad = async ({ params, cookies, url }) => {
 		origin,
 		// What its source serves, known before it answers (doc/KINDS.md).
 		medium: sourceMedium(sourceId),
+		// Whether this edition keeps what it serves: no DOWNLOAD row where it doesn't.
+		downloadsHere: !!family && downloadsHere(edition(), family),
 		sourceName: source.name,
 		keptTitle,
 		record: record && { ...record, entries: undefined },

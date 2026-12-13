@@ -3,7 +3,8 @@
 // calls to read a deflated member of a CBZ or an EPUB, and `gunzip`, which the
 // import calls to read a Mihon backup (src/lib/server/import/mihon.ts); and, to
 // write a zip (src/lib/server/zip-write.ts: a novel's chapter read online is
-// made a book in memory), `crc32` and `deflateRawSync`. Every other zlib name
+// made a book in memory), `crc32` and `deflateRawSync`, and `gzipSync` for the
+// downloader's own backup (src/lib/server/engine/worker.ts). Every other zlib name
 // stays a stub that throws, naming the call (web/node-stubs.js, IMPLEMENTED).
 //
 // The bound is the point (zip.ts' header): an archive's directory can claim
@@ -138,4 +139,23 @@ export function deflateRawSync(data) {
 		at += 5 + part.length;
 	}
 	return out;
+}
+
+/**
+ * One gzip file around `deflateRawSync`'s stored blocks, so as large as what
+ * it holds: header, data, CRC-32, length (RFC 1952). No name and no time, as
+ * Node writes none.
+ * @param {Uint8Array | string} data
+ */
+export function gzipSync(data) {
+	const bytes = bytesOf(data);
+	const end = Buffer.alloc(8);
+	end.writeUInt32LE(crc32(bytes), 0);
+	end.writeUInt32LE(bytes.length >>> 0, 4);
+	// Deflate, no flags, no time, no extra flags, system unknown.
+	return Buffer.concat([
+		Buffer.from([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff]),
+		deflateRawSync(bytes),
+		end
+	]);
 }

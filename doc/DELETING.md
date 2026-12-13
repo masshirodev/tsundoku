@@ -55,6 +55,14 @@ A hidden series is only deleted with reveal on, as it's only seen then.
    emptied. Only files inside `LIBRARY_ROOT` are ever moved; the seed's sample
    series have none.
 
+   **In a browser tab and on THIS PHONE they are erased**, since nobody can open
+   the trash there and it would keep the very space the reader wanted back
+   (`hasDisk`, `src/lib/server/edition.ts`). The sheet says so, `ITS FILES ARE
+ERASED FROM THIS DEVICE`, and says nothing of files when the series has none
+   of the device's own: one read from a folder the reader picked keeps its
+   files. Taking a chapter's file off and keeping the chapter is REMOVE FILE
+   ([`DOWNLOADS.md`](DOWNLOADS.md), "Removing a chapter").
+
    **A file another series still reads stays.** Two series can share a folder:
    a Mihon download imports keyed by its folder (`mihon-dir:`) until a backup
    knows the manga, and then again by its URL, both pointing at the same CBZs
@@ -200,6 +208,7 @@ Nothing empties it automatically. `rm -rf "$TRASH_DIR/<time>"` when sure.
 
 `tests/delete-db.spec.ts` (files to the trash, rescans don't bring it back, a
 twin's shared files stay, a hidden series is left alone, a book out of a
-series), `tests/delete-flow.e2e.ts` (the confirmation, CANCEL, the bulk bar)
+series), `tests/downloads-editions-db.spec.ts` (erased where there is no disk to
+open), `tests/delete-flow.e2e.ts` (the confirmation, CANCEL, the bulk bar)
 and `tests/end-page-delete-flow.e2e.ts` (each end page, its own seeded
 database).

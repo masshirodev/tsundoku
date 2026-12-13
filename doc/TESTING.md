@@ -97,6 +97,18 @@ own limit for one plain-http host, and the test fails there (checked on
 2026-12-07); a real repository's icons, on HTTP/2, have no such limit. Chromium only, and it needs the
 development fetcher built, as above.
 
+**Chapters downloaded.** `web/tests/downloads.e2e.ts` needs the development fetcher,
+built as above, and for its last case the jar. Its engine is a stand-in behind the
+real queue, with pages of about 2 MB each whose width says which they are, so a page
+drawn is known to be that page. Reading offline is proved by what did not happen:
+the reader's own cache is deleted first and the engine is asked for nothing. The full quota is Chromium's own, made small over CDP
+(`Storage.overrideQuotaForOrigin`), so a write there is really refused; Firefox has
+no such switch for one origin, so there the server worker's `estimate` is stood in.
+`web/tests/phone-downloads.e2e.ts` (Chromium only) is LOCAL with an app that keeps
+files in memory and copies when a case says so.
+`web/tests/not-yet.e2e.ts` holds what neither edition downloads: an episode and a
+novel's chapter.
+
 **With the engine.** `web/tests/install.e2e.ts`, `web/tests/browse.e2e.ts` and
 `web/tests/read.e2e.ts` need the real engine and the fetcher, so they are skipped unless the web build
 is given a jar. `browse.e2e.ts` and `read.e2e.ts` answer every request to the extension's site

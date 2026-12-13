@@ -14,8 +14,11 @@ import {
 	toTheTop,
 	isDownloadsError
 } from '$lib/server/downloads';
-import { queueRows } from '$lib/server/engine/queue';
-import { queueView, type QueueView } from '$lib/library/downloads';
+import { queueRows, waitsForRoom } from '$lib/server/engine/queue';
+import { downloadsHere, edition, hasDisk } from '$lib/server/edition';
+import { phoneAnswered, phoneQueue } from '$lib/server/engine/worker';
+import { keyFamily, queueView, type QueueView } from '$lib/library/downloads';
+import { SOURCE_FAMILIES } from '$lib/library/kinds';
 import { hostLineIn } from '$lib/library/player';
 
 /**
@@ -38,13 +41,41 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 		hour: arrivedSince(now - 3_600_000, reveal),
 		day: arrivedSince(now - 86_400_000, reveal)
 	};
+	const on = edition();
+	if (on === 'local') await phoneAnswered();
+	const phone = on === 'local' ? phoneQueue() : null;
+	/**
+	 * Where the space used and left is asked: of the browser by the page itself
+	 * in a tab, of the app on THIS PHONE, whose files they are; nowhere on a
+	 * computer, whose disk is not the screen's business.
+	 */
+	const space = hasDisk(on)
+		? null
+		: on === 'local'
+			? phone && { used: phone.kept, left: Number.isFinite(phone.left) ? phone.left : null }
+			: ('browser' as const);
+	/** Whether this edition downloads anything at all (doc/DOWNLOADS.md, "Where each edition downloads"). */
+	const here = SOURCE_FAMILIES.some((f) => downloadsHere(on, f));
 	let q;
 	try {
 		q = await queue();
 	} catch {
-		return { down: { since: notAnsweringSince() ?? now }, recent, view: null };
+		return {
+			down: { since: notAnsweringSince() ?? now },
+			recent,
+			here,
+			stuck: false,
+			space,
+			view: null
+		};
 	}
 	const v = queueView(q.items, seriesForKey, reveal);
+	// What an older build queued and this one never fetches: still listed, so it
+	// can be emptied. Asked of what the viewer sees, so nothing hidden shows.
+	const stuck = v.groups.some((g) => {
+		const family = keyFamily(g.key);
+		return family !== null && !downloadsHere(on, family);
+	});
 	// Why an episode failed, where its host said (doc/ANIME.md, "Downloading"):
 	// only the episode lane writes such a line, so a chapter never has one.
 	const why = new Map(
@@ -59,10 +90,15 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 	return {
 		down: null,
 		recent,
+		here,
+		stuck,
+		space,
 		view: {
 			running: q.running,
 			pausedAt: q.running ? null : pausedAt(),
 			queued: v.queued,
+			/** Why everything listed waits, if it does; said only of what the viewer sees. */
+			waits: v.queued === 0 || hasDisk(on) ? null : waits(phone),
 			downloading: v.downloading && {
 				chapterId: v.downloading.chapterId,
 				title: v.downloading.series?.title ?? v.downloading.mangaTitle,
@@ -104,6 +140,20 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 		}
 	};
 };
+
+/**
+ * Why the whole queue stands still, in KEEP ON PHONE's words for it: on THIS
+ * PHONE the app's own reason, its LIMIT and its MOBILE DATA among them; in a
+ * tab, the browser's storage being full. PAUSED is the queue's own state, and no
+ * network is the device's, so neither is said here.
+ */
+function waits(
+	phone: ReturnType<typeof phoneQueue>
+): { why: 'full' | 'limit' | 'wifi'; limit: number } | null {
+	if (!phone) return waitsForRoom() ? { why: 'full', limit: 0 } : null;
+	const why = phone.waiting;
+	return why === 'full' || why === 'limit' || why === 'wifi' ? { why, limit: phone.limit } : null;
+}
 
 /** The queue as the viewer may act on it, asked again: never a cached copy. */
 async function visible(cookies: Parameters<Actions[string]>[0]['cookies']): Promise<QueueView> {

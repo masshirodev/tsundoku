@@ -11,6 +11,113 @@ and the same screens. This file is how the queue, the workers and the files
 work, and the screens that drive them on every device. Finding series and
 managing extensions is [`BROWSE.md`](BROWSE.md).
 
+It is written for the self-hosted app. A browser tab and THIS PHONE download manga
+with the same queue and screens, and differ in what [Where each edition
+downloads](#where-each-edition-downloads) says.
+
+## Where each edition downloads
+
+|                        | Self-hosted                                  | In a tab (the web edition)                                        | THIS PHONE (LOCAL)                                                                     |
+| ---------------------- | -------------------------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| What                   | manga, novels, episodes                      | manga                                                             | manga                                                                                  |
+| Where the bytes go     | `$LIBRARY_ROOT/devices/tsundoku/`            | the browser's own storage, a file each (`web/kept-files.js`)      | the app's storage, real files ([`OFFLINE.md`](OFFLINE.md), "Downloaded on this phone") |
+| Who runs the queue     | the server, always                           | the tab that leads, while it is open                              | the app, with LOCAL closed too                                                         |
+| What stops it          | PAUSE                                        | PAUSE; no tab open; no network or no engine; no room              | PAUSE; the LIMIT; mobile data; no network; six hours a day in the background           |
+| How many at once       | 3 sources, a chapter each, 6 pages at a time | 1 chapter, 2 pages at a time, behind whatever the reader asks for | 1 item of the one queue, a page at a time                                              |
+| No room left           | the try fails, as any other                  | it waits, with no try spent, and goes on by itself                | the same, under the LIMIT or 2 GB free                                                 |
+| Tries                  | 3, from 15 s apart                           | 3, from 15 s apart                                                | KEEP ON PHONE's: 4, 30 s, 2 min and 8 min apart                                        |
+| Taking one chapter off | delete the file in the folder, and scan      | SELECT › REMOVE FILE                                              | SELECT › REMOVE FILE                                                                   |
+| DELETE a series        | its files go to the trash folder             | its files are erased                                              | erased                                                                                 |
+
+One function answers whether an edition keeps what a source family serves,
+`downloadsHere(edition, family)` (`src/lib/web/room.ts`, read through
+`src/lib/server/edition.ts`), by family and never by kind. The queue asks it
+last (`enqueue`), so a chapter this edition would never fetch can't enter
+whoever queues it, FOLLOW's step included. The screens are handed its answer
+with what they load: `notHere` on a series' downloads, `downloadsHere` on a
+preview, `here` on DOWNLOADS. Only BROWSE's SELECT bar, which no load of its
+own answers, asks in the page (`editionHere`). Where the answer is no, the row says so
+([`BROWSE.md`](BROWSE.md), "What the web edition can't do yet"); a press over a
+selection of several sources adds every series and queues those it can, and
+FIRST 10's count is of those alone.
+
+### In a tab
+
+The same worker (`engine/worker.ts`) runs in the server's worker of the tab that
+leads ([`WEB-EDITION.md`](WEB-EDITION.md), "One tab leads"). What is different:
+
+- **The queue stops with the tab, and goes on at the next visit.** A chapter
+  cut off midway is fetched again from its first page. No two tabs fetch one:
+  the next leader cannot open the database until the last one's worker has let
+  it go. A tab that was open beside it draws the queue again once it, or
+  another, leads.
+- **A start puts right what the last visit left** (`settleDownloaded`,
+  `src/lib/server/downloaded.ts`), since nothing scans by itself there: what was
+  half written goes, a file no chapter names is attached, and a chapter whose
+  file is gone is NOT DOWNLOADED again.
+- **A tab behind another keeps its pace.** The worker's clock is a worker's, which
+  neither browser slowed: in a tab hidden for six and a half minutes its 3 s timer
+  came round at most 0.06 s late in Chromium 153 and 0.35 s in Firefox 155
+  (2026-12-12). What was not measured: hours behind, a laptop on battery, a browser
+  that puts tabs to sleep, a phone's.
+- **The reader goes first.** The engine in a tab takes one call at a time
+  (about 3 MB a second, [`ANIME.md`](ANIME.md)). A download's pages carry a
+  header (`x-tsundoku-download`) that puts them in a line of their own in
+  `web/engine-queue.js`, behind a list, a page turned to, a cover and a video's
+  slice; after twelve pictures or slices have passed one that waits, it goes, so
+  an episode playing doesn't hold the queue for an hour.
+- **One chapter, two pages at a time.** More would only wait in that line, each
+  holding a page in memory: one comes while the one before it is written. A strip
+  of 150 pages of 2 MB (a 300 MB chapter) peaked at 114 MB of buffers this way, and
+  at 168 MB six at a time; held whole, as it was before, it was the chapter twice
+  over (Node, this repository's worker against a local engine, 2026-12-12).
+- **No network and no engine are waits, not failures.** The queue stands still
+  with no network, and a chapter whose engine doesn't answer is asked again in
+  30 s, its tries untouched.
+- **A live screen's stream is ended by the server every 15 s** and opened again by
+  the screen (`STREAM_MS`, `downloads-watch.ts`). Firefox ends a service worker,
+  and the stream passing through it, after about 30 s, and that `EventSource`
+  never tries again. What landed is part of what a stream says, since a chapter
+  can be queued and land while one is being opened.
+- **The browser is asked to keep the storage** (`KeepAsk`) at a first download,
+  as it is at a first ADD, when it never was: a library that came from an import
+  or a picked folder may not have been.
+
+### A full device waits
+
+In a tab the disk is what the browser gives this site, and the library's own
+database is in it: filled to the last byte, the page just read could not be
+saved. So the worker asks `navigator.storage.estimate()` before each chapter
+(`src/lib/web/room.ts`) and stops while there is still room, 256 MB of it, or a
+tenth of the whole where the browser gives less than 2.5 GB. A chapter is
+guessed at the average of those its series has had here, removed since or not, and
+at 25 MB when it never had one.
+
+- **Waiting spends no try.** The chapter stays QUEUED with `failure = 'full'`,
+  and the whole lane waits with it: the next chapter would fit no better.
+- **The estimate can be wrong**, so a write can still be refused. A file's write
+  says `ENOSPC`; through SQLite the same refusal is `SQLITE_IOERR`, the browser
+  pool's only word for it. Both wait (`isFull`), neither leaves half a file, and
+  that chapter isn't tried again until the browser says there is more room than
+  it said then, or something is removed, or the next visit.
+- **DOWNLOADS says so** in the band PAUSED uses: `NO ROOM LEFT · 2 WAIT`, with
+  what is used and left. The progress band and the line at the foot say the same
+  two numbers. They are the whole site's, the app and its library included, and
+  the browser rounds them, hence ABOUT.
+- PAUSE, CANCEL and RETRY work over the wait.
+
+### Removing a chapter
+
+In a tab and on THIS PHONE nobody can open the folder, so SELECT has **REMOVE FILE** beside
+DOWNLOAD, counted like it (`?/removeFiles`, `removeDownloaded`). The chapter
+stays in the series and reads online again; its progress, its log, its
+highlights and the day it first arrived stay. It works offline and with no
+engine. Only files this edition downloaded are ever touched, never one in a
+folder the reader picked, and a file two chapters read goes with the last of
+them. The reader's cached copy (↓ CACHE) goes too, or the space would not come
+back. FOLLOW doesn't fetch it again; NEXT and ALL do, as any unread chapter with
+no file.
+
 ## Turning it on
 
 **Downloading is off unless `ENGINE_URL` and `ENGINE_TOKEN` are set**
@@ -99,7 +206,11 @@ backup, only the series that folder is; `planAnimeSeries`, the series folder
 whole; `planEpubFile`, the book). The plan is written by `writeSeries` with the
 scan's own root, `markMissing` and `deviceRoot`, and duplicates are reconciled
 for those series. A chapter attaches after the batch's backup is written, so
-the backup it plans from already names it.
+the backup it plans from already names it. **A backup that can't be written holds
+its chapters back**: they stay IMPORTING, it is tried again every 30 seconds,
+and nothing more is downloaded until it is written (`nameWritten`,
+`engine/worker.ts`), since a chapter attached without it becomes a series of its
+own.
 
 **The scan stays the cross-check**, and the way in for everything that arrives
 otherwise (files dropped into a folder the importer reads, and the tablet's
@@ -181,7 +292,7 @@ moved answers an old URL with its new one, kept in `engine_series`), matches
 the source's chapters onto the entries (`matchSourceChapters`: URL, then
 recognized number with scanlator, then number), fetches pages through the
 engine six at a time, judges each by its bytes, and writes the CBZ beside its
-place and renames it. One chapter per source at a time, three sources at once.
+place, page by page in order as they come, and renames it. One chapter per source at a time, three sources at once.
 A failure backs off: 15 s doubling, 60 s doubling for a rate limit or a site's
 browser check, capped at 30 minutes; after three tries the chapter is FAILED
 and waits for RETRY. A chapter the source doesn't list fails at once, with
@@ -268,7 +379,7 @@ already }`: `already` counts the chapters it was asked for (every unread one
 - **The engine not answering, or the device offline:** the row stays where it
   was, with its cells at 0.35, and the second line says why: `○ NOT ANSWERING
 · THE EXTENSION ENGINE ON THE WORKSTATION · SINCE 14:02` or `○ OFFLINE ·
-DOWNLOADING NEEDS THE WORKSTATION`.
+DOWNLOADING NEEDS THE WORKSTATION` (in a tab, `DOWNLOADING NEEDS THE INTERNET`).
 
 ## The queue
 

@@ -1,5 +1,6 @@
 package dev.masshiro.tsundoku.tv
 
+import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -8,6 +9,8 @@ import android.net.NetworkCapabilities
 import android.os.StatFs
 import android.util.Log
 import androidx.core.content.ContextCompat
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
@@ -20,8 +23,9 @@ fun keeperOf(context: Context): Keeper? = PhoneKeeper.of(context)
  * KEEP ON PHONE on the phone (doc/OFFLINE.md, "Kept on the phone"): the
  * queue's rules are [KeepQueue]'s; this is where they meet the device. It
  * keeps the queue in `files/kept/keep.json`, the items' files under
- * `files/kept/<computer>/<series>/<item>/`, copies one item at a time on a
- * thread of its own, and holds [KeepService] in the foreground while it
+ * `files/kept/<computer>/<series>/<item>/`, and those of THIS PHONE's own
+ * chapters under a folder of LOCAL's beside them ([LocalFiles]); copies one item
+ * at a time on a thread of its own, and holds [KeepService] in the foreground while it
  * does, so the copy goes on with the app closed.
  *
  * Android's own buttons: "Clear cache" leaves these files (they are not in
@@ -31,6 +35,14 @@ class PhoneKeeper private constructor(private val context: Context) : Keeper {
 	private val root = File(context.filesDir, "kept")
 	private val saved = File(root, "keep.json")
 	private val copier = KeepCopier()
+
+	/** THIS PHONE's own chapters: LOCAL's library's, on this device alone. */
+	private val mine = LocalFiles(File(root, LOCAL_FOLDER))
+	private val fetcher =
+		LocalCopier(
+			engine = { head, body -> LocalEngine.handle(context as Application, head, body) },
+			site = NativeFetch::answer
+		)
 	private val lock = Any()
 	private val q: KeepQueue
 
@@ -73,6 +85,8 @@ class PhoneKeeper private constructor(private val context: Context) : Keeper {
 			for (gone in q.reconcile { itemDir(it.origin, it.series, it.id).resolve(KeepQueue.ITEM_RECORD).isFile })
 				Log.i(LOG, "kept ${gone.origin} ${gone.series}/${gone.id} is no longer on disk")
 			tidyDisk()
+			mine.tidy()
+			q.localBytes = mine.bytes()
 			save()
 		}
 		watchNetwork()
@@ -100,7 +114,8 @@ class PhoneKeeper private constructor(private val context: Context) : Keeper {
 	override fun unkeep(origin: String, series: Long?, which: Any) {
 		val removed = synchronized(lock) { q.remove(origin, series, which).also { save() } }
 		drop(removed)
-		if (origin.isEmpty() && series == null) root.listFiles()?.filter { it.isDirectory }?.forEach { it.deleteRecursively() }
+		// REMOVE ALL takes what was kept from computers; LOCAL's own chapters are its library's.
+		if (origin.isEmpty() && series == null) computers().forEach { it.deleteRecursively() }
 		changed()
 	}
 
@@ -164,7 +179,82 @@ class PhoneKeeper private constructor(private val context: Context) : Keeper {
 		}
 	}
 
-	override fun wake() = kick()
+	/** The app is in front: what waited for somebody to pass a site's check asks again. */
+	override fun wake() {
+		synchronized(lock) { if (q.checksReady()) save() }
+		kick()
+	}
+
+	override fun localBytes(): Long = synchronized(lock) { q.localBytes }
+
+	// ---- LOCAL's calls (LocalHost) -------------------------------------------------------------------
+
+	/**
+	 * LOCAL's queue, said whole ([KeepQueue.local]); answers it back as it
+	 * stands, with the chapters it was not told how to fetch. [said] is
+	 * `{order: [ids], add: [{id, path, head, body, info, bytes}]}`.
+	 */
+	fun localQueue(said: String): String {
+		val o = JSONObject(said)
+		val ids = o.optJSONArray("order") ?: JSONArray()
+		val order = (0 until ids.length()).map { ids.getLong(it) }
+		val add = o.optJSONArray("add") ?: JSONArray()
+		val plans = (0 until add.length()).mapNotNull { KeepQueue.localPlan(add.getJSONObject(it)) }
+		val (heard, unknown) =
+			synchronized(lock) {
+				val heard = q.local(order, plans)
+				for (gone in heard.left) stopped += keyOf(gone)
+				save()
+				heard to q.unknown(order)
+			}
+		if (heard.changed) changed() else service?.refresh()
+		return localState().put("unknown", JSONArray(unknown)).toString()
+	}
+
+	private fun localState(): JSONObject = synchronized(lock) { q.localJson(network(), current, free()) }
+
+	/** PAUSE and RESUME, RETRY of [ids], or the engine having been sent what it lacked. */
+	fun localControl(action: String, ids: List<Long>): String {
+		when (action) {
+			"pause" -> control(action, "", null)
+			"resume" -> {
+				// A press, so somebody is there.
+				synchronized(lock) { q.checksReady() }
+				control(action, "", null)
+			}
+			"retry" -> {
+				synchronized(lock) {
+					q.retryLocal(ids)
+					save()
+				}
+				changed()
+			}
+			"ready" -> {
+				synchronized(lock) {
+					q.localReady()
+					save()
+				}
+				changed()
+			}
+		}
+		return localState().toString()
+	}
+
+	/** Every chapter LOCAL has on the phone: `[{path, size, at}]`. */
+	fun localList(): String =
+		JSONArray(mine.list().map { JSONObject().put("path", it.path).put("size", it.bytes).put("at", it.at) }).toString()
+
+	fun localRead(path: String, start: Long, end: Long): ByteArray? = mine.read(path, start, end)
+
+	/** REMOVE FILE and DELETE: the file goes, and the space with it. Answers whether there is no such file now. */
+	fun localRemove(path: String): Boolean {
+		val bytes = mine.remove(path)
+		if (bytes > 0) {
+			synchronized(lock) { q.localBytes = (q.localBytes - bytes).coerceAtLeast(0) }
+			changed()
+		}
+		return mine.at(path)?.isFile != true
+	}
 
 	// ---- the queue ------------------------------------------------------------------------------------
 
@@ -235,8 +325,12 @@ class PhoneKeeper private constructor(private val context: Context) : Keeper {
 		}
 	}
 
+	private fun keyOf(item: KeepQueue.Queued) = KeepQueue.keyOf(item.origin, item.series, item.id)
+
 	private fun copy(item: KeepQueue.Queued) {
-		val key = KeepQueue.keyOf(item.origin, item.series, item.id)
+		val fetch = item.plan.fetch
+		if (fetch != null) return fetchLocal(item, fetch)
+		val key = keyOf(item)
 		stopped -= key
 		current = item
 		share = 0.0
@@ -299,6 +393,73 @@ class PhoneKeeper private constructor(private val context: Context) : Keeper {
 				}
 			}
 			KeepCopier.Copy.Cancelled -> part.deleteRecursively()
+		}
+		stopped -= key
+		service?.refresh()
+	}
+
+	/** A chapter of LOCAL's, from its source: LocalCopier's, then renamed into place and out of the queue. */
+	private fun fetchLocal(item: KeepQueue.Queued, fetch: KeepQueue.Fetch) {
+		val key = keyOf(item)
+		stopped -= key
+		val file = mine.at(fetch.path)
+		val part = mine.part(fetch.path)
+		if (file == null || part == null) {
+			synchronized(lock) {
+				q.failed(item, KeepQueue.REASON_ERROR, System.currentTimeMillis())
+				save()
+			}
+			return
+		}
+		current = item
+		share = 0.0
+		val began = SiteChecks.now()
+		val had = if (file.isFile) file.length() else 0
+		val result =
+			runCatching {
+				fetcher.copy(
+					fetch,
+					part,
+					progress = { done, pages ->
+						item.pagesDone = done
+						item.pages = pages
+						share = (done.toDouble() / pages).coerceIn(0.0, 0.99)
+						service?.refresh()
+					},
+					cancelled = { key in stopped || synchronized(lock) { item !in q.queue } }
+				)
+			}.getOrElse {
+				// The call's own words may name the source's settings: only its kind is said.
+				Log.w(LOG, "a chapter of this phone's could not be fetched: ${it.javaClass.simpleName}")
+				LocalCopier.Result.Failed(KeepQueue.REASON_ERROR)
+			}
+		current = null
+		val moved = result is LocalCopier.Result.Done && part.renameTo(file)
+		if (!moved) part.delete()
+		synchronized(lock) {
+			when (result) {
+				is LocalCopier.Result.Done ->
+					if (!moved) q.failed(item, KeepQueue.REASON_ERROR, System.currentTimeMillis())
+					else if (item in q.queue) {
+						q.answered(KeepQueue.LOCAL)
+						q.localBytes -= had
+						q.fetched(item, result.bytes)
+					} else {
+						// Cancelled as its last page landed.
+						file.delete()
+						q.localBytes -= had
+					}
+				is LocalCopier.Result.Failed -> {
+					// The site wants a person: nobody to ask with the app put away, or one who said no.
+					val missed = SiteChecks.missedSince(began)
+					if (missed == null) q.failed(item, result.reason, System.currentTimeMillis()) else q.needsCheck(item)
+					// Brought to the front while the page was still trying by itself.
+					if (missed == Checks.Outcome.NOBODY && SiteChecks.someoneThere()) q.checksReady()
+				}
+				LocalCopier.Result.NeedsApk -> q.needsApk(item)
+				LocalCopier.Result.Cancelled -> Unit
+			}
+			save()
 		}
 		stopped -= key
 		service?.refresh()
@@ -388,10 +549,14 @@ class PhoneKeeper private constructor(private val context: Context) : Keeper {
 		}
 	}
 
+	/** The folders of the computers' files: every one here but LOCAL's, whose chapters this queue doesn't name. */
+	private fun computers(): List<File> =
+		root.listFiles().orEmpty().filter { it.isDirectory && it.name != LOCAL_FOLDER }
+
 	/** At start: half-copied folders go (their items stay queued), and so does any folder nothing keeps. */
 	private fun tidyDisk() {
 		val keep = q.kept.map { itemDir(it.origin, it.series, it.id).path }.toSet()
-		for (o in root.listFiles().orEmpty().filter { it.isDirectory })
+		for (o in computers())
 			for (s in o.listFiles().orEmpty().filter { it.isDirectory }) {
 				for (i in s.listFiles().orEmpty()) if (i.path !in keep) i.deleteRecursively()
 				if (s.listFiles().isNullOrEmpty()) s.delete()
@@ -408,6 +573,9 @@ class PhoneKeeper private constructor(private val context: Context) : Keeper {
 		const val LOG = "TsundokuKeep"
 		private const val PART = ".part"
 		private const val OLD = ".old"
+
+		/** LOCAL's folder beside the computers': no computer's is called this ([folderOf] of an origin has its scheme). */
+		const val LOCAL_FOLDER = "local"
 
 		/** How often a queue waiting for Wi-Fi or a network looks again, beside the network's own news. */
 		private const val LOOK_AGAIN_MS = 60_000L

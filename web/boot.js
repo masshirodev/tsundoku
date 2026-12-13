@@ -59,6 +59,20 @@ async function answerSite(worker, data) {
 			: NO_FETCHER;
 	worker.postMessage({ type: 'tsundoku-site-fetched', id: data.id, answer });
 }
+
+/** What the server worker may ask of the app by name: its own downloads (web/phone-files.js). */
+const APP_OPS = new Set(['queue', 'queue-control', 'files', 'file-read', 'file-remove']);
+
+/**
+ * A call of the server worker's to the app, which hears this page alone.
+ * @param {Worker} worker
+ * @param {{ id: number, op: string, args: string[] }} data
+ */
+async function answerApp(worker, data) {
+	const answer =
+		app && APP_OPS.has(data.op) ? await app.call(data.op, ...data.args) : 'ERR not in the app';
+	worker.postMessage({ type: 'tsundoku-app-answer', id: data.id, answer });
+}
 import {
 	OPENED_KEY,
 	REVEAL_MS,
@@ -310,6 +324,7 @@ function startServer() {
 					})
 				);
 			else if (data.type === 'tsundoku-site-fetch') void answerSite(worker, data);
+			else if (data.type === 'tsundoku-app') void answerApp(worker, data);
 			else if (data.type === 'tsundoku-plugin-box') openPluginBox(ports[0]);
 			else if (data.type === 'tsundoku-folder-done') folderWords.answered(data);
 			else if (data.type === 'tsundoku-cloud-done') cloudWords.answered(data);

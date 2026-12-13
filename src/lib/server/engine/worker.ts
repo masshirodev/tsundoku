@@ -1,5 +1,7 @@
-import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from '../fspath.ts';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { open, rm, type FileHandle } from 'node:fs/promises';
+import { dirname, join } from '../fspath.ts';
+import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import type Database from 'better-sqlite3';
 import { getDb } from '../db.ts';
@@ -9,9 +11,18 @@ import { encodeBackup, type MihonBackup, type MihonManga } from '../../import/mi
 import { mihonFolderName } from '../../import/mihon-plan.ts';
 import { parseKey } from '../../library/downloads.ts';
 import { SOURCE_KINDS } from '../../library/kinds.ts';
-import { call, fetchProxied, EngineError } from './client.ts';
+import {
+	call,
+	engineMediaPath,
+	fetchProxied,
+	EngineError,
+	load,
+	MAX_PAGE_BYTES
+} from './client.ts';
+import { engineAuth } from './auth.ts';
+import { readCapped } from '../net-guard.ts';
 import { extensionFor, preferences } from './extensions.ts';
-import { imageType } from './protocol.ts';
+import { imageType, preferenceSnapshot, USER_AGENT } from './protocol.ts';
 import {
 	absoluteUrl,
 	backupName,
@@ -23,7 +34,20 @@ import {
 	TSUNDOKU_DEVICE,
 	type SourceChapter
 } from './device.ts';
-import { failed, isPaused, nextUp, recover } from './queue.ts';
+import {
+	backoffMs,
+	failed,
+	isPaused,
+	nextUp,
+	queueOf,
+	recover,
+	roomCame,
+	setPaused,
+	waitFor,
+	type QueueRow
+} from './queue.ts';
+import { edition } from '../edition.ts';
+import { fits, isFull, readRoom, UNKNOWN_CHAPTER, type Room } from '../../web/room.ts';
 import { bookOrigin, entryOriginSql } from '../season-facts.ts';
 
 /**
@@ -34,10 +58,21 @@ import { bookOrigin, entryOriginSql } from '../season-facts.ts';
  * it reads any device.
  */
 
-/** Sources downloading at once; one chapter each. */
-const LANES = 3;
-/** A chapter's pages fetched at once: six were fine in the spike, 200 pages in 15 s. */
-const PAGE_LANES = 6;
+/** How hard this edition downloads. */
+export type Pace = {
+	/** Sources downloading at once; one chapter each. */
+	lanes: number;
+	/** A chapter's pages fetched at once. */
+	pages: number;
+};
+/** Six pages were fine in the spike, 200 pages in 15 s. */
+const PACE: Pace = { lanes: 3, pages: 6 };
+/**
+ * In a tab the engine takes one call at a time, so more would only wait in
+ * its line, each holding a page in memory: one page comes while the one before
+ * it is written (doc/DOWNLOADS.md, "In a tab").
+ */
+const TAB_PACE: Pace = { lanes: 1, pages: 2 };
 /** A series' chapter list is asked again after this. */
 const RESOLVE_TTL = 6 * 60 * 60 * 1000;
 
@@ -48,6 +83,20 @@ type Deps = {
 	now: () => number;
 	/** Each file written, as it lands: attached at once (engine/run.ts). */
 	arrived?: (file: string) => void;
+	pace?: Pace;
+	/**
+	 * Where what the worker runs on can run out or go away, the tab: it waits
+	 * for both, where a computer's downloader counts a try.
+	 */
+	waits?: Waits;
+};
+
+/** What the tab's downloader asks before a chapter, and when one fails. */
+export type Waits = {
+	/** The room the browser leaves this site; null where it doesn't say. */
+	room: () => Promise<Room | null>;
+	/** Whether there is a network at all. */
+	online: () => boolean;
 };
 
 const mihonDir = (d: Deps) => join(d.library, 'devices', TSUNDOKU_DEVICE, 'Mihon');
@@ -244,17 +293,10 @@ async function pooled<T, R>(
 }
 
 /**
- * Downloads one queued chapter into the device folder. Throws an
- * EngineError (the queue counts the try) when anything doesn't hold;
- * writes nothing half-done: the CBZ is written beside its place and renamed.
+ * A chapter, its source and its extension, and what the source calls it: the
+ * engine is asked only for a chapter it was never asked about.
  */
-/**
- * A chapter at its source, right now: the entry, its source and extension, and
- * the page list the engine hands out for it (asked fresh: page tokens die with
- * an engine restart). What a download zips and what reading online shows
- * (doc/READING-ONLINE.md, "Manga online").
- */
-export async function chapterAtSource(entryId: number, d: Pick<Deps, 'db' | 'now'>) {
+async function atSource(entryId: number, d: Pick<Deps, 'db' | 'now'>) {
 	const e = d.db
 		.prepare(
 			`SELECT e.id, e.series_id, e.label, e.title, e.scanlator, e.position, e.source_url, e.origin_source,
@@ -303,17 +345,138 @@ export async function chapterAtSource(entryId: number, d: Pick<Deps, 'db' | 'now
 			: d.db.prepare(`SELECT title FROM engine_series WHERE series_id = ?`).get(e.series_id)
 	) as { title: string };
 
-	const opts = { sourceId, preferences: preferences(sourceId, d.db) };
+	return {
+		e,
+		source,
+		series,
+		ext,
+		sourceId,
+		chapterData: { url: chapter.engine_url, name: chapter.name }
+	};
+}
+
+/**
+ * A chapter at its source, right now: what `atSource` found, and the page list
+ * the engine hands out for it (asked fresh: page tokens die with an engine
+ * restart). What a download zips and what reading online shows
+ * (doc/READING-ONLINE.md, "Manga online").
+ */
+export async function chapterAtSource(entryId: number, d: Pick<Deps, 'db' | 'now'>) {
+	const { e, source, series, ext, sourceId, chapterData } = await atSource(entryId, d);
 	const pages = await call<{ index: number; url: string; imageUrl: string | null }[]>(
 		ext,
 		'getPageList',
-		{ chapterData: { url: chapter.engine_url, name: chapter.name } },
-		opts
+		{ chapterData },
+		{ sourceId, preferences: preferences(sourceId, d.db) }
 	);
 	if (pages.length === 0) throw new EngineError('The chapter has no pages', 'source');
 	return { e, source, series, pages };
 }
 
+/** Where a chapter's file goes under `downloads/`, as Mihon names it. */
+export const chapterPath = (
+	source: { name: string; lang: string },
+	seriesTitle: string,
+	e: { label: string; title: string; scanlator: string }
+): string =>
+	[sourceDir(source.name, source.lang), mihonFolderName(seriesTitle), chapterFile(e)].join('/');
+
+/** The ComicInfo.xml inside it, which is what the importer knows the chapter by. */
+const infoOf = (
+	e: { label: string; title: string; position: number; source_url: string; scanlator: string },
+	source: SourceInfo,
+	seriesTitle: string
+): string =>
+	comicInfoXml({
+		title: chapterName(e),
+		series: seriesTitle,
+		number: e.position,
+		web: [absoluteUrl(e.source_url, source.base_url)],
+		translator: e.scanlator,
+		source: source.name
+	});
+
+/** Says a request is a download's, so the tab's engine queue lets a reader's page go first (web/engine-queue.js). */
+const DOWNLOAD_HEADER = 'x-tsundoku-download';
+
+/**
+ * A page's bytes. In a tab, where one line leads to the engine, a page of the
+ * engine's own is asked for as a download, behind whatever the reader waits
+ * for; the line takes the header off. Anything else is `fetchProxied`'s.
+ */
+async function fetchPage(url: string, behind: boolean): Promise<Uint8Array> {
+	const path = behind ? engineMediaPath(url) : null;
+	if (!path) return (await fetchProxied(url)).bytes;
+	const address = `${(process.env.ENGINE_URL ?? '').replace(/\/$/, '')}${path}`;
+	let res: Response;
+	try {
+		res = await fetch(address, {
+			headers: { 'user-agent': USER_AGENT, ...engineAuth(address), [DOWNLOAD_HEADER]: '1' }
+		});
+	} catch (e) {
+		throw new EngineError(`The engine is not answering (${(e as Error).message})`, 'down');
+	}
+	if (!res.ok)
+		throw new EngineError(
+			(await res.text().catch(() => '')) || `The engine answered ${res.status}`,
+			res.status === 404 ? 'not-found' : 'source',
+			res.status
+		);
+	try {
+		return new Uint8Array(await readCapped(res, MAX_PAGE_BYTES));
+	} catch (e) {
+		throw new EngineError(`The page is too large (${(e as Error).message})`, 'source');
+	}
+}
+
+/** The end of a zip with no comment: what `zip` closes an archive with. */
+const ZIP_END = 22;
+
+/**
+ * A CBZ written member by member, the same bytes `zip` makes of them all, so a
+ * chapter is never held whole. Each member is `zip`'s own archive of one, its
+ * directory entry kept for the end and moved to where the member went.
+ */
+async function cbzWriter(path: string) {
+	const fh: FileHandle = await open(path, 'w');
+	const directory: Buffer[] = [];
+	let at = 0;
+	const put = async (bytes: Buffer) => {
+		for (let done = 0; done < bytes.length;)
+			done += (await fh.write(bytes.subarray(done))).bytesWritten;
+	};
+	return {
+		async add(member: Parameters<typeof zip>[0][number]) {
+			const one = zip([member]);
+			const body = one.readUInt32LE(one.length - ZIP_END + 16);
+			const entry = Buffer.from(one.subarray(body, one.length - ZIP_END));
+			entry.writeUInt32LE(at, 42);
+			directory.push(entry);
+			await put(one.subarray(0, body));
+			at += body;
+		},
+		/** The directory, and the file closed: whole from here on. */
+		async finish() {
+			const dir = Buffer.concat(directory);
+			const end = zip([]);
+			end.writeUInt16LE(directory.length, 8);
+			end.writeUInt16LE(directory.length, 10);
+			end.writeUInt32LE(dir.length, 12);
+			end.writeUInt32LE(at, 16);
+			await put(Buffer.concat([dir, end]));
+			await fh.close();
+		},
+		/** Closes what will not be finished; the file is the caller's to remove. */
+		abandon: () => fh.close().catch(() => {})
+	};
+}
+
+/**
+ * Downloads one queued chapter into the device folder. Throws an
+ * EngineError (the queue counts the try) when anything doesn't hold;
+ * writes nothing half-done: the CBZ is written beside its place, its pages in
+ * order as they come, and renamed.
+ */
 export async function downloadChapter(entryId: number, d: Deps): Promise<string> {
 	const { e, source, series, pages } = await chapterAtSource(entryId, d);
 	d.db
@@ -323,53 +486,65 @@ export async function downloadChapter(entryId: number, d: Deps): Promise<string>
 	const progress = d.db.prepare(
 		`UPDATE download_queue SET done_pages = done_pages + 1 WHERE entry_id = ?`
 	);
-	const images = await pooled(pages, PAGE_LANES, async (p) => {
-		const target = p.imageUrl || p.url;
-		let last: unknown;
-		for (let attempt = 0; attempt < 2; attempt++) {
-			try {
-				const { bytes } = await fetchProxied(target);
-				const type = imageType(bytes);
-				if (!type)
-					throw new EngineError('A page came back as something other than an image', 'source');
-				progress.run(entryId);
-				return { bytes, type };
-			} catch (err) {
-				last = err;
-			}
-		}
-		throw last;
-	});
+	const path = join(mihonDir(d), 'downloads', chapterPath(source, series.title, e));
+	mkdirSync(dirname(path), { recursive: true });
+	const partial = `${path}.partial`;
+	const cbz = await cbzWriter(partial);
+	const digits = Math.max(3, String(pages.length).length);
 
-	const width = String(images.length).length;
-	const cbz = zip([
-		...images.map((img, i) => ({
-			name: `${String(i + 1).padStart(Math.max(3, width), '0')}.${img.type}`,
-			data: Buffer.from(img.bytes)
-		})),
-		{
+	/** Pages that came before their turn, by place. */
+	const held = new Map<number, { data: Buffer; type: string }>();
+	let next = 0;
+	let stopped = false;
+	let writing = Promise.resolve();
+	/** Writes every page whose turn has come. */
+	const flush = async () => {
+		for (let page = held.get(next); page && !stopped; page = held.get(next)) {
+			held.delete(next);
+			next++;
+			await cbz.add({
+				name: `${String(next).padStart(digits, '0')}.${page.type}`,
+				data: page.data
+			});
+		}
+	};
+	try {
+		await pooled(pages, (d.pace ?? PACE).pages, async (p, i) => {
+			const target = p.imageUrl || p.url;
+			let last: unknown;
+			for (let attempt = 0; attempt < 2 && !stopped; attempt++) {
+				try {
+					const bytes = await fetchPage(target, !!d.waits);
+					const type = imageType(bytes);
+					if (!type)
+						throw new EngineError('A page came back as something other than an image', 'source');
+					held.set(i, { data: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length), type });
+					progress.run(entryId);
+					last = undefined;
+					break;
+				} catch (err) {
+					last = err;
+				}
+			}
+			if (last) throw last;
+			writing = writing.then(flush);
+			await writing;
+		});
+		await cbz.add({
 			name: 'ComicInfo.xml',
 			deflate: true,
-			data: comicInfoXml({
-				title: chapterName(e),
-				series: series.title,
-				number: e.position,
-				web: [absoluteUrl(e.source_url, source.base_url)],
-				translator: e.scanlator,
-				source: source.name
-			})
-		}
-	]);
-	const folder = join(
-		mihonDir(d),
-		'downloads',
-		sourceDir(source.name, source.lang),
-		mihonFolderName(series.title)
-	);
-	mkdirSync(folder, { recursive: true });
-	const path = join(folder, chapterFile(e));
-	writeFileSync(`${path}.partial`, cbz);
-	renameSync(`${path}.partial`, path);
+			data: infoOf(e, source, series.title)
+		});
+		await cbz.finish();
+	} catch (err) {
+		// The other pages still coming are not asked again, nor written.
+		stopped = true;
+		await writing.catch(() => {});
+		await cbz.abandon();
+		await rm(partial, { force: true }).catch(() => {});
+		throw err;
+	}
+	renameSync(partial, path);
 	// IMPORTING until the import attaches the file.
 	d.db
 		.prepare(`UPDATE engine_chapters SET downloaded_at = ? WHERE entry_id = ?`)
@@ -516,15 +691,73 @@ export function writeDeviceBackup(d: Deps): string {
 }
 
 /**
- * One pass: starts what can start (one chapter per source, LANES sources),
+ * Whether a chapter is written that the device's backup on disk doesn't name
+ * yet. Attached before it is, a chapter's file says only its folder's name, and
+ * the importer makes a second series of it (`mihon-dir:`). So a backup that
+ * could not be written holds back its chapters, IMPORTING, and is tried again
+ * before anything else is downloaded.
+ */
+let unnamed = false;
+
+/** Writes the backup a written chapter is waiting for, if one is. Throws when it can't. */
+export function nameWritten(d: Deps, force = false): void {
+	if (!unnamed && !force) return;
+	unnamed = true;
+	writeDeviceBackup(d);
+	unnamed = false;
+}
+
+/** The room there was when a write found none, whatever the browser had said; null when none has. */
+let refusedAt: number | null = null;
+
+/** Space was given back (REMOVE, a DELETE): what was refused is asked again. */
+export const roomMayHaveCome = (): void => void (refusedAt = null);
+
+/** A chapter's likely size: the average of every one this series has had here, removed since or not, else a guess. */
+function likelySize(seriesId: number, db: Database.Database): number {
+	const r = db
+		.prepare(`SELECT AVG(bytes) AS n FROM entries WHERE series_id = ? AND bytes > 0`)
+		.get(seriesId) as { n: number | null };
+	return r.n ?? UNKNOWN_CHAPTER;
+}
+
+/** Whether there is room for this chapter, by what the browser says and what it last refused. */
+async function roomFor(job: QueueRow, d: Deps, waits: Waits): Promise<boolean> {
+	const room = await waits.room();
+	if (!room) return refusedAt === null;
+	// It said there was room and a write found none: only more than it said
+	// then is news.
+	if (refusedAt !== null && room.free <= refusedAt + 1024 * 1024) return false;
+	return fits(room, likelySize(job.seriesId, d.db));
+}
+
+/** How long a chapter waits for an engine or a network that isn't there. */
+const DOWN_WAIT_MS = 30_000;
+
+/**
+ * One pass: starts what can start (one chapter per source, `lanes` sources),
  * and waits for those. Each finished chapter leaves the queue; a failed one
- * counts a try. Returns how many finished.
+ * counts a try, but for what `waits` says to wait for. Returns how many
+ * finished.
  */
 export async function runOnce(d: Deps): Promise<number> {
 	if (isPaused()) return 0;
+	if (d.waits && !d.waits.online()) return 0;
 	// A novel's chapters are the novel worker's (novels/downloader.ts).
-	const jobs = nextUp(LANES, d.now(), d.db, SOURCE_KINDS.mihon);
+	const jobs = nextUp((d.pace ?? PACE).lanes, d.now(), d.db, SOURCE_KINDS.mihon);
 	if (jobs.length === 0) return 0;
+	if (d.waits) {
+		// The whole lane waits, not this chapter: the next one would fit no better.
+		if (!(await roomFor(jobs[0], d, d.waits))) {
+			if (jobs[0].failure !== 'full') {
+				roomCame(d.db);
+				waitFor(jobs[0].entryId, 'full', 0, d.db);
+			}
+			return 0;
+		}
+		refusedAt = null;
+		roomCame(d.db);
+	}
 	const mark = d.db.prepare(`UPDATE download_queue SET state = 'downloading' WHERE entry_id = ?`);
 	for (const j of jobs) mark.run(j.entryId);
 	let done = 0;
@@ -537,11 +770,16 @@ export async function runOnce(d: Deps): Promise<number> {
 				done++;
 			} catch (err) {
 				const f = err instanceof EngineError ? err.failure : 'source';
-				failed(j.entryId, f, (err as Error).message, d.now(), d.db);
+				if (d.waits && isFull(err)) {
+					refusedAt = (await d.waits.room())?.free ?? 0;
+					waitFor(j.entryId, 'full', 0, d.db);
+				} else if (d.waits && (f === 'down' || !d.waits.online()))
+					waitFor(j.entryId, 'down', d.now() + DOWN_WAIT_MS, d.db);
+				else failed(j.entryId, f, (err as Error).message, d.now(), d.db);
 			}
 		})
 	);
-	if (done > 0) writeDeviceBackup(d);
+	if (done > 0) nameWritten(d, true);
 	return done;
 }
 
@@ -549,6 +787,9 @@ export async function runOnce(d: Deps): Promise<number> {
 
 let loop: ReturnType<typeof setTimeout> | null = null;
 let running = false;
+
+/** What the tab waits for (doc/DOWNLOADS.md, "In a tab"); nothing on a computer. */
+const tabWaits: Waits = { room: () => readRoom(), online: () => navigator.onLine !== false };
 
 /**
  * Starts the downloader in the app, once, when downloading is on (the
@@ -562,18 +803,36 @@ export function startWorker(
 ): void {
 	if (loop || running) return;
 	recover(db, SOURCE_KINDS.mihon);
-	const d: Deps = { db, library, now: Date.now };
+	const inTab = edition() === 'web';
+	/** Written, and not handed on yet: the backup has to name them first. */
+	const written: string[] = [];
+	const d: Deps = {
+		db,
+		library,
+		now: Date.now,
+		arrived: (file) => written.push(file),
+		...(inTab ? { pace: TAB_PACE, waits: tabWaits } : {})
+	};
+	/** A pass ended without settling its rows: the database refused even that. */
+	let unsettled = false;
 	const tick = async () => {
 		running = true;
+		let wait = 3000;
 		try {
-			const written: string[] = [];
-			d.arrived = (file) => written.push(file);
-			if ((await runOnce(d)) > 0) onArrived(written);
+			if (unsettled) recover(db, SOURCE_KINDS.mihon);
+			unsettled = true;
+			nameWritten(d);
+			if (written.length > 0) onArrived(written.splice(0));
+			await runOnce(d);
+			unsettled = false;
+			if (written.length > 0) onArrived(written.splice(0));
 		} catch (err) {
+			// The disk, most likely: asked again soon, not every three seconds.
+			wait = 30_000;
 			console.warn(`tsundoku: downloader: ${(err as Error).message}`);
 		} finally {
 			running = false;
-			loop = setTimeout(() => void tick(), 3000);
+			loop = setTimeout(() => void tick(), wait);
 			loop.unref();
 		}
 	};
@@ -585,4 +844,390 @@ export function startWorker(
 	};
 	process.once('SIGTERM', stop);
 	process.once('SIGINT', stop);
+}
+
+// ---- on THIS PHONE --------------------------------------------------------------------
+
+/**
+ * On THIS PHONE the app downloads, so it goes on with this library closed
+ * (doc/OFFLINE.md, "Downloaded on this phone"). `download_queue` stays what the
+ * screens read and the reader orders; here it is said to the app, and what the
+ * app says back is written into it. Who owns which fact is that document's table.
+ */
+export type PhoneBridge = {
+	/** One call to the app (web/phone-files.js); throws when it refuses, or doesn't answer. */
+	call(op: string, ...args: string[]): Promise<string>;
+	/** Reads again which files the app keeps. Throws, leaving the folder as it was, when it can't. */
+	refresh(): Promise<void>;
+};
+/** The app's side of the downloads, inside it only: web/worker.js puts it there. */
+export const phoneBridge = (): PhoneBridge | null =>
+	(globalThis as { __tsundokuPhone?: PhoneBridge }).__tsundokuPhone ?? null;
+
+/** The app's queue as it answers it (KeepQueue.kt, `localJson`). */
+type PhoneState = {
+	items: {
+		id: number;
+		s: 'waiting' | 'copying' | 'failed';
+		tries: number;
+		nextAt: number;
+		reason: 'offline' | 'gone' | 'error' | 'apk' | 'check' | null;
+		done: number;
+		pages: number;
+		/** What the call it holds was made for (`stampOf`). */
+		stamp?: string;
+	}[];
+	paused: boolean;
+	/** Why the whole queue stands still: KEEP ON PHONE's words for it, or null. */
+	waiting: 'wifi' | 'limit' | 'full' | 'offline' | 'paused' | null;
+	limit: number;
+	reserve: number;
+	free: number;
+	kept: number;
+	unknown?: number[];
+};
+
+/** What DOWNLOADS says of the app's queue, as it last answered. */
+export type PhoneQueue = Pick<PhoneState, 'waiting' | 'limit' | 'kept'> & { left: number };
+let lastSaid: PhoneQueue | null = null;
+export const phoneQueue = (): PhoneQueue | null => lastSaid;
+
+/**
+ * The most chapters the app is handed at once: several nights of its queue,
+ * and each carries its source's settings. The rest follow as those land, while
+ * this library is open. As many that FAILED are said beside them, which only
+ * wait for RETRY: counted with the rest, enough of them would keep it all back.
+ */
+const HANDED = 200;
+
+/**
+ * What a round was refused and no row says: until when it isn't asked again,
+ * longer each time, as a chapter's own tries are. A round comes every few seconds.
+ */
+const holds = new Map<string, { tries: number; until: number }>();
+const held = (key: string, now: number): boolean => (holds.get(key)?.until ?? 0) > now;
+function hold(key: string, e: unknown, now: number): void {
+	const tries = (holds.get(key)?.tries ?? 0) + 1;
+	const why = e instanceof EngineError ? e.failure : 'source';
+	holds.set(key, { tries, until: now + backoffMs(tries, why) });
+}
+
+/**
+ * Which extension, and which of its settings, a source is asked with now: a
+ * chapter handed over before an UPDATE or a change of settings holds a call made
+ * for the old ones, and is handed over again. Hashed, since a setting can be a
+ * password.
+ */
+function stampOf(sourceId: string, db: Database.Database): string {
+	const ext = extensionFor(sourceId, db);
+	if (!ext) return '';
+	return createHash('sha256')
+		.update(`${ext.handle}\n${JSON.stringify(preferences(sourceId, db))}`)
+		.digest('hex')
+		.slice(0, 16);
+}
+
+/** How a chapter is fetched without this library: `getPageList` as the engine takes it, and its file. */
+async function handOver(entryId: number, d: Deps) {
+	const { e, source, series, ext, sourceId, chapterData } = await atSource(entryId, d);
+	const body = JSON.stringify({
+		chapterData,
+		method: 'getPageList',
+		sourceId,
+		extensionId: ext.handle,
+		preferences: preferenceSnapshot(preferences(sourceId, d.db))
+	});
+	const address = `${(process.env.ENGINE_URL ?? '').replace(/\/$/, '')}/dalvik`;
+	const headers = Object.entries({
+		'content-type': 'application/json',
+		'user-agent': USER_AGENT,
+		...engineAuth(address)
+	});
+	return {
+		id: entryId,
+		path: chapterPath(source, series.title, e),
+		head: ['POST', address, ...headers.map(([k, v]) => `${k}: ${v}`)].join('\n') + '\n',
+		body: Buffer.from(body).toString('base64'),
+		info: infoOf(e, source, series.title),
+		stamp: stampOf(sourceId, d.db),
+		bytes: Math.round(likelySize(e.series_id, d.db))
+	};
+}
+
+/**
+ * Where each chapter with no file would have one, under `downloads/`. Two of one
+ * place are possible: Mihon names a folder by its source and its series' title,
+ * and a source can have two series of one title.
+ */
+function placesOf(db: Database.Database): { id: number; path: string }[] {
+	const rows = db
+		.prepare(
+			`SELECT e.id, e.label, e.title, e.scanlator, src.name, src.lang,
+				COALESCE(eo.engine_title, es.title) AS series
+			FROM engine_chapters c
+			JOIN entries e ON e.id = c.entry_id
+			JOIN series s ON s.id = e.series_id
+			LEFT JOIN entry_origins eo ON eo.entry_id = e.id
+			LEFT JOIN engine_series es ON es.series_id = e.series_id
+			JOIN engine_sources src ON src.id = COALESCE(NULLIF(e.origin_source, ''),
+				substr(COALESCE(eo.origin_key, s.origin_key), 7,
+					instr(substr(COALESCE(eo.origin_key, s.origin_key), 7), ':') - 1))
+			WHERE e.available = 0 AND COALESCE(eo.engine_title, es.title) IS NOT NULL`
+		)
+		.all() as {
+		id: number;
+		label: string;
+		title: string;
+		scanlator: string;
+		name: string;
+		lang: string;
+		series: string;
+	}[];
+	return rows.map((r) => ({ id: r.id, path: chapterPath(r, r.series, r) }));
+}
+
+/** The same by path: whose a file is, when it is somebody's. */
+export const expectedFiles = (db: Database.Database): Map<string, number> =>
+	new Map(placesOf(db).map((p) => [p.path, p.id]));
+
+/**
+ * The app's word for a failure, as the queue keeps one. `check` is no failure: the
+ * site wants a person to pass its browser check, and the app asks once it is in
+ * front (doc/ANDROID.md, "A site's browser check").
+ */
+const PHONE_FAILURE = {
+	offline: 'down',
+	gone: 'not-at-source',
+	error: 'source',
+	apk: '',
+	check: 'check'
+} as const;
+
+/**
+ * One round with the app: LOCAL's queue said, its answer taken. A chapter whose
+ * file has landed leaves the queue and is answered, to be attached; one the app
+ * doesn't have yet is handed over; the rest say what the app says of them, its
+ * tries included. Nothing depends on having been here: a chapter that finished
+ * with this library closed is found the same way, and an answer that comes twice
+ * changes nothing.
+ *
+ * Handing one over can ask its source, so one that can't be is this side's to
+ * hold back: it spends its tries here, waits its time between them, and once
+ * FAILED waits for RETRY.
+ */
+export async function phoneRound(d: Deps, phone: PhoneBridge): Promise<string[]> {
+	const all = queueOf(SOURCE_KINDS.mihon, d.db);
+	const some = new Set([
+		...all.filter((r) => r.state !== 'failed').slice(0, HANDED),
+		...all.filter((r) => r.state === 'failed').slice(0, HANDED)
+	]);
+	const rows = all.filter((r) => some.has(r));
+	const order = rows.map((r) => r.entryId);
+	const say = async (add: unknown[], asks = '') =>
+		JSON.parse(await phone.call('queue', JSON.stringify({ order, add }), asks)) as PhoneState;
+	let state = await say([]);
+	const landed: string[] = [];
+	const unknown = new Set(state.unknown ?? []);
+	const stamps = new Map<string, string>();
+	const sourceOf = new Map(rows.map((r) => [r.entryId, r.sourceId]));
+	const old = state.items.filter((i) => {
+		const source = sourceOf.get(i.id);
+		if (!source || i.s === 'copying') return false;
+		if (!stamps.has(source)) stamps.set(source, stampOf(source, d.db));
+		const now = stamps.get(source);
+		return !!now && now !== i.stamp;
+	});
+	if (old.length > 0) {
+		const add: Awaited<ReturnType<typeof handOver>>[] = [];
+		for (const i of old) {
+			const key = `stamp ${i.id} ${stamps.get(sourceOf.get(i.id) ?? '')}`;
+			if (held(key, d.now())) continue;
+			try {
+				add.push(await handOver(i.id, d));
+				holds.delete(key);
+			} catch (e) {
+				// The source can't be asked now: the app goes on with the call it has.
+				hold(key, e, d.now());
+			}
+		}
+		if (add.length > 0) state = await say(add);
+	}
+	if (unknown.size > 0) {
+		// Finished while nobody here was looking, or never handed over: the files say which.
+		await phone.refresh();
+		const root = join(mihonDir(d), 'downloads');
+		// By chapter, not by path: of two with one place both have landed, or the
+		// other would be handed over again for ever.
+		const there = new Map(placesOf(d.db).map((p) => [p.id, join(root, p.path)]));
+		const done = d.db.prepare(`DELETE FROM download_queue WHERE entry_id = ?`);
+		const mark = d.db.prepare(`UPDATE engine_chapters SET downloaded_at = ? WHERE entry_id = ?`);
+		for (const id of [...unknown]) {
+			const path = there.get(id);
+			if (!path || !existsSync(path)) continue;
+			d.db.transaction(() => {
+				mark.run(d.now(), id);
+				done.run(id);
+			})();
+			landed.push(path);
+			unknown.delete(id);
+		}
+		const add: Awaited<ReturnType<typeof handOver>>[] = [];
+		// As it is now: the ones before it took time, and a press may have come. One
+		// the app lost midway still says it is downloading.
+		const ready = d.db.prepare(
+			`SELECT 1 FROM download_queue WHERE entry_id = ? AND state != 'failed' AND next_at <= ?`
+		);
+		for (const id of unknown) {
+			if (!ready.get(id, d.now())) continue;
+			try {
+				add.push(await handOver(id, d));
+			} catch (e) {
+				// Asked about here, so it is this side's to say: the app never had it.
+				const f = e instanceof EngineError ? e.failure : 'source';
+				if (f === 'down') waitFor(id, 'down', d.now() + DOWN_WAIT_MS, d.db);
+				else failed(id, f, (e as Error).message, d.now(), d.db);
+			}
+		}
+		if (add.length > 0) {
+			// The first of them asks Android for its notification.
+			state = await say(add, '1');
+			for (const id of state.unknown ?? [])
+				if (add.some((a) => a.id === id))
+					failed(id, 'not-at-source', 'Its file’s name is too long for this device', d.now(), d.db);
+		}
+	}
+	const set = d.db.prepare(
+		`UPDATE download_queue SET state = ?, tries = ?, failure = ?, next_at = ?, done_pages = ?, pages = ? WHERE entry_id = ?`
+	);
+	d.db.transaction(() => {
+		for (const i of state.items)
+			set.run(
+				i.s === 'failed' ? 'failed' : i.s === 'copying' ? 'downloading' : 'queued',
+				i.tries,
+				i.reason ? PHONE_FAILURE[i.reason] : '',
+				i.nextAt,
+				i.done,
+				i.pages,
+				i.id
+			);
+	})();
+	// PAUSE is the app's: it holds the one queue, the computers' part of it too.
+	if (state.paused !== isPaused()) setPaused(state.paused, d.now());
+	lastSaid = {
+		waiting: state.waiting,
+		limit: state.limit,
+		kept: state.kept,
+		left: Math.max(
+			0,
+			Math.min(
+				state.limit > 0 ? state.limit - state.kept : Infinity,
+				state.free >= 0 ? state.free - state.reserve : Infinity
+			)
+		)
+	};
+	await sendMissing(state, sourceOf, d, phone);
+	return landed;
+}
+
+/** The engine lost an extension the app is waiting for: only this library has its APK. */
+async function sendMissing(
+	state: PhoneState,
+	sourceOf: Map<number, string>,
+	d: Deps,
+	phone: PhoneBridge
+): Promise<void> {
+	const asked = new Set<string>();
+	let sent = false;
+	for (const i of state.items) {
+		if (i.reason !== 'apk') continue;
+		const ext = extensionFor(sourceOf.get(i.id) ?? '', d.db);
+		if (!ext || asked.has(ext.handle)) continue;
+		asked.add(ext.handle);
+		const key = `apk ${ext.handle}`;
+		if (held(key, d.now())) continue;
+		try {
+			await load(await ext.apk());
+			holds.delete(key);
+			sent = true;
+		} catch (e) {
+			hold(key, e, d.now());
+			console.warn(`tsundoku: an extension could not be sent again: ${(e as Error).message}`);
+		}
+	}
+	if (sent) await phone.call('queue-control', 'ready', '');
+}
+
+/** The rounds, one at a time; null until `startPhone`. */
+let round: (() => Promise<void>) | null = null;
+let rounds: Promise<void> | null = null;
+let again = false;
+
+/**
+ * Asks the app now: at the start, while a screen listens (downloads-watch.ts),
+ * and after every press that changes the queue. A call during a round is
+ * answered by one more after it, whose word is newer than the press.
+ */
+export function syncPhone(): Promise<void> {
+	if (!round) return Promise.resolve();
+	if (rounds) {
+		again = true;
+		return rounds;
+	}
+	const run = round;
+	rounds = (async () => {
+		do {
+			again = false;
+			await run();
+		} while (again);
+	})()
+		.catch((e: unknown) => console.warn(`tsundoku: the app's queue: ${(e as Error).message}`))
+		.finally(() => (rounds = null));
+	return rounds;
+}
+
+let heard = () => {};
+/** The app's first answer since this server started. */
+const firstAnswer = new Promise<void>((r) => (heard = r));
+
+/**
+ * Waits for what the app says of its queue, for a screen that draws it: opened
+ * right at a start it would otherwise say nothing waits, and the stream it then
+ * listens to starts from the app's answer, so no change would ever correct it.
+ * Bounded: an app that doesn't answer holds no screen.
+ */
+export const phoneAnswered = (waitMs = 3_000): Promise<void> =>
+	Promise.race([firstAnswer, new Promise<void>((r) => setTimeout(r, waitMs))]);
+
+/** PAUSE, RESUME and RETRY on the phone are the app's to do, before anything here says they are done. */
+export async function tellPhone(
+	what: 'pause' | 'resume' | 'retry',
+	ids: number[] = []
+): Promise<void> {
+	try {
+		await phoneBridge()?.call('queue-control', what, ids.join(','));
+	} catch (e) {
+		// A refusal the screens band, as an engine that doesn't answer is.
+		throw new EngineError((e as Error).message, 'down');
+	}
+	await syncPhone();
+}
+
+/** Starts the rounds, once the app has said which files it keeps (engine/run.ts). */
+export function startPhone(
+	library: string,
+	phone: PhoneBridge,
+	onArrived: (files: string[]) => void,
+	db: Database.Database = getDb()
+): void {
+	const d: Deps = { db, library, now: Date.now };
+	/** Landed, and waiting for the backup that names them. */
+	const landed: string[] = [];
+	round = async () => {
+		const files = await phoneRound(d, phone);
+		heard();
+		if (files.length > 0) landed.push(...files);
+		nameWritten(d, files.length > 0);
+		if (landed.length > 0) onArrived(landed.splice(0));
+	};
+	void syncPhone();
 }

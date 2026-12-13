@@ -1,6 +1,5 @@
 package dev.masshiro.tsundoku.tv
 
-import android.app.Activity
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -10,19 +9,17 @@ import android.util.Log
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import androidx.activity.ComponentActivity
 import androidx.webkit.ServiceWorkerClientCompat
 import androidx.webkit.ServiceWorkerControllerCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
-import tsundoku.android.AndroidEngine
-import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import java.util.concurrent.Future
 
 /** The phone and tablet app's LOCAL. */
-fun localLibrary(activity: Activity): LocalLibrary? = LocalHost(activity)
+fun localLibrary(activity: ComponentActivity): LocalLibrary? = LocalHost(activity)
 
 /**
  * LOCAL on the phone and tablet (LocalLibrary says what it is): the web
@@ -33,16 +30,14 @@ fun localLibrary(activity: Activity): LocalLibrary? = LocalHost(activity)
  * now inside the one activity, so LOCAL is a library SERVERS switches to
  * like any computer's (c1195).
  */
-private class LocalHost(private val activity: Activity) : LocalLibrary {
+private class LocalHost(private val activity: ComponentActivity) : LocalLibrary {
 	override val origin: String = LocalSite.ORIGIN
 
 	private val main = Handler(Looper.getMainLooper())
+	private val keeper by lazy { PhoneKeeper.of(activity) }
 
 	/** The engine's and the fetcher's calls: each can wait on the network. */
 	private val work: ExecutorService = Executors.newFixedThreadPool(8)
-
-	/** The engine's one start; every engine call waits on it. */
-	@Volatile private var engine: Future<String>? = null
 
 	/** The build this APK carries (build-web's `_app/version.json`), "" if it cannot be read. */
 	private val apkBuild by lazy {
@@ -57,6 +52,7 @@ private class LocalHost(private val activity: Activity) : LocalLibrary {
 	override fun respond(url: Uri): WebResourceResponse? = LocalSite.respond(activity.assets, url)
 
 	override fun attach(web: WebView) {
+		SiteChecks.on(SiteChecks.Stage(activity, web))
 		// LOCAL's service worker fetches its own scripts and the build's files
 		// through this client, not the WebView's: without it they would go to
 		// the network at a host that can never resolve.
@@ -64,7 +60,10 @@ private class LocalHost(private val activity: Activity) : LocalLibrary {
 			ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(
 				object : ServiceWorkerClientCompat() {
 					override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? =
-						respond(request.url)
+						respond(request.url) ?: refusal().takeIf {
+							// A site's check may be in this profile too (checkWebView).
+							CheckRules.refusesWorker(request.url.toString(), request.requestHeaders.orEmpty(), computers())
+						}
 				}
 			)
 		} else {
@@ -87,30 +86,53 @@ private class LocalHost(private val activity: Activity) : LocalLibrary {
 			when (arg(1)) {
 				"engine" ->
 					work.execute {
-						startEngine().get()
-						val frame = AndroidEngine.handle(arg(2), arg(3))
+						val frame = LocalEngine.handle(activity.application, arg(2), arg(3))
 						// A 500's body is the engine's stack trace: logged, for the log reader.
 						if (frame.startsWith("500")) Log.w(LOG, "engine 500 for ${arg(2).lineSequence().take(2).joinToString(" ")}: ${trace(frame)}")
 						answer(frame)
 					}
 				"fetch" -> work.execute { answer(NativeFetch.answer(arg(2), arg(3))) }
+				// THIS PHONE's own downloads (doc/OFFLINE.md, "Downloaded on this
+				// phone"; web/phone-files.js): the queue and the files are the
+				// keeper's, which goes on without this activity.
+				"queue" -> {
+					if (arg(3) == "1") main.post { askToNotify(activity) }
+					work.execute { answer(said { keeper.localQueue(arg(2)) }) }
+				}
+				"queue-control" ->
+					work.execute {
+						val ids = arg(3).split(',').mapNotNull { it.toLongOrNull() }
+						answer(said { keeper.localControl(arg(2), ids) })
+					}
+				"files" -> work.execute { answer(said { keeper.localList() }) }
+				"file-read" ->
+					work.execute {
+						answer(
+							said {
+								val bytes = keeper.localRead(arg(2), arg(3).toLongOrNull() ?: -1, arg(4).toLongOrNull() ?: -1)
+								if (bytes == null) "ERR gone" else Base64.encodeToString(bytes, Base64.NO_WRAP)
+							}
+						)
+					}
+				"file-remove" -> work.execute { answer(said { if (keeper.localRemove(arg(2))) "1" else "ERR not removed" }) }
 				else -> answer("")
 			}
 		}
 	}
 
-	override fun loading() {
-		startEngine()
-	}
+	/** The hosts of the computers the app is paired with, whose own pages may have a service worker. */
+	private fun computers() = Servers(PrefsKeyValue(activity)).all().mapNotNull { Uri.parse(it.origin).host }
 
-	/** Starts the engine once, off the UI thread; its /image/ and /video/ URLs name [ENGINE_ORIGIN]. */
-	@Synchronized
-	private fun startEngine(): Future<String> =
-		engine ?: work.submit<String> {
-			val said = AndroidEngine.start(activity.application, File(activity.filesDir, "engine"), ENGINE_ORIGIN)
-			Log.i(LOG, "engine $said")
-			said
-		}.also { engine = it }
+	/** An answer of the keeper's, or that there was none: the page waits on every call it makes. */
+	private fun said(call: () -> String): String =
+		runCatching(call).getOrElse {
+			Log.w(LOG, "a call of LOCAL's failed: ${it.javaClass.simpleName}")
+			"ERR ${it.javaClass.simpleName}"
+		}
+
+	override fun loading() {
+		work.execute { LocalEngine.warm(activity.application) }
+	}
 
 	/**
 	 * After an APK update the first start runs the build the service worker
@@ -143,6 +165,7 @@ private class LocalHost(private val activity: Activity) : LocalLibrary {
 	}
 
 	override fun close() {
+		SiteChecks.off(activity)
 		work.shutdownNow()
 	}
 
@@ -159,9 +182,6 @@ private class LocalHost(private val activity: Activity) : LocalLibrary {
 		private const val NAME = "tsundokuNative"
 
 		private const val SEP = "\u0001"
-
-		/** Where the server's engine client looks for the engine: web/engine-port.js's ENGINE_ORIGIN. */
-		private const val ENGINE_ORIGIN = "http://engine.tsundoku.invalid"
 
 		/** How long a page has to boot before its build is not asked about. */
 		private const val BOOT_WAIT_MS = 60_000L

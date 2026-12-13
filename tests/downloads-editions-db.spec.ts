@@ -1,0 +1,1082 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import type { Edition } from '$lib/library/start';
+import type { Room } from '$lib/web/room';
+
+/**
+ * Downloading where the server is a browser tab (doc/DOWNLOADS.md, "Where each
+ * edition downloads"): which families enter the queue, a chapter written as its
+ * pages come, a backup that fails, a full device that waits, a chapter taken
+ * back off, and what a visit that ended midway leaves. The files are real ones
+ * here; the browser's own are tests/web/kept-files.spec.ts'.
+ */
+
+// Before anything imports db.ts or data-dirs.ts: both read these once.
+process.env.DATABASE_PATH = ':memory:';
+process.env.ENGINE_TOKEN = 't';
+const scratch = mkdtempSync(join(tmpdir(), 'tsundoku-downloads-editions-'));
+const library = join(scratch, 'library');
+mkdirSync(library);
+process.env.LIBRARY_ROOT = library;
+process.env.TRASH_DIR = join(scratch, 'trash');
+process.env.ENGINE_STORE = join(scratch, 'store');
+mkdirSync(join(scratch, 'store'));
+
+const on = vi.hoisted(() => ({ edition: 'web' as Edition, gzipFails: false }));
+vi.mock('$lib/server/edition', async (real) => ({
+	...(await real<typeof import('$lib/server/edition')>()),
+	edition: () => on.edition
+}));
+vi.mock('node:zlib', async (real) => {
+	const z = await real<typeof import('node:zlib')>();
+	return {
+		...z,
+		gzipSync: (...a: Parameters<typeof z.gzipSync>) => {
+			if (on.gzipFails) throw new Error('no backup today');
+			return z.gzipSync(...a);
+		}
+	};
+});
+
+const { getDb } = await import('$lib/server/db');
+const { downloadsHere, hasDisk } = await import('$lib/server/edition');
+const { ensureRoot, writeSeries } = await import('$lib/server/import/write');
+const { attachWritten } = await import('$lib/server/import/index');
+const queue = await import('$lib/server/engine/queue');
+const worker = await import('$lib/server/engine/worker');
+const { followNew } = await import('$lib/server/engine/backend');
+const { deleteSeries } = await import('$lib/server/delete');
+const { downloadedHere, downloadsFolder, removeDownloaded, settled, settleDownloaded } =
+	await import('$lib/server/downloaded');
+const { zip } = await import('$lib/server/zip-write');
+const { listZip, readMember } = await import('$lib/server/zip');
+const { open } = await import('node:fs/promises');
+const { roomLeft } = await import('$lib/web/room');
+
+const SOURCE = '7301';
+const db = getDb();
+const MB = 1024 * 1024;
+
+/** A page: a JPEG by its first bytes, its own number after them. */
+const page = (n: number, size = 2000) => {
+	const b = Buffer.alloc(size, n);
+	Buffer.from([0xff, 0xd8, 0xff, 0xe0]).copy(b);
+	return b;
+};
+
+let server: Server;
+let pages = 3;
+/** What the source lists, newest first. */
+let chapters = [3, 2, 1];
+let reply: (n: number) => Promise<{ status?: number; body: Buffer }>;
+let marks: (string | undefined)[] = [];
+/** The APKs the engine was sent, base64. */
+let sent: string[] = [];
+/** Every call the engine was asked for, by method, and what it answers instead when it is broken. */
+let asks: string[] = [];
+let broken: string | null = null;
+
+beforeAll(async () => {
+	server = createServer((req, res) => {
+		const m = /^\/image\/p(\d+)/.exec(req.url ?? '');
+		if (m) {
+			marks.push(req.headers['x-tsundoku-download'] as string | undefined);
+			void reply(Number(m[1])).then((r) => res.writeHead(r.status ?? 200).end(r.body));
+			return;
+		}
+		let raw = '';
+		req.on('data', (c) => (raw += c));
+		req.on('end', () => {
+			const b = JSON.parse(raw || '{}') as { method?: string };
+			const json = (v: unknown) =>
+				res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(v));
+			asks.push(b.method ?? '');
+			if (broken !== null) return void res.writeHead(500).end(broken);
+			if (b.method === 'getDetailsManga') return json({ url: '/m/a', title: 'A Strip' });
+			if (b.method === 'getChapterList')
+				return json(
+					chapters.map((n) => ({
+						url: `/m/a/${n}`,
+						name: `Chapter ${n}`,
+						scanlator: null,
+						chapter_number: n
+					}))
+				);
+			if (b.method === 'getPageList')
+				return json(
+					Array.from({ length: pages }, (_, i) => ({
+						index: i,
+						url: '',
+						imageUrl: `http://127.0.0.1:8080/image/p${i + 1}`
+					}))
+				);
+			if (b.method === 'extensionInfo') {
+				sent.push((b as { data?: string }).data ?? '');
+				return json([]);
+			}
+			res.writeHead(404).end('{}');
+		});
+	});
+	await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+	process.env.ENGINE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+	db.prepare(
+		`INSERT INTO engine_extensions (pkg, name, kind, version_code, version_name, lib, handle, installed_at, updated_at)
+		VALUES ('made.up', 'Made Up', 'manga', 1, '1.4.1', '1.4', ?, 0, 0)`
+	).run('b'.repeat(64));
+	writeFileSync(join(scratch, 'store', `${'b'.repeat(64)}.apk`), 'apk');
+	db.prepare(
+		`INSERT INTO engine_sources (id, pkg, name, lang, base_url) VALUES (?, 'made.up', 'Made Up', 'en', 'https://made.up.invalid')`
+	).run(SOURCE);
+});
+afterAll(async () => {
+	server.closeAllConnections();
+	await new Promise((ok) => server.close(ok));
+	rmSync(scratch, { recursive: true, force: true });
+});
+
+let seriesId = 0;
+const idOf = (n: number, series = seriesId) =>
+	(
+		db.prepare(`SELECT id FROM entries WHERE series_id = ? AND position = ?`).get(series, n) as {
+			id: number;
+		}
+	).id;
+const entryOf = (n: number) =>
+	db.prepare(`SELECT * FROM entries WHERE id = ?`).get(idOf(n)) as {
+		available: number;
+		file: string;
+		bytes: number;
+		read_at: number | null;
+		arrived_at: number | null;
+		last_position: number | null;
+	};
+
+function addSeries(key: string, title = 'A Strip', urls = [1, 2, 3].map((n) => `/m/a/${n}`)) {
+	writeSeries(
+		{
+			originKey: key,
+			source: 'mihon',
+			title,
+			kind: 'manhwa',
+			rating: 0,
+			favourite: false,
+			hidden: false,
+			shelves: [],
+			tags: [],
+			description: '',
+			status: '',
+			direction: null,
+			addedAt: 1,
+			sourceUrl: '/m/a',
+			path: '',
+			entries: urls.map((sourceUrl, i) => ({
+				position: i + 1,
+				label: `Ch. ${i + 1}`,
+				title: '',
+				sourceUrl,
+				scanlator: '',
+				available: false,
+				file: '',
+				bytes: 0,
+				pageCount: 0,
+				addedAt: 1,
+				readAt: null,
+				lastPosition: null,
+				lastOpenedAt: null,
+				history: null
+			}))
+		},
+		{
+			rootId: ensureRoot(db, 'Mihon', join(library, 'Mihon'), false),
+			jobId: null,
+			now: 1,
+			markMissing: false
+		},
+		db
+	);
+	return (db.prepare(`SELECT id FROM series WHERE origin_key = ?`).get(key) as { id: number }).id;
+}
+
+/** The tab's worker, with room to spare and a network, unless a case says otherwise. */
+let room: Room | null;
+let online: boolean;
+let written: string[];
+const tab = {
+	db,
+	library,
+	now: () => 1_800_000_000_000,
+	arrived: (f: string) => void written.push(f),
+	pace: { lanes: 1, pages: 2 },
+	waits: { room: async () => room, online: () => online }
+};
+
+beforeEach(() => {
+	db.exec('DELETE FROM series; DELETE FROM tombstones; DELETE FROM download_queue;');
+	rmSync(join(library, 'devices'), { recursive: true, force: true });
+	rmSync(join(scratch, 'trash'), { recursive: true, force: true });
+	on.edition = 'web';
+	on.gzipFails = false;
+	room = { used: 0, free: 10_000 * MB };
+	online = true;
+	written = [];
+	marks = [];
+	sent = [];
+	asks = [];
+	broken = null;
+	pages = 3;
+	chapters = [3, 2, 1];
+	reply = async (n) => ({ body: page(n) });
+	worker.roomMayHaveCome();
+	worker.nameWritten(tab);
+	queue.setPaused(false);
+	seriesId = addSeries(`mihon:${SOURCE}:/m/a`);
+});
+
+/** Downloads chapter `n` as the app does: fetched, named, attached. */
+async function have(...ns: number[]) {
+	queue.enqueue(ns.map((n) => idOf(n)));
+	for (const n of ns) {
+		expect(await worker.runOnce(tab)).toBe(1);
+		expect(await attachWritten(library, written.splice(0))).toEqual([]);
+		expect(entryOf(n).available).toBe(1);
+	}
+}
+
+describe('what each edition downloads', () => {
+	it('is every family on a computer, and manga in a tab and on the phone', () => {
+		const families = ['mihon', 'lnreader', 'aniyomi'] as const;
+		const of = (e: Edition) => families.filter((f) => downloadsHere(e, f));
+		expect([of('self'), of('web'), of('local')]).toEqual([[...families], ['mihon'], ['mihon']]);
+		expect([hasDisk('self'), hasDisk('web'), hasDisk('local')]).toEqual([true, false, false]);
+	});
+
+	it.each([
+		['self', [1, 1, 1]],
+		['web', [1, 0, 0]],
+		['local', [1, 0, 0]]
+	] as [Edition, number[]][])('%s: the queue takes no other, whoever asks', (edition, taken) => {
+		on.edition = edition;
+		const novel = addSeries('lnreader:made.up:/novel', 'A Novel', ['/novel/1']);
+		const anime = addSeries(`aniyomi:${SOURCE}:/anime`, 'An Anime', ['/anime/1']);
+		expect([idOf(1), idOf(1, novel), idOf(1, anime)].map((id) => queue.enqueue([id]))).toEqual(
+			taken
+		);
+	});
+
+	it('FOLLOW queues a manga’s new chapter in a tab, and nothing of a family not kept there', async () => {
+		db.prepare(`UPDATE series SET followed_at = 5 WHERE id = ?`).run(seriesId);
+		chapters = [4, 3, 2, 1];
+		expect(await followNew(10)).toEqual({ series: 1, queued: 1 });
+		// The step of a novel's or an anime's FOLLOW ends at the same queue.
+		const novel = addSeries('lnreader:made.up:/novel', 'A Novel', ['/novel/1']);
+		expect(queue.enqueue([idOf(1, novel)])).toBe(0);
+	});
+});
+
+describe('a chapter in a tab', () => {
+	it('is written as its pages come, in order however they come, the same bytes as at once', async () => {
+		pages = 12;
+		// The later a page, the sooner it answers.
+		reply = async (n) => {
+			await new Promise((r) => setTimeout(r, (12 - n) * 4));
+			return { body: page(n) };
+		};
+		await have(1);
+		const path = join(downloadsFolder(), 'Made Up (EN)', 'A Strip', 'Ch. 1.cbz');
+		const bytes = readFileSync(path);
+		const fh = await open(path);
+		const members = await listZip(fh, bytes.length);
+		const whole = [];
+		for (const m of members) whole.push({ name: m.name, data: await readMember(fh, m) });
+		await fh.close();
+		expect(whole.map((m) => m.name)).toEqual([
+			...Array.from({ length: 12 }, (_, i) => `${String(i + 1).padStart(3, '0')}.jpg`),
+			'ComicInfo.xml'
+		]);
+		expect(whole[6].data.equals(page(7))).toBe(true);
+		expect(zip(whole.map((m) => ({ ...m, deflate: m.name.endsWith('.xml') }))).equals(bytes)).toBe(
+			true
+		);
+	});
+
+	it('asks for its pages as a download; a computer asks as it always did', async () => {
+		await have(1);
+		expect(marks).toEqual(['1', '1', '1']);
+		marks = [];
+		on.edition = 'self';
+		queue.enqueue([idOf(2)]);
+		expect(await worker.runOnce({ db, library, now: tab.now })).toBe(1);
+		expect(marks).toEqual([undefined, undefined, undefined]);
+	});
+
+	it('leaves nothing behind when a page fails, and that is a try', async () => {
+		reply = async (n) => (n === 2 ? { status: 500, body: Buffer.from('no') } : { body: page(n) });
+		queue.enqueue([idOf(1)]);
+		expect(await worker.runOnce(tab)).toBe(0);
+		expect(queue.queueRows()[0]).toMatchObject({ state: 'queued', tries: 1, failure: 'source' });
+		expect(readdirSync(join(downloadsFolder(), 'Made Up (EN)', 'A Strip'))).toEqual([]);
+	});
+
+	it('waits without a try while there is no network, or no engine', async () => {
+		queue.enqueue([idOf(1)]);
+		online = false;
+		expect(await worker.runOnce(tab)).toBe(0);
+		expect(queue.queueRows()[0]).toMatchObject({ state: 'queued', tries: 0, failure: '' });
+		online = true;
+		const url = process.env.ENGINE_URL;
+		process.env.ENGINE_URL = 'http://127.0.0.1:1';
+		try {
+			expect(await worker.runOnce(tab)).toBe(0);
+		} finally {
+			process.env.ENGINE_URL = url;
+		}
+		const [r] = queue.queueRows();
+		expect(r).toMatchObject({ state: 'queued', tries: 0, failure: 'down' });
+		expect(r.nextAt).toBeGreaterThan(tab.now());
+	});
+
+	it('whose backup can’t be written is kept back, never attached as a series of its own', async () => {
+		on.gzipFails = true;
+		queue.enqueue([idOf(1)]);
+		await expect(worker.runOnce(tab)).rejects.toThrow('no backup today');
+		expect(written).toHaveLength(1);
+		// Still owed, and said so each time, until it can be written.
+		expect(() => worker.nameWritten(tab)).toThrow('no backup today');
+		on.gzipFails = false;
+		worker.nameWritten(tab);
+		await attachWritten(library, written);
+		expect(entryOf(1).available).toBe(1);
+		expect(db.prepare(`SELECT COUNT(*) AS n FROM series`).get()).toEqual({ n: 1 });
+	});
+});
+
+describe('a full device', () => {
+	const row = (n: number) => queue.queueRows().find((r) => r.entryId === idOf(n));
+
+	it('keeps back a tenth of a small quota and a quarter gigabyte of a large one', () => {
+		expect(roomLeft({ used: 0, free: 1000 * MB })).toBe(900 * MB);
+		expect(roomLeft({ used: 5000 * MB, free: 5000 * MB })).toBe(4744 * MB);
+		expect(roomLeft({ used: 1000 * MB, free: 50 * MB })).toBe(0);
+	});
+
+	it('waits with no try spent, asks nothing of the source, and goes on when there is room', async () => {
+		room = { used: 900 * MB, free: 100 * MB };
+		queue.enqueue([idOf(1), idOf(2)]);
+		for (let i = 0; i < 5; i++) expect(await worker.runOnce(tab)).toBe(0);
+		expect(row(1)).toMatchObject({ state: 'queued', tries: 0, failure: 'full' });
+		// The lane waits, not only this chapter: the next was not tried either.
+		expect(row(2)).toMatchObject({ state: 'queued', tries: 0, failure: '' });
+		expect(queue.waitsForRoom()).toBe(true);
+		expect(marks).toEqual([]);
+		room = { used: 500 * MB, free: 500 * MB };
+		expect(await worker.runOnce(tab)).toBe(1);
+		expect(queue.waitsForRoom()).toBe(false);
+	});
+
+	it.each(['ENOSPC', 'SQLITE_IOERR', 'SQLITE_IOERR_WRITE', 'SQLITE_FULL'])(
+		'a write refused with %s waits too, whatever the browser said, until more is free',
+		async (code) => {
+			let refuse = true;
+			const refusing = {
+				...tab,
+				db: new Proxy(db, {
+					get(target, key) {
+						if (key !== 'prepare') return Reflect.get(target, key).bind?.(target);
+						return (sql: string) => {
+							if (refuse && sql.includes('done_pages + 1'))
+								throw Object.assign(new Error('full'), { code });
+							return target.prepare(sql);
+						};
+					}
+				})
+			};
+			queue.enqueue([idOf(1)]);
+			expect(await worker.runOnce(refusing)).toBe(0);
+			expect(row(1)).toMatchObject({ state: 'queued', tries: 0, failure: 'full' });
+			refuse = false;
+			// The browser still says there is room, as it did: not asked again for that.
+			expect(await worker.runOnce(refusing)).toBe(0);
+			room = { used: 0, free: 10_010 * MB };
+			expect(await worker.runOnce(refusing)).toBe(1);
+		}
+	);
+
+	it('a refusal is forgotten once a chapter is removed, though the browser’s number has not moved', async () => {
+		await have(1);
+		let refuse = true;
+		const refusing = {
+			...tab,
+			db: new Proxy(db, {
+				get(target, key) {
+					if (key !== 'prepare') return Reflect.get(target, key).bind?.(target);
+					return (sql: string) => {
+						if (refuse && sql.includes('done_pages + 1'))
+							throw Object.assign(new Error('full'), { code: 'ENOSPC' });
+						return target.prepare(sql);
+					};
+				}
+			})
+		};
+		queue.enqueue([idOf(2)]);
+		await worker.runOnce(refusing);
+		refuse = false;
+		expect(await worker.runOnce(refusing)).toBe(0);
+		expect(await removeDownloaded(seriesId, [idOf(1)])).toEqual([idOf(1)]);
+		expect(await worker.runOnce(refusing)).toBe(1);
+	});
+
+	it('goes on once the only chapter is removed, guessing the next by what that one weighed', async () => {
+		await have(1);
+		db.prepare(`UPDATE entries SET bytes = ? WHERE id = ?`).run(8 * MB, idOf(1));
+		queue.enqueue([idOf(2)]);
+		// Room for half of one, past the tenth kept back.
+		room = { used: 50 * MB, free: 10 * MB };
+		expect(await worker.runOnce(tab)).toBe(0);
+		await removeDownloaded(seriesId, [idOf(1)]);
+		room = { used: 42 * MB, free: 18 * MB };
+		expect(await worker.runOnce(tab)).toBe(1);
+	});
+
+	it('PAUSE and CANCEL work over the wait', async () => {
+		room = { used: 1000 * MB, free: 0 };
+		queue.enqueue([idOf(1), idOf(2)]);
+		await worker.runOnce(tab);
+		queue.setPaused(true);
+		room = { used: 0, free: 1000 * MB };
+		expect(await worker.runOnce(tab)).toBe(0);
+		queue.setPaused(false);
+		queue.dequeue([idOf(1)]);
+		expect(queue.waitsForRoom()).toBe(false);
+		expect(await worker.runOnce(tab)).toBe(1);
+		expect(queue.queueRows()).toEqual([]);
+	});
+});
+
+describe('REMOVE', () => {
+	const fileOf = (n: number) => join(downloadsFolder(), 'Made Up (EN)', 'A Strip', `Ch. ${n}.cbz`);
+
+	it('erases the file and leaves the chapter as it was before, what was read of it kept', async () => {
+		await have(1, 2);
+		db.prepare(`UPDATE entries SET read_at = 50, last_position = 2 WHERE id = ?`).run(idOf(1));
+		db.prepare(`INSERT INTO page_hashes (entry_id, page, hash) VALUES (?, 1, 'h')`).run(idOf(1));
+		const arrived = entryOf(1).arrived_at;
+		expect(downloadedHere(seriesId).sort()).toEqual([idOf(1), idOf(2)].sort());
+		expect(await removeDownloaded(seriesId, [idOf(1)])).toEqual([idOf(1)]);
+		expect(existsSync(fileOf(1))).toBe(false);
+		expect(existsSync(fileOf(2))).toBe(true);
+		expect(existsSync(join(scratch, 'trash'))).toBe(false);
+		expect(entryOf(1)).toMatchObject({
+			available: 0,
+			file: '',
+			read_at: 50,
+			last_position: 2,
+			arrived_at: arrived
+		});
+		expect(db.prepare(`SELECT COUNT(*) AS n FROM page_hashes`).get()).toEqual({ n: 1 });
+		// Not IMPORTING: it can be asked for again, and reads online.
+		const { seriesDownloads } = await import('$lib/server/downloads');
+		const d = await seriesDownloads(seriesId, [{ id: idOf(1), available: false }]);
+		expect(d).toMatchObject({ kind: 'ok', states: { [idOf(1)]: { kind: 'none' } } });
+		const { readsOnline } = await import('$lib/server/pages/online');
+		expect(readsOnline(idOf(1))).toBe(true);
+	});
+
+	it('pressed twice does nothing the second time, and takes only this series’ own downloads', async () => {
+		await have(1);
+		const theirs = join(scratch, 'picked');
+		mkdirSync(theirs, { recursive: true });
+		writeFileSync(join(theirs, 'x.cbz'), 'theirs');
+		const other = addSeries('folder:picked', 'Theirs', ['']);
+		db.prepare(`UPDATE series SET path = ? WHERE id = ?`).run(theirs, other);
+		db.prepare(`UPDATE entries SET available = 1, file = 'x.cbz' WHERE series_id = ?`).run(other);
+		expect(downloadedHere(other)).toEqual([]);
+		expect(await removeDownloaded(other, [idOf(1, other), idOf(1)])).toEqual([]);
+		expect(readFileSync(join(theirs, 'x.cbz'), 'utf8')).toBe('theirs');
+		expect(await removeDownloaded(seriesId, [idOf(1)])).toEqual([idOf(1)]);
+		expect(await removeDownloaded(seriesId, [idOf(1)])).toEqual([]);
+	});
+
+	it('a file two chapters read goes with the last of them', async () => {
+		await have(1);
+		const { path } = db.prepare(`SELECT path FROM series WHERE id = ?`).get(seriesId) as {
+			path: string;
+		};
+		const twin = addSeries('mihon-dir:made.up/a', 'A Twin', ['/elsewhere']);
+		db.prepare(`UPDATE series SET path = ? WHERE id = ?`).run(path, twin);
+		db.prepare(`UPDATE entries SET available = 1, file = ? WHERE series_id = ?`).run(
+			entryOf(1).file,
+			twin
+		);
+		await removeDownloaded(seriesId, [idOf(1)]);
+		expect(existsSync(fileOf(1))).toBe(true);
+		await removeDownloaded(twin, [idOf(1, twin)]);
+		expect(existsSync(fileOf(1))).toBe(false);
+	});
+
+	it('takes it out of the queue too, and FOLLOW does not fetch it back', async () => {
+		await have(1);
+		db.prepare(
+			`INSERT INTO download_queue (entry_id, series_id, position, queued_at) VALUES (?, ?, 1, 1)`
+		).run(idOf(1), seriesId);
+		await removeDownloaded(seriesId, [idOf(1)]);
+		expect(queue.queueRows()).toEqual([]);
+		db.prepare(`UPDATE series SET followed_at = 5 WHERE id = ?`).run(seriesId);
+		expect(await followNew(tab.now() + 7 * 60 * 60 * 1000)).toEqual({ series: 1, queued: 0 });
+	});
+
+	it('can be downloaded again', async () => {
+		await have(1);
+		await removeDownloaded(seriesId, [idOf(1)]);
+		await have(1);
+		expect(existsSync(fileOf(1))).toBe(true);
+	});
+});
+
+describe('DELETE of a series', () => {
+	it('erases its files where nobody can open the trash, and moves them there on a computer', async () => {
+		await have(1);
+		await deleteSeries([seriesId], true);
+		expect(existsSync(join(scratch, 'trash'))).toBe(false);
+		expect(readdirSync(join(downloadsFolder(), 'Made Up (EN)', 'A Strip'))).toEqual([]);
+
+		db.exec('DELETE FROM tombstones');
+		seriesId = addSeries(`mihon:${SOURCE}:/m/a`);
+		await have(1);
+		on.edition = 'self';
+		expect(await deleteSeries([seriesId], true)).toMatchObject({ files: 1 });
+		expect(readdirSync(join(scratch, 'trash'))).toHaveLength(1);
+	});
+});
+
+describe('after a visit that ended midway', () => {
+	it('a chapter written and not attached is answered; what was half written goes', async () => {
+		queue.enqueue([idOf(1)]);
+		await worker.runOnce(tab);
+		const folder = join(downloadsFolder(), 'Made Up (EN)', 'A Strip');
+		writeFileSync(join(folder, 'Ch. 2.cbz.partial'), 'half');
+		const left = await settleDownloaded();
+		expect(left).toEqual([join(folder, 'Ch. 1.cbz')]);
+		expect(readdirSync(folder)).toEqual(['Ch. 1.cbz']);
+		// The queue row of a tab closed between the two steps: not fetched twice.
+		db.prepare(
+			`INSERT INTO download_queue (entry_id, series_id, position, queued_at) VALUES (?, ?, 1, 1)`
+		).run(idOf(1), seriesId);
+		await attachWritten(library, left);
+		settled();
+		expect(entryOf(1).available).toBe(1);
+		expect(queue.queueRows()).toEqual([]);
+		expect(await settleDownloaded()).toEqual([]);
+	});
+
+	it('a chapter whose file is gone is NOT DOWNLOADED again, and one IMPORTING for ever too', async () => {
+		await have(1, 2);
+		rmSync(join(downloadsFolder(), 'Made Up (EN)', 'A Strip', 'Ch. 1.cbz'));
+		db.prepare(`UPDATE engine_chapters SET downloaded_at = 9 WHERE entry_id = ?`).run(idOf(3));
+		expect(await settleDownloaded()).toEqual([]);
+		settled();
+		expect([1, 2, 3].map((n) => entryOf(n).available)).toEqual([0, 1, 0]);
+		expect(
+			db
+				.prepare(
+					`SELECT COUNT(*) AS n FROM engine_chapters c JOIN entries e ON e.id = c.entry_id
+					WHERE c.downloaded_at IS NOT NULL AND e.available = 0`
+				)
+				.get()
+		).toEqual({ n: 0 });
+	});
+});
+
+describe('on the phone, where the app downloads', () => {
+	/**
+	 * The app's queue as KeepQueue.kt answers it, files on this disk. It differs
+	 * from the real one in that nothing copies by itself: a case says when a
+	 * chapter lands, fails, or that the app is paused.
+	 */
+	function theApp() {
+		type Item = {
+			id: number;
+			path: string;
+			body: string;
+			stamp: string;
+			tries: number;
+			reason: string | null;
+		};
+		const app = {
+			items: [] as Item[],
+			paused: false,
+			waiting: null as string | null,
+			said: [] as string[],
+			refreshes: 0,
+			/** Chapter `id` lands: a whole file, and out of the app's queue. */
+			land(id: number) {
+				const item = app.items.find((i) => i.id === id)!;
+				const path = join(downloadsFolder(), item.path);
+				mkdirSync(dirname(path), { recursive: true });
+				writeFileSync(
+					path,
+					zip([
+						{ name: '001.jpg', data: page(1) },
+						{ name: 'ComicInfo.xml', data: infos.get(id)! }
+					])
+				);
+				app.items = app.items.filter((i) => i !== item);
+			},
+			bridge: {
+				async call(op: string, ...args: string[]) {
+					app.said.push(`${op} ${op === 'queue' ? args[1] : args.join(' ')}`.trim());
+					if (op === 'queue-control') {
+						if (args[0] === 'pause' || args[0] === 'resume') app.paused = args[0] === 'pause';
+						if (args[0] === 'ready') for (const i of app.items) i.reason = null;
+						return '{}';
+					}
+					const { order, add } = JSON.parse(args[0]) as {
+						order: number[];
+						add: (Item & { info: string })[];
+					};
+					for (const a of add) {
+						infos.set(a.id, a.info);
+						const had = app.items.findIndex((i) => i.id === a.id);
+						if (had >= 0) app.items[had] = { ...a, tries: 0, reason: null };
+						else app.items.push({ ...a, tries: 0, reason: null });
+					}
+					app.items = order.flatMap((id) => app.items.find((i) => i.id === id) ?? []);
+					return JSON.stringify({
+						items: app.items.map((i) => ({
+							id: i.id,
+							s: i.tries > 3 ? 'failed' : 'waiting',
+							tries: i.tries,
+							nextAt: 0,
+							reason: i.reason,
+							done: 0,
+							pages: 0,
+							stamp: i.stamp
+						})),
+						paused: app.paused,
+						waiting: app.waiting,
+						limit: 4000,
+						reserve: 100,
+						free: 1000,
+						kept: 3500,
+						unknown: order.filter((id) => !app.items.some((i) => i.id === id))
+					});
+				},
+				async refresh() {
+					app.refreshes++;
+				}
+			}
+		};
+		const infos = new Map<number, string>();
+		return app;
+	}
+	const round = (app: ReturnType<typeof theApp>) => worker.phoneRound(tab, app.bridge);
+	const row = (n: number) => queue.queueRows().find((r) => r.entryId === idOf(n));
+	beforeEach(() => void (on.edition = 'local'));
+
+	it('hands a chapter over as the engine’s own call, with its file’s name, once', async () => {
+		const app = theApp();
+		queue.enqueue([idOf(1), idOf(2)]);
+		expect(await round(app)).toEqual([]);
+		expect(app.items.map((i) => i.path)).toEqual([
+			'Made Up (EN)/A Strip/Ch. 1.cbz',
+			'Made Up (EN)/A Strip/Ch. 2.cbz'
+		]);
+		expect(JSON.parse(Buffer.from(app.items[0].body, 'base64').toString())).toMatchObject({
+			method: 'getPageList',
+			sourceId: SOURCE,
+			extensionId: 'b'.repeat(64),
+			chapterData: { url: '/m/a/1' }
+		});
+		expect(marks).toEqual([]);
+		expect(app.said).toEqual(['queue', 'queue 1']);
+		await round(app);
+		expect(app.said).toEqual(['queue', 'queue 1', 'queue']);
+	});
+
+	it('finds what finished with this library closed, and attaches it to its own chapter', async () => {
+		const app = theApp();
+		queue.enqueue([idOf(1), idOf(2)]);
+		await round(app);
+		app.land(idOf(1));
+		const landed = await round(app);
+		expect(landed).toEqual([join(downloadsFolder(), 'Made Up (EN)', 'A Strip', 'Ch. 1.cbz')]);
+		expect(queue.queueRows().map((r) => r.entryId)).toEqual([idOf(2)]);
+		worker.nameWritten(tab, true);
+		expect(await attachWritten(library, landed)).toEqual([]);
+		expect(entryOf(1).available).toBe(1);
+		expect(db.prepare(`SELECT COUNT(*) AS n FROM series`).get()).toEqual({ n: 1 });
+		// Said twice, it changes nothing.
+		expect(await round(app)).toEqual([]);
+		expect(queue.queueRows()).toHaveLength(1);
+	});
+
+	it('two series of one title at one source share a file’s place, and neither is fetched for ever', async () => {
+		const app = theApp();
+		const other = addSeries(`mihon:${SOURCE}:/m/b`, 'A Strip', ['/m/b/1']);
+		const both = [idOf(1), idOf(1, other)];
+		queue.enqueue(both);
+		await round(app);
+		for (const id of both) app.land(id);
+		const place = join(downloadsFolder(), 'Made Up (EN)', 'A Strip', 'Ch. 1.cbz');
+		expect(await round(app)).toEqual([place, place]);
+		expect(queue.queueRows()).toEqual([]);
+		expect(app.items).toEqual([]);
+	});
+
+	it('an extension the app’s engine lost is sent once, for every chapter of it, and they go on', async () => {
+		const app = theApp();
+		queue.enqueue([idOf(1), idOf(2)]);
+		await round(app);
+		for (const i of app.items) i.reason = 'apk';
+		await round(app);
+		expect(sent.map((s) => Buffer.from(s, 'base64').toString())).toEqual(['apk']);
+		expect(app.said.at(-1)).toBe('queue-control ready');
+		expect(app.items.map((i) => i.reason)).toEqual([null, null]);
+		await round(app);
+		expect(sent).toHaveLength(1);
+	});
+
+	it('a chapter whose site wants a person to pass its check waits, with no try', async () => {
+		const app = theApp();
+		queue.enqueue([idOf(1)]);
+		await round(app);
+		app.items[0].reason = 'check';
+		await round(app);
+		expect(row(1)).toMatchObject({ state: 'queued', tries: 0, failure: 'check' });
+		app.items[0].reason = null;
+		await round(app);
+		expect(row(1)).toMatchObject({ state: 'queued', failure: '' });
+	});
+
+	it('says the app’s tries, its PAUSE and why it waits, never its own', async () => {
+		const app = theApp();
+		queue.enqueue([idOf(1), idOf(2)]);
+		await round(app);
+		Object.assign(app.items[0], { tries: 4, reason: 'error' });
+		app.waiting = 'limit';
+		app.paused = true;
+		await round(app);
+		expect(row(1)).toMatchObject({ state: 'failed', tries: 4, failure: 'source' });
+		expect(row(2)).toMatchObject({ state: 'queued', tries: 0, failure: '' });
+		expect(queue.isPaused()).toBe(true);
+		expect(worker.phoneQueue()).toEqual({ waiting: 'limit', limit: 4000, kept: 3500, left: 500 });
+		app.paused = false;
+		await round(app);
+		expect(queue.isPaused()).toBe(false);
+	});
+
+	it('what is cancelled here leaves the app, and the order here is the app’s', async () => {
+		const app = theApp();
+		queue.enqueue([idOf(1), idOf(2), idOf(3)]);
+		await round(app);
+		queue.dequeue([idOf(2)]);
+		db.prepare(`UPDATE download_queue SET position = -1 WHERE entry_id = ?`).run(idOf(3));
+		await round(app);
+		expect(app.items.map((i) => i.id)).toEqual([idOf(3), idOf(1)]);
+	});
+
+	it('a chapter waiting when its extension is updated is handed over again, with the new one', async () => {
+		const app = theApp();
+		queue.enqueue([idOf(1), idOf(2)]);
+		await round(app);
+		app.items[0].tries = 4;
+		const updated = 'd'.repeat(64);
+		writeFileSync(join(scratch, 'store', `${updated}.apk`), 'newer');
+		db.prepare(`UPDATE engine_extensions SET handle = ?`).run(updated);
+		try {
+			await round(app);
+			for (const i of app.items)
+				expect(JSON.parse(Buffer.from(i.body, 'base64').toString()).extensionId).toBe(updated);
+			expect(row(1)).toMatchObject({ state: 'queued', tries: 0 });
+			app.said.length = 0;
+			await round(app);
+			expect(app.said).toEqual(['queue']);
+		} finally {
+			db.prepare(`UPDATE engine_extensions SET handle = ?`).run('b'.repeat(64));
+		}
+	});
+
+	it('an app that lost its record is told again', async () => {
+		const app = theApp();
+		queue.enqueue([idOf(1)]);
+		await round(app);
+		app.items = [];
+		await round(app);
+		expect(app.items.map((i) => i.id)).toEqual([idOf(1)]);
+	});
+
+	describe('a chapter that can’t be handed over', () => {
+		let now = tab.now();
+		const roundAt = (app: ReturnType<typeof theApp>, after = 0) => {
+			now += after;
+			return worker.phoneRound({ ...tab, now: () => now }, app.bridge);
+		};
+		beforeEach(() => void (now = tab.now()));
+
+		it('its source no longer lists: asked for once, FAILED, and again at RETRY alone', async () => {
+			const app = theApp();
+			chapters = [3, 2];
+			queue.enqueue([idOf(1)]);
+			await roundAt(app);
+			const once = asks.length;
+			expect(once).toBeGreaterThan(0);
+			for (let i = 0; i < 7; i++) await roundAt(app, 60_000);
+			expect(asks).toHaveLength(once);
+			expect(row(1)).toMatchObject({ state: 'failed', tries: 1, failure: 'not-at-source' });
+			queue.retry([idOf(1)]);
+			await roundAt(app);
+			expect(asks).toHaveLength(once * 2);
+			await roundAt(app);
+			expect(asks).toHaveLength(once * 2);
+		});
+
+		it('its engine answers with an error: three tries, each after its wait, then none', async () => {
+			const app = theApp();
+			broken = 'it broke';
+			queue.enqueue([idOf(1)]);
+			await roundAt(app);
+			expect(row(1)).toMatchObject({ state: 'queued', tries: 1, nextAt: now + 15_000 });
+			let n = asks.length;
+			await roundAt(app, 14_999);
+			expect(asks).toHaveLength(n);
+			expect(row(1)).toMatchObject({ tries: 1 });
+			await roundAt(app, 1);
+			expect(asks.length).toBeGreaterThan(n);
+			expect(row(1)).toMatchObject({ state: 'queued', tries: 2, nextAt: now + 30_000 });
+			n = asks.length;
+			await roundAt(app, 29_999);
+			expect(asks).toHaveLength(n);
+			await roundAt(app, 1);
+			expect(row(1)).toMatchObject({ state: 'failed', tries: 3 });
+			n = asks.length;
+			for (let i = 0; i < 3; i++) await roundAt(app, 3_600_000);
+			expect(asks).toHaveLength(n);
+			expect(row(1)).toMatchObject({ state: 'failed', tries: 3 });
+		});
+
+		it('there is no engine: no second ask for 30 s, and no try', async () => {
+			const app = theApp();
+			let met = 0;
+			const gone = createServer((req) => {
+				met++;
+				req.socket.destroy();
+			});
+			await new Promise<void>((ok) => gone.listen(0, '127.0.0.1', ok));
+			const was = process.env.ENGINE_URL;
+			process.env.ENGINE_URL = `http://127.0.0.1:${(gone.address() as AddressInfo).port}`;
+			try {
+				queue.enqueue([idOf(1)]);
+				await roundAt(app);
+				const once = met;
+				expect(once).toBeGreaterThan(0);
+				expect(row(1)).toMatchObject({ state: 'queued', tries: 0, failure: 'down' });
+				await roundAt(app, 29_999);
+				expect(met).toBe(once);
+				await roundAt(app, 1);
+				expect(met).toBeGreaterThan(once);
+			} finally {
+				process.env.ENGINE_URL = was;
+				await new Promise((ok) => gone.close(ok));
+			}
+			await roundAt(app, 30_000);
+			expect(app.items.map((i) => i.id)).toEqual([idOf(1)]);
+		});
+
+		it('is FAILED, behind a long queue, and its file is there: found, and nothing asked', async () => {
+			const app = theApp();
+			const urls = Array.from({ length: 200 }, (_, i) => `/m/c/${i + 1}`);
+			const many = addSeries(`mihon:${SOURCE}:/m/c`, 'A Long One', urls);
+			queue.enqueue([idOf(1)]);
+			await roundAt(app);
+			queue.enqueue(urls.map((_, i) => idOf(i + 1, many)));
+			db.prepare(`UPDATE download_queue SET next_at = ? WHERE series_id = ?`).run(now + 1, many);
+			queue.toTheTop(many);
+			app.land(idOf(1));
+			queue.failed(idOf(1), 'not-at-source', '', now, db);
+			const n = asks.length;
+			const landed = await roundAt(app);
+			expect(landed).toHaveLength(1);
+			expect(asks).toHaveLength(n);
+			worker.nameWritten(tab, true);
+			expect(await attachWritten(library, landed)).toEqual([]);
+			expect(entryOf(1).available).toBe(1);
+		});
+
+		it('the app refuses its name: handed over once, and again at RETRY alone', async () => {
+			const app = theApp();
+			const call = app.bridge.call;
+			let offered = 0;
+			app.bridge.call = async (op, ...args) => {
+				if (op !== 'queue') return call(op, ...args);
+				const said = JSON.parse(args[0]) as { order: number[]; add: unknown[] };
+				offered += said.add.length;
+				return call(op, JSON.stringify({ ...said, add: [] }), ...args.slice(1));
+			};
+			queue.enqueue([idOf(1)]);
+			for (let i = 0; i < 4; i++) await roundAt(app, 60_000);
+			expect(offered).toBe(1);
+			expect(row(1)).toMatchObject({ state: 'failed', tries: 1 });
+			queue.retry([idOf(1)]);
+			await roundAt(app);
+			expect(offered).toBe(2);
+		});
+
+		it('cancelled while the one before it was asked for: not handed over', async () => {
+			const app = theApp();
+			queue.enqueue([idOf(1), idOf(2)]);
+			const call = app.bridge.call;
+			app.bridge.call = async (op, ...args) => {
+				const answer = await call(op, ...args);
+				queue.dequeue([idOf(2)]);
+				return answer;
+			};
+			await roundAt(app);
+			expect(app.items.map((i) => i.id)).toEqual([idOf(1)]);
+		});
+
+		it('two hundred that FAILED keep none of the rest back', async () => {
+			const app = theApp();
+			const urls = Array.from({ length: 202 }, (_, i) => `/m/c/${i + 1}`);
+			const many = addSeries(`mihon:${SOURCE}:/m/c`, 'A Long One', urls);
+			const ids = urls.map((_, i) => idOf(i + 1, many));
+			queue.enqueue([...ids, idOf(1)]);
+			for (const id of ids) queue.failed(id, 'not-at-source', '', now, db);
+			await roundAt(app);
+			expect(app.items.map((i) => i.id)).toEqual([idOf(1)]);
+		});
+
+		it('was handed over before an update, and the source can’t say it now: not asked each round', async () => {
+			const app = theApp();
+			queue.enqueue([idOf(1)]);
+			await roundAt(app);
+			db.prepare(`DELETE FROM engine_chapters WHERE entry_id = ?`).run(idOf(1));
+			chapters = [3, 2];
+			const updated = 'e'.repeat(64);
+			db.prepare(`UPDATE engine_extensions SET handle = ?`).run(updated);
+			try {
+				await roundAt(app);
+				const once = asks.length;
+				for (let i = 0; i < 4; i++) await roundAt(app, 3_000);
+				expect(asks).toHaveLength(once);
+				// The app goes on with the call it has.
+				expect(row(1)).toMatchObject({ state: 'queued', tries: 0 });
+				chapters = [3, 2, 1];
+				await roundAt(app, 15_000);
+				expect(asks.length).toBeGreaterThan(once);
+				expect(JSON.parse(Buffer.from(app.items[0].body, 'base64').toString()).extensionId).toBe(
+					updated
+				);
+			} finally {
+				db.prepare(`UPDATE engine_extensions SET handle = ?`).run('b'.repeat(64));
+			}
+		});
+
+		it('its extension can’t be sent to the app’s engine: tried again after a wait', async () => {
+			const app = theApp();
+			queue.enqueue([idOf(1)]);
+			await roundAt(app);
+			app.items[0].reason = 'apk';
+			broken = 'it broke';
+			asks = [];
+			for (let i = 0; i < 4; i++) await roundAt(app, 3_000);
+			expect(asks).toEqual(['extensionInfo']);
+			broken = null;
+			await roundAt(app, 15_000);
+			expect(app.items[0].reason).toBeNull();
+		});
+	});
+
+	it('an app that does not answer leaves every row as it was', async () => {
+		const app = theApp();
+		queue.enqueue([idOf(1)]);
+		app.bridge.call = async () => {
+			throw new Error('the app did not answer queue');
+		};
+		await expect(round(app)).rejects.toThrow('did not answer');
+		expect(row(1)).toMatchObject({ state: 'queued', tries: 0 });
+	});
+
+	it('a folder the app has not answered for marks no chapter gone', async () => {
+		await have(1);
+		const folder = downloadsFolder();
+		rmSync(folder, { recursive: true });
+		// Any refusal but "no such folder" stops it, as the mount's EACCES does (tests/web/phone-files.spec.ts).
+		writeFileSync(folder, '');
+		await expect(settleDownloaded()).rejects.toMatchObject({ code: 'ENOTDIR' });
+		expect(entryOf(1).available).toBe(1);
+	});
+});
+
+describe('a file that is no chapter’s here', () => {
+	it('is erased at the start, not made a series of its own', async () => {
+		queue.enqueue([idOf(1)]);
+		await worker.runOnce(tab);
+		await deleteSeries([seriesId], true);
+		expect(await settleDownloaded()).toEqual([]);
+		expect(readdirSync(join(downloadsFolder(), 'Made Up (EN)', 'A Strip'))).toEqual([]);
+	});
+});
+
+describe('a screen listening to the queue', () => {
+	it('hears of a chapter that was queued and landed while its stream was being opened again', async () => {
+		const { listen } = await import('$lib/server/downloads-watch');
+		const hears = async () => {
+			const said: string[] = [];
+			const stop = listen(
+				true,
+				(m) => void said.push(m.version),
+				() => {}
+			);
+			await vi.waitFor(() => expect(said.length).toBeGreaterThan(0));
+			stop();
+			return said[0];
+		};
+		const before = await hears();
+		await have(1);
+		const after = await hears();
+		expect(after).not.toBe(before);
+		// And that everything waits, though nothing in the queue changed.
+		queue.enqueue([idOf(2)]);
+		const queued = await hears();
+		room = { used: 1000 * MB, free: 0 };
+		await worker.runOnce(tab);
+		expect(await hears()).not.toBe(queued);
+		queue.dequeue([idOf(2)]);
+		// A hidden one changes nothing for a viewer who can't see it, and a computer's
+		// version is as it always was.
+		on.edition = 'self';
+		expect(await hears()).toBe('run|0||');
+	});
+
+	it('is let go after a while where the server is the browser’s own, to ask again; never on a computer', async () => {
+		const { listen } = await import('$lib/server/downloads-watch');
+		vi.useFakeTimers();
+		try {
+			const [web, self] = [vi.fn(), vi.fn()];
+			listen(true, () => {}, web);
+			on.edition = 'self';
+			const stop = listen(true, () => {}, self);
+			// Before Firefox ends the service worker the stream goes through: 30 s.
+			await vi.advanceTimersByTimeAsync(20_000);
+			expect(web).toHaveBeenCalledTimes(1);
+			await vi.advanceTimersByTimeAsync(3_600_000);
+			expect(web).toHaveBeenCalledTimes(1);
+			expect(self).not.toHaveBeenCalled();
+			stop();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
