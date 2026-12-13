@@ -463,17 +463,18 @@ TypeScript. Each part is checked against the real thing in
   `toFile` (a poster), and `metadata` and `extract`, which nothing asks for. The
   settings calls are accepted.
 
-- **`node:zlib` → `web/zlib.js`**, four calls. Two read, in Node's callback form:
+- **`node:zlib` → `web/zlib.js`**, five calls. Two read, in Node's callback form:
   `inflateRaw`, a CBZ's or an EPUB's deflated member (`src/lib/server/zip.ts`),
   and `gunzip`, a Mihon backup (`src/lib/server/import/mihon.ts`). Both run on
   the browser's own `DecompressionStream`, held to Node's `maxOutputLength`:
   they stop with Node's `ERR_BUFFER_TOO_LARGE` as soon as the output passes it.
   A browser inflates only asynchronously, so the server code does in every
-  edition. Two write a zip (`zip-write.ts`; a novel's chapter read online is made
-  a book in memory): `crc32`, and `deflateRawSync`, which packs nothing. It
+  edition. Three write: `crc32` and `deflateRawSync` a zip (`zip-write.ts`; a novel's chapter
+  read online is made a book in memory), and `gzipSync` the backup the downloader keeps
+  beside its chapters. None of them packs anything. It
   writes the format's stored blocks, since a browser deflates only
   asynchronously, its caller is synchronous, and the book is kept for ten
-  minutes. Every other name (`gunzipSync`, `gzipSync`, …) stays a stub.
+  minutes. Every other name (`gunzipSync`, `deflateSync`, …) stays a stub.
   `tests/web/zlib.spec.ts` holds each to Node's.
 - **`node:stream` → `web/stream.js`**, `Readable.toWeb` alone, which hands back
   the web stream the web edition's `createReadStream` already made (a page

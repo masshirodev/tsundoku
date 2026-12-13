@@ -4,6 +4,9 @@ These three extend reveal ([`LIBRARY.md`](LIBRARY.md), "Hidden means hidden").
 The last two sections say what an import reports and what leaves the box for
 AniList on its own.
 
+A library saved to a file with reveal off holds no hidden series and nothing that
+exists only because of one ([`LIBRARY-FILE.md`](LIBRARY-FILE.md), "The hidden rule").
+
 ## Incognito
 
 Reading that leaves no trace: no progress, no log row, no history, nothing in

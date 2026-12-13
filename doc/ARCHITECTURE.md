@@ -157,7 +157,9 @@ The engine keeps nothing: repositories, APKs, preferences and state are
 tsundoku's.
 
 **The LNReader plugin host** (`src/lib/server/novels/`) runs novel plugins,
-code downloaded from the internet, never in the app: in a child process under
+code downloaded from the internet, never in the app: in a browser worker in the
+web edition and on the phone ([`NOVELS.md`](NOVELS.md), "The browser host"), and
+here in a child process under
 Node's permission model, with an empty environment and a vm context per plugin
 whose `require` gives only shims of the `@libs/*` modules the plugins are
 written against ([`NOVELS.md`](NOVELS.md), "The plugin host").

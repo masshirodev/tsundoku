@@ -131,5 +131,5 @@ Source-available under the [PolyForm Noncommercial 1.0.0](LICENSE) licence:
 free to use, change and share for any noncommercial purpose, never to sell. It
 is not an OSI open-source licence. tsundoku-engine, a fork of
 M-Extension-Server, stays MPL-2.0, and the LNReader shims in
-`src/lib/server/novels/plugin-host.cjs` keep lnreader-plugins' MIT notice.
+`src/lib/server/novels/plugin-host.cjs` and `web/plugin-worker.js` keep lnreader-plugins' MIT notice.
 [`doc/DISTRIBUTION.md`](doc/DISTRIBUTION.md), "Licences", says why.

@@ -516,9 +516,6 @@ building it:
   `Dropbox-API-Path-Root` other than home) is not listed: the browse screen
   starts at the reader's own top.
 - **CBR, PDF and 7z** are named, not read, as in the folder.
-- **Novels' text reader**: an EPUB from the cloud is scanned, and its
-  reading reaches the same Node-only code the folder's does
-  ([`WEB-EDITION.md`](WEB-EDITION.md), "The thin path").
 - **The self-hosted app** (owner's answer 5).
 
 ## Testing

@@ -2005,6 +2005,16 @@ no profiles`, and 1 to 7 still hold.
 13. With a computer paired: pass a check, then open the computer. It is still
     signed in.
 
+### Saving the library
+
+`web/tests/library-file.e2e.ts` saves THIS PHONE's library with the app stood in
+for, in desktop Chromium. On a phone, with a library of its own and one
+highlight with a picture, ask `POST /api/library-file` from the console of an
+attached `chrome://inspect` and read how long it takes and how many bytes come;
+then with `{"password": "…"}`, since a phone derives the key more slowly than a
+computer (140 ms there). The WebView must have `CompressionStream` with
+`deflate-raw` (Chromium 103).
+
 ### KEEP ON PHONE
 
 On a phone with the mobile APK built from this source, paired with a

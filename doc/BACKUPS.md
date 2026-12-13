@@ -4,7 +4,8 @@ The files under the library root can be scanned again. The database can't be
 recreated (and neither can the highlights' copies, which are mirrored beside
 it: "Highlights' copies", below): ratings, FAV, shelves, groupings, hidden and
 public flags, the people you favourited and the whole reading log exist
-nowhere else. So the database is snapshotted every night, and before every
+nowhere else, unless the library was saved to a file
+([`LIBRARY-FILE.md`](LIBRARY-FILE.md)). So the database is snapshotted every night, and before every
 migration.
 
 ## What a snapshot is

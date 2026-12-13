@@ -254,8 +254,7 @@ native side that can stand in for some of it:
   native `/video/` proxy, 2 MB at a time ([`ANIME.md`](ANIME.md), "In a tab and on
   THIS PHONE"). Not yet seen on a device. What needs ffmpeg waits: downloads, clips,
   fingerprints, and frames as pictures.
-- **OCR** (`scripts/ocr.ts`, a child process) and the image statistics that
-  `sharp` gives the server.
+- **OCR** (`scripts/ocr.ts`, a child process).
 
 Manga, novels and episodes are all there, online; manga downloads too. What is
 missing says so politely, the way the web edition does (c1151).
