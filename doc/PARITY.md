@@ -212,7 +212,7 @@ run by onnxruntime-web 1.31.1 (MIT):
 - **The pages** are seven made for this: 45 blocks, 565 characters of vertical Japanese in
   bubbles and captions, with furigana, small type and tilted shouts, over line art and
   tone, drawn by a browser from HTML. The four lines
-  it got wrong were a kanji taken for one that looks like it (島 for 息, 箱 for 絹) and a
+  it got wrong were a kanji taken for one that looks like it (息 for 島, 絹 for 箱) and a
   dropped mark.
 - **Real lettering is harder, and was barely tested.** Two pages of Pepper&Carrot in
   Japanese (David Revoy, CC BY 4.0): 2.4 % wrong in its bubbles, which are horizontal and
@@ -227,7 +227,7 @@ run by onnxruntime-web 1.31.1 (MIT):
   consent: CheerpJ's, the cloud pickers' and covers from sources would stop loading.
 
 **What a first use downloads:** 63 MB of models and the 15 MB runtime (about 53 MB in all,
-gzipped). They would be kept in the browser's storage, beside the library and in its quota.
+gzipped; the runtime measured here was the build that also holds WebGPU, 29 MB). They would be kept in the browser's storage, beside the library and in its quota.
 
 **Licences.** The detector and manga-ocr (`kha-white/manga-ocr-base`, and
 `jzhang533/manga-ocr-base-2025`, which the reader above comes from) are Apache-2.0. The ONNX copy
