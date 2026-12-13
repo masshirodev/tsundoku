@@ -1953,6 +1953,8 @@ for. `adb logcat -s TsundokuKeep TsundokuLocal` beside it.
    file is gone from 2's list.
 6. Fill the phone to under 2 GB free: DOWNLOADS says `NO ROOM LEFT · N WAIT` with no
    try counted. Free some and come back to the app: it goes on.
+   With a chapter of unknown size first and a small one of a known series behind it,
+   CANCEL on the first, or TO THE TOP on the second, starts the small one at once.
 7. Close the app (swipe it away) right after FIRST 10 on a real source: the
    notification stays, counts up and names no title. PAUSE on it, then open the
    app: DOWNLOADS says PAUSED, and RESUME there starts it again.

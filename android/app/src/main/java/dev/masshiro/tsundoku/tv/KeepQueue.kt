@@ -60,7 +60,7 @@ class KeepQueue {
 	 * [body] carries the source's preferences, which can hold a password: kept
 	 * in the app's private storage only, never logged, and gone with the item.
 	 */
-	class Fetch(val path: String, val head: String, val body: String, val info: String, val stamp: String = "")
+	data class Fetch(val path: String, val head: String, val body: String, val info: String, val stamp: String = "")
 
 	/** One item of a series' plan (`GET /api/keep/series/<id>`): a chapter, a book or an episode. */
 	data class Plan(
@@ -152,6 +152,9 @@ class KeepQueue {
 		/** Its site wants a person to pass its browser check, and none has ([checksReady]). */
 		val needsCheck get() = reason == REASON_CHECK
 	}
+
+	/** What LOCAL's word did: the items that [left], for the caller to stop, and whether anything [changed]. */
+	class Heard(val left: List<Queued>, val changed: Boolean)
 
 	/** What the queue does next. */
 	sealed class Decision {
@@ -284,9 +287,12 @@ class KeepQueue {
 	 * lists leaves; what is already here stays as it is, its tries and its
 	 * progress with it, so the same word said twice changes nothing. LOCAL's
 	 * items change places among themselves only: a computer's keep theirs.
-	 * Answers what left, for the caller to stop.
+	 * Answers what it did: a queue that stopped for want of room looks again
+	 * after a change, since the chapter that didn't fit may be gone or no longer
+	 * first, and not after the same word, which comes every few seconds.
 	 */
-	fun local(order: List<Long>, added: List<Plan>): List<Queued> {
+	fun local(order: List<Long>, added: List<Plan>): Heard {
+		val before = queue.filter { it.origin == LOCAL }.map { it.id to it.plan }
 		val mine = queue.filter { it.origin == LOCAL }.associateBy { it.id }.toMutableMap()
 		if (queue.none { !it.failed }) {
 			batch.reset()
@@ -313,7 +319,7 @@ class KeepQueue {
 		queue.clear()
 		queue += out
 		queue += next
-		return gone
+		return Heard(gone, queue.filter { it.origin == LOCAL }.map { it.id to it.plan } != before)
 	}
 
 	/** The chapters of [order] this queue was never told how to fetch. */

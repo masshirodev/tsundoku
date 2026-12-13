@@ -392,7 +392,7 @@ class KeepQueueTest {
 	fun `LOCAL's chapters stand in the one queue, and change places among themselves alone`() {
 		val q = KeepQueue()
 		q.pick(zen, "ZEN", plan(item(1)), null, now)
-		assertTrue(q.local(listOf(7, 8), listOf(mine(7), mine(8))).isEmpty())
+		assertTrue(q.local(listOf(7, 8), listOf(mine(7), mine(8))).left.isEmpty())
 		q.pick(zen, "ZEN", plan(item(1), item(2)), null, now)
 		assertEquals(listOf("1", "local 7", "local 8", "2"), q.order())
 		// TO THE TOP in LOCAL, and a third: the computer's keep their places.
@@ -407,14 +407,47 @@ class KeepQueueTest {
 		q.local(listOf(7, 8), listOf(mine(7), mine(8)))
 		q.failed(q.queue.first(), KeepQueue.REASON_ERROR, now)
 		val before = q.toJson()
-		assertTrue(q.local(listOf(7, 8), listOf(mine(7))).isEmpty())
+		assertTrue(q.local(listOf(7, 8), listOf(mine(7))).left.isEmpty())
 		assertEquals(before, q.toJson())
 		assertEquals(listOf(9L), q.unknown(listOf(7, 8, 9)))
-		assertEquals(listOf(7L), q.local(listOf(8), emptyList()).map { it.id })
+		assertEquals(listOf(7L), q.local(listOf(8), emptyList()).left.map { it.id })
 		assertEquals(listOf("local 8"), q.order())
 		// A chapter it was never told how to fetch is not made up.
 		q.local(listOf(8, 9), emptyList())
 		assertEquals(listOf("local 8"), q.order())
+	}
+
+	@Test
+	fun `LOCAL's word says whether it changed anything, and only then is a stopped queue to look again`() {
+		val q = KeepQueue()
+		assertTrue("added", q.local(listOf(7, 8, 9), listOf(mine(7), mine(8), mine(9))).changed)
+		assertFalse("the same", q.local(listOf(7, 8, 9), emptyList()).changed)
+		assertFalse("the same, and how to fetch it", q.local(listOf(7, 8, 9), listOf(mine(7))).changed)
+		assertFalse("one it doesn't know", q.local(listOf(7, 8, 9, 10), emptyList()).changed)
+		assertTrue("another extension", q.local(listOf(7, 8, 9), listOf(mine(7, stamp = "two"))).changed)
+		assertTrue("another order", q.local(listOf(8, 7, 9), emptyList()).changed)
+		assertTrue("one gone", q.local(listOf(8, 9), emptyList()).changed)
+		q.fetched(q.queue.first(), mb)
+		assertFalse("one that landed, still listed", q.local(listOf(8, 9), emptyList()).changed)
+		assertTrue("the last gone", q.local(emptyList(), emptyList()).changed)
+		assertFalse("and nothing", q.local(emptyList(), emptyList()).changed)
+	}
+
+	@Test
+	fun `with room for the small one alone, CANCEL and TO THE TOP let it go`() {
+		val room = KeepQueue.RESERVE + 100 * mb
+		fun stopped() =
+			KeepQueue().also { q ->
+				q.local(listOf(7, 8), listOf(mine(7, 500 * mb), mine(8)))
+				assertEquals(Decision.Wait(KeepQueue.WAIT_FULL), q.next(KeepQueue.NET_WIFI, room, now))
+				assertFalse(q.local(listOf(7, 8), emptyList()).changed)
+			}
+		for (order in listOf(listOf(8L), listOf(8L, 7L))) {
+			val q = stopped()
+			assertTrue(q.local(order, emptyList()).changed)
+			assertEquals(8L, (q.next(KeepQueue.NET_WIFI, room, now) as Decision.Copy).item.id)
+			assertNull(q.waiting)
+		}
 	}
 
 	@Test

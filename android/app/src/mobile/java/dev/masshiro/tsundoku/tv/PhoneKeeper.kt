@@ -200,14 +200,14 @@ class PhoneKeeper private constructor(private val context: Context) : Keeper {
 		val order = (0 until ids.length()).map { ids.getLong(it) }
 		val add = o.optJSONArray("add") ?: JSONArray()
 		val plans = (0 until add.length()).mapNotNull { KeepQueue.localPlan(add.getJSONObject(it)) }
-		val unknown =
+		val (heard, unknown) =
 			synchronized(lock) {
-				for (gone in q.local(order, plans)) stopped += keyOf(gone)
+				val heard = q.local(order, plans)
+				for (gone in heard.left) stopped += keyOf(gone)
 				save()
-				q.unknown(order)
+				heard to q.unknown(order)
 			}
-		if (plans.isNotEmpty()) kick()
-		service?.refresh()
+		if (heard.changed) changed() else service?.refresh()
 		return localState().put("unknown", JSONArray(unknown)).toString()
 	}
 
