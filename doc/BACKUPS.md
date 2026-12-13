@@ -33,6 +33,16 @@ Each is named `<db>-YYYYMMDD-HHMMSS.sqlite` in local time, so `library-…` and 
 development database's `tsundoku-…` sit side by side and never prune each
 other.
 
+### In SETTINGS
+
+SETTINGS › 05 has a NIGHTLY COPY row on a self-hosted computer, so that SAVE
+([`LIBRARY-FILE.md`](LIBRARY-FILE.md)) isn't read as the only safety. Nothing in
+the app takes the copies, so the row says what is in the folder (`newestSnapshot`):
+no copy of this database, or a folder that can't be read, is no row; "every night"
+is said only while the newest is at most 36 hours old with another 36 hours before
+it at most. It reads names only and waits 300 ms for the disk, then gives its last
+answer. The folder is named at the computer, never over Wi-Fi nor on a TV.
+
 ## Retention
 
 `src/lib/backup/retention.ts` keeps:

@@ -399,6 +399,10 @@ and the repository adds with its 1,723 listings. An extension then installs
 not answering: the native engine is not yet behind `ENGINE_URL`, which is
 the first step after the spike.
 
+**A file leaves by the app too.** LOCAL's page can't download: SAVE THIS LIBRARY
+sends its file over the same numbered calls, and the app asks Android where it goes
+([`ANDROID.md`](ANDROID.md), "Saving a file").
+
 **The engine's sources are generated sources** (c1194). The spike copied the
 engine's files into the build with a Sync task, added the folder as a Kotlin
 source folder and hung the copy on `preBuild`; Kotlin's incremental

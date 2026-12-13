@@ -55,6 +55,12 @@ export type SaveOptions = {
 	by: Omit<Manifest, 'format'>;
 	/** The password's rounds; the specs' to lower. */
 	rounds?: number;
+	/**
+	 * Told what is in the file so far, after each series and each picture, and
+	 * once more, `whole`, with the counts its last record holds
+	 * (saves.ts). The same object every time: copy what is kept.
+	 */
+	watch?: (counts: Readonly<Counts>, whole: boolean) => void;
 };
 
 type Row = Values;
@@ -175,8 +181,10 @@ export async function* libraryItems(
 	async function* out(lines: Line[]): AsyncGenerator<Item> {
 		for (const l of lines) {
 			yield { line: l.line };
-			for (const p of opts.pictures ? (l.pictures ?? []) : [])
+			for (const p of opts.pictures ? (l.pictures ?? []) : []) {
 				yield* pictureItems(p, opts, counts, line);
+				opts.watch?.(counts, false);
+			}
 		}
 	}
 
@@ -188,6 +196,7 @@ export async function* libraryItems(
 		if (!next) break;
 		last = next.id;
 		yield* out(next.lines);
+		opts.watch?.(counts, false);
 		if (performance.now() - since > HELD_MOST) {
 			await new Promise((resolve) => setImmediate(resolve));
 			since = performance.now();
@@ -204,6 +213,7 @@ export async function* libraryItems(
 		yield* out(next.lines);
 	}
 	yield { line: line('end', counts) };
+	opts.watch?.(counts, true);
 }
 
 /** The next series after an id, with everything that is its own, or null at the end. */
@@ -678,6 +688,8 @@ export type Holds = {
 	/** Of those, hidden: 0 with `shown`. */
 	hidden: number;
 	chaptersRead: number;
+	/** Every chapter, read or not: with `readings`, what the file's size is made of. */
+	entries: number;
 	readings: number;
 	shelves: number;
 	highlights: number;
@@ -694,8 +706,8 @@ export function whatGoesIn(db: Database.Database, mode: Mode): Holds {
 		WHERE s.in_library = 1 AND ${rule.series}`
 	);
 	const read = one(
-		`SELECT COUNT(*) AS n ${from} JOIN entries e ON e.series_id = s.id
-		WHERE s.in_library = 1 AND ${rule.series} AND e.shadowed = 0 AND e.read_at IS NOT NULL`
+		`SELECT COUNT(*) AS entries, COALESCE(SUM(s.in_library = 1 AND e.shadowed = 0 AND e.read_at IS NOT NULL), 0) AS n
+		${from} JOIN entries e ON e.series_id = s.id WHERE ${rule.series}`
 	);
 	const log = one(
 		`SELECT COUNT(*) AS n ${from} JOIN reading_events re ON re.series_id = s.id WHERE ${rule.series}`
@@ -718,6 +730,7 @@ export function whatGoesIn(db: Database.Database, mode: Mode): Holds {
 		series: s.n,
 		hidden: s.hidden,
 		chaptersRead: read.n,
+		entries: read.entries,
 		readings: log.n,
 		shelves: shelves.filter((c) => rule.standsFor(c.held, c.going)).length,
 		highlights: highlights.n,

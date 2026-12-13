@@ -794,7 +794,9 @@ export const SECTIONS: SectionDef[] = [
 			'bug',
 			'import',
 			'backup',
-			'mihon'
+			'mihon',
+			'save',
+			'file'
 		],
 		rows: [
 			{
@@ -817,6 +819,13 @@ export const SECTIONS: SectionDef[] = [
 					]
 				},
 				meta: 'A FOLDED BOOK OPENS IN THIS LANGUAGE · WITHOUT IT, IN THE ONE LAST READ'
+			},
+			// This library to a file (doc/LIBRARY-FILE.md, "The rows"); on a TV, no button.
+			{
+				id: 'save',
+				label: 'SAVE',
+				where: 'all',
+				control: { type: 'account', id: 'save' }
 			},
 			// A later import, with when the last came
 			// in; on a TV, no button (the TV never imports).

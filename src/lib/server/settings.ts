@@ -47,7 +47,11 @@ const DEFAULTS = {
 	// when it last passed TMDB's check and when TMDB last refused it.
 	tmdb_key: '',
 	tmdb_key_checked_at: '',
-	tmdb_key_refused_at: ''
+	tmdb_key_refused_at: '',
+	// The last library file saved (doc/LIBRARY-FILE.md, "What is remembered"):
+	// JSON, or ''. It says how many hidden series went in, so it reaches a page
+	// only through `lastSaved` (library-file/record.ts).
+	library_file_saved: ''
 } as const;
 export type SettingKey = keyof typeof DEFAULTS;
 

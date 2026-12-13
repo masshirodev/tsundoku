@@ -8,8 +8,16 @@ import {
 	rmSync,
 	statSync
 } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, normalize, relative } from './fspath.ts';
-import { snapshotName, stamp, toPrune, DEFAULT_TIERS, type Tiers } from '../backup/retention.ts';
+import {
+	parseSnapshot,
+	snapshotName,
+	stamp,
+	toPrune,
+	DEFAULT_TIERS,
+	type Tiers
+} from '../backup/retention.ts';
 import { dataPaths, highlightsArea } from './data-dirs.ts';
 
 /**
@@ -30,6 +38,45 @@ export function backupDir(): string {
 
 /** `library` for data/library.sqlite: what the snapshots are named after. */
 export const baseName = (dbPath: string) => basename(dbPath, extname(dbPath));
+
+/** The database's own copies, for SETTINGS' NIGHTLY COPY row. */
+export type NightlyCopy = {
+	/** When the newest was taken. */
+	at: number;
+	/** Another was taken within the day and a half before it, and it is no older: a timer runs. */
+	nightly: boolean;
+	dir: string;
+	tiers: Tiers;
+};
+
+/** A night and a late start: a timer that missed none has a copy this recent. */
+const NIGHT_MS = 36 * 60 * 60 * 1000;
+
+/**
+ * The newest snapshot of this database in `dir`, or null: none, or a folder
+ * that can't be read. Nothing in the app takes one (doc/BACKUPS.md, the timer),
+ * so what is said is what is there. Reads names only, and off the event loop:
+ * the disk may be asleep.
+ */
+export async function newestSnapshot(
+	dbPath: string,
+	dir = backupDir(),
+	now = Date.now()
+): Promise<NightlyCopy | null> {
+	let names: string[];
+	try {
+		names = await readdir(dir);
+	} catch {
+		return null;
+	}
+	const base = baseName(dbPath);
+	const [at, before] = names
+		.flatMap((n) => parseSnapshot(base, n)?.getTime() ?? [])
+		.sort((a, b) => b - a);
+	if (at === undefined) return null;
+	const nightly = now - at <= NIGHT_MS && before !== undefined && at - before <= NIGHT_MS;
+	return { at, nightly, dir, tiers: DEFAULT_TIERS };
+}
 
 export type Snapshot = {
 	path: string;

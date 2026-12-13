@@ -1,18 +1,22 @@
 import { hostname } from 'node:os';
 import type { Edition } from '../../library/start.ts';
 
+export { fileName } from '../../library-file/name.ts';
+
 /**
  * What this install calls itself in a library file and in its name
  * (doc/LIBRARY-FILE.md, "The file's name"): a computer's name, or the browser
- * the library lives in. The phone app's is a plain word: the server in it is
- * not told the phone's model.
+ * the library lives in. The phone app's is the phone's model, which only its
+ * native side knows, so the page says it; a plain word when nobody did.
  */
 export function installName(
 	edition: Edition,
-	agent: string = globalThis.navigator?.userAgent ?? ''
+	agent: string = globalThis.navigator?.userAgent ?? '',
+	model: unknown = null
 ): string {
 	if (edition === 'self') return hostname() || 'computer';
-	if (edition === 'local') return 'phone';
+	if (edition === 'local')
+		return typeof model === 'string' && /[a-z0-9]/i.test(model) ? model.slice(0, 100) : 'phone';
 	// Edge and Opera say Chrome too, and every one of them says Safari.
 	const names: [RegExp, string][] = [
 		[/firefox\//i, 'firefox'],
@@ -22,20 +26,4 @@ export function installName(
 		[/safari\//i, 'safari']
 	];
 	return `web-${names.find(([r]) => r.test(agent))?.[1] ?? 'browser'}`;
-}
-
-/**
- * `tsundoku-<install>-<day>.tsundoku`: never a title or a count, nor whether
- * anything in it is hidden. The day is this computer's.
- */
-export function fileName(install: string, at: Date): string {
-	const safe = install
-		.normalize('NFKD')
-		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, '-')
-		.slice(0, 60)
-		.replace(/^-+|-+$/g, '');
-	const two = (n: number) => String(n).padStart(2, '0');
-	const day = `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
-	return `tsundoku-${safe || 'library'}-${day}.tsundoku`;
 }

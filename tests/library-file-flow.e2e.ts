@@ -1,8 +1,8 @@
 /**
  * SAVE THIS LIBRARY's route on the built self-hosted app (doc/LIBRARY-FILE.md,
  * "The route"): the file it answers with reveal off and on, open and locked,
- * read back in the test into a database of its own. No screen yet, so every
- * case asks the route itself. It only reads the shared library, and runs once,
+ * read back in the test into a database of its own. Every case asks the route
+ * itself; the screen is library-save-flow's. It only reads the shared library, and runs once,
  * in tablet-portrait: nothing here is drawn.
  */
 import Database from 'better-sqlite3';
