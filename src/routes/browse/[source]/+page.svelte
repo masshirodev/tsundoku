@@ -42,6 +42,7 @@
 	import FilterForm from './FilterForm.svelte';
 	import { m } from '$lib/paraglide/messages';
 	import { isSearchCommand, runSearchCommand } from '$lib/library/commands';
+	import BackToTop from '$lib/components/chrome/BackToTop.svelte';
 	import SelectBar from '../SelectBar.svelte';
 	import PressBar from '../PressBar.svelte';
 	import PressBand from '../PressBand.svelte';
@@ -772,6 +773,9 @@
 		{/if}
 	{/if}
 </div>
+
+<!-- The bulk bar has that corner while selecting, and FILTER's panel its own buttons. -->
+{#if !selecting && !data.panel}<BackToTop />{/if}
 
 {#if selecting}
 	<PressBar here={onList} />

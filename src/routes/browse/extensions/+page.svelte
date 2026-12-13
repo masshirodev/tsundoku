@@ -8,6 +8,7 @@
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import BackToTop from '$lib/components/chrome/BackToTop.svelte';
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
 	import Band from '$lib/components/chrome/Band.svelte';
 	import OwnNetwork from '$lib/components/web/OwnNetwork.svelte';
@@ -400,7 +401,7 @@
 <div class="screen" class:selecting>
 	{#if selecting}
 		<!-- SELECT's bar: ✕, the count, SELECT ALL. -->
-		<TopBar inverse sticky label="Selection">
+		<TopBar inverse label="Selection">
 			{#snippet left()}
 				<a
 					class="cell x"
@@ -428,7 +429,7 @@
 			{/snippet}
 		</TopBar>
 	{:else}
-		<TopBar sticky label="EXTENSIONS">
+		<TopBar label="EXTENSIONS">
 			{#snippet middle()}
 				<a class="cell back" href={resolve('/browse')} aria-label="Back to BROWSE" use:backLink>←</a
 				>
@@ -1211,6 +1212,8 @@
 		</p>
 	{/if}
 </div>
+
+{#if !selecting}<BackToTop />{/if}
 
 {#if data.removingSome}
 	{@const r = data.removingSome}

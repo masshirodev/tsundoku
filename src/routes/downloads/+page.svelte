@@ -62,7 +62,7 @@
 <svelte:head><title>Downloads · tsundoku</title></svelte:head>
 
 <div class="downloads">
-	<TopBar sticky label="Downloads">
+	<TopBar label="Downloads">
 		{#snippet left()}
 			<a class="cell" href={resolve('/')} aria-label="Back to library" use:backLink>←</a>
 		{/snippet}

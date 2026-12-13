@@ -214,7 +214,7 @@
 <svelte:head><title>add a server · browse · tsundoku</title></svelte:head>
 
 <div class="screen">
-	<TopBar sticky label={m.opds_add_title()}>
+	<TopBar label={m.opds_add_title()}>
 		{#snippet middle()}
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- backHref is resolved where it is built -->
 			<a class="cell back" href={backHref} aria-label={m.opds_back()} use:backLink>←</a>

@@ -240,9 +240,15 @@
 		display: flex;
 		justify-content: space-between;
 		gap: 12px;
-		padding: 16px var(--pad) 8px;
+		padding: 16px var(--pad);
+		border-bottom: var(--hairline);
 		font: 500 13px/1.2 var(--font-mono);
 		letter-spacing: 0.06em;
+	}
+	/* KEPT OFFLINE's name is inside its own row, which has the padding and the line. */
+	.kept .sub {
+		padding: 0;
+		border-bottom: 0;
 	}
 	.sub span:last-child {
 		color: var(--text-2);
@@ -354,13 +360,14 @@
 		gap: 12px;
 		padding: 16px var(--pad);
 		border-bottom: var(--hairline);
-		font: 500 14px var(--font-mono);
-		letter-spacing: 0.04em;
+		font: 500 13px/1.2 var(--font-mono);
+		letter-spacing: 0.06em;
 		color: var(--text-1);
 		text-decoration: none;
 	}
 	.dim {
 		color: var(--text-2);
+		text-align: right;
 	}
 	.rm {
 		padding: var(--pad);

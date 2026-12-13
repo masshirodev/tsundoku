@@ -1,4 +1,5 @@
 <script lang="ts">
+	import BackToTop from '$lib/components/chrome/BackToTop.svelte';
 	import SourceRow from '../browse/SourceRow.svelte';
 	import { ago } from '$lib/library/tracking';
 	import {
@@ -934,6 +935,8 @@
 	onchange={() => invalidateAll()}
 	onhid={keep}
 />
+
+{#if !selecting}<BackToTop />{/if}
 
 <style>
 	/* The pinned bulk bar's two rows, and the failed-save stack it sits on. */

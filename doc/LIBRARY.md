@@ -836,17 +836,19 @@ at the cell's padding (pinned in `tests/tv-library-top.e2e.ts`).
 The bar with the name, `/ search` and SELECT (and the selection bar that
 replaces it) is sticky on every device: it stays at the top while the grid
 scrolls under it, opaque, at z-index 8 (over the tiles, under the bulk bar and
-sheets). `TopBar`'s `sticky` pins it on a phone and a tablet. `TopBar` itself
-lets a desktop's bar go, since its sidebar stays; the library pins its own
-there (`.library > header.bar.sticky`, a desktop-only rule in `+page.svelte`),
-so the other screens that use `TopBar` keep a bar that scrolls away on the
-desktop. The window is what scrolls on every device (the sidebar is pinned
+sheets). That is `TopBar`'s own rule, on
+every screen that uses it: the way back, the search and the actions are in the
+bar. The window is what scrolls on every device (the sidebar is pinned
 beside it, not a scrolling container around it), so nothing above the bar
 defeats `position: sticky`. On a TV the bar is pinned too, and the KIND band
 pins under it once the grid has scrolled up to it: the TV's search is the bar
 at the top.
 
 ### BACK TO TOP
+
+`BackToTop.svelte`, which the other long lists draw as well: BROWSE, a
+source's page, EXTENSIONS, SEARCH, the sources' search, HISTORY, HIGHLIGHTS
+and the import log.
 
 A screen down the grid (`scrollY` past one `innerHeight`), a **BACK TO TOP ↑**
 cell appears in the bottom-right corner: 52px, ruled on its two inner sides,

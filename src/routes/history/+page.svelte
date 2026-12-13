@@ -1,4 +1,5 @@
 <script lang="ts">
+	import BackToTop from '$lib/components/chrome/BackToTop.svelte';
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -236,6 +237,8 @@
 		</div>
 	{/if}
 </div>
+
+<BackToTop />
 
 <style>
 	.history {

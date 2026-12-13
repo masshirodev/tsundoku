@@ -1,4 +1,5 @@
 <script lang="ts">
+	import BackToTop from '$lib/components/chrome/BackToTop.svelte';
 	import { backLink } from '$lib/back';
 	import { engineDownLine } from '$lib/waiting';
 	import EngineStarting from '$lib/components/web/EngineStarting.svelte';
@@ -483,6 +484,8 @@
 {/snippet}
 
 <!-- eslint-enable svelte/no-navigation-without-resolve -->
+
+<BackToTop />
 
 <style>
 	.search {

@@ -23,7 +23,7 @@
 	const page = $derived(resolve('/browse/server/[id]', { id: String(server.id) }));
 </script>
 
-<TopBar sticky label={m.opds_server_bar({ name: server.name })}>
+<TopBar label={m.opds_server_bar({ name: server.name })}>
 	{#snippet middle()}
 		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the caller resolves back -->
 		<a class="cell back" href={back} aria-label={m.opds_back()} use:backLink>←</a>

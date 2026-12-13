@@ -134,7 +134,7 @@
 <svelte:head><title>{title}</title></svelte:head>
 
 <div class="phone-list">
-	<TopBar label={title} inverse={selecting} sticky>
+	<TopBar label={title} inverse={selecting}>
 		{#snippet left()}
 			{#if selecting}
 				<button type="button" class="cell-btn x" aria-label={m.chrome_close()} onclick={endSelect}

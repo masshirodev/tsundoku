@@ -416,6 +416,8 @@
 	/** This browser's storage, by key: what its rows read. */
 	let local = $state<Record<string, Json>>({});
 	let showing = $state<string | null>(null);
+	/** The band's height while another device is shown, which the index and every scroll clear. */
+	let bandH = $state(0);
 	const readAll = () =>
 		Object.fromEntries(
 			DEVICE_KEYS.flatMap((k) => {
@@ -813,6 +815,18 @@
 		replaceState(`${location.pathname}${location.search}#s-${id}`, page.state);
 	}
 
+	// The page scrolls a section or a focused control to the window's top, which
+	// is behind the band while one stays there.
+	$effect(() => {
+		if (!other || !bandH) return;
+		const root = document.documentElement;
+		const was = root.style.scrollPaddingTop;
+		root.style.scrollPaddingTop = `${bandH}px`;
+		return () => {
+			root.style.scrollPaddingTop = was;
+		};
+	});
+
 	const sections = $derived(
 		SECTIONS.filter(
 			(s) => (s.id !== 'browse' || data.browse) && (s.id !== 'phone' || keeping.state !== null)
@@ -992,7 +1006,9 @@
 	{/if}
 
 	{#if other}
-		<div class="topband">
+		<!-- It stays at the window's top: SHOW is pressed far down the page, in
+		     DEVICES, and what it changes is everything above. -->
+		<div class="topband stays" bind:offsetHeight={bandH}>
 			<div class="tb-text">
 				<div class="a">SHOWING THE {kindWord(other.kind)}'S SETTINGS</div>
 				<div class="b">
@@ -1016,7 +1032,7 @@
 
 	<div class="body">
 		{#if wide.current}
-			<nav class="index" aria-label="Sections">
+			<nav class="index" aria-label="Sections" style:top={other ? `${bandH}px` : null}>
 				{#each sections as s (s.id)}
 					{@const n = sectionChanged(s, values)}
 					<a
@@ -2873,6 +2889,11 @@
 		justify-content: center;
 		gap: 4px;
 		padding: 10px var(--pad);
+	}
+	.topband.stays {
+		position: sticky;
+		top: 0;
+		z-index: 8;
 	}
 	.topband .a,
 	.secband .a {

@@ -356,7 +356,25 @@ test('another device’s settings, shown and changed from here', async ({ page }
 	await expect(deskRow).toContainText('1 SETTING CHANGED');
 	await deskRow.getByRole('button', { name: 'SHOW' }).click();
 	await expect(page.locator('.bar .dev')).toHaveText('SHOWING: DESKTOP');
-	await expect(page.locator('.topband')).toContainText("SHOWING THE DESKTOP'S SETTINGS");
+	const band = page.locator('.topband');
+	await expect(band).toContainText("SHOWING THE DESKTOP'S SETTINGS");
+	// Far down the page, where SHOW is, the band is at the window's top, over the rows.
+	const atTop = () =>
+		band.evaluate((e) => {
+			const b = e.getBoundingClientRect();
+			return { top: b.top, over: e.contains(document.elementFromPoint(b.left + 40, b.top + 20)) };
+		});
+	expect(await page.evaluate(() => scrollY)).toBeGreaterThan(500);
+	expect(await atTop()).toEqual({ top: 0, over: true });
+	// A section scrolled to starts under it, not behind it.
+	const clear = await page.evaluate(() => {
+		document.getElementById('s-devices')!.scrollIntoView();
+		return (
+			document.getElementById('s-devices')!.getBoundingClientRect().top -
+			document.querySelector('.topband')!.getBoundingClientRect().bottom
+		);
+	});
+	expect(clear).toBeGreaterThanOrEqual(-1);
 	await expect(row(page, 'FIT').getByRole('button', { name: 'HEIGHT' })).toHaveAttribute(
 		'aria-pressed',
 		'true'

@@ -2,6 +2,7 @@
 	import { backLink } from '$lib/back';
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
 	import { resolve } from '$app/paths';
+	import BackToTop from '$lib/components/chrome/BackToTop.svelte';
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
 	import SourceRow from './SourceRow.svelte';
 	import ConcealBand from './ConcealBand.svelte';
@@ -175,7 +176,7 @@
 	{#if selecting}
 		<SelectBar onshow={() => (showing = true)} />
 	{:else}
-		<TopBar sticky label="BROWSE">
+		<TopBar label="BROWSE">
 			{#snippet middle()}
 				<a class="cell back" href={resolve('/')} aria-label="Back to the library" use:backLink>←</a>
 				<span class="cell title">BROWSE</span>
@@ -366,6 +367,8 @@
 		{/each}
 	{/if}
 </div>
+
+{#if !selecting}<BackToTop />{/if}
 
 {#if selecting}
 	<PressBar />

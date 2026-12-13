@@ -5,9 +5,10 @@
 	/**
 	 * A row of cells split by hairlines: left, a flexible middle, right.
 	 * `inverse` is multi-select mode; `strong` is the full-ink rule under an
-	 * active mode surface such as search. `sticky` keeps it at the top while the
-	 * screen scrolls under it, on a phone and the tablet; on a desktop the
-	 * sidebar already stays.
+	 * active mode surface such as search. It stays at the
+	 * window's top while the screen scrolls under it, on every device: the way
+	 * back, the search and the actions are in it. `sticky` off is for a bar
+	 * that stands above another that stays.
 	 */
 	let {
 		left,
@@ -15,7 +16,7 @@
 		right,
 		inverse = false,
 		strong = false,
-		sticky = false,
+		sticky = true,
 		label
 	}: {
 		left?: Snippet;
@@ -57,12 +58,6 @@
 	}
 	.sticky:not(.inverse) {
 		background: var(--surface-page);
-	}
-	@media (min-width: 1024px) and (pointer: fine) {
-		.sticky {
-			position: relative;
-			z-index: auto;
-		}
 	}
 	.inverse {
 		background: var(--surface-inverse);
