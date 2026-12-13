@@ -197,7 +197,7 @@ off.
 network goes straight to it ([`OFFLINE.md`](OFFLINE.md), "Two questions"): a
 passage is kept at once. A page is not kept in either edition yet, with a network or
 without: its copy needs a part of `sharp` the browser's stand-in hasn't got, and the
-band says `P. 1 NOT KEPT · TSUNDOKU REFUSED IT`. The lines
+band says `P. 1 NOT KEPT · TSUNDOKU REFUSED IT` ([`PARITY.md`](PARITY.md)). The lines
 here that name the workstation say this browser or this device there
 (`src/lib/web/words.ts`), and SAVE CLIP saves the MKV as kept, since no ffmpeg makes
 an MP4.

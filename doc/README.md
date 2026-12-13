@@ -12,6 +12,7 @@ One document per feature, screen or piece of the system. Start with
 - [`SETTINGS.md`](SETTINGS.md): `/settings`, every setting on one page.
 - [`NAVIGATION.md`](NAVIGATION.md): going back returns to the screen as it was left.
 - [`I18N.md`](I18N.md): the app's words in English and Brazilian Portuguese, per device.
+- [`PARITY.md`](PARITY.md): what each edition can do (self-hosted, web, THIS PHONE), feature by feature, and what each still lacks.
 
 ## Features
 

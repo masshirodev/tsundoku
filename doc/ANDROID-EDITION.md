@@ -240,24 +240,22 @@ What the computer's chapters are on the phone is the queue's
 
 ## What waits on Node
 
-The web edition lists what still reaches Node-only code
-([`WEB-EDITION.md`](WEB-EDITION.md), "What the proof found" and "The thin
-path"). The same list applies here. The difference is that the app has a
+What reaches Node-only code waits here as it does in a tab, and what each edition
+lacks is one table: [`PARITY.md`](PARITY.md). The difference is that the app has a
 native side that can stand in for some of it:
 
-- **Novels** read here since c1281: a plugin runs in a worker of the WebView,
-  inside a sandboxed frame with no way onto the network ([`NOVELS.md`](NOVELS.md),
-  "The browser host"), and its requests go through the app's client, which refuses
-  a private address ([`ANDROID.md`](ANDROID.md), "What a novel plugin may reach").
-  Not yet seen on a device.
-- **Anime and video**: an episode plays online since c1282, through the engine's
-  native `/video/` proxy, 2 MB at a time ([`ANIME.md`](ANIME.md), "In a tab and on
-  THIS PHONE"). Not yet seen on a device. What needs ffmpeg waits: downloads, clips,
-  fingerprints, and frames as pictures.
-- **OCR** (`scripts/ocr.ts`, a child process).
+- **Novels**: a plugin runs in a worker of the WebView, inside a sandboxed frame with
+  no way onto the network ([`NOVELS.md`](NOVELS.md), "The browser host"), and its
+  requests go through the app's client, which refuses a private address
+  ([`ANDROID.md`](ANDROID.md), "What a novel plugin may reach").
+- **Anime and video**: an episode plays through the engine's native `/video/` proxy,
+  2 MB at a time ([`ANIME.md`](ANIME.md), "In a tab and on THIS PHONE").
+- **A chapter's files** are the app's to fetch and keep ([`OFFLINE.md`](OFFLINE.md),
+  "Downloaded on this phone").
+- **A file of the reader's own** can't be opened yet: the app gives its WebView no file
+  picker (`onShowFileChooser`), so IMPORT A BACKUP and OPEN A FOLDER do nothing.
 
-Manga, novels and episodes are all there, online; manga downloads too. What is
-missing says so politely, the way the web edition does (c1151).
+None of the four has been seen on a device.
 
 ## The TV
 

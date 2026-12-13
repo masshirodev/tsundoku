@@ -1334,17 +1334,12 @@ Found and handled in the proof:
 4. **The relay's own files are static.** `/boot.js` handed to the page it is
    meant to start would wait for ever.
 
-Open, each for the card that needs it:
+What is still open is in [`PARITY.md`](PARITY.md), feature by feature. Two facts
+under it:
 
-- **Images.** Thumbnails, duplicate detection's grey pixels and a picture's
-  statistics come from `OffscreenCanvas` (`web/sharp.js`); what else sharp does
-  (crop borders, a highlight's copy of the page) still throws.
 - **Processes.** `child_process` (ffmpeg, OCR, starting the engine) has no
   browser equivalent; the engine and the novel plugins run in the tab
-  ([`NOVELS.md`](NOVELS.md), "The browser host"), and the rest are later
-  decisions.
-- **Background jobs** started by `init` in `hooks.server.ts` (the relations and
-  TMDB fills) run in the tab and need the network above.
+  ([`NOVELS.md`](NOVELS.md), "The browser host").
 - **No server-rendered HTML.** Every page is the shell, then its data. Layout
   is CSS media queries, so the first paint is still right for the device.
 
@@ -1360,25 +1355,8 @@ keep the library (Firefox by the `Keep-Ask` band, Chrome and Edge silently;
 `src/lib/components/web/KeepAsk.svelte`). `web/tests/read.e2e.ts` walks the
 whole of it in both browsers against a made-up site ("Testing").
 
-What the web build does not do yet, each with its card:
-
-- **Novels and episodes are not kept offline**; a manga's chapters are, and read
-  with the network off ([`DOWNLOADS.md`](DOWNLOADS.md), "In a tab"). Nothing is
-  downloaded into the reader's own folder. A Mihon backup is
-  imported ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "In the web edition"), a
-  folder of the reader's own is read ([`WEB-FOLDER.md`](WEB-FOLDER.md)), and so
-  are the reader's Google Drive, Dropbox and OneDrive
-  ([`WEB-CLOUD.md`](WEB-CLOUD.md)).
-- **What needs ffmpeg**: an episode plays from its source, but fingerprints, frames
-  as pictures and clips are the self-hosted app's ([`ANIME.md`](ANIME.md), "In a
-  tab and on THIS PHONE").
-- **Speed.** About 5 s of Java for each page of a site an extension parses
-  ("Measuring"); covers and pages one at a time through the engine (c1139).
-- **Before the first deploy:** the fetcher's options page, where the reader
-  allows hosts on their own network (c1156). What the fetcher may reach there
-  ("The reader's own network", c1140), the "Built with CheerpJ" credit (c1135)
-  and a new build under an open tab ("A new build", c1138) are settled.
-- **Accounts and sync:** the library lives in one browser only.
+**What the web build does not do yet is [`PARITY.md`](PARITY.md)'s table**, one row a
+feature, each gap with its reason and its card.
 
 ## Measuring
 
