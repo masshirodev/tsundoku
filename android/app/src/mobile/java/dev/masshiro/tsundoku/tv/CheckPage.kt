@@ -95,7 +95,7 @@ private class CheckPage(
 	private val began = SystemClock.elapsedRealtime()
 
 	/** The status the main page last came with, 200 until an error is said; and whether it is drawn. */
-	@Volatile private var code = 200
+	private var code = 200
 	private var drawn = false
 
 	private val jar by lazy { checkCookies() }
@@ -203,8 +203,11 @@ private class CheckPage(
 	}
 
 	override fun asking() {
-		code = 200
-		main.post { drawn = false }
+		// Together, where [look] reads them: the new status with the old page drawn would be a pass.
+		main.post {
+			code = 200
+			drawn = false
+		}
 	}
 
 	override fun refused(code: Int) {
