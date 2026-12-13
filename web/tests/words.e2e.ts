@@ -144,6 +144,8 @@ async function read(page: Page) {
 const aWord = (page: Page) =>
 	page.evaluate(() => {
 		for (const p of document.querySelectorAll<HTMLElement>('.blocks p')) {
+			// Never beside a passage already kept: pressed before the page turned, it would join it.
+			if (p.querySelector('.mk')) continue;
 			const text = p.firstChild;
 			if (text?.nodeType !== Node.TEXT_NODE) continue;
 			const m = /^.{8,30}?\b([a-z]{5,})\b/.exec(text.textContent ?? '');
@@ -166,10 +168,17 @@ async function selectAWord(page: Page): Promise<string> {
 		if (!at) await page.keyboard.press('PageDown');
 		expect(at).not.toBeNull();
 	}).toPass({ timeout: 30_000 });
-	await page.mouse.move(at!.x, at!.y);
-	await page.mouse.down();
-	await expect(page.locator('.sel').first()).toBeVisible();
-	await page.mouse.up();
+	// Pressed again where a busy browser laid the page out afresh under the first press.
+	await expect(async () => {
+		at = (await aWord(page)) ?? at;
+		await page.mouse.move(at!.x, at!.y);
+		await page.mouse.down();
+		try {
+			await expect(page.locator('.sel').first()).toBeVisible({ timeout: 3_000 });
+		} finally {
+			await page.mouse.up();
+		}
+	}).toPass({ timeout: 30_000 });
 	await expect(page.getByRole('toolbar', { name: 'Selection' })).toBeVisible();
 	return at!.word;
 }
@@ -378,8 +387,11 @@ test('the network off: a passage is kept at once, one that waited goes by itself
 	// A new one is kept at once: in the library, never on the list that waits.
 	await page.keyboard.press('PageDown');
 	await selectAWord(page);
+	// The page after this one can be the next chapter's: counted where the word is.
+	const here = entryOf(page);
+	const had = await keptQuotes(page, here);
 	await onTheBar(page, 'HIGHLIGHT').click();
-	await expect.poll(() => keptQuotes(page, entry)).toBe(2);
+	await expect.poll(() => keptQuotes(page, here), { timeout: 30_000 }).toBe(had + 1);
 	expect(await waiting(page)).toBe(1);
 	await saysNoWorkstation(page, 'the reader');
 
