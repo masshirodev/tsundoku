@@ -1225,6 +1225,51 @@ owns which fact). In the app:
 - **THIS PHONE's row in SERVERS** counts the files: the page says what its own
   storage holds, and the app adds them.
 
+### Saving a file
+
+SAVE THIS LIBRARY on THIS PHONE ([`LIBRARY-FILE.md`](LIBRARY-FILE.md), "Each
+edition's way out") goes through `LibrarySave.kt`, because the app's WebView has
+no download listener: a blob's link does nothing there, without a word. More calls
+on `tsundokuNative`, so LOCAL's alone, answered on one thread of their own in the
+order they come:
+
+| Call         | Takes                             | Answers                                                                                           |
+| ------------ | --------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `save-about` |                                   | `{model, free}`: `Build.MODEL`, and the bytes free where the cache is                             |
+| `save-begin` |                                   | `OK`, then the save's id on a line of its own                                                     |
+| `save-piece` | id, its number from 0, the base64 | `OK`, `FULL`, `ERR …`                                                                             |
+| `save-done`  | id, how many pieces there were    | `OK`, `ERR …`                                                                                     |
+| `save-sheet` | id, the name                      | `SAVED`, a line with `downloads` or nothing, the name it got; `CLOSED`; `FULL`; `NOBODY`; `ERR …` |
+| `save-drop`  | id                                | `OK`                                                                                              |
+
+- The pieces make one file under the cache's `library-save/`. One missing, repeated
+  or of another save ends it. The file goes after every ending, and whatever a
+  killed app left goes when the activity starts.
+- **`ACTION_CREATE_DOCUMENT`, not a share**: a share doesn't say whether anything
+  was kept. It is registered from `LocalHost`, through the activity's
+  `activityResultRegistry`, and nothing begins while the sheet is open.
+- **The document may be a file that was there already.** A tap on one in the sheet,
+  confirmed, hands back the earlier file, which may be somebody's only copy. So it is
+  opened with `wt`: plain `w` doesn't truncate, and a shorter file over a longer one
+  would keep the old one's end, which no tsundoku opens. A provider that refuses `wt`
+  is a failure; it is not asked again without the `t`.
+- **`SAVED` is said once the sizes agree**: the open file's own length (`fstat`)
+  against the cache's, or for a provider that hands out a pipe, the size it gives,
+  asked for up to three seconds. Another size is a failure. One nobody gives, as a
+  cloud's may be, is believed.
+- **A copy that fails takes its document away again**, once it was opened: what was
+  there is cut by then. When the provider won't, `FULL` and `ERR` have a second line,
+  `left`, and the page says part of the file may be there. One that could not be
+  opened is as it was, and stays unless it is empty.
+- **If Android ended the app behind its own sheet**, nothing is saved, and at the
+  return the document is taken away only when its size is known to be 0. With bytes
+  in it, or no size given, it may be the earlier file the person chose, and stays.
+- `downloads` is said for Android's own Downloads provider only. Another place may
+  be a cloud's, and is not named.
+
+A computer's page inside the app has no such door, so SAVE there is a row with
+nothing to press.
+
 ### A site's browser check
 
 Some sites answer a stranger with a Cloudflare check. A computer's engine passes
@@ -2027,13 +2072,39 @@ console of an attached `chrome://inspect`, on THIS PHONE's own page:
 
 ### Saving the library
 
-`web/tests/library-file.e2e.ts` saves THIS PHONE's library with the app stood in
-for, in desktop Chromium. On a phone, with a library of its own and one
-highlight with a picture, ask `POST /api/library-file` from the console of an
-attached `chrome://inspect` and read how long it takes and how many bytes come;
-then with `{"password": "…"}`, since a phone derives the key more slowly than a
-computer (140 ms there). The WebView must have `CompressionStream` with
-`deflate-raw` (Chromium 103).
+Nobody has seen Android's sheet here: the JVM's tests stop before it and the
+browser's answer for it. On a phone with the mobile APK, in THIS PHONE, with a
+library of some series and one highlight with a picture:
+
+1. SETTINGS › 05 — LIBRARY: SAVE says NEVER SAVED with a size, and that
+   uninstalling the app deletes the library. SAVE TO A FILE →: the file's name has
+   the phone's model (`tsundoku-pixel-8-…`).
+2. SAVE →, and Android's sheet opens with that name filled in. Save it to
+   Downloads. The screen says Saved, TO DOWNLOADS, and the file is in the Files
+   app at the size the screen says. SETTINGS names it.
+3. Save again to the same folder, keeping the name: the screen says the name
+   Android gave it, with ` (1)`.
+4. SAVE →, then close the sheet with BACK: ANDROID'S SHEET WAS CLOSED, and no file
+   anywhere. SAVE AGAIN → opens it anew.
+5. Save to Drive: Saved, with no place named, and the file in Drive once it has
+   uploaded.
+6. With the disk nearly full (a video of most of what is left), pictures start off
+   with NO ROOM HERE. Switch them on and save: THERE IS NO ROOM FOR THE FILE, and
+   nothing left in the folder chosen.
+7. With "Don't keep activities" on in the developer options, open the sheet, save:
+   nothing says Saved, and no empty file is left behind.
+8. `adb shell run-as dev.masshiro.tsundoku.app.spike ls cache/library-save` (the
+   debug build) is empty after each.
+9. With a password: how long until the first bytes, since a phone derives the key
+   more slowly than a computer (140 ms there).
+10. A computer's library in the same app: SETTINGS › 05's SAVE row has no button.
+11. Save with pictures. Save again without them, tap the first file in the sheet and
+    confirm replacing it: the screen says Saved, and the size in Files is the second
+    file's, not the first's. The same on Drive.
+12. With "Don't keep activities" on, replace an existing file the same way: the old
+    one is still there at its old size, and nothing says Saved.
+
+The WebView must have `CompressionStream` with `deflate-raw` (Chromium 103).
 
 ### KEEP ON PHONE
 

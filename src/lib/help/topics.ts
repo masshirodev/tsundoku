@@ -231,6 +231,18 @@ export function topics(): HelpTopic[] {
 						[m.help_backups_folder_not_yet(), m.help_backups_folder_not_yet_what()]
 					],
 					paras: [m.help_backups_folder_para({ more: m.name_more() })]
+				},
+				{
+					// The one part of HELP that says series can be hidden, for every
+					// reader alike (doc/HELP.md, "The one part that says hidden").
+					id: 'library-file',
+					title: m.help_backups_file_title(),
+					link: { label: `${settings} →`, href: '/settings?section=library' },
+					paras: [
+						m.help_backups_file_para_1(),
+						m.help_backups_file_para_2(),
+						m.help_backups_file_para_3()
+					]
 				}
 			]
 		},

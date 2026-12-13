@@ -9,7 +9,11 @@ database ([`BACKUPS.md`](BACKUPS.md) is that), and not Mihon's backup.
   (`container.ts`), packing (`pieces.ts`), the records (`records.ts`,
   `tables.ts`, `settings.ts`), the checks (`check.ts`) and the reader
   (`read.ts`). No database and no `fs`.
-- `src/lib/server/library-file/`: the half that reads a database and fills one.
+- `src/lib/server/library-file/`: the half that reads a database and fills one,
+  and what a save is while it is made (`saves.ts`), what is remembered of the
+  last (`record.ts`) and what the screens are told (`view.ts`).
+- `src/lib/components/library-file/`: SAVE's screen parts, its state
+  (`saving.svelte.ts`) and the ways out (`out.ts`).
 
 Both use only what Node and every browser have built in
 (`CompressionStream`, `crypto.subtle`, `ReadableStream`), so nothing of it is
@@ -199,6 +203,164 @@ The script makes the library, then times `saveLibrary`, `checked()` and
 `node --expose-gc --experimental-strip-types`. A phone and a tab were not
 measured at that size.
 
+## The rows
+
+SETTINGS › 05 — LIBRARY (handoff `library-backup`, boards C1, C1b, C3, P1, T3):
+
+- **SAVE**: `LAST SAVED 3 DEC, 22:10 · 6,849 SERIES · <the file's name>`, or
+  `NEVER SAVED · 212 SERIES · ABOUT 180 KB, OR 340 MB WITH …`, then SAVE TO A
+  FILE →, what is worth knowing first (where the file goes; on THIS PHONE that
+  uninstalling the app deletes the library), the rule, and HOW ?, which opens
+  HELP's part on it. In the web edition it stands under KEPT and CLEARED BY.
+- **NIGHTLY COPY**, on a self-hosted computer with a copy
+  ([`BACKUPS.md`](BACKUPS.md), "In SETTINGS").
+- **A TV** says _From the computer or a phone_, with nothing to press. So does
+  **a computer's page inside the phone app**: its WebView saves no download, and
+  the app's own door is THIS PHONE's alone. `saverOf` (`view.ts`) tells them by
+  the user agent, for the rows and the screen.
+
+## The screen
+
+`/settings/save`. Its states are one page's, so ← and the browser's back leave
+it whole: before, making, Android's sheet, saved, not saved.
+
+- **Every number is of the file the choices make.** With reveal off the server
+  counts only what shows and sends nothing else: a count no page draws would
+  still be in the page's data. With reveal on and hidden series there, it sends
+  both, and PUT THEM IN, HIDDEN or LEAVE THEM OUT picks which the screen reads.
+- **With reveal off nothing on it changes with whether there are any.** The rule,
+  A FILE HOLDS THE LIBRARY AS THIS SCREEN SHOWS IT, is on every one.
+- **Reveal can run out while a file is made.** The numbers of a file with hidden
+  series in it are then no longer drawn.
+- **The password** is asked twice, goes in the request's body, and is kept
+  nowhere after: SAVE AGAIN asks for it anew. Empty, it leaves SAVE off.
+- **A state's title takes the focus, not its first button**: a held Enter would
+  press that too. `role="status"` says the state aloud.
+- **How big it will be** (`estimate.ts`) is a guess from the counts, said to two
+  figures: 250 bytes a series, 21 an entry, 19 a reading, 300 a highlight, and
+  the pictures as they are. Fitted to files written with 1 to 7,000 series; the
+  spec writes three again and holds it within a half of each.
+- **No time is said beforehand**: it differs several times over between a
+  computer, a tab and a phone, and none but the computer was measured. While it
+  is made, what is left is told from the share done, after three seconds.
+
+### Following a save
+
+The page sees bytes. How many series are in them, and that CANCEL really ended
+the work, are the server's to say, so the page sends a random id with the save
+(`follow`) and `/api/library-file/<id>` answers about it:
+
+| Request            | Does                                                                                                       |
+| ------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `GET ?got=<bytes>` | how far it is: the state, series, bytes, and pictures that were gone. 404 for one it can't say anything of |
+| `DELETE`           | stops it. Always 204                                                                                       |
+| `POST`             | `{ name, bytes }`: the file is really saved; writes what SETTINGS says. Always 204                         |
+
+- **DELETE is needed.** In a tab, letting a `fetch` go closes a port and never
+  reaches the server's worker, which would make the file to its end.
+- **Between a tab and its server nothing holds a stream back**, so there the
+  server makes 8 MB past what the page says it has (`got`) and waits. A phone's
+  page, which passes the file on slowly, never holds more than that, and a file
+  for a page that is gone stops there.
+- **A save with hidden series in it answers nothing to a request without reveal**:
+  the GET is an unknown id's 404, and the other two say the same to anybody.
+- Eight at once, in memory. One no page asks after for five minutes gives way; one
+  that was made is known for a day, since Android's sheet can stay open that long.
+- **If the last POST is lost** (a takeover, a restart) the file still exists: the
+  screen says saved, and the row keeps its old line.
+
+### What is remembered
+
+One key of `settings`, `library_file_saved`: when, the name, the bytes, how many
+series that show went in, how many hidden, and whether hidden ones were left out.
+Only `lastSaved` (`record.ts`) reads it for a page. `· 3 HIDDEN IN IT` and
+`· HIDDEN LEFT OUT` are in its answer with reveal on alone; a file saved with
+reveal off while there were hidden series left them out too, and says so there.
+The size is never said: it would be of a library the screen doesn't show.
+
+### Each edition's way out
+
+**A browser**, the web edition's tab or one on a computer's app, gathers the file
+as a `Response`'s blob, which it may keep on its own disk, and hands it to its
+downloads (`saveBlob`,
+`src/lib/web/download.ts`).
+
+**Nobody is told when the browser's own save fails.** A full Downloads folder, or
+Cancel in the browser's dialog, reaches no page: the screen says Saved. What a
+page can know is that the browser had no room to gather the file in, and only
+then does it say THIS BROWSER HAS NO ROOM FOR THE FILE.
+
+**THIS PHONE** has no download listener, so a blob's link does nothing there. The
+page sends the file to the app a piece at a time, in base64, waiting for each
+answer ([`ANDROID.md`](ANDROID.md), "Saving a file"), and the app asks Android
+where it goes. Saved, closed, no room, nobody to ask and failed are each an
+answer. TO DOWNLOADS is said only when the place is Android's own Downloads. The
+file is named for the phone's model, which the page passes on; the route takes it
+from THIS PHONE alone.
+
+**Where the room is known first** (the browser's answer for the site, or the
+app's for the phone, which needs the file's size twice while it copies) pictures
+start off when they don't fit: `NO ROOM HERE FOR 340 MB · 120 MB FREE`.
+
+#### Measured in a browser
+
+On the workstation (Ryzen 5 5600X, load average 20 to 30, so the times are high),
+headless Chromium and Firefox as Playwright ships them, from the press to the whole
+file on disk. Memory is the browser's processes together (PSS, read every 150 ms):
+at rest on the screen, then the most it reached.
+
+| Build                      | Browser  | File     | Time | At rest | Most     |
+| -------------------------- | -------- | -------- | ---- | ------- | -------- |
+| self-hosted, the real file | Chromium | 340 MB   | 33 s | 299 MB  | 692 MB   |
+| self-hosted, the real file | Firefox  | 340 MB   | 56 s | 556 MB  | 1,343 MB |
+| web, the page's half       | Chromium | 340 MB   | 11 s | 398 MB  | 793 MB   |
+| web, the page's half       | Firefox  | 340 MB   | 20 s | 524 MB  | 692 MB   |
+| web, the page's half       | Chromium | 1,000 MB | 48 s | 399 MB  | 1,480 MB |
+| web, the page's half       | Firefox  | 1,000 MB | 57 s | 526 MB  | 1,096 MB |
+
+A file of 1 GB goes through both, so none is refused for its size. Pieces held by
+the page until the end took Firefox to 2,086 MB for the first 340.
+
+"The page's half" was given a stream made in the page in place of the server's
+answer: no library of that size was ever made in a tab, where the worker that makes
+the file is the rest of the cost. The largest a tab’s own server made whole here is 11 MB
+(`web/tests/library-save.e2e.ts`). No
+phone was measured.
+
+## The reminder
+
+Where one press can lose the whole library, a browser's and THIS PHONE's, a row in
+the sidebar's foot says so: **SAVE THIS LIBRARY** over `NEVER SAVED · 212 SERIES, 14
+DAYS` or `LAST SAVED 3 OCT · 1,204 READS SINCE`, above IMPORT LOG, and first in MORE
+on a phone or a tablet (boards C8, C8b, P4). It is a link to the screen with ✕
+beside it, two focus stops. Never a band, a sheet or accent. `reminder()`
+(`src/lib/library-file/reminder.ts`) is the whole rule, with the clock given:
+
+| Rule          |                                                                                                |
+| ------------- | ---------------------------------------------------------------------------------------------- |
+| It shows      | never saved, from 20 series or 7 days; or the last file is 30 days old and 500 were read since |
+| It goes       | once saved; with ✕, for 30 days; with STOP REMINDING in SETTINGS' SAVE row, for good           |
+| It comes back | REMIND ME, in STOP's place; at once, if it is due, whatever ✕ said                             |
+| Never         | on a self-hosted computer, on a TV, or for a library with no series that shows                 |
+
+- **Every count is of what shows with reveal off, whatever reveal is**, so it is the
+  same row with the same words either way.
+- **The library's age** is that of its oldest series by `indexed_at`, written when a
+  series is first stored and never again. `added_at` is the source's date and
+  `arrived_at` moves with each chapter.
+- **A read** is a chapter or an episode with a `finish` or a `mark_read` after the
+  last file, once however often. An import writes the dates it was given, so what was
+  read before doesn't count.
+- ✕ and STOP are the library's, one key of `settings` (`library_file_reminder`).
+  Saving clears ✕ and leaves STOP. STOP REMINDING is drawn while the library was
+  never saved or the reminder is due; just saved, there is nothing to stop.
+- **Every screen's load asks it**, so nothing is counted that the answer doesn't hang
+  on, and nothing at all on a computer's. At 7,000 series with 24,500 read since the
+  last file: 24 ms.
+
+In the web edition SETTINGS' CLEARED BY ends with `NEVER SAVED TO A FILE` or `SAVED 3
+DEC`. On THIS PHONE that row and KEPT still speak of a browser ([`PARITY.md`](PARITY.md)).
+
 ## Opening
 
 Nothing in the app reads a file yet: there is no route that takes one.
@@ -242,7 +404,8 @@ except a scheme a browser runs.
 
 `POST /api/library-file` (`src/routes/api/library-file/+server.ts`), a JSON body
 with everything optional: `pictures` (on unless `false`), `hidden` (`true` puts
-hidden series in, and only while reveal is on) and `password`. It answers the
+hidden series in, and only while reveal is on), `password`, `follow` (above) and
+`model` (a phone's, for the name; read on THIS PHONE alone). It answers the
 file as a stream, with `cache-control: no-store` and no count in any header.
 
 - **A POST, though nothing is written**: a password in an address is kept in
@@ -254,8 +417,9 @@ file as a stream, with `cache-control: no-store` and no count in any header.
 
 **The file's name** is `tsundoku-<install>-<day>.tsundoku`: never a title, a
 count, or whether anything in it is hidden. The install is the computer's name,
-`web-firefox` or `web-chrome` in a tab, and `phone` in the phone app, whose
-server isn't told the phone's model.
+`web-firefox` or `web-chrome` in a tab, and the phone's model on THIS PHONE
+(`phone` when the app doesn't say). `fileName` (`src/lib/library-file/name.ts`)
+is the page's too, which shows the name before there is a file.
 
 ## The three editions
 
@@ -303,6 +467,17 @@ its size isn't in it.
 - `tests/web/library-file.spec.ts`: both halves over the web edition's
   stand-ins, against Node's bytes.
 - `tests/library-file-flow.e2e.ts`: the route on the built self-hosted app.
+- `tests/library-save-db.spec.ts`: following a save, what is remembered, the
+  rows, the estimate; and that with reveal off every answer is the same for a
+  library with hidden series and one without.
+- `tests/library-save-flow.e2e.ts`: the screen on the self-hosted app, to a file
+  on disk, at each drawn width in both themes, and the same comparison drawn.
+- `web/tests/library-save.e2e.ts`: a tab's download, CANCEL ending the worker's
+  work, a takeover, and THIS PHONE with the app stood in for.
+- `tests/library-reminder.spec.ts`: the reminder's rules, each at its edge and one
+  past it, and its facts of a library with hidden series.
+- `web/tests/library-reminder.e2e.ts`: its row at each width, ✕, STOP and back.
+- `LibrarySaveTest.kt`: the app's half, but for the sheet, which is a person's.
 - `web/tests/library-file.e2e.ts`: a library made in a tab and read by Node, the
   reader in a worker of Chromium and Firefox given Node's file, and the same
   save on THIS PHONE with the app stood in for.

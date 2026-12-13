@@ -76,6 +76,11 @@ describe('the catalogue', () => {
 			expect(used.has(id as ValueId) || shown.has(id)).toBe(true);
 	});
 
+	it('SAVE comes before the import in 05, and its words find the section', () => {
+		const rows = SECTIONS.find((s) => s.id === 'library')!.rows.map((r) => r.id);
+		expect(rows).toEqual(['books-open-in', 'save', 'import']);
+		for (const word of ['save', 'file', 'backup']) expect(sectionFor(word), word).toBe('library');
+	});
 	it('keeps the library’s keys apart from the device’s', () => {
 		expect(LIBRARY_KEYS).toContain('anime_download_audio');
 		expect(LIBRARY_KEYS).not.toContain('tsundoku.reader.fit');

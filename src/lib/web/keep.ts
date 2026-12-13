@@ -41,11 +41,12 @@ export type KeepLines = {
 
 /**
  * @param device how SETTINGS names this device, `THIS TABLET`
+ * @param saved whether the library was ever saved to a file, in words: CLEARED BY's end
  */
-export function keepLines(s: KeepState, device: string): KeepLines {
+export function keepLines(s: KeepState, device: string, saved: string): KeepLines {
 	const where = `In this browser, on ${device.toLowerCase()}`;
 	const who = s.browser ?? 'THE BROWSER';
-	const noCopy = 'NOTHING IS UPLOADED · NO OTHER COPY';
+	const noCopy = `NOTHING IS UPLOADED · NO OTHER COPY · ${saved}`;
 	if (s.persisted)
 		return {
 			band: null,

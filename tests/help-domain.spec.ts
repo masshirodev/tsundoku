@@ -11,6 +11,17 @@ afterEach(() => overwriteGetLocale(() => 'en'));
 /** Words that would point at hidden series or the way to show them, in either language. */
 const HIDDEN = /\bhidden\b|\breveal\b|\/reveal|\bhide\b|ocult|escondid|esconder|revel/;
 
+/**
+ * The one part that may say it (doc/HELP.md, "The one part that says hidden"),
+ * taken out by its id: everything else, its own topic's title, meta line and In
+ * short with it, keeps the rule.
+ */
+const SAYS_HIDDEN = 'library-file';
+const theRest = () =>
+	JSON.stringify(
+		topics().map((t) => ({ ...t, parts: t.parts.filter((p) => p.id !== SAYS_HIDDEN) }))
+	).toLowerCase();
+
 describe('the topics', () => {
 	it('seven, numbered in order, each with an In short of three lines at most', () => {
 		const TOPICS = topics();
@@ -22,9 +33,21 @@ describe('the topics', () => {
 		}
 	});
 	it('name no repository, and never hidden series or reveal', () => {
-		const all = JSON.stringify(topics()).toLowerCase();
-		expect(all).not.toMatch(/https?:\/\//);
-		expect(all).not.toMatch(HIDDEN);
+		expect(JSON.stringify(topics())).not.toMatch(/https?:\/\//);
+		expect(theRest()).not.toMatch(HIDDEN);
+	});
+	it('one part alone says a file leaves hidden series out, and never how to show them', () => {
+		for (const locale of ['en', 'pt-BR'] as const) {
+			overwriteGetLocale(() => locale);
+			const says = topics().flatMap((t) =>
+				t.parts
+					.filter((p) => HIDDEN.test(JSON.stringify(p).toLowerCase()))
+					.map((p) => [t.slug, p.id])
+			);
+			expect(says, locale).toEqual([['backups', SAYS_HIDDEN]]);
+			const part = topicBySlug('backups')!.parts.find((p) => p.id === SAYS_HIDDEN)!;
+			expect(JSON.stringify(part.paras).toLowerCase(), locale).not.toMatch(/reveal|revel|\/\w/);
+		}
 	});
 	it("03 points at FIRST READ's steps, apart from its In short", () => {
 		expect(topicBySlug('downloading')!.pointer).toEqual({
@@ -91,9 +114,8 @@ describe('in Portuguese', () => {
 	});
 	it('never mention hidden series or how to show them either', () => {
 		overwriteGetLocale(() => 'pt-BR');
-		const all = JSON.stringify(topics()).toLowerCase();
-		expect(all).not.toMatch(/https?:\/\//);
-		expect(all).not.toMatch(HIDDEN);
+		expect(JSON.stringify(topics())).not.toMatch(/https?:\/\//);
+		expect(theRest()).not.toMatch(HIDDEN);
 	});
 });
 

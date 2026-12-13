@@ -21,7 +21,7 @@ has.
 | 03  | Finding and downloading | `downloading` | extensions and repositories (both ways in: BROWSE and SETTINGS › 07), online, add/download/follow, the queue; points at GET STARTED's 05–07 |
 | 04  | Your phone              | `phone`       | Wi-Fi with a code (and a firewall that keeps the phone out), Tailscale (`#tailscale`, the README's four steps)                              |
 | 05  | Updates                 | `updates`     | where it shows, unzipped                                                                                                                    |
-| 06  | Backups and importing   | `backups`     | the library folder                                                                                                                          |
+| 06  | Backups and importing   | `backups`     | the library folder; a library file (`#library-file`)                                                                                        |
 | 07  | When something breaks   | `report`      | SAVE A REPORT                                                                                                                               |
 
 **Words to keep true.** They describe the app: when a screen's word changes,
@@ -32,7 +32,17 @@ after it asks, reads the folder again, and that `/scan` in search does too
 first"). `tests/help-domain.spec.ts` checks the shape (seven, three lines at
 most, unique anchors), that SETTINGS can open every `?section=` a topic links
 to, that no address is named, and that nothing mentions series kept private
-or the way to show them: help keeps that secret as the rest of the app does.
+or the way to show them, but for one part: help keeps that secret as the rest of
+the app does.
+
+### The one part that says hidden
+
+`backups#library-file` says that a file holds hidden series only if they were
+shown when it was saved. Everybody reads the same words, whatever their library
+has, so they tell nothing of it; and without them a library saved to a file would
+lose its hidden series with no warning anywhere. The spec exempts that part by its
+id, alone: the topic's title, its meta line and its IN SHORT keep the rule, and
+the part never names the command that shows them.
 
 ## Where it lives
 
@@ -58,7 +68,8 @@ or the way to show them: help keeps that secret as the rest of the app does.
 A 20 px square after a label (`src/lib/components/help/HelpMark.svelte`). The
 whole label cell is the button, so the target is the cell, not the square;
 pressed or open, the cell inverts. Where the word fills a narrow cell the mark
-wraps under it. It sits on six rows:
+wraps under it. It sits on six rows, and HOW ? on SETTINGS' SAVE row and the SAVE screen opens 06,
+at a library file:
 
 | Where                                | Opens                              |
 | ------------------------------------ | ---------------------------------- |

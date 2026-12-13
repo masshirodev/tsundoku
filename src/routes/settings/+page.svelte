@@ -84,6 +84,9 @@
 	import type { WebViewView } from '$lib/server/engine/webview';
 	import RemoveFolderSheet from '$lib/components/web/RemoveFolderSheet.svelte';
 	import ServerRows from './ServerRows.svelte';
+	import NightlyRow from './NightlyRow.svelte';
+	import SaveRow from './SaveRow.svelte';
+	import { when as savedWhen } from '$lib/components/library-file/words';
 	import NotReadSheet from '$lib/components/web/NotReadSheet.svelte';
 	import OpenFolder from '$lib/components/web/OpenFolder.svelte';
 	import CloudStart from '$lib/components/web/CloudStart.svelte';
@@ -473,7 +476,17 @@
 	 * library is a file on the computer, so none of this is drawn there.
 	 */
 	let keep = $state<KeepState | null>(null);
-	const storeLines = $derived(keep ? keepLines(keep, devName) : null);
+	const storeLines = $derived(
+		keep
+			? keepLines(
+					keep,
+					devName,
+					data.save.last
+						? m.keep_saved({ when: savedWhen(data.save.last.at) })
+						: m.keep_never_saved()
+				)
+			: null
+	);
 	if (__WEB_EDITION__) onMount(() => void readKeep().then((k) => (keep = k)));
 	async function askAgain() {
 		keep = await askToKeep();
@@ -1105,19 +1118,32 @@
 					{/if}
 					<div class="rows">
 						{#each s.rows as row (row.id)}
-							{#if row.control.type === 'account'}
+							<!-- The web edition says who can clear the library right above the row that saves it. -->
+							{#if row.id === 'save' && storeLines}{@render keptRows(storeLines)}{/if}
+							{#if row.id === 'save'}
+								<SaveRow
+									row={data.save}
+									edition={data.edition}
+									reminding={data.reminding}
+									dim={off}
+									how={helpAt?.part === 'library-file'}
+									onhow={() => (helpAt = { topic: 'backups', part: 'library-file' })}
+								/>
+							{:else if row.control.type === 'account'}
 								{@render account(row)}
 							{:else if s.id === 'browse'}
 								{@render browseRow(row)}
 							{:else}
 								{@render settingRow(row)}
 							{/if}
+							{#if row.id === 'import' && data.nightly}
+								<NightlyRow copy={data.nightly} />
+							{/if}
 							{#if band && band.at === row.id}
 								{@render resetBand()}
 							{/if}
 						{/each}
 						{#if s.id === 'library'}
-							{#if storeLines}{@render keptRows(storeLines)}{/if}
 							{#if __WEB_EDITION__ && picked?.present}{@render folderRows(
 									picked
 								)}{:else if __WEB_EDITION__ && picked}{@render noFolderRow()}{/if}

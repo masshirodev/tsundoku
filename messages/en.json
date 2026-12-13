@@ -548,10 +548,10 @@
 	"help_updates_unzipped_title": "UNZIPPED, NOT INSTALLED",
 	"help_updates_unzipped_para": "Where UPDATE isn't offered (Linux, or Windows from the zip), DOWNLOAD fetches the new version. Unpack it beside this one and start tsundoku from the new folder; delete the old folder once the new one runs.",
 	"help_backups_title": "Backups and importing",
-	"help_backups_meta": "A MIHON BACKUP · THE LIBRARY FOLDER",
+	"help_backups_meta": "A MIHON BACKUP · THE LIBRARY FOLDER · A LIBRARY FILE",
 	"help_backups_short_1": "Your own files go in the library folder: a Mihon backup under Mihon/autobackup, EPUBs anywhere.",
 	"help_backups_short_2": "RESCAN reads the folder again; new series appear as they are found.",
-	"help_backups_short_3": "Your library and its reading are kept in the data folder, beside tsundoku.",
+	"help_backups_short_3": "Your library and its reading are kept in the data folder, beside tsundoku. SETTINGS › 05 saves them to one file.",
 	"help_backups_folder_title": "THE LIBRARY FOLDER",
 	"help_backups_folder_mihon_what": "A backup (.tachibk) under Mihon/autobackup: the series, its chapters and its reading. Downloads beside it are not imported.",
 	"help_backups_folder_epub_what": "Novels, anywhere in the folder.",
@@ -2168,5 +2168,277 @@
 	"words_engine_device": "THE EXTENSION ENGINE ON THIS DEVICE",
 	"words_no_dictionary": "○ NO DICTIONARY IN THIS EDITION",
 	"words_no_meanings": "The words are split on this device. Their meanings are in {name}, which only the self-hosted app has.",
-	"words_loaded_plays": "WHAT HAS LOADED STILL PLAYS"
+	"words_loaded_plays": "WHAT HAS LOADED STILL PLAYS",
+	"save_label": "SAVE",
+	"save_row_name": "Save this library to a file",
+	"save_row_go": "SAVE TO A FILE →",
+	"save_row_last": "LAST SAVED {when}",
+	"save_row_never": "NEVER SAVED",
+	"save_row_about": "ABOUT {size}",
+	"save_row_about_with": "ABOUT {text}, OR {all} WITH HIGHLIGHTS’ PICTURES AND CLIPS",
+	"save_row_hidden_in": "{n} HIDDEN IN IT",
+	"save_row_hidden_out": "HIDDEN LEFT OUT",
+	"save_row_move": "TO MOVE IT, OPEN THE FILE IN THE WEB EDITION, ON A PHONE OR ON ANOTHER COMPUTER",
+	"save_row_downloads": "THE FILE GOES TO THIS BROWSER’S DOWNLOADS",
+	"save_row_uninstall_phone": "UNINSTALLING THE APP DELETES THE LIBRARY ON THIS PHONE",
+	"save_row_uninstall_tablet": "UNINSTALLING THE APP DELETES THE LIBRARY ON THIS TABLET",
+	"save_row_scope": "THIS LIBRARY",
+	"save_row_scope_all": "ALL DEVICES",
+	"save_tv_name": "From the computer or a phone",
+	"save_tv_meta": "THE TV NEVER SAVES A LIBRARY TO A FILE",
+	"save_app_name": "From a browser, or on the computer",
+	"save_app_meta": "THE APP CAN’T SAVE A COMPUTER’S LIBRARY TO A FILE YET",
+	"save_rule": "A FILE HOLDS THE LIBRARY AS THIS SCREEN SHOWS IT",
+	"save_how": "HOW ?",
+	"save_nightly": "NIGHTLY COPY",
+	"save_nightly_short": "COPY",
+	"save_nightly_name": "The computer copies its database every night",
+	"save_nightly_name_old": "A copy of this computer’s database",
+	"save_nightly_last": "LAST {when}",
+	"save_nightly_kept": "THE LAST {days} DAYS, {weeks} WEEKS AND {months} MONTHS ARE KEPT",
+	"save_nightly_meta": "FOR PUTTING THE COMPUTER BACK AS IT WAS · TO OPEN THE LIBRARY IN ANOTHER TSUNDOKU, SAVE A FILE",
+	"save_nightly_scope": "THE COMPUTER",
+	"save_title": "SAVE THIS LIBRARY",
+	"save_sub": "TO A FILE THAT OPENS IN ANY TSUNDOKU · THE WEB EDITION, A PHONE, A COMPUTER",
+	"save_sub_short": "TO A FILE",
+	"save_goes_in": "WHAT GOES IN THE FILE",
+	"save_goes_in_short": "WHAT GOES IN IT",
+	"save_head": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} series, and everything read in it.",
+				"countPlural=*": "{n} series, and everything read in them."
+			}
+		}
+	],
+	"save_n_series": "SERIES",
+	"save_n_read": "CHAPTERS READ",
+	"save_n_read_long": "CHAPTERS READ · IN THE LOG",
+	"save_n_shelves": "SHELVES",
+	"save_n_highlights": "HIGHLIGHTS",
+	"save_in": "IN THE FILE",
+	"save_in_1": "Every series and its chapters: titles, sources, where the covers are",
+	"save_in_2": "What was read, and how far",
+	"save_in_3": "The whole reading log",
+	"save_in_4": "Ratings, FAV, shelves, how series were grouped",
+	"save_in_5": "Highlights’ text and notes",
+	"save_in_6": "Repositories, and the names of the extensions added",
+	"save_in_7": "Settings for every device",
+	"save_never": "NEVER IN THE FILE",
+	"save_never_1": "Passwords, keys and sign-ins: trackers, comics servers, cloud storage, TMDB",
+	"save_never_2": "Paired devices",
+	"save_never_3": "The fingerprint gate",
+	"save_never_4": "Extensions’ own settings, which can hold a password",
+	"save_never_foot": "AFTER OPENING THE FILE, THESE ARE SET AND SIGNED IN TO AGAIN THERE",
+	"save_not": "NOT IN THE FILE",
+	"save_not_1": "The chapters, books and episodes themselves",
+	"save_not_self": "Downloads: {size} on the computer",
+	"save_not_web": "Chapters kept in this browser: {size}",
+	"save_not_phone": "Chapters kept on this phone: {size}",
+	"save_not_tablet": "Chapters kept on this tablet: {size}",
+	"save_not_foot": "FETCHED AGAIN FROM THEIR SOURCE, OR READ FROM THE FOLDER OR SERVER THEY CAME FROM",
+	"save_choices": "CHOICES",
+	"save_choices_on": "{n} ON",
+	"save_pictures": "Highlights’ pictures and clips",
+	"save_pictures_n": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} PICTURE",
+				"countPlural=*": "{n} PICTURES"
+			}
+		}
+	],
+	"save_clips_n": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CLIP",
+				"countPlural=*": "{n} CLIPS"
+			}
+		}
+	],
+	"save_pictures_why": "THEY EXIST NOWHERE ELSE ONCE THE ORIGINAL IS GONE",
+	"save_pictures_none": "NONE KEPT YET",
+	"save_no_room": "NO ROOM HERE FOR {size} · {free} FREE",
+	"save_lock": "Lock the file with a password",
+	"save_lock_meta": "FORGOTTEN, IT CAN’T BE OPENED · NOBODY CAN RESET IT",
+	"save_lock_meta_hidden": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "THE FILE WILL HOLD {n} HIDDEN SERIES · A PASSWORD KEEPS IT YOURS WHEREVER IT GOES · FORGOTTEN, IT CAN’T BE OPENED",
+				"countPlural=*": "THE FILE WILL HOLD {n} HIDDEN SERIES · A PASSWORD KEEPS THEM YOURS WHEREVER IT GOES · FORGOTTEN, IT CAN’T BE OPENED"
+			}
+		}
+	],
+	"save_password": "PASSWORD",
+	"save_password_again": "ONCE MORE",
+	"save_password_note": "THE PASSWORD IS ASKED FOR WHEN THE FILE IS OPENED · TSUNDOKU KEEPS NO COPY OF IT",
+	"save_password_differ": "THE TWO PASSWORDS ARE DIFFERENT",
+	"save_hidden": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "HIDDEN · {n} SERIES",
+				"countPlural=*": "HIDDEN · {n} SERIES"
+			}
+		}
+	],
+	"save_hidden_why": "SHOWN BECAUSE REVEAL IS ON",
+	"save_hidden_in": "Put them in, hidden",
+	"save_hidden_in_meta": "THEY OPEN HIDDEN WHEREVER THE FILE IS OPENED · SEEN THERE ONLY WITH /REVEAL",
+	"save_hidden_out": "Leave them out",
+	"save_hidden_out_meta": "THEY STAY IN THIS LIBRARY ONLY · SETTINGS WILL SAY THIS FILE LEFT THEM OUT",
+	"save_file": "THE FILE",
+	"save_named_self": "NAMED FOR THE COMPUTER AND TODAY",
+	"save_named_web": "NAMED FOR THIS BROWSER AND TODAY",
+	"save_named_phone": "NAMED FOR THIS PHONE AND TODAY",
+	"save_named_tablet": "NAMED FOR THIS TABLET AND TODAY",
+	"save_to_downloads": "GOES TO THIS BROWSER’S DOWNLOADS",
+	"save_to_android": "ANDROID ASKS WHERE IT GOES",
+	"save_sum_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIES",
+				"countPlural=*": "{n} SERIES"
+			}
+		}
+	],
+	"save_sum_shelves": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SHELF",
+				"countPlural=*": "{n} SHELVES"
+			}
+		}
+	],
+	"save_sum_highlights": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} HIGHLIGHT",
+				"countPlural=*": "{n} HIGHLIGHTS"
+			}
+		}
+	],
+	"save_sum_hidden": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} HIDDEN",
+				"countPlural=*": "{n} HIDDEN"
+			}
+		}
+	],
+	"save_cancel": "CANCEL",
+	"save_go": "SAVE TO A FILE →",
+	"save_go_short": "SAVE →",
+	"save_making": "SAVING",
+	"save_making_stay": "STAY ON THIS PAGE · THE FILE DOWNLOADS WHEN IT’S MADE",
+	"save_making_stay_app": "STAY ON THIS PAGE · ANDROID ASKS WHERE IT GOES ONCE IT’S MADE",
+	"save_making_head": "Making the file.",
+	"save_making_series": "{n} OF {of} SERIES",
+	"save_making_size": "{size} SO FAR",
+	"save_left_seconds": "ABOUT {n} SECONDS LEFT",
+	"save_left_minutes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "ABOUT {n} MINUTE LEFT",
+				"countPlural=*": "ABOUT {n} MINUTES LEFT"
+			}
+		}
+	],
+	"save_making_note": "NOTHING IN THE LIBRARY CHANGES WHILE IT’S MADE · CLOSING THE PAGE STOPS IT, AND NO FILE IS LEFT",
+	"save_made": "THE FILE IS MADE",
+	"save_sheet_head": "Choose where it goes.",
+	"save_sheet_body": "Android’s own sheet is open: Downloads, Drive, or another app.",
+	"save_sheet_note": "CLOSING THE SHEET SAVES NOTHING · THE LIBRARY DOESN’T CHANGE EITHER WAY",
+	"save_saved": "SAVED",
+	"save_saved_head": "Saved.",
+	"save_saved_downloads": "IN THIS BROWSER’S DOWNLOADS",
+	"save_saved_app_downloads": "TO DOWNLOADS",
+	"save_saved_body_a": "To open it on another device, use",
+	"save_saved_open": "OPEN A FILE",
+	"save_saved_body_b": "in its SETTINGS, or",
+	"save_saved_body_c": "on a new one. Keep it somewhere safe: it holds everything read.",
+	"save_saved_missing": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} PICTURE OR CLIP WAS NO LONGER THERE · ITS HIGHLIGHT IS IN THE FILE WITHOUT IT",
+				"countPlural=*": "{n} PICTURES OR CLIPS WERE NO LONGER THERE · THEIR HIGHLIGHTS ARE IN THE FILE WITHOUT THEM"
+			}
+		}
+	],
+	"save_back_settings": "BACK TO SETTINGS",
+	"save_again": "SAVE AGAIN",
+	"save_not_saved": "NOT SAVED",
+	"save_nothing_changed": "NOTHING CHANGED",
+	"save_closed_a": "ANDROID’S SHEET WAS CLOSED",
+	"save_closed_b": "NO FILE WAS PUT ANYWHERE · THE LIBRARY IS AS IT WAS",
+	"save_full_app": "THERE IS NO ROOM FOR THE FILE",
+	"save_full_tab": "THIS BROWSER HAS NO ROOM FOR THE FILE",
+	"save_full_needs": "THE FILE NEEDS {size}",
+	"save_full_free": "{free} IS FREE",
+	"save_no_file_left": "NO FILE WAS LEFT",
+	"save_full_do": "FREE SOME ROOM",
+	"save_full_do_without": "FREE SOME ROOM, OR SAVE WITHOUT THE PICTURES AND CLIPS: ABOUT {size}",
+	"save_without": "SAVE WITHOUT PICTURES · ABOUT {size} →",
+	"save_failed_a": "THE FILE WASN’T MADE WHOLE",
+	"save_failed_do": "TRY AGAIN FROM THE START",
+	"save_app_failed_a": "THE FILE COULDN’T BE WRITTEN THERE",
+	"save_app_failed_do": "TRY AGAIN, AND CHOOSE ANOTHER PLACE",
+	"save_nobody_a": "NO APP HERE CAN KEEP A FILE",
+	"save_nobody_do": "ANDROID’S FILES APP MAY BE SWITCHED OFF",
+	"save_try_again": "TRY AGAIN",
+	"save_back": "BACK",
+	"help_backups_file_title": "A LIBRARY FILE",
+	"help_backups_file_para_1": "SAVE puts the library in one file: every series and its chapters, what was read and the whole log, ratings, shelves, highlights, and settings for every device. The chapters themselves are not in it, and neither is any password, key or sign-in.",
+	"help_backups_file_para_2": "A file holds the library as the screen shows it when it is saved. Series that are hidden go in only while they are shown, and stay marked hidden in the file; saved at any other time, the file has none of them and doesn’t say so. They are still in the library.",
+	"help_backups_file_para_3": "A library moved with a file saved while they were not shown also loses what was set on its sources about hiding: HIDDEN SOURCE and ADDED HIDDEN are set again there.",
+	"save_how_label": "Help: a library file",
+	"save_hidden_why_short": "REVEAL IS ON",
+	"save_file_left": "PART OF THE FILE MAY STILL BE THERE · DELETE IT",
+	"remind_series_days": "{series}, {days}",
+	"remind_days": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} DAY",
+				"countPlural=*": "{n} DAYS"
+			}
+		}
+	],
+	"remind_reads": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} READ SINCE",
+				"countPlural=*": "{n} READS SINCE"
+			}
+		}
+	],
+	"remind_put_away": "Not now, for 30 days",
+	"remind_stop": "STOP REMINDING",
+	"remind_again": "REMIND ME",
+	"keep_never_saved": "NEVER SAVED TO A FILE",
+	"keep_saved": "SAVED {when}"
 }

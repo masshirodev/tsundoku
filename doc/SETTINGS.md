@@ -188,6 +188,15 @@ read. A book's own LANGUAGE row overrides this, and the row counts how many
 books do. Changing it refreshes the folded books' covers. The header counts
 the folded books. Counts follow reveal.
 
+**SAVE** puts this library in one file that any tsundoku opens, and says when it
+last did ([`LIBRARY-FILE.md`](LIBRARY-FILE.md), "The rows"). Its screen is
+`/settings/save`. It comes after BOOKS OPEN IN, and in the web edition under KEPT
+and CLEARED BY. Drawn by the page (`SaveRow.svelte`), as IMPORT A BACKUP is, with
+nothing to press on a TV or in a computer's page inside the phone app. In the web
+edition and on THIS PHONE its scope cell has STOP REMINDING, or REMIND ME once
+stopped ([`LIBRARY-FILE.md`](LIBRARY-FILE.md), "The reminder"), and CLEARED BY ends
+with whether the library was ever saved.
+
 **IMPORT A BACKUP** ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md)) is the way in for a later
 import: _Mihon, Aniyomi or LNReader_, when the last one came in
 (`LAST: MIHON BACKUP · 2 NOV · 382 SERIES`, or `NO IMPORT YET`), CHOOSE A
@@ -196,6 +205,9 @@ second backup of the same app adds and updates and removes nothing. The count
 follows reveal. On a TV the row says _From the computer or a phone_ and has no
 button and nothing to focus: the TV never imports. It is a catalogue row of
 type `account` (`src/lib/settings/catalog.ts`), drawn by the page itself.
+
+**NIGHTLY COPY**, on a self-hosted computer that has one, says when the database
+was last copied ([`BACKUPS.md`](BACKUPS.md), "In SETTINGS"). Nothing to press.
 
 **In the web edition**, beside KEPT and CLEARED BY, the folder the library
 reads ([`WEB-FOLDER.md`](WEB-FOLDER.md); handoff `web-edition-folder`,

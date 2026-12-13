@@ -66,10 +66,19 @@ async function save(a: HTMLAnchorElement): Promise<void> {
 		location.assign(href);
 		return;
 	}
-	const url = URL.createObjectURL(await res.blob());
+	saveBlob(await res.blob(), filenameFrom(res.headers.get('content-disposition'), fallback));
+}
+
+/**
+ * Hands bytes the page holds to the browser's own downloads, under this name.
+ * What becomes of them there is never told to the page: a full disk, or a
+ * person who pressed Cancel in the browser's own dialog.
+ */
+export function saveBlob(blob: Blob, name: string): void {
+	const url = URL.createObjectURL(blob);
 	const out = document.createElement('a');
 	out.href = url;
-	out.download = filenameFrom(res.headers.get('content-disposition'), fallback);
+	out.download = name;
 	out.style.display = 'none';
 	document.body.append(out);
 	out.click();

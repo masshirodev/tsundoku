@@ -51,7 +51,11 @@ private class LocalHost(private val activity: ComponentActivity) : LocalLibrary 
 
 	override fun respond(url: Uri): WebResourceResponse? = LocalSite.respond(activity.assets, url)
 
+	/** A library file on its way out of the page (LibrarySave.kt). */
+	private val save by lazy { LibrarySaver(activity) }
+
 	override fun attach(web: WebView) {
+		save.start()
 		SiteChecks.on(SiteChecks.Stage(activity, web))
 		// LOCAL's service worker fetches its own scripts and the build's files
 		// through this client, not the WebView's: without it they would go to
@@ -114,6 +118,14 @@ private class LocalHost(private val activity: ComponentActivity) : LocalLibrary 
 							}
 						)
 					}
+				// SAVE THIS LIBRARY (doc/LIBRARY-FILE.md, "THIS PHONE"): the page
+				// makes the file and waits for each answer before the next call.
+				"save-about" -> save.on { answer(said { save.about() }) }
+				"save-begin" -> save.on { answer(said { save.pieces.begin() }) }
+				"save-piece" -> save.on { answer(said { save.pieces.piece(arg(2), arg(3).toIntOrNull() ?: -1, Base64.decode(arg(4), Base64.DEFAULT)) }) }
+				"save-done" -> save.on { answer(said { save.pieces.done(arg(2), arg(3).toIntOrNull() ?: -1) }) }
+				"save-sheet" -> save.ask(arg(2), arg(3), ::answer)
+				"save-drop" -> save.on { answer(said { save.pieces.drop(arg(2)) }) }
 				"file-remove" -> work.execute { answer(said { if (keeper.localRemove(arg(2))) "1" else "ERR not removed" }) }
 				else -> answer("")
 			}
@@ -165,6 +177,7 @@ private class LocalHost(private val activity: ComponentActivity) : LocalLibrary 
 	}
 
 	override fun close() {
+		save.close()
 		SiteChecks.off(activity)
 		work.shutdownNow()
 	}

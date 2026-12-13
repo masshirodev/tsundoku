@@ -548,10 +548,10 @@
 	"help_updates_unzipped_title": "DESCOMPACTADO, NÃO INSTALADO",
 	"help_updates_unzipped_para": "Onde ATUALIZAR não aparece (Linux, ou Windows pelo zip), DOWNLOAD baixa a versão nova. Descompacte ao lado desta e abra o tsundoku pela pasta nova; apague a pasta antiga quando a nova estiver rodando.",
 	"help_backups_title": "Backups e importação",
-	"help_backups_meta": "UM BACKUP DO MIHON · A PASTA DA BIBLIOTECA",
+	"help_backups_meta": "UM BACKUP DO MIHON · A PASTA DA BIBLIOTECA · UM ARQUIVO DA BIBLIOTECA",
 	"help_backups_short_1": "Os seus próprios arquivos vão na pasta da biblioteca: um backup do Mihon em Mihon/autobackup, EPUBs em qualquer lugar.",
 	"help_backups_short_2": "LER A PASTA DE NOVO lê a pasta outra vez; as séries novas aparecem conforme são encontradas.",
-	"help_backups_short_3": "A sua biblioteca e o que você leu ficam guardados na pasta de dados, ao lado do tsundoku.",
+	"help_backups_short_3": "A sua biblioteca e o que você leu ficam guardados na pasta de dados, ao lado do tsundoku. CONFIGURAÇÕES › 05 salva tudo em um arquivo.",
 	"help_backups_folder_title": "A PASTA DA BIBLIOTECA",
 	"help_backups_folder_mihon_what": "Um backup (.tachibk) em Mihon/autobackup: as séries, os capítulos e o que você leu. Os downloads ao lado não são importados.",
 	"help_backups_folder_epub_what": "Novels, em qualquer lugar da pasta.",
@@ -2168,5 +2168,277 @@
 	"words_engine_device": "O MOTOR DAS EXTENSÕES NESTE APARELHO",
 	"words_no_dictionary": "○ SEM DICIONÁRIO NESTA EDIÇÃO",
 	"words_no_meanings": "As palavras são separadas neste aparelho. Os significados estão no {name}, que só o app no seu computador tem.",
-	"words_loaded_plays": "O QUE JÁ CARREGOU AINDA TOCA"
+	"words_loaded_plays": "O QUE JÁ CARREGOU AINDA TOCA",
+	"save_label": "SALVAR",
+	"save_row_name": "Salvar esta biblioteca em um arquivo",
+	"save_row_go": "SALVAR EM UM ARQUIVO →",
+	"save_row_last": "SALVA POR ÚLTIMO EM {when}",
+	"save_row_never": "NUNCA SALVA",
+	"save_row_about": "CERCA DE {size}",
+	"save_row_about_with": "CERCA DE {text}, OU {all} COM AS IMAGENS E OS CLIPES DOS DESTAQUES",
+	"save_row_hidden_in": "{n} OCULTAS NELE",
+	"save_row_hidden_out": "OCULTAS DEIXADAS DE FORA",
+	"save_row_move": "PARA LEVAR A BIBLIOTECA, ABRA O ARQUIVO NA EDIÇÃO WEB, EM UM CELULAR OU EM OUTRO COMPUTADOR",
+	"save_row_downloads": "O ARQUIVO VAI PARA OS DOWNLOADS DESTE NAVEGADOR",
+	"save_row_uninstall_phone": "DESINSTALAR O APP APAGA A BIBLIOTECA DESTE CELULAR",
+	"save_row_uninstall_tablet": "DESINSTALAR O APP APAGA A BIBLIOTECA DESTE TABLET",
+	"save_row_scope": "ESTA BIBLIOTECA",
+	"save_row_scope_all": "TODOS OS DISPOSITIVOS",
+	"save_tv_name": "Pelo computador ou por um celular",
+	"save_tv_meta": "A TV NUNCA SALVA UMA BIBLIOTECA EM UM ARQUIVO",
+	"save_app_name": "Por um navegador, ou no computador",
+	"save_app_meta": "O APP AINDA NÃO CONSEGUE SALVAR A BIBLIOTECA DE UM COMPUTADOR EM UM ARQUIVO",
+	"save_rule": "UM ARQUIVO GUARDA A BIBLIOTECA COMO ESTA TELA A MOSTRA",
+	"save_how": "COMO ?",
+	"save_nightly": "CÓPIA NOTURNA",
+	"save_nightly_short": "CÓPIA",
+	"save_nightly_name": "O computador copia o banco de dados toda noite",
+	"save_nightly_name_old": "Uma cópia do banco de dados deste computador",
+	"save_nightly_last": "ÚLTIMA EM {when}",
+	"save_nightly_kept": "FICAM GUARDADOS OS ÚLTIMOS {days} DIAS, {weeks} SEMANAS E {months} MESES",
+	"save_nightly_meta": "PARA DEIXAR O COMPUTADOR COMO ESTAVA · PARA ABRIR A BIBLIOTECA EM OUTRO TSUNDOKU, SALVE UM ARQUIVO",
+	"save_nightly_scope": "O COMPUTADOR",
+	"save_title": "SALVAR ESTA BIBLIOTECA",
+	"save_sub": "EM UM ARQUIVO QUE ABRE EM QUALQUER TSUNDOKU · A EDIÇÃO WEB, UM CELULAR, UM COMPUTADOR",
+	"save_sub_short": "EM UM ARQUIVO",
+	"save_goes_in": "O QUE VAI NO ARQUIVO",
+	"save_goes_in_short": "O QUE VAI NELE",
+	"save_head": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} série, e tudo o que foi lido nela.",
+				"countPlural=*": "{n} séries, e tudo o que foi lido nelas."
+			}
+		}
+	],
+	"save_n_series": "SÉRIES",
+	"save_n_read": "CAPÍTULOS LIDOS",
+	"save_n_read_long": "CAPÍTULOS LIDOS · NO REGISTRO",
+	"save_n_shelves": "ESTANTES",
+	"save_n_highlights": "DESTAQUES",
+	"save_in": "NO ARQUIVO",
+	"save_in_1": "Cada série e os seus capítulos: títulos, fontes, onde estão as capas",
+	"save_in_2": "O que foi lido, e até onde",
+	"save_in_3": "Todo o registro de leitura",
+	"save_in_4": "Notas, FAV, estantes, como as séries foram agrupadas",
+	"save_in_5": "O texto e as notas dos destaques",
+	"save_in_6": "Os repositórios, e os nomes das extensões adicionadas",
+	"save_in_7": "As configurações de todos os dispositivos",
+	"save_never": "NUNCA NO ARQUIVO",
+	"save_never_1": "Senhas, chaves e logins: rastreadores, servidores de quadrinhos, nuvem, TMDB",
+	"save_never_2": "Dispositivos pareados",
+	"save_never_3": "A trava por digital",
+	"save_never_4": "As configurações das próprias extensões, que podem conter uma senha",
+	"save_never_foot": "DEPOIS DE ABRIR O ARQUIVO, ISSO É CONFIGURADO E CONECTADO DE NOVO LÁ",
+	"save_not": "FORA DO ARQUIVO",
+	"save_not_1": "Os capítulos, livros e episódios em si",
+	"save_not_self": "Downloads: {size} no computador",
+	"save_not_web": "Capítulos guardados neste navegador: {size}",
+	"save_not_phone": "Capítulos guardados neste celular: {size}",
+	"save_not_tablet": "Capítulos guardados neste tablet: {size}",
+	"save_not_foot": "BUSCADOS DE NOVO NA FONTE, OU LIDOS DA PASTA OU DO SERVIDOR DE ONDE VIERAM",
+	"save_choices": "ESCOLHAS",
+	"save_choices_on": "{n} ATIVAS",
+	"save_pictures": "Imagens e clipes dos destaques",
+	"save_pictures_n": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} IMAGEM",
+				"countPlural=*": "{n} IMAGENS"
+			}
+		}
+	],
+	"save_clips_n": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CLIPE",
+				"countPlural=*": "{n} CLIPES"
+			}
+		}
+	],
+	"save_pictures_why": "SÓ EXISTEM AQUI DEPOIS QUE O ORIGINAL SOME",
+	"save_pictures_none": "NENHUM GUARDADO AINDA",
+	"save_no_room": "SEM ESPAÇO AQUI PARA {size} · {free} LIVRES",
+	"save_lock": "Trancar o arquivo com uma senha",
+	"save_lock_meta": "ESQUECIDA, ELE NÃO ABRE · NINGUÉM CONSEGUE REDEFINIR",
+	"save_lock_meta_hidden": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "O ARQUIVO VAI TER {n} SÉRIE OCULTA · UMA SENHA A MANTÉM SÓ SUA AONDE ELE FOR · ESQUECIDA, ELE NÃO ABRE",
+				"countPlural=*": "O ARQUIVO VAI TER {n} SÉRIES OCULTAS · UMA SENHA AS MANTÉM SÓ SUAS AONDE ELE FOR · ESQUECIDA, ELE NÃO ABRE"
+			}
+		}
+	],
+	"save_password": "SENHA",
+	"save_password_again": "MAIS UMA VEZ",
+	"save_password_note": "A SENHA É PEDIDA QUANDO O ARQUIVO É ABERTO · O TSUNDOKU NÃO GUARDA CÓPIA DELA",
+	"save_password_differ": "AS DUAS SENHAS SÃO DIFERENTES",
+	"save_hidden": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "OCULTAS · {n} SÉRIE",
+				"countPlural=*": "OCULTAS · {n} SÉRIES"
+			}
+		}
+	],
+	"save_hidden_why": "À MOSTRA PORQUE O REVELAR ESTÁ ATIVO",
+	"save_hidden_in": "Incluir, ocultas",
+	"save_hidden_in_meta": "ABREM OCULTAS ONDE QUER QUE O ARQUIVO SEJA ABERTO · LÁ, SÓ APARECEM COM /REVEAL",
+	"save_hidden_out": "Deixar de fora",
+	"save_hidden_out_meta": "FICAM SÓ NESTA BIBLIOTECA · AS CONFIGURAÇÕES VÃO DIZER QUE ESTE ARQUIVO AS DEIXOU DE FORA",
+	"save_file": "O ARQUIVO",
+	"save_named_self": "COM O NOME DO COMPUTADOR E O DIA DE HOJE",
+	"save_named_web": "COM O NOME DESTE NAVEGADOR E O DIA DE HOJE",
+	"save_named_phone": "COM O NOME DESTE CELULAR E O DIA DE HOJE",
+	"save_named_tablet": "COM O NOME DESTE TABLET E O DIA DE HOJE",
+	"save_to_downloads": "VAI PARA OS DOWNLOADS DESTE NAVEGADOR",
+	"save_to_android": "O ANDROID PERGUNTA PARA ONDE ELE VAI",
+	"save_sum_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE",
+				"countPlural=*": "{n} SÉRIES"
+			}
+		}
+	],
+	"save_sum_shelves": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} ESTANTE",
+				"countPlural=*": "{n} ESTANTES"
+			}
+		}
+	],
+	"save_sum_highlights": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} DESTAQUE",
+				"countPlural=*": "{n} DESTAQUES"
+			}
+		}
+	],
+	"save_sum_hidden": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} OCULTA",
+				"countPlural=*": "{n} OCULTAS"
+			}
+		}
+	],
+	"save_cancel": "CANCELAR",
+	"save_go": "SALVAR EM UM ARQUIVO →",
+	"save_go_short": "SALVAR →",
+	"save_making": "SALVANDO",
+	"save_making_stay": "FIQUE NESTA PÁGINA · O ARQUIVO É BAIXADO QUANDO FICAR PRONTO",
+	"save_making_stay_app": "FIQUE NESTA PÁGINA · O ANDROID PERGUNTA PARA ONDE ELE VAI QUANDO FICAR PRONTO",
+	"save_making_head": "Criando o arquivo.",
+	"save_making_series": "{n} DE {of} SÉRIES",
+	"save_making_size": "{size} ATÉ AGORA",
+	"save_left_seconds": "FALTAM CERCA DE {n} SEGUNDOS",
+	"save_left_minutes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "FALTA CERCA DE {n} MINUTO",
+				"countPlural=*": "FALTAM CERCA DE {n} MINUTOS"
+			}
+		}
+	],
+	"save_making_note": "NADA NA BIBLIOTECA MUDA ENQUANTO ELE É CRIADO · FECHAR A PÁGINA INTERROMPE, E NENHUM ARQUIVO FICA",
+	"save_made": "O ARQUIVO ESTÁ PRONTO",
+	"save_sheet_head": "Escolha para onde ele vai.",
+	"save_sheet_body": "A tela do próprio Android está aberta: Downloads, Drive ou outro app.",
+	"save_sheet_note": "FECHAR A TELA NÃO SALVA NADA · A BIBLIOTECA NÃO MUDA DE UM JEITO NEM DE OUTRO",
+	"save_saved": "SALVA",
+	"save_saved_head": "Salva.",
+	"save_saved_downloads": "NOS DOWNLOADS DESTE NAVEGADOR",
+	"save_saved_app_downloads": "EM DOWNLOADS",
+	"save_saved_body_a": "Para abrir em outro dispositivo, use",
+	"save_saved_open": "ABRIR UM ARQUIVO",
+	"save_saved_body_b": "nas CONFIGURAÇÕES dele, ou",
+	"save_saved_body_c": "em um novo. Guarde em um lugar seguro: ele tem tudo o que foi lido.",
+	"save_saved_missing": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} IMAGEM OU CLIPE NÃO ESTAVA MAIS LÁ · O DESTAQUE ESTÁ NO ARQUIVO SEM ISSO",
+				"countPlural=*": "{n} IMAGENS OU CLIPES NÃO ESTAVAM MAIS LÁ · OS DESTAQUES ESTÃO NO ARQUIVO SEM ISSO"
+			}
+		}
+	],
+	"save_back_settings": "VOLTAR ÀS CONFIGURAÇÕES",
+	"save_again": "SALVAR DE NOVO",
+	"save_not_saved": "NÃO SALVA",
+	"save_nothing_changed": "NADA MUDOU",
+	"save_closed_a": "A TELA DO ANDROID FOI FECHADA",
+	"save_closed_b": "NENHUM ARQUIVO FOI SALVO · A BIBLIOTECA ESTÁ COMO ESTAVA",
+	"save_full_app": "NÃO HÁ ESPAÇO PARA O ARQUIVO",
+	"save_full_tab": "ESTE NAVEGADOR NÃO TEM ESPAÇO PARA O ARQUIVO",
+	"save_full_needs": "O ARQUIVO PRECISA DE {size}",
+	"save_full_free": "HÁ {free} LIVRES",
+	"save_no_file_left": "NENHUM ARQUIVO FICOU",
+	"save_full_do": "LIBERE ESPAÇO",
+	"save_full_do_without": "LIBERE ESPAÇO, OU SALVE SEM AS IMAGENS E OS CLIPES: CERCA DE {size}",
+	"save_without": "SALVAR SEM IMAGENS · CERCA DE {size} →",
+	"save_failed_a": "O ARQUIVO NÃO FICOU COMPLETO",
+	"save_failed_do": "TENTE DE NOVO DO COMEÇO",
+	"save_app_failed_a": "NÃO FOI POSSÍVEL GRAVAR O ARQUIVO LÁ",
+	"save_app_failed_do": "TENTE DE NOVO E ESCOLHA OUTRO LUGAR",
+	"save_nobody_a": "NENHUM APP AQUI CONSEGUE GUARDAR UM ARQUIVO",
+	"save_nobody_do": "O APP DE ARQUIVOS DO ANDROID PODE ESTAR DESATIVADO",
+	"save_try_again": "TENTAR DE NOVO",
+	"save_back": "VOLTAR",
+	"help_backups_file_title": "UM ARQUIVO DA BIBLIOTECA",
+	"help_backups_file_para_1": "SALVAR coloca a biblioteca em um arquivo só: cada série e os seus capítulos, o que foi lido e todo o registro, notas, estantes, destaques e as configurações de todos os dispositivos. Os capítulos em si não vão, e nenhuma senha, chave ou login também.",
+	"help_backups_file_para_2": "Um arquivo guarda a biblioteca como a tela a mostra na hora de salvar. Séries ocultas só vão enquanto estão à mostra, e continuam marcadas como ocultas no arquivo; salvo em qualquer outro momento, o arquivo não tem nenhuma delas e não diz isso. Elas continuam na biblioteca.",
+	"help_backups_file_para_3": "Uma biblioteca levada por um arquivo salvo enquanto elas não estavam à mostra também perde o que foi definido nas fontes sobre ocultar: HIDDEN SOURCE e ADDED HIDDEN são definidos de novo lá.",
+	"save_how_label": "Ajuda: um arquivo da biblioteca",
+	"save_hidden_why_short": "REVELAR ATIVO",
+	"save_file_left": "PARTE DO ARQUIVO PODE TER FICADO LÁ · APAGUE",
+	"remind_series_days": "{series}, {days}",
+	"remind_days": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} DIA",
+				"countPlural=*": "{n} DIAS"
+			}
+		}
+	],
+	"remind_reads": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} LEITURA DESDE ENTÃO",
+				"countPlural=*": "{n} LEITURAS DESDE ENTÃO"
+			}
+		}
+	],
+	"remind_put_away": "Agora não, por 30 dias",
+	"remind_stop": "PARAR DE LEMBRAR",
+	"remind_again": "ME LEMBRAR",
+	"keep_never_saved": "NUNCA SALVA EM UM ARQUIVO",
+	"keep_saved": "SALVA EM {when}"
 }

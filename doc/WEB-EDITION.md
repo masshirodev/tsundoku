@@ -1107,6 +1107,10 @@ instead. The service worker sends an `/api/` address navigated to on to the
 server rather than answering it with the shell, so the reader at least sees
 the answer. `web/tests/web-edition.e2e.ts` saves the report in both browsers.
 
+SAVE THIS LIBRARY ([`LIBRARY-FILE.md`](LIBRARY-FILE.md)) is a POST the page makes
+itself, so nothing is taken over: it gathers the answer and saves it with the same
+`saveBlob`.
+
 ## Other sites
 
 Server code fetches other sites as it does on a computer: a repository's

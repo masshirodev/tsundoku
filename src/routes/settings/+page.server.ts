@@ -40,6 +40,8 @@ import { serverRows } from '$lib/server/opds/views';
 import { keptOffline } from '$lib/server/opds/keep';
 import { serverActions } from './servers.server';
 import { edition } from '$lib/server/edition';
+import { reminderSwitch } from '$lib/server/library-file/remind';
+import { agentOf, nightlyCopy, saverOf, saveRow } from '$lib/server/library-file/view';
 
 /** The languages the repositories list, most extensions first: the BROWSE row's cells. */
 function listedLanguages(): string[] {
@@ -111,7 +113,14 @@ export const load: PageServerLoad = async ({ cookies, url, locals, isDataRequest
 	// the hook refuses every TV's cookie there.
 	const tvHere = tvBlockHere(locals);
 	const tv = tvHere ? tvPanel({ renew: visit }) : null;
+	// 05's SAVE row, and NIGHTLY COPY under it (doc/LIBRARY-FILE.md, "The rows").
+	const here = edition();
+	const by = saverOf(here, agentOf(request));
+	const nightly = await nightlyCopy(here, locals.via !== 'lan' && by === 'here');
 	return {
+		save: saveRow(reveal, by),
+		reminding: reminderSwitch(here, by === 'tv'),
+		nightly,
 		values: libraryValues(),
 		counts: overrideCounts(reveal),
 		folded,
