@@ -34,7 +34,7 @@ without.
 | Novels from a plugin: browse, read online, ADD                   | WORKS                                    | WORKS, with the fetcher. A site's browser check is not passed (no solver)                                                          | WORKS · UNCHECKED. A site's check is not passed for a plugin                                                                                                                          |
 | Novels: DOWNLOAD                                                 | WORKS                                    | NOT YET: the queue takes manga's family only (`downloadsHere`, `src/lib/web/room.ts`). No card                                     | NOT YET · the same                                                                                                                                                                    |
 | Anime, films and shows: browse, watch online, ADD                | WORKS                                    | WORKS, with the fetcher. No anime extension has run in the real engine, only a stand-in. A tab moves about 3 MB/s at most          | WORKS · UNCHECKED                                                                                                                                                                     |
-| Anime, films and shows: DOWNLOAD                                 | WORKS                                    | NOT YET: ffmpeg muxes it                                                                                                           | NOT YET · the same                                                                                                                                                                    |
+| Anime, films and shows: DOWNLOAD                                 | WORKS                                    | NOT YET: ffmpeg muxes it ("ffmpeg's jobs", below)                                                                                  | NOT YET · the same                                                                                                                                                                    |
 | A source whose site checks a browser (Cloudflare)                | WORKS with FlareSolverr                  | PARTLY: the reader passes it in a tab of their own, and the fetcher carries the cookie                                             | PARTLY · UNCHECKED (c1286). The app passes it in a page of its own. A WebView an extension makes itself can still reach the computers' sign-ins, which the owner has yet to decide on |
 | An extension that needs a WebView                                | WORKS where SETTINGS' WEBVIEW is on      | NOT YET: Java in a tab has no WebView. No card                                                                                     | WORKS · UNCHECKED: the phone's own                                                                                                                                                    |
 | EPUB of your own                                                 | WORKS                                    | WORKS, from a folder, files opened one by one, or the cloud                                                                        | NOT YET: the app gives its WebView no file picker (no `onShowFileChooser` in `android/`), so a file can't be chosen. No card                                                          |
@@ -72,7 +72,7 @@ without.
 | The image reader, the text reader                             | WORKS                                              | WORKS                                                                                                                                                                           | WORKS · UNCHECKED                                            |
 | CROP BORDERS                                                  | WORKS                                              | NOT YET: it does nothing, and says nothing. The measure needs `sharp`'s `png` and `trim`, which `web/sharp.js` has not got, and "no border" is then kept for that page. No card | NOT YET · the same                                           |
 | The player: servers, qualities, audio, subtitles, LOOK, speed | WORKS                                              | WORKS                                                                                                                                                                           | WORKS · UNCHECKED                                            |
-| SKIP INTRO and SKIP ENDING                                    | WORKS                                              | PARTLY: from the source and AniSkip. Not from the sound itself                                                                                                                  | PARTLY · UNCHECKED, the same                                 |
+| SKIP INTRO and SKIP ENDING                                    | WORKS                                              | PARTLY: from the source and AniSkip. Not from the sound itself ("ffmpeg's jobs")                                                                                                | PARTLY · UNCHECKED, the same                                 |
 | An episode's picture                                          | WORKS                                              | PARTLY: the source's own. Not taken from a frame                                                                                                                                | PARTLY · UNCHECKED, the same                                 |
 | The seek bar's picture                                        | WORKS                                              | NOT YET: the time alone                                                                                                                                                         | PARTLY · UNCHECKED: a second picture, where a pointer hovers |
 | HIGHLIGHT a passage, with its note and colour                 | WORKS                                              | WORKS, offline too                                                                                                                                                              | WORKS · UNCHECKED                                            |
@@ -126,3 +126,63 @@ without.
 | 07 — BROWSE                     | WORKS                                      | PARTLY: its WEBVIEW row names `ENGINE_WEBVIEW`, which a reader can't set. No card | PARTLY · UNCHECKED: the same, and ENGINE credits CheerpJ, which is not there. No card                                                                                    |
 | 08 — DEVICES                    | WORKS                                      | WORKS: one device, this one                                                       | WORKS · UNCHECKED                                                                                                                                                        |
 | 09 — THIS PHONE                 | WORKS, for a computer's library in the app | —                                                                                 | NOT YET: the app's LIMIT and MOBILE DATA are set from a paired computer's SETTINGS only, so a phone with none keeps 16 GB and no mobile data. A design question. No card |
+
+## ffmpeg's jobs, without ffmpeg
+
+A spike (c1287): nothing here is built. The self-hosted app starts ffmpeg for six jobs,
+and neither other edition can start a program. Each was tried in a dedicated worker of
+a page under the web edition's own policy.
+
+**The way that won is no ffmpeg at all.** The browser already decodes (WebCodecs), and
+[mediabunny](https://github.com/Vanilagy/mediabunny) 1.66.7 reads and writes the files
+around it: plain TypeScript, MPL-2.0, 766 KB (199 KB gzipped). MPL-2.0 is per file, as
+tsundoku-engine's is, so it can ship beside tsundoku's licence with its source named.
+
+| Job                                                     | The way                                                                                                          | Time, Chromium / Firefox                             | Peak memory of one process | Verdict                                                                                                                                            |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An episode saved, HLS (`muxArgs`)                       | Its MPEG-TS segments written one after another into one file, as they come. No library                           | 772 MB in 16 to 57 s / 12 to 43 s, from this machine | 1.0 to 1.3 GB / 0.8 GB     | **BUILD**, first. A real one is bound by the source: at a tab's 3 MB/s, over 4 minutes                                                             |
+| The same, made an MP4                                   | mediabunny, nothing re-encoded                                                                                   | 750 MB in 22 to 42 s / 182 s                         | 1.9 GB / 0.6 GB            | **BUILD** with it: one file another app opens, and a `<video>` seeks it                                                                            |
+| An episode saved, a plain MP4                           | Written as it comes                                                                                              | as the first row                                     | as the first row           | **BUILD**                                                                                                                                          |
+| Skip marks from the sound (`fingerprint.ts`)            | The sound decoded by the browser, then chromaprint itself as WebAssembly (`@unimusic/chromaprint` 0.1.4, 107 KB) | 6 minutes of sound in 10 to 14 s / 44 to 57 s        | 0.4 GB / 0.5 GB            | **BUILD**, for a saved episode only: it read 214 to 341 MB of an MP4 to hear 6 minutes of it, which from a source would cost more than the episode |
+| The seek bar's pictures (`sprites.ts`)                  | A key frame each 10 s, drawn on a canvas                                                                         | 144 pictures in 5 to 10 s, 107 KB / 4.4 s, 119 KB    | 1.5 to 1.7 GB / 0.5 GB     | **BUILD**, for a saved episode only, for the same reason                                                                                           |
+| An episode's picture (`pictures.ts`)                    | One frame a quarter in, and its statistics from `web/sharp.js`                                                   | 1.0 to 1.2 s / 0.2 s, 18 MB read                     | 1.5 GB / 1.1 GB            | **BUILD**: it is the same code as the row above                                                                                                    |
+| A clip kept (`clips.ts`)                                | The range's packets copied from the key frame before it, into an MKV                                             | 3 minutes, 94 MB, in 1.4 s / 2.3 s                   | 0.3 GB / 1.1 GB            | **BUILD**. A clip starts on a key frame, up to 2 s early here; cutting on the exact frame re-encodes, and took 202 s                               |
+| A clip as an MP4 with subtitles burned in (`export.ts`) | Each frame decoded, drawn with its line, and encoded as H.264 by the browser                                     | 30 s of 1080p in 40 s / 5 s in 7 s                   | 1.0 GB / 1.2 GB            | **LEAVE OUT** for now: the browser draws one styled line, not ASS, and MKV already leaves by SAVE CLIP                                             |
+
+**The fingerprints are the same ones.** For the first and the last 6 minutes of the
+episode, each browser's 2,886 points were the 2,886 that ffmpeg's `-f chromaprint` gives,
+bit for bit. So marks made in one edition can be compared with another's.
+
+**What each kind of stream needs**, for saving: MPEG-TS segments join as they are
+(measured). fMP4 joins behind its `#EXT-X-MAP`. An AES-128 key decrypts with WebCrypto,
+segment by segment. `#EXT-X-BYTERANGE` is already gathered by `web/engine-port.js`. The last
+three were not run. Separate audio is a second playlist, so a second file, or a mux.
+
+**Room.** An episode is hundreds of megabytes: this one, 24 minutes at about 4 Mb/s, is
+750 MB. It shares the browser's quota with the library and every chapter, so the
+queue's room check ([`DOWNLOADS.md`](DOWNLOADS.md), "A full device waits") comes before it,
+and making an MP4 needs twice the room while it runs.
+
+**ffmpeg as WebAssembly was ruled out by its licence.** `@ffmpeg/core` 0.12.10, the usual
+build, is GPL-2.0-or-later (`--enable-gpl`, with x264 and x265), which can't be linked
+into a PolyForm Noncommercial app; the release bundle takes an LGPL ffmpeg for the same
+reason ([`RELEASE.md`](RELEASE.md), "Pinned"). It is 32 MB (10 MB gzipped) and has no
+chromaprint. It did remux the 772 MB in 34 s; the seek pictures had not finished after
+two minutes, since it decodes in software. An LGPL build would be one of our own.
+
+**On THIS PHONE** the WebView is a Chromium, so the same code is the first thing to
+try, with the files going to the app as chapters do. Nothing is added to the APK by it.
+All UNCHECKED: no device was used, and the memory above is a desktop's. Failing that,
+Android's own `MediaExtractor`, `MediaMuxer` and `MediaCodec` do the same jobs with no
+APK growth either. A bundled ffmpeg is the last resort: `ffmpeg-kit-min` 2.3.0
+(LGPL-3.0, a community fork of a project its author ended) adds 15.6 MB for arm64 to a debug
+APK of 63.9 MB, and 82 MB for the four ABIs the app ships in one file.
+
+**How it was measured.** Ryzen 5 5600X, 2026-12-13, Chrome 153.0.8010.36, Playwright's Chromium
+153.0.8010.12 and Firefox 155.0, the machine shared with other work (load 20 to 58), so the
+times are high and vary. The input is ffmpeg's `testsrc2` with noise and a melody of random notes,
+24 minutes of 1080p24 H.264 and AAC, served from the same machine in 240 segments of 6 s and
+as one MP4. Reference points: BtbN's LGPL n8.1.4-18 (the pinned n8.1.3-25 is no longer
+published). H.264 and AAC decoded in Playwright's Chromium too. AAC **encoding** was
+offered by none of the three, so an export copies the sound. Memory is the largest
+process of the browser, and a job's figure includes what the one before it left.
