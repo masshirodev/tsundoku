@@ -10,7 +10,7 @@ package eu.kanade.tachiyomi.network
 
 import android.content.Context
 import android.webkit.WebSettings
-import dev.masshiro.tsundoku.tv.SiteChecks
+import dev.masshiro.tsundoku.tv.SourceChecks
 import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
@@ -74,7 +74,7 @@ class NetworkHelper(
 
 	fun cloudflareProxyUrlProvider() = ""
 
-	fun hasSolvedClearance(host: String): Boolean = SiteChecks.passed(host)
+	fun hasSolvedClearance(host: String): Boolean = SourceChecks.passed(host)
 
 	companion object {
 		const val DEFAULT_USER_AGENT =

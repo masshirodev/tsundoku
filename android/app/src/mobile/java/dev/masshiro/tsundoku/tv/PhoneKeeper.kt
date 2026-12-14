@@ -413,7 +413,7 @@ class PhoneKeeper private constructor(private val context: Context) : Keeper {
 		}
 		current = item
 		share = 0.0
-		val began = SiteChecks.now()
+		val began = CheckDesk.now()
 		val had = if (file.isFile) file.length() else 0
 		val result =
 			runCatching {
@@ -451,10 +451,10 @@ class PhoneKeeper private constructor(private val context: Context) : Keeper {
 					}
 				is LocalCopier.Result.Failed -> {
 					// The site wants a person: nobody to ask with the app put away, or one who said no.
-					val missed = SiteChecks.missedSince(began)
+					val missed = CheckDesk.missedSince(began)
 					if (missed == null) q.failed(item, result.reason, System.currentTimeMillis()) else q.needsCheck(item)
 					// Brought to the front while the page was still trying by itself.
-					if (missed == Checks.Outcome.NOBODY && SiteChecks.someoneThere()) q.checksReady()
+					if (missed == Checks.Outcome.NOBODY && CheckDesk.someoneThere()) q.checksReady()
 				}
 				LocalCopier.Result.NeedsApk -> q.needsApk(item)
 				LocalCopier.Result.Cancelled -> Unit

@@ -65,7 +65,7 @@ fun checkWebView(context: Context, userAgent: String, rules: CheckRules, told: C
 		// Before anything else is asked of the view: a profile can't be changed after.
 		WebViewCompat.setProfile(web, PROFILE)
 		workers(ProfileStore.getInstance().getOrCreateProfile(PROFILE).serviceWorkerController, rules)
-	} else Log.w(SiteChecks.LOG, "this WebView has no profiles: a check's page shares the app's, behind its rules")
+	} else Log.w(CheckDesk.LOG, "this WebView has no profiles: a check's page shares the app's, behind its rules")
 	web.settings.apply {
 		javaScriptEnabled = true
 		domStorageEnabled = true
@@ -105,7 +105,7 @@ fun refusal() = WebResourceResponse("text/plain", "utf-8", 403, "Refused", empty
 private class CheckClient(private val rules: CheckRules, private val told: CheckEvents) : WebViewClient() {
 	override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
 		if (rules.refusesRequest(request.url.toString())) {
-			Log.w(SiteChecks.LOG, "a check's page was refused ${request.url.scheme}://${request.url.host}")
+			Log.w(CheckDesk.LOG, "a check's page was refused ${request.url.scheme}://${request.url.host}")
 			return refusal()
 		}
 		if (request.isForMainFrame) told.asking()

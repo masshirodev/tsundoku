@@ -18,7 +18,9 @@ lists every change from upstream and why, and how to follow upstream.
 Besides the desktop jar and the web edition's browser target, the engine has
 an Android target, compiled into the phone app: the same routes and dispatch
 on the real Android ([`ANDROID-EDITION.md`](ANDROID-EDITION.md), "Why the
-engine is native"; the engine's `doc/FORK.md`, "The Android target").
+engine is native"; the engine's `doc/FORK.md`, "The Android target"). There it runs in
+an Android process of its own, apart from the app's cookies (the same document,
+"Trust").
 
 | Piece        | Where                                                                                                                                                                                                                                                                                           |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

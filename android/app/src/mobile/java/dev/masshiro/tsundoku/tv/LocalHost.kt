@@ -26,7 +26,7 @@ fun localLibrary(activity: ComponentActivity): LocalLibrary? = LocalHost(activit
  * LOCAL on the phone and tablet (LocalLibrary says what it is): the web
  * edition's build from the APK's assets at [LocalSite.ORIGIN], its site
  * requests through [NativeFetch], and its ENGINE_URL answered by the app's
- * own engine (tsundoku-engine's Android target, [AndroidEngine]). What the
+ * own engine, in a process of its own ([LocalEngine]). What the
  * spike (c1190, c1192) ran from a launcher entry of its own, LocalActivity,
  * now inside the one activity, so LOCAL is a library SERVERS switches to
  * like any computer's (c1195).
@@ -39,6 +39,9 @@ private class LocalHost(private val activity: ComponentActivity) : LocalLibrary 
 
 	/** The engine's and the fetcher's calls: each can wait on the network. */
 	private val work: ExecutorService = Executors.newFixedThreadPool(8)
+
+	/** The page's calls to the engine: nobody waits for them once the page has gone. */
+	private val calls = OpenCalls()
 
 	/** The build this APK carries (build-web's `_app/version.json`), "" if it cannot be read. */
 	private val apkBuild by lazy {
@@ -68,7 +71,7 @@ private class LocalHost(private val activity: ComponentActivity) : LocalLibrary 
 	override fun attach(web: WebView) {
 		save.start()
 		choose.start()
-		SiteChecks.on(SiteChecks.Stage(activity, web))
+		CheckDesk.on(CheckDesk.Stage(activity, web))
 		// LOCAL's service worker fetches its own scripts and the build's files
 		// through this client, not the WebView's: without it they would go to
 		// the network at a host that can never resolve.
@@ -102,7 +105,7 @@ private class LocalHost(private val activity: ComponentActivity) : LocalLibrary 
 			when (arg(1)) {
 				"engine" ->
 					work.execute {
-						val frame = LocalEngine.handle(activity.application, arg(2), arg(3))
+						val frame = LocalEngine.handle(activity.application, arg(2), arg(3), calls)
 						// A 500's body is the engine's stack trace: logged, for the log reader.
 						if (frame.startsWith("500")) Log.w(LOG, "engine 500 for ${arg(2).lineSequence().take(2).joinToString(" ")}: ${trace(frame)}")
 						answer(frame)
@@ -191,8 +194,10 @@ private class LocalHost(private val activity: ComponentActivity) : LocalLibrary 
 	override fun close() {
 		save.close()
 		choose.close()
-		SiteChecks.off(activity)
+		CheckDesk.off(activity)
+		// The interrupt doesn't reach a call waiting on the engine's process; its end being closed does.
 		work.shutdownNow()
+		calls.close()
 	}
 
 	private fun trace(frame: String): String {
@@ -202,7 +207,7 @@ private class LocalHost(private val activity: ComponentActivity) : LocalLibrary 
 
 	companion object {
 		/** `adb logcat -s TsundokuLocal`: LOCAL's engine, its builds, a WebView that cannot run it. */
-		private const val LOG = "TsundokuLocal"
+		private const val LOG = LocalEngine.LOG
 
 		/** The object web/app-bridge.js looks for. */
 		private const val NAME = "tsundokuNative"

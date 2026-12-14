@@ -16,7 +16,7 @@ import java.util.zip.ZipOutputStream
  * the server writes on a computer (src/lib/server/engine/worker.ts): pages
  * stored in order, then ComicInfo.xml. One page is in memory at a time.
  *
- * [engine] is AndroidEngine.handle and [site] NativeFetch.answer, both in the
+ * [engine] is LocalEngine.handle and [site] NativeFetch.answer, both in the
  * engine's text frame; passed in, so LocalCopierTest runs all of it.
  */
 class LocalCopier(

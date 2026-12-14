@@ -176,7 +176,8 @@ class SiteCheckTest {
 	private var clock = 1_000L
 	private val threads = Executors.newCachedThreadPool()
 	private var there = false
-	private val checks = Checks({ clock }, { there }, threads::execute)
+	private val missed = mutableListOf<Outcome>()
+	private val checks = Checks({ clock }, { there }, threads::execute) { missed += it }
 
 	@Test
 	fun `calls that meet a check together wait for one solve`() {
@@ -228,11 +229,10 @@ class SiteCheckTest {
 	@Test
 	fun `somebody who left is not asked again by the rest of the same page`() {
 		assertFalse(checks.pass("a.org", 900, { false }) { Outcome.LEFT })
-		assertEquals(Outcome.LEFT, checks.missedSince(1_000))
-		assertNull(checks.missedSince(1_001))
+		assertEquals(listOf(Outcome.LEFT), missed)
 		clock += 5_000
 		assertFalse(checks.pass("a.org", 5_900, { false }) { error("asked again") })
-		assertEquals("and that one was missed too", Outcome.LEFT, checks.missedSince(5_900))
+		assertEquals("and that one was missed too", listOf(Outcome.LEFT, Outcome.LEFT), missed)
 		clock += Checks.QUIET_MS
 		assertTrue(checks.pass("a.org", clock, { false }) { Outcome.PASSED })
 	}
@@ -240,11 +240,11 @@ class SiteCheckTest {
 	@Test
 	fun `with nobody there it is asked again as soon as somebody is`() {
 		assertFalse(checks.pass("a.org", 900, { false }) { Outcome.NOBODY })
-		assertEquals(Outcome.NOBODY, checks.missedSince(1_000))
+		assertEquals(listOf(Outcome.NOBODY), missed)
 		// A download asks for a page twice: the second has nobody either, and no page of its own.
 		clock += 1_000
 		assertFalse(checks.pass("a.org", 1_900, { false }) { error("asked again") })
-		assertEquals(Outcome.NOBODY, checks.missedSince(1_900))
+		assertEquals(listOf(Outcome.NOBODY, Outcome.NOBODY), missed)
 		there = true
 		assertTrue(checks.pass("a.org", 2_000, { false }) { Outcome.PASSED })
 	}
@@ -255,7 +255,7 @@ class SiteCheckTest {
 		checks.refused("a.org")
 		assertFalse(checks.pass("a.org", 1_000, { false }) { error("asked again") })
 		assertFalse(checks.pass("b.org", 900, { false }) { error("no WebView") })
-		assertNull("neither wanted a person", checks.missedSince(0))
+		assertEquals("neither wanted a person", emptyList<Outcome>(), missed)
 	}
 
 	// ---- the name it all goes by ------------------------------------------------------------

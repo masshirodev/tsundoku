@@ -57,12 +57,20 @@ service worker → the leading page → server worker
   ▼
 a web message to the app (WebViewCompat.addWebMessageListener)
   ▼
-the app's Kotlin side
+the app's Kotlin side, in the app's process
+  ├── the network: the app's own HTTP client, for the server and novel plugins
+  ├── a WebView for a site's browser check, shown to a person when it needs one
+  ├── files: downloaded chapters kept as real files in the app's storage
+  │
+  │  a socket pair a call (Crossing), the way there handed over by binder
+  ▼
+the process `:engine` (EngineService)
   ├── the engine: Mihon and Aniyomi extensions loaded as Android code
-  ├── the network: the app's own HTTP client and cookie jar
-  ├── a real android.webkit.WebView, for WebView extensions and Cloudflare
-  └── files: downloaded chapters kept as real files in the app's storage
+  ├── its own HTTP client and cookie jar, a check's clearance in it
+  └── a WebView folder of its own, for WebView extensions
 ```
+
+Before Android 9 there is one process, the app's, with all of it ("Trust", below).
 
 ## What carries over, and what is replaced
 
@@ -144,19 +152,87 @@ with one implementation.
 **How the server reaches it.** Inside the app, the tab hands the server
 worker an engine port whose other end is the app (`appEngine`,
 `web/app-bridge.js`), in the web edition's place for CheerpJ, and the engine
-is ready as the app starts (about 0.2–0.7 s on the emulator). Calls to the
-app are plain text, never JSON (`"<id>\u0001<op>\u0001<arg>…"`): JSON-escaping
+is ready as the app starts (about 0.2–0.7 s on the emulator). The app passes
+each call on to the engine's process, and its answer back ("Trust", below). Calls
+to the app are plain text, never JSON (`"<id>\u0001<op>\u0001<arg>…"`): JSON-escaping
 a megabyte of base64 made a round trip several times slower than the body
 itself.
 
-**Trust.** An extension loaded into the app runs with the app's permissions
-and can read its files, the library database included. That is Mihon's model
-too. On the desktop, the engine is a process of its own. Running extensions in
-a separate Android process (`android:process`) would keep that separation,
-but costs a second hop for every call. Decide this when the engine is built.
-It would also keep the computers' pairing cookies from an extension, which a
-WebView it makes shares today ([`ANDROID.md`](ANDROID.md), "A site's browser
-check").
+### Trust
+
+**The engine and every extension run in an Android process of their own**
+(decided by the owner on 2026-12-14; `android:process=":engine"`,
+`EngineService`). On the desktop the engine is a process of its own too; in Mihon
+it is the app's.
+
+**What that keeps from an extension**: the app's cookie jar. A WebView an
+extension makes, and `CookieManager` asked from its code, have a folder of their
+own (`WebView.setDataDirectorySuffix`, `app_webview_engine`), so neither finds the
+sign-ins of the computers the app is paired with. Its code no longer shares the
+app's memory either, and an extension that ends its process ends no page and no
+copy of a computer's chapters. Seen on an emulator with the made-up extension's
+**Made Up Jar**: with a pairing cookie in the app's jar, both ways found it when the
+engine ran in the app's process, and neither does now, with the cookie still there.
+
+**What it does not keep**: the app's files. Both processes are one app to Android,
+with one user id, so an extension's code can open any file of the app's: the
+library's database, the downloaded chapters, and **the WebView's own cookie file,
+`app_webview/Default/Cookies`, with the sign-ins in it**. Made Up Jar opens that
+file and finds the pairing cookie's name there, and its value is in it in plain
+text. So an extension written to steal a sign-in still can. One that uses a
+WebView or asks the cookie manager as extensions do no longer comes by one.
+Closing the files as well would take an isolated process or an app of its own,
+where Mihon's extensions, which use the app's storage, settings and network, would
+not run as they are.
+
+What the app's process answers the engine's, an extension can ask too, and it is
+three things (`CheckAsk`): open a site's browser check, whether somebody is there,
+and note that a person was missed. The check's page goes only where `CheckRules`
+lets it, and its answer is the site's own cookies, never one of tsundoku's
+(`Passage.passed`).
+
+**Android 8 and 8.1 (API 26 and 27) have none of this.** There a second process
+could not have a WebView folder of its own: it would share the app's, cookies and
+all. So the engine stays in the app's process (`engineApart`), and an extension's
+WebView still shares the app's cookie jar. Nobody has seen that path run: only an
+Android 14 image is installed here.
+
+**Calls.** Each is a socket pair of its own (`Crossing`), because Android's binder
+has about 1 MB for all of a process's calls and an APK or a slice of video is
+more; only one end of the pair goes by binder. Texts cross as UTF-8 with their
+length first.
+
+**The engine ending.** Android may end either process. A call the engine had is
+answered `ERR the engine stopped`, at once, since the socket closes with the
+process; it is not sent again, because a source may have been asked to sign in or a
+setting written. A call it never had goes to the next engine, once. The next call
+starts another (`EngineHolder`), which loads its extensions from the APKs it kept.
+What went with the old one: the clearances of passed checks, and the addresses of
+pages and video it had handed out, which are asked for again. The app ending leaves
+the engine's process for a while, and the app's next start finds it and goes on with
+it.
+
+**What it costs**, on an emulator (Android 14, 4 cores, a debug build, the computer
+busy): the same calls from LOCAL's page, over the bridge both times, the two APKs
+in turn, three rounds each. Times in ms.
+
+| Call                                      | Each round | Median before | Median after     | Worst before | Worst after |
+| ----------------------------------------- | ---------- | ------------- | ---------------- | ------------ | ----------- |
+| Small (`GET /capabilities`)               | 199        | 6.8, 7.0, 7.6 | 11.3, 11.7, 11.0 | 40           | 37          |
+| 1 MB to the engine                        | 59         | 79, 76, 84    | 129, 125, 120    | 152          | 215         |
+| 0.75 MB to the engine, and 1 MB back (\*) | 59         | 582, 595, 582 | 692, 711, 676    | 938          | 931         |
+
+(\*) An error that repeats the call's own words, so most of its time is the engine
+writing a stack trace: read the difference, not the time.
+
+So a small call costs about 4 ms more, and a megabyte sent about 50 ms more. The first
+call after the engine's process ended took 470 to 620 ms, the process's start in it.
+Memory: the app's process had 130 MB before and has the same now (PSS), and the
+engine's has 36 MB beside it.
+
+**An update to this loses one thing, once**: what an extension's own WebView had
+stored, such as a sign-in to a site, was in the app's WebView folder, and the new
+one starts empty. The extensions, their settings and the library stay.
 
 ## How the server knows it is LOCAL
 
@@ -432,7 +508,8 @@ source's own client (`/image/`), anime, a WebView extension, the engine's
 dispatch layer, and anything on a real phone. Since then, on an emulator and with
 a made-up extension and site (2026-12-12, c1286): a source behind a check, its
 pictures through its own client, and a source that reads its list in a WebView
-all work. A real site's check has not been tried.
+all work, and still do with the engine in a process of its own (2026-12-14). A
+real site's check has not been tried, nor an episode.
 
 ## The order, after the spike
 
