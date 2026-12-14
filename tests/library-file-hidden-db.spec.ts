@@ -44,6 +44,7 @@ type Values = Record<string, unknown>;
 const dir = mkdtempSync(join(tmpdir(), 'library-file-hidden-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const area = highlightsArea({ HIGHLIGHTS_DIR: dir });
+const covers = (process.env.COVER_PICTURES_DIR = join(dir, 'cover-pictures'));
 const by = { app: '2.1', install: 'made-up', edition: 'self', savedAt: T0 } as const;
 const options = (mode: Mode) => ({ mode, pictures: true, area, by });
 
@@ -70,7 +71,7 @@ const fresh = (hidden: boolean): Db => {
 	closeDb();
 	forgetSourceUse();
 	const db = getDb();
-	sampleLibrary(db, { hidden, area: dir });
+	sampleLibrary(db, { hidden, area: dir, covers });
 	return db;
 };
 
@@ -121,7 +122,11 @@ describe('with reveal off', () => {
 				shelves: counts.shelves,
 				highlights: counts.highlights
 			});
-			expect(holds.pictures.pages + 2 * holds.pictures.clips).toBe(counts.pictures);
+			expect(holds.pictures.pages + 2 * holds.pictures.clips + holds.pictures.covers).toBe(
+				counts.pictures
+			);
+			// A hidden series' two, one of them the shown one's as well.
+			expect(holds.pictures.covers).toBe(mode === 'all' ? 4 : 2);
 		}
 		expect(whatGoesIn(db, 'shown').hidden).toBe(0);
 		expect(whatGoesIn(db, 'all').hidden).toBeGreaterThan(0);

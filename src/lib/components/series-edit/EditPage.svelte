@@ -13,7 +13,15 @@
 	import Cover from '$lib/components/content/Cover.svelte';
 	import { num } from '$lib/i18n/format';
 	import { kindLabel, sheetMeta } from '$lib/library/labels';
-	import { coverSrc, seriesHref } from '$lib/library/links';
+	import { bookCoverSrc, coverSrc, seriesHref, volumeCoverSrc } from '$lib/library/links';
+	import {
+		AUTOMATIC,
+		coverSign,
+		isChosen,
+		sameCover,
+		type CoverChoice,
+		type CoverOf
+	} from '$lib/library/cover-pick';
 	import { clock } from '$lib/library/tracking';
 	import {
 		CELL_STATUS,
@@ -45,12 +53,24 @@
 	import type { EditView } from '../../../routes/series/[id]/edit/view.server';
 	import { keepDraft } from './draft';
 	import { holdEdit } from './held.svelte';
+	import CoverPicker, { type CoverPick, type WayCell } from './CoverPicker.svelte';
+	import CoverTile from './CoverTile.svelte';
 	import LeaveSheet from './LeaveSheet.svelte';
 	import Whose from './Whose.svelte';
-	import { cellWord, day, factList, factWord, refusalWord, statusWord } from './words';
+	import {
+		automaticWords,
+		cellWord,
+		coverWords,
+		day,
+		factList,
+		factWord,
+		partWord,
+		refusalWord,
+		statusWord
+	} from './words';
 
 	/**
-	 * One series' title, other names, synopsis and status, saved as a whole
+	 * One series' title, other names, cover, synopsis and status, saved as a whole
 	 * (doc/SERIES.md, "The edit page").
 	 *
 	 * **What is typed is this page's own.** It is taken from the load once:
@@ -69,6 +89,104 @@
 	let status = $state(untrack(() => base.status));
 	let keep = $state.raw<Partial<Record<Told, string>>>({});
 
+	// ---- the cover ---------------------------------------------------------------------
+
+	type Shown = { choice: CoverChoice; label: string };
+	const PART = untrack(() => new Map(view.cover.parts.map((p) => [p.entry, p])));
+	const parts = untrack(() => view.cover.parts);
+	/** What is chosen for each cover, as the page opened; a conflict that is settled moves the one it was about. */
+	let covers = $state.raw<Record<string, Shown>>(
+		untrack(() => ({
+			series: { choice: view.cover.own.choice, label: view.cover.own.label },
+			...Object.fromEntries(parts.map((p) => [p.entry, { choice: p.choice, label: p.label }]))
+		}))
+	);
+	const coverKey = (of: CoverOf) => String(of ?? 'series');
+	const coverNow = (of: CoverOf): Shown => covers[coverKey(of)];
+	/** The covers picked and not saved. */
+	let picks = $state.raw<Record<string, { of: CoverOf; pick: CoverPick }>>({});
+	/** Which cover group 03 is about: the series' own, or one book's or volume's. */
+	let target = $state<CoverOf>(null);
+	let picking = $state(false);
+	const { volumes } = untrack(() => view.cover);
+	const picked = $derived(picks[coverKey(target)]?.pick ?? null);
+	const shownCover = $derived(coverNow(target));
+	const automatic = $derived(
+		automaticWords(target === null ? view.cover.automatic : PART.get(target)!.automatic)
+	);
+	const coverApi = resolve('/api/series/[id]/cover', { id: String(id) });
+	const partName = (of: CoverOf) => (of === null ? '' : partWord(volumes, PART.get(of)?.n ?? 0));
+
+	/** The whole picture a choice is cut from. */
+	function pickOf(c: Shown): CoverPick | null {
+		if (!isChosen(c.choice)) return null;
+		const { picture, entry, page } = c.choice;
+		const src =
+			picture !== ''
+				? `${coverApi}/picture/${picture}`
+				: resolve('/api/entries/[id]/pages/[n]', { id: String(entry), n: String(page) });
+		return { to: c.choice, src, label: c.label };
+	}
+	function setPick(of: CoverOf, pick: CoverPick | null) {
+		const { [coverKey(of)]: _was, ...rest } = picks;
+		void _was;
+		// Picked back to what it is: no change.
+		const same = pick !== null && sameCover(pick.to, coverNow(of).choice);
+		picks = pick && !same ? { ...rest, [coverKey(of)]: { of, pick } } : rest;
+	}
+	function useCover(pick: CoverPick) {
+		setPick(target, pick);
+		closePicker();
+	}
+	function toAutomatic() {
+		setPick(target, { to: AUTOMATIC, src: null, label: '' });
+		closePicker();
+	}
+	function closePicker() {
+		picking = false;
+	}
+	/** Which tile changes, under the picker's head. */
+	const changing = $derived(
+		target !== null
+			? m.cover_changing_part({ part: partName(target) })
+			: parts.length === 0
+				? m.cover_changing_series()
+				: volumes
+					? m.cover_changing_novel()
+					: m.cover_changing_books()
+	);
+	const ways = $derived.by((): WayCell[] => {
+		const { medium } = view.cover;
+		const own: WayCell[] = [
+			{ way: 'picture', name: m.cover_way_picture(), sub: m.cover_way_picture_sub() },
+			{ way: 'address', name: m.cover_way_address(), sub: m.cover_way_address_sub() },
+			{
+				way: 'has',
+				name: m.cover_way_has(),
+				sub:
+					target !== null
+						? m.cover_in_files()
+						: volumes && parts.length > 0
+							? m.cover_way_has_volumes()
+							: m.cover_way_has_sub()
+			}
+		];
+		if (medium === 'video')
+			own.push({ way: 'frame', name: m.cover_way_frame(), sub: m.cover_way_frame_sub() });
+		else
+			own.push({
+				way: 'page',
+				name: m.cover_way_page(),
+				sub: medium === 'text' ? m.cover_way_page_text() : m.cover_way_page_sub(),
+				no: medium === 'text'
+			});
+		return own;
+	});
+	const coverLine = (c: Shown) => coverWords(c.choice, c.label);
+	/** The fact's name, each cover by whose it is: COVER, VOL. 2’S COVER. */
+	const coverWhat = (of: CoverOf) =>
+		of === null ? m.edit_fact_cover() : m.cover_fact_part({ part: partName(of) });
+
 	const opened = $derived(openedFacts(base));
 	const typed = $derived({
 		title,
@@ -76,7 +194,12 @@
 		names: another.trim() ? [...names, another] : names,
 		description,
 		status,
-		keep
+		keep,
+		cover: Object.values(picks).map(({ of, pick }) => ({
+			of,
+			was: coverSign(coverNow(of).choice),
+			to: pick.to
+		}))
 	});
 	const edit = $derived(editOf(opened, typed));
 	const changed = $derived(factsIn(edit));
@@ -101,15 +224,14 @@
 	);
 
 	const source = $derived(view.source?.toUpperCase() ?? null);
+	const isSet = (f: Fact) =>
+		f === 'cover' ? isChosen(covers.series.choice) : base.set[f] !== null;
 	const whose = (f: Fact) => ({
 		edited: changed.includes(f),
-		set: base.set[f] !== null,
-		source: f === 'names' ? null : source
+		set: isSet(f),
+		source: f === 'names' || f === 'cover' ? null : source
 	});
-	const setHere = $derived([
-		...FACTS.filter((f) => base.set[f] !== null && !changed.includes(f)).map(factWord),
-		...(view.cover.chosen ? [m.edit_fact_cover()] : [])
-	]);
+	const setHere = $derived(FACTS.filter((f) => isSet(f) && !changed.includes(f)).map(factWord));
 	const cell = $derived(statusCell(status));
 
 	/** What the source says of a fact, and whether that is newer than the words kept here. */
@@ -180,12 +302,23 @@
 	let leaving = false;
 
 	beforeNavigate((nav) => {
+		if (picking && changed.length === 0 && nav.type === 'popstate' && !nav.willUnload && !leaving) {
+			nav.cancel();
+			closePicker();
+			return;
+		}
 		if (leaving || changed.length === 0) {
 			if (nav.to && nav.to.url.pathname !== nav.from?.url.pathname) keepDraft(null);
 			return;
 		}
 		// A place on this page.
 		if (nav.to && !nav.willUnload && nav.to.url.pathname === nav.from?.url.pathname) return;
+		// Back while the picker is up closes it, and drops its pick alone.
+		if (picking && nav.type === 'popstate') {
+			nav.cancel();
+			closePicker();
+			return;
+		}
 		nav.cancel();
 		// Closing or reloading the tab, or another site: the browser asks, in its own words.
 		if (nav.willUnload || !nav.to) return;
@@ -262,7 +395,23 @@
 			const answer = 'data' in result ? (result.data as Answer | undefined) : undefined;
 			if (answer?.kind === 'saved' || answer?.kind === 'same') {
 				if (answer.kind === 'saved')
-					holdEdit({ series: id, changed: answer.changed, undo: answer.undo });
+					holdEdit({
+						series: id,
+						changed: answer.changed,
+						undo: answer.undo,
+						covers: answer.undo.cover
+							? {
+									what: answer.undo.cover.map((c) => coverWhat(c.of)).join(', '),
+									was: answer.undo.cover
+										.map((c) =>
+											c.of === null
+												? coverLine(coverNow(c.of))
+												: `${partName(c.of)} · ${coverLine(coverNow(c.of))}`
+										)
+										.join(' · ')
+								}
+							: null
+					});
 				keepDraft(null);
 				// A link hovered or touched before the save (← asking whether to leave) has its screen
 				// loaded already, with the words of before. No load depends on this name: it only drops that.
@@ -288,7 +437,13 @@
 		if (!conflicts) return;
 		const { now } = conflicts;
 		const f = c.fact;
-		if (f === 'names') {
+		if (f === 'cover') {
+			const { of, theirs: there } = c.cover!;
+			covers = { ...covers, [coverKey(of)]: { choice: there, label: '' } };
+			if (theirs) setPick(of, null);
+			// The tile in group 00 and here is drawn from the new one.
+			void refreshUnlessLeaving();
+		} else if (f === 'names') {
 			const gone = base.names.filter((n) => !names.includes(n));
 			const added = names.filter((n) => !base.names.includes(n));
 			names = theirs
@@ -328,7 +483,12 @@
 	}
 
 	const valueOf = (c: Conflict, v: string) =>
-		c.fact === 'status' ? statusWord(v) : v.trim() || m.edit_empty();
+		c.cover
+			? coverWords(v === 'theirs' ? c.cover.theirs : c.cover.yours)
+			: c.fact === 'status'
+				? statusWord(v)
+				: v.trim() || m.edit_empty();
+	const conflictName = (c: Conflict) => (c.cover ? coverWhat(c.cover.of) : factWord(c.fact));
 
 	const waits = $derived(
 		problems.some((p) => p.why === 'blank')
@@ -422,24 +582,28 @@
 				{#snippet action()}<a href={resolve('/')}>{m.edit_gone_library()}</a>{/snippet}
 			</Band>
 		{:else if conflicts}
-			{#each conflicts.list as c (c.fact)}
+			{#each conflicts.list as c (c.cover ? `cover-${c.cover.of}` : c.fact)}
 				<section class="conflict" data-conflict={c.fact}>
 					<div class="what">
 						<strong
 							>{c.at
-								? m.edit_changed_at({ fact: factWord(c.fact), time: clock(c.at) })
-								: m.edit_changed({ fact: factWord(c.fact) })}</strong
+								? m.edit_changed_at({ fact: conflictName(c), time: clock(c.at) })
+								: m.edit_changed({ fact: conflictName(c) })}</strong
 						>
 						<span>{m.edit_changed_detail()}</span>
 					</div>
 					<div class="blk">
 						<div class="row low">
 							<div class="lab">{m.edit_there()}</div>
-							<div class="val"><span class="said">{valueOf(c, c.theirs)}</span></div>
+							<div class="val">
+								<span class="said">{valueOf(c, c.cover ? 'theirs' : c.theirs)}</span>
+							</div>
 						</div>
 						<div class="row low">
 							<div class="lab">{m.edit_here()}</div>
-							<div class="val"><span class="said">{valueOf(c, c.yours)}</span></div>
+							<div class="val">
+								<span class="said">{valueOf(c, c.cover ? 'yours' : c.yours)}</span>
+							</div>
 						</div>
 						{@render cells(
 							() => settle(c, true),
@@ -481,14 +645,24 @@
 				value={words}
 			/>{/each}
 		{#if edit.status}<input type="hidden" name="status" value={status} />{/if}
+		{#if edit.cover}<input type="hidden" name="cover" value={JSON.stringify(edit.cover)} />{/if}
 
 		<aside>
 			<SectionLabel index={0} text={m.edit_tile()} top={18} />
 			<div class="tile">
 				<div class="cov">
-					<Cover src={coverSrc(id, view.series.cover)} hue={view.series.hue}>
+					{#if picks.series}
+						<CoverTile
+							src={picks.series.pick.src}
+							cut={picks.series.pick.to.cut}
+							hue={view.series.hue}
+						/>
 						{#if view.series.hidden}<Badge tone="reveal" corner="top-left">HIDDEN</Badge>{/if}
-					</Cover>
+					{:else}
+						<Cover src={coverSrc(id, view.series.cover)} hue={view.series.hue}>
+							{#if view.series.hidden}<Badge tone="reveal" corner="top-left">HIDDEN</Badge>{/if}
+						</Cover>
+					{/if}
 				</div>
 				<div class="about">
 					<span class="tname">{foldName(title) || view.series.title}</span>
@@ -524,14 +698,11 @@
 							<span class="meta ink">{factWord(f)}</span>
 							{#if f === 'names' && !whose(f).edited && !whose(f).set}
 								<span class="meta">{num(names.length)}</span>
+							{:else if f === 'cover' && !whose(f).edited && !whose(f).set}
+								<span class="meta">{m.edit_cover_auto()}</span>
 							{:else}<Whose {...whose(f)} />{/if}
 						</a>
-						{#if f === 'names'}
-							<a class="row low" href="#edit-cover">
-								<span class="meta ink">{m.edit_fact_cover()}</span>
-								{#if view.cover.chosen}<Whose edited={false} set source={null} />
-								{:else}<span class="meta">{m.edit_cover_auto()}</span>{/if}
-							</a>
+						{#if f === 'cover'}
 							<a class="row low" href="#edit-kind">
 								<span class="meta ink">{m.edit_fact_kind()}</span><span class="meta"
 									>{kindWord}</span
@@ -648,26 +819,120 @@
 			<section id="edit-cover">
 				<SectionLabel index={3} text={m.edit_fact_cover()}>
 					{#snippet right()}
-						{#if view.cover.chosen}<Whose edited={false} set source={null} />
+						{#if picked}<span class="edited"
+								>{m.edit_edited()}{#if !isChosen(shownCover.choice)}<span class="long"
+										>&nbsp;· {m.cover_was_auto()}</span
+									>{/if}</span
+							>
+						{:else if isChosen(shownCover.choice)}<Whose edited={false} set source={null} />
 						{:else}<span class="meta">{m.edit_cover_auto()}</span>{/if}
 					{/snippet}
 				</SectionLabel>
 				<div class="blk inset">
+					{#if parts.length > 0}
+						<div class="row which">
+							<div class="val">
+								<span class="small" id="cover-which">{m.cover_which()}</span>
+								<div class="seg two" role="group" aria-labelledby="cover-which" data-cover-which>
+									<button
+										type="button"
+										class:on={target === null}
+										aria-pressed={target === null}
+										disabled={!live}
+										onclick={() => (target = null)}
+										>{volumes ? m.cover_tile_novel() : m.cover_tile_series()}<span class="tiny"
+											>{m.cover_in_library()}</span
+										></button
+									>
+									<button
+										type="button"
+										class:on={target !== null}
+										aria-pressed={target !== null}
+										disabled={!live}
+										onclick={() => (target ??= parts[0].entry)}
+										>{volumes ? m.cover_one_volume() : m.cover_one_book()}<span class="tiny"
+											>{volumes ? m.cover_own_volume() : m.cover_own_book()}</span
+										></button
+									>
+								</div>
+							</div>
+						</div>
+						{#if target !== null}
+							<div class="row low">
+								<label class="lab" for="cover-part"
+									>{volumes ? m.cover_volume() : m.cover_book()}</label
+								>
+								<select id="cover-part" bind:value={target}>
+									{#each parts as p (p.entry)}<option value={p.entry}
+											>{[partWord(volumes, p.n), p.title].filter(Boolean).join(' · ')}</option
+										>{/each}
+								</select>
+							</div>
+						{/if}
+					{/if}
 					<div class="row">
 						<div class="val side">
 							<div class="now">
-								<Cover src={coverSrc(id, view.series.cover)} hue={view.series.hue} />
+								{#if picked}<CoverTile src={picked.src} cut={picked.to.cut} hue={view.series.hue} />
+								{:else}<Cover
+										src={target === null
+											? coverSrc(id, view.series.cover)
+											: volumes
+												? volumeCoverSrc(
+														target,
+														isChosen(shownCover.choice) ? shownCover.choice : null
+													)
+												: bookCoverSrc(target, shownCover.choice)}
+										hue={view.series.hue}
+									/>{/if}
 							</div>
-							<div class="lines">
-								<span class="meta ink"
-									>{view.series.cover
-										? m.edit_cover_now({ what: view.cover.line })
-										: m.edit_cover_none()}</span
-								>
-								{#if !view.cover.chosen}<span class="meta">{m.edit_cover_unpicked()}</span>{/if}
+							<div class="lines" data-cover-lines>
+								{#if picked}
+									<span class="meta ink"
+										>{isChosen(picked.to)
+											? m.edit_cover_now({
+													what: coverLine({ choice: picked.to, label: picked.label })
+												})
+											: m.cover_w_automatic({ what: automatic })}</span
+									>
+									<span class="meta">{m.cover_picked()}</span>
+									{#if isChosen(picked.to)}<span class="meta"
+											>{m.cover_would({ what: automatic })}</span
+										>{/if}
+								{:else if isChosen(shownCover.choice)}
+									<span class="meta ink">{m.edit_cover_now({ what: coverLine(shownCover) })}</span>
+									<span class="meta">{m.cover_would({ what: automatic })}</span>
+								{:else}
+									<span class="meta ink"
+										>{target !== null
+											? m.edit_cover_now({ what: automatic })
+											: view.series.cover
+												? m.edit_cover_now({ what: view.cover.line })
+												: m.edit_cover_none()}</span
+									>
+									<span class="meta">{m.edit_cover_unpicked()}</span>
+								{/if}
 							</div>
 						</div>
 					</div>
+					<div class="under">
+						<button
+							type="button"
+							disabled={!live}
+							data-cover-change
+							onclick={() => (picking = true)}>{m.cover_change()}</button
+						>
+						<button
+							type="button"
+							disabled={!live || (picked ? !isChosen(picked.to) : !isChosen(shownCover.choice))}
+							onclick={toAutomatic}>{m.cover_back_auto()}</button
+						>
+					</div>
+					{#if problem('cover')}<div class="row low">
+							<div class="val">
+								<span class="err">✕ {refusalWord(problem('cover')!)}</span>
+							</div>
+						</div>{/if}
 				</div>
 			</section>
 
@@ -818,6 +1083,24 @@
 		</div>
 	</form>
 </div>
+
+{#if picking}
+	{#key coverKey(target)}
+		<CoverPicker
+			api={coverApi}
+			of={target}
+			title={target === null ? foldName(title) || view.series.title : partName(target)}
+			{changing}
+			{automatic}
+			{ways}
+			hue={view.series.hue}
+			current={picked && isChosen(picked.to) ? picked : picked ? null : pickOf(shownCover)}
+			onuse={useCover}
+			onauto={toAutomatic}
+			onclose={closePicker}
+		/>
+	{/key}
+{/if}
 
 <LeaveSheet
 	open={way !== null && changed.length > 0}
@@ -1172,6 +1455,39 @@
 		font: var(--type-control);
 		letter-spacing: 0.04em;
 		box-shadow: inset 0 -3px 0 var(--accent);
+	}
+	.two {
+		grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+	}
+	.seg .tiny {
+		display: block;
+		margin-top: 3px;
+		letter-spacing: 0.02em;
+	}
+	.seg .on .tiny {
+		color: inherit;
+		opacity: 0.75;
+	}
+	.edited {
+		display: inline-flex;
+		align-items: center;
+		height: 20px;
+		padding: 0 6px;
+		border: 1px solid var(--text-1);
+		font: var(--type-badge);
+		letter-spacing: 0.04em;
+		color: var(--text-1);
+		white-space: nowrap;
+	}
+	select {
+		flex: 1;
+		min-width: 0;
+		padding: 0 14px;
+		border: 0;
+		border-radius: 0;
+		background: var(--surface-page);
+		color: var(--text-1);
+		font: var(--type-control);
 	}
 	.tiny {
 		font: 400 11px/1.25 var(--font-mono);

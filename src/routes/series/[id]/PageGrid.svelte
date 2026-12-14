@@ -23,8 +23,10 @@
 		menuRows,
 		type Automatic,
 		type CoverBody,
+		type CoverWas,
 		type MenuRow
 	} from '$lib/library/cover-menu';
+	import type { CoverChoice } from '$lib/library/cover-pick';
 	import type { BookEditions } from '$lib/server/editions';
 	import { baseToEdition } from '$lib/library/editions';
 	import ExtrasList from './ExtrasList.svelte';
@@ -49,7 +51,9 @@
 		book?: SeriesEntry | null;
 		/** The series' chosen cover and what automatic gives: the page menu's rows. */
 		cover: {
-			chosen: { entry: number; page: number } | null;
+			chosen: CoverChoice | null;
+			/** The books' own choices, by their entry. */
+			own: Record<number, CoverChoice>;
 			automatic: Automatic;
 			files: number[];
 		};
@@ -119,48 +123,47 @@
 					kind: only ? 'book' : 'single',
 					entry: book.id,
 					page: menu.page,
-					book: { coverPage: book.coverPage, hasFile: cover.files.includes(book.id) },
+					book: {
+						coverPage: book.coverPage,
+						hasFile: cover.files.includes(book.id),
+						own: cover.own?.[book.id]
+					},
 					series: cover,
 					labelOf: (id) => series.entries.find((e) => e.id === id)?.label ?? ''
 				})
 			: []
 	);
-	async function post(b: CoverBody): Promise<boolean> {
+	/** What was there, which puts it back; null when it wasn't saved. */
+	async function post(b: CoverBody): Promise<CoverWas | null> {
 		try {
 			const r = await fetch(resolve('/api/covers'), {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify(b)
 			});
-			return r.ok;
+			return r.ok ? ((await r.json()) as { was: CoverWas }).was : null;
 		} catch {
-			return false;
+			return null;
 		}
 	}
 	async function choose(row: MenuRow) {
 		const m = menu;
 		if (!m || !book) return;
 		const b: CoverBody = { entryId: book.id };
-		const undo: CoverBody = { entryId: book.id };
-		if (row.target !== 'series') {
-			b.book = row.isThis ? null : m.page;
-			undo.book = book.coverPage;
-		}
-		if (row.target !== 'book') {
-			b.series = row.isThis ? null : { entry: book.id, page: m.page };
-			undo.series = cover.chosen;
-		}
+		if (row.target !== 'series') b.book = row.isThis ? null : m.page;
+		if (row.target !== 'book') b.series = row.isThis ? null : { entry: book.id, page: m.page };
 		const text = bandFor(row, m.page, only ? book.title || book.label : series.title);
 		menu = null;
-		if (await post(b)) {
-			band = { ...text, undo };
+		const was = await post(b);
+		if (was) {
+			band = { ...text, undo: { entryId: b.entryId, ...was } };
 			await invalidateAll();
 		} else
 			saves.fail({
 				what: `${row.target === 'book' ? 'BOOK COVER' : row.target === 'series' ? 'SERIES COVER' : 'COVER'} NOT SAVED`,
 				putBackLabel: 'PUT BACK',
 				key: coverSaveKey(b),
-				retry: async () => (await post(b)) && (await invalidateAll(), true),
+				retry: async () => !!(await post(b)) && (await invalidateAll(), true),
 				putBack: () => undefined
 			});
 	}

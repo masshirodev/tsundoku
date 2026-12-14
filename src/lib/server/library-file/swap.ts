@@ -434,6 +434,8 @@ export function takeIn(
 		);
 	}
 
+	covers(db, entryOf);
+
 	for (const { table } of SERIES_CHILDREN) {
 		// What makes a show of seasons is this library's for one that is here.
 		const made = table === 'series_season_facts';
@@ -606,6 +608,34 @@ export function takeIn(
 			entries: highest(db, `SELECT MAX(id) AS n FROM main.entries`)
 		}
 	};
+}
+
+/**
+ * A cover chosen in the file, where none ever was here (BACK TO AUTOMATIC is a
+ * choice too): the picture may exist nowhere else. A choice is several columns,
+ * and goes over whole or not at all. A volume's is on any entry of its file, so
+ * one chosen here on another of them stands.
+ */
+function covers(db: Database.Database, entryOf: (col: string) => string): void {
+	const run = runner(db);
+	const rest = ['cover_picture', 'cover_cut', 'cover_from', 'cover_set_at'];
+	const set = rest.map((c) => `${c} = f.${c}`).join(', ');
+	run(
+		`UPDATE main.series AS h SET cover_entry = f.at_entry, cover_page = f.cover_page, ${set}
+		FROM (SELECT m.id AS at, ${entryOf('t.cover_entry')} AS at_entry, t.cover_page, ${rest.map((c) => `t.${c}`).join(', ')}
+			FROM opened.series t JOIN temp.map_series m ON m.was = t.id WHERE m.made = 0 AND m.own = 1) f
+		WHERE h.id = f.at AND h.cover_picture = '' AND h.cover_entry IS NULL AND h.cover_set_at IS NULL
+			AND (f.cover_picture != '' OR (f.at_entry IS NOT NULL AND f.cover_page IS NOT NULL))`
+	);
+	run(
+		`UPDATE main.entries AS h SET cover_page = f.cover_page, ${set}
+		FROM (SELECT m.id AS at, t.cover_page, ${rest.map((c) => `t.${c}`).join(', ')}
+			FROM opened.entries t JOIN temp.map_entry m ON m.was = t.id WHERE m.made = 0) f
+		WHERE h.id = f.at AND h.cover_picture = '' AND h.cover_page IS NULL AND h.cover_set_at IS NULL
+			AND (f.cover_picture != '' OR f.cover_page IS NOT NULL)
+			AND NOT EXISTS (SELECT 1 FROM main.entries x WHERE x.series_id = h.series_id AND x.file = h.file
+				AND x.file != '' AND x.id != h.id AND (x.cover_picture != '' OR x.cover_set_at IS NOT NULL))`
+	);
 }
 
 /** ALL DEVICES' rows only when asked; a source's switches only for one this library doesn't know. */

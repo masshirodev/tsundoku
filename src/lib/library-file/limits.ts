@@ -24,6 +24,8 @@ export type Limits = {
 	textBytes: number;
 	/** One picture or clip. */
 	pictureBytes: number;
+	/** A picture chosen as a cover: it is read whole before it is kept. */
+	coverBytes: number;
 	series: number;
 	entries: number;
 	events: number;
@@ -40,6 +42,7 @@ export const LIMITS: Limits = {
 	depth: 12,
 	textBytes: 1024 * MiB,
 	pictureBytes: 2048 * MiB,
+	coverBytes: 32 * MiB,
 	series: 200_000,
 	entries: 5_000_000,
 	events: 20_000_000,

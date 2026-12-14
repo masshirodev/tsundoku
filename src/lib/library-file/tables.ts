@@ -1,4 +1,5 @@
 import { COLOURS, HIGHLIGHT_KINDS } from '../library/highlights.ts';
+import { FROM_MOST } from '../library/cover-pick.ts';
 import { KINDS } from '../library/kinds.ts';
 import {
 	count,
@@ -9,6 +10,7 @@ import {
 	keyNeeded,
 	list,
 	needed,
+	number,
 	object,
 	oneOf,
 	oneOfOrNull,
@@ -73,6 +75,17 @@ const DECISIONS = ['none', 'unlinked'] as const;
 const VIA = ['mihon', 'exact', 'review', 'pasted', 'list'] as const;
 const lang = text(40);
 
+/** A cover chosen here (doc/COVERS.md, "Chosen"): the columns that go with the page or the picture. */
+const coverCols: Shape = {
+	cover_cut: orNull(number(0, 1)),
+	cover_from: text(FROM_MOST),
+	cover_set_at: timeOrNull
+};
+const coverBy = {
+	cover_picture:
+		'`coverPicture` says it has one, whose bytes follow the record; the reader names the file by them'
+};
+
 const linkCols: Shape = {
 	anilist_id: id,
 	mal_id: id,
@@ -107,6 +120,7 @@ export const TABLES = {
 			scanlator: orNull(text(1_000)),
 			cover_url: web,
 			cover_page: countOrNull,
+			...coverCols,
 			edition_lang: orNull(text(200)),
 			edition_read: orNull(text(200)),
 			rating: score,
@@ -136,7 +150,8 @@ export const TABLES = {
 		by: {
 			hidden: '`hidden`, by the one rule: the series’ own or its root’s',
 			in_library: '`browsed`, when it is 0',
-			cover_entry: '`coverEntry`, the entry’s number in the series'
+			cover_entry: '`coverEntry`, the entry’s number in the series',
+			...coverBy
 		},
 		out: {
 			id: ID,
@@ -280,6 +295,7 @@ export const TABLES = {
 			source_url: ref,
 			favourite: flag,
 			cover_page: countOrNull,
+			...coverCols,
 			scanlator: text(1_000),
 			shadowed: flag,
 			locator: text(4_000),
@@ -303,7 +319,8 @@ export const TABLES = {
 		},
 		by: {
 			series_id: 'the series record before it',
-			edition_of: '`editionOf`, an entry’s number in the same series'
+			edition_of: '`editionOf`, an entry’s number in the same series',
+			...coverBy
 		},
 		out: {
 			id: ID,

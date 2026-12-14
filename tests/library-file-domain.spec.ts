@@ -448,6 +448,7 @@ describe('the records', () => {
 	});
 
 	const picture = { t: 'picture', what: 'copy', type: 'webp' };
+	const cover = { t: 'picture', what: 'cover', type: 'webp' };
 	const page = { t: 'highlight', kind: 'page', seriesKind: 'manga' };
 	it('refuses what no library can say', async () => {
 		const two = [series, { ...series, title: 'Salt Road' }];
@@ -583,6 +584,55 @@ describe('the records', () => {
 				)
 			],
 			[
+				'a cover of a series that says it has none',
+				lines(
+					manifest,
+					series,
+					cover,
+					noise(4),
+					{ t: 'picture-end', bytes: 4, whole: true },
+					end({ series: 1, pictures: 1, pictureBytes: 4 })
+				)
+			],
+			[
+				'a cover after something else of its series',
+				lines(
+					manifest,
+					{ ...series, coverPicture: true },
+					entry,
+					cover,
+					noise(4),
+					{ t: 'picture-end', bytes: 4, whole: true },
+					end({ series: 1, entries: 1, pictures: 1, pictureBytes: 4 })
+				)
+			],
+			[
+				'two covers of one series, of two types',
+				lines(
+					manifest,
+					{ ...series, coverPicture: true },
+					cover,
+					noise(4),
+					{ t: 'picture-end', bytes: 4, whole: true },
+					{ ...cover, type: 'png' },
+					noise(4),
+					{ t: 'picture-end', bytes: 4, whole: true },
+					end({ series: 1, pictures: 2, pictureBytes: 8 })
+				)
+			],
+			[
+				'a highlight’s copy on a series',
+				lines(
+					manifest,
+					{ ...series, coverPicture: true },
+					picture,
+					noise(4),
+					{ t: 'picture-end', bytes: 4, whole: true },
+					end({ series: 1, pictures: 1, pictureBytes: 4 })
+				)
+			],
+			['a cut past its side', lines(manifest, { ...series, coverCut: 1.5 }, end({ series: 1 }))],
+			[
 				'a picture with no end',
 				lines(manifest, series, page, picture, noise(4), end({ series: 1, highlights: 1 }))
 			],
@@ -633,7 +683,10 @@ describe('the records', () => {
 					rating: 10
 				},
 				entry,
-				{ ...entry, file: 'Vol 1/x.cbz', editionOf: 1 },
+				{ ...entry, file: 'Vol 1/x.cbz', editionOf: 1, coverPicture: true, coverCut: 0.5 },
+				{ ...cover, type: 'png' },
+				noise(3),
+				{ t: 'picture-end', bytes: 3, whole: true },
 				{ t: 'event', kind: 'open', entry: 2 },
 				page,
 				picture,
@@ -650,8 +703,8 @@ describe('the records', () => {
 					entries: 2,
 					events: 1,
 					highlights: 1,
-					pictures: 1,
-					pictureBytes: 4,
+					pictures: 2,
+					pictureBytes: 7,
 					shelves: 1,
 					works: 1,
 					repositories: 1,

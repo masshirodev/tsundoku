@@ -14,11 +14,24 @@
  *   hasn't said them: what `source` holds is then only a name to match by.
  */
 
+import {
+	putBackCovers,
+	sameCover,
+	saveCovers,
+	type CoverChange,
+	type CoverChoice,
+	type CoverConflict,
+	type CoverOf,
+	type CoverUndo
+} from './cover-pick.ts';
+
 /** What a source says of a series. */
 export const TOLD = ['title', 'description', 'status'] as const;
 export type Told = (typeof TOLD)[number];
-export type Fact = Told | 'names';
-export const FACTS: readonly Fact[] = ['title', 'names', 'description', 'status'];
+/** The facts kept as words, with the source's beside them. The cover is kept apart (cover-pick.ts). */
+export type Kept = Told | 'names';
+export type Fact = Kept | 'cover';
+export const FACTS: readonly Fact[] = ['title', 'names', 'cover', 'description', 'status'];
 
 /** A title the series had, and when it stopped being one (0: nobody kept it). */
 export type OldName = { name: string; at: number };
@@ -28,7 +41,7 @@ export type SeriesFacts = {
 	names: string[];
 	description: string;
 	status: string;
-	set: Record<Fact, number | null>;
+	set: Record<Kept, number | null>;
 	source: Record<Told, string | null>;
 	seen: Record<Told, string | null>;
 	/** Which of `names` were its title once. */
@@ -349,6 +362,8 @@ export function carry(from: SeriesFacts, into: SeriesFacts): SeriesFacts {
 
 /** What the page's fields hold. `status` is a stored word: a cell's own, or the source's. */
 export type Typed = {
+	/** The covers picked and not saved, the series' own first. */
+	cover?: CoverChange[];
 	title: string;
 	names: string[];
 	description: string;
@@ -400,6 +415,8 @@ export function editOf(opened: OpenedFacts, typed: Typed): SeriesEdit {
 		edit[f] =
 			was.set !== null && says !== null && is(says) ? { was, source: true } : { was, to: value };
 	}
+	const picked = (typed.cover ?? []).filter((c) => !sameCover({ ...c.was, from: '' }, c.to));
+	if (picked.length > 0) edit.cover = picked;
 	const names = [...new Set(typed.names.map(foldName).filter((n) => n !== ''))];
 	const before = opened.names.names;
 	const had = folded(before);
@@ -413,7 +430,11 @@ export function editOf(opened: OpenedFacts, typed: Typed): SeriesEdit {
 
 /** The facts an edit is about, in the page's order. */
 export const factsIn = (edit: SeriesEdit): Fact[] =>
-	FACTS.filter((f) => edit[f] !== undefined || (f !== 'names' && edit.keep?.[f] !== undefined));
+	FACTS.filter((f) =>
+		f === 'cover'
+			? !!edit.cover?.length
+			: edit[f] !== undefined || (f !== 'names' && edit.keep?.[f] !== undefined)
+	);
 
 // ---- a save --------------------------------------------------------------------------
 
@@ -460,7 +481,12 @@ export type SeriesEdit = Partial<Record<Told, Change>> & {
 	names?: NamesChange;
 	/** KEEP THESE: the source's words the page showed, which the reader's own now stand over. */
 	keep?: Partial<Record<Told, string>>;
+	/** The series' own cover, and any book's or volume's: one fact, however many change. */
+	cover?: CoverChange[];
 };
+
+/** What each cover is now, for a save and its UNDO; null for a book that isn't the series' any more. */
+export type CoverNow = (of: CoverOf) => CoverChoice | null;
 
 /** What UNDO puts back: each changed fact as it was and as the save left it. */
 export type SeriesUndo = {
@@ -492,12 +518,21 @@ export type SeriesUndo = {
 	};
 	/** KEEP THESE, by fact: the words before, and the ones kept. */
 	kept: Partial<Record<Told, { was: string; now: string }>>;
+	/** Each cover changed, as it was and as it was left. */
+	cover?: CoverUndo[];
 };
 
 /** A fact another device changed since the page opened: both values, when it was set there (null: given back to the source), and nothing was saved. */
-export type Conflict = { fact: Fact; yours: string; theirs: string; at: number | null };
+export type Conflict = {
+	fact: Fact;
+	yours: string;
+	theirs: string;
+	at: number | null;
+	/** Both covers, when it is about one. */
+	cover?: CoverConflict;
+};
 /** A value that can't be kept, and why: empty, over the fact's limit, too many names, or none of the four statuses. */
-export type Refusal = { fact: Fact; why: 'blank' | 'long' | 'many' | 'cell' };
+export type Refusal = { fact: Fact; why: 'blank' | 'long' | 'many' | 'cell' | 'picture' };
 
 export type Saved =
 	| { kind: 'saved'; facts: SeriesFacts; undo: SeriesUndo; changed: Fact[] }
@@ -514,7 +549,7 @@ const sameNames = (a: string[], b: string[]) => sameSet([...folded(a)], [...fold
 
 /** A moment no fact already carries, so a save's own can be told from every other. */
 export const stampAfter = (k: SeriesFacts, now: number) =>
-	Math.max(now, ...FACTS.map((f) => (k.set[f] ?? -1) + 1));
+	Math.max(now, ...[...TOLD, 'names' as const].map((f) => (k.set[f] ?? -1) + 1));
 
 /** What of an edit can't be kept, with the facts it would be saved over. */
 export function refusalsOf(k: SeriesFacts, edit: SeriesEdit): Refusal[] {
@@ -571,9 +606,20 @@ const wanted = (k: SeriesFacts, f: Told, c: Change): string =>
  * list the names' own changes are made to: saving both at once is saving them
  * in turn.
  */
-export function save(facts: SeriesFacts, edit: SeriesEdit, seriesId: number, now: number): Saved {
+export function save(
+	facts: SeriesFacts,
+	edit: SeriesEdit,
+	seriesId: number,
+	now: number,
+	coverNow: CoverNow = () => null
+): Saved {
 	const refusals = refusalsOf(facts, edit);
+	const covers = edit.cover ?? [];
+	// A book deleted or moved away since the page opened has no cover to change.
+	if (covers.some((c) => !coverNow(c.of))) refusals.push({ fact: 'cover', why: 'picture' });
 	if (refusals.length > 0) return { kind: 'refused', refusals };
+	const at = Math.max(stampAfter(facts, now), ...covers.map((c) => (coverNow(c.of)!.at ?? -1) + 1));
+	const covered = saveCovers(covers, (of) => coverNow(of)!, at);
 
 	const conflicts: Conflict[] = [];
 	for (const f of TOLD) {
@@ -595,10 +641,11 @@ export function save(facts: SeriesFacts, edit: SeriesEdit, seriesId: number, now
 				at: facts.set.names
 			});
 	}
+	for (const cover of covered.conflicts)
+		conflicts.push({ fact: 'cover', yours: '', theirs: '', at: cover.theirs.at, cover });
 	if (conflicts.length > 0) return { kind: 'conflict', conflicts };
 
 	const k = copy(facts);
-	const at = stampAfter(k, now);
 	const told: SeriesUndo['told'] = {};
 	const changed: Fact[] = [];
 	for (const f of TOLD) {
@@ -658,6 +705,7 @@ export function save(facts: SeriesFacts, edit: SeriesEdit, seriesId: number, now
 		kept[f] = { was: k.seen[f], now: words };
 		k.seen[f] = words;
 	}
+	if (covered.undo.length > 0) changed.push('cover');
 	if (changed.length === 0 && Object.keys(kept).length === 0) return { kind: 'same' };
 	return {
 		kind: 'saved',
@@ -675,7 +723,8 @@ export function save(facts: SeriesFacts, edit: SeriesEdit, seriesId: number, now
 				set: facts.set.names,
 				edited
 			},
-			kept
+			kept,
+			...(covered.undo.length > 0 ? { cover: covered.undo } : {})
 		}
 	};
 }
@@ -691,6 +740,10 @@ export type PutBack = {
 	offered: Told[];
 	/** Pressed again: everything is already as it was. */
 	already: boolean;
+	/** The covers to write back, each as it was. */
+	covers: CoverUndo[];
+	/** One stayed because the picture it had is gone. */
+	lost: boolean;
 };
 
 /**
@@ -698,7 +751,12 @@ export type PutBack = {
  * changed it since; the others still go back. The source's own words are never
  * put back: a fact that was the source's shows what it says now.
  */
-export function putBack(facts: SeriesFacts, u: SeriesUndo): PutBack {
+export function putBack(
+	facts: SeriesFacts,
+	u: SeriesUndo,
+	coverNow: CoverNow = () => null,
+	has: (picture: string) => boolean = () => true
+): PutBack {
 	const k = copy(facts);
 	const back: Fact[] = [];
 	const not: Fact[] = [];
@@ -710,9 +768,16 @@ export function putBack(facts: SeriesFacts, u: SeriesUndo): PutBack {
 	};
 	const namesBefore =
 		!u.names.edited || (k.set.names === u.names.set && sameSet(k.names, u.names.was));
+	const covers = putBackCovers(u.cover ?? [], coverNow, has);
 	const already =
-		(asked.length > 0 || u.names.edited !== null) && asked.every(isBefore) && namesBefore;
-	if (already) return { facts: k, back, not, offered, already };
+		(asked.length > 0 || u.names.edited !== null || covers.already) &&
+		asked.every(isBefore) &&
+		namesBefore &&
+		(covers.already || !u.cover?.length);
+	const lost = covers.lost.length > 0;
+	if (already) return { facts: k, back, not, offered, already, covers: [], lost };
+	if (covers.back.length > 0) back.push('cover');
+	if (covers.not.length > 0) not.push('cover');
 
 	const untouchedNames = sameList(k.names, u.names.now);
 	for (const f of asked) {
@@ -798,6 +863,8 @@ export function putBack(facts: SeriesFacts, u: SeriesUndo): PutBack {
 		back: FACTS.filter((f) => back.includes(f)),
 		not: FACTS.filter((f) => not.includes(f)),
 		offered,
-		already: back.length + not.length + offered.length === 0
+		already: back.length + not.length + offered.length === 0 && !lost,
+		covers: covers.back,
+		lost
 	};
 }

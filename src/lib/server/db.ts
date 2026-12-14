@@ -2232,8 +2232,34 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 	`,
 
 	// Migration 92: whose each of a series' facts is (`keepWhoseFacts`, below).
-	(conn) => keepWhoseFacts(conn)
+	(conn) => keepWhoseFacts(conn),
+
+	// Migration 93: a cover that is a picture of its own (doc/COVERS.md,
+	// "Chosen"), for a series, and for a book or a volume on its entry. A choice
+	// is a page (`cover_entry` and `cover_page`, as before) or a kept picture
+	// (`cover_picture`, a file's name in the data folder's `cover-pictures/`),
+	// never both. `cover_cut` is where the tile's frame is along the side with
+	// room, NULL where it goes unmoved; `cover_from` is what the picture was;
+	// `cover_set_at` is when it was chosen, BACK TO AUTOMATIC included, NULL for
+	// nothing chosen and for a page chosen before this.
+	(conn) => keepCoverPictures(conn)
 ];
+
+/** Migration 93's columns, the same on a series and on an entry; run again, it adds none twice. */
+function keepCoverPictures(conn: Database.Database): void {
+	for (const table of ['series', 'entries']) {
+		const has = new Set(
+			conn.prepare(`SELECT name FROM pragma_table_info(?)`).pluck().all(table) as string[]
+		);
+		for (const [name, type] of [
+			['cover_picture', `TEXT NOT NULL DEFAULT ''`],
+			['cover_cut', 'REAL'],
+			['cover_from', `TEXT NOT NULL DEFAULT ''`],
+			['cover_set_at', 'INTEGER']
+		])
+			if (!has.has(name)) conn.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+	}
+}
 
 /**
  * Migration 90: tombstones keyed by their scope as well as their key. The

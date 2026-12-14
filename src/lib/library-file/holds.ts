@@ -40,6 +40,8 @@ export type FileSeries = {
 	shelves: string[];
 	readings: number;
 	highlights: Marks;
+	/** The bytes of the pictures chosen as its covers: its own, its books' and its volumes'. */
+	covers: number;
 	/** The ones hidden by themselves, on a series that shows. */
 	hiddenHighlights: Marks;
 	/** Its entries with something to say of reading: what a merge compares. */
@@ -126,6 +128,8 @@ export function holdsCollector(): {
 	} | null = null;
 	/** Whose picture the next one is. */
 	let picture: { of: Marks; counted: boolean } | null = null;
+	/** Or it is a chosen cover, which is no highlight's. */
+	let cover = false;
 	const mark = (of: Marks) => {
 		of.n++;
 		picture = { of, counted: false };
@@ -153,6 +157,7 @@ export function holdsCollector(): {
 		if ('bytes' in item) return;
 		const { t, v } = item;
 		if (t === 'picture' || t === 'picture-end') {
+			if (t === 'picture-end' && v.whole && cover && now) now.s.covers += num(v.bytes);
 			if (t === 'picture' || !v.whole || !picture) return;
 			picture.of.bytes += num(v.bytes);
 			// A clip has two files, and is one highlight.
@@ -161,6 +166,7 @@ export function holdsCollector(): {
 			return;
 		}
 		picture = null;
+		cover = (t === 'series' || t === 'entry') && v.coverPicture === true;
 		if (t === 'series') {
 			close();
 			const s: FileSeries = {
@@ -182,6 +188,7 @@ export function holdsCollector(): {
 				readings: 0,
 				highlights: noMarks(),
 				hiddenHighlights: noMarks(),
+				covers: 0,
 				reading: []
 			};
 			const seasons = new Map(
@@ -272,7 +279,13 @@ export function holdsCollector(): {
 export type View = Pick<
 	Holds,
 	'series' | 'shelves' | 'extensions' | 'plugins' | 'settings' | 'servers' | 'trackers' | 'clouds'
-> & { sources: FileSource[]; repositories: FileRepository[]; highlights: Marks };
+> & {
+	sources: FileSource[];
+	repositories: FileRepository[];
+	highlights: Marks;
+	/** The bytes of the covers that are pictures. */
+	covers: number;
+};
 
 /**
  * `besides`: series this viewer is told nothing of although the file shows them,
@@ -352,6 +365,7 @@ export function viewOf(
 		),
 		trackers: h.trackers,
 		clouds: h.clouds.filter((c) => stands((s) => s.place.at === 'cloud' && s.place.service === c)),
-		highlights
+		highlights,
+		covers: series.reduce((n, s) => n + s.covers, 0)
 	};
 }

@@ -1,16 +1,19 @@
 // sharp, the native image library, for the web edition's server worker
 // (doc/WEB-EDITION.md, "The stand-ins"). A tab cannot load native code, but a
 // worker has createImageBitmap and OffscreenCanvas, which do what tsundoku
-// asks of sharp here. Three chains:
+// asks of sharp here. Four chains:
 //
 //   sharp(input, opts).rotate().resize({...}).webp({ quality }).toBuffer()
 //     a browse cover, a page thumbnail, an episode still, an icon
+//   the same with `.extract({ left, top, width, height })` before the resize,
+//   of the upright picture whose size `metadata()` gave
+//     a cover cut to its tile (src/lib/server/covers.ts, `thumbnail`)
 //   sharp(input, opts).grayscale().resize(w, h, { fit: 'fill' }).raw().toBuffer()
 //     the grey pixels a page's hash is made of (src/lib/server/dupes.ts)
 //   sharp(input).stats()
 //     each channel's mean and deviation (src/lib/server/anime/pictures.ts)
 //
-// Every other call (metadata, trim, composite, files) says it is not in the
+// Every other call (trim, composite, files) says it is not in the
 // web edition yet. The settings sharp takes while modules load (cache,
 // concurrency) are accepted and ignored.
 //
@@ -34,6 +37,7 @@ const notYet = (/** @type {string} */ call) => () => {
 /**
  * @typedef {{ width?: number, height?: number, fit?: string, position?: string,
  *   withoutEnlargement?: boolean }} Resize
+ * @typedef {{ left: number, top: number, width: number, height: number }} Box
  * @typedef {{ sx: number, sy: number, sw: number, sh: number, dw: number, dh: number }} Plan
  */
 
@@ -42,13 +46,24 @@ const notYet = (/** @type {string} */ call) => () => {
  * one side given keeps the aspect; both with `fit: 'cover'` (sharp's
  * default) fill the box and cut the overflow, from the top for `position:
  * 'top'` and from the centre otherwise; `withoutEnlargement` never grows it.
- * @param {number} w0 @param {number} h0 @param {Resize | undefined} r
+ * `box` is what `extract` took first: the rest is of that piece alone.
+ * @param {number} w0 @param {number} h0 @param {Resize | undefined} r @param {Box} [box]
  * @returns {Plan}
  */
-export function plan(w0, h0, r) {
+export function plan(w0, h0, r, box) {
+	if (box) {
+		// As sharp refuses one: a piece past the picture would be drawn as nothing.
+		const { left, top, width, height } = box;
+		const whole = [left, top, width, height].every((n) => Number.isInteger(n) && n >= 0);
+		if (!whole || width < 1 || height < 1 || left + width > w0 || top + height > h0)
+			throw new Error('extract_area: bad extract area');
+		const p = plan(width, height, r);
+		return { ...p, sx: p.sx + left, sy: p.sy + top };
+	}
 	const whole = { sx: 0, sy: 0, sw: w0, sh: h0 };
 	if (!r || (!r.width && !r.height)) return { ...whole, dw: w0, dh: h0 };
 	if (r.width && r.height) {
+		if (r.fit === 'fill') return { ...whole, dw: r.width, dh: r.height };
 		if (r.fit && r.fit !== 'cover')
 			throw new Error(`sharp resize fit "${r.fit}" is not in the web edition yet`);
 		let dw = r.width;
@@ -302,6 +317,15 @@ async function pixels(input, upright) {
 function pipeline(input) {
 	/** @type {Resize | undefined} */
 	let size;
+	/** @type {Box | undefined} */
+	let box;
+	/** What `metadata()` decoded, for the `toBuffer()` after it: a page is decoded once. @type {ImageBitmap | null} */
+	let held = null;
+	const bitmapOf = async () => {
+		const bitmap = held ?? (await decode(input, upright));
+		held = null;
+		return bitmap;
+	};
 	let quality = 0.8;
 	let upright = false;
 	let grey = false;
@@ -325,6 +349,20 @@ function pipeline(input) {
 			size = resizeOf(...how);
 			return self;
 		},
+		/** A piece of the picture, taken before it is resized. @param {Box} area */
+		extract: (area) => {
+			box = area;
+			return self;
+		},
+		/**
+		 * Its size, upright where `rotate()` was asked: a browser has no other. The
+		 * stored one, which sharp gives beside it, is not told apart here.
+		 */
+		async metadata() {
+			held ??= await decode(input, upright);
+			const { width, height } = held;
+			return { width, height, autoOrient: { width, height } };
+		},
 		/** @param {{ quality?: number }} [o] */
 		webp: (o) => {
 			quality = (o?.quality ?? 80) / 100;
@@ -341,9 +379,9 @@ function pipeline(input) {
 				const { width, height, data } = await pixels(input, upright);
 				return Buffer.from(greyPixels(data, width, height, size.width, size.height));
 			}
-			const bitmap = await decode(input, upright);
+			const bitmap = await bitmapOf();
 			try {
-				const p = plan(bitmap.width, bitmap.height, size);
+				const p = plan(bitmap.width, bitmap.height, size, box);
 				const canvas = new OffscreenCanvas(p.dw, p.dh);
 				const ctx = /** @type {OffscreenCanvasRenderingContext2D} */ (canvas.getContext('2d'));
 				ctx.imageSmoothingQuality = 'high';
@@ -354,10 +392,8 @@ function pipeline(input) {
 				bitmap.close();
 			}
 		},
-		metadata: notYet('metadata'),
 		trim: notYet('trim'),
 		composite: notYet('composite'),
-		extract: notYet('extract'),
 		png: notYet('png'),
 		jpeg: notYet('jpeg'),
 		toFile: notYet('toFile')

@@ -7,6 +7,8 @@ import { HIDDEN_SQL } from '../visibility.ts';
 import { setHiddenWhole } from '../works.ts';
 import { namesOf } from '../engine/device.ts';
 import { carryFacts, movedSource } from '../series-edit.ts';
+import { chosenAt, isChosen, laterCover, type CoverChoice } from '../../library/cover-pick.ts';
+import { readChoice, writeChoice } from '../series-covers.ts';
 
 /**
  * A Mihon download imports keyed by its folder (`mihon-dir:`) until a backup
@@ -568,6 +570,29 @@ export function foldSeries(db: Database.Database, from: number, into: number): D
 				);
 	};
 
+	// Read before the entries move: a page chosen is told by its entry's id, and a
+	// matched one's goes.
+	const cover = readChoice(from, null, db)!;
+	const covers = new Map(entriesOf(from).map((f) => [f.id, readChoice(from, f.id, db)!]));
+	/** What became of an entry whose row goes. */
+	const became = new Map<number, number>();
+	/** The choice as it is on `into`: its page there, where there is such a page. */
+	const there = (c: CoverChoice): CoverChoice | null => {
+		if (c.entry === null) return c;
+		const entry = became.get(c.entry) ?? c.entry;
+		const n = (
+			db.prepare(`SELECT page_count AS n FROM entries WHERE id = ?`).get(entry) as
+				{ n: number } | undefined
+		)?.n;
+		return n !== undefined && (entry === c.entry || c.page! < n) ? { ...c, entry } : null;
+	};
+	const carryCover = (c: CoverChoice, of: number | null) => {
+		const own = readChoice(into, of, db);
+		const theirs = there(c);
+		if (own && theirs && chosenAt(c) >= 0 && laterCover(own, theirs) === theirs)
+			writeChoice(into, of, theirs, db);
+	};
+
 	for (const f of entriesOf(from)) {
 		const file = abs(fromPath, f);
 		const t =
@@ -617,7 +642,11 @@ export function foldSeries(db: Database.Database, from: number, into: number): D
 		if (f.favourite && !t.favourite)
 			db.prepare(`UPDATE entries SET favourite = 1 WHERE id = ?`).run(t.id);
 		repoint(f.id, t.id, sameFile || takesFile);
+		became.set(f.id, t.id);
+		const own = covers.get(f.id)!;
+		if (isChosen(own)) carryCover(own, t.id);
 	}
+	carryCover(cover, null);
 
 	// Read before the row goes: hidden by its own flag, or by its root's.
 	const fromHidden = hiddenNow(db, from);

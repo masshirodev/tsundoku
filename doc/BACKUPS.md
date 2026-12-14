@@ -141,6 +141,17 @@ source), nothing copied or set aside`, so a night an unmounted data folder
   and only then exits 1, so the unit is marked failed. A partial mirror's
   counts go with its error; the next night copies what this one didn't.
 
+### Cover pictures
+
+A picture chosen as a cover ([`COVERS.md`](COVERS.md), "Keeping a picture") exists
+nowhere else either. `BACKUP_DIR/cover-pictures/` mirrors the data folder's
+`cover-pictures/` by the same code and the same rules (`mirrorNamed`): the names come
+from the snapshot's series and entries, a merged show's journal and the folders taken
+out, and one no row names waits 30 days in `.gone/`. It has a line of its own
+(`cover pictures: 1 copied, …`). One mirror failing never stops the other, and either
+makes the run exit 1 (`coversError`). Restore it as the highlights' copies are.
+After both, the script sweeps the cover pictures nothing has named for a week.
+
 The pre-migration snapshot (above) copies the database alone; the nightly run
 is the one that mirrors.
 

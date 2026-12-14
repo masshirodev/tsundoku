@@ -140,6 +140,7 @@ export type FilePreview = {
 	shelves: string[];
 	rated: number;
 	favourites: number;
+	/** `bytes` is every picture's the file can be opened without: chosen covers' too. */
 	highlights: { n: number; pictured: number; bytes: number };
 	repositories: string[];
 	settings: number;
@@ -156,7 +157,7 @@ const weighs = (v: View): Weighs => ({
 	entries: v.series.reduce((a, s) => a + s.entries, 0),
 	readings: v.series.reduce((a, s) => a + s.readings, 0),
 	highlights: v.highlights.n,
-	pictures: { bytes: v.highlights.bytes }
+	pictures: { bytes: v.highlights.bytes + v.covers }
 });
 
 /** How much this disk has; null in a browser, which only its own page can ask. */
@@ -347,7 +348,11 @@ export function filePreview(
 		shelves: v.shelves,
 		rated: v.series.filter((s) => s.rating > 0).length,
 		favourites: v.series.filter((s) => s.favourite).length,
-		highlights: { n: v.highlights.n, pictured: v.highlights.pictured, bytes: v.highlights.bytes },
+		highlights: {
+			n: v.highlights.n,
+			pictured: v.highlights.pictured,
+			bytes: v.highlights.bytes + v.covers
+		},
 		repositories: v.repositories.map((r) => r.name || hostOf(r.address)),
 		settings: Object.keys(v.settings).length,
 		signIns: [

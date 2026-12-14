@@ -5,8 +5,8 @@ import { viewOf, type Holds, type View } from '../../library-file/holds.ts';
 import type { Checked } from '../../library-file/check.ts';
 import { FILE_LABEL } from '../../library-file/name.ts';
 import { LibraryFileRefused } from '../../library-file/refusal.ts';
-import { copyInto } from '../backup.ts';
-import { highlightsArea, importArea } from '../data-dirs.ts';
+import { copyInto, namedPictures } from '../backup.ts';
+import { coverPicturesArea, highlightsArea, importArea } from '../data-dirs.ts';
 import { climb, getDb } from '../db.ts';
 import { dirname, join } from '../fspath.ts';
 import { copyFile, unlinkCopies } from '../highlights.ts';
@@ -29,6 +29,8 @@ import {
 	removeDatabase,
 	undoPath
 } from './databases.ts';
+import { adoptPicture, takePictures } from '../series-covers.ts';
+import { refreshSeriesCover } from '../covers.ts';
 import { fillLibrary, type PictureSink } from './fill.ts';
 import { forget, keep, keptOf, readHolds, withFile } from './kept.ts';
 import type { FileOutcome, Needs } from './outcome.ts';
@@ -49,6 +51,12 @@ import { whatGoesIn } from './write.ts';
 export const UNDO_MS = 7 * 24 * 60 * 60 * 1000;
 
 const picturesOf = (id: number) => `.opening-${id}`;
+/**
+ * Pictures chosen as covers wait in the folder they will live in, so putting them
+ * there is a rename: that folder and the highlights' can be on different disks.
+ * Its name has a dot first, which no sweep and no mirror reads.
+ */
+const coversOf = (id: number) => join(coverPicturesArea(), picturesOf(id));
 /** The pictures of the highlights REPLACE took away, for as long as UNDO is there. */
 const asideOf = (id: number) => `.undo-${id}`;
 
@@ -289,7 +297,8 @@ async function openInto(db: Database.Database, w: Work): Promise<void> {
 				{ records: () => progress(file.records()) },
 				{
 					rootFor: rootsUnder(libraryRoot()),
-					pictures: w.pictures ? sinkInto(join(highlightsArea().root, picturesOf(id))) : null
+					pictures: w.pictures ? sinkInto(join(highlightsArea().root, picturesOf(id))) : null,
+					covers: (bytes) => adoptPicture(bytes, coversOf(id))
 				}
 			)
 		);
@@ -428,6 +437,8 @@ function swapIn(db: Database.Database, w: Work, copiedAt: number): void {
 				if (Object.keys(above).some((k) => above[k as keyof Above] !== again[k as keyof Above]))
 					throw new Error('library file: ids were given while it was swapped in');
 				const took = takeIn(db, plan, { importId: id, jobId });
+				// Named by their content, so one already here is the same picture, and stays if this fails.
+				moved.push(...takePictures(coversOf(id), namedPictures(db)));
 				// Of the shelves each view names, the ones that were made.
 				const made = new Set(took.shelves);
 				const withMade = (n: Needs): Needs => ({
@@ -551,12 +562,16 @@ function removeUndo(id: number, db: Database.Database = getDb()): void {
 
 /** What the open made and no longer needs; each is litter if it stays, so none of it fails the open. */
 function clearOpening(id: number): void {
-	try {
-		removeDatabase(openingPath(id));
-		rmSync(join(highlightsArea().root, picturesOf(id)), { recursive: true, force: true });
-	} catch (e) {
-		console.warn('[library file] something it made stays until the next start:', e);
-	}
+	for (const clear of [
+		() => removeDatabase(openingPath(id)),
+		() => rmSync(join(highlightsArea().root, picturesOf(id)), { recursive: true, force: true }),
+		() => rmSync(coversOf(id), { recursive: true, force: true })
+	])
+		try {
+			clear();
+		} catch (e) {
+			console.warn('[library file] something it made stays until the next start:', e);
+		}
 }
 
 /** It succeeded: only now does the open before it lose its UNDO. */
@@ -601,6 +616,7 @@ export async function undoOpen(id: number, now = Date.now()): Promise<Undone> {
 			climbCopy(path);
 			await cut?.('undoing');
 			const files = highlightFiles(db);
+			const chosen = choices(db);
 			roomy(db, () =>
 				attached(db, path, 'kept', () =>
 					db
@@ -619,6 +635,9 @@ export async function undoOpen(id: number, now = Date.now()): Promise<Undone> {
 			const left = new Set(highlightFiles(db));
 			unlinkCopies(files.filter((f) => !left.has(f)).flatMap((f) => copyFile(f) || []));
 			removeUndo(id);
+			// A tile made from a choice that has gone back is another's now.
+			for (const [series, cover] of choices(db))
+				if (chosen.get(series) !== cover) await refreshSeriesCover(series).catch(() => {});
 			return { undone: true };
 		});
 	} catch (e) {
@@ -638,6 +657,21 @@ function climbCopy(path: string): void {
 		copy.close();
 	}
 }
+
+/** What is chosen for each series' tile, its own or a book's of it. */
+const choices = (db: Database.Database): Map<number, string> =>
+	new Map(
+		(
+			db
+				.prepare(
+					`SELECT s.id, json_array(s.cover_entry, s.cover_page, s.cover_picture, s.cover_cut,
+						(SELECT json_group_array(json_array(e.id, e.cover_page, e.cover_picture, e.cover_cut)) FROM entries e
+							WHERE e.series_id = s.id AND (e.cover_picture != '' OR e.cover_page IS NOT NULL))) AS cover
+					FROM series s`
+				)
+				.all() as { id: number; cover: string }[]
+		).map((r) => [r.id, r.cover])
+	);
 
 const highlightFiles = (db: Database.Database): string[] =>
 	(
@@ -676,10 +710,14 @@ export function tidyOpens(now = Date.now(), db = getDb()): void {
 				!hasDatabase(undoPath(aside))
 			)
 				removeUndo(aside, db);
-			const id = /^\.opening-(\d+)$/.exec(name)?.[1];
-			if (id && !importIsLive(Number(id)))
-				rmSync(join(root, name), { recursive: true, force: true });
 		}
+	for (const folder of [root, coverPicturesArea()])
+		if (existsSync(folder))
+			for (const name of readdirSync(folder)) {
+				const id = /^\.opening-(\d+)$/.exec(name)?.[1];
+				if (id && !importIsLive(Number(id)))
+					rmSync(join(folder, name), { recursive: true, force: true });
+			}
 	// A file whose open is done, left by a process that died before it was removed.
 	if (existsSync(importArea()))
 		for (const name of readdirSync(importArea())) {

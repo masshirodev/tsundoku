@@ -18,7 +18,8 @@ import {
 	DEFAULT_TIERS,
 	type Tiers
 } from '../backup/retention.ts';
-import { dataPaths, highlightsArea } from './data-dirs.ts';
+import { isPictureName, pictureNamesIn } from '../library/cover-pick.ts';
+import { coverPicturesArea, dataPaths, highlightsArea } from './data-dirs.ts';
 
 /**
  * Database snapshots (doc/BACKUPS.md). The files on disk can be scanned again;
@@ -97,6 +98,9 @@ export type Snapshot = {
 	 * sweep has run).
 	 */
 	copiesError: string | null;
+	/** The pictures chosen as covers, mirrored the same way, apart: one failing never stops the other. */
+	covers: Mirror | null;
+	coversError: string | null;
 };
 
 export class BackupError extends Error {}
@@ -106,7 +110,10 @@ const quote = (s: string) => `'${s.replaceAll("'", "''")}'`;
 /** Open a snapshot read-only and make sure it's a database worth keeping. */
 export function verify(
 	path: string
-): Omit<Snapshot, 'path' | 'bytes' | 'pruned' | 'copies' | 'copiesError'> {
+): Omit<
+	Snapshot,
+	'path' | 'bytes' | 'pruned' | 'copies' | 'copiesError' | 'covers' | 'coversError'
+> {
 	const db = new Database(path, { readonly: true, fileMustExist: true });
 	try {
 		const check = db.pragma('integrity_check', { simple: true });
@@ -163,6 +170,8 @@ export function takeSnapshot(
 		tiers?: Tiers;
 		/** The highlights folder to mirror; null mirrors nothing. The data folder's by default. */
 		highlights?: string | null;
+		/** The folder of pictures chosen as covers, the same way. */
+		covers?: string | null;
 	} = {}
 ): Snapshot {
 	const dir = opts.dir ?? backupDir();
@@ -181,27 +190,46 @@ export function takeSnapshot(
 	// database its night: the snapshot is on disk, and the error is returned,
 	// not thrown, so the caller still runs what comes after it. Its
 	// partial counts are lost with it; the next night copies what this one didn't.
-	let copies: Mirror | null = null;
-	let copiesError: string | null = null;
-	try {
-		const source = opts.highlights === undefined ? highlightsArea().root : opts.highlights;
-		if (source !== null)
-			copies = mirrorHighlights(
-				source,
-				join(dir, HIGHLIGHTS_MIRROR),
-				namedCopies(path),
-				opts.now ?? new Date()
-			);
-	} catch (e) {
-		copiesError = e instanceof Error ? e.message : String(e);
-	}
-	return { path, bytes: statSync(path).size, ...verify(path), pruned, copies, copiesError };
+	const mirrored = (
+		source: string | null,
+		to: string,
+		named: () => ReadonlySet<string>
+	): [Mirror | null, string | null] => {
+		try {
+			if (source === null) return [null, null];
+			return [mirrorNamed(source, join(dir, to), named(), opts.now ?? new Date()), null];
+		} catch (e) {
+			return [null, e instanceof Error ? e.message : String(e)];
+		}
+	};
+	const [copies, copiesError] = mirrored(
+		opts.highlights === undefined ? highlightsArea().root : opts.highlights,
+		HIGHLIGHTS_MIRROR,
+		() => namedCopies(path)
+	);
+	const [covers, coversError] = mirrored(
+		opts.covers === undefined ? coverPicturesArea() : opts.covers,
+		COVERS_MIRROR,
+		() => picturesOfSnapshot(path)
+	);
+	return {
+		path,
+		bytes: statSync(path).size,
+		...verify(path),
+		pruned,
+		copies,
+		copiesError,
+		covers,
+		coversError
+	};
 }
 
 // ---- the highlights' copies (doc/BACKUPS.md, "Highlights' copies") -------------------
 
 /** The mirror's folder inside BACKUP_DIR. Retention never reads it: it is no snapshot's name. */
 export const HIGHLIGHTS_MIRROR = 'highlights';
+/** And the pictures chosen as covers', beside it. */
+export const COVERS_MIRROR = 'cover-pictures';
 /** Where a copy whose highlight was deleted waits, by the night it was set aside. */
 const GONE = '.gone';
 /** How long a set-aside copy is kept: as long as the daily snapshots that still name it, and more. */
@@ -254,11 +282,56 @@ export function namedCopies(snapshot: string): Set<string> {
 	}
 }
 
+const hasColumn = (db: Database.Database, table: string, column: string) =>
+	(db.prepare(`SELECT name FROM pragma_table_info(?)`).pluck().all(table) as string[]).includes(
+		column
+	);
+
+/**
+ * Every picture a database names: its series', its books' and volumes', and the
+ * ones in what UNGROUP and a folder's return would put back, which hold whole
+ * rows as JSON. A database from before any of them names none there.
+ */
+export function namedPictures(db: Database.Database): Set<string> {
+	const out = new Set<string>();
+	for (const table of ['series', 'entries'])
+		if (hasColumn(db, table, 'cover_picture'))
+			for (const name of db
+				.prepare(`SELECT DISTINCT cover_picture FROM ${table} WHERE cover_picture != ''`)
+				.pluck()
+				.all() as string[])
+				if (isPictureName(name)) out.add(name);
+	for (const [table, column] of [
+		['season_merges', 'facts'],
+		['remembered_series', 'state']
+	])
+		if (hasColumn(db, table, column))
+			for (const text of db
+				.prepare(
+					`SELECT ${column} FROM ${table} WHERE ${column} LIKE '%cover_picture%' OR ${column} LIKE '%"picture"%'`
+				)
+				.pluck()
+				.all() as string[])
+				for (const name of pictureNamesIn(text)) out.add(name);
+	return out;
+}
+
+/** The same, of the snapshot just taken, read-only as `namedCopies` is. */
+function picturesOfSnapshot(snapshot: string): Set<string> {
+	const db = new Database(snapshot, { readonly: true, fileMustExist: true });
+	try {
+		return namedPictures(db);
+	} finally {
+		db.close();
+	}
+}
+
 function filesUnder(root: string): string[] {
 	const out: string[] = [];
 	const walk = (dir: string) => {
 		for (const d of readdirSync(dir, { withFileTypes: true })) {
-			if (d.name === GONE || d.name.endsWith('.partial')) continue;
+			// `.gone`, and what each folder keeps for itself: no copy is named in a hidden one.
+			if (d.name.startsWith('.') || d.name.endsWith('.partial')) continue;
 			const abs = join(dir, d.name);
 			if (d.isDirectory()) walk(abs);
 			else if (d.isFile()) out.push(relative(root, abs));
@@ -269,8 +342,9 @@ function filesUnder(root: string): string[] {
 }
 
 /**
- * The copies are the one part of a highlight a database snapshot cannot hold
- * (a page's image, a clip's video), and they never change once made. So the
+ * A folder of files the database's rows name: the highlights' copies (a page's
+ * image, a clip's video), or the pictures chosen as covers. They are the part
+ * of it a database snapshot cannot hold, and they never change once made. So the
  * mirror copies what the rows name and is new or changed in size, under a
  * temporary name and renamed into place.
  *
@@ -284,7 +358,7 @@ function filesUnder(root: string): string[] {
  * (`skipped`): read as "everything was deleted", an unmounted folder would
  * set every copy aside and prune it a month later.
  */
-export function mirrorHighlights(
+export function mirrorNamed(
 	source: string,
 	dest: string,
 	named: ReadonlySet<string>,

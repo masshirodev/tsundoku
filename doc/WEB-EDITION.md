@@ -432,11 +432,14 @@ TypeScript. Each part is checked against the real thing in
   failed on this until 2026-11-26. Where such a name leads is checked by the
   fetcher ("The reader's own network", below).
 - **`sharp` → `web/sharp.js`.** Native code cannot load in a tab, so the
-  server worker answers three of its chains from `createImageBitmap` and
+  server worker answers four of its chains from `createImageBitmap` and
   `OffscreenCanvas`:
   - **`rotate().resize().webp().toBuffer()`**, a thumbnail (a browse cover, a
     page, an episode still, an icon), drawn by the browser. Its cut and size are
     a pure `plan()`, held to real sharp's output.
+  - **the same with `metadata()` and `extract()`**, a cover cut to its tile
+    ([`COVERS.md`](COVERS.md), "The cut"): `metadata()` gives the upright size, and
+    the picture it decoded is the one `toBuffer()` draws.
   - **`grayscale().resize(9, 8, { fit: 'fill' }).raw().toBuffer()`**, the grey
     pixels a page's hash is made of ([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md)).
     The browser only decodes; `greyPixels` shrinks, the way libvips does, because

@@ -1396,6 +1396,10 @@ WebP (the list draws it at 96×54, the player's NEXT card at 128×72), kept as
 episode is a 404 with reveal off. The stamp, not the file, says there is one,
 so a file left by a deleted entry is never shown for a new one with its id.
 
+**As a cover** ([`COVERS.md`](COVERS.md), "A frame"), the picture is made again at
+its full size: the source's own, else a frame of the file, else one of the stream at
+its **best** quality (`fullPicture`).
+
 **When**: one at a time, in the background, 1.5 s apart, for episodes without
 one: on opening an anime's series screen (they show on the next visit), when
 the player resolves an episode (not incognito), and when a download lands.

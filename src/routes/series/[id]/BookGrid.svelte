@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { BookChoice } from '$lib/library/cover';
 	import { bookCoverSrc } from '$lib/library/links';
 	import BookTile from '$lib/components/content/BookTile.svelte';
 	import { hueFor } from '$lib/library/cover';
@@ -25,6 +26,7 @@
 	 */
 	let {
 		series,
+		own,
 		reordering = false,
 		order = $bindable<number[]>([]),
 		onbook,
@@ -32,6 +34,8 @@
 		onorder
 	}: {
 		series: SeriesPage;
+		/** The books' own covers where one was chosen, by their entry. */
+		own: Record<number, BookChoice>;
 		reordering?: boolean;
 		/** Entry ids in the order being edited, while reordering. */
 		order?: number[];
@@ -130,7 +134,9 @@
 				onkeydown={(ev) => key(ev, e.id)}
 			>
 				<BookTile
-					src={e.available ? bookCoverSrc(e.id, e.coverPage) : null}
+					src={e.available || own[e.id]?.picture
+						? bookCoverSrc(e.id, own[e.id] ?? { page: e.coverPage, picture: '', cut: null })
+						: null}
 					title={e.title || `Book ${i + 1}`}
 					hue={hueFor(e.title || series.title)}
 					rating={reordering ? 0 : e.rating}

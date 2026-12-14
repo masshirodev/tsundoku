@@ -11,7 +11,13 @@ import type { Fact, SeriesUndo } from '$lib/library/series-edit';
  * reload has none. A save that left for somewhere else waits for the next time
  * its series is opened; UNDO puts back only what nobody changed since.
  */
-export type HeldEdit = { series: number; changed: Fact[]; undo: SeriesUndo };
+export type HeldEdit = {
+	series: number;
+	changed: Fact[];
+	undo: SeriesUndo;
+	/** Which covers changed and what each was, by the names the edit page knows them by. */
+	covers: { what: string; was: string } | null;
+};
 
 let held = $state.raw<HeldEdit | null>(null);
 

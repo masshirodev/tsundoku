@@ -25,7 +25,10 @@ const { forgetAll } = await import('$lib/server/library-file/kept');
 const { cutAt, startOpen, tidyOpens, undoOpen, UNDO_MS, unlock } =
 	await import('$lib/server/library-file/open');
 const told = await import('$lib/server/library-file/opened');
-const { sampleLibrary, T0 } = await import('$lib/server/library-file/sample');
+const { COVERS, sampleLibrary, T0 } = await import('$lib/server/library-file/sample');
+const { hasPicture, putPicture, readChoice, writeChoice } =
+	await import('$lib/server/series-covers');
+const { AUTOMATIC } = await import('$lib/library/cover-pick');
 const { infoOf, tablesOf } = await import('$lib/server/library-file/tables');
 const { saveLibrary } = await import('$lib/server/library-file/write');
 const { PUT_BACK } = await import('$lib/library-file/putback');
@@ -69,10 +72,17 @@ async function sampleFile(
 ) {
 	const there = mkdtempSync(join(tmpdir(), 'library-merge-there-'));
 	try {
-		const db = other((db) => sampleLibrary(db, { hidden: opts.hidden ?? true, area: there }));
+		const db = other((db) =>
+			sampleLibrary(db, {
+				hidden: opts.hidden ?? true,
+				area: there,
+				covers: (process.env.COVER_PICTURES_DIR = join(there, 'cover-pictures'))
+			})
+		);
 		change(db);
 		return await saved(db, opts.mode, highlightsArea({ HIGHLIGHTS_DIR: there }));
 	} finally {
+		delete process.env.COVER_PICTURES_DIR;
 		rmSync(there, { recursive: true, force: true });
 	}
 }
@@ -426,6 +436,76 @@ describe('what this library already says', () => {
 		]);
 		await opened(file, { ...ON, takeSettings: true });
 		expect(all()[0]).toEqual({ key: 'mode_manga', value: 'vertical' });
+	});
+});
+
+describe('a cover chosen on either side', () => {
+	const salt = () => one<{ id: number }>(`SELECT id FROM series WHERE title = 'Salt Road'`).id;
+	const first = () =>
+		one<{ id: number }>(`SELECT MIN(id) AS id FROM entries WHERE series_id = ?`, salt()).id;
+	const here = (of: number | null = null) => readChoice(salt(), of)!;
+	const mine = () => ({ ...AUTOMATIC, picture: putPicture(COVERS.hidden), from: 'mine', at: 50 });
+
+	it('comes whole where nothing was ever chosen here, for the series and for its volume', async () => {
+		sampleLibrary(getDb(), { hidden: false });
+		expect(here()).toEqual(AUTOMATIC);
+		const id = await opened(await sampleFile());
+		expect(here()).toEqual({
+			...AUTOMATIC,
+			picture: expect.any(String),
+			cut: 0.75,
+			from: 'web:pictures.example',
+			at: T0 + 18
+		});
+		expect(here(first())).toMatchObject({ cut: 0.75, from: 'mine', at: T0 + 19 });
+		for (const c of [here(), here(first())]) expect(hasPicture(c.picture)).toBe(true);
+		// The same file again changes nothing.
+		const before = everything(getDb(), OWN);
+		await opened(await sampleFile());
+		expect(everything(getDb(), OWN)).toEqual(before);
+		void id;
+	});
+
+	it.each([
+		['a picture', mine],
+		['a page', () => ({ ...AUTOMATIC, entry: first(), page: 2, cut: 0.1, at: 50 })],
+		['BACK TO AUTOMATIC', () => ({ ...AUTOMATIC, at: 50 })]
+	])('stays this library’s: %s, in a merge and in REPLACE', async (_, choose) => {
+		sampleLibrary(getDb(), { hidden: false });
+		for (const how of [ON, { ...ON, replace: true }]) {
+			writeChoice(salt(), null, choose());
+			const was = here();
+			await opened(await sampleFile(), how);
+			expect(here()).toEqual(was);
+		}
+	});
+
+	it('of a volume stays whichever of its entries holds it', async () => {
+		sampleLibrary(getDb(), { hidden: false });
+		const e = first();
+		run(`UPDATE entries SET file = 'one.epub' WHERE id = ?`, e);
+		run(
+			`INSERT INTO entries (series_id, position, label, added_at, file, cover_picture, cover_set_at) VALUES (?, 2, 'Ch. 2', 0, 'one.epub', ?, 50)`,
+			salt(),
+			putPicture(COVERS.hidden)
+		);
+		await opened(await sampleFile());
+		expect(one(`SELECT cover_picture FROM entries WHERE id = ?`, e)).toEqual({ cover_picture: '' });
+	});
+
+	it('goes back with UNDO, a series REPLACE took away finding its picture', async () => {
+		sampleLibrary(getDb(), { hidden: false });
+		const { id } = one<{ id: number }>(
+			`INSERT INTO series (root_id, title, kind, added_at, in_library) SELECT root_id, 'Only here', 'manga', 1, 1 FROM series LIMIT 1 RETURNING id`
+		);
+		const was = mine();
+		writeChoice(id, null, was);
+		const open = await opened(await sampleFile(), { ...ON, replace: true });
+		expect(readChoice(id, null)).toBeNull();
+		expect((await undoOpen(open)).undone).toBe(true);
+		expect(readChoice(id, null)).toEqual(was);
+		expect(hasPicture(was.picture)).toBe(true);
+		expect(here()).toEqual(AUTOMATIC);
 	});
 });
 

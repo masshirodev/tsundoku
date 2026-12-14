@@ -1,6 +1,8 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import { wantPictures } from '$lib/server/anime/pictures';
-import { automaticCover, refreshCovers } from '$lib/server/covers';
+import { automaticCover, coversChanged, refreshCovers } from '$lib/server/covers';
+import { ownChoices, readChoice } from '$lib/server/series-covers';
+import { isChosen } from '$lib/library/cover-pick';
 import { DeleteError, deleteBook, deleteSeries } from '$lib/server/delete';
 import { seriesHighlights } from '$lib/server/highlights';
 import { seriesLine } from '$lib/library/highlights';
@@ -441,15 +443,10 @@ const withHighlights = (form: FormData) => form.get('highlights') === '1';
 /** The series' chosen cover, what automatic would give, and which entries' files carry one. */
 function coverState(seriesId: number) {
 	const db = getDb();
-	const s = db.prepare(`SELECT cover_entry, cover_page FROM series WHERE id = ?`).get(seriesId) as {
-		cover_entry: number | null;
-		cover_page: number | null;
-	};
+	const chosen = readChoice(seriesId, null, db);
 	return {
-		chosen:
-			s.cover_entry !== null && s.cover_page !== null
-				? { entry: s.cover_entry, page: s.cover_page }
-				: null,
+		chosen: chosen && isChosen(chosen) ? chosen : null,
+		own: ownChoices(seriesId, db),
 		automatic: automaticCover(seriesId),
 		files: (
 			db
@@ -772,9 +769,11 @@ export const actions: Actions = {
 		if (!undo) return fail(400, { message: m.edit_nothing_to_undo() });
 		const out = undoSave(undo, isRevealed(cookies));
 		if (!out) error(404, 'not found');
+		await coversChanged(s.id, out.covers);
 		return {
 			ok: true,
 			undone: {
+				lost: out.lost,
 				back: out.back,
 				not: out.not,
 				offered: out.offered,
