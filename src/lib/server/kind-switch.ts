@@ -7,6 +7,8 @@ import { edition, hasDisk } from './edition.ts';
 import { HIDDEN_SQL } from './visibility.ts';
 import { mergeState } from './books.ts';
 import { searchNow } from './catalogue.ts';
+import { folderTaken } from './season-facts.ts';
+import { seriesSeasons } from './season-links.ts';
 import { tmdbSearchNow } from './tmdb-links.ts';
 import { catalogueMissing } from './catalogues.ts';
 import { ensureNamedRoot } from './import/write.ts';
@@ -191,7 +193,9 @@ export function planKindSwitch(
 	to: Kind,
 	library = libraryRoot(),
 	db: Database.Database = getDb(),
-	on: Edition = edition()
+	on: Edition = edition(),
+	/** The folder it had, for an UNDO: taken again while nothing else has it. */
+	had: string | null = null
 ): KindSwitchPlan | null {
 	const s = row(db, seriesId);
 	if (!s || !kindSwitchTargets(s.kind, keyFamily(s.origin_key)).includes(to)) return null;
@@ -232,7 +236,11 @@ export function planKindSwitch(
 			? posix.basename(folder)
 			: folderNameOf(db, { id: s.id, kind: to, title: s.title });
 	const top = s.hidden ? st.hidden : st.folder;
-	const target = why ? posix.join(top, name) : freePlace(db, library, top, name);
+	const target = why
+		? posix.join(top, name)
+		: had && !folderTaken(had, db) && !existsSync(join(library, had))
+			? had
+			: freePlace(db, library, top, name);
 	const base = posix.basename(target);
 	const episodes: { id: number; from: KindMove; file: string }[] = [];
 	if (folder)
@@ -391,6 +399,8 @@ export type KindSwitchUndo = {
 	to: Kind;
 	/** Whose it was (`kind_set_at`, `source_kind`). */
 	whose: KindFact;
+	/** Whether its catalogue asked before it linked already (`link_asks`). */
+	asks: number;
 	rootId: number;
 	path: string;
 	/** As `anime_series` had it; null where it had none. */
@@ -452,12 +462,23 @@ function prune(dir: string): void {
 	}
 }
 
+function holdsVideo(dir: string): boolean {
+	try {
+		return readdirSync(dir, { withFileTypes: true }).some((n) =>
+			n.isDirectory() ? holdsVideo(join(dir, n.name)) : /\.mkv$/i.test(n.name)
+		);
+	} catch {
+		return false;
+	}
+}
+
 /** The folders a move emptied, and the files a kind no longer has (a film's tvshow.nfo). */
 function tidy(folder: string | null, library: string, was: 'film' | 'seasons'): void {
 	if (!folder) return;
 	const dir = join(library, folder);
-	// A show's tvshow.nfo is no film's: the new kind's files are written after.
-	if (was === 'seasons') rmSync(join(dir, 'tvshow.nfo'), { force: true });
+	// A show's tvshow.nfo is no film's: the new kind's files are written after. With an
+	// episode still there it is how a scan finds it, and stays.
+	if (was === 'seasons' && !holdsVideo(dir)) rmSync(join(dir, 'tvshow.nfo'), { force: true });
 	prune(dir);
 }
 
@@ -495,9 +516,9 @@ export async function switchKind(
 		kind: s.kind,
 		to,
 		whose: readFacts(seriesId, db)!.kind!,
-		rootId: (
-			db.prepare(`SELECT root_id FROM series WHERE id = ?`).get(seriesId) as { root_id: number }
-		).root_id,
+		...(db
+			.prepare(`SELECT root_id AS rootId, link_asks AS asks FROM series WHERE id = ?`)
+			.get(seriesId) as { rootId: number; asks: number }),
 		path: s.path,
 		folder:
 			(
@@ -516,7 +537,8 @@ export async function switchKind(
 		join(library, plan.folder.to),
 		() => {
 			const root = ensureNamedRoot(db, st.folder, join(library, st.folder), false);
-			db.prepare(`UPDATE series SET root_id = ?, path = ? WHERE id = ?`).run(
+			// From here on no pass links it by itself, whenever its catalogue answers.
+			db.prepare(`UPDATE series SET root_id = ?, path = ?, link_asks = 1 WHERE id = ?`).run(
 				root,
 				s.path ? join(library, plan.folder.to) : s.path,
 				seriesId
@@ -574,9 +596,12 @@ const insert = (db: Database.Database, table: string, r: Record<string, unknown>
 };
 
 /**
- * UNDO the last switch on this series: the files back, then every row as it was.
- * One whose kind was changed again since is left as it is. An episode downloaded
- * since the switch goes with the folder; into a film's flat one it can't have come.
+ * UNDO the last switch on this series: every file it has now into the kind it
+ * was, then every row as it was. What the switch moved goes back to its own
+ * place. A file that came since goes along: with its folder where that moves
+ * whole, and otherwise as a change to that kind would take it (`planKindSwitch`),
+ * since it never had a place there. Refused, with nothing moved, where such a
+ * change would be. One whose kind was changed again since is left as it is.
  */
 export async function undoKindSwitch(
 	seriesId: number,
@@ -588,37 +613,50 @@ export async function undoKindSwitch(
 	if (!u || !s || s.kind !== u.to) return false;
 	whileNoScan();
 	settleMoves(db);
-	const folderNow = folderOf(s, library, db);
-	// An episode on its way, or more of them than a film holds, came since.
-	const back = planKindSwitch(seriesId, u.kind, library, db);
-	if (back?.busy)
+	const back = planKindSwitch(seriesId, u.kind, library, db, edition(), u.folder);
+	if (!back) return false;
+	if (back.busy)
 		throw new Error(`a file is ${back.busy.toLowerCase()}: they move back once it is here`);
-	if (back?.why?.why === 'episodes') throw new Error(`it has ${back.why.n} episodes now`);
+	if (back.why)
+		throw new Error(
+			back.why.why === 'episodes'
+				? `it has ${back.why.n} episodes now`
+				: (back.refused ?? '').toLowerCase()
+		);
+	const went = (file: string) => u.moves.some((m) => isUnder(file, m.to));
+	const own = back.folder.from;
+	// A file the switch didn't move has no place to go back to but the plan's.
+	const planned = !back.files.every((f) => went(join(library, f.from.dir, f.from.name)));
+	const to = planned ? back.folder.to : u.folder;
 	moveWith(
-		u.moves.map((m) => ({ from: m.to, to: m.from })),
-		join(library, u.folder ?? posix.relative(library, u.path || library)),
+		planned ? back.moves : u.moves.map((m) => ({ from: m.to, to: m.from })),
+		join(library, to ?? back.folder.to),
 		() => {
-			db.prepare(`UPDATE series SET root_id = ?, path = ? WHERE id = ?`).run(
+			db.prepare(`UPDATE series SET root_id = ?, path = ?, link_asks = ? WHERE id = ?`).run(
 				u.rootId,
-				u.path,
+				planned ? join(library, back.folder.to) : u.path,
+				u.asks,
 				seriesId
 			);
 			setKind(seriesId, u.whose, db);
-			if (u.folder !== null) keepFolder(db, seriesId, u.folder);
-			else if (u.moves.length)
-				db.prepare(`DELETE FROM anime_series WHERE series_id = ?`).run(seriesId);
-			for (const f of u.files)
-				if (storageOf(u.kind).layout !== storageOf(u.to).layout)
-					db.prepare(`UPDATE entries SET file = ? WHERE id = ?`).run(f.file, f.id);
+			if (to !== null) keepFolder(db, seriesId, to);
+			else db.prepare(`DELETE FROM anime_series WHERE series_id = ?`).run(seriesId);
+			const files = planned
+				? back.episodes
+				: storageOf(u.kind).layout === storageOf(u.to).layout
+					? []
+					: u.files;
+			for (const f of files)
+				db.prepare(`UPDATE entries SET file = ? WHERE id = ? AND file != ''`).run(f.file, f.id);
 			unlinkAll(seriesId, db);
 			for (const t of LINKED) for (const r of u.linked[t] ?? []) insert(db, t, r);
 		},
 		db
 	);
-	tidy(folderNow, library, storageOf(u.to).layout);
+	tidy(own, library, storageOf(u.to).layout);
 	await settled(
 		seriesId,
-		u.files.map((f) => f.id),
+		back.episodes.map((e) => e.id),
 		library,
 		db
 	);
@@ -627,9 +665,13 @@ export async function undoKindSwitch(
 }
 
 /**
- * Its new catalogue asked once, by its title, as a reader's FIND asks: what it
- * finds waits for LINK, and nothing links or is sent by itself. A hidden series
- * is never looked up, and one whose catalogue has no key here has nothing to ask.
+ * Its new catalogue asked once, by its title, as a reader's FIND asks: an anime
+ * a season at a time, each by its own, since each is an entry of its own there.
+ * What it finds waits for LINK. So does whatever a later pass finds, where the
+ * catalogue couldn't be reached or a season came since: a switch marks the
+ * series (`link_asks`), and nothing but the reader links one that is. A hidden
+ * series is never looked up, and one whose catalogue has no key here has nothing
+ * to ask.
  */
 export async function askCatalogue(seriesId: number, db: Database.Database = getDb()) {
 	const s = db
@@ -638,6 +680,13 @@ export async function askCatalogue(seriesId: number, db: Database.Database = get
 		)
 		.get(seriesId) as { kind: Kind; title: string; hidden: number } | undefined;
 	if (!s || s.hidden) return;
-	if (catalogueOf(s.kind) === 'tmdb') await tmdbSearchNow(seriesId, tmdbQuery(s.title).query);
-	else await searchNow(seriesId, s.title);
+	if (catalogueOf(s.kind) === 'tmdb') {
+		await tmdbSearchNow(seriesId, tmdbQuery(s.title).query);
+		return;
+	}
+	const seasons = seriesSeasons(seriesId, db)?.seasons ?? [];
+	if (seasons.length === 0) await searchNow(seriesId, s.title);
+	for (const at of seasons)
+		if (!at.link && !at.decision)
+			await searchNow(seriesId, at.searchTitle, Date.now(), { season: at.season });
 }

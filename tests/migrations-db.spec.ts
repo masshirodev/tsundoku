@@ -1016,7 +1016,7 @@ describe('migration 83: OCR per series and language pack', () => {
 		db.pragma('user_version = 82');
 
 		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(95);
+		expect(db.pragma('user_version', { simple: true })).toBe(96);
 		books.ungroupSeasons(1, 10);
 		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
 			{ id: 1, title: 'S1' },
@@ -1469,7 +1469,7 @@ describe('migration 89: the subtitle size becomes the library’s look', () => {
 	it('leaves a fresh database with no settings', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(95);
+		expect(conn.pragma('user_version', { simple: true })).toBe(96);
 		expect(conn.prepare(`SELECT key FROM settings ORDER BY key`).all()).toEqual([]);
 	});
 });
@@ -1637,7 +1637,7 @@ describe('migration 91: what a source last answered, for the web edition', () =>
 		climb(conn);
 		conn.pragma('user_version = 90');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(95);
+		expect(conn.pragma('user_version', { simple: true })).toBe(96);
 	});
 });
 
@@ -1763,7 +1763,7 @@ describe('migration 92: whose each of a series’ facts is', () => {
 		conn.pragma('user_version = 91');
 		climb(conn);
 		expect(rows()).toEqual(before);
-		expect(conn.pragma('user_version', { simple: true })).toBe(95);
+		expect(conn.pragma('user_version', { simple: true })).toBe(96);
 	});
 });
 
@@ -1829,11 +1829,27 @@ describe('migration 95: whose a series\u2019 kind is', () => {
 		climb(conn);
 		expect(rows()).toEqual(want);
 	});
+});
+
+describe('migration 96: a series whose catalogue asks before it links', () => {
+	it('is none of those there were, and the column is added once', () => {
+		const conn = new Database(':memory:');
+		climb(conn, 95);
+		conn.exec(`INSERT INTO roots (id, name, path) VALUES (1, 'R', '/r');
+			INSERT INTO series (root_id, title, kind, added_at, kind_set_at, source_kind) VALUES (1, 'One', 'show', 0, 5, 'anime')`);
+		const asks = () => conn.prepare(`SELECT link_asks FROM series`).pluck().all();
+		climb(conn);
+		expect(asks()).toEqual([0]);
+		conn.exec(`UPDATE series SET link_asks = 1`);
+		conn.pragma('user_version = 95');
+		climb(conn);
+		expect(asks()).toEqual([1]);
+	});
 
 	// The top migration's own block says it is the top; the next one moves this line.
 	it('is the top of a fresh database', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(95);
+		expect(conn.pragma('user_version', { simple: true })).toBe(96);
 	});
 });

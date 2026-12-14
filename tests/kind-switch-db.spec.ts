@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	chmodSync,
 	existsSync,
@@ -29,23 +29,15 @@ process.env.TMDB_API_RC_TOKEN = '';
  * files are made up and real; what a film does is also in
  * tests/anime-download-db.spec.ts, on a file ffmpeg made.
  */
-const searched: { kind: string; query: string }[] = [];
-vi.mock('$lib/server/catalogue', async (original) => ({
-	...(await original<typeof import('$lib/server/catalogue')>()),
-	searchNow: async (id: number, query: string) =>
-		void searched.push({ kind: `anilist ${id}`, query })
-}));
-vi.mock('$lib/server/tmdb-links', async (original) => ({
-	...(await original<typeof import('$lib/server/tmdb-links')>()),
-	tmdbSearchNow: async (id: number, query: string) =>
-		void searched.push({ kind: `tmdb ${id}`, query })
-}));
 const index = await import('$lib/server/import/index');
 const { getDb } = await import('$lib/server/db');
+const { linkableByTitle, refreshLinks, setAnilistFetch } = await import('$lib/server/catalogue');
+const { setTmdbFetch } = await import('$lib/server/tmdb');
 const { ensureNamedRoot } = await import('$lib/server/import/write');
 const ks = await import('$lib/server/kind-switch');
 const { MOVING, settleMoves } = await import('$lib/server/import/anime');
-const { rewriteVideoNfos } = await import('$lib/server/anime/download');
+const { rewriteVideoNfos, seriesFolder } = await import('$lib/server/anime/download');
+const { episodeFile } = await import('$lib/server/anime/streams');
 const { currentSprite, spritePath } = await import('$lib/server/anime/sprites');
 const { chosenMarks, saveMark } = await import('$lib/server/anime/marks');
 const { mergeSeasons } = await import('$lib/server/books');
@@ -54,7 +46,66 @@ import type { Kind } from '$lib/library/kinds';
 
 const db = getDb();
 afterAll(() => rmSync(work, { recursive: true, force: true }));
-afterEach(() => vi.restoreAllMocks());
+
+/** What each catalogue was asked for, in order. Both answer with one entry of that very title: a sure match. */
+let asked: string[] = [];
+/** Out of reach: nothing is answered. */
+let down = false;
+const answer = (d: unknown) => new Response(JSON.stringify(d), { status: 200 });
+beforeEach(() => {
+	asked = [];
+	down = false;
+	setAnilistFetch((async (_: unknown, init: RequestInit) => {
+		if (down) throw new TypeError('fetch failed');
+		const { query, variables } = JSON.parse(String(init.body)) as {
+			query: string;
+			variables: Record<string, string>;
+		};
+		const titles = Object.entries(variables)
+			.filter(([k]) => /^q\d+$/.test(k))
+			.sort(([a], [b]) => Number(a.slice(1)) - Number(b.slice(1)));
+		if (!query.includes('search:')) return answer({ data: { Page: { media: [] } } });
+		asked.push(...titles.map(([, t]) => `anilist: ${t}`));
+		return answer({
+			data: Object.fromEntries(titles.map(([k, t]) => [`s${k.slice(1)}`, { media: [media(t)] }]))
+		});
+	}) as unknown as typeof fetch);
+	setTmdbFetch((async (url: URL) => {
+		if (down) throw new TypeError('fetch failed');
+		if (!url.pathname.includes('/search/'))
+			return answer({ id: 77, name: 'Found', title: 'Found', first_air_date: '2020-01-01' });
+		const q = url.searchParams.get('query')!;
+		asked.push(`tmdb: ${q}`);
+		return answer({ results: [{ id: 77, name: q, title: q }] });
+	}) as unknown as typeof fetch);
+});
+afterEach(() => {
+	setAnilistFetch(null);
+	setTmdbFetch(null);
+	vi.unstubAllEnvs();
+	db.prepare(`UPDATE series SET in_library = 0`).run();
+});
+let ids = 9000;
+const known = new Map<string, number>();
+function media(title: string) {
+	if (!known.has(title)) known.set(title, ++ids);
+	return {
+		id: known.get(title)!,
+		idMal: null,
+		format: 'TV',
+		countryOfOrigin: 'JP',
+		status: 'FINISHED',
+		chapters: null,
+		volumes: null,
+		episodes: 12,
+		season: 'FALL',
+		seasonYear: 2018,
+		synonyms: [],
+		title: { romaji: title, english: title, native: null },
+		startDate: { year: 2018 },
+		coverImage: { extraLarge: null, large: null }
+	};
+}
 
 /** Every file in the library, by its path there, with what is in it. */
 function disk(dir = library): Record<string, string> {
@@ -172,7 +223,7 @@ function linked(id: number) {
 		`INSERT INTO season_tracker_sends (series_id, season, part, service, progress, wanted_at) VALUES (?, 1, 1, 'mal', 2, 1)`
 	);
 	put(
-		`INSERT INTO series_relations (series_id, graph, fetched_at, tried_at) VALUES (?, '{}', 1, 1)`
+		`INSERT INTO series_relations (series_id, graph, fetched_at, tried_at) VALUES (?, '{"nodes":{}}', 1, 1)`
 	);
 	put(
 		`INSERT INTO ranobe_links (series_id, work, lang, via, title, linked_at) VALUES (?, 'w1', 'en', 'review', 'R', 1)`
@@ -276,6 +327,7 @@ describe('an anime becomes a show', () => {
 			kind: 'show',
 			kind_set_at: 500,
 			source_kind: 'anime',
+			link_asks: 1,
 			root_id: (
 				db.prepare(`SELECT id FROM roots WHERE path = ?`).get(join(library, 'Shows')) as {
 					id: number;
@@ -339,16 +391,13 @@ describe('an anime becomes a show', () => {
 	it('asks its new catalogue once, by its title, and never for a hidden one', async () => {
 		const a = await series('anime', 'Asked For', [1]);
 		const h = await series('anime', 'Not Asked For', [1], { hidden: true });
-		searched.length = 0;
+		vi.stubEnv('TMDB_API_KEY', 'k');
 		await ks.askCatalogue(a.id, db);
 		await go(a.id, 'show');
-		expect(searched).toHaveLength(1);
+		expect(asked).toEqual(['anilist: Asked For']);
 		await ks.askCatalogue(a.id, db);
 		await ks.askCatalogue(h.id, db);
-		expect(searched).toEqual([
-			{ kind: `anilist ${a.id}`, query: 'Asked For' },
-			{ kind: `tmdb ${a.id}`, query: 'Asked For' }
-		]);
+		expect(asked).toEqual(['anilist: Asked For', 'tmdb: Asked For']);
 	});
 
 	it('with nothing downloaded, is a change of rows alone', async () => {
@@ -369,6 +418,235 @@ describe('an anime becomes a show', () => {
 		expect((rows(id) as Record<string, unknown[]>).anime_series).toEqual([]);
 		expect(await back(id)).toBe(true);
 		expect(rows(id)).toEqual(before);
+	});
+});
+
+describe('what its new catalogue finds waits for the reader', () => {
+	const seasonsOf = (id: number) =>
+		db
+			.prepare(
+				`SELECT season, query, searched_at IS NOT NULL AS done, found FROM season_link_searches WHERE series_id = ? ORDER BY season`
+			)
+			.all(id);
+	const links = (id: number) => [
+		...db.prepare(`SELECT * FROM series_season_links WHERE series_id = ?`).all(id),
+		...db.prepare(`SELECT * FROM series_links WHERE series_id = ?`).all(id),
+		...db.prepare(`SELECT * FROM series_tmdb_links WHERE series_id = ?`).all(id)
+	];
+	const both = (title: string) => [
+		{ season: 1, query: title, done: 1, found: 1 },
+		{ season: 2, query: `${title} Season 2`, done: 1, found: 1 }
+	];
+
+	it('an anime’s every season, asked by its own title, and no later pass links one', async () => {
+		const a = await series('show', 'Harbour Lights', [1, 2]);
+		await go(a.id, 'anime');
+		await ks.askCatalogue(a.id, db);
+		expect(asked).toEqual(['anilist: Harbour Lights', 'anilist: Harbour Lights Season 2']);
+		expect(seasonsOf(a.id)).toEqual(both('Harbour Lights'));
+		await refreshLinks({ now: 900 });
+		expect(links(a.id)).toEqual([]);
+		// A season its source lists later is searched by the pass, and waits too.
+		db.prepare(
+			`INSERT INTO entries (series_id, position, label, added_at, season, episode_number) VALUES (?, 9, 'Ep. 1', 0, 3, 1)`
+		).run(a.id);
+		expect(await refreshLinks({ now: 901 })).toMatchObject({ linked: 0, offered: 1 });
+		expect(asked.at(-1)).toBe('anilist: Harbour Lights Season 3');
+		expect(links(a.id)).toEqual([]);
+	});
+
+	it('and one the reader linked already isn’t asked about', async () => {
+		const a = await series('show', 'Linked At Once', [1, 1]);
+		await go(a.id, 'anime');
+		db.prepare(
+			`INSERT INTO series_season_links (series_id, season, part, anilist_id, via, title, linked_at) VALUES (?, 1, 1, 4, 'review', 'E', 1)`
+		).run(a.id);
+		await ks.askCatalogue(a.id, db);
+		expect(asked).toEqual(['anilist: Linked At Once Season 2']);
+	});
+
+	it('nor when AniList was out of reach at the change and not at the pass', async () => {
+		const a = await series('show', 'Far Bell', [1, 2]);
+		await go(a.id, 'anime');
+		down = true;
+		await ks.askCatalogue(a.id, db);
+		expect(seasonsOf(a.id)).toMatchObject([
+			{ season: 1, query: 'Far Bell', done: 0 },
+			{ season: 2, query: 'Far Bell Season 2', done: 0 }
+		]);
+		down = false;
+		expect(await refreshLinks({ now: 900 })).toMatchObject({ linked: 0, offered: 2 });
+		expect(seasonsOf(a.id)).toEqual(both('Far Bell'));
+		expect(links(a.id)).toEqual([]);
+	});
+
+	it('nor from the reader’s list, which names it by its title', async () => {
+		const a = await series('show', 'Listed Already', [1]);
+		const b = await series('anime', 'Never Changed', [1]);
+		await go(a.id, 'anime');
+		const named = [...linkableByTitle().values()].flat().map((s) => s.id);
+		expect(named).toContain(b.id);
+		expect(named).not.toContain(a.id);
+	});
+
+	it('nor TMDB’s, out of reach at the change or not; a series never changed is linked as ever', async () => {
+		vi.stubEnv('TMDB_API_KEY', 'k');
+		for (const out of [false, true]) {
+			const a = await series('anime', `Paper Boat ${out}`, [1]);
+			await go(a.id, 'show');
+			down = out;
+			await ks.askCatalogue(a.id, db).catch(() => undefined);
+			down = false;
+			expect((await refreshLinks({ now: 900 })).tmdb).toMatchObject({ linked: 0 });
+			expect(links(a.id)).toEqual([]);
+		}
+		const [s, n] = [await series('show', 'As It Came', [1]), await series('anime', 'It Too', [1])];
+		expect(await refreshLinks({ now: 901 })).toMatchObject({ linked: 1, tmdb: { linked: 1 } });
+		expect([links(s.id).length, links(n.id).length]).toEqual([1, 1]);
+	});
+
+	it('until its UNDO, after which it is linked as it was', async () => {
+		const a = await series('anime', 'Put Back', [1]);
+		await go(a.id, 'show');
+		await back(a.id);
+		expect(await refreshLinks({ now: 900 })).toMatchObject({ linked: 1 });
+	});
+
+	it('also once its seasons are grouped with another', async () => {
+		const [a, b] = [
+			await series('anime', 'First Half', [1]),
+			await series('show', 'Second Half', [1])
+		];
+		await go(b.id, 'anime');
+		mergeSeasons({ seriesIds: [a.id, b.id], name: 'Whole' });
+		await refreshLinks({ now: 900 });
+		expect(links(a.id)).toEqual([]);
+	});
+});
+
+describe('an episode first downloaded after the change', () => {
+	const FOLDER = { anime: 'Anime', show: 'Shows', movie: 'Movies' } as Record<string, string>;
+	/** Listed by its source, with no file and no folder yet. */
+	function listed(kind: Kind, title: string) {
+		const id = Number(
+			db
+				.prepare(
+					`INSERT INTO series (root_id, title, kind, added_at, origin_key, source) VALUES (?, ?, ?, 0, ?, 'Made Up')`
+				)
+				.run(
+					ensureNamedRoot(db, FOLDER[kind], join(library, FOLDER[kind]), false),
+					title,
+					kind,
+					`aniyomi:7:/later/${++made}`
+				).lastInsertRowid
+		);
+		const entry = Number(
+			db
+				.prepare(
+					`INSERT INTO entries (series_id, position, label, added_at, source_url, available) VALUES (?, 1, 'Ep. 1', 0, ?, 0)`
+				)
+				.run(id, `/later/${made}/1`).lastInsertRowid
+		);
+		return { id, entry };
+	}
+	/** As a download ends: the folder it picks, the file, its NFO, and the importer attaching it. */
+	async function download(id: number, entry: number, title: string) {
+		const s = db.prepare(`SELECT * FROM series WHERE id = ?`).get(id) as {
+			kind: Kind;
+			hidden: number;
+		};
+		const folder = join(library, seriesFolder(db, s as never));
+		const name = folder.split('/').at(-1)!;
+		const file = join(folder, s.kind === 'movie' ? `${name}.mkv` : `Season 01/${name} S01E01.mkv`);
+		mkdirSync(dirname(file), { recursive: true });
+		writeFileSync(file, title);
+		// `downloadEpisode` writes the NFOs before the row knows the file.
+		db.prepare(`UPDATE series SET path = ? WHERE id = ?`).run(folder, id);
+		db.prepare(`UPDATE entries SET file = ?, available = 1 WHERE id = ?`).run(
+			relative(folder, file),
+			entry
+		);
+		await rewriteVideoNfos(id, library, db);
+		db.prepare(`UPDATE series SET path = '' WHERE id = ?`).run(id);
+		db.prepare(`UPDATE entries SET file = '', available = 0 WHERE id = ?`).run(entry);
+		expect(await index.attachWritten(library, [file], 1_000)).toEqual([]);
+		expect(episodeFile(entry)).toBe(file);
+	}
+
+	it.each([
+		['anime', 'show'],
+		['show', 'anime'],
+		['anime', 'movie'],
+		['movie', 'anime'],
+		['movie', 'show'],
+		['show', 'movie']
+	] as const)('%s to %s: UNDO takes it along, and a scan leaves it there', async (from, to) => {
+		const title = `Came Later ${from} ${to}`;
+		const { id, entry } = listed(from, title);
+		await go(id, to);
+		await download(id, entry, title);
+		expect(await back(id)).toBe(true);
+		const stands = () => {
+			const file = episodeFile(entry);
+			expect(file && readFileSync(file, 'utf8')).toBe(title);
+			expect(relative(library, file!).split('/')[0]).toBe(FOLDER[from]);
+			expect(readFacts(id)!.kind).toEqual({ is: from, set: null, source: null });
+			expect(
+				db.prepare(`SELECT folder FROM anime_series WHERE series_id = ?`).pluck().get(id)
+			).toBe(`${FOLDER[from]}/${title}`);
+			// Nothing of it is left in the other kind's folder.
+			expect(existsSync(join(library, FOLDER[to], title))).toBe(false);
+		};
+		stands();
+		await index.runImport(library, { now: 2_000, covers: false });
+		stands();
+	});
+
+	it('into the folder it had picked before, whatever its title says since', async () => {
+		const { id, entry } = listed('anime', 'Renamed Since');
+		db.prepare(`INSERT INTO anime_series (series_id, folder) VALUES (?, 'Anime/First Name')`).run(
+			id
+		);
+		await go(id, 'movie');
+		await download(id, entry, 'words');
+		expect(await back(id)).toBe(true);
+		expect(relative(library, episodeFile(entry)!)).toBe(
+			'Anime/First Name/Season 01/First Name S01E01.mkv'
+		);
+	});
+
+	it('its UNDO takes back a folder picked for a download that never came', async () => {
+		const { id } = listed('anime', 'Never Came');
+		await go(id, 'show');
+		seriesFolder(db, db.prepare(`SELECT * FROM series WHERE id = ?`).get(id) as never);
+		expect(await back(id)).toBe(true);
+		expect(db.prepare(`SELECT 1 FROM anime_series WHERE series_id = ?`).get(id)).toBeUndefined();
+	});
+
+	it('its UNDO is refused once its seasons were grouped, with nothing moved', async () => {
+		const [a, b] = [
+			await series('show', 'Grouped Since', [1]),
+			await series('anime', 'With This', [1])
+		];
+		await go(a.id, 'anime');
+		mergeSeasons({ seriesIds: [a.id, b.id], name: 'Grouped Since' });
+		const was = disk();
+		await expect(back(a.id)).rejects.toThrow(/grouped/);
+		expect(disk()).toEqual(was);
+		expect(readFacts(a.id)!.kind!.is).toBe('anime');
+	});
+
+	it('a tvshow.nfo stays where episodes still are', async () => {
+		const a = await series('anime', 'One Of Two', [1]);
+		// A second episode’s file nothing in the library knows.
+		writeFileSync(join(a.path, 'Season 01', 'stray.mkv'), 'stray');
+		await go(a.id, 'movie');
+		expect(Object.keys(disk())).toEqual(
+			expect.arrayContaining([
+				'Anime/One Of Two/tvshow.nfo',
+				'Anime/One Of Two/Season 01/stray.mkv'
+			])
+		);
 	});
 });
 

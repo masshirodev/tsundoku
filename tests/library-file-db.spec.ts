@@ -119,10 +119,10 @@ let source: Db;
 beforeEach(() => {
 	source = empty();
 	sampleLibrary(source, { hidden: true, area: dir, covers });
-	// The sample sets no kind here.
+	// The sample sets no kind here, and changes none.
 	source
 		.prepare(
-			`UPDATE series SET kind_set_at = ?, source_kind = 'manhwa' WHERE id = (SELECT MIN(id) FROM series WHERE kind = 'manga')`
+			`UPDATE series SET kind_set_at = ?, source_kind = 'manhwa', link_asks = 1 WHERE id = (SELECT MIN(id) FROM series WHERE kind = 'manga')`
 		)
 		.run(T0 + 15);
 });

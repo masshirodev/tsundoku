@@ -2258,6 +2258,15 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 		);
 		if (!has.has('kind_set_at')) conn.exec(`ALTER TABLE series ADD COLUMN kind_set_at INTEGER`);
 		if (!has.has('source_kind')) conn.exec(`ALTER TABLE series ADD COLUMN source_kind TEXT`);
+	},
+
+	// Migration 96: a series only its reader links (doc/LINKS.md's passes leave it
+	// to the review), set where its video kind was changed (doc/FILMS-SHOWS.md,
+	// "Changing a video's kind"). Run again, it adds none twice.
+	(conn) => {
+		const has = conn.prepare(`SELECT name FROM pragma_table_info('series')`).pluck().all();
+		if (!has.includes('link_asks'))
+			conn.exec(`ALTER TABLE series ADD COLUMN link_asks INTEGER NOT NULL DEFAULT 0`);
 	}
 ];
 

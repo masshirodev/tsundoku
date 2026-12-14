@@ -326,7 +326,7 @@ export async function tmdbPass(
 	const now = opts.now ?? Date.now();
 	const rows = getDb()
 		.prepare(
-			`SELECT s.id, s.kind, s.title, ls.query AS queued FROM series s JOIN roots r ON r.id = s.root_id
+			`SELECT s.id, s.kind, s.title, s.link_asks AS asks, ls.query AS queued FROM series s JOIN roots r ON r.id = s.root_id
 			LEFT JOIN tmdb_link_searches ls ON ls.series_id = s.id
 			WHERE ${LINKABLE} AND ${VISIBLE_SQL}
 				AND NOT EXISTS (SELECT 1 FROM series_tmdb_links l WHERE l.series_id = s.id)
@@ -337,6 +337,8 @@ export async function tmdbPass(
 		id: number;
 		kind: TmdbKind;
 		title: string;
+		/** Its kind was changed here (kind-switch.ts): what is found waits for the reader. */
+		asks: number;
 		queued: string | null;
 	}[];
 	for (const r of rows) {
@@ -345,7 +347,7 @@ export async function tmdbPass(
 		const query = r.queued ?? own.query;
 		const year = r.queued && r.queued !== own.query ? null : own.year;
 		const found = await find(r.kind, query, year);
-		const sure = tmdbSure(titlesOfSeries(r.id).titles, year, found);
+		const sure = r.asks ? null : tmdbSure(titlesOfSeries(r.id).titles, year, found);
 		const linked = sure ? await catalogueClient('tmdb').byId(r.kind, sure.id) : null;
 		getDb().transaction(() => {
 			saveSearch(r.id, query, year, found, now);

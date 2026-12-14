@@ -227,9 +227,18 @@ there, the reader's own or another series', is never moved into: the name takes
 since another kind is another entry: for an anime its AniList link, each season's,
 what was searched and settled, its relations and its Ranobe link; for a film or a
 show its TMDB link, search and declined offers. Then the new catalogue is asked
-once, by its title (`askCatalogue`), as the reader's own FIND asks, so **what it
-finds waits for LINK**. A hidden series isn't asked about, and TMDB isn't without a
-key.
+(`askCatalogue`), as the reader's own FIND asks: once by its title, and an anime
+once for each season by that season's own (`Harbour Lights`, `Harbour Lights Season
+2`), since each is an entry of its own. A hidden series isn't asked about, and TMDB
+isn't without a key.
+
+**What it finds waits for LINK, now and later.** A change marks the series
+(`series.link_asks`, migration 96), and nothing but the reader links a marked one: the
+link pass searches it, where the catalogue couldn't be reached or a season came
+since, and only offers (`searchSeries`, `tmdbPass`); and a list read from AniList
+doesn't link it by its title (`linkableByTitle`). The mark stays after a link, for
+the seasons still to come, goes with UNDO, and is kept by a show its seasons are
+grouped into. A change made before migration 96 has none.
 
 **A list that was being written to** keeps what it has. Nothing is sent to it: what
 was waiting to be sent goes with the link, and a film or a show sends nothing to
@@ -260,11 +269,18 @@ back. While they run the renames are kept in `settings` (`kind.moving`), so a
 server that stops between two of them has them undone by the next switch or scan
 (`settleMoves`, `import/anime.ts`), before anything reads the folders.
 
-**UNDO** moves the files back and puts back every row that went, a waiting send
-too. It is remembered per series by the server process; a restart forgets it, and
-changing back still works, without the links. It is refused while a file is on its
-way, where the old folder's name was taken since, and where a film would now have
-two episodes. A kind changed again since has no UNDO of the first.
+**UNDO** moves every file the series has now and puts back every row that went, a
+waiting send too. What the change moved goes back to its own place. A file that
+came since goes along: in the folder that moves whole, or, where nothing had been
+downloaded at the change, as a change to that kind would take it, into a folder of
+the kind it is again. It is refused, with nothing moved, while a file is on its
+way, where the old folder's name was taken since, where a film would now have two
+episodes, and once its seasons were grouped. UNDO is remembered per series by the
+server process; a restart forgets it, and changing back still works, without the
+links. A kind changed again since has no UNDO of the first.
+
+A `tvshow.nfo` is taken away only from a folder no episode is left in: it is how a
+scan finds them.
 
 `tests/kind-switch-db.spec.ts` holds all of it on real files, and
 `tests/series-kind-flow.e2e.ts` the page.
