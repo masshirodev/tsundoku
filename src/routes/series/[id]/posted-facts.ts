@@ -19,6 +19,7 @@
 import type { AddFacts, EndedWork, TakeOutFacts, WorkRecord } from '$lib/server/works';
 import type { MarkedThrough } from '$lib/server/series';
 import { LIMITS, TOLD, type OpenedFacts, type SeriesUndo } from '$lib/library/series-edit';
+import { choiceFrom, coverSign, type CoverChange, type CoverUndo } from '$lib/library/cover-pick';
 
 type Obj = Record<string, unknown>;
 
@@ -138,6 +139,46 @@ const isName = (v: unknown): v is string => isText(v, LIMITS.title) && v.trim() 
 const isNames = (v: unknown, max: number = LIMITS.names): v is string[] =>
 	Array.isArray(v) && v.length <= max && v.every(isName);
 
+/** A series' own cover (null), or a book's or a volume's. */
+const isOf = (v: unknown): v is number | null => v === null || isId(v);
+/** More covers than any series has books. */
+const COVERS = 5_000;
+
+/** The covers a save changed, each choice read whole; which pictures may go back is the writer's to say. */
+function coverUndos(v: unknown): CoverUndo[] | null {
+	if (!Array.isArray(v) || v.length === 0 || v.length > COVERS) return null;
+	const out: CoverUndo[] = [];
+	for (const c of v as unknown[]) {
+		if (!isObj(c) || !isOf(c.of)) return null;
+		const was = choiceFrom(c.was);
+		const now = choiceFrom(c.now);
+		if (!was || !now) return null;
+		let book: CoverUndo['book'];
+		if (c.book !== undefined) {
+			const had = isObj(c.book) && isId(c.book.entry) ? choiceFrom(c.book.was) : null;
+			if (!had || c.of !== null) return null;
+			book = { entry: (c.book as { entry: number }).entry, was: had };
+		}
+		out.push({ of: c.of, was, now, ...(book ? { book } : {}) });
+	}
+	return new Set(out.map((c) => c.of)).size === out.length ? out : null;
+}
+
+/** The covers the edit page's form posts: none, or null for one that isn't whole. */
+export function postedCovers(v: unknown): CoverChange[] | null {
+	if (v === undefined) return [];
+	if (!Array.isArray(v) || v.length > COVERS) return null;
+	const out: CoverChange[] = [];
+	for (const c of v as unknown[]) {
+		if (!isObj(c) || !isOf(c.of)) return null;
+		const was = choiceFrom(c.was);
+		const to = choiceFrom(c.to);
+		if (!was || !to) return null;
+		out.push({ of: c.of, was: coverSign(was), to });
+	}
+	return new Set(out.map((c) => c.of)).size === out.length ? out : null;
+}
+
 /**
  * A save's facts (SAVE on the edit page), when they are this series' own: each
  * fact as it was and as the save left it. A value is held to what a save may
@@ -185,7 +226,10 @@ export function editUndo(v: unknown, seriesId: number): SeriesUndo | null {
 		if (!isObj(n.edited) || !isNames(n.edited.added) || !isNames(n.edited.taken)) return null;
 		edited = { added: n.edited.added, taken: n.edited.taken };
 	}
-	if (!edited && Object.keys(told).length === 0 && Object.keys(kept).length === 0) return null;
+	const cover = v.cover === undefined ? undefined : coverUndos(v.cover);
+	if (cover === null) return null;
+	if (!edited && !cover && Object.keys(told).length === 0 && Object.keys(kept).length === 0)
+		return null;
 	return {
 		seriesId,
 		at: v.at as number,
@@ -198,7 +242,8 @@ export function editUndo(v: unknown, seriesId: number): SeriesUndo | null {
 			set: n.set as number | null,
 			edited
 		},
-		kept
+		kept,
+		...(cover ? { cover } : {})
 	};
 }
 

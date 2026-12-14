@@ -3,6 +3,7 @@
  * the reader and the PAGES grid draw from these, and say where each cover
  * comes from now, so the choice is an informed one.
  */
+import { AUTOMATIC, coverFrom, type CoverChoice } from './cover-pick.ts';
 
 /** What the pressed page can become: a single doujin is one tile; a book in a series is two; a chapter is the series'. */
 export type MenuKind = 'single' | 'book' | 'series';
@@ -11,11 +12,33 @@ export type Target = 'cover' | 'book' | 'series';
 /** Where a series' cover comes from without a chosen page (`automaticCover`). */
 export type Automatic = 'book' | 'file' | 'url' | 'link' | 'page' | 'none';
 
-export type BookCover = { coverPage: number | null; hasFile: boolean };
+export type BookCover = {
+	coverPage: number | null;
+	hasFile: boolean;
+	/** The whole choice, where it is more than that page: a kept picture, or a cut that was moved. */
+	own?: CoverChoice | null;
+};
+/** A choice as these rows read it: a page of an entry, or a kept picture (cover-pick.ts). */
+export type Chosen = Pick<CoverChoice, 'entry' | 'page'> & Partial<CoverChoice>;
 export type SeriesCover = {
-	chosen: { entry: number; page: number } | null;
+	chosen: Chosen | null;
 	automatic: Automatic;
 };
+
+/** A kept picture, in the menu's words. */
+export function pictureWords(from: string): string {
+	const f = coverFrom(from);
+	const name = f?.name.toUpperCase() ?? '';
+	if (f?.what === 'mine') return 'A PICTURE OF YOURS';
+	if (f?.what === 'web') return `A PICTURE FROM ${name}`;
+	if (f?.what === 'source') return name ? `${name}’S COVER` : 'THE SOURCE’S COVER';
+	if (f?.what === 'link') return `${name}’S COVER`;
+	if (f?.what === 'files') return name ? `${name}’S OWN COVER` : 'THE FILES’ COVER';
+	if (f?.what === 'epub') return name ? `${name}’S EPUB` : 'THE EPUB’S COVER';
+	if (f?.what === 'first') return name ? `${name} · P. 1` : 'P. 1';
+	if (f?.what === 'frame') return `A FRAME OF ${name}`;
+	return 'A PICTURE';
+}
 
 export type MenuRow = {
 	target: Target;
@@ -32,11 +55,13 @@ export type MenuRow = {
 const pageName = (page: number) => `P. ${page + 1}`;
 
 export const bookNow = (b: BookCover) =>
-	b.coverPage !== null
-		? `${pageName(b.coverPage)} · CHOSEN`
-		: b.hasFile
-			? 'FROM THE FILES · AUTOMATIC'
-			: 'P. 1 · AUTOMATIC';
+	b.own?.picture
+		? `${pictureWords(b.own.from)} · CHOSEN`
+		: b.coverPage !== null
+			? `${pageName(b.coverPage)} · CHOSEN`
+			: b.hasFile
+				? 'FROM THE FILES · AUTOMATIC'
+				: 'P. 1 · AUTOMATIC';
 export const bookAutomatic = (b: BookCover) => (b.hasFile ? 'THE FILES’ COVER' : 'P. 1');
 
 const AUTO: Record<Automatic, string> = {
@@ -58,9 +83,11 @@ const AUTO_NOW: Record<Automatic, string> = {
 
 /** A chosen series cover names its chapter when it isn't the one pressed in. */
 export function seriesNow(s: SeriesCover, entry: number, labelOf: (id: number) => string): string {
-	if (!s.chosen) return AUTO_NOW[s.automatic];
-	const where = s.chosen.entry === entry ? '' : `${labelOf(s.chosen.entry).toUpperCase()} · `;
-	return `${where}${pageName(s.chosen.page)} · CHOSEN`;
+	const c = s.chosen;
+	if (c?.picture) return `${pictureWords(c.from ?? '')} · CHOSEN`;
+	if (!c || c.entry === null || c.page === null) return AUTO_NOW[s.automatic];
+	const where = c.entry === entry ? '' : `${labelOf(c.entry).toUpperCase()} · `;
+	return `${where}${pageName(c.page)} · CHOSEN`;
 }
 export const seriesAutomatic = (s: SeriesCover) => AUTO[s.automatic];
 
@@ -73,8 +100,11 @@ export function menuRows(o: {
 	series: SeriesCover;
 	labelOf: (id: number) => string;
 }): MenuRow[] {
-	const bookIsThis = o.book.coverPage === o.page;
-	const seriesIsThis = o.series.chosen?.entry === o.entry && o.series.chosen.page === o.page;
+	const bookIsThis = !o.book.own?.picture && o.book.coverPage === o.page;
+	const seriesIsThis =
+		!o.series.chosen?.picture &&
+		o.series.chosen?.entry === o.entry &&
+		o.series.chosen.page === o.page;
 	const book = (): MenuRow => ({
 		target: 'book',
 		label: 'BOOK',
@@ -124,12 +154,28 @@ export function bandFor(
 	return { title: `${what} · ${pageName(page)}`, detail: `${title.toUpperCase()} · WAS ${was}` };
 }
 
-/** What a cover choice posts: an entry's book cover, its series' cover, or both. */
+/**
+ * What a cover choice posts: an entry's book cover, its series' cover, or both.
+ * A press posts a page, or null for automatic; its UNDO posts back the whole
+ * choice the answer said was there, a kept picture and its cut included.
+ */
 export type CoverBody = {
 	entryId: number;
-	book?: number | null;
-	series?: { entry: number; page: number } | null;
+	book?: number | CoverChoice | null;
+	series?: { entry: number; page: number } | CoverChoice | null;
 };
+/** What `POST /api/covers` answers was there, in the shape that puts it back. */
+export type CoverWas = Pick<CoverBody, 'book' | 'series'>;
+
+/** A posted value as the whole choice it makes. */
+export function choiceOfBody(
+	v: CoverBody['book'] | CoverBody['series'],
+	entry: number
+): CoverChoice {
+	if (v === null || v === undefined) return AUTOMATIC;
+	if (typeof v === 'number') return { ...AUTOMATIC, entry, page: v };
+	return { ...AUTOMATIC, ...v };
+}
 
 /**
  * A failed cover save's key in the saves list (doc/WAITING.md, "Writes that

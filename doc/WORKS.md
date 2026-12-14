@@ -295,6 +295,15 @@ existing one.
   one millisecond are still two moments; a restart takes longer than a
   millisecond. A caller that passes its own `now` (a spec's fixed clock) is
   given exactly that.
+- Migration 94 adds its other names (`other_names`), its cover's columns, as a
+  series' are ([`COVERS.md`](COVERS.md), "Chosen") with `cover_part`, and when its
+  name and its names were set ("Its names and its cover", below).
+- `works_ended` holds those for a week after a Work ends, by its moment and name.
+  Past its week a row names no picture, and the next Work's end or the next sweep of
+  cover pictures clears it.
+  UNDO's facts carry a Work's name, order and members, and travel in an address,
+  where 500 names don't fit; and a trigger ends some Works with no code of the
+  app's running. So a trigger fills it (`work_ended_kept`), and `restore` reads it.
 - `work_series (work_id, series_id UNIQUE, position)`: positions start at 1 and
   a gap is harmless, because order is by position. A take-out leaves one, and
   UNDO puts the series back at its own position, so a part's number is never
@@ -394,7 +403,7 @@ manga's cover and on ALL it wears the part CONTINUE opens. Finding reads
 series, not tiles: search (`search`), the person and tag page (`tagPage`) and
 the Work feet the page asks for in one query (`workFeetFor`), so a part found
 there keeps its own tile, wearing its Work. The one Work tile finding draws is
-a Work whose own name contains what was typed: `search` returns it in
+a Work whose name, or one of its other names, contains what was typed: `search` returns it in
 `SearchResult.works`, before its parts. Every card the card query builds
 (`toCard`) carries its Work as `work: { id, name, part, of }` for the
 `PART 2 · <WORK>` foot. `listSeries`, a per-series shelf list, has no caller
@@ -430,6 +439,46 @@ read a shelf series by series, `library-db` the most
 - **SELECT on a Work tile selects its parts**: the bulk bar's actions all act
   on series, and a Work is one tile over them.
 
+### Its names and its cover
+
+EDIT in the Work screen's bar opens `/work/N/edit`: a series' edit page
+([`SERIES.md`](SERIES.md), "The edit page") with three groups, NAME, OTHER NAMES and
+COVER, and the same SAVE, CANCEL, leaving question, band and UNDO (`EditPage.svelte`
+is one component; `factsOfWork` gives a Work's facts the shape its rules read). A Work
+has no kind, synopsis or source of its own, so nothing says FROM. A name it had joins
+the others, and **search finds it by every one**. Its order, the offers and the sheets
+read its name alone. The TV has no EDIT, and the address opens the Work in the TV app.
+
+**Its cover** is automatic, its face's, until one is chosen: a picture, an address, or
+ONE IT HAS, which is its parts' covers as their tiles show them. The fourth way stays,
+dimmed: its parts have their own pages. The chosen one shows on the Work's tile, in the
+search's rows and on the Work screen, alone in the place of the fanned covers.
+CONTINUE's row is about the part it opens, and keeps that part's.
+
+**With reveal off, nothing hints at a hidden part.** A Work is normally hidden or shown
+whole, but a part can be hidden alone (`workVisibility`: `mixed`). Then:
+
+- the picker offers the shown parts' covers, and no count says otherwise;
+- **a cover taken from a part that is hidden now isn't served**, on any screen or at its
+  own address: the Work has its automatic one. `cover_part` says which series it was
+  taken from, and it is asked each time, so hiding the part after the choice counts;
+- the page then says AUTOMATIC. Saving the name leaves the hidden choice as it is; a
+  cover of the viewer's own replaces it, with no conflict said, and its UNDO goes back
+  to automatic;
+- a part deleted while hidden leaves `cover_part` at -1, drawn with reveal on alone; one
+  deleted while shown leaves the cover the Work's own;
+- **of the cover the Work wears, the row says which part** (`originFor`), whatever the
+  picker's file says: a trigger keeps the row right when a series is deleted. Any other
+  picture, one an UNDO puts back or one not saved yet, is told from that file, which
+  keeps the part's id **and when it was added**. A series given the id later is not it:
+  the part is then nobody's (-1), even if it was shown when it was deleted;
+- a band saved with reveal on isn't drawn once it is off.
+
+A picture of the reader's own is served while any part shows, as the name is.
+
+**Every way a Work ends keeps them**: UNGROUP, a take-out or a move that leaves one
+part, and a GROUP that takes its parts all come back with their names and cover.
+
 ### `/work/N`
 
 `src/routes/work/[id]/` is the series screen's frame: the 440px panel (352
@@ -439,7 +488,7 @@ null is the 404, for a missing id and for a hidden Work with reveal off.
 - **The panel**: the parts' covers fanned, `WORK · <KINDS>`, the name, `N
 SERIES · N CHAPTERS · N READ` (or `ALL READ`), `PART n OF m, MADE <date>`,
   RATING and FAV, CONTINUE across the Work, ORDER, SHELVES (the union of the
-  parts'), and FILE with RENAME and UNGROUP.
+  parts'), and FILE with UNGROUP.
 - **RATING and FAV are derived** ("A Work's rating and FAV", above).
 - **THE RUN** is a 128px row per part in the Work's order: the number cell
   inverted on the part CONTINUE opens (`NOW`), a 68px cover, the title, `KIND
@@ -466,14 +515,14 @@ LONGER A WORK · ONE SERIES WAS LEFT` with UNDO, which restores the same id,
   library and not to a 404.
 - **Every form names the Work by its id and its moment.** The screen's
   writers (ORDER's DONE (`?/reorder`), TAKE OUT, + ADD A SERIES (`?/add`),
-  RENAME, UNGROUP, RATING (`?/rate`) and FAV (`?/favourite`)) each post the
+  UNGROUP, RATING (`?/rate`) and FAV (`?/favourite`)) each post the
   Work's `created_at` as `made`, and the write refuses a Work under the URL's
   id made at another moment, or none, as `THAT WORK HAS CHANGED · LOOK AGAIN`
   with nothing written (`StaleWorkError`; the band says `NOTHING CHANGED`). A
   tab left on `/work/1` after its Work ended, with a newer Work given id 1,
   would otherwise reorder, rate or ungroup the newer one. A post with no
   `made` cannot say which Work it means and refuses the same way. The
-  RENAMED band's UNDO carries the moment in its facts and refuses the same
+  edit page's SAVE and its band's UNDO (`?/undoEdit`) post it too and refuse the same
   way; TAKE OUT's and ADD's UNDOs find their Work by its moment (`locate`,
   below). The library's ADD TO A WORK (`?/addToWork`, the GROUP sheet's
   existing-Work mode) posts the moment too, from `workChoices`. The db cases
@@ -633,7 +682,7 @@ press: telling that later hide from the one the UNDO reverses would need a
 
 **The facts a band posts back are read before anything is written.** On the
 series screen, every UNDO that posts facts (`?/undoTakeOutWork`,
-`?/undoAddToWork`, `?/undoHide`, `?/undoRename`) reads them through
+`?/undoAddToWork`, `?/undoHide`, `?/undoEdit`) reads them through
 `src/routes/series/[id]/posted-facts.ts`: not JSON, not an object, a field
 missing or of the wrong type, or facts that are another series' (a take-out,
 add or rename of another; a HIDE that neither hid nor took out this one; an
@@ -905,8 +954,8 @@ same screen, above it.
 On a phone (measured at Pixel 7, 412x915), `/work/N`'s bar has the name in
 mono capitals at 13px, `WORK · 3 SERIES` at 11px without the order (ORDER's
 row says it), the run's head and its cells at 16px padding, and + ADD A
-SERIES a 104px row like the parts above it. The bar has no `⋯` cell: RENAME
-and UNGROUP are in the FILE row, and a menu with nothing new in it would be a
+SERIES a 104px row like the parts above it. The bar has no `⋯` cell: EDIT is in the
+bar and UNGROUP in the FILE row, and a menu with nothing new in it would be a
 second way to the same two.
 
 **CONTINUE rows and tile titles on a phone** follow Work-Phone (`wk.css`,
@@ -940,7 +989,7 @@ makes of the same series.
 `tests/works-library-frame.e2e.ts` and `tests/work-screen-frame.e2e.ts` pin
 the library's Work tile and CONTINUE row, and the Work screen, to the
 design's measurements, and both measure the seed's Work: each case finds it
-by its tile on the library, and neither file writes (RENAME and UNGROUP are
+by its tile on the library, and neither file writes (UNGROUP is
 measured, never pressed) or makes a Work. `work-screen-frame` does that on
 the shared preview every project reads. `works-library-frame` serves a fresh
 seed of its own instead, because CONTINUE draws only four rows by last read,
@@ -953,7 +1002,7 @@ the generator cannot see is hand-written, and **regenerating the files drops
 it**: the lookup of the seed's Work and a file's own preamble, the width and
 shadow assertions (the 440px panel, the two hairline frames behind a Work's
 cover), and per-row layout cases such as the height and top case at the end
-of `work-screen-frame.e2e.ts` (`RENAME and UNGROUP fill the FILE row`). No
+of `work-screen-frame.e2e.ts` (`UNGROUP fills the FILE row`). No
 tracked script puts them back, so regenerate to a scratch file and carry
 over only the assertions that changed, by hand (doc/TESTING.md, "Regenerating
 the frame spec"). The files run in the `works-frame` project (1280x800, one

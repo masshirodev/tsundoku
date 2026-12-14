@@ -11,9 +11,13 @@ fails to load leaves the stripes.
 
 `src/lib/server/covers.ts` takes the first source that has one:
 
-0. **A page chosen as the cover** (see "Chosen", below), cut from its top as
-   any page is: `chosen:<entry>:<page>`.
-1. **A series of books wears its first book's cover**: the page chosen for
+0. **What the reader chose** (see "Chosen", below): a page,
+   `chosen:<entry>:<page>`, or a picture kept for it, `picture:<name>`, each with
+   `:c<cut>` once its cut was moved. **Nothing below ever takes its place**: one
+   that can't be made now (its chapter left the disk, a drive isn't mounted)
+   leaves the tile as it is, and only a series with no tile at all gets a
+   stand-in.
+1. **A series of books wears its first book's cover**: what was chosen for
    that book, else Hentoid's thumbnail, else its first page, which is what the
    book's own tile shows in BOOKS: `book:<entry>:…`. It follows the order:
    reordering, taking a book out, moving one or grouping remake the cover (off
@@ -23,7 +27,8 @@ fails to load leaves the stripes.
    book folded with its editions wears its opening edition's cover, that
    edition's thumbnail or first page (`edition:`, [`EDITIONS.md`](EDITIONS.md)).
 2. **A cover the files carry:** Hentoid's thumbnail, an EPUB's cover image.
-   Real covers.
+   Real covers. A novel wears what was chosen for its first volume, if
+   something was: `volume:<entry>:…`.
 3. **The source site's cover URL,** which Mihon's backup has for every series
    (`series.cover_url`, migration 14). An Aniyomi series' comes from the
    engine, not from Mihon, and its COVER row says FROM THE SOURCE'S COVER
@@ -55,7 +60,9 @@ kind (an episode has no pages, a novel's are text), and a series of books'
 first-book cover and an edition's cover for a kind GROUP binds as **books**
 (`grouping`, a doujin's).
 
-`series.cover_key` names what the thumbnail was made from (`chosen:`, `book:`,
+`series.cover_key` names what the thumbnail was made from, which is not always
+what was chosen (a picture that is gone): ask the choice, never the key. It is one
+of (`picture:`, `chosen:`, `book:`, `volume:`,
 `edition:`, `file:`, `epub:`, `url:`, `link:`, `page:`). A changed source makes
 a new thumbnail, and an unchanged one costs nothing. `cover_at` is when it was
 made, and the version in its URL (`/api/series/<id>/cover?v=<cover_at>`,
@@ -95,22 +102,25 @@ A book inside a series of books has a cover of its own
 (`readBookCover`, `GET /api/entries/<id>/cover?v=<version>`). It's made from
 the first of these that works:
 
-1. the page chosen as its cover (`entries.cover_page`);
+1. what was chosen as its cover: a page (`entries.cover_page`) or a kept
+   picture (`entries.cover_picture`);
 2. the cover file its folder carries (Hentoid's thumbnail, `cover_file`);
 3. its first page, cropped from the top like a series' page cover.
 
 It's made the first time a tile asks, not at a scan, and kept in
 `$COVER_DIR/books/<entry>-<hash>.webp`. The hash is of what it was made from, so
 another cover page, file or folder makes a new one, and the old one is deleted.
-The URL's `v` is `first`, or `p<n>` once a page is chosen, so a choice changes
-the URL and the old copy isn't served from the browser's cache. A book not on
+The URL's `v` is `first`, `p<n>` once a page is chosen, or the start of a kept
+picture's name, with `-c<cut>` where the cut was moved, so a choice changes the
+URL and the old copy isn't served from the browser's cache. A screen that knows
+only the page (`/duplicates`) says `now`, for which no copy is kept. A book not on
 disk has none. A hidden series' books are a 404 while reveal is off.
 
 It's drawn on the series screen's BOOKS grid and on person pages. The
 suggestion band (MIGHT BE ONE SERIES), the group sheet's rows and a person
 page's strip of series use the series' own cover.
 
-A volume of a novel has its EPUB's cover, kept by its file
+A volume of a novel has what was chosen for it, else its EPUB's cover, kept by its file
 ([`BOOKS.md`](BOOKS.md), "A volume's cover").
 
 ## Page thumbnails
@@ -140,6 +150,115 @@ has where it comes from and when.
 
 ## Chosen
 
+A series' cover is chosen on its edit page ([`SERIES.md`](SERIES.md), "The edit
+page"), in group 03: CHANGE COVER opens the picker, and BACK TO AUTOMATIC names
+what automatic would give. A choice has one of two shapes, never both
+(`src/lib/library/cover-pick.ts`):
+
+- **a page** of one of its own entries (`cover_entry`, `cover_page`), read again
+  whenever the thumbnail is made;
+- **a kept picture** (`cover_picture`, migration 93), for every other way.
+
+Beside either: `cover_cut`, where the frame is; `cover_from`, what the picture was
+(`mine`, `web:<host>`, `link:ANILIST`, `epub:VOL. 2`, `frame:EP. 3`); and
+`cover_set_at`, when it was chosen, BACK TO AUTOMATIC included. A book's and a
+volume's own are the same columns on `entries`. A volume has no row, so its choice
+is on one of its entries and is read by the file (`coverHolder`).
+
+### The four ways
+
+| Way        | What it offers                                                                                                                | Kept as   |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------- | --------- |
+| A PICTURE  | a file, a paste or a drop                                                                                                     | a picture |
+| AN ADDRESS | fetched by the server                                                                                                         | a picture |
+| ONE IT HAS | its source's, its link's, its files', each volume's EPUB, each book's, the first page (`coverOptions`)                        | a picture |
+| A PAGE     | the PAGES grid's thumbnails of one chapter at a time; one that isn't on the disk is read online. No edition's page is offered | the page  |
+| A FRAME    | on a video kind, in A PAGE's place: each episode's picture                                                                    | a picture |
+
+A novel's fourth way stays, dimmed: its pages are text. Nothing is asked of a site
+until ONE IT HAS is open, and a cover that doesn't come says so in its cell. One it
+has is kept, not pointed at: an address dies, a link is changed and a source moves
+its pictures.
+
+**A frame.** The list's pictures are 320 × 180, so the one picked is made again at
+its full size (`fullPicture`, [`ANIME.md`](ANIME.md), "Episode pictures"). In a tab
+and on THIS PHONE there is no ffmpeg: an episode whose source gives a picture can be
+picked, and the others say NOT YET HERE.
+
+**Which tile.** A novel of volumes and a series of books ask WHICH COVER CHANGES,
+the series' or one volume's or book's. A single doujin is one tile, so both its book
+and its series are set. Changing a volume's changes the series' only while the series
+wears it.
+
+### The cut
+
+The frame is the tile's 2:2.9, the largest that fits, moved along the one side with
+room: dragged, by the arrow cells, or by the arrow keys, as it is a slider. Unmoved, a
+tall picture is cut from its top and a wide one from its middle. There is no zoom.
+`cutBox` gives the box, and both the page's tile and `thumbnail()` read it, so what is
+drawn is what is made. `cover_cut` is one number from 0 to 1, NULL for unmoved.
+
+### What comes in
+
+Asked in this order, for a file and for an address alike
+(`src/lib/library/picture-bytes.ts`, `keepPicture`):
+
+1. **20 MB**, counted as it arrives. A file comes in pieces of 256 KB, as a backup
+   does ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "The upload"): the release's server
+   refuses a larger body. One left half way is gone after two minutes.
+2. **What it is, by its first bytes**: PNG, JPEG, WebP, AVIF or GIF. Never the name or
+   the `content-type`. sharp would read SVG, PDF and camera raw, so nothing else
+   reaches it. A web page is told apart, so the reader hears why.
+3. **64 million pixels**, read from the head before anything is decoded; the decoder
+   has the same limit, for a head that lies.
+4. **Whole**: one cut short is refused.
+
+An address is asked through `net-guard.ts`, every redirect included, for 20 seconds,
+with its own origin as the referrer. Only its **host** is kept: an address can hold a
+key. In a tab it needs the fetcher, or a site that allows browsers, and says so.
+
+### Keeping a picture
+
+`src/lib/server/series-covers.ts`. The folder is the data folder's `cover-pictures/`
+(`COVER_PICTURES_DIR`): not `COVER_DIR`, which can be thrown away, and not the
+library. **What is kept is made again**, never the bytes that came: upright, the first
+frame, 2,400 px on its long side, WebP (PNG in a browser with no WebP encoder). That
+also leaves a photo's place and camera behind. **Its name is its content's hash**, so
+two series may share one, and no id is in it.
+
+- **A Work's** is kept the same way ([`WORKS.md`](WORKS.md), "Its names and its
+  cover"), with the part it was taken from.
+- **Until SAVE it belongs to nobody.** `.brought/` says which series it was brought
+  for and what it was; SAVE posts the name alone. It is shown, saved and put back only
+  for a series that names it or that it was brought for: a name opens no other's.
+- **Nothing that replaces a choice deletes one**: the UNDO that wants it back lives in
+  a page's memory. `sweepPictures` does, with the nightly backup and after a save of
+  covers, and only one that nothing has named for **a week**. A merged show's journal
+  and a folder taken out name theirs too, and while an opened library file can be
+  undone nothing goes. An UNDO that finds its picture gone says so and puts back the
+  rest.
+- **It is in the nightly copy** ([`BACKUPS.md`](BACKUPS.md), "Cover pictures") and in a
+  library file ([`LIBRARY-FILE.md`](LIBRARY-FILE.md), "The records").
+
+### What keeps a choice
+
+A cover pass asks the choice again at the moment it writes, so a choice made while it
+waited for a site stands. Beside the passes:
+
+| When                                             | The choice                                                                            |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| Two series are one (`foldSeries`)                | the later one wins, BACK TO AUTOMATIC included; a page goes to the chapter that stays |
+| A folder or a server is taken out and comes back | comes back, a page told by its entry's key                                            |
+| GROUP, a move, a fold of editions                | a single's is its book's; a chosen series' stands                                     |
+| A take-out, UNFOLD, UNGROUP                      | one book or volume left is one tile again, and wears its own                          |
+| GROUP AS ONE SHOW, and its UNGROUP               | the show keeps its first season's; each season has its own back                       |
+| The first season leaves a show                   | the show's goes on with the show                                                      |
+
+An anime's `poster.jpg` in its download folder is written once, from the cover of
+then, and a later choice doesn't change it.
+
+### The reader's page menu
+
 A long press on a page picks it as a cover. The first page is often wrong: an
 advertisement, a scanlator's credits, a table of contents.
 
@@ -166,7 +285,7 @@ saying where that cover comes from now (`menuRows`,
 | A book in a series        | **BOOK** (its tile in BOOKS) and **SERIES** (the series' tile). |
 | A manga or manhwa chapter | **SERIES**: a chapter has no tile.                              |
 
-A row whose cover is already this page says **✓ THIS PAGE**, names what
+Over a kept picture a row says what that is (`NOW A PICTURE OF YOURS · CHOSEN`). A row whose cover is already this page says **✓ THIS PAGE**, names what
 automatic would give, and offers **BACK TO AUTOMATIC**. A chosen series cover
 names its chapter when it's another chapter's page ("NOW CH. 3 · P. 14 ·
 CHOSEN"). The meta line of a manga carries the chapter and its place
@@ -177,8 +296,8 @@ page as a highlight, **○ OFFLINE · HIGHLIGHTS AND COVERS NEED THE
 WORKSTATION**; [`HIGHLIGHTS.md`](HIGHLIGHTS.md)): nothing is queued.
 
 **What it stores:** `POST /api/covers` sets a book's `entries.cover_page` and
-a series' `cover_entry` and `cover_page` (migration 23), answers with what was
-there, and remakes the series' thumbnail before answering. A single sets
+a series' `cover_entry` and `cover_page` (migration 23), answers with the whole
+choice that was there, a kept picture and its cut included, and remakes the series' thumbnail before answering. A single sets
 both. **UNDO** is the same call with the answer: the reader's band (**BOOK
 COVER · P. 14 / SUMMER AFTERNOON · WAS P. 1, AUTOMATIC**) stays 6 seconds,
 until the next turn or scroll, or until the controls open. A save that
@@ -189,8 +308,7 @@ what they're about.
 
 ## Limits
 
-- **No uploading an image, and no cropping.** A cover the files lack comes
-  from a catalogue link ([`LINKS.md`](LINKS.md)).
+- **No zoom in the cut**, and no picture larger than 2,400 px is kept.
 - **No page menu in the text reader**: a novel's cover is its EPUB's.
 
 ## On older browsers

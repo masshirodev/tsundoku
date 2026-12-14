@@ -12,6 +12,8 @@ import { keyFamily, parseKey } from '../library/downloads.ts';
 import { resequenceAnime, seasonFacts } from './season-facts.ts';
 import { factsOfRow, marksOfOldRow, namedHere, readFacts, writeFacts } from './series-edit.ts';
 import { keepName } from '../library/series-edit.ts';
+import { isChosen } from '../library/cover-pick.ts';
+import { coverToPart, coverToSeries, NO_PICTURE, readChoice, singleBook } from './series-covers.ts';
 
 const { dirname, join, relative, basename } = posix;
 
@@ -269,6 +271,7 @@ function carryQueued(db: Database.Database, target: number, entryIds: number[]) 
  */
 function absorb(db: Database.Database, singleton: SeriesRow, target: number, position: number) {
 	const [entryId] = entryIdsOf(db, singleton.id);
+	coverToPart(db, singleton.id, entryId);
 	keepOrigin(db, singleton, [entryId]);
 	rehome(db, entryId, singleton.id, target);
 	db.prepare(
@@ -592,6 +595,7 @@ function groupVolumes(
 		const from = pathOf(db, b.id);
 		const entries = volumeEntries(db, b.id);
 		for (const vol of volumesOf(entries)) firsts.push(vol[0].id);
+		if (entries.length > 0) coverToPart(db, b.id, entries[0].id);
 		// A source's novel keeps its key; an EPUB's is its file, rebuilt from there.
 		const { origin_key: key } = db
 			.prepare(`SELECT origin_key FROM series WHERE id = ?`)
@@ -623,8 +627,9 @@ function groupVolumes(
 		db.prepare(`UPDATE reading_events SET series_id = ? WHERE series_id = ?`).run(target.id, b.id);
 		db.prepare(`DELETE FROM series WHERE id = ?`).run(b.id);
 	}
-	// A new cover is made from the first volume at the next refresh.
-	db.prepare(`UPDATE series SET cover_key = '', cover_at = NULL WHERE id = ?`).run(target.id);
+	// A new cover is made from the first volume at the next refresh, unless one was chosen.
+	if (!isChosen(readChoice(target.id, null, db)!))
+		db.prepare(`UPDATE series SET cover_key = '', cover_at = NULL WHERE id = ?`).run(target.id);
 	return { seriesId: target.id, entryIds: moved, volumes: firsts };
 }
 
@@ -709,6 +714,7 @@ export function takeOutVolumes(seriesId: number, files?: string[], now = Date.no
 				).run(single, seriesId);
 				const move = db.prepare(`UPDATE reading_events SET series_id = ? WHERE entry_id = ?`);
 				for (const e of vol) move.run(single, e.id);
+				coverToSeries(db, single);
 				created.push(single);
 			}
 			const left = volumesOf(volumeEntries(db, seriesId));
@@ -718,6 +724,7 @@ export function takeOutVolumes(seriesId: number, files?: string[], now = Date.no
 				// One volume left is a book again, not a volume of one.
 				if (left.length === 1)
 					db.prepare(`UPDATE entries SET volume = '' WHERE series_id = ?`).run(seriesId);
+				coverToSeries(db, seriesId);
 			}
 			return created;
 		})
@@ -786,11 +793,15 @@ export function takeOut(seriesId: number, entryIds: number[], now = Date.now()):
 					).run(single, seriesId);
 				}
 				db.prepare(`UPDATE reading_events SET series_id = ? WHERE entry_id = ?`).run(single, e.id);
+				coverToSeries(db, single);
 				created.push(single);
 			}
 			if (entryIdsOf(db, seriesId).length === 0)
 				db.prepare(`DELETE FROM series WHERE id = ?`).run(seriesId);
-			else renumber(db, seriesId);
+			else {
+				renumber(db, seriesId);
+				coverToSeries(db, seriesId);
+			}
 			return created;
 		})
 		.immediate();
@@ -841,6 +852,8 @@ export function moveBook(fromSeries: number, entryId: number, toSeries: number):
 		// the series keeps; that key has one holder.
 		if (entryIdsOf(db, fromSeries).length === 1) keepOrigin(db, from, [entryId]);
 		if (holdsSourceKey(db, from, entryId)) nameFromRoot(db, toSeries);
+		// A single's tile is its book's.
+		if (singleBook(fromSeries, db) === entryId) coverToPart(db, fromSeries, entryId);
 		rehome(db, entryId, fromSeries, toSeries);
 		db.prepare(`UPDATE entries SET series_id = ?, position = ? WHERE id = ?`).run(
 			toSeries,
@@ -854,7 +867,10 @@ export function moveBook(fromSeries: number, entryId: number, toSeries: number):
 		db.prepare(`UPDATE reading_events SET series_id = ? WHERE entry_id = ?`).run(toSeries, entryId);
 		if (entryIdsOf(db, fromSeries).length === 0)
 			db.prepare(`DELETE FROM series WHERE id = ?`).run(fromSeries);
-		else renumber(db, fromSeries);
+		else {
+			renumber(db, fromSeries);
+			coverToSeries(db, fromSeries);
+		}
 	}).immediate();
 }
 
@@ -1140,6 +1156,7 @@ export function foldEditions(
 					throw new EditionError(`the book has a ${lang} edition already: that’s a duplicate`);
 				langs.add(lang);
 				const entry = ids[0];
+				coverToPart(db, id, entry);
 				// Its own title stays with it: the book's screen names every edition.
 				db.prepare(
 					`UPDATE entries SET title = CASE WHEN title = '' THEN ? ELSE title END WHERE id = ?`
@@ -1252,6 +1269,7 @@ export function unfoldEditions(
 					SELECT collection_id, ? FROM collection_series WHERE series_id = ?`
 				).run(single, seriesId);
 				db.prepare(`UPDATE reading_events SET series_id = ? WHERE entry_id = ?`).run(single, e.id);
+				coverToSeries(db, single);
 				created.push(single);
 				// The pair is settled: the duplicates review won't offer it again.
 				db.prepare(
@@ -1430,7 +1448,8 @@ function insertRow(
 
 function restoreSeriesRow(db: Database.Database, id: number, kept: JsonRow) {
 	// A merge made before whose each fact is was kept: the live row's marks are the show's, not this one's.
-	const row: JsonRow = { ...kept, ...marksOfOldRow(kept) };
+	// Nor is a picture chosen for the show since, in a journal from before one could be.
+	const row: JsonRow = { ...NO_PICTURE, ...kept, ...marksOfOldRow(kept) };
 	const columns = Object.keys(row).filter((c) => c !== 'id');
 	db.prepare(
 		`UPDATE series SET ${columns.map((c) => `${quoteName(c)} = ?`).join(', ')} WHERE id = ?`
@@ -1471,6 +1490,7 @@ function placeholderSeriesRow(row: JsonRow, now: number): JsonRow {
 		cover_failed_at: null,
 		cover_entry: null,
 		cover_page: null,
+		...NO_PICTURE,
 		edition_lang: null,
 		edition_read: null,
 		rating: 1,
@@ -2802,6 +2822,8 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 				'cover_at',
 				'cover_url',
 				'cover_failed_at',
+				// A picture chosen for the show is the show's. A page never is one: episodes have none.
+				...Object.keys(NO_PICTURE),
 				'rating',
 				'favourite',
 				'hue',

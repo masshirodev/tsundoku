@@ -64,7 +64,14 @@ const COUNTED: Partial<Record<RecordType, keyof Counts>> = {
 };
 
 /** What a highlight's files may be: a page's copy, a clip's and its still. */
-const PICTURES = new Set(['page copy webp', 'clip copy mkv', 'clip still webp']);
+const PICTURES = new Set([
+	'page copy webp',
+	'clip copy mkv',
+	'clip still webp',
+	// A browser with no WebP encoder keeps a chosen cover as PNG.
+	'series cover webp',
+	'series cover png'
+]);
 
 function once(children: readonly Child[], v: Values): void {
 	for (const c of children) {
@@ -103,9 +110,12 @@ export async function* check(
 	let repositories = 0;
 	let pluginRepositories = 0;
 	let works = 0;
-	/** The highlight a picture may follow, and which of its files came. */
+	/** The highlight a picture may follow, or the series or entry that says it has one, and which of its files came. */
 	let highlight: { kind: string; had: Set<string> } | null = null;
-	let picture: { bytes: number } | null = null;
+	let picture: { bytes: number; cover: boolean } | null = null;
+	const covered = (v: Values) => {
+		if (v.coverPicture === true) highlight = { kind: 'series', had: new Set() };
+	};
 
 	const unique = (what: string, name: string) => {
 		const k = `${what} ${name}`;
@@ -160,12 +170,14 @@ export async function* check(
 			entryNamed(v.coverEntry);
 			for (const s of v.shelves as string[]) shelvesNamed.add(noCase(s));
 			once(SERIES_CHILDREN, v);
+			covered(v);
 		} else if (t === 'entry') {
 			if (otherCounts.series === 0) throw damaged('an entry of no series');
 			entries++;
 			if (v.editionOf === entries) throw damaged('an edition of itself');
 			entryNamed(v.editionOf);
 			once(ENTRY_CHILDREN, v);
+			covered(v);
 		} else if (t === 'event') {
 			if (otherCounts.series === 0) throw damaged('a reading of no series');
 			entryNamed(v.entry);
@@ -177,10 +189,11 @@ export async function* check(
 			highlight = { kind: v.kind as string, had: new Set() };
 		} else if (t === 'picture') {
 			const what = `${highlight?.kind} ${String(v.what)} ${String(v.type)}`;
-			if (!highlight || !PICTURES.has(what) || highlight.had.has(what))
-				throw damaged('a picture of no highlight');
-			highlight.had.add(what);
-			picture = { bytes: 0 };
+			const cover = v.what === 'cover';
+			if (!highlight || !PICTURES.has(what) || highlight.had.has(cover ? 'cover' : what))
+				throw damaged('a picture of nothing before it');
+			highlight.had.add(cover ? 'cover' : what);
+			picture = { bytes: 0, cover };
 		} else if (t === 'picture-end') {
 			if (!picture || picture.bytes !== v.bytes) throw damaged('a picture of another size');
 			if (v.whole) {
@@ -198,6 +211,8 @@ export async function* check(
 				if (used.has(n)) throw damaged('a series in two Works');
 				used.add(n);
 			}
+			if (typeof v.coverPart === 'number') inFile([v.coverPart]);
+			covered(v);
 		} else if (t === 'person') unique('person', pair(v.namespace, v.value));
 		else if (t === 'not-a-group') {
 			inFile(v.series as number[]);
@@ -248,10 +263,11 @@ export async function* check(
 		if (ended) throw damaged('something after its end');
 		if ('bytes' in item) {
 			// `picture` is set inside `one`, which the compiler doesn't follow.
-			const open = picture as { bytes: number } | null;
+			const open = picture as { bytes: number; cover: boolean } | null;
 			if (!open) throw damaged('bytes of no picture');
 			open.bytes += item.bytes.length;
-			if (open.bytes > limits.pictureBytes) throw tooLarge('picture', limits.pictureBytes);
+			const most = open.cover ? limits.coverBytes : limits.pictureBytes;
+			if (open.bytes > most) throw tooLarge('picture', most);
 			yield item;
 			continue;
 		}

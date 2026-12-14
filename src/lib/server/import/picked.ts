@@ -4,6 +4,8 @@ import { VISIBLE_SQL } from '../visibility.ts';
 import type { NotRead } from '../../import/folder-plan.ts';
 import { comeBack, nameHere, type SeriesFacts } from '../../library/series-edit.ts';
 import { readFacts, writeFacts } from '../series-edit.ts';
+import { chosenAt, isChosen, type CoverChoice } from '../../library/cover-pick.ts';
+import { readChoice, writeChoice } from '../series-covers.ts';
 
 /**
  * The web edition's folder of the reader's own, as the library keeps it
@@ -161,6 +163,8 @@ type Remembered = {
 	};
 	/** Whose each fact was; missing in a take-out from before that was kept. */
 	facts?: SeriesFacts;
+	/** What was chosen as its cover, a page's entry told by its key; missing as `facts` is. */
+	cover?: CoverChoice & { key: string | null };
 	shelves: string[];
 	entries: {
 		key: string;
@@ -169,6 +173,8 @@ type Remembered = {
 		last_opened_at: number | null;
 		rating: number;
 		favourite: number;
+		/** What was chosen for the book, or for the volume it begins; only where something was. */
+		cover?: CoverChoice;
 	}[];
 	events: {
 		key: string | null;
@@ -181,6 +187,14 @@ type Remembered = {
 
 /** The key an entry is found by again: its source URL, else its file. */
 const entryKeySql = `CASE WHEN e.source_url != '' THEN e.source_url ELSE 'file:' || e.file END`;
+
+/** Whether the choice is in this entry's own row. */
+const holdsCover = (db: Database.Database, entry: number): boolean =>
+	!!db
+		.prepare(
+			`SELECT 1 FROM entries WHERE id = ? AND (cover_picture != '' OR cover_page IS NOT NULL)`
+		)
+		.get(entry);
 
 export function remember(db: Database.Database, id: number): Remembered {
 	const series = db
@@ -196,10 +210,10 @@ export function remember(db: Database.Database, id: number): Remembered {
 	).map((r) => r.name);
 	const entries = db
 		.prepare(
-			`SELECT ${entryKeySql} AS key, read_at, last_position, last_opened_at, rating, favourite
+			`SELECT e.id, ${entryKeySql} AS key, read_at, last_position, last_opened_at, rating, favourite
 			FROM entries e WHERE e.series_id = ?`
 		)
-		.all(id) as Remembered['entries'];
+		.all(id) as (Remembered['entries'][number] & { id: number })[];
 	const events = db
 		.prepare(
 			`SELECT CASE WHEN e.id IS NULL THEN NULL ELSE ${entryKeySql} END AS key,
@@ -207,7 +221,21 @@ export function remember(db: Database.Database, id: number): Remembered {
 			FROM reading_events r LEFT JOIN entries e ON e.id = r.entry_id WHERE r.series_id = ? ORDER BY r.id`
 		)
 		.all(id) as Remembered['events'];
-	return { series, facts: readFacts(id, db) ?? undefined, shelves, entries, events };
+	const cover = readChoice(id, null, db);
+	return {
+		series,
+		facts: readFacts(id, db) ?? undefined,
+		cover: cover
+			? { ...cover, key: entries.find((e) => e.id === cover.entry)?.key ?? null }
+			: undefined,
+		shelves,
+		entries: entries.map(({ id: entry, ...e }) => {
+			const own = readChoice(id, entry, db);
+			// A volume's is read by its file: on the entry that holds it, once.
+			return own && isChosen(own) && holdsCover(db, entry) ? { ...e, cover: own } : e;
+		}),
+		events
+	};
 }
 
 /**
@@ -307,6 +335,17 @@ export function restoreRemembered(db: Database.Database, originKey: string): boo
 			db.prepare(
 				`UPDATE entries SET read_at = ?, last_position = ?, last_opened_at = ?, rating = ?, favourite = ? WHERE id = ?`
 			).run(e.read_at, e.last_position, e.last_opened_at, e.rating, e.favourite, now.id);
+			if (e.cover) {
+				const { entry, ...own } = e.cover;
+				writeChoice(s.id, now.id, { ...own, entry: entry === null ? null : now.id }, db);
+			}
+		}
+		if (was.cover && chosenAt(was.cover) >= 0) {
+			const { key, ...chosen } = was.cover;
+			const at = key === null ? undefined : (entryOf.get(s.id, key) as { id: number } | undefined);
+			// A page of a chapter that isn't in the folder any more is none.
+			if (chosen.entry === null || at)
+				writeChoice(s.id, null, { ...chosen, entry: chosen.entry === null ? null : at!.id }, db);
 		}
 		const log = db.prepare(
 			`INSERT INTO reading_events (at, series_id, entry_id, kind, page, duration_ms) VALUES (?, ?, ?, ?, ?, ?)`

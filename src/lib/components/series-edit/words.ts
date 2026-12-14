@@ -11,17 +11,23 @@ import {
 	type Told
 } from '$lib/library/series-edit';
 
+import { coverFrom, isChosen, type CoverChoice } from '$lib/library/cover-pick';
+import type { Automatic } from '$lib/library/cover-menu';
+
 /** The edit page's words that are worked out (doc/SERIES.md, "The edit page"), and its band's on the series screen. */
 
 const FACT: Record<Fact, () => string> = {
 	title: m.edit_fact_title,
 	names: m.edit_fact_names,
+	cover: m.edit_fact_cover,
 	description: m.edit_fact_description,
 	status: m.edit_fact_status
 };
-export const factWord = (f: Fact) => FACT[f]();
-export const factList = (facts: readonly Fact[], between = ', ') =>
-	facts.map(factWord).join(between);
+/** A Work's title is its name; the rest are called as a series' are. */
+export const factWord = (f: Fact, work = false) =>
+	work && f === 'title' ? m.work_fact_name() : FACT[f]();
+export const factList = (facts: readonly Fact[], between = ', ', work = false) =>
+	facts.map((f) => factWord(f, work)).join(between);
 
 const CELL: Record<StatusCell, () => string> = {
 	ongoing: m.edit_ongoing,
@@ -47,20 +53,27 @@ export const day = (at: number) =>
 			.replace(/\./g, '')
 	);
 
-export function refusalWord(r: Refusal): string {
-	if (r.why === 'blank') return m.edit_blank();
+export function refusalWord(r: Refusal, work = false): string {
+	if (r.why === 'blank') return work ? m.work_blank() : m.edit_blank();
 	if (r.why === 'cell') return m.edit_status_cell();
+	if (r.why === 'picture') return m.cover_refused();
 	if (r.why === 'many') return m.edit_names_many({ n: num(LIMITS.names) });
 	if (r.fact === 'description') return m.edit_description_long({ n: num(LIMITS.description) });
 	const n = num(LIMITS.title);
 	return r.fact === 'title' ? m.edit_title_long({ n }) : m.edit_name_long({ n });
 }
 
-/** What each changed fact was, in the band: a title and a status by name, never a synopsis's own words. */
-export function wasWords(undo: SeriesUndo): string {
+/**
+ * What each changed fact was, in the band: a title and a status by name, never a
+ * synopsis's own words. `covers` says the covers, where whoever asks knows their names.
+ */
+export function wasWords(undo: SeriesUndo, covers?: string): string {
 	const said: Partial<Record<Fact, string>> = {
 		title: undo.told.title && upper(undo.told.title.was),
 		names: undo.names.edited ? m.edit_was_names() : undefined,
+		cover: undo.cover?.length
+			? (covers ?? undo.cover.map((c) => coverWords(c.was)).join(' · '))
+			: undefined,
 		description:
 			undo.told.description &&
 			(undo.told.description.was ? m.edit_was_description() : m.edit_was_no_description()),
@@ -70,15 +83,25 @@ export function wasWords(undo: SeriesUndo): string {
 }
 
 /** What an UNDO's answer says: what went back, by what it is now, and what someone changed since. */
-export function putBackWords(u: {
-	back: Fact[];
-	not: Fact[];
-	offered: Told[];
-	already: boolean;
-	facts: { title: string; status: string };
-}): { title: string; detail?: string } {
+export function putBackWords(
+	u: {
+		back: Fact[];
+		not: Fact[];
+		offered: Told[];
+		already: boolean;
+		/** A cover stayed, since the picture it had is gone. */
+		lost?: boolean;
+		facts: { title: string; status: string };
+	},
+	work = false
+): { title: string; detail?: string } {
 	if (u.already) return { title: m.edit_undone_already(), detail: m.edit_undone_detail() };
-	const left = u.not.length > 0 ? m.edit_undone_not({ what: factList(u.not) }) : '';
+	const left = [
+		u.not.length > 0 && m.edit_undone_not({ what: factList(u.not, ', ', work) }),
+		u.lost && m.cover_lost()
+	]
+		.filter(Boolean)
+		.join(' · ');
 	if (u.back.length === 0)
 		return u.offered.length > 0 && !left
 			? { title: m.edit_undone({ what: factList(u.offered) }), detail: m.edit_undone_offer() }
@@ -86,6 +109,7 @@ export function putBackWords(u: {
 	const now: Record<Fact, () => string> = {
 		title: () => upper(u.facts.title),
 		names: m.edit_was_names,
+		cover: m.cover_put_back,
 		description: m.edit_fact_description,
 		status: () => statusWord(u.facts.status)
 	};
@@ -94,5 +118,41 @@ export function putBackWords(u: {
 		detail: left || m.edit_undone_detail()
 	};
 }
+
+// ---- the cover ---------------------------------------------------------------------------
+
+/** What is chosen, in a few words: `label` is a page's entry's. A choice of none is AUTOMATIC COVER. */
+export function coverWords(c: CoverChoice, label = ''): string {
+	if (!isChosen(c)) return m.cover_w_auto();
+	if (c.picture === '') {
+		const page = num(c.page! + 1);
+		return label ? m.cover_w_page({ entry: upper(label), page }) : `P. ${page}`;
+	}
+	const f = coverFrom(c.from);
+	const name = f ? upper(f.name) : '';
+	if (f?.what === 'mine') return m.cover_w_mine();
+	if (f?.what === 'web') return m.cover_w_web({ host: name });
+	if (f?.what === 'source') return name ? m.cover_w_of({ name }) : m.cover_w_source();
+	if (f?.what === 'link' || f?.what === 'part') return m.cover_w_of({ name });
+	if (f?.what === 'files') return name ? m.cover_w_of({ name }) : m.cover_w_files();
+	if (f?.what === 'epub') return name ? m.cover_w_epub({ name }) : m.cover_w_epub_only();
+	if (f?.what === 'first') return name ? m.cover_w_page({ entry: name, page: '1' }) : 'P. 1';
+	if (f?.what === 'frame') return m.cover_w_frame({ entry: name });
+	return m.cover_w_picture();
+}
+
+/** What automatic gives: `name` is its source's, its link's service's, or its first entry's. */
+export function automaticWords(a: { is: Automatic | 'epub' | 'part'; name: string }): string {
+	const name = upper(a.name);
+	if (a.is === 'url') return name ? m.cover_w_of({ name }) : m.cover_w_source();
+	if (a.is === 'link' || a.is === 'book' || a.is === 'part') return m.cover_w_of({ name });
+	if (a.is === 'epub') return name ? m.cover_w_epub({ name }) : m.cover_w_epub_only();
+	if (a.is === 'file') return m.cover_w_files();
+	if (a.is === 'page') return name ? m.cover_w_page({ entry: name, page: '1' }) : 'P. 1';
+	return m.cover_w_none();
+}
+
+/** A book or a volume by its number, as the series screen heads it. */
+export const partWord = (volumes: boolean, n: number) => `${volumes ? 'VOL.' : 'BOOK'} ${n}`;
 
 export const keptFacts = (undo: SeriesUndo) => Object.keys(undo.kept) as Told[];

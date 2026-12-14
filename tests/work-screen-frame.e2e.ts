@@ -18,7 +18,7 @@ import { expect, hydrated, test } from './fixtures';
 /**
  * The seed's Work (`WORK_NAME` in src/lib/server/fixtures.ts), on the shared
  * preview every project reads: three manga parts, read through, in progress
- * and unstarted. Nothing here writes (RENAME and UNGROUP are measured, never
+ * and unstarted. Nothing here writes (UNGROUP is measured, never
  * pressed), so the file needs no database of its own. This lookup is
  * hand-written; regenerating the assertions below drops it (doc/WORKS.md,
  * "The frames").
@@ -387,19 +387,18 @@ test("The Work screen: the panel is the series screen's 440px", async ({ page })
 });
 
 /**
- * Hand-written: the FILE row's RENAME and UNGROUP are two `.lc` cells of
- * one `.prow` in the design's FILE row. UNGROUP sits
- * in a `<form>`, and a block form stretched by the row left its button at the
- * text's own height, pinned to the row's top; `.prow form { display: flex }`
- * is what lets it fill the cell as RENAME does. Height is what that bug breaks,
- * so both cells must be the row's height inside its bottom hairline (64px at
+ * Hand-written: the FILE row's UNGROUP is an `.lc` cell of one `.prow` in the
+ * design's FILE row. It sits in a `<form>`, and a block form stretched by the row
+ * left its button at the text's own height, pinned to the row's top; `.prow form
+ * { display: flex }` is what lets it fill the cell. Height is what that bug
+ * breaks, so the cell must be the row's height inside its bottom hairline (64px at
  * this viewport, 63 above the hairline) and start where it starts.
  */
-test('The Work screen: RENAME and UNGROUP fill the FILE row', async ({ page }) => {
+test('The Work screen: UNGROUP fills the FILE row', async ({ page }) => {
 	await openSeededWork(page);
-	const rename = page.getByRole('button', { name: 'RENAME', exact: true });
 	const ungroup = page.getByRole('button', { name: 'UNGROUP', exact: true });
 	await expect(ungroup).toBeVisible();
+	await expect(page.getByRole('button', { name: 'RENAME', exact: true })).toHaveCount(0);
 
 	const box = (node: Element) => {
 		const r = node.getBoundingClientRect();
@@ -409,12 +408,39 @@ test('The Work screen: RENAME and UNGROUP fill the FILE row', async ({ page }) =
 		.locator('.panel .prow')
 		.filter({ has: page.locator('.lb', { hasText: /^FILE$/ }) })
 		.evaluate(box);
-	const renameBox = await rename.evaluate(box);
 	const ungroupBox = await ungroup.evaluate(box);
 
 	expect(row.height).toBeCloseTo(64, 0);
-	expect(renameBox.height).toBeCloseTo(row.inner, 0);
 	expect(ungroupBox.height).toBeCloseTo(row.inner, 0);
-	expect(ungroupBox.top).toBeCloseTo(renameBox.top, 0);
-	expect(renameBox.top).toBeCloseTo(row.top, 0);
+	expect(ungroupBox.top).toBeCloseTo(row.top, 0);
 });
+
+for (const lang of ['en', 'pt-BR'] as const)
+	test(`The Work screen’s bar at 360 px holds ←, a long name and EDIT, ${lang}`, async ({
+		page,
+		context
+	}) => {
+		await openSeededWork(page);
+		await context.addCookies([{ name: 'tsundoku_lang', value: lang, url: page.url() }]);
+		await page.setViewportSize({ width: 360, height: 780 });
+		await page.reload();
+		const bar = page.locator('header[aria-label="Work"]');
+		await bar
+			.locator('.t')
+			.evaluate((n) => (n.textContent = 'A Rather Long Name For A Run Of Many Parts, Complete'));
+		const cells = await bar.evaluate((b) =>
+			[...b.children].map((n) => {
+				const r = n.getBoundingClientRect();
+				return { left: r.left, right: r.right, cut: n.scrollWidth - n.clientWidth, h: r.height };
+			})
+		);
+		expect(cells).toHaveLength(3);
+		expect(cells[2].right).toBeCloseTo(360, 0);
+		expect(cells[2].cut).toBeLessThanOrEqual(0);
+		expect(cells[2].h).toBeGreaterThanOrEqual(44);
+		expect(cells[0].cut).toBeLessThanOrEqual(0);
+		for (const i of [1, 2]) expect(cells[i].left).toBeGreaterThanOrEqual(cells[i - 1].right - 0.5);
+		// Some of the name is left to read.
+		expect(cells[1].right - cells[1].left).toBeGreaterThan(110);
+		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+	});

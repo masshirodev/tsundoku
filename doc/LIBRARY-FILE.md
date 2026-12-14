@@ -74,8 +74,15 @@ left out. In this order:
 the nth `entry` after it. A gap in ids says how many rows are missing, and a
 joined list of them names the missing one.
 
-A picture carries no path: what it is (`copy` or `still`) and its type (`webp`
-or `mkv`). `picture-end` says how many bytes came and whether they are the
+**A chosen cover** ([`COVERS.md`](COVERS.md), "Chosen") is a `picture` too, right after
+the `series`, the `entry` or the `work` that says it has one (`coverPicture`), of at most 32 MiB.
+It is looked at and decoded before it is kept, and named by its own bytes, never by
+the file. WITHOUT PICTURES leaves it out with everything said of it, so its series
+opens automatic; a library whose only pictures are covers is asked nothing, and they
+go in. `FORMAT` stayed 1 for it: no release had the format yet.
+
+A picture carries no path: what it is (`copy`, `still` or `cover`) and its type (`webp`,
+`mkv` or `png`). `picture-end` says how many bytes came and whether they are the
 whole picture; one whose file changed while it was read is dropped by the
 reader.
 
@@ -96,18 +103,18 @@ it.
 `src/lib/library-file/tables.ts` names every table and every column of the
 database, in or out with the reason; this is the summary.
 
-| In                                                                                             | Out                                                                                                                                               |
-| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Series and entries: titles, sources, addresses, covers' addresses, kind, rating, FAV           | Files, pages, covers, hashes, crops, OCR text: facts of this disk, or made again                                                                  |
-| Progress, and the whole reading log with the day each reading was on                           | Folders of this machine: `roots`, `series.path`, the picked folder                                                                                |
-| Shelves, Works, editions, books' origins, a merged show's seasons with their sources and links | UNGROUP's way back for a merged show (`season_merges`)                                                                                            |
-| Links to AniList, MAL, TMDB and Ranobe, and the answers given about them                       | What those services hold: tracker state, queues to send, candidates, relations                                                                    |
-| Highlights: text, note, colour, place, orphans; their pictures and clips when asked            | A deleted highlight waiting to be purged                                                                                                          |
-| ALL DEVICES settings, BROWSE's languages, the player's last choice                             | A device's own settings, the TMDB key, `reveal_key`, the download queue's pause, GET STARTED's skipped steps                                      |
-| Repositories, and the names of installed extensions and plugins                                | **An extension's own settings** (`engine_preferences`): they can hold an address, a password or a key, and nothing says which. They are set again |
-| What was set on each source (pinned, OFF HISTORY, NEVER TRACKED, its kind)                     | Sign-ins, tokens, paired devices, unlock credentials                                                                                              |
-| A server's name, address and user name; a tracker's and its account's name; which cloud        | Its password or key. A key in the address is written `{key}`, `user:password@` is taken out, and so is a `token=` or a `key=` in a repository's   |
-| HISTORY's browsing records, marked `browsed` and not counted as series                         | `imports`, `scan_jobs`, `tombstones`, `remembered_series`, `lookups`, `mined`: each names series that may be hidden or long gone                  |
+| In                                                                                                                     | Out                                                                                                                                               |
+| ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Series and entries: titles, sources, addresses, covers' addresses, the cover chosen and its picture, kind, rating, FAV | Files, pages, covers, hashes, crops, OCR text: facts of this disk, or made again                                                                  |
+| Progress, and the whole reading log with the day each reading was on                                                   | Folders of this machine: `roots`, `series.path`, the picked folder                                                                                |
+| Shelves, Works, editions, books' origins, a merged show's seasons with their sources and links                         | UNGROUP's way back for a merged show (`season_merges`)                                                                                            |
+| Links to AniList, MAL, TMDB and Ranobe, and the answers given about them                                               | What those services hold: tracker state, queues to send, candidates, relations                                                                    |
+| Highlights: text, note, colour, place, orphans; their pictures and clips when asked                                    | A deleted highlight waiting to be purged                                                                                                          |
+| ALL DEVICES settings, BROWSE's languages, the player's last choice                                                     | A device's own settings, the TMDB key, `reveal_key`, the download queue's pause, GET STARTED's skipped steps                                      |
+| Repositories, and the names of installed extensions and plugins                                                        | **An extension's own settings** (`engine_preferences`): they can hold an address, a password or a key, and nothing says which. They are set again |
+| What was set on each source (pinned, OFF HISTORY, NEVER TRACKED, its kind)                                             | Sign-ins, tokens, paired devices, unlock credentials                                                                                              |
+| A server's name, address and user name; a tracker's and its account's name; which cloud                                | Its password or key. A key in the address is written `{key}`, `user:password@` is taken out, and so is a `token=` or a `key=` in a repository's   |
+| HISTORY's browsing records, marked `browsed` and not counted as series                                                 | `imports`, `scan_jobs`, `tombstones`, `remembered_series`, `lookups`, `mined`: each names series that may be hidden or long gone                  |
 
 An entry opened from a file is not downloaded (`available` 0). Duplicates
 already answered stay answered; an answer not carried out yet stays behind,
@@ -425,7 +432,9 @@ Run in the queue every import and scan takes (`runTask`, `import/index.ts`), wit
 1. **A copy of the library** for UNDO (`VACUUM INTO`), in the import area.
 2. **The file is filled into a database of its own** (`fillLibrary`), climbed and empty,
    beside it. This is the step with progress. The highlights' pictures wait in a folder
-   of the open's own.
+   of the open's own, `.opening-<id>/` in the folder they will live in, and the chosen
+   covers in one of the same name in theirs: the two can be on different disks, and
+   putting a picture in its place is a rename.
 3. **Everything moves into the library in one `IMMEDIATE` transaction** (`takeIn`),
    which also writes the import's row and ends its job.
 
@@ -499,19 +508,20 @@ title, its kind and when it was made.
 number within the same season or book. A chapter this library never listed comes in with its
 reading, and is not downloaded.
 
-| What                              | After                                                                                           |
-| --------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Read in the file                  | read here, unless it was marked unread here later                                               |
-| The place inside a chapter        | the further of the two                                                                          |
-| The reading log                   | joined: the same chapter, kind and moment once. So are the rows removed from HISTORY            |
-| Rating                            | this library's; the file's where there is none, or with TAKE THE FILE'S                         |
-| FAV, shelves                      | joined, a shelf by its name whatever its case                                                   |
-| Title, kind, tags, links, answers | this library's; the file fills what is empty. A link doesn't replace the answer "none"          |
-| What was set here, and whose      | this library's, a synopsis emptied here included; one filled from the file brings whose it was  |
-| Highlights                        | added; one that marks the same place, made at the same moment, is the same. Its note stays      |
-| Works                             | one none of whose parts is in a Work here comes in; new parts join the Work their others are in |
-| Settings                          | this library's, unless ALSO TAKE ITS SETTINGS                                                   |
-| A source's switches               | the file's, for a source this library neither has nor set anything on                           |
+| What                              | After                                                                                                                                    |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Read in the file                  | read here, unless it was marked unread here later                                                                                        |
+| The place inside a chapter        | the further of the two                                                                                                                   |
+| A chosen cover                    | this library's, BACK TO AUTOMATIC included; the file's, whole, where none was ever chosen here, since its picture may exist nowhere else |
+| The reading log                   | joined: the same chapter, kind and moment once. So are the rows removed from HISTORY                                                     |
+| Rating                            | this library's; the file's where there is none, or with TAKE THE FILE'S                                                                  |
+| FAV, shelves                      | joined, a shelf by its name whatever its case                                                                                            |
+| Title, kind, tags, links, answers | this library's; the file fills what is empty. A link doesn't replace the answer "none"                                                   |
+| What was set here, and whose      | this library's, a synopsis emptied here included; one filled from the file brings whose it was                                           |
+| Highlights                        | added; one that marks the same place, made at the same moment, is the same. Its note stays                                               |
+| Works                             | one none of whose parts is in a Work here comes in; new parts join the Work their others are in                                          |
+| Settings                          | this library's, unless ALSO TAKE ITS SETTINGS                                                                                            |
+| A source's switches               | the file's, for a source this library neither has nor set anything on                                                                    |
 
 **Opening the same file twice changes nothing the second time**, and
 `tests/library-merge-db.spec.ts` compares every row.

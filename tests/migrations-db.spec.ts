@@ -1015,7 +1015,7 @@ describe('migration 83: OCR per series and language pack', () => {
 		db.pragma('user_version = 82');
 
 		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(92);
+		expect(db.pragma('user_version', { simple: true })).toBe(94);
 		books.ungroupSeasons(1, 10);
 		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
 			{ id: 1, title: 'S1' },
@@ -1464,11 +1464,11 @@ describe('migration 89: the subtitle size becomes the library’s look', () => {
 		expect(setting(kept, 'anime_sub_look')).toBe(set);
 	});
 
-	// Migration 92 is the top now: its own block says so.
+	// Migration 94 is the top now: its own block says so.
 	it('leaves a fresh database with no settings', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(92);
+		expect(conn.pragma('user_version', { simple: true })).toBe(94);
 		expect(conn.prepare(`SELECT key FROM settings ORDER BY key`).all()).toEqual([]);
 	});
 });
@@ -1636,7 +1636,7 @@ describe('migration 91: what a source last answered, for the web edition', () =>
 		climb(conn);
 		conn.pragma('user_version = 90');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(92);
+		expect(conn.pragma('user_version', { simple: true })).toBe(94);
 	});
 });
 
@@ -1762,13 +1762,55 @@ describe('migration 92: whose each of a series’ facts is', () => {
 		conn.pragma('user_version = 91');
 		climb(conn);
 		expect(rows()).toEqual(before);
-		expect(conn.pragma('user_version', { simple: true })).toBe(92);
+		expect(conn.pragma('user_version', { simple: true })).toBe(94);
+	});
+});
+
+describe('migration 93: a cover that is a picture of its own', () => {
+	it('leaves every cover as it was, a chosen page included, with nothing more chosen', () => {
+		const conn = new Database(':memory:');
+		conn.pragma('foreign_keys = ON');
+		climb(conn, 92);
+		conn.exec(`INSERT INTO roots (id, name, path) VALUES (1, 'R', '/r');
+			INSERT INTO series (id, root_id, title, kind, added_at, cover_key, cover_at) VALUES (1, 1, 'One', 'manga', 0, 'chosen:1:2', 5);
+			INSERT INTO entries (id, series_id, position, label, added_at, cover_page) VALUES (1, 1, 1, 'Ch. 1', 0, 4);
+			UPDATE series SET cover_entry = 1, cover_page = 2;`);
+		climb(conn);
+		expect(
+			conn
+				.prepare(
+					`SELECT cover_entry, cover_page, cover_key, cover_at, cover_picture, cover_cut, cover_from, cover_set_at FROM series`
+				)
+				.get()
+		).toEqual({
+			cover_entry: 1,
+			cover_page: 2,
+			cover_key: 'chosen:1:2',
+			cover_at: 5,
+			cover_picture: '',
+			cover_cut: null,
+			cover_from: '',
+			cover_set_at: null
+		});
+		expect(
+			conn
+				.prepare(
+					`SELECT cover_page, cover_picture, cover_cut, cover_from, cover_set_at FROM entries`
+				)
+				.get()
+		).toEqual({
+			cover_page: 4,
+			cover_picture: '',
+			cover_cut: null,
+			cover_from: '',
+			cover_set_at: null
+		});
 	});
 
 	// The top migration's own block says it is the top; the next one moves this line.
 	it('is the top of a fresh database', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(92);
+		expect(conn.pragma('user_version', { simple: true })).toBe(94);
 	});
 });

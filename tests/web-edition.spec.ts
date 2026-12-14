@@ -4,6 +4,7 @@
  * checked against the real thing where Node has it.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cutBox } from '$lib/library/cover-pick';
 import BetterSqlite from 'better-sqlite3';
 // web/ is plain JavaScript with JSDoc types, checked by svelte-check through
 // these imports.
@@ -230,6 +231,53 @@ describe('the sharp stand-in', () => {
 		if (r.position === 'top') expect(p.sy).toBe(0);
 	});
 
+	// A cover cut to its tile: the piece `cutBox` says, then that piece to 400 × 580.
+	it.each([
+		[1200, 400, null],
+		[1200, 400, 0.2],
+		[300, 2400, 1],
+		[401, 999, 0.333],
+		[400, 580, 0.5]
+	])('takes a piece of %ix%i first (cut %s), the same one sharp does', async (w, h, cut) => {
+		const box = cutBox(w, h, cut);
+		const raw = Buffer.alloc(w * h * 3);
+		for (let y = 0; y < h; y++)
+			for (let x = 0; x < w; x++) {
+				raw[(y * w + x) * 3] = (x * 255) / w;
+				raw[(y * w + x) * 3 + 1] = (y * 255) / h;
+			}
+		const picture = realSharp(raw, { raw: { width: w, height: h, channels: 3 } });
+		const size = { width: 400, height: 580, fit: 'fill' } as const;
+		const { data, info } = await picture
+			.clone()
+			.extract(box)
+			.resize(size)
+			.raw()
+			.toBuffer({ resolveWithObject: true });
+		const p = plan(w, h, size, box);
+		expect([p.dw, p.dh]).toEqual([info.width, info.height]);
+		expect([p.sx, p.sy, p.sw, p.sh]).toEqual([box.left, box.top, box.width, box.height]);
+		// Each corner of what sharp made is the colour at that corner of the piece.
+		const at = (x: number, y: number) => [
+			...data.subarray((y * 400 + x) * 3, (y * 400 + x) * 3 + 2)
+		];
+		const near = (got: number[], x: number, y: number) => {
+			expect(Math.abs(got[0] - (x * 255) / w)).toBeLessThan(6);
+			expect(Math.abs(got[1] - (y * 255) / h)).toBeLessThan(6);
+		};
+		near(at(0, 0), p.sx, p.sy);
+		near(at(399, 579), p.sx + p.sw - 1, p.sy + p.sh - 1);
+	});
+	it('refuses a piece past the picture, as sharp does', () => {
+		for (const box of [
+			{ left: 90, top: 0, width: 20, height: 10 },
+			{ left: -1, top: 0, width: 5, height: 5 },
+			{ left: 0, top: 0, width: 0, height: 5 },
+			{ left: 0.5, top: 0, width: 5, height: 5 }
+		])
+			expect(() => plan(100, 100, undefined, box), JSON.stringify(box)).toThrow(/extract/);
+	});
+
 	it.each([
 		[[80, 80, { fit: 'cover' }]],
 		[[400]],
@@ -250,7 +298,7 @@ describe('the sharp stand-in', () => {
 	});
 
 	it('says which call is not in the web edition', () => {
-		for (const call of ['metadata', 'trim', 'composite', 'extract', 'png', 'jpeg', 'toFile'])
+		for (const call of ['trim', 'composite', 'png', 'jpeg', 'toFile'])
 			expect(() => (webSharp(new Uint8Array()) as any)[call](), call).toThrow(
 				new RegExp(`sharp\\.${call} .*not in the web edition`)
 			);

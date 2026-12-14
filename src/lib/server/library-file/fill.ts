@@ -13,6 +13,7 @@ import {
 import { LAST_CHOICE, SOURCE_SWITCHES, type LastChoice } from '../../library-file/settings.ts';
 import { camel, columnsOf, type TableName } from '../../library-file/tables.ts';
 import { pairKey } from '../../library/dupes.ts';
+import { adoptPicture } from '../series-covers.ts';
 
 /**
  * Fills a database from a library file: the second pass
@@ -36,6 +37,11 @@ export type PictureSink = (picture: {
 	what: 'copy' | 'still';
 	type: 'webp' | 'mkv';
 }) => PictureWriter | Promise<PictureWriter>;
+/**
+ * Keeps a chosen cover, given whole, and answers its name, made of its content;
+ * null for bytes that are no picture, whose series then has the automatic cover.
+ */
+export type CoverKeeper = (bytes: Uint8Array) => Promise<string | null>;
 
 /** What a series is filed under: its root's name and folder on this install. */
 export type RootFor = (series: { originKey: string | null; kind: string }) => {
@@ -67,7 +73,12 @@ const BATCH_CHARACTERS = 4 * 1024 * 1024;
 export async function fillLibrary(
 	db: Database.Database,
 	file: Pick<LibraryFile, 'records'>,
-	opts: { rootFor: RootFor; pictures?: PictureSink | null }
+	opts: {
+		rootFor: RootFor;
+		pictures?: PictureSink | null;
+		/** Where chosen covers go; their own folder unless it is said. With no `pictures`, they stay in the file too. */
+		covers?: CoverKeeper;
+	}
 ): Promise<Filled> {
 	if (db.prepare(`SELECT 1 FROM series LIMIT 1`).get())
 		throw new Error('library file: this database has a library in it already');
@@ -88,7 +99,10 @@ export async function fillLibrary(
 		batch = [];
 		size = 0;
 	};
-	let picture: { what: 'copy' | 'still'; highlight: number; to: PictureWriter } | null = null;
+	let picture: {
+		to: PictureWriter;
+		kept: (path: string, bytes: number) => void;
+	} | null = null;
 	const all = file.records();
 	try {
 		for (;;) {
@@ -104,12 +118,19 @@ export async function fillLibrary(
 			}
 			if (item.t === 'picture') {
 				if (!opts.pictures) continue;
-				const what = item.v.what as 'copy' | 'still';
+				const what = item.v.what as 'copy' | 'still' | 'cover';
+				if (what === 'cover') {
+					const on = apply.covered()!;
+					picture = {
+						to: whole(opts.covers ?? adoptPicture),
+						kept: (name) => apply.chosen(on, name)
+					};
+					continue;
+				}
 				const highlight = apply.highlights();
 				picture = {
-					what,
-					highlight,
-					to: await opts.pictures({ highlight, what, type: item.v.type as 'webp' | 'mkv' })
+					to: await opts.pictures({ highlight, what, type: item.v.type as 'webp' | 'mkv' }),
+					kept: (path, bytes) => apply.kept(highlight, what, path, bytes)
 				};
 				continue;
 			}
@@ -123,7 +144,7 @@ export async function fillLibrary(
 				}
 				const path = await was.to.end();
 				flush();
-				apply.kept(was.highlight, was.what, path, item.v.bytes as number);
+				was.kept(path, item.v.bytes as number);
 				continue;
 			}
 			apply.seen(item);
@@ -135,6 +156,16 @@ export async function fillLibrary(
 		await picture?.to.abort();
 		await all.return(undefined as never);
 	}
+}
+
+/** A cover's bytes, held until they are all there: its name is theirs, and it is looked at before it is kept. */
+function whole(keep: CoverKeeper): PictureWriter {
+	const parts: Uint8Array[] = [];
+	return {
+		write: (bytes) => void parts.push(bytes.slice()),
+		end: async () => (await keep(Buffer.concat(parts))) ?? '',
+		abort: () => {}
+	};
 }
 
 const sql = (v: unknown) => (typeof v === 'boolean' ? (v ? 1 : 0) : (v ?? null));
@@ -171,6 +202,24 @@ function applier(db: Database.Database, rootFor: RootFor, left: LeftToDo) {
 			for (const r of rows) c.put(r, id);
 		}
 	};
+
+	/** With its picture not here yet, or never: what it was stays out until it is (`chosen`). */
+	const plain = (v: Values): Values =>
+		v.coverPicture === true
+			? { ...v, coverPage: null, coverCut: null, coverFrom: '', coverSetAt: null }
+			: v;
+	const choose = {
+		series: db.prepare(
+			`UPDATE series SET cover_picture = ?, cover_cut = ?, cover_from = ?, cover_set_at = ? WHERE id = ?`
+		),
+		entries: db.prepare(
+			`UPDATE entries SET cover_picture = ?, cover_cut = ?, cover_from = ?, cover_set_at = ? WHERE id = ?`
+		),
+		works: db.prepare(
+			`UPDATE works SET cover_picture = ?, cover_cut = ?, cover_from = ?, cover_set_at = ? WHERE id = ?`
+		)
+	};
+	const coverPart = db.prepare(`UPDATE works SET cover_part = ? WHERE id = ?`);
 
 	const putSeries = into('series', ['id', 'root_id', 'hidden', 'in_library']);
 	// Nothing of it is on this disk, whatever the column's default says.
@@ -231,6 +280,10 @@ function applier(db: Database.Database, rootFor: RootFor, left: LeftToDo) {
 	let highlightsWritten = lastHighlight;
 	/** Highlights passed by, written or still in the batch: the next picture's is this one's. */
 	let highlightsSeen = lastHighlight;
+	let seriesSeen = 0;
+	let entriesSeen = 0;
+	let worksSeen = 0;
+	let on: { table: 'series' | 'entries' | 'works'; id: number; v: Values } | null = null;
 
 	const rootId = (v: Values): number => {
 		const root = rootFor({ originKey: v.originKey as string | null, kind: v.kind as string });
@@ -280,17 +333,18 @@ function applier(db: Database.Database, rootFor: RootFor, left: LeftToDo) {
 			entries = 0;
 			entriesBefore.push(firstEntry);
 			marked = v.hidden === true;
-			putSeries(v, series, rootId(v), marked, v.browsed !== true);
+			putSeries(plain(v), series, rootId(v), marked, v.browsed !== true);
 			putChildren(ofSeries, v, series);
 			tag(tagSeries, series, v.tags as Values[]);
 			for (const name of v.shelves as string[]) onShelf.run(shelfId(name), series);
 			const cover = v.coverEntry;
 			const id = series;
-			if (cover !== null) later.push(() => coverEntry.run(entryId(cover), id));
+			if (cover !== null && v.coverPicture !== true)
+				later.push(() => coverEntry.run(entryId(cover), id));
 		} else if (t === 'entry') {
 			entries++;
 			const id = firstEntry + entries;
-			putEntry(v, id, series, 0);
+			putEntry(plain(v), id, series, 0);
 			putChildren(ofEntry, v, id);
 			tag(tagEntry, id, v.tags as Values[]);
 			const of = v.editionOf;
@@ -301,7 +355,7 @@ function applier(db: Database.Database, rootFor: RootFor, left: LeftToDo) {
 		else if (t === 'orphan') putHighlight(v, ++highlightsWritten, null, null, v.hidden);
 		else if (t === 'shelf') nameShelf.run(v.name, shelves++, shelfId(v.name as string));
 		else if (t === 'work') {
-			const id = Number(putWork(v).lastInsertRowid);
+			const id = Number(putWork(plain(v)).lastInsertRowid);
 			works++;
 			workMoments[works] = v.createdAt as number;
 			(v.series as number[]).forEach((n, i) => part.run(id, n, i + 1));
@@ -353,8 +407,23 @@ function applier(db: Database.Database, rootFor: RootFor, left: LeftToDo) {
 	return {
 		record,
 		/** A record passed on its way to a batch. */
-		seen({ t }: LibraryRecord) {
+		seen({ t, v }: LibraryRecord) {
 			if (t === 'highlight' || t === 'orphan') highlightsSeen++;
+			if (t === 'series') seriesSeen++;
+			if (t === 'entry') entriesSeen++;
+			if (t === 'work') worksSeen++;
+			if (v.coverPicture !== true) return;
+			if (t === 'series') on = { table: 'series', id: seriesSeen, v };
+			if (t === 'entry') on = { table: 'entries', id: entriesSeen, v };
+			if (t === 'work') on = { table: 'works', id: worksSeen, v };
+		},
+		/** The series, the entry or the Work the next cover is of. */
+		covered: () => on,
+		chosen({ table, id, v }: NonNullable<typeof on>, name: string) {
+			if (name === '') return;
+			choose[table].run(name, v.coverCut, v.coverFrom, v.coverSetAt, id);
+			// A series' number in the file is its id here.
+			if (table === 'works') coverPart.run(v.coverPart, id);
 		},
 		/** The id of the last highlight passed, written yet or not. */
 		highlights: () => highlightsSeen,

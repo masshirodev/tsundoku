@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { SubmitFunction } from '@sveltejs/kit';
+	import { onDestroy, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
@@ -8,7 +9,11 @@
 	import Band from '$lib/components/chrome/Band.svelte';
 	import Cover from '$lib/components/content/Cover.svelte';
 	import RatingSlider from '$lib/components/controls/RatingSlider.svelte';
-	import { coverSrc, readHref, seriesHref } from '$lib/library/links';
+	import { dropWork, heldWork } from '$lib/components/series-edit/held.svelte';
+	import { factList, putBackWords, wasWords } from '$lib/components/series-edit/words';
+	import { coverFrom, fromText } from '$lib/library/cover-pick';
+	import { coverSrc, readHref, seriesHref, workCoverSrc } from '$lib/library/links';
+	import { m } from '$lib/paraglide/messages';
 	import { count } from '$lib/library/labels';
 	import { orderBooks } from '$lib/library/books';
 	import {
@@ -21,14 +26,10 @@
 	} from '$lib/library/works';
 	import AddSeriesSheet from './AddSeriesSheet.svelte';
 	import Run from './Run.svelte';
-	import type { TakeOutFacts, AddFacts, RenameFacts, WorkPartRow } from '$lib/server/works';
+	import type { TakeOutFacts, AddFacts, WorkPartRow } from '$lib/server/works';
 
 	let { data, form } = $props();
 	let adding = $state(false);
-	// RENAME's row, opened by its own cell. A Work is named in the GROUP sheet
-	// before it exists (W4: CREATE waits for a name), so nothing lands here
-	// asking to be renamed -- W2's `?rename=1` landing went with its stopgap.
-	let renaming = $state(false);
 	let reordering = $state(false);
 	let order = $state<number[]>([]);
 	let selecting = $state(false);
@@ -66,7 +67,25 @@
 	const dropAnswer = () => (droppedAnswer = form);
 	const takenOut = $derived(latest && 'out' in latest ? (latest.out as TakeOutFacts[]) : null);
 	const added = $derived(latest && 'added' in latest ? (latest.added as AddFacts) : null);
-	const renamed = $derived(latest && 'renamed' in latest ? (latest.renamed as RenameFacts) : null);
+	// SAVE's band: the edit page left its answer here (held.svelte.ts), since an action's
+	// own answer reaches its own page alone. Gone by its ✕, with another action's answer,
+	// and when the screen is left.
+	const edited = $derived(heldWork(work.id, work.createdAt, data.reveal));
+	$effect(() => {
+		if (form) untrack(() => dropWork(work.id));
+	});
+	onDestroy(() => dropWork(data.work.id));
+	const undone = $derived(
+		latest && 'undone' in latest ? (latest.undone as Parameters<typeof putBackWords>[0]) : null
+	);
+	/** Its words name a part by its title: not once that part isn't among the ones shown. */
+	const wasCover = $derived.by(() => {
+		const was = edited?.undo.cover?.[0]?.was;
+		const from = was ? coverFrom(was.from) : null;
+		return from?.what === 'part' && !parts.some((p) => fromText('part', p.title) === was!.from)
+			? m.cover_put_back()
+			: edited?.covers?.was;
+	});
 	const refusal = $derived(
 		latest && 'message' in latest && typeof latest.message === 'string' ? latest.message : ''
 	);
@@ -196,6 +215,12 @@
 					>
 				</div>
 			</div>
+			<a
+				class="cell edit-cell"
+				href={resolve('/work/[id]/edit', { id: String(work.id) })}
+				aria-label={m.work_edit_open()}
+				data-focus-mark="in">{m.edit_word()}</a
+			>
 		</header>
 	{/if}
 
@@ -227,16 +252,21 @@
 				</form>
 			{/snippet}
 		</Band>
-	{:else if renamed}
+	{:else if undone}
+		{@const words = putBackWords(undone, true)}
+		<Band title={words.title} detail={words.detail} wrap ondismiss={dropAnswer} />
+	{:else if edited}
 		<Band
-			title="RENAMED · {work.name.toUpperCase()}"
-			detail="THE RUN, UNDER ITS OWN NAME"
-			ondismiss={dropAnswer}
+			title={m.edit_done({ what: factList(edited.changed, ', ', true) })}
+			detail={m.edit_done_was({ what: wasWords(edited.undo, wasCover) })}
+			wrap
+			ondismiss={() => dropWork(work.id)}
 		>
 			{#snippet action()}
-				<form method="POST" action="?/undoRename" use:enhance>
-					<input type="hidden" name="facts" value={JSON.stringify(renamed)} />
-					<button type="submit">UNDO</button>
+				<form method="POST" action="?/undoEdit" use:enhance>
+					<input type="hidden" name="made" value={work.createdAt} />
+					<input type="hidden" name="facts" value={JSON.stringify(edited.undo)} />
+					<button type="submit">{m.edit_undo()}</button>
 				</form>
 			{/snippet}
 		</Band>
@@ -248,10 +278,15 @@
 		{#if !selecting && !reordering}
 			<aside class="panel" aria-label="About this Work">
 				<div class="ident">
-					<div class="fan" aria-hidden="true">
-						{#each parts.slice(0, 3) as p (p.seriesId)}
-							<span class="cvw"><Cover src={coverSrc(p.seriesId, p.cover)} hue={p.hue} /></span>
-						{/each}
+					<div class="fan" class:one={!!data.cover} aria-hidden="true">
+						{#if data.cover}
+							<!-- Its own, in the place of its parts' fanned. -->
+							<span class="cvw"
+								><Cover src={workCoverSrc(work.id, data.cover)} hue={parts[0].hue} /></span
+							>
+						{:else}{#each parts.slice(0, 3) as p (p.seriesId)}
+								<span class="cvw"><Cover src={coverSrc(p.seriesId, p.cover)} hue={p.hue} /></span>
+							{/each}{/if}
 					</div>
 					<div class="names">
 						<div class="meta">{workKinds(parts)}</div>
@@ -347,26 +382,11 @@
 						<div class="a">A Work of {parts.length} series</div>
 						<div class="b">NOTHING MERGED · EACH KEEPS ITS OWN</div>
 					</div>
-					<button type="button" class="lc" onclick={() => (renaming = !renaming)}>RENAME</button>
 					<form method="POST" action="?/ungroup" use:enhance={replacing}>
 						<input type="hidden" name="made" value={work.createdAt} />
 						<button type="submit" class="lc">UNGROUP</button>
 					</form>
 				</div>
-				{#if renaming}
-					<form method="POST" action="?/rename" use:enhance class="rename">
-						<input type="hidden" name="made" value={work.createdAt} />
-						<input
-							type="text"
-							name="name"
-							value={work.name}
-							aria-label="The Work's name"
-							class="field"
-						/>
-						<button type="submit" class="lc acc">DONE</button>
-						<button type="button" class="lc" onclick={() => (renaming = false)}>CANCEL</button>
-					</form>
-				{/if}
 			</aside>
 		{/if}
 
@@ -607,6 +627,22 @@
 		top: 48px;
 		box-shadow: 2px -2px 0 var(--surface-page);
 	}
+	.fan.one .cvw {
+		left: 0;
+		top: 0;
+		width: 138px;
+		opacity: 1;
+	}
+	/* EDIT, as the series screen's: never on a TV, which types nothing. */
+	.edit-cell {
+		border-left: var(--hairline);
+		color: var(--text-1);
+	}
+	@media (pointer: none) and (min-width: 900px) {
+		.edit-cell {
+			display: none;
+		}
+	}
 	.names {
 		min-width: 0;
 		display: flex;
@@ -698,6 +734,10 @@
 		text-decoration: none;
 	}
 	.cta .m {
+		/* A long title gives way: unbroken, it made the whole page wider than a phone. */
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
 		font-weight: 400;
 		font-size: 13px;
 	}
@@ -771,27 +811,6 @@
 		letter-spacing: 0.04em;
 		white-space: nowrap;
 		cursor: pointer;
-	}
-	.lc.acc {
-		background: var(--accent);
-		color: var(--on-accent);
-	}
-	.rename {
-		display: flex;
-		align-items: stretch;
-		min-height: 52px;
-		border-bottom: var(--hairline);
-	}
-	.field {
-		flex: 1;
-		min-width: 0;
-		margin: 0;
-		padding: 0 14px;
-		border: 0;
-		border-right: var(--hairline);
-		background: transparent;
-		color: var(--text-1);
-		font: 400 16px var(--font-sans);
 	}
 	/* ---- the run's head and foot ---- */
 	.lhead {

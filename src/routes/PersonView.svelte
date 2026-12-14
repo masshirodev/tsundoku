@@ -9,7 +9,8 @@
 	import { hueFor } from '$lib/library/cover';
 	import { count } from '$lib/library/labels';
 	import { bookCoverSrc, coverSrc, seriesHref, tagHref } from '$lib/library/links';
-	import type { TagItem, TagPage } from '$lib/library/books';
+	import type { TagItem } from '$lib/library/books';
+	import type { ShownPage } from '$lib/server/people';
 	import type { TagWork } from '$lib/server/works';
 	import type { WorkFootFacts } from '$lib/library/works';
 	import { phone } from '$lib/device.svelte';
@@ -43,7 +44,7 @@
 		workFeet = {},
 		works = []
 	}: {
-		page: TagPage;
+		page: ShownPage;
 		/** HIDDEN is in the panel only while reveal is on. */
 		reveal?: boolean;
 		selecting: boolean;
@@ -299,7 +300,7 @@
 				<BookTile
 					title={i.title}
 					src={i.entryId !== null
-						? bookCoverSrc(i.entryId, i.coverPage)
+						? bookCoverSrc(i.entryId, i.bookCover)
 						: coverSrc(i.seriesId, i.cover)}
 					hue={hueFor(i.title)}
 					rating={i.rating}

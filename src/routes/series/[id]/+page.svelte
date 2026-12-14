@@ -37,6 +37,7 @@
 	import { dropHeld, heldEdit } from '$lib/components/series-edit/held.svelte';
 	import {
 		factList,
+		factWord,
 		keptFacts,
 		putBackWords as editPutBack,
 		wasWords
@@ -262,6 +263,8 @@
 	// EDIT's band: the edit page's SAVE, left for this screen (held.svelte.ts).
 	// This screen clears it: by its ✕, when another action is answered here,
 	// and when it is left.
+	/** A page the device kept from before a picture could be chosen has none of these. */
+	const ownCovers = $derived(data.cover.own ?? {});
 	const edited = $derived(heldEdit(data.series.id));
 	$effect(() => {
 		if (form) dropHeld(data.series.id);
@@ -1263,10 +1266,14 @@
 		<!-- A SAVE on the edit page: what changed and what it was, with the one UNDO. -->
 		<Band
 			title={edited.changed.length > 0
-				? m.edit_done({ what: factList(edited.changed) })
+				? m.edit_done({
+						what: edited.changed
+							.map((f) => (f === 'cover' && edited.covers?.what) || factWord(f))
+							.join(', ')
+					})
 				: m.edit_done_kept({ what: factList(keptFacts(edited.undo)) })}
 			detail={edited.changed.length > 0
-				? m.edit_done_was({ what: wasWords(edited.undo) })
+				? m.edit_done_was({ what: wasWords(edited.undo, edited.covers?.was) })
 				: m.edit_done_kept_detail()}
 			ondismiss={() => dropHeld(series.id)}
 		>
@@ -1403,6 +1410,7 @@
 			{:else if books}
 				<BookGrid
 					{series}
+					own={ownCovers}
 					{reordering}
 					bind:order
 					onbook={openBook}
@@ -1445,6 +1453,7 @@
 				{#if data.opds}<OpdsStrip opds={data.opds} keeping={data.opdsKeep} />{/if}
 				<EntryList
 					{series}
+					own={ownCovers}
 					{selecting}
 					{selected}
 					cached={cachedEntries}

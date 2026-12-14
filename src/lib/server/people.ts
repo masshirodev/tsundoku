@@ -1,5 +1,6 @@
 import { getDb } from './db.ts';
 import { HIDDEN_SQL, libraryWhere } from './visibility.ts';
+import type { BookChoice } from '../library/cover.ts';
 import { isPersonNamespace, type TagItem, type TagPage } from '../library/books.ts';
 import type { Kind, Rating } from '../library/types.ts';
 import { kindFacts } from '../library/kinds.ts';
@@ -24,7 +25,11 @@ export function parseTagKey(key: string): { namespace: string; value: string } {
 		: { namespace: key.slice(0, at), value: key.slice(at + 1) };
 }
 
-export function tagPage(key: string, reveal: boolean): TagPage | null {
+/** An item as the page draws it: a book inside a series with what was chosen as its cover. */
+export type ShownItem = TagItem & { bookCover: BookChoice | null };
+export type ShownPage = Omit<TagPage, 'items'> & { items: ShownItem[] };
+
+export function tagPage(key: string, reveal: boolean): ShownPage | null {
 	const db = getDb();
 	const { namespace, value } = parseTagKey(key);
 	const tag = db
@@ -38,7 +43,7 @@ export function tagPage(key: string, reveal: boolean): TagPage | null {
 		.prepare(
 			`SELECT e.id AS entryId, s.id AS seriesId, e.title, s.title AS seriesTitle, e.rating, e.favourite,
 				${HIDDEN_SQL} AS hidden, e.page_count AS pages, e.read_at, e.last_position, e.position,
-				e.added_at AS addedAt, e.cover_page AS coverPage, e.available AS downloaded,
+				e.added_at AS addedAt, e.cover_page AS coverPage, e.cover_picture AS picture, e.cover_cut AS cut, e.available AS downloaded,
 				(SELECT COUNT(*) FROM entries x WHERE x.shadowed = 0 AND x.matter = '' AND x.series_id = s.id) AS total
 			FROM entry_tags et JOIN entries e ON e.id = et.entry_id
 			JOIN series s ON s.id = e.series_id JOIN roots r ON r.id = s.root_id
@@ -59,6 +64,8 @@ export function tagPage(key: string, reveal: boolean): TagPage | null {
 		position: number;
 		addedAt: number;
 		coverPage: number | null;
+		picture: string;
+		cut: number | null;
 		downloaded: number;
 		total: number;
 	}[];
@@ -141,12 +148,13 @@ export function tagPage(key: string, reveal: boolean): TagPage | null {
 			.all(seriesIds, seriesIds) as { id: number; name: string }[]
 	);
 
-	const items: TagItem[] = [
-		...books.map((b): TagItem => ({
+	const items: ShownItem[] = [
+		...books.map((b): ShownItem => ({
 			key: `b${b.entryId}`,
 			seriesId: b.seriesId,
 			cover: null,
 			coverPage: b.coverPage,
+			bookCover: { page: b.coverPage, picture: b.picture, cut: b.cut },
 			entryId: b.entryId,
 			title: b.title || b.seriesTitle,
 			kind: 'doujin',
@@ -168,11 +176,12 @@ export function tagPage(key: string, reveal: boolean): TagPage | null {
 			languages: bookLangs.get(b.entryId) ?? [],
 			downloaded: b.downloaded === 1
 		})),
-		...series.map((s): TagItem => ({
+		...series.map((s): ShownItem => ({
 			key: `s${s.seriesId}`,
 			seriesId: s.seriesId,
 			cover: s.cover,
 			coverPage: null,
+			bookCover: null,
 			entryId: null,
 			title: s.title,
 			kind: s.kind,

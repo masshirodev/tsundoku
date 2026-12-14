@@ -11,6 +11,8 @@ import { entriesLine } from '$lib/reader/library-row';
 import { manifest } from '$lib/server/pages';
 import { readerOcr } from '$lib/server/ocr/packs';
 import { automaticCover } from '$lib/server/covers';
+import { ownChoices, readChoice } from '$lib/server/series-covers';
+import { isChosen } from '$lib/library/cover-pick';
 import { epubVersions } from '$lib/server/epub';
 import { effectiveDirection, isBookSeries } from '$lib/library/series';
 import { entryName, modeOf, spelledOut } from '$lib/reader/reader';
@@ -244,9 +246,7 @@ export const load: PageServerLoad = async ({ params, url, cookies }) => {
 		.get(series.id) as { in_library: number; origin_key: string | null };
 	const recordPreview = libraryRow.in_library === 0 ? previewIdOf(libraryRow.origin_key) : null;
 	const build = (m: Awaited<ReturnType<typeof manifest>>) => {
-		const coverRow = getDb()
-			.prepare(`SELECT cover_entry, cover_page FROM series WHERE id = ?`)
-			.get(series.id) as { cover_entry: number | null; cover_page: number | null };
+		const chosen = readChoice(series.id, null);
 		const withCoverFile = new Set(
 			(
 				getDb()
@@ -302,10 +302,8 @@ export const load: PageServerLoad = async ({ params, url, cookies }) => {
 				})),
 				// Where the series' tile comes from: the page menu says it, and offers the way back.
 				cover: {
-					chosen:
-						coverRow.cover_entry !== null && coverRow.cover_page !== null
-							? { entry: coverRow.cover_entry, page: coverRow.cover_page }
-							: null,
+					chosen: chosen && isChosen(chosen) ? chosen : null,
+					own: ownChoices(series.id),
 					automatic: automaticCover(series.id)
 				}
 			},

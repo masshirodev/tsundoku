@@ -8,19 +8,23 @@ import {
 	StaleWorkError,
 	WorkError,
 	addSeries,
-	rename,
 	reorder,
 	setWorkFavourite,
 	setWorkRating,
 	takeOut,
 	ungroup,
 	undoAdd,
-	undoRename,
 	undoTakeOuts,
-	workPage,
-	type RenameFacts
+	undoWorkSave,
+	workPage
 } from '$lib/server/works';
-import { parsePosted, takeOutFactsList, workAddFacts } from '../../series/[id]/posted-facts';
+import { m } from '$lib/paraglide/messages';
+import {
+	editUndo,
+	parsePosted,
+	takeOutFactsList,
+	workAddFacts
+} from '../../series/[id]/posted-facts';
 
 /**
  * A Work's own screen (Work-Screen; doc/WORKS.md, question 2). `workPage` is
@@ -71,16 +75,6 @@ function refused(e: unknown) {
 		return fail(400, { message: e.message.toUpperCase(), stale: true });
 	if (e instanceof WorkError) return fail(400, { message: e.message.toUpperCase() });
 	throw e;
-}
-
-/** A rename's facts, when they are whole: the Work by id and moment, and the old name. */
-function renameFacts(v: unknown): RenameFacts | null {
-	if (typeof v !== 'object' || v === null) return null;
-	const f = v as Record<string, unknown>;
-	const id = (n: unknown) => Number.isSafeInteger(n) && (n as number) > 0;
-	if (!id(f.workId) || !id(f.createdAt) || typeof f.name !== 'string' || f.name.trim() === '')
-		return null;
-	return { workId: f.workId as number, createdAt: f.createdAt as number, name: f.name };
 }
 
 export const actions: Actions = {
@@ -168,31 +162,29 @@ export const actions: Actions = {
 		return { ok: true };
 	},
 
-	rename: async ({ request, params }) => {
+	/** UNDO of the edit page's SAVE, for the Work it was made on: its id and its moment. */
+	undoEdit: async ({ request, params, cookies }) => {
+		const id = idOf(params);
 		const form = await request.formData();
+		// A claim, read as a series' is, whose facts these have the shape of.
+		const undo = editUndo(parsePosted(form.get('facts')), id);
+		if (!undo) return fail(400, { message: m.edit_nothing_to_undo() });
 		try {
-			const name = String(form.get('name') ?? '').trim();
-			if (name === '') return fail(400, { message: 'A WORK NEEDS A NAME' });
-			return { renamed: rename(idOf(params), name, madeOf(form)) };
+			const out = undoWorkSave(id, madeOf(form), undo, isRevealed(cookies));
+			if (!out) error(404, 'not found');
+			return {
+				undone: {
+					back: out.back,
+					not: out.not,
+					offered: out.offered,
+					already: out.already,
+					lost: out.lost,
+					facts: { title: out.facts.title, status: '' }
+				}
+			};
 		} catch (e) {
 			return refused(e);
 		}
-	},
-
-	/**
-	 * The RENAMED band's UNDO: the old name back onto the Work the rename
-	 * named, by its id and moment, never onto a newer Work given the id
-	 * since. Facts that are not whole undo nothing, as a band, not a 500.
-	 */
-	undoRename: async ({ request }) => {
-		const facts = renameFacts(parsePosted((await request.formData()).get('facts')));
-		if (!facts) return fail(400, { message: 'NOTHING TO UNDO' });
-		try {
-			undoRename(facts);
-		} catch (e) {
-			return refused(e);
-		}
-		return { ok: true };
 	},
 
 	/**

@@ -22,6 +22,7 @@ const { rootsUnder } = await import('$lib/server/library-file/roots');
 const { fileName, installName } = await import('$lib/server/library-file/name');
 const { pictureBytes, sampleLibrary, T0 } = await import('$lib/server/library-file/sample');
 const { saveLibrary } = await import('$lib/server/library-file/write');
+const { adoptPicture } = await import('$lib/server/series-covers');
 const { fromBlob } = await import('$lib/library-file/container');
 const { openLibraryFile } = await import('$lib/library-file/read');
 const { RECORDS } = await import('$lib/library-file/records');
@@ -39,6 +40,7 @@ type File = Uint8Array<ArrayBuffer>;
 const dir = mkdtempSync(join(tmpdir(), 'library-file-db-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const area = highlightsArea({ HIGHLIGHTS_DIR: dir });
+const covers = (process.env.COVER_PICTURES_DIR = join(dir, 'cover-pictures'));
 const by = { app: '2.1', install: 'made-up', edition: 'self', savedAt: T0 } as const;
 
 const empty = (): Db => {
@@ -116,8 +118,72 @@ const rows = (db: Db, table: string, cols: string[], order = cols) =>
 let source: Db;
 beforeEach(() => {
 	source = empty();
-	sampleLibrary(source, { hidden: true, area: dir });
+	sampleLibrary(source, { hidden: true, area: dir, covers });
 });
+
+describe('a chosen cover in the file', () => {
+	const choices = (db: Db) =>
+		db
+			.prepare(
+				`SELECT title, cover_picture AS p, cover_cut AS cut, cover_from AS f, cover_set_at AS at FROM series WHERE cover_picture != '' OR cover_from != '' ORDER BY title`
+			)
+			.all() as { title: string; p: string }[];
+	it('is kept under the name of its bytes, whatever the file could say', async () => {
+		rmSync(covers, { recursive: true });
+		sampleLibrary((source = empty()), { hidden: true, area: dir, covers });
+		const file = await save(source);
+		const was = choices(source);
+		expect(was).toHaveLength(2);
+		rmSync(covers, { recursive: true });
+		const { db } = await fill(file);
+		expect(choices(db)).toEqual(was);
+		expect(readdirSync(covers).sort()).toEqual([...new Set(namesIn(source))].sort());
+	});
+	it('is dropped, and its series automatic, when its bytes are no picture', async () => {
+		const name = namesIn(source)[0];
+		const file = await save(source);
+		const { db } = await (async () => {
+			const library = await opened(file);
+			await library.checked();
+			const into = empty();
+			let n = 0;
+			await fillLibrary(into, library, {
+				rootFor: rootsUnder('/library'),
+				pictures: sink().to,
+				covers: async (bytes) => {
+					// As a file made by hand would have it: an SVG under a picture's type.
+					n++;
+					return adoptPicture(n === 1 ? Buffer.from('<svg xmlns="x"/>') : bytes);
+				}
+			});
+			return { db: into };
+		})();
+		expect(name).toMatch(/webp$/);
+		expect(namesIn(db)).toHaveLength(namesIn(source).length - 1);
+		const marks = db
+			.prepare(`SELECT COUNT(*) AS n FROM series WHERE cover_picture = '' AND cover_from != ''`)
+			.get();
+		expect(marks).toEqual({ n: 0 });
+	});
+	it('leaves one gone from the disk out, and says nothing of it', async () => {
+		rmSync(covers, { recursive: true });
+		const records = await recordsOf(await save(source));
+		for (const { v } of records.filter((r) => ['series', 'entry'].includes(r.t)))
+			expect([v.coverPicture, v.coverFrom]).toEqual([false, '']);
+	});
+	it('goes in where no highlight has a picture, since nobody was asked', async () => {
+		source.exec(`DELETE FROM highlights`);
+		const { db } = await fill(await save(source, { pictures: false }));
+		expect(namesIn(db)).toHaveLength(5);
+	});
+});
+const namesIn = (db: Db) =>
+	db
+		.prepare(
+			`SELECT cover_picture FROM series WHERE cover_picture != '' UNION ALL SELECT cover_picture FROM entries WHERE cover_picture != '' UNION ALL SELECT cover_picture FROM works WHERE cover_picture != ''`
+		)
+		.pluck()
+		.all() as string[];
 
 describe('the round trip', () => {
 	it('gives the same records back, written again from what was read', async () => {
@@ -307,7 +373,7 @@ describe('the round trip', () => {
 		writeFileSync(join(dir, '../outside.webp'), 'not a copy');
 		const { db, counts } = await fill(await save(source));
 		rmSync(join(dir, '../outside.webp'));
-		expect(counts).toMatchObject({ pictures: 2, missingPictures: 2 });
+		expect(counts).toMatchObject({ pictures: 7, missingPictures: 2 });
 		expect(
 			db
 				.prepare(`SELECT copy_path, copy_bytes FROM highlights WHERE note = 'The pier, before.'`)
@@ -328,7 +394,7 @@ describe('the round trip', () => {
 			if (n === 2) writeFileSync(join(dir, 'pages/1.webp'), big.subarray(0, 4_000_000));
 		}
 		const { counts, pictures } = await fill(new Uint8Array(Buffer.concat(parts)));
-		expect(counts).toMatchObject({ pictures: 3, missingPictures: 1 });
+		expect(counts).toMatchObject({ pictures: 6, missingPictures: 1 });
 		expect(pictures.calls).toEqual({ begun: 4, aborted: 1 });
 		expect([...pictures.kept.values()].map((b) => b.length).sort()).toEqual([1_100, 5_000, 700]);
 	});

@@ -148,15 +148,19 @@ async function frame(
 
 /**
  * A frame of the stream: each server in the source's order, at its lowest
- * quality, through the loopback proxy, until one gives a frame (servers fail
+ * quality (or its best, for a cover), through the loopback proxy, until one gives a frame (servers fail
  * all the time: doc/ANIME.md, "The player").
  */
-async function streamFrame(entryId: number, durationS: number | null): Promise<Buffer | null> {
+async function streamFrame(
+	entryId: number,
+	durationS: number | null,
+	best = false
+): Promise<Buffer | null> {
 	// The server's own errand: reveal is the caller's to check, and was.
 	const streams = await episodeStreams(entryId, true);
 	const { port, secret } = await loopback();
 	for (const server of streams?.servers ?? []) {
-		const quality = server.qualities.at(-1);
+		const quality = server.qualities.at(best ? 0 : -1);
 		if (!quality) continue;
 		const src = videoOnly(quality.src);
 		const length = durationS ?? (await probe(src).catch(() => null))?.seconds ?? null;
@@ -205,6 +209,27 @@ export async function makePicture(
 	await rename(`${path}.partial`, path);
 	db.prepare(`UPDATE entries SET thumb_at = ? WHERE id = ?`).run(now, entryId);
 	return made.from;
+}
+
+/**
+ * An episode's picture again at its full size, for a cover (doc/COVERS.md, "A
+ * frame"): the kept one is 320 × 180, about a third of a tile's width once cut.
+ * The source's own where it gives one, else the frame `makePicture` would take,
+ * of the file or of the stream at its best quality. Null when nothing gave one,
+ * and in an edition with no ffmpeg for an episode whose source gives none.
+ */
+export async function fullPicture(
+	entryId: number,
+	db: Database.Database = getDb()
+): Promise<Buffer | null> {
+	const row = rowOf(db, entryId);
+	if (!row) return null;
+	const own = row.thumb_url ? await sourcePicture(row.thumb_url).catch(() => null) : null;
+	if (own) return own;
+	if (!runsFfmpeg(edition())) return null;
+	const file = episodeFile(entryId);
+	const png = file ? await frame(file, row.duration_s).catch(() => null) : null;
+	return png ?? (await streamFrame(entryId, row.duration_s, true).catch(() => null));
 }
 
 // ---- the queue --------------------------------------------------------------------------------------

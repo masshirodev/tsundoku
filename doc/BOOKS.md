@@ -166,8 +166,9 @@ went with its series row, and nothing else recorded them. Such a book answers
 
 ### A volume's cover
 
-A **volume's** cover is its EPUB's, kept in the cover directory by its **file**
-so no row or column names it: `readVolumeCover` (`src/lib/server/covers.ts`)
+A **volume's** cover is the picture chosen for it on the edit page
+([`COVERS.md`](COVERS.md), "Chosen"), kept on one of its entries, else its EPUB's.
+The thumbnail is kept in the cover directory by its **file**: `readVolumeCover` (`src/lib/server/covers.ts`)
 hashes the file's path and its size and mtime, and keeps `volumes/<path>-<version>.webp`.
 Every chapter of a volume shares that one file, so every chapter asks the same
 cover; taking the volume out, UNGROUP or a re-group in another order leaves the

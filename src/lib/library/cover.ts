@@ -1,3 +1,5 @@
+import { cutKey } from './cover-pick.ts';
+
 /**
  * The striped placeholder a cover shows until (or instead of) its image: 135°
  * stripes tinted by a per-series hue, with lightness and chroma from the theme
@@ -22,10 +24,14 @@ export function hueFor(seed: string): number {
 	return (h >>> 0) % 360;
 }
 
+/** What was chosen for a book's or a volume's own cover. */
+export type BookChoice = { page: number | null; picture: string; cut: number | null };
+
 /**
- * What a book cover's URL carries (doc/COVERS.md, "Books"): the page chosen as
- * its cover, so choosing another is a new URL. Shared by the link and the
- * route that checks it.
+ * What a book cover's URL carries (doc/COVERS.md, "Books"): the choice it is
+ * made from, so another is a new URL. Shared by the link and the route that
+ * checks it.
  */
-export const bookCoverVersion = (coverPage: number | null) =>
-	coverPage === null ? 'first' : `p${coverPage}`;
+export const bookCoverVersion = ({ page, picture, cut }: BookChoice) =>
+	(picture ? picture.slice(0, 12) : page === null ? 'first' : `p${page}`) +
+	(picture || page !== null ? cutKey(cut).replace(':', '-') : '');

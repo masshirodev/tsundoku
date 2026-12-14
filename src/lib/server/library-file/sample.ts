@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { putPicture } from '../series-covers.ts';
 import { join } from '../fspath.ts';
 
 /**
@@ -28,7 +29,10 @@ export const PLANTED = {
 	tag: 'qzvplant-tag-moss',
 	artist: 'qzvplant-artist-fern',
 	shelf: 'Qzvplant Shelf',
+	/** What its chosen cover was: there only with `covers`. */
+	cover: 'Qzvplant Volume',
 	work: 'Qzvplant Work',
+	workName: 'Qzvplant Other Work Name',
 	entryLabel: 'Qzvplant Ch. 1',
 	entryTitle: 'Qzvplant Chapter Title',
 	entryUrl: '/qzvplant-chapter-address',
@@ -92,13 +96,24 @@ type Options = {
 	hidden: boolean;
 	/** The highlights' folder; its pictures are written there when given. */
 	area?: string;
+	/** The folder of pictures chosen as covers: some are chosen, and written there, when given. */
+	covers?: string;
 };
 
 /** A picture's made-up bytes: not a picture, which nothing here looks at. */
 export const pictureBytes = (seed: number, length: number): Uint8Array =>
 	Uint8Array.from({ length }, (_, i) => (i * 31 + seed * 17 + (i >> 8)) & 255);
 
-export function sampleLibrary(db: Database.Database, { hidden, area }: Options): void {
+const COVER = (end: string) =>
+	Buffer.from(`UklGRjQAAABXRUJQVlA4ICgAAACQAQCdASoIAAwAA${end}`, 'base64');
+/** Pictures of 8 × 12, real ones: a chosen cover is looked at before it is kept. */
+export const COVERS = {
+	series: COVER('oBCJZgCdLoAA5gA/vAb3+SR6uY6D8VvqBmkAAAA'),
+	entry: COVER('oBCJaACdLoAA5gA/u7T313i0o1/8lP67vKLl4AA'),
+	hidden: COVER('oBCJaACdLoAA5gA/teV9eU+Jtv/kGO3nt53YAAA')
+};
+
+export function sampleLibrary(db: Database.Database, { hidden, area, covers }: Options): void {
 	const insert = (table: string, row: Record<string, unknown>): number => {
 		const names = Object.keys(row);
 		return Number(
@@ -120,6 +135,20 @@ export function sampleLibrary(db: Database.Database, { hidden, area }: Options):
 	const secret = hidden
 		? insert('roots', { name: `${NEVER.root} 2`, path: `${NEVER.rootPath} 2`, hidden: 1 })
 		: main;
+
+	/** A chosen picture, on its series or its entry. */
+	const choose = (
+		table: 'series' | 'entries' | 'works',
+		id: number,
+		bytes: Uint8Array,
+		from: string,
+		at: number
+	) => {
+		if (covers === undefined) return;
+		db.prepare(
+			`UPDATE ${table} SET cover_picture = ?, cover_cut = 0.75, cover_from = ?, cover_set_at = ? WHERE id = ?`
+		).run(putPicture(bytes, covers), from, at, id);
+	};
 
 	let nextSeries = IDS.series;
 	let nextEntry = IDS.entries;
@@ -237,6 +266,9 @@ export function sampleLibrary(db: Database.Database, { hidden, area }: Options):
 				linked_at: T0
 			});
 			read(id, e);
+			choose('series', id, COVERS.hidden, `epub:${PLANTED.cover}`, T0 + 16);
+			// The shown one's picture too: shared, it is in once, and says nothing of this one.
+			choose('entries', e, COVERS.series, `files:${PLANTED.cover}`, T0 + 17);
 			highlight({
 				series_id: id,
 				entry_id: e,
@@ -276,6 +308,8 @@ export function sampleLibrary(db: Database.Database, { hidden, area }: Options):
 				former_source: 'Older Comics',
 				former_offset: 2,
 				cover_page: 4,
+				cover_cut: 0.25,
+				cover_set_at: T0 + 14,
 				rating5: 4,
 				move_dismissed_at: T0 + 2,
 				title_set_at: T0 + 10,
@@ -322,6 +356,8 @@ export function sampleLibrary(db: Database.Database, { hidden, area }: Options):
 			last_offset: 12,
 			unread_at: T0 + 150,
 			cover_page: 2,
+			cover_cut: 0.5,
+			cover_set_at: T0 + 15,
 			available: 0
 		});
 		const twin = entry(harbour, 2.5, {
@@ -413,6 +449,8 @@ export function sampleLibrary(db: Database.Database, { hidden, area }: Options):
 			arrived_at: T0 + 11,
 			last_position: 12
 		});
+		choose('series', salt, COVERS.series, 'web:pictures.example', T0 + 18);
+		choose('entries', s1, COVERS.entry, 'mine', T0 + 19);
 		insert('ranobe_links', {
 			series_id: salt,
 			work: 'w-77',
@@ -675,7 +713,8 @@ export function sampleLibrary(db: Database.Database, { hidden, area }: Options):
 			const work = insert('works', {
 				name: PLANTED.work,
 				created_at: T0 - 5,
-				order_mode: 'hand'
+				order_mode: 'hand',
+				other_names: JSON.stringify([PLANTED.workName])
 			});
 			[more, other].forEach((s, i) =>
 				insert('work_series', { work_id: work, series_id: s, position: i + 1 })
@@ -695,10 +734,18 @@ export function sampleLibrary(db: Database.Database, { hidden, area }: Options):
 		const work = insert('works', {
 			name: 'The Sea Books',
 			created_at: T0 + 77,
-			order_mode: 'hand'
+			order_mode: 'hand',
+			other_names: JSON.stringify(['Umi no Hon']),
+			name_set_at: T0 + 78,
+			names_set_at: T0 + 79
 		});
 		[salt, ...(inside ? [inside] : []), harbour].forEach((id, i) =>
 			insert('work_series', { work_id: work, series_id: id, position: i + 1 })
+		);
+		choose('works', work, COVERS.series, 'part:Salt Road', T0 + 80);
+		db.prepare(`UPDATE works SET cover_part = ? WHERE id = ? AND cover_picture != ''`).run(
+			salt,
+			work
 		);
 		insert('work_dismissals', { series_ids: `work:${T0 + 77}:${out}`, dismissed_at: T0 + 8 });
 

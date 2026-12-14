@@ -23,10 +23,19 @@ process.env.DATABASE_PATH = dbPath;
 process.env.BACKUP_DIR = dir;
 // The data folder's highlights, empty here: the snapshots above mirror nothing.
 process.env.HIGHLIGHTS_DIR = join(work, 'no-highlights');
+process.env.COVER_PICTURES_DIR = join(work, 'no-cover-pictures');
 
 const { getDb } = await import('$lib/server/db');
-const { GONE_DAYS, mirrorHighlights, namedCopies, snapshotBeforeMigration, takeSnapshot, verify } =
-	await import('$lib/server/backup');
+const {
+	GONE_DAYS,
+	mirrorNamed,
+	namedCopies,
+	namedPictures,
+	snapshotBeforeMigration,
+	takeSnapshot,
+	verify
+} = await import('$lib/server/backup');
+const { climb } = await import('$lib/server/db');
 const { snapshotName } = await import('$lib/backup/retention');
 
 beforeAll(() => {
@@ -156,26 +165,73 @@ describe('the highlights’ copies', () => {
 		for (const id of [kept, escapes]) drop(id);
 	});
 
+	it('mirrors the pictures chosen as covers beside them, a journal’s too, and one failing stops neither', () => {
+		const db = getDb();
+		const pictures = join(work, 'cover-pictures');
+		const name = (c: string) => `${c.repeat(40)}.webp`;
+		mkdirSync(join(pictures, '.brought'), { recursive: true });
+		for (const c of ['a', 'b', 'c', 'd']) writeFileSync(join(pictures, name(c)), c);
+		writeFileSync(join(pictures, '.brought', `series-1-1-${name('d')}`), 'mine');
+		const s = Number(
+			db
+				.prepare(
+					`INSERT INTO series (root_id, title, kind, added_at, cover_picture) SELECT id, 'x', 'manga', 0, ? FROM roots LIMIT 1`
+				)
+				.run(name('a')).lastInsertRowid
+		);
+		db.prepare(
+			`INSERT INTO entries (series_id, position, label, added_at, cover_picture) VALUES (?, 1, 'x', 0, ?)`
+		).run(s, name('b'));
+		db.prepare(
+			`INSERT INTO remembered_series (origin_key, remembered_at, state) VALUES ('folder:x/y', 0, ?)`
+		).run(JSON.stringify({ cover: { picture: name('c') } }));
+		const dir = join(work, 'with-covers');
+		const take = (day: number, highlights: string | null, covers: string | null = pictures) =>
+			takeSnapshot(dbPath, { dir, now: new Date(2026, 10, day, 4), highlights, covers });
+		expect(take(1, null)).toMatchObject({
+			copies: null,
+			covers: { copied: 3, kept: 0, missing: 0 },
+			coversError: null
+		});
+		expect(readdirSync(join(dir, 'cover-pictures')).sort()).toEqual(['a', 'b', 'c'].map(name));
+		// Its folder is a file: that mirror fails, and the other still runs.
+		const broken = join(work, 'not-a-folder');
+		writeFileSync(broken, '');
+		expect(take(2, broken)).toMatchObject({ covers: { kept: 3 }, coversError: null });
+		const bad = take(3, null, broken);
+		expect(bad.coversError).not.toBeNull();
+		expect(existsSync(bad.path)).toBe(true);
+		// Unmounted: read as no source, never as every picture deleted.
+		expect(take(4, null, join(work, 'gone')).covers).toMatchObject({
+			skipped: 'no source',
+			setAside: 0
+		});
+		expect(readdirSync(join(dir, 'cover-pictures'))).toHaveLength(3);
+		db.prepare(`DELETE FROM series WHERE id = ?`).run(s);
+		db.exec(`DELETE FROM remembered_series`);
+	});
+
+	it('names none in a snapshot from before one could be chosen', () => {
+		const old = new Database(':memory:');
+		climb(old, 92);
+		expect([...namedPictures(old)]).toEqual([]);
+	});
+
 	it('sets a copy aside once its row is gone, for GONE_DAYS, then lets it go', () => {
 		const mirror = join(work, 'aside', 'highlights');
 		mkdirSync(join(work, 'aside'), { recursive: true });
 		put('pages/9.webp', 'nine');
 		put('pages/10.webp', 'ten');
-		mirrorHighlights(
-			source,
-			mirror,
-			names('pages/9.webp', 'pages/10.webp'),
-			new Date(2026, 10, 1, 4)
-		);
+		mirrorNamed(source, mirror, names('pages/9.webp', 'pages/10.webp'), new Date(2026, 10, 1, 4));
 		// The row is gone; the file is still in the folder (an unlink that failed).
-		const r = mirrorHighlights(source, mirror, names('pages/10.webp'), new Date(2026, 10, 2, 4));
+		const r = mirrorNamed(source, mirror, names('pages/10.webp'), new Date(2026, 10, 2, 4));
 		expect(r.setAside).toBe(1);
 		expect(existsSync(join(mirror, 'pages', '9.webp'))).toBe(false);
 		expect(readFileSync(join(mirror, '.gone', '20261102-040000', 'pages', '9.webp'), 'utf8')).toBe(
 			'nine'
 		);
 		const later = (day: number) =>
-			mirrorHighlights(source, mirror, names('pages/10.webp'), new Date(2026, 10, day, 4));
+			mirrorNamed(source, mirror, names('pages/10.webp'), new Date(2026, 10, day, 4));
 		expect(later(2 + GONE_DAYS).pruned).toBe(0);
 		expect(later(3 + GONE_DAYS).pruned).toBe(1);
 		expect(existsSync(join(mirror, '.gone', '20261102-040000'))).toBe(false);
@@ -187,9 +243,9 @@ describe('the highlights’ copies', () => {
 		put('pages/11.webp', 'eleven');
 		put('pages/12.webp', 'twelve');
 		const both = names('pages/11.webp', 'pages/12.webp');
-		mirrorHighlights(source, mirror, both, new Date(2026, 10, 1, 4));
+		mirrorNamed(source, mirror, both, new Date(2026, 10, 1, 4));
 		const absent = join(work, 'not-mounted');
-		const r = mirrorHighlights(absent, mirror, both, new Date(2026, 10, 2, 4));
+		const r = mirrorNamed(absent, mirror, both, new Date(2026, 10, 2, 4));
 		expect(r).toEqual({
 			copied: 0,
 			kept: 0,
@@ -199,7 +255,7 @@ describe('the highlights’ copies', () => {
 			skipped: 'no source'
 		});
 		// And a whole month of such nights later, they are all still there.
-		mirrorHighlights(absent, mirror, both, new Date(2026, 10, 3 + GONE_DAYS, 4));
+		mirrorNamed(absent, mirror, both, new Date(2026, 10, 3 + GONE_DAYS, 4));
 		expect(readFileSync(join(mirror, 'pages', '11.webp'), 'utf8')).toBe('eleven');
 		expect(readFileSync(join(mirror, 'pages', '12.webp'), 'utf8')).toBe('twelve');
 		expect(existsSync(join(mirror, '.gone'))).toBe(false);
@@ -208,10 +264,10 @@ describe('the highlights’ copies', () => {
 	it('sets nothing aside when the source folder lists no file while rows name copies', () => {
 		const mirror = join(work, 'emptied', 'highlights');
 		put('pages/13.webp', 'thirteen');
-		mirrorHighlights(source, mirror, names('pages/13.webp'), new Date(2026, 10, 1, 4));
+		mirrorNamed(source, mirror, names('pages/13.webp'), new Date(2026, 10, 1, 4));
 		const empty = join(work, 'empty-mount');
 		mkdirSync(empty, { recursive: true });
-		const r = mirrorHighlights(empty, mirror, names('pages/13.webp'), new Date(2026, 10, 2, 4));
+		const r = mirrorNamed(empty, mirror, names('pages/13.webp'), new Date(2026, 10, 2, 4));
 		expect(r.skipped).toBe('no source');
 		expect(existsSync(join(mirror, 'pages', '13.webp'))).toBe(true);
 	});
@@ -221,9 +277,9 @@ describe('the highlights’ copies', () => {
 		put('pages/14.webp', 'fourteen');
 		put('pages/15.webp', 'fifteen');
 		const both = names('pages/14.webp', 'pages/15.webp');
-		mirrorHighlights(source, mirror, both, new Date(2026, 10, 1, 4));
+		mirrorNamed(source, mirror, both, new Date(2026, 10, 1, 4));
 		rmSync(join(source, 'pages', '14.webp'));
-		const r = mirrorHighlights(source, mirror, both, new Date(2026, 10, 2, 4));
+		const r = mirrorNamed(source, mirror, both, new Date(2026, 10, 2, 4));
 		expect(r).toMatchObject({ setAside: 0, missing: 1, skipped: null });
 		expect(readFileSync(join(mirror, 'pages', '14.webp'), 'utf8')).toBe('fourteen');
 	});
@@ -231,10 +287,10 @@ describe('the highlights’ copies', () => {
 	it('copies a copy whose size changed (a half-written one from a night that failed)', () => {
 		const mirror = join(work, 'resized', 'highlights');
 		put('pages/5.webp', 'five');
-		mirrorHighlights(source, mirror, names('pages/5.webp'), new Date(2026, 10, 1, 4));
+		mirrorNamed(source, mirror, names('pages/5.webp'), new Date(2026, 10, 1, 4));
 		writeFileSync(join(mirror, 'pages', '5.webp'), 'fi');
 		expect(
-			mirrorHighlights(source, mirror, names('pages/5.webp'), new Date(2026, 10, 2, 4)).copied
+			mirrorNamed(source, mirror, names('pages/5.webp'), new Date(2026, 10, 2, 4)).copied
 		).toBe(1);
 		expect(readFileSync(join(mirror, 'pages', '5.webp'), 'utf8')).toBe('five');
 	});

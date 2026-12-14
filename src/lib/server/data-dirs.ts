@@ -106,3 +106,22 @@ export function highlightsArea(
 		stills: p.join(root, 'stills')
 	};
 }
+
+/**
+ * Where pictures chosen as covers are kept (doc/COVERS.md, "Keeping a
+ * picture"): the data folder's own `cover-pictures/`. Not `COVER_DIR`, whose
+ * thumbnails can be thrown away and made again, and never the library: a
+ * picture of the reader's exists nowhere else. `COVER_PICTURES_DIR` wins, as
+ * each folder's own variable does. Its own function, as `highlightsArea` is, so
+ * dataPaths' shape does not change.
+ */
+export function coverPicturesArea(
+	env: Env = process.env,
+	platform: Platform = process.platform,
+	home: string = homedir()
+): string {
+	const p = pathsFor(platform);
+	return env.COVER_PICTURES_DIR
+		? p.join(env.COVER_PICTURES_DIR)
+		: p.join(dataPaths(env, platform, home).home, 'cover-pictures');
+}

@@ -6,9 +6,13 @@ import { feedOfKey } from '$lib/server/opds/library';
 import { serverFor } from '$lib/server/opds/servers';
 import { kindDirection } from '$lib/server/series';
 import { readFacts } from '$lib/server/series-edit';
+import { automaticCover } from '$lib/server/covers';
+import { linkCover } from '$lib/server/catalogue';
+import { coverParts, readChoice } from '$lib/server/series-covers';
+import { AUTOMATIC, type CoverChoice } from '$lib/library/cover-pick';
 import { coverLines } from '$lib/library/catalogue';
 import { parseAnimeKey, parseKey, parseNovelKey } from '$lib/library/downloads';
-import { kindFacts } from '$lib/library/kinds';
+import { kindFacts, type Kind } from '$lib/library/kinds';
 import {
 	defaultDirection,
 	directionOptions,
@@ -56,6 +60,73 @@ export function sourceNameOf(seriesId: number, db: Database.Database = getDb()):
 	return folder ? folder[1] : tag();
 }
 
+/** A cover's choice with the name of the entry its page is from. */
+export type CoverShown = { choice: CoverChoice; label: string };
+
+/** What group 03 shows: the series' cover and its books' or volumes', and what automatic would give each. */
+function coverView(seriesId: number, kind: Kind, source: string | null, db: Database.Database) {
+	const { medium, grouping } = kindFacts(kind);
+	const label = (entry: number | null) =>
+		entry === null
+			? ''
+			: ((
+					db.prepare(`SELECT label FROM entries WHERE id = ?`).get(entry) as
+						{ label: string } | undefined
+				)?.label ?? '');
+	const shown = (of: number | null): CoverShown => {
+		const choice = readChoice(seriesId, of, db) ?? AUTOMATIC;
+		// A book's own page is its own: only its number is said.
+		return { choice, label: of === null ? label(choice.entry) : '' };
+	};
+	const is = automaticCover(seriesId);
+	const parts = coverParts(seriesId, db);
+	const first = db
+		.prepare(
+			`SELECT label FROM entries WHERE series_id = ? AND available = 1 AND shadowed = 0
+			ORDER BY position, id LIMIT 1`
+		)
+		.get(seriesId) as { label: string } | undefined;
+	const link = is === 'link' ? linkCover(seriesId)?.provider : null;
+	const epub = medium === 'text' && is === 'file';
+	const volumes = grouping === 'volumes';
+	const part = volumes ? 'VOL. 1' : 'BOOK 1';
+	const files = db.prepare(
+		`SELECT cover_file IS NOT NULL AND cover_file != '' AS n FROM entries WHERE id = ?`
+	);
+	return {
+		medium,
+		volumes,
+		own: shown(null),
+		automatic: {
+			is: epub ? ('epub' as const) : is,
+			name:
+				is === 'url'
+					? (source ?? '')
+					: is === 'link'
+						? link === 'tmdb'
+							? 'TMDB'
+							: 'ANILIST'
+						: is === 'book' || (epub && parts.length > 0)
+							? part
+							: is === 'page'
+								? (first?.label ?? '')
+								: ''
+		},
+		parts: parts.map((p) => ({
+			...p,
+			...shown(p.entry),
+			automatic: {
+				is: volumes
+					? ('epub' as const)
+					: (files.get(p.entry) as { n: number }).n
+						? ('file' as const)
+						: ('page' as const),
+				name: ''
+			}
+		}))
+	};
+}
+
 /** What the edit page shows: the facts it changes, and the rest of the series in a line each. */
 export function editView(seriesId: number, reveal: boolean, db: Database.Database = getDb()) {
 	const card = seriesDetail(seriesId, reveal);
@@ -63,7 +134,7 @@ export function editView(seriesId: number, reveal: boolean, db: Database.Databas
 	if (!card || !facts) return null;
 	const row = db
 		.prepare(
-			`SELECT cover_key, scanlator, direction,
+			`SELECT cover_key, cover_at, scanlator, direction,
 				(SELECT COUNT(*) FROM series_tags WHERE series_id = s.id) AS tags,
 				(SELECT COUNT(*) FROM collection_series WHERE series_id = s.id) AS shelves,
 				COALESCE(edition_read, (SELECT e.language FROM entries e WHERE e.series_id = s.id AND e.language IS NOT NULL LIMIT 1)) AS language,
@@ -79,6 +150,7 @@ export function editView(seriesId: number, reveal: boolean, db: Database.Databas
 		.get(seriesId) as
 		| {
 				cover_key: string;
+				cover_at: number | null;
 				scanlator: string | null;
 				direction: Direction | null;
 				tags: number;
@@ -95,11 +167,14 @@ export function editView(seriesId: number, reveal: boolean, db: Database.Databas
 	if (!row) return null;
 	const medium = kindFacts(card.kind).medium;
 	return {
+		/** A series' page, not a Work's (EditPage.svelte). */
+		work: null,
 		series: card,
 		facts,
 		source: sourceNameOf(seriesId, db),
 		cover: {
-			chosen: row.cover_key.startsWith('chosen:'),
+			...coverView(seriesId, card.kind, sourceNameOf(seriesId, db), db),
+			/** What the tile was made from, in the series screen's own words. */
 			line: coverLines({
 				key: row.cover_key,
 				url: false,

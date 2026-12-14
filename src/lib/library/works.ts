@@ -13,6 +13,7 @@ import { num } from '../i18n/format.ts';
 import { kindFacts } from './kinds.ts';
 import { count, kindLabel, unitLabel } from './labels.ts';
 import type { Direction } from './series.ts';
+import type { SeriesFacts } from './series-edit.ts';
 import { ago } from './tracking.ts';
 import type { ContinueItem, Kind, Rating, SeriesCard } from './types.ts';
 
@@ -61,6 +62,28 @@ export function partState(p: WorkPart): PartState {
 	if (isFinished(p)) return p.status.toLowerCase() === 'ongoing' ? 'caught-up' : 'read-through';
 	return p.lastOpenedAt === null && p.read === 0 ? 'not-started' : 'in-progress';
 }
+
+/**
+ * A Work's name and other names as the edit page's rules read them
+ * (series-edit.ts): its name is always the reader's own, and no source says
+ * anything of it. So a save, a conflict and an UNDO are a series' own.
+ */
+export const factsOfWork = (w: {
+	name: string;
+	names: string[];
+	nameSetAt: number | null;
+	namesSetAt: number | null;
+}): SeriesFacts => ({
+	title: w.name,
+	names: w.names,
+	description: '',
+	status: '',
+	set: { title: w.nameSetAt ?? 0, names: w.namesSetAt, description: null, status: null },
+	source: { title: null, description: null, status: null },
+	seen: { title: null, description: null, status: null },
+	old: [],
+	removed: []
+});
 
 /** Parts in the user's order. Ties fall back to the id, so the answer is never the array's accident. */
 export const inOrder = <T extends WorkPart>(parts: T[]): T[] =>
@@ -568,6 +591,8 @@ export type WorkTile = {
 	parts: WorkPart[];
 	newCount: number;
 	hidden: boolean;
+	/** The version of its own cover, when one is chosen that this viewer may see; the face's is drawn without. */
+	cover?: string | null;
 };
 
 /**

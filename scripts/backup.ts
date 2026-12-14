@@ -5,16 +5,18 @@
  *   yarn run backup --verify <f>     # check an existing snapshot opens and is whole
  *
  * Safe while the server is running. The nightly timer in ops/systemd/ runs it.
- * After the snapshot it says what the highlights' mirror did, then sweeps
+ * After the snapshot it says what the highlights' mirror and the cover
+ * pictures' did, then sweeps
  * covers/episodes/ of the pictures and sprites of entries that are gone
- * (src/lib/server/anime/episode-files.ts). A mirror that failed fails the
+ * (src/lib/server/anime/episode-files.ts) and the cover pictures nothing names. A mirror that failed fails the
  * run, but only after the sweep: the snapshot is already in place.
  */
 import Database from 'better-sqlite3';
 import { fileURLToPath } from 'node:url';
 import { databasePath } from '../src/lib/server/db.ts';
-import { backupDir, takeSnapshot, verify, type Snapshot } from '../src/lib/server/backup.ts';
+import { backupDir, takeSnapshot, verify, type Mirror } from '../src/lib/server/backup.ts';
 import { sweepEpisodeFiles } from '../src/lib/server/anime/episode-files.ts';
+import { sweepPictures } from '../src/lib/server/series-covers.ts';
 
 try {
 	process.loadEnvFile(fileURLToPath(new URL('../.env', import.meta.url)));
@@ -35,9 +37,10 @@ try {
 			`saved ${s.path} (${mb} MB, v${s.userVersion}, ${s.series} series, ${s.entries} entries)`
 		);
 		for (const p of s.pruned) console.log(`pruned ${p}`);
-		mirrorLine(s);
+		mirrorLine("highlights' copies", s.copies, s.copiesError);
+		mirrorLine('cover pictures', s.covers, s.coversError);
 		sweep();
-		if (s.copiesError) process.exitCode = 1;
+		if (s.copiesError || s.coversError) process.exitCode = 1;
 	}
 } catch (e) {
 	console.error(`backup failed: ${e instanceof Error ? e.message : String(e)}`);
@@ -45,20 +48,23 @@ try {
 }
 
 /**
- * What the highlights' mirror did (doc/BACKUPS.md, "Highlights' copies"), so a
+ * What a mirror did (doc/BACKUPS.md, "Highlights' copies" and "Cover pictures"), so a
  * night skipped because the data folder was unmounted is said, not silent.
  */
-function mirrorLine(s: Snapshot): void {
-	if (s.copiesError) console.error(`highlights' copies failed: ${s.copiesError}`);
-	else if (s.copies?.skipped)
-		console.log(`highlights' copies: skipped (${s.copies.skipped}), nothing copied or set aside`);
-	else if (s.copies)
+function mirrorLine(what: string, copies: Mirror | null, failed: string | null): void {
+	if (failed) console.error(`${what} failed: ${failed}`);
+	else if (copies?.skipped)
+		console.log(`${what}: skipped (${copies.skipped}), nothing copied or set aside`);
+	else if (copies)
 		console.log(
-			`highlights' copies: ${s.copies.copied} copied, ${s.copies.kept} kept, ${s.copies.missing} missing, ${s.copies.setAside} set aside, ${s.copies.pruned} pruned`
+			`${what}: ${copies.copied} copied, ${copies.kept} kept, ${copies.missing} missing, ${copies.setAside} set aside, ${copies.pruned} pruned`
 		);
 }
 
-/** The episode files' sweep: a failure is said, and never fails the backup that ran. */
+/**
+ * The episode files' sweep, and the one of cover pictures nothing has named for a
+ * week (doc/COVERS.md): a failure is said, and never fails the backup that ran.
+ */
 function sweep(): void {
 	try {
 		// Read-only: this script never writes the live database (TSUNDOKU_MIGRATE=off).
@@ -66,10 +72,12 @@ function sweep(): void {
 		try {
 			const gone = sweepEpisodeFiles(db);
 			if (gone.length) console.log(`swept ${gone.length} episode files of entries that are gone`);
+			const pictures = sweepPictures(Date.now(), db);
+			if (pictures.length) console.log(`swept ${pictures.length} cover pictures nothing names`);
 		} finally {
 			db.close();
 		}
 	} catch (e) {
-		console.error(`episode files' sweep failed: ${e instanceof Error ? e.message : String(e)}`);
+		console.error(`sweep failed: ${e instanceof Error ? e.message : String(e)}`);
 	}
 }

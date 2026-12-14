@@ -6,7 +6,8 @@
  */
 import Database from 'better-sqlite3';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -19,13 +20,16 @@ process.env.TSUNDOKU_HOME = home;
 process.env.DATABASE_PATH = join(home, 'tsundoku.sqlite');
 
 const { climb, closeDb, getDb } = await import('$lib/server/db');
-const { highlightsArea, importArea } = await import('$lib/server/data-dirs');
+const { coverPicturesArea, highlightsArea, importArea } = await import('$lib/server/data-dirs');
 const { CHUNK_BYTES, importRow, receiveChunk } = await import('$lib/server/import/backup');
 const { openDatabases, undoPath } = await import('$lib/server/library-file/databases');
 const { forgetAll } = await import('$lib/server/library-file/kept');
 const { cutAt, openAgain, startOpen, tidyOpens, undoOpen, undoUntil, unlock, UNDO_MS } =
 	await import('$lib/server/library-file/open');
-const { pictureBytes, sampleLibrary, T0 } = await import('$lib/server/library-file/sample');
+const { COVERS, pictureBytes, sampleLibrary, T0 } = await import('$lib/server/library-file/sample');
+const { mirrorNamed } = await import('$lib/server/backup');
+const { putPicture, sweepPictures } = await import('$lib/server/series-covers');
+const { isPictureName } = await import('$lib/library/cover-pick');
 const { infoOf, pointersIndexed, tablesOf } = await import('$lib/server/library-file/tables');
 const { saveLibrary } = await import('$lib/server/library-file/write');
 const { PUT_BACK } = await import('$lib/library-file/putback');
@@ -61,7 +65,11 @@ async function sampleFile(
 	const there = mkdtempSync(join(tmpdir(), 'library-open-there-'));
 	try {
 		const db = elsewhere();
-		sampleLibrary(db, { hidden: opts.hidden ?? true, area: there });
+		sampleLibrary(db, {
+			hidden: opts.hidden ?? true,
+			area: there,
+			covers: (process.env.COVER_PICTURES_DIR = join(there, 'cover-pictures'))
+		});
 		const stream = saveLibrary(db, {
 			mode: opts.mode ?? 'all',
 			pictures: opts.pictures ?? true,
@@ -72,6 +80,7 @@ async function sampleFile(
 		});
 		return new Uint8Array(await new Response(stream).arrayBuffer());
 	} finally {
+		delete process.env.COVER_PICTURES_DIR;
 		rmSync(there, { recursive: true, force: true });
 	}
 }
@@ -182,7 +191,9 @@ describe('a file opened into an empty library', () => {
 		const { fromBlob } = await import('$lib/library-file/container');
 		const want = elsewhere();
 		await fillLibrary(want, await openLibraryFile(fromBlob(new Blob([bytes as BlobPart]))), {
-			rootFor: rootsUnder(libraryRoot())
+			rootFor: rootsUnder(libraryRoot()),
+			// The chosen covers with them; a highlight's goes nowhere here.
+			pictures: () => ({ write: () => {}, end: () => '', abort: () => {} })
 		});
 
 		let compared = 0;
@@ -260,6 +271,90 @@ describe('a file opened into an empty library', () => {
 				)
 			).toBe(true);
 		}
+	});
+
+	const pictures = () => filesUnder(coverPicturesArea()).filter((f) => isPictureName(f));
+	const chosen = () =>
+		(
+			getDb()
+				.prepare(
+					`SELECT title AS t, cover_picture AS p, cover_cut AS c, cover_from AS f, cover_set_at AS at FROM series WHERE cover_picture != ''
+					UNION ALL SELECT label, cover_picture, cover_cut, cover_from, cover_set_at FROM entries WHERE cover_picture != '' ORDER BY t, at`
+				)
+				.all() as { t: string; p: string }[]
+		).map((r) => ({ ...r }));
+
+	it('brings a reader’s own pictures, named by their bytes, and UNDO names none of them', async () => {
+		const id = await opened(await sampleFile());
+		// The shown series' and the hidden one's entry share one.
+		expect(pictures()).toHaveLength(3);
+		expect(chosen()).toHaveLength(4);
+		for (const { p } of chosen()) expect(pictures()).toContain(p);
+		expect(chosen()).toContainEqual({
+			t: 'Salt Road',
+			p: expect.any(String),
+			c: 0.75,
+			f: 'web:pictures.example',
+			at: T0 + 18
+		});
+		expect(await undoOpen(id)).toEqual({ undone: true });
+		expect(chosen()).toEqual([]);
+	});
+
+	it('is automatic where the file was saved or opened without its pictures', async () => {
+		const bare = await opened(await sampleFile({ pictures: false }));
+		expect(chosen()).toEqual([]);
+		// Nothing is said of what there was.
+		const marks = `SELECT COUNT(*) AS n FROM series WHERE cover_from != '' OR (cover_set_at IS NOT NULL AND cover_page IS NULL)`;
+		expect(getDb().prepare(marks).get()).toEqual({ n: 0 });
+		await undoOpen(bare);
+		const id = await taken(await sampleFile());
+		await startOpen(id, { pictures: false });
+		await settled(id);
+		expect(chosen()).toEqual([]);
+		expect(getDb().prepare(marks).get()).toEqual({ n: 0 });
+		expect(pictures()).toEqual([]);
+	});
+
+	it('leaves a picture that was here already where it is, whatever becomes of the open', async () => {
+		const file = await sampleFile();
+		const name = putPicture(COVERS.series);
+		const id = await taken(file);
+		cutAt((at) => {
+			if (at === 'committing') throw new Error('cut');
+		});
+		await startOpen(id);
+		await settled(id);
+		cutAt(null);
+		expect(pictures()).toEqual([name]);
+	});
+
+	it('brings them where the covers and the highlights are on two disks, and leaves none waiting', async () => {
+		const file = await sampleFile();
+		const highlights = highlightsArea().root;
+		const covers = coverPicturesArea();
+		const on = (path: unknown) => [highlights, covers].find((d) => `${path}`.startsWith(`${d}/`));
+		const { renameSync } = fs;
+		let within = 0;
+		// What the system answers for a rename from one disk to another.
+		fs.renameSync = (from, to) => {
+			if (on(from) !== on(to))
+				throw Object.assign(new Error('EXDEV: cross-device link not permitted'), { code: 'EXDEV' });
+			if (on(to) === covers && !`${from}`.endsWith('.partial')) within++;
+			renameSync(from, to);
+		};
+		syncBuiltinESMExports();
+		try {
+			await opened(file);
+		} finally {
+			fs.renameSync = renameSync;
+			syncBuiltinESMExports();
+		}
+		expect(within).toBe(3);
+		expect(pictures()).toHaveLength(3);
+		for (const { p } of chosen()) expect(pictures()).toContain(p);
+		expect(readdirSync(covers).filter((n) => n.startsWith('.opening'))).toEqual([]);
+		expect(readdirSync(highlights).filter((n) => n.startsWith('.opening'))).toEqual([]);
 	});
 
 	it('takes no id that was given here, or by an open undone since', async () => {
@@ -380,8 +475,20 @@ describe('a process killed', () => {
 			// It had really begun.
 			expect(existsSync(join(importArea(), `open-${id}.sqlite`))).toBe(true);
 			expect(existsSync(undoPath(id))).toBe(true);
+			const waiting = join(coverPicturesArea(), `.opening-${id}`);
+			expect(existsSync(waiting)).toBe(true);
+			// It is not the sweep's to take, nor one the nightly copy reads.
+			sweepPictures();
+			mirrorNamed(
+				coverPicturesArea(),
+				join(home, 'mirror'),
+				new Set(readdirSync(waiting).map((n) => `.opening-${id}/${n}`))
+			);
+			expect(filesUnder(join(home, 'mirror'))).toEqual([]);
+			expect(existsSync(waiting)).toBe(true);
 
 			tidyOpens();
+			expect(existsSync(waiting)).toBe(false);
 			expect(importRow(id)!.state).toBe('failed');
 			expect(importRow(id)!.outcome.file?.progress?.all[1]).toBeGreaterThan(0);
 			expect(everything(getDb(), OWN)).toEqual(before);
@@ -412,6 +519,7 @@ describe('cut off', () => {
 		expect(everything(getDb(), OWN)).toEqual(before);
 		expect(openDatabases()).toEqual([]);
 		expect(filesUnder(highlightsArea().root)).toEqual([]);
+		expect(filesUnder(coverPicturesArea())).toEqual([]);
 		return row;
 	}
 	it.each(['copied', 'committing'])(

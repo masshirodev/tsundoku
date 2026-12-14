@@ -1,7 +1,7 @@
-import { existsSync } from 'node:fs';
+import { existsSync, renameSync, rmSync } from 'node:fs';
 import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { join } from './fspath.ts';
+import { dirname, join } from './fspath.ts';
 import type { ReadStream } from 'node:fs';
 import { getDb } from './db.ts';
 import { VISIBLE_SQL } from './visibility.ts';
@@ -10,10 +10,22 @@ import { SAMPLE_PREFIX } from './pages/sample.ts';
 import { readEpub } from './import/epub.ts';
 import { coverImageOfPage, coverPages } from '../epub/epub.ts';
 import { bookCoverVersion } from '../library/cover.ts';
+import { cutBox, cutKey, fromText } from '../library/cover-pick.ts';
+import { pictureOr } from '../library/picture-bytes.ts';
+import {
+	coverHolder,
+	coverParts,
+	loadSharp,
+	readPicture,
+	sweepNowAndThen
+} from './series-covers.ts';
+
+export { loadSharp };
 import { listZip, readMember } from './zip.ts';
 import { getSetting } from './settings.ts';
 import { openingEdition } from '../library/editions.ts';
 import { linkCover } from './catalogue.ts';
+import { workCoverOf } from './works.ts';
 import { engineAuth } from './engine/auth.ts';
 import { publicFetch, readCapped } from './net-guard.ts';
 import { dataPaths } from './data-dirs.ts';
@@ -25,6 +37,8 @@ import { askServer } from './opds/client.ts';
  * Covers (doc/COVERS.md). One thumbnail per series, made once and kept on the
  * library disk, from the first source that has one:
  *
+ * 0. what the reader chose: a page, or a picture kept for it (series-covers.ts);
+ *    nothing below ever takes its place;
  * 1. a cover the files carry: Hentoid's thumbnail, an EPUB's cover image;
  * 2. the source site's cover URL (Mihon's backup), fetched by
  *    `refreshCovers` -- never while a screen waits;
@@ -55,14 +69,69 @@ type SeriesRow = {
 	kind: Kind;
 	cover_entry: number | null;
 	cover_page: number | null;
+	cover_picture: string;
+	cover_cut: number | null;
 	cover_url: string;
 	cover_key: string;
 	cover_at: number | null;
 	cover_failed_at: number | null;
 };
+const SERIES_COLS = `id, path, kind, cover_entry, cover_page, cover_picture, cover_cut, cover_url, cover_key, cover_at, cover_failed_at`;
 
-/** `crop`: cut to the tile's 2:2.9 from the top, for a page rather than a cover. */
-type Source = { key: string; read: () => Promise<Buffer | null>; crop?: boolean };
+/**
+ * `crop`: cut to the tile's 2:2.9, for a page or a chosen picture rather than a
+ * cover; at `cut` where the reader moved it, else where `cutBox` puts an
+ * unmoved one.
+ */
+type Source = {
+	key: string;
+	read: () => Promise<Buffer | null>;
+	crop?: boolean;
+	cut?: number | null;
+};
+
+/** A page of an entry, as bytes. */
+async function pageBytes(entry: number, page: number): Promise<Buffer | null> {
+	const p = await readPage(entry, page, true);
+	return p ? bytesOf(p.body) : null;
+}
+
+/** A book's or a volume's own choice. A page is cut as any page is. */
+type Own = {
+	id: number;
+	cover_page: number | null;
+	cover_picture: string;
+	cover_cut: number | null;
+};
+const OWN_COLS = `cover_page, cover_picture, cover_cut`;
+
+/** What was chosen for a book or a volume, as `prefix` names it; null when nothing was. */
+function ownChoice(b: Own, prefix: string): Source | null {
+	const { cover_picture: picture, cover_page: page, cover_cut: cut } = b;
+	if (picture)
+		return {
+			key: `${prefix}:picture:${picture}${cutKey(cut)}`,
+			crop: true,
+			cut,
+			read: () => readPicture(picture)
+		};
+	if (page === null) return null;
+	return {
+		key: `${prefix}:p${page}${cutKey(cut)}`,
+		crop: true,
+		cut,
+		read: () => pageBytes(b.id, page)
+	};
+}
+
+/** The choice of the volume in [file], on whichever of its entries holds it. */
+const volumeChoice = (seriesId: number, file: string): Own | undefined =>
+	getDb()
+		.prepare(
+			`SELECT id, ${OWN_COLS} FROM entries WHERE series_id = ? AND file = ? AND cover_picture != ''
+			ORDER BY position, id LIMIT 1`
+		)
+		.get(seriesId, file) as Own | undefined;
 
 async function bytesOf(body: Buffer | ReadStream): Promise<Buffer> {
 	if (Buffer.isBuffer(body)) return body;
@@ -71,26 +140,35 @@ async function bytesOf(body: Buffer | ReadStream): Promise<Buffer> {
 	return Buffer.concat(chunks);
 }
 
-/** A cover the files carry: an entry's own cover file, or an EPUB's cover. */
-function ownSource(s: SeriesRow): Source | null {
+/** The cover file an entry's folder carries. */
+function fileSource(s: SeriesRow): Source | null {
 	if (!s.path || s.path.startsWith(SAMPLE_PREFIX)) return null;
-	const db = getDb();
-	const own = db
+	const own = getDb()
 		.prepare(
 			`SELECT file, cover_file FROM entries
 			WHERE series_id = ? AND cover_file IS NOT NULL AND cover_file != '' AND available = 1
 			ORDER BY position, id LIMIT 1`
 		)
 		.get(s.id) as { file: string; cover_file: string } | undefined;
-	if (own) {
-		const path = join(s.path, own.file, own.cover_file);
-		return { key: `file:${path}`, read: () => readFile(path).catch(() => null) };
-	}
+	if (!own) return null;
+	const path = join(s.path, own.file, own.cover_file);
+	return { key: `file:${path}`, read: () => readFile(path).catch(() => null) };
+}
+
+/** A cover the files carry: an entry's own cover file, or an EPUB's cover. */
+function ownSource(s: SeriesRow): Source | null {
+	if (!s.path || s.path.startsWith(SAMPLE_PREFIX)) return null;
+	const file = fileSource(s);
+	if (file) return file;
 	const first = firstEntry(s);
 	if (!first) return null;
 	// A text kind's EPUB carries its own cover (the medium, not the name).
 	if (kindFacts(s.kind).medium === 'text' && /\.epub$/i.test(first.file)) {
 		const path = join(s.path, first.file);
+		// A volume's own cover is the one its series wears.
+		const chosen = volumeChoice(s.id, first.file);
+		const own = chosen && ownChoice(chosen, `volume:${chosen.id}`);
+		if (own) return own;
 		return {
 			key: `epub:${path}`,
 			read: () => epubCover(path)
@@ -159,21 +237,24 @@ function pageSource(s: SeriesRow): Source | null {
 	};
 }
 
-/**
- * A page the user chose as the series' cover (the page menu), cut to the
- * tile from its top as any page is.
- */
-function chosenSource(s: SeriesRow): Source | null {
-	if (s.cover_entry === null || s.cover_page === null) return null;
-	const entry = s.cover_entry;
-	const page = s.cover_page;
+/** What the reader chose as the series' cover: a kept picture, or a page of its own. */
+function chosenSource(
+	s: Pick<SeriesRow, 'cover_entry' | 'cover_page' | 'cover_picture' | 'cover_cut'>
+): Source | null {
+	const { cover_entry: entry, cover_page: page, cover_picture: picture, cover_cut: cut } = s;
+	if (picture)
+		return {
+			key: `picture:${picture}${cutKey(cut)}`,
+			crop: true,
+			cut,
+			read: () => readPicture(picture)
+		};
+	if (entry === null || page === null) return null;
 	return {
-		key: `chosen:${entry}:${page}`,
+		key: `chosen:${entry}:${page}${cutKey(cut)}`,
 		crop: true,
-		read: async () => {
-			const p = await readPage(entry, page, true);
-			return p ? bytesOf(p.body) : null;
-		}
+		cut,
+		read: () => pageBytes(entry, page)
 	};
 }
 
@@ -187,25 +268,13 @@ function firstBookSource(s: SeriesRow): Source | null {
 	const db = getDb();
 	const books = db
 		.prepare(
-			`SELECT id, file, cover_page, cover_file FROM entries WHERE series_id = ? AND shadowed = 0 ORDER BY position, id`
+			`SELECT id, file, ${OWN_COLS}, cover_file FROM entries WHERE series_id = ? AND shadowed = 0 ORDER BY position, id`
 		)
-		.all(s.id) as {
-		id: number;
-		file: string;
-		cover_page: number | null;
-		cover_file: string | null;
-	}[];
+		.all(s.id) as (Own & { file: string; cover_file: string | null })[];
 	if (books.length < 2) return null;
 	const b = books[0];
-	if (b.cover_page !== null)
-		return {
-			key: `book:${b.id}:p${b.cover_page}`,
-			crop: true,
-			read: async () => {
-				const p = await readPage(b.id, b.cover_page!, true);
-				return p ? bytesOf(p.body) : null;
-			}
-		};
+	const chosen = ownChoice(b, `book:${b.id}`);
+	if (chosen) return chosen;
 	if (b.cover_file && s.path && !s.path.startsWith(SAMPLE_PREFIX)) {
 		const path = join(s.path, b.file, b.cover_file);
 		return { key: `book:${b.id}:${path}`, read: () => readFile(path).catch(() => null) };
@@ -233,16 +302,15 @@ function editionSource(s: SeriesRow): Source | null {
 	const db = getDb();
 	const eds = db
 		.prepare(
-			`SELECT id, file, cover_file, language, edition_of FROM entries WHERE series_id = ?
+			`SELECT id, file, ${OWN_COLS}, cover_file, language, edition_of FROM entries WHERE series_id = ?
 			AND (shadowed = 0 OR edition_of IS NOT NULL) AND language IS NOT NULL ORDER BY edition_of IS NOT NULL, id`
 		)
-		.all(s.id) as {
-		id: number;
+		.all(s.id) as (Own & {
 		file: string;
 		cover_file: string | null;
 		language: string;
 		edition_of: number | null;
-	}[];
+	})[];
 	if (eds.length < 2 || !eds.some((e) => e.edition_of !== null)) return null;
 	const own = db
 		.prepare(`SELECT edition_lang, edition_read FROM series WHERE id = ?`)
@@ -261,6 +329,8 @@ function editionSource(s: SeriesRow): Source | null {
 	);
 	const e = eds.find((x) => x.id === pick.entryId)!;
 	if (e.edition_of === null) return null;
+	const chosen = ownChoice(e, `edition:${e.id}`);
+	if (chosen) return chosen;
 	if (e.cover_file) {
 		const path = join(s.path, e.file, e.cover_file);
 		return { key: `edition:${e.id}:${path}`, read: () => readFile(path).catch(() => null) };
@@ -295,12 +365,8 @@ export function automaticCover(
 
 function seriesRow(id: number): SeriesRow | null {
 	return (
-		(getDb()
-			.prepare(
-				`SELECT id, path, kind, cover_entry, cover_page, cover_url, cover_key, cover_at, cover_failed_at
-				FROM series WHERE id = ?`
-			)
-			.get(id) as SeriesRow | undefined) ?? null
+		(getDb().prepare(`SELECT ${SERIES_COLS} FROM series WHERE id = ?`).get(id) as
+			SeriesRow | undefined) ?? null
 	);
 }
 
@@ -308,6 +374,26 @@ function seriesRow(id: number): SeriesRow | null {
 export async function refreshSeriesCover(seriesId: number): Promise<CoverResult> {
 	const s = seriesRow(seriesId);
 	return s ? refreshCover(s, false) : 'none';
+}
+
+/**
+ * After a save or an UNDO of covers: the series' own thumbnail, made from this
+ * computer's files before the screen is drawn. Automatic again, and what that is
+ * may be its site's or its link's: asked for behind the answer, as LINK does.
+ * Books' and volumes' are made when a tile asks. A thumbnail that can't be made
+ * leaves the choice, which the next pass tries again.
+ */
+export async function coversChanged(
+	seriesId: number,
+	covers: readonly { of: number | null }[]
+): Promise<void> {
+	if (covers.length === 0) return;
+	// Where a picture stops being named, and where a tab's library, which no timer visits, is tidied.
+	sweepNowAndThen();
+	const made = await refreshSeriesCover(seriesId).catch(() => 'failed' as const);
+	const s = seriesRow(seriesId);
+	if (s && covers.some((c) => c.of === null) && !chosenSource(s) && made !== 'failed')
+		void refreshCovers({ ids: [seriesId], remote: true }).catch(() => undefined);
 }
 
 /** A cover is a picture: a body past this is something else, and is not read to the end. */
@@ -357,6 +443,118 @@ function remoteSource(s: SeriesRow): Source | null {
 	};
 }
 
+// ---- what a series has to choose from ------------------------------------------------
+
+/** One it has (doc/COVERS.md, "The four ways"): a cover this series really has, by a key of its own. */
+export type CoverOption = {
+	key: string;
+	/** What it is, as a kept picture says it (`coverFrom`). */
+	from: string;
+	/** It is what the tile shows now. */
+	now: boolean;
+};
+
+type Offered = { key: string; from: string; source: Source };
+
+function offeredOf(seriesId: number, of: number | null, sourceName: string): Offered[] {
+	const s = seriesRow(seriesId);
+	if (!s) return [];
+	const medium = kindFacts(s.kind).medium;
+	const here = s.path !== '' && !s.path.startsWith(SAMPLE_PREFIX);
+	const out: Offered[] = [];
+	const add = (key: string, from: string, source: Source | null) => {
+		if (source) out.push({ key, from, source });
+	};
+	const row = getDb().prepare(
+		`SELECT id, file, label, cover_file FROM entries WHERE id = ? AND series_id = ? AND available = 1`
+	);
+	type Row = { id: number; file: string; label: string; cover_file: string | null };
+	/** A book's own: the cover its files carry, else its first page. */
+	const book = (entry: number, name: string) => {
+		const e = row.get(entry, seriesId) as Row | undefined;
+		if (!e) return;
+		if (e.cover_file && here) {
+			const path = join(s.path, e.file, e.cover_file);
+			add(`book-${e.id}`, fromText('files', name), {
+				key: `book:${e.id}:${path}`,
+				read: () => readFile(path).catch(() => null)
+			});
+		} else
+			add(`book-${e.id}`, fromText('first', name), {
+				key: `book:${e.id}:p0`,
+				read: () => pageBytes(e.id, 0)
+			});
+	};
+	const epub = (entry: number, name: string) => {
+		const e = row.get(entry, seriesId) as Row | undefined;
+		if (!e || !here || !/\.epub$/i.test(e.file)) return;
+		const path = join(s.path, e.file);
+		add(`epub-${e.id}`, fromText('epub', name), {
+			key: `epub:${path}`,
+			read: () => epubCover(path).catch(() => null)
+		});
+	};
+	const parts = coverParts(seriesId);
+	if (of !== null) {
+		const part = parts.find((p) => p.entry === coverHolder(of));
+		if (part) (medium === 'text' ? epub : book)(part.entry, partName(medium, part.n));
+		return out;
+	}
+	add('source', fromText('source', sourceName), remoteSource(s));
+	const link = linkSource(s);
+	add('link', fromText('link', link?.key.startsWith('link:tmdb') ? 'TMDB' : 'ANILIST'), link);
+	const first = firstEntry(s);
+	if (parts.length > 0)
+		for (const p of parts) (medium === 'text' ? epub : book)(p.entry, partName(medium, p.n));
+	else if (medium === 'text') {
+		if (first) epub(first.id, '');
+	} else {
+		const file = fileSource(s);
+		add('file', fromText('files'), file);
+		const label = first && (row.get(first.id, seriesId) as Row | undefined)?.label;
+		add('first', fromText('first', label?.toUpperCase() ?? ''), pageSource(s));
+	}
+	return out;
+}
+
+const partName = (medium: string, n: number) => `${medium === 'text' ? 'VOL.' : 'BOOK'} ${n}`;
+
+export function coverOptions(
+	seriesId: number,
+	of: number | null,
+	sourceName: string
+): CoverOption[] {
+	const worn = seriesRow(seriesId)?.cover_key;
+	return offeredOf(seriesId, of, sourceName).map(({ key, from, source }) => ({
+		key,
+		from,
+		now: of === null && source.key === worn
+	}));
+}
+
+/** One of them, read now: from its site, its catalogue or the files. Null when it didn't come. */
+export async function readOption(
+	seriesId: number,
+	of: number | null,
+	key: string,
+	sourceName: string
+): Promise<{ from: string; bytes: Buffer } | null> {
+	const one = offeredOf(seriesId, of, sourceName).find((o) => o.key === key);
+	const bytes = one ? await one.source.read().catch(() => null) : null;
+	return one && bytes ? { from: one.from, bytes } : null;
+}
+
+/** One of them as the tile it would be. A picture from a site is told by its bytes first. */
+export async function optionTile(
+	seriesId: number,
+	of: number | null,
+	key: string
+): Promise<Buffer | null> {
+	const one = await readOption(seriesId, of, key, '');
+	if (!one || typeof pictureOr(one.bytes) === 'string') return null;
+	return thumbnail(one.bytes, true).catch(() => null);
+}
+
 /** The linked entry's cover: AniList's, or a film's or a show's TMDB poster (doc/LINKS.md). */
 function linkSource(s: SeriesRow): Source | null {
 	const l = linkCover(s.id);
@@ -373,83 +571,112 @@ function linkSource(s: SeriesRow): Source | null {
 	};
 }
 
-/** sharp, loaded on first use (episode pictures share it: anime/pictures.ts). */
-export async function loadSharp() {
-	// libvips warns about optional modules Arch ships unbuilt (openslide);
-	// nothing tsundoku uses. Set before libvips starts.
-	process.env.VIPS_WARNING ??= '0';
-	return (await import('sharp')).default;
+/**
+ * A cover's bytes as the thumbnail every screen uses: 400px wide, WebP. A page
+ * or a chosen picture is cut to the tile's 2:2.9 by `cutBox`, which the edit
+ * page draws its tile with: unmoved, from a tall one's top, so a webtoon strip
+ * shows its first panel rather than a sliver.
+ */
+export async function thumbnail(
+	input: Buffer,
+	crop = false,
+	cut: number | null = null
+): Promise<Buffer> {
+	const s = await loadSharp();
+	const img = s(input, { failOn: 'none', animated: false }).rotate();
+	if (crop) {
+		const { width, height } = (await img.metadata()).autoOrient;
+		img
+			.extract(cutBox(width, height, cut))
+			.resize({ width: THUMB_WIDTH, height: Math.round((THUMB_WIDTH * 2.9) / 2), fit: 'fill' });
+	} else img.resize({ width: THUMB_WIDTH, withoutEnlargement: true });
+	return img.webp({ quality: 78 }).toBuffer();
+}
+
+/** Two writers of one cover at once each have a file of their own until it is whole. */
+let writes = 0;
+async function writePartial(final: string, bytes: Buffer): Promise<string> {
+	await mkdir(dirname(final), { recursive: true });
+	const partial = `${final}.${process.pid}-${++writes}.partial`;
+	await writeFile(partial, bytes);
+	return partial;
 }
 
 /**
- * A cover's bytes as the thumbnail every screen uses: 400px wide, WebP. A
- * page stands in for a cover cut to the tile's 2:2.9 from its top, so a
- * webtoon strip shows its first panel rather than a sliver.
+ * What is chosen for a series now, its first book's choice included, or null
+ * when the series is gone: a thumbnail begun before another choice is not
+ * written over it.
  */
-export async function thumbnail(input: Buffer, crop = false): Promise<Buffer> {
-	const s = await loadSharp();
-	const img = s(input, { failOn: 'none', animated: false }).rotate();
-	return (
-		crop
-			? img.resize({
-					width: THUMB_WIDTH,
-					height: Math.round((THUMB_WIDTH * 2.9) / 2),
-					fit: 'cover',
-					position: 'top'
-				})
-			: img.resize({ width: THUMB_WIDTH, withoutEnlargement: true })
-	)
-		.webp({ quality: 78 })
-		.toBuffer();
-}
-
-async function write(seriesId: number, bytes: Buffer): Promise<void> {
-	await mkdir(coverDir(), { recursive: true });
-	const final = thumbPath(seriesId);
-	const partial = `${final}.partial`;
-	await writeFile(partial, bytes);
-	await rename(partial, final);
+function choiceNow(id: number): string | null {
+	const s = seriesRow(id);
+	if (!s) return null;
+	const worn = chosenSource(s) ?? editionSource(s) ?? firstBookSource(s) ?? ownSource(s);
+	return worn?.key ?? '';
 }
 
 export type CoverResult = 'made' | 'kept' | 'none' | 'failed';
 
 /** Bring one series' thumbnail up to date. `remote`: may ask the source site. */
 export async function refreshCover(
-	s: SeriesRow,
+	{ id }: Pick<SeriesRow, 'id'>,
 	remote: boolean,
 	now = Date.now()
 ): Promise<CoverResult> {
 	const db = getDb();
-	const set = db.prepare(`UPDATE series SET cover_key = ?, cover_at = ? WHERE id = ?`);
+	// Read here, not by the pass that listed it: a site's turn can be minutes later.
+	const s = seriesRow(id);
+	if (!s) return 'none';
+	// Never the same version twice, or a browser keeps the cover before.
+	const set = db.prepare(
+		`UPDATE series SET cover_key = ?, cover_at = MAX(?, COALESCE(cover_at, 0) + 1) WHERE id = ?`
+	);
+	const chosen = chosenSource(s);
+	const wanted = choiceNow(s.id);
 	const fresh = (key: string) =>
 		s.cover_key === key && s.cover_at !== null && existsSync(thumbPath(s.id));
+	/** Another was chosen while this one was read: what is drawn now is that one's. */
+	let late = false;
 	const make = async (source: Source): Promise<boolean> => {
 		if (fresh(source.key)) return true;
 		const bytes = await source.read().catch(() => null);
 		if (!bytes) return false;
 		try {
-			const thumb = await thumbnail(bytes, source.crop);
+			const thumb = await thumbnail(bytes, source.crop, source.cut);
+			const partial = await writePartial(thumbPath(s.id), thumb);
 			// Gone while its cover was fetched (UNDO right after ADD): a file
 			// under its id would be the next series' cover, since ids are reused.
-			if (!db.prepare(`SELECT 1 FROM series WHERE id = ?`).get(s.id)) return false;
-			await write(s.id, thumb);
+			// Or another was chosen meanwhile, which draws its own. From the
+			// asking to the row nothing is awaited.
+			if (wanted === null || choiceNow(s.id) !== wanted) {
+				rmSync(partial, { force: true });
+				return (late = true);
+			}
+			renameSync(partial, thumbPath(s.id));
+			set.run(source.key, now, s.id);
 		} catch {
 			return false;
 		}
-		set.run(source.key, now, s.id);
 		return true;
 	};
 
-	// The user's choice, then a folded book's opening edition, then a series of books' first book, then the rest.
-	for (const source of [chosenSource(s), editionSource(s), firstBookSource(s)]) {
+	// The reader's choice. One that can't be made now (its chapter isn't on the
+	// disk, its drive isn't mounted) leaves the tile as it is: nothing below may
+	// take its place. Only a series with no tile at all gets a stand-in.
+	if (chosen) {
+		if (fresh(chosen.key)) return 'kept';
+		if (await make(chosen)) return late ? 'kept' : 'made';
+		if (s.cover_at !== null && existsSync(thumbPath(s.id))) return 'kept';
+	}
+	// Then a folded book's opening edition, then a series of books' first book, then the rest.
+	for (const source of [editionSource(s), firstBookSource(s)]) {
 		if (!source) continue;
 		if (fresh(source.key)) return 'kept';
-		if (await make(source)) return 'made';
+		if (await make(source)) return late ? 'kept' : 'made';
 	}
 	const own = ownSource(s);
 	if (own) {
 		if (fresh(own.key)) return 'kept';
-		if (await make(own)) return 'made';
+		if (await make(own)) return late ? 'kept' : 'made';
 	}
 	const site = remoteSource(s);
 	if (site) {
@@ -457,6 +684,7 @@ export async function refreshCover(
 		const due = s.cover_failed_at === null || now - s.cover_failed_at >= RETRY_FAILED_MS;
 		if (remote && due) {
 			if (await make(site)) {
+				if (late) return 'kept';
 				db.prepare(`UPDATE series SET cover_failed_at = NULL WHERE id = ?`).run(s.id);
 				return 'made';
 			}
@@ -467,15 +695,15 @@ export async function refreshCover(
 	const linked = linkSource(s);
 	if (linked) {
 		if (fresh(linked.key)) return 'kept';
-		if (remote && (await make(linked))) return 'made';
+		if (remote && (await make(linked))) return late ? 'kept' : 'made';
 	}
 	const page = pageSource(s);
 	if (page) {
 		if (fresh(page.key)) return site && remote ? 'failed' : 'kept';
-		if (await make(page)) return 'made';
+		if (await make(page)) return late ? 'kept' : 'made';
 	}
-	if (s.cover_key !== '') {
-		set.run('', null, s.id);
+	if (s.cover_key !== '' && choiceNow(s.id) === wanted) {
+		db.prepare(`UPDATE series SET cover_key = '', cover_at = NULL WHERE id = ?`).run(s.id);
 		await unlink(thumbPath(s.id)).catch(() => undefined);
 	}
 	return site && remote ? 'failed' : 'none';
@@ -492,10 +720,7 @@ export async function refreshCovers(
 	const db = getDb();
 	const where = opts.ids ? `WHERE id IN (${opts.ids.map(Number).join(',') || 'NULL'})` : '';
 	const rows = db
-		.prepare(
-			`SELECT id, path, kind, cover_entry, cover_page, cover_url, cover_key, cover_at, cover_failed_at
-			FROM series ${where} ORDER BY id`
-		)
+		.prepare(`SELECT ${SERIES_COLS} FROM series ${where} ORDER BY id`)
 		.all() as SeriesRow[];
 	const counts: Record<CoverResult, number> = { made: 0, kept: 0, none: 0, failed: 0 };
 	const tally = (r: CoverResult) => {
@@ -561,17 +786,21 @@ export async function readBookCover(
 ): Promise<{ body: Buffer; version: string } | null> {
 	const row = getDb()
 		.prepare(
-			`SELECT e.cover_page, e.cover_file, e.file, s.path FROM entries e
+			`SELECT e.id, e.cover_page, e.cover_picture, e.cover_cut, e.cover_file, e.file, s.path FROM entries e
 			JOIN series s ON s.id = e.series_id JOIN roots r ON r.id = s.root_id
-			WHERE e.id = ? AND e.available = 1 AND (? OR ${VISIBLE_SQL})`
+			WHERE e.id = ? AND (e.available = 1 OR e.cover_picture != '') AND (? OR ${VISIBLE_SQL})`
 		)
 		.get(entryId, reveal ? 1 : 0) as
-		| { cover_page: number | null; cover_file: string | null; file: string; path: string }
-		| undefined;
+		(Own & { cover_file: string | null; file: string; path: string }) | undefined;
 	if (!row) return null;
-	const version = bookCoverVersion(row.cover_page);
+	const version = bookCoverVersion({
+		page: row.cover_page,
+		picture: row.cover_picture,
+		cut: row.cover_cut
+	});
+	const chosen = ownChoice(row, 'book');
 	const key = createHash('sha1')
-		.update(`${row.cover_page ?? ''}|${row.cover_file ?? ''}|${row.path}|${row.file}`)
+		.update(`${chosen?.key ?? ''}|${row.cover_file ?? ''}|${row.path}|${row.file}`)
 		.digest('hex')
 		.slice(0, 12);
 	const dir = join(coverDir(), 'books');
@@ -581,34 +810,64 @@ export async function readBookCover(
 	} catch {
 		// Not made yet, or made from something else: made below.
 	}
-	const page = async (n: number) => {
-		const p = await readPage(entryId, n, true);
-		return p ? bytesOf(p.body) : null;
-	};
 	let made: Buffer | null = null;
+	/** The automatic one stands in for a choice that can't be read now, and isn't kept as it. */
+	let standsIn = false;
 	try {
-		if (row.cover_page !== null) {
-			const b = await page(row.cover_page);
-			if (b) made = await thumbnail(b, true);
+		if (chosen) {
+			const b = await chosen.read().catch(() => null);
+			if (b) made = await thumbnail(b, true, chosen.cut);
+			standsIn = !made;
 		}
 		if (!made && row.cover_file && !row.path.startsWith(SAMPLE_PREFIX)) {
 			const b = await readFile(join(row.path, row.file, row.cover_file)).catch(() => null);
 			if (b) made = await thumbnail(b);
 		}
 		if (!made) {
-			const b = await page(0);
+			const b = await pageBytes(entryId, 0);
 			if (b) made = await thumbnail(b, true);
 		}
 	} catch {
 		return null;
 	}
 	if (!made) return null;
+	if (standsIn) return { body: made, version: '' };
 	await mkdir(dir, { recursive: true });
 	// One file per book: what it was made from before is gone.
 	for (const f of await readdir(dir).catch(() => [] as string[]))
-		if (f.startsWith(`${entryId}-`)) await unlink(join(dir, f)).catch(() => undefined);
-	await writeFile(`${path}.partial`, made);
-	await rename(`${path}.partial`, path);
+		if (f.startsWith(`${entryId}-`) && !f.endsWith('.partial'))
+			await unlink(join(dir, f)).catch(() => undefined);
+	await rename(await writePartial(path, made), path);
+	return { body: made, version };
+}
+
+// ---- works ---------------------------------------------------------------------
+
+/**
+ * A Work's own cover (doc/WORKS.md, "Its names and its cover"), made when a tile
+ * asks and kept as a book's is. The name has the moment the Work was made: its id
+ * is another Work's once it ends. Null for one with none chosen, and for one this
+ * viewer may not see, whose tile wears its face's.
+ */
+export async function readWorkCover(
+	workId: number,
+	reveal: boolean
+): Promise<{ body: Buffer; version: string } | null> {
+	const cover = workCoverOf(workId, reveal);
+	if (!cover) return null;
+	const { choice, version } = cover;
+	const dir = join(coverDir(), 'works');
+	const path = join(dir, `${workId}-${cover.made}-${version}.webp`);
+	const kept = await readFile(path).catch(() => null);
+	if (kept) return { body: kept, version };
+	const bytes = await readPicture(choice.picture);
+	const made = bytes && (await thumbnail(bytes, true, choice.cut).catch(() => null));
+	if (!made) return null;
+	await mkdir(dir, { recursive: true });
+	for (const f of await readdir(dir).catch(() => [] as string[]))
+		if (f.startsWith(`${workId}-`) && !f.endsWith('.partial'))
+			await unlink(join(dir, f)).catch(() => undefined);
+	await rename(await writePartial(path, made), path);
 	return { body: made, version };
 }
 
@@ -619,11 +878,11 @@ const volumeCoverDir = () => join(coverDir(), 'volumes');
 const volumeKey = (path: string) => createHash('sha1').update(path).digest('hex').slice(0, 20);
 
 /**
- * A volume's own cover: the cover its EPUB carries, kept in the cover
- * directory by its file, so no row names it and no column is new. A volume is
- * a file, not an entry: taking it out, UNGROUP, or a re-group in another order
- * leaves the same file, so its cover is kept; a rescan that replaces the file
- * leaves the old cover for `refreshCovers`' sweep. Hidden means hidden, as for
+ * A volume's own cover: the picture chosen for it, else the cover its EPUB
+ * carries, kept in the cover directory by its file. A volume is a file, not an
+ * entry: taking it out, UNGROUP, or a re-group in another order leaves the same
+ * file, so its cover is kept; a rescan that replaces the file leaves the old
+ * cover for `refreshCovers`' sweep. Hidden means hidden, as for
  * the series' and a book's cover: the same `VISIBLE_SQL`, and reveal off is a
  * 404.
  */
@@ -633,12 +892,12 @@ export async function readVolumeCover(
 ): Promise<{ body: Buffer; version: string } | null> {
 	const row = getDb()
 		.prepare(
-			`SELECT e.file, s.path FROM entries e JOIN series s ON s.id = e.series_id
+			`SELECT e.series_id AS series, e.file, s.path FROM entries e JOIN series s ON s.id = e.series_id
 			JOIN roots r ON r.id = s.root_id
 			WHERE e.id = ? AND e.available = 1 AND e.file LIKE '%.epub'
 			AND (? OR ${VISIBLE_SQL})`
 		)
-		.get(entryId, reveal ? 1 : 0) as { file: string; path: string } | undefined;
+		.get(entryId, reveal ? 1 : 0) as { series: number; file: string; path: string } | undefined;
 	if (!row || !row.path || row.path.startsWith(SAMPLE_PREFIX)) return null;
 	const file = join(row.path, row.file);
 	let st;
@@ -647,27 +906,34 @@ export async function readVolumeCover(
 	} catch {
 		return null;
 	}
-	const version = createHash('sha1').update(`${st.size}|${st.mtimeMs}`).digest('hex').slice(0, 12);
+	const own = volumeChoice(row.series, row.file);
+	const chosen = own ? ownChoice(own, 'volume') : null;
+	const version = createHash('sha1')
+		.update(chosen ? chosen.key : `${st.size}|${st.mtimeMs}`)
+		.digest('hex')
+		.slice(0, 12);
 	const dir = volumeCoverDir();
 	const base = volumeKey(file);
 	const path = join(dir, `${base}-${version}.webp`);
 	const kept = await readFile(path).catch(() => null);
 	if (kept) return { body: kept, version };
-	const bytes = await epubCover(file);
+	const picked = chosen ? await chosen.read().catch(() => null) : null;
+	const bytes = picked ?? (await epubCover(file));
 	if (!bytes) return null;
 	let made: Buffer;
 	try {
-		made = await thumbnail(bytes);
+		made = await thumbnail(bytes, !!picked, picked ? chosen!.cut : null);
 	} catch {
 		return null;
 	}
+	// The EPUB's stands in for a picture that is gone, and isn't kept as it.
+	if (chosen && !picked) return { body: made, version: '' };
 	await mkdir(dir, { recursive: true });
 	// One cover per file: what it was made from before is gone.
 	for (const f of await readdir(dir).catch(() => [] as string[]))
-		if (f.startsWith(`${base}-`)) await unlink(join(dir, f)).catch(() => undefined);
-	const partial = `${path}.partial`;
-	await writeFile(partial, made);
-	await rename(partial, path);
+		if (f.startsWith(`${base}-`) && !f.endsWith('.partial'))
+			await unlink(join(dir, f)).catch(() => undefined);
+	await rename(await writePartial(path, made), path);
 	return { body: made, version };
 }
 
@@ -730,7 +996,6 @@ export async function readPageThumb(
 		return null;
 	}
 	await mkdir(dir, { recursive: true });
-	await writeFile(`${path}.partial`, thumb);
-	await rename(`${path}.partial`, path);
+	await rename(await writePartial(path, thumb), path);
 	return thumb;
 }

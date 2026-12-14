@@ -597,7 +597,7 @@ whole with one UNDO (`src/routes/series/[id]/edit/`,
 **The way in** is EDIT, a cell of the series' top bar beside ▶ on every device but
 the TV, never folded, in the loading outline's bar too; and EDIT in the library's
 and the search's long press ([`LIBRARY.md`](LIBRARY.md)). It is a link named
-`Edit its title, names, synopsis and status`, so a screen reader tells it from the
+`Edit its title, names, cover, synopsis and status`, so a screen reader tells it from the
 screen's other EDITs (SHELVES, TAGS, a line of LISTS). A TV types nothing: CSS
 hides the cell there, and the address opens the series in the TV app
 ([`TV.md`](TV.md)).
@@ -605,8 +605,10 @@ hides the cell there, and the address opens the series in the TV app
 **The groups**, numbered as drawn: 00 the tile (beside the rest from 1024 px, with
 WHAT IS WHOSE), 01 the title with the source's own under it, 02 the other names,
 03 the cover and 04 the kind, 05 the synopsis and the status, 06 links to what stays
-on the series screen. **The cover and the kind are shown, not changed**, until
-their own pages exist: no cell of theirs looks pressable. Each fact says **FROM
+on the series screen. **The cover** is changed in a picker over the page
+([`COVERS.md`](COVERS.md), "Chosen"), whose CANCEL, Escape and back drop its own pick
+alone; what it picked is saved with the rest. **The kind is shown, not changed**: no
+cell of it looks pressable. Each fact says **FROM
 ‹SOURCE›**, **SET HERE** or **EDITED** (not saved yet). A series with no source whose
 name is known (a group named by hand, a file of one's own) says none
 (`sourceNameOf`, `edit/view.server.ts`).
@@ -654,7 +656,8 @@ preloaded before the save are dropped first.
 **The band** is on another screen than the action, so the save's answer waits in
 `held.svelte.ts` for that one series: `EDITED · TITLE, STATUS` / `WAS …` with UNDO.
 The series screen clears it: by its ✕, when another action there is answered, and
-when it is left. A reload has none. A synopsis is named, never quoted. UNDO answers
+when it is left. A reload has none. A synopsis is named, never quoted, and a cover says whose it is:
+`EDITED · VOL. 2’S COVER`. UNDO answers
 `PUT BACK · …` / `NOTHING ELSE CHANGED`, or names what changed since and was left.
 
 **Hidden**: with reveal off the page, its data, the save and the UNDO are 404, and a
@@ -662,7 +665,8 @@ browsing record has no page. With it on, the page wears the reveal frame and the
 HIDDEN badge.
 
 - **The colour stays.** `hueFor(title)` picks a series' hue once, at its INSERT.
-- **A Work keeps its own name** (`works.name`), renamed on the Work screen.
+- **A Work has this page too**, with its name, other names and cover
+  ([`WORKS.md`](WORKS.md), "Its names and its cover").
 - **The id is the identity**: no edit makes another series, and a rescan meets it by
   its key.
 

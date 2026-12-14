@@ -77,12 +77,16 @@
 	} from '$lib/library/highlights';
 	import {
 		bandFor,
+		choiceOfBody,
 		coverSaveKey,
 		menuRows,
 		type CoverBody,
+		type CoverWas,
+		type SeriesCover,
 		type MenuKind,
 		type MenuRow
 	} from '$lib/library/cover-menu';
+	import { isChosen, type CoverChoice } from '$lib/library/cover-pick';
 	import { saves } from '$lib/saves.svelte';
 	import {
 		ProgressClock,
@@ -97,6 +101,7 @@
 		TURN_EASE,
 		TURN_MS,
 		mouseAction,
+		HOVER_EDGE,
 		hoverAction,
 		EDGE,
 		tapAction,
@@ -1620,9 +1625,16 @@
 	// The covers as they stand, updated as the reader chooses (the tile follows
 	// on the workstation).
 	// svelte-ignore state_referenced_locally
-	let seriesCover = $state(data.series.cover);
+	let seriesCover = $state<SeriesCover>(data.series.cover);
+	// A chapter kept on the device from before a picture could be chosen has no `own`.
 	// svelte-ignore state_referenced_locally
-	const bookCovers = new SvelteMap(data.series.entries.map((e) => [e.id, e.coverPage]));
+	const bookCovers = new SvelteMap<number, CoverChoice | null>(
+		data.series.entries.map((e) => [
+			e.id,
+			data.series.cover.own?.[e.id] ??
+				(e.coverPage === null ? null : choiceOfBody(e.coverPage, e.id))
+		])
+	);
 	// svelte-ignore state_referenced_locally
 	const coverFiles = new Set(data.series.entries.filter((e) => e.hasCoverFile).map((e) => e.id));
 	const labelOf = (id: number) => data.series.entries.find((e) => e.id === id)?.label ?? '';
@@ -1640,8 +1652,9 @@
 					entry: menu.entry,
 					page: menu.page,
 					book: {
-						coverPage: bookCovers.get(menu.entry) ?? null,
-						hasFile: coverFiles.has(menu.entry)
+						coverPage: bookCovers.get(menu.entry)?.page ?? null,
+						hasFile: coverFiles.has(menu.entry),
+						own: bookCovers.get(menu.entry) ?? null
 					},
 					series: seriesCover,
 					labelOf
@@ -1721,25 +1734,38 @@
 
 	/** Apply a choice here at once; the workstation is told behind it. */
 	function applyLocal(b: CoverBody) {
-		if ('book' in b) bookCovers.set(b.entryId, b.book ?? null);
-		if ('series' in b) seriesCover = { ...seriesCover, chosen: b.series ?? null };
+		const made = (v: CoverBody['book'] | CoverBody['series']) => {
+			const c = choiceOfBody(v, b.entryId);
+			return isChosen(c) ? c : null;
+		};
+		if ('book' in b) bookCovers.set(b.entryId, made(b.book));
+		if ('series' in b) seriesCover = { ...seriesCover, chosen: made(b.series) };
 	}
 	function undoOf(b: CoverBody): CoverBody {
 		const u: CoverBody = { entryId: b.entryId };
 		if ('book' in b) u.book = bookCovers.get(b.entryId) ?? null;
-		if ('series' in b) u.series = seriesCover.chosen;
+		if ('series' in b)
+			u.series = seriesCover.chosen
+				? choiceOfBody(seriesCover.chosen as CoverChoice, b.entryId)
+				: null;
 		return u;
 	}
-	async function postCover(b: CoverBody): Promise<boolean> {
+	/** What was there, as the last save answered: what UNDO posts back, whatever this page thought was there. */
+	let answered: Promise<CoverWas | null> = Promise.resolve(null);
+	const postCover = (b: CoverBody): Promise<boolean> => {
+		answered = sendCover(b);
+		return answered.then((was) => was !== null);
+	};
+	async function sendCover(b: CoverBody): Promise<CoverWas | null> {
 		try {
 			const r = await fetch(resolve('/api/covers'), {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify(b)
 			});
-			return r.ok;
+			return r.ok ? ((await r.json()) as { was: CoverWas }).was : null;
 		} catch {
-			return false;
+			return null;
 		}
 	}
 	function showBand(b: { title: string; detail: string; undo: CoverBody }) {
@@ -1778,12 +1804,15 @@
 		if (!band) return;
 		coverBand = null;
 		applyLocal(band.undo);
-		if (!(await postCover(band.undo)))
+		const was = await answered;
+		const undo: CoverBody = was ? { entryId: band.undo.entryId, ...was } : band.undo;
+		applyLocal(undo);
+		if (!(await postCover(undo)))
 			saves.fail({
 				what: 'COVER NOT PUT BACK',
 				putBackLabel: 'LEAVE IT',
-				key: coverSaveKey(band.undo),
-				retry: () => postCover(band.undo),
+				key: coverSaveKey(undo),
+				retry: () => postCover(undo),
 				putBack: () => undefined
 			});
 	}
@@ -2401,6 +2430,9 @@
 	function hover(e: PointerEvent) {
 		if (e.pointerType === 'mouse') wakeCursor();
 		if (e.pointerType !== 'mouse' || e.buttons !== 0 || sheet || lookup || !data.manifest) return;
+		// A band with its UNDO stands where the controls would come up, and goes when
+		// they do: the mouse on its way to press it must not be what takes it away.
+		if (coverBand && e.clientY > innerHeight - HOVER_EDGE) return;
 		const overBars = !!(e.target as Element | null)?.closest?.(
 			'header[aria-label="Reader"], footer[aria-label="Reader controls"]'
 		);

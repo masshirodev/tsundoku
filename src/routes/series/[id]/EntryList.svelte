@@ -9,8 +9,8 @@
 	import type { GroupOther, OtherFormRow } from './other-forms.server';
 	import { offline } from '$lib/offline.svelte';
 	import type { KeptMark } from '$lib/app/keep-row';
-	import { coverPlaceholder } from '$lib/library/cover';
-	import { resolve } from '$app/paths';
+	import { coverPlaceholder, type BookChoice } from '$lib/library/cover';
+	import { volumeCoverSrc } from '$lib/library/links';
 	import {
 		currentEntry,
 		entryAtFraction,
@@ -38,6 +38,7 @@
 	 */
 	let {
 		series,
+		own = {},
 		selecting,
 		selected,
 		cached,
@@ -56,6 +57,8 @@
 		ongroup
 	}: {
 		series: SeriesPage;
+		/** The volumes' own covers where one was chosen, by the entry that holds it. */
+		own?: Record<number, BookChoice>;
 		/** The same work's other forms: a folded line under the list. */
 		otherForms?: OtherFormRow[] | null;
 		ongroup?: GroupOther;
@@ -360,7 +363,10 @@
 							{/if}
 							{#if row.available && row.entry > 0}
 								<img
-									src={resolve('/series/volume-cover/[entry]', { entry: String(row.entry) })}
+									src={volumeCoverSrc(
+										row.entry,
+										row.entries.map((id) => own[id]).find(Boolean) ?? null
+									)}
 									alt=""
 									loading="lazy"
 									decoding="async"

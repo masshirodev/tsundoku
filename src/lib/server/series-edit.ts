@@ -1,6 +1,5 @@
 import type Database from 'better-sqlite3';
 import { getDb } from './db.ts';
-import { libraryWhere } from './visibility.ts';
 import {
 	carry,
 	follow,
@@ -18,6 +17,17 @@ import {
 	type SeriesUndo,
 	type Words
 } from '../library/series-edit.ts';
+import { AUTOMATIC, isChosen, type CoverOf, type CoverUndo } from '../library/cover-pick.ts';
+import {
+	broughtFrom,
+	holdPictures,
+	mayUse,
+	readChoice,
+	seriesOwner,
+	singleBook,
+	writeChoice,
+	type Owner
+} from './series-covers.ts';
 
 /**
  * A series' title, other names, synopsis and status in the database, with
@@ -235,16 +245,36 @@ export function carryFacts(db: Database.Database, from: number, into: number): v
 
 // ---- the page's save and its UNDO ------------------------------------------------------
 
-/** Whether the viewer has this series: in the library, and not hidden with reveal off. */
-const visible = (seriesId: number, reveal: boolean, db: Database.Database) =>
-	!!db
-		.prepare(
-			`SELECT 1 FROM series s JOIN roots r ON r.id = s.root_id
-			WHERE s.id = ? AND s.reserve_at IS NULL AND ${libraryWhere(reveal)}`
-		)
-		.get(seriesId);
+/**
+ * Writes a save's covers, or an UNDO's. A single's one book wears what its
+ * series does, so a choice goes to both, and each UNDO carries what the book had.
+ */
+function writeCovers(seriesId: number, covers: CoverUndo[], db: Database.Database): void {
+	const book = singleBook(seriesId, db);
+	for (const u of covers) {
+		writeChoice(seriesId, u.of, u.now, db);
+		if (u.of !== null || book === null) continue;
+		const had = readChoice(seriesId, book, db)!;
+		u.book = { entry: book, was: had };
+		// Its own pages alone are a book's to wear.
+		const fits = u.now.picture !== '' || !isChosen(u.now) || u.now.entry === book;
+		writeChoice(seriesId, book, fits ? u.now : { ...AUTOMATIC, at: u.now.at }, db);
+	}
+}
 
-/** One SAVE, all or nothing. Null when there is no such series for this viewer. */
+function unwriteCovers(seriesId: number, covers: CoverUndo[], db: Database.Database): void {
+	for (const u of covers) {
+		writeChoice(seriesId, u.of, u.was, db);
+		const book = u.book && readChoice(seriesId, u.book.entry, db);
+		if (u.book && book && book.at === u.now.at) writeChoice(seriesId, u.book.entry, u.book.was, db);
+	}
+}
+
+/**
+ * One SAVE, all or nothing. Null when there is no such series for this viewer.
+ * The thumbnails are the caller's to make once this has answered: the choice is
+ * kept whatever becomes of them.
+ */
 export function saveSeries(
 	seriesId: number,
 	edit: SeriesEdit,
@@ -252,16 +282,55 @@ export function saveSeries(
 	now = Date.now(),
 	db: Database.Database = getDb()
 ): Saved | null {
-	return db
+	let owner: Owner | null = null;
+	const saved = db
 		.transaction((): Saved | null => {
-			const was = visible(seriesId, reveal, db) ? readFacts(seriesId, db) : null;
-			if (!was) return null;
-			const saved = save(was, edit, seriesId, now);
-			if (saved.kind === 'saved') writeFacts(seriesId, saved.facts, db);
+			owner = seriesOwner(seriesId, reveal, db);
+			const was = owner ? readFacts(seriesId, db) : null;
+			if (!owner || !was) return null;
+			// What a picture was is the server's word, from when it was brought or last saved.
+			const cover = edit.cover?.map((c) => ({
+				...c,
+				to: { ...c.to, from: c.to.picture === '' ? '' : fromOf(owner!, c.of, c.to.picture, db) }
+			}));
+			// A picture is taken by its name, which opens no other series' and no file but a kept one.
+			const unfit = (edit.cover ?? []).some(
+				({ to }) =>
+					(to.picture !== '' && !mayUse(owner!, to.picture, db)) ||
+					(to.entry !== null && !hasPage(seriesId, to.entry, to.page!, db))
+			);
+			if (unfit) return { kind: 'refused', refusals: [{ fact: 'cover', why: 'picture' }] };
+			const saved = save(was, cover ? { ...edit, cover } : edit, seriesId, now, (of) =>
+				readChoice(seriesId, of, db)
+			);
+			if (saved.kind === 'saved') {
+				writeFacts(seriesId, saved.facts, db);
+				writeCovers(seriesId, saved.undo.cover ?? [], db);
+			}
 			return saved;
 		})
 		.immediate();
+	if (owner && saved?.kind === 'saved') holdPictures(owner, saved.undo.cover ?? []);
+	return saved;
 }
+
+const fromOf = (o: Owner, of: CoverOf, picture: string, db: Database.Database): string => {
+	const now = readChoice(o.id, of, db);
+	return broughtFrom(o, picture) ?? (now?.picture === picture ? now.from : '');
+};
+
+/**
+ * Whether this is a page of one of the series' own entries. A chapter read
+ * online has no count until it is here, and is believed.
+ */
+const hasPage = (seriesId: number, entry: number, page: number, db: Database.Database): boolean => {
+	const e = db
+		.prepare(
+			`SELECT page_count AS n, available AS here FROM entries WHERE id = ? AND series_id = ? AND shadowed = 0`
+		)
+		.get(entry, seriesId) as { n: number; here: number } | undefined;
+	return !!e && (page < e.n || (e.n === 0 && e.here === 0));
+};
 
 /** UNDO of one save. The facts are a claim the caller has read (posted-facts.ts); null as `saveSeries`. */
 export function undoSave(
@@ -269,13 +338,26 @@ export function undoSave(
 	reveal: boolean,
 	db: Database.Database = getDb()
 ): PutBack | null {
-	return db
+	const id = undo.seriesId;
+	let owner: Owner | null = null;
+	const out = db
 		.transaction((): PutBack | null => {
-			const was = visible(undo.seriesId, reveal, db) ? readFacts(undo.seriesId, db) : null;
-			if (!was) return null;
-			const out = putBack(was, undo);
-			if (!out.already) writeFacts(undo.seriesId, out.facts, db);
+			owner = seriesOwner(id, reveal, db);
+			const was = owner ? readFacts(id, db) : null;
+			if (!owner || !was) return null;
+			const out = putBack(
+				was,
+				undo,
+				(of) => readChoice(id, of, db),
+				(picture) => mayUse(owner!, picture, db)
+			);
+			if (!out.already) {
+				writeFacts(id, out.facts, db);
+				unwriteCovers(id, out.covers, db);
+			}
 			return out;
 		})
 		.immediate();
+	if (owner && out) holdPictures(owner, out.covers);
+	return out;
 }

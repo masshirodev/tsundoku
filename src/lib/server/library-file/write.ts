@@ -1,5 +1,7 @@
 import type Database from 'better-sqlite3';
+import { statSync } from 'node:fs';
 import { open } from 'node:fs/promises';
+import { join } from '../fspath.ts';
 import { noCase } from '../../library-file/check.ts';
 import { seal } from '../../library-file/container.ts';
 import { key as keyField, web, type Clean, type Values } from '../../library-file/fields.ts';
@@ -31,6 +33,8 @@ import { copyFile } from '../highlights.ts';
 import { keyOf, listServers, serverFor } from '../opds/servers.ts';
 import { feedOfKey } from '../opds/library.ts';
 import { isUnder } from '../paths.ts';
+import { hasPicture, NO_PICTURE } from '../series-covers.ts';
+import { coverPicturesArea } from '../data-dirs.ts';
 import { goesIn, type Mode, type Rule } from './rule.ts';
 
 /**
@@ -166,7 +170,12 @@ type Written = {
 
 const person = (namespace: unknown, value: unknown) => `${String(namespace)}\n${String(value)}`;
 
-type Picture = { what: 'copy' | 'still'; type: 'webp' | 'mkv'; path: string };
+type Picture = {
+	what: 'copy' | 'still' | 'cover';
+	type: 'webp' | 'mkv' | 'png';
+	/** The file itself; '' when its name leads nowhere. */
+	path: string;
+};
 type Line = { line: string; pictures?: Picture[] };
 
 export async function* libraryItems(
@@ -190,8 +199,9 @@ export async function* libraryItems(
 	async function* out(lines: Line[]): AsyncGenerator<Item> {
 		for (const l of lines) {
 			yield { line: l.line };
-			for (const p of opts.pictures ? (l.pictures ?? []) : []) {
-				yield* pictureItems(p, opts, counts, line);
+			for (const p of l.pictures ?? []) {
+				if (!opts.pictures && p.what !== 'cover') continue;
+				yield* pictureItems(p, counts, line);
 				opts.watch?.(counts, false);
 			}
 		}
@@ -199,7 +209,11 @@ export async function* libraryItems(
 
 	yield { line: line('library', { format: FORMAT, ...opts.by }) };
 	let since = performance.now();
-	const series = seriesReader(db, rule, line, clean, written, counts);
+	// A library whose only pictures are covers is asked nothing about leaving them
+	// out (settings/save), and one left out without a word may exist nowhere else.
+	const asked = whatGoesIn(db, opts.mode).pictures;
+	const covers = opts.pictures || asked.pages + asked.clips === 0;
+	const series = seriesReader(db, rule, line, clean, written, counts, covers, opts.area);
 	for (let last = 0; ;) {
 		const next = series(last);
 		if (!next) break;
@@ -212,9 +226,9 @@ export async function* libraryItems(
 		}
 	}
 	// Read before the orphans' pictures: what they point at is as it is now.
-	const rest = restOf(db, rule, line, written, counts);
+	const rest = restOf(db, rule, line, written, counts, covers);
 	yield* out(rest);
-	const orphans = orphanReader(db, rule, line, written, counts);
+	const orphans = orphanReader(db, rule, line, written, counts, opts.area);
 	for (let last = 0; ;) {
 		const next = orphans(last);
 		if (!next) break;
@@ -225,6 +239,26 @@ export async function* libraryItems(
 	opts.watch?.(counts, true);
 }
 
+/**
+ * A chosen picture goes in after its record. Left out, or gone from the disk,
+ * the file says nothing of it, and what opens it has the automatic cover.
+ */
+function coverOf(
+	row: Row,
+	pictures: boolean
+): { row: Row; coverPicture: number; pictures?: Picture[] } {
+	const name = row.cover_picture as string;
+	if (name === '') return { row, coverPicture: 0 };
+	if (!pictures || !hasPicture(name))
+		return { row: { ...row, ...NO_PICTURE, cover_page: null }, coverPicture: 0 };
+	const type = name.endsWith('.png') ? 'png' : 'webp';
+	return {
+		row,
+		coverPicture: 1,
+		pictures: [{ what: 'cover', type, path: join(coverPicturesArea(), name) }]
+	};
+}
+
 /** The next series after an id, with everything that is its own, or null at the end. */
 function seriesReader(
 	db: Database.Database,
@@ -232,14 +266,16 @@ function seriesReader(
 	line: (t: RecordType, v: Values) => string,
 	clean: Clean,
 	written: Written,
-	counts: Counts
+	counts: Counts,
+	pictures: boolean,
+	area: SaveOptions['area']
 ) {
 	const cols = (table: TableName, alias: string) =>
 		columnsOf(table)
 			.names.map((c) => `${alias}.${c}`)
 			.join(', ');
 	const next = db.prepare(
-		`SELECT s.id, s.in_library, s.cover_entry, ${rule.marked} AS hidden, ${cols('series', 's')}
+		`SELECT s.id, s.in_library, s.cover_entry, s.cover_picture, ${rule.marked} AS hidden, ${cols('series', 's')}
 		FROM series s JOIN roots r ON r.id = s.root_id
 		WHERE s.id > ? AND ${rule.series} ORDER BY s.id LIMIT 1`
 	);
@@ -263,7 +299,7 @@ function seriesReader(
 		)
 	}));
 	const entries = db.prepare(
-		`SELECT e.id, e.edition_of, ${cols('entries', 'e')} FROM entries e WHERE e.series_id = ? ORDER BY e.id`
+		`SELECT e.id, e.edition_of, e.cover_picture, ${cols('entries', 'e')} FROM entries e WHERE e.series_id = ? ORDER BY e.id`
 	);
 	const ofEntries = `(SELECT id FROM entries WHERE series_id = ?)`;
 	const entryTags = db.prepare(
@@ -316,10 +352,13 @@ function seriesReader(
 			for (const t of [...own, ...entryTagged]) written.people.add(person(t.namespace, t.value));
 		const childrenOf = entryChildren.map((c) => ({ ...c, rows: byEntry(c.read.all(id) as Row[]) }));
 
+		const cover = coverOf(s, pictures);
 		const lines: Line[] = [
 			{
+				pictures: cover.pictures,
 				line: line('series', {
-					...named(s),
+					...named(cover.row),
+					coverPicture: cover.coverPicture,
 					originKey,
 					hidden: s.hidden,
 					browsed,
@@ -343,9 +382,12 @@ function seriesReader(
 			const entryId = e.id as number;
 			if (isBook) written.books.set(entryId, [n, at.get(entryId)!]);
 			counts.entries++;
+			const cover = coverOf(e, pictures);
 			lines.push({
+				pictures: cover.pictures,
 				line: line('entry', {
-					...named(e),
+					...named(cover.row),
+					coverPicture: cover.coverPicture,
 					editionOf: e.edition_of === e.id ? null : at.get(e.edition_of as number),
 					tags: taggedOf.get(entryId) ?? [],
 					...Object.fromEntries(
@@ -366,7 +408,7 @@ function seriesReader(
 			counts.highlights++;
 			lines.push({
 				line: line('highlight', { ...named(h), entry: at.get(h.entry_id as number) }),
-				pictures: picturesOf(h)
+				pictures: picturesOf(h, area)
 			});
 		}
 		return { id, lines };
@@ -384,7 +426,8 @@ function orphanReader(
 	rule: Rule,
 	line: (t: RecordType, v: Values) => string,
 	written: Written,
-	counts: Counts
+	counts: Counts,
+	area: SaveOptions['area']
 ) {
 	const some = db.prepare(
 		`${highlightSelect} WHERE h.id > ? AND ${rule.highlight}
@@ -398,23 +441,23 @@ function orphanReader(
 			// Its series was there, and written, and deleted since.
 			if (written.highlights.has(h.id as number)) continue;
 			counts.highlights++;
-			lines.push({ line: line('orphan', named(h)), pictures: picturesOf(h) });
+			lines.push({ line: line('orphan', named(h)), pictures: picturesOf(h, area) });
 		}
 		return { last: rows.at(-1)!.id as number, lines };
 	};
 }
 
 /** The files a highlight has, by its kind: a page's copy, a clip's and its still. */
-function picturesOf(h: Row): Picture[] {
+function picturesOf(h: Row, area: SaveOptions['area']): Picture[] {
 	const out: Picture[] = [];
 	if (h.copy_path !== '' && h.kind !== 'quote')
 		out.push({
 			what: 'copy',
 			type: h.kind === 'clip' ? 'mkv' : 'webp',
-			path: h.copy_path as string
+			path: copyFile(h.copy_path as string, area)
 		});
 	if (h.still_path !== '' && h.kind === 'clip')
-		out.push({ what: 'still', type: 'webp', path: h.still_path as string });
+		out.push({ what: 'still', type: 'webp', path: copyFile(h.still_path as string, area) });
 	return out;
 }
 
@@ -424,21 +467,23 @@ function picturesOf(h: Row): Picture[] {
  */
 async function* pictureItems(
 	p: Picture,
-	opts: Pick<SaveOptions, 'area'>,
 	counts: Counts,
 	line: (t: RecordType, v: Values) => string
 ): AsyncGenerator<Item> {
-	const path = copyFile(p.path, opts.area);
 	let handle;
 	let size = 0;
 	try {
-		handle = await open(path);
+		handle = await open(p.path);
 		size = (await handle.stat()).size;
 	} catch {
 		// Not there any more, or never readable.
 	}
 	try {
-		if (!handle || size === 0 || size > LIMITS.pictureBytes) {
+		if (
+			!handle ||
+			size === 0 ||
+			size > (p.what === 'cover' ? LIMITS.coverBytes : LIMITS.pictureBytes)
+		) {
 			counts.missingPictures++;
 			return;
 		}
@@ -469,11 +514,12 @@ function restOf(
 	rule: Rule,
 	line: (t: RecordType, v: Values) => string,
 	written: Written,
-	counts: Counts
+	counts: Counts,
+	pictures: boolean
 ): Line[] {
 	const out: Line[] = [];
-	const put = (t: RecordType, v: Values, counted?: keyof Counts) => {
-		out.push({ line: line(t, v) });
+	const put = (t: RecordType, v: Values, counted?: keyof Counts, pictures?: Picture[]) => {
+		out.push({ line: line(t, v), pictures });
 		if (counted) counts[counted]++;
 	};
 	const all = (sql: string, ...args: unknown[]) => db.prepare(sql).all(...args) as Row[];
@@ -497,13 +543,26 @@ function restOf(
 		WHERE ws.work_id = ? AND ${rule.series} ORDER BY ws.position, ws.series_id`
 	);
 	for (const w of all(
-		`SELECT id, ${columnsOf('works').sql} FROM works WHERE reserve_at IS NULL ORDER BY id`
+		`SELECT id, cover_picture, cover_part, ${columnsOf('works').sql} FROM works WHERE reserve_at IS NULL ORDER BY id`
 	)) {
 		const series = (parts.all(w.id) as { id: number }[]).flatMap(
 			(p) => written.series.get(p.id) ?? []
 		);
 		if (series.length < 2) continue;
-		put('work', { ...named(w), series }, 'works');
+		// A cover taken from a part that isn't in the file is none here: it was that part's.
+		const part = w.cover_part === null ? null : (written.series.get(w.cover_part as number) ?? 0);
+		const cover = coverOf(w, pictures && part !== 0);
+		put(
+			'work',
+			{
+				...named(cover.row),
+				series,
+				coverPicture: cover.coverPicture,
+				coverPart: cover.coverPicture === 1 ? part : null
+			},
+			'works',
+			cover.pictures
+		);
 		workAt.set(w.created_at as number, counts.works);
 	}
 
@@ -702,7 +761,8 @@ export type Holds = {
 	readings: number;
 	shelves: number;
 	highlights: number;
-	pictures: { pages: number; clips: number; bytes: number };
+	/** `bytes` is all of them: the pictures chosen as covers too. */
+	pictures: { pages: number; clips: number; covers: number; bytes: number };
 };
 
 /** Asked of the same rule as the file. Quick: a few counts, nothing written or read from disk. */
@@ -735,6 +795,20 @@ export function whatGoesIn(db: Database.Database, mode: Mode): Holds {
 		FROM highlights h LEFT JOIN series s ON s.id = h.series_id LEFT JOIN roots r ON r.id = s.root_id
 		WHERE ${rule.highlight} AND (s.id IS NULL OR ${rule.series})`
 	);
+	// Each as often as it goes in: two series that share one each have it after them.
+	const covers = (
+		db
+			.prepare(
+				`SELECT s.cover_picture ${from} WHERE ${rule.series} AND s.cover_picture != ''
+				UNION ALL SELECT e.cover_picture ${from} JOIN entries e ON e.series_id = s.id
+				WHERE ${rule.series} AND e.cover_picture != ''
+				UNION ALL SELECT w.cover_picture FROM works w WHERE w.cover_picture != '' AND w.reserve_at IS NULL
+					AND (SELECT COUNT(*) ${from} JOIN work_series ws ON ws.series_id = s.id WHERE ws.work_id = w.id AND ${rule.series}) > 1
+					AND (w.cover_part IS NULL OR EXISTS (SELECT 1 ${from} WHERE s.id = w.cover_part AND ${rule.series}))`
+			)
+			.pluck()
+			.all() as string[]
+	).flatMap((name) => (hasPicture(name) ? statSync(join(coverPicturesArea(), name)).size : []));
 	return {
 		series: s.n,
 		hidden: s.hidden,
@@ -743,6 +817,11 @@ export function whatGoesIn(db: Database.Database, mode: Mode): Holds {
 		readings: log.n,
 		shelves: shelves.filter((c) => rule.standsFor(c.held, c.going)).length,
 		highlights: highlights.n,
-		pictures: { pages: highlights.pages, clips: highlights.clips, bytes: highlights.bytes }
+		pictures: {
+			pages: highlights.pages,
+			clips: highlights.clips,
+			covers: covers.length,
+			bytes: covers.reduce((n, size) => n + size, highlights.bytes)
+		}
 	};
 }

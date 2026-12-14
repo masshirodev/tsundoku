@@ -1,5 +1,5 @@
 import { FILTER_PARAMS } from './filters.ts';
-import { bookCoverVersion } from './cover.ts';
+import { bookCoverVersion, type BookChoice } from './cover.ts';
 import { resolve } from '$app/paths';
 
 /**
@@ -77,12 +77,23 @@ function library(params: URLSearchParams): string {
 }
 
 /**
- * A series' cover thumbnail, versioned so it's cached for good, or null for
- * none yet: the tile keeps its stripes (doc/COVERS.md).
+ * A book's own cover, in a series of books; `v` follows what was chosen as it.
+ * A screen that knows only its page says `now`, which no copy is kept for: the
+ * browser asks again each time.
  */
-/** A book's own cover, in a series of books; `v` follows the page chosen as its cover. */
-export const bookCoverSrc = (entryId: number, coverPage: number | null) =>
-	`${resolve('/api/entries/[id]/cover', { id: String(entryId) })}?v=${bookCoverVersion(coverPage)}`;
+export const bookCoverSrc = (entryId: number, chosen: BookChoice | number | null) =>
+	`${resolve('/api/entries/[id]/cover', { id: String(entryId) })}?v=${
+		typeof chosen === 'object' && chosen !== null ? bookCoverVersion(chosen) : 'now'
+	}`;
+
+/** A Work's own cover, where it has one this viewer may see. */
+export const workCoverSrc = (workId: number, version: string) =>
+	`${resolve('/api/works/[id]/cover', { id: String(workId) })}?v=${version}`;
+
+/** A volume's own cover, by any of its entries; `v` is there once one was chosen for it. */
+export const volumeCoverSrc = (entryId: number, chosen: BookChoice | null) =>
+	resolve('/series/volume-cover/[entry]', { entry: String(entryId) }) +
+	(chosen ? `?v=${bookCoverVersion(chosen)}` : '');
 
 /**
  * A page's thumbnail in a book's page grid (0-based page). `v` follows the
@@ -91,5 +102,9 @@ export const bookCoverSrc = (entryId: number, coverPage: number | null) =>
 export const pageThumbSrc = (e: { id: number; bytes: number; pageCount: number }, page: number) =>
 	`${resolve('/api/entries/[id]/pages/[n]/thumb', { id: String(e.id), n: String(page) })}?v=${e.bytes}-${e.pageCount}`;
 
+/**
+ * A series' cover thumbnail, versioned so it's cached for good, or null for
+ * none yet: the tile keeps its stripes (doc/COVERS.md).
+ */
 export const coverSrc = (seriesId: number, cover: number | null | undefined) =>
 	cover ? `${resolve('/api/series/[id]/cover', { id: String(seriesId) })}?v=${cover}` : null;
