@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.extension.en.madeup;
 
 import android.os.Handler;
 import android.os.Looper;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -13,23 +14,27 @@ import eu.kanade.tachiyomi.source.model.Page;
 import eu.kanade.tachiyomi.source.model.SChapter;
 import eu.kanade.tachiyomi.source.model.SManga;
 import eu.kanade.tachiyomi.source.online.HttpSource;
+import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import okhttp3.HttpUrl;
 import okhttp3.Request;
 import okhttp3.Response;
 import rx.Observable;
 
-/** Three made-up sources over one made-up site (README.md). Java, so it builds with the JDK and the SDK alone. */
+/** Four made-up sources over one made-up site (README.md). Java, so it builds with the JDK and the SDK alone. */
 public class MadeUp implements SourceFactory {
 	static final String SITE = "http://127.0.0.1:8791";
 
 	@Override
 	public List<Source> createSources() {
-		return Arrays.asList(new Plain("Made Up", "/plain"), new Plain("Made Up Check", "/checked"), new InWebView());
+		return Arrays.asList(new Plain("Made Up", "/plain"), new Plain("Made Up Check", "/checked"), new InWebView(), new Jar());
 	}
 
 	/** Every page of the site is lines of `address|words`. */
@@ -155,7 +160,11 @@ public class MadeUp implements SourceFactory {
 	/** Its list comes from a page's own script, run in a WebView it makes. The rest is the plain site's. */
 	static class InWebView extends Plain {
 		InWebView() {
-			super("Made Up WebView", "/plain");
+			this("Made Up WebView");
+		}
+
+		InWebView(String name) {
+			super(name, "/plain");
 		}
 
 		@Override
@@ -163,7 +172,7 @@ public class MadeUp implements SourceFactory {
 			return Observable.fromCallable(() -> listed(split(scriptSays(SITE + "/script"))));
 		}
 
-		private static String scriptSays(String url) throws Exception {
+		static String scriptSays(String url) throws Exception {
 			CountDownLatch done = new CountDownLatch(1);
 			String[] said = {""};
 			WebView[] made = {null};
@@ -188,6 +197,62 @@ public class MadeUp implements SourceFactory {
 			});
 			if (!heard) throw new IOException("the page's script said nothing in 20 s");
 			return said[0];
+		}
+	}
+
+	/**
+	 * What an extension can find of the app's cookies, said as titles, names
+	 * alone: what the site is sent by a WebView of the extension's own, what
+	 * {@code CookieManager} holds for the site, and which of the app's cookie
+	 * files can be opened. The last line is whether OkHttp's list of public
+	 * suffixes can be read in the process an extension runs in.
+	 */
+	static class Jar extends InWebView {
+		Jar() {
+			super("Made Up Jar");
+		}
+
+		@Override
+		public Observable<MangasPage> fetchPopularManga(int page) {
+			return Observable.fromCallable(() -> {
+				List<String[]> found = new ArrayList<>();
+				found.add(title(1, "WebView sent: " + scriptSays(SITE + "/jar")));
+				found.add(title(2, "CookieManager has: " + names(CookieManager.getInstance().getCookie(SITE))));
+				int at = 3;
+				for (String folder : new String[] {"app_webview", "app_webview_engine"})
+					found.add(title(at++, "File " + folder + ": " + file(new File(MadeUpApp.get().getDataDir(), folder + "/Default/Cookies"))));
+				found.add(title(at, "Suffixes: " + suffixes()));
+				return listed(found);
+			});
+		}
+
+		private static String[] title(int at, String words) {
+			return new String[] {"/s/" + at, words};
+		}
+
+		private static String names(String header) {
+			if (header == null || header.isEmpty()) return "nothing";
+			List<String> out = new ArrayList<>();
+			for (String pair : header.split(";")) out.add(pair.trim().split("=", 2)[0]);
+			return String.join(" ", out);
+		}
+
+		/** A name is plain in the file; the value is never looked at. */
+		private static String file(File at) {
+			try {
+				String all = new String(Files.readAllBytes(at.toPath()), StandardCharsets.ISO_8859_1);
+				return "opened, " + (all.contains("tsundoku_") ? "a computer's sign-in in it" : "no sign-in in it");
+			} catch (IOException e) {
+				return e.getClass().getSimpleName();
+			}
+		}
+
+		private static String suffixes() {
+			try {
+				return String.valueOf(HttpUrl.parse("https://a.b.example.co.uk/").topPrivateDomain());
+			} catch (RuntimeException e) {
+				return e.getClass().getSimpleName();
+			}
 		}
 	}
 

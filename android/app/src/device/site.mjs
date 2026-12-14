@@ -139,6 +139,16 @@ const server = createServer((req, res) => {
 			`<!doctype html><script>madeUp.say(${JSON.stringify(site('/list'))})</script>`
 		);
 	}
+	if (path === '/jar') {
+		// Names alone, as the extension says them: a value is never written down.
+		const names = cookies.split('; ').flatMap((c) => c.split('=')[0] || []);
+		say(200, `the jar source’s page was sent: ${names.join(' ') || 'nothing'}`);
+		return send(
+			200,
+			'text/html',
+			`<!doctype html><script>madeUp.say(${JSON.stringify(names.join(' ') || 'nothing')})</script>`
+		);
+	}
 	const at = /^\/(plain|checked)(\/.*)$/.exec(path);
 	if (at) {
 		const body = site(at[2]);
