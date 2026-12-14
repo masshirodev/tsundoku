@@ -149,9 +149,16 @@ class CheckRules(
  * use what it earned, and so does one that had gone out before it passed. The
  * page goes on without the call that asked for it: a call has two minutes, and
  * a person may take longer, so the next try finds the cookie. [there] says
- * whether a person could be asked now.
+ * whether a person could be asked now, and [missed] is told when one was wanted
+ * and not had, before the calls that waited for it are answered. It is the
+ * engine's process's ([SourceChecks]), and ends with the cookies it speaks for.
  */
-class Checks(private val now: () -> Long, private val there: () -> Boolean, private val run: (Runnable) -> Unit) {
+class Checks(
+	private val now: () -> Long,
+	private val there: () -> Boolean,
+	private val run: (Runnable) -> Unit,
+	private val missed: (Outcome) -> Unit
+) {
 	enum class Outcome {
 		PASSED,
 
@@ -169,14 +176,8 @@ class Checks(private val now: () -> Long, private val there: () -> Boolean, priv
 	private val passedAt = ConcurrentHashMap<String, Long>()
 	private val quietUntil = ConcurrentHashMap<String, Pair<Long, Outcome>>()
 
-	/** When a person was last wanted and not had, and whether one was there to be asked. */
-	@Volatile private var missed: Pair<Long, Outcome>? = null
-
-	/** Whether [host] let the WebView in, at any time since the app started. */
+	/** Whether [host] let the WebView in, at any time since the engine started. */
 	fun passed(host: String): Boolean = passedAt.containsKey(host)
-
-	/** How the last check that wanted a person ended without one, if that was since [at]. */
-	fun missedSince(at: Long): Outcome? = missed?.takeIf { it.first >= at }?.second
 
 	/** [host] checked again a request that carried its clearance: it isn't asked again for a while. */
 	fun refused(host: String) = quiet(host, Outcome.FAILED)
@@ -218,7 +219,7 @@ class Checks(private val now: () -> Long, private val there: () -> Boolean, priv
 	private fun quietNow(host: String): Boolean {
 		val (until, why) = quietUntil[host] ?: return false
 		if (until <= now() || (why == Outcome.NOBODY && there())) return false
-		if (why != Outcome.FAILED) missed = now() to why
+		if (why != Outcome.FAILED) missed(why)
 		return true
 	}
 
@@ -228,7 +229,7 @@ class Checks(private val now: () -> Long, private val there: () -> Boolean, priv
 			when (outcome) {
 				Outcome.PASSED -> passedAt[host] = now()
 				Outcome.FAILED -> Unit
-				Outcome.NOBODY, Outcome.LEFT -> missed = now() to outcome
+				Outcome.NOBODY, Outcome.LEFT -> missed(outcome)
 			}
 			if (outcome != Outcome.PASSED) quiet(host, outcome)
 		}

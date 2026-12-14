@@ -1,37 +1,89 @@
 package dev.masshiro.tsundoku.tv
 
 import android.app.Application
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.Build
+import android.os.IBinder
 import android.util.Log
 import tsundoku.android.AndroidEngine
 import java.io.File
 import java.util.concurrent.FutureTask
 
 /**
- * The app's own extension engine (doc/ANDROID-EDITION.md), started once a
- * process. LOCAL's page calls it ([LocalHost]), and so does a chapter being
- * downloaded ([PhoneKeeper]), which goes on when the activity has gone: the
- * start is nobody's but this object's, so whoever is first makes it and the
- * rest wait for it.
+ * Whether the engine and its extensions run in a process of their own
+ * ([EngineService]). Before Android 9 (API 28) a second process could not have
+ * a WebView folder of its own: it would share the app's, its cookies with it,
+ * so there the engine stays in the app's process.
+ */
+fun engineApart(sdk: Int): Boolean = sdk >= 28
+
+/**
+ * The app's way to its own extension engine (doc/ANDROID-EDITION.md). LOCAL's
+ * page calls it ([LocalHost]), and so does a chapter being downloaded
+ * ([PhoneKeeper]), which goes on when the activity has gone: the connection is
+ * nobody's but this object's, kept for as long as the app's process lives, and
+ * made again by the next call when the engine's process has ended
+ * ([EngineHolder]).
  */
 object LocalEngine {
-	private const val LOG = "TsundokuLocal"
+	/** `adb logcat -s TsundokuLocal`: LOCAL's log, the engine's process coming and going in it. */
+	const val LOG = "TsundokuLocal"
 
-	@Volatile private var started: FutureTask<String>? = null
+	/** How long Android has to start the engine's process. */
+	private const val WAIT_MS = 30_000L
 
-	private fun startOf(app: Application): FutureTask<String> =
-		started ?: synchronized(this) {
-			started ?: FutureTask {
-				AndroidEngine.start(app, File(app.filesDir, "engine"), LocalCopier.ENGINE_ORIGIN).also { Log.i(LOG, "engine $it") }
-			}.also { started = it }
+	@Volatile private var holder: EngineHolder<IBinder>? = null
+
+	private fun holderOf(app: Application): EngineHolder<IBinder> =
+		holder ?: synchronized(this) {
+			holder ?: EngineHolder<IBinder>(WAIT_MS, { bind(app, it) }, { unbind(app, it) }).also { holder = it }
 		}
 
-	/** Starts it if it has not been, on this thread. */
-	fun warm(app: Application) = startOf(app).run()
+	/** Starts it if it has not been, and waits. Off the main thread. */
+	fun warm(app: Application) {
+		handle(app, "", "")
+	}
 
-	/** One call, in the engine's frame, once it has started. Off the main thread: it can wait on a site. */
-	fun handle(app: Application, head: String, body: String): String {
-		startOf(app).apply { run() }.get()
-		return AndroidEngine.handle(withoutUserAgent(head), body)
+	/**
+	 * One call, in the engine's frame, once it has started. Off the main thread:
+	 * it can wait on a site. [calls] lets whoever asked stop waiting.
+	 */
+	fun handle(app: Application, head: String, body: String, calls: OpenCalls? = null): String {
+		val said = withoutUserAgent(head)
+		if (engineApart(Build.VERSION.SDK_INT)) return holderOf(app).call { callEngine(it, app, said, body, calls) }
+		SourceChecks.ask = DeskHere(app)
+		return EngineHere.handle(app, said, body)
+	}
+
+	private fun bind(app: Application, attempt: EngineHolder.Attempt<IBinder>): Boolean {
+		val connection =
+			object : ServiceConnection {
+				override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+					Log.i(LOG, "the engine's process is there")
+					attempt.connected(binder)
+				}
+
+				override fun onServiceDisconnected(name: ComponentName) = over("ended")
+
+				override fun onBindingDied(name: ComponentName) = over("is no longer bound")
+
+				override fun onNullBinding(name: ComponentName) = over("answers nobody")
+
+				private fun over(how: String) {
+					Log.w(LOG, "the engine's process $how")
+					attempt.ended()
+				}
+			}
+		attempt.handle = connection
+		return app.bindService(Intent(app, EngineService::class.java), connection, Context.BIND_AUTO_CREATE)
+	}
+
+	private fun unbind(app: Application, attempt: EngineHolder.Attempt<IBinder>) {
+		// Refused when there was nothing bound, which is what is wanted.
+		runCatching { app.unbindService(attempt.handle as ServiceConnection) }
 	}
 
 	/**
@@ -42,4 +94,26 @@ object LocalEngine {
 	 */
 	fun withoutUserAgent(head: String): String =
 		head.split('\n').filterIndexed { i, line -> i < 2 || !line.substringBefore(':').trim().equals("user-agent", true) }.joinToString("\n")
+}
+
+/**
+ * The engine itself, started once in the process this runs in: its own, or
+ * the app's where [engineApart] says so. Started by whichever call is first, on
+ * its thread, and the rest wait for it.
+ */
+object EngineHere {
+	@Volatile private var started: FutureTask<String>? = null
+
+	private fun startOf(app: Application): FutureTask<String> =
+		started ?: synchronized(this) {
+			started ?: FutureTask {
+				AndroidEngine.start(app, File(app.filesDir, "engine"), LocalCopier.ENGINE_ORIGIN).also { Log.i(LocalEngine.LOG, "engine $it") }
+			}.also { started = it }
+		}
+
+	/** One call; one with no head only starts the engine. */
+	fun handle(app: Application, head: String, body: String): String {
+		startOf(app).apply { run() }.get()
+		return if (head.isEmpty()) "" else AndroidEngine.handle(head, body)
+	}
 }

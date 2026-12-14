@@ -28,6 +28,12 @@
 			android:name=".KeepService"
 			android:exported="false"
 			android:foregroundServiceType="dataSync" />
+		<!-- The extension engine, in a process of its own so that no extension
+		     has the app's cookie jar (doc/ANDROID-EDITION.md, "Trust"). -->
+		<service
+			android:name=".EngineService"
+			android:exported="false"
+			android:process=":engine" />
 		<receiver
 			android:name=".KeepActions"
 			android:exported="false" />

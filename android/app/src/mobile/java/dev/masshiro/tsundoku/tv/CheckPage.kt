@@ -13,22 +13,19 @@ import androidx.activity.OnBackPressedCallback
 import androidx.lifecycle.Lifecycle
 import androidx.webkit.CookieManagerCompat
 import androidx.webkit.WebViewFeature
-import eu.kanade.tachiyomi.network.NetworkHelper
-import eu.kanade.tachiyomi.network.interceptor.ChallengeLog
-import okhttp3.Cookie
 import okhttp3.HttpUrl
-import tsundoku.android.AndroidTarget
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
 
 /**
- * A site's browser check, passed in a WebView (doc/ANDROID.md, "A site's
- * browser check"). The engine's client asks [pass] when a source's site answers
- * with one; [CheckPage] is the page, [Checks] says who waits for whom.
+ * The app's half of passing a site's browser check (doc/ANDROID.md, "A site's
+ * browser check"): the activity a page can be shown over, the page itself
+ * ([CheckPage]), and whether a person was missed, which a download asks. Who
+ * waits for whom, and the cookies a page earns, are the engine's half
+ * ([SourceChecks]), in the engine's process: this object there would know
+ * nothing.
  */
-object SiteChecks {
+object CheckDesk {
 	/** `adb logcat -s TsundokuCheck`: each check, how it ended, what its page was refused. No cookie's value. */
 	const val LOG = "TsundokuCheck"
 
@@ -37,11 +34,12 @@ object SiteChecks {
 		val inFront get() = activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
 	}
 
-	private val threads = Executors.newCachedThreadPool()
-	private val checks = Checks(::now, ::someoneThere, threads::execute)
-
 	@Volatile private var stage: Stage? = null
 
+	/** When a person was last wanted and not had, and whether one was there to be asked. */
+	@Volatile private var missed: Pair<Long, Checks.Outcome>? = null
+
+	/** The same clock in every process, so in the engine's too. */
 	fun now(): Long = SystemClock.elapsedRealtime()
 
 	fun on(stage: Stage) {
@@ -56,42 +54,43 @@ object SiteChecks {
 	/** Whether a person could be asked now. */
 	fun someoneThere(): Boolean = stage?.inFront == true
 
-	fun passed(host: String) = checks.passed(host)
+	fun missed(how: Checks.Outcome) {
+		missed = now() to how
+	}
 
-	fun missedSince(at: Long) = checks.missedSince(at)
+	/** How the last check that wanted a person ended without one, if that was since [at]. */
+	fun missedSince(at: Long): Checks.Outcome? = missed?.takeIf { it.first >= at }?.second
 
-	fun refused(host: String) = checks.refused(host)
-
-	/** Whether [url]'s site lets [userAgent] in now. Waits, and never on the main thread. */
-	fun pass(url: HttpUrl, userAgent: String, sentAt: Long, cancelled: () -> Boolean): Boolean =
-		checks.pass(url.host, sentAt, cancelled) {
-			var outcome = Checks.Outcome.FAILED
-			// What BROWSE's wait reads to say the site's check is being passed.
-			ChallengeLog.solving(url.host) {
-				outcome = CheckPage(AndroidTarget.application, stage?.takeIf { it.inFront }, url, userAgent).run()
-				Log.i(LOG, "${url.host}: ${outcome.name.lowercase()}")
-				outcome.takeIf { it == Checks.Outcome.PASSED }
-			}
-			outcome
-		}
+	/**
+	 * Opens a page for [url] under [userAgent], and waits until it has ended,
+	 * which it does too when [gone] says nobody waits for it: a person would
+	 * pass it for nobody. Never on the main thread.
+	 */
+	fun open(context: Context, url: String, userAgent: String, gone: () -> Boolean): Passage {
+		val at = url.toHttpUrlOrNull() ?: return Passage(Checks.Outcome.FAILED)
+		val end = CheckPage(context, stage?.takeIf { it.inFront }, at, userAgent, gone).run()
+		Log.i(LOG, "${at.host}: ${end.outcome.name.lowercase()}")
+		return end
+	}
 }
 
 /**
  * One check: its page, first out of sight, behind the app's own when the app is
  * in front; then, if it still asks for something, over it, with BACK to give
- * up. It is gone once the site lets it in, and the site's cookies are then the
- * engine's, for that site.
+ * up. It is gone once the site lets it in, and what the browser then holds for
+ * the site is its answer.
  */
 private class CheckPage(
 	private val context: Context,
-	private val stage: SiteChecks.Stage?,
+	private val stage: CheckDesk.Stage?,
 	private val url: HttpUrl,
-	private val userAgent: String
+	private val userAgent: String,
+	private val gone: () -> Boolean
 ) : CheckEvents {
 	private val main = Handler(Looper.getMainLooper())
 	private val done = CountDownLatch(1)
 
-	@Volatile private var outcome = Checks.Outcome.FAILED
+	@Volatile private var passage = Passage(Checks.Outcome.FAILED)
 	private val began = SystemClock.elapsedRealtime()
 
 	/** The status the main page last came with, 200 until an error is said; and whether it is drawn. */
@@ -108,17 +107,17 @@ private class CheckPage(
 			override fun handleOnBackPressed() = end(Checks.Outcome.LEFT)
 		}
 
-	fun run(): Checks.Outcome {
+	fun run(): Passage {
 		main.post {
 			try {
 				begin()
 			} catch (e: Exception) {
-				Log.w(SiteChecks.LOG, "no WebView for a check: ${e.javaClass.simpleName}")
+				Log.w(CheckDesk.LOG, "no WebView for a check: ${e.javaClass.simpleName}")
 				end(Checks.Outcome.FAILED)
 			}
 		}
 		done.await()
-		return outcome
+		return passage
 	}
 
 	private fun begin() {
@@ -154,7 +153,7 @@ private class CheckPage(
 		view.layout(0, 0, m.widthPixels, m.heightPixels)
 	}
 
-	private fun show(stage: SiteChecks.Stage, view: WebView) {
+	private fun show(stage: CheckDesk.Stage, view: WebView) {
 		shown = true
 		stage.under.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
 		view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
@@ -165,13 +164,14 @@ private class CheckPage(
 		// The activity's lifecycle holds it, as it holds the app's own, so this one
 		// is still asked first after the app was put away and came back.
 		stage.activity.onBackPressedDispatcher.addCallback(stage.activity, back)
-		Log.i(SiteChecks.LOG, "${url.host}: shown, for a person")
+		Log.i(CheckDesk.LOG, "${url.host}: shown, for a person")
 	}
 
 	/** Four times a second: has it passed, is it time to show it, or to stop. */
 	private fun look() {
 		val view = web ?: return
 		if (stage != null && stage.activity.isDestroyed) return end(Checks.Outcome.NOBODY)
+		if (gone()) return end(Checks.Outcome.LEFT)
 		val clearance = SiteCheck.clearance(jar.getCookie(url.toString()))
 		val checked = SiteCheck.isCheckCode(code)
 		// Let in: it earned a clearance, or was asked for nothing.
@@ -187,19 +187,14 @@ private class CheckPage(
 		main.postDelayed(::look, LOOK_MS)
 	}
 
+	/** Read for the one address this page was opened for, which [begin] asked the rules about first. */
 	private fun pass() {
-		val cookies = cookies()
-		Injekt.get<NetworkHelper>().cookieJar.addAll(url, cookies)
-		// Whose and how wide, never what.
-		Log.i(SiteChecks.LOG, "${url.host}: ${cookies.joinToString { "${it.name} for ${if (it.hostOnly) "" else "."}${it.domain}${it.path}" }}")
-		end(Checks.Outcome.PASSED)
-	}
-
-	private fun cookies(): List<Cookie> {
 		val at = url.toString()
-		return if (WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO))
-			SiteCheck.cookies(url, CookieManagerCompat.getCookieInfo(jar, at))
-		else SiteCheck.named(url, jar.getCookie(at))
+		end(
+			if (WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO))
+				Passage(Checks.Outcome.PASSED, whole = true, CookieManagerCompat.getCookieInfo(jar, at))
+			else Passage(Checks.Outcome.PASSED, whole = false, listOfNotNull(jar.getCookie(at)))
+		)
 	}
 
 	override fun asking() {
@@ -220,10 +215,12 @@ private class CheckPage(
 
 	override fun over() = end(Checks.Outcome.FAILED)
 
+	private fun end(how: Checks.Outcome) = end(Passage(how))
+
 	/** The page goes, whichever way it ended, and the app's own is as it was. */
-	private fun end(how: Checks.Outcome) {
+	private fun end(how: Passage) {
 		if (done.count == 0L) return
-		outcome = how
+		passage = how
 		back.remove()
 		web?.let { view ->
 			web = null
