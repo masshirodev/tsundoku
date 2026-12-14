@@ -140,6 +140,17 @@ class SourceCheckTest {
 	}
 
 	@Test
+	fun `no cookie of tsundoku's own goes to the engine with a site's, however the browser says them`() {
+		val at = "https://www.a.org/x".toHttpUrl()
+		val whole = Passage.passed(whole = true, listOf("tsundoku_paired_8790=s; Path=/; HttpOnly", "cf_clearance=x; Path=/", "not_tsundoku_=1"))
+		assertEquals(listOf("cf_clearance", "not_tsundoku_"), crossed(whole).cookiesFor(at).map { it.name })
+		val named = Passage.passed(whole = false, listOf("tsundoku_session=s; cf_clearance=x; tsundoku_paired=t; b=2"))
+		assertEquals(listOf("cf_clearance", "b"), crossed(named).cookiesFor(at).map { it.name })
+		assertEquals(emptyList<Cookie>(), Passage.passed(whole = false, listOf("tsundoku_session=s")).cookiesFor(at))
+		assertEquals(emptyList<Cookie>(), Passage.passed(whole = false, emptyList()).cookiesFor(at))
+	}
+
+	@Test
 	fun `every way a check ends crosses, and what is no ending is a failure`() {
 		for (o in Outcome.entries) assertEquals(o, crossed(Passage(o)).outcome)
 		for (said in listOf("", "passed", "ERR gone", "\nPASSED")) assertEquals(said, Outcome.FAILED, Passage.heard(said).outcome)

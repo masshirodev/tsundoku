@@ -77,6 +77,9 @@ class EngineProcessTest {
 		val page = code(mobile.resolve("CheckPage.kt"))
 		val begin = page.substring(page.indexOf("private fun begin()")).substringBefore("\n\t}")
 		assertTrue(begin.indexOf("rules.refuses(url.toString())") in 0 until begin.indexOf("jar."))
+		// And what it read is said through the one way that leaves tsundoku's own out.
+		assertEquals(2, Regex("Passage\\.passed\\(").findAll(page).count())
+		assertFalse(page.contains("Passage(Checks.Outcome.PASSED"))
 	}
 
 	@Test

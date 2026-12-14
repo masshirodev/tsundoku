@@ -192,8 +192,8 @@ private class CheckPage(
 		val at = url.toString()
 		end(
 			if (WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO))
-				Passage(Checks.Outcome.PASSED, whole = true, CookieManagerCompat.getCookieInfo(jar, at))
-			else Passage(Checks.Outcome.PASSED, whole = false, listOfNotNull(jar.getCookie(at)))
+				Passage.passed(whole = true, CookieManagerCompat.getCookieInfo(jar, at))
+			else Passage.passed(whole = false, listOfNotNull(jar.getCookie(at)))
 		)
 	}
 

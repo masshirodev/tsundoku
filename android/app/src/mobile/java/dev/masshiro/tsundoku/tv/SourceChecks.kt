@@ -42,6 +42,24 @@ class Passage(val outcome: Checks.Outcome, val whole: Boolean = false, val cooki
 	fun said(): String = (listOf(outcome.name, if (whole) "whole" else "named") + cookies).joinToString("\n")
 
 	companion object {
+		/** What each cookie of tsundoku's own is called by, a computer's sign-in among them (src/lib/server/pairing.ts). */
+		private const val OURS = "tsundoku_"
+
+		/**
+		 * A site that let the browser in, with the cookies the browser holds for
+		 * it. None of tsundoku's own: where the WebView has one jar for the whole
+		 * app, a computer's sign-in can be in it under the host asked for, and what
+		 * this answers goes where the extensions are.
+		 */
+		fun passed(whole: Boolean, cookies: List<String>): Passage {
+			val own = { c: String -> c.trimStart().startsWith(OURS, ignoreCase = true) }
+			return Passage(
+				Checks.Outcome.PASSED,
+				whole,
+				if (whole) cookies.filterNot(own) else cookies.map { line -> line.split(';').filterNot(own).joinToString(";").trim() }
+			)
+		}
+
 		/** [said] read back; anything else is a check that failed. */
 		fun heard(said: String): Passage {
 			val lines = said.split('\n')
