@@ -10,6 +10,8 @@ import type { Rating } from '../library/types.ts';
 import { kindFacts, kindsGrouped, type Kind } from '../library/kinds.ts';
 import { keyFamily, parseKey } from '../library/downloads.ts';
 import { resequenceAnime, seasonFacts } from './season-facts.ts';
+import { factsOfRow, marksOfOldRow, namedHere, readFacts, writeFacts } from './series-edit.ts';
+import { keepName } from '../library/series-edit.ts';
 
 const { dirname, join, relative, basename } = posix;
 
@@ -1426,7 +1428,9 @@ function insertRow(
 	).run(...columns.map((c) => row[c] as never));
 }
 
-function restoreSeriesRow(db: Database.Database, id: number, row: JsonRow) {
+function restoreSeriesRow(db: Database.Database, id: number, kept: JsonRow) {
+	// A merge made before whose each fact is was kept: the live row's marks are the show's, not this one's.
+	const row: JsonRow = { ...kept, ...marksOfOldRow(kept) };
 	const columns = Object.keys(row).filter((c) => c !== 'id');
 	db.prepare(
 		`UPDATE series SET ${columns.map((c) => `${quoteName(c)} = ?`).join(', ')} WHERE id = ?`
@@ -1442,6 +1446,19 @@ function placeholderSeriesRow(row: JsonRow, now: number): JsonRow {
 		source: '',
 		status: '',
 		description: '',
+		title_set_at: null,
+		names_set_at: null,
+		description_set_at: null,
+		status_set_at: null,
+		source_title: null,
+		source_description: null,
+		source_status: null,
+		seen_title: null,
+		seen_description: null,
+		seen_status: null,
+		names_old: '[]',
+		names_removed: '[]',
+		backup_said: null,
 		direction: null,
 		path: '',
 		source_url: '',
@@ -2406,15 +2423,17 @@ export function mergeSeasons(opts: {
 			// is: a last season nobody follows leaves the show unfollowed, and an
 			// earlier one being followed does not follow the show.
 			db.prepare(
-				`UPDATE series SET title = ?, rating = ?, favourite = ?, followed_at = ?, path = ? WHERE id = ?`
+				`UPDATE series SET rating = ?, favourite = ?, followed_at = ?, path = ? WHERE id = ?`
 			).run(
-				name,
 				Math.max(...seasons.map((s) => s.rating)),
 				Math.max(...seasons.map((s) => s.favourite)),
 				last.followed,
 				targetPath,
 				target
 			);
+			// The show's own name is the reader's: the first season's source, which
+			// still speaks for the row, must not call the show by that season.
+			namedHere(target, name, now, db);
 			db.prepare(
 				`INSERT OR IGNORE INTO series_tags (series_id, tag_id)
 				SELECT ?, tag_id FROM series_tags WHERE series_id IN (${inList})`
@@ -2775,9 +2794,10 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 			if (nextPath !== '')
 				db.prepare(`UPDATE series SET path = ? WHERE id = ?`).run(nextPath, nextTarget);
 			// The show's identity is the name and cover it was merged under, not
-			// the first remaining season's own.
+			// the first remaining season's own, whose source speaks for the row now.
+			const next = readFacts(nextTarget, db);
+			if (next) writeFacts(nextTarget, keepName(factsOfRow(live), next, now), db);
 			for (const col of [
-				'title',
 				'cover_key',
 				'cover_at',
 				'cover_url',

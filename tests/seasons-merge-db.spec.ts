@@ -57,6 +57,8 @@ const { prunePageless } = await import('$lib/server/import/index');
 const { foldSeries } = await import('$lib/server/import/fold');
 const { deleteBook, deleteSeries } = await import('$lib/server/delete');
 const seriesDoors = await import('$lib/server/series');
+const { readFacts, saveSeries } = await import('$lib/server/series-edit');
+const { openedWith } = await import('$lib/library/series-edit');
 import type { PlannedSeries } from '$lib/import/plan';
 
 const db = getDb();
@@ -1955,7 +1957,8 @@ describe('the user-action table', () => {
 
 	it('drops a rename of the show, as the journal’s title wins', () => {
 		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
-		seriesDoors.renameSeries(101, 'A New Name');
+		const show = readFacts(101)!;
+		saveSeries(101, { title: { was: openedWith(show, 'title'), to: 'A New Name' } }, true);
 		books.ungroupSeasons(101, NOW);
 		expect(titlesOf()).toEqual([
 			{ id: 101, title: "Frieren: Beyond Journey's End" },

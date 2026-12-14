@@ -507,6 +507,7 @@ reading, and is not downloaded.
 | Rating                            | this library's; the file's where there is none, or with TAKE THE FILE'S                         |
 | FAV, shelves                      | joined, a shelf by its name whatever its case                                                   |
 | Title, kind, tags, links, answers | this library's; the file fills what is empty. A link doesn't replace the answer "none"          |
+| What was set here, and whose      | this library's, a synopsis emptied here included; one filled from the file brings whose it was  |
 | Highlights                        | added; one that marks the same place, made at the same moment, is the same. Its note stays      |
 | Works                             | one none of whose parts is in a Work here comes in; new parts join the Work their others are in |
 | Settings                          | this library's, unless ALSO TAKE ITS SETTINGS                                                   |
@@ -592,6 +593,14 @@ to the next. The highlights' sequence is never set back.
 `tables.ts`' `cols` comes in with a new series by itself. For one that is here already,
 `FILLS` (`swap.ts`) names the columns the file fills when they are empty, and a table in
 `SERIES_CHILDREN` or `ENTRY_CHILDREN` adds the rows this library has none of.
+
+Whose each of a series' facts is ([`SERIES.md`](SERIES.md), "How a fact is kept") is in the
+file and not in `FILLS`: a fact's marks mean nothing without the value they are about, so
+they come with a synopsis or a status that is filled (`WHOSE`) and at no other time. A
+title is never empty, so its marks, the other names and the names taken off the list stay
+this library's. `backup_said` is this install's and stays out. A file saved before the marks
+existed has none, and its renames are read from its other names as ours were
+(`markUnmarked`); `tests/library-open-db.spec.ts` opens one such file.
 
 **A new table** turns `tests/library-open-db.spec.ts` red until `PUT_BACK` names it. A new
 column needs nothing, unless it is this disk's: then it goes in `NOW`.

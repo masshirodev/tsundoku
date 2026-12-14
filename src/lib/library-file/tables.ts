@@ -118,7 +118,20 @@ export const TABLES = {
 			former_at: timeOrNull,
 			former_source: text(500),
 			former_offset: whole(-1e9, 1e9, 1),
-			move_dismissed_at: timeOrNull
+			move_dismissed_at: timeOrNull,
+			// Whose each fact is (doc/SERIES.md, "How a fact is kept").
+			title_set_at: timeOrNull,
+			names_set_at: timeOrNull,
+			description_set_at: timeOrNull,
+			status_set_at: timeOrNull,
+			source_title: orNull(text(2_000)),
+			source_description: orNull(text(100_000)),
+			source_status: orNull(text(200)),
+			seen_title: orNull(text(2_000)),
+			seen_description: orNull(text(100_000)),
+			seen_status: orNull(text(200)),
+			names_old: json(list(object({ name: text(2_000), at: time }), 500)) as Field,
+			names_removed: json(list(text(2_000), 500)) as Field
 		},
 		by: {
 			hidden: '`hidden`, by the one rule: the series’ own or its root’s',
@@ -135,6 +148,7 @@ export const TABLES = {
 			cover_key: DISK,
 			cover_at: DISK,
 			cover_failed_at: DISK,
+			backup_said: 'what the backup in this install’s folder said last',
 			reserve_at: 'set on a merge’s placeholders, which are never written'
 		}
 	},

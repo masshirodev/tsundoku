@@ -17,7 +17,8 @@
  * since), are the writers' to refuse (`putBack`, `locate`).
  */
 import type { AddFacts, EndedWork, TakeOutFacts, WorkRecord } from '$lib/server/works';
-import type { MarkedThrough, SeriesRenameFacts } from '$lib/server/series';
+import type { MarkedThrough } from '$lib/server/series';
+import { LIMITS, TOLD, type OpenedFacts, type SeriesUndo } from '$lib/library/series-edit';
 
 type Obj = Record<string, unknown>;
 
@@ -130,11 +131,97 @@ export function workAddFacts(v: unknown): AddFacts | null {
 	return addFactsAny(v);
 }
 
-/** A RENAME's facts, when it is this series that was renamed. */
-export function renameFacts(v: unknown, seriesId: number): SeriesRenameFacts | null {
-	if (!isObj(v) || v.seriesId !== seriesId) return null;
-	if (!isStr(v.title) || !isStr(v.altTitles) || !isStr(v.name)) return null;
-	return v as SeriesRenameFacts;
+const isText = (v: unknown, max: number): v is string =>
+	isStr(v) && v.length <= max && !v.includes('\0');
+const isWhen = (v: unknown) => v === null || (Number.isSafeInteger(v) && (v as number) >= 0);
+const isName = (v: unknown): v is string => isText(v, LIMITS.title) && v.trim() !== '';
+const isNames = (v: unknown, max: number = LIMITS.names): v is string[] =>
+	Array.isArray(v) && v.length <= max && v.every(isName);
+
+/**
+ * A save's facts (SAVE on the edit page), when they are this series' own: each
+ * fact as it was and as the save left it. A value is held to what a save may
+ * write, since UNDO writes it: a blank title is refused, and the other names
+ * are only ever a list of names.
+ */
+export function editUndo(v: unknown, seriesId: number): SeriesUndo | null {
+	if (!isObj(v) || v.seriesId !== seriesId || !isWhen(v.at) || v.at === null) return null;
+	if (!isObj(v.told) || !isObj(v.names) || !isObj(v.kept)) return null;
+	const known: readonly string[] = TOLD;
+	if (![...Object.keys(v.told), ...Object.keys(v.kept)].every((f) => known.includes(f)))
+		return null;
+	const told: SeriesUndo['told'] = {};
+	const kept: SeriesUndo['kept'] = {};
+	for (const f of TOLD) {
+		const t = v.told[f];
+		if (t !== undefined) {
+			if (!isObj(t) || typeof t.given !== 'boolean' || !isWhen(t.set)) return null;
+			if (!isText(t.was, LIMITS[f]) || !isText(t.now, LIMITS[f])) return null;
+			if (f === 'title' && t.was.trim() === '') return null;
+			if (t.seen !== null && !isText(t.seen, LIMITS[f])) return null;
+			// Given back to the source: only what was set here can be.
+			if (t.given && t.set === null) return null;
+			told[f] = {
+				was: t.was,
+				now: t.now,
+				set: t.set as number | null,
+				seen: t.seen,
+				given: t.given
+			};
+		}
+		const k = v.kept[f];
+		if (k !== undefined) {
+			if (!isObj(k) || !isText(k.was, LIMITS[f]) || !isText(k.now, LIMITS[f])) return null;
+			kept[f] = { was: k.was, now: k.now };
+		}
+	}
+	const n = v.names;
+	if (!isNames(n.was) || !isNames(n.now) || !isNames(n.removed, Infinity) || !isWhen(n.set))
+		return null;
+	if (!Array.isArray(n.old) || !n.old.every((o) => isObj(o) && isName(o.name) && isWhen(o.at)))
+		return null;
+	let edited: SeriesUndo['names']['edited'] = null;
+	if (n.edited !== null) {
+		if (!isObj(n.edited) || !isNames(n.edited.added) || !isNames(n.edited.taken)) return null;
+		edited = { added: n.edited.added, taken: n.edited.taken };
+	}
+	if (!edited && Object.keys(told).length === 0 && Object.keys(kept).length === 0) return null;
+	return {
+		seriesId,
+		at: v.at as number,
+		told,
+		names: {
+			was: n.was,
+			now: n.now,
+			old: (n.old as { name: string; at: number }[]).map((o) => ({ name: o.name, at: o.at ?? 0 })),
+			removed: n.removed,
+			set: n.set as number | null,
+			edited
+		},
+		kept
+	};
+}
+
+/** What the edit page opened with, as its form posts it back: only what a conflict is told by, so a wrong one saves nothing it shouldn't. */
+export function openedFacts(v: unknown): OpenedFacts | null {
+	if (!isObj(v) || !isObj(v.was) || !isObj(v.names) || !isObj(v.says)) return null;
+	const was: Partial<OpenedFacts['was']> = {};
+	const says: Partial<OpenedFacts['says']> = {};
+	for (const f of TOLD) {
+		const w = v.was[f];
+		const s = v.says[f];
+		if (!isObj(w) || !isStr(w.value) || !isWhen(w.set)) return null;
+		if (s !== null && !isStr(s)) return null;
+		was[f] = { value: w.value, set: w.set as number | null };
+		says[f] = s;
+	}
+	const { names, set } = v.names;
+	if (!Array.isArray(names) || !names.every(isStr) || !isWhen(set)) return null;
+	return {
+		was: was as OpenedFacts['was'],
+		names: { names, set: set as number | null },
+		says: says as OpenedFacts['says']
+	};
 }
 
 /**

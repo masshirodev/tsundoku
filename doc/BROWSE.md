@@ -283,7 +283,9 @@ adaptation under the same name isn't a copy from elsewhere (an anime on an
 anime source would otherwise read SAME TITLE · FROM a manga source). A twin is
 known by every name a series goes by: its title and the members of its
 `alt_titles`, where a rename keeps the old name, so a source still calling a
-renamed series by its old name still reads SAME TITLE. Where one series is
+renamed series by its old name still reads SAME TITLE. The title its source
+gives it counts too when the reader took it off that list (`source_title`,
+[`SERIES.md`](SERIES.md)). Where one series is
 titled so and another only was, the titled one's source is named. Anything
 else opens the source's preview (`/downloads/source/<manga>?from=<this
 page>`), whose back cell then says BROWSE and returns here.

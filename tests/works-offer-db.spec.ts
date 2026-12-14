@@ -407,7 +407,7 @@ describe('the series screen’s offer, through its own actions', () => {
 });
 
 describe('every UNDO on the series screen reads its posted facts before writing', () => {
-	/** The library as every UNDO here could change it, alt titles included (RENAME's). */
+	/** The library as every UNDO here could change it, alt titles included (EDIT's). */
 	const state = () => ({
 		...snapshot(),
 		alts: getDb().prepare(`SELECT id, alt_titles FROM series ORDER BY id`).all()
@@ -538,24 +538,25 @@ describe('every UNDO on the series screen reads its posted facts before writing'
 		expect(state()).toEqual(before);
 	});
 
-	it('UNDO of RENAME: malformed facts, another series’ and a name changed since are refused, writing nothing', async () => {
+	it('UNDO of an EDIT: malformed facts, another series’ and facts changed since are refused, writing nothing', async () => {
 		const force = idOf('The Breaker: Eternal Force');
-		const naruto = idOf('Naruto');
-		const renamed = (
-			await postSeries(seriesScreen.actions.rename, force, [['name', 'Eternal Force (mine)']])
-		).renamed as Record<string, unknown>;
-		expect(renamed.seriesId).toBe(force);
-		await refusesAll(seriesScreen.actions.undoRename, force, malformed(renamed));
-		const theirs = (
-			await postSeries(seriesScreen.actions.rename, naruto, [['name', 'Naruto (mine)']])
-		).renamed as object;
-		await refusesAll(seriesScreen.actions.undoRename, force, [JSON.stringify(theirs)]);
-		await postSeries(seriesScreen.actions.rename, force, [['name', 'Eternal Force (again)']]);
+		const { readFacts, saveSeries } = await import('$lib/server/series-edit');
+		const { openedWith } = await import('$lib/library/series-edit');
+		const rename = (id: number, to: string) => {
+			const s = saveSeries(id, { title: { was: openedWith(readFacts(id)!, 'title'), to } }, false)!;
+			if (s.kind !== 'saved') throw new Error(s.kind);
+			return s.undo;
+		};
+		const undo = rename(force, 'Eternal Force (mine)') as unknown as Record<string, unknown>;
+		await refusesAll(seriesScreen.actions.undoEdit, force, malformed(undo));
+		const theirs = rename(idOf('Naruto'), 'Naruto (mine)');
+		await refusesAll(seriesScreen.actions.undoEdit, force, [JSON.stringify(theirs)]);
+		rename(force, 'Eternal Force (again)');
 		const before = state();
-		const answer = await postSeries(seriesScreen.actions.undoRename, force, [
-			['facts', JSON.stringify(renamed)]
+		const answer = await postSeries(seriesScreen.actions.undoEdit, force, [
+			['facts', JSON.stringify(undo)]
 		]);
-		expect(answer.status).toBe(400);
+		expect(answer).toMatchObject({ undone: { back: [], not: ['title'] } });
 		expect(state()).toEqual(before);
 	});
 

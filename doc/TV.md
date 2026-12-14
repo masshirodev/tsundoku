@@ -186,8 +186,8 @@ pressed ([`ANDROID.md`](ANDROID.md), "Handing the app an address").
   - **MORE**, at the bar's right end (`← LIBRARY | title | MORE`), opens a
     420 px panel with every other row, in the fold's order: ABOUT first,
     then LANGUAGE, KIND, DIRECTION or LAYOUT, OCR and WORDS, SCANLATOR,
-    LISTS (and SEASONS), COVER, SOURCE, TAGS, EDITIONS, FILE or FOLDED with
-    RENAME's field ([`SERIES.md`](SERIES.md), "DETAILS"). On a TV there is
+    LISTS (and SEASONS), COVER, SOURCE, TAGS, EDITIONS, and FILE or
+    FOLDED ([`SERIES.md`](SERIES.md), "DETAILS"). On a TV there is
     no DETAILS line: MORE is the one way to them. It opens closed after
     every load (a sheet is never remembered; DETAILS' key stays the phone's).
     It carries what the folded line told: while something needs the user
@@ -197,6 +197,9 @@ pressed ([`ANDROID.md`](ANDROID.md), "Handing the app an address").
     accent along its foot. The quiet state (FOLLOWING, the direction, what
     was sent) is not on it; the rows say it. The outline's bar draws MORE
     dim.
+  - **No EDIT.** The edit page ([`SERIES.md`](SERIES.md), "The edit page") has no
+    way in on a TV, in the bar, MORE or the long press: it is all typing. Its address
+    opens the series in the TV app.
   - **A sheet from a panel's row** (DOWNLOAD's `?`, EDIT, a tag, LISTS'
     EDIT, UNFOLD, HIDE, DELETE) opens over the panel. Every `Sheet` closes on
     Escape from the window, so the panel lets the BACK meant for the sheet
@@ -211,7 +214,7 @@ pressed ([`ANDROID.md`](ANDROID.md), "Handing the app an address").
     from MORE's panel puts the focus back on MORE. Inside the panel the
     geometry decides, as in the column: ↓ from a row's left cell goes to the
     next row with a cell under it (from LISTS' FIND past a TAGS row whose
-    only stop is EDIT, on the right, to FILE's RENAME), and → then ↓ reach
+    only stop is EDIT, on the right, to FILE's cells), and → then ↓ reach
     the right-hand ones.
   - The rows take the narrow column's layout on a TV, in the column and in
     the panels: cells dropped under their row in equal columns, as on the

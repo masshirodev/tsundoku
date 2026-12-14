@@ -1164,6 +1164,7 @@ type SearchRow = {
 	id: number;
 	title: string;
 	alt_titles: string;
+	source_title: string | null;
 	kind: Kind;
 	query: string | null;
 	/**
@@ -1184,8 +1185,8 @@ type SearchRow = {
 export function searchable(limit: number): SearchRow[] {
 	return getDb()
 		.prepare(
-			`SELECT id, title, alt_titles, kind, query, season FROM (
-				SELECT s.id, s.title, s.alt_titles, s.kind, ls.query, NULL AS season,
+			`SELECT id, title, alt_titles, source_title, kind, query, season FROM (
+				SELECT s.id, s.title, s.alt_titles, s.source_title, s.kind, ls.query, NULL AS season,
 					ls.series_id IS NULL AS fresh, s.cover_key != '' AS covered
 				FROM series s JOIN roots r ON r.id = s.root_id
 				LEFT JOIN link_searches ls ON ls.series_id = s.id
@@ -1193,7 +1194,7 @@ export function searchable(limit: number): SearchRow[] {
 					AND ${NEEDS_LOOK}
 					AND (ls.series_id IS NULL OR ls.searched_at IS NULL)
 				UNION ALL
-				SELECT s.id, s.title, s.alt_titles, s.kind, ss.query, q.season,
+				SELECT s.id, s.title, s.alt_titles, s.source_title, s.kind, ss.query, q.season,
 					ss.series_id IS NULL AS fresh, s.cover_key != '' AS covered
 				FROM series s JOIN roots r ON r.id = s.root_id
 				JOIN (${SEASONS_SQL}) q ON q.series_id = s.id
@@ -1209,8 +1210,10 @@ export function searchable(limit: number): SearchRow[] {
 		.all(limit) as SearchRow[];
 }
 
-/** A series' titles: its own, then the alternatives it stores as a JSON list (TMDB's links read it too). */
-export const titlesOfRow = (r: { title: string; alt_titles: string | null }): string[] => {
+type Titled = { title: string; alt_titles: string | null };
+
+/** The names a series is drawn with: its title, then the alternatives it stores as a JSON list. */
+export const shownTitles = (r: Titled): string[] => {
 	let alts: string[] = [];
 	try {
 		alts = JSON.parse(r.alt_titles ?? '[]') as string[];
@@ -1218,6 +1221,16 @@ export const titlesOfRow = (r: { title: string; alt_titles: string | null }): st
 		// Not a list: the title alone.
 	}
 	return [r.title, ...alts];
+};
+
+/**
+ * The names a catalogue's entry is matched by (TMDB's links read it too): those,
+ * and the title its source gives it, which a match still knows when the reader
+ * took it off the list (doc/SERIES.md). That one is never drawn.
+ */
+export const titlesOfRow = (r: Titled & { source_title: string | null }): string[] => {
+	const shown = shownTitles(r);
+	return r.source_title && !shown.includes(r.source_title) ? [...shown, r.source_title] : shown;
 };
 
 /**
@@ -1585,6 +1598,7 @@ type ItemRow = {
 	id: number;
 	title: string;
 	alt_titles: string;
+	source_title: string | null;
 	kind: Kind;
 	hue: number;
 	source: string;
@@ -1604,7 +1618,7 @@ type ItemRow = {
 };
 
 /** The series' own columns, whatever search the row is drawn from. */
-const ITEM_COLS = `s.id, s.title, s.alt_titles, s.kind, s.hue, s.source, s.cover_key, s.cover_at,
+const ITEM_COLS = `s.id, s.title, s.alt_titles, s.source_title, s.kind, s.hue, s.source, s.cover_key, s.cover_at,
 		s.cover_url, s.cover_failed_at,
 		(SELECT COUNT(*) FROM entries e WHERE e.series_id = s.id AND e.shadowed = 0) AS chapters,
 		(SELECT COUNT(*) FROM entries e WHERE e.series_id = s.id AND e.shadowed = 0 AND e.available = 1 AND e.file != '') AS downloaded,
@@ -1683,7 +1697,7 @@ function itemOf(r: ItemRow, part = 1): ReviewItem {
 	return {
 		seriesId: r.id,
 		title: r.title,
-		alts: titles.slice(1),
+		alts: shownTitles(r).slice(1),
 		kind: r.kind,
 		hue: r.hue,
 		source: (r.site ?? '').toUpperCase(),
@@ -2033,7 +2047,16 @@ export function linkCount(): number {
 
 /** A candidate as the review draws it for this series: a pasted one, read afresh. */
 export function asReviewCandidate(item: ReviewItem, c: Candidate): ReviewCandidate {
-	const series = { titles: [item.title, ...item.alts], kind: item.kind, chapters: item.chapters };
+	// The kept title too: the item itself draws only the names the series shows.
+	const said = (
+		getDb().prepare(`SELECT source_title FROM series WHERE id = ?`).get(item.seriesId) as
+			{ source_title: string | null } | undefined
+	)?.source_title;
+	const series = {
+		titles: [...new Set([item.title, ...item.alts, ...(said ? [said] : [])])],
+		kind: item.kind,
+		chapters: item.chapters
+	};
 	return {
 		...c,
 		why: whyLine(series, c),
@@ -2098,7 +2121,7 @@ export async function searchNow(
 	const q = query.trim();
 	if (!q) throw new Error('a title to search');
 	const row = db
-		.prepare(`SELECT id, title, alt_titles, kind FROM series WHERE id = ?`)
+		.prepare(`SELECT id, title, alt_titles, source_title, kind FROM series WHERE id = ?`)
 		.get(seriesId) as Omit<SearchRow, 'query'> | undefined;
 	if (!row) throw new Error('no such series');
 	const at = isAnime(row.kind) ? searchSeason(seriesId, o) : undefined;
@@ -2222,11 +2245,17 @@ export function undoSearch(
 export function linkableByTitle(): Map<string, { id: number; kind: Kind }[]> {
 	const rows = getDb()
 		.prepare(
-			`SELECT s.id, s.title, s.alt_titles, s.kind FROM series s JOIN roots r ON r.id = s.root_id
+			`SELECT s.id, s.title, s.alt_titles, s.source_title, s.kind FROM series s JOIN roots r ON r.id = s.root_id
 			WHERE ${LINKABLE} AND ${VISIBLE_SQL}
 				AND ${NEEDS_LOOK}`
 		)
-		.all() as { id: number; title: string; alt_titles: string; kind: Kind }[];
+		.all() as {
+		id: number;
+		title: string;
+		alt_titles: string;
+		source_title: string | null;
+		kind: Kind;
+	}[];
 	const out = new Map<string, { id: number; kind: Kind }[]>();
 	for (const r of rows)
 		for (const t of matchTitles(titlesOfRow(r))) {

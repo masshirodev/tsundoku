@@ -307,7 +307,11 @@ function answer(b: EngineCall): unknown {
 		// three pages each through the engine's /image/ proxy.
 		case 'getDetailsManga': {
 			const url = (b as { mangaData?: { url: string } }).mangaData?.url ?? '';
-			return { url, title: 'Open Book Online', description: 'Read before adding.', status: 1 };
+			// A series of the library follows its source's title, so the source says the one it came with.
+			const title =
+				{ '/manga/linden': 'Lindenborough Heir', '/manga/move-me': 'Movenberg Heir' }[url] ??
+				'Open Book Online';
+			return { url, title, description: 'Read before adding.', status: 1 };
 		}
 		case 'getChapterList': {
 			const url = (b as { mangaData?: { url: string } }).mangaData?.url ?? '';

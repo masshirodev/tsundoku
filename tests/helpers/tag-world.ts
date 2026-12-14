@@ -262,7 +262,14 @@ function startEngine(
 						});
 					return json(200, {
 						url,
-						title: 'Preview Me Tagged',
+						// A series of the library follows its source's title: the one it came with.
+						title:
+							{
+								'/manga/tagged': 'Tagbearer Heir',
+								'/manga/twice': 'Twice Tagged Mecha',
+								'/manga/edited': 'Edited Mecha Tale',
+								'/g/2': 'Gallery From Tags'
+							}[url] ?? 'Preview Me Tagged',
 						author: 'Aoi Hanamura',
 						artist: 'Ren Kisaragi',
 						genre: 'Romance, Gourmet, slice of life',

@@ -18,6 +18,7 @@ import { join } from '../fspath.ts';
 export const PLANTED = {
 	title: 'Qzvplant Title Umbrella',
 	altTitle: 'Qzvplant Alternative Lantern',
+	sourceTitle: 'Qzvplant Sourcetitle Lantern',
 	description: 'Qzvplant description of nothing',
 	source: 'Qzvplant Source Name',
 	url: '/qzvplant-series-address',
@@ -60,6 +61,7 @@ export const NEVER = {
 	rootPath: '/home/qzvnever/Books',
 	seriesPath: '/home/qzvnever/Books/A Series',
 	import: 'qzvnever-import.tachibk',
+	backupSaid: 'qzvnever-backup-said',
 	tombstone: 'mihon:1:/qzvnever-tombstone',
 	lookup: 'qzvneverlemma',
 	deletedNote: 'Qzvnever deleted highlight',
@@ -205,6 +207,10 @@ export function sampleLibrary(db: Database.Database, { hidden, area }: Options):
 					origin_key: PLANTED.key,
 					former_key: PLANTED.formerKey,
 					former_source: PLANTED.formerSource,
+					title_set_at: T0 + 8,
+					source_title: PLANTED.sourceTitle,
+					seen_title: PLANTED.sourceTitle,
+					names_removed: JSON.stringify([PLANTED.sourceTitle]),
 					hidden: 1,
 					rating: 9,
 					favourite: 1
@@ -271,7 +277,20 @@ export function sampleLibrary(db: Database.Database, { hidden, area }: Options):
 				former_offset: 2,
 				cover_page: 4,
 				rating5: 4,
-				move_dismissed_at: T0 + 2
+				move_dismissed_at: T0 + 2,
+				title_set_at: T0 + 10,
+				names_set_at: T0 + 11,
+				description_set_at: T0 + 12,
+				status_set_at: T0 + 13,
+				source_title: 'Harbour of Glass (Official)',
+				source_description: 'A frozen sea.',
+				source_status: 'completed',
+				seen_title: 'Harbour of Glass',
+				seen_description: 'A sea.',
+				seen_status: 'hiatus',
+				names_old: JSON.stringify([{ name: 'The Glass Quay', at: T0 + 10 }]),
+				names_removed: JSON.stringify(['Glass Harbor']),
+				backup_said: NEVER.backupSaid
 			},
 			[
 				['', 'drama'],
@@ -429,7 +448,9 @@ export function sampleLibrary(db: Database.Database, { hidden, area }: Options):
 		const lamps = series({
 			title: 'Lamps Over Water',
 			kind: 'anime',
-			origin_key: 'aniyomi:660103:/lamps'
+			origin_key: 'aniyomi:660103:/lamps',
+			// Named by the reader as it was grouped: its first season is called something else.
+			title_set_at: T0 + 14
 		});
 		for (const [n, season, number] of [
 			[1, 1, 1],

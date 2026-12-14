@@ -300,7 +300,7 @@ test('FILE keeps its text whole, and its cells drop under it where the panel is 
 	const cells = await row
 		.locator('.cells .edit')
 		.evaluateAll((ns) => ns.map((n) => n.getBoundingClientRect().toJSON() as DOMRect));
-	expect(cells.map((c) => c.width > 0)).toEqual([true, true, true]);
+	expect(cells.map((c) => c.width > 0)).toEqual([true, true]);
 	// The text is wider than any of its cells, wherever it is drawn.
 	expect(text.width).toBeGreaterThan(Math.max(...cells.map((c) => c.width)));
 	if (name === 'tablet-portrait') {

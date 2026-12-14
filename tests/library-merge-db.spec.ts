@@ -429,6 +429,53 @@ describe('what this library already says', () => {
 	});
 });
 
+describe('a title, a synopsis and a status set on either side', () => {
+	const KEY = 'mihon:660101:/harbour';
+	const facts = async (db: Db = getDb()) => {
+		const { readFacts } = await import('$lib/server/series-edit');
+		const { id } = db.prepare(`SELECT id FROM series WHERE origin_key = ?`).get(KEY) as {
+			id: number;
+		};
+		return { id, k: readFacts(id, db)! };
+	};
+
+	it('stay this library’s, marks and all, an emptied synopsis with them', async () => {
+		const file = await sampleFile();
+		const { id } = await (async () => {
+			sampleLibrary(getDb(), { hidden: false });
+			return facts();
+		})();
+		run(
+			`UPDATE series SET title = 'Here', title_set_at = 5, description = '', description_set_at = 6, status = '',
+				status_set_at = 7, names_set_at = 8, alt_titles = '["Only Here"]', names_old = '[]', names_removed = '[]' WHERE id = ?`,
+			id
+		);
+		const before = (await facts()).k;
+		await opened(file);
+		expect((await facts()).k).toEqual(before);
+	});
+
+	it('come with a synopsis and a status this library lacks, whose they are with them', async () => {
+		const file = await sampleFile();
+		sampleLibrary(getDb(), { hidden: false });
+		const { id } = await facts();
+		run(
+			`UPDATE series SET title = 'Here', description = '', status = '', description_set_at = NULL, status_set_at = NULL,
+				source_description = NULL, source_status = NULL, seen_description = NULL, seen_status = NULL WHERE id = ?`,
+			id
+		);
+		await opened(file);
+		const { k } = await facts();
+		expect(k).toMatchObject({
+			title: 'Here',
+			description: 'A town whose sea froze over.\nTwo lines.',
+			status: 'Ongoing',
+			set: { description: T0 + 12, status: T0 + 13 },
+			source: { description: 'A frozen sea.', status: 'completed' }
+		});
+	});
+});
+
 describe('the preview and the write', () => {
 	it.each([true, false])('say the same numbers (reveal %s)', async (reveal) => {
 		here();

@@ -49,6 +49,8 @@ import {
 import { edition } from '../edition.ts';
 import { fits, isFull, readRoom, UNKNOWN_CHAPTER, type Room } from '../../web/room.ts';
 import { bookOrigin, entryOriginSql } from '../season-facts.ts';
+import { sourceSays } from '../series-edit.ts';
+import { statusOf } from '../../import/mihon-plan.ts';
 
 /**
  * The downloader (doc/DOWNLOADS.md): takes chapters off the
@@ -127,13 +129,14 @@ type Asked = {
 	sourceId: string;
 	/** The URL the source last knew it by. */
 	url: string;
-	title: string;
+	/** What the source last called it, or null when that isn't known: never a name given here. */
+	title: string | null;
 	/** Every name it has gone by, for reading the source's chapter names. */
 	names: string[];
 	/** Its chapters here, by what the source calls them. */
 	local: { id: number; url: string; position: number; scanlator: string }[];
-	/** Keep what the source said. */
-	save: (engineUrl: string, matched: Iterable<[number, SourceChapter]>) => void;
+	/** Keep what the source said: its address, its chapters, and its own words for the series. */
+	save: (engineUrl: string, matched: Iterable<[number, SourceChapter]>, details: Manga) => void;
 };
 
 /**
@@ -150,10 +153,13 @@ async function askSource(
 	db: Database.Database
 ): Promise<SourceChapter[]> {
 	const opts = { sourceId: a.sourceId, preferences: preferences(a.sourceId, db) };
+	// An extension that answers no title can give back the one it was sent, so
+	// it is never sent a name given here: that would come back as the source's.
+	const known = a.title === null ? {} : { title: a.title };
 	const details = await call<Manga>(
 		ext,
 		'getDetailsManga',
-		{ mangaData: { url: a.url, title: a.title } },
+		{ mangaData: { url: a.url, ...known } },
 		opts
 	);
 	// A 1.6 source may give back a blank URL (Mangahere): the one asked stays.
@@ -161,11 +167,11 @@ async function askSource(
 	const chapters = await call<SourceChapter[]>(
 		ext,
 		'getChapterList',
-		{ mangaData: { ...details, url: engineUrl, title: details.title || a.title } },
+		{ mangaData: { ...details, url: engineUrl, title: details.title || (a.title ?? '') } },
 		opts
 	);
 	const { matched, unmatched } = matchSourceChapters(a.names, a.local, chapters);
-	a.save(engineUrl, matched);
+	a.save(engineUrl, matched, details);
 	return unmatched;
 }
 
@@ -184,8 +190,17 @@ export async function resolveSeries(
 	force = false
 ): Promise<SourceChapter[]> {
 	const s = d.db
-		.prepare(`SELECT id, title, alt_titles, origin_key FROM series WHERE id = ?`)
-		.get(seriesId) as (SeriesRow & { alt_titles: string }) | undefined;
+		.prepare(
+			`SELECT id, title, alt_titles, origin_key, title_set_at, source_title, seen_title FROM series WHERE id = ?`
+		)
+		.get(seriesId) as
+		| (SeriesRow & {
+				alt_titles: string;
+				title_set_at: number | null;
+				source_title: string | null;
+				seen_title: string | null;
+		  })
+		| undefined;
 	const key = parseKey(s?.origin_key ?? null);
 	if (!s || !key) throw new EngineError('Not a series from a source', 'not-found');
 	const ext = extensionFor(key.sourceId, d.db);
@@ -199,10 +214,10 @@ export async function resolveSeries(
 		{
 			sourceId: key.sourceId,
 			url: known?.engine_url ?? key.url,
-			title: s.title,
+			title: s.title_set_at === null ? s.title : s.seen_title === null ? null : s.source_title,
 			// By every name it has had: the source may still name chapters after the
 			// title it gave the series, which the reader has since renamed.
-			names: namesOf(s.title, s.alt_titles),
+			names: namesOf(s.title, s.alt_titles, s.source_title),
 			// A book in this series with a key of its own is that key's to ask.
 			local: d.db
 				.prepare(
@@ -211,7 +226,7 @@ export async function resolveSeries(
 						AND id NOT IN (SELECT entry_id FROM entry_origins)`
 				)
 				.all(seriesId) as Asked['local'],
-			save: (engineUrl, matched) =>
+			save: (engineUrl, matched, details) =>
 				d.db.transaction(() => {
 					d.db
 						.prepare(
@@ -220,6 +235,18 @@ export async function resolveSeries(
 						)
 						.run(seriesId, key.sourceId, engineUrl, known?.title ?? s.title, d.now());
 					putChapters(d.db, matched);
+					// Whether anything is new or not: this ask is the one that has its words.
+					sourceSays(
+						seriesId,
+						s.origin_key,
+						{
+							title: details.title,
+							description: details.description,
+							status: statusOf(details.status ?? 0)
+						},
+						d.now(),
+						d.db
+					);
 				})()
 		},
 		ext,

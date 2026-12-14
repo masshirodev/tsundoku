@@ -5,7 +5,7 @@ import { HIDDEN_SQL, IN_LIBRARY_SQL, VISIBLE_SQL, visibleWhere } from './visibil
 import { catalogueConfigured } from './catalogues.ts';
 import { catalogueClient } from './catalogue-clients.ts';
 import { KINDS, kindFacts, type Kind } from '../library/kinds.ts';
-import { titlesOfRow } from './catalogue.ts';
+import { shownTitles, titlesOfRow } from './catalogue.ts';
 import { catalogueType } from '../library/catalogues.ts';
 import {
 	tmdbMatchTitles,
@@ -118,8 +118,10 @@ function kindOfSeries(seriesId: number): TmdbKind | null {
 }
 
 function titlesOfSeries(seriesId: number): { title: string; titles: string[] } {
-	const r = getDb().prepare(`SELECT title, alt_titles FROM series WHERE id = ?`).get(seriesId) as
-		{ title: string; alt_titles: string | null } | undefined;
+	const r = getDb()
+		.prepare(`SELECT title, alt_titles, source_title FROM series WHERE id = ?`)
+		.get(seriesId) as
+		{ title: string; alt_titles: string | null; source_title: string | null } | undefined;
 	if (!r) return { title: '', titles: [] };
 	return { title: r.title, titles: titlesOfRow(r) };
 }
@@ -540,6 +542,7 @@ type ItemRow = {
 	kind: Kind;
 	title: string;
 	alt_titles: string | null;
+	source_title: string | null;
 	hue: number;
 	source: string;
 	cover_key: string;
@@ -557,7 +560,7 @@ const asked = (query: string, year: number | null) =>
 export function tmdbReviewItem(seriesId: number): TmdbReviewItem | null {
 	const r = getDb()
 		.prepare(
-			`SELECT s.id, s.kind, s.title, s.alt_titles, s.hue, s.source, s.cover_key, s.cover_at,
+			`SELECT s.id, s.kind, s.title, s.alt_titles, s.source_title, s.hue, s.source, s.cover_key, s.cover_at,
 				(SELECT COUNT(*) FROM entries e WHERE e.series_id = s.id AND e.shadowed = 0) AS chapters,
 				(SELECT t.value FROM series_tags st JOIN tags t ON t.id = st.tag_id
 					WHERE st.series_id = s.id AND t.namespace = 'source' LIMIT 1) AS site,
@@ -580,7 +583,7 @@ export function tmdbReviewItem(seriesId: number): TmdbReviewItem | null {
 		service: 'tmdb',
 		seriesId: r.id,
 		title: r.title,
-		alts: titles.slice(1),
+		alts: shownTitles(r).slice(1),
 		kind: r.kind,
 		hue: r.hue,
 		sourceKind: site || r.source.toUpperCase(),
@@ -625,7 +628,9 @@ export async function tmdbPastedCandidate(
 	if (!item) return null;
 	if (tmdbMedia(item.kind) !== ref.media) throw new Error('wrong kind');
 	const t = await catalogueClient('tmdb').byId(item.kind, ref.id);
-	return t ? reviewCandidate({ titles: [item.title, ...item.alts], year: item.year }, t) : null;
+	return t
+		? reviewCandidate({ titles: titlesOfSeries(seriesId).titles, year: item.year }, t)
+		: null;
 }
 
 // ---- UNDO, as the review posts it ---------------------------------------------------------

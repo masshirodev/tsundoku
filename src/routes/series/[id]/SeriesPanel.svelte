@@ -679,19 +679,6 @@
 		});
 	});
 
-	// RENAME's field, opened in place by its cell, as the Work screen's
-	// is. A rename that lands closes it; a refusal leaves it open with its word.
-	let renaming = $state(false);
-	const renamed: SubmitFunction = () => {
-		return async ({ result, update }) => {
-			await update();
-			if (result.type === 'success') renaming = false;
-		};
-	};
-	const focusField = (n: HTMLInputElement) => {
-		n.focus();
-		n.select();
-	};
 	const actionBase = $derived(resolve('/series/[id]', { id: String(series.id) }));
 	const moveHref = $derived(resolve('/series/[id]/move', { id: String(series.id) }));
 	/** "1 DEC": the last day MOVE BACK is offered. */
@@ -1623,7 +1610,7 @@
 {/snippet}
 
 {#snippet o7Rows()}
-	<!-- EDITIONS, FILE or FOLDED, RENAME's field and PHONE (o7): in place, and in MORE's panel on a TV. -->
+	<!-- EDITIONS, FILE or FOLDED and PHONE (o7): in place, and in MORE's panel on a TV. -->
 	{#if editions && opening}
 		<!-- EDITIONS: each language's copy, what only it has, and where it is. -->
 		<div class="row top">
@@ -1658,12 +1645,6 @@
 			<div class="label">FOLDED</div>
 			<div class="file">{foldedOn ? `${foldedOn} · ` : ''}FROM THE DUPLICATES REVIEW</div>
 			<div class="cells">
-				<button
-					type="button"
-					class="edit"
-					aria-expanded={renaming}
-					onclick={() => (renaming = !renaming)}>RENAME</button
-				>
 				<button type="button" class="edit" onclick={() => (unfolding = true)}>UNFOLD</button>
 				{#if work && !series.hidden}
 					<!-- A Work is hidden or shown whole (W4): on a part, HIDE asks. -->
@@ -1689,7 +1670,6 @@
 				{/if}
 			</div>
 		</div>
-		{#if renaming}{@render renameField()}{/if}
 	{:else}
 		<!-- FILE: the text keeps the row's width; its cells drop under it in
 	     equal columns where the panel is narrow (LISTS' rule, doc/SERIES.md). -->
@@ -1706,12 +1686,6 @@
 				</div>
 			</div>
 			<div class="cells">
-				<button
-					type="button"
-					class="edit"
-					aria-expanded={renaming}
-					onclick={() => (renaming = !renaming)}>RENAME</button
-				>
 				{#if merged || isBookSeries(series) || isVolumeSeries(series)}
 					<!-- Every book (or volume) back out on its own; the series goes.
 					     A merged show's seasons go back under their own ids. -->
@@ -1744,7 +1718,6 @@
 				<button type="button" class="edit" onclick={ondelete}>DELETE</button>
 			</div>
 		</div>
-		{#if renaming}{@render renameField()}{/if}
 	{/if}
 	{#if phone}
 		<!-- PHONE (TABLET on a tablet): what is kept on this device, built
@@ -2152,23 +2125,6 @@
 		</style>
 	</noscript>
 </svelte:head>
-
-{#snippet renameField()}
-	<!-- The name in place: DONE writes it, CANCEL leaves it. -->
-	<form method="POST" action="?/rename" use:enhance={renamed} class="rename" data-row="rename">
-		<input
-			type="text"
-			name="name"
-			value={series.title}
-			aria-label="The series' name"
-			class="field"
-			autocomplete="off"
-			use:focusField
-		/>
-		<button type="submit" class="edit acc">DONE</button>
-		<button type="button" class="edit" onclick={() => (renaming = false)}>CANCEL</button>
-	</form>
-{/snippet}
 
 {#if tagSource}
 	<TagSheet
@@ -3059,28 +3015,6 @@
 		.file-row.many .cells > :first-child .edit {
 			border-left: 0;
 		}
-	}
-	/* RENAME's field, a row of its own under FILE (the Work screen's). */
-	.rename {
-		display: flex;
-		align-items: stretch;
-		min-height: 52px;
-		border-bottom: var(--hairline);
-	}
-	.rename .field {
-		flex: 1;
-		min-width: 0;
-		margin: 0;
-		padding: 0 var(--pad);
-		border: 0;
-		border-radius: 0;
-		background: transparent;
-		color: var(--text-1);
-		font: 400 16px var(--font-sans);
-	}
-	.edit.acc {
-		background: var(--accent);
-		color: var(--on-accent);
 	}
 	/* SOURCE and DOWNLOAD keep LINK's old row shape: the design's literals. */
 	.link-row {

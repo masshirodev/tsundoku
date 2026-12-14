@@ -159,6 +159,11 @@ the address's hash instead of pushing it ([`SETTINGS.md`](SETTINGS.md),
   to that series when it is the entry behind (the TO LINK count asked again
   first, since a popstate reruns the series' load and not the layout's), and
   otherwise opens it in the review's place.
+- **The edit page** (`series/[id]/edit`): its ← and CANCEL are back links, and
+  with changes not saved every way out asks first (`beforeNavigate`,
+  [`SERIES.md`](SERIES.md), "The edit page"). SAVE goes one step back when the
+  entry behind is the series, and otherwise opens the series in the page's place,
+  so back never lands on a page already saved.
 - **The series outline's ←** (`SeriesOutline.svelte`, drawn by the root
   layout while a series' load is on its way) says LIBRARY, and does what the
   series' own ← would, from wherever history is. On a tap or a link the

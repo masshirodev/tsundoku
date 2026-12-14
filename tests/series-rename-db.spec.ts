@@ -26,14 +26,16 @@ process.env.COVER_DIR = join(scratch, 'covers');
  */
 const { getDb } = await import('$lib/server/db');
 const { runImport } = await import('$lib/server/import');
-const { renameSeries, undoRenameSeries, RenameError, seriesPage } =
-	await import('$lib/server/series');
+const { seriesPage } = await import('$lib/server/series');
+const { readFacts, saveSeries, undoSave } = await import('$lib/server/series-edit');
+const { openedWith } = await import('$lib/library/series-edit');
 const { groupIntoSeries } = await import('$lib/server/books');
 const { refreshCovers } = await import('$lib/server/covers');
 const { sampleEpub } = await import('$lib/server/pages/sample-epub');
 const { ASURA, WEEB, backup, cbz, comicInfo, writeMihonFolder } =
 	await import('./helpers/mihon-fixture');
 const { search } = await import('$lib/server/library');
+const { editUndo } = await import('../src/routes/series/[id]/posted-facts');
 const { libraryIndex } = await import('$lib/server/library-sources');
 const { resolveSeries } = await import('$lib/server/engine/worker');
 
@@ -57,6 +59,15 @@ const row = (id: number) =>
 		`SELECT title, alt_titles, hue, origin_key FROM series WHERE id = ?`,
 		id
 	);
+/** A new title, as the edit page saves one: its UNDO, or why there is none. */
+function renameSeries(id: number, to: string) {
+	const k = readFacts(id);
+	if (!k) return 'no series';
+	const s = saveSeries(id, { title: { was: openedWith(k, 'title'), to } }, true)!;
+	return s.kind === 'saved' ? s.undo : s.kind;
+}
+type Undo = Exclude<ReturnType<typeof renameSeries>, string>;
+const undoRename = (u: ReturnType<typeof renameSeries>) => undoSave(u as Undo, true)!;
 /** A title with a number in it, which a source's chapter names repeat. */
 const SQUAD = 'Squad 100';
 /** Another source's series, called what Drawing is called now. */
@@ -162,15 +173,14 @@ describe('a rename', () => {
 	});
 
 	it('refuses an empty name and a series that is not there', () => {
-		expect(() => renameSeries(lantern, '   ')).toThrow(RenameError);
-		expect(() => renameSeries(999_999, 'X')).toThrow(RenameError);
+		expect(renameSeries(lantern, '   ')).toBe('refused');
+		expect(saveSeries(999_999, {}, true)).toBeNull();
 		expect(row(lantern).title).toBe('The Lantern Books');
 	});
 
 	it('to the name it already has writes nothing', () => {
 		const before = row(lantern);
-		const facts = renameSeries(lantern, 'The Lantern Books');
-		expect(facts).toMatchObject({ title: 'The Lantern Books', name: 'The Lantern Books' });
+		expect(renameSeries(lantern, 'The Lantern Books')).toBe('same');
 		expect(row(lantern)).toEqual(before);
 	});
 });
@@ -276,27 +286,32 @@ describe('UNDO', () => {
 		const before = row(lantern);
 		const facts = renameSeries(lantern, 'Lantern, Renamed Twice');
 		expect(JSON.parse(row(lantern).alt_titles)).toEqual(['Lantern', 'The Lantern Books']);
-		undoRenameSeries(facts);
+		undoRename(facts);
 		expect(row(lantern)).toEqual(before);
 	});
 
 	it('refuses once a later rename has overtaken it, and leaves the later name', () => {
 		const first = renameSeries(lantern, 'First');
 		renameSeries(lantern, 'Second');
-		expect(() => undoRenameSeries(first)).toThrow('RENAMED AGAIN SINCE');
+		expect(undoRename(first)).toMatchObject({ back: [], not: ['title'] });
 		expect(row(lantern).title).toBe('Second');
 	});
 
-	it('refuses a blank name, and writes alternative titles only as a list of strings', () => {
+	it('refuses posted facts that name nothing, or other names that are not a list of names', () => {
+		const before = row(lantern);
 		const facts = renameSeries(lantern, 'Posted Back');
-		expect(() => undoRenameSeries({ ...facts, title: '   ' })).toThrow('A SERIES NEEDS A NAME');
-		expect(row(lantern).title).toBe('Posted Back');
-		undoRenameSeries({ ...facts, title: 'Second', altTitles: 'not json' });
-		expect(row(lantern).title).toBe('Second');
-		expect(JSON.parse(row(lantern).alt_titles)).toEqual([]);
-		const again = renameSeries(lantern, 'Posted Twice');
-		undoRenameSeries({ ...again, altTitles: JSON.stringify(['Kept', 7, null]) });
-		expect(JSON.parse(row(lantern).alt_titles)).toEqual(['Kept']);
+		const after = row(lantern);
+		const posted = (change: (u: Record<string, Record<string, unknown>>) => void) => {
+			const copy = JSON.parse(JSON.stringify(facts));
+			change(copy);
+			return editUndo(copy, lantern);
+		};
+		expect(posted((u) => ((u.told.title as { was: string }).was = '   '))).toBeNull();
+		expect(posted((u) => (u.names.was = 'not json'))).toBeNull();
+		expect(posted((u) => (u.names.was = ['Kept', 7, null]))).toBeNull();
+		expect(row(lantern)).toEqual(after);
+		undoRename(posted(() => {})!);
+		expect(row(lantern)).toEqual(before);
 	});
 });
 
@@ -409,7 +424,7 @@ describe('a renamed series is still found by the name it had', () => {
 		expect(found(SQUAD)).toEqual([{ id: sq, why: `ALSO ${SQUAD}` }]);
 		expect(found('My Squad')).toEqual([{ id: sq, why: 'ALSO My Squad' }]);
 		expect(libraryIndex(false).sameTitle(ELSEWHERE, 'My Squad')).toBe(String(WEEB));
-		undoRenameSeries(facts);
+		undoRename(facts);
 		expect(row(sq).title).toBe('My Squad');
 		expect(JSON.parse(row(sq).alt_titles)).toEqual([SQUAD]);
 		expect(found('My Squad')).toEqual([{ id: sq, why: 'TITLE' }]);
@@ -429,10 +444,7 @@ describe('a renamed series is still found by the name it had', () => {
 	it('UNDO puts the old name back exactly as it was stored, spaces included', () => {
 		db.prepare(`UPDATE series SET title = ? WHERE id = ?`).run('  Spaced  Name ', lantern);
 		const facts = renameSeries(lantern, 'Tidy');
-		undoRenameSeries(facts);
+		undoRename(facts);
 		expect(row(lantern).title).toBe('  Spaced  Name ');
-		expect(() => undoRenameSeries({ ...renameSeries(lantern, 'X'), title: ' \t ' })).toThrow(
-			'A SERIES NEEDS A NAME'
-		);
 	});
 });

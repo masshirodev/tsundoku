@@ -3,6 +3,8 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from './fspath.ts';
 import { snapshotBeforeMigration } from './backup.ts';
 import { isSourceSeriesKey, scopeOf } from './tombstones.ts';
+import { folderTitleMatches } from '../import/mihon-plan.ts';
+import { unmarked } from '../library/series-edit.ts';
 
 /**
  * The library database. One file, one connection per process.
@@ -2227,7 +2229,10 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 		kept_at INTEGER NOT NULL,
 		PRIMARY KEY (source_id, what)
 	);
-	`
+	`,
+
+	// Migration 92: whose each of a series' facts is (`keepWhoseFacts`, below).
+	(conn) => keepWhoseFacts(conn)
 ];
 
 /**
@@ -2623,6 +2628,99 @@ function widenDeviceKinds(conn: Database.Database): void {
 	const ok = conn.pragma('integrity_check', { simple: true });
 	if (ok !== 'ok')
 		throw new Error(`migration 59: integrity check after widening devices.kind: ${ok}`);
+}
+
+/** What a series' facts say of themselves (doc/SERIES.md, "How a fact is kept"). */
+const WHOSE_COLUMNS = {
+	source_title: 'TEXT',
+	source_description: 'TEXT',
+	source_status: 'TEXT',
+	title_set_at: 'INTEGER',
+	names_set_at: 'INTEGER',
+	description_set_at: 'INTEGER',
+	status_set_at: 'INTEGER',
+	seen_title: 'TEXT',
+	seen_description: 'TEXT',
+	seen_status: 'TEXT',
+	names_old: `TEXT NOT NULL DEFAULT '[]'`,
+	names_removed: `TEXT NOT NULL DEFAULT '[]'`,
+	backup_said: 'TEXT'
+} as const;
+
+/**
+ * Migration 92: what the source says of a title, a synopsis and a status beside
+ * what was set here. The shown values stay in their columns. A library that
+ * already renamed series has only their other names to say so: the first is the
+ * title a series came with. A merged show's title, and one a fold carried over
+ * from a folder's series, may have been changed with no name left behind, so
+ * one that is neither the season's nor its folder's is set here, and what the
+ * source says of it waits for the source's next answer. The columns are only
+ * added, and the rows only marked, where they aren't there yet: a library that
+ * climbs again keeps what it holds.
+ */
+function keepWhoseFacts(conn: Database.Database): void {
+	const has = new Set(
+		(conn.prepare(`SELECT name FROM pragma_table_info('series')`).all() as { name: string }[]).map(
+			(c) => c.name
+		)
+	);
+	const first = !has.has('title_set_at');
+	for (const [name, type] of Object.entries(WHOSE_COLUMNS))
+		if (!has.has(name)) conn.exec(`ALTER TABLE series ADD COLUMN ${name} ${type}`);
+	if (first) markUnmarked(conn);
+}
+
+/**
+ * Marks the series of a library written before migration 92: the ladder's own,
+ * and a library file's (`schema` is where its rows were read into,
+ * library-file/swap.ts). A series that carries any mark is left alone.
+ */
+export function markUnmarked(conn: Database.Database, schema: 'main' | 'opened' = 'main'): void {
+	const rows = conn
+		.prepare(
+			`SELECT s.id, s.title, s.alt_titles AS alts,
+				(SELECT f.source_title FROM ${schema}.series_season_facts f
+					WHERE f.series_id = s.id ORDER BY f.season LIMIT 1) AS season,
+				(SELECT COUNT(*) FROM ${schema}.series_season_facts f
+					WHERE f.series_id = s.id AND f.source_title != '') AS seasons,
+				(SELECT json_group_array(k.origin_key) FROM ${schema}.series_former_keys k
+					WHERE k.series_id = s.id AND k.origin_key LIKE 'mihon-dir:%') AS folders
+			FROM ${schema}.series s
+			WHERE s.title_set_at IS NULL AND s.names_set_at IS NULL AND s.names_old = '[]'
+				AND s.names_removed = '[]' AND s.title != ''`
+		)
+		.all() as {
+		id: number;
+		title: string;
+		alts: string;
+		season: string | null;
+		/** Those a grouping wrote: a season that only moved has no title. */
+		seasons: number;
+		folders: string;
+	}[];
+	const put = conn.prepare(
+		`UPDATE ${schema}.series SET title_set_at = ?, source_title = ?, seen_title = ?, names_old = ? WHERE id = ?`
+	);
+	for (const r of rows) {
+		let names: string[] = [];
+		try {
+			const v = JSON.parse(r.alts) as unknown;
+			if (Array.isArray(v)) names = v.filter((n): n is string => typeof n === 'string');
+		} catch {
+			// Not a list: no other name.
+		}
+		const folders = (JSON.parse(r.folders) as string[]).map((k) => k.slice(k.indexOf('/') + 1));
+		const k = unmarked(
+			r.title,
+			names,
+			(came) =>
+				(!!r.season && r.season !== came) ||
+				(folders.length > 0 && !folders.some((dir) => folderTitleMatches(dir, came))),
+			r.seasons > 1
+		);
+		if (k.set.title === null && k.old.length === 0) continue;
+		put.run(k.set.title, k.source.title, k.seen.title, JSON.stringify(k.old), r.id);
+	}
 }
 
 function migrate(conn: Database.Database, path: string): void {

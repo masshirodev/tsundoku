@@ -56,9 +56,15 @@ export type SourceChapter = {
 /**
  * Every name a series goes by: its title, then its alternative titles
  * (`alt_titles`, a JSON list of strings; a rename keeps the old name
- * there). Anything that is not such a list is no names.
+ * there), then the title its source gives it (`source_title`), which matching
+ * keeps even when the reader took it off the list (doc/SERIES.md). Anything
+ * that is not such a list is no names.
  */
-export function namesOf(title: string, altTitles: string | null | undefined): string[] {
+export function namesOf(
+	title: string,
+	altTitles: string | null | undefined,
+	sourceTitle?: string | null
+): string[] {
 	let alts: unknown;
 	try {
 		alts = JSON.parse(altTitles || '[]');
@@ -66,7 +72,7 @@ export function namesOf(title: string, altTitles: string | null | undefined): st
 		alts = [];
 	}
 	const rest = Array.isArray(alts) ? alts.filter((t): t is string => typeof t === 'string') : [];
-	return [...new Set([title, ...rest].filter((t) => t.trim() !== ''))];
+	return [...new Set([title, ...rest, sourceTitle ?? ''].filter((t) => t.trim() !== ''))];
 }
 
 /**

@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { posix } from '../fspath.ts';
+import { dirname, join, posix } from '../fspath.ts';
 import { fileIn, isUnder, widenTo } from '../paths.ts';
 import { isSeasonFolder, seasonFolders, seriesHolding } from '../season-facts.ts';
 import { getDb } from '../db.ts';
@@ -10,6 +10,8 @@ import { adoptFolder, adoptFormer, adoptNamed, folderSourceId, type Dropped } fr
 import { hideIfAddedHidden, sourceFlags } from '../engine/source-flags.ts';
 import { sourceKindOfKey } from '../engine/source-kind.ts';
 import { buriedTest, lift, scopeOf } from '../tombstones.ts';
+import { TSUNDOKU_DEVICE } from '../engine/device.ts';
+import { backupSays } from '../series-edit.ts';
 
 /**
  * The one writer every importer uses (doc/IMPORT-MIHON.md, doc/IMPORT-HENTOID.md):
@@ -21,9 +23,13 @@ import { buriedTest, lift, scopeOf } from '../tombstones.ts';
  *   where it now is, and no second copy is made.
  * - An entry is found by its source URL (or its file, when it has none).
  * - What the source owns is refreshed: files, sizes, pages, availability.
- *   Read state only moves forward. What the reader edits -- title, rating,
+ *   Read state only moves forward. What the reader edits -- rating,
  *   favourite, hidden, shelves, tags, kind, direction -- is set once, when
  *   the series is created, and never again.
+ * - A title, a synopsis and a status are the source's until they are set here
+ *   (doc/SERIES.md, "Who speaks for the source"). Of the plans written here only
+ *   another app's backup speaks: a file tsundoku wrote carries our own words
+ *   back, so it names a series it makes and fills what is empty, and no more.
  */
 
 export function ensureRoot(
@@ -88,6 +94,17 @@ function setPages(db: Database.Database, entryId: number, e: PlannedEntry): void
 	const add = db.prepare(`INSERT INTO entry_pages (entry_id, position, file) VALUES (?, ?, ?)`);
 	e.pages.forEach((file, i) => add.run(entryId, i, file));
 }
+
+/**
+ * Whether a run's plan is a series of another app's backup: the folder the run
+ * reads (`deviceRoot`) is the library's `Mihon/`, or the one an imported file
+ * stands for, and never tsundoku's own device, whose backup names each series by
+ * what its folder is called.
+ */
+const fromBackup = (s: PlannedSeries, deviceRoot: string | undefined): boolean =>
+	deviceRoot !== undefined &&
+	/^mihon:\d+:/.test(s.originKey) &&
+	!dirname(deviceRoot).endsWith(join('devices', TSUNDOKU_DEVICE));
 
 export type WriteResult = {
 	created: boolean;
@@ -301,8 +318,9 @@ export function writeSeries(
 				db.prepare(
 					`UPDATE series SET
 						path = CASE WHEN ? != '' THEN ? ELSE path END,
-						status = CASE WHEN status = '' THEN ? ELSE status END,
-						description = CASE WHEN description = '' THEN ? ELSE description END,
+						status = CASE WHEN status = '' AND status_set_at IS NULL THEN ? ELSE status END,
+						description = CASE WHEN description = '' AND description_set_at IS NULL THEN ?
+							ELSE description END,
 						cover_url = CASE WHEN ? != '' THEN ? ELSE cover_url END
 					WHERE id = ?`
 				).run(path, path, s.status, s.description, s.coverUrl ?? '', s.coverUrl ?? '', seriesId);
@@ -355,6 +373,8 @@ export function writeSeries(
 						`INSERT OR IGNORE INTO collection_series (collection_id, series_id) VALUES (?, ?)`
 					).run(ensureShelf(db, shelf), seriesId);
 			}
+
+			if (fromBackup(s, opts.deviceRoot)) backupSays(seriesId, s.originKey, s, opts.now, db);
 
 			const seriesPath = (
 				db.prepare(`SELECT path FROM series WHERE id = ?`).get(seriesId) as { path: string }

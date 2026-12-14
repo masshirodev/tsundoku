@@ -813,7 +813,11 @@ rename in tsundoku moves nothing. A second novel of the same title gets
   series ADD made, each entry found by its path, as Mihon's backup folds a
   download folder. A chapter the manifest names and the book doesn't hold
   stays NOT DOWNLOADED. Should the database ever lose the series, the book
-  alone brings it back, every chapter included.
+  alone brings it back, every chapter included. The title, synopsis and status
+  in it are **ours, not the plugin's**, whatever was set here included: read
+  back, they name a series the book makes and fill what is empty, and never
+  count as what the source says ([`SERIES.md`](SERIES.md), "Who speaks for the
+  source").
 - **Not stub documents.** A stub per chapter not downloaded, in the book's
   contents, doesn't hold: an entry's text runs up to the next entry of its
   file (`entryDocs`), so a stub between two downloaded chapters would read as

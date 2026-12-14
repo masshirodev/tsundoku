@@ -16,6 +16,11 @@ type Msg = import('./helpers/protobuf-writer').Msg;
 const { writeHentoidFolder } = await import('./helpers/hentoid-fixture');
 const { groupIntoSeries } = await import('$lib/server/books');
 const { markEntries } = await import('$lib/server/series');
+const { readFacts, saveSeries } = await import('$lib/server/series-edit');
+const { openedWith } = await import('$lib/library/series-edit');
+/** A new title, as the edit page saves one. */
+const renameSeries = (id: number, to: string) =>
+	saveSeries(id, { title: { was: openedWith(readFacts(id)!, 'title'), to } }, true);
 const { closeDeadJobs } = await import('$lib/server/import/write');
 const { currentScan, dismissScan } = await import('$lib/server/library');
 
@@ -760,8 +765,7 @@ describe('a novel’s R→L survives a backup’s fold', () => {
 			db()
 				.prepare(`UPDATE series SET kind = 'novel', text_direction = ? WHERE id = ?`)
 				.run(folderDirection(name), id);
-			if (name !== 'Novel Kept' && name !== 'Novel Chosen')
-				db().prepare(`UPDATE series SET title = ? WHERE id = ?`).run(`My ${name}`, id);
+			if (name !== 'Novel Kept' && name !== 'Novel Chosen') renameSeries(id!, `My ${name}`);
 			// The old importer's second series under the URL key, on the same files.
 			const other = Number(
 				db()

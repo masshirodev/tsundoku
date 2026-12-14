@@ -10,6 +10,11 @@ process.env.DATABASE_PATH = ':memory:';
 
 const { getDb } = await import('$lib/server/db');
 const { runImport } = await import('$lib/server/import');
+const { readFacts, saveSeries } = await import('$lib/server/series-edit');
+const { openedWith } = await import('$lib/library/series-edit');
+/** A new title, as the edit page saves one. */
+const renameSeries = (id: number, to: string) =>
+	saveSeries(id, { title: { was: openedWith(readFacts(id)!, 'title'), to } }, true);
 const { ASURA, backup, cbz, comicInfo, writeMihonFolder } = await import('./helpers/mihon-fixture');
 
 /**
@@ -210,9 +215,8 @@ describe('a renamed folder series this device’s backup names', () => {
 		expect(renamed).toBeTruthy();
 
 		// What the user did with it while it was the only one.
-		db.prepare(
-			`UPDATE series SET title = 'My Own Name', kind = 'manhwa', direction = 'rtl' WHERE id = ?`
-		).run(renamed);
+		renameSeries(renamed, 'My Own Name');
+		db.prepare(`UPDATE series SET kind = 'manhwa', direction = 'rtl' WHERE id = ?`).run(renamed);
 		db.prepare(`UPDATE entries SET read_at = ? WHERE series_id = ?`).run(at + 1_000, renamed);
 
 		// The old importer made a second series under the URL key, on the same files.

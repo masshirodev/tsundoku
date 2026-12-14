@@ -7,6 +7,7 @@ import { pairKey } from '../../library/dupes.ts';
 import { reconcileDuplicates } from '../duplicates.ts';
 import { scopeOf } from '../tombstones.ts';
 import { HIDDEN_SQL } from '../visibility.ts';
+import { markUnmarked } from '../db.ts';
 import { factsOf, matcher } from './facts.ts';
 import { goesIn } from './rule.ts';
 import { insertFrom } from './tables.ts';
@@ -305,11 +306,19 @@ function clearFor(db: Database.Database, plan: Plan): void {
 
 // ---- the write -------------------------------------------------------------------------
 
-/** Empty here, so the file fills it. What a reader answers or edits is never in these. */
+/**
+ * Empty here, so the file fills it. What a reader answers or edits is never
+ * filled: a synopsis emptied here, or a status, is one (`setHere`), and stays as
+ * it was set. One that is filled brings whose it is in the file with it, so a
+ * source's next answer doesn't take a reader's words for its own.
+ */
 const FILLS = {
 	series: ['status', 'description', 'source_url', 'cover_url', 'source'],
 	entries: ['title', 'scanlator', 'volume', 'language', 'duration_s', 'thumb_url', 'ranobe_unit']
 } as const;
+
+/** The filled ones that say whose they are. */
+const WHOSE = ['description', 'status'] as const;
 
 /** A link and the answer that there is none: whichever this library has, it keeps. */
 const INSTEAD: Record<string, string> = {
@@ -333,6 +342,8 @@ export function takeIn(
 	// `series.cover_entry` and `entries.edition_of` point ahead: asked at the end.
 	db.pragma('defer_foreign_keys = ON');
 	if (plan.how.replace) clearFor(db, plan);
+	// A file saved before whose each fact is was kept says it of none: its renames are read as ours were.
+	markUnmarked(db, 'opened');
 
 	const entryOf = (col: string) => `(SELECT m.id FROM temp.map_entry m WHERE m.was = ${col})`;
 	// What is a group's own goes to none of the series its books are here.
@@ -404,10 +415,19 @@ export function takeIn(
 		['entries', 'map_entry']
 	] as const) {
 		const own = table === 'series' ? ' AND m.own = 1' : '';
-		const empty = (c: string) => `COALESCE(h.${c}, '') = ''`;
+		const whose = table === 'series' ? WHOSE : [];
+		const setHere = (c: string) =>
+			(whose as readonly string[]).includes(c) ? ` AND h.${c}_set_at IS NULL` : '';
+		const empty = (c: string) => `(COALESCE(h.${c}, '') = ''${setHere(c)})`;
+		const marks = whose.flatMap((c) =>
+			[`${c}_set_at`, `source_${c}`, `seen_${c}`].map(
+				(m) => `${m} = CASE WHEN ${empty(c)} THEN f.${m} ELSE h.${m} END`
+			)
+		);
 		run(
 			`UPDATE main.${table} AS h SET ${FILLS[table]
 				.map((c) => `${c} = CASE WHEN ${empty(c)} THEN COALESCE(f.${c}, h.${c}) ELSE h.${c} END`)
+				.concat(marks)
 				.join(', ')}
 			FROM (SELECT m.id AS at, t.* FROM opened.${table} t JOIN temp.${map} m ON m.was = t.id WHERE m.made = 0${own}) f
 			WHERE h.id = f.at AND (${FILLS[table].map((c) => `(${empty(c)} AND COALESCE(f.${c}, '') != '')`).join(' OR ')})`

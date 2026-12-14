@@ -9,17 +9,13 @@ import { expect, test } from './fixtures';
 import { DETAILS_FOLDS } from './helpers/details-folds';
 
 /**
- * RENAME on the series screen's FILE row (doc/SERIES.md, "RENAME"), on
- * a real case: a novel grouped from thirteen EPUBs, whose FILE row
- * read `13 EPUB · 6.8 MB` a word a line beside UNGROUP, HIDE and DELETE, and
- * whose name could not be changed. The row is measured at 390 and at the
- * 440 panel, then the series is renamed, reloaded, UNDOne, refused an empty
- * name, and refused an UNDO a second tab's rename has overtaken. A rename
- * writes the database, so the file runs once (a `-flow`, tablet-portrait), on
- * a seeded database of its own, against its own preview on a port the OS
- * hands out. The grouped series is written as rows, the shape the GROUP
- * sheet leaves (books-flow walks that sheet); the scan, REFRESH and import
- * keeping a renamed name are tests/series-rename-db.spec.ts'.
+ * The FILE row on a real case (doc/SERIES.md, "FILE"): a novel grouped from
+ * thirteen EPUBs, whose row read `13 EPUB · 6.8 MB` a word a line beside
+ * UNGROUP, HIDE and DELETE. It is measured at 390 and at the 440 panel, on a
+ * seeded database of its own, against its own preview on a port the OS hands
+ * out. The grouped series is written as rows, the shape the GROUP sheet leaves
+ * (books-flow walks that sheet). RENAME, which this row had, is the edit page's
+ * title: tests/series-edit-flow.e2e.ts.
  */
 test.describe.configure({ mode: 'serial' });
 
@@ -123,7 +119,7 @@ test.beforeAll(async () => {
 			await new Promise((r) => setTimeout(r, 500));
 		}
 	}
-	throw new Error('the rename preview never answered');
+	throw new Error('the preview never answered');
 });
 
 test.afterAll(() => {
@@ -152,16 +148,6 @@ async function openDetails(page: Page) {
 }
 
 const fileRow = (page: Page) => page.locator('.file-row');
-const heading = (page: Page) => page.locator('.panel h1');
-
-async function rename(page: Page, name: string) {
-	await fileRow(page).getByRole('button', { name: 'RENAME' }).click();
-	const field = page.getByLabel("The series' name");
-	await expect(field).toBeFocused();
-	await field.fill(name);
-	await page.locator('[data-row="rename"]').getByRole('button', { name: 'DONE' }).click();
-}
-
 for (const at of [
 	{ width: 390, height: 844, row: 390 },
 	{ width: 1280, height: 800, row: 440 }
@@ -178,7 +164,7 @@ for (const at of [
 		const cells = await row
 			.locator('.cells .edit')
 			.evaluateAll((ns) => ns.map((n) => [n.textContent?.trim(), n.getBoundingClientRect().width]));
-		expect(cells.map((c) => c[0])).toEqual(['RENAME', 'UNGROUP', 'HIDE', 'DELETE']);
+		expect(cells.map((c) => c[0])).toEqual(['UNGROUP', 'HIDE', 'DELETE']);
 		expect(box.width).toBeGreaterThanOrEqual(at.row - 1);
 		expect(box.width).toBeLessThanOrEqual(at.row);
 		// Wider than its cells, and one line, not a word a line.
@@ -189,80 +175,3 @@ for (const at of [
 		expect(lines).toBeLessThan(1.8);
 	});
 }
-
-test('RENAME names the series in place, says so with UNDO, and UNDO puts the old name back', async ({
-	page
-}) => {
-	await page.goto(`${BASE}/series/${id}`);
-	await expect(heading(page)).toHaveText(TITLE);
-	// CANCEL leaves it as it was.
-	await fileRow(page).getByRole('button', { name: 'RENAME' }).click();
-	await page.getByLabel("The series' name").fill('Not This');
-	await page.locator('[data-row="rename"]').getByRole('button', { name: 'CANCEL' }).click();
-	await expect(page.locator('[data-row="rename"]')).toHaveCount(0);
-	await expect(heading(page)).toHaveText(TITLE);
-
-	await rename(page, '  The Lantern   Keeper Chronicles ');
-	await expect(page.getByText('RENAMED · THE LANTERN KEEPER CHRONICLES')).toBeVisible();
-	await expect(page.getByText(`WAS ${TITLE.toUpperCase()}`)).toBeVisible();
-	// The field closes on the answer, and the screen reads the new name.
-	await expect(page.locator('[data-row="rename"]')).toHaveCount(0);
-	await expect(heading(page)).toHaveText('The Lantern Keeper Chronicles');
-
-	await page.getByRole('button', { name: 'UNDO' }).click();
-	await expect(heading(page)).toHaveText(TITLE);
-	await expect(page.getByText(/^RENAMED · /)).toHaveCount(0);
-	await page.reload();
-	await expect(heading(page)).toHaveText(TITLE);
-});
-
-test('a rename holds through a reload, and the library knows it by its new name', async ({
-	page
-}) => {
-	await page.goto(`${BASE}/series/${id}`);
-	await rename(page, 'Lantern Keeper: Complete');
-	await expect(heading(page)).toHaveText('Lantern Keeper: Complete');
-	await page.reload();
-	await expect(heading(page)).toHaveText('Lantern Keeper: Complete');
-	// The band was the answer to the rename, not a state: a reload leaves it.
-	await expect(page.getByText(/^RENAMED · /)).toHaveCount(0);
-	await page.goto(`${BASE}/?sort=title`);
-	await expect(page.locator('.grid .tile', { hasText: 'Lantern Keeper: Complete' })).toHaveCount(1);
-	// Its colour was picked from the name it came with, and stays.
-	const db = new Database(dbPath, { readonly: true });
-	try {
-		expect(db.prepare(`SELECT hue, alt_titles FROM series WHERE id = ?`).get(id)).toEqual({
-			hue: 40,
-			alt_titles: JSON.stringify([TITLE])
-		});
-	} finally {
-		db.close();
-	}
-});
-
-test('an empty name is refused and changes nothing', async ({ page }) => {
-	await page.goto(`${BASE}/series/${id}`);
-	await rename(page, '   ');
-	await expect(page.getByText('A SERIES NEEDS A NAME')).toBeVisible();
-	await expect(page.getByText('NOTHING CHANGED')).toBeVisible();
-	await expect(heading(page)).toHaveText('Lantern Keeper: Complete');
-});
-
-test('an UNDO that a later rename has overtaken is refused, and the later name stays', async ({
-	page,
-	context
-}) => {
-	await page.goto(`${BASE}/series/${id}`);
-	await rename(page, 'Lantern Keeper (2nd)');
-	await expect(page.getByText('RENAMED · LANTERN KEEPER (2ND)')).toBeVisible();
-	const other = await context.newPage();
-	await other.goto(`${BASE}/series/${id}`);
-	await rename(other, 'Lantern Keeper (3rd)');
-	await expect(heading(other)).toHaveText('Lantern Keeper (3rd)');
-	await other.close();
-
-	await page.getByRole('button', { name: 'UNDO' }).click();
-	await expect(page.getByText('RENAMED AGAIN SINCE')).toBeVisible();
-	await page.reload();
-	await expect(heading(page)).toHaveText('Lantern Keeper (3rd)');
-});

@@ -14,6 +14,8 @@ import sharp from 'sharp';
 process.env.DATABASE_PATH = ':memory:';
 
 const { getDb } = await import('$lib/server/db');
+const { readFacts, saveSeries } = await import('$lib/server/series-edit');
+const { openedWith } = await import('$lib/library/series-edit');
 const { runImport } = await import('$lib/server/import');
 const { pickedSources } = await import('$lib/server/import/folder');
 const { choosePicked, pickedRecord, recordPickedScan, removePicked } =
@@ -308,6 +310,47 @@ describe('REMOVE, and the folder chosen again', () => {
 		expect(facts(back.id)).toEqual(before);
 		// The memory is spent once it is used.
 		expect(db().prepare(`SELECT COUNT(*) AS n FROM remembered_series`).get()).toEqual({ n: 0 });
+	});
+
+	it('brings back what was set here, whose it was with it, from an old memory too', async () => {
+		const id = seriesOf(key)!.id;
+		const k = readFacts(id)!;
+		saveSeries(
+			id,
+			{
+				title: { was: { value: k.title, set: null }, to: 'My Comet' },
+				names: { was: { names: [], set: null }, add: ['Comet'], remove: [] },
+				description: { was: openedWith(k, 'description'), to: 'Mine.' },
+				status: { was: { value: k.status, set: null }, to: 'hiatus' }
+			},
+			true,
+			7
+		);
+		const before = readFacts(id)!;
+		removePicked(db(), { takeOut: true }, 8);
+		choosePicked(db(), { name: 'Shelf', root, way: 'kept' }, 9);
+		await scan(root, 'Shelf');
+		expect(readFacts(seriesOf(key)!.id)).toEqual(before);
+		// And stays so through the next scan, which finds the series by its key.
+		await scan(root, 'Shelf');
+		expect(readFacts(seriesOf(key)!.id)).toEqual(before);
+
+		// One kept before whose each fact is was: the title was all it had.
+		removePicked(db(), { takeOut: true }, 10);
+		const row = db().prepare(`SELECT state FROM remembered_series`).get() as { state: string };
+		const state = JSON.parse(row.state) as { facts?: unknown };
+		delete state.facts;
+		db().prepare(`UPDATE remembered_series SET state = ?`).run(JSON.stringify(state));
+		choosePicked(db(), { name: 'Shelf', root, way: 'kept' }, 11);
+		await scan(root, 'Shelf');
+		expect(readFacts(seriesOf(key)!.id)).toMatchObject({
+			title: 'My Comet',
+			names: ['Quiet Comet'],
+			description: '',
+			set: { title: 0, description: null },
+			source: { title: 'Quiet Comet' }
+		});
+		removePicked(db(), { takeOut: false }, 12);
 	});
 
 	it('another folder, with no remembered keys, brings nothing back', async () => {

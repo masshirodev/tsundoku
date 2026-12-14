@@ -5,6 +5,7 @@
 	import { entryIsArriving, goBackTo } from '$lib/back';
 	import NavLine from '$lib/components/waiting/NavLine.svelte';
 	import { kindFacts } from '$lib/library/kinds';
+	import { m } from '$lib/paraglide/messages';
 	import type { SeriesPage } from '$lib/library/series';
 	import type { Kind } from '$lib/library/types';
 	import type { SeriesPreview } from '$lib/waiting.svelte';
@@ -96,6 +97,12 @@
 			<span class="back-label">LIBRARY</span>
 		</a>
 		<div class="mid"></div>
+		<!-- EDIT, where the series' bar has it: its page needs only the id. -->
+		<a
+			class="cell edit-cell"
+			href={resolve('/series/[id]/edit', { id: String(series.id) })}
+			aria-label={m.edit_open()}>{m.edit_word()}</a
+		>
 		<!-- The TV's MORE, drawn dim until the series is known (TV-Series' outline). -->
 		<span class="cell more-cell" aria-hidden="true">MORE</span>
 		<NavLine force />
@@ -150,6 +157,11 @@
 	.mid {
 		flex: 1;
 	}
+	.edit-cell {
+		border-right: 0;
+		border-left: var(--hairline);
+		white-space: nowrap;
+	}
 	.body {
 		display: flex;
 		flex-direction: column;
@@ -189,6 +201,9 @@
 		flex-shrink: 0;
 	}
 	@media (max-width: 599px) {
+		.edit-cell {
+			padding: 0 14px;
+		}
 		.row {
 			height: 52px;
 		}
@@ -216,6 +231,9 @@
 	@media (pointer: none) and (min-width: 900px) {
 		.bar {
 			margin-top: var(--safe-y);
+		}
+		.edit-cell {
+			display: none;
 		}
 		.more-cell {
 			display: flex;

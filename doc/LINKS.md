@@ -218,8 +218,10 @@ trackers are read.
 
 **Sure** means an exact title, after normalising case, accents, punctuation
 and curly quotes (`normaliseTitle`). Any of the candidate's titles (English,
-romaji, native, synonyms) can equal any of the series' own (title and
-`alt_titles`).
+romaji, native, synonyms) can equal any of the series' own (title,
+`alt_titles`, and the title its source gives it, `source_title`, even when the
+reader took that one off the list: [`SERIES.md`](SERIES.md), "How a fact is
+kept"; the review never draws it).
 
 - A novel never matches a comic, however equal the title.
 - **An anime never matches a manga, a manhwa or a novel, nor any of those an

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { resolve } from '$app/paths';
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
 	import SheetRow from '$lib/components/chrome/SheetRow.svelte';
 	import Cover from '$lib/components/content/Cover.svelte';
@@ -8,6 +9,7 @@
 	import TagChip from '$lib/components/controls/TagChip.svelte';
 	import { sheetMeta } from '$lib/library/labels';
 	import { coverSrc, seriesHref, readHref } from '$lib/library/links';
+	import { m } from '$lib/paraglide/messages';
 	import type { SeriesDetail, Shelf } from '$lib/library/types';
 	import type { HideFacts, LibraryCard, ShowFacts, WholeAnswer } from '$lib/library/works';
 	import type { SubmitFunction } from '@sveltejs/kit';
@@ -154,6 +156,12 @@
 			{/if}
 			<!-- eslint-disable svelte/no-navigation-without-resolve -- seriesHref() resolves -->
 			<a href={seriesHref(detail.id)}>SERIES</a>
+			<!-- EDIT's page (doc/SERIES.md, "The edit page"): never on a TV, which types nothing. -->
+			<a
+				class="edit-cell"
+				href={resolve('/series/[id]/edit', { id: String(detail.id) })}
+				aria-label={m.edit_open()}>{m.edit_word()}</a
+			>
 			<a href={seriesHref(detail.id, null, { edit: 'tags' })}>TAGS</a>
 			<!-- eslint-enable svelte/no-navigation-without-resolve -->
 			<!-- A Work is hidden or shown whole (doc/WORKS.md, "The one rule"): on a
@@ -273,6 +281,37 @@
 	}
 	.actions > a {
 		border-right: var(--hairline);
+	}
+	/* Five don't fit a phone's width (UNHIDE ALL 3): ▶ over two rows of two. */
+	@media (max-width: 599px) {
+		.actions {
+			flex-wrap: wrap;
+			height: auto;
+		}
+		.actions > a,
+		.actions > button,
+		.actions > form {
+			flex: 1 0 50%;
+			box-sizing: border-box;
+			min-height: 56px;
+		}
+		.actions > .primary {
+			flex-basis: 100%;
+		}
+		.actions > a:not(.primary),
+		.actions > form {
+			border-right: 0;
+			border-top: var(--hairline);
+		}
+		.actions > .edit-cell,
+		.actions > form {
+			border-left: var(--hairline);
+		}
+	}
+	@media (pointer: none) and (min-width: 900px) {
+		.actions > .edit-cell {
+			display: none;
+		}
 	}
 	.actions button:active:not(:disabled),
 	.actions > a:active {
