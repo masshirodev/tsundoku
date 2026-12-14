@@ -121,7 +121,7 @@ describe('the upload', () => {
 			new Uint8Array(10)
 		);
 		expect(r.state).toBe('more');
-		if (r.state === 'more') b.cancelUpload(r.token);
+		if (r.state === 'more') await b.cancelUpload(r.token);
 	});
 
 	it('refuses a piece that does not start where the last ended, and drops what it had', async () => {
@@ -147,7 +147,7 @@ describe('the upload', () => {
 		);
 		const token = first.state === 'more' ? first.token : '';
 		expect(readdirSync(area).some((n) => n.includes(token))).toBe(true);
-		b.cancelUpload(token);
+		await b.cancelUpload(token);
 		expect(readdirSync(area).some((n) => n.includes(token))).toBe(false);
 	});
 });
@@ -162,7 +162,12 @@ describe('a file that is not a backup it reads', () => {
 	it('is refused on the pick screen with what it was taken for, and nothing kept', async () => {
 		const series0 = (db().prepare(`SELECT COUNT(*) n FROM series`).get() as { n: number }).n;
 		const cases: [Uint8Array, string, RegExp, string][] = [
-			[new TextEncoder().encode('just some notes'), 'notes.txt', /NOT A MIHON BACKUP/, ''],
+			[
+				new TextEncoder().encode('just some notes'),
+				'notes.txt',
+				/NOT A LIBRARY FILE OR A BACKUP TSUNDOKU READS/,
+				''
+			],
 			[
 				new Uint8Array([0x50, 0x4b, 3, 4, 0, 0]),
 				'Notes.zip',
@@ -813,7 +818,7 @@ describe('what can happen while a file is being read', () => {
 		const before = rows();
 		const files = b.storedFiles().length;
 		const answer = last();
-		b.cancelUpload(token);
+		await b.cancelUpload(token);
 		expect(await answer).toMatchObject({ state: 'refused', id: null });
 		expect(rows()).toBe(before);
 		// The pieces kept before the last are gone too.

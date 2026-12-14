@@ -414,6 +414,47 @@ export async function runQueued(
 	return job;
 }
 
+/**
+ * Work that isn't a planned source's, as its own job and in the same turn: a
+ * library file opened, or its UNDO (library-file/open.ts). It waits as
+ * `runQueued` does. The job is finished by the work itself, in the transaction
+ * that changes the library; one it left open is closed here, as a run that brought nothing.
+ */
+export async function runTask<T>(
+	label: string,
+	work: (jobId: number, db: Database.Database) => Promise<T>,
+	opts: { covers?: boolean; waiting?: () => void } = {}
+): Promise<T> {
+	if (running || queuedScan) opts.waiting?.();
+	while (running) await running.catch(() => {});
+	runningScan = false;
+	const db = getDb();
+	closeDeadJobs(db);
+	const jobId = Number(
+		db
+			.prepare(`INSERT INTO scan_jobs (started_at, source_label, steps, step) VALUES (?, ?, 1, 1)`)
+			.run(Date.now(), label).lastInsertRowid
+	);
+	let out: T;
+	const job = (async (): Promise<ImportSummary> => {
+		try {
+			out = await work(jobId, db);
+			return { jobId, failedFiles: 0, sources: [] };
+		} finally {
+			db.prepare(
+				`UPDATE scan_jobs SET finished_at = ?, dismissed_at = ? WHERE id = ? AND finished_at IS NULL`
+			).run(Date.now(), Date.now(), jobId);
+			forgetSourceUse();
+		}
+	})().finally(() => {
+		running = null;
+	});
+	running = job;
+	if (opts.covers) afterImport(job);
+	await job;
+	return out!;
+}
+
 function afterImport(running: Promise<ImportSummary>): void {
 	// Covers follow the scan, in the background: the library is usable at once,
 	// and tiles gain their covers as they're made (doc/COVERS.md). Opt-in, so

@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * IMPORT A BACKUP's screens: the pick screen, a file's preview, progress
+	 * OPEN A FILE's screens: the pick screen, a file's preview, progress
 	 * and result, and the IMPORT LOG share one set of parts. They are the
 	 * design's classes, transcribed on the app's tokens (every colour is one)
 	 * and its hand-set lengths kept as literals, since the theme declares no
@@ -35,6 +35,9 @@
 		font: 500 14px var(--font-mono);
 	}
 	.imp :global(.bar-title .s) {
+		/* Without it a long file name widens the page itself on a phone, and the
+		   confirm bar's button is then drawn in one place and pressed in another. */
+		max-width: 100%;
 		font: 400 12px var(--font-mono);
 		color: var(--text-2);
 		white-space: nowrap;
@@ -301,6 +304,8 @@
 	.imp :global(.confirm) {
 		position: sticky;
 		bottom: 0;
+		/* Over the rows it is pinned in front of. */
+		z-index: 1;
 		flex-shrink: 0;
 		display: flex;
 		align-items: stretch;

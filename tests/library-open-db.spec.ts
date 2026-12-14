@@ -1,0 +1,761 @@
+/**
+ * OPEN A FILE into an empty library, and UNDO (doc/LIBRARY-FILE.md, "Opening"),
+ * through the upload, the run and the database: what comes in is what was
+ * filled, a run cut off anywhere changes nothing, and UNDO gives back every
+ * table it should and leaves the others.
+ */
+import Database from 'better-sqlite3';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Each case opens whole files, some of them three times.
+vi.setConfig({ testTimeout: 30_000 });
+
+const home = mkdtempSync(join(tmpdir(), 'library-open-db-'));
+process.env.TSUNDOKU_HOME = home;
+process.env.DATABASE_PATH = join(home, 'tsundoku.sqlite');
+
+const { climb, closeDb, getDb } = await import('$lib/server/db');
+const { highlightsArea, importArea } = await import('$lib/server/data-dirs');
+const { CHUNK_BYTES, importRow, receiveChunk } = await import('$lib/server/import/backup');
+const { openDatabases, undoPath } = await import('$lib/server/library-file/databases');
+const { forgetAll } = await import('$lib/server/library-file/kept');
+const { cutAt, openAgain, startOpen, tidyOpens, undoOpen, undoUntil, unlock, UNDO_MS } =
+	await import('$lib/server/library-file/open');
+const { pictureBytes, sampleLibrary, T0 } = await import('$lib/server/library-file/sample');
+const { infoOf, pointersIndexed, tablesOf } = await import('$lib/server/library-file/tables');
+const { saveLibrary } = await import('$lib/server/library-file/write');
+const { PUT_BACK } = await import('$lib/library-file/putback');
+const { TABLES } = await import('$lib/library-file/tables');
+import type { Table } from '$lib/library-file/tables';
+
+type Db = Database.Database;
+type Row = Record<string, unknown>;
+
+afterAll(() => {
+	closeDb();
+	rmSync(home, { recursive: true, force: true });
+});
+beforeEach(() => {
+	cutAt(null);
+	forgetAll();
+	closeDb();
+	for (const n of readdirSync(home)) rmSync(join(home, n), { recursive: true, force: true });
+	getDb();
+});
+
+const elsewhere = (): Db => {
+	const db = new Database(':memory:');
+	db.pragma('foreign_keys = ON');
+	climb(db);
+	return db;
+};
+
+/** A file of the sample library, saved as another install would. */
+async function sampleFile(
+	opts: { mode?: 'shown' | 'all'; hidden?: boolean; password?: string; pictures?: boolean } = {}
+): Promise<Uint8Array> {
+	const there = mkdtempSync(join(tmpdir(), 'library-open-there-'));
+	try {
+		const db = elsewhere();
+		sampleLibrary(db, { hidden: opts.hidden ?? true, area: there });
+		const stream = saveLibrary(db, {
+			mode: opts.mode ?? 'all',
+			pictures: opts.pictures ?? true,
+			password: opts.password,
+			rounds: 1_000,
+			area: highlightsArea({ HIGHLIGHTS_DIR: there }),
+			by: { app: '2.1', install: 'made-up', edition: 'web', savedAt: T0 }
+		});
+		return new Uint8Array(await new Response(stream).arrayBuffer());
+	} finally {
+		rmSync(there, { recursive: true, force: true });
+	}
+}
+
+async function upload(bytes: Uint8Array, name = 'tsundoku-made-up-2026-03-03.tsundoku') {
+	let token: string | null = null;
+	for (let offset = 0; ; offset += CHUNK_BYTES) {
+		const a = await receiveChunk(
+			{ token, name, size: bytes.length, offset, origin: 'desktop' },
+			bytes.subarray(offset, offset + CHUNK_BYTES)
+		);
+		if (a.state !== 'more') return a;
+		token = a.token;
+	}
+}
+async function taken(bytes: Uint8Array): Promise<number> {
+	const a = await upload(bytes);
+	if (a.state !== 'read') throw new Error(`not read: ${JSON.stringify(a)}`);
+	return a.id;
+}
+
+async function settled(id: number) {
+	for (let i = 0; i < 1_000; i++) {
+		const row = importRow(id)!;
+		if (row.state !== 'running' && row.state !== 'waiting') {
+			// The run lets go of its row just after it closes it.
+			await new Promise((r) => setTimeout(r, 5));
+			return row;
+		}
+		await new Promise((r) => setTimeout(r, 10));
+	}
+	throw new Error('the open did not settle');
+}
+async function opened(bytes: Uint8Array): Promise<number> {
+	const id = await taken(bytes);
+	expect(await startOpen(id)).toEqual({ started: true });
+	const row = await settled(id);
+	expect(row.outcome.file?.failure).toBeUndefined();
+	expect(row.state).toBe('done');
+	return id;
+}
+
+/** Every row of every table, by the table; what an open's own run writes left out when asked. */
+function everything(db: Db, skip: string[] = []): Record<string, Row[]> {
+	return Object.fromEntries(
+		tablesOf(db)
+			.filter((t) => !skip.includes(t))
+			.map((t) => {
+				const { names } = infoOf(db, t);
+				return [t, db.prepare(`SELECT * FROM ${t} ORDER BY ${names.join(', ')}`).all() as Row[]];
+			})
+	);
+}
+const OWN = ['imports', 'scan_jobs'];
+
+const filesUnder = (dir: string): string[] =>
+	existsSync(dir)
+		? readdirSync(dir, { recursive: true, withFileTypes: true })
+				.filter((d) => d.isFile())
+				.map((d) => join(d.parentPath, d.name).slice(dir.length + 1))
+				.sort()
+		: [];
+
+describe('a file opened into an empty library', () => {
+	it('is the library that was saved, row for row, by every column the file holds', async () => {
+		const bytes = await sampleFile();
+		const id = await opened(bytes);
+
+		// What the file says, filled into a database of its own by the reader alone.
+		const { fillLibrary } = await import('$lib/server/library-file/fill');
+		const { rootsUnder } = await import('$lib/server/library-file/roots');
+		const { libraryRoot } = await import('$lib/server/import');
+		const { openLibraryFile } = await import('$lib/library-file/read');
+		const { fromBlob } = await import('$lib/library-file/container');
+		const want = elsewhere();
+		await fillLibrary(want, await openLibraryFile(fromBlob(new Blob([bytes as BlobPart]))), {
+			rootFor: rootsUnder(libraryRoot())
+		});
+
+		let compared = 0;
+		for (const [name, t] of Object.entries(TABLES) as [string, Table][]) {
+			if (!('cols' in t) || name === 'settings') continue;
+			const cols = Object.keys(t.cols);
+			if (cols.length === 0) continue;
+			const read = (db: Db) =>
+				db
+					.prepare(`SELECT ${cols.join(', ')} FROM ${name}`)
+					.all()
+					.map((r) => JSON.stringify(r))
+					.sort();
+			expect(read(getDb()), name).toEqual(read(want));
+			compared += read(want).length;
+		}
+		expect(compared).toBeGreaterThan(80);
+		// And what points at what: each side's rows said by what they point at.
+		for (const sql of [
+			`SELECT s.title, e.label, x.at, x.kind FROM reading_events x JOIN series s ON s.id = x.series_id LEFT JOIN entries e ON e.id = x.entry_id`,
+			`SELECT s.title, c.name FROM collection_series x JOIN series s ON s.id = x.series_id JOIN collections c ON c.id = x.collection_id`,
+			`SELECT s.title, t.namespace, t.value FROM series_tags x JOIN series s ON s.id = x.series_id JOIN tags t ON t.id = x.tag_id`,
+			`SELECT e.label, t.value FROM entry_tags x JOIN entries e ON e.id = x.entry_id JOIN tags t ON t.id = x.tag_id`,
+			`SELECT w.name, s.title, x.position FROM work_series x JOIN works w ON w.id = x.work_id JOIN series s ON s.id = x.series_id`,
+			`SELECT s.title, e.label FROM series s JOIN entries e ON e.id = s.cover_entry`,
+			`SELECT e.label, o.label AS of FROM entries e JOIN entries o ON o.id = e.edition_of`,
+			`SELECT h.note, h.quote, s.title, e.label, h.state FROM highlights h LEFT JOIN series s ON s.id = h.series_id LEFT JOIN entries e ON e.id = h.entry_id`,
+			`SELECT s.title, r.path FROM series s JOIN roots r ON r.id = s.root_id`
+		]) {
+			const read = (db: Db) =>
+				db
+					.prepare(sql)
+					.all()
+					.map((r) => JSON.stringify(r))
+					.sort();
+			expect(read(want).length, sql).toBeGreaterThan(0);
+			expect(read(getDb()), sql).toEqual(read(want));
+		}
+		expect(getDb().pragma('foreign_key_check')).toEqual([]);
+
+		const row = importRow(id)!;
+		expect(row.stored).toBe('');
+		expect(row.seriesDone).toBe(row.seriesTotal);
+		// The copy for UNDO, and nothing else of the open.
+		expect(openDatabases().map((d) => `${d.what}-${d.id}`)).toEqual([`undo-${id}`]);
+		expect(readdirSync(importArea())).toEqual([`undo-${id}.sqlite`]);
+		expect(getDb().prepare(`SELECT finished_at IS NOT NULL AS done FROM scan_jobs`).all()).toEqual([
+			{ done: 1 }
+		]);
+	});
+
+	it('names each picture by its highlight’s new id, with the bytes it had', async () => {
+		// One was made here and deleted: its number is never given again.
+		getDb()
+			.prepare(
+				`INSERT INTO highlights (id, kind, series_title, series_kind, made_at) VALUES (50, 'quote', 'x', 'novel', 1)`
+			)
+			.run();
+		getDb().prepare(`DELETE FROM highlights`).run();
+		await opened(await sampleFile());
+		const rows = getDb()
+			.prepare(`SELECT id, copy_path, still_path, copy_bytes FROM highlights WHERE copy_path != ''`)
+			.all() as { id: number; copy_path: string; still_path: string; copy_bytes: number }[];
+		expect(rows.length).toBeGreaterThan(1);
+		const named = rows.flatMap((r) => [r.copy_path, r.still_path]).filter(Boolean);
+		expect(filesUnder(highlightsArea().root)).toEqual([...named].sort());
+		for (const r of rows) {
+			expect(r.id).toBeGreaterThan(50);
+			expect(r.copy_path).toMatch(new RegExp(`^(pages|clips)/${r.id}\\.`));
+			const got = readFileSync(join(highlightsArea().root, r.copy_path));
+			expect(got.length).toBe(r.copy_bytes);
+			expect(
+				Array.from({ length: 40 }, (_, seed) => pictureBytes(seed, got.length)).some((p) =>
+					got.equals(Buffer.from(p))
+				)
+			).toBe(true);
+		}
+	});
+
+	it('takes no id that was given here, or by an open undone since', async () => {
+		const top = () =>
+			getDb()
+				.prepare(
+					`SELECT (SELECT MAX(id) FROM series) AS s, (SELECT MAX(id) FROM entries) AS e,
+					(SELECT MIN(id) FROM series) AS fs, (SELECT MIN(id) FROM entries) AS fe`
+				)
+				.get() as { s: number; e: number; fs: number; fe: number };
+		const bytes = await sampleFile();
+		const first = await opened(bytes);
+		const one = top();
+		expect(await undoOpen(first)).toEqual({ undone: true });
+		await opened(bytes);
+		const two = top();
+		expect(two.fs).toBeGreaterThan(one.s);
+		expect(two.fe).toBeGreaterThan(one.e);
+	});
+
+	it('lifts what was deleted here, and only at its own source', async () => {
+		const bytes = await sampleFile();
+		const there = elsewhere();
+		sampleLibrary(there, { hidden: false });
+		const { key, url } = there
+			.prepare(
+				`SELECT s.origin_key AS key, e.source_url AS url FROM series s JOIN entries e ON e.series_id = s.id
+				WHERE s.origin_key LIKE 'mihon:%' AND e.source_url != '' LIMIT 1`
+			)
+			.get() as { key: string; url: string };
+		const bury = getDb().prepare(
+			`INSERT INTO tombstones (key, scope, deleted_at) VALUES (?, ?, 1)`
+		);
+		bury.run(key, '');
+		bury.run(url, key.split(':').slice(0, 2).join(':'));
+		bury.run(url, 'mihon:31337');
+		await opened(bytes);
+		expect(getDb().prepare(`SELECT key, scope FROM tombstones`).all()).toEqual([
+			{ key: url, scope: 'mihon:31337' }
+		]);
+	});
+
+	it('leaves the pictures in the file when asked', async () => {
+		const id = await taken(await sampleFile());
+		await startOpen(id, { pictures: false });
+		expect((await settled(id)).state).toBe('done');
+		expect(filesUnder(highlightsArea().root)).toEqual([]);
+		const n = getDb()
+			.prepare(`SELECT COUNT(*) AS n, SUM(copy_path != '') AS kept FROM highlights`)
+			.get();
+		expect(n).toMatchObject({ kept: 0 });
+	});
+
+	it('is opened once, however often it is pressed', async () => {
+		const id = await taken(await sampleFile());
+		const presses = await Promise.all([startOpen(id), startOpen(id)]);
+		expect(presses).toEqual([{ started: true }, { started: false, why: 'not-waiting' }]);
+		await settled(id);
+		expect(await startOpen(id)).toEqual({ started: false, why: 'not-waiting' });
+	});
+});
+
+describe('a locked file', () => {
+	it('says only its size until its password is right, and the password is kept nowhere', async () => {
+		const id = await taken(await sampleFile({ password: 'a made-up password' }));
+		const row = importRow(id)!;
+		expect(row).toMatchObject({ state: 'read', madeAt: null, seriesTotal: 0 });
+		expect(row.outcome).toEqual({ file: { locked: true } });
+		expect(await unlock(id, null)).toEqual({ ok: false, why: 'locked' });
+		expect(await unlock(id, 'another')).toEqual({ ok: false, why: 'wrong' });
+		expect(await startOpen(id)).toEqual({ started: false, why: 'locked' });
+		expect((await unlock(id, 'a made-up password')).ok).toBe(true);
+		expect((await unlock(id, null)).ok).toBe(true);
+		// As after a restart: asked again.
+		forgetAll();
+		expect(await unlock(id, null)).toEqual({ ok: false, why: 'locked' });
+		await unlock(id, 'a made-up password');
+		await startOpen(id);
+		expect((await settled(id)).state).toBe('done');
+		getDb().pragma('wal_checkpoint(TRUNCATE)');
+		for (const f of [process.env.DATABASE_PATH!, undoPath(id)])
+			expect(readFileSync(f).includes('a made-up password')).toBe(false);
+	});
+});
+
+describe('a process killed', () => {
+	/** Another process on the same data folder, which opens the file and kills itself at a step. */
+	function killedAt(id: number, step: string) {
+		const script = `
+			const { cutAt, startOpen, unlock } = await import('./src/lib/server/library-file/open.ts');
+			cutAt((at) => { if (at === ${JSON.stringify(step)}) { console.log('at ' + at); process.kill(process.pid, 'SIGKILL'); } });
+			await unlock(${id}, null);
+			await startOpen(${id});
+			await new Promise((r) => setTimeout(r, 20_000));`;
+		return spawnSync(
+			process.execPath,
+			['--experimental-strip-types', '--input-type=module', '-e', script],
+			{ encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1' } }
+		);
+	}
+
+	it.each(['filled', 'committing'])(
+		'at “%s” leaves the library as it was',
+		async (step) => {
+			const first = await opened(await sampleFile());
+			expect(await undoOpen(first)).toEqual({ undone: true });
+			const again = await opened(await sampleFile({ hidden: false }));
+			// An empty library with an open before it, whose copy must outlive the crash.
+			getDb().exec(`DELETE FROM series; DELETE FROM highlights;`);
+			rmSync(highlightsArea().root, { recursive: true, force: true });
+			const id = await taken(await sampleFile());
+			const before = everything(getDb(), OWN);
+			closeDb();
+
+			const died = killedAt(id, step);
+			expect(died.signal, died.stderr).toBe('SIGKILL');
+			expect(died.stdout).toContain(`at ${step}`);
+			// It had really begun.
+			expect(existsSync(join(importArea(), `open-${id}.sqlite`))).toBe(true);
+			expect(existsSync(undoPath(id))).toBe(true);
+
+			tidyOpens();
+			expect(importRow(id)!.state).toBe('failed');
+			expect(importRow(id)!.outcome.file?.progress?.all[1]).toBeGreaterThan(0);
+			expect(everything(getDb(), OWN)).toEqual(before);
+			expect(openDatabases().map((d) => `${d.what}-${d.id}`)).toEqual([`undo-${again}`]);
+			expect(filesUnder(highlightsArea().root)).toEqual([]);
+			expect(openAgain(id)).not.toBeNull();
+		},
+		60_000
+	);
+});
+
+describe('cut off', () => {
+	/** The library before, everything but the open's own row and job. */
+	async function cutOff(step: string) {
+		const id = await taken(await sampleFile());
+		const before = everything(getDb(), OWN);
+		let reached = 0;
+		cutAt((at) => {
+			if (at !== step) return;
+			reached++;
+			throw Object.assign(new Error('cut'), step === 'filled' ? { code: 'ENOSPC' } : {});
+		});
+		await startOpen(id);
+		const row = await settled(id);
+		cutAt(null);
+		expect(reached).toBe(1);
+		expect(row.state).toBe('failed');
+		expect(everything(getDb(), OWN)).toEqual(before);
+		expect(openDatabases()).toEqual([]);
+		expect(filesUnder(highlightsArea().root)).toEqual([]);
+		return row;
+	}
+	it.each(['copied', 'committing'])(
+		'at “%s” it changes nothing and leaves nothing',
+		async (step) => {
+			expect((await cutOff(step)).outcome.file?.failure).toBe('error');
+		}
+	);
+	it('says there was no room when there was none', async () => {
+		expect((await cutOff('filled')).outcome.file?.failure).toBe('no-room');
+	});
+
+	it('can be opened again from its file, for a day', async () => {
+		const row = await cutOff('copied');
+		const next = openAgain(row.id)!;
+		expect(importRow(row.id)).toMatchObject({ stored: '', state: 'failed' });
+		expect(importRow(row.id)!.outcome.file?.seen).toBe(true);
+		expect(openAgain(row.id)).toBeNull();
+		await startOpen(next);
+		expect((await settled(next)).state).toBe('done');
+
+		const other = await taken(await sampleFile());
+		cutAt(() => {
+			throw new Error('cut');
+		});
+		await startOpen(other);
+		const failed = await settled(other);
+		cutAt(null);
+		expect(failed.state).toBe('failed');
+		tidyOpens(failed.finishedAt! + 23 * 3_600_000);
+		expect(existsSync(importRow(other)!.stored)).toBe(true);
+		tidyOpens(failed.finishedAt! + 25 * 3_600_000);
+		expect(importRow(other)!.stored).toBe('');
+		expect(readdirSync(importArea()).filter((n) => n.startsWith(`${other}-`))).toEqual([]);
+	});
+});
+
+describe('UNDO', () => {
+	it('says for every table whether it goes back', () => {
+		expect(Object.keys(PUT_BACK).sort()).toEqual(tablesOf(getDb()));
+	});
+
+	it('gives the empty library back, and keeps what was installed and signed in since', async () => {
+		const before = everything(getDb(), OWN);
+		const id = await opened(await sampleFile());
+		const db = getDb();
+		const since = Date.now() + 1;
+		const first = db.prepare(`SELECT id FROM series WHERE in_library = 1 LIMIT 1`).get() as {
+			id: number;
+		};
+		db.prepare(`UPDATE series SET rating = 9, title = 'Renamed' WHERE id = ?`).run(first.id);
+		db.prepare(`INSERT INTO collections (name, position) VALUES ('Made since', 9)`).run();
+		db.prepare(
+			`INSERT INTO engine_extensions (pkg, name, kind, version_code, version_name, lib, handle, installed_at, updated_at)
+			VALUES ('since.pkg', 'Since', 'manga', 1, '1', '1', 'h', 1, 1)`
+		).run();
+		db.prepare(
+			`INSERT INTO tracker_accounts (service, user_id, user_name, access_token, signed_in_at) VALUES ('anilist', '1', 'me', 't', 1)`
+		).run();
+		db.prepare(
+			`INSERT INTO tracker_sends (series_id, service, progress, wanted_at) VALUES (?, 'anilist', 4, ?)`
+		).run(first.id, since);
+		db.prepare(`INSERT INTO settings (key, value) VALUES ('tmdb_key', 'secret')`).run();
+		const stays = everything(db);
+
+		expect(await undoOpen(id)).toEqual({ undone: true });
+		const after = everything(db);
+		let compared = 0;
+		for (const [table, way] of Object.entries(PUT_BACK)) {
+			if (OWN.includes(table)) continue;
+			if (way === 'stay') {
+				const hangs = infoOf(db, table).names.some((n) => n === 'series_id' || n === 'entry_id');
+				if (!hangs) expect(after[table], table).toEqual(stays[table]);
+			} else if (table === 'settings')
+				expect(after.settings).toEqual([...before.settings, { key: 'tmdb_key', value: 'secret' }]);
+			else expect(after[table], table).toEqual(before[table]);
+			compared += stays[table].length;
+		}
+		expect(compared).toBeGreaterThan(100);
+		expect(after.engine_extensions).toHaveLength(1);
+		expect(after.tracker_accounts).toHaveLength(1);
+		expect(after.engine_repos.length).toBeGreaterThan(0);
+		expect(db.pragma('foreign_key_check')).toEqual([]);
+		expect(filesUnder(highlightsArea().root)).toEqual([]);
+		expect(openDatabases()).toEqual([]);
+
+		expect(importRow(id)!.outcome.file?.undone).toBeGreaterThan(0);
+		expect(await undoOpen(id)).toEqual({ undone: false, why: 'gone' });
+	});
+
+	it('makes a library in use equal to its copy, whatever was done since', async () => {
+		const { seedSample } = await import('$lib/server/fixtures');
+		const { attached } = await import('$lib/server/library-file/databases');
+		const { copyInto } = await import('$lib/server/backup');
+		const { putBack } = await import('$lib/server/library-file/putback');
+		const db = getDb();
+		seedSample(db);
+		sampleLibrary(db, { hidden: true });
+		db.prepare(
+			`INSERT INTO settings (key, value) VALUES ('reveal_key', 'k') ON CONFLICT DO NOTHING`
+		).run();
+		const send = (id: number, at: number) =>
+			db
+				.prepare(
+					`INSERT OR REPLACE INTO tracker_sends (series_id, service, progress, wanted_at) VALUES (?, 'mal', 4, ?)`
+				)
+				.run(id, at);
+		mkdirSync(importArea(), { recursive: true });
+		const path = undoPath(1);
+		copyInto(db, path);
+		const before = everything(db);
+		const ids = (sql: string) => (db.prepare(sql).all() as { id: number }[]).map((r) => r.id);
+		const all = ids(
+			`SELECT id FROM series WHERE in_library = 1 AND reserve_at IS NULL ORDER BY id`
+		);
+
+		// One deleted whose id and key another takes, two whose keys change hands,
+		// two shelves that swap names, an entry gone and one added, a reading, a tag.
+		const [a, b, c] = ids(
+			`SELECT id FROM series WHERE origin_key IS NOT NULL AND in_library = 1 ORDER BY id LIMIT 3`
+		);
+		const key = (id: number) =>
+			(db.prepare(`SELECT origin_key AS k FROM series WHERE id = ?`).get(id) as { k: string }).k;
+		const [ka, kb, kc] = [a, b, c].map(key);
+		db.prepare(`DELETE FROM series WHERE id = ?`).run(a);
+		db.prepare(
+			`INSERT INTO series (id, root_id, title, kind, added_at, origin_key) SELECT ?, MIN(id), 'Another', 'manga', 5, ? FROM roots`
+		).run(a, ka);
+		db.prepare(`UPDATE series SET origin_key = NULL WHERE id IN (?, ?)`).run(b, c);
+		db.prepare(`UPDATE series SET origin_key = ?, rating = 3 WHERE id = ?`).run(kc, b);
+		db.prepare(`UPDATE series SET origin_key = ?, title = 'Renamed' WHERE id = ?`).run(kb, c);
+		const shelves = db.prepare(`SELECT id, name FROM collections ORDER BY id LIMIT 2`).all() as {
+			id: number;
+			name: string;
+		}[];
+		expect(shelves).toHaveLength(2);
+		db.prepare(`UPDATE collections SET name = 'x' WHERE id = ?`).run(shelves[0].id);
+		db.prepare(`UPDATE collections SET name = ? WHERE id = ?`).run(shelves[0].name, shelves[1].id);
+		db.prepare(`UPDATE collections SET name = ? WHERE id = ?`).run(shelves[1].name, shelves[0].id);
+		db.exec(`DELETE FROM entries WHERE id IN (SELECT MAX(id) FROM entries GROUP BY series_id LIMIT 4);
+			UPDATE entries SET read_at = 99, last_position = 7 WHERE id IN (SELECT id FROM entries LIMIT 9);
+			DELETE FROM reading_events WHERE id % 3 = 0; DELETE FROM tags WHERE id % 2 = 0;
+			DELETE FROM works; UPDATE highlights SET note = 'since'; DELETE FROM highlights WHERE id % 2 = 0;
+			UPDATE series SET hidden = 1 - hidden WHERE id % 5 = 0; DELETE FROM person_favourites;`);
+		db.prepare(`INSERT INTO reading_events (at, series_id, kind) VALUES (5, ?, 'open')`).run(
+			all.at(-1)
+		);
+		db.prepare(`UPDATE settings SET value = 'changed' WHERE key = 'reveal_key'`).run();
+		// Waiting to be told to a service: one from before the open, one made since of
+		// a reading that is about to be gone.
+		const [kept, gone] = all.slice(-2);
+		db.exec(`DELETE FROM tracker_sends`);
+		send(kept, 1_000);
+		send(gone, 1_001);
+		expect(everything(db)).not.toEqual(before);
+
+		attached(db, path, 'kept', () =>
+			db.transaction(() => pointersIndexed(db, () => putBack(db, 1_000))).immediate()
+		);
+		const after = everything(db);
+		for (const [table, way] of Object.entries(PUT_BACK))
+			if (way === 'back' && table !== 'settings')
+				expect(after[table], table).toEqual(before[table]);
+		expect(after.settings).toContainEqual({ key: 'reveal_key', value: 'changed' });
+		expect(after.tracker_sends.map((s) => s.series_id)).toEqual([kept]);
+		expect(db.prepare(`SELECT name FROM sqlite_master WHERE name LIKE 'pointer_%'`).all()).toEqual(
+			[]
+		);
+		expect(db.pragma('foreign_key_check')).toEqual([]);
+	});
+
+	it('is there for seven days and no longer', async () => {
+		const id = await opened(await sampleFile());
+		const at = importRow(id)!.finishedAt!;
+		tidyOpens(at + UNDO_MS - 1);
+		expect(undoUntil(id, at + UNDO_MS - 1)).toBe(at + UNDO_MS);
+		expect(undoUntil(id, at + UNDO_MS)).toBeNull();
+		expect(await undoOpen(id, at + UNDO_MS)).toEqual({ undone: false, why: 'gone' });
+		tidyOpens(at + UNDO_MS);
+		expect(openDatabases()).toEqual([]);
+		expect(undoUntil(id, at + 1)).toBeNull();
+	});
+
+	it('climbs a copy an older tsundoku made', async () => {
+		const id = await opened(await sampleFile());
+		const copy = new Database(undoPath(id));
+		let rung = copy.pragma('user_version', { simple: true }) as number;
+		copy.close();
+		// The last rung where a table that goes back still lacked a column of today's.
+		const going = Object.entries(PUT_BACK).flatMap(([t, way]) => (way === 'back' ? [t] : []));
+		const columns = (db: Db) =>
+			going.map((t) => (db.pragma(`table_info(${t})`) as unknown[]).length).join();
+		let old: Db;
+		do {
+			old = new Database(':memory:');
+			climb(old, --rung);
+		} while (columns(old) === columns(getDb()));
+		expect(rung).toBeGreaterThan(0);
+		rmSync(undoPath(id));
+		old.exec(`VACUUM INTO '${undoPath(id)}'`);
+		old.close();
+		expect(await undoOpen(id)).toEqual({ undone: true });
+		expect(getDb().prepare(`SELECT COUNT(*) AS n FROM series`).get()).toEqual({ n: 0 });
+	});
+
+	it('crosses a crash as the open does', async () => {
+		const id = await opened(await sampleFile());
+		const before = everything(getDb(), OWN);
+		cutAt((at) => {
+			if (at === 'undoing') throw new Error('cut');
+		});
+		expect(await undoOpen(id)).toEqual({ undone: false, why: 'error' });
+		cutAt(null);
+		expect(everything(getDb(), OWN)).toEqual(before);
+		expect(undoUntil(id)).not.toBeNull();
+		expect(await undoOpen(id)).toEqual({ undone: true });
+	});
+
+	it('keeps the last one’s copy through an open that fails', async () => {
+		const id = await opened(await sampleFile());
+		const next = await taken(await sampleFile());
+		cutAt(() => {
+			throw new Error('cut');
+		});
+		await startOpen(next);
+		expect((await settled(next)).state).toBe('failed');
+		cutAt(null);
+		expect(undoUntil(id)).not.toBeNull();
+		expect(await undoOpen(id)).toEqual({ undone: true });
+	});
+});
+
+describe('with reveal off', () => {
+	/** Every answer a page is given about one file, from its preview to UNDO's sheet. */
+	async function answers(bytes: Uint8Array, reveal: boolean) {
+		closeDb();
+		forgetAll();
+		for (const n of readdirSync(home)) rmSync(join(home, n), { recursive: true, force: true });
+		const told = await import('$lib/server/library-file/opened');
+		const { importLog, lastImport, tickingImport } = await import('$lib/server/import/log');
+		const { currentScan } = await import('$lib/server/library');
+		const { startFacts } = await import('$lib/server/start');
+		const progress: unknown[] = [];
+		const id = await taken(bytes);
+		const open = await unlock(id, null);
+		if (!open.ok) throw new Error('not unlocked');
+		const preview = told.filePreview(importRow(id)!, open.holds, reveal);
+		cutAt((at) => {
+			if (at !== 'copied' && at !== 'filled') return;
+			progress.push(told.fileProgress(importRow(id)!, reveal), importLog(reveal), {
+				...currentScan()!,
+				startedAt: 0
+			});
+		});
+		await startOpen(id);
+		await settled(id);
+		cutAt(null);
+		const row = importRow(id)!;
+		const all = {
+			preview,
+			progress,
+			result: told.fileResult(row, reveal),
+			log: importLog(reveal),
+			last: lastImport(reveal),
+			ticked: tickingImport(reveal),
+			// The app lists every repository added, whatever reveal is (EXTENSIONS), so
+			// GET STARTED's count of them is the library's and not the file's.
+			start: { ...startFacts(reveal), repositories: 0 },
+			sheet: told.undoSheet(id, reveal)
+		};
+		expect(await undoOpen(id)).toEqual({ undone: true });
+		const undone = told.fileResult(importRow(id)!, reveal);
+		// What may differ: the file's own size, and when things were.
+		const text = JSON.stringify({ ...all, undone }, (key, v: unknown) =>
+			['at', 'until', 'took', 'to', 'startedAt', 'finishedAt', 'undo'].includes(key) &&
+			typeof v === 'number'
+				? 0
+				: key === 'free'
+					? 'WHAT THE DISK HAS'
+					: key === 'bytes' && v === bytes.length
+						? 'SIZE'
+						: v
+		);
+		return { all, text };
+	}
+
+	it('every answer about a file is the one the same file without its hidden series gets', async () => {
+		const with_ = await sampleFile({ mode: 'all', hidden: true });
+		const shown = await sampleFile({ mode: 'shown', hidden: true });
+		const off = await answers(with_, false);
+		const never = await answers(shown, false);
+		// The parsed answers, so a red names the field.
+		expect(JSON.parse(off.text)).toEqual(JSON.parse(never.text));
+		expect(off.text).toBe(never.text);
+		expect(off.text).not.toMatch(/qzv/i);
+		// They can differ: with reveal on they do, in every one of them.
+		const on = await answers(with_, true);
+		for (const key of [
+			'preview',
+			'progress',
+			'result',
+			'log',
+			'last',
+			'ticked',
+			'start',
+			'sheet'
+		] as const)
+			expect(JSON.stringify(on.all[key]), key).not.toBe(JSON.stringify(off.all[key]));
+		expect(on.text).toMatch(/Qzvplant/);
+	});
+
+	it('the row itself would tell, which is why no page is handed it', async () => {
+		const id = await opened(await sampleFile());
+		expect(JSON.stringify(importRow(id)!.outcome)).toMatch(/Qzvplant/);
+		expect(importRow(id)!.seriesTotal).toBe(importRow(id)!.outcome.file!.progress!.shown[1]);
+	});
+});
+
+describe('what is left to do', () => {
+	it('is asked of the library each time, and ticks wherever it was done', async () => {
+		const told = await import('$lib/server/library-file/opened');
+		const id = await opened(await sampleFile({ hidden: false }));
+		const left = () => told.fileResult(importRow(id)!, false);
+		const row = <W extends string>(what: W) => left().entry.left.find((r) => r.what === what)!;
+		const db = getDb();
+		expect(row('repositories').done).toBe(true);
+		expect(row('settings')).toMatchObject({ done: true });
+		expect(row('extensions').done).toBe(false);
+		expect(row('server').done).toBe(false);
+		const before = left().standing;
+
+		const sources = new Set(
+			(
+				db
+					.prepare(
+						`SELECT origin_key AS k FROM series UNION SELECT origin_key FROM series_season_facts
+					UNION SELECT origin_key FROM entry_origins`
+					)
+					.all() as { k: string | null }[]
+			).flatMap((r) => /^(?:mihon|aniyomi):(\d+):/.exec(r.k ?? '')?.[1] ?? [])
+		);
+		db.prepare(
+			`INSERT INTO engine_extensions (pkg, name, kind, version_code, version_name, lib, handle, installed_at, updated_at)
+			VALUES ('some.pkg', 'Some', 'manga', 1, '1', '1', 'h', 1, 1)`
+		).run();
+		for (const s of sources)
+			db.prepare(
+				`INSERT INTO engine_sources (id, pkg, name, lang) VALUES (?, 'some.pkg', 'S', 'en')`
+			).run(s);
+		for (const p of db
+			.prepare(
+				`SELECT DISTINCT substr(origin_key, 10, instr(substr(origin_key, 10), ':') - 1) AS id FROM series WHERE origin_key LIKE 'lnreader:%'`
+			)
+			.all() as { id: string }[])
+			db.prepare(
+				`INSERT INTO novel_plugins (id, name, version, hash, installed_at, updated_at) VALUES (?, 'P', '1', 'h', 1, 1)`
+			).run(p.id);
+		expect(row('extensions').done).toBe(true);
+		expect(left().standing.extension).toBe(0);
+		expect(left().standing.now).toBeGreaterThan(before.now);
+
+		const server = row('server') as { address: string };
+		db.prepare(
+			`INSERT INTO opds_servers (name, catalog, version, added_at) VALUES ('Mine', ?, '1.2', 1)`
+		).run(server.address);
+		expect(row('server').done).toBe(true);
+
+		db.exec(`DELETE FROM engine_repos`);
+		expect(row('repositories').done).toBe(false);
+	});
+
+	it('has no row for what only a hidden series needs, hidden before or since', async () => {
+		const told = await import('$lib/server/library-file/opened');
+		const id = await opened(await sampleFile({ hidden: false }));
+		const names = () => told.fileResult(importRow(id)!, false).entry.left.map((r) => r.what);
+		expect(names()).toContain('server');
+		getDb().exec(`UPDATE series SET hidden = 1 WHERE origin_key LIKE 'opds:%'`);
+		expect(names()).not.toContain('server');
+		expect(told.fileResult(importRow(id)!, true).entry.left.map((r) => r.what)).toContain('server');
+	});
+});

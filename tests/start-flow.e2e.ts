@@ -186,13 +186,18 @@ test('leaving the screen any other way ends the trip', async ({ page }) => {
 	await expect(page.getByRole('navigation', { name: 'Get started' })).toHaveCount(0);
 });
 
-test('03 offers IMPORT A BACKUP for Mihon, NOT YET for the other two, and the folder below', async ({
+test('03 offers a library file first, then Mihon’s backup, NOT YET for the other two, and the folder below', async ({
 	page
 }) => {
 	await page.goto('/');
 	await step(page, '03').getByRole('button', { name: 'OPEN ↓' }).click();
 	const body = step(page, '03').locator('.st-body');
-	// One live importer: Aniyomi and LNReader stay NOT YET until their importers land.
+	await expect(body.getByRole('link', { name: 'OPEN A FILE →' })).toHaveAttribute(
+		'href',
+		'/import'
+	);
+	await expect(body).toContainText('A tsundoku library file');
+	// One live importer of an app's backup: Aniyomi and LNReader stay NOT YET until their importers land.
 	await expect(body.getByRole('link', { name: 'IMPORT A BACKUP →' })).toHaveCount(1);
 	await expect(body).toContainText('ANIME · NOT YET');
 	await expect(body).toContainText('NOVELS · NOT YET');
@@ -200,7 +205,7 @@ test('03 offers IMPORT A BACKUP for Mihon, NOT YET for the other two, and the fo
 	await expect(body.getByRole('button', { name: 'START SCAN' })).toBeVisible();
 	await body.getByRole('link', { name: 'IMPORT A BACKUP →' }).click();
 	await expect(page).toHaveURL(/\/import$/);
-	await expect(page.getByRole('heading', { name: 'IMPORT A BACKUP' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'OPEN A FILE' })).toBeVisible();
 });
 
 test('03’s IMPORT A BACKUP → starts a trip: the band on the import pages, ✓ when an import brings a series, and 03 names it with IMPORT LOG →', async ({

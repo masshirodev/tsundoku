@@ -110,8 +110,8 @@ test('a file that is not a backup is refused on the pick screen, and nothing cha
 	await page.goto('/import');
 	await page.getByLabel('The backup file').setInputFiles(notes);
 	const alert = page.getByRole('alert');
-	await expect(alert).toContainText('NOT A BACKUP TSUNDOKU READS');
-	await expect(alert).toContainText('NOTES.TXT · NOT A MIHON BACKUP');
+	await expect(alert).toContainText('NOTES.TXT');
+	await expect(alert).toContainText('NOT A LIBRARY FILE OR A BACKUP TSUNDOKU READS');
 	await expect(alert).toContainText('NOTHING CHANGED');
 	await expect(page).toHaveURL(/\/import$/);
 	// The log keeps it, NOT READ.
@@ -255,7 +255,7 @@ test('the links: SETTINGS › 05 and MORE name the last import, the log opens fr
 	page
 }) => {
 	await page.goto('/settings');
-	const r = page.locator('.row', { has: page.locator('.label', { hasText: /^IMPORT A BACKUP$/ }) });
+	const r = page.locator('.row', { has: page.locator('.label', { hasText: /^OPEN A FILE$/ }) });
 	await expect(r).toContainText(/LAST: MIHON BACKUP · \d+ [A-Z]{3} · 3 SERIES/);
 	await r.getByRole('link', { name: 'IMPORT LOG →' }).click();
 	await expect(page).toHaveURL(/\/import\/log$/);

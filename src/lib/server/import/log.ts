@@ -3,6 +3,10 @@ import { getDb } from '../db.ts';
 import { HIDDEN_SQL, visibleWhere } from '../visibility.ts';
 import { droppedLine, type Dropped } from './fold.ts';
 import type { StartImport } from '../../library/start.ts';
+import { FILE_LABEL } from '../../library-file/name.ts';
+import { whatIsHere } from '../library-file/here.ts';
+import { tidyOpens } from '../library-file/open.ts';
+import { fileEntry, type FileEntry } from '../library-file/opened.ts';
 import {
 	closeDeadImports,
 	importRow,
@@ -195,6 +199,8 @@ function hiddenReport(counts: HiddenReport): HiddenReport | null {
 }
 
 export type LogEntry =
+	/** A library file: every word of it is for its viewer already (library-file/opened.ts). */
+	| FileEntry
 	| {
 			kind: 'backup';
 			id: number;
@@ -274,7 +280,9 @@ export function backupEntry(row: ImportRow, reveal: boolean): LogEntry & { kind:
  * A preview nobody imported is not an import and is not listed.
  */
 export function importLog(reveal: boolean, db: Database.Database = getDb()): LogEntry[] {
-	closeDeadImports(db);
+	// Closes what a dead process left, and lets UNDO's copy go after its week.
+	tidyOpens(Date.now(), db);
+	let here: ReturnType<typeof whatIsHere> | null = null;
 	const imports = (
 		db.prepare(`SELECT id FROM imports WHERE state != 'read' ORDER BY id DESC`).all() as {
 			id: number;
@@ -282,7 +290,11 @@ export function importLog(reveal: boolean, db: Database.Database = getDb()): Log
 	)
 		.map((r) => importRow(r.id, db))
 		.filter((r): r is ImportRow => r !== null)
-		.map((r) => backupEntry(r, reveal));
+		.map((r): LogEntry =>
+			r.app === 'tsundoku'
+				? fileEntry(r, reveal, (here ??= whatIsHere(db)), db)
+				: backupEntry(r, reveal)
+		);
 	const scans = (
 		db
 			.prepare(
@@ -294,9 +306,11 @@ export function importLog(reveal: boolean, db: Database.Database = getDb()): Log
 							WHERE s.scan_job_id = j.id AND ${reveal ? '0' : HIDDEN_SQL}) AS hidden_series
 				FROM scan_jobs j
 				WHERE NOT EXISTS (SELECT 1 FROM imports i WHERE i.job_id = j.id)
+					-- UNDO takes its turn as a job too; its open's entry says it was undone.
+					AND j.source_label != ?
 				ORDER BY j.id DESC`
 			)
-			.all() as {
+			.all(FILE_LABEL) as {
 			id: number;
 			started_at: number;
 			finished_at: number | null;
@@ -335,15 +349,26 @@ export function importLog(reveal: boolean, db: Database.Database = getDb()): Log
 	);
 }
 
-/** The last import that came in, for SETTINGS > 05 and GET STARTED's done row. */
-export function lastImport(reveal: boolean, db: Database.Database = getDb()) {
+/** The last import that came in, for SETTINGS > 05 and GET STARTED's done row. One undone since is none. */
+export function lastImport(
+	reveal: boolean,
+	db: Database.Database = getDb()
+): { id: number; at: number; app: string; counts: ImportCounts } | null {
 	const r = db
 		.prepare(
-			`SELECT id FROM imports WHERE state = 'done' ORDER BY finished_at DESC, id DESC LIMIT 1`
+			`SELECT id FROM imports WHERE state = 'done' AND json_extract(outcome, '$.file.undone') IS NULL
+			ORDER BY finished_at DESC, id DESC LIMIT 1`
 		)
 		.get() as { id: number } | undefined;
 	const row = r ? importRow(r.id, db) : null;
-	return row ? backupEntry(row, reveal) : null;
+	return row
+		? {
+				id: row.id,
+				at: row.finishedAt ?? row.createdAt,
+				app: row.app,
+				counts: importCounts(row.id, reveal, db)
+			}
+		: null;
 }
 
 /**

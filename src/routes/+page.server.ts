@@ -43,6 +43,8 @@ import { cloudBridge, cloudRecords, startCloudScan } from '$lib/server/import/cl
 import { pickedRecord } from '$lib/server/import/picked';
 import { isService } from '$lib/web/cloud/services';
 import { lastImport, tickingImport } from '$lib/server/import/log';
+import { seeOpen, tidyNowAndThen } from '$lib/server/library-file/open';
+import { unfinishedOpen } from '$lib/server/library-file/opened';
 import { firstReadExtras, readSources } from '$lib/server/start';
 import { refreshCovers } from '$lib/server/covers';
 import { refreshMany } from '$lib/server/refresh';
@@ -151,6 +153,8 @@ export const load: PageServerLoad = async ({ url, cookies, parent }) => {
 	// The last import, read once: IMPORT LOG under MORE says when it came in.
 	// 03's done row names the import that ticked it, not the last one, so that
 	// is its own read.
+	tidyNowAndThen();
+	const unfinished = unfinishedOpen(reveal);
 	const last = lastImport(reveal);
 	// 03's done row is drawn only by the empty library's start list (this page)
 	// and by GET STARTED; here that list shows only with no tiles at all, so
@@ -218,6 +222,8 @@ export const load: PageServerLoad = async ({ url, cookies, parent }) => {
 		libraryRoot: libraryRoot(),
 		// IMPORT LOG under MORE says when the last backup came in.
 		lastImportAt: last?.at ?? null,
+		// A tab or the app closed while a library file opened: said once (doc/LIBRARY-FILE.md).
+		unfinished,
 		// 03's done row on the empty library names the import that ticked it, as
 		// /start's does. It can never draw here -- 03 done
 		// means a visible series, and this list only shows with no tiles at all
@@ -702,6 +708,12 @@ export const actions: Actions = {
 			return fail(400, { message: 'unknown command' });
 		}
 		redirect(303, '/');
+	},
+
+	/** THE LAST OPEN DIDN'T FINISH was drawn: the next visit says nothing (doc/LIBRARY-FILE.md). */
+	seenOpen: async ({ request }) => {
+		seeOpen(Number((await request.formData()).get('id')));
+		return {};
 	},
 
 	dismissScan: async ({ request }) => {

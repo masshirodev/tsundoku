@@ -48,3 +48,23 @@ export function madeShare(
 	if (all <= 0) return 0;
 	return Math.min(0.99, (text + Math.min(made.pictureBytes, about.pictures)) / all);
 }
+
+/** What the same library weighs as a database: measured at 7,000 series, 50,000 entries and 210,000 readings. */
+const ROW = { series: 900, entry: 300, reading: 75, highlight: 1_500 };
+/** A database with nothing in it: its tables and their indexes. */
+const BARE = 1_200_000;
+
+export const databaseBytes = (h: Omit<Weighs, 'pictures'>): number =>
+	BARE +
+	h.series * ROW.series +
+	h.entries * ROW.entry +
+	h.readings * ROW.reading +
+	h.highlights * ROW.highlight;
+
+/**
+ * The room opening a file takes beside the file itself: it is filled into a
+ * database of its own, moved into the library's, whose journal holds it once
+ * more meanwhile, with a copy of the library as it was.
+ */
+export const roomToOpen = (file: Weighs, here: Omit<Weighs, 'pictures'>, pictures: boolean) =>
+	3 * databaseBytes(file) + databaseBytes(here) + (pictures ? file.pictures.bytes : 0);

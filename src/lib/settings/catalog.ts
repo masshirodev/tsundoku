@@ -796,6 +796,7 @@ export const SECTIONS: SectionDef[] = [
 			'backup',
 			'mihon',
 			'save',
+			'open',
 			'file'
 		],
 		rows: [
@@ -827,14 +828,13 @@ export const SECTIONS: SectionDef[] = [
 				where: 'all',
 				control: { type: 'account', id: 'save' }
 			},
-			// A later import, with when the last came
-			// in; on a TV, no button (the TV never imports).
+			// A library file, or a phone app's backup, with when the last came in; on
+			// a TV, no button (the TV never imports). The page draws its words.
 			{
 				id: 'import',
-				label: 'IMPORT A BACKUP',
+				label: 'OPEN A FILE',
 				where: 'all',
-				control: { type: 'account', id: 'import' },
-				meta: 'A SECOND BACKUP OF THE SAME APP ADDS AND UPDATES · NOTHING IS REMOVED'
+				control: { type: 'account', id: 'import' }
 			}
 		]
 	},

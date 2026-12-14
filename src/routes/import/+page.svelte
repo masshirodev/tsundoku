@@ -1,16 +1,22 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { backLink } from '$lib/back';
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
+	import Fail from '$lib/components/library-file/Fail.svelte';
+	import { refusedWords } from '$lib/components/library-file/refused';
 	import { refusalLines, sizeWords } from '$lib/import/backup-preview';
+	import type { Refusal } from '$lib/library-file/refusal';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
-	 * IMPORT A BACKUP, the pick screen. The file goes to the server in pieces
-	 * (doc/IMPORT-BACKUP.md, "The upload"); the last piece answers what it is, and a
-	 * backup it reads opens its preview. Nothing is written to the library
-	 * here: a file that is not a backup is refused with what it was taken for.
+	 * OPEN A FILE, the one pick screen for a library file and a phone app's backup,
+	 * told apart by what is inside (doc/LIBRARY-FILE.md, "The way in"). The file goes to the server in pieces
+	 * (doc/IMPORT-BACKUP.md, "The upload"); the last piece answers what it is, and one
+	 * it reads opens its preview. Nothing is written to the library
+	 * here: a file that is neither is refused with what it was taken for.
 	 */
 	let { data } = $props();
 
@@ -18,10 +24,19 @@
 		| { kind: 'idle' }
 		| { kind: 'uploading'; name: string; size: number; sent: number }
 		| { kind: 'reading'; name: string; size: number }
-		| { kind: 'refused'; a: string; b: string };
+		| { kind: 'refused'; a: string; b: string; c: string; how?: true };
 	let pick = $state<Pick>({ kind: 'idle' });
 	let input = $state<HTMLInputElement>();
 	let over = $state(false);
+	/**
+	 * A computer's picker offers the endings it reads. A phone's greys out a file
+	 * whose ending it has no type for, as it has none for `.tsundoku`, so there it
+	 * is left to what is inside.
+	 */
+	let accept = $state<string | undefined>(undefined);
+	onMount(() => {
+		if (matchMedia('(pointer: fine)').matches) accept = '.tsundoku,.tachibk,.proto.gz,.gz,.zip';
+	});
 	let token = '';
 	let cancelled = false;
 
@@ -52,7 +67,7 @@
 			let a:
 				| { state: 'more'; token: string; written: number }
 				| { state: 'read'; id: number }
-				| { state: 'refused'; reason: string };
+				| { state: 'refused'; reason: string; refusal?: Refusal | { reason: 'no-room' } };
 			try {
 				const res = await fetch(`/import/upload?${q}`, {
 					method: 'POST',
@@ -79,7 +94,24 @@
 				await goto(resolve('/import/[id]', { id: String(a.id) }));
 				return;
 			}
-			pick = { kind: 'refused', ...refusalLines(a.reason) };
+			pick = {
+				kind: 'refused',
+				...(a.refusal
+					? refusedWords(
+							a.refusal,
+							{ name: file.name, bytes: file.size },
+							data.edition,
+							data.version
+						)
+					: / NOT A LIBRARY FILE /.test(a.reason)
+						? refusedWords(
+								{ reason: 'neither' },
+								{ name: file.name, bytes: file.size },
+								data.edition,
+								data.version
+							)
+						: { ...refusalLines(a.reason), c: '' })
+			};
 			return;
 		}
 	}
@@ -108,9 +140,9 @@
 		p.size > 0 ? Math.floor((p.sent / p.size) * 100) : 0;
 </script>
 
-<svelte:head><title>Import a backup · tsundoku</title></svelte:head>
+<svelte:head><title>{m.open_title()} · tsundoku</title></svelte:head>
 
-<TopBar label="Import a backup">
+<TopBar label={m.open_title()}>
 	{#snippet left()}
 		<a class="cellx back" href={resolve('/')} use:backLink
 			><span>←</span><span class="word" data-back-word>LIBRARY</span></a
@@ -118,8 +150,8 @@
 	{/snippet}
 	{#snippet middle()}
 		<div class="bar-title">
-			<h1 class="t">IMPORT A BACKUP</h1>
-			<div class="s">MIHON · ANIYOMI · LNREADER</div>
+			<h1 class="t">{m.open_bar()}</h1>
+			<div class="s">TSUNDOKU · MIHON</div>
 		</div>
 	{/snippet}
 </TopBar>
@@ -140,21 +172,21 @@
 	</section>
 {:else}
 	<section class="pg" aria-label="Pick a file">
-		<div class="k">00 — CHOOSE THE FILE</div>
-		<h2 class="h1">Bring in a library from your phone's app.</h2>
-		<p class="lede wide">
-			Choose the backup file. tsundoku reads it and shows what's in it before anything is written.
-			It tells which app it came from by itself.
-		</p>
-		<p class="lede narrow">
-			Make a backup in the app, then choose it. It's usually in <b>Downloads</b>.
-		</p>
+		<div class="k">
+			<span class="wide">00 — {m.pick_choose_what()}</span><span class="narrow"
+				>00 — {m.pick_choose()}</span
+			>
+		</div>
+		<h2 class="h1">
+			<span class="wide">{m.pick_head()}</span><span class="narrow">{m.pick_head_short()}</span>
+		</h2>
+		<p class="lede">{m.pick_lede()}</p>
 
 		<input
 			bind:this={input}
 			type="file"
 			class="file"
-			accept=".tachibk,.proto.gz,.gz,.zip,application/octet-stream,application/gzip,application/zip"
+			{accept}
 			aria-label="The backup file"
 			onchange={chosen}
 			tabindex="-1"
@@ -165,7 +197,7 @@
 				class="drop"
 				class:over
 				role="group"
-				aria-label="Drop the backup here"
+				aria-label={m.pick_drop()}
 				ondragover={(e) => {
 					e.preventDefault();
 					over = true;
@@ -173,11 +205,11 @@
 				ondragleave={() => (over = false)}
 				ondrop={dropped}
 			>
-				<div class="big wide">Drop the backup here</div>
+				<div class="big wide">{m.pick_drop()}</div>
 				<button type="button" class="btn primary lg" onclick={() => input?.click()}>
-					<span class="wide">CHOOSE A FILE…</span><span class="narrow">CHOOSE THE BACKUP FILE</span>
+					<span class="wide">{m.pick_go()}</span><span class="narrow">{m.pick_go_short()}</span>
 				</button>
-				<div class="sm wide">.tachibk FROM MIHON OR ANIYOMI · .zip FROM LNREADER</div>
+				<div class="sm wide">{m.pick_takes({ file: '.tsundoku', backup: '.tachibk' })}</div>
 			</div>
 			<div class="note narrow">
 				OPENS THE PHONE'S OWN FILE PICKER · {data.edition === 'local'
@@ -208,23 +240,34 @@
 				<div class="prog wait"></div>
 			</div>
 		{:else}
-			<div class="drop has" role="alert">
-				<div class="r ruled">
-					<div class="tx">
-						<div class="am">{pick.a}</div>
-						<div class="b">{pick.b}</div>
-					</div>
-					<button type="button" class="ac" onclick={() => input?.click()}>CHOOSE ANOTHER</button>
-				</div>
+			<div class="refused">
+				<Fail a={pick.a} b={pick.b} c={pick.c}>
+					{#snippet acts()}
+						<button type="button" class="btn" onclick={() => input?.click()}
+							>{m.open_another()}</button
+						>
+						{#if pick.kind === 'refused' && pick.how}<a
+								class="btn"
+								href={resolve('/help/[topic]', { topic: 'updates' })}>{m.refused_newer_how()}</a
+							>{/if}
+					{/snippet}
+				</Fail>
 			</div>
 		{/if}
 
 		<div class="lab">
-			<span>01 — WHERE EACH APP MAKES ONE</span><span class="r wide"
+			<span>01 — WHERE EACH ONE IS MADE</span><span class="r wide"
 				>[CHECK] AGAINST CURRENT BUILDS</span
 			>
 		</div>
 		<div class="blk">
+			<div class="r">
+				<div class="tx">
+					<div class="a">{m.pick_where_file()}</div>
+					<div class="b">{m.pick_where_file_meta()}</div>
+				</div>
+				<div class="cl wide">{m.pick_where_file_what()}</div>
+			</div>
 			<div class="r">
 				<div class="tx">
 					<div class="a">Mihon</div>
@@ -253,10 +296,10 @@
 		</div>
 
 		<div class="two wide" class:alone={data.edition === 'local'}>
-			<!-- Inside the app the backup is on this device already, and nothing pairs with a browser's library. -->
+			<!-- Inside the app the file is on this device already, and nothing pairs with a browser's library. -->
 			{#if data.edition !== 'local'}
 				<div>
-					<div class="k">THE BACKUP IS ON THE PHONE?</div>
+					<div class="k">THE FILE IS ON THE PHONE?</div>
 					{#if data.edition === 'web'}
 						<p class="prose">
 							Copy the file to this computer, then choose it here. tsundoku opened in the phone's
@@ -275,8 +318,8 @@
 			<div>
 				<div class="k">NOTHING IS WRITTEN YET</div>
 				<p class="prose">
-					The next screen says what the file holds and which sources it needs. IMPORT is the only
-					button that changes the library.
+					The next screen says what the file holds and which sources it needs. Only its own button,
+					OPEN or IMPORT, changes the library.
 				</p>
 			</div>
 		</div>
@@ -326,6 +369,9 @@
 		min-height: 0;
 		padding: 0;
 		gap: 0;
+	}
+	.refused {
+		margin-top: 28px;
 	}
 	.later .tx {
 		opacity: 0.55;

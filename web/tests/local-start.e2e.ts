@@ -145,9 +145,12 @@ test('a new install opens THIS PHONE’s GET STARTED: two steps, what reads here
 		await ls.locator('.cell').evaluateAll((cells) => cells.map((c) => c.clientHeight < 60))
 	).toEqual([true, true, true]);
 
-	// 02 — A COMPUTER'S LIBRARY, OPTIONAL: PAIR → asks the app for its pairing screens.
-	await expect(ls.getByText('02 — A COMPUTER’S LIBRARY')).toBeVisible();
-	await expect(ls.getByText('OPTIONAL')).toBeVisible();
+	// 02 — A LIBRARY YOU SAVED: OPEN → to the pick screen (library-open.e2e.ts presses it).
+	await expect(ls.getByText('02 — A LIBRARY YOU SAVED')).toBeVisible();
+	await expect(ls.getByRole('link', { name: 'OPEN →' })).toHaveAttribute('href', '/import');
+	// 03 — A COMPUTER'S LIBRARY, OPTIONAL: PAIR → asks the app for its pairing screens.
+	await expect(ls.getByText('03 — A COMPUTER’S LIBRARY')).toBeVisible();
+	await expect(ls.getByText('OPTIONAL')).toHaveCount(2);
 	await ls.getByRole('button', { name: /Pair a computer/ }).click();
 	await expect.poll(() => page.evaluate(() => window.__app!.welcome)).toBe(1);
 

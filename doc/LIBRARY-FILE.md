@@ -12,7 +12,7 @@ database ([`BACKUPS.md`](BACKUPS.md) is that), and not Mihon's backup.
 - `src/lib/server/library-file/`: the half that reads a database and fills one,
   and what a save is while it is made (`saves.ts`), what is remembered of the
   last (`record.ts`) and what the screens are told (`view.ts`).
-- `src/lib/components/library-file/`: SAVE's screen parts, its state
+- `src/lib/components/library-file/`: SAVE's and OPEN's screen parts, its state
   (`saving.svelte.ts`) and the ways out (`out.ts`).
 
 Both use only what Node and every browser have built in
@@ -363,7 +363,258 @@ DEC`. On THIS PHONE that row and KEPT still speak of a browser ([`PARITY.md`](PA
 
 ## Opening
 
-Nothing in the app reads a file yet: there is no route that takes one.
+OPEN A FILE is `/import`, the one pick screen for a library file and a phone app's
+backup ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md)), in all three editions. This is
+what the library file's own half does: `kept.ts`, `open.ts`, `swap.ts`,
+`putback.ts` and `opened.ts` in `src/lib/server/library-file/`.
+
+### The way in
+
+- **Told apart by its first bytes** (`MAGIC`), never by its name. They are in the
+  upload's first piece, so each kind has its own limit: 100 MB for a backup, 1 GB
+  for a library file, refused before a byte is kept.
+- **The pieces go through one open file**, not an append: in a tab an append writes
+  the whole file again for each 256 KB.
+- **A phone's input has no `accept`.** Android greys out a file whose ending it has
+  no type for, and it has none for `.tsundoku`.
+- **THIS PHONE** gives its WebView the phone's own file sheet
+  ([`ANDROID.md`](ANDROID.md), "Choosing a file"), so the page, the upload and every
+  refusal are the ones a tab has.
+- **A TV is refused at every door**, by `tvAsks`: a request in a tab carries no user
+  agent.
+
+### The preview
+
+- **One pass, kept.** Checking a file reads and decrypts all of it, so what it holds
+  (`holds.ts`) is gathered in that pass and kept in memory: two files at most, an
+  hour each. Read again when it is gone.
+- **A locked file says only its size** until its password is right. The password
+  comes in a form's body and is kept with what the file holds, in memory and nowhere
+  else: after a restart, a takeover or the hour, the page asks again.
+- **With reveal off it is the preview of the file reveal off would have saved**
+  (`viewOf`): not only the hidden series go, but each shelf, source, extension,
+  repository, server and cloud that is there only for one, by the writer's rule.
+- **SERIES HIDDEN IN THE FILE COME IN HIDDEN** is on every preview, whatever the file
+  holds.
+- **The room** is a guess from the counts (`roomToOpen`), with the copy for UNDO. A
+  computer answers how much there is itself; in a tab and on THIS PHONE the page asks
+  the browser or the app. What doesn't fit is said before anything starts, with OPEN
+  WITHOUT PICTURES when that would.
+
+### What opens here
+
+A series is told by its keys, never by its kind (`places.ts`): a source's, a book
+server's, a cloud's, a picked folder's, or a computer's library folder. Each is then
+one of (`here.ts`):
+
+| It is                 | When                                                             |
+| --------------------- | ---------------------------------------------------------------- |
+| READ NOW              | its source is installed, its server added, or its files are here |
+| WAIT FOR AN EXTENSION | a source's, and one of its sources is not installed              |
+| WAIT FOR THEIR FILES  | this edition can reach the place once the reader sets it up      |
+| NOT YET HERE          | this edition has no way to it ([`PARITY.md`](PARITY.md))         |
+
+A computer has no way to a picked folder of comics or a cloud; THIS PHONE none to a
+folder, a computer's disk or a cloud. They come in all the same, with their reading.
+
+### The open
+
+Run in the queue every import and scan takes (`runTask`, `import/index.ts`), with a
+`scan_jobs` row for the library's band:
+
+1. **A copy of the library** for UNDO (`VACUUM INTO`), in the import area.
+2. **The file is filled into a database of its own** (`fillLibrary`), climbed and empty,
+   beside it. This is the step with progress. The highlights' pictures wait in a folder
+   of the open's own.
+3. **Everything moves into the library in one `IMMEDIATE` transaction** (`takeIn`),
+   which also writes the import's row and ends its job.
+
+So a closed tab, a crash or a full disk leaves the library as it was: only step 3
+touches it, and it happens or it doesn't.
+
+- **The database's file is never swapped**: the timers hold the same one open, and the
+  sign-ins, devices and extensions are in it too.
+- **Ids come from above every id ever used** here, in the copy, and by an open since
+  undone: a device keeps chapters by their entry's id.
+- **What was deleted here comes in**, and its tombstones are lifted at no source's scope
+  and at its own: opening a file is asking for what is in it, as ADD is.
+- **Nothing is sent** to a tracker for what the file had read, and a unit it maps to
+  Ranobe is marked as told already.
+- **After it**: the file's repositories are read, then links and covers, as after an
+  import. Not before: an address from a file is asked nothing until its reader opened it.
+- **What a dead process left** goes with the library's first page after a start, where
+  the log is read, and hourly (`tidyOpens`).
+
+Measured on the workstation (Ryzen 5 5600X, Node 24.16.0) while other work kept its load
+at about 35, 7,000 series, 50,000 entries and 210,000 readings:
+
+| Step                             | Time   |
+| -------------------------------- | ------ |
+| The check                        | 2.2 s  |
+| The copy                         | 0.07 s |
+| The fill                         | 7.8 s  |
+| The transaction                  | 1.4 s  |
+| UNDO's transaction, of all of it | 3.3 s  |
+
+With 250 pictures, a file of 335 MB: upload and check 5.1 s, fill 10.0 s, the same
+transaction, 407 MB of RSS at most. The transaction holds every other writer, whose
+`busy_timeout` is 5 s.
+
+In a tab, on the same machine (load 16 to 20), as Playwright ships the browsers, Firefox's
+profile on a spinning disk:
+
+| What                                    | Chromium | Firefox |
+| --------------------------------------- | -------- | ------- |
+| Upload, check and preview, 7,000 series | 1.4 s    | 5.9 s   |
+| The open, 7,000 series, 56,000 entries  | 12 s     | 27 s    |
+| Upload and check, 21 MB                 | 2.4 s    | 7.5 s   |
+| The same, a Mihon backup of 21 MB       | 1.8 s    | 10.8 s  |
+| Upload and check, 300 MB                | 22 s     | —       |
+| The open, 300 MB in 300 pictures        | 25 s     | —       |
+
+Firefox with 300 MB was not measured to its end, and no phone was.
+
+**The page asks again only after an answer** (`follow.ts`). SvelteKit drops a refresh when
+the next begins, so a poll on a clock never drew anything once an answer took longer than
+the clock: the open had ended and its page stood still.
+
+### The merge
+
+Into a library with series, `merge.ts` says what happens to each, and it is one answer:
+the preview draws it and the write follows it. Nothing here is lost.
+
+**The same series** is told by key, never by a chapter's address, which two mirrors of one
+site share. In this order: the file's own key, its seasons' and its grouped books'; one
+this library moved away from; one the file did. One with no key at all is the same by its
+title, its kind and when it was made.
+
+- **A show merged here and not there**, or the other way: each season's chapters go where
+  the season is.
+- **A group of the file's whose books are single series here**: each book's reading goes to
+  the book; the group's own rating and shelves go nowhere; books not here come in as the
+  file's group.
+- **Only browsed on one side** and in the library on the other: one series, in the library.
+
+**The same chapter** is told by its address, a former one too, else by its file, else by
+number within the same season or book. A chapter this library never listed comes in with its
+reading, and is not downloaded.
+
+| What                              | After                                                                                           |
+| --------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Read in the file                  | read here, unless it was marked unread here later                                               |
+| The place inside a chapter        | the further of the two                                                                          |
+| The reading log                   | joined: the same chapter, kind and moment once. So are the rows removed from HISTORY            |
+| Rating                            | this library's; the file's where there is none, or with TAKE THE FILE'S                         |
+| FAV, shelves                      | joined, a shelf by its name whatever its case                                                   |
+| Title, kind, tags, links, answers | this library's; the file fills what is empty. A link doesn't replace the answer "none"          |
+| Highlights                        | added; one that marks the same place, made at the same moment, is the same. Its note stays      |
+| Works                             | one none of whose parts is in a Work here comes in; new parts join the Work their others are in |
+| Settings                          | this library's, unless ALSO TAKE ITS SETTINGS                                                   |
+| A source's switches               | the file's, for a source this library neither has nor set anything on                           |
+
+**Opening the same file twice changes nothing the second time**, and
+`tests/library-merge-db.spec.ts` compares every row.
+
+### Hidden, four ways
+
+| In the file | Here   | With reveal off                                                                            |
+| ----------- | ------ | ------------------------------------------------------------------------------------------ |
+| shown       | shown  | counted                                                                                    |
+| shown       | hidden | counted nowhere, the heading and SEE ALL included; stays hidden; takes the further reading |
+| hidden      | shown  | not counted; stays shown                                                                   |
+| hidden      | hidden | not counted                                                                                |
+
+TAKE THE FILE'S reaches only the series the preview counted: a rating nobody was shown is
+never changed. Mihon's preview counts a series hidden here as new (`previewBackup`); this one
+does not.
+
+**A group or a show with a part hidden here** is told as its shown parts alone. The series
+shown are asked first at each step (`matcher`, `facts.ts`), and a chapter that goes to a
+hidden one is in nothing the viewer is given: no count, no example, no number of REPLACE's,
+neither as this library says it nor as the file does. Only the hidden part's reading moves
+forward, unsaid. The rating, FAV and shelves are a shown part's, or for a group nobody's. One
+whose every part is hidden here is counted nowhere, unless the file's group has a book this
+library hasn't: that comes in as a new series of what is left.
+
+A library of hidden series alone looks empty with reveal off, and is answered as an empty
+one, so the file's settings come too.
+
+### REPLACE THIS LIBRARY
+
+**It removes what SAVE would have put in a file**, by the same `goesIn(mode)`. With reveal off
+every hidden series stays exactly as it is, with its shelf and its highlights, and a Work of
+hidden series stays too (one left with a single part ends, as it does when the other is
+deleted: doc/WORKS.md). Nothing on the sheet says so; a file's series that is hidden here brings nothing. **That is
+asked of each series here a chapter goes to**, not once of the file's series: of a group with
+one book hidden here, the hidden one keeps every row, and the others take theirs.
+
+- **A series both have keeps its row and its files.** Its reading, rating, FAV and shelves are
+  cleared, and the merge then gives it the file's, backwards too.
+- **Only the ones the file doesn't have are removed**, and no tombstone is written for them.
+- **The pictures of the highlights it removes are set aside** (`.undo-<id>` beside `pages/`),
+  since a sweep deletes a clip no row names. UNDO puts them back; they go with the copy.
+  A process can die between the moving and the commit, on either side of either, so
+  `removeUndo` gives back whatever the library still names before it deletes the folder.
+- **SAVE IT FIRST →** goes to SAVE, whose ← comes back to the preview, which says it was done.
+- Settings follow the same tick as the merge.
+
+Timed as above, at a load of 16: the preview takes 0.6 s a load on Node, and the transaction
+1.1 s for the same file again, 2.1 s for a merge that moves 4,700 series, 3.6 s for REPLACE.
+
+### What is left to do
+
+LEFT TO DO HERE is asked of the library each time it is drawn, on the result and in the
+log's entry. The row keeps what the file needed (`needs`), never whether it is done, so a
+row ticks wherever in the app it was done. With reveal off, a row only hidden series need
+is not there.
+
+### UNDO
+
+Until the next open **has succeeded**, or for seven days (`UNDO_MS`). It climbs the copy
+first, since the app may have been updated, and makes the library equal to it in one
+transaction (`putBack`), leaving alone what is the same. `putback.ts` says for every table
+which it is:
+
+- **back**: the library itself. Everything since goes, not only the reading: a series
+  added, a shelf made, a rating. The sheet counts them first.
+- **gone**: a fact of this disk, or something made again. It comes from the copy only for a
+  series or an entry that isn't here any more: a chapter downloaded since stays downloaded.
+- **stay**: the repositories, extensions and plugins, sign-ins, devices, downloads asked
+  for, the log of imports.
+- **sends**: what waits to be told to a tracker since goes; nothing comes back, since the
+  copy's may have been sent.
+
+A key of `settings` goes back when a library file could have brought it. A series is the
+same one only with the same id **and** the same `added_at`: SQLite gives a deleted one's id
+to the next. The highlights' sequence is never set back.
+
+**What a merge needs of a new column or table**: a column of a series or an entry in
+`tables.ts`' `cols` comes in with a new series by itself. For one that is here already,
+`FILLS` (`swap.ts`) names the columns the file fills when they are empty, and a table in
+`SERIES_CHILDREN` or `ENTRY_CHILDREN` adds the rows this library has none of.
+
+**A new table** turns `tests/library-open-db.spec.ts` red until `PUT_BACK` names it. A new
+column needs nothing, unless it is this disk's: then it goes in `NOW`.
+
+### What the row keeps
+
+`imports.app` is `tsundoku`, and `outcome.file` (`outcome.ts`) holds what each viewer may be
+told, as `shown` and `all`. **It names hidden series, so no load hands the row on**: every
+page's answer is made by `opened.ts`. Its columns and the job's count only what shows, since
+the band draws them whatever reveal is.
+
+### When it goes wrong
+
+| What                      | Where it is said                                                       |
+| ------------------------- | ---------------------------------------------------------------------- |
+| Any refusal below         | under the pick screen, and in the log as NOT READ                      |
+| No room, or it ran out    | on the preview before it starts, or on its own page with OPEN IT AGAIN |
+| The tab or the app closed | on the next visit to the library, once; STOPPED in the log             |
+
+A file cut short can say only how much arrived: it is written as it is made, so its size
+isn't in it. A file whose open stopped is kept a day, to open again.
+
+### The reader itself
 
 ```ts
 const file = await openLibraryFile(source, { password }); // the header and the password
@@ -474,6 +725,22 @@ its size isn't in it.
   on disk, at each drawn width in both themes, and the same comparison drawn.
 - `web/tests/library-save.e2e.ts`: a tab's download, CANCEL ending the worker's
   work, a takeover, and THIS PHONE with the app stood in for.
+- `tests/library-open-db.spec.ts`: the open and UNDO through the upload and the database:
+  what comes in, a process killed at two steps, the seven days, an older copy, what goes
+  back and what stays; and that with reveal off every answer about a file is the one the
+  same file without its hidden series gets.
+- `tests/library-open-flow.e2e.ts`: the screens on the self-hosted app, a file of each
+  edition, every refusal, each drawn width, the keyboard alone, and the same comparison
+  drawn.
+- `tests/library-merge.spec.ts`: each rule of the merge at its edge, and the place and the
+  reading for every combination of four moments, twice.
+- `tests/library-merge-db.spec.ts`: the merge and REPLACE through the database: the same file
+  twice, the preview's numbers and the write's, UNDO, and the four hidden ways.
+- `tests/library-merge-flow.e2e.ts`: both on the self-hosted app, SAVE IT FIRST and back, and
+  a picture and a clip that return.
+- `web/tests/library-open.e2e.ts`: from a computer to a tab to THIS PHONE and back, the merge,
+  REPLACE, UNDO, and a tab closed halfway.
+- `FileChooserTest.kt`: a file input's answers, but for the sheet, which is a person's.
 - `tests/library-reminder.spec.ts`: the reminder's rules, each at its edge and one
   past it, and its facts of a library with hidden series.
 - `web/tests/library-reminder.e2e.ts`: its row at each width, ✕, STOP and back.

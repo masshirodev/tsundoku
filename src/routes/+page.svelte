@@ -52,6 +52,7 @@
 	import MoreSheet from './MoreSheet.svelte';
 	import { inUseOf, pageOrigin } from './servers-in-use';
 	import { BACKUP_LABEL } from '$lib/import/backup-preview';
+	import { FILE_LABEL } from '$lib/library-file/name';
 	import {
 		activeCount,
 		filterParams,
@@ -317,6 +318,19 @@
 	});
 	const justImported = $derived(data.scan !== null && data.scan.finishedAt !== null);
 	/** The web edition's scan end's ✕ posts what IMPORT FINISHED's does. */
+	// THE LAST OPEN DIDN'T FINISH is said on one visit. The server is told as it is
+	// drawn, so this visit keeps its own copy, until ✕ or the screen goes.
+	let unfinished = $state(untrack(() => data.unfinished));
+	onMount(() => {
+		if (!unfinished) return;
+		const body = new FormData();
+		body.set('id', String(unfinished.id));
+		void fetch('/?/seenOpen', {
+			method: 'POST',
+			headers: { 'x-sveltekit-action': 'true' },
+			body
+		}).catch(() => {});
+	});
 	let scanEndForm = $state<HTMLFormElement | null>(null);
 	const isOffline = $derived(offline.serverOut);
 	/**
@@ -2248,7 +2262,41 @@
 			: null}
 	/>
 
-	{#if data.scan && scanning && data.scan.sourceLabel === BACKUP_LABEL}
+	{#if unfinished}
+		<!-- The tab or the app closed while a library file opened (doc/LIBRARY-FILE.md). -->
+		<Banner
+			kind="action"
+			title={m.stopped_band()}
+			detail={(editionHere() === 'local' ? m.stopped_band_app : m.stopped_band_tab)({
+				n: count(unfinished.done),
+				total: count(unfinished.of)
+			})}
+			ondismiss={() => (unfinished = null)}
+		>
+			{#snippet action()}
+				{#if unfinished?.again}
+					<form method="POST" action="/import/{unfinished.id}?/again">
+						<button type="submit">{m.stopped_again()}</button>
+					</form>
+				{/if}
+			{/snippet}
+		</Banner>
+	{/if}
+
+	{#if data.scan && scanning && data.scan.sourceLabel === FILE_LABEL}
+		<!-- A library file opening (doc/LIBRARY-FILE.md): the same band, by its own name. -->
+		<Banner
+			kind="progress"
+			title={m.open_band()}
+			detail={m.open_band_of({
+				n: count(data.scan.bytesDone),
+				total: count(data.scan.bytesTotal)
+			})}
+			progress={data.scan.bytesTotal > 0 ? data.scan.bytesDone / data.scan.bytesTotal : 0}
+			metaRight={m.open_band_log()}
+			metaHref="/import/log?job={data.scan.id}"
+		/>
+	{:else if data.scan && scanning && data.scan.sourceLabel === BACKUP_LABEL}
 		<!-- A backup importing:
 		     the scan's band, named, counting series rather than bytes. LOG → opens
 		     the job's own entry in IMPORT LOG, which the band knows by its

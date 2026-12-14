@@ -191,17 +191,18 @@ the folded books. Counts follow reveal.
 **SAVE** puts this library in one file that any tsundoku opens, and says when it
 last did ([`LIBRARY-FILE.md`](LIBRARY-FILE.md), "The rows"). Its screen is
 `/settings/save`. It comes after BOOKS OPEN IN, and in the web edition under KEPT
-and CLEARED BY. Drawn by the page (`SaveRow.svelte`), as IMPORT A BACKUP is, with
+and CLEARED BY. Drawn by the page (`SaveRow.svelte`), as OPEN A FILE is, with
 nothing to press on a TV or in a computer's page inside the phone app. In the web
 edition and on THIS PHONE its scope cell has STOP REMINDING, or REMIND ME once
 stopped ([`LIBRARY-FILE.md`](LIBRARY-FILE.md), "The reminder"), and CLEARED BY ends
 with whether the library was ever saved.
 
-**IMPORT A BACKUP** ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md)) is the way in for a later
-import: _Mihon, Aniyomi or LNReader_, when the last one came in
-(`LAST: MIHON BACKUP · 2 NOV · 382 SERIES`, or `NO IMPORT YET`), CHOOSE A
-FILE → to `/import`, and IMPORT LOG → in the scope cell. Its meta line says a
-second backup of the same app adds and updates and removes nothing. The count
+**OPEN A FILE** is the way in for a library saved by another tsundoku
+([`LIBRARY-FILE.md`](LIBRARY-FILE.md), "Opening") and for a phone app's backup
+([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md)), on one pick screen: when the last one came in
+(`LAST: MIHON BACKUP · 2 NOV · 382 SERIES`, `LAST: LIBRARY FILE · …`, or `NO IMPORT YET`), CHOOSE A
+FILE → to `/import`, and IMPORT LOG → in the scope cell. Its meta line says
+it tells which file it is by itself, and that nothing is written before its preview. The count
 follows reveal. On a TV the row says _From the computer or a phone_ and has no
 button and nothing to focus: the TV never imports. It is a catalogue row of
 type `account` (`src/lib/settings/catalog.ts`), drawn by the page itself.

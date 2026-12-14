@@ -199,7 +199,7 @@ test.describe('the library’s OPEN · HISTORY → is the CONTINUE label’s end
 	});
 });
 
-test('IMPORT A BACKUP’s PAIR A PHONE · SETTINGS › 08 — DEVICES → is a cell of its own', async ({
+test('OPEN A FILE’s PAIR A PHONE · SETTINGS › 08 — DEVICES → is a cell of its own', async ({
 	page
 }, info) => {
 	test.skip(info.project.name === 'phone', 'the phone draws the board without its two boxes');

@@ -1,3 +1,6 @@
+/** What an open's job is called, on the band and in the log: a library file is never a backup. */
+export const FILE_LABEL = 'LIBRARY FILE';
+
 /**
  * `tsundoku-<install>-<day>.tsundoku`: never a title or a count, nor whether
  * anything in it is hidden (doc/LIBRARY-FILE.md, "The file's name"). Here and

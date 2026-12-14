@@ -1,16 +1,7 @@
 import type Database from 'better-sqlite3';
 import { randomBytes } from 'node:crypto';
-import {
-	appendFileSync,
-	existsSync,
-	mkdirSync,
-	readdirSync,
-	readFileSync,
-	renameSync,
-	rmSync,
-	statSync,
-	writeFileSync
-} from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { open, readFile } from 'node:fs/promises';
 import { getDb } from '../db.ts';
 import { visibleWhere } from '../visibility.ts';
 import { join } from '../fspath.ts';
@@ -31,6 +22,9 @@ import {
 	type LibraryFacts
 } from '../../import/backup-preview.ts';
 import { ProtobufError } from '../../import/protobuf.ts';
+import { LibraryFileRefused, type Refusal } from '../../library-file/refusal.ts';
+import { isLibraryFile, keep, readHolds } from '../library-file/kept.ts';
+import type { FileOutcome } from '../library-file/outcome.ts';
 
 /**
  * IMPORT A BACKUP's server half (doc/IMPORT-BACKUP.md): a file arrives in
@@ -46,6 +40,8 @@ import { ProtobufError } from '../../import/protobuf.ts';
  * is kept.
  */
 export const MAX_BACKUP_BYTES = 100 * 1024 * 1024;
+/** The largest library file taken: highlights' clips are in it (doc/LIBRARY-FILE.md, "The way in"). */
+export const MAX_LIBRARY_FILE_BYTES = 1024 * 1024 * 1024;
 
 /**
  * One request's piece of a file. adapter-node refuses a body over
@@ -76,12 +72,14 @@ export type ImportOutcome = {
 	noSource?: { id: string; name: string }[];
 	/** Extensions installed from the preview (by name). */
 	installed?: string[];
+	/** A library file's own (library-file/outcome.ts): it says what is hidden, so no load hands it on. */
+	file?: FileOutcome;
 };
 
 export type ImportRow = {
 	id: number;
 	createdAt: number;
-	app: BackupApp | '';
+	app: BackupApp | 'tsundoku' | '';
 	fileName: string;
 	fileBytes: number;
 	madeAt: number | null;
@@ -103,7 +101,7 @@ function rowOf(r: Record<string, unknown>): ImportRow {
 	return {
 		id: r.id as number,
 		createdAt: r.created_at as number,
-		app: r.app as BackupApp | '',
+		app: r.app as ImportRow['app'],
 		fileName: r.file_name as string,
 		fileBytes: r.file_bytes as number,
 		madeAt: r.made_at as number | null,
@@ -127,6 +125,10 @@ function rowOf(r: Record<string, unknown>): ImportRow {
  * that died (a restart, a crash), and nothing will ever finish it.
  */
 const live = new Set<number>();
+/** For the open of a library file, whose run is its own (library-file/open.ts). */
+export const importIsLive = (id: number): boolean => live.has(id);
+export const holdLive = (id: number): void => void live.add(id);
+export const letLive = (id: number): void => void live.delete(id);
 
 /**
  * Close the imports a dead process left `running` or `waiting`: `failed`, so
@@ -205,7 +207,7 @@ export async function readBackupFile(
 	if (bytes[0] === 0x50 && bytes[1] === 0x4b)
 		return notOne('A ZIP · LNREADER BACKUPS ARE NOT READ YET', 'lnreader');
 	if (bytes[0] !== 0x1f || bytes[1] !== 0x8b)
-		return notOne('NOT A MIHON BACKUP: A .tachibk IS GZIPPED, THIS ISN’T');
+		return notOne('NOT A LIBRARY FILE OR A BACKUP TSUNDOKU READS');
 	let raw: Uint8Array;
 	try {
 		raw = await gunzipTo(bytes, maxRaw);
@@ -248,7 +250,14 @@ type Upload = {
 	size: number;
 	origin: ImportOrigin;
 	path: string;
+	/**
+	 * Held open while the pieces come, never appended to: in a tab an append
+	 * writes the whole file again (web/fs-store.js).
+	 */
+	to: { write(bytes: Uint8Array): Promise<unknown>; close(): Promise<void> };
 	written: number;
+	/** Told by its first bytes (library-file/kept.ts). */
+	library: boolean;
 	/** Its last piece is in, and the file is being read. */
 	reading: boolean;
 };
@@ -264,7 +273,15 @@ const INTERRUPTED = 'THE UPLOAD WAS INTERRUPTED · CHOOSE THE FILE AGAIN';
 export type ChunkAnswer =
 	| { state: 'more'; token: string; written: number }
 	| { state: 'read'; id: number }
-	| { state: 'refused'; id: number | null; reason: string };
+	/** `refusal`: what is wrong with a library file, for the page to word. */
+	| { state: 'refused'; id: number | null; reason: string; refusal?: Refusal | NoRoom };
+export type NoRoom = { reason: 'no-room' };
+
+/** The disk's, the browser's or SQLite's way of saying there is no room. */
+export function isFull(e: unknown): boolean {
+	const { code, name } = (e ?? {}) as { code?: unknown; name?: unknown };
+	return code === 'ENOSPC' || code === 'SQLITE_FULL' || name === 'QuotaExceededError';
+}
 
 /** What a file name may carry into a path: its own name, no folders. */
 const safeName = (name: string) =>
@@ -278,8 +295,10 @@ const safeName = (name: string) =>
  * screen shows ("a file past it is refused with a sentence, not a 413
  * page").
  */
-export const tooLarge = (name: string, size: number) =>
-	`${name.toUpperCase()} · ${(size / 1024 / 1024).toFixed(1)} MB · OVER THE ${MAX_BACKUP_BYTES / 1024 / 1024} MB A BACKUP MAY BE · NOTHING CHANGED`;
+export const tooLarge = (name: string, size: number, most = MAX_BACKUP_BYTES) =>
+	`${name.toUpperCase()} · ${(size / 1024 / 1024).toFixed(1)} MB · OVER THE ${
+		most === MAX_BACKUP_BYTES ? `${most / 1024 / 1024} MB A BACKUP` : '1 GB A LIBRARY FILE'
+	} MAY BE · NOTHING CHANGED`;
 
 /**
  * One piece of a file. The first (offset 0, no token) opens the upload and
@@ -293,49 +312,82 @@ export async function receiveChunk(
 ): Promise<ChunkAnswer> {
 	if (!Number.isSafeInteger(head.size) || head.size < 0)
 		return { state: 'refused', id: null, reason: 'NO SIZE GIVEN · NOTHING CHANGED' };
-	if (head.size > MAX_BACKUP_BYTES)
-		return { state: 'refused', id: null, reason: tooLarge(head.name, head.size) };
-	if (bytes.length > CHUNK_BYTES)
-		return { state: 'refused', id: null, reason: 'A PIECE TOO LARGE · NOTHING CHANGED' };
 	let token = head.token;
 	let u = token ? uploads.get(token) : undefined;
+	// The first piece says which of the two it is.
+	const library = u ? u.library : head.offset === 0 && isLibraryFile(bytes);
+	const most = library ? MAX_LIBRARY_FILE_BYTES : MAX_BACKUP_BYTES;
+	if (head.size > most)
+		return { state: 'refused', id: null, reason: tooLarge(head.name, head.size, most) };
+	if (bytes.length > CHUNK_BYTES)
+		return { state: 'refused', id: null, reason: 'A PIECE TOO LARGE · NOTHING CHANGED' };
 	if (!u) {
 		if (head.offset !== 0 || token) return { state: 'refused', id: null, reason: INTERRUPTED };
 		token = randomBytes(12).toString('hex');
 		mkdirSync(area(), { recursive: true });
+		const path = join(area(), `upload-${token}.part`);
 		u = {
 			name: head.name,
 			size: head.size,
 			origin: head.origin,
-			path: join(area(), `upload-${token}.part`),
+			path,
+			to: await open(path, 'w'),
 			written: 0,
+			library,
 			reading: false
 		};
-		writeFileSync(u.path, '');
 		uploads.set(token, u);
 	}
 	// A piece sent twice: refused, and the file the first one completed goes on.
 	if (u.reading) return { state: 'refused', id: null, reason: INTERRUPTED };
 	if (head.offset !== u.written || u.written + bytes.length > u.size) {
-		cancelUpload(token!);
+		await cancelUpload(token!);
 		return { state: 'refused', id: null, reason: INTERRUPTED };
 	}
-	appendFileSync(u.path, bytes);
+	// Counted before it is written, so the same piece sent twice is out of place.
 	u.written += bytes.length;
-	if (u.written < u.size) return { state: 'more', token: token!, written: u.written };
-	u.reading = true;
+	const last = u.written === u.size;
+	if (last) u.reading = true;
+	try {
+		await u.to.write(bytes);
+		if (!last)
+			return uploads.get(token!) === u
+				? { state: 'more', token: token!, written: u.written }
+				: { state: 'refused', id: null, reason: INTERRUPTED };
+		await u.to.close();
+	} catch (e) {
+		await dropUpload(token!, u);
+		if (isFull(e))
+			return {
+				state: 'refused',
+				id: null,
+				reason: 'NO ROOM FOR IT HERE · NOTHING CHANGED',
+				refusal: { reason: 'no-room' }
+			};
+		throw e;
+	}
 	try {
 		return await finish(token!, u, now);
+	} catch (e) {
+		// CANCELLED under its reader, which found the file gone.
+		if (uploads.get(token!) !== u) return { state: 'refused', id: null, reason: INTERRUPTED };
+		throw e;
 	} finally {
 		uploads.delete(token!);
 	}
 }
 
-export function cancelUpload(token: string): void {
-	const u = uploads.get(token);
-	if (!u) return;
+/** Its file goes with it: a file still open can't be removed everywhere, so it is closed first. */
+async function dropUpload(token: string, u: Upload): Promise<void> {
 	uploads.delete(token);
+	await u.to.close().catch(() => {});
 	rmSync(u.path, { force: true });
+}
+
+/** CANCEL: answers once the pieces are gone. */
+export async function cancelUpload(token: string): Promise<void> {
+	const u = uploads.get(token);
+	if (u) await dropUpload(token, u);
 }
 
 /**
@@ -346,7 +398,8 @@ export function cancelUpload(token: string): void {
 async function finish(token: string, u: Upload, now: number): Promise<ChunkAnswer> {
 	const db = getDb();
 	clearStale(db, now);
-	const bytes = readFileSync(u.path);
+	if (u.library) return finishLibraryFile(token, u, now);
+	const bytes = new Uint8Array(await readFile(u.path));
 	const r = await readBackupFile(bytes, u.name);
 	// CANCELLED while it was read: the file is gone, and no row is made of it.
 	if (uploads.get(token) !== u) return { state: 'refused', id: null, reason: INTERRUPTED };
@@ -378,6 +431,55 @@ async function finish(token: string, u: Upload, now: number): Promise<ChunkAnswe
 	return { state: 'read', id };
 }
 
+/**
+ * A library file, whole: checked from its first block to its last, and kept
+ * with what it holds. A locked one says nothing until its password is right, so
+ * its row says only that it is.
+ */
+async function finishLibraryFile(token: string, u: Upload, now: number): Promise<ChunkAnswer> {
+	const db = getDb();
+	let holds: Awaited<ReturnType<typeof readHolds>> | null = null;
+	let refusal: Refusal | null = null;
+	try {
+		holds = await readHolds(u.path, null);
+	} catch (e) {
+		if (!(e instanceof LibraryFileRefused)) throw e;
+		refusal = e.refusal;
+	}
+	if (uploads.get(token) !== u) return { state: 'refused', id: null, reason: INTERRUPTED };
+	const locked = refusal?.reason === 'locked';
+	const file: FileOutcome = {
+		...(locked ? { locked } : {}),
+		...(refusal && !locked ? { refusal } : {})
+	};
+	const id = Number(
+		db
+			.prepare(
+				`INSERT INTO imports (created_at, app, file_name, file_bytes, made_at, origin, state, refusal, series_total, outcome)
+				VALUES (?, 'tsundoku', ?, ?, ?, ?, ?, ?, 0, ?)`
+			)
+			.run(
+				now,
+				u.name,
+				u.size,
+				holds?.manifest.savedAt ?? null,
+				u.origin,
+				refusal && !locked ? 'refused' : 'read',
+				refusal && !locked ? refusal.reason : '',
+				JSON.stringify({ file } satisfies ImportOutcome)
+			).lastInsertRowid
+	);
+	if (refusal && !locked) {
+		rmSync(u.path, { force: true });
+		return { state: 'refused', id, reason: refusal.reason, refusal };
+	}
+	const stored = join(area(), `${id}-${safeName(u.name)}`);
+	renameSync(u.path, stored);
+	db.prepare(`UPDATE imports SET stored = ? WHERE id = ?`).run(stored, id);
+	if (holds) keep(id, { path: stored, password: null, holds }, now);
+	return { state: 'read', id };
+}
+
 const DAY = 24 * 60 * 60 * 1000;
 
 /** A preview left a day without IMPORT: its file goes, and its row, which no log shows. */
@@ -406,8 +508,8 @@ function clearStale(db: Database.Database, now: number): void {
 /** The stored file read again: a preview is cheap next to an import. */
 async function readStored(row: ImportRow): Promise<Reading> {
 	if (!row.stored || !existsSync(row.stored))
-		return { ok: false, app: row.app, reason: 'THE FILE IS GONE · CHOOSE IT AGAIN' };
-	return readBackupFile(readFileSync(row.stored), row.fileName);
+		return { ok: false, app: 'mihon', reason: 'THE FILE IS GONE · CHOOSE IT AGAIN' };
+	return readBackupFile(new Uint8Array(await readFile(row.stored)), row.fileName);
 }
 
 /**
@@ -525,7 +627,7 @@ export async function startBackupImport(
 	const db = getDb();
 	const row = importRow(id, db);
 	// Live already: another press has it, and is reading its file.
-	if (!row || row.state !== 'read' || live.has(id))
+	if (!row || row.state !== 'read' || row.app === 'tsundoku' || live.has(id))
 		return { started: false, reason: 'NOT A PREVIEW WAITING' };
 	const leaveOut = new Set(opts.leaveOut ?? []);
 	const set = (sql: string, ...args: unknown[]) => db.prepare(sql).run(...args, id);

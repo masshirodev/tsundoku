@@ -14,6 +14,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -730,6 +731,13 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 		object : WebChromeClient() {
 			override fun onShowCustomView(view: View, callback: CustomViewCallback) =
 				callback.onCustomViewHidden()
+
+			// OPEN A FILE's input (doc/ANDROID.md, "Choosing a file").
+			override fun onShowFileChooser(
+				view: WebView,
+				callback: ValueCallback<Array<Uri>>,
+				params: FileChooserParams
+			): Boolean = local?.chooseFile(callback, params.mode != FileChooserParams.MODE_OPEN) ?: false
 		}
 
 	private fun frame() = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)

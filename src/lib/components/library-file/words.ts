@@ -75,3 +75,34 @@ export function left(ms: number): string {
 	const n = Math.max(1, Math.round(s / 60));
 	return m.save_left_minutes({ count: n, n: num(n) });
 }
+
+// ---- opening one -----------------------------------------------------------------------
+
+/** 22:10 today, and with its day on any other: `2 DEC, 22:10`. */
+export const atTime = (at: number): string =>
+	new Date(at).toDateString() === new Date().toDateString()
+		? when(at, true).split(', ').at(-1)!
+		: when(at, true);
+
+/** Where a file was saved, as its bar says it. */
+export function savedWhere(
+	from: { install: string; edition: Edition; savedAt: number } | null
+): string {
+	if (!from) return '';
+	const day = when(from.savedAt);
+	if (from.edition === 'web') return m.open_saved_web({ when: day });
+	// The phone's model, or the plain word when nobody said it (server/library-file/name.ts).
+	if (from.edition === 'local' && from.install === 'phone')
+		return m.open_saved_local_plain({ when: day });
+	const name = upper(from.install);
+	return from.edition === 'local'
+		? m.open_saved_local({ name, when: day })
+		: m.open_saved_self({ name, when: day });
+}
+
+export function tookWords(ms: number): string {
+	const s = Math.max(1, Math.round(ms / 1000));
+	if (s < 90) return m.open_took_seconds({ count: s, n: num(s) });
+	const n = Math.round(s / 60);
+	return m.open_took_minutes({ count: n, n: num(n) });
+}

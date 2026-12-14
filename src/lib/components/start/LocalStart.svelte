@@ -1,5 +1,6 @@
 <script lang="ts">
 	import SectionLabel from '$lib/components/chrome/SectionLabel.svelte';
+	import { resolve } from '$app/paths';
 	import ConnectServer from './ConnectServer.svelte';
 	import { countLine, firstOpen, TRAIL, type StartView, type StepId } from '$lib/library/start';
 	import { trail } from '$lib/start-trail.svelte';
@@ -97,7 +98,18 @@
 			<ConnectServer edition="local" />
 		</div>
 		<div class="col computer">
-			<SectionLabel index={2} text={m.local_computer_label()}>
+			<!-- A library saved in another tsundoku (doc/LIBRARY-FILE.md; board P3). -->
+			<SectionLabel index={2} text={m.local_file_label()}>
+				{#snippet right()}{m.local_computer_optional()}{/snippet}
+			</SectionLabel>
+			<div class="file">
+				<div class="text">
+					<div class="title">{m.local_file_name()}</div>
+					<div class="meta">{m.local_file_meta()}</div>
+				</div>
+				<a class="go" href={resolve('/import')}>{m.local_file_go()}</a>
+			</div>
+			<SectionLabel index={3} text={m.local_computer_label()}>
 				{#snippet right()}{m.local_computer_optional()}{/snippet}
 			</SectionLabel>
 			<button type="button" class="pair" data-press="fill" onclick={pair}>
@@ -272,6 +284,20 @@
 		letter-spacing: 0.04em;
 		color: var(--accent);
 	}
+	.file {
+		display: flex;
+		align-items: stretch;
+		min-height: 72px;
+		margin: 0 var(--ls-pad);
+		border: var(--hairline);
+	}
+	.file .text {
+		padding: 12px 14px;
+	}
+	.file .go {
+		color: var(--accent);
+		text-decoration: none;
+	}
 	.pair {
 		all: unset;
 		box-sizing: border-box;
@@ -320,7 +346,7 @@
 		.cols {
 			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 		}
-		.computer :global(.label) {
+		.computer > :global(.label:first-child) {
 			padding-top: 18px;
 		}
 	}

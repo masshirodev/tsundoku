@@ -1,4 +1,9 @@
-# IMPORT A BACKUP
+# A phone app's backup
+
+OPEN A FILE takes two kinds of file on one pick screen, told apart by what is
+inside: tsundoku's own library file, whose preview, open and UNDO are
+[`LIBRARY-FILE.md`](LIBRARY-FILE.md)'s ("Opening"), and a phone app's backup,
+which is this document.
 
 Bringing a library in from a phone's app by uploading its backup in the
 browser. One page, `/import`, reached from every place that offers an import:
@@ -29,7 +34,7 @@ again every second; one done (or stopped) shows its result. A file that was
 refused shows why, with CHOOSE ANOTHER.
 
 On a phone (below 600 px wide, a media query) the pages are the same: the drop
-box becomes one wide CHOOSE THE BACKUP FILE button that opens the phone's own
+box becomes one wide CHOOSE THE FILE button that opens the phone's own
 picker, the numbers go two across, and the confirm bar stacks. The phone's
 back cell on the pick screen goes to the library, not to SETTINGS, because the
 page is reached from several places.
@@ -42,8 +47,9 @@ apart.
 ## Where it is reached from
 
 - **GET STARTED, step 03** (`src/lib/components/start/StartList.svelte`; on
-  the empty library and on `/start`): Mihon backup with **IMPORT A BACKUP →**,
-  which starts GET STARTED's trip (`← GET STARTED · 03 OF 07`, drawn on
+  the empty library and on `/start`): a tsundoku library file with **OPEN A
+  FILE →**, then Mihon backup with **IMPORT A BACKUP →**, both to the same pick
+  screen, which start GET STARTED's trip (`← GET STARTED · 03 OF 07`, drawn on
   `/import` and `/import/<id>`; [`ONBOARDING.md`](ONBOARDING.md), "The way
   back"), Aniyomi and LNReader dimmed with **NOT YET**. Under them, FILES
   INSTEAD: the library folder and **START SCAN**, for EPUBs and downloaded
@@ -55,8 +61,8 @@ apart.
   but the empty library never draws that row in practice: 03 done needs a
   visible series, and the list shows only with no tiles at all. So `/start` is
   where it is seen.
-- **SETTINGS › 05 — LIBRARY › IMPORT A BACKUP**: when the last import came in
-  (`LAST: MIHON BACKUP · 2 NOV · 382 SERIES`, or `NO IMPORT YET`), CHOOSE A
+- **SETTINGS › 05 — LIBRARY › OPEN A FILE**: when the last import came in
+  (`LAST: MIHON BACKUP · 2 NOV · 382 SERIES`, `LAST: LIBRARY FILE · …`, or `NO IMPORT YET`), CHOOSE A
   FILE →, and IMPORT LOG → in the scope cell. On a TV the row says _From the
   computer or a phone_ with no button: **the TV never imports** (a CSS rule on
   the TV's media query, as every device rule is).
@@ -66,7 +72,7 @@ apart.
 
 **The server refuses a TV too.** The TV app's user agent
 (`TsundokuTV/<version>`, `isTvApp`, which pairing and device sync already
-read) gets `THE TV NEVER IMPORTS · CHOOSE THE FILE ON THE COMPUTER OR A PHONE ·
+read, and which a tab's server takes from its own browser: `tvAsks`) gets `THE TV NEVER IMPORTS · CHOOSE THE FILE ON THE COMPUTER OR A PHONE ·
 NOTHING CHANGED`, drawn on `/import` instead of the pick screen and on
 `/import/<id>` before its row is read; the upload answers 403 with that
 sentence before a byte is kept, and IMPORT answers 403 and starts nothing
@@ -97,7 +103,8 @@ Pieces work under any server the app runs on, need no setting in the launcher
 screen its progress and CANCEL for free. `tests/import-flow.e2e.ts` proves
 both halves through `scripts/serve.ts` itself.
 
-**The size limit is the app's own: 100 MB** (`MAX_BACKUP_BYTES`). A Mihon
+**The size limit is the app's own: 100 MB** (`MAX_BACKUP_BYTES`; a library file's
+is 1 GB). A Mihon
 library of 373 series makes a backup well under 1 MB; a larger sample is
 2.4 MB. A file past the limit is refused on its first piece, before a byte is
 kept, with a sentence (`HUGE.TACHIBK · 100.0 MB · OVER THE 100 MB A BACKUP MAY
@@ -132,7 +139,7 @@ Nothing is written while a file is read. `readBackupFile`
 | ------------------------------------ | ----------------------------------------------------------------------------- |
 | empty                                | AN EMPTY FILE                                                                 |
 | a zip (`PK`)                         | A ZIP · LNREADER BACKUPS ARE NOT READ YET                                     |
-| not gzipped                          | NOT A MIHON BACKUP: A .tachibk IS GZIPPED, THIS ISN'T                         |
+| not gzipped                          | NOT A LIBRARY FILE OR A BACKUP TSUNDOKU READS                                 |
 | gzip that does not end               | A .tachibk THAT ISN'T WHOLE (CUT OFF IN THE COPY)                             |
 | gzip that unpacks past 1000 MB       | IT UNPACKS TO MORE THAN THE 1000 MB A BACKUP MAY HOLD                         |
 | gzip whose contents are not protobuf | ITS CONTENTS DON'T READ AS A BACKUP                                           |

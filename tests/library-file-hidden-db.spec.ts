@@ -396,7 +396,10 @@ describe('in no file, whoever is asking', () => {
 
 	it('asks about hidden in one place', () => {
 		const folder = 'src/lib/server/library-file';
-		for (const f of readdirSync(folder).filter((f) => f !== 'rule.ts' && f !== 'sample.ts'))
+		// These write no file: they say what a viewer sees of the library one was opened
+		// into, or what is hidden there, by the app's one rule.
+		const elsewhere = ['rule.ts', 'sample.ts', 'opened.ts', 'facts.ts', 'swap.ts'];
+		for (const f of readdirSync(folder).filter((f) => !elsewhere.includes(f)))
 			expect(readFileSync(join(folder, f), 'utf8'), f).not.toMatch(
 				/visibility|_SQL|hidden = [01]|isRevealed/
 			);

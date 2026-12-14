@@ -116,6 +116,15 @@ const WAY_IN = /([?&][^=&#]*(?:key|token|secret|pass|auth|sig)[^=&#]*=)[^&#]*/gi
 /** A repository's or a server's own address: any way in is taken out of its query too. */
 const bare = (address: unknown) => String(address ?? '').replace(WAY_IN, '$1{key}');
 
+/**
+ * An address as a file has it: what tells that a repository in one is a repository
+ * here, whose own address may hold a key.
+ */
+export const addressInFile = (db: Database.Database): ((address: string) => string) => {
+	const clean = cleanOf(db);
+	return (address) => web.mend(bare(address), clean) as string;
+};
+
 /** A table's rows with a column of the file's names, as its record's values. */
 const named = (row: Row): Values =>
 	Object.fromEntries(Object.entries(row).map(([k, v]) => [camel(k), v]));

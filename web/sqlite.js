@@ -46,8 +46,10 @@ export async function ready({ directory = '/tsundoku', waitMs = 10_000, install 
 			// SQLite remembers a failed install and answers it again, unless told not to.
 			pool = await open({ name: 'tsundoku', directory, forceReinitIfPreviouslyFailed: again });
 			// Each database takes two of the pool's files (itself and its journal):
-			// the library's, and the files' (web/fs.js), with room to spare. The
-			// pool starts with six.
+			// the library's, the files' (web/fs.js), and while a library file is
+			// opened the one it fills and two copies for UNDO, the last open's and
+			// this one's (src/lib/server/library-file/open.ts). The pool starts
+			// with six.
 			await pool.reserveMinimumCapacity?.(POOL_FILES);
 			return pool;
 		} catch (e) {
@@ -55,6 +57,14 @@ export async function ready({ directory = '/tsundoku', waitMs = 10_000, install 
 			await new Promise((r) => setTimeout(r, delay));
 		}
 	}
+}
+
+/** A database's name in the pool: an absolute path. @param {string} path */
+const poolName = (path) => (path.startsWith('/') ? path : `/${path}`);
+
+function inPool() {
+	if (!pool) throw new Error('web sqlite: ready() has not finished');
+	return pool;
 }
 
 class SqliteError extends Error {
@@ -203,6 +213,28 @@ export default class Database {
 	#depth = 0;
 	static SqliteError = SqliteError;
 
+	/**
+	 * The database files themselves, which `node:fs`'s stand-in knows nothing of:
+	 * its calls ask the files' table, and these are the pool's. The server code
+	 * asks for them by this name (src/lib/server/library-file/databases.ts). A
+	 * database must be closed, and detached, before it is removed.
+	 */
+	static files = {
+		/** @param {string} path */
+		has: (path) => inPool().getFileNames().includes(poolName(path)),
+		/** Whether there was one. @param {string} path @returns {boolean} */
+		remove(path) {
+			// Its journal, if a visit ended inside a transaction of its own.
+			inPool().unlink(`${poolName(path)}-journal`);
+			return inPool().unlink(poolName(path));
+		},
+		/** Every database here, journals left out. @returns {string[]} */
+		names: () =>
+			inPool()
+				.getFileNames()
+				.filter((/** @type {string} */ n) => !n.endsWith('-journal'))
+	};
+
 	/** @param {string} [path] */
 	constructor(path = ':memory:') {
 		this.name = path;
@@ -211,7 +243,7 @@ export default class Database {
 			throw new Error('web sqlite: ready() has not finished');
 		this.handle = this.memory
 			? new sqlite3.oo1.DB(':memory:')
-			: new pool.OpfsSAHPoolDb(path.startsWith('/') ? path : `/${path}`);
+			: new pool.OpfsSAHPoolDb(poolName(path));
 		this.open = true;
 		this.readonly = false;
 	}

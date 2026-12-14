@@ -1,6 +1,7 @@
 package dev.masshiro.tsundoku.tv
 
 import android.net.Uri
+import android.webkit.ValueCallback
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 
@@ -35,6 +36,13 @@ interface LocalLibrary {
 	 * APK update is dropped, once, and the page loaded again on the APK's.
 	 */
 	fun loaded(web: WebView)
+
+	/**
+	 * A page's file input was pressed, LOCAL's or a paired computer's. True when
+	 * [callback] will be answered; false leaves the press doing nothing, as on the
+	 * TV, which has no LocalLibrary at all.
+	 */
+	fun chooseFile(callback: ValueCallback<Array<Uri>>, several: Boolean): Boolean
 
 	/** The activity is going. */
 	fun close()

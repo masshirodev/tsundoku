@@ -100,6 +100,10 @@ test('a backup picked in the browser is read, previewed and imported, and is the
 	await expect(page.getByText('it is read online, from its source')).toBeVisible();
 	await expect(page.locator('.path')).toHaveCount(0);
 
+	// What follows an import asks other sites, from the worker of this page: a second or so
+	// after it ends, and never once the page is gone.
+	await expect.poll(() => net.asked.length, { timeout: 60_000 }).toBeGreaterThan(0);
+
 	// In the library, its reading with it, and still after a reload.
 	const tile = page.locator('.grid .tile:visible', { hasText: title(count - 1) }).first();
 	await open(page, '/?shelf=all&sort=title');
@@ -111,8 +115,6 @@ test('a backup picked in the browser is read, previewed and imported, and is the
 	await expect(page).toHaveURL(/\/series\/\d+/);
 	await expect(page.getByText('2 · 1 READ').first()).toBeVisible({ timeout: 30_000 });
 
-	// What follows an import did ask other sites, and none of them answered.
-	await expect.poll(() => net.asked.length, { timeout: 30_000 }).toBeGreaterThan(0);
 	expect(net.left).toEqual([]);
 });
 
@@ -129,7 +131,10 @@ test('a file that is not a whole backup is refused with its sentence, and nothin
 		timeout: 30_000
 	});
 	await choose(page, Buffer.from('some notes'), 'notes.txt');
-	await expect(page.getByRole('alert')).toContainText('NOT A MIHON BACKUP', { timeout: 30_000 });
+	await expect(page.getByRole('alert')).toContainText(
+		'NOT A LIBRARY FILE OR A BACKUP TSUNDOKU READS',
+		{ timeout: 30_000 }
+	);
 });
 
 test('a tab closed while it imports: STOPPED on the next visit, and the same file brings in the rest', async ({
