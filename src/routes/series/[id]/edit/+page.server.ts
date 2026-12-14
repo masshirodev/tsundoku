@@ -4,8 +4,9 @@ import { isRevealed } from '$lib/server/prefs';
 import { tvAsks } from '$lib/server/library-file/view';
 import { saveSeries } from '$lib/server/series-edit';
 import { editOf, TOLD, type Typed } from '$lib/library/series-edit';
-import { coversChanged } from '$lib/server/covers';
+import { coversChanged, refreshSeriesCover } from '$lib/server/covers';
 import { openedFacts, parsePosted, postedCovers } from '../posted-facts';
+import { postedKind } from './posted-kind';
 import { editView } from './view.server';
 
 const idOf = (raw: string): number => {
@@ -37,7 +38,8 @@ export const actions: Actions = {
 		const opened = openedFacts(parsePosted(form.get('opened')));
 		// A form without script has no cover to say anything of.
 		const cover = postedCovers(parsePosted(form.get('cover')));
-		if (!opened || !cover) return fail(400, { kind: 'stale' as const });
+		const kind = postedKind(parsePosted(form.get('kind')));
+		if (!opened || !cover || kind === null) return fail(400, { kind: 'stale' as const });
 		const text = (name: string) => {
 			const v = form.get(name);
 			return typeof v === 'string' ? v : null;
@@ -49,7 +51,8 @@ export const actions: Actions = {
 			// No cell picked: as it was.
 			status: text('status') ?? opened.was.status.value,
 			keep: {},
-			cover
+			cover,
+			kind
 		};
 		const added = text('add')?.trim();
 		if (added) typed.names.push(added);
@@ -68,7 +71,11 @@ export const actions: Actions = {
 			return fail(409, { ...saved, now: now!.facts });
 		}
 		// Made before the answer, so the screen it opens draws the new cover.
-		if (saved.kind === 'saved') await coversChanged(id, saved.undo.cover ?? []);
+		if (saved.kind === 'saved') {
+			// Another kind's automatic cover may be another picture.
+			if (saved.undo.kind) await refreshSeriesCover(id).catch(() => 'failed');
+			await coversChanged(id, saved.undo.cover ?? []);
+		}
 		if (request.headers.get('x-sveltekit-action') !== 'true') redirect(303, `/series/${id}`);
 		return saved.kind === 'same'
 			? { kind: 'same' as const }

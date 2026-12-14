@@ -24,14 +24,27 @@ import {
 	type CoverOf,
 	type CoverUndo
 } from './cover-pick.ts';
+import { changesWithSave, kindChange, kindFacts, type Kind } from './kinds.ts';
 
 /** What a source says of a series. */
 export const TOLD = ['title', 'description', 'status'] as const;
 export type Told = (typeof TOLD)[number];
 /** The facts kept as words, with the source's beside them. The cover is kept apart (cover-pick.ts). */
 export type Kept = Told | 'names';
-export type Fact = Kept | 'cover';
-export const FACTS: readonly Fact[] = ['title', 'names', 'cover', 'description', 'status'];
+export type Fact = Kept | 'cover' | 'kind';
+export const FACTS: readonly Fact[] = ['title', 'names', 'cover', 'kind', 'description', 'status'];
+
+/**
+ * A series' kind, and whose: no source says one after the series is made, so
+ * `source` is only what it was then (null: nobody kept it).
+ */
+export type KindFact = { is: Kind; set: number | null; source: Kind | null };
+
+/** The kind set to `to` at `at`: back to the one it came with, it is nobody's choice any more. */
+export function kindSet(was: KindFact, to: Kind, at: number): KindFact {
+	const source = was.set === null ? was.is : was.source;
+	return to === source ? { is: to, set: null, source: null } : { is: to, set: at, source };
+}
 
 /** A title the series had, and when it stopped being one (0: nobody kept it). */
 export type OldName = { name: string; at: number };
@@ -48,6 +61,8 @@ export type SeriesFacts = {
 	old: OldName[];
 	/** Names the reader took off the list: nothing but the reader puts one back. */
 	removed: string[];
+	/** Absent for a Work, and for what was remembered before a kind was kept. */
+	kind?: KindFact;
 };
 
 /** The sizes a library file takes (library-file/tables.ts): a longer one could be saved there and not opened. */
@@ -139,8 +154,32 @@ const copy = (k: SeriesFacts): SeriesFacts => ({
 	source: { ...k.source },
 	seen: { ...k.seen },
 	old: [...k.old],
-	removed: [...k.removed]
+	removed: [...k.removed],
+	...(k.kind ? { kind: { ...k.kind } } : {})
 });
+
+/** Why a kind can't be another though both are pages, and how many entries say so. */
+export type EntriesRefusal = { why: 'none' | 'chapters' | 'books' | 'followed'; n: number };
+
+/**
+ * Whether changing the kind would alter what the series' entries are (doc/BOOKS.md,
+ * "The model"): a kind GROUP binds into books has books for entries, so every
+ * chapter would be one, and every book a chapter. One entry is the same thing
+ * either way. Every row counts, a folded edition and an extra too: only books
+ * have them. FOLLOW brings chapters, and each would be a book nobody grouped; a
+ * series with no chapter yet can't be told.
+ */
+export function entriesRefusal(
+	from: Kind,
+	to: Kind,
+	s: { entries: number; followed: boolean }
+): EntriesRefusal | null {
+	if (kindChange(from, to) !== 'entries') return null;
+	if (kindFacts(from).grouping === 'books')
+		return s.entries > 1 ? { why: 'books', n: s.entries } : null;
+	if (s.entries !== 1) return { why: s.entries === 0 ? 'none' : 'chapters', n: s.entries };
+	return s.followed ? { why: 'followed', n: 1 } : null;
+}
 
 const without = (list: string[], name: string) => list.filter((n) => n !== name);
 
@@ -270,6 +309,7 @@ export function comeBack(then: SeriesFacts, now: SeriesFacts): SeriesFacts {
 	k.old = then.old.filter((o) => k.names.includes(o.name));
 	k.removed = [...then.removed];
 	k.set.names = then.set.names;
+	if (k.kind && then.kind && then.kind.set !== null) k.kind = { ...then.kind };
 	return k;
 }
 
@@ -355,6 +395,16 @@ export function carry(from: SeriesFacts, into: SeriesFacts): SeriesFacts {
 		if (old) k.old.push(old);
 	}
 	if (from.set.names !== null) k.set.names = Math.max(k.set.names ?? 0, from.set.names);
+	const [mineIs, is] = [from.kind, k.kind];
+	// Only where it changes nothing of the entries the one that stays has.
+	if (
+		mineIs &&
+		is &&
+		mineIs.set !== null &&
+		(is.set ?? -1) <= mineIs.set &&
+		['now', 'light'].includes(kindChange(is.is, mineIs.is))
+	)
+		k.kind = kindSet(is, mineIs.is, mineIs.set);
 	return k;
 }
 
@@ -364,6 +414,8 @@ export function carry(from: SeriesFacts, into: SeriesFacts): SeriesFacts {
 export type Typed = {
 	/** The covers picked and not saved, the series' own first. */
 	cover?: CoverChange[];
+	/** The kind picked and not saved. */
+	kind?: KindChanged;
 	title: string;
 	names: string[];
 	description: string;
@@ -417,6 +469,7 @@ export function editOf(opened: OpenedFacts, typed: Typed): SeriesEdit {
 	}
 	const picked = (typed.cover ?? []).filter((c) => !sameCover({ ...c.was, from: '' }, c.to));
 	if (picked.length > 0) edit.cover = picked;
+	if (typed.kind && typed.kind.to !== typed.kind.was) edit.kind = typed.kind;
 	const names = [...new Set(typed.names.map(foldName).filter((n) => n !== ''))];
 	const before = opened.names.names;
 	const had = folded(before);
@@ -431,9 +484,11 @@ export function editOf(opened: OpenedFacts, typed: Typed): SeriesEdit {
 /** The facts an edit is about, in the page's order. */
 export const factsIn = (edit: SeriesEdit): Fact[] =>
 	FACTS.filter((f) =>
-		f === 'cover'
-			? !!edit.cover?.length
-			: edit[f] !== undefined || (f !== 'names' && edit.keep?.[f] !== undefined)
+		f === 'kind'
+			? !!edit.kind
+			: f === 'cover'
+				? !!edit.cover?.length
+				: edit[f] !== undefined || (f !== 'names' && edit.keep?.[f] !== undefined)
 	);
 
 // ---- a save --------------------------------------------------------------------------
@@ -470,6 +525,9 @@ const isStill = (k: SeriesFacts, f: Told, was: Opened) =>
 /** One fact's change: the reader's own words, or the source's again. */
 export type Change = { was: Opened } & ({ to: string } | { source: true });
 
+/** Another kind, and the one the page opened with. */
+export type KindChanged = { was: Kind; to: Kind };
+
 export type NamesChange = {
 	was: { names: string[]; set: number | null };
 	add: string[];
@@ -483,6 +541,7 @@ export type SeriesEdit = Partial<Record<Told, Change>> & {
 	keep?: Partial<Record<Told, string>>;
 	/** The series' own cover, and any book's or volume's: one fact, however many change. */
 	cover?: CoverChange[];
+	kind?: KindChanged;
 };
 
 /** What each cover is now, for a save and its UNDO; null for a book that isn't the series' any more. */
@@ -520,7 +579,11 @@ export type SeriesUndo = {
 	kept: Partial<Record<Told, { was: string; now: string }>>;
 	/** Each cover changed, as it was and as it was left. */
 	cover?: CoverUndo[];
+	kind?: KindUndo;
 };
+
+/** The kind as it was and as it was left, and what a single's one book wore where that moved with it. */
+export type KindUndo = { was: KindFact; now: KindFact; book?: CoverUndo['book'] };
 
 /** A fact another device changed since the page opened: both values, when it was set there (null: given back to the source), and nothing was saved. */
 export type Conflict = {
@@ -532,7 +595,7 @@ export type Conflict = {
 	cover?: CoverConflict;
 };
 /** A value that can't be kept, and why: empty, over the fact's limit, too many names, or none of the four statuses. */
-export type Refusal = { fact: Fact; why: 'blank' | 'long' | 'many' | 'cell' | 'picture' };
+export type Refusal = { fact: Fact; why: 'blank' | 'long' | 'many' | 'cell' | 'picture' | 'kind' };
 
 export type Saved =
 	| { kind: 'saved'; facts: SeriesFacts; undo: SeriesUndo; changed: Fact[] }
@@ -549,7 +612,15 @@ const sameNames = (a: string[], b: string[]) => sameSet([...folded(a)], [...fold
 
 /** A moment no fact already carries, so a save's own can be told from every other. */
 export const stampAfter = (k: SeriesFacts, now: number) =>
-	Math.max(now, ...[...TOLD, 'names' as const].map((f) => (k.set[f] ?? -1) + 1));
+	Math.max(
+		now,
+		(k.kind?.set ?? -1) + 1,
+		...[...TOLD, 'names' as const].map((f) => (k.set[f] ?? -1) + 1)
+	);
+
+/** Whether the series may be another kind as its entries are now (`entriesRefusal`); a save's, so no file moves. */
+export type MayBe = (from: Kind, to: Kind) => boolean;
+const anyKind: MayBe = () => true;
 
 /** What of an edit can't be kept, with the facts it would be saved over. */
 export function refusalsOf(k: SeriesFacts, edit: SeriesEdit): Refusal[] {
@@ -611,12 +682,22 @@ export function save(
 	edit: SeriesEdit,
 	seriesId: number,
 	now: number,
-	coverNow: CoverNow = () => null
+	coverNow: CoverNow = () => null,
+	mayBe: MayBe = anyKind
 ): Saved {
 	const refusals = refusalsOf(facts, edit);
 	const covers = edit.cover ?? [];
 	// A book deleted or moved away since the page opened has no cover to change.
 	if (covers.some((c) => !coverNow(c.of))) refusals.push({ fact: 'cover', why: 'picture' });
+	const kind = facts.kind && edit.kind && edit.kind.to !== facts.kind.is ? edit.kind : null;
+	// Changed there to a third kind: which one stands is asked first.
+	const moved = kind !== null && kind.was !== facts.kind!.is;
+	if (
+		kind &&
+		!moved &&
+		!(changesWithSave(facts.kind!.is, kind.to) && mayBe(facts.kind!.is, kind.to))
+	)
+		refusals.push({ fact: 'kind', why: 'kind' });
 	if (refusals.length > 0) return { kind: 'refused', refusals };
 	const at = Math.max(stampAfter(facts, now), ...covers.map((c) => (coverNow(c.of)!.at ?? -1) + 1));
 	const covered = saveCovers(covers, (of) => coverNow(of)!, at);
@@ -643,6 +724,13 @@ export function save(
 	}
 	for (const cover of covered.conflicts)
 		conflicts.push({ fact: 'cover', yours: '', theirs: '', at: cover.theirs.at, cover });
+	if (moved)
+		conflicts.push({
+			fact: 'kind',
+			yours: kind.to,
+			theirs: facts.kind!.is,
+			at: facts.kind!.set
+		});
 	if (conflicts.length > 0) return { kind: 'conflict', conflicts };
 
 	const k = copy(facts);
@@ -706,6 +794,14 @@ export function save(
 		k.seen[f] = words;
 	}
 	if (covered.undo.length > 0) changed.push('cover');
+	let kinded: KindUndo | undefined;
+	if (kind) {
+		const was = facts.kind!;
+		const now = kindSet(was, kind.to, at);
+		k.kind = now;
+		kinded = { was, now };
+		changed.push('kind');
+	}
 	if (changed.length === 0 && Object.keys(kept).length === 0) return { kind: 'same' };
 	return {
 		kind: 'saved',
@@ -724,7 +820,8 @@ export function save(
 				edited
 			},
 			kept,
-			...(covered.undo.length > 0 ? { cover: covered.undo } : {})
+			...(covered.undo.length > 0 ? { cover: covered.undo } : {}),
+			...(kinded ? { kind: kinded } : {})
 		}
 	};
 }
@@ -755,7 +852,8 @@ export function putBack(
 	facts: SeriesFacts,
 	u: SeriesUndo,
 	coverNow: CoverNow = () => null,
-	has: (picture: string) => boolean = () => true
+	has: (picture: string) => boolean = () => true,
+	mayBe: MayBe = anyKind
 ): PutBack {
 	const k = copy(facts);
 	const back: Fact[] = [];
@@ -769,15 +867,25 @@ export function putBack(
 	const namesBefore =
 		!u.names.edited || (k.set.names === u.names.set && sameSet(k.names, u.names.was));
 	const covers = putBackCovers(u.cover ?? [], coverNow, has);
+	const sameKind = (a: KindFact | undefined, b: KindFact) => a?.is === b.is && a.set === b.set;
+	const kindBefore = !u.kind || sameKind(k.kind, u.kind.was);
 	const already =
-		(asked.length > 0 || u.names.edited !== null || covers.already) &&
+		(asked.length > 0 || u.names.edited !== null || covers.already || !!u.kind) &&
 		asked.every(isBefore) &&
 		namesBefore &&
+		kindBefore &&
 		(covers.already || !u.cover?.length);
 	const lost = covers.lost.length > 0;
 	if (already) return { facts: k, back, not, offered, already, covers: [], lost };
 	if (covers.back.length > 0) back.push('cover');
 	if (covers.not.length > 0) not.push('cover');
+	if (u.kind && !kindBefore) {
+		// A chapter that came since would be a book in the kind it had.
+		if (sameKind(k.kind, u.kind.now) && mayBe(u.kind.now.is, u.kind.was.is)) {
+			k.kind = { ...u.kind.was };
+			back.push('kind');
+		} else not.push('kind');
+	}
 
 	const untouchedNames = sameList(k.names, u.names.now);
 	for (const f of asked) {

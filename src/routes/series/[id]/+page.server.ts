@@ -1,6 +1,12 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import { wantPictures } from '$lib/server/anime/pictures';
-import { automaticCover, coversChanged, refreshCovers } from '$lib/server/covers';
+import { undoOf } from './edit/posted-kind';
+import {
+	automaticCover,
+	coversChanged,
+	refreshCovers,
+	refreshSeriesCover
+} from '$lib/server/covers';
 import { ownChoices, readChoice } from '$lib/server/series-covers';
 import { isChosen } from '$lib/library/cover-pick';
 import { DeleteError, deleteBook, deleteSeries } from '$lib/server/delete';
@@ -137,14 +143,7 @@ import {
 	workParts
 } from '$lib/server/works';
 import { undoSave } from '$lib/server/series-edit';
-import {
-	addFacts,
-	editUndo,
-	hideFacts,
-	markThroughFacts,
-	parsePosted,
-	takeOutFacts
-} from './posted-facts';
+import { addFacts, hideFacts, markThroughFacts, parsePosted, takeOutFacts } from './posted-facts';
 
 /** A Work's refusal (a part gone, a Work ended since), as a band on this screen, never a 500. */
 function refused(e: unknown) {
@@ -765,10 +764,11 @@ export const actions: Actions = {
 	undoEdit: async ({ request, params, cookies }) => {
 		const s = target(params, cookies);
 		// A band's facts are this series' own; a posted id for another is refused.
-		const undo = editUndo(parsePosted((await request.formData()).get('facts')), s.id);
+		const undo = undoOf(parsePosted((await request.formData()).get('facts')), s.id);
 		if (!undo) return fail(400, { message: m.edit_nothing_to_undo() });
 		const out = undoSave(undo, isRevealed(cookies));
 		if (!out) error(404, 'not found');
+		if (out.back.includes('kind')) await refreshSeriesCover(s.id).catch(() => 'failed');
 		await coversChanged(s.id, out.covers);
 		return {
 			ok: true,
@@ -778,7 +778,7 @@ export const actions: Actions = {
 				not: out.not,
 				offered: out.offered,
 				already: out.already,
-				facts: { title: out.facts.title, status: out.facts.status }
+				facts: { title: out.facts.title, status: out.facts.status, kind: out.facts.kind?.is }
 			}
 		};
 	},

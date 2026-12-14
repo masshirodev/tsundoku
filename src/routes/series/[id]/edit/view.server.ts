@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { getDb } from '$lib/server/db';
-import { kindSwitchTargets } from '$lib/server/kind-switch';
+import { kindOffers } from '$lib/server/kind-switch';
 import { seriesDetail } from '$lib/server/library';
 import { feedOfKey } from '$lib/server/opds/library';
 import { serverFor } from '$lib/server/opds/servers';
@@ -185,8 +185,14 @@ export function editView(seriesId: number, reveal: boolean, db: Database.Databas
 				pageOf: row.first ?? undefined
 			}).a
 		},
-		/** Whether KIND's row on the series screen has another kind to offer. */
-		kindChanges: kindSwitchTargets(card.kind).length > 0,
+		kind: {
+			/** Every kind, with what it would take or why it can't be. */
+			offers: kindOffers(seriesId, db),
+			/** Whether the series has a direction of its own, which another kind leaves as it is. */
+			ownDirection: row.direction !== null,
+			/** Whether an AniList or MAL entry is linked: a doujin's progress goes to neither. */
+			lists: !!(row.anilist || row.mal)
+		},
 		counts: { tags: row.tags, shelves: row.shelves },
 		// Video has no page direction.
 		direction:

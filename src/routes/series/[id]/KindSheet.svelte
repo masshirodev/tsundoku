@@ -22,6 +22,8 @@
 		source,
 		kind,
 		plans,
+		pick = null,
+		action = '?/switchKind',
 		onclose,
 		ondone
 	}: {
@@ -31,6 +33,10 @@
 		source: string;
 		kind: Kind;
 		plans: KindSwitchPlan[];
+		/** The kind already picked where it was opened from (the edit page's KIND group). */
+		pick?: Kind | null;
+		/** The series screen's own action, named in full from another page. */
+		action?: string;
 		onclose: () => void;
 		ondone: (result: ActionResult) => void | Promise<void>;
 	} = $props();
@@ -42,9 +48,9 @@
 	);
 	let picked = $state<Kind | null>(null);
 	let busy = $state(false);
-	// Every opening starts with nothing picked: the sheet says what a pick does first.
+	// Opened from the series screen, nothing is picked: the sheet says what a pick does first.
 	$effect(() => {
-		if (open) picked = null;
+		if (open) picked = pick;
 	});
 	const plan = $derived(plans.find((p) => p.to === picked) ?? null);
 	const filesWord = (n: number) => (n === 1 ? '1 FILE' : `${n} FILES`);
@@ -133,7 +139,7 @@
 	{#if button}
 		<form
 			method="POST"
-			action="?/switchKind"
+			{action}
 			class="foot"
 			use:enhance={() => {
 				busy = true;

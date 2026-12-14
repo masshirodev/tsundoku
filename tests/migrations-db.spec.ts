@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { climb } from '$lib/server/db';
+import { KINDS } from '$lib/library/kinds';
 
 /**
  * Migrations that move data, run against a database stopped at the one before,
@@ -1015,7 +1016,7 @@ describe('migration 83: OCR per series and language pack', () => {
 		db.pragma('user_version = 82');
 
 		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(94);
+		expect(db.pragma('user_version', { simple: true })).toBe(95);
 		books.ungroupSeasons(1, 10);
 		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
 			{ id: 1, title: 'S1' },
@@ -1468,7 +1469,7 @@ describe('migration 89: the subtitle size becomes the library’s look', () => {
 	it('leaves a fresh database with no settings', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(94);
+		expect(conn.pragma('user_version', { simple: true })).toBe(95);
 		expect(conn.prepare(`SELECT key FROM settings ORDER BY key`).all()).toEqual([]);
 	});
 });
@@ -1636,7 +1637,7 @@ describe('migration 91: what a source last answered, for the web edition', () =>
 		climb(conn);
 		conn.pragma('user_version = 90');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(94);
+		expect(conn.pragma('user_version', { simple: true })).toBe(95);
 	});
 });
 
@@ -1762,7 +1763,7 @@ describe('migration 92: whose each of a series’ facts is', () => {
 		conn.pragma('user_version = 91');
 		climb(conn);
 		expect(rows()).toEqual(before);
-		expect(conn.pragma('user_version', { simple: true })).toBe(94);
+		expect(conn.pragma('user_version', { simple: true })).toBe(95);
 	});
 });
 
@@ -1806,11 +1807,33 @@ describe('migration 93: a cover that is a picture of its own', () => {
 			cover_set_at: null
 		});
 	});
+});
+
+describe('migration 95: whose a series\u2019 kind is', () => {
+	it('marks none, keeps every kind, and adds its columns once', () => {
+		const conn = new Database(':memory:');
+		climb(conn, 94);
+		conn.exec(`INSERT INTO roots (id, name, path) VALUES (1, 'R', '/r')`);
+		for (const kind of KINDS)
+			conn
+				.prepare(`INSERT INTO series (root_id, title, kind, added_at) VALUES (1, ?, ?, 0)`)
+				.run(kind, kind);
+		climb(conn);
+		const rows = () =>
+			conn
+				.prepare(`SELECT title, kind, kind_set_at AS at, source_kind AS source FROM series`)
+				.all();
+		const want = KINDS.map((k) => ({ title: k, kind: k, at: null, source: null }));
+		expect(rows()).toEqual(want);
+		conn.pragma('user_version = 94');
+		climb(conn);
+		expect(rows()).toEqual(want);
+	});
 
 	// The top migration's own block says it is the top; the next one moves this line.
 	it('is the top of a fresh database', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(94);
+		expect(conn.pragma('user_version', { simple: true })).toBe(95);
 	});
 });

@@ -5,8 +5,12 @@ import { getDb } from './db.ts';
 import { ensureNamedRoot } from './import/write.ts';
 import { libraryRoot } from './import/index.ts';
 import { folderNameOf, freeFolder, rewriteVideoNfos } from './anime/download.ts';
-import { catalogueOf, catalogueType } from '../library/catalogues.ts';
-import { storageOf, type Kind } from '../library/kinds.ts';
+import { catalogueType } from '../library/catalogues.ts';
+import { KINDS, kindChange, storageOf, type Kind, type KindChange } from '../library/kinds.ts';
+import { effectiveDirection, type Direction } from '../library/series.ts';
+import { kindSet, type EntriesRefusal, type KindFact } from '../library/series-edit.ts';
+import { kindDirection } from './series.ts';
+import { kindRefusal, readFacts, writeFacts } from './series-edit.ts';
 import { episodePath, filmFile } from '../library/anime-files.ts';
 
 /**
@@ -30,6 +34,8 @@ export type KindMove = { from: string; to: string };
 export type KindSwitchPlan = {
 	from: Kind;
 	to: Kind;
+	/** How many entries it has. */
+	entries: number;
 	/** Why it cannot, said on the kind it refuses (`ONE ENTRY · THIS HAS 8`); null when it can. */
 	refused: string | null;
 	/**
@@ -54,10 +60,43 @@ type Row = { id: number; kind: Kind; title: string; hidden: number; path: string
 
 const KIND_WORD: Partial<Record<Kind, string>> = { movie: 'MOVIE', show: 'SHOW' };
 
-/** The kinds a series may be switched to: the other TMDB kinds its source serves. */
-export function kindSwitchTargets(kind: Kind): Kind[] {
-	if (catalogueOf(kind) !== 'tmdb') return [];
-	return (['movie', 'show'] as const).filter((k) => k !== kind);
+/** The kinds whose change moves files (`kindChange`, kinds.ts): a film's and a show's are each other's. */
+export const kindSwitchTargets = (kind: Kind): Kind[] =>
+	KINDS.filter((k) => kindChange(kind, k) === 'files');
+
+/** One cell of the edit page's KIND group: what this kind would take, or why it can't be. */
+export type KindOffer = {
+	kind: Kind;
+	change: KindChange;
+	refused: EntriesRefusal | { why: 'episodes'; n: number } | null;
+	/** How it would be read: the series' own direction, else the kind's. */
+	reads: Direction;
+	/** Where the files would go, for one that moves them. */
+	plan: KindSwitchPlan | null;
+};
+
+/** Every kind there is, for the edit page (doc/KINDS.md, "What may become what"). Asked of the registry. */
+export function kindOffers(
+	seriesId: number,
+	db: Database.Database = getDb(),
+	library = libraryRoot()
+): KindOffer[] {
+	const s = db.prepare(`SELECT kind, direction FROM series WHERE id = ?`).get(seriesId) as
+		{ kind: Kind; direction: Direction | null } | undefined;
+	if (!s) return [];
+	return KINDS.map((kind) => {
+		const change = kindChange(s.kind, kind);
+		const plan = change === 'files' ? planKindSwitch(seriesId, kind, library, db) : null;
+		return {
+			kind,
+			change,
+			refused: plan?.refused
+				? { why: 'episodes' as const, n: plan.entries }
+				: kindRefusal(seriesId, s.kind, kind, db),
+			reads: effectiveDirection({ kind, direction: s.direction }, kindDirection(kind)),
+			plan
+		};
+	});
 }
 
 function row(db: Database.Database, seriesId: number): Row | null {
@@ -155,6 +194,7 @@ export function planKindSwitch(
 	return {
 		from: s.kind,
 		to,
+		entries: entries.length,
 		refused,
 		busy,
 		files,
@@ -169,6 +209,8 @@ export function planKindSwitch(
 export type KindSwitchUndo = {
 	seriesId: number;
 	kind: Kind;
+	/** Whose it was (`kind_set_at`, `source_kind`). */
+	whose: KindFact;
 	rootId: number;
 	path: string;
 	folder: string | null;
@@ -183,6 +225,9 @@ export type KindSwitchUndo = {
 };
 
 const lastSwitch = new Map<number, KindSwitchUndo>();
+
+const setKind = (seriesId: number, kind: KindFact, db: Database.Database) =>
+	writeFacts(seriesId, { ...readFacts(seriesId, db)!, kind }, db);
 
 function moveAll(moves: KindMove[]): KindMove[] {
 	const done: KindMove[] = [];
@@ -229,7 +274,8 @@ export async function switchKind(
 	seriesId: number,
 	to: Kind,
 	library = libraryRoot(),
-	db: Database.Database = getDb()
+	db: Database.Database = getDb(),
+	now = Date.now()
 ): Promise<{ done: string; where: string; moved: number }> {
 	const plan = planKindSwitch(seriesId, to, library, db);
 	if (!plan) throw new Error('not a kind this series can switch to');
@@ -242,6 +288,7 @@ export async function switchKind(
 	const undo: KindSwitchUndo = {
 		seriesId,
 		kind: s.kind,
+		whose: readFacts(seriesId, db)!.kind!,
 		rootId: (
 			one<{ root_id: number }>(`SELECT root_id FROM series WHERE id = ?`) as { root_id: number }
 		).root_id,
@@ -267,6 +314,7 @@ export async function switchKind(
 			plan.folder.from ? newPath : s.path,
 			seriesId
 		);
+		setKind(seriesId, kindSet(undo.whose, to, now), db);
 		if (plan.folder.from)
 			db.prepare(`UPDATE anime_series SET folder = ? WHERE series_id = ?`).run(
 				plan.folder.to,
@@ -329,6 +377,7 @@ export async function undoKindSwitch(
 			u.path,
 			seriesId
 		);
+		setKind(seriesId, u.whose, db);
 		if (u.folder !== null)
 			db.prepare(`UPDATE anime_series SET folder = ? WHERE series_id = ?`).run(u.folder, seriesId);
 		for (const f of u.files)

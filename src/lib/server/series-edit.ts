@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { getDb } from './db.ts';
 import {
 	carry,
+	entriesRefusal,
 	follow,
 	leaveSource,
 	nameHere,
@@ -14,9 +15,12 @@ import {
 	type Saved,
 	type SeriesEdit,
 	type SeriesFacts,
+	type EntriesRefusal,
+	type KindUndo,
 	type SeriesUndo,
 	type Words
 } from '../library/series-edit.ts';
+import { KINDS, type Kind } from '../library/kinds.ts';
 import { AUTOMATIC, isChosen, type CoverOf, type CoverUndo } from '../library/cover-pick.ts';
 import {
 	broughtFrom,
@@ -55,8 +59,11 @@ export const FACT_COLUMNS = [
 	'names_old',
 	'names_removed'
 ] as const;
+/** The kind's, apart: a Work has none, and neither has what was remembered before it was kept. */
+const KIND_COLUMNS = ['kind', 'kind_set_at', 'source_kind'] as const;
 
-type FactRow = Record<(typeof FACT_COLUMNS)[number], string | number | null>;
+type FactRow = Record<(typeof FACT_COLUMNS)[number], string | number | null> &
+	Partial<Record<(typeof KIND_COLUMNS)[number], string | number | null>>;
 
 const list = (raw: unknown): unknown[] => {
 	try {
@@ -75,6 +82,8 @@ const isOld = (x: unknown): x is OldName =>
 	x !== null &&
 	typeof (x as OldName).name === 'string' &&
 	typeof (x as OldName).at === 'number';
+
+const isKind = (v: unknown): v is Kind => KINDS.includes(v as Kind);
 
 export function factsOfRow(row: Record<string, unknown>): SeriesFacts {
 	const told = (at: string) =>
@@ -97,7 +106,16 @@ export function factsOfRow(row: Record<string, unknown>): SeriesFacts {
 		old: list(row.names_old)
 			.filter(isOld)
 			.filter((o) => names.includes(o.name)),
-		removed: namesIn(row.names_removed)
+		removed: namesIn(row.names_removed),
+		...(isKind(row.kind)
+			? {
+					kind: {
+						is: row.kind,
+						set: when('kind'),
+						source: isKind(row.source_kind) ? row.source_kind : null
+					}
+				}
+			: {})
 	};
 }
 
@@ -118,7 +136,8 @@ export function rowOfFacts(k: SeriesFacts): FactRow {
 		seen_description: k.seen.description,
 		seen_status: k.seen.status,
 		names_old: JSON.stringify(k.old),
-		names_removed: JSON.stringify(k.removed)
+		names_removed: JSON.stringify(k.removed),
+		...(k.kind ? { kind: k.kind.is, kind_set_at: k.kind.set, source_kind: k.kind.source } : {})
 	};
 }
 
@@ -132,20 +151,23 @@ export function marksOfOldRow(row: Record<string, unknown>): Partial<FactRow> {
 		status: ''
 	});
 	for (const c of ['title', 'alt_titles', 'description', 'status'] as const) delete marks[c];
-	return marks;
+	return { ...marks, kind_set_at: null, source_kind: null };
 }
 
 export function readFacts(seriesId: number, db: Database.Database = getDb()): SeriesFacts | null {
 	const row = db
-		.prepare(`SELECT ${FACT_COLUMNS.join(', ')} FROM series WHERE id = ?`)
+		.prepare(`SELECT ${[...FACT_COLUMNS, ...KIND_COLUMNS].join(', ')} FROM series WHERE id = ?`)
 		.get(seriesId) as FactRow | undefined;
 	return row ? factsOfRow(row) : null;
 }
 
 export function writeFacts(seriesId: number, k: SeriesFacts, db: Database.Database = getDb()) {
+	const row = rowOfFacts(k);
 	db.prepare(
-		`UPDATE series SET ${FACT_COLUMNS.map((c) => `${c} = @${c}`).join(', ')} WHERE id = @id`
-	).run({ ...rowOfFacts(k), id: seriesId });
+		`UPDATE series SET ${Object.keys(row)
+			.map((c) => `${c} = @${c}`)
+			.join(', ')} WHERE id = @id`
+	).run({ ...row, id: seriesId });
 }
 
 /** The facts as `rule` makes them, written when they differ. In the caller's transaction, or in its own. */
@@ -243,6 +265,45 @@ export function carryFacts(db: Database.Database, from: number, into: number): v
 	if (theirs) change(into, (k) => carry(theirs, k), db);
 }
 
+// ---- the kind ----------------------------------------------------------------------------
+
+/** Why this series can't be another kind with a SAVE, as its entries are now; null when they allow it. */
+export function kindRefusal(
+	seriesId: number,
+	from: Kind,
+	to: Kind,
+	db: Database.Database = getDb()
+): EntriesRefusal | null {
+	const s = db
+		.prepare(
+			`SELECT followed_at IS NOT NULL AS followed,
+				(SELECT COUNT(*) FROM entries WHERE series_id = s.id) AS entries FROM series s WHERE s.id = ?`
+		)
+		.get(seriesId) as { followed: number; entries: number };
+	return entriesRefusal(from, to, { entries: s.entries, followed: s.followed === 1 });
+}
+
+/**
+ * A single's one book wears what its series does (`singleBook`), so a series that
+ * becomes one gives its book the cover chosen for it. Nothing chosen is nothing
+ * to give. The way back reads the series' alone.
+ */
+function wearKind(seriesId: number, u: KindUndo, db: Database.Database): void {
+	const book = singleBook(seriesId, db);
+	const tile = readChoice(seriesId, null, db);
+	if (book === null || !tile || !isChosen(tile)) return;
+	u.book = { entry: book, was: readChoice(seriesId, book, db)! };
+	writeChoice(seriesId, book, tile, db);
+}
+
+/** Undone: the book has its own again, unless another was chosen for the series since. */
+function unwearKind(seriesId: number, u: KindUndo, db: Database.Database): void {
+	if (!u.book) return;
+	const own = readChoice(seriesId, u.book.entry, db);
+	const tile = readChoice(seriesId, null, db);
+	if (own && tile && own.at === tile.at) writeChoice(seriesId, u.book.entry, u.book.was, db);
+}
+
 // ---- the page's save and its UNDO ------------------------------------------------------
 
 /**
@@ -300,11 +361,17 @@ export function saveSeries(
 					(to.entry !== null && !hasPage(seriesId, to.entry, to.page!, db))
 			);
 			if (unfit) return { kind: 'refused', refusals: [{ fact: 'cover', why: 'picture' }] };
-			const saved = save(was, cover ? { ...edit, cover } : edit, seriesId, now, (of) =>
-				readChoice(seriesId, of, db)
+			const saved = save(
+				was,
+				cover ? { ...edit, cover } : edit,
+				seriesId,
+				now,
+				(of) => readChoice(seriesId, of, db),
+				(from, to) => kindRefusal(seriesId, from, to, db) === null
 			);
 			if (saved.kind === 'saved') {
 				writeFacts(seriesId, saved.facts, db);
+				if (saved.undo.kind) wearKind(seriesId, saved.undo.kind, db);
 				writeCovers(seriesId, saved.undo.cover ?? [], db);
 			}
 			return saved;
@@ -349,11 +416,13 @@ export function undoSave(
 				was,
 				undo,
 				(of) => readChoice(id, of, db),
-				(picture) => mayUse(owner!, picture, db)
+				(picture) => mayUse(owner!, picture, db),
+				(from, to) => kindRefusal(id, from, to, db) === null
 			);
 			if (!out.already) {
 				writeFacts(id, out.facts, db);
 				unwriteCovers(id, out.covers, db);
+				if (undo.kind && out.back.includes('kind')) unwearKind(id, undo.kind, db);
 			}
 			return out;
 		})

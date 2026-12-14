@@ -1477,6 +1477,8 @@ function placeholderSeriesRow(row: JsonRow, now: number): JsonRow {
 		seen_status: null,
 		names_old: '[]',
 		names_removed: '[]',
+		kind_set_at: null,
+		source_kind: null,
 		backup_said: null,
 		direction: null,
 		path: '',

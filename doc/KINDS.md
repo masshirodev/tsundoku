@@ -147,6 +147,7 @@ it imports `$lib/server` or touches the database.
 | `kindsGrouped(g)`                                               | the kinds GROUP binds into books or volumes                                                                                                                                                   |
 | `anilistType`, `anilistTypeOf`                                  | AniList's type for a kind, loud or nullable                                                                                                                                                   |
 | `storageOf`, `VIDEO_STORAGE`                                    | a video kind's folders                                                                                                                                                                        |
+| `kindChange(from, to)`, `changesWithSave`                       | what it takes for a series to become another kind, and whether the edit page's SAVE writes it (below, "What may become what")                                                                 |
 | `videoKindsSql(alias, { episodic })`                            | `s.kind IN ('anime', 'movie', 'show')`, built from `medium`; with `episodic`, only the kinds with a unit (what an intro fingerprint is read across, which a film has nothing to compare with) |
 
 `KINDS` is readonly because `FILTER_KINDS` is the same object and its order
@@ -262,9 +263,8 @@ a fact of the **source**:
 - A source's settings page draws AUTO and the family's kinds only where there
   is a choice ([`BROWSE.md`](BROWSE.md), "The kind it serves"), and SEARCH THE
   SOURCES and BROWSE read the same answer (`kindOfSource`).
-- A series' own kind can be switched on its screen between `movie` and `show`
-  only, the two kinds TMDB holds, and the switch moves the files
-  ([`FILMS-SHOWS.md`](FILMS-SHOWS.md), "Switching a film and a show").
+- A series' own kind is changed on its edit page (below, "What may become
+  what"), and that changes nothing of what its source serves.
 - `sourceFamilyOf` is the inverse of `SOURCE_KINDS`: it decodes the word an
   APK family stores (`engine_extensions.kind`, an APK listing's) back to its
   family, not what a source serves. `engine/repo-index.ts` re-exports it as
@@ -277,6 +277,62 @@ BROWSE's preview chips and press (`browse-select.ts`, `browse-press.ts`),
 shares a medium (every Mihon kind is pages, every Aniyomi kind video), so a
 manhwa downloads as a manga does and a film as an anime does. A family whose
 kinds differed in medium would have to ask the source instead.
+
+## What may become what
+
+The edit page's KIND group (`KindGroup.svelte`; [`SERIES.md`](SERIES.md), "The
+edit page") shows all seven kinds. `kindChange(from, to)` in the registry says
+what each pair takes, from the kinds' own facts, and `tests/kinds.spec.ts` holds
+all 49:
+
+| From, to                 | `kindChange` | What happens                                                            |
+| ------------------------ | ------------ | ----------------------------------------------------------------------- |
+| manga and manhwa         | `light`      | saved with the page; nothing moves                                      |
+| doujin and either        | `entries`    | saved with the page, for a series with one entry; refused for any other |
+| film and show            | `files`      | the plan, and its own button ([`FILMS-SHOWS.md`](FILMS-SHOWS.md))       |
+| anime and film or show   | `catalogue`  | refused: they are in two catalogues                                     |
+| text, pages, video mixed | `medium`     | refused: its files can't be read as the other                           |
+
+**Manga and manhwa** have the same reader, catalogue, sources and entries. The
+reading direction follows, because a series without a direction of its own reads
+as its kind does (`effectiveDirection`); one set on the series stays.
+
+**A doujin's entries are books, not chapters** ([`BOOKS.md`](BOOKS.md), "The
+model"): two or more of them are a series of books, drawn as covers, with a
+rating, a FAV and a cover each, and GROUP, FOLD and the duplicates review take
+them as books. So the change is refused where it would make books of chapters or
+chapters of books (`entriesRefusal`, `library/series-edit.ts`; asked again by the
+server inside the save):
+
+- **To a doujin**: a series of any number of chapters but one; and one that is
+  FOLLOWED, since each chapter FOLLOW brings would be a book nobody grouped. With
+  none yet, what it would be can't be told. A one-chapter series that isn't
+  followed may still gain a second by REFRESH, and is a series of books then, as a
+  gallery source's is.
+- **From a doujin**: one with two or more entries of any sort. A book's folded
+  editions and its extras count, because only books have them: UNFOLD or UNGROUP
+  first.
+
+With one entry nothing else changes hands. A doujin can't be MOVEd to another
+source and sends nothing to AniList or MAL (`catalogueTracks`), and the page says
+both before SAVE. Its book's tile is the series' own, so the book is given the
+cover chosen for the series (`wearKind`, `server/series-edit.ts`), and UNDO takes
+it back.
+
+### A kind set here
+
+`series.kind_set_at` is when the reader changed it and `source_kind` the one it
+came with (migration 95); NULL while nobody has. The page says SET HERE, and USE
+THE SOURCE'S goes back: changed to the kind it came with, it is nobody's choice
+any more. No source says a kind after a series is made, so a scan, an import, a
+backup, FOLLOW, a REFRESH and a MOVE never write it. A folder taken out and added
+again has it back, and a folder's series folded into a backup's carries it unless
+the other's was set later or the two group their entries differently
+([`IMPORT-MIHON.md`](IMPORT-MIHON.md), "Both exist"). Switches made before
+migration 95 say nothing of themselves, so those series read as they came.
+
+`tests/series-kind-db.spec.ts` holds each rule, `tests/series-edit-db.spec.ts` the
+paths that read a source again, and `tests/series-kind-flow.e2e.ts` the page.
 
 ## No new kind checks
 

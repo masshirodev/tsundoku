@@ -40,7 +40,8 @@
 		factWord,
 		keptFacts,
 		putBackWords as editPutBack,
-		wasWords
+		kindChanged,
+		editedDetail
 	} from '$lib/components/series-edit/words';
 	import { trail } from '$lib/start-trail.svelte';
 	import { partOf, trailHere } from '$lib/library/start';
@@ -1268,13 +1269,16 @@
 			title={edited.changed.length > 0
 				? m.edit_done({
 						what: edited.changed
-							.map((f) => (f === 'cover' && edited.covers?.what) || factWord(f))
+							.map(
+								(f) =>
+									(f === 'cover' && edited.covers?.what) ||
+									(f === 'kind' && kindChanged(edited.undo)) ||
+									factWord(f)
+							)
 							.join(', ')
 					})
 				: m.edit_done_kept({ what: factList(keptFacts(edited.undo)) })}
-			detail={edited.changed.length > 0
-				? m.edit_done_was({ what: wasWords(edited.undo, edited.covers?.was) })
-				: m.edit_done_kept_detail()}
+			detail={edited.changed.length > 0 ? editedDetail(edited) : m.edit_done_kept_detail()}
 			ondismiss={() => dropHeld(series.id)}
 		>
 			{#snippet action()}

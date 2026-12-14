@@ -206,8 +206,9 @@ per TMDB entry (`tmdb_surroundings`, migration 81), and drawn by
 
 ## Switching a film and a show
 
-A series can be switched between `movie` and `show` on its screen
-(`server/kind-switch.ts`, the KIND row's CHANGE and `KindSheet.svelte`).
+A series can be switched between `movie` and `show` on its screen and on its edit
+page (`server/kind-switch.ts`, the KIND row's CHANGE, the edit page's KIND group,
+and `KindSheet.svelte` for both).
 Only those two: an anime to a show would cross catalogues, and its AniList
 link would have to go. The switch **moves the files**, because the folder
 must match the kind afterwards: `Movies/<Title (Year)>/<Title (Year)>.mkv`

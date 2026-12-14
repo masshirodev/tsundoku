@@ -244,6 +244,34 @@ export const kindLayout = (kind: Kind): KindFacts['layout'] =>
  */
 export const KINDS: readonly Kind[] = Object.keys(KIND_FACTS) as Kind[];
 
+/**
+ * What it takes for a series of one kind to become another (doc/KINDS.md, "What
+ * may become what"):
+ *
+ * - `light`: the same pages, read and grouped the same way. Nothing moves.
+ * - `entries`: the same pages, but GROUP binds one of the two into books, so
+ *   each entry would be a book where it was a chapter, or the other way round.
+ *   Only a series with one can change (`entriesRefusal`, library/series-edit.ts).
+ * - `files`: both are video, and their files live in the kind's own folder.
+ * - `catalogue`: both are video, of two catalogues.
+ * - `medium`: text, pages and video are not each other.
+ */
+export type KindChange = 'now' | 'light' | 'entries' | 'files' | 'catalogue' | 'medium';
+
+export function kindChange(from: Kind, to: Kind): KindChange {
+	if (from === to) return 'now';
+	const a = kindFacts(from) as KindFacts;
+	const b = kindFacts(to) as KindFacts;
+	if (a.medium !== b.medium) return 'medium';
+	if (a.storage && b.storage)
+		return a.catalogue.provider === b.catalogue.provider ? 'files' : 'catalogue';
+	return a.grouping === b.grouping ? 'light' : 'entries';
+}
+
+/** Whether the edit page's SAVE writes the change, beside its other facts: no file moves. */
+export const changesWithSave = (from: Kind, to: Kind): boolean =>
+	['light', 'entries'].includes(kindChange(from, to));
+
 /** The kinds MOVE offers between sources (`movable`: a manga, a manhwa, an anime). */
 export type MovableKind = {
 	[K in Kind]: (typeof KIND_FACTS)[K]['movable'] extends true ? K : never;
