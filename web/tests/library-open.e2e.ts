@@ -61,7 +61,15 @@ async function nodeFile(area: string, many = 0): Promise<Buffer> {
 async function onNode(bytes: Buffer) {
 	const db = database();
 	const file = await openLibraryFile(fromBlob(new Blob([new Uint8Array(bytes)])));
-	const { manifest } = await fillLibrary(db, file, { rootFor: rootsUnder('/library') });
+	// The pictures' bytes are counted as they come, and thrown away.
+	const { manifest } = await fillLibrary(db, file, {
+		rootFor: rootsUnder('/library'),
+		pictures: ({ highlight, what, type }) => ({
+			write: () => {},
+			end: () => `${what === 'still' ? 'stills' : 'pages'}/${highlight}.${type}`,
+			abort: () => {}
+		})
+	});
 	const all = (sql: string) => db.prepare(sql).all();
 	return {
 		edition: manifest.edition,
@@ -232,6 +240,70 @@ test('opened, there after a reload, and undone', async ({ context, page, baseURL
 	await expect(page.locator('.entry').first()).toContainText('LIBRARY FILE · UNDONE AT', SOON);
 	await open(page, '/');
 	await expect(page.locator('.grid .tile')).toHaveCount(0);
+});
+
+test('into a library with series: merged, the same file again, REPLACE, and UNDO with its pictures', async ({
+	context,
+	page,
+	baseURL
+}, info) => {
+	await alone(context, baseURL!);
+	const first = await nodeFile(info.outputPath('area'));
+	await openFile(page, first);
+	await expect(heading(page, 2, OPENED)).toBeVisible(SOON);
+	const had = await onNode(await savedByTab(page));
+	expect((had.library.highlights as { copy_bytes: number }[]).some((h) => h.copy_bytes > 0)).toBe(
+		true
+	);
+
+	const choose = async (file: Buffer) => {
+		await open(page, '/import');
+		await page.getByLabel('The backup file').setInputFiles({
+			name: 'again.tsundoku',
+			mimeType: 'application/octet-stream',
+			buffer: file
+		});
+		await expect(page.getByRole('button', { name: 'OPEN INTO THIS LIBRARY →' })).toBeVisible(SOON);
+	};
+	await choose(first);
+	await expect(heading(page, 2, /All of them are already here\.$/)).toBeVisible();
+	await page.getByRole('button', { name: 'OPEN INTO THIS LIBRARY →' }).click();
+	await expect(heading(page, 2, OPENED)).toBeVisible(SOON);
+	expect((await onNode(await savedByTab(page))).library).toEqual(had.library);
+
+	// Another library in its place: none of this one's highlights are in it.
+	const there = database();
+	there.exec(`INSERT INTO roots (name, path) VALUES ('r', '/r');
+		INSERT INTO series (root_id, title, kind, added_at, origin_key) VALUES (1, 'Another Library', 'manga', 1, 'mihon:5:/another')`);
+	const other = Buffer.from(
+		await new Response(
+			saveLibrary(there, {
+				mode: 'all',
+				pictures: true,
+				area: highlightsArea({ HIGHLIGHTS_DIR: info.outputPath('none') }),
+				by: { app: '2.1', install: 'made-up', edition: 'self', savedAt: T0 }
+			})
+		).arrayBuffer()
+	);
+	await choose(other);
+	await page.getByRole('button', { name: 'REPLACE THIS LIBRARY…' }).click();
+	await page
+		.getByRole('dialog', { name: 'REPLACE THIS LIBRARY' })
+		.getByRole('button', { name: 'REPLACE', exact: true })
+		.click();
+	await expect(heading(page, 2, OPENED)).toBeVisible(SOON);
+	const url = page.url();
+	const now = (await onNode(await savedByTab(page))).library;
+	expect(now.series).toHaveLength(1);
+	expect(now.highlights).toEqual([]);
+	await open(page, url);
+	await page.getByRole('button', { name: 'UNDO THIS OPEN…' }).click();
+	const sheet = page.getByRole('dialog', { name: 'UNDO THIS OPEN' });
+	await expect(sheet).toContainText('WHAT IT REPLACED COMES BACK');
+	await sheet.getByRole('button', { name: 'UNDO THIS OPEN', exact: true }).click();
+	await expect(heading(page, 2, /^This library is as it was at /)).toBeVisible(SOON);
+	// Every picture's bytes are in the file again, so the files are back too.
+	expect((await onNode(await savedByTab(page))).library).toEqual(had.library);
 });
 
 test('a tab closed halfway changes nothing, and the next visit says so once', async ({

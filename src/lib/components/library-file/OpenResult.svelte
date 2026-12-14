@@ -66,21 +66,15 @@
 					? on === 'local'
 						? m.refused_room_phone()
 						: m.refused_room()
-					: e.failure === 'not-empty'
-						? m.open_not_empty()
-						: m.stopped_head()}
+					: m.stopped_head()}
 				b={line(
 					e.failure === 'no-room'
 						? m.refused_room_ran_out()
-						: e.failure === 'not-empty'
-							? m.open_not_empty_meta()
-							: e.failure === 'changed'
-								? m.stopped_changed()
-								: e.failure === 'error' && m.stopped_error(),
-					e.of > 0 &&
-						e.failure !== 'not-empty' &&
-						m.stopped_at({ n: num(e.done), total: num(e.of) }),
-					e.failure !== 'not-empty' && m.refused_nothing()
+						: e.failure === 'changed'
+							? m.stopped_changed()
+							: e.failure === 'error' && m.stopped_error(),
+					e.of > 0 && m.stopped_at({ n: num(e.done), total: num(e.of) }),
+					m.refused_nothing()
 				)}
 				c={e.failure === 'no-room' ? m.refused_room_do() : ''}
 			>

@@ -2,6 +2,7 @@ import { mostlyHidden } from '../library/downloads.ts';
 import type { Kind } from '../library/kinds.ts';
 import { noCase, type Checked } from './check.ts';
 import type { Values } from './fields.ts';
+import type { Mark } from './merge.ts';
 import { placeOf, serverOfFeed, type Place } from './places.ts';
 import type { Counts, Manifest } from './records.ts';
 import { SOURCE_SWITCHES } from './settings.ts';
@@ -18,22 +19,6 @@ import { SOURCE_SWITCHES } from './settings.ts';
  * file only because of one.
  */
 
-/** An entry with something to say of reading: what a merge compares. */
-export type ReadEntry = {
-	url: string;
-	file: string;
-	label: string;
-	/** Its number and season, for one whose address changed. */
-	number: number;
-	season: number | null;
-	readAt: number | null;
-	unreadAt: number | null;
-	openedAt: number | null;
-	position: number | null;
-	offset: number | null;
-	formerUrls: string[];
-};
-
 export type FileSeries = {
 	title: string;
 	kind: Kind;
@@ -43,7 +28,9 @@ export type FileSeries = {
 	key: string | null;
 	/** Every source it is from: its own, its seasons' and its grouped books'. */
 	sources: string[];
-	seasonKeys: string[];
+	/** Its seasons' and its grouped books' keys. */
+	partKeys: string[];
+	addedAt: number;
 	formerKeys: string[];
 	place: Place;
 	entries: number;
@@ -55,7 +42,8 @@ export type FileSeries = {
 	highlights: Marks;
 	/** The ones hidden by themselves, on a series that shows. */
 	hiddenHighlights: Marks;
-	reading: ReadEntry[];
+	/** Its entries with something to say of reading: what a merge compares. */
+	reading: Mark[];
 };
 
 /** Highlights, how many of them came with a picture or a clip, and those files' bytes. */
@@ -131,7 +119,11 @@ export function holdsCollector(): {
 		uses: new Map()
 	};
 	/** The series being read, and the keys of its grouped books. */
-	let now: { s: FileSeries; books: string[]; browsed: boolean } | null = null;
+	let now: {
+		s: FileSeries;
+		seasons: Map<number | null, string>;
+		browsed: boolean;
+	} | null = null;
 	/** Whose picture the next one is. */
 	let picture: { of: Marks; counted: boolean } | null = null;
 	const mark = (of: Marks) => {
@@ -141,9 +133,9 @@ export function holdsCollector(): {
 
 	const close = () => {
 		if (!now) return;
-		const { s, books } = now;
-		s.place = placeOf([s.key, ...s.seasonKeys, ...books]);
-		const ids = [s.key, ...s.seasonKeys, ...books].flatMap((k) => {
+		const { s } = now;
+		s.place = placeOf([s.key, ...s.partKeys]);
+		const ids = [s.key, ...s.partKeys].flatMap((k) => {
 			const p = placeOf([k]);
 			return p.at === 'source' ? [p.id] : [];
 		});
@@ -178,7 +170,8 @@ export function holdsCollector(): {
 				hidden: v.hidden === true,
 				key: (v.originKey as string | null) ?? null,
 				sources: [],
-				seasonKeys: (v.seasons as Values[]).flatMap((x) => text(x.originKey) || []),
+				partKeys: (v.seasons as Values[]).flatMap((x) => text(x.originKey) || []),
+				addedAt: num(v.addedAt),
 				formerKeys: (v.formerKeys as Values[]).flatMap((x) => text(x.originKey) || []),
 				place: { at: 'computer' },
 				entries: 0,
@@ -191,12 +184,17 @@ export function holdsCollector(): {
 				hiddenHighlights: noMarks(),
 				reading: []
 			};
-			now = { s, books: [], browsed: v.browsed === true };
+			const seasons = new Map(
+				(v.seasons as Values[]).flatMap((x) =>
+					text(x.originKey) ? [[orNull(x.season), text(x.originKey)] as const] : []
+				)
+			);
+			now = { s, seasons, browsed: v.browsed === true };
 			(now.browsed ? browsed : series).push(s);
 		} else if (t === 'entry' && now) {
 			const { s } = now;
 			const origin = v.origin as Values | null;
-			if (origin) now.books.push(text(origin.originKey));
+			if (origin) s.partKeys.push(text(origin.originKey));
 			if (v.shadowed !== true) {
 				s.entries++;
 				if (typeof v.readAt === 'number') s.read++;
@@ -213,6 +211,7 @@ export function holdsCollector(): {
 					openedAt: orNull(v.lastOpenedAt),
 					position: orNull(v.lastPosition),
 					offset: orNull(v.lastOffset),
+					home: (origin && text(origin.originKey)) || (now.seasons.get(orNull(v.season)) ?? s.key),
 					formerUrls: [
 						text(v.formerUrl),
 						...(v.formerUrls as Values[]).map((f) => text(f.formerUrl))
@@ -275,8 +274,17 @@ export type View = Pick<
 	'series' | 'shelves' | 'extensions' | 'plugins' | 'settings' | 'servers' | 'trackers' | 'clouds'
 > & { sources: FileSource[]; repositories: FileRepository[]; highlights: Marks };
 
-export function viewOf(h: Holds, reveal: boolean): View {
-	const series = reveal ? h.series : h.series.filter((s) => !s.hidden);
+/**
+ * `besides`: series this viewer is told nothing of although the file shows them,
+ * because the ones they are here are hidden (doc/LIBRARY-FILE.md, "Hidden, four
+ * ways"). They are left out of everything counted from the file's series.
+ */
+export function viewOf(
+	h: Holds,
+	reveal: boolean,
+	besides: ReadonlySet<FileSeries> = new Set()
+): View {
+	const series = h.series.filter((s) => (reveal || !s.hidden) && !besides.has(s));
 	const marks = [
 		h.orphans,
 		...series.map((s) => s.highlights),
@@ -294,7 +302,7 @@ export function viewOf(h: Holds, reveal: boolean): View {
 	for (const s of h.series)
 		for (const name of s.shelves) {
 			const k = noCase(name);
-			on.set(k, on.get(k) === true || reveal || !s.hidden);
+			on.set(k, on.get(k) === true || reveal || !(s.hidden || besides.has(s)));
 		}
 	const shelves = h.shelves.filter((name) => on.get(noCase(name)) !== false);
 

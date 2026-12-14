@@ -478,6 +478,89 @@ Firefox with 300 MB was not measured to its end, and no phone was.
 the next begins, so a poll on a clock never drew anything once an answer took longer than
 the clock: the open had ended and its page stood still.
 
+### The merge
+
+Into a library with series, `merge.ts` says what happens to each, and it is one answer:
+the preview draws it and the write follows it. Nothing here is lost.
+
+**The same series** is told by key, never by a chapter's address, which two mirrors of one
+site share. In this order: the file's own key, its seasons' and its grouped books'; one
+this library moved away from; one the file did. One with no key at all is the same by its
+title, its kind and when it was made.
+
+- **A show merged here and not there**, or the other way: each season's chapters go where
+  the season is.
+- **A group of the file's whose books are single series here**: each book's reading goes to
+  the book; the group's own rating and shelves go nowhere; books not here come in as the
+  file's group.
+- **Only browsed on one side** and in the library on the other: one series, in the library.
+
+**The same chapter** is told by its address, a former one too, else by its file, else by
+number within the same season or book. A chapter this library never listed comes in with its
+reading, and is not downloaded.
+
+| What                              | After                                                                                           |
+| --------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Read in the file                  | read here, unless it was marked unread here later                                               |
+| The place inside a chapter        | the further of the two                                                                          |
+| The reading log                   | joined: the same chapter, kind and moment once. So are the rows removed from HISTORY            |
+| Rating                            | this library's; the file's where there is none, or with TAKE THE FILE'S                         |
+| FAV, shelves                      | joined, a shelf by its name whatever its case                                                   |
+| Title, kind, tags, links, answers | this library's; the file fills what is empty. A link doesn't replace the answer "none"          |
+| Highlights                        | added; one that marks the same place, made at the same moment, is the same. Its note stays      |
+| Works                             | one none of whose parts is in a Work here comes in; new parts join the Work their others are in |
+| Settings                          | this library's, unless ALSO TAKE ITS SETTINGS                                                   |
+| A source's switches               | the file's, for a source this library neither has nor set anything on                           |
+
+**Opening the same file twice changes nothing the second time**, and
+`tests/library-merge-db.spec.ts` compares every row.
+
+### Hidden, four ways
+
+| In the file | Here   | With reveal off                                                                            |
+| ----------- | ------ | ------------------------------------------------------------------------------------------ |
+| shown       | shown  | counted                                                                                    |
+| shown       | hidden | counted nowhere, the heading and SEE ALL included; stays hidden; takes the further reading |
+| hidden      | shown  | not counted; stays shown                                                                   |
+| hidden      | hidden | not counted                                                                                |
+
+TAKE THE FILE'S reaches only the series the preview counted: a rating nobody was shown is
+never changed. Mihon's preview counts a series hidden here as new (`previewBackup`); this one
+does not.
+
+**A group or a show with a part hidden here** is told as its shown parts alone. The series
+shown are asked first at each step (`matcher`, `facts.ts`), and a chapter that goes to a
+hidden one is in nothing the viewer is given: no count, no example, no number of REPLACE's,
+neither as this library says it nor as the file does. Only the hidden part's reading moves
+forward, unsaid. The rating, FAV and shelves are a shown part's, or for a group nobody's. One
+whose every part is hidden here is counted nowhere, unless the file's group has a book this
+library hasn't: that comes in as a new series of what is left.
+
+A library of hidden series alone looks empty with reveal off, and is answered as an empty
+one, so the file's settings come too.
+
+### REPLACE THIS LIBRARY
+
+**It removes what SAVE would have put in a file**, by the same `goesIn(mode)`. With reveal off
+every hidden series stays exactly as it is, with its shelf and its highlights, and a Work of
+hidden series stays too (one left with a single part ends, as it does when the other is
+deleted: doc/WORKS.md). Nothing on the sheet says so; a file's series that is hidden here brings nothing. **That is
+asked of each series here a chapter goes to**, not once of the file's series: of a group with
+one book hidden here, the hidden one keeps every row, and the others take theirs.
+
+- **A series both have keeps its row and its files.** Its reading, rating, FAV and shelves are
+  cleared, and the merge then gives it the file's, backwards too.
+- **Only the ones the file doesn't have are removed**, and no tombstone is written for them.
+- **The pictures of the highlights it removes are set aside** (`.undo-<id>` beside `pages/`),
+  since a sweep deletes a clip no row names. UNDO puts them back; they go with the copy.
+  A process can die between the moving and the commit, on either side of either, so
+  `removeUndo` gives back whatever the library still names before it deletes the folder.
+- **SAVE IT FIRST →** goes to SAVE, whose ← comes back to the preview, which says it was done.
+- Settings follow the same tick as the merge.
+
+Timed as above, at a load of 16: the preview takes 0.6 s a load on Node, and the transaction
+1.1 s for the same file again, 2.1 s for a merge that moves 4,700 series, 3.6 s for REPLACE.
+
 ### What is left to do
 
 LEFT TO DO HERE is asked of the library each time it is drawn, on the result and in the
@@ -504,6 +587,11 @@ which it is:
 A key of `settings` goes back when a library file could have brought it. A series is the
 same one only with the same id **and** the same `added_at`: SQLite gives a deleted one's id
 to the next. The highlights' sequence is never set back.
+
+**What a merge needs of a new column or table**: a column of a series or an entry in
+`tables.ts`' `cols` comes in with a new series by itself. For one that is here already,
+`FILLS` (`swap.ts`) names the columns the file fills when they are empty, and a table in
+`SERIES_CHILDREN` or `ENTRY_CHILDREN` adds the rows this library has none of.
 
 **A new table** turns `tests/library-open-db.spec.ts` red until `PUT_BACK` names it. A new
 column needs nothing, unless it is this disk's: then it goes in `NOW`.
@@ -644,8 +732,14 @@ its size isn't in it.
 - `tests/library-open-flow.e2e.ts`: the screens on the self-hosted app, a file of each
   edition, every refusal, each drawn width, the keyboard alone, and the same comparison
   drawn.
-- `web/tests/library-open.e2e.ts`: from a computer to a tab to THIS PHONE and back, UNDO, and
-  a tab closed halfway.
+- `tests/library-merge.spec.ts`: each rule of the merge at its edge, and the place and the
+  reading for every combination of four moments, twice.
+- `tests/library-merge-db.spec.ts`: the merge and REPLACE through the database: the same file
+  twice, the preview's numbers and the write's, UNDO, and the four hidden ways.
+- `tests/library-merge-flow.e2e.ts`: both on the self-hosted app, SAVE IT FIRST and back, and
+  a picture and a clip that return.
+- `web/tests/library-open.e2e.ts`: from a computer to a tab to THIS PHONE and back, the merge,
+  REPLACE, UNDO, and a tab closed halfway.
 - `FileChooserTest.kt`: a file input's answers, but for the sheet, which is a person's.
 - `tests/library-reminder.spec.ts`: the reminder's rules, each at its edge and one
   past it, and its facts of a library with hidden series.

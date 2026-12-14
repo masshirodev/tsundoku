@@ -279,18 +279,6 @@ describe('a file opened into an empty library', () => {
 		expect(n).toMatchObject({ kept: 0 });
 	});
 
-	it('changes nothing in a library that has something in it', async () => {
-		const { seedSample } = await import('$lib/server/fixtures');
-		seedSample(getDb());
-		const id = await taken(await sampleFile());
-		const before = everything(getDb(), OWN);
-		await startOpen(id);
-		const row = await settled(id);
-		expect(row).toMatchObject({ state: 'failed', outcome: { file: { failure: 'not-empty' } } });
-		expect(everything(getDb(), OWN)).toEqual(before);
-		expect(openDatabases()).toEqual([]);
-	});
-
 	it('is opened once, however often it is pressed', async () => {
 		const id = await taken(await sampleFile());
 		const presses = await Promise.all([startOpen(id), startOpen(id)]);
@@ -412,8 +400,12 @@ describe('cut off', () => {
 		expect((await settled(next)).state).toBe('done');
 
 		const other = await taken(await sampleFile());
+		cutAt(() => {
+			throw new Error('cut');
+		});
 		await startOpen(other);
 		const failed = await settled(other);
+		cutAt(null);
 		expect(failed.state).toBe('failed');
 		tidyOpens(failed.finishedAt! + 23 * 3_600_000);
 		expect(existsSync(importRow(other)!.stored)).toBe(true);
@@ -487,6 +479,12 @@ describe('UNDO', () => {
 		db.prepare(
 			`INSERT INTO settings (key, value) VALUES ('reveal_key', 'k') ON CONFLICT DO NOTHING`
 		).run();
+		const send = (id: number, at: number) =>
+			db
+				.prepare(
+					`INSERT OR REPLACE INTO tracker_sends (series_id, service, progress, wanted_at) VALUES (?, 'mal', 4, ?)`
+				)
+				.run(id, at);
 		mkdirSync(importArea(), { recursive: true });
 		const path = undoPath(1);
 		copyInto(db, path);
@@ -528,16 +526,23 @@ describe('UNDO', () => {
 			all.at(-1)
 		);
 		db.prepare(`UPDATE settings SET value = 'changed' WHERE key = 'reveal_key'`).run();
+		// Waiting to be told to a service: one from before the open, one made since of
+		// a reading that is about to be gone.
+		const [kept, gone] = all.slice(-2);
+		db.exec(`DELETE FROM tracker_sends`);
+		send(kept, 1_000);
+		send(gone, 1_001);
 		expect(everything(db)).not.toEqual(before);
 
 		attached(db, path, 'kept', () =>
-			db.transaction(() => pointersIndexed(db, () => putBack(db, 0))).immediate()
+			db.transaction(() => pointersIndexed(db, () => putBack(db, 1_000))).immediate()
 		);
 		const after = everything(db);
 		for (const [table, way] of Object.entries(PUT_BACK))
 			if (way === 'back' && table !== 'settings')
 				expect(after[table], table).toEqual(before[table]);
 		expect(after.settings).toContainEqual({ key: 'reveal_key', value: 'changed' });
+		expect(after.tracker_sends.map((s) => s.series_id)).toEqual([kept]);
 		expect(db.prepare(`SELECT name FROM sqlite_master WHERE name LIKE 'pointer_%'`).all()).toEqual(
 			[]
 		);
@@ -559,10 +564,18 @@ describe('UNDO', () => {
 	it('climbs a copy an older tsundoku made', async () => {
 		const id = await opened(await sampleFile());
 		const copy = new Database(undoPath(id));
-		const top = copy.pragma('user_version', { simple: true }) as number;
-		const old = new Database(':memory:');
-		climb(old, top - 1);
+		let rung = copy.pragma('user_version', { simple: true }) as number;
 		copy.close();
+		// The last rung where a table that goes back still lacked a column of today's.
+		const going = Object.entries(PUT_BACK).flatMap(([t, way]) => (way === 'back' ? [t] : []));
+		const columns = (db: Db) =>
+			going.map((t) => (db.pragma(`table_info(${t})`) as unknown[]).length).join();
+		let old: Db;
+		do {
+			old = new Database(':memory:');
+			climb(old, --rung);
+		} while (columns(old) === columns(getDb()));
+		expect(rung).toBeGreaterThan(0);
 		rmSync(undoPath(id));
 		old.exec(`VACUUM INTO '${undoPath(id)}'`);
 		old.close();
@@ -586,8 +599,12 @@ describe('UNDO', () => {
 	it('keeps the last one’s copy through an open that fails', async () => {
 		const id = await opened(await sampleFile());
 		const next = await taken(await sampleFile());
+		cutAt(() => {
+			throw new Error('cut');
+		});
 		await startOpen(next);
 		expect((await settled(next)).state).toBe('failed');
+		cutAt(null);
 		expect(undoUntil(id)).not.toBeNull();
 		expect(await undoOpen(id)).toEqual({ undone: true });
 	});

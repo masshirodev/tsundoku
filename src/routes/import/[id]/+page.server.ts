@@ -157,11 +157,18 @@ export const actions: Actions = {
 		return open.ok || open.why === 'gone' ? { unlocked: true } : fail(400, { wrong: true });
 	},
 	/** OPEN n SERIES: queued, and followed by the row. */
-	open: async ({ params, request }) => {
+	open: async ({ params, request, cookies }) => {
 		if (tvAsks(request)) return fail(403, { message: TV_REFUSAL });
 		const form = await request.formData();
 		const r = await startOpen(Number(params.id), {
 			pictures: form.get('pictures') !== 'no',
+			how: {
+				replace: form.get('mode') === 'replace',
+				// As the preview was: what it didn't show is never changed without a word.
+				reveal: isRevealed(cookies),
+				takeRatings: form.get('ratings') === 'yes',
+				takeSettings: form.get('settings') === 'yes'
+			},
 			covers: covers()
 		});
 		return r.started ? { started: true } : fail(409, { not: r.why });

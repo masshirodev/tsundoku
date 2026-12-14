@@ -2626,8 +2626,6 @@
 		}
 	],
 	"open_go_without": "OPEN WITHOUT PICTURES →",
-	"open_not_empty": "NOT INTO THIS LIBRARY YET",
-	"open_not_empty_meta": "A FILE OPENS ONLY INTO A LIBRARY NOTHING WAS EVER ADDED TO OR READ IN · NOTHING CHANGED",
 	"open_did_not_start": "IT DID NOT START · CHOOSE THE FILE AGAIN",
 	"open_search": "/ search the file",
 	"open_search_label": "Search the file",
@@ -2979,5 +2977,132 @@
 		}
 	],
 	"more_file_last": "LAST: LIBRARY FILE",
-	"open_left_unread": "THE FILE’S REPOSITORIES HAVEN’T BEEN READ YET"
+	"open_left_unread": "THE FILE’S REPOSITORIES HAVEN’T BEEN READ YET",
+	"merge_head": "{series}. {n} of them are already here.",
+	"merge_head_none": "{series}. None of them is here.",
+	"merge_head_all": "{series}. All of them are already here.",
+	"merge_new": "NEW",
+	"merge_here": "ALREADY HERE · MERGED, NOT DOUBLED",
+	"merge_moves": "READ FURTHER IN THE FILE · MOVE FORWARD",
+	"merge_stays": "READ FURTHER HERE · STAY",
+	"merge_lost": "NOTHING HERE IS LOST",
+	"merge_lost_meta": "NEW SERIES ARE ADDED · READING ONLY MOVES FORWARD · SHELVES, FAV AND THE READING LOGS ARE JOINED",
+	"merge_change": "WHAT WILL CHANGE",
+	"merge_change_of": "{n} OF {total} · SEE ALL HAS A TAB EACH",
+	"merge_col_series": "SERIES",
+	"merge_col_here": "HERE",
+	"merge_col_file": "IN THE FILE",
+	"merge_col_what": "WHAT HAPPENS",
+	"merge_tag_moves": "MOVES TO {label}",
+	"merge_tag_place": "MOVES FORWARD",
+	"merge_tag_stays": "STAYS AT {label}",
+	"merge_tag_rating": "RATING STAYS {n}",
+	"merge_tag_rating_takes": "RATING BECOMES {n}",
+	"merge_tag_shelf": "ADDED TO {name}",
+	"merge_rated": "RATED {n}",
+	"merge_differ": "WHERE THEY DIFFER",
+	"merge_differ_meta": "THIS LIBRARY’S STAYS, UNLESS TICKED",
+	"merge_ratings": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} series is rated differently",
+				"countPlural=*": "{n} series are rated differently"
+			}
+		}
+	],
+	"merge_ratings_meta": "THIS LIBRARY’S RATING STAYS · {n} UNRATED HERE TAKE THE FILE’S",
+	"merge_ratings_take": "TAKE THE FILE’S",
+	"merge_shelves": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input names",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "1 shelf is only in the file: {names}",
+				"countPlural=*": "{n} shelves are only in the file: {names}"
+			}
+		}
+	],
+	"merge_shelves_meta": "MADE HERE · {n} SERIES ALREADY HERE ARE ADDED TO THEM TOO · NO SERIES LEAVES A SHELF",
+	"merge_favourites": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} more series is FAV in the file",
+				"countPlural=*": "{n} more series are FAV in the file"
+			}
+		}
+	],
+	"merge_favourites_meta": "A FAV IN EITHER STAYS FAV",
+	"merge_always": "ALWAYS",
+	"merge_settings": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} setting differs",
+				"countPlural=*": "{n} settings differ"
+			}
+		}
+	],
+	"merge_settings_meta": "THIS LIBRARY’S STAY · A DEVICE’S OWN NEVER TRAVEL",
+	"merge_settings_take": "ALSO TAKE ITS SETTINGS",
+	"merge_sum": "{fresh} NEW · {moves} READ FURTHER · NOTHING HERE IS LOST",
+	"merge_sum_copy": "A COPY OF THIS LIBRARY IS MADE FIRST, SO THE OPEN CAN BE UNDONE · {size}",
+	"merge_go": "OPEN INTO THIS LIBRARY →",
+	"merge_tab_new": "NEW",
+	"merge_tab_here": "ALREADY HERE",
+	"merge_tab_moves": "READ FURTHER",
+	"merge_log_new": "{n} NEW",
+	"merge_log_moved": "{n} READ FURTHER",
+	"replace_open": "REPLACE THIS LIBRARY…",
+	"replace_title": "REPLACE THIS LIBRARY",
+	"replace_head": [
+		{
+			"declarations": ["input count", "input file", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Replace this one series with the file’s {file}?",
+				"countPlural=*": "Replace these {n} series with the file’s {file}?"
+			}
+		}
+	],
+	"replace_removed": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIES ONLY HERE IS REMOVED, WITH ITS READING, RATING AND SHELVES",
+				"countPlural=*": "{n} SERIES ONLY HERE ARE REMOVED, WITH THEIR READING, RATINGS AND SHELVES"
+			}
+		}
+	],
+	"replace_removed_none": "EVERY SERIES HERE IS IN THE FILE TOO · THEIR READING, RATINGS AND SHELVES BECOME THE FILE’S",
+	"replace_back": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIES READ FURTHER HERE GOES BACK TO WHERE THE FILE HAS IT",
+				"countPlural=*": "{n} SERIES READ FURTHER HERE GO BACK TO WHERE THE FILE HAS THEM"
+			}
+		}
+	],
+	"replace_log": "{here} READS IN THIS LOG BECOME THE FILE’S {file}",
+	"replace_files_self": "DOWNLOADED FILES STAY ON THE COMPUTER",
+	"replace_files": "KEPT CHAPTERS STAY",
+	"replace_copy": "A COPY OF THIS LIBRARY IS MADE FIRST: UNDO UNTIL {when}",
+	"replace_save": "SAVE THIS LIBRARY TO A FILE FIRST, TO KEEP IT AFTER THAT TOO",
+	"replace_saved": "SAVED TO A FILE SINCE THIS ONE WAS CHOSEN",
+	"replace_save_go": "SAVE IT FIRST →",
+	"replace_go": "REPLACE",
+	"undo_moved": "READING MOVED FORWARD GOES BACK",
+	"undo_replaced": "WHAT IT REPLACED COMES BACK"
 }

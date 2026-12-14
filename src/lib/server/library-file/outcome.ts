@@ -11,7 +11,7 @@ export type FileOutcome = {
 	locked?: true;
 	refusal?: Refusal;
 	/** Why the open stopped, when it was not cut off. */
-	failure?: 'no-room' | 'not-empty' | 'changed' | 'error';
+	failure?: 'no-room' | 'changed' | 'error';
 	from?: { install: string; edition: 'self' | 'web' | 'local'; savedAt: number; app: string };
 	/** The step it is at, while it runs. */
 	step?: 'copy' | 'read' | 'write';
@@ -26,6 +26,12 @@ export type FileOutcome = {
 	settings?: number;
 	/** The highest ids given, so what comes after never takes one again. */
 	top?: { series: number; entries: number };
+	/** REPLACE THIS LIBRARY. */
+	replaced?: true;
+	/** Series read further than they were here, by their ids. */
+	moved?: number[];
+	/** Series that show here and were hidden in the file: counted with reveal on alone. */
+	apart?: number[];
 	undone?: number;
 	/** THE LAST OPEN DIDN'T FINISH was seen. */
 	seen?: true;

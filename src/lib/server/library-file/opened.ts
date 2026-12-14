@@ -1,8 +1,15 @@
 import type Database from 'better-sqlite3';
 import { statfsSync } from 'node:fs';
 import { noCase } from '../../library-file/check.ts';
-import { roomToOpen, rounded, type Weighs } from '../../library-file/estimate.ts';
-import { viewOf, type FileSource, type Holds, type View } from '../../library-file/holds.ts';
+import { databaseBytes, roomToOpen, rounded, type Weighs } from '../../library-file/estimate.ts';
+import { merged, type Facts, type Verdict } from '../../library-file/merge.ts';
+import {
+	viewOf,
+	type FileSeries,
+	type FileSource,
+	type Holds,
+	type View
+} from '../../library-file/holds.ts';
 import { placeName, serverOfFeed, type Place } from '../../library-file/places.ts';
 import type { Refusal } from '../../library-file/refusal.ts';
 import type { Kind } from '../../library/kinds.ts';
@@ -15,9 +22,13 @@ import { libraryRoot } from '../import/index.ts';
 import { configured } from '../tracking.ts';
 import { IN_LIBRARY_SQL, visibleWhere } from '../visibility.ts';
 import { placedSeries, standingOf, whatIsHere, type Here, type Standing } from './here.ts';
-import { isEmpty, undoUntil } from './open.ts';
+import { factsInFile, factsOf, matcher, type Match, type Row as FactsRow } from './facts.ts';
+import { undoUntil } from './open.ts';
+import { lastSaved } from './record.ts';
+import { goesIn } from './rule.ts';
 import type { FileOutcome, Needs } from './outcome.ts';
-import { whatGoesIn } from './write.ts';
+import { isSettingKey, settingDefault } from '../settings.ts';
+import { addressInFile, whatGoesIn } from './write.ts';
 
 /**
  * What the pages are told of a library file: its preview, its progress, its
@@ -73,12 +84,52 @@ export type PreviewSeries = {
 	chapters: number;
 	shelves: string[];
 	standing: Standing;
+	/** What happens to it, into a library with series. */
+	what: Verdict['what'];
+};
+
+/** One line of 02 — WHAT WILL CHANGE. */
+export type Example = { title: string } & (
+	| {
+			what: 'moves' | 'stays' | 'new';
+			here: string | null;
+			file: string | null;
+			after: string | null;
+	  }
+	| { what: 'rating'; here: number; file: number }
+	| { what: 'shelf'; here: string[]; file: string[]; to: string[] }
+);
+
+export type MergePreview = {
+	fresh: number;
+	here: number;
+	moves: number;
+	stays: number;
+	examples: Example[];
+	ratings: { differ: number; taken: number };
+	/** Shelves only in the file, and the series already here that go on one. */
+	shelves: { names: string[]; series: number };
+	favourites: number;
+	/** ALL DEVICES' settings that aren't as they are here. */
+	settings: number;
+	replace: {
+		/** The series this screen shows here, and those of them the file doesn't have. */
+		series: number;
+		removed: number;
+		/** Read further here: they go back. */
+		back: number;
+		readings: { here: number; file: number };
+	};
+	/** SAVE IT FIRST was done since the file was chosen. */
+	saved: boolean;
 };
 
 export type FilePreview = {
 	file: FileCard;
-	/** Nothing is here yet, so the file can be opened. */
-	empty: boolean;
+	/** What the open does to the series here. Null into a library that shows none. */
+	merge: MergePreview | null;
+	/** What the copy for UNDO weighs. */
+	copy: number;
 	series: number;
 	kinds: { kind: Kind; series: number }[];
 	from: { sources: number; folders: number; servers: number; clouds: number; computer: boolean };
@@ -225,7 +276,40 @@ export function filePreview(
 	reveal: boolean,
 	db: Database.Database = getDb()
 ): FilePreview {
-	const v = viewOf(holds, reveal);
+	const rows = factsOf(db, 'main', goesIn(reveal ? 'all' : 'shown'));
+	const { match, told } = matcher(rows, reveal);
+	const met = new Map<FileSeries, Match>();
+	const facts = new Map<FileSeries, Facts>();
+	/** Series here the file has something of, and their chapters it has as read. */
+	const matched = new Set<number>();
+	const readThere = new Set<number>();
+	/** Shown by the file and hidden here: this viewer is told of it nowhere. */
+	const besides = new Set<FileSeries>();
+	for (const s of holds.series) {
+		const all = factsInFile(s);
+		const t = told(all, match(all));
+		facts.set(s, t?.file ?? all);
+		if (!t) {
+			if (!s.hidden) besides.add(s);
+			continue;
+		}
+		const m = t.match;
+		if (!m) continue;
+		for (const r of m.rows) matched.add(r.id);
+		t.file.marks.forEach((f, i) => {
+			const at = m.pairs[i];
+			if (f.readAt !== null && at !== null) readThere.add(m.entries[at].id);
+		});
+		// Only browsed here: it comes into the library, as a new one does.
+		if (m.to.inLibrary) met.set(s, m);
+	}
+	const v = viewOf(holds, reveal, besides);
+	const verdicts = new Map<FileSeries, Verdict>(
+		v.series.map((s) => {
+			const m = met.get(s);
+			return [s, merged(facts.get(s)!, m?.facts ?? null, { pairs: m?.pairs })];
+		})
+	);
 	const here = whatIsHere(db);
 	const kinds = new Map<Kind, number>();
 	for (const s of v.series) kinds.set(s.kind, (kinds.get(s.kind) ?? 0) + 1);
@@ -236,7 +320,11 @@ export function filePreview(
 	const mine = whatGoesIn(db, reveal ? 'all' : 'shown');
 	return {
 		file: cardOf(row, holds.manifest),
-		empty: isEmpty(db),
+		merge:
+			mine.series > 0
+				? mergePreview(row, v, met, verdicts, { rows, matched, readThere }, mine, reveal, db)
+				: null,
+		copy: rounded(databaseBytes(mine)),
 		series: v.series.length,
 		kinds: [...kinds]
 			.map(([kind, series]) => ({ kind, series }))
@@ -287,8 +375,111 @@ export function filePreview(
 			read: s.read,
 			chapters: s.entries,
 			shelves: s.shelves,
-			standing: standingOf({ place: s.place, sources: s.sources, files: false }, here)
+			standing: standingOf({ place: s.place, sources: s.sources, files: false }, here),
+			what: verdicts.get(s)!.what
 		}))
+	};
+}
+
+function mergePreview(
+	row: ImportRow,
+	v: View,
+	met: Map<FileSeries, Match>,
+	verdicts: Map<FileSeries, Verdict>,
+	here: { rows: Map<number, FactsRow>; matched: Set<number>; readThere: Set<number> },
+	mine: ReturnType<typeof whatGoesIn>,
+	reveal: boolean,
+	db: Database.Database
+): MergePreview {
+	const all = v.series.map((s) => ({ s, d: verdicts.get(s)!, m: met.get(s) ?? null }));
+	const n = (is: (x: (typeof all)[number]) => boolean) => all.filter(is).length;
+	// A group whose books are single series here has nothing of its own to compare.
+	const whole = all.filter((x) => x.m !== null && !x.m.split);
+	const first = (
+		is: (x: (typeof all)[number]) => boolean,
+		as: (x: (typeof all)[number]) => Example
+	) => all.filter(is).slice(0, 1).map(as);
+	const read = (x: (typeof all)[number], what: 'moves' | 'stays' | 'new'): Example => ({
+		title: x.s.title,
+		what,
+		here: x.d.here,
+		file: x.d.file,
+		after: x.d.after
+	});
+	const gained = whole.filter((x) => x.d.shelvesGained.length > 0);
+	const named = new Set(
+		(db.prepare(`SELECT name FROM collections`).all() as { name: string }[]).map((c) =>
+			noCase(c.name)
+		)
+	);
+	const only = v.shelves.filter((name) => !named.has(noCase(name)));
+	const onlySet = new Set(only.map(noCase));
+	const saved = [...here.rows.values()].filter((r) => r.saved && r.inLibrary);
+	const setting = db.prepare(`SELECT value FROM settings WHERE key = ?`);
+	return {
+		fresh: n((x) => x.m === null),
+		here: n((x) => x.m !== null),
+		moves: n((x) => x.d.what === 'moves'),
+		stays: n((x) => x.d.what === 'stays'),
+		examples: [
+			...first(
+				(x) => x.d.what === 'moves',
+				(x) => read(x, 'moves')
+			),
+			...first(
+				(x) => x.d.what === 'stays',
+				(x) => read(x, 'stays')
+			),
+			...first(
+				(x) => x.d.what === 'new',
+				(x) => read(x, 'new')
+			),
+			...whole
+				.filter((x) => x.d.ratingsDiffer)
+				.slice(0, 1)
+				.map((x): Example => ({
+					title: x.s.title,
+					what: 'rating',
+					here: x.m!.to.rating,
+					file: x.s.rating
+				})),
+			...gained.slice(0, 1).map((x): Example => ({
+				title: x.s.title,
+				what: 'shelf',
+				here: [...x.m!.to.shelves],
+				file: x.s.shelves,
+				to: x.d.shelvesGained
+			}))
+		],
+		ratings: {
+			differ: whole.filter((x) => x.d.ratingsDiffer).length,
+			taken: whole.filter((x) => x.d.ratingTaken).length
+		},
+		shelves: {
+			names: only,
+			series: gained.filter((x) => x.d.shelvesGained.some((name) => onlySet.has(noCase(name))))
+				.length
+		},
+		favourites: whole.filter((x) => x.d.favouriteGained).length,
+		settings: Object.entries(v.settings).filter(
+			([key, value]) =>
+				((setting.get(key) as { value: string } | undefined)?.value ??
+					(isSettingKey(key) ? settingDefault(key) : '')) !== value
+		).length,
+		replace: {
+			series: saved.length,
+			removed: saved.filter((r) => !here.matched.has(r.id)).length,
+			back: saved.filter(
+				(r) =>
+					here.matched.has(r.id) &&
+					r.marks.some((k, i) => k.readAt !== null && !here.readThere.has(r.entryIds[i]))
+			).length,
+			readings: {
+				here: mine.readings,
+				file: v.series.reduce((a, s) => a + s.readings, 0)
+			}
+		},
+		saved: (lastSaved(reveal)?.at ?? 0) > row.createdAt
 	};
 }
 
@@ -358,11 +549,12 @@ function leftOf(
 	db: Database.Database
 ): { left: LeftRow[]; notYet: NotYet[]; standing: Record<Standing, number>; series: number } {
 	const needs = file.needs?.[reveal ? 'all' : 'shown'];
+	const apart = new Set(reveal ? [] : (file.apart ?? []));
 	const series = placedSeries(
 		`s.id IN (SELECT series_id FROM import_series WHERE import_id = ?) AND ${visibleWhere(reveal)}`,
 		[importId],
 		db
-	);
+	).filter((s) => !apart.has(s.id));
 	const standing: Record<Standing, number> = { now: 0, extension: 0, files: 0, 'not-yet': 0 };
 	for (const s of series) standing[standingOf(s, here)]++;
 	const left: LeftRow[] = [];
@@ -370,12 +562,13 @@ function leftOf(
 	if (!needs) return { left, notYet, standing, series: series.length };
 
 	if (needs.repositories.length > 0) {
+		const asSaved = addressInFile(db);
 		const added = new Set(
 			(
 				db
 					.prepare(`SELECT base AS a FROM engine_repos UNION SELECT url FROM novel_repos`)
 					.all() as { a: string }[]
-			).map((r) => r.a)
+			).flatMap((r) => [r.a, asSaved(r.a)])
 		);
 		left.push({
 			what: 'repositories',
@@ -477,8 +670,10 @@ export type FileEntry = {
 	/** Of the file, as it runs or when it stopped: what the viewer may count. */
 	done: number;
 	of: number;
-	/** Series it brought that are here now. */
+	/** Series it brought that are here now: new, and read further than they were. */
 	series: number;
+	fresh: number;
+	moved: number;
 	refusal: Refusal | null;
 	failure: FileOutcome['failure'] | 'cut-off' | null;
 	/** When the library was as UNDO puts it back, and until when it can. */
@@ -509,11 +704,29 @@ export function fileEntry(
 		done,
 		of,
 		series: now?.series ?? 0,
+		...(stands ? broughtBy(row.id, f, reveal, db) : { fresh: 0, moved: 0 }),
 		refusal: f.refusal ?? null,
 		failure: row.state === 'failed' ? (f.failure ?? 'cut-off') : null,
 		undo: until !== null && f.copiedAt ? { at: f.copiedAt, until } : null,
 		undone: f.undone && f.copiedAt ? { at: f.undone, to: f.copiedAt } : null,
 		left: now?.left ?? []
+	};
+}
+
+/** Of a merge: how many were new, and how many it moved forward. */
+function broughtBy(id: number, f: FileOutcome, reveal: boolean, db: Database.Database) {
+	const moved = new Set(f.moved ?? []);
+	const apart = new Set(reveal ? [] : (f.apart ?? []));
+	const all = db
+		.prepare(
+			`SELECT s.id, i.created FROM import_series i JOIN series s ON s.id = i.series_id
+			JOIN roots r ON r.id = s.root_id WHERE i.import_id = ? AND ${visibleWhere(reveal)}`
+		)
+		.all(id) as { id: number; created: number }[];
+	const shown = all.filter((s) => !apart.has(s.id));
+	return {
+		fresh: shown.filter((s) => s.created === 1).length,
+		moved: shown.filter((s) => moved.has(s.id)).length
 	};
 }
 
@@ -557,6 +770,9 @@ export type UndoSheet = {
 	/** Chapters read since, and series that came in some other way since. */
 	read: number;
 	added: number;
+	/** Reading it moved forward goes back; or what it replaced comes back. */
+	moved: boolean;
+	replaced: boolean;
 };
 
 export function undoSheet(
@@ -575,6 +791,8 @@ export function undoSheet(
 	return {
 		at: f.copiedAt,
 		until,
+		moved: broughtBy(id, f, reveal, db).moved > 0,
+		replaced: f.replaced === true,
 		series: n(
 			`SELECT COUNT(*) AS n ${from} JOIN import_series i ON i.series_id = s.id
 			WHERE i.import_id = ? AND i.created = 1 AND ${seen}`,

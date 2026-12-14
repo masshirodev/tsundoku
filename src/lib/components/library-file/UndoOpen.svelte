@@ -48,6 +48,8 @@
 						u.series > 0
 							? m.undo_series({ count: u.series, n: num(u.series) })
 							: m.undo_series_none(),
+						u.moved && m.undo_moved(),
+						u.replaced && m.undo_replaced(),
 						u.shelves > 0 && m.undo_shelves({ count: u.shelves, n: num(u.shelves) })
 					)}
 				</div>

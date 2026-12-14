@@ -2626,8 +2626,6 @@
 		}
 	],
 	"open_go_without": "ABRIR SEM IMAGENS →",
-	"open_not_empty": "AINDA NÃO NESTA BIBLIOTECA",
-	"open_not_empty_meta": "UM ARQUIVO SÓ ABRE EM UMA BIBLIOTECA ONDE NADA FOI ADICIONADO NEM LIDO · NADA MUDOU",
 	"open_did_not_start": "NÃO COMEÇOU · ESCOLHA O ARQUIVO DE NOVO",
 	"open_search": "/ buscar no arquivo",
 	"open_search_label": "Buscar no arquivo",
@@ -2979,5 +2977,132 @@
 		}
 	],
 	"more_file_last": "ÚLTIMO: ARQUIVO DE BIBLIOTECA",
-	"open_left_unread": "OS REPOSITÓRIOS DO ARQUIVO AINDA NÃO FORAM LIDOS"
+	"open_left_unread": "OS REPOSITÓRIOS DO ARQUIVO AINDA NÃO FORAM LIDOS",
+	"merge_head": "{series}. {n} delas já estão aqui.",
+	"merge_head_none": "{series}. Nenhuma delas está aqui.",
+	"merge_head_all": "{series}. Todas já estão aqui.",
+	"merge_new": "NOVAS",
+	"merge_here": "JÁ ESTÃO AQUI · JUNTAS, NÃO EM DOBRO",
+	"merge_moves": "LIDAS MAIS ADIANTE NO ARQUIVO · AVANÇAM",
+	"merge_stays": "LIDAS MAIS ADIANTE AQUI · FICAM",
+	"merge_lost": "NADA AQUI SE PERDE",
+	"merge_lost_meta": "SÉRIES NOVAS ENTRAM · A LEITURA SÓ AVANÇA · ESTANTES, FAV E OS HISTÓRICOS DE LEITURA SE JUNTAM",
+	"merge_change": "O QUE VAI MUDAR",
+	"merge_change_of": "{n} DE {total} · VER TODAS TEM UMA ABA PARA CADA",
+	"merge_col_series": "SÉRIE",
+	"merge_col_here": "AQUI",
+	"merge_col_file": "NO ARQUIVO",
+	"merge_col_what": "O QUE ACONTECE",
+	"merge_tag_moves": "AVANÇA PARA {label}",
+	"merge_tag_place": "AVANÇA",
+	"merge_tag_stays": "FICA EM {label}",
+	"merge_tag_rating": "A NOTA FICA {n}",
+	"merge_tag_rating_takes": "A NOTA VIRA {n}",
+	"merge_tag_shelf": "VAI PARA {name}",
+	"merge_rated": "NOTA {n}",
+	"merge_differ": "ONDE DIFEREM",
+	"merge_differ_meta": "FICA O DESTA BIBLIOTECA, A NÃO SER QUE MARCADO",
+	"merge_ratings": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} série tem outra nota",
+				"countPlural=*": "{n} séries têm outra nota"
+			}
+		}
+	],
+	"merge_ratings_meta": "FICA A NOTA DESTA BIBLIOTECA · {n} SEM NOTA AQUI RECEBEM A DO ARQUIVO",
+	"merge_ratings_take": "USAR AS DO ARQUIVO",
+	"merge_shelves": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input names",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "1 estante só existe no arquivo: {names}",
+				"countPlural=*": "{n} estantes só existem no arquivo: {names}"
+			}
+		}
+	],
+	"merge_shelves_meta": "CRIADAS AQUI · {n} SÉRIES QUE JÁ ESTÃO AQUI TAMBÉM VÃO PARA ELAS · NENHUMA SÉRIE SAI DE UMA ESTANTE",
+	"merge_favourites": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Mais {n} série é FAV no arquivo",
+				"countPlural=*": "Mais {n} séries são FAV no arquivo"
+			}
+		}
+	],
+	"merge_favourites_meta": "FAV EM UM DOS DOIS CONTINUA FAV",
+	"merge_always": "SEMPRE",
+	"merge_settings": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} configuração difere",
+				"countPlural=*": "{n} configurações diferem"
+			}
+		}
+	],
+	"merge_settings_meta": "FICAM AS DESTA BIBLIOTECA · AS DE UM APARELHO NUNCA VIAJAM",
+	"merge_settings_take": "USAR AS CONFIGURAÇÕES DELE",
+	"merge_sum": "{fresh} NOVAS · {moves} LIDAS MAIS ADIANTE · NADA AQUI SE PERDE",
+	"merge_sum_copy": "UMA CÓPIA DESTA BIBLIOTECA É FEITA ANTES, ENTÃO DÁ PARA DESFAZER · {size}",
+	"merge_go": "ABRIR NESTA BIBLIOTECA →",
+	"merge_tab_new": "NOVAS",
+	"merge_tab_here": "JÁ AQUI",
+	"merge_tab_moves": "LIDAS MAIS ADIANTE",
+	"merge_log_new": "{n} NOVAS",
+	"merge_log_moved": "{n} LIDAS MAIS ADIANTE",
+	"replace_open": "SUBSTITUIR ESTA BIBLIOTECA…",
+	"replace_title": "SUBSTITUIR ESTA BIBLIOTECA",
+	"replace_head": [
+		{
+			"declarations": ["input count", "input file", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Substituir esta série pelas {file} do arquivo?",
+				"countPlural=*": "Substituir estas {n} séries pelas {file} do arquivo?"
+			}
+		}
+	],
+	"replace_removed": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE QUE SÓ ESTÁ AQUI É REMOVIDA, COM A LEITURA, A NOTA E AS ESTANTES",
+				"countPlural=*": "{n} SÉRIES QUE SÓ ESTÃO AQUI SÃO REMOVIDAS, COM A LEITURA, AS NOTAS E AS ESTANTES"
+			}
+		}
+	],
+	"replace_removed_none": "TODAS AS SÉRIES DAQUI ESTÃO NO ARQUIVO · A LEITURA, AS NOTAS E AS ESTANTES PASSAM A SER AS DELE",
+	"replace_back": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE LIDA MAIS ADIANTE AQUI VOLTA PARA ONDE O ARQUIVO A TEM",
+				"countPlural=*": "{n} SÉRIES LIDAS MAIS ADIANTE AQUI VOLTAM PARA ONDE O ARQUIVO AS TEM"
+			}
+		}
+	],
+	"replace_log": "{here} LEITURAS NESTE HISTÓRICO VIRAM AS {file} DO ARQUIVO",
+	"replace_files_self": "OS ARQUIVOS BAIXADOS FICAM NO COMPUTADOR",
+	"replace_files": "OS CAPÍTULOS GUARDADOS FICAM",
+	"replace_copy": "UMA CÓPIA DESTA BIBLIOTECA É FEITA ANTES: DÁ PARA DESFAZER ATÉ {when}",
+	"replace_save": "SALVE ESTA BIBLIOTECA EM UM ARQUIVO ANTES, PARA GUARDÁ-LA DEPOIS DISSO TAMBÉM",
+	"replace_saved": "SALVA EM UM ARQUIVO DEPOIS QUE ESTE FOI ESCOLHIDO",
+	"replace_save_go": "SALVAR ANTES →",
+	"replace_go": "SUBSTITUIR",
+	"undo_moved": "A LEITURA QUE AVANÇOU VOLTA",
+	"undo_replaced": "O QUE ELE SUBSTITUIU VOLTA"
 }

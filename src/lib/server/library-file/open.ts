@@ -8,7 +8,7 @@ import { LibraryFileRefused } from '../../library-file/refusal.ts';
 import { copyInto } from '../backup.ts';
 import { highlightsArea, importArea } from '../data-dirs.ts';
 import { climb, getDb } from '../db.ts';
-import { join } from '../fspath.ts';
+import { dirname, join } from '../fspath.ts';
 import { copyFile, unlinkCopies } from '../highlights.ts';
 import {
 	closeDeadImports,
@@ -34,8 +34,9 @@ import { forget, keep, keptOf, readHolds, withFile } from './kept.ts';
 import type { FileOutcome, Needs } from './outcome.ts';
 import { putBack } from './putback.ts';
 import { rootsUnder } from './roots.ts';
-import { finalPath, idsAbove, takeIn, type Above } from './swap.ts';
+import { idsAbove, planOpen, takeIn, type Above, type How, type Pictures } from './swap.ts';
 import { pointersIndexed } from './tables.ts';
+import { whatGoesIn } from './write.ts';
 
 /**
  * OPEN A FILE (doc/LIBRARY-FILE.md, "Opening"). A copy of the library for UNDO,
@@ -48,6 +49,8 @@ import { pointersIndexed } from './tables.ts';
 export const UNDO_MS = 7 * 24 * 60 * 60 * 1000;
 
 const picturesOf = (id: number) => `.opening-${id}`;
+/** The pictures of the highlights REPLACE took away, for as long as UNDO is there. */
+const asideOf = (id: number) => `.undo-${id}`;
 
 // ---- the row's own JSON ----------------------------------------------------------------
 
@@ -106,14 +109,6 @@ export async function unlock(id: number, password: string | null): Promise<Unloc
 
 // ---- the open --------------------------------------------------------------------------
 
-/**
- * Whether nothing was ever added here or read: no series, hidden ones and
- * browsing records included. Never told to a page with reveal off as more than
- * the one sentence that is true of any library that has something in it.
- */
-export const isEmpty = (db = getDb()): boolean =>
-	db.prepare(`SELECT 1 FROM series LIMIT 1`).get() === undefined;
-
 const needsOf = (v: View): Needs => ({
 	shelves: v.shelves,
 	repositories: v.repositories,
@@ -144,7 +139,7 @@ export type Started =
  */
 export async function startOpen(
 	id: number,
-	opts: { pictures?: boolean; covers?: boolean } = {}
+	opts: { pictures?: boolean; covers?: boolean; how?: Partial<How> } = {}
 ): Promise<Started> {
 	const row = importRow(id);
 	if (!row || row.app !== 'tsundoku' || row.state !== 'read' || importIsLive(id))
@@ -173,6 +168,10 @@ export async function startOpen(
 				`UPDATE imports SET state = 'running', started_at = ?, series_total = ? WHERE id = ?`
 			)
 			.run(Date.now(), n.shown, id);
+		const reveal = opts.how?.reveal ?? false;
+		// Into a library with nothing in it, as far as its reader sees, there is nothing
+		// of theirs to keep: the file's settings come too.
+		const bare = whatGoesIn(getDb(), reveal ? 'all' : 'shown').series === 0;
 		const run = runTask(
 			FILE_LABEL,
 			(jobId, db) =>
@@ -182,6 +181,13 @@ export async function startOpen(
 					stored: row.stored,
 					password,
 					pictures: opts.pictures !== false,
+					how: {
+						replace: false,
+						reveal: false,
+						takeRatings: false,
+						...opts.how,
+						takeSettings: bare || opts.how?.takeSettings === true
+					},
 					needs: { shown: needsOf(views.shown), all: needsOf(views.all) }
 				}),
 			{
@@ -234,7 +240,7 @@ function failed(id: number, e: unknown): void {
 	const db = getDb();
 	clearOpening(id);
 	// The copy was for an open that changed nothing: the one before it stays UNDO's.
-	removeDatabase(undoPath(id));
+	removeUndo(id);
 	tell(id, { failure: why }, db);
 	db.prepare(
 		`UPDATE imports SET state = 'failed', finished_at = ? WHERE id = ? AND state IN ('running', 'waiting')`
@@ -247,6 +253,7 @@ type Work = {
 	stored: string;
 	password: string | null;
 	pictures: boolean;
+	how: How;
 	needs: { shown: Needs; all: Needs };
 };
 
@@ -257,8 +264,8 @@ async function openInto(db: Database.Database, w: Work): Promise<void> {
 		Date.now(),
 		id
 	);
-	if (!isEmpty(db)) throw new Stopped('not-empty');
-
+	// What an open that died left goes back first, or this one's UNDO would not have it.
+	tidyOpens(Date.now(), db);
 	makeRoom();
 	removeDatabase(undoPath(id));
 	const copiedAt = Date.now();
@@ -407,17 +414,20 @@ function swapIn(db: Database.Database, w: Work, copiedAt: number): void {
 	const area = highlightsArea();
 	const waiting = join(area.root, picturesOf(id));
 	const moved: string[] = [];
+	const aside: [from: string, to: string][] = [];
 	const work = () =>
 		attached(db, undoPath(id), 'kept', () => {
 			const above = idsAbove(db, 'kept', tops(db));
-			movePictures(waiting, area.root, above, moved);
+			const plan = planOpen(db, above, w.how);
+			movePictures(waiting, area.root, plan.pictures, moved);
+			// What REPLACE takes away goes aside, not out: UNDO brings it back.
+			setAside(db, area.root, join(area.root, asideOf(id)), plan.unmarked, aside);
 			db.transaction(() => {
-				if (!isEmpty(db)) throw new Stopped('not-empty');
 				// Another process had its turn first.
 				const again = idsAbove(db, 'kept', tops(db));
 				if (Object.keys(above).some((k) => above[k as keyof Above] !== again[k as keyof Above]))
 					throw new Error('library file: ids were given while it was swapped in');
-				const took = takeIn(db, above, { importId: id, jobId });
+				const took = takeIn(db, plan, { importId: id, jobId });
 				// Of the shelves each view names, the ones that were made.
 				const made = new Set(took.shelves);
 				const withMade = (n: Needs): Needs => ({
@@ -426,7 +436,20 @@ function swapIn(db: Database.Database, w: Work, copiedAt: number): void {
 				});
 				const needs = { shown: withMade(w.needs.shown), all: withMade(w.needs.all) };
 				const at = Date.now();
-				tell(id, { step: undefined, needs, settings: took.settings, top: took.top, copiedAt }, db);
+				tell(
+					id,
+					{
+						step: undefined,
+						needs,
+						settings: took.settings,
+						top: took.top,
+						copiedAt,
+						...(w.how.replace ? { replaced: true as const } : {}),
+						moved: took.moved,
+						apart: took.apart
+					},
+					db
+				);
 				db.prepare(
 					`UPDATE imports SET state = 'done', finished_at = ?, series_done = series_total, stored = '' WHERE id = ?`
 				).run(at, id);
@@ -440,6 +463,7 @@ function swapIn(db: Database.Database, w: Work, copiedAt: number): void {
 		roomy(db, () => attached(db, openingPath(id), 'opened', work));
 	} catch (e) {
 		for (const path of moved) rmSync(path, { force: true });
+		for (const [from, to] of aside) if (existsSync(to)) renameSync(to, from);
 		throw e;
 	}
 }
@@ -450,17 +474,79 @@ const tops = (db: Database.Database): { series: number; entries: number }[] =>
 		db.prepare(`SELECT outcome FROM imports WHERE app = 'tsundoku'`).all() as { outcome: string }[]
 	).flatMap((r) => (JSON.parse(r.outcome) as { file?: FileOutcome }).file?.top ?? []);
 
-function movePictures(from: string, to: string, above: Above, moved: string[]): void {
+function movePictures(from: string, to: string, pictures: Pictures, moved: string[]): void {
+	const ids = new Map(pictures.map((p) => [String(p.was), p.id]));
 	for (const folder of ['pages', 'clips', 'stills']) {
 		const dir = join(from, folder);
 		if (!existsSync(dir)) continue;
 		mkdirSync(join(to, folder), { recursive: true });
 		for (const name of readdirSync(dir)) {
-			const path = join(to, finalPath(`${folder}/${name}`, above.highlights));
+			const [was, type] = name.split('.');
+			const id = ids.get(was);
+			// Here already: its own picture stays.
+			if (id === undefined) continue;
+			const path = join(to, folder, `${id}.${type}`);
 			renameSync(join(dir, name), path);
 			moved.push(path);
 		}
 	}
+}
+
+/**
+ * Takes the pictures of `ids` out of the folders a sweep reads: a clip no row names
+ * is deleted there (highlights/clips.ts, `sweepClips`).
+ */
+function setAside(
+	db: Database.Database,
+	root: string,
+	to: string,
+	ids: number[],
+	aside: [string, string][]
+): void {
+	const of = db.prepare(
+		`SELECT copy_path AS copy, still_path AS still FROM main.highlights WHERE id = ?`
+	);
+	for (const id of ids) {
+		const h = of.get(id) as { copy: string; still: string };
+		for (const path of [h.copy, h.still]) {
+			const from = copyFile(path);
+			if (!from || !existsSync(from)) continue;
+			const there = join(to, path);
+			mkdirSync(dirname(there), { recursive: true });
+			renameSync(from, there);
+			aside.push([from, there]);
+		}
+	}
+}
+
+/**
+ * Back to where the rows that name them say, and only those: an UNDO has put its
+ * rows back, and an open that died before its commit took none away.
+ */
+function bringBack(id: number, db: Database.Database): void {
+	const root = highlightsArea().root;
+	const from = join(root, asideOf(id));
+	if (!existsSync(from)) return;
+	const named = new Set(highlightFiles(db));
+	for (const folder of ['pages', 'clips', 'stills']) {
+		const dir = join(from, folder);
+		if (!existsSync(dir)) continue;
+		mkdirSync(join(root, folder), { recursive: true });
+		for (const name of readdirSync(dir)) {
+			const there = join(root, folder, name);
+			if (named.has(`${folder}/${name}`) && !existsSync(there)) renameSync(join(dir, name), there);
+		}
+	}
+}
+
+/**
+ * The copy and the pictures set aside with it: gone together, but for a picture the
+ * library still names, whichever step a process died at.
+ */
+function removeUndo(id: number, db: Database.Database = getDb()): void {
+	bringBack(id, db);
+	removeDatabase(undoPath(id));
+	rmSync(join(highlightsArea().root, asideOf(id)), { recursive: true, force: true });
 }
 
 /** What the open made and no longer needs; each is litter if it stays, so none of it fails the open. */
@@ -479,7 +565,7 @@ function tidyAfter(id: number, stored: string): void {
 	clearOpening(id);
 	try {
 		rmSync(stored, { force: true });
-		for (const d of openDatabases()) if (d.what === 'undo' && d.id !== id) removeDatabase(d.path);
+		for (const d of openDatabases()) if (d.what === 'undo' && d.id !== id) removeUndo(d.id);
 	} catch (e) {
 		console.warn('[library file] something it made stays until the next start:', e);
 	}
@@ -526,9 +612,13 @@ export async function undoOpen(id: number, now = Date.now()): Promise<Undone> {
 						.immediate()
 				)
 			);
+			// Only once the rows that name them are back: a sweep takes a picture no row
+			// names. A process that dies here leaves them for `tidyOpens`.
+			await cut?.('undone');
+			bringBack(id, db);
 			const left = new Set(highlightFiles(db));
 			unlinkCopies(files.filter((f) => !left.has(f)).flatMap((f) => copyFile(f) || []));
-			removeDatabase(path);
+			removeUndo(id);
 			return { undone: true };
 		});
 	} catch (e) {
@@ -572,11 +662,20 @@ export function tidyOpens(now = Date.now(), db = getDb()): void {
 	for (const d of openDatabases()) {
 		if (importIsLive(d.id) || undoing === d.id) continue;
 		if (d.what === 'open') dropUnnamedPictures(db);
-		if (d.what === 'open' || undoUntil(d.id, now, db) === null) removeDatabase(d.path);
+		if (d.what === 'open') removeDatabase(d.path);
+		else if (undoUntil(d.id, now, db) === null) removeUndo(d.id, db);
 	}
 	const root = highlightsArea().root;
 	if (existsSync(root))
 		for (const name of readdirSync(root)) {
+			const aside = Number(/^\.undo-(\d+)$/.exec(name)?.[1] ?? NaN);
+			if (
+				!Number.isNaN(aside) &&
+				!importIsLive(aside) &&
+				undoing !== aside &&
+				!hasDatabase(undoPath(aside))
+			)
+				removeUndo(aside, db);
 			const id = /^\.opening-(\d+)$/.exec(name)?.[1];
 			if (id && !importIsLive(Number(id)))
 				rmSync(join(root, name), { recursive: true, force: true });

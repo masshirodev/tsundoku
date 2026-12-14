@@ -95,7 +95,13 @@
 			};
 		const left = e.left.filter((r) => !r.done).length;
 		return {
-			a: `${FILE_LABEL} · ${series(e.series)}`,
+			a: line(
+				FILE_LABEL,
+				series(e.series),
+				// Into an empty library every one is new, which needs no saying.
+				e.fresh < e.series && m.merge_log_new({ n: num(e.fresh) }),
+				e.moved > 0 && m.merge_log_moved({ n: num(e.moved) })
+			),
 			b: line(of, when(e.at, true), left > 0 && `${num(left)} LEFT TO DO`),
 			ruled: false
 		};
@@ -110,12 +116,10 @@
 		return line(
 			e.failure === 'no-room'
 				? m.refused_room_ran_out()
-				: e.failure === 'not-empty'
-					? m.open_not_empty_meta()
-					: e.failure === 'changed'
-						? m.stopped_changed()
-						: e.failure === 'error' && m.stopped_error(),
-			e.of > 0 && e.failure !== 'not-empty' && m.stopped_at({ n: num(e.done), total: num(e.of) })
+				: e.failure === 'changed'
+					? m.stopped_changed()
+					: e.failure === 'error' && m.stopped_error(),
+			e.of > 0 && m.stopped_at({ n: num(e.done), total: num(e.of) })
 		);
 	}
 
