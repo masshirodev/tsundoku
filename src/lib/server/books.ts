@@ -1477,6 +1477,8 @@ function placeholderSeriesRow(row: JsonRow, now: number): JsonRow {
 		seen_status: null,
 		names_old: '[]',
 		names_removed: '[]',
+		kind_set_at: null,
+		source_kind: null,
 		backup_said: null,
 		direction: null,
 		path: '',
@@ -2443,7 +2445,8 @@ export function mergeSeasons(opts: {
 			// is: a last season nobody follows leaves the show unfollowed, and an
 			// earlier one being followed does not follow the show.
 			db.prepare(
-				`UPDATE series SET rating = ?, favourite = ?, followed_at = ?, path = ? WHERE id = ?`
+				`UPDATE series SET rating = ?, favourite = ?, followed_at = ?, path = ?,
+					link_asks = (SELECT MAX(link_asks) FROM series WHERE id IN (${inList})) WHERE id = ?`
 			).run(
 				Math.max(...seasons.map((s) => s.rating)),
 				Math.max(...seasons.map((s) => s.favourite)),

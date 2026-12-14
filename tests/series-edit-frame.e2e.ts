@@ -83,6 +83,7 @@ for (const lang of ['en', 'pt-BR'] as const)
 				await page.keyboard.press('Enter');
 				await page.locator('#edit-description-field').fill('Words.');
 				await page.locator('[data-status-cells] button').nth(3).click();
+				await page.locator('[data-kind="manhwa"], [data-kind="manga"]').last().click();
 				expect(await faults(page, '[data-edit-page]'), `${width} px, changed`).toEqual([]);
 				await page.locator('[data-edit-page] .back').click();
 				await expect(page.locator('[data-leave-sheet]')).toBeVisible();

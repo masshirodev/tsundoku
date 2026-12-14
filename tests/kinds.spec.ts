@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest';
 import {
 	anilistType,
 	KIND_FACTS,
+	changesWithSave,
+	kindChange,
 	kindFacts,
 	KEY_PREFIX,
 	KINDS,
@@ -159,6 +161,35 @@ describe('the registry', () => {
 		// literal list is what can go red; `FILTER_KINDS` being `KINDS` is a
 		// tautology.
 		expect(FILTER_KINDS).toEqual(['manga', 'manhwa', 'doujin', 'novel', 'anime', 'movie', 'show']);
+	});
+});
+
+describe('what may become what (doc/KINDS.md)', () => {
+	// Written out, not derived: each pair's answer is a promise the edit page makes.
+	const PAIRS: Record<Kind, string> = {
+		//       manga   manhwa  doujin  novel   anime   movie   show
+		manga: ' now     light   entries medium  medium  medium  medium',
+		manhwa: 'light   now     entries medium  medium  medium  medium',
+		doujin: 'entries entries now     medium  medium  medium  medium',
+		novel: ' medium  medium  medium  now     medium  medium  medium',
+		anime: ' medium  medium  medium  medium  now     files   files',
+		movie: ' medium  medium  medium  medium  files   now     files',
+		show: '  medium  medium  medium  medium  files   files   now'
+	};
+	it('answers all 49 ordered pairs', () => {
+		for (const from of KINDS)
+			expect(
+				KINDS.map((to) => kindChange(from, to)),
+				from
+			).toEqual(PAIRS[from].trim().split(/\s+/));
+	});
+
+	it('saves with the page only where no file moves', () => {
+		for (const from of KINDS)
+			for (const to of KINDS)
+				expect(changesWithSave(from, to), `${from} to ${to}`).toBe(
+					from !== to && kindFacts(from).medium === 'pages' && kindFacts(to).medium === 'pages'
+				);
 	});
 });
 

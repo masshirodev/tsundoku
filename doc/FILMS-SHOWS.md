@@ -204,28 +204,86 @@ per TMDB entry (`tmdb_surroundings`, migration 81), and drawn by
   manga or a novel, nor any of those to it: each catalogue holds its own kinds
   (`catalogueHolds`).
 
-## Switching a film and a show
+## Changing a video's kind
 
-A series can be switched between `movie` and `show` on its screen
-(`server/kind-switch.ts`, the KIND row's CHANGE and `KindSheet.svelte`).
-Only those two: an anime to a show would cross catalogues, and its AniList
-link would have to go. The switch **moves the files**, because the folder
-must match the kind afterwards: `Movies/<Title (Year)>/<Title (Year)>.mkv`
-becomes `Shows/<Title>/Season 01/<Title> S01E01 ….mkv`, each with its NFO,
-and back.
+A series can be changed between `anime`, `movie` and `show`
+(`server/kind-switch.ts`, `KindSheet.svelte`), from its edit page's KIND group
+([`KINDS.md`](KINDS.md), "What may become what") and, for a film or a show, from
+the KIND row of its screen. It is never part of the page's SAVE: the plan's own
+button does it at once, and what is typed on the edit page stays typed. It **moves
+the files**, because the folder must match the kind afterwards:
 
-- `planKindSwitch` says every path before anything moves, what changes and
-  what stays, and refuses in place when it cannot (`MOVIE · A MOVIE IS ONE
-ENTRY, THIS HAS 8`). A file still downloading or queued lets the pick be
-  made and refuses the move.
-- `switchKind` moves the files, the NFOs and the poster first, and moves them
-  back should one refuse; then the kind, the root, the folder and the
-  entries' files in one transaction; then writes the new kind's NFOs.
-- The TMDB link, search and declined offers go, since TMDB is asked again as
-  the other kind (a film's entry is not a show's). Progress, rating, shelves,
-  the Work and the series' id stay.
-- UNDO is remembered per series by the server process; a restart forgets it,
-  and switching back still works.
+| Between             | The files                                                                                                                                                                            |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| an anime and a show | laid out alike, so the series' folder moves whole, in one rename: `Anime/<Title>/` becomes `Shows/<Title>/`, every file in it under its own name, a subtitle of the reader's own too |
+| either and a film   | `Movies/<Title (Year)>/<Title (Year)>.mkv` becomes `Shows/<Title>/Season 01/<Title> S01E01 ….mkv`, each with its NFO, and back, with the poster                                      |
+
+**The plan** (`planKindSwitch`) says every path before anything moves, what changes
+and what stays. Many files are shown by two of them and a count. A folder already
+there, the reader's own or another series', is never moved into: the name takes
+`(2)`.
+
+**What goes** is everything a catalogue or a list holds of the series (`LINKED`),
+since another kind is another entry: for an anime its AniList link, each season's,
+what was searched and settled, its relations and its Ranobe link; for a film or a
+show its TMDB link, search and declined offers. Then the new catalogue is asked
+(`askCatalogue`), as the reader's own FIND asks: once by its title, and an anime
+once for each season by that season's own (`Harbour Lights`, `Harbour Lights Season
+2`), since each is an entry of its own. A hidden series isn't asked about, and TMDB
+isn't without a key.
+
+**What it finds waits for LINK, now and later.** A change marks the series
+(`series.link_asks`, migration 96), and nothing but the reader links a marked one: the
+link pass searches it, where the catalogue couldn't be reached or a season came
+since, and only offers (`searchSeries`, `tmdbPass`); and a list read from AniList
+doesn't link it by its title (`linkableByTitle`). The mark stays after a link, for
+the seasons still to come, goes with UNDO, and is kept by a show its seasons are
+grouped into. A change made before migration 96 has none.
+
+**A list that was being written to** keeps what it has. Nothing is sent to it: what
+was waiting to be sent goes with the link, and a film or a show sends nothing to
+AniList or MAL. An anime made from a show sends nothing until someone links it.
+
+**What stays**: the id, every entry with what was watched of it, the rating, FAV,
+names, synopsis, cover, shelves, tags, the Work, the source and FOLLOW. Skip marks
+and episode pictures are kept by the entry. A seek preview says which file it was
+cut from, so it is told the new place (`spriteMoved`, `anime/sprites.ts`); without
+that, the next play would delete it. A highlight's copy of the kind follows too.
+
+**Refused, with the reason on the kind:**
+
+- a film of more than one episode (`ONE ENTRY · THIS HAS 8`);
+- a show grouped from seasons (`2 SEASONS GROUPED · UNGROUP FIRST`): its UNGROUP
+  has to give each season back its own kind, folder and link, as they were when it
+  was grouped. The same for a series with a season in a folder of its own (a season
+  moved to another source and downloaded since);
+- a file on its way: the kind can be picked and not moved. A download that failed
+  isn't on its way;
+- while the library is being read: a scan writes what it listed before the move;
+- in a browser's or a phone's own library, where a file would have to move (`NOT
+YET HERE`). They keep no video, so there it is a change of rows, and works.
+
+**Both or neither** (`moveWith`): the renames and the one transaction that says
+where the files are. A rename that fails, or a write that does, puts every file
+back. While they run the renames are kept in `settings` (`kind.moving`), so a
+server that stops between two of them has them undone by the next switch or scan
+(`settleMoves`, `import/anime.ts`), before anything reads the folders.
+
+**UNDO** moves every file the series has now and puts back every row that went, a
+waiting send too. What the change moved goes back to its own place. A file that
+came since goes along: in the folder that moves whole, or, where nothing had been
+downloaded at the change, as a change to that kind would take it, into a folder of
+the kind it is again. It is refused, with nothing moved, while a file is on its
+way, where the old folder's name was taken since, where a film would now have two
+episodes, and once its seasons were grouped. UNDO is remembered per series by the
+server process; a restart forgets it, and changing back still works, without the
+links. A kind changed again since has no UNDO of the first.
+
+A `tvshow.nfo` is taken away only from a folder no episode is left in: it is how a
+scan finds them.
+
+`tests/kind-switch-db.spec.ts` holds all of it on real files, and
+`tests/series-kind-flow.e2e.ts` the page.
 
 ## The screens
 
@@ -312,10 +370,8 @@ record, and LISTS' LIST line says the watch in its words (`WATCHED 3 NOV`,
 - **No sheet for adding the rest of a show.** FIND THE REST → and FIND open
   the source search for the show's name; nothing lists the seasons the
   source has against TMDB's to tick.
-- **An anime cannot become a show.** The kind switch is between a film and a
-  show only, so a live-action drama an Aniyomi source serves as AUTO arrives
-  as an anime and stays one; setting the source's KIND to SHOW before adding
-  is the way round it.
+- **An anime can't become a show once its seasons are grouped**: UNGROUP first
+  (above, "Changing a video's kind").
 - **HELP has no keys-and-accounts topic.** `SET UP →` leads to SETTINGS'
   CATALOGUES.
 - **The film's screen shows the source's genres**, not TMDB's, and no

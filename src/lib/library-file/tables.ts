@@ -145,7 +145,10 @@ export const TABLES = {
 			seen_description: orNull(text(100_000)),
 			seen_status: orNull(text(200)),
 			names_old: json(list(object({ name: text(2_000), at: time }), 500)) as Field,
-			names_removed: json(list(text(2_000), 500)) as Field
+			names_removed: json(list(text(2_000), 500)) as Field,
+			kind_set_at: timeOrNull,
+			source_kind: oneOfOrNull(KINDS),
+			link_asks: flag
 		},
 		by: {
 			hidden: '`hidden`, by the one rule: the series’ own or its root’s',

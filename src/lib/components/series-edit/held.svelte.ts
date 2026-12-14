@@ -17,6 +17,8 @@ export type HeldEdit = {
 	undo: SeriesUndo;
 	/** Which covers changed and what each was, by the names the edit page knows them by. */
 	covers: { what: string; was: string } | null;
+	/** How it reads now and how it did, where another kind changed that. */
+	direction: { now: string; was: string } | null;
 };
 
 let held = $state.raw<HeldEdit | null>(null);

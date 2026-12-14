@@ -293,7 +293,8 @@ function addressMatches(db: Database.Database, seriesId: number, planned: Planne
  * that made the backup's row a second one -- it no longer answers to its
  * folder's name, so `adoptFolder` could not have found it by name either. The
  * title itself, and whatever else the reader set on it, `foldSeries` carries
- * (`carryFacts`), with the marks that say it was set here. A
+ * (`carryFacts`), with the marks that say it was set here: a kind set on either
+ * side is one of those, and is left to it. A
  * folder's series still named as its folder carries no edit, and the survivor
  * keeps its own (doc/IMPORT-MIHON.md, "Before the backup knows it").
  */
@@ -305,7 +306,8 @@ function carryEdit(db: Database.Database, from: number, into: number, dir: strin
 	if (own.title_set_at === null && folderTitleMatches(dir, own.title)) return;
 	db.prepare(
 		`UPDATE series SET
-			kind = (SELECT kind FROM series WHERE id = @from),
+			kind = CASE WHEN kind_set_at IS NULL AND (SELECT kind_set_at FROM series WHERE id = @from) IS NULL
+				THEN (SELECT kind FROM series WHERE id = @from) ELSE kind END,
 			direction = (SELECT direction FROM series WHERE id = @from),
 			text_direction = COALESCE((SELECT text_direction FROM series WHERE id = @from), text_direction)
 		WHERE id = @into`

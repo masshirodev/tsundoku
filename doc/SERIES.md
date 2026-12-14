@@ -597,7 +597,7 @@ whole with one UNDO (`src/routes/series/[id]/edit/`,
 **The way in** is EDIT, a cell of the series' top bar beside ▶ on every device but
 the TV, never folded, in the loading outline's bar too; and EDIT in the library's
 and the search's long press ([`LIBRARY.md`](LIBRARY.md)). It is a link named
-`Edit its title, names, cover, synopsis and status`, so a screen reader tells it from the
+`Edit its title, names, cover, kind, synopsis and status`, so a screen reader tells it from the
 screen's other EDITs (SHELVES, TAGS, a line of LISTS). A TV types nothing: CSS
 hides the cell there, and the address opens the series in the TV app
 ([`TV.md`](TV.md)).
@@ -607,8 +607,11 @@ WHAT IS WHOSE), 01 the title with the source's own under it, 02 the other names,
 03 the cover and 04 the kind, 05 the synopsis and the status, 06 links to what stays
 on the series screen. **The cover** is changed in a picker over the page
 ([`COVERS.md`](COVERS.md), "Chosen"), whose CANCEL, Escape and back drop its own pick
-alone; what it picked is saved with the rest. **The kind is shown, not changed**: no
-cell of it looks pressable. Each fact says **FROM
+alone; what it picked is saved with the rest. **The kind** shows all seven, each with
+what it does or why this series can't be one ([`KINDS.md`](KINDS.md), "What may
+become what"): between manga, manhwa and doujin it is saved with the rest; one that
+moves files opens its plan, whose own button changes it at once and leaves what is
+typed on the page. Each fact says **FROM
 ‹SOURCE›**, **SET HERE** or **EDITED** (not saved yet). A series with no source whose
 name is known (a group named by hand, a file of one's own) says none
 (`sourceNameOf`, `edit/view.server.ts`).

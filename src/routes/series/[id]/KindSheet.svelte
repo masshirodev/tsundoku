@@ -3,7 +3,9 @@
 	import type { ActionResult } from '@sveltejs/kit';
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
 	import type { KindSwitchPlan } from '$lib/server/kind-switch';
-	import type { Kind } from '$lib/library/kinds';
+	import { catalogueName, catalogueOf } from '$lib/library/catalogues';
+	import { KINDS, kindUnit, type Kind } from '$lib/library/kinds';
+	import { editionHere } from '$lib/web/room';
 
 	/**
 	 * The kind switch's sheet. Only the kinds the source serves; picking one
@@ -22,6 +24,8 @@
 		source,
 		kind,
 		plans,
+		pick = null,
+		action = '?/switchKind',
 		onclose,
 		ondone
 	}: {
@@ -31,20 +35,34 @@
 		source: string;
 		kind: Kind;
 		plans: KindSwitchPlan[];
+		/** The kind already picked where it was opened from (the edit page's KIND group). */
+		pick?: Kind | null;
+		/** The series screen's own action, named in full from another page. */
+		action?: string;
 		onclose: () => void;
 		ondone: (result: ActionResult) => void | Promise<void>;
 	} = $props();
 
-	const WORD: Partial<Record<Kind, string>> = { movie: 'MOVIE', show: 'SHOW' };
-	const ABOUT: Partial<Record<Kind, string>> = { movie: 'ONE ENTRY', show: 'EPISODES, SEASONS' };
+	const WORD: Partial<Record<Kind, string>> = { anime: 'ANIME', movie: 'MOVIE', show: 'SHOW' };
+	const AS: Partial<Record<Kind, string>> = { anime: 'AN ANIME', movie: 'A MOVIE', show: 'A SHOW' };
+	const MANY: Partial<Record<Kind, string>> = { anime: 'ANIME', movie: 'MOVIES', show: 'SHOWS' };
+	/** Beside a kind of another catalogue, whose it is comes first. */
+	const about = (to: Kind) =>
+		kindUnit(to).short === ''
+			? 'ONE ENTRY'
+			: catalogueOf(to) === catalogueOf(kind)
+				? 'EPISODES, SEASONS'
+				: `${catalogueName(catalogueOf(to)).toUpperCase()}’S, SEASONS`;
 	const serves = $derived(
-		[kind, ...plans.map((p) => p.to)].map((k) => `${WORD[k] ?? k.toUpperCase()}S`)
+		KINDS.filter((k) => k === kind || plans.some((p) => p.to === k)).map((k) => MANY[k])
 	);
+	/** Few paths are read one by one; of many, two say how they go, and the rest go the same way. */
+	const shown = (n: number) => (n > 3 ? 2 : n);
 	let picked = $state<Kind | null>(null);
 	let busy = $state(false);
-	// Every opening starts with nothing picked: the sheet says what a pick does first.
+	// Opened from the series screen, nothing is picked: the sheet says what a pick does first.
 	$effect(() => {
-		if (open) picked = null;
+		if (open) picked = pick;
 	});
 	const plan = $derived(plans.find((p) => p.to === picked) ?? null);
 	const filesWord = (n: number) => (n === 1 ? '1 FILE' : `${n} FILES`);
@@ -53,10 +71,14 @@
 			? null
 			: plan.refused
 				? { a: 'NOTHING TO CHANGE', b: '', dim: true }
-				: plan.busy
-					? { a: `MAKE IT A ${WORD[plan.to]}`, b: 'AFTER THE DOWNLOAD', dim: true }
+				: plan.busy || !plan.here
+					? {
+							a: `MAKE IT ${AS[plan.to]}`,
+							b: plan.here ? 'AFTER THE DOWNLOAD' : 'NOT YET HERE',
+							dim: true
+						}
 					: {
-							a: `MAKE IT A ${WORD[plan.to]}`,
+							a: `MAKE IT ${AS[plan.to]}`,
 							b: plan.files.length ? `MOVE ${filesWord(plan.files.length)}` : 'NOTHING TO MOVE',
 							dim: false
 						}
@@ -67,13 +89,17 @@
 	<div class="head sheet-head">
 		<div class="who">
 			<span class="h">KIND · {title.toUpperCase()}</span>
-			<span class="s">{source.toUpperCase()} SERVES {serves.join(' AND ')}</span>
+			<span class="s"
+				>{source.toUpperCase() || 'ITS SOURCE'} SERVES {serves.length > 2
+					? `${serves.slice(0, -1).join(', ')} AND ${serves.at(-1)}`
+					: serves.join(' AND ')}</span
+			>
 		</div>
 		<button type="button" class="cancel" onclick={onclose}>CANCEL</button>
 	</div>
 	<div class="body">
 		<div class="lab"><span>01 — IT IS</span></div>
-		<div class="kinds" style:grid-template-columns="repeat({plans.length + 1}, 194px)">
+		<div class="kinds" class:many={plans.length > 1} style:--n={plans.length + 1}>
 			<div class="k now">
 				<span class="kw">{WORD[kind]}</span>
 				<span class="kn">NOW</span>
@@ -87,28 +113,47 @@
 					onclick={() => (picked = picked === p.to ? null : p.to)}
 				>
 					<span class="kw">{WORD[p.to]}</span>
-					<span class="kn">{p.refused ?? ABOUT[p.to]}</span>
+					<span class="kn">{p.refused ?? about(p.to)}</span>
 				</button>
 			{/each}
 		</div>
 
-		{#if plan?.refused}
+		{#if plan?.why?.why === 'grouped'}
+			<p class="why">
+				EACH SEASON HAS ITS OWN FILES AND ITS OWN LINK TO GO BACK TO. TAKE THEM APART WITH UNGROUP,
+				CHANGE EACH ONE, AND GROUP THEM AGAIN.
+			</p>
+		{:else if plan?.why?.why === 'folders'}
+			<p class="why">
+				ONE OF ITS SEASONS CAME FROM ANOTHER SOURCE AND KEEPS ITS FILES APART, SO THERE IS NO ONE
+				FOLDER TO MOVE.
+			</p>
+		{:else if plan?.refused}
 			<p class="why">
 				A MOVIE IS A SERIES WITH ONE ENTRY. TO KEEP ONE EPISODE AS A FILM, ADD IT FROM THE SOURCE AS
 				ITS OWN SERIES.
 			</p>
 		{:else if plan}
-			{#if plan.busy}
+			{#if !plan.here}
 				<p class="why">
-					THE FILE IS {plan.busy}.<br />IT CAN MOVE ONCE IT IS ON THIS COMPUTER, OR AFTER CANCEL.
+					NOT YET IN {editionHere() === 'local'
+						? 'THE PHONE APP’S OWN LIBRARY'
+						: 'A BROWSER’S LIBRARY'} · A KIND THAT MOVES FILES CHANGES IN TSUNDOKU ON A COMPUTER
+				</p>
+			{:else if plan.busy}
+				<p class="why">
+					{plan.files.length > 1 ? 'A' : 'THE'} FILE IS {plan.busy}.<br />IT CAN MOVE ONCE IT IS ON
+					THIS COMPUTER, OR AFTER CANCEL.
 				</p>
 			{/if}
 			<div class="lab">
-				<span>02 — THE FILE MOVES</span><span>{filesWord(plan.files.length)}</span>
+				<span>02 — THE {plan.files.length === 1 ? 'FILE MOVES' : 'FILES MOVE'}</span><span
+					>{filesWord(plan.files.length)}</span
+				>
 			</div>
 			{#if plan.files.length}
 				<div class="paths">
-					{#each plan.files as f, i (f.from.name)}
+					{#each plan.files.slice(0, shown(plan.files.length)) as f, i (i)}
 						<div class="pr" class:first={i === 0}>
 							<span class="pl">FROM</span>
 							<span class="pv"><span>{f.from.name}</span><span class="mu">{f.from.dir}</span></span>
@@ -125,7 +170,14 @@
 				</p>
 			{/if}
 			<div class="lab"><span>03 — WHAT CHANGES</span></div>
-			<p class="words">{plan.changes.join(' · ')}</p>
+			<p class="words">
+				{[
+					...plan.changes,
+					...(plan.files.length > shown(plan.files.length)
+						? [`${plan.files.length - shown(plan.files.length)} MORE FILES MOVE THE SAME WAY`]
+						: [])
+				].join(' · ')}
+			</p>
 			<div class="lab"><span>04 — WHAT STAYS</span></div>
 			<p class="words">{plan.stays.join(' · ')}</p>
 		{/if}
@@ -133,7 +185,7 @@
 	{#if button}
 		<form
 			method="POST"
-			action="?/switchKind"
+			{action}
 			class="foot"
 			use:enhance={() => {
 				busy = true;
@@ -211,11 +263,18 @@
 	.kinds {
 		display: grid;
 		/* The kinds' own width, 194px each, never the sheet's. */
+		grid-template-columns: repeat(var(--n), 194px);
 		width: max-content;
 		margin: 0 24px;
 		border: 1px solid var(--line-1);
 	}
+	/* Three don't fit at that width: they share the sheet's. */
+	.kinds.many {
+		grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+		width: auto;
+	}
 	.k {
+		text-align: center;
 		display: flex;
 		flex-direction: column;
 		align-items: center;

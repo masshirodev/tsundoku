@@ -34,6 +34,11 @@ the review it ends in: `foldEditions` folds one `edition_of IS NULL` entry, so
 a folded edition beside the book is fine and an extra or a set-aside duplicate
 is refused up front ([`FILTERS.md`](FILTERS.md), FORM).
 
+A manga or a manhwa of one chapter can be made a doujin on its edit page, and a
+singleton a manga, since one entry is the same thing either way; a series of books
+can't, and neither can a series of chapters ([`KINDS.md`](KINDS.md), "What may
+become what").
+
 A book with an extra or a duplicate beside it is still one book, and GROUP
 refuses to bind it (`"…" holds an extra or a duplicate beside its book, which
 grouping can't carry`): it moves the book alone, and the emptied singleton's

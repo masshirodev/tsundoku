@@ -238,6 +238,7 @@ describe.each(['manga', 'novel', 'anime'] as const)('a %s, through every path', 
 	let unset = 0;
 	let total = 0;
 	let names: string[] = [];
+	const comic = family === 'manga';
 	/** The set one shows what was typed, the other what the source says now, and neither has a twin. */
 	const holds = () => {
 		expect(shown(facts(set))).toEqual(MINE);
@@ -245,6 +246,11 @@ describe.each(['manga', 'novel', 'anime'] as const)('a %s, through every path', 
 		expect(facts(set).source).toEqual(words(mine));
 		expect(shown(facts(unset))).toEqual(words(theirs));
 		expect(facts(unset).set).toEqual({ title: null, names: null, description: null, status: null });
+		// Its kind too, where a save can change one: nothing that reads the source sets it back.
+		expect(facts(set).kind).toMatchObject(
+			comic ? { is: 'manhwa', source: 'manga' } : { set: null }
+		);
+		expect(facts(unset).kind).toMatchObject({ set: null });
 		expect(count()).toBe(total);
 	};
 	const speak = (round: string, status: number) => {
@@ -257,6 +263,7 @@ describe.each(['manga', 'novel', 'anime'] as const)('a %s, through every path', 
 		unset = await add(family, theirs, `Another Title ${family}`);
 		total = count();
 		edit(set, MINE, [['Added Name'], []]);
+		if (comic) saveSeries(set, { kind: { was: 'manga', to: 'manhwa' } }, false, later());
 		names = [`The First Title ${family}`, 'Added Name'];
 	});
 
@@ -405,9 +412,11 @@ describe('a backup of another app', () => {
 
 	it('never writes over what is set here', async () => {
 		edit(id, MINE);
+		saveSeries(id, { kind: { was: 'manga', to: 'manhwa' } }, false, later());
 		put('03', manga('A Third Title', 'Third words.', 5));
 		await scan();
 		expect(shown(facts(id))).toEqual(MINE);
+		expect(facts(id).kind).toMatchObject({ is: 'manhwa', source: 'manga' });
 		expect(facts(id).source).toEqual({
 			title: 'A Third Title',
 			description: 'Third words.',
@@ -1003,6 +1012,8 @@ describe('a show made of seasons', () => {
 		const a = await add('anime', '/anime/held-1', 'Held Season 1', 1);
 		const b = await add('anime', '/anime/held-2', 'Held Season 2', 1);
 		edit(b, MINE, [['Extra'], []]);
+		// Its kind was set here too: a switch before the two were grouped.
+		db.prepare(`UPDATE series SET kind_set_at = 5, source_kind = 'show' WHERE id = ?`).run(b);
 		const mine = facts(b);
 		mergeSeasons({ seriesIds: [a, b], name: 'Held', now: later() });
 		const blank = { title: null, description: null, status: null };
@@ -1015,7 +1026,8 @@ describe('a show made of seasons', () => {
 			source: blank,
 			seen: blank,
 			old: [],
-			removed: []
+			removed: [],
+			kind: { is: 'anime', set: null, source: null }
 		});
 		ungroupSeasons(a, later());
 		expect(facts(b)).toEqual(mine);

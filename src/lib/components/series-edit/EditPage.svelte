@@ -3,7 +3,7 @@
 	import { beforeNavigate, goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import type { BeforeNavigate, SubmitFunction } from '@sveltejs/kit';
+	import type { ActionResult, BeforeNavigate, SubmitFunction } from '@sveltejs/kit';
 	import { onMount, tick, untrack } from 'svelte';
 	import { backLink, entryBehind } from '$lib/back';
 	import Band from '$lib/components/chrome/Band.svelte';
@@ -29,6 +29,7 @@
 		type CoverOf
 	} from '$lib/library/cover-pick';
 	import { clock } from '$lib/library/tracking';
+	import { changesWithSave, type Kind } from '$lib/library/kinds';
 	import {
 		CELL_STATUS,
 		CELLS,
@@ -45,6 +46,7 @@
 		statusCell,
 		type Conflict,
 		type Fact,
+		type KindChanged,
 		type Refusal,
 		type SeriesFacts,
 		type SeriesUndo,
@@ -56,12 +58,14 @@
 	import { editionHere } from '$lib/web/room';
 	import { refreshUnlessLeaving } from '$lib/refresh';
 	import { noChange, SERVER_OUT } from '$lib/web/words';
+	import KindSheet from '../../../routes/series/[id]/KindSheet.svelte';
 	import type { EditView } from '../../../routes/series/[id]/edit/view.server';
 	import type { WorkEditView } from '../../../routes/work/[id]/edit/view.server';
 	import { keepDraft } from './draft';
 	import { holdEdit, holdWork, type HeldEdit } from './held.svelte';
 	import CoverPicker, { type CoverPick, type WayCell } from './CoverPicker.svelte';
 	import CoverTile from './CoverTile.svelte';
+	import KindGroup from './KindGroup.svelte';
 	import LeaveSheet from './LeaveSheet.svelte';
 	import Whose from './Whose.svelte';
 	import {
@@ -69,6 +73,7 @@
 		cellWord,
 		coverWords,
 		day,
+		directionWord,
 		factList,
 		factWord,
 		partWord,
@@ -77,7 +82,7 @@
 	} from './words';
 
 	/**
-	 * One series' title, other names, cover, synopsis and status, saved as a whole
+	 * One series' title, other names, cover, kind, synopsis and status, saved as a whole
 	 * (doc/SERIES.md, "The edit page"), or a Work's name, other names and cover
 	 * (doc/WORKS.md, "Its names and its cover").
 	 *
@@ -160,6 +165,10 @@
 	function closePicker() {
 		picking = false;
 	}
+	function closeOver() {
+		closePicker();
+		planning = false;
+	}
 	/** Which tile changes, under the picker's head. */
 	const changing = $derived(
 		isWork
@@ -212,6 +221,54 @@
 	const coverWhat = (of: CoverOf) =>
 		of === null ? m.edit_fact_cover() : m.cover_fact_part({ part: partName(of) });
 
+	// ---- the kind ----------------------------------------------------------------------
+
+	/**
+	 * The kind picked and not saved, with what it was then. Nothing is typed in
+	 * this group, so the rest of it is the load's own, kept up to date.
+	 */
+	let kindPick = $state.raw<KindChanged | null>(null);
+	const kinds = $derived(view.work ? null : view.kind);
+	const kindNow = $derived(view.series.kind);
+	/** Null once the series is that kind, whoever made it so. */
+	const kindPicked = $derived(kindPick && kindPick.to !== kindNow ? kindPick : null);
+	const kindSet = $derived(view.facts.kind ?? null);
+	let kindRefused = $state(false);
+	function pickKind(to: Kind) {
+		kindRefused = false;
+		kindPick = to === kindNow || kindPicked?.to === to ? null : { was: kindNow, to };
+	}
+	/** The kind it came with, where the one it has was set here. */
+	const kindCame = $derived(kindSet?.set != null ? kindSet.source : null);
+	const reads = (k: Kind) => kinds?.offers.find((o) => o.kind === k)?.reads;
+
+	// One that moves files is changed by the plan's own button, at once: it is no part of
+	// SAVE, and everything typed here stays as it is (doc/FILMS-SHOWS.md).
+	let planning = $state(false);
+	let planFor = $state<Kind | null>(null);
+	const plans = $derived(kinds?.offers.flatMap((o) => (o.plan ? [o.plan] : [])) ?? []);
+	let switched = $state.raw<{ done: string; where: string; undo: boolean } | null>(null);
+	function openPlan(to: Kind) {
+		planFor = to;
+		planning = true;
+	}
+	async function planned(result: ActionResult) {
+		planning = false;
+		const done = (result.type === 'success' ? result.data?.kindSwitched : undefined) as
+			{ done: string; where: string } | undefined;
+		switched = done ? { ...done, undo: true } : notSwitched(result);
+		await refreshUnlessLeaving();
+	}
+	/** Why nothing moved, in the server's words. */
+	const notSwitched = (result: ActionResult) => ({
+		done: m.edit_kind_not_switched(),
+		where: String(
+			(result.type === 'failure' && result.data?.message) || noChange(editionHere())
+		).toUpperCase(),
+		undo: false
+	});
+	const seriesAction = (name: string) => `${resolve('/series/[id]', { id: String(id) })}?/${name}`;
+
 	const opened = $derived(openedFacts(base));
 	const typed = $derived({
 		title,
@@ -224,7 +281,8 @@
 			of,
 			was: coverSign(coverNow(of).choice),
 			to: pick.to
-		}))
+		})),
+		kind: kindPicked ?? undefined
 	});
 	const edit = $derived(editOf(opened, typed));
 	const changed = $derived(factsIn(edit));
@@ -252,10 +310,12 @@
 	const isSet = (f: Fact) =>
 		f === 'cover'
 			? isChosen(covers.series.choice)
-			: // A Work's name is always the reader's: said only once it was changed here.
-				isWork && f === 'title'
-				? !!base.set.title
-				: base.set[f] !== null;
+			: f === 'kind'
+				? kindSet?.set != null
+				: // A Work's name is always the reader's: said only once it was changed here.
+					isWork && f === 'title'
+					? !!base.set.title
+					: base.set[f] !== null;
 	const whose = (f: Fact) => ({
 		edited: changed.includes(f),
 		set: isSet(f),
@@ -334,9 +394,10 @@
 	let leaving = false;
 
 	beforeNavigate((nav) => {
-		if (picking && changed.length === 0 && nav.type === 'popstate' && !nav.willUnload && !leaving) {
+		const over = picking || planning;
+		if (over && changed.length === 0 && nav.type === 'popstate' && !nav.willUnload && !leaving) {
 			nav.cancel();
-			closePicker();
+			closeOver();
 			return;
 		}
 		if (leaving || changed.length === 0) {
@@ -345,10 +406,10 @@
 		}
 		// A place on this page.
 		if (nav.to && !nav.willUnload && nav.to.url.pathname === nav.from?.url.pathname) return;
-		// Back while the picker is up closes it, and drops its pick alone.
-		if (picking && nav.type === 'popstate') {
+		// Back while the picker or the plan is up closes it, and drops its pick alone.
+		if (over && nav.type === 'popstate') {
 			nav.cancel();
-			closePicker();
+			closeOver();
 			return;
 		}
 		nav.cancel();
@@ -440,7 +501,8 @@
 										)
 										.join(' · ')
 								}
-							: null
+							: null,
+						direction: directionChanged(answer.undo)
 					});
 				keepDraft(null);
 				// A link hovered or touched before the save (← asking whether to leave) has its screen
@@ -457,10 +519,22 @@
 				await tick();
 				conflictBox?.querySelector('button')?.focus();
 			} else if (answer?.kind === 'gone' || answer?.kind === 'stale') failed = answer.kind;
-			else if (answer?.kind === 'refused') failed = 'stale';
+			else if (answer?.kind === 'refused' && answer.refusals.every((r) => r.fact === 'kind')) {
+				// A chapter came since the page opened. The pick goes, the rest stays typed, and the
+				// group says why once it has read the series again.
+				kindPick = null;
+				kindRefused = true;
+				await refreshUnlessLeaving();
+			} else if (answer?.kind === 'refused') failed = 'stale';
 			else failed = 'unanswered';
 		};
 	};
+
+	/** How it read before and reads now, where the kind that was saved reads another way. */
+	function directionChanged({ kind }: SeriesUndo) {
+		const [now, was] = [kind && reads(kind.now.is), kind && reads(kind.was.is)];
+		return now && was && now !== was ? { now: directionWord(now), was: directionWord(was) } : null;
+	}
 
 	/** One choice of a conflict: the other device's value, or the one typed here, over it. */
 	function settle(c: Conflict, theirs: boolean) {
@@ -472,6 +546,9 @@
 			covers = { ...covers, [coverKey(of)]: { choice: there, label: '' } };
 			if (theirs) setPick(of, null);
 			// The tile in group 00 and here is drawn from the new one.
+			void refreshUnlessLeaving();
+		} else if (f === 'kind') {
+			kindPick = theirs ? null : { was: c.theirs as Kind, to: c.yours as Kind };
 			void refreshUnlessLeaving();
 		} else if (f === 'names') {
 			const gone = base.names.filter((n) => !names.includes(n));
@@ -517,7 +594,9 @@
 			? coverWords(v === 'theirs' ? c.cover.theirs : c.cover.yours)
 			: c.fact === 'status'
 				? statusWord(v)
-				: v.trim() || m.edit_empty();
+				: c.fact === 'kind'
+					? kindLabel(v as Kind)
+					: v.trim() || m.edit_empty();
 	const conflictName = (c: Conflict) => (c.cover ? coverWhat(c.cover.of) : word(c.fact));
 
 	const waits = $derived(
@@ -618,6 +697,28 @@
 		{/snippet}
 	</TopBar>
 
+	<!-- The kind's own move, done or not: apart from SAVE, and from what is typed. -->
+	<div aria-live="polite">
+		{#if switched}
+			<Band title={switched.done} detail={switched.where} ondismiss={() => (switched = null)}>
+				{#snippet action()}
+					{#if switched?.undo}
+						<form
+							method="POST"
+							action={seriesAction('undoKindSwitch')}
+							use:enhance={() =>
+								async ({ result }) => {
+									switched = result.type === 'success' ? null : notSwitched(result);
+									await refreshUnlessLeaving();
+								}}
+						>
+							<button type="submit">{m.edit_undo()}</button>
+						</form>
+					{/if}
+				{/snippet}
+			</Band>
+		{/if}
+	</div>
 	<div bind:this={conflictBox} aria-live="polite">
 		{#if failed === 'gone'}
 			<Band title={isWork ? m.work_gone() : m.edit_gone()} detail={m.edit_gone_detail()} wrap>
@@ -689,6 +790,7 @@
 			/>{/each}
 		{#if edit.status}<input type="hidden" name="status" value={status} />{/if}
 		{#if edit.cover}<input type="hidden" name="cover" value={JSON.stringify(edit.cover)} />{/if}
+		{#if edit.kind}<input type="hidden" name="kind" value={JSON.stringify(edit.kind)} />{/if}
 
 		<aside>
 			<SectionLabel index={0} text={m.edit_tile()} top={18} />
@@ -748,15 +850,10 @@
 								<span class="meta">{num(names.length)}</span>
 							{:else if f === 'cover' && !whose(f).edited && !whose(f).set}
 								<span class="meta">{m.edit_cover_auto()}</span>
+							{:else if f === 'kind' && !whose(f).edited && !whose(f).set}
+								<span class="meta">{kindWord}</span>
 							{:else}<Whose {...whose(f)} />{/if}
 						</a>
-						{#if f === 'cover' && !isWork}
-							<a class="row low" href="#edit-kind">
-								<span class="meta ink">{m.edit_fact_kind()}</span><span class="meta"
-									>{kindWord}</span
-								>
-							</a>
-						{/if}
 					{/each}
 				</div>
 				{#if source}<p class="small note inset">{m.edit_whose_note()}</p>{/if}
@@ -994,16 +1091,48 @@
 
 			{#if !view.work}
 				<section id="edit-kind">
-					<SectionLabel index={4} text={m.edit_fact_kind()} />
+					<SectionLabel index={4} text={m.edit_fact_kind()}>
+						{#snippet right()}
+							{#if kindPicked}<span class="edited"
+									>{m.edit_edited()}<span class="long"
+										>&nbsp;· {m.edit_kind_was({ kind: kindWord })}</span
+									></span
+								>
+							{:else}<Whose {...whose('kind')} />{/if}
+						{/snippet}
+					</SectionLabel>
 					<div class="blk inset">
-						<div class="row">
-							<div class="kind">
-								<span>{kindWord}</span><span class="tiny">{m.edit_kind_now()}</span>
+						<KindGroup
+							kind={view.kind}
+							now={kindNow}
+							picked={kindPicked?.to ?? null}
+							{live}
+							onpick={pickKind}
+							onplan={openPlan}
+						/>
+						{#if kindCame && kindPicked?.to !== kindCame}
+							<div class="row src" data-source-row="kind">
+								<div class="lab wide">{m.edit_source()}</div>
+								<div class="val">
+									<span class="meta">{m.edit_kind_came({ kind: kindLabel(kindCame) })}</span>
+								</div>
+								{#if kinds?.offers.some((o) => o.kind === kindCame && o.refused === null)}
+									<div class="offers">
+										<button
+											type="button"
+											disabled={!live}
+											onclick={() =>
+												changesWithSave(kindNow, kindCame)
+													? pickKind(kindCame)
+													: openPlan(kindCame)}>{m.edit_use_source()}</button
+										>
+									</div>
+								{/if}
 							</div>
-							<div class="val">
-								{#if view.kindChanges}<span class="meta">{m.edit_kind_there()}</span>{/if}
-							</div>
-						</div>
+						{/if}
+						{#if kindRefused || problem('kind')}<div class="row low" aria-live="polite">
+								<div class="val"><span class="err">✕ {m.edit_kind_refused()}</span></div>
+							</div>{/if}
 					</div>
 				</section>
 
@@ -1158,6 +1287,20 @@
 			onclose={closePicker}
 		/>
 	{/key}
+{/if}
+
+{#if plans.length > 0}
+	<KindSheet
+		open={planning}
+		title={view.series.title}
+		source={view.source ?? ''}
+		kind={kindNow}
+		{plans}
+		pick={planFor}
+		action={seriesAction('switchKind')}
+		onclose={() => (planning = false)}
+		ondone={planned}
+	/>
 {/if}
 
 <LeaveSheet
@@ -1500,20 +1643,6 @@
 	.seg button.on {
 		background: var(--surface-inverse);
 		color: var(--text-inverse);
-	}
-	.kind {
-		flex-shrink: 0;
-		min-width: 108px;
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		justify-content: center;
-		gap: 3px;
-		padding: 6px 12px;
-		border-right: var(--hairline);
-		font: var(--type-control);
-		letter-spacing: 0.04em;
-		box-shadow: inset 0 -3px 0 var(--accent);
 	}
 	.two {
 		grid-template-columns: repeat(2, minmax(0, 1fr)) !important;

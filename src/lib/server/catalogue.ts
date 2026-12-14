@@ -1308,6 +1308,8 @@ export async function searchSeries(
 		`INSERT INTO link_searches (series_id, query, searched_at, found) VALUES (?, ?, ?, ?)
 		ON CONFLICT (series_id) DO UPDATE SET query = excluded.query, searched_at = excluded.searched_at, found = excluded.found`
 	);
+	// One whose kind was changed here is the reader's to link, whoever searched (kind-switch.ts).
+	const readerLinks = db.prepare(`SELECT link_asks AS asks FROM series WHERE id = ?`);
 	const clear = db.prepare(`DELETE FROM link_candidates WHERE series_id = ?`);
 	const offer = db.prepare(
 		`INSERT OR REPLACE INTO link_candidates (series_id, anilist_id, rank, data) VALUES (?, ?, ?, ?)`
@@ -1332,7 +1334,8 @@ export async function searchSeries(
 						])
 					]
 				: matchTitles(titlesOfRow(r), r.query);
-		const sure = crossed.has(i) ? null : sureMatch(titles, r.kind, hits);
+		const asks = readerLinks.get(r.id) as { asks: number } | undefined;
+		const sure = crossed.has(i) || asks?.asks ? null : sureMatch(titles, r.kind, hits);
 		db.transaction(() => {
 			if (isAnime(r.kind) && at !== undefined) {
 				// An anime's search is its season's, and stored once: the
@@ -2241,12 +2244,13 @@ export function undoSearch(
  * has neither) -- each under its titles, cleaned and normalised as a sure
  * match compares them (doc/TRACKING.md). The season an anime's entry lands on
  * is `linkSeasonFromList`'s to decide, and it never replaces a settled one.
+ * Never one whose kind was changed here (`link_asks`): that is the reader's to link.
  */
 export function linkableByTitle(): Map<string, { id: number; kind: Kind }[]> {
 	const rows = getDb()
 		.prepare(
 			`SELECT s.id, s.title, s.alt_titles, s.source_title, s.kind FROM series s JOIN roots r ON r.id = s.root_id
-			WHERE ${LINKABLE} AND ${VISIBLE_SQL}
+			WHERE ${LINKABLE} AND ${VISIBLE_SQL} AND s.link_asks = 0
 				AND ${NEEDS_LOOK}`
 		)
 		.all() as {
