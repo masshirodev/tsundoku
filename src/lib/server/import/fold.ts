@@ -5,6 +5,8 @@ import { folderTitleMatches, sourceDirMatches } from '../../import/mihon-plan.ts
 import type { PlannedEntry, PlannedSeries } from '../../import/plan.ts';
 import { HIDDEN_SQL } from '../visibility.ts';
 import { setHiddenWhole } from '../works.ts';
+import { namesOf } from '../engine/device.ts';
+import { carryFacts, movedSource } from '../series-edit.ts';
 
 /**
  * A Mihon download imports keyed by its folder (`mihon-dir:`) until a backup
@@ -67,6 +69,8 @@ function takeKey(db: Database.Database, s: PlannedSeries, id: number): void {
 			direction = COALESCE(direction, ?)
 		WHERE id = ?`
 	).run(s.originKey, s.sourceUrl, s.direction, id);
+	// The folder's words were the folder's: the source's own are still to come.
+	movedSource(id, 0, db, false);
 }
 
 const FOLDER_KEY = 'mihon-dir:';
@@ -112,6 +116,8 @@ type KeyedRow = {
 	id: number;
 	origin_key: string;
 	title: string;
+	alt_titles: string;
+	source_title: string | null;
 	path: string;
 	in_library: number;
 	pruned_at: number | null;
@@ -191,18 +197,22 @@ export function adoptNamed(
 		`SELECT 1 FROM series_tags st JOIN tags t ON t.id = st.tag_id
 		WHERE st.series_id = ? AND t.namespace = 'source'`
 	);
-	const candidates = rowsIn(db, rootId, 'mihon:%').filter(
-		(row) =>
+	const candidates = rowsIn(db, rootId, 'mihon:%').filter((row) => {
+		// A series renamed here, or by its source, still answers to the title its folder was named after.
+		const names = namesOf(row.title, row.alt_titles, row.source_title);
+		const exact = names.includes(folder.title);
+		return (
 			// The folder is this source's, and the title's under either name.
-			(row.title === folder.title || folderTitleMatches(parts.dir, row.title)) &&
+			(exact || names.some((n) => folderTitleMatches(parts.dir, n))) &&
 			(!!sourceTag.get(row.id, folder.source) ||
 				// Untagged, from a backup that named no source: a series
 				// tagged with another source is still not this folder's.
 				(!anySourceTag.get(row.id) &&
-					unnamedSourceIs(db, row.origin_key, parts.sourceDir, row.title === folder.title, () =>
+					unnamedSourceIs(db, row.origin_key, parts.sourceDir, exact, () =>
 						addressMatches(db, row.id, s.entries)
 					)))
-	);
+		);
+	});
 	const best = bestOf(db, s, candidates);
 	// No entry in common: not the same manga, whatever the names say.
 	if (!best || best.matches.size === 0) return null;
@@ -273,23 +283,26 @@ function addressMatches(db: Database.Database, seriesId: number, planned: Planne
 }
 
 /**
- * The one thing a fold cannot keep from both sides: title, kind and direction,
+ * The one thing a fold cannot keep from both sides: kind and direction,
  * a novel's page direction (`text_direction`) with them, though that one
  * only when the folder's series chose one: NULL is 'never chosen', and
  * has nothing to carry over a survivor's R→L.
  * The folder's series wins them when the user renamed it, which is the state
  * that made the backup's row a second one -- it no longer answers to its
- * folder's name, so `adoptFolder` could not have found it by name either, and
- * the survivor would otherwise be the import's name over the user's. A
+ * folder's name, so `adoptFolder` could not have found it by name either. The
+ * title itself, and whatever else the reader set on it, `foldSeries` carries
+ * (`carryFacts`), with the marks that say it was set here. A
  * folder's series still named as its folder carries no edit, and the survivor
  * keeps its own (doc/IMPORT-MIHON.md, "Before the backup knows it").
  */
 function carryEdit(db: Database.Database, from: number, into: number, dir: string): void {
-	const own = db.prepare(`SELECT title FROM series WHERE id = ?`).get(from) as { title: string };
-	if (folderTitleMatches(dir, own.title)) return;
+	const own = db.prepare(`SELECT title, title_set_at FROM series WHERE id = ?`).get(from) as {
+		title: string;
+		title_set_at: number | null;
+	};
+	if (own.title_set_at === null && folderTitleMatches(dir, own.title)) return;
 	db.prepare(
 		`UPDATE series SET
-			title = (SELECT title FROM series WHERE id = @from),
 			kind = (SELECT kind FROM series WHERE id = @from),
 			direction = (SELECT direction FROM series WHERE id = @from),
 			text_direction = COALESCE((SELECT text_direction FROM series WHERE id = @from), text_direction)
@@ -300,7 +313,7 @@ function carryEdit(db: Database.Database, from: number, into: number, dir: strin
 function rowsIn(db: Database.Database, rootId: number, family: string): KeyedRow[] {
 	return db
 		.prepare(
-			`SELECT id, origin_key, title, path, in_library, pruned_at FROM series
+			`SELECT id, origin_key, title, alt_titles, source_title, path, in_library, pruned_at FROM series
 			WHERE root_id = ? AND origin_key LIKE ?`
 		)
 		.all(rootId, family) as KeyedRow[];
@@ -629,6 +642,7 @@ export function foldSeries(db: Database.Database, from: number, into: number): D
 			text_direction = COALESCE(text_direction, (SELECT text_direction FROM series WHERE id = @from))
 		WHERE id = @into`
 	).run({ from, into });
+	carryFacts(db, from, into);
 	db.prepare(`DELETE FROM series WHERE id = ?`).run(from);
 	// A hidden series stays hidden, and a Work is hidden or shown whole
 	// (doc/WORKS.md, "The one rule"): so when either side was hidden, `into`

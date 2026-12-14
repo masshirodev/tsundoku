@@ -768,24 +768,34 @@ export async function addNewChapters(
 	now = Date.now(),
 	d: Database.Database = db()
 ): Promise<{ arrived: Arrived[]; read: Set<string> } | null> {
-	const s = d
-		.prepare(`SELECT id, root_id, title, alt_titles, origin_key FROM series WHERE id = ?`)
-		.get(seriesId) as
-		| { id: number; root_id: number; title: string; alt_titles: string; origin_key: string | null }
-		| undefined;
+	type Row = {
+		id: number;
+		root_id: number;
+		title: string;
+		alt_titles: string;
+		source_title: string | null;
+		origin_key: string | null;
+	};
+	const row = d.prepare(
+		`SELECT id, root_id, title, alt_titles, source_title, origin_key FROM series WHERE id = ?`
+	);
+	let s = row.get(seriesId) as Row | undefined;
 	const key = parseKey(s?.origin_key ?? null);
 	if (!s || !key || !extensionFor(key.sourceId)) return null;
 	const fresh: EngineChapter[] = await resolveSeries(seriesId, { db: d, now: () => now }, true);
 	if (fresh.length === 0) return null;
+	// The ask may have brought its new title, which its chapters are named after; the old one is a name still.
+	s = (row.get(seriesId) as Row | undefined) ?? s;
 	// Read under every name the series has had: one new chapter named
 	// "Squad 100 4" by a series renamed from Squad 100 was chapter 100.
 	const numbers = numbersUnderNames(
-		namesOf(s.title, s.alt_titles),
+		namesOf(s.title, s.alt_titles, s.source_title),
 		fresh.map((c) => ({ name: c.name, number: c.chapter_number }))
 	);
 	const manga: MihonManga = {
 		...asMihon({
 			id: '',
+			// No words of the source's: those are kept by the ask above (`resolveSeries`).
 			title: s.title,
 			description: '',
 			author: '',

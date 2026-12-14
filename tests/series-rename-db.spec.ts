@@ -34,6 +34,7 @@ const { sampleEpub } = await import('$lib/server/pages/sample-epub');
 const { ASURA, WEEB, backup, cbz, comicInfo, writeMihonFolder } =
 	await import('./helpers/mihon-fixture');
 const { search } = await import('$lib/server/library');
+const { renameFacts } = await import('../src/routes/series/[id]/posted-facts');
 const { libraryIndex } = await import('$lib/server/library-sources');
 const { resolveSeries } = await import('$lib/server/engine/worker');
 
@@ -287,16 +288,21 @@ describe('UNDO', () => {
 		expect(row(lantern).title).toBe('Second');
 	});
 
-	it('refuses a blank name, and writes alternative titles only as a list of strings', () => {
+	it('refuses posted facts that name nothing, or other names that are not a list of names', () => {
+		const before = row(lantern);
 		const facts = renameSeries(lantern, 'Posted Back');
-		expect(() => undoRenameSeries({ ...facts, title: '   ' })).toThrow('A SERIES NEEDS A NAME');
-		expect(row(lantern).title).toBe('Posted Back');
-		undoRenameSeries({ ...facts, title: 'Second', altTitles: 'not json' });
-		expect(row(lantern).title).toBe('Second');
-		expect(JSON.parse(row(lantern).alt_titles)).toEqual([]);
-		const again = renameSeries(lantern, 'Posted Twice');
-		undoRenameSeries({ ...again, altTitles: JSON.stringify(['Kept', 7, null]) });
-		expect(JSON.parse(row(lantern).alt_titles)).toEqual(['Kept']);
+		const after = row(lantern);
+		const posted = (change: (u: Record<string, Record<string, unknown>>) => void) => {
+			const copy = JSON.parse(JSON.stringify(facts));
+			change(copy.undo);
+			return renameFacts(copy, lantern);
+		};
+		expect(posted((u) => ((u.told.title as { was: string }).was = '   '))).toBeNull();
+		expect(posted((u) => (u.names.was = 'not json'))).toBeNull();
+		expect(posted((u) => (u.names.was = ['Kept', 7, null]))).toBeNull();
+		expect(row(lantern)).toEqual(after);
+		undoRenameSeries(posted(() => {})!);
+		expect(row(lantern)).toEqual(before);
 	});
 });
 
@@ -431,8 +437,5 @@ describe('a renamed series is still found by the name it had', () => {
 		const facts = renameSeries(lantern, 'Tidy');
 		undoRenameSeries(facts);
 		expect(row(lantern).title).toBe('  Spaced  Name ');
-		expect(() => undoRenameSeries({ ...renameSeries(lantern, 'X'), title: ' \t ' })).toThrow(
-			'A SERIES NEEDS A NAME'
-		);
 	});
 });

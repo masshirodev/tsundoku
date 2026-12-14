@@ -135,7 +135,41 @@ const filesUnder = (dir: string): string[] =>
 				.sort()
 		: [];
 
+/**
+ * A file the version before this one's facts had marks saved: its own code, on a
+ * made-up library of one series renamed twice, one never renamed, and a show
+ * named as it was grouped ('Two Tides', its first season 'Two Tides Season 1').
+ */
+const BEFORE_MARKS = Uint8Array.from(
+	Buffer.from(
+		'iVRTVU4NChoBADfaKAAb+2Z1AQAAAWaNUk1rGzEQvedXiHdKQXZWLq1BtxwKgUJa2r2VHMbW7HroriQkbYIx/u9lxZ' +
+			'Y0JQm+DZqZ9zF6JxRYDLJLlI7Q6EIaqcAaDYoRFpu1gYb4XGgYYDGS49UUocFOigQPi8xDB41Mj+xu5+XtdvPJNNvm' +
+			'c9M056tT5cichDM0ipSBYdEeWH2nyEndUdqFKUHjt3hXSXxP0CDnXkHUoKG0M0qG/YUXGOr6W9fJXmj4AP2yhQeNXK' +
+			'hMGRbB90F8Dw3HeZ8kLlZu1WEBCp2K8/oaGiFJL/4rH2dtcgjeGntTu6tlHG/avOdHTuoHexrZXW7xVUo/Y71N1T4F' +
+			'1YqrbwsNeRn5Qhrycgyj2I29KU9hVWakVZ6/PzPl4Odrn5a6JuTC5TClPbf/a1Q/K5AyOD/8dcS+1BTGkJdsGY2Bdj' +
+			'wn70tcK/OOlX+EcZQcHN9P444TrHm+WCni+4xnQlft1UPaj7oqqLU5X/0B8TCv2W42KPqWQDl6L/kDxlRTVU4tRU5E',
+		'base64'
+	)
+);
+
 describe('a file opened into an empty library', () => {
+	it('opens one saved before whose each fact is was kept, and reads its renames', async () => {
+		await opened(BEFORE_MARKS);
+		const { readFacts } = await import('$lib/server/series-edit');
+		const facts = (title: string) =>
+			readFacts(
+				(getDb().prepare(`SELECT id FROM series WHERE title = ?`).get(title) as { id: number }).id
+			);
+		expect(facts('The Paper Harbour')).toMatchObject({
+			names: ['Paper Harbour (Official)', 'Paper Harbour'],
+			description: 'A harbour of paper.',
+			set: { title: 0, names: null, description: null, status: null },
+			source: { title: 'Paper Harbour (Official)' }
+		});
+		expect(facts('Never Renamed')).toMatchObject({ set: { title: null }, source: { title: null } });
+		expect(facts('Two Tides')).toMatchObject({ set: { title: 0 }, source: { title: null } });
+	});
+
 	it('is the library that was saved, row for row, by every column the file holds', async () => {
 		const bytes = await sampleFile();
 		const id = await opened(bytes);

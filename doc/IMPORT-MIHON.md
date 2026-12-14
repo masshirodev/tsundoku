@@ -298,12 +298,16 @@ names, including a pair that already exists.
   Work takes the folder's membership in its place, and two parts of one Work
   stay in it: neither is a loss.
 
-  **Title, kind and direction** are the one setting a fold cannot keep from
-  both rows. A folder's series that was renamed (its title not the name its
-  folder builds) passes that name to the survivor, with the kind and
-  direction set beside it (a novel's page direction, `text_direction`, too),
-  since the backup's row would otherwise put the import's name over the one
-  chosen by hand. A folder's series still named as its folder carries no edit,
+  **What was set here** goes with it (`carryFacts`, [`SERIES.md`](SERIES.md),
+  "How a fact is kept"): a title, a synopsis or a status set on the folder's
+  series is set on the survivor, unless the survivor's own was set later, and
+  its other names join the survivor's. The survivor's source still says what it
+  said, so USE THE SOURCE'S has it.
+
+  **Kind and direction** are the one setting a fold cannot keep from
+  both rows. A folder's series that was renamed passes the kind and
+  direction set beside its name (a novel's page direction, `text_direction`,
+  too). A folder's series still named as its folder carries no edit,
   and the survivor keeps its own, except that a page direction fills in where
   the survivor has none, as a rating does: R→L set on either row survives the
   fold. The renamed folder passes its page direction only if it chose one:

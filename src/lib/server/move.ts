@@ -12,6 +12,7 @@ import { engineDownSince } from './engine/client.ts';
 import { coverRoute } from './novels/source.ts';
 import { searchSources } from './downloads.ts';
 import { forgetSourceUse } from './library-sources.ts';
+import { movedSource } from './series-edit.ts';
 import {
 	entryOriginSql,
 	heldByOther,
@@ -986,6 +987,8 @@ export function applyMove(
 					target.url,
 					seriesId
 				);
+				// The new source's words are the source's from its next answer on.
+				movedSource(seriesId, now, db);
 				// A season row that named the series' key names where the series went.
 				followSeasons(db, seriesId, oldKey, target.key);
 				rememberKey(db, seriesId, oldKey, oldName, target.key, now);
@@ -1192,6 +1195,7 @@ export function applyMoveBack(
 				target.url,
 				seriesId
 			);
+			movedSource(seriesId, now, db);
 			followSeasons(db, seriesId, leftKey, target.key);
 			rememberKey(db, seriesId, leftKey, leftName, target.key, now);
 			db.prepare(

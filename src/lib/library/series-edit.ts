@@ -1,0 +1,702 @@
+/**
+ * A series' facts, and whose each one is (doc/SERIES.md, "How a fact is
+ * kept"). Pure: what a save, an UNDO, a source's answer or a MOVE makes of
+ * them, from the facts and what was asked. The page and the server both read
+ * the rules here; `server/series-edit.ts` reads and writes the rows.
+ *
+ * What is shown is the value itself. Beside it:
+ * - `set`: when the reader set it here, or null while it is the source's. 0 is
+ *   set at a time nobody kept.
+ * - `source`: what the source says of a fact that is set. Null when nothing is
+ *   known of it beyond what is shown, which is always so for one that isn't.
+ * - `seen`: the source's words the reader's own stand over. The source has
+ *   newer ones when they differ. Null while the source the series has now
+ *   hasn't said them: what `source` holds is then only a name to match by.
+ */
+
+/** What a source says of a series. */
+export const TOLD = ['title', 'description', 'status'] as const;
+export type Told = (typeof TOLD)[number];
+export type Fact = Told | 'names';
+export const FACTS: readonly Fact[] = ['title', 'names', 'description', 'status'];
+
+/** What each fact is called on the page and in its band. */
+export const FACT_WORD: Record<Fact, string> = {
+	title: 'TITLE',
+	names: 'OTHER NAMES',
+	description: 'SYNOPSIS',
+	status: 'STATUS'
+};
+
+/** A title the series had, and when it stopped being one (0: nobody kept it). */
+export type OldName = { name: string; at: number };
+
+export type SeriesFacts = {
+	title: string;
+	names: string[];
+	description: string;
+	status: string;
+	set: Record<Fact, number | null>;
+	source: Record<Told, string | null>;
+	seen: Record<Told, string | null>;
+	/** Which of `names` were its title once. */
+	old: OldName[];
+	/** Names the reader took off the list: nothing but the reader puts one back. */
+	removed: string[];
+};
+
+/** The sizes a library file takes (library-file/tables.ts): a longer one could be saved there and not opened. */
+export const LIMITS = { title: 2_000, names: 500, description: 100_000, status: 200 } as const;
+
+// ---- words ---------------------------------------------------------------------------
+
+/** A NUL ends SQLite's text for half its functions. */
+const NUL = /\0/g;
+
+/** A title or a name as it is kept: its spaces folded. */
+export const foldName = (s: string) => s.replace(NUL, '').trim().replace(/\s+/g, ' ');
+
+/** A synopsis as it is kept: its line breaks, as `\n` whatever a form or a source sends; blank is empty. */
+export function foldText(s: string): string {
+	const t = s.replace(NUL, '').replace(/\r\n?/g, '\n');
+	return t.trim() === '' ? '' : t;
+}
+
+export const CELLS = ['ongoing', 'finished', 'hiatus', 'cancelled'] as const;
+export type StatusCell = (typeof CELLS)[number];
+
+/** The word each cell is stored as: `statusOf`'s own (import/mihon-plan.ts), which every reader of it knows. */
+export const CELL_STATUS: Record<StatusCell, string> = {
+	ongoing: 'ongoing',
+	finished: 'completed',
+	hiatus: 'hiatus',
+	cancelled: 'cancelled'
+};
+
+const STATUS_CELL: Record<string, StatusCell> = {
+	ongoing: 'ongoing',
+	publishing: 'ongoing',
+	releasing: 'ongoing',
+	continuing: 'ongoing',
+	completed: 'finished',
+	complete: 'finished',
+	finished: 'finished',
+	ended: 'finished',
+	'publishing-finished': 'finished',
+	hiatus: 'hiatus',
+	'on-hiatus': 'hiatus',
+	cancelled: 'cancelled',
+	canceled: 'cancelled',
+	dropped: 'cancelled',
+	discontinued: 'cancelled'
+};
+
+/** A stored status, whoever wrote it, as one of the four cells; null for none, and for a word that is none of them (`licensed`). */
+export const statusCell = (status: string): StatusCell | null => {
+	const word = status
+		.trim()
+		.toLowerCase()
+		.replace(/[\s_]+/g, '-');
+	return Object.hasOwn(STATUS_CELL, word) ? STATUS_CELL[word] : null;
+};
+
+/** Whether two values of a fact are the same one, however they are spelled. */
+export function same(fact: Told, a: string, b: string): boolean {
+	if (a === b) return true;
+	if (fact === 'title') return foldName(a) === foldName(b);
+	if (fact === 'description') return foldText(a) === foldText(b);
+	const cell = statusCell(a);
+	return cell !== null && cell === statusCell(b);
+}
+
+// ---- reading the facts ---------------------------------------------------------------
+
+/** What the source says now, whoever's is shown; null when that isn't known. */
+export const sourceWord = (k: SeriesFacts, f: Told): string | null =>
+	k.set[f] === null ? k[f] : k.seen[f] === null ? null : k.source[f];
+
+/** The source's newer words for a fact set here, or null: what USE THEIRS and KEEP THESE are about. */
+export function newerWord(k: SeriesFacts, f: Told): string | null {
+	const says = k.source[f];
+	if (k.set[f] === null || says === null || k.seen[f] === null) return null;
+	return same(f, says, k.seen[f]) || same(f, says, k[f]) ? null : says;
+}
+
+// ---- the small steps -----------------------------------------------------------------
+
+const copy = (k: SeriesFacts): SeriesFacts => ({
+	...k,
+	names: [...k.names],
+	set: { ...k.set },
+	source: { ...k.source },
+	seen: { ...k.seen },
+	old: [...k.old],
+	removed: [...k.removed]
+});
+
+const without = (list: string[], name: string) => list.filter((n) => n !== name);
+
+function dropName(k: SeriesFacts, name: string) {
+	k.names = without(k.names, name);
+	k.old = k.old.filter((o) => o.name !== name);
+}
+
+/**
+ * Another title: the one it had joins the other names, unless the reader took
+ * it off them, and the new one leaves them, since a title is not also another
+ * name. The same whoever renames it.
+ */
+function retitle(k: SeriesFacts, title: string, at: number) {
+	const was = k.title;
+	if (was === title) return;
+	k.title = title;
+	dropName(k, title);
+	if (was.trim() === '' || k.names.includes(was) || k.removed.includes(was)) return;
+	if (k.names.length >= LIMITS.names) return;
+	k.names.push(was);
+	k.old.push({ name: was, at });
+}
+
+function show(k: SeriesFacts, f: Told, value: string, at: number) {
+	if (f === 'title') retitle(k, value, at);
+	else k[f] = value;
+}
+
+/** The fact is the source's again, and shows what it says now. */
+function giveBack(k: SeriesFacts, f: Told, at: number) {
+	show(k, f, k.source[f] ?? k[f], at);
+	k.set[f] = k.source[f] = k.seen[f] = null;
+}
+
+// ---- the source ----------------------------------------------------------------------
+
+/** What a source answered: a blank or a missing one says nothing. */
+export type Words = Partial<Record<Told, string | null>>;
+
+/**
+ * What the source says now (doc/SERIES.md, "Who speaks for the source"). A
+ * fact that isn't set here follows it; of one that is, only the source's side
+ * moves. The first answer after the source changed, or where nobody knew what
+ * it said, is nothing new to offer, and one that says what is shown makes the
+ * fact the source's.
+ */
+export function follow(facts: SeriesFacts, words: Words, at: number): SeriesFacts {
+	const k = copy(facts);
+	for (const f of TOLD) {
+		const raw = words[f];
+		if (typeof raw !== 'string') continue;
+		const says = f === 'description' ? foldText(raw).trim() : raw.replace(NUL, '').trim();
+		if (says === '') continue;
+		if (k.set[f] === null) {
+			if (!same(f, says, k[f]) || f === 'status') show(k, f, says, at);
+		} else if (k.seen[f] === null) {
+			k.source[f] = k.seen[f] = says;
+			if (same(f, says, k[f])) giveBack(k, f, at);
+		} else k.source[f] = says;
+	}
+	return k;
+}
+
+/**
+ * The series has another source from now on (MOVE, MOVE BACK, or a folder's
+ * series a backup names). The title stays as it is shown: until the new source
+ * says the same one it counts as set here. A synopsis and a status that aren't
+ * set here follow the new source when it answers. What the old one said is kept
+ * as a name to match by, and is no longer the source's word.
+ */
+export function leaveSource(facts: SeriesFacts, at: number, keepTitle = true): SeriesFacts {
+	const k = copy(facts);
+	if (keepTitle && k.set.title === null) {
+		k.set.title = at;
+		k.source.title = k.title;
+	}
+	for (const f of TOLD) k.seen[f] = null;
+	return k;
+}
+
+/**
+ * A title the reader gave outside the page (GROUP AS ONE SHOW's): set here, over
+ * what it was called. The other names are left as they are, unless the name it
+ * had is to join them.
+ */
+export function nameHere(
+	facts: SeriesFacts,
+	title: string,
+	at: number,
+	{ oldName = false } = {}
+): SeriesFacts {
+	const k = copy(facts);
+	if (k.title === title) return k;
+	if (k.set.title === null) k.source.title = k.seen.title = k.title;
+	if (oldName) retitle(k, title, at);
+	else k.title = title;
+	k.set.title = at;
+	return k;
+}
+
+/**
+ * A series taken out and found again (a folder, a server): `now` is what it
+ * says of itself today, and what had been set here stands over that again, with
+ * the list of names as it was.
+ */
+export function comeBack(then: SeriesFacts, now: SeriesFacts): SeriesFacts {
+	const k = copy(now);
+	for (const f of TOLD) {
+		if (then.set[f] === null) continue;
+		k.source[f] = now[f];
+		k.seen[f] = then.seen[f];
+		k[f] = then[f];
+		k.set[f] = then.set[f];
+	}
+	k.names = then.names.filter((n) => n !== k.title);
+	k.old = then.old.filter((o) => k.names.includes(o.name));
+	k.removed = [...then.removed];
+	k.set.names = then.set.names;
+	return k;
+}
+
+/**
+ * A show whose first season leaves goes on as the next season's row: what the
+ * show was called, its other names and whatever was set on it are the show's
+ * still, over what the next season's own source says.
+ */
+export function keepName(show: SeriesFacts, next: SeriesFacts, at: number): SeriesFacts {
+	const k = copy(next);
+	for (const f of TOLD) {
+		const set = show.set[f];
+		if (f === 'title' ? show.title === k.title : set === null) continue;
+		if (k.set[f] === null) k.source[f] = k.seen[f] = k[f];
+		k[f] = show[f];
+		k.set[f] = set ?? at;
+	}
+	k.names = [...show.names];
+	k.old = [...show.old];
+	k.removed = [...show.removed];
+	k.set.names = show.set.names;
+	return k;
+}
+
+/**
+ * The facts of a series written before whose was kept, from its title and its
+ * other names. RENAME alone added names, in order, so the first is the title
+ * it came with. `doubt` is a title some other write could have changed with no
+ * name left behind (a merged show's, a folder's carried onto another series):
+ * the reader's, and what the source says isn't known until it answers.
+ */
+export function unmarked(
+	title: string,
+	names: string[],
+	doubt: (came: string) => boolean = () => false
+): Omit<SeriesFacts, 'description' | 'status'> {
+	const came = names.find((n) => n.trim() !== '') ?? title;
+	const unknown = doubt(came);
+	const says = unknown || came === title ? null : came;
+	return {
+		title,
+		names,
+		set: {
+			title: unknown || says !== null ? 0 : null,
+			names: null,
+			description: null,
+			status: null
+		},
+		source: { title: says, description: null, status: null },
+		seen: { title: says, description: null, status: null },
+		old: names.map((name) => ({ name, at: 0 })),
+		removed: []
+	};
+}
+
+/**
+ * Two series found to be one (doc/IMPORT-MIHON.md, "Both exist"): what the
+ * reader set on the one that goes is set on the one that stays, unless that one
+ * was set later. Its names come too, less those either had taken off.
+ */
+export function carry(from: SeriesFacts, into: SeriesFacts): SeriesFacts {
+	const k = copy(into);
+	const mine = [...from.names];
+	for (const f of TOLD) {
+		const at = from.set[f];
+		if (at === null) continue;
+		if ((k.set[f] ?? -1) > at) {
+			if (f === 'title') mine.push(from.title);
+			continue;
+		}
+		if (k.set[f] === null) k.source[f] = k.seen[f] = k[f];
+		show(k, f, from[f], at);
+		k.set[f] = at;
+	}
+	k.removed = [...new Set([...k.removed, ...from.removed])].filter((n) => !k.names.includes(n));
+	for (const name of mine) {
+		if (name === k.title || k.names.includes(name) || k.removed.includes(name)) continue;
+		if (k.names.length >= LIMITS.names) break;
+		k.names.push(name);
+		const old = from.old.find((o) => o.name === name);
+		if (old) k.old.push(old);
+	}
+	if (from.set.names !== null) k.set.names = Math.max(k.set.names ?? 0, from.set.names);
+	return k;
+}
+
+// ---- a save --------------------------------------------------------------------------
+
+/** The value the page opened with, and whose it was. */
+export type Opened = { value: string; set: number | null };
+
+/** One fact's change: the reader's own words, or the source's again. */
+export type Change = { was: Opened } & ({ to: string } | { source: true });
+
+export type NamesChange = {
+	was: { names: string[]; set: number | null };
+	add: string[];
+	remove: string[];
+};
+
+/** What one SAVE asks for: only the facts that changed. */
+export type SeriesEdit = Partial<Record<Told, Change>> & {
+	names?: NamesChange;
+	/** KEEP THESE: the source's words the page showed, which the reader's own now stand over. */
+	keep?: Partial<Record<Told, string>>;
+};
+
+/** What UNDO puts back: each changed fact as it was and as the save left it. */
+export type SeriesUndo = {
+	seriesId: number;
+	/** The save's own moment, which the facts it set carry. */
+	at: number;
+	told: Partial<
+		Record<
+			Told,
+			{
+				was: string;
+				set: number | null;
+				seen: string | null;
+				now: string;
+				/** The save gave it back to the source. */
+				given: boolean;
+			}
+		>
+	>;
+	names: {
+		was: string[];
+		now: string[];
+		old: OldName[];
+		removed: string[];
+		set: number | null;
+		/** What the reader did to the list, when the save was about it and not only about the title. */
+		edited: { added: string[]; taken: string[] } | null;
+	};
+	/** KEEP THESE, by fact: the words before, and the ones kept. */
+	kept: Partial<Record<Told, { was: string; now: string }>>;
+};
+
+/** A fact another device changed since the page opened: both values, when it was set there (null: given back to the source), and nothing was saved. */
+export type Conflict = { fact: Fact; yours: string; theirs: string; at: number | null };
+/** A value that can't be kept, and why. */
+export type Refusal = { fact: Fact; message: string };
+
+export type Saved =
+	| { kind: 'saved'; facts: SeriesFacts; undo: SeriesUndo; changed: Fact[] }
+	/** Nothing was asked for that isn't so already. */
+	| { kind: 'same' }
+	| { kind: 'refused'; refusals: Refusal[] }
+	| { kind: 'conflict'; conflicts: Conflict[] };
+
+const sameList = (a: string[], b: string[]) =>
+	a.length === b.length && a.every((x, i) => x === b[i]);
+const sameSet = (a: string[], b: string[]) =>
+	a.length === b.length && a.every((x) => b.includes(x));
+
+/** A moment no fact already carries, so a save's own can be told from every other. */
+export const stampAfter = (k: SeriesFacts, now: number) =>
+	Math.max(now, ...FACTS.map((f) => (k.set[f] ?? -1) + 1));
+
+function refusalsOf(k: SeriesFacts, edit: SeriesEdit): Refusal[] {
+	const out: Refusal[] = [];
+	const t = edit.title;
+	if (t && 'to' in t) {
+		if (foldName(t.to) === '') out.push({ fact: 'title', message: 'A SERIES NEEDS A NAME' });
+		else if (foldName(t.to).length > LIMITS.title)
+			out.push({
+				fact: 'title',
+				message: `A TITLE HOLDS ${LIMITS.title.toLocaleString('en-US')} CHARACTERS`
+			});
+	}
+	if (edit.names) {
+		if (edit.names.add.some((n) => foldName(n).length > LIMITS.title))
+			out.push({
+				fact: 'names',
+				message: `A NAME HOLDS ${LIMITS.title.toLocaleString('en-US')} CHARACTERS`
+			});
+		const left = k.names.filter((n) => !edit.names!.remove.includes(n));
+		const more = edit.names.add.map(foldName).filter((n) => n !== '' && !left.includes(n));
+		if (more.length > 0 && left.length + more.length > LIMITS.names)
+			out.push({ fact: 'names', message: `${LIMITS.names} OTHER NAMES AT MOST` });
+	}
+	const d = edit.description;
+	if (d && 'to' in d && foldText(d.to).length > LIMITS.description)
+		out.push({
+			fact: 'description',
+			message: `A SYNOPSIS HOLDS ${LIMITS.description.toLocaleString('en-US')} CHARACTERS`
+		});
+	const s = edit.status;
+	if (s && 'to' in s && statusCell(s.to) === null)
+		out.push({ fact: 'status', message: 'PICK ONE OF THE FOUR' });
+	return out;
+}
+
+/**
+ * Whether another device set or gave back the fact since the page opened. The
+ * source changing its own words is not one: what was typed is saved, and the
+ * newer words are offered after.
+ */
+function changedElsewhere(k: SeriesFacts, f: Told, was: Opened): boolean {
+	if (same(f, k[f], was.value)) return false;
+	return !(k.set[f] === null && was.set === null);
+}
+
+/** The value a change leaves: what it would show. */
+const wanted = (k: SeriesFacts, f: Told, c: Change): string =>
+	'to' in c
+		? f === 'title'
+			? foldName(c.to)
+			: f === 'description'
+				? foldText(c.to)
+				: CELL_STATUS[statusCell(c.to) ?? 'ongoing']
+		: (sourceWord(k, f) ?? k[f]);
+
+/**
+ * One SAVE: every change or none of them. Refused when a value can't be kept,
+ * and, naming only the facts it is about, when another device changed one of
+ * them since the page opened. The title goes first, so its old name is in the
+ * list the names' own changes are made to: saving both at once is saving them
+ * in turn.
+ */
+export function save(facts: SeriesFacts, edit: SeriesEdit, seriesId: number, now: number): Saved {
+	const refusals = refusalsOf(facts, edit);
+	if (refusals.length > 0) return { kind: 'refused', refusals };
+
+	const conflicts: Conflict[] = [];
+	for (const f of TOLD) {
+		const c = edit[f];
+		if (!c || !changedElsewhere(facts, f, c.was)) continue;
+		const yours = wanted(facts, f, c);
+		// Both devices want the same: there is nothing to choose.
+		if (!same(f, yours, facts[f]))
+			conflicts.push({ fact: f, yours, theirs: facts[f], at: facts.set[f] });
+	}
+	const n = edit.names;
+	if (n && n.was.set !== facts.set.names && !sameSet(n.was.names, facts.names)) {
+		const yours = [...n.was.names.filter((x) => !n.remove.includes(x)), ...n.add.map(foldName)];
+		if (!sameSet(yours, facts.names))
+			conflicts.push({
+				fact: 'names',
+				yours: yours.join(' · '),
+				theirs: facts.names.join(' · '),
+				at: facts.set.names
+			});
+	}
+	if (conflicts.length > 0) return { kind: 'conflict', conflicts };
+
+	const k = copy(facts);
+	const at = stampAfter(k, now);
+	const told: SeriesUndo['told'] = {};
+	const changed: Fact[] = [];
+	for (const f of TOLD) {
+		const c = edit[f];
+		if (!c) continue;
+		const before = { was: k[f], set: k.set[f], seen: k.seen[f] };
+		const says = sourceWord(k, f);
+		const to = wanted(k, f, c);
+		// Typed back to what the source says, or asked for it: the source's again.
+		const given = k.set[f] !== null && says !== null && (!('to' in c) || same(f, to, says));
+		if (given) giveBack(k, f, at);
+		else {
+			// A title's spaces are folded when it is saved, so only the very same one is no change.
+			if (!('to' in c) || (f === 'title' ? to === k.title : same(f, to, k[f]))) continue;
+			if (k.set[f] === null) {
+				k.source[f] = k[f];
+				// The words the page showed: newer ones that came while it was open are offered after.
+				k.seen[f] = c.was.set === null ? c.was.value : k[f];
+			}
+			k.set[f] = at;
+			show(k, f, to, at);
+			if (f === 'title') k.removed = without(k.removed, to);
+		}
+		told[f] = { ...before, now: k[f], given };
+		changed.push(f);
+	}
+
+	let edited: SeriesUndo['names']['edited'] = null;
+	if (n) {
+		const taken = [...new Set(n.remove)].filter((x) => k.names.includes(x));
+		for (const x of taken) {
+			dropName(k, x);
+			k.removed.push(x);
+		}
+		const added: string[] = [];
+		for (const raw of n.add) {
+			const x = foldName(raw);
+			if (x === '' || x === k.title || k.names.includes(x)) continue;
+			k.names.push(x);
+			k.removed = without(k.removed, x);
+			added.push(x);
+		}
+		if (taken.length > 0 || added.length > 0) {
+			k.set.names = at;
+			edited = { added, taken };
+			changed.push('names');
+		}
+	}
+
+	const kept: SeriesUndo['kept'] = {};
+	for (const f of TOLD) {
+		const words = edit.keep?.[f];
+		if (words === undefined || k.set[f] === null || k.seen[f] === null) continue;
+		if (same(f, words, k.seen[f])) continue;
+		kept[f] = { was: k.seen[f], now: words };
+		k.seen[f] = words;
+	}
+	if (changed.length === 0 && Object.keys(kept).length === 0) return { kind: 'same' };
+	return {
+		kind: 'saved',
+		facts: k,
+		changed: FACTS.filter((f) => changed.includes(f)),
+		undo: {
+			seriesId,
+			at,
+			told,
+			names: {
+				was: facts.names,
+				now: k.names,
+				old: facts.old,
+				removed: facts.removed,
+				set: facts.set.names,
+				edited
+			},
+			kept
+		}
+	};
+}
+
+// ---- UNDO ----------------------------------------------------------------------------
+
+export type PutBack = {
+	facts: SeriesFacts;
+	/** The facts that went back, and the ones someone changed since. */
+	back: Fact[];
+	not: Fact[];
+	/** KEEP THESE went back: the source's words are offered again. */
+	offered: Told[];
+	/** Pressed again: everything is already as it was. */
+	already: boolean;
+};
+
+/**
+ * UNDO of one save: each fact as it was, whose it was with it, unless someone
+ * changed it since; the others still go back. The source's own words are never
+ * put back: a fact that was the source's shows what it says now.
+ */
+export function putBack(facts: SeriesFacts, u: SeriesUndo): PutBack {
+	const k = copy(facts);
+	const back: Fact[] = [];
+	const not: Fact[] = [];
+	const offered: Told[] = [];
+	const asked = TOLD.filter((f) => u.told[f]);
+	const isBefore = (f: Told) => {
+		const t = u.told[f]!;
+		return k.set[f] === t.set && (t.set === null || k[f] === t.was);
+	};
+	const namesBefore =
+		!u.names.edited || (k.set.names === u.names.set && sameSet(k.names, u.names.was));
+	const already =
+		(asked.length > 0 || u.names.edited !== null) && asked.every(isBefore) && namesBefore;
+	if (already) return { facts: k, back, not, offered, already };
+
+	const untouchedNames = sameList(k.names, u.names.now);
+	for (const f of asked) {
+		const t = u.told[f]!;
+		if (t.given ? k.set[f] !== null : k.set[f] !== u.at || k[f] !== t.now) {
+			not.push(f);
+			continue;
+		}
+		back.push(f);
+		const says = sourceWord(k, f);
+		if (t.set !== null) {
+			// The reader's own again, over what the source says now.
+			if (t.given) {
+				k.source[f] = k[f];
+				k.seen[f] = t.seen;
+			}
+			k[f] = t.was;
+			k.set[f] = t.set;
+		} else if (says !== null) {
+			k[f] = says;
+			k.set[f] = k.source[f] = k.seen[f] = null;
+		} else {
+			// Moved to a source that hasn't spoken yet: as the move would have left it.
+			k[f] = t.was;
+			if (f === 'title') k.source.title = t.was;
+			else k.set[f] = k.source[f] = null;
+		}
+	}
+
+	const titleBack = back.includes('title');
+	const namesMine = u.names.edited !== null && k.set.names === u.at;
+	if (untouchedNames && (titleBack || !u.told.title) && (namesMine || !u.names.edited)) {
+		if (titleBack || namesMine) {
+			k.names = [...u.names.was];
+			k.old = [...u.names.old];
+			k.removed = [...u.names.removed];
+		}
+	} else {
+		const restore = (name: string) => {
+			if (name === k.title || k.names.includes(name)) return;
+			k.names.push(name);
+			const old = u.names.old.find((o) => o.name === name);
+			if (old) k.old.push(old);
+		};
+		if (titleBack) {
+			const { now } = u.told.title!;
+			if (u.names.was.includes(now)) restore(now);
+			if (u.names.removed.includes(now) && !k.removed.includes(now)) k.removed.push(now);
+		}
+		if (namesMine) {
+			const { added, taken } = u.names.edited!;
+			for (const x of added) {
+				dropName(k, x);
+				if (u.names.removed.includes(x)) k.removed.push(x);
+			}
+			k.removed = k.removed.filter((x) => !taken.includes(x) || u.names.removed.includes(x));
+			for (const x of taken) if (u.names.was.includes(x)) restore(x);
+		}
+	}
+	if (u.names.edited) {
+		if (namesMine) {
+			back.push('names');
+			k.set.names = u.names.set;
+		} else not.push('names');
+	}
+	dropName(k, k.title);
+	// The source was renamed while the reader's own title stood over it: the title it had joins the
+	// names, as it does when a source's new title is followed.
+	const was = u.told.title?.was;
+	if (titleBack && was && was !== k.title && !k.names.includes(was) && !k.removed.includes(was)) {
+		k.names.push(was);
+		k.old.push({ name: was, at: u.at });
+	}
+
+	for (const f of TOLD) {
+		const c = u.kept[f];
+		if (!c || k.set[f] === null || k.seen[f] !== c.now) continue;
+		k.seen[f] = c.was;
+		offered.push(f);
+	}
+	return {
+		facts: k,
+		back: FACTS.filter((f) => back.includes(f)),
+		not: FACTS.filter((f) => not.includes(f)),
+		offered,
+		already: back.length + not.length + offered.length === 0
+	};
+}

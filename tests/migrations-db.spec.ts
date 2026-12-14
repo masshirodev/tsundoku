@@ -1015,7 +1015,7 @@ describe('migration 83: OCR per series and language pack', () => {
 		db.pragma('user_version = 82');
 
 		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(91);
+		expect(db.pragma('user_version', { simple: true })).toBe(92);
 		books.ungroupSeasons(1, 10);
 		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
 			{ id: 1, title: 'S1' },
@@ -1464,11 +1464,11 @@ describe('migration 89: the subtitle size becomes the library’s look', () => {
 		expect(setting(kept, 'anime_sub_look')).toBe(set);
 	});
 
-	// Migration 91 is the top now: its own block says so.
+	// Migration 92 is the top now: its own block says so.
 	it('leaves a fresh database with no settings', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(91);
+		expect(conn.pragma('user_version', { simple: true })).toBe(92);
 		expect(conn.prepare(`SELECT key FROM settings ORDER BY key`).all()).toEqual([]);
 	});
 });
@@ -1636,13 +1636,120 @@ describe('migration 91: what a source last answered, for the web edition', () =>
 		climb(conn);
 		conn.pragma('user_version = 90');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(91);
+		expect(conn.pragma('user_version', { simple: true })).toBe(92);
+	});
+});
+
+describe('migration 92: whose each of a series’ facts is', () => {
+	/** A library as v`from` left it: `names` are the other names its renames left, in order. */
+	const old = (from: number) => {
+		const conn = new Database(':memory:');
+		conn.pragma('foreign_keys = ON');
+		climb(conn, from);
+		conn.exec(`INSERT INTO roots (id, name, path) VALUES (1, 'Mihon', '/m')`);
+		const series = (title: string, names: string | string[] = []) =>
+			Number(
+				conn
+					.prepare(
+						`INSERT INTO series (root_id, title, kind, added_at, alt_titles, description, status) VALUES (1, ?, 'manga', 0, ?, 'Words.', 'ongoing')`
+					)
+					.run(title, typeof names === 'string' ? names : JSON.stringify(names)).lastInsertRowid
+			);
+		const former = (id: number, dir: string) =>
+			conn
+				.prepare(
+					`INSERT INTO series_former_keys (series_id, origin_key, source, left_at) VALUES (?, ?, 'mihon', 1)`
+				)
+				.run(id, `mihon-dir:A Source (EN)/${dir}`);
+		return { conn, series, former };
+	};
+	const marks = (conn: Database.Database, id: number) =>
+		conn
+			.prepare(
+				`SELECT title, title_set_at AS at, source_title AS source, seen_title AS seen, names_old AS old FROM series WHERE id = ?`
+			)
+			.get(id);
+	const named = (...names: string[]) => JSON.stringify(names.map((name) => ({ name, at: 0 })));
+
+	it.each([91, 90])('reads a rename of a v%i library from its other names', (from) => {
+		const { conn, series, former } = old(from);
+		const once = series('Mine', ['Came With']);
+		const twice = series('Mine Again', ['Came With', 'Mine']);
+		const back = series('Came With', ['Came With', 'Mine']);
+		const never = series('Came With');
+		const odd = series('Came With', 'not json');
+		// A show named as it was grouped, one that wasn't, and one renamed since.
+		const show = (title: string, names: string[] = []) => {
+			const id = series(title, names);
+			conn
+				.prepare(
+					`INSERT INTO series_season_facts (series_id, season, origin_key, source_title) VALUES (?, 1, ?, 'Tide S1')`
+				)
+				.run(id, `aniyomi:1:/${id}`);
+			return id;
+		};
+		const merged = show('Tide');
+		const plain = show('Tide S1');
+		const renamed = show('Tides', ['Tide']);
+		// A backup's series a folder was folded into, its renamed title carried over, and one that wasn't.
+		const survivor = series('My Folder');
+		former(survivor, 'Folder_ One');
+		const folded = series('Folder: One');
+		former(folded, 'Folder_ One');
+
+		const before = conn
+			.prepare(`SELECT id, title, alt_titles, description, status FROM series`)
+			.all();
+		climb(conn);
+		expect(marks(conn, once)).toEqual({
+			title: 'Mine',
+			at: 0,
+			source: 'Came With',
+			seen: 'Came With',
+			old: named('Came With')
+		});
+		expect(marks(conn, twice)).toMatchObject({
+			at: 0,
+			source: 'Came With',
+			old: named('Came With', 'Mine')
+		});
+		expect(marks(conn, back)).toMatchObject({ at: null, source: null });
+		const unset = { title: 'Came With', at: null, source: null, seen: null, old: '[]' };
+		expect(marks(conn, never)).toEqual(unset);
+		expect(marks(conn, odd)).toEqual(unset);
+		const unknown = { at: 0, source: null, seen: null };
+		expect(marks(conn, merged)).toMatchObject(unknown);
+		expect(marks(conn, plain)).toMatchObject({ at: null });
+		expect(marks(conn, renamed)).toMatchObject(unknown);
+		expect(marks(conn, survivor)).toMatchObject(unknown);
+		expect(marks(conn, folded)).toMatchObject({ at: null });
+		// What is shown doesn't move.
+		expect(
+			conn.prepare(`SELECT id, title, alt_titles, description, status FROM series`).all()
+		).toEqual(before);
+	});
+
+	it('changes nothing when it runs again, whatever was set since', () => {
+		const { conn, series } = old(91);
+		series('Mine', ['Came With']);
+		const id = series('Came With');
+		climb(conn);
+		// A title its source changed since, which a first run would read as a rename.
+		conn
+			.prepare(`UPDATE series SET title = 'Follows', alt_titles = '["Came With"]' WHERE id = ?`)
+			.run(id);
+		const rows = () => conn.prepare(`SELECT * FROM series`).all();
+		const before = rows();
+		conn.pragma('user_version = 91');
+		climb(conn);
+		expect(rows()).toEqual(before);
+		expect(conn.pragma('user_version', { simple: true })).toBe(92);
 	});
 
 	// The top migration's own block says it is the top; the next one moves this line.
 	it('is the top of a fresh database', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(91);
+		expect(conn.pragma('user_version', { simple: true })).toBe(92);
 	});
 });

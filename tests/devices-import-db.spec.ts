@@ -15,6 +15,7 @@ const { writeMihonFolder, cbz, comicInfo, backup, ASURA, WEEB } =
 const { writeHentoidFolder, book, content } = await import('./helpers/hentoid-fixture');
 const { zip } = await import('./helpers/zip-writer');
 const { groupIntoSeries } = await import('$lib/server/books');
+const { renameSeries } = await import('$lib/server/series');
 const { ensureRoot } = await import('$lib/server/import/write');
 
 /**
@@ -1245,7 +1246,7 @@ describe('a renamed folder series a backup adopts', () => {
 			);
 			return id;
 		};
-		folder('Renamed Tale', 'My Own Name', 'manhwa', 'rtl');
+		renameSeries(folder('Renamed Tale', 'Renamed Tale', 'manhwa', 'rtl'), 'My Own Name');
 		folder('Plain Tale', 'Plain Tale', 'manhwa', 'rtl');
 
 		await runImport(library, { now: at });

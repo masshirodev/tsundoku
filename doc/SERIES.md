@@ -596,24 +596,17 @@ Spaces fold as a typed name's would. Every series has it, not only a grouped
 one: whatever a series was called by its importer, it may be called something
 else.
 
-- **It sticks, with no column of its own.** `series.title` is written at the
-  series' INSERT (the importers' writer, `import/write.ts`, and the grouping
-  actions in `books.ts`) and at one place after: `carryEdit`
-  (`import/fold.ts`), which carries a hand-given name _onto_ the survivor when
-  a download folder's series folds into the one a backup names. Nothing else
-  writes it (`rg -nU "UPDATE\s+series\s+SET[^;\`]*" src -o | rg title`).
-Every path that meets a series again finds it by its key, its former keys,
-its files or its entries' URLs, never by its title, so
-`tests/series-rename-db.spec.ts` renames and then runs a rescan (the backup
-and tsundoku's own downloads), a newer backup that names the manga by its
-source's title, a REFRESH whose source answers its own title, a cover pass,
-and tsundoku's next download, which the engine files in a folder named after
-the _new_ title (`engine/worker.ts`); each keeps the name and makes no twin.
+- **It sticks**, as every fact set here does ("How a fact is kept", below): a
+  rename is one save of the title alone. `tests/series-rename-db.spec.ts`
+  renames and then runs a rescan (the backup and tsundoku's own downloads), a
+  newer backup that names the manga by its source's title, a REFRESH whose
+  source answers its own title, a cover pass, and a download filed in a folder
+  named after the _new_ title; each keeps the name and makes no twin.
 - **The old name joins `alt_titles`.** The catalogue's and Ranobe's title
   matches read the alternative titles, so a link search still knows the series
   by the name it came with; so do the library's search (`ALSO <old name>`),
   browse's SAME TITLE and a source's chapter numbers. UNDO puts back the name
-  and `alt_titles` exactly, and only while the series still has the name that
+  and the other names exactly, and only while the series still has the name that
   rename gave it: a second tab's later rename is the newer word, and the older
   band's UNDO says RENAMED AGAIN SINCE.
 - **The library's search reads `title`, then each name in `alt_titles`, then
@@ -626,6 +619,100 @@ the _new_ title (`engine/worker.ts`); each keeps the name and makes no twin.
   own here.
 - **The id is the identity.** A rename keeps the series' id, so every link,
   shelf, Work part and reading stays with it; UNDO finds it by id.
+
+## How a fact is kept
+
+A series' **title, other names, synopsis and status** are its source's until
+they are set here, and each one says whose it is. The shown value stays in its
+own column (`title`, `alt_titles`, `description`, `status`), so whatever reads a
+series reads it as before. Beside it (migration 92):
+
+| Column                        | What it says                                                                                 |
+| ----------------------------- | -------------------------------------------------------------------------------------------- |
+| `title_set_at` and three more | when the fact was set here; NULL while it is the source's; 0 when nobody kept the time       |
+| `source_title` …              | what the source says of a title, a synopsis or a status set here; NULL when that isn't known |
+| `seen_title` …                | the source's words the reader's own stand over: the source has newer ones when they differ   |
+| `names_old`                   | which of the other names were its title, and when each stopped being one                     |
+| `names_removed`               | names the reader took off the list: nothing but the reader puts one back                     |
+| `backup_said`                 | what a backup said last (below)                                                              |
+
+A fact that is the source's has NULL in all of its three: what is shown is what
+the source says. `src/lib/library/series-edit.ts` has every rule and no
+database; `src/lib/server/series-edit.ts` is the only writer once a series is
+made.
+
+**A title and the other names move together.** A new title puts the old one in
+the list, whoever renames it, the reader or the source; a title is never also
+another name. A name taken off the list is off the screen and out of the search,
+and a later REFRESH doesn't put it back.
+
+**The source's own title is always kept for matching**, on the list or not
+(`source_title`): a source's chapters are numbered by it, and AniList, TMDB,
+BROWSE's SAME TITLE and a server's feed match by it. None of them draws it.
+Ranobe is searched by the title alone.
+
+**A status is one of four or none.** `statusCell` reads whatever was stored as
+ongoing, finished, on hiatus or cancelled; `licensed`, an unknown word and an
+empty one are none, and stay as they are. A status set here is written in the
+words the rest of the app compares with (`ongoing`, `completed`, `hiatus`,
+`cancelled`).
+
+### Who speaks for the source
+
+`sourceSays` writes the source's side: a fact that isn't set here follows it, and
+of one that is only `source_*` moves. A blank answer says nothing.
+
+| Speaks                                                                                | Doesn't                                                                                                                                     |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| A manga source's details, whenever it is asked (`resolveSeries`), new chapters or not | A file tsundoku wrote: a novel's book, an NFO, a ComicInfo, its own device's backup. They carry our words, and would make them the source's |
+| A plugin's novel and an anime's details, at every check                               | A season's source, or a grouped book's: only the key the series itself holds speaks                                                         |
+| A backup of another app, by the key the series has now                                | A key the series left                                                                                                                       |
+
+- **A source is never asked with a name given here**: an extension that answers no
+  title can hand back the one it was sent.
+- **A backup is read again at every RESCAN** and is as old as it is, so it speaks
+  only when its words aren't the ones a backup said last. Otherwise each RESCAN
+  would take back what the source has said since.
+- **A file fills a synopsis or a status that is empty**, as it always did, unless
+  it was emptied here.
+- **MOVE** keeps the title, which counts as set here until the new source says the
+  same one; the synopsis and the status follow it ([`MOVE.md`](MOVE.md)).
+- **A show keeps the name it was grouped under**, over its first season's source,
+  and over the next season's when the first one leaves.
+- **A folder or a server taken out** remembers what was set here, and puts it back
+  over what the folder says when it returns (`comeBack`).
+
+### A save and its UNDO
+
+`saveSeries` takes several changes at once and writes all of them or none.
+
+- **Refused** with the fact and the reason: an empty title, and what a library
+  file couldn't hold (a title over 2,000 characters, more than 500 names, a
+  synopsis over 100,000).
+- **Stopped** when another device changed one of the facts since the page opened:
+  nothing is written, and the answer names those facts with both values. The
+  source changing its own words meanwhile is not that: what was typed is saved,
+  and the newer words are offered after.
+- A value typed back to what the source says makes the fact the source's again.
+
+**UNDO** (`undoSave`) puts back each fact as that save found it, whose it was with
+it, unless someone changed it since; the others still go back, and the answer
+says which didn't. What the source says is never put back: undoing a title that
+was the source's gives the source's title of now.
+
+A hidden series with reveal off, and a browsing record, answer as no series.
+
+**A series from before migration 92** that had been renamed says so by its other
+names alone: RENAME put them there in order, so the first is the title it came
+with, and the title is set here when the two differ. A merged show's title, and
+one a fold carried over from a folder's series, could change with no name left
+behind, so one that is neither its season's nor its folder's is set here too,
+with the source's unknown until it next answers. The same reading is given to a
+library file saved before then, a merge made before and a folder taken out before.
+
+`tests/series-edit-domain.spec.ts` holds the rules, and
+`tests/series-edit-db.spec.ts` every path a manga, a plugin's novel and an anime
+meet, with every fact set here and with none.
 
 ## HIGHLIGHTS
 

@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { getDb } from '../db.ts';
 import { writeSeries } from '../import/write.ts';
+import { sourceSays } from '../series-edit.ts';
 import { enqueue, queueRows } from '../engine/queue.ts';
 import { EngineError } from '../engine/client.ts';
 import { extensionFor } from '../engine/extensions.ts';
@@ -107,6 +108,14 @@ export async function checkAnime(
 	);
 	const fresh = plan.entries.filter((e) => !had.has(e.sourceUrl));
 	db.transaction(() => {
+		// What it says of the series, new episodes or none; a season's own source says nothing of the show.
+		sourceSays(
+			seriesId,
+			s.asked,
+			{ title: got.details.title, description: plan.description, status: plan.status },
+			now,
+			db
+		);
 		if (fresh.length)
 			// Only the new episodes; nothing the user set on the series moves.
 			writeSeries(

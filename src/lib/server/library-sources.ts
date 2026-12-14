@@ -74,6 +74,7 @@ export function libraryIndex(reveal: boolean) {
 		id: number;
 		title: string;
 		alts: string;
+		said: string | null;
 		k: string;
 		hidden: number;
 		total: number;
@@ -86,7 +87,7 @@ export function libraryIndex(reveal: boolean) {
 		`e.series_id = s.id AND e.shadowed = 0 AND ${entryOriginSql('e', 's')} = ${key}`;
 	const rows = db
 		.prepare(
-			`SELECT s.id, s.title, s.alt_titles AS alts, s.origin_key AS k, NOT ${VISIBLE_SQL} AS hidden,
+			`SELECT s.id, s.title, s.alt_titles AS alts, s.source_title AS said, s.origin_key AS k, NOT ${VISIBLE_SQL} AS hidden,
 				(SELECT COUNT(*) FROM entries e WHERE ${ofKey('s.origin_key')}) AS total,
 				(SELECT COUNT(*) FROM entries e WHERE ${ofKey('s.origin_key')} AND e.available = 1) AS have
 			FROM series s JOIN roots r ON r.id = s.root_id WHERE ${IN_LIBRARY_SQL} AND ${HAS_SOURCE('s.origin_key')}`
@@ -98,7 +99,7 @@ export function libraryIndex(reveal: boolean) {
 	// if a key is ever held twice.
 	const seasons = db
 		.prepare(
-			`SELECT s.id, COALESCE(NULLIF(f.source_title, ''), s.title) AS title, '[]' AS alts,
+			`SELECT s.id, COALESCE(NULLIF(f.source_title, ''), s.title) AS title, '[]' AS alts, NULL AS said,
 				f.origin_key AS k, NOT ${VISIBLE_SQL} AS hidden, MIN(f.season) AS first,
 				(SELECT COUNT(*) FROM entries e WHERE ${ofKey('f.origin_key')}) AS total,
 				(SELECT COUNT(*) FROM entries e WHERE ${ofKey('f.origin_key')} AND e.available = 1) AS have
@@ -113,7 +114,7 @@ export function libraryIndex(reveal: boolean) {
 	const books = db
 		.prepare(
 			`SELECT s.id, COALESCE(NULLIF(eo.source_title, ''), NULLIF(e.title, ''), s.title) AS title,
-				'[]' AS alts, eo.origin_key AS k, NOT ${VISIBLE_SQL} AS hidden,
+				'[]' AS alts, NULL AS said, eo.origin_key AS k, NOT ${VISIBLE_SQL} AS hidden,
 				1 AS total, e.available AS have
 			FROM entry_origins eo JOIN entries e ON e.id = eo.entry_id
 			JOIN series s ON s.id = e.series_id JOIN roots r ON r.id = s.root_id
@@ -126,14 +127,15 @@ export function libraryIndex(reveal: boolean) {
 	// adaptation, not a copy of it from elsewhere ("Oshi no Ko" on KickAssAnime
 	// isn't Weeb Central's), and a light novel isn't its manga either.
 	// By the names a series had or goes by too: a source still calls
-	// a renamed series by its old name, which a rename keeps in `alt_titles`.
+	// a renamed series by its old name, which a rename keeps in `alt_titles`,
+	// or by the title it gives it now, off the list or not.
 	// Titles are set last, so a result named as one series is titled and
 	// another was once called is the titled one's.
 	const byTitle = new Map<string, string>();
 	const shown = held.filter((r) => reveal || !r.hidden);
 	for (const r of shown) {
 		const sourceId = sourceOfKey(r.k);
-		for (const alt of namesOf('', r.alts))
+		for (const alt of namesOf('', r.alts, r.said))
 			if (sourceId) byTitle.set(`${familyOf(r.k)}\u0000${normTitle(alt)}`, sourceId);
 	}
 	for (const r of shown) {

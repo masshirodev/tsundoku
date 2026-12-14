@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { getDb } from '../db.ts';
 import { writeSeries } from '../import/write.ts';
+import { sourceSays } from '../series-edit.ts';
 import { libraryRoot } from '../import/index.ts';
 import { enqueue, queueRows } from '../engine/queue.ts';
 import { planNovel } from '../../import/novel-plan.ts';
@@ -95,6 +96,14 @@ export async function checkNovel(
 	const fresh = plan.entries.filter((e) => !had.has(e.sourceUrl));
 	let moved = 0;
 	db.transaction(() => {
+		// What it says of the novel, new chapters or none.
+		sourceSays(
+			seriesId,
+			s.origin_key,
+			{ title: n.name, description: plan.description, status: plan.status },
+			now,
+			db
+		);
 		if (fresh.length)
 			// Only the new chapters; nothing the reader set on the series moves.
 			writeSeries(

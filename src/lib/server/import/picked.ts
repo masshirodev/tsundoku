@@ -2,6 +2,8 @@ import type Database from 'better-sqlite3';
 import { isUnder } from '../paths.ts';
 import { VISIBLE_SQL } from '../visibility.ts';
 import type { NotRead } from '../../import/folder-plan.ts';
+import { comeBack, nameHere, type SeriesFacts } from '../../library/series-edit.ts';
+import { readFacts, writeFacts } from '../series-edit.ts';
 
 /**
  * The web edition's folder of the reader's own, as the library keeps it
@@ -141,7 +143,8 @@ export function seriesUnder(db: Database.Database, root: string): number[] {
  * What a take-out keeps of a series (doc/WEB-FOLDER.md, "REMOVE"): what the
  * reader made of it, never what the folder says. The owner named read state,
  * ratings and shelves; with them go the rest of the reader's own marks on
- * the series (favourite, hidden, its title, kind and direction as edited),
+ * the series (favourite, hidden, its kind and direction, and its title, other
+ * names, synopsis and status where they were set here),
  * each entry's read state, rating and favourite (by the entry's key), and
  * the reading log, so HISTORY and the counts come back too. Tags, links and
  * highlights are not kept: a RESCAN finds the tags again, a link is asked
@@ -156,6 +159,8 @@ type Remembered = {
 		favourite: number;
 		hidden: number;
 	};
+	/** Whose each fact was; missing in a take-out from before that was kept. */
+	facts?: SeriesFacts;
 	shelves: string[];
 	entries: {
 		key: string;
@@ -202,7 +207,7 @@ export function remember(db: Database.Database, id: number): Remembered {
 			FROM reading_events r LEFT JOIN entries e ON e.id = r.entry_id WHERE r.series_id = ? ORDER BY r.id`
 		)
 		.all(id) as Remembered['events'];
-	return { series, shelves, entries, events };
+	return { series, facts: readFacts(id, db) ?? undefined, shelves, entries, events };
 }
 
 /**
@@ -266,15 +271,22 @@ export function restoreRemembered(db: Database.Database, originKey: string): boo
 	const was = JSON.parse(row.state) as Remembered;
 	db.transaction(() => {
 		db.prepare(
-			`UPDATE series SET title = ?, kind = ?, direction = ?, rating = ?, favourite = ?, hidden = ? WHERE id = ?`
+			`UPDATE series SET kind = ?, direction = ?, rating = ?, favourite = ?, hidden = ? WHERE id = ?`
 		).run(
-			was.series.title,
 			was.series.kind,
 			was.series.direction,
 			was.series.rating,
 			was.series.favourite,
 			was.series.hidden,
 			s.id
+		);
+		// What the folder says is read afresh; what was set here stands over it.
+		const now = readFacts(s.id, db)!;
+		const then = was.facts;
+		writeFacts(
+			s.id,
+			then ? comeBack(then, now) : nameHere(now, was.series.title, 0, { oldName: true }),
+			db
 		);
 		for (const name of was.shelves) {
 			db.prepare(

@@ -304,6 +304,7 @@ describe('an anime', () => {
 				id,
 				title: 'Ranma ½ (2024)',
 				alt_titles: '[]',
+				source_title: null,
 				kind: 'anime' as const,
 				query: null
 			};

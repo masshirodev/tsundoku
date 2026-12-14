@@ -7,6 +7,7 @@ import { keepOrPromote } from '../browsing.ts';
 import { seriesHolding } from '../season-facts.ts';
 import { hideIfAddedHidden } from '../engine/source-flags.ts';
 import { forgetSourceUse } from '../library-sources.ts';
+import { namesOf } from '../engine/device.ts';
 import { VISIBLE_SQL, IN_LIBRARY_SQL } from '../visibility.ts';
 import { normTitle } from '../../library/downloads.ts';
 import type { PlannedEntry, PlannedSeries } from '../../import/plan.ts';
@@ -277,23 +278,19 @@ export function sameTitleElsewhere(
 	if (!want) return null;
 	const rows = db
 		.prepare(
-			`SELECT s.title, s.alt_titles, s.source, s.origin_key FROM series s JOIN roots r ON r.id = s.root_id
+			`SELECT s.title, s.alt_titles, s.source_title, s.source, s.origin_key FROM series s JOIN roots r ON r.id = s.root_id
 			WHERE ${IN_LIBRARY_SQL} AND (? OR ${VISIBLE_SQL}) AND COALESCE(s.origin_key, '') != ?`
 		)
 		.all(reveal ? 1 : 0, key) as {
 		title: string;
 		alt_titles: string;
+		source_title: string | null;
 		source: string;
 		origin_key: string | null;
 	}[];
-	const hit = rows.find((r) => {
-		if (normTitle(r.title) === want) return true;
-		try {
-			return (JSON.parse(r.alt_titles) as string[]).some((a) => normTitle(a) === want);
-		} catch {
-			return false;
-		}
-	});
+	const hit = rows.find((r) =>
+		namesOf(r.title, r.alt_titles, r.source_title).some((n) => normTitle(n) === want)
+	);
 	if (!hit) return null;
 	if (isOpdsKey(hit.origin_key)) {
 		const f = feedOfKey(hit.origin_key);

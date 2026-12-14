@@ -160,7 +160,14 @@ One transaction (`applyMove` in `src/lib/server/move.ts`):
 
 Nothing downloads because of a move, no file is moved or deleted, and a
 series' title, cover, rating, FAV, shelves, tags, link, notes, history and
-highlights are not touched. `forgetSourceUse()` tells the source counts to look again.
+highlights are not touched. Its title, if it was the old source's, counts as set
+here from then on (`movedSource`, [`SERIES.md`](SERIES.md), "How a fact is
+kept"): the new source's title is kept beside it at its next answer and never
+written over it, and if the new source says the same one, the title is its own
+again. A synopsis and a status that weren't set here follow the new source from
+that answer on. MOVE BACK and a move's UNDO are moves, and do the same: the old
+source says the title that is shown, so it is the source's again.
+`forgetSourceUse()` tells the source counts to look again.
 
 ### Re-downloading a kept chapter
 
