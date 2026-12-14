@@ -8,8 +8,7 @@ import { seriesDetail } from './library.ts';
 import { scanlatorsOf } from './duplicates.ts';
 import { getSetting, isSettingKey } from './settings.ts';
 import { sourceOfKey } from '../library/downloads.ts';
-import { namesIn, readFacts, saveSeries, undoSave } from './series-edit.ts';
-import type { SeriesUndo } from '../library/series-edit.ts';
+import { namesIn } from './series-edit.ts';
 import type { Kind } from '../library/types.ts';
 import type { Direction, SeriesEntry, SeriesPage, SeriesTag } from '../library/series.ts';
 
@@ -442,52 +441,6 @@ export function kindDirection(kind: Kind): Direction | undefined {
 
 export function setDirection(seriesId: number, direction: Direction | null): void {
 	getDb().prepare(`UPDATE series SET direction = ? WHERE id = ?`).run(direction, seriesId);
-}
-
-/**
- * RENAME (doc/SERIES.md, "RENAME"): the user's own name for a series, as one
- * save of its title (series-edit.ts). It is set here from then on, so no scan,
- * REFRESH, import or cover pass writes it back (`tests/series-rename-db.spec.ts`
- * runs each). The old name joins the other names, which search and every match
- * by title read. The hue stays: it was picked from the old title once.
- */
-export type SeriesRenameFacts = {
-	seriesId: number;
-	/** The name before, which UNDO puts back. */
-	title: string;
-	/** The name the rename wrote. */
-	name: string;
-	/** What UNDO needs; null when the series already had the name. */
-	undo: SeriesUndo | null;
-};
-
-export class RenameError extends Error {}
-
-export function renameSeries(seriesId: number, name: string, now = Date.now()): SeriesRenameFacts {
-	const was = readFacts(seriesId);
-	if (!was) throw new RenameError('NO SUCH SERIES');
-	const saved = saveSeries(
-		seriesId,
-		{ title: { was: { value: was.title, set: was.set.title }, to: name } },
-		true,
-		now
-	);
-	if (!saved) throw new RenameError('NO SUCH SERIES');
-	if (saved.kind === 'refused') throw new RenameError(saved.refusals[0].message);
-	return saved.kind === 'saved'
-		? { seriesId, title: was.title, name: saved.facts.title, undo: saved.undo }
-		: { seriesId, title: was.title, name: was.title, undo: null };
-}
-
-/**
- * UNDO of a rename, while the series still carries the name this rename gave
- * it: a later rename is the user's newer word, and an older band's UNDO must
- * not undo it.
- */
-export function undoRenameSeries(facts: SeriesRenameFacts): void {
-	const out = facts.undo && undoSave(facts.undo, true);
-	if (!out) throw new RenameError('NO SUCH SERIES');
-	if (out.not.length > 0 || out.already) throw new RenameError('RENAMED AGAIN SINCE');
 }
 
 export function addTag(seriesId: number, tag: SeriesTag): void {

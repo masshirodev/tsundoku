@@ -15,7 +15,11 @@ const { writeMihonFolder, cbz, comicInfo, backup, ASURA, WEEB } =
 const { writeHentoidFolder, book, content } = await import('./helpers/hentoid-fixture');
 const { zip } = await import('./helpers/zip-writer');
 const { groupIntoSeries } = await import('$lib/server/books');
-const { renameSeries } = await import('$lib/server/series');
+const { readFacts, saveSeries } = await import('$lib/server/series-edit');
+const { openedWith } = await import('$lib/library/series-edit');
+/** A new title, as the edit page saves one. */
+const renameSeries = (id: number, to: string) =>
+	saveSeries(id, { title: { was: openedWith(readFacts(id)!, 'title'), to } }, true);
 const { ensureRoot } = await import('$lib/server/import/write');
 
 /**

@@ -87,7 +87,7 @@ const { search } = await import('$lib/server/library');
 const { libraryIndex } = await import('$lib/server/library-sources');
 const { linkableByTitle } = await import('$lib/server/catalogue');
 const { readFacts, saveSeries, undoSave } = await import('$lib/server/series-edit');
-const { newerWord } = await import('$lib/library/series-edit');
+const { newerWord, openedWith } = await import('$lib/library/series-edit');
 const { applyMove, applyMoveBack } = await import('$lib/server/move');
 const { mergeSeasons, takeOutSeason, ungroupSeasons } = await import('$lib/server/books');
 const { writeSeries } = await import('$lib/server/import/write');
@@ -191,12 +191,12 @@ async function add(family: Family, url: string, title: string, chapters = 2): Pr
 	if (family === 'anime') return addAnime(sourceMangaId(ANIME, url), now);
 	return addToLibrary(sourceMangaId(MANGA, url), now);
 }
-const opened = (k: SeriesFacts, f: Told) => ({ value: k[f], set: k.set[f] });
 /** A save as the page makes one: from the facts it opened with. */
 function edit(id: number, over: Partial<Record<Told, string>>, names?: [string[], string[]]) {
 	const k = facts(id);
 	const e: SeriesEdit = {};
-	for (const [f, to] of Object.entries(over) as [Told, string][]) e[f] = { was: opened(k, f), to };
+	for (const [f, to] of Object.entries(over) as [Told, string][])
+		e[f] = { was: openedWith(k, f), to };
 	if (names)
 		e.names = { was: { names: k.names, set: k.set.names }, add: names[0], remove: names[1] };
 	const s = saveSeries(id, e, false, later());
@@ -331,9 +331,9 @@ describe.each(['manga', 'novel', 'anime'] as const)('a %s, through every path', 
 		const s = saveSeries(
 			set,
 			{
-				title: { was: opened(k, 'title'), source: true },
-				description: { was: opened(k, 'description'), source: true },
-				status: { was: opened(k, 'status'), source: true }
+				title: { was: openedWith(k, 'title'), source: true },
+				description: { was: openedWith(k, 'description'), source: true },
+				status: { was: openedWith(k, 'status'), source: true }
 			},
 			false,
 			later()
@@ -535,7 +535,7 @@ describe('the source’s own title, taken off the other names', () => {
 
 	it('is what USE THE SOURCE’S gives, and stays off the list when the source offers it again', async () => {
 		const k = facts(id);
-		saveSeries(id, { title: { was: opened(k, 'title'), source: true } }, false, later());
+		saveSeries(id, { title: { was: openedWith(k, 'title'), source: true } }, false, later());
 		expect(facts(id).title).toBe('Squad 100');
 		says.set(url, { ...says.get(url)!, title: 'Squad 200' });
 		await refreshSeries(id, later());
@@ -696,8 +696,8 @@ describe('a save and its UNDO', () => {
 		const s = saveSeries(
 			id,
 			{
-				title: { was: opened(open, 'title'), to: 'From The Desk' },
-				description: { was: opened(open, 'description'), to: 'From the desk.' }
+				title: { was: openedWith(open, 'title'), to: 'From The Desk' },
+				description: { was: openedWith(open, 'description'), to: 'From the desk.' }
 			},
 			false,
 			later()
@@ -718,7 +718,7 @@ describe('a save and its UNDO', () => {
 
 	it('answer nothing for a hidden series with reveal off, a browsing record or no series', () => {
 		const s = edit(id, { status: 'cancelled' });
-		const e: SeriesEdit = { status: { was: opened(facts(id), 'status'), to: 'ongoing' } };
+		const e: SeriesEdit = { status: { was: openedWith(facts(id), 'status'), to: 'ongoing' } };
 		const before = facts(id);
 		for (const [off, on] of [
 			['hidden = 1', 'hidden = 0'],
@@ -732,7 +732,7 @@ describe('a save and its UNDO', () => {
 			db.prepare(`UPDATE series SET ${on} WHERE id = ?`).run(id);
 			saveSeries(
 				id,
-				{ status: { was: opened(facts(id), 'status'), to: 'cancelled' } },
+				{ status: { was: openedWith(facts(id), 'status'), to: 'cancelled' } },
 				false,
 				later()
 			);

@@ -24,7 +24,7 @@ sheet.
 - The order inside the metadata is identity, then rating and FAV, then CONTINUE,
   all within thumb reach. Where nothing folds, ABOUT and TAGS come next, under
   DOWNLOAD's REFRESH and FOLLOW, then the bands, direction, shelves, and the
-  FILE row with RENAME and HIDE, as far from CONTINUE as it can be. LISTS and
+  FILE row with HIDE and DELETE, as far from CONTINUE as it can be. LISTS and
   COVER sit under SHELVES, and SOURCE after them ([`MOVE.md`](MOVE.md)).
 - **On a phone** the rows a visit rarely touches fold behind DETAILS
   ("DETAILS", below): SHELVES and ABOUT stay above it, so the order there is
@@ -405,7 +405,7 @@ guard, checked field by field (a missing number would reach SQLite as
 | `?/undoTakeOutWork` | `seriesId` is this series, and an ended Work (`ended`) had it among its members        |
 | `?/undoAddToWork`   | `seriesId` is this series, and every Work the add ended (`ended[]`) had it as a member |
 | `?/undoHide`        | it is among what the HIDE hid, or a take-out names it; every take-out is its own       |
-| `?/undoRename`      | `seriesId` is this series                                                              |
+| `?/undoEdit`        | `seriesId` is this series; each value is held to what a save may write                 |
 
 HIDE ALL n hid every part of the Work, so `?/undoHide`'s other ids are not
 checked against the Work now: one ended since by another press is still
@@ -457,8 +457,7 @@ TV", below).
   AS, the panel's own UNDO bands), SHELVES, ABOUT, and HIGHLIGHTS when the
   series has any ("HIGHLIGHTS", below). **What folds**, in order: DOWNLOAD
   (with REFRESH and FOLLOW), LANGUAGE, DIRECTION or LAYOUT, OCR and WORDS,
-  SCANLATOR, LISTS, COVER, SOURCE, TAGS, EDITIONS, FILE (or FOLDED) and
-  RENAME's field. One fold, not one per group, and CONTINUE stays at the top.
+  SCANLATOR, LISTS, COVER, SOURCE, TAGS, EDITIONS, FILE (or FOLDED). One fold, not one per group, and CONTINUE stays at the top.
 - **Where:** the phone (`max-width: 599px`), by CSS media queries alone.
   The tablet in either orientation and the desktop do not fold: the fold is
   for the phone, the owner's decision, and a tablet in portrait stays
@@ -536,8 +535,8 @@ none) and (min-width: 900px)`) does not fold either: it shares the fold's
   (`src/lib/server/fixtures.ts`).
 - **On the TV** there is no DETAILS: the block under CONTINUE holds RATING,
   FAV, SHELVES, DOWNLOAD and FOLLOW, and MORE in the header opens every other
-  row in a 420px panel, ABOUT first, then the fold's order (LANGUAGE to FILE
-  and RENAME's field). MORE opens closed after every load: a sheet is not
+  row in a 420px panel, ABOUT first, then the fold's order (LANGUAGE to
+  FILE). MORE opens closed after every load: a sheet is not
   remembered, and `DETAILS_KEY` stays the phone's. It carries the folded
   line's marks and running work, not its quiet state ([`TV.md`](TV.md),
   "The series screen", which has the block, the panels, MORE's mark and the
@@ -558,10 +557,10 @@ MORE in place of the line: no DETAILS, the panel's order, a row worked from the
 pad, a reload), `tests/tv-series-lists.e2e.ts` (MORE's mark and name) and `tests/series-phone-frame.e2e.ts` (ABOUT's body and the line's text
 at 390).
 
-## FILE and RENAME
+## FILE
 
 **The row.** FILE (FOLDED on a book folded from editions) is its label, the
-text (the path, then `13 EPUB · 6.8 MB`), and its cells: RENAME, UNGROUP on a
+text (the path, then `13 EPUB · 6.8 MB`), and its cells: UNGROUP on a
 series of books, a series of volumes or a merged show
 ([`WORKS.md`](WORKS.md), "UNGROUP, and taking a season out"), HIDE (UNHIDE),
 DELETE (UNFOLD in FOLDED's place). In the phone app, HIDE on a series with
@@ -587,38 +586,88 @@ UNGROUP among its cells and a head per volume in CONTENTS,
 reads "1 FOLDER", which is what Hentoid stores
 ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md)).
 
-**RENAME** is the Work screen's idiom on the series: the cell opens a field in
-place under the row (focused, the name selected), DONE writes it, CANCEL
-leaves it, and the answer is a band, `RENAMED · NEW NAME` / `WAS OLD NAME`,
-with UNDO. A rename to the same name says THE SAME NAME and offers nothing to
-undo; an empty one is refused (`A SERIES NEEDS A NAME · NOTHING CHANGED`).
-Spaces fold as a typed name's would. Every series has it, not only a grouped
-one: whatever a series was called by its importer, it may be called something
-else.
+A series is renamed on the edit page, below.
 
-- **It sticks**, as every fact set here does ("How a fact is kept", below): a
-  rename is one save of the title alone. `tests/series-rename-db.spec.ts`
-  renames and then runs a rescan (the backup and tsundoku's own downloads), a
-  newer backup that names the manga by its source's title, a REFRESH whose
-  source answers its own title, a cover pass, and a download filed in a folder
-  named after the _new_ title; each keeps the name and makes no twin.
-- **The old name joins `alt_titles`.** The catalogue's and Ranobe's title
-  matches read the alternative titles, so a link search still knows the series
-  by the name it came with; so do the library's search (`ALSO <old name>`),
-  browse's SAME TITLE and a source's chapter numbers. UNDO puts back the name
-  and the other names exactly, and only while the series still has the name that
-  rename gave it: a second tab's later rename is the newer word, and the older
-  band's UNDO says RENAMED AGAIN SINCE.
-- **The library's search reads `title`, then each name in `alt_titles`, then
-  tags** (`library.ts`), so a renamed series is found by its new name as TITLE
-  and by its old one as `ALSO <old name>`.
-- **The colour stays.** `hueFor(title)` picks a series' hue once, at its
-  INSERT; the rename leaves `hue` alone.
-- **A Work keeps its own name.** A Work's name is `works.name`, renamed on the
-  Work screen; a series that is its face keeps the Work's name there and its
-  own here.
-- **The id is the identity.** A rename keeps the series' id, so every link,
-  shelf, Work part and reading stays with it; UNDO finds it by id.
+## The edit page
+
+`/series/[id]/edit`: a series' title, other names, synopsis and status, saved as a
+whole with one UNDO (`src/routes/series/[id]/edit/`,
+`src/lib/components/series-edit/`). Its boards are the handoff `edit-series`.
+
+**The way in** is EDIT, a cell of the series' top bar beside ▶ on every device but
+the TV, never folded, in the loading outline's bar too; and EDIT in the library's
+and the search's long press ([`LIBRARY.md`](LIBRARY.md)). It is a link named
+`Edit its title, names, synopsis and status`, so a screen reader tells it from the
+screen's other EDITs (SHELVES, TAGS, a line of LISTS). A TV types nothing: CSS
+hides the cell there, and the address opens the series in the TV app
+([`TV.md`](TV.md)).
+
+**The groups**, numbered as drawn: 00 the tile (beside the rest from 1024 px, with
+WHAT IS WHOSE), 01 the title with the source's own under it, 02 the other names,
+03 the cover and 04 the kind, 05 the synopsis and the status, 06 links to what stays
+on the series screen. **The cover and the kind are shown, not changed**, until
+their own pages exist: no cell of theirs looks pressable. Each fact says **FROM
+‹SOURCE›**, **SET HERE** or **EDITED** (not saved yet). A series with no source whose
+name is known (a group named by hand, a file of one's own) says none
+(`sourceNameOf`, `edit/view.server.ts`).
+
+- **What is typed is the page's own.** It is taken from the load once, so a poll,
+  another tab's write or any refresh of the screen's data moves nothing under the
+  person typing. A change typed back to what it was is no change.
+- **A name** says where it is from: FROM ‹SOURCE› when it is the source's title now,
+  OLD TITLE, SET HERE, and RENAMED ‹day› when that is known. Enter in ANOTHER NAME
+  adds it; a name still in the field is saved with the rest.
+- **A status cell** picked again goes back to what it was: nothing here sets none.
+- **The source's words.** Under a fact set here stand the source's own, with USE THE
+  SOURCE'S. When the source says something newer they are offered, with USE THEIRS
+  and KEEP THESE; kept, they aren't offered again until it says something else.
+  After a MOVE, until the new source answers, the row says it HASN'T SAID YET.
+- **The load reads no entry**: `seriesPage` reads every one, and a page of fields
+  must not wait for a thousand chapters.
+
+**Saving.** SAVE posts plain fields with an `opened` field beside them, what the page
+opened with, so the server can tell an edit from a change made meanwhile. Without
+script the form saves and opens the series, with no band. SAVE waits, saying why,
+for a title, a shorter text, a choice, or the connection.
+
+| When                                    | The page                                                                                        |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Another device changed one of the facts | nothing is saved; both values, KEEP THE OTHER and KEEP THIS ONE, then SAVE again                |
+| The workstation is out of reach         | SAVE is off and comes back by itself. Never in a tab or on THIS PHONE, where the server is here |
+| SAVE got no answer                      | says so; the text stays, and it can be pressed again                                            |
+| The series was deleted                  | says so, with the text still there, after SAVE or after any refresh (`edit/+error.svelte`)      |
+
+**Leaving** with changes not saved asks: SAVE AND LEAVE, LEAVE WITHOUT SAVING, KEEP
+EDITING. Every way out goes through `beforeNavigate`: ←, CANCEL, a link of group 06,
+the app's navigation, the browser's back and forward and the phone's back key.
+Closing or reloading the tab is asked about by the browser in its own words. Back
+while the sheet is up closes it. After the answer the page goes where the person
+was going. A save that is refused stays. HIDE AGAIN on a hidden series is the one
+exception: it goes at once, or the series would stay drawn after it was hidden.
+
+**After SAVE** the series screen is a step back when it is behind, so its own ← and
+`?from=` are as they were, and opens in this page's place when it isn't (from the
+library or a typed address): back never returns to a page already saved. Screens
+preloaded before the save are dropped first.
+
+**The band** is on another screen than the action, so the save's answer waits in
+`held.svelte.ts` for that one series: `EDITED · TITLE, STATUS` / `WAS …` with UNDO.
+The series screen clears it: by its ✕, when another action there is answered, and
+when it is left. A reload has none. A synopsis is named, never quoted. UNDO answers
+`PUT BACK · …` / `NOTHING ELSE CHANGED`, or names what changed since and was left.
+
+**Hidden**: with reveal off the page, its data, the save and the UNDO are 404, and a
+browsing record has no page. With it on, the page wears the reveal frame and the
+HIDDEN badge.
+
+- **The colour stays.** `hueFor(title)` picks a series' hue once, at its INSERT.
+- **A Work keeps its own name** (`works.name`), renamed on the Work screen.
+- **The id is the identity**: no edit makes another series, and a rescan meets it by
+  its key.
+
+`tests/series-edit-flow.e2e.ts` walks all of it, `tests/series-edit-frame.e2e.ts`
+measures it at five sizes in both languages, and `web/tests/series-edit.e2e.ts`
+runs it in a tab and as THIS PHONE's. **Nobody has seen it on a phone.**
 
 ## How a fact is kept
 
@@ -639,7 +688,7 @@ series reads it as before. Beside it (migration 92):
 A fact that is the source's has NULL in all of its three: what is shown is what
 the source says. `src/lib/library/series-edit.ts` has every rule and no
 database; `src/lib/server/series-edit.ts` is the only writer once a series is
-made.
+made. `tests/series-rename-db.spec.ts` follows a new title through every import.
 
 **A title and the other names move together.** A new title puts the old one in
 the list, whoever renames it, the reader or the source; a title is never also

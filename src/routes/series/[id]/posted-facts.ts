@@ -17,8 +17,8 @@
  * since), are the writers' to refuse (`putBack`, `locate`).
  */
 import type { AddFacts, EndedWork, TakeOutFacts, WorkRecord } from '$lib/server/works';
-import type { MarkedThrough, SeriesRenameFacts } from '$lib/server/series';
-import { LIMITS, TOLD, type SeriesUndo } from '$lib/library/series-edit';
+import type { MarkedThrough } from '$lib/server/series';
+import { LIMITS, TOLD, type OpenedFacts, type SeriesUndo } from '$lib/library/series-edit';
 
 type Obj = Record<string, unknown>;
 
@@ -202,12 +202,26 @@ export function editUndo(v: unknown, seriesId: number): SeriesUndo | null {
 	};
 }
 
-/** A RENAME's facts, when it is this series that was renamed. */
-export function renameFacts(v: unknown, seriesId: number): SeriesRenameFacts | null {
-	if (!isObj(v) || v.seriesId !== seriesId) return null;
-	const undo = editUndo(v.undo, seriesId);
-	if (!isStr(v.title) || !isStr(v.name) || !undo) return null;
-	return { seriesId, title: v.title, name: v.name, undo };
+/** What the edit page opened with, as its form posts it back: only what a conflict is told by, so a wrong one saves nothing it shouldn't. */
+export function openedFacts(v: unknown): OpenedFacts | null {
+	if (!isObj(v) || !isObj(v.was) || !isObj(v.names) || !isObj(v.says)) return null;
+	const was: Partial<OpenedFacts['was']> = {};
+	const says: Partial<OpenedFacts['says']> = {};
+	for (const f of TOLD) {
+		const w = v.was[f];
+		const s = v.says[f];
+		if (!isObj(w) || !isStr(w.value) || !isWhen(w.set)) return null;
+		if (s !== null && !isStr(s)) return null;
+		was[f] = { value: w.value, set: w.set as number | null };
+		says[f] = s;
+	}
+	const { names, set } = v.names;
+	if (!Array.isArray(names) || !names.every(isStr) || !isWhen(set)) return null;
+	return {
+		was: was as OpenedFacts['was'],
+		names: { names, set: set as number | null },
+		says: says as OpenedFacts['says']
+	};
 }
 
 /**

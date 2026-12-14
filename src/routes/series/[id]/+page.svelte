@@ -34,9 +34,16 @@
 	import { m } from '$lib/paraglide/messages';
 	import { num } from '$lib/i18n/format';
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
+	import { dropHeld, heldEdit } from '$lib/components/series-edit/held.svelte';
+	import {
+		factList,
+		keptFacts,
+		putBackWords as editPutBack,
+		wasWords
+	} from '$lib/components/series-edit/words';
 	import { trail } from '$lib/start-trail.svelte';
 	import { partOf, trailHere } from '$lib/library/start';
-	import { afterNavigate, goto, invalidateAll } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import { offline } from '$lib/offline.svelte';
 	import { watchQueue } from '$lib/downloads-live.svelte';
@@ -63,7 +70,6 @@
 	import { kindFacts } from '$lib/library/kinds';
 	import { partDone } from '$lib/library/works';
 	import type { AddFacts, TakeOutFacts } from '$lib/server/works';
-	import type { SeriesRenameFacts } from '$lib/server/series';
 	import type { UnlinkFacts } from '$lib/server/catalogue';
 	import type { PendingFailed, Refusal } from '$lib/server/dupes';
 	import { withParam, readHref } from '$lib/library/links';
@@ -253,9 +259,19 @@
 	const unlinked = $derived(
 		latest && 'unlinked' in latest ? (latest.unlinked as UnlinkFacts) : null
 	);
-	// RENAME's band: the facts the action returned, so UNDO puts back exactly them.
-	const renamed = $derived(
-		latest && 'renamed' in latest ? (latest.renamed as SeriesRenameFacts) : null
+	// EDIT's band: the edit page's SAVE, left for this screen (held.svelte.ts).
+	// This screen clears it: by its ✕, when another action is answered here,
+	// and when it is left.
+	const edited = $derived(heldEdit(data.series.id));
+	$effect(() => {
+		if (form) dropHeld(data.series.id);
+	});
+	beforeNavigate(({ from, to }) => {
+		if (from && to?.url.pathname !== from.url.pathname) dropHeld(data.series.id);
+	});
+	/** Its UNDO's answer: what went back, and what had changed since and was left. */
+	const undone = $derived(
+		latest && 'undone' in latest && latest.undone ? editPutBack(latest.undone) : null
 	);
 	/**
 	 * REFRESH's answer: what the source lists that no entry was.
@@ -995,6 +1011,14 @@
 				<span class="back-label" data-back-word>{data.back.label.toUpperCase()}</span>
 			</a>
 			<div class="mid title">{series.title}</div>
+			<!-- EDIT (doc/SERIES.md, "The edit page"): never folded, and never on a TV. -->
+			<a
+				class="cell edit-cell"
+				href={resolve('/series/[id]/edit', { id: String(series.id) })}
+				aria-label={m.edit_open()}
+				data-focus-mark="in"
+				data-focus-id="series-edit">{m.edit_word()}</a
+			>
 			<!-- eslint-disable svelte/no-navigation-without-resolve -- readHref() resolves -->
 			<a
 				class="cell go"
@@ -1232,22 +1256,26 @@
 				</form>
 			{/snippet}
 		</Band>
-	{:else if renamed}
-		<!-- RENAME: the Work screen's idiom, the new name and the old, with UNDO. -->
+	{:else if undone}
+		<!-- What an EDIT's UNDO put back. -->
+		<Band title={undone.title} detail={undone.detail} ondismiss={dropAnswer} />
+	{:else if edited}
+		<!-- A SAVE on the edit page: what changed and what it was, with the one UNDO. -->
 		<Band
-			title="RENAMED · {renamed.name.toUpperCase()}"
-			detail={renamed.name === renamed.title
-				? 'THE SAME NAME'
-				: `WAS ${renamed.title.toUpperCase()}`}
-			ondismiss={dropAnswer}
+			title={edited.changed.length > 0
+				? m.edit_done({ what: factList(edited.changed) })
+				: m.edit_done_kept({ what: factList(keptFacts(edited.undo)) })}
+			detail={edited.changed.length > 0
+				? m.edit_done_was({ what: wasWords(edited.undo) })
+				: m.edit_done_kept_detail()}
+			ondismiss={() => dropHeld(series.id)}
 		>
 			{#snippet action()}
-				{#if renamed.name !== renamed.title}
-					<form method="POST" action="?/undoRename" use:enhance>
-						<input type="hidden" name="facts" value={JSON.stringify(renamed)} />
-						<button type="submit">UNDO</button>
-					</form>
-				{/if}
+				<!-- A synopsis can be long: multipart, which doesn't triple it. -->
+				<form method="POST" action="?/undoEdit" enctype="multipart/form-data" use:enhance>
+					<input type="hidden" name="facts" value={JSON.stringify(edited.undo)} />
+					<button type="submit">{m.edit_undo()}</button>
+				</form>
 			{/snippet}
 		</Band>
 	{:else if takenOut}
@@ -1954,6 +1982,12 @@
 		text-overflow: ellipsis;
 		visibility: hidden;
 	}
+	/* EDIT keeps its place beside ▶ whether or not the bar is compact. */
+	.edit-cell {
+		border-left: var(--hairline);
+		color: var(--text-1);
+		text-decoration: none;
+	}
 	.go {
 		display: none;
 		text-decoration: none;
@@ -1981,6 +2015,12 @@
 	@media (max-width: 599px) {
 		.back-label {
 			font-size: 13px;
+		}
+		.edit-cell {
+			padding: 0 14px;
+		}
+		.bar.compact .mid {
+			padding: 0 10px;
 		}
 	}
 
@@ -2099,6 +2139,10 @@
 	@media (pointer: none) and (min-width: 900px) {
 		.bar {
 			margin-top: var(--safe-y);
+		}
+		/* A TV types nothing, so it has no way to the page. */
+		.edit-cell {
+			display: none;
 		}
 		/* MORE at the bar's right end, ruled off what is before it. Something
 		   that needs the user (DETAILS' ink) is an 8px ink square before the

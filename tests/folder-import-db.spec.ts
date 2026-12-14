@@ -15,6 +15,7 @@ process.env.DATABASE_PATH = ':memory:';
 
 const { getDb } = await import('$lib/server/db');
 const { readFacts, saveSeries } = await import('$lib/server/series-edit');
+const { openedWith } = await import('$lib/library/series-edit');
 const { runImport } = await import('$lib/server/import');
 const { pickedSources } = await import('$lib/server/import/folder');
 const { choosePicked, pickedRecord, recordPickedScan, removePicked } =
@@ -319,7 +320,7 @@ describe('REMOVE, and the folder chosen again', () => {
 			{
 				title: { was: { value: k.title, set: null }, to: 'My Comet' },
 				names: { was: { names: [], set: null }, add: ['Comet'], remove: [] },
-				description: { was: { value: k.description, set: null }, to: 'Mine.' },
+				description: { was: openedWith(k, 'description'), to: 'Mine.' },
 				status: { was: { value: k.status, set: null }, to: 'hiatus' }
 			},
 			true,

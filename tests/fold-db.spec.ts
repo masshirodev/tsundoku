@@ -10,7 +10,11 @@ process.env.DATABASE_PATH = ':memory:';
 
 const { getDb } = await import('$lib/server/db');
 const { runImport } = await import('$lib/server/import');
-const { renameSeries } = await import('$lib/server/series');
+const { readFacts, saveSeries } = await import('$lib/server/series-edit');
+const { openedWith } = await import('$lib/library/series-edit');
+/** A new title, as the edit page saves one. */
+const renameSeries = (id: number, to: string) =>
+	saveSeries(id, { title: { was: openedWith(readFacts(id)!, 'title'), to } }, true);
 const { ASURA, backup, cbz, comicInfo, writeMihonFolder } = await import('./helpers/mihon-fixture');
 
 /**

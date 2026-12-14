@@ -42,11 +42,8 @@ import {
 	markReadThrough,
 	undoMarkReadThrough,
 	removeTag,
-	RenameError,
-	renameSeries,
 	seriesPage,
-	setDirection,
-	undoRenameSeries
+	setDirection
 } from '$lib/server/series';
 import { isRevealed } from '$lib/server/prefs';
 import { seriesReadingTime } from '$lib/server/reading-time';
@@ -137,12 +134,13 @@ import {
 	workOfferFor,
 	workParts
 } from '$lib/server/works';
+import { undoSave } from '$lib/server/series-edit';
 import {
 	addFacts,
+	editUndo,
 	hideFacts,
 	markThroughFacts,
 	parsePosted,
-	renameFacts,
 	takeOutFacts
 } from './posted-facts';
 
@@ -763,33 +761,27 @@ export const actions: Actions = {
 	},
 
 	/**
-	 * RENAME on the FILE row (doc/SERIES.md, "RENAME"): the reader's name
-	 * for the series, kept through scans, refreshes and imports. The band
-	 * carries the facts for UNDO, as the Work screen's does.
+	 * UNDO of a SAVE on the edit page (doc/SERIES.md, "The edit page"), whose
+	 * band this screen draws. Each fact goes back unless it changed since, and
+	 * the answer says which did.
 	 */
-	rename: async ({ request, params, cookies }) => {
-		const s = target(params, cookies);
-		try {
-			const renamed = renameSeries(s.id, String((await request.formData()).get('name') ?? ''));
-			return { ok: true, renamed };
-		} catch (e) {
-			if (e instanceof RenameError) return fail(400, { message: e.message });
-			throw e;
-		}
-	},
-
-	undoRename: async ({ request, params, cookies }) => {
+	undoEdit: async ({ request, params, cookies }) => {
 		const s = target(params, cookies);
 		// A band's facts are this series' own; a posted id for another is refused.
-		const facts = renameFacts(parsePosted((await request.formData()).get('facts')), s.id);
-		if (!facts) return fail(400, { message: 'NOTHING TO UNDO' });
-		try {
-			undoRenameSeries(facts);
-		} catch (e) {
-			if (e instanceof RenameError) return fail(400, { message: e.message });
-			throw e;
-		}
-		return { ok: true };
+		const undo = editUndo(parsePosted((await request.formData()).get('facts')), s.id);
+		if (!undo) return fail(400, { message: m.edit_nothing_to_undo() });
+		const out = undoSave(undo, isRevealed(cookies));
+		if (!out) error(404, 'not found');
+		return {
+			ok: true,
+			undone: {
+				back: out.back,
+				not: out.not,
+				offered: out.offered,
+				already: out.already,
+				facts: { title: out.facts.title, status: out.facts.status }
+			}
+		};
 	},
 
 	hide: async ({ request, params, cookies }) => {

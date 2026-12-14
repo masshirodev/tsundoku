@@ -20,14 +20,6 @@ export type Told = (typeof TOLD)[number];
 export type Fact = Told | 'names';
 export const FACTS: readonly Fact[] = ['title', 'names', 'description', 'status'];
 
-/** What each fact is called on the page and in its band. */
-export const FACT_WORD: Record<Fact, string> = {
-	title: 'TITLE',
-	names: 'OTHER NAMES',
-	description: 'SYNOPSIS',
-	status: 'STATUS'
-};
-
 /** A title the series had, and when it stopped being one (0: nobody kept it). */
 export type OldName = { name: string; at: number };
 
@@ -338,10 +330,101 @@ export function carry(from: SeriesFacts, into: SeriesFacts): SeriesFacts {
 	return k;
 }
 
+// ---- what was typed ------------------------------------------------------------------
+
+/** What the page's fields hold. `status` is a stored word: a cell's own, or the source's. */
+export type Typed = {
+	title: string;
+	names: string[];
+	description: string;
+	status: string;
+	keep: Partial<Record<Told, string>>;
+};
+
+/** What the page opened with, as it posts it back: no text longer than a title. */
+export type OpenedFacts = {
+	was: Record<Told, Opened>;
+	names: { names: string[]; set: number | null };
+	/** The source's words, where they are known. */
+	says: Record<Told, string | null>;
+};
+
+export function openedFacts(k: SeriesFacts): OpenedFacts {
+	const says = (f: Told) => {
+		const w = sourceWord(k, f);
+		return w === null ? null : signed(f, w);
+	};
+	return {
+		was: {
+			title: openedWith(k, 'title'),
+			description: openedWith(k, 'description'),
+			status: openedWith(k, 'status')
+		},
+		names: { names: k.names, set: k.set.names },
+		says: { title: says('title'), description: says('description'), status: says('status') }
+	};
+}
+
+/**
+ * The changes in what was typed. One typed back to what it was is none, and the
+ * source's own words, typed or asked for, are the source's again.
+ */
+export function editOf(opened: OpenedFacts, typed: Typed): SeriesEdit {
+	const edit: SeriesEdit = {};
+	for (const f of TOLD) {
+		const was = opened.was[f];
+		const says = opened.says[f];
+		const value = typed[f];
+		const is = (w: string) => (f === 'description' ? signed(f, value) === w : same(f, value, w));
+		if (is(was.value)) {
+			const kept = typed.keep[f];
+			if (kept !== undefined) edit.keep = { ...edit.keep, [f]: kept };
+			continue;
+		}
+		edit[f] =
+			was.set !== null && says !== null && is(says) ? { was, source: true } : { was, to: value };
+	}
+	const names = [...new Set(typed.names.map(foldName).filter((n) => n !== ''))];
+	const add = names.filter((n) => !opened.names.names.includes(n));
+	const remove = opened.names.names.filter((n) => !typed.names.includes(n));
+	if (add.length > 0 || remove.length > 0) edit.names = { was: opened.names, add, remove };
+	return edit;
+}
+
+/** The facts an edit is about, in the page's order. */
+export const factsIn = (edit: SeriesEdit): Fact[] =>
+	FACTS.filter((f) => edit[f] !== undefined || (f !== 'names' && edit.keep?.[f] !== undefined));
+
 // ---- a save --------------------------------------------------------------------------
 
-/** The value the page opened with, and whose it was. */
+/**
+ * The value the page opened with, and whose it was. A synopsis is told by its
+ * sign (`openedWith`): the page posts it back beside the one that was typed, and
+ * two long ones would not fit one request.
+ */
 export type Opened = { value: string; set: number | null };
+
+/** A short sign of a text: the same text has the same one. */
+export function sign(text: string): string {
+	let a = 0xdeadbeef;
+	let b = 0x41c6ce57;
+	for (let i = 0; i < text.length; i++) {
+		const c = text.charCodeAt(i);
+		a = Math.imul(a ^ c, 2654435761);
+		b = Math.imul(b ^ c, 1597334677);
+	}
+	a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+	b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+	return `${text.length.toString(36)}.${(b >>> 0).toString(36)}.${(a >>> 0).toString(36)}`;
+}
+
+const signed = (f: Told, value: string) => (f === 'description' ? sign(foldText(value)) : value);
+export const openedWith = (k: SeriesFacts, f: Told): Opened => ({
+	value: signed(f, k[f]),
+	set: k.set[f]
+});
+const isStill = (k: SeriesFacts, f: Told, was: Opened) =>
+	f === 'description' ? signed(f, k[f]) === was.value : same(f, k[f], was.value);
 
 /** One fact's change: the reader's own words, or the source's again. */
 export type Change = { was: Opened } & ({ to: string } | { source: true });
@@ -371,6 +454,7 @@ export type SeriesUndo = {
 				was: string;
 				set: number | null;
 				seen: string | null;
+				/** As it was left; a synopsis by its sign. */
 				now: string;
 				/** The save gave it back to the source. */
 				given: boolean;
@@ -392,8 +476,8 @@ export type SeriesUndo = {
 
 /** A fact another device changed since the page opened: both values, when it was set there (null: given back to the source), and nothing was saved. */
 export type Conflict = { fact: Fact; yours: string; theirs: string; at: number | null };
-/** A value that can't be kept, and why. */
-export type Refusal = { fact: Fact; message: string };
+/** A value that can't be kept, and why: empty, over the fact's limit, too many names, or none of the four statuses. */
+export type Refusal = { fact: Fact; why: 'blank' | 'long' | 'many' | 'cell' };
 
 export type Saved =
 	| { kind: 'saved'; facts: SeriesFacts; undo: SeriesUndo; changed: Fact[] }
@@ -411,37 +495,27 @@ const sameSet = (a: string[], b: string[]) =>
 export const stampAfter = (k: SeriesFacts, now: number) =>
 	Math.max(now, ...FACTS.map((f) => (k.set[f] ?? -1) + 1));
 
-function refusalsOf(k: SeriesFacts, edit: SeriesEdit): Refusal[] {
+/** What of an edit can't be kept, with the facts it would be saved over. */
+export function refusalsOf(k: SeriesFacts, edit: SeriesEdit): Refusal[] {
 	const out: Refusal[] = [];
 	const t = edit.title;
 	if (t && 'to' in t) {
-		if (foldName(t.to) === '') out.push({ fact: 'title', message: 'A SERIES NEEDS A NAME' });
-		else if (foldName(t.to).length > LIMITS.title)
-			out.push({
-				fact: 'title',
-				message: `A TITLE HOLDS ${LIMITS.title.toLocaleString('en-US')} CHARACTERS`
-			});
+		if (foldName(t.to) === '') out.push({ fact: 'title', why: 'blank' });
+		else if (foldName(t.to).length > LIMITS.title) out.push({ fact: 'title', why: 'long' });
 	}
 	if (edit.names) {
 		if (edit.names.add.some((n) => foldName(n).length > LIMITS.title))
-			out.push({
-				fact: 'names',
-				message: `A NAME HOLDS ${LIMITS.title.toLocaleString('en-US')} CHARACTERS`
-			});
+			out.push({ fact: 'names', why: 'long' });
 		const left = k.names.filter((n) => !edit.names!.remove.includes(n));
 		const more = edit.names.add.map(foldName).filter((n) => n !== '' && !left.includes(n));
 		if (more.length > 0 && left.length + more.length > LIMITS.names)
-			out.push({ fact: 'names', message: `${LIMITS.names} OTHER NAMES AT MOST` });
+			out.push({ fact: 'names', why: 'many' });
 	}
 	const d = edit.description;
 	if (d && 'to' in d && foldText(d.to).length > LIMITS.description)
-		out.push({
-			fact: 'description',
-			message: `A SYNOPSIS HOLDS ${LIMITS.description.toLocaleString('en-US')} CHARACTERS`
-		});
+		out.push({ fact: 'description', why: 'long' });
 	const s = edit.status;
-	if (s && 'to' in s && statusCell(s.to) === null)
-		out.push({ fact: 'status', message: 'PICK ONE OF THE FOUR' });
+	if (s && 'to' in s && statusCell(s.to) === null) out.push({ fact: 'status', why: 'cell' });
 	return out;
 }
 
@@ -451,7 +525,7 @@ function refusalsOf(k: SeriesFacts, edit: SeriesEdit): Refusal[] {
  * newer words are offered after.
  */
 function changedElsewhere(k: SeriesFacts, f: Told, was: Opened): boolean {
-	if (same(f, k[f], was.value)) return false;
+	if (isStill(k, f, was)) return false;
 	return !(k.set[f] === null && was.set === null);
 }
 
@@ -517,13 +591,15 @@ export function save(facts: SeriesFacts, edit: SeriesEdit, seriesId: number, now
 			if (k.set[f] === null) {
 				k.source[f] = k[f];
 				// The words the page showed: newer ones that came while it was open are offered after.
-				k.seen[f] = c.was.set === null ? c.was.value : k[f];
+				// A synopsis's are gone by then: none at all is what differs from whatever it says now.
+				const shown = isStill(k, f, c.was) || c.was.set !== null;
+				k.seen[f] = shown ? k[f] : f === 'description' ? '' : c.was.value;
 			}
 			k.set[f] = at;
 			show(k, f, to, at);
 			if (f === 'title') k.removed = without(k.removed, to);
 		}
-		told[f] = { ...before, now: k[f], given };
+		told[f] = { ...before, now: signed(f, k[f]), given };
 		changed.push(f);
 	}
 
@@ -616,7 +692,7 @@ export function putBack(facts: SeriesFacts, u: SeriesUndo): PutBack {
 	const untouchedNames = sameList(k.names, u.names.now);
 	for (const f of asked) {
 		const t = u.told[f]!;
-		if (t.given ? k.set[f] !== null : k.set[f] !== u.at || k[f] !== t.now) {
+		if (t.given ? k.set[f] !== null : k.set[f] !== u.at || signed(f, k[f]) !== t.now) {
 			not.push(f);
 			continue;
 		}

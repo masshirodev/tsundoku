@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
 	carry,
 	CELL_STATUS,
+	editOf,
+	factsIn,
 	follow,
 	foldText,
 	keepName,
@@ -9,12 +11,14 @@ import {
 	LIMITS,
 	nameHere,
 	newerWord,
+	openedFacts,
+	openedWith,
 	putBack,
 	save,
+	sign,
 	sourceWord,
 	statusCell,
 	unmarked,
-	type Opened,
 	type SeriesEdit,
 	type SeriesFacts,
 	type SeriesUndo,
@@ -37,7 +41,7 @@ const facts = (over: Partial<SeriesFacts> = {}): SeriesFacts => ({
 	removed: [],
 	...over
 });
-const was = (k: SeriesFacts, f: Told): Opened => ({ value: k[f], set: k.set[f] });
+const was = openedWith;
 const to = (k: SeriesFacts, f: Told, value: string) => ({ [f]: { was: was(k, f), to: value } });
 const back = (k: SeriesFacts, f: Told) => ({ [f]: { was: was(k, f), source: true as const } });
 const names = (k: SeriesFacts, add: string[], remove: string[] = []): SeriesEdit => ({
@@ -247,27 +251,19 @@ describe('a save', () => {
 			const s = save(k, edit, 1, 100);
 			return s.kind === 'refused' ? s.refusals : s.kind;
 		};
-		expect(refused(to(k, 'title', ' \t '))).toEqual([
-			{ fact: 'title', message: 'A SERIES NEEDS A NAME' }
-		]);
-		expect(refused(to(k, 'title', 'x'.repeat(2_001)))).toEqual([
-			{ fact: 'title', message: 'A TITLE HOLDS 2,000 CHARACTERS' }
-		]);
+		expect(refused(to(k, 'title', ' \t '))).toEqual([{ fact: 'title', why: 'blank' }]);
+		expect(refused(to(k, 'title', 'x'.repeat(2_001)))).toEqual([{ fact: 'title', why: 'long' }]);
 		expect(refused(to(k, 'title', 'x'.repeat(2_000)))).toBe('saved');
-		expect(refused(names(k, ['One more']))).toEqual([
-			{ fact: 'names', message: '500 OTHER NAMES AT MOST' }
-		]);
+		expect(refused(names(k, ['One more']))).toEqual([{ fact: 'names', why: 'many' }]);
 		expect(refused(names(k, ['One more'], ['Name 0']))).toBe('saved');
 		expect(refused(names(k, ['x'.repeat(2_001)], ['Name 0']))).toEqual([
-			{ fact: 'names', message: 'A NAME HOLDS 2,000 CHARACTERS' }
+			{ fact: 'names', why: 'long' }
 		]);
 		expect(refused(to(k, 'description', 'x'.repeat(100_001)))).toEqual([
-			{ fact: 'description', message: 'A SYNOPSIS HOLDS 100,000 CHARACTERS' }
+			{ fact: 'description', why: 'long' }
 		]);
 		expect(refused(to(k, 'description', 'x'.repeat(100_000)))).toBe('saved');
-		expect(refused(to(k, 'status', 'licensed'))).toEqual([
-			{ fact: 'status', message: 'PICK ONE OF THE FOUR' }
-		]);
+		expect(refused(to(k, 'status', 'licensed'))).toEqual([{ fact: 'status', why: 'cell' }]);
 		// One of them is enough to stop the others.
 		expect(refused({ ...to(k, 'title', ''), ...to(k, 'status', 'hiatus') })).toHaveLength(1);
 	});
@@ -327,6 +323,76 @@ describe('a save', () => {
 		expect(undone.offered).toEqual(['title']);
 		expect(newerWord(undone.facts, 'title')).toBe('B');
 		expect(putBack(undone.facts, posted(kept.undo)).already).toBe(true);
+	});
+});
+
+describe('what was typed, against what the page opened with', () => {
+	const blank = (k: SeriesFacts) => ({
+		title: k.title,
+		names: k.names,
+		description: k.description,
+		status: k.status,
+		keep: {}
+	});
+
+	it('is no change while every field says what it did, however it came back from a form', () => {
+		const k = facts({ names: ['Salt'], description: 'One.\nTwo.', status: 'Ongoing' });
+		const opened = openedFacts(k);
+		expect(editOf(opened, blank(k))).toEqual({});
+		expect(
+			editOf(opened, {
+				title: ' The  Salt Road ',
+				names: ['Salt', ' '],
+				description: 'One.\r\nTwo.',
+				status: 'ongoing',
+				keep: {}
+			})
+		).toEqual({});
+		// What the page posts back holds no synopsis: two long ones would not fit a request.
+		expect(JSON.stringify(opened)).not.toContain('One.');
+	});
+
+	it('names each change, and the source’s own words are the source’s again', () => {
+		const k = facts();
+		const mine = saved(k, {
+			...to(k, 'title', 'Mine'),
+			...to(k, 'description', 'Mine.'),
+			...names(k, ['A', 'B'])
+		}).facts;
+		const edit = editOf(openedFacts(mine), {
+			...blank(mine),
+			title: 'The Salt Road',
+			names: ['The Salt Road', 'B', 'C'],
+			description: 'A road of salt.',
+			status: 'hiatus'
+		});
+		expect(edit.title).toMatchObject({ source: true });
+		expect(edit.description).toMatchObject({ source: true });
+		expect(edit.status).toMatchObject({ to: 'hiatus' });
+		expect(edit.names).toMatchObject({ add: ['C'], remove: ['A'] });
+		expect(factsIn(edit)).toEqual(['title', 'names', 'description', 'status']);
+	});
+
+	it('KEEP THESE is a change by itself, and none once the words are typed over', () => {
+		const k = follow(saved(facts(), to(facts(), 'title', 'Mine')).facts, { title: 'B' }, 110);
+		const kept = { ...blank(k), keep: { title: 'B' } };
+		expect(factsIn(editOf(openedFacts(k), kept))).toEqual(['title']);
+		expect(editOf(openedFacts(k), { ...kept, title: 'C' })).not.toHaveProperty('keep');
+	});
+
+	it('a synopsis the source changed while the page was open is offered after the save', () => {
+		const open = facts();
+		const edit = editOf(openedFacts(open), { ...blank(open), description: 'Mine.' });
+		const s = saved(follow(open, { description: 'Newer.' }, 50), edit, 100).facts;
+		expect(s.description).toBe('Mine.');
+		expect(newerWord(s, 'description')).toBe('Newer.');
+		expect(newerWord(saved(open, edit, 100).facts, 'description')).toBeNull();
+	});
+
+	it('signs a text by its words alone', () => {
+		expect(sign('a road')).toBe(sign('a road'));
+		const some = ['', 'a', 'b', 'ab', 'ba', 'a road', 'a Road', '道', 'x'.repeat(5_000)];
+		expect(new Set(some.map(sign)).size).toBe(some.length);
 	});
 });
 

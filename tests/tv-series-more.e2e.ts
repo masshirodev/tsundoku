@@ -7,8 +7,8 @@ import { expect, test } from './fixtures';
  * not a DETAILS fold down the column. OK opens a 420px panel with ABOUT and
  * the rows in the fold's order; BACK closes it onto MORE; it is never
  * remembered. Runs in the `tv` project (960x540, no pointer), on Boku no
- * Kokoro no Yabai Yatsu, which no flow file writes; nothing here writes
- * (RENAME's field is opened and cancelled). MORE's mark is tv-series-lists'.
+ * Kokoro no Yabai Yatsu, which no flow file writes; nothing here writes (DELETE's
+ * sheet is opened and closed). MORE's mark is tv-series-lists'.
  */
 
 const TITLE = 'Boku no Kokoro no Yabai Yatsu';
@@ -148,30 +148,44 @@ test('OK on MORE opens a 420px panel, ABOUT then the rows in the fold’s order;
 	await expect(more(page)).toHaveAttribute('aria-expanded', 'false');
 });
 
-test('a row inside works from the pad: RENAME opens its field in the panel, CANCEL closes it', async ({
+test('a row inside works from the pad: DELETE opens its sheet, BACK closes it and nothing is written', async ({
 	page
 }) => {
 	await open(page);
 	await more(page).focus();
 	await page.keyboard.press('Enter');
 	await expect(panel(page)).toBeVisible();
-	const rename = panel(page).getByRole('button', { name: 'RENAME', exact: true });
-	// ↓ through the panel's stops to FILE's RENAME, as a remote does.
+	const del = panel(page).getByRole('button', { name: 'DELETE', exact: true });
+	// ↓ through the panel's stops to FILE's cells, then along them, as a remote does.
 	for (let i = 0; i < 40; i++) {
-		if (await rename.evaluate((n) => n === document.activeElement)) break;
+		if (await page.evaluate(() => !!document.activeElement?.closest('.file-row'))) break;
 		await page.keyboard.press('ArrowDown');
 	}
-	await expect(rename).toBeFocused();
+	for (let i = 0; i < 4; i++) {
+		if (await del.evaluate((n) => n === document.activeElement)) break;
+		await page.keyboard.press('ArrowRight');
+	}
+	await expect(del).toBeFocused();
 	await page.keyboard.press('Enter');
-	const field = panel(page).getByRole('textbox', { name: "The series' name" });
-	await expect(field).toBeFocused();
-	await expect(field).toHaveValue(TITLE);
-	// ↓ leaves the field for its cells; CANCEL closes it, nothing written.
-	await panel(page).getByRole('button', { name: 'CANCEL', exact: true }).focus();
-	await page.keyboard.press('Enter');
-	await expect(field).toHaveCount(0);
-	await expect(panel(page)).toBeVisible();
+	const sheet = page.getByRole('dialog', { name: /^DELETE/ });
+	await expect(sheet).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(sheet).toHaveCount(0);
 	await expect(page.getByRole('heading', { name: TITLE })).toBeVisible();
+});
+
+test('a TV has no way to the edit page: not in the bar, the panel or the rows', async ({
+	page
+}) => {
+	await open(page);
+	const way = page.locator('a[href$="/edit"]');
+	await expect(way).toHaveCount(1);
+	await expect(way).toBeHidden();
+	await more(page).focus();
+	await page.keyboard.press('Enter');
+	await expect(panel(page)).toBeVisible();
+	await expect(panel(page).getByRole('button', { name: 'RENAME' })).toHaveCount(0);
+	await expect(panel(page).locator('a[href$="/edit"]')).toHaveCount(0);
 });
 
 test('the pad reaches MORE: → from ← LIBRARY, and ↑ from the list’s first row', async ({

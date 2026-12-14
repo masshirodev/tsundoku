@@ -15,7 +15,12 @@ const { encode } = await import('./helpers/protobuf-writer');
 type Msg = import('./helpers/protobuf-writer').Msg;
 const { writeHentoidFolder } = await import('./helpers/hentoid-fixture');
 const { groupIntoSeries } = await import('$lib/server/books');
-const { markEntries, renameSeries } = await import('$lib/server/series');
+const { markEntries } = await import('$lib/server/series');
+const { readFacts, saveSeries } = await import('$lib/server/series-edit');
+const { openedWith } = await import('$lib/library/series-edit');
+/** A new title, as the edit page saves one. */
+const renameSeries = (id: number, to: string) =>
+	saveSeries(id, { title: { was: openedWith(readFacts(id)!, 'title'), to } }, true);
 const { closeDeadJobs } = await import('$lib/server/import/write');
 const { currentScan, dismissScan } = await import('$lib/server/library');
 

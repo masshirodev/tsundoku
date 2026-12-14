@@ -895,16 +895,16 @@ test.describe('every tag can be read and opened', () => {
 
 	/**
 	 * "Under REFRESH and FOLLOW". The shared seed has no series with a
-	 * DOWNLOAD row, and a source's series only has a description if the source
-	 * gave one when it was added (REFRESH writes none), so this adds one the way
-	 * the user does, from the source's preview.
+	 * DOWNLOAD row. A source's series has a description once its source has been
+	 * asked, as this one is behind its first visit, or from the preview it was
+	 * added from.
 	 */
 	test('DOWNLOAD, with REFRESH and FOLLOW, stands above ABOUT and TAGS', async ({ page }) => {
 		await visit(page, world.ids.tagged);
 		test.skip(await line(page).isVisible(), 'the fold keeps ABOUT and TAGS where they stood');
 
 		const box = async (l: Locator) => (await l.boundingBox())!;
-		const expectUnderDownload = async (about: boolean) => {
+		const expectUnderDownload = async () => {
 			const download = page.locator('.panel .dl-row:visible');
 			await expect(download).toBeVisible();
 			// One line of the row or a line of its own under it, by the panel's width.
@@ -918,16 +918,16 @@ test.describe('every tag can be read and opened', () => {
 			const tags = await box(row(page));
 			expect(bottom).toBeLessThanOrEqual(tags.y);
 			const label = page.locator('.panel .label:visible', { hasText: /^ABOUT/ });
-			if (!about) {
-				await expect(label).toHaveCount(0);
-				return;
-			}
 			await expect(label).toHaveCount(1);
 			const aboutAt = await box(label);
 			expect(bottom).toBeLessThanOrEqual(aboutAt.y);
 			expect(aboutAt.y).toBeLessThan(tags.y);
 		};
-		await expectUnderDownload(false);
+		await expect(async () => {
+			await page.reload();
+			await expect(page.locator('.panel .about:visible p')).toBeVisible({ timeout: 1_000 });
+		}).toPass();
+		await expectUnderDownload();
 
 		await page.goto(
 			`${world.base}/downloads/source/${previewId}?from=${encodeURIComponent(`/browse/${SOURCE.id}`)}`
@@ -938,7 +938,7 @@ test.describe('every tag can be read and opened', () => {
 		await expect(page.getByRole('heading', { name: 'Preview Me Tagged' })).toBeVisible();
 		await page.waitForLoadState('networkidle');
 		await expect(page.locator('.panel .about:visible p')).toHaveText('A preview with tags.');
-		await expectUnderDownload(true);
+		await expectUnderDownload();
 	});
 
 	test('MORE belongs to the series it was opened on, across a move on the same screen', async ({
@@ -958,7 +958,7 @@ test.describe('every tag can be read and opened', () => {
 			document.body.append(a);
 			a.click();
 		}, `/series/${world.ids.twice}`);
-		await expect(page.getByRole('heading', { name: 'Twice Tagged Mecha' })).toBeVisible();
+		await expect(page).toHaveURL(`${world.base}/series/${world.ids.twice}`);
 		if (await line(page).isVisible()) await toggle(page, true);
 		await expect(row(page).locator('button.more')).toHaveText('+ 4 MORE ↓');
 		// And the first series still opens on a press, not left half-way.
