@@ -35,9 +35,10 @@ class CrossingTest {
 		val head = "POST\nhttp://engine.tsundoku.invalid/dalvik?q=灯台の夜\nx-title: Café 🏮\n"
 		assertEquals(head, crossed(head))
 		// Each place a piece can end, between the two halves of a character too.
-		val long = "a" + "🏮é灯".repeat(40_000)
-		assertEquals(long, crossed(long))
-		assertEquals("b$long", crossed("b$long"))
+		for (before in 0..3) {
+			val long = "a".repeat(before) + "🏮é灯".repeat(40_000)
+			assertEquals(long, crossed(long))
+		}
 	}
 
 	@Test

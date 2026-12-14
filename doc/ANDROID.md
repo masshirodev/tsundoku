@@ -99,8 +99,10 @@ from the flavour's `BuildConfig.FORM`, one tested function per difference
 The few things that are manifest or theme live in each flavour's folder, merged
 over `src/main`'s manifest: `src/tv` has the `LEANBACK_LAUNCHER` entry,
 `android.software.leanback` (`required=false`), the banner and the landscape
-lock; `src/mobile` has `adjustResize` and a dark and a light theme
-(`values/` and `values-notnight/`).
+lock; `src/mobile` has `adjustResize`, a dark and a light theme
+(`values/` and `values-notnight/`), and the services: `KeepService`, and
+`EngineService` in a process of its own, `:engine`, where the extension engine
+runs ([`ANDROID-EDITION.md`](ANDROID-EDITION.md), "Trust"). The TV app has neither.
 
 The Kotlin package and the namespace are `dev.masshiro.tsundoku.tv` for both:
 renaming them would move every file for no behaviour, and the application id
@@ -1214,9 +1216,16 @@ owns which fact). In the app:
 
 - **Who does what.** `PhoneKeeper` keeps the queue and the files; `LocalCopier`
   fetches one chapter; `LocalFiles` is the one door to the folder, and refuses a
-  path that isn't three plain names inside it; `LocalEngine` starts the engine
-  once a process, for LOCAL's page and for a chapter fetched with no activity.
-  `LocalHost`'s threads end with the activity; the copy is on the keeper's own.
+  path that isn't three plain names inside it; `LocalEngine` is the one way to
+  the engine's process, for LOCAL's page and for a chapter fetched with no
+  activity: it holds the connection for as long as the app's process lives, and the
+  next call after that process ended makes another.
+  `LocalHost`'s threads and its calls to the engine end with the activity
+  (`OpenCalls`); the copy is on the keeper's own.
+- **The engine's process ending midway** fails the chapter being copied as any
+  failure of its source does: one try, and the next asks for the pages again. With
+  the app closed, `KeepService` keeps both processes: Android ranks the engine's by
+  the app's, which is bound to it.
 - **Pages at a site's own address** go through `NativeFetch` marked as somebody
   else's choice: to the internet or nowhere ([What a plugin may
   reach](#what-a-novel-plugin-may-reach)).
@@ -1302,13 +1311,20 @@ does ([`BROWSE.md`](BROWSE.md), "A site's check", has what the screens say).
   place of the engine's, which passes every request through) sees it, has it
   passed, and sends the request once more. A check after that is the site's
   answer.
+- **Two halves.** The engine, its requests and their cookies are in the engine's
+  process; the activity and the page are in the app's. Who waits for whom
+  (`Checks`, in `SourceChecks`) is the engine's half, and ends with the cookies it
+  speaks for. `CheckDesk` is the app's: it opens the page, and says how it ended and
+  what cookies the site left. The engine keeps those before anybody who waited is
+  told, and a download hears that a person was missed before its call is answered.
 - **First out of sight.** The page is put under the app's own, which covers it,
   for 12 s: most checks pass by themselves. With the app put away it is nowhere at
   all, at a phone's size.
 - **Then a person is asked**: the page comes over the app, with nothing of the
   app's round it. It goes by itself once the site lets it in, BACK gives up, and
   after five minutes it goes anyway. Turning the phone or putting the app away
-  leaves it there; the activity ending ends it.
+  leaves it there; the activity ending ends it, and so does the engine's process
+  ending, or a person would pass it for nobody.
 - **One a host.** The other requests that meet the check wait for it and use what
   it earned (`Checks`). A call has two minutes, a check included; when it runs out
   its source says so, the page stays, and the next try finds the site open. For
@@ -1328,7 +1344,8 @@ does ([`BROWSE.md`](BROWSE.md), "A site's check", has what the screens say).
   is no public suffix. A WebView that gives names and values alone has them kept
   for the one host. `NativeFetch`, which fetches for the server and for novel
   plugins, gets none. The engine's cookies are in memory, so a check is passed
-  again once the app has been ended.
+  again once the engine's process has ended. No cookie of tsundoku's own goes with
+  them (`Passage.passed`).
 - **Pictures** of a host that let the WebView in go through the source's own
   client (`NetworkHelper.hasSolvedClearance`, the app's own too), or they would be
   asked for without the clearance.
@@ -1360,17 +1377,18 @@ the app about a sub-request's redirects, and open a WebSocket there. It can't re
 the first's answer, and in a shared profile neither carries the pairing cookie,
 which is `SameSite=Lax`.
 
-**A WebView an extension makes itself is another matter, and there the pairing
-cookies are not out of reach.** It is the system's class, made by the extension:
-the app can't give it a profile, and it shares the app's cookie jar on every
-WebView version. Its code runs in the app's process with the app's rights, so it
-could read the jar without a WebView ([`ANDROID-EDITION.md`](ANDROID-EDITION.md),
-"Trust"). Moving the app's own WebView to another profile would leave LOCAL's
-library and every pairing behind. What would close it is the engine in an Android
-process of its own, with a WebView data directory of its own
-(`WebView.setDataDirectorySuffix`).
+**A WebView an extension makes itself is the system's class**, made by the
+extension, and the app can put no rule on it. It is in the engine's process, whose
+WebView has a folder and a cookie jar of its own, so the computers' sign-ins are
+not in it, and `CookieManager` there has none either. Two things that does not
+change, said in full in [`ANDROID-EDITION.md`](ANDROID-EDITION.md), "Trust":
 
-The log tag is `TsundokuCheck`: each check, how it ended, which cookies were taken
+- An extension's code can still open the app's files, the file with the WebView's
+  cookies among them.
+- On Android 8 and 8.1 the engine runs in the app's process, and an extension's
+  WebView shares the app's cookie jar.
+
+The log tag is `TsundokuCheck`, in both processes: each check, how it ended, which cookies were taken
 and for which host, what the page was refused; never a cookie's value.
 
 ### The app's own page
@@ -1999,7 +2017,8 @@ dev.masshiro.tsundoku.app` read at the start and at the end: the total stays
 
 **Seen on an emulator** (2026-12-12: Android 14, WebView 113, a software GPU), with
 the made-up extension and site of `android/app/src/device/` (its README says how
-to build and serve them): 1 to 6 below. **Nobody has seen any of it on a phone**,
+to build and serve them): 1 to 6 below, and again with the engine in a process of
+its own (2026-12-14), with 11 to 13. **Nobody has seen any of it on a phone**,
 with a real source, on Android 15 or over mobile data: that is what 7 to 10 are
 for. `adb logcat -s TsundokuKeep TsundokuLocal` beside it.
 
@@ -2030,12 +2049,21 @@ for. `adb logcat -s TsundokuKeep TsundokuLocal` beside it.
    while its chapters wait, and the ones that land after it have it.
 10. MORE › SERVERS: THIS PHONE's size counts the chapters. ON THIS PHONE's meter
     does too, and lists none of them; its REMOVE ALL leaves them.
+11. Queue several and swipe the app away. `adb shell dumpsys activity processes`
+    shows both processes as foreground services' (`FGS`), the app's and
+    `…:engine`, and the chapters land.
+12. With the app still closed, `run-as … kill -9` the `:engine` process midway: the
+    chapter being copied fails once and the next starts in a new engine (the log
+    says `ended`, then `is there`). The failed one lands 30 s later.
+13. Read a chapter online and kill `:engine`: the pages already drawn stay, and the
+    next ones come, from a new engine.
 
 ### A site's check on THIS PHONE
 
 **Seen on an emulator** (2026-12-12: Android 14, WebView 113, which has no
 profiles, so the rules alone kept the page in), with the made-up site of
-`android/app/src/device/`: 1 to 7 below. **Nobody has seen a real site's check
+`android/app/src/device/`: 1 to 7 below, and again with the engine in a process of
+its own (2026-12-14), with 14 to 16. **Nobody has seen a real site's check
 passed this way, on a phone or anywhere, nor a WebView with profiles**: 8 to 13
 are for that. `adb logcat -s TsundokuCheck` beside it; `curl
 'http://127.0.0.1:8791/mode?is=…'` says what the made-up check asks for, and
@@ -2070,6 +2098,36 @@ forgets every clearance.
 no profiles`, and 1 to 7 still hold.
 13. With a computer paired: pass a check, then open the computer. It is still
     signed in.
+14. `tap`, and kill the `:engine` process with the check's page up: the page goes at
+    once, the app's own is under it and answers a tap, and the source says NOT
+    ANSWERING · THE EXTENSION ENGINE ON THIS DEVICE. The same when it is killed in
+    the first 12 s. ← and the source again asks afresh, in a new engine. The screen
+    has no TRY AGAIN.
+15. `tap`, and kill the app's process with the page up: the engine's stays. Open the
+    app and the source: the page comes, and its button lets the source in.
+16. Swipe the app away while a source's pages are on their way, and open it again:
+    it answers as before, and the log says `a call nobody waits for any more`.
+
+### The app's cookies and an extension
+
+**Seen on an emulator** (2026-12-14: Android 14, WebView 113): 1 to 4. Nobody has
+seen it on a phone, or on Android 8, where 2 finds the cookie ("A site's browser
+check" says why). The debug build, with the made-up extension installed:
+
+1. Put a pairing cookie in the app's jar, for the made-up site's host (a cookie has
+   no port): `adb forward tcp:9222 localabstract:webview_devtools_remote_<the app's
+pid>`, and on LOCAL's page `Network.setCookie` with the name
+   `tsundoku_paired_8791`, the address `http://127.0.0.1:8791/`, `httpOnly`, and an
+   expiry.
+2. Open Made Up Jar. `WebView sent: nothing` and `CookieManager has: nothing`, and
+   the site's log says the same. `Suffixes: example.co.uk` says that OkHttp's list
+   can be read in the engine's process.
+3. `Network.getCookies` again: the cookie is still there. Without this 2 says
+   nothing.
+4. The same after `run-as … kill -9` of the `:engine` process, and after one of the
+   app's.
+5. `File app_webview: opened, a computer's sign-in in it` is what a process of its
+   own does not close ([`ANDROID-EDITION.md`](ANDROID-EDITION.md), "Trust").
 
 ### A file of the reader's own
 
@@ -2321,6 +2379,19 @@ has not got:
   by what a name leads to; the emulator's site being a debug build's alone; one
   solve for every call that meets it, a call that runs out, somebody who gave up,
   nobody there. No WebView in it.
+- `SourceCheckTest` (phone only): the same check across the two processes, over a
+  made-up app: the cookies kept before anybody who waited is told, a person missed
+  known before the call is answered (with a page and without), no app to ask, and
+  each fact of a cookie after the trip. No cookie of tsundoku's own makes it.
+- `CrossingTest` (phone only): a call's texts between the processes, over byte
+  arrays: empty, 3 MB, not ASCII, cut short at every byte, a length that can't be.
+- `EngineHolderTest` (phone only): the engine's process starting, ending and starting
+  again, over a made-up Android: a first call and a restart on one path, twenty
+  calls and one engine, what is sent again and what never is, a late word about an
+  old process, a connection refused or never made.
+- `EngineProcessTest` (phone only): which Android gives the engine a process of its
+  own. Then read from the source: the manifest's service, the WebView's folder named
+  before anything else, OkHttp given its list, and what neither side may name.
 - `CheckWebViewTest` (phone only): read from the source, as `ListenerWiringTest` is:
   no bridge on a check's WebView, its profile before anything else, what it is
   refused.
