@@ -3366,5 +3366,21 @@
 	"cover_fact_part": "CAPA DE {part}",
 	"cover_put_back": "A CAPA",
 	"cover_lost": "A IMAGEM QUE ELA TINHA NÃO ESTÁ MAIS GUARDADA",
-	"cover_refused": "ESSA CAPA NÃO PODE MAIS SER SALVA · ESCOLHA DE NOVO"
+	"cover_refused": "ESSA CAPA NÃO PODE MAIS SER SALVA · ESCOLHA DE NOVO",
+	"work_edit_open": "Editar nome, outros nomes e capa",
+	"work_edit_back": "OBRA",
+	"work_edit_back_label": "Voltar à obra",
+	"work_fact_name": "NOME",
+	"work_field_name": "O nome da obra",
+	"work_blank": "UMA OBRA PRECISA DE NOME · SALVAR ESPERA POR UM",
+	"work_waits_name": "SALVAR ESPERA POR UM NOME",
+	"work_names_read": "{n} · A BUSCA LÊ ESTES NOMES",
+	"work_names_read_line": "A BUSCA ACHA A OBRA POR TODOS OS NOMES DAQUI.",
+	"work_meta": "OBRA · {n} SÉRIES",
+	"work_rest": "AS PARTES MANTÊM NOMES E CAPAS PRÓPRIOS",
+	"work_gone": "ESTA OBRA ACABOU",
+	"work_cover_changing": "MUDA A CAPA DA OBRA · NÃO A DAS PARTES",
+	"work_cover_has_sub": "AS CAPAS DAS PARTES",
+	"work_cover_page_sub": "AS PARTES TÊM AS SUAS",
+	"work_cover_part_now": "A PARTE EM QUE VOCÊ ESTÁ"
 }

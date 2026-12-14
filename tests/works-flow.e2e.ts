@@ -201,11 +201,15 @@ test('a Work is one tile, one CONTINUE row, and a screen of its own', async ({ p
 	await expect(page.locator('.ident .meta')).toHaveText('WORK · MANGA');
 	await expect(page.locator('.ident .count').first()).toContainText('2 SERIES');
 
-	// RENAME is a round trip: the same name, DONE, and a band -- nothing changed.
-	await page.getByRole('button', { name: 'RENAME' }).click();
-	await page.getByRole('textbox', { name: "The Work's name" }).fill('Drawing Run');
-	await page.locator('.rename').getByRole('button', { name: 'DONE' }).click();
-	await expect(page.locator('.band', { hasText: 'RENAMED · DRAWING RUN' })).toBeVisible();
+	// EDIT is where its name is changed; FILE keeps what acts on the files.
+	await expect(page.getByRole('button', { name: 'RENAME' })).toHaveCount(0);
+	await page.getByRole('link', { name: /^Edit its name/ }).click();
+	await page.getByLabel('NAME', { exact: true }).fill('Drawing Run, Whole');
+	await page.getByRole('button', { name: /^SAVE/ }).click();
+	const edited = page.locator('.band', { hasText: 'EDITED · NAME' });
+	await expect(edited).toContainText('WAS DRAWING RUN');
+	await edited.getByRole('button', { name: 'UNDO' }).click();
+	await expect(page.locator('.band', { hasText: 'PUT BACK · DRAWING RUN' })).toBeVisible();
 
 	// CONTINUE across the Work opens the part CONTINUE opens for it.
 	const cta = page.locator('.cta').first();
@@ -375,9 +379,7 @@ test('the ADD A SERIES picker asks once the typing pauses, not once a letter', a
 	await endWork(page);
 });
 
-test('a Work’s RATING and FAV are the parts’, set together while they agree, and RENAME undoes', async ({
-	page
-}) => {
+test('a Work’s RATING and FAV are the parts’, set together while they agree', async ({ page }) => {
 	await makeWork(
 		page,
 		['Drawing: Saikyou Mangaka wa Oekaki Skill de Isekai Musou Suru', 'Hikaru ga Shinda Natsu'],

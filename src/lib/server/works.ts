@@ -34,6 +34,7 @@ import {
 	workRating,
 	workRowLine,
 	continuePart,
+	factsOfWork,
 	offerMatch,
 	offerReason,
 	type OfferWork,
@@ -52,6 +53,25 @@ import { effectiveDirection, type Direction } from '../library/series.ts';
 import { kindDirection } from './series.ts';
 import { readsOnline, streamsOnline } from './pages/online.ts';
 import type { Kind, Rating } from '../library/types.ts';
+import { AUTOMATIC, type CoverChoice } from '../library/cover-pick.ts';
+import { bookCoverVersion } from '../library/cover.ts';
+import {
+	putBack as putFactsBack,
+	save,
+	type PutBack,
+	type Saved,
+	type SeriesEdit,
+	type SeriesFacts,
+	type SeriesUndo
+} from '../library/series-edit.ts';
+import {
+	bringFor,
+	brought,
+	hasPicture,
+	NOBODYS,
+	type FromPart,
+	type Owner
+} from './series-covers.ts';
 
 export class WorkError extends Error {}
 
@@ -172,6 +192,8 @@ export type WorkPage = {
 	 * difference (a reveal-off page cannot offer a Work-wide rating).
 	 */
 	total: number;
+	/** The version of its own cover, where one is chosen that this viewer may see. */
+	cover: string | null;
 	/** The union of its parts' shelves, which is what the Work is on (doc/WORKS.md). */
 	shelves: { id: number; name: string }[];
 };
@@ -420,6 +442,13 @@ function restore(
 			).lastInsertRowid
 	);
 	restored.set(refKey(facts.work), id);
+	// What the facts don't carry: its other names, its cover, and when each was set.
+	const ended = [facts.work.createdAt, facts.work.name];
+	db.prepare(
+		`UPDATE works SET ${KEPT_FACTS.map((c) => `${c} = e.${c}`).join(', ')}
+		FROM (SELECT * FROM works_ended WHERE created_at = ? AND name = ?) e WHERE id = ?`
+	).run(...ended, id);
+	db.prepare(`DELETE FROM works_ended WHERE created_at = ? AND name = ?`).run(...ended);
 	const insert = insertMember(db);
 	for (const m of facts.members) insert.run(id, m.seriesId, m.position);
 	return id;
@@ -577,7 +606,13 @@ export function workPage(workId: number, opts: { reveal: boolean }): WorkPage | 
 	if (!work) return null;
 	const parts = workParts(workId, opts.reveal);
 	if (parts.length === 0) return null;
-	return { work, parts, total: memberCount(db, workId), shelves: shelvesOf(db, workId) };
+	return {
+		work,
+		parts,
+		total: memberCount(db, workId),
+		cover: workCovers([workId], opts.reveal).get(workId) ?? null,
+		shelves: shelvesOf(db, workId)
+	};
 }
 
 /** A Work's shelves: every collection any of its parts is on, which is what makes the Work be on it. */
@@ -915,6 +950,301 @@ function nextFacts(p: WorkPartRow): WorkNextPart {
 				}
 			: null
 	};
+}
+
+// ---- its names and its cover ---------------------------------------------------
+
+/** What a Work has beside its name, order and members (migration 94). */
+const KEPT_FACTS = [
+	'other_names',
+	'name_set_at',
+	'names_set_at',
+	'cover_picture',
+	'cover_cut',
+	'cover_from',
+	'cover_set_at',
+	'cover_part'
+] as const;
+
+/**
+ * Whether the viewer may see a cover taken from this part (`w.cover_part`). One
+ * of the reader's own (NULL) is seen with the Work. One from a part that is
+ * hidden now, whenever it was hidden, is not: the Work has its automatic cover
+ * then, and nothing says there is another (doc/WORKS.md, "Its names and its
+ * cover"). The part need not be in the Work any more.
+ */
+const coverShows = (reveal: boolean, part = 'w.cover_part') =>
+	reveal
+		? '1'
+		: `(${part} IS NULL OR EXISTS (SELECT 1 FROM series s JOIN roots r ON r.id = s.root_id
+			WHERE s.id = ${part} AND ${libraryWhere(false)}))`;
+
+type CoverRow = {
+	id: number;
+	cover_picture: string;
+	cover_cut: number | null;
+	cover_from: string;
+	cover_set_at: number | null;
+	shows: number;
+};
+
+/** What is chosen for a Work as this viewer is told it: a cover they may not see is none, with no moment either. */
+function workChoice(db: Database.Database, workId: number, reveal: boolean): CoverChoice {
+	const w = db
+		.prepare(
+			`SELECT w.id, w.cover_picture, w.cover_cut, w.cover_from, w.cover_set_at,
+				${coverShows(reveal)} AS shows
+			FROM works w WHERE w.id = ?`
+		)
+		.get(workId) as CoverRow | undefined;
+	if (!w?.shows) return AUTOMATIC;
+	return {
+		...AUTOMATIC,
+		picture: w.cover_picture,
+		cut: w.cover_cut,
+		from: w.cover_from,
+		at: w.cover_set_at
+	};
+}
+const versionOf = (c: Pick<CoverChoice, 'picture' | 'cut'>) =>
+	bookCoverVersion({ page: null, picture: c.picture, cut: c.cut });
+
+/** Each Work's own cover, by its version, for a page of tiles: those that have one this viewer may see. */
+export function workCovers(ids: number[], reveal: boolean): Map<number, string> {
+	if (ids.length === 0) return new Map();
+	const rows = getDb()
+		.prepare(
+			`SELECT w.id, w.cover_picture, w.cover_cut FROM works w
+			WHERE w.id IN (${placeholders(ids.length)}) AND w.cover_picture != '' AND ${coverShows(reveal)}`
+		)
+		.all(...ids) as CoverRow[];
+	return new Map(
+		rows
+			.filter((w) => hasPicture(w.cover_picture))
+			.map((w) => [w.id, versionOf({ picture: w.cover_picture, cut: w.cover_cut })])
+	);
+}
+
+/** The Work a viewer asks about, or null: one with no part they can see is none. */
+export function workOwner(id: number, reveal: boolean): Owner | null {
+	const work = Number.isSafeInteger(id) ? workRow(getDb(), id) : undefined;
+	if (!work || workParts(id, reveal).length === 0) return null;
+	return { what: 'work', id, made: work.createdAt };
+}
+
+/** The cover chosen for a Work that this viewer may see, for the route that serves it. */
+export function workCoverOf(
+	id: number,
+	reveal: boolean
+): { made: number; choice: CoverChoice; version: string } | null {
+	const owner = workOwner(id, reveal);
+	const choice = owner && workChoice(getDb(), id, reveal);
+	return owner && choice?.picture ? { made: owner.made, choice, version: versionOf(choice) } : null;
+}
+
+/**
+ * What a picture of this Work's is and the part it was taken from, or null for
+ * one this viewer may not be shown, save or put back. **Of the one it wears now
+ * the row is the truth**: a trigger keeps its part right when that series is
+ * deleted, and the file that says what was brought is told nothing.
+ */
+function originFor(
+	db: Database.Database,
+	o: Owner,
+	name: string,
+	reveal: boolean
+): { from: string; part: number | null } | null {
+	if (!hasPicture(name)) return null;
+	const worn = workChoice(db, o.id, reveal);
+	if (worn.picture === name) return { from: worn.from, part: partOf(db, o.id) };
+	const one = brought(o, name, db);
+	const shows = (part: number | null) =>
+		db
+			.prepare(`SELECT ${coverShows(reveal, '@part')} WHERE @part IS NULL OR @part IS NOT NULL`)
+			.pluck()
+			.get({ part });
+	return one && shows(one.part) ? one : null;
+}
+
+/** Whether this viewer may be shown a picture of this Work's, or save it: not one taken from a part hidden from them. */
+export const mayUseForWork = (
+	o: Owner,
+	name: string,
+	reveal: boolean,
+	db: Database.Database = getDb()
+): boolean => originFor(db, o, name, reveal) !== null;
+
+const namesIn = (raw: string): string[] => {
+	try {
+		const v: unknown = JSON.parse(raw);
+		return Array.isArray(v) ? v.filter((n): n is string => typeof n === 'string') : [];
+	} catch {
+		return [];
+	}
+};
+
+function workFacts(db: Database.Database, id: number): SeriesFacts {
+	const w = db
+		.prepare(`SELECT name, other_names, name_set_at, names_set_at FROM works WHERE id = ?`)
+		.get(id) as {
+		name: string;
+		other_names: string;
+		name_set_at: number | null;
+		names_set_at: number | null;
+	};
+	return factsOfWork({
+		name: w.name,
+		names: namesIn(w.other_names),
+		nameSetAt: w.name_set_at,
+		namesSetAt: w.names_set_at
+	});
+}
+
+/** What the Work's edit page opens with, as this viewer may see it; null as `workOwner`. */
+export function workEditFacts(
+	id: number,
+	reveal: boolean
+): { made: number; facts: SeriesFacts; cover: CoverChoice; parts: WorkPartRow[] } | null {
+	const owner = workOwner(id, reveal);
+	if (!owner) return null;
+	const db = getDb();
+	return {
+		made: owner.made,
+		facts: workFacts(db, id),
+		cover: workChoice(db, id, reveal),
+		parts: workParts(id, reveal)
+	};
+}
+
+function writeWorkFacts(db: Database.Database, id: number, k: SeriesFacts): void {
+	db.prepare(
+		`UPDATE works SET name = ?, other_names = ?, name_set_at = ?, names_set_at = ? WHERE id = ?`
+	).run(k.title, JSON.stringify(k.names), k.set.title || null, k.set.names, id);
+}
+
+/** A cover as it is kept, with the part it was taken from. */
+type KeptCover = { choice: CoverChoice; part: number | null };
+
+function writeWorkCover(db: Database.Database, id: number, { choice: c, part }: KeptCover): void {
+	db.prepare(
+		`UPDATE works SET cover_picture = ?, cover_cut = ?, cover_from = ?, cover_set_at = ?, cover_part = ? WHERE id = ?`
+	).run(c.picture, c.cut, c.from, c.at, c.picture === '' ? null : part, id);
+}
+
+const partOf = (db: Database.Database, id: number) =>
+	db.prepare(`SELECT cover_part FROM works WHERE id = ?`).pluck().get(id) as number | null;
+
+/** Both pictures of a cover a save or an UNDO changed stay the Work's to put back, each with its part. */
+function holdWorkPictures(db: Database.Database, o: Owner, kept: KeptCover[]): void {
+	for (const { choice, part } of kept)
+		if (hasPicture(choice.picture))
+			bringFor(o, choice.picture, choice.from, part === null ? null : fromPart(db, part));
+}
+/** A row's part with when it was added, to be known by once its id is another's. */
+const fromPart = (db: Database.Database, id: number): FromPart => {
+	const made = db.prepare(`SELECT added_at FROM series WHERE id = ?`).pluck().get(id);
+	return made === undefined ? { id: NOBODYS, made: 0 } : { id, made: made as number };
+};
+
+/**
+ * One SAVE of a Work's name, other names and cover, all or nothing, by the rules
+ * a series' is saved by. Null when there is no such Work for this viewer. A Work
+ * is its id and the moment it was made: another under the id is refused
+ * (`StaleWorkError`). A cover this viewer may not see is nothing to them: a save
+ * of the name leaves it, and a cover of theirs takes its place.
+ */
+export function saveWork(
+	id: number,
+	made: number,
+	edit: SeriesEdit,
+	reveal: boolean,
+	now = Date.now()
+): Saved | null {
+	const db = getDb();
+	const hold: KeptCover[] = [];
+	let owner: Owner | null = null;
+	const saved = db
+		.transaction((): Saved | null => {
+			mustBeWork(db, id, made);
+			const o = (owner = workOwner(id, reveal));
+			if (!o) return null;
+			const shown: KeptCover = { choice: workChoice(db, id, reveal), part: partOf(db, id) };
+			const cover = edit.cover ?? [];
+			const unfit = cover.some(
+				({ of, to }) =>
+					of !== null ||
+					to.entry !== null ||
+					(to.picture !== '' && !mayUseForWork(o, to.picture, reveal, db))
+			);
+			if (unfit) return { kind: 'refused', refusals: [{ fact: 'cover', why: 'picture' }] };
+			/** What a picture was, and whose: the server's word, from when it was brought or last saved. */
+			const origin = (picture: string) =>
+				picture === ''
+					? { from: '', part: null }
+					: (originFor(db, o, picture, reveal) ?? { from: '', part: NOBODYS });
+			const saved = save(
+				workFacts(db, id),
+				{
+					title: edit.title,
+					names: edit.names,
+					cover: cover.map((c) => ({ ...c, to: { ...c.to, from: origin(c.to.picture).from } }))
+				},
+				id,
+				now,
+				(of) => (of === null ? shown.choice : null)
+			);
+			if (saved.kind !== 'saved') return saved;
+			writeWorkFacts(db, id, saved.facts);
+			for (const u of saved.undo.cover ?? []) {
+				// Asked before the row is written: of what it wears, the row is what is asked.
+				const next: KeptCover = { choice: u.now, part: origin(u.now.picture).part };
+				writeWorkCover(db, id, next);
+				hold.push({ choice: u.was, part: shown.part }, next);
+			}
+			return saved;
+		})
+		.immediate();
+	if (owner) holdWorkPictures(db, owner, hold);
+	return saved;
+}
+
+/** UNDO of one save of a Work. The facts are a claim the caller has read; null and stale as `saveWork`. */
+export function undoWorkSave(
+	id: number,
+	made: number,
+	undo: SeriesUndo,
+	reveal: boolean
+): PutBack | null {
+	const db = getDb();
+	const hold: KeptCover[] = [];
+	let owner: Owner | null = null;
+	const out = db
+		.transaction((): PutBack | null => {
+			mustBeWork(db, id, made);
+			const o = (owner = workOwner(id, reveal));
+			if (!o) return null;
+			const out = putFactsBack(
+				workFacts(db, id),
+				undo,
+				(of) => (of === null ? workChoice(db, id, reveal) : null),
+				(picture) => mayUseForWork(o, picture, reveal, db)
+			);
+			if (out.already) return out;
+			writeWorkFacts(db, id, out.facts);
+			for (const u of out.covers) {
+				const was = originFor(db, o, u.was.picture, reveal);
+				const back: KeptCover = {
+					choice: { ...u.was, from: was?.from ?? '' },
+					part: was?.part ?? null
+				};
+				hold.push({ choice: u.now, part: partOf(db, id) }, back);
+				writeWorkCover(db, id, back);
+			}
+			return out;
+		})
+		.immediate();
+	if (owner) holdWorkPictures(db, owner, hold);
+	return out;
 }
 
 // ---- writes -------------------------------------------------------------------

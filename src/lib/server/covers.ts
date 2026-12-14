@@ -25,6 +25,7 @@ import { listZip, readMember } from './zip.ts';
 import { getSetting } from './settings.ts';
 import { openingEdition } from '../library/editions.ts';
 import { linkCover } from './catalogue.ts';
+import { workCoverOf } from './works.ts';
 import { engineAuth } from './engine/auth.ts';
 import { publicFetch, readCapped } from './net-guard.ts';
 import { dataPaths } from './data-dirs.ts';
@@ -835,6 +836,36 @@ export async function readBookCover(
 	// One file per book: what it was made from before is gone.
 	for (const f of await readdir(dir).catch(() => [] as string[]))
 		if (f.startsWith(`${entryId}-`) && !f.endsWith('.partial'))
+			await unlink(join(dir, f)).catch(() => undefined);
+	await rename(await writePartial(path, made), path);
+	return { body: made, version };
+}
+
+// ---- works ---------------------------------------------------------------------
+
+/**
+ * A Work's own cover (doc/WORKS.md, "Its names and its cover"), made when a tile
+ * asks and kept as a book's is. The name has the moment the Work was made: its id
+ * is another Work's once it ends. Null for one with none chosen, and for one this
+ * viewer may not see, whose tile wears its face's.
+ */
+export async function readWorkCover(
+	workId: number,
+	reveal: boolean
+): Promise<{ body: Buffer; version: string } | null> {
+	const cover = workCoverOf(workId, reveal);
+	if (!cover) return null;
+	const { choice, version } = cover;
+	const dir = join(coverDir(), 'works');
+	const path = join(dir, `${workId}-${cover.made}-${version}.webp`);
+	const kept = await readFile(path).catch(() => null);
+	if (kept) return { body: kept, version };
+	const bytes = await readPicture(choice.picture);
+	const made = bytes && (await thumbnail(bytes, true, choice.cut).catch(() => null));
+	if (!made) return null;
+	await mkdir(dir, { recursive: true });
+	for (const f of await readdir(dir).catch(() => [] as string[]))
+		if (f.startsWith(`${workId}-`) && !f.endsWith('.partial'))
 			await unlink(join(dir, f)).catch(() => undefined);
 	await rename(await writePartial(path, made), path);
 	return { body: made, version };

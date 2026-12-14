@@ -665,7 +665,8 @@ browsing record has no page. With it on, the page wears the reveal frame and the
 HIDDEN badge.
 
 - **The colour stays.** `hueFor(title)` picks a series' hue once, at its INSERT.
-- **A Work keeps its own name** (`works.name`), renamed on the Work screen.
+- **A Work has this page too**, with its name, other names and cover
+  ([`WORKS.md`](WORKS.md), "Its names and its cover").
 - **The id is the identity**: no edit makes another series, and a rescan meets it by
   its key.
 

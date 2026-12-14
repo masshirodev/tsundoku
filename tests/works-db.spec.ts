@@ -1057,15 +1057,18 @@ describe('hiding by id keeps a Work whole', () => {
  */
 const library = await import('../src/routes/+page.server');
 const workScreen = await import('../src/routes/work/[id]/+page.server');
+const workEdit = await import('../src/routes/work/[id]/edit/+page.server');
+const { openedFacts } = await import('$lib/library/series-edit');
 type Answer = { status?: number; data?: Record<string, unknown> } & Record<string, unknown>;
 async function post(
 	action: unknown,
 	fields: [string, string | number][],
-	params: Record<string, string> = {}
+	params: Record<string, string> = {},
+	headers: Record<string, string> = {}
 ): Promise<Answer> {
 	const body = new FormData();
 	for (const [k, v] of fields) body.append(k, String(v));
-	const request = new Request('http://localhost/', { method: 'POST', body });
+	const request = new Request('http://localhost/', { method: 'POST', body, headers });
 	try {
 		return (await (action as (e: unknown) => Promise<Answer>)({
 			request,
@@ -1959,7 +1962,6 @@ describe('the Work screen refuses a Work its id now names', () => {
 		],
 		['takeOut', (w) => [['part', w.a]]],
 		['add', () => [['series', idOf('Mushoku Tensei')!]]],
-		['rename', () => [['name', 'Renamed']]],
 		['ungroup', () => []],
 		['rate', () => [['rating', 7]]],
 		['favourite', () => [['on', '1']]]
@@ -1993,9 +1995,9 @@ describe('the Work screen refuses a Work its id now names', () => {
 		const { work } = works.createWork({ seriesIds: [a, b], name: 'Gone', now: NOW });
 		works.ungroup(work.id);
 		const answer = await post(
-			workScreen.actions.rename,
+			workScreen.actions.rate,
 			[
-				['name', 'Back'],
+				['rating', 7],
 				['made', NOW]
 			],
 			{
@@ -2006,43 +2008,49 @@ describe('the Work screen refuses a Work its id now names', () => {
 		expect(workIds()).toEqual([seedWork]);
 	});
 
-	it('refuses the RENAMED band’s UNDO once a newer Work holds the id', async () => {
+	it('refuses the edit page’s SAVE and its band’s UNDO once a newer Work holds the id', async () => {
 		const [a, b] = UNRATED.map(idOf) as number[];
 		const { work } = works.createWork({ seriesIds: [a, b], name: 'Older', now: NOW });
-		const renamed = await post(
-			workScreen.actions.rename,
-			[
-				['name', 'Older, Renamed'],
-				['made', NOW]
-			],
-			{ id: String(work.id) }
+		const params = { id: String(work.id) };
+		const form = (made: number, title: string): [string, string | number][] => [
+			['opened', JSON.stringify(openedFacts(works.workEditFacts(work.id, true)!.facts))],
+			['title', title],
+			['made', made]
+		];
+		const headers = { 'x-sveltekit-action': 'true' };
+		const saved = await post(
+			workEdit.actions.default,
+			form(NOW, 'Older, Renamed'),
+			params,
+			headers
 		);
-		const facts = renamed.renamed as { workId: number; createdAt: number; name: string };
-		expect(facts).toEqual({ workId: work.id, createdAt: NOW, name: 'Older' });
+		expect(saved).toMatchObject({ kind: 'saved', changed: ['title'] });
+		const facts = JSON.stringify(saved.undo);
 		works.ungroup(work.id);
 		const newer = works.createWork({ seriesIds: [a, b], name: 'Newer', now: NOW + 7 });
 		expect(newer.work.id).toBe(work.id);
 		const before = snapshot();
-		const answer = await post(workScreen.actions.undoRename, [['facts', JSON.stringify(facts)]], {
-			id: String(work.id)
-		});
+		expect(
+			(await post(workEdit.actions.default, form(NOW, 'X'), params, headers)).data
+		).toMatchObject({ kind: 'gone' });
 		// Without `made` this would name the newer Work "Older".
-		expect(answer.data).toEqual(STALE);
-		expect(snapshot()).toEqual(before);
+		for (const made of [[['made', NOW]], []] as [string, number][][]) {
+			const answer = await post(workScreen.actions.undoEdit, [['facts', facts], ...made], params);
+			expect(answer.data).toEqual(STALE);
+		}
 		// Facts that are not whole undo nothing, as a band.
-		for (const bad of ['not json', '{}', JSON.stringify({ ...facts, name: '  ' })]) {
-			const refused = await post(workScreen.actions.undoRename, [['facts', bad]], {
-				id: String(work.id)
-			});
+		for (const bad of ['not json', '[]', '{}', '{"seriesId":"x"}']) {
+			const refused = await post(
+				workScreen.actions.undoEdit,
+				[
+					['facts', bad],
+					['made', NOW + 7]
+				],
+				params
+			);
 			expect(refused.data).toEqual({ message: 'NOTHING TO UNDO' });
 		}
 		expect(snapshot()).toEqual(before);
-		// Its own Work's UNDO still gives the old name back.
-		const own = works.rename(newer.work.id, 'Newer, Renamed');
-		await post(workScreen.actions.undoRename, [['facts', JSON.stringify(own)]], {
-			id: String(work.id)
-		});
-		expect(works.workRecords([work.id])[0].name).toBe('Newer');
 	});
 
 	it('refuses the library’s ADD TO A WORK into a Work its id now names', async () => {
@@ -2295,20 +2303,6 @@ describe('the Work screen answers a malformed UNDO with a sentence, not a 500', 
 			ok: true
 		});
 		expect(membersNow(work.id)).toEqual([a, b]);
-	});
-
-	it('?/undoRename refuses junk too: it parsed its facts outside a guard before', async () => {
-		const [a, b] = ['Isekai Yakkyoku', 'Tensei Shitara Ken Deshita'].map(idOf) as number[];
-		const { work } = works.createWork({ seriesIds: [a, b], name: 'Run', now: NOW });
-		const before = snapshot();
-		for (const facts of ['not json', '[]', '{}', '{"workId":"x"}']) {
-			const answer = await post(workScreen.actions.undoRename, [['facts', facts]], {
-				id: String(work.id)
-			});
-			expect(answer.status).toBe(400);
-			expect(answer.data).toEqual(NOTHING);
-			expect(snapshot()).toEqual(before);
-		}
 	});
 });
 

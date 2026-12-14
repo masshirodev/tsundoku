@@ -131,7 +131,9 @@ export const PUT_BACK: Record<string, PutBack> = {
 	ranobe_work_units: 'stay',
 	ranobe_works: 'stay',
 
-	highlights: 'back'
+	highlights: 'back',
+	// Last: the Works that go on the way are written to it as they do.
+	works_ended: 'back'
 };
 
 /** Columns of a series and an entry that are facts of this disk: one still here keeps them as they are now. */

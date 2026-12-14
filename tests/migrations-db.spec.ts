@@ -1015,7 +1015,7 @@ describe('migration 83: OCR per series and language pack', () => {
 		db.pragma('user_version = 82');
 
 		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(93);
+		expect(db.pragma('user_version', { simple: true })).toBe(94);
 		books.ungroupSeasons(1, 10);
 		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
 			{ id: 1, title: 'S1' },
@@ -1464,11 +1464,11 @@ describe('migration 89: the subtitle size becomes the library’s look', () => {
 		expect(setting(kept, 'anime_sub_look')).toBe(set);
 	});
 
-	// Migration 93 is the top now: its own block says so.
+	// Migration 94 is the top now: its own block says so.
 	it('leaves a fresh database with no settings', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(93);
+		expect(conn.pragma('user_version', { simple: true })).toBe(94);
 		expect(conn.prepare(`SELECT key FROM settings ORDER BY key`).all()).toEqual([]);
 	});
 });
@@ -1636,7 +1636,7 @@ describe('migration 91: what a source last answered, for the web edition', () =>
 		climb(conn);
 		conn.pragma('user_version = 90');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(93);
+		expect(conn.pragma('user_version', { simple: true })).toBe(94);
 	});
 });
 
@@ -1762,7 +1762,7 @@ describe('migration 92: whose each of a series’ facts is', () => {
 		conn.pragma('user_version = 91');
 		climb(conn);
 		expect(rows()).toEqual(before);
-		expect(conn.pragma('user_version', { simple: true })).toBe(93);
+		expect(conn.pragma('user_version', { simple: true })).toBe(94);
 	});
 });
 
@@ -1811,6 +1811,6 @@ describe('migration 93: a cover that is a picture of its own', () => {
 	it('is the top of a fresh database', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(93);
+		expect(conn.pragma('user_version', { simple: true })).toBe(94);
 	});
 });

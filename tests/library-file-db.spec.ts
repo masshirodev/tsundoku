@@ -174,13 +174,13 @@ describe('a chosen cover in the file', () => {
 	it('goes in where no highlight has a picture, since nobody was asked', async () => {
 		source.exec(`DELETE FROM highlights`);
 		const { db } = await fill(await save(source, { pictures: false }));
-		expect(namesIn(db)).toHaveLength(4);
+		expect(namesIn(db)).toHaveLength(5);
 	});
 });
 const namesIn = (db: Db) =>
 	db
 		.prepare(
-			`SELECT cover_picture FROM series WHERE cover_picture != '' UNION ALL SELECT cover_picture FROM entries WHERE cover_picture != ''`
+			`SELECT cover_picture FROM series WHERE cover_picture != '' UNION ALL SELECT cover_picture FROM entries WHERE cover_picture != '' UNION ALL SELECT cover_picture FROM works WHERE cover_picture != ''`
 		)
 		.pluck()
 		.all() as string[];
@@ -373,7 +373,7 @@ describe('the round trip', () => {
 		writeFileSync(join(dir, '../outside.webp'), 'not a copy');
 		const { db, counts } = await fill(await save(source));
 		rmSync(join(dir, '../outside.webp'));
-		expect(counts).toMatchObject({ pictures: 6, missingPictures: 2 });
+		expect(counts).toMatchObject({ pictures: 7, missingPictures: 2 });
 		expect(
 			db
 				.prepare(`SELECT copy_path, copy_bytes FROM highlights WHERE note = 'The pier, before.'`)
@@ -394,7 +394,7 @@ describe('the round trip', () => {
 			if (n === 2) writeFileSync(join(dir, 'pages/1.webp'), big.subarray(0, 4_000_000));
 		}
 		const { counts, pictures } = await fill(new Uint8Array(Buffer.concat(parts)));
-		expect(counts).toMatchObject({ pictures: 5, missingPictures: 1 });
+		expect(counts).toMatchObject({ pictures: 6, missingPictures: 1 });
 		expect(pictures.calls).toEqual({ begun: 4, aborted: 1 });
 		expect([...pictures.kept.values()].map((b) => b.length).sort()).toEqual([1_100, 5_000, 700]);
 	});

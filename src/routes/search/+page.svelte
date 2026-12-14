@@ -45,7 +45,7 @@
 	import type { Kind } from '$lib/library/kinds';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { coverSrc, searchHref, shelfHref, tagHref } from '$lib/library/links';
+	import { coverSrc, searchHref, shelfHref, tagHref, workCoverSrc } from '$lib/library/links';
 	import { parseSearch, splitMatch } from '$lib/library/search';
 	import {
 		browserSupportsWebAuthn,
@@ -759,7 +759,12 @@
 						><span class="box" class:on={t.state === 'all'}>{t.state === 'all' ? '✓' : ''}</span
 						></span
 					>
-					<Cover src={coverSrc(w.face.id, w.face.cover)} hue={w.face.hue} width={44} height={62} />
+					<Cover
+						src={w.cover ? workCoverSrc(w.id, w.cover) : coverSrc(w.face.id, w.face.cover)}
+						hue={w.face.hue}
+						width={44}
+						height={62}
+					/>
 					<span class="text">
 						<span class="title">{w.name}</span>
 						<span class="why"
@@ -772,7 +777,12 @@
 			{:else}
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- a Work's route is static -->
 				<a class="hit work" href="/work/{w.id}">
-					<Cover src={coverSrc(w.face.id, w.face.cover)} hue={w.face.hue} width={44} height={62} />
+					<Cover
+						src={w.cover ? workCoverSrc(w.id, w.cover) : coverSrc(w.face.id, w.face.cover)}
+						hue={w.face.hue}
+						width={44}
+						height={62}
+					/>
 					<span class="text">
 						<span class="title">{w.name}</span>
 						<span class="why">WORK · {w.parts.length} SERIES</span>

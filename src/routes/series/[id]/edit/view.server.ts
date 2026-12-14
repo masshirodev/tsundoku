@@ -167,6 +167,8 @@ export function editView(seriesId: number, reveal: boolean, db: Database.Databas
 	if (!row) return null;
 	const medium = kindFacts(card.kind).medium;
 	return {
+		/** A series' page, not a Work's (EditPage.svelte). */
+		work: null,
 		series: card,
 		facts,
 		source: sourceNameOf(seriesId, db),

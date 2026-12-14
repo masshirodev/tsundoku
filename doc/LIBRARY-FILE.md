@@ -75,7 +75,7 @@ the nth `entry` after it. A gap in ids says how many rows are missing, and a
 joined list of them names the missing one.
 
 **A chosen cover** ([`COVERS.md`](COVERS.md), "Chosen") is a `picture` too, right after
-the `series` or the `entry` that says it has one (`coverPicture`), of at most 32 MiB.
+the `series`, the `entry` or the `work` that says it has one (`coverPicture`), of at most 32 MiB.
 It is looked at and decoded before it is kept, and named by its own bytes, never by
 the file. WITHOUT PICTURES leaves it out with everything said of it, so its series
 opens automatic; a library whose only pictures are covers is asked nothing, and they

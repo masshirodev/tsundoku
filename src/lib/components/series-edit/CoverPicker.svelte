@@ -558,8 +558,12 @@
 							</span>
 							<span class="meta ink">{optionName(o)}</span>
 							<span class="meta"
-								>{none ? m.cover_didnt_come() : optionNote(o)}
-								{@render cellMark(hasKey === o.key && pick !== null, asking === o.key)}</span
+								>{[
+									none ? m.cover_didnt_come() : optionNote(o),
+									asking === o.key ? '…' : hasKey === o.key && pick !== null && '✓'
+								]
+									.filter(Boolean)
+									.join(' · ')}</span
 							>
 						</button>
 					{/each}

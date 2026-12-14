@@ -23,9 +23,11 @@ const FACT: Record<Fact, () => string> = {
 	description: m.edit_fact_description,
 	status: m.edit_fact_status
 };
-export const factWord = (f: Fact) => FACT[f]();
-export const factList = (facts: readonly Fact[], between = ', ') =>
-	facts.map(factWord).join(between);
+/** A Work's title is its name; the rest are called as a series' are. */
+export const factWord = (f: Fact, work = false) =>
+	work && f === 'title' ? m.work_fact_name() : FACT[f]();
+export const factList = (facts: readonly Fact[], between = ', ', work = false) =>
+	facts.map((f) => factWord(f, work)).join(between);
 
 const CELL: Record<StatusCell, () => string> = {
 	ongoing: m.edit_ongoing,
@@ -51,8 +53,8 @@ export const day = (at: number) =>
 			.replace(/\./g, '')
 	);
 
-export function refusalWord(r: Refusal): string {
-	if (r.why === 'blank') return m.edit_blank();
+export function refusalWord(r: Refusal, work = false): string {
+	if (r.why === 'blank') return work ? m.work_blank() : m.edit_blank();
 	if (r.why === 'cell') return m.edit_status_cell();
 	if (r.why === 'picture') return m.cover_refused();
 	if (r.why === 'many') return m.edit_names_many({ n: num(LIMITS.names) });
@@ -81,18 +83,21 @@ export function wasWords(undo: SeriesUndo, covers?: string): string {
 }
 
 /** What an UNDO's answer says: what went back, by what it is now, and what someone changed since. */
-export function putBackWords(u: {
-	back: Fact[];
-	not: Fact[];
-	offered: Told[];
-	already: boolean;
-	/** A cover stayed, since the picture it had is gone. */
-	lost?: boolean;
-	facts: { title: string; status: string };
-}): { title: string; detail?: string } {
+export function putBackWords(
+	u: {
+		back: Fact[];
+		not: Fact[];
+		offered: Told[];
+		already: boolean;
+		/** A cover stayed, since the picture it had is gone. */
+		lost?: boolean;
+		facts: { title: string; status: string };
+	},
+	work = false
+): { title: string; detail?: string } {
 	if (u.already) return { title: m.edit_undone_already(), detail: m.edit_undone_detail() };
 	const left = [
-		u.not.length > 0 && m.edit_undone_not({ what: factList(u.not) }),
+		u.not.length > 0 && m.edit_undone_not({ what: factList(u.not, ', ', work) }),
 		u.lost && m.cover_lost()
 	]
 		.filter(Boolean)

@@ -165,8 +165,8 @@ export const RECORDS = {
 	/** Of a series that is gone: it belongs to none. */
 	orphan: highlight,
 	/**
-	 * Of the highlight before it, or the cover of the series or the entry before
-	 * it; its bytes follow, then `picture-end`.
+	 * Of the highlight before it, or the cover of the series, the entry or the
+	 * Work before it; its bytes follow, then `picture-end`.
 	 */
 	picture: {
 		what: needed(oneOf(['copy', 'still', 'cover'])),
@@ -176,7 +176,13 @@ export const RECORDS = {
 	'picture-end': { bytes: count, whole: flag },
 	/** In the sidebar's order. */
 	shelf: columnsOf('collections').shape,
-	work: { ...columnsOf('works').shape, series: needed(list(nth, 10_000)) },
+	work: {
+		...columnsOf('works').shape,
+		series: needed(list(nth, 10_000)),
+		coverPicture: flag,
+		/** The series its cover was taken from, or none: one of the reader's own. */
+		coverPart: nthOrNull
+	},
 	person: columnsOf('person_favourites').shape,
 	/** Series GROUP is not to offer together. */
 	'not-a-group': {

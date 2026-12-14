@@ -32,6 +32,7 @@ export const PLANTED = {
 	/** What its chosen cover was: there only with `covers`. */
 	cover: 'Qzvplant Volume',
 	work: 'Qzvplant Work',
+	workName: 'Qzvplant Other Work Name',
 	entryLabel: 'Qzvplant Ch. 1',
 	entryTitle: 'Qzvplant Chapter Title',
 	entryUrl: '/qzvplant-chapter-address',
@@ -137,7 +138,7 @@ export function sampleLibrary(db: Database.Database, { hidden, area, covers }: O
 
 	/** A chosen picture, on its series or its entry. */
 	const choose = (
-		table: 'series' | 'entries',
+		table: 'series' | 'entries' | 'works',
 		id: number,
 		bytes: Uint8Array,
 		from: string,
@@ -712,7 +713,8 @@ export function sampleLibrary(db: Database.Database, { hidden, area, covers }: O
 			const work = insert('works', {
 				name: PLANTED.work,
 				created_at: T0 - 5,
-				order_mode: 'hand'
+				order_mode: 'hand',
+				other_names: JSON.stringify([PLANTED.workName])
 			});
 			[more, other].forEach((s, i) =>
 				insert('work_series', { work_id: work, series_id: s, position: i + 1 })
@@ -732,10 +734,18 @@ export function sampleLibrary(db: Database.Database, { hidden, area, covers }: O
 		const work = insert('works', {
 			name: 'The Sea Books',
 			created_at: T0 + 77,
-			order_mode: 'hand'
+			order_mode: 'hand',
+			other_names: JSON.stringify(['Umi no Hon']),
+			name_set_at: T0 + 78,
+			names_set_at: T0 + 79
 		});
 		[salt, ...(inside ? [inside] : []), harbour].forEach((id, i) =>
 			insert('work_series', { work_id: work, series_id: id, position: i + 1 })
+		);
+		choose('works', work, COVERS.series, 'part:Salt Road', T0 + 80);
+		db.prepare(`UPDATE works SET cover_part = ? WHERE id = ? AND cover_picture != ''`).run(
+			salt,
+			work
 		);
 		insert('work_dismissals', { series_ids: `work:${T0 + 77}:${out}`, dismissed_at: T0 + 8 });
 

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Cover from './Cover.svelte';
 	import Badge from './Badge.svelte';
-	import { coverSrc } from '$lib/library/links';
+	import { coverSrc, workCoverSrc } from '$lib/library/links';
 	import {
 		continuePart,
 		inOrder,
@@ -76,7 +76,9 @@
 	>
 		<span class="frames">
 			<Cover
-				src={coverSrc(tile.face.id, tile.face.cover)}
+				src={tile.cover
+					? workCoverSrc(tile.id, tile.cover)
+					: coverSrc(tile.face.id, tile.face.cover)}
 				hue={tile.face.hue}
 				ring={selected}
 				stripeTitle={tile.name}

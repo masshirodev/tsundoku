@@ -288,16 +288,21 @@ const hasColumn = (db: Database.Database, table: string, column: string) =>
 	);
 
 /**
- * Every picture a database names: its series', its books' and volumes', and the
- * ones in what UNGROUP and a folder's return would put back, which hold whole
- * rows as JSON. A database from before any of them names none there.
+ * Every picture a database names: its series', its books' and volumes', its
+ * Works', one that ended within the week too (a row past it may still be there),
+ * and the ones in what UNGROUP and a folder's return would put back, which hold
+ * whole rows as JSON. A database from before any of them names none there.
  */
 export function namedPictures(db: Database.Database): Set<string> {
 	const out = new Set<string>();
-	for (const table of ['series', 'entries'])
+	const week = `AND ended_at >= (CAST(strftime('%s', 'now') AS INTEGER) - 604800) * 1000`;
+	for (const table of ['series', 'entries', 'works', 'works_ended'])
 		if (hasColumn(db, table, 'cover_picture'))
 			for (const name of db
-				.prepare(`SELECT DISTINCT cover_picture FROM ${table} WHERE cover_picture != ''`)
+				.prepare(
+					`SELECT DISTINCT cover_picture FROM ${table}
+					WHERE cover_picture != '' ${table === 'works_ended' ? week : ''}`
+				)
 				.pluck()
 				.all() as string[])
 				if (isPictureName(name)) out.add(name);

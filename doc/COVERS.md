@@ -226,6 +226,8 @@ frame, 2,400 px on its long side, WebP (PNG in a browser with no WebP encoder). 
 also leaves a photo's place and camera behind. **Its name is its content's hash**, so
 two series may share one, and no id is in it.
 
+- **A Work's** is kept the same way ([`WORKS.md`](WORKS.md), "Its names and its
+  cover"), with the part it was taken from.
 - **Until SAVE it belongs to nobody.** `.brought/` says which series it was brought
   for and what it was; SAVE posts the name alone. It is shown, saved and put back only
   for a series that names it or that it was brought for: a name opens no other's.

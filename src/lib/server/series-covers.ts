@@ -200,21 +200,48 @@ export function takePictures(from: string, named: ReadonlySet<string>): string[]
 const broughtPath = (o: Owner, name: string) =>
 	join(broughtDir(), `${o.what}-${o.id}-${o.made}-${name}`);
 
-/** Says a picture was brought for this series (or Work), and what it was. Said again, its week starts again. */
-export function bringFor(o: Owner, name: string, from: string): void {
+/** The part of a Work a cover was taken from: by when it was added too, as an id is given again. */
+export type FromPart = { id: number; made: number };
+/** A part that is gone: nobody can ask any more whether it was hidden, so its cover is drawn with reveal on alone. */
+export const NOBODYS = -1;
+
+/**
+ * Says a picture was brought for this series (or Work), and what it was; for a
+ * Work's, the part it was taken from too. Said again, its week starts again.
+ */
+export function bringFor(o: Owner, name: string, from: string, part: FromPart | null = null): void {
 	mkdirSync(broughtDir(), { recursive: true });
-	writeFileSync(broughtPath(o, name), from);
+	writeFileSync(broughtPath(o, name), part ? `${from}\n${part.id}\n${part.made}` : from);
 }
 
-/** What a picture brought for this owner was, or null when it wasn't, or is gone. */
-export function broughtFrom(o: Owner, name: string): string | null {
+/**
+ * What a picture was when it was brought, and the part it was taken from, as it is
+ * now: NOBODYS once the series under that id is no longer the one it was. No
+ * trigger reaches this file, so the id in it is never given out unasked.
+ */
+export function brought(
+	o: Owner,
+	name: string,
+	db: Database.Database = getDb()
+): { from: string; part: number | null } | null {
 	if (!hasPicture(name)) return null;
+	let said: string[];
 	try {
-		return readFileSync(broughtPath(o, name), 'utf8');
+		// `fromText` has no line breaks.
+		said = readFileSync(broughtPath(o, name), 'utf8').split('\n');
 	} catch {
 		return null;
 	}
+	const [from, part, made] = said;
+	if (part === undefined) return { from, part: null };
+	const there = db
+		.prepare(`SELECT 1 FROM series WHERE id = ? AND added_at = ?`)
+		.get(Number(part), Number(made));
+	return { from, part: there ? Number(part) : NOBODYS };
 }
+
+export const broughtFrom = (o: Owner, name: string): string | null =>
+	brought(o, name)?.from ?? null;
 
 /** The series or the Work a viewer asks about, or null: one hidden with reveal off is none. */
 export function seriesOwner(
@@ -236,17 +263,15 @@ export function seriesOwner(
  * it, or named by it now. The name alone opens nobody else's.
  */
 export function mayUse(o: Owner, name: string, db: Database.Database = getDb()): boolean {
-	if (!hasPicture(name)) return false;
+	// A Work's can be a hidden part's: its own rule is `mayUseForWork` (works.ts).
+	if (o.what !== 'series' || !hasPicture(name)) return false;
 	if (broughtFrom(o, name) !== null) return true;
-	return (
-		o.what === 'series' &&
-		!!db
-			.prepare(
-				`SELECT 1 FROM series WHERE id = @id AND cover_picture = @name
-				UNION ALL SELECT 1 FROM entries WHERE series_id = @id AND cover_picture = @name LIMIT 1`
-			)
-			.get({ id: o.id, name })
-	);
+	return !!db
+		.prepare(
+			`SELECT 1 FROM series WHERE id = @id AND cover_picture = @name
+			UNION ALL SELECT 1 FROM entries WHERE series_id = @id AND cover_picture = @name LIMIT 1`
+		)
+		.get({ id: o.id, name });
 }
 
 // ---- the upload ------------------------------------------------------------------------
@@ -580,6 +605,12 @@ const ages = (dir: string) => {
  * asking and the taking. Answers the names it took.
  */
 export function sweepPictures(now = Date.now(), db: Database.Database = getDb()): string[] {
+	// What a Work left when it ended goes after its week, not when the next one ends:
+	// by SQLite's clock, which dated it.
+	if (!db.readonly)
+		db.prepare(
+			`DELETE FROM works_ended WHERE ended_at < (CAST(strftime('%s', 'now') AS INTEGER) - 604800) * 1000`
+		).run();
 	const files = ages(area());
 	// What a process that died half way through a write left.
 	for (const f of files)

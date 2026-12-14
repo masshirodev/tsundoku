@@ -25,7 +25,7 @@ import {
 	type LibraryCard,
 	type WorkTile
 } from '../library/works.ts';
-import { partsOfWorks, workRecords } from './works.ts';
+import { partsOfWorks, workCovers, workRecords } from './works.ts';
 // ONE-OFF is books.ts's: one rule for the shelf, the device and the
 // binder. A Mihon series with one chapter so far is still a series.
 import { ONE_OFF_SQL } from './books.ts';
@@ -607,7 +607,8 @@ function workCard(
 	id: number,
 	name: string,
 	face: LibraryCard,
-	parts: ReturnType<typeof partsOfWorks>
+	parts: ReturnType<typeof partsOfWorks>,
+	cover: string | null
 ): LibraryCard & { tile: WorkTile } {
 	const ordered = inOrder(parts);
 	const rated = ordered.filter((p) => p.rating > 0);
@@ -631,7 +632,8 @@ function workCard(
 			face,
 			parts: ordered,
 			newCount: ordered.reduce((n, p) => n + p.newCount, 0),
-			hidden: ordered.some((p) => p.hidden)
+			hidden: ordered.some((p) => p.hidden),
+			cover
 		} satisfies WorkTile
 	};
 }
@@ -756,11 +758,18 @@ export function listTiles(
 	const cards = cardsOf([...new Set(rows.map((r) => r.seriesId))]);
 	const workIds = [...new Set(rows.map((r) => r.workId).filter((id): id is number => id != null))];
 	const parts = byWork(partsOfWorks(workIds, opts.reveal));
+	const covers = workCovers(workIds, opts.reveal);
 	return rows.map((row) => {
 		const face = cards.get(row.seriesId)!;
 		if (row.workId == null) return { ...face, work: null };
 		const own = parts.get(row.workId) ?? [];
-		return workCard(row.workId, row.workName ?? face.title, face, own);
+		return workCard(
+			row.workId,
+			row.workName ?? face.title,
+			face,
+			own,
+			covers.get(row.workId) ?? null
+		);
 	});
 }
 
@@ -795,10 +804,17 @@ export function tilesOf(ids: readonly number[], reveal: boolean): LibraryCard[] 
 	const cards = cardsOf([...new Set(rows.map((r) => r.seriesId))]);
 	const workIds = [...new Set(rows.map((r) => r.workId).filter((id): id is number => id != null))];
 	const parts = byWork(partsOfWorks(workIds, reveal));
+	const covers = workCovers(workIds, reveal);
 	return rows.map((row) => {
 		const face = cards.get(row.seriesId)!;
 		if (row.workId == null) return { ...face, work: null };
-		return workCard(row.workId, row.workName ?? face.title, face, parts.get(row.workId) ?? []);
+		return workCard(
+			row.workId,
+			row.workName ?? face.title,
+			face,
+			parts.get(row.workId) ?? [],
+			covers.get(row.workId) ?? null
+		);
 	});
 }
 
@@ -1184,12 +1200,15 @@ export function search(query: string, reveal: boolean, limit = 30): SearchResult
 		return { ...toCard(row), why };
 	});
 
-	// A Work is found by its own name, whatever its parts are called: the run
+	// A Work is found by its own names, whatever its parts are called: the run
 	// is one thing and searching for it must not hide it behind a part.
 	const workRows = db
 		.prepare(
 			`SELECT w.id, w.name FROM works w
-			WHERE w.name LIKE @like ESCAPE '\\' AND EXISTS (
+			WHERE (w.name LIKE @like ESCAPE '\\' OR EXISTS (SELECT 1 FROM json_each(
+					CASE WHEN json_valid(w.other_names) THEN w.other_names ELSE '[]' END) a
+				WHERE a.type = 'text' AND a.value LIKE @like ESCAPE '\\'))
+			AND EXISTS (
 				SELECT 1 FROM work_series ws JOIN series s ON s.id = ws.series_id
 				JOIN roots r ON r.id = s.root_id WHERE ws.work_id = w.id AND ${where})
 			ORDER BY w.name COLLATE NOCASE, w.id LIMIT @limit`
@@ -1197,6 +1216,7 @@ export function search(query: string, reveal: boolean, limit = 30): SearchResult
 		.all({ like, limit }) as { id: number; name: string }[];
 	const workIds = workRows.map((w) => w.id);
 	const parts = byWork(partsOfWorks(workIds, reveal));
+	const covers = workCovers(workIds, reveal);
 	// The face is CONTINUE's part, or the last part once the run is read
 	// (`facePart`): a Work whose every part is finished is still one the user
 	// typed the name of, and leaving it out of the hits would hide it entirely.
@@ -1209,7 +1229,7 @@ export function search(query: string, reveal: boolean, limit = 30): SearchResult
 		const own = parts.get(row.id) ?? [];
 		const face = faces.get(facePart(own)?.seriesId ?? -1);
 		if (!face) continue;
-		works.push(workCard(row.id, row.name, face, own).tile);
+		works.push(workCard(row.id, row.name, face, own, covers.get(row.id) ?? null).tile);
 	}
 
 	return {

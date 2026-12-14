@@ -15,6 +15,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 process.env.DATABASE_PATH = ':memory:';
@@ -22,7 +23,7 @@ process.env.TSUNDOKU_TOKEN = 'plant-tsundoku-token-1111';
 process.env.ENGINE_TOKEN = 'plant-engine-token-2222';
 process.env.TMDB_API_KEY = 'plant-tmdb-v3-key-7777';
 
-const { closeDb, getDb } = await import('$lib/server/db');
+const { climb, closeDb, getDb } = await import('$lib/server/db');
 const { highlightsArea } = await import('$lib/server/data-dirs');
 const { browseSources } = await import('$lib/server/engine/browse');
 const { installedView, pluginsShown } = await import('$lib/server/engine/manage');
@@ -32,8 +33,11 @@ const { favouritePeople } = await import('$lib/server/people');
 const { knownSecrets, rememberSecret } = await import('$lib/server/secrets');
 const { goesIn } = await import('$lib/server/library-file/rule');
 const { saveLibrary, libraryItems, whatGoesIn } = await import('$lib/server/library-file/write');
+const { fillLibrary } = await import('$lib/server/library-file/fill');
+const { rootsUnder } = await import('$lib/server/library-file/roots');
 const { IDS, NEVER, PLANTED, sampleLibrary, T0 } = await import('$lib/server/library-file/sample');
 const { fromBlob, openContainer } = await import('$lib/library-file/container');
+const { holdsCollector, viewOf } = await import('$lib/library-file/holds');
 const { openLibraryFile } = await import('$lib/library-file/read');
 const { unpack } = await import('$lib/library-file/pieces');
 
@@ -111,6 +115,68 @@ describe('with reveal off', () => {
 		expect((await records(had)).counts).toMatchObject({ series: 9, hidden: 0, browsed: 1 });
 	});
 
+	it('a Work’s cover taken from a hidden part is in no file saved with reveal off', async () => {
+		const work = db.prepare(`SELECT id FROM works WHERE name = 'The Sea Books'`).pluck().get();
+		const inside = db
+			.prepare(
+				`SELECT ws.series_id FROM work_series ws JOIN series s ON s.id = ws.series_id WHERE ws.work_id = ? AND s.title LIKE 'Qzv%'`
+			)
+			.pluck()
+			.get(work);
+		expect(inside).toBeDefined();
+		const before = await save(db, 'shown');
+		const covered = (file: Awaited<ReturnType<typeof records>>) =>
+			file.of('work').find((w) => w.name === 'The Sea Books');
+		expect(covered(await records(before))).toMatchObject({ coverPicture: true });
+		db.prepare(`UPDATE works SET cover_part = ?, cover_from = 'part:Qzvplant' WHERE id = ?`).run(
+			inside,
+			work
+		);
+		const shown = await save(db, 'shown');
+		expect(await everything(shown)).not.toContain('Qzvplant');
+		expect(covered(await records(shown))).toMatchObject({
+			coverPicture: false,
+			coverPart: null,
+			coverSetAt: null
+		});
+		expect(whatGoesIn(db, 'shown').pictures.covers).toBe(2);
+		const all = covered(await records(await save(db, 'all')));
+		expect(all).toMatchObject({ coverPicture: true, coverPart: expect.any(Number) });
+	});
+
+	it('and one that came in a file is hidden again: in its preview, and in the library it fills', async () => {
+		const work = `SELECT id FROM works WHERE name = 'The Sea Books'`;
+		const size = async (part: boolean) => {
+			db.prepare(
+				`UPDATE works SET cover_part = ${part ? `(SELECT s.id FROM work_series ws JOIN series s ON s.id = ws.series_id WHERE ws.work_id = works.id AND s.title LIKE 'Qzv%')` : 'NULL'} WHERE id = (${work})`
+			).run();
+			const file = await openLibraryFile(fromBlob(new Blob([await save(db, 'all')])));
+			const seen = holdsCollector();
+			const holds = seen.done(await file.checked(seen.each));
+			return { file, shown: viewOf(holds, false).covers, all: viewOf(holds, true).covers };
+		};
+		const own = await size(false);
+		const part = await size(true);
+		expect(part.all).toBe(own.all);
+		expect(part.shown).toBeLessThan(own.shown);
+
+		const there = new Database(':memory:');
+		there.pragma('foreign_keys = ON');
+		climb(there);
+		await fillLibrary(there, part.file, {
+			rootFor: rootsUnder('/made-up'),
+			pictures: () => ({ write: () => {}, end: () => '', abort: () => {} })
+		});
+		expect(
+			there
+				.prepare(
+					`SELECT s.hidden, s.title LIKE 'Qzv%' AS planted FROM works w JOIN series s ON s.id = w.cover_part WHERE w.name = 'The Sea Books' AND w.cover_picture != ''`
+				)
+				.all()
+		).toEqual([{ hidden: 1, planted: 1 }]);
+		there.close();
+	});
+
 	it('counts what it wrote, as the screen before it says', async () => {
 		for (const mode of ['shown', 'all'] as const) {
 			const { counts } = await records(await save(db, mode));
@@ -126,7 +192,7 @@ describe('with reveal off', () => {
 				counts.pictures
 			);
 			// A hidden series' two, one of them the shown one's as well.
-			expect(holds.pictures.covers).toBe(mode === 'all' ? 4 : 2);
+			expect(holds.pictures.covers).toBe(mode === 'all' ? 5 : 3);
 		}
 		expect(whatGoesIn(db, 'shown').hidden).toBe(0);
 		expect(whatGoesIn(db, 'all').hidden).toBeGreaterThan(0);

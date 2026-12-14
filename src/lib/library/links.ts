@@ -86,6 +86,10 @@ export const bookCoverSrc = (entryId: number, chosen: BookChoice | number | null
 		typeof chosen === 'object' && chosen !== null ? bookCoverVersion(chosen) : 'now'
 	}`;
 
+/** A Work's own cover, where it has one this viewer may see. */
+export const workCoverSrc = (workId: number, version: string) =>
+	`${resolve('/api/works/[id]/cover', { id: String(workId) })}?v=${version}`;
+
 /** A volume's own cover, by any of its entries; `v` is there once one was chosen for it. */
 export const volumeCoverSrc = (entryId: number, chosen: BookChoice | null) =>
 	resolve('/series/volume-cover/[entry]', { entry: String(entryId) }) +

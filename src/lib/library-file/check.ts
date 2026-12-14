@@ -211,6 +211,8 @@ export async function* check(
 				if (used.has(n)) throw damaged('a series in two Works');
 				used.add(n);
 			}
+			if (typeof v.coverPart === 'number') inFile([v.coverPart]);
+			covered(v);
 		} else if (t === 'person') unique('person', pair(v.namespace, v.value));
 		else if (t === 'not-a-group') {
 			inFile(v.series as number[]);

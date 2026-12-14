@@ -226,7 +226,7 @@ export async function* libraryItems(
 		}
 	}
 	// Read before the orphans' pictures: what they point at is as it is now.
-	const rest = restOf(db, rule, line, written, counts);
+	const rest = restOf(db, rule, line, written, counts, covers);
 	yield* out(rest);
 	const orphans = orphanReader(db, rule, line, written, counts, opts.area);
 	for (let last = 0; ;) {
@@ -237,6 +237,26 @@ export async function* libraryItems(
 	}
 	yield { line: line('end', counts) };
 	opts.watch?.(counts, true);
+}
+
+/**
+ * A chosen picture goes in after its record. Left out, or gone from the disk,
+ * the file says nothing of it, and what opens it has the automatic cover.
+ */
+function coverOf(
+	row: Row,
+	pictures: boolean
+): { row: Row; coverPicture: number; pictures?: Picture[] } {
+	const name = row.cover_picture as string;
+	if (name === '') return { row, coverPicture: 0 };
+	if (!pictures || !hasPicture(name))
+		return { row: { ...row, ...NO_PICTURE, cover_page: null }, coverPicture: 0 };
+	const type = name.endsWith('.png') ? 'png' : 'webp';
+	return {
+		row,
+		coverPicture: 1,
+		pictures: [{ what: 'cover', type, path: join(coverPicturesArea(), name) }]
+	};
 }
 
 /** The next series after an id, with everything that is its own, or null at the end. */
@@ -304,23 +324,6 @@ function seriesReader(
 	/** Rows by their entry's id. */
 	const byEntry = (rows: Row[]) => Map.groupBy(rows, (r) => r.entry_id as number);
 
-	/**
-	 * A chosen picture goes in after its record. Left out, or gone from the disk,
-	 * the file says nothing of it, and what opens it has the automatic cover.
-	 */
-	const coverOf = (row: Row): { row: Row; coverPicture: number; pictures?: Picture[] } => {
-		const name = row.cover_picture as string;
-		if (name === '') return { row, coverPicture: 0 };
-		if (!pictures || !hasPicture(name))
-			return { row: { ...row, ...NO_PICTURE, cover_page: null }, coverPicture: 0 };
-		const type = name.endsWith('.png') ? 'png' : 'webp';
-		return {
-			row,
-			coverPicture: 1,
-			pictures: [{ what: 'cover', type, path: join(coverPicturesArea(), name) }]
-		};
-	};
-
 	return (after: number): { id: number; lines: Line[] } | null => {
 		const s = next.get(after) as Row | undefined;
 		if (!s) return null;
@@ -349,7 +352,7 @@ function seriesReader(
 			for (const t of [...own, ...entryTagged]) written.people.add(person(t.namespace, t.value));
 		const childrenOf = entryChildren.map((c) => ({ ...c, rows: byEntry(c.read.all(id) as Row[]) }));
 
-		const cover = coverOf(s);
+		const cover = coverOf(s, pictures);
 		const lines: Line[] = [
 			{
 				pictures: cover.pictures,
@@ -379,7 +382,7 @@ function seriesReader(
 			const entryId = e.id as number;
 			if (isBook) written.books.set(entryId, [n, at.get(entryId)!]);
 			counts.entries++;
-			const cover = coverOf(e);
+			const cover = coverOf(e, pictures);
 			lines.push({
 				pictures: cover.pictures,
 				line: line('entry', {
@@ -511,11 +514,12 @@ function restOf(
 	rule: Rule,
 	line: (t: RecordType, v: Values) => string,
 	written: Written,
-	counts: Counts
+	counts: Counts,
+	pictures: boolean
 ): Line[] {
 	const out: Line[] = [];
-	const put = (t: RecordType, v: Values, counted?: keyof Counts) => {
-		out.push({ line: line(t, v) });
+	const put = (t: RecordType, v: Values, counted?: keyof Counts, pictures?: Picture[]) => {
+		out.push({ line: line(t, v), pictures });
 		if (counted) counts[counted]++;
 	};
 	const all = (sql: string, ...args: unknown[]) => db.prepare(sql).all(...args) as Row[];
@@ -539,13 +543,26 @@ function restOf(
 		WHERE ws.work_id = ? AND ${rule.series} ORDER BY ws.position, ws.series_id`
 	);
 	for (const w of all(
-		`SELECT id, ${columnsOf('works').sql} FROM works WHERE reserve_at IS NULL ORDER BY id`
+		`SELECT id, cover_picture, cover_part, ${columnsOf('works').sql} FROM works WHERE reserve_at IS NULL ORDER BY id`
 	)) {
 		const series = (parts.all(w.id) as { id: number }[]).flatMap(
 			(p) => written.series.get(p.id) ?? []
 		);
 		if (series.length < 2) continue;
-		put('work', { ...named(w), series }, 'works');
+		// A cover taken from a part that isn't in the file is none here: it was that part's.
+		const part = w.cover_part === null ? null : (written.series.get(w.cover_part as number) ?? 0);
+		const cover = coverOf(w, pictures && part !== 0);
+		put(
+			'work',
+			{
+				...named(cover.row),
+				series,
+				coverPicture: cover.coverPicture,
+				coverPart: cover.coverPicture === 1 ? part : null
+			},
+			'works',
+			cover.pictures
+		);
 		workAt.set(w.created_at as number, counts.works);
 	}
 
@@ -784,7 +801,10 @@ export function whatGoesIn(db: Database.Database, mode: Mode): Holds {
 			.prepare(
 				`SELECT s.cover_picture ${from} WHERE ${rule.series} AND s.cover_picture != ''
 				UNION ALL SELECT e.cover_picture ${from} JOIN entries e ON e.series_id = s.id
-				WHERE ${rule.series} AND e.cover_picture != ''`
+				WHERE ${rule.series} AND e.cover_picture != ''
+				UNION ALL SELECT w.cover_picture FROM works w WHERE w.cover_picture != '' AND w.reserve_at IS NULL
+					AND (SELECT COUNT(*) ${from} JOIN work_series ws ON ws.series_id = s.id WHERE ws.work_id = w.id AND ${rule.series}) > 1
+					AND (w.cover_part IS NULL OR EXISTS (SELECT 1 ${from} WHERE s.id = w.cover_part AND ${rule.series}))`
 			)
 			.pluck()
 			.all() as string[]

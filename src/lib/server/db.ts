@@ -2242,7 +2242,11 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 	// room, NULL where it goes unmoved; `cover_from` is what the picture was;
 	// `cover_set_at` is when it was chosen, BACK TO AUTOMATIC included, NULL for
 	// nothing chosen and for a page chosen before this.
-	(conn) => keepCoverPictures(conn)
+	(conn) => keepCoverPictures(conn),
+
+	// Migration 94: a Work's other names and its own cover (`keepWorkFacts`,
+	// below; doc/WORKS.md, "Its names and its cover").
+	(conn) => keepWorkFacts(conn)
 ];
 
 /** Migration 93's columns, the same on a series and on an entry; run again, it adds none twice. */
@@ -2259,6 +2263,69 @@ function keepCoverPictures(conn: Database.Database): void {
 		])
 			if (!has.has(name)) conn.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
 	}
+}
+
+/** What a Work has beside its name and its order: a list of names, and a cover as a series' is. */
+const WORK_FACTS = {
+	other_names: `TEXT NOT NULL DEFAULT '[]'`,
+	name_set_at: 'INTEGER',
+	names_set_at: 'INTEGER',
+	cover_picture: `TEXT NOT NULL DEFAULT ''`,
+	cover_cut: 'REAL',
+	cover_from: `TEXT NOT NULL DEFAULT ''`,
+	cover_set_at: 'INTEGER',
+	// The series its cover was taken from, NULL for one of the reader's own: with
+	// that part hidden, the cover is too.
+	cover_part: 'INTEGER'
+} as const;
+
+/**
+ * Migration 94. `works_ended` keeps what a Work had beside what an UNDO's facts
+ * carry (name, order, members), for a week: those facts travel in an address, where
+ * five hundred names don't fit, and a trigger ends some Works with no code of the
+ * app's running. So a trigger fills it, whoever deletes the Work, and it clears
+ * what is past its week as it does. Told by the moment a Work was made and its
+ * name, as an UNDO finds one.
+ *
+ * A cover taken from a part says so by the series' id, which another series is
+ * given once it is gone: `series_deleted_frees_cover` makes it the reader's own
+ * (NULL) when the series was shown, and nobody's (-1, drawn only with reveal on)
+ * when it was hidden, since what it was then can't be asked any more.
+ */
+function keepWorkFacts(conn: Database.Database): void {
+	const has = new Set(
+		conn.prepare(`SELECT name FROM pragma_table_info('works')`).pluck().all() as string[]
+	);
+	const names = Object.keys(WORK_FACTS);
+	for (const [name, type] of Object.entries(WORK_FACTS))
+		if (!has.has(name)) conn.exec(`ALTER TABLE works ADD COLUMN ${name} ${type}`);
+	const freed = (table: string) => `UPDATE ${table} SET cover_part = CASE
+		WHEN OLD.hidden = 1 OR (OLD.public = 0 AND EXISTS (SELECT 1 FROM roots WHERE id = OLD.root_id AND hidden = 1))
+		THEN -1 ELSE NULL END WHERE cover_part = OLD.id;`;
+	conn.exec(`
+	CREATE TABLE IF NOT EXISTS works_ended (
+		created_at INTEGER NOT NULL,
+		name TEXT NOT NULL,
+		ended_at INTEGER NOT NULL,
+		${Object.entries(WORK_FACTS)
+			.map(([name, type]) => `${name} ${type}`)
+			.join(', ')},
+		PRIMARY KEY (created_at, name)
+	) WITHOUT ROWID;
+	DROP TRIGGER IF EXISTS work_ended_kept;
+	CREATE TRIGGER work_ended_kept AFTER DELETE ON works WHEN OLD.reserve_at IS NULL
+	BEGIN
+		DELETE FROM works_ended WHERE ended_at < (CAST(strftime('%s', 'now') AS INTEGER) - 604800) * 1000;
+		INSERT OR REPLACE INTO works_ended (created_at, name, ended_at, ${names.join(', ')})
+			VALUES (OLD.created_at, OLD.name, CAST(strftime('%s', 'now') AS INTEGER) * 1000, ${names.map((n) => `OLD.${n}`).join(', ')});
+	END;
+	DROP TRIGGER IF EXISTS series_deleted_frees_cover;
+	CREATE TRIGGER series_deleted_frees_cover BEFORE DELETE ON series
+	BEGIN
+		${freed('works')}
+		${freed('works_ended')}
+	END;
+	`);
 }
 
 /**

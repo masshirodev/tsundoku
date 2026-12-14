@@ -13,7 +13,13 @@
 	import Cover from '$lib/components/content/Cover.svelte';
 	import { num } from '$lib/i18n/format';
 	import { kindLabel, sheetMeta } from '$lib/library/labels';
-	import { bookCoverSrc, coverSrc, seriesHref, volumeCoverSrc } from '$lib/library/links';
+	import {
+		bookCoverSrc,
+		coverSrc,
+		seriesHref,
+		volumeCoverSrc,
+		workCoverSrc
+	} from '$lib/library/links';
 	import {
 		AUTOMATIC,
 		coverSign,
@@ -51,8 +57,9 @@
 	import { refreshUnlessLeaving } from '$lib/refresh';
 	import { noChange, SERVER_OUT } from '$lib/web/words';
 	import type { EditView } from '../../../routes/series/[id]/edit/view.server';
+	import type { WorkEditView } from '../../../routes/work/[id]/edit/view.server';
 	import { keepDraft } from './draft';
-	import { holdEdit } from './held.svelte';
+	import { holdEdit, holdWork, type HeldEdit } from './held.svelte';
 	import CoverPicker, { type CoverPick, type WayCell } from './CoverPicker.svelte';
 	import CoverTile from './CoverTile.svelte';
 	import LeaveSheet from './LeaveSheet.svelte';
@@ -71,15 +78,21 @@
 
 	/**
 	 * One series' title, other names, cover, synopsis and status, saved as a whole
-	 * (doc/SERIES.md, "The edit page").
+	 * (doc/SERIES.md, "The edit page"), or a Work's name, other names and cover
+	 * (doc/WORKS.md, "Its names and its cover").
 	 *
 	 * **What is typed is this page's own.** It is taken from the load once:
 	 * the layout refreshes every screen's data (a poll, another tab's write), and
 	 * none of that may move a word under the person typing it.
 	 */
-	let { view, refused }: { view: EditView; refused: Refusal[] } = $props();
+	type Subject = (EditView & { work: null }) | WorkEditView;
+	let { view, refused }: { view: Subject; refused: Refusal[] } = $props();
 
 	const id = untrack(() => view.series.id);
+	/** A Work's page: its name, other names and cover. It has no kind, synopsis or source of its own. */
+	const work = untrack(() => view.work);
+	const isWork = work !== null;
+	const word = (f: Fact) => factWord(f, isWork);
 	/** The facts the page opened with; a conflict that is settled moves the one it was about. */
 	let base = $state.raw<SeriesFacts>(untrack(() => view.facts));
 	let title = $state(untrack(() => base.title));
@@ -114,7 +127,9 @@
 	const automatic = $derived(
 		automaticWords(target === null ? view.cover.automatic : PART.get(target)!.automatic)
 	);
-	const coverApi = resolve('/api/series/[id]/cover', { id: String(id) });
+	const coverApi = isWork
+		? resolve('/api/works/[id]/cover', { id: String(id) })
+		: resolve('/api/series/[id]/cover', { id: String(id) });
 	const partName = (of: CoverOf) => (of === null ? '' : partWord(volumes, PART.get(of)?.n ?? 0));
 
 	/** The whole picture a choice is cut from. */
@@ -147,13 +162,15 @@
 	}
 	/** Which tile changes, under the picker's head. */
 	const changing = $derived(
-		target !== null
-			? m.cover_changing_part({ part: partName(target) })
-			: parts.length === 0
-				? m.cover_changing_series()
-				: volumes
-					? m.cover_changing_novel()
-					: m.cover_changing_books()
+		isWork
+			? m.work_cover_changing()
+			: target !== null
+				? m.cover_changing_part({ part: partName(target) })
+				: parts.length === 0
+					? m.cover_changing_series()
+					: volumes
+						? m.cover_changing_novel()
+						: m.cover_changing_books()
 	);
 	const ways = $derived.by((): WayCell[] => {
 		const { medium } = view.cover;
@@ -163,15 +180,23 @@
 			{
 				way: 'has',
 				name: m.cover_way_has(),
-				sub:
-					target !== null
+				sub: isWork
+					? m.work_cover_has_sub()
+					: target !== null
 						? m.cover_in_files()
 						: volumes && parts.length > 0
 							? m.cover_way_has_volumes()
 							: m.cover_way_has_sub()
 			}
 		];
-		if (medium === 'video')
+		if (isWork)
+			own.push({
+				way: 'page',
+				name: m.cover_way_page(),
+				sub: m.work_cover_page_sub(),
+				no: true
+			});
+		else if (medium === 'video')
 			own.push({ way: 'frame', name: m.cover_way_frame(), sub: m.cover_way_frame_sub() });
 		else
 			own.push({
@@ -225,13 +250,18 @@
 
 	const source = $derived(view.source?.toUpperCase() ?? null);
 	const isSet = (f: Fact) =>
-		f === 'cover' ? isChosen(covers.series.choice) : base.set[f] !== null;
+		f === 'cover'
+			? isChosen(covers.series.choice)
+			: // A Work's name is always the reader's: said only once it was changed here.
+				isWork && f === 'title'
+				? !!base.set.title
+				: base.set[f] !== null;
 	const whose = (f: Fact) => ({
 		edited: changed.includes(f),
 		set: isSet(f),
 		source: f === 'names' || f === 'cover' ? null : source
 	});
-	const setHere = $derived(FACTS.filter((f) => isSet(f) && !changed.includes(f)).map(factWord));
+	const setHere = $derived(FACTS.filter((f) => isSet(f) && !changed.includes(f)).map(word));
 	const cell = $derived(statusCell(status));
 
 	/** What the source says of a fact, and whether that is newer than the words kept here. */
@@ -294,7 +324,9 @@
 
 	// ---- leaving -----------------------------------------------------------------------
 
-	const seriesUrl = resolve('/series/[id]', { id: String(id) });
+	const screen = isWork
+		? resolve('/work/[id]', { id: String(id) })
+		: resolve('/series/[id]', { id: String(id) });
 	type Way = Pick<BeforeNavigate, 'type' | 'delta'> & { to: URL };
 	/** Where the person was going when the sheet asked, or null. */
 	let way = $state.raw<Way | null>(null);
@@ -349,16 +381,15 @@
 	function toSeries() {
 		leaving = true;
 		const behind = entryBehind();
-		if (behind && new URL(behind.href).pathname === seriesUrl) history.back();
-		// eslint-disable-next-line svelte/no-navigation-without-resolve -- seriesHref() resolves
-		else void goto(seriesHref(id), { replaceState: true });
+		if (behind && new URL(behind.href).pathname === screen) history.back();
+		else void goto(screen, { replaceState: true });
 	}
 	/** On to where the person was going. */
 	function go(to: Way) {
 		leaving = true;
 		keepDraft(null);
 		way = null;
-		if (to.to.pathname === seriesUrl && to.type !== 'popstate') toSeries();
+		if (to.to.pathname === screen && to.type !== 'popstate') toSeries();
 		else if (to.type === 'popstate' && to.delta) history.go(to.delta);
 		// ← and CANCEL with nothing of the app behind open the screen in this one's place.
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- an address the app was already going to
@@ -367,7 +398,7 @@
 
 	$effect(() => {
 		keepDraft(
-			changed.length > 0
+			changed.length > 0 && !isWork
 				? { series: id, hidden: view.series.hidden, typed: { title, names, description } }
 				: null
 		);
@@ -395,8 +426,7 @@
 			const answer = 'data' in result ? (result.data as Answer | undefined) : undefined;
 			if (answer?.kind === 'saved' || answer?.kind === 'same') {
 				if (answer.kind === 'saved')
-					holdEdit({
-						series: id,
+					hold({
 						changed: answer.changed,
 						undo: answer.undo,
 						covers: answer.undo.cover
@@ -488,16 +518,30 @@
 			: c.fact === 'status'
 				? statusWord(v)
 				: v.trim() || m.edit_empty();
-	const conflictName = (c: Conflict) => (c.cover ? coverWhat(c.cover.of) : factWord(c.fact));
+	const conflictName = (c: Conflict) => (c.cover ? coverWhat(c.cover.of) : word(c.fact));
 
 	const waits = $derived(
 		problems.some((p) => p.why === 'blank')
-			? m.edit_waits_title()
+			? isWork
+				? m.work_waits_name()
+				: m.edit_waits_title()
 			: problems.length > 0
 				? m.edit_waits_long()
 				: m.edit_changes_detail({ count: changed.length, n: num(changed.length) })
 	);
-	const kindWord = $derived(kindLabel(view.series.kind));
+	const backWord = isWork ? m.work_edit_back() : m.edit_back();
+	const backLabel = isWork ? m.work_edit_back_label() : m.edit_back_label();
+	const kindWord = $derived(work ? '' : kindLabel(view.series.kind));
+	/** The cover as it is served now: a Work's own, else its face's. */
+	const servedCover = $derived(
+		view.work?.cover
+			? workCoverSrc(id, view.work.cover)
+			: coverSrc(view.work?.face ?? id, view.series.cover)
+	);
+	const hold = (saved: Omit<HeldEdit, 'series'>) =>
+		work
+			? holdWork({ ...saved, work: id, made: work.made, reveal: page.data.reveal === true })
+			: holdEdit({ ...saved, series: id });
 </script>
 
 <svelte:head
@@ -544,11 +588,11 @@
 		{#snippet left()}
 			<a
 				class="cell back"
-				href={resolve('/series/[id]', { id: String(id) })}
-				aria-label={m.edit_back_label()}
-				use:backLink={{ word: m.edit_back(), label: m.edit_back_label(), back: m.name_back() }}
+				href={screen}
+				aria-label={backLabel}
+				use:backLink={{ word: backWord, label: backLabel, back: m.name_back() }}
 				data-focus-mark="in"
-				><span class="arrow">←</span><span class="word" data-back-word>{m.edit_back()}</span></a
+				><span class="arrow">←</span><span class="word" data-back-word>{backWord}</span></a
 			>
 		{/snippet}
 		{#snippet middle()}
@@ -559,9 +603,7 @@
 		{/snippet}
 		{#snippet right()}
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- seriesHref() resolves -->
-			<a class="cell cancel" href={seriesHref(id)} use:backLink data-focus-mark="in"
-				>{m.edit_cancel()}</a
-			>
+			<a class="cell cancel" href={screen} use:backLink data-focus-mark="in">{m.edit_cancel()}</a>
 			<button
 				type="submit"
 				form="series-edit"
@@ -578,7 +620,7 @@
 
 	<div bind:this={conflictBox} aria-live="polite">
 		{#if failed === 'gone'}
-			<Band title={m.edit_gone()} detail={m.edit_gone_detail()} wrap>
+			<Band title={isWork ? m.work_gone() : m.edit_gone()} detail={m.edit_gone_detail()} wrap>
 				{#snippet action()}<a href={resolve('/')}>{m.edit_gone_library()}</a>{/snippet}
 			</Band>
 		{:else if conflicts}
@@ -623,7 +665,7 @@
 		{:else if changed.length > 0}
 			<Band
 				title={m.edit_changes({ count: changed.length, n: num(changed.length) })}
-				detail="{factList(changed)} · {waits}"
+				detail="{factList(changed, ', ', isWork)} · {waits}"
 				wrap
 			/>
 		{/if}
@@ -638,6 +680,7 @@
 		use:enhance={save}
 	>
 		<input type="hidden" name="opened" value={JSON.stringify(opened)} />
+		{#if work}<input type="hidden" name="made" value={work.made} />{/if}
 		{#each names as name (name)}<input type="hidden" name="name" value={name} />{/each}
 		{#each Object.entries(keep) as [f, words] (f)}<input
 				type="hidden"
@@ -659,14 +702,16 @@
 						/>
 						{#if view.series.hidden}<Badge tone="reveal" corner="top-left">HIDDEN</Badge>{/if}
 					{:else}
-						<Cover src={coverSrc(id, view.series.cover)} hue={view.series.hue}>
+						<Cover src={servedCover} hue={view.series.hue}>
 							{#if view.series.hidden}<Badge tone="reveal" corner="top-left">HIDDEN</Badge>{/if}
 						</Cover>
 					{/if}
 				</div>
 				<div class="about">
 					<span class="tname">{foldName(title) || view.series.title}</span>
-					<span class="small tmeta">{sheetMeta(view.series)}</span>
+					<span class="small tmeta"
+						>{view.work ? m.work_meta({ n: num(view.work.parts) }) : sheetMeta(view.series)}</span
+					>
 					{#if setHere.length > 0}
 						<span class="sum"
 							><Whose edited={false} set source={null} /><span>{setHere.join(' · ')}</span></span
@@ -674,11 +719,14 @@
 					{/if}
 					{#if changed.length > 0}
 						<span class="sum"
-							><Whose edited set={false} source={null} /><span>{factList(changed, ' · ')}</span
+							><Whose edited set={false} source={null} /><span
+								>{factList(changed, ' · ', isWork)}</span
 							></span
 						>
 					{/if}
-					<span class="meta rest">{source ? m.edit_rest_source() : m.edit_rest_kept()}</span>
+					<span class="meta rest"
+						>{isWork ? m.work_rest() : source ? m.edit_rest_source() : m.edit_rest_kept()}</span
+					>
 				</div>
 			</div>
 			<div class="whose">
@@ -693,16 +741,16 @@
 					{/snippet}
 				</SectionLabel>
 				<div class="blk inset">
-					{#each FACTS as f (f)}
+					{#each FACTS.filter((f) => !isWork || ['title', 'names', 'cover'].includes(f)) as f (f)}
 						<a class="row low" href="#edit-{f}" data-whose={f}>
-							<span class="meta ink">{factWord(f)}</span>
+							<span class="meta ink">{word(f)}</span>
 							{#if f === 'names' && !whose(f).edited && !whose(f).set}
 								<span class="meta">{num(names.length)}</span>
 							{:else if f === 'cover' && !whose(f).edited && !whose(f).set}
 								<span class="meta">{m.edit_cover_auto()}</span>
 							{:else}<Whose {...whose(f)} />{/if}
 						</a>
-						{#if f === 'cover'}
+						{#if f === 'cover' && !isWork}
 							<a class="row low" href="#edit-kind">
 								<span class="meta ink">{m.edit_fact_kind()}</span><span class="meta"
 									>{kindWord}</span
@@ -717,12 +765,12 @@
 
 		<div class="main">
 			<section id="edit-title">
-				<SectionLabel index={1} text={m.edit_fact_title()} top={18}>
+				<SectionLabel index={1} text={word('title')} top={18}>
 					{#snippet right()}<Whose {...whose('title')} />{/snippet}
 				</SectionLabel>
 				<div class="blk inset">
 					<div class="row">
-						<label class="lab" for="edit-title-field">{m.edit_fact_title()}</label>
+						<label class="lab" for="edit-title-field">{word('title')}</label>
 						<div class="val">
 							<input
 								id="edit-title-field"
@@ -730,13 +778,15 @@
 								class="field"
 								class:bad={!!problem('title')}
 								bind:value={title}
-								placeholder={m.edit_field_title()}
+								placeholder={isWork ? m.work_field_name() : m.edit_field_title()}
 								autocomplete="off"
 								aria-invalid={!!problem('title')}
 								aria-describedby={problem('title') ? 'edit-title-problem' : undefined}
 							/>
 							{#if problem('title')}
-								<span class="err" id="edit-title-problem">✕ {refusalWord(problem('title')!)}</span>
+								<span class="err" id="edit-title-problem"
+									>✕ {refusalWord(problem('title')!, isWork)}</span
+								>
 							{/if}
 						</div>
 					</div>
@@ -765,7 +815,11 @@
 					{#snippet right()}
 						{#if changed.includes('names')}<Whose edited set={false} source={null} />
 						{:else}
-							<span class="meta long">{m.edit_names_read({ n: num(names.length) })}</span>
+							<span class="meta long"
+								>{isWork
+									? m.work_names_read({ n: num(names.length) })
+									: m.edit_names_read({ n: num(names.length) })}</span
+							>
 							<span class="meta short">{num(names.length)}</span>
 						{/if}
 					{/snippet}
@@ -813,7 +867,9 @@
 						</div>
 					</div>
 				</div>
-				<p class="small note inset short">{m.edit_names_read_line()}</p>
+				<p class="small note inset short">
+					{isWork ? m.work_names_read_line() : m.edit_names_read_line()}
+				</p>
 			</section>
 
 			<section id="edit-cover">
@@ -876,7 +932,7 @@
 								{#if picked}<CoverTile src={picked.src} cut={picked.to.cut} hue={view.series.hue} />
 								{:else}<Cover
 										src={target === null
-											? coverSrc(id, view.series.cover)
+											? servedCover
 											: volumes
 												? volumeCoverSrc(
 														target,
@@ -907,7 +963,7 @@
 										>{target !== null
 											? m.edit_cover_now({ what: automatic })
 											: view.series.cover
-												? m.edit_cover_now({ what: view.cover.line })
+												? m.edit_cover_now({ what: isWork ? automatic : view.cover.line })
 												: m.edit_cover_none()}</span
 									>
 									<span class="meta">{m.edit_cover_unpicked()}</span>
@@ -936,150 +992,152 @@
 				</div>
 			</section>
 
-			<section id="edit-kind">
-				<SectionLabel index={4} text={m.edit_fact_kind()} />
-				<div class="blk inset">
-					<div class="row">
-						<div class="kind">
-							<span>{kindWord}</span><span class="tiny">{m.edit_kind_now()}</span>
-						</div>
-						<div class="val">
-							{#if view.kindChanges}<span class="meta">{m.edit_kind_there()}</span>{/if}
+			{#if !view.work}
+				<section id="edit-kind">
+					<SectionLabel index={4} text={m.edit_fact_kind()} />
+					<div class="blk inset">
+						<div class="row">
+							<div class="kind">
+								<span>{kindWord}</span><span class="tiny">{m.edit_kind_now()}</span>
+							</div>
+							<div class="val">
+								{#if view.kindChanges}<span class="meta">{m.edit_kind_there()}</span>{/if}
+							</div>
 						</div>
 					</div>
-				</div>
-			</section>
+				</section>
 
-			<section id="edit-description">
-				<SectionLabel index={5} text={m.edit_about()} />
-				<div class="blk inset">
-					<div class="row">
-						<label class="lab top wide" for="edit-description-field"
-							>{m.edit_fact_description()}</label
-						>
-						<div class="val">
-							<div class="fieldhead">
-								<label class="small narrow" for="edit-description-field"
-									>{m.edit_fact_description()}</label
-								>
-								<Whose {...whose('description')} />
-							</div>
-							<textarea
-								id="edit-description-field"
-								name="description"
-								class="field"
-								class:bad={!!problem('description')}
-								rows="7"
-								bind:value={description}
-								aria-invalid={!!problem('description')}></textarea>
-							{#if problem('description')}
-								<span class="err">✕ {refusalWord(problem('description')!)}</span>
-							{/if}
-						</div>
-					</div>
-					{#if source && base.set.description !== null && descriptionSaid.words === null}
-						<div class="row low">
-							<div class="val"><span class="meta">{m.edit_not_said({ source })}</span></div>
-						</div>
-					{:else if source && descriptionSaid.words !== null && foldText(description) !== foldText(descriptionSaid.words)}
-						{@render offer(
-							'description',
-							descriptionSaid.newer
-								? m.edit_other_words({ source })
-								: descriptionSaid.words
-									? m.edit_own_words({ source })
-									: m.edit_no_words({ source }),
-							descriptionSaid.words,
-							descriptionSaid.newer,
-							true
-						)}
-					{/if}
-					<div class="row" id="edit-status">
-						<div class="lab wide" id="edit-status-name">{m.edit_fact_status()}</div>
-						<div class="val">
-							<div class="fieldhead">
-								<span class="small narrow">{m.edit_fact_status()}</span>
-								<Whose {...whose('status')} />
-							</div>
-							<div class="seg" role="group" aria-labelledby="edit-status-name" data-status-cells>
-								{#each CELLS as c (c)}
-									<button
-										type="button"
-										class:on={cell === c}
-										aria-pressed={cell === c}
-										disabled={!live}
-										onclick={() => pick(c)}>{cellWord(c)}</button
+				<section id="edit-description">
+					<SectionLabel index={5} text={m.edit_about()} />
+					<div class="blk inset">
+						<div class="row">
+							<label class="lab top wide" for="edit-description-field"
+								>{m.edit_fact_description()}</label
+							>
+							<div class="val">
+								<div class="fieldhead">
+									<label class="small narrow" for="edit-description-field"
+										>{m.edit_fact_description()}</label
 									>
-								{/each}
+									<Whose {...whose('description')} />
+								</div>
+								<textarea
+									id="edit-description-field"
+									name="description"
+									class="field"
+									class:bad={!!problem('description')}
+									rows="7"
+									bind:value={description}
+									aria-invalid={!!problem('description')}></textarea>
+								{#if problem('description')}
+									<span class="err">✕ {refusalWord(problem('description')!)}</span>
+								{/if}
 							</div>
-							{#if cell === null && status.trim()}<span class="meta">{statusWord(status)}</span
-								>{/if}
-							{#if problem('status')}<span class="err">✕ {refusalWord(problem('status')!)}</span
-								>{/if}
 						</div>
+						{#if source && base.set.description !== null && descriptionSaid.words === null}
+							<div class="row low">
+								<div class="val"><span class="meta">{m.edit_not_said({ source })}</span></div>
+							</div>
+						{:else if source && descriptionSaid.words !== null && foldText(description) !== foldText(descriptionSaid.words)}
+							{@render offer(
+								'description',
+								descriptionSaid.newer
+									? m.edit_other_words({ source })
+									: descriptionSaid.words
+										? m.edit_own_words({ source })
+										: m.edit_no_words({ source }),
+								descriptionSaid.words,
+								descriptionSaid.newer,
+								true
+							)}
+						{/if}
+						<div class="row" id="edit-status">
+							<div class="lab wide" id="edit-status-name">{m.edit_fact_status()}</div>
+							<div class="val">
+								<div class="fieldhead">
+									<span class="small narrow">{m.edit_fact_status()}</span>
+									<Whose {...whose('status')} />
+								</div>
+								<div class="seg" role="group" aria-labelledby="edit-status-name" data-status-cells>
+									{#each CELLS as c (c)}
+										<button
+											type="button"
+											class:on={cell === c}
+											aria-pressed={cell === c}
+											disabled={!live}
+											onclick={() => pick(c)}>{cellWord(c)}</button
+										>
+									{/each}
+								</div>
+								{#if cell === null && status.trim()}<span class="meta">{statusWord(status)}</span
+									>{/if}
+								{#if problem('status')}<span class="err">✕ {refusalWord(problem('status')!)}</span
+									>{/if}
+							</div>
+						</div>
+						{#if source && base.set.status !== null && statusSaid.words === null}
+							<div class="row low">
+								<div class="val"><span class="meta">{m.edit_not_said({ source })}</span></div>
+							</div>
+						{:else if source && statusSaid.words !== null && status !== statusSaid.words && !same('status', status, statusSaid.words)}
+							{@render offer(
+								'status',
+								statusSaid.words
+									? m.edit_says_status({ source, status: statusWord(statusSaid.words) })
+									: m.edit_says_no_status({ source }),
+								'',
+								statusSaid.newer,
+								true
+							)}
+						{/if}
 					</div>
-					{#if source && base.set.status !== null && statusSaid.words === null}
-						<div class="row low">
-							<div class="val"><span class="meta">{m.edit_not_said({ source })}</span></div>
-						</div>
-					{:else if source && statusSaid.words !== null && status !== statusSaid.words && !same('status', status, statusSaid.words)}
-						{@render offer(
-							'status',
-							statusSaid.words
-								? m.edit_says_status({ source, status: statusWord(statusSaid.words) })
-								: m.edit_says_no_status({ source }),
-							'',
-							statusSaid.newer,
-							true
-						)}
-					{/if}
-				</div>
-			</section>
+				</section>
 
-			<section id="edit-elsewhere">
-				<SectionLabel index={6} text={m.edit_elsewhere()}>
-					{#snippet right()}<span class="meta long">{m.edit_where_used()}</span>{/snippet}
-				</SectionLabel>
-				<!-- eslint-disable svelte/no-navigation-without-resolve -- seriesHref() resolves -->
-				<div class="blk inset links">
-					<a class="row" href={seriesHref(id, null, { edit: 'tags' })}
-						><span class="meta ink">{m.edit_tags_shelves()}</span><span class="meta"
-							>{m.edit_tags({ count: view.counts.tags, n: num(view.counts.tags) })} · {m.edit_shelves(
-								{
-									count: view.counts.shelves,
-									n: num(view.counts.shelves)
-								}
-							)} →</span
-						></a
-					>
-					{#if view.direction}
-						<a class="row" href={seriesHref(id)}
-							><span class="meta ink"
-								>{view.direction.label === 'LAYOUT' ? m.edit_layout() : m.edit_direction()}</span
-							><span class="meta">{view.direction.value} →</span></a
-						>
-					{/if}
-					{#if view.language || view.scanlator}
-						<a class="row" href={seriesHref(id)}
-							><span class="meta ink"
-								>{[view.language && m.edit_language(), view.scanlator && m.edit_scanlator()]
-									.filter(Boolean)
-									.join(' · ')}</span
-							><span class="meta"
-								>{[view.language, view.scanlator.toUpperCase()].filter(Boolean).join(' · ')} →</span
+				<section id="edit-elsewhere">
+					<SectionLabel index={6} text={m.edit_elsewhere()}>
+						{#snippet right()}<span class="meta long">{m.edit_where_used()}</span>{/snippet}
+					</SectionLabel>
+					<!-- eslint-disable svelte/no-navigation-without-resolve -- seriesHref() resolves -->
+					<div class="blk inset links">
+						<a class="row" href={seriesHref(id, null, { edit: 'tags' })}
+							><span class="meta ink">{m.edit_tags_shelves()}</span><span class="meta"
+								>{m.edit_tags({ count: view.counts.tags, n: num(view.counts.tags) })} · {m.edit_shelves(
+									{
+										count: view.counts.shelves,
+										n: num(view.counts.shelves)
+									}
+								)} →</span
 							></a
 						>
-					{/if}
-					{#if view.lists.length > 0}
-						<a class="row" href={seriesHref(id)}
-							><span class="meta ink">{m.edit_lists()}</span><span class="meta"
-								>{view.lists.join(' · ')} →</span
-							></a
-						>
-					{/if}
-				</div>
-				<!-- eslint-enable svelte/no-navigation-without-resolve -->
-			</section>
+						{#if view.direction}
+							<a class="row" href={seriesHref(id)}
+								><span class="meta ink"
+									>{view.direction.label === 'LAYOUT' ? m.edit_layout() : m.edit_direction()}</span
+								><span class="meta">{view.direction.value} →</span></a
+							>
+						{/if}
+						{#if view.language || view.scanlator}
+							<a class="row" href={seriesHref(id)}
+								><span class="meta ink"
+									>{[view.language && m.edit_language(), view.scanlator && m.edit_scanlator()]
+										.filter(Boolean)
+										.join(' · ')}</span
+								><span class="meta"
+									>{[view.language, view.scanlator.toUpperCase()].filter(Boolean).join(' · ')} →</span
+								></a
+							>
+						{/if}
+						{#if view.lists.length > 0}
+							<a class="row" href={seriesHref(id)}
+								><span class="meta ink">{m.edit_lists()}</span><span class="meta"
+									>{view.lists.join(' · ')} →</span
+								></a
+							>
+						{/if}
+					</div>
+					<!-- eslint-enable svelte/no-navigation-without-resolve -->
+				</section>
+			{/if}
 		</div>
 	</form>
 </div>
@@ -1105,6 +1163,7 @@
 <LeaveSheet
 	open={way !== null && changed.length > 0}
 	facts={changed}
+	work={isWork}
 	saves={maySave}
 	onsave={() => form?.requestSubmit()}
 	ondrop={() => way && go(way)}

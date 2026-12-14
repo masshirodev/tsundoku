@@ -666,6 +666,12 @@ function takeSettings(db: Database.Database, plan: Plan): number {
 }
 
 /**
+ * The series here that a Work's cover was taken from in the file. One this open
+ * leaves alone (hidden here) is said by -1: the cover was its, and isn't shown.
+ */
+const PART = `CASE WHEN t.cover_part IS NULL THEN NULL ELSE COALESCE((SELECT m.id FROM temp.map_series m WHERE m.was = t.cover_part), -1) END`;
+
+/**
  * A Work comes in when none of its parts is in one here. Where its parts are in
  * one, and only one, the parts that came in new join it at its end; any other is as
  * the reader left it.
@@ -687,7 +693,13 @@ function works(db: Database.Database): void {
 		const on = new Set(of.flatMap((p) => p.on ?? []));
 		if (on.size === 0) {
 			if (ids.length < 2) continue;
-			run(insertFrom(db, 'works', `opened.works t WHERE t.id = ?`, { id: `t.id + ${base}` }), work);
+			run(
+				insertFrom(db, 'works', `opened.works t WHERE t.id = ?`, {
+					id: `t.id + ${base}`,
+					cover_part: PART
+				}),
+				work
+			);
 			ids.forEach((id, i) =>
 				run(
 					`INSERT INTO main.work_series (work_id, series_id, position) VALUES (?, ?, ?)`,
@@ -698,6 +710,15 @@ function works(db: Database.Database): void {
 			);
 		} else if (on.size === 1) {
 			const [to] = on;
+			// Its picture may exist nowhere else: taken where none was ever chosen here.
+			run(
+				`UPDATE main.works AS h SET cover_picture = f.cover_picture, cover_cut = f.cover_cut,
+					cover_from = f.cover_from, cover_set_at = f.cover_set_at, cover_part = f.part
+				FROM (SELECT t.*, ${PART} AS part FROM opened.works t WHERE t.id = ?) f
+				WHERE h.id = ? AND h.cover_picture = '' AND h.cover_set_at IS NULL AND f.cover_picture != ''`,
+				work,
+				to
+			);
 			for (const p of of)
 				if (p.made === 1 && p.on === null)
 					run(

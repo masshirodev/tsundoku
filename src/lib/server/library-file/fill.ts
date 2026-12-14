@@ -214,8 +214,12 @@ function applier(db: Database.Database, rootFor: RootFor, left: LeftToDo) {
 		),
 		entries: db.prepare(
 			`UPDATE entries SET cover_picture = ?, cover_cut = ?, cover_from = ?, cover_set_at = ? WHERE id = ?`
+		),
+		works: db.prepare(
+			`UPDATE works SET cover_picture = ?, cover_cut = ?, cover_from = ?, cover_set_at = ? WHERE id = ?`
 		)
 	};
+	const coverPart = db.prepare(`UPDATE works SET cover_part = ? WHERE id = ?`);
 
 	const putSeries = into('series', ['id', 'root_id', 'hidden', 'in_library']);
 	// Nothing of it is on this disk, whatever the column's default says.
@@ -278,7 +282,8 @@ function applier(db: Database.Database, rootFor: RootFor, left: LeftToDo) {
 	let highlightsSeen = lastHighlight;
 	let seriesSeen = 0;
 	let entriesSeen = 0;
-	let on: { table: 'series' | 'entries'; id: number; v: Values } | null = null;
+	let worksSeen = 0;
+	let on: { table: 'series' | 'entries' | 'works'; id: number; v: Values } | null = null;
 
 	const rootId = (v: Values): number => {
 		const root = rootFor({ originKey: v.originKey as string | null, kind: v.kind as string });
@@ -350,7 +355,7 @@ function applier(db: Database.Database, rootFor: RootFor, left: LeftToDo) {
 		else if (t === 'orphan') putHighlight(v, ++highlightsWritten, null, null, v.hidden);
 		else if (t === 'shelf') nameShelf.run(v.name, shelves++, shelfId(v.name as string));
 		else if (t === 'work') {
-			const id = Number(putWork(v).lastInsertRowid);
+			const id = Number(putWork(plain(v)).lastInsertRowid);
 			works++;
 			workMoments[works] = v.createdAt as number;
 			(v.series as number[]).forEach((n, i) => part.run(id, n, i + 1));
@@ -406,18 +411,19 @@ function applier(db: Database.Database, rootFor: RootFor, left: LeftToDo) {
 			if (t === 'highlight' || t === 'orphan') highlightsSeen++;
 			if (t === 'series') seriesSeen++;
 			if (t === 'entry') entriesSeen++;
-			if (t === 'series' || t === 'entry')
-				on =
-					v.coverPicture === true
-						? t === 'series'
-							? { table: 'series', id: seriesSeen, v }
-							: { table: 'entries', id: entriesSeen, v }
-						: null;
+			if (t === 'work') worksSeen++;
+			if (v.coverPicture !== true) return;
+			if (t === 'series') on = { table: 'series', id: seriesSeen, v };
+			if (t === 'entry') on = { table: 'entries', id: entriesSeen, v };
+			if (t === 'work') on = { table: 'works', id: worksSeen, v };
 		},
-		/** The series or the entry the next cover is of. */
+		/** The series, the entry or the Work the next cover is of. */
 		covered: () => on,
 		chosen({ table, id, v }: NonNullable<typeof on>, name: string) {
-			if (name !== '') choose[table].run(name, v.coverCut, v.coverFrom, v.coverSetAt, id);
+			if (name === '') return;
+			choose[table].run(name, v.coverCut, v.coverFrom, v.coverSetAt, id);
+			// A series' number in the file is its id here.
+			if (table === 'works') coverPart.run(v.coverPart, id);
 		},
 		/** The id of the last highlight passed, written yet or not. */
 		highlights: () => highlightsSeen,

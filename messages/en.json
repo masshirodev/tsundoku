@@ -3366,5 +3366,21 @@
 	"cover_fact_part": "{part}’S COVER",
 	"cover_put_back": "THE COVER",
 	"cover_lost": "THE PICTURE IT HAD ISN’T KEPT ANY MORE",
-	"cover_refused": "THAT COVER CAN’T BE SAVED ANY MORE · PICK IT AGAIN"
+	"cover_refused": "THAT COVER CAN’T BE SAVED ANY MORE · PICK IT AGAIN",
+	"work_edit_open": "Edit its name, other names and cover",
+	"work_edit_back": "WORK",
+	"work_edit_back_label": "Back to the Work",
+	"work_fact_name": "NAME",
+	"work_field_name": "The Work’s name",
+	"work_blank": "A WORK NEEDS A NAME · SAVE WAITS FOR ONE",
+	"work_waits_name": "SAVE WAITS FOR A NAME",
+	"work_names_read": "{n} · SEARCH READS THEM",
+	"work_names_read_line": "SEARCH FINDS THE WORK BY EVERY NAME HERE.",
+	"work_meta": "WORK · {n} SERIES",
+	"work_rest": "ITS PARTS KEEP THEIR OWN NAMES AND COVERS",
+	"work_gone": "THIS WORK HAS ENDED",
+	"work_cover_changing": "CHANGING THE WORK’S TILE · NOT ITS PARTS’",
+	"work_cover_has_sub": "ITS PARTS’ COVERS",
+	"work_cover_page_sub": "ITS PARTS HAVE THEIR OWN",
+	"work_cover_part_now": "THE PART YOU’RE IN"
 }

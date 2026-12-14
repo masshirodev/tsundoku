@@ -13,6 +13,7 @@
 	let {
 		open,
 		facts,
+		work = false,
 		saves,
 		onsave,
 		ondrop,
@@ -20,6 +21,8 @@
 	}: {
 		open: boolean;
 		facts: Fact[];
+		/** They are a Work's: its title is its name. */
+		work?: boolean;
 		/** Whether SAVE can be pressed now: not with no title, offline, or a choice waiting. */
 		saves: boolean;
 		onsave: () => void;
@@ -33,7 +36,7 @@
 	<div data-leave-sheet>
 		<div class="head">
 			<span class="h">{title}</span>
-			<span class="s">{factList(facts, ' · ')}</span>
+			<span class="s">{factList(facts, ' · ', work)}</span>
 		</div>
 		<p>{m.edit_leave_detail()}</p>
 		<div class="cells">

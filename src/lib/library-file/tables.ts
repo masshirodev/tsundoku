@@ -437,10 +437,19 @@ export const TABLES = {
 		cols: {
 			name: text(2_000),
 			created_at: time,
-			order_mode: needed(oneOf(['hand', 'added', 'title']))
+			order_mode: needed(oneOf(['hand', 'added', 'title'])),
+			other_names: json(list(text(2_000), 500)) as Field,
+			name_set_at: timeOrNull,
+			names_set_at: timeOrNull,
+			...coverCols
+		},
+		by: {
+			...coverBy,
+			cover_part: '`coverPart`, the number of the series it was taken from'
 		},
 		out: { id: ID, reserve_at: 'set on a merge’s placeholders, which are never written' }
 	},
+	works_ended: { out: 'what an UNDO of a Work’s end puts back, for a week' },
 	work_series: {
 		cols: {},
 		by: {
