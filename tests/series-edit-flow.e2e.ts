@@ -675,12 +675,13 @@ test('the source’s newer words: offered, taken, or kept off, and a REFRESH nev
 	const url = String(row(id).origin_key).slice('mihon:77:'.length);
 	const refresh = async () => {
 		await page.goto(`${BASE}/series/${id}`);
-		const done = page.waitForResponse((r) => r.url().includes('?/refresh'));
 		await page
 			.getByRole('button', { name: /REFRESH/ })
 			.first()
 			.click();
-		await done;
+		// Its band is drawn once the screen's data has come again. Until then a link
+		// pressed is dropped by that load (SvelteKit's, after any form of any screen).
+		await expect(page.getByText('NOTHING NEW', { exact: true })).toBeVisible();
 	};
 	await edit(page, id);
 	await expect(page.locator('#edit-title')).toContainText('THE SAME AS OPEN SOURCE’S TITLE');
