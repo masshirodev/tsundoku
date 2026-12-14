@@ -264,6 +264,27 @@ describe('a save', () => {
 		]);
 		expect(refused(to(k, 'description', 'x'.repeat(100_000)))).toBe('saved');
 		expect(refused(to(k, 'status', 'licensed'))).toEqual([{ fact: 'status', why: 'cell' }]);
+		// The title it had joins the list, so it takes one of the places; one already there takes none.
+		const full = (n: number, over: Partial<SeriesFacts> = {}) =>
+			facts({ names: k.names.slice(0, n), ...over });
+		const both = (o: SeriesFacts, add: string[], title = 'Mine', remove: string[] = []) => {
+			const edit = { ...to(o, 'title', title), ...names(o, add, remove) };
+			const s = save(o, edit, 1, 100);
+			return s.kind === 'refused' ? s.refusals : s.kind === 'saved' ? s.facts.names.length : s.kind;
+		};
+		const many = [{ fact: 'names', why: 'many' }];
+		expect(both(full(499), ['One more'])).toEqual(many);
+		expect(both(full(498), ['One more'])).toBe(500);
+		expect(both(full(499), ['One more'], 'Mine', ['Name 0'])).toBe(500);
+		expect(both(full(499), ['One more'], 'Name 0')).toBe(500);
+		expect(both(full(499), ['The Salt Road'])).toBe(500);
+		expect(both(full(499, { removed: ['The Salt Road'] }), ['One more'])).toBe(500);
+		// Given back to the source, whose title isn't the one shown.
+		const given = saved(full(0), to(full(0), 'title', 'Mine')).facts;
+		const back2 = { ...given, names: k.names.slice(0, 499), old: [] };
+		expect(save(back2, { ...back(back2, 'title'), ...names(back2, ['One more']) }, 1, 200)).toEqual(
+			{ kind: 'refused', refusals: many }
+		);
 		// One of them is enough to stop the others.
 		expect(refused({ ...to(k, 'title', ''), ...to(k, 'status', 'hiatus') })).toHaveLength(1);
 	});
@@ -350,6 +371,56 @@ describe('what was typed, against what the page opened with', () => {
 		).toEqual({});
 		// What the page posts back holds no synopsis: two long ones would not fit a request.
 		expect(JSON.stringify(opened)).not.toContain('One.');
+	});
+
+	it('tells the other names by their words, whatever the spaces they are stored with', () => {
+		const spaced = facts({ title: 'Foo  Bar', names: ['Salt  Road', 'Other'] });
+		const opened = openedFacts(spaced);
+		expect(editOf(opened, blank(spaced))).toEqual({});
+		// A form posts a name's line break as two characters.
+		const broken = facts({ names: ['Salt\nRoad'] });
+		expect(editOf(openedFacts(broken), { ...blank(broken), names: ['Salt\r\nRoad'] })).toEqual({});
+
+		// A title alone: its old one joins as it was spelled, and the rest stay as they are.
+		const named = saved(spaced, editOf(opened, { ...blank(spaced), title: 'Mine' }));
+		expect(named.changed).toEqual(['title']);
+		expect(named.facts.names).toEqual(['Salt  Road', 'Other', 'Foo  Bar']);
+		expect(factsIn(editOf(openedFacts(named.facts), blank(named.facts)))).toEqual([]);
+
+		const gone = saved(spaced, editOf(opened, { ...blank(spaced), names: ['Other'] })).facts;
+		expect(gone).toMatchObject({ names: ['Other'], removed: ['Salt  Road'] });
+		// Added again, it is off the list of those taken off.
+		const again = saved(gone, names(gone, ['Salt Road']));
+		expect(again.facts).toMatchObject({ names: ['Other', 'Salt Road'], removed: [] });
+		// UNDO has it taken off again, though the source's new title has joined the list since.
+		const renamed = follow(again.facts, { title: 'Bar' }, 150);
+		expect(putBack(renamed, again.undo).facts).toMatchObject({
+			names: ['Other', 'Foo  Bar'],
+			removed: ['Salt  Road']
+		});
+
+		// Its folded spelling adds nothing, beside it or in its place, nor does the title's.
+		for (const list of [
+			['Salt  Road', 'Other', 'Salt Road'],
+			['Salt Road', 'Other']
+		])
+			expect(editOf(opened, { ...blank(spaced), names: list })).toEqual({});
+		expect(save(spaced, names(spaced, ['Salt Road', 'Foo Bar']), 1, 100).kind).toBe('same');
+		// Two spellings of one name, as older renames could leave them: one can go alone.
+		const two = facts({ names: ['Salt  Road', 'Salt Road'] });
+		const left = editOf(openedFacts(two), { ...blank(two), names: ['Salt Road'] });
+		expect(left.names).toMatchObject({ add: [], remove: ['Salt  Road'] });
+		expect(saved(two, left).facts.names).toEqual(['Salt Road']);
+	});
+
+	it('finds no conflict in a name another device kept with other spaces', () => {
+		const open = facts({ names: ['Salt  Road'] });
+		const now = { ...open, names: ['Salt Road'], set: { ...none, names: 50 } };
+		const s = save(now, names(open, ['Extra']), 1, 100);
+		expect(s.kind === 'saved' && s.facts.names).toEqual(['Salt Road', 'Extra']);
+		// Both devices added the same one, and the other one kept the first with other spaces.
+		const both = { ...open, names: ['Salt Road', 'Extra'], set: { ...none, names: 50 } };
+		expect(save(both, names(open, ['Extra']), 1, 100).kind).toBe('same');
 	});
 
 	it('names each change, and the source’s own words are the source’s again', () => {
@@ -531,7 +602,8 @@ describe('facts older than their marks, and two series found to be one', () => {
 	it('keeps a show’s name over its seasons’', () => {
 		const show = nameHere(facts({ title: 'Salt S1' }), 'Salt', 100);
 		expect(show).toMatchObject({ title: 'Salt', names: [], source: { title: 'Salt S1' } });
-		expect(nameHere(facts(), 'The Salt Road', 100)).toEqual(facts());
+		// An old take-out's title that is the folder's is nothing the reader set.
+		expect(nameHere(facts(), 'The Salt Road', 100, { oldName: true })).toEqual(facts());
 		const next = keepName(show, facts({ title: 'Salt S2' }), 200);
 		expect(next).toMatchObject({
 			title: 'Salt',
@@ -539,6 +611,24 @@ describe('facts older than their marks, and two series found to be one', () => {
 			source: { title: 'Salt S2' }
 		});
 		expect(follow(next, { title: 'Salt S2' }, 300).title).toBe('Salt');
+	});
+
+	it('holds a show’s name that is also a season’s title', () => {
+		const held = { title: 'The Salt Road', names: [], set: { title: 100 } };
+		const show = nameHere(facts(), 'The Salt Road', 100);
+		expect(show).toMatchObject({ ...held, source: { title: 'The Salt Road' } });
+		const same = follow(show, { title: 'The Salt Road' }, 200);
+		expect(same).toMatchObject(held);
+		expect(follow(same, { title: 'Salt S1' }, 300)).toMatchObject(held);
+		// Also where the next season's is the same one, when the first leaves.
+		const next = keepName(show, facts(), 200);
+		expect(follow(next, { title: 'Salt S2' }, 300)).toMatchObject(held);
+		// And where what the source says wasn't known (a MOVE): its first answer takes nothing back.
+		const moved = leaveSource(show, 200);
+		const spoke = follow(moved, { title: 'The Salt Road' }, 300, { show: true });
+		expect(follow(spoke, { title: 'Salt S1' }, 400, { show: true })).toMatchObject(held);
+		expect(newerWord(spoke, 'title')).toBeNull();
+		expect(follow(moved, { title: 'The Salt Road' }, 300).set.title).toBeNull();
 	});
 
 	it('folds a synopsis’s line breaks and nothing else of it', () => {

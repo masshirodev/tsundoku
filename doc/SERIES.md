@@ -613,7 +613,8 @@ name is known (a group named by hand, a file of one's own) says none
 
 - **What is typed is the page's own.** It is taken from the load once, so a poll,
   another tab's write or any refresh of the screen's data moves nothing under the
-  person typing. A change typed back to what it was is no change.
+  person typing. A change typed back to what it was is no change, and neither is
+  another name's spacing: a stored name keeps its own, and is told by its words.
 - **A name** says where it is from: FROM ‹SOURCE› when it is the source's title now,
   OLD TITLE, SET HERE, and RENAMED ‹day› when that is known. Enter in ANOTHER NAME
   adds it; a name still in the field is saved with the rest.
@@ -721,13 +722,16 @@ of one that is only `source_*` moves. A blank answer says nothing.
   title can hand back the one it was sent.
 - **A backup is read again at every RESCAN** and is as old as it is, so it speaks
   only when its words aren't the ones a backup said last. Otherwise each RESCAN
-  would take back what the source has said since.
+  would take back what the source has said since. One that holds the series by
+  a key it left too is heard by its present key alone, also for what it said last.
 - **A file fills a synopsis or a status that is empty**, as it always did, unless
   it was emptied here.
 - **MOVE** keeps the title, which counts as set here until the new source says the
   same one; the synopsis and the status follow it ([`MOVE.md`](MOVE.md)).
 - **A show keeps the name it was grouped under**, over its first season's source,
-  and over the next season's when the first one leaves.
+  and over the next season's when the first one leaves. The name is set here from
+  the grouping on, also when it is exactly what the first season is called (left
+  blank, it is), and that season's source saying the same one doesn't take it back.
 - **A folder or a server taken out** remembers what was set here, and puts it back
   over what the folder says when it returns (`comeBack`).
 
@@ -736,8 +740,8 @@ of one that is only `source_*` moves. A blank answer says nothing.
 `saveSeries` takes several changes at once and writes all of them or none.
 
 - **Refused** with the fact and the reason: an empty title, and what a library
-  file couldn't hold (a title over 2,000 characters, more than 500 names, a
-  synopsis over 100,000).
+  file couldn't hold (a title over 2,000 characters, more than 500 names with the
+  old title a new one adds, a synopsis over 100,000).
 - **Stopped** when another device changed one of the facts since the page opened:
   nothing is written, and the answer names those facts with both values. The
   source changing its own words meanwhile is not that: what was typed is saved,
@@ -756,7 +760,10 @@ names alone: RENAME put them there in order, so the first is the title it came
 with, and the title is set here when the two differ. A merged show's title, and
 one a fold carried over from a folder's series, could change with no name left
 behind, so one that is neither its season's nor its folder's is set here too,
-with the source's unknown until it next answers. The same reading is given to a
+with the source's unknown until it next answers. A merged show's title is always
+set here, its first season's own title too: several seasons with a title in
+`series_season_facts` are a show someone grouped and named. (A season that only
+MOVED has a row there without one.) The same reading is given to a
 library file saved before then, a merge made before and a folder taken out before.
 
 `tests/series-edit-domain.spec.ts` holds the rules, and

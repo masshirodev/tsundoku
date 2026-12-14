@@ -447,6 +447,72 @@ describe('a backup of another app', () => {
 	});
 });
 
+describe('a backup that holds a moved series by both its keys', () => {
+	it('is read again at each RESCAN, and takes back nothing the source said since', async () => {
+		const [A, B] = ['/manga/twice-a', '/manga/twice-b'];
+		const id = await add('manga', A, 'Twice At A', 1);
+		atSource(B, 'Twice At B', 1);
+		const target = {
+			key: `mihon:2002:${B}`,
+			source: 'Other Source',
+			sourceId: '2002',
+			url: B
+		};
+		const chapter = {
+			number: 1,
+			season: null,
+			title: 'Chapter 1',
+			url: `${B}/1`,
+			name: 'Chapter 1',
+			uploaded: 0,
+			order: 0
+		};
+		applyMove(id, target, [chapter], { now: later() });
+		edit(id, { title: 'Twice' });
+		const entry = (source: string, url: string, title: string): Msg => [
+			[1, BigInt(source)],
+			[2, url],
+			[3, title],
+			[6, `What the backup says of ${title}.`],
+			[8, 2],
+			[
+				16,
+				[
+					[1, `${url}/1`],
+					[2, 'Chapter 1'],
+					[9, { f32: 1 }]
+				]
+			],
+			[17, 1]
+		];
+		const both = [entry(MANGA, A, 'Old At A'), entry('2002', B, 'Old At B')];
+		const scan = () => runImport(library, { now: later(), covers: false });
+		// In either order: whichever comes last, the key it holds now is the one heard.
+		for (const [day, list] of [
+			['05', both],
+			['06', [...both].reverse()]
+		] as const) {
+			writeFileSync(
+				join(library, 'Mihon', 'autobackup', `app.mihon_2026-11-${day}_08-00.tachibk`),
+				gzipSync(backup([], [...list]))
+			);
+			await scan();
+			says.set(B, { title: `Newer At B ${day}`, description: `Newer ${day}.`, status: 1 });
+			await refreshSeries(id, later());
+			const after = facts(id);
+			expect(after).toMatchObject({
+				title: 'Twice',
+				description: `Newer ${day}.`,
+				status: 'ongoing',
+				source: { title: `Newer At B ${day}` }
+			});
+			await scan();
+			await scan();
+			expect(facts(id)).toEqual(after);
+		}
+	});
+});
+
 describe('the source’s own title, taken off the other names', () => {
 	const url = '/manga/squad';
 	let id = 0;
@@ -857,6 +923,65 @@ describe('a show made of seasons', () => {
 		says.set(season(3), { title: 'Third', description: 'Of the third.', status: 5 });
 		await refreshSeries(ids[0], later());
 		expect(shown(facts(ids[0]))).toEqual({ ...words(season(1)), title: 'Lamps' });
+	});
+
+	it.each([
+		['typed as its first season is called', 'Lanterns'],
+		['left blank', undefined],
+		['left with spaces', '  ']
+	])('keeps a name %s when that season’s source says another', async (_how, name) => {
+		const url = (n: number) => `/anime/lanterns-${name === undefined}-${name?.trim()}-${n}`;
+		const seasons = [
+			await add('anime', url(1), 'Lanterns', 1),
+			await add('anime', url(2), 'Lanterns Season 2', 1),
+			await add('anime', url(3), 'Lanterns Season 3', 1)
+		];
+		const hold = async (show: number, first: string) => {
+			expect(facts(show)).toMatchObject({ title: 'Lanterns', names: [] });
+			expect(facts(show).set.title).not.toBeNull();
+			// It says the very same once, then another.
+			says.set(first, { title: 'Lanterns', description: 'A.', status: 1 });
+			await refreshSeries(show, later());
+			says.set(first, { title: 'Lanterns Season One (TV)', description: 'B.', status: 1 });
+			await refreshSeries(show, later());
+			expect(facts(show)).toMatchObject({
+				title: 'Lanterns',
+				names: [],
+				description: 'B.',
+				source: { title: 'Lanterns Season One (TV)' }
+			});
+		};
+		mergeSeasons({ seriesIds: seasons, name, now: later() });
+		await hold(seasons[0], url(1));
+
+		// Apart, the first one is its source's again.
+		ungroupSeasons(seasons[0], later());
+		expect(facts(seasons[0])).toMatchObject({ title: 'Lanterns', set: { title: null } });
+		await refreshSeries(seasons[0], later());
+		expect(facts(seasons[0]).title).toBe('Lanterns Season One (TV)');
+
+		// Together again under that name, and the first one leaves.
+		mergeSeasons({ seriesIds: seasons, name: 'Lanterns', now: later() });
+		expect(takeOutSeason(seasons[0], 1, later())).toBe(seasons[0]);
+		expect(facts(seasons[0]).set.title).toBeNull();
+		await hold(seasons[1], url(2));
+	});
+
+	it('keeps its name when nobody knew what its source said, and that is the name', async () => {
+		const pair = [
+			await add('anime', '/anime/unknown-1', 'Harbour Season 1', 1),
+			await add('anime', '/anime/unknown-2', 'Harbour Season 2', 1)
+		];
+		mergeSeasons({ seriesIds: pair, name: 'Harbour', now: later() });
+		// As migration 92 leaves a show grouped before it.
+		db.prepare(
+			`UPDATE series SET title_set_at = 0, source_title = NULL, seen_title = NULL WHERE id = ?`
+		).run(pair[0]);
+		for (const title of ['Harbour', 'Harbour Season 1 (TV)']) {
+			says.set('/anime/unknown-1', { title, description: 'C.', status: 1 });
+			await refreshSeries(pair[0], later());
+		}
+		expect(facts(pair[0])).toMatchObject({ title: 'Harbour', set: { title: 0 } });
 	});
 
 	it('goes on under its name when its first season leaves, over the next season’s own', async () => {

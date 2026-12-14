@@ -154,12 +154,23 @@ function change(
 
 // ---- who writes them -----------------------------------------------------------------
 
+/** Whether it was made by GROUP AS ONE SHOW. A season that only moved has a row with no title. */
+const isShow = (seriesId: number, db: Database.Database): boolean =>
+	(
+		db
+			.prepare(
+				`SELECT COUNT(*) AS n FROM series_season_facts WHERE series_id = ? AND source_title != ''`
+			)
+			.get(seriesId) as { n: number }
+	).n > 1;
+
 /**
  * What a source answered about a series (doc/SERIES.md, "Who speaks for the
  * source"): a manga source's details, a plugin's novel, an anime's, or a backup
  * of another app. `key` is the one that was asked. Only the key the series
  * itself holds now speaks for it: not a season's, not a grouped book's, and not
- * one the series left, whatever was asked before it moved.
+ * one the series left, whatever was asked before it moved. A show's is its first
+ * season's, which never names the show.
  */
 export function sourceSays(
 	seriesId: number,
@@ -171,14 +182,15 @@ export function sourceSays(
 	const own = db.prepare(`SELECT origin_key FROM series WHERE id = ?`).get(seriesId) as
 		{ origin_key: string | null } | undefined;
 	if (!own || own.origin_key === null || own.origin_key !== key) return false;
-	return change(seriesId, (k) => follow(k, words, now), db);
+	return change(seriesId, (k) => follow(k, words, now, { show: isShow(seriesId, db) }), db);
 }
 
 /**
  * A backup's words. A backup in the library's folder is read again at every
  * RESCAN, and what it says is as old as it is: its words count only when they
  * are not the ones a backup said last, or each RESCAN would take back what the
- * source has said since.
+ * source has said since. One that also holds the series by a key it left says
+ * nothing by that one, and what it said last stays what the series' own key said.
  */
 export function backupSays(
 	seriesId: number,
@@ -188,9 +200,10 @@ export function backupSays(
 	db: Database.Database = getDb()
 ): void {
 	const said = JSON.stringify(TOLD.map((f) => words[f] ?? ''));
-	const row = db.prepare(`SELECT backup_said FROM series WHERE id = ?`).get(seriesId) as
-		{ backup_said: string | null } | undefined;
-	if (!row || row.backup_said === said) return;
+	const row = db
+		.prepare(`SELECT origin_key, backup_said FROM series WHERE id = ?`)
+		.get(seriesId) as { origin_key: string | null; backup_said: string | null } | undefined;
+	if (!row || row.origin_key !== key || row.backup_said === said) return;
 	db.prepare(`UPDATE series SET backup_said = ? WHERE id = ?`).run(said, seriesId);
 	sourceSays(seriesId, key, words, now, db);
 }

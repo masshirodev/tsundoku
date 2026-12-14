@@ -755,6 +755,31 @@ test('the other names: removed, refocused, and off the search', async ({ page })
 	await expect(page.locator('.hits .hit', { hasText: 'Many Names' })).toHaveCount(0);
 });
 
+test('another name stored with two spaces is no change, and its one-space spelling adds nothing', async ({
+	page
+}) => {
+	const id = series('Wide Names', { alt_titles: JSON.stringify(['Wide  Apart']) });
+	await edit(page, id);
+	await page.getByLabel('ANOTHER NAME').fill('Wide Apart');
+	await page.keyboard.press('Enter');
+	await expect(page.getByLabel('ANOTHER NAME')).toHaveValue('');
+	await expect(page.locator('[data-name]')).toHaveCount(1);
+	await expect(page.getByText('EDITED')).toHaveCount(0);
+	// Nothing was changed, so leaving asks nothing.
+	await page.getByRole('link', { name: 'CANCEL' }).click();
+	await onSeries(page, id);
+	expect(row(id)).toMatchObject({ alt_titles: '["Wide  Apart"]', names_set_at: null });
+	await edit(page, id);
+	await titleField(page).fill('Wider');
+	await save(page).click();
+	await onSeries(page, id);
+	expect(row(id)).toMatchObject({
+		title: 'Wider',
+		alt_titles: '["Wide  Apart","Wide Names"]',
+		names_set_at: null
+	});
+});
+
 test('no network while typing: SAVE is off and says why, and comes back by itself', async ({
 	page,
 	context

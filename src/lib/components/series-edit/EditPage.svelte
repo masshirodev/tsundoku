@@ -141,7 +141,8 @@
 	function addName() {
 		const name = foldName(another);
 		another = '';
-		if (name !== '' && name !== foldName(title) && !names.includes(name)) names = [...names, name];
+		if (name !== '' && name !== foldName(title) && !names.some((n) => foldName(n) === name))
+			names = [...names, name];
 		anotherField?.focus();
 	}
 	async function removeName(name: string, e: MouseEvent) {

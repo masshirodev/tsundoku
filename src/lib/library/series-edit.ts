@@ -48,6 +48,9 @@ const NUL = /\0/g;
 /** A title or a name as it is kept: its spaces folded. */
 export const foldName = (s: string) => s.replace(NUL, '').trim().replace(/\s+/g, ' ');
 
+/** Names by their words, spaces aside: a source's title is kept in the list as it spells it. */
+const folded = (list: string[]) => new Set(list.map(foldName));
+
 /** A synopsis as it is kept: its line breaks, as `\n` whatever a form or a source sends; blank is empty. */
 export function foldText(s: string): string {
 	const t = s.replace(NUL, '').replace(/\r\n?/g, '\n');
@@ -170,9 +173,15 @@ export type Words = Partial<Record<Told, string | null>>;
  * fact that isn't set here follows it; of one that is, only the source's side
  * moves. The first answer after the source changed, or where nobody knew what
  * it said, is nothing new to offer, and one that says what is shown makes the
- * fact the source's.
+ * fact the source's. Not a show's title: the key is its first season's, so one
+ * that is also that season's is still the show's name.
  */
-export function follow(facts: SeriesFacts, words: Words, at: number): SeriesFacts {
+export function follow(
+	facts: SeriesFacts,
+	words: Words,
+	at: number,
+	{ show: ofSeasons = false } = {}
+): SeriesFacts {
 	const k = copy(facts);
 	for (const f of TOLD) {
 		const raw = words[f];
@@ -183,7 +192,7 @@ export function follow(facts: SeriesFacts, words: Words, at: number): SeriesFact
 			if (!same(f, says, k[f]) || f === 'status') show(k, f, says, at);
 		} else if (k.seen[f] === null) {
 			k.source[f] = k.seen[f] = says;
-			if (same(f, says, k[f])) giveBack(k, f, at);
+			if (same(f, says, k[f]) && !(ofSeasons && f === 'title')) giveBack(k, f, at);
 		} else k.source[f] = says;
 	}
 	return k;
@@ -207,9 +216,10 @@ export function leaveSource(facts: SeriesFacts, at: number, keepTitle = true): S
 }
 
 /**
- * A title the reader gave outside the page (GROUP AS ONE SHOW's): set here, over
- * what it was called. The other names are left as they are, unless the name it
- * had is to join them.
+ * A title the reader gave outside the page: set here, over what it was called.
+ * GROUP AS ONE SHOW's is theirs even when it is what the first season is called,
+ * and leaves the other names as they are. An old take-out's (`oldName`) is theirs
+ * only when it differs, and the name it had joins the others.
  */
 export function nameHere(
 	facts: SeriesFacts,
@@ -218,10 +228,13 @@ export function nameHere(
 	{ oldName = false } = {}
 ): SeriesFacts {
 	const k = copy(facts);
-	if (k.title === title) return k;
+	if (oldName && k.title === title) return k;
 	if (k.set.title === null) k.source.title = k.seen.title = k.title;
 	if (oldName) retitle(k, title, at);
-	else k.title = title;
+	else {
+		k.title = title;
+		dropName(k, title);
+	}
 	k.set.title = at;
 	return k;
 }
@@ -256,7 +269,7 @@ export function keepName(show: SeriesFacts, next: SeriesFacts, at: number): Seri
 	const k = copy(next);
 	for (const f of TOLD) {
 		const set = show.set[f];
-		if (f === 'title' ? show.title === k.title : set === null) continue;
+		if (set === null && (f !== 'title' || show.title === k.title)) continue;
 		if (k.set[f] === null) k.source[f] = k.seen[f] = k[f];
 		k[f] = show[f];
 		k.set[f] = set ?? at;
@@ -273,16 +286,18 @@ export function keepName(show: SeriesFacts, next: SeriesFacts, at: number): Seri
  * other names. RENAME alone added names, in order, so the first is the title
  * it came with. `doubt` is a title some other write could have changed with no
  * name left behind (a merged show's, a folder's carried onto another series):
- * the reader's, and what the source says isn't known until it answers.
+ * the reader's, and what the source says isn't known until it answers. A
+ * `grouped` show's title is the reader's even when it is the one it came with.
  */
 export function unmarked(
 	title: string,
 	names: string[],
-	doubt: (came: string) => boolean = () => false
+	doubt: (came: string) => boolean = () => false,
+	grouped = false
 ): Omit<SeriesFacts, 'description' | 'status'> {
 	const came = names.find((n) => n.trim() !== '') ?? title;
 	const unknown = doubt(came);
-	const says = unknown || came === title ? null : came;
+	const says = unknown || (came === title && !grouped) ? null : came;
 	return {
 		title,
 		names,
@@ -367,7 +382,8 @@ export function openedFacts(k: SeriesFacts): OpenedFacts {
 
 /**
  * The changes in what was typed. One typed back to what it was is none, and the
- * source's own words, typed or asked for, are the source's again.
+ * source's own words, typed or asked for, are the source's again. A name is told
+ * by its words: the spaces it is stored with are no change.
  */
 export function editOf(opened: OpenedFacts, typed: Typed): SeriesEdit {
 	const edit: SeriesEdit = {};
@@ -385,8 +401,12 @@ export function editOf(opened: OpenedFacts, typed: Typed): SeriesEdit {
 			was.set !== null && says !== null && is(says) ? { was, source: true } : { was, to: value };
 	}
 	const names = [...new Set(typed.names.map(foldName).filter((n) => n !== ''))];
-	const add = names.filter((n) => !opened.names.names.includes(n));
-	const remove = opened.names.names.filter((n) => !typed.names.includes(n));
+	const before = opened.names.names;
+	const had = folded(before);
+	const add = names.filter((n) => !had.has(n));
+	// One typed in another spelling is still there, unless that spelling is another of the list.
+	const respelled = folded(typed.names.filter((n) => !before.includes(n)));
+	const remove = before.filter((n) => !typed.names.includes(n) && !respelled.has(foldName(n)));
 	if (add.length > 0 || remove.length > 0) edit.names = { was: opened.names, add, remove };
 	return edit;
 }
@@ -490,6 +510,7 @@ const sameList = (a: string[], b: string[]) =>
 	a.length === b.length && a.every((x, i) => x === b[i]);
 const sameSet = (a: string[], b: string[]) =>
 	a.length === b.length && a.every((x) => b.includes(x));
+const sameNames = (a: string[], b: string[]) => sameSet([...folded(a)], [...folded(b)]);
 
 /** A moment no fact already carries, so a save's own can be told from every other. */
 export const stampAfter = (k: SeriesFacts, now: number) =>
@@ -506,8 +527,12 @@ export function refusalsOf(k: SeriesFacts, edit: SeriesEdit): Refusal[] {
 	if (edit.names) {
 		if (edit.names.add.some((n) => foldName(n).length > LIMITS.title))
 			out.push({ fact: 'names', why: 'long' });
-		const left = k.names.filter((n) => !edit.names!.remove.includes(n));
-		const more = edit.names.add.map(foldName).filter((n) => n !== '' && !left.includes(n));
+		// As `save` does it: a title that changes puts the one it had in the list first.
+		const then = copy(k);
+		if (t) retitle(then, wanted(k, 'title', t), 0);
+		const left = then.names.filter((n) => !edit.names!.remove.includes(n));
+		const there = folded(['', then.title, ...left]);
+		const more = [...folded(edit.names.add)].filter((n) => !there.has(n));
 		if (more.length > 0 && left.length + more.length > LIMITS.names)
 			out.push({ fact: 'names', why: 'many' });
 	}
@@ -560,9 +585,9 @@ export function save(facts: SeriesFacts, edit: SeriesEdit, seriesId: number, now
 			conflicts.push({ fact: f, yours, theirs: facts[f], at: facts.set[f] });
 	}
 	const n = edit.names;
-	if (n && n.was.set !== facts.set.names && !sameSet(n.was.names, facts.names)) {
+	if (n && n.was.set !== facts.set.names && !sameNames(n.was.names, facts.names)) {
 		const yours = [...n.was.names.filter((x) => !n.remove.includes(x)), ...n.add.map(foldName)];
-		if (!sameSet(yours, facts.names))
+		if (!sameNames(yours, facts.names))
 			conflicts.push({
 				fact: 'names',
 				yours: yours.join(' · '),
@@ -613,9 +638,9 @@ export function save(facts: SeriesFacts, edit: SeriesEdit, seriesId: number, now
 		const added: string[] = [];
 		for (const raw of n.add) {
 			const x = foldName(raw);
-			if (x === '' || x === k.title || k.names.includes(x)) continue;
+			if (folded(['', k.title, ...k.names]).has(x)) continue;
 			k.names.push(x);
-			k.removed = without(k.removed, x);
+			k.removed = k.removed.filter((r) => foldName(r) !== x);
 			added.push(x);
 		}
 		if (taken.length > 0 || added.length > 0) {
@@ -741,7 +766,7 @@ export function putBack(facts: SeriesFacts, u: SeriesUndo): PutBack {
 			const { added, taken } = u.names.edited!;
 			for (const x of added) {
 				dropName(k, x);
-				if (u.names.removed.includes(x)) k.removed.push(x);
+				k.removed.push(...u.names.removed.filter((r) => foldName(r) === x));
 			}
 			k.removed = k.removed.filter((x) => !taken.includes(x) || u.names.removed.includes(x));
 			for (const x of taken) if (u.names.was.includes(x)) restore(x);

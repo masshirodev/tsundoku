@@ -1688,7 +1688,21 @@ describe('migration 92: whose each of a series’ facts is', () => {
 				.run(id, `aniyomi:1:/${id}`);
 			return id;
 		};
+		const another = (id: number, title: string) => {
+			conn
+				.prepare(
+					`INSERT INTO series_season_facts (series_id, season, origin_key, source_title) VALUES (?, 2, ?, ?)`
+				)
+				.run(id, `aniyomi:1:/${id}/2`, title);
+			return id;
+		};
 		const merged = show('Tide');
+		// Grouped under its first season's own title, or renamed back to it, its name is still the reader's.
+		const alike = another(show('Tide S1'), 'Tide S2');
+		const alikeAgain = another(show('Tide S1', ['Tide S1', 'Tide']), 'Tide S2');
+		const alikeRenamed = another(show('Tides', ['Tide S1']), 'Tide S2');
+		// A MOVE of one season writes a row too, with no title: not a show.
+		const seasonMoved = another(show('Tide S1'), '');
 		const plain = show('Tide S1');
 		const renamed = show('Tides', ['Tide']);
 		// A backup's series a folder was folded into, its renamed title carried over, and one that wasn't.
@@ -1720,6 +1734,11 @@ describe('migration 92: whose each of a series’ facts is', () => {
 		const unknown = { at: 0, source: null, seen: null };
 		expect(marks(conn, merged)).toMatchObject(unknown);
 		expect(marks(conn, plain)).toMatchObject({ at: null });
+		const held = { at: 0, source: 'Tide S1', seen: 'Tide S1' };
+		expect(marks(conn, alike)).toMatchObject({ title: 'Tide S1', ...held });
+		expect(marks(conn, alikeAgain)).toMatchObject({ title: 'Tide S1', ...held });
+		expect(marks(conn, alikeRenamed)).toMatchObject({ title: 'Tides', ...held });
+		expect(marks(conn, seasonMoved)).toMatchObject({ at: null });
 		expect(marks(conn, renamed)).toMatchObject(unknown);
 		expect(marks(conn, survivor)).toMatchObject(unknown);
 		expect(marks(conn, folded)).toMatchObject({ at: null });

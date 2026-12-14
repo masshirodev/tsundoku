@@ -2681,6 +2681,8 @@ export function markUnmarked(conn: Database.Database, schema: 'main' | 'opened' 
 			`SELECT s.id, s.title, s.alt_titles AS alts,
 				(SELECT f.source_title FROM ${schema}.series_season_facts f
 					WHERE f.series_id = s.id ORDER BY f.season LIMIT 1) AS season,
+				(SELECT COUNT(*) FROM ${schema}.series_season_facts f
+					WHERE f.series_id = s.id AND f.source_title != '') AS seasons,
 				(SELECT json_group_array(k.origin_key) FROM ${schema}.series_former_keys k
 					WHERE k.series_id = s.id AND k.origin_key LIKE 'mihon-dir:%') AS folders
 			FROM ${schema}.series s
@@ -2692,6 +2694,8 @@ export function markUnmarked(conn: Database.Database, schema: 'main' | 'opened' 
 		title: string;
 		alts: string;
 		season: string | null;
+		/** Those a grouping wrote: a season that only moved has no title. */
+		seasons: number;
 		folders: string;
 	}[];
 	const put = conn.prepare(
@@ -2711,7 +2715,8 @@ export function markUnmarked(conn: Database.Database, schema: 'main' | 'opened' 
 			names,
 			(came) =>
 				(!!r.season && r.season !== came) ||
-				(folders.length > 0 && !folders.some((dir) => folderTitleMatches(dir, came)))
+				(folders.length > 0 && !folders.some((dir) => folderTitleMatches(dir, came))),
+			r.seasons > 1
 		);
 		if (k.set.title === null && k.old.length === 0) continue;
 		put.run(k.set.title, k.source.title, k.seen.title, JSON.stringify(k.old), r.id);

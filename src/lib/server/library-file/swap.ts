@@ -317,9 +317,10 @@ const FILLS = {
 	entries: ['title', 'scanlator', 'volume', 'language', 'duration_s', 'thumb_url', 'ranobe_unit']
 } as const;
 
-/** A link and the answer that there is none: whichever this library has, it keeps. */
+/** The filled ones that say whose they are. */
 const WHOSE = ['description', 'status'] as const;
 
+/** A link and the answer that there is none: whichever this library has, it keeps. */
 const INSTEAD: Record<string, string> = {
 	series_links: 'link_decisions',
 	link_decisions: 'series_links',
