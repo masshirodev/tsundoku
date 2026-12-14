@@ -285,13 +285,12 @@ edit page") shows all seven kinds. `kindChange(from, to)` in the registry says
 what each pair takes, from the kinds' own facts, and `tests/kinds.spec.ts` holds
 all 49:
 
-| From, to                 | `kindChange` | What happens                                                            |
-| ------------------------ | ------------ | ----------------------------------------------------------------------- |
-| manga and manhwa         | `light`      | saved with the page; nothing moves                                      |
-| doujin and either        | `entries`    | saved with the page, for a series with one entry; refused for any other |
-| film and show            | `files`      | the plan, and its own button ([`FILMS-SHOWS.md`](FILMS-SHOWS.md))       |
-| anime and film or show   | `catalogue`  | refused: they are in two catalogues                                     |
-| text, pages, video mixed | `medium`     | refused: its files can't be read as the other                           |
+| From, to                 | `kindChange` | What happens                                                                                                        |
+| ------------------------ | ------------ | ------------------------------------------------------------------------------------------------------------------- |
+| manga and manhwa         | `light`      | saved with the page; nothing moves                                                                                  |
+| doujin and either        | `entries`    | saved with the page, for a series with one entry; refused for any other                                             |
+| anime, film and show     | `files`      | the plan, and its own button, which moves the files ([`FILMS-SHOWS.md`](FILMS-SHOWS.md), "Changing a video's kind") |
+| text, pages, video mixed | `medium`     | refused: its files can't be read as the other                                                                       |
 
 **Manga and manhwa** have the same reader, catalogue, sources and entries. The
 reading direction follows, because a series without a direction of its own reads
@@ -330,6 +329,10 @@ again has it back, and a folder's series folded into a backup's carries it unles
 the other's was set later or the two group their entries differently
 ([`IMPORT-MIHON.md`](IMPORT-MIHON.md), "Both exist"). Switches made before
 migration 95 say nothing of themselves, so those series read as they came.
+
+Which video kinds are offered is what the source's family may serve
+(`kindSwitchTargets`, over `SOURCE_KIND_CHOICES`): every Aniyomi source may serve
+all three.
 
 `tests/series-kind-db.spec.ts` holds each rule, `tests/series-edit-db.spec.ts` the
 paths that read a source again, and `tests/series-kind-flow.e2e.ts` the page.

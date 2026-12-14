@@ -254,17 +254,19 @@
 	}
 	async function planned(result: ActionResult) {
 		planning = false;
-		const data = 'data' in result ? result.data : undefined;
-		const done = data?.kindSwitched as { done: string; where: string } | undefined;
-		switched = done
-			? { ...done, undo: true }
-			: {
-					done: m.edit_kind_not_switched(),
-					where: String(data?.message ?? noChange(editionHere())).toUpperCase(),
-					undo: false
-				};
+		const done = (result.type === 'success' ? result.data?.kindSwitched : undefined) as
+			{ done: string; where: string } | undefined;
+		switched = done ? { ...done, undo: true } : notSwitched(result);
 		await refreshUnlessLeaving();
 	}
+	/** Why nothing moved, in the server's words. */
+	const notSwitched = (result: ActionResult) => ({
+		done: m.edit_kind_not_switched(),
+		where: String(
+			(result.type === 'failure' && result.data?.message) || noChange(editionHere())
+		).toUpperCase(),
+		undo: false
+	});
 	const seriesAction = (name: string) => `${resolve('/series/[id]', { id: String(id) })}?/${name}`;
 
 	const opened = $derived(openedFacts(base));
@@ -704,10 +706,11 @@
 						<form
 							method="POST"
 							action={seriesAction('undoKindSwitch')}
-							use:enhance={() => async () => {
-								switched = null;
-								await refreshUnlessLeaving();
-							}}
+							use:enhance={() =>
+								async ({ result }) => {
+									switched = result.type === 'success' ? null : notSwitched(result);
+									await refreshUnlessLeaving();
+								}}
 						>
 							<button type="submit">{m.edit_undo()}</button>
 						</form>

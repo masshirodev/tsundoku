@@ -1,5 +1,7 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from '../fspath.ts';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from 'node:fs';
+import type Database from 'better-sqlite3';
+import { dirname, join } from '../fspath.ts';
+import { getDb } from '../db.ts';
 import { isUnder } from '../paths.ts';
 import type { PlannedEntry, PlannedSeries } from '../../import/plan.ts';
 import { readEpisodeNfo, readMovieNfo, readTvshowNfo } from '../../library/anime-files.ts';
@@ -19,6 +21,26 @@ import { storageOf, type Kind } from '../../library/kinds.ts';
  * `<movie>` NFO, which names the series and the entry both. A series is planned
  * with the kind its NFO says (`<tsundokukind>`), an anime when it says none.
  */
+
+/**
+ * The renames under way, kept in `settings` while they are: a server that stops
+ * between them leaves files in two places, and the next switch or scan puts them
+ * back before it reads any (`settleMoves`).
+ */
+export const MOVING = 'kind.moving';
+
+/** Puts back what a switch cut short had moved: the database never heard of it, so the old place is the true one. */
+export function settleMoves(db: Database.Database = getDb()): void {
+	const kept = db.prepare(`SELECT value FROM settings WHERE key = ?`).get(MOVING) as
+		{ value: string } | undefined;
+	if (!kept) return;
+	for (const m of (JSON.parse(kept.value) as { from: string; to: string }[]).reverse())
+		if (existsSync(m.to) && !existsSync(m.from)) {
+			mkdirSync(dirname(m.from), { recursive: true });
+			renameSync(m.to, m.from);
+		}
+	db.prepare(`DELETE FROM settings WHERE key = ?`).run(MOVING);
+}
 
 const listDirs = (dir: string) => {
 	try {
@@ -118,6 +140,8 @@ export function planAnimeFolders(
 	now: number,
 	kind: Kind = 'anime'
 ): PlannedSeries[] {
+	// A kind switch cut short by the server stopping: its files go back first.
+	settleMoves();
 	const film = storageOf(kind).layout === 'film';
 	const out: PlannedSeries[] = [];
 	for (const f of animeSeriesDirs(library, kind)) {

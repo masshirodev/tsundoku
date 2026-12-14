@@ -46,6 +46,8 @@
 				books: () => m.edit_kind_n_books({ n }),
 				episodes: () => m.edit_kind_n_episodes({ n }),
 				followed: m.edit_kind_followed,
+				grouped: () => m.edit_kind_n_grouped({ n }),
+				folders: m.edit_kind_own_folders,
 				none: m.edit_kind_none
 			}[o.refused.why]();
 		}
@@ -56,7 +58,6 @@
 				: m.edit_kind_as_chapters();
 		if (o.change === 'files')
 			return m.edit_kind_moves({ catalogue: catalogueName(catalogueOf(o.kind)).toUpperCase() });
-		if (o.change === 'catalogue') return m.edit_kind_other_catalogue();
 		return filesWord(now);
 	}
 

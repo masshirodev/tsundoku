@@ -172,9 +172,9 @@ describe('what may become what (doc/KINDS.md)', () => {
 		manhwa: 'light   now     entries medium  medium  medium  medium',
 		doujin: 'entries entries now     medium  medium  medium  medium',
 		novel: ' medium  medium  medium  now     medium  medium  medium',
-		anime: ' medium  medium  medium  medium  now     catalogue catalogue',
-		movie: ' medium  medium  medium  medium  catalogue now   files',
-		show: '  medium  medium  medium  medium  catalogue files now'
+		anime: ' medium  medium  medium  medium  now     files   files',
+		movie: ' medium  medium  medium  medium  files   now     files',
+		show: '  medium  medium  medium  medium  files   files   now'
 	};
 	it('answers all 49 ordered pairs', () => {
 		for (const from of KINDS)

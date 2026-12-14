@@ -74,6 +74,21 @@ export async function forgetSprite(entryId: number): Promise<void> {
 }
 
 /**
+ * The episode's file was renamed and is the same file (the kind switch, which
+ * moves a series between two folders): its sprite is told where it is now. One
+ * that was cut from another file is left for `currentSprite` to judge.
+ */
+export async function spriteMoved(entryId: number): Promise<void> {
+	const raw = await readFile(metaPath(entryId), 'utf8').catch(() => null);
+	const file = episodeFile(entryId);
+	const now = file && raw !== null ? await fileStamp(file) : null;
+	if (raw === null || !file || !now) return;
+	const meta = JSON.parse(raw) as SpriteMeta;
+	if (meta.bytes !== now.bytes || meta.mtimeMs !== now.mtimeMs) return;
+	await writeFile(metaPath(entryId), JSON.stringify({ ...meta, file }));
+}
+
+/**
  * The episode's sprite, if one exists for the file it has now; null
  * otherwise. A sprite left from another file, or from a file that is gone, is
  * deleted here: this is the one place a sprite is judged, so every path that

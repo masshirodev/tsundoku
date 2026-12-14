@@ -222,7 +222,13 @@
 	let groupingParts = $state(false);
 	/** KIND's CHANGE: the switch's sheet, and the band its move answers with. */
 	let kindOpen = $state(false);
-	let kindSwitched = $state<{ done: string; where: string } | null>(null);
+	let kindSwitched = $state<{ done: string; where: string; undo: boolean } | null>(null);
+	/** Why nothing moved, in the server's words: a file began to download, a folder is there already. */
+	const notSwitched = (result: ActionResult) => ({
+		done: 'THE KIND DIDN’T CHANGE',
+		where: String((result.type === 'failure' && result.data?.message) || 'NO ANSWER').toUpperCase(),
+		undo: false
+	});
 	type MadeWork = { work: { name: string }; members: unknown[] };
 	/**
 	 * That sheet's answer, which the sheet hands over (see its `ondone`). It
@@ -1142,17 +1148,19 @@
 			ondismiss={() => (kindSwitched = null)}
 		>
 			{#snippet action()}
-				<form
-					method="POST"
-					action="?/undoKindSwitch"
-					use:enhance={() =>
-						async ({ update }) => {
-							kindSwitched = null;
-							await update();
-						}}
-				>
-					<button type="submit">UNDO</button>
-				</form>
+				{#if kindSwitched?.undo}
+					<form
+						method="POST"
+						action="?/undoKindSwitch"
+						use:enhance={() =>
+							async ({ result, update }) => {
+								kindSwitched = result.type === 'success' ? null : notSwitched(result);
+								await update();
+							}}
+					>
+						<button type="submit">UNDO</button>
+					</form>
+				{/if}
 			{/snippet}
 		</Band>
 	{/if}
@@ -1723,10 +1731,10 @@
 		plans={data.kindPlans}
 		onclose={() => (kindOpen = false)}
 		ondone={async (result) => {
-			if (result.type !== 'success') return;
 			kindOpen = false;
-			const done = result.data?.kindSwitched as { done: string; where: string } | undefined;
-			if (done) kindSwitched = done;
+			const done = (result.type === 'success' ? result.data?.kindSwitched : undefined) as
+				{ done: string; where: string } | undefined;
+			kindSwitched = done ? { ...done, undo: true } : notSwitched(result);
 			await invalidateAll();
 		}}
 	/>

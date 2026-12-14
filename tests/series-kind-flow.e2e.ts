@@ -256,6 +256,113 @@ test('changed on another device since the page opened: both kinds, and the choic
 	expect(row(id)).toMatchObject({ kind: 'doujin', title: 'Two Devices Here' });
 });
 
+test('an anime to a show and back: every file, with a title still being typed', async ({
+	page
+}) => {
+	const names = [1, 2, 3, 4].map((n) => `Season 01/Glass Harbour S01E0${n}.mkv`);
+	const id = series(
+		'Glass Harbour',
+		'anime',
+		4,
+		{ origin_key: 'aniyomi:9:/glass' },
+		{
+			folder: 'Anime/Glass Harbour',
+			names
+		}
+	);
+	db((d) =>
+		d
+			.prepare(
+				`INSERT INTO series_season_links (series_id, season, part, anilist_id, via, title, linked_at) VALUES (?, 0, 1, 7, 'review', 'E', 1)`
+			)
+			.run(id)
+	);
+	const at = (top: string) => names.map((n) => existsSync(join(library, top, 'Glass Harbour', n)));
+	const links = () =>
+		db((d) =>
+			d.prepare(`SELECT COUNT(*) FROM series_season_links WHERE series_id = ?`).pluck().get(id)
+		);
+	// From the series screen, so back is a step inside the app.
+	await page.goto(`${BASE}/series/${id}`);
+	await page.getByRole('link', { name: /^Edit its title/ }).click();
+	await expect(cell(page, 'movie')).toContainText('4 EPISODES, NOT ONE');
+	await expect(why(page)).toContainText('PICKING ONE SHOWS WHERE EACH FILE GOES');
+	await title(page).fill('Glass Harbour, Typed');
+	await cell(page, 'show').click();
+	await expect(plan(page)).toContainText('02 — THE FILES MOVE');
+	await expect(plan(page)).toContainText('LOSES ITS ANILIST LINK');
+	await expect(plan(page)).toContainText('NOTHING MORE IS SENT TO THEM');
+	await expect(plan(page)).toContainText('2 MORE FILES MOVE THE SAME WAY');
+	await expect(plan(page).getByText('FROM', { exact: true })).toHaveCount(2);
+	// Back closes the plan, and neither leaves the page nor asks.
+	await page.goBack();
+	await expect(plan(page)).toBeHidden();
+	await expect(title(page)).toHaveValue('Glass Harbour, Typed');
+	await cell(page, 'show').click();
+
+	// A file began to come while the plan was read: nothing moves, and it says so.
+	db((d) =>
+		d
+			.prepare(
+				`INSERT INTO download_queue (entry_id, series_id, position, state, done_pages, pages, queued_at)
+				SELECT id, series_id, 1, 'downloading', 1, 2, 0 FROM entries WHERE series_id = ? AND position = 4`
+			)
+			.run(id)
+	);
+	const move = plan(page).getByRole('button', { name: /MAKE IT A SHOW/ });
+	await move.click();
+	await expect(page.locator('.band', { hasText: 'THE KIND DIDN’T CHANGE' })).toContainText(
+		'DOWNLOADING · 50%'
+	);
+	await cell(page, 'show').click();
+	await expect(plan(page)).toContainText('A FILE IS DOWNLOADING · 50%.');
+	await expect(move).toBeDisabled();
+	expect([at('Anime'), at('Shows')]).toEqual([Array(4).fill(true), Array(4).fill(false)]);
+	db((d) => d.prepare(`DELETE FROM download_queue`).run());
+	await edit(page, id);
+	await title(page).fill('Glass Harbour, Typed');
+	await cell(page, 'show').click();
+	await move.click();
+
+	const band = page.locator('.band', { hasText: 'NOW A SHOW · 4 FILES MOVED' });
+	await expect(band).toContainText('TO SHOWS/GLASS HARBOUR/');
+	await expect(cell(page, 'show')).toContainText('NOW');
+	await expect(group(page).getByText('IT CAME AS ANIME')).toBeVisible();
+	await expect(title(page)).toHaveValue('Glass Harbour, Typed');
+	expect([at('Anime'), at('Shows')]).toEqual([Array(4).fill(false), Array(4).fill(true)]);
+	expect(links()).toBe(0);
+	await band.getByRole('button', { name: 'UNDO' }).click();
+	await expect(cell(page, 'anime')).toContainText('NOW');
+	expect([at('Anime'), at('Shows')]).toEqual([Array(4).fill(true), Array(4).fill(false)]);
+	expect(links()).toBe(1);
+	await expect(title(page)).toHaveValue('Glass Harbour, Typed');
+	await save(page).click();
+	await expect(page).toHaveURL(`${BASE}/series/${id}`);
+	expect(row(id)).toMatchObject({ kind: 'anime', title: 'Glass Harbour, Typed' });
+});
+
+test('a show grouped from seasons says to UNGROUP first', async ({ page }) => {
+	const id = series('Two Parts As One', 'anime', 2);
+	db((d) =>
+		d.prepare(`INSERT INTO season_merges (series_id, made_at, facts) VALUES (?, 1, ?)`).run(
+			id,
+			JSON.stringify({
+				target: id,
+				order: [id, 99999],
+				entries: [],
+				snapshots: {},
+				works: [],
+				workMembers: []
+			})
+		)
+	);
+	await edit(page, id);
+	await expect(cell(page, 'show')).toContainText('2 SEASONS GROUPED');
+	await cell(page, 'show').click({ force: true });
+	await expect(why(page)).toContainText('with UNGROUP on the series screen');
+	await expect(plan(page)).toHaveCount(0);
+});
+
 test('a film to a show: the plan first, what is typed stays, and UNDO moves the file back', async ({
 	page
 }) => {

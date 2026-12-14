@@ -163,6 +163,11 @@ export function readFacts(seriesId: number, db: Database.Database = getDb()): Se
 
 export function writeFacts(seriesId: number, k: SeriesFacts, db: Database.Database = getDb()) {
 	const row = rowOfFacts(k);
+	// A highlight keeps its series' kind beside its title, to say what its entry is called.
+	if (k.kind)
+		db.prepare(
+			`UPDATE highlights SET series_kind = @kind WHERE series_id = @id AND series_kind != @kind`
+		).run({ kind: k.kind.is, id: seriesId });
 	db.prepare(
 		`UPDATE series SET ${Object.keys(row)
 			.map((c) => `${c} = @${c}`)

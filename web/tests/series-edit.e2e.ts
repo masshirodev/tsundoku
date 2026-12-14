@@ -108,6 +108,7 @@ async function editsAndUndoes(page: Page, offline: boolean) {
 	await page.getByLabel('ANOTHER NAME').fill('Chochin');
 	await page.getByLabel('ANOTHER NAME').press('Enter');
 	await page.locator('#edit-description-field').fill('Mine.');
+	await page.locator('[data-kind="manhwa"]').click();
 	await page.locator('[data-status-cells]').getByRole('button', { name: 'ON HIATUS' }).click();
 	// The network is none of this server's: nothing here waits for it.
 	if (offline) {
@@ -119,7 +120,9 @@ async function editsAndUndoes(page: Page, offline: boolean) {
 	await save(page).click();
 	await expect(heading(page)).toHaveText('Paper Lantern, Mine', SOON);
 	await page.context().setOffline(false);
-	const band = page.locator('.band', { hasText: 'EDITED · TITLE, OTHER NAMES, SYNOPSIS, STATUS' });
+	const band = page.locator('.band', {
+		hasText: 'EDITED · TITLE, OTHER NAMES, MANGA → MANHWA, SYNOPSIS, STATUS'
+	});
 	await expect(band).toContainText('WAS PAPER LANTERN · THE OTHER NAMES');
 	await band.getByRole('button', { name: 'UNDO' }).click();
 	await expect(page.locator('.band', { hasText: 'PUT BACK · PAPER LANTERN' })).toContainText(
@@ -127,6 +130,7 @@ async function editsAndUndoes(page: Page, offline: boolean) {
 		SOON
 	);
 	await expect(heading(page)).toHaveText(TITLE);
+	await expect(page.locator('.band', { hasText: 'PUT BACK · ' })).toContainText(', MANGA,');
 
 	// Kept for good when it isn't undone, through a reload that starts the server again.
 	await way(page).click();

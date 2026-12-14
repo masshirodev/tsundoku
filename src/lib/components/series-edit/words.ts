@@ -184,7 +184,7 @@ const MEDIUM: Record<Medium, () => string> = {
 /** Why a series that is `now` can't be this kind: what it can't be made of, and what to do instead. */
 export function kindWhy(
 	now: Kind,
-	o: Pick<EditView['kind']['offers'][number], 'kind' | 'change' | 'refused'>
+	o: Pick<EditView['kind']['offers'][number], 'kind' | 'refused'>
 ): { head: string; detail: string } {
 	const to = kindLabel(o.kind);
 	const n = num(o.refused?.n ?? 0);
@@ -200,16 +200,19 @@ export function kindWhy(
 				detail: m.edit_kind_followed_why()
 			}),
 			none: () => ({ head: m.edit_kind_not_yet({ to }), detail: m.edit_kind_none_why() }),
+			grouped: () => ({
+				head: m.edit_kind_not_grouped({ to, n }),
+				detail: m.edit_kind_grouped_why()
+			}),
+			folders: () => ({ head: m.edit_kind_not_folders({ to }), detail: m.edit_kind_folders_why() }),
 			episodes: () => ({
 				head: m.edit_kind_not_episodes({ to, n }),
 				detail: m.edit_kind_episodes_why()
 			})
 		}[o.refused.why]();
 	const from = A[now]();
-	const head = m.edit_kind_not_from({ to, from: upper(from) });
-	if (o.change === 'catalogue') return { head, detail: m.edit_kind_catalogue_why() };
 	return {
-		head,
+		head: m.edit_kind_not_from({ to, from: upper(from) }),
 		detail: m.edit_kind_medium_why({
 			From: from[0].toUpperCase() + from.slice(1),
 			fromMedium: MEDIUM[kindFacts(now).medium](),

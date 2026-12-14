@@ -539,7 +539,7 @@ describe('a film', () => {
 		expect(await ks.undoKindSwitch(film, library, db)).toBe(false);
 	});
 
-	it('refuses a show of several episodes as a film, saying why, and offers no anime', async () => {
+	it('refuses a show of several episodes as a film, saying why', async () => {
 		const ks = await import('$lib/server/kind-switch');
 		const many = Number(
 			db
@@ -555,8 +555,6 @@ describe('a film', () => {
 			).run(many, n, `Ep. ${n}`, `/eight/${n}`);
 		expect(ks.planKindSwitch(many, 'movie', library, db)?.refused).toBe('ONE ENTRY · THIS HAS 8');
 		await expect(ks.switchKind(many, 'movie', library, db)).rejects.toThrow(/ONE ENTRY/);
-		expect(ks.kindSwitchTargets('show')).toEqual(['movie']);
-		expect(ks.kindSwitchTargets('anime')).toEqual([]);
 	});
 });
 

@@ -253,18 +253,16 @@ export const KINDS: readonly Kind[] = Object.keys(KIND_FACTS) as Kind[];
  *   each entry would be a book where it was a chapter, or the other way round.
  *   Only a series with one can change (`entriesRefusal`, library/series-edit.ts).
  * - `files`: both are video, and their files live in the kind's own folder.
- * - `catalogue`: both are video, of two catalogues.
  * - `medium`: text, pages and video are not each other.
  */
-export type KindChange = 'now' | 'light' | 'entries' | 'files' | 'catalogue' | 'medium';
+export type KindChange = 'now' | 'light' | 'entries' | 'files' | 'medium';
 
 export function kindChange(from: Kind, to: Kind): KindChange {
 	if (from === to) return 'now';
 	const a = kindFacts(from) as KindFacts;
 	const b = kindFacts(to) as KindFacts;
 	if (a.medium !== b.medium) return 'medium';
-	if (a.storage && b.storage)
-		return a.catalogue.provider === b.catalogue.provider ? 'files' : 'catalogue';
+	if (a.storage && b.storage) return 'files';
 	return a.grouping === b.grouping ? 'light' : 'entries';
 }
 

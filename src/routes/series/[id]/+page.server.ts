@@ -28,6 +28,7 @@ import {
 	unlink
 } from '$lib/server/catalogue';
 import { tmdbLinkState } from '$lib/server/tmdb-links';
+import { catalogueOf } from '$lib/library/catalogues';
 import { filmPage } from './film.server';
 import { seriesSeasons } from '$lib/server/season-links';
 import { unlinkSeries } from '$lib/server/ranobe';
@@ -94,14 +95,13 @@ import {
 import { downloadedHere, removeDownloaded } from '$lib/server/downloaded';
 import { edition, hasDisk, runsOcr } from '$lib/server/edition';
 import {
+	askCatalogue,
 	kindSwitchTargets,
 	planKindSwitch,
 	switchKind,
 	undoKindSwitch
 } from '$lib/server/kind-switch';
-import { tmdbSearchNow } from '$lib/server/tmdb-links';
 import { declineOffer, undoDecline } from '$lib/server/tmdb-surround';
-import { tmdbQuery } from '$lib/library/tmdb';
 import { baseToEdition } from '$lib/library/editions';
 import { refreshSeries } from '$lib/server/refresh';
 import {
@@ -339,9 +339,14 @@ export const load: PageServerLoad = async ({ params, cookies, url, parent }) => 
 		// The kind switch's sheet: every kind it may
 		// become, each with where its files would go, what changes and what stays,
 		// or why it can't. Read from the database alone: nothing moves until asked.
-		kindPlans: kindSwitchTargets(series.kind)
-			.map((k) => planKindSwitch(series.id, k))
-			.filter((p) => p !== null),
+		// A film's and a show's screen has the KIND row it opens from; an anime's is changed on its
+		// edit page.
+		kindPlans:
+			catalogueOf(series.kind) === 'tmdb'
+				? kindSwitchTargets(series.kind)
+						.map((k) => planKindSwitch(series.id, k))
+						.filter((p) => p !== null)
+				: [],
 		// An anime's seasons: a link each, and the row folds round the one
 		// being watched. Null for anything else, which draws the single-link rows.
 		seasons: isAnime(series.kind) ? (seriesSeasons(series.id)?.seasons ?? null) : null,
@@ -521,9 +526,9 @@ export const actions: Actions = {
 		return { opdsKeepingOne: id };
 	},
 	/**
-	 * MAKE IT A SHOW: the files move, then the kind. TMDB is asked
-	 * again as the new kind with a reader's search, which never links by itself
-	 * ("and asks you before it links"); with no key, nothing is asked.
+	 * MAKE IT A SHOW: the files move with the kind. Its new catalogue is asked
+	 * with a reader's search, which never links by itself ("and asks you before
+	 * it links"), and no list is written to; with no key, nothing is asked.
 	 */
 	switchKind: async ({ request, params, cookies }) => {
 		const s = target(params, cookies);
@@ -536,7 +541,9 @@ export const actions: Actions = {
 		} catch (e) {
 			return fail(409, { message: (e as Error).message });
 		}
-		if (!s.hidden) void tmdbSearchNow(s.id, tmdbQuery(s.title).query).catch(() => undefined);
+		// The tile an unlinked series wears is its file's or its site's; its new catalogue is asked behind the answer.
+		await coversChanged(s.id, [{ of: null }]);
+		void askCatalogue(s.id).catch(() => undefined);
 		return { kindSwitched: done };
 	},
 	/** NOT THIS on SEASON 4 IS OUT: no refresh offers it again. */
@@ -554,7 +561,13 @@ export const actions: Actions = {
 	},
 	undoKindSwitch: async ({ params, cookies }) => {
 		const s = target(params, cookies);
-		return { kindUndone: await undoKindSwitch(s.id) };
+		try {
+			const undone = await undoKindSwitch(s.id);
+			if (undone) await coversChanged(s.id, [{ of: null }]);
+			return { kindUndone: undone };
+		} catch (e) {
+			return fail(409, { message: (e as Error).message });
+		}
 	},
 	/** A film's one file out of the queue: only this series' own entries. */
 	cancelDownload: async ({ request, params, cookies }) => {
