@@ -124,7 +124,7 @@ export const load: PageServerLoad = async ({ cookies, url, locals, isDataRequest
 		values: libraryValues(),
 		counts: overrideCounts(reveal),
 		folded,
-		// SETTINGS > 05's IMPORT A BACKUP row says when the last one came in.
+		// SETTINGS > 05's OPEN A FILE row says when the last one came in.
 		lastImport: (() => {
 			const e = lastImport(reveal);
 			return e ? { at: e.at, app: e.app, series: e.counts.fresh + e.counts.merged } : null;

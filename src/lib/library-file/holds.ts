@@ -1,0 +1,349 @@
+import { mostlyHidden } from '../library/downloads.ts';
+import type { Kind } from '../library/kinds.ts';
+import { noCase, type Checked } from './check.ts';
+import type { Values } from './fields.ts';
+import { placeOf, serverOfFeed, type Place } from './places.ts';
+import type { Counts, Manifest } from './records.ts';
+import { SOURCE_SWITCHES } from './settings.ts';
+
+/**
+ * What a library file holds, gathered in the one pass that checks it
+ * (doc/LIBRARY-FILE.md, "The preview"): small enough to keep while the reader
+ * decides, so the file isn't read again each time the page asks.
+ *
+ * `viewOf` then says it as a viewer may see it. **With reveal off that is what
+ * the file would hold had it been saved with reveal off**, by the writer's own
+ * rule (server/library-file/rule.ts): not only hidden series go, but every
+ * shelf, Work, source, extension, repository, server and cloud that is in the
+ * file only because of one.
+ */
+
+/** An entry with something to say of reading: what a merge compares. */
+export type ReadEntry = {
+	url: string;
+	file: string;
+	label: string;
+	/** Its number and season, for one whose address changed. */
+	number: number;
+	season: number | null;
+	readAt: number | null;
+	unreadAt: number | null;
+	openedAt: number | null;
+	position: number | null;
+	offset: number | null;
+	formerUrls: string[];
+};
+
+export type FileSeries = {
+	title: string;
+	kind: Kind;
+	/** The source's name, as the series itself has it. */
+	source: string;
+	hidden: boolean;
+	key: string | null;
+	/** Every source it is from: its own, its seasons' and its grouped books'. */
+	sources: string[];
+	seasonKeys: string[];
+	formerKeys: string[];
+	place: Place;
+	entries: number;
+	read: number;
+	rating: number;
+	favourite: boolean;
+	shelves: string[];
+	readings: number;
+	highlights: Marks;
+	/** The ones hidden by themselves, on a series that shows. */
+	hiddenHighlights: Marks;
+	reading: ReadEntry[];
+};
+
+/** Highlights, how many of them came with a picture or a clip, and those files' bytes. */
+export type Marks = { n: number; pictured: number; bytes: number };
+const noMarks = (): Marks => ({ n: 0, pictured: 0, bytes: 0 });
+
+export type FileSource = {
+	id: string;
+	name: string;
+	lang: string;
+	/** The package that provides it; null for a plugin's and for one no longer installed there. */
+	extension: string | null;
+};
+export type FilePackage = { id: string; name: string; repo: number | null };
+export type FileRepository = { address: string; name: string; of: 'extensions' | 'plugins' };
+export type FileServer = {
+	name: string;
+	catalog: string;
+	version: string;
+	signIn: string;
+	userName: string;
+};
+
+type Use = { series: number; hidden: number };
+
+export type Holds = {
+	manifest: Manifest;
+	counts: Counts;
+	series: FileSeries[];
+	/** Browsing records: on no count and in no list. Kept for a merge, by their key. */
+	browsed: FileSeries[];
+	shelves: string[];
+	sources: (FileSource & { hiddenSource: boolean; plainSwitch: boolean })[];
+	extensions: FilePackage[];
+	plugins: FilePackage[];
+	extensionRepositories: FileRepository[];
+	pluginRepositories: FileRepository[];
+	settings: Record<string, string>;
+	servers: FileServer[];
+	trackers: { service: string; userName: string }[];
+	clouds: string[];
+	/** Highlights whose series is gone. */
+	orphans: Marks;
+	hiddenOrphans: Marks;
+	/** The library's series from each source, and how many of them are hidden. */
+	uses: Map<string, Use>;
+};
+
+const text = (v: unknown) => (typeof v === 'string' ? v : '');
+const num = (v: unknown) => (typeof v === 'number' ? v : 0);
+const orNull = (v: unknown) => (typeof v === 'number' ? v : null);
+
+/** Told every record as it passes (`checked(each)`); `done` answers with what it was told. */
+export function holdsCollector(): {
+	each(item: Checked): void;
+	done(of: { manifest: Manifest; counts: Counts }): Holds;
+} {
+	const series: FileSeries[] = [];
+	const browsed: FileSeries[] = [];
+	const out: Omit<Holds, 'manifest' | 'counts' | 'series' | 'browsed'> = {
+		shelves: [],
+		sources: [],
+		extensions: [],
+		plugins: [],
+		extensionRepositories: [],
+		pluginRepositories: [],
+		settings: {},
+		servers: [],
+		trackers: [],
+		clouds: [],
+		orphans: noMarks(),
+		hiddenOrphans: noMarks(),
+		uses: new Map()
+	};
+	/** The series being read, and the keys of its grouped books. */
+	let now: { s: FileSeries; books: string[]; browsed: boolean } | null = null;
+	/** Whose picture the next one is. */
+	let picture: { of: Marks; counted: boolean } | null = null;
+	const mark = (of: Marks) => {
+		of.n++;
+		picture = { of, counted: false };
+	};
+
+	const close = () => {
+		if (!now) return;
+		const { s, books } = now;
+		s.place = placeOf([s.key, ...s.seasonKeys, ...books]);
+		const ids = [s.key, ...s.seasonKeys, ...books].flatMap((k) => {
+			const p = placeOf([k]);
+			return p.at === 'source' ? [p.id] : [];
+		});
+		s.sources = [...new Set(ids)];
+		// BROWSE counts a source's library series, hidden ones too.
+		if (!now.browsed)
+			for (const id of s.sources) {
+				const u = out.uses.get(id) ?? { series: 0, hidden: 0 };
+				out.uses.set(id, { series: u.series + 1, hidden: u.hidden + (s.hidden ? 1 : 0) });
+			}
+		now = null;
+	};
+
+	function each(item: Checked): void {
+		if ('bytes' in item) return;
+		const { t, v } = item;
+		if (t === 'picture' || t === 'picture-end') {
+			if (t === 'picture' || !v.whole || !picture) return;
+			picture.of.bytes += num(v.bytes);
+			// A clip has two files, and is one highlight.
+			if (!picture.counted) picture.of.pictured++;
+			picture.counted = true;
+			return;
+		}
+		picture = null;
+		if (t === 'series') {
+			close();
+			const s: FileSeries = {
+				title: text(v.title),
+				kind: v.kind as Kind,
+				source: text(v.source),
+				hidden: v.hidden === true,
+				key: (v.originKey as string | null) ?? null,
+				sources: [],
+				seasonKeys: (v.seasons as Values[]).flatMap((x) => text(x.originKey) || []),
+				formerKeys: (v.formerKeys as Values[]).flatMap((x) => text(x.originKey) || []),
+				place: { at: 'computer' },
+				entries: 0,
+				read: 0,
+				rating: num(v.rating),
+				favourite: v.favourite === true,
+				shelves: v.shelves as string[],
+				readings: 0,
+				highlights: noMarks(),
+				hiddenHighlights: noMarks(),
+				reading: []
+			};
+			now = { s, books: [], browsed: v.browsed === true };
+			(now.browsed ? browsed : series).push(s);
+		} else if (t === 'entry' && now) {
+			const { s } = now;
+			const origin = v.origin as Values | null;
+			if (origin) now.books.push(text(origin.originKey));
+			if (v.shadowed !== true) {
+				s.entries++;
+				if (typeof v.readAt === 'number') s.read++;
+			}
+			if (v.readAt !== null || v.lastOpenedAt !== null || v.unreadAt !== null)
+				s.reading.push({
+					url: text(v.sourceUrl),
+					file: text(v.file),
+					label: text(v.label),
+					number: orNull(v.episodeNumber) ?? num(v.position),
+					season: orNull(v.season),
+					readAt: orNull(v.readAt),
+					unreadAt: orNull(v.unreadAt),
+					openedAt: orNull(v.lastOpenedAt),
+					position: orNull(v.lastPosition),
+					offset: orNull(v.lastOffset),
+					formerUrls: [
+						text(v.formerUrl),
+						...(v.formerUrls as Values[]).map((f) => text(f.formerUrl))
+					].filter((u) => u !== '')
+				});
+		} else if (t === 'event' && now) now.s.readings++;
+		else if (t === 'highlight' && now)
+			mark(v.hidden === true && !now.s.hidden ? now.s.hiddenHighlights : now.s.highlights);
+		else if (t === 'orphan') mark(v.hidden === true ? out.hiddenOrphans : out.orphans);
+		else if (t === 'shelf') out.shelves.push(text(v.name));
+		else if (t === 'source')
+			out.sources.push({
+				id: text(v.id),
+				name: text(v.name),
+				lang: text(v.lang),
+				extension: (v.extension as string | null) ?? null,
+				hiddenSource: v.hidden === true,
+				plainSwitch: SOURCE_SWITCHES.some(
+					(s) => !s.telling && v[s.as] !== false && v[s.as] !== null
+				)
+			});
+		else if (t === 'extension')
+			out.extensions.push({ id: text(v.pkg), name: text(v.name), repo: orNull(v.repo) });
+		else if (t === 'plugin')
+			out.plugins.push({ id: text(v.id), name: text(v.name), repo: orNull(v.repo) });
+		else if (t === 'repository')
+			out.extensionRepositories.push({
+				address: text(v.base),
+				name: text(v.name),
+				of: 'extensions'
+			});
+		else if (t === 'plugin-repository')
+			out.pluginRepositories.push({ address: text(v.url), name: text(v.name), of: 'plugins' });
+		else if (t === 'settings') out.settings = v.values as Record<string, string>;
+		else if (t === 'server')
+			out.servers.push({
+				name: text(v.name),
+				catalog: text(v.catalog),
+				version: text(v.version),
+				signIn: text(v.signIn),
+				userName: text(v.userName)
+			});
+		else if (t === 'tracker')
+			out.trackers.push({ service: text(v.service), userName: text(v.userName) });
+		else if (t === 'cloud') out.clouds.push(text(v.service));
+	}
+
+	return {
+		each,
+		done({ manifest, counts }) {
+			close();
+			return { manifest, counts, series, browsed, ...out };
+		}
+	};
+}
+
+/** What the file holds, as a viewer may see it. */
+export type View = Pick<
+	Holds,
+	'series' | 'shelves' | 'extensions' | 'plugins' | 'settings' | 'servers' | 'trackers' | 'clouds'
+> & { sources: FileSource[]; repositories: FileRepository[]; highlights: Marks };
+
+export function viewOf(h: Holds, reveal: boolean): View {
+	const series = reveal ? h.series : h.series.filter((s) => !s.hidden);
+	const marks = [
+		h.orphans,
+		...series.map((s) => s.highlights),
+		...(reveal ? [h.hiddenOrphans, ...series.map((s) => s.hiddenHighlights)] : [])
+	];
+	const highlights = marks.reduce(
+		(a, m) => ({ n: a.n + m.n, pictured: a.pictured + m.pictured, bytes: a.bytes + m.bytes }),
+		noMarks()
+	);
+	/** Whether what stands for these series is there: for none at all, or for one that shows. */
+	const stands = (is: (s: FileSeries) => boolean) =>
+		reveal || !h.series.some(is) || series.some(is);
+
+	const on = new Map<string, boolean>();
+	for (const s of h.series)
+		for (const name of s.shelves) {
+			const k = noCase(name);
+			on.set(k, on.get(k) === true || reveal || !s.hidden);
+		}
+	const shelves = h.shelves.filter((name) => on.get(noCase(name)) !== false);
+
+	const shown = (id: string, installed: boolean) => {
+		if (reveal) return true;
+		const u = h.uses.get(id) ?? { series: 0, hidden: 0 };
+		if (h.sources.some((s) => s.id === id && s.hiddenSource) || mostlyHidden(u)) return false;
+		return installed || u.series > u.hidden;
+	};
+	const plugins = h.plugins.filter((p) => shown(`ln:${p.id}`, true));
+	const sources = h.sources.filter((s) => {
+		const installed = s.extension !== null || plugins.some((p) => `ln:${p.id}` === s.id);
+		// One that isn't installed is named only for what was set on it.
+		return shown(s.id, installed) && (reveal || s.extension !== null || s.plainSwitch);
+	});
+	const extensions = h.extensions.filter(
+		(e) => sources.some((s) => s.extension === e.id) || !h.sources.some((s) => s.extension === e.id)
+	);
+	const repositories = (all: FileRepository[], installed: FilePackage[], going: FilePackage[]) =>
+		all.filter(
+			(_, i) => !installed.some((p) => p.repo === i + 1) || going.some((p) => p.repo === i + 1)
+		);
+	return {
+		series,
+		shelves,
+		sources: [
+			...sources.map(({ id, name, lang, extension }) => ({
+				id,
+				// A plugin's own record has its name; what was set on it has only its id.
+				name: name || (plugins.find((p) => `ln:${p.id}` === id)?.name ?? ''),
+				lang,
+				extension
+			})),
+			...plugins
+				.filter((p) => !sources.some((s) => s.id === `ln:${p.id}`))
+				.map((p) => ({ id: `ln:${p.id}`, name: p.name, lang: '', extension: null }))
+		],
+		extensions,
+		plugins,
+		repositories: [
+			...repositories(h.extensionRepositories, h.extensions, extensions),
+			...repositories(h.pluginRepositories, h.plugins, plugins)
+		],
+		settings: h.settings,
+		servers: h.servers.filter((server) =>
+			stands((s) => s.place.at === 'server' && serverOfFeed(s.place.feed, h.servers) === server)
+		),
+		trackers: h.trackers,
+		clouds: h.clouds.filter((c) => stands((s) => s.place.at === 'cloud' && s.place.service === c)),
+		highlights
+	};
+}

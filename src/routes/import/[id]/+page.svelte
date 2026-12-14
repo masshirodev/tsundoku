@@ -1,9 +1,11 @@
 <script lang="ts">
+	import FileScreen from './FileScreen.svelte';
 	import HiddenFold from '../HiddenFold.svelte';
 	import { deserialize, enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import { backLink } from '$lib/back';
 	import { refreshUnlessLeaving } from '$lib/refresh';
+	import { follow } from '$lib/components/library-file/follow';
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
 	import {
@@ -18,6 +20,7 @@
 		type MissingSource
 	} from '$lib/import/backup-preview';
 	import type { Kind } from '$lib/library/types';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * One chosen file (doc/IMPORT-BACKUP.md): what it holds before anything is
@@ -86,8 +89,7 @@
 	$effect(() => {
 		if (data.view !== 'progress') return;
 		// Not once a back step has begun: a tick would cancel it (refresh.ts).
-		const t = setInterval(() => void refreshUnlessLeaving(), 1000);
-		return () => clearInterval(t);
+		return follow(refreshUnlessLeaving, 1000);
 	});
 
 	let copied = $state(false);
@@ -101,11 +103,16 @@
 	}
 </script>
 
-<svelte:head><title>Import a backup · tsundoku</title></svelte:head>
+<svelte:head
+	>{#if !data.view.startsWith('file-')}<title>Import a backup · tsundoku</title>{/if}</svelte:head
+>
 
-{#if data.view === 'tv'}
+{#if data.view === 'file-preview' || data.view === 'file-locked' || data.view === 'file-progress' || data.view === 'file-result' || data.view === 'file-refused'}
+	<!-- A library file's own screens (doc/LIBRARY-FILE.md). -->
+	<FileScreen {data} form={form as Record<string, unknown> | null} start={data.start} />
+{:else if data.view === 'tv'}
 	<!-- The TV never imports: the server refuses, and says so here. -->
-	<TopBar label="Import a backup">
+	<TopBar label={m.open_title()}>
 		{#snippet left()}
 			<a class="cellx back" href={resolve('/')} use:backLink
 				><span>←</span><span class="word" data-back-word>LIBRARY</span></a
@@ -113,7 +120,7 @@
 		{/snippet}
 		{#snippet middle()}
 			<div class="bar-title">
-				<h1 class="t">IMPORT A BACKUP</h1>
+				<h1 class="t">{m.open_bar()}</h1>
 			</div>
 		{/snippet}
 	</TopBar>
@@ -129,8 +136,8 @@
 	</section>
 {:else if data.view === 'preview'}
 	{@const p = data.preview}
-	{@const found = p.missing.filter((m) => m.found && !installing[m.id])}
-	{@const without = p.missing.reduce((a, m) => a + m.series, 0)}
+	{@const found = p.missing.filter((x) => x.found && !installing[x.id])}
+	{@const without = p.missing.reduce((a, x) => a + x.series, 0)}
 	{@const left = p.leftOut.browsed + p.leftOut.local + p.leftOut.damaged.length}
 	<TopBar label="Import a backup">
 		{#snippet left()}
@@ -457,7 +464,7 @@
 		{/snippet}
 		{#snippet middle()}
 			<div class="bar-title">
-				<h1 class="t">IMPORT A BACKUP</h1>
+				<h1 class="t">{m.open_bar()}</h1>
 				<div class="s">{data.row.fileName}</div>
 			</div>
 		{/snippet}

@@ -1058,6 +1058,13 @@ and its journal).
   written whole before a row names them, and a row goes before its bytes do. The
   next start, once the pool is this worker's alone, drops bytes no row names and
   rows whose bytes are gone (`tidyFiles`).
+- **A database is no file of `node:fs`.** The library's, and the two a library file's
+  open makes ([`LIBRARY-FILE.md`](LIBRARY-FILE.md), "The open"), are the pool's, which
+  the table knows nothing of: `Database.files` (`web/sqlite.js`) says which are there
+  and removes one, and the server code asks through
+  `src/lib/server/library-file/databases.ts`. `VACUUM INTO` and `ATTACH` work on the
+  pool in Chromium and Firefox; **`ATTACH` of one that isn't there makes it**, so ask
+  first.
 - **The folder the reader picked** is a read-only folder at `/folders/<its
 name>` (`web/mount.js`): `web/fs.js` sends every call for a path under it
   there, and every other to the table ([`WEB-FOLDER.md`](WEB-FOLDER.md), "The

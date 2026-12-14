@@ -87,6 +87,7 @@
 	import NightlyRow from './NightlyRow.svelte';
 	import SaveRow from './SaveRow.svelte';
 	import { when as savedWhen } from '$lib/components/library-file/words';
+	import { FILE_LABEL } from '$lib/library-file/name';
 	import NotReadSheet from '$lib/components/web/NotReadSheet.svelte';
 	import OpenFolder from '$lib/components/web/OpenFolder.svelte';
 	import CloudStart from '$lib/components/web/CloudStart.svelte';
@@ -1442,26 +1443,28 @@
 	{#if row.id === 'import'}
 		{@const last = data.lastImport}
 		{@const lastLine = last
-			? `LAST: ${last.app.toUpperCase()} BACKUP · ${new Date(last.at)
+			? `LAST: ${last.app === 'tsundoku' ? FILE_LABEL : `${last.app.toUpperCase()} BACKUP`} · ${new Date(
+					last.at
+				)
 					.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 					.toUpperCase()} · ${count(last.series)} SERIES`
 			: 'NO IMPORT YET'}
 		<!-- On a TV: no button, and nothing to focus. -->
 		<div class="row acct import" class:dim={off}>
-			<div class="label">IMPORT A BACKUP</div>
+			<div class="label">{m.open_bar()}</div>
 			<div class="ctl">
 				<div class="acct-body">
 					<div class="who">
 						<div class="name">
-							<span class="not-tv">Mihon, Aniyomi or LNReader</span><span class="tv-only"
-								>From the computer or a phone</span
+							<span class="not-tv">{m.open_row_name()}</span><span class="tv-only"
+								>{m.open_row_tv()}</span
 							>
 						</div>
 						<div class="meta">{lastLine}</div>
 					</div>
-					<a class="cell acc not-tv" href={resolve('/import')}>CHOOSE A FILE →</a>
+					<a class="cell acc not-tv" href={resolve('/import')}>{m.open_row_go()}</a>
 				</div>
-				<div class="meta not-tv">{row.meta}</div>
+				<div class="meta not-tv">{m.open_row_note()}</div>
 			</div>
 			{#if !phone.current}<div class="scope">
 					<span class="sa quiet">ALL DEVICES</span><a
@@ -3540,7 +3543,7 @@
 	.ext-go .meta {
 		display: block;
 	}
-	/* IMPORT A BACKUP: the row's body above its meta line, as designed. */
+	/* OPEN A FILE: the row's body above its meta line, as designed. */
 	.row.acct.import .ctl {
 		display: flex;
 		flex-direction: column;

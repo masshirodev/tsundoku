@@ -8,6 +8,9 @@ nowhere else, unless the library was saved to a file
 ([`LIBRARY-FILE.md`](LIBRARY-FILE.md)). So the database is snapshotted every night, and before every
 migration.
 
+The copy made before a library file is opened is not a backup: it is UNDO's, and goes
+with the next open or after a week ([`LIBRARY-FILE.md`](LIBRARY-FILE.md), "UNDO").
+
 ## What a snapshot is
 
 `yarn run backup` (`scripts/backup.ts`) runs `VACUUM INTO` against the

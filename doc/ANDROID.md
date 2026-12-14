@@ -1225,6 +1225,27 @@ owns which fact). In the app:
 - **THIS PHONE's row in SERVERS** counts the files: the page says what its own
   storage holds, and the app adds them.
 
+### Choosing a file
+
+A page's file input gets the phone's own sheet: `onShowFileChooser`
+(`MainActivity.chrome`) hands the press to `LocalLibrary.chooseFile`, and the phone's
+answers through `FileChooser.kt`, with `OpenDocument` on the activity's result registry.
+The TV has no LocalLibrary, so its inputs do nothing, as before.
+
+- **A paired computer's page gets it too.** It is the person who chooses the file, as in
+  any browser, and OPEN A FILE there had the same dead button.
+- **One file, of any type.** A provider has no type for `.tsundoku`, and the page tells the
+  files apart by what is inside. An input that asks for several, or for a folder, is
+  refused.
+- **The input's callback is always answered**, with nothing when the sheet was closed,
+  when no app opens one, and when a second press comes while one is up: a WebView's input
+  is dead until it is. The second press takes the sheet that is already there.
+- **A result nobody waits for is passed by**: Android can end the app behind its own sheet,
+  and the page that asked went with it.
+
+`FileChooserTest.kt` runs those rules; the sheet is a person's to check ("A file of the
+reader's own", below).
+
 ### Saving a file
 
 SAVE THIS LIBRARY on THIS PHONE ([`LIBRARY-FILE.md`](LIBRARY-FILE.md), "Each
@@ -2052,9 +2073,23 @@ no profiles`, and 1 to 7 still hold.
 
 ### A file of the reader's own
 
-The app gives its WebView no file picker, so on THIS PHONE SETTINGS › 05's CHOOSE A FILE →
-(IMPORT A BACKUP) and OPEN A FOLDER → should do nothing when pressed
-([`PARITY.md`](PARITY.md)). That was read from the code: press both, and say what happens.
+Nobody has seen Android's sheet for a page's file input: the JVM's tests stop before it.
+On THIS PHONE, SETTINGS › 05 › OPEN A FILE › CHOOSE A FILE →, then CHOOSE THE FILE:
+
+1. Choose a `.tsundoku` saved on a computer. It is not greyed out, it uploads, and its
+   preview says what it holds. Open it; note the seconds and how warm the phone gets.
+2. Press CHOOSE THE FILE and close the sheet with back. Press again: the sheet opens again.
+3. Choose one from Google Drive, not downloaded yet.
+4. Choose one of about 300 MB, with clips. Note whether the app is killed for memory, at the
+   upload or while it opens.
+5. With `Don't keep activities` on: open the sheet, choose a file. The app starts again, the
+   file is passed by, and CHOOSE THE FILE works.
+6. UNDO THIS OPEN: the library is empty again.
+7. Mihon's `.tachibk`, the same way.
+8. On a paired computer's page: the same input opens the same sheet.
+9. Swipe the app away while a file opens, then open it: THE LAST OPEN DIDN'T FINISH, once,
+   and the library as it was.
+10. OPEN A FOLDER → does nothing still ([`PARITY.md`](PARITY.md)).
 
 ### What a spike measured only on a computer
 

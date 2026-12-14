@@ -1,13 +1,23 @@
 <script lang="ts">
 	import BackToTop from '$lib/components/chrome/BackToTop.svelte';
 	import { untrack } from 'svelte';
-	import { invalidateAll } from '$app/navigation';
+	import { refreshUnlessLeaving } from '$lib/refresh';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
 	import { clock, dayMonth, n, refusalLines, sizeWords } from '$lib/import/backup-preview';
+	import { FILE_LABEL } from '$lib/library-file/name';
 	import type { LogEntry } from '$lib/server/import/log';
 	import HiddenFold from '../HiddenFold.svelte';
+	import { follow } from '$lib/components/library-file/follow';
+	import LeftList from '$lib/components/library-file/LeftList.svelte';
+	import UndoOpen from '$lib/components/library-file/UndoOpen.svelte';
+	import { Installing } from '$lib/components/library-file/install.svelte';
+	import { refusedWords } from '$lib/components/library-file/refused';
+	import { atTime, line, savedWhere, series, size, when } from '$lib/components/library-file/words';
+	import { num } from '$lib/i18n/format';
+	import { m } from '$lib/paraglide/messages';
+	import { editionHere } from '$lib/web/room';
 
 	/**
 	 * The IMPORT LOG: every import of a backup and every scan, newest first,
@@ -43,8 +53,7 @@
 
 	$effect(() => {
 		if (!data.entries.some(live)) return;
-		const t = setInterval(() => void invalidateAll(), 1000);
-		return () => clearInterval(t);
+		return follow(refreshUnlessLeaving, 1000);
 	});
 
 	const appName = (app: string) => (app ? `${app.toUpperCase()} BACKUP` : 'A FILE');
@@ -54,13 +63,70 @@
 		phone: 'FROM A PHONE'
 	};
 
+	type FileEntry = Extract<LogEntry, { kind: 'file' }>;
+	/** A library file's entry: `LIBRARY FILE · 212 SERIES`, never a backup. */
+	function fileHead(e: FileEntry): { a: string; b: string; ruled: boolean } {
+		const of = line(e.file.name, size(e.file.bytes), e.origin && fromOf(e.origin));
+		if (e.state === 'refused')
+			return {
+				a: `${FILE_LABEL} · NOT READ`,
+				b: line(of, when(e.at, true), m.refused_nothing()),
+				ruled: true
+			};
+		if (e.state === 'waiting')
+			return { a: `${FILE_LABEL} · WAITING`, b: 'STARTS WHEN THE RUNNING SCAN ENDS', ruled: false };
+		if (e.state === 'running')
+			return {
+				a: `${FILE_LABEL} · ${m.open_opening()}`,
+				b: m.open_band_of({ n: num(e.done), total: num(e.of) }),
+				ruled: false
+			};
+		if (e.undone)
+			return {
+				a: `${FILE_LABEL} · ${m.open_undone_log({ when: atTime(e.undone.at) })}`,
+				b: line(e.file.name, m.open_undone_log_meta({ when: when(e.undone.to, true) })),
+				ruled: false
+			};
+		if (e.state === 'failed')
+			return {
+				a: `${FILE_LABEL} · STOPPED`,
+				b: line(of, when(e.at, true), m.refused_nothing()),
+				ruled: true
+			};
+		const left = e.left.filter((r) => !r.done).length;
+		return {
+			a: `${FILE_LABEL} · ${series(e.series)}`,
+			b: line(of, when(e.at, true), left > 0 && `${num(left)} LEFT TO DO`),
+			ruled: false
+		};
+	}
+	const fromOf = (origin: string) => fromWords[origin as keyof typeof fromWords] ?? '';
+	const installing = new Installing();
+	function stopped(e: FileEntry): string {
+		if (e.refusal) {
+			const r = refusedWords(e.refusal, e.file, editionHere(), data.version);
+			return line(r.a, r.b, r.c);
+		}
+		return line(
+			e.failure === 'no-room'
+				? m.refused_room_ran_out()
+				: e.failure === 'not-empty'
+					? m.open_not_empty_meta()
+					: e.failure === 'changed'
+						? m.stopped_changed()
+						: e.failure === 'error' && m.stopped_error(),
+			e.of > 0 && e.failure !== 'not-empty' && m.stopped_at({ n: num(e.done), total: num(e.of) })
+		);
+	}
+
 	/** How many Works its folds took a series out of, when any. */
-	const droppedWords = (e: LogEntry) =>
+	const droppedWords = (e: Exclude<LogEntry, FileEntry>) =>
 		e.dropped.length
 			? ` · ${n(e.dropped.length)} ${e.dropped.length === 1 ? 'WORK' : 'WORKS'} DROPPED`
 			: '';
 
 	function head(e: LogEntry): { a: string; b: string; ruled: boolean } {
+		if (e.kind === 'file') return fileHead(e);
 		const when = `${dayMonth(e.at)}, ${clock(e.at)}`;
 		if (e.kind === 'scan') {
 			if (e.running)
@@ -113,7 +179,7 @@
 	log"), drawn as REFUSED is: one line each, the Work a link while it still
 	exists (the server checks its id with its created_at).
 -->
-{#snippet droppedRows(dropped: LogEntry['dropped'])}
+{#snippet droppedRows(dropped: Exclude<LogEntry, FileEntry>['dropped'])}
 	{#if dropped.length}
 		<div class="kv">
 			<div class="k">WORKS</div>
@@ -142,7 +208,7 @@
 		</div>
 	{/snippet}
 	{#snippet right()}
-		<a class="cellx" href={resolve('/import')}>IMPORT A BACKUP →</a>
+		<a class="cellx" href={resolve('/import')}>{m.start_file_go()}</a>
 	{/snippet}
 </TopBar>
 
@@ -150,8 +216,8 @@
 	{#if data.entries.length === 0}
 		<div class="lab first"><span>NOTHING YET</span></div>
 		<p class="prose">
-			No backup has come in and no scan has run. <b>IMPORT A BACKUP</b> brings in a library from a phone's
-			app; RESCAN reads the library folder.
+			No file has come in and no scan has run. <b>OPEN A FILE</b> takes a library saved by another tsundoku,
+			or a backup from a phone's app; RESCAN reads the library folder.
 		</p>
 	{/if}
 	{#each [{ t: '01 — THIS WEEK', list: recent, first: true }, { t: recent.length ? '02 — EARLIER' : '01 — EARLIER', list: earlier, first: recent.length === 0 }] as group (group.t)}
@@ -169,6 +235,9 @@
 								<div class="am">{h.a}</div>
 								<div class="b">{h.b}</div>
 							</div>
+							{#if e.kind === 'file' && e.undo}<div class="undo wide">
+									<UndoOpen id={e.id} sheet={null} />
+								</div>{/if}
 							<button
 								type="button"
 								class="ac"
@@ -183,15 +252,59 @@
 								<i
 									style:width="{e.kind === 'scan'
 										? Math.floor(e.progress * 100)
-										: e.seriesTotal > 0
-											? Math.floor((e.seriesDone / e.seriesTotal) * 100)
-											: 0}%"
+										: e.kind === 'file'
+											? e.of > 0
+												? Math.floor((e.done / e.of) * 100)
+												: 0
+											: e.seriesTotal > 0
+												? Math.floor((e.seriesDone / e.seriesTotal) * 100)
+												: 0}%"
 								></i>
 							</div>
 						{/if}
 						{#if isOpen}
 							<div class="detail">
-								{#if e.kind === 'backup'}
+								{#if e.kind === 'file'}
+									<div class="kv">
+										<div class="k">FILE</div>
+										<div>{line(e.file.name, size(e.file.bytes), savedWhere(e.file.from))}</div>
+									</div>
+									{#if e.refusal || e.failure}
+										<div class="kv">
+											<div class="k">WHY</div>
+											<div>{stopped(e)}</div>
+										</div>
+									{/if}
+									{#if e.left.length > 0}
+										<div class="k">
+											{line(
+												m.open_left(),
+												m.open_left_done({
+													n: num(e.left.filter((r) => r.done).length),
+													total: num(e.left.length)
+												})
+											)}
+										</div>
+										<LeftList
+											rows={e.left}
+											{installing}
+											oninstall={(pkgs) => installing.install(pkgs)}
+										/>
+									{/if}
+									{#if e.undo}<div class="note">
+											{m.open_undo_until({ when: when(e.undo.until) })}
+										</div>{/if}
+									{#if e.state !== 'refused'}
+										<div class="go">
+											<a class="btn" href={resolve('/import/[id]', { id: String(e.id) })}
+												>THE FULL RESULT →</a
+											>
+											{#if e.undo}<div class="undo narrow">
+													<UndoOpen id={e.id} sheet={null} />
+												</div>{/if}
+										</div>
+									{/if}
+								{:else if e.kind === 'backup'}
 									<div class="kv">
 										<div class="k">FILE</div>
 										<div>
@@ -280,6 +393,22 @@
 <BackToTop />
 
 <style>
+	.undo {
+		display: flex;
+	}
+	.undo.narrow {
+		display: none;
+	}
+	.undo.narrow :global(.ac) {
+		height: 48px;
+		padding: 0 20px;
+		border: 1px solid var(--line-2);
+		background: transparent;
+		color: var(--text-1);
+		font: 500 14px var(--font-mono);
+		white-space: nowrap;
+		cursor: pointer;
+	}
 	.detail {
 		display: flex;
 		flex-direction: column;
@@ -306,9 +435,16 @@
 	}
 	.go {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 12px;
 	}
 	@media (max-width: 599px) {
+		.undo.wide {
+			display: none;
+		}
+		.undo.narrow {
+			display: flex;
+		}
 		.kv {
 			grid-template-columns: minmax(0, 1fr);
 			gap: 4px;

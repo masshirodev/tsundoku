@@ -252,10 +252,11 @@ native side that can stand in for some of it:
   2 MB at a time ([`ANIME.md`](ANIME.md), "In a tab and on THIS PHONE").
 - **A chapter's files** are the app's to fetch and keep ([`OFFLINE.md`](OFFLINE.md),
   "Downloaded on this phone").
-- **A file of the reader's own** can't be opened yet: the app gives its WebView no file
-  picker (`onShowFileChooser`), so IMPORT A BACKUP and OPEN A FOLDER do nothing.
+- **A file of the reader's own**: OPEN A FILE gets the phone's own file sheet
+  (`onShowFileChooser`; [`ANDROID.md`](ANDROID.md), "Choosing a file"), one file at a
+  time. Several files and a folder are refused still, so OPEN A FOLDER does nothing.
 
-None of the four has been seen on a device.
+None of them has been seen on a device.
 
 ## The TV
 

@@ -7,8 +7,9 @@ plan to the one writer (`src/lib/server/import/write.ts`), so the rules for
 keys, read state and rescanning are shared. The shapes of the files they read
 are in [`IMPORT-FORMATS.md`](IMPORT-FORMATS.md).
 
-There are two ways in. **IMPORT A BACKUP** takes one file uploaded in the
-browser. **A scan** reads the library folder (`LIBRARY_ROOT`, default
+There are two ways in. **OPEN A FILE** takes one file uploaded in the browser: a
+library saved by another tsundoku ([`LIBRARY-FILE.md`](LIBRARY-FILE.md), "Opening"),
+or a phone app's backup. **A scan** reads the library folder (`LIBRARY_ROOT`, default
 `TSUNDOKU_HOME/library`) and runs every importer whose folder it finds, one
 step each, in one job: START SCAN on the empty library, RESCAN in the desktop
 sidebar, `/scan` typed in search, `/api/scan`, or `yarn run import` without
@@ -23,12 +24,12 @@ the same `startScan`. The reader's cloud storage is read by the plain
 folder's sources too, one mount per service, through `startCloudScan`
 ([`WEB-CLOUD.md`](WEB-CLOUD.md), "The scan").
 
-## IMPORT A BACKUP
+## A phone app's backup
 
 A Mihon `.tachibk` chosen on the computer or a phone, uploaded in pieces,
 previewed (what it holds, the sources it needs, its categories) and brought in
 on IMPORT. It lives at `/import`, reached from GET STARTED's step 03 and from
-SETTINGS › 05 — LIBRARY › IMPORT A BACKUP; `/import/log` keeps every import
+SETTINGS › 05 — LIBRARY › OPEN A FILE; `/import/log` keeps every import
 and scan. Aniyomi and LNReader backups are recognised and refused. Read
 [`IMPORT-BACKUP.md`](IMPORT-BACKUP.md).
 

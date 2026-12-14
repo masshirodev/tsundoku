@@ -6,6 +6,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
+import android.webkit.ValueCallback
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -54,8 +55,19 @@ private class LocalHost(private val activity: ComponentActivity) : LocalLibrary 
 	/** A library file on its way out of the page (LibrarySave.kt). */
 	private val save by lazy { LibrarySaver(activity) }
 
+	/** The phone's sheet for a page's file input (FileChooser.kt). */
+	private val choose by lazy { FileChooser(activity) }
+
+	override fun chooseFile(callback: ValueCallback<Array<Uri>>, several: Boolean): Boolean {
+		// Several files, or a folder: not here yet (doc/PARITY.md).
+		if (several) return false
+		choose.ask(callback)
+		return true
+	}
+
 	override fun attach(web: WebView) {
 		save.start()
+		choose.start()
 		SiteChecks.on(SiteChecks.Stage(activity, web))
 		// LOCAL's service worker fetches its own scripts and the build's files
 		// through this client, not the WebView's: without it they would go to
@@ -178,6 +190,7 @@ private class LocalHost(private val activity: ComponentActivity) : LocalLibrary 
 
 	override fun close() {
 		save.close()
+		choose.close()
 		SiteChecks.off(activity)
 		work.shutdownNow()
 	}

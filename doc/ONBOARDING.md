@@ -16,7 +16,7 @@ Portuguese ([`I18N.md`](I18N.md)).
 | --- | ---------- | -------------------------------- | ---------------------------------------------------------------- | ------------------------------------------- |
 | 01  | SET UP     | Add a repository                 | a repository of any kind is kept                                 | ASK: EXTENSIONS › REPOSITORIES, `?add=`     |
 | 02  | SET UP     | Install an extension             | an extension or a novel plugin is installed                      | AVAILABLE EXTENSIONS →                      |
-| 03  | SET UP     | Bring a library you already have | a series an import or a scan brought in is in the library        | IMPORT A BACKUP →, and START SCAN, here     |
+| 03  | SET UP     | Bring a library you already have | a series an import or a scan brought in is in the library        | OPEN A FILE →, and START SCAN, here         |
 | 04  | SET UP     | Read on your phone               | a device pairs, or a phone, tablet or TV has checked in (below)  | SETTINGS › 08 — DEVICES →                   |
 | 05  | FIRST READ | Find something to read           | a chapter or an episode is opened from a source (a record)       | the search, or a source's BROWSE →          |
 | 06  | FIRST READ | Add it to your library           | a series from a source is in the library (ADD, ADD AND DOWNLOAD) | the last record's preview, OPEN →           |
@@ -56,11 +56,12 @@ Portuguese ([`I18N.md`](I18N.md)).
 - **03 and 06 tell a series apart by how it came.** One ADD made has the
   source's key (`origin_key`) and no scan (`scan_job_id` is NULL); anything a
   scan or a backup brought in has the scan's id, or no key at all. A backup
-  chosen on IMPORT A BACKUP runs as a scan job too ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md)),
+  or a library file chosen on OPEN A FILE runs as a scan job too
+  ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), [`LIBRARY-FILE.md`](LIBRARY-FILE.md)),
   so its series carry its job's id and tick 03. So 06 never ticks 03, and an
   imported Mihon library never ticks 06.
 - **03's done row names the import that ticked it** on `/start` and on the library's empty list: `Done · Mihon backup · 382
-series` when the series that first ticked 03 came from an import's job,
+series` (`Done · library file · 212 series` for one) when the series that first ticked 03 came from an import's job,
   else the step's own `Done · 4 series` and LIBRARY → to `/`. **"The series
   that first ticked 03" is not recorded**, so it is derived: the lowest id
   among the visible series 03 counts (SQLite hands a new row the highest id
@@ -78,7 +79,8 @@ series`, and only a backup that came first names itself. The count is the
   are all hidden later leaves the scan's line while reveal is off. When the
   import's line draws, its quiet link is **IMPORT LOG →**, which opens that
   import's entry in the log, already open (`/import/log?open=backup:<id>`).
-- **03's body** is the three backups first: Mihon backup with IMPORT A BACKUP → to `/import`, Aniyomi
+- **03's body** is a tsundoku library file first, with OPEN A FILE →, because it brings
+  everything at once. Then the three backups: Mihon backup with IMPORT A BACKUP → to `/import`, Aniyomi
   and LNReader dimmed, NOT YET. Under them, FILES INSTEAD · EPUBS, AND
   DOWNLOADED CHAPTERS: the library folder with START SCAN beside it, the way
   for files. Its tick line says an import or a scan.
@@ -158,7 +160,7 @@ list every 5 s (`invalidate('tsundoku:start')`), so a phone pairing or a
 download ticks it without a reload.
 
 - **A SET UP trip** lasts on its one screen, across its tabs and its own
-  redirects. 03's is IMPORT A BACKUP →: the band is on the pick
+  redirects. 03's is OPEN A FILE → or IMPORT A BACKUP →: the band is on the pick
   screen and on the file's own page, `/import/<id>` (its preview, its
   progress and its result, where the step ticks once the import brings a
   series in: `✓ 03 DONE · A SERIES FOUND`). The upload lands there, so the
@@ -264,7 +266,8 @@ its GET STARTED is its own (the handoff `web-edition-folder`'s note n1;
   storage** (`CloudStart.svelte`): Google Drive, Dropbox and OneDrive, each
   with what it lets tsundoku see and SIGN IN →
   ([`WEB-CLOUD.md`](WEB-CLOUD.md)). Either way ticks the step (the handoff
-  `web-edition-cloud`'s note n1). On a phone or tablet the cloud is 01 and
+  `web-edition-cloud`'s note n1). Under them, **OR · A LIBRARY YOU SAVED**: OPEN A
+  FILE → to `/import`, the third way ([`LIBRARY-FILE.md`](LIBRARY-FILE.md)). On a phone or tablet the cloud is 01 and
   the device's own files 02; on a computer the folder stays 01. The order is
   the device rule in CSS. The step ticks when a scan has brought a series in,
   `DONE · 212 SERIES FROM THE FOLDER` (the words say the folder even when the
@@ -341,7 +344,10 @@ here and read here, with no computer. Nothing is uploaded.` Then two
 - **WHAT READS HERE**, one closed box: MANGA · MANHWA · DOUJIN and NOVELS
   `READ`, ANIME · VIDEO `PLAYS`. The design drew a line under it for what was
   still to come; nothing in the box is.
-- **`02 — A COMPUTER’S LIBRARY`, `OPTIONAL`**: one row, `+`, Pair a
+- **`02 — A LIBRARY YOU SAVED`, `OPTIONAL`**: Open a library file, OPEN → to `/import`
+  ([`LIBRARY-FILE.md`](LIBRARY-FILE.md), "Opening"). It brings its repositories, so 01
+  ticks with it. No way-back band: the trip's steps here are 01 and 02 alone.
+- **`03 — A COMPUTER’S LIBRARY`, `OPTIONAL`**: one row, `+`, Pair a
   computer, `TSUNDOKU ON A COMPUTER · HOME WI-FI OR TAILSCALE`, PAIR →, which
   asks the app for its own first screen (the bridge's `welcome`). Under it:
   `ITS LIBRARY OPENS IN THIS APP, BESIDE THIS ONE · MORE › SERVERS SWITCHES
@@ -351,7 +357,7 @@ BETWEEN THEM`.
   and BROWSE → on 02's done row is the way to a source. `/start` is the same
   component, and MORE's and the sidebar's GET STARTED count the two steps
   (`0 / 2`) until both are done.
-- On a landscape tablet the two sections stand side by side.
+- On a landscape tablet 02 and 03 stand beside 01.
 
 `tests/start-domain.spec.ts` ("THIS PHONE’s steps") holds the rules,
 `tests/server-edition.spec.ts` how a server knows, and

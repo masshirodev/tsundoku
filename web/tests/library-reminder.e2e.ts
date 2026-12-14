@@ -8,7 +8,14 @@
  * app. The 30 days are tests/library-reminder.spec.ts's: a page's made-up clock
  * doesn't reach the server in its worker.
  */
-import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
+import {
+	chromium,
+	expect,
+	test,
+	type BrowserContext,
+	type Locator,
+	type Page
+} from '@playwright/test';
 import { gzipSync } from 'node:zlib';
 import { backup } from '../../tests/helpers/mihon-fixture';
 
@@ -173,22 +180,26 @@ test('a small library just made has none, and a TV has none of any size', async 
 	context,
 	page,
 	baseURL,
-	browser,
 	browserName
-}) => {
+}, info) => {
 	await library(context, page, baseURL!, 2);
 	await open(page, '/');
 	await expect(page.locator('.side-foot a[href="/import/log"]')).toBeVisible();
 	await expect(reminder(page)).toHaveCount(0);
 	test.skip(browserName !== 'chromium', 'the TV app’s WebView is a Chromium');
-	const tv = await browser.newContext({
+	// A TV imports nothing, so its 24 series are brought in before the same profile
+	// is opened again as the TV's. Its server lives in that browser, and is the TV's.
+	const profile = info.outputPath('tv');
+	const filled = await chromium.launchPersistentContext(profile, { baseURL });
+	await library(filled, await filled.newPage(), baseURL!);
+	await filled.close();
+	const tv = await chromium.launchPersistentContext(profile, {
 		baseURL,
 		userAgent: 'Mozilla/5.0 Chrome/153 TsundokuTV/1.0'
 	});
 	const screen = await tv.newPage();
-	// Its server lives in the same browser, and is the TV's: no row of 24 series either.
-	await library(tv, screen, baseURL!);
 	await open(screen, '/');
+	await expect(screen.locator('.grid .tile').first()).toBeVisible();
 	await expect(screen.locator('.side-foot a[href="/import/log"]')).toBeVisible();
 	await expect(reminder(screen)).toHaveCount(0);
 	await open(screen, '/settings');

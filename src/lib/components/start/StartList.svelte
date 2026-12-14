@@ -197,6 +197,15 @@
 	</div>
 {/snippet}
 
+{#snippet fileRow(meta: string)}
+	<div>
+		<span class="tx"><span class="a">{m.start_file_name()}</span><span class="b">{meta}</span></span
+		>
+		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- a fixed app path -->
+		<a class="go" href={resolve('/import')} onclick={go('library')}>{m.start_file_go()}</a>
+	</div>
+{/snippet}
+
 {#snippet body(id: StepId)}
 	{#if id === 'repo'}
 		<p>
@@ -278,11 +287,21 @@
 				<OpenFolder />
 			</section>
 		</div>
+		<!-- A third way: a library saved in another tsundoku (doc/LIBRARY-FILE.md). -->
+		<div class="field saved">
+			<div class="k">{m.start_file_or()}</div>
+			<div class="backups">{@render fileRow(m.start_file_meta_web())}</div>
+		</div>
 		<ConnectServer edition="web" />
 	{:else if id === 'library'}
-		<!-- The three backups first, IMPORT A BACKUP on the one that is read
-		     today; Aniyomi and LNReader stay NOT YET until their importers land.
+		<!-- A library file first, since it brings everything at once (doc/LIBRARY-FILE.md).
+		     Then the three backups, IMPORT A BACKUP on the one that is read today; Aniyomi and LNReader stay NOT YET until their importers land.
 		     The folder and START SCAN drop below them, as the way for files. -->
+		<p>{m.start_file_body()}</p>
+		<div class="backups" data-library-file>
+			{@render fileRow(m.start_file_meta_self({ file: '.tsundoku' }))}
+		</div>
+		<div class="k">{m.start_file_or_backup()}</div>
 		<p>
 			{m.start_library_body_a()} <b>{m.start_library_downloads()}</b>{m.start_library_body_b()}
 		</p>
@@ -318,7 +337,7 @@
 				<button type="submit">{m.start_scan()}</button>
 			</form>
 		</div>
-		<span class="tick-note">{m.start_ticks_scan()}</span>
+		<span class="tick-note">{m.start_file_same()} · {m.start_ticks_scan()}</span>
 		<ConnectServer edition="self" />
 	{:else if id === 'find'}
 		<p class="long">

@@ -429,6 +429,9 @@ const APP_NAMES: Record<string, string> = {
 /** 03's done line when an import brought series in, else null (the step's own line stands). */
 export function importDoneLine(imp: StartImport | null): string | null {
 	if (!imp || imp.series <= 0) return null;
+	// A library file is never a backup, so its line is its own.
+	if (imp.app === 'tsundoku')
+		return m.start_meta_done_file({ count: imp.series, n: num(imp.series) });
 	const app = APP_NAMES[imp.app] ?? (imp.app || '?');
 	return m.start_meta_done_import({ app, count: imp.series, n: num(imp.series) });
 }
@@ -595,7 +598,7 @@ export const TRAIL: Partial<Record<StepId, TrailDef>> = {
 		href: '/browse/extensions?tab=available',
 		doing: m.start_ticks_ext
 	},
-	// 03's IMPORT A BACKUP →: the pick screen and the file's own page
+	// 03's OPEN A FILE → and IMPORT A BACKUP →: the pick screen and the file's own page
 	// (`/import/<id>`: its preview, its progress, its result, where the step
 	// ticks). Uploading posts to `/import/upload` and lands on `/import/<id>`,
 	// so the trip lasts across it. IMPORT LOG is not the trip's screen and

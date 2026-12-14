@@ -244,7 +244,7 @@ test.describe('the seed’s library', () => {
 		expect(labels.slice(0, 4).map((l) => l.trim())).toEqual([
 			'BOOKS OPEN IN',
 			'SAVE',
-			'IMPORT A BACKUP',
+			'OPEN A FILE',
 			'NIGHTLY COPY'
 		]);
 	});

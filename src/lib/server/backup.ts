@@ -123,6 +123,16 @@ export function verify(
 	}
 }
 
+/**
+ * A consistent copy of an open database at `path`, which must not be there.
+ * Never inside a transaction. The nightly snapshots are made with it, and so is
+ * the copy UNDO keeps when a library file is opened (doc/LIBRARY-FILE.md),
+ * which is no backup: it goes after a week.
+ */
+export function copyInto(conn: Database.Database, path: string): void {
+	conn.exec(`VACUUM INTO ${quote(path)}`);
+}
+
 /** Write one snapshot of an open connection into `dir` under `name`. */
 function writeInto(conn: Database.Database, dir: string, name: string): string {
 	mkdirSync(dir, { recursive: true });
@@ -130,7 +140,7 @@ function writeInto(conn: Database.Database, dir: string, name: string): string {
 	const partial = `${final}.partial`;
 	rmSync(partial, { force: true });
 	try {
-		conn.exec(`VACUUM INTO ${quote(partial)}`);
+		copyInto(conn, partial);
 		verify(partial);
 	} catch (e) {
 		rmSync(partial, { force: true });

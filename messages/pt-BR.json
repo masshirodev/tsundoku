@@ -2440,5 +2440,544 @@
 	"remind_stop": "PARAR DE LEMBRAR",
 	"remind_again": "ME LEMBRAR",
 	"keep_never_saved": "NUNCA SALVA EM UM ARQUIVO",
-	"keep_saved": "SALVA EM {when}"
+	"keep_saved": "SALVA EM {when}",
+	"open_title": "Abrir um arquivo",
+	"open_bar": "ABRIR UM ARQUIVO",
+	"open_file_bar": "ARQUIVO DE BIBLIOTECA DO TSUNDOKU",
+	"open_file_bar_short": "ARQUIVO DE BIBLIOTECA",
+	"open_another": "ESCOLHER OUTRO",
+	"open_another_short": "OUTRO",
+	"open_saved_self": "SALVO EM UM COMPUTADOR, {name}, {when}",
+	"open_saved_web": "SALVO NA EDIÇÃO WEB, {when}",
+	"open_saved_local": "SALVO EM UM CELULAR, {name}, {when}",
+	"open_saved_local_plain": "SALVO EM UM CELULAR, {when}",
+	"open_holds": "O QUE ELE CONTÉM",
+	"open_nothing_yet": "NADA GRAVADO AINDA",
+	"open_head_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} série",
+				"countPlural=*": "{n} séries"
+			}
+		}
+	],
+	"open_head_from": "{series}, de {places}.",
+	"open_head_none": "Nenhuma série nele.",
+	"open_head_sources": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} fonte",
+				"countPlural=*": "{n} fontes"
+			}
+		}
+	],
+	"open_head_folders": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "uma pasta",
+				"countPlural=*": "{n} pastas"
+			}
+		}
+	],
+	"open_head_servers": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "um servidor",
+				"countPlural=*": "{n} servidores"
+			}
+		}
+	],
+	"open_head_cloud": "armazenamento na nuvem",
+	"open_head_computer": "a pasta da biblioteca de um computador",
+	"open_with_reading": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "COM LEITURA · {n} CAPÍTULO LIDO",
+				"countPlural=*": "COM LEITURA · {n} CAPÍTULOS LIDOS"
+			}
+		}
+	],
+	"open_into_empty": "EM UMA BIBLIOTECA VAZIA · ENTRA COMO FOI SALVA",
+	"open_into_empty_meta": "ESTANTES, NOTAS, FAV, O HISTÓRICO DE LEITURA E OS DESTAQUES · AS CONFIGURAÇÕES TAMBÉM",
+	"open_see_all": "VER TODAS AS {n} →",
+	"open_close": "FECHAR ↑",
+	"open_hidden_rule": "SÉRIES OCULTAS NO ARQUIVO ENTRAM OCULTAS",
+	"open_no_chapters": "SEM ARQUIVOS DE CAPÍTULO: UM ARQUIVO DE BIBLIOTECA NUNCA OS CONTÉM",
+	"open_sources": "FONTES DE QUE PRECISA",
+	"open_sources_missing": "FALTAM {n} DE {total}",
+	"open_sources_none": "NENHUMA FALTANDO",
+	"open_sources_all": "TODAS AS FONTES DO ARQUIVO ESTÃO INSTALADAS AQUI",
+	"open_found": "{n} ENCONTRADAS NOS SEUS REPOSITÓRIOS",
+	"open_install_all": "INSTALAR TODAS",
+	"open_install": "INSTALAR",
+	"open_installing": "INSTALANDO…",
+	"open_install_failed": "NÃO FOI INSTALADA",
+	"open_found_in": "ENCONTRADA EM {repo}",
+	"open_comes_with": "EM {repo}, UM REPOSITÓRIO QUE O ARQUIVO ADICIONA",
+	"open_found_nowhere": "NENHUM REPOSITÓRIO ADICIONADO A LISTA",
+	"open_source_skip": "PULAR: SEM CAPÍTULOS NOVOS",
+	"open_source_after": "DEPOIS DE ABRIR",
+	"open_source_note": "AS SÉRIES DE UMA FONTE SEMPRE ENTRAM, COM A LEITURA",
+	"open_elsewhere": "ARQUIVOS NO OUTRO APARELHO",
+	"open_elsewhere_self": "Estas eram lidas de arquivos onde a biblioteca foi salva. Os registros e a leitura entram agora; cada uma abre aqui quando este computador alcançar os arquivos.",
+	"open_elsewhere_web": "Estas eram lidas de arquivos onde a biblioteca foi salva. Os registros e a leitura entram agora; cada uma abre aqui quando este navegador alcançar os arquivos.",
+	"open_elsewhere_local": "Estas eram lidas de arquivos onde a biblioteca foi salva. Os registros e a leitura entram agora; cada uma abre aqui quando este celular alcançar os arquivos.",
+	"open_place_folder": "Uma pasta: {name}",
+	"open_place_server": "Um servidor de quadrinhos: {name}",
+	"open_place_computer": "A pasta da biblioteca de um computador",
+	"open_folder_meta": "ESCOLHIDA EM UM NAVEGADOR NO OUTRO APARELHO",
+	"open_server_meta": "O ENDEREÇO ENTRA, NUNCA O ACESSO",
+	"open_computer_meta": "LIVROS DO HENTOID E EPUBS, LIDOS DO DISCO DE LÁ",
+	"open_cloud_meta": "O ARQUIVO DIZ QUAL É, NUNCA O ACESSO",
+	"open_place_later_folder": "ABRE QUANDO A PASTA FOR ABERTA AQUI",
+	"open_place_later_library": "ABRE QUANDO OS ARQUIVOS ESTIVEREM NA PASTA DA BIBLIOTECA",
+	"open_place_later_server": "ABRE QUANDO FOR ADICIONADO COM O ACESSO",
+	"open_place_later_cloud": "ABRE QUANDO HOUVER ACESSO",
+	"open_place_now": "JÁ ADICIONADO AQUI",
+	"open_place_not_yet": "AINDA NÃO · NENHUMA LEITURA SE PERDE",
+	"open_comes": "O QUE VEM JUNTO",
+	"open_comes_meta": "COMO FOI SALVO",
+	"open_comes_shelves": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "ESTANTE",
+				"countPlural=*": "ESTANTES"
+			}
+		}
+	],
+	"open_comes_ratings": "NOTAS · {n} FAV",
+	"open_comes_highlights": "DESTAQUES · {n} COM IMAGENS",
+	"open_comes_highlights_plain": "DESTAQUES",
+	"open_comes_repositories": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "REPOSITÓRIO",
+				"countPlural=*": "REPOSITÓRIOS"
+			}
+		}
+	],
+	"open_signed": "ACESSOS A FAZER AQUI",
+	"open_signed_tracker": "ACOMPANHAMENTO · O ARQUIVO DIZ QUAL É, NUNCA O ACESSO",
+	"open_signed_server": "UM SERVIDOR DE QUADRINHOS",
+	"open_signed_cloud": "ARMAZENAMENTO NA NUVEM",
+	"open_signed_listed": "NA LISTA DO RESULTADO",
+	"open_not_yet_here": "AINDA NÃO AQUI",
+	"open_room": "ESPAÇO",
+	"open_room_self": "Cerca de {size} neste computador",
+	"open_room_web": "Cerca de {size} neste navegador",
+	"open_room_local": "Cerca de {size} neste celular",
+	"open_room_meta": "ENQUANTO ABRE, COM A CÓPIA PARA DESFAZER",
+	"open_room_free": "{size} LIVRES",
+	"open_sum_missing": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FONTE FALTANDO",
+				"countPlural=*": "{n} FONTES FALTANDO"
+			}
+		}
+	],
+	"open_sum_shelves": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} ESTANTE",
+				"countPlural=*": "{n} ESTANTES"
+			}
+		}
+	],
+	"open_sum_wait": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE ESPERA OS ARQUIVOS",
+				"countPlural=*": "{n} SÉRIES ESPERAM OS ARQUIVOS"
+			}
+		}
+	],
+	"open_sum_undo": "DÁ PARA DESFAZER",
+	"open_sum_running": "{what} EM ANDAMENTO · ESTE COMEÇA QUANDO TERMINAR",
+	"open_cancel": "CANCELAR",
+	"open_go": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "ABRIR {n} SÉRIE →",
+				"countPlural=*": "ABRIR {n} SÉRIES →"
+			}
+		}
+	],
+	"open_go_without": "ABRIR SEM IMAGENS →",
+	"open_not_empty": "AINDA NÃO NESTA BIBLIOTECA",
+	"open_not_empty_meta": "UM ARQUIVO SÓ ABRE EM UMA BIBLIOTECA ONDE NADA FOI ADICIONADO NEM LIDO · NADA MUDOU",
+	"open_did_not_start": "NÃO COMEÇOU · ESCOLHA O ARQUIVO DE NOVO",
+	"open_search": "/ buscar no arquivo",
+	"open_search_label": "Buscar no arquivo",
+	"open_all": "TODAS",
+	"open_row_read": "CAP. {n} DE {total} LIDOS",
+	"open_row_not_started": "NÃO INICIADA",
+	"open_rows_shown": "{n} DE {total} MOSTRADAS AQUI",
+	"open_rows_more": "MAIS {n} ↓",
+	"open_stand_extension": "PRECISA DE UMA EXTENSÃO",
+	"open_stand_files": "ARQUIVOS EM OUTRO LUGAR",
+	"open_stand_not_yet": "AINDA NÃO",
+	"open_locked": "BLOQUEADO",
+	"open_locked_nothing": "NADA LIDO AINDA",
+	"open_locked_head": "Este arquivo está bloqueado com uma senha.",
+	"open_locked_meta": "{size} · O CONTEÚDO APARECE QUANDO FOR ABERTO",
+	"open_locked_password": "SENHA",
+	"open_locked_wrong": "ESSA SENHA NÃO O ABRE · NADA MUDOU",
+	"open_locked_reset": "NINGUÉM PODE REDEFINI-LA, NEM O TSUNDOKU",
+	"open_locked_go": "ABRIR →",
+	"open_locked_reading": "LENDO…",
+	"open_opening": "ABRINDO",
+	"open_opening_head": "Abrindo o arquivo nesta biblioteca.",
+	"open_can_leave": "VOCÊ PODE SAIR DESTA PÁGINA",
+	"open_keep_tab": "DEIXE ESTA ABA ABERTA",
+	"open_keep_app": "DEIXE O APP ABERTO",
+	"open_waiting": "ESPERANDO A VEZ",
+	"open_waiting_head": "{what} EM ANDAMENTO · {pct}%",
+	"open_waiting_meta": "ESTE ABRE QUANDO TERMINAR",
+	"open_step_copy": "UMA CÓPIA DESTA BIBLIOTECA, PARA DESFAZER",
+	"open_step_read": "LENDO O ARQUIVO",
+	"open_step_write": "GRAVANDO AS SÉRIES, COM A LEITURA E AS ESTANTES",
+	"open_step_of": "{n} DE {total}",
+	"open_step_done": "PRONTO",
+	"open_closed_self": "Roda no computador, então fechar esta aba ou o celular não o interrompe. A faixa da biblioteca o acompanha, e o REGISTRO DE IMPORTAÇÃO guarda o resultado.",
+	"open_closed_web": "SE ESTA ABA FOR FECHADA, NADA MUDA: A ABERTURA RECOMEÇA DO ARQUIVO",
+	"open_closed_local": "SE O APP FOR FECHADO, NADA MUDA: A ABERTURA RECOMEÇA DO ARQUIVO",
+	"open_band": "ABRINDO · ARQUIVO DE BIBLIOTECA",
+	"open_band_of": "{n} DE {total} SÉRIES",
+	"open_band_log": "REGISTRO →",
+	"open_opened": "ABERTO",
+	"open_opened_bar": "ARQUIVO DE BIBLIOTECA DO TSUNDOKU · ABERTO",
+	"open_opened_bar_short": "ARQUIVO DE BIBLIOTECA · ABERTO",
+	"open_opened_head": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} série entrou nesta biblioteca.",
+				"countPlural=*": "{n} séries entraram nesta biblioteca."
+			}
+		}
+	],
+	"open_took_seconds": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SEGUNDO",
+				"countPlural=*": "{n} SEGUNDOS"
+			}
+		}
+	],
+	"open_took_minutes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} MINUTO",
+				"countPlural=*": "{n} MINUTOS"
+			}
+		}
+	],
+	"open_stands_now": "ABREM AGORA",
+	"open_stands_extension": "ESPERAM UMA EXTENSÃO",
+	"open_stands_files": "ESPERAM OS ARQUIVOS",
+	"open_kept": "A BIBLIOTECA COMO ERA ÀS {when} ESTÁ GUARDADA",
+	"open_kept_meta": "DESFAZER A TRAZ DE VOLTA · ATÉ A PRÓXIMA ABERTURA, OU {when} · TAMBÉM NO REGISTRO DE IMPORTAÇÃO",
+	"open_undo_until": "DÁ PARA DESFAZER ATÉ A PRÓXIMA ABERTURA, OU {when}",
+	"open_undo": "DESFAZER ESTA ABERTURA…",
+	"open_left": "O QUE FALTA FAZER AQUI",
+	"open_left_done": "{n} DE {total} FEITOS",
+	"open_left_note": "ESTA LISTA FICA NO REGISTRO DE IMPORTAÇÃO · CADA LINHA SE MARCA SOZINHA QUANDO ESTIVER FEITA, ONDE QUER QUE SEJA",
+	"open_left_repositories": "Repositórios: {names}",
+	"open_left_repositories_meta": "ADICIONADOS COM O ARQUIVO",
+	"open_left_repositories_gone": "UM FOI REMOVIDO DEPOIS",
+	"open_left_settings": "Configurações",
+	"open_left_settings_meta": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} VEIO DO ARQUIVO",
+				"countPlural=*": "{n} VIERAM DO ARQUIVO"
+			}
+		}
+	],
+	"open_left_extensions": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Instalar uma extensão",
+				"countPlural=*": "Instalar {n} extensões"
+			}
+		}
+	],
+	"open_left_extensions_done": "As extensões das fontes",
+	"open_left_extensions_meta": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE FICA SEM CAPÍTULOS NOVOS ATÉ LÁ",
+				"countPlural=*": "{n} SÉRIES FICAM SEM CAPÍTULOS NOVOS ATÉ LÁ"
+			}
+		}
+	],
+	"open_left_extensions_go": "EXTENSÕES →",
+	"open_left_repository_go": "ADICIONAR UM REPOSITÓRIO →",
+	"open_left_tracker": "Entrar no {name}",
+	"open_left_tracker_meta": "ACOMPANHAMENTO · UM ARQUIVO NUNCA GUARDA UM ACESSO",
+	"open_left_tracker_go": "CONFIGURAÇÕES › ACOMPANHAMENTO →",
+	"open_left_server": "Adicionar o servidor {name}",
+	"open_left_server_meta": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE ESPERA POR ELE · O ENDEREÇO JÁ VEM PREENCHIDO",
+				"countPlural=*": "{n} SÉRIES ESPERAM POR ELE · O ENDEREÇO JÁ VEM PREENCHIDO"
+			}
+		}
+	],
+	"open_left_server_go": "ADICIONAR O SERVIDOR →",
+	"open_left_folder": "Abrir a pasta {name}",
+	"open_left_folder_meta": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE VEIO DELA · UMA PASTA DO MESMO NOME",
+				"countPlural=*": "{n} SÉRIES VIERAM DELA · UMA PASTA DO MESMO NOME"
+			}
+		}
+	],
+	"open_left_folder_go": "ABRIR UMA PASTA →",
+	"open_left_computer_self": "Colocar os livros na pasta da biblioteca",
+	"open_left_computer_self_meta": [
+		{
+			"declarations": ["input count", "input n", "input path", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE · EPUBS EM {path}, OS DO HENTOID NA PASTA H · DEPOIS VERIFICAR DE NOVO",
+				"countPlural=*": "{n} SÉRIES · EPUBS EM {path}, OS DO HENTOID NA PASTA H · DEPOIS VERIFICAR DE NOVO"
+			}
+		}
+	],
+	"open_left_computer_web": "Abrir a pasta onde os livros estão",
+	"open_left_computer_web_meta": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE LIDA DO DISCO DE UM COMPUTADOR",
+				"countPlural=*": "{n} SÉRIES LIDAS DO DISCO DE UM COMPUTADOR"
+			}
+		}
+	],
+	"open_left_cloud": "Entrar no {name}",
+	"open_left_cloud_meta": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE VEIO DELE",
+				"countPlural=*": "{n} SÉRIES VIERAM DELE"
+			}
+		}
+	],
+	"open_left_cloud_go": "CONFIGURAÇÕES →",
+	"open_notyet": "AINDA NÃO AQUI",
+	"open_notyet_folder": [
+		{
+			"declarations": ["input count", "input n", "input name", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} série da pasta {name}",
+				"countPlural=*": "{n} séries da pasta {name}"
+			}
+		}
+	],
+	"open_notyet_computer": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} série do disco de um computador",
+				"countPlural=*": "{n} séries do disco de um computador"
+			}
+		}
+	],
+	"open_notyet_cloud": [
+		{
+			"declarations": ["input count", "input n", "input name", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} série do {name}",
+				"countPlural=*": "{n} séries do {name}"
+			}
+		}
+	],
+	"open_notyet_tracker": "{name}, para acompanhamento",
+	"open_notyet_folder_self": "UM COMPUTADOR AINDA NÃO LÊ UMA PASTA COMUM DE QUADRINHOS · A LEITURA E AS NOTAS ESTÃO AQUI",
+	"open_notyet_files_local": "ESTE CELULAR AINDA NÃO ABRE UMA PASTA · A LEITURA E AS NOTAS ESTÃO AQUI",
+	"open_notyet_computer_local": "UM COMPUTADOR PAREADO AS ABRE NA BIBLIOTECA DELE · A LEITURA E AS NOTAS ESTÃO AQUI",
+	"open_notyet_cloud_self": "O ARMAZENAMENTO NA NUVEM AINDA NÃO É LIDO EM UM COMPUTADOR · A LEITURA E AS NOTAS ESTÃO AQUI",
+	"open_notyet_cloud_web": "ESTA VERSÃO NÃO CONSEGUE ENTRAR NELE · A LEITURA E AS NOTAS ESTÃO AQUI",
+	"open_notyet_cloud_local": "O ARMAZENAMENTO NA NUVEM AINDA NÃO É LIDO EM UM CELULAR · A LEITURA E AS NOTAS ESTÃO AQUI",
+	"open_notyet_tracker_meta": "ESTE TSUNDOKU NÃO ESTÁ CONFIGURADO PARA ENTRAR NELE",
+	"open_notyet_lost": "NENHUMA LEITURA SE PERDE",
+	"open_downloads": "DOWNLOADS NÃO VÊM NO ARQUIVO DE BIBLIOTECA",
+	"open_downloads_body": "Todos os capítulos entraram listados, não baixados. BAIXAR os busca na fonte de novo.",
+	"open_library_go": "ABRIR A BIBLIOTECA →",
+	"open_undone_bar": "ARQUIVO DE BIBLIOTECA · DESFEITO",
+	"open_undone": "DESFEITO",
+	"open_undone_head": "Esta biblioteca está como era às {when}.",
+	"open_undone_meta": "DESFEITO ÀS {when} · NÃO DÁ PARA DESFAZER DUAS VEZES",
+	"open_undone_log": "DESFEITO ÀS {when}",
+	"open_undone_log_meta": "ABERTO {when} · A BIBLIOTECA ESTÁ COMO ERA",
+	"undo_title": "DESFAZER ESTA ABERTURA",
+	"undo_head": "Deixar esta biblioteca como era às {when}?",
+	"undo_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "A {n} SÉRIE QUE ENTROU SAI",
+				"countPlural=*": "AS {n} SÉRIES QUE ENTRARAM SAEM"
+			}
+		}
+	],
+	"undo_series_none": "O QUE ENTROU SAI",
+	"undo_shelves": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "TAMBÉM A ESTANTE QUE O ARQUIVO CRIOU",
+				"countPlural=*": "TAMBÉM AS {n} ESTANTES QUE O ARQUIVO CRIOU"
+			}
+		}
+	],
+	"undo_read": [
+		{
+			"declarations": ["input count", "input n", "input when", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CAPÍTULO LIDO DESDE {when} · SAI TAMBÉM",
+				"countPlural=*": "{n} CAPÍTULOS LIDOS DESDE {when} · SAEM TAMBÉM"
+			}
+		}
+	],
+	"undo_added": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE ADICIONADA DESDE ENTÃO · SAI TAMBÉM",
+				"countPlural=*": "{n} SÉRIES ADICIONADAS DESDE ENTÃO · SAEM TAMBÉM"
+			}
+		}
+	],
+	"undo_rest": "TAMBÉM TUDO O MAIS QUE MUDOU NA BIBLIOTECA DESDE ENTÃO: NOTAS, ESTANTES, DESTAQUES",
+	"undo_stays": "EXTENSÕES INSTALADAS E ACESSOS FEITOS DESDE ENTÃO FICAM",
+	"undo_confirm": "DESFAZER ESTA ABERTURA",
+	"undo_undoing": "DESFAZENDO…",
+	"undo_gone": "NÃO DÁ MAIS PARA DESFAZER · NADA MUDOU",
+	"undo_failed": "NÃO FOI DESFEITO · NADA MUDOU",
+	"refused_neither": "NÃO É UM ARQUIVO DE BIBLIOTECA NEM UM BACKUP QUE O TSUNDOKU LÊ",
+	"refused_nothing": "NADA MUDOU",
+	"refused_neither_do": "ELE LÊ UM ARQUIVO {file} SALVO PELO TSUNDOKU, E O {backup} DO MIHON",
+	"refused_cut": "O ARQUIVO NÃO CHEGOU INTEIRO",
+	"refused_cut_what": "CHEGARAM {size} · CORTADO NA CÓPIA",
+	"refused_cut_do": "COPIE-O DE NOVO DE ONDE FOI SALVO E ESCOLHA-O OUTRA VEZ",
+	"refused_damaged": "O ARQUIVO ESTÁ DANIFICADO",
+	"refused_damaged_what": "UMA PARTE NÃO É O QUE FOI SALVO",
+	"refused_newer": "SALVO POR UM TSUNDOKU MAIS NOVO",
+	"refused_newer_what": "SALVO PELO {theirs} · ESTE É O {ours}",
+	"refused_newer_plain": "ESTE É O {ours}",
+	"refused_newer_do": "ATUALIZE ESTE TSUNDOKU E ABRA O ARQUIVO DE NOVO",
+	"refused_newer_do_web": "RECARREGUE ESTA PÁGINA PARA ATUALIZAR E ABRA O ARQUIVO DE NOVO",
+	"refused_newer_do_local": "ATUALIZE O APP E ABRA O ARQUIVO DE NOVO",
+	"refused_newer_how": "COMO ATUALIZAR →",
+	"refused_large": "MAIS DO QUE O TSUNDOKU ABRE",
+	"refused_large_what": "NENHUMA BIBLIOTECA QUE ELE SALVA É TÃO GRANDE",
+	"refused_gone": "O ARQUIVO NÃO ESTÁ MAIS AQUI",
+	"refused_gone_do": "ESCOLHA-O DE NOVO",
+	"refused_room": "NÃO HÁ ESPAÇO PARA ELE AQUI",
+	"refused_room_phone": "NÃO HÁ ESPAÇO NESTE CELULAR",
+	"refused_room_what": "A BIBLIOTECA E A CÓPIA PARA DESFAZER PRECISAM DE {need} · {free} LIVRES",
+	"refused_room_ran_out": "ACABOU ENQUANTO ABRIA",
+	"refused_room_do": "LIBERE ESPAÇO E ABRA-O DE NOVO",
+	"refused_room_do_without": "LIBERE ESPAÇO, OU ABRA-O SEM AS IMAGENS E OS CLIPES DOS DESTAQUES: {size}",
+	"stopped_head": "A ABERTURA PAROU",
+	"stopped_title": "Esta biblioteca está como era antes.",
+	"stopped_at": "PAROU EM {n} DE {total} SÉRIES",
+	"stopped_changed": "O ARQUIVO NÃO PÔDE SER LIDO ATÉ O FIM",
+	"stopped_error": "ALGO DEU ERRADO AQUI",
+	"stopped_band": "A ÚLTIMA ABERTURA NÃO TERMINOU · NADA MUDOU",
+	"stopped_band_tab": "A ABA FECHOU EM {n} DE {total} SÉRIES · A BIBLIOTECA ESTÁ COMO ERA",
+	"stopped_band_app": "O APP FECHOU EM {n} DE {total} SÉRIES · A BIBLIOTECA ESTÁ COMO ERA",
+	"stopped_again": "ABRIR DE NOVO →",
+	"pick_choose": "ESCOLHA O ARQUIVO",
+	"pick_choose_what": "ESCOLHA O ARQUIVO · UM ARQUIVO DE BIBLIOTECA OU UM BACKUP",
+	"pick_head": "Escolha um arquivo de biblioteca do tsundoku, ou o backup de um app do celular.",
+	"pick_head_short": "Um arquivo de biblioteca, ou o backup de um app.",
+	"pick_lede": "O tsundoku descobre qual é. Nada é gravado até você ver o que ele contém.",
+	"pick_drop": "Solte o arquivo aqui",
+	"pick_takes": "{file} · {backup} DO MIHON · ATÉ 1 GB",
+	"pick_go": "ESCOLHER UM ARQUIVO",
+	"pick_go_short": "ESCOLHER O ARQUIVO",
+	"pick_where_file": "Arquivo de biblioteca do tsundoku",
+	"pick_where_file_meta": "CONFIGURAÇÕES › 05 — BIBLIOTECA › SALVAR, NO OUTRO TSUNDOKU",
+	"pick_where_file_what": "A BIBLIOTECA INTEIRA",
+	"open_row_name": "Um arquivo de biblioteca, ou o backup de um app",
+	"open_row_go": "ESCOLHER UM ARQUIVO →",
+	"open_row_tv": "Pelo computador ou pelo celular",
+	"open_row_note": "DESCOBRE SOZINHO QUAL É · NADA É GRAVADO ATÉ VOCÊ VER O QUE ELE CONTÉM",
+	"start_file_name": "Um arquivo de biblioteca do tsundoku",
+	"start_file_meta_self": "DA EDIÇÃO WEB, DE UM CELULAR OU DE OUTRO COMPUTADOR · {file}",
+	"start_file_meta_web": "DE UM CELULAR, DE UM COMPUTADOR OU DE OUTRO NAVEGADOR · SÉRIES, LEITURA E ESTANTES",
+	"start_file_go": "ABRIR UM ARQUIVO →",
+	"start_file_body": "Já tem o tsundoku na edição web, em um celular ou em outro computador? Salve a biblioteca lá (CONFIGURAÇÕES › 05 — BIBLIOTECA › SALVAR) e abra o arquivo aqui.",
+	"start_file_or_backup": "OU O BACKUP DE UM APP DO CELULAR",
+	"start_file_or": "OU · UMA BIBLIOTECA QUE VOCÊ SALVOU",
+	"start_file_same": "TODOS OS BOTÕES ABREM A MESMA TELA, QUE DISTINGUE OS ARQUIVOS",
+	"local_file_label": "UMA BIBLIOTECA QUE VOCÊ SALVOU",
+	"local_file_name": "Abrir um arquivo de biblioteca",
+	"local_file_meta": "SALVO NO TSUNDOKU EM UM COMPUTADOR, NA WEB OU EM OUTRO CELULAR · TRAZ OS REPOSITÓRIOS, ENTÃO 01 E 02 PODEM SE MARCAR",
+	"local_file_go": "ABRIR →",
+	"start_meta_done_file": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Feito · arquivo de biblioteca · {n} série",
+				"countPlural=*": "Feito · arquivo de biblioteca · {n} séries"
+			}
+		}
+	],
+	"more_file_last": "ÚLTIMO: ARQUIVO DE BIBLIOTECA",
+	"open_left_unread": "OS REPOSITÓRIOS DO ARQUIVO AINDA NÃO FORAM LIDOS"
 }

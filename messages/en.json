@@ -2440,5 +2440,544 @@
 	"remind_stop": "STOP REMINDING",
 	"remind_again": "REMIND ME",
 	"keep_never_saved": "NEVER SAVED TO A FILE",
-	"keep_saved": "SAVED {when}"
+	"keep_saved": "SAVED {when}",
+	"open_title": "Open a file",
+	"open_bar": "OPEN A FILE",
+	"open_file_bar": "TSUNDOKU LIBRARY FILE",
+	"open_file_bar_short": "LIBRARY FILE",
+	"open_another": "CHOOSE ANOTHER",
+	"open_another_short": "ANOTHER",
+	"open_saved_self": "SAVED ON A COMPUTER, {name}, {when}",
+	"open_saved_web": "SAVED IN THE WEB EDITION, {when}",
+	"open_saved_local": "SAVED ON A PHONE, {name}, {when}",
+	"open_saved_local_plain": "SAVED ON A PHONE, {when}",
+	"open_holds": "WHAT IT HOLDS",
+	"open_nothing_yet": "NOTHING WRITTEN YET",
+	"open_head_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} series",
+				"countPlural=*": "{n} series"
+			}
+		}
+	],
+	"open_head_from": "{series}, from {places}.",
+	"open_head_none": "No series in it.",
+	"open_head_sources": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} source",
+				"countPlural=*": "{n} sources"
+			}
+		}
+	],
+	"open_head_folders": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "a folder",
+				"countPlural=*": "{n} folders"
+			}
+		}
+	],
+	"open_head_servers": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "a server",
+				"countPlural=*": "{n} servers"
+			}
+		}
+	],
+	"open_head_cloud": "cloud storage",
+	"open_head_computer": "a computer’s library folder",
+	"open_with_reading": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "WITH READING · {n} CHAPTER READ",
+				"countPlural=*": "WITH READING · {n} CHAPTERS READ"
+			}
+		}
+	],
+	"open_into_empty": "INTO AN EMPTY LIBRARY · IT COMES IN AS IT WAS SAVED",
+	"open_into_empty_meta": "SHELVES, RATINGS, FAV, THE READING LOG AND HIGHLIGHTS · ITS SETTINGS TOO",
+	"open_see_all": "SEE ALL {n} →",
+	"open_close": "CLOSE ↑",
+	"open_hidden_rule": "SERIES HIDDEN IN THE FILE COME IN HIDDEN",
+	"open_no_chapters": "NO CHAPTER FILES: A LIBRARY FILE NEVER HOLDS THEM",
+	"open_sources": "SOURCES IT NEEDS",
+	"open_sources_missing": "{n} OF {total} MISSING",
+	"open_sources_none": "NONE MISSING",
+	"open_sources_all": "EVERY SOURCE IN THE FILE IS INSTALLED HERE",
+	"open_found": "{n} FOUND IN YOUR REPOSITORIES",
+	"open_install_all": "INSTALL ALL",
+	"open_install": "INSTALL",
+	"open_installing": "INSTALLING…",
+	"open_install_failed": "IT DID NOT INSTALL",
+	"open_found_in": "FOUND IN {repo}",
+	"open_comes_with": "IN {repo}, A REPOSITORY THE FILE ADDS",
+	"open_found_nowhere": "NO REPOSITORY YOU'VE ADDED LISTS IT",
+	"open_source_skip": "SKIP: NO NEW CHAPTERS",
+	"open_source_after": "AFTER THE OPEN",
+	"open_source_note": "A SOURCE'S SERIES ALWAYS COME IN, READING KEPT",
+	"open_elsewhere": "FILES ON THE OTHER DEVICE",
+	"open_elsewhere_self": "These were read from files where the library was saved. Their records and reading come in now; each opens here once its files can be reached from this computer.",
+	"open_elsewhere_web": "These were read from files where the library was saved. Their records and reading come in now; each opens here once its files can be reached from this browser.",
+	"open_elsewhere_local": "These were read from files where the library was saved. Their records and reading come in now; each opens here once its files can be reached from this phone.",
+	"open_place_folder": "A folder: {name}",
+	"open_place_server": "A comics server: {name}",
+	"open_place_computer": "A computer’s library folder",
+	"open_folder_meta": "CHOSEN IN A BROWSER ON THE OTHER DEVICE",
+	"open_server_meta": "ITS ADDRESS COMES IN, NEVER ITS SIGN-IN",
+	"open_computer_meta": "HENTOID’S BOOKS AND EPUBS, READ FROM THE DISK THERE",
+	"open_cloud_meta": "THE FILE NAMES IT, NEVER ITS SIGN-IN",
+	"open_place_later_folder": "OPENS ONCE THE FOLDER IS OPENED HERE",
+	"open_place_later_library": "OPENS ONCE ITS FILES ARE IN THE LIBRARY FOLDER",
+	"open_place_later_server": "OPENS ONCE IT’S ADDED AND SIGNED IN",
+	"open_place_later_cloud": "OPENS ONCE IT’S SIGNED IN",
+	"open_place_now": "ADDED HERE ALREADY",
+	"open_place_not_yet": "NOT YET · NOTHING READ IS LOST",
+	"open_comes": "WHAT COMES WITH IT",
+	"open_comes_meta": "AS IT WAS SAVED",
+	"open_comes_shelves": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "SHELF",
+				"countPlural=*": "SHELVES"
+			}
+		}
+	],
+	"open_comes_ratings": "RATINGS · {n} FAV",
+	"open_comes_highlights": "HIGHLIGHTS · {n} WITH PICTURES",
+	"open_comes_highlights_plain": "HIGHLIGHTS",
+	"open_comes_repositories": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "REPOSITORY",
+				"countPlural=*": "REPOSITORIES"
+			}
+		}
+	],
+	"open_signed": "SIGNED IN AGAIN HERE",
+	"open_signed_tracker": "TRACKING · THE FILE NAMES IT, NEVER ITS SIGN-IN",
+	"open_signed_server": "A COMICS SERVER",
+	"open_signed_cloud": "CLOUD STORAGE",
+	"open_signed_listed": "ON THE RESULT’S LIST",
+	"open_not_yet_here": "NOT YET HERE",
+	"open_room": "ROOM",
+	"open_room_self": "About {size} on this computer",
+	"open_room_web": "About {size} in this browser",
+	"open_room_local": "About {size} on this phone",
+	"open_room_meta": "WHILE IT OPENS, WITH THE COPY FOR UNDO",
+	"open_room_free": "{size} FREE",
+	"open_sum_missing": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SOURCE MISSING",
+				"countPlural=*": "{n} SOURCES MISSING"
+			}
+		}
+	],
+	"open_sum_shelves": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SHELF",
+				"countPlural=*": "{n} SHELVES"
+			}
+		}
+	],
+	"open_sum_wait": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIES WAITS FOR ITS FILES",
+				"countPlural=*": "{n} SERIES WAIT FOR THEIR FILES"
+			}
+		}
+	],
+	"open_sum_undo": "IT CAN BE UNDONE",
+	"open_sum_running": "{what} IS RUNNING · THIS STARTS WHEN IT ENDS",
+	"open_cancel": "CANCEL",
+	"open_go": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "OPEN {n} SERIES →",
+				"countPlural=*": "OPEN {n} SERIES →"
+			}
+		}
+	],
+	"open_go_without": "OPEN WITHOUT PICTURES →",
+	"open_not_empty": "NOT INTO THIS LIBRARY YET",
+	"open_not_empty_meta": "A FILE OPENS ONLY INTO A LIBRARY NOTHING WAS EVER ADDED TO OR READ IN · NOTHING CHANGED",
+	"open_did_not_start": "IT DID NOT START · CHOOSE THE FILE AGAIN",
+	"open_search": "/ search the file",
+	"open_search_label": "Search the file",
+	"open_all": "ALL",
+	"open_row_read": "CH. {n} OF {total} READ",
+	"open_row_not_started": "NOT STARTED",
+	"open_rows_shown": "{n} OF {total} SHOWN HERE",
+	"open_rows_more": "{n} FURTHER ↓",
+	"open_stand_extension": "NEEDS AN EXTENSION",
+	"open_stand_files": "FILES ELSEWHERE",
+	"open_stand_not_yet": "NOT YET",
+	"open_locked": "LOCKED",
+	"open_locked_nothing": "NOTHING READ YET",
+	"open_locked_head": "This file is locked with a password.",
+	"open_locked_meta": "{size} · WHAT IT HOLDS SHOWS ONCE IT’S OPEN",
+	"open_locked_password": "PASSWORD",
+	"open_locked_wrong": "THAT PASSWORD DOESN’T OPEN IT · NOTHING CHANGED",
+	"open_locked_reset": "NOBODY CAN RESET IT, NOT EVEN TSUNDOKU",
+	"open_locked_go": "OPEN →",
+	"open_locked_reading": "READING IT…",
+	"open_opening": "OPENING",
+	"open_opening_head": "Opening the file into this library.",
+	"open_can_leave": "YOU CAN LEAVE THIS PAGE",
+	"open_keep_tab": "KEEP THIS TAB OPEN",
+	"open_keep_app": "KEEP THE APP OPEN",
+	"open_waiting": "WAITING ITS TURN",
+	"open_waiting_head": "{what} IS RUNNING · {pct}%",
+	"open_waiting_meta": "THIS OPENS WHEN IT ENDS",
+	"open_step_copy": "A COPY OF THIS LIBRARY, FOR UNDO",
+	"open_step_read": "READING THE FILE",
+	"open_step_write": "WRITING THE SERIES, WITH THEIR READING AND SHELVES",
+	"open_step_of": "{n} OF {total}",
+	"open_step_done": "DONE",
+	"open_closed_self": "It runs on the computer, so closing this tab or the phone doesn’t stop it. The library’s band follows it, and the IMPORT LOG keeps the result.",
+	"open_closed_web": "IF THIS TAB IS CLOSED, NOTHING CHANGES: THE OPEN STARTS AGAIN FROM THE FILE",
+	"open_closed_local": "IF THE APP IS CLOSED, NOTHING CHANGES: THE OPEN STARTS AGAIN FROM THE FILE",
+	"open_band": "OPENING · LIBRARY FILE",
+	"open_band_of": "{n} OF {total} SERIES",
+	"open_band_log": "LOG →",
+	"open_opened": "OPENED",
+	"open_opened_bar": "TSUNDOKU LIBRARY FILE · OPENED",
+	"open_opened_bar_short": "LIBRARY FILE · OPENED",
+	"open_opened_head": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} series opened into this library.",
+				"countPlural=*": "{n} series opened into this library."
+			}
+		}
+	],
+	"open_took_seconds": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SECOND",
+				"countPlural=*": "{n} SECONDS"
+			}
+		}
+	],
+	"open_took_minutes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} MINUTE",
+				"countPlural=*": "{n} MINUTES"
+			}
+		}
+	],
+	"open_stands_now": "READ NOW",
+	"open_stands_extension": "WAIT FOR AN EXTENSION",
+	"open_stands_files": "WAIT FOR THEIR FILES",
+	"open_kept": "THE LIBRARY AS IT WAS AT {when} IS KEPT",
+	"open_kept_meta": "UNDO PUTS IT BACK · UNTIL THE NEXT OPEN, OR {when} · ALSO IN THE IMPORT LOG",
+	"open_undo_until": "UNDO UNTIL THE NEXT OPEN, OR {when}",
+	"open_undo": "UNDO THIS OPEN…",
+	"open_left": "LEFT TO DO HERE",
+	"open_left_done": "{n} OF {total} DONE",
+	"open_left_note": "THIS LIST STAYS IN THE IMPORT LOG’S ENTRY · EACH ROW TICKS ITSELF WHEN IT’S DONE, WHEREVER IT WAS DONE",
+	"open_left_repositories": "Repositories: {names}",
+	"open_left_repositories_meta": "ADDED WITH THE FILE",
+	"open_left_repositories_gone": "ONE WAS REMOVED SINCE",
+	"open_left_settings": "Settings",
+	"open_left_settings_meta": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} TAKEN FROM THE FILE",
+				"countPlural=*": "{n} TAKEN FROM THE FILE"
+			}
+		}
+	],
+	"open_left_extensions": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Install an extension",
+				"countPlural=*": "Install {n} extensions"
+			}
+		}
+	],
+	"open_left_extensions_done": "The sources’ extensions",
+	"open_left_extensions_meta": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIES GETS NO NEW CHAPTERS UNTIL THEN",
+				"countPlural=*": "{n} SERIES GET NO NEW CHAPTERS UNTIL THEN"
+			}
+		}
+	],
+	"open_left_extensions_go": "EXTENSIONS →",
+	"open_left_repository_go": "ADD A REPOSITORY →",
+	"open_left_tracker": "Sign in to {name}",
+	"open_left_tracker_meta": "TRACKING · A FILE NEVER HOLDS A SIGN-IN",
+	"open_left_tracker_go": "SETTINGS › TRACKING →",
+	"open_left_server": "Add the server {name}",
+	"open_left_server_meta": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIES WAITS FOR IT · ITS ADDRESS IS FILLED IN",
+				"countPlural=*": "{n} SERIES WAIT FOR IT · ITS ADDRESS IS FILLED IN"
+			}
+		}
+	],
+	"open_left_server_go": "ADD THE SERVER →",
+	"open_left_folder": "Open the folder {name}",
+	"open_left_folder_meta": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIES FROM IT · ONE OF THE SAME NAME",
+				"countPlural=*": "{n} SERIES FROM IT · ONE OF THE SAME NAME"
+			}
+		}
+	],
+	"open_left_folder_go": "OPEN A FOLDER →",
+	"open_left_computer_self": "Put the books in the library folder",
+	"open_left_computer_self_meta": [
+		{
+			"declarations": ["input count", "input n", "input path", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIES · EPUBS IN {path}, HENTOID’S IN ITS H FOLDER · THEN RESCAN",
+				"countPlural=*": "{n} SERIES · EPUBS IN {path}, HENTOID’S IN ITS H FOLDER · THEN RESCAN"
+			}
+		}
+	],
+	"open_left_computer_web": "Open the folder the books are in",
+	"open_left_computer_web_meta": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIES READ FROM A COMPUTER’S DISK",
+				"countPlural=*": "{n} SERIES READ FROM A COMPUTER’S DISK"
+			}
+		}
+	],
+	"open_left_cloud": "Sign in to {name}",
+	"open_left_cloud_meta": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIES FROM IT",
+				"countPlural=*": "{n} SERIES FROM IT"
+			}
+		}
+	],
+	"open_left_cloud_go": "SETTINGS →",
+	"open_notyet": "NOT YET HERE",
+	"open_notyet_folder": [
+		{
+			"declarations": ["input count", "input n", "input name", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} series from the folder {name}",
+				"countPlural=*": "{n} series from the folder {name}"
+			}
+		}
+	],
+	"open_notyet_computer": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} series from a computer’s disk",
+				"countPlural=*": "{n} series from a computer’s disk"
+			}
+		}
+	],
+	"open_notyet_cloud": [
+		{
+			"declarations": ["input count", "input n", "input name", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} series from {name}",
+				"countPlural=*": "{n} series from {name}"
+			}
+		}
+	],
+	"open_notyet_tracker": "{name}, for tracking",
+	"open_notyet_folder_self": "A COMPUTER READS NO PLAIN FOLDER OF COMICS YET · THEIR READING AND RATINGS ARE HERE",
+	"open_notyet_files_local": "THIS PHONE OPENS NO FOLDER YET · THEIR READING AND RATINGS ARE HERE",
+	"open_notyet_computer_local": "A PAIRED COMPUTER OPENS THEM IN ITS OWN LIBRARY · THEIR READING AND RATINGS ARE HERE",
+	"open_notyet_cloud_self": "CLOUD STORAGE ISN’T READ ON A COMPUTER YET · THEIR READING AND RATINGS ARE HERE",
+	"open_notyet_cloud_web": "THIS BUILD CAN’T SIGN IN TO IT · THEIR READING AND RATINGS ARE HERE",
+	"open_notyet_cloud_local": "CLOUD STORAGE ISN’T READ ON A PHONE YET · THEIR READING AND RATINGS ARE HERE",
+	"open_notyet_tracker_meta": "THIS TSUNDOKU ISN’T SET UP TO SIGN IN TO IT",
+	"open_notyet_lost": "NOTHING READ IS LOST",
+	"open_downloads": "DOWNLOADS AREN’T IN A LIBRARY FILE",
+	"open_downloads_body": "Every chapter came in listed, not downloaded. DOWNLOAD fetches it from its source again.",
+	"open_library_go": "OPEN THE LIBRARY →",
+	"open_undone_bar": "LIBRARY FILE · UNDONE",
+	"open_undone": "UNDONE",
+	"open_undone_head": "This library is as it was at {when}.",
+	"open_undone_meta": "UNDONE AT {when} · IT CAN’T BE UNDONE TWICE",
+	"open_undone_log": "UNDONE AT {when}",
+	"open_undone_log_meta": "OPENED {when} · THE LIBRARY IS AS IT WAS THEN",
+	"undo_title": "UNDO THIS OPEN",
+	"undo_head": "Put this library back as it was at {when}?",
+	"undo_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "THE {n} SERIES THAT CAME IN GOES",
+				"countPlural=*": "THE {n} SERIES THAT CAME IN GO"
+			}
+		}
+	],
+	"undo_series_none": "WHAT CAME IN GOES",
+	"undo_shelves": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "SO DOES THE SHELF THE FILE MADE",
+				"countPlural=*": "SO DO THE {n} SHELVES THE FILE MADE"
+			}
+		}
+	],
+	"undo_read": [
+		{
+			"declarations": ["input count", "input n", "input when", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CHAPTER READ SINCE {when} · IT GOES TOO",
+				"countPlural=*": "{n} CHAPTERS READ SINCE {when} · THEY GO TOO"
+			}
+		}
+	],
+	"undo_added": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIES ADDED SINCE · IT GOES TOO",
+				"countPlural=*": "{n} SERIES ADDED SINCE · THEY GO TOO"
+			}
+		}
+	],
+	"undo_rest": "SO DOES ANYTHING ELSE CHANGED IN THE LIBRARY SINCE: RATINGS, SHELVES, HIGHLIGHTS",
+	"undo_stays": "EXTENSIONS INSTALLED AND SIGN-INS MADE SINCE STAY",
+	"undo_confirm": "UNDO THIS OPEN",
+	"undo_undoing": "UNDOING…",
+	"undo_gone": "IT CAN’T BE UNDONE ANY MORE · NOTHING CHANGED",
+	"undo_failed": "IT WAS NOT UNDONE · NOTHING CHANGED",
+	"refused_neither": "NOT A LIBRARY FILE OR A BACKUP TSUNDOKU READS",
+	"refused_nothing": "NOTHING CHANGED",
+	"refused_neither_do": "IT READS A {file} FILE SAVED BY TSUNDOKU, AND MIHON’S {backup}",
+	"refused_cut": "THE FILE DIDN’T ARRIVE WHOLE",
+	"refused_cut_what": "{size} ARRIVED · CUT OFF IN THE COPY",
+	"refused_cut_do": "COPY IT AGAIN FROM WHERE IT WAS SAVED, THEN CHOOSE IT AGAIN",
+	"refused_damaged": "THE FILE IS DAMAGED",
+	"refused_damaged_what": "PART OF IT ISN’T WHAT WAS SAVED",
+	"refused_newer": "SAVED BY A NEWER TSUNDOKU",
+	"refused_newer_what": "SAVED BY {theirs} · THIS ONE IS {ours}",
+	"refused_newer_plain": "THIS ONE IS {ours}",
+	"refused_newer_do": "UPDATE THIS TSUNDOKU, THEN OPEN THE FILE AGAIN",
+	"refused_newer_do_web": "RELOAD THIS PAGE TO UPDATE IT, THEN OPEN THE FILE AGAIN",
+	"refused_newer_do_local": "UPDATE THE APP, THEN OPEN THE FILE AGAIN",
+	"refused_newer_how": "HOW TO UPDATE →",
+	"refused_large": "MORE THAN TSUNDOKU OPENS",
+	"refused_large_what": "NO LIBRARY IT SAVES IS THIS BIG",
+	"refused_gone": "THE FILE ISN’T HERE ANY MORE",
+	"refused_gone_do": "CHOOSE IT AGAIN",
+	"refused_room": "NO ROOM FOR IT HERE",
+	"refused_room_phone": "NO ROOM ON THIS PHONE",
+	"refused_room_what": "THE LIBRARY AND ITS UNDO COPY NEED {need} · {free} FREE",
+	"refused_room_ran_out": "IT RAN OUT WHILE IT OPENED",
+	"refused_room_do": "FREE SOME ROOM, THEN OPEN IT AGAIN",
+	"refused_room_do_without": "FREE SOME ROOM, OR OPEN IT WITHOUT THE HIGHLIGHTS’ PICTURES AND CLIPS: {size}",
+	"stopped_head": "THE OPEN STOPPED",
+	"stopped_title": "This library is as it was before it.",
+	"stopped_at": "IT STOPPED AT {n} OF {total} SERIES",
+	"stopped_changed": "THE FILE COULDN’T BE READ TO ITS END",
+	"stopped_error": "SOMETHING WENT WRONG HERE",
+	"stopped_band": "THE LAST OPEN DIDN’T FINISH · NOTHING CHANGED",
+	"stopped_band_tab": "THE TAB CLOSED AT {n} OF {total} SERIES · THE LIBRARY IS AS IT WAS BEFORE IT",
+	"stopped_band_app": "THE APP CLOSED AT {n} OF {total} SERIES · THE LIBRARY IS AS IT WAS BEFORE IT",
+	"stopped_again": "OPEN IT AGAIN →",
+	"pick_choose": "CHOOSE THE FILE",
+	"pick_choose_what": "CHOOSE THE FILE · A LIBRARY FILE OR A BACKUP",
+	"pick_head": "Choose a tsundoku library file, or a phone app’s backup.",
+	"pick_head_short": "A library file, or a phone app’s backup.",
+	"pick_lede": "tsundoku tells which it is. Nothing is written until you’ve seen what it holds.",
+	"pick_drop": "Drop the file here",
+	"pick_takes": "{file} · MIHON’S {backup} · UP TO 1 GB",
+	"pick_go": "CHOOSE A FILE",
+	"pick_go_short": "CHOOSE THE FILE",
+	"pick_where_file": "tsundoku library file",
+	"pick_where_file_meta": "SETTINGS › 05 — LIBRARY › SAVE, IN THE OTHER TSUNDOKU",
+	"pick_where_file_what": "THE WHOLE LIBRARY",
+	"open_row_name": "A library file, or a phone app’s backup",
+	"open_row_go": "CHOOSE A FILE →",
+	"open_row_tv": "From the computer or a phone",
+	"open_row_note": "TELLS WHICH IT IS BY ITSELF · NOTHING IS WRITTEN UNTIL YOU’VE SEEN WHAT IT HOLDS",
+	"start_file_name": "A tsundoku library file",
+	"start_file_meta_self": "FROM THE WEB EDITION, A PHONE OR ANOTHER COMPUTER · {file}",
+	"start_file_meta_web": "FROM A PHONE, A COMPUTER OR ANOTHER BROWSER · ITS SERIES, READING AND SHELVES",
+	"start_file_go": "OPEN A FILE →",
+	"start_file_body": "Already have tsundoku in the web edition, on a phone, or on another computer? Save the library there (SETTINGS › 05 — LIBRARY › SAVE), then open the file here.",
+	"start_file_or_backup": "OR A PHONE APP’S BACKUP",
+	"start_file_or": "OR · A LIBRARY YOU SAVED",
+	"start_file_same": "EVERY BUTTON OPENS THE SAME PICK SCREEN, WHICH TELLS THE FILES APART",
+	"local_file_label": "A LIBRARY YOU SAVED",
+	"local_file_name": "Open a library file",
+	"local_file_meta": "SAVED IN TSUNDOKU ON A COMPUTER, THE WEB OR ANOTHER PHONE · BRINGS ITS REPOSITORIES, SO 01 AND 02 CAN TICK TOO",
+	"local_file_go": "OPEN →",
+	"start_meta_done_file": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "DONE · LIBRARY FILE · {n} SERIES",
+				"countPlural=*": "DONE · LIBRARY FILE · {n} SERIES"
+			}
+		}
+	],
+	"more_file_last": "LAST: LIBRARY FILE",
+	"open_left_unread": "THE FILE’S REPOSITORIES HAVEN’T BEEN READ YET"
 }

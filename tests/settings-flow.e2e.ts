@@ -254,13 +254,13 @@ test('DEVICES lists this one once it has checked in, kept on the workstation', a
 	await expect(devices.locator('.row.device .scope').first()).toHaveText('KEPT ON THE WORKSTATION');
 });
 
-test('05 — LIBRARY: IMPORT A BACKUP, for a later import', async ({ page }) => {
+test('05 — LIBRARY: OPEN A FILE, for a library file or a backup', async ({ page }) => {
 	await page.goto('/settings');
-	const r = row(page, 'IMPORT A BACKUP');
+	const r = row(page, 'OPEN A FILE');
 	// The shared seed has never imported a backup.
 	await expect(r).toContainText('NO IMPORT YET');
 	await expect(r).toContainText(
-		'A SECOND BACKUP OF THE SAME APP ADDS AND UPDATES · NOTHING IS REMOVED'
+		'TELLS WHICH IT IS BY ITSELF · NOTHING IS WRITTEN UNTIL YOU’VE SEEN WHAT IT HOLDS'
 	);
 	await r.getByRole('link', { name: 'CHOOSE A FILE →' }).click();
 	await expect(page).toHaveURL(/\/import$/);
