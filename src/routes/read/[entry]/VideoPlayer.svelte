@@ -3560,7 +3560,11 @@
 				{#if phase === 'noServer'}
 					<div class="prose">
 						{#if keepQuality}
-							NEVER LOWER is on, so it waits at {keptName} rather than drop to what the source offers.
+							<!-- The reasons, where hosts said, in the same words as the other
+							     branch: doc/ANIME.md promises the panel counts them. -->
+							NEVER LOWER is on, so it waits at {keptName} rather than drop to what the source offers.{whyNone
+								? ` None of its servers sent video: ${whyNone}.`
+								: ''}
 							CHOOSE picks one of its servers or a lower quality by hand; TRY AGAIN asks the source for
 							its list afresh.
 						{:else}

@@ -926,7 +926,10 @@ WORKSTATION`. **In incognito** the look applies and a change lasts until
   `src/lib/library/player.ts`): HOST REFUSED, HOST OVER LIMIT or NOT A VIDEO
   under STOPPED AT on the server's row of that notice, after its STOPPED on the
   sheet's SERVER row, where it stays, and counted in NO SERVER's prose ("none
-  of them sent video: 2 were refused by their hosts …"). The move never waits
+  of them sent video: 2 were refused by their hosts …"), with NEVER LOWER on
+  too ("None of its servers sent video: …" in NOTHING KEEPS THE QUALITY's).
+  A fresh list starts the count over, so a fresh list NEVER LOWER refuses
+  ends on that panel with no reasons: nothing has failed since it came. The move never waits
   for the reason: it fills the row in when it comes. **The notice is up for 4 s,
   and for as long as its CHOOSE has focus**, when it says PLAYING once the next
   server does; BACK or moving on puts it away. On a TV with
