@@ -50,10 +50,22 @@
 	let adding = $state(false);
 	let newShelf = $state('');
 
+	/**
+	 * A read that fails closes the sheet, a thrown one (offline) as well as a
+	 * refused one: `onclose` clears the page's id, so the next hold on the same
+	 * series is a new id and asks again. Left set, it asked nothing and said
+	 * nothing, and on a TV a held OK on a cached offline CONTINUE row opened
+	 * nothing for good.
+	 */
 	async function load(target: number) {
-		const res = await fetch(`/api/series/${target}`);
-		detail = res.ok ? await res.json() : null;
-		if (!res.ok) onclose();
+		try {
+			const res = await fetch(`/api/series/${target}`);
+			detail = res.ok ? await res.json() : null;
+			if (!res.ok) onclose();
+		} catch {
+			detail = null;
+			onclose();
+		}
 	}
 
 	$effect(() => {
