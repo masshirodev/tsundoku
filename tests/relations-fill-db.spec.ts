@@ -389,12 +389,13 @@ describe('the fill, past every limit', () => {
 		}
 		for (const id of [...liveAnime, ...liveComics])
 			expect(graphOf(id), `series ${id}`).not.toBeNull();
-		// A dead anime keeps no graph and stays due; a dead comic's row records
-		// it as answered by nothing, which waits the seven days.
-		for (const id of deadAnime) {
-			expect(row(id)?.graph, `series ${id}`).toBeNull();
-			expect(row(id)?.tried_at).toBeGreaterThan(NOW);
-		}
+		// A dead link's row records it as answered by nothing, an anime's as a
+		// comic's, which waits the seven days.
+		deadAnime.forEach((id, i) => {
+			expect(graphOf(id), `series ${id}`).toEqual({ nodes: {}, unanswered: [900_001 + i] });
+			expect(row(id)?.fetched_at).toBeGreaterThan(NOW);
+			expect(row(id)?.tried_at).toBe(row(id)?.fetched_at);
+		});
 		deadComics.forEach((id, i) => {
 			expect(graphOf(id), `series ${id}`).toEqual({ nodes: {}, unanswered: [900_101 + i] });
 			expect(row(id)?.fetched_at).toBeGreaterThan(NOW);
@@ -404,22 +405,23 @@ describe('the fill, past every limit', () => {
 		expect(Math.max(...perPass)).toBeLessThanOrEqual(10 * (14 + 1) + 11);
 		// The steady state: the cache full, the dead ones waiting, nothing asked.
 		const after = NOW + 9 * TICK;
-		expect(rel.relationsStale(deadAnime[0], after)).toBe(true);
+		expect(rel.relationsStale(deadAnime[0], after)).toBe(false);
 		heard();
 		await expect(cat.fillRelations({ now: after })).resolves.toMatchObject({
 			refreshed: 0,
 			failed: 0
 		});
 		expect(requests).toBe(0);
-		// A day on, only the dead anime are asked again: the dead comics wait.
+		// A day on, nothing is asked: the fill's day is for a failed ask, and a
+		// dead link is not one.
 		heard();
 		await cat.fillRelations({ now: NOW + rel.RELATIONS_RETRY_MS + 9 * TICK });
-		expect(new Set(asked)).toEqual(new Set([900_001, 900_002]));
+		expect(requests).toBe(0);
 		for (const id of liveAnime) expect(row(id)?.fetched_at).toBeLessThan(NOW + 9 * TICK);
-		// Seven days on, the dead comics are asked again: the oldest asks, first.
+		// Seven days on, the dead ones are asked again: the oldest asks, first.
 		heard();
 		await cat.fillRelations({ now: NOW + rel.RELATIONS_STALE_MS + 9 * TICK });
-		expect(asked).toEqual(expect.arrayContaining([900_101, 900_102, 900_103]));
+		expect(asked).toEqual(expect.arrayContaining([900_001, 900_002, 900_101, 900_102, 900_103]));
 	}, 60_000);
 
 	it('keeps asking a series with a good graph each seven days, and a failed refresh keeps the graph', async () => {
@@ -435,7 +437,12 @@ describe('the fill, past every limit', () => {
 		expect(requests).toBe(0);
 		await cat.fillRelations({ now: later });
 		expect(row(show)!.fetched_at).toBe(later);
-		WORLD.clear();
+		// The entry now names a prequel AniList answers nothing for: the walk
+		// stands on it and fails. A dead link's own entry is recorded instead
+		// (other-forms-db), which is not a failure to retry.
+		world(100_000, 'ANIME', 'TV', [
+			{ relationType: 'PREQUEL', node: node(100_005, 'ANIME', 'TV', 1999) }
+		]);
 		const failing = later + rel.RELATIONS_STALE_MS;
 		await cat.fillRelations({ now: failing });
 		expect(row(show)).toMatchObject({ fetched_at: later, tried_at: failing });
@@ -872,12 +879,13 @@ describe('a series deleted during its own ask', () => {
 		expect(c.error).not.toHaveBeenCalled();
 	});
 
-	it('still stamps a series that is there, when its walk comes back with nothing', async () => {
+	it('still writes for a series that is there, when its walk comes back with nothing', async () => {
 		fresh();
 		const show = anime('Still Here', 800_000);
 		const c = quietly();
 		await expect(cat.fillRelations({ now: NOW })).resolves.toMatchObject({ failed: 1 });
-		expect(row(show)).toMatchObject({ graph: null, tried_at: NOW });
+		expect(row(show)).toMatchObject({ fetched_at: NOW, tried_at: NOW });
+		expect(graphOf(show)).toEqual({ nodes: {}, unanswered: [800_000] });
 		expect(c.error).not.toHaveBeenCalled();
 	});
 });
@@ -939,7 +947,7 @@ describe('two passes at once', () => {
 		rel.clearLinkPass();
 	});
 
-	it('races stamps safely: a failure beside a stored graph keeps the graph', async () => {
+	it('races safely: a dead answer beside a stored graph keeps the graph', async () => {
 		fresh();
 		chain(100_000);
 		const show = anime('Racing Show', 100_000);
@@ -962,11 +970,10 @@ describe('two passes at once', () => {
 		const stored = row(show)!;
 		release();
 		await failing;
-		expect(row(show)).toMatchObject({
-			graph: stored.graph,
-			fetched_at: stored.fetched_at,
-			tried_at: NOW
-		});
+		// The dead answer is recorded on the graph the other pass stored, not
+		// on what this one read before it asked.
+		expect(graphOf(show)).toEqual({ ...JSON.parse(stored.graph!), unanswered: [100_000] });
+		expect(row(show)).toMatchObject({ fetched_at: NOW, tried_at: NOW });
 	});
 });
 

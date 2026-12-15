@@ -475,10 +475,25 @@ does not cost the series its graph. AniList answers a request holding one
 such id with HTTP 404 and **every** alias null, the good ones too, in any
 order (measured; the answer is quoted in `tests/other-forms-db.spec.ts`), so
 a request of several that answers nothing is asked again one entry at a
-time, `first` and `last` first. That costs the series one request per entry,
-once, on the pass that meets it. The graph is stored from what answered and
-names the rest in `unanswered`; a `first`, a `last` or an entry the walk has
-to stand on still fail the walk and leave the old graph. **`unanswered` ends
+time, `first` and `last` first, whether or not there is a middle season (so
+of two seasons, the dead one is told from the living one by AniList's own
+answer, never guessed from the void). That costs the series one request per
+entry, once, on the pass that meets it. The graph is stored from what
+answered and names the rest in `unanswered`. An entry the walk has to stand
+on, met in a later round, still fails the walk and leaves the old graph.
+
+**A dead `first` or `last`** fails the walk too, since no walk starts
+without them, but it is recorded, as a dead comic is below: the series' own
+graph is kept as it is (the seasons and OTHER FORMS still draw from it), the
+dead id is added to its `unanswered`, and `fetched_at` moves. A series that
+had no graph gets `{ "nodes": {}, "unanswered": [<its id>] }`. Only ids
+AniList answered with nothing are recorded: when the asking alone stops at a
+dead `first`, the `last` and middle seasons it never asked are left out. So
+the series waits the seven days instead of being asked at every pass of
+`refreshLinks` and every day by the fill; `relationsStale` reads the record
+before it asks what the graph lacks, since no walk can start from a dead
+end. The record is not written when the links moved while AniList answered.
+**`unanswered` ends
 two ways:** a relink of that season (the new id is not on the record, so the
 very next pass asks for it) and the ordinary seven days (the refresh asks
 every entry again and rewrites the record, so a season answering again is
@@ -487,7 +502,7 @@ never asked at all. The comics' request of ten is re-asked one at a time the
 same way, so one dead link doesn't cost the other nine theirs. A comic whose
 entry AniList answered nothing for is recorded: its link's id goes into
 `unanswered`, with `fetched_at`, so it waits the seven days as an anime's dead
-middle season does, and a relink is another id, which the record does not
+season does, and a relink is another id, which the record does not
 name, so it is asked at the next pass. A row that holds no graph becomes
 `{ "nodes": {}, "unanswered": [<its id>] }` and draws no OTHER FORMS
 meanwhile; a graph the row already holds, from while the entry lived, is
@@ -500,16 +515,17 @@ so no comic waits a week on an outage.
 **The table** is `series_relations` (migration 73), one row a series, gone
 with the series (`ON DELETE CASCADE`):
 
-| Column       | What it is                                                                                                                                                     |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `series_id`  | The series. Primary key.                                                                                                                                       |
-| `graph`      | JSON `RelGraph` (`src/lib/library/seasons-around.ts`); NULL until a walk first succeeds, or (a comic) until AniList first answers its link, even with nothing. |
-| `fetched_at` | When `graph` was last written; NULL exactly when `graph` is (a CHECK).                                                                                         |
-| `tried_at`   | When the pass last asked, which a failed ask moves without touching `graph`.                                                                                   |
+| Column       | What it is                                                                                                                                                                                  |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `series_id`  | The series. Primary key.                                                                                                                                                                    |
+| `graph`      | JSON `RelGraph` (`src/lib/library/seasons-around.ts`); NULL until a walk first succeeds, or until AniList first answers a comic's link, or an anime's `first` or `last`, even with nothing. |
+| `fetched_at` | When `graph` was last written; NULL exactly when `graph` is (a CHECK).                                                                                                                      |
+| `tried_at`   | When the pass last asked, which a failed ask moves without touching `graph`.                                                                                                                |
 
 `RelGraph` is `{ nodes: { "<anilist id>": RelNode }, unanswered?: number[] }`
-(`unanswered` above, absent when empty; a dead comic's row is its own id in
-`unanswered`, with `nodes` empty unless it kept a graph from before), and a
+(`unanswered` above, absent when empty; a dead comic's row, or an anime's
+whose `first` or `last` is dead, names that id in `unanswered`, with `nodes`
+empty unless it kept a graph from before), and a
 `RelNode` is
 what an edge's `node` answers: `id`, `type` (`ANIME`), `format`, `status`,
 `episodes`, `year` (`startDate.year`), `title { english romaji native }`, and
@@ -567,10 +583,12 @@ the ones never asked first, then the longest since asked. An anime is due
 when it has no graph, its graph can't answer for its links, or the graph is
 7 days old (`RELATIONS_STALE_MS`). A walk asks several entries to a request
 (aliases, `Media(id: $iN, type: ANIME)`), one request a step. **A failed walk
-keeps the graph the series had**: an error, an entry AniList answers nothing
-for, a walk past its rounds, or links that moved while AniList answered (the
-graph is checked against the links again before it is stored) moves only
-`tried_at`. `Unreachable` stops the pass, as it does for links. A graph
+keeps the graph the series had**: an error, an entry of a later round
+AniList answers nothing for, a walk past its rounds, or links that moved
+while AniList answered (the graph is checked against the links again before
+it is stored) moves only `tried_at`. A dead `first` or `last` keeps the
+graph as well, and records the id beside it with `fetched_at` (above), so it
+is not due again for seven days. `Unreachable` stops the pass, as it does for links. A graph
 whose series has no linked season any more (UNLINK) is dropped by the next
 pass.
 
@@ -635,7 +653,7 @@ pass is still running.
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **AniList unreachable or down**               | Down means the network failed, three 429s, any 5xx, a 403, or a body that isn't JSON (`Unreachable`, `AnilistDown`). The pass stops and nothing is stamped, so it costs no series its turn: when AniList answers, the next tick gets graphs. One line the first time, none after until a pass gets through, no faster retry. A 400, or a 200 with an `errors` array, is about the request, so it still counts against the series. A 403 was never seen; it is here because a token-less request for public ids has nothing to forbid. |
 | **A 429**                                     | The pass waits as long as it says (`post`), up to three tries; then it counts as unreachable. A tick during the wait does nothing.                                                                                                                                                                                                                                                                                                                                                                                                    |
-| **A series AniList can't answer**             | An anime: `tried_at` moves and it waits a day (`RELATIONS_RETRY_MS`) instead of being asked every ten minutes for good, and takes no turn from the rest. A comic AniList answers nothing for is recorded as such and waits seven days (`RELATIONS_STALE_MS`), from `refreshLinks` too; one whose ask threw waits the day. A link made since the failed ask ends the wait at once. A pass of `refreshLinks` ignores the day's wait.                                                                                                    |
+| **A series AniList can't answer**             | An anime whose walk failed: `tried_at` moves and it waits a day (`RELATIONS_RETRY_MS`) instead of being asked every ten minutes, and takes no turn from the rest. A comic, or an anime's `first` or `last`, AniList answers nothing for is recorded as such and waits seven days (`RELATIONS_STALE_MS`), from `refreshLinks` too; one whose ask threw waits the day. A link made since the failed ask ends the wait at once. A pass of `refreshLinks` ignores the day's wait.                                                         |
 | **`TSUNDOKU_ANILIST=off`** (every e2e server) | No timer at all: no request, no line, and no write.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | **`TSUNDOKU_ANILIST_URL`** (a stand-in)       | No timer unless `TSUNDOKU_RELATIONS_FILL_MS` asks for one; that value is honoured nowhere else, and an installer drops the stand-in's address, so a real install keeps ten minutes.                                                                                                                                                                                                                                                                                                                                                   |
 | **A link pass, in any process**               | `refreshLinks` (an import, `yarn run links`, `yarn run covers`) writes `settings.link_pass_until` as it runs (15 minutes, renewed; it ends by itself if the pass dies) and clears it after. A tick finding it stands aside, and a fill already running gives way at its next series. The 2.1 s queue is per process, so this is what keeps two processes from spending the limit twice.                                                                                                                                               |
