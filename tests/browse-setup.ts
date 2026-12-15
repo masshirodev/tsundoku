@@ -169,6 +169,55 @@ const manga = (sourceId: string, page: number, i: number, title?: string) => ({
 	thumbnail_url: null
 });
 
+/**
+ * An answer the fake engine gives as an error, as the engine does when an
+ * extension throws: 500 with `{"error": "<its words>"}`
+ * (doc/EXTENSION-ENGINE.md, "Errors"), which `failureFrom` reads.
+ */
+class Thrown {
+	constructor(readonly message: string) {}
+}
+
+/**
+ * Two more shows of the anime source, reached only by their preview's
+ * address (tests/browse-anime.e2e.ts), never listed or found, so no case that
+ * browses the source meets them. Each has its own episode addresses.
+ *
+ * The pack is one listing for three seasons, its episodes named the way such a
+ * site names them and numbered within their season, out of order: two
+ * episodes share each number, and only the season in the name tells them apart.
+ * `/show/pack/<n>` is another copy of it, its own title and addresses, so a
+ * case repeated adds a new one rather than meeting the last one's ADD.
+ *
+ * The zip show's site has its episodes only as a season's archive, so its
+ * extension throws when asked for one episode's videos.
+ */
+function packedShow(url: string): { title: string; episodes: unknown[] } | null {
+	const pack = /^\/show\/pack(?:\/(\d+))?$/.exec(url);
+	if (pack) {
+		const n = pack[1] ? `-${pack[1]}` : '';
+		return {
+			title: `Moonlit Pack${pack[1] ? ` ${pack[1]}` : ''} (Season 1-3)`,
+			episodes: [
+				{ url: `/ep/pack${n}-s2e20`, name: 'Season 2 Ep 20', episode_number: 20 },
+				{ url: `/ep/pack${n}-s3e20`, name: 'Season 3 Ep 20', episode_number: 20 },
+				{ url: `/ep/pack${n}-s1e16`, name: 'Season 1 Ep 16', episode_number: 16 },
+				{ url: `/ep/pack${n}-s3e16`, name: 'Season 3 Ep 16', episode_number: 16 }
+			]
+		};
+	}
+	if (url === '/show/zip')
+		return {
+			title: 'Moonlit Zip',
+			episodes: [
+				{ url: '/ep/zip-s1e2', name: 'Season 1 Ep 2', episode_number: 2 },
+				{ url: '/ep/zip-s1e1', name: 'Season 1 Ep 1', episode_number: 1 }
+			]
+		};
+	return null;
+}
+const ZIP_ONLY = 'Only Zip Pack Available';
+
 function answer(b: EngineCall): unknown {
 	const page = b.page ?? 1;
 	const animeData = (b as { animeData?: { url: string } }).animeData;
@@ -204,7 +253,9 @@ function answer(b: EngineCall): unknown {
 		case 'getDetailsAnime':
 			return {
 				url: animeData?.url ?? '/show/kori',
-				title: animeData?.url === '/show/yuki' ? 'Yuki no Tabibito' : 'Kōri no Shiro no Majo',
+				title:
+					packedShow(animeData?.url ?? '')?.title ??
+					(animeData?.url === '/show/yuki' ? 'Yuki no Tabibito' : 'Kōri no Shiro no Majo'),
 				description: 'A witch, and a castle of ice.',
 				genre: 'Fantasy',
 				status: 2
@@ -213,6 +264,8 @@ function answer(b: EngineCall): unknown {
 		// (tests/fixtures/video), through the engine's own /video/ proxy.
 		case 'getVideoList':
 			if (noVideo) return [];
+			if ((b as { episodeData?: { url: string } }).episodeData?.url.startsWith('/ep/zip-'))
+				return new Thrown(ZIP_ONLY);
 			return [
 				...(refusing
 					? [
@@ -232,6 +285,8 @@ function answer(b: EngineCall): unknown {
 				}
 			].slice(0, refusing?.clip === false ? 2 : undefined);
 		case 'getEpisodeList': {
+			const packed = packedShow(animeData?.url ?? '');
+			if (packed) return packed.episodes;
 			// Each show's episodes are its own: the writer folds a series onto whichever
 			// already holds its episodes' addresses, as a real source's never collide.
 			const at = animeData?.url === '/show/yuki' ? '/ep/yuki-' : '/ep/';
@@ -549,6 +604,7 @@ function startEngine(): Promise<Server> {
 				}, ms);
 				return;
 			}
+			if (a instanceof Thrown) return json(500, { error: a.message });
 			return a === null ? json(404, { error: 'unknown' }) : json(200, a);
 		});
 	});

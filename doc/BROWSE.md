@@ -376,6 +376,36 @@ The preview of a series already in the library redirects to the series (the
 load in `src/routes/downloads/source/[id]/+page.server.ts`), so a shared
 preview link opens the series.
 
+### A pack of seasons, and an episode only in a season's zip
+
+**A pack of seasons is one listing holding every season's episodes**, such as
+"Moonlit Pack (Season 1-3)". The range in its title makes it no one season
+(`seasonOfTitle`, `src/lib/import/anime-plan.ts`), so each episode's season
+comes from its own name ("Season 2 Ep 20"), and two episodes that share a
+number in different seasons stay two rows: S2 · Ep. 20 and S3 · Ep. 20 in the
+preview, and four entries in three seasons once added. `tests/browse-anime.e2e.ts`
+pins it against the fake engine's pack (`tests/browse-setup.ts`), listed out of
+order and numbered within each season. The case adds a new copy of the pack
+(`/show/pack/<n>`) each time it is repeated, rather than pressing UNDO, because
+UNDO would free the entries' ids for the next ones, and the player keeps an
+episode's servers by id for ten minutes (`resolved`,
+`src/lib/server/anime/streams.ts`).
+
+**An episode a site has only inside a season's zip** (its extension throws
+"Only Zip Pack Available") is listed by the preview like any other. The
+preview can't know until it asks for that episode's videos, and only the
+player asks. The engine answers the throw with a 500 and its words, and
+`/api/anime/episode/<id>/videos` passes them on as `503 { failed: 'source',
+message }`; the case "an episode a site has only as a season's zip" pins that
+much. The player doesn't read the words yet: it says NO SERVER ANSWERED and
+"The source listed no servers for this episode", which is untrue of a source
+that said why. Saying it belongs to the player
+(`src/routes/read/[entry]/VideoPlayer.svelte`) and is still open. The words
+aren't always true either: a site that turns a source away for a moment can
+make Movies Mod say this of an episode it does list
+([`ANIME.md`](ANIME.md), "ADD and ▶ act on the list the preview showed"), so
+TRY AGAIN stays. Downloading a season as one archive isn't offered.
+
 ### Arriving from a tag
 
 An author, an artist or a genre on a source's preview, and a tag on a library

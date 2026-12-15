@@ -157,6 +157,57 @@ test('the KIND band is drawn the same on a load and on coming back from EXTENSIO
 	await drawn();
 });
 
+/** A show of the anime source by its preview's address: the fake's shows no list or search finds. */
+const previewOf = (url: string) =>
+	`/downloads/source/${ANIME_SOURCE.id}~${Buffer.from(url).toString('base64url')}`;
+
+test('a pack of seasons listed as one show: episodes that share a number stay rows of their own, previewed and added', async ({
+	page
+}) => {
+	// Moonlit Pack (Season 1-3) lists S2 Ep 20, S3 Ep 20, S1 Ep 16 and S3 Ep 16,
+	// out of order, numbered within their season (tests/browse-setup.ts). A
+	// repeat previews a copy of its own: the added one stays, since UNDO would
+	// free its episodes' ids for the next entries, and the player keeps an
+	// episode's servers by id for ten minutes.
+	const { repeatEachIndex, retry } = test.info();
+	const copy = repeatEachIndex * 10 + retry;
+	await page.goto(previewOf(copy ? `/show/pack/${copy}` : '/show/pack'));
+	const eps = page.getByRole('region', { name: 'Episodes' });
+	await expect(eps.locator('.head')).toContainText('4 · EVERY ONE STREAMS');
+	for (const name of ['S2 · Ep. 20', 'S3 · Ep. 20', 'S1 · Ep. 16', 'S3 · Ep. 16'])
+		await expect(eps.getByRole('button', { name: `Play ${name}`, exact: true })).toHaveCount(1);
+	await page.getByRole('button', { name: /ADD TO LIBRARY/ }).click();
+	await expect(page).toHaveURL(/\/series\/\d+\?added=/);
+	await expect(page.locator('.names .count')).toHaveText('4 EPISODES · 3 SEASONS');
+	const list = page.getByRole('region', { name: 'Episodes' });
+	await expect(list.locator('.season')).toHaveText([
+		'SEASON 1 · EP. 16 NONE WATCHED',
+		'SEASON 2 · EP. 20 NONE WATCHED',
+		'SEASON 3 · EP. 16 – 20 NONE WATCHED'
+	]);
+	await expect(list.locator('.entry')).toHaveCount(4);
+});
+
+test('an episode a site has only as a season’s zip: the extension’s words reach the player', async ({
+	page
+}) => {
+	// Moonlit Zip's extension throws "Only Zip Pack Available" for an episode's
+	// videos, as the engine answers a throw: 500 with its words. The preview
+	// can't know before it asks, so the refusal is the player's to say, and the
+	// player doesn't say it yet (doc/BROWSE.md, "A pack of seasons, and an
+	// episode only in a season's zip"); this pins that the words get that far.
+	await page.goto(previewOf('/show/zip'));
+	const asked = page.waitForResponse((r) =>
+		/^\/api\/anime\/episode\/\d+\/videos$/.test(new URL(r.url()).pathname)
+	);
+	await page.getByRole('button', { name: 'Play S1 · Ep. 1', exact: true }).click();
+	await expect(page).toHaveURL(/\/read\/\d+/);
+	const answer = await asked;
+	expect(answer.status()).toBe(503);
+	expect(await answer.json()).toEqual({ failed: 'source', message: 'Only Zip Pack Available' });
+	await expect(page.locator('.inter')).toBeVisible();
+});
+
 test('an episode plays from the preview without ADD, and the series stays off the shelves', async ({
 	page
 }) => {
