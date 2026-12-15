@@ -760,7 +760,8 @@
 	 */
 	let urlStart: string | null = page.url.searchParams.get('t');
 	/**
-	 * The second a `?t=` opened at, until the viewer plays from it. A link is not
+	 * The second a `?t=` opened at, until the viewer plays from it or seeks
+	 * elsewhere (`takePlace`). A link is not
 	 * the viewer's place: nothing is saved while the picture sits where the link
 	 * put it (the seek's own timeupdate would have sent it), and an in point past
 	 * the ending doesn't mark the episode watched.
@@ -1522,9 +1523,19 @@
 		else video.pause();
 		showChrome();
 	}
+	/**
+	 * A seek the viewer made: the place is theirs from here. It ends a reload's
+	 * wait (left on the second a reload heads for, `onTime` would drop every
+	 * tick and `position()` keep answering it) and a `?t=`'s hold, so a seek
+	 * made while paused is recorded as a plain open's place is.
+	 */
+	function takePlace() {
+		reloadingTo = null;
+		heldAt = null;
+	}
 	function seek(by: number) {
 		if (!video) return;
-		reloadingTo = null;
+		takePlace();
 		video.currentTime = Math.max(0, Math.min(duration || Infinity, video.currentTime + by));
 		time = video.currentTime;
 	}
@@ -1547,7 +1558,10 @@
 		if (!video) return;
 		const skippingEnding = !inIntro && !!streams?.ending;
 		const r = inIntro ? streams?.intro : streams?.ending;
-		if (r) video.currentTime = r.end;
+		if (r) {
+			takePlace();
+			video.currentTime = r.end;
+		}
 		// SKIP ENDING is the viewer's other way of finishing an episode:
 		// the episode counts as watched the moment it is pressed, not only when
 		// the seek's next timeupdate happens to land.
@@ -1557,7 +1571,7 @@
 		}
 	}
 	function fromStart() {
-		reloadingTo = null;
+		takePlace();
 		if (video) video.currentTime = 0;
 		resumedAt = null;
 	}
@@ -1588,7 +1602,7 @@
 	function scrubTo(e: PointerEvent) {
 		const f = scrubFraction(e);
 		if (f === null || !video || !duration) return;
-		reloadingTo = null;
+		takePlace();
 		video.currentTime = f * duration;
 		time = video.currentTime;
 	}
@@ -2745,7 +2759,9 @@
 			aria-label="Clip {clock(k.from)} to {clock(k.to)}, play from {clock(k.from)}"
 			onclick={(e) => {
 				e.stopPropagation();
-				if (video) video.currentTime = k.from;
+				if (!video) return;
+				takePlace();
+				video.currentTime = k.from;
 			}}
 		></button>
 	{/each}

@@ -629,11 +629,14 @@ the player's URL (`wayBackHref` writes it, `startSecond` reads it, both in
   length the catalogue didn't give is checked against the file's when it comes.
   A second the file itself refuses makes this the plain open it would have been,
   from the saved place, showing and recording its place as any other does.
-- **It is not progress until the picture plays from it.** Nothing is saved while
-  the picture sits where the link put it, by a seek's own `timeupdate` or by
-  leaving; a refused autoplay leaves the saved place where it was. A full second
-  played from there makes it the viewer's. An in point past the ending does not
-  mark the episode watched on arrival.
+- **It is not progress until the viewer plays from it or seeks.** Nothing is
+  saved while the picture sits where the link put it, by a seek's own
+  `timeupdate` or by leaving; a refused autoplay leaves the saved place where it
+  was. A full second played from there makes it the viewer's, and so does a
+  seek by hand, paused or not (the scrubber, ←/→ and the ±10 and ±1m cells,
+  FROM 0:00, SKIP INTRO or SKIP ENDING, a kept clip's box on the scrubber): that
+  open records the place the seek landed on, as a plain open does. An in point
+  past the ending does not mark the episode watched on arrival.
 
 ## Clips
 
