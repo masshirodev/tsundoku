@@ -44,7 +44,9 @@ const SECRETS = [
 	'Second Secret',
 	'Hentoid Secret',
 	'Secret Work Name',
-	'Lone Secret'
+	'Lone Secret',
+	// A source only a hidden series needs: its name is that series' trail.
+	'Secret Source Name'
 ];
 const noSecrets = async (page: Page) => {
 	const text = await page.content();
@@ -122,6 +124,18 @@ test.beforeAll(async () => {
 	put.run(6330, 6336, 1);
 	put.run(6331, 6337, 1);
 	put.run(6338, 6339, 1);
+	// The sources the file named and nothing installed: one a hidden series
+	// alone needs, one a visible series needs.
+	db.prepare(`UPDATE series SET origin_key = ? WHERE id = ?`).run('mihon:424242:/secret', 6332);
+	db.prepare(`UPDATE series SET origin_key = ? WHERE id = ?`).run('mihon:434343:/open', 6336);
+	db.prepare(`UPDATE imports SET outcome = ? WHERE id = 6330`).run(
+		JSON.stringify({
+			noSource: [
+				{ id: '424242', name: 'Secret Source Name' },
+				{ id: '434343', name: 'Open Source Name' }
+			]
+		})
+	);
 	db.close();
 	// `vite` itself rather than `npx vite`, so the pid is the server's.
 	server = spawn(
@@ -177,6 +191,10 @@ test('with reveal off, the log counts what is hidden, folded, and names none of 
 	await expect(
 		page.getByText('DROPPED FROM PUBLIC WORK NAME · Plain Series · THE WORK ENDED')
 	).toBeVisible();
+	// The extensions it lacks: only the one a series the viewer sees needs.
+	await expect(
+		page.getByText('NONE INSTALLED FOR OPEN SOURCE NAME', { exact: true })
+	).toBeVisible();
 	await noSecrets(page);
 });
 
@@ -221,4 +239,7 @@ test('with reveal on, the same lines where they are today, and no section', asyn
 	).toBeVisible();
 	await expect(page.locator('details.fold')).toHaveCount(0);
 	await expect(page.locator('.entry', { hasText: 'CLOSE ↑' })).toContainText('3 NEW');
+	await expect(
+		page.getByText('NONE INSTALLED FOR SECRET SOURCE NAME, OPEN SOURCE NAME', { exact: true })
+	).toBeVisible();
 });

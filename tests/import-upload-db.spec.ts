@@ -344,6 +344,32 @@ describe('the preview, and IMPORT', () => {
 		expect(log.sourcesLacking(first, true).sort()).toEqual(['Asura Scans', 'Weeb Central']);
 	});
 
+	it('names in its log entry only the sources a series the viewer may see still lacks', () => {
+		const sources = (reveal: boolean) => {
+			const entry = log.importLog(reveal).find((e) => e.kind === 'backup' && e.id === first);
+			return entry?.kind === 'backup' ? entry.outcome.noSource?.map((x) => x.name).sort() : null;
+		};
+		// Weeb Central is the drawing series' alone: hidden, its source is its trail.
+		const drawing = db()
+			.prepare(`SELECT id FROM series WHERE origin_key LIKE 'mihon:2131019126180322627:%'`)
+			.pluck()
+			.all() as number[];
+		expect(drawing).toHaveLength(1);
+		db().prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(drawing[0]);
+		try {
+			expect(log.sourcesLacking(first, false)).toEqual(['Asura Scans']);
+			expect(sources(false)).toEqual(['Asura Scans']);
+			expect(sources(true)).toEqual(['Asura Scans', 'Weeb Central']);
+			// The result page sends the row as the viewer may see it too, and
+			// everything else the stored row says.
+			const row = log.visibleRow(b.importRow(first)!, false);
+			expect(row.outcome.noSource!.map((x) => x.name)).toEqual(['Asura Scans']);
+			expect(row.outcome).toMatchObject({ leftOut: ['Dropped', 'Good+'] });
+		} finally {
+			db().prepare(`UPDATE series SET hidden = 0 WHERE id = ?`).run(drawing[0]);
+		}
+	});
+
 	it('a refused file is in the log, a preview nobody imported is not', () => {
 		const entries = log.importLog(true);
 		expect(entries.some((e) => e.kind === 'backup' && e.state === 'refused')).toBe(true);

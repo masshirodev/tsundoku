@@ -8,7 +8,7 @@ import {
 	startBackupImport,
 	type ImportRow
 } from '$lib/server/import/backup';
-import { backupEntry, sourcesLacking } from '$lib/server/import/log';
+import { backupEntry, sourcesLacking, visibleRow } from '$lib/server/import/log';
 import { getDb } from '$lib/server/db';
 import { libraryRoot } from '$lib/server/import';
 import { join } from '$lib/server/fspath';
@@ -47,7 +47,9 @@ export const load: PageServerLoad = async ({ params, cookies, request }) => {
 		return { view: 'progress' as const, row, running: otherJob(id), edition: edition() };
 	return {
 		view: 'result' as const,
-		row,
+		// Its sources as this viewer may see them: the stored row names a
+		// source only a hidden series needs (log.ts, `visibleRow`).
+		row: visibleRow(row, reveal),
 		entry: backupEntry(row, reveal),
 		lacking: sourcesLacking(id, reveal),
 		// The one Mihon folder tsundoku reads downloads from (doc/IMPORT-MIHON.md):

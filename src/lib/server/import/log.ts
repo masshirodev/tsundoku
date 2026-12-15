@@ -82,6 +82,32 @@ export function sourcesLacking(
 	reveal: boolean,
 	db: Database.Database = getDb()
 ): string[] {
+	const row = importRow(id, db);
+	return row ? lackingSources(row, reveal, db).map((x) => x.name) : [];
+}
+
+/**
+ * An import's row as a viewer may be sent it: its outcome's `noSource` only
+ * the sources a series this viewer may see still lacks (`sourcesLacking`'s
+ * rule). With reveal off a source only a hidden series needs is not named:
+ * the name is the series' trail. Both the log's entry and the result page
+ * send this, never the stored row.
+ */
+export function visibleRow(
+	row: ImportRow,
+	reveal: boolean,
+	db: Database.Database = getDb()
+): ImportRow {
+	if (!row.outcome.noSource) return row;
+	return { ...row, outcome: { ...row.outcome, noSource: lackingSources(row, reveal, db) } };
+}
+
+function lackingSources(
+	row: ImportRow,
+	reveal: boolean,
+	db: Database.Database
+): { id: string; name: string }[] {
+	const id = row.id;
 	const ids = new Set(
 		(
 			db
@@ -96,9 +122,7 @@ export function sourcesLacking(
 				.all(id) as { id: string }[]
 		).map((r) => r.id)
 	);
-	return (importRow(id, db)?.outcome.noSource ?? [])
-		.filter((x) => ids.has(x.id))
-		.map((x) => x.name);
+	return (row.outcome.noSource ?? []).filter((x) => ids.has(x.id));
 }
 
 /**
@@ -287,7 +311,7 @@ export function backupEntry(row: ImportRow, reveal: boolean): LogEntry & { kind:
 		seriesTotal: row.seriesTotal,
 		seriesDone: row.seriesDone,
 		counts,
-		outcome: row.outcome,
+		outcome: visibleRow(row, reveal).outcome,
 		dropped: dropped.shown,
 		hidden: hiddenReport({
 			fresh: all.fresh - counts.fresh,

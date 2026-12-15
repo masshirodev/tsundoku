@@ -388,8 +388,15 @@ viewer may see.
 `/import/log`: every import of a file and every scan, newest first, an import
 or scan running or waiting at the top with its bar; THIS WEEK, then EARLIER.
 An entry opens in place: the file, its size and where it came from, the
-extensions it lacked, the shelves it made and the categories left out, the
-series refused. A refused file is listed (NOT READ). A preview nobody
+extensions it lacks, the shelves it made and the categories left out, the
+series refused. The extensions are the result page's (`sourcesLacking`): the
+sources a series of it that the viewer may see still lacks, so one installed
+since the import is no longer named, and with reveal off one only a hidden
+series needs is not named at all (its name is that series' trail). The page
+is not sent it either: the log's entry and the result page's row carry the
+outcome filtered (`visibleRow`, `import/log.ts`), never the stored row. The
+shelf names the file made are drawn as they are, reveal or not: whether a
+shelf only hidden series are on counts as hidden is the owner's call. A refused file is listed (NOT READ). A preview nobody
 imported is not an import and is not listed. `?open=backup:<id>` (or
 `scan:<id>`) opens that entry on arrival: GET STARTED's 03, done by an
 import, links its entry so. `?job=<scan job id>` opens the entry of that job,
