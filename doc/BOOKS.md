@@ -120,6 +120,7 @@ Every reader of a key says what it does with a book's:
 | Recognition (`seriesHolding`, `heldByOther`, `libraryIndex`)       | Finds the group by a book's key, so a book is never added twice                                                                |
 | IMPORT A BACKUP (`libraryFacts`, `import_series`), `attachWritten` | A book is ALREADY HERE by its key; IMPORT and an attach name the group                                                         |
 | An extension's REMOVE (`removal`, `removeExtension`)               | Counts a group once per source; takes out only its own books' queued rows                                                      |
+| The novel downloader, reading online, ADD (`novels/*`)             | Each volume of a series of volumes by its own key: its plugin, its own book; FOLLOW off                                        |
 | Deleting a group, or one book                                      | Buries each book's key, as its own series would have                                                                           |
 | A source's switches (`sourceFlagSql`, `concealable`, `ofSource`)   | A book in a group flags the group: a switch still reaches it                                                                   |
 

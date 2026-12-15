@@ -420,6 +420,39 @@ export type PluginRow = InstalledPlugin & {
 };
 
 /**
+ * The library's series from each plugin, each once per plugin: by its own key,
+ * or by a volume's in a series of volumes (`entry_origins`), which has none of
+ * its own and may hold volumes of several plugins. [where] is on `s` and `r`.
+ */
+function seriesByPlugin(
+	db: Database.Database,
+	where: string
+): { id: number; plugin: string; hidden: number; followed: boolean }[] {
+	const rows = db
+		.prepare(
+			`SELECT s.id, s.origin_key AS k, NOT ${VISIBLE_SQL} AS hidden, s.followed_at AS f
+			FROM series s JOIN roots r ON r.id = s.root_id
+			WHERE ${where} AND s.origin_key LIKE 'lnreader:%'
+			UNION ALL
+			SELECT s.id, eo.origin_key, NOT ${VISIBLE_SQL}, s.followed_at
+			FROM entry_origins eo JOIN entries e ON e.id = eo.entry_id
+			JOIN series s ON s.id = e.series_id JOIN roots r ON r.id = s.root_id
+			WHERE ${where} AND eo.origin_key LIKE 'lnreader:%'`
+		)
+		.all() as { id: number; k: string; hidden: number; f: number | null }[];
+	const seen = new Set<string>();
+	const out: { id: number; plugin: string; hidden: number; followed: boolean }[] = [];
+	for (const r of rows) {
+		const plugin = r.k.split(':')[1];
+		const pair = `${r.id}\u0000${plugin}`;
+		if (seen.has(pair)) continue;
+		seen.add(pair);
+		out.push({ id: r.id, plugin, hidden: r.hidden, followed: r.f !== null });
+	}
+	return out;
+}
+
+/**
  * INSTALLED's plugins, in its three sections: NEEDS A HAND, UPDATES, INSTALLED.
  * Each counts its series as reveal lets the viewer see them, as
  * `installedView` counts a Mihon package's: outside reveal a hidden series is
@@ -428,14 +461,8 @@ export type PluginRow = InstalledPlugin & {
  */
 export function pluginView(reveal: boolean, now = Date.now(), db: Database.Database = getDb()) {
 	const counts = new Map<string, { series: number; hidden: number }>();
-	for (const r of db
-		.prepare(
-			`SELECT s.origin_key AS k, NOT ${VISIBLE_SQL} AS hidden
-			FROM series s JOIN roots r ON r.id = s.root_id
-			WHERE ${IN_LIBRARY_SQL} AND ${visibleWhere(reveal)} AND s.origin_key LIKE 'lnreader:%'`
-		)
-		.all() as { k: string; hidden: number }[]) {
-		const id = r.k.split(':')[1];
+	for (const r of seriesByPlugin(db, `${IN_LIBRARY_SQL} AND ${visibleWhere(reveal)}`)) {
+		const id = r.plugin;
 		const c = counts.get(id) ?? { series: 0, hidden: 0 };
 		c.series++;
 		c.hidden += r.hidden;
@@ -481,14 +508,9 @@ export function pluginsAvailable(opts: {
 	const all = novelListings(db);
 	// Series here a plugin's sources hold, as the viewer may see them: IN LIBRARY.
 	const inLibrary = new Set(
-		(
-			db
-				.prepare(
-					`SELECT DISTINCT s.origin_key FROM series s JOIN roots r ON r.id = s.root_id
-					WHERE ${IN_LIBRARY_SQL} AND s.origin_key LIKE 'lnreader:%'${opts.reveal ? '' : ` AND ${VISIBLE_SQL}`}`
-				)
-				.all() as { origin_key: string }[]
-		).map((r) => r.origin_key.split(':')[1])
+		seriesByPlugin(db, `${IN_LIBRARY_SQL}${opts.reveal ? '' : ` AND ${VISIBLE_SQL}`}`).map(
+			(r) => r.plugin
+		)
 	);
 	const matching = all
 		.filter(
@@ -544,22 +566,15 @@ export async function reloadPlugin(
 export function pluginRemoval(id: string, reveal: boolean, db: Database.Database = getDb()) {
 	const p = installedPlugins(db).find((x) => x.id === id);
 	if (!p) return null;
-	const rows = db
-		.prepare(
-			`SELECT NOT ${VISIBLE_SQL} AS hidden, s.followed_at FROM series s JOIN roots r ON r.id = s.root_id
-			WHERE ${IN_LIBRARY_SQL} AND s.origin_key LIKE ? ESCAPE '\\'`
-		)
-		.all(`lnreader:${id.replace(/[%_\\]/g, '\\$&')}:%`) as {
-		hidden: number;
-		followed_at: number | null;
-	}[];
-	const seen = rows.filter((r) => reveal || !r.hidden);
+	const seen = seriesByPlugin(db, IN_LIBRARY_SQL).filter(
+		(r) => r.plugin === id && (reveal || !r.hidden)
+	);
 	return {
 		name: p.name,
 		version: p.version,
 		sources: 1,
 		series: seen.length,
 		queued: 0,
-		followed: seen.filter((r) => r.followed_at !== null).length
+		followed: seen.filter((r) => r.followed).length
 	};
 }

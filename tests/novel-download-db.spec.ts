@@ -53,6 +53,19 @@ const fakeHost = {
 	call: async (_file: string, method: string, args: unknown[]) => {
 		if (method === 'parseNovel') {
 			if (novelFails) throw new Error('www.good.example answered 503');
+			// A novel published in volumes, each its own novel at the source (as
+			// a site that lists "Volume 2" apart does): chapters of its own.
+			const vol = /^\/novel\/vol-(\d+)$/.exec(String(args[0]));
+			if (vol)
+				return {
+					name: `Volume ${vol[1]}`,
+					path: args[0],
+					author: 'Guiltythree',
+					genres: 'Fantasy',
+					status: 'Ongoing',
+					summary: 'A volume.',
+					chapters: [1, 2].map((n) => ({ name: `Chapter ${n}`, path: `${args[0]}/c/${n}` }))
+				};
 			return {
 				name: 'The Long One',
 				path: args[0],
@@ -95,6 +108,7 @@ const source = await import('$lib/server/novels/source');
 const downloads = await import('$lib/server/downloads');
 const { runNovelOnce } = await import('$lib/server/novels/downloader');
 const { checkNovel, followNovels } = await import('$lib/server/novels/follow');
+const { groupIntoSeries } = await import('$lib/server/books');
 
 const db = getDb();
 let now = 1_000_000;
@@ -439,5 +453,103 @@ describe('a chapter’s pictures resolve against the page it came from', () => {
 		// asked lands on the same base: the picture of `/c/1` in the book above
 		// is `https://good.example/i/plate.png` either way.
 		expect(imagesAsked).toEqual(['https://good.example/i/plate.png']);
+	});
+});
+
+describe('a novel’s volumes grouped into one series', () => {
+	const add = (n: number) =>
+		source.addNovel(`ln:good~${Buffer.from(`/novel/vol-${n}`).toString('base64url')}`, now);
+	const chapter = (path: string) =>
+		db
+			.prepare(`SELECT id, series_id, available, file FROM entries WHERE source_url = ?`)
+			.get(path) as {
+			id: number;
+			series_id: number;
+			available: number;
+			file: string;
+		};
+	let group = 0;
+
+	beforeAll(async () => {
+		db.exec(`DELETE FROM download_queue`);
+		const volumes = [await add(1), await add(2)];
+		// GROUP: the series holds no key, each volume's chapters keep their own.
+		group = groupIntoSeries({ seriesIds: volumes, name: 'The Volumes' }).seriesId;
+		expect(db.prepare(`SELECT origin_key FROM series WHERE id = ?`).get(group)).toEqual({
+			origin_key: null
+		});
+	});
+
+	it('reads a grouped volume’s chapter online from its own source', async () => {
+		const online = await import('$lib/server/novels/online');
+		const { readEpubFile } = await import('$lib/server/epub');
+		const { chapterHref } = await import('$lib/server/novels/downloader');
+		const { Zip } = await import('$lib/epub/unzip');
+		expect(online.novelReadsOnline(group)).toBe(true);
+		const two = chapter('/novel/vol-2/c/1');
+		expect(two.series_id).toBe(group);
+		expect(online.onlineChapters(group).get(two.id)).toEqual({
+			file: `online:${two.id}`,
+			locator: chapterHref('/novel/vol-2/c/1')
+		});
+		chapterCalls = [];
+		const book = (await readEpubFile(group, true, `online:${two.id}`))!;
+		const z = new Zip(new Uint8Array(book.body as Buffer));
+		const doc = new TextDecoder().decode(await z.bytesOf(chapterHref('/novel/vol-2/c/1')));
+		expect(doc).toContain('Text of /novel/vol-2/c/1.');
+		expect(chapterCalls).toEqual(['/novel/vol-2/c/1']);
+	});
+
+	it('downloads a queued chapter of a grouped volume into that volume’s own book, which attaches to the group', async () => {
+		const d = await downloads.seriesDownloads(group, [
+			{ id: chapter('/novel/vol-2/c/1').id, available: false }
+		]);
+		// The novel downloader's row, chapter by chapter, and no FOLLOW for a group.
+		expect(d).toMatchObject({ kind: 'ok', follow: { askable: false } });
+		const one = chapter('/novel/vol-2/c/1');
+		expect(await downloads.enqueue(group, [one.id])).toEqual({ queued: 1, missing: 0 });
+		expect(queue.queueRows(db).map((q) => q.sourceId)).toEqual(['ln:good']);
+		chapterCalls = [];
+		const written: string[] = [];
+		expect(await runNovelOnce({ ...deps(), arrived: (f: string) => written.push(f) })).toBe(1);
+		expect(chapterCalls).toEqual(['/novel/vol-2/c/1']);
+		expect(queue.queueRows(db)).toEqual([]);
+		const vol = join(library, 'devices/tsundoku/Library/Novels/Good Novels/Volume 2.epub');
+		expect(written).toEqual([vol]);
+		const book = await readEpub(vol);
+		// The volume's own key and chapters: the import finds the group by it.
+		expect([book.novel?.plugin, book.novel?.path]).toEqual(['good', '/novel/vol-2']);
+		expect(book.novel?.chapters.map((c) => [c.path, c.href !== null])).toEqual([
+			['/novel/vol-2/c/1', true],
+			['/novel/vol-2/c/2', false]
+		]);
+		const before = (db.prepare(`SELECT COUNT(*) AS n FROM series`).get() as { n: number }).n;
+		expect(await attachWritten(library, written, (now += 1000))).toEqual([]);
+		expect((db.prepare(`SELECT COUNT(*) AS n FROM series`).get() as { n: number }).n).toBe(before);
+		const after = chapter('/novel/vol-2/c/1');
+		expect(after).toMatchObject({ series_id: group, available: 1 });
+		const path = (db.prepare(`SELECT path FROM series WHERE id = ?`).get(group) as { path: string })
+			.path;
+		expect(join(path, after.file)).toBe(vol);
+		// The other volume's next chapter goes to its own book, beside it.
+		const other = chapter('/novel/vol-1/c/2');
+		await downloads.enqueue(group, [other.id]);
+		written.length = 0;
+		expect(await runNovelOnce({ ...deps(), arrived: (f: string) => written.push(f) })).toBe(1);
+		expect(written).toEqual([
+			join(library, 'devices/tsundoku/Library/Novels/Good Novels/Volume 1.epub')
+		]);
+		// And a second chapter of volume 2 is written into the same book, keeping the first.
+		await downloads.enqueue(group, [chapter('/novel/vol-2/c/2').id]);
+		written.length = 0;
+		expect(await runNovelOnce({ ...deps(), arrived: (f: string) => written.push(f) })).toBe(1);
+		expect(written).toEqual([vol]);
+		expect((await readEpub(vol)).novel?.chapters.map((c) => c.href !== null)).toEqual([true, true]);
+	});
+
+	it('is found by ADD on a grouped volume: the group, nothing added', async () => {
+		const before = (db.prepare(`SELECT COUNT(*) AS n FROM series`).get() as { n: number }).n;
+		expect(await add(2)).toBe(group);
+		expect((db.prepare(`SELECT COUNT(*) AS n FROM series`).get() as { n: number }).n).toBe(before);
 	});
 });

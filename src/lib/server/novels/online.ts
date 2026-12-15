@@ -5,12 +5,15 @@ import { parseNovelKey } from '../../library/downloads.ts';
 import { novelBookMembers, type NovelManifest } from '../../import/novel-book.ts';
 import {
 	chapterHref,
+	chapterNovelKey,
 	fetchChapter,
 	fetchImage,
+	novelKeysOf,
 	pluginOf,
 	seriesRow,
 	seriesTags
 } from './downloader.ts';
+import { entryOriginSql } from '../season-facts.ts';
 
 /**
  * A novel's chapter read online (doc/READING-ONLINE.md, "Novels online"):
@@ -29,11 +32,13 @@ const KEEP_MS = 10 * 60 * 1000;
 const MAX_KEPT = 20;
 const books = new Map<number, { at: number; book: Promise<Buffer> }>();
 
-/** Whether a novel series' chapters with no file read online: its plugin is installed and loads. */
+/**
+ * Whether a novel series' chapters with no file read online: a plugin that
+ * serves one of them is installed and loads. A series of volumes has no key of
+ * its own; each volume keeps its own (`chapterNovelKey`).
+ */
 export function novelReadsOnline(seriesId: number, db = getDb()): boolean {
-	const s = seriesRow(db, seriesId);
-	const key = parseNovelKey(s?.origin_key ?? null);
-	return !!key && pluginOf(key.plugin) !== null;
+	return novelKeysOf(db, seriesId).some((k) => pluginOf(parseNovelKey(k)!.plugin) !== null);
 }
 
 /** The chapters of a series with no file, as the reader will open them online: their file and locator. */
@@ -43,11 +48,20 @@ export function onlineChapters(
 ): Map<number, { file: string; locator: string }> {
 	const rows = db
 		.prepare(
-			`SELECT id, source_url FROM entries WHERE series_id = ? AND available = 0 AND source_url != ''`
+			`SELECT e.id, e.source_url, ${entryOriginSql('e', 's')} AS k FROM entries e
+			JOIN series s ON s.id = e.series_id
+			WHERE e.series_id = ? AND e.available = 0 AND e.source_url != ''`
 		)
-		.all(seriesId) as { id: number; source_url: string }[];
+		.all(seriesId) as { id: number; source_url: string; k: string | null }[];
+	// A volume whose plugin is gone has nothing to read online.
+	const served = (k: string | null) => {
+		const n = parseNovelKey(k);
+		return !!n && pluginOf(n.plugin) !== null;
+	};
 	return new Map(
-		rows.map((r) => [r.id, { file: onlineFile(r.id), locator: chapterHref(r.source_url) }])
+		rows
+			.filter((r) => served(r.k))
+			.map((r) => [r.id, { file: onlineFile(r.id), locator: chapterHref(r.source_url) }])
 	);
 }
 
@@ -91,16 +105,19 @@ async function build(
 ): Promise<Buffer> {
 	const db = getDb();
 	const s = seriesRow(db, seriesId)!;
-	const key = parseNovelKey(s.origin_key)!;
-	const p = pluginOf(key.plugin);
-	if (!p) throw new Error('No installed plugin has this source');
+	// The chapter's own key: its volume's in a series of volumes.
+	const key = chapterNovelKey(db, e.id);
+	const p = key ? pluginOf(key.plugin) : null;
+	if (!key || !p) throw new Error('No installed plugin has this source');
 	const ch = await fetchChapter(p, e, p.lang, fetchImage);
 	const rows = db
 		.prepare(
-			`SELECT source_url, position, label, title, added_at FROM entries
-			WHERE series_id = ? AND source_url != '' ORDER BY position, id`
+			`SELECT e.source_url, e.position, e.label, e.title, e.added_at FROM entries e
+			JOIN series s ON s.id = e.series_id
+			WHERE e.series_id = ? AND e.source_url != '' AND ${entryOriginSql('e', 's')} = ?
+			ORDER BY e.position, e.id`
 		)
-		.all(seriesId) as {
+		.all(seriesId, key.key) as {
 		source_url: string;
 		position: number;
 		label: string;

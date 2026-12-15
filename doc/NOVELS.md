@@ -791,6 +791,20 @@ path.
   its own try (three, with the queue's backoff); if the book can't be written,
   the whole batch does. PAUSE stops a batch between chapters, and what came is
   still written.
+- **A novel's volumes grouped into one series** (GROUP of two novels,
+  [`BOOKS.md`](BOOKS.md), "Where a book's origin lives") have no key of their
+  own: each volume's chapters keep their novel's key (`entry_origins`), and
+  every reader asks a chapter's own (`chapterNovelKey`, `entryOriginSql`). So
+  the series' row is still the novel downloader's (its books' one family,
+  `seriesFamily` in `src/lib/server/downloads.ts`), each chapter reads online
+  from its own volume's plugin, a batch is one volume's (one key, one plugin,
+  one book), and ADD on a volume finds the group (`seriesHolding`). FOLLOW is
+  not offered, as for a group of one-offs: there is no one novel to ask. Each
+  volume is **still its own book** (below): the file its chapters already
+  name, else a new `<Volume title>.epub` beside the other novels (never
+  another series' book, and never a file whose manifest names another novel),
+  holding that volume's chapters and key, so the import finds the group by it
+  and puts them back.
 
 ### The book
 
@@ -798,7 +812,9 @@ path.
 place fixed at the first download (`novel_series`, migration 45) as a manga's
 folder is (`engine_series.title`): the book is rewritten in place, and a
 rename in tsundoku moves nothing. A second novel of the same title gets
-`<Title> (2)`.
+`<Title> (2)`. A volume in a series of volumes has no `novel_series` row (the
+table holds one book per series): its place is the file its chapters name once
+the import has attached it, and until then the one its own manifest claims.
 
 - **It holds the chapters downloaded so far**, in reading order, an EPUB 3 with
   a navigation document and an NCX (`src/lib/import/novel-book.ts`). A
