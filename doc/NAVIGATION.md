@@ -307,7 +307,8 @@ Some actions end what their own screen shows, then redirect somewhere else:
 | HIDE, with reveal off                                     | the library              |
 | DELETE on the series' last book                           | the library              |
 
-HIDE covers both answers a Work's HIDE can give. `HIDE ALL n` redirects with `band=hidden` and
+HIDE covers both answers a Work's HIDE can give. `HIDE ALL n` (`HIDE ALL`
+with reveal off, when the count would be only the visible parts) redirects with `band=hidden` and
 `TAKE OUT` with `band=taken-out`, so the library's band says which of them
 happened -- a Work hidden whole, or one series on its own again, naming the Work
 it left when that Work ended. UNDO from that band leaves the page it was on.

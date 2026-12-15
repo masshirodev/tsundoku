@@ -655,7 +655,11 @@ and the bulk bar's HIDE sheet gives no number at all, in either reveal state:
 its HIDE ALL names the Work (`HIDE ALL`, over `Every part of the Work`), and
 its TAKE OUT says what happens to the rest without counting it (`THE REST STAY
 · ONE LEFT ALONE ENDS THE WORK`: a Work left with one part ends, hidden part
-or not). The series screen's sheet, drawn on one Work, keeps its `HIDE ALL n`.
+or not). The series screen's sheet, drawn on one Work, keeps its `HIDE ALL n`
+and `THE OTHER n STAY A WORK` with reveal on, where `work.of` counts every part;
+with reveal off it draws the same words with no number as the bar's, because
+`seriesWorkRow` counts only the visible parts there and `?/hideWork` hides the
+hidden ones too (a half-hidden Work of two said `HIDE ALL 1` and hid two).
 
 `?/work` is the sheet's own action. It refuses a selection that touches **two
 or more** Works, which is what a whole-shelf SELECT ALL would be, so one Work
@@ -750,7 +754,10 @@ HIDE and UNHIDE, `?/hideAll`, `?/showAll`, both UNDOs, TAKE OUT's own hide
 on both screens, an import's fold, and a source's CONCEAL and its UNDO
 (`src/routes/browse/conceal.server.ts`). A series in no Work is written as a
 plain hide. The series sheet does not ask a new question: on a part its cell
-says `HIDE ALL n` (or `UNHIDE ALL n`), the HIDE sheet's words, and the band
+says `HIDE ALL n` (or `UNHIDE ALL n`), the HIDE sheet's words, with reveal on;
+with reveal off it says `HIDE ALL`, because its count is every part, hidden
+ones too, and a number past the parts the viewer sees would tell that a
+hidden one exists. And the band
 says the Work went whole: the library's own, and on the search page the same
 band and UNDO (the sheet hands the answer to the page that opened it, since
 SvelteKit applies an action's answer only on the action's own page). The

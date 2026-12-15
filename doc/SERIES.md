@@ -146,7 +146,8 @@ CH. 1`, one tap into the next series' first chapter, and CONTINUE above it
   validated and the series' own membership checked, so a stale id is not a
   claim the cell repeats ([`NAVIGATION.md`](NAVIGATION.md), "From a Work").
 - **Every Work control posts the Work it was drawn on.** MOVE and TAKE OUT in
-  the row's sheet, the screen's UNHIDE, and the HIDE sheet's HIDE ALL n each
+  the row's sheet, the screen's UNHIDE, and the HIDE sheet's HIDE ALL n
+  (`HIDE ALL`, with no number, while reveal is off: [`WORKS.md`](WORKS.md)) each
   post the Work's `created_at` as `made`; a Work under that id made at another
   moment (its id given to another) or a post with no moment is refused with
   `THAT WORK HAS CHANGED · LOOK AGAIN` and nothing written. A Work that has

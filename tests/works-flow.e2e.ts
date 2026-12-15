@@ -1339,7 +1339,8 @@ test('a Work ended in another tab re-reads on MOVE and HIDE ALL n, and its row g
 	await other.goto('/');
 	await openWork(other, 'Ended Again');
 	await endWork(other);
-	await hide.getByRole('button', { name: /HIDE ALL 2/ }).click();
+	// Reveal off: the sheet names the Work with no count (doc/WORKS.md).
+	await hide.getByRole('button', { name: 'HIDE ALL', exact: true }).click();
 	await expect(refusal).toBeVisible();
 	await expect(hide).toHaveCount(0);
 	await expect(page.locator('.prow.work-row')).toHaveCount(0);
@@ -1870,6 +1871,69 @@ test('with reveal off, the bar’s HIDE sheet on a half-hidden Work counts nothi
 		.getByRole('button', { name: 'UNHIDE ALL 2', exact: true })
 		.click();
 	await expect.poll(() => hiddenOf(page, [shownPart, hiddenPart])).toEqual([false, false]);
+	await page.goto(`/work/${workId}`);
+	await endWork(page);
+	await page.context().clearCookies({ name: 'tsundoku_reveal' });
+});
+
+test('with reveal off, the series screen’s HIDE sheet on a half-hidden Work counts nothing either', async ({
+	page
+}) => {
+	// The same half-hidden Work. The series screen's sheet counted `work.of`,
+	// which with reveal off is the parts the viewer may see: `HIDE ALL 1` over a
+	// HIDE ALL that hides two. It now draws the bar's words with no number.
+	await makeWork(page, ['Isekai Ojisan', 'Isekai Yakkyoku'], 'Dusk Run');
+	const workId = await openWork(page, 'Dusk Run');
+	const parts = await partIds(page, `/work/${workId}`);
+	const first = (await (await page.request.get(`/api/series/${parts[0]}`)).json()) as {
+		title: string;
+	};
+	const [shownPart, hiddenPart] = first.title === 'Isekai Ojisan' ? parts : [...parts].reverse();
+	const db = new Database(dbPath);
+	db.prepare(`UPDATE series SET hidden = 1, public = 0 WHERE id = ?`).run(hiddenPart);
+	db.close();
+
+	// The search hit's sheet counted every part: `HIDE ALL 2` where the viewer
+	// sees one said a hidden part exists. With reveal off it names the Work.
+	await page.goto('/search?q=' + encodeURIComponent('Isekai Ojisan'));
+	await page.locator('.hits .hit:not(.work)', { hasText: 'Isekai Ojisan' }).click();
+	const hit = page.getByRole('dialog', { name: 'Isekai Ojisan' });
+	await expect(hit.locator('form[action="/?/hide"] button')).toHaveText('HIDE ALL');
+	await page.keyboard.press('Escape');
+	await expect(hit).toHaveCount(0);
+
+	await page.goto(`/series/${shownPart}`);
+	await page.locator('.file-row').getByRole('button', { name: 'HIDE' }).click();
+	const hide = page.getByRole('dialog', { name: 'Hide' });
+	await expect(hide).toBeVisible();
+	const all = hide.locator('form[action="?/hideWork"]');
+	await expect(all.getByRole('button', { name: 'HIDE ALL', exact: true })).toBeVisible();
+	await expect(all.locator('.a')).toHaveText('Every part of the Work');
+	await expect(all).not.toContainText(/\d/);
+	const part = hide.locator('form[action="?/hidePart"]');
+	await expect(part.locator('.b')).toHaveText('THE REST STAY · ONE LEFT ALONE ENDS THE WORK');
+	await expect(part).not.toContainText(/\d/);
+	// And HIDE ALL, so worded, hides both parts: the words are what it does.
+	await all.getByRole('button', { name: 'HIDE ALL', exact: true }).click();
+	await expect(hide).toHaveCount(0);
+	await revealOn(page);
+	await expect.poll(() => hiddenOf(page, [shownPart, hiddenPart])).toEqual([true, true]);
+
+	// With reveal on the count is the whole Work, so the number comes back.
+	await page.goto('/search?q=' + encodeURIComponent('Isekai Ojisan'));
+	await page.locator('.hits .hit:not(.work)', { hasText: 'Isekai Ojisan' }).click();
+	await page
+		.getByRole('dialog', { name: 'Isekai Ojisan' })
+		.getByRole('button', { name: 'UNHIDE ALL 2', exact: true })
+		.click();
+	await expect.poll(() => hiddenOf(page, [shownPart, hiddenPart])).toEqual([false, false]);
+	await page.goto(`/series/${shownPart}`);
+	await page.locator('.file-row').getByRole('button', { name: 'HIDE' }).click();
+	await expect(hide.getByRole('button', { name: 'HIDE ALL 2', exact: true })).toBeVisible();
+	await expect(hide.locator('form[action="?/hidePart"] .b')).toHaveText('THE OTHER 1 STAY A WORK');
+	await hide.getByRole('button', { name: 'CANCEL' }).click();
+
+	// Put it back: the Work ended, and reveal off.
 	await page.goto(`/work/${workId}`);
 	await endWork(page);
 	await page.context().clearCookies({ name: 'tsundoku_reveal' });

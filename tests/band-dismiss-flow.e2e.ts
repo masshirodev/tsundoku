@@ -796,7 +796,8 @@ test('/search: ✕ takes HIDDEN, a reload keeps it gone, and the Work stays hidd
 	// A part of a Work: a series hit, so its sheet is the one that hands the band over.
 	await page.locator('.hit:not(.work)', { hasText: "Omniscient Reader's Viewpoint" }).click();
 	const sheet = page.getByRole('dialog', { name: "Omniscient Reader's Viewpoint" });
-	await sheet.getByRole('button', { name: /HIDE ALL 2/ }).click();
+	// Reveal off: the cell names the Work with no count (doc/WORKS.md).
+	await sheet.getByRole('button', { name: 'HIDE ALL', exact: true }).click();
 	const hidden = band(page, 'HIDDEN');
 	await expect(hidden).toBeVisible();
 	await expect(hidden.getByRole('button', { name: 'UNDO' })).toBeVisible();
