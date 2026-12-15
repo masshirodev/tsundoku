@@ -594,6 +594,46 @@ describe('readFacts: the by-id read, in chunks', () => {
 			vi.useRealTimers();
 		}
 	});
+	it('gives a POST that never answers up at the library read’s bound: null, or what came back', async () => {
+		vi.useFakeTimers();
+		try {
+			let posts = 0;
+			let first = false;
+			const hung = (init: RequestInit) =>
+				new Promise<Response>((_, no) =>
+					init.signal?.addEventListener('abort', () =>
+						no(new DOMException('aborted', 'AbortError'))
+					)
+				);
+			vi.stubGlobal(
+				'fetch',
+				vi.fn((url: string, init: RequestInit) => {
+					if (String(url).endsWith('/series/facts')) return Promise.resolve(new Response('{}'));
+					return posts++ === 0 && first
+						? Promise.resolve(
+								new Response(JSON.stringify({ series: [card({ id: 1 })], missing: [] }))
+							)
+						: hung(init);
+				})
+			);
+			const none = readFacts([1]);
+			await vi.advanceTimersByTimeAsync(LIBRARY_READ_WAIT_MS - 1);
+			let settled = false;
+			void none.then(() => (settled = true));
+			await vi.advanceTimersByTimeAsync(0);
+			expect(settled).toBe(false);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(await none).toBeNull();
+			// A later chunk that hangs keeps the first chunk's answer.
+			posts = 0;
+			first = true;
+			const some = readFacts(Array.from({ length: FACTS_MAX + 1 }, (_, i) => i + 1));
+			await vi.advanceTimersByTimeAsync(LIBRARY_READ_WAIT_MS);
+			expect((await some)?.picked.map((p) => p.id)).toEqual([1]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 	it('is null when the first POST fails, and keeps what came back when a later one does', async () => {
 		vi.stubGlobal(
 			'fetch',

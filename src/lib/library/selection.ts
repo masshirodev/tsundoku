@@ -408,24 +408,32 @@ export async function readShowFacts(
 
 /**
  * The facts of `ids` from the library by id, in chunks of `FACTS_MAX`
- * since the server reads no more than that at once. Null when nothing could be
- * asked; a chunk that fails after one that answered keeps what came back.
+ * since the server reads no more than that at once, each bounded by
+ * `LIBRARY_READ_WAIT_MS`. Null when nothing could be asked; a chunk that fails
+ * or outlasts the bound after one that answered keeps what came back.
  */
 export async function readFacts(ids: readonly number[]): Promise<FactsAnswer | null> {
 	const out: FactsAnswer = { picked: [], missing: [] };
 	for (let at = 0; at < ids.length; at += FACTS_MAX) {
 		const chunk = ids.slice(at, at + FACTS_MAX);
 		try {
-			const res = await fetch('/api/library', {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ ids: chunk })
-			});
-			if (!res.ok) return at === 0 ? null : out;
-			const { series, missing } = (await res.json()) as {
-				series: LibraryCard[];
-				missing?: number[];
-			};
+			// Bounded as a page of the grid is: a POST that never answers would
+			// hold `UnseenFacts.fill`, and GROUP, HIDE's sheet and DELETE behind
+			// it, until ✕. Past the bound it is a failed chunk, and their
+			// refusals (N NOT READ) say so.
+			const got = await fetchWithin(
+				'/api/library',
+				{
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ ids: chunk })
+				},
+				LIBRARY_READ_WAIT_MS,
+				async (res) =>
+					res.ok ? ((await res.json()) as { series: LibraryCard[]; missing?: number[] }) : null
+			);
+			if (!got) return at === 0 ? null : out;
+			const { series, missing } = got;
 			// The library read's bound, not the page chain's 3 s: a chunk is up to
 			// FACTS_MAX ids, about five queries an anime row, and a cut-off read
 			// would leave its rows without the show line, unsaid.
