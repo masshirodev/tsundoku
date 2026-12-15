@@ -710,6 +710,26 @@ test.describe('SELECT ALL past one page', () => {
 		}
 	});
 
+	test('FAV pressed while the id GET takes 20 s still posts every id, not the loaded pages', async ({
+		page
+	}) => {
+		// Past the bar's old 15 s wait and inside the GET's own 30 s bound.
+		test.setTimeout(90_000);
+		const bulk = bulks(page);
+		await page.route(isBulk, (route) => route.abort());
+		const { out, loaded, n } = await selectAllHeld(page);
+		await page.getByRole('toolbar').getByRole('button', { name: 'FAV', exact: true }).click();
+		await page.waitForTimeout(20_000);
+		// Still waiting on the GET: nothing posted, and no part of the selection.
+		expect(bulk).toHaveLength(0);
+		await out[0].continue();
+		await expect.poll(() => bulk.length).toBe(1);
+		const sent = new URLSearchParams(bulk[0]);
+		expect(sent.get('do')).toBe('fav');
+		expect(sent.getAll('id')).toHaveLength(n);
+		expect(n).toBeGreaterThan(loaded);
+	});
+
 	test('✕ while a FAV waits on the id GET: nothing is posted when it lands', async ({ page }) => {
 		const bulk = bulks(page);
 		await page.route(isBulk, (route) => route.abort());
@@ -725,7 +745,7 @@ test.describe('SELECT ALL past one page', () => {
 	test('a plain HIDE whose by-id read never answers refuses after its wait, and posts nothing', async ({
 		page
 	}) => {
-		test.setTimeout(60_000);
+		test.setTimeout(90_000);
 		const { shelf, drop } = lotShelf();
 		let release: () => void = () => {};
 		try {
@@ -733,10 +753,10 @@ test.describe('SELECT ALL past one page', () => {
 			const held = await selectAllPostHeld(page, shelf);
 			release = held.release;
 			await plainHide(page).click();
-			// The bar's wait is 15 s (PLAIN_WAIT_MS); the read never lands.
+			// The bar's wait is 30 s (PLAIN_WAIT_MS); the read never lands.
 			await expect(page.locator('.fold-refused')).toHaveText(
 				`NOT HIDDEN · ${held.n - held.loaded} SERIES NOT READ YET · TRY AGAIN`,
-				{ timeout: 25_000 }
+				{ timeout: 45_000 }
 			);
 			await expect(page.getByRole('dialog', { name: 'Hide' })).toHaveCount(0);
 			expect(bulk).toHaveLength(0);

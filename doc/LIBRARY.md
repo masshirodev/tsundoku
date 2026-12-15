@@ -359,8 +359,9 @@ though it is not drawn there.
     facts are in: a Work among the series read by id (one wholly past the loaded
     pages, which had no tile to say so) opens HIDE's sheet, or makes UNHIDE the
     Work's (`?/showAll`), as the cell drawn by then would, so no Work is hidden
-    or shown whole without the question. The wait is bounded (15 s,
-    `PLAIN_WAIT_MS`), since a read may never answer: past it FAV and REFRESH
+    or shown whole without the question. The wait is bounded (30 s,
+    `PLAIN_WAIT_MS`, the library read's own bound, so it outlasts an id GET
+    already out at the press), since a read may never answer: past it FAV and REFRESH
     post what is selected by then, and a plain HIDE or UNHIDE that still has
     series it knows nothing about refuses over the bar
     (`NOT HIDDEN · N SERIES NOT READ YET · TRY AGAIN`) rather than act on them.

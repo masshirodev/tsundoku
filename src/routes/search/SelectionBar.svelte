@@ -16,6 +16,7 @@
 	import { allHiddenAmong } from '$lib/library/works';
 	import {
 		fetchWithin,
+		LIBRARY_READ_WAIT_MS,
 		pickedInOrder,
 		titlesLine,
 		workOf,
@@ -230,9 +231,13 @@
 	 * never answer (a hung by-id POST), and a press held for good is a silent
 	 * stall, so past this FAV and REFRESH act on what is selected by then,
 	 * and a plain HIDE or UNHIDE refuses rather than act on series it knows
-	 * nothing about.
+	 * nothing about. The id GET it waits on is allowed the library read's
+	 * 30 s (`+page.svelte`'s `PAGE_WAIT_MS`), and it was already out at the
+	 * press, so a wait as long as that bound outlasts it: a FAV or REFRESH
+	 * never posts only the loaded pages while the GET is still on its way. A
+	 * shorter wait did, unsaid, for a GET that took 15 to 30 s.
 	 */
-	const PLAIN_WAIT_MS = 15_000;
+	const PLAIN_WAIT_MS = LIBRARY_READ_WAIT_MS;
 	/** Whether `fill()` settled within PLAIN_WAIT_MS. */
 	async function filledInTime(): Promise<boolean> {
 		let timer: ReturnType<typeof setTimeout> | undefined;
