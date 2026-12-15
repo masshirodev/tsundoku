@@ -1000,7 +1000,18 @@ the transport is not what an install trusts: an APK is kept only when it's
 signed by the key the repository lists. A home network's address over http is
 still refused. Pasted, it's asked before anything is added (`?add=<address>`):
 FOUND · Keiyoushi · 1,435 MANGA EXTENSIONS, and ADD; or NOT A REPOSITORY with
-the reason. The list shows each with its kind, what it holds, and REMOVE (which
+the reason. Before ADD, in the band and in the order the keys and a screen
+reader meet it (ADD's `aria-describedby` names it), one line says what adding
+trusts: AN EXTENSION IS A PROGRAM · IT CAN READ WHAT THIS APP KEEPS ON THIS
+DEVICE, YOUR SIGN-INS TO PAIRED COMPUTERS INCLUDED · ADD ONLY REPOSITORIES YOU
+TRUST; for an LNReader repository, A PLUGIN IS A PROGRAM TOO · ITS SANDBOX IS
+NOT A WALL, AND IT REACHES THE NETWORK · ADD ONLY REPOSITORIES YOU TRUST (it
+runs in a vm context that is not a security boundary, with the network open to
+it: [`NOVELS.md`](NOVELS.md), "What it doesn't stop"). It is the band's one
+translated line (`repo_trust_extension`, `repo_trust_plugin`), on every edition,
+and ADD stays one press. Why it is there: [`ANDROID-EDITION.md`](ANDROID-EDITION.md),
+"Trust". A library file that carries repositories adds them without this band:
+they are the reader's own list, added (and warned) where it was made. The list shows each with its kind, what it holds, and REMOVE (which
 asks, through the sheet, when extensions installed from it would stay
 installed without updates). One that stopped answering keeps its row ruled,
 STOPPED ANSWERING since a date, with what's installed from it. CHECK NOW, in

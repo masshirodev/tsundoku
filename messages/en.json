@@ -504,6 +504,7 @@
 	"help_downloading_extensions_para_1": "Sources come from extensions, and extensions come from repositories. tsundoku ships none. Ask whoever gave you tsundoku for a repository's address, or search for one: Mihon, Aniyomi and LNReader repositories all work.",
 	"help_downloading_extensions_para_2": "Paste the address in {extensions} › {repositories}. It says what the repository holds before anything is installed; then pick the sources you read from in {available}.",
 	"help_downloading_extensions_para_3": "{extensions} lives in {browse}, beside the sources it gives. {settings} › 07 — BROWSE has a row that opens it too, with how many are installed and how many have updates.",
+	"help_downloading_extensions_para_4": "An extension is a program: it can read what this app keeps on this device, your sign-ins to paired computers included. An LNReader plugin is a program too, and its sandbox is not a wall. Add only repositories you trust.",
 	"help_downloading_online_title": "READING ONLINE",
 	"help_downloading_online_para": "Open a series from {browse} and read: each chapter comes from the source as you turn. Nothing is kept, and {history} remembers where you stopped. + ADD adds it whenever you decide.",
 	"help_downloading_download_title": "ADD, DOWNLOAD, FOLLOW",
