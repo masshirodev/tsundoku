@@ -1415,7 +1415,10 @@ UNDO again, and the server accepts it. So the band never offers an UNDO the
 server would refuse, nor hides one it would accept, and the refusal shows its
 words without script as well. There is no 503: `undoAdd` is a local `DELETE`
 and never asks the engine, so an engine that is down refuses no UNDO, and a
-typed `refused=503` says nothing and hides nothing.
+typed `refused=503` says nothing and hides nothing. The landing carries the
+ADD's `catalog` too, when it is a BROWSE page (`sourceOrigin`, a
+`/browse/…` path only), so the UNDO that band draws once the cause is gone
+hands the preview a ← that says BROWSE, not SOURCES.
 
 **The band's action keeps `from=`.** Without script UNDO's answer is a load of
 the form's action URL, so that URL carries the band's own parameters and, on a
