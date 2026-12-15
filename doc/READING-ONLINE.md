@@ -93,7 +93,15 @@ player at that episode. The library's series, when it has one, opens instead.
 
 **ADD** on a browsing record (`addAnime`) sets `in_library = 1`, its
 `added_at` and `arrived_at` to now, and keeps every episode, read mark and
-position.
+position. First it plans the record again, from what the preview showed
+(`lastShown`) or else its source, and writes that plan's season, number,
+label and place over each episode it already has, found by `source_url`
+(`replanEpisodes`, `anime/follow.ts`; REFRESH does the same): a record
+written when first opened by a planner fixed since (a season-packed list
+read as one season) becomes the series the preview shows. What the user set
+stays: watched, the place in an episode, a filler or recap mark. A source
+that cannot answer leaves the record as it is and ADD promotes it as before.
+ADD on a series already in the library asks no source.
 
 **The preview of an anime** (`src/lib/library/browsing.ts` for its words):
 

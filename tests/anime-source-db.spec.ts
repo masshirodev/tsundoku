@@ -365,3 +365,104 @@ describe('an anime, previewed and added', () => {
 		later = [];
 	});
 });
+
+/**
+ * A series written by an older planner, read as it left it: every episode in
+ * season 1, the seasons' episodes interleaved by number (the season-packed
+ * list a planner fix since reads as two seasons). Progress and marks the user
+ * gave it are set on episodes the fix moves.
+ */
+describe('an anime written by an older plan', () => {
+	const recordId = `${ANIME}~${Buffer.from('/anime/old-plan').toString('base64url')}`;
+	const key = `aniyomi:${ANIME}:/anime/old-plan`;
+	const oldPlan = (seriesId: number) => {
+		const put = db.prepare(
+			`UPDATE entries SET position = ?, season = 1, episode_number = ?, label = ?
+			WHERE series_id = ? AND source_url = ?`
+		);
+		// Positions moved out of the way first: (series, position) is unique.
+		db.prepare(`UPDATE entries SET position = position + 100 WHERE series_id = ?`).run(seriesId);
+		for (const [position, n, url] of [
+			[1, 1, '/e/s1-1'],
+			[2, 1, '/e/s2-1'],
+			[3, 2, '/e/s1-2'],
+			[4, 2, '/e/s2-2']
+		] as const)
+			put.run(position, n, `Ep. ${n}`, seriesId, url);
+		db.prepare(
+			`UPDATE entries SET read_at = 5, last_position = 1440 WHERE series_id = ? AND source_url = '/e/s2-1'`
+		).run(seriesId);
+		db.prepare(
+			`UPDATE entries SET episode_note = 'filler', last_position = 300
+			WHERE series_id = ? AND source_url = '/e/s1-2'`
+		).run(seriesId);
+	};
+	const rows = (seriesId: number) =>
+		db
+			.prepare(
+				`SELECT position, source_url AS url, season, episode_number AS n, label, read_at AS readAt,
+					last_position AS at, episode_note AS note FROM entries WHERE series_id = ? ORDER BY position`
+			)
+			.all(seriesId);
+	const replanned = [
+		{
+			position: 1,
+			url: '/e/s1-1',
+			season: 1,
+			n: 1,
+			label: 'Ep. 1',
+			readAt: null,
+			at: null,
+			note: ''
+		},
+		{
+			position: 2,
+			url: '/e/s1-2',
+			season: 1,
+			n: 2,
+			label: 'Ep. 2',
+			readAt: null,
+			at: 300,
+			note: 'filler'
+		},
+		{ position: 3, url: '/e/s2-1', season: 2, n: 1, label: 'Ep. 1', readAt: 5, at: 1440, note: '' },
+		{
+			position: 4,
+			url: '/e/s2-2',
+			season: 2,
+			n: 2,
+			label: 'Ep. 2',
+			readAt: null,
+			at: null,
+			note: ''
+		}
+	];
+
+	it('is re-planned when ADD promotes its browsing record, its progress and marks kept', async () => {
+		await downloads.openFromSource(recordId, '/e/s1-1');
+		const record = (
+			db.prepare(`SELECT id FROM series WHERE origin_key = ?`).get(key) as { id: number }
+		).id;
+		oldPlan(record);
+		expect(await downloads.addToLibrary(recordId)).toBe(record);
+		expect(db.prepare(`SELECT in_library FROM series WHERE id = ?`).get(record)).toEqual({
+			in_library: 1
+		});
+		expect(rows(record)).toEqual(replanned);
+		// ADD on the library series it is now asks no source.
+		calls = [];
+		expect(await downloads.addToLibrary(recordId)).toBe(record);
+		expect(calls).toEqual([]);
+	});
+
+	it('is re-planned by REFRESH, its progress and marks kept', async () => {
+		const seriesId = (
+			db.prepare(`SELECT id FROM series WHERE origin_key = ?`).get(key) as {
+				id: number;
+			}
+		).id;
+		oldPlan(seriesId);
+		await animeFollow.checkAnime(seriesId, Date.now(), db, { queue: false });
+		expect(rows(seriesId)).toEqual(replanned);
+	});
+});

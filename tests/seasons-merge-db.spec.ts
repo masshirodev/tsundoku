@@ -417,6 +417,28 @@ describe('merging three seasons', () => {
 		).toEqual([{ season: 2, service: 'anilist' }]);
 	});
 
+	it('keeps every season’s number when REFRESH asks the show’s own key, a flat list', async () => {
+		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
+		// The show's own source lists the first two seasons as one run: its
+		// numbers are its own, and it says nothing of a season.
+		source.lists.set(sourceMangaId('7', '/frieren'), [
+			{ url: '/watch/102/1', name: 'Episode 2', episode_number: 2 },
+			{ url: '/watch/101/1', name: 'Episode 1', episode_number: 1 }
+		]);
+		await checkAnime(101, NOW, db, {
+			queue: false,
+			origin: { key: 'aniyomi:7:/frieren', season: null }
+		});
+		const row = (url: string) =>
+			db
+				.prepare(
+					`SELECT season, episode_number AS n, label FROM entries WHERE series_id = 101 AND source_url = ?`
+				)
+				.get(url);
+		expect(row('/watch/101/1')).toEqual({ season: 1, n: 1, label: 'Ep. 1' });
+		expect(row('/watch/102/1')).toEqual({ season: 2, n: 2, label: 'Ep. 2' });
+	});
+
 	it('runs FOLLOW on the merged show, asking the last season', async () => {
 		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
 		const url = '/frieren-s3';
