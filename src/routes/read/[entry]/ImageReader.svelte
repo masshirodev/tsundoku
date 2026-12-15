@@ -2860,7 +2860,14 @@
 
 	{#if menu}
 		<ReaderPageMenu
-			highlight={data.record ? null : { kept: !!menuKept, incognito: data.incognito }}
+			highlight={data.record
+				? null
+				: {
+						kept: !!menuKept,
+						incognito: data.incognito,
+						// What `waitOnDevice` allows: offline, the press waits rather than fails.
+						waits: !data.series.hidden && !data.reveal
+					}}
 			onhighlight={() => {
 				const m = menu;
 				// Read before the menu goes: what is kept is derived from it.

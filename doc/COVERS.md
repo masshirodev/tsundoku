@@ -291,9 +291,12 @@ names its chapter when it's another chapter's page ("NOW CH. 3 · P. 14 ·
 CHOSEN"). The meta line of a manga carries the chapter and its place
 ("MANHWA · CH. 88 · 88 OF 120"), because a chapter's number is not always its
 place. Offline the menu still opens, its rows dimmed, with **○ OFFLINE ·
-COVERS NEED THE WORKSTATION** (in the image reader, whose menu also keeps a
-page as a highlight, **○ OFFLINE · HIGHLIGHTS AND COVERS NEED THE
-WORKSTATION**; [`HIGHLIGHTS.md`](HIGHLIGHTS.md)): nothing is queued.
+COVERS NEED THE WORKSTATION**: no cover choice is queued. The image reader's
+menu also keeps a page as a highlight, and offline that row stays pressable
+where a highlight may wait on the device (a public series, reveal off), the
+line unchanged; where it may not (a hidden series, reveal), the row is dimmed
+too and the line is **○ OFFLINE · HIGHLIGHTS AND COVERS NEED THE
+WORKSTATION** ([`HIGHLIGHTS.md`](HIGHLIGHTS.md), "A page kept offline").
 
 **What it stores:** `POST /api/covers` sets a book's `entries.cover_page` and
 a series' `cover_entry` and `cover_page` (migration 23), answers with the whole

@@ -176,7 +176,11 @@ P. 23`.
 wait") waits on the device in IndexedDB, as its entry, page and `pageEnd`; the
 workstation makes the copy when it arrives. The band says `WAITING TO BE SENT ·
 P. 5 · AT THE NEXT CONNECTION` with **DON'T SEND**, which takes it back before
-anything is asked. A press waits like this when the device says it's offline,
+anything is asked. The page menu's HIGHLIGHT THIS PAGE is the same press: offline it stays
+pressable wherever the cell's press may wait (a public series, reveal off),
+and its offline line then says only `COVERS NEED THE WORKSTATION`; on a
+hidden series or under reveal it is off, with `HIGHLIGHTS AND COVERS NEED THE
+WORKSTATION`. A press waits like this when the device says it's offline,
 and when the device says it's online but the POST comes back with no answer
 (the workstation asleep, the tunnel down). It goes with no further press, from
 any screen: when the app is next opened, when the connection comes back, every
@@ -941,7 +945,8 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   the desktop's panel.
 - `tests/tv-highlights-novel.e2e.ts`: a TV shows and makes none.
 - `tests/highlights-queue.spec.ts` and `tests/highlights-queue-flow.e2e.ts`:
-  the offline queue's rules, and a page kept offline end to end.
+  the offline queue's rules, and a page kept offline end to end, from the
+  cell and from the page menu's row.
 - `tests/highlights-preview.spec.ts`: the e2e files' preview refuses a port
   someone else serves.
 - `tests/backup-db.spec.ts`: the copies' mirror.

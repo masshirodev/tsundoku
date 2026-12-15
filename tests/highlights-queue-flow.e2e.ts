@@ -312,6 +312,66 @@ test('a hidden series or reveal keeps nothing on the device, where a public page
 	}
 });
 
+/** The page menu, held open on the page in the middle of the screen. */
+async function pageMenu(page: Page) {
+	await expect(async () => {
+		if (await banner(page).count()) await page.keyboard.press('Escape');
+		await expect(banner(page)).toHaveCount(0, { timeout: 1_000 });
+	}).toPass();
+	const vp = page.viewportSize()!;
+	await page.mouse.move(vp.width / 2, vp.height / 3);
+	await page.mouse.down();
+	const menu = page.getByRole('dialog', { name: /^Page \d+$/ });
+	await expect(menu).toBeVisible();
+	await page.mouse.up();
+	return menu;
+}
+
+test('offline, the page menu’s HIGHLIGHT THIS PAGE waits on the device as the cell does', async ({
+	page,
+	context
+}) => {
+	await readAt(page, firstEntry('Chainsaw Man'), 22);
+	await context.setOffline(true);
+	try {
+		// The page's own word, not the cell's: the controls come and go on their own.
+		await expect.poll(() => onLine(page)).toBe(false);
+		const menu = await pageMenu(page);
+		// Only the covers need the workstation: the highlight can wait for it.
+		await expect(menu.locator('.off')).toContainText('COVERS NEED THE WORKSTATION');
+		await expect(menu.locator('.off')).not.toContainText('HIGHLIGHTS');
+		const row = menu.getByRole('button', { name: /HIGHLIGHT THIS PAGE/ });
+		await expect(row).toBeEnabled();
+		await row.click();
+		await expect(band(page)).toContainText('WAITING TO BE SENT');
+		expect(await queued(page)).toHaveLength(1);
+		// It leaves nothing waiting behind for the next case's connection.
+		await band(page).getByRole('button', { name: "DON'T SEND" }).click();
+		await expect.poll(() => queued(page)).toEqual([]);
+	} finally {
+		await context.setOffline(false);
+	}
+});
+
+test('offline under reveal, the page menu’s HIGHLIGHT THIS PAGE is off, and says why', async ({
+	page,
+	context
+}) => {
+	await command(page, '/reveal');
+	await readAt(page, firstEntry('Chainsaw Man'), 22);
+	await context.setOffline(true);
+	try {
+		// The page's own word, not the cell's: the controls come and go on their own.
+		await expect.poll(() => onLine(page)).toBe(false);
+		const menu = await pageMenu(page);
+		await expect(menu.locator('.off')).toContainText('HIGHLIGHTS AND COVERS NEED THE WORKSTATION');
+		await expect(menu.getByRole('button', { name: /HIGHLIGHT THIS PAGE/ })).toBeDisabled();
+		expect(await queued(page)).toEqual([]);
+	} finally {
+		await context.setOffline(false);
+	}
+});
+
 test('several refused: the band counts them and names no series', async ({ page }) => {
 	const entry = firstEntry('Yofukashi no Uta');
 	let answer = 0;
