@@ -1,11 +1,18 @@
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { zip } from './helpers/zip-writer';
 
+const work = mkdtempSync(join(tmpdir(), 'tsundoku-volume-covers-'));
+const library = join(work, 'library');
+afterAll(() => rmSync(work, { recursive: true, force: true }));
 // Before anything imports db.ts: getDb() reads this once and memoises.
 process.env.DATABASE_PATH = ':memory:';
+// A cover folder of this file's own. The run's shared one is swept by every
+// other spec file's `refreshCovers`, whose database holds none of these EPUBs,
+// so a volume's cover file could vanish between two reads of this one.
+process.env.COVER_DIR = join(work, 'covers');
 
 const { getDb } = await import('$lib/server/db');
 const { runImport } = await import('$lib/server/import');
@@ -23,7 +30,6 @@ const { coverImageOfPage, coverPages } = await import('$lib/epub/epub');
  * replaced by a rescan, and hidden while reveal is off.
  */
 
-const library = mkdtempSync(join(tmpdir(), 'tsundoku-volume-covers-'));
 mkdirSync(join(library, 'Library'), { recursive: true });
 
 const esc = (s: string) =>
