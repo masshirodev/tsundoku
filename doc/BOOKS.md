@@ -111,15 +111,18 @@ singleton's `engine_series` row (`engine_url`, `engine_title`, `resolved_at`).
 
 Every reader of a key says what it does with a book's:
 
-| Reader                                                           | A book in a group                                               |
-| ---------------------------------------------------------------- | --------------------------------------------------------------- |
-| `seriesDownloads`                                                | Answers per book (below)                                        |
-| `readsOnline`, `chapterAtSource`, the queue, `deviceBackup`      | Read the book's key; its source, its address, its folder        |
-| `resolveBook`                                                    | `resolveSeries` for one book, with the same six-hour keep       |
-| REFRESH                                                          | Asks every book's source; adds nothing: a book is one entry     |
-| Recognition (`seriesHolding`, `heldByOther`, `libraryIndex`)     | Finds the group by a book's key, so a book is never added twice |
-| Deleting a group, or one book                                    | Buries each book's key, as its own series would have            |
-| A source's switches (`sourceFlagSql`, `concealable`, `ofSource`) | A book in a group flags the group: a switch still reaches it    |
+| Reader                                                             | A book in a group                                                                                                              |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `seriesDownloads`                                                  | Answers per book (below)                                                                                                       |
+| `readsOnline`, `chapterAtSource`, the queue, `deviceBackup`        | Read the book's key; its source, its address, its folder                                                                       |
+| `resolveBook`                                                      | `resolveSeries` for one book, with the same six-hour keep; matched by URL, else by its source's one chapter, never by its slot |
+| REFRESH                                                            | Asks every book's source; adds nothing: a book is one entry                                                                    |
+| Recognition (`seriesHolding`, `heldByOther`, `libraryIndex`)       | Finds the group by a book's key, so a book is never added twice                                                                |
+| IMPORT A BACKUP (`libraryFacts`, `import_series`), `attachWritten` | A book is ALREADY HERE by its key; IMPORT and an attach name the group                                                         |
+| An extension's REMOVE (`removal`, `removeExtension`)               | Counts a group once per source; takes out only its own books' queued rows                                                      |
+| The novel downloader, reading online, ADD (`novels/*`)             | Each volume of a series of volumes by its own key: its plugin, its own book; FOLLOW off                                        |
+| Deleting a group, or one book                                      | Buries each book's key, as its own series would have                                                                           |
+| A source's switches (`sourceFlagSql`, `concealable`, `ofSource`)   | A book in a group flags the group: a switch still reaches it                                                                   |
 
 `seriesDownloads` on a group: `none` when no book is from a source, `elsewhere`
 when no book's source has an extension, `down` when the engine isn't answering,
@@ -127,15 +130,29 @@ otherwise `ok`, each book its own state. A book whose own extension is gone is
 a chapter its source can't be asked about (nothing to queue), beside one that
 can.
 
-**A grouped series is named from its root** (`nameFromRoot`), not from one
-book's folder. The importer writes each download through the series its key
-finds, and a path of none, or one inside the device's folder, would make it
-read that one book's folder as the series' own and mark every other book's file
-gone. A root can itself be the device's folder (a scan makes the Mihon root at
-`<library>/devices/<device>/Mihon` when no other exists, and ADD then uses it),
-so a root under the library's `devices` folder names the group from the library
-folder instead. GROUP, MOVE TO… and FOLD all apply this, whenever the book they
-bring holds a source's key.
+**A grouped series keeps its path whichever book a scan brings.** The
+importer writes each download through the series its key finds, one book's
+folder at a time, and a series holding books (any `entry_origins` row, a
+`mihon-dir:` key's included) is shared (`writeSeries`'s `shared`,
+`src/lib/server/import/write.ts`) wherever its path is: the path is widened
+to cover the new file if it must, each book is named from there, and no other
+book's file is marked gone. Before, a group whose path was inside the
+device's folder (GROUP into a download, whose path `widenTo` widens to
+`<device>/downloads/<Source>`) took the scanned book's folder for its own and
+marked every other book's file gone. Only a series of one manga whose path
+is inside the device's folder takes the plan's folder: its own was renamed.
+A backup (the library's own, or IMPORT A BACKUP) plans no path at all, so it
+never moves one.
+
+**A grouped series is also named from its root** (`nameFromRoot`), not from
+one book's folder, belt and braces: a path of none, or one inside the
+device's folder, is where the importer's rule above would have had to step
+in. A root under the library's `devices` folder names the group from the
+library folder instead: no Mihon root is there any more (every Mihon source
+makes it at `<library>/Mihon`, and migration 97 moved one made before at
+`<library>/devices/<device>/Mihon`), but a device's Hentoid or Library root is
+still made at its own folder when it is the first of its name. GROUP, MOVE TO… and FOLD all apply this, whenever the book they bring
+holds a source's key.
 
 **A queued book goes with its entry.** `download_queue.series_id` is what the
 queue screen joins to find the series, and it cascades with that series, so

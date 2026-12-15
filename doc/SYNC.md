@@ -144,7 +144,11 @@ What that means for each series:
   nothing else needs to know.
 - **A chapter both devices have** keeps the copy already there. The second
   device's copy is on disk, unused.
-- **A series only one device has** stays in that device's folder.
+- **A series only one device has** stays in that device's folder, and takes
+  a renamed folder's new path at the next scan. A series of books (a group,
+  or a series a book was folded into or moved to) never does: each book's
+  folder is one of several, so its path stays and is widened as above
+  ([`BOOKS.md`](BOOKS.md), "Where a book's origin lives").
 - **Missing is per device.** A device answers only for files in its own
   folder, so the phone deleting a chapter never marks the tablet's copy not
   downloaded. Deletes are ignored on the workstation anyway (above), so this
@@ -153,19 +157,22 @@ What that means for each series:
   roots of the same name (`ensureNamedRoot`). There's one hidden Hentoid shelf,
   and a book grouped on the tablet is still found when the phone has it.
   Mihon is one root the same way: tsundoku's downloads
-  (`devices/tsundoku/Mihon`) join the library's `Mihon` root by name, while a
-  backup (the library's `Mihon/autobackup`, or IMPORT A BACKUP) writes to
-  `<library>/Mihon` by path (`ensureRoot`). The two are one root because that
-  root is made at `<library>/Mihon` first, by ADD or the first backup, and a
-  download is only ever of a series the library already has
-  ([`READING-ONLINE.md`](READING-ONLINE.md), "Where a record's series lives").
-  The exception is a database made new over a folder that already holds
-  downloads, scanned before `<library>/Mihon` holds a backup: the downloads
-  then make the `Mihon` root at their own folder, and the next backup makes a
-  second at `<library>/Mihon`. A series is still found by its key in either
-  root, so a manga the downloads' own backup names stays one series; one the
-  downloads know only by their folder (`mihon-dir:…`) is not adopted across
-  roots, and becomes two.
+  (`devices/tsundoku/Mihon`), a backup (the library's `Mihon/autobackup`, or
+  IMPORT A BACKUP) and ADD all write to the root named `Mihon`, whatever its
+  path (`rootOf` with the source's `mihonRootAt`, `src/lib/server/import/index.ts`;
+  `ensureNamedRoot`), and whichever comes first makes it at `<library>/Mihon`,
+  where a library file and a backup look for it. So a database made new over
+  a folder that already holds downloads, scanned before `<library>/Mihon`
+  holds a backup, still has one root: the downloads make it at
+  `<library>/Mihon`, and the next backup writes into it, where it adopts the
+  folders' series (`mihon-dir:…`) by key as any scan does. A library that made
+  its `Mihon` root at the downloads' folder before this, and a second at
+  `<library>/Mihon` with the next backup, has them folded by migration 97: the
+  second root's series move onto the first, which takes the `<library>/Mihon`
+  path (a root made at the downloads' folder alone moves there too), and a
+  manga those two roots made two series of becomes one at the next scan. A series hidden through a source's CONCEAL
+  stays hidden if it moved: its UNDO mark names the root it was under
+  (`seriesMarks`), so UNDO no longer finds it, and it is shown by hand.
 - **A folder one device's download is keyed by** (`mihon-dir:…`, while no
   backup lists the manga yet) is the same series as the one the backup this
   plan carries names — this device's own, or the library's own — and the two

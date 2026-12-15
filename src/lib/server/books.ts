@@ -4,6 +4,7 @@ import { commonDir, fileIn, isUnder, widenTo } from './paths.ts';
 import { dataPaths } from './data-dirs.ts';
 import { libraryWhere } from './visibility.ts';
 import { getDb } from './db.ts';
+import { isSameWork } from './work-identity.ts';
 import { hueFor } from '../library/cover.ts';
 import { setKey, suggestionSets, type Candidate, type Suggestion } from '../library/books.ts';
 import type { Rating } from '../library/types.ts';
@@ -235,10 +236,11 @@ function holdsSourceKey(db: Database.Database, s: SeriesRow, entryId: number): b
  * (import/write.ts, `shared`): a path outside the device folder is what makes
  * it name this book's file from there and answer for this folder alone.
  *
- * A root can be that folder itself: a scan makes the Mihon root at
- * `<library>/devices/<device>/Mihon` when no other exists (import/index.ts,
- * `rootOf`), and ADD then uses it. Such a root names nothing outside the
- * devices, so the library's own folder stands in for it.
+ * A root can be that folder itself: a device's Hentoid or Library root is made
+ * at its own folder when it is the first of its name (import/index.ts,
+ * `rootOf`), as a Mihon root was before every Mihon source made it at
+ * `<library>/Mihon` and migration 97 moved one made earlier. Such a root names
+ * nothing outside the devices, so the library's own folder stands in for it.
  */
 function nameFromRoot(db: Database.Database, seriesId: number) {
 	const { path, root } = db
@@ -1523,13 +1525,13 @@ function releaseReservation(db: Database.Database, kind: 'series' | 'works', id:
 }
 
 /**
- * Whether the row under a Work's id is the Work the journal names: the moment
- * it was made, alone. `works.ts`' `mustBeWork(db, id, made)` and
- * `undoRename` decide the same way, and a rename while merged is an ordinary
- * user action: the name must not make the user's own Work a stranger.
+ * Whether the Work under a journal row's id is the Work the journal names, by
+ * `isSameWork` (work-identity.ts): the id and the moment it was made, never
+ * the name, since a rename while merged is an ordinary user action and must
+ * not make the user's own Work a stranger.
  */
-const sameWorkMoment = (row: { created_at: number }, w: JsonRow): boolean =>
-	Number(row.created_at) === Number(w.created_at);
+const journalsWork = (db: Database.Database, w: JsonRow): boolean =>
+	isSameWork(db, Number(w.id), Number(w.created_at));
 
 /** The Work a series is in now, or null: a series belongs to one Work at most. */
 function workHoldingSeries(db: Database.Database, seriesId: number): number | null {
@@ -1622,7 +1624,7 @@ function restoreWorkRow(
 		insertRow(db, 'works', w, 'plain');
 		return true;
 	}
-	if (row.reserve_at === null) return sameWorkMoment(row, w);
+	if (row.reserve_at === null) return journalsWork(db, w);
 	if (restorable < 2) return false;
 	const columns = Object.keys(w).filter((c) => c !== 'id' && c !== 'reserve_at');
 	db.prepare(
@@ -1942,8 +1944,12 @@ function adoptFolder(
 
 /**
  * A moved file's name and its `available`, written together: the file is named
- * from its new series' folder, a series that has no folder takes the file's own
- * directory, and a file that cannot be named is no file, `available` included.
+ * from its new series' folder, and a file that cannot be named is no file,
+ * `available` included. A series that has no folder takes the season's live
+ * folder where the file lies under it (the downloader writes
+ * `<library>/Anime/<Title>/Season 02/…`, and the season's folder is
+ * `Anime/<Title>`), so the file is named `Season 02/…` from it; else the
+ * file's own directory.
  */
 function moveFileOnto(
 	db: Database.Database,
@@ -1956,9 +1962,23 @@ function moveFileOnto(
 	if (file === '' || from === '') return { file: '', available: 0 };
 	const to = seriesPathOf(db, seriesId);
 	if (to !== '') return { file: relative(to, join(from, file)), available };
-	const dir = dirname(join(from, file));
+	const dir = folderAbove(dirname(join(from, file)), folder);
 	adoptFolder(db, seriesId, dir, folder);
 	return { file: relative(dir, join(from, file)), available };
+}
+
+/**
+ * The directory, or the nearest one above it, that is a season's folder: the
+ * folder itself, or a path ending in it, as `isSeasonFolder` (season-facts.ts)
+ * tells one. The directory itself when none is, or there is no folder.
+ */
+function folderAbove(dir: string, folder: string | null): string {
+	if (!folder) return dir;
+	const isFolder = (d: string) => d === folder || d.endsWith(`/${folder}`);
+	for (let d = dir; ; d = dirname(d)) {
+		if (isFolder(d)) return d;
+		if (dirname(d) === d) return dir;
+	}
 }
 
 /**
@@ -2268,11 +2288,9 @@ function followShowIntoOwnersWork(
 	taken: number,
 	nextTarget: number
 ): void {
-	const owners = (id: number): boolean => {
-		const row = db.prepare(`SELECT created_at FROM works WHERE id = ?`).get(id) as
-			{ created_at: number } | undefined;
-		return !!row && !journal.works.some((w) => sameWorkMoment(row, w));
-	};
+	const owners = (id: number): boolean =>
+		!!db.prepare(`SELECT 1 FROM works WHERE id = ?`).get(id) &&
+		!journal.works.some((w) => isSameWork(db, id, Number(w.created_at)));
 	const targetWork = workHoldingSeries(db, nextTarget);
 	if (targetWork !== null && owners(targetWork)) return;
 	const rows = db
@@ -2566,18 +2584,6 @@ export function mergeSeasons(opts: {
 		.immediate();
 }
 
-/**
- * Whether a Work id is one a merge holds open, not a Work the user can see.
- * The sheet's ADD TO A WORK list reads this so a placeholder
- * never appears there; every other Work reader joins `work_series`, which a
- * placeholder has none of.
- */
-export function isReservedWork(workId: number): boolean {
-	return !!getDb()
-		.prepare(`SELECT 1 FROM works WHERE id = ? AND reserve_at IS NOT NULL`)
-		.get(workId);
-}
-
 /** What a series knows of a merge it is the show of, for the band and the screen. */
 export function mergeState(seriesId: number): { seasons: number; madeAt: number } | null {
 	const row = getDb()
@@ -2651,6 +2657,14 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 				const showPath = seriesPathOf(db, seriesId);
 				const liveFolders = liveSeasonFolders(db, journal);
 				const liveHidden = liveHiddenOf(db, seriesId);
+				// The show's own row for this season goes first: it holds the
+				// season's folder, and a season that streamed when merged has no
+				// `anime_series` row to come back, so `adoptFolder` must find the
+				// folder free when the entries' files name it.
+				db.prepare(`DELETE FROM series_season_facts WHERE series_id = ? AND season = ?`).run(
+					seriesId,
+					season
+				);
 				releaseReservation(db, 'series', taken);
 				// A Work the merge ended keeps its placeholder row: deleting it would
 				// cascade the show's own membership, and the Work would end with no
@@ -2660,10 +2674,9 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 				const lostWorks = new Set<number>();
 				for (const w of journal.works) {
 					const id = Number(w.id);
-					const row = db.prepare(`SELECT created_at FROM works WHERE id = ?`).get(id) as
-						{ created_at: number } | undefined;
-					if (!row) insertRow(db, 'works', w, 'plain');
-					else if (!sameWorkMoment(row, w)) lostWorks.add(id);
+					if (!db.prepare(`SELECT 1 FROM works WHERE id = ?`).get(id))
+						insertRow(db, 'works', w, 'plain');
+					else if (!journalsWork(db, w)) lostWorks.add(id);
 				}
 				insertRow(db, 'series', snap.series, 'plain');
 				restoreSnapshot(db, taken, snap, lostWorks);
@@ -2722,10 +2735,6 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 						WHERE series_id = ? AND entry_id IN (SELECT id FROM entries WHERE series_id = ?)`
 					).run(taken, seriesId, taken);
 				const at = idx + 1;
-				db.prepare(`DELETE FROM series_season_facts WHERE series_id = ? AND season = ?`).run(
-					seriesId,
-					at
-				);
 				db.prepare(`DELETE FROM series_season_links WHERE series_id = ? AND season = ?`).run(
 					seriesId,
 					at

@@ -71,7 +71,13 @@ const chain = (base: number) => {
 let requests = 0;
 let asked: number[] = [];
 /** Runs before a request is answered: hold it, or answer it some other way. */
-let before: ((n: number) => Promise<Response | void> | Response | void) | null = null;
+let before: ((n: number, ids: number[]) => Promise<Response | void> | Response | void) | null =
+	null;
+/** The ids a request asks for, in alias order. */
+const idsOf = (body: { query: string; variables: Record<string, unknown> }) =>
+	[...body.query.matchAll(/m\d+:\s*Media\(id:\s*\$i(\d+)/g)].map((m) =>
+		Number(body.variables[`i${m[1]}`])
+	);
 const heard = () => {
 	requests = 0;
 	asked = [];
@@ -102,9 +108,10 @@ function answer(body: { query: string; variables: Record<string, unknown> }) {
 
 const standIn: typeof fetch = async (_url, init) => {
 	const n = ++requests;
-	const instead = await before?.(n);
+	const body = JSON.parse(String(init?.body));
+	const instead = await before?.(n, idsOf(body));
 	if (instead) return instead;
-	const { status, payload } = answer(JSON.parse(String(init?.body)));
+	const { status, payload } = answer(body);
 	return new Response(JSON.stringify(payload), {
 		status,
 		headers: { 'content-type': 'application/json' }
@@ -389,12 +396,13 @@ describe('the fill, past every limit', () => {
 		}
 		for (const id of [...liveAnime, ...liveComics])
 			expect(graphOf(id), `series ${id}`).not.toBeNull();
-		// A dead anime keeps no graph and stays due; a dead comic's row records
-		// it as answered by nothing, which waits the seven days.
-		for (const id of deadAnime) {
-			expect(row(id)?.graph, `series ${id}`).toBeNull();
-			expect(row(id)?.tried_at).toBeGreaterThan(NOW);
-		}
+		// A dead link's row records it as answered by nothing, an anime's as a
+		// comic's, which waits the seven days.
+		deadAnime.forEach((id, i) => {
+			expect(graphOf(id), `series ${id}`).toEqual({ nodes: {}, unanswered: [900_001 + i] });
+			expect(row(id)?.fetched_at).toBeGreaterThan(NOW);
+			expect(row(id)?.tried_at).toBe(row(id)?.fetched_at);
+		});
 		deadComics.forEach((id, i) => {
 			expect(graphOf(id), `series ${id}`).toEqual({ nodes: {}, unanswered: [900_101 + i] });
 			expect(row(id)?.fetched_at).toBeGreaterThan(NOW);
@@ -404,22 +412,23 @@ describe('the fill, past every limit', () => {
 		expect(Math.max(...perPass)).toBeLessThanOrEqual(10 * (14 + 1) + 11);
 		// The steady state: the cache full, the dead ones waiting, nothing asked.
 		const after = NOW + 9 * TICK;
-		expect(rel.relationsStale(deadAnime[0], after)).toBe(true);
+		expect(rel.relationsStale(deadAnime[0], after)).toBe(false);
 		heard();
 		await expect(cat.fillRelations({ now: after })).resolves.toMatchObject({
 			refreshed: 0,
 			failed: 0
 		});
 		expect(requests).toBe(0);
-		// A day on, only the dead anime are asked again: the dead comics wait.
+		// A day on, nothing is asked: the fill's day is for a failed ask, and a
+		// dead link is not one.
 		heard();
 		await cat.fillRelations({ now: NOW + rel.RELATIONS_RETRY_MS + 9 * TICK });
-		expect(new Set(asked)).toEqual(new Set([900_001, 900_002]));
+		expect(requests).toBe(0);
 		for (const id of liveAnime) expect(row(id)?.fetched_at).toBeLessThan(NOW + 9 * TICK);
-		// Seven days on, the dead comics are asked again: the oldest asks, first.
+		// Seven days on, the dead ones are asked again: the oldest asks, first.
 		heard();
 		await cat.fillRelations({ now: NOW + rel.RELATIONS_STALE_MS + 9 * TICK });
-		expect(asked).toEqual(expect.arrayContaining([900_101, 900_102, 900_103]));
+		expect(asked).toEqual(expect.arrayContaining([900_001, 900_002, 900_101, 900_102, 900_103]));
 	}, 60_000);
 
 	it('keeps asking a series with a good graph each seven days, and a failed refresh keeps the graph', async () => {
@@ -435,7 +444,12 @@ describe('the fill, past every limit', () => {
 		expect(requests).toBe(0);
 		await cat.fillRelations({ now: later });
 		expect(row(show)!.fetched_at).toBe(later);
-		WORLD.clear();
+		// The entry now names a prequel AniList answers nothing for: the walk
+		// stands on it and fails. A dead link's own entry is recorded instead
+		// (other-forms-db), which is not a failure to retry.
+		world(100_000, 'ANIME', 'TV', [
+			{ relationType: 'PREQUEL', node: node(100_005, 'ANIME', 'TV', 1999) }
+		]);
 		const failing = later + rel.RELATIONS_STALE_MS;
 		await cat.fillRelations({ now: failing });
 		expect(row(show)).toMatchObject({ fetched_at: later, tried_at: failing });
@@ -652,6 +666,159 @@ describe('AniList down as a whole', () => {
 		]);
 	});
 
+	describe('one series AniList answers 5xx for alone', () => {
+		/** The loop, each tick a step of `TICK` later than the last. */
+		const ticking = () => {
+			let at = NOW;
+			const loop = fill.fillLoop({ first: FAR, every: FAR }, (o) =>
+				cat.fillRelations({ ...o, now: (at += TICK) })
+			);
+			return { loop, at: () => at };
+		};
+
+		it('holds the queue for five ticks, then is asked past and waits the day', async () => {
+			fresh();
+			const { shows } = library(6, 0);
+			const c = quietly();
+			const [hostage] = shows;
+			const own = 300_000;
+			before = (_n, ids) => (ids.includes(own) ? new Response('', { status: 500 }) : undefined);
+			const { loop, at } = ticking();
+			for (let i = 0; i < fill.HOSTAGE_TICKS; i++) await loop.tick();
+			// As the card measured it: one request a tick, and nothing stored.
+			expect(requests).toBe(fill.HOSTAGE_TICKS);
+			expect(relationRows()).toBe(0);
+			heard();
+			await loop.tick();
+			// The five others, then the hostage once more, refused again.
+			expect(asked.filter((id) => id === own)).toHaveLength(0);
+			expect(requests).toBe(6);
+			for (const id of shows.slice(1)) expect(graphOf(id), `series ${id}`).not.toBeNull();
+			expect(row(hostage)).toMatchObject({ graph: null, fetched_at: null, tried_at: at() });
+			heard();
+			await loop.tick();
+			expect(requests).toBe(0);
+			loop.stop();
+			expect(c.error).not.toHaveBeenCalled();
+		});
+
+		it('in a real outage the probe costs nothing and stamps nothing', async () => {
+			fresh();
+			const { shows } = library(3, 0);
+			const c = quietly();
+			before = html(502);
+			const { loop } = ticking();
+			for (let i = 0; i < fill.HOSTAGE_TICKS + 3; i++) await loop.tick();
+			expect(requests).toBe(fill.HOSTAGE_TICKS + 3);
+			expect(relationRows()).toBe(0);
+			// AniList back: the probe tick asks the rest, then the first again, and stores all.
+			before = null;
+			heard();
+			await loop.tick();
+			loop.stop();
+			for (const id of shows) expect(graphOf(id), `series ${id}`).not.toBeNull();
+			expect(c.error).not.toHaveBeenCalled();
+		});
+
+		it('a comics batch held the same way is asked past as one', async () => {
+			fresh();
+			const { books } = library(0, 12);
+			quietly();
+			const first = books.slice(0, 10);
+			before = (_n, ids) => (ids.includes(400_000) ? new Response('', { status: 503 }) : undefined);
+			const { loop, at } = ticking();
+			for (let i = 0; i <= fill.HOSTAGE_TICKS; i++) await loop.tick();
+			loop.stop();
+			// The two left over are asked and stored; the batch of ten waits the day.
+			for (const id of books.slice(10)) expect(graphOf(id), `series ${id}`).not.toBeNull();
+			for (const id of first) expect(row(id)).toMatchObject({ graph: null, tried_at: at() });
+		});
+
+		it('two series that each fail alone are both held, released, and the one behind them stored', async () => {
+			fresh();
+			const { shows } = library(3, 0);
+			const c = quietly();
+			const alone = [300_000, 300_010];
+			before = (_n, ids) =>
+				ids.some((id) => alone.includes(id)) ? new Response('', { status: 500 }) : undefined;
+			const { loop, at } = ticking();
+			// Five ticks stopped on the first, then five probes stopped on the second:
+			// each a single request, nothing stamped.
+			for (let i = 0; i < 2 * fill.HOSTAGE_TICKS; i++) {
+				heard();
+				await loop.tick();
+				expect(requests, `tick ${i}`).toBe(1);
+			}
+			expect(relationRows()).toBe(0);
+			heard();
+			await loop.tick();
+			// The third asked and stored; each held one asked once more, refused, and stamped.
+			expect(graphOf(shows[2])).not.toBeNull();
+			for (const id of shows.slice(0, 2))
+				expect(row(id), `series ${id}`).toMatchObject({
+					graph: null,
+					fetched_at: null,
+					tried_at: at()
+				});
+			expect(requests).toBe(3);
+			heard();
+			await loop.tick();
+			expect(requests).toBe(0);
+			loop.stop();
+			expect(c.error).not.toHaveBeenCalled();
+		});
+
+		it('an anime held, then the comics batch behind it held too: both released, the next due asked', async () => {
+			fresh();
+			const { shows, books } = library(1, 12);
+			quietly();
+			before = (_n, ids) =>
+				ids.includes(300_000) || ids.includes(400_000)
+					? new Response('', { status: 503 })
+					: undefined;
+			const { loop, at } = ticking();
+			for (let i = 0; i <= 2 * fill.HOSTAGE_TICKS; i++) await loop.tick();
+			loop.stop();
+			// The two comics past the batch were the next due: asked, and stored.
+			for (const id of books.slice(10)) expect(graphOf(id), `series ${id}`).not.toBeNull();
+			for (const id of [shows[0], ...books.slice(0, 10)])
+				expect(row(id), `series ${id}`).toMatchObject({ graph: null, tried_at: at() });
+		});
+
+		it('a real outage with a series already held stamps nothing, a request a tick, and costs the series it met nothing', async () => {
+			fresh();
+			const { shows, books } = library(4, 2);
+			const c = quietly();
+			const alone = (_n: number, ids: number[]) =>
+				ids.includes(300_000) ? new Response('', { status: 500 }) : undefined;
+			before = alone;
+			const { loop } = ticking();
+			for (let i = 0; i < fill.HOSTAGE_TICKS; i++) await loop.tick();
+			// Now AniList goes down as a whole, for long enough to hold more than one.
+			before = html(502);
+			for (let i = 0; i < 4 * fill.HOSTAGE_TICKS; i++) {
+				heard();
+				await loop.tick();
+				expect(requests, `tick ${i}`).toBe(1);
+			}
+			expect(relationRows()).toBe(0);
+			// Back, but the first series still fails alone. The outage held every due
+			// series, so the first tick back has nothing to ask past them: it proves
+			// nothing, stamps nothing, and clears the hold. Then the first series is
+			// held again alone, the rest are asked past it and stored, and it alone
+			// is stamped. No series the outage met is stamped.
+			before = alone;
+			for (let i = 0; i < fill.HOSTAGE_TICKS + 2; i++) await loop.tick();
+			loop.stop();
+			expect(row(shows[0])).toMatchObject({ graph: null, fetched_at: null });
+			for (const id of [...shows.slice(1), ...books]) {
+				expect(graphOf(id), `series ${id}`).not.toBeNull();
+				expect(row(id)!.tried_at, `series ${id}`).toBe(row(id)!.fetched_at);
+			}
+			expect(c.error).not.toHaveBeenCalled();
+		});
+	});
+
 	it('costs nothing once AniList answers: the next tick gets graphs, with no day to wait', async () => {
 		fresh();
 		const { shows, books } = library(25, 25);
@@ -827,15 +994,37 @@ describe('AniList down as a whole', () => {
 		expect(graphOf(books[0])).not.toBeNull();
 	});
 
-	it('leaves `refreshLinks` as it was: an outage there still counts against the series', async () => {
+	it('stops `refreshLinks`’ relations step too: a 5xx there stamps no series', async () => {
 		fresh();
-		const { shows } = library(1, 0);
+		const { shows, books } = library(1, 1);
 		const c = quietly();
 		before = html(502);
 		const r = await cat.refreshLinks({ now: NOW, limit: 0 });
-		expect(r).toMatchObject({ unreachable: false, relations: 0 });
-		expect(row(shows[0])).toMatchObject({ graph: null, tried_at: NOW });
-		expect(c.error).toHaveBeenCalledTimes(1);
+		expect(r).toMatchObject({ unreachable: true });
+		expect(r.reason).toMatch(/^AniList 502: /);
+		expect(r.relations).toBeUndefined();
+		expect(requests).toBe(1);
+		expect(relationRows()).toBe(0);
+		expect(c.error).not.toHaveBeenCalled();
+		// So the fill's next tick asks them, with no day to wait.
+		before = null;
+		heard();
+		await cat.fillRelations({ now: NOW + TICK });
+		expect(graphOf(shows[0])).not.toBeNull();
+		expect(graphOf(books[0])).not.toBeNull();
+	});
+
+	it('stops `refreshLinks`’ relations step at the comics’ 5xx, after the anime it stored', async () => {
+		fresh();
+		const { shows, books } = library(1, 1);
+		const c = quietly();
+		// The anime's walk is one request; the comics' batch is the second.
+		before = (n) => (n > 1 ? html(503)() : undefined);
+		const r = await cat.refreshLinks({ now: NOW, limit: 0 });
+		expect(r).toMatchObject({ unreachable: true });
+		expect(graphOf(shows[0])).not.toBeNull();
+		expect(row(books[0])).toBeUndefined();
+		expect(c.error).not.toHaveBeenCalled();
 	});
 });
 
@@ -872,12 +1061,13 @@ describe('a series deleted during its own ask', () => {
 		expect(c.error).not.toHaveBeenCalled();
 	});
 
-	it('still stamps a series that is there, when its walk comes back with nothing', async () => {
+	it('still writes for a series that is there, when its walk comes back with nothing', async () => {
 		fresh();
 		const show = anime('Still Here', 800_000);
 		const c = quietly();
 		await expect(cat.fillRelations({ now: NOW })).resolves.toMatchObject({ failed: 1 });
-		expect(row(show)).toMatchObject({ graph: null, tried_at: NOW });
+		expect(row(show)).toMatchObject({ fetched_at: NOW, tried_at: NOW });
+		expect(graphOf(show)).toEqual({ nodes: {}, unanswered: [800_000] });
 		expect(c.error).not.toHaveBeenCalled();
 	});
 });
@@ -939,7 +1129,7 @@ describe('two passes at once', () => {
 		rel.clearLinkPass();
 	});
 
-	it('races stamps safely: a failure beside a stored graph keeps the graph', async () => {
+	it('races safely: a dead answer beside a stored graph keeps the graph', async () => {
 		fresh();
 		chain(100_000);
 		const show = anime('Racing Show', 100_000);
@@ -962,11 +1152,10 @@ describe('two passes at once', () => {
 		const stored = row(show)!;
 		release();
 		await failing;
-		expect(row(show)).toMatchObject({
-			graph: stored.graph,
-			fetched_at: stored.fetched_at,
-			tried_at: NOW
-		});
+		// The dead answer is recorded on the graph the other pass stored, not
+		// on what this one read before it asked.
+		expect(graphOf(show)).toEqual({ ...JSON.parse(stored.graph!), unanswered: [100_000] });
+		expect(row(show)).toMatchObject({ fetched_at: NOW, tried_at: NOW });
 	});
 });
 
@@ -984,8 +1173,9 @@ describe('the callers: a second process and the running app', () => {
 			req.on('end', () => {
 				void (async () => {
 					const n = ++requests;
-					await before?.(n);
-					const { status, payload } = answer(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+					const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+					await before?.(n, idsOf(body));
+					const { status, payload } = answer(body);
 					res.writeHead(status, { 'content-type': 'application/json' });
 					res.end(JSON.stringify(payload));
 				})();

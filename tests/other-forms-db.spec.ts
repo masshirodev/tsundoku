@@ -695,24 +695,77 @@ describe('a middle season AniList answers nothing for', () => {
 	});
 
 	it.each(['first', 'last'] as const)(
-		'still fails when the %s season answers nothing, and keeps the old graph',
+		'records a dead %s season beside the old graph, which waits the seven days and still draws',
 		async (which) => {
 			const g = gap();
 			fresh();
 			const show = anime(`Gap Lost ${which}`, g.first, g.middle, g.last);
 			await pass();
-			const before = stored(show);
+			const before = stored(show)!;
+			const drawn = forms(show);
 			WORLD.delete(g[which]);
+			heard();
 			expect(await passAt(LATER)).toMatchObject({ refreshed: 0, failed: 1 });
-			expect(stored(show)).toMatchObject({
-				graph: before!.graph,
-				fetched_at: before!.fetched_at,
-				tried_at: LATER
-			});
-			// Still due, as at the base: a graph it can't refresh is not a fresh one.
-			expect(rel.relationsStale(show, LATER)).toBe(true);
+			// The request, then each alone up to the dead one: `first` is asked first.
+			expect(asks).toHaveLength(which === 'first' ? 2 : 3);
+			const graph = JSON.parse(stored(show)!.graph!);
+			expect(graph.nodes).toEqual(JSON.parse(before.graph!).nodes);
+			// The middle season was recorded dead by the first pass; the link's end joins it.
+			expect(graph.unanswered).toEqual([g.middle, g[which]]);
+			expect(stored(show)).toMatchObject({ fetched_at: LATER, tried_at: LATER });
+			expect(forms(show)).toEqual(drawn);
+			expect(rel.relationsStale(show, LATER)).toBe(false);
+			heard();
+			expect(await passAt(LATER)).toMatchObject({ refreshed: 0, failed: 0 });
+			expect(asks).toEqual([]);
+			expect(rel.relationsStale(show, LATER + rel.RELATIONS_STALE_MS)).toBe(true);
 		}
 	);
+
+	it('asks two link passes at one moment once for a dead first season, and again seven days on', async () => {
+		const g = gap();
+		fresh();
+		WORLD.delete(g.first);
+		const show = anime('Gap Dead Link Pass', g.first, g.middle, g.last);
+		const requests: number[] = [];
+		cat.setAnilistFetch(async (_url, init) => {
+			const { query, variables } = JSON.parse(String(init?.body));
+			const wanted = aliases(query);
+			requests.push(wanted.length);
+			const dead = wanted.some((m) => !held(Number(variables[`i${m[2]}`]), m[3]));
+			const data = Object.fromEntries(
+				wanted.map((m) => [`m${m[1]}`, dead ? null : held(Number(variables[`i${m[2]}`]), m[3])])
+			);
+			return new Response(
+				JSON.stringify(
+					dead ? { errors: [{ message: 'Not Found.', status: 404 }], data } : { data }
+				),
+				{ status: dead ? 404 : 200, headers: { 'content-type': 'application/json' } }
+			);
+		}, 0);
+		try {
+			await cat.refreshLinks({ limit: 0, relations: 50, now: NOW });
+			// The voided request, then `first` alone: dead, and the asking stops.
+			expect(requests).toEqual([3, 1]);
+			expect(JSON.parse(stored(show)!.graph!)).toEqual({ nodes: {}, unanswered: [g.first] });
+			requests.length = 0;
+			await cat.refreshLinks({ limit: 0, relations: 50, now: NOW });
+			expect(requests).toEqual([]);
+			await cat.refreshLinks({ limit: 0, relations: 50, now: LATER });
+			expect(requests).toEqual([3, 1]);
+			expect(stored(show)).toMatchObject({ fetched_at: LATER, tried_at: LATER });
+			// A relink is another id, which the record does not name: asked at once.
+			requests.length = 0;
+			expect(seasons.linkSeason(show, 1, 1, entry(g.before, 'TV'), 'review', LATER)).toBe(true);
+			expect(rel.relationsStale(show, LATER)).toBe(true);
+			await cat.refreshLinks({ limit: 0, relations: 50, now: LATER });
+			expect(requests.length).toBeGreaterThan(0);
+			// A graph again: only the dead middle season is left recorded.
+			expect(JSON.parse(stored(show)!.graph!).unanswered).toEqual([g.middle]);
+		} finally {
+			cat.setAnilistFetch(null);
+		}
+	});
 
 	it('fails, without going round, when the walk itself has to stand on a dead one', async () => {
 		const g = gap();
@@ -732,16 +785,80 @@ describe('a middle season AniList answers nothing for', () => {
 		expect(asks).toHaveLength(5);
 	});
 
-	it('stores nothing for a series never cached whose first season is dead', async () => {
+	it('records only the dead first season for a series never cached, and draws nothing', async () => {
 		const g = gap();
 		fresh();
 		WORLD.delete(g.first);
 		const show = anime('Gap Never', g.first, g.middle, g.last);
 		expect(await pass()).toMatchObject({ refreshed: 0, failed: 1 });
-		expect(stored(show)?.graph).toBeNull();
+		// `last` and the middle were left null by the void, never asked alone:
+		// nobody's answer, so not recorded.
+		expect(JSON.parse(stored(show)!.graph!)).toEqual({ nodes: {}, unanswered: [g.first] });
+		expect(stored(show)).toMatchObject({ fetched_at: NOW, tried_at: NOW });
 		expect(forms(show)).toBeUndefined();
 		// A required season failing stops the re-asking there.
 		expect(asks).toHaveLength(2);
+		expect(rel.relationsStale(show, NOW)).toBe(false);
+	});
+
+	it('records a dead season linked alone, and a dead pair of first and last each asked alone', async () => {
+		const g = gap();
+		fresh();
+		WORLD.delete(g.first);
+		const alone = anime('Gap Alone', g.first);
+		expect(await pass()).toMatchObject({ refreshed: 0, failed: 1 });
+		expect(asks).toHaveLength(1);
+		expect(JSON.parse(stored(alone)!.graph!)).toEqual({ nodes: {}, unanswered: [g.first] });
+		const h = gap();
+		fresh();
+		// Two needs and no middle: the void is asked an entry at a time, so a
+		// living `first` is never taken for the dead one.
+		WORLD.delete(h.last);
+		const pair = anime('Gap Pair', h.first, h.last);
+		expect(await pass()).toMatchObject({ refreshed: 0, failed: 1 });
+		expect(asks).toHaveLength(3);
+		expect(JSON.parse(stored(pair)!.graph!)).toEqual({ nodes: {}, unanswered: [h.last] });
+	});
+
+	it('records no dead season for a link that moved while AniList answered', async () => {
+		const g = gap();
+		fresh();
+		WORLD.delete(g.first);
+		const show = anime('Gap Moved', g.first, g.middle, g.last);
+		let once = false;
+		const relinking = async (query: string, vars: Record<string, unknown>) => {
+			if (!once) {
+				once = true;
+				expect(seasons.linkSeason(show, 1, 1, entry(g.before, 'TV'), 'review', NOW)).toBe(true);
+			}
+			return ask(query, vars);
+		};
+		expect(await rel.refreshRelations(relinking, { now: NOW, limit: 50 })).toMatchObject({
+			refreshed: 0,
+			failed: 1
+		});
+		expect(stored(show)).toMatchObject({ graph: null, fetched_at: null, tried_at: NOW });
+		expect(rel.relationsStale(show, NOW)).toBe(true);
+	});
+
+	it('records nothing when the ask throws, as before', async () => {
+		const g = gap();
+		fresh();
+		const show = anime('Gap Thrown', g.first, g.middle, g.last);
+		const c = vi.spyOn(console, 'error').mockImplementation(() => {});
+		try {
+			const thrown = async () => {
+				throw new Error('socket hang up');
+			};
+			expect(await rel.refreshRelations(thrown, { now: NOW, limit: 50 })).toMatchObject({
+				refreshed: 0,
+				failed: 1
+			});
+		} finally {
+			c.mockRestore();
+		}
+		expect(stored(show)).toMatchObject({ graph: null, fetched_at: null, tried_at: NOW });
+		expect(rel.relationsStale(show, NOW)).toBe(true);
 	});
 
 	it('asks at the next pass when the middle season is relinked to a good entry', async () => {
@@ -831,6 +948,36 @@ describe('one comic AniList answers nothing for', () => {
 		cat.link(gone, entry(920_105, 'MANGA'), 'review', NOW + rel.RELATIONS_STALE_MS);
 		await rel.refreshRelations(ask, { now: NOW + rel.RELATIONS_STALE_MS, limit: 50 });
 		expect(asked).toEqual([920_105]);
+	});
+
+	it('keeps an old graph when its entry dies, waits the seven days, and still draws its forms', async () => {
+		const stored = (id: number) =>
+			db.prepare(`SELECT graph FROM series_relations WHERE series_id = ?`).get(id) as
+				{ graph: string | null } | undefined;
+		fresh();
+		alive(920_121);
+		const was = comic('Comic Died Later', 'manga', 920_121, 'MANGA');
+		const then = NOW - rel.RELATIONS_STALE_MS - 86_400_000;
+		// A graph from eight days ago, while the entry lived.
+		await rel.refreshRelations(ask, { now: then, limit: 50 });
+		expect(rel.otherFormsOf(was, false)?.map((f) => f.anilistId)).toEqual([920_122]);
+		// The entry is gone now: asked once, answered by nothing.
+		WORLD.delete(920_121);
+		heard();
+		expect(await pass()).toMatchObject({ refreshed: 0, failed: 1 });
+		expect(asked.filter((id) => id === 920_121).length).toBeGreaterThan(0);
+		const graph = JSON.parse(stored(was)!.graph!);
+		expect(graph.unanswered).toEqual([920_121]);
+		expect(graph.nodes['920121']?.edges).toEqual([{ type: 'ADAPTATION', id: 920_122 }]);
+		// Not asked again at the same moment, and its OTHER FORMS stays what it was.
+		heard();
+		await pass();
+		expect(asks).toEqual([]);
+		expect(rel.otherFormsOf(was, false)?.map((f) => f.anilistId)).toEqual([920_122]);
+		// A later living answer writes the graph again, without the record.
+		alive(920_121);
+		await rel.refreshRelations(ask, { now: NOW + rel.RELATIONS_STALE_MS, limit: 50 });
+		expect(JSON.parse(stored(was)!.graph!).unanswered).toBeUndefined();
 	});
 
 	it('records nothing when the ask throws: the dead comics stay due at the next pass', async () => {

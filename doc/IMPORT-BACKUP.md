@@ -192,7 +192,9 @@ would be hidden.
 
 - **01 — WHAT IT HOLDS**: series and sources; up to three kinds, then WITH
   READING with the chapters read. Below, how many are already here (by origin
-  key) and SEE ALL n →, which opens the list in place: a search, a tab per
+  key: a series' own, or a book's in a group, whose own key is on the book,
+  [`BOOKS.md`](BOOKS.md), "Where a book's origin lives") and SEE ALL n →,
+  which opens the list in place: a search, a tab per
   kind, 150 rows at a time (150 FURTHER ↓, `SEE_ALL_PAGE`), each marked
   ALREADY HERE or NO SOURCE. The list is for checking, not choosing: there are
   no per-series checkboxes.
@@ -371,9 +373,10 @@ series with one dropped Work counts 2; the opened section says which is
 which. It sits at the end of a log entry and under the result page's WHAT
 CAME IN. The titles appear only
 with reveal on, where the section is absent and the lines are in their places;
-with nothing hidden in the job it is absent too. A line about a survivor and a
-Work that are both gone, with no record, can't be said to be hidden and is
-neither drawn nor counted.
+with nothing hidden in the job it is absent too. A dropped Work's line with
+no record of its fold is counted (nothing proves it shown); one about a
+survivor and a Work that are both gone, whose record says the survivor was
+shown, can't be said to be hidden and is neither drawn nor counted.
 
 The series-so-far band on the library leaves hidden series out
 (`seriesFound`, `import/index.ts`), since that band is on a screen anyone can
@@ -385,8 +388,15 @@ viewer may see.
 `/import/log`: every import of a file and every scan, newest first, an import
 or scan running or waiting at the top with its bar; THIS WEEK, then EARLIER.
 An entry opens in place: the file, its size and where it came from, the
-extensions it lacked, the shelves it made and the categories left out, the
-series refused. A refused file is listed (NOT READ). A preview nobody
+extensions it lacks, the shelves it made and the categories left out, the
+series refused. The extensions are the result page's (`sourcesLacking`): the
+sources a series of it that the viewer may see still lacks, so one installed
+since the import is no longer named, and with reveal off one only a hidden
+series needs is not named at all (its name is that series' trail). The page
+is not sent it either: the log's entry and the result page's row carry the
+outcome filtered (`visibleRow`, `import/log.ts`), never the stored row. The
+shelf names the file made are drawn as they are, reveal or not: whether a
+shelf only hidden series are on counts as hidden is the owner's call. A refused file is listed (NOT READ). A preview nobody
 imported is not an import and is not listed. `?open=backup:<id>` (or
 `scan:<id>`) opens that entry on arrival: GET STARTED's 03, done by an
 import, links its entry so. `?job=<scan job id>` opens the entry of that job,
@@ -418,13 +428,25 @@ these hold.
   shown.
 
 A Work that ended, or whose id another Work now holds, can't be asked, so the
-job's own record answers: each line keeps `hiddenAtFold`, whether the survivor
-was hidden the moment the fold finished (a fold hides the survivor when the
-part folded in was hidden), and a line that was hidden then stays off the list
-however the survivor is shown today. So unhiding the survivor alone never
-prints the name of a Work whose other part is still hidden. A line with no
-such record keeps the survivor's rule alone, since nothing kept can say more.
-With reveal on, every line is drawn. A run that throws part-way still records
+job's own record answers, and fails safe: the line is drawn only when the
+record shows it was shown. Each line keeps `hiddenAtFold`, whether the
+survivor was hidden the moment the fold finished (a fold hides the survivor
+when the part folded in was hidden), and a line hidden then stays off the
+list however the survivor is shown today, so unhiding the survivor alone
+never prints the name of a Work whose other part is still hidden. Each also
+keeps `parts`, the parts the Work still had after the fold (id and
+`added_at`; none when the fold itself ended it): a Work of three or more that
+was shown at its fold, hidden whole with HIDE ALL later and ended after that
+is still hidden in its parts (a Work is hidden whole, never in part), so its
+line is drawn only while every one of them is visible now, and a part
+deleted since cannot say, so it keeps the line off. **A line with no record
+is left out and counted**: jobs from before `hiddenAtFold` was kept, whose
+public Works' lines are then counted with the hidden ones. That is the side
+the owner's rule ("no hidden title or Work name on the page with reveal off")
+says to err on. The record speaks only for the fold and for those parts: a
+Work hidden after its fold whose parts were then deleted or given to
+another Work is past what anything kept can tell. With reveal on, every line
+is drawn. A run that throws part-way still records
 the folds it made (each series is its own transaction); a job a dead process
 left lists none.
 
@@ -439,7 +461,11 @@ Migration 66 (`src/lib/server/db.ts`) adds:
   left out, shelves, how many rated, browsed, local, refused titles, the
   sources it lacked).
 - `import_series`: which series it brought, and whether each was new or
-  merged. **Counts are read through `series` and its root, never stored**, so
+  merged; for a manga that is a book in a group, the group (`seriesHolding`),
+  and an earlier import's keys are its series' own and its books' (the same
+  library). A GROUP takes the singleton's row with it, as a delete does, so
+  the import before a GROUP no longer names those books; the next IMPORT
+  does. **Counts are read through `series` and its root, never stored**, so
   they follow reveal (a hidden series is counted apart, above, with reveal
   off) and a series deleted since stops counting. A series deleted takes its
   row with it; a job forgotten leaves the import unlinked.
@@ -448,8 +474,8 @@ A scan stays a `scan_jobs` row alone; the log reads both. Migration 71 adds
 `scan_jobs.dropped` (JSON, `'[]'` by default): the Works its folds dropped,
 written as the job finishes (`finishJob`). A job stored before that migration
 has `'[]'`, which is right: nothing recorded its folds, and they cannot be read
-back from anything kept. `hiddenAtFold` is one more field in that JSON, so it
-needed no migration.
+back from anything kept. `hiddenAtFold` and `parts` are fields in that JSON,
+so they needed no migration.
 
 ## Limits
 

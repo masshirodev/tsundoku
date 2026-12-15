@@ -2267,8 +2267,58 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 		const has = conn.prepare(`SELECT name FROM pragma_table_info('series')`).pluck().all();
 		if (!has.includes('link_asks'))
 			conn.exec(`ALTER TABLE series ADD COLUMN link_asks INTEGER NOT NULL DEFAULT 0`);
-	}
+	},
+
+	// Migration 97: one `Mihon` root (`oneMihonRoot`, below; doc/SYNC.md, "One
+	// root per source").
+	(conn) => oneMihonRoot(conn)
 ];
+
+/**
+ * Migration 97: a second root named `Mihon` folds into the first. A database
+ * made new over a library whose `devices/tsundoku/Mihon` already held
+ * downloads, scanned before `<library>/Mihon` held a backup, made the root at
+ * the downloads' folder (by name), and the next backup a second at
+ * `<library>/Mihon` (by path). The import now finds every Mihon source's root
+ * by name (`rootOf`, import/index.ts); this folds the two that were made.
+ *
+ * The lowest id is kept, as `ensureNamedRoot` always chose it. Every other
+ * `Mihon` root's series move onto it before that root goes, since a root's
+ * delete cascades to its series. Nothing else names a root: series are found
+ * by key across roots, and no unique index holds a root. When the kept root
+ * sits in a device's folder (`<library>/devices/<device>/Mihon`, alone or
+ * not), it takes the library's own `<library>/Mihon` path, the other root's
+ * when there was one, where a library file and a backup look for it and where
+ * every Mihon source now makes it (the other is deleted first: `path` is
+ * unique). A root's path names no file: a series keeps its own. Series two roots made of one
+ * manga stay two here: the next scan adopts the folder's into the keyed one
+ * (`adoptNamed`, import/fold.ts) now that they share a root. CONCEAL's UNDO
+ * marks hash a series' root (`seriesMarks`), so a moved series' marks stop
+ * matching and it stays hidden: when in doubt, hidden. Run again, it finds one
+ * root and changes nothing.
+ */
+function oneMihonRoot(conn: Database.Database): void {
+	const roots = conn
+		.prepare(`SELECT id, path FROM roots WHERE name = 'Mihon' ORDER BY id`)
+		.all() as { id: number; path: string }[];
+	if (roots.length === 0) return;
+	const [kept, ...others] = roots;
+	// `<library>/devices/<device>/Mihon`: the library's own is `<library>/Mihon`.
+	const device = /^(.*)([\\/])devices\2[^\\/]+\2Mihon$/.exec(kept.path);
+	const home = device
+		? (others.find((r) => !/[\\/]devices[\\/]/.test(r.path))?.path ??
+			`${device[1]}${device[2]}Mihon`)
+		: undefined;
+	const move = conn.prepare(`UPDATE series SET root_id = ? WHERE root_id = ?`);
+	const drop = conn.prepare(`DELETE FROM roots WHERE id = ?`);
+	for (const r of others) {
+		move.run(kept.id, r.id);
+		drop.run(r.id);
+	}
+	// Moved only onto a path no other root holds (`path` is unique).
+	if (home && !conn.prepare(`SELECT 1 FROM roots WHERE path = ?`).get(home))
+		conn.prepare(`UPDATE roots SET path = ? WHERE id = ?`).run(home, kept.id);
+}
 
 /** Migration 93's columns, the same on a series and on an entry; run again, it adds none twice. */
 function keepCoverPictures(conn: Database.Database): void {
@@ -2360,10 +2410,22 @@ function keepWorkFacts(conn: Database.Database): void {
  * whose key names a source (`isSourceSeriesKey`). Two such rows (a bulk delete
  * of two same-titled series at two mirrors, one time) give the URL both
  * scopes: both were deleted, so both keep it gone. A URL with none -- a book
- * deleted alone (`deleteBook` buries no series key), a series whose key named
- * no source, or a row whose series row is not there -- stays at `''`, gone
- * everywhere, as it was. A URL's `''` row goes only once it is attributed.
- * Idempotent: a second run finds no `''` URL row beside a source's key.
+ * deleted alone whose own key names no source, a series whose key named no
+ * source and whose books' keys name none either, or a row whose series row is
+ * not there -- stays at `''`, gone everywhere, as it was. A URL's `''` row goes
+ * only once it is attributed. Idempotent: a second run finds no `''` URL row
+ * beside a source's key.
+ *
+ * The rows cannot tell a series' key from a grouped book's own key: both are
+ * `mihon:<source>:<url>` at `''`, written under one title and one time, and
+ * the `entry_origins` rows that told them apart went with the delete. So a
+ * book's own key counts as a series' key here, and the rung parts from the
+ * forward rule (`scopesOf`, tombstones.ts) in two shapes: a series whose own
+ * key names no source (none, or a folder's) but whose grouped books' keys
+ * do, and a book deleted alone (`deleteBook` buries its own key at `''` since
+ * migration 76) from such a series. The rung buries their URLs at the books'
+ * sources; the forward rule at `''`. The difference is only at a mirror of
+ * that source, and only for a database below v90 (doc/DELETING.md, §3).
  */
 function tombstoneScopes(conn: Database.Database): void {
 	const cols = conn.prepare(`PRAGMA table_info(tombstones)`).all() as { name: string }[];
@@ -2489,11 +2551,21 @@ function subtitleSizeIntoLook(conn: Database.Database): void {
  * is always 84, so the rung cannot see on its own whether it runs on an
  * install or on a new database. `climb` hands it the version it started
  * from: 0 is a new database, which has no settings to keep and must be left
- * for its first visit. Any later start was an install (a web edition tab's
- * stored library too, which climbs the same ladder).
+ * for its first visit. A later start is not proof of an install: a new
+ * database whose first climb stopped partway (a throw, a killed process)
+ * starts its second above 0 with nothing in it. So a start at 0, or a
+ * database with no library in it yet (no root, no series), is a new one; any
+ * other was an install that read the old default (a web edition tab's stored
+ * library too, which climbs the same ladder). An install that never scanned
+ * has neither and is taken for new, which costs it nothing: it had no
+ * browsing to keep.
  */
 function browseLanguagesKept(conn: Database.Database, from: number): void {
 	if (from === 0) return;
+	const library = conn
+		.prepare(`SELECT EXISTS (SELECT 1 FROM series) OR EXISTS (SELECT 1 FROM roots) AS yes`)
+		.get() as { yes: number };
+	if (!library.yes) return;
 	conn
 		.prepare(
 			`INSERT INTO settings (key, value) VALUES ('browse_languages', 'en,ja') ON CONFLICT (key) DO NOTHING`

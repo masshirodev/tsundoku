@@ -185,12 +185,37 @@ export async function addAnime(id: string, now = Date.now()): Promise<number> {
 	if (!key) throw new AddError('That isn’t an anime');
 	const db = getDb();
 	const existing = seriesHolding(key, db);
-	if (existing) return keepOrPromote(existing, false, now, db);
+	if (existing) {
+		if (existing.in_library === 0) await replanRecord(id, existing.id, now);
+		return keepOrPromote(existing, false, now, db);
+	}
 	const seriesId = await writeAnime(id, key, now, false);
 	db.prepare(`UPDATE series SET arrived_at = ? WHERE id = ?`).run(now, seriesId);
 	// ADD from a source that adds hidden: it starts hidden.
 	if (hideIfAddedHidden(seriesId, db)) forgetSourceUse();
 	return seriesId;
+}
+
+/**
+ * A browsing record ADD is about to promote, re-planned first: it was written
+ * when first opened, maybe by a planner fixed since, and the series ADD makes
+ * must say what the preview says (`replanEpisodes`: seasons, numbers, places;
+ * its progress kept). Only a record: ADD on a library series asks no source.
+ * The plan is the preview's (`lastShown`), else the source's; a source that
+ * cannot answer leaves the record as it is, and ADD promotes it as before.
+ */
+async function replanRecord(id: string, seriesId: number, now: number): Promise<void> {
+	try {
+		const a = lastShown(id) ?? (await fetchAnime(id));
+		if (!a) return;
+		const plan = planOf(a, now);
+		// follow.ts imports this module, so it is reached at the call.
+		const { replanEpisodes } = await import('../anime/follow.ts');
+		const db = getDb();
+		db.transaction(() => replanEpisodes(db, seriesId, plan.entries, null))();
+	} catch {
+		// As before: the record is promoted as it stands.
+	}
 }
 
 /**

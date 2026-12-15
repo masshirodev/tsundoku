@@ -18,6 +18,7 @@
 
 import type Database from 'better-sqlite3';
 import { getDb } from './db.ts';
+import { isSameWork } from './work-identity.ts';
 import { HIDDEN_SQL, IN_LIBRARY_SQL, libraryWhere } from './visibility.ts';
 import { setFavourite, setHidden, setRating } from './library.ts';
 import { RATING_MAX } from '../library/rating.ts';
@@ -209,6 +210,21 @@ type FactsRow = {
 	inLibrary: number;
 };
 
+/**
+ * A `works w` row that is a Work to the user: not a merge's placeholder for the
+ * Work it ended, which can still hold a season taken out while merged
+ * (doc/WORKS.md, "A placeholder Work can hold a live series"). Every reader
+ * that names a Work to the user joins with it. The writes do not: a series
+ * that leaves a placeholder for another Work left it as from any Work, and an
+ * UNDO puts it back there (`putBack` finds it by `isSameWork`); only
+ * `endIfOne` reads the difference.
+ */
+const NOT_HELD = 'w.reserve_at IS NULL';
+
+/** Whether a Work id is a merge's placeholder: the row `NOT_HELD` leaves out. */
+const isPlaceholder = (db: Database.Database, workId: number): boolean =>
+	!!db.prepare(`SELECT 1 FROM works WHERE id = ? AND reserve_at IS NOT NULL`).get(workId);
+
 const placeholders = (n: number) => Array.from({ length: n }, () => '?').join(',');
 
 function workRow(db: Database.Database, id: number): WorkRecord | undefined {
@@ -222,14 +238,19 @@ function workRow(db: Database.Database, id: number): WorkRecord | undefined {
 /**
  * The Work a screen's form names, or a refusal. `made` is the moment
  * the screen read it at (`works.created_at`); given, a Work under the id made
- * at another moment is another Work, and an ended one is no Work, and both
- * refuse as stale. Absent, it is the id alone, for the callers that read the
- * id in the same request (`workOfSeries`, a db spec).
+ * at another moment is another Work (`isSameWork`), and an ended one is no
+ * Work, and both refuse as stale. Absent, it is the id alone, for the callers
+ * that read the id in the same request (`workOfSeries`, a db spec).
+ *
+ * A merge's placeholder (`reserve_at` set) is the Work the merge ended, held
+ * for its UNGROUP: ended to the user, so it refuses as stale whatever `made`
+ * says. No list offers one, so only a form read before the merge, or a hand-posted one, names it.
  */
 function mustBeWork(db: Database.Database, workId: number, made?: number): WorkRecord {
+	if (made !== undefined && !isSameWork(db, workId, made)) throw new StaleWorkError();
 	const work = workRow(db, workId);
-	if (made !== undefined && work?.createdAt !== made) throw new StaleWorkError();
 	if (!work) throw new WorkError('no such Work');
+	if (isPlaceholder(db, workId)) throw new StaleWorkError();
 	return work;
 }
 
@@ -316,6 +337,10 @@ function titleOf(db: Database.Database, seriesId: number): string {
  */
 function endIfOne(db: Database.Database, workId: number, before: SeriesPlace[]): EndedWork | null {
 	if (membersOf(db, workId).length >= 2) return null;
+	// A merge's placeholder is a Work the merge ended already, holding its id
+	// for UNGROUP, which decides what comes back: ending it again would take
+	// the id from the journal and hand UNDO a Work of one to bring back.
+	if (isPlaceholder(db, workId)) return null;
 	const work = workRow(db, workId);
 	// The members go with the Work: the cascade is the delete, not a second one.
 	db.prepare(`DELETE FROM works WHERE id = ?`).run(workId);
@@ -381,7 +406,7 @@ const refKey = (ref: WorkRef) => `${ref.id}@${ref.createdAt}`;
 function locate(db: Database.Database, restored: Restored, ref: WorkRef): number | null {
 	const mapped = restored.get(refKey(ref));
 	if (mapped !== undefined) return workRow(db, mapped) ? mapped : null;
-	if (workRow(db, ref.id)?.createdAt === ref.createdAt) return ref.id;
+	if (isSameWork(db, ref.id, ref.createdAt)) return ref.id;
 	const rows = db
 		.prepare(`SELECT id, name FROM works WHERE created_at = ? AND id <> ?`)
 		.all(ref.createdAt, ref.id) as { id: number; name: string }[];
@@ -671,7 +696,7 @@ export function workChoices(reveal: boolean): WorkChoice[] {
 				FROM works w
 				JOIN work_series ws ON ws.work_id = w.id
 				JOIN series s ON s.id = ws.series_id JOIN roots r ON r.id = s.root_id
-				WHERE w.reserve_at IS NULL
+				WHERE ${NOT_HELD}
 				GROUP BY w.id
 				${reveal ? '' : `HAVING MIN(${HIDDEN_SQL}) = 0`}
 				ORDER BY w.name COLLATE NOCASE, w.id`
@@ -709,7 +734,7 @@ export function worksOnTagPage(seriesIds: number[], reveal: boolean): TagWork[] 
 		.prepare(
 			`SELECT ws.work_id AS id, w.name, COUNT(DISTINCT ws.series_id) AS here FROM work_series ws
 				JOIN works w ON w.id = ws.work_id
-				WHERE ws.series_id IN (${placeholders(uniq.length)})
+				WHERE ws.series_id IN (${placeholders(uniq.length)}) AND ${NOT_HELD}
 				GROUP BY ws.work_id ORDER BY w.name COLLATE NOCASE, w.id`
 		)
 		.all(...uniq) as { id: number; name: string; here: number }[];
@@ -821,7 +846,7 @@ export function workFeetFor(seriesIds: number[]): Map<number, WorkFootFacts> {
 						OR (x.position = ws.position AND x.series_id <= ws.series_id))) AS part,
 				(SELECT COUNT(*) FROM work_series x WHERE x.work_id = ws.work_id) AS total
 			FROM work_series ws JOIN works w ON w.id = ws.work_id
-			WHERE ws.series_id IN (${placeholders(seriesIds.length)})`
+			WHERE ws.series_id IN (${placeholders(seriesIds.length)}) AND ${NOT_HELD}`
 		)
 		.all(...seriesIds) as {
 		seriesId: number;
@@ -866,7 +891,8 @@ export function addableSeries(
 		.prepare(
 			`SELECT s.id AS seriesId, s.title, s.kind, s.hue, s.cover_at AS cover, w.name AS inWork
 			FROM series s JOIN roots r ON r.id = s.root_id
-			LEFT JOIN work_series ws ON ws.series_id = s.id LEFT JOIN works w ON w.id = ws.work_id
+			LEFT JOIN work_series ws ON ws.series_id = s.id
+			LEFT JOIN works w ON w.id = ws.work_id AND ${NOT_HELD}
 			WHERE ${where}${filter}
 			ORDER BY s.title COLLATE NOCASE, s.id
 			LIMIT ? OFFSET ?`
@@ -878,8 +904,12 @@ export function addableSeries(
 /** The Works a series belongs to at most one of; the row the series screen draws. */
 export function workOfSeries(seriesId: number): WorkRecord | null {
 	const db = getDb();
-	const row = db.prepare(`SELECT work_id FROM work_series WHERE series_id = ?`).get(seriesId) as
-		{ work_id: number } | undefined;
+	const row = db
+		.prepare(
+			`SELECT ws.work_id AS work_id FROM work_series ws JOIN works w ON w.id = ws.work_id
+			WHERE ws.series_id = ? AND ${NOT_HELD}`
+		)
+		.get(seriesId) as { work_id: number } | undefined;
 	return row ? (workRow(db, row.work_id) ?? null) : null;
 }
 
@@ -1345,7 +1375,7 @@ export function undoCreate(facts: CreateFacts): void {
 		const made = new Set(facts.members.map((m) => m.seriesId));
 		// The same Work by id and the moment it was made: a rename since changes
 		// nothing this UNDO puts back, so it does not count as a change here.
-		const same = workRow(db, facts.work.id)?.createdAt === facts.work.createdAt;
+		const same = isSameWork(db, facts.work.id, facts.work.createdAt);
 		if (!same || now.length !== made.size || now.some((id) => !made.has(id)))
 			throw new WorkError(`${facts.work.name} has changed since it was made · undo that first`);
 		db.prepare(`DELETE FROM works WHERE id = ?`).run(facts.work.id);
@@ -1915,6 +1945,8 @@ export function workOfferFor(seriesId: number, reveal: boolean): WorkOffer | nul
 	const me = factsOf(db, seriesId);
 	if (!me || !me.inLibrary) return null;
 	if (me.hidden !== 0 && !reveal) return null;
+	// Any membership, a placeholder's too: a season taken out while merged is
+	// held by the Work the merge ended, which its UNGROUP puts back together.
 	if (db.prepare(`SELECT 1 FROM work_series WHERE series_id = ?`).get(seriesId)) return null;
 	const rows = db
 		.prepare(
@@ -1923,6 +1955,7 @@ export function workOfferFor(seriesId: number, reveal: boolean): WorkOffer | nul
 				${HIDDEN_SQL} AS hidden
 			FROM work_series ws JOIN works w ON w.id = ws.work_id
 			JOIN series s ON s.id = ws.series_id JOIN roots r ON r.id = s.root_id
+			WHERE ${NOT_HELD}
 			ORDER BY ws.work_id, ws.position, ws.series_id`
 		)
 		.all() as (OfferSeries & {

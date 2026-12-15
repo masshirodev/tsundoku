@@ -3,6 +3,7 @@ import { keepOrPromote } from '../browsing.ts';
 import { createHash } from 'node:crypto';
 import { join } from '../fspath.ts';
 import { getDb } from '../db.ts';
+import { seriesHolding } from '../season-facts.ts';
 import { ensureNamedRoot, writeSeries } from '../import/write.ts';
 import { libraryRoot } from '../import/index.ts';
 import { refreshCovers } from '../covers.ts';
@@ -400,8 +401,8 @@ export async function addNovel(id: string, now = Date.now(), browsing = false): 
 	if (!ref) throw new NovelAddError('That isn’t a novel');
 	const db = getDb();
 	const key = novelKeyOf(ref.plugin, ref.path);
-	const existing = db.prepare(`SELECT id, in_library FROM series WHERE origin_key = ?`).get(key) as
-		{ id: number; in_library: number } | undefined;
+	// The series that holds the key: a series of volumes, for a volume grouped into one.
+	const existing = seriesHolding(key, db) ?? undefined;
 	// A browsing record (doc/READING-ONLINE.md): kept longer when opened again, the library's on ADD.
 	if (existing) return keepOrPromote(existing, browsing, now, db);
 	const p = loaded(ref.sourceId);
@@ -414,8 +415,7 @@ export async function addNovel(id: string, now = Date.now(), browsing = false): 
 	const rootId = ensureNamedRoot(db, 'Library', novelRoot(), false);
 	// ADD lifts what a DELETE buried; an online read passes it (doc/DELETING.md).
 	writeSeries(plan, { rootId, jobId: null, now, browsing, asked: browsing ? 'browse' : 'add' });
-	const row = db.prepare(`SELECT id FROM series WHERE origin_key = ?`).get(key) as
-		{ id: number } | undefined;
+	const row = seriesHolding(key, db);
 	if (!row) throw new NovelAddError('it couldn’t be added');
 	if (!browsing) {
 		db.prepare(`UPDATE series SET arrived_at = ? WHERE id = ?`).run(now, row.id);

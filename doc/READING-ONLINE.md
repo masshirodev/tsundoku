@@ -59,8 +59,9 @@ series and its place, and opening again plays the library's.
 ADD, and the first open of a chapter online (which records the series as
 browsing), put the series under a library root, and make that root if the
 library has none yet, as a new install never does: a manga goes to the Mihon
-root (`<library>/Mihon`, the root a scan of `Mihon/` would make;
-`ensureNamedRoot` in `src/lib/server/engine/backend.ts`), an anime to the root
+root (`<library>/Mihon`, the one root every Mihon source writes to, a scan of
+`Mihon/` or of tsundoku's downloads included; `ensureNamedRoot` in
+`src/lib/server/engine/backend.ts`), an anime to the root
 of the kind it will have (`<library>/<kind's folder>`, so a film is under
 `Movies/`; `src/lib/server/engine/anime-source.ts`), and a novel to the
 device library a downloaded novel uses (`addNovel`,
@@ -92,7 +93,15 @@ player at that episode. The library's series, when it has one, opens instead.
 
 **ADD** on a browsing record (`addAnime`) sets `in_library = 1`, its
 `added_at` and `arrived_at` to now, and keeps every episode, read mark and
-position.
+position. First it plans the record again, from what the preview showed
+(`lastShown`) or else its source, and writes that plan's season, number,
+label and place over each episode it already has, found by `source_url`
+(`replanEpisodes`, `anime/follow.ts`; REFRESH does the same): a record
+written when first opened by a planner fixed since (a season-packed list
+read as one season) becomes the series the preview shows. What the user set
+stays: watched, the place in an episode, a filler or recap mark. A source
+that cannot answer leaves the record as it is and ADD promotes it as before.
+ADD on a series already in the library asks no source.
 
 **The preview of an anime** (`src/lib/library/browsing.ts` for its words):
 

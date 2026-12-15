@@ -163,7 +163,8 @@ proto tcp`. firewalld: a rich rule in the default zone, limited to the
   computer, whether or not the phone has checked in since (`pairedCount()`,
   every `paired_devices` row: a phone that redeemed the code and closed its
   tab before it synced has no DEVICES row, but it came through the firewall
-  to redeem it), proves it too, so someone whose phones are paired, with none
+  to redeem it; such a row is pruned 30 days after it was last seen, see
+  "Limits"), proves it too, so someone whose phones are paired, with none
   open now, is never asked on a SETTINGS visit.
   The rule:
   - **The code doesn't restart the wait.** A reach before NEW CODES, or
@@ -408,11 +409,19 @@ a time.
   already on (`scripts/serve.ts`); switching it on later prints nothing.
 - A phone that redeemed a code and never checked in (its tab closed before
   `/api/devices/sync`) leaves a pairing with no DEVICES row. It keeps NO
-  PHONE HAS REACHED away for good, across OFF and ON and a new network, as a
-  pairing should, but SIGN OUT can't reach it (it signs out by DEVICES id),
-  and nothing else removes it: only that phone opening tsundoku again, which
-  syncs and gives it a row to sign out. (`tests/pairing-sign-out-db.spec.ts`
-  holds this as it is, a copy of such a cookie included.)
+  PHONE HAS REACHED away across OFF and ON and a new network, as a pairing
+  should, but SIGN OUT can't reach it (it signs out by DEVICES id). That
+  phone opening tsundoku again syncs and gives it a row to sign out;
+  otherwise it is **pruned 30 days after a request last carried its cookie**
+  (`pruneUnsynced`, by `seen_at`, not `paired_at`: a phone still using the
+  cookie is seen at most a minute ago and is never pruned). Pruning runs
+  where the pairings are counted, `pairedCount()` (the WI-FI poll's NO PHONE
+  HAS REACHED) and GET STARTED's `phones`, so the two always agree; it looks
+  first and takes no write lock when there is nothing to drop. A pruned
+  pairing can bring NO PHONE HAS REACHED back, as a computer with no phone
+  paired should, and its cookie no longer signs in: the phone pairs again,
+  one code. Until then the cookie stands, a copy of it included
+  (`tests/pairing-sign-out-db.spec.ts` holds both).
 - **A session made with the password is not a pairing.** A phone (or THIS
   PHONE's WebView, which can land on a computer's `/login`) that signed in
   by typing the password carries `tsundoku_session`, whose value is derived
@@ -424,7 +433,8 @@ a time.
   `tests/pairing-sign-out-db.spec.ts`.
 - Opening the QR's link on the computer itself redeems the code (using it
   up) and pairs that tab, and a pairing, synced or not, keeps NO PHONE HAS
-  REACHED away for good, across OFF and ON (`pairedCount()`). Only the home
+  REACHED away across OFF and ON (`pairedCount()`), a tab that never synced
+  until it is pruned (above). Only the home
   address typed in a second tab is left out (`ownAddress`). The listener
   marks the computer's own requests `x-tsundoku-self: 1` (overwritten on
   every request, so a phone can't send it), so the pair route
@@ -497,12 +507,14 @@ a copied cookie: a copy of a checked-in phone's cookie, and one under the
 older shared name, signed in at both of the hook's doors and refused on the
 very next read after SIGN OUT; a phone paired at two origins signed out at
 both; another phone left signed in; a pairing never checked in that no SIGN
-OUT ends until it checks in; and a password's or token's session that
+OUT ends until it checks in, and that is pruned once unseen for 30 days
+while a fresh one and a checked-in one stay; and a password's or token's session that
 outlives SIGN OUT and ends only when the password or token changes); `tests/firewall-domain.spec.ts` (the probe's reading
 of each answer, a missing binary and a timeout as unknown, the commands, a
 /24, /16 and /20 network and the fallback, when NO PHONE HAS REACHED shows
 and that a reach before the code or a pairing keeps it quiet, a pairing
-never synced included, `pairedCount` against `pairedDevices`, the kept read
+never synced included, a pruned one no longer, `pairedCount` against
+`pairedDevices`, the kept read
 answering nothing before a slow probe settles and its name after, the load's
 answer before a slow probe and the poll's name after it, no probe with WI-FI
 off, and the panel's answer over both listeners), `tests/lan-listen.spec.ts`

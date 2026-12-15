@@ -204,15 +204,19 @@ export async function deleteSeries(
 		const theirs = highlights ? heldBy([id], reveal, db).ids : [];
 		const copies = db
 			.transaction((): string[] => {
-				// A grouped book's own key: the group's deletion buries
-				// each book at its source, as its own would.
+				// A grouped book's own key, and a merged show's seasons' keys:
+				// the deletion buries each at its source, as its own series'
+				// deletion would, so no scan of a season brings it back. Read
+				// here, before the series row's delete cascades both tables away.
 				const ownKeys = (
 					db
 						.prepare(
 							`SELECT eo.origin_key AS k FROM entry_origins eo JOIN entries e ON e.id = eo.entry_id
-							WHERE e.series_id = ?`
+							WHERE e.series_id = ?
+							UNION SELECT origin_key FROM series_season_facts
+							WHERE series_id = ? AND origin_key IS NOT NULL`
 						)
-						.all(id) as { k: string }[]
+						.all(id, id) as { k: string }[]
 				).map((r) => r.k);
 				bury(db, [row.origin_key ?? '', ...ownKeys], row.title, now);
 				// Its chapters at its own source, and at every source it is found by:

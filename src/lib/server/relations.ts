@@ -36,12 +36,13 @@ export type Ask = (query: string, variables: Record<string, unknown>) => Promise
 export const RELATIONS_STALE_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * How long the background fill leaves a series whose last ask failed (doc/LINKS.md,
- * "How the cache fills"). An anime's dead link stays due for good
- * (`relationsStale`), so without this the fill would ask it every tick,
- * forever. A comic's link AniList answered nothing for is recorded instead and
- * waits `RELATIONS_STALE_MS` (`refreshComics`); a comic whose ask threw waits
- * this. A link made since the failed ask is another question, and is not kept
- * waiting (`waitsItsTurn`).
+ * "How the cache fills"). A series whose walk failed stays due
+ * (`relationsStale`), so without this the fill would ask it every tick. A
+ * link AniList answered nothing for (a comic's own entry, an anime's first or
+ * last season) is recorded instead and waits `RELATIONS_STALE_MS`
+ * (`refreshComics`, `refreshRelations`); an ask that threw, or a walk that
+ * failed further on, waits this. A link made since the failed ask is another
+ * question, and is not kept waiting (`waitsItsTurn`).
  */
 export const RELATIONS_RETRY_MS = 24 * 60 * 60 * 1000;
 /** Rounds of requests one walk may take: back and forward each step once a round. */
@@ -199,48 +200,79 @@ export const voided = (answers: Map<number, unknown>) =>
 
 /**
  * Ask a voided request's entries one at a time, into `answers`, stopping at
- * the first one `required` says the caller can't do without.
+ * the first one `required` says the caller can't do without. Returns the ids
+ * it asked: a null among them is AniList's answer, a null left from the void
+ * is nobody's.
  */
 export async function askAlone<T extends { id: number }>(
 	answers: Map<number, T | null>,
 	how: Asking,
 	ask: Ask,
 	required: (id: number) => boolean = () => false
-): Promise<void> {
+): Promise<Set<number>> {
+	const asked = new Set<number>();
 	for (const id of answers.keys()) {
 		const m = (await askEntries<T>([id], how, ask)).get(id) ?? null;
 		answers.set(id, m);
-		if (!m && required(id)) return;
+		asked.add(id);
+		if (!m && required(id)) break;
 	}
+	return asked;
 }
 
 /**
- * Ask AniList for the entries the walk needs, with their edges, and walk again
- * until it needs nothing. A walk that still needs entries after `MAX_ROUNDS`,
- * or a `first`, a `last` or a need of the walk's that AniList answers nothing
- * for, is not a graph: null, and the cache keeps what it had. An `others` id
- * is best effort: it only adds OTHER FORMS' reach from that
- * season, so one AniList can't answer (deleted, or another catalogue's) is
- * left out and named in the graph's `unanswered`, for `relationsStale`.
+ * What one walk came to. Only `graph` is stored as one; `dead` is recorded
+ * beside the graph the cache holds (`refreshRelations`), and the rest leave
+ * the cache as it was.
+ * - `graph`: the walk ended, its `others` AniList could not answer named in
+ *   `unanswered` (best effort: one only adds OTHER FORMS' reach from that
+ *   season, for `relationsStale`).
+ * - `dead`: AniList answered the link's `first` or `last` (the ids given)
+ *   with nothing. No walk starts without them.
+ * - `need`: a later round's entry, one the walk stands on, answered nothing.
+ * - `voided`: a later round's request of several was voided, so which one is
+ *   dead is not known.
+ * - `rounds`: the walk still needed entries after `MAX_ROUNDS`.
  */
-export async function fetchGraph(from: WalkFrom, ask: Ask): Promise<RelGraph | null> {
+export type FetchedGraph =
+	| { kind: 'graph'; graph: RelGraph }
+	| { kind: 'dead'; ids: number[] }
+	| { kind: 'need'; id: number }
+	| { kind: 'voided' }
+	| { kind: 'rounds' };
+
+/**
+ * Ask AniList for the entries the walk needs, with their edges, and walk again
+ * until it needs nothing (`FetchedGraph` says what else it can come to). A
+ * void in the first round is asked again an entry at a time whenever it held
+ * two or more, so a dead `first` or `last` is told from the others by
+ * AniList's own answer, never guessed from the void.
+ */
+export async function fetchGraph(from: WalkFrom, ask: Ask): Promise<FetchedGraph> {
 	const graph: RelGraph = { nodes: {} };
 	const others = new Set(from.others ?? []);
 	const unanswered = new Set<number>();
 	let needs = [...new Set([from.first, from.last, ...others])];
 	for (let round = 0; needs.length; round++) {
-		if (round >= MAX_ROUNDS) return null;
+		if (round >= MAX_ROUNDS) return { kind: 'rounds' };
 		const answers = await askEntries(needs, { type: 'ANIME' }, ask);
-		// Only the first round holds an `others`: without one, a void is a dead
-		// `first`, `last` or need, and the walk fails as it did before them.
-		if (round === 0 && others.size && voided(answers))
-			await askAlone(answers, { type: 'ANIME' }, ask, (id) => !others.has(id));
+		const wasVoided = voided(answers);
+		// Round 0 alone holds the link's own ids: a void there is asked an entry
+		// at a time, stopping at a dead `first` or `last`. A later round is the
+		// walk's own steps, and any dead one fails it however it is told.
+		const asked =
+			round === 0 && wasVoided
+				? await askAlone(answers, { type: 'ANIME' }, ask, (id) => !others.has(id))
+				: null;
+		if (round > 0 && wasVoided) return { kind: 'voided' };
+		const dead: number[] = [];
 		for (const id of needs) {
 			const m = answers.get(id);
 			if (!m) {
-				// A later round is the walk standing on it: that is a need.
-				if (round > 0 || !others.has(id)) return null;
-				unanswered.add(id);
+				if (round > 0) return { kind: 'need', id };
+				if (others.has(id)) unanswered.add(id);
+				// Left null by the void, not asked alone: nobody's answer.
+				else if (!asked || asked.has(id)) dead.push(id);
 				continue;
 			}
 			const edges = (m.relations?.edges ?? []).filter((e) => e?.node?.id);
@@ -252,10 +284,11 @@ export async function fetchGraph(from: WalkFrom, ask: Ask): Promise<RelGraph | n
 			for (const e of edges)
 				if (!graph.nodes[String(e.node.id)]) graph.nodes[String(e.node.id)] = asNode(e.node, null);
 		}
+		if (dead.length) return { kind: 'dead', ids: dead };
 		needs = walkSeasons(graph, from).needs;
 	}
 	if (unanswered.size) graph.unanswered = [...unanswered];
-	return graph;
+	return { kind: 'graph', graph };
 }
 
 type CacheRow = { graph: string | null; fetched_at: number | null; tried_at: number };
@@ -275,9 +308,11 @@ function cached(seriesId: number, db: Database.Database): RelGraph | null {
  * Whether a series' cache can't answer for it now: none yet, a graph that
  * needs entries it doesn't hold (a relink, a season linked since), or one
  * older than `RELATIONS_STALE_MS`. A series with no walk (unlinked, not an
- * anime) needs nothing. A middle season the graph records as `unanswered` is
- * not a need: it waits for the seven days with the rest of the graph, and a
- * relink is another id, which the record doesn't name, so it is asked at once.
+ * anime) needs nothing. A season the graph records as `unanswered` is not a
+ * need: it waits for the seven days with the rest of the graph, and a relink
+ * is another id, which the record doesn't name, so it is asked at once. A dead
+ * `first` or `last` is read before the needs: no walk starts from it, so what
+ * the kept graph lacks is not asked for until the seven days are out.
  */
 export function relationsStale(
 	seriesId: number,
@@ -291,8 +326,12 @@ export function relationsStale(
 		.get(seriesId) as Pick<CacheRow, 'graph' | 'fetched_at'> | undefined;
 	const graph = cached(seriesId, db);
 	if (!row?.fetched_at || !graph) return true;
-	if (walkSeasons(graph, from).needs.length) return true;
 	const unanswered = new Set(graph.unanswered ?? []);
+	// A dead end of the link: no walk can start, so the graph's needs say
+	// nothing; it waits the seven days like any graph.
+	if (unanswered.has(from.first) || unanswered.has(from.last))
+		return now - row.fetched_at >= RELATIONS_STALE_MS;
+	if (walkSeasons(graph, from).needs.length) return true;
 	if ((from.others ?? []).some((id) => !unanswered.has(id) && !graph.nodes[String(id)]?.edges))
 		return true;
 	return now - row.fetched_at >= RELATIONS_STALE_MS;
@@ -358,12 +397,32 @@ export function linkPassRunning(now = Date.now(), db: Database.Database = getDb(
 }
 
 /**
+ * Count these series' last ask as failed, so the fill's `RELATIONS_RETRY_MS`
+ * holds them: the fill's way out of a 5xx that belongs to one series alone
+ * (relations-fill.ts). Their graphs are kept; a series gone since has nothing
+ * to stamp.
+ */
+export function stampFailed(
+	ids: readonly number[],
+	now = Date.now(),
+	db: Database.Database = getDb()
+): number {
+	const stamp = db.prepare(
+		`INSERT INTO series_relations (series_id, tried_at) SELECT id, ? FROM series WHERE id = ?
+		ON CONFLICT (series_id) DO UPDATE SET tried_at = excluded.tried_at`
+	);
+	return db.transaction(() => ids.reduce((n, id) => n + stamp.run(now, id).changes, 0))();
+}
+
+/**
  * The pass's step (called by `refreshLinks`): up to `limit` anime series whose
  * cache can't answer for them, the ones never asked first, then by when they
  * were last asked, each walked afresh and stored when the walk ends. A walk
- * that fails (AniList answering nothing, an error) keeps the graph the series
- * had and moves only `tried_at`, so the next pass asks the others first. What
- * `fatal` names (`Unreachable`, and for the fill `AnilistDown`; catalogue.ts) is
+ * that fails (an error, a dead step of the walk, too many rounds) keeps the
+ * graph the series had and moves only `tried_at`, so the next pass asks the
+ * others first. A dead `first` or `last` is the exception: recorded in the
+ * kept graph's `unanswered` with `fetched_at`, so it waits the seven days. What
+ * `fatal` names (`Unreachable` and `AnilistDown`; catalogue.ts) is
  * not caught here: the pass stops and the next one carries on, as it does for
  * the links. A cache whose series has no link
  * any more (UNLINK) is dropped, so a reader never meets a graph for a link
@@ -381,6 +440,12 @@ export async function refreshRelations(
 		retryMs?: number;
 		/** Checked before each series: true ends the pass where it stands, and is no failure. */
 		stop?: () => boolean;
+		/** Series this pass leaves out: the fill's probe past one that alone answers 5xx. */
+		skip?: readonly number[];
+		/** The only series this pass may ask, when due: the probe's second ask of them. */
+		only?: readonly number[];
+		/** Told the series a `fatal` failure stopped the pass on, before it is thrown. */
+		stoppedOn?: (ids: number[]) => void;
 	} = {},
 	db: Database.Database = getDb()
 ): Promise<RelationsPass> {
@@ -401,7 +466,13 @@ export async function refreshRelations(
 		)
 		.all() as { id: number; tried: number | null; fetched: number | null; linked: number }[];
 	const due = rows
-		.filter((r) => !waitsItsTurn(r, now, opts.retryMs) && relationsStale(r.id, now, db))
+		.filter(
+			(r) =>
+				!opts.skip?.includes(r.id) &&
+				(!opts.only || opts.only.includes(r.id)) &&
+				!waitsItsTurn(r, now, opts.retryMs) &&
+				relationsStale(r.id, now, db)
+		)
 		.slice(0, opts.limit ?? RELATIONS_PER_PASS);
 	// By way of `series`, so a series deleted during its own ask has nothing to stamp.
 	const stamp = db.prepare(
@@ -417,23 +488,35 @@ export async function refreshRelations(
 		if (opts.stop?.()) break;
 		const from = walkFrom(id, db);
 		if (!from) continue;
-		let graph: RelGraph | null = null;
+		let got: FetchedGraph | null = null;
 		try {
-			graph = await fetchGraph(from, ask);
+			got = await fetchGraph(from, ask);
 		} catch (e) {
-			if (opts.fatal?.(e)) throw e;
+			if (opts.fatal?.(e)) {
+				opts.stoppedOn?.([id]);
+				throw e;
+			}
 			console.error('tsundoku: an anime’s relations could not be fetched:', id, e);
 		}
 		// The links may have moved while AniList answered: store only a graph
 		// that answers for the links the series has now.
 		const still = walkFrom(id, db);
-		if (graph && still && !walkSeasons(graph, still).needs.length) {
-			store.run(id, JSON.stringify(graph), now, now);
+		if (got?.kind === 'graph' && still && !walkSeasons(got.graph, still).needs.length) {
+			store.run(id, JSON.stringify(got.graph), now, now);
 			out.refreshed += 1;
-		} else {
-			stamp.run(now, id);
-			out.failed += 1;
+			continue;
 		}
+		// A dead `first` or `last` (AniList answered, with nothing): recorded, so
+		// it waits the seven days (`relationsStale`) instead of being asked at
+		// every pass. A graph the series already has is kept, the seasons and
+		// OTHER FORMS still draw from it; with none, the record is the ids alone.
+		// Only while the link still names them: a relink is asked at once.
+		if (got?.kind === 'dead' && still && still.first === from.first && still.last === from.last) {
+			const kept = cached(id, db) ?? { nodes: {} };
+			const unanswered = [...new Set([...(kept.unanswered ?? []), ...got.ids])];
+			store.run(id, JSON.stringify({ ...kept, unanswered } satisfies RelGraph), now, now);
+		} else stamp.run(now, id);
+		out.failed += 1;
 	}
 	const comics = opts.stop?.()
 		? { asked: 0, refreshed: 0, failed: 0 }
@@ -456,7 +539,15 @@ export async function refreshRelations(
  */
 async function refreshComics(
 	ask: Ask,
-	opts: { limit?: number; now: number; fatal?: (e: unknown) => boolean; retryMs?: number },
+	opts: {
+		limit?: number;
+		now: number;
+		fatal?: (e: unknown) => boolean;
+		retryMs?: number;
+		skip?: readonly number[];
+		only?: readonly number[];
+		stoppedOn?: (ids: number[]) => void;
+	},
 	stamp: Database.Statement,
 	store: Database.Statement,
 	db: Database.Database
@@ -481,7 +572,7 @@ async function refreshComics(
 	}[];
 	// Fresh: a graph under seven days old with this link's edges, or one that
 	// records this link as answered by nothing (a dead entry waits the seven
-	// days, as an anime's dead middle season does). A relink is another id,
+	// days, as an anime's dead season does). A relink is another id,
 	// which the record does not name, so it is asked at once.
 	const fresh = (r: (typeof rows)[number]) => {
 		if (r.fetched === null || opts.now - r.fetched >= RELATIONS_STALE_MS) return false;
@@ -489,7 +580,14 @@ async function refreshComics(
 		return !!g?.nodes[String(r.anilist)]?.edges || !!g?.unanswered?.includes(r.anilist);
 	};
 	const due = rows
-		.filter((r) => ownEntry(r) !== null && !waitsItsTurn(r, opts.now, opts.retryMs) && !fresh(r))
+		.filter(
+			(r) =>
+				!opts.skip?.includes(r.id) &&
+				(!opts.only || opts.only.includes(r.id)) &&
+				ownEntry(r) !== null &&
+				!waitsItsTurn(r, opts.now, opts.retryMs) &&
+				!fresh(r)
+		)
 		.slice(0, opts.limit ?? RELATIONS_PER_PASS);
 	if (!due.length) return { asked: 0, refreshed: 0, failed: 0 };
 	let answers = new Map<number, Answered | null>();
@@ -506,7 +604,11 @@ async function refreshComics(
 		if (voided(answers)) await askAlone(answers, { type: 'MANGA' }, ask);
 		answered = true;
 	} catch (e) {
-		if (opts.fatal?.(e)) throw e;
+		// The batch is one request: a stop belongs to all of it, not to one comic.
+		if (opts.fatal?.(e)) {
+			opts.stoppedOn?.(due.map((r) => r.id));
+			throw e;
+		}
 		console.error('tsundoku: comics’ relations could not be fetched:', e);
 	}
 	let refreshed = 0;
@@ -520,21 +622,20 @@ async function refreshComics(
 				.prepare(`SELECT anilist_id AS anilist FROM series_links WHERE series_id = ?`)
 				.get(r.id) as { anilist: number | null } | undefined;
 			if (!m || now?.anilist !== r.anilist) {
-				// Dead, and no graph for this link to keep: recorded, so it waits
-				// the seven days. A graph this link already has is kept, stamped.
-				if (
-					answered &&
-					!m &&
-					now?.anilist === r.anilist &&
-					!cached(r.id, db)?.nodes[String(r.anilist)]?.edges
-				)
+				// Dead (AniList answered, with nothing): recorded, so it waits the
+				// seven days. A graph the series already has is kept, OTHER FORMS
+				// still draws from it, and names the link as answered by nothing;
+				// a later living answer writes the graph again without it.
+				if (answered && !m && now?.anilist === r.anilist) {
+					const kept = cached(r.id, db) ?? { nodes: {} };
+					const unanswered = [...new Set([...(kept.unanswered ?? []), r.anilist])];
 					store.run(
 						r.id,
-						JSON.stringify({ nodes: {}, unanswered: [r.anilist] } satisfies RelGraph),
+						JSON.stringify({ ...kept, unanswered } satisfies RelGraph),
 						opts.now,
 						opts.now
 					);
-				else stamp.run(opts.now, r.id);
+				} else stamp.run(opts.now, r.id);
 				continue;
 			}
 			const edges = (m.relations?.edges ?? []).filter((e) => e?.node?.id);

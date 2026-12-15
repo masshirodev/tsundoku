@@ -55,9 +55,25 @@ export const isDownloadsError = (e: unknown) =>
 export const isAddError = (e: unknown) =>
 	e instanceof engine.AddError || e instanceof novels.NovelAddError || isDownloadsError(e);
 
-/** A series' source family, by its key (`keyFamily`); null when it has none. */
+/**
+ * A series' source family, by its key (`keyFamily`). A group has no key of
+ * its own: it is its books' family when they all have one family (a series of
+ * a novel's volumes is the novel downloader's), else null.
+ */
 function seriesFamily(seriesId: number): SourceFamily | null {
-	return keyFamily(followOrigin(seriesId).key);
+	const own = keyFamily(followOrigin(seriesId).key);
+	if (own) return own;
+	const books = new Set(
+		(
+			getDb()
+				.prepare(
+					`SELECT DISTINCT eo.origin_key AS k FROM entry_origins eo
+					JOIN entries e ON e.id = eo.entry_id WHERE e.series_id = ?`
+				)
+				.all(seriesId) as { k: string }[]
+		).map((r) => keyFamily(r.k))
+	);
+	return books.size === 1 ? ([...books][0] ?? null) : null;
 }
 
 /** One answer per downloader, and one for a series no family's downloader takes. */
@@ -90,7 +106,7 @@ export const seriesDownloads = async (
 		mihon: fromEngine,
 		none: fromEngine
 	});
-	// A group has no family of its own: its books' are the engine's.
+	// A group with no one family of its books' (one-offs from no source) is the engine's.
 	const here = downloadsHere(edition(), seriesFamily(seriesId) ?? 'mihon');
 	const d: SeriesDownloads =
 		!here && (found.kind === 'ok' || found.kind === 'down') ? { ...found, notHere: true } : found;

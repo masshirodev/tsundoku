@@ -77,7 +77,11 @@ rows (every series that was never merged) reads as a plain series. An entry
 with a NULL season reads season 0's row (a flat list, the per-season links'
 own rule). Two seasons of one series may share a key; two series may not hold
 one (`heldByOther`, which MOVE and the writer ask). The merge, below, is what
-writes the rows.
+writes the rows. Two readers that are easy to miss: the player
+(`src/routes/read/[entry]/+page.server.ts`) names the episode's own season's
+source (`entryOrigin`) for its opener and its NEEDS A CHECK line, while a
+browsing record's preview stays the series' own key; and a delete buries
+every season's key with the series' (doc/DELETING.md §3).
 
 ## Grouping seasons into one show
 
@@ -218,6 +222,38 @@ sees it, and a trigger takes it away when the merge is undone or the show is
 deleted. `tests/migrations-db.spec.ts` proves the cascade; the merge spec adds
 a series and a Work between merge and undo and watches both come back.
 
+**A placeholder series' id is no series, with reveal on as off.**
+`/series/<id>` answers it 404, and so does every form posted to it (the
+route's `load` and `target()` ask `reserve_at` before anything else), the
+same 404 as an id nothing holds. Not a redirect to the show: the show may be
+hidden, and a redirect would have to check it is visible under the current
+reveal first, or `/series/<absorbed id>` becomes a way to learn a hidden
+show's id. Before this the page's 404 rested on the browsing-record branch
+(`in_library = 0` with no preview), and a form posted with reveal on wrote
+onto the placeholder. `tests/seasons-merge-db.spec.ts` calls the route's
+`load` and `?/hide` with reveal on; `tests/seasons-group-flow.e2e.ts` opens
+and posts to both absorbed ids after its merge.
+
+**A placeholder Work can hold a live series, and is still no Work.** Taking a
+season other than the first out while merged puts that season's own
+`work_series` row back, onto the Work the merge ended when there was one, so
+the placeholder holds a member the user can see. It stays the Work the merge
+ended until UNGROUP: every reader that names a Work to the user joins `works`
+with `reserve_at IS NULL` (`workOfSeries`, behind the series screen's WORK row
+and its actions, `workFeetFor`, `worksOnTagPage`, `workOfferFor`,
+`workChoices`, and `addableSeries`' "in" line), so the season reads as in no
+Work rather than "part 1 of 1", and `mustBeWork` refuses a form that names a
+placeholder as stale. What still sees the row is what must: `workOfferFor`
+offers such a season nothing, and an add or a group that takes it into
+another Work moves it out of the placeholder as from any Work, and its UNDO
+puts it back there (`putBack` finds the placeholder by `isSameWork`), so
+UNGROUP still brings the Work back with it. The one difference is `endIfOne`:
+it never ends a placeholder, which the merge ended already. Ending it again
+took the id from the journal, told the user a Work they could not see had
+ended, and the add's UNDO then made it again as a visible Work of one.
+`tests/seasons-merge-db.spec.ts` ("a taken-out season and the journal") holds
+each of those to it.
+
 **A Work that was live at the merge is the journal's only while its id is its
 own.** The merge writes no reservation for a Work that keeps two members
 through it, so the user can still end that Work while the show is merged. If
@@ -229,7 +265,9 @@ is no part of that identity: the Work comes back under the name it was given,
 with the membership the journal holds (below, for the members grouped
 elsewhere since). The journal's Work is lost for good only when a stranger
 holds its id, and its membership is then not put back on the stranger; the
-seasons themselves still come back. That comparison is `restoreWorkRow`'s, and
+seasons themselves still come back. That comparison is `isSameWork`'s
+(`src/lib/server/work-identity.ts`), the one check of a Work's identity that
+`works.ts`' `mustBeWork` and UNDO and `books.ts`' `restoreWorkRow` all ask, and
 `tests/seasons-merge-db.spec.ts` proves it through `works.ungroup` plus
 `createWork` and through a `works.takeOut` that leaves the Work short of
 members.
@@ -266,7 +304,12 @@ renumbered. Taking the **first** season out hands the show to the next
 season's row, under the name it was merged with, and puts the first back as
 the series it was; the show's folder is the first remaining season's that has
 one, so a streaming season beside it does not erase the later files. A season
-with no folder that holds a file takes the file's own directory instead. The
+with no folder that holds a file takes the season's live folder where the file
+lies under it (the downloader's `<library>/Anime/<Title>/Season 02/…`, named
+`Season 02/…` from `Anime/<Title>`), else the file's own directory, and its
+`anime_series` row names that folder: the show's own facts row for the season
+is deleted before the season's files are named, so the folder is free for it
+(`adoptFolder` refuses a folder another series' row holds). The
 show's Work membership is the journal's here too: the next season keeps the
 place it had, the taken-out first season keeps its own like any taken-out
 season, and the take-out never fails on the Work it was in. **A Work made

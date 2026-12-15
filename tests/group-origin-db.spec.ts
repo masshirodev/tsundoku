@@ -28,7 +28,9 @@ const books = await import('$lib/server/books');
 const { readsOnline } = await import('$lib/server/pages/online');
 const { queueRows, enqueue: enqueueEntries } = await import('$lib/server/engine/queue');
 const worker = await import('$lib/server/engine/worker');
-const { attachWritten } = await import('$lib/server/import/index');
+const { attachWritten, runImport } = await import('$lib/server/import/index');
+const { cbz, comicInfo } = await import('./helpers/mihon-fixture');
+const { saveSeries } = await import('$lib/server/series-edit');
 const { refreshMany, refreshSeries } = await import('$lib/server/refresh');
 const { deleteBook, deleteSeries } = await import('$lib/server/delete');
 const { forgetSourceUse, libraryIndex, seriesForKey, sourceUse } =
@@ -49,6 +51,8 @@ const asked: { method: string; url?: string; sourceId?: string }[] = [];
 const failing = new Set<string>();
 /** Urls a source has since moved to another address. */
 const moved = new Map<string, string>();
+/** Urls whose source lists this many chapters, numbered from 1, none at the gallery's own URL. */
+const lists = new Map<string, number>();
 let server: Server;
 
 beforeAll(async () => {
@@ -78,9 +82,20 @@ beforeAll(async () => {
 					status: 2,
 					thumbnail_url: null
 				});
-			if (b.method === 'getChapterList')
+			if (b.method === 'getChapterList') {
+				const many = lists.get(url);
+				if (many)
+					return json(
+						Array.from({ length: many }, (_, i) => ({
+							url: `${url}/part/${i + 1}`,
+							name: `Chapter ${i + 1}`,
+							scanlator: null,
+							chapter_number: i + 1
+						}))
+					);
 				// A gallery lists one chapter, under its own URL.
 				return json([{ url: `${url}/read`, name: 'Chapter', scanlator: null, chapter_number: 1 }]);
+			}
 			if (b.method === 'getPageList')
 				return json(
 					[1, 2].map((i) => ({
@@ -119,6 +134,7 @@ const reset = () => {
 	asked.length = 0;
 	failing.clear();
 	moved.clear();
+	lists.clear();
 	db.prepare(`DELETE FROM series`).run();
 	db.prepare(`DELETE FROM tombstones`).run();
 	db.prepare(`DELETE FROM settings WHERE key LIKE 'source_%' OR key LIKE 'source-%'`).run();
@@ -321,6 +337,42 @@ describe('the series screen, once grouped', () => {
 		// Each ask is details then chapters; six books is at most twelve calls.
 		await new Promise((ok) => setTimeout(ok, 150));
 		expect(asked.slice(before).filter((c) => c.method === 'getDetailsManga').length).toBe(6);
+	});
+
+	it('finds a book whose chapter moved by the one chapter its source lists, whatever its slot', async () => {
+		const { entryIds, one, two } = await pair();
+		// The source moved both: their chapters' URLs are not the entries' any more.
+		moved.set(one.url, '/moved/1');
+		moved.set(two.url, '/moved/2');
+		const chapter = (id: number) =>
+			db.prepare(`SELECT engine_url AS url FROM engine_chapters WHERE entry_id = ?`).get(id);
+		db.prepare(`DELETE FROM engine_chapters`).run();
+		await worker.resolveBook(entryIds[1], deps, true);
+		// Slot 2, its source's chapter 1.
+		expect(chapter(entryIds[1])).toEqual({ url: '/moved/2/read' });
+		await worker.resolveBook(entryIds[0], deps, true);
+		expect(chapter(entryIds[0])).toEqual({ url: '/moved/1/read' });
+	});
+
+	it('never takes a book’s slot for a chapter number when its source lists several', async () => {
+		const { entryIds, two } = await pair();
+		moved.set(two.url, '/moved/2');
+		lists.set('/moved/2', 3);
+		db.prepare(`DELETE FROM engine_chapters`).run();
+		const unmatched = await worker.resolveBook(entryIds[1], deps, true);
+		// Asked, and nothing picked: its chapter 2 is not slot 2's book.
+		expect(unmatched).toHaveLength(3);
+		expect(db.prepare(`SELECT 1 FROM engine_chapters WHERE entry_id = ?`).get(entryIds[1])).toBe(
+			undefined
+		);
+		// Its own URL still finds it among several.
+		db.prepare(`UPDATE entries SET source_url = '/moved/2/part/3' WHERE id = ?`).run(entryIds[1]);
+		await worker.resolveBook(entryIds[1], deps, true);
+		expect(
+			db
+				.prepare(`SELECT engine_url AS url FROM engine_chapters WHERE entry_id = ?`)
+				.get(entryIds[1])
+		).toEqual({ url: '/moved/2/part/3' });
 	});
 
 	it('keeps the source’s new address on the book, not the series', async () => {
@@ -680,6 +732,64 @@ describe('a group’s path when the Mihon root is the device folder', () => {
 			.all(base.id) as { available: number; file: string }[];
 		expect(after.map((e) => e.available)).toEqual([1, 1]);
 		for (const e of after) expect(existsSync(join(row(base.id).path, e.file))).toBe(true);
+	});
+});
+
+describe('a group of downloads known by their folders, scanned again', () => {
+	const deviceRoot = join(library, 'devices', 'tsundoku', 'Mihon');
+	/** A download no backup names yet: its series is keyed by its folder (`mihon-dir:`). */
+	const download = (title: string) => {
+		const folder = join(deviceRoot, 'downloads', 'Folded Site (EN)', title);
+		mkdirSync(folder, { recursive: true });
+		// Named apart, so a book read from the other's folder can't find a file of the same name.
+		const file = join(folder, `${title} 1.cbz`);
+		writeFileSync(
+			file,
+			cbz(
+				comicInfo({
+					title: 'Chapter 1',
+					series: title,
+					number: 1,
+					web: `https://folded.example/${encodeURIComponent(title)}/1`,
+					source: 'Folded Site'
+				})
+			)
+		);
+		return file;
+	};
+	const seriesAt = (file: string) =>
+		(
+			db
+				.prepare(
+					`SELECT s.id FROM series s JOIN entries e ON e.series_id = s.id WHERE s.path || '/' || e.file = ?`
+				)
+				.get(file) as { id: number }
+		).id;
+	afterEach(() => rmSync(join(deviceRoot, 'downloads', 'Folded Site (EN)'), { recursive: true }));
+
+	it('keeps every book’s file when a scan of the downloads brings one of them', async () => {
+		const files = [download('Folded One'), download('Folded Two')];
+		await attachWritten(library, files, deps.now());
+		const [one, two] = files.map(seriesAt);
+		expect(row(one).origin_key).toMatch(/^mihon-dir:/);
+		// One-offs the reader calls doujinshi, as EDIT's kind does: books to group.
+		for (const id of [one, two])
+			expect(saveSeries(id, { kind: { was: 'manga', to: 'doujin' } }, true)).not.toBeNull();
+		// GROUP into the first: its path widens to the source's folder, inside the device's.
+		books.groupIntoSeries({ seriesIds: [two], into: one });
+		expect(row(one).path).toBe(join(deviceRoot, 'downloads', 'Folded Site (EN)'));
+		const check = () => {
+			const after = entriesOf(one);
+			expect(after.map((e) => e.available)).toEqual([1, 1]);
+			for (const e of after) expect(existsSync(join(row(one).path, e.file)), e.file).toBe(true);
+		};
+		check();
+		// The scan: each book's folder planned as its own series, found by its key.
+		const scan = await runImport(library, { now: deps.now() + 1 });
+		// It did write through the group: each folder's plan found it by its book's key.
+		expect(scan.sources.find((r) => r.name === 'Mihon · tsundoku')?.seriesUpdated).toBe(2);
+		check();
+		expect(row(one).path).toBe(join(deviceRoot, 'downloads', 'Folded Site (EN)'));
 	});
 });
 

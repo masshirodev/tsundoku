@@ -52,6 +52,7 @@ import {
 	linkPassRunning,
 	markLinkPass,
 	refreshRelations,
+	stampFailed,
 	type RelationsPass
 } from './relations.ts';
 
@@ -78,18 +79,26 @@ export class Unreachable extends Error {}
 /**
  * AniList answered, and the answer is about AniList rather than this request: a
  * 5xx, a 403, or a body that isn't JSON (doc/LINKS.md, "How the cache fills").
- * Only the background fill reads it, to stop a pass without costing a series its
- * turn. It is not an `Unreachable`, whose other readers (the links page's 503,
- * a season's count of zero, Ranobe's) were written for a failure to reach the
- * service, and every other caller goes on seeing the plain `Error` it always did.
+ * The relation passes read it (the background fill, and `refreshLinks`' relations
+ * step), to stop a pass without costing a series its turn. It is not an
+ * `Unreachable`, whose other readers (the links page's 503, a season's count of
+ * zero, Ranobe's) were written for a failure to reach the service, and every
+ * other caller (`refreshLinks`' resolve and search steps included) goes on seeing
+ * the plain `Error` it always did.
  *
  * A 403 is here because the fill asks with no token, for public ids, by one query
  * shape: nothing in a request of it can be forbidden, so a 403 is AniList or its
  * Cloudflare refusing this client. No 403 was ever seen from here, so that is
- * reasoned from the request and not measured. The cost, if it is ever wrong, is a
- * pass that stops at the same request each tick, one quiet request ten minutes.
+ * reasoned from the request and not measured. A 5xx or 403 that belongs to one
+ * series' request alone would stop the fill at that series each tick; the timer
+ * holds it after `HOSTAGE_TICKS` such ticks (relations-fill.ts) and asks past
+ * every series it holds, and counts one failed only if the next one is
+ * answered and it is refused again.
  */
 export class AnilistDown extends Error {}
+
+/** AniList can't be asked now, by either road: the relation passes stop on it, unstamped. */
+const anilistIsOut = (e: unknown) => e instanceof Unreachable || e instanceof AnilistDown;
 /** A catalogue refused the user's sign-in: expired or revoked (doc/TRACKING.md). */
 export class SignedOut extends Error {}
 
@@ -1453,7 +1462,11 @@ export type PassResult = {
  * The link pass, before the covers are made (after an import, and in
  * `yarn run covers` / `yarn run links`): MAL ids resolved, then up to
  * `limit` series searched, then the relations of up to `relations` anime
- * cached. Unreachable is not an error: the next pass tries.
+ * cached. Unreachable is not an error: the next pass tries. Nor is AniList
+ * down (`AnilistDown`) in the relations step, which stops there unstamped and
+ * says `unreachable`, as the fill does; an import reads nothing of the result
+ * (`afterImport` only logs a throw), so it only tells the scripts' lines
+ * (`yarn run links`, `yarn run covers`).
  */
 export async function refreshLinks(
 	opts: {
@@ -1486,13 +1499,23 @@ export async function refreshLinks(
 		// Last, so a link this pass made has its relations asked for in it:
 		// the series screen's seasons around an anime come from here,
 		// never from a page load.
-		const r = await refreshRelations(anilistPublic, {
-			limit: opts.relations,
-			now,
-			log: opts.log,
-			fatal: (e) => e instanceof Unreachable
-		});
-		out.relations = r.refreshed;
+		// AniList down (`AnilistDown`) stops this step as `Unreachable` does,
+		// so an import during an outage stamps no series (each would then wait
+		// the fill's day); only here: the resolve step and the search still
+		// throw it, as they always did.
+		try {
+			const r = await refreshRelations(anilistPublic, {
+				limit: opts.relations,
+				now,
+				log: opts.log,
+				fatal: anilistIsOut
+			});
+			out.relations = r.refreshed;
+		} catch (e) {
+			if (!(e instanceof AnilistDown)) throw e;
+			out.unreachable = true;
+			out.reason = e.message;
+		}
 	} catch (e) {
 		if (e instanceof Unreachable) {
 			out.unreachable = true;
@@ -1521,19 +1544,36 @@ export type FillResult = RelationsPass & {
 	unreachable: boolean;
 	/** Why AniList couldn't be reached, for the log. */
 	reason?: string;
+	/** The series an unreachable pass stopped on: one anime, or the comics' batch. */
+	stoppedAt?: number[];
+	/** Series counted as failed because the probe past them was answered. */
+	released?: number[];
 };
-
-const anilistIsOut = (e: unknown) => e instanceof Unreachable || e instanceof AnilistDown;
 
 /**
  * The background fill's pass (relations-fill.ts; doc/LINKS.md, "How the cache
  * fills"): only the relations step of `refreshLinks`, never its search. It
  * stands aside for a link pass and gives way to one that starts while it
  * runs. Unreachable is not an error here either, nor is AniList being down
- * (`AnilistDown`): the next tick carries on, and no series lost its turn.
+ * (`AnilistDown`): the next tick carries on, and no series lost its turn; the
+ * result names the series it stopped on (`stoppedAt`).
+ *
+ * `hostages` are series the timer has seen stop pass after pass (`fillLoop`).
+ * This pass leaves them out and asks the next due ones first: down too, and
+ * AniList is down, one request as any down tick, nothing stamped. Answered (a
+ * graph, a dead record, a failure of a series' own), and the hostages are
+ * asked once more, in their order: a 5xx again is the one it stopped on alone
+ * (an anime, or a comics batch), counted as failed (`stampFailed`) so it waits
+ * the day as any failure does, and the rest are asked on; an answer is stored,
+ * so an outage that ends costs the series it held nothing.
  */
 export async function fillRelations(
-	opts: { now?: number; log?: (line: string) => void; stop?: () => boolean } = {}
+	opts: {
+		now?: number;
+		log?: (line: string) => void;
+		stop?: () => boolean;
+		hostages?: readonly number[];
+	} = {}
 ): Promise<FillResult> {
 	const out: FillResult = {
 		refreshed: 0,
@@ -1543,17 +1583,52 @@ export async function fillRelations(
 		unreachable: false
 	};
 	if (linkPassRunning()) return { ...out, skipped: true };
+	const now = opts.now ?? Date.now();
+	// Where the last pass stopped, read after a throw (`stoppedAt` is the result's).
+	let stop: number[];
+	const pass = (only: { skip?: readonly number[]; only?: readonly number[] }) =>
+		refreshRelations(anilistPublic, {
+			now,
+			log: opts.log,
+			fatal: anilistIsOut,
+			retryMs: RELATIONS_RETRY_MS,
+			stop: () => !!opts.stop?.() || linkPassRunning(),
+			stoppedOn: (ids) => (out.stoppedAt = stop = ids),
+			...only
+		});
+	const hostages = opts.hostages?.length ? opts.hostages : undefined;
 	try {
-		Object.assign(
-			out,
-			await refreshRelations(anilistPublic, {
-				now: opts.now,
-				log: opts.log,
-				fatal: anilistIsOut,
-				retryMs: RELATIONS_RETRY_MS,
-				stop: () => !!opts.stop?.() || linkPassRunning()
-			})
-		);
+		Object.assign(out, await pass({ skip: hostages }));
+		// Only an answer says AniList is up: a pass that asked nothing proves nothing.
+		if (hostages && out.refreshed + out.failed > 0) {
+			const released: number[] = [];
+			let left = [...hostages];
+			// Each refusal stamps the series it stopped on, which then waits its
+			// day and is not due: the next ask goes on past it.
+			while (left.length) {
+				stop = [];
+				try {
+					const again = await pass({ only: left });
+					out.refreshed += again.refreshed;
+					out.failed += again.failed;
+					break;
+				} catch (e) {
+					if (!(e instanceof AnilistDown)) throw e;
+					const refused = stop.filter((id) => left.includes(id));
+					if (!refused.length) break;
+					out.failed += stampFailed(refused, now);
+					released.push(...refused);
+					left = left.filter((id) => !refused.includes(id));
+				}
+			}
+			delete out.stoppedAt;
+			if (released.length) {
+				out.released = released;
+				opts.log?.(
+					`relations: ${released.length} series AniList answers 5xx for alone wait the day`
+				);
+			}
+		}
 	} catch (e) {
 		if (!anilistIsOut(e)) throw e;
 		out.unreachable = true;

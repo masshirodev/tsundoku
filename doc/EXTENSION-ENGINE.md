@@ -689,7 +689,9 @@ legacy URLs hits it. Details for the old URL also return the new
 and `engine_chapters` hold what the extension calls a series and a chapter
 now, while the series' key and the entries' URLs never move, and a source's
 chapters are matched to entries by URL, then by recognised chapter number
-(`matchSourceChapters`, `src/lib/server/engine/device.ts`). The same change
+(`matchSourceChapters`, `src/lib/server/engine/device.ts`; a grouped book by
+URL, then by its source's one chapter, since its position is its slot in the
+group). The same change
 reaches Mihon backups made on a device.
 
 ### Toonily and Toonily.me search: most likely dex2jar

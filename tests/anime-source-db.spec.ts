@@ -1,9 +1,15 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+
+// A show's cover is kept only when its host is on the internet, which is a real
+// DNS lookup with no bound of its own (net-guard.ts). The fake's host resolves
+// to nothing, as it does off this stub, without asking the box's resolver,
+// whose one stall of 5 s timed a case out and leaked its late calls into the next.
+vi.mock('node:dns/promises', () => ({ lookup: async () => [] }));
 
 // Before anything imports db.ts: getDb() reads this once and memoises.
 process.env.DATABASE_PATH = ':memory:';
@@ -21,6 +27,7 @@ const animeFollow = await import('$lib/server/anime/follow');
 const queue = await import('$lib/server/engine/queue');
 const { forgetSourceUse } = await import('$lib/server/library-sources');
 const { SHOWN_MS } = await import('$lib/server/engine/anime-source');
+const flags = await import('$lib/server/engine/source-flags');
 
 // An Aniyomi source on the engine (doc/ANIME.md): the same
 // questions a Mihon source answers, under their anime names, and an anime
@@ -112,6 +119,9 @@ beforeEach(() => {
 	browse.forgetAll();
 	forgetSourceUse();
 });
+// A case that times out is abandoned, not stopped: its own `finally` may never
+// run, so the switch it turned on is turned off here before the next case.
+afterEach(() => flags.setSourceFlag(ANIME, 'addedHidden', false));
 
 describe('an anime source in BROWSE', () => {
 	it('lists under ANIME, and is asked its anime names for the same questions', async () => {
@@ -154,7 +164,6 @@ describe('SAME TITLE', () => {
 // Before the anime below is added: its episodes' addresses are this one's too.
 describe('a source that adds hidden', () => {
 	it('ADDED HIDDEN: added from a source that adds hidden, it starts hidden, a browsing record once ADD promotes it', async () => {
-		const flags = await import('$lib/server/engine/source-flags');
 		const row = (id: number) =>
 			db.prepare(`SELECT hidden, in_library AS inLibrary FROM series WHERE id = ?`).get(id);
 		const mangaId = `${ANIME}~${Buffer.from('/anime/hidden-add').toString('base64url')}`;
@@ -201,7 +210,10 @@ describe('an anime, previewed and added', () => {
 			'S1 · Ep. 2 · The Ferry',
 			'S1 · Ep. 1'
 		]);
-		expect(calls.find((c) => c.method === 'getEpisodeList')?.animeData?.url).toBe('/anime/1');
+		// This show's own calls: a late one for another show can't stand in for it.
+		expect(
+			calls.filter((c) => c.method === 'getEpisodeList').map((c) => c.animeData?.url)
+		).toContain('/anime/1');
 		expect(await downloads.mangaKey(id)).toBe(`aniyomi:${ANIME}:/anime/1`);
 	});
 
@@ -210,7 +222,9 @@ describe('an anime, previewed and added', () => {
 		// for it a second time, which a site can turn away.
 		calls = [];
 		const seriesId = await downloads.addToLibrary(id);
-		expect(calls.filter((c) => c.method === 'getEpisodeList')).toEqual([]);
+		expect(
+			calls.filter((c) => c.method === 'getEpisodeList' && c.animeData?.url === '/anime/1')
+		).toEqual([]);
 		const s = db
 			.prepare(`SELECT kind, source, origin_key, root_id FROM series WHERE id = ?`)
 			.get(seriesId);
@@ -349,5 +363,106 @@ describe('an anime, previewed and added', () => {
 		expect(d.kind === 'ok' && d.follow.on).toBe(false);
 		expect(await refreshSeries(seriesId)).toEqual({ kind: 'anime', added: 0 });
 		later = [];
+	});
+});
+
+/**
+ * A series written by an older planner, read as it left it: every episode in
+ * season 1, the seasons' episodes interleaved by number (the season-packed
+ * list a planner fix since reads as two seasons). Progress and marks the user
+ * gave it are set on episodes the fix moves.
+ */
+describe('an anime written by an older plan', () => {
+	const recordId = `${ANIME}~${Buffer.from('/anime/old-plan').toString('base64url')}`;
+	const key = `aniyomi:${ANIME}:/anime/old-plan`;
+	const oldPlan = (seriesId: number) => {
+		const put = db.prepare(
+			`UPDATE entries SET position = ?, season = 1, episode_number = ?, label = ?
+			WHERE series_id = ? AND source_url = ?`
+		);
+		// Positions moved out of the way first: (series, position) is unique.
+		db.prepare(`UPDATE entries SET position = position + 100 WHERE series_id = ?`).run(seriesId);
+		for (const [position, n, url] of [
+			[1, 1, '/e/s1-1'],
+			[2, 1, '/e/s2-1'],
+			[3, 2, '/e/s1-2'],
+			[4, 2, '/e/s2-2']
+		] as const)
+			put.run(position, n, `Ep. ${n}`, seriesId, url);
+		db.prepare(
+			`UPDATE entries SET read_at = 5, last_position = 1440 WHERE series_id = ? AND source_url = '/e/s2-1'`
+		).run(seriesId);
+		db.prepare(
+			`UPDATE entries SET episode_note = 'filler', last_position = 300
+			WHERE series_id = ? AND source_url = '/e/s1-2'`
+		).run(seriesId);
+	};
+	const rows = (seriesId: number) =>
+		db
+			.prepare(
+				`SELECT position, source_url AS url, season, episode_number AS n, label, read_at AS readAt,
+					last_position AS at, episode_note AS note FROM entries WHERE series_id = ? ORDER BY position`
+			)
+			.all(seriesId);
+	const replanned = [
+		{
+			position: 1,
+			url: '/e/s1-1',
+			season: 1,
+			n: 1,
+			label: 'Ep. 1',
+			readAt: null,
+			at: null,
+			note: ''
+		},
+		{
+			position: 2,
+			url: '/e/s1-2',
+			season: 1,
+			n: 2,
+			label: 'Ep. 2',
+			readAt: null,
+			at: 300,
+			note: 'filler'
+		},
+		{ position: 3, url: '/e/s2-1', season: 2, n: 1, label: 'Ep. 1', readAt: 5, at: 1440, note: '' },
+		{
+			position: 4,
+			url: '/e/s2-2',
+			season: 2,
+			n: 2,
+			label: 'Ep. 2',
+			readAt: null,
+			at: null,
+			note: ''
+		}
+	];
+
+	it('is re-planned when ADD promotes its browsing record, its progress and marks kept', async () => {
+		await downloads.openFromSource(recordId, '/e/s1-1');
+		const record = (
+			db.prepare(`SELECT id FROM series WHERE origin_key = ?`).get(key) as { id: number }
+		).id;
+		oldPlan(record);
+		expect(await downloads.addToLibrary(recordId)).toBe(record);
+		expect(db.prepare(`SELECT in_library FROM series WHERE id = ?`).get(record)).toEqual({
+			in_library: 1
+		});
+		expect(rows(record)).toEqual(replanned);
+		// ADD on the library series it is now asks no source.
+		calls = [];
+		expect(await downloads.addToLibrary(recordId)).toBe(record);
+		expect(calls).toEqual([]);
+	});
+
+	it('is re-planned by REFRESH, its progress and marks kept', async () => {
+		const seriesId = (
+			db.prepare(`SELECT id FROM series WHERE origin_key = ?`).get(key) as {
+				id: number;
+			}
+		).id;
+		oldPlan(seriesId);
+		await animeFollow.checkAnime(seriesId, Date.now(), db, { queue: false });
+		expect(rows(seriesId)).toEqual(replanned);
 	});
 });

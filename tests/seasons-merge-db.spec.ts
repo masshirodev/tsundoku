@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -417,6 +417,28 @@ describe('merging three seasons', () => {
 		).toEqual([{ season: 2, service: 'anilist' }]);
 	});
 
+	it('keeps every season’s number when REFRESH asks the show’s own key, a flat list', async () => {
+		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
+		// The show's own source lists the first two seasons as one run: its
+		// numbers are its own, and it says nothing of a season.
+		source.lists.set(sourceMangaId('7', '/frieren'), [
+			{ url: '/watch/102/1', name: 'Episode 2', episode_number: 2 },
+			{ url: '/watch/101/1', name: 'Episode 1', episode_number: 1 }
+		]);
+		await checkAnime(101, NOW, db, {
+			queue: false,
+			origin: { key: 'aniyomi:7:/frieren', season: null }
+		});
+		const row = (url: string) =>
+			db
+				.prepare(
+					`SELECT season, episode_number AS n, label FROM entries WHERE series_id = 101 AND source_url = ?`
+				)
+				.get(url);
+		expect(row('/watch/101/1')).toEqual({ season: 1, n: 1, label: 'Ep. 1' });
+		expect(row('/watch/102/1')).toEqual({ season: 2, n: 2, label: 'Ep. 2' });
+	});
+
 	it('runs FOLLOW on the merged show, asking the last season', async () => {
 		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
 		const url = '/frieren-s3';
@@ -437,6 +459,45 @@ describe('merging three seasons', () => {
 		expect(db.prepare(`SELECT checked_at FROM anime_checks WHERE series_id = 101`).get()).toEqual({
 			checked_at: NOW
 		});
+	});
+
+	it('answers a placeholder’s id 404 on the series screen and its forms, with reveal on', async () => {
+		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
+		const held = db
+			.prepare(`SELECT id FROM series WHERE reserve_at IS NOT NULL ORDER BY id`)
+			.pluck()
+			.all() as number[];
+		expect(held).toEqual([102, 103]);
+		const prefs = await import('$lib/server/prefs');
+		const jar = new Map<string, string>();
+		const cookies = {
+			get: (name: string) => jar.get(name),
+			set: (name: string, value: string) => void jar.set(name, value),
+			delete: (name: string) => void jar.delete(name)
+		};
+		prefs.setRevealed(cookies as never, true, false);
+		expect(prefs.isRevealed(cookies as never)).toBe(true);
+		const screen = await import('../src/routes/series/[id]/+page.server');
+		const before = db.prepare(`SELECT * FROM series WHERE id = 102`).get();
+		const event = (action: string) => {
+			const body = new FormData();
+			body.append('on', '1');
+			return {
+				request: new Request(`http://localhost/series/102?/${action}`, { method: 'POST', body }),
+				params: { id: '102' },
+				url: new URL(`http://localhost/series/102`),
+				cookies,
+				parent: async () => ({})
+			};
+		};
+		type Handler = (e: unknown) => Promise<unknown>;
+		await expect((screen.load as unknown as Handler)(event('load'))).rejects.toMatchObject({
+			status: 404
+		});
+		await expect((screen.actions.hide as unknown as Handler)(event('hide'))).rejects.toMatchObject({
+			status: 404
+		});
+		expect(db.prepare(`SELECT * FROM series WHERE id = 102`).get()).toEqual(before);
 	});
 
 	it('ends the Work of the seasons merged, and the undo brings it back', () => {
@@ -1520,6 +1581,54 @@ describe('a file gained while merged', () => {
 			files.cleanup();
 		}
 	});
+
+	it('gives a taken-out season that streamed when merged the season’s folder, its files named under it', async () => {
+		const files = give();
+		const root = dirname(files.dirs[0]);
+		try {
+			// The third season streamed: no folder, no file, no anime_series row.
+			db.prepare(`UPDATE series SET path = '' WHERE id = 103`).run();
+			db.prepare(`DELETE FROM anime_series WHERE series_id = 103`).run();
+			db.prepare(`UPDATE entries SET file = '', available = 0 WHERE series_id = 103`).run();
+			books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
+			// While merged the downloader gave the season a folder of its own, as
+			// the library names one, and wrote an episode into its Season 03.
+			db.prepare(
+				`UPDATE series_season_facts SET folder = 'Anime/Frieren S3' WHERE series_id = 101 AND season = 3`
+			).run();
+			const url = '/frieren-s3';
+			source.lists.set(sourceMangaId('7', url), [
+				{ url: `${url}/ep-9`, name: 'Episode 9', episode_number: 9 }
+			]);
+			expect(await checkAnime(101, NOW, db, { queue: false })).toEqual({ added: 1, queued: 0 });
+			const added = (
+				db.prepare(`SELECT id FROM entries WHERE episode_number = 9 AND series_id = 101`).get() as {
+					id: number;
+				}
+			).id;
+			const onDisk = join(root, 'Anime', 'Frieren S3', 'Season 03', 'Episode 9.mkv');
+			mkdirSync(dirname(onDisk), { recursive: true });
+			writeFileSync(onDisk, 'x');
+			db.prepare(`UPDATE entries SET file = ?, available = 1 WHERE id = ?`).run(
+				relative(files.dirs[0], onDisk),
+				added
+			);
+
+			books.takeOutSeason(101, 3, NOW);
+			expect(db.prepare(`SELECT path FROM series WHERE id = 103`).get()).toEqual({
+				path: join(root, 'Anime', 'Frieren S3')
+			});
+			expect(db.prepare(`SELECT folder FROM anime_series WHERE series_id = 103`).get()).toEqual({
+				folder: 'Anime/Frieren S3'
+			});
+			expect(
+				db.prepare(`SELECT series_id, file, available FROM entries WHERE id = ?`).get(added)
+			).toEqual({ series_id: 103, file: 'Season 03/Episode 9.mkv', available: 1 });
+			expect(episodeFile(added)).toBe(onDisk);
+		} finally {
+			files.cleanup();
+		}
+	});
 });
 
 describe('a finished download is not queued again', () => {
@@ -2054,6 +2163,50 @@ describe('the user-action table', () => {
 		expect(db.prepare(`SELECT COUNT(*) AS n FROM season_reservations`).get()).toEqual({ n: 0 });
 	});
 
+	it('buries every season’s own key with the show, so no scan of a season brings it back', async () => {
+		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
+		await deleteSeries([101], true, { now: NOW });
+		expect(
+			db
+				.prepare(
+					`SELECT key FROM tombstones WHERE scope = '' AND key LIKE 'aniyomi:%' ORDER BY key`
+				)
+				.all()
+		).toEqual([
+			{ key: 'aniyomi:7:/frieren' },
+			{ key: 'aniyomi:7:/frieren-s2' },
+			{ key: 'aniyomi:7:/frieren-s3' }
+		]);
+	});
+
+	it('opens an episode in the player from its own season’s source', async () => {
+		// The third season comes from another source, which the engine names.
+		db.prepare(
+			`INSERT INTO engine_extensions (pkg, name, kind, version_code, version_name, lib, handle, installed_at, updated_at)
+			VALUES ('ext.other', 'Other', 'anime', 1, '1', 'lib', 'h', 0, 0)`
+		).run();
+		db.prepare(
+			`INSERT INTO engine_sources (id, pkg, name, lang) VALUES ('8', 'ext.other', 'Second Source', 'en')`
+		).run();
+		db.prepare(`UPDATE series SET origin_key = 'aniyomi:8:/frieren-s3' WHERE id = 103`).run();
+		const e = episodeIds();
+		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
+		// The seed's player choice is a stand-in for the table walk, not JSON.
+		db.prepare(`DELETE FROM series_player`).run();
+		const player = await import('../src/routes/read/[entry]/+page.server');
+		type Load = (e: unknown) => Promise<{ source: { id: string; name: string } | null }>;
+		const open = (entryId: number) =>
+			(player.load as unknown as Load)({
+				params: { entry: String(entryId) },
+				url: new URL(`http://localhost/read/${entryId}`),
+				cookies: { get: () => undefined }
+			});
+		const show = (await open(e.s1e1)).source;
+		expect(show?.id).toBe('7');
+		expect((await open(e.s3e1)).source).toEqual({ id: '8', name: 'Second Source' });
+		expect((await open(e.s2e1)).source).toEqual(show);
+	});
+
 	it('leaves an episode deleted while merged gone, and the rest back', async () => {
 		const e = episodeIds();
 		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
@@ -2249,6 +2402,86 @@ describe('the first-season take-out after a Work action', () => {
  * UNGROUP must not reach it, nor a Work the user made of it.
  */
 describe('a taken-out season and the journal', () => {
+	it('is in no Work when the Work it comes back to is the placeholder the merge holds', () => {
+		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
+		expect(books.takeOutSeason(101, 2, NOW)).toBe(102);
+		// The take-out puts the season's own membership back onto the Work the
+		// merge ended, which is a placeholder until UNGROUP: no Work to the user.
+		expect(
+			db
+				.prepare(
+					`SELECT ws.work_id, w.reserve_at IS NOT NULL AS held FROM work_series ws
+					JOIN works w ON w.id = ws.work_id WHERE ws.series_id = 102`
+				)
+				.get()
+		).toEqual({ work_id: 5, held: 1 });
+		expect(works.workOfSeries(102)).toBeNull();
+		expect(works.seriesWorkRow(102, true)).toBeNull();
+		expect(works.workEndOf(102, true)).toBeNull();
+		expect(works.workFeetFor([101, 102, 103]).size).toBe(0);
+		// Nor is it a Work to any list that names one: a tag page, the offer to a
+		// newcomer whose title continues its name, a picker's "in" line.
+		expect(works.worksOnTagPage([101, 102], true)).toEqual([]);
+		outsider(30, 'Frieren Run 2', 'aniyomi:7:/run-2');
+		expect(works.workOfferFor(30, true)).toBeNull();
+		outsider(31, 'A Movie', 'aniyomi:7:/movie');
+		outsider(32, 'A Second Movie', 'aniyomi:7:/movie-2');
+		const other = works.createWork({ seriesIds: [31, 32], name: 'Movies', now: at(7) });
+		expect(
+			works.addableSeries(other.work.id, true).items.find((i) => i.seriesId === 102)
+		).toMatchObject({ inWork: null });
+		// And a form naming it, by hand, refuses as a Work that is no more.
+		expect(() => works.addSeries(5, 30, at(4))).toThrow(works.StaleWorkError);
+		expect(() => works.rename(5, 'Mine', at(4))).toThrow(works.StaleWorkError);
+	});
+
+	/** The merge holds Work 5 for 102 alone; 31 and 32 make another Work to move it into. */
+	function heldSeasonAndAnotherWork() {
+		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
+		books.takeOutSeason(101, 2, NOW);
+		outsider(31, 'A Movie', 'aniyomi:7:/movie');
+		outsider(32, 'A Second Movie', 'aniyomi:7:/movie-2');
+		return works.createWork({ seriesIds: [31, 32], name: 'Movies', now: at(7) }).work;
+	}
+	const heldRow = () => db.prepare(`SELECT name, reserve_at FROM works WHERE id = 5`).get();
+
+	it('moves out of the placeholder into another Work without ending it, and back on UNDO', () => {
+		const movies = heldSeasonAndAnotherWork();
+		const added = works.addSeries(movies.id, 102, movies.createdAt);
+		expect(added).toMatchObject({ former: { workId: 5, position: 2 }, ended: [] });
+		expect(heldRow()).toEqual({ name: 'Frieren Run', reserve_at: NOW });
+		expect(membersOfWork(5)).toEqual([]);
+		// UNDO puts it back where it was: held by the placeholder, in no Work to
+		// the user, and so in the Work UNGROUP brings back.
+		works.undoAdd(added);
+		expect(membersOfWork(5)).toEqual([{ series_id: 102, position: 2 }]);
+		expect(works.workOfSeries(102)).toBeNull();
+		books.ungroupSeasons(101, NOW);
+		expect(heldRow()).toEqual({ name: 'Frieren Run', reserve_at: null });
+		expect(membersOfWork(5)).toEqual([
+			{ series_id: 101, position: 1 },
+			{ series_id: 102, position: 2 },
+			{ series_id: 103, position: 3 }
+		]);
+	});
+
+	it('leaves the placeholder standing when a new Work takes the season, and UNGROUP leaves it there', () => {
+		heldSeasonAndAnotherWork();
+		outsider(33, 'A Third', 'aniyomi:7:/third');
+		const made = works.createWork({ seriesIds: [102, 33], name: 'Mine', now: at(8) });
+		expect(made.ended).toEqual([]);
+		expect(heldRow()).toEqual({ name: 'Frieren Run', reserve_at: NOW });
+		books.ungroupSeasons(101, NOW);
+		expect(membersOfWork(5)).toEqual([
+			{ series_id: 101, position: 1 },
+			{ series_id: 103, position: 3 }
+		]);
+		expect(membersOfWork(made.work.id)).toEqual([
+			{ series_id: 102, position: 1 },
+			{ series_id: 33, position: 2 }
+		]);
+	});
+
 	it('does not pull it back out of the Work the user made of it', () => {
 		twoWorks();
 		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });

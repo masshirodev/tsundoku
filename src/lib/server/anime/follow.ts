@@ -10,6 +10,7 @@ import { fetchAnime, planOf } from '../engine/anime-source.ts';
 import { followQueue, parseAnimeKey } from '../../library/downloads.ts';
 import { followOrigin, resequenceAnime, seasonFacts } from '../season-facts.ts';
 import type { FollowOrigin } from '../season-facts.ts';
+import type { PlannedEntry } from '../../import/plan.ts';
 
 /**
  * FOLLOW for an anime (doc/ANIME.md, "FOLLOW"), as for a manga
@@ -95,16 +96,11 @@ export async function checkAnime(
 		plan.entries = plan.entries.map((e) =>
 			e.episode ? { ...e, episode: { ...e.episode, season: s.season } } : e
 		);
-	// With season rows the sources' own positions mean nothing across them.
-	const severalSources = seasonFacts(seriesId, db).length > 0;
-	const had = new Map(
-		(
-			db
-				.prepare(
-					`SELECT id, source_url, position FROM entries WHERE series_id = ? AND source_url != ''`
-				)
-				.all(seriesId) as { id: number; source_url: string; position: number }[]
-		).map((e) => [e.source_url, e])
+	const had = new Set(
+		db
+			.prepare(`SELECT source_url FROM entries WHERE series_id = ? AND source_url != ''`)
+			.pluck()
+			.all(seriesId) as string[]
 	);
 	const fresh = plan.entries.filter((e) => !had.has(e.sourceUrl));
 	db.transaction(() => {
@@ -123,15 +119,7 @@ export async function checkAnime(
 				{ rootId: s.root_id, jobId: null, now, markMissing: false },
 				db
 			);
-		if (severalSources) resequenceAnime(db, seriesId);
-		else {
-			// The plan's order, the whole series': an episode the source inserted moves the ones after it.
-			const set = db.prepare(`UPDATE entries SET position = ? WHERE id = ?`);
-			for (const e of plan.entries) {
-				const h = had.get(e.sourceUrl);
-				if (h && h.position !== e.position) set.run(e.position, h.id);
-			}
-		}
+		replanEpisodes(db, seriesId, plan.entries, s.season);
 		db.prepare(
 			`INSERT INTO anime_checks (series_id, checked_at) VALUES (?, ?)
 			ON CONFLICT (series_id) DO UPDATE SET checked_at = excluded.checked_at`
@@ -155,6 +143,56 @@ export async function checkAnime(
 		watched
 	);
 	return { added: arrived.length, queued: enqueue(pick, now, db) };
+}
+
+/**
+ * What a fresh plan says of the episodes a series already has, written over
+ * them: each one's season, number and label, and its place. A plan made by a
+ * planner fixed since the episode was written (a season-packed list read as
+ * S1 throughout, then as S1-S4) is then what the series says, on REFRESH and
+ * on ADD's promotion of a browsing record alike. Nothing the user set moves:
+ * not watched, the place in an episode, nor a filler or recap mark
+ * (`episode_note`, which a plan always gives as '', so this is not the
+ * writer's `setEpisode`).
+ *
+ * An episode is found by its `source_url`. One the source now lists under a
+ * URL it had before (a MOVE's `former_url`, `entry_former_urls`) is not
+ * found here: it is a new entry to `checkAnime`, and the writer matches it by
+ * those and writes its episode itself.
+ *
+ * A series with season rows has several sources: their positions mean
+ * nothing across them, so it is resequenced instead, and a plan stamped with
+ * no season (`season` null: the show's own key, a flat list beside season
+ * rows) keeps every stored season and rewrites the number alone.
+ */
+export function replanEpisodes(
+	db: Database.Database,
+	seriesId: number,
+	entries: PlannedEntry[],
+	season: number | null
+): void {
+	const several = seasonFacts(seriesId, db).length > 0;
+	const keepSeason = several && season === null;
+	const had = new Map(
+		(
+			db
+				.prepare(`SELECT id, source_url FROM entries WHERE series_id = ? AND source_url != ''`)
+				.all(seriesId) as { id: number; source_url: string }[]
+		).map((e) => [e.source_url, e.id])
+	);
+	const episode = db.prepare(
+		`UPDATE entries SET season = CASE WHEN ? THEN season ELSE ? END, episode_number = ?, label = ?
+		WHERE id = ?`
+	);
+	// The plan's order, the whole series': an episode the source inserted moves the ones after it.
+	const place = db.prepare(`UPDATE entries SET position = ? WHERE id = ? AND position != ?`);
+	for (const e of entries) {
+		const id = had.get(e.sourceUrl);
+		if (id === undefined) continue;
+		if (e.episode) episode.run(keepSeason ? 1 : 0, e.episode.season, e.episode.number, e.label, id);
+		if (!several) place.run(e.position, id, e.position);
+	}
+	if (several) resequenceAnime(db, seriesId);
 }
 
 /** FOLLOW's step for anime, beside the engine's manga and the plugins' novels. */

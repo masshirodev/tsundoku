@@ -111,11 +111,19 @@ export function numbersUnderNames(
  * 3. the chapter number alone, when only one chapter has it.
  *
  * An entry matched to nothing is left out: the source no longer lists it.
+ *
+ * `book`: one book of a group (`resolveBook`), whose `position` is its slot in
+ * the group, not a number its source gave it: a source numbers a book on its
+ * own, so the slot can't stand for its chapter, and a slot that is another
+ * listed chapter's number would match the wrong one. A book is matched by its
+ * URL, else, when the source lists exactly one chapter (a one-off, the usual
+ * book), by that one; else by nothing.
  */
 export function matchSourceChapters(
 	names: string | readonly string[],
 	local: LocalChapter[],
-	source: SourceChapter[]
+	source: SourceChapter[],
+	opts: { book?: boolean } = {}
 ): { matched: Map<number, SourceChapter>; unmatched: SourceChapter[] } {
 	const numbers = numbersUnderNames(
 		typeof names === 'string' ? [names] : names,
@@ -130,11 +138,13 @@ export function matchSourceChapters(
 		taken.add(hits[0][1]);
 		matched.set(e.id, hits[0][0].c);
 	};
-	const passes: ((e: LocalChapter) => (k: (typeof keyed)[number]) => boolean)[] = [
-		(e) => (k) => k.url === e.url,
-		(e) => (k) => k.number === e.position && (k.c.scanlator ?? '') === e.scanlator,
-		(e) => (k) => k.number === e.position
-	];
+	const passes: ((e: LocalChapter) => (k: (typeof keyed)[number]) => boolean)[] = opts.book
+		? [(e) => (k) => k.url === e.url, () => () => keyed.length === 1]
+		: [
+				(e) => (k) => k.url === e.url,
+				(e) => (k) => k.number === e.position && (k.c.scanlator ?? '') === e.scanlator,
+				(e) => (k) => k.number === e.position
+			];
 	for (const pass of passes) for (const e of local) if (!matched.has(e.id)) pick(e, pass(e));
 	return { matched, unmatched: keyed.filter((_, i) => !taken.has(i)).map((k) => k.c) };
 }

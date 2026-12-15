@@ -257,6 +257,35 @@ test('GROUP on an anime selection opens on ONE SHOW and merges the seasons', asy
 	await expect(page.getByRole('button', { name: 'UNGROUP', exact: true })).toBeVisible();
 });
 
+test('an absorbed season’s id is no series while merged, with reveal on as off', async ({
+	page
+}) => {
+	const db = new Database(dbPath, { readonly: true });
+	const held = (
+		db.prepare(`SELECT id FROM season_reservations WHERE kind = 'series' ORDER BY id`).all() as {
+			id: number;
+		}[]
+	).map((r) => r.id);
+	const before = db.prepare(`SELECT * FROM series WHERE id = ?`).get(held[0]);
+	db.close();
+	expect(held).toHaveLength(2);
+	await revealOn(page.context(), base);
+	for (const id of held) {
+		const res = await page.goto(`/series/${id}`);
+		expect(res?.status()).toBe(404);
+	}
+	// A form posted to it is refused the same way, and writes nothing.
+	const hide = await page.request.post(`/series/${held[0]}?/hide`, {
+		form: { on: '1' },
+		headers: { accept: 'text/html', origin: base },
+		maxRedirects: 0
+	});
+	expect(hide.status()).toBe(404);
+	const after = new Database(dbPath, { readonly: true });
+	expect(after.prepare(`SELECT * FROM series WHERE id = ?`).get(held[0])).toEqual(before);
+	after.close();
+});
+
 test('UNDO puts the three seasons back under their own tiles', async ({ page }) => {
 	const db = new Database(dbPath, { readonly: true });
 	const showId = (db.prepare(`SELECT series_id AS id FROM season_merges`).get() as { id: number })

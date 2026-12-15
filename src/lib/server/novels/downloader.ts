@@ -22,11 +22,12 @@ import {
 	type NovelBookChapter,
 	type NovelManifest
 } from '../../import/novel-book.ts';
-import { parseNovelKey, type DownloadState } from '../../library/downloads.ts';
+import { parseNovelKey, type DownloadState, type FollowFacts } from '../../library/downloads.ts';
 import { SOURCE_KINDS } from '../../library/kinds.ts';
 import type { SeriesDownloads } from '../download-types.ts';
 import type { PlannedTag } from '../../import/plan.ts';
 import { chapterImages, chapterXhtml, hasText } from './chapter-html.ts';
+import { entryOrigin, entryOriginSql } from '../season-facts.ts';
 import { installedPlugins, novelHost, type InstalledPlugin } from './plugins.ts';
 
 /**
@@ -101,6 +102,36 @@ export function seriesRow(db: Database.Database, seriesId: number): SeriesRow | 
 	);
 }
 
+/**
+ * A chapter's own novel key: its volume's in a series of volumes (each
+ * keeps the key it had, `entry_origins`; doc/BOOKS.md, "Where a book's origin
+ * lives"), else its series'. Null when it comes from no plugin.
+ */
+export function chapterNovelKey(
+	db: Database.Database,
+	entryId: number
+): { key: string; plugin: string; path: string } | null {
+	const key = entryOrigin(entryId, db);
+	const k = parseNovelKey(key);
+	return k && key ? { key, ...k } : null;
+}
+
+/** The novel keys a series' chapters come from: its own, or each of its volumes'. */
+export function novelKeysOf(db: Database.Database, seriesId: number): string[] {
+	const keys = new Set(
+		(
+			db
+				.prepare(
+					`SELECT DISTINCT ${entryOriginSql('e', 's')} AS k FROM entries e
+					JOIN series s ON s.id = e.series_id WHERE e.series_id = ?`
+				)
+				.all(seriesId) as { k: string | null }[]
+		).map((r) => r.k)
+	);
+	keys.add(seriesRow(db, seriesId)?.origin_key ?? null);
+	return [...keys].filter((k): k is string => parseNovelKey(k) !== null);
+}
+
 export function pluginOf(id: string): InstalledPlugin | null {
 	const p = installedPlugins().find((x) => x.id === id);
 	return p && !p.failed ? p : null;
@@ -129,6 +160,48 @@ export function bookFile(db: Database.Database, seriesId: number, source: string
 	for (let n = 2; taken.get(file); n++) file = posix.join(dir, `${stem} (${n}).epub`);
 	db.prepare(`INSERT INTO novel_series (series_id, file) VALUES (?, ?)`).run(seriesId, file);
 	return file;
+}
+
+/**
+ * Where one volume's book is, in a series of volumes (doc/NOVELS.md,
+ * "Downloading"): each volume is still its own book under its own key, so the
+ * import finds it by that key and puts its chapters back on the series. The
+ * file its chapters already name (its book from before it joined, or one
+ * written since), else a new one beside the other novels, under the volume's
+ * own title. Never another series' book (`novel_series`), and never a file
+ * whose manifest names another novel.
+ */
+async function volumeBook(
+	d: NovelDeps,
+	seriesId: number,
+	own: { key: string; plugin: string; path: string },
+	source: string,
+	title: string
+): Promise<string> {
+	const held = d.db
+		.prepare(
+			`SELECT s.path, e.file FROM entries e JOIN series s ON s.id = e.series_id
+			WHERE e.series_id = ? AND e.file LIKE '%.epub' AND ${entryOriginSql('e', 's')} = ? LIMIT 1`
+		)
+		.get(seriesId, own.key) as { path: string; file: string } | undefined;
+	if (held?.path) return join(held.path, held.file);
+	const dir = posix.join(
+		'devices',
+		TSUNDOKU_DEVICE,
+		'Library',
+		'Novels',
+		mihonFolderName(source || 'Novels')
+	);
+	const taken = d.db.prepare(`SELECT 1 FROM novel_series WHERE file = ?`);
+	const stem = mihonFolderName(title).slice(0, 200);
+	for (let n = 1; ; n++) {
+		const file = posix.join(dir, n === 1 ? `${stem}.epub` : `${stem} (${n}).epub`);
+		if (taken.get(file)) continue;
+		const path = join(d.library, file);
+		if (!existsSync(path)) return path;
+		const m = (await readBook(path)).manifest;
+		if (m?.plugin === own.plugin && m.path === own.path) return path;
+	}
 }
 
 /** What a book already holds: its chapters' documents and pictures, and its manifest. */
@@ -263,7 +336,9 @@ export function seriesTags(db: Database.Database, seriesId: number): PlannedTag[
 /**
  * Writes [arrived] into the series' book, beside its place and renamed:
  * what it held already, the new chapters, and a manifest of every chapter
- * the series has now, in its order. Returns the book's path.
+ * the series has now, in its order. Returns the book's path. In a series of
+ * volumes, the book is the volume's that [arrived] belong to, with that
+ * volume's chapters and key (`volumeBook`); a batch is one volume's.
  */
 export async function writeBook(
 	seriesId: number,
@@ -272,9 +347,25 @@ export async function writeBook(
 	d: NovelDeps
 ): Promise<string> {
 	const s = seriesRow(d.db, seriesId);
-	const key = parseNovelKey(s?.origin_key ?? null);
+	// Nothing arrived (FOLLOW rewriting the book's order): the series' own book.
+	const own = parseNovelKey(s?.origin_key ?? null);
+	const key = arrived.length
+		? chapterNovelKey(d.db, arrived[0].entryId)
+		: own && { key: s!.origin_key, ...own };
 	if (!s || !key) throw new NovelDownloadError('Not a novel from a source', 'not-found');
-	const path = join(d.library, bookFile(d.db, seriesId, p.name));
+	const volume = key.key !== s.origin_key;
+	const named = volume
+		? (d.db
+				.prepare(
+					`SELECT eo.source_title AS title, e.volume FROM entry_origins eo
+					JOIN entries e ON e.id = eo.entry_id WHERE e.series_id = ? AND eo.origin_key = ? LIMIT 1`
+				)
+				.get(seriesId, key.key) as { title: string; volume: string } | undefined)
+		: undefined;
+	const title = (named && (named.title || named.volume)) || s.title;
+	const path = volume
+		? await volumeBook(d, seriesId, key, p.name, title)
+		: join(d.library, bookFile(d.db, seriesId, p.name));
 	const old = await readBook(path);
 	const oldHref = new Map(
 		(old.manifest?.chapters ?? []).filter((c) => c.href).map((c) => [c.path, c.href!])
@@ -283,10 +374,12 @@ export async function writeBook(
 	const docs = new Map<string, string | Buffer>();
 	const rows = d.db
 		.prepare(
-			`SELECT id, source_url, position, label, title, added_at FROM entries
-			WHERE series_id = ? AND source_url != '' ORDER BY position, id`
+			`SELECT e.id, e.source_url, e.position, e.label, e.title, e.added_at FROM entries e
+			JOIN series s ON s.id = e.series_id
+			WHERE e.series_id = ? AND e.source_url != '' AND ${entryOriginSql('e', 's')} = ?
+			ORDER BY e.position, e.id`
 		)
-		.all(seriesId) as {
+		.all(seriesId, key.key) as {
 		id: number;
 		source_url: string;
 		position: number;
@@ -327,7 +420,7 @@ export async function writeBook(
 		plugin: key.plugin,
 		path: key.path,
 		source: p.name,
-		title: s.title,
+		title,
 		lang: p.lang,
 		description: s.description,
 		status: s.status,
@@ -352,24 +445,30 @@ export async function writeBook(
 
 type Job = { entryId: number; path: string; label: string; title: string };
 
-/** The series' chapters to fetch with [first]: the next ready ones of it in the queue, a batch at most. */
+/**
+ * The series' chapters to fetch with [first]: the next ready ones of it in the
+ * queue with [first]'s own key, a batch at most. One key, so one plugin and one
+ * book: a series of volumes may hold volumes of several.
+ */
 function batchOf(
 	db: Database.Database,
 	first: number,
 	now: number
-): { seriesId: number; jobs: Job[] } {
+): { seriesId: number; key: string | null; jobs: Job[] } {
 	const head = db
 		.prepare(`SELECT series_id, position FROM download_queue WHERE entry_id = ?`)
 		.get(first) as { series_id: number; position: number };
+	const key = entryOrigin(first, db);
 	const jobs = db
 		.prepare(
 			`SELECT e.id AS entryId, e.source_url AS path, e.label, e.title FROM download_queue q
-			JOIN entries e ON e.id = q.entry_id
-			WHERE q.series_id = ? AND (q.entry_id = ? OR (q.state = 'queued' AND q.next_at <= ?))
+			JOIN entries e ON e.id = q.entry_id JOIN series s ON s.id = e.series_id
+			WHERE q.series_id = ? AND (q.entry_id = ? OR (q.state = 'queued' AND q.next_at <= ?
+				AND ${entryOriginSql('e', 's')} IS ?))
 			ORDER BY q.entry_id = ? DESC, q.position LIMIT ?`
 		)
-		.all(head.series_id, first, now, first, BATCH) as Job[];
-	return { seriesId: head.series_id, jobs };
+		.all(head.series_id, first, now, key, first, BATCH) as Job[];
+	return { seriesId: head.series_id, key, jobs };
 }
 
 /**
@@ -379,9 +478,9 @@ function batchOf(
  * every chapter of the batch does.
  */
 async function runBatch(first: number, d: NovelDeps): Promise<number> {
-	const { seriesId, jobs } = batchOf(d.db, first, d.now());
-	const s = seriesRow(d.db, seriesId);
-	const key = parseNovelKey(s?.origin_key ?? null);
+	const { seriesId, key: own, jobs } = batchOf(d.db, first, d.now());
+	// The chapter's own key: a volume's in a series of volumes, which has none.
+	const key = parseNovelKey(own);
 	const p = key ? pluginOf(key.plugin) : null;
 	if (!p) {
 		for (const j of jobs)
@@ -474,11 +573,9 @@ export function startNovelWorker(
 
 // ---- the series screen ------------------------------------------------------------------
 
-/** Whether a series is a novel from a plugin: its downloads are this module's. */
+/** Whether a series is a novel from a plugin, or a series of such volumes: its downloads are this module's. */
 export function isNovelSeries(seriesId: number, db: Database.Database = getDb()): boolean {
-	const s = db.prepare(`SELECT origin_key FROM series WHERE id = ?`).get(seriesId) as
-		{ origin_key: string | null } | undefined;
-	return parseNovelKey(s?.origin_key ?? null) !== null;
+	return novelKeysOf(db, seriesId).length > 0;
 }
 
 /**
@@ -501,8 +598,24 @@ export function novelSeriesDownloads(
 		.get(seriesId) as
 		| { origin_key: string | null; followed_at: number | null; checked_at: number | null }
 		| undefined;
-	const key = parseNovelKey(s?.origin_key ?? null);
-	if (!s || !key || !pluginOf(key.plugin)) return { kind: 'none' };
+	if (!s) return { kind: 'none' };
+	// Each chapter's own plugin: a series of volumes has no key, its volumes each theirs.
+	const keyOf = new Map(
+		(
+			db
+				.prepare(
+					`SELECT e.id, ${entryOriginSql('e', 's')} AS k FROM entries e
+					JOIN series s ON s.id = e.series_id WHERE e.series_id = ?`
+				)
+				.all(seriesId) as { id: number; k: string | null }[]
+		).map((r) => [r.id, parseNovelKey(r.k)])
+	);
+	const served = (id: number) => {
+		const k = keyOf.get(id);
+		return !!k && pluginOf(k.plugin) !== null;
+	};
+	if (![...keyOf.keys()].some(served) && !pluginOf(parseNovelKey(s.origin_key)?.plugin ?? ''))
+		return { kind: 'none' };
 	const written = new Set(
 		(
 			db
@@ -536,7 +649,7 @@ export function novelSeriesDownloads(
 			};
 		else if (q?.state === 'failed')
 			states[e.id] = { kind: 'failed', chapterId: e.id, tries: q.tries };
-		else states[e.id] = { kind: 'none', chapterId: listed.has(e.id) ? e.id : null };
+		else states[e.id] = { kind: 'none', chapterId: listed.has(e.id) && served(e.id) ? e.id : null };
 	}
 	const queuedElsewhere = [...rows.values()].filter(
 		(r) => r.seriesId !== seriesId && r.state !== 'failed'
@@ -545,7 +658,13 @@ export function novelSeriesDownloads(
 		kind: 'ok',
 		states,
 		queuedElsewhere,
-		follow: { on: s.followed_at !== null, checked: s.checked_at }
+		// FOLLOW is a novel's (doc/BOOKS.md): a series of volumes has no one key
+		// to ask, so it isn't offered, as a group of one-offs isn't.
+		follow: {
+			on: s.followed_at !== null,
+			checked: s.checked_at,
+			...(parseNovelKey(s.origin_key) ? {} : { askable: false })
+		} as FollowFacts
 	};
 }
 

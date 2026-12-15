@@ -457,14 +457,42 @@ export function pairedDevices(): Map<string, Paired> {
 }
 
 /**
+ * How long a pairing whose phone never checked in is kept after it was last
+ * seen. Such a pairing has no DEVICES row, so no SIGN OUT reaches it, and it
+ * keeps NO PHONE HAS REACHED quiet for as long as it stands. `seen_at`, not
+ * `paired_at`: a phone still using the cookie is seen at most a minute ago
+ * (`pairedBy`) and is never pruned. A month leaves a phone put away for a
+ * holiday its pairing; past it, the phone pairs again, one code.
+ */
+export const UNSYNCED_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * Drop the pairings whose phone never checked in (no `device_id`) and that no
+ * request has carried for `UNSYNCED_KEEP_MS` (doc/WIFI.md, "Limits"): their
+ * cookie stops working, and NO PHONE HAS REACHED can speak again. Looked for
+ * first, so the WI-FI poll and every page's GET STARTED, which call this, take
+ * no write lock when there is nothing to drop; the delete is one statement on
+ * the `device_id` index.
+ */
+export function pruneUnsynced(now = Date.now(), db = getDb()): number {
+	const before = now - UNSYNCED_KEEP_MS;
+	const where = `device_id IS NULL AND seen_at < ?`;
+	if (!db.prepare(`SELECT 1 FROM paired_devices WHERE ${where} LIMIT 1`).get(before)) return 0;
+	return db.prepare(`DELETE FROM paired_devices WHERE ${where}`).run(before).changes;
+}
+
+/**
  * Every pairing, whether or not its phone has checked in since: what NO PHONE
  * HAS REACHED counts (`noPhoneYet`, doc/WIFI.md). A phone that redeemed the
  * code and closed its tab before /api/devices/sync has no `device_id`, so
  * `pairedDevices()` leaves it out, but it reached this computer through the
- * firewall all the same. The same count as start.ts's.
+ * firewall all the same, until `pruneUnsynced` drops it. The same count as
+ * start.ts's, pruned the same way first.
  */
-export function pairedCount(): number {
-	return (getDb().prepare(`SELECT COUNT(*) AS n FROM paired_devices`).get() as { n: number }).n;
+export function pairedCount(now = Date.now()): number {
+	const db = getDb();
+	pruneUnsynced(now, db);
+	return (db.prepare(`SELECT COUNT(*) AS n FROM paired_devices`).get() as { n: number }).n;
 }
 
 /** SIGN OUT: the device's pairing goes, and its next request is signed out. At once, no confirm. */

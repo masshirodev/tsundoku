@@ -86,8 +86,11 @@ ERASED FROM THIS DEVICE`, and says nothing of files when the series has none
    90: `tombstones` is `(key, scope)`). Two sources that serve one site
    (mirrors, two extensions of the same site) list the same chapter paths, so
    a bare URL deleted at one would keep the same chapters from ever arriving
-   or refreshing at the other. The series' own key, and each grouped book's
-   own key, are buried at scope `''`: they name their source themselves. Each
+   or refreshing at the other. The series' own key, each grouped book's
+   own key, and each season's key of a merged show (`series_season_facts`,
+   read before the series row's delete cascades it away), are buried at scope
+   `''`: they name their source themselves, and a scan of a season's source
+   would otherwise bring that season back as a series of its own. Each
    chapter's or book's URL is buried at its series' source (`scopeOf`,
    `tombstones.ts`): `mihon:<source>`, `aniyomi:<source>` or
    `lnreader:<plugin>`, and at the source of every other key the series is
@@ -95,7 +98,10 @@ ERASED FROM THIS DEVICE`, and says nothing of files when the series has none
    names no source (a Mihon download folder's `mihon-dir:`, a folder, an
    EPUB, a Hentoid gallery, a server's or a cloud's book, or no key) buries
    its URLs at `''`, gone at every source, as before. `deleteBook` buries the
-   book's URL the same way, at its series' sources and its own key's.
+   book's own key at `''` and its URL the same way as a series delete does:
+   at its series' sources and its own key's when its series' key names a
+   source, and at `''` when it names none, whatever the book's own key names
+   (`scopesOf` reads the own key only beside a series' key with a source).
 
    Whether a URL is gone depends on the plan that brings it (`buriedTest`
    with the plan's key, in `writeSeries`):
@@ -116,13 +122,30 @@ ERASED FROM THIS DEVICE`, and says nothing of files when the series has none
    which series a URL was buried for, but a series delete wrote its key and
    its URLs in one call, with one title and one time. So each URL row goes to
    the source of every row with the same `title` and `deleted_at` whose key
-   names a source (a series' key or a grouped book's own key, which stay at
-   `''`); two such rows (a bulk delete of two same-titled series at two
-   mirrors) give it both. **A URL with none stays at `''`**, gone at every
-   source as before: every book deleted alone without an own key that names
-   a source (`deleteBook` wrote no series key, so nothing names its series),
-   every series whose key named no source, and any row whose partner key is
-   not there. A URL's `''` row is removed only once it has a source.
+   names a source (a series' key, or a book's own key: both stay at `''`);
+   two such rows (a bulk delete of two same-titled series at two mirrors)
+   give it both. **A URL with none stays at `''`**, gone at every source as
+   before: a book deleted alone whose own key names no source, a series whose
+   key named no source and none of whose books' keys did, and any row whose
+   partner key is not there. A URL's `''` row is removed only once it has a
+   source.
+
+   **Where the rung and the forward rule part.** The rows alone cannot tell
+   a series' key from a grouped book's own key (both are
+   `mihon:<source>:<url>` at `''`, under one title and one time, and the
+   `entry_origins` rows that told them apart went with the delete), so the
+   rung takes a book's own key for a series' key. Two shapes come out
+   differently from a delete made today: a series whose own key names no
+   source (none, or a folder's) but whose grouped books' keys do, and a book
+   deleted alone (`deleteBook` has buried its own key since migration 76) in
+   such a series. The rung buries their URLs at the books' sources, where
+   `deleteBook` and `deleteSeries` (`scopesOf`) bury them at `''`. The only
+   difference is at a mirror of that source, where the rung's choice lets a
+   chapter with that URL arrive and the forward rule would not. It reaches
+   only a database that was below v90, which today means restoring a pre-v90
+   snapshot (`climb` runs a rung once, and a library file climbs an empty
+   database before filling it), and no later rung can repair it: the facts
+   are gone from the rows for the same reason.
 
 4. **Highlights are kept** ([`HIGHLIGHTS.md`](HIGHLIGHTS.md)). A series or a
    book with highlights says so in its confirmation, **14 HIGHLIGHTS ARE

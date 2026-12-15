@@ -27,7 +27,12 @@ import { fillRelations, releaseAnilistWaits, type FillResult } from './catalogue
  * seasons can take longer than the interval (351 requests, 737 s, at S = 20).
  * That only skips ticks, since a tick that lands on a pass still running is
  * never queued, and never passes the limit, since the queue's spacing holds
- * whatever a pass takes.
+ * whatever a pass takes. While a series is held (`HOSTAGE_TICKS`), every tick
+ * is a probe, until one gets through. Down, a probe is one request as any down
+ * tick. The tick that gets through asks each held anime or comics batch once
+ * more beside its pass, 14 + S requests a held anime at worst (220 at S = 5
+ * with one held, 462 s, still inside the interval). That happens once, as the
+ * hold ends, and the series refused again then wait the day.
  */
 export const FILL_EVERY_MS = 10 * 60 * 1000;
 /** After startup settles: migrations are done by now, and nothing here races them. */
@@ -51,18 +56,45 @@ export function fillCadence(env: NodeJS.ProcessEnv = process.env): Cadence | nul
 	return { first: FIRST_FILL_MS, every: FILL_EVERY_MS };
 }
 
-type Fill = (opts: { log: (line: string) => void; stop: () => boolean }) => Promise<FillResult>;
+type Fill = (opts: {
+	log: (line: string) => void;
+	stop: () => boolean;
+	hostages?: readonly number[];
+}) => Promise<FillResult>;
+
+/**
+ * Down ticks in a row stopped on the same series before the next tick asks
+ * past it (`fillRelations`' `hostages`). catalogue.ts reads any 5xx or 403 as
+ * AniList down (`AnilistDown`), and a down pass stamps nothing, so one series
+ * whose request AniList fails alone would otherwise stay first in the order
+ * and hold the whole queue, for good. The same count runs while a probe is
+ * stopped by another series (a second one failing alone, or the comics batch
+ * behind an anime), which joins the held ones, so no number of them holds the
+ * queue. In a real outage the probe costs nothing: the tick still makes one
+ * request, of the next series, and stamps nothing; a series held then only
+ * because the outage met it there is asked again as the hold ends, and an
+ * answer is stored as any. Five ticks is under an hour; a 5xx of AniList's own
+ * that lands on one series' request seldom lasts that long.
+ */
+export const HOSTAGE_TICKS = 5;
 
 /**
  * The ticks. A tick that finds a pass running does nothing, so a slow pass
  * (a 429's wait included) is never joined and never queued behind. A pass that
  * can't reach AniList, or a database another process has locked for longer than
- * `busy_timeout`, says so once and is quiet until it next gets through.
+ * `busy_timeout`, says so once and is quiet until it next gets through. Down
+ * ticks that stop on the same series `HOSTAGE_TICKS` times in a row hold it
+ * (`held`), and every tick after asks past all that are held, until one gets
+ * through; a tick that gets through clears them.
  */
 export function fillLoop(cadence: Cadence, fill: Fill = fillRelations) {
 	let busy = false;
 	let stopped = false;
 	let said: string | null = null;
+	// The series held: every tick asks past them. And the series the last down
+	// ticks stopped on, and how many ticks in a row, which joins them at HOSTAGE_TICKS.
+	let held: number[] = [];
+	let streak: { key: string; ids: number[]; ticks: number } | null = null;
 	const note = (why: string) => {
 		if (said !== why) console.log(`[relations] ${why}: the next pass carries on`);
 		said = why;
@@ -73,10 +105,32 @@ export function fillLoop(cadence: Cadence, fill: Fill = fillRelations) {
 		try {
 			const r = await fill({
 				log: (line) => console.log(`[relations] ${line}`),
-				stop: () => stopped
+				stop: () => stopped,
+				hostages: held.length ? held : undefined
 			});
-			if (r.unreachable) note('AniList is unreachable');
-			else if (!r.skipped) said = null;
+			if (r.unreachable) {
+				// A probe's stop counts as any tick's: a second series failing alone
+				// is held in its turn. In a real outage this holds the series the
+				// outage met, which the tick that gets through asks again.
+				const key = r.stoppedAt?.join(',') ?? '';
+				streak = !key
+					? null
+					: streak?.key === key
+						? { ...streak, ticks: streak.ticks + 1 }
+						: { key, ids: r.stoppedAt!, ticks: 1 };
+				if (streak && streak.ticks >= HOSTAGE_TICKS) {
+					held = [...new Set([...held, ...streak.ids])];
+					streak = null;
+				}
+				note('AniList is unreachable');
+			} else if (!r.skipped) {
+				// A tick that got through clears what is held: the probe asked them
+				// again and released (stamped) those refused, or found nothing else
+				// due to ask, and the next tick asks them as before.
+				held = [];
+				streak = null;
+				said = null;
+			}
 		} catch (e) {
 			if ((e as { code?: string }).code === 'SQLITE_BUSY') note('the database is busy');
 			else console.error('tsundoku: the relations pass failed:', e);

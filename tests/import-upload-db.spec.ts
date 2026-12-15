@@ -30,6 +30,8 @@ const mihonBackup = await import('$lib/import/mihon-backup');
 const { encodeBackup } = mihonBackup;
 const { setRating, setFavourite, setInCollection, setHidden } = await import('$lib/server/library');
 const { setDirection } = await import('$lib/server/series');
+const { saveSeries } = await import('$lib/server/series-edit');
+const { groupIntoSeries } = await import('$lib/server/books');
 const { BACKUP_LABEL } = await import('$lib/import/backup-preview');
 const { runImport, runQueued, sourcesIn, startScan, SCAN_WAITS } =
 	await import('$lib/server/import');
@@ -340,6 +342,32 @@ describe('the preview, and IMPORT', () => {
 		expect(entry).toMatchObject({ kind: 'backup', state: 'done', counts: { fresh: 3 } });
 		expect(log.lastImport(false)).toMatchObject({ id: first, counts: { fresh: 3 } });
 		expect(log.sourcesLacking(first, true).sort()).toEqual(['Asura Scans', 'Weeb Central']);
+	});
+
+	it('names in its log entry only the sources a series the viewer may see still lacks', () => {
+		const sources = (reveal: boolean) => {
+			const entry = log.importLog(reveal).find((e) => e.kind === 'backup' && e.id === first);
+			return entry?.kind === 'backup' ? entry.outcome.noSource?.map((x) => x.name).sort() : null;
+		};
+		// Weeb Central is the drawing series' alone: hidden, its source is its trail.
+		const drawing = db()
+			.prepare(`SELECT id FROM series WHERE origin_key LIKE 'mihon:2131019126180322627:%'`)
+			.pluck()
+			.all() as number[];
+		expect(drawing).toHaveLength(1);
+		db().prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(drawing[0]);
+		try {
+			expect(log.sourcesLacking(first, false)).toEqual(['Asura Scans']);
+			expect(sources(false)).toEqual(['Asura Scans']);
+			expect(sources(true)).toEqual(['Asura Scans', 'Weeb Central']);
+			// The result page sends the row as the viewer may see it too, and
+			// everything else the stored row says.
+			const row = log.visibleRow(b.importRow(first)!, false);
+			expect(row.outcome.noSource!.map((x) => x.name)).toEqual(['Asura Scans']);
+			expect(row.outcome).toMatchObject({ leftOut: ['Dropped', 'Good+'] });
+		} finally {
+			db().prepare(`UPDATE series SET hidden = 0 WHERE id = ?`).run(drawing[0]);
+		}
 	});
 
 	it('a refused file is in the log, a preview nobody imported is not', () => {
@@ -973,5 +1001,82 @@ describe('the TV never imports, refused on the server', () => {
 		} as never);
 		expect(answer).toMatchObject({ status: 403, data: { message: tv.TV_REFUSAL } });
 		expect(b.importRow(read)!.state).toBe('read');
+	});
+});
+
+describe('a book in a group', () => {
+	/** Two one-offs at one source, as a backup lists them: one chapter each. */
+	const pairBackup = () =>
+		encodeBackup({
+			manga: ['one', 'two'].map((n) => ({
+				source: '88',
+				url: `/g/pair-${n}`,
+				title: `Paired ${n}`,
+				artist: '',
+				author: '',
+				description: '',
+				genres: [],
+				status: 0,
+				thumbnailUrl: '',
+				dateAdded: null,
+				viewer: 0,
+				chapters: [
+					{
+						url: `/g/pair-${n}/read`,
+						name: 'Chapter',
+						scanlator: '',
+						read: n === 'one',
+						bookmark: false,
+						lastPageRead: 0,
+						dateFetch: 1_700_000_000_000,
+						dateUpload: 1_700_000_000_000,
+						number: 1,
+						sourceOrder: 0
+					}
+				],
+				categories: [],
+				favorite: true,
+				history: [],
+				trackers: []
+			})),
+			categories: [],
+			sources: new Map([['88', 'Pair Source']])
+		});
+	let group: number;
+
+	beforeAll(async () => {
+		const r = await upload(gz(pairBackup()), 'app.mihon_2026-11-10_08-00.tachibk');
+		await b.startBackupImport(r.state === 'read' ? r.id : -1);
+		await b.settled();
+		// GROUP, after EDIT calls each a doujinshi: the group holds no key, each book its own.
+		const ids = ['Paired one', 'Paired two'].map((t) => series(t)!.id);
+		for (const id of ids)
+			expect(saveSeries(id, { kind: { was: 'manga', to: 'doujin' } }, true)).not.toBeNull();
+		group = groupIntoSeries({ seriesIds: ids, name: 'The Pair' }).seriesId;
+		expect(series('The Pair')).toMatchObject({ id: group, origin_key: null });
+	});
+
+	it('is ALREADY HERE in a preview of a file that names it, its reading with it', async () => {
+		const r = await upload(gz(pairBackup()), 'app.mihon_2026-11-11_08-00.tachibk');
+		const p = (await b.previewImport(r.state === 'read' ? r.id : -1, true))!;
+		expect(p.ok).toBe(true);
+		if (!p.ok) return;
+		expect(p.preview.alreadyHere).toBe(2);
+	});
+
+	it('is kept as what IMPORT brought, on the group', async () => {
+		const r = await upload(gz(pairBackup()), 'app.mihon_2026-11-12_08-00.tachibk');
+		const id = r.state === 'read' ? r.id : -1;
+		await b.startBackupImport(id);
+		await b.settled();
+		expect(b.importRow(id)).toMatchObject({ state: 'done' });
+		expect(
+			db().prepare(`SELECT series_id AS s, created FROM import_series WHERE import_id = ?`).all(id)
+		).toEqual([{ s: group, created: 0 }]);
+		expect(series('Paired one')).toBeUndefined();
+		// So the next file is the same library as that import's, both books here.
+		const next = await upload(gz(pairBackup()), 'app.mihon_2026-11-13_08-00.tachibk');
+		const p = (await b.previewImport(next.state === 'read' ? next.id : -1, true))!;
+		expect(p.ok && p.preview.same).toMatchObject({ importId: id, fresh: 0, here: 2, gone: 0 });
 	});
 });

@@ -16,8 +16,9 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
  * a refusal afterwards means the sign-out did it.
  *
  * Two sign-ins are not ended by it, and are held here as they are: a pairing
- * whose phone never checked in has no DEVICES row to sign out, and a session
- * made with the password (or the token) is not a pairing at all.
+ * whose phone never checked in has no DEVICES row to sign out (it is pruned
+ * instead, once no request has carried it for `UNSYNCED_KEEP_MS`), and a
+ * session made with the password (or the token) is not a pairing at all.
  */
 
 process.env.DATABASE_PATH = ':memory:';
@@ -31,9 +32,12 @@ const {
 	linkPaired,
 	pairedBy,
 	pairedCookie,
+	pairedCount,
 	pairedDevices,
+	pruneUnsynced,
 	readPaired,
-	signOutDevice
+	signOutDevice,
+	UNSYNCED_KEEP_MS
 } = await import('$lib/server/pairing');
 const { getDb } = await import('$lib/server/db');
 const { friendAuthed, isValidSession, sessionValueFor } = await import('$lib/server/auth');
@@ -172,6 +176,62 @@ describe('what SIGN OUT cannot reach', () => {
 		linkPaired(token, 'dev-sign-out-late');
 		expect(signOutDevice('dev-sign-out-late')).toBe(true);
 		expect(readPaired(copy, url, (t) => pairedBy(t))).toBeNull();
+	});
+
+	it('a pairing never checked in and unseen for a month is pruned, its copy refused with it', () => {
+		const url = URLS[0];
+		const now = Date.now();
+		const old = now - UNSYNCED_KEEP_MS - 1;
+		const gone = addPaired({ label: `${LABEL} unseen, unsynced`, address: '192.168.77.45' }, old);
+		const fresh = addPaired(
+			{ label: `${LABEL} seen, unsynced`, address: '192.168.77.46' },
+			now - UNSYNCED_KEEP_MS + 60_000
+		);
+		const synced = addPaired({ label: `${LABEL} unseen, synced`, address: '192.168.77.47' }, old);
+		linkPaired(synced, 'dev-sign-out-unseen');
+		const count = pairedCount(old);
+		// Counting is where it is pruned: the old unsynced one alone goes.
+		expect(pairedCount(now)).toBe(count - 1);
+		expect(pairedBy(gone)).toBeNull();
+		for (const [door, check] of DOORS)
+			expect(readPaired(jar({ [pairedCookie(url)]: gone }), url, check), door).toBeNull();
+		expect(pairedBy(fresh)?.deviceId).toBeNull();
+		expect(pairedBy(synced)?.deviceId).toBe('dev-sign-out-unseen');
+		// Nothing left to drop: a second prune looks and writes nothing.
+		expect(pruneUnsynced(now)).toBe(0);
+		signOutDevice('dev-sign-out-unseen');
+	});
+
+	it('GET STARTED prunes as NO PHONE HAS REACHED does, so the two counts agree', async () => {
+		const { startFacts } = await import('$lib/server/start');
+		const old = Date.now() - UNSYNCED_KEEP_MS - 1;
+		const gone = addPaired({ label: `${LABEL} unseen, started`, address: '192.168.77.49' }, old);
+		const rows = () =>
+			(getDb().prepare(`SELECT COUNT(*) AS n FROM paired_devices`).get() as { n: number }).n;
+		const before = rows();
+		// GET STARTED reads first here: its own read drops the row.
+		const phones = startFacts(true).phones;
+		expect(rows()).toBe(before - 1);
+		expect(pairedBy(gone)).toBeNull();
+		const devices = (
+			getDb()
+				.prepare(`SELECT COUNT(*) AS n FROM devices WHERE kind IN ('phone', 'tablet', 'tv')`)
+				.get() as { n: number }
+		).n;
+		expect(phones).toBe(pairedCount() + devices);
+	});
+
+	it('a never checked-in phone that keeps using its cookie is seen, and never pruned', () => {
+		const start = Date.now() - 2 * UNSYNCED_KEEP_MS;
+		const token = addPaired({ label: `${LABEL} used, unsynced`, address: '192.168.77.48' }, start);
+		// A request a fortnight in, then one a month after that: each is seen.
+		const half = UNSYNCED_KEEP_MS / 2;
+		expect(pairedBy(token, start + half)).not.toBeNull();
+		expect(pruneUnsynced(start + half + UNSYNCED_KEEP_MS - 1)).toBe(0);
+		expect(pairedBy(token, start + half + UNSYNCED_KEEP_MS - 1)).not.toBeNull();
+		expect(pruneUnsynced(start + 2 * UNSYNCED_KEEP_MS)).toBe(0);
+		expect(pairedBy(token)).not.toBeNull();
+		getDb().prepare(`DELETE FROM paired_devices WHERE label = ?`).run(`${LABEL} used, unsynced`);
 	});
 
 	describe('a session made with the password or the token', () => {

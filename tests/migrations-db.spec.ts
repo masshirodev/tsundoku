@@ -1016,7 +1016,7 @@ describe('migration 83: OCR per series and language pack', () => {
 		db.pragma('user_version = 82');
 
 		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(96);
+		expect(db.pragma('user_version', { simple: true })).toBe(97);
 		books.ungroupSeasons(1, 10);
 		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
 			{ id: 1, title: 'S1' },
@@ -1193,10 +1193,20 @@ describe('migration 84: a highlight’s id is never handed out again', () => {
 });
 
 describe('migration 85: an install that never chose BROWSE’s languages keeps en,ja', () => {
-	/** A v84 library, with its BROWSE languages chosen or not. */
-	function v84(chosen?: string) {
+	/**
+	 * A v84 library, with its BROWSE languages chosen or not. It holds a root and
+	 * a series: an install that ever scanned, which the rung tells from a new
+	 * database whose first climb stopped partway.
+	 */
+	function v84(chosen?: string, library: 'scanned' | 'root' | 'empty' = 'scanned') {
 		const conn = new Database(':memory:');
 		climb(conn, 84);
+		if (library !== 'empty')
+			conn.exec(`INSERT INTO roots (id, name, path) VALUES (1, 'Library', '/nowhere')`);
+		if (library === 'scanned')
+			conn.exec(
+				`INSERT INTO series (root_id, title, kind, added_at) VALUES (1, 'A Series', 'manga', 0)`
+			);
 		if (chosen !== undefined)
 			conn.prepare(`INSERT INTO settings (key, value) VALUES ('browse_languages', ?)`).run(chosen);
 		return conn;
@@ -1227,6 +1237,25 @@ describe('migration 85: an install that never chose BROWSE’s languages keeps e
 		// Nor anything else: a fresh install's settings are all at their defaults.
 		const settings = conn.prepare(`SELECT COUNT(*) AS n FROM settings`).get() as { n: number };
 		expect(settings.n).toBe(0);
+	});
+
+	it('writes en,ja on an install with a root and no series yet: the reader had pointed it at a library', () => {
+		const conn = v84(undefined, 'root');
+		climb(conn, 85);
+		expect(languages(conn)).toEqual([{ key: 'browse_languages', value: 'en,ja' }]);
+	});
+
+	it('writes nothing on a new database whose first climb stopped partway, so its first visit still decides', () => {
+		const conn = new Database(':memory:');
+		climb(conn, 83);
+		expect(conn.pragma('user_version', { simple: true })).toBe(83);
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBeGreaterThan(85);
+		expect(languages(conn)).toEqual([]);
+		// The same from just below the rung, as a climb killed at 84 leaves it.
+		const at84 = v84(undefined, 'empty');
+		climb(at84, 85);
+		expect(languages(at84)).toEqual([]);
 	});
 
 	it('climbed again over its own result, it changes nothing', () => {
@@ -1469,7 +1498,7 @@ describe('migration 89: the subtitle size becomes the library’s look', () => {
 	it('leaves a fresh database with no settings', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(96);
+		expect(conn.pragma('user_version', { simple: true })).toBe(97);
 		expect(conn.prepare(`SELECT key FROM settings ORDER BY key`).all()).toEqual([]);
 	});
 });
@@ -1520,7 +1549,7 @@ describe('migration 90: chapter tombstones keyed by their series’ source', () 
 			expect(conn.prepare(`SELECT 1 AS y FROM tombstones WHERE key = ?`).get(k)).toEqual({ y: 1 });
 	});
 
-	it('leaves a book deleted alone at no source: nothing recorded its series', () => {
+	it('leaves a book deleted alone whose own key names no source at no source: nothing recorded its series', () => {
 		const conn = old([
 			['/g/900/', 'A Book Alone', 6],
 			['hentoid:nhentai:/g/900/', 'A Book Alone', 6],
@@ -1530,6 +1559,19 @@ describe('migration 90: chapter tombstones keyed by their series’ source', () 
 		climb(conn);
 		expect(scopes(conn, '/g/900/')).toEqual(['']);
 		expect(scopes(conn, 'hentoid:nhentai:/g/900/')).toEqual(['']);
+	});
+
+	it('gives a book deleted alone whose own key names a source that source, whatever its series’ key was', () => {
+		// deleteBook since migration 76: the book's own key and its URL, under the
+		// book's title and one time. The rows cannot say its series' key named no
+		// source, where today's deleteBook buries the URL at none.
+		const conn = old([
+			['mihon:71:/b/1/', 'A Grouped Book', 12],
+			['/b/1/', 'A Grouped Book', 12]
+		]);
+		climb(conn);
+		expect(scopes(conn, '/b/1/')).toEqual(['mihon:71']);
+		expect(scopes(conn, 'mihon:71:/b/1/')).toEqual(['']);
 	});
 
 	it('gives a bulk delete of two same-titled series at two mirrors both sources', () => {
@@ -1550,7 +1592,7 @@ describe('migration 90: chapter tombstones keyed by their series’ source', () 
 			expect(scopes(conn, k)).toEqual(['']);
 	});
 
-	it('keeps a grouped book’s own key a series key, and a key that names no source keeps its URLs everywhere', () => {
+	it('takes a grouped book’s own key for a series key, so a group with no key of its own gives its URLs its books’ source, and a key that names no source keeps its URLs everywhere', () => {
 		const conn = old([
 			['mihon:71:/g/1/', 'Grouped', 9],
 			['mihon:71:/g/2/', 'Grouped', 9],
@@ -1637,7 +1679,7 @@ describe('migration 91: what a source last answered, for the web edition', () =>
 		climb(conn);
 		conn.pragma('user_version = 90');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(96);
+		expect(conn.pragma('user_version', { simple: true })).toBe(97);
 	});
 });
 
@@ -1763,7 +1805,7 @@ describe('migration 92: whose each of a series’ facts is', () => {
 		conn.pragma('user_version = 91');
 		climb(conn);
 		expect(rows()).toEqual(before);
-		expect(conn.pragma('user_version', { simple: true })).toBe(96);
+		expect(conn.pragma('user_version', { simple: true })).toBe(97);
 	});
 });
 
@@ -1845,11 +1887,107 @@ describe('migration 96: a series whose catalogue asks before it links', () => {
 		climb(conn);
 		expect(asks()).toEqual([1]);
 	});
+});
+
+describe('migration 97: one Mihon root', () => {
+	/** A v96 library with these roots, and a series under each named one. */
+	function v96(roots: [id: number, name: string, path: string][]) {
+		const conn = new Database(':memory:');
+		climb(conn, 96);
+		const root = conn.prepare(`INSERT INTO roots (id, name, path) VALUES (?, ?, ?)`);
+		const series = conn.prepare(
+			`INSERT INTO series (root_id, title, kind, added_at, origin_key, path) VALUES (?, ?, 'manga', 0, ?, ?)`
+		);
+		for (const [id, name, path] of roots) {
+			root.run(id, name, path);
+			series.run(id, `In ${id}`, `mihon-dir:Source (EN)/In ${id}`, `${path}/In ${id}`);
+		}
+		return conn;
+	}
+	const rootsOf = (conn: Database.Database) =>
+		conn.prepare(`SELECT id, name, path FROM roots ORDER BY id`).all();
+	const seriesOf = (conn: Database.Database) =>
+		conn.prepare(`SELECT title, root_id AS root, path FROM series ORDER BY title`).all();
+
+	it('moves a second Mihon root’s series onto the first, which takes the library’s own Mihon path, and nothing else moves', () => {
+		// The rebuild order: the downloads made root 1 at their folder, a backup root 3 by path.
+		const conn = v96([
+			[1, 'Mihon', '/lib/devices/tsundoku/Mihon'],
+			[2, 'Hentoid', '/lib/H/.Hentoid'],
+			[3, 'Mihon', '/lib/Mihon'],
+			[4, 'Mihon local', '/lib/Mihon/local']
+		]);
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBe(97);
+		expect(rootsOf(conn)).toEqual([
+			{ id: 1, name: 'Mihon', path: '/lib/Mihon' },
+			{ id: 2, name: 'Hentoid', path: '/lib/H/.Hentoid' },
+			{ id: 4, name: 'Mihon local', path: '/lib/Mihon/local' }
+		]);
+		// Every series kept, its own path untouched: only the root it is under moved.
+		expect(seriesOf(conn)).toEqual([
+			{ title: 'In 1', root: 1, path: '/lib/devices/tsundoku/Mihon/In 1' },
+			{ title: 'In 2', root: 2, path: '/lib/H/.Hentoid/In 2' },
+			{ title: 'In 3', root: 1, path: '/lib/Mihon/In 3' },
+			{ title: 'In 4', root: 4, path: '/lib/Mihon/local/In 4' }
+		]);
+	});
+
+	it('keeps the first root’s path when it is already the library’s own, and folds a third', () => {
+		const conn = v96([
+			[1, 'Mihon', '/lib/Mihon'],
+			[2, 'Mihon', '/lib/devices/tsundoku/Mihon'],
+			[3, 'Mihon', '/other/Mihon']
+		]);
+		climb(conn);
+		expect(rootsOf(conn)).toEqual([{ id: 1, name: 'Mihon', path: '/lib/Mihon' }]);
+		expect(seriesOf(conn).map((r) => (r as { root: number }).root)).toEqual([1, 1, 1]);
+	});
+
+	it('moves a lone Mihon root made at the downloads’ folder to the library’s own Mihon path, its series where they are', () => {
+		const conn = v96([[1, 'Mihon', '/lib/devices/tsundoku/Mihon']]);
+		climb(conn);
+		expect(rootsOf(conn)).toEqual([{ id: 1, name: 'Mihon', path: '/lib/Mihon' }]);
+		expect(seriesOf(conn)).toEqual([
+			{ title: 'In 1', root: 1, path: '/lib/devices/tsundoku/Mihon/In 1' }
+		]);
+		// Windows' separators the same way.
+		const win = v96([[1, 'Mihon', 'C:\\lib\\devices\\tsundoku\\Mihon']]);
+		climb(win);
+		expect(rootsOf(win)).toEqual([{ id: 1, name: 'Mihon', path: 'C:\\lib\\Mihon' }]);
+	});
+
+	it('changes nothing in a library with one Mihon root at its own folder, or none', () => {
+		for (const roots of [
+			[
+				[1, 'Mihon', '/lib/Mihon'],
+				[2, 'Hentoid', '/lib/H/.Hentoid']
+			],
+			[[1, 'Library', '/lib/Library']]
+		] as [number, string, string][][]) {
+			const conn = v96(roots);
+			const before = [rootsOf(conn), seriesOf(conn)];
+			climb(conn);
+			expect([rootsOf(conn), seriesOf(conn)]).toEqual(before);
+		}
+	});
+
+	it('climbed again over its own result, it changes nothing', () => {
+		const conn = v96([
+			[1, 'Mihon', '/lib/devices/tsundoku/Mihon'],
+			[2, 'Mihon', '/lib/Mihon']
+		]);
+		climb(conn);
+		const once = [rootsOf(conn), seriesOf(conn)];
+		conn.pragma('user_version = 96');
+		climb(conn);
+		expect([rootsOf(conn), seriesOf(conn)]).toEqual(once);
+	});
 
 	// The top migration's own block says it is the top; the next one moves this line.
 	it('is the top of a fresh database', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(96);
+		expect(conn.pragma('user_version', { simple: true })).toBe(97);
 	});
 });

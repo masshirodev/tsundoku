@@ -244,7 +244,9 @@ export const load: PageServerLoad = async ({ params, cookies, url, parent }) => 
 	const reveal = isRevealed(cookies);
 	// A hidden series is unreachable while reveal is off: the same 404 as a
 	// series that does not exist, so the URL cannot be used to probe.
-	const series = seriesPage(seriesId(params.id), reveal);
+	const id = seriesId(params.id);
+	if (heldByMerge(id)) error(404, 'not found');
+	const series = seriesPage(id, reveal);
 	if (!series) error(404, 'not found');
 	// A browsing record (doc/READING-ONLINE.md) has no series screen of its own: it is
 	// its source's preview, with + ADD, until it is added.
@@ -483,9 +485,21 @@ function twinBand(seriesId: number, reveal: boolean) {
  */
 const recover = (ids: number[]) => void refreshCovers({ ids, remote: false });
 
-/** Resolve the series a form acted on, refusing one reveal would hide. */
+/**
+ * Whether an id is a merge's placeholder: an absorbed season's id held open
+ * for UNGROUP (doc/WORKS.md, "An absorbed id is held open while the journal
+ * lives"). It is no series, with reveal on as off: the screen and every form
+ * answer it the same 404 as an id nothing holds. Not a redirect to its show,
+ * which would tell a viewer with reveal off a hidden show's id.
+ */
+function heldByMerge(id: number): boolean {
+	return !!getDb().prepare(`SELECT 1 FROM series WHERE id = ? AND reserve_at IS NOT NULL`).get(id);
+}
+
+/** Resolve the series a form acted on, refusing one reveal would hide, and a placeholder. */
 function target(params: { id: string }, cookies: Parameters<Actions[string]>[0]['cookies']) {
 	const id = seriesId(params.id);
+	if (heldByMerge(id)) error(404, 'not found');
 	const series = seriesPage(id, isRevealed(cookies));
 	if (!series) error(404, 'not found');
 	return series;

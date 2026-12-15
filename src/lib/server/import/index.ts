@@ -21,6 +21,7 @@ import { closeDeadJobs, ensureRoot, ensureNamedRoot, finishJob, writeSeries } fr
 import { droppedLine, type Dropped } from './fold.ts';
 import type { KeptDrop } from './log.ts';
 import { reconcileDuplicates } from '../duplicates.ts';
+import { seriesHolding } from '../season-facts.ts';
 import { folderBridge, startPickedScan } from './folder.ts';
 import { forgetSourceUse } from '../library-sources.ts';
 import { refreshCovers } from '../covers.ts';
@@ -64,6 +65,14 @@ export type Source = {
 	 */
 	device: string | null;
 	root: string;
+	/**
+	 * Mihon's one root (doc/SYNC.md, "One root per source"): the library's
+	 * backup, IMPORT A BACKUP and tsundoku's downloads all write to the root
+	 * named `Mihon`, whatever its path, and make it here, the library's own
+	 * `Mihon` folder, when there is none yet. Unset, a source's root is found by
+	 * its path (the library folder's) or by name at its own folder (a device's).
+	 */
+	mihonRootAt?: string;
 	/** The Hentoid root is hidden: its books show only with /reveal. */
 	hidden: boolean;
 	bytes(): Promise<number>;
@@ -103,7 +112,10 @@ export function sourcesIn(library: string): Source[] {
 	} catch {
 		// No other device.
 	}
-	return [...sourcesAt(library, null), ...names.flatMap((n) => sourcesAt(join(devices, n), n))];
+	return [
+		...sourcesAt(library, null, library),
+		...names.flatMap((n) => sourcesAt(join(devices, n), n, library))
+	];
 }
 
 /**
@@ -212,7 +224,7 @@ export function hentoidSource(hentoid: string, device: string | null): Source {
 	};
 }
 
-function sourcesAt(library: string, device: string | null): Source[] {
+function sourcesAt(library: string, device: string | null, home: string): Source[] {
 	const out: Source[] = [];
 	const mihon = mihonRoot(library);
 	// Devices' `Mihon/` folders are not scanned; what a library reads from a
@@ -227,6 +239,7 @@ function sourcesAt(library: string, device: string | null): Source[] {
 			name: 'Mihon',
 			device,
 			root: mihon,
+			mihonRootAt: join(home, 'Mihon'),
 			hidden: false,
 			// Nothing on disk is this source's to mark gone: a folder is not a device's copy.
 			markMissing: false,
@@ -240,6 +253,7 @@ function sourcesAt(library: string, device: string | null): Source[] {
 			name: 'Mihon',
 			device,
 			root: mihon,
+			mihonRootAt: join(home, 'Mihon'),
 			hidden: false,
 			markMissing: true,
 			bytes: () => downloadBytes(mihon),
@@ -486,6 +500,21 @@ function afterImport(running: Promise<ImportSummary>): void {
  * one hidden Hentoid shelf, and a grouped book found on either.
  */
 /** Whether SQL's rule reads this series as hidden: its own flag, or its root's. */
+/** A Work's parts as the log keeps them (`KeptDrop.parts`): each by id and `added_at`. */
+function partsOf(
+	db: Database.Database,
+	workId: number,
+	workAt: number
+): { seriesId: number; seriesAt: number }[] {
+	return db
+		.prepare(
+			`SELECT s.id AS seriesId, s.added_at AS seriesAt FROM work_series ws
+			JOIN works w ON w.id = ws.work_id JOIN series s ON s.id = ws.series_id
+			WHERE w.id = ? AND w.created_at = ? ORDER BY ws.position, s.id`
+		)
+		.all(workId, workAt) as { seriesId: number; seriesAt: number }[];
+}
+
 function hiddenNow(db: Database.Database, id: number): boolean {
 	const row = db
 		.prepare(
@@ -496,6 +525,7 @@ function hiddenNow(db: Database.Database, id: number): boolean {
 }
 
 function rootOf(db: Database.Database, source: Source): number {
+	if (source.mihonRootAt) return ensureNamedRoot(db, 'Mihon', source.mihonRootAt, source.hidden);
 	return source.device
 		? ensureNamedRoot(db, source.name, source.root, source.hidden)
 		: ensureRoot(db, source.name, source.root, source.hidden);
@@ -553,8 +583,8 @@ export async function attachWritten(
 			);
 			for (const d of r.dropped ?? []) console.log(`[import] ${droppedLine(d)}`);
 			if (r.created) created = true;
-			const id = db.prepare(`SELECT id FROM series WHERE origin_key = ?`).get(s.originKey) as
-				{ id: number } | undefined;
+			// The series that holds the key: a group, for a book in one.
+			const id = seriesHolding(s.originKey, db);
 			if (id) touched.add(id.id);
 		}
 	}
@@ -646,7 +676,11 @@ async function run(
 				out.filesAttached += r.filesAttached;
 				for (const d of r.dropped ?? []) {
 					out.dropped.push(d);
-					dropping.push({ ...d, hiddenAtFold: hiddenNow(db, d.seriesId) });
+					dropping.push({
+						...d,
+						hiddenAtFold: hiddenNow(db, d.seriesId),
+						parts: d.ended ? [] : partsOf(db, d.workId, d.workAt)
+					});
 					console.log(`[import] ${droppedLine(d)}`);
 				}
 				// The band counts arrivals ("N SERIES SO FAR") and is shown while

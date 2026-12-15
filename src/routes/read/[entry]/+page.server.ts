@@ -23,7 +23,8 @@ import { readsOnline } from '$lib/server/pages/online';
 import { novelReadsOnline, onlineChapters, ONLINE_VERSION } from '$lib/server/novels/online';
 import { EngineError } from '$lib/server/engine/client';
 import { previewIdOf } from '$lib/server/downloads';
-import { moveOpens, noVideoLine, staleSource } from '$lib/server/move';
+import { moveOpens, noVideoLine, sourceLabel, staleSource } from '$lib/server/move';
+import { entryOrigin } from '$lib/server/season-facts';
 import { workEndOf } from '$lib/server/works';
 import { edition as editionOf, hasDisk, runsOcr } from '$lib/server/edition';
 import { downloadedHere } from '$lib/server/downloaded';
@@ -114,7 +115,11 @@ export const load: PageServerLoad = async ({ params, url, cookies }) => {
 		const row = getDb()
 			.prepare(`SELECT origin_key, in_library FROM series WHERE id = ?`)
 			.get(series.id) as { origin_key: string | null; in_library: number };
-		const key = parseAnimeKey(row.origin_key);
+		// The episode's own season's source: a merged show's seasons can come
+		// from different sources, and the opener and its NEEDS A CHECK line
+		// must name the one this episode streams from (doc/READING-ONLINE.md).
+		const ownKey = entryOrigin(entry.id);
+		const key = parseAnimeKey(ownKey);
 		const episodes = series.entries.map((e) => ({
 			id: e.id,
 			number: e.episode?.number ?? e.number,
@@ -133,8 +138,19 @@ export const load: PageServerLoad = async ({ params, url, cookies }) => {
 			video: true as const,
 			series: { id: series.id, title: series.title, hidden: series.hidden },
 			// A browsing record (doc/READING-ONLINE.md): its preview, where + ADD posts.
+			// The series' own key: a record has no seasons, and the preview is the series'.
 			record: row.in_library === 0 ? { preview: previewIdOf(row.origin_key) } : null,
-			source: key ? { id: key.sourceId, name: series.source } : null,
+			source: key
+				? {
+						id: key.sourceId,
+						// The series' own name for its own source; another season's
+						// source by the name the engine knows it by.
+						name:
+							key.sourceId === parseAnimeKey(row.origin_key)?.sourceId
+								? series.source
+								: sourceLabel(series.id, ownKey, series.source)
+					}
+				: null,
 			episodes,
 			index,
 			incognito: isIncognito(cookies),

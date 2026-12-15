@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { open, readFile } from 'node:fs/promises';
 import { getDb } from '../db.ts';
+import { seriesHolding } from '../season-facts.ts';
 import { visibleWhere } from '../visibility.ts';
 import { join } from '../fspath.ts';
 import { importArea } from '../data-dirs.ts';
@@ -525,11 +526,18 @@ export function libraryFacts(
 	reveal = true
 ): LibraryFacts {
 	const here = new Map<string, Set<string>>();
+	// A series by its key, and a book of a group by its own (`entry_origins`):
+	// a group has no key, and each book is the manga it was at its source.
 	const rows = db
 		.prepare(
 			`SELECT s.origin_key AS k, e.source_url AS u FROM series s JOIN roots r ON r.id = s.root_id
 			LEFT JOIN entries e ON e.series_id = s.id AND e.read_at IS NOT NULL
-			WHERE s.origin_key LIKE 'mihon:%' AND ${visibleWhere(reveal)}`
+			WHERE s.origin_key LIKE 'mihon:%' AND ${visibleWhere(reveal)}
+			UNION ALL
+			SELECT eo.origin_key, CASE WHEN e.read_at IS NOT NULL THEN e.source_url END
+			FROM entry_origins eo JOIN entries e ON e.id = eo.entry_id
+			JOIN series s ON s.id = e.series_id JOIN roots r ON r.id = s.root_id
+			WHERE eo.origin_key LIKE 'mihon:%' AND ${visibleWhere(reveal)}`
 		)
 		.all() as { k: string; u: string | null }[];
 	for (const r of rows) {
@@ -577,9 +585,14 @@ export function libraryFacts(
 					.prepare(
 						`SELECT s.origin_key AS k FROM import_series i JOIN series s ON s.id = i.series_id
 						JOIN roots r ON r.id = s.root_id
+						WHERE i.import_id = ? AND s.origin_key IS NOT NULL AND ${visibleWhere(reveal)}
+						UNION
+						SELECT eo.origin_key FROM import_series i JOIN series s ON s.id = i.series_id
+						JOIN roots r ON r.id = s.root_id JOIN entries e ON e.series_id = s.id
+						JOIN entry_origins eo ON eo.entry_id = e.id
 						WHERE i.import_id = ? AND ${visibleWhere(reveal)}`
 					)
-					.all(i.id) as { k: string }[]
+					.all(i.id, i.id) as { k: string }[]
 			).map((r) => r.k)
 		)
 	}));
@@ -687,6 +700,7 @@ function queueBackupImport(
 		// exists or not: one Mihon root, so a later scan of a backup dropped
 		// there finds these series by their keys.
 		root: join(library, 'Mihon'),
+		mihonRootAt: join(library, 'Mihon'),
 		hidden: false,
 		markMissing: false,
 		// Progress counts series written, not bytes: the file is read whole first.
@@ -702,8 +716,8 @@ function queueBackupImport(
 				.prepare(`UPDATE imports SET job_id = ?, state = 'running', started_at = ? WHERE id = ?`)
 				.run(jobId, Date.now(), id),
 		written: (d, s, created) => {
-			const sid = d.prepare(`SELECT id FROM series WHERE origin_key = ?`).get(s.originKey) as
-				{ id: number } | undefined;
+			// The series that holds the key: a group, for a book in one.
+			const sid = seriesHolding(s.originKey, d);
 			if (sid)
 				d.prepare(
 					`INSERT OR IGNORE INTO import_series (import_id, series_id, created) VALUES (?, ?, ?)`
