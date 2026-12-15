@@ -263,6 +263,14 @@ either way, so nothing is fetched again. A kept answer is also never stale in
 any other way — a series added since the capture is not drawn with the old
 marks — because none of it is drawn.
 
+**A place is kept once, by the entry's last departure.** SvelteKit writes a
+history entry's snapshot on every departure from it (`capture_snapshot`
+assigns one value per entry), and a departure before the list is drawn, under
+reveal or under incognito captures nothing (`undefined`), which replaces what
+the entry kept before. So a reader who comes back, scrolls to the top and
+leaves again before the answer is drawn comes back to the top, never to the
+older place.
+
 **A way back inside the page holds the place too.** The search in the
 sticky bar, a tab or FILTER opens another list of the same source in the same
 page, and back from it is a popstate that keeps the component: the list on
@@ -1629,7 +1637,7 @@ are found by those words and a locator matches by substring.
   page calls and **0** cover fetches for what was drawn), by the preview's
   ←, a step back, by a TV's BACK (`tests/tv-browse-focus.e2e.ts`), from a source that
   answers slowly, also back from another search of the same source inside the
-  same page (its answers forgotten, so the return must ask: the place is
+  same page, and never to an older place after a departure that kept none (its answers forgotten, so the return must ask: the place is
   held on an outline of the kept list's size, and not one kept tile is drawn
   while the answer is on its way; the outline, cells and MORE row, is the drawn
   list's height to within 1 px for the same count — Chromium always has

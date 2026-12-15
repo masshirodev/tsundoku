@@ -701,6 +701,69 @@ test('back from another list of the same source, answering slowly: the place is 
 	).toBeGreaterThan(0);
 });
 
+test('a way back that left before its answer keeps no place: an older one is never put back', async ({
+	page
+}) => {
+	test.setTimeout(120_000);
+	await page.request.get(`${world.base}/browse/${MANGA.id}/settings`);
+	await page.goto(`${world.base}/browse/${MANGA.id}?q=stale&pages=2`);
+	await expect(page.locator('.grid a.tile').first()).toContainText('Found 1-0');
+	await settleList(page, PER, 0);
+	await scrollInto(page, 900);
+	await settleList(page, PER, 0);
+	const before = await place(page);
+	expect(before.y, 'a place well below the top').toBeGreaterThan(300);
+
+	// Left at that place and come back: the entry's snapshot puts it back.
+	await openTopTile(page);
+	await page.goBack();
+	await page.waitForURL(/q=stale/);
+	await expect
+		.poll(async () => (await place(page)).y, { timeout: 10_000 })
+		.toBeGreaterThanOrEqual(before.y - 2);
+
+	// Left again, and come back cold and slowly: the place is held on the outline,
+	// and nothing of this visit's list is drawn yet.
+	await openTopTile(page);
+	await forgetKept(page);
+	world.reset();
+	world.slow(4000);
+	await page.goBack();
+	await page.waitForURL(/q=stale/);
+	await expect.poll(() => outlineCells(page), { timeout: 10_000 }).toBeGreaterThan(0);
+	// The reader scrolls to the top themselves (a wheel ends the settle), and
+	// leaves before the list has answered: the snapshot taken now has no list.
+	await page.mouse.move(400, 600);
+	await page.mouse.wheel(0, -20_000);
+	await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+	await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+	expect(await gridCount(page), 'left before the answer was drawn').toBe(0);
+	await page.goForward();
+	await page.waitForURL(/\/downloads\/source\//);
+	await expect(page.getByText('A Preview').first()).toBeVisible();
+
+	// The preview's ←, a step back to that entry: the older place is not put back.
+	await page.locator('.preview header.bar a.back').click();
+	await page.waitForURL(/q=stale/);
+	await expect(page.locator('.grid a.tile').first()).toBeVisible({ timeout: 30_000 });
+	// Watched for longer than a settle lasts (two seconds), frame by frame.
+	const ys = await page.evaluate(
+		() =>
+			new Promise<number[]>((done) => {
+				const seen: number[] = [];
+				const until = performance.now() + 2500;
+				const tick = () => {
+					seen.push(Math.round(scrollY));
+					if (performance.now() < until) requestAnimationFrame(tick);
+					else done(seen);
+				};
+				requestAnimationFrame(tick);
+			})
+	);
+	expect(ys.length, 'frames were sampled').toBeGreaterThan(10);
+	expect(Math.max(...ys), `no frame went back to ${before.y}`).toBeLessThan(50);
+});
+
 test('a series hidden after the list was left is never drawn on a popstate', async ({ page }) => {
 	test.setTimeout(180_000);
 	await page.goto(`${world.base}/browse/${MANGA.id}?q=hidden&pages=${FOUND_PAGES}`);
