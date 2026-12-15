@@ -1046,6 +1046,8 @@
 	"own_network_only_you": "O TSUNDOKU PODE PEDIR; SÓ VOCÊ PODE PERMITIR",
 	"own_network_answer_in_window": "RESPONDA NA JANELA DO FETCHER",
 	"own_network_allowed": "PERMITIDO NO FETCHER · {host}",
+	"repo_trust_extension": "UMA EXTENSÃO É UM PROGRAMA · ELA PODE LER O QUE ESTE APP GUARDA NESTE DISPOSITIVO, INCLUSIVE O SEU ACESSO AOS COMPUTADORES PAREADOS · ADICIONE SÓ REPOSITÓRIOS EM QUE VOCÊ CONFIA",
+	"repo_trust_plugin": "UM PLUGIN TAMBÉM É UM PROGRAMA · A CAIXA DE AREIA DELE NÃO É UMA MURALHA, E ELE ALCANÇA A REDE · ADICIONE SÓ REPOSITÓRIOS EM QUE VOCÊ CONFIA",
 	"own_network_title": "O fetcher não vai alcançar {host} até você permitir.",
 	"own_network_prose": "O servidor de {name} está na sua própria rede, e o fetcher recusa esses aparelhos a não ser que você permita um. Ele pergunta numa janela dele, e aí esta página tenta de novo sozinha.",
 	"own_network_sent_label": "MANDADO PARA A SUA PRÓPRIA REDE",

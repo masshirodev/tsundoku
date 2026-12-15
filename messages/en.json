@@ -1046,6 +1046,8 @@
 	"own_network_only_you": "TSUNDOKU CAN ASK; ONLY YOU CAN ALLOW IT",
 	"own_network_answer_in_window": "ANSWER IN THE FETCHER'S WINDOW",
 	"own_network_allowed": "ALLOWED IN THE FETCHER · {host}",
+	"repo_trust_extension": "AN EXTENSION IS A PROGRAM · IT CAN READ WHAT THIS APP KEEPS ON THIS DEVICE, YOUR SIGN-INS TO PAIRED COMPUTERS INCLUDED · ADD ONLY REPOSITORIES YOU TRUST",
+	"repo_trust_plugin": "A PLUGIN IS A PROGRAM TOO · ITS SANDBOX IS NOT A WALL, AND IT REACHES THE NETWORK · ADD ONLY REPOSITORIES YOU TRUST",
 	"own_network_title": "The fetcher won’t reach {host} until you allow it.",
 	"own_network_prose": "{name}’s server is on your own network, and the fetcher refuses those devices unless you allow one. It asks you in its own window, then this page tries again by itself.",
 	"own_network_sent_label": "SENT TO YOUR OWN NETWORK",
