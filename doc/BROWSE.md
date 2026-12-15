@@ -62,8 +62,10 @@ installed source missing from BROWSE reads as broken. Where an extension has
 more than one source listed, each says its language: "MangaDex · EN".
 
 **The first languages** are the device's plus `en`, written once on the
-install's first BROWSE visit if the setting was never chosen
-(`seedBrowseLanguages`, `src/lib/server/settings.ts`). The device's language
+install's first visit to BROWSE or EXTENSIONS (GET STARTED's repository step
+lands on EXTENSIONS) if the setting was never chosen (`seedBrowseLanguages`,
+`src/lib/server/settings.ts`, called by both loads before anything reads the
+languages, so AVAILABLE's first list is filtered by them). The device's language
 is read in [`I18N.md`](I18N.md)'s order: its APP LANGUAGE, else the best tag of
 its browser's `Accept-Language`. The tag is lowercased and, when it has a
 region, brings its primary language too, since one source says `pt-BR` and
@@ -214,6 +216,16 @@ where they were.
 **It scrolls on.** As MORE ↓ comes within a screen of view, the next page is
 asked for and added, and the URL's `pages` moves with it (a replaced history
 entry, so back leaves the list rather than stepping through its pages).
+**It keeps on while the end is in reach.** An `IntersectionObserver` speaks
+only on a change, and on a short page or a tall screen the MORE row is still
+in view when the next page lands, so the list would stop at its second page.
+The end is therefore measured again whenever the list settles (a page drawn,
+the router done) and on scroll, once a frame (`keepOn`, the library's c858
+arrangement), and pages keep coming, with no scroll, until the source says
+there is no next page or the cap. Never while a page is on its way, while a
+way back's outline holds the place (an outline is not an end), or after a
+page failed (the band says so, and MORE ↓ asks again). SELECT does not stop
+it: a selection is kept by id and outlives MORE.
 MORE ↓ is a link to `?pages=N+1`, which renders pages 1 to N+1: the way on
 without script, and what back returns to. The label counts what's loaded
 ("48 SO FAR"), never a total the source doesn't give, and says "MORE AS YOU
@@ -252,13 +264,34 @@ break "hidden means hidden" (a result that is a hidden series isn't sent). So a
 restore draws **an outline the kept list's size** (`KeptOutline`: as many
 empty cells as it had tiles, and its MORE row, no title and no cover), sets the
 scroll on it, and this visit's own answer — which the server filtered for this
-visit — draws in its place. The page is therefore as tall as the place before
+visit — draws in its place. The outline's cell is sized by Cover's own rules,
+copied (`--cover-ratio`, `width: 100%`, and the padding fallback for a browser
+without `aspect-ratio`), so it is as tall as a drawn tile on every engine,
+the Xiaomi Pad 5's browser included, and follows the ratio if it changes. The page is therefore as tall as the place before
 the answer streams in, so the scroll is where it was when the answer lands, and
 the next frames of the settle keep it there (two seconds, given up the moment
 the reader scrolls or presses). The covers come from the browser's own cache
 either way, so nothing is fetched again. A kept answer is also never stale in
 any other way — a series added since the capture is not drawn with the old
 marks — because none of it is drawn.
+
+**A place is kept once, by the entry's last departure.** SvelteKit writes a
+history entry's snapshot on every departure from it (`capture_snapshot`
+assigns one value per entry), and a departure before the list is drawn, under
+reveal or under incognito captures nothing (`undefined`), which replaces what
+the entry kept before. So a reader who comes back, scrolls to the top and
+leaves again before the answer is drawn comes back to the top, never to the
+older place.
+
+**A way back inside the page holds the place too.** The search in the
+sticky bar, a tab or FILTER opens another list of the same source in the same
+page, and back from it is a popstate that keeps the component: the list on
+screen is then the other one, or nothing once the load's effect has cleared it
+(measured: the effect runs first, then the snapshot's `restore`). So
+`keepPlace` asks whether the list drawn is **this** list, by its key, not
+whether anything has answered yet, and holds the place on the kept outline
+until this list's own answer lands; the scroll is settled only once it is this
+list that is drawn.
 
 A **reload** uses the URL's pages and the browser's own scroll, because a
 snapshot is restored only for a popstate, not while a document boots; a
@@ -342,6 +375,52 @@ band's place in history").
 The preview of a series already in the library redirects to the series (the
 load in `src/routes/downloads/source/[id]/+page.server.ts`), so a shared
 preview link opens the series.
+
+### A pack of seasons, and an episode only in a season's zip
+
+**A pack of seasons is one listing holding every season's episodes**, such as
+"Moonlit Pack (Season 1-3)". The range in its title makes it no one season
+(`seasonOfTitle`, `src/lib/import/anime-plan.ts`), so each episode's season
+comes from its own name ("Season 2 Ep 20"), and two episodes that share a
+number in different seasons stay two rows: S2 · Ep. 20 and S3 · Ep. 20 in the
+preview, and four entries in three seasons once added. `tests/browse-anime.e2e.ts`
+pins it against the fake engine's pack (`tests/browse-setup.ts`), listed out of
+order and numbered within each season. The case adds a new copy of the pack
+(`/show/pack/<n>`) each time it is repeated, rather than pressing UNDO, because
+UNDO would free the entries' ids for the next ones, and the player keeps an
+episode's servers by id for ten minutes (`resolved`,
+`src/lib/server/anime/streams.ts`).
+
+**An episode a site has only inside a season's zip**: its extension throws
+"Only Zip Pack Available". The words come back in two places.
+
+- **The preview's ▶, ADD and DOWNLOAD.** Movies Mod throws them while it lists
+  a show's episodes, when it finds the season pages but no episode on them.
+  The presses act on the list the preview showed for ten minutes (`SHOWN_MS`,
+  [`ANIME.md`](ANIME.md), "ADD and ▶ act on the list the preview showed");
+  after that, or for a preview the source has not just listed, they ask the
+  source again and can meet the throw. The action recognises the words
+  (`/only zip pack/i` in `src/routes/downloads/source/[id]/+page.server.ts`,
+  by their text, never made a kind) and answers 409 with THE SOURCE SAYS IT
+  HAS ONLY A SEASON ZIP · NOTHING CHANGED · TRY AGAIN LATER, OR ANOTHER SOURCE,
+  the extension's own text kept as `detail`. The band draws that text as
+  THE SOURCE SAID: … where every other refusal says NOTHING CHANGED. The case
+  "▶ and ADD on a show whose source lists only a season's zip" posts the three
+  actions for a fake show whose episode list throws, and submits ▶ as a form
+  to see the band.
+- **The player**, when a source throws the words for one episode's videos.
+  The engine answers the throw with a 500 and its words, and
+  `/api/anime/episode/<id>/videos` passes them on as `503 { failed: 'source',
+message }`; the case "an episode a site has only as a season's zip" pins
+  that much. The player doesn't read the words yet: it says NO SERVER
+  ANSWERED and "The source listed no servers for this episode", which is
+  untrue of a source that said why. Saying it belongs to the player
+  (`src/routes/read/[entry]/VideoPlayer.svelte`) and is still open.
+
+The words aren't always true: a site that turns a source away for a moment can
+make Movies Mod say this of a show whose episodes it does list, so the band
+says it as the source's claim and offers trying again later.
+Downloading a season as one archive isn't offered.
 
 ### Arriving from a tag
 
@@ -1077,18 +1156,38 @@ be pressed before the page hydrates or with no script at all. An empty press
 is then refused by the band (`NOTHING TICKED`), and a refused press answers
 with the ticks it read, so they come back with its page. AVAILABLE and
 REPOSITORIES dim and stop while it runs: leaving the tab would drop the
-selection without a word. ✕, BACK and a tab's own TICK / UNTICK work without
-script; Escape is the focus layer's, so it needs script. It ends on ✕, Escape
+selection without a word. ✕, BACK and a section's own TICK n / UNTICK n work
+without script: TICK n is a GET of the SELECT form, so the boxes ticked by hand
+travel with it, and the server adds the section's packages (its own, never
+the page's) or takes them off, as the label said, then lands on SELECT's plain
+address with every tick, so a reload does not press it again. Its address
+carries one `pkg` per ticked row, so a no-script TICK n over a selection of
+some 230 real-length rows meets the browser's 431 (Node refuses a request head
+past 16 KB before any of the app runs); with script TICK n is the page's own
+tick and asks nothing. Without script the bar cannot count a box ticked by
+hand since the last answer, so its cells say what a press does to the ticked
+rows, with no count: `THE TICKED ROWS · TAP: ALL ON` (the value the cell
+posts), UPDATE's `THE TICKED ROWS THAT HAVE ONE`, and REMOVE…, never `SOURCES
+NOT KNOWN` or `UPDATE 0 OF 0` over a cell that may be pressed; Escape is the focus layer's, so it needs script. It ends on ✕, Escape
 (a focused tick included: an `input` keeps Escape from the focus layer, so the
 form ends SELECT itself), BACK (`registerBack`), or an UPDATE or REMOVE that
 succeeded; **a switch press does not end it**, so the cells read back what the
 press set. Those two bulk forms are `use:enhance`, so their redirect is a
 client `goto` on the same component: the tick set is cleared whenever
 `?select` leaves the URL, and the **next SELECT starts with nothing ticked**
-whichever way the last one ended (✕ clears it itself). REMOVE's question is a
-GET of the same form, so without script it carries the ticked rows' packages to
-`?removeSel=1`; a selection too big for a request head is refused on the spot
-instead.
+whichever way the last one ended (✕ clears it itself). **REMOVE's question is
+a POST of the same form** (`?/askRemove`), so its ticks are the checked boxes,
+in the body, with or without script and at any size; it answers the sheet as
+its data (a redirect would put the ticks back in an address), and the sheet's
+confirm posts the packages that answer named. It refuses what `?/removeSome`
+would refuse, with the same words: nothing ticked, a selection too big for the
+redirect REMOVE would write (`TOO MANY SOURCES TO CHANGE AT ONCE`), and ticks of
+which none may go (OBSOLETE only), named (`NOTHING TICKED MAY GO · OPEN SOURCE
+IS OBSOLETE AND STAYS`), with SELECT and the ticks kept: never a sheet asking
+to remove none, whose confirm would post no `pkg` and lose the ticks. With
+script the bar already says `REMOVE · NOTHING MAY GO`, unpressable. The
+question was once a GET, and an address of it (`?removeSel=1` with
+the ticks) still answers the same, from the load.
 
 **A row is a package, a switch is a source id**: a press changes **every
 source of each ticked extension**, including a language BROWSE does not list,
@@ -1153,12 +1252,13 @@ nothing. **The press's own request is not that URL**: its ticks travel in the
 form's body, so the POST's address is the action's name and `select=1` whatever
 is ticked. (A formaction carrying them was measured at ~18 KB for 320
 real-length rows, and Node answered 431 before any guard ran; `use:enhance`
-then drew the error page.) REMOVE's question is a GET of the same form, so
-without script it does carry the ticks; a selection whose question URL would
-pass the request head is refused on the spot, with the same band, before the
-browser asks for it. A switch press outside reveal leaves sources that are
-already hidden out of its facts (they were not changed, and UNDO must not touch
-them), so their ids do not reach the client.
+then drew the error page.) REMOVE's question is a POST of the same form, so
+its ticks travel in the body as every press's do, and the server refuses a
+selection too big with the same band, with or without script: as a GET
+without script, about 230 real-length rows met Node's empty 431. A switch
+press outside reveal leaves sources that are already hidden out of its facts
+(they were not changed, and UNDO must not touch them), so their ids do not
+reach the client.
 
 **UPDATE and REMOVE in bulk** are the list's own actions narrowed to the
 selection. UPDATE installs what each repository lists now, keeps the old APK
@@ -1415,7 +1515,10 @@ UNDO again, and the server accepts it. So the band never offers an UNDO the
 server would refuse, nor hides one it would accept, and the refusal shows its
 words without script as well. There is no 503: `undoAdd` is a local `DELETE`
 and never asks the engine, so an engine that is down refuses no UNDO, and a
-typed `refused=503` says nothing and hides nothing.
+typed `refused=503` says nothing and hides nothing. The landing carries the
+ADD's `catalog` too, when it is a BROWSE page (`sourceOrigin`, a
+`/browse/…` path only), so the UNDO that band draws once the cause is gone
+hands the preview a ← that says BROWSE, not SOURCES.
 
 **The band's action keeps `from=`.** Without script UNDO's answer is a load of
 the form's action URL, so that URL carries the band's own parameters and, on a
@@ -1612,14 +1715,20 @@ are found by those words and a locator matches by substring.
   the browser's back at the 20-page cap (the scroll, the tile at the top, **0**
   page calls and **0** cover fetches for what was drawn), by the preview's
   ←, a step back, by a TV's BACK (`tests/tv-browse-focus.e2e.ts`), from a source that
-  answers slowly (its answers forgotten, so the return must ask: the place is
+  answers slowly, also back from another search of the same source inside the
+  same page, and never to an older place after a departure that kept none (its answers forgotten, so the return must ask: the place is
   held on an outline of the kept list's size, and not one kept tile is drawn
-  while the answer is on its way), and on a novel plugin and an anime source; a
+  while the answer is on its way; the outline, cells and MORE row, is the drawn
+  list's height to within 1 px for the same count — Chromium always has
+  `aspect-ratio`, so the padding fallback is held by reading, not by a run), and on a novel plugin and an anime source; a
   series **hidden between leaving and coming back**, by the series screen's own
   HIDE, is never attached to the document on either way back (a
   MutationObserver, and the answer draws the list one shorter); the next page
   adds its tiles and leaves the drawn ones alone (the same elements, one call,
-  no cover again); a reload and a forward visit keep the top; and under reveal
+  no cover again); on a screen taller than a page, pages keep coming with no
+  scroll until the source's last page, or the cap of twenty, and from a reload's
+  `?pages=N`, a push and a plain link alike, never while a way back's outline
+  holds the place; a reload and a forward visit keep the top; and under reveal
   nothing of the revealed list comes back after reveal ends (no record written,
   and not one frame draws it).
 - `tests/browse-add-back.e2e.ts` (the `browse` project, on the fake engine):

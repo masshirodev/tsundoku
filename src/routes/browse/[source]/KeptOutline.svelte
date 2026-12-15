@@ -56,9 +56,26 @@
 			0 1px 0 var(--line-1),
 			1px 1px 0 var(--line-1);
 	}
+	/* Cover's own sizing rules (src/lib/components/content/Cover.svelte, the
+	   `.cover` rule and its `@supports not (aspect-ratio: 1)` fallback), copied
+	   so the outline's cell is as tall as the drawn tile's on every engine: the
+	   ratio's variable, not a literal, so a change to it moves both; the width
+	   said outright, since the Xiaomi Pad 5's browser gives a stretched box no
+	   height from its ratio; and the padding where there is no aspect-ratio at
+	   all, which needs a flex box for its pseudo-element to hold the height, as
+	   Cover's is. */
 	.cover {
-		aspect-ratio: 2 / 2.9;
+		width: 100%;
+		aspect-ratio: var(--cover-ratio);
+		flex-shrink: 0;
+		display: flex;
 		background: var(--surface-panel);
+	}
+	@supports not (aspect-ratio: 1) {
+		.cover::before {
+			content: '';
+			padding-top: calc(100% * 2.9 / 2);
+		}
 	}
 	.t {
 		width: 70%;

@@ -1111,6 +1111,26 @@ describe('a refused UNDO’s landing and words', () => {
 		expect(u.searchParams.has('queued')).toBe(false);
 	});
 
+	it('keeps the ADD’s catalog when it is BROWSE’s own, and drops any other', async () => {
+		const { refusedLanding } = await import('../src/routes/browse/added.server');
+		const preview = sourceMangaId(MANGA, '/manga/a');
+		for (const [catalog, kept] of [
+			['/browse/7?q=a', '/browse/7?q=a'],
+			['/downloads/search?q=b', null],
+			['https://elsewhere.example/browse/7', null],
+			['//elsewhere.example/browse/7', null],
+			['', null]
+		] as const) {
+			const f = form('7', preview);
+			f.set('catalog', catalog);
+			const u = new URL(refusedLanding(f, null), 'http://x');
+			expect(u.searchParams.get('catalog'), catalog).toBe(kept);
+			// The rest of the band's URL is what it was without a catalog.
+			expect(u.searchParams.get('refused')).toBe('409');
+			expect(u.searchParams.get('preview')).toBe(preview);
+		}
+	});
+
 	it('keeps a queued count the band accepts, and drops one it does not', async () => {
 		for (const [queued, kept] of [
 			['down', true],

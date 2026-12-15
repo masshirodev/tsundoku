@@ -160,19 +160,24 @@ function startEngine(port: number, cover: Buffer) {
 			const b = JSON.parse(raw || '{}') as {
 				method: string;
 				page?: number;
+				search?: string;
 				mangaData?: { url: string };
 				animeData?: { url: string };
 			};
 			calls.push(`${b.method}:${b.page ?? ''}`);
 			const page = b.page ?? 1;
+			// A search names its own shape, for the scrolling-on cases: `ends-N`
+			// is a list of N pages, `per-K` one of K results a page.
+			const ends = Number(/ends-(\d+)/.exec(b.search ?? '')?.[1]) || PAGES;
+			const per = Number(/per-(\d+)/.exec(b.search ?? '')?.[1]) || PER;
 			const list = (prefix: string) => ({
-				mangas: Array.from({ length: PER }, (_, i) => ({
+				mangas: Array.from({ length: per }, (_, i) => ({
 					url: `/manga/${prefix}-${page}-${i}`,
 					title: `${prefix} ${page}-${i}`,
 					status: 1,
 					thumbnail_url: `http://127.0.0.1:${port}/image/cover-${prefix}-${page}-${i}`
 				})),
-				hasNextPage: page < PAGES
+				hasNextPage: page < ends
 			});
 			switch (b.method) {
 				case 'filterSchemaManga':
@@ -356,10 +361,21 @@ const drawnBy = (pages: number, per = PER, offset = 1) => pages * per - offset;
  */
 async function settleList(page: Page, per = PER, offset = 1): Promise<number> {
 	const pages = (u: string) => Number(new URL(u).searchParams.get('pages') ?? 1);
+	// Two samples alike, half a second apart: a list still growing matches its
+	// URL for a moment between one page and the next.
+	let last = '';
 	await expect
-		.poll(async () => (await gridCount(page)) === drawnBy(pages(page.url()), per, offset), {
-			timeout: 30_000
-		})
+		.poll(
+			async () => {
+				const n = await gridCount(page);
+				const p = pages(page.url());
+				const now = `${n}/${p}`;
+				const still = now === last;
+				last = now;
+				return still && n === drawnBy(p, per, offset);
+			},
+			{ timeout: 30_000, intervals: [500] }
+		)
 		.toBe(true);
 	return pages(page.url());
 }
@@ -598,6 +614,175 @@ test('a source that answers slowly: the place is held while this visit’s answe
 	).toBeGreaterThan(0);
 });
 
+/**
+ * The list's height as drawn: the grid of tiles and its MORE row, or the
+ * waiting outline's (`aria-hidden`) — whichever stands now — with how many
+ * cells it has.
+ */
+const listHeight = (page: Page, outline: boolean) =>
+	page.evaluate((outline) => {
+		const hidden = (el: Element) => el.getAttribute('aria-hidden') === 'true';
+		const grid = [...document.querySelectorAll('.grid')].find((g) => hidden(g) === outline);
+		const more = [...document.querySelectorAll('.more')].find((m) => hidden(m) === outline);
+		const h = (el: Element | undefined) => (el ? el.getBoundingClientRect().height : 0);
+		return {
+			cells: grid ? grid.querySelectorAll(outline ? '.tile' : 'a.tile').length : 0,
+			more: !!more,
+			height: h(grid) + h(more)
+		};
+	}, outline);
+
+test('a way back’s outline is as tall as the list it stands for, MORE row included', async ({
+	page
+}) => {
+	test.setTimeout(120_000);
+	await page.request.get(`${world.base}/browse/${MANGA.id}/settings`);
+	await page.goto(`${world.base}/browse/${MANGA.id}?q=outline&pages=2`);
+	await expect(page.locator('.grid a.tile').first()).toContainText('Found 1-0');
+	await settleList(page, PER, 0);
+	await scrollInto(page, 300);
+	// The drawn list, measured as it is left: the count the snapshot keeps.
+	const drawn = await listHeight(page, false);
+	expect(drawn.more, 'the list has a MORE row, so its height is part of the sum').toBe(true);
+
+	await openTopTile(page);
+	await forgetKept(page);
+	world.reset();
+	world.slow(5000);
+	await page.goBack();
+	await page.waitForURL(/\/browse\//);
+	// While the answer is held, the outline stands: the same count, the same height.
+	await expect.poll(() => outlineCells(page), { timeout: 10_000 }).toBe(drawn.cells);
+	const outline = await listHeight(page, true);
+	expect(await gridCount(page), 'the answer is still held').toBe(0);
+	expect(outline.more, 'the outline has the MORE row the list had').toBe(true);
+	expect(
+		Math.abs(outline.height - drawn.height),
+		`the outline (${outline.height}px) is the list’s height (${drawn.height}px)`
+	).toBeLessThanOrEqual(1);
+	// The held answer lands, so nothing of it is left for the next case.
+	await expect.poll(() => gridCount(page), { timeout: 30_000 }).toBeGreaterThan(0);
+});
+
+test('back from another list of the same source, answering slowly: the place is held on the kept list’s outline', async ({
+	page
+}) => {
+	test.setTimeout(120_000);
+	await page.request.get(`${world.base}/browse/${MANGA.id}/settings`);
+	await page.goto(`${world.base}/browse/${MANGA.id}?q=same&pages=2`);
+	await expect(page.locator('.grid a.tile').first()).toContainText('Found 1-0');
+	await settleList(page, PER, 0);
+	await scrollInto(page, 900);
+	// The end may come near at this place and ask for one more page: let it.
+	const pages = await settleList(page, PER, 0);
+	const before = await place(page);
+	expect(before.top, 'a result is at the top').toMatch(/^Found \d+-\d+$/);
+	const kept = await gridCount(page);
+	await page.evaluate(() => ((window as unknown as { __same: boolean }).__same = true));
+
+	// Another list of the same source, from the sticky bar's own search at this
+	// place: the same component instance, so the way back is a popstate inside it.
+	const box = page.getByRole('searchbox', { name: `Search ${MANGA.name}` });
+	await box.fill('other');
+	await box.press('Enter');
+	await page.waitForURL(/q=other/);
+	await expect(page.locator('.grid a.tile').first()).toContainText('Found 1-0');
+	// Forgotten answers, asked slowly: this list's answer is out for seconds.
+	await forgetKept(page);
+	world.reset();
+	world.slow(4000);
+	await page.goBack();
+	await page.waitForURL(/q=same/);
+	expect(
+		await page.evaluate(() => (window as unknown as { __same?: boolean }).__same),
+		'the same document: a client step inside one route keeps its instance'
+	).toBe(true);
+	// Held: the kept list's outline, at the place, and no tile of either list.
+	await expect.poll(() => outlineCells(page), { timeout: 10_000 }).toBe(kept);
+	// An outline is not an end: nothing past the kept pages is asked while it stands.
+	expect(new URL(page.url()).searchParams.get('pages')).toBe(String(pages));
+	expect(world.calls(), 'no page past the kept ones').not.toContain(`getSearchManga:${pages + 1}`);
+	await expect
+		.poll(() => page.evaluate(() => Math.round(scrollY)), { timeout: 10_000 })
+		.toBeGreaterThanOrEqual(before.y - 2);
+	expect(await gridCount(page), 'no tile is drawn before the answer').toBe(0);
+
+	// Then this visit's answer draws in that place: the same result at the top.
+	await expect
+		.poll(() => gridCount(page), { timeout: 30_000 })
+		.toBeGreaterThanOrEqual(drawnBy(pages, PER, 0));
+	const after = await place(page);
+	expect(after.top, 'the same result is at the top').toBe(before.top);
+	expect(Math.abs(after.y - before.y), 'the same scroll').toBeLessThanOrEqual(2);
+	expect(
+		pagesReasked(world.calls(), pages).length,
+		'the cold list was asked for again'
+	).toBeGreaterThan(0);
+});
+
+test('a way back that left before its answer keeps no place: an older one is never put back', async ({
+	page
+}) => {
+	test.setTimeout(120_000);
+	await page.request.get(`${world.base}/browse/${MANGA.id}/settings`);
+	await page.goto(`${world.base}/browse/${MANGA.id}?q=stale&pages=2`);
+	await expect(page.locator('.grid a.tile').first()).toContainText('Found 1-0');
+	await settleList(page, PER, 0);
+	await scrollInto(page, 900);
+	await settleList(page, PER, 0);
+	const before = await place(page);
+	expect(before.y, 'a place well below the top').toBeGreaterThan(300);
+
+	// Left at that place and come back: the entry's snapshot puts it back.
+	await openTopTile(page);
+	await page.goBack();
+	await page.waitForURL(/q=stale/);
+	await expect
+		.poll(async () => (await place(page)).y, { timeout: 10_000 })
+		.toBeGreaterThanOrEqual(before.y - 2);
+
+	// Left again, and come back cold and slowly: the place is held on the outline,
+	// and nothing of this visit's list is drawn yet.
+	await openTopTile(page);
+	await forgetKept(page);
+	world.reset();
+	world.slow(4000);
+	await page.goBack();
+	await page.waitForURL(/q=stale/);
+	await expect.poll(() => outlineCells(page), { timeout: 10_000 }).toBeGreaterThan(0);
+	// The reader scrolls to the top themselves (a wheel ends the settle), and
+	// leaves before the list has answered: the snapshot taken now has no list.
+	await page.mouse.move(400, 600);
+	await page.mouse.wheel(0, -20_000);
+	await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+	await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+	expect(await gridCount(page), 'left before the answer was drawn').toBe(0);
+	await page.goForward();
+	await page.waitForURL(/\/downloads\/source\//);
+	await expect(page.getByText('A Preview').first()).toBeVisible();
+
+	// The preview's ←, a step back to that entry: the older place is not put back.
+	await page.locator('.preview header.bar a.back').click();
+	await page.waitForURL(/q=stale/);
+	await expect(page.locator('.grid a.tile').first()).toBeVisible({ timeout: 30_000 });
+	// Watched for longer than a settle lasts (two seconds), frame by frame.
+	const ys = await page.evaluate(
+		() =>
+			new Promise<number[]>((done) => {
+				const seen: number[] = [];
+				const until = performance.now() + 2500;
+				const tick = () => {
+					seen.push(Math.round(scrollY));
+					if (performance.now() < until) requestAnimationFrame(tick);
+					else done(seen);
+				};
+				requestAnimationFrame(tick);
+			})
+	);
+	expect(ys.length, 'frames were sampled').toBeGreaterThan(10);
+	expect(Math.max(...ys), `no frame went back to ${before.y}`).toBeLessThan(50);
+});
+
 test('a series hidden after the list was left is never drawn on a popstate', async ({ page }) => {
 	test.setTimeout(180_000);
 	await page.goto(`${world.base}/browse/${MANGA.id}?q=hidden&pages=${FOUND_PAGES}`);
@@ -751,7 +936,8 @@ test('the next page adds its tiles and leaves the drawn ones alone', async ({ pa
 	await page.goto(`${world.base}/browse/${MANGA.id}?q=found&pages=1`);
 	await expect(page.locator('.grid a.tile').first()).toContainText('Found 1-0');
 	// The end of a short list comes into view at once, so it asks for more by
-	// itself: settle where it stopped, which is the URL's own `pages`.
+	// itself while the end is in reach: settle where it stopped, which is the
+	// URL's own `pages`.
 	const startsAt = await settleList(page, PER, 0);
 	expect(startsAt).toBeGreaterThan(1);
 	expect(await gridCount(page)).toBe(drawnBy(startsAt, PER, 0));
@@ -763,9 +949,8 @@ test('the next page adds its tiles and leaves the drawn ones alone', async ({ pa
 	world.reset();
 	const covers = watchCovers(page);
 	covers.clear();
-	// MORE ↓ is the same `?pages=N+1` load as the one scrolling on asks for, and
-	// the way on a short list keeps: the observer speaks only on a change, and
-	// the row below the grid is already in view at this width.
+	// MORE ↓ is the same `?pages=N+1` load as the one scrolling on asks for:
+	// settled, the end is out of reach, so the click is what asks.
 	await page.locator('.more .go').click();
 	await expect.poll(() => gridCount(page), { timeout: 30_000 }).toBe(drawnBy(startsAt + 1, PER, 0));
 
@@ -780,6 +965,112 @@ test('the next page adds its tiles and leaves the drawn ones alone', async ({ pa
 		`getSearchManga:${startsAt + 1}`
 	]);
 	expect(covers.again(drawn), 'no cover already shown is sent again').toEqual([]);
+});
+
+test.describe('a short list on a tall screen', () => {
+	// Taller than two screens of the default: thirteen tiles are a fraction of
+	// it, so the MORE row is in view, and stays there, as each page lands.
+	test.use({ viewport: { width: 800, height: 2400 } });
+
+	/** The page's `?pages=`, the scroll, and whether a MORE row is drawn, sampled together. */
+	const state = (page: Page) =>
+		page.evaluate(() => ({
+			pages: Number(new URL(location.href).searchParams.get('pages') ?? 1),
+			y: Math.round(scrollY),
+			more: !!document.querySelector('.more:not([aria-hidden])'),
+			tiles: document.querySelectorAll('.grid a.tile').length
+		}));
+	const searches = () =>
+		world
+			.calls()
+			.filter((c) => c.startsWith('getSearchManga:'))
+			.map((c) => Number(c.split(':')[1]));
+
+	test('pages keep coming, with no scroll, until the source says there is no next page', async ({
+		page
+	}) => {
+		test.setTimeout(120_000);
+		world.reset();
+		const ys: number[] = [];
+		await page.goto(`${world.base}/browse/${MANGA.id}?q=ends-5`);
+		await expect(page.locator('.grid a.tile').first()).toContainText('Found 1-0');
+		await expect
+			.poll(
+				async () => {
+					const s = await state(page);
+					ys.push(s.y);
+					return s;
+				},
+				{ timeout: 30_000 }
+			)
+			.toEqual({ pages: 5, y: 0, more: false, tiles: 5 * PER });
+		expect(Math.max(...ys), 'nothing scrolled').toBe(0);
+		// The source's end is where it stops: page 6 is never asked for.
+		expect(Math.max(...searches()), 'asked up to the last page').toBe(5);
+		await expect(page.getByText(`${5 * PER} IN ALL`)).toBeVisible();
+	});
+
+	test('a reload keeps the URL’s pages and grows on from there; a push and a plain link start at one', async ({
+		page
+	}) => {
+		test.setTimeout(120_000);
+		// A whole load (a reload is one) with `?pages=3`: those three, then on.
+		await page.goto(`${world.base}/browse/${MANGA.id}?q=ends-6&pages=3`);
+		await expect(page.locator('.grid a.tile').first()).toContainText('Found 1-0');
+		await expect
+			.poll(() => state(page), { timeout: 30_000 })
+			.toEqual({ pages: 6, y: 0, more: false, tiles: 6 * PER });
+
+		// A push: the bar's own search, in the same page. It starts at page one.
+		world.reset();
+		const box = page.getByRole('searchbox', { name: `Search ${MANGA.name}` });
+		await box.fill('ends-4');
+		await box.press('Enter');
+		await page.waitForURL(/q=ends-4/);
+		await expect
+			.poll(() => state(page), { timeout: 30_000 })
+			.toEqual({ pages: 4, y: 0, more: false, tiles: 4 * PER });
+		expect(searches()[0], 'from page one').toBe(1);
+
+		// A plain link: the POPULAR tab, a list longer than the screen. It grows
+		// while its end is in reach, then waits for a scroll, which asks on.
+		await page.locator('a.tab', { hasText: 'POPULAR' }).click();
+		await page.waitForURL((u) => !u.searchParams.has('q'));
+		let last = '';
+		await expect
+			.poll(
+				async () => {
+					const now = JSON.stringify(await state(page));
+					const still = now === last;
+					last = now;
+					return still;
+				},
+				{ timeout: 30_000, intervals: [700] }
+			)
+			.toBe(true);
+		const resting = await state(page);
+		expect(resting.pages, 'grown past the first page').toBeGreaterThan(1);
+		expect(resting.pages, 'and stopped short of the cap').toBeLessThan(CAP);
+		expect(resting.more, 'the source has more').toBe(true);
+		await page.evaluate(() =>
+			scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })
+		);
+		await expect
+			.poll(async () => (await state(page)).pages, { timeout: 30_000 })
+			.toBeGreaterThan(resting.pages);
+	});
+
+	test('a list longer than twenty pages stops at the cap', async ({ page }) => {
+		test.setTimeout(120_000);
+		world.reset();
+		// One result a page, so twenty pages are well inside the screen.
+		await page.goto(`${world.base}/browse/${MANGA.id}?q=per-1`);
+		await expect(page.locator('.grid a.tile').first()).toContainText('Found 1-0');
+		await expect
+			.poll(() => state(page), { timeout: 60_000 })
+			.toEqual({ pages: CAP, y: 0, more: false, tiles: CAP });
+		expect(Math.max(...searches()), 'nothing past the cap is asked for').toBe(CAP);
+	});
 });
 
 test('a reload keeps today’s behaviour: the URL’s pages, and no place put back', async ({

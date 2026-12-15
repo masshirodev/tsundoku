@@ -277,8 +277,8 @@ export const UNDO_REFUSED = 'something of it is downloaded or read now';
 /**
  * Where a refused UNDO lands when the page that drew the band can no longer
  * answer for it: BROWSE, which draws any band, with the band's own
- * parameters and the refusal's **code**, which BROWSE's load turns back into
- * the words (`refusedWords`). UNDO has one refusal: `undoAdd` is a local
+ * parameters (the ADD's `catalog` among them) and the refusal's **code**,
+ * which BROWSE's load turns back into the words (`refusedWords`). UNDO has one refusal: `undoAdd` is a local
  * DELETE, which never asks the engine.
  */
 export function refusedLanding(form: FormData, queued: string | null): string {
@@ -289,6 +289,11 @@ export function refusedLanding(form: FormData, queued: string | null): string {
 		refused: '409'
 	});
 	if (queued && /^(\d+|down)$/.test(queued)) p.set('queued', queued);
+	// The ADD's catalog rides along, so the UNDO this band draws once the cause
+	// is gone (a reload asks again) hands the preview a ← that says BROWSE.
+	// Only a catalog of BROWSE's own: `afterUndo` reads no other.
+	const catalog = sourceOrigin(String(form.get('catalog') ?? ''));
+	if (catalog.startsWith('/browse/')) p.set('catalog', catalog);
 	return `/browse?${p}`;
 }
 

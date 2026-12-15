@@ -3,13 +3,15 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { recordServer, RUN_PREFIX, startedAt, sweepRuns } from './run-servers';
+import { recordRunner, recordServer, RUN_PREFIX, startedAt, sweepRuns } from './run-servers';
 
 /**
  * The sweep of a killed run's servers, on a folder of this file's own
  * standing in for `TMPDIR`: run directories named after a runner that is gone
- * (an exited pid) or alive (another worktree's run, still going: a process
- * this file started), each with the server records `friend-setup` writes.
+ * (an exited pid, or a live pid whose start time is not the one its
+ * `runner.json` recorded) or alive (another worktree's run, still going: a
+ * process this file started), each with the server records `friend-setup`
+ * and `browse-setup` write.
  * The servers are `node` processes that only wait, started here and stopped
  * after each case by the pid this file saved.
  */
@@ -86,6 +88,48 @@ describe('run-servers', { timeout: 15_000 }, () => {
 		expect(gone(friend.pid!)).toBe(false);
 		expect(existsSync(join(dir, 'tsundoku-e2e-friend-home-4197', 'library'))).toBe(true);
 		expect(existsSync(join(dir, 'servers', 'friend.json'))).toBe(true);
+	});
+
+	it("a runner's pid taken by another process since is a dead run: its server is stopped, the other process left", async () => {
+		// The killed runner wrote its start time; the pid now names a process
+		// that started at another time (here, one this file started).
+		const other = await server();
+		const dir = runDir(other.pid!);
+		writeFileSync(join(dir, 'runner.json'), JSON.stringify({ pid: other.pid, started: '1' }));
+		const browse = await server();
+		recordServer(dir, 'browse', browse.pid!, 4191);
+		expect(sweepRuns(base, quiet)).toEqual([
+			`stopped the browse server (pid ${browse.pid}, port 4191) left by run ${other.pid}, whose runner is gone`
+		]);
+		expect(gone(browse.pid!)).toBe(true);
+		expect(gone(other.pid!)).toBe(false);
+		expect(existsSync(dir)).toBe(false);
+	});
+
+	it('a runner that is still the process it recorded keeps its directory and servers', async () => {
+		const runner = await server();
+		const dir = runDir(runner.pid!);
+		recordRunner(dir, runner.pid!);
+		expect(JSON.parse(readFileSync(join(dir, 'runner.json'), 'utf8'))).toEqual({
+			pid: runner.pid,
+			started: startedAt(runner.pid!)
+		});
+		const browse = await server();
+		recordServer(dir, 'browse', browse.pid!, 4191);
+		expect(sweepRuns(base, quiet)).toEqual([]);
+		expect(gone(browse.pid!)).toBe(false);
+		expect(existsSync(join(dir, 'servers', 'browse.json'))).toBe(true);
+	});
+
+	it('a runner record it cannot read keeps the pid-only rule: a live pid keeps the directory', async () => {
+		const runner = await server();
+		const dir = runDir(runner.pid!);
+		writeFileSync(join(dir, 'runner.json'), '{"pid":');
+		const browse = await server();
+		recordServer(dir, 'browse', browse.pid!, 4191);
+		expect(sweepRuns(base, quiet)).toEqual([]);
+		expect(gone(browse.pid!)).toBe(false);
+		expect(existsSync(dir)).toBe(true);
 	});
 
 	it('a recorded pid that now names another process is not stopped', async () => {
