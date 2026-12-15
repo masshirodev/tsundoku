@@ -658,8 +658,16 @@ the clip exists; a job is forgotten by a restart, and its partial files are
 restart mid-cut leaves neither a row nor a file. Being in memory, a clip being
 made is lost to a restart without a word: the owner marks it again.
 
-- **A downloaded episode** is cut from its file in one step, every subtitle track
-  copied with it.
+- **A downloaded episode** is cut from its file in one step, with every subtitle
+  track. Text tracks (SubRip, WebVTT, an MP4's mov_text) are read out as WebVTT
+  up to the out point first, cut and shifted to zero (`cutCues`, as a streamed
+  episode's), and written as SRT: Matroska cannot hold mov_text, so a copy of
+  one failed every clip from such a file, and a cue that began before the in
+  point is kept, cut to the range (an input seek keeps it with its whole
+  length, running past where it ends). SubStation stays itself, in band, for
+  its styling; a picture track (PGS, DVD, DVB) is copied as it is, so a picture
+  shown across the in point is lost with the seek, since it has no text to
+  cut. A text track that won't read out is left out, and the clip still is.
 - **A streamed episode** is fetched first (`FETCHING 1:32 FROM THE STREAM · 1 OF 2`),
   then cut (`CUTTING · 2 OF 2`). The playlist is read through the loopback proxy
   and trimmed to the segments covering the range, so ffmpeg asks for those and
@@ -700,7 +708,8 @@ made is lost to a restart without a word: the owner marks it again.
   passes there, frame-exact downloaded and streamed cuts past the first minute,
   every track with its default, and the still included, and a made clip's
   video says `ENCODER=Lavc62.28.103 libopenh264` (`Lavc63.1.101 libx264` on
-  this box's n9.0.1).
+  this box's n9.0.1). The row's `quality` says which it was: `mkv h264` for
+  either H.264 encoder, `mkv vp9` for the fallback (`/highlights` prints it).
 - **A stream that stops answering** is noticed even though ffmpeg's HLS reader
   skips a segment it can't get and exits 0: its warning is read, and a file
   shorter than its segments add up to is a hole. A range ending past the last
@@ -801,8 +810,8 @@ the copy does not.
   `/highlights` is a plain `<video controls>` and promises nothing of the
   look.
 - **Track kinds.** A streamed clip's tracks are SRT (the lane writes
-  `-c:s srt`); a downloaded episode's are copied as they were, so ASS and
-  picture tracks (PGS, DVD) reach a clip too. Text tracks (SRT, ASS, WebVTT and
+  `-c:s srt`), and so are a downloaded episode's text tracks; its ASS stays
+  ASS and its picture tracks (PGS, DVD) are copied, so both reach a clip too. Text tracks (SRT, ASS, WebVTT and
   the other text codecs) are burned by libass. A picture track is listed dimmed
   with its word (`EN · PICTURES`) and refused by the route: burning one would
   need an `overlay` graph scaled to the picture, and no ffmpeg can make a test

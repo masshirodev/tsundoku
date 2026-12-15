@@ -2,7 +2,15 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+	mkdirSync,
+	readFileSync,
+	readdirSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync
+} from 'node:fs';
 import type Database from 'better-sqlite3';
 import { join } from '../fspath.ts';
 import { getDb } from '../db.ts';
@@ -175,7 +183,7 @@ function probeJson(path: string): Promise<Record<string, unknown>> {
 			'-v',
 			'error',
 			'-show_entries',
-			'format=start_time,duration:stream=index,codec_type,width,height:stream_tags=language',
+			'format=start_time,duration:stream=index,codec_type,codec_name,width,height:stream_tags=language',
 			'-of',
 			'json',
 			path
@@ -200,12 +208,15 @@ type Probed = {
 	height: number | null;
 	audio: string[];
 	subtitles: string[];
+	/** Each subtitle stream's codec, in the file's order beside `subtitles`. */
+	subtitleCodecs: string[];
 };
 async function facts(path: string): Promise<Probed> {
 	const j = (await probeJson(path)) as {
 		format?: { start_time?: string; duration?: string };
 		streams?: {
 			codec_type: string;
+			codec_name?: string;
 			width?: number;
 			height?: number;
 			tags?: { language?: string };
@@ -222,9 +233,26 @@ async function facts(path: string): Promise<Probed> {
 		width: video?.width ?? null,
 		height: video?.height ?? null,
 		audio: tagsOf('audio'),
-		subtitles: tagsOf('subtitle')
+		subtitles: tagsOf('subtitle'),
+		subtitleCodecs: (j.streams ?? [])
+			.filter((s) => s.codec_type === 'subtitle')
+			.map((s) => s.codec_name ?? '')
 	};
 }
+
+/**
+ * Subtitle codecs a clip takes as text: cut by their cues (`cutCues`) and
+ * written as SubRip. Matroska cannot hold mov_text (an MP4's), so a copy of
+ * one failed every clip from such a file; and an input seek drops a cue that
+ * starts before the in point, where cutting keeps it.
+ */
+const CUT_AS_TEXT = new Set(['mov_text', 'subrip', 'srt', 'webvtt', 'text']);
+/**
+ * SubStation keeps its own styling as itself, in band. Pictures (PGS, DVD,
+ * DVB) are copied as they are: Matroska holds them, and they have no text to
+ * cut, so a picture shown across the in point is lost with the seek.
+ */
+const KEPT_AS_ASS = new Set(['ass', 'ssa']);
 
 /**
  * The video encoder this ffmpeg has. The release bundles an LGPL build
@@ -256,6 +284,10 @@ function videoArgs(): Promise<string[]> {
 }
 async function encodeArgs(): Promise<string[]> {
 	return [...(await videoArgs()), ...AUDIO_ARGS];
+}
+/** What the row says cut it (/highlights prints it): the encoder `videoArgs` chose. */
+async function clipQuality(): Promise<string> {
+	return (await videoArgs()) === VP9 ? 'mkv vp9' : 'mkv h264';
 }
 /**
  * H.264 as this ffmpeg makes it (libx264, else libopenh264), or null when it has
@@ -755,10 +787,82 @@ async function subtitleParts(
 	return out;
 }
 
+/**
+ * A downloaded file's text tracks (`CUT_AS_TEXT`), each read out as WebVTT up
+ * to the out point in one ffmpeg run, cut to the range and written beside the
+ * clip, as a streamed episode's are (`subtitleParts`). [index] is the track's
+ * place among the file's subtitles. A run that fails leaves them out; the clip
+ * still is.
+ */
+async function fileSubtitleParts(
+	job: Job,
+	file: string,
+	f: Probed,
+	stem: string
+): Promise<{ path: string; lang: string; index: number }[]> {
+	const text = f.subtitleCodecs.flatMap((c, index) =>
+		CUT_AS_TEXT.has(c)
+			? [{ index, lang: f.subtitles[index] ?? '', path: `${stem}.s${index}.vtt.part` }]
+			: []
+	);
+	if (!text.length) return [];
+	try {
+		await ranFfmpeg(
+			[
+				'-nostdin',
+				'-y',
+				'-loglevel',
+				'error',
+				'-t',
+				String(job.to),
+				'-i',
+				file,
+				...text.flatMap((t) => ['-map', `0:s:${t.index}`, '-c:s', 'webvtt', '-f', 'webvtt', t.path])
+			],
+			job,
+			() => {}
+		);
+	} catch (e) {
+		for (const t of text) rmSync(t.path, { force: true });
+		if (job.dropped) throw e;
+		return [];
+	}
+	const out: { path: string; lang: string; index: number }[] = [];
+	for (const t of text) {
+		try {
+			const cues = parseVtt(readFileSync(t.path, 'utf8'));
+			writeFileSync(t.path, toVtt(cutCues(cues, job.from, job.to)));
+			out.push(t);
+		} catch {
+			// A track that wouldn't read is left out; the clip still is.
+			rmSync(t.path, { force: true });
+		}
+	}
+	return out;
+}
+
+/**
+ * A downloaded file's subtitle tracks as the clip takes them, in the file's
+ * order: a text track from its cut part (inputs 1 on, in `parts`' order) as
+ * SubRip, SubStation in band as itself, anything else copied in band. A text
+ * track whose part did not come is left out.
+ */
+type SubTrack = { map: string; codec: string; lang: string; cut: boolean };
+function fileSubtitles(f: Probed, parts: { index: number }[]): SubTrack[] {
+	return f.subtitleCodecs.flatMap((c, index): SubTrack[] => {
+		const lang = f.subtitles[index] ?? '';
+		if (CUT_AS_TEXT.has(c)) {
+			const at = parts.findIndex((p) => p.index === index);
+			return at < 0 ? [] : [{ map: `${at + 1}:s:0`, codec: 'srt', lang, cut: true }];
+		}
+		return [{ map: `0:s:${index}`, codec: KEPT_AS_ASS.has(c) ? 'ass' : 'copy', lang, cut: false }];
+	});
+}
+
 async function cut(
 	job: Job,
 	area: ReturnType<typeof highlightsArea>
-): Promise<{ clip: string; still: string; facts: Probed }> {
+): Promise<{ clip: string; still: string; facts: Probed; quality: string }> {
 	const tag = randomBytes(6).toString('hex');
 	const clip = join(area.clips, `${tag}.mkv.part`);
 	const still = join(area.stills, `${tag}.webp.part`);
@@ -774,6 +878,9 @@ async function cut(
 		if (file) {
 			job.streamed = false;
 			const f = await facts(file);
+			const parts = await fileSubtitleParts(job, file, f, join(area.clips, tag));
+			subs = parts;
+			const tracks = fileSubtitles(f, parts);
 			args = [
 				'-ss',
 				String(job.from),
@@ -781,17 +888,23 @@ async function cut(
 				String(length),
 				'-i',
 				file,
+				...parts.flatMap((s) => ['-f', 'webvtt', '-i', s.path]),
 				'-map',
 				'0:v:0',
 				'-map',
 				'0:a?',
-				'-map',
-				'0:s?',
+				...tracks.flatMap((t) => ['-map', t.map]),
 				...(await encodeArgs()),
-				'-c:s',
-				'copy',
+				...tracks.flatMap((t, i) => [`-c:s:${i}`, t.codec]),
+				// A cut part comes untagged: its language is the file's track's.
+				...tracks.flatMap((t, i) =>
+					t.cut && t.lang ? [`-metadata:s:s:${i}`, `language=${t.lang}`] : []
+				),
 				...audioDispositions(f.audio, job.audio, -1),
-				...dispositions(f.subtitles, job.subtitle)
+				...dispositions(
+					tracks.map((t) => t.lang),
+					job.subtitle
+				)
 			];
 		} else {
 			job.step = 'fetching';
@@ -883,7 +996,7 @@ async function cut(
 			job,
 			() => {}
 		);
-		return { clip, still, facts: await facts(clip) };
+		return { clip, still, facts: await facts(clip), quality: await clipQuality() };
 	} catch (e) {
 		for (const f of [clip, still]) rmSync(f, { force: true });
 		throw e;
@@ -894,7 +1007,7 @@ async function cut(
 
 function writeRow(
 	job: Job,
-	made: { clip: string; still: string; facts: Probed },
+	made: { clip: string; still: string; facts: Probed; quality: string },
 	area: ReturnType<typeof highlightsArea>,
 	db: Database.Database,
 	now: number
@@ -910,7 +1023,7 @@ function writeRow(
 						`INSERT INTO highlights (kind, series_id, entry_id, origin_key, number, season, clip_in,
 							clip_out, series_title, series_kind, entry_label, entry_title, volume, made_at, hidden,
 							copy_bytes, copy_width, copy_height, quality)
-						VALUES ('clip', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'mkv h264')`
+						VALUES ('clip', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 					)
 					.run(
 						snap.series_id,
@@ -929,7 +1042,8 @@ function writeRow(
 						snap.hidden,
 						statSync(made.clip).size,
 						made.facts.width,
-						made.facts.height
+						made.facts.height,
+						made.quality
 					).lastInsertRowid
 			);
 			const copy = `clips/${id}.mkv`;
