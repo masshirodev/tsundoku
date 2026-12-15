@@ -346,6 +346,29 @@ export type FactsAnswer = { picked: Picked[]; missing: number[] };
 export const SHOW_FACTS_WAIT_MS = 3000;
 
 /**
+ * A fetch given up after `waitMs`, its body read (`read`) inside the bound so a
+ * stream that stalls after the headers ends too. A timer and a controller, not
+ * `AbortSignal.timeout`: that is Chrome 103, an old TV box's WebView (minSdk 23,
+ * doc/TV-APP.md) may not have it, and a throw there would read as every such
+ * read failing. The controller goes back to Chrome 66. Throws as `fetch` does;
+ * a read past the bound throws an `AbortError`.
+ */
+export async function fetchWithin<T>(
+	url: string,
+	init: RequestInit,
+	waitMs: number,
+	read: (res: Response) => Promise<T>
+): Promise<T> {
+	const asking = new AbortController();
+	const timer = setTimeout(() => asking.abort(), waitMs);
+	try {
+		return await read(await fetch(url, { ...init, signal: asking.signal }));
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/**
  * A show's row facts (GROUP's meta line) for a by-id read: a second ask, because
  * the card the library answers carries no source, year or file count. A read
  * that fails leaves the rows without the line rather than failing the cards.
@@ -358,14 +381,16 @@ export async function readShowFacts(
 	waitMs: number = SHOW_FACTS_WAIT_MS
 ): Promise<Record<string, ShowFacts> | null> {
 	try {
-		const res = await fetch('/series/facts', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ ids }),
-			signal: AbortSignal.timeout(waitMs)
-		});
-		if (!res.ok) return null;
-		return (await res.json()) as Record<string, ShowFacts>;
+		return await fetchWithin(
+			'/series/facts',
+			{
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ ids })
+			},
+			waitMs,
+			async (res) => (res.ok ? ((await res.json()) as Record<string, ShowFacts>) : null)
+		);
 	} catch {
 		return null;
 	}

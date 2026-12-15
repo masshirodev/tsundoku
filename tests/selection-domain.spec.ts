@@ -8,7 +8,10 @@ import {
 	pickedOfCard,
 	pickedOfCards,
 	pickedOfPart,
+	fetchWithin,
 	readFacts,
+	readShowFacts,
+	SHOW_FACTS_WAIT_MS,
 	takeCarried,
 	UnseenFacts,
 	workTap,
@@ -573,5 +576,72 @@ describe('readFacts: the by-id read, in chunks', () => {
 		);
 		const got = await readFacts(Array.from({ length: FACTS_MAX + 1 }, (_, i) => i + 1));
 		expect(got?.picked.map((p) => p.id)).toEqual([1]);
+	});
+});
+
+describe('the bounded reads, on a WebView with no AbortSignal.timeout', () => {
+	const timeout = AbortSignal.timeout;
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.useRealTimers();
+		(AbortSignal as { timeout?: typeof AbortSignal.timeout }).timeout = timeout;
+	});
+	const without = () => delete (AbortSignal as { timeout?: unknown }).timeout;
+
+	it('readShowFacts still answers what the workstation answered', async () => {
+		without();
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(
+				async () => new Response(JSON.stringify({ '7': { source: 'Disk', year: 2001, here: 3 } }))
+			)
+		);
+		expect(await readShowFacts([7])).toEqual({ '7': { source: 'Disk', year: 2001, here: 3 } });
+	});
+
+	it('still gives up past its bound, with the body read inside it', async () => {
+		without();
+		vi.useFakeTimers();
+		let aborted = false;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(
+				(_url: string, init: RequestInit) =>
+					new Promise<Response>((_, no) =>
+						init.signal?.addEventListener('abort', () => {
+							aborted = true;
+							no(new DOMException('aborted', 'AbortError'));
+						})
+					)
+			)
+		);
+		const got = readShowFacts([7]);
+		await vi.advanceTimersByTimeAsync(SHOW_FACTS_WAIT_MS - 1);
+		expect(aborted).toBe(false);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(await got).toBeNull();
+		expect(aborted).toBe(true);
+	});
+
+	it('fetchWithin ends a body that stalls after the headers', async () => {
+		without();
+		vi.useFakeTimers();
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (_url: string, init: RequestInit) => {
+				const body = new ReadableStream({
+					start(c) {
+						init.signal?.addEventListener('abort', () => c.error(new Error('aborted')));
+					}
+				});
+				return new Response(body);
+			})
+		);
+		const got = fetchWithin('/x', {}, 50, (res) => res.text()).then(
+			() => 'answered',
+			() => 'given up'
+		);
+		await vi.advanceTimersByTimeAsync(50);
+		expect(await got).toBe('given up');
 	});
 });

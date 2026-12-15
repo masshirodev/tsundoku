@@ -14,7 +14,13 @@
 	import { langCode } from '$lib/library/editions';
 	import { groupAnswers, isSeasonSet } from '$lib/library/books';
 	import { allHiddenAmong } from '$lib/library/works';
-	import { pickedInOrder, titlesLine, workOf, type Picked } from '$lib/library/selection';
+	import {
+		fetchWithin,
+		pickedInOrder,
+		titlesLine,
+		workOf,
+		type Picked
+	} from '$lib/library/selection';
 	import type { Kind, RefreshBatch, Shelf } from '$lib/library/types';
 	import { num, upper } from '$lib/i18n/format';
 	import { m } from '$lib/paraglide/messages';
@@ -326,13 +332,15 @@
 		const body = new FormData();
 		for (const id of ids) body.append('id', String(id));
 		try {
-			const res = await fetch('/?/held', {
-				method: 'POST',
-				body,
-				headers: { 'x-sveltekit-action': 'true' },
-				signal: AbortSignal.timeout(HELD_READ_MS)
-			});
-			const answer = deserialize(await res.text());
+			// `fetchWithin`, not `AbortSignal.timeout`: old TV WebViews lack it.
+			const answer = deserialize(
+				await fetchWithin(
+					'/?/held',
+					{ method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } },
+					HELD_READ_MS,
+					(res) => res.text()
+				)
+			);
 			if (answer.type === 'success' && answer.data) {
 				const { n, series } = answer.data as { n: number; series: number };
 				return { n, series };
