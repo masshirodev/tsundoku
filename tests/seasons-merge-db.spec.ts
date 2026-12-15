@@ -439,6 +439,45 @@ describe('merging three seasons', () => {
 		});
 	});
 
+	it('answers a placeholder’s id 404 on the series screen and its forms, with reveal on', async () => {
+		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
+		const held = db
+			.prepare(`SELECT id FROM series WHERE reserve_at IS NOT NULL ORDER BY id`)
+			.pluck()
+			.all() as number[];
+		expect(held).toEqual([102, 103]);
+		const prefs = await import('$lib/server/prefs');
+		const jar = new Map<string, string>();
+		const cookies = {
+			get: (name: string) => jar.get(name),
+			set: (name: string, value: string) => void jar.set(name, value),
+			delete: (name: string) => void jar.delete(name)
+		};
+		prefs.setRevealed(cookies as never, true, false);
+		expect(prefs.isRevealed(cookies as never)).toBe(true);
+		const screen = await import('../src/routes/series/[id]/+page.server');
+		const before = db.prepare(`SELECT * FROM series WHERE id = 102`).get();
+		const event = (action: string) => {
+			const body = new FormData();
+			body.append('on', '1');
+			return {
+				request: new Request(`http://localhost/series/102?/${action}`, { method: 'POST', body }),
+				params: { id: '102' },
+				url: new URL(`http://localhost/series/102`),
+				cookies,
+				parent: async () => ({})
+			};
+		};
+		type Handler = (e: unknown) => Promise<unknown>;
+		await expect((screen.load as unknown as Handler)(event('load'))).rejects.toMatchObject({
+			status: 404
+		});
+		await expect((screen.actions.hide as unknown as Handler)(event('hide'))).rejects.toMatchObject({
+			status: 404
+		});
+		expect(db.prepare(`SELECT * FROM series WHERE id = 102`).get()).toEqual(before);
+	});
+
 	it('ends the Work of the seasons merged, and the undo brings it back', () => {
 		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
 		// The Work itself is gone; a placeholder row holds its id.
