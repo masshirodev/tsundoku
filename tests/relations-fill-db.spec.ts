@@ -71,7 +71,13 @@ const chain = (base: number) => {
 let requests = 0;
 let asked: number[] = [];
 /** Runs before a request is answered: hold it, or answer it some other way. */
-let before: ((n: number) => Promise<Response | void> | Response | void) | null = null;
+let before: ((n: number, ids: number[]) => Promise<Response | void> | Response | void) | null =
+	null;
+/** The ids a request asks for, in alias order. */
+const idsOf = (body: { query: string; variables: Record<string, unknown> }) =>
+	[...body.query.matchAll(/m\d+:\s*Media\(id:\s*\$i(\d+)/g)].map((m) =>
+		Number(body.variables[`i${m[1]}`])
+	);
 const heard = () => {
 	requests = 0;
 	asked = [];
@@ -102,9 +108,10 @@ function answer(body: { query: string; variables: Record<string, unknown> }) {
 
 const standIn: typeof fetch = async (_url, init) => {
 	const n = ++requests;
-	const instead = await before?.(n);
+	const body = JSON.parse(String(init?.body));
+	const instead = await before?.(n, idsOf(body));
 	if (instead) return instead;
-	const { status, payload } = answer(JSON.parse(String(init?.body)));
+	const { status, payload } = answer(body);
 	return new Response(JSON.stringify(payload), {
 		status,
 		headers: { 'content-type': 'application/json' }
@@ -659,6 +666,75 @@ describe('AniList down as a whole', () => {
 		]);
 	});
 
+	describe('one series AniList answers 5xx for alone', () => {
+		/** The loop, each tick a step of `TICK` later than the last. */
+		const ticking = () => {
+			let at = NOW;
+			const loop = fill.fillLoop({ first: FAR, every: FAR }, (o) =>
+				cat.fillRelations({ ...o, now: (at += TICK) })
+			);
+			return { loop, at: () => at };
+		};
+
+		it('holds the queue for five ticks, then is asked past and waits the day', async () => {
+			fresh();
+			const { shows } = library(6, 0);
+			const c = quietly();
+			const [hostage] = shows;
+			const own = 300_000;
+			before = (_n, ids) => (ids.includes(own) ? new Response('', { status: 500 }) : undefined);
+			const { loop, at } = ticking();
+			for (let i = 0; i < fill.HOSTAGE_TICKS; i++) await loop.tick();
+			// As the card measured it: one request a tick, and nothing stored.
+			expect(requests).toBe(fill.HOSTAGE_TICKS);
+			expect(relationRows()).toBe(0);
+			heard();
+			await loop.tick();
+			// The five others, then the hostage once more, refused again.
+			expect(asked.filter((id) => id === own)).toHaveLength(0);
+			expect(requests).toBe(6);
+			for (const id of shows.slice(1)) expect(graphOf(id), `series ${id}`).not.toBeNull();
+			expect(row(hostage)).toMatchObject({ graph: null, fetched_at: null, tried_at: at() });
+			heard();
+			await loop.tick();
+			expect(requests).toBe(0);
+			loop.stop();
+			expect(c.error).not.toHaveBeenCalled();
+		});
+
+		it('in a real outage the probe costs nothing and stamps nothing', async () => {
+			fresh();
+			const { shows } = library(3, 0);
+			const c = quietly();
+			before = html(502);
+			const { loop } = ticking();
+			for (let i = 0; i < fill.HOSTAGE_TICKS + 3; i++) await loop.tick();
+			expect(requests).toBe(fill.HOSTAGE_TICKS + 3);
+			expect(relationRows()).toBe(0);
+			// AniList back: the probe tick asks the rest, then the first again, and stores all.
+			before = null;
+			heard();
+			await loop.tick();
+			loop.stop();
+			for (const id of shows) expect(graphOf(id), `series ${id}`).not.toBeNull();
+			expect(c.error).not.toHaveBeenCalled();
+		});
+
+		it('a comics batch held the same way is asked past as one', async () => {
+			fresh();
+			const { books } = library(0, 12);
+			quietly();
+			const first = books.slice(0, 10);
+			before = (_n, ids) => (ids.includes(400_000) ? new Response('', { status: 503 }) : undefined);
+			const { loop, at } = ticking();
+			for (let i = 0; i <= fill.HOSTAGE_TICKS; i++) await loop.tick();
+			loop.stop();
+			// The two left over are asked and stored; the batch of ten waits the day.
+			for (const id of books.slice(10)) expect(graphOf(id), `series ${id}`).not.toBeNull();
+			for (const id of first) expect(row(id)).toMatchObject({ graph: null, tried_at: at() });
+		});
+	});
+
 	it('costs nothing once AniList answers: the next tick gets graphs, with no day to wait', async () => {
 		fresh();
 		const { shows, books } = library(25, 25);
@@ -834,15 +910,37 @@ describe('AniList down as a whole', () => {
 		expect(graphOf(books[0])).not.toBeNull();
 	});
 
-	it('leaves `refreshLinks` as it was: an outage there still counts against the series', async () => {
+	it('stops `refreshLinks`’ relations step too: a 5xx there stamps no series', async () => {
 		fresh();
-		const { shows } = library(1, 0);
+		const { shows, books } = library(1, 1);
 		const c = quietly();
 		before = html(502);
 		const r = await cat.refreshLinks({ now: NOW, limit: 0 });
-		expect(r).toMatchObject({ unreachable: false, relations: 0 });
-		expect(row(shows[0])).toMatchObject({ graph: null, tried_at: NOW });
-		expect(c.error).toHaveBeenCalledTimes(1);
+		expect(r).toMatchObject({ unreachable: true });
+		expect(r.reason).toMatch(/^AniList 502: /);
+		expect(r.relations).toBeUndefined();
+		expect(requests).toBe(1);
+		expect(relationRows()).toBe(0);
+		expect(c.error).not.toHaveBeenCalled();
+		// So the fill's next tick asks them, with no day to wait.
+		before = null;
+		heard();
+		await cat.fillRelations({ now: NOW + TICK });
+		expect(graphOf(shows[0])).not.toBeNull();
+		expect(graphOf(books[0])).not.toBeNull();
+	});
+
+	it('stops `refreshLinks`’ relations step at the comics’ 5xx, after the anime it stored', async () => {
+		fresh();
+		const { shows, books } = library(1, 1);
+		const c = quietly();
+		// The anime's walk is one request; the comics' batch is the second.
+		before = (n) => (n > 1 ? html(503)() : undefined);
+		const r = await cat.refreshLinks({ now: NOW, limit: 0 });
+		expect(r).toMatchObject({ unreachable: true });
+		expect(graphOf(shows[0])).not.toBeNull();
+		expect(row(books[0])).toBeUndefined();
+		expect(c.error).not.toHaveBeenCalled();
 	});
 });
 
@@ -991,8 +1089,9 @@ describe('the callers: a second process and the running app', () => {
 			req.on('end', () => {
 				void (async () => {
 					const n = ++requests;
-					await before?.(n);
-					const { status, payload } = answer(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+					const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+					await before?.(n, idsOf(body));
+					const { status, payload } = answer(body);
 					res.writeHead(status, { 'content-type': 'application/json' });
 					res.end(JSON.stringify(payload));
 				})();

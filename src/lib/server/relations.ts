@@ -397,6 +397,24 @@ export function linkPassRunning(now = Date.now(), db: Database.Database = getDb(
 }
 
 /**
+ * Count these series' last ask as failed, so the fill's `RELATIONS_RETRY_MS`
+ * holds them: the fill's way out of a 5xx that belongs to one series alone
+ * (relations-fill.ts). Their graphs are kept; a series gone since has nothing
+ * to stamp.
+ */
+export function stampFailed(
+	ids: readonly number[],
+	now = Date.now(),
+	db: Database.Database = getDb()
+): number {
+	const stamp = db.prepare(
+		`INSERT INTO series_relations (series_id, tried_at) SELECT id, ? FROM series WHERE id = ?
+		ON CONFLICT (series_id) DO UPDATE SET tried_at = excluded.tried_at`
+	);
+	return db.transaction(() => ids.reduce((n, id) => n + stamp.run(now, id).changes, 0))();
+}
+
+/**
  * The pass's step (called by `refreshLinks`): up to `limit` anime series whose
  * cache can't answer for them, the ones never asked first, then by when they
  * were last asked, each walked afresh and stored when the walk ends. A walk
@@ -404,7 +422,7 @@ export function linkPassRunning(now = Date.now(), db: Database.Database = getDb(
  * graph the series had and moves only `tried_at`, so the next pass asks the
  * others first. A dead `first` or `last` is the exception: recorded in the
  * kept graph's `unanswered` with `fetched_at`, so it waits the seven days. What
- * `fatal` names (`Unreachable`, and for the fill `AnilistDown`; catalogue.ts) is
+ * `fatal` names (`Unreachable` and `AnilistDown`; catalogue.ts) is
  * not caught here: the pass stops and the next one carries on, as it does for
  * the links. A cache whose series has no link
  * any more (UNLINK) is dropped, so a reader never meets a graph for a link
@@ -422,6 +440,12 @@ export async function refreshRelations(
 		retryMs?: number;
 		/** Checked before each series: true ends the pass where it stands, and is no failure. */
 		stop?: () => boolean;
+		/** Series this pass leaves out: the fill's probe past one that alone answers 5xx. */
+		skip?: readonly number[];
+		/** The only series this pass may ask, when due: the probe's second ask of them. */
+		only?: readonly number[];
+		/** Told the series a `fatal` failure stopped the pass on, before it is thrown. */
+		stoppedOn?: (ids: number[]) => void;
 	} = {},
 	db: Database.Database = getDb()
 ): Promise<RelationsPass> {
@@ -442,7 +466,13 @@ export async function refreshRelations(
 		)
 		.all() as { id: number; tried: number | null; fetched: number | null; linked: number }[];
 	const due = rows
-		.filter((r) => !waitsItsTurn(r, now, opts.retryMs) && relationsStale(r.id, now, db))
+		.filter(
+			(r) =>
+				!opts.skip?.includes(r.id) &&
+				(!opts.only || opts.only.includes(r.id)) &&
+				!waitsItsTurn(r, now, opts.retryMs) &&
+				relationsStale(r.id, now, db)
+		)
 		.slice(0, opts.limit ?? RELATIONS_PER_PASS);
 	// By way of `series`, so a series deleted during its own ask has nothing to stamp.
 	const stamp = db.prepare(
@@ -462,7 +492,10 @@ export async function refreshRelations(
 		try {
 			got = await fetchGraph(from, ask);
 		} catch (e) {
-			if (opts.fatal?.(e)) throw e;
+			if (opts.fatal?.(e)) {
+				opts.stoppedOn?.([id]);
+				throw e;
+			}
 			console.error('tsundoku: an anime’s relations could not be fetched:', id, e);
 		}
 		// The links may have moved while AniList answered: store only a graph
@@ -506,7 +539,15 @@ export async function refreshRelations(
  */
 async function refreshComics(
 	ask: Ask,
-	opts: { limit?: number; now: number; fatal?: (e: unknown) => boolean; retryMs?: number },
+	opts: {
+		limit?: number;
+		now: number;
+		fatal?: (e: unknown) => boolean;
+		retryMs?: number;
+		skip?: readonly number[];
+		only?: readonly number[];
+		stoppedOn?: (ids: number[]) => void;
+	},
 	stamp: Database.Statement,
 	store: Database.Statement,
 	db: Database.Database
@@ -539,7 +580,14 @@ async function refreshComics(
 		return !!g?.nodes[String(r.anilist)]?.edges || !!g?.unanswered?.includes(r.anilist);
 	};
 	const due = rows
-		.filter((r) => ownEntry(r) !== null && !waitsItsTurn(r, opts.now, opts.retryMs) && !fresh(r))
+		.filter(
+			(r) =>
+				!opts.skip?.includes(r.id) &&
+				(!opts.only || opts.only.includes(r.id)) &&
+				ownEntry(r) !== null &&
+				!waitsItsTurn(r, opts.now, opts.retryMs) &&
+				!fresh(r)
+		)
 		.slice(0, opts.limit ?? RELATIONS_PER_PASS);
 	if (!due.length) return { asked: 0, refreshed: 0, failed: 0 };
 	let answers = new Map<number, Answered | null>();
@@ -556,7 +604,11 @@ async function refreshComics(
 		if (voided(answers)) await askAlone(answers, { type: 'MANGA' }, ask);
 		answered = true;
 	} catch (e) {
-		if (opts.fatal?.(e)) throw e;
+		// The batch is one request: a stop belongs to all of it, not to one comic.
+		if (opts.fatal?.(e)) {
+			opts.stoppedOn?.(due.map((r) => r.id));
+			throw e;
+		}
 		console.error('tsundoku: comics’ relations could not be fetched:', e);
 	}
 	let refreshed = 0;
