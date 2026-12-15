@@ -598,6 +598,56 @@ test('a source that answers slowly: the place is held while this visit’s answe
 	).toBeGreaterThan(0);
 });
 
+/**
+ * The list's height as drawn: the grid of tiles and its MORE row, or the
+ * waiting outline's (`aria-hidden`) — whichever stands now — with how many
+ * cells it has.
+ */
+const listHeight = (page: Page, outline: boolean) =>
+	page.evaluate((outline) => {
+		const hidden = (el: Element) => el.getAttribute('aria-hidden') === 'true';
+		const grid = [...document.querySelectorAll('.grid')].find((g) => hidden(g) === outline);
+		const more = [...document.querySelectorAll('.more')].find((m) => hidden(m) === outline);
+		const h = (el: Element | undefined) => (el ? el.getBoundingClientRect().height : 0);
+		return {
+			cells: grid ? grid.querySelectorAll(outline ? '.tile' : 'a.tile').length : 0,
+			more: !!more,
+			height: h(grid) + h(more)
+		};
+	}, outline);
+
+test('a way back’s outline is as tall as the list it stands for, MORE row included', async ({
+	page
+}) => {
+	test.setTimeout(120_000);
+	await page.request.get(`${world.base}/browse/${MANGA.id}/settings`);
+	await page.goto(`${world.base}/browse/${MANGA.id}?q=outline&pages=2`);
+	await expect(page.locator('.grid a.tile').first()).toContainText('Found 1-0');
+	await settleList(page, PER, 0);
+	await scrollInto(page, 300);
+	// The drawn list, measured as it is left: the count the snapshot keeps.
+	const drawn = await listHeight(page, false);
+	expect(drawn.more, 'the list has a MORE row, so its height is part of the sum').toBe(true);
+
+	await openTopTile(page);
+	await forgetKept(page);
+	world.reset();
+	world.slow(5000);
+	await page.goBack();
+	await page.waitForURL(/\/browse\//);
+	// While the answer is held, the outline stands: the same count, the same height.
+	await expect.poll(() => outlineCells(page), { timeout: 10_000 }).toBe(drawn.cells);
+	const outline = await listHeight(page, true);
+	expect(await gridCount(page), 'the answer is still held').toBe(0);
+	expect(outline.more, 'the outline has the MORE row the list had').toBe(true);
+	expect(
+		Math.abs(outline.height - drawn.height),
+		`the outline (${outline.height}px) is the list’s height (${drawn.height}px)`
+	).toBeLessThanOrEqual(1);
+	// The held answer lands, so nothing of it is left for the next case.
+	await expect.poll(() => gridCount(page), { timeout: 30_000 }).toBeGreaterThan(0);
+});
+
 test('a series hidden after the list was left is never drawn on a popstate', async ({ page }) => {
 	test.setTimeout(180_000);
 	await page.goto(`${world.base}/browse/${MANGA.id}?q=hidden&pages=${FOUND_PAGES}`);

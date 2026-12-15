@@ -252,7 +252,10 @@ break "hidden means hidden" (a result that is a hidden series isn't sent). So a
 restore draws **an outline the kept list's size** (`KeptOutline`: as many
 empty cells as it had tiles, and its MORE row, no title and no cover), sets the
 scroll on it, and this visit's own answer — which the server filtered for this
-visit — draws in its place. The page is therefore as tall as the place before
+visit — draws in its place. The outline's cell is sized by Cover's own rules,
+copied (`--cover-ratio`, `width: 100%`, and the padding fallback for a browser
+without `aspect-ratio`), so it is as tall as a drawn tile on every engine,
+the Xiaomi Pad 5's browser included, and follows the ratio if it changes. The page is therefore as tall as the place before
 the answer streams in, so the scroll is where it was when the answer lands, and
 the next frames of the settle keep it there (two seconds, given up the moment
 the reader scrolls or presses). The covers come from the browser's own cache
@@ -1617,7 +1620,9 @@ are found by those words and a locator matches by substring.
   ←, a step back, by a TV's BACK (`tests/tv-browse-focus.e2e.ts`), from a source that
   answers slowly (its answers forgotten, so the return must ask: the place is
   held on an outline of the kept list's size, and not one kept tile is drawn
-  while the answer is on its way), and on a novel plugin and an anime source; a
+  while the answer is on its way; the outline, cells and MORE row, is the drawn
+  list's height to within 1 px for the same count — Chromium always has
+  `aspect-ratio`, so the padding fallback is held by reading, not by a run), and on a novel plugin and an anime source; a
   series **hidden between leaving and coming back**, by the series screen's own
   HIDE, is never attached to the document on either way back (a
   MutationObserver, and the answer draws the list one shorter); the next page
