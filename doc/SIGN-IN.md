@@ -18,7 +18,10 @@ install has no token, so it gets the password.
 
 `TSUNDOKU_TOKEN`, typed once per browser at
 `/login`, and a session cookie derived from it (`src/lib/server/session.ts`),
-so rotating the token signs everything out. [`SECRETS.md`](SECRETS.md) says
+so rotating the token signs everything out, and only that does: there is no
+session table, so SIGN OUT on a device in SETTINGS › 08 — DEVICES (which ends
+a pairing) cannot end a session made with the token
+(`tests/pairing-sign-out-db.spec.ts`). [`SECRETS.md`](SECRETS.md) says
 where it lives.
 
 **Without a token, every built bundle answers 503**, however it was started.
@@ -72,7 +75,12 @@ and opens the library. The page reuses the sign-in page's parts.
 (`scrypt$N$r$p$salt$key`, Node's defaults, about 50 ms), never the password,
 and a random secret the session cookie is derived from. Setting, changing or
 removing the password makes a new secret, so every other browser has to sign
-in again. Written whole and renamed into place, mode 600. Read on every
+in again. That new secret is the only thing that ends a password's
+session: the cookie is derived from it, not kept in a table, so there is no
+one session to delete, and SIGN OUT on a device in SETTINGS › 08 — DEVICES,
+which deletes that device's pairing, leaves a session the same browser made
+with the password signed in ([`WIFI.md`](WIFI.md), "Limits";
+`tests/pairing-sign-out-db.spec.ts`). Written whole and renamed into place, mode 600. Read on every
 request, kept while its mtime is the same, so a reset takes effect at once.
 
 **No password is for this computer only.**
@@ -115,7 +123,9 @@ page says so under the field.
 ## Tests
 
 `tests/login.spec.ts` (the hash, the file, the reset), `tests/bind.spec.ts`
-(`foreignHost`), and `tests/friend-signin.e2e.ts`, which runs against a
+(`foreignHost`), `tests/pairing-sign-out-db.spec.ts` (a password's session,
+and a token's, outliving a device's SIGN OUT and ending when the password or
+token changes), and `tests/friend-signin.e2e.ts`, which runs against a
 friend's install of its own in the browser suite (`tests/friend-setup.ts`, the
 `friend` project): SET UP, NO PASSWORD's question, a password set twice, a
 second browser signing in, CHANGE and REMOVE in SETTINGS, the reset, and a
