@@ -261,7 +261,8 @@ test('grouping from a single book’s own screen, then back: where it was opened
  * seed stands in for a **hand-made row** -- the other way in, the
  * duplicates review, folds a copy rather than writing matter. The rows are
  * inserted into this run's own database (the one `yarn run seed` wrote) and
- * removed again in a finally, so nothing a later case reads changes.
+ * removed again in a finally, and the books' positions ORDER rewrites are put
+ * back there too, so nothing a later case (or a repeat) reads changes.
  */
 test('a hand-made extra beside a doujin is drawn apart, is not counted, and opens its pages', async ({
 	page
@@ -279,6 +280,14 @@ test('a hand-made extra beside a doujin is drawn apart, is not counted, and open
 				)
 				.run(position, title, seriesTitle).lastInsertRowid
 		);
+	// ORDER below rewrites the books' positions, which the sheet's `BOOK n OF 4`
+	// and later cases read: they are saved first and put back in the finally.
+	const positions = db
+		.prepare(
+			`SELECT id, position FROM entries
+			WHERE series_id = (SELECT id FROM series WHERE title = 'Kaori Mama')`
+		)
+		.all() as { id: number; position: number }[];
 	const extraSingle = addExtra('Kaori Mama on Holiday Duty', 'A Hand-Made Extra');
 	const extraBooks = addExtra('Kaori Mama', 'A Second Extra');
 	try {
@@ -359,6 +368,10 @@ test('a hand-made extra beside a doujin is drawn apart, is not counted, and open
 		expect(places.extra).toBeGreaterThan(places.last);
 	} finally {
 		db.prepare(`DELETE FROM entries WHERE id IN (?, ?)`).run(extraSingle, extraBooks);
+		const put = db.prepare(`UPDATE entries SET position = ? WHERE id = ?`);
+		db.transaction(() => {
+			for (const { id, position } of positions) put.run(position, id);
+		})();
 		db.close();
 	}
 });
