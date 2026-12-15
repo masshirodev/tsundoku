@@ -624,8 +624,13 @@
 					return;
 				}
 				// Some of them may be gone already, so the page is read again; the ticks stay.
-				if (ondeletefailed) ondeletefailed(notDone(editionHere(), 'delete'));
-				else deleteFailed = true;
+				// The page's refusal is drawn after `notRead` in the line, so an
+				// older GROUP or HIDE refusal still up would hide this one: the
+				// newest refusal is the one drawn.
+				if (ondeletefailed) {
+					notRead = '';
+					ondeletefailed(notDone(editionHere(), 'delete'));
+				} else deleteFailed = true;
 				await invalidateAll();
 			};
 		}}

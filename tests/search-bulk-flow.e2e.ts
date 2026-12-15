@@ -881,6 +881,65 @@ test('a failed DELETE’s word lasts as a refusal does: the query, the next bulk
 	await page.unroute(isDelete);
 });
 
+test('a failed DELETE is drawn over an older GROUP refusal of the by-id read, not under it', async ({
+	page
+}) => {
+	// Routed before anything is selected: this DELETE must never reach the library.
+	const isDelete = (u: URL) => u.search === '?/delete';
+	await page.route(isDelete, (r) => r.fulfill({ status: 500, body: 'no' }));
+	// The by-id read fails until let through, so GROUP says how many it could not read.
+	let failing = true;
+	let failed = 0;
+	// The grid's pages past the first answer empty, so the grid ends after one
+	// page and SELECT ALL takes the rest of the shelf by id, unseen: /search
+	// reads those by id before a sheet opens.
+	await page.route(
+		(u) => u.pathname === '/api/library',
+		(route) => {
+			const u = new URL(route.request().url());
+			if (route.request().method() === 'GET' && Number(u.searchParams.get('offset')) > 0)
+				return route.fulfill({ json: { series: [] } });
+			if (route.request().method() !== 'POST' || !failing) return route.continue();
+			failed++;
+			return route.fulfill({ status: 500, json: { error: 'down' } });
+		}
+	);
+	// Two tiles a page.
+	await page.context().addCookies([{ name: 'tsundoku_grid_page', value: '2', url: BASE }]);
+	await page.goto(`${BASE}/?shelf=k:manga&sort=title`);
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	const idRead = page.waitForResponse(
+		(r) =>
+			r.request().method() === 'GET' &&
+			new URL(r.url()).pathname === '/api/library' &&
+			new URL(r.url()).searchParams.get('ids') === '1'
+	);
+	await page.getByRole('button', { name: 'SELECT ALL' }).click();
+	const n = ((await (await idRead).json()) as { ids: number[] }).ids.length;
+	expect(n).toBeGreaterThan(2);
+	await expect(count(page)).toHaveText(`${n} SELECTED`);
+	await page.getByRole('link', { name: 'Search to tick' }).click();
+	await page.waitForURL(/\/search/);
+	await expect(count(page).filter({ visible: true })).toHaveText(`${n} SELECTED`);
+
+	const refused = page.locator('.fold-refused');
+	const asked = failed;
+	await barCell(page, 'GROUP').click();
+	await expect.poll(() => failed).toBeGreaterThan(asked);
+	await expect(refused).toHaveText(/^GROUP NEEDS EVERY SERIES READ · \d+ NOT READ · TRY AGAIN$/);
+
+	// The read answers now: DELETE's own read fills the selection and asks.
+	failing = false;
+	await barCell(page, 'DELETE').click();
+	const sheet = page.getByRole('dialog', { name: `DELETE ${n} SERIES?` });
+	await sheet.getByRole('button', { name: `DELETE ${n}` }).click();
+	await expect(sheet).toHaveCount(0);
+	// The newest refusal is the one drawn: the DELETE's, not GROUP's.
+	await expect(refused).toHaveText('NOT DELETED · THE WORKSTATION DID NOT ANSWER');
+	await expect(count(page).filter({ visible: true })).toHaveText(`${n} SELECTED`);
+	await page.unroute(isDelete);
+});
+
 test('a DELETE that comes back without a success says so, keeps the ticks and reads the page again', async ({
 	page
 }) => {

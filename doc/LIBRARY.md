@@ -496,7 +496,9 @@ A refusal over the bar on the search lasts until the selection or the query
 changes, the next bulk action, or the end of SELECT, and a newer refusal takes
 its place. A DELETE that came back without a success is that one refusal too:
 the bar hands its `NOT DELETED · …` to the page (`ondeletefailed`, as a stale
-GROUP's goes through `ongroupstale`). REFRESH's band sits where a refusal is
+GROUP's goes through `ongroupstale`), and clears the bar's own `N NOT READ`
+words from GROUP or HIDE, which the line draws before the page's refusal, so
+the failed DELETE is the one drawn. REFRESH's band sits where a refusal is
 drawn, so while one is up the band waits under it, and comes back once the
 refusal goes.
 
