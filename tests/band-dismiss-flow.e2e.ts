@@ -532,6 +532,49 @@ function scanDismissedAt(id: number): number | null {
 }
 
 /**
+ * IMPORT FINISHED with files that failed: its detail line is a link (SEE LOG)
+ * in the band's meta words, not an accent cell like TIDY NEW, and it still
+ * leads to the job's log.
+ */
+test('IMPORT FINISHED’s SEE LOG is the detail line’s link, not an accent cell', async ({
+	page
+}) => {
+	const db = new Database(dbPath);
+	const now = Date.now();
+	const id = Number(
+		db
+			.prepare(
+				`INSERT INTO scan_jobs (started_at, finished_at, source_label, series_found, failed_files)
+				VALUES (?, ?, 'MIHON', 3, 2)`
+			)
+			.run(now - 60_000, now - 1_000).lastInsertRowid
+	);
+	db.close();
+	try {
+		await page.goto(`${BASE}/`);
+		const finished = page.locator('.band.act:visible', { hasText: 'IMPORT FINISHED' });
+		await expect(finished).toBeVisible();
+		const log = finished.getByRole('link', { name: /SEE LOG/ });
+		await expect(log).toHaveText('2 FILES FAILED · SEE LOG');
+		const tidy = finished.getByRole('button', { name: 'TIDY NEW →' });
+		const accent = await tidy.evaluate((n) => getComputedStyle(n).backgroundColor);
+		const panel = await finished.evaluate((n) => getComputedStyle(n).backgroundColor);
+		await expect(log).not.toHaveCSS('background-color', accent);
+		// Nothing painted under it: the band's own panel shows through.
+		expect(
+			await log.evaluate((n) => getComputedStyle(n).backgroundColor),
+			'the link draws no ground of its own'
+		).toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+		expect(panel).not.toBe(accent);
+		await expect(log).toHaveAttribute('href', `/import/log?job=${id}`);
+	} finally {
+		const done = new Database(dbPath);
+		done.prepare(`UPDATE scan_jobs SET dismissed_at = ? WHERE id = ?`).run(Date.now(), id);
+		done.close();
+	}
+});
+
+/**
  * A `Banner`'s ✕ is `Band`'s cell (doc/BANDS.md): the last thing in the band,
  * after the action and flush with the band's end, 48px behind its own hairline,
  * and plain, where every caller's button or link in an action band is accent.
