@@ -2249,6 +2249,86 @@ describe('the first-season take-out after a Work action', () => {
  * UNGROUP must not reach it, nor a Work the user made of it.
  */
 describe('a taken-out season and the journal', () => {
+	it('is in no Work when the Work it comes back to is the placeholder the merge holds', () => {
+		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
+		expect(books.takeOutSeason(101, 2, NOW)).toBe(102);
+		// The take-out puts the season's own membership back onto the Work the
+		// merge ended, which is a placeholder until UNGROUP: no Work to the user.
+		expect(
+			db
+				.prepare(
+					`SELECT ws.work_id, w.reserve_at IS NOT NULL AS held FROM work_series ws
+					JOIN works w ON w.id = ws.work_id WHERE ws.series_id = 102`
+				)
+				.get()
+		).toEqual({ work_id: 5, held: 1 });
+		expect(works.workOfSeries(102)).toBeNull();
+		expect(works.seriesWorkRow(102, true)).toBeNull();
+		expect(works.workEndOf(102, true)).toBeNull();
+		expect(works.workFeetFor([101, 102, 103]).size).toBe(0);
+		// Nor is it a Work to any list that names one: a tag page, the offer to a
+		// newcomer whose title continues its name, a picker's "in" line.
+		expect(works.worksOnTagPage([101, 102], true)).toEqual([]);
+		outsider(30, 'Frieren Run 2', 'aniyomi:7:/run-2');
+		expect(works.workOfferFor(30, true)).toBeNull();
+		outsider(31, 'A Movie', 'aniyomi:7:/movie');
+		outsider(32, 'A Second Movie', 'aniyomi:7:/movie-2');
+		const other = works.createWork({ seriesIds: [31, 32], name: 'Movies', now: at(7) });
+		expect(
+			works.addableSeries(other.work.id, true).items.find((i) => i.seriesId === 102)
+		).toMatchObject({ inWork: null });
+		// And a form naming it, by hand, refuses as a Work that is no more.
+		expect(() => works.addSeries(5, 30, at(4))).toThrow(works.StaleWorkError);
+		expect(() => works.rename(5, 'Mine', at(4))).toThrow(works.StaleWorkError);
+	});
+
+	/** The merge holds Work 5 for 102 alone; 31 and 32 make another Work to move it into. */
+	function heldSeasonAndAnotherWork() {
+		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
+		books.takeOutSeason(101, 2, NOW);
+		outsider(31, 'A Movie', 'aniyomi:7:/movie');
+		outsider(32, 'A Second Movie', 'aniyomi:7:/movie-2');
+		return works.createWork({ seriesIds: [31, 32], name: 'Movies', now: at(7) }).work;
+	}
+	const heldRow = () => db.prepare(`SELECT name, reserve_at FROM works WHERE id = 5`).get();
+
+	it('moves out of the placeholder into another Work without ending it, and back on UNDO', () => {
+		const movies = heldSeasonAndAnotherWork();
+		const added = works.addSeries(movies.id, 102, movies.createdAt);
+		expect(added).toMatchObject({ former: { workId: 5, position: 2 }, ended: [] });
+		expect(heldRow()).toEqual({ name: 'Frieren Run', reserve_at: NOW });
+		expect(membersOfWork(5)).toEqual([]);
+		// UNDO puts it back where it was: held by the placeholder, in no Work to
+		// the user, and so in the Work UNGROUP brings back.
+		works.undoAdd(added);
+		expect(membersOfWork(5)).toEqual([{ series_id: 102, position: 2 }]);
+		expect(works.workOfSeries(102)).toBeNull();
+		books.ungroupSeasons(101, NOW);
+		expect(heldRow()).toEqual({ name: 'Frieren Run', reserve_at: null });
+		expect(membersOfWork(5)).toEqual([
+			{ series_id: 101, position: 1 },
+			{ series_id: 102, position: 2 },
+			{ series_id: 103, position: 3 }
+		]);
+	});
+
+	it('leaves the placeholder standing when a new Work takes the season, and UNGROUP leaves it there', () => {
+		heldSeasonAndAnotherWork();
+		outsider(33, 'A Third', 'aniyomi:7:/third');
+		const made = works.createWork({ seriesIds: [102, 33], name: 'Mine', now: at(8) });
+		expect(made.ended).toEqual([]);
+		expect(heldRow()).toEqual({ name: 'Frieren Run', reserve_at: NOW });
+		books.ungroupSeasons(101, NOW);
+		expect(membersOfWork(5)).toEqual([
+			{ series_id: 101, position: 1 },
+			{ series_id: 103, position: 3 }
+		]);
+		expect(membersOfWork(made.work.id)).toEqual([
+			{ series_id: 102, position: 1 },
+			{ series_id: 33, position: 2 }
+		]);
+	});
+
 	it('does not pull it back out of the Work the user made of it', () => {
 		twoWorks();
 		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });

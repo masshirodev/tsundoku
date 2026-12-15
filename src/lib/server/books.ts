@@ -4,6 +4,7 @@ import { commonDir, fileIn, isUnder, widenTo } from './paths.ts';
 import { dataPaths } from './data-dirs.ts';
 import { libraryWhere } from './visibility.ts';
 import { getDb } from './db.ts';
+import { isSameWork } from './work-identity.ts';
 import { hueFor } from '../library/cover.ts';
 import { setKey, suggestionSets, type Candidate, type Suggestion } from '../library/books.ts';
 import type { Rating } from '../library/types.ts';
@@ -1524,13 +1525,13 @@ function releaseReservation(db: Database.Database, kind: 'series' | 'works', id:
 }
 
 /**
- * Whether the row under a Work's id is the Work the journal names: the moment
- * it was made, alone. `works.ts`' `mustBeWork(db, id, made)` and
- * `undoRename` decide the same way, and a rename while merged is an ordinary
- * user action: the name must not make the user's own Work a stranger.
+ * Whether the Work under a journal row's id is the Work the journal names, by
+ * `isSameWork` (work-identity.ts): the id and the moment it was made, never
+ * the name, since a rename while merged is an ordinary user action and must
+ * not make the user's own Work a stranger.
  */
-const sameWorkMoment = (row: { created_at: number }, w: JsonRow): boolean =>
-	Number(row.created_at) === Number(w.created_at);
+const journalsWork = (db: Database.Database, w: JsonRow): boolean =>
+	isSameWork(db, Number(w.id), Number(w.created_at));
 
 /** The Work a series is in now, or null: a series belongs to one Work at most. */
 function workHoldingSeries(db: Database.Database, seriesId: number): number | null {
@@ -1623,7 +1624,7 @@ function restoreWorkRow(
 		insertRow(db, 'works', w, 'plain');
 		return true;
 	}
-	if (row.reserve_at === null) return sameWorkMoment(row, w);
+	if (row.reserve_at === null) return journalsWork(db, w);
 	if (restorable < 2) return false;
 	const columns = Object.keys(w).filter((c) => c !== 'id' && c !== 'reserve_at');
 	db.prepare(
@@ -2269,11 +2270,9 @@ function followShowIntoOwnersWork(
 	taken: number,
 	nextTarget: number
 ): void {
-	const owners = (id: number): boolean => {
-		const row = db.prepare(`SELECT created_at FROM works WHERE id = ?`).get(id) as
-			{ created_at: number } | undefined;
-		return !!row && !journal.works.some((w) => sameWorkMoment(row, w));
-	};
+	const owners = (id: number): boolean =>
+		!!db.prepare(`SELECT 1 FROM works WHERE id = ?`).get(id) &&
+		!journal.works.some((w) => isSameWork(db, id, Number(w.created_at)));
 	const targetWork = workHoldingSeries(db, nextTarget);
 	if (targetWork !== null && owners(targetWork)) return;
 	const rows = db
@@ -2567,18 +2566,6 @@ export function mergeSeasons(opts: {
 		.immediate();
 }
 
-/**
- * Whether a Work id is one a merge holds open, not a Work the user can see.
- * The sheet's ADD TO A WORK list reads this so a placeholder
- * never appears there; every other Work reader joins `work_series`, which a
- * placeholder has none of.
- */
-export function isReservedWork(workId: number): boolean {
-	return !!getDb()
-		.prepare(`SELECT 1 FROM works WHERE id = ? AND reserve_at IS NOT NULL`)
-		.get(workId);
-}
-
 /** What a series knows of a merge it is the show of, for the band and the screen. */
 export function mergeState(seriesId: number): { seasons: number; madeAt: number } | null {
 	const row = getDb()
@@ -2661,10 +2648,9 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 				const lostWorks = new Set<number>();
 				for (const w of journal.works) {
 					const id = Number(w.id);
-					const row = db.prepare(`SELECT created_at FROM works WHERE id = ?`).get(id) as
-						{ created_at: number } | undefined;
-					if (!row) insertRow(db, 'works', w, 'plain');
-					else if (!sameWorkMoment(row, w)) lostWorks.add(id);
+					if (!db.prepare(`SELECT 1 FROM works WHERE id = ?`).get(id))
+						insertRow(db, 'works', w, 'plain');
+					else if (!journalsWork(db, w)) lostWorks.add(id);
 				}
 				insertRow(db, 'series', snap.series, 'plain');
 				restoreSnapshot(db, taken, snap, lostWorks);

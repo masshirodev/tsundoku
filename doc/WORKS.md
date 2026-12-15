@@ -218,6 +218,26 @@ sees it, and a trigger takes it away when the merge is undone or the show is
 deleted. `tests/migrations-db.spec.ts` proves the cascade; the merge spec adds
 a series and a Work between merge and undo and watches both come back.
 
+**A placeholder Work can hold a live series, and is still no Work.** Taking a
+season other than the first out while merged puts that season's own
+`work_series` row back, onto the Work the merge ended when there was one, so
+the placeholder holds a member the user can see. It stays the Work the merge
+ended until UNGROUP: every reader that names a Work to the user joins `works`
+with `reserve_at IS NULL` (`workOfSeries`, behind the series screen's WORK row
+and its actions, `workFeetFor`, `worksOnTagPage`, `workOfferFor`,
+`workChoices`, and `addableSeries`' "in" line), so the season reads as in no
+Work rather than "part 1 of 1", and `mustBeWork` refuses a form that names a
+placeholder as stale. What still sees the row is what must: `workOfferFor`
+offers such a season nothing, and an add or a group that takes it into
+another Work moves it out of the placeholder as from any Work, and its UNDO
+puts it back there (`putBack` finds the placeholder by `isSameWork`), so
+UNGROUP still brings the Work back with it. The one difference is `endIfOne`:
+it never ends a placeholder, which the merge ended already. Ending it again
+took the id from the journal, told the user a Work they could not see had
+ended, and the add's UNDO then made it again as a visible Work of one.
+`tests/seasons-merge-db.spec.ts` ("a taken-out season and the journal") holds
+each of those to it.
+
 **A Work that was live at the merge is the journal's only while its id is its
 own.** The merge writes no reservation for a Work that keeps two members
 through it, so the user can still end that Work while the show is merged. If
@@ -229,7 +249,9 @@ is no part of that identity: the Work comes back under the name it was given,
 with the membership the journal holds (below, for the members grouped
 elsewhere since). The journal's Work is lost for good only when a stranger
 holds its id, and its membership is then not put back on the stranger; the
-seasons themselves still come back. That comparison is `restoreWorkRow`'s, and
+seasons themselves still come back. That comparison is `isSameWork`'s
+(`src/lib/server/work-identity.ts`), the one check of a Work's identity that
+`works.ts`' `mustBeWork` and UNDO and `books.ts`' `restoreWorkRow` all ask, and
 `tests/seasons-merge-db.spec.ts` proves it through `works.ungroup` plus
 `createWork` and through a `works.takeOut` that leaves the Work short of
 members.
