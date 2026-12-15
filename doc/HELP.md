@@ -14,15 +14,15 @@ same IN SHORT as the page, so the two can't drift. The words are messages
 (`help_*` in `messages/`, [`I18N.md`](I18N.md)), in every language the app
 has.
 
-| #   | Topic                   | Slug          | Parts                                                                                                                                       |
-| --- | ----------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| 01  | Getting started         | `start`       | opens `/start`, the checklist itself                                                                                                        |
-| 02  | Reading                 | `reading`     | turning pages, the strip, full screen and zoom                                                                                              |
-| 03  | Finding and downloading | `downloading` | extensions and repositories (both ways in: BROWSE and SETTINGS › 07), online, add/download/follow, the queue; points at GET STARTED's 05–07 |
-| 04  | Your phone              | `phone`       | Wi-Fi with a code (and a firewall that keeps the phone out), Tailscale (`#tailscale`, the README's four steps)                              |
-| 05  | Updates                 | `updates`     | where it shows, unzipped                                                                                                                    |
-| 06  | Backups and importing   | `backups`     | the library folder; a library file (`#library-file`)                                                                                        |
-| 07  | When something breaks   | `report`      | SAVE A REPORT                                                                                                                               |
+| #   | Topic                   | Slug          | Parts                                                                                                                                                                                                      |
+| --- | ----------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 01  | Getting started         | `start`       | opens `/start`, the checklist itself                                                                                                                                                                       |
+| 02  | Reading                 | `reading`     | turning pages, the strip, full screen and zoom                                                                                                                                                             |
+| 03  | Finding and downloading | `downloading` | extensions and repositories (both ways in: BROWSE and SETTINGS › 07; an extension is a program, so add only repositories you trust), online, add/download/follow, the queue; points at GET STARTED's 05–07 |
+| 04  | Your phone              | `phone`       | Wi-Fi with a code (and a firewall that keeps the phone out), Tailscale (`#tailscale`, the README's four steps)                                                                                             |
+| 05  | Updates                 | `updates`     | where it shows, unzipped                                                                                                                                                                                   |
+| 06  | Backups and importing   | `backups`     | the library folder; a library file (`#library-file`)                                                                                                                                                       |
+| 07  | When something breaks   | `report`      | SAVE A REPORT                                                                                                                                                                                              |
 
 **Words to keep true.** They describe the app: when a screen's word changes,
 its topic's line changes with it. Backups' THE LIBRARY FOLDER, for one, says

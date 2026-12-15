@@ -221,6 +221,99 @@ test('a repository is added, an extension installed, updated, taken back and rem
 	await expect(row('Webtoons.com')).toHaveCount(0);
 });
 
+/**
+ * The line the found band says before ADD (doc/BROWSE.md, "REPOSITORIES"):
+ * an extension is a program that can read what the app keeps on this device,
+ * so add only repositories you trust. The message's own words, copied: an e2e
+ * cannot import `m`. The rest of the band is English in both languages.
+ */
+const TRUST = {
+	en: {
+		extension:
+			'AN EXTENSION IS A PROGRAM · IT CAN READ WHAT THIS APP KEEPS ON THIS DEVICE, YOUR SIGN-INS TO PAIRED COMPUTERS INCLUDED · ADD ONLY REPOSITORIES YOU TRUST',
+		plugin:
+			'A PLUGIN IS A PROGRAM TOO · ITS SANDBOX IS NOT A WALL, AND IT REACHES THE NETWORK · ADD ONLY REPOSITORIES YOU TRUST'
+	},
+	'pt-BR': {
+		extension:
+			'UMA EXTENSÃO É UM PROGRAMA · ELA PODE LER O QUE ESTE APP GUARDA NESTE DISPOSITIVO, INCLUSIVE O SEU ACESSO AOS COMPUTADORES PAREADOS · ADICIONE SÓ REPOSITÓRIOS EM QUE VOCÊ CONFIA',
+		plugin:
+			'UM PLUGIN TAMBÉM É UM PROGRAMA · A CAIXA DE AREIA DELE NÃO É UMA MURALHA, E ELE ALCANÇA A REDE · ADICIONE SÓ REPOSITÓRIOS EM QUE VOCÊ CONFIA'
+	}
+} as const;
+
+for (const lang of ['en', 'pt-BR'] as const) {
+	test.describe(`the found band's trust line (${lang})`, () => {
+		test.beforeEach(async ({ context, baseURL }) => {
+			if (lang !== 'en')
+				await context.addCookies([{ name: 'tsundoku_lang', value: lang, url: baseURL! }]);
+		});
+
+		/** The band for the Mihon repository, its line shown before anything is pressed. */
+		const found = async (page: import('@playwright/test').Page) => {
+			await page.goto(`/browse/extensions?tab=repos&add=${encodeURIComponent(REPO('good'))}`);
+			await hydrated(page);
+			const band = page.locator('form.found');
+			await expect(band).toContainText('FOUND · Fake Repo');
+			const line = band.locator('#found-trust');
+			await expect(line).toBeVisible();
+			await expect(line).toHaveText(TRUST[lang].extension);
+			const add = page.getByRole('button', { name: 'ADD Fake Repo' });
+			// Read where it stands: before ADD, in the order a reader and the keys meet it.
+			expect(
+				await line.evaluate(
+					(el, b) => !!(el.compareDocumentPosition(b!) & Node.DOCUMENT_POSITION_FOLLOWING),
+					await add.elementHandle()
+				)
+			).toBe(true);
+			await expect(add).toHaveAccessibleDescription(TRUST[lang].extension);
+			return add;
+		};
+		/**
+		 * The press was answered: `?/addRepo` redirects to the bare tab and the
+		 * band goes. Both are false before the press, where the row alone is not
+		 * (the file's first case has already added Fake Repo).
+		 */
+		const added = async (page: import('@playwright/test').Page) => {
+			await expect(page).toHaveURL(/\/browse\/extensions\?tab=repos$/);
+			await expect(page.locator('form.found')).toHaveCount(0);
+			await expect(page.locator('.rows .row', { hasText: 'Fake Repo' })).toContainText(
+				'2 EXTENSIONS'
+			);
+		};
+
+		test('says an extension can read what this app keeps before ADD, and a tap adds', async ({
+			page
+		}) => {
+			const add = await found(page);
+			await add.tap();
+			await added(page);
+		});
+
+		test('says it before ADD for the keys too: ↓ from the address reaches ADD, Enter adds', async ({
+			page
+		}) => {
+			const add = await found(page);
+			// The address's ✕ sits above ADD, at the band's right: the layer's ↓ lands on ADD.
+			await page.getByRole('link', { name: 'Clear' }).focus();
+			await page.keyboard.press('ArrowDown');
+			await expect(add).toBeFocused();
+			await expect(page.locator('#found-trust')).toBeInViewport();
+			await page.keyboard.press('Enter');
+			await added(page);
+		});
+
+		test('says a plugin is a program too for an LNReader repository', async ({ page }) => {
+			// Asked only: adding it is the LNReader case's own first step.
+			await page.goto(`/browse/extensions?tab=repos&add=${encodeURIComponent(NOVEL_REPO)}`);
+			const band = page.locator('form.found');
+			await expect(band).toContainText('1 NOVEL PLUGIN');
+			await expect(band.locator('#found-trust')).toHaveText(TRUST[lang].plugin);
+			await expect(band.locator('button')).toHaveAccessibleDescription(TRUST[lang].plugin);
+		});
+	});
+}
+
 // A page of the context's own, not the fixture's: that one's goto waits for
 // hydration, which is exactly what this case must beat (library-top-bar's
 // FILTER case).

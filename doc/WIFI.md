@@ -61,7 +61,19 @@ address.
   (`tsundoku_paired_<port>`, named for the origin: below), its SHA-256 in
   `paired_devices` (migration 54), the address it was paired at, and, once its
   browser checks in, its DEVICES row. SIGN OUT on that row deletes the
-  pairing: at once, no confirm; a new code brings it back.
+  pairing: at once, no confirm; a new code brings it back. **It ends a copy
+  of the cookie too**, wherever the copy is sent from: the cookie is only a
+  token, `pairedBy` looks its hash up in `paired_devices` on every request
+  with nothing cached, and SIGN OUT deletes every pairing joined to that
+  DEVICES row (both, for a phone paired at two origins). So the copy's very
+  next request is refused, at the token install's door and at a friend's
+  Wi-Fi listener alike, and so is one carried under the older shared name.
+  That is the case an extension reading the app's own files on THIS PHONE
+  makes ([`ANDROID-EDITION.md`](ANDROID-EDITION.md), "Trust"), and
+  `tests/pairing-sign-out-db.spec.ts` holds it: each copy is shown signed in
+  first, then refused on the read straight after `signOutDevice`. Two
+  sign-ins SIGN OUT does not reach are in "Limits": a pairing whose phone
+  never checked in, and a session made with the password.
 - **The typed address** opens the sign-in page. With a password set, the
   password signs in (OR SIGN IN WITH THE PASSWORD). With none, nothing does:
   over Wi-Fi a code is the only way in (ONLY A CODE SIGNS IN HERE), and no
@@ -399,7 +411,17 @@ a time.
   PHONE HAS REACHED away for good, across OFF and ON and a new network, as a
   pairing should, but SIGN OUT can't reach it (it signs out by DEVICES id),
   and nothing else removes it: only that phone opening tsundoku again, which
-  syncs and gives it a row to sign out.
+  syncs and gives it a row to sign out. (`tests/pairing-sign-out-db.spec.ts`
+  holds this as it is, a copy of such a cookie included.)
+- **A session made with the password is not a pairing.** A phone (or THIS
+  PHONE's WebView, which can land on a computer's `/login`) that signed in
+  by typing the password carries `tsundoku_session`, whose value is derived
+  from `login.json`'s secret (`sessionFor`), not stored anywhere. SIGN OUT on
+  DEVICES has nothing to delete for it, so it, and any copy of it, stays
+  signed in until the password is changed (or removed) in SETTINGS, which
+  makes a new secret. On a token install the same is true of the token's
+  session until the token changes ([`SIGN-IN.md`](SIGN-IN.md)). Held in
+  `tests/pairing-sign-out-db.spec.ts`.
 - Opening the QR's link on the computer itself redeems the code (using it
   up) and pairs that tab, and a pairing, synced or not, keeps NO PHONE HAS
   REACHED away for good, across OFF and ON (`pairedCount()`). Only the home
@@ -470,7 +492,13 @@ code at all, after a start, the library's MORE › SETTINGS making one, and the
 row with `?/renew` refused drawing NO CODE YET and NEW CODE, each case on a
 server of its own started for it, so neither depends on its place in the
 file), `tests/pairing-origins.spec.ts` (the per-origin names, the move from
-the old one, the scrub); `tests/firewall-domain.spec.ts` (the probe's reading
+the old one, the scrub); `tests/pairing-sign-out-db.spec.ts` (SIGN OUT and
+a copied cookie: a copy of a checked-in phone's cookie, and one under the
+older shared name, signed in at both of the hook's doors and refused on the
+very next read after SIGN OUT; a phone paired at two origins signed out at
+both; another phone left signed in; a pairing never checked in that no SIGN
+OUT ends until it checks in; and a password's or token's session that
+outlives SIGN OUT and ends only when the password or token changes); `tests/firewall-domain.spec.ts` (the probe's reading
 of each answer, a missing binary and a timeout as unknown, the commands, a
 /24, /16 and /20 network and the fallback, when NO PHONE HAS REACHED shows
 and that a reach before the code or a pairing keeps it quiet, a pairing

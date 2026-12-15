@@ -185,6 +185,32 @@ Closing the files as well would take an isolated process or an app of its own,
 where Mihon's extensions, which use the app's storage, settings and network, would
 not run as they are.
 
+**Accepted, and said instead** (the owner's choice of 2026-12-14, `c1359`'s
+option 1). An extension is a program the reader chose to install, and closing the
+files would take the isolated process the paragraph above says Mihon's extensions
+would not run in. So the app does not try: it says so where a repository is added.
+The found band of EXTENSIONS › REPOSITORIES, on every edition, carries one line
+before ADD: AN EXTENSION IS A PROGRAM · IT CAN READ WHAT THIS APP KEEPS ON THIS
+DEVICE, YOUR SIGN-INS TO PAIRED COMPUTERS INCLUDED · ADD ONLY REPOSITORIES YOU TRUST
+(an LNReader repository's says a plugin is a program too, whose sandbox is not a
+wall; [`BROWSE.md`](BROWSE.md), "REPOSITORIES"). HELP's 03 › EXTENSIONS AND
+REPOSITORIES says the same in prose, in both languages. A stolen sign-in is ended
+from the computer, with one exception each way
+([`WIFI.md`](WIFI.md), "Signing in over Wi-Fi" and "Limits", where the check and
+its spec are):
+
+- **A pairing** (the cookie a code's link or a TV's digits set) ends at once, copies
+  included, when SIGN OUT is pressed on the phone's row in SETTINGS › 08 — DEVICES:
+  the copy's next request is refused.
+- **A phone that paired and never opened the computer's library after** has no row
+  there to sign out until it does.
+- **A sign-in made with the password** (typed into a computer's `/login` in the
+  app's WebView) is not a pairing: SIGN OUT leaves it, and only changing the
+  password, or the token on a token install, ends it.
+
+On Android 8 and 8.1 there is no separate process at all (above); the line is the
+same there.
+
 What the app's process answers the engine's, an extension can ask too, and it is
 three things (`CheckAsk`): open a site's browser check, whether somebody is there,
 and note that a person was missed. The check's page goes only where `CheckRules`

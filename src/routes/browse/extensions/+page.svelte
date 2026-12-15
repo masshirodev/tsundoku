@@ -1124,8 +1124,12 @@
 							? 'NOTHING IS INSTALLED UNTIL YOU PICK ONE · LNREADER SIGNS NOTHING: EACH PLUGIN IS PINNED BY ITS HASH WHEN INSTALLED'
 							: 'NOTHING IS INSTALLED UNTIL YOU PICK ONE · ITS SIGNING KEY IS KEPT TO CHECK EVERY INSTALL'}
 					</div>
+					<!-- Before ADD in the DOM, so the keyboard and a screen reader meet it first (doc/BROWSE.md). -->
+					<div class="f-c" id="found-trust">
+						{p.novels ? m.repo_trust_plugin() : m.repo_trust_extension()}
+					</div>
 				</div>
-				<button class="f-add">ADD {p.name}</button>
+				<button class="f-add" aria-describedby="found-trust">ADD {p.name}</button>
 			</form>
 		{/if}
 
@@ -1599,6 +1603,10 @@
 		font: 500 14px/1.3 var(--font-mono);
 	}
 	.f-b {
+		font: 400 13px/1.4 var(--font-mono);
+		color: var(--text-2);
+	}
+	.f-c {
 		font: 400 13px/1.4 var(--font-mono);
 		color: var(--text-2);
 	}

@@ -75,6 +75,19 @@ describe('the topics', () => {
 			'EXTENSIONS lives in BROWSE, beside the sources it gives. SETTINGS › 07 — BROWSE has a row that opens it too'
 		);
 	});
+	it('03 says an extension is a program, so add only repositories you trust, in both languages', () => {
+		const said = () =>
+			topicBySlug('downloading')!
+				.parts.find((p) => p.id === 'extensions')!
+				.paras!.at(-1);
+		expect(said()).toBe(
+			'An extension is a program: it can read what this app keeps on this device, your sign-ins to paired computers included. An LNReader plugin is a program too, and its sandbox is not a wall. Add only repositories you trust.'
+		);
+		overwriteGetLocale(() => 'pt-BR');
+		expect(said()).toBe(
+			'Uma extensão é um programa: ela pode ler o que este app guarda neste dispositivo, inclusive o seu acesso aos computadores pareados. Um plugin do LNReader também é um programa, e a caixa de areia dele não é uma muralha. Adicione só repositórios em que você confia.'
+		);
+	});
 	it('link to sections SETTINGS can open by name', () => {
 		for (const t of topics())
 			for (const p of t.parts) {

@@ -123,7 +123,9 @@ export function topics(): HelpTopic[] {
 							available: m.name_available_tab()
 						}),
 						// Both ways in: where it lives, and SETTINGS' row that opens it.
-						m.help_downloading_extensions_para_3({ extensions, browse, settings })
+						m.help_downloading_extensions_para_3({ extensions, browse, settings }),
+						// The found band's trust line, in prose (doc/ANDROID-EDITION.md, "Trust").
+						m.help_downloading_extensions_para_4()
 					]
 				},
 				{
