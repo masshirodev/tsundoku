@@ -159,6 +159,36 @@ describe('the queue', () => {
 		expect(fetchMock).toHaveBeenCalledTimes(2);
 	});
 
+	it('the other tabs hear what a pass sent, by key and entry, with no answer, and are heard', async () => {
+		// Another tab of the app, as the browser joins them: by the channel's name.
+		const other = new BroadcastChannel('tsundoku.highlights-queue');
+		const heard: unknown[] = [];
+		other.onmessage = (e) => heard.push(e.data);
+		const here: unknown[] = [];
+		const off = onQueueChange((c) => here.push(c));
+		try {
+			await queueHighlight(page(1), 10);
+			fetchMock.mockImplementation(async () => answer(201));
+			await flushHighlights();
+			await vi.waitFor(() => expect(heard).toHaveLength(1));
+			expect(heard[0]).toEqual({
+				sent: [{ item: { key: '7:1:', entry: 7 }, answer: null }],
+				refused: []
+			});
+			// And the other way: a pass in that tab is told to this one's readers.
+			here.length = 0;
+			other.postMessage({ sent: [{ item: { key: '7:2:', entry: 7 }, answer: null }], refused: [] });
+			await vi.waitFor(() => expect(here).toHaveLength(1));
+			expect(here[0]).toEqual({
+				sent: [{ item: { key: '7:2:', entry: 7 }, answer: null }],
+				refused: []
+			});
+		} finally {
+			off();
+			other.close();
+		}
+	});
+
 	it('a connection that fails stops the rest and keeps them all', async () => {
 		await queueHighlight(page(1), 10);
 		await queueHighlight(page(2), 20);

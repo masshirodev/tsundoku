@@ -230,19 +230,61 @@ export function supersededKeys(): string[] {
 	return [...superseded.keys()];
 }
 
+/** What a change names of an item: all another tab hears (`toOtherTabs`). */
+export type QueueItemRef = Pick<QueuedHighlight, 'key' | 'entry'>;
 export type QueueChange = {
-	sent: { item: QueuedHighlight; answer: unknown }[];
+	/** `answer` is null when the send was another tab's. */
+	sent: { item: QueueItemRef; answer: unknown }[];
 	/** Refused by this pass: told once, where what was refused before was told on opening. */
-	refused: QueuedHighlight[];
+	refused: QueueItemRef[];
 };
 const listeners = new Set<(c: QueueChange) => void>();
-/** Told after anything changes; [sent] are the ones the workstation just took. */
+/**
+ * Told after anything changes; [sent] are the ones the workstation just took.
+ * A pass in another tab of this app is told too, where the browser can say
+ * so (`toOtherTabs`).
+ */
 export function onQueueChange(fn: (c: QueueChange) => void): () => void {
+	otherTabs();
 	listeners.add(fn);
 	return () => listeners.delete(fn);
 }
-const changed = (sent: QueueChange['sent'] = [], refused: QueuedHighlight[] = []) =>
+const changed = (sent: QueueChange['sent'] = [], refused: QueueItemRef[] = []) =>
 	listeners.forEach((fn) => fn({ sent, refused }));
+
+/**
+ * The other tabs of this app on this device. One tab's pass sends for all of
+ * them (one sender, by the lock), and the queue is the device's, so a tab
+ * whose press another tab sent would otherwise say KEEPING… until reloaded.
+ * Null where the browser has no BroadcastChannel; those tabs re-read what
+ * waits at each of their own passes instead (`flushHighlights`).
+ */
+let channel: BroadcastChannel | null | undefined;
+function otherTabs(): BroadcastChannel | null {
+	if (channel !== undefined) return channel;
+	channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(DB);
+	channel?.addEventListener('message', (e: MessageEvent<QueueChange>) =>
+		changed(e.data.sent, e.data.refused)
+	);
+	return channel;
+}
+
+/**
+ * A pass's sent and refused, here and in the other tabs. Each item goes as
+ * its key and entry, and a sent one with no answer: the answer is the sending
+ * tab's, written for the press it settles (a quote's `folded` names marks
+ * only that tab drew), and a tab that did not press it has nothing waiting on
+ * it but its KEEPING…, which a re-read of the device ends.
+ */
+function told(sent: QueueChange['sent'], refused: QueuedHighlight[] = []) {
+	changed(sent, refused);
+	// A pass's closing word with nothing in it is for this tab's own readers.
+	if (!sent.length && !refused.length) return;
+	otherTabs()?.postMessage({
+		sent: sent.map(({ item }) => ({ item: { key: item.key, entry: item.entry }, answer: null })),
+		refused: refused.map((i) => ({ key: i.key, entry: i.entry }))
+	} satisfies QueueChange);
+}
 
 let retry: ReturnType<typeof setTimeout> | undefined;
 let listening = false;
@@ -595,13 +637,13 @@ async function sendAll(here: boolean): Promise<void> {
 		}
 		moved = true;
 		if (a.do === 'sent') {
-			const told = await landed(item, answer);
-			if (told === NOT_DONE) continue;
+			const settled = await landed(item, answer);
+			if (settled === NOT_DONE) continue;
 			await store.remove(item.key).catch(() => undefined);
 			remembered.delete(item.key);
 			// At once and not at the pass's end: the reader's copy stops being `waiting`
 			// the moment its row in the store does, so a late note finds the real row.
-			changed([{ item, answer: told }]);
+			told([{ item, answer: settled }]);
 			continue;
 		}
 		// DON'T SEND during the POST: writing the answer down would bring it back.
@@ -627,19 +669,19 @@ async function sendAll(here: boolean): Promise<void> {
 				await queueHighlight(c).catch(() => false);
 			}
 			// Nothing to resend, and a quote's body is the book's words: gone with the refusal.
-			const told: QueuedHighlight = {
+			const marked: QueuedHighlight = {
 				...latest,
 				body: {},
 				covers: undefined,
 				revised: undefined,
 				refused: a.why
 			};
-			await store.put(told).catch(() => undefined);
+			await store.put(marked).catch(() => undefined);
 			remembered.delete(item.key);
-			refused.push(told);
+			refused.push(marked);
 		}
 	}
-	if (moved) changed([], refused);
+	if (moved) told([], refused);
 }
 
 type Locks = {
@@ -690,6 +732,10 @@ export async function flushHighlights(): Promise<void> {
 		await pass();
 	} while (again);
 	sending = false;
+	// No word from the other tabs here: what one of them sent is found by
+	// re-reading the device, at this tab's own pass (its timer runs while its
+	// press waits).
+	if (!otherTabs()) changed();
 	const pressed = presses;
 	if ((await waitingHighlights()).length) keepTrying();
 	else if (pressed === presses) stopTrying();

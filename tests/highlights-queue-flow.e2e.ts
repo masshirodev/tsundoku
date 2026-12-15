@@ -453,6 +453,39 @@ test('a workstation that takes the POST and never answers: the press waits on th
 	expect(keptPages(entry)).toEqual(after);
 });
 
+test('a press sent by another tab: this tab stops saying KEEPING… without a reload', async ({
+	page,
+	context
+}) => {
+	const entry = firstEntry('Chainsaw Man');
+	const before = keptPages(entry);
+	expect(before).not.toContain(20);
+	// The tab that will send it, on the same page of the same chapter.
+	const sender = await context.newPage();
+	try {
+		await readAt(sender, entry, 21);
+		await readAt(page, entry, 21);
+		await keepOffline(page, context);
+		// This tab can't reach the workstation: only the other one can send it.
+		await page.route(PAGES, (r) => r.abort('connectionrefused'));
+		await context.setOffline(false);
+		await expect
+			.poll(() => keptPages(entry), { timeout: RETRY_MS + 15_000 })
+			.toEqual([...before, 20].sort((a, b) => a - b));
+		// Read with the controls up: a hidden cell would say nothing either way.
+		// This tab has no answer to draw from, so it says HIGHLIGHT, not ✓.
+		await expect(async () => {
+			await controls(page);
+			await expect(cell(page)).toHaveText('HIGHLIGHT', { timeout: 1_000 });
+		}).toPass({ timeout: 10_000 });
+		expect(await queued(page)).toEqual([]);
+	} finally {
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		await context.setOffline(false);
+		await sender.close();
+	}
+});
+
 test('a connection back that still cannot reach it: the item goes when it can', async ({
 	page,
 	context

@@ -193,6 +193,18 @@ three tries aren't spent in the first minute by the connection's timer.
 keeps nothing. No item holds a series' title, only the entry's id, the page and
 its label, because a 404 can't say whether a series is gone or hidden since.
 
+**One sender for the device, and every tab hears it.** A pass holds a lock
+(`navigator.locks`, where the address has one) so only one tab sends, and the
+queue is the device's, so a page pressed in one tab is often sent by another.
+The pass then tells the other tabs of this app over a `BroadcastChannel`
+named as the queue's database: each sent or refused item as its key and
+entry, and a sent one with no answer (the answer is written for the press it
+settles in the sending tab). A tab that hears a page sent re-reads what waits,
+so its KEEPING… ends without a reload; it learns the kept row itself at its
+next load. A browser with no `BroadcastChannel` re-reads what waits at each of
+its own passes instead, which its timer runs every 15 seconds while its press
+waits.
+
 It sends once by two things together: one row per key on the device (two
 presses are one) and the workstation answering the same thing asked again with
 the one it already made (a resend after a reload, a tab that died between the
