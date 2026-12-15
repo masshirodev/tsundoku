@@ -493,7 +493,12 @@ SvelteKit applies an answer only to the page it belongs to (`GroupSheet`'s own
 | A stale GROUP (Work gone)     | the sheet closes, the page re-reads its lists                 | the sheet hands it to the bar's line; **the ticks stay**; the lists re-read (`onstale`)         |
 
 A refusal over the bar on the search lasts until the selection or the query
-changes, the next bulk action, or the end of SELECT.
+changes, the next bulk action, or the end of SELECT, and a newer refusal takes
+its place. A DELETE that came back without a success is that one refusal too:
+the bar hands its `NOT DELETED · …` to the page (`ondeletefailed`, as a stale
+GROUP's goes through `ongroupstale`). REFRESH's band sits where a refusal is
+drawn, so while one is up the band waits under it, and comes back once the
+refusal goes.
 
 On the search one band at a time answers the library's actions (`hid`, drawn
 as `hidBand`): HIDE ALL n from a hit's sheet, a HIDE or UNHIDE that took a

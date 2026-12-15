@@ -920,6 +920,7 @@
 		stopSelecting();
 		await invalidateAll();
 	}}
+	ondeletefailed={(why) => (barRefused = why)}
 	ongroupstale={(why) => {
 		barRefused = why;
 		listsRead = null;

@@ -65,6 +65,7 @@
 		ondismissBatch,
 		ongrouped,
 		ongroupstale,
+		ondeletefailed,
 		onhide,
 		onhideanswer,
 		ondeleted
@@ -90,6 +91,14 @@
 		ongrouped: (answer?: Record<string, unknown>) => void;
 		/** GROUP's sheet refused and closed; `/search` draws why and reads its lists again. */
 		ongroupstale?: (message: string) => void;
+		/**
+		 * A DELETE that came back without a success, for a page that keeps its
+		 * own refusal over the bar (`/search`'s `barRefused`, which lasts until
+		 * the selection or the query changes, the next bulk action, or the end
+		 * of SELECT). Without it the bar says so itself, until the selection
+		 * moves or the next DELETE.
+		 */
+		ondeletefailed?: (message: string) => void;
 		onhide: () => void | Promise<void>;
 		/** The answer of HIDE's own sheet, for a page SvelteKit does not apply it to. */
 		onhideanswer?: (data: Record<string, unknown>) => void;
@@ -509,8 +518,11 @@
 			{/snippet}
 		</BulkBar>
 	</form>
-	{#if batch}
-		<!-- REFRESH's answer: pinned over the bar that asked, so it is read where it was pressed. -->
+	<!-- REFRESH's answer: pinned over the bar that asked, so it is read where it was
+	     pressed. A refusal over the bar takes the same place and is the newer word
+	     (a stale GROUP or a failed DELETE does not go through `bulkAnswer`, which
+	     clears `batch`), so the band waits under it rather than covering it. -->
+	{#if batch && !foldMessage && !deleteFailed && !notRead}
 		<div class="refresh-band">
 			<Band title={batchTitle} detail={batchDetail} ondismiss={ondismissBatch}>
 				{#snippet action()}
@@ -612,7 +624,8 @@
 					return;
 				}
 				// Some of them may be gone already, so the page is read again; the ticks stay.
-				deleteFailed = true;
+				if (ondeletefailed) ondeletefailed(notDone(editionHere(), 'delete'));
+				else deleteFailed = true;
 				await invalidateAll();
 			};
 		}}

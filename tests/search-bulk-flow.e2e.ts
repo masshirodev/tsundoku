@@ -743,6 +743,83 @@ test('the refusal over the bar lasts until the user moves on: a tick, the query,
 	await expect(refused).toHaveCount(0);
 });
 
+test('a refusal after REFRESH is drawn where the band was, and the band waits under it', async ({
+	page
+}) => {
+	madeUp('Lantern Pair One');
+	madeUp('Lantern Pair Two');
+	const gone = makeWork('Band Gone Work', ['Lantern Pair One', 'Lantern Pair Two']);
+	await tick(page, 'Dungeon', ['Dungeon Meshi']);
+	await barCell(page, 'REFRESH').click();
+	const band = page.locator('.refresh-band .band');
+	await expect(band).toBeVisible();
+	// ADD TO A WORK on a Work deleted after the pick: a stale refusal, which
+	// does not go through the answer that clears REFRESH's band.
+	const sheet = await addToWork(page);
+	await sheet.getByText('Band Gone Work', { exact: true }).click();
+	write(`DELETE FROM works WHERE id = ?`, gone);
+	await sheet.getByRole('button', { name: /ADD 1 TO THE WORK/ }).click();
+	const refused = page.locator('.fold-refused');
+	await expect(refused).toHaveText(STALE);
+	await expect(band).toHaveCount(0);
+	// What a finger on the refusal meets is the refusal.
+	const box = (await refused.boundingBox())!;
+	expect(
+		await page.evaluate(
+			([x, y]) => document.elementFromPoint(x, y)?.closest('.fold-refused') !== null,
+			[box.x + box.width / 2, box.y + box.height / 2]
+		)
+	).toBe(true);
+	// The user moves on (a tick): the refusal goes, and the band it covered is back.
+	await hit(page, 'Dungeon Meshi').click();
+	await hit(page, 'Dungeon Meshi').click();
+	await expect(refused).toHaveCount(0);
+	await expect(band).toBeVisible();
+	await page.locator('.refresh-band').getByRole('button', { name: 'Dismiss this band' }).click();
+});
+
+test('a failed DELETE’s word lasts as a refusal does: the query, the next bulk action, a newer refusal', async ({
+	page
+}) => {
+	madeUp('Quill Pair One');
+	madeUp('Quill Pair Two');
+	const id = makeWork('Delete Word Work', ['Quill Pair One', 'Quill Pair Two']);
+	const isDelete = (u: URL) => u.search === '?/delete';
+	await page.route(isDelete, (r) => r.fulfill({ status: 500, body: 'no' }));
+	const refused = page.locator('.fold-refused');
+	const failDelete = async () => {
+		await barCell(page, 'DELETE').click();
+		const sheet = page.getByRole('dialog', { name: /^DELETE \d+ SERIES\?$/ });
+		await sheet.getByRole('button', { name: /^DELETE \d+$/ }).click();
+		await expect(sheet).toHaveCount(0);
+		await expect(refused).toContainText('NOT DELETED');
+	};
+	await tick(page, 'Isekai', ['Isekai Ojisan', 'Isekai Yakkyoku']);
+
+	// The query moves on: it goes, the ticks stay.
+	await failDelete();
+	await searchField(page).fill('Isekai Y');
+	await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe('Isekai Y');
+	await expect(refused).toHaveCount(0);
+	await expect(count(page)).toHaveText('2 SELECTED');
+
+	// The next bulk action (REFRESH, which answers): it goes.
+	await failDelete();
+	await barCell(page, 'REFRESH').click();
+	await expect(page.locator('.refresh-band .band')).toBeVisible();
+	await expect(refused).toHaveCount(0);
+	await page.locator('.refresh-band').getByRole('button', { name: 'Dismiss this band' }).click();
+
+	// A newer refusal is the one drawn, not the old DELETE's.
+	await failDelete();
+	const sheet = await addToWork(page);
+	await sheet.getByText('Delete Word Work', { exact: true }).click();
+	write(`UPDATE works SET created_at = created_at + 1 WHERE id = ?`, id);
+	await sheet.getByRole('button', { name: /ADD \d+ TO THE WORK/ }).click();
+	await expect(refused).toHaveText(STALE);
+	await page.unroute(isDelete);
+});
+
 test('a DELETE that comes back without a success says so, keeps the ticks and reads the page again', async ({
 	page
 }) => {
