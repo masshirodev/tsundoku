@@ -492,7 +492,8 @@ refusal still restores the quote and its note. The same holds for a join deleted
 while its POST is out and then found unreachable: what it covered is still in
 the reader's map, and the UNDO carries it from there. That includes a DELETE
 that lands while the device is still writing the join down: its entry is left
-for the same code to read, so the UNDO has the covers there too.
+for the same code to read, so the UNDO has the covers there too, whether the
+device then keeps the write or refuses it (storage full).
 
 What's typed or chosen while its POST is out is not lost either: the queue reads
 the row again just before the POST and just after, and sends the difference to

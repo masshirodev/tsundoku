@@ -1839,6 +1839,11 @@
 			waitingKeysOf(id)
 		);
 		if (!queued) {
+			// Deleted while the device was refusing it: DELETE's in-flight path reads
+			// what it took in from `joinedWaiting` (`carryFor`), takes those back and
+			// offers UNDO with them, so they are left there for it, as the written
+			// branch below leaves them. Restoring here would empty the map first.
+			if (deletedInFlight.has(id)) return;
 			// The browser won't keep it: nothing here may claim that it waits.
 			restoreJoinedWaiting(id, body.entry);
 			settleQuote(id, null, [], body.entry);

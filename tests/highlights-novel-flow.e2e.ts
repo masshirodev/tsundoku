@@ -2949,6 +2949,93 @@ test('a waiting quote whose row the opened chapter’s re-read brings: its open 
 });
 
 /**
+ * A device whose storage refuses the next write, and holds every opening of
+ * the queue's database until `release`: a DELETE can land inside one write.
+ */
+async function refuseNextWriteHeld(page: Page) {
+	await page.addInitScript(() => {
+		const w = window as unknown as {
+			__hold?: Promise<void>;
+			__release?: () => void;
+			__refusePut?: boolean;
+		};
+		const open = IDBFactory.prototype.open;
+		IDBFactory.prototype.open = function (name: string, version?: number) {
+			const r = open.call(this, name, version);
+			const gate = w.__hold;
+			if (name !== 'tsundoku.highlights-queue' || !gate) return r;
+			// The app's own handler runs only once the gate opens.
+			let handler: ((e: Event) => void) | null = null;
+			Object.defineProperty(r, 'onsuccess', {
+				configurable: true,
+				get: () => handler,
+				set: (f) => (handler = f)
+			});
+			r.addEventListener('success', (e) => void gate.then(() => handler?.call(r, e)));
+			return r;
+		};
+		const put = IDBObjectStore.prototype.put;
+		IDBObjectStore.prototype.put = function (...args: Parameters<IDBObjectStore['put']>) {
+			if (w.__refusePut) {
+				w.__refusePut = false;
+				throw new DOMException('the device is full', 'QuotaExceededError');
+			}
+			return put.apply(this, args);
+		};
+	});
+	return {
+		arm: () =>
+			page.evaluate(() => {
+				const w = window as unknown as {
+					__hold?: Promise<void>;
+					__release?: () => void;
+					__refusePut?: boolean;
+				};
+				w.__hold = new Promise<void>((ok) => (w.__release = ok));
+				w.__refusePut = true;
+			}),
+		release: () =>
+			page.evaluate(() => {
+				const w = window as unknown as { __hold?: Promise<void>; __release?: () => void };
+				w.__hold = undefined;
+				w.__release?.();
+			})
+	};
+}
+
+test('a join whose device write is refused while it is deleted: UNDO still carries the quote it took in', async ({
+	page
+}) => {
+	const id = chapterId();
+	const storage = await refuseNextWriteHeld(page);
+	await open(page, id);
+	const w = await waitingQuote(page);
+	const b = await word(page, 4);
+	// Offline: the join goes to the device, whose write is held and then refused.
+	await storage.arm();
+	await joinedSelection(page, w, b);
+	await expect(page.locator('.mk').first()).toBeVisible();
+	await page.locator('.mk').first().click();
+	await sheet(page).getByRole('button', { name: 'DELETE' }).click();
+	await expect(page.locator('.mk')).toHaveCount(0);
+	await storage.release();
+	const deleted = band(page, 'HIGHLIGHT DELETED');
+	await expect(deleted).toBeVisible();
+	// UNDO queues the join as DELETE found it: with the quote it took in.
+	await deleted.getByRole('button', { name: 'UNDO' }).click();
+	await expect.poll(async () => (await queued(page)).length).toBe(1);
+	const [join] = await queued(page);
+	expect(join.key).not.toBe(w.key);
+	expect((join.covers ?? []).map((c: { key: string }) => c.key)).toEqual([w.key]);
+	// Drawn again as the one join (its span may be painted in pieces).
+	await expect(page.locator('.mk').first()).toBeVisible();
+	const drawn = await page
+		.locator('.mk')
+		.evaluateAll((ms) => [...new Set(ms.map((m) => (m as HTMLElement).dataset.h))]);
+	expect(drawn).toHaveLength(1);
+});
+
+/**
  * DISMISS does not reach a cover. The refusal puts
  * each waiting quote back before the join is stored refused (`sendAll`), so the
  * band's DISMISS only takes the refused item: the quote it covered stays drawn,
