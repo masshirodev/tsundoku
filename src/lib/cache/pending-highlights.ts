@@ -101,6 +101,28 @@ export const SOURCE_TRIES = 3;
 export const SOURCE_WAIT_MS = 5 * 60_000;
 /** How often a waiting item is tried: a workstation waking fires no event. */
 export const RETRY_MS = 15_000;
+/**
+ * How long a highlight's POST (the reader's press, the queue's send) waits for
+ * its answer. A workstation that stopped mid-answer (asleep, a tunnel that
+ * dropped the connection without closing it) otherwise holds the press at
+ * KEEPING… and the queue's one sender for good. Given up, the press waits on
+ * the device and the queue tries again at its next pass; a POST that landed
+ * after all is the same one highlight when sent again (the one-per-page and
+ * one-per-passage rules: src/lib/server/highlights/pages.ts, "One highlight
+ * per page").
+ */
+export const ANSWER_MS = 20_000;
+
+/**
+ * A signal that gives up after [ms], and `clear` to stand it down once the
+ * answer (its body included) is read. Not `AbortSignal.timeout`: the Android
+ * app's oldest WebView (minSdk 23) can predate it.
+ */
+export function answerTimeout(ms = ANSWER_MS): { signal: AbortSignal; clear: () => void } {
+	const c = new AbortController();
+	const t = setTimeout(() => c.abort(), ms);
+	return { signal: c.signal, clear: () => clearTimeout(t) };
+}
 
 /**
  * What an answer means for the item and the ones behind it.
@@ -492,8 +514,12 @@ async function landed(item: QueuedHighlight, answer: unknown): Promise<unknown> 
 			// had this row folded into the covering one, whose id it kept.
 			const covered = superseded.get(item.key) === item.at;
 			superseded.delete(item.key);
-			if (!covered && id && a?.made)
-				await fetch(rowUrl(item, id), { method: 'DELETE' }).catch(() => undefined);
+			if (!covered && id && a?.made) {
+				const t = answerTimeout();
+				await fetch(rowUrl(item, id), { method: 'DELETE', signal: t.signal })
+					.catch(() => undefined)
+					.finally(t.clear);
+			}
 			return NOT_DONE;
 		}
 		// The item is here: whatever a record said of this key is an older item's.
@@ -501,14 +527,18 @@ async function landed(item: QueuedHighlight, answer: unknown): Promise<unknown> 
 		if (!id || !row) return answer;
 		const patch = unsaid(posted, latest, row);
 		if (Object.keys(patch).length === 0) break;
+		const t = answerTimeout();
 		const ok = await fetch(rowUrl(item, id), {
 			method: 'PATCH',
 			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify(patch)
-		}).then(
-			(r) => r.ok,
-			() => false
-		);
+			body: JSON.stringify(patch),
+			signal: t.signal
+		})
+			.then(
+				(r) => r.ok,
+				() => false
+			)
+			.finally(t.clear);
 		if (!ok) return NOT_DONE;
 		posted = latest;
 		row = { ...row, ...patch };
@@ -535,17 +565,25 @@ async function sendAll(here: boolean): Promise<void> {
 		if (!item || item.refused) continue;
 		let status: number | null;
 		let answer: unknown = null;
+		// No answer in time is no answer: the item stays for the next pass.
+		const t = answerTimeout();
 		try {
 			const res = await fetch(item.url, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify(item.body)
+				body: JSON.stringify(item.body),
+				signal: t.signal
 			});
 			// A redirect to the sign-in page answers 200 with a page, not a highlight.
 			status = res.redirected ? null : res.status;
 			if (res.ok && !res.redirected) answer = await res.json().catch(() => null);
+			// A body cut off by the timeout: the POST may have landed, and the
+			// resend is the same highlight, so it is no answer rather than a kept one.
+			if (t.signal.aborted) status = null;
 		} catch {
 			status = null;
+		} finally {
+			t.clear();
 		}
 		const a = arrival(status, item.tries);
 		if (a.do === 'stop') {

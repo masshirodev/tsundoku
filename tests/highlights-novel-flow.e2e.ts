@@ -7,6 +7,7 @@ import type { APIResponse, Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { expect, test } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
+import { ANSWER_MS, RETRY_MS } from '../src/lib/cache/pending-highlights';
 import { startPreview } from './highlights-preview';
 import { Zip } from '../src/lib/epub/unzip';
 import { sampleEpub } from '../src/lib/server/pages/sample-epub';
@@ -902,6 +903,38 @@ test('online with no answer: it waits, and DELETE takes it back with nothing ask
 	expect(asked).toBe(firstAsked);
 	expect(quotesOf(id)).toHaveLength(0);
 	await page.unroute('**/api/highlights/quotes');
+});
+
+test('a workstation that takes the POST and never answers: the quote waits, and arrives once', async ({
+	page
+}) => {
+	// ANSWER_MS for the press, then up to a retry and another ANSWER_MS for the queue.
+	test.setTimeout(150_000);
+	const id = chapterId();
+	// A stopped peer: the request is taken and nothing ever comes back.
+	await page.route('**/api/highlights/quotes', (r) =>
+		r.request().method() === 'POST' ? undefined : r.continue()
+	);
+	await open(page, id);
+	const w = await word(page, 2);
+	await longPress(page, w.x, w.y);
+	await bar(page).getByRole('button', { name: 'HIGHLIGHT' }).click();
+	await expect(page.locator('.mk')).toHaveText(w.word);
+	await expect
+		.poll(async () => (await queued(page)).length, { timeout: ANSWER_MS + 10_000 })
+		.toBe(1);
+	expect(quotesOf(id)).toHaveLength(0);
+	await page.locator('.mk').first().click();
+	await expect(sheet(page).getByText('WAITING TO BE SENT')).toBeVisible();
+	await sheet(page).getByRole('button', { name: 'Close', exact: true }).click();
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+	// Answering again: a send still out gives up in its turn, and the next goes.
+	await expect
+		.poll(() => quotesOf(id).length, { timeout: 2 * ANSWER_MS + RETRY_MS + 10_000 })
+		.toBe(1);
+	await expect.poll(async () => (await queued(page)).length).toBe(0);
+	expect(quotesOf(id)[0]).toMatchObject({ quote: w.word });
+	await expect(page.locator('.mk')).toHaveText(w.word);
 });
 
 test('refused on arrival: no marker, no title, and DISMISS', async ({ page }) => {

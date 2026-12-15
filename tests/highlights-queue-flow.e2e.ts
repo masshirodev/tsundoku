@@ -6,6 +6,7 @@ import type { BrowserContext, Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { expect, readerReady, test } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
+import { ANSWER_MS, RETRY_MS } from '../src/lib/cache/pending-highlights';
 import { startPreview } from './highlights-preview';
 
 /**
@@ -418,6 +419,38 @@ test('the workstation does not answer and the device says online: it waits, and 
 	await expect.poll(() => keptPages(entry), { timeout: 40_000 }).toContain(11);
 	await expect(cell(page)).toHaveText('✓ HIGHLIGHTED', { timeout: 10_000 });
 	await expect.poll(() => queued(page)).toEqual([]);
+});
+
+test('a workstation that takes the POST and never answers: the press waits on the device, and the row arrives once', async ({
+	page
+}) => {
+	// ANSWER_MS for the press, then up to a retry and another ANSWER_MS for the queue.
+	test.setTimeout(150_000);
+	const entry = firstEntry('Chainsaw Man');
+	await readAt(page, entry, 23);
+	// Earlier cases keep other pages of this chapter: page 23 is this one's alone.
+	const before = keptPages(entry);
+	expect(before).not.toContain(22);
+	const after = [...before, 22].sort((a, b) => a - b);
+	// A stopped peer: the request is taken and nothing ever comes back.
+	await page.route(PAGES, () => {});
+	try {
+		await cell(page).click();
+		await expect(cell(page)).toHaveText('KEEPING…');
+		await expect(band(page)).toContainText('WAITING TO BE SENT', {
+			timeout: ANSWER_MS + 10_000
+		});
+		expect(await queued(page)).toHaveLength(1);
+		expect(keptPages(entry)).toEqual(before);
+	} finally {
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+	}
+	// Answering again: a send still out gives up in its turn, and the next goes.
+	await expect
+		.poll(() => keptPages(entry), { timeout: 2 * ANSWER_MS + RETRY_MS + 10_000 })
+		.toEqual(after);
+	await expect.poll(() => queued(page), { timeout: 10_000 }).toEqual([]);
+	expect(keptPages(entry)).toEqual(after);
 });
 
 test('a connection back that still cannot reach it: the item goes when it can', async ({

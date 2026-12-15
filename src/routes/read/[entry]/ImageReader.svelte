@@ -54,6 +54,7 @@
 		isQuoteKey,
 		onQueueChange,
 		queueHighlight,
+		answerTimeout,
 		refusedDetail,
 		refusedHighlights,
 		takeBackHighlight,
@@ -1927,19 +1928,26 @@
 		keeping = [...keeping, key];
 		hlBand = null;
 		let answer: Response | null;
+		// A workstation that never answers must not hold KEEPING… for good: past
+		// ANSWER_MS it is no answer, and the press waits on the device below.
+		const timer = answerTimeout();
+		let made: KeptPage | null = null;
 		try {
 			answer = await fetch(resolve('/api/highlights/pages'), {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ entry, page, pageEnd, rtl: mode === 'rtl' })
+				body: JSON.stringify({ entry, page, pageEnd, rtl: mode === 'rtl' }),
+				signal: timer.signal
 			});
+			if (answer.ok) made = ((await answer.json()) as { highlight: KeptPage }).highlight;
 		} catch {
 			answer = null;
 		} finally {
+			timer.clear();
 			keeping = keeping.filter((k) => k !== key);
 		}
-		if (answer?.ok) {
-			const { highlight } = (await answer.json()) as { highlight: KeptPage };
+		if (answer?.ok && made) {
+			const highlight = made;
 			const list = keptOf(entry);
 			if (!list.some((k) => k.id === highlight.id)) setKept(entry, [...list, highlight]);
 			// Refused on arrival earlier and kept now: no reader should say NOT KEPT.

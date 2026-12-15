@@ -52,6 +52,7 @@
 	import {
 		carriedBy,
 		isQuoteKey,
+		answerTimeout,
 		onQueueChange,
 		queueCovering,
 		queueHighlight,
@@ -1925,11 +1926,15 @@
 
 	/** Band's say-so for a press that didn't take, and marks taken back. */
 	async function sendQuote(id: number, body: QuoteBody): Promise<Sent> {
+		// Past ANSWER_MS a workstation that never answers is no answer: the quote
+		// waits on the device (the catch below) rather than staying KEEPING….
+		const timer = answerTimeout();
 		try {
 			const res = await fetch(QUOTES_URL, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify(body)
+				body: JSON.stringify(body),
+				signal: timer.signal
 			});
 			// Lost with the tab that ran the server: it waits, and is sent again. The
 			// same words twice are the one highlight, if it had been made after all.
@@ -1952,6 +1957,8 @@
 			// The device says it's online and the workstation didn't answer.
 			await waitOnDevice(id, body);
 			return { row: null, unreachable: true };
+		} finally {
+			timer.clear();
 		}
 	}
 

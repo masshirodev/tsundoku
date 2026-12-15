@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+	ANSWER_MS,
+	answerTimeout,
 	arrival,
 	carriedBy,
 	dismissRefused,
@@ -359,6 +361,59 @@ describe('keeping on trying while anything waits', () => {
 		release(answer(201));
 		await pass;
 		expect(fetchMock.mock.calls.map((c) => JSON.parse(c[1].body).page)).toEqual([1, 2]);
+	});
+
+	/** A workstation that took the connection and never answers: only the signal ends it. */
+	const silent = () =>
+		fetchMock.mockImplementation(
+			(_url: string, init: RequestInit) =>
+				new Promise((_ok, no) =>
+					init.signal?.addEventListener('abort', () =>
+						no(new DOMException('aborted', 'AbortError'))
+					)
+				)
+		);
+
+	it('a POST with no answer gives up at ANSWER_MS: the item stays, and a later pass sends it once', async () => {
+		await queueHighlight(page(1), 10);
+		silent();
+		const sent: string[] = [];
+		const off = onQueueChange((c) => sent.push(...c.sent.map((x) => x.item.key)));
+		const pass = flushHighlights();
+		await vi.advanceTimersByTimeAsync(ANSWER_MS - 1);
+		// Still asking: one POST, out, and the item where it was.
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(store.items.size).toBe(1);
+		await vi.advanceTimersByTimeAsync(1);
+		// Given up, and asked again: the press's own retry came due meanwhile,
+		// so a second pass starts at once and meets the same silence.
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(store.items.size).toBe(1);
+		expect(sent).toEqual([]);
+
+		// The workstation answers again: the pass out gives up in its turn, and
+		// the next one sends the item, once.
+		fetchMock.mockImplementation(async () => answer(201));
+		await vi.advanceTimersByTimeAsync(ANSWER_MS + RETRY_MS);
+		await pass;
+		off();
+		expect(sent).toEqual(['7:1:']);
+		expect(store.items.size).toBe(0);
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+		// Nothing left behind: no answer's timer, no retry.
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it('an answer in time stands its timeout down', async () => {
+		const t = answerTimeout(1_000);
+		expect(vi.getTimerCount()).toBe(1);
+		t.clear();
+		expect(vi.getTimerCount()).toBe(0);
+		await vi.advanceTimersByTimeAsync(2_000);
+		expect(t.signal.aborted).toBe(false);
+		const late = answerTimeout(1_000);
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(late.signal.aborted).toBe(true);
 	});
 
 	it('with nothing waiting it asks nothing and leaves no timer', async () => {

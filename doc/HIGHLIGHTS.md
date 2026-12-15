@@ -182,7 +182,8 @@ and its offline line then says only `COVERS NEED THE WORKSTATION`; on a
 hidden series or under reveal it is off, with `HIGHLIGHTS AND COVERS NEED THE
 WORKSTATION`. A press waits like this when the device says it's offline,
 and when the device says it's online but the POST comes back with no answer
-(the workstation asleep, the tunnel down). It goes with no further press, from
+(the workstation asleep, the tunnel down), or with none within 20 s
+(`ANSWER_MS`, [`OFFLINE.md`](OFFLINE.md), "Writes that wait"). It goes with no further press, from
 any screen: when the app is next opened, when the connection comes back, every
 15 seconds while anything waits, and on return to the app, and appears in
 `/highlights` the next time that screen loads. Two presses are one, and a

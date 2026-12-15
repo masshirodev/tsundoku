@@ -169,7 +169,16 @@ reader's, by the `quote:` key prefix.
 reached.** The device may still report that it's online (the workstation
 asleep, the tunnel down), so a press also waits when its POST comes back with
 no answer at all, not only when the device says offline. An answer of any
-status is the workstation speaking, and keeps its own band.
+status is the workstation speaking, and keeps its own band. **No answer in
+time is no answer**: the press's POST (a page's or a quote's) and each of the
+queue's give up after `ANSWER_MS` (20 s), so a workstation that took the
+connection and stopped (asleep mid-answer, a tunnel that dropped it without
+closing it) leaves the press waiting on the device rather than at KEEPING…, and
+cannot hold the queue's one sender. One given up may have landed after all;
+sent again it is the same one highlight (below, and
+`src/lib/server/highlights/pages.ts`, "One highlight per page"). The timeout
+is an `AbortController` and a timer (`answerTimeout`), not
+`AbortSignal.timeout`, which the Android app's oldest WebView can lack.
 
 **When it tries again**, with no press: when the app opens, when the device
 says the connection is back, every 15 seconds while anything waits, and on
