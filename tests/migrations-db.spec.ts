@@ -1549,7 +1549,7 @@ describe('migration 90: chapter tombstones keyed by their series’ source', () 
 			expect(conn.prepare(`SELECT 1 AS y FROM tombstones WHERE key = ?`).get(k)).toEqual({ y: 1 });
 	});
 
-	it('leaves a book deleted alone at no source: nothing recorded its series', () => {
+	it('leaves a book deleted alone whose own key names no source at no source: nothing recorded its series', () => {
 		const conn = old([
 			['/g/900/', 'A Book Alone', 6],
 			['hentoid:nhentai:/g/900/', 'A Book Alone', 6],
@@ -1559,6 +1559,19 @@ describe('migration 90: chapter tombstones keyed by their series’ source', () 
 		climb(conn);
 		expect(scopes(conn, '/g/900/')).toEqual(['']);
 		expect(scopes(conn, 'hentoid:nhentai:/g/900/')).toEqual(['']);
+	});
+
+	it('gives a book deleted alone whose own key names a source that source, whatever its series’ key was', () => {
+		// deleteBook since migration 76: the book's own key and its URL, under the
+		// book's title and one time. The rows cannot say its series' key named no
+		// source, where today's deleteBook buries the URL at none.
+		const conn = old([
+			['mihon:71:/b/1/', 'A Grouped Book', 12],
+			['/b/1/', 'A Grouped Book', 12]
+		]);
+		climb(conn);
+		expect(scopes(conn, '/b/1/')).toEqual(['mihon:71']);
+		expect(scopes(conn, 'mihon:71:/b/1/')).toEqual(['']);
 	});
 
 	it('gives a bulk delete of two same-titled series at two mirrors both sources', () => {
@@ -1579,7 +1592,7 @@ describe('migration 90: chapter tombstones keyed by their series’ source', () 
 			expect(scopes(conn, k)).toEqual(['']);
 	});
 
-	it('keeps a grouped book’s own key a series key, and a key that names no source keeps its URLs everywhere', () => {
+	it('takes a grouped book’s own key for a series key, so a group with no key of its own gives its URLs its books’ source, and a key that names no source keeps its URLs everywhere', () => {
 		const conn = old([
 			['mihon:71:/g/1/', 'Grouped', 9],
 			['mihon:71:/g/2/', 'Grouped', 9],

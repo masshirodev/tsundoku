@@ -2360,10 +2360,22 @@ function keepWorkFacts(conn: Database.Database): void {
  * whose key names a source (`isSourceSeriesKey`). Two such rows (a bulk delete
  * of two same-titled series at two mirrors, one time) give the URL both
  * scopes: both were deleted, so both keep it gone. A URL with none -- a book
- * deleted alone (`deleteBook` buries no series key), a series whose key named
- * no source, or a row whose series row is not there -- stays at `''`, gone
- * everywhere, as it was. A URL's `''` row goes only once it is attributed.
- * Idempotent: a second run finds no `''` URL row beside a source's key.
+ * deleted alone whose own key names no source, a series whose key named no
+ * source and whose books' keys name none either, or a row whose series row is
+ * not there -- stays at `''`, gone everywhere, as it was. A URL's `''` row goes
+ * only once it is attributed. Idempotent: a second run finds no `''` URL row
+ * beside a source's key.
+ *
+ * The rows cannot tell a series' key from a grouped book's own key: both are
+ * `mihon:<source>:<url>` at `''`, written under one title and one time, and
+ * the `entry_origins` rows that told them apart went with the delete. So a
+ * book's own key counts as a series' key here, and the rung parts from the
+ * forward rule (`scopesOf`, tombstones.ts) in two shapes: a series whose own
+ * key names no source (none, or a folder's) but whose grouped books' keys
+ * do, and a book deleted alone (`deleteBook` buries its own key at `''` since
+ * migration 76) from such a series. The rung buries their URLs at the books'
+ * sources; the forward rule at `''`. The difference is only at a mirror of
+ * that source, and only for a database below v90 (doc/DELETING.md, §3).
  */
 function tombstoneScopes(conn: Database.Database): void {
 	const cols = conn.prepare(`PRAGMA table_info(tombstones)`).all() as { name: string }[];
