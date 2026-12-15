@@ -158,10 +158,15 @@ kind's name), mixed hidden and visible roots (`alike`), a series already part
 of a merged show, a selection touching **two Works**, and a series that
 already holds more than one season of its own (its link and source would not
 have one season number to take). The sheet offers ONE SHOW only for what the
-merge would accept: two or more video series, all hidden or all visible, and in
-at most one Work (`isSeasonSet` reads `Picked`'s `hidden` and `work`). A
-selection already part of a merged show is the one refusal the page cannot know
-before it posts. `?/group` posts `answer=show`, lands on the show's screen
+merge would accept: two or more video series, all hidden or all visible, in
+at most one Work (`isSeasonSet` reads `Picked`'s `hidden` and `work`), and none
+of them already a merged show (`Picked.merged`, which the show facts carry:
+the library's and the search's `groupFacts`, and `/series/facts` for the pages
+after the first and SELECT ALL's by-id read, all through
+`showFactsWithMerged`). Where no show facts were read (a person page's series,
+or a read that failed) the page does not know, and MERGE's refusal says it. A
+series that holds more than one season of its own is the one refusal the page
+never knows before it posts. `?/group` posts `answer=show`, lands on the show's screen
 with `?created=N&merge=1`, and that band's UNDO is **UNGROUP**. The band draws
 only while the journal exists, and its form carries `show=1` so a second
 press, or a tab left on the URL, is a no-op redirect rather than the books'

@@ -494,6 +494,111 @@ test('ONE SHOW is offered only for what can be merged', async ({ page }) => {
 });
 
 /**
+ * A show already merged cannot be merged again (`mergeSeasons` refuses "is
+ * already part of a merged show"), so a selection holding one is not offered
+ * ONE SHOW: the show facts every page reads carry `merged`, written here by
+ * the real MERGE. Before, the sheet offered it and the server refused after
+ * MERGE was pressed.
+ */
+const SIGMAS = ['Sigma One', 'Sigma Two', 'Sigma Three'];
+test('a selection holding a merged show is not offered ONE SHOW', async ({ page }) => {
+	const db = new Database(dbPath);
+	// Older than every other anime here: the later cases page the anime shelf
+	// by date added and expect their own seasons to be the newest.
+	const now = Date.UTC(2020, 0, 1);
+	const root = (db.prepare(`SELECT id FROM roots ORDER BY id LIMIT 1`).get() as { id: number }).id;
+	const idOf = (title: string) =>
+		(db.prepare(`SELECT id FROM series WHERE title = ?`).get(title) as { id: number } | undefined)
+			?.id;
+	if (idOf(SIGMAS[0]) === undefined)
+		SIGMAS.forEach((title, i) => {
+			const at = now + i * 1000;
+			const id = Number(
+				db
+					.prepare(
+						`INSERT INTO series (root_id, title, kind, status, source, path, origin_key,
+							source_url, added_at, indexed_at, in_library, hue)
+						VALUES (?, ?, 'anime', 'completed', 'Kakkoi', '', ?, ?, ?, ?, 1, 200)`
+					)
+					.run(
+						root,
+						title,
+						`aniyomi:7:/sigma-${i + 1}`,
+						`https://example.test/sigma-${i + 1}`,
+						at,
+						at
+					).lastInsertRowid
+			);
+			db.prepare(`INSERT INTO anime_series (series_id, folder) VALUES (?, ?)`).run(id, title);
+			db.prepare(
+				`INSERT INTO series_season_links (series_id, season, part, via, linked_at, year, episodes)
+				VALUES (?, 1, 1, 'list', ?, 2027, 1)`
+			).run(id, at);
+			db.prepare(
+				`INSERT INTO entries (series_id, position, label, title, added_at, page_count, file,
+					available, duration_s, season, episode_number, source_url, origin_source)
+				VALUES (?, 1, 'Ep. 1', ?, ?, 0, '', 0, 1440, 1, 1, ?, '')`
+			).run(id, `${title} 1`, at, `https://example.test/sigma-${i + 1}/1`);
+		});
+	const show = idOf(SIGMAS[0])!;
+	const merged = () =>
+		db.prepare(`SELECT 1 FROM series_season_facts WHERE series_id = ?`).get(show) !== undefined;
+
+	// Before any merge, the first and the third make a show: ONE SHOW is offered.
+	if (!merged()) {
+		let sheet = await openGroup(page, [SIGMAS[0], SIGMAS[2]]);
+		await expect(sheet.getByRole('radio', { name: /ONE SHOW/ })).toHaveAttribute(
+			'aria-checked',
+			'true'
+		);
+		await sheet.getByRole('button', { name: 'CANCEL' }).click();
+		// The real writer: the first two merged into one show, named after the first.
+		sheet = await openGroup(page, [SIGMAS[0], SIGMAS[1]]);
+		await sheet.getByRole('textbox', { name: 'Show name' }).fill(SIGMAS[0]);
+		await sheet.getByRole('button', { name: /MERGE · 2 SEASONS INTO ONE SERIES/ }).click();
+		await page.waitForURL(/\/series\/\d+\?created=2&merge=1/);
+	}
+	expect(merged()).toBe(true);
+	db.close();
+
+	// What every later page and the by-id read ask says so too.
+	const asked = await page.request.post('/series/facts', { data: { ids: [show] } });
+	expect(((await asked.json()) as Record<string, { merged: boolean }>)[String(show)].merged).toBe(
+		true
+	);
+
+	// The library: the merged show and another season. A WORK, not ONE SHOW.
+	let sheet = await openGroup(page, [SIGMAS[0], SIGMAS[2]]);
+	await expect(sheet.locator('.rows.grows .row')).toHaveCount(2);
+	await expect(sheet.getByRole('radio', { name: /ONE SHOW/ })).toHaveCount(0);
+	await expect(sheet.getByRole('radio', { name: /^A WORK/ })).toHaveAttribute(
+		'aria-checked',
+		'true'
+	);
+	await sheet.getByRole('button', { name: 'CANCEL' }).click();
+
+	// The search's load answers the same.
+	await page.goto(`/search?q=${encodeURIComponent('Sigma')}`);
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	for (const title of [SIGMAS[0], SIGMAS[2]]) {
+		const hit = page
+			.locator('.hits .hit:not(.work)')
+			.filter({ has: page.locator('.title', { hasText: new RegExp(`^${title}$`) }) });
+		await expect(hit).toHaveCount(1);
+		await hit.click();
+	}
+	await page.getByRole('button', { name: 'GROUP', exact: true }).click();
+	sheet = groupSheet(page);
+	await expect(sheet).toBeVisible();
+	await expect(sheet.getByRole('radio', { name: /ONE SHOW/ })).toHaveCount(0);
+	await expect(sheet.getByRole('radio', { name: /^A WORK/ })).toHaveAttribute(
+		'aria-checked',
+		'true'
+	);
+	await sheet.getByRole('button', { name: 'CANCEL' }).click();
+});
+
+/**
  * A season the load's first page did not draw: `groupFacts` answers
  * only the tiles the load sent, and GROUP's sheet can hold a season from a page
  * after it. The page reads those rows' facts through `/series/facts` (the same

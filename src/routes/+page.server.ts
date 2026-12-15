@@ -36,7 +36,7 @@ import {
 	seriesOfVolumes
 } from '$lib/server/books';
 import { setPersonFavourite, tagPage } from '$lib/server/people';
-import { showRowFacts } from '$lib/server/season-facts';
+import { showFactsWithMerged } from './series/facts/show-facts.server';
 import { libraryRoot, SCAN_WAITS, startScan } from '$lib/server/import';
 import { folderBridge, walkBeforeScan } from '$lib/server/import/folder';
 import { cloudBridge, cloudRecords, startCloudScan } from '$lib/server/import/cloud';
@@ -202,7 +202,7 @@ export const load: PageServerLoad = async ({ url, cookies, parent }) => {
 		workFeet,
 		// A GROUP row's show line (season-facts.ts): source, year and files
 		// on disk, read for the tiles this page drew and no other.
-		groupFacts: showRowFacts(tileIds, reveal),
+		groupFacts: showFactsWithMerged(tileIds, reveal),
 		existing: seriesOfBooks(reveal),
 		existingVolumes: seriesOfVolumes(reveal),
 		sort,

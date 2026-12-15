@@ -132,6 +132,49 @@ describe('what FOLD reads', () => {
 	});
 });
 
+describe('what ONE SHOW reads: a show already merged', () => {
+	const card = {
+		id: 1,
+		title: 'T',
+		hue: 1,
+		addedAt: 1,
+		cover: null,
+		kind: 'anime',
+		hidden: false,
+		entryCount: 2,
+		readCount: 0
+	} as LibraryCard;
+	const part = {
+		seriesId: 2,
+		title: 'P',
+		addedAt: 1,
+		cover: null,
+		kind: 'anime',
+		entries: 2,
+		read: 0,
+		hidden: false
+	} as unknown as WorkPart;
+	const show = (merged?: boolean) => ({ source: null, year: null, here: 0, merged });
+	it('carries the show facts’ merged on every builder, and reads none as not merged', () => {
+		expect(pickedOfCard(card, null, show(true)).merged).toBe(true);
+		expect(pickedOfCard(card, null, show(false)).merged).toBe(false);
+		// An answer from before the field was sent, or no answer at all.
+		expect(pickedOfCard(card, null, show()).merged).toBe(false);
+		expect(pickedOfCard(card, null).merged).toBe(false);
+		expect(pickedOfPart(part, 'W', null, show(true)).merged).toBe(true);
+		expect(pickedOfPart(part, 'W', null).merged).toBe(false);
+		const both = pickedOfCards([card], new Set([1]), { '1': show(true) });
+		expect(both.map((p) => p.merged)).toEqual([true]);
+	});
+	it('notes the series again when it became a merged show', () => {
+		const facts = factsOf(pick(1, { merged: false }));
+		expect(refreshFacts(new Set([1]), facts, [pick(1, { merged: true })]).set).toEqual([
+			pick(1, { merged: true })
+		]);
+		expect(refreshFacts(new Set([1]), facts, [pick(1, { merged: false })]).set).toEqual([]);
+	});
+});
+
 describe('refreshFacts', () => {
 	it('notes a drawn series once it is selected, and not before', () => {
 		const drawn = [pick(1), pick(2)];
@@ -275,6 +318,7 @@ describe('pickedOfCard and pickedOfPart: a search hit carries what GROUP and SHO
 			entryCount: 3,
 			readCount: 1,
 			show: null,
+			merged: false,
 			meta: 'NOVEL · 3 VOL · 1 READ',
 			work: { id: 3, name: 'Saga' },
 			inWork: 'Saga',

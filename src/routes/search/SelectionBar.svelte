@@ -107,6 +107,8 @@
 		meta: string;
 		readCount?: number;
 		show?: import('$lib/library/selection').ShowFacts | null;
+		/** Already a merged show: withdraws ONE SHOW as well. */
+		merged: boolean;
 		inWork: string | null;
 		/** ONE SHOW's own checks: a mixed hidden set, or two Works, withdraws it. */
 		hidden: boolean;
@@ -124,6 +126,7 @@
 			meta: p.meta,
 			readCount: p.readCount,
 			show: p.show,
+			merged: p.merged === true,
 			inWork: p.inWork,
 			hidden: p.hidden,
 			work: p.work?.id ?? p.inWork
@@ -138,8 +141,10 @@
 		}));
 		const base = groupAnswers(items);
 		// ONE SHOW is the default for a selection of a show's seasons,
-		// and only such a selection offers it.
-		return isSeasonSet(items) ? (['show', ...base] as typeof base) : base;
+		// and only such a selection offers it. One already a merged show is
+		// refused by MERGE (`mergeSeasons`), so it is not offered either.
+		const merged = groupRows.some((r) => r.merged);
+		return isSeasonSet(items) && !merged ? (['show', ...base] as typeof base) : base;
 	});
 	/** The noun the sheet's title reads: the first answer the selection allows. */
 	const noun = $derived(

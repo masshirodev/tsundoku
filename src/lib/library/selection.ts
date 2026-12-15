@@ -24,7 +24,17 @@ import type { Kind } from './types.ts';
  * Server-read (`season-facts.ts`, `showRowFacts`), because no card carries
  * them.
  */
-export type ShowFacts = { source: string | null; year: number | null; here: number };
+/**
+ * A show row's facts (`/series/facts`, the loads' `groupFacts`). `merged`:
+ * the series already holds a merged season; absent in an answer kept from
+ * before it was sent, which reads as not merged, as every answer did.
+ */
+export type ShowFacts = {
+	source: string | null;
+	year: number | null;
+	here: number;
+	merged?: boolean;
+};
 
 export type Picked = {
 	id: number;
@@ -40,6 +50,12 @@ export type Picked = {
 	readCount?: number;
 	/** A show's own line (`<SOURCE> · 12 EP. · 2026 · 6 WATCHED · 3 HERE`), when the page read it. */
 	show?: ShowFacts | null;
+	/**
+	 * Already a merged show (`show.merged`, where the page read it): GROUP does
+	 * not offer ONE SHOW for a selection holding one, since `mergeSeasons`
+	 * refuses a season already merged. Absent where nothing said so.
+	 */
+	merged?: boolean;
 	/**
 	 * The Work it is a part of, as its tile or card said: HIDE asks first about
 	 * a Work, past the first page as well as on it.
@@ -158,6 +174,7 @@ function samePicked(a: Picked, b: Picked): boolean {
 		a.show?.source === b.show?.source &&
 		a.show?.year === b.show?.year &&
 		a.show?.here === b.show?.here &&
+		a.merged === b.merged &&
 		a.work?.id === b.work?.id &&
 		a.work?.name === b.work?.name &&
 		a.inWork === b.inWork &&
@@ -193,6 +210,7 @@ export function pickedOfCard(
 		readCount: c.readCount,
 		meta: sheetMeta(c),
 		show,
+		merged: show?.merged === true,
 		work,
 		inWork: work?.name ?? null,
 		hidden: c.hidden,
@@ -224,6 +242,7 @@ export function pickedOfPart(
 		readCount: p.read,
 		meta: `${kindLabel(p.kind)} · ${count(p.entries)} ${unitLabel(p.kind)}${isFinished(p) ? ' · READ ✓' : ''}`,
 		show,
+		merged: show?.merged === true,
 		work,
 		inWork,
 		hidden: p.hidden,

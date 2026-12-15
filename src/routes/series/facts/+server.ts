@@ -1,11 +1,12 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { isRevealed } from '$lib/server/prefs';
-import { showRowFacts } from '$lib/server/season-facts';
+import { showFactsWithMerged } from './show-facts.server';
 
 /**
  * The facts a GROUP AS ONE SHOW row draws beyond the card (its meta line):
- * a season's source, its AniList year and how many episodes have a file. The
+ * a season's source, its AniList year and how many episodes have a file, and
+ * whether it is already a merged show (ONE SHOW is not offered then). The
  * selection's by-id read asks this beside `/api/library`, because no
  * card carries them; only the ids the viewer can see are answered, so a
  * hidden series outside reveal is never read for.
@@ -22,5 +23,5 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	} catch {
 		return json({}, { status: 400 });
 	}
-	return json(showRowFacts(ids, isRevealed(cookies)));
+	return json(showFactsWithMerged(ids, isRevealed(cookies)));
 };
