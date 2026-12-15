@@ -257,13 +257,6 @@
 			else selected.add(pkg);
 		}
 	}
-	/** The same press as a link, so it works before the page hydrates. */
-	function sectionHref(pkgs: string[]): string {
-		const all = pkgs.every((p) => selected.has(p));
-		return selectHref(
-			all ? [...selected].filter((p) => !pkgs.includes(p)) : [...new Set([...selected, ...pkgs])]
-		);
-	}
 	/** A SELECT address: the state, the ticked rows, then whatever the link adds. */
 	function selectHref(pkgs: readonly string[], extra: Record<string, string | null> = {}): string {
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a throwaway copy, never read reactively
@@ -337,8 +330,15 @@
 		const state = known === 0 ? 'off' : on === known ? 'on' : off === known ? 'off' : 'mixed';
 		return { state: state as 'on' | 'off' | 'mixed', total, on, off, part, known };
 	}
-	/** The cell's second line: what the next press does, always. */
+	/**
+	 * The cell's second line: what the next press does, always. Without script
+	 * the boxes ticked by hand since the last answer are not counted (only a
+	 * submit tells the server), so the line says what the press does to the
+	 * ticked rows, with no count: the value it posts is the one drawn here.
+	 */
 	function cellNote(c: ReturnType<typeof cellFor>, flag: SwitchKey): string {
+		if (!js)
+			return `THE TICKED ROWS · TAP: ${c.state !== 'on' ? 'ALL ON' : flag === 'hidden' ? 'SHOW ALL' : 'ALL OFF'}`;
 		if (c.known === 0) return 'SOURCES NOT KNOWN';
 		const extra = c.total > c.known ? ` · ${c.total - c.known} NOT KNOWN` : '';
 		if (c.state === 'on')
@@ -758,14 +758,21 @@
 									: ''}</span
 						>
 						{#if selectMode}
-							<!-- UPDATE ALL gives way to TICK n: the quick way to a section. -->
-							<a
+							<!-- UPDATE ALL gives way to TICK n: the quick way to a section.
+							     Without script it is a GET of the SELECT form, so the boxes
+							     ticked by hand travel with it; the server adds or takes off
+							     the section, as its label says. -->
+							<button
+								type="submit"
 								class="btn"
-								href={sectionHref(pkgs)}
+								formmethod="get"
+								formaction={base}
+								name="tick"
+								value="{s.key}:{all ? 'untick' : 'tick'}"
 								onclick={(e) => {
 									e.preventDefault();
 									toggleSection(pkgs);
-								}}>{all ? 'UNTICK' : 'TICK'} {s.n}</a
+								}}>{all ? 'UNTICK' : 'TICK'} {s.n}</button
 							>
 						{:else if s.key === 'updates'}
 							<form method="POST" action="{base}?/updateAll" use:enhance={working('*')}>
@@ -847,8 +854,14 @@
 						>
 							<span class="w"
 								><span class="k"
-									>{bulkBusy === 'update' ? 'UPDATING…' : `UPDATE ${updateCount}`}</span
-								><span class="n">OF {selected.size}</span></span
+									>{bulkBusy === 'update'
+										? 'UPDATING…'
+										: js
+											? `UPDATE ${updateCount}`
+											: 'UPDATE'}</span
+								><span class="n"
+									>{js ? `OF ${selected.size}` : 'THE TICKED ROWS THAT HAVE ONE'}</span
+								></span
 							>
 						</button>
 						{#if js && removableCount === 0}
@@ -865,7 +878,7 @@
 								class="swc go solo"
 								formaction={askRemoveHref()}
 								disabled={bulkBusy !== ''}
-								>{removableCount ? `REMOVE ${removableCount}…` : 'REMOVE…'}</button
+								>{js && removableCount ? `REMOVE ${removableCount}…` : 'REMOVE…'}</button
 							>
 						{/if}
 					</div>
@@ -1745,6 +1758,9 @@
 	}
 	/* A section's TICK / UNTICK, on the label's line. */
 	.label .btn {
+		/* A submit since TICK n works without script: a button drawn as the link was. */
+		background: none;
+		cursor: pointer;
 		display: flex;
 		align-items: center;
 		height: 36px;

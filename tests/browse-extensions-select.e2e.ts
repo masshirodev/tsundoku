@@ -226,13 +226,16 @@ test('SELECT ALL ticks every drawn row, and the count is the drawn rows', async 
 	await expect(page.locator('.rows .row input[type=checkbox]:checked')).toHaveCount(drawn);
 	// A section's own TICK / UNTICK, on its label's line.
 	const section = page.locator('.label', { hasText: 'NEEDS A HAND' });
-	await expect(section.getByRole('link', { name: /^UNTICK/ })).toBeVisible();
+	await expect(section.getByRole('button', { name: /^UNTICK/ })).toBeVisible();
 	// Every seeded row is in NEEDS A HAND (none has a repository listing any
 	// more), so UNTICK takes all of them off and TICK puts them back.
-	await section.getByRole('link', { name: /^UNTICK/ }).click();
+	const before = page.url();
+	await section.getByRole('button', { name: /^UNTICK/ }).click();
 	await expect(page.locator('.cell.count')).toHaveText('0 SELECTED');
-	await section.getByRole('link', { name: /^TICK/ }).click();
+	await section.getByRole('button', { name: /^TICK/ }).click();
 	await expect(page.locator('.cell.count')).toHaveText(`${drawn} SELECTED`);
+	// With script it is the page's own tick, not the form's GET.
+	expect(page.url(), 'no request was made of it').toBe(before);
 });
 
 test('a mixed selection reads MIXED, and one press sets every source of each', async ({ page }) => {
@@ -736,6 +739,61 @@ test.describe('without script', () => {
 				.get(JSON.stringify(bigSeeded))
 		).toEqual({ n: BIG });
 		db.close();
+	});
+
+	test('TICK n keeps the boxes ticked by hand, and UNTICK n takes off only its section', async ({
+		page,
+		baseURL
+	}) => {
+		// Webtoons.com in UPDATES, every seeded row in NEEDS A HAND.
+		await addAndInstall(page, baseURL!);
+		await page.goto('/browse/extensions?select=1');
+		const hand = page.locator('.label', { hasText: 'NEEDS A HAND' });
+		const handBoxes = page
+			.locator('.rows')
+			.filter({ has: page.locator('.row', { hasText: 'Open Source' }) })
+			.locator('input[type=checkbox]');
+		const handCount = await handBoxes.count();
+		expect(handCount, 'NEEDS A HAND has rows').toBeGreaterThan(0);
+
+		// One box by hand in another section, then that section's TICK n.
+		await row(page, 'Webtoons.com').getByRole('checkbox').check();
+		await hand.locator('.btn', { hasText: /^TICK/ }).click();
+		await expect(page).toHaveURL(/select=1/);
+		await expect(row(page, 'Webtoons.com').getByRole('checkbox')).toBeChecked();
+		await expect(handBoxes.and(page.locator(':checked'))).toHaveCount(handCount);
+		// It lands on SELECT's own address, so a reload does not press it again.
+		await expect(page).toHaveURL(/select=1/);
+		expect(new URL(page.url()).searchParams.has('tick')).toBe(false);
+		expect(new URL(page.url()).searchParams.getAll('pkg')).toContain(WEBTOONS);
+
+		// UNTICK n: its section off, the hand-ticked row of the other kept.
+		await hand.locator('.btn', { hasText: /^UNTICK/ }).click();
+		await expect(handBoxes.and(page.locator(':checked'))).toHaveCount(0);
+		await expect(row(page, 'Webtoons.com').getByRole('checkbox')).toBeChecked();
+		await page.reload();
+		await expect(handBoxes.and(page.locator(':checked'))).toHaveCount(0);
+		await expect(row(page, 'Webtoons.com').getByRole('checkbox')).toBeChecked();
+	});
+
+	test('without script the bar says what each press does, with no count it cannot know', async ({
+		page
+	}) => {
+		await page.goto('/browse/extensions?select=1');
+		// A box ticked by hand is not known to the page until a press sends it,
+		// so no pressable cell may say that its press does nothing.
+		await row(page, 'Open Source').getByRole('checkbox').check();
+		await expect(cell(page, 'NEVER TRACKED')).toBeEnabled();
+		await expect(cell(page, 'NEVER TRACKED')).toContainText('THE TICKED ROWS · TAP: ALL ON');
+		await expect(cell(page, 'ADDED HIDDEN')).toContainText('THE TICKED ROWS · TAP: ALL ON');
+		await expect(page.locator('.bulk .swc', { hasText: 'UPDATE' })).toContainText(
+			'THE TICKED ROWS THAT HAVE ONE'
+		);
+		await expect(page.locator('.bulk .swc', { hasText: 'REMOVE' })).toHaveText('REMOVE…');
+		const bar = page.locator('.bulk');
+		await expect(bar).not.toContainText('SOURCES NOT KNOWN');
+		await expect(bar).not.toContainText('UPDATE 0');
+		await expect(bar).not.toContainText('OF 0');
 	});
 
 	test('REMOVE over only OBSOLETE rows is refused with their names, and the ticks stay', async ({

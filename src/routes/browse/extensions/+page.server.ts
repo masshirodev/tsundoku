@@ -285,7 +285,33 @@ export const load: PageServerLoad = async ({ url, cookies }) => {
 	// the selection, so a no-script press lands with the rows it ticked still
 	// ticked. A package that left the list leaves the selection with it.
 	const select = url.searchParams.get('select') === '1';
-	const ticked = listParam(url.searchParams, 'pkg').filter((p) => drawn.has(p));
+	let ticked = listParam(url.searchParams, 'pkg').filter((p) => drawn.has(p));
+	// A section's TICK n / UNTICK n without script: a GET of the SELECT form,
+	// so the boxes ticked by hand travel with it, and its button names the
+	// section and what its label said (`updates:tick`). The section's packages
+	// are the server's own, never the client's. It lands on the plain SELECT
+	// address, so a reload does not press it again; one too long to follow is
+	// drawn where it is (the GET that brought it had already passed the head).
+	const tickAsked = select ? (url.searchParams.get('tick') ?? '') : '';
+	const [tickKey, tickHow] = tickAsked.split(':');
+	const section =
+		tickKey === 'hand'
+			? 'needsHand'
+			: tickKey === 'updates' || tickKey === 'current'
+				? tickKey
+				: null;
+	if (section && (tickHow === 'tick' || tickHow === 'untick')) {
+		const pkgs = new Set([
+			...installedNow[section].map((r) => r.pkg),
+			...pluginsNow[section].map((p) => `ln:${p.id}`)
+		]);
+		ticked =
+			tickHow === 'untick'
+				? ticked.filter((p) => !pkgs.has(p))
+				: [...new Set([...ticked, ...pkgs])];
+		const to = `${PAGE}?${selectQuery(ticked)}`;
+		if (pressFits(to)) redirect(303, to);
+	}
 	const counts = {
 		installed:
 			installedNow.needsHand.length +

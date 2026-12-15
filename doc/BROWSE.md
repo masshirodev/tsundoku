@@ -1108,8 +1108,19 @@ be pressed before the page hydrates or with no script at all. An empty press
 is then refused by the band (`NOTHING TICKED`), and a refused press answers
 with the ticks it read, so they come back with its page. AVAILABLE and
 REPOSITORIES dim and stop while it runs: leaving the tab would drop the
-selection without a word. ✕, BACK and a tab's own TICK / UNTICK work without
-script; Escape is the focus layer's, so it needs script. It ends on ✕, Escape
+selection without a word. ✕, BACK and a section's own TICK n / UNTICK n work
+without script: TICK n is a GET of the SELECT form, so the boxes ticked by hand
+travel with it, and the server adds the section's packages (its own, never
+the page's) or takes them off, as the label said, then lands on SELECT's plain
+address with every tick, so a reload does not press it again. Its address
+carries one `pkg` per ticked row, so a no-script TICK n over a selection of
+some 230 real-length rows meets the browser's 431 (Node refuses a request head
+past 16 KB before any of the app runs); with script TICK n is the page's own
+tick and asks nothing. Without script the bar cannot count a box ticked by
+hand since the last answer, so its cells say what a press does to the ticked
+rows, with no count: `THE TICKED ROWS · TAP: ALL ON` (the value the cell
+posts), UPDATE's `THE TICKED ROWS THAT HAVE ONE`, and REMOVE…, never `SOURCES
+NOT KNOWN` or `UPDATE 0 OF 0` over a cell that may be pressed; Escape is the focus layer's, so it needs script. It ends on ✕, Escape
 (a focused tick included: an `input` keeps Escape from the focus layer, so the
 form ends SELECT itself), BACK (`registerBack`), or an UPDATE or REMOVE that
 succeeded; **a switch press does not end it**, so the cells read back what the
