@@ -555,8 +555,9 @@ VOLUME NO LONGER IN THE SERIES` (`kindFacts('novel').unit`).
   `UNDO_MS` ago, the purge's edge, so a tab that slept through its band's end
   says `THAT HIGHLIGHT HAS GONE FOR GOOD` rather than bring back a row the
   next keep or listing would have purged. The reader's UNDO goes through
-  `/api/highlights/<id>`, which does not check the window (its band is 6 s,
-  well inside it).
+  `/api/highlights/<id>`, which checks the same window and answers 404 past
+  it: its band is 6 to 10 s, well inside the window, but a tab that slept
+  under that band would otherwise still bring the row back.
 - **The disk line**: `ON THE WORKSTATION · PAGES 14 MB · CLIPS 412 MB · QUOTES
 TAKE NONE`, of what shows, and **EXPORT →**.
 - **`?series=`** (the series screen's row, or SERIES ↓) reads in reading

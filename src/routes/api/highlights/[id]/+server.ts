@@ -12,7 +12,8 @@ import {
 /**
  * A highlight from the reader's sheet: PATCH `{ note }` sets the note and `{
  * colour }` a quote's colour, DELETE sets it aside at once for the band's UNDO
- * (the same `UNDO_MS` as /highlights), and POST `{ undo: true }` takes it back.
+ * (the same `UNDO_MS` as /highlights), and POST `{ undo: true }` takes it back
+ * inside that window (404 past it).
  * Hidden means hidden: a hidden series' highlight is the same 404 without reveal.
  */
 const idOf = (raw: string) => {
@@ -54,6 +55,8 @@ export const POST: RequestHandler = async ({ params, request, cookies }) => {
 	const id = idOf(params.id);
 	const body = (await request.json().catch(() => null)) as { undo?: unknown } | null;
 	if (body?.undo !== true) error(400, 'undo');
-	if (!undoDeleteHighlight(id, isRevealed(cookies))) error(404, 'not found');
+	// With the clock: a tab that slept past its band's UNDO_MS must not bring
+	// back a row the next keep would have purged, as /highlights' UNDO cannot.
+	if (!undoDeleteHighlight(id, isRevealed(cookies), undefined, Date.now())) error(404, 'not found');
 	return json({ ok: true });
 };
