@@ -111,15 +111,17 @@ singleton's `engine_series` row (`engine_url`, `engine_title`, `resolved_at`).
 
 Every reader of a key says what it does with a book's:
 
-| Reader                                                           | A book in a group                                                                                                              |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `seriesDownloads`                                                | Answers per book (below)                                                                                                       |
-| `readsOnline`, `chapterAtSource`, the queue, `deviceBackup`      | Read the book's key; its source, its address, its folder                                                                       |
-| `resolveBook`                                                    | `resolveSeries` for one book, with the same six-hour keep; matched by URL, else by its source's one chapter, never by its slot |
-| REFRESH                                                          | Asks every book's source; adds nothing: a book is one entry                                                                    |
-| Recognition (`seriesHolding`, `heldByOther`, `libraryIndex`)     | Finds the group by a book's key, so a book is never added twice                                                                |
-| Deleting a group, or one book                                    | Buries each book's key, as its own series would have                                                                           |
-| A source's switches (`sourceFlagSql`, `concealable`, `ofSource`) | A book in a group flags the group: a switch still reaches it                                                                   |
+| Reader                                                             | A book in a group                                                                                                              |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `seriesDownloads`                                                  | Answers per book (below)                                                                                                       |
+| `readsOnline`, `chapterAtSource`, the queue, `deviceBackup`        | Read the book's key; its source, its address, its folder                                                                       |
+| `resolveBook`                                                      | `resolveSeries` for one book, with the same six-hour keep; matched by URL, else by its source's one chapter, never by its slot |
+| REFRESH                                                            | Asks every book's source; adds nothing: a book is one entry                                                                    |
+| Recognition (`seriesHolding`, `heldByOther`, `libraryIndex`)       | Finds the group by a book's key, so a book is never added twice                                                                |
+| IMPORT A BACKUP (`libraryFacts`, `import_series`), `attachWritten` | A book is ALREADY HERE by its key; IMPORT and an attach name the group                                                         |
+| An extension's REMOVE (`removal`, `removeExtension`)               | Counts a group once per source; takes out only its own books' queued rows                                                      |
+| Deleting a group, or one book                                      | Buries each book's key, as its own series would have                                                                           |
+| A source's switches (`sourceFlagSql`, `concealable`, `ofSource`)   | A book in a group flags the group: a switch still reaches it                                                                   |
 
 `seriesDownloads` on a group: `none` when no book is from a source, `elsewhere`
 when no book's source has an extension, `down` when the engine isn't answering,

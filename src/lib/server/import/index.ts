@@ -21,6 +21,7 @@ import { closeDeadJobs, ensureRoot, ensureNamedRoot, finishJob, writeSeries } fr
 import { droppedLine, type Dropped } from './fold.ts';
 import type { KeptDrop } from './log.ts';
 import { reconcileDuplicates } from '../duplicates.ts';
+import { seriesHolding } from '../season-facts.ts';
 import { folderBridge, startPickedScan } from './folder.ts';
 import { forgetSourceUse } from '../library-sources.ts';
 import { refreshCovers } from '../covers.ts';
@@ -567,8 +568,8 @@ export async function attachWritten(
 			);
 			for (const d of r.dropped ?? []) console.log(`[import] ${droppedLine(d)}`);
 			if (r.created) created = true;
-			const id = db.prepare(`SELECT id FROM series WHERE origin_key = ?`).get(s.originKey) as
-				{ id: number } | undefined;
+			// The series that holds the key: a group, for a book in one.
+			const id = seriesHolding(s.originKey, db);
 			if (id) touched.add(id.id);
 		}
 	}

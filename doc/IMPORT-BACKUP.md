@@ -192,7 +192,9 @@ would be hidden.
 
 - **01 — WHAT IT HOLDS**: series and sources; up to three kinds, then WITH
   READING with the chapters read. Below, how many are already here (by origin
-  key) and SEE ALL n →, which opens the list in place: a search, a tab per
+  key: a series' own, or a book's in a group, whose own key is on the book,
+  [`BOOKS.md`](BOOKS.md), "Where a book's origin lives") and SEE ALL n →,
+  which opens the list in place: a search, a tab per
   kind, 150 rows at a time (150 FURTHER ↓, `SEE_ALL_PAGE`), each marked
   ALREADY HERE or NO SOURCE. The list is for checking, not choosing: there are
   no per-series checkboxes.
@@ -439,7 +441,11 @@ Migration 66 (`src/lib/server/db.ts`) adds:
   left out, shelves, how many rated, browsed, local, refused titles, the
   sources it lacked).
 - `import_series`: which series it brought, and whether each was new or
-  merged. **Counts are read through `series` and its root, never stored**, so
+  merged; for a manga that is a book in a group, the group (`seriesHolding`),
+  and an earlier import's keys are its series' own and its books' (the same
+  library). A GROUP takes the singleton's row with it, as a delete does, so
+  the import before a GROUP no longer names those books; the next IMPORT
+  does. **Counts are read through `series` and its root, never stored**, so
   they follow reveal (a hidden series is counted apart, above, with reveal
   off) and a series deleted since stops counting. A series deleted takes its
   row with it; a job forgotten leaves the import unlinked.

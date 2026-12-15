@@ -15,6 +15,8 @@ const { ensureRoot, writeSeries } = await import('$lib/server/import/write');
 const { forgetSourceUse } = await import('$lib/server/library-sources');
 const { setSetting } = await import('$lib/server/settings');
 const manage = await import('$lib/server/engine/manage');
+const { groupIntoSeries } = await import('$lib/server/books');
+const { enqueue } = await import('$lib/server/engine/queue');
 
 // EXTENSIONS on the engine (doc/BROWSE.md).
 
@@ -23,12 +25,18 @@ afterAll(() => rmSync(store, { recursive: true, force: true }));
 const db = getDb();
 const now = 1_800_000_000_000;
 const root = ensureRoot(db, 'Mihon', '/nowhere/Mihon', false);
-const series = (sourceId: string, url: string, hidden = false, followed = false): number => {
+const series = (
+	sourceId: string,
+	url: string,
+	hidden = false,
+	followed = false,
+	kind: PlannedSeries['kind'] = 'manga'
+): number => {
 	const p: PlannedSeries = {
 		originKey: `mihon:${sourceId}:${url}`,
 		source: 'mihon',
 		title: url,
-		kind: 'manga',
+		kind,
 		rating: 0,
 		favourite: false,
 		hidden,
@@ -277,6 +285,40 @@ describe('the available list (doc/BROWSE.md, "Filters")', () => {
 });
 
 describe('removing an extension', () => {
+	it('reaches a group’s books by their own keys: counted once per source, and only its own queued book taken out', () => {
+		ext('m.grouped', 'Grouped Source');
+		src('70', 'm.grouped', 'Grouped Source');
+		// One-offs from two packages' sources, grouped by GROUP: the group has no key of its own.
+		const [a, b, c] = [
+			series('70', '/g/a', false, false, 'doujin'),
+			series('10', '/g/b', false, false, 'doujin'),
+			series('70', '/g/c', false, false, 'doujin')
+		];
+		const { seriesId, entryIds } = groupIntoSeries({ seriesIds: [a, b, c], name: 'Grouped' });
+		try {
+			expect(db.prepare(`SELECT origin_key FROM series WHERE id = ?`).get(seriesId)).toEqual({
+				origin_key: null
+			});
+			// A's book from this package and B's from another, queued by the queue's own door.
+			expect(enqueue([entryIds[0], entryIds[1]], now)).toBe(2);
+			expect(manage.removal('m.grouped', false)).toMatchObject({
+				series: 1,
+				queued: 1,
+				followed: 0
+			});
+			// The other package counts the same group once too, and its own book.
+			expect(manage.removal('a.current', false)).toMatchObject({ queued: 1 });
+			manage.removeExtension('m.grouped');
+			const left = db.prepare(`SELECT entry_id FROM download_queue WHERE entry_id IN (?, ?)`);
+			expect(left.all(entryIds[0], entryIds[1])).toEqual([{ entry_id: entryIds[1] }]);
+		} finally {
+			db.prepare(`DELETE FROM series WHERE id = ?`).run(seriesId);
+			db.prepare(`DELETE FROM engine_extensions WHERE pkg = 'm.grouped'`).run();
+			db.prepare(`DELETE FROM engine_sources WHERE pkg = 'm.grouped'`).run();
+			forgetSourceUse();
+		}
+	});
+
 	it('says what stays and what stops, counting only what may be seen', () => {
 		expect(manage.removal('b.update', false)).toEqual({
 			name: 'Updatable',

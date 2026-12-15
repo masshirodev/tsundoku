@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3';
 import { getDb } from '../db.ts';
 import { IN_LIBRARY_SQL, VISIBLE_SQL } from '../visibility.ts';
 import { parseKey } from '../../library/downloads.ts';
+import { entryOriginSql } from '../season-facts.ts';
 import type { Kind, Listing } from './repo-index.ts';
 import { load as engineLoad } from './client.ts';
 import {
@@ -280,22 +281,58 @@ const sourcesOf = (pkg: string, db: Database.Database) =>
 		(r) => r.id
 	);
 
-/** The library's series from [pkg]'s sources: the ids, hidden ones only with reveal. */
+/**
+ * The library's series from [pkg]'s sources, hidden ones only with reveal:
+ * each once per source it has there, as `sourceUse` counts them. A series is
+ * from a source by its own key or by a book's (`entry_origins`): a group of
+ * one-offs has no key of its own, and its books may come from several.
+ */
 function seriesFrom(
 	pkg: string,
 	reveal: boolean,
 	db: Database.Database
-): { id: number; followed: boolean }[] {
+): { id: number; source: string; followed: boolean }[] {
 	const ids = new Set(sourcesOf(pkg, db));
 	const rows = db
 		.prepare(
 			`SELECT s.id, s.origin_key AS k, s.followed_at IS NOT NULL AS followed, NOT ${VISIBLE_SQL} AS hidden
-			FROM series s JOIN roots r ON r.id = s.root_id WHERE ${IN_LIBRARY_SQL} AND s.origin_key LIKE 'mihon:%'`
+			FROM series s JOIN roots r ON r.id = s.root_id WHERE ${IN_LIBRARY_SQL} AND s.origin_key LIKE 'mihon:%'
+			UNION ALL
+			SELECT s.id, eo.origin_key, s.followed_at IS NOT NULL, NOT ${VISIBLE_SQL}
+			FROM entry_origins eo JOIN entries e ON e.id = eo.entry_id
+			JOIN series s ON s.id = e.series_id JOIN roots r ON r.id = s.root_id
+			WHERE ${IN_LIBRARY_SQL} AND eo.origin_key LIKE 'mihon:%'`
 		)
 		.all() as { id: number; k: string; followed: number; hidden: number }[];
+	const seen = new Set<string>();
+	const out: { id: number; source: string; followed: boolean }[] = [];
+	for (const r of rows) {
+		const source = parseKey(r.k)?.sourceId ?? '';
+		const pair = `${r.id}\u0000${source}`;
+		if (!ids.has(source) || (!reveal && r.hidden) || seen.has(pair)) continue;
+		seen.add(pair);
+		out.push({ id: r.id, source, followed: r.followed === 1 });
+	}
+	return out;
+}
+
+/**
+ * The queued chapters [pkg]'s sources would download, by each entry's own
+ * key (`entryOriginSql`): a group's other books, queued at another source,
+ * are not this package's. Hidden series' only with reveal.
+ */
+function queuedFrom(pkg: string, reveal: boolean, db: Database.Database): number[] {
+	const ids = new Set(sourcesOf(pkg, db));
+	const rows = db
+		.prepare(
+			`SELECT q.entry_id AS entry, ${entryOriginSql('e', 's')} AS k, NOT ${VISIBLE_SQL} AS hidden
+			FROM download_queue q JOIN entries e ON e.id = q.entry_id
+			JOIN series s ON s.id = e.series_id JOIN roots r ON r.id = s.root_id`
+		)
+		.all() as { entry: number; k: string | null; hidden: number }[];
 	return rows
 		.filter((r) => ids.has(parseKey(r.k)?.sourceId ?? '') && (reveal || !r.hidden))
-		.map((r) => ({ id: r.id, followed: r.followed === 1 }));
+		.map((r) => r.entry);
 }
 
 /**
@@ -312,23 +349,14 @@ export function removal(
 	const e = installed(db).find((x) => x.pkg === pkg);
 	if (!e) return null;
 	const series = seriesFrom(pkg, reveal, db);
-	const ids = series.map((s) => s.id);
-	const queued = ids.length
-		? (
-				db
-					.prepare(
-						`SELECT COUNT(*) AS n FROM download_queue WHERE series_id IN (${ids.map(() => '?').join(',')})`
-					)
-					.get(...ids) as { n: number }
-			).n
-		: 0;
 	return {
 		name: e.name,
 		version: e.versionName,
 		sources: e.sources.length,
 		series: series.length,
-		queued,
-		followed: series.filter((s) => s.followed).length
+		queued: queuedFrom(pkg, reveal, db).length,
+		// A followed series is followed once, whichever of its sources this is.
+		followed: new Set(series.filter((s) => s.followed).map((s) => s.id)).size
 	};
 }
 
@@ -338,12 +366,13 @@ export function removal(
  * the follow (which waits for a reinstall), and the source's settings.
  */
 export function removeExtension(pkg: string, db: Database.Database = getDb()): void {
-	const ids = seriesFrom(pkg, true, db).map((s) => s.id);
 	db.transaction(() => {
-		if (ids.length)
+		const entries = queuedFrom(pkg, true, db);
+		if (entries.length)
 			db.prepare(
-				`DELETE FROM download_queue WHERE state != 'downloading' AND series_id IN (${ids.map(() => '?').join(',')})`
-			).run(...ids);
+				`DELETE FROM download_queue WHERE state != 'downloading'
+				AND entry_id IN (SELECT value FROM json_each(?))`
+			).run(JSON.stringify(entries));
 		remove(pkg, db);
 	})();
 }
