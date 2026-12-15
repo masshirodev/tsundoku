@@ -494,6 +494,33 @@ test('a press sent by another tab: this tab draws it kept without a reload', asy
 	}
 });
 
+test('/highlights open in another tab: a page kept offline appears there when it is sent, with no reload', async ({
+	page,
+	context
+}) => {
+	const entry = firstEntry('Chainsaw Man');
+	expect(keptPages(entry)).not.toContain(18);
+	await page.goto('/highlights');
+	// Hydrated, and so listening, before anything is pressed.
+	await page.waitForLoadState('networkidle');
+	const reader = await context.newPage();
+	try {
+		await readAt(reader, entry, 19);
+		await keepOffline(reader, context);
+		await context.setOffline(false);
+		await expect.poll(() => keptPages(entry), { timeout: 20_000 }).toContain(18);
+		const [{ id }] = sql<{ id: number }>(
+			`SELECT id FROM highlights WHERE entry_id = ? AND page = 18 AND deleted_at IS NULL`,
+			entry
+		);
+		// The list was drawn before it was kept, and nothing has reloaded it.
+		await expect(page.locator(`[data-highlight="${id}"]`)).toBeVisible({ timeout: 10_000 });
+	} finally {
+		await context.setOffline(false);
+		await reader.close();
+	}
+});
+
 test('a connection back that still cannot reach it: the item goes when it can', async ({
 	page,
 	context

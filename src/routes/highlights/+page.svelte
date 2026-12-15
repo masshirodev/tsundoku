@@ -37,6 +37,9 @@
 	import { lockPage } from '$lib/scroll-lock';
 	import type { PageProps } from './$types';
 	import SaveClipSheet from './SaveClipSheet.svelte';
+	import { onMount } from 'svelte';
+	import { onQueueChange } from '$lib/cache/pending-highlights';
+	import { refreshUnlessLeaving } from '$lib/refresh';
 
 	/**
 	 * HIGHLIGHTS (doc/HIGHLIGHTS.md). A list on the left, by day; the open
@@ -189,6 +192,16 @@
 	const backHref = $derived(
 		f.series !== null ? resolve('/series/[id]', { id: String(f.series) }) : resolve('/')
 	);
+	// A highlight kept offline goes from any screen, this one included, and from
+	// any tab of the app: one the workstation takes while this list is open is
+	// in it only once the list is read again. Not while leaving: a refresh would
+	// take over the navigation off this screen.
+	onMount(() =>
+		onQueueChange(({ sent }) => {
+			if (sent.length) void refreshUnlessLeaving();
+		})
+	);
+
 	/**
 	 * A clip still being cut (Anime A6): the job goes on after the player is left,
 	 * and this page says KEEPING until it is made. Filtered by the workstation, so

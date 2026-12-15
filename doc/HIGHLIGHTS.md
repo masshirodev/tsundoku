@@ -186,7 +186,9 @@ and when the device says it's online but the POST comes back with no answer
 (`ANSWER_MS`, [`OFFLINE.md`](OFFLINE.md), "Writes that wait"). It goes with no further press, from
 any screen: when the app is next opened, when the connection comes back, every
 15 seconds while anything waits, and on return to the app, and appears in
-`/highlights` the next time that screen loads. Two presses are one, and a
+`/highlights` as soon as it is sent: an open `/highlights` reads its list
+again when a send lands, from this tab or another (`onQueueChange`, through
+`refreshUnlessLeaving`, so not while a navigation is leaving it). Two presses are one, and a
 resend (a tab that died between the POST and the removal, the same page kept on
 a second device) is the same one highlight, by the one-per-page rule below. A
 page refused on arrival (its entry gone, its series hidden since, a source that
