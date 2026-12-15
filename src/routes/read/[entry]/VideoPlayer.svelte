@@ -1178,9 +1178,11 @@
 	}
 
 	/**
-	 * Onto server [n] at the same second. [index] is the quality NEVER LOWER's
-	 * rule chose there (`keepTo`); without one, the height playing now, else
-	 * the server's first, as a failover always took.
+	 * Onto server [n] at the same second, at quality [index] there. NEVER
+	 * LOWER's moves pass the index its rule chose (`keepTo`), and a choice by
+	 * hand passes `handIndex`'s (`chooseServer`). Only the setting-off failover
+	 * (`fail`) passes none, and takes the height playing now, else the
+	 * server's first, as a failover always took.
 	 */
 	function switchServer(n: number, at = position(), index?: number) {
 		const s = streams?.servers.find((x) => x.n === n);
@@ -1206,9 +1208,22 @@
 		if (phase === 'noServer') phase = 'playing';
 	}
 
+	/**
+	 * The quality a server picked by hand plays at: the height playing now if
+	 * it has it, so a height chosen in the sheet stays chosen, else the one
+	 * this device starts it on. Its top would play above a phone's cap.
+	 */
+	function handIndex(s: Server): number {
+		const height = quality?.height ?? null;
+		const same = quality ? s.qualities.findIndex((q) => q.height === height) : -1;
+		return same >= 0 ? same : startIndex(s);
+	}
+
 	function chooseServer(n: number, index?: number) {
+		const s = streams?.servers.find((x) => x.n === n);
+		if (!s) return;
 		byHand();
-		switchServer(n, position(), index);
+		switchServer(n, position(), index ?? handIndex(s));
 	}
 
 	/**
@@ -5196,6 +5211,13 @@
 			position: sticky;
 			bottom: 0;
 			background: var(--surface-page);
+		}
+		/* BUFFERING held upright sits in the band, over the picture that is
+		   waiting: centred on the whole player it fell under the controls
+		   beneath the band, which hid it and took its SERVER n NOW → press. */
+		.player:not(.filled) .buffer {
+			z-index: 1;
+			top: calc(56px + 100vw * 9 / 32);
 		}
 		/* A layer of its own over the picture, letting taps through to it. */
 		.player:not(.filled) .portrait {

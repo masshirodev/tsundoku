@@ -933,7 +933,14 @@ WORKSTATION`. **In incognito** the look applies and a change lasts until
   the bar hidden, ↑ goes straight to CHOOSE while the notice is up; with it
   shown, ↑ past the seek bar does. Off a TV, Tab does.
   Held upright it is taller than the picture, so it is drawn under the seek
-  bar, over the controls there. After the last, the list is asked for afresh once (a stream that
+  bar, over the controls there; BUFFERING is shorter, and held upright sits
+  over the waiting picture, above the controls, so its SERVER n NOW → can be
+  pressed. **A server chosen by hand** (BUFFERING's SERVER n NOW →, the
+  sheet's SERVER row) plays at the height playing now if it has it, else at
+  the quality this device starts it on (`capIndex`): a phone at 720 pressing
+  a server of 1080 and 480 plays 480, never its 1080. Only the setting-off
+  move by itself takes a server's first quality when the height is missing.
+  After the last, the list is asked for afresh once (a stream that
   stopped may have gone stale), then NO SERVER ANSWERED with TRY AGAIN. **With no
   server left to move to, a stall first drops one quality on the same
   server** (`stallStep`), at the same second, for this episode only, saying

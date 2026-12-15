@@ -986,6 +986,46 @@ test.describe('on a phone', () => {
 		expect((await srcs()).filter((x) => /#1080$/.test(x))).toEqual([]);
 	});
 
+	test('a server chosen by hand in the BUFFERING panel plays at the phone’s cap, not at its top', async ({
+		page
+	}) => {
+		test.setTimeout(120_000);
+		// Server 2 has no 720: by hand it starts where this phone starts it
+		// (480 under the 720 cap), never at its first quality, 1080.
+		await answerServers(page, [{ heights: [720], stall: true }, { heights: [1080, 480] }]);
+		const srcs = await attaches(page);
+		await settingsNeverLower(page, true);
+		await openPlaying(page);
+		expect((await srcs()).at(-1)).toMatch(/s=1&.*#720$/);
+		const now = page.locator('.panel.buffer').getByRole('button', { name: 'SERVER 2 NOW →' });
+		await expect(now).toBeVisible({ timeout: STALL_MS });
+		await now.tap();
+		await expect
+			.poll(() => page.locator('video').evaluate((v: HTMLVideoElement) => v.currentSrc))
+			.toMatch(/s=2&.*#480$/);
+		expect((await srcs()).filter((x) => /#1080$/.test(x))).toEqual([]);
+	});
+
+	test('a server chosen by hand in the sheet plays at the phone’s cap, not at its top', async ({
+		page
+	}) => {
+		await answerServers(page, [{ heights: [720] }, { heights: [1080, 480] }]);
+		const srcs = await attaches(page);
+		await openPlaying(page);
+		expect((await srcs()).at(-1)).toMatch(/s=1&.*#720$/);
+		await page.locator('.pcells .small').click();
+		const sheet = page.getByRole('dialog', { name: 'Playback settings' });
+		await expect(sheet).toBeVisible();
+		await sheet
+			.locator('.srow2', { hasText: 'SERVER' })
+			.locator('.li', { hasText: 'SERVER 2' })
+			.click();
+		await expect
+			.poll(() => page.locator('video').evaluate((v: HTMLVideoElement) => v.currentSrc))
+			.toMatch(/s=2&.*#480$/);
+		expect((await srcs()).filter((x) => /#1080$/.test(x))).toEqual([]);
+	});
+
 	test("a fresh re-attach keeps the phone's 720 though the server tops out at 1080", async ({
 		page
 	}) => {
