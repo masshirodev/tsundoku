@@ -1151,6 +1151,7 @@ export function keepClip(ask: KeepClip, reveal: boolean, db: Database.Database =
 	if (!snap) throw new ClipError('no such episode', 'not_found');
 	const now = Date.now();
 	forgetOld(now);
+	// The page mirrors this to drop its own copy of a replaced failure (clip-marks.svelte.ts).
 	const sameRange = (j: Job) =>
 		j.entryId === ask.entryId &&
 		Math.abs(j.from - range.from) < 0.05 &&

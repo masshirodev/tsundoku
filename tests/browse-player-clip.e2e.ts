@@ -480,6 +480,8 @@ test('a plain KEEP again after a real failure, no retry, ends on the new clip, a
 	failingCuts(true);
 	await page.keyboard.press('Enter');
 	await expect(band(page)).toContainText("THE CLIP WASN'T MADE", { timeout: 60_000 });
+	// The failure's dashed box is on the scrubber before the KEEP.
+	await expect(page.locator('.scrubrow .track .kr.dash')).toHaveCount(1);
 	failingCuts(false);
 	await recordBand(page);
 	const posts = countPosts(page);
@@ -489,6 +491,10 @@ test('a plain KEEP again after a real failure, no retry, ends on the new clip, a
 	await page.waitForTimeout(2300);
 	await expect(band(page)).toContainText('CLIP KEPT · 0:02');
 	expect(rows(entry)).toHaveLength(1);
+	// The made clip's solid box, and no dashed one under it: the workstation
+	// dropped the failure on the ask, and so does the page.
+	await expect(page.locator('.scrubrow .track .kr:not(.dash)')).toHaveCount(1);
+	await expect(page.locator('.scrubrow .track .kr.dash')).toHaveCount(0);
 
 	// Within the lane's ten minutes, a new page asks the server what this range
 	// came to: the clip, its box, and no failure over it.

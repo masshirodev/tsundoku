@@ -723,7 +723,10 @@ made is lost to a restart without a word: the owner marks it again.
   range, TRY AGAIN or a plain KEEP, **replaces** that range's failed job on
   the workstation (a failure of another range stays), so a poll, a reload or
   a second device can't read the old failure as the newest word on that range;
-  the player also won't take back an id it has let go of, for a poll already in
+  the page that asked lets go of its own copy too once the workstation has
+  answered (the same range read as the workstation reads it, `clipAsk` within
+  0.05 s), so the failure's dashed box does not stay under the made clip's. The
+  player also won't take back an id it has let go of, for a poll already in
   flight.
 - **A KEEP that got no answer, or a refusal**, is drawn over whatever job the band
   holds. No answer (or a 5xx) is THE WORKSTATION ISN'T ANSWERING with a TRY AGAIN
