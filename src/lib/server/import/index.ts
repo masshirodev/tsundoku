@@ -500,6 +500,21 @@ function afterImport(running: Promise<ImportSummary>): void {
  * one hidden Hentoid shelf, and a grouped book found on either.
  */
 /** Whether SQL's rule reads this series as hidden: its own flag, or its root's. */
+/** A Work's parts as the log keeps them (`KeptDrop.parts`): each by id and `added_at`. */
+function partsOf(
+	db: Database.Database,
+	workId: number,
+	workAt: number
+): { seriesId: number; seriesAt: number }[] {
+	return db
+		.prepare(
+			`SELECT s.id AS seriesId, s.added_at AS seriesAt FROM work_series ws
+			JOIN works w ON w.id = ws.work_id JOIN series s ON s.id = ws.series_id
+			WHERE w.id = ? AND w.created_at = ? ORDER BY ws.position, s.id`
+		)
+		.all(workId, workAt) as { seriesId: number; seriesAt: number }[];
+}
+
 function hiddenNow(db: Database.Database, id: number): boolean {
 	const row = db
 		.prepare(
@@ -661,7 +676,11 @@ async function run(
 				out.filesAttached += r.filesAttached;
 				for (const d of r.dropped ?? []) {
 					out.dropped.push(d);
-					dropping.push({ ...d, hiddenAtFold: hiddenNow(db, d.seriesId) });
+					dropping.push({
+						...d,
+						hiddenAtFold: hiddenNow(db, d.seriesId),
+						parts: d.ended ? [] : partsOf(db, d.workId, d.workAt)
+					});
 					console.log(`[import] ${droppedLine(d)}`);
 				}
 				// The band counts arrivals ("N SERIES SO FAR") and is shown while

@@ -373,9 +373,10 @@ series with one dropped Work counts 2; the opened section says which is
 which. It sits at the end of a log entry and under the result page's WHAT
 CAME IN. The titles appear only
 with reveal on, where the section is absent and the lines are in their places;
-with nothing hidden in the job it is absent too. A line about a survivor and a
-Work that are both gone, with no record, can't be said to be hidden and is
-neither drawn nor counted.
+with nothing hidden in the job it is absent too. A dropped Work's line with
+no record of its fold is counted (nothing proves it shown); one about a
+survivor and a Work that are both gone, whose record says the survivor was
+shown, can't be said to be hidden and is neither drawn nor counted.
 
 The series-so-far band on the library leaves hidden series out
 (`seriesFound`, `import/index.ts`), since that band is on a screen anyone can
@@ -420,13 +421,25 @@ these hold.
   shown.
 
 A Work that ended, or whose id another Work now holds, can't be asked, so the
-job's own record answers: each line keeps `hiddenAtFold`, whether the survivor
-was hidden the moment the fold finished (a fold hides the survivor when the
-part folded in was hidden), and a line that was hidden then stays off the list
-however the survivor is shown today. So unhiding the survivor alone never
-prints the name of a Work whose other part is still hidden. A line with no
-such record keeps the survivor's rule alone, since nothing kept can say more.
-With reveal on, every line is drawn. A run that throws part-way still records
+job's own record answers, and fails safe: the line is drawn only when the
+record shows it was shown. Each line keeps `hiddenAtFold`, whether the
+survivor was hidden the moment the fold finished (a fold hides the survivor
+when the part folded in was hidden), and a line hidden then stays off the
+list however the survivor is shown today, so unhiding the survivor alone
+never prints the name of a Work whose other part is still hidden. Each also
+keeps `parts`, the parts the Work still had after the fold (id and
+`added_at`; none when the fold itself ended it): a Work of three or more that
+was shown at its fold, hidden whole with HIDE ALL later and ended after that
+is still hidden in its parts (a Work is hidden whole, never in part), so its
+line is drawn only while every one of them is visible now, and a part
+deleted since cannot say, so it keeps the line off. **A line with no record
+is left out and counted**: jobs from before `hiddenAtFold` was kept, whose
+public Works' lines are then counted with the hidden ones. That is the side
+the owner's rule ("no hidden title or Work name on the page with reveal off")
+says to err on. The record speaks only for the fold and for those parts: a
+Work hidden after its fold whose parts were then deleted or given to
+another Work is past what anything kept can tell. With reveal on, every line
+is drawn. A run that throws part-way still records
 the folds it made (each series is its own transaction); a job a dead process
 left lists none.
 
@@ -454,8 +467,8 @@ A scan stays a `scan_jobs` row alone; the log reads both. Migration 71 adds
 `scan_jobs.dropped` (JSON, `'[]'` by default): the Works its folds dropped,
 written as the job finishes (`finishJob`). A job stored before that migration
 has `'[]'`, which is right: nothing recorded its folds, and they cannot be read
-back from anything kept. `hiddenAtFold` is one more field in that JSON, so it
-needed no migration.
+back from anything kept. `hiddenAtFold` and `parts` are fields in that JSON,
+so they needed no migration.
 
 ## Limits
 

@@ -1619,8 +1619,12 @@ describe('a fold keeps a Work hidden or shown whole', () => {
 			w.hideWork(secret.id, false);
 			w.ungroup(secret.id);
 		}
-		// A Work that ended adds no condition: a visible survivor's line is drawn, reveal off.
-		expect(droppedOf(stored(true), false)).toEqual([
+		// A Work that ended can't be asked, and this line has no record of its
+		// fold: nothing says it was shown, so it is left out, reveal off.
+		expect(droppedOf(stored(true), false)).toEqual([]);
+		// With the record that the survivor was shown at the fold, it is drawn.
+		const recorded = JSON.stringify([{ ...JSON.parse(stored(true))[0], hiddenAtFold: false }]);
+		expect(droppedOf(recorded, false)).toEqual([
 			{ line: `${line} · THE WORK ENDED`, workId: null }
 		]);
 	});
@@ -1628,9 +1632,12 @@ describe('a fold keeps a Work hidden or shown whole', () => {
 	it('keeps on the job’s row whether the survivor was hidden at its fold', () => {
 		const kept = JSON.parse(
 			one<{ dropped: string }>(`SELECT dropped FROM scan_jobs WHERE id = ?`, folding!.jobId).dropped
-		) as { work: string; hiddenAtFold?: boolean }[];
+		) as { work: string; hiddenAtFold?: boolean; parts?: unknown[] }[];
 		// Reached through the importer itself: the scan that folded the pairs.
-		expect(kept).toEqual([expect.objectContaining({ work: 'Hidden Work', hiddenAtFold: true })]);
+		// The fold ended the Work, so it kept no parts to read later.
+		expect(kept).toEqual([
+			expect.objectContaining({ work: 'Hidden Work', hiddenAtFold: true, parts: [] })
+		]);
 	});
 
 	describe('with reveal off, what belongs to hidden series is counted and never named', () => {
@@ -1854,14 +1861,36 @@ describe('a fold keeps a Work hidden or shown whole', () => {
 				} finally {
 					db().prepare(`UPDATE series SET hidden = 0 WHERE id = ?`).run(free[2].id);
 				}
-				// A survivor gone and a Work gone, with no record: nothing can say. Neither.
+				// A survivor gone and a Work gone, with no record: no proof it was
+				// shown, so it is counted as hidden.
 				const lost = line({ seriesAt: 1 });
 				expect(shape(lost)).toEqual([]);
-				expect(await counted(lost)).toBeUndefined();
+				expect(await counted(lost)).toBe(1);
+				// Both gone, with the record that it was shown: nothing says it
+				// belongs to something hidden. Neither drawn nor counted.
+				const shownThen = line({ seriesAt: 1, hiddenAtFold: false });
+				expect(shape(shownThen)).toEqual([]);
+				expect(await counted(shownThen)).toBeUndefined();
 				// The same with the record: it was hidden, so it is counted.
 				expect(await counted(line({ seriesAt: 1, hiddenAtFold: true }))).toBe(1);
-				// Ended, with no record: nothing recorded it, so as it was.
-				expect(shape(line({}))).toHaveLength(1);
+				// Ended, with no record: nothing says it was shown, so it is left out, and counted.
+				expect(shape(line({}))).toEqual([]);
+				expect(await counted(line({}))).toBe(1);
+				// Ended, shown at its fold, and every part the Work kept then shown now: drawn.
+				const parts = [{ seriesId: free[0].id, seriesAt: free[0].added_at }];
+				expect(shape(line({ hiddenAtFold: false, parts }))).toHaveLength(1);
+				// One of those parts hidden since (a HIDE ALL before the Work ended): left out, counted.
+				db().prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(free[0].id);
+				try {
+					expect(shape(line({ hiddenAtFold: false, parts }))).toEqual([]);
+					expect(await counted(line({ hiddenAtFold: false, parts }))).toBe(1);
+				} finally {
+					db().prepare(`UPDATE series SET hidden = 0 WHERE id = ?`).run(free[0].id);
+				}
+				// A part deleted since cannot say: left out.
+				expect(
+					shape(line({ hiddenAtFold: false, parts: [{ seriesId: free[0].id, seriesAt: 1 }] }))
+				).toEqual([]);
 				// Ended and hidden at its fold: off the list, whoever is shown today.
 				expect(shape(line({ hiddenAtFold: true }))).toEqual([]);
 				expect(await counted(line({ hiddenAtFold: true }))).toBe(1);

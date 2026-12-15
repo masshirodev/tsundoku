@@ -109,13 +109,21 @@ export function sourcesLacking(
 export type DroppedEntry = { line: string; workId: number | null };
 
 /**
- * A drop as the job's row keeps it: fold.ts's record, and whether the survivor
- * was hidden the moment the fold finished (written by `runQueued`). A
- * fold hides the survivor when the part folded in was hidden, so this is the
- * one thing that remembers a Work was hidden once the Work has ended and its
- * parts are plain series. Absent on a job from before this was kept: nothing recorded it.
+ * A drop as the job's row keeps it: fold.ts's record, whether the survivor
+ * was hidden the moment the fold finished, and the parts the Work still had
+ * then (both written by `runQueued`). A fold hides the survivor when the part
+ * folded in was hidden, so `hiddenAtFold` remembers a Work hidden at the fold
+ * once the Work has ended and its parts are plain series. `parts` (each by id
+ * and `added_at`, as ids are reused) remembers what the Work was made of, so
+ * a Work hidden whole after the fold and ended after that is still known as
+ * hidden while any of them is (a Work is hidden whole, never in part); empty
+ * for a Work the fold itself ended. Each is absent on a job from before it
+ * was kept: nothing recorded it.
  */
-export type KeptDrop = Dropped & { hiddenAtFold?: boolean };
+export type KeptDrop = Dropped & {
+	hiddenAtFold?: boolean;
+	parts?: { seriesId: number; seriesAt: number }[];
+};
 
 /**
  * What a job's folds dropped, as the viewer may see it, and how many lines
@@ -130,15 +138,21 @@ export type KeptDrop = Dropped & { hiddenAtFold?: boolean };
  * after its fold: the line prints that Work's name, and a Work that kept
  * three or more parts can be HIDE ALL'd later while the survivor stays
  * shown. A Work that ended, or whose id another Work now holds, can't be
- * asked, so the fold's own record answers: a survivor hidden at the fold
- * keeps the line off the list however it is shown today (unhiding the
+ * asked, so the fold's own record answers, and fails safe: the line is drawn
+ * only when the record says the survivor was shown at the fold (unhiding the
  * survivor alone must not bring back the name of a Work whose other part is
- * still hidden). The link is to the Work by the same id and `created_at`, so
- * a Work that ended is never linked through the id a new Work took.
+ * still hidden; a job from before the record has none, and its line is left
+ * out), and, where the record keeps the parts the Work had then, when every
+ * one of them is visible now (one deleted since cannot say, and keeps it
+ * out). The record speaks only for the fold and for those parts: a Work
+ * hidden after its fold, whose parts were then deleted or given away, is
+ * past what anything kept can tell. The link is to the Work by the same id
+ * and `created_at`, so a Work that ended is never linked through the id a
+ * new Work took.
  *
- * A line left out is counted when it can be said to belong to something
- * hidden. One whose survivor is gone, about a Work that is gone, with no
- * record of either, can't be: it is neither drawn nor counted, as before.
+ * A line left out is counted as hidden unless nothing can say it belongs to
+ * something hidden: a survivor and a Work both gone, with the record saying
+ * the survivor was shown, is neither drawn nor counted.
  */
 function readDropped(
 	json: string,
@@ -163,6 +177,12 @@ function readDropped(
 			WHERE ws.work_id = w.id AND ${visibleWhere(false)}))`
 	);
 	const alive = db.prepare(`SELECT 1 FROM works WHERE id = ? AND created_at = ?`);
+	const shownNow = db.prepare(
+		`SELECT 1 FROM series s JOIN roots r ON r.id = s.root_id
+		WHERE s.id = ? AND s.added_at = ? AND ${visibleWhere(false)}`
+	);
+	const partsShown = (d: KeptDrop) =>
+		(d.parts ?? []).every((p) => !!shownNow.get(p.seriesId, p.seriesAt));
 	const shown: DroppedEntry[] = [];
 	let hidden = 0;
 	for (const d of (list as Partial<KeptDrop>[]).filter(
@@ -173,12 +193,15 @@ function readDropped(
 		const gone = d.ended || !alive.get(...owner);
 		const shownWork = !gone && !!work.get(...owner, 0);
 		const visible = !!seen.get(...series);
-		if (reveal || (visible && (gone ? !d.hiddenAtFold : shownWork)))
+		// The fold's record, for a Work that can't be asked: shown then, and
+		// every part it kept shown now. No record is no proof.
+		const recordShown = d.hiddenAtFold === false && (!gone || partsShown(d));
+		if (reveal || (visible && (gone ? recordShown : shownWork)))
 			shown.push({
 				line: droppedLine(d),
 				workId: !d.ended && work.get(...owner, reveal ? 1 : 0) ? d.workId : null
 			});
-		else if (d.hiddenAtFold || (!visible && here.get(...series)) || (!gone && !shownWork))
+		else if (!recordShown || (!visible && here.get(...series)) || (!gone && !shownWork))
 			hidden += 1;
 	}
 	return { shown, hidden };
