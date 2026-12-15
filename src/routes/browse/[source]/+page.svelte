@@ -152,13 +152,6 @@
 	 * nothing is kept or the answer has arrived.
 	 */
 	let held = $state<{ count: number; more: boolean } | null>(null);
-	/**
-	 * How many answers the load has drawn on this screen. A kept place draws its
-	 * outline at once, and a load that has already answered for this list wins
-	 * over it: the answer the server sent for this visit is never covered by
-	 * anything kept.
-	 */
-	let answered = 0;
 	let asking = $state(false);
 	/**
 	 * A re-read of the list on screen that failed: a band's ✕, MORE ↓ or a
@@ -173,7 +166,6 @@
 			shown = { key, ...s };
 			failedAgain = null;
 		}
-		answered += 1;
 		asking = false;
 		held = null;
 	};
@@ -262,11 +254,18 @@
 	 * it lands, and the scroll is set again as it does so. A load that has
 	 * already answered for this list wins — a fast server on a popstate — and
 	 * then only the place comes back.
+	 *
+	 * "For this list" is the key, not whether anything is drawn: a back inside
+	 * one instance (the catalog → a tag or search list of the same source →
+	 * back) comes here with the other list still in `shown`, or with it already
+	 * cleared by the load's effect, in whichever order SvelteKit and Svelte run
+	 * them. Either way the list on screen is not this one, so the outline holds
+	 * the place; and the scroll is settled only once this list is drawn.
 	 */
 	async function keepPlace(v: Kept) {
-		if (answered === 0 && !shown) held = { count: v.count, more: v.more };
+		if (!shown || shown.key !== v.key) held = { count: v.count, more: v.more };
 		await tick();
-		settleScroll(v.y, () => shown !== null);
+		settleScroll(v.y, () => shown?.key === v.key);
 	}
 
 	/**

@@ -648,6 +648,59 @@ test('a way back’s outline is as tall as the list it stands for, MORE row incl
 	await expect.poll(() => gridCount(page), { timeout: 30_000 }).toBeGreaterThan(0);
 });
 
+test('back from another list of the same source, answering slowly: the place is held on the kept list’s outline', async ({
+	page
+}) => {
+	test.setTimeout(120_000);
+	await page.request.get(`${world.base}/browse/${MANGA.id}/settings`);
+	await page.goto(`${world.base}/browse/${MANGA.id}?q=same&pages=2`);
+	await expect(page.locator('.grid a.tile').first()).toContainText('Found 1-0');
+	await settleList(page, PER, 0);
+	await scrollInto(page, 900);
+	// The end may come near at this place and ask for one more page: let it.
+	const pages = await settleList(page, PER, 0);
+	const before = await place(page);
+	expect(before.top, 'a result is at the top').toMatch(/^Found \d+-\d+$/);
+	const kept = await gridCount(page);
+	await page.evaluate(() => ((window as unknown as { __same: boolean }).__same = true));
+
+	// Another list of the same source, from the sticky bar's own search at this
+	// place: the same component instance, so the way back is a popstate inside it.
+	const box = page.getByRole('searchbox', { name: `Search ${MANGA.name}` });
+	await box.fill('other');
+	await box.press('Enter');
+	await page.waitForURL(/q=other/);
+	await expect(page.locator('.grid a.tile').first()).toContainText('Found 1-0');
+	// Forgotten answers, asked slowly: this list's answer is out for seconds.
+	await forgetKept(page);
+	world.reset();
+	world.slow(4000);
+	await page.goBack();
+	await page.waitForURL(/q=same/);
+	expect(
+		await page.evaluate(() => (window as unknown as { __same?: boolean }).__same),
+		'the same document: a client step inside one route keeps its instance'
+	).toBe(true);
+	// Held: the kept list's outline, at the place, and no tile of either list.
+	await expect.poll(() => outlineCells(page), { timeout: 10_000 }).toBe(kept);
+	await expect
+		.poll(() => page.evaluate(() => Math.round(scrollY)), { timeout: 10_000 })
+		.toBeGreaterThanOrEqual(before.y - 2);
+	expect(await gridCount(page), 'no tile is drawn before the answer').toBe(0);
+
+	// Then this visit's answer draws in that place: the same result at the top.
+	await expect
+		.poll(() => gridCount(page), { timeout: 30_000 })
+		.toBeGreaterThanOrEqual(drawnBy(pages, PER, 0));
+	const after = await place(page);
+	expect(after.top, 'the same result is at the top').toBe(before.top);
+	expect(Math.abs(after.y - before.y), 'the same scroll').toBeLessThanOrEqual(2);
+	expect(
+		pagesReasked(world.calls(), pages).length,
+		'the cold list was asked for again'
+	).toBeGreaterThan(0);
+});
+
 test('a series hidden after the list was left is never drawn on a popstate', async ({ page }) => {
 	test.setTimeout(180_000);
 	await page.goto(`${world.base}/browse/${MANGA.id}?q=hidden&pages=${FOUND_PAGES}`);

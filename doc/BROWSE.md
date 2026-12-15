@@ -263,6 +263,16 @@ either way, so nothing is fetched again. A kept answer is also never stale in
 any other way — a series added since the capture is not drawn with the old
 marks — because none of it is drawn.
 
+**A way back inside the page holds the place too.** The search in the
+sticky bar, a tab or FILTER opens another list of the same source in the same
+page, and back from it is a popstate that keeps the component: the list on
+screen is then the other one, or nothing once the load's effect has cleared it
+(measured: the effect runs first, then the snapshot's `restore`). So
+`keepPlace` asks whether the list drawn is **this** list, by its key, not
+whether anything has answered yet, and holds the place on the kept outline
+until this list's own answer lands; the scroll is settled only once it is this
+list that is drawn.
+
 A **reload** uses the URL's pages and the browser's own scroll, because a
 snapshot is restored only for a popstate, not while a document boots; a
 **forward visit** opens at the top. The key carries reveal and incognito, and a
@@ -1618,7 +1628,8 @@ are found by those words and a locator matches by substring.
   the browser's back at the 20-page cap (the scroll, the tile at the top, **0**
   page calls and **0** cover fetches for what was drawn), by the preview's
   ←, a step back, by a TV's BACK (`tests/tv-browse-focus.e2e.ts`), from a source that
-  answers slowly (its answers forgotten, so the return must ask: the place is
+  answers slowly, also back from another search of the same source inside the
+  same page (its answers forgotten, so the return must ask: the place is
   held on an outline of the kept list's size, and not one kept tile is drawn
   while the answer is on its way; the outline, cells and MORE row, is the drawn
   list's height to within 1 px for the same count — Chromium always has
