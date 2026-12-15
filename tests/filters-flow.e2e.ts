@@ -1,6 +1,7 @@
 import { type Page } from '@playwright/test';
 import { expect, test } from './helpers/hydrated';
 import { revealOn } from './helpers/reveal';
+import { GRID_PAGE } from '../src/lib/library/paging';
 
 /**
  * The FILTER panel and + NEW (doc/FILTERS.md), end to end on the seeded library.
@@ -280,20 +281,33 @@ test('a person’s page filters on the device, LANGUAGE included', async ({ page
 });
 
 test('READING narrows hidden series too: unread, then read', async ({ page }) => {
+	// Titles, not counts: other files add and remove hidden rows of their own in
+	// this database while this runs (privacy-flow's, search-bulk-flow's...), so
+	// a count read before UNREAD can be short of one read after it. A filter
+	// that narrows splits the shelf into two lists with no title in both, and
+	// every title in them is on ALL read before or after.
+	const titles = () => page.locator('.grid .tile .title').allTextContents();
 	await reveal(page);
 	await page.goto('/?shelf=all&sort=title&hidden=1');
-	const all = await page.locator('.grid .tile').count();
 	await page.waitForLoadState('networkidle');
+	const allBefore = await titles();
+	// The shelf fits on one page, so each list below is whole.
+	expect(allBefore.length).toBeGreaterThan(0);
+	expect(allBefore.length).toBeLessThan(GRID_PAGE);
+
 	await openFilters(page);
 	const reading = rowOf(page, 'READING');
 	await reading.getByRole('link', { name: 'UNREAD' }).click();
 	await expect(page).toHaveURL(/progress=unread/);
 	await expect(page.getByText('02 — ALL · UNREAD · HIDDEN')).toBeVisible();
-	const unread = await page.locator('.grid .tile').count();
+	const unread = await titles();
 	await reading.getByRole('link', { name: 'READ', exact: true }).click();
 	await expect(page).toHaveURL(/progress=read(&|$)/);
-	const begun = await page.locator('.grid .tile').count();
-	expect(unread + begun).toBeLessThanOrEqual(all);
+	const begun = await titles();
 	await reading.getByRole('link', { name: 'ANY' }).click();
 	await expect(page).not.toHaveURL(/progress=/);
+	const allAfter = await titles();
+	expect(unread.filter((t) => begun.includes(t))).toEqual([]);
+	const shelf = new Set([...allBefore, ...allAfter]);
+	expect([...unread, ...begun].filter((t) => !shelf.has(t))).toEqual([]);
 });
