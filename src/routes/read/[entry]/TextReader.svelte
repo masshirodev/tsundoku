@@ -1352,10 +1352,26 @@
 		const fresh = newer.filter((q) => !have.has(q.id) && !goneHere.has(q.id) && !joining.has(q.id));
 		if (fresh.length === 0) return;
 		const added = anchored(fresh, id);
+		// A press still out over exactly a row's words is that row: its POST's
+		// answer settles the temp into it (`settleQuote`), so the row is not drawn
+		// beside it, where a DELETE of the temp would leave the row's copy drawn.
+		const pressing = new Set(quotes.filter((q) => q.id < 0 && !q.waiting).map(spanOf));
+		const drawn = added.filter((r) => !pressing.has(spanOf(r)));
 		// A waiting quote over exactly a row's words is that row: the endpoint answers
-		// its POST with it (the `same` branch), so the row is what is drawn.
-		const spans = new Set(added.map(spanOf));
-		quotes = [...quotes.filter((q) => !(q.waiting && spans.has(spanOf(q)))), ...added];
+		// its POST with it (the `same` branch), so the row is what is drawn. What
+		// outlives the temp follows it there, as `settleQuote` does for an answer:
+		// an open sheet, and a draft saved on it (`currentOf` reads `settledAs`).
+		const rowAt = new Map(drawn.map((r) => [spanOf(r), r.id]));
+		for (const q of quotes) {
+			const row = q.waiting ? rowAt.get(spanOf(q)) : undefined;
+			if (row === undefined) continue;
+			settledAs.set(q.id, row);
+			if (openId === q.id) {
+				openId = row;
+				openNoteFocus = false;
+			}
+		}
+		quotes = [...quotes.filter((q) => !(q.waiting && rowAt.has(spanOf(q)))), ...drawn];
 		drawMarks();
 	}
 

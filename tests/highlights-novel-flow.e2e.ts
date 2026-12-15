@@ -2841,6 +2841,114 @@ for (const how of ['lands', 'refused'] as const) {
 }
 
 /**
+ * The re-read an opened chapter makes (`redrawNewer`: its list was taken with
+ * the page) held until a press's row is in the database: the GET is answered
+ * from the database at `release`, and the press's own POST is held after the
+ * workstation made its row, until `answer`.
+ */
+async function holdReReadAndPress(page: Page) {
+	let release!: () => void;
+	const gate = new Promise<void>((ok) => (release = ok));
+	let gets = 0;
+	await page.route(QUOTES_GET, async (r) => {
+		gets++;
+		await gate;
+		const res = await r.fetch();
+		await r.fulfill({ response: res }).catch(() => undefined);
+	});
+	let made = false;
+	let answer!: () => void;
+	const answered = new Promise<void>((ok) => (answer = ok));
+	const deletes: string[] = [];
+	await page.route(QUOTES_POST, async (r) => {
+		if (r.request().method() !== 'POST') return r.continue();
+		const res = await r.fetch();
+		made = true;
+		await answered;
+		await r.fulfill({ response: res }).catch(() => undefined);
+	});
+	await page.route(HIGHLIGHT_ROW, (r) => {
+		if (r.request().method() === 'DELETE') deletes.push(r.request().url());
+		return r.continue();
+	});
+	return { release, answer, made: () => made, gets: () => gets, deletes };
+}
+
+/**
+ * `open`, for a page whose re-read is held: the fixture's `goto` waits for the
+ * network to go quiet, which a held GET never lets it. The page's own signs of
+ * being ready are waited on instead.
+ */
+async function openWithReReadHeld(page: Page, id: number) {
+	await page.evaluate((u) => location.assign(u), `/read/${id}?at=2.0`);
+	await page.waitForURL(new RegExp(`/read/${id}\\?at=2\\.0$`));
+	await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
+	await expect(page.locator('.flow')).toHaveCSS('column-gap', /px/);
+	await page.waitForFunction(() => document.fonts.status === 'loaded');
+}
+
+/** Waits for the page's next full repaint of its markers (`drawMarks` replaces them all). */
+async function markRepaint(page: Page, go: () => void) {
+	await page.evaluate(() =>
+		document.querySelectorAll('.mk').forEach((m) => m.setAttribute('data-before', '1'))
+	);
+	go();
+	await page.waitForFunction(() => !document.querySelector('.mk[data-before]'), null, {
+		timeout: 10_000
+	});
+}
+
+test('a press made while the opened chapter is re-read is drawn once, and its DELETE leaves nothing drawn', async ({
+	page
+}) => {
+	const id = chapterId();
+	await open(page, id);
+	const held = await holdReReadAndPress(page);
+	await openWithReReadHeld(page, id);
+	await expect.poll(held.gets).toBeGreaterThanOrEqual(1);
+	const w = await word(page, 2);
+	await longPress(page, w.x, w.y);
+	await bar(page).getByRole('button', { name: 'HIGHLIGHT' }).click();
+	await expect.poll(held.made, { timeout: 10_000 }).toBe(true);
+	// The re-read answers with the press's row while the press is still a temp.
+	await markRepaint(page, held.release);
+	await expect(page.locator('.mk')).toHaveCount(1);
+	// Deleted while its POST is out: once that POST ends, nothing is drawn.
+	await page.locator('.mk').first().click();
+	await sheet(page).getByRole('button', { name: 'DELETE' }).click();
+	held.answer();
+	await expect(band(page, 'HIGHLIGHT DELETED')).toBeVisible();
+	await expect.poll(() => quotesOf(id).length, { timeout: 10_000 }).toBe(0);
+	await expect(page.locator('.mk')).toHaveCount(0);
+});
+
+test('a waiting quote whose row the opened chapter’s re-read brings: its open sheet stays, and a note saved there is saved', async ({
+	page
+}) => {
+	const id = chapterId();
+	await open(page, id);
+	const w = await waitingQuote(page);
+	const held = await holdReReadAndPress(page);
+	// Opened again online: the list taken with the page predates the queue's send.
+	await page.context().setOffline(false);
+	await openWithReReadHeld(page, id);
+	await expect.poll(held.made, { timeout: 30_000 }).toBe(true);
+	await expect(page.locator('.mk')).toHaveText(w.word);
+	await page.locator('.mk').first().click();
+	await expect(sheet(page).getByText('WAITING TO BE SENT')).toBeVisible();
+	// The re-read lands with the row the queue's POST made, before that POST's answer.
+	await markRepaint(page, held.release);
+	await expect(sheet(page)).toBeVisible();
+	await sheet(page).getByLabel('NOTE').fill('saved on the row');
+	await page.keyboard.press('Escape');
+	await expect(sheet(page)).toHaveCount(0);
+	held.answer();
+	await expect.poll(() => quotesOf(id)[0]?.note, { timeout: 10_000 }).toBe('saved on the row');
+	await expect.poll(async () => (await queued(page)).length).toBe(0);
+	expect(quotesOf(id)).toHaveLength(1);
+});
+
+/**
  * DISMISS does not reach a cover. The refusal puts
  * each waiting quote back before the join is stored refused (`sendAll`), so the
  * band's DISMISS only takes the refused item: the quote it covered stays drawn,
