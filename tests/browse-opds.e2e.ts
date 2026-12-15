@@ -47,14 +47,31 @@ const hostOf = (s: OpdsServer) => new URL(s.url).host;
  * Every server this file added goes again, so a rerun starts from none. The
  * setup's own (Frame Shelf, tests/browse-setup.ts) stays for the frame specs.
  */
+async function removeEvery(page: Page) {
+	await page.goto('/settings#servers');
+	const remove = page.getByRole('button', { name: /^Remove (?!Frame Shelf)/ });
+	for (let i = 0; i < 10 && (await remove.count()) > 0; i++) {
+		await remove.first().click();
+		const sheet = page.getByRole('dialog');
+		await sheet.getByRole('radio', { name: /TAKE THEM OUT TOO/ }).check();
+		await sheet.getByRole('button', { name: /^REMOVE / }).click();
+		await expect(sheet).toHaveCount(0);
+	}
+}
+
+test.afterEach(async ({ page }) => {
+	await removeEvery(page);
+});
+
 /**
  * A book the library's series page cannot read yet: its row says NOT READ YET
- * in ink, as the server's own page does, offers no ↓, and its button is off.
+ * in ink, as the server's own page does, and its button is off. Whether it
+ * offers a ↓ is not asked here: a server's series downloads nothing on that
+ * page, so no row of it draws one and the check could not fail.
  */
 async function saysNotReadYet(row: Locator) {
 	await expect(row.locator('.status')).toHaveText(/NOT READ YET/);
 	await expect(row).not.toContainText('ONLINE');
-	await expect(row.locator('button.dl-cell')).toHaveCount(0);
 	await expect(row.locator('.entry-btn')).toHaveAttribute('aria-disabled', 'true');
 	// In ink, not the accent and not dimmed: the colour a probe in --text-1 takes.
 	const [ink, drawn] = await row.locator('.status').evaluate((n) => {
@@ -84,21 +101,43 @@ async function searchServer(page: Page, term: string) {
 	await expect(page).toHaveURL(new RegExp(`[?&]q=${term}(&|$)`));
 }
 
-async function removeEvery(page: Page) {
-	await page.goto('/settings#servers');
-	const remove = page.getByRole('button', { name: /^Remove (?!Frame Shelf)/ });
-	for (let i = 0; i < 10 && (await remove.count()) > 0; i++) {
-		await remove.first().click();
-		const sheet = page.getByRole('dialog');
-		await sheet.getByRole('radio', { name: /TAKE THEM OUT TOO/ }).check();
-		await sheet.getByRole('button', { name: /^REMOVE / }).click();
-		await expect(sheet).toHaveCount(0);
-	}
+/**
+ * A press that must open nothing: over a whole window, nothing is asked of
+ * /read/ and the page stays where it was. A wait for the network to go quiet
+ * passes before a navigation started late (a timer, a promise) has begun, so
+ * the window is watched instead. `expect.poll` stops at its first pass, so it
+ * is asked for an answer that only comes once the window is over, and a move
+ * inside it is an answer that never changes back.
+ */
+async function staysPut(page: Page, asked: string[], here: string, ms = 1000) {
+	const until = Date.now() + ms;
+	await expect
+		.poll(
+			() => {
+				if (asked.length) return `asked ${asked.join(' ')}`;
+				if (page.url() !== here) return `moved to ${page.url()}`;
+				return Date.now() >= until ? 'stayed' : 'watching';
+			},
+			{ timeout: ms + 5_000, intervals: [100] }
+		)
+		.toBe('stayed');
 }
 
-test.afterEach(async ({ page }) => {
-	await removeEvery(page);
-});
+/**
+ * Opens a row that does read and checks the watch saw it: so the silence
+ * `staysPut` heard on a refused press meant something, and anything asked of
+ * /read/ since was this row's own, never a refused one's arriving late.
+ */
+async function opensOnly(page: Page, asked: string[], row: Locator) {
+	const id = Number((await row.getAttribute('id'))!.replace('entry-', ''));
+	await row.locator('.entry-btn').click();
+	await expect(page).toHaveURL(new RegExp(`/read/${id}(/download)?$`));
+	expect(asked.length).toBeGreaterThan(0);
+	expect(asked.filter((u) => !new RegExp(`^/read/${id}(/|$)`).test(new URL(u).pathname))).toEqual(
+		[]
+	);
+	return id;
+}
 
 async function addKomga(page: Page) {
 	await page.goto('/browse/server/add');
@@ -366,24 +405,10 @@ test('a book sent whole, from the library’s series page: its row downloads it,
 		if (new URL(r.url()).pathname.startsWith('/read/')) asked.push(r.url());
 	});
 	await cbr.locator('.entry-btn').click({ force: true });
-	await page.waitForLoadState('networkidle');
-	expect(asked).toEqual([]);
-	expect(page.url()).toBe(here);
+	await staysPut(page, asked, here);
 	await epub.locator('.entry-btn').click({ force: true });
-	await page.waitForLoadState('networkidle');
-	expect(asked).toEqual([]);
-	expect(page.url()).toBe(here);
-	const first = page.locator('.entry', { hasText: /Vol\. 1\b/ });
-	const opened = Number((await first.getAttribute('id'))!.replace('entry-', ''));
-	await first.locator('.entry-btn').click();
-	await expect(page).toHaveURL(new RegExp(`/read/${opened}(/download)?$`));
-	// The watch above sees a row that does open: its silence on Vols. 2 and 4
-	// meant something. A refused row's late navigation would land first, so
-	// everything asked of /read/ is Vol. 1's.
-	expect(asked.length).toBeGreaterThan(0);
-	expect(
-		asked.filter((u) => !new RegExp(`^/read/${opened}(/|$)`).test(new URL(u).pathname))
-	).toEqual([]);
+	await staysPut(page, asked, here);
+	const opened = await opensOnly(page, asked, page.locator('.entry', { hasText: /Vol\. 1\b/ }));
 	await expect(page).toHaveURL(new RegExp(`/read/${opened}$`), { timeout: 15_000 });
 	await expect(page.locator('img').first()).toBeVisible();
 });
@@ -434,7 +459,7 @@ test('CONTINUE on a book read nowhere yet: the compact bar’s ▶ says NOT READ
 		if (new URL(r.url()).pathname.startsWith('/read/')) asked.push(r.url());
 	});
 	await go.click();
-	await page.waitForLoadState('networkidle');
-	expect(asked).toEqual([]);
-	expect(page.url()).toBe(here);
+	await staysPut(page, asked, here);
+	// Vol. 1 still opens from its row, and nothing else was asked on the way.
+	await opensOnly(page, asked, page.locator('.entry', { hasText: /Vol\. 1\b/ }));
 });
