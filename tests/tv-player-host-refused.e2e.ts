@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from './fixtures';
+import { ownId } from './helpers/own-id';
 import { ANIME_SOURCE, BROWSE_PORT, hostsRefuse } from './browse-world';
 
 /**
@@ -28,13 +29,6 @@ function db(): Database.Database {
 	if (!file) throw new Error(`no browse database in ${dir}`);
 	return new Database(join(dir, file));
 }
-
-/**
- * An entry's id far above the table's own. SQLite gives a deleted row's id out
- * again, and the server keeps an episode's videos by it for ten minutes: the
- * next series written, here or in another spec, would play this one's.
- */
-const ownId = () => 1_000_000_000 + Math.floor(Math.random() * 1_000_000_000);
 
 const made: number[] = [];
 test.afterAll(() => {

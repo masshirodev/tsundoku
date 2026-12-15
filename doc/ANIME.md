@@ -221,7 +221,11 @@ once a candidate is picked, and MOVE never waits on it.
   full one kept within those ten minutes**: a source asked again too soon
   answers with fewer videos or none (AnimePahe, measured: 6, then 2, then 0,
   then 6 after 20 s), which isn't the episode losing its videos. An empty
-  answer isn't kept. A hidden series' episode is a 404 with reveal off. The
+  answer isn't kept. The answer is kept by the entry's id **and** the address
+  it was asked at (the source and the episode's `source_url`): SQLite gives a
+  deleted row's id to the next row written, so an episode added within ten
+  minutes of another's deletion could otherwise be served the deleted one's
+  servers; a kept answer for another address is not used. A hidden series' episode is a 404 with reveal off. The
   engine not answering is a 503 saying `down`, so the player can say so
   without naming it.
 - **Every address is a token**, `/api/anime/media/<token>`: an address and

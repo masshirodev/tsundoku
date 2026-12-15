@@ -317,6 +317,34 @@ describe('an episode’s streams', () => {
 		}
 	});
 
+	it('ask the source again when the entry’s address is not the one its kept answer was asked at', async () => {
+		const ep = episode(
+			(db.prepare(`SELECT series_id FROM entries WHERE id = ?`).get(shown) as { series_id: number })
+				.series_id
+		);
+		const first = (await streams.episodeStreams(ep, false, false, 1_000))!;
+		expect(first.servers.map((x) => x.name)).toEqual(['Kwik', 'Vidstream']);
+		const saved = videoAnswer;
+		try {
+			// Same address, inside the ten minutes: the kept answer, the source not asked.
+			videoAnswer = [KWIK_AND_VIDSTREAM[1]];
+			expect((await streams.episodeStreams(ep, false, false, 2_000))!.resolvedAt).toBe(1_000);
+			// The id now names another episode (SQLite gave a deleted row's id out
+			// again, or the address changed): the source is asked for it.
+			db.prepare(`UPDATE entries SET source_url = '/ep/other' WHERE id = ?`).run(ep);
+			const other = (await streams.episodeStreams(ep, false, false, 3_000))!;
+			expect(other.resolvedAt).toBe(3_000);
+			expect(other.servers.map((x) => x.name)).toEqual(['Vidstream']);
+			// And a source that answers that address with nothing is not given the
+			// other address's servers as its "recent full answer".
+			db.prepare(`UPDATE entries SET source_url = '/ep/third' WHERE id = ?`).run(ep);
+			videoAnswer = [];
+			expect((await streams.episodeStreams(ep, false, true, 4_000))!.servers).toEqual([]);
+		} finally {
+			videoAnswer = saved;
+		}
+	});
+
 	it('come through the engine’s proxy with its token, playlists rewritten and segments streamed, Range and all', async () => {
 		const s = (await streams.episodeStreams(shown, false))!;
 		engineSeen = [];

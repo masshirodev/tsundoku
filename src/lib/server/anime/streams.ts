@@ -541,7 +541,14 @@ async function localServer(entryId: number): Promise<StreamServer | null> {
 // Resolving takes seconds (minutes through a challenge), and a player asks
 // again on every reload: an answer is kept briefly, and TRY AGAIN asks fresh.
 const KEEP_MS = 10 * 60 * 1000;
-const resolved = new Map<number, EpisodeStreams>();
+/**
+ * Each entry's kept answer, beside the address it was asked at (the source and
+ * the episode's `source_url`). An entry id is not the episode: SQLite gives a
+ * deleted row's id to the next one written, and a series moved to another
+ * source keeps its ids, so a kept answer for another address is not used.
+ * Beside the answer rather than in it, since the player reads the answer.
+ */
+const resolved = new Map<number, { streams: EpisodeStreams; address: string }>();
 
 /** A first call through a site's browser check took 42 s in the spike; hosters have 30 s each. */
 const RESOLVE_MS = 120_000;
@@ -614,7 +621,11 @@ export async function episodeStreams(
 			};
 		}
 	}
-	const kept = resolved.get(entryId);
+	// An episode kept from the source the series left plays from there (doc/MOVE.md).
+	const source = e.origin_source || key.sourceId;
+	const address = `${source}\n${e.source_url}`;
+	const held = resolved.get(entryId);
+	const kept = held?.address === address ? held.streams : undefined;
 	if (!fresh && kept && now - kept.resolvedAt < KEEP_MS) {
 		if (lookup && (!kept.intro || !kept.ending)) {
 			await fillAniSkip(entryId, kept.servers, now);
@@ -624,9 +635,8 @@ export async function episodeStreams(
 		}
 		return kept;
 	}
-	// An episode kept from the source the series left plays from there (doc/MOVE.md).
 	const videos = await callSource<EngineVideo[]>(
-		e.origin_source || key.sourceId,
+		source,
 		'getVideoList',
 		{ episodeData: { url: e.source_url, name: e.title || e.label } },
 		RESOLVE_MS
@@ -715,7 +725,7 @@ export async function episodeStreams(
 		ending: marks.ending,
 		resolvedAt: now
 	};
-	if (servers.length) resolved.set(entryId, out);
+	if (servers.length) resolved.set(entryId, { streams: out, address });
 	if (resolved.size > 500) resolved.delete(resolved.keys().next().value!);
 	return out;
 }
