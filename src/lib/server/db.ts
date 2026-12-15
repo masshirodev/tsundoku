@@ -2489,11 +2489,21 @@ function subtitleSizeIntoLook(conn: Database.Database): void {
  * is always 84, so the rung cannot see on its own whether it runs on an
  * install or on a new database. `climb` hands it the version it started
  * from: 0 is a new database, which has no settings to keep and must be left
- * for its first visit. Any later start was an install (a web edition tab's
- * stored library too, which climbs the same ladder).
+ * for its first visit. A later start is not proof of an install: a new
+ * database whose first climb stopped partway (a throw, a killed process)
+ * starts its second above 0 with nothing in it. So a start at 0, or a
+ * database with no library in it yet (no root, no series), is a new one; any
+ * other was an install that read the old default (a web edition tab's stored
+ * library too, which climbs the same ladder). An install that never scanned
+ * has neither and is taken for new, which costs it nothing: it had no
+ * browsing to keep.
  */
 function browseLanguagesKept(conn: Database.Database, from: number): void {
 	if (from === 0) return;
+	const library = conn
+		.prepare(`SELECT EXISTS (SELECT 1 FROM series) OR EXISTS (SELECT 1 FROM roots) AS yes`)
+		.get() as { yes: number };
+	if (!library.yes) return;
 	conn
 		.prepare(
 			`INSERT INTO settings (key, value) VALUES ('browse_languages', 'en,ja') ON CONFLICT (key) DO NOTHING`

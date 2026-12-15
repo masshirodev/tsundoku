@@ -1193,10 +1193,20 @@ describe('migration 84: a highlight’s id is never handed out again', () => {
 });
 
 describe('migration 85: an install that never chose BROWSE’s languages keeps en,ja', () => {
-	/** A v84 library, with its BROWSE languages chosen or not. */
-	function v84(chosen?: string) {
+	/**
+	 * A v84 library, with its BROWSE languages chosen or not. It holds a root and
+	 * a series: an install that ever scanned, which the rung tells from a new
+	 * database whose first climb stopped partway.
+	 */
+	function v84(chosen?: string, library: 'scanned' | 'root' | 'empty' = 'scanned') {
 		const conn = new Database(':memory:');
 		climb(conn, 84);
+		if (library !== 'empty')
+			conn.exec(`INSERT INTO roots (id, name, path) VALUES (1, 'Library', '/nowhere')`);
+		if (library === 'scanned')
+			conn.exec(
+				`INSERT INTO series (root_id, title, kind, added_at) VALUES (1, 'A Series', 'manga', 0)`
+			);
 		if (chosen !== undefined)
 			conn.prepare(`INSERT INTO settings (key, value) VALUES ('browse_languages', ?)`).run(chosen);
 		return conn;
@@ -1227,6 +1237,25 @@ describe('migration 85: an install that never chose BROWSE’s languages keeps e
 		// Nor anything else: a fresh install's settings are all at their defaults.
 		const settings = conn.prepare(`SELECT COUNT(*) AS n FROM settings`).get() as { n: number };
 		expect(settings.n).toBe(0);
+	});
+
+	it('writes en,ja on an install with a root and no series yet: the reader had pointed it at a library', () => {
+		const conn = v84(undefined, 'root');
+		climb(conn, 85);
+		expect(languages(conn)).toEqual([{ key: 'browse_languages', value: 'en,ja' }]);
+	});
+
+	it('writes nothing on a new database whose first climb stopped partway, so its first visit still decides', () => {
+		const conn = new Database(':memory:');
+		climb(conn, 83);
+		expect(conn.pragma('user_version', { simple: true })).toBe(83);
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBeGreaterThan(85);
+		expect(languages(conn)).toEqual([]);
+		// The same from just below the rung, as a climb killed at 84 leaves it.
+		const at84 = v84(undefined, 'empty');
+		climb(at84, 85);
+		expect(languages(at84)).toEqual([]);
 	});
 
 	it('climbed again over its own result, it changes nothing', () => {
