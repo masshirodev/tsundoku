@@ -302,8 +302,15 @@ process.env.DATABASE_PATH = ':memory:';
 process.env.TSUNDOKU_LOGIN = 'password';
 process.env.TSUNDOKU_SERVE = 'local';
 vi.mock('$env/dynamic/private', () => ({ env: process.env }));
-const { addPaired, linkPaired, pairedCount, pairedDevices, pairing, signOutDevice } =
-	await import('$lib/server/pairing');
+const {
+	UNSYNCED_KEEP_MS,
+	addPaired,
+	linkPaired,
+	pairedCount,
+	pairedDevices,
+	pairing,
+	signOutDevice
+} = await import('$lib/server/pairing');
 const { getDb } = await import('$lib/server/db');
 /** A pairing never synced has no DEVICES row to SIGN OUT: removed by its label. */
 const unpairUnsynced = (label: string) =>
@@ -429,6 +436,31 @@ describe('the panel’s answer (wifiAnswer)', () => {
 			unpairUnsynced('Phone never synced');
 		}
 		// The control: with the row gone, the same answer asks.
+		expect(pairedCount()).toBe(0);
+		expect((await wifiAnswer({ now: T0 + QUIET_MS }))!.noPhoneYet).toBe(true);
+	});
+	it('asks again once a pairing never synced is pruned, unseen for a month', async () => {
+		expect(pairedCount()).toBe(0);
+		addPaired(
+			{ label: 'Phone never synced, long gone', address: '192.168.77.44' },
+			T0 - UNSYNCED_KEEP_MS - 60_000
+		);
+		const token = addPaired(
+			{ label: 'Phone synced, long gone', address: '192.168.77.45' },
+			T0 - UNSYNCED_KEEP_MS - 60_000
+		);
+		linkPaired(token, 'dev-firewall-long-gone');
+		const rows = () =>
+			(getDb().prepare(`SELECT COUNT(*) AS n FROM paired_devices`).get() as { n: number }).n;
+		expect(rows()).toBe(2);
+		try {
+			// The checked-in phone stays, and keeps the line away.
+			expect((await wifiAnswer({ now: T0 + QUIET_MS }))!.noPhoneYet).toBe(false);
+			expect(pairedCount()).toBe(1);
+		} finally {
+			signOutDevice('dev-firewall-long-gone');
+		}
+		// The unsynced one was pruned by that count: nothing keeps the line away now.
 		expect(pairedCount()).toBe(0);
 		expect((await wifiAnswer({ now: T0 + QUIET_MS }))!.noPhoneYet).toBe(true);
 	});

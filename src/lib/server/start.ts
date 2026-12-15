@@ -7,6 +7,7 @@ import { previewIdOf } from './downloads.ts';
 import { browseList } from './engine/browse.ts';
 import { downloadsBackend } from './engine/run.ts';
 import { edition } from './edition.ts';
+import { pruneUnsynced } from './pairing.ts';
 import {
 	parseSkipped,
 	startView,
@@ -25,6 +26,9 @@ import {
  */
 export function startFacts(reveal: boolean): StartFacts {
 	const n = (sql: string) => (getDb().prepare(sql).get() as { n: number }).n;
+	// The pairings `phones` counts are the ones NO PHONE HAS REACHED counts
+	// (`pairedCount`): pruned the same way, so the two agree.
+	pruneUnsynced();
 	const seen = reveal ? '' : ` AND ${VISIBLE_SQL}`;
 	const series = (where: string) =>
 		n(`SELECT COUNT(*) AS n FROM series s JOIN roots r ON r.id = s.root_id WHERE ${where}${seen}`);
