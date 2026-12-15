@@ -2649,6 +2649,96 @@ test('with reveal on, a visible selection is not offered a hidden Work to add to
 	await page.getByRole('button', { name: 'HIDE AGAIN' }).click();
 });
 
+test('with reveal on, a selection of one hidden and one visible series can join no Work', async ({
+	page
+}) => {
+	// Hidden and visible series never share a Work, so a selection that is
+	// itself mixed can join neither the seed's visible Work nor a hidden one:
+	// here a Work hidden whole by its HIDE ALL. The hidden single is one of the
+	// seed's hidden root's, the visible one a doujin of the library's own.
+	await revealOn(page);
+	await makeWork(page, ['Isekai Ojisan', 'Isekai Yakkyoku'], 'Shaded Run');
+	const run = workTile(page, 'Shaded Run');
+	await page.goto('/');
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	await run.locator('.open').click();
+	await page.getByRole('button', { name: 'HIDE', exact: true }).click();
+	await page
+		.getByRole('dialog', { name: 'Hide' })
+		.getByRole('button', { name: 'HIDE ALL', exact: true })
+		.click();
+	await expect(run.locator('.badge', { hasText: 'HIDDEN' })).toBeVisible();
+
+	await page.goto('/');
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	await tileByTitle(page, 'Kōhai no Himitsu Nikki').locator('.open').click();
+	await tileByTitle(page, 'Ame no Hi no Toshokan').locator('.open').click();
+	await page.getByRole('button', { name: 'GROUP', exact: true }).click();
+	const sheet = groupSheet(page);
+	await sheet.getByRole('radio', { name: /A WORK · SERIES/ }).click();
+	await expect(sheet.getByRole('radio', { name: 'ADD TO A WORK · 0', exact: true })).toBeDisabled();
+	await expect(sheet.getByText('Shaded Run', { exact: true })).toHaveCount(0);
+	await expect(sheet.getByText(WORK_NAME, { exact: true })).toHaveCount(0);
+	await sheet.getByRole('button', { name: 'CANCEL' }).click();
+
+	// Back to the seed: the Work shown, then ended, and reveal off.
+	await page.goto('/');
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	await run.locator('.open').click();
+	await page.getByRole('button', { name: 'UNHIDE' }).click();
+	await expect(run.locator('.badge', { hasText: 'HIDDEN' })).toHaveCount(0);
+	await openWork(page, 'Shaded Run');
+	await endWork(page);
+	await page.getByRole('button', { name: 'HIDE AGAIN' }).click();
+});
+
+test('a visible selection is not offered a Work one of whose parts is hidden on its own', async ({
+	page
+}) => {
+	// The half-hidden Work of the cases above, written the same way. With
+	// reveal off the library's lists still send it (its visible part is drawn),
+	// so leaving it out is the sheet's own: it would refuse the add.
+	await makeWork(page, ['Isekai Ojisan', 'Isekai Yakkyoku'], 'Half Run');
+	const workId = await openWork(page, 'Half Run');
+	const parts = await partIds(page, `/work/${workId}`);
+	const db = new Database(dbPath);
+	const was = db.prepare(`SELECT hidden, public FROM series WHERE id = ?`).get(parts[1]) as {
+		hidden: number;
+		public: number;
+	};
+	db.prepare(`UPDATE series SET hidden = 1, public = 0 WHERE id = ?`).run(parts[1]);
+	db.close();
+	try {
+		const lists = (await (await page.request.get('/search/selection')).json()) as {
+			existingWorks: { id: number; visibility: string }[];
+		};
+		expect(lists.existingWorks.find((w) => w.id === workId)).toMatchObject({
+			visibility: 'mixed'
+		});
+
+		await select(page, ['Dungeon Meshi']);
+		await page.getByRole('button', { name: 'GROUP', exact: true }).click();
+		const sheet = groupSheet(page);
+		await expect(sheet.getByRole('radio', { name: /A WORK · SERIES/ })).toHaveAttribute(
+			'aria-checked',
+			'true'
+		);
+		await sheet.getByRole('radio', { name: 'ADD TO A WORK · 1', exact: true }).click();
+		await expect(sheet.getByText(WORK_NAME, { exact: true })).toBeVisible();
+		await expect(sheet.getByText('Half Run', { exact: true })).toHaveCount(0);
+		await sheet.getByRole('button', { name: 'CANCEL' }).click();
+		await page.getByRole('button', { name: 'Stop selecting' }).click();
+	} finally {
+		const back = new Database(dbPath);
+		back
+			.prepare(`UPDATE series SET hidden = ?, public = ? WHERE id = ?`)
+			.run(was.hidden, was.public, parts[1]);
+		back.close();
+	}
+	await page.goto(`/work/${workId}`);
+	await endWork(page);
+});
+
 /**
  * The file's proof that every case put the seed back, for the seed's own Work
  * (fixtures.ts, `WORK_ROWS`): cases beside it group, hide, take out, rate and
