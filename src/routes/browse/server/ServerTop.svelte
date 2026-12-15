@@ -21,6 +21,25 @@
 		q?: string;
 	} = $props();
 	const page = $derived(resolve('/browse/server/[id]', { id: String(server.id) }));
+
+	/**
+	 * The search box's term. Bound, not drawn from `q`: a page reached by a whole
+	 * load (ADD THE SERVER answers 303, a reload) draws `value={q}` on the server,
+	 * and a term typed before the script runs was reset by hydration, so Enter
+	 * searched for nothing. A bound value takes what was typed (Svelte's
+	 * `bind_value`, on hydration, reads the input's own value when it differs).
+	 * It follows `q` only when `q` changes (a client step to another search on
+	 * the same mount), never at mount, which would undo the same typing.
+	 */
+	// svelte-ignore state_referenced_locally
+	let term = $state(q);
+	// svelte-ignore state_referenced_locally
+	let lastQ = q;
+	$effect.pre(() => {
+		if (q === lastQ) return;
+		lastQ = q;
+		term = q;
+	});
 </script>
 
 <TopBar label={m.opds_server_bar({ name: server.name })}>
@@ -36,7 +55,7 @@
 				<input
 					type="search"
 					name="q"
-					value={q}
+					bind:value={term}
 					placeholder={m.opds_search_server({ name: server.name })}
 					aria-label={m.opds_search_server_label({ name: server.name })}
 					autocomplete="off"

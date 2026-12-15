@@ -71,8 +71,10 @@ async function saysNotReadYet(row: Locator) {
 /**
  * Searches a server's page for a term. ADD THE SERVER lands there by a whole
  * page load (its form posts and is redirected), which the fixture's waits do
- * not cover: a term typed before the page hydrates is reset to the empty value
- * the server drew, and Enter then searches for nothing.
+ * not cover. A term typed before hydration is kept now (the case "a term typed
+ * in a server's search before the page runs…" holds it), but Enter before
+ * hydration is the form's own GET, a whole load the case's next steps would
+ * race; so the page is let run first.
  */
 async function searchServer(page: Page, term: string) {
 	await expect(page).toHaveURL(/\/browse\/server\/\d+/);
@@ -119,6 +121,57 @@ async function addKomga(page: Page) {
 	await found.getByRole('button', { name: 'ADD THE SERVER →' }).click();
 	await expect(page).toHaveURL(/\/browse\/server\/\d+\?added=1/);
 }
+
+test.describe('a server’s search before its page runs', () => {
+	// The service worker answers the app script past `page.route`, and this
+	// case holds the page's start by that script: once the worker from an
+	// earlier page has taken over, the hold would never see the request.
+	test.use({ serviceWorkers: 'block' });
+
+	test('a term typed in a server’s search before the page runs is the one Enter searches for', async ({
+		page,
+		context
+	}) => {
+		await addKomga(page);
+		const at = new URL(page.url());
+		at.searchParams.delete('added');
+		// A page of its own, without the fixture's wait for hydration, whose app
+		// script is held: what a slow device shows while it is still arriving.
+		const slow = await context.newPage();
+		let release!: () => void;
+		const held = new Promise<void>((r) => (release = r));
+		let asked = false;
+		await slow.route('**/_app/immutable/entry/app.*.js', async (route) => {
+			asked = true;
+			await held;
+			await route.continue();
+		});
+		try {
+			await slow.goto(at.href, { waitUntil: 'domcontentloaded' });
+			await expect.poll(() => asked, { message: 'the app script was asked for' }).toBe(true);
+			const box = slow.getByRole('searchbox');
+			await box.pressSequentially('orchard');
+			expect(
+				await slow.evaluate(() => !!document.querySelector('#svelte-announcer')),
+				'typed before the page ran'
+			).toBe(false);
+			release();
+			await hydrated(slow);
+			await expect(box, 'the term outlives hydration').toHaveValue('orchard');
+			await box.press('Enter');
+			await expect(slow).toHaveURL(/[?&]q=orchard(&|$)/);
+			await expect(slow.locator('a.row', { hasText: 'Quiet Orchard' })).toBeVisible();
+			// The same mount follows the address after that: back to the page with
+			// no search, and the box is empty again.
+			await slow.goBack();
+			await expect(slow).not.toHaveURL(/[?&]q=/);
+			await expect(box, 'the box follows the search it is on').toHaveValue('');
+		} finally {
+			release();
+			await slow.close();
+		}
+	});
+});
 
 test('ADD A SERVER: the sign-in only once it asks, FOUND, then its page in BROWSE', async ({
 	page
