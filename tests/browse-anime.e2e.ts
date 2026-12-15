@@ -1,4 +1,5 @@
 import { test, expect } from './helpers/hydrated';
+import { parse } from 'devalue';
 import { ANIME_SOURCE } from './browse-world';
 
 /**
@@ -206,6 +207,59 @@ test('an episode a site has only as a season’s zip: the extension’s words re
 	expect(answer.status()).toBe(503);
 	expect(await answer.json()).toEqual({ failed: 'source', message: 'Only Zip Pack Available' });
 	await expect(page.locator('.inter')).toBeVisible();
+});
+
+test('▶ and ADD on a show whose source lists only a season’s zip: the band says the source’s claim, with its words', async ({
+	page,
+	baseURL
+}) => {
+	// Moonlit Zip List's extension throws "Only Zip Pack Available" while it
+	// lists episodes (tests/browse-setup.ts). ▶ and ADD ask for the list again
+	// once the one the preview showed is ten minutes old (`SHOWN_MS`); a preview
+	// never shown is asked at once, so a press posted straight to the action is
+	// that late press.
+	const preview = previewOf('/show/ziplist');
+	const words =
+		'THE SOURCE SAYS IT HAS ONLY A SEASON ZIP · NOTHING CHANGED · TRY AGAIN LATER, OR ANOTHER SOURCE';
+	const origin = new URL(baseURL!).origin;
+	for (const [action, form] of [
+		['open', { ep: '/ep/ziplist-s1e1' }],
+		['add', { from: '' }],
+		['addDownload', { which: 'next', from: '' }]
+	] as const) {
+		const r = await page.request.post(`${preview}?/${action}`, {
+			form,
+			headers: { origin, 'x-sveltekit-action': 'true', accept: 'application/json' }
+		});
+		const answer = (await r.json()) as { type: string; status: number; data: string };
+		expect(answer, action).toMatchObject({ type: 'failure', status: 409 });
+		expect(parse(answer.data), action).toEqual({
+			message: words,
+			detail: 'Only Zip Pack Available'
+		});
+	}
+	// The page's own ▶, as a form posted without script: the band draws the
+	// app's words over the source's, not NOTHING CHANGED.
+	await page.goto(preview);
+	const posted = page.waitForResponse(
+		(r) => r.request().method() === 'POST' && new URL(r.url()).search === '?/open'
+	);
+	await page.evaluate(() => {
+		const f = document.createElement('form');
+		f.method = 'POST';
+		f.action = '?/open';
+		const ep = document.createElement('input');
+		ep.name = 'ep';
+		ep.value = '/ep/ziplist-s1e1';
+		f.append(ep);
+		document.body.append(f);
+		f.submit();
+	});
+	// Its status is the page's own; the 409 is pinned on the answers above.
+	await posted;
+	const band = page.locator('.band', { hasText: 'ONLY A SEASON ZIP' });
+	await expect(band.locator('.title')).toHaveText(words);
+	await expect(band.locator('.detail')).toHaveText('THE SOURCE SAID: Only Zip Pack Available');
 });
 
 test('an episode plays from the preview without ADD, and the series stays off the shelves', async ({

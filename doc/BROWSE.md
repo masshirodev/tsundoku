@@ -391,20 +391,36 @@ UNDO would free the entries' ids for the next ones, and the player keeps an
 episode's servers by id for ten minutes (`resolved`,
 `src/lib/server/anime/streams.ts`).
 
-**An episode a site has only inside a season's zip** (its extension throws
-"Only Zip Pack Available") is listed by the preview like any other. The
-preview can't know until it asks for that episode's videos, and only the
-player asks. The engine answers the throw with a 500 and its words, and
-`/api/anime/episode/<id>/videos` passes them on as `503 { failed: 'source',
-message }`; the case "an episode a site has only as a season's zip" pins that
-much. The player doesn't read the words yet: it says NO SERVER ANSWERED and
-"The source listed no servers for this episode", which is untrue of a source
-that said why. Saying it belongs to the player
-(`src/routes/read/[entry]/VideoPlayer.svelte`) and is still open. The words
-aren't always true either: a site that turns a source away for a moment can
-make Movies Mod say this of an episode it does list
-([`ANIME.md`](ANIME.md), "ADD and ▶ act on the list the preview showed"), so
-TRY AGAIN stays. Downloading a season as one archive isn't offered.
+**An episode a site has only inside a season's zip**: its extension throws
+"Only Zip Pack Available". The words come back in two places.
+
+- **The preview's ▶, ADD and DOWNLOAD.** Movies Mod throws them while it lists
+  a show's episodes, when it finds the season pages but no episode on them.
+  The presses act on the list the preview showed for ten minutes (`SHOWN_MS`,
+  [`ANIME.md`](ANIME.md), "ADD and ▶ act on the list the preview showed");
+  after that, or for a preview the source has not just listed, they ask the
+  source again and can meet the throw. The action recognises the words
+  (`/only zip pack/i` in `src/routes/downloads/source/[id]/+page.server.ts`,
+  by their text, never made a kind) and answers 409 with THE SOURCE SAYS IT
+  HAS ONLY A SEASON ZIP · NOTHING CHANGED · TRY AGAIN LATER, OR ANOTHER SOURCE,
+  the extension's own text kept as `detail`. The band draws that text as
+  THE SOURCE SAID: … where every other refusal says NOTHING CHANGED. The case
+  "▶ and ADD on a show whose source lists only a season's zip" posts the three
+  actions for a fake show whose episode list throws, and submits ▶ as a form
+  to see the band.
+- **The player**, when a source throws the words for one episode's videos.
+  The engine answers the throw with a 500 and its words, and
+  `/api/anime/episode/<id>/videos` passes them on as `503 { failed: 'source',
+message }`; the case "an episode a site has only as a season's zip" pins
+  that much. The player doesn't read the words yet: it says NO SERVER
+  ANSWERED and "The source listed no servers for this episode", which is
+  untrue of a source that said why. Saying it belongs to the player
+  (`src/routes/read/[entry]/VideoPlayer.svelte`) and is still open.
+
+The words aren't always true: a site that turns a source away for a moment can
+make Movies Mod say this of a show whose episodes it does list, so the band
+says it as the source's claim and offers trying again later.
+Downloading a season as one archive isn't offered.
 
 ### Arriving from a tag
 

@@ -190,7 +190,12 @@ class Thrown {
  * case repeated adds a new one rather than meeting the last one's ADD.
  *
  * The zip show's site has its episodes only as a season's archive, so its
- * extension throws when asked for one episode's videos.
+ * extension throws when asked for one episode's videos. The zip list's
+ * extension throws the same words while it lists the episodes, as Movies Mod
+ * does when it finds season pages with no episode on them (doc/ANIME.md):
+ * what a preview's ▶ or ADD meets once the list it showed is older than ten
+ * minutes and the source is asked again. Its own `/ep/ziplist-…` addresses
+ * are never listed, so nothing else meets them.
  */
 function packedShow(url: string): { title: string; episodes: unknown[] } | null {
 	const pack = /^\/show\/pack(?:\/(\d+))?$/.exec(url);
@@ -206,6 +211,7 @@ function packedShow(url: string): { title: string; episodes: unknown[] } | null 
 			]
 		};
 	}
+	if (url === '/show/ziplist') return { title: 'Moonlit Zip List', episodes: [] };
 	if (url === '/show/zip')
 		return {
 			title: 'Moonlit Zip',
@@ -285,6 +291,7 @@ function answer(b: EngineCall): unknown {
 				}
 			].slice(0, refusing?.clip === false ? 2 : undefined);
 		case 'getEpisodeList': {
+			if (animeData?.url === '/show/ziplist') return new Thrown(ZIP_ONLY);
 			const packed = packedShow(animeData?.url ?? '');
 			if (packed) return packed.episodes;
 			// Each show's episodes are its own: the writer folds a series onto whichever
