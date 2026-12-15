@@ -2640,4 +2640,56 @@ test.describe('series moved to positions the grid has passed', () => {
 				page.locator('.grid .tile .title').filter({ hasText: new RegExp(`^${s.title}$`) })
 			).toHaveCount(1);
 	});
+
+	test('a first page that comes back the same asks for no page again', async ({ page }) => {
+		const SIZE = 3;
+		await page
+			.context()
+			.addCookies([{ name: 'tsundoku_grid_page', value: String(SIZE), url: library.base }]);
+		// The first page asked past the first is answered with the first page's own
+		// cards, as a shelf that moved and moved back would: every one a repeat,
+		// and the grid's end comes having passed them. Nothing really moved, so
+		// the end's re-read finds the first page as it was.
+		let once = true;
+		await page.route(
+			(u) => u.pathname === '/api/library' && Number(u.searchParams.get('offset')) > 0,
+			async (route, request) => {
+				if (request.method() !== 'GET' || !once) return route.continue();
+				once = false;
+				const u = new URL(request.url());
+				u.searchParams.set('offset', '0');
+				await route.fulfill({ response: await page.request.get(u.toString()) });
+			}
+		);
+		// In order: page reads (`page`) and the re-read of the first (`data`).
+		const asked: string[] = [];
+		page.on('request', (r) => {
+			const u = new URL(r.url());
+			if (r.method() !== 'GET') return;
+			if (u.pathname === '/api/library' && !u.searchParams.has('ids')) asked.push('page');
+			else if (u.pathname.endsWith('__data.json')) asked.push('data');
+		});
+		// Short tiles: the grid walks to its end on its own, and the poll scrolls
+		// in case it has not yet.
+		await page.goto('/?sort=recent');
+		await expect
+			.poll(
+				async () => {
+					await page.evaluate(() =>
+						scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })
+					);
+					return page.locator('.more').count();
+				},
+				{ timeout: 30_000 }
+			)
+			.toBe(0);
+		expect(once, 'the repeats were answered').toBe(false);
+		// The end read the first page again, once.
+		await expect.poll(() => asked.filter((a) => a === 'data')).toEqual(['data']);
+		// Asserting that nothing more is asked: a beat for a refill that would
+		// (doc/TESTING.md, "Load").
+		await page.waitForTimeout(1500);
+		expect(asked.slice(asked.indexOf('data') + 1), 'no page asked after it').toEqual([]);
+		await expect(page.locator('.more')).toHaveCount(0);
+	});
 });

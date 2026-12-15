@@ -487,16 +487,37 @@
 	 * so the end has come without them, and the first page the load sent is
 	 * stale. Read the first page again: when it changed, the effect below reads
 	 * the loaded pages after it as well, so they are drawn now rather than at
-	 * the next re-read. A first page that came back the same asks nothing more:
-	 * series that moved only into passed positions past it wait for the next
-	 * re-read (doc/LIBRARY.md, "Pages"). Skipped while a navigation is on its
-	 * way (it brings fresh data, and the refresh would cancel it).
+	 * the next re-read. A first page that came back the same asks nothing more
+	 * (`repeatsFirst`): series that moved only into passed positions past it
+	 * wait for the next re-read (doc/LIBRARY.md, "Pages"). Skipped while a
+	 * navigation is on its way (it brings fresh data, and the refresh would
+	 * cancel it).
 	 */
 	function readAgainForRepeats() {
 		if (repeatsReadFor === listKey || navigating.to) return;
 		repeatsReadFor = listKey;
-		void refreshInBackground();
+		const first = data.series;
+		repeatsFirst = first;
+		// Cleared once the read has settled and the effect has seen it, so a
+		// re-read that was skipped, or answered nothing new, cannot keep a later
+		// re-read (a rating saved) from refilling the pages.
+		void refreshInBackground()
+			.then(() => tick())
+			.finally(() => {
+				if (repeatsFirst === first) repeatsFirst = null;
+			});
 	}
+	/**
+	 * The first page `readAgainForRepeats` read again from, until its answer
+	 * lands. Any re-read gives `data.series` a new array, and the effect refills
+	 * the loaded pages for every one; this one refills only when the first page
+	 * came back with other cards or in another order, or it would ask for the
+	 * pages it has just walked to the end again.
+	 */
+	let repeatsFirst: LibraryCard[] | null = null;
+	/** The same cards in the same places: by id, as `loadMore` tells a repeat. */
+	const sameCards = (a: readonly LibraryCard[], b: readonly LibraryCard[]) =>
+		a.length === b.length && a.every((c, i) => c.id === b[i].id);
 	/**
 	 * Re-reads of the loaded pages queued or out. A check that fires during one
 	 * asks for nothing, because the re-read's own settle will look; a check on
@@ -653,6 +674,12 @@
 		const key = listKey;
 		void data.series;
 		untrack(() => {
+			const was = repeatsFirst;
+			repeatsFirst = null;
+			// The end's own re-read, and the first page is what it was: the grid
+			// stays as it is, ended, with nothing asked.
+			if (key === shownKey && was !== null && was !== data.series && sameCards(was, data.series))
+				return;
 			loadingMore = false;
 			moreFailed = false;
 			ended = false;

@@ -710,7 +710,9 @@ Work's parts sit across the boundary ([`WORKS.md`](WORKS.md)).
   first page again (`readAgainForRepeats`). Where they moved to the front (the
   RECENT case) that page has changed, and its re-read reads the loaded pages
   after it as every changed first page does, so they are drawn there and then.
-  A first page that came back the same asks nothing more, so series that moved
+  A first page that came back the same, the same cards in the same places,
+  asks nothing more (`repeatsFirst`: any other re-read refills the loaded
+  pages even when the first page is unchanged, this one does not), so series that moved
   only into passed positions past the first page (a rename on TITLE, a rating
   on RATING) wait for the next re-read. Once per list until an end with no
   repeats, so an order that repeats on its own cannot ask for ever, and not
