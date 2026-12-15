@@ -290,7 +290,10 @@ keeps its sources' preferences.
 resolves a series at its source (a details call first, so a source whose URLs
 moved answers an old URL with its new one, kept in `engine_series`), matches
 the source's chapters onto the entries (`matchSourceChapters`: URL, then
-recognized number with scanlator, then number), fetches pages through the
+recognized number with scanlator, then number; a book of a group, whose
+position is its slot and not a number its source gave it, by URL, then by
+the one chapter its source lists when it lists exactly one, and never by
+number), fetches pages through the
 engine six at a time, judges each by its bytes, and writes the CBZ beside its
 place, page by page in order as they come, and renames it. One chapter per source at a time, three sources at once.
 A failure backs off: 15 s doubling, 60 s doubling for a rate limit or a site's

@@ -135,6 +135,8 @@ type Asked = {
 	names: string[];
 	/** Its chapters here, by what the source calls them. */
 	local: { id: number; url: string; position: number; scanlator: string }[];
+	/** One book of a group: its position is its slot, not a chapter number (`matchSourceChapters`). */
+	book?: boolean;
 	/** Keep what the source said: its address, its chapters, and its own words for the series. */
 	save: (engineUrl: string, matched: Iterable<[number, SourceChapter]>, details: Manga) => void;
 };
@@ -170,7 +172,9 @@ async function askSource(
 		{ mangaData: { ...details, url: engineUrl, title: details.title || (a.title ?? '') } },
 		opts
 	);
-	const { matched, unmatched } = matchSourceChapters(a.names, a.local, chapters);
+	const { matched, unmatched } = matchSourceChapters(a.names, a.local, chapters, {
+		book: a.book
+	});
 	a.save(engineUrl, matched, details);
 	return unmatched;
 }
@@ -284,6 +288,7 @@ export async function resolveBook(
 			local: e.url
 				? [{ id: entryId, url: e.url, position: e.position, scanlator: e.scanlator }]
 				: [],
+			book: true,
 			save: (engineUrl, matched) =>
 				d.db.transaction(() => {
 					d.db

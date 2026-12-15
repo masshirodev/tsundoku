@@ -51,6 +51,8 @@ const asked: { method: string; url?: string; sourceId?: string }[] = [];
 const failing = new Set<string>();
 /** Urls a source has since moved to another address. */
 const moved = new Map<string, string>();
+/** Urls whose source lists this many chapters, numbered from 1, none at the gallery's own URL. */
+const lists = new Map<string, number>();
 let server: Server;
 
 beforeAll(async () => {
@@ -80,9 +82,20 @@ beforeAll(async () => {
 					status: 2,
 					thumbnail_url: null
 				});
-			if (b.method === 'getChapterList')
+			if (b.method === 'getChapterList') {
+				const many = lists.get(url);
+				if (many)
+					return json(
+						Array.from({ length: many }, (_, i) => ({
+							url: `${url}/part/${i + 1}`,
+							name: `Chapter ${i + 1}`,
+							scanlator: null,
+							chapter_number: i + 1
+						}))
+					);
 				// A gallery lists one chapter, under its own URL.
 				return json([{ url: `${url}/read`, name: 'Chapter', scanlator: null, chapter_number: 1 }]);
+			}
 			if (b.method === 'getPageList')
 				return json(
 					[1, 2].map((i) => ({
@@ -121,6 +134,7 @@ const reset = () => {
 	asked.length = 0;
 	failing.clear();
 	moved.clear();
+	lists.clear();
 	db.prepare(`DELETE FROM series`).run();
 	db.prepare(`DELETE FROM tombstones`).run();
 	db.prepare(`DELETE FROM settings WHERE key LIKE 'source_%' OR key LIKE 'source-%'`).run();
@@ -323,6 +337,42 @@ describe('the series screen, once grouped', () => {
 		// Each ask is details then chapters; six books is at most twelve calls.
 		await new Promise((ok) => setTimeout(ok, 150));
 		expect(asked.slice(before).filter((c) => c.method === 'getDetailsManga').length).toBe(6);
+	});
+
+	it('finds a book whose chapter moved by the one chapter its source lists, whatever its slot', async () => {
+		const { entryIds, one, two } = await pair();
+		// The source moved both: their chapters' URLs are not the entries' any more.
+		moved.set(one.url, '/moved/1');
+		moved.set(two.url, '/moved/2');
+		const chapter = (id: number) =>
+			db.prepare(`SELECT engine_url AS url FROM engine_chapters WHERE entry_id = ?`).get(id);
+		db.prepare(`DELETE FROM engine_chapters`).run();
+		await worker.resolveBook(entryIds[1], deps, true);
+		// Slot 2, its source's chapter 1.
+		expect(chapter(entryIds[1])).toEqual({ url: '/moved/2/read' });
+		await worker.resolveBook(entryIds[0], deps, true);
+		expect(chapter(entryIds[0])).toEqual({ url: '/moved/1/read' });
+	});
+
+	it('never takes a book’s slot for a chapter number when its source lists several', async () => {
+		const { entryIds, two } = await pair();
+		moved.set(two.url, '/moved/2');
+		lists.set('/moved/2', 3);
+		db.prepare(`DELETE FROM engine_chapters`).run();
+		const unmatched = await worker.resolveBook(entryIds[1], deps, true);
+		// Asked, and nothing picked: its chapter 2 is not slot 2's book.
+		expect(unmatched).toHaveLength(3);
+		expect(db.prepare(`SELECT 1 FROM engine_chapters WHERE entry_id = ?`).get(entryIds[1])).toBe(
+			undefined
+		);
+		// Its own URL still finds it among several.
+		db.prepare(`UPDATE entries SET source_url = '/moved/2/part/3' WHERE id = ?`).run(entryIds[1]);
+		await worker.resolveBook(entryIds[1], deps, true);
+		expect(
+			db
+				.prepare(`SELECT engine_url AS url FROM engine_chapters WHERE entry_id = ?`)
+				.get(entryIds[1])
+		).toEqual({ url: '/moved/2/part/3' });
 	});
 
 	it('keeps the source’s new address on the book, not the series', async () => {
