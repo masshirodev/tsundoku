@@ -240,17 +240,25 @@ run that is killed leaves its folder until the next run on the same `TMPDIR`.
 **A killed run's servers are stopped by the next run.** A runner killed
 outright (`kill -9`, a closed session) runs no global teardown, so a server a
 global setup started is reparented and serves on, with its database deleted
-under it by the next run's sweep. So `tests/friend-setup.ts` records its server
-in the run's folder (`servers/friend.json`: its pid, the process's start time
-from `/proc`, its port), and the sweep (`tests/helpers/run-servers.ts`), before
-it removes a folder whose runner is gone, stops each recorded server that is
-still the same process (SIGTERM, then SIGKILL after 5 s), and says so:
-`[run-dir] stopped the friend server (pid …, port …) left by run …, whose
-runner is gone`. A folder whose runner is alive (another checkout's run on the
-same `TMPDIR`) is never opened; a recorded pid whose start time no longer
-matches is left alone; nothing is stopped by name or pattern. Only folders
-under the run's own `TMPDIR` are seen. The browse world's preview is not
-recorded, so a killed run leaves it serving.
+under it by the next run's sweep. So `tests/friend-setup.ts` and
+`tests/browse-setup.ts` record their servers in the run's folder
+(`servers/friend.json` and `servers/browse.json`: the pid, the process's start
+time from `/proc`, the port; each before it waits for the server to answer, so
+a runner killed while it starts leaves it named too), and the sweep
+(`tests/helpers/run-servers.ts`), before it removes a folder whose runner is
+gone, stops each recorded server that is still the same process (SIGTERM, then
+SIGKILL after 5 s), and says so: `[run-dir] stopped the browse server (pid …,
+port …) left by run …, whose runner is gone`. The browse preview is spawned as
+`node node_modules/vite/bin/vite.js preview`, not through `npx`, so the pid
+recorded is the server's own. The runner is known the same way, by pid and
+start time: the run writes `runner.json` in its folder, and a folder whose pid
+is alive but names a process started at another time (the killed runner's pid,
+taken since) is a dead run's and is swept. A folder without `runner.json`, or
+with one that cannot be read, keeps the older rule: a live pid is a live run. A
+folder whose runner is alive (another checkout's run on the same `TMPDIR`) is
+never opened; a recorded pid whose start time no longer matches is left alone;
+nothing is stopped by name or pattern. Only folders under the run's own
+`TMPDIR` are seen.
 
 ## Unit specs
 

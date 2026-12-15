@@ -9,6 +9,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { E2E_TOKEN } from '../playwright.config';
 import { startOpdsServer } from './helpers/opds-server';
+import { RUN_DIR } from './helpers/run-dir';
+import { recordServer } from './helpers/run-servers';
 import {
 	BROWSE_PORT,
 	ENGINE_PORT,
@@ -789,9 +791,11 @@ export default async function setup() {
 	seed(dbPath, store);
 	const engine = await startEngine();
 	const repos = await startRepos(store);
+	// Node itself, not `npx`: the pid recorded below is then the server's own,
+	// not a wrapper's whose child would outlive it (friend-setup.ts does the same).
 	const preview: ChildProcess = spawn(
-		'npx',
-		['vite', 'preview', '--port', String(BROWSE_PORT), '--strictPort'],
+		process.execPath,
+		['node_modules/vite/bin/vite.js', 'preview', '--port', String(BROWSE_PORT), '--strictPort'],
 		{
 			env: {
 				...process.env,
@@ -823,6 +827,9 @@ export default async function setup() {
 			stdio: 'ignore'
 		}
 	);
+	// Before the wait, so a runner killed while it starts leaves it named too:
+	// the next run's sweep stops it (tests/helpers/run-servers.ts).
+	if (preview.pid) recordServer(RUN_DIR, 'browse', preview.pid, BROWSE_PORT);
 	let up = false;
 	for (let i = 0; i < 120 && !up; i++) {
 		try {

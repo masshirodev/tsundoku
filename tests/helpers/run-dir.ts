@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RUN_PREFIX, sweepRuns } from './run-servers';
+import { recordRunner, RUN_PREFIX, sweepRuns } from './run-servers';
 
 /**
  * One temporary directory per e2e run, so a run cleans up after
@@ -24,7 +24,8 @@ import { RUN_PREFIX, sweepRuns } from './run-servers';
  * whose returned function, the teardown, removes it, and the runner removes
  * it again as it exits, after the web servers it stopped wrote their last.
  * A run that was killed leaves its directory, so the next run removes any
- * whose runner is no longer alive, and first stops the servers that run
+ * whose runner is no longer alive (its pid gone, or since taken by a process
+ * that started at another time), and first stops the servers that run
  * recorded there and left running (`run-servers.ts`). Only directories
  * under this run's own `TMPDIR` are seen: a run started with another one is
  * swept by the next run that shares it.
@@ -34,6 +35,9 @@ if (!process.env.PLAYWRIGHT_RUN_DIR) {
 	sweepRuns(base);
 	const dir = join(base, `${RUN_PREFIX}${process.pid}`);
 	mkdirSync(dir, { recursive: true });
+	// Its pid and start time: a pid alone may name another process once this
+	// one is killed, and the next run's sweep would take it for this run.
+	recordRunner(dir, process.pid);
 	process.env.PLAYWRIGHT_RUN_DIR = dir;
 	process.env.TMPDIR = dir;
 	// The runner stops the web servers after the global teardown, and they
