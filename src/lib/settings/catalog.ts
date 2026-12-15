@@ -28,6 +28,13 @@ export type ValueDef = {
 	def: Json;
 	/** How the value reads in a band ("125%", "ON"), when the options don't say. */
 	label?: (v: Json) => string;
+	/**
+	 * A key whose value stands for this one while this one is absent: an
+	 * older build's shared key that a device may still hold an answer in.
+	 * Such a value is never removed (`writeValue`), so its key is absent
+	 * only on a device that has never stored it.
+	 */
+	fallbackKey?: string;
 };
 
 const pct = (v: Json) => `${Math.round(Number(v) * 100)}%`;
@@ -151,7 +158,14 @@ export const VALUES = {
 	'anime.volume': { where: 'device', key: 'tsundoku:anime:volume', def: 1, label: pct },
 	// Its own key because the player's default is on and the readers' off: one key
 	// with two defaults is what made SETTINGS say OFF while the player hid it.
-	'anime.cursor': { where: 'device', key: 'tsundoku:anime:cursor', def: true, label: onOff },
+	// The readers' key stood for the player's in older builds (src/lib/reader/cursor.ts).
+	'anime.cursor': {
+		where: 'device',
+		key: 'tsundoku:anime:cursor',
+		def: true,
+		label: onOff,
+		fallbackKey: 'tsundoku.reader.cursor'
+	},
 	// 04 — downloading
 	'dl.quality': { where: 'library', key: 'anime_download_quality', def: '1080' },
 	// The languages kept beside the original; '' keeps every one.

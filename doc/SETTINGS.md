@@ -159,11 +159,16 @@ NEXT ROW`: a series keeps a track, never a look.
   the cursor when the controls go during playback. It is a separate key from
   the readers' because the two defaults differ, and one key with two defaults
   would make this page say OFF while the player hid the cursor. Older versions
-  had the player read the readers' key, so the first time a device opens the
-  player an answer stored there is carried to this one, once
-  (`src/lib/reader/cursor.ts`): a RESET removes this value, and reading the
-  readers' key again would bring the old OFF back. On a device holding that OFF, this row reads ON until the player
-  has been opened once there, since the carry happens in the player.
+  had the player read the readers' key, so an answer a device holds there
+  stands for this one while this one is absent (`fallbackKey` in the
+  catalogue, read by `readValue`): this row reads it, and the player's first
+  open there writes it into this key (`src/lib/reader/cursor.ts`). From then
+  on the two are apart. This key is never removed again: ON (the default) and
+  RESET write ON out rather than removing it (`writeValue`), so neither can
+  bring the readers' OFF back, and an ON written out still counts as unchanged.
+  A device an older build already carried nothing for (its
+  `tsundoku:anime:cursor.carried` flag set, this key absent) opens ON, as it
+  did.
 
 ## 04 — Downloading
 
