@@ -12,7 +12,7 @@
 	import { MediaQuery, SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { TV } from '$lib/device.svelte';
 	import { navigating, page } from '$app/state';
-	import { refreshInBackground } from '$lib/refresh';
+	import { refreshUnlessLeaving } from '$lib/refresh';
 	import Banner from '$lib/components/chrome/Banner.svelte';
 	import { browser, version } from '$app/environment';
 	import UpdateModal from './UpdateModal.svelte';
@@ -490,8 +490,11 @@
 	 * the next re-read. A first page that came back the same asks nothing more
 	 * (`repeatsFirst`): series that moved only into passed positions past it
 	 * wait for the next re-read (doc/LIBRARY.md, "Pages"). Skipped while a
-	 * navigation is on its way (it brings fresh data, and the refresh would
-	 * cancel it).
+	 * navigation is on its way, this screen's own included (it brings fresh
+	 * data, and the refresh would cancel it), and through
+	 * `refreshUnlessLeaving` while a ← is on its way too: a popstate moves
+	 * `location` before SvelteKit sets `navigating`, and a re-read in that
+	 * window would cancel the back press.
 	 */
 	function readAgainForRepeats() {
 		if (repeatsReadFor === listKey || navigating.to) return;
@@ -501,7 +504,7 @@
 		// Cleared once the read has settled and the effect has seen it, so a
 		// re-read that was skipped, or answered nothing new, cannot keep a later
 		// re-read (a rating saved) from refilling the pages.
-		void refreshInBackground()
+		void refreshUnlessLeaving()
 			.then(() => tick())
 			.finally(() => {
 				if (repeatsFirst === first) repeatsFirst = null;
