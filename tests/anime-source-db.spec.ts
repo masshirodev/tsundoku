@@ -1,9 +1,15 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+
+// A show's cover is kept only when its host is on the internet, which is a real
+// DNS lookup with no bound of its own (net-guard.ts). The fake's host resolves
+// to nothing, as it does off this stub, without asking the box's resolver,
+// whose one stall of 5 s timed a case out and leaked its late calls into the next.
+vi.mock('node:dns/promises', () => ({ lookup: async () => [] }));
 
 // Before anything imports db.ts: getDb() reads this once and memoises.
 process.env.DATABASE_PATH = ':memory:';
@@ -21,6 +27,7 @@ const animeFollow = await import('$lib/server/anime/follow');
 const queue = await import('$lib/server/engine/queue');
 const { forgetSourceUse } = await import('$lib/server/library-sources');
 const { SHOWN_MS } = await import('$lib/server/engine/anime-source');
+const flags = await import('$lib/server/engine/source-flags');
 
 // An Aniyomi source on the engine (doc/ANIME.md): the same
 // questions a Mihon source answers, under their anime names, and an anime
@@ -112,6 +119,9 @@ beforeEach(() => {
 	browse.forgetAll();
 	forgetSourceUse();
 });
+// A case that times out is abandoned, not stopped: its own `finally` may never
+// run, so the switch it turned on is turned off here before the next case.
+afterEach(() => flags.setSourceFlag(ANIME, 'addedHidden', false));
 
 describe('an anime source in BROWSE', () => {
 	it('lists under ANIME, and is asked its anime names for the same questions', async () => {
@@ -154,7 +164,6 @@ describe('SAME TITLE', () => {
 // Before the anime below is added: its episodes' addresses are this one's too.
 describe('a source that adds hidden', () => {
 	it('ADDED HIDDEN: added from a source that adds hidden, it starts hidden, a browsing record once ADD promotes it', async () => {
-		const flags = await import('$lib/server/engine/source-flags');
 		const row = (id: number) =>
 			db.prepare(`SELECT hidden, in_library AS inLibrary FROM series WHERE id = ?`).get(id);
 		const mangaId = `${ANIME}~${Buffer.from('/anime/hidden-add').toString('base64url')}`;
@@ -201,7 +210,10 @@ describe('an anime, previewed and added', () => {
 			'S1 · Ep. 2 · The Ferry',
 			'S1 · Ep. 1'
 		]);
-		expect(calls.find((c) => c.method === 'getEpisodeList')?.animeData?.url).toBe('/anime/1');
+		// This show's own calls: a late one for another show can't stand in for it.
+		expect(
+			calls.filter((c) => c.method === 'getEpisodeList').map((c) => c.animeData?.url)
+		).toContain('/anime/1');
 		expect(await downloads.mangaKey(id)).toBe(`aniyomi:${ANIME}:/anime/1`);
 	});
 
@@ -210,7 +222,9 @@ describe('an anime, previewed and added', () => {
 		// for it a second time, which a site can turn away.
 		calls = [];
 		const seriesId = await downloads.addToLibrary(id);
-		expect(calls.filter((c) => c.method === 'getEpisodeList')).toEqual([]);
+		expect(
+			calls.filter((c) => c.method === 'getEpisodeList' && c.animeData?.url === '/anime/1')
+		).toEqual([]);
 		const s = db
 			.prepare(`SELECT kind, source, origin_key, root_id FROM series WHERE id = ?`)
 			.get(seriesId);
