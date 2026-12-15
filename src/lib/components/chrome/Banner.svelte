@@ -210,8 +210,10 @@
 	.end > :global(form) {
 		display: flex;
 	}
-	/* Every caller's button and link is the accent cell; the ✕ is not one. */
-	.act :global(:is(button, a):not(.x)) {
+	/* Every caller's button and link is the accent cell; the ✕ is not one, and
+	   nor is the band's own detail link (SEE LOG, `.meta`), which this rule's
+	   higher specificity otherwise painted as one. */
+	.act :global(:is(button, a):not(.x):not(.meta)) {
 		align-self: stretch;
 		display: flex;
 		align-items: center;

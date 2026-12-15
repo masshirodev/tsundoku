@@ -710,6 +710,26 @@ test.describe('SELECT ALL past one page', () => {
 		}
 	});
 
+	test('FAV pressed while the id GET takes 20 s still posts every id, not the loaded pages', async ({
+		page
+	}) => {
+		// Past the bar's old 15 s wait and inside the GET's own 30 s bound.
+		test.setTimeout(90_000);
+		const bulk = bulks(page);
+		await page.route(isBulk, (route) => route.abort());
+		const { out, loaded, n } = await selectAllHeld(page);
+		await page.getByRole('toolbar').getByRole('button', { name: 'FAV', exact: true }).click();
+		await page.waitForTimeout(20_000);
+		// Still waiting on the GET: nothing posted, and no part of the selection.
+		expect(bulk).toHaveLength(0);
+		await out[0].continue();
+		await expect.poll(() => bulk.length).toBe(1);
+		const sent = new URLSearchParams(bulk[0]);
+		expect(sent.get('do')).toBe('fav');
+		expect(sent.getAll('id')).toHaveLength(n);
+		expect(n).toBeGreaterThan(loaded);
+	});
+
 	test('✕ while a FAV waits on the id GET: nothing is posted when it lands', async ({ page }) => {
 		const bulk = bulks(page);
 		await page.route(isBulk, (route) => route.abort());
@@ -725,7 +745,7 @@ test.describe('SELECT ALL past one page', () => {
 	test('a plain HIDE whose by-id read never answers refuses after its wait, and posts nothing', async ({
 		page
 	}) => {
-		test.setTimeout(60_000);
+		test.setTimeout(90_000);
 		const { shelf, drop } = lotShelf();
 		let release: () => void = () => {};
 		try {
@@ -733,10 +753,10 @@ test.describe('SELECT ALL past one page', () => {
 			const held = await selectAllPostHeld(page, shelf);
 			release = held.release;
 			await plainHide(page).click();
-			// The bar's wait is 15 s (PLAIN_WAIT_MS); the read never lands.
+			// The bar's wait is 30 s (PLAIN_WAIT_MS); the read never lands.
 			await expect(page.locator('.fold-refused')).toHaveText(
 				`NOT HIDDEN · ${held.n - held.loaded} SERIES NOT READ YET · TRY AGAIN`,
-				{ timeout: 25_000 }
+				{ timeout: 45_000 }
 			);
 			await expect(page.getByRole('dialog', { name: 'Hide' })).toHaveCount(0);
 			expect(bulk).toHaveLength(0);
@@ -774,6 +794,41 @@ test.describe('SELECT ALL past one page', () => {
 		await tapGroup(page);
 		await expectGroupOf(page, n);
 		await expect(page.locator('.fold-refused')).toHaveCount(0);
+	});
+
+	test('the by-id read never answering: GROUP refuses once the read’s bound has passed', async ({
+		page
+	}) => {
+		// The bound is the library read's own 30 s (`LIBRARY_READ_WAIT_MS`): waited for real.
+		test.setTimeout(120_000);
+		const { out, loaded, n } = await selectAllHeld(page);
+		const held: Route[] = [];
+		const isRead = (u: URL) => u.pathname === '/api/library' && !u.searchParams.has('ids');
+		await page.route(isRead, (route) => {
+			if (route.request().method() !== 'POST') return route.continue();
+			// Never answered: only the page's own bound can end it.
+			held.push(route);
+		});
+		const given = page.waitForEvent('requestfailed', {
+			predicate: (r) => r.method() === 'POST' && isRead(new URL(r.url())),
+			timeout: 60_000
+		});
+		await out[0].continue();
+		await expect(count(page)).toHaveText(`${n} SELECTED`);
+		await expect.poll(() => held.length).toBeGreaterThan(0);
+		const started = Date.now();
+		await tapGroup(page);
+		// Waiting on the read: no sheet, and no refusal yet.
+		await expect(groupSheet(page)).toHaveCount(0);
+		await expect(page.locator('.fold-refused')).toHaveCount(0);
+		await given;
+		expect(Date.now() - started).toBeGreaterThan(20_000);
+		await expect(page.locator('.fold-refused')).toHaveText(
+			`GROUP NEEDS EVERY SERIES READ · ${n - loaded} NOT READ · TRY AGAIN`,
+			{ timeout: 45_000 }
+		);
+		await expect(groupSheet(page)).toHaveCount(0);
+		await page.unroute(isRead);
 	});
 
 	test('a DELETE waiting on the id GET opens nothing when the selection is empty by then', async ({

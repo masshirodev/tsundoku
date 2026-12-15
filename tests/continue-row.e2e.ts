@@ -483,8 +483,8 @@ test.describe('a held press on the row', () => {
 		test.skip(info.project.name !== 'tablet-portrait', 'the state once');
 		await page.goto('/');
 		await expect(row(page).locator('a.band')).toHaveCount(1);
-		// Another series than the row's: a failed read leaves the sheet's id set,
-		// so a hold on the same one asks nothing.
+		// Another series than the row's, so the second hold is a door of its own
+		// (the same series held twice is the case below).
 		const rowTitle = (await row(page).locator('.title').textContent())!.trim();
 		const tile = page
 			.locator('.grid .tile')
@@ -508,6 +508,32 @@ test.describe('a held press on the row', () => {
 		await onTile;
 		await expect(page.getByRole('dialog')).toHaveCount(0);
 		await context.setOffline(false);
+	});
+
+	test('offline, a second hold on the same series asks again, and online it opens', async ({
+		page,
+		context
+	}, info) => {
+		test.skip(info.project.name !== 'tablet-portrait', 'the state once');
+		await page.goto('/');
+		await expect(row(page).locator('a.band')).toHaveCount(1);
+		await context.setOffline(true);
+		await page.evaluate(() => dispatchEvent(new Event('offline')));
+		await expect(row(page)).toHaveClass(/unavailable/);
+		const failed = () => page.waitForEvent('requestfailed', (r) => SERIES_READ.test(r.url()));
+		// The same row, held twice: each hold asks, and none opens a sheet.
+		for (let i = 0; i < 2; i++) {
+			const asked = failed();
+			await row(page).click({ button: 'right', position: { x: 3, y: 3 } });
+			await asked;
+			await expect(page.getByRole('dialog')).toHaveCount(0);
+		}
+		// Back online, the same hold opens it.
+		await context.setOffline(false);
+		await page.evaluate(() => dispatchEvent(new Event('online')));
+		const sheet = await sheetOf(page);
+		await row(page).click({ button: 'right', position: { x: 3, y: 3 } });
+		await expect(sheet).toBeVisible();
 	});
 
 	test('while selecting a hold is not a pick: no sheet, and nothing is ticked', async ({

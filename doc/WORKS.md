@@ -111,7 +111,9 @@ selection bars prepend it to `groupAnswers`, which stays the books' rule).
   library's load answers its own first page, each page after it is read as it
   arrives, and a by-id selection asks for the ids it holds. GROUP's sheet
   takes its rows once, on open, so SHOW and GROUP wait for those reads,
-  bounded at 3 s, before the sheet reads the selection: a season past the
+  bounded at 3 s (a by-id selection's read, up to 10,000 ids a chunk, at the
+  library read's own 30 s, `LIBRARY_READ_WAIT_MS`), before the sheet reads
+  the selection: a season past the
   first page draws its own line rather than the library's `ANIME · …
 WATCHED`, and a read that fails or never answers still opens the sheet, with
   the line the row has. A person page's row, whose `TagItem` carries a READ
@@ -156,10 +158,15 @@ kind's name), mixed hidden and visible roots (`alike`), a series already part
 of a merged show, a selection touching **two Works**, and a series that
 already holds more than one season of its own (its link and source would not
 have one season number to take). The sheet offers ONE SHOW only for what the
-merge would accept: two or more video series, all hidden or all visible, and in
-at most one Work (`isSeasonSet` reads `Picked`'s `hidden` and `work`). A
-selection already part of a merged show is the one refusal the page cannot know
-before it posts. `?/group` posts `answer=show`, lands on the show's screen
+merge would accept: two or more video series, all hidden or all visible, in
+at most one Work (`isSeasonSet` reads `Picked`'s `hidden` and `work`), and none
+of them already a merged show (`Picked.merged`, which the show facts carry:
+the library's and the search's `groupFacts`, and `/series/facts` for the pages
+after the first and SELECT ALL's by-id read, all through
+`showFactsWithMerged`). Where no show facts were read (a person page's series,
+or a read that failed) the page does not know, and MERGE's refusal says it. A
+series that holds more than one season of its own is the one refusal the page
+never knows before it posts. `?/group` posts `answer=show`, lands on the show's screen
 with `?created=N&merge=1`, and that band's UNDO is **UNGROUP**. The band draws
 only while the journal exists, and its form carries `show=1` so a second
 press, or a tab left on the URL, is a no-op redirect rather than the books'
@@ -644,11 +651,18 @@ Work's series is what the viewer may see: with reveal off it counts only the
 visible parts, so a Work of two with one part hidden on its own is sent
 `series: 1`, and nothing on a page with reveal off says a hidden part exists;
 with reveal on it counts every part. So that count is not what HIDE ALL hides,
-and the bulk bar's HIDE sheet gives no number at all, in either reveal state:
+and the bulk bar's HIDE sheet gives no Work a number, in either reveal state:
 its HIDE ALL names the Work (`HIDE ALL`, over `Every part of the Work`), and
+when the selection also holds series in no Work, which `?/hideAll` hides as
+well, it counts those, which the viewer sees (`Every part of the Work, and the
+2 on their own`, `the 1 on its own`); and
 its TAKE OUT says what happens to the rest without counting it (`THE REST STAY
 · ONE LEFT ALONE ENDS THE WORK`: a Work left with one part ends, hidden part
-or not). The series screen's sheet, drawn on one Work, keeps its `HIDE ALL n`.
+or not). The series screen's sheet, drawn on one Work, keeps its `HIDE ALL n`
+and `THE OTHER n STAY A WORK` with reveal on, where `work.of` counts every part;
+with reveal off it draws the same words with no number as the bar's, because
+`seriesWorkRow` counts only the visible parts there and `?/hideWork` hides the
+hidden ones too (a half-hidden Work of two said `HIDE ALL 1` and hid two).
 
 `?/work` is the sheet's own action. It refuses a selection that touches **two
 or more** Works, which is what a whole-shelf SELECT ALL would be, so one Work
@@ -743,7 +757,10 @@ HIDE and UNHIDE, `?/hideAll`, `?/showAll`, both UNDOs, TAKE OUT's own hide
 on both screens, an import's fold, and a source's CONCEAL and its UNDO
 (`src/routes/browse/conceal.server.ts`). A series in no Work is written as a
 plain hide. The series sheet does not ask a new question: on a part its cell
-says `HIDE ALL n` (or `UNHIDE ALL n`), the HIDE sheet's words, and the band
+says `HIDE ALL n` (or `UNHIDE ALL n`), the HIDE sheet's words, with reveal on;
+with reveal off it says `HIDE ALL`, because its count is every part, hidden
+ones too, and a number past the parts the viewer sees would tell that a
+hidden one exists. And the band
 says the Work went whole: the library's own, and on the search page the same
 band and UNDO (the sheet hands the answer to the page that opened it, since
 SvelteKit applies an action's answer only on the action's own page). The

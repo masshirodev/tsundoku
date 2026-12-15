@@ -24,7 +24,17 @@ import type { Kind } from './types.ts';
  * Server-read (`season-facts.ts`, `showRowFacts`), because no card carries
  * them.
  */
-export type ShowFacts = { source: string | null; year: number | null; here: number };
+/**
+ * A show row's facts (`/series/facts`, the loads' `groupFacts`). `merged`:
+ * the series already holds a merged season; absent in an answer kept from
+ * before it was sent, which reads as not merged, as every answer did.
+ */
+export type ShowFacts = {
+	source: string | null;
+	year: number | null;
+	here: number;
+	merged?: boolean;
+};
 
 export type Picked = {
 	id: number;
@@ -40,6 +50,12 @@ export type Picked = {
 	readCount?: number;
 	/** A show's own line (`<SOURCE> · 12 EP. · 2026 · 6 WATCHED · 3 HERE`), when the page read it. */
 	show?: ShowFacts | null;
+	/**
+	 * Already a merged show (`show.merged`, where the page read it): GROUP does
+	 * not offer ONE SHOW for a selection holding one, since `mergeSeasons`
+	 * refuses a season already merged. Absent where nothing said so.
+	 */
+	merged?: boolean;
 	/**
 	 * The Work it is a part of, as its tile or card said: HIDE asks first about
 	 * a Work, past the first page as well as on it.
@@ -158,6 +174,7 @@ function samePicked(a: Picked, b: Picked): boolean {
 		a.show?.source === b.show?.source &&
 		a.show?.year === b.show?.year &&
 		a.show?.here === b.show?.here &&
+		a.merged === b.merged &&
 		a.work?.id === b.work?.id &&
 		a.work?.name === b.work?.name &&
 		a.inWork === b.inWork &&
@@ -193,6 +210,7 @@ export function pickedOfCard(
 		readCount: c.readCount,
 		meta: sheetMeta(c),
 		show,
+		merged: show?.merged === true,
 		work,
 		inWork: work?.name ?? null,
 		hidden: c.hidden,
@@ -224,6 +242,7 @@ export function pickedOfPart(
 		readCount: p.read,
 		meta: `${kindLabel(p.kind)} · ${count(p.entries)} ${unitLabel(p.kind)}${isFinished(p) ? ' · READ ✓' : ''}`,
 		show,
+		merged: show?.merged === true,
 		work,
 		inWork,
 		hidden: p.hidden,
@@ -346,26 +365,61 @@ export type FactsAnswer = { picked: Picked[]; missing: number[] };
 export const SHOW_FACTS_WAIT_MS = 3000;
 
 /**
+ * How long a read of the library itself may take: a page of the grid
+ * (`+page.svelte`'s `fetchPage`), SELECT ALL's id read, and the by-id read
+ * (`readFacts`, its show facts included). 30 s against a measured
+ * 6,800-series library (doc/LIBRARY.md, "Pages"); far past what any of them
+ * takes, short of a stall held for the life of the page.
+ */
+export const LIBRARY_READ_WAIT_MS = 30_000;
+
+/**
+ * A fetch given up after `waitMs`, its body read (`read`) inside the bound so a
+ * stream that stalls after the headers ends too. A timer and a controller, not
+ * `AbortSignal.timeout`: that is Chrome 103, an old TV box's WebView (minSdk 23,
+ * doc/TV-APP.md) may not have it, and a throw there would read as every such
+ * read failing. The controller goes back to Chrome 66. Throws as `fetch` does;
+ * a read past the bound throws an `AbortError`.
+ */
+export async function fetchWithin<T>(
+	url: string,
+	init: RequestInit,
+	waitMs: number,
+	read: (res: Response) => Promise<T>
+): Promise<T> {
+	const asking = new AbortController();
+	const timer = setTimeout(() => asking.abort(), waitMs);
+	try {
+		return await read(await fetch(url, { ...init, signal: asking.signal }));
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/**
  * A show's row facts (GROUP's meta line) for a by-id read: a second ask, because
  * the card the library answers carries no source, year or file count. A read
  * that fails leaves the rows without the line rather than failing the cards.
  * The library page's later pages ask it too (`+page.svelte`), since the load's
- * `groupFacts` only covers its own first page. Bounded (`SHOW_FACTS_WAIT_MS`),
- * so a stalled request cannot hold the chain.
+ * `groupFacts` only covers its own first page. Bounded (`SHOW_FACTS_WAIT_MS` for the
+ * page chain's asks, `LIBRARY_READ_WAIT_MS` for `readFacts`' larger ones), so a
+ * stalled request cannot hold the chain.
  */
 export async function readShowFacts(
 	ids: readonly number[],
 	waitMs: number = SHOW_FACTS_WAIT_MS
 ): Promise<Record<string, ShowFacts> | null> {
 	try {
-		const res = await fetch('/series/facts', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ ids }),
-			signal: AbortSignal.timeout(waitMs)
-		});
-		if (!res.ok) return null;
-		return (await res.json()) as Record<string, ShowFacts>;
+		return await fetchWithin(
+			'/series/facts',
+			{
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ ids })
+			},
+			waitMs,
+			async (res) => (res.ok ? ((await res.json()) as Record<string, ShowFacts>) : null)
+		);
 	} catch {
 		return null;
 	}
@@ -373,25 +427,37 @@ export async function readShowFacts(
 
 /**
  * The facts of `ids` from the library by id, in chunks of `FACTS_MAX`
- * since the server reads no more than that at once. Null when nothing could be
- * asked; a chunk that fails after one that answered keeps what came back.
+ * since the server reads no more than that at once, each bounded by
+ * `LIBRARY_READ_WAIT_MS`. Null when nothing could be asked; a chunk that fails
+ * or outlasts the bound after one that answered keeps what came back.
  */
 export async function readFacts(ids: readonly number[]): Promise<FactsAnswer | null> {
 	const out: FactsAnswer = { picked: [], missing: [] };
 	for (let at = 0; at < ids.length; at += FACTS_MAX) {
 		const chunk = ids.slice(at, at + FACTS_MAX);
 		try {
-			const res = await fetch('/api/library', {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ ids: chunk })
-			});
-			if (!res.ok) return at === 0 ? null : out;
-			const { series, missing } = (await res.json()) as {
-				series: LibraryCard[];
-				missing?: number[];
-			};
-			out.picked.push(...pickedOfCards(series, new Set(chunk), (await readShowFacts(chunk)) ?? {}));
+			// Bounded as a page of the grid is: a POST that never answers would
+			// hold `UnseenFacts.fill`, and GROUP, HIDE's sheet and DELETE behind
+			// it, until ✕. Past the bound it is a failed chunk, and their
+			// refusals (N NOT READ) say so.
+			const got = await fetchWithin(
+				'/api/library',
+				{
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ ids: chunk })
+				},
+				LIBRARY_READ_WAIT_MS,
+				async (res) =>
+					res.ok ? ((await res.json()) as { series: LibraryCard[]; missing?: number[] }) : null
+			);
+			if (!got) return at === 0 ? null : out;
+			const { series, missing } = got;
+			// The library read's bound, not the page chain's 3 s: a chunk is up to
+			// FACTS_MAX ids, about five queries an anime row, and a cut-off read
+			// would leave its rows without the show line, unsaid.
+			const show = await readShowFacts(chunk, LIBRARY_READ_WAIT_MS);
+			out.picked.push(...pickedOfCards(series, new Set(chunk), show ?? {}));
 			out.missing.push(...(missing ?? []));
 		} catch {
 			return at === 0 ? null : out;

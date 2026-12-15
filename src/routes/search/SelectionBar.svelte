@@ -14,7 +14,14 @@
 	import { langCode } from '$lib/library/editions';
 	import { groupAnswers, isSeasonSet } from '$lib/library/books';
 	import { allHiddenAmong } from '$lib/library/works';
-	import { pickedInOrder, titlesLine, workOf, type Picked } from '$lib/library/selection';
+	import {
+		fetchWithin,
+		LIBRARY_READ_WAIT_MS,
+		pickedInOrder,
+		titlesLine,
+		workOf,
+		type Picked
+	} from '$lib/library/selection';
 	import type { Kind, RefreshBatch, Shelf } from '$lib/library/types';
 	import { num, upper } from '$lib/i18n/format';
 	import { m } from '$lib/paraglide/messages';
@@ -58,6 +65,7 @@
 		ondismissBatch,
 		ongrouped,
 		ongroupstale,
+		ondeletefailed,
 		onhide,
 		onhideanswer,
 		ondeleted
@@ -83,6 +91,14 @@
 		ongrouped: (answer?: Record<string, unknown>) => void;
 		/** GROUP's sheet refused and closed; `/search` draws why and reads its lists again. */
 		ongroupstale?: (message: string) => void;
+		/**
+		 * A DELETE that came back without a success, for a page that keeps its
+		 * own refusal over the bar (`/search`'s `barRefused`, which lasts until
+		 * the selection or the query changes, the next bulk action, or the end
+		 * of SELECT). Without it the bar says so itself, until the selection
+		 * moves or the next DELETE.
+		 */
+		ondeletefailed?: (message: string) => void;
 		onhide: () => void | Promise<void>;
 		/** The answer of HIDE's own sheet, for a page SvelteKit does not apply it to. */
 		onhideanswer?: (data: Record<string, unknown>) => void;
@@ -100,6 +116,8 @@
 		meta: string;
 		readCount?: number;
 		show?: import('$lib/library/selection').ShowFacts | null;
+		/** Already a merged show: withdraws ONE SHOW as well. */
+		merged: boolean;
 		inWork: string | null;
 		/** ONE SHOW's own checks: a mixed hidden set, or two Works, withdraws it. */
 		hidden: boolean;
@@ -117,6 +135,7 @@
 			meta: p.meta,
 			readCount: p.readCount,
 			show: p.show,
+			merged: p.merged === true,
 			inWork: p.inWork,
 			hidden: p.hidden,
 			work: p.work?.id ?? p.inWork
@@ -131,13 +150,20 @@
 		}));
 		const base = groupAnswers(items);
 		// ONE SHOW is the default for a selection of a show's seasons,
-		// and only such a selection offers it.
-		return isSeasonSet(items) ? (['show', ...base] as typeof base) : base;
+		// and only such a selection offers it. One already a merged show is
+		// refused by MERGE (`mergeSeasons`), so it is not offered either.
+		const merged = groupRows.some((r) => r.merged);
+		return isSeasonSet(items) && !merged ? (['show', ...base] as typeof base) : base;
 	});
 	/** The noun the sheet's title reads: the first answer the selection allows. */
 	const noun = $derived(
 		answers[0] === 'show' ? 'SEASONS' : answers[0] === 'volumes' ? 'VOLUMES' : 'BOOKS'
 	);
+	/**
+	 * The selected series in no Work: HIDE ALL (`?/hideAll`, `setHiddenWhole`)
+	 * hides them as well as the Works, so its sheet says so.
+	 */
+	const selectedAlone = $derived([...selected].filter((id) => !workOf(id, workFeet, facts)).length);
 	/** The Works the selection touches: HIDE asks when there is one (W4). */
 	const selectedWorks = $derived([
 		...new Set(
@@ -224,9 +250,13 @@
 	 * never answer (a hung by-id POST), and a press held for good is a silent
 	 * stall, so past this FAV and REFRESH act on what is selected by then,
 	 * and a plain HIDE or UNHIDE refuses rather than act on series it knows
-	 * nothing about.
+	 * nothing about. The id GET it waits on is allowed the library read's
+	 * 30 s (`+page.svelte`'s `PAGE_WAIT_MS`), and it was already out at the
+	 * press, so a wait as long as that bound outlasts it: a FAV or REFRESH
+	 * never posts only the loaded pages while the GET is still on its way. A
+	 * shorter wait did, unsaid, for a GET that took 15 to 30 s.
 	 */
-	const PLAIN_WAIT_MS = 15_000;
+	const PLAIN_WAIT_MS = LIBRARY_READ_WAIT_MS;
 	/** Whether `fill()` settled within PLAIN_WAIT_MS. */
 	async function filledInTime(): Promise<boolean> {
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -326,13 +356,15 @@
 		const body = new FormData();
 		for (const id of ids) body.append('id', String(id));
 		try {
-			const res = await fetch('/?/held', {
-				method: 'POST',
-				body,
-				headers: { 'x-sveltekit-action': 'true' },
-				signal: AbortSignal.timeout(HELD_READ_MS)
-			});
-			const answer = deserialize(await res.text());
+			// `fetchWithin`, not `AbortSignal.timeout`: old TV WebViews lack it.
+			const answer = deserialize(
+				await fetchWithin(
+					'/?/held',
+					{ method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } },
+					HELD_READ_MS,
+					(res) => res.text()
+				)
+			);
 			if (answer.type === 'success' && answer.data) {
 				const { n, series } = answer.data as { n: number; series: number };
 				return { n, series };
@@ -486,8 +518,11 @@
 			{/snippet}
 		</BulkBar>
 	</form>
-	{#if batch}
-		<!-- REFRESH's answer: pinned over the bar that asked, so it is read where it was pressed. -->
+	<!-- REFRESH's answer: pinned over the bar that asked, so it is read where it was
+	     pressed. A refusal over the bar takes the same place and is the newer word
+	     (a stale GROUP or a failed DELETE does not go through `bulkAnswer`, which
+	     clears `batch`), so the band waits under it rather than covering it. -->
+	{#if batch && !foldMessage && !deleteFailed && !notRead}
 		<div class="refresh-band">
 			<Band title={batchTitle} detail={batchDetail} ondismiss={ondismissBatch}>
 				{#snippet action()}
@@ -533,6 +568,7 @@
 			: `PART OF ${selectedWorks.length} WORKS`}
 		ids={[...selected].map(String)}
 		works={selectedWorks.length}
+		alone={selectedAlone}
 		actionAll="/?/hideAll"
 		actionPart="/?/hideParts"
 		onanswer={onhideanswer}
@@ -588,7 +624,13 @@
 					return;
 				}
 				// Some of them may be gone already, so the page is read again; the ticks stay.
-				deleteFailed = true;
+				// The page's refusal is drawn after `notRead` in the line, so an
+				// older GROUP or HIDE refusal still up would hide this one: the
+				// newest refusal is the one drawn.
+				if (ondeletefailed) {
+					notRead = '';
+					ondeletefailed(notDone(editionHere(), 'delete'));
+				} else deleteFailed = true;
 				await invalidateAll();
 			};
 		}}

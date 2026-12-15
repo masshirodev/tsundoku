@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { type Locator, type Page } from '@playwright/test';
 import { E2E_TOKEN } from '../playwright.config';
-import { expect, test } from './fixtures';
+import { expect, test, waitsForHydration } from './fixtures';
 
 /**
  * The ✕ on a band that reports something done (doc/BANDS.md). There is
@@ -420,8 +420,11 @@ test('the stored band: two tabs, one row, and a new import brings a new band', a
 	const id = stage();
 	const context = await browser.newContext();
 	try {
-		const a = await context.newPage();
-		const b = await context.newPage();
+		// Pages of a context made here: the fixture never sees them, so they take
+		// its waits by hand, or ✕ is pressed on markup not yet hydrated (its
+		// handler not there, nothing posted: red alone on a quiet box).
+		const a = waitsForHydration(await context.newPage());
+		const b = waitsForHydration(await context.newPage());
 		const finished = (p: Page) => p.locator('.band.act:visible', { hasText: 'IMPORT FINISHED' });
 		await a.goto(`${BASE}/`);
 		await b.goto(`${BASE}/`);
@@ -527,6 +530,49 @@ function scanDismissedAt(id: number): number | null {
 	db.close();
 	return row.dismissed_at;
 }
+
+/**
+ * IMPORT FINISHED with files that failed: its detail line is a link (SEE LOG)
+ * in the band's meta words, not an accent cell like TIDY NEW, and it still
+ * leads to the job's log.
+ */
+test('IMPORT FINISHED’s SEE LOG is the detail line’s link, not an accent cell', async ({
+	page
+}) => {
+	const db = new Database(dbPath);
+	const now = Date.now();
+	const id = Number(
+		db
+			.prepare(
+				`INSERT INTO scan_jobs (started_at, finished_at, source_label, series_found, failed_files)
+				VALUES (?, ?, 'MIHON', 3, 2)`
+			)
+			.run(now - 60_000, now - 1_000).lastInsertRowid
+	);
+	db.close();
+	try {
+		await page.goto(`${BASE}/`);
+		const finished = page.locator('.band.act:visible', { hasText: 'IMPORT FINISHED' });
+		await expect(finished).toBeVisible();
+		const log = finished.getByRole('link', { name: /SEE LOG/ });
+		await expect(log).toHaveText('2 FILES FAILED · SEE LOG');
+		const tidy = finished.getByRole('button', { name: 'TIDY NEW →' });
+		const accent = await tidy.evaluate((n) => getComputedStyle(n).backgroundColor);
+		const panel = await finished.evaluate((n) => getComputedStyle(n).backgroundColor);
+		await expect(log).not.toHaveCSS('background-color', accent);
+		// Nothing painted under it: the band's own panel shows through.
+		expect(
+			await log.evaluate((n) => getComputedStyle(n).backgroundColor),
+			'the link draws no ground of its own'
+		).toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+		expect(panel).not.toBe(accent);
+		await expect(log).toHaveAttribute('href', `/import/log?job=${id}`);
+	} finally {
+		const done = new Database(dbPath);
+		done.prepare(`UPDATE scan_jobs SET dismissed_at = ? WHERE id = ?`).run(Date.now(), id);
+		done.close();
+	}
+});
 
 /**
  * A `Banner`'s ✕ is `Band`'s cell (doc/BANDS.md): the last thing in the band,
@@ -796,7 +842,8 @@ test('/search: ✕ takes HIDDEN, a reload keeps it gone, and the Work stays hidd
 	// A part of a Work: a series hit, so its sheet is the one that hands the band over.
 	await page.locator('.hit:not(.work)', { hasText: "Omniscient Reader's Viewpoint" }).click();
 	const sheet = page.getByRole('dialog', { name: "Omniscient Reader's Viewpoint" });
-	await sheet.getByRole('button', { name: /HIDE ALL 2/ }).click();
+	// Reveal off: the cell names the Work with no count (doc/WORKS.md).
+	await sheet.getByRole('button', { name: 'HIDE ALL', exact: true }).click();
 	const hidden = band(page, 'HIDDEN');
 	await expect(hidden).toBeVisible();
 	await expect(hidden.getByRole('button', { name: 'UNDO' })).toBeVisible();

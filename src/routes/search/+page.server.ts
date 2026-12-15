@@ -5,7 +5,7 @@ import { isRevealed, runCommand } from '$lib/server/prefs';
 import { startScan } from '$lib/server/import';
 import { isGated } from '$lib/server/unlock';
 import { parseSearch } from '$lib/library/search';
-import { showRowFacts } from '$lib/server/season-facts';
+import { showFactsWithMerged } from '../series/facts/show-facts.server';
 import { configured, searchSources } from '$lib/server/downloads';
 import { downloadsBackend } from '$lib/server/engine/run';
 import { browseList, browsedOrder, readFromSources } from '$lib/server/engine/browse';
@@ -76,7 +76,7 @@ export const load: PageServerLoad = async ({ url, cookies }) => {
 		// Read with every query, where the layout's `reveal` is read once: what a
 		// band kept under reveal checks before it is drawn again (+page.svelte, `hid`).
 		revealed: reveal,
-		groupFacts: showRowFacts(ids, reveal),
+		groupFacts: showFactsWithMerged(ids, reveal),
 		sources: asking?.n ?? null,
 		sourcesMode: asking?.mode ?? null,
 		sourcesKind: asking?.kind ?? null,

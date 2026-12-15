@@ -362,6 +362,67 @@ test('GROUP’s UNDO refused: the band stays and says why', async ({ page }) => 
 	expect(ids.map((id) => inWork(id))).toEqual([undefined, undefined]);
 });
 
+test('GROUP’s UNDO that throws: the band stays, says nothing was put back, and UNDO still works', async ({
+	page
+}) => {
+	const ids = [madeUp('Salt Harbour East'), madeUp('Salt Harbour West')];
+	await tick(page, 'Salt Harbour', ['Salt Harbour East', 'Salt Harbour West']);
+	await createWork(page, 'Harbour Run');
+	const band = workBand(page, 'HARBOUR RUN');
+	await expect(band).toContainText('HARBOUR RUN IS A WORK');
+	const work = inWork(ids[0])!.work_id;
+
+	// The workstation does not answer: a 500 with no action result.
+	const isUndo = (u: URL) => u.search === '?/undoWork';
+	await page.route(isUndo, (r) => r.fulfill({ status: 500, body: 'no' }));
+	await band.getByRole('button', { name: 'UNDO', exact: true }).click();
+	await expect(band).toContainText('NOT PUT BACK · THE WORKSTATION DID NOT ANSWER');
+	await expect(band.getByRole('button', { name: 'UNDO', exact: true })).toBeVisible();
+	expect(inWork(ids[0])?.work_id).toBe(work);
+
+	// It answers again: the same UNDO ends the Work.
+	await page.unroute(isUndo);
+	await band.getByRole('button', { name: 'UNDO', exact: true }).click();
+	await expect(band).toHaveCount(0);
+	await expect.poll(() => ids.map((id) => inWork(id))).toEqual([undefined, undefined]);
+});
+
+test('GROUP’s band goes with a newer answer from the bar: FAV, and a refusal', async ({ page }) => {
+	const ids = [madeUp('Ember Lane North'), madeUp('Ember Lane South')];
+	await tick(page, 'Ember Lane', ['Ember Lane North', 'Ember Lane South']);
+	await createWork(page, 'Ember Run');
+	const band = workBand(page, 'EMBER RUN IS A WORK');
+	await expect(band).toBeVisible();
+
+	// FAV on the same query: the library's `form` would hold FAV's answer now.
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	await hit(page, 'Ember Lane North').click();
+	const faved = page.waitForResponse(
+		(r) => r.request().method() === 'POST' && r.url().includes('?/bulk')
+	);
+	await barCell(page, 'FAV').click();
+	expect((await faved).ok()).toBe(true);
+	await expect(band).toHaveCount(0);
+	await page.getByRole('button', { name: 'Stop selecting' }).first().click();
+
+	// A second Work's band, then a refusal: the refusal is the newer word.
+	const ferry = [madeUp('Ember Ferry One'), madeUp('Ember Ferry Two')];
+	await tick(page, 'Ember Ferry', ['Ember Ferry One', 'Ember Ferry Two']);
+	await createWork(page, 'Ferry Run');
+	const second = workBand(page, 'FERRY RUN IS A WORK');
+	await expect(second).toBeVisible();
+	const other = inWork(ferry[0])!.work_id;
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	await hit(page, 'Ember Ferry One').click();
+	const sheet = await addToWork(page);
+	await sheet.getByText('Ember Run', { exact: true }).click();
+	write(`UPDATE works SET created_at = created_at + 1 WHERE id = ?`, inWork(ids[0])!.work_id);
+	await sheet.getByRole('button', { name: /ADD 1 TO THE WORK/ }).click();
+	await expect(page.locator('.fold-refused')).toHaveText(STALE);
+	await expect(second).toHaveCount(0);
+	expect(inWork(ferry[0])?.work_id).toBe(other);
+});
+
 test('GROUP’s band goes with its query and with ✕, and ✕ undoes nothing', async ({ page }) => {
 	const ids = [madeUp('Copper Kettle Dawn'), madeUp('Copper Kettle Dusk')];
 	await tick(page, 'Copper Kettle', ['Copper Kettle Dawn', 'Copper Kettle Dusk']);
@@ -741,6 +802,142 @@ test('the refusal over the bar lasts until the user moves on: a tick, the query,
 	await page.waitForURL((u) => u.pathname === '/');
 	await expect(page.locator('.selected-count').first()).toContainText('1');
 	await expect(refused).toHaveCount(0);
+});
+
+test('a refusal after REFRESH is drawn where the band was, and the band waits under it', async ({
+	page
+}) => {
+	madeUp('Lantern Pair One');
+	madeUp('Lantern Pair Two');
+	const gone = makeWork('Band Gone Work', ['Lantern Pair One', 'Lantern Pair Two']);
+	await tick(page, 'Dungeon', ['Dungeon Meshi']);
+	await barCell(page, 'REFRESH').click();
+	const band = page.locator('.refresh-band .band');
+	await expect(band).toBeVisible();
+	// ADD TO A WORK on a Work deleted after the pick: a stale refusal, which
+	// does not go through the answer that clears REFRESH's band.
+	const sheet = await addToWork(page);
+	await sheet.getByText('Band Gone Work', { exact: true }).click();
+	write(`DELETE FROM works WHERE id = ?`, gone);
+	await sheet.getByRole('button', { name: /ADD 1 TO THE WORK/ }).click();
+	const refused = page.locator('.fold-refused');
+	await expect(refused).toHaveText(STALE);
+	await expect(band).toHaveCount(0);
+	// What a finger on the refusal meets is the refusal.
+	const box = (await refused.boundingBox())!;
+	expect(
+		await page.evaluate(
+			([x, y]) => document.elementFromPoint(x, y)?.closest('.fold-refused') !== null,
+			[box.x + box.width / 2, box.y + box.height / 2]
+		)
+	).toBe(true);
+	// The user moves on (a tick): the refusal goes, and the band it covered is back.
+	await hit(page, 'Dungeon Meshi').click();
+	await hit(page, 'Dungeon Meshi').click();
+	await expect(refused).toHaveCount(0);
+	await expect(band).toBeVisible();
+	await page.locator('.refresh-band').getByRole('button', { name: 'Dismiss this band' }).click();
+});
+
+test('a failed DELETE’s word lasts as a refusal does: the query, the next bulk action, a newer refusal', async ({
+	page
+}) => {
+	madeUp('Quill Pair One');
+	madeUp('Quill Pair Two');
+	const id = makeWork('Delete Word Work', ['Quill Pair One', 'Quill Pair Two']);
+	const isDelete = (u: URL) => u.search === '?/delete';
+	await page.route(isDelete, (r) => r.fulfill({ status: 500, body: 'no' }));
+	const refused = page.locator('.fold-refused');
+	const failDelete = async () => {
+		await barCell(page, 'DELETE').click();
+		const sheet = page.getByRole('dialog', { name: /^DELETE \d+ SERIES\?$/ });
+		await sheet.getByRole('button', { name: /^DELETE \d+$/ }).click();
+		await expect(sheet).toHaveCount(0);
+		await expect(refused).toContainText('NOT DELETED');
+	};
+	await tick(page, 'Isekai', ['Isekai Ojisan', 'Isekai Yakkyoku']);
+
+	// The query moves on: it goes, the ticks stay.
+	await failDelete();
+	await searchField(page).fill('Isekai Y');
+	await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe('Isekai Y');
+	await expect(refused).toHaveCount(0);
+	await expect(count(page)).toHaveText('2 SELECTED');
+
+	// The next bulk action (REFRESH, which answers): it goes.
+	await failDelete();
+	await barCell(page, 'REFRESH').click();
+	await expect(page.locator('.refresh-band .band')).toBeVisible();
+	await expect(refused).toHaveCount(0);
+	await page.locator('.refresh-band').getByRole('button', { name: 'Dismiss this band' }).click();
+
+	// A newer refusal is the one drawn, not the old DELETE's.
+	await failDelete();
+	const sheet = await addToWork(page);
+	await sheet.getByText('Delete Word Work', { exact: true }).click();
+	write(`UPDATE works SET created_at = created_at + 1 WHERE id = ?`, id);
+	await sheet.getByRole('button', { name: /ADD \d+ TO THE WORK/ }).click();
+	await expect(refused).toHaveText(STALE);
+	await page.unroute(isDelete);
+});
+
+test('a failed DELETE is drawn over an older GROUP refusal of the by-id read, not under it', async ({
+	page
+}) => {
+	// Routed before anything is selected: this DELETE must never reach the library.
+	const isDelete = (u: URL) => u.search === '?/delete';
+	await page.route(isDelete, (r) => r.fulfill({ status: 500, body: 'no' }));
+	// The by-id read fails until let through, so GROUP says how many it could not read.
+	let failing = true;
+	let failed = 0;
+	// The grid's pages past the first answer empty, so the grid ends after one
+	// page and SELECT ALL takes the rest of the shelf by id, unseen: /search
+	// reads those by id before a sheet opens.
+	await page.route(
+		(u) => u.pathname === '/api/library',
+		(route) => {
+			const u = new URL(route.request().url());
+			if (route.request().method() === 'GET' && Number(u.searchParams.get('offset')) > 0)
+				return route.fulfill({ json: { series: [] } });
+			if (route.request().method() !== 'POST' || !failing) return route.continue();
+			failed++;
+			return route.fulfill({ status: 500, json: { error: 'down' } });
+		}
+	);
+	// Two tiles a page.
+	await page.context().addCookies([{ name: 'tsundoku_grid_page', value: '2', url: BASE }]);
+	await page.goto(`${BASE}/?shelf=k:manga&sort=title`);
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	const idRead = page.waitForResponse(
+		(r) =>
+			r.request().method() === 'GET' &&
+			new URL(r.url()).pathname === '/api/library' &&
+			new URL(r.url()).searchParams.get('ids') === '1'
+	);
+	await page.getByRole('button', { name: 'SELECT ALL' }).click();
+	const n = ((await (await idRead).json()) as { ids: number[] }).ids.length;
+	expect(n).toBeGreaterThan(2);
+	await expect(count(page)).toHaveText(`${n} SELECTED`);
+	await page.getByRole('link', { name: 'Search to tick' }).click();
+	await page.waitForURL(/\/search/);
+	await expect(count(page).filter({ visible: true })).toHaveText(`${n} SELECTED`);
+
+	const refused = page.locator('.fold-refused');
+	const asked = failed;
+	await barCell(page, 'GROUP').click();
+	await expect.poll(() => failed).toBeGreaterThan(asked);
+	await expect(refused).toHaveText(/^GROUP NEEDS EVERY SERIES READ · \d+ NOT READ · TRY AGAIN$/);
+
+	// The read answers now: DELETE's own read fills the selection and asks.
+	failing = false;
+	await barCell(page, 'DELETE').click();
+	const sheet = page.getByRole('dialog', { name: `DELETE ${n} SERIES?` });
+	await sheet.getByRole('button', { name: `DELETE ${n}` }).click();
+	await expect(sheet).toHaveCount(0);
+	// The newest refusal is the one drawn: the DELETE's, not GROUP's.
+	await expect(refused).toHaveText('NOT DELETED · THE WORKSTATION DID NOT ANSWER');
+	await expect(count(page).filter({ visible: true })).toHaveText(`${n} SELECTED`);
+	await page.unroute(isDelete);
 });
 
 test('a DELETE that comes back without a success says so, keeps the ticks and reads the page again', async ({

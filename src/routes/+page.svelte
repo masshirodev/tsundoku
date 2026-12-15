@@ -11,7 +11,8 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { MediaQuery, SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { TV } from '$lib/device.svelte';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
+	import { refreshUnlessLeaving } from '$lib/refresh';
 	import Banner from '$lib/components/chrome/Banner.svelte';
 	import { browser, version } from '$app/environment';
 	import UpdateModal from './UpdateModal.svelte';
@@ -110,6 +111,7 @@
 		drawnToNote,
 		takeCarried,
 		UnseenFacts,
+		LIBRARY_READ_WAIT_MS,
 		readShowFacts,
 		SHOW_FACTS_WAIT_MS,
 		type Picked,
@@ -396,9 +398,10 @@
 	 * How long a page may take before it counts as lost, ending in RETRY.
 	 * Without one, a request that never answers leaves the loading flag on and
 	 * every later ask is refused until a reload: a silent stall. 30 s against a
-	 * measured 6,800-series library (doc/LIBRARY.md, "Pages").
+	 * measured 6,800-series library (doc/LIBRARY.md, "Pages"); the by-id read
+	 * takes the same (`LIBRARY_READ_WAIT_MS`).
 	 */
-	const PAGE_WAIT_MS = 30_000;
+	const PAGE_WAIT_MS = LIBRARY_READ_WAIT_MS;
 
 	/**
 	 * A timer and a controller, not `AbortSignal.timeout`: that is Chrome 103
@@ -472,6 +475,53 @@
 	 */
 	let skipped = 0;
 	/**
+	 * The list whose end has already been read again for repeats (below), so
+	 * an order that repeats on its own cannot ask for ever; a clean end, or a
+	 * new list, lets the next one ask.
+	 */
+	let repeatsReadFor: string | null = null;
+	/**
+	 * The grid reached its end having passed repeats (`skipped`): the shelf
+	 * moved under its pages, and the series that moved went to positions the
+	 * grid had already passed (three read elsewhere go to the front of RECENT),
+	 * so the end has come without them, and the first page the load sent is
+	 * stale. Read the first page again: when it changed, the effect below reads
+	 * the loaded pages after it as well, so they are drawn now rather than at
+	 * the next re-read. A first page that came back the same asks nothing more
+	 * (`repeatsFirst`): series that moved only into passed positions past it
+	 * wait for the next re-read (doc/LIBRARY.md, "Pages"). Skipped while a
+	 * navigation is on its way, this screen's own included (it brings fresh
+	 * data, and the refresh would cancel it), and through
+	 * `refreshUnlessLeaving` while a ← is on its way too: a popstate moves
+	 * `location` before SvelteKit sets `navigating`, and a re-read in that
+	 * window would cancel the back press.
+	 */
+	function readAgainForRepeats() {
+		if (repeatsReadFor === listKey || navigating.to) return;
+		repeatsReadFor = listKey;
+		const first = data.series;
+		repeatsFirst = first;
+		// Cleared once the read has settled and the effect has seen it, so a
+		// re-read that was skipped, or answered nothing new, cannot keep a later
+		// re-read (a rating saved) from refilling the pages.
+		void refreshUnlessLeaving()
+			.then(() => tick())
+			.finally(() => {
+				if (repeatsFirst === first) repeatsFirst = null;
+			});
+	}
+	/**
+	 * The first page `readAgainForRepeats` read again from, until its answer
+	 * lands. Any re-read gives `data.series` a new array, and the effect refills
+	 * the loaded pages for every one; this one refills only when the first page
+	 * came back with other cards or in another order, or it would ask for the
+	 * pages it has just walked to the end again.
+	 */
+	let repeatsFirst: LibraryCard[] | null = null;
+	/** The same cards in the same places: by id, as `loadMore` tells a repeat. */
+	const sameCards = (a: readonly LibraryCard[], b: readonly LibraryCard[]) =>
+		a.length === b.length && a.every((c, i) => c.id === b[i].id);
+	/**
 	 * Re-reads of the loaded pages queued or out. A check that fires during one
 	 * asks for nothing, because the re-read's own settle will look; a check on
 	 * every frame would otherwise add requests to a HIDE's or an UNDO's one
@@ -496,7 +546,17 @@
 				more = [...more, ...fresh];
 				void noteShowFacts(fresh);
 				skipped += next.length - fresh.length;
-				if (next.length < data.pageSize) ended = true;
+				if (next.length < data.pageSize) {
+					ended = true;
+					// An end met while a re-read is out is not one: the page was
+					// asked at the offset of the pages being replaced, so its
+					// repeats are the re-read's, which resets `skipped` and walks
+					// to the end again from its own settle.
+					if (rereads === 0) {
+						if (skipped > 0) readAgainForRepeats();
+						else repeatsReadFor = null;
+					}
+				}
 			} else moreFailed = true;
 		}
 		if (gen === generation) loadingMore = false;
@@ -569,9 +629,21 @@
 				// that failed to reload would read its band off a tile now gone.
 				if (pageAgain) {
 					more = pageAgain.filter((c) => !have.has(c.id));
-					void noteShowFacts(more, true);
 					skipped = 0;
+					// A page the observer asked for while this was out was asked at
+					// the offset of the pages just replaced: drop it (with its flag,
+					// as above), and the settle's `keepGoing` asks from here. Let
+					// through, a page asked past a repeat could land after this and
+					// end the grid short (c893's re-read at the end met it).
+					generation += 1;
+					loadingMore = false;
+					void noteShowFacts(more, true);
 				}
+				// The bump above dropped any show-facts answer still out for the
+				// kept rows, so ask again, or they keep the library's line in
+				// GROUP's rows until the next refill. `refresh`, since `known()`
+				// would skip ids an earlier answer already filled.
+				else void noteShowFacts(more, true);
 				ended = false;
 			} finally {
 				rereads -= 1;
@@ -605,6 +677,12 @@
 		const key = listKey;
 		void data.series;
 		untrack(() => {
+			const was = repeatsFirst;
+			repeatsFirst = null;
+			// The end's own re-read, and the first page is what it was: the grid
+			// stays as it is, ended, with nothing asked.
+			if (key === shownKey && was !== null && was !== data.series && sameCards(was, data.series))
+				return;
 			loadingMore = false;
 			moreFailed = false;
 			ended = false;

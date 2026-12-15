@@ -21,6 +21,7 @@
 		wholeCount,
 		remainCount,
 		works = 1,
+		alone = 0,
 		actionAll,
 		actionPart,
 		workMade = null,
@@ -49,6 +50,12 @@
 		remainCount?: number;
 		/** How many Works the selection touches, for the words drawn without a number. */
 		works?: number;
+		/**
+		 * How many selected series are in no Work (the bar's): `?/hideAll` hides
+		 * them too, so the words drawn without a number name them. They are
+		 * series the viewer sees, so counting them tells nothing hidden.
+		 */
+		alone?: number;
 		/** The route actions: the whole Work, and the one series. */
 		actionAll: string;
 		actionPart: string;
@@ -111,9 +118,7 @@
 			<div class="a">
 				{wholeCount !== undefined
 					? `All ${wholeCount} series`
-					: works === 1
-						? 'Every part of the Work'
-						: `Every part of the ${works} Works`}
+					: `${works === 1 ? 'Every part of the Work' : `Every part of the ${works} Works`}${alone > 0 ? `, and the ${alone} on ${alone === 1 ? 'its' : 'their'} own` : ''}`}
 			</div>
 			<div class="b">HIDDEN AND SHOWN WHOLE</div>
 		</div>

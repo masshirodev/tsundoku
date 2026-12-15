@@ -4,11 +4,15 @@ import {
 	drawnToNote,
 	FACTS_MAX,
 	goneCount,
+	LIBRARY_READ_WAIT_MS,
 	landing,
 	pickedOfCard,
 	pickedOfCards,
 	pickedOfPart,
+	fetchWithin,
 	readFacts,
+	readShowFacts,
+	SHOW_FACTS_WAIT_MS,
 	takeCarried,
 	UnseenFacts,
 	workTap,
@@ -125,6 +129,49 @@ describe('what FOLD reads', () => {
 			pick(1, { alone: false })
 		]);
 		expect(refreshFacts(new Set([1]), facts, [pick(1, { alone: true })]).set).toEqual([]);
+	});
+});
+
+describe('what ONE SHOW reads: a show already merged', () => {
+	const card = {
+		id: 1,
+		title: 'T',
+		hue: 1,
+		addedAt: 1,
+		cover: null,
+		kind: 'anime',
+		hidden: false,
+		entryCount: 2,
+		readCount: 0
+	} as LibraryCard;
+	const part = {
+		seriesId: 2,
+		title: 'P',
+		addedAt: 1,
+		cover: null,
+		kind: 'anime',
+		entries: 2,
+		read: 0,
+		hidden: false
+	} as unknown as WorkPart;
+	const show = (merged?: boolean) => ({ source: null, year: null, here: 0, merged });
+	it('carries the show facts’ merged on every builder, and reads none as not merged', () => {
+		expect(pickedOfCard(card, null, show(true)).merged).toBe(true);
+		expect(pickedOfCard(card, null, show(false)).merged).toBe(false);
+		// An answer from before the field was sent, or no answer at all.
+		expect(pickedOfCard(card, null, show()).merged).toBe(false);
+		expect(pickedOfCard(card, null).merged).toBe(false);
+		expect(pickedOfPart(part, 'W', null, show(true)).merged).toBe(true);
+		expect(pickedOfPart(part, 'W', null).merged).toBe(false);
+		const both = pickedOfCards([card], new Set([1]), { '1': show(true) });
+		expect(both.map((p) => p.merged)).toEqual([true]);
+	});
+	it('notes the series again when it became a merged show', () => {
+		const facts = factsOf(pick(1, { merged: false }));
+		expect(refreshFacts(new Set([1]), facts, [pick(1, { merged: true })]).set).toEqual([
+			pick(1, { merged: true })
+		]);
+		expect(refreshFacts(new Set([1]), facts, [pick(1, { merged: false })]).set).toEqual([]);
 	});
 });
 
@@ -271,6 +318,7 @@ describe('pickedOfCard and pickedOfPart: a search hit carries what GROUP and SHO
 			entryCount: 3,
 			readCount: 1,
 			show: null,
+			merged: false,
 			meta: 'NOVEL · 3 VOL · 1 READ',
 			work: { id: 3, name: 'Saga' },
 			inWork: 'Saga',
@@ -556,6 +604,80 @@ describe('readFacts: the by-id read, in chunks', () => {
 		expect(got?.picked.map((p) => p.id)).toEqual([1, FACTS_MAX + 1]);
 		expect(got?.missing).toEqual([FACTS_MAX, FACTS_MAX + 2]);
 	});
+	it('waits the library read’s bound for a chunk’s show facts, not the page chain’s 3 s', async () => {
+		vi.useFakeTimers();
+		try {
+			vi.stubGlobal(
+				'fetch',
+				vi.fn((url: string, init: RequestInit) => {
+					if (!String(url).endsWith('/series/facts'))
+						return Promise.resolve(
+							new Response(JSON.stringify({ series: [card({ id: 7 })], missing: [] }))
+						);
+					// A large chunk over the tailnet: past 3 s, inside the library's own bound.
+					return new Promise<Response>((answer, no) => {
+						const t = setTimeout(
+							() =>
+								answer(
+									new Response(JSON.stringify({ '7': { source: 'Disk', year: 2001, here: 3 } }))
+								),
+							SHOW_FACTS_WAIT_MS * 3
+						);
+						init.signal?.addEventListener('abort', () => {
+							clearTimeout(t);
+							no(new DOMException('aborted', 'AbortError'));
+						});
+					});
+				})
+			);
+			const got = readFacts([7]);
+			await vi.advanceTimersByTimeAsync(SHOW_FACTS_WAIT_MS * 3);
+			expect((await got)?.picked[0].show).toEqual({ source: 'Disk', year: 2001, here: 3 });
+			expect(LIBRARY_READ_WAIT_MS).toBeGreaterThan(SHOW_FACTS_WAIT_MS * 3);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+	it('gives a POST that never answers up at the library read’s bound: null, or what came back', async () => {
+		vi.useFakeTimers();
+		try {
+			let posts = 0;
+			let first = false;
+			const hung = (init: RequestInit) =>
+				new Promise<Response>((_, no) =>
+					init.signal?.addEventListener('abort', () =>
+						no(new DOMException('aborted', 'AbortError'))
+					)
+				);
+			vi.stubGlobal(
+				'fetch',
+				vi.fn((url: string, init: RequestInit) => {
+					if (String(url).endsWith('/series/facts')) return Promise.resolve(new Response('{}'));
+					return posts++ === 0 && first
+						? Promise.resolve(
+								new Response(JSON.stringify({ series: [card({ id: 1 })], missing: [] }))
+							)
+						: hung(init);
+				})
+			);
+			const none = readFacts([1]);
+			await vi.advanceTimersByTimeAsync(LIBRARY_READ_WAIT_MS - 1);
+			let settled = false;
+			void none.then(() => (settled = true));
+			await vi.advanceTimersByTimeAsync(0);
+			expect(settled).toBe(false);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(await none).toBeNull();
+			// A later chunk that hangs keeps the first chunk's answer.
+			posts = 0;
+			first = true;
+			const some = readFacts(Array.from({ length: FACTS_MAX + 1 }, (_, i) => i + 1));
+			await vi.advanceTimersByTimeAsync(LIBRARY_READ_WAIT_MS);
+			expect((await some)?.picked.map((p) => p.id)).toEqual([1]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 	it('is null when the first POST fails, and keeps what came back when a later one does', async () => {
 		vi.stubGlobal(
 			'fetch',
@@ -573,5 +695,72 @@ describe('readFacts: the by-id read, in chunks', () => {
 		);
 		const got = await readFacts(Array.from({ length: FACTS_MAX + 1 }, (_, i) => i + 1));
 		expect(got?.picked.map((p) => p.id)).toEqual([1]);
+	});
+});
+
+describe('the bounded reads, on a WebView with no AbortSignal.timeout', () => {
+	const timeout = AbortSignal.timeout;
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.useRealTimers();
+		(AbortSignal as { timeout?: typeof AbortSignal.timeout }).timeout = timeout;
+	});
+	const without = () => delete (AbortSignal as { timeout?: unknown }).timeout;
+
+	it('readShowFacts still answers what the workstation answered', async () => {
+		without();
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(
+				async () => new Response(JSON.stringify({ '7': { source: 'Disk', year: 2001, here: 3 } }))
+			)
+		);
+		expect(await readShowFacts([7])).toEqual({ '7': { source: 'Disk', year: 2001, here: 3 } });
+	});
+
+	it('still gives up past its bound, with the body read inside it', async () => {
+		without();
+		vi.useFakeTimers();
+		let aborted = false;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(
+				(_url: string, init: RequestInit) =>
+					new Promise<Response>((_, no) =>
+						init.signal?.addEventListener('abort', () => {
+							aborted = true;
+							no(new DOMException('aborted', 'AbortError'));
+						})
+					)
+			)
+		);
+		const got = readShowFacts([7]);
+		await vi.advanceTimersByTimeAsync(SHOW_FACTS_WAIT_MS - 1);
+		expect(aborted).toBe(false);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(await got).toBeNull();
+		expect(aborted).toBe(true);
+	});
+
+	it('fetchWithin ends a body that stalls after the headers', async () => {
+		without();
+		vi.useFakeTimers();
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (_url: string, init: RequestInit) => {
+				const body = new ReadableStream({
+					start(c) {
+						init.signal?.addEventListener('abort', () => c.error(new Error('aborted')));
+					}
+				});
+				return new Response(body);
+			})
+		);
+		const got = fetchWithin('/x', {}, 50, (res) => res.text()).then(
+			() => 'answered',
+			() => 'given up'
+		);
+		await vi.advanceTimersByTimeAsync(50);
+		expect(await got).toBe('given up');
 	});
 });

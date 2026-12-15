@@ -9,6 +9,7 @@ import { expect, readerReady, test } from './helpers/hydrated';
 import { E2E_TOKEN } from '../playwright.config';
 import { revealOn as revealContext } from './helpers/reveal';
 import { WORK_NAME, WORK_ROWS } from '../src/lib/server/fixtures';
+import { waitsForHydration } from './fixtures';
 
 /**
  * The Works flow end to end (doc/WORKS.md): browsing shows
@@ -871,6 +872,17 @@ test('a HIDE and an UNDO past the first page read the loaded pages once each too
 	expect(at).toBeGreaterThan(1);
 
 	const list = watchList(page);
+	// Every request that could write, from before SELECT: a POST that is not
+	// one of the reads sent as POST (show facts, the by-id read, HELD's count).
+	// The tile alone cannot see a write here, since only the loaded pages'
+	// re-read takes a deep tile out.
+	const writes: string[] = [];
+	const readsByPost = ['/series/facts', '/api/library', '/?/held'];
+	page.on('request', (req) => {
+		if (req.method() === 'GET') return;
+		const url = new URL(req.url());
+		if (!readsByPost.includes(url.pathname + url.search)) writes.push(url.pathname + url.search);
+	});
 
 	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
 	await tile.locator('.open').click();
@@ -883,6 +895,7 @@ test('a HIDE and an UNDO past the first page read the loaded pages once each too
 	await expect(hide.locator('.h-title .s')).toHaveText('PART OF ZZZ REFILL RUN');
 	await list.settled();
 	expect(list.refills()).toHaveLength(0);
+	expect(writes).toEqual([]);
 	await expect(tile).toHaveCount(1);
 
 	await hide.getByRole('button', { name: 'HIDE ALL', exact: true }).click();
@@ -890,6 +903,8 @@ test('a HIDE and an UNDO past the first page read the loaded pages once each too
 	await expect(tile).toHaveCount(0);
 	await list.settled();
 	expect(list.refills()).toHaveLength(1);
+	// The recorder sees writes at all: HIDE ALL's own is the first.
+	expect(writes.length).toBeGreaterThan(0);
 
 	list.reset();
 	await page
@@ -1197,7 +1212,7 @@ test('a Work control refused for a Work that moved on re-reads the screen, and t
 	const old = await sheet.locator('form[action="?/moveWork"] input[name="made"]').inputValue();
 	expect(old).toMatch(/^\d+$/);
 
-	const other = await context.newPage();
+	const other = waitsForHydration(await context.newPage());
 	await other.goto('/');
 	await openWork(other, 'Moved Run');
 	await endWork(other);
@@ -1248,7 +1263,7 @@ test('a stale HIDE ALL n and UNHIDE close the sheet and re-read the screen too',
 	const hideButton = page.locator('.file-row').getByRole('button', { name: 'HIDE', exact: true });
 	const hide = page.getByRole('dialog', { name: 'Hide' });
 	const refusal = page.locator('.band', { hasText: 'THAT WORK HAS CHANGED · LOOK AGAIN' });
-	const other = await context.newPage();
+	const other = waitsForHydration(await context.newPage());
 
 	await other.goto('/');
 	await openWork(other, 'Hidden Run');
@@ -1304,7 +1319,7 @@ test('a Work ended in another tab re-reads on MOVE and HIDE ALL n, and its row g
 	// re-read the page -- the sheet would stay open and the WORK row and
 	// UNHIDE stay drawn over a Work that no longer exists.
 	const pair = ['Isekai Ojisan', 'Isekai Yakkyoku'];
-	const other = await context.newPage();
+	const other = waitsForHydration(await context.newPage());
 	await makeWork(page, pair, 'Ended Run');
 	await openWork(page, 'Ended Run');
 	await page.locator('.run .part .rowlink').nth(1).click();
@@ -1339,7 +1354,8 @@ test('a Work ended in another tab re-reads on MOVE and HIDE ALL n, and its row g
 	await other.goto('/');
 	await openWork(other, 'Ended Again');
 	await endWork(other);
-	await hide.getByRole('button', { name: /HIDE ALL 2/ }).click();
+	// Reveal off: the sheet names the Work with no count (doc/WORKS.md).
+	await hide.getByRole('button', { name: 'HIDE ALL', exact: true }).click();
 	await expect(refusal).toBeVisible();
 	await expect(hide).toHaveCount(0);
 	await expect(page.locator('.prow.work-row')).toHaveCount(0);
@@ -1875,6 +1891,130 @@ test('with reveal off, the bar’s HIDE sheet on a half-hidden Work counts nothi
 	await page.context().clearCookies({ name: 'tsundoku_reveal' });
 });
 
+test('the bar’s HIDE sheet names the series on their own that HIDE ALL hides beside the Work', async ({
+	page
+}) => {
+	// A Work's parts and two series in no Work: `?/hideAll` hides the Work
+	// whole and the two as well, so its words say so. They are series the viewer
+	// sees, so counting them tells nothing hidden.
+	const pair = ['Isekai Ojisan', 'Isekai Yakkyoku'];
+	const lone = ['Kusuriya no Hitorigoto', "Omniscient Reader's Viewpoint"];
+	await makeWork(page, pair, 'Lone Run');
+	const db = new Database(dbPath, { readonly: true });
+	const idOf = (title: string) =>
+		(db.prepare(`SELECT id FROM series WHERE title = ?`).get(title) as { id: number }).id;
+	const ids = [...pair, ...lone].map(idOf);
+	/** The Work's tile (its parts) and these lone tiles, selected on the library. */
+	const pick = async (alone: string[]) => {
+		await page.goto('/');
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		await workTile(page, 'Lone Run').locator('.open').click();
+		for (const t of alone) await tileByTitle(page, t).locator('.open').click();
+	};
+	const hidden = () =>
+		ids.map(
+			(id) =>
+				(db.prepare(`SELECT hidden FROM series WHERE id = ?`).get(id) as { hidden: number }).hidden
+		);
+	expect(hidden()).toEqual([0, 0, 0, 0]);
+
+	await pick(lone);
+	await page.getByRole('button', { name: 'HIDE', exact: true }).click();
+	const hide = page.getByRole('dialog', { name: 'Hide' });
+	const all = hide.locator('form[action="/?/hideAll"]');
+	await expect(all.locator('.a')).toHaveText('Every part of the Work, and the 2 on their own');
+	await expect(all.getByRole('button', { name: 'HIDE ALL', exact: true })).toBeVisible();
+
+	// And HIDE ALL does hide all four.
+	await all.getByRole('button', { name: 'HIDE ALL', exact: true }).click();
+	await expect(hide).toHaveCount(0);
+	await expect.poll(hidden).toEqual([1, 1, 1, 1]);
+	const band = page.locator('.band', { hasText: 'HIDDEN · THE WORK, WHOLE' });
+	await expect(band).toBeVisible();
+	await band.getByRole('button', { name: 'UNDO' }).click();
+	await expect.poll(hidden).toEqual([0, 0, 0, 0]);
+	db.close();
+
+	// One lone series: the singular.
+	await pick([lone[0]]);
+	await page.getByRole('button', { name: 'HIDE', exact: true }).click();
+	await expect(all.locator('.a')).toHaveText('Every part of the Work, and the 1 on its own');
+	await hide.getByRole('button', { name: 'CANCEL' }).click();
+	// None: the words as they were.
+	await pick([]);
+	await page.getByRole('button', { name: 'HIDE', exact: true }).click();
+	await expect(all.locator('.a')).toHaveText('Every part of the Work');
+	await hide.getByRole('button', { name: 'CANCEL' }).click();
+
+	// Done: end the Work.
+	await page.getByRole('button', { name: 'Stop selecting' }).click();
+	await openWork(page, 'Lone Run');
+	await endWork(page);
+});
+
+test('with reveal off, the series screen’s HIDE sheet on a half-hidden Work counts nothing either', async ({
+	page
+}) => {
+	// The same half-hidden Work. The series screen's sheet counted `work.of`,
+	// which with reveal off is the parts the viewer may see: `HIDE ALL 1` over a
+	// HIDE ALL that hides two. It now draws the bar's words with no number.
+	await makeWork(page, ['Isekai Ojisan', 'Isekai Yakkyoku'], 'Dusk Run');
+	const workId = await openWork(page, 'Dusk Run');
+	const parts = await partIds(page, `/work/${workId}`);
+	const first = (await (await page.request.get(`/api/series/${parts[0]}`)).json()) as {
+		title: string;
+	};
+	const [shownPart, hiddenPart] = first.title === 'Isekai Ojisan' ? parts : [...parts].reverse();
+	const db = new Database(dbPath);
+	db.prepare(`UPDATE series SET hidden = 1, public = 0 WHERE id = ?`).run(hiddenPart);
+	db.close();
+
+	// The search hit's sheet counted every part: `HIDE ALL 2` where the viewer
+	// sees one said a hidden part exists. With reveal off it names the Work.
+	await page.goto('/search?q=' + encodeURIComponent('Isekai Ojisan'));
+	await page.locator('.hits .hit:not(.work)', { hasText: 'Isekai Ojisan' }).click();
+	const hit = page.getByRole('dialog', { name: 'Isekai Ojisan' });
+	await expect(hit.locator('form[action="/?/hide"] button')).toHaveText('HIDE ALL');
+	await page.keyboard.press('Escape');
+	await expect(hit).toHaveCount(0);
+
+	await page.goto(`/series/${shownPart}`);
+	await page.locator('.file-row').getByRole('button', { name: 'HIDE' }).click();
+	const hide = page.getByRole('dialog', { name: 'Hide' });
+	await expect(hide).toBeVisible();
+	const all = hide.locator('form[action="?/hideWork"]');
+	await expect(all.getByRole('button', { name: 'HIDE ALL', exact: true })).toBeVisible();
+	await expect(all.locator('.a')).toHaveText('Every part of the Work');
+	await expect(all).not.toContainText(/\d/);
+	const part = hide.locator('form[action="?/hidePart"]');
+	await expect(part.locator('.b')).toHaveText('THE REST STAY · ONE LEFT ALONE ENDS THE WORK');
+	await expect(part).not.toContainText(/\d/);
+	// And HIDE ALL, so worded, hides both parts: the words are what it does.
+	await all.getByRole('button', { name: 'HIDE ALL', exact: true }).click();
+	await expect(hide).toHaveCount(0);
+	await revealOn(page);
+	await expect.poll(() => hiddenOf(page, [shownPart, hiddenPart])).toEqual([true, true]);
+
+	// With reveal on the count is the whole Work, so the number comes back.
+	await page.goto('/search?q=' + encodeURIComponent('Isekai Ojisan'));
+	await page.locator('.hits .hit:not(.work)', { hasText: 'Isekai Ojisan' }).click();
+	await page
+		.getByRole('dialog', { name: 'Isekai Ojisan' })
+		.getByRole('button', { name: 'UNHIDE ALL 2', exact: true })
+		.click();
+	await expect.poll(() => hiddenOf(page, [shownPart, hiddenPart])).toEqual([false, false]);
+	await page.goto(`/series/${shownPart}`);
+	await page.locator('.file-row').getByRole('button', { name: 'HIDE' }).click();
+	await expect(hide.getByRole('button', { name: 'HIDE ALL 2', exact: true })).toBeVisible();
+	await expect(hide.locator('form[action="?/hidePart"] .b')).toHaveText('THE OTHER 1 STAY A WORK');
+	await hide.getByRole('button', { name: 'CANCEL' }).click();
+
+	// Put it back: the Work ended, and reveal off.
+	await page.goto(`/work/${workId}`);
+	await endWork(page);
+	await page.context().clearCookies({ name: 'tsundoku_reveal' });
+});
+
 test('UNDO of a TAKE OUT refuses once the series has joined another Work, and leaves both whole', async ({
 	page,
 	context
@@ -1889,7 +2029,7 @@ test('UNDO of a TAKE OUT refuses once the series has joined another Work, and le
 	const takenOut = page.locator('.band', { hasText: 'TAKEN OUT · ISEKAI OJISAN' });
 	await expect(takenOut).toBeVisible();
 
-	const other = await context.newPage();
+	const other = waitsForHydration(await context.newPage());
 	await makeWork(other, ['Isekai Ojisan', 'Isekai Yakkyoku'], 'Other Run');
 	const otherId = await openWork(other, 'Other Run');
 
@@ -2009,7 +2149,7 @@ test('a refused UNDO on the library says why with no selection open', async ({ p
 	// The create ended the selection: the refusal has no bulk bar to stand over.
 	await expect(page.getByRole('button', { name: 'SELECT', exact: true })).toBeVisible();
 
-	const other = await context.newPage();
+	const other = waitsForHydration(await context.newPage());
 	await other.goto('/');
 	await openWork(other, 'Refused Run');
 	await other.getByRole('button', { name: 'SELECT', exact: true }).click();
@@ -2061,7 +2201,7 @@ test('a band’s UNDO refused while a selection is open says so, and the form se
 	const made = page.locator('.band', { hasText: 'REFUSED RUN TOO IS A WORK' });
 	await expect(made).toBeVisible();
 
-	const other = await context.newPage();
+	const other = waitsForHydration(await context.newPage());
 	await other.goto('/');
 	await openWork(other, 'Refused Run Too');
 	await other.getByRole('button', { name: 'SELECT', exact: true }).click();
@@ -2128,7 +2268,7 @@ test('✕ retires a refusal that is visible under a selection, and the next SELE
 	const made = page.locator('.band', { hasText: 'REFUSED RUN THREE IS A WORK' });
 	await expect(made).toBeVisible();
 
-	const other = await context.newPage();
+	const other = waitsForHydration(await context.newPage());
 	await other.goto('/');
 	await openWork(other, 'Refused Run Three');
 	await other.getByRole('button', { name: 'SELECT', exact: true }).click();
@@ -2187,7 +2327,7 @@ test('a refusal over the bulk bar goes with ✕, and is not drawn as a library b
 	await sheet.getByRole('radio', { name: /ADD TO A WORK · 2/ }).click();
 	await sheet.getByText('Stale Run', { exact: true }).click();
 
-	const other = await context.newPage();
+	const other = waitsForHydration(await context.newPage());
 	await other.goto('/');
 	await openWork(other, 'Stale Run');
 	await endWork(other);

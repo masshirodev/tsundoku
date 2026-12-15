@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
 	import SheetRow from '$lib/components/chrome/SheetRow.svelte';
 	import Cover from '$lib/components/content/Cover.svelte';
@@ -49,10 +50,22 @@
 	let adding = $state(false);
 	let newShelf = $state('');
 
+	/**
+	 * A read that fails closes the sheet, a thrown one (offline) as well as a
+	 * refused one: `onclose` clears the page's id, so the next hold on the same
+	 * series is a new id and asks again. Left set, it asked nothing and said
+	 * nothing, and on a TV a held OK on a cached offline CONTINUE row opened
+	 * nothing for good.
+	 */
 	async function load(target: number) {
-		const res = await fetch(`/api/series/${target}`);
-		detail = res.ok ? await res.json() : null;
-		if (!res.ok) onclose();
+		try {
+			const res = await fetch(`/api/series/${target}`);
+			detail = res.ok ? await res.json() : null;
+			if (!res.ok) onclose();
+		} catch {
+			detail = null;
+			onclose();
+		}
 	}
 
 	$effect(() => {
@@ -166,12 +179,19 @@
 			<!-- eslint-enable svelte/no-navigation-without-resolve -->
 			<!-- A Work is hidden or shown whole (doc/WORKS.md, "The one rule"): on a
 			     part, ?/hide takes every part with it, so the cell says how many, in
-			     the HIDE sheet's words, and the library's band says it was the Work. -->
+			     the HIDE sheet's words, and the library's band says it was the Work.
+			     The count is every part, hidden ones too, so with reveal off it is
+			     left out: a number past the parts the viewer sees would tell that a
+			     hidden one exists (HIDE ALL, as the bar's sheet says it). -->
 			<form method="POST" action="/?/hide" use:enhance={afterHide}>
 				<input type="hidden" name="id" value={detail.id} />
 				<input type="hidden" name="on" value={detail.hidden ? '0' : '1'} />
 				<button type="submit"
-					>{detail.hidden ? 'UNHIDE' : 'HIDE'}{detail.work ? ` ALL ${detail.work.of}` : ''}</button
+					>{detail.hidden ? 'UNHIDE' : 'HIDE'}{detail.work
+						? page.data.reveal === true
+							? ` ALL ${detail.work.of}`
+							: ' ALL'
+						: ''}</button
 				>
 			</form>
 		</div>

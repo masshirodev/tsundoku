@@ -320,6 +320,15 @@
 	/** The moment this Work was made, as the Work controls post it back. */
 	const workMade = $derived(work?.createdAt ?? null);
 	/**
+	 * Whether `work.of` is the whole Work, as HIDE ALL n hides it. With reveal
+	 * off it counts only the parts the viewer may see (`seriesWorkRow` reads
+	 * `workParts(…, reveal)`), and `?/hideWork` hides the hidden parts too, so
+	 * the sheet draws its words with no number ('Every part of the Work'), as
+	 * the bulk bar's does: a number there would say less than HIDE ALL does,
+	 * and an honest one would tell that hidden parts exist.
+	 */
+	const wholeKnown = $derived(page.data.reveal === true);
+	/**
 	 * Whether an answer refused because this screen's Work has moved on since
 	 * it was drawn -- ended, or its id given to another (`StaleWorkError`).
 	 * SvelteKit's `update()` applies the action's `form` on a failure; it
@@ -2234,8 +2243,8 @@
 		detail="IT'S PART {work.part} OF {work.name.toUpperCase()}"
 		{keptLine}
 		ids={[String(series.id)]}
-		wholeCount={work.of}
-		remainCount={work.of - 1}
+		wholeCount={wholeKnown ? work.of : undefined}
+		remainCount={wholeKnown ? work.of - 1 : undefined}
 		{workMade}
 		actionAll="?/hideWork"
 		actionPart="?/hidePart"
