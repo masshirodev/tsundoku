@@ -195,6 +195,19 @@ function flagsByPackage(
 	return out;
 }
 
+/**
+ * REMOVE's refusal when every ticked row stays: the OBSOLETE ones by name, as
+ * the sheet would have listed them (no repository lists them, so once removed
+ * they could not be installed again).
+ */
+function nothingMayGo(stayedNames: string[]): string {
+	if (!stayedNames.length) return 'NOTHING TICKED MAY GO';
+	const names = stayedNames.map((n) => n.toUpperCase());
+	const shown = names.length > 3 ? [...names.slice(0, 3), `${names.length - 3} MORE`] : names;
+	const one = names.length === 1;
+	return `NOTHING TICKED MAY GO · ${shown.join(', ')} ${one ? 'IS' : 'ARE'} OBSOLETE AND STAY${one ? 'S' : ''}`;
+}
+
 export const load: PageServerLoad = async ({ url, cookies }) => {
 	guard();
 	const reveal = isRevealed(cookies);
@@ -338,6 +351,8 @@ export const load: PageServerLoad = async ({ url, cookies }) => {
 		queued: number;
 		followed: number;
 	} | null = null;
+	/** The OBSOLETE ticked rows' names, for the refusal when nothing else is ticked. */
+	const stayedNames: string[] = [];
 	if (url.searchParams.get('removeSel') === '1' && ticked.length) {
 		const rows = new Map(
 			[...installedNow.needsHand, ...installedNow.updates, ...installedNow.current].map((r) => [
@@ -363,6 +378,7 @@ export const load: PageServerLoad = async ({ url, cookies }) => {
 			if (!r && !p) continue;
 			if (r?.obsolete || p?.obsolete) {
 				stayed.push(pkg);
+				stayedNames.push(r?.name ?? p?.name ?? pkg);
 				continue;
 			}
 			const what = p ? pluginRemoval(pluginOf(pkg)!, reveal) : removal(pkg, reveal);
@@ -378,8 +394,18 @@ export const load: PageServerLoad = async ({ url, cookies }) => {
 	// REMOVE's question is a GET of the bulk form, so without script it can
 	// arrive with no ticks: the bar is drawn pressable on an empty selection
 	// before hydration. Answer the page's refusal band rather than nothing.
-	const removeRefusal =
-		url.searchParams.get('removeSel') === '1' && ticked.length === 0 ? 'NOTHING TICKED' : null;
+	// Ticks of which none may go (only OBSOLETE rows) are the same refusal in
+	// other words, naming what stays: a sheet asking to REMOVE 0 would confirm
+	// into ?/removeSome with no `pkg`, and that answers NOTHING TICKED on an
+	// address without `select=1`, so the ticks were lost.
+	let removeRefusal: string | null = null;
+	if (url.searchParams.get('removeSel') === '1') {
+		if (ticked.length === 0) removeRefusal = 'NOTHING TICKED';
+		else if (removingSome && removingSome.pkgs.length === 0) {
+			removeRefusal = nothingMayGo(stayedNames);
+			removingSome = null;
+		}
+	}
 
 	return {
 		tab,

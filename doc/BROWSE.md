@@ -1119,7 +1119,11 @@ client `goto` on the same component: the tick set is cleared whenever
 whichever way the last one ended (✕ clears it itself). REMOVE's question is a
 GET of the same form, so without script it carries the ticked rows' packages to
 `?removeSel=1`; a selection too big for a request head is refused on the spot
-instead.
+instead. A question whose every ticked row stays (OBSOLETE only) asks nothing:
+it answers the refusal band, naming them (`NOTHING TICKED MAY GO · OPEN SOURCE
+IS OBSOLETE AND STAYS`), with SELECT and the ticks kept, never a sheet asking to
+remove none, whose confirm would post no `pkg` and lose the ticks. With script
+the bar already says `REMOVE · NOTHING MAY GO`, unpressable.
 
 **A row is a package, a switch is a source id**: a press changes **every
 source of each ticked extension**, including a language BROWSE does not list,

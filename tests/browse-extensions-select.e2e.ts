@@ -669,6 +669,31 @@ test.describe('without script', () => {
 		db.close();
 	});
 
+	test('REMOVE over only OBSOLETE rows is refused with their names, and the ticks stay', async ({
+		page
+	}) => {
+		await page.goto('/browse/extensions?select=1');
+		// Open Source is OBSOLETE in this world: it would stay installed, so a
+		// question about it alone would ask to remove nothing.
+		await row(page, 'Open Source').getByRole('checkbox').check();
+		await page.locator('.bulk .swc', { hasText: 'REMOVE' }).click();
+		await expect(page.locator('.band .title')).toHaveText(
+			'NOTHING TICKED MAY GO · OPEN SOURCE IS OBSOLETE AND STAYS'
+		);
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+		// SELECT and the tick are kept: the refusal's own address carries them.
+		await expect(page.locator('.bulk')).toBeVisible();
+		await expect(row(page, 'Open Source').getByRole('checkbox')).toBeChecked();
+		// Nothing was written: it is still installed.
+		const db = browseDb();
+		expect(
+			db.prepare(`SELECT COUNT(*) AS n FROM engine_extensions WHERE pkg = ?`).get(OPEN)
+		).toEqual({
+			n: 1
+		});
+		db.close();
+	});
+
 	test('a refused press comes back with its row still ticked', async ({ page }) => {
 		await page.goto('/browse/extensions?select=1');
 		await row(page, 'Open Source').getByRole('checkbox').check();
