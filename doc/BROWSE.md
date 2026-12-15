@@ -214,6 +214,16 @@ where they were.
 **It scrolls on.** As MORE ↓ comes within a screen of view, the next page is
 asked for and added, and the URL's `pages` moves with it (a replaced history
 entry, so back leaves the list rather than stepping through its pages).
+**It keeps on while the end is in reach.** An `IntersectionObserver` speaks
+only on a change, and on a short page or a tall screen the MORE row is still
+in view when the next page lands, so the list would stop at its second page.
+The end is therefore measured again whenever the list settles (a page drawn,
+the router done) and on scroll, once a frame (`keepOn`, the library's c858
+arrangement), and pages keep coming, with no scroll, until the source says
+there is no next page or the cap. Never while a page is on its way, while a
+way back's outline holds the place (an outline is not an end), or after a
+page failed (the band says so, and MORE ↓ asks again). SELECT does not stop
+it: a selection is kept by id and outlives MORE.
 MORE ↓ is a link to `?pages=N+1`, which renders pages 1 to N+1: the way on
 without script, and what back returns to. The label counts what's loaded
 ("48 SO FAR"), never a total the source doesn't give, and says "MORE AS YOU
@@ -1646,7 +1656,10 @@ are found by those words and a locator matches by substring.
   HIDE, is never attached to the document on either way back (a
   MutationObserver, and the answer draws the list one shorter); the next page
   adds its tiles and leaves the drawn ones alone (the same elements, one call,
-  no cover again); a reload and a forward visit keep the top; and under reveal
+  no cover again); on a screen taller than a page, pages keep coming with no
+  scroll until the source's last page, or the cap of twenty, and from a reload's
+  `?pages=N`, a push and a plain link alike, never while a way back's outline
+  holds the place; a reload and a forward visit keep the top; and under reveal
   nothing of the revealed list comes back after reveal ends (no record written,
   and not one frame draws it).
 - `tests/browse-add-back.e2e.ts` (the `browse` project, on the fake engine):
