@@ -59,8 +59,9 @@ series and its place, and opening again plays the library's.
 ADD, and the first open of a chapter online (which records the series as
 browsing), put the series under a library root, and make that root if the
 library has none yet, as a new install never does: a manga goes to the Mihon
-root (`<library>/Mihon`, the root a scan of `Mihon/` would make;
-`ensureNamedRoot` in `src/lib/server/engine/backend.ts`), an anime to the root
+root (`<library>/Mihon`, the one root every Mihon source writes to, a scan of
+`Mihon/` or of tsundoku's downloads included; `ensureNamedRoot` in
+`src/lib/server/engine/backend.ts`), an anime to the root
 of the kind it will have (`<library>/<kind's folder>`, so a film is under
 `Movies/`; `src/lib/server/engine/anime-source.ts`), and a novel to the
 device library a downloaded novel uses (`addNovel`,

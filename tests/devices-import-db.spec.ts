@@ -20,7 +20,7 @@ const { openedWith } = await import('$lib/library/series-edit');
 /** A new title, as the edit page saves one. */
 const renameSeries = (id: number, to: string) =>
 	saveSeries(id, { title: { was: openedWith(readFacts(id)!, 'title'), to } }, true);
-const { ensureRoot } = await import('$lib/server/import/write');
+const { ensureNamedRoot, ensureRoot } = await import('$lib/server/import/write');
 
 /**
  * One library (doc/IMPORT-MIHON.md, "Where it reads from"): the
@@ -112,11 +112,13 @@ describe('one library', () => {
 	});
 
 	it('makes one series of what both devices have, with no second root', () => {
-		const dupes = db()
-			.prepare(`SELECT title FROM series GROUP BY title, root_id HAVING COUNT(*) > 1`)
-			.all();
+		// By title alone: one title in two roots is two series too.
+		const dupes = db().prepare(`SELECT title FROM series GROUP BY title HAVING COUNT(*) > 1`).all();
 		expect(dupes).toEqual([]);
 		expect(drawing()).toHaveLength(1);
+		expect(db().prepare(`SELECT path FROM roots WHERE name = 'Mihon'`).all()).toEqual([
+			{ path: rootMihon }
+		]);
 	});
 
 	it('takes each chapter from the device that has it, every file where it says', () => {
@@ -970,7 +972,9 @@ describe('a backup adopts a folder nothing scans any more', () => {
 		mkdirSync(join(root, 'autobackup'), { recursive: true });
 		// What an earlier import of the folder left: its own key, its files, its
 		// ComicInfo URLs and a read mark.
-		const rootId = ensureRoot(db(), 'Mihon', root, false);
+		// In the one Mihon root, found by name as every Mihon source's is: this
+		// file's database already has one, from the library above.
+		const rootId = ensureNamedRoot(db(), 'Mihon', root, false);
 		mkdirSync(seriesPath, { recursive: true });
 		for (const n of [1, 2])
 			writeFileSync(

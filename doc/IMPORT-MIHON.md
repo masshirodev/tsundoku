@@ -248,7 +248,8 @@ A download the backup doesn't list is keyed by its folder
 downloaded before the next backup: Mihon backs up daily, and tsundoku's own
 device writes one with its downloads ([`DOWNLOADS.md`](DOWNLOADS.md)).
 
-**A backup that names the manga settles the two.** A series downloaded
+**A backup that names the manga settles the two**, in the one `Mihon` root
+every Mihon source writes to ([`SYNC.md`](SYNC.md), "One root per source"). A series downloaded
 before the next backup has two keys by then: the folder's (`mihon-dir:…`) and
 the backup's (`mihon:<source>:<url>`). The backup can be the library's own
 (dropped into `Mihon/autobackup`) or tsundoku's, which writes one with its

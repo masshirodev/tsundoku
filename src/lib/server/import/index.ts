@@ -64,6 +64,14 @@ export type Source = {
 	 */
 	device: string | null;
 	root: string;
+	/**
+	 * Mihon's one root (doc/SYNC.md, "One root per source"): the library's
+	 * backup, IMPORT A BACKUP and tsundoku's downloads all write to the root
+	 * named `Mihon`, whatever its path, and make it here, the library's own
+	 * `Mihon` folder, when there is none yet. Unset, a source's root is found by
+	 * its path (the library folder's) or by name at its own folder (a device's).
+	 */
+	mihonRootAt?: string;
 	/** The Hentoid root is hidden: its books show only with /reveal. */
 	hidden: boolean;
 	bytes(): Promise<number>;
@@ -103,7 +111,10 @@ export function sourcesIn(library: string): Source[] {
 	} catch {
 		// No other device.
 	}
-	return [...sourcesAt(library, null), ...names.flatMap((n) => sourcesAt(join(devices, n), n))];
+	return [
+		...sourcesAt(library, null, library),
+		...names.flatMap((n) => sourcesAt(join(devices, n), n, library))
+	];
 }
 
 /**
@@ -212,7 +223,7 @@ export function hentoidSource(hentoid: string, device: string | null): Source {
 	};
 }
 
-function sourcesAt(library: string, device: string | null): Source[] {
+function sourcesAt(library: string, device: string | null, home: string): Source[] {
 	const out: Source[] = [];
 	const mihon = mihonRoot(library);
 	// Devices' `Mihon/` folders are not scanned; what a library reads from a
@@ -227,6 +238,7 @@ function sourcesAt(library: string, device: string | null): Source[] {
 			name: 'Mihon',
 			device,
 			root: mihon,
+			mihonRootAt: join(home, 'Mihon'),
 			hidden: false,
 			// Nothing on disk is this source's to mark gone: a folder is not a device's copy.
 			markMissing: false,
@@ -240,6 +252,7 @@ function sourcesAt(library: string, device: string | null): Source[] {
 			name: 'Mihon',
 			device,
 			root: mihon,
+			mihonRootAt: join(home, 'Mihon'),
 			hidden: false,
 			markMissing: true,
 			bytes: () => downloadBytes(mihon),
@@ -496,6 +509,7 @@ function hiddenNow(db: Database.Database, id: number): boolean {
 }
 
 function rootOf(db: Database.Database, source: Source): number {
+	if (source.mihonRootAt) return ensureNamedRoot(db, 'Mihon', source.mihonRootAt, source.hidden);
 	return source.device
 		? ensureNamedRoot(db, source.name, source.root, source.hidden)
 		: ensureRoot(db, source.name, source.root, source.hidden);

@@ -687,6 +687,7 @@ function queueBackupImport(
 		// exists or not: one Mihon root, so a later scan of a backup dropped
 		// there finds these series by their keys.
 		root: join(library, 'Mihon'),
+		mihonRootAt: join(library, 'Mihon'),
 		hidden: false,
 		markMissing: false,
 		// Progress counts series written, not bytes: the file is read whole first.

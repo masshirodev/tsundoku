@@ -131,11 +131,12 @@ can.
 book's folder. The importer writes each download through the series its key
 finds, and a path of none, or one inside the device's folder, would make it
 read that one book's folder as the series' own and mark every other book's file
-gone. A root can itself be the device's folder (a scan makes the Mihon root at
-`<library>/devices/<device>/Mihon` when no other exists, and ADD then uses it),
-so a root under the library's `devices` folder names the group from the library
-folder instead. GROUP, MOVE TO… and FOLD all apply this, whenever the book they
-bring holds a source's key.
+gone. A root under the library's `devices` folder names the group from the
+library folder instead: no Mihon root is there any more (every Mihon source
+makes it at `<library>/Mihon`, and migration 97 moved one made before at
+`<library>/devices/<device>/Mihon`), but a device's Hentoid or Library root is
+still made at its own folder when it is the first of its name. GROUP, MOVE TO… and FOLD all apply this, whenever the book they bring
+holds a source's key.
 
 **A queued book goes with its entry.** `download_queue.series_id` is what the
 queue screen joins to find the series, and it cascades with that series, so

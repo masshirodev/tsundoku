@@ -235,10 +235,11 @@ function holdsSourceKey(db: Database.Database, s: SeriesRow, entryId: number): b
  * (import/write.ts, `shared`): a path outside the device folder is what makes
  * it name this book's file from there and answer for this folder alone.
  *
- * A root can be that folder itself: a scan makes the Mihon root at
- * `<library>/devices/<device>/Mihon` when no other exists (import/index.ts,
- * `rootOf`), and ADD then uses it. Such a root names nothing outside the
- * devices, so the library's own folder stands in for it.
+ * A root can be that folder itself: a device's Hentoid or Library root is made
+ * at its own folder when it is the first of its name (import/index.ts,
+ * `rootOf`), as a Mihon root was before every Mihon source made it at
+ * `<library>/Mihon` and migration 97 moved one made earlier. Such a root names
+ * nothing outside the devices, so the library's own folder stands in for it.
  */
 function nameFromRoot(db: Database.Database, seriesId: number) {
 	const { path, root } = db
