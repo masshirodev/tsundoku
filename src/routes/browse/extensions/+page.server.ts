@@ -195,10 +195,69 @@ function flagsByPackage(
 	return out;
 }
 
+/** REMOVE's sheet for a selection: what goes, what it takes, and what stays. */
+export type RemoveSheet = {
+	pkgs: string[];
+	stayed: string[];
+	names: string[];
+	of: number;
+	series: number;
+	queued: number;
+	followed: number;
+};
+
+/**
+ * REMOVE's question about a selection (the bar's REMOVE n…): what the
+ * removable rows would take, and which ticked rows are OBSOLETE and stay
+ * installed (no repository lists them, so once removed they could not be
+ * installed again and their settings could not be reached). Or the refusal,
+ * when nothing is ticked or nothing ticked may go: a sheet asking to REMOVE 0
+ * would confirm into `?/removeSome` with no `pkg`, which answers NOTHING
+ * TICKED on an address without `select=1`, and the ticks were lost. `ticked`
+ * is what the list draws, in the order asked.
+ */
+function removeQuestion(
+	ticked: string[],
+	reveal: boolean,
+	iv: ReturnType<typeof installedView>,
+	pv: ReturnType<typeof pluginView>
+): { sheet: RemoveSheet } | { refusal: string } {
+	if (!ticked.length) return { refusal: 'NOTHING TICKED' };
+	const rows = new Map([...iv.needsHand, ...iv.updates, ...iv.current].map((r) => [r.pkg, r]));
+	const prow = new Map(
+		[...pv.needsHand, ...pv.updates, ...pv.current].map((p) => [`ln:${p.id}`, p])
+	);
+	const pkgs: string[] = [];
+	const stayed: string[] = [];
+	const stayedNames: string[] = [];
+	const names: string[] = [];
+	let series = 0;
+	let queued = 0;
+	let followed = 0;
+	for (const pkg of ticked) {
+		const r = rows.get(pkg);
+		const p = prow.get(pkg);
+		if (!r && !p) continue;
+		if (r?.obsolete || p?.obsolete) {
+			stayed.push(pkg);
+			stayedNames.push(r?.name ?? p?.name ?? pkg);
+			continue;
+		}
+		const what = p ? pluginRemoval(pluginOf(pkg)!, reveal) : removal(pkg, reveal);
+		if (!what) continue;
+		pkgs.push(pkg);
+		names.push(what.name);
+		series += what.series;
+		queued += what.queued;
+		followed += what.followed;
+	}
+	if (!pkgs.length) return { refusal: nothingMayGo(stayedNames) };
+	return { sheet: { pkgs, stayed, names, of: ticked.length, series, queued, followed } };
+}
+
 /**
  * REMOVE's refusal when every ticked row stays: the OBSOLETE ones by name, as
- * the sheet would have listed them (no repository lists them, so once removed
- * they could not be installed again).
+ * the sheet would have listed them.
  */
 function nothingMayGo(stayedNames: string[]): string {
 	if (!stayedNames.length) return 'NOTHING TICKED MAY GO';
@@ -336,76 +395,15 @@ export const load: PageServerLoad = async ({ url, cookies }) => {
 	const backBand =
 		url.searchParams.get('band') === 'back' ? { done: listParam(url.searchParams, 'done') } : null;
 
-	/**
-	 * REMOVE's question about a selection (the bar's REMOVE n…, `?removeSel=1`):
-	 * what the removable rows would take, and which ticked rows are OBSOLETE and
-	 * stay installed (no repository lists them, so once removed they could not be
-	 * installed again and their settings could not be reached).
-	 */
-	let removingSome: {
-		pkgs: string[];
-		stayed: string[];
-		names: string[];
-		of: number;
-		series: number;
-		queued: number;
-		followed: number;
-	} | null = null;
-	/** The OBSOLETE ticked rows' names, for the refusal when nothing else is ticked. */
-	const stayedNames: string[] = [];
-	if (url.searchParams.get('removeSel') === '1' && ticked.length) {
-		const rows = new Map(
-			[...installedNow.needsHand, ...installedNow.updates, ...installedNow.current].map((r) => [
-				r.pkg,
-				r
-			])
-		);
-		const prow = new Map(
-			[...pluginsNow.needsHand, ...pluginsNow.updates, ...pluginsNow.current].map((p) => [
-				`ln:${p.id}`,
-				p
-			])
-		);
-		const pkgs: string[] = [];
-		const stayed: string[] = [];
-		const names: string[] = [];
-		let series = 0;
-		let queued = 0;
-		let followed = 0;
-		for (const pkg of ticked) {
-			const r = rows.get(pkg);
-			const p = prow.get(pkg);
-			if (!r && !p) continue;
-			if (r?.obsolete || p?.obsolete) {
-				stayed.push(pkg);
-				stayedNames.push(r?.name ?? p?.name ?? pkg);
-				continue;
-			}
-			const what = p ? pluginRemoval(pluginOf(pkg)!, reveal) : removal(pkg, reveal);
-			if (!what) continue;
-			pkgs.push(pkg);
-			names.push(what.name);
-			series += what.series;
-			queued += what.queued;
-			followed += what.followed;
-		}
-		removingSome = { pkgs, stayed, names, of: ticked.length, series, queued, followed };
-	}
-	// REMOVE's question is a GET of the bulk form, so without script it can
-	// arrive with no ticks: the bar is drawn pressable on an empty selection
-	// before hydration. Answer the page's refusal band rather than nothing.
-	// Ticks of which none may go (only OBSOLETE rows) are the same refusal in
-	// other words, naming what stays: a sheet asking to REMOVE 0 would confirm
-	// into ?/removeSome with no `pkg`, and that answers NOTHING TICKED on an
-	// address without `select=1`, so the ticks were lost.
-	let removeRefusal: string | null = null;
-	if (url.searchParams.get('removeSel') === '1') {
-		if (ticked.length === 0) removeRefusal = 'NOTHING TICKED';
-		else if (removingSome && removingSome.pkgs.length === 0) {
-			removeRefusal = nothingMayGo(stayedNames);
-			removingSome = null;
-		}
-	}
+	// REMOVE's question at an address (`?removeSel=1`): the page asks by a POST
+	// now (`askRemove`, below), and this answers an address kept from before or
+	// typed, the same way.
+	const question =
+		url.searchParams.get('removeSel') === '1'
+			? removeQuestion(ticked, reveal, installedNow, pluginsNow)
+			: null;
+	const removingSome = question && 'sheet' in question ? question.sheet : null;
+	const removeRefusal = question && 'refusal' in question ? question.refusal : null;
 
 	return {
 		tab,
@@ -770,6 +768,39 @@ export const actions: Actions = {
 			done.push(pkg);
 		}
 		redirect(303, `${PAGE}?${bandQuery('back', { done })}`);
+	},
+	/**
+	 * REMOVE's question for a selection: the sheet's facts as this answer's
+	 * data, or a refusal. A POST, so the ticks travel in the body at any size:
+	 * a GET would put one `pkg` per ticked row in the address, and without
+	 * script nothing could refuse it before Node answered an empty 431 (about
+	 * 230 real-length rows). It refuses what `removeSome` would refuse, with
+	 * the same words, so the sheet never offers a press that cannot land; and
+	 * it answers, never redirects, since a redirect would put the ticks back in
+	 * an address.
+	 */
+	askRemove: async ({ cookies, request }) => {
+		guard();
+		const reveal = isRevealed(cookies);
+		const asked = tickedPackages(await request.formData());
+		if (!asked.length) return fail(409, { message: 'NOTHING TICKED', selected: [] });
+		if (
+			!pressFits(
+				`${PAGE}?${bandQuery('remove', { stayed: asked, series: 0, queued: 0, followed: 0 })}`
+			)
+		)
+			return fail(409, { message: 'TOO MANY SOURCES TO CHANGE AT ONCE', selected: asked });
+		const iv = installedView(reveal);
+		const pv = pluginsShown(pluginView(reveal), reveal);
+		const drawn = drawnPackages(iv, pv);
+		const q = removeQuestion(
+			asked.filter((p) => drawn.has(p)),
+			reveal,
+			iv,
+			pv
+		);
+		if ('refusal' in q) return fail(409, { message: q.refusal, selected: asked });
+		return { removingSome: q.sheet, selected: asked };
 	},
 	/**
 	 * REMOVE for a selection. The sheet asked first, so there is no

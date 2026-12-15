@@ -175,7 +175,9 @@
 			action && new URL(action, location.href).searchParams.has('/updateSome') ? 'update' : 'press';
 		return async ({ update }) => {
 			try {
-				await update();
+				// REMOVE's question answers data, a success: a reset would put every
+				// box back to how the server drew it, while the ticks stand.
+				await update({ reset: false });
 			} finally {
 				bulkBusy = '';
 			}
@@ -211,8 +213,6 @@
 			? (form.selected as string[])
 			: data.selected;
 	let selected = new SvelteSet<string>(untrack(startTicked));
-	/** A selection too big for REMOVE's question URL, refused on the spot. */
-	let tooMany = $state(false);
 	/**
 	 * Whether the page has hydrated. The bar's cells are disabled on an empty
 	 * selection only here: the server cannot know which boxes a no-script page
@@ -238,13 +238,11 @@
 	});
 
 	function toggleSelection(pkg: string) {
-		tooMany = false;
 		if (selected.has(pkg)) selected.delete(pkg);
 		else selected.add(pkg);
 	}
 	function selectAll() {
 		// Every ticked row is drawn: INSTALLED is one page, so reveal decides what it takes.
-		tooMany = false;
 		for (const pkg of data.drawn) selected.add(pkg);
 	}
 	const sectionPkgs = (s: { rows: { pkg: string }[]; plugins: { id: string }[] }) => [
@@ -253,7 +251,6 @@
 	];
 	/** TICK n, or UNTICK n once every row of its section is ticked. */
 	function toggleSection(pkgs: string[]) {
-		tooMany = false;
 		const all = pkgs.every((p) => selected.has(p));
 		for (const pkg of pkgs) {
 			if (all) selected.delete(pkg);
@@ -299,20 +296,26 @@
 		selectHref([], { '/flags': '', flag, value: on ? 'true' : 'false' });
 	const updateHref = () => selectHref([], { '/updateSome': '' });
 	/**
-	 * REMOVE's question is the same form's GET, so its ticks are the checked
-	 * boxes: a link built from `selected` could not be pressed at all without
-	 * script. A question URL that would pass the request head is refused here,
-	 * before the browser asks for it, with the band the actions answer; the
-	 * number is `select.server.ts`'s `LOCATION_BUDGET`, mirrored because that
-	 * module is the server's.
+	 * REMOVE's question is the same form's POST (`?/askRemove`), so its ticks
+	 * are the checked boxes, in the body, at any size: the server refuses a
+	 * selection too big to remove with the same band as every press, with or
+	 * without script, and answers the sheet as its data.
 	 */
-	const LOCATION_BUDGET = 12_000;
-	const removeHref = () => selectHref([...selected], { removeSel: '1' });
-	function askRemove(e: MouseEvent) {
-		if (removeHref().length > LOCATION_BUDGET) {
-			e.preventDefault();
-			tooMany = true;
-		}
+	const askRemoveHref = () => selectHref([], { '/askRemove': '' });
+	/**
+	 * The sheet REMOVE's question answered: the action's data, or an address's
+	 * (`?removeSel=1`, one kept from before the question was a POST). Closed,
+	 * the answer is dropped as a band's is.
+	 */
+	const removingSome = $derived(
+		data.removingSome ??
+			(latest && 'removingSome' in latest && latest.removingSome ? latest.removingSome : null)
+	);
+	function closeRemoving() {
+		if (data.removingSome)
+			// eslint-disable-next-line svelte/no-navigation-without-resolve -- link() builds it from base, the resolved path
+			void goto(link({ removeSel: null }), { noScroll: true, replaceState: true });
+		else dropAnswer();
 	}
 
 	/** A switch's state across the selection: on, off, or MIXED, counted in extensions. */
@@ -375,7 +378,7 @@
 
 	/** Escape while a tick has the focus: an `input` keeps Escape from the layer, so the form ends SELECT itself. */
 	function selectKey(e: KeyboardEvent) {
-		if (!selecting || e.key !== 'Escape' || data.removingSome) return;
+		if (!selecting || e.key !== 'Escape' || removingSome) return;
 		e.preventDefault();
 		stopSelecting();
 	}
@@ -384,7 +387,7 @@
 	// sheet open the sheet closes first (it is a scope, and this step declines).
 	$effect(() =>
 		registerBack(() => {
-			if (!selecting || data.removingSome) return false;
+			if (!selecting || removingSome) return false;
 			stopSelecting();
 			return true;
 		})
@@ -504,7 +507,7 @@
 	</nav>
 
 	<!-- SELECT's band, under the tabs (Results); one at a time, its URL. -->
-	{#if !refusal && !tooMany && !data.removeRefusal}
+	{#if !refusal && !data.removeRefusal}
 		<SelectBand
 			{base}
 			flags={data.band}
@@ -517,15 +520,7 @@
 		/>
 	{/if}
 
-	{#if tooMany}
-		<!-- REMOVE's question would not fit the request head: refused before it
-		     was asked, so nothing was sent and nothing changed. -->
-		<Band
-			title="TOO MANY SOURCES TO CHANGE AT ONCE"
-			detail="NOTHING CHANGED"
-			ondismiss={() => (tooMany = false)}
-		/>
-	{:else if untrustedKeys}
+	{#if untrustedKeys}
 		<!-- Never installed by a tap: the key it was signed with beside the one its repository lists. -->
 		<div class="untrusted" role="alert">
 			<div class="u-t">UNTRUSTED · NOTHING WAS INSTALLED</div>
@@ -543,7 +538,7 @@
 			ondismiss={dropAnswer}
 		/>
 	{:else if data.removeRefusal}
-		<!-- REMOVE's GET carried no ticks: nothing was asked, nothing changed. -->
+		<!-- REMOVE's question at an address carried no ticks, or none that may go: nothing changed. -->
 		<Band
 			title={data.removeRefusal}
 			detail="NOTHING CHANGED"
@@ -805,11 +800,10 @@
 			>
 				{@render list(true)}
 				<div class="bulk" role="toolbar" aria-label="Selection actions">
-					<!-- REMOVE's question is a GET, and a GET replaces the action's query
-					     with the form's own data: the state it needs is carried as
-					     fields. Both are ignored by the POST actions. -->
+					<!-- A GET of this form (TICK n without script) replaces the action's
+					     query with the form's own data, so SELECT's state is carried as a
+					     field. The POST actions ignore it. -->
 					<input type="hidden" name="select" value="1" />
-					<input type="hidden" name="removeSel" value="1" />
 					<div class="swr">
 						{#each SWITCHES as sw (sw.flag)}
 							{@const c = cellFor(sw.flag)}
@@ -864,16 +858,13 @@
 								></span
 							>
 						{:else}
-							<!-- The same form's GET: its ticks are the checked boxes, so
-							     REMOVE works without script, and a too-long URL is
-							     refused in `askRemove` before the browser asks. -->
+							<!-- The same form's POST: its ticks are the checked boxes, in the
+							     body, so REMOVE asks without script and at any size. -->
 							<button
 								type="submit"
 								class="swc go solo"
-								formmethod="get"
-								formaction={base}
+								formaction={askRemoveHref()}
 								disabled={bulkBusy !== ''}
-								onclick={askRemove}
 								>{removableCount ? `REMOVE ${removableCount}…` : 'REMOVE…'}</button
 							>
 						{/if}
@@ -1219,8 +1210,8 @@
 
 {#if !selecting}<BackToTop />{/if}
 
-{#if data.removingSome}
-	{@const r = data.removingSome}
+{#if removingSome}
+	{@const r = removingSome}
 	{@const n = r.pkgs.length}
 	<ConfirmSheet
 		open
@@ -1237,7 +1228,7 @@
 		confirm="REMOVE {count(n)}"
 		action="{base}?/removeSome"
 		fields={{ pkg: r.pkgs }}
-		onclose={() => goto(link({ removeSel: null }), { noScroll: true, replaceState: true })}
+		onclose={closeRemoving}
 	/>
 {/if}
 

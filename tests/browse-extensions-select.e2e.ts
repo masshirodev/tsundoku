@@ -555,8 +555,7 @@ test('320 real-length ticked rows reach the refusal band, not the error page', a
 	await expect(band.locator('.title')).toHaveText('TOO MANY SOURCES TO CHANGE AT ONCE');
 	await expect(page.locator('.bulk')).toBeVisible();
 
-	// REMOVE's question is a URL again, so it is refused before the browser asks
-	// for one too long to send.
+	// REMOVE's question is a POST too, refused by the server with the same band.
 	await page.locator('.bulk .swc', { hasText: 'REMOVE' }).click();
 	await expect(band.locator('.title')).toHaveText('TOO MANY SOURCES TO CHANGE AT ONCE');
 	await expect(page.locator('.bulk')).toBeVisible();
@@ -635,7 +634,7 @@ test.describe('without script', () => {
 		await expect(page.locator('.band')).toContainText('UPDATED · 1 EXTENSION');
 		await expect(row(page, 'Webtoons.com')).toContainText('1.6.3');
 
-		// REMOVE asks through its sheet: the bar's cell is a GET of the form, so
+		// REMOVE asks through its sheet: the bar's cell is a POST of the form, so
 		// the ticked row's package travels without a link built from `selected`.
 		await page.goto('/browse/extensions?select=1');
 		await row(page, 'Webtoons.com').getByRole('checkbox').check();
@@ -666,6 +665,76 @@ test.describe('without script', () => {
 		expect(
 			db.prepare(`SELECT value FROM settings WHERE key = ?`).get('source.never-tracked:100')
 		).toBeUndefined();
+		db.close();
+	});
+
+	test('REMOVE asks by a POST: the sheet names what goes and what stays', async ({
+		page,
+		baseURL
+	}) => {
+		await addAndInstall(page, baseURL!);
+		await page.goto('/browse/extensions?select=1');
+		await row(page, 'Webtoons.com').getByRole('checkbox').check();
+		await row(page, 'Open Source').getByRole('checkbox').check();
+		const asked = page.waitForRequest((r) => new URL(r.url()).searchParams.has('/askRemove'));
+		await page.locator('.bulk .swc', { hasText: 'REMOVE' }).click();
+		const request = await asked;
+		expect(request.method(), 'the question is a POST').toBe('POST');
+		expect(request.url(), 'no tick in its address').not.toContain('pkg=');
+		const sheet = page.getByRole('dialog');
+		await expect(sheet).toContainText('REMOVE 1 EXTENSION?');
+		await expect(sheet).toContainText('OF 2 SELECTED · WEBTOONS.COM');
+		await expect(sheet).toContainText('1 STAYS INSTALLED: OBSOLETE');
+		// The sheet's confirm posts what the question answered, and only that.
+		await expect(sheet.locator('input[name=pkg]')).toHaveCount(1);
+		await expect(sheet.locator('input[name=pkg]')).toHaveValue(WEBTOONS);
+		// Asking wrote nothing, and both rows are still ticked under the sheet.
+		await expect(row(page, 'Webtoons.com').getByRole('checkbox')).toBeChecked();
+		await expect(row(page, 'Open Source').getByRole('checkbox')).toBeChecked();
+		const db = browseDb();
+		expect(
+			db.prepare(`SELECT COUNT(*) AS n FROM engine_extensions WHERE pkg = ?`).get(WEBTOONS)
+		).toEqual({ n: 1 });
+		db.close();
+	});
+
+	test('a selection too big to remove is refused by the server, not a 431', async ({ page }) => {
+		test.setTimeout(180_000);
+		bigSeeded = seedBig(BIG);
+		await page.goto('/browse/extensions?select=1');
+		// Without script SELECT ALL is a button with nothing behind it: tick each
+		// box natively, by its key (the bar over the list's foot would take a
+		// click meant for a row under it).
+		const boxes = page.locator('.rows .row input[type=checkbox]');
+		const n = await boxes.count();
+		expect(n, 'every seeded row is drawn').toBeGreaterThanOrEqual(BIG);
+		for (let i = 0; i < n; i++) await boxes.nth(i).press(' ');
+		await expect(page.locator('.rows .row input[type=checkbox]:checked')).toHaveCount(n);
+		// The page REMOVE's press loads, whatever its method: the answer to read.
+		const answered = page.waitForResponse(
+			(r) =>
+				r.request().resourceType() === 'document' &&
+				new URL(r.url()).pathname === '/browse/extensions'
+		);
+		await page.locator('.bulk .swc', { hasText: 'REMOVE' }).click();
+		const res = await answered;
+		// The action itself answered: a request head past Node's 16 KB is a 431
+		// before any of the app runs.
+		expect(res.status(), 'the action refused it, not Node').toBe(409);
+		expect(res.request().method(), 'a POST: its ticks in the body').toBe('POST');
+		await expect(page.locator('.band .title')).toHaveText('TOO MANY SOURCES TO CHANGE AT ONCE');
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+		await expect(page.locator('.bulk')).toBeVisible();
+		await expect(page.locator('.cell.count')).toHaveText(`${n} SELECTED`);
+		// Nothing was removed.
+		const db = browseDb();
+		expect(
+			db
+				.prepare(
+					`SELECT COUNT(*) AS n FROM engine_extensions WHERE pkg IN (SELECT value FROM json_each(?))`
+				)
+				.get(JSON.stringify(bigSeeded))
+		).toEqual({ n: BIG });
 		db.close();
 	});
 

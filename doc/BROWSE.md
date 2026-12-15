@@ -1116,14 +1116,19 @@ succeeded; **a switch press does not end it**, so the cells read back what the
 press set. Those two bulk forms are `use:enhance`, so their redirect is a
 client `goto` on the same component: the tick set is cleared whenever
 `?select` leaves the URL, and the **next SELECT starts with nothing ticked**
-whichever way the last one ended (✕ clears it itself). REMOVE's question is a
-GET of the same form, so without script it carries the ticked rows' packages to
-`?removeSel=1`; a selection too big for a request head is refused on the spot
-instead. A question whose every ticked row stays (OBSOLETE only) asks nothing:
-it answers the refusal band, naming them (`NOTHING TICKED MAY GO · OPEN SOURCE
-IS OBSOLETE AND STAYS`), with SELECT and the ticks kept, never a sheet asking to
-remove none, whose confirm would post no `pkg` and lose the ticks. With script
-the bar already says `REMOVE · NOTHING MAY GO`, unpressable.
+whichever way the last one ended (✕ clears it itself). **REMOVE's question is
+a POST of the same form** (`?/askRemove`), so its ticks are the checked boxes,
+in the body, with or without script and at any size; it answers the sheet as
+its data (a redirect would put the ticks back in an address), and the sheet's
+confirm posts the packages that answer named. It refuses what `?/removeSome`
+would refuse, with the same words: nothing ticked, a selection too big for the
+redirect REMOVE would write (`TOO MANY SOURCES TO CHANGE AT ONCE`), and ticks of
+which none may go (OBSOLETE only), named (`NOTHING TICKED MAY GO · OPEN SOURCE
+IS OBSOLETE AND STAYS`), with SELECT and the ticks kept: never a sheet asking
+to remove none, whose confirm would post no `pkg` and lose the ticks. With
+script the bar already says `REMOVE · NOTHING MAY GO`, unpressable. The
+question was once a GET, and an address of it (`?removeSel=1` with
+the ticks) still answers the same, from the load.
 
 **A row is a package, a switch is a source id**: a press changes **every
 source of each ticked extension**, including a language BROWSE does not list,
@@ -1188,12 +1193,13 @@ nothing. **The press's own request is not that URL**: its ticks travel in the
 form's body, so the POST's address is the action's name and `select=1` whatever
 is ticked. (A formaction carrying them was measured at ~18 KB for 320
 real-length rows, and Node answered 431 before any guard ran; `use:enhance`
-then drew the error page.) REMOVE's question is a GET of the same form, so
-without script it does carry the ticks; a selection whose question URL would
-pass the request head is refused on the spot, with the same band, before the
-browser asks for it. A switch press outside reveal leaves sources that are
-already hidden out of its facts (they were not changed, and UNDO must not touch
-them), so their ids do not reach the client.
+then drew the error page.) REMOVE's question is a POST of the same form, so
+its ticks travel in the body as every press's do, and the server refuses a
+selection too big with the same band, with or without script: as a GET
+without script, about 230 real-length rows met Node's empty 431. A switch
+press outside reveal leaves sources that are already hidden out of its facts
+(they were not changed, and UNDO must not touch them), so their ids do not
+reach the client.
 
 **UPDATE and REMOVE in bulk** are the list's own actions narrowed to the
 selection. UPDATE installs what each repository lists now, keeps the old APK
