@@ -119,6 +119,7 @@ async function extensionsCounts(reveal: boolean): Promise<Counts> {
 	const url = new URL('http://localhost/browse/extensions');
 	const data = (await extensionsPage.load({
 		url,
+		request: new Request('http://localhost/browse/extensions'),
 		cookies: {
 			get: (n: string) => (reveal && n === 'tsundoku_reveal' ? revealValue(undefined) : undefined)
 		}

@@ -47,6 +47,30 @@ async function add(id: string, reveal: boolean): Promise<Added> {
 	return addWatchingHidden(key, () => addToLibrary(id));
 }
 
+/**
+ * The band's words for "Only Zip Pack Available", which an anime extension
+ * throws when it finds a show's season pages but no episode on them (doc/BROWSE.md,
+ * "A pack of seasons, and an episode only in a season's zip"). ▶, ADD and
+ * DOWNLOAD meet it once the list the preview showed is older than ten
+ * minutes and the source is asked again. The same words come from a site that
+ * turned the source away for a moment (doc/ANIME.md), so they are the
+ * source's claim, said as its claim, with a way to try again.
+ */
+const ZIP_ONLY =
+	'THE SOURCE SAYS IT HAS ONLY A SEASON ZIP · NOTHING CHANGED · TRY AGAIN LATER, OR ANOTHER SOURCE';
+
+/**
+ * A refused ▶, ADD or DOWNLOAD: the refusal's own words, except an
+ * extension's zip-only answer, recognised by its text (never made a kind),
+ * which gets the app's words and keeps the extension's as `detail`.
+ */
+function refused(e: unknown) {
+	const said = (e as Error).message;
+	return /only zip pack/i.test(said)
+		? fail(409, { message: ZIP_ONLY, detail: said })
+		: fail(409, { message: said });
+}
+
 export const load: PageServerLoad = async ({ params, cookies, url }) => {
 	const id = mangaId(params.id);
 	let key: string | null;
@@ -142,7 +166,7 @@ export const actions: Actions = {
 		try {
 			entryId = await openFromSource(id, ep);
 		} catch (e) {
-			if (isAddError(e)) return fail(409, { message: (e as Error).message });
+			if (isAddError(e)) return refused(e);
 			throw e;
 		}
 		if (entryId === null) return fail(409, { message: 'that can’t open without adding yet' });
@@ -157,7 +181,7 @@ export const actions: Actions = {
 		try {
 			added = await add(id, reveal);
 		} catch (e) {
-			if (isAddError(e)) return fail(409, { message: (e as Error).message });
+			if (isAddError(e)) return refused(e);
 			throw e;
 		}
 		redirect(303, addedLanding(added, id, origin, reveal, { added: id }));
@@ -178,7 +202,7 @@ export const actions: Actions = {
 		try {
 			added = await add(id, reveal);
 		} catch (e) {
-			if (isAddError(e)) return fail(409, { message: (e as Error).message });
+			if (isAddError(e)) return refused(e);
 			throw e;
 		}
 		const { seriesId } = added;

@@ -114,6 +114,15 @@
 			? latest.message.toUpperCase()
 			: ''
 	);
+	/**
+	 * What the band says under a refusal: the source's own words where the
+	 * answer carries them (an extension's zip-only answer), else that nothing changed.
+	 */
+	const refusalDetail = $derived(
+		latest && 'detail' in latest && typeof latest.detail === 'string' && latest.detail
+			? `THE SOURCE SAID: ${latest.detail}`
+			: 'NOTHING CHANGED'
+	);
 	const STATUS: Record<string, string> = {
 		ONGOING: 'ONGOING',
 		COMPLETED: 'COMPLETED',
@@ -144,7 +153,12 @@
 	<!-- The way back to GET STARTED, while FIRST READ's trip lasts (doc/ONBOARDING.md). -->
 	<StartTrail start={data.start} />
 
-	{#if refusal}<Band title={refusal} detail="NOTHING CHANGED" ondismiss={dropAnswer} />{/if}
+	{#if refusal}<Band
+			title={refusal}
+			detail={refusalDetail}
+			wrap={refusalDetail !== 'NOTHING CHANGED'}
+			ondismiss={dropAnswer}
+		/>{/if}
 
 	{@render preview()}
 </div>

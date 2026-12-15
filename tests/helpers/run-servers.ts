@@ -23,10 +23,18 @@ import { join } from 'node:path';
  * are its own. Nothing is stopped by name or pattern, only by the recorded
  * pid, and only when the start time matches; a record it cannot check
  * (no `/proc`) is named in the log and left running.
+ *
+ * The runner is known the same way. Its directory is named after its pid,
+ * and a pid is reused: a killed run's pid, taken since by some other process
+ * (a shell, an editor), would read as a live runner and its servers would
+ * never be stopped. So the run writes `runner.json`, its pid and start time,
+ * and the sweep counts the runner alive only while that pid is still the
+ * process that started then.
  */
 
 export const RUN_PREFIX = 'tsundoku-e2e-run-';
 const SERVERS = 'servers';
+const RUNNER = 'runner.json';
 
 export type ServerRecord = { name: string; pid: number; started?: string; port?: number };
 
@@ -73,6 +81,31 @@ export function recordServer(runDir: string, name: string, pid: number, port?: n
 	mkdirSync(join(runDir, SERVERS), { recursive: true });
 	const record: ServerRecord = { name, pid, started: startedAt(pid), port };
 	writeFileSync(join(runDir, SERVERS, `${name}.json`), JSON.stringify(record));
+}
+
+/** Records the runner of the run whose directory this is, for the next run's sweep. */
+export function recordRunner(runDir: string, pid: number) {
+	writeFileSync(join(runDir, RUNNER), JSON.stringify({ pid, started: startedAt(pid) }));
+}
+
+/**
+ * Whether the run that made `runDir` is still going. With its `runner.json`,
+ * only while its pid is still the process that started when it was written.
+ * A directory without one (a run from before the record, or one killed
+ * before it wrote it), or with one it cannot read, keeps the pid-only rule:
+ * a live pid is a live runner, so a run that is going is never swept, at the
+ * cost of a dead one whose pid was taken being left until that pid is free.
+ */
+function runnerAlive(runDir: string, pid: number): boolean {
+	if (!alive(pid)) return false;
+	let started: unknown;
+	try {
+		started = JSON.parse(readFileSync(join(runDir, RUNNER), 'utf8'))?.started;
+	} catch {
+		return true;
+	}
+	if (typeof started !== 'string') return true;
+	return startedAt(pid) === started && !zombie(pid);
 }
 
 function records(runDir: string): ServerRecord[] {
@@ -139,8 +172,8 @@ export function sweepRuns(
 	for (const name of names) {
 		const runner = Number(name.slice(RUN_PREFIX.length));
 		if (!name.startsWith(RUN_PREFIX) || !Number.isInteger(runner) || runner <= 0) continue;
-		if (alive(runner)) continue;
 		const dir = join(base, name);
+		if (runnerAlive(dir, runner)) continue;
 		for (const record of records(dir)) {
 			const what = `the ${record.name} server (pid ${record.pid}${record.port ? `, port ${record.port}` : ''}) left by run ${runner}, whose runner is gone`;
 			if (record.started === undefined) {

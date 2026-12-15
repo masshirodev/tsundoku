@@ -15,7 +15,7 @@
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
 	import { resolve } from '$app/paths';
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import { enhance } from '$app/forms';
 	import { onMount, tick, untrack } from 'svelte';
 	import type { Snapshot } from './$types';
@@ -152,13 +152,6 @@
 	 * nothing is kept or the answer has arrived.
 	 */
 	let held = $state<{ count: number; more: boolean } | null>(null);
-	/**
-	 * How many answers the load has drawn on this screen. A kept place draws its
-	 * outline at once, and a load that has already answered for this list wins
-	 * over it: the answer the server sent for this visit is never covered by
-	 * anything kept.
-	 */
-	let answered = 0;
 	let asking = $state(false);
 	/**
 	 * A re-read of the list on screen that failed: a band's ✕, MORE ↓ or a
@@ -173,9 +166,10 @@
 			shown = { key, ...s };
 			failedAgain = null;
 		}
-		answered += 1;
 		asking = false;
 		held = null;
+		// Drawn, the end may still be in reach: ask on without waiting for a scroll.
+		void tick().then(keepOn);
 	};
 	$effect(() => {
 		const a = data.answer;
@@ -262,11 +256,18 @@
 	 * it lands, and the scroll is set again as it does so. A load that has
 	 * already answered for this list wins — a fast server on a popstate — and
 	 * then only the place comes back.
+	 *
+	 * "For this list" is the key, not whether anything is drawn: a back inside
+	 * one instance (the catalog → a tag or search list of the same source →
+	 * back) comes here with the other list still in `shown`, or with it already
+	 * cleared by the load's effect, in whichever order SvelteKit and Svelte run
+	 * them. Either way the list on screen is not this one, so the outline holds
+	 * the place; and the scroll is settled only once this list is drawn.
 	 */
 	async function keepPlace(v: Kept) {
-		if (answered === 0 && !shown) held = { count: v.count, more: v.more };
+		if (!shown || shown.key !== v.key) held = { count: v.count, more: v.more };
 		await tick();
-		settleScroll(v.y, () => shown !== null);
+		settleScroll(v.y, () => shown?.key === v.key);
 	}
 
 	/**
@@ -352,22 +353,89 @@
 	let js = $state(false);
 	let moreEl = $state<HTMLElement | null>(null);
 	let io = $state<IntersectionObserver | null>(null);
+	/** The server's cap on `?pages=` (`MAX_PAGES`, src/lib/server/engine/browse.ts). */
+	const PAGES_CAP = 20;
+	/** A `?pages=N+1` asked and not yet answered by the router: one at a time. */
+	let going = false;
+	/**
+	 * A navigation is on its way: a push shows in `navigating`, and a popstate
+	 * moves the address before any handler runs (src/lib/refresh.ts). The next
+	 * page is built from `page.url`, which is then the list being left, and its
+	 * `replaceState` would land on the entry the reader went to: measured, a
+	 * back press from one search to another came to rest on the second search's
+	 * next page, in the first one's history entry.
+	 */
+	const leaving = () => !!navigating.to || location.href !== page.url.href;
+	/**
+	 * Whether the next page may be asked for now. Not while one is on its way,
+	 * not past the source's end or the cap, not while a way back's outline
+	 * holds the place (an outline is not an end), not after a page failed
+	 * (asking again would loop on the same failure: MORE ↓ and its band say it),
+	 * and not while the page is being left.
+	 */
+	const mayAskOn = () =>
+		js &&
+		!going &&
+		!asking &&
+		!!results?.more &&
+		data.pages < PAGES_CAP &&
+		!held &&
+		!failedAgain &&
+		!leaving();
+	/** "As the end comes near": the MORE row's top within a screen below the viewport. */
+	const endInReach = (el: HTMLElement) => el.getBoundingClientRect().top < innerHeight * 2;
+	function askNext() {
+		if (!mayAskOn()) return;
+		going = true;
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- link() builds on base, from resolve()
+		void goto(link({ pages: String(data.pages + 1) }), {
+			// The same entry, not one per page, so back does not walk through them.
+			noScroll: true,
+			keepFocus: true,
+			replaceState: true
+		}).then(
+			// Landed: the page drawn may leave the end still in reach.
+			() => {
+				going = false;
+				void tick().then(keepOn);
+			},
+			// Overtaken by another navigation: that one's answer measures when it lands.
+			() => (going = false)
+		);
+	}
+	/**
+	 * The observer only speaks on a change, and the MORE row is often already in
+	 * view when the next page lands (a short page, a tall screen), so it would
+	 * say nothing and the list would stop. So, as the library does (c858,
+	 * src/routes/+page.svelte, `keepGoing`), the end is measured whenever the
+	 * list settles (a page drawn, the router done) and on scroll, once a frame.
+	 */
+	function keepOn() {
+		if (moreEl && mayAskOn() && endInReach(moreEl)) askNext();
+	}
 	onMount(() => {
 		js = true;
 		io = new IntersectionObserver(
 			(seen) => {
-				if (!seen.some((e) => e.isIntersecting) || asking || !results?.more) return;
-				// eslint-disable-next-line svelte/no-navigation-without-resolve -- link() builds on base, from resolve()
-				void goto(link({ pages: String(data.pages + 1) }), {
-					noScroll: true,
-					keepFocus: true,
-					replaceState: true
-				});
+				if (seen.some((e) => e.isIntersecting)) askNext();
 			},
 			// "As the end comes near": a screen ahead of it.
 			{ rootMargin: '0px 0px 100% 0px' }
 		);
-		return () => io?.disconnect();
+		let frame = 0;
+		const onScroll = () => {
+			if (frame) return;
+			frame = requestAnimationFrame(() => {
+				frame = 0;
+				keepOn();
+			});
+		};
+		addEventListener('scroll', onScroll, { passive: true });
+		return () => {
+			io?.disconnect();
+			removeEventListener('scroll', onScroll);
+			if (frame) cancelAnimationFrame(frame);
+		};
 	});
 	$effect(() => {
 		const el = moreEl;
