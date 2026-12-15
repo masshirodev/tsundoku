@@ -871,6 +871,17 @@ test('a HIDE and an UNDO past the first page read the loaded pages once each too
 	expect(at).toBeGreaterThan(1);
 
 	const list = watchList(page);
+	// Every request that could write, from before SELECT: a POST that is not
+	// one of the reads sent as POST (show facts, the by-id read, HELD's count).
+	// The tile alone cannot see a write here, since only the loaded pages'
+	// re-read takes a deep tile out.
+	const writes: string[] = [];
+	const readsByPost = ['/series/facts', '/api/library', '/?/held'];
+	page.on('request', (req) => {
+		if (req.method() === 'GET') return;
+		const url = new URL(req.url());
+		if (!readsByPost.includes(url.pathname + url.search)) writes.push(url.pathname + url.search);
+	});
 
 	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
 	await tile.locator('.open').click();
@@ -883,6 +894,7 @@ test('a HIDE and an UNDO past the first page read the loaded pages once each too
 	await expect(hide.locator('.h-title .s')).toHaveText('PART OF ZZZ REFILL RUN');
 	await list.settled();
 	expect(list.refills()).toHaveLength(0);
+	expect(writes).toEqual([]);
 	await expect(tile).toHaveCount(1);
 
 	await hide.getByRole('button', { name: 'HIDE ALL', exact: true }).click();
@@ -890,6 +902,8 @@ test('a HIDE and an UNDO past the first page read the loaded pages once each too
 	await expect(tile).toHaveCount(0);
 	await list.settled();
 	expect(list.refills()).toHaveLength(1);
+	// The recorder sees writes at all: HIDE ALL's own is the first.
+	expect(writes.length).toBeGreaterThan(0);
 
 	list.reset();
 	await page
