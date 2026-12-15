@@ -77,7 +77,11 @@ rows (every series that was never merged) reads as a plain series. An entry
 with a NULL season reads season 0's row (a flat list, the per-season links'
 own rule). Two seasons of one series may share a key; two series may not hold
 one (`heldByOther`, which MOVE and the writer ask). The merge, below, is what
-writes the rows.
+writes the rows. Two readers that are easy to miss: the player
+(`src/routes/read/[entry]/+page.server.ts`) names the episode's own season's
+source (`entryOrigin`) for its opener and its NEEDS A CHECK line, while a
+browsing record's preview stays the series' own key; and a delete buries
+every season's key with the series' (doc/DELETING.md §3).
 
 ## Grouping seasons into one show
 

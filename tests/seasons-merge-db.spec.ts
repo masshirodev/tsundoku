@@ -2054,6 +2054,50 @@ describe('the user-action table', () => {
 		expect(db.prepare(`SELECT COUNT(*) AS n FROM season_reservations`).get()).toEqual({ n: 0 });
 	});
 
+	it('buries every season’s own key with the show, so no scan of a season brings it back', async () => {
+		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
+		await deleteSeries([101], true, { now: NOW });
+		expect(
+			db
+				.prepare(
+					`SELECT key FROM tombstones WHERE scope = '' AND key LIKE 'aniyomi:%' ORDER BY key`
+				)
+				.all()
+		).toEqual([
+			{ key: 'aniyomi:7:/frieren' },
+			{ key: 'aniyomi:7:/frieren-s2' },
+			{ key: 'aniyomi:7:/frieren-s3' }
+		]);
+	});
+
+	it('opens an episode in the player from its own season’s source', async () => {
+		// The third season comes from another source, which the engine names.
+		db.prepare(
+			`INSERT INTO engine_extensions (pkg, name, kind, version_code, version_name, lib, handle, installed_at, updated_at)
+			VALUES ('ext.other', 'Other', 'anime', 1, '1', 'lib', 'h', 0, 0)`
+		).run();
+		db.prepare(
+			`INSERT INTO engine_sources (id, pkg, name, lang) VALUES ('8', 'ext.other', 'Second Source', 'en')`
+		).run();
+		db.prepare(`UPDATE series SET origin_key = 'aniyomi:8:/frieren-s3' WHERE id = 103`).run();
+		const e = episodeIds();
+		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
+		// The seed's player choice is a stand-in for the table walk, not JSON.
+		db.prepare(`DELETE FROM series_player`).run();
+		const player = await import('../src/routes/read/[entry]/+page.server');
+		type Load = (e: unknown) => Promise<{ source: { id: string; name: string } | null }>;
+		const open = (entryId: number) =>
+			(player.load as unknown as Load)({
+				params: { entry: String(entryId) },
+				url: new URL(`http://localhost/read/${entryId}`),
+				cookies: { get: () => undefined }
+			});
+		const show = (await open(e.s1e1)).source;
+		expect(show?.id).toBe('7');
+		expect((await open(e.s3e1)).source).toEqual({ id: '8', name: 'Second Source' });
+		expect((await open(e.s2e1)).source).toEqual(show);
+	});
+
 	it('leaves an episode deleted while merged gone, and the rest back', async () => {
 		const e = episodeIds();
 		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });

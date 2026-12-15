@@ -86,8 +86,11 @@ ERASED FROM THIS DEVICE`, and says nothing of files when the series has none
    90: `tombstones` is `(key, scope)`). Two sources that serve one site
    (mirrors, two extensions of the same site) list the same chapter paths, so
    a bare URL deleted at one would keep the same chapters from ever arriving
-   or refreshing at the other. The series' own key, and each grouped book's
-   own key, are buried at scope `''`: they name their source themselves. Each
+   or refreshing at the other. The series' own key, each grouped book's
+   own key, and each season's key of a merged show (`series_season_facts`,
+   read before the series row's delete cascades it away), are buried at scope
+   `''`: they name their source themselves, and a scan of a season's source
+   would otherwise bring that season back as a series of its own. Each
    chapter's or book's URL is buried at its series' source (`scopeOf`,
    `tombstones.ts`): `mihon:<source>`, `aniyomi:<source>` or
    `lnreader:<plugin>`, and at the source of every other key the series is
