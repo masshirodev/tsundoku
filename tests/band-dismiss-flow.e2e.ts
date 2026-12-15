@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { type Locator, type Page } from '@playwright/test';
 import { E2E_TOKEN } from '../playwright.config';
-import { expect, test } from './fixtures';
+import { expect, test, waitsForHydration } from './fixtures';
 
 /**
  * The ✕ on a band that reports something done (doc/BANDS.md). There is
@@ -420,8 +420,11 @@ test('the stored band: two tabs, one row, and a new import brings a new band', a
 	const id = stage();
 	const context = await browser.newContext();
 	try {
-		const a = await context.newPage();
-		const b = await context.newPage();
+		// Pages of a context made here: the fixture never sees them, so they take
+		// its waits by hand, or ✕ is pressed on markup not yet hydrated (its
+		// handler not there, nothing posted: red alone on a quiet box).
+		const a = waitsForHydration(await context.newPage());
+		const b = waitsForHydration(await context.newPage());
 		const finished = (p: Page) => p.locator('.band.act:visible', { hasText: 'IMPORT FINISHED' });
 		await a.goto(`${BASE}/`);
 		await b.goto(`${BASE}/`);
