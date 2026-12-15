@@ -150,6 +150,11 @@
 	const noun = $derived(
 		answers[0] === 'show' ? 'SEASONS' : answers[0] === 'volumes' ? 'VOLUMES' : 'BOOKS'
 	);
+	/**
+	 * The selected series in no Work: HIDE ALL (`?/hideAll`, `setHiddenWhole`)
+	 * hides them as well as the Works, so its sheet says so.
+	 */
+	const selectedAlone = $derived([...selected].filter((id) => !workOf(id, workFeet, facts)).length);
 	/** The Works the selection touches: HIDE asks when there is one (W4). */
 	const selectedWorks = $derived([
 		...new Set(
@@ -551,6 +556,7 @@
 			: `PART OF ${selectedWorks.length} WORKS`}
 		ids={[...selected].map(String)}
 		works={selectedWorks.length}
+		alone={selectedAlone}
 		actionAll="/?/hideAll"
 		actionPart="/?/hideParts"
 		onanswer={onhideanswer}

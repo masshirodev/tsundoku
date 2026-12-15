@@ -1876,6 +1876,67 @@ test('with reveal off, the bar’s HIDE sheet on a half-hidden Work counts nothi
 	await page.context().clearCookies({ name: 'tsundoku_reveal' });
 });
 
+test('the bar’s HIDE sheet names the series on their own that HIDE ALL hides beside the Work', async ({
+	page
+}) => {
+	// A Work's parts and two series in no Work: `?/hideAll` hides the Work
+	// whole and the two as well, so its words say so. They are series the viewer
+	// sees, so counting them tells nothing hidden.
+	const pair = ['Isekai Ojisan', 'Isekai Yakkyoku'];
+	const lone = ['Kusuriya no Hitorigoto', "Omniscient Reader's Viewpoint"];
+	await makeWork(page, pair, 'Lone Run');
+	const db = new Database(dbPath, { readonly: true });
+	const idOf = (title: string) =>
+		(db.prepare(`SELECT id FROM series WHERE title = ?`).get(title) as { id: number }).id;
+	const ids = [...pair, ...lone].map(idOf);
+	/** The Work's tile (its parts) and these lone tiles, selected on the library. */
+	const pick = async (alone: string[]) => {
+		await page.goto('/');
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		await workTile(page, 'Lone Run').locator('.open').click();
+		for (const t of alone) await tileByTitle(page, t).locator('.open').click();
+	};
+	const hidden = () =>
+		ids.map(
+			(id) =>
+				(db.prepare(`SELECT hidden FROM series WHERE id = ?`).get(id) as { hidden: number }).hidden
+		);
+	expect(hidden()).toEqual([0, 0, 0, 0]);
+
+	await pick(lone);
+	await page.getByRole('button', { name: 'HIDE', exact: true }).click();
+	const hide = page.getByRole('dialog', { name: 'Hide' });
+	const all = hide.locator('form[action="/?/hideAll"]');
+	await expect(all.locator('.a')).toHaveText('Every part of the Work, and the 2 on their own');
+	await expect(all.getByRole('button', { name: 'HIDE ALL', exact: true })).toBeVisible();
+
+	// And HIDE ALL does hide all four.
+	await all.getByRole('button', { name: 'HIDE ALL', exact: true }).click();
+	await expect(hide).toHaveCount(0);
+	await expect.poll(hidden).toEqual([1, 1, 1, 1]);
+	const band = page.locator('.band', { hasText: 'HIDDEN · THE WORK, WHOLE' });
+	await expect(band).toBeVisible();
+	await band.getByRole('button', { name: 'UNDO' }).click();
+	await expect.poll(hidden).toEqual([0, 0, 0, 0]);
+	db.close();
+
+	// One lone series: the singular.
+	await pick([lone[0]]);
+	await page.getByRole('button', { name: 'HIDE', exact: true }).click();
+	await expect(all.locator('.a')).toHaveText('Every part of the Work, and the 1 on its own');
+	await hide.getByRole('button', { name: 'CANCEL' }).click();
+	// None: the words as they were.
+	await pick([]);
+	await page.getByRole('button', { name: 'HIDE', exact: true }).click();
+	await expect(all.locator('.a')).toHaveText('Every part of the Work');
+	await hide.getByRole('button', { name: 'CANCEL' }).click();
+
+	// Done: end the Work.
+	await page.getByRole('button', { name: 'Stop selecting' }).click();
+	await openWork(page, 'Lone Run');
+	await endWork(page);
+});
+
 test('with reveal off, the series screen’s HIDE sheet on a half-hidden Work counts nothing either', async ({
 	page
 }) => {

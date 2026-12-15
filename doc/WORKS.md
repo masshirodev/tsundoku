@@ -651,8 +651,11 @@ Work's series is what the viewer may see: with reveal off it counts only the
 visible parts, so a Work of two with one part hidden on its own is sent
 `series: 1`, and nothing on a page with reveal off says a hidden part exists;
 with reveal on it counts every part. So that count is not what HIDE ALL hides,
-and the bulk bar's HIDE sheet gives no number at all, in either reveal state:
+and the bulk bar's HIDE sheet gives no Work a number, in either reveal state:
 its HIDE ALL names the Work (`HIDE ALL`, over `Every part of the Work`), and
+when the selection also holds series in no Work, which `?/hideAll` hides as
+well, it counts those, which the viewer sees (`Every part of the Work, and the
+2 on their own`, `the 1 on its own`); and
 its TAKE OUT says what happens to the rest without counting it (`THE REST STAY
 · ONE LEFT ALONE ENDS THE WORK`: a Work left with one part ends, hidden part
 or not). The series screen's sheet, drawn on one Work, keeps its `HIDE ALL n`
