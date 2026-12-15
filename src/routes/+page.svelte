@@ -110,6 +110,7 @@
 		drawnToNote,
 		takeCarried,
 		UnseenFacts,
+		LIBRARY_READ_WAIT_MS,
 		readShowFacts,
 		SHOW_FACTS_WAIT_MS,
 		type Picked,
@@ -396,9 +397,10 @@
 	 * How long a page may take before it counts as lost, ending in RETRY.
 	 * Without one, a request that never answers leaves the loading flag on and
 	 * every later ask is refused until a reload: a silent stall. 30 s against a
-	 * measured 6,800-series library (doc/LIBRARY.md, "Pages").
+	 * measured 6,800-series library (doc/LIBRARY.md, "Pages"); the by-id read
+	 * takes the same (`LIBRARY_READ_WAIT_MS`).
 	 */
-	const PAGE_WAIT_MS = 30_000;
+	const PAGE_WAIT_MS = LIBRARY_READ_WAIT_MS;
 
 	/**
 	 * A timer and a controller, not `AbortSignal.timeout`: that is Chrome 103

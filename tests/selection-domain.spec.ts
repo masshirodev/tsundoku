@@ -4,6 +4,7 @@ import {
 	drawnToNote,
 	FACTS_MAX,
 	goneCount,
+	LIBRARY_READ_WAIT_MS,
 	landing,
 	pickedOfCard,
 	pickedOfCards,
@@ -558,6 +559,40 @@ describe('readFacts: the by-id read, in chunks', () => {
 		expect(bodies.map((b) => b.length)).toEqual([FACTS_MAX, 2]);
 		expect(got?.picked.map((p) => p.id)).toEqual([1, FACTS_MAX + 1]);
 		expect(got?.missing).toEqual([FACTS_MAX, FACTS_MAX + 2]);
+	});
+	it('waits the library read’s bound for a chunk’s show facts, not the page chain’s 3 s', async () => {
+		vi.useFakeTimers();
+		try {
+			vi.stubGlobal(
+				'fetch',
+				vi.fn((url: string, init: RequestInit) => {
+					if (!String(url).endsWith('/series/facts'))
+						return Promise.resolve(
+							new Response(JSON.stringify({ series: [card({ id: 7 })], missing: [] }))
+						);
+					// A large chunk over the tailnet: past 3 s, inside the library's own bound.
+					return new Promise<Response>((answer, no) => {
+						const t = setTimeout(
+							() =>
+								answer(
+									new Response(JSON.stringify({ '7': { source: 'Disk', year: 2001, here: 3 } }))
+								),
+							SHOW_FACTS_WAIT_MS * 3
+						);
+						init.signal?.addEventListener('abort', () => {
+							clearTimeout(t);
+							no(new DOMException('aborted', 'AbortError'));
+						});
+					});
+				})
+			);
+			const got = readFacts([7]);
+			await vi.advanceTimersByTimeAsync(SHOW_FACTS_WAIT_MS * 3);
+			expect((await got)?.picked[0].show).toEqual({ source: 'Disk', year: 2001, here: 3 });
+			expect(LIBRARY_READ_WAIT_MS).toBeGreaterThan(SHOW_FACTS_WAIT_MS * 3);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 	it('is null when the first POST fails, and keeps what came back when a later one does', async () => {
 		vi.stubGlobal(

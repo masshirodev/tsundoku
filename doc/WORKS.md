@@ -111,7 +111,9 @@ selection bars prepend it to `groupAnswers`, which stays the books' rule).
   library's load answers its own first page, each page after it is read as it
   arrives, and a by-id selection asks for the ids it holds. GROUP's sheet
   takes its rows once, on open, so SHOW and GROUP wait for those reads,
-  bounded at 3 s, before the sheet reads the selection: a season past the
+  bounded at 3 s (a by-id selection's read, up to 10,000 ids a chunk, at the
+  library read's own 30 s, `LIBRARY_READ_WAIT_MS`), before the sheet reads
+  the selection: a season past the
   first page draws its own line rather than the library's `ANIME · …
 WATCHED`, and a read that fails or never answers still opens the sheet, with
   the line the row has. A person page's row, whose `TagItem` carries a READ

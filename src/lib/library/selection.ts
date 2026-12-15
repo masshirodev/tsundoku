@@ -346,6 +346,15 @@ export type FactsAnswer = { picked: Picked[]; missing: number[] };
 export const SHOW_FACTS_WAIT_MS = 3000;
 
 /**
+ * How long a read of the library itself may take: a page of the grid
+ * (`+page.svelte`'s `fetchPage`), SELECT ALL's id read, and the by-id read
+ * (`readFacts`, its show facts included). 30 s against a measured
+ * 6,800-series library (doc/LIBRARY.md, "Pages"); far past what any of them
+ * takes, short of a stall held for the life of the page.
+ */
+export const LIBRARY_READ_WAIT_MS = 30_000;
+
+/**
  * A fetch given up after `waitMs`, its body read (`read`) inside the bound so a
  * stream that stalls after the headers ends too. A timer and a controller, not
  * `AbortSignal.timeout`: that is Chrome 103, an old TV box's WebView (minSdk 23,
@@ -373,8 +382,9 @@ export async function fetchWithin<T>(
  * the card the library answers carries no source, year or file count. A read
  * that fails leaves the rows without the line rather than failing the cards.
  * The library page's later pages ask it too (`+page.svelte`), since the load's
- * `groupFacts` only covers its own first page. Bounded (`SHOW_FACTS_WAIT_MS`),
- * so a stalled request cannot hold the chain.
+ * `groupFacts` only covers its own first page. Bounded (`SHOW_FACTS_WAIT_MS` for the
+ * page chain's asks, `LIBRARY_READ_WAIT_MS` for `readFacts`' larger ones), so a
+ * stalled request cannot hold the chain.
  */
 export async function readShowFacts(
 	ids: readonly number[],
@@ -416,7 +426,11 @@ export async function readFacts(ids: readonly number[]): Promise<FactsAnswer | n
 				series: LibraryCard[];
 				missing?: number[];
 			};
-			out.picked.push(...pickedOfCards(series, new Set(chunk), (await readShowFacts(chunk)) ?? {}));
+			// The library read's bound, not the page chain's 3 s: a chunk is up to
+			// FACTS_MAX ids, about five queries an anime row, and a cut-off read
+			// would leave its rows without the show line, unsaid.
+			const show = await readShowFacts(chunk, LIBRARY_READ_WAIT_MS);
+			out.picked.push(...pickedOfCards(series, new Set(chunk), show ?? {}));
 			out.missing.push(...(missing ?? []));
 		} catch {
 			return at === 0 ? null : out;
