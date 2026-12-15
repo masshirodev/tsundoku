@@ -675,7 +675,9 @@ Work's parts sit across the boundary ([`WORKS.md`](WORKS.md)).
   (RETRY or coming back to the row), or **while a re-read is queued or out**,
   whose own settle looks instead, so a HIDE or an UNDO past the first page
   still reads each loaded page once. A re-read's bump lets go of the loading
-  flag with it, the snapshot's as well as the refill's.
+  flag with it, the snapshot's as well as the refill's, and a refill that
+  lands bumps again, so a page the observer asked for while it was out, at
+  the offset of the pages it replaced, is dropped.
 - **A page that never answers ends in RETRY** after 30 s (`PAGE_WAIT_MS`),
   rather than leaving the loading flag on and every later ask refused.
   Measured against a copy of a library grown to 6,831 series and 614,849
@@ -691,6 +693,18 @@ Work's parts sit across the boundary ([`WORKS.md`](WORKS.md)).
   plus the positions that drew nothing (`skipped`), so the page the shelf
   repeated (three series read elsewhere on RECENT put the next page's in front)
   is passed, not asked for for ever. A re-read or a new list starts it again.
+  The series that moved went to positions the grid had passed, so when it
+  then reaches its end having passed any (`skipped` above zero) it reads the
+  first page again (`readAgainForRepeats`). Where they moved to the front (the
+  RECENT case) that page has changed, and its re-read reads the loaded pages
+  after it as every changed first page does, so they are drawn there and then.
+  A first page that came back the same asks nothing more, so series that moved
+  only into passed positions past the first page (a rename on TITLE, a rating
+  on RATING) wait for the next re-read. Once per list until an end with no
+  repeats, so an order that repeats on its own cannot ask for ever, and not
+  while a navigation is on its way. An end met while a re-read is out does not
+  count: that page was asked at the offset of the pages being replaced, and
+  the re-read walks to the end again itself.
 - **A TV asks 3,600 px ahead, every other device one and a half screens.** At
   960x540 a row is 199 px and a held ↓ moves one row per key repeat (measured);
   Android's repeat is 50 ms (`ViewConfiguration`, not measured on the device),

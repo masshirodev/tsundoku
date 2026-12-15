@@ -2549,3 +2549,95 @@ test.describe('a failed save’s band pushes sheets and the bulk bar up', () => 
 		cases();
 	});
 });
+
+const repeatsPort = await freePort();
+
+/**
+ * The shelf moved under the grid's pages: reading is what moves a series on
+ * RECENT, so three series read elsewhere (`POST /api/reading`, the reader's
+ * one progress call) go to the front, to positions the grid has already
+ * passed, and the next page it asks for repeats the one it shows. That page is
+ * passed (`skipped`, library-more's case), and when the grid then reaches its
+ * end it reads the list again, so the three are drawn and nothing is left out
+ * until some later re-read. A library of its own, because this writes.
+ */
+test.describe('series moved to positions the grid has passed', () => {
+	const library = ownLibrary('repeats', repeatsPort, () => {});
+	test.use({ baseURL: library.base });
+	test.beforeAll(async () => {
+		test.setTimeout(120_000);
+		await library.start();
+	});
+	test.afterAll(() => library.stop());
+
+	test('are drawn once the grid reaches its end', async ({ page }) => {
+		const SIZE = 3;
+		await page
+			.context()
+			.addCookies([{ name: 'tsundoku_grid_page', value: String(SIZE), url: library.base }]);
+		// Tiles too tall for a second page to be in reach until the shelf has moved.
+		await page.addInitScript(() => {
+			const sheet = new CSSStyleSheet();
+			sheet.replaceSync('.grid .tile { height: 4000px; }');
+			document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+			(window as unknown as { __tall: CSSStyleSheet }).__tall = sheet;
+		});
+		await page.goto('/?sort=recent');
+		await expect(page.locator('.more')).toBeVisible();
+		const ids = async (offset: number, limit: number) =>
+			(
+				(await (
+					await page.request.get(
+						`/api/library?shelf=all&sort=recent&offset=${offset}&limit=${limit}`
+					)
+				).json()) as { series: { id: number; title: string }[] }
+			).series;
+		const shown = await ids(0, SIZE);
+		await expect(page.locator('.grid .tile')).toHaveCount(SIZE);
+		const moved = await ids(SIZE, SIZE);
+		const reads = library.withDb((db) =>
+			[...moved].reverse().map((s) => ({
+				seriesId: s.id,
+				entryId: (
+					db.prepare('SELECT id FROM entries WHERE series_id = ? LIMIT 1').get(s.id) as {
+						id: number;
+					}
+				).id
+			}))
+		);
+		for (const r of reads) {
+			const res = await page.request.post('/api/reading', { data: { ...r, kind: 'open' } });
+			expect(res.ok()).toBe(true);
+			// The writer's clock is a millisecond: each read its own place on RECENT.
+			await page.waitForTimeout(5);
+		}
+		expect(
+			(await ids(SIZE, SIZE)).map((s) => s.id),
+			'the shelf really moved: the next page is the one drawn'
+		).toEqual(shown.map((s) => s.id));
+		const every = await ids(0, 1000);
+
+		// Ordinary tiles again, and read on to the end of the grid.
+		await page.evaluate(() => {
+			const tall = (window as unknown as { __tall: CSSStyleSheet }).__tall;
+			document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== tall);
+		});
+		await expect
+			.poll(
+				async () => {
+					await page.evaluate(() =>
+						scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })
+					);
+					return page.locator('.more').count();
+				},
+				{ timeout: 30_000 }
+			)
+			.toBe(0);
+		// Every series on the shelf is drawn, once, the three that moved included.
+		await expect(page.locator('.grid .tile')).toHaveCount(every.length);
+		for (const s of moved)
+			await expect(
+				page.locator('.grid .tile .title').filter({ hasText: new RegExp(`^${s.title}$`) })
+			).toHaveCount(1);
+	});
+});
