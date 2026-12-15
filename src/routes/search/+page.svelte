@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { notDone } from '$lib/web/words';
+	import { editionHere } from '$lib/web/room';
 	import BackToTop from '$lib/components/chrome/BackToTop.svelte';
 	import SourceRow from '../browse/SourceRow.svelte';
 	import { ago } from '$lib/library/tracking';
@@ -294,7 +296,10 @@
 	 * UNDO posts the library's own UNDO (`?/undoHide`, `?/undoShow`,
 	 * `?/undoWork`), whose answer is not this page's either: a success takes the
 	 * band down and re-reads the hits; a refusal (the library has moved on
-	 * since) stays on the band and says why.
+	 * since) stays on the band and says why. One that throws (no answer, or a
+	 * 5xx) is no success either: the band stays, with UNDO, and says so in the
+	 * words the bar's DELETE uses (`notDone`: in a tab it may have happened, so
+	 * the hits are read again), where it once vanished as if undone.
 	 */
 	const undoHid: SubmitFunction =
 		() =>
@@ -302,6 +307,11 @@
 			if (result.type === 'failure' && hid) {
 				const why = result.data?.workMessage;
 				hid = { ...hid, refused: typeof why === 'string' ? why : 'NOT UNDONE' };
+				return;
+			}
+			if (result.type === 'error' && hid) {
+				hid = { ...hid, refused: notDone(editionHere(), 'undo') };
+				await invalidateAll();
 				return;
 			}
 			hid = null;
@@ -363,6 +373,9 @@
 			if (result.type === 'failure') {
 				const why = result.data?.foldMessage ?? result.data?.workMessage ?? result.data?.message;
 				barRefused = typeof why === 'string' ? why.toUpperCase() : 'NOT DONE';
+				// The newer answer, as on the library, where it replaces `form`
+				// and with it the band: the band's UNDO is not this one's.
+				hid = null;
 				return;
 			}
 			await update({ reset: false });
@@ -370,12 +383,17 @@
 			const answer = (result.data ?? {}) as Record<string, unknown>;
 			if ('refreshed' in answer) {
 				batch = answer.refreshed as RefreshBatch;
+				hid = null;
 				return;
 			}
 			if (answer.showFacts) keep({ showFacts: answer.showFacts as ShowFacts });
 			// A plain HIDE that took a Work with it: the ticks said no Work, and the
 			// workstation (`wholeAnswer`) knows better, so the band and UNDO come too.
 			if (answer.hideFacts) keep({ hideFacts: answer.hideFacts as HideFacts });
+			// Any other answer (FAV, a rating, + SHELF, a plain HIDE of series in no
+			// Work) is newer than the band, which goes, as `form` replaces it on the
+			// library.
+			if (!answer.showFacts && !answer.hideFacts) hid = null;
 			if (ends) stopSelecting();
 		};
 	};
@@ -923,6 +941,7 @@
 	ondeletefailed={(why) => (barRefused = why)}
 	ongroupstale={(why) => {
 		barRefused = why;
+		hid = null;
 		listsRead = null;
 		void readLists();
 	}}

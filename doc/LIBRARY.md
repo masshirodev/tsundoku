@@ -508,8 +508,13 @@ Work, and GROUP into a Work. GROUP's sheet hands its answer to the bar
 library's says, in the same words (`workBand` in
 `src/routes/search/bar-answers.ts`, which both pages call), and its UNDO posts
 `/?/undoWork`. A success takes the band down and re-reads the hits; a refusal
-stays on the band and says why. As `form` does on the library, the next answer
-replaces it, so a HIDE of the Work's series takes its name down with it. It
+stays on the band and says why, and so does an UNDO that throws (no answer, or
+a 5xx): `NOT PUT BACK · THE WORKSTATION DID NOT ANSWER` (in a tab, that it is
+not known), with UNDO still there, and the hits read again. As `form` does on
+the library, the next answer replaces it: a HIDE of the Work's series takes its
+name down with it, and so does any other answer of the bar (FAV, a rating,
+\+ SHELF, REFRESH, a plain HIDE of series in no Work) and any refusal over the
+bar, a stale GROUP's included. It
 belongs to the query it was pressed on, drawn only while that query is the
 page's, and goes with ✕ and with leaving. A Work made with reveal on is not
 named again once the page has read reveal off. DELETE's sheet carries its own

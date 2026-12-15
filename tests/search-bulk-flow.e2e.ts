@@ -362,6 +362,67 @@ test('GROUP’s UNDO refused: the band stays and says why', async ({ page }) => 
 	expect(ids.map((id) => inWork(id))).toEqual([undefined, undefined]);
 });
 
+test('GROUP’s UNDO that throws: the band stays, says nothing was put back, and UNDO still works', async ({
+	page
+}) => {
+	const ids = [madeUp('Salt Harbour East'), madeUp('Salt Harbour West')];
+	await tick(page, 'Salt Harbour', ['Salt Harbour East', 'Salt Harbour West']);
+	await createWork(page, 'Harbour Run');
+	const band = workBand(page, 'HARBOUR RUN');
+	await expect(band).toContainText('HARBOUR RUN IS A WORK');
+	const work = inWork(ids[0])!.work_id;
+
+	// The workstation does not answer: a 500 with no action result.
+	const isUndo = (u: URL) => u.search === '?/undoWork';
+	await page.route(isUndo, (r) => r.fulfill({ status: 500, body: 'no' }));
+	await band.getByRole('button', { name: 'UNDO', exact: true }).click();
+	await expect(band).toContainText('NOT PUT BACK · THE WORKSTATION DID NOT ANSWER');
+	await expect(band.getByRole('button', { name: 'UNDO', exact: true })).toBeVisible();
+	expect(inWork(ids[0])?.work_id).toBe(work);
+
+	// It answers again: the same UNDO ends the Work.
+	await page.unroute(isUndo);
+	await band.getByRole('button', { name: 'UNDO', exact: true }).click();
+	await expect(band).toHaveCount(0);
+	await expect.poll(() => ids.map((id) => inWork(id))).toEqual([undefined, undefined]);
+});
+
+test('GROUP’s band goes with a newer answer from the bar: FAV, and a refusal', async ({ page }) => {
+	const ids = [madeUp('Ember Lane North'), madeUp('Ember Lane South')];
+	await tick(page, 'Ember Lane', ['Ember Lane North', 'Ember Lane South']);
+	await createWork(page, 'Ember Run');
+	const band = workBand(page, 'EMBER RUN IS A WORK');
+	await expect(band).toBeVisible();
+
+	// FAV on the same query: the library's `form` would hold FAV's answer now.
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	await hit(page, 'Ember Lane North').click();
+	const faved = page.waitForResponse(
+		(r) => r.request().method() === 'POST' && r.url().includes('?/bulk')
+	);
+	await barCell(page, 'FAV').click();
+	expect((await faved).ok()).toBe(true);
+	await expect(band).toHaveCount(0);
+	await page.getByRole('button', { name: 'Stop selecting' }).first().click();
+
+	// A second Work's band, then a refusal: the refusal is the newer word.
+	const ferry = [madeUp('Ember Ferry One'), madeUp('Ember Ferry Two')];
+	await tick(page, 'Ember Ferry', ['Ember Ferry One', 'Ember Ferry Two']);
+	await createWork(page, 'Ferry Run');
+	const second = workBand(page, 'FERRY RUN IS A WORK');
+	await expect(second).toBeVisible();
+	const other = inWork(ferry[0])!.work_id;
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	await hit(page, 'Ember Ferry One').click();
+	const sheet = await addToWork(page);
+	await sheet.getByText('Ember Run', { exact: true }).click();
+	write(`UPDATE works SET created_at = created_at + 1 WHERE id = ?`, inWork(ids[0])!.work_id);
+	await sheet.getByRole('button', { name: /ADD 1 TO THE WORK/ }).click();
+	await expect(page.locator('.fold-refused')).toHaveText(STALE);
+	await expect(second).toHaveCount(0);
+	expect(inWork(ferry[0])?.work_id).toBe(other);
+});
+
 test('GROUP’s band goes with its query and with ✕, and ✕ undoes nothing', async ({ page }) => {
 	const ids = [madeUp('Copper Kettle Dawn'), madeUp('Copper Kettle Dusk')];
 	await tick(page, 'Copper Kettle', ['Copper Kettle Dawn', 'Copper Kettle Dusk']);
