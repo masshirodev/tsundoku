@@ -2143,6 +2143,69 @@ test('a join deleted while its POST is out, then refused: nothing is put back', 
 	await expect(page.locator('.mk')).toHaveCount(0);
 });
 
+test('a join deleted while its POST is out, then refused after the quote it took in landed: that row goes too', async ({
+	page
+}) => {
+	const id = chapterId();
+	await open(page, id);
+	const w = await waitingQuote(page);
+	const held = await holdQueueThenJoin(page);
+	await page.context().setOffline(false);
+	await expect.poll(held.held, { timeout: 30_000 }).toBe(true);
+	const b = await word(page, 4);
+	await joinedSelection(page, w, b);
+	await expect(page.locator('.mk').first()).toBeVisible();
+	await page.locator('.mk').first().click();
+	await sheet(page).getByRole('button', { name: 'DELETE' }).click();
+	await expect(page.locator('.mk')).toHaveCount(0);
+	// The queue's POST for the quote the join took in lands first: its row is
+	// made and its item leaves the device, so there is nothing left to take back.
+	held.releaseQueue('continue');
+	await expect.poll(() => quotesOf(id).length, { timeout: 30_000 }).toBe(1);
+	await expect.poll(async () => (await queued(page)).length).toBe(0);
+	// Then the join, deleted in flight, is refused.
+	held.answerJoin(400);
+	await expect(band(page, 'HIGHLIGHT DELETED')).toBeVisible();
+	// The reader wanted the join gone, and with it what it took in: the row that
+	// quote's POST made is deleted, not left undrawn to come back at a reload.
+	await expect.poll(() => held.deletes.length, { timeout: 10_000 }).toBe(1);
+	await expect.poll(() => quotesOf(id).length).toBe(0);
+	await open(page, id);
+	await expect(page.locator('.mk')).toHaveCount(0);
+});
+
+test('a join deleted while its POST is out and kept, the quote it took in landing after: that row goes too', async ({
+	page
+}) => {
+	const id = chapterId();
+	await open(page, id);
+	const w = await waitingQuote(page);
+	const held = await holdQueueThenJoin(page);
+	await page.context().setOffline(false);
+	await expect.poll(held.held, { timeout: 30_000 }).toBe(true);
+	const b = await word(page, 4);
+	await joinedSelection(page, w, b);
+	await expect(page.locator('.mk').first()).toBeVisible();
+	await page.locator('.mk').first().click();
+	await sheet(page).getByRole('button', { name: 'DELETE' }).click();
+	await expect(page.locator('.mk')).toHaveCount(0);
+	// The join is kept, and DELETE then takes its row.
+	held.answerJoin('continue');
+	await expect(band(page, 'HIGHLIGHT DELETED')).toBeVisible();
+	await expect.poll(() => quotesOf(id).length, { timeout: 10_000 }).toBe(0);
+	// Only now does the workstation take the queue's POST for the quote the join
+	// took in: nothing covers its words any more, so it makes a row of its own.
+	expect(held.deletes).toHaveLength(1);
+	held.releaseQueue('continue');
+	// The reader deleted the join and what it took in: that row is DELETEd too
+	// (the join's DELETE, then this one).
+	await expect.poll(() => held.deletes.length, { timeout: 30_000 }).toBe(2);
+	await expect.poll(() => quotesOf(id).length, { timeout: 10_000 }).toBe(0);
+	expect(await queued(page)).toHaveLength(0);
+	await open(page, id);
+	await expect(page.locator('.mk')).toHaveCount(0);
+});
+
 test('a chapter turned while the join’s POST is out: the quote waits under its own chapter', async ({
 	page
 }) => {

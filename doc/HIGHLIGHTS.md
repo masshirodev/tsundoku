@@ -477,9 +477,14 @@ reachable without a reader bug: the workstation caps a quote at 20,000
 characters and its paragraph and context at 40,000 (`quotes.ts`), and a join
 covers the union of every span it took in. Sent, the join absorbs them; DON'T
 SEND and DELETE take them with it. A join deleted while its POST is out takes
-them back too (`takeBackHighlight`, not a supersede), so a POST of theirs
-already out has what it made set aside: the reader deleted the highlight that
-held them.
+them back too (`takeBackHighlight`, not a supersede), whether the join is then
+refused or kept, so a POST of theirs already out has what it made set aside:
+the reader deleted the highlight that held them. One the queue had already sent
+while the join's POST was out is no longer on the device to take back; the
+reader heard its row when it landed (`landedWhileJoined`) and DELETEs that row
+when the deleted join is refused. A kept join folded it already. Only this
+tab's own sends are heard with their rows (another tab's come with none), so a
+quote another tab sent in that window keeps its row.
 
 **UNDO is DELETE's inverse.** `takeBackHighlight` hands the removed item back,
 `covers` and `revised` with it, so an UNDOne join is queued as it was and a later

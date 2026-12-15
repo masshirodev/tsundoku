@@ -1674,6 +1674,15 @@
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never drawn
 	const joinedWaiting = new Map<number, Shown[]>();
 	/**
+	 * A waiting quote a press took in can still be sent by the queue while that
+	 * press is out (it stays on the device until the press is kept somewhere):
+	 * its row, by its key. A press deleted in flight and then refused finds
+	 * nothing on the device to take back, so this row is what it DELETEs.
+	 * Heard only from this tab's own passes: another tab's come with no answer.
+	 */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never drawn
+	const landedWhileJoined = new Map<string, number>();
+	/**
 	 * What the device wrote for a temp just before its DELETE: `takeBackHighlight`
 	 * clears `remembered` for the item's own key, so the in-flight UNDO's only
 	 * copy of what an exact re-press carried is the item the take-back returned.
@@ -1832,6 +1841,7 @@
 			return;
 		}
 		// The join is the item now: what it covered waits inside it, not beside it.
+		for (const k of waitingKeysOf(id)) landedWhileJoined.delete(k);
 		joinedWaiting.delete(id);
 		quotes = quotes.map((q) => (q.id === id ? { ...q, waiting: key } : q));
 	}
@@ -1898,9 +1908,19 @@
 		// are still on the device (nothing superseded them), so they are
 		// taken back here, as DELETE takes back a waiting quote.
 		if (deletedInFlight.has(id)) {
-			for (const j of waiting) void takeBackHighlight(j.waiting!);
+			for (const j of waiting) {
+				void takeBackHighlight(j.waiting!);
+				// Sent meanwhile: the device holds nothing, the workstation a row.
+				const row = landedWhileJoined.get(j.waiting!);
+				landedWhileJoined.delete(j.waiting!);
+				if (row !== undefined)
+					void fetch(resolve('/api/highlights/[id]', { id: String(row) }), {
+						method: 'DELETE'
+					}).catch(() => undefined);
+			}
 			return;
 		}
+		for (const j of waiting) landedWhileJoined.delete(j.waiting!);
 		void waitingHighlights().then((items) => {
 			const held = new Set(items.map((i) => i.key));
 			for (const j of waiting) {
@@ -1949,7 +1969,13 @@
 			const j = (await res.json()) as { highlight: KeptQuote; folded: number[] };
 			// Kept by the workstation, which folded what it covers: those leave the
 			// device now (superseded, so a POST of theirs still out DELETEs nothing).
-			for (const key of waitingKeysOf(id)) void supersedeHighlight(key);
+			// Unless the press was deleted on its way: then what it covered is wanted
+			// gone with it, and a POST of theirs still out (which the workstation
+			// may answer after the DELETE, with a row of its own) DELETEs what it made.
+			for (const key of waitingKeysOf(id)) {
+				landedWhileJoined.delete(key);
+				void (deletedInFlight.has(id) ? takeBackHighlight(key) : supersedeHighlight(key));
+			}
 			// Deleted on its way: the row is DELETE's now, and it isn't drawn again.
 			settleQuote(id, deletedInFlight.has(id) ? null : j.highlight, j.folded, body.entry);
 			return { row: j.highlight, unreachable: false };
@@ -1981,8 +2007,14 @@
 		return onQueueChange(({ sent, refused }) => {
 			const mine = entry?.id;
 			for (const { item, answer } of sent) {
-				if (!isQuoteKey(item.key) || item.entry !== mine) continue;
+				if (!isQuoteKey(item.key)) continue;
 				const made = (answer as { highlight?: KeptQuote; folded?: number[] } | null)?.highlight;
+				if (
+					made &&
+					[...joinedWaiting.values()].some((js) => js.some((j) => j.waiting === item.key))
+				)
+					landedWhileJoined.set(item.key, made.id);
+				if (item.entry !== mine) continue;
 				const showing = quotes.find((q) => q.waiting === item.key);
 				if (showing && made)
 					settleQuote(showing.id, made, (answer as { folded?: number[] }).folded ?? [], item.entry);
