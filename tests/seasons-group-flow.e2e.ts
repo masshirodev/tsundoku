@@ -812,6 +812,58 @@ test('a show-facts ask that never answers: GROUP opens anyway, after its wait', 
 });
 
 /**
+ * A refill (a write's re-read of the pages after the first) bumps the page's
+ * generation, which drops any show-facts answer still out for the rows it
+ * drew. When the re-read itself fails, the page keeps those rows as drawn, so
+ * it must ask their show facts again: otherwise a kept season draws the
+ * library's line in GROUP's rows until the next refill.
+ */
+test('a refill whose re-read fails asks the kept rows’ show facts again', async ({ page }) => {
+	seedTaus();
+	const db = new Database(dbPath, { readonly: true });
+	const kept = (db.prepare(`SELECT id FROM series WHERE title = ?`).get(TAUS[0]) as { id: number })
+		.id;
+	db.close();
+	await page.context().addCookies([{ name: 'tsundoku_grid_page', value: '2', url: base }]);
+	await page.goto('/?shelf=k:anime&sort=added');
+	const past = tileByTitle(page, TAUS[0]);
+	await page.evaluate(() => scrollTo({ top: document.body.scrollHeight }));
+	await expect(past).toHaveCount(1);
+	// The page after the first is drawn, and its own show-facts ask has answered.
+	await expect
+		.poll(() =>
+			page.evaluate(() => performance.getEntriesByName(location.origin + '/series/facts').length)
+		)
+		.toBeGreaterThan(0);
+	await page.evaluate(() => scrollTo({ top: 0 }));
+	// From here, every read of a page after the first fails: the refill's too.
+	let refills = 0;
+	const isPage = (u: URL) =>
+		u.pathname === '/api/library' && Number(u.searchParams.get('offset')) > 0;
+	await page.route(isPage, (route) => {
+		refills++;
+		return route.fulfill({ status: 500, json: { error: 'down' } });
+	});
+	const asked: string[] = [];
+	page.on('request', (r) => {
+		if (r.method() === 'POST' && new URL(r.url()).pathname === '/series/facts')
+			asked.push(r.postData() ?? '');
+	});
+	// A write re-reads the list: FAV on the first page's tile.
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	await tileByTitle(page, TAUS[2]).locator('.open').click();
+	await page.getByRole('toolbar').getByRole('button', { name: 'FAV', exact: true }).click();
+	await expect.poll(() => refills, 'the refill asked, and failed').toBeGreaterThan(0);
+	// The row it kept is still drawn, and its show facts are asked for again.
+	await expect(past).toHaveCount(1);
+	await expect
+		.poll(() => asked.some((body) => (JSON.parse(body) as { ids: number[] }).ids.includes(kept)))
+		.toBe(true);
+	await page.unroute(isPage);
+	await page.getByRole('button', { name: 'Stop selecting' }).click();
+});
+
+/**
  * The page's `/series/facts` asks, answered at the ask and delivered only when
  * told. `factsUnderControl` above defers the fetch itself, so a held
  * answer it releases is the world at release time; this one sends the request

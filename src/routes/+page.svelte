@@ -574,6 +574,11 @@
 					void noteShowFacts(more, true);
 					skipped = 0;
 				}
+				// The bump above dropped any show-facts answer still out for the
+				// kept rows, so ask again, or they keep the library's line in
+				// GROUP's rows until the next refill. `refresh`, since `known()`
+				// would skip ids an earlier answer already filled.
+				else void noteShowFacts(more, true);
 				ended = false;
 			} finally {
 				rereads -= 1;
