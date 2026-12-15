@@ -221,9 +221,6 @@ test('a repository is added, an extension installed, updated, taken back and rem
 	await expect(row('Webtoons.com')).toHaveCount(0);
 });
 
-// A page of the context's own, not the fixture's: that one's goto waits for
-// hydration, which is exactly what this case must beat (library-top-bar's
-// FILTER case).
 /**
  * The line the found band says before ADD (doc/BROWSE.md, "REPOSITORIES"):
  * an extension is a program that can read what the app keeps on this device,
@@ -272,8 +269,18 @@ for (const lang of ['en', 'pt-BR'] as const) {
 			await expect(add).toHaveAccessibleDescription(TRUST[lang].extension);
 			return add;
 		};
-		const added = (page: import('@playwright/test').Page) =>
-			expect(page.locator('.rows .row', { hasText: 'Fake Repo' })).toContainText('2 EXTENSIONS');
+		/**
+		 * The press was answered: `?/addRepo` redirects to the bare tab and the
+		 * band goes. Both are false before the press, where the row alone is not
+		 * (the file's first case has already added Fake Repo).
+		 */
+		const added = async (page: import('@playwright/test').Page) => {
+			await expect(page).toHaveURL(/\/browse\/extensions\?tab=repos$/);
+			await expect(page.locator('form.found')).toHaveCount(0);
+			await expect(page.locator('.rows .row', { hasText: 'Fake Repo' })).toContainText(
+				'2 EXTENSIONS'
+			);
+		};
 
 		test('says an extension can read what this app keeps before ADD, and a tap adds', async ({
 			page
@@ -307,6 +314,9 @@ for (const lang of ['en', 'pt-BR'] as const) {
 	});
 }
 
+// A page of the context's own, not the fixture's: that one's goto waits for
+// hydration, which is exactly what this case must beat (library-top-bar's
+// FILTER case).
 test('AVAILABLE’s FILTER tapped before the page hydrates stays open', async ({ context }) => {
 	const page = await context.newPage();
 	// Hold the app's scripts back, so the server's markup is all there is.
