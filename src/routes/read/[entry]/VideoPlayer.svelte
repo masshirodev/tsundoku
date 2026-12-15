@@ -3445,8 +3445,16 @@
 					<button type="button" aria-label="On a minute" onclick={() => seek(60)}>+1m</button>
 					<!-- Six 60 px cells at 360 px: 'EN · 720P'
 					     wraps there, so the phone's cell shows the code alone; the
-					     sheet's own rows carry the language and the quality. -->
-					<button type="button" class="small" aria-label={streamName} onclick={() => (sheet = true)}
+					     sheet's own rows carry the language and the quality. A
+					     second track of a variant language (ZH-HANT-2) is still
+					     wider than the cell, and its hyphens would break it onto two
+					     lines: it is cut with an ellipsis, whole in the title. -->
+					<button
+						type="button"
+						class="small"
+						aria-label={streamName}
+						title={subLang || undefined}
+						onclick={() => (sheet = true)}
 						>{subLang || (quality ? qualityName(quality) : '')}</button
 					>
 				</div>
@@ -5360,8 +5368,17 @@
 	.pcells button:last-child {
 		border-right: 0;
 	}
+	/* A block, not a flex box: text-overflow cuts a block's own line, never a
+	   flex item's anonymous text. Centred by its line height instead. */
 	.pcells .small {
+		display: block;
 		font-size: 12px;
+		line-height: 55px;
+		text-align: center;
+		padding: 0 4px;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.pnames {
 		display: flex;

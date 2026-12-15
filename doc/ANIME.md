@@ -1112,7 +1112,11 @@ no H.264.
   six cells at 360 px leave the stream 60 px, where `EN · 720P` wraps. So the
   stream cell shows the subtitle code alone with subtitles on (`EN`) and the
   quality alone without them (`720P`): the owner kept that short label
-  (2026-11-30), and the quality is read in the sheet. The cell's accessible
+  (2026-11-30), and the quality is read in the sheet. A code too wide for
+  60 px, the second track of a variant language (`ZH-HANT-2`, `ES-419-2`,
+  from `trackCodes`), is cut with an ellipsis on one line rather than broken
+  at its hyphens, and is whole in the cell's title; the codes themselves are
+  not shortened, since `-2` is what tells the two tracks apart in the sheet. The cell's accessible
   name carries both values and what it opens, "Playback settings, English
   subtitles, 720P" (the track's name in full, as the language cells name
   themselves; "subtitles off" with none, "subtitles in the picture" for a
