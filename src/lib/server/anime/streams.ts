@@ -121,9 +121,13 @@ export class StreamError extends Error {
  * more, so the reason is kept here and asked for (`hostFailureOf`). Beside the
  * targets rather than in them: a fresh list registers the same address again,
  * and why it last failed still stands. [by] is the address that failed, which
- * for a playlist is one of its segments.
+ * for a playlist is one of its segments. [kind] is null for a failure that was
+ * not the host's (a 5xx, a fetch that threw): it is recorded all the same, so
+ * the newest failure under a playlist is what that playlist last failed with,
+ * and an old refusal of one variant is not the reason a later stall on
+ * another gets.
  */
-type Failure = { kind: HostFailure; at: number; by: string };
+type Failure = { kind: HostFailure | null; at: number; by: string };
 const failures = new Map<string, Failure>();
 
 /** A token, the playlist it was found in, and so on up. */
@@ -135,11 +139,17 @@ function upFrom(token: string): string[] {
 }
 
 /**
- * [token]'s host turned it away: kept for it and for every playlist above it,
- * since the player knows only the address it opened.
+ * [token] failed, its host turning it away as [kind] or (null) in some other
+ * way: kept for it and for every playlist above it, since the player knows
+ * only the address it opened. A failure that was not the host's, asked for at
+ * [asked], leaves standing a host's failure newer than the asking: a `<video>`
+ * asks for one address several times at once, and a late timeout must not
+ * take back the refusal that ended it.
  */
-function noteFailure(token: string, kind: HostFailure): void {
+function noteFailure(token: string, kind: HostFailure | null, asked = Date.now()): void {
 	for (const t of upFrom(token)) {
+		const f = failures.get(t);
+		if (kind === null && f && f.kind !== null && f.at >= asked) continue;
 		failures.delete(t);
 		failures.set(t, { kind, at: Date.now(), by: token });
 		if (failures.size > KEPT) failures.delete(failures.keys().next().value!);
@@ -147,11 +157,11 @@ function noteFailure(token: string, kind: HostFailure): void {
 }
 
 /**
- * [token], asked for at [asked], got another answer than its host turning it
- * away, so what it failed with before is over, for the playlists above it too.
- * What another address of theirs left stays. So does a failure newer than the
- * asking: a `<video>` asks for one address several times at once, and an
- * answer to an earlier request must not take back the one that ended it.
+ * [token], asked for at [asked], answered, so what it failed with before is
+ * over, for the playlists above it too. What another address of theirs left
+ * stays. So does a failure newer than the asking: a `<video>` asks for one
+ * address several times at once, and an answer to an earlier request must not
+ * take back the one that ended it.
  */
 function forgetFailure(token: string, asked: number): void {
 	for (const t of upFrom(token)) {
@@ -262,7 +272,7 @@ async function askHost(
 ): Promise<{ res: Response; url: string }> {
 	const asked = Date.now();
 	const got = await fetchTarget(t, range).catch((e: unknown) => {
-		forgetFailure(token, asked);
+		noteFailure(token, null, asked);
 		throw e;
 	});
 	const { status } = got.res;
@@ -273,6 +283,7 @@ async function askHost(
 		({ head, res } = await peek(res));
 	const kind = hostFailure({ status, url: got.landed, redirected: got.redirected, type, head });
 	if (kind) noteFailure(token, kind);
+	else if (!res.ok) noteFailure(token, null, asked);
 	else forgetFailure(token, asked);
 	if (kind || !res.ok) {
 		await res.body?.cancel().catch(() => {});

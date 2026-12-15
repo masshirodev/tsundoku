@@ -256,9 +256,13 @@ once a candidate is picked, and MOVE never waits on it.
   the last one is kept in memory beside the token, and beside every playlist it
   was found in: `GET /api/anime/media/<token>/why?within=<ms>` answers
   `{ host }`, or null, for what failed while the player was on the stream. It
-  asks the host nothing, which may be over its limit already. An answer that
-  isn't a refusal takes the record back, unless it was asked for before the
-  refusal came. Where the engine follows a host's redirect inside its own
+  asks the host nothing, which may be over its limit already. An answer takes
+  the record back, unless it was asked for before the refusal came. A failure
+  that isn't the host's (a 5xx, a fetch that threw or timed out) is recorded
+  too, as no reason, on the address and every playlist above it, so what a
+  playlist says is its newest failure: a refusal of one variant that hls.js
+  got past by switching is not the reason a later 5xx on the other one gets.
+  It too leaves a refusal newer than its own asking standing. Where the engine follows a host's redirect inside its own
   proxy, the address it ended at isn't known here: such a page is not-video,
   and a 404 refused.
 - **Subtitles**, `/api/anime/subtitle/<token>`, are always WebVTT: SubRip's
@@ -1227,8 +1231,9 @@ pure parts in `src/lib/library/anime-files.ts`).
   words with the server's name (`ROSEBAY · THE HOST REFUSED THIS VIDEO`,
   in `download_queue.error`): ffmpeg says only that its input failed, so
   what the host answered during the try is read from the streams' own record
-  ("Streams"), the length probe's request included. With several servers it is
-  the last one's. `/downloads` says it on an episode's FAILED row, without the
+  ("Streams"), the length probe's request included. It is the try's newest
+  failure under that stream: a refusal followed by a 5xx or a timeout is no
+  host's reason. With several servers it is the last one's. `/downloads` says it on an episode's FAILED row, without the
   server: `FAILED · THE HOST REFUSED THIS VIDEO · 3 TRIES`. The queue's
   `failure` stays `source`, so it is tried again as any source's failure is.
 - **Quality**: SETTINGS · EPISODES (1080P by default, 720P, 360P); ALL's
