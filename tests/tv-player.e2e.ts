@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { E2E_TOKEN } from '../playwright.config';
+import { TODAYS_LOOK } from '../src/lib/library/player';
 import { expect, test } from './helpers/hydrated';
 
 /**
@@ -313,11 +314,9 @@ test('LOOK by pad: + steps and keeps focus, ↑ ↓ land on the cell that is on,
 }) => {
 	// browse-player-look.e2e.ts rewrites the library's look on this server while
 	// this runs; incognito's session look makes the player start from today's.
-	await page.addInitScript(() =>
-		sessionStorage.setItem(
-			'tsundoku:anime:incognito-look',
-			JSON.stringify({ size: 100, color: 'white', bg: 60, outline: 'none', pos: 'bottom' })
-		)
+	await page.addInitScript(
+		(look) => sessionStorage.setItem('tsundoku:anime:incognito-look', JSON.stringify(look)),
+		TODAYS_LOOK
 	);
 	await openEpisode(page);
 	await play(page);
