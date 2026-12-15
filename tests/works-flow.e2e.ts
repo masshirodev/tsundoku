@@ -9,6 +9,7 @@ import { expect, readerReady, test } from './helpers/hydrated';
 import { E2E_TOKEN } from '../playwright.config';
 import { revealOn as revealContext } from './helpers/reveal';
 import { WORK_NAME, WORK_ROWS } from '../src/lib/server/fixtures';
+import { waitsForHydration } from './fixtures';
 
 /**
  * The Works flow end to end (doc/WORKS.md): browsing shows
@@ -1211,7 +1212,7 @@ test('a Work control refused for a Work that moved on re-reads the screen, and t
 	const old = await sheet.locator('form[action="?/moveWork"] input[name="made"]').inputValue();
 	expect(old).toMatch(/^\d+$/);
 
-	const other = await context.newPage();
+	const other = waitsForHydration(await context.newPage());
 	await other.goto('/');
 	await openWork(other, 'Moved Run');
 	await endWork(other);
@@ -1262,7 +1263,7 @@ test('a stale HIDE ALL n and UNHIDE close the sheet and re-read the screen too',
 	const hideButton = page.locator('.file-row').getByRole('button', { name: 'HIDE', exact: true });
 	const hide = page.getByRole('dialog', { name: 'Hide' });
 	const refusal = page.locator('.band', { hasText: 'THAT WORK HAS CHANGED · LOOK AGAIN' });
-	const other = await context.newPage();
+	const other = waitsForHydration(await context.newPage());
 
 	await other.goto('/');
 	await openWork(other, 'Hidden Run');
@@ -1318,7 +1319,7 @@ test('a Work ended in another tab re-reads on MOVE and HIDE ALL n, and its row g
 	// re-read the page -- the sheet would stay open and the WORK row and
 	// UNHIDE stay drawn over a Work that no longer exists.
 	const pair = ['Isekai Ojisan', 'Isekai Yakkyoku'];
-	const other = await context.newPage();
+	const other = waitsForHydration(await context.newPage());
 	await makeWork(page, pair, 'Ended Run');
 	await openWork(page, 'Ended Run');
 	await page.locator('.run .part .rowlink').nth(1).click();
@@ -2028,7 +2029,7 @@ test('UNDO of a TAKE OUT refuses once the series has joined another Work, and le
 	const takenOut = page.locator('.band', { hasText: 'TAKEN OUT · ISEKAI OJISAN' });
 	await expect(takenOut).toBeVisible();
 
-	const other = await context.newPage();
+	const other = waitsForHydration(await context.newPage());
 	await makeWork(other, ['Isekai Ojisan', 'Isekai Yakkyoku'], 'Other Run');
 	const otherId = await openWork(other, 'Other Run');
 
@@ -2148,7 +2149,7 @@ test('a refused UNDO on the library says why with no selection open', async ({ p
 	// The create ended the selection: the refusal has no bulk bar to stand over.
 	await expect(page.getByRole('button', { name: 'SELECT', exact: true })).toBeVisible();
 
-	const other = await context.newPage();
+	const other = waitsForHydration(await context.newPage());
 	await other.goto('/');
 	await openWork(other, 'Refused Run');
 	await other.getByRole('button', { name: 'SELECT', exact: true }).click();
@@ -2200,7 +2201,7 @@ test('a band’s UNDO refused while a selection is open says so, and the form se
 	const made = page.locator('.band', { hasText: 'REFUSED RUN TOO IS A WORK' });
 	await expect(made).toBeVisible();
 
-	const other = await context.newPage();
+	const other = waitsForHydration(await context.newPage());
 	await other.goto('/');
 	await openWork(other, 'Refused Run Too');
 	await other.getByRole('button', { name: 'SELECT', exact: true }).click();
@@ -2267,7 +2268,7 @@ test('✕ retires a refusal that is visible under a selection, and the next SELE
 	const made = page.locator('.band', { hasText: 'REFUSED RUN THREE IS A WORK' });
 	await expect(made).toBeVisible();
 
-	const other = await context.newPage();
+	const other = waitsForHydration(await context.newPage());
 	await other.goto('/');
 	await openWork(other, 'Refused Run Three');
 	await other.getByRole('button', { name: 'SELECT', exact: true }).click();
@@ -2326,7 +2327,7 @@ test('a refusal over the bulk bar goes with ✕, and is not drawn as a library b
 	await sheet.getByRole('radio', { name: /ADD TO A WORK · 2/ }).click();
 	await sheet.getByText('Stale Run', { exact: true }).click();
 
-	const other = await context.newPage();
+	const other = waitsForHydration(await context.newPage());
 	await other.goto('/');
 	await openWork(other, 'Stale Run');
 	await endWork(other);
