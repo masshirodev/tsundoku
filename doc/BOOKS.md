@@ -127,11 +127,24 @@ otherwise `ok`, each book its own state. A book whose own extension is gone is
 a chapter its source can't be asked about (nothing to queue), beside one that
 can.
 
-**A grouped series is named from its root** (`nameFromRoot`), not from one
-book's folder. The importer writes each download through the series its key
-finds, and a path of none, or one inside the device's folder, would make it
-read that one book's folder as the series' own and mark every other book's file
-gone. A root under the library's `devices` folder names the group from the
+**A grouped series keeps its path whichever book a scan brings.** The
+importer writes each download through the series its key finds, one book's
+folder at a time, and a series holding books (any `entry_origins` row, a
+`mihon-dir:` key's included) is shared (`writeSeries`'s `shared`,
+`src/lib/server/import/write.ts`) wherever its path is: the path is widened
+to cover the new file if it must, each book is named from there, and no other
+book's file is marked gone. Before, a group whose path was inside the
+device's folder (GROUP into a download, whose path `widenTo` widens to
+`<device>/downloads/<Source>`) took the scanned book's folder for its own and
+marked every other book's file gone. Only a series of one manga whose path
+is inside the device's folder takes the plan's folder: its own was renamed.
+A backup (the library's own, or IMPORT A BACKUP) plans no path at all, so it
+never moves one.
+
+**A grouped series is also named from its root** (`nameFromRoot`), not from
+one book's folder, belt and braces: a path of none, or one inside the
+device's folder, is where the importer's rule above would have had to step
+in. A root under the library's `devices` folder names the group from the
 library folder instead: no Mihon root is there any more (every Mihon source
 makes it at `<library>/Mihon`, and migration 97 moved one made before at
 `<library>/devices/<device>/Mihon`), but a device's Hentoid or Library root is

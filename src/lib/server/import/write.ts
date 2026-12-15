@@ -64,6 +64,15 @@ export function ensureNamedRoot(
 	return row?.id ?? ensureRoot(db, name, path, hidden);
 }
 
+/** A series a book was grouped into, folded into or moved to: each book keeps its own key. */
+function holdsBooks(db: Database.Database, seriesId: number): boolean {
+	return !!db
+		.prepare(
+			`SELECT 1 FROM entry_origins eo JOIN entries e ON e.id = eo.entry_id WHERE e.series_id = ? LIMIT 1`
+		)
+		.get(seriesId);
+}
+
 function ensureShelf(db: Database.Database, name: string): number {
 	const row = db.prepare(`SELECT id FROM collections WHERE name = ?`).get(name) as
 		{ id: number } | undefined;
@@ -269,12 +278,23 @@ export function writeSeries(
 			// file the series has no copy of, and this device's files are named from
 			// there. A series with files on two devices is one, its chapters from
 			// whichever device has them.
+			//
+			// A series of books is shared the same way wherever its path is: this
+			// plan is one book's folder, and taking it for the series' would name
+			// every other book's file from there and mark it gone. A series of one
+			// manga whose path is inside this device's folder is not: its folder was
+			// renamed, and the plan's is the one to take (doc/BOOKS.md, "Where a
+			// book's origin lives").
 			let shared: string | null = null;
 			if (seriesId !== null && volume === null && opts.deviceRoot && s.path !== '') {
 				const { path } = db.prepare(`SELECT path FROM series WHERE id = ?`).get(seriesId) as {
 					path: string;
 				};
-				if (path !== '' && path !== s.path && !isUnder(path, opts.deviceRoot)) {
+				if (
+					path !== '' &&
+					path !== s.path &&
+					(!isUnder(path, opts.deviceRoot) || holdsBooks(db, seriesId))
+				) {
 					const have = db.prepare(
 						`SELECT 1 FROM entries WHERE series_id = ? AND source_url = ? AND available = 1`
 					);

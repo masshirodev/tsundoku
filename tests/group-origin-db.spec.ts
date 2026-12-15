@@ -28,7 +28,9 @@ const books = await import('$lib/server/books');
 const { readsOnline } = await import('$lib/server/pages/online');
 const { queueRows, enqueue: enqueueEntries } = await import('$lib/server/engine/queue');
 const worker = await import('$lib/server/engine/worker');
-const { attachWritten } = await import('$lib/server/import/index');
+const { attachWritten, runImport } = await import('$lib/server/import/index');
+const { cbz, comicInfo } = await import('./helpers/mihon-fixture');
+const { saveSeries } = await import('$lib/server/series-edit');
 const { refreshMany, refreshSeries } = await import('$lib/server/refresh');
 const { deleteBook, deleteSeries } = await import('$lib/server/delete');
 const { forgetSourceUse, libraryIndex, seriesForKey, sourceUse } =
@@ -680,6 +682,64 @@ describe('a group’s path when the Mihon root is the device folder', () => {
 			.all(base.id) as { available: number; file: string }[];
 		expect(after.map((e) => e.available)).toEqual([1, 1]);
 		for (const e of after) expect(existsSync(join(row(base.id).path, e.file))).toBe(true);
+	});
+});
+
+describe('a group of downloads known by their folders, scanned again', () => {
+	const deviceRoot = join(library, 'devices', 'tsundoku', 'Mihon');
+	/** A download no backup names yet: its series is keyed by its folder (`mihon-dir:`). */
+	const download = (title: string) => {
+		const folder = join(deviceRoot, 'downloads', 'Folded Site (EN)', title);
+		mkdirSync(folder, { recursive: true });
+		// Named apart, so a book read from the other's folder can't find a file of the same name.
+		const file = join(folder, `${title} 1.cbz`);
+		writeFileSync(
+			file,
+			cbz(
+				comicInfo({
+					title: 'Chapter 1',
+					series: title,
+					number: 1,
+					web: `https://folded.example/${encodeURIComponent(title)}/1`,
+					source: 'Folded Site'
+				})
+			)
+		);
+		return file;
+	};
+	const seriesAt = (file: string) =>
+		(
+			db
+				.prepare(
+					`SELECT s.id FROM series s JOIN entries e ON e.series_id = s.id WHERE s.path || '/' || e.file = ?`
+				)
+				.get(file) as { id: number }
+		).id;
+	afterEach(() => rmSync(join(deviceRoot, 'downloads', 'Folded Site (EN)'), { recursive: true }));
+
+	it('keeps every book’s file when a scan of the downloads brings one of them', async () => {
+		const files = [download('Folded One'), download('Folded Two')];
+		await attachWritten(library, files, deps.now());
+		const [one, two] = files.map(seriesAt);
+		expect(row(one).origin_key).toMatch(/^mihon-dir:/);
+		// One-offs the reader calls doujinshi, as EDIT's kind does: books to group.
+		for (const id of [one, two])
+			expect(saveSeries(id, { kind: { was: 'manga', to: 'doujin' } }, true)).not.toBeNull();
+		// GROUP into the first: its path widens to the source's folder, inside the device's.
+		books.groupIntoSeries({ seriesIds: [two], into: one });
+		expect(row(one).path).toBe(join(deviceRoot, 'downloads', 'Folded Site (EN)'));
+		const check = () => {
+			const after = entriesOf(one);
+			expect(after.map((e) => e.available)).toEqual([1, 1]);
+			for (const e of after) expect(existsSync(join(row(one).path, e.file)), e.file).toBe(true);
+		};
+		check();
+		// The scan: each book's folder planned as its own series, found by its key.
+		const scan = await runImport(library, { now: deps.now() + 1 });
+		// It did write through the group: each folder's plan found it by its book's key.
+		expect(scan.sources.find((r) => r.name === 'Mihon · tsundoku')?.seriesUpdated).toBe(2);
+		check();
+		expect(row(one).path).toBe(join(deviceRoot, 'downloads', 'Folded Site (EN)'));
 	});
 });
 

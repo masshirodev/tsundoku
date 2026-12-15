@@ -144,7 +144,11 @@ What that means for each series:
   nothing else needs to know.
 - **A chapter both devices have** keeps the copy already there. The second
   device's copy is on disk, unused.
-- **A series only one device has** stays in that device's folder.
+- **A series only one device has** stays in that device's folder, and takes
+  a renamed folder's new path at the next scan. A series of books (a group,
+  or a series a book was folded into or moved to) never does: each book's
+  folder is one of several, so its path stays and is widened as above
+  ([`BOOKS.md`](BOOKS.md), "Where a book's origin lives").
 - **Missing is per device.** A device answers only for files in its own
   folder, so the phone deleting a chapter never marks the tablet's copy not
   downloaded. Deletes are ignored on the workstation anyway (above), so this
