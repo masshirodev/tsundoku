@@ -313,8 +313,9 @@
 	const whyNone = $derived(hostReasons(order.map((n) => (failed.has(n) ? hostSaid[n] : null))));
 	/**
 	 * NEVER LOWER: a stall waits rather than drop the quality, and moves only
-	 * to a server with the chosen one or better. This device's, as quality is;
-	 * read once, and the sheet writes it back.
+	 * to a server where the quality this episode's cap picks (`keptIndex`) is
+	 * the chosen one or better: a server's 1080 above a 720 cap is no move.
+	 * This device's, as quality is; read once, and the sheet writes it back.
 	 */
 	let keepQuality = $state(false);
 	/** The device's QUALITY from SETTINGS (a cap; null is HIGHEST), read once on mount. */
@@ -3698,7 +3699,7 @@
 								>
 							</div>
 							<div class="note">
-								A STALL WAITS · ON MOVES ONLY TO A SERVER WITH THIS QUALITY OR BETTER
+								A STALL WAITS · ON MOVES ONLY TO A SERVER THAT PLAYS THIS QUALITY OR BETTER HERE
 							</div>
 						</div>
 					</div>

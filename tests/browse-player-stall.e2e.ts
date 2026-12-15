@@ -986,6 +986,30 @@ test.describe('on a phone', () => {
 		expect((await srcs()).filter((x) => /#1080$/.test(x))).toEqual([]);
 	});
 
+	test('NEVER LOWER: a server that stops moves at the quality the cap picks, not at the next server’s 1080', async ({
+		page
+	}) => {
+		test.setTimeout(120_000);
+		// The phone on HIGHEST plays 480 on server 1 (its best under the 720
+		// cap). Server 2 has no 480: the cap picks its 720, which keeps 480, and
+		// the move by itself after a fatal error plays that, not its first.
+		await answerServers(page, [{ heights: [480] }, { heights: [1080, 720] }]);
+		const srcs = await attaches(page);
+		await settingsNeverLower(page, true);
+		await openPlaying(page);
+		expect((await srcs()).at(-1)).toMatch(/s=1&.*#480$/);
+		// The element's own `error`, as a dead plain file reports it (the desktop
+		// cases above make it the same way).
+		await page.locator('video').evaluate((v: HTMLVideoElement) => {
+			v.pause();
+			v.dispatchEvent(new Event('error'));
+		});
+		await expect
+			.poll(() => page.locator('video').evaluate((v: HTMLVideoElement) => v.currentSrc))
+			.toMatch(/s=2&.*#720$/);
+		expect((await srcs()).filter((x) => /#1080$/.test(x))).toEqual([]);
+	});
+
 	test('a server chosen by hand in the BUFFERING panel plays at the phone’s cap, not at its top', async ({
 		page
 	}) => {

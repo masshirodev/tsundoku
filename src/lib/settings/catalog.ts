@@ -142,7 +142,8 @@ export const VALUES = {
 	// Null: the highest the server offers.
 	'anime.quality': { where: 'device', key: 'tsundoku:anime:quality', def: null },
 	// A stall never drops to a lower quality; it waits, and only moves to a
-	// server with the chosen one or better.
+	// server where the quality this device's cap picks is the chosen one or
+	// better (a server's best above the cap is no move).
 	'anime.keep': { where: 'device', key: 'tsundoku:anime:keep', def: false, label: onOff },
 	'anime.dim': { where: 'device', key: 'tsundoku:anime:dim', def: 0, label: pct },
 	// What the next episode starts at: 0 to 1, as a <video>'s volume. Mute
@@ -694,7 +695,7 @@ export const SECTIONS: SectionDef[] = [
 				label: 'NEVER LOWER',
 				where: 'device',
 				control: { type: 'seg', groups: [{ value: 'anime.keep', opts: OFF_ON }] },
-				meta: 'A STALL WAITS RATHER THAN DROP · IT MOVES ONLY TO A SERVER WITH THE CHOSEN QUALITY OR BETTER'
+				meta: 'A STALL WAITS RATHER THAN DROP · IT MOVES ONLY TO A SERVER THAT PLAYS THE CHOSEN QUALITY OR BETTER HERE'
 			},
 			{
 				id: 'speed',
