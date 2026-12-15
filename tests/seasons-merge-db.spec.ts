@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -1516,6 +1516,54 @@ describe('a file gained while merged', () => {
 				db.prepare(`SELECT series_id, file, available FROM entries WHERE id = ?`).get(added)
 			).toEqual({ series_id: 103, file: 'Episode 9.mkv', available: 1 });
 			expect(episodeFile(added)).toBe(join(files.dirs[2], 'Episode 9.mkv'));
+		} finally {
+			files.cleanup();
+		}
+	});
+
+	it('gives a taken-out season that streamed when merged the season’s folder, its files named under it', async () => {
+		const files = give();
+		const root = dirname(files.dirs[0]);
+		try {
+			// The third season streamed: no folder, no file, no anime_series row.
+			db.prepare(`UPDATE series SET path = '' WHERE id = 103`).run();
+			db.prepare(`DELETE FROM anime_series WHERE series_id = 103`).run();
+			db.prepare(`UPDATE entries SET file = '', available = 0 WHERE series_id = 103`).run();
+			books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
+			// While merged the downloader gave the season a folder of its own, as
+			// the library names one, and wrote an episode into its Season 03.
+			db.prepare(
+				`UPDATE series_season_facts SET folder = 'Anime/Frieren S3' WHERE series_id = 101 AND season = 3`
+			).run();
+			const url = '/frieren-s3';
+			source.lists.set(sourceMangaId('7', url), [
+				{ url: `${url}/ep-9`, name: 'Episode 9', episode_number: 9 }
+			]);
+			expect(await checkAnime(101, NOW, db, { queue: false })).toEqual({ added: 1, queued: 0 });
+			const added = (
+				db.prepare(`SELECT id FROM entries WHERE episode_number = 9 AND series_id = 101`).get() as {
+					id: number;
+				}
+			).id;
+			const onDisk = join(root, 'Anime', 'Frieren S3', 'Season 03', 'Episode 9.mkv');
+			mkdirSync(dirname(onDisk), { recursive: true });
+			writeFileSync(onDisk, 'x');
+			db.prepare(`UPDATE entries SET file = ?, available = 1 WHERE id = ?`).run(
+				relative(files.dirs[0], onDisk),
+				added
+			);
+
+			books.takeOutSeason(101, 3, NOW);
+			expect(db.prepare(`SELECT path FROM series WHERE id = 103`).get()).toEqual({
+				path: join(root, 'Anime', 'Frieren S3')
+			});
+			expect(db.prepare(`SELECT folder FROM anime_series WHERE series_id = 103`).get()).toEqual({
+				folder: 'Anime/Frieren S3'
+			});
+			expect(
+				db.prepare(`SELECT series_id, file, available FROM entries WHERE id = ?`).get(added)
+			).toEqual({ series_id: 103, file: 'Season 03/Episode 9.mkv', available: 1 });
+			expect(episodeFile(added)).toBe(onDisk);
 		} finally {
 			files.cleanup();
 		}

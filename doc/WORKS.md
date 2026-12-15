@@ -292,7 +292,12 @@ renumbered. Taking the **first** season out hands the show to the next
 season's row, under the name it was merged with, and puts the first back as
 the series it was; the show's folder is the first remaining season's that has
 one, so a streaming season beside it does not erase the later files. A season
-with no folder that holds a file takes the file's own directory instead. The
+with no folder that holds a file takes the season's live folder where the file
+lies under it (the downloader's `<library>/Anime/<Title>/Season 02/…`, named
+`Season 02/…` from `Anime/<Title>`), else the file's own directory, and its
+`anime_series` row names that folder: the show's own facts row for the season
+is deleted before the season's files are named, so the folder is free for it
+(`adoptFolder` refuses a folder another series' row holds). The
 show's Work membership is the journal's here too: the next season keeps the
 place it had, the taken-out first season keeps its own like any taken-out
 season, and the take-out never fails on the Work it was in. **A Work made

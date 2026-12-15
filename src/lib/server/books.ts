@@ -1944,8 +1944,12 @@ function adoptFolder(
 
 /**
  * A moved file's name and its `available`, written together: the file is named
- * from its new series' folder, a series that has no folder takes the file's own
- * directory, and a file that cannot be named is no file, `available` included.
+ * from its new series' folder, and a file that cannot be named is no file,
+ * `available` included. A series that has no folder takes the season's live
+ * folder where the file lies under it (the downloader writes
+ * `<library>/Anime/<Title>/Season 02/…`, and the season's folder is
+ * `Anime/<Title>`), so the file is named `Season 02/…` from it; else the
+ * file's own directory.
  */
 function moveFileOnto(
 	db: Database.Database,
@@ -1958,9 +1962,23 @@ function moveFileOnto(
 	if (file === '' || from === '') return { file: '', available: 0 };
 	const to = seriesPathOf(db, seriesId);
 	if (to !== '') return { file: relative(to, join(from, file)), available };
-	const dir = dirname(join(from, file));
+	const dir = folderAbove(dirname(join(from, file)), folder);
 	adoptFolder(db, seriesId, dir, folder);
 	return { file: relative(dir, join(from, file)), available };
+}
+
+/**
+ * The directory, or the nearest one above it, that is a season's folder: the
+ * folder itself, or a path ending in it, as `isSeasonFolder` (season-facts.ts)
+ * tells one. The directory itself when none is, or there is no folder.
+ */
+function folderAbove(dir: string, folder: string | null): string {
+	if (!folder) return dir;
+	const isFolder = (d: string) => d === folder || d.endsWith(`/${folder}`);
+	for (let d = dir; ; d = dirname(d)) {
+		if (isFolder(d)) return d;
+		if (dirname(d) === d) return dir;
+	}
 }
 
 /**
@@ -2639,6 +2657,14 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 				const showPath = seriesPathOf(db, seriesId);
 				const liveFolders = liveSeasonFolders(db, journal);
 				const liveHidden = liveHiddenOf(db, seriesId);
+				// The show's own row for this season goes first: it holds the
+				// season's folder, and a season that streamed when merged has no
+				// `anime_series` row to come back, so `adoptFolder` must find the
+				// folder free when the entries' files name it.
+				db.prepare(`DELETE FROM series_season_facts WHERE series_id = ? AND season = ?`).run(
+					seriesId,
+					season
+				);
 				releaseReservation(db, 'series', taken);
 				// A Work the merge ended keeps its placeholder row: deleting it would
 				// cascade the show's own membership, and the Work would end with no
@@ -2709,10 +2735,6 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 						WHERE series_id = ? AND entry_id IN (SELECT id FROM entries WHERE series_id = ?)`
 					).run(taken, seriesId, taken);
 				const at = idx + 1;
-				db.prepare(`DELETE FROM series_season_facts WHERE series_id = ? AND season = ?`).run(
-					seriesId,
-					at
-				);
 				db.prepare(`DELETE FROM series_season_links WHERE series_id = ? AND season = ?`).run(
 					seriesId,
 					at
