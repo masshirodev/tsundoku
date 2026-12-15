@@ -733,6 +733,90 @@ describe('AniList down as a whole', () => {
 			for (const id of books.slice(10)) expect(graphOf(id), `series ${id}`).not.toBeNull();
 			for (const id of first) expect(row(id)).toMatchObject({ graph: null, tried_at: at() });
 		});
+
+		it('two series that each fail alone are both held, released, and the one behind them stored', async () => {
+			fresh();
+			const { shows } = library(3, 0);
+			const c = quietly();
+			const alone = [300_000, 300_010];
+			before = (_n, ids) =>
+				ids.some((id) => alone.includes(id)) ? new Response('', { status: 500 }) : undefined;
+			const { loop, at } = ticking();
+			// Five ticks stopped on the first, then five probes stopped on the second:
+			// each a single request, nothing stamped.
+			for (let i = 0; i < 2 * fill.HOSTAGE_TICKS; i++) {
+				heard();
+				await loop.tick();
+				expect(requests, `tick ${i}`).toBe(1);
+			}
+			expect(relationRows()).toBe(0);
+			heard();
+			await loop.tick();
+			// The third asked and stored; each held one asked once more, refused, and stamped.
+			expect(graphOf(shows[2])).not.toBeNull();
+			for (const id of shows.slice(0, 2))
+				expect(row(id), `series ${id}`).toMatchObject({
+					graph: null,
+					fetched_at: null,
+					tried_at: at()
+				});
+			expect(requests).toBe(3);
+			heard();
+			await loop.tick();
+			expect(requests).toBe(0);
+			loop.stop();
+			expect(c.error).not.toHaveBeenCalled();
+		});
+
+		it('an anime held, then the comics batch behind it held too: both released, the next due asked', async () => {
+			fresh();
+			const { shows, books } = library(1, 12);
+			quietly();
+			before = (_n, ids) =>
+				ids.includes(300_000) || ids.includes(400_000)
+					? new Response('', { status: 503 })
+					: undefined;
+			const { loop, at } = ticking();
+			for (let i = 0; i <= 2 * fill.HOSTAGE_TICKS; i++) await loop.tick();
+			loop.stop();
+			// The two comics past the batch were the next due: asked, and stored.
+			for (const id of books.slice(10)) expect(graphOf(id), `series ${id}`).not.toBeNull();
+			for (const id of [shows[0], ...books.slice(0, 10)])
+				expect(row(id), `series ${id}`).toMatchObject({ graph: null, tried_at: at() });
+		});
+
+		it('a real outage with a series already held stamps nothing, a request a tick, and costs the series it met nothing', async () => {
+			fresh();
+			const { shows, books } = library(4, 2);
+			const c = quietly();
+			const alone = (_n: number, ids: number[]) =>
+				ids.includes(300_000) ? new Response('', { status: 500 }) : undefined;
+			before = alone;
+			const { loop } = ticking();
+			for (let i = 0; i < fill.HOSTAGE_TICKS; i++) await loop.tick();
+			// Now AniList goes down as a whole, for long enough to hold more than one.
+			before = html(502);
+			for (let i = 0; i < 4 * fill.HOSTAGE_TICKS; i++) {
+				heard();
+				await loop.tick();
+				expect(requests, `tick ${i}`).toBe(1);
+			}
+			expect(relationRows()).toBe(0);
+			// Back, but the first series still fails alone. The outage held every due
+			// series, so the first tick back has nothing to ask past them: it proves
+			// nothing, stamps nothing, and clears the hold. Then the first series is
+			// held again alone, the rest are asked past it and stored, and it alone
+			// is stamped. No series the outage met is stamped.
+			before = alone;
+			for (let i = 0; i < fill.HOSTAGE_TICKS + 2; i++) await loop.tick();
+			loop.stop();
+			expect(row(shows[0])).toMatchObject({ graph: null, fetched_at: null });
+			for (const id of [...shows.slice(1), ...books]) {
+				expect(graphOf(id), `series ${id}`).not.toBeNull();
+				expect(row(id)!.tried_at, `series ${id}`).toBe(row(id)!.fetched_at);
+			}
+			expect(c.error).not.toHaveBeenCalled();
+		});
 	});
 
 	it('costs nothing once AniList answers: the next tick gets graphs, with no day to wait', async () => {

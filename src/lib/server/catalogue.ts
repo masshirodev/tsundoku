@@ -91,8 +91,9 @@ export class Unreachable extends Error {}
  * Cloudflare refusing this client. No 403 was ever seen from here, so that is
  * reasoned from the request and not measured. A 5xx or 403 that belongs to one
  * series' request alone would stop the fill at that series each tick; the timer
- * asks past it after `HOSTAGE_TICKS` such ticks (relations-fill.ts), and counts
- * it failed only if the next one is answered and it is refused again.
+ * holds it after `HOSTAGE_TICKS` such ticks (relations-fill.ts) and asks past
+ * every series it holds, and counts one failed only if the next one is
+ * answered and it is refused again.
  */
 export class AnilistDown extends Error {}
 
@@ -1561,9 +1562,10 @@ export type FillResult = RelationsPass & {
  * This pass leaves them out and asks the next due ones first: down too, and
  * AniList is down, one request as any down tick, nothing stamped. Answered (a
  * graph, a dead record, a failure of a series' own), and the hostages are
- * asked once more: a 5xx again is theirs alone, and they are counted as failed
- * (`stampFailed`), so they wait the day as any failure does; an answer is
- * stored, so an outage that ends costs the series first in line nothing.
+ * asked once more, in their order: a 5xx again is the one it stopped on alone
+ * (an anime, or a comics batch), counted as failed (`stampFailed`) so it waits
+ * the day as any failure does, and the rest are asked on; an answer is stored,
+ * so an outage that ends costs the series it held nothing.
  */
 export async function fillRelations(
 	opts: {
@@ -1582,6 +1584,8 @@ export async function fillRelations(
 	};
 	if (linkPassRunning()) return { ...out, skipped: true };
 	const now = opts.now ?? Date.now();
+	// Where the last pass stopped, read after a throw (`stoppedAt` is the result's).
+	let stop: number[];
 	const pass = (only: { skip?: readonly number[]; only?: readonly number[] }) =>
 		refreshRelations(anilistPublic, {
 			now,
@@ -1589,7 +1593,7 @@ export async function fillRelations(
 			fatal: anilistIsOut,
 			retryMs: RELATIONS_RETRY_MS,
 			stop: () => !!opts.stop?.() || linkPassRunning(),
-			stoppedOn: (ids) => (out.stoppedAt = ids),
+			stoppedOn: (ids) => (out.stoppedAt = stop = ids),
 			...only
 		});
 	const hostages = opts.hostages?.length ? opts.hostages : undefined;
@@ -1597,17 +1601,32 @@ export async function fillRelations(
 		Object.assign(out, await pass({ skip: hostages }));
 		// Only an answer says AniList is up: a pass that asked nothing proves nothing.
 		if (hostages && out.refreshed + out.failed > 0) {
-			try {
-				const again = await pass({ only: hostages });
-				out.refreshed += again.refreshed;
-				out.failed += again.failed;
-			} catch (e) {
-				if (!(e instanceof AnilistDown)) throw e;
-				const n = stampFailed(hostages, now);
-				out.failed += n;
-				out.released = [...hostages];
-				delete out.stoppedAt;
-				opts.log?.(`relations: ${n} series AniList answers 5xx for alone wait the day`);
+			const released: number[] = [];
+			let left = [...hostages];
+			// Each refusal stamps the series it stopped on, which then waits its
+			// day and is not due: the next ask goes on past it.
+			while (left.length) {
+				stop = [];
+				try {
+					const again = await pass({ only: left });
+					out.refreshed += again.refreshed;
+					out.failed += again.failed;
+					break;
+				} catch (e) {
+					if (!(e instanceof AnilistDown)) throw e;
+					const refused = stop.filter((id) => left.includes(id));
+					if (!refused.length) break;
+					out.failed += stampFailed(refused, now);
+					released.push(...refused);
+					left = left.filter((id) => !refused.includes(id));
+				}
+			}
+			delete out.stoppedAt;
+			if (released.length) {
+				out.released = released;
+				opts.log?.(
+					`relations: ${released.length} series AniList answers 5xx for alone wait the day`
+				);
 			}
 		}
 	} catch (e) {
