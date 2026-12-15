@@ -103,6 +103,7 @@ async function loadAt(location: string, reveal = false) {
 	const url = new URL(location, 'http://localhost');
 	return (await extensionsPage.load({
 		url,
+		request: new Request('http://localhost/browse/extensions'),
 		cookies: {
 			get: (n: string) => (reveal && n === 'tsundoku_reveal' ? revealValue(undefined) : undefined)
 		}

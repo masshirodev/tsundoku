@@ -47,6 +47,8 @@ import {
 import { isNovelRepoAddress, NovelRepoError } from '$lib/library/lnreader-index';
 import { holdPost } from '../test-hold.server';
 import { getDb } from '$lib/server/db';
+import { seedBrowseLanguages } from '$lib/server/settings';
+import { chosenLocale, LANG_COOKIE } from '$lib/i18n/locale';
 import {
 	SOURCE_FLAGS,
 	isSourceFlag,
@@ -267,8 +269,16 @@ function nothingMayGo(stayedNames: string[]): string {
 	return `NOTHING TICKED MAY GO · ${shown.join(', ')} ${one ? 'IS' : 'ARE'} OBSOLETE AND STAY${one ? 'S' : ''}`;
 }
 
-export const load: PageServerLoad = async ({ url, cookies }) => {
+export const load: PageServerLoad = async ({ url, cookies, request }) => {
 	guard();
+	// The install's first visit to BROWSE or EXTENSIONS writes its languages,
+	// from this device's (doc/BROWSE.md, "Which sources"), as BROWSE's own load
+	// does: GET STARTED's repository step lands here first, and AVAILABLE is
+	// filtered by them (`browseLanguages`, here and in `availableView`).
+	seedBrowseLanguages(
+		chosenLocale(cookies.get(LANG_COOKIE)),
+		request.headers.get('accept-language')
+	);
 	const reveal = isRevealed(cookies);
 	const asked = url.searchParams.get('tab');
 	const tab: Tab = asked === 'available' || asked === 'repos' ? asked : 'installed';

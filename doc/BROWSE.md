@@ -62,8 +62,10 @@ installed source missing from BROWSE reads as broken. Where an extension has
 more than one source listed, each says its language: "MangaDex · EN".
 
 **The first languages** are the device's plus `en`, written once on the
-install's first BROWSE visit if the setting was never chosen
-(`seedBrowseLanguages`, `src/lib/server/settings.ts`). The device's language
+install's first visit to BROWSE or EXTENSIONS (GET STARTED's repository step
+lands on EXTENSIONS) if the setting was never chosen (`seedBrowseLanguages`,
+`src/lib/server/settings.ts`, called by both loads before anything reads the
+languages, so AVAILABLE's first list is filtered by them). The device's language
 is read in [`I18N.md`](I18N.md)'s order: its APP LANGUAGE, else the best tag of
 its browser's `Accept-Language`. The tag is lowercased and, when it has a
 region, brings its primary language too, since one source says `pt-BR` and
