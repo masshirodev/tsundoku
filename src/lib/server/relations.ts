@@ -520,21 +520,20 @@ async function refreshComics(
 				.prepare(`SELECT anilist_id AS anilist FROM series_links WHERE series_id = ?`)
 				.get(r.id) as { anilist: number | null } | undefined;
 			if (!m || now?.anilist !== r.anilist) {
-				// Dead, and no graph for this link to keep: recorded, so it waits
-				// the seven days. A graph this link already has is kept, stamped.
-				if (
-					answered &&
-					!m &&
-					now?.anilist === r.anilist &&
-					!cached(r.id, db)?.nodes[String(r.anilist)]?.edges
-				)
+				// Dead (AniList answered, with nothing): recorded, so it waits the
+				// seven days. A graph the series already has is kept, OTHER FORMS
+				// still draws from it, and names the link as answered by nothing;
+				// a later living answer writes the graph again without it.
+				if (answered && !m && now?.anilist === r.anilist) {
+					const kept = cached(r.id, db) ?? { nodes: {} };
+					const unanswered = [...new Set([...(kept.unanswered ?? []), r.anilist])];
 					store.run(
 						r.id,
-						JSON.stringify({ nodes: {}, unanswered: [r.anilist] } satisfies RelGraph),
+						JSON.stringify({ ...kept, unanswered } satisfies RelGraph),
 						opts.now,
 						opts.now
 					);
-				else stamp.run(opts.now, r.id);
+				} else stamp.run(opts.now, r.id);
 				continue;
 			}
 			const edges = (m.relations?.edges ?? []).filter((e) => e?.node?.id);

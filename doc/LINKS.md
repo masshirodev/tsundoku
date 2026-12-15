@@ -485,15 +485,17 @@ every entry again and rewrites the record, so a season answering again is
 read then, and not before). A link whose stored format is another kind's is
 never asked at all. The comics' request of ten is re-asked one at a time the
 same way, so one dead link doesn't cost the other nine theirs. A comic whose
-entry AniList answered nothing for, and whose row holds no graph for that
-link, is recorded as `{ "nodes": {}, "unanswered": [<its id>] }` with
-`fetched_at`, so it waits the seven days as an anime's dead middle season
-does, and draws no OTHER FORMS meanwhile; a relink is another id, which the
-record does not name, so it is asked at the next pass. A request that threw
+entry AniList answered nothing for is recorded: its link's id goes into
+`unanswered`, with `fetched_at`, so it waits the seven days as an anime's dead
+middle season does, and a relink is another id, which the record does not
+name, so it is asked at the next pass. A row that holds no graph becomes
+`{ "nodes": {}, "unanswered": [<its id>] }` and draws no OTHER FORMS
+meanwhile; a graph the row already holds, from while the entry lived, is
+kept as it is, so OTHER FORMS still draws from it, and `fresh` takes a graph
+whose `unanswered` names the link whatever edges it has. A later living
+answer writes the graph again, without the record. A request that threw
 (AniList down for a minute, a 400) records nothing and only moves `tried_at`,
-so no comic waits a week on an outage. A comic whose old graph for its link
-is still there keeps that graph and stays due, as an anime's dead `first`
-does, which is still asked on every pass.
+so no comic waits a week on an outage.
 
 **The table** is `series_relations` (migration 73), one row a series, gone
 with the series (`ON DELETE CASCADE`):
@@ -506,8 +508,9 @@ with the series (`ON DELETE CASCADE`):
 | `tried_at`   | When the pass last asked, which a failed ask moves without touching `graph`.                                                                                   |
 
 `RelGraph` is `{ nodes: { "<anilist id>": RelNode }, unanswered?: number[] }`
-(`unanswered` above, absent when empty; a dead comic's row is `nodes` empty
-and its own id in `unanswered`), and a `RelNode` is
+(`unanswered` above, absent when empty; a dead comic's row is its own id in
+`unanswered`, with `nodes` empty unless it kept a graph from before), and a
+`RelNode` is
 what an edge's `node` answers: `id`, `type` (`ANIME`), `format`, `status`,
 `episodes`, `year` (`startDate.year`), `title { english romaji native }`, and
 `edges: [{ type, id }]`, AniList's `relationType` and the other entry's id,

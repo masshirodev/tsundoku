@@ -833,6 +833,36 @@ describe('one comic AniList answers nothing for', () => {
 		expect(asked).toEqual([920_105]);
 	});
 
+	it('keeps an old graph when its entry dies, waits the seven days, and still draws its forms', async () => {
+		const stored = (id: number) =>
+			db.prepare(`SELECT graph FROM series_relations WHERE series_id = ?`).get(id) as
+				{ graph: string | null } | undefined;
+		fresh();
+		alive(920_121);
+		const was = comic('Comic Died Later', 'manga', 920_121, 'MANGA');
+		const then = NOW - rel.RELATIONS_STALE_MS - 86_400_000;
+		// A graph from eight days ago, while the entry lived.
+		await rel.refreshRelations(ask, { now: then, limit: 50 });
+		expect(rel.otherFormsOf(was, false)?.map((f) => f.anilistId)).toEqual([920_122]);
+		// The entry is gone now: asked once, answered by nothing.
+		WORLD.delete(920_121);
+		heard();
+		expect(await pass()).toMatchObject({ refreshed: 0, failed: 1 });
+		expect(asked.filter((id) => id === 920_121).length).toBeGreaterThan(0);
+		const graph = JSON.parse(stored(was)!.graph!);
+		expect(graph.unanswered).toEqual([920_121]);
+		expect(graph.nodes['920121']?.edges).toEqual([{ type: 'ADAPTATION', id: 920_122 }]);
+		// Not asked again at the same moment, and its OTHER FORMS stays what it was.
+		heard();
+		await pass();
+		expect(asks).toEqual([]);
+		expect(rel.otherFormsOf(was, false)?.map((f) => f.anilistId)).toEqual([920_122]);
+		// A later living answer writes the graph again, without the record.
+		alive(920_121);
+		await rel.refreshRelations(ask, { now: NOW + rel.RELATIONS_STALE_MS, limit: 50 });
+		expect(JSON.parse(stored(was)!.graph!).unanswered).toBeUndefined();
+	});
+
 	it('records nothing when the ask throws: the dead comics stay due at the next pass', async () => {
 		fresh();
 		comic('Comic Gone Three', 'manga', 920_111, 'MANGA');
