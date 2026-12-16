@@ -128,11 +128,13 @@
 
 <style>
 	/* Transcribed from the design: its literals; colours are tokens. */
+	/* On a failed save's stack, not under it (doc/WAITING.md, "The stack
+	   covers nothing"); the screens that mount the bar keep its room. */
 	.bulk {
 		position: fixed;
 		left: var(--sheet-left, 0);
 		right: 0;
-		bottom: 0;
+		bottom: var(--save-band-h, 0px);
 		z-index: 10;
 		display: flex;
 		flex-direction: column;

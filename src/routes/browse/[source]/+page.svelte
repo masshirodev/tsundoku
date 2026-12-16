@@ -1035,9 +1035,10 @@
 	.settings .short {
 		display: none;
 	}
-	/* Selecting: the bulk bar is pinned under the grid, so the grid ends above it. */
+	/* Selecting: the bulk bar is pinned under the grid, on a failed save's stack
+	   while one is up (doc/WAITING.md), so the grid ends above both. */
 	.screen.selecting {
-		padding-bottom: 120px;
+		padding-bottom: calc(120px + var(--save-band-h, 0px));
 	}
 	/* The source's name at the head of the tabs while selecting: drawn as the
 	   design draws a tab, its own weight and ink. */
