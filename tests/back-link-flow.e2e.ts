@@ -156,6 +156,8 @@ test('the ← on a series still loading stays on the screen being left, which is
 		await page.locator('.grid .tile').first().click();
 		const outline = page.locator('.series[aria-busy="true"]');
 		await expect(outline).toBeVisible();
+		// It lands on the library, and says so.
+		await expect(outline.locator('a.cell.back .back-label')).toHaveText('LIBRARY');
 		await outline.locator('a.cell.back').click();
 		await expect(outline).toBeHidden();
 		expect(new URL(page.url()).pathname).toBe('/');
@@ -172,6 +174,56 @@ test('the ← on a series still loading stays on the screen being left, which is
 	expect(await indexOf(page)).toBe(library);
 	await expect(page.locator('.series')).toHaveCount(0);
 	await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test.describe('after a search took go=1 off its address', () => {
+	// The series is opened once first, for its address; its data is then the
+	// service worker's to answer, where `page.route` cannot hold it.
+	test.use({ serviceWorkers: 'block' });
+
+	test('the ← on a series still loading stays on the search, and says BACK', async ({ page }) => {
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		await page.locator('.grid .tile').first().click();
+		await page.waitForURL(/\/series\/\d+/);
+		const href = new URL(page.url()).pathname;
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		// A search reached by the app's router, with a go it takes off its own
+		// address (replaceState): the window then says /search?q=…, while the
+		// page still draws …&go=1.
+		await follow(page, '/search?q=a&go=1');
+		await expect.poll(() => new URL(page.url()).search).toBe('?q=a');
+		await page.waitForLoadState('networkidle');
+		const search = await indexOf(page);
+		let release: () => void = () => {};
+		const held = new Promise<void>((r) => (release = r));
+		let delivered = false;
+		await page.route('**/series/*/__data.json**', async (route) => {
+			await held;
+			await route.continue().catch(() => undefined);
+			delivered = true;
+		});
+		try {
+			await follow(page, href);
+			const outline = page.locator('.series[aria-busy="true"]');
+			await expect(outline).toBeVisible();
+			await expect(outline.locator('a.cell.back .back-label')).toHaveText('BACK');
+			await outline.locator('a.cell.back').click();
+			await expect(outline).toBeHidden();
+			await expect.poll(() => new URL(page.url()).pathname).toBe('/search');
+			expect(new URL(page.url()).searchParams.get('go')).toBeNull();
+			expect(await indexOf(page)).toBe(search);
+		} finally {
+			release();
+		}
+		await expect.poll(() => delivered).toBe(true);
+		await page.waitForTimeout(500);
+		expect(new URL(page.url()).pathname).toBe('/search');
+		expect(await indexOf(page)).toBe(search);
+		await expect(page.locator('.series')).toHaveCount(0);
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+	});
 });
 
 test.describe('on a back or forward trip into a series', () => {
@@ -206,6 +258,8 @@ test.describe('on a back or forward trip into a series', () => {
 			const outline = page.locator('.series[aria-busy="true"]');
 			await expect(outline).toBeVisible();
 			expect(await indexOf(page)).toBe(series);
+			// The step lands on the library, behind the series' entry: it says so.
+			await expect(outline.locator('a.cell.back .back-label')).toHaveText('LIBRARY');
 			await outline.locator('a.cell.back').click();
 			await expect(outline).toBeHidden();
 			await expect.poll(() => new URL(page.url()).pathname).toBe('/');
