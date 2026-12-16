@@ -1025,6 +1025,18 @@ mid-step in a case that passes alone. So:
   as seeded at its start, with the queue held off the worker by the queue's own
   backoff (`next_at`). A seeded state a background worker changes is held, or
   waited for, never assumed.
+- **A source's answer to the same words is kept for ten minutes**
+  (`src/lib/server/search-kept.ts`), and the listings share it: only TRY AGAIN
+  asks afresh. A case that needs a source asked, or failing, searches words of
+  its own, or it is drawn the answer an earlier case was given.
+  `downloads-flow`'s "TRY ALL AGAIN and TRY AGAIN ask only the source that did
+  not answer…" passed alone and never saw its DID NOT ANSWER after the file's
+  earlier `linden` searches; `browse-move`'s TRY AGAIN cases do the same.
+- **A class is the whole page's, not one component's.** A bare
+  `page.locator('.group')` on `/downloads` counted the sidebar foot's two
+  `group` rows beside the queue's series on a tablet (3 for 1, 4 for 2, since
+  the foot took that class). Count a list's items inside the list
+  (`.groups > .group`).
 - **A number read before an action is the shared database's of that moment.**
   `filters-flow` reads ALL's total and the filtered tab's `N OF M` from one
   render, since other flows hide and delete series in between. M is only
