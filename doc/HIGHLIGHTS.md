@@ -188,7 +188,11 @@ any screen: when the app is next opened, when the connection comes back, every
 15 seconds while anything waits, and on return to the app, and appears in
 `/highlights` as soon as it is sent: an open `/highlights` reads its list
 again when a send lands, from this tab or another (`onQueueChange`, through
-`refreshUnlessLeaving`, so not while a navigation is leaving it). Two presses are one, and a
+`refreshInBackground`: never while a navigation is on its way, since a
+refresh would take it over and drop it, and this screen navigates within
+itself, its chips, OPEN, ✕ and the search; that navigation reads the list
+itself, and one answered before the row was made shows it at the next send
+or load). Two presses are one, and a
 resend (a tab that died between the POST and the removal, the same page kept on
 a second device) is the same one highlight, by the one-per-page rule below. A
 page refused on arrival (its entry gone, its series hidden since, a source that
@@ -955,7 +959,9 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
 - `tests/tv-highlights-novel.e2e.ts`: a TV shows and makes none.
 - `tests/highlights-queue.spec.ts` and `tests/highlights-queue-flow.e2e.ts`:
   the offline queue's rules, and a page kept offline end to end, from the
-  cell and from the page menu's row.
+  cell and from the page menu's row; an open `/highlights` shows a page
+  another tab sent with no reload, and a chip tapped while a send lands
+  still lands.
 - `tests/highlights-preview.spec.ts`: the e2e files' preview refuses a port
   someone else serves.
 - `tests/backup-db.spec.ts`: the copies' mirror.

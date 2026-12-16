@@ -39,7 +39,7 @@
 	import SaveClipSheet from './SaveClipSheet.svelte';
 	import { onMount } from 'svelte';
 	import { onQueueChange } from '$lib/cache/pending-highlights';
-	import { refreshUnlessLeaving } from '$lib/refresh';
+	import { refreshInBackground } from '$lib/refresh';
 
 	/**
 	 * HIGHLIGHTS (doc/HIGHLIGHTS.md). A list on the left, by day; the open
@@ -194,11 +194,15 @@
 	);
 	// A highlight kept offline goes from any screen, this one included, and from
 	// any tab of the app: one the workstation takes while this list is open is
-	// in it only once the list is read again. Not while leaving: a refresh would
-	// take over the navigation off this screen.
+	// in it only once the list is read again. In the background: a refresh
+	// takes over any navigation on its way and drops it, and this screen
+	// navigates within itself (its chips, OPEN, ✕, the search), so a send
+	// landing then would make that tap do nothing. The navigation reads the
+	// list itself; one the workstation answered before the row was made misses
+	// it until the next send or load (`refreshInBackground`, `$lib/refresh`).
 	onMount(() =>
 		onQueueChange(({ sent }) => {
-			if (sent.length) void refreshUnlessLeaving();
+			if (sent.length) void refreshInBackground();
 		})
 	);
 

@@ -680,6 +680,59 @@ test('/highlights open in another tab: a page kept offline appears there when it
 	}
 });
 
+test('/highlights open in another tab: a send while a chip is on its way does not drop the tap', async ({
+	page,
+	context
+}) => {
+	// A chapter of its own, by position: the other cases' first one is left alone.
+	const entry = entryAt('Chainsaw Man', 9);
+	expect(keptPages(entry)).toEqual([]);
+	const reader = await context.newPage();
+	// One page kept online first, so the list has rows and its chips are drawn.
+	await readAt(reader, entry, 2);
+	await cell(reader).click();
+	await expect(cell(reader)).toHaveText('✓ HIGHLIGHTED');
+	await page.goto('/highlights');
+	// Hydrated, and so listening, before anything is pressed.
+	await page.waitForLoadState('networkidle');
+	const chip = page.locator('nav[aria-label="Filters"] a.chip', { hasText: /^PAGES/ });
+	await expect(chip).not.toHaveClass(/\bon\b/);
+	let release = () => {};
+	const held = new Promise<void>((ok) => (release = ok));
+	let asked = 0;
+	try {
+		await readAt(reader, entry, 17);
+		await keepOffline(reader, context);
+		// The screen's own reads wait until the send has landed.
+		await page.route('**/highlights/__data.json*', async (r) => {
+			asked++;
+			await held;
+			await r.continue();
+		});
+		// A tap on the screen's own route: its navigation is on its way.
+		await chip.click();
+		await expect.poll(() => asked).toBeGreaterThan(0);
+		await context.setOffline(false);
+		await expect.poll(() => keptPages(entry), { timeout: 20_000 }).toContain(16);
+		release();
+		// The tap lands: the address and the chip are the chip's.
+		await expect(page).toHaveURL(/[?&]kind=page(&|$)/);
+		await expect(chip).toHaveClass(/\bon\b/);
+		const [{ id }] = sql<{ id: number }>(
+			`SELECT id FROM highlights WHERE entry_id = ? AND page = 16 AND deleted_at IS NULL`,
+			entry
+		);
+		// And the list it lands on was read after the send.
+		await expect(page.locator(`[data-highlight="${id}"]`)).toBeVisible({ timeout: 10_000 });
+	} finally {
+		release();
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		await context.setOffline(false);
+		await reader.close();
+		await forget(page, [entry]);
+	}
+});
+
 test('a connection back that still cannot reach it: the item goes when it can', async ({
 	page,
 	context
