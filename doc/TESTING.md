@@ -1178,7 +1178,11 @@ wraps the webServer command and keeps apart the two things that collide in
   written whole to a draft of the creator's own
   (`.build-lock.create.<pid>`) and hard-linked into place: the link fails
   when the lock exists, as a `wx` create does, and the lock is never seen
-  empty or half-written. A second invocation waits for it.
+  empty or half-written. A second invocation waits for it. On a disk without
+  hard links (exFAT, FAT32, some FUSE or network mounts) the link answers
+  EPERM, ENOTSUP or EXDEV, and the lock is created with `wx` instead: there it
+  is empty for a moment between the open and the write, which brings back the
+  takeover race described below, on that disk only.
 - **A build under a running preview.** `vite build` empties
   `.svelte-kit/output` first, and a preview serves out of it for as long as its
   run lasts, after the lock is released. So each invocation that serves

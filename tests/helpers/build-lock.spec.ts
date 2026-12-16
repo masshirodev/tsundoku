@@ -157,6 +157,40 @@ describe('build-lock', { timeout: 15_000 }, () => {
 		expect(existsSync(join(dir, `.svelte-kit/.build-users/${a.child.pid}`))).toBe(false);
 	});
 
+	it('on a disk without hard links (link answers ENOTSUP) it still takes the lock, and two runs build once', async () => {
+		// The disk is played by a preload that makes `linkSync` answer as exFAT
+		// does, and notes each ask, so the case knows the link was refused. It
+		// lives outside the tree, whose files are fingerprinted.
+		const aside = mkdtempSync(join(tmpdir(), 'build-lock-nolinks-'));
+		try {
+			const asked = join(aside, 'asked');
+			const preload = join(aside, 'no-links.mjs');
+			writeFileSync(
+				preload,
+				`import fs, { appendFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+fs.linkSync = () => {
+	appendFileSync(${JSON.stringify(asked)}, 'link\\n');
+	throw Object.assign(new Error('ENOTSUP: operation not supported, link'), { code: 'ENOTSUP' });
+};
+syncBuiltinESMExports();
+`
+			);
+			const env = { NODE_OPTIONS: `--import ${preload}` };
+			const a = lock('a', { build: 'sleep 1', env });
+			await until(() => a.log().includes('building'));
+			const b = lock('b', { env });
+			await until(serving(a), 8_000);
+			await until(serving(b), 8_000);
+			expect(lines('builds')).toEqual(['a']);
+			expect(b.log()).toMatch(/waiting: \.svelte-kit\/\.build-lock is held by pid \d+/);
+			expect(existsSync(join(dir, '.svelte-kit/.build-lock'))).toBe(false);
+			expect(readFileSync(asked, 'utf8').trim().split('\n').length).toBeGreaterThanOrEqual(2);
+		} finally {
+			rmSync(aside, { recursive: true, force: true });
+		}
+	});
+
 	it('a second run started during the build waits, then serves that build', async () => {
 		const a = lock('a', { build: 'sleep 1.5' });
 		await until(() => a.log().includes('building'));
