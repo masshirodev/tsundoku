@@ -1136,7 +1136,16 @@ export function saveFocus(url: URL | null): void {
 	const active = document.activeElement;
 	const host = active instanceof Element ? active.closest<HTMLElement>('[data-focus-id]') : null;
 	const id = host?.dataset.focusId;
-	if (!id || !isVisible(host)) return;
+	if (!id || !isVisible(host)) {
+		// Left by a key from something with no id (a tab, FILTER, the body):
+		// forget an older visit's id too, or the back puts focus on a tile the
+		// reader left long before, not on what they left from now.
+		if (key in map) {
+			delete map[key];
+			store(map);
+		}
+		return;
+	}
 	map[key] = id;
 	store(map);
 }

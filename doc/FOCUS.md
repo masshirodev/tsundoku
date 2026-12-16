@@ -606,7 +606,10 @@ running would be pulled back).
 leaving was a key (a remote, a desktop keyboard). A tablet's tap also focuses
 the tile it pressed, and putting that back on a swipe back would scroll the page
 against [`NAVIGATION.md`](NAVIGATION.md)'s own restore; leaving by touch forgets
-any older id for that URL instead.
+any older id for that URL instead. Leaving by a key from something with no
+`data-focus-id` (a link with none, a hidden copy, the body) forgets it too:
+the back would otherwise put focus on what an earlier visit left from, not on
+what the reader left from now (the catalog's tile, after its FILTER panel).
 
 The ids the app sets:
 
@@ -614,7 +617,7 @@ The ids the app sets:
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Library | `series-<id>` (the tile), `work-<id>` (a Work's tile), `continue-<id>` and `cont-<id>` (the resume cell and its link), `shelf-<key>`, `kind-<kind>` and `kind-shelf` (the KIND band), `library-more`, `library-server` (the TV app's server cell) |
 | Series  | `series-back`, `series-continue` (the bar's ▶ and the panel's), `entry-<id>`, `book-<id>`                                                                                                                                                         |
-| BROWSE  | `result-<mangaId>` (a catalog tile: back from its preview puts the mark on it again)                                                                                                                                                              |
+| BROWSE  | `result-<mangaId>` (a catalog tile: back from its preview puts the mark on it again), `catalog-popular`, `catalog-latest`, `catalog-filter` (BACK from FILTER's panel)                                                                            |
 | Sheets  | none: the opener is remembered in memory, not by id                                                                                                                                                                                               |
 
 ## Screen by screen
@@ -774,7 +777,11 @@ Measured by walking every screen with the keyboard alone, at the desktop's
 - `tests/tv-browse-focus.e2e.ts`: the mark on BROWSE's tiles: POPULAR,
   LATEST, a search, back from a preview and under FILTER's scrim, each
   reading the cover's computed ring and hitting all four sides and corners
-  of it.
+  of it. BACK from FILTER's panel after a preview's way back: FILTER
+  takes the pad, and the earlier tile never does, sampled for 20 frames.
+- `tests/tv-library-top.e2e.ts` also has the forgetting: left by a key from
+  SERIES TO LINK's REVIEW →, which has no id, BACK brings back no CONTINUE
+  card an earlier visit left from, for 30 frames.
 - `tests/tv-library-top.e2e.ts`: the pinned rows never covering the first
   row's focus ring (`reveal()`'s bar step), and one BACK from deep in the
   grid landing on the first CONTINUE card at the top and staying there, every

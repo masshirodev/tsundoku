@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { E2E_TOKEN } from '../playwright.config';
 import { expect, test } from './fixtures';
-import { freePort } from './helpers/tag-world';
+import { freePort, SCHEMA } from './helpers/tag-world';
 
 /**
  * The focus mark on BROWSE's catalog tiles with the remote (doc/BROWSE.md,
@@ -24,6 +24,8 @@ import { freePort } from './helpers/tag-world';
  */
 
 const SOURCE = { id: '500', name: 'Mark Source' };
+/** A second source with filters, so its catalog draws FILTER beside the tabs. */
+const FILTERED = { id: '501', name: 'Filter Source' };
 
 type World = { base: string; stop: () => Promise<void> };
 let world: World;
@@ -36,13 +38,21 @@ function seed(dbPath: string): void {
 	});
 	const db = new Database(dbPath);
 	try {
-		db.prepare(
+		// Each source its own extension: two in one would carry their language in their names.
+		const extension = db.prepare(
 			`INSERT INTO engine_extensions (pkg, name, kind, version_code, version_name, lib, handle, installed_at, updated_at, failed)
-			VALUES ('e2e.mark', ?, 'manga', 1, '1', '1', ?, 0, 0, '')`
-		).run(SOURCE.name, 'e2e.mark'.padEnd(64, '0'));
-		db.prepare(
-			`INSERT INTO engine_sources (id, pkg, name, lang, base_url) VALUES (?, 'e2e.mark', ?, 'en', 'https://mark.example')`
-		).run(SOURCE.id, SOURCE.name);
+			VALUES (?, ?, 'manga', 1, '1', '1', ?, 0, 0, '')`
+		);
+		const source = db.prepare(
+			`INSERT INTO engine_sources (id, pkg, name, lang, base_url) VALUES (?, ?, ?, 'en', 'https://mark.example')`
+		);
+		for (const [pkg, s] of [
+			['e2e.mark', SOURCE],
+			['e2e.filter', FILTERED]
+		] as const) {
+			extension.run(pkg, s.name, pkg.padEnd(64, '0'));
+			source.run(s.id, pkg, s.name);
+		}
 	} finally {
 		db.close();
 	}
@@ -75,6 +85,7 @@ function startEngine(port: number): Promise<Server> {
 		req.on('end', () => {
 			const b = JSON.parse(raw || '{}') as {
 				method: string;
+				sourceId?: string;
 				page?: number;
 				mangaData?: { url: string };
 			};
@@ -83,7 +94,7 @@ function startEngine(port: number): Promise<Server> {
 				asks.push(`${b.method}:${b.page ?? 1}`);
 			switch (b.method) {
 				case 'filterSchemaManga':
-					return json([]);
+					return json(b.sourceId === FILTERED.id ? SCHEMA : []);
 				case 'supportLatestManga':
 					return json(true);
 				case 'getPopularManga':
@@ -352,6 +363,51 @@ test('BACK from a preview, deep in the list: the same tile, and the same scroll'
 		.poll(() => page.evaluate(() => Math.round(scrollY)), { timeout: 10_000 })
 		.toBeGreaterThanOrEqual(y - 2);
 	expect(asks, 'the source was asked nothing it had drawn again').toEqual([]);
+});
+
+test('BACK from FILTER’s panel lands on FILTER, not on a tile an earlier preview was left from', async ({
+	page
+}) => {
+	const goBack = () =>
+		page.evaluate(() =>
+			window.dispatchEvent(new KeyboardEvent('keydown', { key: 'GoBack', bubbles: true }))
+		);
+	const onFilter = () => page.evaluate(() => !!document.activeElement?.matches('a.filter'));
+	await page.goto(`${world.base}/browse/${FILTERED.id}`);
+	await expect(page.locator('a.filter')).toBeVisible();
+	// A tile, its preview, and BACK: the catalog's URL now remembers that tile.
+	await padToInnerTile(page);
+	const left = await focusedTitle(page);
+	await page.keyboard.press('Enter');
+	await page.waitForURL(/\/downloads\/source\//);
+	await expect(page.getByText('A Preview').first()).toBeVisible();
+	await goBack();
+	await page.waitForURL(/\/browse\//);
+	await expect(page.locator('.grid a.tile:focus .t')).toHaveText(left as string);
+
+	// Up to FILTER, the tabs row's last cell, and OK: its panel is a URL of its own.
+	for (let i = 0; i < 8 && !(await onFilter()); i++) {
+		await page.keyboard.press((await focusedTile(page)) ? 'ArrowUp' : 'ArrowRight');
+	}
+	expect(await onFilter(), 'the pad is on FILTER').toBe(true);
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/[?&]panel=1/);
+	await expect(page.locator('.grid.dim')).toBeVisible();
+
+	// BACK is a step back onto the list's own URL: the pad stays where it was left from.
+	await goBack();
+	await expect(page).not.toHaveURL(/[?&]panel=1/);
+	await expect(page.locator('.grid.dim')).toHaveCount(0);
+	await expect.poll(onFilter, 'FILTER, the one it was left from, takes the pad back').toBe(true);
+	// And keeps it past the restore's frames: the tile never takes it.
+	for (let i = 0; i < 20; i++) {
+		const at = await page.evaluate(() =>
+			(document.activeElement?.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 30)
+		);
+		expect(await onFilter(), `on FILTER at frame ${i}, not ${at}`).toBe(true);
+		await page.evaluate(() => new Promise(requestAnimationFrame));
+	}
+	expect(await focusedTile(page), 'no tile holds it').toBe(false);
 });
 
 test('ADD from a preview: BACK is one press, onto the catalog at its place', async ({ page }) => {

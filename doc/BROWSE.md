@@ -527,7 +527,11 @@ name stays for a step that lands on that screen, and for the address.
 The way back from a preview is a popstate, so the **place** comes back from the
 catalog's snapshot (above) and the tile's focus from the root layout's
 `restoreFocus`, which reads the `data-focus-id` `saveFocus` noted for that URL;
-a list left by touch or mouse saved none. The record the catalog once kept for
+a list left by touch or mouse saved none, and one left by a key from something
+with no id forgot what an earlier visit noted. The tabs and FILTER carry ids
+too (`catalog-popular`, `catalog-latest`, `catalog-filter`): FILTER's panel is
+a URL of its own (`panel=1`), and BACK from it puts the pad back on FILTER, not
+on a tile an earlier preview was left from. The record the catalog once kept for
 the preview's plain ← (`tsundoku.browse-left`) is retired: nothing writes or
 reads it. A forward visit starts at the top with no tile held, and a reload
 puts no tile back either (its scroll is the browser's own, SvelteKit restoring

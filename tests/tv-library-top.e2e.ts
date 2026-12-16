@@ -511,6 +511,38 @@ test('a CONTINUE card has two stops: ← from ▶ reaches the band, OK opens it,
 	await expect.poll(() => focused(page)).toMatch(/^Resume /);
 });
 
+test('left by a key from something with no focus id, BACK does not bring back a card an earlier visit left from', async ({
+	page
+}) => {
+	await page.goto('/');
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('ArrowLeft');
+	const band = page.locator('.cont > .row').first().locator('a.band');
+	await expect(band).toBeFocused();
+	// The card, its series and BACK: the library's URL now remembers the card.
+	await page.keyboard.press('Enter');
+	await page.waitForURL((u) => u.pathname.startsWith('/series/'));
+	await page.goBack();
+	await page.waitForURL((u) => u.pathname === '/');
+	await expect(band).toBeFocused();
+	// Then left by OK on SERIES TO LINK's REVIEW →, which has no id to remember.
+	const review = page.getByRole('link', { name: 'Review the series to link' });
+	await review.focus();
+	await page.keyboard.press('Enter');
+	await page.waitForURL((u) => u.pathname === '/links');
+	await page.goBack();
+	await page.waitForURL((u) => u.pathname === '/');
+	await expect(page.locator('.cont > .row').first()).toBeVisible();
+	// Every frame for a while: the restore would take the card within its first frames.
+	for (let i = 0; i < 30; i++) {
+		expect(
+			await page.evaluate(() => !!document.activeElement?.closest('.cont')),
+			`no CONTINUE card took the pad, frame ${i}`
+		).toBe(false);
+		await page.evaluate(() => new Promise(requestAnimationFrame));
+	}
+});
+
 test('▶❚❚ on the band resumes, as it does on ▶', async ({ page }) => {
 	// Incognito, so resuming writes nothing to the shared database.
 	await page
