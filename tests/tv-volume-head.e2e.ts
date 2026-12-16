@@ -1,12 +1,15 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { E2E_TOKEN } from '../playwright.config';
+import { markerPath } from '../src/lib/cache/policy';
+import { samplePage } from '../src/lib/server/pages/sample';
 import { expect, test } from './fixtures';
+import { zip } from './helpers/zip-writer';
 
 /**
  * A volume's head on a TV: it is not a focus stop, and arriving on the row
@@ -106,6 +109,44 @@ test.afterAll(async () => {
 
 const url = (path: string) => `${base}${path}`;
 
+/**
+ * A real EPUB, with or without a cover image: the shape of
+ * volume-covers-db.spec's books, a Cover page, two chapters and, with
+ * `cover`, the image that page shows (and nothing names it in the manifest, so
+ * the Cover page is where it is found).
+ */
+function epub(title: string, cover: boolean): Buffer {
+	const doc = (t: string, body: string) =>
+		`<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>${t}</title></head><body>${body}</body></html>`;
+	const items = [
+		`<item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>`,
+		`<item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>`,
+		cover ? `<item id="plate" href="images/cover.png" media-type="image/png"/>` : '',
+		`<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>`
+	];
+	return zip([
+		{ name: 'mimetype', data: 'application/epub+zip' },
+		{
+			name: 'META-INF/container.xml',
+			data: `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`
+		},
+		{
+			name: 'OEBPS/content.opf',
+			data: `<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">e2e:${title}</dc:identifier><dc:title>${title}</dc:title><dc:language>en</dc:language></metadata><manifest>${items.join('')}</manifest><spine toc="ncx"><itemref idref="cover"/><itemref idref="ch1"/></spine></package>`
+		},
+		{
+			name: 'OEBPS/toc.ncx',
+			data: `<?xml version="1.0" encoding="utf-8"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><navMap><navPoint id="p0" playOrder="1"><navLabel><text>Cover</text></navLabel><content src="cover.xhtml"/></navPoint><navPoint id="p1" playOrder="2"><navLabel><text>Chapter 1</text></navLabel><content src="ch1.xhtml"/></navPoint></navMap></ncx>`
+		},
+		{
+			name: 'OEBPS/cover.xhtml',
+			data: doc('Cover', '<p><img src="images/cover.png" alt="Cover"/></p>')
+		},
+		{ name: 'OEBPS/ch1.xhtml', data: doc('Chapter 1', '<h1>Chapter 1</h1><p>One.</p>') },
+		...(cover ? [{ name: 'OEBPS/images/cover.png', data: samplePage(120, 1) }] : [])
+	]);
+}
+
 async function scrollTop(page: Page): Promise<number> {
 	return page.evaluate(() => {
 		const rows = document.querySelector('ol.rows') as HTMLElement | null;
@@ -135,6 +176,23 @@ async function rowUnderHead(page: Page, nth: number): Promise<string> {
 		return row?.id || (row?.classList.contains('fold') ? 'fold' : '');
 	}, nth);
 }
+
+/**
+ * The row over the [nth] head: the previous volume's last row in the order
+ * drawn (its `li` id, `fold` for a fold), or '' over the first head.
+ */
+async function rowAboveHead(page: Page, nth: number): Promise<string> {
+	return page.evaluate((n) => {
+		const list = document.querySelector('section.list') as HTMLElement;
+		const heads = [...list.querySelectorAll('ol.rows > li.volume')];
+		let row = (heads[n] as HTMLElement).previousElementSibling;
+		while (row && !row.matches('li.entry, li.fold')) row = row.previousElementSibling;
+		return row?.id || (row?.classList.contains('fold') ? 'fold' : '');
+	}, nth);
+}
+
+const onHead = (page: Page) =>
+	page.evaluate(() => document.activeElement?.closest('li.volume') !== null);
 
 /**
  * Put the list where the [nth] head's row sits at the top of the band under
@@ -210,6 +268,24 @@ async function walkUpToHead(page: Page, nth: number, expected: string, name: str
 	await expect
 		.poll(() => scrollTop(page), { message: `${name}: the arriving row moved the list` })
 		.toBeLessThan(before);
+	expect(await onHead(page), `${name}: the head never holds the pad`).toBe(false);
+
+	// A second ↑ goes on past the head, which is no stop, to the row over it:
+	// the previous volume's last row. Over the first head there is none, and ↑
+	// leaves the rows for the list's own head.
+	const above = await rowAboveHead(page, nth);
+	await page.keyboard.press('ArrowUp');
+	if (above)
+		await expect
+			.poll(() => activeRow(page), { message: `${name}: on to the previous volume's last row` })
+			.toBe(above);
+	else
+		await expect
+			.poll(() => page.evaluate(() => !document.activeElement?.closest('ol.rows')), {
+				message: `${name}: out of the rows, over the first head`
+			})
+			.toBe(true);
+	expect(await onHead(page), `${name}: and never on the head`).toBe(false);
 }
 
 test.describe('a volume’s head on a TV', () => {
@@ -259,6 +335,105 @@ test.describe('a volume’s head on a TV', () => {
 		second = chapters(files[1]);
 		expect(first.length, 'V1 has chapters').toBeGreaterThan(2);
 		expect(second.length, 'V2 has chapters').toBeGreaterThan(2);
+	});
+
+	test('the head’s ↓ is drawn offline for a volume cached on the device, and not online', async ({
+		page
+	}) => {
+		const v1 = query<{ id: number }>(
+			`SELECT id FROM entries WHERE series_id = ? AND file = ?`,
+			grouped,
+			files[0]
+		).map((r) => r.id);
+		await page.goto(url(`/series/${grouped}`));
+		await expect(page.locator('ol.rows > li.volume').first()).toBeVisible();
+		// Every entry of V1 cached, as the reader's download leaves them: one marker each.
+		await page.evaluate(
+			async (markers) => {
+				const entries = await caches.open('tsundoku-entries');
+				for (const m of markers) await entries.put(m, new Response('1'));
+			},
+			v1.map((id) => markerPath(grouped, id))
+		);
+		const badge = (n: number) =>
+			page.locator('ol.rows > li.volume').nth(n).getByLabel('Cached on this device');
+		try {
+			await page.context().setOffline(true);
+			await page.evaluate(() => dispatchEvent(new Event('offline')));
+			await expect(badge(0), 'offline, V1 is all on the device').toBeVisible();
+			await expect(badge(1), 'V2 is not').toHaveCount(0);
+			await page.context().setOffline(false);
+			await page.evaluate(() => dispatchEvent(new Event('online')));
+			// The cache is unchanged, and online the badge says nothing.
+			await expect(badge(0), 'online, the same cache draws no ↓').toHaveCount(0);
+		} finally {
+			await page.context().setOffline(false);
+			await page.evaluate(
+				async (markers) => {
+					const entries = await caches.open('tsundoku-entries');
+					for (const m of markers) await entries.delete(m);
+				},
+				v1.map((id) => markerPath(grouped, id))
+			);
+		}
+	});
+
+	test('a really coverless EPUB: the endpoint answers 404, the image hides, and the number shows', async ({
+		page
+	}) => {
+		// The seed's volumes are sample files, which the endpoint never reads; real
+		// EPUBs in a folder of the world's own: V1 with no image at all, V2 with one.
+		const was = query<{ path: string }>(`SELECT path FROM series WHERE id = ?`, grouped)[0];
+		const folder = join(work, 'real-volumes');
+		for (const [file, cover] of [
+			[files[0], false],
+			[files[1], true]
+		] as const) {
+			mkdirSync(dirname(join(folder, file)), { recursive: true });
+			writeFileSync(join(folder, file), epub(cover ? 'With Image' : 'No Image', cover));
+		}
+		run(`UPDATE series SET path = ? WHERE id = ?`, folder, grouped);
+		try {
+			const covers: number[] = [];
+			page.on('response', (r) => {
+				if (r.url().includes('/series/volume-cover/')) covers.push(r.status());
+			});
+			await page.goto(url(`/series/${grouped}`));
+			const head = (n: number) => page.locator('ol.rows > li.volume').nth(n);
+			await expect(head(0).locator('.vnum')).toBeVisible();
+			await expect
+				.poll(
+					() =>
+						head(0)
+							.locator('img')
+							.evaluate((img: HTMLImageElement) => img.hidden),
+					{
+						message: 'the 404 hid V1’s image'
+					}
+				)
+				.toBe(true);
+			// The number on the stripes is what is drawn there now.
+			const drawn = await head(0)
+				.locator('.vnum')
+				.evaluate((el) => {
+					const r = el.getBoundingClientRect();
+					const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+					return !!hit && el.contains(hit);
+				});
+			expect(drawn, 'V1’s number is drawn').toBe(true);
+			// V2's real cover answers, so the 404 is V1's file and not the world's.
+			await head(1).scrollIntoViewIfNeeded();
+			await expect
+				.poll(() =>
+					head(1)
+						.locator('img')
+						.evaluate((img: HTMLImageElement) => !img.hidden && img.naturalWidth > 0)
+				)
+				.toBe(true);
+			expect(covers, 'one 404 and one answer').toEqual(expect.arrayContaining([404, 200]));
+		} finally {
+			run(`UPDATE series SET path = ? WHERE id = ?`, was.path, grouped);
+		}
 	});
 
 	test('is not a stop: ↓ goes from V1’s last chapter to V2’s first', async ({ page }) => {
