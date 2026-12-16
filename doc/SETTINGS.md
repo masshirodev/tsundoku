@@ -168,7 +168,9 @@ NEXT ROW`: a series keeps a track, never a look.
   bring the readers' OFF back, and an ON written out still counts as unchanged.
   A device an older build already carried nothing for (its
   `tsundoku:anime:cursor.carried` flag set, this key absent) opens ON, as it
-  did.
+  did. The flag is not a setting, so this page cannot see it: on such a
+  device whose readers' key holds OFF, this row reads OFF until the player's
+  first open there writes ON.
 
 ## 04 — Downloading
 
