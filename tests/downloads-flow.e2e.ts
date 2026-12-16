@@ -4,6 +4,7 @@ import { createServer, type Server } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
 import { revealOn } from './helpers/reveal';
@@ -113,6 +114,13 @@ function startFake(): Promise<void> {
 	});
 	return new Promise((r) => fake!.listen(FAKE, '127.0.0.1', () => r()));
 }
+
+/**
+ * The queue's series groups. Only inside the queue's list: the sidebar's foot
+ * marks two of its rows `group` too (RESCAN and HELP open their groups with a
+ * rule), so a bare `.group` counted them beside the queue's on a tablet.
+ */
+const queueGroups = (page: Page) => page.locator('.groups > .group');
 
 // ---- the library ------------------------------------------------------------------------
 
@@ -390,7 +398,7 @@ test('the queue: failures first, series in order, RETRY and TO THE TOP (state 8)
 	await expect(page.locator('.fail .f-t')).toHaveText('Lindenborough Heir · Chapter 14');
 	await expect(page.locator('.fail .f-m')).toHaveText('FAILED · 3 TRIES');
 	// The hidden series' chapter is neither counted nor named with reveal off.
-	await expect(page.locator('.group')).toHaveCount(1);
+	await expect(queueGroups(page)).toHaveCount(1);
 	await expect(page.getByText('Hidden One')).toHaveCount(0);
 
 	await page.locator('.fail').getByRole('button', { name: 'RETRY' }).click();
