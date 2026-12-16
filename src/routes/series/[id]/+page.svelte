@@ -1448,12 +1448,14 @@
 		{/if}
 		<div class="list-col" data-focus-section={twoColumns ? 'list' : undefined}>
 			{#if data.book}
+				<!-- READ ONLINE: the book's own answer (`readsOnline`), and the engine
+				     answering, as the panel and the list ask. -->
 				<PageGrid
 					{series}
 					book={data.book}
 					cover={data.cover}
 					downloads={canDownload ? dlStates : null}
-					readOnline={data.readOnline && offline.online}
+					readOnline={data.readOnline && data.downloads.kind !== 'down' && offline.online}
 				/>
 			{:else if books}
 				<BookGrid

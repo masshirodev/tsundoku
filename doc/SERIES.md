@@ -1184,6 +1184,17 @@ hands it to this screen (`ondone`) for the band and its UNDO. A refused UNDO
   CONTINUE, `▶ CH. N`, a chapter row, a doujin page and a book's ▶ open the
   image reader ([`READER.md`](READER.md)), and a novel's the text reader
   ([`TEXT-READER.md`](TEXT-READER.md)).
+- **While the engine is not answering, nothing offers READ ONLINE**: not the
+  panel, not the list's rows, and not one book's own page (`?book=`, a group
+  of books: [`BOOKS.md`](BOOKS.md)). That page asks the book's own rule
+  (`readsOnline`, which reads the database: a book whose source lost its
+  extension, or which holds no key, is offered nothing) and also the engine's
+  state for the screen (`data.downloads.kind !== 'down'`), as the panel does;
+  before, its ▶ READ ONLINE stayed and led to the reader's own failure page.
+  `none` and `elsewhere` are the group's states, not the book's, and do not
+  take its READ ONLINE away. Tested in `tests/browse-group-origin.e2e.ts`
+  ('with the engine down, a book's page offers no READ ONLINE…', the fake
+  engine dropping connections for one case).
 - **The tablet in portrait does not fold behind DETAILS, by the owner's
   decision**: the fold is for the phone. A tablet in portrait has the room to
   stand every row, so it stays unfolded, with ABOUT and TAGS at the top under
