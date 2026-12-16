@@ -1,6 +1,7 @@
 import { devices, type Locator, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { expect, test } from './fixtures';
+import { trackCodes } from '../src/lib/library/streams';
 
 /**
  * The player's minute step (doc/ANIME.md "The player"): a press of +1m or
@@ -39,11 +40,15 @@ function longClip(): Buffer {
  * is what makes the ten minutes seekable at all: a patched file over HTTP is
  * only as seekable as the bytes the server really has, and these stop at 8 s.
  */
-async function longEpisode(page: Page): Promise<void> {
+async function longEpisode(
+	page: Page,
+	edit: (body: { servers: { qualities: { subtitles: object[] }[] }[] }) => void = () => {}
+): Promise<void> {
 	const src = `data:video/webm;base64,${longClip().toString('base64')}`;
 	await page.route('**/api/anime/episode/*/videos*', async (route) => {
 		const response = await route.fetch();
 		const body = await response.json();
+		edit(body);
 		body.intro = null;
 		body.ending = null;
 		body.servers = body.servers.map((s: { n: number; qualities: { src: string }[] }) =>
@@ -248,6 +253,66 @@ for (const width of [390, 360]) {
 			await expect.poll(() => at(page)).toBeCloseTo(90, 1);
 			await page.keyboard.press('ArrowLeft');
 			await expect.poll(() => at(page)).toBeCloseTo(80, 1);
+		});
+
+		test('a second track of a variant language keeps the stream cell to one line, and it opens the sheet on that track', async ({
+			page
+		}) => {
+			test.setTimeout(60_000);
+			// Two subtitle tracks of one variant language, coded by the
+			// workstation's own rule: ZH-HANT and ZH-HANT-2.
+			await longEpisode(page, (body) => {
+				const name = 'Chinese (Traditional)';
+				const codes = trackCodes([name, name]);
+				for (const s of body.servers)
+					for (const q of s.qualities) {
+						const [one] = q.subtitles as { src: string }[];
+						// Two tracks are two addresses: the same file, told apart by a fragment.
+						if (one)
+							q.subtitles = codes.map((lang) => ({
+								...one,
+								src: `${one.src}#${lang}`,
+								lang,
+								name
+							}));
+					}
+			});
+			await openEpisode(page);
+			await page.locator('.pcells .small').click();
+			const sheet = page.getByRole('dialog', { name: 'Playback settings' });
+			await expect(sheet).toBeVisible();
+			await sheet.locator('.langs[data-which="subs"] [data-lang="ZH-HANT-2"]').click();
+			await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+			const cell = page.locator('.pcells .small');
+			await expect(cell).toHaveText('ZH-HANT-2');
+			// No tooltip on a phone, so no title: the cell names the track in its
+			// accessible name, and opens the sheet on that track, the second of
+			// the two (the sheet cuts the code too at this width).
+			await expect(cell).not.toHaveAttribute('title');
+			await expect(cell).toHaveAccessibleName(
+				/^Playback settings, Chinese \(Traditional\) subtitles, /
+			);
+			await cell.click();
+			await expect(sheet).toBeVisible();
+			const subs = sheet.locator('.langs[data-which="subs"] [data-lang]');
+			await expect(subs).toHaveText(['ZH-HANT', 'ZH-HANT-2']);
+			await expect(subs.and(page.locator('[aria-pressed="true"]'))).toHaveText('ZH-HANT-2');
+			await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+			await expect(sheet).toBeHidden();
+			// One line box: a wrap at the hyphen would draw two.
+			const lines = await cell.evaluate((el) => {
+				const range = document.createRange();
+				range.selectNodeContents(el);
+				return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+			});
+			expect(lines).toBe(1);
+			// The cell stays inside its own box, in the row of six.
+			const fit = await cell.evaluate((el) => {
+				const b = el.getBoundingClientRect();
+				const row = el.parentElement!.getBoundingClientRect();
+				return { right: b.right <= row.right + 0.5, bottom: b.bottom <= row.bottom + 0.5 };
+			});
+			expect(fit).toEqual({ right: true, bottom: true });
 		});
 	});
 }

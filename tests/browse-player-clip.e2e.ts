@@ -480,6 +480,8 @@ test('a plain KEEP again after a real failure, no retry, ends on the new clip, a
 	failingCuts(true);
 	await page.keyboard.press('Enter');
 	await expect(band(page)).toContainText("THE CLIP WASN'T MADE", { timeout: 60_000 });
+	// The failure's dashed box is on the scrubber before the KEEP.
+	await expect(page.locator('.scrubrow .track .kr.dash')).toHaveCount(1);
 	failingCuts(false);
 	await recordBand(page);
 	const posts = countPosts(page);
@@ -489,6 +491,10 @@ test('a plain KEEP again after a real failure, no retry, ends on the new clip, a
 	await page.waitForTimeout(2300);
 	await expect(band(page)).toContainText('CLIP KEPT · 0:02');
 	expect(rows(entry)).toHaveLength(1);
+	// The made clip's solid box, and no dashed one under it: the workstation
+	// dropped the failure on the ask, and so does the page.
+	await expect(page.locator('.scrubrow .track .kr:not(.dash)')).toHaveCount(1);
+	await expect(page.locator('.scrubrow .track .kr.dash')).toHaveCount(0);
 
 	// Within the lane's ten minutes, a new page asks the server what this range
 	// came to: the clip, its box, and no failure over it.
@@ -507,6 +513,34 @@ test('a plain KEEP again after a real failure, no retry, ends on the new clip, a
 	}
 	await second.close();
 });
+
+for (const how of ['no answer', 'a 500'] as const)
+	test(`a plain KEEP after a real failure that gets ${how} leaves the failure's dashed box where it was`, async ({
+		page
+	}) => {
+		await open(page);
+		await markOneToThree(page);
+		failingCuts(true);
+		await page.keyboard.press('Enter');
+		await expect(band(page)).toContainText("THE CLIP WASN'T MADE", { timeout: 60_000 });
+		failingCuts(false);
+		await expect(page.locator('.scrubrow .track .kr.dash')).toHaveCount(1);
+		// The ask never reaches the workstation, which so still lists the failure:
+		// the page lets go of its copy only on an answer.
+		await page.route('**/api/highlights/clips', (route: Route) =>
+			route.request().method() !== 'POST'
+				? route.fallback()
+				: how === 'no answer'
+					? route.abort()
+					: route.fulfill({ status: 500, body: 'held by the spec' })
+		);
+		const posts = countPosts(page);
+		await cell(page, /^KEEP/).click();
+		await expect(band(page)).toContainText("THE WORKSTATION ISN'T ANSWERING");
+		expect(posts).toHaveLength(1);
+		await expect(page.locator('.scrubrow .track .kr.dash')).toHaveCount(1);
+		expect(rows(entry)).toHaveLength(0);
+	});
 
 test('a second KEEP nobody answers says so over the first clip, and TRY AGAIN cuts the second range', async ({
 	page

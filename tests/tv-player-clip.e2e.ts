@@ -11,11 +11,23 @@ import { expect, test } from './fixtures';
  * nothing, a kept clip's box is on the scrubber and is no stop for the pad,
  * and a remote's seek keys still seek. Runs in `tv` (`tv-*.e2e.ts`, 960x540,
  * no pointer), on the browse server's anime with its own episode, whose clip
- * rows are removed after each case.
+ * rows are removed after each case. In incognito, as tv-player.e2e.ts plays:
+ * the `browse` project runs beside it on the same server, and a watch written
+ * here moved browse-anime's CONTINUE to this episode.
  */
 const BROWSE = `http://localhost:${process.env.PLAYWRIGHT_BROWSE_PORT ?? '4194'}`;
 test.use({ baseURL: BROWSE, serviceWorkers: 'block' });
 test.describe.configure({ mode: 'serial', timeout: 60_000 });
+/** What a case sent to /api/reading: nothing, or the browse project's CONTINUE moves. */
+let wrote: string[] = [];
+test.beforeEach(async ({ context, page }) => {
+	await context.addCookies([{ name: 'tsundoku_incognito', value: '1', url: BROWSE }]);
+	wrote = [];
+	page.on('request', (r) => {
+		if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/reading')
+			wrote.push(r.postData() ?? '');
+	});
+});
 
 function dbPath() {
 	const dir = process.env.TMPDIR!;
@@ -62,6 +74,8 @@ test.afterEach(() => {
 	} finally {
 		db.close();
 	}
+	// After the rows are put back: a red here must not leave clips for the next case.
+	expect(wrote).toEqual([]);
 });
 
 const cells = (page: Page) => page.locator('.bottom .cells > :visible');

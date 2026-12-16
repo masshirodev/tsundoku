@@ -251,6 +251,32 @@ test('nothing is saved while the picture sits at ?t=; playing from it is what sa
 	expect(JSON.parse(posts[0]).page).toBeGreaterThanOrEqual(3);
 });
 
+test('a seek by hand while paused at ?t= makes the place the viewer’s, and the open records it', async ({
+	page
+}) => {
+	setSaved(ep.id, 5);
+	const posts = watchPosts(page);
+	await refusePlay(page);
+	await open(page, '?t=3');
+	await page.waitForFunction(
+		() => (document.querySelector('video') as HTMLVideoElement).currentTime > 2.5
+	);
+	expect(posts).toEqual([]);
+	// The scrubber pressed at an eighth of the 8 s clip, nothing playing.
+	await page.mouse.move(640, 400);
+	await page.mouse.move(700, 400);
+	const track = page.locator('.bottom .track');
+	await expect(track).toBeVisible();
+	const box = (await track.boundingBox())!;
+	await page.mouse.click(box.x + box.width / 8, box.y + box.height / 2);
+	await expect.poll(() => opens(posts).length, { timeout: 10_000 }).toBe(1);
+	expect(opens(posts)[0].page).toBeGreaterThanOrEqual(0.5);
+	expect(opens(posts)[0].page).toBeLessThan(2);
+	expect(
+		await page.evaluate(() => (document.querySelector('video') as HTMLVideoElement).paused)
+	).toBe(true);
+});
+
 test('NEXT and the previous episode do not carry ?t=', async ({ page }) => {
 	await open(page, '?t=3');
 	await page.evaluate(() => (document.querySelector('video') as HTMLVideoElement).pause());

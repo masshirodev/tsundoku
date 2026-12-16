@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	DEVICE_KEYS,
 	LIBRARY_KEYS,
@@ -208,6 +208,90 @@ describe('a device’s stamped settings', () => {
 		expect(writeValue('reader.fit', {}, 'width')).toBe('width');
 		expect(writeValue('reader.fit', {}, undefined)).toBeNull();
 		expect(deviceValues(['text.size', 'reader.fit'], store)).toEqual({ 'text.size': 21 });
+	});
+});
+
+/**
+ * The player's CURSOR and the readers' key it used to share (src/lib/reader/cursor.ts):
+ * each state SETTINGS can read, and what the player's first open does with it.
+ */
+describe('the player’s CURSOR beside the readers’ key', () => {
+	const SHARED = 'tsundoku.reader.cursor';
+	const OWN = 'tsundoku:anime:cursor';
+	const CARRIED = 'tsundoku:anime:cursor.carried';
+	/** What the SETTINGS page stores for a press: a default goes as undefined (settings/+page.svelte). */
+	const press = (store: Record<string, unknown>, v: boolean) => ({
+		...store,
+		[OWN]: writeValue('anime.cursor', store as never, isChanged('anime.cursor', v) ? v : undefined)
+	});
+	/** `playerCursorOn` over a storage of its own: the device's first open. */
+	async function open(storage: Record<string, unknown>) {
+		vi.resetModules();
+		vi.doMock('$lib/settings/local', () => ({
+			readLocal: <T>(k: string, fallback: T) => (k in storage ? (storage[k] as T) : fallback),
+			writeLocal: (k: string, v: unknown) => {
+				if (v === undefined || v === null) delete storage[k];
+				else storage[k] = v;
+			}
+		}));
+		const { playerCursorOn } = await import('$lib/reader/cursor');
+		return playerCursorOn();
+	}
+	afterEach(() => {
+		vi.doUnmock('$lib/settings/local');
+		vi.resetModules();
+	});
+
+	it('reads the readers’ OFF on a device that never opened the player, as the player will play it', async () => {
+		const store = { [SHARED]: false };
+		expect(readValue('anime.cursor', store)).toBe(false);
+		expect(isChanged('anime.cursor', readValue('anime.cursor', store))).toBe(true);
+		const storage: Record<string, unknown> = { ...store };
+		expect(await open(storage)).toBe(false);
+		expect(storage[OWN]).toBe(false);
+	});
+
+	it('ON on the row stays ON over the readers’ OFF, there and at the first open', async () => {
+		const store = press({ [SHARED]: false }, true);
+		expect(store[OWN]).toBe(true);
+		expect(readValue('anime.cursor', store)).toBe(true);
+		// Written out, it is still the default: nothing CHANGED.
+		expect(isChanged('anime.cursor', readValue('anime.cursor', store))).toBe(false);
+		expect(await open({ ...store })).toBe(true);
+	});
+
+	it('RESET writes ON out, so the readers’ OFF never comes back', async () => {
+		const off = press({ [SHARED]: false }, false);
+		expect(readValue('anime.cursor', off)).toBe(false);
+		// What RESET sends for the row.
+		const reset = { ...off, [OWN]: writeValue('anime.cursor', off, undefined) };
+		expect(reset[OWN]).toBe(true);
+		expect(readValue('anime.cursor', reset)).toBe(true);
+		expect(await open({ ...reset })).toBe(true);
+	});
+
+	it('a first open with nothing stored writes ON, so a later OFF of the readers does not move the player', async () => {
+		const storage: Record<string, unknown> = {};
+		expect(await open(storage)).toBe(true);
+		expect(storage[OWN]).toBe(true);
+		storage[SHARED] = false;
+		expect(readValue('anime.cursor', storage as never)).toBe(true);
+		expect(await open(storage)).toBe(true);
+	});
+
+	it('a device an older build carried nothing for stays ON when the readers turn OFF later', async () => {
+		// The old carry's flag, and no player's key: nothing was carried, or a RESET removed it.
+		const storage: Record<string, unknown> = { [CARRIED]: true, [SHARED]: false };
+		expect(await open(storage)).toBe(true);
+		expect(storage[OWN]).toBe(true);
+	});
+
+	it('a fallback reaches no other value: a reset of any other device key still removes it', () => {
+		const withFallback = Object.entries(VALUES as Record<string, { fallbackKey?: string }>)
+			.filter(([, d]) => d.fallbackKey)
+			.map(([id]) => id);
+		expect(withFallback).toEqual(['anime.cursor']);
+		expect(writeValue('reader.cursor', { [SHARED]: false }, undefined)).toBeNull();
 	});
 });
 

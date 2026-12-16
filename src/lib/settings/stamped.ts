@@ -29,10 +29,15 @@ export function newerIn(mine: Stamped, theirs: Stamped): Stamped {
 export const plain = (s: Stamped): Record<string, Json> =>
 	Object.fromEntries(Object.entries(s).flatMap(([k, e]) => (e.v === null ? [] : [[k, e.v]])));
 
-/** One value out of a device's storage: a key, or a field of the object stored at it. */
+/**
+ * One value out of a device's storage: a key, or a field of the object stored
+ * at it. A key that is absent reads its `fallbackKey`'s value, where it has one.
+ */
 export function readValue(id: ValueId, store: Record<string, Json>): Json | undefined {
 	const d = valueDef(id);
-	const raw = store[d.key];
+	const own = store[d.key];
+	const raw =
+		(own === undefined || own === null) && d.fallbackKey ? (store[d.fallbackKey] ?? own) : own;
 	if (!d.field) return raw;
 	return raw && typeof raw === 'object' && !Array.isArray(raw) && d.field in raw
 		? (raw as Record<string, Json>)[d.field]
@@ -42,10 +47,13 @@ export function readValue(id: ValueId, store: Record<string, Json>): Json | unde
 /**
  * What storing [v] at [id] makes of the key: the value itself, or the object
  * with that field set. Undefined resets it: the key's removal (null), or the
- * field taken out of the object.
+ * field taken out of the object. A value with a `fallbackKey` is reset to
+ * its default written out instead: removed, it would read the fallback's
+ * value again, and ON or RESET could never be set over an old OFF there.
  */
 export function writeValue(id: ValueId, store: Record<string, Json>, v: Json | undefined): Json {
 	const d = valueDef(id);
+	if (d.fallbackKey && v === undefined) return d.def;
 	if (!d.field) return v === undefined ? null : v;
 	const raw = store[d.key];
 	const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {};

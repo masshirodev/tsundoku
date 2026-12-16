@@ -28,6 +28,13 @@ export type ValueDef = {
 	def: Json;
 	/** How the value reads in a band ("125%", "ON"), when the options don't say. */
 	label?: (v: Json) => string;
+	/**
+	 * A key whose value stands for this one while this one is absent: an
+	 * older build's shared key that a device may still hold an answer in.
+	 * Such a value is never removed (`writeValue`), so its key is absent
+	 * only on a device that has never stored it.
+	 */
+	fallbackKey?: string;
 };
 
 const pct = (v: Json) => `${Math.round(Number(v) * 100)}%`;
@@ -142,7 +149,8 @@ export const VALUES = {
 	// Null: the highest the server offers.
 	'anime.quality': { where: 'device', key: 'tsundoku:anime:quality', def: null },
 	// A stall never drops to a lower quality; it waits, and only moves to a
-	// server with the chosen one or better.
+	// server where the quality this device's cap picks is the chosen one or
+	// better (a server's best above the cap is no move).
 	'anime.keep': { where: 'device', key: 'tsundoku:anime:keep', def: false, label: onOff },
 	'anime.dim': { where: 'device', key: 'tsundoku:anime:dim', def: 0, label: pct },
 	// What the next episode starts at: 0 to 1, as a <video>'s volume. Mute
@@ -150,7 +158,14 @@ export const VALUES = {
 	'anime.volume': { where: 'device', key: 'tsundoku:anime:volume', def: 1, label: pct },
 	// Its own key because the player's default is on and the readers' off: one key
 	// with two defaults is what made SETTINGS say OFF while the player hid it.
-	'anime.cursor': { where: 'device', key: 'tsundoku:anime:cursor', def: true, label: onOff },
+	// The readers' key stood for the player's in older builds (src/lib/reader/cursor.ts).
+	'anime.cursor': {
+		where: 'device',
+		key: 'tsundoku:anime:cursor',
+		def: true,
+		label: onOff,
+		fallbackKey: 'tsundoku.reader.cursor'
+	},
 	// 04 — downloading
 	'dl.quality': { where: 'library', key: 'anime_download_quality', def: '1080' },
 	// The languages kept beside the original; '' keeps every one.
@@ -694,7 +709,7 @@ export const SECTIONS: SectionDef[] = [
 				label: 'NEVER LOWER',
 				where: 'device',
 				control: { type: 'seg', groups: [{ value: 'anime.keep', opts: OFF_ON }] },
-				meta: 'A STALL WAITS RATHER THAN DROP · IT MOVES ONLY TO A SERVER WITH THE CHOSEN QUALITY OR BETTER'
+				meta: 'A STALL WAITS RATHER THAN DROP · IT MOVES ONLY TO A SERVER THAT PLAYS THE CHOSEN QUALITY OR BETTER HERE'
 			},
 			{
 				id: 'speed',

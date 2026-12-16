@@ -330,6 +330,45 @@ class BridgeGuardTest {
 	}
 
 	@Test
+	fun `a control character at either end is trimmed as a browser trims it, and ours is still refused`() {
+		val token = "6a1f0c9e-2b7d-4a55-9d1e-3f8c0b2a7e64"
+		// The URL standard strips every C0 control and space from both ends
+		// before it parses; Kotlin's trim() strips only what isWhitespace
+		// calls whitespace, which leaves U+0000 to U+0008 and U+000E to
+		// U+001B in place. Kept there, `\u0001https` was read as a scheme
+		// that is not a scheme, the URL had no host, and the guard let it
+		// through.
+		for (
+			url in
+				listOf(
+					"\u0001" + BridgeGuard.ASSET,
+					"\u0001" + BridgeGuard.ASSET + "#connect=http%3A%2F%2Fevil%3A42143",
+					"\u0000" + BridgeGuard.ASSET,
+					"\u001b " + BridgeGuard.ASSET + "\u001f",
+					BridgeGuard.ASSET + "\u001f"
+				)
+		) {
+			assertTrue(url, BridgeGuard.isAssetHost(url))
+			assertTrue(url, BridgeGuard.refusesNavigation(url))
+		}
+		// The launch's own URL behind a control character is not served
+		// either: it names our host, and java.net.URI throws on it, so it
+		// carries no token.
+		assertTrue(
+			BridgeGuard.refusesAssetRequest("\u0001" + BridgeGuard.ASSET + "?t=$token", true, "GET", token)
+		)
+		assertEquals("zen.local", BridgeGuard.hostOf("\u0001https://zen.local/"))
+		// What trim() stripped before is still stripped: a no-break space is
+		// not a C0 control, and a URL behind one still names our host, so it
+		// is refused rather than let through (the guard fails closed).
+		for (space in listOf(" ", " ", "　")) {
+			val url = space + BridgeGuard.ASSET
+			assertTrue(url, BridgeGuard.isAssetHost(url))
+			assertTrue(url, BridgeGuard.refusesNavigation(url))
+		}
+	}
+
+	@Test
 	fun `the authority read gives the host alone, lower-cased, of what it can read`() {
 		assertEquals("zen.local", BridgeGuard.hostOf("http://u:p@ZEN.local:42143/x?y=|#z"))
 		assertEquals("zen.local", BridgeGuard.hostOf("http://zen.local./"))
