@@ -105,7 +105,13 @@ made of.
   chapter's end and its END band are kept above the new chapter's start band
   as copies (`.kept`, the whole chapter when it is shorter than the screen),
   so there is room above for the jump the crossing would otherwise clamp to
-  the top. A next volume keeps nothing: it is crossed as an empty room
+  the top. A short chapter needs nothing more. Scrolled into, its start
+  passed the middle with at least the rest of the screen below it, which is
+  what the kept part copies; opened at, everything above the next chapter's
+  start was that chapter and its bands, copied whole. Either way the next
+  chapter does not move as it is crossed into (measured with a one-line
+  chapter at 1280 px: 580 px kept, the next chapter's first line 10 px up,
+  by the scroll alone). A next volume keeps nothing: it is crossed as an empty room
   under OPENING, nothing on screen runs on into it, and it opens at its own
   top. The kept part is not the chapter: it carries no `data-b` and is
   `inert`, so it isn't a position, a lookup or a press; the progress, `?at=`
@@ -713,6 +719,12 @@ downloading, and that is the offline DID NOT OPEN.
 - **Scroll doesn't carry back into the previous chapter.** Scrolling up past
   the top (or past the end a crossing kept, which isn't the chapter) stops
   there, and `← CH.` goes back.
+- **Scroll can't reach a very short next chapter.** The column ends with the
+  next chapter, so one shorter than about half a screen never has its start
+  carried past the middle: the scroll stops with it in view below the middle,
+  and no crossing comes (measured with a one-line chapter at 1280 px: its
+  heading stops at 1114 px). CONTENTS opens it. The next volume's
+  empty room (above) is the shape a fix would take for a chapter too.
 - **The budget ignores books' weight after the first marker,** and letting go
   of an entry's marker doesn't delete the EPUB from the device cache.
 - **Pasted web-novel chapters** are not read here ([`ARCHITECTURE.md`](ARCHITECTURE.md),

@@ -1185,6 +1185,25 @@ async function bandBook(): Promise<Buffer> {
 	return zip(files);
 }
 
+/** `bandBook`, with its Interlude cut to one line: its heading, and nothing else. */
+async function oneLineInterludeBook(): Promise<Buffer> {
+	const band = new Zip(new Uint8Array(await bandBook()));
+	const files: { name: string; data: Buffer | string; deflate?: boolean }[] = [];
+	for (const name of band.names) {
+		const bytes = Buffer.from(await band.bytesOf(name));
+		const one = name === 'OEBPS/ch3.xhtml';
+		if (one) expect(bytes.toString()).toContain('<h1>Interlude</h1>');
+		files.push({
+			name,
+			data: one
+				? bytes.toString().replace(/<body>[\s\S]*<\/body>/, '<body>\n<h1>Interlude</h1>\n</body>')
+				: bytes,
+			deflate: name !== 'mimetype'
+		});
+	}
+	return zip(files);
+}
+
 /** Open a chapter from CONTENTS, at its start, as a reader does. */
 /**
  * SCROLL: the next chapter's first block a few px short of the middle,
@@ -1943,5 +1962,34 @@ test.describe("the band at a chapter's start", () => {
 			.toBe(end);
 		// Still Vol. 2: the end of its blocks did not cross into Vol. 3.
 		await expect(page.locator('.flow > .cstart').first().locator('.t')).toHaveText('Vol. 2');
+	});
+});
+
+test.describe('a one-line chapter in SCROLL', () => {
+	test.beforeEach(async ({ page }) => {
+		await serveBook(page, await oneLineInterludeBook());
+		await openBook(page);
+	});
+
+	test('across END out of it, the next chapter stays where it was on screen', async ({ page }) => {
+		test.setTimeout(120_000);
+		await middle(page);
+		await page.getByRole('button', { name: /^PAGED · / }).click();
+		await page.getByRole('radio', { name: 'SCROLL' }).click();
+		await page.getByRole('button', { name: 'Close', exact: true }).click();
+		await expect(page.locator('.text-reader')).toHaveClass(/scroll/);
+		// Opened at the Interlude, one line long: nothing above it to keep but itself.
+		await openFromContents(page, 'Vol. 3');
+		await expect(page.locator('.blocks:not(.next) > *')).toHaveText(['Interlude']);
+		// Out of it, into the next chapter.
+		await expect(page.locator('.blocks.next > *').first()).toHaveText('Chapter 4: Vol. 4');
+		const out = await crossOnce(page);
+		expect(out.heading).toBe('Chapter 4: Vol. 4');
+		// The next chapter's first block, and its band, move by the scroll alone.
+		expect(Math.abs(out.firstAfter - (out.firstBefore - 10))).toBeLessThanOrEqual(3);
+		expect(Math.abs(out.bandAfter - (out.bandBefore - 10))).toBeLessThanOrEqual(3);
+		const kept = page.locator('.kept');
+		await expect(kept).toHaveAttribute('inert', '');
+		expect(await kept.evaluate((k) => k.querySelectorAll('[data-b], [id], .mk').length)).toBe(0);
 	});
 });
