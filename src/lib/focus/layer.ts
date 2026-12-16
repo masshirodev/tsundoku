@@ -1145,6 +1145,8 @@ function keyOf(pathname: string, search: string): string {
  * changed `location`, while the DOM is still the screen being left.
  */
 export function saveFocus(url: URL | null): void {
+	// The screen is being left: a restore still waiting on its list ends with it.
+	endRestore?.();
 	const target = url ?? new URL(location.href);
 	const map = load();
 	const key = keyOf(target.pathname, target.search);
@@ -1190,8 +1192,18 @@ export function saveFocus(url: URL | null): void {
 const STOPS = ['keydown', 'pointerdown', 'wheel', 'touchstart'] as const;
 const WAIT_MS = 60_000;
 const HOLD_FRAMES = 180;
+/**
+ * The restore still running, if one is: one at a time. A newer trip back
+ * (another restoreFocus) or leaving the screen (saveFocus, run on every
+ * navigation) ends it. The TV's BACK comes in as `tsundokuBack()` and the
+ * browser's own back as a popstate, neither a key the restore listens for,
+ * so without this a restore waiting on a slow list outlived them and took
+ * focus on the next screen, where the same `result-<id>` can stand.
+ */
+let endRestore: (() => void) | null = null;
 
 export function restoreFocus(pathname: string, search: string): void {
+	endRestore?.();
 	const id = load()[keyOf(pathname, search)];
 	if (!id) return;
 
@@ -1204,7 +1216,9 @@ export function restoreFocus(pathname: string, search: string): void {
 		done = true;
 		cancelAnimationFrame(frame);
 		for (const type of STOPS) window.removeEventListener(type, stop, true);
+		if (endRestore === stop) endRestore = null;
 	};
+	endRestore = stop;
 	const tick = () => {
 		if (done) return;
 		const found = [

@@ -72,6 +72,8 @@ let asks: string[] = [];
 
 /** How long POPULAR's answer is held, for a source slower than the way back's wait. */
 let holdPopularMs = 0;
+/** Whether LATEST lists POPULAR's mangas (one `result-…` id on both lists). */
+let latestAsPopular = false;
 
 const page14 = (prefix: string, hasNextPage = false) => ({
 	mangas: Array.from({ length: 14 }, (_, i) => ({
@@ -112,7 +114,7 @@ function startEngine(port: number): Promise<Server> {
 						holdPopularMs
 					);
 				case 'getLatestManga':
-					return json(page14('Latest'));
+					return json(latestAsPopular ? page14('Popular') : page14('Latest'));
 				case 'getSearchManga':
 					return json(page14('Found'));
 				case 'getDetailsManga':
@@ -508,6 +510,82 @@ test('a way back whose list answers past 3 s, the server keeping nothing, still 
 		holdPopularMs = 0;
 	}
 	await expectMark(page);
+});
+
+test('a second BACK while a way back still waits for its tile ends that wait: the next screen keeps its own', async ({
+	page
+}) => {
+	latestAsPopular = true;
+	try {
+		await page.goto(`${world.base}/browse/${SOURCE.id}`);
+		await expect(page.locator('.grid a.tile').first()).toContainText('Popular 0');
+		const popular = where(page);
+		// POPULAR is left from its LATEST tab: that is what its way back puts the pad on.
+		await press(page, page.locator('[data-focus-id="catalog-latest"]'));
+		await expect.poll(() => where(page)).not.toBe(popular);
+		// LATEST lists POPULAR's own mangas here, so its tile's id stands on POPULAR too.
+		await expect(page.locator('.grid a.tile').first()).toContainText('Popular 0');
+		const tile = page.locator('.grid a.tile').nth(5);
+		const id = await tile.getAttribute('data-focus-id');
+		expect(id).toMatch(/^result-/);
+		await press(page, tile);
+		await page.waitForURL(/\/downloads\/source\//);
+		await expect(page.getByText('A Preview').first()).toBeVisible();
+
+		// Back onto LATEST, whose list has moved on meanwhile (a new server keeps
+		// nothing, and the source answers its newest): the tile is gone, so its
+		// restore waits for it, up to the minute a slow list may take. The catalog
+		// draws nothing before its list answers, so a held answer would not leave
+		// it waiting; a tile that is not in the answer does.
+		latestAsPopular = false;
+		await world.restartPreview();
+		await page.evaluate(() =>
+			window.dispatchEvent(new KeyboardEvent('keydown', { key: 'GoBack', bubbles: true }))
+		);
+		await page.waitForURL(/tab=latest/);
+		await expect(page.locator('.grid a.tile').first()).toContainText('Latest 0');
+		await expect(page.locator(`[data-focus-id="${id}"]`)).toHaveCount(0);
+		// Every time focus lands on that id from here on: the page's own document
+		// outlives the client-side trip, so the count spans the next screen.
+		await page.evaluate((id) => {
+			const w = window as unknown as { onTile: number };
+			w.onTile = 0;
+			document.addEventListener('focusin', (e) => {
+				if ((e.target as HTMLElement).closest?.(`[data-focus-id="${id}"]`)) w.onTile++;
+			});
+		}, id!);
+		// The TV's BACK again, as MainActivity sends it: tsundokuBack(), no DOM key,
+		// and history's own back once nothing on the screen takes it.
+		await page.evaluate(() => {
+			const back = (window as unknown as { tsundokuBack: () => boolean }).tsundokuBack;
+			for (let i = 0; i < 3; i++) if (!back()) return history.back();
+		});
+		await expectWhere(page, popular);
+		await expect(page.locator('.grid a.tile').first()).toContainText('Popular 0');
+		const on = () =>
+			page.evaluate(
+				() =>
+					(document.activeElement as HTMLElement | null)
+						?.closest('[data-focus-id]')
+						?.getAttribute('data-focus-id') ?? null
+			);
+		await expect.poll(on).toBe('catalog-latest');
+		// Past POPULAR's own hold (180 frames): still on the tab, never LATEST's tile.
+		const seen = new Set<string | null>();
+		for (const until = Date.now() + 6000; Date.now() < until;) {
+			seen.add(await on());
+			await page.waitForTimeout(150);
+		}
+		expect([...seen]).toEqual(['catalog-latest']);
+		// Not once on LATEST's tile, which stands on POPULAR too: a restore left over
+		// from LATEST, still waiting for it, took it every frame against POPULAR's own.
+		expect(
+			await page.evaluate(() => (window as unknown as { onTile: number }).onTile),
+			'focus never went to the tile LATEST was left from'
+		).toBe(0);
+	} finally {
+		latestAsPopular = false;
+	}
 });
 
 test('ADD from a preview: BACK is one press, onto the catalog at its place', async ({ page }) => {

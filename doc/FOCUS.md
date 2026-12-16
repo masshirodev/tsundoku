@@ -611,6 +611,16 @@ tiles; the reader's first key, tap, wheel or finger
 scroll ends it (each held frame scrolls the tile into view, so a wheel left
 running would be pulled back).
 
+**One restore at a time.** Leaving the screen (`saveFocus`, run on every
+navigation) or a newer trip back (another `restoreFocus`) ends the one still
+running. The TV's BACK arrives as `tsundokuBack()` and the browser's own back
+as a popstate, neither of them a key the restore listens for, so without this a
+restore still waiting for its tile (a list whose answer has moved on, a slow
+source) outlived them for up to its minute and took focus on the next screen
+wherever the same id stood there: the catalog's `result-<id>` is the same on
+POPULAR, LATEST and a search, and it fought that screen's own restore frame by
+frame.
+
 **Only after a keyboard.** Focus is saved only when the last input before
 leaving was a key (a remote, a desktop keyboard). A tablet's tap also focuses
 the tile it pressed, and putting that back on a swipe back would scroll the page
@@ -802,7 +812,12 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   back to a tile on POPULAR's second page (`?pages=2`) holds it, and is red
   without the layout's `restoreFocus`; a way back whose list answers after
   4.5 s, on a restarted server that kept nothing, still holds the tile (red
-  with the old 3 s wait); and an in-library tile's series ← lands back on it.
+  with the old 3 s wait); an in-library tile's series ← lands back on it;
+  and one restore at a time: back onto LATEST, whose list moved on so its
+  restore waits for a tile that is gone, then `tsundokuBack()` (no DOM key)
+  onto POPULAR, where the same `result-` tile stands: POPULAR's own
+  `catalog-latest` keeps the pad, and focus never lands on that tile (180
+  times without ending the old restore).
 - `tests/tv-library-top.e2e.ts` also has the forgetting: left by a key from
   SERIES TO LINK's REVIEW →, which has no id, BACK brings back no CONTINUE
   card an earlier visit left from, for 30 frames.
