@@ -766,6 +766,14 @@ test('vertical: turning the device keeps the page being read under the middle', 
 			};
 		});
 	await expect.poll(middle).toEqual({ entry, index: '2', at: 33 });
+	// The strip notes the place being read on the frame after a scroll
+	// (Strip.svelte, `note()`), and a turn puts back the place it noted last.
+	// Turned inside that frame, as the test can and a hand cannot, it puts
+	// back where the strip opened: page 2 at its top, `at` 23 (a third of the
+	// runs, alone). Two frames, so the note has run.
+	await page.evaluate(
+		() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+	);
 	const portrait = page.viewportSize()!;
 	await page.setViewportSize({ width: portrait.height, height: portrait.width });
 	await expect.poll(middle).toMatchObject({ entry, index: '2' });
