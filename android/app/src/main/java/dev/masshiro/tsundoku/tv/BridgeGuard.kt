@@ -147,9 +147,15 @@ object BridgeGuard {
 	 * "Device checks").
 	 *
 	 * This reads only the authority, and never throws: tabs and newlines are
-	 * dropped and the ends trimmed (as a browser does before parsing); the
-	 * scheme is the letters before the first `:`; a special scheme takes its
-	 * authority after any run of `/` or `\`, any other only after `//`; the
+	 * dropped and the ends trimmed of every C0 control and space (U+0000 to
+	 * U+0020), as a browser does before parsing, and of anything else
+	 * `isWhitespace` calls whitespace (a no-break space, U+3000), which a
+	 * browser keeps. That second part is not the standard's: it is kept
+	 * because this read must fail closed, and a URL that names our host
+	 * behind such a space was refused before the C0 controls were trimmed,
+	 * so it stays refused. The scheme is the letters before the first `:`; a
+	 * special scheme takes its authority after any run of `/` or `\`, any
+	 * other only after `//`; the
 	 * authority ends at the first `/`, `?` or `#` (or `\` for a special
 	 * scheme); the host is what follows its last `@` and comes before its
 	 * port; `%XX` escapes are decoded (a browser decodes them in a host, so
@@ -158,7 +164,10 @@ object BridgeGuard {
 	 * pins it: `android.net.Uri` is not there in a JVM test.
 	 */
 	fun hostOf(url: String?): String? {
-		val u = url.orEmpty().filterNot { it == '\t' || it == '\n' || it == '\r' }.trim()
+		val u =
+			url.orEmpty()
+				.filterNot { it == '\t' || it == '\n' || it == '\r' }
+				.trim { it <= ' ' || it.isWhitespace() }
 		val colon = u.indexOf(':')
 		if (colon <= 0) return null
 		val scheme = u.substring(0, colon)

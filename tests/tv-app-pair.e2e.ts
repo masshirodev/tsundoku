@@ -1113,7 +1113,11 @@ type Across = {
  * the origin alone whatever the field held, and an origin with no answer set
  * is held, as a server that has not answered yet is.
  */
-async function stubAcross(page: Page, list: StubServer[]): Promise<Across> {
+async function stubAcross(
+	page: Page,
+	list: StubServer[],
+	shape: BridgeShape = 'message'
+): Promise<Across> {
 	const held: ((ok: boolean) => void)[] = [];
 	const across: Across = {
 		probes: [],
@@ -1161,7 +1165,7 @@ async function stubAcross(page: Page, list: StubServer[]): Promise<Across> {
 				void w.__acrossProbe(at).then((ok) => window.__tvProbe?.(new URL(at).origin, ok))
 		};
 	}, list);
-	await withAppBridge(page);
+	await withAppBridge(page, shape);
 	// The server's own pages, which the pair page leaves for. A real server
 	// answers its /pair/tv; nothing here dials the address.
 	await page.route(`${GONE}/**`, (route) =>
@@ -1191,11 +1195,6 @@ test('a given address leaves its entry without the fragment once it is checked, 
 	page
 }) => {
 	await stubAcross(page, three);
-	// How long the history was when this document began, before its script
-	// ran (Playwright's page starts on about:blank, an entry of its own).
-	await page.addInitScript(() => {
-		(window as unknown as { __entries: number }).__entries = history.length;
-	});
 	await open9(page, `${page9}?t=${TOKEN}#connect=${encodeURIComponent(HOME)}`);
 	await expect(page.locator('#connect')).toBeVisible();
 	await expect(page.locator('#connect-line')).toContainText('192.168.1.23:42143');
@@ -1205,13 +1204,48 @@ test('a given address leaves its entry without the fragment once it is checked, 
 	expect(await page.evaluate(() => location.hash)).toBe('');
 	expect(await page.evaluate(() => location.search)).toBe(`?t=${TOKEN}`);
 	expect(page.url()).toBe(`${page9}?t=${TOKEN}`);
-	// And the entry was replaced, not added to: BACK has no extra step.
-	expect(
-		await page.evaluate(
-			() => history.length - (window as unknown as { __entries: number }).__entries
-		)
-	).toBe(0);
 });
+
+// Both shapes of the bridge: the step is the page's own, whichever one it
+// speaks, and a page from before the entry was replaced spoke only the old.
+for (const shape of ['message', 'legacy'] as const) {
+	test(`a given address replaces its entry rather than adding one: back leaves the page, and forward checks nothing again (${shape} bridge)`, async ({
+		page
+	}) => {
+		const across = await stubAcross(page, three, shape);
+		// A page of the WebView's own before the pair page, so a step back has
+		// somewhere to go that is not the pair page.
+		await page.goto(`${HOME}/`);
+		await expect(page.locator('p')).toHaveText('library');
+		// No answer is set for HOME, so its probe is held and the page stays on
+		// the check: nothing navigates but the steps below. No key is pressed, so
+		// the check showing is wait enough (and a page from before the entry was
+		// replaced, which this case is run against, has no data-routed to wait on).
+		await page.goto(`${page9}?t=${TOKEN}#connect=${encodeURIComponent(HOME)}`);
+		await expect(page.locator('#connect')).toBeVisible();
+		await expect.poll(() => across.probes).toEqual([HOME]);
+
+		// One step back leaves the pair page. An entry added beside the given one
+		// (a push where a replace belongs) would keep this step inside the
+		// document, on the #connect= entry.
+		await stepBack(page);
+		await expect(page).toHaveURL(`${HOME}/`);
+		await expect(page.locator('p')).toHaveText('library');
+
+		// One step forward is the pair page's entry as it was left: the token, no
+		// fragment, the first screen, and no second check. An entry that kept its
+		// #connect= would come back as one and check the address again.
+		await page.evaluate(() => {
+			setTimeout(() => history.forward(), 0);
+		});
+		await expect(page).toHaveURL(`${page9}?t=${TOKEN}`);
+		await expect(page.locator('#start')).toBeVisible();
+		await expect(page.locator('#connect')).toBeHidden();
+		expect(page.url()).toBe(`${page9}?t=${TOKEN}`);
+		expect(across.probes).toEqual([HOME]);
+		expect(across.remembered).toEqual([]);
+	});
+}
 
 test('a history step into an old #connect= entry checks nothing again', async ({ page }) => {
 	const across = await stubAcross(page, three);
