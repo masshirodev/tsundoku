@@ -22,12 +22,13 @@
 	import RatingBars from '$lib/components/content/RatingBars.svelte';
 	import {
 		continueAction,
+		continueCta,
 		directionOptions,
 		directionRowLabel,
 		effectiveDirection,
 		fileMeta,
 		formatNumber,
-		notReadYet,
+		openingOf,
 		seriesMeta,
 		tagGroups,
 		type SeriesPage
@@ -572,17 +573,8 @@
 
 	// ---- a folded book ---------------------------------------------------
 	/** The edition it opens in: its title leads, READ opens it, its pages are the grid. */
-	const opening = $derived(
-		editions ? (editions.editions.find((e) => e.entryId === editions.opens) ?? null) : null
-	);
-	/** Where the book is, in the opening edition's pages (0-based). */
-	const openingAt = $derived(
-		editions && opening && editions.at !== null
-			? opening.base
-				? editions.at
-				: baseToEdition(opening.rows, editions.at).page
-			: null
-	);
+	const opened = $derived(openingOf(editions));
+	const opening = $derived(opened?.edition ?? null);
 	const sameSize = $derived(
 		!!editions &&
 			editions.editions[0].size !== '' &&
@@ -909,36 +901,19 @@
 	const noCover = $derived(kindFacts(series.kind).medium === 'text' && !series.cover);
 	let aboutOpen = $state(false);
 	/**
-	 * The book START or CONTINUE lands on is a server's, in a format not read
-	 * here yet: the cell names it and opens nothing, as its row does, rather
-	 * than pass over it to a later book.
+	 * ▶ CONTINUE, decided once with the header bar's ▶ (`continueCta`): a
+	 * folded book opens its opening edition; the book it lands on being a
+	 * server's in a format not read here yet, it names it and opens nothing, as
+	 * its row does, rather than pass over it to a later book (NOT READ YET); a
+	 * chapter with no file (after adding) is dimmed until it has one, as a row
+	 * with no file doesn't open, unless it reads online, and an episode streams,
+	 * so it plays either way ("Two kinds of have").
 	 */
-	const notYetCta = $derived(!opening && notReadYet(action.entry, notYet));
+	const go = $derived(continueCta({ action, editions, outline, anime, readOnline, notYet }));
+	const notYetCta = $derived(go.dimmed === 'not-yet');
+	const noFile = $derived(go.dimmed === 'no-file');
 	/** Where the cover goes: the same place as ▶ CONTINUE, once it's known. */
-	const resumeHref = $derived(
-		opening && !outline
-			? readHref(opening.entryId)
-			: action.entry && !outline && !notYetCta && (anime || readOnline || action.entry.available)
-				? readHref(action.entry.id)
-				: undefined
-	);
-	// The chapter it would open has no file yet (after adding):
-	// START is dimmed until it has one, as a row with no file doesn't open. An
-	// episode streams, so it plays either way ("Two kinds of have").
-	const noFile = $derived(
-		!anime &&
-			!readOnline &&
-			!outline &&
-			!opening &&
-			!notYetCta &&
-			!!action.entry &&
-			!action.entry.available
-	);
-	const ctaLabel = $derived(
-		opening && editions && !editions.read && openingAt !== null
-			? `READ FROM P. ${openingAt + 1}`
-			: action.label
-	);
+	const resumeHref = $derived(go.opens === null ? undefined : readHref(go.opens));
 </script>
 
 <section class="panel" aria-label="About this series">
@@ -1038,11 +1013,7 @@
 		data-focus-start="true"
 		data-focus-down={rating > 0 ? '.tv-block .half[aria-pressed="true"]' : '.tv-block .half'}
 	>
-		<span
-			>{quiet
-				? `↺ ${filmed ? 'WATCH AGAIN' : 'READ AGAIN'}`
-				: `▶ ${outline ? 'CONTINUE' : ctaLabel}`}</span
-		>
+		<span>{quiet ? `↺ ${filmed ? 'WATCH AGAIN' : 'READ AGAIN'}` : `▶ ${go.label}`}</span>
 		{#if filmed?.progress != null && !quiet}
 			<!-- The film's only progress line: 3px of on-accent at the cell's foot. -->
 			<i

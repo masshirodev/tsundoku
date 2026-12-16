@@ -19,6 +19,16 @@ sheet.
   CONTINUE has scrolled out of view, the top bar carries the title and a
   `▶ CH. N` cell (`▶ VOL. n · CH. m` in a grouped novel; an
   `IntersectionObserver` on the CONTINUE bar).
+  That cell opens what CONTINUE opens and says what it would say, decided
+  once for both (`continueCta`, `src/lib/library/series.ts`): a folded book's
+  opening edition, `▶ READ FROM P. n` while it is begun, in whichever language
+  it opens; a chapter with no file that cannot be read online dimmed as
+  `▶ NO FILE`, and a server's book not read here yet as `▶ NOT READ YET`,
+  both opening nothing; a film's own step (its length, or the time left),
+  and `↺ WATCH AGAIN` once watched, as the panel says. Before, the bar opened the series' next
+  chapter whatever the CTA opened, and a chapter the CTA refused. Tested in
+  `tests/series-domain.spec.ts` (the decision) and `tests/editions-flow.e2e.ts`
+  (the folded book, CONTINUE scrolled away, in English and in Japanese).
 - **Landscape and desktop** (≥1024px): metadata is a 440px panel that scrolls on
   its own, and the list keeps the full height with its own scroll.
 - The order inside the metadata is identity, then rating and FAV, then CONTINUE,
