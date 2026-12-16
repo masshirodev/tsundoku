@@ -18,7 +18,7 @@ import { ocrQueue, setSeriesOcr, type OcrPack, type PageBlocks } from '$lib/serv
 import { ocrPackOf, readerOcr, seriesOcrPlace } from '$lib/server/ocr/packs';
 import { runTimer } from '$lib/server/ocr/timer';
 import { packs } from '$lib/languages';
-import { readerPackId } from '$lib/ocr/place';
+import { ocrLines, readerPackId } from '$lib/ocr/place';
 import type { PackId } from '$lib/languages/types';
 import { GET } from '../src/routes/api/define/+server';
 import { writeEnglishPack } from './helpers/en-pack';
@@ -330,5 +330,21 @@ describe("the image reader's pack", () => {
 		expect(readerPackId({ japanese: false, done: 0, total: 0 })).toBeNull();
 		expect(readerPackId({ pack: 'ja', done: 1, total: 2 })).toBe('ja');
 		expect(readerPackId({ pack: null, done: 0, total: 0 })).toBeNull();
+	});
+});
+
+describe("the series screen's OCR row", () => {
+	const at = { done: 3, total: 5, ahead: null, next: null, failed: 0, running: false, notText: 0 };
+	it('reads a copy kept before the setting was per pack as Japanese’s', () => {
+		// A kept /series/<id>/__data.json from before migration 83: `japanese`, no `language`.
+		expect(ocrLines({ ...at, japanese: true }).a).toBe('3 OF 5 CHAPTERS');
+		expect(ocrLines({ ...at, japanese: false })).toMatchObject({
+			a: 'NOT DETECTED AS JAPANESE',
+			offer: true
+		});
+		// Today's answer wins over an old field, were both ever there.
+		expect(ocrLines({ ...at, reads: true, language: 'japanese', japanese: false }).offer).toBe(
+			false
+		);
 	});
 });

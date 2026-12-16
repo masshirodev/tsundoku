@@ -63,6 +63,16 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 		// time, since OCR reads a chapter after it's kept.
 		const text = await fetch(`/api/entries/${entryId}/text`, { credentials: 'same-origin' });
 		if (text.ok) await cache.put(`/api/entries/${entryId}/text`, text);
+		// The reader's own page and data, so it opens without the workstation.
+		// Refreshed every pass too, before the version check: the pages keep
+		// their version, but what the reader is given changes with releases
+		// (migration 83 made `ocr.japanese` `ocr.pack`), and a copy kept before
+		// one would outlive it. A failure never replaces a kept copy, nor does a
+		// redirect, which is the sign-in page answering 200.
+		for (const url of [`/read/${entryId}`, `/read/${entryId}/__data.json`]) {
+			const res = await fetch(url, { credentials: 'same-origin' });
+			if (res.ok && !res.redirected) await cache.put(url, res);
+		}
 		const marker = markerPath(seriesId, entryId);
 		const had = await cache.match(marker);
 		if (had && ((await had.json()) as Marker).version === manifest.version) return true;
@@ -77,11 +87,6 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 			await cache.put(url, new Response(body, { headers: res.headers }));
 		}
 		await cache.put(`/api/entries/${entryId}/pages`, manifestRes);
-		// The reader's own page and data, so it opens without the workstation.
-		for (const url of [`/read/${entryId}`, `/read/${entryId}/__data.json`]) {
-			const res = await fetch(url, { credentials: 'same-origin' });
-			if (res.ok) await cache.put(url, res);
-		}
 		const m: Marker = {
 			seriesId,
 			entryId,

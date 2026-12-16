@@ -56,7 +56,27 @@ on the tablet, and those modes leave nothing behind.
 
 The screens count markers, so an entry cut off half-way (offline mid-copy, the
 page closed) is never counted as cached, and the next open finishes it. An
-entry already cached at the same version is skipped.
+entry already cached at the same version keeps its pages, but **its OCR text
+and the reader's page and data are fetched again on every pass**: the pages
+keep their version, while what the reader is given changes with a release
+(migration 83 turned `ocr: { japanese }` into `ocr: { pack }`) and OCR reads a
+chapter after it is kept. A copy is replaced only by an answer that is `ok`
+and not redirected (a sign-in redirect answers 200 with the sign-in page), so
+a failed pass never costs the device what it had.
+
+**A copy kept before a release can still be old.** A pass runs only for the
+series open in the reader (`keepAhead`), so a chapter kept from another series
+keeps its old reader data until that series is read online again. The reader
+reads such a copy's `ocr.japanese` as the `ja` pack (`readerPackId`,
+`src/lib/ocr/place.ts`), and the series screen, whose copy is the service
+worker's network-first one, reads its `japanese` as `reads` (`ocrPlaceOf`,
+same file); [`LANGUAGES.md`](LANGUAGES.md), "OCR". Dropping those fallbacks
+needs every kept copy refreshed first: a one-time sweep over the markers
+(`listCached`) fetching each entry's `/read/<id>` and `__data.json`, which
+costs two requests per kept chapter on the first online open after the
+release (a phone with a few hundred kept chapters asks a few hundred pages of
+the workstation at once, so it would want pacing), and does nothing for the
+series screens, which refresh only when opened. Not built.
 
 The offline state (`src/lib/offline.svelte.ts`) reads the markers. From them
 come the library's CACHED shelf and dimmed uncached tiles, CONTINUE's "N OF M
@@ -474,7 +494,10 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
 - `tests/offline-flow.e2e.ts`: the production service worker end to end. It
   caches ahead, reads the next chapter with the network cut, queues the
   events, replays them when back online, and checks ↓ CACHE / REMOVE CACHE
-  and the `no-store` rule.
+  and the `no-store` rule. A chapter whose kept reader page and data are
+  rewritten to the shape before migration 83 opens offline with its blocks
+  and LOOK UP (by a link, from `__data.json`, and by a load, from the page),
+  and a keep pass online replaces both copies.
 - `tests/keep-plan.spec.ts`: the computer's plan and which kept series it
   hides. `tests/keep-app.spec.ts`: reading the app's answers, the sums, the
   queue's band and the PHONE row's words. `tests/phone-app-keep.e2e.ts`: the

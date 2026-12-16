@@ -168,3 +168,159 @@ test('nothing is kept while reveal is on', async ({ page, request }) => {
 	const plain = await request.get('/api/entries/999999/pages');
 	expect(plain.status()).toBe(404);
 });
+
+// ---- A copy kept before migration 83 ---------------------------------------
+//
+// The reader's data said `ocr: { japanese }` before the OCR setting was per
+// pack (doc/LANGUAGES.md, "OCR"); a chapter kept then still holds that copy
+// of `/read/<id>/__data.json`. These cases write it into Cache Storage by hand.
+
+/**
+ * Opens a chapter of the series with OCR'd blocks on its first page, online,
+ * and waits until the device keeps it. The seed reads Drawing's chapters up to
+ * the one in progress, and this file's first case reads on past it, so the
+ * chapter is looked for back from CONTINUE's.
+ */
+async function keepOpened(page: Page) {
+	const series = await seriesUrl(page);
+	const seriesId = Number(series.match(/\/series\/(\d+)/)![1]);
+	await controlled(page);
+	const href = await page.getByRole('link', { name: /▶/ }).first().getAttribute('href');
+	const blocks = async (id: number) => {
+		const r = await page.request.get(`/api/entries/${id}/text`);
+		if (!r.ok()) return 0;
+		return ((await r.json()) as { pages: (unknown[] | null)[] }).pages[0]?.length ?? 0;
+	};
+	let entry = Number(href!.match(/\/read\/(\d+)/)![1]);
+	for (let i = 0; i < 5 && !(await blocks(entry)); i++) entry--;
+	expect(await blocks(entry)).toBeGreaterThan(0);
+	await page.goto(`/read/${entry}?p=1`);
+	await readerReady(page);
+	// The marker is written last, after the reader's page and data.
+	await expect
+		.poll(
+			() =>
+				page.evaluate(
+					async (m) => !!(await (await caches.open('tsundoku-entries')).match(m)),
+					`/__cache/series/${seriesId}/entries/${entry}`
+				),
+			{ timeout: 60000 }
+		)
+		.toBe(true);
+	return entry;
+}
+
+/**
+ * The kept reader's `ocr`, rewritten to the shape before migration 83: `pack`
+ * becomes `japanese: true`, in `__data.json` (a client-side open reads it) and
+ * in the page (a load reads the copy written into it). `__data.json` is
+ * devalue's: every value is an index into the node's `data`, so `true` is
+ * appended and pointed at.
+ */
+function makeOld(page: Page, entry: number) {
+	return page.evaluate(async (url) => {
+		const cache = await caches.open('tsundoku-entries');
+		const res = (await cache.match(url))!;
+		const body = (await res.json()) as { nodes: ({ data?: unknown[] } | null)[] };
+		let rewrote = 0;
+		for (const node of body.nodes) {
+			const data = node?.data;
+			if (!data) continue;
+			for (const v of data) {
+				if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+				const o = v as Record<string, number>;
+				if (!('pack' in o && 'done' in o && 'total' in o)) continue;
+				delete o.pack;
+				o.japanese = data.push(true) - 1;
+				rewrote++;
+			}
+		}
+		await cache.put(url, new Response(JSON.stringify(body), { headers: res.headers }));
+		// And the page itself, whose data is written into it as JavaScript.
+		const pageUrl = url.replace(/\/__data\.json$/, '');
+		const html = (await cache.match(pageUrl))!;
+		let inPage = 0;
+		const old = (await html.text()).replace(/\bocr:\{pack:"[a-z]+"/g, () => {
+			inPage++;
+			return 'ocr:{japanese:true';
+		});
+		await cache.put(pageUrl, new Response(old, { headers: html.headers }));
+		return { data: rewrote, page: inPage };
+	}, `/read/${entry}/__data.json`);
+}
+
+/** Whether the kept `__data.json` and page still say `japanese` (the old shape). */
+const keptOld = (page: Page, entry: number) =>
+	page.evaluate(async (entry) => {
+		const cache = await caches.open('tsundoku-entries');
+		const says = async (url: string, old: RegExp) => {
+			const res = await cache.match(url);
+			return res ? old.test(await res.text()) : null;
+		};
+		return {
+			data: await says(`/read/${entry}/__data.json`, /"japanese"/),
+			page: await says(`/read/${entry}`, /\bocr:\{japanese:/)
+		};
+	}, entry);
+
+/**
+ * Read from the old copy (`readerPackId`): the blocks outlined with the
+ * controls, and a tap on one opens the lookup.
+ */
+async function looksUp(page: Page) {
+	await expect(page.locator('img[alt="Page 1"]')).toBeVisible();
+	const vp = page.viewportSize()!;
+	await page.touchscreen.tap(vp.width / 2, vp.height / 2);
+	await expect(page.getByRole('banner', { name: 'Reader' })).toBeVisible();
+	const ring = page.locator('.ring').first();
+	await expect(ring).toBeVisible();
+	const at = (await ring.boundingBox())!;
+	await page.touchscreen.tap(vp.width / 2, vp.height / 2);
+	await expect(page.locator('.ring')).toHaveCount(0);
+	await page.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2);
+	const panel = page.getByRole('region', { name: 'Lookup' });
+	await expect(panel).toContainText('LOOKUP · P. 1 · BLOCK 1');
+	await panel.getByRole('button', { name: 'Close lookup' }).click();
+}
+
+test('a chapter kept before the OCR setting was per pack opens offline with its blocks', async ({
+	page,
+	context
+}) => {
+	test.setTimeout(180_000);
+	const entry = await keepOpened(page);
+	expect(await makeOld(page, entry)).toEqual({ data: 1, page: 1 });
+	expect(await keptOld(page, entry)).toEqual({ data: true, page: true });
+
+	// Offline, from the next chapter (kept, today's shape), a link to it: the
+	// client asks for `__data.json`, then a reload reads the page's own copy.
+	await context.setOffline(true);
+	await page.goto(`/read/${entry + 1}?p=1`);
+	await readerReady(page);
+	await page.evaluate((href) => {
+		const a = Object.assign(document.createElement('a'), { href });
+		document.body.append(a);
+		a.click();
+	}, `/read/${entry}?p=1`);
+	await page.waitForURL(new RegExp(`/read/${entry}\\?`));
+	await looksUp(page);
+	await page.reload();
+	await readerReady(page);
+	await looksUp(page);
+	await context.setOffline(false);
+});
+
+test('a keep pass online replaces a copy kept before the OCR setting was per pack', async ({
+	page
+}) => {
+	test.setTimeout(180_000);
+	const entry = await keepOpened(page);
+	expect(await makeOld(page, entry)).toEqual({ data: 1, page: 1 });
+	expect(await keptOld(page, entry)).toEqual({ data: true, page: true });
+	// Opened again online: the keep pass runs for it, at the same version.
+	await page.goto(`/read/${entry}?p=1`);
+	await readerReady(page);
+	await expect
+		.poll(() => keptOld(page, entry), { timeout: 60000 })
+		.toEqual({ data: false, page: false });
+});
