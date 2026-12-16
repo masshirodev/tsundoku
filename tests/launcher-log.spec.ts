@@ -27,6 +27,26 @@ describe('the bundle’s logs', () => {
 		]);
 	});
 
+	it('keeps a character split between two chunks whole', () => {
+		const file = join(dir, 'c.log');
+		const log = new Log(file, { now: () => at });
+		// A pipe read ends wherever it ends, here inside the first character.
+		const bytes = Buffer.from('警告: x\n');
+		log.write('ERROR', bytes.subarray(0, 1));
+		log.write('INFO', Buffer.from('あ\n'));
+		log.write('ERROR', bytes.subarray(1));
+		// A string goes straight through, beside a level holding half a character.
+		log.write('ERROR', Buffer.from('い').subarray(0, 2));
+		log.write('INFO', 'plain\n');
+		log.write('ERROR', Buffer.concat([Buffer.from('い').subarray(2), Buffer.from('\n')]));
+		expect(readFileSync(file, 'utf8').split('\n').filter(Boolean)).toEqual([
+			'2026-10-30T18:03:23.487Z INFO  あ',
+			'2026-10-30T18:03:23.487Z ERROR 警告: x',
+			'2026-10-30T18:03:23.487Z INFO  plain',
+			'2026-10-30T18:03:23.487Z ERROR い'
+		]);
+	});
+
 	it('rotates before a file passes its size, keeping a few old ones', () => {
 		const file = join(dir, 'b.log');
 		const log = new Log(file, { max: 200, keep: 2, now: () => at });

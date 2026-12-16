@@ -7,6 +7,7 @@
  * line is on disk before a crash can lose it.
  */
 import { appendFileSync, existsSync, renameSync, rmSync, statSync } from 'node:fs';
+import { StringDecoder } from 'node:string_decoder';
 
 export type Level = 'INFO' | 'ERROR';
 
@@ -27,6 +28,15 @@ export class Log {
 	private size: number;
 	/** What came without its line's end yet, per level. */
 	private partial: Record<Level, string> = { INFO: '', ERROR: '' };
+	/**
+	 * A child's bytes, decoded as UTF-8 across chunks, one decoder per level:
+	 * a pipe read ends wherever it ends, often inside a character, and that
+	 * character decoded on its own came out as U+FFFD.
+	 */
+	private decoders: Record<Level, StringDecoder> = {
+		INFO: new StringDecoder('utf8'),
+		ERROR: new StringDecoder('utf8')
+	};
 
 	constructor(file: string, o: { max?: number; keep?: number; now?: () => Date } = {}) {
 		this.file = file;
@@ -41,9 +51,14 @@ export class Log {
 		this.size += Buffer.byteLength(s);
 	}
 
-	/** A child's output, as it comes: whole lines stamped, a partial one kept for the next chunk. */
+	/**
+	 * A child's output, as it comes: whole lines stamped, a partial one kept for
+	 * the next chunk, and the bytes of a character cut short kept too. A string
+	 * (the launcher's own lines) is whole already and goes straight through.
+	 */
 	write(level: Level, chunk: Buffer | string) {
-		const lines = (this.partial[level] + chunk.toString()).split(/\r?\n/);
+		const text = typeof chunk === 'string' ? chunk : this.decoders[level].write(chunk);
+		const lines = (this.partial[level] + text).split(/\r?\n/);
 		this.partial[level] = lines.pop() ?? '';
 		for (const l of lines) if (l.length) this.line(level, l);
 	}
