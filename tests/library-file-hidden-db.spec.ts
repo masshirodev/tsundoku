@@ -386,12 +386,23 @@ describe('while other requests run', () => {
 		// A clock that says each series took longer than the reads may run.
 		let at = 0;
 		const clock = vi.spyOn(performance, 'now').mockImplementation(() => (at += 1_000));
+		// The other request takes one turn of the event loop each time it gets one.
+		// Not a timer: a 0 ms timer is due only once a real millisecond has gone by,
+		// and the sixteen series here are read in less than three of them, so a
+		// timer counted the machine's speed, not the turns (it failed the gate at
+		// 2 when the run was quick). Without the reads letting go, this counts 0:
+		// the generator alone never leaves the microtasks.
 		let turns = 0;
-		const other = setInterval(() => turns++, 0);
+		let other: NodeJS.Immediate | undefined;
+		const turn = () => {
+			turns++;
+			other = setImmediate(turn);
+		};
+		other = setImmediate(turn);
 		try {
 			for await (const i of libraryItems(db, { ...options('shown'), pictures: false })) void i;
 		} finally {
-			clearInterval(other);
+			clearImmediate(other);
 			clock.mockRestore();
 		}
 		expect(turns).toBeGreaterThan(2);

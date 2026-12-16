@@ -312,6 +312,15 @@ ffmpeg fingerprints. To run them, install chromaprint's `fpcalc` or set
 `FPCALC`. To see the skip on a machine that has one, run with
 `FPCALC=/nonexistent`.
 
+**A spec that asks whether the server let other work in counts turns of the
+event loop, not timers.** The long reads (`library-file/write.ts`, the importer)
+let go with `setImmediate`, one turn at a time. A `setInterval(…, 0)` standing
+in for the other request is due only once a real millisecond has gone by, so it
+counts how fast the machine is: `library-file-hidden-db.spec.ts`'s "lets them
+in" case read sixteen series in under three milliseconds and failed the wave 56
+gate at 2 turns. It counts with a `setImmediate` chain instead, which gets one
+turn each time the reads let go and none if they never do.
+
 **Importer specs never read real data.** A real library is copyrighted and
 partly explicit. `tests/helpers/` holds a protobuf encoder and a zip writer, and
 `mihon-fixture.ts` uses them to synthesise a `Mihon/` folder of the same shape
