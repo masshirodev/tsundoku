@@ -208,3 +208,47 @@ test('a word looked up waits in /words until approved; unset Kumiko keeps it', a
 	await expect(page.locator('.row', { hasText: 'WORDS' })).toContainText('TO REVIEW');
 	await expect(page.locator('.row', { hasText: 'OCR' }).first()).toContainText('OF 58 CHAPTERS');
 });
+
+/**
+ * A lookup is logged once, whatever the server does while its panel is open:
+ * going out and coming back asks for the meanings again, never logs again.
+ * Not incognito (incognito logs nothing), so the case answers the log and the
+ * reading place itself and the seed keeps neither.
+ */
+test('a lookup open while the server goes out and comes back is logged once', async ({
+	page,
+	context
+}) => {
+	let posted = 0;
+	await page.route('**/api/lookups', (r) => {
+		if (r.request().method() !== 'POST') return r.continue();
+		posted++;
+		return r.fulfill({ json: { nth: 1, session: 1 } });
+	});
+	await page.route('**/api/reading*', (r) => r.fulfill({ json: { saved: false } }));
+	const { entry } = await series(page);
+	await page.goto(`/read/${entry}?p=1`);
+	await readerReady(page);
+	await expect(page.locator('img[alt="Page 1"]')).toBeVisible();
+
+	await tapBlock(page, FIRST);
+	await expect(panel(page).locator('.words button').first()).toBeVisible({ timeout: 15000 });
+	await expect.poll(() => posted).toBe(1);
+
+	const queued = () =>
+		page.evaluate(
+			() => (JSON.parse(localStorage.getItem('tsundoku.lookups') ?? '[]') as unknown[]).length
+		);
+	const offline = panel(page).getByText('○ NO MEANINGS OFFLINE');
+	await context.setOffline(true);
+	await expect(offline).toBeVisible();
+	// Out, the panel queues what it logs, in the same pass that draws the line.
+	expect(posted + (await queued())).toBe(1);
+	await context.setOffline(false);
+	await expect(offline).toHaveCount(0);
+	// Coming back flushes anything queued, so a second log would show as a
+	// POST or as a body still waiting: the two together stay at one. The
+	// second earlier logged within this second (3 at the end, unsplit).
+	await page.waitForTimeout(1000);
+	expect(posted + (await queued())).toBe(1);
+});

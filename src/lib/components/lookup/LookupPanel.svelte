@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { editionHere } from '$lib/web/room';
 	import { SERVER_OUT, noDictionary } from '$lib/web/words';
+	import { untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { offline } from '$lib/offline.svelte';
 	import { firstWord, ordinal, type Placement } from '$lib/languages/panel';
@@ -115,40 +116,52 @@
 		if (r) onfoot?.(what, r.from, r.to);
 	}
 
-	// A word selected: its meanings, and a line in the log.
+	// A word selected is logged once. The log reads the server's state when it
+	// sends (online it POSTs, out it queues), but must not follow it: the server
+	// going out and coming back with the panel open would log the word again.
 	$effect(() => {
 		const t = token;
+		const quiet = incognito;
+		const p = pack;
 		if (!t || !t.lookupable) return;
-		entries = null;
-		absent = false;
 		counts = null;
 		loggedHere = false;
+		if (quiet) return;
 		let gone = false;
-		if (!offline.serverOut) {
-			const range = selectedRange();
-			// The text after the word, so the dictionary can complete a phrase
-			// ("give up" for a tap on "give"); each pack asks for what it needs.
-			const after = range ? text.slice(range.to) : '';
-			const q = pack.query(t, after.slice(0, 80));
-			q.set('pack', pack.id);
-			void fetch(`${resolve('/api/define')}?${q}`)
-				.then((r) =>
-					r.ok ? (r.json() as Promise<{ entries: Entry[]; available?: boolean }>) : null
-				)
-				.then((r) => {
-					if (gone) return;
-					entries = r?.entries ?? [];
-					absent = r?.available === false;
-				})
-				.catch(() => undefined);
-		}
-		if (!incognito) void log(t, () => gone);
+		untrack(() => void log(t, p, () => gone));
 		return () => {
 			gone = true;
 		};
 	});
 
-	async function log(t: Token, gone: () => boolean) {
+	// And its meanings, asked again when the server comes back.
+	$effect(() => {
+		const t = token;
+		if (!t || !t.lookupable) return;
+		entries = null;
+		absent = false;
+		if (offline.serverOut) return;
+		let gone = false;
+		const range = untrack(selectedRange);
+		// The text after the word, so the dictionary can complete a phrase
+		// ("give up" for a tap on "give"); each pack asks for what it needs.
+		const after = range ? text.slice(range.to) : '';
+		const q = pack.query(t, after.slice(0, 80));
+		q.set('pack', pack.id);
+		void fetch(`${resolve('/api/define')}?${q}`)
+			.then((r) => (r.ok ? (r.json() as Promise<{ entries: Entry[]; available?: boolean }>) : null))
+			.then((r) => {
+				if (gone) return;
+				entries = r?.entries ?? [];
+				absent = r?.available === false;
+			})
+			.catch(() => undefined);
+		return () => {
+			gone = true;
+		};
+	});
+
+	async function log(t: Token, pack: Pack, gone: () => boolean) {
 		// Nothing to mine, so nothing to log or to queue: the workstation would
 		// refuse it anyway, and a word with no meaning cannot become a card.
 		if (!pack.mining) return;
