@@ -285,6 +285,10 @@ export function openingOf<E extends { entryId: number; base: boolean; rows: Page
  * - `dimmed`: drawn dim and inert. NOT READ YET is a server's book in a
  *   format not read here (`notReadYet`); NO FILE a chapter with no file that
  *   cannot be read online. An episode streams, so it is never NO FILE.
+ * - `stop`: what kind of focus stop the cell is. `link` when it opens
+ *   something; `inert` when it is dimmed, a stop that says why it opens
+ *   nothing; `none` with nothing to open and nothing to say (no entries, a
+ *   film with no file entry), which is not a stop at all.
  *
  * `anime` is the kind's medium (`kindFacts(…).medium === 'video'`), never a
  * kind name. READ AGAIN (`quiet`) is the caller's: it changes the words, not
@@ -302,25 +306,34 @@ export function continueCta(o: {
 	label: string;
 	short: string;
 	dimmed: 'not-yet' | 'no-file' | null;
+	stop: 'link' | 'inert' | 'none';
 } {
 	const { action, outline, anime, readOnline } = o;
-	if (outline) return { opens: null, label: 'CONTINUE', short: 'CONTINUE', dimmed: null };
+	if (outline)
+		return { opens: null, label: 'CONTINUE', short: 'CONTINUE', dimmed: null, stop: 'none' };
 	const opening = openingOf(o.editions);
 	if (opening) {
 		const label =
 			!o.editions!.read && opening.at !== null ? `READ FROM P. ${opening.at + 1}` : action.label;
-		return { opens: opening.edition.entryId, label, short: label, dimmed: null };
+		return { opens: opening.edition.entryId, label, short: label, dimmed: null, stop: 'link' };
 	}
 	const entry = action.entry;
 	if (notReadYet(entry, o.notYet))
-		return { opens: null, label: action.label, short: 'NOT READ YET', dimmed: 'not-yet' };
+		return {
+			opens: null,
+			label: action.label,
+			short: 'NOT READ YET',
+			dimmed: 'not-yet',
+			stop: 'inert'
+		};
 	if (entry && !entry.available && !anime && !readOnline)
-		return { opens: null, label: action.label, short: 'NO FILE', dimmed: 'no-file' };
+		return { opens: null, label: action.label, short: 'NO FILE', dimmed: 'no-file', stop: 'inert' };
 	return {
 		opens: entry ? entry.id : null,
 		label: action.label,
 		short: action.short || action.label,
-		dimmed: null
+		dimmed: null,
+		stop: entry ? 'link' : 'none'
 	};
 }
 

@@ -198,7 +198,8 @@ describe('CONTINUE, decided once for the panel and the bar (continueCta)', () =>
 			opens: first.id,
 			label: 'START',
 			short: 'CH. 1',
-			dimmed: null
+			dimmed: null,
+			stop: 'link'
 		});
 		// No short words: the label stands in.
 		expect(
@@ -214,7 +215,8 @@ describe('CONTINUE, decided once for the panel and the bar (continueCta)', () =>
 			opens: 2,
 			label: 'READ FROM P. 2',
 			short: 'READ FROM P. 2',
-			dimmed: null
+			dimmed: null,
+			stop: 'link'
 		});
 		// Never begun, or read: the series' own words, still the edition.
 		expect(continueCta({ ...plain, action: step(second), editions: folded(null) })).toMatchObject({
@@ -237,7 +239,8 @@ describe('CONTINUE, decided once for the panel and the bar (continueCta)', () =>
 			opens: null,
 			label: 'START',
 			short: 'NO FILE',
-			dimmed: 'no-file'
+			dimmed: 'no-file',
+			stop: 'inert'
 		});
 		expect(
 			continueCta({ ...plain, readOnline: true, action: step(away), editions: null })
@@ -257,19 +260,28 @@ describe('CONTINUE, decided once for the panel and the bar (continueCta)', () =>
 				action: step(away),
 				editions: null
 			})
-		).toEqual({ opens: null, label: 'START', short: 'NOT READ YET', dimmed: 'not-yet' });
+		).toEqual({
+			opens: null,
+			label: 'START',
+			short: 'NOT READ YET',
+			dimmed: 'not-yet',
+			stop: 'inert'
+		});
 	});
 
 	it('the outline opens nothing and says CONTINUE, whatever it stands on', () => {
 		expect(
 			continueCta({ ...plain, outline: true, action: step(first), editions: folded(2) })
-		).toEqual({ opens: null, label: 'CONTINUE', short: 'CONTINUE', dimmed: null });
+		).toEqual({ opens: null, label: 'CONTINUE', short: 'CONTINUE', dimmed: null, stop: 'none' });
 	});
 
-	it('nothing to continue opens nothing, and is not dimmed', () => {
+	it('nothing to continue opens nothing, is not dimmed, and is not a stop', () => {
+		// No entries, or a film with none: the bar's ▶ is neither a link nor an
+		// inert stop, as at the base, rather than a focusable cell that opens nothing.
 		expect(continueCta({ ...plain, action: step(null), editions: null })).toMatchObject({
 			opens: null,
-			dimmed: null
+			dimmed: null,
+			stop: 'none'
 		});
 	});
 });

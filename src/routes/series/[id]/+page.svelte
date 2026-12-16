@@ -1095,8 +1095,8 @@
 				class="cell go"
 				class:dim={go.dimmed !== null}
 				href={go.opens === null ? undefined : readHref(go.opens)}
-				aria-disabled={go.opens === null || undefined}
-				tabindex={go.opens === null ? 0 : undefined}
+				aria-disabled={go.stop === 'inert' || undefined}
+				tabindex={go.stop === 'inert' ? 0 : undefined}
 				data-focus-mark="in"
 				data-focus-id="series-continue"
 				data-focus-start="true"

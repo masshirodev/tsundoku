@@ -24,7 +24,9 @@ sheet.
   opening edition, `▶ READ FROM P. n` while it is begun, in whichever language
   it opens; a chapter with no file that cannot be read online dimmed as
   `▶ NO FILE`, and a server's book not read here yet as `▶ NOT READ YET`,
-  both opening nothing; a film's own step (its length, or the time left),
+  both opening nothing but still a stop that says why; with nothing to open
+  at all (no entries, a film with none) the cell is not a stop; a film's own
+  step (its length, or the time left),
   and `↺ WATCH AGAIN` once watched, as the panel says. Before, the bar opened the series' next
   chapter whatever the CTA opened, and a chapter the CTA refused. Tested in
   `tests/series-domain.spec.ts` (the decision) and `tests/editions-flow.e2e.ts`
