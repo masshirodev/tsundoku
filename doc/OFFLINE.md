@@ -198,10 +198,14 @@ its label, because a 404 can't say whether a series is gone or hidden since.
 queue is the device's, so a page pressed in one tab is often sent by another.
 The pass then tells the other tabs of this app over a `BroadcastChannel`
 named as the queue's database: each sent or refused item as its key and
-entry, and a sent one with no answer (the answer is written for the press it
-settles in the sending tab). A tab that hears a page sent re-reads what waits,
-so its KEEPING… ends without a reload; it learns the kept row itself at its
-next load. A browser with no `BroadcastChannel` re-reads what waits at each of
+entry, a sent page with the workstation's answer and a sent passage with none.
+A page's answer is the kept row (`{ highlight }`), the same in every tab, so
+the tab that pressed it draws it kept, ✓ HIGHLIGHTED and its tick, without a
+reload, though another tab sent it. A passage's answer is written for the
+press it settles in the sending tab (its `folded` names marks only that tab
+drew), so the other tabs get none: a text reader there whose waiting quote
+another tab sent keeps drawing it as waiting until reopened. Every tab that
+hears a send re-reads what waits, so its KEEPING… ends. A browser with no `BroadcastChannel` re-reads what waits at each of
 its own passes instead, which its timer runs every 15 seconds while its press
 waits.
 

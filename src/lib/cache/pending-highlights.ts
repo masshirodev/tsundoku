@@ -233,7 +233,10 @@ export function supersededKeys(): string[] {
 /** What a change names of an item: all another tab hears (`toOtherTabs`). */
 export type QueueItemRef = Pick<QueuedHighlight, 'key' | 'entry'>;
 export type QueueChange = {
-	/** `answer` is null when the send was another tab's. */
+	/**
+	 * The workstation's answer. Another tab's send carries it for a page (its
+	 * `{ highlight }` is the same for every tab) and null for a quote (`told`).
+	 */
 	sent: { item: QueueItemRef; answer: unknown }[];
 	/** Refused by this pass: told once, where what was refused before was told on opening. */
 	refused: QueueItemRef[];
@@ -271,17 +274,22 @@ function otherTabs(): BroadcastChannel | null {
 
 /**
  * A pass's sent and refused, here and in the other tabs. Each item goes as
- * its key and entry, and a sent one with no answer: the answer is the sending
- * tab's, written for the press it settles (a quote's `folded` names marks
- * only that tab drew), and a tab that did not press it has nothing waiting on
- * it but its KEEPING…, which a re-read of the device ends.
+ * its key and entry. A sent page goes with its answer: `{ highlight }` is the
+ * kept row, the same for every tab, so the tab that pressed it draws it kept
+ * (✓ and its tick) though another tab sent it. A sent quote goes with none:
+ * its answer's `folded` names marks only the sending tab drew, so the other
+ * tabs have nothing of it to draw from, and a re-read of the device ends their
+ * KEEPING….
  */
 function told(sent: QueueChange['sent'], refused: QueuedHighlight[] = []) {
 	changed(sent, refused);
 	// A pass's closing word with nothing in it is for this tab's own readers.
 	if (!sent.length && !refused.length) return;
 	otherTabs()?.postMessage({
-		sent: sent.map(({ item }) => ({ item: { key: item.key, entry: item.entry }, answer: null })),
+		sent: sent.map(({ item, answer }) => ({
+			item: { key: item.key, entry: item.entry },
+			answer: isQuoteKey(item.key) ? null : answer
+		})),
 		refused: refused.map((i) => ({ key: i.key, entry: i.entry }))
 	} satisfies QueueChange);
 }

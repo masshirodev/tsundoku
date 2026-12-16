@@ -159,22 +159,39 @@ describe('the queue', () => {
 		expect(fetchMock).toHaveBeenCalledTimes(2);
 	});
 
-	it('the other tabs hear what a pass sent, by key and entry, with no answer, and are heard', async () => {
+	it('the other tabs hear what a pass sent, by key and entry, a page with its answer and a quote with none, and are heard', async () => {
 		// Another tab of the app, as the browser joins them: by the channel's name.
 		const other = new BroadcastChannel('tsundoku.highlights-queue');
 		const heard: unknown[] = [];
 		other.onmessage = (e) => heard.push(e.data);
 		const here: unknown[] = [];
 		const off = onQueueChange((c) => here.push(c));
+		const quote = quoteKey(9, 0, 0, 0, 5);
 		try {
 			await queueHighlight(page(1), 10);
-			fetchMock.mockImplementation(async () => answer(201));
+			await queueHighlight(
+				{ key: quote, url: '/api/highlights/quotes', body: {}, entry: 9, label: '¶ 1' },
+				20
+			);
+			fetchMock.mockImplementation(async (url: string) =>
+				url.includes('/quotes')
+					? answer(201, { highlight: { id: 2 }, folded: [5] })
+					: answer(201, { highlight: { id: 1, page: 1 } })
+			);
 			await flushHighlights();
-			await vi.waitFor(() => expect(heard).toHaveLength(1));
-			expect(heard[0]).toEqual({
-				sent: [{ item: { key: '7:1:', entry: 7 }, answer: null }],
-				refused: []
-			});
+			// One message for each item sent.
+			await vi.waitFor(() => expect(heard).toHaveLength(2));
+			// A page's answer is the kept row, the same in every tab; a quote's
+			// `folded` names marks only this tab drew, so it goes with none.
+			expect(heard).toEqual(
+				expect.arrayContaining([
+					{
+						sent: [{ item: { key: '7:1:', entry: 7 }, answer: { highlight: { id: 1, page: 1 } } }],
+						refused: []
+					},
+					{ sent: [{ item: { key: quote, entry: 9 }, answer: null }], refused: [] }
+				])
+			);
 			// And the other way: a pass in that tab is told to this one's readers.
 			here.length = 0;
 			other.postMessage({ sent: [{ item: { key: '7:2:', entry: 7 }, answer: null }], refused: [] });

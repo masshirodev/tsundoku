@@ -453,7 +453,7 @@ test('a workstation that takes the POST and never answers: the press waits on th
 	expect(keptPages(entry)).toEqual(after);
 });
 
-test('a press sent by another tab: this tab stops saying KEEPING… without a reload', async ({
+test('a press sent by another tab: this tab draws it kept without a reload', async ({
 	page,
 	context
 }) => {
@@ -473,12 +473,20 @@ test('a press sent by another tab: this tab stops saying KEEPING… without a re
 			.poll(() => keptPages(entry), { timeout: RETRY_MS + 15_000 })
 			.toEqual([...before, 20].sort((a, b) => a - b));
 		// Read with the controls up: a hidden cell would say nothing either way.
-		// This tab has no answer to draw from, so it says HIGHLIGHT, not ✓.
+		// The other tab's pass hands on the page's answer, the kept row, so this
+		// tab draws it kept, as if it had sent it itself.
 		await expect(async () => {
 			await controls(page);
-			await expect(cell(page)).toHaveText('HIGHLIGHT', { timeout: 1_000 });
+			await expect(cell(page)).toHaveText('✓ HIGHLIGHTED', { timeout: 1_000 });
 		}).toPass({ timeout: 10_000 });
 		expect(await queued(page)).toEqual([]);
+		// Kept once: the tab that pressed it sent nothing of its own.
+		expect(
+			sql(
+				`SELECT id FROM highlights WHERE entry_id = ? AND page = 20 AND deleted_at IS NULL`,
+				entry
+			)
+		).toHaveLength(1);
 	} finally {
 		await page.unrouteAll({ behavior: 'ignoreErrors' });
 		await context.setOffline(false);
