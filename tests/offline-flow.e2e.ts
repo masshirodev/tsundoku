@@ -324,3 +324,75 @@ test('a keep pass online replaces a copy kept before the OCR setting was per pac
 		.poll(() => keptOld(page, entry), { timeout: 60000 })
 		.toEqual({ data: false, page: false });
 });
+
+// ---- What a keep pass will not keep ------------------------------------------
+//
+// The kept reader data is replaced on every keep pass (`cacheEntry`), but only
+// by this chapter's own: SvelteKit answers a redirect, or a load's error, for
+// `__data.json` as a 200 that `fetch` neither follows nor flags. The service
+// worker is blocked here, so `page.route` sees the pass's own requests; the
+// Cache Storage it writes is the page's, read directly.
+test.describe('a keep pass and a reader data answer that is not the chapter’s', () => {
+	test.use({ serviceWorkers: 'block' });
+
+	const keptData = (page: Page, entry: number) =>
+		page.evaluate(async (url) => {
+			const res = await (await caches.open('tsundoku-entries')).match(url);
+			return res ? res.text() : null;
+		}, `/read/${entry}/__data.json`);
+
+	test('a redirect, or a load’s error, leaves the kept copy as it was', async ({ page }) => {
+		test.setTimeout(180_000);
+		const series = await seriesUrl(page);
+		const seriesId = Number(series.match(/\/series\/(\d+)/)![1]);
+		// CONTINUE's chapter: unread, so the pass keeps it first, then the ones after.
+		const href = await page.getByRole('link', { name: /▶/ }).first().getAttribute('href');
+		const entry = Number(href!.match(/\/read\/(\d+)/)![1]);
+		await page.goto(`/read/${entry}?p=1`);
+		await readerReady(page);
+		await expect
+			.poll(
+				() =>
+					page.evaluate(
+						async (m) => !!(await (await caches.open('tsundoku-entries')).match(m)),
+						`/__cache/series/${seriesId}/entries/${entry}`
+					),
+				{ timeout: 60000 }
+			)
+			.toBe(true);
+		const kept = await keptData(page, entry);
+		expect(JSON.parse(kept!.split('\n', 1)[0])).toMatchObject({ type: 'data' });
+
+		const answers = {
+			// What `redirect()` in the hook or the load becomes for a data request.
+			redirect: { type: 'redirect', location: '/' },
+			// What `error(404)` in the load becomes: the page's node says so.
+			error: {
+				type: 'data',
+				nodes: [null, { type: 'error', error: { message: 'Not Found' }, status: 404 }]
+			}
+		};
+		for (const [name, body] of Object.entries(answers)) {
+			let answered = false;
+			await page.route(
+				(u) => u.pathname === `/read/${entry}/__data.json`,
+				(r) => {
+					answered = true;
+					return r.fulfill({ json: body });
+				}
+			);
+			// The pass is one chapter after another: the next chapter's manifest
+			// asked after that answer means this chapter's copy is settled.
+			const next = page.waitForRequest((r) => {
+				const m = new URL(r.url()).pathname.match(/^\/api\/entries\/(\d+)\/pages$/);
+				return answered && !!m && Number(m[1]) !== entry;
+			});
+			await page.goto(`/read/${entry}?p=1`);
+			await readerReady(page);
+			await next;
+			expect(answered, name).toBe(true);
+			expect(await keptData(page, entry), name).toBe(kept);
+			await page.unrouteAll({ behavior: 'wait' });
+		}
+	});
+});

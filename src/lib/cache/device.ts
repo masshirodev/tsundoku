@@ -50,6 +50,43 @@ export async function listCached(): Promise<Marker[]> {
 
 const inFlight = new Set<number>();
 
+/**
+ * Whether a fetched copy of the reader may replace the kept one: only this
+ * chapter's reader does, and anything else leaves the old copy, which still
+ * opens offline. Signed out, the manifest asked before this answers 401 (the
+ * hook's rule for `/api/`) and the pass ends first; what these checks hold is
+ * what a signed-in pass can still meet.
+ *
+ * - Not `ok`: a failure, or the load's own 404 for the page.
+ * - `redirected`: the page asked as a page is redirected (the hook's sign-in,
+ *   or the load sending a folded book or a shadowed chapter to the entry that
+ *   stands for it), and `fetch` follows it to another page's 200.
+ * - For `__data.json`, SvelteKit answers neither as a page: a redirect is a
+ *   200 JSON `{ type: 'redirect' }` that `fetch` does not follow
+ *   (`redirect_json_response` in the kit's `runtime/server/data/index.js` and
+ *   `respond.js`), and a load's error is a 200 whose node says
+ *   `{ type: 'error' }`. So its first line is read, from a clone, and only
+ *   `{ type: 'data' }` with no error node is kept. A redirect is not followed
+ *   into the cache either: what it points to is another entry, kept (or not)
+ *   under its own name.
+ */
+async function readerCopy(res: Response, data: boolean): Promise<boolean> {
+	if (!res.ok || res.redirected) return false;
+	if (!data) return true;
+	try {
+		// The first line is the whole answer, or its head when promises stream after it.
+		const [head] = (await res.clone().text()).split('\n', 1);
+		const body = JSON.parse(head) as { type?: unknown; nodes?: unknown };
+		return (
+			body.type === 'data' &&
+			Array.isArray(body.nodes) &&
+			!body.nodes.some((n) => (n as { type?: unknown } | null)?.type === 'error')
+		);
+	} catch {
+		return false;
+	}
+}
+
 /** Cache one entry, whole. Already cached at this version: nothing to do. */
 export async function cacheEntry(seriesId: number, entryId: number): Promise<boolean> {
 	const cache = await open();
@@ -67,11 +104,11 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 		// Refreshed every pass too, before the version check: the pages keep
 		// their version, but what the reader is given changes with releases
 		// (migration 83 made `ocr.japanese` `ocr.pack`), and a copy kept before
-		// one would outlive it. A failure never replaces a kept copy, nor does a
-		// redirect, which is the sign-in page answering 200.
+		// one would outlive it. Only this chapter's reader replaces a kept copy
+		// (`readerCopy`).
 		for (const url of [`/read/${entryId}`, `/read/${entryId}/__data.json`]) {
 			const res = await fetch(url, { credentials: 'same-origin' });
-			if (res.ok && !res.redirected) await cache.put(url, res);
+			if (await readerCopy(res, url.endsWith('/__data.json'))) await cache.put(url, res);
 		}
 		const marker = markerPath(seriesId, entryId);
 		const had = await cache.match(marker);

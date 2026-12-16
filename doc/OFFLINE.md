@@ -60,13 +60,20 @@ entry already cached at the same version keeps its pages, but **its OCR text
 and the reader's page and data are fetched again on every pass**: the pages
 keep their version, while what the reader is given changes with a release
 (migration 83 turned `ocr: { japanese }` into `ocr: { pack }`) and OCR reads a
-chapter after it is kept. A copy is replaced only by an answer that is `ok`
-and not redirected (a sign-in redirect answers 200 with the sign-in page), so
-a failed pass never costs the device what it had.
+chapter after it is kept. A copy is replaced only by this chapter's own reader
+(`readerCopy` in `src/lib/cache/device.ts`), so a failed pass never costs the
+device what it had: the page must be `ok` and not redirected (`fetch`
+follows a sign-in, or the load sending a folded book or a shadowed chapter on,
+to another page's 200), and `__data.json`, for which SvelteKit answers a
+redirect as a 200 `{ type: 'redirect' }` that is not followed and a load's
+error as a 200 whose node says `{ type: 'error' }`, must be `{ type: 'data' }`
+with no error node. Signed out, the manifest asked first answers 401 and the
+pass stops before either.
 
 **A copy kept before a release can still be old.** A pass runs only for the
-series open in the reader (`keepAhead`), so a chapter kept from another series
-keeps its old reader data until that series is read online again. The reader
+series open in the reader (`keepAhead`), or for the chapters the series screen
+is asked to keep (`cacheMany`), so a chapter kept from another series keeps its
+old reader data until that series is read, or kept again, online. The reader
 reads such a copy's `ocr.japanese` as the `ja` pack (`readerPackId`,
 `src/lib/ocr/place.ts`), and the series screen, whose copy is the service
 worker's network-first one, reads its `japanese` as `reads` (`ocrPlaceOf`,
@@ -506,7 +513,9 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   and the `no-store` rule. A chapter whose kept reader page and data are
   rewritten to the shape before migration 83 opens offline with its blocks
   and LOOK UP (by a link, from `__data.json`, and by a load, from the page),
-  and a keep pass online replaces both copies.
+  and a keep pass online replaces both copies. With the service worker
+  blocked, a keep pass answered for `__data.json` with a redirect, or with a
+  load's error, leaves the kept copy as it was.
 - `tests/keep-plan.spec.ts`: the computer's plan and which kept series it
   hides. `tests/keep-app.spec.ts`: reading the app's answers, the sums, the
   queue's band and the PHONE row's words. `tests/phone-app-keep.e2e.ts`: the
