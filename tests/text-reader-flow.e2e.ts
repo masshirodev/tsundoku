@@ -1235,6 +1235,9 @@ async function openFromContents(page: Page, label: string) {
 	await expect(page.locator('.flow')).not.toHaveClass(/sliding/);
 }
 
+/** The chapter a reader's URL names: its path, without the place (`?at=`). */
+const chapterOf = (url: string) => new URL(url).pathname;
+
 /** The flow's page, from its transform: 0 is the chapter's first. */
 const pageNo = (page: Page) =>
 	page.evaluate(() => {
@@ -1596,8 +1599,12 @@ test.describe("the band at a chapter's start", () => {
 	}) => {
 		const first = page.url();
 		await openFromContents(page, 'Vol. 2');
-		// The reader's URL follows the chapter 800 ms after it settles.
-		await expect(page).not.toHaveURL(first);
+		// The reader's URL follows the chapter 800 ms after it settles, and
+		// also writes the place in the chapter it is on: under load Vol. 1's own
+		// `?at=` could land after CONTENTS, and a URL that only differs from
+		// `first` was Vol. 1's, whose band has no title (`.cstart .t` missing).
+		// The chapter is the path's.
+		await expect.poll(() => chapterOf(page.url())).not.toBe(chapterOf(first));
 		const url = new URL(page.url());
 		// Vol. 2 (no heading, so a title in the band): the first paragraph's
 		// middle, on the band's page, and a paragraph pages further on.
@@ -1624,7 +1631,7 @@ test.describe("the band at a chapter's start", () => {
 		// band's page, not the illustration's.
 		const vol2 = page.url();
 		await openFromContents(page, 'Vol. 5');
-		await expect(page).not.toHaveURL(vol2);
+		await expect.poll(() => chapterOf(page.url())).not.toBe(chapterOf(vol2));
 		const vol5 = new URL(page.url());
 		for (const search of ['', '?at=0.0']) {
 			vol5.search = search;
