@@ -88,9 +88,26 @@ async function catalogSelecting(page: Page) {
 	await expect(band(page)).toHaveCount(1);
 }
 
+/**
+ * Every finite animation in the document done: the screen's own arrival
+ * slides it in (`[data-arrive]`, motion.css), and a box read mid-slide is
+ * off by the slide.
+ */
+async function settled(page: Page) {
+	await page.evaluate(() =>
+		Promise.all(
+			document
+				.getAnimations()
+				.filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
+				.map((a) => a.finished.catch(() => undefined))
+		)
+	);
+}
+
 /** Where the stack is, read once `el` has finished rising (a read mid-rise is the animation's). */
 async function stackAndBox(page: Page, el: Locator) {
 	await el.evaluate((n) => Promise.all(n.getAnimations().map((a) => a.finished)));
+	await settled(page);
 	const box = (await el.boundingBox())!;
 	const got = await page.evaluate((sel) => {
 		const s = document.querySelector(sel)!.getBoundingClientRect();
@@ -140,6 +157,7 @@ async function hitsItself(el: Locator) {
  * press on it reaches it.
  */
 async function endClearsBar(page: Page, screen: Locator, last: Locator, bar: Locator) {
+	await settled(page);
 	const room = await screen.evaluate((n) => parseFloat(getComputedStyle(n).paddingBottom));
 	const under = await bar.evaluate((n) => innerHeight - n.getBoundingClientRect().top);
 	expect(room).toBeGreaterThanOrEqual(under - 1);
@@ -151,6 +169,7 @@ async function endClearsBar(page: Page, screen: Locator, last: Locator, bar: Loc
 		await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
 		await page.waitForLoadState('networkidle');
 	}
+	await settled(page);
 	const row = (await last.boundingBox())!;
 	const b = (await bar.boundingBox())!;
 	expect(row.y + row.height).toBeLessThanOrEqual(b.y + 1);

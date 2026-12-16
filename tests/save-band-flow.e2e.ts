@@ -211,6 +211,7 @@ async function toHighlights(page: Page, wide: boolean) {
 /** Where the stack is, read once `el` has finished rising (a read mid-rise is the animation's). */
 async function stackAndBox(page: Page, el: Locator) {
 	await el.evaluate((n) => Promise.all(n.getAnimations().map((a) => a.finished)));
+	await settled(page);
 	const box = (await el.boundingBox())!;
 	const got = await page.evaluate((sel) => {
 		const s = document.querySelector(sel)!.getBoundingClientRect();
@@ -220,6 +221,37 @@ async function stackAndBox(page: Page, el: Locator) {
 	expect(got.height).toBeGreaterThanOrEqual(76);
 	expect(Math.abs(got.end - got.vh)).toBeLessThanOrEqual(1);
 	return { box, stack: got };
+}
+
+/**
+ * Every finite animation in the document done: the screen's own arrival
+ * slides it in (`[data-arrive]`, motion.css), and a box read mid-slide is
+ * off by the slide (the disk line read 65px high, once in six on the desktop).
+ */
+async function settled(page: Page) {
+	await page.evaluate(() =>
+		Promise.all(
+			document
+				.getAnimations()
+				.filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
+				.map((a) => a.finished.catch(() => undefined))
+		)
+	);
+}
+
+/** Scrolled to the document's end once the page is idle and still. */
+async function scrollToEnd(page: Page) {
+	await page.waitForLoadState('networkidle');
+	await settled(page);
+	await expect
+		.poll(() =>
+			page.evaluate(() => {
+				const doc = document.documentElement;
+				window.scrollTo(0, doc.scrollHeight);
+				return doc.scrollHeight - (scrollY + innerHeight);
+			})
+		)
+		.toBeLessThanOrEqual(1);
 }
 
 /** `el` ends where the stack starts: it sits on it, not under it. */
@@ -292,7 +324,7 @@ function seriesCases() {
 			.evaluate((n) => parseFloat(getComputedStyle(n).paddingBottom));
 		const under = await bar.evaluate((n) => innerHeight - n.getBoundingClientRect().top);
 		expect(room).toBeGreaterThanOrEqual(under - 1);
-		await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+		await scrollToEnd(page);
 		const lastRow = rows.last();
 		await expect(lastRow).toBeInViewport();
 		const row = (await lastRow.boundingBox())!;
@@ -395,7 +427,7 @@ function highlightsCases(wide: boolean) {
 		await toHighlights(page, wide);
 		// The disk line ends the page, so the page keeps the band's height under it.
 		const exp = page.getByRole('button', { name: 'EXPORT →' });
-		await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+		await scrollToEnd(page);
 		await clearOfStack(page, page.locator('footer.disk'));
 		await exp.click({ timeout: 5_000 });
 		const panel = page.getByRole('dialog', { name: 'Export' });
