@@ -597,8 +597,10 @@ Before a screen is left, `saveFocus` stores the focused thing's
 `data-focus-id` under the URL the screen belongs to: the URL it was _left_
 from, which on a popstate is not `location` any more. Coming back (`popstate`,
 the system's back or a `use:backLink` ←) puts focus back on it. It waits for the
-element (the library's grid arrives a page at a time) and holds it briefly while
-that page can redraw the tiles; the reader's first key, tap, wheel or finger
+element (the library's grid arrives a page at a time, and a catalog's way back
+may ask a slow source again) for up to 60 s, the engine's own limit on a list,
+and once it is there holds it for 180 frames while the page can redraw the
+tiles; the reader's first key, tap, wheel or finger
 scroll ends it (each held frame scrolls the tile into view, so a wheel left
 running would be pulled back).
 
@@ -778,7 +780,11 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   LATEST, a search, back from a preview and under FILTER's scrim, each
   reading the cover's computed ring and hitting all four sides and corners
   of it. BACK from FILTER's panel after a preview's way back: FILTER
-  takes the pad, and the earlier tile never does, sampled for 20 frames.
+  takes the pad, and the earlier tile never does, sampled for 20 frames. A way
+  back to a tile on POPULAR's second page (`?pages=2`) holds it, and is red
+  without the layout's `restoreFocus`; a way back whose list answers after
+  4.5 s, on a restarted server that kept nothing, still holds the tile (red
+  with the old 3 s wait); and an in-library tile's series ← lands back on it.
 - `tests/tv-library-top.e2e.ts` also has the forgetting: left by a key from
   SERIES TO LINK's REVIEW →, which has no id, BACK brings back no CONTINUE
   card an earlier visit left from, for 30 frames.

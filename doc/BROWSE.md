@@ -531,7 +531,14 @@ a list left by touch or mouse saved none, and one left by a key from something
 with no id forgot what an earlier visit noted. The tabs and FILTER carry ids
 too (`catalog-popular`, `catalog-latest`, `catalog-filter`): FILTER's panel is
 a URL of its own (`panel=1`), and BACK from it puts the pad back on FILTER, not
-on a tile an earlier preview was left from. The record the catalog once kept for
+on a tile an earlier preview was left from. The tile is waited for while this visit's
+answer comes: the server keeps a list's answer for fifteen minutes, and past
+that the way back asks the source again, which a slow site answers in seconds.
+`restoreFocus` looks for it for up to 60 s (the engine's limit on a list, after
+which the answer is a failure and there is no tile), and the reader's first
+key, tap, wheel or touch ends the wait. An in-library tile opens its series
+with this list as its `from=`, and the series' ← is one step back, so that way
+back holds the tile too. The record the catalog once kept for
 the preview's plain ← (`tsundoku.browse-left`) is retired: nothing writes or
 reads it. A forward visit starts at the top with no tile held, and a reload
 puts no tile back either (its scroll is the browser's own, SvelteKit restoring

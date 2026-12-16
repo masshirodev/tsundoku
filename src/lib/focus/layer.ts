@@ -1155,16 +1155,26 @@ export function saveFocus(url: URL | null): void {
  * paths). The grid arrives a page at a time after the screen does, and a page
  * that arrives can redraw the tiles under it, so the element is put back for a
  * short while rather than once; the reader's first key or tap ends it.
+ *
+ * It is waited for as long as a list can take to answer: a catalog's way back
+ * asks the source again once the server's fifteen minutes of keeping have
+ * gone, and a slow site answers in seconds. The ceiling is the engine's own
+ * limit on a list (`client.ts`, 60 s), past which the answer is a failure and
+ * no tile will come. Once found, it is held for HOLD_FRAMES while the page can
+ * still redraw it.
  */
 const STOPS = ['keydown', 'pointerdown', 'wheel', 'touchstart'] as const;
+const WAIT_MS = 60_000;
+const HOLD_FRAMES = 180;
 
 export function restoreFocus(pathname: string, search: string): void {
 	const id = load()[keyOf(pathname, search)];
 	if (!id) return;
 
 	let frame = 0;
-	let frames = 0;
+	let held = 0;
 	let done = false;
+	const since = performance.now();
 
 	const stop = () => {
 		done = true;
@@ -1173,10 +1183,10 @@ export function restoreFocus(pathname: string, search: string): void {
 	};
 	const tick = () => {
 		if (done) return;
-		if (++frames > 180) return stop();
 		const found = [
 			...document.querySelectorAll<HTMLElement>(`[data-focus-id="${CSS.escape(id)}"]`)
 		].find(isVisible);
+		if (found ? ++held > HOLD_FRAMES : performance.now() - since > WAIT_MS) return stop();
 		if (found && document.activeElement !== found) take(found);
 		frame = requestAnimationFrame(tick);
 	};
