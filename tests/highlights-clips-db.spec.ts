@@ -785,6 +785,103 @@ describe('a downloaded episode', () => {
 		expect(video.tags?.ENCODER).toContain(want);
 	}, 60_000);
 
+	/**
+	 * An MP4 with a mov_text track, as a phone or a download tool makes one:
+	 * mov_text cannot be copied into Matroska. Its first cue runs from 4.5 s to
+	 * 6.5 s, over the in point at 5.
+	 */
+	function movText(): string {
+		const file = join(src, 'episode.mp4');
+		if (existsSync(file)) return file;
+		const srt = join(src, 'overlap.srt');
+		writeFileSync(
+			srt,
+			[
+				'1\n00:00:04,500 --> 00:00:06,500\nacross the in point\n',
+				'2\n00:00:07,000 --> 00:00:08,000\ninside the range\n',
+				'3\n00:00:12,000 --> 00:00:13,000\npast the out point\n'
+			].join('\n')
+		);
+		ffmpeg([
+			'-i',
+			join(src, 'plain.mkv'),
+			'-i',
+			srt,
+			'-map',
+			'0',
+			'-map',
+			'1:s',
+			'-c:v',
+			'copy',
+			'-c:a',
+			'copy',
+			'-c:s',
+			'mov_text',
+			'-metadata:s:s:0',
+			'language=eng',
+			file
+		]);
+		return file;
+	}
+
+	it('from an MP4 with mov_text subtitles is made, its text track as SubRip with the cue over the in point', async () => {
+		stand.file = movText();
+		const { job: j } = await finished(ask(5, 9).id);
+		expect(j).toMatchObject({ step: 'made', why: null });
+		const r = row(j.highlightId!);
+		const file = join(area, String(r.copy_path));
+		const tracks = (
+			probe(file, 'stream=codec_type,codec_name:stream_disposition=default:stream_tags=language')
+				.streams as {
+				codec_type: string;
+				codec_name: string;
+				disposition: { default: number };
+				tags?: { language?: string };
+			}[]
+		).filter((s) => s.codec_type === 'subtitle');
+		expect(tracks.map((t) => [t.codec_name, t.tags?.language, t.disposition.default])).toEqual([
+			['subrip', 'eng', 1]
+		]);
+		const srt = execFileSync(
+			'ffmpeg',
+			['-v', 'error', '-i', file, '-map', '0:s:0', '-f', 'srt', '-'],
+			{
+				stdio: ['ignore', 'pipe', 'ignore']
+			}
+		).toString();
+		// The cue that began before the in point starts the clip, cut to its range.
+		expect(srt).toMatch(/00:00:00,000 --> 00:00:01,500\s+across the in point/);
+		expect(srt).toMatch(/00:00:02,000 --> 00:00:03,000\s+inside the range/);
+		expect(srt).not.toContain('past the out point');
+		expect(partsLeft()).toEqual([]);
+	}, 60_000);
+
+	it('says in its row which encoder cut it: H.264, or VP9 where this ffmpeg has neither H.264', async () => {
+		const { job: h } = await finished(ask(5, 9).id);
+		expect(row(h.highlightId!).quality).toBe('mkv h264');
+		// The same ffmpeg, listing no H.264 encoder: the lane falls back to VP9.
+		const real = process.env.FFMPEG ?? 'ffmpeg';
+		const fake = join(work, 'ffmpeg-no-h264');
+		writeFileSync(
+			fake,
+			`#!/bin/sh\nfor a in "$@"; do [ "$a" = -encoders ] && { "${real}" "$@" | grep -v -e libx264 -e libopenh264; exit 0; }; done\nexec "${real}" "$@"\n`
+		);
+		chmodSync(fake, 0o755);
+		process.env.FFMPEG = fake;
+		const { job: v } = await finished(ask(5, 7).id);
+		expect(v).toMatchObject({ step: 'made', why: null });
+		const r = row(v.highlightId!);
+		const video = (
+			probe(join(area, String(r.copy_path)), 'stream=codec_type,codec_name').streams as {
+				codec_type: string;
+				codec_name: string;
+			}[]
+		).find((s) => s.codec_type === 'video')!;
+		// Read off the made file: the row says what really cut it.
+		expect(video.codec_name).toBe('vp9');
+		expect(r.quality).toBe('mkv vp9');
+	}, 90_000);
+
 	it('no track was showing: none is the default', async () => {
 		const { job: j } = await finished(ask(2, 3, { subtitle: null }).id);
 		const file = join(area, String(row(j.highlightId!).copy_path));

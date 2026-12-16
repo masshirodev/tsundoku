@@ -221,7 +221,11 @@ once a candidate is picked, and MOVE never waits on it.
   full one kept within those ten minutes**: a source asked again too soon
   answers with fewer videos or none (AnimePahe, measured: 6, then 2, then 0,
   then 6 after 20 s), which isn't the episode losing its videos. An empty
-  answer isn't kept. A hidden series' episode is a 404 with reveal off. The
+  answer isn't kept. The answer is kept by the entry's id **and** the address
+  it was asked at (the source and the episode's `source_url`): SQLite gives a
+  deleted row's id to the next row written, so an episode added within ten
+  minutes of another's deletion could otherwise be served the deleted one's
+  servers; a kept answer for another address is not used. A hidden series' episode is a 404 with reveal off. The
   engine not answering is a 503 saying `down`, so the player can say so
   without naming it.
 - **Every address is a token**, `/api/anime/media/<token>`: an address and
@@ -256,9 +260,13 @@ once a candidate is picked, and MOVE never waits on it.
   the last one is kept in memory beside the token, and beside every playlist it
   was found in: `GET /api/anime/media/<token>/why?within=<ms>` answers
   `{ host }`, or null, for what failed while the player was on the stream. It
-  asks the host nothing, which may be over its limit already. An answer that
-  isn't a refusal takes the record back, unless it was asked for before the
-  refusal came. Where the engine follows a host's redirect inside its own
+  asks the host nothing, which may be over its limit already. An answer takes
+  the record back, unless it was asked for before the refusal came. A failure
+  that isn't the host's (a 5xx, a fetch that threw or timed out) is recorded
+  too, as no reason, on the address and every playlist above it, so what a
+  playlist says is its newest failure: a refusal of one variant that hls.js
+  got past by switching is not the reason a later 5xx on the other one gets.
+  It too leaves a refusal newer than its own asking standing. Where the engine follows a host's redirect inside its own
   proxy, the address it ended at isn't known here: such a page is not-video,
   and a 404 refused.
 - **Subtitles**, `/api/anime/subtitle/<token>`, are always WebVTT: SubRip's
@@ -926,14 +934,24 @@ WORKSTATION`. **In incognito** the look applies and a change lasts until
   `src/lib/library/player.ts`): HOST REFUSED, HOST OVER LIMIT or NOT A VIDEO
   under STOPPED AT on the server's row of that notice, after its STOPPED on the
   sheet's SERVER row, where it stays, and counted in NO SERVER's prose ("none
-  of them sent video: 2 were refused by their hosts …"). The move never waits
+  of them sent video: 2 were refused by their hosts …"), with NEVER LOWER on
+  too ("None of its servers sent video: …" in NOTHING KEEPS THE QUALITY's).
+  A fresh list starts the count over, so a fresh list NEVER LOWER refuses
+  ends on that panel with no reasons: nothing has failed since it came. The move never waits
   for the reason: it fills the row in when it comes. **The notice is up for 4 s,
   and for as long as its CHOOSE has focus**, when it says PLAYING once the next
   server does; BACK or moving on puts it away. On a TV with
   the bar hidden, ↑ goes straight to CHOOSE while the notice is up; with it
   shown, ↑ past the seek bar does. Off a TV, Tab does.
   Held upright it is taller than the picture, so it is drawn under the seek
-  bar, over the controls there. After the last, the list is asked for afresh once (a stream that
+  bar, over the controls there; BUFFERING is shorter, and held upright sits
+  over the waiting picture, above the controls, so its SERVER n NOW → can be
+  pressed. **A server chosen by hand** (BUFFERING's SERVER n NOW →, the
+  sheet's SERVER row) plays at the height playing now if it has it, else at
+  the quality this device starts it on (`capIndex`): a phone at 720 pressing
+  a server of 1080 and 480 plays 480, never its 1080. Only the setting-off
+  move by itself takes a server's first quality when the height is missing.
+  After the last, the list is asked for afresh once (a stream that
   stopped may have gone stale), then NO SERVER ANSWERED with TRY AGAIN. **With no
   server left to move to, a stall first drops one quality on the same
   server** (`stallStep`), at the same second, for this episode only, saying
@@ -1098,7 +1116,16 @@ no H.264.
   six cells at 360 px leave the stream 60 px, where `EN · 720P` wraps. So the
   stream cell shows the subtitle code alone with subtitles on (`EN`) and the
   quality alone without them (`720P`): the owner kept that short label
-  (2026-11-30), and the quality is read in the sheet. The cell's accessible
+  (2026-11-30), and the quality is read in the sheet. A code too wide for
+  60 px, the second track of a variant language (`ZH-HANT-2`, `ES-419-2`,
+  from `trackCodes`), is cut with an ellipsis on one line rather than broken
+  at its hyphens. It is cut only below about 430 px wide, so only on a phone,
+  where no tooltip shows, and the cell has no title. The sheet's subtitle
+  cells cut it the same way at a phone's width (`ZH-HANT…` beside `ZH-HANT`),
+  so on a phone the code is read whole nowhere: the two tracks are told apart
+  there by the cut and their order, and both carry the track's name. The
+  codes themselves are not shortened, since `-2` is what the sheet keys a
+  track by and a remembered choice is matched against. The cell's accessible
   name carries both values and what it opens, "Playback settings, English
   subtitles, 720P" (the track's name in full, as the language cells name
   themselves; "subtitles off" with none, "subtitles in the picture" for a
@@ -1217,8 +1244,9 @@ pure parts in `src/lib/library/anime-files.ts`).
   words with the server's name (`ROSEBAY · THE HOST REFUSED THIS VIDEO`,
   in `download_queue.error`): ffmpeg says only that its input failed, so
   what the host answered during the try is read from the streams' own record
-  ("Streams"), the length probe's request included. With several servers it is
-  the last one's. `/downloads` says it on an episode's FAILED row, without the
+  ("Streams"), the length probe's request included. It is the try's newest
+  failure under that stream: a refusal followed by a 5xx or a timeout is no
+  host's reason. With several servers it is the last one's. `/downloads` says it on an episode's FAILED row, without the
   server: `FAILED · THE HOST REFUSED THIS VIDEO · 3 TRIES`. The queue's
   `failure` stays `source`, so it is tried again as any source's failure is.
 - **Quality**: SETTINGS · EPISODES (1080P by default, 720P, 360P); ALL's

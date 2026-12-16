@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from './fixtures';
+import { ownId } from './helpers/own-id';
 import { ANIME_SOURCE, noVideo, resetEngine } from './browse-world';
 
 /**
@@ -16,7 +17,9 @@ import { ANIME_SOURCE, noVideo, resetEngine } from './browse-world';
  * after: the server keeps an episode's videos for ten minutes and asks for the
  * next episode's ahead (src/lib/server/anime/streams.ts), so a seeded episode
  * another spec has reached would play from what was kept, never asking the
- * source. In incognito, and the engine is reset.
+ * source. Both rows take ids of their own (`ownId`), since SQLite hands a
+ * deleted row's id to the next one written. In incognito, and the engine is
+ * reset.
  */
 test.describe.configure({ mode: 'serial' });
 
@@ -37,10 +40,11 @@ function series(slug: string, inLibrary: boolean): { series: number; entry: numb
 		const id = Number(
 			d
 				.prepare(
-					`INSERT INTO series (root_id, title, kind, source, status, added_at, indexed_at, origin_key, in_library)
-					VALUES (?, ?, 'anime', 'AnimePahe', 'ongoing', ?, ?, ?, ?)`
+					`INSERT INTO series (id, root_id, title, kind, source, status, added_at, indexed_at, origin_key, in_library)
+					VALUES (?, ?, ?, 'anime', 'AnimePahe', 'ongoing', ?, ?, ?, ?)`
 				)
 				.run(
+					ownId(),
 					root,
 					`No Server ${slug}`,
 					now,
@@ -52,10 +56,10 @@ function series(slug: string, inLibrary: boolean): { series: number; entry: numb
 		const entry = Number(
 			d
 				.prepare(
-					`INSERT INTO entries (series_id, position, label, added_at, season, episode_number, available, source_url)
-					VALUES (?, 1, 'Ep. 1', ?, 1, 1, 0, ?)`
+					`INSERT INTO entries (id, series_id, position, label, added_at, season, episode_number, available, source_url)
+					VALUES (?, ?, 1, 'Ep. 1', ?, 1, 1, 0, ?)`
 				)
-				.run(id, now, `/ep/${slug}-1`).lastInsertRowid
+				.run(ownId(), id, now, `/ep/${slug}-1`).lastInsertRowid
 		);
 		return { series: id, entry };
 	} finally {

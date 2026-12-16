@@ -120,9 +120,10 @@ test('hovering the picture leaves it untinted, and a visible control still tints
 /**
  * The player's own key. SETTINGS says what the player does on a device
  * that never touched it, an OFF already stored on the readers' key is carried
- * once, and after that the two are apart: RESET does not bring the old OFF
+ * once, and after that the two are apart: ON does not bring the old OFF
  * back, and the readers' key no longer moves the player. Through SETTINGS' own
  * row. A context of its own each, because the keys are this browser's storage.
+ * The states SETTINGS reads before any open are `tests/settings-domain.spec.ts`'s.
  */
 test.describe('the player’s CURSOR has its own key', () => {
 	const SHARED = 'tsundoku.reader.cursor';
@@ -174,9 +175,10 @@ test.describe('the player’s CURSOR has its own key', () => {
 		// SETTINGS now says what the player did.
 		await settings(page);
 		await expect(pressed(page, 'player-cursor')).toHaveText('OFF');
-		// ON is the default, so the page stores nothing: the key is removed.
+		// ON is the default, and is written out rather than removed: a removed key
+		// would read the readers' OFF again (the catalog's fallbackKey).
 		await row(page, 'player-cursor').getByRole('button', { name: 'ON', exact: true }).click();
-		await expect.poll(() => local(page, OWN)).toBeNull();
+		await expect.poll(() => local(page, OWN)).toBe('true');
 		expect(await local(page, SHARED)).toBe('false');
 		// The readers' OFF is still stored, and must not be read a second time.
 		expect(await cursorWhilePlaying(page)).toBe('none');

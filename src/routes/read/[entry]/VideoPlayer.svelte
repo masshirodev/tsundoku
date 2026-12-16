@@ -313,8 +313,9 @@
 	const whyNone = $derived(hostReasons(order.map((n) => (failed.has(n) ? hostSaid[n] : null))));
 	/**
 	 * NEVER LOWER: a stall waits rather than drop the quality, and moves only
-	 * to a server with the chosen one or better. This device's, as quality is;
-	 * read once, and the sheet writes it back.
+	 * to a server where the quality this episode's cap picks (`keptIndex`) is
+	 * the chosen one or better: a server's 1080 above a 720 cap is no move.
+	 * This device's, as quality is; read once, and the sheet writes it back.
 	 */
 	let keepQuality = $state(false);
 	/** The device's QUALITY from SETTINGS (a cap; null is HIGHEST), read once on mount. */
@@ -759,7 +760,8 @@
 	 */
 	let urlStart: string | null = page.url.searchParams.get('t');
 	/**
-	 * The second a `?t=` opened at, until the viewer plays from it. A link is not
+	 * The second a `?t=` opened at, until the viewer plays from it or seeks
+	 * elsewhere (`takePlace`). A link is not
 	 * the viewer's place: nothing is saved while the picture sits where the link
 	 * put it (the seek's own timeupdate would have sent it), and an in point past
 	 * the ending doesn't mark the episode watched.
@@ -1178,9 +1180,11 @@
 	}
 
 	/**
-	 * Onto server [n] at the same second. [index] is the quality NEVER LOWER's
-	 * rule chose there (`keepTo`); without one, the height playing now, else
-	 * the server's first, as a failover always took.
+	 * Onto server [n] at the same second, at quality [index] there. NEVER
+	 * LOWER's moves pass the index its rule chose (`keepTo`), and a choice by
+	 * hand passes `handIndex`'s (`chooseServer`). Only the setting-off failover
+	 * (`fail`) passes none, and takes the height playing now, else the
+	 * server's first, as a failover always took.
 	 */
 	function switchServer(n: number, at = position(), index?: number) {
 		const s = streams?.servers.find((x) => x.n === n);
@@ -1206,9 +1210,22 @@
 		if (phase === 'noServer') phase = 'playing';
 	}
 
+	/**
+	 * The quality a server picked by hand plays at: the height playing now if
+	 * it has it, so a height chosen in the sheet stays chosen, else the one
+	 * this device starts it on. Its top would play above a phone's cap.
+	 */
+	function handIndex(s: Server): number {
+		const height = quality?.height ?? null;
+		const same = quality ? s.qualities.findIndex((q) => q.height === height) : -1;
+		return same >= 0 ? same : startIndex(s);
+	}
+
 	function chooseServer(n: number, index?: number) {
+		const s = streams?.servers.find((x) => x.n === n);
+		if (!s) return;
 		byHand();
-		switchServer(n, position(), index);
+		switchServer(n, position(), index ?? handIndex(s));
 	}
 
 	/**
@@ -1506,9 +1523,19 @@
 		else video.pause();
 		showChrome();
 	}
+	/**
+	 * A seek the viewer made: the place is theirs from here. It ends a reload's
+	 * wait (left on the second a reload heads for, `onTime` would drop every
+	 * tick and `position()` keep answering it) and a `?t=`'s hold, so a seek
+	 * made while paused is recorded as a plain open's place is.
+	 */
+	function takePlace() {
+		reloadingTo = null;
+		heldAt = null;
+	}
 	function seek(by: number) {
 		if (!video) return;
-		reloadingTo = null;
+		takePlace();
 		video.currentTime = Math.max(0, Math.min(duration || Infinity, video.currentTime + by));
 		time = video.currentTime;
 	}
@@ -1531,7 +1558,10 @@
 		if (!video) return;
 		const skippingEnding = !inIntro && !!streams?.ending;
 		const r = inIntro ? streams?.intro : streams?.ending;
-		if (r) video.currentTime = r.end;
+		if (r) {
+			takePlace();
+			video.currentTime = r.end;
+		}
 		// SKIP ENDING is the viewer's other way of finishing an episode:
 		// the episode counts as watched the moment it is pressed, not only when
 		// the seek's next timeupdate happens to land.
@@ -1541,7 +1571,7 @@
 		}
 	}
 	function fromStart() {
-		reloadingTo = null;
+		takePlace();
 		if (video) video.currentTime = 0;
 		resumedAt = null;
 	}
@@ -1572,7 +1602,7 @@
 	function scrubTo(e: PointerEvent) {
 		const f = scrubFraction(e);
 		if (f === null || !video || !duration) return;
-		reloadingTo = null;
+		takePlace();
 		video.currentTime = f * duration;
 		time = video.currentTime;
 	}
@@ -2729,7 +2759,9 @@
 			aria-label="Clip {clock(k.from)} to {clock(k.to)}, play from {clock(k.from)}"
 			onclick={(e) => {
 				e.stopPropagation();
-				if (video) video.currentTime = k.from;
+				if (!video) return;
+				takePlace();
+				video.currentTime = k.from;
 			}}
 		></button>
 	{/each}
@@ -3413,7 +3445,12 @@
 					<button type="button" aria-label="On a minute" onclick={() => seek(60)}>+1m</button>
 					<!-- Six 60 px cells at 360 px: 'EN · 720P'
 					     wraps there, so the phone's cell shows the code alone; the
-					     sheet's own rows carry the language and the quality. -->
+					     sheet's own rows carry the language and the quality. A
+					     second track of a variant language (ZH-HANT-2) is still
+					     wider than the cell, and its hyphens would break it onto two
+					     lines: it is cut with an ellipsis. No title: the code is cut
+					     only at a phone's width, where nothing hovers. The cell's
+					     accessible name carries the track's name. -->
 					<button type="button" class="small" aria-label={streamName} onclick={() => (sheet = true)}
 						>{subLang || (quality ? qualityName(quality) : '')}</button
 					>
@@ -3544,7 +3581,11 @@
 				{#if phase === 'noServer'}
 					<div class="prose">
 						{#if keepQuality}
-							NEVER LOWER is on, so it waits at {keptName} rather than drop to what the source offers.
+							<!-- The reasons, where hosts said, in the same words as the other
+							     branch: doc/ANIME.md promises the panel counts them. -->
+							NEVER LOWER is on, so it waits at {keptName} rather than drop to what the source offers.{whyNone
+								? ` None of its servers sent video: ${whyNone}.`
+								: ''}
 							CHOOSE picks one of its servers or a lower quality by hand; TRY AGAIN asks the source for
 							its list afresh.
 						{:else}
@@ -3683,7 +3724,7 @@
 								>
 							</div>
 							<div class="note">
-								A STALL WAITS · ON MOVES ONLY TO A SERVER WITH THIS QUALITY OR BETTER
+								A STALL WAITS · ON MOVES ONLY TO A SERVER THAT PLAYS THIS QUALITY OR BETTER HERE
 							</div>
 						</div>
 					</div>
@@ -5197,6 +5238,13 @@
 			bottom: 0;
 			background: var(--surface-page);
 		}
+		/* BUFFERING held upright sits in the band, over the picture that is
+		   waiting: centred on the whole player it fell under the controls
+		   beneath the band, which hid it and took its SERVER n NOW → press. */
+		.player:not(.filled) .buffer {
+			z-index: 1;
+			top: calc(56px + 100vw * 9 / 32);
+		}
 		/* A layer of its own over the picture, letting taps through to it. */
 		.player:not(.filled) .portrait {
 			display: block;
@@ -5317,8 +5365,17 @@
 	.pcells button:last-child {
 		border-right: 0;
 	}
+	/* A block, not a flex box: text-overflow cuts a block's own line, never a
+	   flex item's anonymous text. Centred by its line height instead. */
 	.pcells .small {
+		display: block;
 		font-size: 12px;
+		line-height: 55px;
+		text-align: center;
+		padding: 0 4px;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.pnames {
 		display: flex;

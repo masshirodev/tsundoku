@@ -1,4 +1,4 @@
-import { clipRange, type ClipMark, type ClipRange } from '$lib/library/highlights';
+import { clipAsk, clipRange, type ClipMark, type ClipRange } from '$lib/library/highlights';
 import type { ClipJob } from '$lib/server/highlights/clips';
 
 /**
@@ -30,6 +30,16 @@ export const CLIP_REFUSED: Record<number, string> = {
 };
 
 const api = '/api/highlights/clips';
+
+/**
+ * The workstation's `sameRange` (`keepClip` in src/lib/server/highlights/clips.ts),
+ * which a server module cannot lend the page: the same range read through
+ * `clipAsk`, as the ask is, within 0.05 s at each end.
+ */
+function sameRange(job: { from: number; to: number }, from: number, to: number): boolean {
+	const range = clipAsk(from, to);
+	return !!range && Math.abs(job.from - range.from) < 0.05 && Math.abs(job.to - range.to) < 0.05;
+}
 
 export class ClipMarks {
 	mark = $state<ClipMark | null>(null);
@@ -86,7 +96,14 @@ export class ClipMarks {
 	) {
 		const r = this.range(playhead);
 		if (!r || r.length <= 0) return;
-		await this.#post({ entry: this.#entry, from: r.from, to: r.to, ...tracks, fresh });
+		const made = await this.#post({ entry: this.#entry, from: r.from, to: r.to, ...tracks, fresh });
+		// The workstation dropped this range's failure on taking the ask, as
+		// TRY AGAIN does here: its dashed box must not stay under what follows.
+		// Only once it answered, since an ask that never arrived dropped nothing.
+		if (made)
+			for (const j of this.jobs)
+				if (j.id !== made.id && j.step === 'failed' && sameRange(j, r.from, r.to))
+					this.dismiss(j.id);
 	}
 
 	/** TRY AGAIN: asks the stream afresh (?fresh=1 in the player's words, A8). */
@@ -98,7 +115,8 @@ export class ClipMarks {
 		await this.#post({ entry: this.#entry, from: job.from, to: job.to, ...tracks, fresh: true });
 	}
 
-	async #post(body: Record<string, unknown>) {
+	/** The job the workstation answered with, or null when it refused or never answered. */
+	async #post(body: Record<string, unknown>): Promise<ClipJob | null> {
 		this.#clearAsk();
 		try {
 			const r = await fetch(api, {
@@ -109,7 +127,7 @@ export class ClipMarks {
 			const refusal = CLIP_REFUSED[r.status];
 			if (refusal) {
 				this.refused = refusal;
-				return;
+				return null;
 			}
 			if (!r.ok) throw new Error(String(r.status));
 			const job = (await r.json()) as ClipJob;
@@ -118,9 +136,11 @@ export class ClipMarks {
 			else this.mark = null;
 			if (job.step === 'made') this.#learnKept(job);
 			this.#poll();
+			return job;
 		} catch {
 			// No answer at all: the range stands and the band says so.
 			this.unreachable = true;
+			return null;
 		}
 	}
 

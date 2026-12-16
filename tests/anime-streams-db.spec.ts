@@ -53,6 +53,29 @@ const HOSTS: Record<
 		status: 200,
 		headers: { 'content-type': 'application/vnd.apple.mpegurl' },
 		body: ['#EXTM3U', '#EXT-X-STREAM-INF:BANDWIDTH=1000', 'list.m3u8'].join('\n')
+	},
+	// A master of two variants: the first's segment is refused, the second
+	// plays and later fails another way, as hls.js recovering by a switch meets.
+	'two.m3u8': {
+		status: 200,
+		headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+		body: [
+			'#EXTM3U',
+			'#EXT-X-STREAM-INF:BANDWIDTH=2000',
+			'first.m3u8',
+			'#EXT-X-STREAM-INF:BANDWIDTH=1000',
+			'second.m3u8'
+		].join('\n')
+	},
+	'first.m3u8': {
+		status: 200,
+		headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+		body: ['#EXTM3U', '#EXTINF:6,', '400.mkv', '#EXT-X-ENDLIST'].join('\n')
+	},
+	'second.m3u8': {
+		status: 200,
+		headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+		body: ['#EXTM3U', '#EXTINF:6,', 'ok.mkv', '#EXTINF:6,', '500.mkv', '#EXT-X-ENDLIST'].join('\n')
 	}
 };
 /** Set to make a host answer something else from now on. */
@@ -289,6 +312,34 @@ describe('an episode’s streams', () => {
 			// Long after, none is none.
 			const later = (await streams.episodeStreams(shown, false, true, 1_000 + 11 * 60_000))!;
 			expect(later.servers).toEqual([]);
+		} finally {
+			videoAnswer = saved;
+		}
+	});
+
+	it('ask the source again when the entry’s address is not the one its kept answer was asked at', async () => {
+		const ep = episode(
+			(db.prepare(`SELECT series_id FROM entries WHERE id = ?`).get(shown) as { series_id: number })
+				.series_id
+		);
+		const first = (await streams.episodeStreams(ep, false, false, 1_000))!;
+		expect(first.servers.map((x) => x.name)).toEqual(['Kwik', 'Vidstream']);
+		const saved = videoAnswer;
+		try {
+			// Same address, inside the ten minutes: the kept answer, the source not asked.
+			videoAnswer = [KWIK_AND_VIDSTREAM[1]];
+			expect((await streams.episodeStreams(ep, false, false, 2_000))!.resolvedAt).toBe(1_000);
+			// The id now names another episode (SQLite gave a deleted row's id out
+			// again, or the address changed): the source is asked for it.
+			db.prepare(`UPDATE entries SET source_url = '/ep/other' WHERE id = ?`).run(ep);
+			const other = (await streams.episodeStreams(ep, false, false, 3_000))!;
+			expect(other.resolvedAt).toBe(3_000);
+			expect(other.servers.map((x) => x.name)).toEqual(['Vidstream']);
+			// And a source that answers that address with nothing is not given the
+			// other address's servers as its "recent full answer".
+			db.prepare(`UPDATE entries SET source_url = '/ep/third' WHERE id = ?`).run(ep);
+			videoAnswer = [];
+			expect((await streams.episodeStreams(ep, false, true, 4_000))!.servers).toEqual([]);
 		} finally {
 			videoAnswer = saved;
 		}
@@ -599,6 +650,74 @@ describe.each([
 		changed = { '400.mkv': 'ok.mkv' };
 		await (await streams.serveMedia(refused, null)).arrayBuffer();
 		expect([top, list, refused].map((t) => streams.hostFailureOf(t))).toEqual([null, null, null]);
+	});
+
+	it('is not the stream’s reason once a later failure under it was not the host’s', async () => {
+		const top = at('two.m3u8');
+		const [first, second] = await inside(top);
+		const [refused] = await inside(first);
+		const [ok, broken] = await inside(second);
+		const before = Date.now();
+		await expect(streams.serveMedia(refused, null)).rejects.toMatchObject({ host: 'refused' });
+		expect(streams.hostFailureOf(top, before)).toBe('refused');
+		// hls.js moves to the other variant, which plays...
+		await (await streams.serveMedia(ok, null)).arrayBuffer();
+		expect(streams.hostFailureOf(top, before)).toBe('refused');
+		// ...and then stops on a 5xx, which is not the host turning it away.
+		await new Promise((ok) => setTimeout(ok, 5));
+		await expect(streams.serveMedia(broken, null)).rejects.toMatchObject({ host: null });
+		expect([top, second, broken].map((t) => streams.hostFailureOf(t, before))).toEqual([
+			null,
+			null,
+			null
+		]);
+		// The refused variant's own record is its own, and stands.
+		expect(streams.hostFailureOf(first, before)).toBe('refused');
+		expect(streams.hostFailureOf(refused, before)).toBe('refused');
+	});
+
+	it('stays the stream’s reason when an earlier request fails late in another way', async () => {
+		const top = at('two.m3u8');
+		const [first] = await inside(top);
+		const [refused] = await inside(first);
+		// A request already on its way, which will end in a 5xx...
+		let release = () => {};
+		held = new Promise((ok) => (release = ok));
+		changed = { '400.mkv': '500.mkv' };
+		const early = streams.serveMedia(refused, null).catch((e: unknown) => e);
+		await new Promise((ok) => setTimeout(ok, 20));
+		changed = {};
+		const gate = held;
+		held = null;
+		// ...while a later one is refused: that refusal ended the stream.
+		await expect(streams.serveMedia(refused, null)).rejects.toMatchObject({ host: 'refused' });
+		release();
+		await gate;
+		expect(await early).toMatchObject({ host: null });
+		expect([top, first, refused].map((t) => streams.hostFailureOf(t))).toEqual([
+			'refused',
+			'refused',
+			'refused'
+		]);
+	});
+
+	it('is not the stream’s reason once a later fetch under it threw', async () => {
+		const top = at('two.m3u8');
+		const [first, second] = await inside(top);
+		const [refused] = await inside(first);
+		const [ok] = await inside(second);
+		const before = Date.now();
+		await expect(streams.serveMedia(refused, null)).rejects.toMatchObject({ host: 'refused' });
+		await new Promise((ok) => setTimeout(ok, 5));
+		// A timeout or a dropped connection: the fetch itself throws.
+		const fetchOf = globalThis.fetch;
+		globalThis.fetch = () => Promise.reject(new TypeError('fetch failed'));
+		try {
+			await expect(streams.serveMedia(ok, null)).rejects.toBeTruthy();
+		} finally {
+			globalThis.fetch = fetchOf;
+		}
+		expect(streams.hostFailureOf(top, before)).toBeNull();
 	});
 
 	it('is forgotten once the stream answers anything else, and never by an answer to an earlier request', async () => {

@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from './fixtures';
+import { ownId } from './helpers/own-id';
 import { ANIME_SOURCE, hostsRefuse, resetEngine } from './browse-world';
 
 /**
@@ -27,13 +28,6 @@ function db(): Database.Database {
 	if (!file) throw new Error(`no browse database in ${dir}`);
 	return new Database(join(dir, file));
 }
-
-/**
- * An entry's id far above the table's own. SQLite gives a deleted row's id out
- * again, and the server keeps an episode's videos by it for ten minutes: the
- * next series written, here or in another spec, would play this one's.
- */
-const ownId = () => 1_000_000_000 + Math.floor(Math.random() * 1_000_000_000);
 
 const made: number[] = [];
 /** A library series of one episode no other spec reaches. */
@@ -195,6 +189,39 @@ test('NO SERVER says why when every host turned the video away', async ({ page }
 	await page.locator('.player .icells').getByRole('button', { name: 'TRY AGAIN' }).click();
 	await expect(page.locator('.player .imid')).toContainText('NO SERVER ANSWERED');
 	await expect(prose).toContainText('1 was refused by its host and 1 has a host over its limit');
+});
+
+test('with NEVER LOWER on, NOTHING KEEPS THE QUALITY says why every host turned the video away', async ({
+	page
+}) => {
+	await page.addInitScript(() => localStorage.setItem('tsundoku:anime:keep', 'true'));
+	const asked: string[] = [];
+	page.on('request', (r) => {
+		if (/\/api\/anime\/(media|episode)\//.test(r.url()))
+			asked.push(new URL(r.url()).pathname + new URL(r.url()).search);
+	});
+	const { opened } = await play(page, 'keeps', false);
+	await opened;
+	const panel = page.locator('.player .imid');
+	const prose = panel.locator('.prose');
+	await expect(panel).toContainText('NOTHING KEEPS THE QUALITY');
+	await expect(prose).toContainText(
+		'NEVER LOWER is on, so it waits at 360P rather than drop to what the source offers. None of its servers sent video: 1 was refused by its host and 1 has a host over its limit.'
+	);
+	// The path that holds reasons: the fresh list was attached and both of its
+	// servers failed again (a refused fresh list would leave none, since a
+	// fresh list starts the count over).
+	const fresh = asked.findIndex((u) => u.endsWith('/videos?fresh=1'));
+	expect(fresh).toBeGreaterThan(0);
+	expect(
+		asked.slice(fresh + 1).filter((u) => /\/media\/[^/]+$/.test(u)).length
+	).toBeGreaterThanOrEqual(2);
+	// The same reasons after TRY AGAIN, asked of the hosts again.
+	await page.locator('.player .icells').getByRole('button', { name: 'TRY AGAIN' }).click();
+	await expect(panel).toContainText('NOTHING KEEPS THE QUALITY');
+	await expect(prose).toContainText(
+		'None of its servers sent video: 1 was refused by its host and 1 has a host over its limit.'
+	);
 });
 
 test('the keyboard reaches CHOOSE, which waits for as long as it has focus', async ({ page }) => {
