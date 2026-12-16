@@ -609,17 +609,25 @@ test.describe('the player, tablet landscape', () => {
 		// draws from here on, then seek, then read what it drew and where it ended.
 		// The −10 S one goes first, on its own 900 ms timer.
 		await expect(player.locator('.flash')).toHaveCount(0);
+		// The end screen too: one episode flows into the next with no countdown
+		// (VideoPlayer's `onEnded`), so END · EP. 9 is drawn only while EP. 10
+		// loads, and a poll for it missed it about one run in four.
 		await page.evaluate(() => {
 			const seen: string[] = [];
-			(window as unknown as { flashes: string[] }).flashes = seen;
+			const ends: string[] = [];
+			Object.assign(window, { flashes: seen, ends });
 			new MutationObserver(() => {
 				for (const by of document.querySelectorAll('.player .flash .by'))
 					if (!seen.includes(by.textContent ?? '')) seen.push(by.textContent ?? '');
+				const end = document.querySelector('.player .inter .kick > div')?.textContent ?? '';
+				if (end.startsWith('END ·') && !ends.includes(end)) ends.push(end);
 			}).observe(document.body, { childList: true, subtree: true, characterData: true });
 		});
 		const right = { x: box.x + box.width * 0.85, y: mid.y };
 		await page.mouse.dblclick(right.x, right.y);
-		await expect(player.getByText(/^END · EP\. 9/)).toBeVisible();
+		await expect
+			.poll(() => page.evaluate(() => (window as unknown as { ends: string[] }).ends))
+			.toEqual(['END · EP. 9']);
 		expect(await page.evaluate(() => (window as unknown as { flashes: string[] }).flashes)).toEqual(
 			['+10 S']
 		);
