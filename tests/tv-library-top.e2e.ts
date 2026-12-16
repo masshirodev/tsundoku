@@ -23,20 +23,20 @@ const focused = (page: Page) =>
  * From the screen's start to SORT's cell, the way a remote gets there. The
  * tabs take the width and FILTER is the KIND band's last cell, at the
  * right edge under SORT: down to the band, along it to FILTER, then up.
+ * The walk stops at FILTER by its name, not where the pad stops moving: →
+ * from FILTER goes on to whatever stands right of its edge higher up, and on
+ * the shared seed that is the SERIES TO LINK band's ✕, whose up is MORE.
  */
 async function toSort(page: Page) {
 	await page.keyboard.press('ArrowDown'); // the screen's start, the first CONTINUE card
 	await page.keyboard.press('ArrowDown'); // the shelf tabs
 	await page.keyboard.press('ArrowDown'); // the KIND band
 	await expect.poll(() => focused(page)).toMatch(/^ALL/);
-	// Along the band to the last, FILTER, under the sort.
-	let last = '';
-	for (let i = 0; i < 12; i++) {
+	// Along the band to its last cell, FILTER ("Filter", or "Filter, n on").
+	for (let i = 0; i < 12 && !/^Filter(,|$)/.test(await focused(page)); i++) {
 		await page.keyboard.press('ArrowRight');
-		const now = await focused(page);
-		if (now === last) break;
-		last = now;
 	}
+	await expect.poll(() => focused(page)).toMatch(/^Filter(,|$)/);
 	// Up lands in the SORT block: on SORT, or on ↓ / ↑ beside it, then left.
 	// The tabs run under SORT once the flow files beside this one have made
 	// shelves enough on the shared database, so up may stop on them first.
