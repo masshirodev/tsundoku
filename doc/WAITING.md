@@ -187,6 +187,32 @@ media queries and the first paint stay in CSS. Readers write
   for the bar (122px, 182px with REFRESH's band) and for BACK TO TOP, and BACK
   TO TOP itself.
 - `NewShelfSheet.svelte`, the library's one sheet that is not a `Sheet`.
+- The series screen (`src/routes/series/[id]/+page.svelte`): its bulk bar's
+  `bottom`, and the 76px room it keeps under the list while selecting.
+- `PageMenu.svelte`, the PAGES grid's page menu on the series screen: its
+  sheet's `bottom` and `max-height` (90dvh less the stack), and on a TV the
+  panel's `bottom`. Its layers sit under the stack as a `Sheet`'s do: the
+  catcher (z 40, the whole screen) and the dimming hole (41) are below the
+  stack's 45, so the band is not dimmed and RETRY and PUT BACK are pressed
+  while the menu is open (a press on the band does not close it), and the
+  sheet (42) is lifted onto the stack rather than drawn over it. They stay
+  over everything else the screen draws (a `Sheet` at 21 the highest) and
+  over the layout's reveal frame (30).
+- BROWSE: `PressBar.svelte`'s bar, and the 120px room `/browse` and a
+  catalog (`/browse/[source]`) keep under their rows for it; and
+  `/browse/extensions`' bar and its two rooms (64px, 192px on a phone).
+  BROWSE saves nothing itself: the band there is one carried in.
+- `/highlights`: the open item (the whole screen but the stack below the
+  desktop; on the desktop its height is panelFit's room less the stack),
+  EXPORT's panel (top to the stack), and the page's own end, so the disk
+  line's EXPORT → clears the stack; and `SaveClipSheet.svelte`'s `bottom` and
+  `max-height` (90dvh less the stack). Each scrim stays the whole screen,
+  under the stack.
+
+The readers' own sheets and menus (`ImageReader`, `TextReader`,
+`ReadingSheet`, `ReaderPageMenu` and the rest under `src/routes/read/`) are
+exempt: the layout mounts no `SaveBand` under `/read`, so no band is ever
+over them.
 
 The stack is not a stop the focus layer moves: `src/lib/focus/geometry.ts`
 keeps treating it as pinned over the bottom edge (on a TV's two columns ↓
@@ -195,7 +221,11 @@ doc/FOCUS.md, "Sections"), and nothing there reads the variable. The lift is a j
 variable at once, with no transition of its own (doc/MOTION.md has no token
 for it). `tests/library-flow.e2e.ts` ("a failed save’s band pushes sheets and
 the bulk bar up") presses HIDE on the long-press sheet and on the bulk bar with
-a band up, on a tablet and a phone.
+a band up, on a tablet and a phone. `tests/save-band-flow.e2e.ts` does the
+same for the series screen's bar and room, its page menu (with PUT BACK
+pressed while it is open) and `/highlights`' open item, EXPORT and SAVE
+CLIP's sheet, and `tests/browse-save-band.e2e.ts` for BROWSE's bars and
+rooms, with the band carried in from the library.
 
 ## The reader
 

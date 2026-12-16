@@ -1772,15 +1772,17 @@
 		text-decoration: none;
 		white-space: nowrap;
 	}
+	/* The bulk bar's room, and a failed save's stack under it (doc/WAITING.md). */
 	.screen.selecting {
-		padding-bottom: calc(64px + env(safe-area-inset-bottom));
+		padding-bottom: calc(64px + env(safe-area-inset-bottom) + var(--save-band-h, 0px));
 	}
-	/* The bulk bar: six cells, one row on the tablet and the desktop. */
+	/* The bulk bar: six cells, one row on the tablet and the desktop. On a
+	   failed save's stack, not under it. */
 	.bulk {
 		position: fixed;
 		left: var(--sheet-left, 0);
 		right: 0;
-		bottom: 0;
+		bottom: var(--save-band-h, 0px);
 		z-index: 10;
 		background: var(--surface-page);
 		border-top: var(--rule-strong);
@@ -1899,7 +1901,7 @@
 			display: inline;
 		}
 		.screen.selecting {
-			padding-bottom: calc(192px + env(safe-area-inset-bottom));
+			padding-bottom: calc(192px + env(safe-area-inset-bottom) + var(--save-band-h, 0px));
 		}
 	}
 	/* A TV draws no SELECT, as the library draws none. */

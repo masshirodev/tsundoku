@@ -1971,8 +1971,9 @@
 		flex: 1;
 		--list-top: var(--header-h);
 	}
+	/* The bulk bar's room, and a failed save's stack under it (doc/WAITING.md). */
 	.series.selecting {
-		padding-bottom: 76px;
+		padding-bottom: calc(76px + var(--save-band-h, 0px));
 	}
 
 	/* ---- top bar ---- */
@@ -2141,11 +2142,12 @@
 	}
 
 	/* ---- bulk bar ---- */
+	/* On a failed save's stack, not under it (doc/WAITING.md, "The stack covers nothing"). */
 	.bulk {
 		position: fixed;
 		left: var(--sheet-left, 0);
 		right: 0;
-		bottom: 0;
+		bottom: var(--save-band-h, 0px);
 		z-index: 10;
 		display: flex;
 		height: 76px;

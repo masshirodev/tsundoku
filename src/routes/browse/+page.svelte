@@ -443,9 +443,10 @@
 			padding: 0 14px;
 		}
 	}
-	/* Selecting: the bulk bar is pinned under the list, so the list ends above it. */
+	/* Selecting: the bulk bar is pinned under the list, on a failed save's stack
+	   while one is up (doc/WAITING.md), so the list ends above both. */
 	.screen.selecting {
-		padding-bottom: 120px;
+		padding-bottom: calc(120px + var(--save-band-h, 0px));
 	}
 	/* Transcribed from the design: its literals; colours are tokens. */
 	.screen {

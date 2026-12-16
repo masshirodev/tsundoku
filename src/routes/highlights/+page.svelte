@@ -642,12 +642,15 @@
 	 * tidy-up must not round them. The marker's colours (`--mk-*`) are tokens,
 	 * mapped by the app's theme (src/lib/styles/markers.css).
 	 */
+	/* The disk line ends the page, with EXPORT → in it: a failed save's stack
+	   keeps its own room under it (doc/WAITING.md, "The stack covers nothing"). */
 	.hl-page {
 		display: flex;
 		flex-direction: column;
 		flex: 1;
 		min-width: 0;
 		min-height: 100dvh;
+		padding-bottom: var(--save-band-h, 0px);
 		color: var(--text-1);
 	}
 	/* It stays, as every TopBar does, and the open item beside the list stays under it. */
@@ -1189,11 +1192,13 @@
 		z-index: 19;
 		background: var(--scrim);
 	}
+	/* From the top to a failed save's stack, not under it; the scrim stays the
+	   whole screen, under the stack (doc/WAITING.md, "The stack covers nothing"). */
 	.export {
 		position: fixed;
 		z-index: 20;
 		top: 0;
-		bottom: 0;
+		bottom: var(--save-band-h, 0px);
 		right: 0;
 		width: min(560px, 100vw);
 		display: flex;
@@ -1246,9 +1251,10 @@
 		.tag .short {
 			display: inline;
 		}
+		/* The whole screen but a failed save's stack: its bar is its foot. */
 		.open {
 			position: fixed;
-			inset: 0;
+			inset: 0 0 var(--save-band-h, 0px);
 			z-index: 18;
 			width: auto;
 			border-left: 0;
@@ -1259,12 +1265,13 @@
 			display: none;
 		}
 		/* The open item stays beside the list while the list scrolls, in the room
-		   it really has: under the header until the page scrolls (panelFit). */
+		   it really has: under the header until the page scrolls (panelFit), less
+		   a failed save's stack, which the bar would otherwise sit under. */
 		.open {
 			position: sticky;
 			top: 64px;
 			align-self: flex-start;
-			height: var(--panel-room, 100dvh);
+			height: calc(var(--panel-room, 100dvh) - var(--save-band-h, 0px));
 		}
 		.title {
 			border-left: 0;
