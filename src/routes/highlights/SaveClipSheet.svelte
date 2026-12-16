@@ -302,15 +302,17 @@
 		z-index: 30;
 		background: var(--scrim);
 	}
+	/* On a failed save's stack, as every sheet is (doc/WAITING.md, "The stack
+	   covers nothing"); the scrim stays the whole screen, under the stack. */
 	.save {
 		position: fixed;
 		z-index: 31;
 		left: 0;
 		right: 0;
-		bottom: 0;
+		bottom: var(--save-band-h, 0px);
 		margin: 0 auto;
 		max-width: 560px;
-		max-height: 90dvh;
+		max-height: calc(90dvh - var(--save-band-h, 0px));
 		overflow-y: auto;
 		overscroll-behavior: contain;
 		display: flex;
@@ -321,7 +323,7 @@
 	}
 	/* Past its 560px the sheet floats over the scrim, centred, touching
 	   neither side of the screen: its sides are drawn. Its foot is the
-	   screen's bottom edge. */
+	   screen's bottom edge, or a failed save's stack while one is up. */
 	@media (min-width: 561px) {
 		.save {
 			border-left: var(--hairline);

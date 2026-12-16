@@ -1,0 +1,446 @@
+import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { mkdirSync, rmSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { type Locator, type Page } from '@playwright/test';
+import Database from 'better-sqlite3';
+import { expect, test } from './fixtures';
+import { E2E_TOKEN } from '../playwright.config';
+import { startPreview } from './highlights-preview';
+
+/**
+ * A failed save's band stack covers nothing outside the library either
+ * (doc/WAITING.md, "The stack covers nothing: sheets sit above it"): with a
+ * band up, the series screen's bulk bar and the room under its list, its page
+ * menu, and /highlights' open item, EXPORT and SAVE CLIP's sheet each sit on
+ * the stack, and each one's last control is pressed as a finger presses it.
+ * A control that writes or starts work is pressed with `trial`, which runs
+ * Playwright's hit-target check (the band taking the pointer fails it) and
+ * does nothing.
+ *
+ * /highlights needs highlights, and the shared seed has none, so this file
+ * seeds the seed into a database of its own, adds a quote and a clip, and
+ * serves the same build on a port the OS gives it (highlights-flow's
+ * arrangement); it writes nothing to the shared database. It runs once, in
+ * tablet-portrait (a `*-flow.e2e.ts`), with a phone's width and the desktop's
+ * two panes as describes of their own.
+ */
+test.describe.configure({ timeout: 60_000 });
+
+const PORT = await new Promise<number>((resolve, reject) => {
+	const probe = createServer();
+	probe.once('error', reject);
+	probe.listen(0, '127.0.0.1', () => {
+		const { port } = probe.address() as AddressInfo;
+		probe.close(() => resolve(port));
+	});
+});
+const base = `http://localhost:${PORT}`;
+const scratch = join(tmpdir(), `tsundoku-e2e-save-band-flow-${process.pid}`);
+const dbPath = join(scratch, 'library.sqlite');
+let server: ChildProcess | null = null;
+let quoteId = 0;
+let clipId = 0;
+
+test.use({ baseURL: base });
+
+test.beforeAll(async () => {
+	test.setTimeout(90_000);
+	rmSync(scratch, { recursive: true, force: true });
+	mkdirSync(scratch, { recursive: true });
+	execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/seed.ts'], {
+		env: { ...process.env, DATABASE_PATH: dbPath, NODE_NO_WARNINGS: '1' },
+		stdio: 'pipe'
+	});
+	// The clip's copy, a real one: SAVE CLIP's sheet reads its tracks before it offers SAVE.
+	mkdirSync(join(scratch, 'highlights', 'clips'), { recursive: true });
+	execFileSync('ffmpeg', [
+		...['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=5:duration=2'],
+		...['-pix_fmt', 'yuv420p', join(scratch, 'highlights', 'clips', '0123abcd.mkv')]
+	]);
+	const db = new Database(dbPath);
+	try {
+		const put = (kind: string, extra: string, values: unknown[]) =>
+			Number(
+				db
+					.prepare(
+						`INSERT INTO highlights (kind, series_id, entry_id, number, block, block_offset, page,
+							clip_in, clip_out, series_title, series_kind, entry_label, quote, paragraph, context,
+							colour, note, made_at, copy_path)
+						VALUES (?, NULL, NULL, ?, ?, 0, NULL, ?, ?, ?, ?, ?, ?, ?, '', NULL, '', ?, ?)`
+					)
+					.run(kind, ...values, extra).lastInsertRowid
+			);
+		quoteId = put('quote', '', [
+			3,
+			3,
+			null,
+			null,
+			'Lantern Street',
+			'novel',
+			'Ch. 3',
+			'A line kept',
+			'A line kept, in its paragraph.',
+			Date.now()
+		]);
+		// Older lines, enough that the list outruns a desktop's window: the open
+		// item beside it is then as tall as the window (panelFit), which is
+		// where its bar met the stack.
+		for (let i = 1; i <= 40; i++)
+			put('quote', '', [
+				i,
+				i,
+				null,
+				null,
+				'Lantern Street',
+				'novel',
+				`Ch. ${i}`,
+				`An older line, ${i}`,
+				`An older line, ${i}, in its paragraph.`,
+				Date.now() - i * 3_600_000
+			]);
+		// A clip kept with a copy: the open item offers SAVE CLIP, and its sheet.
+		clipId = put('clip', 'clips/0123abcd.mkv', [
+			7,
+			null,
+			724,
+			816,
+			'Harbour Lights',
+			'anime',
+			'Ep. 7',
+			'',
+			'',
+			Date.now() - 60_000
+		]);
+	} finally {
+		db.close();
+	}
+	// Vite itself, not through npx, so the pid killed is the server's own.
+	server = await startPreview(
+		() =>
+			spawn(
+				process.execPath,
+				['node_modules/vite/bin/vite.js', 'preview', '--port', String(PORT), '--strictPort'],
+				{
+					env: {
+						...process.env,
+						DATABASE_PATH: dbPath,
+						TSUNDOKU_TOKEN: E2E_TOKEN,
+						TSUNDOKU_ANILIST: 'off',
+						LIBRARY_ROOT: join(scratch, 'library'),
+						TSUNDOKU_HOME: join(scratch, 'home'),
+						HIGHLIGHTS_DIR: join(scratch, 'highlights'),
+						COVER_DIR: join(scratch, 'covers')
+					},
+					stdio: 'ignore'
+				}
+			),
+		base,
+		'the save-band-flow preview'
+	);
+});
+
+test.afterAll(() => {
+	server?.kill();
+	server = null;
+	rmSync(scratch, { recursive: true, force: true });
+});
+
+/** SaveBand's own stack: other screens draw a `.stack` of their own. */
+const STACK = '.stack:has(> .band[role="alert"])';
+const band = (page: Page) => page.locator('[role="alert"]');
+
+/** One rating lost on the series screen, as a dropped connection loses it. */
+async function raiseRating(page: Page) {
+	await page.route('**/series/*?/rate', (route) => route.abort());
+	const panel = page.getByRole('region', { name: 'About this series' });
+	await panel.getByRole('button', { name: 'Rate 4 of 10' }).click();
+	await expect(band(page)).toHaveCount(1);
+	await expect(band(page)).toContainText('NOT SAVED');
+}
+
+/** One FAV lost on a library tile: the band rides along to the next screen in memory. */
+const isFav = (u: URL) => u.pathname === '/' && u.search === '?/favourite';
+async function raiseFav(page: Page) {
+	await page.route(isFav, (route) => route.abort());
+	await page.goto('/?shelf=all&sort=title');
+	const tile = page.locator('.grid .tile', { hasText: 'Hoshi no Umi no Tabibito' });
+	await expect(tile).toBeVisible();
+	await page.waitForLoadState('networkidle');
+	// The tile may be under where the stack will be; the stack is what is tested.
+	await tile.getByRole('button', { name: 'Favourite' }).evaluate((b: HTMLElement) => b.click());
+	await expect(band(page)).toHaveCount(1);
+}
+
+/** PUT BACK, and the lost writes let through again. */
+async function lowerBand(page: Page) {
+	await band(page)
+		.getByRole('button', { name: /PUT BACK/ })
+		.click();
+	await expect(band(page)).toHaveCount(0);
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+}
+
+/** The series screen, opened from the library: a click, so nothing in memory is lost. */
+async function openSeries(page: Page, title: string) {
+	await page.goto('/?shelf=all&sort=title');
+	await page.locator('.grid .tile', { hasText: title }).first().click();
+	await page.waitForURL(/\/series\/\d+/);
+	await page.waitForLoadState('networkidle');
+}
+
+/**
+ * /highlights as a person reaches it, by a click, so the band comes along:
+ * MORE's row below the desktop, the sidebar's on it.
+ */
+async function toHighlights(page: Page, wide: boolean) {
+	if (wide) {
+		await page.locator('.side-foot > a', { hasText: /^HIGHLIGHTS/ }).click();
+	} else {
+		await page.getByRole('button', { name: 'MORE' }).click();
+		await page
+			.getByRole('dialog', { name: 'More' })
+			.getByRole('link', { name: /^HIGHLIGHTS →/ })
+			.click();
+	}
+	await expect(page).toHaveURL(/\/highlights$/);
+	await expect(band(page)).toHaveCount(1);
+}
+
+/** Where the stack is, read once `el` has finished rising (a read mid-rise is the animation's). */
+async function stackAndBox(page: Page, el: Locator) {
+	await el.evaluate((n) => Promise.all(n.getAnimations().map((a) => a.finished)));
+	const box = (await el.boundingBox())!;
+	const got = await page.evaluate((sel) => {
+		const s = document.querySelector(sel)!.getBoundingClientRect();
+		return { top: s.top, end: s.bottom, height: s.height, vh: innerHeight };
+	}, STACK);
+	// The stack is up, a band tall, and whole on screen.
+	expect(got.height).toBeGreaterThanOrEqual(76);
+	expect(Math.abs(got.end - got.vh)).toBeLessThanOrEqual(1);
+	return { box, stack: got };
+}
+
+/** `el` ends where the stack starts: it sits on it, not under it. */
+async function sitsOnStack(page: Page, el: Locator) {
+	const { box, stack } = await stackAndBox(page, el);
+	expect(Math.abs(box.y + box.height - stack.top)).toBeLessThanOrEqual(1);
+	expect(box.y).toBeGreaterThanOrEqual(0);
+}
+
+/** `el` is wholly on screen and wholly above the stack. */
+async function clearOfStack(page: Page, el: Locator) {
+	const { box, stack } = await stackAndBox(page, el);
+	expect(box.y + box.height).toBeLessThanOrEqual(stack.top + 1);
+	expect(box.y).toBeGreaterThanOrEqual(0);
+}
+
+/** The last control `scope` draws, in the document's order. */
+const lastControl = (scope: Locator) => scope.locator('button:visible, a:visible').last();
+
+/**
+ * A press on the middle of `el` lands on `el`: the hit test a click makes,
+ * which a disabled cell (one that `click({ trial })` would wait on) still
+ * answers. The band over it answers with itself.
+ */
+async function hitsItself(el: Locator) {
+	const hit = await el.evaluate((n) => {
+		const r = n.getBoundingClientRect();
+		const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+		return at ? n.contains(at) : false;
+	});
+	expect(hit, 'a press on its middle reaches it').toBe(true);
+}
+
+function seriesCases() {
+	test('the series screen’s bulk bar sits on the band, and its last cell is pressed', async ({
+		page
+	}) => {
+		await openSeries(page, 'Dungeon Meshi');
+		await raiseRating(page);
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		await page.locator('.entry .entry-btn').first().click();
+		const bar = page.locator('form.bulk');
+		await expect(bar).toBeVisible();
+		await sitsOnStack(page, bar);
+		// Every cell writes or starts work, so none is pressed for real. The last
+		// one is often dimmed (nothing of the tick to drop), so its hit test is
+		// read directly; the last live one is pressed with trial, which runs the
+		// same test and presses nothing.
+		const last = lastControl(bar);
+		await clearOfStack(page, last);
+		await hitsItself(last);
+		await bar.locator('button:not([disabled])').last().click({ trial: true, timeout: 5_000 });
+		await expect(band(page)).toHaveCount(1);
+		await lowerBand(page);
+	});
+
+	test('the room under the series screen’s list grows by the band, so its last row clears the bar', async ({
+		page
+	}) => {
+		await openSeries(page, 'Return of the Mount Hua Sect');
+		await raiseRating(page);
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		const rows = page.locator('.entry .entry-btn');
+		await rows.first().click();
+		const bar = page.locator('form.bulk');
+		await expect(bar).toBeVisible();
+		// The room, as the browser resolved it, holds the bar and the stack under it.
+		const room = await page
+			.locator('.series.selecting')
+			.evaluate((n) => parseFloat(getComputedStyle(n).paddingBottom));
+		const under = await bar.evaluate((n) => innerHeight - n.getBoundingClientRect().top);
+		expect(room).toBeGreaterThanOrEqual(under - 1);
+		await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+		const lastRow = rows.last();
+		await expect(lastRow).toBeInViewport();
+		const row = (await lastRow.boundingBox())!;
+		const barBox = (await bar.boundingBox())!;
+		expect(row.y + row.height).toBeLessThanOrEqual(barBox.y + 1);
+		// The last row ticks as a finger ticks it: neither the bar nor the band takes the press.
+		await lastRow.click({ timeout: 5_000 });
+		await expect(lastRow).toHaveAttribute('aria-pressed', 'true');
+		await lowerBand(page);
+	});
+}
+
+test.describe('the series screen', () => {
+	seriesCases();
+
+	test('the page menu sits on the band, and the band stays pressable while it is open', async ({
+		page
+	}) => {
+		await openSeries(page, 'Natsu no Owari ni Kimi to');
+		await raiseRating(page);
+		const menu = await holdCell(page);
+		const sheet = page.locator('.sheet[role="dialog"]');
+		await sitsOnStack(page, sheet);
+		const read = menu.getByRole('link', { name: /▶ READ FROM P\. \d+/ });
+		await clearOfStack(page, read);
+		// The band is not dimmed under the menu's scrim, and PUT BACK is its own
+		// press: the menu stays open, and the rating is back as stored.
+		await band(page)
+			.getByRole('button', { name: /PUT BACK/ })
+			.click({ timeout: 5_000 });
+		await expect(band(page)).toHaveCount(0);
+		await expect(menu).toBeVisible();
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		await menu.getByRole('button', { name: 'Close' }).click();
+		await expect(menu).toHaveCount(0);
+	});
+
+	test('the page menu’s last control, ▶ READ FROM, is pressed with the band up', async ({
+		page
+	}) => {
+		await openSeries(page, 'Natsu no Owari ni Kimi to');
+		await raiseRating(page);
+		const menu = await holdCell(page);
+		const read = menu.getByRole('link', { name: /▶ READ FROM P\. \d+/ });
+		await expect(lastControl(menu)).toHaveText(/▶ READ FROM P\. \d+/);
+		await clearOfStack(page, read);
+		await read.click({ timeout: 5_000 });
+		await page.waitForURL(/\/read\//);
+		// The reader mounts no stack; the band is still held, and is back on the way back.
+		await page.goBack();
+		await page.waitForURL(/\/series\/\d+/);
+		await expect(band(page)).toHaveCount(1);
+		await lowerBand(page);
+	});
+
+	test.describe('on a phone', () => {
+		test.use({ viewport: { width: 412, height: 915 } });
+		seriesCases();
+	});
+});
+
+/**
+ * Hold a cell of the PAGES grid until the page menu shows, then let go: the
+ * long press (cover-menu-flow's). The cell may be under where the stack is,
+ * so it is held where the grid's first row is on screen.
+ */
+async function holdCell(page: Page) {
+	const cell = page.locator('[data-cell="0"]');
+	await cell.scrollIntoViewIfNeeded();
+	const box = (await cell.boundingBox())!;
+	await page.mouse.move(box.x + box.width / 2, box.y + Math.min(box.height / 2, 40));
+	await page.mouse.down();
+	const menu = page.getByRole('dialog', { name: /^Page \d+$/ });
+	await expect(menu).toBeVisible();
+	await page.mouse.up();
+	return menu;
+}
+
+function highlightsCases(wide: boolean) {
+	test('the open item’s bar sits clear of the band, and its last cell, DELETE, is pressed', async ({
+		page
+	}) => {
+		await raiseFav(page);
+		await toHighlights(page, wide);
+		await page.locator(`a.hl[data-highlight="${quoteId}"]`).click();
+		const open = page.locator('aside.open');
+		await expect(open).toBeVisible();
+		const bar = open.locator('.bar.b');
+		if (!wide) await sitsOnStack(page, open);
+		await clearOfStack(page, bar);
+		const del = bar.getByRole('button', { name: 'DELETE', exact: true });
+		await expect(lastControl(bar)).toHaveText('DELETE');
+		// DELETE writes: trial presses nothing.
+		await del.click({ trial: true, timeout: 5_000 });
+		await lowerBand(page);
+	});
+
+	test('EXPORT sits on the band, and its last cell is pressed', async ({ page }) => {
+		await raiseFav(page);
+		await toHighlights(page, wide);
+		// The disk line ends the page, so the page keeps the band's height under it.
+		const exp = page.getByRole('button', { name: 'EXPORT →' });
+		await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+		await clearOfStack(page, page.locator('footer.disk'));
+		await exp.click({ timeout: 5_000 });
+		const panel = page.getByRole('dialog', { name: 'Export' });
+		await expect(panel).toBeVisible();
+		await sitsOnStack(page, panel);
+		const save = panel.getByRole('link', { name: /^SAVE .*\.MD$/ });
+		await expect(lastControl(panel)).toHaveText(/^SAVE .*\.MD$/);
+		await clearOfStack(page, save);
+		const file = page.waitForEvent('download');
+		await save.click({ timeout: 5_000 });
+		expect((await file).suggestedFilename()).toMatch(/\.md$/);
+		await panel.getByRole('button', { name: 'Close' }).click({ timeout: 5_000 });
+		await expect(panel).toHaveCount(0);
+		await lowerBand(page);
+	});
+}
+
+test.describe('/highlights', () => {
+	highlightsCases(false);
+
+	test('SAVE CLIP’s sheet sits on the band, and its last button is pressed', async ({ page }) => {
+		await raiseFav(page);
+		await toHighlights(page, false);
+		await page.locator(`a.hl[data-highlight="${clipId}"]`).click();
+		await page
+			.locator('aside.open')
+			.getByRole('button', { name: 'SAVE CLIP' })
+			.click({ timeout: 5_000 });
+		const sheet = page.getByRole('dialog', { name: 'Save clip' });
+		await expect(sheet).toBeVisible();
+		// Its tracks read, so SAVE is offered.
+		await expect(sheet.locator('.go')).toBeVisible();
+		await sitsOnStack(page, sheet);
+		// SAVE starts a file or an MP4's work: trial presses nothing.
+		const last = lastControl(sheet);
+		await expect(last).toHaveText(/^SAVE /);
+		await clearOfStack(page, last);
+		await last.click({ trial: true, timeout: 5_000 });
+		await sheet.getByRole('button', { name: 'Close' }).click({ timeout: 5_000 });
+		await expect(sheet).toHaveCount(0);
+		await lowerBand(page);
+	});
+
+	test.describe('on a desktop', () => {
+		test.use({ viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false });
+		highlightsCases(true);
+	});
+});

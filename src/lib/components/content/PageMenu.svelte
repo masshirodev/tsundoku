@@ -129,10 +129,18 @@
 </div>
 
 <style>
+	/*
+	 * Its layers sit under a failed save's stack (z 45), as a Sheet's do
+	 * (doc/WAITING.md, "The stack covers nothing"): the catcher and the dimming
+	 * hole below it, so RETRY and PUT BACK stay pressable and undimmed while the
+	 * menu is open, and the sheet lifted onto the stack by its height. Over
+	 * everything else the series screen draws (Sheet's 21 the highest) and over
+	 * the layout's reveal frame (30).
+	 */
 	.catcher {
 		position: fixed;
 		inset: 0;
-		z-index: 60;
+		z-index: 40;
 		border: 0;
 		background: transparent;
 		cursor: default;
@@ -140,7 +148,7 @@
 	/* The pressed page: its light kept, ringed, the rest dimmed around it. */
 	.hole {
 		position: fixed;
-		z-index: 61;
+		z-index: 41;
 		pointer-events: none;
 		box-shadow:
 			inset 0 0 0 3px var(--accent),
@@ -159,11 +167,11 @@
 		position: fixed;
 		left: 0;
 		right: 0;
-		bottom: 0;
-		z-index: 62;
+		bottom: var(--save-band-h, 0px);
+		z-index: 42;
 		display: flex;
 		flex-direction: column;
-		max-height: 90dvh;
+		max-height: calc(90dvh - var(--save-band-h, 0px));
 		overflow-y: auto;
 		background: var(--surface-page);
 		color: var(--text-1);
@@ -442,7 +450,7 @@
 			left: auto;
 			right: 0;
 			top: 0;
-			bottom: 0;
+			bottom: var(--save-band-h, 0px);
 			width: var(--tv-panel-w);
 			max-height: none;
 			border-top: 0;
