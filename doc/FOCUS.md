@@ -252,18 +252,30 @@ a tablet stack is not a column, and a desktop's browser scrolls for itself):
   focused stop's bottom, held inside the section's box (a stop scrolled away
   above the screen starts from the section's top, so the bar above is not below
   it).
-- **A stop pinned over a section's bottom edge is below what ends above it.**
-  `position: fixed` puts it over the edge, so measured from the edge it would
-  be nothing's next: that is `SaveBand` on the series screen, a failed save's
-  PUT BACK and RETRY, drawn on every screen and so while both columns are. ↓
-  reaches it from the last stop of a section whose stops end above it (at
-  960×540, a list of six rows or fewer), once the section's own stops and its
-  scroll are spent; touching counts. A stop the band covers has nothing below
-  it, as under the ordinary rule: a list of seven rows or more ends under it
-  and stays on its last row, and so does `DETAILS`, the panel's last stop.
-  SELECT's bulk bar (`.bulk`) is the same shape and is reached the other way:
-  in SELECT the list is the only column, wears no mark, and the ordinary rule
-  reaches the bar.
+- **A stop pinned over a section's bottom edge is below every stop it
+  covers.** `position: fixed` puts it over the edge, so measured from the edge
+  it would be nothing's next: that is `SaveBand` on the series screen, a failed
+  save's PUT BACK and RETRY, drawn on every screen and so while both columns
+  are. ↓ reaches it from the section's last stop once the section's own stops
+  and its scroll are spent, whether that stop ends above the band (at 960×540
+  a list of six rows or fewer; touching counts) or under it: a list of seven
+  rows, whose last row the band covers in part, a long list whose last row it
+  covers whole, and `SHELVES`, the details column's last stop when the column
+  is long. "Pinned over the edge" is `pinnedBelow`: the stop reaches down to
+  the section's bottom edge and starts below its top. It is measured from the
+  focused stop's bottom, so the one in line with the column comes first, as
+  anything below does; the band's buttons sit right of the details column
+  and are still taken. ↓ only: ↑ never takes it, and a bar over a stop's top
+  half, which ends above the edge, or a rail the section's whole height,
+  which starts at its top, is not below. **↑ from it goes back to the row ↓
+  left** (`outsideRows`, keyed by the band's stop, carried along the band's
+  own cells by ← →), because the geometry cannot find that row: a row the band
+  covers is not above the band. A row that can no longer take focus is refused
+  and the ordinary rule used. `reveal` takes a bar for a top or a bottom one by
+  the half of the scroller's clip it sits in, so the band covering a row whole
+  is never read as a bar over its top. SELECT's bulk bar (`.bulk`) is the same
+  shape and is reached the other way: in SELECT the list is the only column,
+  wears no mark, and the ordinary rule reaches the bar.
 - **← and → cross**, to the nearest thing the other side, by the ordinary rule.
 - **Coming back lands on the row left.** Leaving a section by ← or → notes
   the row left, for that section only (`sectionRows`). A later crossing into it
@@ -718,7 +730,15 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   ends of each column, crossing and the row left, and what ends that memory
   (a row gone, a fold closed, a reload, a new series) and what does not (a
   sheet, ← then ← again); a sheet inside the column keeping its keys; off a
-  TV, the columns are no sections.
+  TV, the columns are no sections. A failed save's band: ↓ reaches it from a
+  list's last row that ends above it, that it covers by 8 px, from a list of
+  six and of seven rows, from a long list's last row wholly under it, and from
+  `SHELVES` under it in the details column, never the list; ↑ from it back on
+  the row left each time, the column unmoved; two bands taken upper first.
+- `tests/focus-geometry.spec.ts`'s `stepInSection` cases for the band: a stop
+  it covers in part or whole, one beside it with no overlap across (the
+  nearer cell wins), ↑ never taking it, the section's own stops first, and a
+  bar over a stop's top half or a rail the section's height never below.
 - `tests/tv-keys.e2e.ts`: OK held and MENU on a cover, a chapter row and a
   history row; BACK closing a sheet, climbing the KIND band → CONTINUE, and
   `window.tsundokuBack()` answering false at the top. The scroller chain, on

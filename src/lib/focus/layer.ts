@@ -61,6 +61,17 @@ const SAVED = 'tsundoku.focus';
  */
 const sectionRows = new WeakMap<HTMLElement, HTMLElement>();
 
+/**
+ * The row ↓ left for a stop outside any section (a failed save's PUT BACK,
+ * pinned over the column's foot), keyed by that stop, which ↑ from it goes
+ * back to. The geometry cannot find the way back: a row the band covers is
+ * not above the band, so ↑ would skip it for the row above, or another
+ * column. ← → along the band's own cells carry it to the cell reached. As
+ * with `sectionRows`, a stop that goes takes its entry with it, and a row
+ * that can no longer take focus is refused.
+ */
+const outsideRows = new WeakMap<HTMLElement, HTMLElement>();
+
 /** The scope taking keys right now: the innermost open sheet, else the page. */
 function activeScope(): HTMLElement {
 	pruneScopes();
@@ -172,17 +183,24 @@ function uncovered(
 	const x = Math.min(Math.max(r.left + r.width / 2, 0), window.innerWidth - 1);
 	// Bars stack: the library's focus line is pinned under its KIND band, so
 	// each one found is looked under (or over) again.
+	// A bar is a top bar or a bottom one by the half of the clip it sits in (a
+	// sheet's sticky head is in its scroller's top half): a band pinned over the
+	// foot that covers a row whole is found at the row's top edge too, and taken
+	// for a top bar it would scroll the row further down under itself.
+	const middle = (from + to) / 2;
 	let top = from;
 	for (let i = 0; i < 4; i++) {
 		const bar = pinnedAt(el, x, Math.min(Math.max(r.top, top) + 1, height - 1));
-		const end = bar?.getBoundingClientRect().bottom ?? top;
+		const box = bar?.getBoundingClientRect();
+		const end = box && box.top + box.height / 2 < middle ? box.bottom : top;
 		if (end <= top) break;
 		top = end;
 	}
 	let bottom = to;
 	for (let i = 0; i < 4; i++) {
 		const bar = pinnedAt(el, x, Math.max(Math.min(r.bottom, bottom) - 1, 0));
-		const end = bar?.getBoundingClientRect().top ?? bottom;
+		const box = bar?.getBoundingClientRect();
+		const end = box && box.top + box.height / 2 >= middle ? box.top : bottom;
 		if (end >= bottom) break;
 		bottom = end;
 	}
@@ -733,7 +751,20 @@ function handleKeydown(e: KeyboardEvent): void {
 		}
 		e.preventDefault();
 		e.stopPropagation();
-		if (step.kind === 'move') move(step.value);
+		if (step.kind === 'move') {
+			move(step.value);
+			if (direction === 'down' && !step.value.closest('[data-focus-section]'))
+				outsideRows.set(step.value, current);
+		}
+		return;
+	}
+
+	// ↑ from a stop ↓ reached out of a section: back to the row it left.
+	const left = section ? undefined : outsideRows.get(current);
+	if (left && direction === 'up' && left.isConnected && isFocusable(left)) {
+		e.preventDefault();
+		e.stopPropagation();
+		move(left);
 		return;
 	}
 
@@ -742,6 +773,15 @@ function handleKeydown(e: KeyboardEvent): void {
 		direction,
 		candidates.map((el) => ({ rect: rectOf(el), value: el }))
 	);
+
+	// Along the band's cells, the way back up goes with the pad.
+	if (
+		left &&
+		next &&
+		(direction === 'left' || direction === 'right') &&
+		!next.closest('[data-focus-section]')
+	)
+		outsideRows.set(next, left);
 
 	// ← or → across sections: back to the row left, if the way back is this one.
 	if (next && section) {

@@ -212,6 +212,11 @@ function jumpsPast(next: Rect, direction: 'up' | 'down', view: ScrollView): bool
  * bottom edge (`SaveBand`) starts above that edge, so from the edge it would
  * never be below anything. ↑ stays on the box's top, or a stop scrolled away
  * below the screen would count that same band as above it.
+ *
+ * For ↓ a stop pinned over the section's bottom edge is below the focused stop
+ * even where it covers it (`pinnedBelow`): at the real end the column cannot
+ * scroll its last stop out from under it, and the edge test alone would leave
+ * that stop with nothing below it, the band's buttons out of reach.
  */
 export function stepInSection<T>(
 	from: Rect,
@@ -233,7 +238,26 @@ export function stepInSection<T>(
 	const out = nextIndex(
 		direction === 'down' ? { ...area, bottom: edge } : area,
 		direction,
-		outside
+		direction === 'down'
+			? outside.map((c) =>
+					pinnedBelow(c.rect, area)
+						? { ...c, rect: { ...c.rect, top: Math.max(c.rect.top, edge) } }
+						: c
+				)
+			: outside
 	);
 	return out === null ? { kind: 'stay' } : { kind: 'move', value: outside[out].value };
+}
+
+/**
+ * Whether `to` is pinned over the section's bottom edge: it reaches down to
+ * that edge and starts inside the section, below its top. Such a stop is
+ * measured for ↓ from where it stops covering the focused one (its top held
+ * at the stop's bottom), so a row it covers, part or whole, has it below; it
+ * is then ranked as anything below is, the one in line with the column first.
+ * A bar over a stop's top half does not reach the edge, and a rail that runs
+ * the section's whole height starts at its top: neither is below.
+ */
+function pinnedBelow(to: Rect, area: Rect): boolean {
+	return to.bottom >= area.bottom - EPSILON && to.top > area.top + EPSILON;
 }

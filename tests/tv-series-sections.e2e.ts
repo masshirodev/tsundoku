@@ -1052,7 +1052,7 @@ test('with the band gone, ↓ at that list’s end does nothing', async ({ page 
 	expect(await row(page), 'as ↓ does, up to that end').toContain('Chapter 3');
 });
 
-test('a list that ends exactly at the band reaches it; one that runs under it does not', async ({
+test('a list that ends exactly at the band reaches it, and so does one the band covers, with ↑ back to its last row', async ({
 	page
 }) => {
 	await open(page, world.short);
@@ -1082,10 +1082,13 @@ test('a list that ends exactly at the band reaches it; one that runs under it do
 	expect(await row(page)).toContain('Chapter 3');
 
 	expect(await place(8), 'the band covers the row’s last 8 px').toBeCloseTo(-8, 0);
-	const before = await where(page);
 	await page.keyboard.press('ArrowDown');
-	expect(await where(page), 'a row the band covers has nothing below it').toEqual(before);
-	expect(await inBand(page)).toBe(false);
+	expect(await inBand(page), 'a row the band covers has the band below it').toBe(true);
+	expect(await row(page)).toMatch(/^PUT BACK/);
+	await page.keyboard.press('ArrowUp');
+	expect(await row(page), '↑ goes back to the covered row, not the one above it').toContain(
+		'Chapter 3'
+	);
 });
 
 test('the band arriving while the pad is mid-column changes nothing until the list’s end', async ({
@@ -1143,14 +1146,15 @@ test('the band leaving under the pad does not strand it, and the columns are sec
 	expect(await where(page), 'nothing below the list’s end again').toEqual(end);
 });
 
-test('a long list keeps ↓ with a band up, and at its end stays on its last row', async ({
+test('a long list keeps ↓ with a band up, and from its last row, under the band, ↓ reaches the band and ↑ comes back', async ({
 	page
 }) => {
 	await open(page);
 	await failFav(page);
 	await page.keyboard.press('ArrowRight');
+	// ↓ until the last row, or 80 presses: the list's 60 rows and its scroll steps.
 	const columns: string[] = [];
-	for (let i = 0; i < 80; i++) {
+	for (let i = 0; i < 80 && !(await row(page))?.includes('Chapter 60'); i++) {
 		await page.keyboard.press('ArrowDown');
 		columns.push((await where(page)).col);
 	}
@@ -1159,12 +1163,24 @@ test('a long list keeps ↓ with a band up, and at its end stays on its last row
 	expect(end.text).toContain('Chapter 60');
 	expect(end.list.top, 'the list scrolled to reach it').toBeGreaterThan(0);
 	await expect(page.locator('.stack .band')).toBeVisible();
-	// The last row sits under the band at the column's real end: not above it, so not "that way".
-	await page.keyboard.press('ArrowDown');
-	expect(await where(page), 'it stays, and falls into nothing').toEqual(end);
+	// The last row sits under the band at the column's real end, and the band
+	// pinned over the column's foot counts as below it.
+	const covered = await page.evaluate(
+		() =>
+			document.activeElement!.getBoundingClientRect().top >=
+			document.querySelector('.stack .put')!.getBoundingClientRect().top
+	);
+	expect(covered, 'the band covers the whole last row').toBe(true);
+	// The column may have a step of scroll left under its last row before its real end.
+	const walk = await downToBand(page, 4);
+	expect(walk.reached, `↓ reaches the band, past ${walk.rows.join(' | ')}`).toBe(true);
+	expect(new Set(walk.rows), 'from the last row alone').toEqual(new Set([end.text]));
+	expect(await row(page)).toMatch(/^PUT BACK/);
+	await page.keyboard.press('ArrowUp');
+	expect(await where(page), '↑ is back on the last row, the column where it was').toEqual(end);
 });
 
-test('the band covers the details column’s last stop: ↓ there takes nothing, and never the list', async ({
+test('the band covers the details column’s last stop: ↓ there reaches the band, never the list, and ↑ comes back', async ({
 	page
 }) => {
 	await open(page, world.short);
@@ -1177,41 +1193,46 @@ test('the band covers the details column’s last stop: ↓ there takes nothing,
 		document.querySelector('.panel .tv-block')?.before(prose);
 	});
 	await failFav(page);
-	const columns: string[] = [];
-	for (let i = 0; i < 12; i++) {
+	// ↓ from FAV until the band: each press's place before it, and whether the
+	// band covered the stop the last press left.
+	const seenBefore: Awaited<ReturnType<typeof where>>[] = [];
+	let covered = false;
+	for (let i = 0; i < 16 && !(await inBand(page)); i++) {
+		seenBefore.push(await where(page));
+		covered = await page.evaluate(
+			() =>
+				document.activeElement!.getBoundingClientRect().bottom >
+				document.querySelector('.stack .put')!.getBoundingClientRect().top
+		);
 		await page.keyboard.press('ArrowDown');
-		columns.push((await where(page)).col);
 	}
-	expect(new Set(columns), 'through the panel alone, never the list').toEqual(new Set(['panel']));
-	const end = await where(page);
-	expect(end.text, 'on the column’s last stop').toBe('SHELVES');
+	expect(new Set(seenBefore.map((w) => w.col)), 'through the panel alone, never the list').toEqual(
+		new Set(['panel'])
+	);
+	expect(await inBand(page), 'a covered stop has the band below it').toBe(true);
+	expect(await row(page)).toMatch(/^PUT BACK/);
+	const end = seenBefore.at(-1)!;
+	expect(end.text, 'from the column’s last stop').toBe('SHELVES');
 	expect(end.panel.top, 'having read the column first').toBeGreaterThan(0);
 	expect(end.panel.top + end.panel.client).toBeGreaterThanOrEqual(end.panel.scroll - 1);
-	const covered = await page.evaluate(
-		() =>
-			document.activeElement!.getBoundingClientRect().bottom >
-			document.querySelector('.stack .put')!.getBoundingClientRect().top
-	);
-	expect(covered, 'the band covers its end: that is why nothing lies below it').toBe(true);
-	await page.keyboard.press('ArrowDown');
-	expect(await where(page), 'a covered stop has nothing below it').toEqual(end);
-	expect(await inBand(page)).toBe(false);
+	expect(covered, 'which the band covers').toBe(true);
+	await page.keyboard.press('ArrowUp');
+	expect(await where(page), '↑ is back on SHELVES').toEqual(end);
 });
 
-for (const [rows, reached] of [
-	[6, true],
-	[7, false]
-] as const)
-	test(`a list of ${rows} rows ${reached ? 'ends above the band and reaches it' : 'runs under the band, so ↓ stays on its last row'}`, async ({
+for (const rows of [6, 7] as const)
+	test(`a list of ${rows} rows ${rows === 6 ? 'ends above the band' : 'runs under the band'} and reaches it, and ↑ goes back to its last row`, async ({
 		page
 	}) => {
-		await open(page, reached ? world.six : world.seven);
+		await open(page, rows === 6 ? world.six : world.seven);
 		await failFav(page);
 		await page.keyboard.press('ArrowRight');
 		const walk = await downToBand(page);
-		expect(walk.reached, walk.rows.join(' | ')).toBe(reached);
-		if (reached) expect(await row(page)).toMatch(/^PUT BACK/);
-		else expect(await row(page), 'the last row kept the pad').toContain(`Chapter ${rows}`);
+		expect(walk.reached, walk.rows.join(' | ')).toBe(true);
+		expect(walk.rows.at(-1), 'from the last row').toContain(`Chapter ${rows}`);
+		expect(await row(page)).toMatch(/^PUT BACK/);
+		await page.keyboard.press('ArrowUp');
+		expect(await row(page), 'back on the row it left').toContain(`Chapter ${rows}`);
 	});
 
 test('two failed saves: ↓ reaches the upper band first, then the lower', async ({ page }) => {
