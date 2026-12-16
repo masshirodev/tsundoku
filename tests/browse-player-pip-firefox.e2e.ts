@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures';
+import { test, expect, QUIET_MS } from './fixtures';
 import type { Page } from '@playwright/test';
 
 /**
@@ -113,6 +113,27 @@ const inWindow = (page: Page) =>
 			background: line ? w.getComputedStyle(line).backgroundColor : null
 		};
 	});
+
+test('a page whose network never goes quiet still opens, once it has run', async ({ page }) => {
+	// One request on '/' that never answers, as Firefox now and then left one:
+	// the network never goes quiet, and the fixture's `goto` must still return.
+	test.setTimeout(QUIET_MS + 30_000);
+	let asked = false;
+	await page.route('**/never-answers', () => {
+		asked = true;
+	});
+	await page.addInitScript(() =>
+		addEventListener('load', () => void fetch('/never-answers').catch(() => {}))
+	);
+	const started = Date.now();
+	await page.goto('/');
+	expect(asked, 'the request that keeps the network busy was made').toBe(true);
+	expect(Date.now() - started).toBeLessThan(QUIET_MS + 10_000);
+	// It ran (the fixture's own mark), and the screen goes on as usual.
+	await expect(page.locator('#svelte-announcer')).toBeAttached();
+	await page.getByRole('link', { name: /^ANIME/ }).click();
+	await expect(page.locator('.grid .tile', { hasText: 'Tsukiakari no Ryokōsha' })).toBeVisible();
+});
 
 test('PIP opens Firefox’s Document Picture-in-Picture with the drawn subtitles, and it answers clicks and keys', async ({
 	page
