@@ -599,7 +599,17 @@ reload, SCROLL untouched, vertical Japanese's row),
 
 - **Top (64px):** ←, the series, and a meta line ("WEB NOVEL · CH. 812 OF
   1,429 · 57% OF BOOK"; "NOVEL" below 100 chapters; matter is named, not
-  numbered), the rating bars and FAV, which turns accent when on. On a phone
+  numbered). **In a grouped novel the chapter is counted inside its volume**,
+  as the series screen counts it ([`SERIES.md`](SERIES.md), "CONTINUE names
+  the volume"): `NOVEL · VOL. 2 · CH. 2 OF 11 · 40% OF BOOK`, matter as
+  `VOL. 2 · AFTERWORD`, and the chapter cells below as `← VOL. 2 · CH. 1`.
+  The place comes from `volumePlace` (`src/lib/library/series.ts`), the one
+  count both screens read. The kind is still the whole series': a grouped
+  novel of 120 chapters is a WEB NOVEL even where its volume holds 30, since
+  the word says what the work is, not how long this book of it runs. Tested
+  in `tests/reader-domain.spec.ts` ("the text reader’s meta line") and
+  `tests/text-reader-flow.e2e.ts` ("in a grouped novel the controls count the
+  chapter inside its volume", in the two-volume block). Then the rating bars and FAV, which turns accent when on. On a phone
   the top bar drops the rating bars, which don't fit beside the title at
   360px.
 - **Bottom:** the chapter with "P. 5 OF 13 · 7 MIN LEFT", a scrubber across the

@@ -681,6 +681,47 @@ test.describe('a novel of two volumes, read in SCROLL', () => {
 		await expect(page.locator('.text-reader')).toHaveClass(/scroll/);
 	});
 
+	/** The two novels grouped as one, or the series an earlier case grouped them into. */
+	async function openTwoIsekai(page: Page) {
+		await page.goto(`${base}/?shelf=k:novel&sort=title`);
+		const grouped = page.locator('.grid .tile', { hasText: 'Two Isekai' });
+		if (await grouped.count()) {
+			await grouped.click();
+			await page.waitForURL(/\/series\/\d+/);
+			return;
+		}
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		for (const t of ['Tensei Shitara Ken Deshita', 'Villainess Level 99'])
+			await page.locator('.grid .tile', { hasText: t }).click();
+		await page.getByRole('button', { name: /GROUP/ }).click();
+		const sheet = page.getByRole('dialog', { name: 'Group into a series' });
+		await sheet.getByRole('textbox', { name: 'Series name' }).fill('Two Isekai');
+		await sheet.getByRole('button', { name: 'BY TITLE' }).click();
+		await sheet.getByRole('button', { name: /CREATE SERIES · 2 VOLUMES/ }).click();
+		await expect(page).toHaveURL(/\/series\/\d+\?created=2/);
+	}
+
+	// The series screen counts a grouped novel's chapters inside their volume
+	// (doc/SERIES.md); the reader's meta line and its chapter cells say the same.
+	test('in a grouped novel the controls count the chapter inside its volume', async ({ page }) => {
+		test.setTimeout(120_000);
+		await openTwoIsekai(page);
+		// The second volume's second chapter: the series' 17th of 35.
+		const list = page.getByRole('region', { name: 'Contents' });
+		await list.getByText('Vol. 2', { exact: true }).nth(1).click();
+		await page.waitForURL(/\/read\//);
+		await expect(page.locator('.blocks:not(.next) h1').first()).toHaveText('Vol. 2', {
+			timeout: 15_000
+		});
+		await middle(page);
+		// Still NOVEL: the series' 35 chapters decide the kind, not the volume's 20.
+		await expect(page.locator('.top .meta')).toHaveText(
+			/^NOVEL · VOL\. 2 · CH\. 2 OF 20 · \d+% OF BOOK$/
+		);
+		await expect(page.locator('.bottom')).toContainText('← VOL. 2 · CH. 1');
+		await expect(page.locator('.bottom')).toContainText('VOL. 2 · CH. 3 →');
+	});
+
 	// In this block because a reload opens the series' own LAYOUT, so SCROLL
 	// must be REMEMBERed, a write the shared seed cannot take back (REMEMBER
 	// stores a layout; nothing stores the default, NULL, again).

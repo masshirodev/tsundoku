@@ -3,6 +3,7 @@
 	import { SERVER_OUT, nobodyAnswered, notDone } from '$lib/web/words';
 	import { END_PAGE_CONTROLS, endSheetOpen, holdWheelForEndSheet } from '$lib/reader/library-row';
 	import { leave } from '$lib/motion';
+	import { volumePlace } from '$lib/library/series';
 	import { readLocal, writeLocal } from '$lib/settings/local';
 	import type { Json } from '$lib/settings/catalog';
 	import { onMount, tick, untrack } from 'svelte';
@@ -369,8 +370,16 @@
 	/** SCROLL: what a crossing keeps of the chapter before; never the chapter. */
 	let keptEl = $state<HTMLElement | null>(null);
 
-	const short = (e: (typeof entries)[number] | null | undefined) =>
-		!e ? '' : e.matter ? e.label.toUpperCase() : `CH. ${chapters.indexOf(e) + 1}`;
+	/**
+	 * A chapter's short name, as the series screen gives it: in a grouped novel
+	 * counted inside its volume (`VOL. 2 · CH. 2`), elsewhere through the series.
+	 */
+	const short = (e: (typeof entries)[number] | null | undefined) => {
+		if (!e) return '';
+		const p = volumePlace(series, e);
+		if (e.matter) return (p ? `VOL. ${p.volume} · ` : '') + e.label.toUpperCase();
+		return p?.chapter ? `VOL. ${p.volume} · CH. ${p.chapter}` : `CH. ${chapters.indexOf(e) + 1}`;
+	};
 
 	/** Wrap one- and two-digit numbers so a vertical line sets them upright (tate-chū-yoko). */
 	function tateChuYoko(root: HTMLElement) {
@@ -2802,13 +2811,16 @@
 	const inChapter = $derived(
 		layout === 'scroll' ? scrollFraction : pages <= 1 ? 1 : page / (pages - 1)
 	);
+	/** A grouped novel's volume and the chapter's place inside it; null elsewhere. */
+	const place = $derived(entry ? volumePlace(series, entry) : null);
 	const meta = $derived(
 		textMetaLine({
 			chapters: chapters.length,
-			chapter: chapterNo,
+			chapter: place ? place.chapter : chapterNo,
 			label: entry?.label ?? '',
 			bookFraction: bookFraction(entries, index, inChapter),
-			incognito: data.incognito || !saved
+			incognito: data.incognito || !saved,
+			...(place ? { volume: { n: place.volume, chapters: place.of } } : {})
 		})
 	);
 	const left = $derived(chapter ? minutesLeft(charsAfter(chapter, pos), speed) : null);
