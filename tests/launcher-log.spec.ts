@@ -58,4 +58,15 @@ describe('the bundle’s logs', () => {
 		// The newest lines are in the live file; .1 holds the ones just before.
 		expect(readFileSync(file, 'utf8')).toContain('line 19');
 	});
+
+	it('counts a line’s size in bytes, so multi-byte lines rotate in time too', () => {
+		const file = join(dir, 'd.log');
+		// 52 characters a line but 92 bytes: two fit under 150 in length, not on disk.
+		const log = new Log(file, { max: 150, keep: 2, now: () => at });
+		const text = 'あ'.repeat(20);
+		log.line('INFO', text);
+		log.line('INFO', text);
+		expect(readFileSync(file).length).toBe(92);
+		expect(readFileSync(`${file}.1`).length).toBe(92);
+	});
 });

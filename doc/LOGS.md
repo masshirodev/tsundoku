@@ -14,7 +14,9 @@ The launcher writes them (`ops/release/launcher/log.ts`):
   output is INFO, its errors ERROR, the launcher's own `--- starting` and
   `--- stopped (code)` lines say when each run began and ended.
 - **Rotated**: before a file passes 5 MB it becomes `.log.1`, the old `.1`
-  becomes `.2`, and so on; four old ones are kept. At most 25 MB a log.
+  becomes `.2`, and so on; four old ones are kept. At most 25 MB a log. The
+  size is counted in bytes, as on disk, so lines of multi-byte characters
+  rotate in time too.
 - **Written as it comes**, synchronously: a line is on disk before a crash
   can lose it. A few lines a second at most.
 - **Read as UTF-8 across chunks**: a child's output is decoded with one
@@ -90,7 +92,7 @@ computer's logs.
 ## Tests
 
 `tests/launcher-log.spec.ts` (stamping, half lines, a character split
-between chunks, rotation),
+between chunks, rotation counted in bytes),
 `tests/report.spec.ts` (the scrubbing), `tests/secrets.spec.ts` (a report
 built over a log that prints every secret the install knows carries none of
 them, and `SECRET_ENV` names every `*_TOKEN`, `*_SECRET`, `*_KEY` and

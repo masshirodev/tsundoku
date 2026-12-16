@@ -46,9 +46,12 @@ export class Log {
 
 	line(level: Level, text: string) {
 		const s = stamp(this.o.now?.() ?? new Date(), level, text);
-		if (this.size + s.length > (this.o.max ?? MAX_BYTES) && this.size > 0) this.rotate();
+		// In bytes, as the file is: a Japanese character is one in `length` and
+		// three on disk, so counting characters let a file pass its size.
+		const bytes = Buffer.byteLength(s);
+		if (this.size + bytes > (this.o.max ?? MAX_BYTES) && this.size > 0) this.rotate();
 		appendFileSync(this.file, s);
-		this.size += Buffer.byteLength(s);
+		this.size += bytes;
 	}
 
 	/**
