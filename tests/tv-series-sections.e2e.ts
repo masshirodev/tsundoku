@@ -202,6 +202,13 @@ const row = (page: Page) =>
 		(document.activeElement as HTMLElement | null)?.innerText?.trim().replace(/\s+/g, ' ')
 	);
 
+/** The focused row's words, or null while focus is on nothing: `<body>`'s own text holds every row's. */
+const heldRow = (page: Page) =>
+	page.evaluate(() => {
+		const a = document.activeElement as HTMLElement | null;
+		return a && a !== document.body ? a.innerText.trim().replace(/\s+/g, ' ') : null;
+	});
+
 /**
  * Whether the focused thing can really be seen: what is drawn at its top edge,
  * its middle and its bottom edge is the thing itself. A rect on the viewport
@@ -1122,7 +1129,7 @@ test('the band arriving while the pad is mid-column changes nothing until the li
 	expect((await downToBand(page, 1)).reached, 'and then the band').toBe(true);
 });
 
-test('the band leaving under the pad does not strand it, and the columns are sections again', async ({
+test('the band leaving under the pad puts it back on the row it left, and the columns are sections again', async ({
 	page
 }) => {
 	await open(page, world.short);
@@ -1133,17 +1140,103 @@ test('the band leaving under the pad does not strand it, and the columns are sec
 
 	await page.keyboard.press('Enter');
 	await expect(page.locator('.stack .band')).toHaveCount(0);
-	// What had focus is gone, as for anything removed under it: the next arrow finds the screen.
-	expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
-	await page.keyboard.press('ArrowDown');
-	const landed = await where(page);
-	expect(['panel', 'list'], `the first arrow put the pad on ${landed.text}`).toContain(landed.col);
+	// No further press: the row the pad left holds focus, and wears the mark.
+	await expect.poll(() => heldRow(page), 'back on the row it left').toContain('Chapter 3');
+	expect(await page.evaluate(() => document.activeElement?.matches(':focus-visible'))).toBe(true);
+	expect(await seen(page), 'drawn whole').toMatchObject({ whole: true });
 
-	await page.locator('.list-col a, .list-col button').last().focus();
 	const end = await where(page);
 	expect(end.col).toBe('list');
 	await page.keyboard.press('ArrowDown');
 	expect(await where(page), 'nothing below the list’s end again').toEqual(end);
+});
+
+test('RETRY that stores takes the band away and the pad back to its row; one that fails again keeps the pad on RETRY', async ({
+	page
+}) => {
+	await open(page, world.short);
+	const was = (await favOf(page).textContent())!.trim();
+	await failFav(page);
+	await page.keyboard.press('ArrowRight');
+	expect((await downToBand(page)).reached).toBe(true);
+	await page.keyboard.press('ArrowRight');
+	expect(await row(page)).toBe('RETRY');
+
+	// Still refused: the save fails again under the same key, and the band stays.
+	await page.evaluate(
+		() => ((window as { retryCell?: Element }).retryCell = document.activeElement!)
+	);
+	const refused = page.waitForEvent('requestfailed', (r) => lostFav(new URL(r.url())));
+	await page.keyboard.press('Enter');
+	await refused;
+	await expect(page.locator('.stack .band')).toHaveCount(1);
+	await expect.poll(() => heldRow(page), 'the band kept its element, and the pad').toBe('RETRY');
+	// A frame past the failure's own re-render, the pad is still on the same cell.
+	await page.evaluate(
+		() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+	);
+	expect(
+		await page.evaluate(
+			() => document.activeElement === (window as { retryCell?: Element }).retryCell
+		),
+		'the very cell it pressed'
+	).toBe(true);
+
+	await page.unroute(lostFav);
+	await page.keyboard.press('Enter');
+	await expect(page.locator('.stack .band')).toHaveCount(0);
+	await expect
+		.poll(() => heldRow(page), 'carried along the band, back to the row')
+		.toContain('Chapter 3');
+	// What RETRY stored, put back for the next case.
+	await expect(favOf(page)).not.toHaveText(was);
+	await favOf(page).focus();
+	await page.keyboard.press('Enter');
+	await expect(favOf(page)).toHaveText(was);
+});
+
+test('PUT BACK on the upper of two bands puts the pad back on the row, not on the band that stays', async ({
+	page
+}) => {
+	await open(page, world.short);
+	const lostRate = (u: URL) => /^\/series\/\d+$/.test(u.pathname) && u.search === '?/rate';
+	await page.route(lostRate, (route) => route.abort());
+	await failFav(page);
+	await page
+		.getByRole('region', { name: 'About this series' })
+		.getByRole('button', { name: 'Rate 3 of 10' })
+		.focus();
+	await page.keyboard.press('Enter');
+	await expect(page.locator('.stack .band')).toHaveCount(2);
+	await page.locator('.panel .cta').focus();
+	await page.keyboard.press('ArrowRight');
+	const walk = await downToBand(page);
+	expect(walk.reached).toBe(true);
+	const left = walk.rows.at(-1)!;
+	await page.keyboard.press('Enter');
+	await expect(page.locator('.stack .band')).toHaveCount(1);
+	await expect.poll(() => heldRow(page), 'the row ↓ left, though a band is still up').toBe(left);
+	expect(await inBand(page)).toBe(false);
+	await page.unroute(lostRate);
+});
+
+test('PUT BACK reached from the details column’s last stop gives the pad back to it', async ({
+	page
+}) => {
+	await open(page, world.short);
+	await page.evaluate(() => {
+		const prose = Object.assign(document.createElement('div'), { id: 'prose-above' });
+		prose.style.height = '400px';
+		document.querySelector('.panel .tv-block')?.before(prose);
+	});
+	await failFav(page);
+	const walk = await downToBand(page, 16);
+	expect(walk.reached).toBe(true);
+	expect(walk.rows.at(-1)).toBe('SHELVES');
+	await page.keyboard.press('Enter');
+	await expect(page.locator('.stack .band')).toHaveCount(0);
+	await expect.poll(() => heldRow(page)).toBe('SHELVES');
+	expect((await where(page)).col).toBe('panel');
 });
 
 test('a long list keeps ↓ with a band up, and from its last row, under the band, ↓ reaches the band and ↑ comes back', async ({

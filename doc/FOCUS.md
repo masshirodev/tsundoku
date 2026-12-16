@@ -271,7 +271,15 @@ a tablet stack is not a column, and a desktop's browser scrolls for itself):
   left** (`outsideRows`, keyed by the band's stop, carried along the band's
   own cells by ← →), because the geometry cannot find that row: a row the band
   covers is not above the band. A row that can no longer take focus is refused
-  and the ordinary rule used. `reveal` takes a bar for a top or a bottom one by
+  and the ordinary rule used. **When the band goes from under the pad** (PUT
+  BACK, or a RETRY that stores), the pad goes back on the row ↓ left, with the
+  mark and no further press, rather than falling to the page with none: the
+  layer watches the stop ↓ reached while the pad is on it (and the cells the
+  pad then walks to along the bands), and on its removal, a frame later, takes
+  the row if focus is still on nothing and no sheet is open. That holds for the
+  upper of two bands too: the pad goes to the row, not to the band that stays.
+  A RETRY that fails again keeps its band and its element, and the pad stays on
+  RETRY. `reveal` takes a bar for a top or a bottom one by
   the half of the scroller's clip it sits in, so the band covering a row whole
   is never read as a bar over its top. SELECT's bulk bar (`.bulk`) is the same
   shape and is reached the other way: in SELECT the list is the only column,
@@ -735,6 +743,10 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   six and of seven rows, from a long list's last row wholly under it, and from
   `SHELVES` under it in the details column, never the list; ↑ from it back on
   the row left each time, the column unmoved; two bands taken upper first.
+  The band leaving under the pad: PUT BACK, a RETRY that stores (reached by →
+  along the band), PUT BACK on the upper of two bands and PUT BACK reached from
+  `SHELVES` each give the pad back to the row ↓ left, with the mark; a RETRY
+  that fails again keeps the pad on the very cell.
 - `tests/focus-geometry.spec.ts`'s `stepInSection` cases for the band: a stop
   it covers in part or whole, one beside it with no overlap across (the
   nearer cell wins), ↑ never taking it, the section's own stops first, and a

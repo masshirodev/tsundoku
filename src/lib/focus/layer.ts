@@ -72,6 +72,51 @@ const sectionRows = new WeakMap<HTMLElement, HTMLElement>();
  */
 const outsideRows = new WeakMap<HTMLElement, HTMLElement>();
 
+/**
+ * The outside stop holding the pad that ↓ brought out of a section, and the
+ * row it left, watched for the stop going from under the pad: PUT BACK and a
+ * RETRY that stores take their band away, and focus falls to the body, with
+ * no mark and the next arrow on the screen's start. Then the pad goes back to
+ * the row. Set by ↓ out of a section and carried with the pad between outside
+ * stops (any arrow: the lower band's PUT BACK still came from that row);
+ * ended by focus landing anywhere else, or by the stop going. One at a time,
+ * and the observer runs only while the pad is on such a stop.
+ */
+let watched: { stop: HTMLElement; row: HTMLElement; stopWatching: () => void } | null = null;
+
+function watchOutside(stop: HTMLElement, row: HTMLElement): void {
+	watched?.stopWatching();
+	const gone = new MutationObserver(() => {
+		if (stop.isConnected && !stop.closest('[inert]')) return;
+		stopWatching();
+		// The screen may place focus itself in the same turn: only a pad left
+		// on nothing is put back, and never under a sheet.
+		requestAnimationFrame(() => {
+			const now = document.activeElement;
+			const lost =
+				!(now instanceof HTMLElement) || now === document.body || now === stop || !now.isConnected;
+			if (!lost || isManagedScope(activeScope())) return;
+			if (row.isConnected && isFocusable(row)) take(row);
+		});
+	});
+	const elsewhere = (e: FocusEvent) => {
+		if (e.target !== stop) stopWatching();
+	};
+	function stopWatching() {
+		gone.disconnect();
+		document.removeEventListener('focusin', elsewhere, true);
+		if (watched?.stop === stop) watched = null;
+	}
+	gone.observe(document.body, {
+		childList: true,
+		subtree: true,
+		attributes: true,
+		attributeFilter: ['inert']
+	});
+	document.addEventListener('focusin', elsewhere, true);
+	watched = { stop, row, stopWatching };
+}
+
 /** The scope taking keys right now: the innermost open sheet, else the page. */
 function activeScope(): HTMLElement {
 	pruneScopes();
@@ -753,8 +798,10 @@ function handleKeydown(e: KeyboardEvent): void {
 		e.stopPropagation();
 		if (step.kind === 'move') {
 			move(step.value);
-			if (direction === 'down' && !step.value.closest('[data-focus-section]'))
+			if (direction === 'down' && !step.value.closest('[data-focus-section]')) {
 				outsideRows.set(step.value, current);
+				watchOutside(step.value, current);
+			}
 		}
 		return;
 	}
@@ -782,6 +829,9 @@ function handleKeydown(e: KeyboardEvent): void {
 		!next.closest('[data-focus-section]')
 	)
 		outsideRows.set(next, left);
+
+	// The pad moving along outside stops is still the pad that left that row.
+	const cameFrom = watched?.stop === current ? watched.row : undefined;
 
 	// ← or → across sections: back to the row left, if the way back is this one.
 	if (next && section) {
@@ -819,6 +869,7 @@ function handleKeydown(e: KeyboardEvent): void {
 	e.preventDefault();
 	e.stopPropagation();
 	move(next);
+	if (cameFrom && !next.closest('[data-focus-section]')) watchOutside(next, cameFrom);
 }
 
 /**
