@@ -159,6 +159,7 @@ test.beforeAll(async () => {
 			LIBRARY_ROOT: join(work, 'library'),
 			COVER_DIR: join(work, 'covers'),
 			TSUNDOKU_HOME: join(work, 'home'),
+			TSUNDOKU_ANILIST: 'off',
 			BACKUP_DIR: join(work, 'backups')
 		},
 		stdio: 'ignore'

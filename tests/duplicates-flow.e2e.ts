@@ -265,6 +265,7 @@ test.describe('a fold the state refuses', () => {
 				LIBRARY_ROOT: library,
 				COVER_DIR: join(work, 'covers'),
 				TSUNDOKU_HOME: join(work, 'home'),
+				TSUNDOKU_ANILIST: 'off',
 				BACKUP_DIR: join(work, 'backups')
 			},
 			stdio: 'ignore'
@@ -466,6 +467,7 @@ test.describe('OPEN → past a stuck decision', () => {
 				LIBRARY_ROOT: library2,
 				COVER_DIR: join(work2, 'covers'),
 				TSUNDOKU_HOME: join(work2, 'home'),
+				TSUNDOKU_ANILIST: 'off',
 				BACKUP_DIR: join(work2, 'backups')
 			},
 			stdio: 'ignore'
