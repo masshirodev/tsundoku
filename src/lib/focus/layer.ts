@@ -342,6 +342,16 @@ function move(el: HTMLElement): void {
 }
 
 /**
+ * Focus put by a screen where an arrow would have put it: without moving the
+ * page, then `reveal`, so it is drawn whole, clear of the pinned bars. For a
+ * screen whose own change takes away what held the pad (SELECT ending removes
+ * its header and bulk bar).
+ */
+export function placeFocus(el: HTMLElement): void {
+	take(el);
+}
+
+/**
  * Where one arrow goes instead of the nearest thing that way. A control can
  * name it with `data-focus-up` (and the other three): the player's seek bar
  * sends ↑ back to the card it sits under, where the two buttons above

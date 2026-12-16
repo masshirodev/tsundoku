@@ -306,6 +306,15 @@ links, MOVE and TAKE OUT) and in [`WORKS.md`](WORKS.md)'s flow.
   fold of one saves nothing. Its SHOW expands in place and stays expanded for
   the visit. It sits at the bottom when the list is flipped to newest-first.
   The flip is remembered per series on the device (localStorage).
+- **BACK ends SELECT.** On a TV the remote's BACK, and on a computer Escape,
+  end the selection as ✕ does, and the screen stays: a step registered with
+  the focus layer ([`FOCUS.md`](FOCUS.md), "Going back"), so
+  `window.tsundokuBack()` answers true in SELECT and the app does not leave.
+  Never under a sheet: with one open over SELECT, BACK closes the sheet and
+  the selection stays. Ended by a key (BACK, or OK on ✕), the pad stays on the
+  row it was on; from the header or the bulk bar, which go with SELECT, it
+  lands on the row last selected, else the screen's start (`endSelecting`). A
+  tap on ✕ moves no focus.
 - **Mark read / unread** changes exactly the selected entries that weren't
   already in that state, and never an entry of another series, whatever the
   form says (`markEntries`).

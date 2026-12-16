@@ -526,8 +526,13 @@ of them in `keys.ts`, and `tests/tv-keys.e2e.ts` walks them.
 
   1. **A screen's own step first.** A screen that has something to close but is
      not a focus scope (the player's bar and panel, the reader's chrome and
-     its page menu, a history row's REMOVE) says so with `registerBack(step)`,
-     the innermost first. The step returns true when it took the key.
+     its page menu, a history row's REMOVE, the series screen's SELECT) says
+     so with `registerBack(step)`, the innermost first. The step returns true
+     when it took the key. Steps run before an open sheet is closed, so a step
+     for a state a sheet can open over (SELECT) returns false while a dialog
+     is shown, or BACK on the sheet would end the state beneath it. A step
+     whose state took the stop the pad was on puts the pad back with
+     `placeFocus(el)` (focus, then `reveal`, as an arrow would).
   2. **An open sheet.** A scope closes itself on Escape, so the layer sends it
      one (`sendEscape`, and a guard keeps it from coming back round).
   3. **A dialog that is not a scope** (a lightbox, the new-shelf sheet) gets
@@ -746,7 +751,11 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   The band leaving under the pad: PUT BACK, a RETRY that stores (reached by →
   along the band), PUT BACK on the upper of two bands and PUT BACK reached from
   `SHELVES` each give the pad back to the row ↓ left, with the mark; a RETRY
-  that fails again keeps the pad on the very cell.
+  that fails again keeps the pad on the very cell. SELECT's BACK: taken
+  (`tsundokuBack()` true) with the screen kept and the pad on its row; from
+  the bulk bar, by GoBack and by Escape, the pad on the row last selected with
+  the mark; OK on ✕ the same; with a dialog over SELECT, BACK closes the
+  dialog and SELECT stays.
 - `tests/focus-geometry.spec.ts`'s `stepInSection` cases for the band: a stop
   it covers in part or whole, one beside it with no overlap across (the
   nearer cell wins), ↑ never taking it, the section's own stops first, and a

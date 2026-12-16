@@ -19,6 +19,7 @@
 	import { enhance } from '$app/forms';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { tick } from 'svelte';
+	import { placeFocus, registerBack } from '$lib/focus';
 	import { browser } from '$app/environment';
 	import SeriesPanel, { type MoreMark } from './SeriesPanel.svelte';
 	import EntryList from './EntryList.svelte';
@@ -434,6 +435,41 @@
 		anchor = null;
 		selected.clear();
 	}
+
+	/**
+	 * SELECT ended by a key (BACK, or OK on ✕: a click with no pointer behind
+	 * it, `detail` 0): the header and the bulk bar go, and a pad on either
+	 * would fall to the page with no mark. A row keeps it; otherwise the row
+	 * last selected takes it, else the screen's start.
+	 */
+	async function endSelecting() {
+		const was = document.activeElement;
+		const last = anchor;
+		stopSelecting();
+		await tick();
+		if (was instanceof HTMLElement && was !== document.body && was.isConnected) return;
+		const to =
+			(last !== null && document.querySelector<HTMLElement>(`[data-focus-id="entry-${last}"]`)) ||
+			[...document.querySelectorAll<HTMLElement>('[data-focus-start]')].find(
+				(el) => el.getClientRects().length > 0
+			);
+		if (to) placeFocus(to);
+	}
+
+	// BACK ends SELECT (doc/SERIES.md), but never under a sheet: back() runs the
+	// steps before it closes a sheet, so BACK on a sheet over SELECT would end
+	// the selection beneath it.
+	$effect(() =>
+		registerBack(() => {
+			if (!selecting) return false;
+			const sheet = [
+				...document.querySelectorAll<HTMLElement>('dialog[open], [role="dialog"]')
+			].some((d) => d.getClientRects().length > 0);
+			if (sheet) return false;
+			void endSelecting();
+			return true;
+		})
+	);
 
 	const counts = $derived(bulkCounts(series.entries, selected));
 
@@ -942,7 +978,7 @@
 				class="cell x"
 				aria-label="Stop selecting"
 				data-focus-mark="in"
-				onclick={stopSelecting}>✕</button
+				onclick={(e) => (e.detail === 0 ? endSelecting() : stopSelecting())}>✕</button
 			>
 			<div class="mid count" aria-live="polite">
 				{selected.size} SELECTED{rangeArmed ? ' · TAP THE OTHER END' : ''}

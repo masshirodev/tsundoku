@@ -856,10 +856,14 @@ test('in SELECT ↓ alone reaches the bulk bar, past the last row, and ↑ comes
 
 test('when SELECT ends the columns are two sections again', async ({ page }) => {
 	await selectOneRow(page);
-	// ✕ is SELECT's way out: nothing on this screen's BACK ends it.
+	const chosen = await heldRow(page);
+	// OK on ✕: the header goes with the pad on it, and the row last selected takes it.
 	await page.getByRole('button', { name: 'Stop selecting' }).focus();
 	await page.keyboard.press('Enter');
 	await expect(page.locator('.series.selecting')).toHaveCount(0);
+	await expect
+		.poll(() => heldRow(page), 'on the row last selected')
+		.toBe(chosen!.replace(/^✓ /, ''));
 	await expect(page.locator('.panel-col')).toHaveAttribute('data-focus-section', 'details');
 	await expect(page.locator('.list-col')).toHaveAttribute('data-focus-section', 'list');
 
@@ -875,6 +879,76 @@ test('when SELECT ends the columns are two sections again', async ({ page }) => 
 	expect(await where(page), 'at the end of the list ↓ does nothing again').toEqual(end);
 	await page.keyboard.press('ArrowUp');
 	expect((await where(page)).text, '↑ still walks the list').toContain('Chapter 59');
+});
+
+const isSelecting = (page: Page) => page.locator('.series.selecting').count();
+
+test('BACK in SELECT ends it and stays on the screen: tsundokuBack answers true, and the pad keeps its row', async ({
+	page
+}) => {
+	await selectOneRow(page);
+	const at = page.url();
+	const onRow = await page.evaluate(() => document.activeElement?.getAttribute('data-focus-id'));
+	expect(onRow, 'the pad is on a row').toMatch(/^entry-/);
+	expect(await page.evaluate(() => window.tsundokuBack?.()), 'BACK was taken here').toBe(true);
+	await expect.poll(() => isSelecting(page)).toBe(0);
+	expect(page.url(), 'the screen stayed').toBe(at);
+	expect(await page.evaluate(() => document.activeElement?.getAttribute('data-focus-id'))).toBe(
+		onRow
+	);
+	await expect(page.locator('.list-col')).toHaveAttribute('data-focus-section', 'list');
+	// With SELECT gone the screen's BACK is its own again: the climb, then the app's.
+	expect(await page.evaluate(() => window.tsundokuBack?.())).toBe(false);
+});
+
+test('BACK from the bulk bar ends SELECT, and the pad lands on the row last selected, with the mark', async ({
+	page
+}) => {
+	await selectOneRow(page);
+	const chosen = (await heldRow(page))!.replace(/^✓ /, '');
+	for (let i = 0; i < 75 && !(await inBulk(page)); i++) await page.keyboard.press('ArrowDown');
+	expect(await inBulk(page), 'the pad is on the bulk bar').toBe(true);
+	// The remote's BACK, as the layer hears it: a GoBack key.
+	await page.evaluate(() =>
+		window.dispatchEvent(new KeyboardEvent('keydown', { key: 'GoBack', bubbles: true }))
+	);
+	await expect.poll(() => isSelecting(page)).toBe(0);
+	await expect.poll(() => heldRow(page), 'back on the row it chose').toBe(chosen);
+	expect(new URL(page.url()).pathname, 'GoBack did not leave').toBe(`/series/${world.id}`);
+
+	// And by a real key, which the browser draws the mark for: Escape is BACK too.
+	await selectOneRow(page);
+	const again = (await heldRow(page))!.replace(/^✓ /, '');
+	for (let i = 0; i < 75 && !(await inBulk(page)); i++) await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('Escape');
+	await expect.poll(() => isSelecting(page)).toBe(0);
+	await expect.poll(() => heldRow(page)).toBe(again);
+	expect(await page.evaluate(() => document.activeElement?.matches(':focus-visible'))).toBe(true);
+	expect(await seen(page), 'drawn whole').toMatchObject({ whole: true });
+});
+
+test('BACK with a sheet up over SELECT closes the sheet and leaves SELECT on', async ({ page }) => {
+	await selectOneRow(page);
+	// No sheet of this screen opens over SELECT on a TV in this world (the
+	// phone app's KEEP ON PHONE asks in one): a dialog that closes on Escape, as
+	// the house's sheets do, stands in for it.
+	await page.evaluate(() => {
+		const d = Object.assign(document.createElement('div'), { id: 'over-select' });
+		d.setAttribute('role', 'dialog');
+		d.style.cssText = 'position:fixed;inset:100px;background:#888;z-index:60';
+		d.addEventListener('keydown', (e) => e.key === 'Escape' && d.remove());
+		const b = Object.assign(document.createElement('button'), { textContent: 'IN THE SHEET' });
+		d.append(b);
+		document.body.append(d);
+		b.focus();
+	});
+	await page.keyboard.press('Escape');
+	await expect(page.locator('#over-select')).toHaveCount(0);
+	expect(await isSelecting(page), 'SELECT is still on under it').toBe(1);
+	await expect(page.getByText('1 SELECTED')).toBeVisible();
+	// The next BACK is SELECT's.
+	expect(await page.evaluate(() => window.tsundokuBack?.())).toBe(true);
+	await expect.poll(() => isSelecting(page)).toBe(0);
 });
 
 test('a book’s page grid is one column: no section, and ↓ walks it to its end', async ({
