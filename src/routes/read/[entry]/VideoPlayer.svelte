@@ -3448,13 +3448,10 @@
 					     sheet's own rows carry the language and the quality. A
 					     second track of a variant language (ZH-HANT-2) is still
 					     wider than the cell, and its hyphens would break it onto two
-					     lines: it is cut with an ellipsis, whole in the title. -->
-					<button
-						type="button"
-						class="small"
-						aria-label={streamName}
-						title={subLang || undefined}
-						onclick={() => (sheet = true)}
+					     lines: it is cut with an ellipsis. No title: the code is cut
+					     only at a phone's width, where nothing hovers. The cell's
+					     accessible name carries the track's name. -->
+					<button type="button" class="small" aria-label={streamName} onclick={() => (sheet = true)}
 						>{subLang || (quality ? qualityName(quality) : '')}</button
 					>
 				</div>

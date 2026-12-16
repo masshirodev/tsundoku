@@ -255,7 +255,7 @@ for (const width of [390, 360]) {
 			await expect.poll(() => at(page)).toBeCloseTo(80, 1);
 		});
 
-		test('a second track of a variant language keeps the stream cell to one line, its full code in the title', async ({
+		test('a second track of a variant language keeps the stream cell to one line, and it opens the sheet on that track', async ({
 			page
 		}) => {
 			test.setTimeout(60_000);
@@ -285,7 +285,20 @@ for (const width of [390, 360]) {
 			await sheet.getByRole('button', { name: 'Close', exact: true }).click();
 			const cell = page.locator('.pcells .small');
 			await expect(cell).toHaveText('ZH-HANT-2');
-			await expect(cell).toHaveAttribute('title', 'ZH-HANT-2');
+			// No tooltip on a phone, so no title: the cell names the track in its
+			// accessible name, and opens the sheet on that track, the second of
+			// the two (the sheet cuts the code too at this width).
+			await expect(cell).not.toHaveAttribute('title');
+			await expect(cell).toHaveAccessibleName(
+				/^Playback settings, Chinese \(Traditional\) subtitles, /
+			);
+			await cell.click();
+			await expect(sheet).toBeVisible();
+			const subs = sheet.locator('.langs[data-which="subs"] [data-lang]');
+			await expect(subs).toHaveText(['ZH-HANT', 'ZH-HANT-2']);
+			await expect(subs.and(page.locator('[aria-pressed="true"]'))).toHaveText('ZH-HANT-2');
+			await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+			await expect(sheet).toBeHidden();
 			// One line box: a wrap at the hyphen would draw two.
 			const lines = await cell.evaluate((el) => {
 				const range = document.createRange();

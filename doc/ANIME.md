@@ -1115,8 +1115,13 @@ no H.264.
   (2026-11-30), and the quality is read in the sheet. A code too wide for
   60 px, the second track of a variant language (`ZH-HANT-2`, `ES-419-2`,
   from `trackCodes`), is cut with an ellipsis on one line rather than broken
-  at its hyphens, and is whole in the cell's title; the codes themselves are
-  not shortened, since `-2` is what tells the two tracks apart in the sheet. The cell's accessible
+  at its hyphens. It is cut only below about 430 px wide, so only on a phone,
+  where no tooltip shows, and the cell has no title. The sheet's subtitle
+  cells cut it the same way at a phone's width (`ZH-HANT…` beside `ZH-HANT`),
+  so on a phone the code is read whole nowhere: the two tracks are told apart
+  there by the cut and their order, and both carry the track's name. The
+  codes themselves are not shortened, since `-2` is what the sheet keys a
+  track by and a remembered choice is matched against. The cell's accessible
   name carries both values and what it opens, "Playback settings, English
   subtitles, 720P" (the track's name in full, as the language cells name
   themselves; "subtitles off" with none, "subtitles in the picture" for a
