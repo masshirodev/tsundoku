@@ -168,6 +168,23 @@ describe('leaving a screen an action ended', () => {
 		expect(stepsBack(9_000, n, new URL(at('/history')))).toBeNull();
 		expect(stepsBack(100, n, new URL(at('/')))).toBeNull();
 	});
+
+	it('a source’s path is matched without its query: the nearest of its list and its tag search', () => {
+		// Opened from the catalog, to a tag search and back by its ←: the search
+		// is ahead of the series, never behind it, so DELETE lands on the list.
+		let n = load(emptyNotes(), 100, '/browse/1');
+		n = move(n, 101, '/series/4?from=%2Fbrowse%2F1', 100);
+		n = move(n, 102, '/browse/1?q=Romance&from=%2Fseries%2F4', 101);
+		n = move(n, 101, '/series/4?from=%2Fbrowse%2F1', 102);
+		expect(stepsBack(101, n, new URL(at('/browse/1')))).toBe(1);
+		expect(behind(101, n)?.href).toBe(at('/browse/1'));
+		// Opened from the tag search (its in-library tile): the search is the
+		// screen it came from, and its address names the same path.
+		n = move(n, 102, '/browse/1?q=Romance&from=%2Fseries%2F4', 101);
+		n = move(n, 103, '/series/7?from=%2Fbrowse%2F1%3Fq%3DRomance', 102);
+		expect(stepsBack(103, n, new URL(at('/browse/1?q=Romance')))).toBe(1);
+		expect(stepsBack(103, n, new URL(at('/browse/1')))).toBe(1);
+	});
 });
 
 describe('a navigation still on its way', () => {

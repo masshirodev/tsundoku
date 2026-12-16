@@ -461,6 +461,49 @@ test('a tag on a library series asks where to look, and each row goes where it s
 	await expect(page.locator('.grid .tile', { hasText: 'Tagbearer Heir' })).toBeVisible();
 });
 
+test('a series opened from the catalog: IN TAG SOURCE, back to the series, and its ← lands on the catalog, not the tag search', async ({
+	page
+}) => {
+	world.reset();
+	const catalog = `${world.base}${fromBrowse}`;
+	const home = `/series/${world.ids.tagged}?from=${encodeURIComponent(fromBrowse)}`;
+	await open(page, catalog);
+	// Pushed from the catalog's own page, as its in-library tile opens a
+	// series: a link of the page, followed by the app's router.
+	await page.evaluate((href) => {
+		const a = document.createElement('a');
+		a.href = href;
+		a.textContent = 'to the series';
+		a.id = 'e2e-to-series';
+		document.body.append(a);
+	}, home);
+	await page.locator('#e2e-to-series').click();
+	await expect(page.getByRole('heading', { name: 'Tagbearer Heir' })).toBeVisible();
+	const back = page.locator('header.bar[aria-label="Series"] a.back');
+	const word = await back.innerText();
+
+	for (let round = 0; round < 2; round++) {
+		await tagsRow(page).getByRole('link', { name: 'Romance', exact: true }).click();
+		const sheet = page.getByRole('dialog', { name: 'Look for Romance' });
+		await sheet.getByRole('link', { name: /IN TAG SOURCE/ }).click();
+		await expect(page).toHaveURL(new RegExp(`/browse/${SOURCE.id}\\?`));
+		// The card's shape: the tag search shares the catalog's path, and its
+		// `from` is the series with the catalog in its own `from`.
+		expect(at(page).searchParams.get('from')).toBe(home);
+		await page.getByRole('link', { name: 'Back to the series' }).click();
+		await expect(page.getByRole('heading', { name: 'Tagbearer Heir' })).toBeVisible();
+		expect(at(page).pathname + at(page).search).toBe(home);
+		await expect(back).toHaveText(word);
+		await back.click();
+		await expect(page).toHaveURL(catalog);
+		await expect(page.locator('nav[aria-label="Lists"] .tab.on')).not.toHaveText('FILTERED');
+		if (round === 0) {
+			await page.goForward();
+			await expect(page.getByRole('heading', { name: 'Tagbearer Heir' })).toBeVisible();
+		}
+	}
+});
+
 test('a doujin from a source’s gallery asks too: the key decides, never the kind', async ({
 	page
 }) => {

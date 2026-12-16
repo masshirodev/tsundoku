@@ -250,6 +250,28 @@ is then the list before, and ← says "Back". Only an in-app
 `/downloads/source/<id>` or `/series/<id>` path is accepted (`backOrigin`,
 `src/lib/library/tag-search.ts`); anything else leaves ← on BROWSE.
 
+The series is the same. Opened from the catalog (`/series/<id>?from=/browse/<id>`),
+then a tag, `IN <SOURCE>`, and "Back to the series", its own ← lands on the
+catalog, not on the tag search, round after round: "Back to the series" was
+a step back, so the search is ahead of the series in history, never behind
+it, and the series' ← is one step back too. Tested in
+`tests/browse-tags.e2e.ts` ('a series opened from the catalog: IN TAG SOURCE,
+back to the series…'), by clicks, two rounds.
+
+What still matches a screen by path alone, query left out: the words a ←
+says (`backWords`: its name whenever the entry behind shows the same path) and
+the series' DELETE (`stepsBackTo`, the nearest entry of the path its ← names;
+"Screens that are gone"). A source's list and its tag search are one path, and
+neither compares the query: a ← that says the source's name over its tag search
+names the screen it lands on, a source's page in another list, as the library's
+← names the library over a shelf; and DELETE goes back to the nearest entry of
+the source's page, which is the one the series was opened from in every way the
+app can now make (a series opened from a tag search's tile is opened from that
+search). Comparing what makes two addresses the same list would need the
+catalog's own `listKey` in `back.ts`, a second copy of a rule that changes with
+the catalog. Pinned in `tests/back-link.spec.ts` ('a source's path is matched
+without its query…').
+
 A source's SETTINGS has one more origin: **EXTENSIONS**. EXTENSIONS' SETTINGS cell sends `from=/browse/extensions?<its tab and
 filters>` (no open sheet: `extensionsFrom`), and the settings page's ← then
 says "Back to EXTENSIONS" and returns to the list; opened from the source's
