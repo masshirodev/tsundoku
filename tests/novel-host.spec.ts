@@ -6,6 +6,7 @@ import {
 	copyFileSync,
 	mkdirSync,
 	mkdtempSync,
+	realpathSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -408,7 +409,7 @@ describe('a plugin, through the host', () => {
 	});
 });
 
-describe('a host in a worktree whose node_modules is a link to another checkout’s', () => {
+describe('a host in a worktree whose node_modules is a chain of links to another checkout’s', () => {
 	// A worktree is set up with node_modules linked to the main checkout's, and
 	// Node's loader reads a module at its real path, outside the linked name the
 	// permission model was given: the host died on its first require.
@@ -429,7 +430,11 @@ describe('a host in a worktree whose node_modules is a link to another checkout�
 			mkdirSync(join(worktree, file, '..'), { recursive: true });
 			copyFileSync(resolve(file), join(worktree, file));
 		}
-		symlinkSync(resolve('node_modules'), join(worktree, 'node_modules'));
+		// Two links, on every machine: a worktree's node_modules is often itself
+		// a link to the main checkout's, and the loader stats every hop on the
+		// way to the real folder, so the middle one must be readable too.
+		symlinkSync(realpathSync('node_modules'), join(worktree, 'hop'));
+		symlinkSync(join(worktree, 'hop'), join(worktree, 'node_modules'));
 		const was = process.env.TSUNDOKU_ROOT;
 		process.env.TSUNDOKU_ROOT = worktree;
 		try {

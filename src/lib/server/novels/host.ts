@@ -1,6 +1,6 @@
 import { fork, type ChildProcess } from 'node:child_process';
-import { realpathSync } from 'node:fs';
-import { join, resolve } from '../fspath.ts';
+import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { dirname, join, resolve } from '../fspath.ts';
 import type { PageAnswer, PageRequest } from './solver.ts';
 
 /**
@@ -155,26 +155,33 @@ export const guardFiles = () => [
 ];
 
 /**
- * A path the host may read, and where it really is when it is reached through
- * a link. Node's module loader reads a module at its real path, so a worktree
- * whose node_modules links to another checkout's (as a worktree is set up)
- * was refused every package outside the linked name: the host died with
- * ERR_ACCESS_DENIED on its first `require`, and every novel source with it.
- * A path that does not exist yet is allowed as it is.
+ * A path the host may read, every link on the way to where it really is, and
+ * that real path. Node's module loader reads a module at its real path and
+ * stats each hop on the way there, so a worktree whose node_modules links to
+ * another checkout's (as a worktree is set up), or to a link to it, was
+ * refused: the host died with ERR_ACCESS_DENIED on its first `require`, and
+ * every novel source with it. A path that does not exist yet is allowed as it
+ * is.
  */
 function readable(path: string): string[] {
+	const paths = [path];
 	try {
-		const real = realpathSync(path);
-		return real === path ? [path] : [path, real];
+		let p = path;
+		while (lstatSync(p).isSymbolicLink()) {
+			p = resolve(dirname(p), readlinkSync(p));
+			paths.push(p);
+		}
+		paths.push(realpathSync(path));
 	} catch {
-		return [path];
+		// Missing, or a hop that is: what was found so far.
 	}
+	return [...new Set(paths)];
 }
 
 /**
  * Node's flags for the host: the permission model, reading only the host, the
- * guard's files, node_modules and the plugin store, each also at its real path
- * when it is a link (`readable`). Exported so a spec can hold a process with
+ * guard's files, node_modules and the plugin store, each also through every
+ * link on the way to its real path, and at it (`readable`). Exported so a spec can hold a process with
  * exactly these flags to what it promises.
  */
 export function hostExecArgv(store: string): string[] {
