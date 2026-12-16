@@ -494,6 +494,165 @@ test('a press sent by another tab: this tab draws it kept without a reload', asy
 	}
 });
 
+/** The series' entry at [n] by position, 0 the first: chapters no other case presses. */
+const entryAt = (title: string, n: number) =>
+	sql<{ id: number }>(
+		`SELECT e.id FROM entries e JOIN series s ON s.id = e.series_id WHERE s.title = ?
+		ORDER BY e.position LIMIT 1 OFFSET ?`,
+		title,
+		n
+	)[0].id;
+const rowsOf = (entry: number) =>
+	sql<{ id: number }>(
+		`SELECT id FROM highlights WHERE entry_id = ? AND deleted_at IS NULL`,
+		entry
+	).map((r) => r.id);
+/** What a case kept goes through the app's own DELETE, so the next run starts clean. */
+async function forget(page: Page, entries: number[]) {
+	for (const entry of entries)
+		for (const id of rowsOf(entry))
+			expect((await page.request.delete(`/api/highlights/${id}`)).ok()).toBe(true);
+}
+/** The tab stays the one document it was: a mark on `window` outlives no reload. */
+const markDocument = (page: Page) =>
+	page.evaluate(() => ((window as unknown as { stayed: boolean }).stayed = true));
+const sameDocument = (page: Page) =>
+	page.evaluate(() => (window as unknown as { stayed?: boolean }).stayed === true);
+/** The paged reader's own way on, by key: a turn at a time, and past the end page. */
+async function turnTo(page: Page, entry: number, p: number) {
+	const there = new RegExp(`/read/${entry}\\?p=${p}$`);
+	await expect(async () => {
+		if (!there.test(page.url())) await page.keyboard.press('PageDown');
+		await expect(page).toHaveURL(there, { timeout: 1_000 });
+	}).toPass({ timeout: 20_000 });
+	await readerReady(page);
+}
+/** The cell of the page on screen, read with the controls up. */
+async function cellSays(page: Page, text: string) {
+	await expect(async () => {
+		await controls(page);
+		await expect(cell(page)).toHaveText(text, { timeout: 1_000 });
+	}).toPass({ timeout: 10_000 });
+}
+
+// A page another tab's pass sends is heard by every tab, reading any chapter.
+// A tab reading another chapter must not take that one row for the whole of
+// the chapter it names: it reads that chapter's list from its own load.
+for (const sends of ['the pressing tab', 'the reading tab'] as const) {
+	test(`a page sent while this tab reads another chapter, by ${sends}: that chapter, reached without a reload, keeps its earlier highlights`, async ({
+		page,
+		context
+	}) => {
+		// Two chapters of a series by position, its first left to the other cases.
+		const [from, to] =
+			sends === 'the pressing tab'
+				? [entryAt('Chainsaw Man', 1), entryAt('Chainsaw Man', 2)]
+				: [entryAt('Chainsaw Man', 3), entryAt('Chainsaw Man', 4)];
+		expect(keptPages(from)).toEqual([]);
+		expect(keptPages(to)).toEqual([]);
+		const presser = await context.newPage();
+		try {
+			// An earlier highlight of [to], kept online through the app.
+			await readAt(presser, to, 2);
+			await expect(cell(presser)).toHaveText('HIGHLIGHT');
+			await cell(presser).click();
+			await expect(cell(presser)).toHaveText('✓ HIGHLIGHTED');
+			expect(keptPages(to)).toEqual([1]);
+
+			// This tab reads the chapter before, at its last page.
+			await readAt(page, from, 24);
+			await markDocument(page);
+			// The press waits on the device, in a tab of its own on [to]'s page 3.
+			await readAt(presser, to, 3);
+			await keepOffline(presser, context);
+			// One tab can't reach the workstation, so the other one sends it.
+			const quiet = sends === 'the pressing tab' ? page : presser;
+			await quiet.route(PAGES, (r) => r.abort('connectionrefused'));
+			await context.setOffline(false);
+			await expect.poll(() => keptPages(to), { timeout: RETRY_MS + 15_000 }).toEqual([1, 2]);
+			await expect.poll(() => queued(page), { timeout: 10_000 }).toEqual([]);
+
+			// On into [to] the reader's own way, past the end page: no reload.
+			await turnTo(page, to, 1);
+			expect(await sameDocument(page)).toBe(true);
+			await turnTo(page, to, 2);
+			await cellSays(page, '✓ HIGHLIGHTED');
+			await turnTo(page, to, 3);
+			await cellSays(page, '✓ HIGHLIGHTED');
+			expect(await sameDocument(page)).toBe(true);
+		} finally {
+			await page.unrouteAll({ behavior: 'ignoreErrors' });
+			await presser.unrouteAll({ behavior: 'ignoreErrors' });
+			await context.setOffline(false);
+			await presser.close();
+			await forget(page, [from, to]);
+		}
+	});
+}
+
+test('a press answered after the reader has moved to the next chapter: its chapter keeps its earlier highlights', async ({
+	page,
+	context
+}) => {
+	const [at, next] = [entryAt('Chainsaw Man', 5), entryAt('Chainsaw Man', 6)];
+	expect(keptPages(at)).toEqual([]);
+	// The page's answer, seen in the page: `keep()` draws from it in the same
+	// turn it reads it, so once this says so the answer has been handled.
+	await page.addInitScript(() => {
+		const json = Response.prototype.json;
+		Response.prototype.json = function (this: Response) {
+			const p = json.call(this);
+			if (this.url.endsWith('/api/highlights/pages'))
+				void p.then(() => ((window as unknown as { answered: number }).answered = 1));
+			return p;
+		};
+	});
+	const other = await context.newPage();
+	let release = () => {};
+	try {
+		// An earlier highlight of [at], kept from another tab: this tab draws it
+		// from its load, never from a press of its own.
+		await readAt(other, at, 24);
+		await cell(other).click();
+		await expect(cell(other)).toHaveText('✓ HIGHLIGHTED');
+		expect(keptPages(at)).toEqual([23]);
+
+		const held = new Promise<void>((ok) => (release = ok));
+		await page.route(PAGES, async (r) => {
+			await held;
+			await r.continue();
+		});
+		await readAt(page, at, 23);
+		await markDocument(page);
+		await cell(page).click();
+		await expect(cell(page)).toHaveText('KEEPING…');
+		// On to the next chapter while the answer is out.
+		await turnTo(page, next, 1);
+		release();
+		await expect
+			.poll(() => page.evaluate(() => (window as unknown as { answered?: number }).answered))
+			.toBe(1);
+		expect(keptPages(at)).toEqual([22, 23]);
+		// And back, the reader's own way: a turn back from the first page.
+		await expect(async () => {
+			if (!/\?p=last$|\?p=24$/.test(page.url())) await page.keyboard.press('PageUp');
+			await expect(page).toHaveURL(new RegExp(`/read/${at}\\?p=(last|24)$`), { timeout: 1_000 });
+		}).toPass({ timeout: 20_000 });
+		await readerReady(page);
+		expect(await sameDocument(page)).toBe(true);
+		await cellSays(page, '✓ HIGHLIGHTED');
+		await page.keyboard.press('PageUp');
+		await expect(page).toHaveURL(new RegExp(`/read/${at}\\?p=23$`));
+		await cellSays(page, '✓ HIGHLIGHTED');
+		expect(await sameDocument(page)).toBe(true);
+	} finally {
+		release();
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		await other.close();
+		await forget(page, [at, next]);
+	}
+});
+
 test('/highlights open in another tab: a page kept offline appears there when it is sent, with no reload', async ({
 	page,
 	context

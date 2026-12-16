@@ -221,7 +221,16 @@ named as the queue's database: each sent or refused item as its key and
 entry, a sent page with the workstation's answer and a sent passage with none.
 A page's answer is the kept row (`{ highlight }`), the same in every tab, so
 the tab that pressed it draws it kept, ✓ HIGHLIGHTED and its tick, without a
-reload, though another tab sent it. A passage's answer is written for the
+reload, though another tab sent it. Every tab hears it, whatever chapter it
+reads, and an image reader draws it only into a chapter it holds: the one it
+shows, or one whose list it has written since it loaded. One reader serves
+every chapter it moves to, and a list it has written wins over that chapter's
+next load, so a heard row written into a chapter it never drew would stand as
+that chapter's whole list and hide the rest. A chapter it does not hold takes
+its list from its own load, the sent page included. The same holds for the
+answer to its own press that lands after it has moved to another chapter, and
+for a note, a DELETE or an UNDO that answers late (`changeKept` in
+`ImageReader.svelte`). A passage's answer is written for the
 press it settles in the sending tab (its `folded` names marks only that tab
 drew), so the other tabs get none: a text reader there whose waiting quote
 another tab sent keeps drawing it as waiting until reopened. Every tab that
@@ -513,8 +522,10 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
 - `tests/highlights-queue.spec.ts`: the queue's rules, every answer and sending
   once, and the trying again. `tests/highlights-queue-flow.e2e.ts`: a page kept
   offline, through a reconnection, a closed app, a refusal, DON'T SEND,
-  incognito, a hidden series or reveal, and a workstation that doesn't answer
-  while the device says it's online.
+  incognito, a hidden series or reveal, a workstation that doesn't answer
+  while the device says it's online, a page another tab sent drawn kept in the
+  tab that pressed it, and a tab reading another chapter, or whose own press
+  answers after it moved on, that keeps that chapter's earlier highlights.
 
 ## Limits
 
