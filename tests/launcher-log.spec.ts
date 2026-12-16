@@ -27,6 +27,27 @@ describe('the bundle’s logs', () => {
 		]);
 	});
 
+	it('keeps a character split between two chunks whole', () => {
+		const file = join(dir, 'c.log');
+		const log = new Log(file, { now: () => at });
+		// A pipe read ends wherever it ends, here inside the first character.
+		const bytes = Buffer.from('\u8b66\u544a: x\n');
+		log.write('ERROR', bytes.subarray(0, 1));
+		log.write('INFO', Buffer.from('\u3042\n'));
+		log.write('ERROR', bytes.subarray(1));
+		// A string (the launcher's own lines) goes straight through, even on a level
+		// holding half a character: those bytes wait for the child's next chunk.
+		log.write('ERROR', Buffer.from('\u3044').subarray(0, 2));
+		log.write('ERROR', 'plain\n');
+		log.write('ERROR', Buffer.concat([Buffer.from('\u3044').subarray(2), Buffer.from('\n')]));
+		expect(readFileSync(file, 'utf8').split('\n').filter(Boolean)).toEqual([
+			'2026-10-30T18:03:23.487Z INFO  \u3042',
+			'2026-10-30T18:03:23.487Z ERROR \u8b66\u544a: x',
+			'2026-10-30T18:03:23.487Z ERROR plain',
+			'2026-10-30T18:03:23.487Z ERROR \u3044'
+		]);
+	});
+
 	it('rotates before a file passes its size, keeping a few old ones', () => {
 		const file = join(dir, 'b.log');
 		const log = new Log(file, { max: 200, keep: 2, now: () => at });
@@ -37,5 +58,16 @@ describe('the bundle’s logs', () => {
 		expect(existsSync(`${file}.3`)).toBe(false);
 		// The newest lines are in the live file; .1 holds the ones just before.
 		expect(readFileSync(file, 'utf8')).toContain('line 19');
+	});
+
+	it('counts a line’s size in bytes, so multi-byte lines rotate in time too', () => {
+		const file = join(dir, 'd.log');
+		// 52 characters a line but 92 bytes: two fit under 150 in length, not on disk.
+		const log = new Log(file, { max: 150, keep: 2, now: () => at });
+		const text = '\u3042'.repeat(20);
+		log.line('INFO', text);
+		log.line('INFO', text);
+		expect(readFileSync(file).length).toBe(92);
+		expect(readFileSync(`${file}.1`).length).toBe(92);
 	});
 });

@@ -14,9 +14,19 @@ The launcher writes them (`ops/release/launcher/log.ts`):
   output is INFO, its errors ERROR, the launcher's own `--- starting` and
   `--- stopped (code)` lines say when each run began and ended.
 - **Rotated**: before a file passes 5 MB it becomes `.log.1`, the old `.1`
-  becomes `.2`, and so on; four old ones are kept. At most 25 MB a log.
+  becomes `.2`, and so on; four old ones are kept. At most 25 MB a log. The
+  size is counted in bytes, as on disk, so lines of multi-byte characters
+  rotate in time too.
 - **Written as it comes**, synchronously: a line is on disk before a crash
   can lose it. A few lines a second at most.
+- **Read as UTF-8 across chunks**: a child's output is decoded with one
+  decoder per stream that keeps a character's first bytes when a pipe read
+  ends inside it, so a character split between two reads arrives whole
+  rather than as U+FFFD. The launcher's own lines are strings already and go
+  straight through. The engine writes UTF-8 whatever the system's code page
+  (`-Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8`,
+  [`EXTENSION-ENGINE.md`](EXTENSION-ENGINE.md), "Running it"), so its
+  Japanese or other non-ASCII lines arrive readable too.
 
 The app writes to its log, not to the launcher's window: a Windows console in
 QuickEdit selection freezes whatever writes to it ([`RELEASE.md`](RELEASE.md),
@@ -81,7 +91,8 @@ computer's logs.
 
 ## Tests
 
-`tests/launcher-log.spec.ts` (stamping, half lines, rotation),
+`tests/launcher-log.spec.ts` (stamping, half lines, a character split
+between chunks, rotation counted in bytes),
 `tests/report.spec.ts` (the scrubbing), `tests/secrets.spec.ts` (a report
 built over a log that prints every secret the install knows carries none of
 them, and `SECRET_ENV` names every `*_TOKEN`, `*_SECRET`, `*_KEY` and

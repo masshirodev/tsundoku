@@ -52,6 +52,22 @@ makes its working folder again before each load (tsundoku-engine's
 `doc/FORK.md`), so a folder removed anyway costs nothing. Development's
 container keeps its temporary files inside the container.
 
+**Its output is UTF-8, whatever the system's code page.** The launcher
+starts the JVM with `-Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8` (JDK 19
+and later; the bundle's JRE is 21). Without them a piped stdout and stderr
+take the system's code page, CP932 on a Japanese Windows, ASCII in a C
+locale, and the JVM's own localized lines (`java.util.logging`'s month,
+AM/PM and level name, NanoHTTPD's warnings among them) reached `engine.log`
+as mojibake or `?`, since the launcher reads every child as UTF-8
+([`LOGS.md`](LOGS.md)). `file.encoding` is UTF-8 by default since JDK 18,
+so it is not the cause and is not set. The locale is left alone
+(no `-Duser.language`): extensions parse dates with the default locale, so
+changing it could change what a source's dates read as. The JVM's words in
+the log therefore stay in the system's language, readable now rather than
+English. Measured on Linux with the bundle's JRE in a C locale and
+`user.language=ja`; the same on a Japanese Windows is still to be run on
+the Windows VM (`ops/winvm/`).
+
 **For development**, build the image from the fork's checkout and start the
 compose file:
 
