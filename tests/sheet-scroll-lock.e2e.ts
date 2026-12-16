@@ -116,7 +116,11 @@ test('the library does not scroll under FILTER, whose panel fits the screen and 
 
 	await filter.locator('summary').click();
 	await expect(filter).not.toHaveAttribute('open', '');
-	expect(await page.evaluate(() => document.documentElement.style.overflow)).toBe('');
+	// Waited for, not read once: the panel follows its <details> through the
+	// toggle event, which the browser queues as a task after the attribute
+	// changes, and lets go of the page in the effect that follows. Read at
+	// once, it was still "hidden" in 4 of 8 runs.
+	await expect.poll(() => page.evaluate(() => document.documentElement.style.overflow)).toBe('');
 	await page.mouse.wheel(0, 600);
 	await expect.poll(() => pageTop(page)).toBeGreaterThan(before);
 });

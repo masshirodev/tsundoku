@@ -1,4 +1,4 @@
-import { test as base, expect, type Page } from '@playwright/test';
+import { test as base, errors, expect, type Page } from '@playwright/test';
 import { hydrated } from './helpers/hydration';
 
 /**
@@ -9,7 +9,7 @@ import { hydrated } from './helpers/hydration';
  * document load such a test makes
  * -- `page.goto`, `page.reload`, `page.goBack` and `page.goForward` -- waits
  * for the page to have hydrated (`hydrated()`, `tests/helpers/hydration.ts`),
- * and `goto` waits for the network to go quiet first. SvelteKit hydrates
+ * and `goto` waits for the network to go quiet first, for `QUIET_MS` at most. SvelteKit hydrates
  * after `load`, and under the full parallel run a click can land on
  * server-rendered markup whose handlers don't exist yet -- a tap that opens
  * nothing, a form that posts without JavaScript, an arrow key the focus
@@ -35,6 +35,16 @@ export const test = base.extend({
 });
 
 /**
+ * How long `goto` waits for the network to go quiet before it goes on to the
+ * page's own mark, hydration. Quiet is a guess (see above), and a page whose
+ * network never goes quiet (one request left hanging: Firefox did it on `/`
+ * about one run in ten) held a test to its own timeout before any of its steps
+ * ran. Past this, `hydrated()` alone decides, which a page that never ran
+ * still fails.
+ */
+export const QUIET_MS = 15_000;
+
+/**
  * Gives a page the waits the fixture's own page has. For a page a spec makes
  * itself, in a browser it launched (a TV's pointerless Chromium, say): the
  * fixture never sees it, so its `goto` returned at `load` and the next key
@@ -44,7 +54,9 @@ export function waitsForHydration(page: Page): Page {
 	const goto = page.goto.bind(page);
 	page.goto = async (url, options) => {
 		const res = await goto(url, options);
-		await page.waitForLoadState('networkidle');
+		await page.waitForLoadState('networkidle', { timeout: QUIET_MS }).catch((e: unknown) => {
+			if (!(e instanceof errors.TimeoutError)) throw e;
+		});
 		await hydrated(page);
 		return res;
 	};

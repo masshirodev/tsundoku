@@ -34,6 +34,9 @@ const TITLE = 'Movenberg Heir';
  *   So the rows are held off it by the queue's own backoff field, `next_at`
  *   ("not before this", which the worker's `nextUp()` respects), a day ahead:
  *   still queued for that screen, never picked during the case.
+ *   A copy the worker did download before the reset (a whole browse run's
+ *   world lives long) also leaves the worker's `downloaded_at` mark on ch. 2,
+ *   which the reset clears with the file.
  * - **The case itself.** MOVE takes ch. 2.5 out of the queue ("has no
  *   partner"), and MOVE BACK does not put it back, by design (doc/MOVE.md,
  *   "The queue"), so a second pass in one world (`--repeat-each`, a retry)
@@ -81,8 +84,15 @@ async function asSeeded() {
 		const held = Date.now() + 24 * 60 * 60 * 1000;
 		db.transaction(() => {
 			for (const r of rows) {
-				if (r.position === 2)
+				if (r.position === 2) {
 					db.prepare(`UPDATE entries SET available = 0, file = '' WHERE id = ?`).run(r.id);
+					// The worker's "written, not imported yet" mark: left set, the
+					// series screen reads ch. 2 as IMPORTING, not QUEUED, and a
+					// worker started on this database imports the file again.
+					db.prepare(`UPDATE engine_chapters SET downloaded_at = NULL WHERE entry_id = ?`).run(
+						r.id
+					);
+				}
 				db.prepare(
 					`INSERT INTO download_queue (entry_id, series_id, position, state, next_at, queued_at)
 					VALUES (?, ?, ?, 'queued', ?, ?)
@@ -109,6 +119,11 @@ test('a series moves to another entry, keeps what it lacks and adds what it has,
 }) => {
 	await asSeeded();
 	await openSeries(page);
+	// As seeded: ch. 2 waits in the queue, its file not written.
+	const two = page
+		.getByRole('region', { name: 'Chapters' })
+		.getByRole('button', { name: /^2 Chapter 2 / });
+	await expect(two).toContainText('QUEUED');
 
 	// A SOURCE row under LINK and COVER, with MOVE →.
 	const panel = page.getByRole('region', { name: 'About this series' });

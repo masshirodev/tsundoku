@@ -213,7 +213,11 @@ const settling = (path) => Date.now() - mtime(path) < 1000;
  * winner's cleanup, read `''` again from a live creator between its `wx`
  * create and its write, and rename over that creator's lock: two holders. A
  * lock left empty by an older wrapper can still be on disk, and is still
- * taken over; no creator makes a new one. The creator removes its draft
+ * taken over; no creator makes a new one, except on a disk without hard links
+ * (exFAT, FAT32, some FUSE or network mounts), where `linkSync` answers EPERM,
+ * ENOTSUP or EXDEV and the lock is created with `wx` after all
+ * (`createBare`): that brings back the empty-lock window, and with it the
+ * takeover race above, on that disk only. The creator removes its draft
  * whether the link won or not; a draft whose creator was killed before that
  * is removed by the next run to take the lock (`sweepDrafts`), never while
  * its creator lives.
@@ -243,6 +247,30 @@ const settling = (path) => Date.now() - mtime(path) < 1000;
  * names the lock as it is; a waiter that was about to read one finds it
  * missing, takes the ticket afresh, and gives up on the changed lock.
  */
+/**
+ * What `linkSync` answers on a disk that has no hard links (exFAT, FAT32,
+ * some FUSE and network mounts): EPERM, ENOTSUP, or EXDEV. There the lock is
+ * created the old way.
+ */
+const NO_HARD_LINKS = new Set(['EPERM', 'ENOTSUP', 'EXDEV']);
+
+/**
+ * The lock created with `wx`, for a disk without hard links: atomic as a
+ * create, but it opens the file before it writes it, so the lock is empty
+ * for a moment. A waiter that reads it then sees no pid and waits it out
+ * (`settling`); the takeover race the link closes (see `acquire`) is open
+ * again on such a disk, and only there.
+ */
+function createBare(bytes) {
+	try {
+		writeFileSync(LOCK, bytes, { flag: 'wx' });
+		return true;
+	} catch (e) {
+		if (e.code === 'EEXIST') return false;
+		throw e;
+	}
+}
+
 function acquire() {
 	mkdirSync(LOCK_DIR, { recursive: true });
 	const bytes = JSON.stringify({
@@ -259,7 +287,8 @@ function acquire() {
 		linkSync(created, LOCK);
 		linked = true;
 	} catch (e) {
-		if (e.code !== 'EEXIST') throw e;
+		if (NO_HARD_LINKS.has(e.code)) linked = createBare(bytes);
+		else if (e.code !== 'EEXIST') throw e;
 	} finally {
 		rmSync(created, { force: true });
 	}

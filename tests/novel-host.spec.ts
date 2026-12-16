@@ -2,8 +2,17 @@ import { isRefusedCheck } from '../src/routes/browse/[source]/refused-check';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+	copyFileSync,
+	mkdirSync,
+	mkdtempSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+	readFileSync
+} from 'node:fs';
+import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { NovelHost, NovelHostError } from '$lib/server/novels/host';
 import type { PageAnswer, PageRequest } from '$lib/server/novels/solver';
@@ -397,6 +406,45 @@ describe('a plugin, through the host', () => {
 			html: '<p>spaced chapter</p>',
 			url: `http://127.0.0.1:${checkPort}/moved/space/chapter%201`
 		});
+	});
+});
+
+describe('a host in a worktree whose node_modules is a chain of links to another checkout’s', () => {
+	// A worktree is set up with node_modules linked to the main checkout's, and
+	// Node's loader reads a module at its real path, outside the linked name the
+	// permission model was given: the host died on its first require.
+	const worktree = mkdtempSync(join(tmpdir(), 'tsundoku-linked-worktree-'));
+	let linked: NovelHost | undefined;
+
+	afterAll(() => {
+		linked?.stop();
+		rmSync(worktree, { recursive: true, force: true });
+	});
+
+	it('starts there and answers', async () => {
+		for (const file of [
+			'src/lib/server/novels/plugin-host.cjs',
+			'src/lib/server/net-guard.ts',
+			'src/lib/server/public-ip.ts'
+		]) {
+			mkdirSync(join(worktree, file, '..'), { recursive: true });
+			copyFileSync(resolve(file), join(worktree, file));
+		}
+		// Two links, on every machine: a worktree's node_modules is often itself
+		// a link to the main checkout's, and the loader stats every hop on the
+		// way to the real folder, so the middle one must be readable too.
+		symlinkSync(realpathSync('node_modules'), join(worktree, 'hop'));
+		symlinkSync(join(worktree, 'hop'), join(worktree, 'node_modules'));
+		const was = process.env.TSUNDOKU_ROOT;
+		process.env.TSUNDOKU_ROOT = worktree;
+		try {
+			linked = new NovelHost(hostOpts());
+			// The host is forked on its first call, with the root as it is then.
+			expect(await linked.info(good)).toMatchObject({ id: 'good', name: 'Good Novels' });
+		} finally {
+			if (was === undefined) delete process.env.TSUNDOKU_ROOT;
+			else process.env.TSUNDOKU_ROOT = was;
+		}
 	});
 });
 
