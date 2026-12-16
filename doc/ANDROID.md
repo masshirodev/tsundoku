@@ -474,7 +474,13 @@ shown cut, with the length's band.
 
 - **CONNECT is the typed path.** It probes the field, and an answer is stored
   once in the same success branch a typed address uses. What is in the field
-  is what gets connected to: it can be corrected first.
+  is what gets connected to: it can be corrected first, and the hint's first
+  line follows the field as it changes, by the remote's number keys (which type
+  into the field wherever the mark is, as on the address screen) or by typing
+  in it, so what CONNECT asks about is what the line shows. One function draws
+  that line from the field (`drawAsked`), and `ask()`, the number keys and the
+  field's `input` all call it; the band above is unchanged. An emptied field
+  leaves the first line empty and the second where it was.
 - **The mark starts on the second button, not on CONNECT.** A link is opened by
   a press, so the next stray OK must not be the answer. That button is the way
   out: the address screen as START leaves it, the field empty.

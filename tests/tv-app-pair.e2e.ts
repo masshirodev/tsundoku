@@ -1829,6 +1829,62 @@ for (const typed of [`${LINKED}/shelf`, 'HTTPS://Library.Example.com:8443'])
 		await expect.poll(() => navigations).toEqual([`${LINKED}/pair/tv`]);
 	});
 
+/** An address a link asks about, for the cases where the field is changed under the question. */
+const ASKED = 'https://zen.example.com:8443';
+
+/** The question's meta line as drawn: its first line's text, and the shape of its nodes. */
+const askedLine = (page: Page) =>
+	page.locator('#tv-meta').evaluate((el) => ({
+		first: el.firstChild?.nodeName === '#text' ? el.firstChild.textContent : null,
+		nodes: [...el.childNodes].map((n) => n.nodeName),
+		last: el.lastChild?.textContent ?? null
+	}));
+
+const shownAs = (first: string) => ({
+	first,
+	nodes: ['#text', 'BR', '#text'],
+	last: 'BACK LEAVES WITHOUT SAVING IT'
+});
+
+test("a remote's number key on the question changes the line that shows the address, and CONNECT checks what it shows", async ({
+	page
+}) => {
+	const across = await stubAcross(page, []);
+	await open9(page, `${page9}#ask=${encodeURIComponent(ASKED)}`);
+	// Where ask() leaves the mark: off the field, so the number key is the
+	// global handler's, which writes the field from script (no input event).
+	await expect(page.locator('#whole-toggle')).toBeFocused();
+	expect(await askedLine(page)).toEqual(shownAs(ASKED));
+
+	await page.keyboard.press('5');
+	await expect(page.locator('#last')).toHaveValue(`${ASKED}5`);
+	await expect.poll(() => askedLine(page)).toEqual(shownAs(`${ASKED}5`));
+
+	await connectByRemote(page);
+	await expect.poll(() => across.probes).toEqual([`${ASKED}5`]);
+	await expect(page.locator('#checking')).toHaveText('CHECKING zen.example.com:84435…');
+});
+
+test('typing into the field on the question changes the line that shows the address, and CONNECT checks what it shows', async ({
+	page
+}) => {
+	const across = await stubAcross(page, []);
+	await open9(page, `${page9}#ask=${encodeURIComponent(ASKED)}`);
+	await expect(page.locator('#whole-toggle')).toBeFocused();
+	// The mark on the field: keys go to it, and every change is an input event.
+	await page.locator('#last').focus();
+	await page.keyboard.press('End');
+	await page.keyboard.press('Backspace');
+	await expect(page.locator('#last')).toHaveValue('https://zen.example.com:844');
+	await expect.poll(() => askedLine(page)).toEqual(shownAs('https://zen.example.com:844'));
+	await page.keyboard.type('0');
+	await expect(page.locator('#last')).toHaveValue('https://zen.example.com:8440');
+	await expect.poll(() => askedLine(page)).toEqual(shownAs('https://zen.example.com:8440'));
+
+	await connectByRemote(page);
+	await expect.poll(() => across.probes).toEqual(['https://zen.example.com:8440']);
+});
+
 test('with the remote throughout, the mark goes back to CONNECT and OK presses it again', async ({
 	page
 }) => {
