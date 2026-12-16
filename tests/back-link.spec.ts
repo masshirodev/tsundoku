@@ -3,8 +3,17 @@ import { describe, expect, it, vi } from 'vitest';
 // back.ts imports `goto` for the link's fallback; the rules below never call it.
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 
-const { KEEP, backWords, behind, emptyNotes, entryIsArriving, noted, parseNotes, stepsBack } =
-	await import('$lib/back');
+const {
+	KEEP,
+	backWords,
+	behind,
+	emptyNotes,
+	entryIsArriving,
+	noteNavigation,
+	noted,
+	parseNotes,
+	stepsBack
+} = await import('$lib/back');
 type Notes = ReturnType<typeof emptyNotes>;
 
 /**
@@ -168,17 +177,39 @@ describe('leaving a screen an action ended', () => {
 		expect(stepsBack(9_000, n, new URL(at('/history')))).toBeNull();
 		expect(stepsBack(100, n, new URL(at('/')))).toBeNull();
 	});
+
+	it('a source’s path is matched without its query: the nearest of its list and its tag search', () => {
+		// Opened from the catalog, to a tag search and back by its ←: the search
+		// is ahead of the series, never behind it, so DELETE lands on the list.
+		let n = load(emptyNotes(), 100, '/browse/1');
+		n = move(n, 101, '/series/4?from=%2Fbrowse%2F1', 100);
+		n = move(n, 102, '/browse/1?q=Romance&from=%2Fseries%2F4', 101);
+		n = move(n, 101, '/series/4?from=%2Fbrowse%2F1', 102);
+		expect(stepsBack(101, n, new URL(at('/browse/1')))).toBe(1);
+		expect(behind(101, n)?.href).toBe(at('/browse/1'));
+		// Opened from the tag search (its in-library tile): the search is the
+		// screen it came from, and its address names the same path.
+		n = move(n, 102, '/browse/1?q=Romance&from=%2Fseries%2F4', 101);
+		n = move(n, 103, '/series/7?from=%2Fbrowse%2F1%3Fq%3DRomance', 102);
+		expect(stepsBack(103, n, new URL(at('/browse/1?q=Romance')))).toBe(1);
+		expect(stepsBack(103, n, new URL(at('/browse/1')))).toBe(1);
+	});
 });
 
 describe('a navigation still on its way', () => {
-	it('a tap or a link has no entry of its own yet: the window still shows the screen being left', () => {
-		expect(entryIsArriving('/?shelf=all', '/?shelf=all')).toBe(false);
-		expect(entryIsArriving('/duplicates', '/duplicates')).toBe(false);
+	it('a tap, a link or a goto has no entry of its own yet: the entry is the screen being left', () => {
+		for (const type of ['link', 'goto', 'form'] as const) {
+			noteNavigation(type);
+			expect(entryIsArriving()).toBe(false);
+		}
 	});
-	it('a back or forward trip is on its own entry already: the window shows where it goes', () => {
-		expect(entryIsArriving('/series/1', '/duplicates')).toBe(true);
-		expect(entryIsArriving('/series/1', '/')).toBe(true);
-		// The same screen with another query is another entry too.
-		expect(entryIsArriving('/?shelf=3', '/?shelf=all')).toBe(true);
+	it('a back or forward trip is on its own entry already', () => {
+		noteNavigation('popstate');
+		expect(entryIsArriving()).toBe(true);
+	});
+	it('once it has landed, nothing is on its way', () => {
+		noteNavigation('popstate');
+		noteNavigation(null);
+		expect(entryIsArriving()).toBe(false);
 	});
 });

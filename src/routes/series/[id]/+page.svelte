@@ -19,6 +19,7 @@
 	import { enhance } from '$app/forms';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { tick } from 'svelte';
+	import { placeFocus, registerBack } from '$lib/focus';
 	import { browser } from '$app/environment';
 	import SeriesPanel, { type MoreMark } from './SeriesPanel.svelte';
 	import EntryList from './EntryList.svelte';
@@ -71,6 +72,7 @@
 	import { orderBooks } from '$lib/library/books';
 	import { kindFacts } from '$lib/library/kinds';
 	import { partDone } from '$lib/library/works';
+	import { filmAction } from '$lib/library/film';
 	import type { AddFacts, TakeOutFacts } from '$lib/server/works';
 	import type { UnlinkFacts } from '$lib/server/catalogue';
 	import type { PendingFailed, Refusal } from '$lib/server/dupes';
@@ -97,9 +99,9 @@
 		booksOf,
 		bulkCounts,
 		continueAction,
+		continueCta,
 		fileMeta,
 		isBookSeries,
-		notReadYet,
 		rangeBetween,
 		formatBytes,
 		type SeriesEntry
@@ -325,17 +327,26 @@
 		throughForm?.requestSubmit();
 	}
 	const dismissedKey = $derived(latest && 'dismissed' in latest ? latest.dismissed : null);
+	/** A film's one cell (its PLAY, its time left), as the panel's CTA has it. */
+	const filmed = $derived(
+		data.film?.film
+			? filmAction(series.entries, data.film.facts?.runtime ?? null, Date.now())
+			: null
+	);
+	/** The step CONTINUE stands on, the panel's own: the bar's ▶ offers the same. */
 	const action = $derived(
-		kindFacts(series.kind).medium === 'video'
-			? animeContinue(series.entries)
-			: continueAction(series)
+		filmed ??
+			(kindFacts(series.kind).medium === 'video'
+				? animeContinue(series.entries)
+				: continueAction(series))
 	);
 	/**
 	 * The run's accent (W5; Work-Row B3): a part that is done makes CONTINUE
-	 * quiet, and the WORK row offers the next part. The panel decides the same
-	 * thing from `data.work`, so the header's ▶ and the bar cannot disagree.
+	 * quiet, and the WORK row offers the next part; a film watched is quiet
+	 * too. The panel decides the same thing from `data.work` and the film, so
+	 * the header's ▶ and the bar cannot disagree.
 	 */
-	const quiet = $derived(!!data.work && partDone(data.work.state));
+	const quiet = $derived((!!data.work && partDone(data.work.state)) || (filmed?.quiet ?? false));
 
 	// ---- deleting ------------------------------------------------------------------
 	let deletingSeries = $state(false);
@@ -406,8 +417,6 @@
 
 	/** A server's books not read here yet; a page held from before the field has none. */
 	const notYet = $derived(data.opds?.notYet ?? []);
-	/** The bar's ▶ refuses what the panel's CTA refuses (`notReadYet`, one rule for both). */
-	const goNotYet = $derived(notReadYet(action.entry, notYet));
 
 	function onrow(e: SeriesEntry) {
 		// A tap on a chapter reads it; while selecting, it selects. A server's
@@ -434,6 +443,41 @@
 		anchor = null;
 		selected.clear();
 	}
+
+	/**
+	 * SELECT ended by a key (BACK, or OK on ✕: a click with no pointer behind
+	 * it, `detail` 0): the header and the bulk bar go, and a pad on either
+	 * would fall to the page with no mark. A row keeps it; otherwise the row
+	 * last selected takes it, else the screen's start.
+	 */
+	async function endSelecting() {
+		const was = document.activeElement;
+		const last = anchor;
+		stopSelecting();
+		await tick();
+		if (was instanceof HTMLElement && was !== document.body && was.isConnected) return;
+		const to =
+			(last !== null && document.querySelector<HTMLElement>(`[data-focus-id="entry-${last}"]`)) ||
+			[...document.querySelectorAll<HTMLElement>('[data-focus-start]')].find(
+				(el) => el.getClientRects().length > 0
+			);
+		if (to) placeFocus(to);
+	}
+
+	// BACK ends SELECT (doc/SERIES.md), but never under a sheet: back() runs the
+	// steps before it closes a sheet, so BACK on a sheet over SELECT would end
+	// the selection beneath it.
+	$effect(() =>
+		registerBack(() => {
+			if (!selecting) return false;
+			const sheet = [
+				...document.querySelectorAll<HTMLElement>('dialog[open], [role="dialog"]')
+			].some((d) => d.getClientRects().length > 0);
+			if (sheet) return false;
+			void endSelecting();
+			return true;
+		})
+	);
 
 	const counts = $derived(bulkCounts(series.entries, selected));
 
@@ -768,6 +812,23 @@
 	const notHere = $derived('notHere' in data.downloads && !!data.downloads.notHere);
 	const keepsIt = $derived(data.downloads.kind === 'ok' && !notHere);
 	const canDownload = $derived(keepsIt && !!dlStates && offline.online);
+	/** The series reads its chapters online here: the panel's CONTINUE and the bar's ▶ both ask it. */
+	const readsOnlineHere = $derived(!!dlStates && offline.online);
+	/**
+	 * The bar's ▶: what the panel's CTA opens and says, decided once
+	 * (`continueCta`): a folded book's edition, NO FILE and NOT READ YET dimmed
+	 * and opening nothing. The bar is never drawn under the outline.
+	 */
+	const go = $derived(
+		continueCta({
+			action,
+			editions: data.editions,
+			outline: false,
+			anime: kindFacts(series.kind).medium === 'video',
+			readOnline: readsOnlineHere,
+			notYet
+		})
+	);
 	/** The bulk bar's DOWNLOAD: selected chapters it would queue or retry. */
 	const toDownload = $derived(
 		canDownload ? [...selected].filter((id) => rowAction(dlStates!.get(id)) !== null) : []
@@ -942,7 +1003,7 @@
 				class="cell x"
 				aria-label="Stop selecting"
 				data-focus-mark="in"
-				onclick={stopSelecting}>✕</button
+				onclick={(e) => (e.detail === 0 ? endSelecting() : stopSelecting())}>✕</button
 			>
 			<div class="mid count" aria-live="polite">
 				{selected.size} SELECTED{rangeArmed ? ' · TAP THE OTHER END' : ''}
@@ -1032,15 +1093,15 @@
 			<!-- eslint-disable svelte/no-navigation-without-resolve -- readHref() resolves -->
 			<a
 				class="cell go"
-				class:not-yet={goNotYet}
-				href={action.entry && !goNotYet ? readHref(action.entry.id) : undefined}
-				aria-disabled={goNotYet || undefined}
-				tabindex={goNotYet ? 0 : undefined}
+				class:dim={go.dimmed !== null}
+				href={go.opens === null ? undefined : readHref(go.opens)}
+				aria-disabled={go.stop === 'inert' || undefined}
+				tabindex={go.stop === 'inert' ? 0 : undefined}
 				data-focus-mark="in"
 				data-focus-id="series-continue"
 				data-focus-start="true"
 				>{quiet ? '↺' : '▶'}
-				{quiet ? 'READ AGAIN' : goNotYet ? 'NOT READ YET' : action.short || action.label}</a
+				{quiet ? (filmed ? 'WATCH AGAIN' : 'READ AGAIN') : go.short}</a
 			>
 			<!-- eslint-enable svelte/no-navigation-without-resolve -->
 			<!-- MORE (TV-Series' bar): on a TV only, the one way to the rows the
@@ -1351,7 +1412,7 @@
 					{series}
 					ringDownload={ring === 'download'}
 					highlights={data.highlights}
-					readOnline={!!dlStates && offline.online}
+					readOnline={readsOnlineHere}
 					{notYet}
 					shelves={data.shelves}
 					cached={cachedCount}
@@ -1412,12 +1473,14 @@
 		{/if}
 		<div class="list-col" data-focus-section={twoColumns ? 'list' : undefined}>
 			{#if data.book}
+				<!-- READ ONLINE: the book's own answer (`readsOnline`), and the engine
+				     answering, as the panel and the list ask. -->
 				<PageGrid
 					{series}
 					book={data.book}
 					cover={data.cover}
 					downloads={canDownload ? dlStates : null}
-					readOnline={data.readOnline && offline.online}
+					readOnline={data.readOnline && data.downloads.kind !== 'down' && offline.online}
 				/>
 			{:else if books}
 				<BookGrid
@@ -2022,8 +2085,8 @@
 	.bar.compact .go {
 		display: flex;
 	}
-	/* A NOT READ YET book: dimmed and inert, as the panel's CTA is for it. */
-	.go.not-yet {
+	/* NOT READ YET or NO FILE: dimmed and inert, as the panel's CTA is. */
+	.go.dim {
 		opacity: 0.4;
 	}
 	.bar.compact .back-label {

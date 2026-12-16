@@ -8,6 +8,7 @@ import {
 	isVolumeSeries,
 	bulkCounts,
 	continueAction,
+	continueCta,
 	currentEntry,
 	defaultDirection,
 	effectiveDirection,
@@ -19,6 +20,7 @@ import {
 	listCount,
 	listRows,
 	notReadYet,
+	openingOf,
 	parseDirection,
 	parseTag,
 	railTicks,
@@ -159,6 +161,128 @@ describe('continue', () => {
 		expect(notReadYet(away, [])).toBe(false);
 		// Nothing to continue (everything read) refuses nothing.
 		expect(notReadYet(null, [away.id])).toBe(false);
+	});
+});
+
+describe('CONTINUE, decided once for the panel and the bar (continueCta)', () => {
+	const [first, second] = chapters(2, 0);
+	const step = (entry: SeriesEntry | null) => ({
+		label: 'START',
+		meta: 'CH. 1',
+		short: 'CH. 1',
+		entry
+	});
+	const plain = { outline: false, anime: false, readOnline: false, notYet: [] as number[] };
+	/** A book folded from two editions, opening in the second, whose pages run one behind the base's. */
+	const folded = (at: number | null, read = false) => ({
+		editions: [
+			{ entryId: 1, base: true, rows: [] },
+			{
+				entryId: 2,
+				base: false,
+				// 1-based pages, base (a) to edition (b): the edition lacks the base's first.
+				rows: [
+					{ a: 1, b: null },
+					{ a: 2, b: 1 },
+					{ a: 3, b: 2 }
+				]
+			}
+		],
+		opens: 2,
+		at,
+		read
+	});
+
+	it('a chapter with a file opens it, and the bar says its short words', () => {
+		expect(continueCta({ ...plain, action: step(first), editions: null })).toEqual({
+			opens: first.id,
+			label: 'START',
+			short: 'CH. 1',
+			dimmed: null,
+			stop: 'link'
+		});
+		// No short words: the label stands in.
+		expect(
+			continueCta({ ...plain, action: { ...step(first), short: '' }, editions: null }).short
+		).toBe('START');
+	});
+
+	it('a folded book opens its opening edition, READ FROM P. n while begun and not read', () => {
+		const book = folded(2);
+		expect(openingOf(book)).toEqual({ edition: book.editions[1], at: 1 });
+		const go = continueCta({ ...plain, action: step(second), editions: book });
+		expect(go).toEqual({
+			opens: 2,
+			label: 'READ FROM P. 2',
+			short: 'READ FROM P. 2',
+			dimmed: null,
+			stop: 'link'
+		});
+		// Never begun, or read: the series' own words, still the edition.
+		expect(continueCta({ ...plain, action: step(second), editions: folded(null) })).toMatchObject({
+			opens: 2,
+			label: 'START'
+		});
+		expect(
+			continueCta({ ...plain, action: step(second), editions: folded(2, true) })
+		).toMatchObject({ opens: 2, label: 'START' });
+		// Its file or a server's listing does not matter: the edition is what opens.
+		const away = { ...second, available: false };
+		expect(
+			continueCta({ ...plain, action: step(away), editions: book, notYet: [away.id] })
+		).toMatchObject({ opens: 2, dimmed: null });
+	});
+
+	it('a chapter with no file is NO FILE and opens nothing, unless it reads online or streams', () => {
+		const away = { ...first, available: false };
+		expect(continueCta({ ...plain, action: step(away), editions: null })).toEqual({
+			opens: null,
+			label: 'START',
+			short: 'NO FILE',
+			dimmed: 'no-file',
+			stop: 'inert'
+		});
+		expect(
+			continueCta({ ...plain, readOnline: true, action: step(away), editions: null })
+		).toMatchObject({ opens: away.id, dimmed: null });
+		expect(
+			continueCta({ ...plain, anime: true, action: step(away), editions: null })
+		).toMatchObject({ opens: away.id, dimmed: null });
+	});
+
+	it('a server’s book not read here yet is NOT READ YET, even read online', () => {
+		const away = { ...first, available: false };
+		expect(
+			continueCta({
+				...plain,
+				readOnline: true,
+				notYet: [away.id],
+				action: step(away),
+				editions: null
+			})
+		).toEqual({
+			opens: null,
+			label: 'START',
+			short: 'NOT READ YET',
+			dimmed: 'not-yet',
+			stop: 'inert'
+		});
+	});
+
+	it('the outline opens nothing and says CONTINUE, whatever it stands on', () => {
+		expect(
+			continueCta({ ...plain, outline: true, action: step(first), editions: folded(2) })
+		).toEqual({ opens: null, label: 'CONTINUE', short: 'CONTINUE', dimmed: null, stop: 'none' });
+	});
+
+	it('nothing to continue opens nothing, is not dimmed, and is not a stop', () => {
+		// No entries, or a film with none: the bar's ▶ is neither a link nor an
+		// inert stop, as at the base, rather than a focusable cell that opens nothing.
+		expect(continueCta({ ...plain, action: step(null), editions: null })).toMatchObject({
+			opens: null,
+			dimmed: null,
+			stop: 'none'
+		});
 	});
 });
 

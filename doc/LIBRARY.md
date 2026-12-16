@@ -769,8 +769,12 @@ beside it, so any sort is one choice away and every order runs both ways.
   again close it without choosing. On a TV or a keyboard the open list is a
   focus scope ([`FOCUS.md`](FOCUS.md)): OK opens it on the sort in use, the
   arrows walk the choices and stay inside, OK picks, BACK closes, and the mark
-  goes back to the cell. The remote reaches the cell from the shelf tabs with
-  ↑. It is not a native `<select>`, whose open list is the system's own and
+  goes back to the cell. The remote reaches the cell with ↑ from FILTER, the
+  KIND band's last cell, which stands under it at the right edge; from a shelf
+  tab only once the tabs run that far right, since ↑ from a tab left of SORT
+  goes to the CONTINUE card above it. → from FILTER does not stop there: it
+  goes on to whatever is drawn right of FILTER's edge higher up, which with
+  SERIES TO LINK up is that band's ✕. It is not a native `<select>`, whose open list is the system's own and
   whose ←/→ change the sort in place on a TV.
 - **While a sort loads, the cells stay.** A sort that takes past 1 s puts the
   grid in outline, and the label says LOADING beside SORT and ↓ / ↑, which

@@ -651,10 +651,20 @@
 					></span
 				>
 			{/if}
-			<a class="tab" class:on={data.mode === 'popular'} href={withFrom(base)}>POPULAR</a>
+			<!-- Ids, so a back to this list puts the pad on the tab or FILTER it left
+			     from (doc/FOCUS.md, "Going back"). -->
+			<a
+				class="tab"
+				class:on={data.mode === 'popular'}
+				href={withFrom(base)}
+				data-focus-id="catalog-popular">POPULAR</a
+			>
 			{#if value?.latest}
-				<a class="tab" class:on={data.mode === 'latest'} href={withFrom(`${base}?tab=latest`)}
-					>LATEST</a
+				<a
+					class="tab"
+					class:on={data.mode === 'latest'}
+					href={withFrom(`${base}?tab=latest`)}
+					data-focus-id="catalog-latest">LATEST</a
 				>
 			{/if}
 			{#if data.mode === 'filtered'}
@@ -668,6 +678,7 @@
 				class:open={data.panel}
 				href={link({ panel: data.panel ? null : '1' })}
 				aria-expanded={data.panel}
+				data-focus-id="catalog-filter"
 			>
 				<span>FILTER</span>
 				{#if data.mode === 'filtered' && value.changed > 0}<span class="badge">{value.changed}</span

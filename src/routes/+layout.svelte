@@ -27,7 +27,7 @@
 	import { screenMove, type ScreenMove } from '$lib/motion';
 	import { saveFocus, restoreFocus, installFocusLayer } from '$lib/focus';
 	import { isFocusable } from '$lib/focus/dom';
-	import { noteVisit } from '$lib/back';
+	import { noteNavigation, noteVisit } from '$lib/back';
 	import { trail } from '$lib/start-trail.svelte';
 	import { waiting } from '$lib/waiting.svelte';
 	import { saves } from '$lib/saves.svelte';
@@ -360,6 +360,8 @@
 		// (doc/FOCUS.md, "Going back"). The screen is still the
 		// one being left, whatever the URL now says.
 		saveFocus(nav.from?.url ?? null);
+		// How it comes, for the series' loading outline's ← (src/lib/back.ts).
+		noteNavigation(nav.type);
 		const seq = ++navSeq;
 		const from = lastTap && Date.now() - lastTap.at < 400 ? lastTap.el : null;
 		lastTap = null;
@@ -386,6 +388,7 @@
 		if (navigation.type !== 'enter') arrived = cover !== null && arriving ? 'fade' : arriving;
 		// Where this history entry is, so a back link can go back to it (src/lib/back.ts).
 		noteVisit();
+		noteNavigation(null);
 		// A trip back puts focus on what the screen was left from (src/lib/focus).
 		if (navigation.type === 'popstate') restoreFocus(page.url.pathname, page.url.search);
 		// A GET STARTED trip ends once its screen is left (src/lib/start-trail.svelte.ts).

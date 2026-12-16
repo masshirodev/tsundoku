@@ -14,7 +14,8 @@ export {
 	saveFocus,
 	restoreFocus,
 	back,
-	registerBack
+	registerBack,
+	placeFocus
 } from './layer';
 export type { BackStep } from './layer';
 export { directionOf, nextIndex, nextInDirection, type Direction, type Rect } from './geometry';

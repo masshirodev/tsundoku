@@ -40,6 +40,8 @@ let preview: ChildProcess | undefined;
 let engine: Server;
 /** Sources whose page list the fake refuses, so a download can fail (for RETRY). */
 const failing = new Set<string>();
+/** While set, the fake drops every connection: the engine is down, as a refused one says. */
+let refusing = false;
 
 function freePort(): Promise<number> {
 	return new Promise((resolve) => {
@@ -53,6 +55,10 @@ function freePort(): Promise<number> {
 
 function startEngine(port: number, image: Buffer): Promise<Server> {
 	const server = createHttp((req, res) => {
+		if (refusing) {
+			req.socket.destroy();
+			return;
+		}
 		let raw = '';
 		req.on('data', (c) => (raw += c));
 		req.on('end', () => {
@@ -525,6 +531,33 @@ test.describe('on a book’s own page', () => {
 		await expect(page.locator('.book-offer')).toHaveCount(0);
 		await page.context().setOffline(false);
 		await expect(page.locator('.book-offer')).toBeVisible();
+	});
+
+	test('with the engine down, a book’s page offers no READ ONLINE, as the series’ panel offers none', async ({
+		page
+	}) => {
+		await reveal(page);
+		const b = retryB;
+		const book = url(`/series/${retrySeries}?book=${b}`);
+		await page.goto(book);
+		await expect(page.getByRole('link', { name: /READ ONLINE/ })).toBeVisible();
+		refusing = true;
+		try {
+			// A real call the engine refuses: the source's own page asks for its list.
+			await page.goto(url(`/browse/${SOURCE.id}`));
+			await page.goto(book);
+			await expect(page.locator('.book-offer')).toHaveCount(0);
+			await expect(page.getByRole('link', { name: /READ ONLINE/ })).toHaveCount(0);
+			// The series' own panel, the same screen without ?book=, already said so.
+			await page.goto(url(`/series/${retrySeries}`));
+			await expect(page.getByRole('link', { name: /READ ONLINE/ })).toHaveCount(0);
+		} finally {
+			refusing = false;
+		}
+		// Answering again (any call it answers clears it), the offer is back.
+		await page.goto(url(`/browse/${SOURCE.id}`));
+		await page.goto(book);
+		await expect(page.getByRole('link', { name: /READ ONLINE/ })).toBeVisible();
 	});
 
 	test('hidden and incognito still draw the offer', async ({ page }) => {

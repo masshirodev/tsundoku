@@ -54,6 +54,15 @@ The decision is `behind` in `src/lib/back.ts`, a pure function over
 SvelteKit's history index and the tab's notes, tested in
 `tests/back-link.spec.ts`.
 
+**Where it can be wrong: the words after a jump.** A whole page load's
+predecessor is inferred from the last entry the tab noted (`notes.last`,
+below), not read from the browser, which does not say it. After a jump of
+several entries through the browser's history list, the last entry noted
+need not be the one just before the loaded page, so a ← there can say the
+name of a screen that is not the one behind it (`backWords`). The step is
+never wrong: it is the browser's own one step back. Found by reading in a
+review, not reproduced.
+
 **What is behind an entry.** Every navigation notes where its history entry
 is (`noteVisit`, in the root layout's `afterNavigate`), keyed by SvelteKit's
 own index in `history.state`, in `sessionStorage` (`tsundoku.history`):
@@ -165,19 +174,35 @@ the address's hash instead of pushing it ([`SETTINGS.md`](SETTINGS.md),
   entry behind is the series, and otherwise opens the series in the page's place,
   so back never lands on a page already saved.
 - **The series outline's ←** (`SeriesOutline.svelte`, drawn by the root
-  layout while a series' load is on its way) says LIBRARY, and does what the
-  series' own ← would, from wherever history is. On a tap or a link the
-  series has no history entry yet (SvelteKit pushes it only once the load
-  answers), so it stays on the screen being left: a navigation to that
-  screen's own address in its place, as the stalled band's ← BACK does
-  (`stay`), which ends the one on its way; a step back from there would land
-  one screen too far. On a back or forward trip the browser is already on the
-  series' own entry (only the page drawn is still the old one), so it steps
-  back from there like the series' ← (`goBackTo`), never writing the old
-  screen's address over the series' entry. Which case it is, is whether the
-  address the window shows is still the one the page draws
-  (`entryIsArriving`, `src/lib/back.ts`). Without script it is a link to the
-  library.
+  layout while a series' load is on its way) does what the series' own ←
+  would, from wherever history is. On a tap or a link the series has no
+  history entry yet (SvelteKit pushes it only once the load answers), so it
+  stays on the screen being left: a navigation to the address the window
+  shows, in its place, as the stalled band's ← BACK does (`stay`), which ends
+  the one on its way; a step back from there would land one screen too far.
+  On a back or forward trip the browser is already on the series' own entry
+  (only the page drawn is still the old one), so it steps back from there
+  like the series' ← (`goBackTo`), never writing the old screen's address
+  over the series' entry. Which case it is, is asked of the navigation
+  itself: the root layout's `beforeNavigate` notes its type
+  (`noteNavigation`), and a `popstate` is a trip (`entryIsArriving`,
+  `src/lib/back.ts`). It was once read off the addresses (the window's
+  against the page's), which a screen that takes a parameter off its own
+  address with `replaceState` (the search's `go=1`) makes differ on a tap
+  too, and the ← then stepped one screen too far.
+  It says LIBRARY when it lands on the library and BACK otherwise: on a tap,
+  the screen being left; on a trip, the entry behind, worded as `backLink`
+  words it. It cannot name the screen as the series' own ← does, which
+  takes its name from the series' data.
+  With nothing of the app behind on a trip, it opens the library in place,
+  where the series' own ← opens the screen its data names (HISTORY, a shelf,
+  a Work: `backTo` in `series/[id]/+page.server.ts`, from the shelves and the
+  Works in the database). The outline has neither while the load is on its
+  way, so the library is the one address it can stand behind.
+  Without script it is a link to the library.
+  Tested in `tests/back-link-flow.e2e.ts` (a tap from the library, a back
+  trip, and a tap from a search that took `go=1` off its address, each with
+  its word).
 - **Steps inside a flow stay as they are**: ← CANCEL, MOVE's
   (`series/[id]/move`), the pair page, the book view's ← inside the series
   screen (a `?book=` step), `/search`'s ←, which steps back while
@@ -249,6 +274,28 @@ stays the preview's after the reader has looked around, though one step back
 is then the list before, and ← says "Back". Only an in-app
 `/downloads/source/<id>` or `/series/<id>` path is accepted (`backOrigin`,
 `src/lib/library/tag-search.ts`); anything else leaves ← on BROWSE.
+
+The series is the same. Opened from the catalog (`/series/<id>?from=/browse/<id>`),
+then a tag, `IN <SOURCE>`, and "Back to the series", its own ← lands on the
+catalog, not on the tag search, round after round: "Back to the series" was
+a step back, so the search is ahead of the series in history, never behind
+it, and the series' ← is one step back too. Tested in
+`tests/browse-tags.e2e.ts` ('a series opened from the catalog: IN TAG SOURCE,
+back to the series…'), by clicks, two rounds.
+
+What still matches a screen by path alone, query left out: the words a ←
+says (`backWords`: its name whenever the entry behind shows the same path) and
+the series' DELETE (`stepsBackTo`, the nearest entry of the path its ← names;
+"Screens that are gone"). A source's list and its tag search are one path, and
+neither compares the query: a ← that says the source's name over its tag search
+names the screen it lands on, a source's page in another list, as the library's
+← names the library over a shelf; and DELETE goes back to the nearest entry of
+the source's page, which is the one the series was opened from in every way the
+app can now make (a series opened from a tag search's tile is opened from that
+search). Comparing what makes two addresses the same list would need the
+catalog's own `listKey` in `back.ts`, a second copy of a rule that changes with
+the catalog. Pinned in `tests/back-link.spec.ts` ('a source's path is matched
+without its query…').
 
 A source's SETTINGS has one more origin: **EXTENSIONS**. EXTENSIONS' SETTINGS cell sends `from=/browse/extensions?<its tab and
 filters>` (no open sheet: `extensionsFrom`), and the settings page's ← then

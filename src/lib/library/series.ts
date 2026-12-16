@@ -1,6 +1,8 @@
 import type { Episode } from './anime.ts';
 import type { Kind, Rating, SeriesCard } from './types.ts';
 import { kindFacts, kindLayout } from './kinds.ts';
+import { baseToEdition } from './editions.ts';
+import type { PageRow } from './dupes.ts';
 
 /**
  * The series screen's rules, as pure functions. Everything the screen derives
@@ -236,6 +238,104 @@ export const notReadYet = (
 	entry: Pick<SeriesEntry, 'id' | 'available'> | null | undefined,
 	notYet: readonly number[]
 ): boolean => !!entry && !entry.available && notYet.includes(entry.id);
+
+/** What CONTINUE stands on: the series' next step, as `continueAction` or its like says it. */
+export type ContinueStep = {
+	label: string;
+	meta: string;
+	short: string;
+	entry: Pick<SeriesEntry, 'id' | 'available'> | null;
+};
+
+/** A folded book as CONTINUE needs it (the server's `BookEditions`, doc/EDITIONS.md). */
+export type FoldedBook<E extends { entryId: number; base: boolean; rows: PageRow[] }> = {
+	editions: E[];
+	opens: number;
+	at: number | null;
+	read: boolean;
+};
+
+/**
+ * A folded book's opening edition, the one READ opens and whose title leads,
+ * and where the book is in its pages (0-based; null when it was never opened).
+ */
+export function openingOf<E extends { entryId: number; base: boolean; rows: PageRow[] }>(
+	book: FoldedBook<E> | null | undefined
+): { edition: E; at: number | null } | null {
+	const edition = book?.editions.find((e) => e.entryId === book.opens);
+	if (!book || !edition) return null;
+	const at =
+		book.at === null ? null : edition.base ? book.at : baseToEdition(edition.rows, book.at).page;
+	return { edition, at };
+}
+
+/**
+ * CONTINUE, decided once for every cell that offers it: the panel's CTA (and
+ * the cover, which goes where it goes) and the header bar's ▶ once the CTA has
+ * scrolled away. Two copies of this drifted: the bar opened the series' next
+ * chapter where the panel opened a folded book's edition, and opened a chapter
+ * with no file the panel refused.
+ *
+ * - `opens`: the entry it reads, or null when it opens nothing. A folded
+ *   book opens its opening edition, whatever the chapter; the outline opens
+ *   nothing until the series is known.
+ * - `label`: the CTA's words after ▶ (READ FROM P. n for a folded book begun
+ *   and not finished); `short`: the bar's, which has room for few words, and
+ *   says why when it opens nothing (NO FILE, NOT READ YET).
+ * - `dimmed`: drawn dim and inert. NOT READ YET is a server's book in a
+ *   format not read here (`notReadYet`); NO FILE a chapter with no file that
+ *   cannot be read online. An episode streams, so it is never NO FILE.
+ * - `stop`: what kind of focus stop the cell is. `link` when it opens
+ *   something; `inert` when it is dimmed, a stop that says why it opens
+ *   nothing; `none` with nothing to open and nothing to say (no entries, a
+ *   film with no file entry), which is not a stop at all.
+ *
+ * `anime` is the kind's medium (`kindFacts(…).medium === 'video'`), never a
+ * kind name. READ AGAIN (`quiet`) is the caller's: it changes the words, not
+ * where the cell goes.
+ */
+export function continueCta(o: {
+	action: ContinueStep;
+	editions: FoldedBook<{ entryId: number; base: boolean; rows: PageRow[] }> | null | undefined;
+	outline: boolean;
+	anime: boolean;
+	readOnline: boolean;
+	notYet: readonly number[];
+}): {
+	opens: number | null;
+	label: string;
+	short: string;
+	dimmed: 'not-yet' | 'no-file' | null;
+	stop: 'link' | 'inert' | 'none';
+} {
+	const { action, outline, anime, readOnline } = o;
+	if (outline)
+		return { opens: null, label: 'CONTINUE', short: 'CONTINUE', dimmed: null, stop: 'none' };
+	const opening = openingOf(o.editions);
+	if (opening) {
+		const label =
+			!o.editions!.read && opening.at !== null ? `READ FROM P. ${opening.at + 1}` : action.label;
+		return { opens: opening.edition.entryId, label, short: label, dimmed: null, stop: 'link' };
+	}
+	const entry = action.entry;
+	if (notReadYet(entry, o.notYet))
+		return {
+			opens: null,
+			label: action.label,
+			short: 'NOT READ YET',
+			dimmed: 'not-yet',
+			stop: 'inert'
+		};
+	if (entry && !entry.available && !anime && !readOnline)
+		return { opens: null, label: action.label, short: 'NO FILE', dimmed: 'no-file', stop: 'inert' };
+	return {
+		opens: entry ? entry.id : null,
+		label: action.label,
+		short: action.short || action.label,
+		dimmed: null,
+		stop: entry ? 'link' : 'none'
+	};
+}
 
 /** A doujin series of two or more books: its contents are a cover grid of books. */
 export const isBookSeries = (s: Pick<SeriesPage, 'kind' | 'entries'>) =>
