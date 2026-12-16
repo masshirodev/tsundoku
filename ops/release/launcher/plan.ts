@@ -109,6 +109,13 @@ export function plan(o: {
 			// them from under a running engine, and every extension then failed to
 			// load; on Linux that folder is often a tmpfs, so they also took RAM.
 			`-Djava.io.tmpdir=${engineTmpPath(o.home, o.platform)}`,
+			// Its output in UTF-8, which is what the launcher's log reads it as.
+			// Left alone, a piped stdout and stderr take the system's code page
+			// (CP932 on a Japanese Windows, ASCII in a C locale), and the JVM's own
+			// localized lines reach engine.log as mojibake or `?`. Not
+			// `user.language`: the locale is what extensions parse dates with.
+			'-Dstdout.encoding=UTF-8',
+			'-Dstderr.encoding=UTF-8',
 			'-jar',
 			p.join(o.root, 'engine', 'engine.jar'),
 			String(ports.engine),

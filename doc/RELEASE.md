@@ -259,7 +259,10 @@ The launcher is `launcher/launch.ts`, run with the bundle's Node. It:
    and exits;
 3. if a tsundoku already answers on the port, opens it and exits;
 4. starts the engine (`java -jar`, `ENGINE_HOST=127.0.0.1`, its APKs,
-   preferences and app folder under `engine/` in the data folder, and
+   preferences and app folder under `engine/` in the data folder, its output
+   in UTF-8 whatever the code page
+   (`-Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8`,
+   [`EXTENSION-ENGINE.md`](EXTENSION-ENGINE.md), "Running it"), and
    `ENGINE_WEBVIEW=on` only where SETTINGS' WEBVIEW switch,
    `engine/webview.json`, is on: off on an install unless it is turned on;
    the switch is read at every engine start and watched, and a change

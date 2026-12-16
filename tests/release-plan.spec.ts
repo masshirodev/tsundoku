@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
 	chromiumPath,
+	DEFAULT_PORTS,
 	engineTmpPath,
 	engineWebViewEnv,
 	opener,
@@ -355,6 +356,32 @@ describe('the WebView switch (doc/EXTENSION-ENGINE.md, "Cloudflare and WebView e
 		const home = 'C:\\Users\\Ami\\AppData\\Local\\tsundoku';
 		const windows = plan({ ...base, root: 'C:\\t', home, env: {}, platform: 'win32' });
 		expect(windows.engine.args).toContain(`-Djava.io.tmpdir=${home}\\engine\\tmp`);
+	});
+
+	it('starts the engine writing its output in UTF-8, whatever the system’s code page', () => {
+		const flags = ['-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8'];
+		for (const o of [
+			{ root: '/t', home: '/h', platform: 'linux' as const },
+			{
+				root: 'C:\\t',
+				home: 'C:\\Users\\Ami\\AppData\\Local\\tsundoku',
+				platform: 'win32' as const
+			}
+		]) {
+			const args = plan({ ...base, ...o, env: {} }).engine.args;
+			for (const f of flags) {
+				expect(args).toContain(f);
+				// Before -jar: after it, a -D is the jar's argument, and the port
+				// and app folder the engine reads last would shift.
+				expect(args.indexOf(f)).toBeLessThan(args.indexOf('-jar'));
+			}
+			// The locale stays the system's: extensions parse dates with it.
+			expect(args.some((a) => a.startsWith('-Duser.'))).toBe(false);
+			expect(args.slice(-2)).toEqual([
+				String(DEFAULT_PORTS.engine),
+				o.platform === 'win32' ? `${o.home}\\engine\\app` : '/h/engine/app'
+			]);
+		}
 	});
 
 	it('tells the engine and the app the same Chromium folder, and the app where the switch is', () => {
