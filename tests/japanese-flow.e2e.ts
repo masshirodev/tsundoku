@@ -18,6 +18,14 @@ async function command(page: Page, text: string) {
 	await page.keyboard.press('Enter');
 }
 
+/**
+ * Drawing and the chapter to read: CONTINUE's, or the nearest before it with
+ * OCR text. The seed gives text to the chapters up to the one in progress, and
+ * offline-flow, which owns Drawing's progress and runs beside this file on the
+ * same server, reads on past it, so CONTINUE can name a chapter with none
+ * (measured: `CH. 42 … NO TEXT YET` with OCR at 41 of 58). Walked back as
+ * offline-flow's `keepOpened` does.
+ */
 async function series(page: Page) {
 	await page.goto('/?sort=title');
 	await page.locator('.grid .tile', { hasText: TITLE }).click();
@@ -28,7 +36,15 @@ async function series(page: Page) {
 		.getByRole('link', { name: /▶ CONTINUE/ })
 		.first()
 		.getAttribute('href');
-	return { id, entry: Number(href!.match(/\/read\/(\d+)/)![1]) };
+	const blocks = async (entry: number) => {
+		const r = await page.request.get(`/api/entries/${entry}/text`);
+		if (!r.ok()) return 0;
+		return ((await r.json()) as { pages: (unknown[] | null)[] }).pages[0]?.length ?? 0;
+	};
+	let entry = Number(href!.match(/\/read\/(\d+)/)![1]);
+	for (let i = 0; i < 10 && !(await blocks(entry)); i++) entry--;
+	expect(await blocks(entry)).toBeGreaterThan(0);
+	return { id, entry };
 }
 
 /** Where the page is drawn: the box letterboxes it whenever the shapes differ. */
