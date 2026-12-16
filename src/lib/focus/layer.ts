@@ -954,9 +954,9 @@ export function installFocusLayer(): () => void {
  * focus to the page. So, only when the last input was a key: one frame after it
  * opens, a sheet that has not placed focus itself (the clip's NOTE focuses its
  * field as it mounts) gets it on its declared start, as a scope would (`start`,
- * then `data-focus-start`), else on its first control; and focus goes back to
- * what opened it when it starts to leave, if focus was lost (in the sheet or on
- * the page) rather than placed by the screen. A pointer's sheet is left where
+ * then `data-focus-start`), else on its first control, and shown there; and
+ * focus goes back to what opened it when it starts to leave, if focus was lost
+ * (in the sheet or on the page) rather than placed by the screen. A pointer's sheet is left where
  * it opened, and a TV's (whose screens place their own focus) is left alone.
  * The one key taken is Tab, off a TV, while the sheet is open however it was
  * opened: it walks the sheet's controls and wraps, Shift+Tab backwards, so it
@@ -1001,7 +1001,10 @@ function handOff(node: HTMLElement, start: readonly string[]): { destroy(): void
 		const first =
 			declaredStartIn(node, start, usable) ??
 			[...node.querySelectorAll<HTMLElement>(FOCUSABLE)].find(usable);
-		first?.focus({ preventScroll: true });
+		// Shown, as a scope's start is (`take`): a list that scrolled itself to
+		// another row as it mounted (CONTENTS opens on the series' current
+		// chapter, not on the one in the reader) left it out of view.
+		if (first) take(first);
 	});
 	let done = false;
 	const giveBack = () => {

@@ -400,7 +400,7 @@ inside a reader whose chrome is up is a plain scope, the way it is on a tablet
 (the reader's READING, the text reader's).
 
 **Opened from a computer's keyboard, such a sheet still takes focus.** It is
-not a scope (the screen reads its own keys, Tab is not trapped), but when the
+not a scope (the screen reads its own keys; only Tab is held, below), but when the
 last input was a key and the device is not a TV, `focusScope` hands it focus
 one frame after it opens, and back to what opened it as it leaves, if focus
 was lost in the sheet or on the page (`handOff` in `layer.ts`). Without it the
@@ -418,6 +418,13 @@ were. Where the focus goes follows the sheet, as a scope's start does:
   reader's READING opens on the mode or layout in use, the text reader's
   CONTENTS on the chapter being read, the player's PLAYBACK on its first
   quality and KEYS on its first row, rather than each one's ✕.
+- **And it is shown**, as a scope's start is (`take`, then `reveal`). The
+  text reader's CONTENTS scrolls itself, as it mounts, to the series' current
+  chapter (the unread one opened last), and the chapter in the reader is
+  another one whenever an earlier one is reopened: focus landed on that row
+  out of the list's view. The list's own scroll also moves the reader's root
+  under the sheet while it rises; that settles back by itself, and the
+  reader's page ends where it was.
 
 **Enter on a reader's control is the control's.** The readers read Enter
 themselves (a TV's OK brings the chrome), and on a computer the layer does
@@ -734,7 +741,11 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   reader's settings cell opening its sheet, and that sheet, opened by a key,
   taking focus on its declared start and giving it back to the cell; and
   the text reader's CONTENTS, opened by a key, landing on the chapter being
-  read (the `start` it gives `focusScope`); and each reader's READING holding
+  read (the `start` it gives `focusScope`), and showing it when the list
+  opens on another chapter (the book's last one opened later), the reader's
+  page unmoved; a sheet that focuses one of its own controls as it appears
+  keeping focus there two frames on (the case fakes it on READING, since no
+  reader's sheet focuses anything but its declared start); and each reader's READING holding
   Tab, past its last control to its first and Shift+Tab back, opened by a key
   and, in the image reader, by a pointer.
 - `tests/browse-player-clip.e2e.ts` (the `browse` project) has the hand-off's

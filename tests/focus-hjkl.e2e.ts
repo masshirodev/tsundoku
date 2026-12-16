@@ -497,6 +497,39 @@ test.describe('the readers on a computer', () => {
 		expect(await stopAt(page), 'Tab still wraps to the first').toBe('0');
 	});
 
+	test('a sheet that puts focus somewhere itself as it opens keeps it there', async ({ page }) => {
+		// No sheet of the readers focuses anything but its declared start (the
+		// clip's NOTE focuses its field, which is also its start), so this one
+		// fakes it: as READING appears, focus goes to its last control, before
+		// the frame in which the layer would hand it the declared start.
+		await page.goto(`${base}/read/${firstOf(`s.kind = 'manga'`)}?p=1`);
+		await expect(page.locator('.stage [data-page]').first()).toBeVisible({ timeout: 15_000 });
+		await page.evaluate(() => {
+			const seen = new MutationObserver(() => {
+				const d = document.querySelector<HTMLElement>(
+					'[role="dialog"][aria-label="Reading settings"]'
+				);
+				if (!d) return;
+				seen.disconnect();
+				const all = [...d.querySelectorAll<HTMLElement>('button:not([disabled]), input, select')];
+				const last = all.filter((el) => el.getClientRects().length > 0).at(-1)!;
+				last.dataset.ownFocus = '';
+				last.focus();
+			});
+			seen.observe(document.body, { childList: true, subtree: true });
+		});
+		await enterOn(page, /SETTINGS ↑/);
+		const sheet = page.getByRole('dialog', { name: 'Reading settings' });
+		await expect(sheet).toBeVisible();
+		await page.evaluate(
+			() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+		);
+		await expect(sheet.locator('[data-own-focus]')).toBeFocused();
+		await expect(sheet.locator('[data-focus-start]')).not.toBeFocused();
+		await page.keyboard.press('Escape');
+		await expect(sheet).toHaveCount(0);
+	});
+
 	test('the text reader’s CONTENTS opened by a key lands on the chapter being read', async ({
 		page
 	}) => {
@@ -519,5 +552,73 @@ test.describe('the readers on a computer', () => {
 		await page.keyboard.press('Escape');
 		await expect(page.locator(`#entry-${last}`)).toHaveCount(0);
 		await expect.poll(() => focusIn(page)).toBe('CONTENTS');
+	});
+
+	/** Every scroll offset on the page outside `dialog`, the page's own first. */
+	const scrollsOutside = (page: Page, dialog: string) =>
+		page.evaluate((dialog) => {
+			const d = document.querySelector(dialog);
+			const all = [document.scrollingElement as HTMLElement, ...document.querySelectorAll('*')];
+			return all
+				.filter((el): el is HTMLElement => el instanceof HTMLElement && !d?.contains(el))
+				.filter((el) => el.scrollTop !== 0 || el.scrollLeft !== 0)
+				.map((el) => `${el.tagName}.${el.className}: ${el.scrollTop},${el.scrollLeft}`);
+		}, dialog);
+
+	test('CONTENTS opened by a key shows the chapter being read when the list opens on another', async ({
+		page
+	}) => {
+		// The list opens on the series' current chapter (the unread one opened
+		// last), which the chapter in the reader is not when an earlier one is
+		// reopened: here the book's last chapter was opened later than anything.
+		const d = new Database(dbPath);
+		const ids = d
+			.prepare(
+				`SELECT e.id, e.read_at AS readAt, e.last_opened_at AS openedAt FROM entries e
+					JOIN series s ON s.id = e.series_id
+					WHERE s.source = 'epub' AND e.matter = '' ORDER BY s.id, e.position`
+			)
+			.all() as { id: number; readAt: number | null; openedAt: number | null }[];
+		const reading = ids.find((e) => e.readAt === null)!;
+		const latest = ids[ids.length - 1];
+		const setOpened = d.prepare('UPDATE entries SET last_opened_at = ? WHERE id = ?');
+		setOpened.run(Date.now() + 365 * 24 * 3600 * 1000, latest.id);
+		try {
+			expect(ids.indexOf(latest) - ids.indexOf(reading), 'far apart').toBeGreaterThan(10);
+			await page.goto(`${base}/read/${reading.id}`);
+			await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
+			const before = await scrollsOutside(page, '.contents');
+			await enterOn(page, /^CONTENTS$/);
+			const row = page.locator(`#entry-${reading.id} .entry-btn`);
+			await expect(row).toBeFocused();
+			// The list scrolled itself to the other chapter as it mounted; the
+			// focused row is in its scroller's view all the same.
+			await expect(page.locator(`#entry-${latest.id}`)).toHaveCount(1);
+			await expect
+				.poll(() =>
+					row.evaluate((el) => {
+						let s = el.parentElement;
+						while (s && !['auto', 'scroll'].includes(getComputedStyle(s).overflowY))
+							s = s.parentElement;
+						const clip = (s ?? document.documentElement).getBoundingClientRect();
+						const r = el.getBoundingClientRect();
+						const top = Math.max(clip.top, 0);
+						const bottom = Math.min(clip.bottom, window.innerHeight);
+						return r.top >= top - 1 && r.bottom <= bottom + 1;
+					})
+				)
+				.toBe(true);
+			// The list's own scroll on mount moves the reader's root (fixed,
+			// overflow hidden) while the sheet rises, and it settles back: what
+			// is asserted is where it ends.
+			await expect
+				.poll(() => scrollsOutside(page, '.contents'), { message: 'the reader did not scroll' })
+				.toEqual(before);
+			await page.keyboard.press('Escape');
+			await expect(page.locator(`#entry-${reading.id}`)).toHaveCount(0);
+		} finally {
+			setOpened.run(latest.openedAt, latest.id);
+			d.close();
+		}
 	});
 });
