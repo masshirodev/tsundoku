@@ -124,9 +124,16 @@ async function openStrip(page: Page, sides = 0): Promise<number> {
 		);
 	await page.goto(`/browse/${SOURCES.open.id}`);
 	await page.locator('.grid .tile', { hasText: 'Open Source 1-5' }).click();
-	await page.locator('.cta-go .cta').click();
+	// Chapter 1 from its own row, at its first page, not ▶: a record of this
+	// series another file left (browse-online reads it outside incognito)
+	// turns ▶ into CONTINUE CH. 3, and the strip then carries the chapter
+	// before above the one read, whose pages arriving move every position
+	// these cases count from the strip's top. Chapter 1 has none before it.
+	await page.getByRole('button', { name: 'Read Chapter 1', exact: true }).click();
 	await readerReady(page);
 	const id = Number(new URL(page.url()).pathname.split('/').pop()!);
+	await page.goto(`/read/${id}?p=1`);
+	await readerReady(page);
 	// VERTICAL from the controls, the reader's own way (not a stored mode).
 	await page.keyboard.press('Escape');
 	await page.getByRole('button', { name: /R→L ·/ }).click();
