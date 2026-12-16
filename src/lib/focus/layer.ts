@@ -956,16 +956,38 @@ export function installFocusLayer(): () => void {
  * field as it mounts) gets it on its declared start, as a scope would (`start`,
  * then `data-focus-start`), else on its first control; and focus goes back to
  * what opened it when it starts to leave, if focus was lost (in the sheet or on
- * the page) rather than placed by the screen. A pointer's sheet, and a TV's
- * (whose screens place their own focus), are left as they were. Nothing here
- * takes a key.
+ * the page) rather than placed by the screen. A pointer's sheet is left where
+ * it opened, and a TV's (whose screens place their own focus) is left alone.
+ * The one key taken is Tab, off a TV, while the sheet is open however it was
+ * opened: it walks the sheet's controls and wraps, Shift+Tab backwards, so it
+ * never reaches the page behind the scrim.
  *
  * `start` is read once, in that frame: the frame is the only time it is used,
  * so a later change to it has nothing to follow.
  */
 function handOff(node: HTMLElement, start: readonly string[]): { destroy(): void; update(): void } {
-	if (lastInput !== 'key' || window.matchMedia(TV).matches)
-		return { destroy: () => undefined, update: () => undefined };
+	if (window.matchMedia(TV).matches) return { destroy: () => undefined, update: () => undefined };
+	const usable = (el: HTMLElement) =>
+		el.matches(FOCUSABLE) && el.getClientRects().length > 0 && !el.closest('[inert], [hidden]');
+	// Tab stays inside the sheet while it is open, however it was opened: the
+	// screen under the scrim reads its own keys, so nothing else holds Tab, and
+	// past the sheet's last control it would go to the page behind.
+	const holdTab = (e: KeyboardEvent) => {
+		if (e.key !== 'Tab' || e.defaultPrevented || node.inert) return;
+		const stops = [...node.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(usable);
+		if (stops.length === 0) return;
+		const current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		const at = current ? stops.indexOf(current) : -1;
+		const next =
+			at === -1 ? stops[0] : stops[(at + (e.shiftKey ? stops.length - 1 : 1)) % stops.length];
+		e.preventDefault();
+		e.stopPropagation();
+		take(next);
+	};
+	node.addEventListener('keydown', holdTab);
+	const unhold = () => node.removeEventListener('keydown', holdTab);
+	// Focus is handed over only after a key: a tap opens the sheet where it is.
+	if (lastInput !== 'key') return { destroy: unhold, update: () => undefined };
 	const opener =
 		document.activeElement instanceof HTMLElement &&
 		document.activeElement !== document.body &&
@@ -976,8 +998,6 @@ function handOff(node: HTMLElement, start: readonly string[]): { destroy(): void
 		if (!node.isConnected || node.inert) return;
 		// The sheet put focus where it wants it (a field to type in): leave it.
 		if (node.contains(document.activeElement)) return;
-		const usable = (el: HTMLElement) =>
-			el.matches(FOCUSABLE) && el.getClientRects().length > 0 && !el.closest('[inert], [hidden]');
 		const first =
 			declaredStartIn(node, start, usable) ??
 			[...node.querySelectorAll<HTMLElement>(FOCUSABLE)].find(usable);
@@ -999,6 +1019,7 @@ function handOff(node: HTMLElement, start: readonly string[]): { destroy(): void
 	return {
 		update: () => undefined,
 		destroy() {
+			unhold();
 			leaving.disconnect();
 			giveBack();
 		}

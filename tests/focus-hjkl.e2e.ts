@@ -433,6 +433,70 @@ test.describe('the readers on a computer', () => {
 		});
 	}
 
+	/** The sheet's own Tab stops, in order: what the browser would walk inside it. */
+	const tabStops = (page: Page, name: string) =>
+		page.evaluate((name) => {
+			const d = document.querySelector(`[role="dialog"][aria-label="${name}"]`)!;
+			const all = d.querySelectorAll<HTMLElement>(
+				'a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])'
+			);
+			return [...all]
+				.filter((el) => el.getClientRects().length > 0 && !el.closest('[inert], [hidden]'))
+				.map((el, i) => {
+					el.dataset.tabStop = String(i);
+					return i;
+				}).length;
+		}, name);
+	const stopAt = (page: Page) =>
+		page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.tabStop ?? null);
+
+	for (const [reader, where, cell] of [
+		['text', `s.source = 'epub'`, /^(PAGED|SCROLL) · /],
+		['image', `s.kind = 'manga'`, /SETTINGS ↑/]
+	] as const) {
+		test(`the ${reader} reader’s READING holds Tab: past its last control to its first, and Shift+Tab back`, async ({
+			page
+		}) => {
+			await page.goto(`${base}/read/${firstOf(where)}${reader === 'image' ? '?p=1' : ''}`);
+			await expect(
+				page.locator(reader === 'image' ? '.stage [data-page]' : '.blocks p').first()
+			).toBeVisible({ timeout: 15_000 });
+			await enterOn(page, cell);
+			const sheet = page.getByRole('dialog', { name: 'Reading settings' });
+			await expect.poll(() => focusIn(page)).toBe('in Reading settings');
+			const n = await tabStops(page, 'Reading settings');
+			expect(n, 'the sheet has controls to walk').toBeGreaterThan(1);
+			const last = String(n - 1);
+			await sheet.locator(`[data-tab-stop="${last}"]`).focus();
+			await page.keyboard.press('Tab');
+			expect(await stopAt(page), 'Tab past the last control lands on the first').toBe('0');
+			expect(await focusIn(page)).toBe('in Reading settings');
+			await page.keyboard.press('Shift+Tab');
+			expect(await stopAt(page), 'Shift+Tab from the first lands on the last').toBe(last);
+			await page.keyboard.press('Escape');
+			await expect(sheet).toHaveCount(0);
+		});
+	}
+
+	test('READING opened by a pointer holds Tab too, once focus is in it', async ({ page }) => {
+		await page.goto(`${base}/read/${firstOf(`s.kind = 'manga'`)}?p=1`);
+		await expect(page.locator('.stage [data-page]').first()).toBeVisible({ timeout: 15_000 });
+		await page.keyboard.press('Escape');
+		await expect(page.locator('footer.bottom')).toBeVisible();
+		await page
+			.locator('footer.bottom')
+			.getByText(/SETTINGS ↑/)
+			.click();
+		const sheet = page.getByRole('dialog', { name: 'Reading settings' });
+		await expect(sheet).toBeVisible();
+		// A tap hands no focus over: the sheet opens where it is.
+		expect(await focusIn(page)).not.toBe('in Reading settings');
+		const n = await tabStops(page, 'Reading settings');
+		await sheet.locator(`[data-tab-stop="${n - 1}"]`).focus();
+		await page.keyboard.press('Tab');
+		expect(await stopAt(page), 'Tab still wraps to the first').toBe('0');
+	});
+
 	test('the text reader’s CONTENTS opened by a key lands on the chapter being read', async ({
 		page
 	}) => {

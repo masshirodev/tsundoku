@@ -699,9 +699,14 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   focus in them and give it back on Escape. The end page, reached by
   PageDown alone, is walked by ↓ (the rating, the switch, DELETE, ← SERIES)
   and by Tab.
-- **Not trapped.** Tab is not held inside a sheet of an opted-out screen (it
-  is not a scope): past its last control it goes on to the page behind the
-  scrim.
+- **Tab is held in a sheet of an opted-out screen.** Such a sheet is not a
+  scope, but `handOff` holds Tab inside it while it is open, off a TV: past
+  its last control Tab wraps to its first, and Shift+Tab from the first to
+  the last, so it never reaches the page behind the scrim (the player's
+  PLAYBACK and KEYS, a reader's READING and CONTENTS, the clip's NOTE). It
+  holds for a sheet a pointer opened too, once focus is in it: a tap hands no
+  focus over, but a key user who then walks into the sheet must not fall out
+  of it. A sheet leaving (`inert`) holds nothing.
 
 ## Tests
 
@@ -729,7 +734,9 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   reader's settings cell opening its sheet, and that sheet, opened by a key,
   taking focus on its declared start and giving it back to the cell; and
   the text reader's CONTENTS, opened by a key, landing on the chapter being
-  read (the `start` it gives `focusScope`).
+  read (the `start` it gives `focusScope`); and each reader's READING holding
+  Tab, past its last control to its first and Shift+Tab back, opened by a key
+  and, in the image reader, by a pointer.
 - `tests/browse-player-clip.e2e.ts` (the `browse` project) has the hand-off's
   case of a sheet that places its own focus: NOTE pressed by Enter keeps the
   note field focused, nothing is saved before a word is typed, the letters
