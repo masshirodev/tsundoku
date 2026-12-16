@@ -1032,7 +1032,13 @@ mid-step in a case that passes alone. So:
   states ALL's total to compare it with.
 - **`scrollY` moves without the app**: the browser's scroll anchoring shifts it
   as images above arrive, with no event. `reader-strip-keys` measures its
-  nudges by how far one page slot's top has moved, not by `scrollY`.
+  nudges by how far one page slot's top has moved, not by `scrollY`. The
+  strip's own place-keeping does the same when a whole chapter lands above:
+  `tv-reader`'s "an arrow past the chrome's last cell does not move the strip"
+  read `scrollY` and went red about one run in two, alone (`3274` against
+  `19889`, the previous chapter's height), with no key having moved anything.
+  It now reads the page under the screen's middle and its top on the screen,
+  within 2 px, as the kept place comes back within one.
 - **Whether a fold exists is the app's rule, not a look.** `series-layout`'s
   `openDetails()` asks the media query that `SeriesPanel.svelte` folds on, then
   waits for the line; asking `isVisible()` once returns before the line is

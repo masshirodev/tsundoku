@@ -244,35 +244,64 @@ test("on a vertical strip, an arrow past the chrome's last cell does not move th
 		if (now === at) break;
 		at = now;
 	}
-	// The strip's place, and the page it reads: neither may move now.
+	// The strip's place as the reader sees it, and the page it reads: neither
+	// may move now. The place is the strip page under the screen's middle and
+	// where its top stands on the screen, not the window's scroll: the chapter
+	// before this one can still land above (twice the strip's height, up to a
+	// second after the keys, alone), and the strip keeps its place by
+	// scrolling down as far, so a scroll offset reads a kept place as a move.
 	const place = () =>
-		page.evaluate(() => ({
-			y: Math.round(window.scrollY),
-			page:
-				document
-					.querySelector('footer[aria-label="Reader controls"] .track')
-					?.getAttribute('aria-valuenow') ?? ''
-		}));
-	// The strip is still finding its place after the switch (pages above
-	// arrive and the place is kept, for a few seconds under load): wait until
-	// it has held still for 3 s.
+		page.evaluate(() => {
+			const mid = innerHeight / 2;
+			const under = [...document.querySelectorAll<HTMLElement>('.strip [data-role="page"]')].find(
+				(el) => {
+					const r = el.getBoundingClientRect();
+					return r.top <= mid && r.bottom >= mid;
+				}
+			);
+			return {
+				at: under ? `${under.dataset.entry}/${under.dataset.index}` : '',
+				top: under ? Math.round(under.getBoundingClientRect().top) : null,
+				page:
+					document
+						.querySelector('footer[aria-label="Reader controls"] .track')
+						?.getAttribute('aria-valuenow') ?? ''
+			};
+		});
+	// The same place, give or take a pixel: keeping a place across a chapter
+	// landing above comes back within one (seen: 0 to -1, 12 of 20), and a key
+	// step moves the strip a screen's worth.
+	type Place = Awaited<ReturnType<typeof place>>;
+	const same = (a: Place, b: Place) =>
+		a.at === b.at &&
+		a.page === b.page &&
+		a.top !== null &&
+		b.top !== null &&
+		Math.abs(a.top - b.top) <= 2;
+	// The strip is still finding its place after the switch (pages arrive
+	// and the place is kept, for a few seconds under load): wait until it has
+	// held still for 3 s.
 	let before = await place();
 	await expect
 		.poll(
 			async () => {
 				const now = await place();
-				const still = now.y === before.y && now.page === before.page;
+				const still = same(now, before);
 				before = now;
 				return still;
 			},
 			{ intervals: [3000], timeout: 30_000 }
 		)
 		.toBe(true);
+	expect(before.at, 'a strip page under the middle of the screen').not.toBe('');
 	await page.keyboard.press('ArrowRight');
 	await page.keyboard.press('ArrowDown');
 	// Nothing to wait on: the assertion is that nothing happens.
 	await page.waitForTimeout(600);
-	expect(await place()).toEqual(before);
+	const after = await place();
+	expect(same(after, before), `${JSON.stringify(after)} against ${JSON.stringify(before)}`).toBe(
+		true
+	);
 	expect(await focused()).toBe(at);
 	await expect(page.getByRole('banner', { name: 'Reader' })).toBeVisible();
 
