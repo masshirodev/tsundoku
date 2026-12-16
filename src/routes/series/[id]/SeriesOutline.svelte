@@ -1,8 +1,8 @@
 <script lang="ts">
+	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { page } from '$app/state';
-	import { entryIsArriving, goBackTo } from '$lib/back';
+	import { backWords, entryBehind, entryIsArriving, goBackTo } from '$lib/back';
 	import NavLine from '$lib/components/waiting/NavLine.svelte';
 	import { kindFacts } from '$lib/library/kinds';
 	import { m } from '$lib/paraglide/messages';
@@ -27,25 +27,48 @@
 	 * - A tap or a link: SvelteKit pushes the series' entry only once its load
 	 *   answers, so the entry is still the screen being left, and a step back
 	 *   from there would land one screen too far. The series' own ← would land
-	 *   on that screen, so this one stays on it: the same navigation to its own
-	 *   address the layout's stalled band makes (`stay`), which ends the one on
-	 *   its way.
+	 *   on that screen, so this one stays on it: a navigation to its own
+	 *   address in place, as the layout's stalled band makes (`stay`), which
+	 *   ends the one on its way.
 	 * - A back or forward trip: the browser is already on the series' own entry
 	 *   (only `page` still draws the screen left), so writing that screen's
 	 *   address in place would put it over the series' entry. This one does what
 	 *   the series' own ← does from there: a step back, or the library in place
 	 *   when nothing of the app is behind (`goBackTo`).
 	 *
+	 * Which of the two is asked of the navigation itself (`entryIsArriving`),
+	 * not read off the addresses: a screen that took a parameter off its own
+	 * address (the search's `go=1`, by `replaceState`) moves the window and not
+	 * `page`, and the two would differ on a tap too.
+	 *
+	 * Its word is where it lands: LIBRARY when that is the library, BACK
+	 * otherwise (the series' own ← names the screen behind it, which this
+	 * one cannot know yet). On a tap that is the screen being left; on a trip,
+	 * the entry behind, as `backLink` words it.
+	 *
 	 * Without script, the library's address.
 	 */
 	function stay(e: MouseEvent) {
 		if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
 		e.preventDefault();
-		if (entryIsArriving(location.pathname + location.search, page.url.pathname + page.url.search))
-			goBackTo(resolve('/'));
+		if (entryIsArriving()) goBackTo(resolve('/'));
+		// The window's address, not `page.url`: the screen as it now says it is,
+		// a parameter it took off (`go=1`) left off.
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- the current URL
-		else void goto(page.url.href, { replaceState: true, noScroll: true, keepFocus: true });
+		else void goto(location.href, { replaceState: true, noScroll: true, keepFocus: true });
 	}
+
+	const library = resolve('/');
+	// Read once, as it mounts: the outline lives for one navigation, and is
+	// drawn only by the running app (the layout's wait), never by the server.
+	const word = (() => {
+		if (!browser) return true;
+		const home = new URL(library, location.href);
+		if (entryIsArriving()) return backWords(home, entryBehind()?.href ?? null) === 'named';
+		return location.pathname === home.pathname;
+	})()
+		? 'LIBRARY'
+		: 'BACK';
 
 	const series = $derived<SeriesPage>({
 		id: preview.id,
@@ -92,9 +115,9 @@
 
 <div class="series" aria-busy="true" data-arrive>
 	<header class="bar" aria-label="Series">
-		<a class="cell back" href={resolve('/')} onclick={stay}>
+		<a class="cell back" href={library} onclick={stay}>
 			<span class="arrow">←</span>
-			<span class="back-label">LIBRARY</span>
+			<span class="back-label">{word}</span>
 		</a>
 		<div class="mid"></div>
 		<!-- EDIT, where the series' bar has it: its page needs only the id. -->

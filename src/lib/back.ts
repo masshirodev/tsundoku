@@ -13,7 +13,7 @@
  */
 
 import { goto } from '$app/navigation';
-import type { ActionResult, SubmitFunction } from '@sveltejs/kit';
+import type { ActionResult, NavigationType, SubmitFunction } from '@sveltejs/kit';
 
 const KEY = 'tsundoku.history';
 const INDEX = 'sveltekit:history';
@@ -182,14 +182,27 @@ if (typeof window !== 'undefined')
 export const entryBehind = () => behind(index(), load());
 
 /**
- * Whether a navigation still on its way already has its own history entry,
- * from the address the window shows and the one the page still draws (both
- * `pathname + search`). A push or a `goto` moves the window only once its load
- * answers, so until then the two agree and the entry is the screen being
- * left. A back or forward trip moves the window first, so they differ and the
- * entry is already the one being loaded. The series' loading outline asks it.
+ * How the navigation still on its way is coming, as the root layout's
+ * `beforeNavigate` saw it (`noteNavigation`); null once it has landed.
  */
-export const entryIsArriving = (shown: string, drawn: string): boolean => shown !== drawn;
+let coming: NavigationType | null = null;
+
+/** The root layout's `beforeNavigate` and `afterNavigate` say it, and nothing else. */
+export function noteNavigation(type: NavigationType | null): void {
+	coming = type;
+}
+
+/**
+ * Whether the navigation still on its way already has its own history entry.
+ * A back or forward trip (`popstate`) moves the window first, so the entry is
+ * already the one being loaded; a push or a `goto` moves it only once its
+ * load answers, so until then the entry is the screen being left. Read from
+ * the navigation itself, not from the window's address against the one the
+ * page draws: a screen that took a parameter off its address with
+ * `replaceState` (the search's `go=1`) makes those differ on a push too. The
+ * series' loading outline asks it.
+ */
+export const entryIsArriving = (): boolean => coming === 'popstate';
 
 /** How far `stepsBack` looks. */
 const REACH = 10;

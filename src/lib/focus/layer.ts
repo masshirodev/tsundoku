@@ -61,6 +61,62 @@ const SAVED = 'tsundoku.focus';
  */
 const sectionRows = new WeakMap<HTMLElement, HTMLElement>();
 
+/**
+ * The row ↓ left for a stop outside any section (a failed save's PUT BACK,
+ * pinned over the column's foot), keyed by that stop, which ↑ from it goes
+ * back to. The geometry cannot find the way back: a row the band covers is
+ * not above the band, so ↑ would skip it for the row above, or another
+ * column. ← → along the band's own cells carry it to the cell reached. As
+ * with `sectionRows`, a stop that goes takes its entry with it, and a row
+ * that can no longer take focus is refused.
+ */
+const outsideRows = new WeakMap<HTMLElement, HTMLElement>();
+
+/**
+ * The outside stop holding the pad that ↓ brought out of a section, and the
+ * row it left, watched for the stop going from under the pad: PUT BACK and a
+ * RETRY that stores take their band away, and focus falls to the body, with
+ * no mark and the next arrow on the screen's start. Then the pad goes back to
+ * the row. Set by ↓ out of a section and carried with the pad between outside
+ * stops (any arrow: the lower band's PUT BACK still came from that row);
+ * ended by focus landing anywhere else, or by the stop going. One at a time,
+ * and the observer runs only while the pad is on such a stop.
+ */
+let watched: { stop: HTMLElement; row: HTMLElement; stopWatching: () => void } | null = null;
+
+function watchOutside(stop: HTMLElement, row: HTMLElement): void {
+	watched?.stopWatching();
+	const gone = new MutationObserver(() => {
+		if (stop.isConnected && !stop.closest('[inert]')) return;
+		stopWatching();
+		// The screen may place focus itself in the same turn: only a pad left
+		// on nothing is put back, and never under a sheet.
+		requestAnimationFrame(() => {
+			const now = document.activeElement;
+			const lost =
+				!(now instanceof HTMLElement) || now === document.body || now === stop || !now.isConnected;
+			if (!lost || isManagedScope(activeScope())) return;
+			if (row.isConnected && isFocusable(row)) take(row);
+		});
+	});
+	const elsewhere = (e: FocusEvent) => {
+		if (e.target !== stop) stopWatching();
+	};
+	function stopWatching() {
+		gone.disconnect();
+		document.removeEventListener('focusin', elsewhere, true);
+		if (watched?.stop === stop) watched = null;
+	}
+	gone.observe(document.body, {
+		childList: true,
+		subtree: true,
+		attributes: true,
+		attributeFilter: ['inert']
+	});
+	document.addEventListener('focusin', elsewhere, true);
+	watched = { stop, row, stopWatching };
+}
+
 /** The scope taking keys right now: the innermost open sheet, else the page. */
 function activeScope(): HTMLElement {
 	pruneScopes();
@@ -172,17 +228,24 @@ function uncovered(
 	const x = Math.min(Math.max(r.left + r.width / 2, 0), window.innerWidth - 1);
 	// Bars stack: the library's focus line is pinned under its KIND band, so
 	// each one found is looked under (or over) again.
+	// A bar is a top bar or a bottom one by the half of the clip it sits in (a
+	// sheet's sticky head is in its scroller's top half): a band pinned over the
+	// foot that covers a row whole is found at the row's top edge too, and taken
+	// for a top bar it would scroll the row further down under itself.
+	const middle = (from + to) / 2;
 	let top = from;
 	for (let i = 0; i < 4; i++) {
 		const bar = pinnedAt(el, x, Math.min(Math.max(r.top, top) + 1, height - 1));
-		const end = bar?.getBoundingClientRect().bottom ?? top;
+		const box = bar?.getBoundingClientRect();
+		const end = box && box.top + box.height / 2 < middle ? box.bottom : top;
 		if (end <= top) break;
 		top = end;
 	}
 	let bottom = to;
 	for (let i = 0; i < 4; i++) {
 		const bar = pinnedAt(el, x, Math.max(Math.min(r.bottom, bottom) - 1, 0));
-		const end = bar?.getBoundingClientRect().top ?? bottom;
+		const box = bar?.getBoundingClientRect();
+		const end = box && box.top + box.height / 2 >= middle ? box.top : bottom;
 		if (end >= bottom) break;
 		bottom = end;
 	}
@@ -275,6 +338,16 @@ function startOf(scope: HTMLElement): HTMLElement | null {
 }
 
 function move(el: HTMLElement): void {
+	take(el);
+}
+
+/**
+ * Focus put by a screen where an arrow would have put it: without moving the
+ * page, then `reveal`, so it is drawn whole, clear of the pinned bars. For a
+ * screen whose own change takes away what held the pad (SELECT ending removes
+ * its header and bulk bar).
+ */
+export function placeFocus(el: HTMLElement): void {
 	take(el);
 }
 
@@ -733,7 +806,22 @@ function handleKeydown(e: KeyboardEvent): void {
 		}
 		e.preventDefault();
 		e.stopPropagation();
-		if (step.kind === 'move') move(step.value);
+		if (step.kind === 'move') {
+			move(step.value);
+			if (direction === 'down' && !step.value.closest('[data-focus-section]')) {
+				outsideRows.set(step.value, current);
+				watchOutside(step.value, current);
+			}
+		}
+		return;
+	}
+
+	// ↑ from a stop ↓ reached out of a section: back to the row it left.
+	const left = section ? undefined : outsideRows.get(current);
+	if (left && direction === 'up' && left.isConnected && isFocusable(left)) {
+		e.preventDefault();
+		e.stopPropagation();
+		move(left);
 		return;
 	}
 
@@ -742,6 +830,18 @@ function handleKeydown(e: KeyboardEvent): void {
 		direction,
 		candidates.map((el) => ({ rect: rectOf(el), value: el }))
 	);
+
+	// Along the band's cells, the way back up goes with the pad.
+	if (
+		left &&
+		next &&
+		(direction === 'left' || direction === 'right') &&
+		!next.closest('[data-focus-section]')
+	)
+		outsideRows.set(next, left);
+
+	// The pad moving along outside stops is still the pad that left that row.
+	const cameFrom = watched?.stop === current ? watched.row : undefined;
 
 	// ← or → across sections: back to the row left, if the way back is this one.
 	if (next && section) {
@@ -779,6 +879,7 @@ function handleKeydown(e: KeyboardEvent): void {
 	e.preventDefault();
 	e.stopPropagation();
 	move(next);
+	if (cameFrom && !next.closest('[data-focus-section]')) watchOutside(next, cameFrom);
 }
 
 /**
@@ -853,18 +954,40 @@ export function installFocusLayer(): () => void {
  * focus to the page. So, only when the last input was a key: one frame after it
  * opens, a sheet that has not placed focus itself (the clip's NOTE focuses its
  * field as it mounts) gets it on its declared start, as a scope would (`start`,
- * then `data-focus-start`), else on its first control; and focus goes back to
- * what opened it when it starts to leave, if focus was lost (in the sheet or on
- * the page) rather than placed by the screen. A pointer's sheet, and a TV's
- * (whose screens place their own focus), are left as they were. Nothing here
- * takes a key.
+ * then `data-focus-start`), else on its first control, and shown there; and
+ * focus goes back to what opened it when it starts to leave, if focus was lost
+ * (in the sheet or on the page) rather than placed by the screen. A pointer's sheet is left where
+ * it opened, and a TV's (whose screens place their own focus) is left alone.
+ * The one key taken is Tab, off a TV, while the sheet is open however it was
+ * opened: it walks the sheet's controls and wraps, Shift+Tab backwards, so it
+ * never reaches the page behind the scrim.
  *
  * `start` is read once, in that frame: the frame is the only time it is used,
  * so a later change to it has nothing to follow.
  */
 function handOff(node: HTMLElement, start: readonly string[]): { destroy(): void; update(): void } {
-	if (lastInput !== 'key' || window.matchMedia(TV).matches)
-		return { destroy: () => undefined, update: () => undefined };
+	if (window.matchMedia(TV).matches) return { destroy: () => undefined, update: () => undefined };
+	const usable = (el: HTMLElement) =>
+		el.matches(FOCUSABLE) && el.getClientRects().length > 0 && !el.closest('[inert], [hidden]');
+	// Tab stays inside the sheet while it is open, however it was opened: the
+	// screen under the scrim reads its own keys, so nothing else holds Tab, and
+	// past the sheet's last control it would go to the page behind.
+	const holdTab = (e: KeyboardEvent) => {
+		if (e.key !== 'Tab' || e.defaultPrevented || node.inert) return;
+		const stops = [...node.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(usable);
+		if (stops.length === 0) return;
+		const current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		const at = current ? stops.indexOf(current) : -1;
+		const next =
+			at === -1 ? stops[0] : stops[(at + (e.shiftKey ? stops.length - 1 : 1)) % stops.length];
+		e.preventDefault();
+		e.stopPropagation();
+		take(next);
+	};
+	node.addEventListener('keydown', holdTab);
+	const unhold = () => node.removeEventListener('keydown', holdTab);
+	// Focus is handed over only after a key: a tap opens the sheet where it is.
+	if (lastInput !== 'key') return { destroy: unhold, update: () => undefined };
 	const opener =
 		document.activeElement instanceof HTMLElement &&
 		document.activeElement !== document.body &&
@@ -875,12 +998,13 @@ function handOff(node: HTMLElement, start: readonly string[]): { destroy(): void
 		if (!node.isConnected || node.inert) return;
 		// The sheet put focus where it wants it (a field to type in): leave it.
 		if (node.contains(document.activeElement)) return;
-		const usable = (el: HTMLElement) =>
-			el.matches(FOCUSABLE) && el.getClientRects().length > 0 && !el.closest('[inert], [hidden]');
 		const first =
 			declaredStartIn(node, start, usable) ??
 			[...node.querySelectorAll<HTMLElement>(FOCUSABLE)].find(usable);
-		first?.focus({ preventScroll: true });
+		// Shown, as a scope's start is (`take`): a list that scrolled itself to
+		// another row as it mounted (CONTENTS opens on the series' current
+		// chapter, not on the one in the reader) left it out of view.
+		if (first) take(first);
 	});
 	let done = false;
 	const giveBack = () => {
@@ -898,6 +1022,7 @@ function handOff(node: HTMLElement, start: readonly string[]): { destroy(): void
 	return {
 		update: () => undefined,
 		destroy() {
+			unhold();
 			leaving.disconnect();
 			giveBack();
 		}
@@ -1020,6 +1145,8 @@ function keyOf(pathname: string, search: string): string {
  * changed `location`, while the DOM is still the screen being left.
  */
 export function saveFocus(url: URL | null): void {
+	// The screen is being left: a restore still waiting on its list ends with it.
+	endRestore?.();
 	const target = url ?? new URL(location.href);
 	const map = load();
 	const key = keyOf(target.pathname, target.search);
@@ -1035,7 +1162,16 @@ export function saveFocus(url: URL | null): void {
 	const active = document.activeElement;
 	const host = active instanceof Element ? active.closest<HTMLElement>('[data-focus-id]') : null;
 	const id = host?.dataset.focusId;
-	if (!id || !isVisible(host)) return;
+	if (!id || !isVisible(host)) {
+		// Left by a key from something with no id (a tab, FILTER, the body):
+		// forget an older visit's id too, or the back puts focus on a tile the
+		// reader left long before, not on what they left from now.
+		if (key in map) {
+			delete map[key];
+			store(map);
+		}
+		return;
+	}
 	map[key] = id;
 	store(map);
 }
@@ -1045,28 +1181,50 @@ export function saveFocus(url: URL | null): void {
  * paths). The grid arrives a page at a time after the screen does, and a page
  * that arrives can redraw the tiles under it, so the element is put back for a
  * short while rather than once; the reader's first key or tap ends it.
+ *
+ * It is waited for as long as a list can take to answer: a catalog's way back
+ * asks the source again once the server's fifteen minutes of keeping have
+ * gone, and a slow site answers in seconds. The ceiling is the engine's own
+ * limit on a list (`client.ts`, 60 s), past which the answer is a failure and
+ * no tile will come. Once found, it is held for HOLD_FRAMES while the page can
+ * still redraw it.
  */
 const STOPS = ['keydown', 'pointerdown', 'wheel', 'touchstart'] as const;
+const WAIT_MS = 60_000;
+const HOLD_FRAMES = 180;
+/**
+ * The restore still running, if one is: one at a time. A newer trip back
+ * (another restoreFocus) or leaving the screen (saveFocus, run on every
+ * navigation) ends it. The TV's BACK comes in as `tsundokuBack()` and the
+ * browser's own back as a popstate, neither a key the restore listens for,
+ * so without this a restore waiting on a slow list outlived them and took
+ * focus on the next screen, where the same `result-<id>` can stand.
+ */
+let endRestore: (() => void) | null = null;
 
 export function restoreFocus(pathname: string, search: string): void {
+	endRestore?.();
 	const id = load()[keyOf(pathname, search)];
 	if (!id) return;
 
 	let frame = 0;
-	let frames = 0;
+	let held = 0;
 	let done = false;
+	const since = performance.now();
 
 	const stop = () => {
 		done = true;
 		cancelAnimationFrame(frame);
 		for (const type of STOPS) window.removeEventListener(type, stop, true);
+		if (endRestore === stop) endRestore = null;
 	};
+	endRestore = stop;
 	const tick = () => {
 		if (done) return;
-		if (++frames > 180) return stop();
 		const found = [
 			...document.querySelectorAll<HTMLElement>(`[data-focus-id="${CSS.escape(id)}"]`)
 		].find(isVisible);
+		if (found ? ++held > HOLD_FRAMES : performance.now() - since > WAIT_MS) return stop();
 		if (found && document.activeElement !== found) take(found);
 		frame = requestAnimationFrame(tick);
 	};

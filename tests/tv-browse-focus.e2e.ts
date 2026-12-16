@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { E2E_TOKEN } from '../playwright.config';
 import { expect, test } from './fixtures';
-import { freePort } from './helpers/tag-world';
+import { freePort, SCHEMA } from './helpers/tag-world';
 
 /**
  * The focus mark on BROWSE's catalog tiles with the remote (doc/BROWSE.md,
@@ -24,8 +24,15 @@ import { freePort } from './helpers/tag-world';
  */
 
 const SOURCE = { id: '500', name: 'Mark Source' };
+/** A second source with filters, so its catalog draws FILTER beside the tabs. */
+const FILTERED = { id: '501', name: 'Filter Source' };
 
-type World = { base: string; stop: () => Promise<void> };
+type World = {
+	base: string;
+	/** A new server on the same port: what it kept of the source's answers is gone. */
+	restartPreview: () => Promise<void>;
+	stop: () => Promise<void>;
+};
 let world: World;
 
 function seed(dbPath: string): void {
@@ -36,13 +43,21 @@ function seed(dbPath: string): void {
 	});
 	const db = new Database(dbPath);
 	try {
-		db.prepare(
+		// Each source its own extension: two in one would carry their language in their names.
+		const extension = db.prepare(
 			`INSERT INTO engine_extensions (pkg, name, kind, version_code, version_name, lib, handle, installed_at, updated_at, failed)
-			VALUES ('e2e.mark', ?, 'manga', 1, '1', '1', ?, 0, 0, '')`
-		).run(SOURCE.name, 'e2e.mark'.padEnd(64, '0'));
-		db.prepare(
-			`INSERT INTO engine_sources (id, pkg, name, lang, base_url) VALUES (?, 'e2e.mark', ?, 'en', 'https://mark.example')`
-		).run(SOURCE.id, SOURCE.name);
+			VALUES (?, ?, 'manga', 1, '1', '1', ?, 0, 0, '')`
+		);
+		const source = db.prepare(
+			`INSERT INTO engine_sources (id, pkg, name, lang, base_url) VALUES (?, ?, ?, 'en', 'https://mark.example')`
+		);
+		for (const [pkg, s] of [
+			['e2e.mark', SOURCE],
+			['e2e.filter', FILTERED]
+		] as const) {
+			extension.run(pkg, s.name, pkg.padEnd(64, '0'));
+			source.run(s.id, pkg, s.name);
+		}
 	} finally {
 		db.close();
 	}
@@ -54,6 +69,11 @@ function seed(dbPath: string): void {
  * asked for none of what was drawn. Reset before the return.
  */
 let asks: string[] = [];
+
+/** How long POPULAR's answer is held, for a source slower than the way back's wait. */
+let holdPopularMs = 0;
+/** Whether LATEST lists POPULAR's mangas (one `result-…` id on both lists). */
+let latestAsPopular = false;
 
 const page14 = (prefix: string, hasNextPage = false) => ({
 	mangas: Array.from({ length: 14 }, (_, i) => ({
@@ -75,6 +95,7 @@ function startEngine(port: number): Promise<Server> {
 		req.on('end', () => {
 			const b = JSON.parse(raw || '{}') as {
 				method: string;
+				sourceId?: string;
 				page?: number;
 				mangaData?: { url: string };
 			};
@@ -83,14 +104,17 @@ function startEngine(port: number): Promise<Server> {
 				asks.push(`${b.method}:${b.page ?? 1}`);
 			switch (b.method) {
 				case 'filterSchemaManga':
-					return json([]);
+					return json(b.sourceId === FILTERED.id ? SCHEMA : []);
 				case 'supportLatestManga':
 					return json(true);
 				case 'getPopularManga':
 					// Two pages, so a place deep in the list is a real one.
-					return json((b.page ?? 1) === 1 ? page14('Popular', true) : page14('Popular two'));
+					return void setTimeout(
+						() => json((b.page ?? 1) === 1 ? page14('Popular', true) : page14('Popular two')),
+						holdPopularMs
+					);
 				case 'getLatestManga':
-					return json(page14('Latest'));
+					return json(latestAsPopular ? page14('Popular') : page14('Latest'));
 				case 'getSearchManga':
 					return json(page14('Found'));
 				case 'getDetailsManga':
@@ -120,10 +144,9 @@ async function startWorld(): Promise<World> {
 	const engine = await startEngine(enginePort);
 	const port = await freePort();
 	const base = `http://localhost:${port}`;
-	const preview: ChildProcess = spawn(
-		'npx',
-		['vite', 'preview', '--port', String(port), '--strictPort'],
-		{
+	// Its own process group, so a restart stops vite and not only npx in front of it.
+	const launch = (): ChildProcess =>
+		spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
 			env: {
 				...process.env,
 				DATABASE_PATH: dbPath,
@@ -137,22 +160,38 @@ async function startWorld(): Promise<World> {
 				ENGINE_STORE: join(work, 'store'),
 				BACKUP_DIR: join(work, 'backups')
 			},
-			stdio: 'ignore'
-		}
-	);
-	let up = false;
-	for (let i = 0; i < 120 && !up; i++) {
+			stdio: 'ignore',
+			detached: true
+		});
+	const answers = async () => {
 		try {
-			up = (await fetch(base, { redirect: 'manual' })).status > 0;
+			return (await fetch(base, { redirect: 'manual' })).status > 0;
 		} catch {
+			return false;
+		}
+	};
+	const waitUp = async () => {
+		for (let i = 0; i < 120; i++) {
+			if (await answers()) return;
 			await new Promise((r) => setTimeout(r, 500));
 		}
-	}
-	if (!up) throw new Error('the tv-browse-focus preview never answered');
+		throw new Error('the tv-browse-focus preview never answered');
+	};
+	const kill = async (child: ChildProcess) => {
+		if (child.pid) process.kill(-child.pid, 'SIGTERM');
+		for (let i = 0; i < 60 && (await answers()); i++) await new Promise((r) => setTimeout(r, 250));
+	};
+	let preview = launch();
+	await waitUp();
 	return {
 		base,
+		restartPreview: async () => {
+			await kill(preview);
+			preview = launch();
+			await waitUp();
+		},
 		stop: async () => {
-			preview.kill();
+			await kill(preview);
 			engine.closeAllConnections();
 			await new Promise((ok) => engine.close(ok));
 			rmSync(work, { recursive: true, force: true });
@@ -332,7 +371,7 @@ test('BACK from a preview, deep in the list: the same tile, and the same scroll'
 	await padToInnerTile(page);
 	for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowDown');
 	const left = await focusedTitle(page);
-	expect(left, 'a tile was focused before leaving').toMatch(/^Popular/);
+	expect(left, 'a tile of the second page was focused before leaving').toMatch(/^Popular two /);
 	const y = await page.evaluate(() => Math.round(scrollY));
 	expect(y, 'the list is scrolled away from the top').toBeGreaterThan(0);
 
@@ -352,6 +391,201 @@ test('BACK from a preview, deep in the list: the same tile, and the same scroll'
 		.poll(() => page.evaluate(() => Math.round(scrollY)), { timeout: 10_000 })
 		.toBeGreaterThanOrEqual(y - 2);
 	expect(asks, 'the source was asked nothing it had drawn again').toEqual([]);
+});
+
+test('BACK from FILTER’s panel lands on FILTER, not on a tile an earlier preview was left from', async ({
+	page
+}) => {
+	const goBack = () =>
+		page.evaluate(() =>
+			window.dispatchEvent(new KeyboardEvent('keydown', { key: 'GoBack', bubbles: true }))
+		);
+	const onFilter = () => page.evaluate(() => !!document.activeElement?.matches('a.filter'));
+	await page.goto(`${world.base}/browse/${FILTERED.id}`);
+	await expect(page.locator('a.filter')).toBeVisible();
+	// A tile, its preview, and BACK: the catalog's URL now remembers that tile.
+	await padToInnerTile(page);
+	const left = await focusedTitle(page);
+	await page.keyboard.press('Enter');
+	await page.waitForURL(/\/downloads\/source\//);
+	await expect(page.getByText('A Preview').first()).toBeVisible();
+	await goBack();
+	await page.waitForURL(/\/browse\//);
+	await expect(page.locator('.grid a.tile:focus .t')).toHaveText(left as string);
+
+	// Up to FILTER, the tabs row's last cell, and OK: its panel is a URL of its own.
+	for (let i = 0; i < 8 && !(await onFilter()); i++) {
+		await page.keyboard.press((await focusedTile(page)) ? 'ArrowUp' : 'ArrowRight');
+	}
+	expect(await onFilter(), 'the pad is on FILTER').toBe(true);
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/[?&]panel=1/);
+	await expect(page.locator('.grid.dim')).toBeVisible();
+
+	// BACK is a step back onto the list's own URL: the pad stays where it was left from.
+	await goBack();
+	await expect(page).not.toHaveURL(/[?&]panel=1/);
+	await expect(page.locator('.grid.dim')).toHaveCount(0);
+	await expect.poll(onFilter, 'FILTER, the one it was left from, takes the pad back').toBe(true);
+	// And keeps it past the restore's frames: the tile never takes it.
+	for (let i = 0; i < 20; i++) {
+		const at = await page.evaluate(() =>
+			(document.activeElement?.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 30)
+		);
+		expect(await onFilter(), `on FILTER at frame ${i}, not ${at}`).toBe(true);
+		await page.evaluate(() => new Promise(requestAnimationFrame));
+	}
+	expect(await focusedTile(page), 'no tile holds it').toBe(false);
+});
+
+test('an in-library tile: its series’ ← is a way back too, and the tile holds the pad', async ({
+	page
+}) => {
+	const goBack = () =>
+		page.evaluate(() =>
+			window.dispatchEvent(new KeyboardEvent('keydown', { key: 'GoBack', bubbles: true }))
+		);
+	// On the second source, a tile no other case opens: ADD, the app's own
+	// writer, makes it the library's, and the world (this file's own) keeps it.
+	await page.goto(`${world.base}/browse/${FILTERED.id}`);
+	await padToInnerTile(page);
+	await page.keyboard.press('ArrowRight');
+	await page.keyboard.press('ArrowRight');
+	const left = await focusedTitle(page);
+	expect(left).toMatch(/^Popular \d+$/);
+	await page.keyboard.press('Enter');
+	await page.waitForURL(/\/downloads\/source\//);
+	const add = page.getByRole('button', { name: /ADD TO LIBRARY/ });
+	await add.focus();
+	await page.keyboard.press('Enter');
+	await expect.poll(() => new URL(page.url()).pathname).toMatch(/^\/series\/\d+$/);
+	await goBack();
+	await page.waitForURL(/\/browse\//);
+	await expect(page.locator('.grid a.tile:focus .t')).toHaveText(left as string);
+
+	// The tile is the library's now: OK opens the series, the catalog its from=.
+	const tile = page.locator('.grid a.tile:focus');
+	await expect(tile).toHaveAttribute('href', /^\/series\/\d+\?from=/);
+	await page.keyboard.press('Enter');
+	await page.waitForURL(/\/series\/\d+\?from=/);
+	// Its ←, the remote's way: one step back in history, so a popstate.
+	const back = page.locator('[data-focus-id="series-back"]').first();
+	await expect(back).toBeVisible();
+	await back.focus();
+	await page.keyboard.press('Enter');
+	await page.waitForURL(/\/browse\//);
+	await expect(page.locator('.grid a.tile:focus .t')).toHaveText(left as string);
+	await expectMark(page);
+});
+
+test('a way back whose list answers past 3 s, the server keeping nothing, still holds the tile', async ({
+	page
+}) => {
+	await page.goto(`${world.base}/browse/${SOURCE.id}`);
+	await expect(page.locator('.grid a.tile').first()).toContainText('Popular 0');
+	await padToInnerTile(page);
+	const left = await focusedTitle(page);
+	await page.keyboard.press('Enter');
+	await page.waitForURL(/\/downloads\/source\//);
+	await expect(page.getByText('A Preview').first()).toBeVisible();
+	// The server keeps a list's answer for 15 minutes, so the way back asks the
+	// source only once that has gone: a new server keeps nothing.
+	await world.restartPreview();
+	holdPopularMs = 4500;
+	asks = [];
+	try {
+		const at = Date.now();
+		await page.evaluate(() =>
+			window.dispatchEvent(new KeyboardEvent('keydown', { key: 'GoBack', bubbles: true }))
+		);
+		await page.waitForURL(/\/browse\//);
+		await expect(page.locator('.grid a.tile').first(), 'the slow answer drew').toContainText(
+			'Popular 0',
+			{ timeout: 15_000 }
+		);
+		await expect(page.locator('.grid a.tile:focus .t')).toHaveText(left as string);
+		expect(Date.now() - at, 'the tile came after the old 3 s wait').toBeGreaterThan(3000);
+		expect(asks, 'the source was asked again, and slowly').toContain('getPopularManga:1');
+	} finally {
+		holdPopularMs = 0;
+	}
+	await expectMark(page);
+});
+
+test('a second BACK while a way back still waits for its tile ends that wait: the next screen keeps its own', async ({
+	page
+}) => {
+	latestAsPopular = true;
+	try {
+		await page.goto(`${world.base}/browse/${SOURCE.id}`);
+		await expect(page.locator('.grid a.tile').first()).toContainText('Popular 0');
+		const popular = where(page);
+		// POPULAR is left from its LATEST tab: that is what its way back puts the pad on.
+		await press(page, page.locator('[data-focus-id="catalog-latest"]'));
+		await expect.poll(() => where(page)).not.toBe(popular);
+		// LATEST lists POPULAR's own mangas here, so its tile's id stands on POPULAR too.
+		await expect(page.locator('.grid a.tile').first()).toContainText('Popular 0');
+		const tile = page.locator('.grid a.tile').nth(5);
+		const id = await tile.getAttribute('data-focus-id');
+		expect(id).toMatch(/^result-/);
+		await press(page, tile);
+		await page.waitForURL(/\/downloads\/source\//);
+		await expect(page.getByText('A Preview').first()).toBeVisible();
+
+		// Back onto LATEST, whose list has moved on meanwhile (a new server keeps
+		// nothing, and the source answers its newest): the tile is gone, so its
+		// restore waits for it, up to the minute a slow list may take. The catalog
+		// draws nothing before its list answers, so a held answer would not leave
+		// it waiting; a tile that is not in the answer does.
+		latestAsPopular = false;
+		await world.restartPreview();
+		await page.evaluate(() =>
+			window.dispatchEvent(new KeyboardEvent('keydown', { key: 'GoBack', bubbles: true }))
+		);
+		await page.waitForURL(/tab=latest/);
+		await expect(page.locator('.grid a.tile').first()).toContainText('Latest 0');
+		await expect(page.locator(`[data-focus-id="${id}"]`)).toHaveCount(0);
+		// Every time focus lands on that id from here on: the page's own document
+		// outlives the client-side trip, so the count spans the next screen.
+		await page.evaluate((id) => {
+			const w = window as unknown as { onTile: number };
+			w.onTile = 0;
+			document.addEventListener('focusin', (e) => {
+				if ((e.target as HTMLElement).closest?.(`[data-focus-id="${id}"]`)) w.onTile++;
+			});
+		}, id!);
+		// The TV's BACK again, as MainActivity sends it: tsundokuBack(), no DOM key,
+		// and history's own back once nothing on the screen takes it.
+		await page.evaluate(() => {
+			const back = (window as unknown as { tsundokuBack: () => boolean }).tsundokuBack;
+			for (let i = 0; i < 3; i++) if (!back()) return history.back();
+		});
+		await expectWhere(page, popular);
+		await expect(page.locator('.grid a.tile').first()).toContainText('Popular 0');
+		const on = () =>
+			page.evaluate(
+				() =>
+					(document.activeElement as HTMLElement | null)
+						?.closest('[data-focus-id]')
+						?.getAttribute('data-focus-id') ?? null
+			);
+		await expect.poll(on).toBe('catalog-latest');
+		// Past POPULAR's own hold (180 frames): still on the tab, never LATEST's tile.
+		const seen = new Set<string | null>();
+		for (const until = Date.now() + 6000; Date.now() < until;) {
+			seen.add(await on());
+			await page.waitForTimeout(150);
+		}
+		expect([...seen]).toEqual(['catalog-latest']);
+		// Not once on LATEST's tile, which stands on POPULAR too: a restore left over
+		// from LATEST, still waiting for it, took it every frame against POPULAR's own.
+		expect(
+			await page.evaluate(() => (window as unknown as { onTile: number }).onTile),
+			'focus never went to the tile LATEST was left from'
+		).toBe(0);
+	} finally {
+		latestAsPopular = false;
+	}
 });
 
 test('ADD from a preview: BACK is one press, onto the catalog at its place', async ({ page }) => {

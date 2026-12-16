@@ -64,6 +64,38 @@ test('the book screen: its language, its editions, and where it opens', async ({
 	await expect(panel(page).locator('.ov')).toHaveCount(0);
 });
 
+test('with ▶ READ FROM scrolled away, the bar’s ▶ opens what it opens and says what it says', async ({
+	page
+}) => {
+	await openBook(page);
+	const cta = page.locator('a.cta');
+	const bar = page.locator('header.bar[aria-label="Series"]');
+	const go = bar.locator('a.cell.go');
+	/** Scroll until the CTA is gone and the bar is compact, then compare the two. */
+	async function compare(edition: string) {
+		await page.evaluate(() => window.scrollTo(0, 0));
+		await expect(cta).toContainText(`READ FROM P. 13`);
+		await expect(cta).toContainText(edition);
+		const href = await cta.getAttribute('href');
+		expect(href).toMatch(/\/read\/\d+$/);
+		await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+		await expect(bar).toHaveClass(/\bcompact\b/);
+		await expect(go).toBeVisible();
+		await expect(go).toHaveAttribute('href', href!);
+		await expect(go).toHaveText(/READ FROM P\. 13$/);
+	}
+	await compare('EN · 30 PAGES');
+	// This book in Japanese: both open the Japanese edition now.
+	await page.evaluate(() => window.scrollTo(0, 0));
+	const language = panel(page).locator('form[action="?/language"]').first();
+	await language.getByRole('button', { name: /JA/ }).click();
+	await expect(panel(page).locator('h1')).toHaveText(JA);
+	await compare('JA · ');
+	await page.evaluate(() => window.scrollTo(0, 0));
+	await panel(page).getByRole('button', { name: 'RESET' }).click();
+	await expect(panel(page).locator('h1')).toHaveText(EN);
+});
+
 test('the reader switches language on the same page, and says so', async ({ page }) => {
 	await openBook(page);
 	await page.locator('.cta').click();

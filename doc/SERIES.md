@@ -19,6 +19,18 @@ sheet.
   CONTINUE has scrolled out of view, the top bar carries the title and a
   `▶ CH. N` cell (`▶ VOL. n · CH. m` in a grouped novel; an
   `IntersectionObserver` on the CONTINUE bar).
+  That cell opens what CONTINUE opens and says what it would say, decided
+  once for both (`continueCta`, `src/lib/library/series.ts`): a folded book's
+  opening edition, `▶ READ FROM P. n` while it is begun, in whichever language
+  it opens; a chapter with no file that cannot be read online dimmed as
+  `▶ NO FILE`, and a server's book not read here yet as `▶ NOT READ YET`,
+  both opening nothing but still a stop that says why; with nothing to open
+  at all (no entries, a film with none) the cell is not a stop; a film's own
+  step (its length, or the time left),
+  and `↺ WATCH AGAIN` once watched, as the panel says. Before, the bar opened the series' next
+  chapter whatever the CTA opened, and a chapter the CTA refused. Tested in
+  `tests/series-domain.spec.ts` (the decision) and `tests/editions-flow.e2e.ts`
+  (the folded book, CONTINUE scrolled away, in English and in Japanese).
 - **Landscape and desktop** (≥1024px): metadata is a 440px panel that scrolls on
   its own, and the list keeps the full height with its own scroll.
 - The order inside the metadata is identity, then rating and FAV, then CONTINUE,
@@ -306,6 +318,15 @@ links, MOVE and TAKE OUT) and in [`WORKS.md`](WORKS.md)'s flow.
   fold of one saves nothing. Its SHOW expands in place and stays expanded for
   the visit. It sits at the bottom when the list is flipped to newest-first.
   The flip is remembered per series on the device (localStorage).
+- **BACK ends SELECT.** On a TV the remote's BACK, and on a computer Escape,
+  end the selection as ✕ does, and the screen stays: a step registered with
+  the focus layer ([`FOCUS.md`](FOCUS.md), "Going back"), so
+  `window.tsundokuBack()` answers true in SELECT and the app does not leave.
+  Never under a sheet: with one open over SELECT, BACK closes the sheet and
+  the selection stays. Ended by a key (BACK, or OK on ✕), the pad stays on the
+  row it was on; from the header or the bulk bar, which go with SELECT, it
+  lands on the row last selected, else the screen's start (`endSelecting`). A
+  tap on ✕ moves no focus.
 - **Mark read / unread** changes exactly the selected entries that weren't
   already in that state, and never an entry of another series, whatever the
   form says (`markEntries`).
@@ -1175,6 +1196,17 @@ hands it to this screen (`ondone`) for the band and its UNDO. A refused UNDO
   CONTINUE, `▶ CH. N`, a chapter row, a doujin page and a book's ▶ open the
   image reader ([`READER.md`](READER.md)), and a novel's the text reader
   ([`TEXT-READER.md`](TEXT-READER.md)).
+- **While the engine is not answering, nothing offers READ ONLINE**: not the
+  panel, not the list's rows, and not one book's own page (`?book=`, a group
+  of books: [`BOOKS.md`](BOOKS.md)). That page asks the book's own rule
+  (`readsOnline`, which reads the database: a book whose source lost its
+  extension, or which holds no key, is offered nothing) and also the engine's
+  state for the screen (`data.downloads.kind !== 'down'`), as the panel does;
+  before, its ▶ READ ONLINE stayed and led to the reader's own failure page.
+  `none` and `elsewhere` are the group's states, not the book's, and do not
+  take its READ ONLINE away. Tested in `tests/browse-group-origin.e2e.ts`
+  ('with the engine down, a book's page offers no READ ONLINE…', the fake
+  engine dropping connections for one case).
 - **The tablet in portrait does not fold behind DETAILS, by the owner's
   decision**: the fold is for the phone. A tablet in portrait has the room to
   stand every row, so it stays unfolded, with ABOUT and TAGS at the top under

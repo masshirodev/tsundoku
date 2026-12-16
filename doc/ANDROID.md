@@ -474,7 +474,13 @@ shown cut, with the length's band.
 
 - **CONNECT is the typed path.** It probes the field, and an answer is stored
   once in the same success branch a typed address uses. What is in the field
-  is what gets connected to: it can be corrected first.
+  is what gets connected to: it can be corrected first, and the hint's first
+  line follows the field as it changes, by the remote's number keys (which type
+  into the field wherever the mark is, as on the address screen) or by typing
+  in it, so what CONNECT asks about is what the line shows. One function draws
+  that line from the field (`drawAsked`), and `ask()`, the number keys and the
+  field's `input` all call it; the band above is unchanged. An emptied field
+  leaves the first line empty and the second where it was.
 - **The mark starts on the second button, not on CONNECT.** A link is opened by
   a press, so the next stray OK must not be the answer. That button is the way
   out: the address screen as START leaves it, the field empty.
@@ -1449,6 +1455,14 @@ with a fragment that acts (`#connect=…`). The client closes every way in:
   `shouldInterceptRequest` and `shouldOverrideUrlLoading` with the `|`
   unescaped is read from the URL standard (its query and fragment
   percent-encode sets do not hold `|`) and from Node's `URL`, which keeps it.
+  It trims the ends as the standard does, of every C0 control and space
+  (U+0000 to U+0020), so `\u0001` before `ASSET` is still the asset host and
+  refused (Kotlin's `trim()` alone left U+0001 in place, the scheme was no
+  scheme, and the guard let it through); and it still trims what `trim()` did
+  (a no-break space, U+3000), which the standard keeps, because the guard fails
+  closed and such a URL was refused before. A WebView hands Chromium's
+  canonical spec, which has no such character at either end, so neither is
+  reachable from a page today; both are on the side that refuses.
 - **A history step** is the one way in that carries the token: any page the
   WebView shows can call `history.go(-n)` into an entry the app itself loaded,
   and no navigation callback is documented to see it, so the entry is served
@@ -2455,7 +2469,9 @@ has not got:
   `#connect=|` refused at the navigation and the interception; every other
   spelling of the host a browser reads as it (capitals, userinfo before an
   `@`, a port, one trailing dot, `%2e`, a backslash, `https:` with one slash or
-  none, a tab inside the name) refused too; and the host as userinfo, a longer
+  none, a tab inside the name, a C0 control such as U+0001 or U+0000 at either
+  end, the token's own URL behind one included, and a no-break space or U+3000
+  before it) refused too; and the host as userinfo, a longer
   or look-alike name, two trailing dots, the host in a path, query or fragment,
   and a `file:` path not. `hostOf` on its own.
 - `MessageGuardTest`: `BridgeGuard.allowsMessage` over every origin-shaped
@@ -2551,7 +2567,11 @@ an older server's own reads against the message object.
   question: `#ask=` calls neither `probe` nor `remember` until CONNECT, then
   each once; the mark starts off CONNECT; `#connect=` for an address not in the
   list asks; a non-http `#ask=` is refused; the entry loses its fragment
-  (keeping the token) and a history step shows the first screen; the same link
+  (keeping the token) and a history step shows the first screen; the entry is
+  replaced rather than added to, so from a page before it, back leaves the pair
+  page and forward returns to it with no fragment and no second check, with
+  either bridge (that case waits for `#connect` rather than `data-routed`, so it
+  also runs, red, on the page from before the entry was replaced); the same link
   twice asks twice and another replaces it; a second link or the way out while
   CHECKING drops the late answer; CONNECT is not swallowed after a late answer
   and asks once if pressed twice; a failure reaches the not-answering screen and

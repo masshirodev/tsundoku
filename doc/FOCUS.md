@@ -252,18 +252,38 @@ a tablet stack is not a column, and a desktop's browser scrolls for itself):
   focused stop's bottom, held inside the section's box (a stop scrolled away
   above the screen starts from the section's top, so the bar above is not below
   it).
-- **A stop pinned over a section's bottom edge is below what ends above it.**
-  `position: fixed` puts it over the edge, so measured from the edge it would
-  be nothing's next: that is `SaveBand` on the series screen, a failed save's
-  PUT BACK and RETRY, drawn on every screen and so while both columns are. ↓
-  reaches it from the last stop of a section whose stops end above it (at
-  960×540, a list of six rows or fewer), once the section's own stops and its
-  scroll are spent; touching counts. A stop the band covers has nothing below
-  it, as under the ordinary rule: a list of seven rows or more ends under it
-  and stays on its last row, and so does `DETAILS`, the panel's last stop.
-  SELECT's bulk bar (`.bulk`) is the same shape and is reached the other way:
-  in SELECT the list is the only column, wears no mark, and the ordinary rule
-  reaches the bar.
+- **A stop pinned over a section's bottom edge is below every stop it
+  covers.** `position: fixed` puts it over the edge, so measured from the edge
+  it would be nothing's next: that is `SaveBand` on the series screen, a failed
+  save's PUT BACK and RETRY, drawn on every screen and so while both columns
+  are. ↓ reaches it from the section's last stop once the section's own stops
+  and its scroll are spent, whether that stop ends above the band (at 960×540
+  a list of six rows or fewer; touching counts) or under it: a list of seven
+  rows, whose last row the band covers in part, a long list whose last row it
+  covers whole, and `SHELVES`, the details column's last stop when the column
+  is long. "Pinned over the edge" is `pinnedBelow`: the stop reaches down to
+  the section's bottom edge and starts below its top. It is measured from the
+  focused stop's bottom, so the one in line with the column comes first, as
+  anything below does; the band's buttons sit right of the details column
+  and are still taken. ↓ only: ↑ never takes it, and a bar over a stop's top
+  half, which ends above the edge, or a rail the section's whole height,
+  which starts at its top, is not below. **↑ from it goes back to the row ↓
+  left** (`outsideRows`, keyed by the band's stop, carried along the band's
+  own cells by ← →), because the geometry cannot find that row: a row the band
+  covers is not above the band. A row that can no longer take focus is refused
+  and the ordinary rule used. **When the band goes from under the pad** (PUT
+  BACK, or a RETRY that stores), the pad goes back on the row ↓ left, with the
+  mark and no further press, rather than falling to the page with none: the
+  layer watches the stop ↓ reached while the pad is on it (and the cells the
+  pad then walks to along the bands), and on its removal, a frame later, takes
+  the row if focus is still on nothing and no sheet is open. That holds for the
+  upper of two bands too: the pad goes to the row, not to the band that stays.
+  A RETRY that fails again keeps its band and its element, and the pad stays on
+  RETRY. `reveal` takes a bar for a top or a bottom one by
+  the half of the scroller's clip it sits in, so the band covering a row whole
+  is never read as a bar over its top. SELECT's bulk bar (`.bulk`) is the same
+  shape and is reached the other way: in SELECT the list is the only column,
+  wears no mark, and the ordinary rule reaches the bar.
 - **← and → cross**, to the nearest thing the other side, by the ordinary rule.
 - **Coming back lands on the row left.** Leaving a section by ← or → notes
   the row left, for that section only (`sectionRows`). A later crossing into it
@@ -380,7 +400,7 @@ inside a reader whose chrome is up is a plain scope, the way it is on a tablet
 (the reader's READING, the text reader's).
 
 **Opened from a computer's keyboard, such a sheet still takes focus.** It is
-not a scope (the screen reads its own keys, Tab is not trapped), but when the
+not a scope (the screen reads its own keys; only Tab is held, below), but when the
 last input was a key and the device is not a TV, `focusScope` hands it focus
 one frame after it opens, and back to what opened it as it leaves, if focus
 was lost in the sheet or on the page (`handOff` in `layer.ts`). Without it the
@@ -398,6 +418,13 @@ were. Where the focus goes follows the sheet, as a scope's start does:
   reader's READING opens on the mode or layout in use, the text reader's
   CONTENTS on the chapter being read, the player's PLAYBACK on its first
   quality and KEYS on its first row, rather than each one's ✕.
+- **And it is shown**, as a scope's start is (`take`, then `reveal`). The
+  text reader's CONTENTS scrolls itself, as it mounts, to the series' current
+  chapter (the unread one opened last), and the chapter in the reader is
+  another one whenever an earlier one is reopened: focus landed on that row
+  out of the list's view. The list's own scroll also moves the reader's root
+  under the sheet while it rises; that settles back by itself, and the
+  reader's page ends where it was.
 
 **Enter on a reader's control is the control's.** The readers read Enter
 themselves (a TV's OK brings the chrome), and on a computer the layer does
@@ -506,8 +533,13 @@ of them in `keys.ts`, and `tests/tv-keys.e2e.ts` walks them.
 
   1. **A screen's own step first.** A screen that has something to close but is
      not a focus scope (the player's bar and panel, the reader's chrome and
-     its page menu, a history row's REMOVE) says so with `registerBack(step)`,
-     the innermost first. The step returns true when it took the key.
+     its page menu, a history row's REMOVE, the series screen's SELECT) says
+     so with `registerBack(step)`, the innermost first. The step returns true
+     when it took the key. Steps run before an open sheet is closed, so a step
+     for a state a sheet can open over (SELECT) returns false while a dialog
+     is shown, or BACK on the sheet would end the state beneath it. A step
+     whose state took the stop the pad was on puts the pad back with
+     `placeFocus(el)` (focus, then `reveal`, as an arrow would).
   2. **An open sheet.** A scope closes itself on Escape, so the layer sends it
      one (`sendEscape`, and a guard keeps it from coming back round).
   3. **A dialog that is not a scope** (a lightbox, the new-shelf sheet) gets
@@ -572,16 +604,31 @@ Before a screen is left, `saveFocus` stores the focused thing's
 `data-focus-id` under the URL the screen belongs to: the URL it was _left_
 from, which on a popstate is not `location` any more. Coming back (`popstate`,
 the system's back or a `use:backLink` ←) puts focus back on it. It waits for the
-element (the library's grid arrives a page at a time) and holds it briefly while
-that page can redraw the tiles; the reader's first key, tap, wheel or finger
+element (the library's grid arrives a page at a time, and a catalog's way back
+may ask a slow source again) for up to 60 s, the engine's own limit on a list,
+and once it is there holds it for 180 frames while the page can redraw the
+tiles; the reader's first key, tap, wheel or finger
 scroll ends it (each held frame scrolls the tile into view, so a wheel left
 running would be pulled back).
+
+**One restore at a time.** Leaving the screen (`saveFocus`, run on every
+navigation) or a newer trip back (another `restoreFocus`) ends the one still
+running. The TV's BACK arrives as `tsundokuBack()` and the browser's own back
+as a popstate, neither of them a key the restore listens for, so without this a
+restore still waiting for its tile (a list whose answer has moved on, a slow
+source) outlived them for up to its minute and took focus on the next screen
+wherever the same id stood there: the catalog's `result-<id>` is the same on
+POPULAR, LATEST and a search, and it fought that screen's own restore frame by
+frame.
 
 **Only after a keyboard.** Focus is saved only when the last input before
 leaving was a key (a remote, a desktop keyboard). A tablet's tap also focuses
 the tile it pressed, and putting that back on a swipe back would scroll the page
 against [`NAVIGATION.md`](NAVIGATION.md)'s own restore; leaving by touch forgets
-any older id for that URL instead.
+any older id for that URL instead. Leaving by a key from something with no
+`data-focus-id` (a link with none, a hidden copy, the body) forgets it too:
+the back would otherwise put focus on what an earlier visit left from, not on
+what the reader left from now (the catalog's tile, after its FILTER panel).
 
 The ids the app sets:
 
@@ -589,7 +636,7 @@ The ids the app sets:
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Library | `series-<id>` (the tile), `work-<id>` (a Work's tile), `continue-<id>` and `cont-<id>` (the resume cell and its link), `shelf-<key>`, `kind-<kind>` and `kind-shelf` (the KIND band), `library-more`, `library-server` (the TV app's server cell) |
 | Series  | `series-back`, `series-continue` (the bar's ▶ and the panel's), `entry-<id>`, `book-<id>`                                                                                                                                                         |
-| BROWSE  | `result-<mangaId>` (a catalog tile: back from its preview puts the mark on it again)                                                                                                                                                              |
+| BROWSE  | `result-<mangaId>` (a catalog tile: back from its preview puts the mark on it again), `catalog-popular`, `catalog-latest`, `catalog-filter` (BACK from FILTER's panel)                                                                            |
 | Sheets  | none: the opener is remembered in memory, not by id                                                                                                                                                                                               |
 
 ## Screen by screen
@@ -669,9 +716,14 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   focus in them and give it back on Escape. The end page, reached by
   PageDown alone, is walked by ↓ (the rating, the switch, DELETE, ← SERIES)
   and by Tab.
-- **Not trapped.** Tab is not held inside a sheet of an opted-out screen (it
-  is not a scope): past its last control it goes on to the page behind the
-  scrim.
+- **Tab is held in a sheet of an opted-out screen.** Such a sheet is not a
+  scope, but `handOff` holds Tab inside it while it is open, off a TV: past
+  its last control Tab wraps to its first, and Shift+Tab from the first to
+  the last, so it never reaches the page behind the scrim (the player's
+  PLAYBACK and KEYS, a reader's READING and CONTENTS, the clip's NOTE). It
+  holds for a sheet a pointer opened too, once focus is in it: a tap hands no
+  focus over, but a key user who then walks into the sheet must not fall out
+  of it. A sheet leaving (`inert`) holds nothing.
 
 ## Tests
 
@@ -699,7 +751,13 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   reader's settings cell opening its sheet, and that sheet, opened by a key,
   taking focus on its declared start and giving it back to the cell; and
   the text reader's CONTENTS, opened by a key, landing on the chapter being
-  read (the `start` it gives `focusScope`).
+  read (the `start` it gives `focusScope`), and showing it when the list
+  opens on another chapter (the book's last one opened later), the reader's
+  page unmoved; a sheet that focuses one of its own controls as it appears
+  keeping focus there two frames on (the case fakes it on READING, since no
+  reader's sheet focuses anything but its declared start); and each reader's READING holding
+  Tab, past its last control to its first and Shift+Tab back, opened by a key
+  and, in the image reader, by a pointer.
 - `tests/browse-player-clip.e2e.ts` (the `browse` project) has the hand-off's
   case of a sheet that places its own focus: NOTE pressed by Enter keeps the
   note field focused, nothing is saved before a word is typed, the letters
@@ -718,7 +776,23 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   ends of each column, crossing and the row left, and what ends that memory
   (a row gone, a fold closed, a reload, a new series) and what does not (a
   sheet, ← then ← again); a sheet inside the column keeping its keys; off a
-  TV, the columns are no sections.
+  TV, the columns are no sections. A failed save's band: ↓ reaches it from a
+  list's last row that ends above it, that it covers by 8 px, from a list of
+  six and of seven rows, from a long list's last row wholly under it, and from
+  `SHELVES` under it in the details column, never the list; ↑ from it back on
+  the row left each time, the column unmoved; two bands taken upper first.
+  The band leaving under the pad: PUT BACK, a RETRY that stores (reached by →
+  along the band), PUT BACK on the upper of two bands and PUT BACK reached from
+  `SHELVES` each give the pad back to the row ↓ left, with the mark; a RETRY
+  that fails again keeps the pad on the very cell. SELECT's BACK: taken
+  (`tsundokuBack()` true) with the screen kept and the pad on its row; from
+  the bulk bar, by GoBack and by Escape, the pad on the row last selected with
+  the mark; OK on ✕ the same; with a dialog over SELECT, BACK closes the
+  dialog and SELECT stays.
+- `tests/focus-geometry.spec.ts`'s `stepInSection` cases for the band: a stop
+  it covers in part or whole, one beside it with no overlap across (the
+  nearer cell wins), ↑ never taking it, the section's own stops first, and a
+  bar over a stop's top half or a rail the section's height never below.
 - `tests/tv-keys.e2e.ts`: OK held and MENU on a cover, a chapter row and a
   history row; BACK closing a sheet, climbing the KIND band → CONTINUE, and
   `window.tsundokuBack()` answering false at the top. The scroller chain, on
@@ -733,7 +807,20 @@ Measured by walking every screen with the keyboard alone, at the desktop's
 - `tests/tv-browse-focus.e2e.ts`: the mark on BROWSE's tiles: POPULAR,
   LATEST, a search, back from a preview and under FILTER's scrim, each
   reading the cover's computed ring and hitting all four sides and corners
-  of it.
+  of it. BACK from FILTER's panel after a preview's way back: FILTER
+  takes the pad, and the earlier tile never does, sampled for 20 frames. A way
+  back to a tile on POPULAR's second page (`?pages=2`) holds it, and is red
+  without the layout's `restoreFocus`; a way back whose list answers after
+  4.5 s, on a restarted server that kept nothing, still holds the tile (red
+  with the old 3 s wait); an in-library tile's series ← lands back on it;
+  and one restore at a time: back onto LATEST, whose list moved on so its
+  restore waits for a tile that is gone, then `tsundokuBack()` (no DOM key)
+  onto POPULAR, where the same `result-` tile stands: POPULAR's own
+  `catalog-latest` keeps the pad, and focus never lands on that tile (180
+  times without ending the old restore).
+- `tests/tv-library-top.e2e.ts` also has the forgetting: left by a key from
+  SERIES TO LINK's REVIEW →, which has no id, BACK brings back no CONTINUE
+  card an earlier visit left from, for 30 frames.
 - `tests/tv-library-top.e2e.ts`: the pinned rows never covering the first
   row's focus ring (`reveal()`'s bar step), and one BACK from deep in the
   grid landing on the first CONTINUE card at the top and staying there, every

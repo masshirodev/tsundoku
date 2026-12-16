@@ -23,20 +23,20 @@ const focused = (page: Page) =>
  * From the screen's start to SORT's cell, the way a remote gets there. The
  * tabs take the width and FILTER is the KIND band's last cell, at the
  * right edge under SORT: down to the band, along it to FILTER, then up.
+ * The walk stops at FILTER by its name, not where the pad stops moving: →
+ * from FILTER goes on to whatever stands right of its edge higher up, and on
+ * the shared seed that is the SERIES TO LINK band's ✕, whose up is MORE.
  */
 async function toSort(page: Page) {
 	await page.keyboard.press('ArrowDown'); // the screen's start, the first CONTINUE card
 	await page.keyboard.press('ArrowDown'); // the shelf tabs
 	await page.keyboard.press('ArrowDown'); // the KIND band
 	await expect.poll(() => focused(page)).toMatch(/^ALL/);
-	// Along the band to the last, FILTER, under the sort.
-	let last = '';
-	for (let i = 0; i < 12; i++) {
+	// Along the band to its last cell, FILTER ("Filter", or "Filter, n on").
+	for (let i = 0; i < 12 && !/^Filter(,|$)/.test(await focused(page)); i++) {
 		await page.keyboard.press('ArrowRight');
-		const now = await focused(page);
-		if (now === last) break;
-		last = now;
 	}
+	await expect.poll(() => focused(page)).toMatch(/^Filter(,|$)/);
 	// Up lands in the SORT block: on SORT, or on ↓ / ↑ beside it, then left.
 	// The tabs run under SORT once the flow files beside this one have made
 	// shelves enough on the shared database, so up may stop on them first.
@@ -509,6 +509,38 @@ test('a CONTINUE card has two stops: ← from ▶ reaches the band, OK opens it,
 	await expect(page.locator('.cont > .row').first().locator('a.band')).toBeFocused();
 	await page.keyboard.press('ArrowRight');
 	await expect.poll(() => focused(page)).toMatch(/^Resume /);
+});
+
+test('left by a key from something with no focus id, BACK does not bring back a card an earlier visit left from', async ({
+	page
+}) => {
+	await page.goto('/');
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('ArrowLeft');
+	const band = page.locator('.cont > .row').first().locator('a.band');
+	await expect(band).toBeFocused();
+	// The card, its series and BACK: the library's URL now remembers the card.
+	await page.keyboard.press('Enter');
+	await page.waitForURL((u) => u.pathname.startsWith('/series/'));
+	await page.goBack();
+	await page.waitForURL((u) => u.pathname === '/');
+	await expect(band).toBeFocused();
+	// Then left by OK on SERIES TO LINK's REVIEW →, which has no id to remember.
+	const review = page.getByRole('link', { name: 'Review the series to link' });
+	await review.focus();
+	await page.keyboard.press('Enter');
+	await page.waitForURL((u) => u.pathname === '/links');
+	await page.goBack();
+	await page.waitForURL((u) => u.pathname === '/');
+	await expect(page.locator('.cont > .row').first()).toBeVisible();
+	// Every frame for a while: the restore would take the card within its first frames.
+	for (let i = 0; i < 30; i++) {
+		expect(
+			await page.evaluate(() => !!document.activeElement?.closest('.cont')),
+			`no CONTINUE card took the pad, frame ${i}`
+		).toBe(false);
+		await page.evaluate(() => new Promise(requestAnimationFrame));
+	}
 });
 
 test('▶❚❚ on the band resumes, as it does on ▶', async ({ page }) => {

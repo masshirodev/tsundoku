@@ -189,8 +189,9 @@ media queries and the first paint stay in CSS. Readers write
 - `NewShelfSheet.svelte`, the library's one sheet that is not a `Sheet`.
 
 The stack is not a stop the focus layer moves: `src/lib/focus/geometry.ts`
-keeps treating it as pinned over the bottom edge, and nothing there reads the
-variable. The lift is a jump, not a slide: the sheet's `bottom` follows the
+keeps treating it as pinned over the bottom edge (on a TV's two columns ↓
+reaches its buttons from a row it covers, and ↑ goes back to that row:
+doc/FOCUS.md, "Sections"), and nothing there reads the variable. The lift is a jump, not a slide: the sheet's `bottom` follows the
 variable at once, with no transition of its own (doc/MOTION.md has no token
 for it). `tests/library-flow.e2e.ts` ("a failed save’s band pushes sheets and
 the bulk bar up") presses HIDE on the long-press sheet and on the bulk bar with

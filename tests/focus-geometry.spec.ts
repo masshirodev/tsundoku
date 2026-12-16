@@ -308,8 +308,58 @@ describe('stepInSection', () => {
 			});
 		});
 
-		it('is not taken by a stop it covers part of, as the ordinary rule would not', () => {
+		it('is taken by a stop it covers the bottom of, which the edge alone would leave stranded', () => {
 			expect(stepInSection(row(440), 'down', 'panel', stops([band, null]), null, column)).toEqual({
+				kind: 'move',
+				value: 'c0'
+			});
+		});
+
+		it('is taken by a stop wholly under it: a long list at its real end', () => {
+			// The 60-row list at 960×540: its last row at y 483 to 539, PUT BACK from 459.
+			expect(stepInSection(row(470), 'down', 'panel', stops([band, null]), null, column)).toEqual({
+				kind: 'move',
+				value: 'c0'
+			});
+		});
+
+		it('is taken from a stop beside it, ranked as anything below is', () => {
+			// The details column's SHELVES (x 49 to 165) under the band's surface, with
+			// PUT BACK at x 583 to 824: no overlap across, and the nearer of two cells wins.
+			const cells = stops([rect(400, 460, 500, 540), null], [rect(300, 460, 400, 540), null]);
+			expect(stepInSection(row(440), 'down', 'panel', cells, null, column)).toEqual({
+				kind: 'move',
+				value: 'c1'
+			});
+		});
+
+		it('is never taken by ↑ from a stop it covers', () => {
+			expect(stepInSection(row(440), 'up', 'panel', stops([band, null]), null, column)).toEqual({
+				kind: 'stay'
+			});
+			expect(stepInSection(row(470), 'up', 'panel', stops([band, null]), null, column)).toEqual({
+				kind: 'stay'
+			});
+		});
+
+		it('waits for the section’s own stops, covered or not', () => {
+			const c = stops([band, null], [row(480), 'panel']);
+			expect(stepInSection(row(420), 'down', 'panel', c, null, column)).toEqual({
+				kind: 'move',
+				value: 'c1'
+			});
+		});
+
+		it('is not below a stop when it ends above the section’s edge: a bar over the stop’s top half', () => {
+			const over = stops([rect(0, 420, 100, 470), null]);
+			expect(stepInSection(row(440), 'down', 'panel', over, null, column)).toEqual({
+				kind: 'stay'
+			});
+		});
+
+		it('is not below a stop when it runs the section’s whole height: a rail beside it', () => {
+			const rail = stops([rect(100, 84, 140, 540), null]);
+			expect(stepInSection(row(440), 'down', 'panel', rail, null, column)).toEqual({
 				kind: 'stay'
 			});
 		});
