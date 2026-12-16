@@ -224,8 +224,14 @@ why both suites clean up after themselves:
 
 - **Unit specs**: `tests/vitest.global-setup.ts` makes one
   `tsundoku-specs-*` folder for the run, gives every data folder a default
-  inside it, and removes it at teardown, which runs even when a spec process is
-  killed. A spec that makes its own temp folder removes it.
+  inside it, points `TMPDIR` at its `tmp/`, and removes it at teardown, which
+  runs even when a spec process is killed. So every `mkdtemp` under the system
+  temp lands inside the run's folder, and a spec that forgets to remove its own
+  folder leaves nothing behind (about a hundred specs make one, and 320 such
+  folders were once found left in `/tmp`). A spec should still remove what it
+  makes, to keep a long run small. `tests/temp-leftovers.spec.ts` holds both
+  halves: `tmpdir()` is inside the run's folder, and the teardown leaves
+  nothing beside a folder a spec forgot.
 - **E2E runs**: one folder per run, below.
 
 **One folder per run.** `tests/helpers/run-dir.ts`, imported first by the
