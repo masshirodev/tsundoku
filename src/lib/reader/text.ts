@@ -334,21 +334,30 @@ const pct = (f: number) => `${Math.floor(f * 100)}%`;
 
 /**
  * The top bar's meta line. Front and back matter are named, not numbered:
- * "NOVEL · COVER · 0% OF BOOK".
+ * "NOVEL · COVER · 0% OF BOOK". In a novel grouped from several EPUBs a
+ * chapter is counted inside its volume, as the series screen counts it
+ * (`volumePlace`): "NOVEL · VOL. 2 · CH. 2 OF 11 · 40% OF BOOK".
  */
 export function textMetaLine(o: {
+	/** The series' chapters, all of them: what makes it a WEB NOVEL. */
 	chapters: number;
-	/** 1-based among the chapters, or null for matter. */
+	/** 1-based among the chapters (the volume's, given [volume]), or null for matter. */
 	chapter: number | null;
 	label: string;
 	bookFraction: number;
 	incognito: boolean;
+	/** A grouped novel's volume, 1-based, and how many chapters it holds. */
+	volume?: { n: number; chapters: number };
 }): string {
+	// The whole series decides it, grouped or not: grouping a long web novel
+	// into volumes does not make it a short one.
 	const kind = o.chapters >= 100 ? 'WEB NOVEL' : 'NOVEL';
+	const of = o.volume ? o.volume.chapters : o.chapters;
+	const vol = o.volume ? `VOL. ${o.volume.n.toLocaleString('en-US')} · ` : '';
 	const where =
 		o.chapter === null
-			? o.label.toUpperCase()
-			: `CH. ${o.chapter.toLocaleString('en-US')} OF ${o.chapters.toLocaleString('en-US')}`;
+			? `${vol}${o.label.toUpperCase()}`
+			: `${vol}CH. ${o.chapter.toLocaleString('en-US')} OF ${of.toLocaleString('en-US')}`;
 	const line = `${kind} · ${where} · ${pct(o.bookFraction)} OF BOOK`;
 	return o.incognito ? `${line} · NOT SAVED` : line;
 }

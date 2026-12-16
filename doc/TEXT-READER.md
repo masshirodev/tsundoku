@@ -105,7 +105,13 @@ made of.
   chapter's end and its END band are kept above the new chapter's start band
   as copies (`.kept`, the whole chapter when it is shorter than the screen),
   so there is room above for the jump the crossing would otherwise clamp to
-  the top. A next volume keeps nothing: it is crossed as an empty room
+  the top. A short chapter needs nothing more. Scrolled into, its start
+  passed the middle with at least the rest of the screen below it, which is
+  what the kept part copies; opened at, everything above the next chapter's
+  start was that chapter and its bands, copied whole. Either way the next
+  chapter does not move as it is crossed into (measured with a one-line
+  chapter at 1280 px: 580 px kept, the next chapter's first line 10 px up,
+  by the scroll alone). A next volume keeps nothing: it is crossed as an empty room
   under OPENING, nothing on screen runs on into it, and it opens at its own
   top. The kept part is not the chapter: it carries no `data-b` and is
   `inert`, so it isn't a position, a lookup or a press; the progress, `?at=`
@@ -593,7 +599,17 @@ reload, SCROLL untouched, vertical Japanese's row),
 
 - **Top (64px):** ←, the series, and a meta line ("WEB NOVEL · CH. 812 OF
   1,429 · 57% OF BOOK"; "NOVEL" below 100 chapters; matter is named, not
-  numbered), the rating bars and FAV, which turns accent when on. On a phone
+  numbered). **In a grouped novel the chapter is counted inside its volume**,
+  as the series screen counts it ([`SERIES.md`](SERIES.md), "CONTINUE names
+  the volume"): `NOVEL · VOL. 2 · CH. 2 OF 11 · 40% OF BOOK`, matter as
+  `VOL. 2 · AFTERWORD`, and the chapter cells below as `← VOL. 2 · CH. 1`.
+  The place comes from `volumePlace` (`src/lib/library/series.ts`), the one
+  count both screens read. The kind is still the whole series': a grouped
+  novel of 120 chapters is a WEB NOVEL even where its volume holds 30, since
+  the word says what the work is, not how long this book of it runs. Tested
+  in `tests/reader-domain.spec.ts` ("the text reader’s meta line") and
+  `tests/text-reader-flow.e2e.ts` ("in a grouped novel the controls count the
+  chapter inside its volume", in the two-volume block). Then the rating bars and FAV, which turns accent when on. On a phone
   the top bar drops the rating bars, which don't fit beside the title at
   360px.
 - **Bottom:** the chapter with "P. 5 OF 13 · 7 MIN LEFT", a scrubber across the
@@ -713,6 +729,12 @@ downloading, and that is the offline DID NOT OPEN.
 - **Scroll doesn't carry back into the previous chapter.** Scrolling up past
   the top (or past the end a crossing kept, which isn't the chapter) stops
   there, and `← CH.` goes back.
+- **Scroll can't reach a very short next chapter.** The column ends with the
+  next chapter, so one shorter than about half a screen never has its start
+  carried past the middle: the scroll stops with it in view below the middle,
+  and no crossing comes (measured with a one-line chapter at 1280 px: its
+  heading stops at 1114 px). CONTENTS opens it. The next volume's
+  empty room (above) is the shape a fix would take for a chapter too.
 - **The budget ignores books' weight after the first marker,** and letting go
   of an entry's marker doesn't delete the EPUB from the device cache.
 - **Pasted web-novel chapters** are not read here ([`ARCHITECTURE.md`](ARCHITECTURE.md),

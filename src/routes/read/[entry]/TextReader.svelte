@@ -3,6 +3,7 @@
 	import { SERVER_OUT, nobodyAnswered, notDone } from '$lib/web/words';
 	import { END_PAGE_CONTROLS, endSheetOpen, holdWheelForEndSheet } from '$lib/reader/library-row';
 	import { leave } from '$lib/motion';
+	import { volumePlace } from '$lib/library/series';
 	import { readLocal, writeLocal } from '$lib/settings/local';
 	import type { Json } from '$lib/settings/catalog';
 	import { onMount, tick, untrack } from 'svelte';
@@ -52,6 +53,7 @@
 	import {
 		carriedBy,
 		isQuoteKey,
+		answerTimeout,
 		onQueueChange,
 		queueCovering,
 		queueHighlight,
@@ -368,8 +370,16 @@
 	/** SCROLL: what a crossing keeps of the chapter before; never the chapter. */
 	let keptEl = $state<HTMLElement | null>(null);
 
-	const short = (e: (typeof entries)[number] | null | undefined) =>
-		!e ? '' : e.matter ? e.label.toUpperCase() : `CH. ${chapters.indexOf(e) + 1}`;
+	/**
+	 * A chapter's short name, as the series screen gives it: in a grouped novel
+	 * counted inside its volume (`VOL. 2 · CH. 2`), elsewhere through the series.
+	 */
+	const short = (e: (typeof entries)[number] | null | undefined) => {
+		if (!e) return '';
+		const p = volumePlace(series, e);
+		if (e.matter) return (p ? `VOL. ${p.volume} · ` : '') + e.label.toUpperCase();
+		return p?.chapter ? `VOL. ${p.volume} · CH. ${p.chapter}` : `CH. ${chapters.indexOf(e) + 1}`;
+	};
 
 	/** Wrap one- and two-digit numbers so a vertical line sets them upright (tate-chū-yoko). */
 	function tateChuYoko(root: HTMLElement) {
@@ -1351,10 +1361,26 @@
 		const fresh = newer.filter((q) => !have.has(q.id) && !goneHere.has(q.id) && !joining.has(q.id));
 		if (fresh.length === 0) return;
 		const added = anchored(fresh, id);
+		// A press still out over exactly a row's words is that row: its POST's
+		// answer settles the temp into it (`settleQuote`), so the row is not drawn
+		// beside it, where a DELETE of the temp would leave the row's copy drawn.
+		const pressing = new Set(quotes.filter((q) => q.id < 0 && !q.waiting).map(spanOf));
+		const drawn = added.filter((r) => !pressing.has(spanOf(r)));
 		// A waiting quote over exactly a row's words is that row: the endpoint answers
-		// its POST with it (the `same` branch), so the row is what is drawn.
-		const spans = new Set(added.map(spanOf));
-		quotes = [...quotes.filter((q) => !(q.waiting && spans.has(spanOf(q)))), ...added];
+		// its POST with it (the `same` branch), so the row is what is drawn. What
+		// outlives the temp follows it there, as `settleQuote` does for an answer:
+		// an open sheet, and a draft saved on it (`currentOf` reads `settledAs`).
+		const rowAt = new Map(drawn.map((r) => [spanOf(r), r.id]));
+		for (const q of quotes) {
+			const row = q.waiting ? rowAt.get(spanOf(q)) : undefined;
+			if (row === undefined) continue;
+			settledAs.set(q.id, row);
+			if (openId === q.id) {
+				openId = row;
+				openNoteFocus = false;
+			}
+		}
+		quotes = [...quotes.filter((q) => !(q.waiting && rowAt.has(spanOf(q)))), ...drawn];
 		drawMarks();
 	}
 
@@ -1673,6 +1699,15 @@
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never drawn
 	const joinedWaiting = new Map<number, Shown[]>();
 	/**
+	 * A waiting quote a press took in can still be sent by the queue while that
+	 * press is out (it stays on the device until the press is kept somewhere):
+	 * its row, by its key. A press deleted in flight and then refused finds
+	 * nothing on the device to take back, so this row is what it DELETEs.
+	 * Heard only from this tab's own passes: another tab's come with no answer.
+	 */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never drawn
+	const landedWhileJoined = new Map<string, number>();
+	/**
 	 * What the device wrote for a temp just before its DELETE: `takeBackHighlight`
 	 * clears `remembered` for the item's own key, so the in-flight UNDO's only
 	 * copy of what an exact re-press carried is the item the take-back returned.
@@ -1813,6 +1848,11 @@
 			waitingKeysOf(id)
 		);
 		if (!queued) {
+			// Deleted while the device was refusing it: DELETE's in-flight path reads
+			// what it took in from `joinedWaiting` (`carryFor`), takes those back and
+			// offers UNDO with them, so they are left there for it, as the written
+			// branch below leaves them. Restoring here would empty the map first.
+			if (deletedInFlight.has(id)) return;
 			// The browser won't keep it: nothing here may claim that it waits.
 			restoreJoinedWaiting(id, body.entry);
 			settleQuote(id, null, [], body.entry);
@@ -1831,6 +1871,7 @@
 			return;
 		}
 		// The join is the item now: what it covered waits inside it, not beside it.
+		for (const k of waitingKeysOf(id)) landedWhileJoined.delete(k);
 		joinedWaiting.delete(id);
 		quotes = quotes.map((q) => (q.id === id ? { ...q, waiting: key } : q));
 	}
@@ -1897,9 +1938,19 @@
 		// are still on the device (nothing superseded them), so they are
 		// taken back here, as DELETE takes back a waiting quote.
 		if (deletedInFlight.has(id)) {
-			for (const j of waiting) void takeBackHighlight(j.waiting!);
+			for (const j of waiting) {
+				void takeBackHighlight(j.waiting!);
+				// Sent meanwhile: the device holds nothing, the workstation a row.
+				const row = landedWhileJoined.get(j.waiting!);
+				landedWhileJoined.delete(j.waiting!);
+				if (row !== undefined)
+					void fetch(resolve('/api/highlights/[id]', { id: String(row) }), {
+						method: 'DELETE'
+					}).catch(() => undefined);
+			}
 			return;
 		}
+		for (const j of waiting) landedWhileJoined.delete(j.waiting!);
 		void waitingHighlights().then((items) => {
 			const held = new Set(items.map((i) => i.key));
 			for (const j of waiting) {
@@ -1925,11 +1976,15 @@
 
 	/** Band's say-so for a press that didn't take, and marks taken back. */
 	async function sendQuote(id: number, body: QuoteBody): Promise<Sent> {
+		// Past ANSWER_MS a workstation that never answers is no answer: the quote
+		// waits on the device (the catch below) rather than staying KEEPING….
+		const timer = answerTimeout();
 		try {
 			const res = await fetch(QUOTES_URL, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify(body)
+				body: JSON.stringify(body),
+				signal: timer.signal
 			});
 			// Lost with the tab that ran the server: it waits, and is sent again. The
 			// same words twice are the one highlight, if it had been made after all.
@@ -1944,7 +1999,13 @@
 			const j = (await res.json()) as { highlight: KeptQuote; folded: number[] };
 			// Kept by the workstation, which folded what it covers: those leave the
 			// device now (superseded, so a POST of theirs still out DELETEs nothing).
-			for (const key of waitingKeysOf(id)) void supersedeHighlight(key);
+			// Unless the press was deleted on its way: then what it covered is wanted
+			// gone with it, and a POST of theirs still out (which the workstation
+			// may answer after the DELETE, with a row of its own) DELETEs what it made.
+			for (const key of waitingKeysOf(id)) {
+				landedWhileJoined.delete(key);
+				void (deletedInFlight.has(id) ? takeBackHighlight(key) : supersedeHighlight(key));
+			}
 			// Deleted on its way: the row is DELETE's now, and it isn't drawn again.
 			settleQuote(id, deletedInFlight.has(id) ? null : j.highlight, j.folded, body.entry);
 			return { row: j.highlight, unreachable: false };
@@ -1952,6 +2013,8 @@
 			// The device says it's online and the workstation didn't answer.
 			await waitOnDevice(id, body);
 			return { row: null, unreachable: true };
+		} finally {
+			timer.clear();
 		}
 	}
 
@@ -1974,8 +2037,14 @@
 		return onQueueChange(({ sent, refused }) => {
 			const mine = entry?.id;
 			for (const { item, answer } of sent) {
-				if (!isQuoteKey(item.key) || item.entry !== mine) continue;
+				if (!isQuoteKey(item.key)) continue;
 				const made = (answer as { highlight?: KeptQuote; folded?: number[] } | null)?.highlight;
+				if (
+					made &&
+					[...joinedWaiting.values()].some((js) => js.some((j) => j.waiting === item.key))
+				)
+					landedWhileJoined.set(item.key, made.id);
+				if (item.entry !== mine) continue;
 				const showing = quotes.find((q) => q.waiting === item.key);
 				if (showing && made)
 					settleQuote(showing.id, made, (answer as { folded?: number[] }).folded ?? [], item.entry);
@@ -2742,13 +2811,16 @@
 	const inChapter = $derived(
 		layout === 'scroll' ? scrollFraction : pages <= 1 ? 1 : page / (pages - 1)
 	);
+	/** A grouped novel's volume and the chapter's place inside it; null elsewhere. */
+	const place = $derived(entry ? volumePlace(series, entry) : null);
 	const meta = $derived(
 		textMetaLine({
 			chapters: chapters.length,
-			chapter: chapterNo,
+			chapter: place ? place.chapter : chapterNo,
 			label: entry?.label ?? '',
 			bookFraction: bookFraction(entries, index, inChapter),
-			incognito: data.incognito || !saved
+			incognito: data.incognito || !saved,
+			...(place ? { volume: { n: place.volume, chapters: place.of } } : {})
 		})
 	);
 	const left = $derived(chapter ? minutesLeft(charsAfter(chapter, pos), speed) : null);

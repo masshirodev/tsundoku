@@ -18,6 +18,14 @@ async function command(page: Page, text: string) {
 	await page.keyboard.press('Enter');
 }
 
+/**
+ * Drawing and the chapter to read: CONTINUE's, or the nearest before it with
+ * OCR text. The seed gives text to the chapters up to the one in progress, and
+ * offline-flow, which owns Drawing's progress and runs beside this file on the
+ * same server, reads on past it, so CONTINUE can name a chapter with none
+ * (measured: `CH. 42 … NO TEXT YET` with OCR at 41 of 58). Walked back as
+ * offline-flow's `keepOpened` does.
+ */
 async function series(page: Page) {
 	await page.goto('/?sort=title');
 	await page.locator('.grid .tile', { hasText: TITLE }).click();
@@ -28,7 +36,15 @@ async function series(page: Page) {
 		.getByRole('link', { name: /▶ CONTINUE/ })
 		.first()
 		.getAttribute('href');
-	return { id, entry: Number(href!.match(/\/read\/(\d+)/)![1]) };
+	const blocks = async (entry: number) => {
+		const r = await page.request.get(`/api/entries/${entry}/text`);
+		if (!r.ok()) return 0;
+		return ((await r.json()) as { pages: (unknown[] | null)[] }).pages[0]?.length ?? 0;
+	};
+	let entry = Number(href!.match(/\/read\/(\d+)/)![1]);
+	for (let i = 0; i < 10 && !(await blocks(entry)); i++) entry--;
+	expect(await blocks(entry)).toBeGreaterThan(0);
+	return { id, entry };
 }
 
 /** Where the page is drawn: the box letterboxes it whenever the shapes differ. */
@@ -207,4 +223,48 @@ test('a word looked up waits in /words until approved; unset Kumiko keeps it', a
 	await page.goto(`/series/${id}`);
 	await expect(page.locator('.row', { hasText: 'WORDS' })).toContainText('TO REVIEW');
 	await expect(page.locator('.row', { hasText: 'OCR' }).first()).toContainText('OF 58 CHAPTERS');
+});
+
+/**
+ * A lookup is logged once, whatever the server does while its panel is open:
+ * going out and coming back asks for the meanings again, never logs again.
+ * Not incognito (incognito logs nothing), so the case answers the log and the
+ * reading place itself and the seed keeps neither.
+ */
+test('a lookup open while the server goes out and comes back is logged once', async ({
+	page,
+	context
+}) => {
+	let posted = 0;
+	await page.route('**/api/lookups', (r) => {
+		if (r.request().method() !== 'POST') return r.continue();
+		posted++;
+		return r.fulfill({ json: { nth: 1, session: 1 } });
+	});
+	await page.route('**/api/reading*', (r) => r.fulfill({ json: { saved: false } }));
+	const { entry } = await series(page);
+	await page.goto(`/read/${entry}?p=1`);
+	await readerReady(page);
+	await expect(page.locator('img[alt="Page 1"]')).toBeVisible();
+
+	await tapBlock(page, FIRST);
+	await expect(panel(page).locator('.words button').first()).toBeVisible({ timeout: 15000 });
+	await expect.poll(() => posted).toBe(1);
+
+	const queued = () =>
+		page.evaluate(
+			() => (JSON.parse(localStorage.getItem('tsundoku.lookups') ?? '[]') as unknown[]).length
+		);
+	const offline = panel(page).getByText('○ NO MEANINGS OFFLINE');
+	await context.setOffline(true);
+	await expect(offline).toBeVisible();
+	// Out, the panel queues what it logs, in the same pass that draws the line.
+	expect(posted + (await queued())).toBe(1);
+	await context.setOffline(false);
+	await expect(offline).toHaveCount(0);
+	// Coming back flushes anything queued, so a second log would show as a
+	// POST or as a body still waiting: the two together stay at one. The
+	// second earlier logged within this second (3 at the end, unsplit).
+	await page.waitForTimeout(1000);
+	expect(posted + (await queued())).toBe(1);
 });

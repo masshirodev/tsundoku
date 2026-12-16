@@ -270,6 +270,17 @@
 	let highlightsNow = $state<number | null>(null);
 	const highlights = $derived(highlightsNow ?? deleteAsk.highlights);
 	let highlightsAsk = 0;
+	// A count belongs to the series it was asked for. Under a strip, and at a
+	// novel's last volume, this page stays mounted while a link inside the app
+	// opens another series: its count is let go, and an ask still out for the
+	// last series is outdated, so its late answer is not taken. Keyed on
+	// `seriesHref` (`/series/<id>` in both readers): one per series, where
+	// `deleteAsk` is a new object at every load of the same series.
+	$effect.pre(() => {
+		void seriesHref;
+		highlightsNow = null;
+		highlightsAsk++;
+	});
 
 	/**
 	 * Counts the highlights the delete would leave, as the sheet opens. The

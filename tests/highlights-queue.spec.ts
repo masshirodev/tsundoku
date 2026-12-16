@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+	ANSWER_MS,
+	answerTimeout,
 	arrival,
 	carriedBy,
 	dismissRefused,
@@ -155,6 +157,53 @@ describe('the queue', () => {
 		// Nothing left to send: a second connection asks nothing.
 		await flushHighlights();
 		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
+	it('the other tabs hear what a pass sent, by key and entry, a page with its answer and a quote with none, and are heard', async () => {
+		// Another tab of the app, as the browser joins them: by the channel's name.
+		const other = new BroadcastChannel('tsundoku.highlights-queue');
+		const heard: unknown[] = [];
+		other.onmessage = (e) => heard.push(e.data);
+		const here: unknown[] = [];
+		const off = onQueueChange((c) => here.push(c));
+		const quote = quoteKey(9, 0, 0, 0, 5);
+		try {
+			await queueHighlight(page(1), 10);
+			await queueHighlight(
+				{ key: quote, url: '/api/highlights/quotes', body: {}, entry: 9, label: '¶ 1' },
+				20
+			);
+			fetchMock.mockImplementation(async (url: string) =>
+				url.includes('/quotes')
+					? answer(201, { highlight: { id: 2 }, folded: [5] })
+					: answer(201, { highlight: { id: 1, page: 1 } })
+			);
+			await flushHighlights();
+			// One message for each item sent.
+			await vi.waitFor(() => expect(heard).toHaveLength(2));
+			// A page's answer is the kept row, the same in every tab; a quote's
+			// `folded` names marks only this tab drew, so it goes with none.
+			expect(heard).toEqual(
+				expect.arrayContaining([
+					{
+						sent: [{ item: { key: '7:1:', entry: 7 }, answer: { highlight: { id: 1, page: 1 } } }],
+						refused: []
+					},
+					{ sent: [{ item: { key: quote, entry: 9 }, answer: null }], refused: [] }
+				])
+			);
+			// And the other way: a pass in that tab is told to this one's readers.
+			here.length = 0;
+			other.postMessage({ sent: [{ item: { key: '7:2:', entry: 7 }, answer: null }], refused: [] });
+			await vi.waitFor(() => expect(here).toHaveLength(1));
+			expect(here[0]).toEqual({
+				sent: [{ item: { key: '7:2:', entry: 7 }, answer: null }],
+				refused: []
+			});
+		} finally {
+			off();
+			other.close();
+		}
 	});
 
 	it('a connection that fails stops the rest and keeps them all', async () => {
@@ -359,6 +408,59 @@ describe('keeping on trying while anything waits', () => {
 		release(answer(201));
 		await pass;
 		expect(fetchMock.mock.calls.map((c) => JSON.parse(c[1].body).page)).toEqual([1, 2]);
+	});
+
+	/** A workstation that took the connection and never answers: only the signal ends it. */
+	const silent = () =>
+		fetchMock.mockImplementation(
+			(_url: string, init: RequestInit) =>
+				new Promise((_ok, no) =>
+					init.signal?.addEventListener('abort', () =>
+						no(new DOMException('aborted', 'AbortError'))
+					)
+				)
+		);
+
+	it('a POST with no answer gives up at ANSWER_MS: the item stays, and a later pass sends it once', async () => {
+		await queueHighlight(page(1), 10);
+		silent();
+		const sent: string[] = [];
+		const off = onQueueChange((c) => sent.push(...c.sent.map((x) => x.item.key)));
+		const pass = flushHighlights();
+		await vi.advanceTimersByTimeAsync(ANSWER_MS - 1);
+		// Still asking: one POST, out, and the item where it was.
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(store.items.size).toBe(1);
+		await vi.advanceTimersByTimeAsync(1);
+		// Given up, and asked again: the press's own retry came due meanwhile,
+		// so a second pass starts at once and meets the same silence.
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(store.items.size).toBe(1);
+		expect(sent).toEqual([]);
+
+		// The workstation answers again: the pass out gives up in its turn, and
+		// the next one sends the item, once.
+		fetchMock.mockImplementation(async () => answer(201));
+		await vi.advanceTimersByTimeAsync(ANSWER_MS + RETRY_MS);
+		await pass;
+		off();
+		expect(sent).toEqual(['7:1:']);
+		expect(store.items.size).toBe(0);
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+		// Nothing left behind: no answer's timer, no retry.
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it('an answer in time stands its timeout down', async () => {
+		const t = answerTimeout(1_000);
+		expect(vi.getTimerCount()).toBe(1);
+		t.clear();
+		expect(vi.getTimerCount()).toBe(0);
+		await vi.advanceTimersByTimeAsync(2_000);
+		expect(t.signal.aborted).toBe(false);
+		const late = answerTimeout(1_000);
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(late.signal.aborted).toBe(true);
 	});
 
 	it('with nothing waiting it asks nothing and leaves no timer', async () => {

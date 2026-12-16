@@ -26,7 +26,12 @@ That line is counted again each time the sheet opens (the reader's own
 `?/deleteAsk` action): the sheet draws at once with the last count known and
 takes the new one when it lands, so a highlight made or deleted while reading
 is in it, and a count that cannot be asked (offline, a refusal) stays as it
-was, when DELETE cannot be sent either. A series and its downloads are one
+was, when DELETE cannot be sent either. "The last count known" is this
+series' own: the strip's and the novel's end pages stay mounted when a link
+inside the app opens another series, and they let the last series' count go
+then (and take no late answer to its ask), so the next series' sheet starts
+from its own load's count. The paged end page is mounted only while it is
+shown, so it starts from its own load anyway. A series and its downloads are one
 thing here, so taking one out of the library is deleting it, and the page
 offers no HIDE. It lands on the library, the way
 that page's own LIBRARY cell does: back over the reader and the series when the

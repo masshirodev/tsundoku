@@ -101,6 +101,28 @@ export const SOURCE_TRIES = 3;
 export const SOURCE_WAIT_MS = 5 * 60_000;
 /** How often a waiting item is tried: a workstation waking fires no event. */
 export const RETRY_MS = 15_000;
+/**
+ * How long a highlight's POST (the reader's press, the queue's send) waits for
+ * its answer. A workstation that stopped mid-answer (asleep, a tunnel that
+ * dropped the connection without closing it) otherwise holds the press at
+ * KEEPING… and the queue's one sender for good. Given up, the press waits on
+ * the device and the queue tries again at its next pass; a POST that landed
+ * after all is the same one highlight when sent again (the one-per-page and
+ * one-per-passage rules: src/lib/server/highlights/pages.ts, "One highlight
+ * per page").
+ */
+export const ANSWER_MS = 20_000;
+
+/**
+ * A signal that gives up after [ms], and `clear` to stand it down once the
+ * answer (its body included) is read. Not `AbortSignal.timeout`: the Android
+ * app's oldest WebView (minSdk 23) can predate it.
+ */
+export function answerTimeout(ms = ANSWER_MS): { signal: AbortSignal; clear: () => void } {
+	const c = new AbortController();
+	const t = setTimeout(() => c.abort(), ms);
+	return { signal: c.signal, clear: () => clearTimeout(t) };
+}
 
 /**
  * What an answer means for the item and the ones behind it.
@@ -208,19 +230,69 @@ export function supersededKeys(): string[] {
 	return [...superseded.keys()];
 }
 
+/** What a change names of an item: all another tab hears (`toOtherTabs`). */
+export type QueueItemRef = Pick<QueuedHighlight, 'key' | 'entry'>;
 export type QueueChange = {
-	sent: { item: QueuedHighlight; answer: unknown }[];
+	/**
+	 * The workstation's answer. Another tab's send carries it for a page (its
+	 * `{ highlight }` is the same for every tab) and null for a quote (`told`).
+	 */
+	sent: { item: QueueItemRef; answer: unknown }[];
 	/** Refused by this pass: told once, where what was refused before was told on opening. */
-	refused: QueuedHighlight[];
+	refused: QueueItemRef[];
 };
 const listeners = new Set<(c: QueueChange) => void>();
-/** Told after anything changes; [sent] are the ones the workstation just took. */
+/**
+ * Told after anything changes; [sent] are the ones the workstation just took.
+ * A pass in another tab of this app is told too, where the browser can say
+ * so (`toOtherTabs`).
+ */
 export function onQueueChange(fn: (c: QueueChange) => void): () => void {
+	otherTabs();
 	listeners.add(fn);
 	return () => listeners.delete(fn);
 }
-const changed = (sent: QueueChange['sent'] = [], refused: QueuedHighlight[] = []) =>
+const changed = (sent: QueueChange['sent'] = [], refused: QueueItemRef[] = []) =>
 	listeners.forEach((fn) => fn({ sent, refused }));
+
+/**
+ * The other tabs of this app on this device. One tab's pass sends for all of
+ * them (one sender, by the lock), and the queue is the device's, so a tab
+ * whose press another tab sent would otherwise say KEEPING… until reloaded.
+ * Null where the browser has no BroadcastChannel; those tabs re-read what
+ * waits at each of their own passes instead (`flushHighlights`).
+ */
+let channel: BroadcastChannel | null | undefined;
+function otherTabs(): BroadcastChannel | null {
+	if (channel !== undefined) return channel;
+	channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(DB);
+	channel?.addEventListener('message', (e: MessageEvent<QueueChange>) =>
+		changed(e.data.sent, e.data.refused)
+	);
+	return channel;
+}
+
+/**
+ * A pass's sent and refused, here and in the other tabs. Each item goes as
+ * its key and entry. A sent page goes with its answer: `{ highlight }` is the
+ * kept row, the same for every tab, so the tab that pressed it draws it kept
+ * (✓ and its tick) though another tab sent it. A sent quote goes with none:
+ * its answer's `folded` names marks only the sending tab drew, so the other
+ * tabs have nothing of it to draw from, and a re-read of the device ends their
+ * KEEPING….
+ */
+function told(sent: QueueChange['sent'], refused: QueuedHighlight[] = []) {
+	changed(sent, refused);
+	// A pass's closing word with nothing in it is for this tab's own readers.
+	if (!sent.length && !refused.length) return;
+	otherTabs()?.postMessage({
+		sent: sent.map(({ item, answer }) => ({
+			item: { key: item.key, entry: item.entry },
+			answer: isQuoteKey(item.key) ? null : answer
+		})),
+		refused: refused.map((i) => ({ key: i.key, entry: i.entry }))
+	} satisfies QueueChange);
+}
 
 let retry: ReturnType<typeof setTimeout> | undefined;
 let listening = false;
@@ -492,8 +564,12 @@ async function landed(item: QueuedHighlight, answer: unknown): Promise<unknown> 
 			// had this row folded into the covering one, whose id it kept.
 			const covered = superseded.get(item.key) === item.at;
 			superseded.delete(item.key);
-			if (!covered && id && a?.made)
-				await fetch(rowUrl(item, id), { method: 'DELETE' }).catch(() => undefined);
+			if (!covered && id && a?.made) {
+				const t = answerTimeout();
+				await fetch(rowUrl(item, id), { method: 'DELETE', signal: t.signal })
+					.catch(() => undefined)
+					.finally(t.clear);
+			}
 			return NOT_DONE;
 		}
 		// The item is here: whatever a record said of this key is an older item's.
@@ -501,14 +577,18 @@ async function landed(item: QueuedHighlight, answer: unknown): Promise<unknown> 
 		if (!id || !row) return answer;
 		const patch = unsaid(posted, latest, row);
 		if (Object.keys(patch).length === 0) break;
+		const t = answerTimeout();
 		const ok = await fetch(rowUrl(item, id), {
 			method: 'PATCH',
 			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify(patch)
-		}).then(
-			(r) => r.ok,
-			() => false
-		);
+			body: JSON.stringify(patch),
+			signal: t.signal
+		})
+			.then(
+				(r) => r.ok,
+				() => false
+			)
+			.finally(t.clear);
 		if (!ok) return NOT_DONE;
 		posted = latest;
 		row = { ...row, ...patch };
@@ -535,17 +615,25 @@ async function sendAll(here: boolean): Promise<void> {
 		if (!item || item.refused) continue;
 		let status: number | null;
 		let answer: unknown = null;
+		// No answer in time is no answer: the item stays for the next pass.
+		const t = answerTimeout();
 		try {
 			const res = await fetch(item.url, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify(item.body)
+				body: JSON.stringify(item.body),
+				signal: t.signal
 			});
 			// A redirect to the sign-in page answers 200 with a page, not a highlight.
 			status = res.redirected ? null : res.status;
 			if (res.ok && !res.redirected) answer = await res.json().catch(() => null);
+			// A body cut off by the timeout: the POST may have landed, and the
+			// resend is the same highlight, so it is no answer rather than a kept one.
+			if (t.signal.aborted) status = null;
 		} catch {
 			status = null;
+		} finally {
+			t.clear();
 		}
 		const a = arrival(status, item.tries);
 		if (a.do === 'stop') {
@@ -557,13 +645,13 @@ async function sendAll(here: boolean): Promise<void> {
 		}
 		moved = true;
 		if (a.do === 'sent') {
-			const told = await landed(item, answer);
-			if (told === NOT_DONE) continue;
+			const settled = await landed(item, answer);
+			if (settled === NOT_DONE) continue;
 			await store.remove(item.key).catch(() => undefined);
 			remembered.delete(item.key);
 			// At once and not at the pass's end: the reader's copy stops being `waiting`
 			// the moment its row in the store does, so a late note finds the real row.
-			changed([{ item, answer: told }]);
+			told([{ item, answer: settled }]);
 			continue;
 		}
 		// DON'T SEND during the POST: writing the answer down would bring it back.
@@ -589,19 +677,19 @@ async function sendAll(here: boolean): Promise<void> {
 				await queueHighlight(c).catch(() => false);
 			}
 			// Nothing to resend, and a quote's body is the book's words: gone with the refusal.
-			const told: QueuedHighlight = {
+			const marked: QueuedHighlight = {
 				...latest,
 				body: {},
 				covers: undefined,
 				revised: undefined,
 				refused: a.why
 			};
-			await store.put(told).catch(() => undefined);
+			await store.put(marked).catch(() => undefined);
 			remembered.delete(item.key);
-			refused.push(told);
+			refused.push(marked);
 		}
 	}
-	if (moved) changed([], refused);
+	if (moved) told([], refused);
 }
 
 type Locks = {
@@ -652,6 +740,10 @@ export async function flushHighlights(): Promise<void> {
 		await pass();
 	} while (again);
 	sending = false;
+	// No word from the other tabs here: what one of them sent is found by
+	// re-reading the device, at this tab's own pass (its timer runs while its
+	// press waits).
+	if (!otherTabs()) changed();
 	const pressed = presses;
 	if ((await waitingHighlights()).length) keepTrying();
 	else if (pressed === presses) stopTrying();

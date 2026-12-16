@@ -54,6 +54,7 @@
 		isQuoteKey,
 		onQueueChange,
 		queueHighlight,
+		answerTimeout,
 		refusedDetail,
 		refusedHighlights,
 		takeBackHighlight,
@@ -1822,7 +1823,10 @@
 	// together, and the cell says ✓ HIGHLIGHTED only once its answer arrives:
 	// until then KEEPING…, dashed, and a failure leaves nothing kept. The same
 	// page asked for twice is one ask here, and one highlight there.
-	/** Pages kept by this reader since it loaded, by entry: the strip reads into the next chapter. */
+	/**
+	 * Kept lists this reader has written since it loaded, by entry (the strip
+	 * reads into the next chapter); written only through `changeKept`.
+	 */
 	let keptLocal = $state<Record<number, KeptPage[]>>({});
 	/** Its file is here, so its pages need no source; a folded book's edition is not in the list, and is. */
 	const onDisk = (entry: number) =>
@@ -1883,9 +1887,22 @@
 	/** Pages with a gutter rule: every page a kept highlight covers. */
 	const ruled = $derived(new Set(ticks));
 
-	function setKept(entry: number, list: KeptPage[]) {
-		keptLocal = { ...keptLocal, [entry]: list };
+	/**
+	 * Changes the kept list of a chapter this reader holds: the one it shows, or
+	 * one it has written since it loaded. One reader serves every chapter it
+	 * moves to, and what is written here wins over that chapter's next load, so
+	 * a change to a chapter it never drew (an answer that lands after the reader
+	 * moved on, a page another tab sent) would stand as that chapter's whole
+	 * list and hide its other highlights. Such a chapter is left alone: its own
+	 * load brings the workstation's list, the change included.
+	 */
+	function changeKept(entry: number, change: (list: KeptPage[]) => KeptPage[]) {
+		if (!(entry in keptLocal) && entry !== data.entry.id) return;
+		keptLocal = { ...keptLocal, [entry]: change(keptOf(entry)) };
 	}
+	/** A row the workstation made, an answer to a press here or heard from another tab. */
+	const addKept = (entry: number, row: KeptPage) =>
+		changeKept(entry, (list) => (list.some((k) => k.id === row.id) ? list : [...list, row]));
 	function openKept(entry: number, k: KeptPage) {
 		const e = data.series.entries.find((x) => x.id === entry);
 		hlOpen = { entry, kept: k, entryName: e?.label ?? data.entry.name };
@@ -1927,21 +1944,26 @@
 		keeping = [...keeping, key];
 		hlBand = null;
 		let answer: Response | null;
+		// A workstation that never answers must not hold KEEPING… for good: past
+		// ANSWER_MS it is no answer, and the press waits on the device below.
+		const timer = answerTimeout();
+		let made: KeptPage | null = null;
 		try {
 			answer = await fetch(resolve('/api/highlights/pages'), {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ entry, page, pageEnd, rtl: mode === 'rtl' })
+				body: JSON.stringify({ entry, page, pageEnd, rtl: mode === 'rtl' }),
+				signal: timer.signal
 			});
+			if (answer.ok) made = ((await answer.json()) as { highlight: KeptPage }).highlight;
 		} catch {
 			answer = null;
 		} finally {
+			timer.clear();
 			keeping = keeping.filter((k) => k !== key);
 		}
-		if (answer?.ok) {
-			const { highlight } = (await answer.json()) as { highlight: KeptPage };
-			const list = keptOf(entry);
-			if (!list.some((k) => k.id === highlight.id)) setKept(entry, [...list, highlight]);
+		if (answer?.ok && made) {
+			addKept(entry, made);
 			// Refused on arrival earlier and kept now: no reader should say NOT KEPT.
 			void dismissRefused([key]);
 			return;
@@ -2048,8 +2070,7 @@
 			for (const { item, answer } of sent) {
 				if (isQuoteKey(item.key)) continue;
 				const made = (answer as { highlight?: KeptPage } | null)?.highlight;
-				const list = keptOf(item.entry);
-				if (made && !list.some((k) => k.id === made.id)) setKept(item.entry, [...list, made]);
+				if (made) addKept(item.entry, made);
 			}
 			void refreshWaiting();
 			if (refused.length) void tellWhatWasRefused();
@@ -2070,10 +2091,7 @@
 			return false;
 		}
 		const k = { ...o.kept, note: note.trim() };
-		setKept(
-			o.entry,
-			keptOf(o.entry).map((x) => (x.id === k.id ? k : x))
-		);
+		changeKept(o.entry, (list) => list.map((x) => (x.id === k.id ? k : x)));
 		return true;
 	}
 	async function deleteKept() {
@@ -2093,10 +2111,7 @@
 			});
 			return;
 		}
-		setKept(
-			o.entry,
-			keptOf(o.entry).filter((x) => x.id !== o.kept.id)
-		);
+		changeKept(o.entry, (list) => list.filter((x) => x.id !== o.kept.id));
 		// HIGHLIGHT DELETED · UNDO, as a quote's: the row waits on the workstation.
 		showHlBand(
 			{
@@ -2117,9 +2132,8 @@
 						// 404: nothing set aside to put back. The page was kept again since
 						// (keepPage brought this same row back), so the list already holds it.
 						if (back === 'back')
-							setKept(
-								o.entry,
-								[...keptOf(o.entry).filter((x) => x.id !== o.kept.id), o.kept].sort(
+							changeKept(o.entry, (list) =>
+								[...list.filter((x) => x.id !== o.kept.id), o.kept].sort(
 									(a, b) => a.page - b.page || a.id - b.id
 								)
 							);
@@ -2860,7 +2874,14 @@
 
 	{#if menu}
 		<ReaderPageMenu
-			highlight={data.record ? null : { kept: !!menuKept, incognito: data.incognito }}
+			highlight={data.record
+				? null
+				: {
+						kept: !!menuKept,
+						incognito: data.incognito,
+						// What `waitOnDevice` allows: offline, the press waits rather than fails.
+						waits: !data.series.hidden && !data.reveal
+					}}
 			onhighlight={() => {
 				const m = menu;
 				// Read before the menu goes: what is kept is derived from it.

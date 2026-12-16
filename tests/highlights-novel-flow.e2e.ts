@@ -7,6 +7,7 @@ import type { APIResponse, Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { expect, test } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
+import { ANSWER_MS, RETRY_MS } from '../src/lib/cache/pending-highlights';
 import { startPreview } from './highlights-preview';
 import { Zip } from '../src/lib/epub/unzip';
 import { sampleEpub } from '../src/lib/server/pages/sample-epub';
@@ -902,6 +903,38 @@ test('online with no answer: it waits, and DELETE takes it back with nothing ask
 	expect(asked).toBe(firstAsked);
 	expect(quotesOf(id)).toHaveLength(0);
 	await page.unroute('**/api/highlights/quotes');
+});
+
+test('a workstation that takes the POST and never answers: the quote waits, and arrives once', async ({
+	page
+}) => {
+	// ANSWER_MS for the press, then up to a retry and another ANSWER_MS for the queue.
+	test.setTimeout(150_000);
+	const id = chapterId();
+	// A stopped peer: the request is taken and nothing ever comes back.
+	await page.route('**/api/highlights/quotes', (r) =>
+		r.request().method() === 'POST' ? undefined : r.continue()
+	);
+	await open(page, id);
+	const w = await word(page, 2);
+	await longPress(page, w.x, w.y);
+	await bar(page).getByRole('button', { name: 'HIGHLIGHT' }).click();
+	await expect(page.locator('.mk')).toHaveText(w.word);
+	await expect
+		.poll(async () => (await queued(page)).length, { timeout: ANSWER_MS + 10_000 })
+		.toBe(1);
+	expect(quotesOf(id)).toHaveLength(0);
+	await page.locator('.mk').first().click();
+	await expect(sheet(page).getByText('WAITING TO BE SENT')).toBeVisible();
+	await sheet(page).getByRole('button', { name: 'Close', exact: true }).click();
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+	// Answering again: a send still out gives up in its turn, and the next goes.
+	await expect
+		.poll(() => quotesOf(id).length, { timeout: 2 * ANSWER_MS + RETRY_MS + 10_000 })
+		.toBe(1);
+	await expect.poll(async () => (await queued(page)).length).toBe(0);
+	expect(quotesOf(id)[0]).toMatchObject({ quote: w.word });
+	await expect(page.locator('.mk')).toHaveText(w.word);
 });
 
 test('refused on arrival: no marker, no title, and DISMISS', async ({ page }) => {
@@ -2110,6 +2143,69 @@ test('a join deleted while its POST is out, then refused: nothing is put back', 
 	await expect(page.locator('.mk')).toHaveCount(0);
 });
 
+test('a join deleted while its POST is out, then refused after the quote it took in landed: that row goes too', async ({
+	page
+}) => {
+	const id = chapterId();
+	await open(page, id);
+	const w = await waitingQuote(page);
+	const held = await holdQueueThenJoin(page);
+	await page.context().setOffline(false);
+	await expect.poll(held.held, { timeout: 30_000 }).toBe(true);
+	const b = await word(page, 4);
+	await joinedSelection(page, w, b);
+	await expect(page.locator('.mk').first()).toBeVisible();
+	await page.locator('.mk').first().click();
+	await sheet(page).getByRole('button', { name: 'DELETE' }).click();
+	await expect(page.locator('.mk')).toHaveCount(0);
+	// The queue's POST for the quote the join took in lands first: its row is
+	// made and its item leaves the device, so there is nothing left to take back.
+	held.releaseQueue('continue');
+	await expect.poll(() => quotesOf(id).length, { timeout: 30_000 }).toBe(1);
+	await expect.poll(async () => (await queued(page)).length).toBe(0);
+	// Then the join, deleted in flight, is refused.
+	held.answerJoin(400);
+	await expect(band(page, 'HIGHLIGHT DELETED')).toBeVisible();
+	// The reader wanted the join gone, and with it what it took in: the row that
+	// quote's POST made is deleted, not left undrawn to come back at a reload.
+	await expect.poll(() => held.deletes.length, { timeout: 10_000 }).toBe(1);
+	await expect.poll(() => quotesOf(id).length).toBe(0);
+	await open(page, id);
+	await expect(page.locator('.mk')).toHaveCount(0);
+});
+
+test('a join deleted while its POST is out and kept, the quote it took in landing after: that row goes too', async ({
+	page
+}) => {
+	const id = chapterId();
+	await open(page, id);
+	const w = await waitingQuote(page);
+	const held = await holdQueueThenJoin(page);
+	await page.context().setOffline(false);
+	await expect.poll(held.held, { timeout: 30_000 }).toBe(true);
+	const b = await word(page, 4);
+	await joinedSelection(page, w, b);
+	await expect(page.locator('.mk').first()).toBeVisible();
+	await page.locator('.mk').first().click();
+	await sheet(page).getByRole('button', { name: 'DELETE' }).click();
+	await expect(page.locator('.mk')).toHaveCount(0);
+	// The join is kept, and DELETE then takes its row.
+	held.answerJoin('continue');
+	await expect(band(page, 'HIGHLIGHT DELETED')).toBeVisible();
+	await expect.poll(() => quotesOf(id).length, { timeout: 10_000 }).toBe(0);
+	// Only now does the workstation take the queue's POST for the quote the join
+	// took in: nothing covers its words any more, so it makes a row of its own.
+	expect(held.deletes).toHaveLength(1);
+	held.releaseQueue('continue');
+	// The reader deleted the join and what it took in: that row is DELETEd too
+	// (the join's DELETE, then this one).
+	await expect.poll(() => held.deletes.length, { timeout: 30_000 }).toBe(2);
+	await expect.poll(() => quotesOf(id).length, { timeout: 10_000 }).toBe(0);
+	expect(await queued(page)).toHaveLength(0);
+	await open(page, id);
+	await expect(page.locator('.mk')).toHaveCount(0);
+});
+
 test('a chapter turned while the join’s POST is out: the quote waits under its own chapter', async ({
 	page
 }) => {
@@ -2743,6 +2839,201 @@ for (const how of ['lands', 'refused'] as const) {
 		expect(quotesOf(id)).toHaveLength(1);
 	});
 }
+
+/**
+ * The re-read an opened chapter makes (`redrawNewer`: its list was taken with
+ * the page) held until a press's row is in the database: the GET is answered
+ * from the database at `release`, and the press's own POST is held after the
+ * workstation made its row, until `answer`.
+ */
+async function holdReReadAndPress(page: Page) {
+	let release!: () => void;
+	const gate = new Promise<void>((ok) => (release = ok));
+	let gets = 0;
+	await page.route(QUOTES_GET, async (r) => {
+		gets++;
+		await gate;
+		const res = await r.fetch();
+		await r.fulfill({ response: res }).catch(() => undefined);
+	});
+	let made = false;
+	let answer!: () => void;
+	const answered = new Promise<void>((ok) => (answer = ok));
+	const deletes: string[] = [];
+	await page.route(QUOTES_POST, async (r) => {
+		if (r.request().method() !== 'POST') return r.continue();
+		const res = await r.fetch();
+		made = true;
+		await answered;
+		await r.fulfill({ response: res }).catch(() => undefined);
+	});
+	await page.route(HIGHLIGHT_ROW, (r) => {
+		if (r.request().method() === 'DELETE') deletes.push(r.request().url());
+		return r.continue();
+	});
+	return { release, answer, made: () => made, gets: () => gets, deletes };
+}
+
+/**
+ * `open`, for a page whose re-read is held: the fixture's `goto` waits for the
+ * network to go quiet, which a held GET never lets it. The page's own signs of
+ * being ready are waited on instead.
+ */
+async function openWithReReadHeld(page: Page, id: number) {
+	await page.evaluate((u) => location.assign(u), `/read/${id}?at=2.0`);
+	await page.waitForURL(new RegExp(`/read/${id}\\?at=2\\.0$`));
+	await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
+	await expect(page.locator('.flow')).toHaveCSS('column-gap', /px/);
+	await page.waitForFunction(() => document.fonts.status === 'loaded');
+}
+
+/** Waits for the page's next full repaint of its markers (`drawMarks` replaces them all). */
+async function markRepaint(page: Page, go: () => void) {
+	await page.evaluate(() =>
+		document.querySelectorAll('.mk').forEach((m) => m.setAttribute('data-before', '1'))
+	);
+	go();
+	await page.waitForFunction(() => !document.querySelector('.mk[data-before]'), null, {
+		timeout: 10_000
+	});
+}
+
+test('a press made while the opened chapter is re-read is drawn once, and its DELETE leaves nothing drawn', async ({
+	page
+}) => {
+	const id = chapterId();
+	await open(page, id);
+	const held = await holdReReadAndPress(page);
+	await openWithReReadHeld(page, id);
+	await expect.poll(held.gets).toBeGreaterThanOrEqual(1);
+	const w = await word(page, 2);
+	await longPress(page, w.x, w.y);
+	await bar(page).getByRole('button', { name: 'HIGHLIGHT' }).click();
+	await expect.poll(held.made, { timeout: 10_000 }).toBe(true);
+	// The re-read answers with the press's row while the press is still a temp.
+	await markRepaint(page, held.release);
+	await expect(page.locator('.mk')).toHaveCount(1);
+	// Deleted while its POST is out: once that POST ends, nothing is drawn.
+	await page.locator('.mk').first().click();
+	await sheet(page).getByRole('button', { name: 'DELETE' }).click();
+	held.answer();
+	await expect(band(page, 'HIGHLIGHT DELETED')).toBeVisible();
+	await expect.poll(() => quotesOf(id).length, { timeout: 10_000 }).toBe(0);
+	await expect(page.locator('.mk')).toHaveCount(0);
+});
+
+test('a waiting quote whose row the opened chapter’s re-read brings: its open sheet stays, and a note saved there is saved', async ({
+	page
+}) => {
+	const id = chapterId();
+	await open(page, id);
+	const w = await waitingQuote(page);
+	const held = await holdReReadAndPress(page);
+	// Opened again online: the list taken with the page predates the queue's send.
+	await page.context().setOffline(false);
+	await openWithReReadHeld(page, id);
+	await expect.poll(held.made, { timeout: 30_000 }).toBe(true);
+	await expect(page.locator('.mk')).toHaveText(w.word);
+	await page.locator('.mk').first().click();
+	await expect(sheet(page).getByText('WAITING TO BE SENT')).toBeVisible();
+	// The re-read lands with the row the queue's POST made, before that POST's answer.
+	await markRepaint(page, held.release);
+	await expect(sheet(page)).toBeVisible();
+	await sheet(page).getByLabel('NOTE').fill('saved on the row');
+	await page.keyboard.press('Escape');
+	await expect(sheet(page)).toHaveCount(0);
+	held.answer();
+	await expect.poll(() => quotesOf(id)[0]?.note, { timeout: 10_000 }).toBe('saved on the row');
+	await expect.poll(async () => (await queued(page)).length).toBe(0);
+	expect(quotesOf(id)).toHaveLength(1);
+});
+
+/**
+ * A device whose storage refuses the next write, and holds every opening of
+ * the queue's database until `release`: a DELETE can land inside one write.
+ */
+async function refuseNextWriteHeld(page: Page) {
+	await page.addInitScript(() => {
+		const w = window as unknown as {
+			__hold?: Promise<void>;
+			__release?: () => void;
+			__refusePut?: boolean;
+		};
+		const open = IDBFactory.prototype.open;
+		IDBFactory.prototype.open = function (name: string, version?: number) {
+			const r = open.call(this, name, version);
+			const gate = w.__hold;
+			if (name !== 'tsundoku.highlights-queue' || !gate) return r;
+			// The app's own handler runs only once the gate opens.
+			let handler: ((e: Event) => void) | null = null;
+			Object.defineProperty(r, 'onsuccess', {
+				configurable: true,
+				get: () => handler,
+				set: (f) => (handler = f)
+			});
+			r.addEventListener('success', (e) => void gate.then(() => handler?.call(r, e)));
+			return r;
+		};
+		const put = IDBObjectStore.prototype.put;
+		IDBObjectStore.prototype.put = function (...args: Parameters<IDBObjectStore['put']>) {
+			if (w.__refusePut) {
+				w.__refusePut = false;
+				throw new DOMException('the device is full', 'QuotaExceededError');
+			}
+			return put.apply(this, args);
+		};
+	});
+	return {
+		arm: () =>
+			page.evaluate(() => {
+				const w = window as unknown as {
+					__hold?: Promise<void>;
+					__release?: () => void;
+					__refusePut?: boolean;
+				};
+				w.__hold = new Promise<void>((ok) => (w.__release = ok));
+				w.__refusePut = true;
+			}),
+		release: () =>
+			page.evaluate(() => {
+				const w = window as unknown as { __hold?: Promise<void>; __release?: () => void };
+				w.__hold = undefined;
+				w.__release?.();
+			})
+	};
+}
+
+test('a join whose device write is refused while it is deleted: UNDO still carries the quote it took in', async ({
+	page
+}) => {
+	const id = chapterId();
+	const storage = await refuseNextWriteHeld(page);
+	await open(page, id);
+	const w = await waitingQuote(page);
+	const b = await word(page, 4);
+	// Offline: the join goes to the device, whose write is held and then refused.
+	await storage.arm();
+	await joinedSelection(page, w, b);
+	await expect(page.locator('.mk').first()).toBeVisible();
+	await page.locator('.mk').first().click();
+	await sheet(page).getByRole('button', { name: 'DELETE' }).click();
+	await expect(page.locator('.mk')).toHaveCount(0);
+	await storage.release();
+	const deleted = band(page, 'HIGHLIGHT DELETED');
+	await expect(deleted).toBeVisible();
+	// UNDO queues the join as DELETE found it: with the quote it took in.
+	await deleted.getByRole('button', { name: 'UNDO' }).click();
+	await expect.poll(async () => (await queued(page)).length).toBe(1);
+	const [join] = await queued(page);
+	expect(join.key).not.toBe(w.key);
+	expect((join.covers ?? []).map((c: { key: string }) => c.key)).toEqual([w.key]);
+	// Drawn again as the one join (its span may be painted in pieces).
+	await expect(page.locator('.mk').first()).toBeVisible();
+	const drawn = await page
+		.locator('.mk')
+		.evaluateAll((ms) => [...new Set(ms.map((m) => (m as HTMLElement).dataset.h))]);
+	expect(drawn).toHaveLength(1);
+});
 
 /**
  * DISMISS does not reach a cover. The refusal puts

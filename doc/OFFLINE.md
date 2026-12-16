@@ -56,7 +56,34 @@ on the tablet, and those modes leave nothing behind.
 
 The screens count markers, so an entry cut off half-way (offline mid-copy, the
 page closed) is never counted as cached, and the next open finishes it. An
-entry already cached at the same version is skipped.
+entry already cached at the same version keeps its pages, but **its OCR text
+and the reader's page and data are fetched again on every pass**: the pages
+keep their version, while what the reader is given changes with a release
+(migration 83 turned `ocr: { japanese }` into `ocr: { pack }`) and OCR reads a
+chapter after it is kept. A copy is replaced only by this chapter's own reader
+(`readerCopy` in `src/lib/cache/device.ts`), so a failed pass never costs the
+device what it had: the page must be `ok` and not redirected (`fetch`
+follows a sign-in, or the load sending a folded book or a shadowed chapter on,
+to another page's 200), and `__data.json`, for which SvelteKit answers a
+redirect as a 200 `{ type: 'redirect' }` that is not followed and a load's
+error as a 200 whose node says `{ type: 'error' }`, must be `{ type: 'data' }`
+with no error node. Signed out, the manifest asked first answers 401 and the
+pass stops before either.
+
+**A copy kept before a release can still be old.** A pass runs only for the
+series open in the reader (`keepAhead`), or for the chapters the series screen
+is asked to keep (`cacheMany`), so a chapter kept from another series keeps its
+old reader data until that series is read, or kept again, online. The reader
+reads such a copy's `ocr.japanese` as the `ja` pack (`readerPackId`,
+`src/lib/ocr/place.ts`), and the series screen, whose copy is the service
+worker's network-first one, reads its `japanese` as `reads` (`ocrPlaceOf`,
+same file); [`LANGUAGES.md`](LANGUAGES.md), "OCR". Dropping those fallbacks
+needs every kept copy refreshed first: a one-time sweep over the markers
+(`listCached`) fetching each entry's `/read/<id>` and `__data.json`, which
+costs two requests per kept chapter on the first online open after the
+release (a phone with a few hundred kept chapters asks a few hundred pages of
+the workstation at once, so it would want pacing), and does nothing for the
+series screens, which refresh only when opened. Not built.
 
 The offline state (`src/lib/offline.svelte.ts`) reads the markers. From them
 come the library's CACHED shelf and dimmed uncached tiles, CONTINUE's "N OF M
@@ -169,7 +196,16 @@ reader's, by the `quote:` key prefix.
 reached.** The device may still report that it's online (the workstation
 asleep, the tunnel down), so a press also waits when its POST comes back with
 no answer at all, not only when the device says offline. An answer of any
-status is the workstation speaking, and keeps its own band.
+status is the workstation speaking, and keeps its own band. **No answer in
+time is no answer**: the press's POST (a page's or a quote's) and each of the
+queue's give up after `ANSWER_MS` (20 s), so a workstation that took the
+connection and stopped (asleep mid-answer, a tunnel that dropped it without
+closing it) leaves the press waiting on the device rather than at KEEPING…, and
+cannot hold the queue's one sender. One given up may have landed after all;
+sent again it is the same one highlight (below, and
+`src/lib/server/highlights/pages.ts`, "One highlight per page"). The timeout
+is an `AbortController` and a timer (`answerTimeout`), not
+`AbortSignal.timeout`, which the Android app's oldest WebView can lack.
 
 **When it tries again**, with no press: when the app opens, when the device
 says the connection is back, every 15 seconds while anything waits, and on
@@ -183,6 +219,31 @@ three tries aren't spent in the first minute by the connection's timer.
 "Never cached" rule above) keeps its old band and writes nothing, and incognito
 keeps nothing. No item holds a series' title, only the entry's id, the page and
 its label, because a 404 can't say whether a series is gone or hidden since.
+
+**One sender for the device, and every tab hears it.** A pass holds a lock
+(`navigator.locks`, where the address has one) so only one tab sends, and the
+queue is the device's, so a page pressed in one tab is often sent by another.
+The pass then tells the other tabs of this app over a `BroadcastChannel`
+named as the queue's database: each sent or refused item as its key and
+entry, a sent page with the workstation's answer and a sent passage with none.
+A page's answer is the kept row (`{ highlight }`), the same in every tab, so
+the tab that pressed it draws it kept, ✓ HIGHLIGHTED and its tick, without a
+reload, though another tab sent it. Every tab hears it, whatever chapter it
+reads, and an image reader draws it only into a chapter it holds: the one it
+shows, or one whose list it has written since it loaded. One reader serves
+every chapter it moves to, and a list it has written wins over that chapter's
+next load, so a heard row written into a chapter it never drew would stand as
+that chapter's whole list and hide the rest. A chapter it does not hold takes
+its list from its own load, the sent page included. The same holds for the
+answer to its own press that lands after it has moved to another chapter, and
+for a note, a DELETE or an UNDO that answers late (`changeKept` in
+`ImageReader.svelte`). A passage's answer is written for the
+press it settles in the sending tab (its `folded` names marks only that tab
+drew), so the other tabs get none: a text reader there whose waiting quote
+another tab sent keeps drawing it as waiting until reopened. Every tab that
+hears a send re-reads what waits, so its KEEPING… ends. A browser with no `BroadcastChannel` re-reads what waits at each of
+its own passes instead, which its timer runs every 15 seconds while its press
+waits.
 
 It sends once by two things together: one row per key on the device (two
 presses are one) and the workstation answering the same thing asked again with
@@ -449,7 +510,12 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
 - `tests/offline-flow.e2e.ts`: the production service worker end to end. It
   caches ahead, reads the next chapter with the network cut, queues the
   events, replays them when back online, and checks ↓ CACHE / REMOVE CACHE
-  and the `no-store` rule.
+  and the `no-store` rule. A chapter whose kept reader page and data are
+  rewritten to the shape before migration 83 opens offline with its blocks
+  and LOOK UP (by a link, from `__data.json`, and by a load, from the page),
+  and a keep pass online replaces both copies. With the service worker
+  blocked, a keep pass answered for `__data.json` with a redirect, or with a
+  load's error, leaves the kept copy as it was.
 - `tests/keep-plan.spec.ts`: the computer's plan and which kept series it
   hides. `tests/keep-app.spec.ts`: reading the app's answers, the sums, the
   queue's band and the PHONE row's words. `tests/phone-app-keep.e2e.ts`: the
@@ -465,8 +531,10 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
 - `tests/highlights-queue.spec.ts`: the queue's rules, every answer and sending
   once, and the trying again. `tests/highlights-queue-flow.e2e.ts`: a page kept
   offline, through a reconnection, a closed app, a refusal, DON'T SEND,
-  incognito, a hidden series or reveal, and a workstation that doesn't answer
-  while the device says it's online.
+  incognito, a hidden series or reveal, a workstation that doesn't answer
+  while the device says it's online, a page another tab sent drawn kept in the
+  tab that pressed it, and a tab reading another chapter, or whose own press
+  answers after it moved on, that keeps that chapter's earlier highlights.
 
 ## Limits
 

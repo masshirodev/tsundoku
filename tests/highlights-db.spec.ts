@@ -20,6 +20,7 @@ const { applyMove, applyMoveBack } = await import('$lib/server/move');
 const { buildMoveMap } = await import('$lib/library/move');
 const { foldSeries } = await import('$lib/server/import/fold');
 const { keepQuote } = await import('$lib/server/highlights/quotes');
+const { POST: highlightPost } = await import('../src/routes/api/highlights/[id]/+server');
 
 /**
  * Highlights' life (doc/HIGHLIGHTS.md): migration 72's record and its
@@ -656,5 +657,44 @@ describe('UNDO with a clock: only inside the window', () => {
 		const id = seeded();
 		hl.deleteHighlight(id, false, NOW);
 		expect(hl.undoDeleteHighlight(id, false, db)).toBe(true);
+	});
+	// The reader's sheet UNDOes through this route, not through /highlights: the
+	// same window holds there, or a tab that slept past its band brings back a
+	// row the next keep would have purged.
+	it('the reader’s UNDO, through its route, holds the same window', async () => {
+		const undo = async (id: number) => {
+			try {
+				return (
+					(await highlightPost({
+						params: { id: String(id) },
+						request: new Request(`http://t/api/highlights/${id}`, {
+							method: 'POST',
+							body: JSON.stringify({ undo: true })
+						}),
+						cookies: { get: () => undefined }
+					} as never)) as Response
+				).status;
+			} catch (e) {
+				return (e as { status: number }).status;
+			}
+		};
+		const late = seeded();
+		hl.deleteHighlight(late, false);
+		db.prepare(`UPDATE highlights SET deleted_at = ? WHERE id = ?`).run(
+			Date.now() - hl.UNDO_MS - 60_000,
+			late
+		);
+		expect(await undo(late)).toBe(404);
+		expect(
+			db.prepare(`SELECT deleted_at IS NOT NULL AS aside FROM highlights WHERE id = ?`).get(late)
+		).toEqual({
+			aside: 1
+		});
+		const inside = seeded();
+		hl.deleteHighlight(inside, false);
+		expect(await undo(inside)).toBe(200);
+		expect(db.prepare(`SELECT deleted_at FROM highlights WHERE id = ?`).get(inside)).toEqual({
+			deleted_at: null
+		});
 	});
 });

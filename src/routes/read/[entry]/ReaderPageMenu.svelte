@@ -53,9 +53,11 @@
 		readHref?: string | null;
 		/**
 		 * The highlight's row: kept (✓ HIGHLIGHTED · OPEN), or not; disabled in
-		 * incognito, which makes none, and offline, as the cover rows are.
+		 * incognito, which makes none. Offline it stays pressable where the press
+		 * can wait on the device ([waits]: a public series, reveal off, the
+		 * reader cell's rule) and is off, as the cover rows are, where it cannot.
 		 */
-		highlight?: { kept: boolean; incognito: boolean } | null;
+		highlight?: { kept: boolean; incognito: boolean; waits: boolean } | null;
 		onhighlight?: () => void;
 		onchoose: (row: MenuRow) => void;
 		onclose: () => void;
@@ -114,7 +116,9 @@
 	{/if}
 	{#if offline}
 		<div class="off">
-			<span>○ OFFLINE</span><span class="dim">{pageNeeds(editionHere(), !!highlight)}</span>
+			<span>○ OFFLINE</span><span class="dim"
+				>{pageNeeds(editionHere(), !!highlight && !highlight.waits)}</span
+			>
 		</div>
 	{/if}
 	{#if highlight}
@@ -124,7 +128,7 @@
 			<button
 				type="button"
 				class="act"
-				disabled={highlight.incognito || (offline && !highlight.kept)}
+				disabled={highlight.incognito || (offline && !highlight.kept && !highlight.waits)}
 				data-focus-start=""
 				onclick={() => onhighlight?.()}
 			>

@@ -176,12 +176,23 @@ P. 23`.
 wait") waits on the device in IndexedDB, as its entry, page and `pageEnd`; the
 workstation makes the copy when it arrives. The band says `WAITING TO BE SENT ·
 P. 5 · AT THE NEXT CONNECTION` with **DON'T SEND**, which takes it back before
-anything is asked. A press waits like this when the device says it's offline,
+anything is asked. The page menu's HIGHLIGHT THIS PAGE is the same press: offline it stays
+pressable wherever the cell's press may wait (a public series, reveal off),
+and its offline line then says only `COVERS NEED THE WORKSTATION`; on a
+hidden series or under reveal it is off, with `HIGHLIGHTS AND COVERS NEED THE
+WORKSTATION`. A press waits like this when the device says it's offline,
 and when the device says it's online but the POST comes back with no answer
-(the workstation asleep, the tunnel down). It goes with no further press, from
+(the workstation asleep, the tunnel down), or with none within 20 s
+(`ANSWER_MS`, [`OFFLINE.md`](OFFLINE.md), "Writes that wait"). It goes with no further press, from
 any screen: when the app is next opened, when the connection comes back, every
 15 seconds while anything waits, and on return to the app, and appears in
-`/highlights` the next time that screen loads. Two presses are one, and a
+`/highlights` as soon as it is sent: an open `/highlights` reads its list
+again when a send lands, from this tab or another (`onQueueChange`, through
+`refreshInBackground`: never while a navigation is on its way, since a
+refresh would take it over and drop it, and this screen navigates within
+itself, its chips, OPEN, ✕ and the search; that navigation reads the list
+itself, and one answered before the row was made shows it at the next send
+or load). Two presses are one, and a
 resend (a tab that died between the POST and the removal, the same page kept on
 a second device) is the same one highlight, by the one-per-page rule below. A
 page refused on arrival (its entry gone, its series hidden since, a source that
@@ -470,9 +481,14 @@ reachable without a reader bug: the workstation caps a quote at 20,000
 characters and its paragraph and context at 40,000 (`quotes.ts`), and a join
 covers the union of every span it took in. Sent, the join absorbs them; DON'T
 SEND and DELETE take them with it. A join deleted while its POST is out takes
-them back too (`takeBackHighlight`, not a supersede), so a POST of theirs
-already out has what it made set aside: the reader deleted the highlight that
-held them.
+them back too (`takeBackHighlight`, not a supersede), whether the join is then
+refused or kept, so a POST of theirs already out has what it made set aside:
+the reader deleted the highlight that held them. One the queue had already sent
+while the join's POST was out is no longer on the device to take back; the
+reader heard its row when it landed (`landedWhileJoined`) and DELETEs that row
+when the deleted join is refused. A kept join folded it already. Only this
+tab's own sends are heard with their rows (another tab's come with none), so a
+quote another tab sent in that window keeps its row.
 
 **UNDO is DELETE's inverse.** `takeBackHighlight` hands the removed item back,
 `covers` and `revised` with it, so an UNDOne join is queued as it was and a later
@@ -480,7 +496,8 @@ refusal still restores the quote and its note. The same holds for a join deleted
 while its POST is out and then found unreachable: what it covered is still in
 the reader's map, and the UNDO carries it from there. That includes a DELETE
 that lands while the device is still writing the join down: its entry is left
-for the same code to read, so the UNDO has the covers there too.
+for the same code to read, so the UNDO has the covers there too, whether the
+device then keeps the write or refuses it (storage full).
 
 What's typed or chosen while its POST is out is not lost either: the queue reads
 the row again just before the POST and just after, and sends the difference to
@@ -555,8 +572,9 @@ VOLUME NO LONGER IN THE SERIES` (`kindFacts('novel').unit`).
   `UNDO_MS` ago, the purge's edge, so a tab that slept through its band's end
   says `THAT HIGHLIGHT HAS GONE FOR GOOD` rather than bring back a row the
   next keep or listing would have purged. The reader's UNDO goes through
-  `/api/highlights/<id>`, which does not check the window (its band is 6 s,
-  well inside it).
+  `/api/highlights/<id>`, which checks the same window and answers 404 past
+  it: its band is 6 to 10 s, well inside the window, but a tab that slept
+  under that band would otherwise still bring the row back.
 - **The disk line**: `ON THE WORKSTATION · PAGES 14 MB · CLIPS 412 MB · QUOTES
 TAKE NONE`, of what shows, and **EXPORT →**.
 - **`?series=`** (the series screen's row, or SERIES ↓) reads in reading
@@ -940,7 +958,10 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   the desktop's panel.
 - `tests/tv-highlights-novel.e2e.ts`: a TV shows and makes none.
 - `tests/highlights-queue.spec.ts` and `tests/highlights-queue-flow.e2e.ts`:
-  the offline queue's rules, and a page kept offline end to end.
+  the offline queue's rules, and a page kept offline end to end, from the
+  cell and from the page menu's row; an open `/highlights` shows a page
+  another tab sent with no reload, and a chip tapped while a send lands
+  still lands.
 - `tests/highlights-preview.spec.ts`: the e2e files' preview refuses a port
   someone else serves.
 - `tests/backup-db.spec.ts`: the copies' mirror.

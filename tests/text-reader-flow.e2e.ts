@@ -681,6 +681,47 @@ test.describe('a novel of two volumes, read in SCROLL', () => {
 		await expect(page.locator('.text-reader')).toHaveClass(/scroll/);
 	});
 
+	/** The two novels grouped as one, or the series an earlier case grouped them into. */
+	async function openTwoIsekai(page: Page) {
+		await page.goto(`${base}/?shelf=k:novel&sort=title`);
+		const grouped = page.locator('.grid .tile', { hasText: 'Two Isekai' });
+		if (await grouped.count()) {
+			await grouped.click();
+			await page.waitForURL(/\/series\/\d+/);
+			return;
+		}
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		for (const t of ['Tensei Shitara Ken Deshita', 'Villainess Level 99'])
+			await page.locator('.grid .tile', { hasText: t }).click();
+		await page.getByRole('button', { name: /GROUP/ }).click();
+		const sheet = page.getByRole('dialog', { name: 'Group into a series' });
+		await sheet.getByRole('textbox', { name: 'Series name' }).fill('Two Isekai');
+		await sheet.getByRole('button', { name: 'BY TITLE' }).click();
+		await sheet.getByRole('button', { name: /CREATE SERIES · 2 VOLUMES/ }).click();
+		await expect(page).toHaveURL(/\/series\/\d+\?created=2/);
+	}
+
+	// The series screen counts a grouped novel's chapters inside their volume
+	// (doc/SERIES.md); the reader's meta line and its chapter cells say the same.
+	test('in a grouped novel the controls count the chapter inside its volume', async ({ page }) => {
+		test.setTimeout(120_000);
+		await openTwoIsekai(page);
+		// The second volume's second chapter: the series' 17th of 35.
+		const list = page.getByRole('region', { name: 'Contents' });
+		await list.getByText('Vol. 2', { exact: true }).nth(1).click();
+		await page.waitForURL(/\/read\//);
+		await expect(page.locator('.blocks:not(.next) h1').first()).toHaveText('Vol. 2', {
+			timeout: 15_000
+		});
+		await middle(page);
+		// Still NOVEL: the series' 35 chapters decide the kind, not the volume's 20.
+		await expect(page.locator('.top .meta')).toHaveText(
+			/^NOVEL · VOL\. 2 · CH\. 2 OF 20 · \d+% OF BOOK$/
+		);
+		await expect(page.locator('.bottom')).toContainText('← VOL. 2 · CH. 1');
+		await expect(page.locator('.bottom')).toContainText('VOL. 2 · CH. 3 →');
+	});
+
 	// In this block because a reload opens the series' own LAYOUT, so SCROLL
 	// must be REMEMBERed, a write the shared seed cannot take back (REMEMBER
 	// stores a layout; nothing stores the default, NULL, again).
@@ -1182,6 +1223,25 @@ async function bandBook(): Promise<Buffer> {
 		name: 'OEBPS/images/tall.svg',
 		data: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="4000"><rect width="400" height="4000" fill="#888"/></svg>'
 	});
+	return zip(files);
+}
+
+/** `bandBook`, with its Interlude cut to one line: its heading, and nothing else. */
+async function oneLineInterludeBook(): Promise<Buffer> {
+	const band = new Zip(new Uint8Array(await bandBook()));
+	const files: { name: string; data: Buffer | string; deflate?: boolean }[] = [];
+	for (const name of band.names) {
+		const bytes = Buffer.from(await band.bytesOf(name));
+		const one = name === 'OEBPS/ch3.xhtml';
+		if (one) expect(bytes.toString()).toContain('<h1>Interlude</h1>');
+		files.push({
+			name,
+			data: one
+				? bytes.toString().replace(/<body>[\s\S]*<\/body>/, '<body>\n<h1>Interlude</h1>\n</body>')
+				: bytes,
+			deflate: name !== 'mimetype'
+		});
+	}
 	return zip(files);
 }
 
@@ -1943,5 +2003,34 @@ test.describe("the band at a chapter's start", () => {
 			.toBe(end);
 		// Still Vol. 2: the end of its blocks did not cross into Vol. 3.
 		await expect(page.locator('.flow > .cstart').first().locator('.t')).toHaveText('Vol. 2');
+	});
+});
+
+test.describe('a one-line chapter in SCROLL', () => {
+	test.beforeEach(async ({ page }) => {
+		await serveBook(page, await oneLineInterludeBook());
+		await openBook(page);
+	});
+
+	test('across END out of it, the next chapter stays where it was on screen', async ({ page }) => {
+		test.setTimeout(120_000);
+		await middle(page);
+		await page.getByRole('button', { name: /^PAGED · / }).click();
+		await page.getByRole('radio', { name: 'SCROLL' }).click();
+		await page.getByRole('button', { name: 'Close', exact: true }).click();
+		await expect(page.locator('.text-reader')).toHaveClass(/scroll/);
+		// Opened at the Interlude, one line long: nothing above it to keep but itself.
+		await openFromContents(page, 'Vol. 3');
+		await expect(page.locator('.blocks:not(.next) > *')).toHaveText(['Interlude']);
+		// Out of it, into the next chapter.
+		await expect(page.locator('.blocks.next > *').first()).toHaveText('Chapter 4: Vol. 4');
+		const out = await crossOnce(page);
+		expect(out.heading).toBe('Chapter 4: Vol. 4');
+		// The next chapter's first block, and its band, move by the scroll alone.
+		expect(Math.abs(out.firstAfter - (out.firstBefore - 10))).toBeLessThanOrEqual(3);
+		expect(Math.abs(out.bandAfter - (out.bandBefore - 10))).toBeLessThanOrEqual(3);
+		const kept = page.locator('.kept');
+		await expect(kept).toHaveAttribute('inert', '');
+		expect(await kept.evaluate((k) => k.querySelectorAll('[data-b], [id], .mk').length)).toBe(0);
 	});
 });

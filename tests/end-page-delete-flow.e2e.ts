@@ -344,6 +344,72 @@ test('a highlight deleted while reading leaves DELETE’s sheet without the row'
 	await expect(ask).toHaveCount(0);
 });
 
+/** A strip's last chapter, its end page (mounted under the strip all along) brought into view. */
+async function stripEnd(page: Page) {
+	await expect(page.locator('.strip')).toBeVisible({ timeout: 15_000 });
+	await expect(page.locator('[data-page]').first()).toBeVisible({ timeout: 15_000 });
+	await page.waitForLoadState('networkidle');
+	await endPage(page).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+	await expect(endPage(page).getByText('END · LAST AVAILABLE')).toBeVisible();
+}
+
+test('the next series’ sheet does not keep the last one’s count while its own ask is out', async ({
+	page
+}) => {
+	const counted = 'Return of the Mount Hua Sect';
+	const none = 'Lookism';
+	const countedId = seriesOf(counted)!.id;
+	const noneId = seriesOf(none)!.id;
+	db.prepare(`DELETE FROM highlights WHERE series_id IN (?, ?)`).run(countedId, noneId);
+	const entry = lastEntry(countedId);
+	const insert = db.prepare(
+		`INSERT INTO highlights (kind, series_id, entry_id, origin_key, number, block, block_offset,
+			quote, series_title, series_kind, entry_label, made_at)
+		VALUES ('quote', ?, ?, 'sample:c', 1, 0, ?, 'counted words', 'T', 'manhwa', 'Ch. 1', 1)`
+	);
+	insert.run(countedId, entry, 0);
+	insert.run(countedId, entry, 10);
+	try {
+		await page.goto(`/read/${entry}`);
+		await stripEnd(page);
+		await endPage(page).getByRole('button', { name: 'DELETE', exact: true }).click();
+		const first = askOf(page, counted);
+		await expect(first.locator('[data-highlights-kept]')).toContainText('2 HIGHLIGHTS ARE KEPT');
+		await first.getByRole('button', { name: 'CANCEL', exact: true }).click();
+		await expect(first).toHaveCount(0);
+
+		// The next series' own count never answers: what its sheet shows is its
+		// load's 0, not the count asked for the series before.
+		const next = lastEntry(noneId);
+		await page.route(
+			(u) => u.pathname === `/read/${next}` && u.search.startsWith('?/deleteAsk'),
+			() => {}
+		);
+		// As a link inside the app goes (the router takes the click): the reader,
+		// and the end page under its strip, stay mounted. Clicked from the page,
+		// since the end page covers wherever the link is put.
+		await page.evaluate((href) => {
+			const a = document.createElement('a');
+			a.href = href;
+			a.textContent = 'next series';
+			document.body.append(a);
+			a.click();
+		}, `/read/${next}`);
+		await expect(page).toHaveURL(new RegExp(`/read/${next}$`));
+		await expect(endPage(page).locator('.big')).toHaveText(none);
+		await stripEnd(page);
+		await endPage(page).getByRole('button', { name: 'DELETE', exact: true }).click();
+		const second = askOf(page, none);
+		await expect(second).toBeVisible();
+		await expect(second.locator('[data-highlights-kept]')).toHaveCount(0);
+		await expect(second.getByText('DELETE THEM TOO')).toHaveCount(0);
+		await second.getByRole('button', { name: 'CANCEL', exact: true }).click();
+	} finally {
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		db.prepare(`DELETE FROM highlights WHERE series_id = ?`).run(countedId);
+	}
+});
+
 test('a part of a Work deletes as the series screen does: the Work keeps its other parts', async ({
 	page
 }) => {

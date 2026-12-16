@@ -201,6 +201,16 @@ their own times when the workstation answers again. In a pack with no mining
 logged or queued, and the footer says `NOT LOGGED` / `NO MINING IN ENGLISH`,
 the language's name taken from the pack; incognito keeps its own line.
 
+**A word is logged once per selection**, whatever the server does while the
+panel is open. The panel runs two effects: one logs the word selected (it
+follows the word, incognito and the pack, and reads the server's state only
+when it sends, untracked), the other asks for its meanings (it follows the
+server too). So the server going out and coming back with the panel open
+asks for the meanings again, and the panel shows them again without a tap,
+but never logs the word a second time; before the two were split, that round
+logged it three times (once queued, that queue flushed, and once more on the
+way back). Selecting the word again is a new lookup and logs again.
+
 ### NOT TEXT
 
 OCR sometimes reads a drawing as text. **NOT TEXT** in the panel's header takes
@@ -303,5 +313,7 @@ marked, and **RETRY SEND** sends them again.
 - `tests/japanese-flow.e2e.ts`: the seed's Drawing carries three bubbles on
   its read chapters (`src/lib/server/fixtures.ts`). Outlines with the controls,
   a tap on a block, moving and closing the panel, incognito's footer, NOT TEXT
-  and UNDO, BLOCKS, and a word through `/words` to an unset Kumiko and the
-  series screen's rows.
+  and UNDO, BLOCKS, a word through `/words` to an unset Kumiko and the
+  series screen's rows, and a lookup kept open while the server goes out and
+  comes back, logged once (the POSTs to `/api/lookups` plus the bodies queued
+  in `localStorage` stay at one).

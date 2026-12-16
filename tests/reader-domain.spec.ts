@@ -59,7 +59,8 @@ import {
 	widthFor,
 	widthKeyOf,
 	formatAt,
-	parseAt
+	parseAt,
+	textMetaLine
 } from '$lib/reader/text';
 import { OnePointer } from '$lib/reader/pointer';
 
@@ -925,5 +926,35 @@ describe('the strip’s pages asked for at once (c1158)', () => {
 		expect(stripEager([ch(1, 20)], 9, 0).size).toBe(0);
 		expect(stripEager([{ id: 1, pages: null }], 1, 0).size).toBe(0);
 		expect([...stripEager([ch(1, 3), { id: 2, pages: null }], 1, 2)]).toEqual([]);
+	});
+});
+
+describe('the text reader’s meta line', () => {
+	const at = { label: 'Chapter 13', bookFraction: 0.4, incognito: false };
+	it('counts a chapter through the series where the novel is one book', () => {
+		expect(textMetaLine({ ...at, chapters: 22, chapter: 13 })).toBe(
+			'NOVEL · CH. 13 OF 22 · 40% OF BOOK'
+		);
+	});
+	it('counts it inside its volume in a grouped novel, as the series screen does', () => {
+		expect(textMetaLine({ ...at, chapters: 22, chapter: 2, volume: { n: 2, chapters: 11 } })).toBe(
+			'NOVEL · VOL. 2 · CH. 2 OF 11 · 40% OF BOOK'
+		);
+	});
+	it('names a grouped volume’s front or back matter under its volume', () => {
+		expect(
+			textMetaLine({
+				...at,
+				label: 'Afterword',
+				chapters: 22,
+				chapter: null,
+				volume: { n: 2, chapters: 11 }
+			})
+		).toBe('NOVEL · VOL. 2 · AFTERWORD · 40% OF BOOK');
+	});
+	it('is a WEB NOVEL by the whole series’ chapters, grouped or not', () => {
+		const grouped = { ...at, chapters: 120, chapter: 3, volume: { n: 4, chapters: 30 } };
+		expect(textMetaLine(grouped)).toBe('WEB NOVEL · VOL. 4 · CH. 3 OF 30 · 40% OF BOOK');
+		expect(textMetaLine({ ...grouped, incognito: true })).toMatch(/ · NOT SAVED$/);
 	});
 });
