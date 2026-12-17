@@ -396,3 +396,135 @@ test.describe('a keep pass and a reader data answer that is not the chapter’s'
 		}
 	});
 });
+
+// ---- A screen kept under an older build -------------------------------------
+//
+// A kept copy is HTML naming its build's files; after an update the server no
+// longer has them, and a copy whose files are in no cache would draw and then
+// stand on SvelteKit's bare error page (src/lib/cache/kept-shells.ts). Build
+// files no build has are made up here: `Gone` is in no cache, `Kept` only in
+// an older shell made for the case.
+
+test('a kept screen whose files no cache holds is never the answer, and an update keeps only the shells kept screens name', async ({
+	page,
+	context
+}) => {
+	test.setTimeout(180_000);
+	const lines: string[] = [];
+	context.on('console', (m) => {
+		if (m.worker() && m.text().startsWith('tsundoku:')) lines.push(m.text());
+	});
+	const series = await seriesUrl(page);
+	const path = new URL(series).pathname;
+	await controlled(page);
+	// The library and the series screen are kept, online, by the worker.
+	await page.goto('/');
+	await page.goto(series);
+	const keptPaths = () =>
+		page.evaluate(async () =>
+			(await (await caches.open('tsundoku-screens')).keys()).map((k) => new URL(k.url).pathname)
+		);
+	await expect.poll(keptPaths).toEqual(expect.arrayContaining(['/', path]));
+
+	// The series' copy, rewritten to name a `start` no cache has.
+	const rewritten = await page.evaluate(async (path) => {
+		const cache = await caches.open('tsundoku-screens');
+		let n = 0;
+		for (const k of await cache.keys()) {
+			if (new URL(k.url).pathname !== path) continue;
+			const res = (await cache.match(k))!;
+			const html = (await res.text()).replace(
+				/entry\/start\.[\w-]+\.js/,
+				'entry/start.Gone0000.js'
+			);
+			await cache.put(k, new Response(html, { headers: res.headers }));
+			n++;
+		}
+		return n;
+	}, path);
+	expect(rewritten).toBeGreaterThan(0);
+
+	// Offline, the series screen: not its copy. Nor the library's, whose
+	// `./_app/…` under `/series/<id>` names files no cache holds: the 503.
+	await context.setOffline(true);
+	const answer = await page.mainFrame().goto(series);
+	expect(answer?.status()).toBe(503);
+	expect(await answer?.text()).toBe('offline');
+	await expect
+		.poll(() => lines.find((l) => l.includes(path) && l.includes('could not be fetched')))
+		.toMatch(
+			/answered with 503 offline; refused, its files in no cache: tsundoku-screens, tsundoku-screens \(the library's copy\)$/
+		);
+	// A screen one level down that was never kept: the library's copy, which runs there.
+	await page.mainFrame().goto('/search');
+	await expect(page.locator('#svelte-announcer')).toBeAttached();
+	await expect(page.locator('a.search-hint')).toBeVisible();
+	await expect(page.getByText('Internal Error')).toHaveCount(0);
+	await expect
+		.poll(() => lines.find((l) => l.includes('/search could not be fetched')))
+		.toMatch(
+			/answered with the copy kept in tsundoku-screens \(the library's copy\), its files in tsundoku-shell-\w+$/
+		);
+	await context.setOffline(false);
+
+	// An update: a shell an older build left, named by a kept screen, and one
+	// named by none. The worker installed again (another script URL is
+	// another worker) activates, and settles them.
+	await page.evaluate(async () => {
+		const html = (start: string) =>
+			new Response(`<!doctype html><script>import("./_app/immutable/entry/${start}")</script>`, {
+				headers: { 'content-type': 'text/html' }
+			});
+		const js = () => new Response('export {}', { headers: { 'content-type': 'text/javascript' } });
+		await (
+			await caches.open('tsundoku-shell-older-kept')
+		).put('/_app/immutable/entry/start.Kept0000.js', js());
+		await (
+			await caches.open('tsundoku-shell-older-named-by-none')
+		).put('/_app/immutable/entry/start.None0000.js', js());
+		await (
+			await caches.open('tsundoku-screens')
+		).put('/kept-under-an-older-build', html('start.Kept0000.js'));
+	});
+	const activated = page.evaluate(async () => {
+		const reg = await navigator.serviceWorker.register('/service-worker.js?installed-again');
+		const sw = reg.installing ?? reg.waiting ?? reg.active!;
+		if (sw.state !== 'activated')
+			await new Promise<void>((done) =>
+				sw.addEventListener('statechange', () => sw.state === 'activated' && done())
+			);
+	});
+	await activated;
+	const after = await page.evaluate(async () => ({
+		shells: (await caches.keys()).filter((k) => k.startsWith('tsundoku-shell-')).sort(),
+		screens: (await (await caches.open('tsundoku-screens')).keys()).map(
+			(k) => new URL(k.url).pathname
+		)
+	}));
+	expect(after.shells).toContain('tsundoku-shell-older-kept');
+	expect(after.shells).not.toContain('tsundoku-shell-older-named-by-none');
+	expect(after.shells).toHaveLength(2);
+	expect(after.screens).toContain('/kept-under-an-older-build');
+	expect(after.screens).toContain('/');
+	// The older build's file is answered from its shell, with no network.
+	await context.setOffline(true);
+	expect(
+		await page.evaluate(async () => {
+			const res = await fetch('/_app/immutable/entry/start.Kept0000.js');
+			return `${res.status} ${await res.text()}`;
+		})
+	).toBe('200 export {}');
+	await context.setOffline(false);
+	// The series' copy can never run again: it is gone, so the library offers no CONTINUE to it.
+	expect(after.screens).not.toContain(path);
+	await expect
+		// The second install's line: the first was the case's own first visit.
+		.poll(() => lines.filter((l) => l.includes(' keeps ')).at(-1))
+		.toMatch(/dropped 1 older shell\(s\); \d+ kept document\(s\), 1 unservable, 1 deleted/);
+
+	// What this case made goes, so nothing after it meets it.
+	await page.evaluate(async () => {
+		await caches.delete('tsundoku-shell-older-kept');
+		await (await caches.open('tsundoku-screens')).delete('/kept-under-an-older-build');
+	});
+});

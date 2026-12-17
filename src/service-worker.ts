@@ -4,6 +4,16 @@
 /// <reference lib="webworker" />
 import { build, files, prerendered, version } from '$service-worker';
 import { byteRange } from '$lib/cache/policy';
+import {
+	IMMUTABLE,
+	isDocument,
+	isShell,
+	namedChunks,
+	pickKept,
+	shellsToKeep,
+	type Kept,
+	type Shell
+} from '$lib/cache/kept-shells';
 import { builds as buildsOf, shellName, stale } from '$lib/web/builds';
 import { MESSAGES, postedForm, relay } from '$lib/web/relay';
 
@@ -157,18 +167,84 @@ sw.addEventListener('activate', (event) => {
 		return;
 	}
 	event.waitUntil(
-		caches
-			.keys()
-			.then((keys) =>
-				Promise.all(
-					keys
-						.filter((k) => k.startsWith('tsundoku-shell-') && k !== SHELL)
-						.map((k) => caches.delete(k))
-				)
+		settleShells()
+			.catch((e: unknown) =>
+				// Every older shell stays: a kept screen that needs one still runs.
+				console.warn('tsundoku: the update kept every older shell, its check failed:', e)
 			)
 			.then(() => sw.clients.claim())
 	);
 });
+
+/**
+ * After an update: keep each older build's shell while a kept document still
+ * names its files, so a screen kept under that build still runs offline, and
+ * drop the rest (src/lib/cache/kept-shells.ts; doc/OFFLINE.md). The documents
+ * are the screens this worker keeps and the reader pages the device cache
+ * keeps. A screen whose files are in no shell at all can never run again, so
+ * it is deleted, and the library offers no CONTINUE row to it; a reader page
+ * is the device cache's, which replaces it the next time its chapter opens
+ * online. One line in the worker's console says what was kept.
+ */
+async function settleShells(): Promise<void> {
+	const started = Date.now();
+	const names = await caches.keys();
+	const shells: Shell[] = await Promise.all(
+		names.filter(isShell).map(async (name) => {
+			const paths = new Set(
+				(await (await caches.open(name)).keys()).map((r) => new URL(r.url).pathname)
+			);
+			return { name, has: (p: string) => paths.has(p) };
+		})
+	);
+	const kept = [
+		...(names.includes(SCREENS) ? await documentsIn(SCREENS, () => true) : []),
+		...(names.includes(ENTRIES) ? await documentsIn(ENTRIES, (p) => /^\/read\/\d+$/.test(p)) : [])
+	];
+	const { keep, unservable } = shellsToKeep(kept, shells, SHELL);
+	const dropped = shells.map((s) => s.name).filter((n) => !keep.has(n));
+	await Promise.all(dropped.map((n) => caches.delete(n)));
+	const dead = kept.filter((d) => d.cache === SCREENS && unservable.includes(d.key));
+	if (dead.length) {
+		const screens = await caches.open(SCREENS);
+		await Promise.all(dead.map((d) => screens.delete(d.request)));
+	}
+	console.info(
+		`tsundoku: build ${version} keeps ${[...keep].join(', ')}; dropped ${dropped.length} older ` +
+			`shell(s); ${kept.length} kept document(s), ${unservable.length} unservable, ` +
+			`${dead.length} deleted from ${SCREENS}; ${Date.now() - started} ms`
+	);
+}
+
+/** The documents kept in one cache whose path `wanted` takes, with the files each names. */
+async function documentsIn(
+	name: string,
+	wanted: (path: string) => boolean
+): Promise<(Kept & { cache: string; request: Request })[]> {
+	const cache = await caches.open(name);
+	const found = [];
+	for (const request of await cache.keys()) {
+		if (!wanted(new URL(request.url).pathname)) continue;
+		const res = await cache.match(request);
+		if (!res || !isDocument(res.headers.get('content-type'))) continue;
+		const chunks = namedChunks(await res.text(), request.url);
+		found.push({ key: request.url, chunks, cache: name, request });
+	}
+	return found;
+}
+
+/** The shell caches holding each of `paths`, by path (absent: in none). */
+async function shellsHolding(paths: readonly string[]): Promise<Map<string, string>> {
+	const shells = (await caches.keys()).filter(isShell);
+	const held = new Map<string, string>();
+	for (const path of paths)
+		for (const name of shells)
+			if (await (await caches.open(name)).match(path)) {
+				held.set(path, name);
+				break;
+			}
+	return held;
+}
 
 const storable = (res: Response) =>
 	res.ok && res.type === 'basic' && !/no-store/.test(res.headers.get('cache-control') ?? '');
@@ -186,16 +262,47 @@ async function networkFirst(
 			void caches.open(keepIn).then((c) => c.put(req, copy));
 		}
 		return res;
-	} catch {
+	} catch (e) {
+		const kept: { from: string; res: Response }[] = [];
 		for (const name of fallbackCaches) {
 			const hit = await (await caches.open(name)).match(req, { ignoreSearch: true });
-			if (hit) return hit;
+			if (hit) kept.push({ from: name, res: hit });
 		}
 		if (req.mode === 'navigate') {
-			// Nothing kept for this screen: the library, if it was ever seen.
+			// Nothing kept for this screen that runs: the library, if it was ever seen.
 			const home = await (await caches.open(SCREENS)).match('/');
-			if (home) return home;
+			if (home) kept.push({ from: `${SCREENS} (the library's copy)`, res: home });
 		}
+		// A document kept under an older build runs only while a shell holds
+		// its files (kept-shells.ts); one that cannot would draw and then
+		// stand on SvelteKit's bare error page.
+		const candidates = await Promise.all(
+			kept.map(async ({ res }) =>
+				isDocument(res.headers.get('content-type'))
+					? { document: true, chunks: namedChunks(await res.clone().text(), req.url) }
+					: { document: false, chunks: [] }
+			)
+		);
+		const held = await shellsHolding([...new Set(candidates.flatMap((c) => c.chunks))]);
+		const { pick, refused } = pickKept(candidates, (p) => held.has(p));
+		if (req.mode === 'navigate') {
+			// The fetch never reached the server, so this is the only line
+			// anyone has of it (doc/SERVING.md, "A deploy reaches the tablet").
+			const why = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+			const skipped = refused.map((i) => kept[i].from).join(', ');
+			const answer =
+				pick === null
+					? '503 offline'
+					: `the copy kept in ${kept[pick].from}` +
+						(candidates[pick].chunks.length
+							? `, its files in ${[...new Set(candidates[pick].chunks.map((p) => held.get(p)))].join(', ')}`
+							: '');
+			console.warn(
+				`tsundoku: ${req.url} could not be fetched (${why}); answered with ${answer}` +
+					(skipped ? `; refused, its files in no cache: ${skipped}` : '')
+			);
+		}
+		if (pick !== null) return kept[pick].res;
 		return new Response('offline', { status: 503, headers: { 'content-type': 'text/plain' } });
 	}
 }
@@ -277,7 +384,11 @@ sw.addEventListener('fetch', (event) => {
 		event.respondWith(webShellFile(req, path));
 		return;
 	}
-	if (ASSETS.has(path)) {
+	// A file named by its content is the same in any build that has it: an
+	// older build's, kept for a screen still kept under it (activate), runs
+	// that screen offline, or a tab left open across the update (the web
+	// edition answered these above).
+	if (ASSETS.has(path) || path.startsWith(IMMUTABLE)) {
 		event.respondWith(caches.match(req).then((hit) => hit ?? fetch(req)));
 		return;
 	}
