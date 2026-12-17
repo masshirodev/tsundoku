@@ -674,6 +674,19 @@ Mihon's, in their own tables (migration 44: `novel_repos`, `novel_listings`,
   A HAND (failed to load in the host, with TRY AGAIN; or OBSOLETE), UPDATES,
   INSTALLED; UPDATE, UPDATE ALL and BACK TO for a week; REMOVE through the
   sheet. A plugin is `ln:<id>` in the page's forms and its icon's route.
+- **Two repositories, one plugin.** A plugin's id is its source, so two
+  repositories listing one id list the same plugin, as an extension's
+  package is listed twice. An installed plugin updates only from the
+  repository it was installed from (`novel_plugins.repo_id`,
+  `novelListingToInstall`), and UPDATES offers what that one lists: still that
+  one when it stops answering (its listings are kept), and UPDATE says
+  `<REPOSITORY> NO LONGER LISTS <ID>` when only another does (neither obsolete
+  nor updatable). Once the reader removes that repository, the first that
+  lists it serves. AVAILABLE draws one row from the first repository
+  (`novelListings`), and REPOSITORY (`n<id>`) finds the plugin under any
+  repository that lists it. There is no shared-source refusal for plugins, as
+  there is for extensions: series are `lnreader:<id>:…` and `novel_plugins.id`
+  is the key, so two plugins cannot hold one source.
 - **Trust.** LNReader signs nothing. A repository is trusted by its address
   over https, and a plugin's file is pinned by its SHA-256 when it's installed:
   what runs is what was fetched then, never a file changed under it. A plugin
@@ -685,7 +698,9 @@ Mihon's, in their own tables (migration 44: `novel_repos`, `novel_listings`,
 
 `tests/novel-plugins-db.spec.ts` (an index read, languages, versions, a
 repository added and kept when it stops answering, a plugin installed,
-updated, taken back, failing to load, removed) and the novels test in
+updated, taken back, failing to load, removed; two repositories listing one
+plugin: updates from its own, a failed one included, its own no longer
+listing it, its own removed, REPOSITORY under either) and the novels test in
 `tests/browse-extensions.e2e.ts` (an LNReader repository asked and added, a
 plugin installed and loaded in the real host, removed).
 

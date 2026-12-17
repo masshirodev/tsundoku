@@ -11,7 +11,9 @@ import {
 	findListing,
 	installed,
 	listings,
+	refuseHeldSources,
 	remove,
+	SourceHeldError,
 	type ExtensionInfo,
 	type Installed
 } from './extensions.ts';
@@ -208,12 +210,21 @@ export function availableView(opts: {
 	const have = new Set(installed().map((e) => e.pkg));
 	const sources = new Map<string, BrowseSource[]>();
 	for (const s of browseSources(true)) sources.set(s.pkg, [...(sources.get(s.pkg) ?? []), s]);
-	// One row a package, from the first repository that lists it.
-	const seen = new Set<string>();
+	// One row a package, drawn from the first repository that lists it
+	// (`listings()` is in repository order): its version, sources and `repoId`
+	// are that repository's. Saying that another
+	// repository has it too is not drawn yet. REPOSITORY reads [listedBy], every
+	// repository that lists the package, so filtering to the second one still
+	// finds it.
+	const listedBy = new Map<string, Set<number>>();
 	const pool: AvailableRow[] = [];
 	for (const l of listings()) {
-		if (seen.has(l.pkg)) continue;
-		seen.add(l.pkg);
+		const repos = listedBy.get(l.pkg);
+		if (repos) {
+			repos.add(l.repoId);
+			continue;
+		}
+		listedBy.set(l.pkg, new Set([l.repoId]));
 		const theirs = sources.get(l.pkg) ?? [];
 		const mostlyHidden = theirs.length > 0 && theirs.every((s) => s.mostlyHidden);
 		if (!opts.reveal && mostlyHidden) continue;
@@ -241,7 +252,7 @@ export function availableView(opts: {
 			(r) =>
 				searchMatches(opts.q ?? '', [r.name, ...r.sources.map((s) => s.name)]) &&
 				(f.installed === 'any' || r.installed === (f.installed === 'yes')) &&
-				(!f.repo || f.repo === `e${r.repoId}`) &&
+				(!f.repo || [...listedBy.get(r.pkg)!].some((id) => f.repo === `e${id}`)) &&
 				(f.adult === 'any' || r.adult === (f.adult === 'only')) &&
 				(!f.library || r.series > 0)
 		)
@@ -380,7 +391,11 @@ export function removeExtension(pkg: string, db: Database.Database = getDb()): v
 /**
  * TRY AGAIN on an extension that failed to load: the same APK, kept in the
  * store, offered to the engine again (a fix to the engine, or the engine
- * back up, is what changes between tries). True when it loaded.
+ * back up, is what changes between tries). True when it loaded. A failed
+ * install recorded its index's sources, and the engine's can differ: one
+ * another installed extension holds is refused as INSTALL refuses it
+ * (`refuseHeldSources`), its sources left as they were and the reason kept
+ * as its failure, and the SourceHeldError thrown for the band.
  */
 export async function loadAgain(
 	pkg: string,
@@ -395,6 +410,12 @@ export async function loadAgain(
 	try {
 		const { info } = await loader(new Uint8Array(readFileSync(path)));
 		db.transaction(() => {
+			refuseHeldSources(
+				db,
+				pkg,
+				info.name,
+				info.sources.map((s) => String(s.id))
+			);
 			db.prepare(`UPDATE engine_extensions SET failed = '', name = ? WHERE pkg = ?`).run(
 				info.name,
 				pkg
@@ -417,6 +438,7 @@ export async function loadAgain(
 			(e as Error).message || 'failed to load',
 			pkg
 		);
+		if (e instanceof SourceHeldError) throw e;
 		return false;
 	}
 }

@@ -54,6 +54,58 @@ export class UntrustedError extends Error {
 }
 
 /**
+ * Installing would take source ids another installed extension holds (a fork
+ * that kept the original's name and language has its ids). A source id is
+ * one extension's: its series, settings and kept answers follow the id, so
+ * the second install is refused, the first keeps them, and nothing was
+ * written. Carries the holder, named first so the band reads.
+ */
+export class SourceHeldError extends Error {
+	holder: { pkg: string; name: string };
+	constructor(holder: { pkg: string; name: string }, label: string, count: number) {
+		super(
+			`${label} already has ${count === 1 ? 'one of its sources' : `${count} of its sources`}: remove it first`
+		);
+		this.holder = holder;
+	}
+}
+
+/**
+ * Refuses, with SourceHeldError, source [ids] another installed extension
+ * than [pkg] holds; [name] is [pkg]'s own, so a fork named as its original is
+ * told apart by its package. `engine_sources.id` is one row an id, and both of
+ * its writers (`install` and TRY AGAIN's `loadAgain`) ask this before writing,
+ * so the extension that had the id first keeps it.
+ */
+export function refuseHeldSources(
+	db: Database.Database,
+	pkg: string,
+	name: string,
+	ids: string[]
+): void {
+	if (ids.length === 0) return;
+	const held = db
+		.prepare(
+			`SELECT s.pkg, e.name, COUNT(*) AS n FROM engine_sources s JOIN engine_extensions e ON e.pkg = s.pkg
+			WHERE s.id IN (SELECT value FROM json_each(?)) AND s.pkg != ?
+			GROUP BY s.pkg ORDER BY s.pkg LIMIT 1`
+		)
+		.get(JSON.stringify([...new Set(ids)]), pkg) as
+		{ pkg: string; name: string; n: number } | undefined;
+	if (!held) return;
+	const namesake =
+		held.name.toLowerCase() === name.toLowerCase() ||
+		!!db
+			.prepare(`SELECT 1 FROM engine_extensions WHERE name = ? COLLATE NOCASE AND pkg != ?`)
+			.get(held.name, held.pkg);
+	throw new SourceHeldError(
+		{ pkg: held.pkg, name: held.name },
+		namesake ? `${held.name} (${held.pkg})` : held.name,
+		held.n
+	);
+}
+
+/**
  * What fetching needs; injectable so the rules can be tested without a network.
  * [trusted] is the origin of the repository address the user typed: only
  * there may a fetch reach their own network (`trustingFetch`).
@@ -312,28 +364,27 @@ function listingsOf(repoId: number, db: Database.Database): Listing[] {
 	).map((r) => JSON.parse(r.listing) as Listing);
 }
 
-/** Every listing of every repository, with the repository it's from. */
+/**
+ * Every listing of every repository, with the repository it's from, in
+ * repository order: where two list one package, AVAILABLE draws the first.
+ */
 export function listings(db: Database.Database = getDb()): (Listing & { repoId: number })[] {
 	return (
-		db.prepare(`SELECT repo_id, listing FROM engine_listings`).all() as {
+		db.prepare(`SELECT repo_id, listing FROM engine_listings ORDER BY repo_id, pkg`).all() as {
 			repo_id: number;
 			listing: string;
 		}[]
 	).map((r) => ({ ...(JSON.parse(r.listing) as Listing), repoId: r.repo_id }));
 }
 
-export function findListing(
-	pkg: string,
-	db: Database.Database
-): (Listing & { repoId: number; fingerprint: string; repoBase: string }) | null {
-	const row = db
-		.prepare(
-			`SELECT l.repo_id, l.listing, r.fingerprint, r.base FROM engine_listings l JOIN engine_repos r ON r.id = l.repo_id
-			WHERE l.pkg = ? ORDER BY r.failed_at IS NOT NULL, r.id LIMIT 1`
-		)
-		.get(pkg) as
-		{ repo_id: number; listing: string; fingerprint: string; base: string } | undefined;
-	return row
+/** A listing as install reads it: with its repository's key and address. */
+export type RepoListing = Listing & { repoId: number; fingerprint: string; repoBase: string };
+
+type ListingRow = { repo_id: number; listing: string; fingerprint: string; base: string };
+const LISTING_SQL = `SELECT l.repo_id, l.listing, r.fingerprint, r.base FROM engine_listings l
+	JOIN engine_repos r ON r.id = l.repo_id`;
+const asRepoListing = (row: ListingRow | undefined): RepoListing | null =>
+	row
 		? {
 				...(JSON.parse(row.listing) as Listing),
 				repoId: row.repo_id,
@@ -341,6 +392,48 @@ export function findListing(
 				repoBase: row.base
 			}
 		: null;
+
+/**
+ * Any repository's listing of [pkg]: a first install's, and what "no
+ * repository lists it" (obsolete, REMOVE's stay rule) and the icon read.
+ * Where two repositories list it, one that answers wins over one that
+ * failed, then the lowest id: choosing between them is not offered yet.
+ */
+export function findListing(pkg: string, db: Database.Database): RepoListing | null {
+	return asRepoListing(
+		db
+			.prepare(`${LISTING_SQL} WHERE l.pkg = ? ORDER BY r.failed_at IS NOT NULL, r.id LIMIT 1`)
+			.get(pkg) as ListingRow | undefined
+	);
+}
+
+/**
+ * What INSTALL, UPDATE and UPDATES read for [pkg]. An installed extension
+ * updates only from the repository it came from (`engine_extensions.repo_id`),
+ * even when that repository stopped answering (its listings are kept) or
+ * another lists a newer version: another repository's APK is signed by
+ * another key, and moving to it unasked is what Mihon refuses. Null with
+ * [origin] named when that repository no longer lists it. A first install,
+ * or one whose repository the reader removed (`repo_id` NULL), has no origin
+ * to stay with and reads `findListing`.
+ */
+export function listingToInstall(
+	pkg: string,
+	db: Database.Database
+): { listing: RepoListing | null; origin: string | null } {
+	const origin = db
+		.prepare(
+			`SELECT r.id, r.name FROM engine_extensions e JOIN engine_repos r ON r.id = e.repo_id WHERE e.pkg = ?`
+		)
+		.get(pkg) as { id: number; name: string } | undefined;
+	if (!origin) return { listing: findListing(pkg, db), origin: null };
+	return {
+		listing: asRepoListing(
+			db.prepare(`${LISTING_SQL} WHERE l.repo_id = ? AND l.pkg = ?`).get(origin.id, pkg) as
+				ListingRow | undefined
+		),
+		origin: origin.name
+	};
 }
 
 /** Keeps [apk] in the store under its handle, written beside and renamed, so a crash never leaves half an APK. */
@@ -356,10 +449,12 @@ function store(apk: Uint8Array): string {
 }
 
 /**
- * Downloads [pkg]'s APK from the repository that lists it, checks it is
- * signed by that repository's key, keeps it, loads it into the engine, and
- * records it with its sources. An update keeps the previous version a week.
- * Throws UntrustedError (and installs nothing) when the signature doesn't hold.
+ * Downloads [pkg]'s APK from the repository that lists it (an update, from
+ * the one it came from: `listingToInstall`), checks it is signed by that
+ * repository's key, keeps it, loads it into the engine, and records it with
+ * its sources. An update keeps the previous version a week. Throws
+ * UntrustedError when the signature doesn't hold, and SourceHeldError when
+ * another installed extension has its sources; either installs nothing.
  */
 export async function install(
 	pkg: string,
@@ -368,18 +463,37 @@ export async function install(
 	loader: Loader = engineLoader,
 	db: Database.Database = getDb()
 ): Promise<void> {
-	let listing = findListing(pkg, db);
-	if (!listing) throw new RepoError(`No repository lists ${pkg}`);
+	const asked = listingToInstall(pkg, db);
+	let listing = asked.listing;
+	if (!listing)
+		throw new RepoError(
+			asked.origin ? `${asked.origin} no longer lists ${pkg}` : `No repository lists ${pkg}`
+		);
+	// Checked before anything is fetched or kept, by what the index says; the
+	// engine's own word is checked again below, before anything is written.
+	refuseHeldSources(
+		db,
+		pkg,
+		listing.name,
+		listing.sources.map((s) => s.id)
+	);
 	let res = await fetcher(listing.apkUrl, originOf(listing.repoBase));
 	// The index this install read can be days old, and a repository deletes an
 	// APK when it publishes the next version: MoviesMod 16.4 answered 404 once
 	// the repository had 16.5. Read that
-	// repository's index again, once, and ask for the APK it lists now.
+	// repository's index again, once, and ask for the APK it lists now. An
+	// update asks its own repository again, never another one through this door.
 	if (res.status === 404 || res.status === 410) {
 		const gone = listing.apkUrl;
 		await refreshRepo(listing.repoId, now, fetcher, db);
-		const fresh = findListing(pkg, db);
-		if (!fresh) throw new RepoError(`No repository lists ${pkg} any more`);
+		const again = listingToInstall(pkg, db);
+		const fresh = again.listing;
+		if (!fresh)
+			throw new RepoError(
+				again.origin
+					? `${again.origin} no longer lists ${pkg}`
+					: `No repository lists ${pkg} any more`
+			);
 		if (fresh.apkUrl !== gone) {
 			listing = fresh;
 			res = await fetcher(listing.apkUrl, originOf(listing.repoBase));
@@ -413,40 +527,52 @@ export async function install(
 	const before = db
 		.prepare(`SELECT handle, version_name FROM engine_extensions WHERE pkg = ?`)
 		.get(pkg) as { handle: string; version_name: string } | undefined;
-	db.transaction(() => {
-		const isUpdate = before && before.handle !== handle;
-		db.prepare(
-			`INSERT INTO engine_extensions (pkg, repo_id, name, kind, version_code, version_name, lib, adult, handle,
-				previous_handle, previous_version, previous_until, installed_at, updated_at, failed, webview)
-			VALUES (@pkg, @repo, @name, @kind, @code, @version, @lib, @adult, @handle, NULL, NULL, NULL, @now, @now, @failed, @webview)
-			ON CONFLICT (pkg) DO UPDATE SET repo_id = @repo, name = @name, kind = @kind, version_code = @code,
-				version_name = @version, lib = @lib, adult = @adult, handle = @handle, updated_at = @now, failed = @failed,
-				webview = @webview,
-				previous_handle = CASE WHEN @isUpdate THEN engine_extensions.handle ELSE previous_handle END,
-				previous_version = CASE WHEN @isUpdate THEN engine_extensions.version_name ELSE previous_version END,
-				previous_until = CASE WHEN @isUpdate THEN @until ELSE previous_until END`
-		).run({
-			pkg,
-			repo: listing.repoId,
-			name: info?.name || listing.name,
-			kind: listing.kind,
-			code: listing.versionCode,
-			version: info?.versionName || listing.versionName,
-			lib: listing.lib,
-			adult: listing.adult ? 1 : 0,
-			handle,
-			now,
-			failed,
-			webview,
-			isUpdate: isUpdate ? 1 : 0,
-			until: now + KEEP_PREVIOUS_MS
-		});
-		setSources(
-			db,
-			pkg,
-			info ? info.sources.map((s) => ({ ...s, id: String(s.id) })) : listing.sources
-		);
-	})();
+	const sources = info ? info.sources.map((s) => ({ ...s, id: String(s.id) })) : listing.sources;
+	const isUpdate = before && before.handle !== handle;
+	const row = {
+		pkg,
+		repo: listing.repoId,
+		name: info?.name || listing.name,
+		kind: listing.kind,
+		code: listing.versionCode,
+		version: info?.versionName || listing.versionName,
+		lib: listing.lib,
+		adult: listing.adult ? 1 : 0,
+		handle,
+		now,
+		failed,
+		webview,
+		isUpdate: isUpdate ? 1 : 0,
+		until: now + KEEP_PREVIOUS_MS
+	};
+	try {
+		db.transaction(() => {
+			// The engine's sources can differ from the index's; a refusal here
+			// undoes the transaction, so nothing below is written.
+			refuseHeldSources(
+				db,
+				pkg,
+				row.name,
+				sources.map((s) => s.id)
+			);
+			db.prepare(
+				`INSERT INTO engine_extensions (pkg, repo_id, name, kind, version_code, version_name, lib, adult, handle,
+					previous_handle, previous_version, previous_until, installed_at, updated_at, failed, webview)
+				VALUES (@pkg, @repo, @name, @kind, @code, @version, @lib, @adult, @handle, NULL, NULL, NULL, @now, @now, @failed, @webview)
+				ON CONFLICT (pkg) DO UPDATE SET repo_id = @repo, name = @name, kind = @kind, version_code = @code,
+					version_name = @version, lib = @lib, adult = @adult, handle = @handle, updated_at = @now, failed = @failed,
+					webview = @webview,
+					previous_handle = CASE WHEN @isUpdate THEN engine_extensions.handle ELSE previous_handle END,
+					previous_version = CASE WHEN @isUpdate THEN engine_extensions.version_name ELSE previous_version END,
+					previous_until = CASE WHEN @isUpdate THEN @until ELSE previous_until END`
+			).run(row);
+			setSources(db, pkg, sources);
+		})();
+	} catch (e) {
+		// The APK kept above is no one's now, unless it already was someone's.
+		if (e instanceof SourceHeldError) dropUnheld(handle, db);
+		throw e;
+	}
 }
 
 function setSources(
@@ -455,6 +581,8 @@ function setSources(
 	sources: { id: string; name: string; lang: string; baseUrl?: string }[]
 ) {
 	db.prepare(`DELETE FROM engine_sources WHERE pkg = ?`).run(pkg);
+	// OR REPLACE meets only an id the extension lists twice: another
+	// extension's ids were refused before this (`refuseHeldSources`).
 	const put = db.prepare(
 		`INSERT OR REPLACE INTO engine_sources (id, pkg, name, lang, base_url) VALUES (?, ?, ?, ?, ?)`
 	);
@@ -494,6 +622,16 @@ export function back(pkg: string, now = Date.now(), db: Database.Database = getD
 	return true;
 }
 
+/** Deletes [handle]'s APK from the store unless an installed version or a kept previous one is it. */
+function dropUnheld(handle: string, db: Database.Database) {
+	if (
+		!db
+			.prepare(`SELECT 1 FROM engine_extensions WHERE handle = ? OR previous_handle = ?`)
+			.get(handle, handle)
+	)
+		rmSync(apkPath(handle), { force: true });
+}
+
 /** Uninstalls [pkg]. Its sources go; their preferences stay for a reinstall. */
 export function remove(pkg: string, db: Database.Database = getDb()): void {
 	const row = db
@@ -501,14 +639,7 @@ export function remove(pkg: string, db: Database.Database = getDb()): void {
 		.get(pkg) as { handle: string; previous_handle: string | null } | undefined;
 	if (!row) return;
 	db.prepare(`DELETE FROM engine_extensions WHERE pkg = ?`).run(pkg);
-	for (const h of [row.handle, row.previous_handle])
-		if (
-			h &&
-			!db
-				.prepare(`SELECT 1 FROM engine_extensions WHERE handle = ? OR previous_handle = ?`)
-				.get(h, h)
-		)
-			rmSync(apkPath(h), { force: true });
+	for (const h of [row.handle, row.previous_handle]) if (h) dropUnheld(h, db);
 }
 
 /** Drops previous versions older than their week. */
@@ -539,7 +670,7 @@ export type Installed = {
 	repoId: number | null;
 	previousVersion: string | null;
 	previousUntil: number | null;
-	/** The repository's newer version, when it has one. */
+	/** Its own repository's newer version, when it has one (`listingToInstall`). */
 	update: string | null;
 	sources: { id: string; name: string; lang: string }[];
 	/** Its code uses a WebView (migration 78): NEEDS A WEBVIEW. False while not known. */
@@ -569,7 +700,8 @@ export function installed(db: Database.Database = getDb()): Installed[] {
 		`SELECT id, name, lang FROM engine_sources WHERE pkg = ? ORDER BY lang, name`
 	);
 	return rows.map((r) => {
-		const listing = findListing(r.pkg, db);
+		// The same listing UPDATE installs, so UPDATES offers only what it would.
+		const listing = listingToInstall(r.pkg, db).listing;
 		return {
 			pkg: r.pkg,
 			name: r.name,

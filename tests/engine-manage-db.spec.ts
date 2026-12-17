@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NO_EXT_FILTERS, type ExtFilters } from '../src/lib/library/ext-filters';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,6 +15,7 @@ const { ensureRoot, writeSeries } = await import('$lib/server/import/write');
 const { forgetSourceUse } = await import('$lib/server/library-sources');
 const { setSetting } = await import('$lib/server/settings');
 const manage = await import('$lib/server/engine/manage');
+const { SourceHeldError } = await import('$lib/server/engine/extensions');
 const { groupIntoSeries } = await import('$lib/server/books');
 const { enqueue } = await import('$lib/server/engine/queue');
 
@@ -103,9 +104,10 @@ const listing = (
 	pkg: string,
 	name: string,
 	code: number,
-	o: { adult?: boolean; langs?: string[] } = {}
+	o: { adult?: boolean; langs?: string[]; repo?: number } = {}
 ) =>
-	db.prepare(`INSERT INTO engine_listings (repo_id, pkg, listing) VALUES (1, ?, ?)`).run(
+	db.prepare(`INSERT INTO engine_listings (repo_id, pkg, listing) VALUES (?, ?, ?)`).run(
+		o.repo ?? 1,
 		pkg,
 		JSON.stringify({
 			pkg,
@@ -284,6 +286,34 @@ describe('the available list (doc/BROWSE.md, "Filters")', () => {
 	});
 });
 
+describe('the available list with two repositories', () => {
+	const f = (o: Partial<ExtFilters>): ExtFilters => ({ ...NO_EXT_FILTERS, langs: [], ...o });
+	const rows = (repo: string) =>
+		manage
+			.availableView({ kind: 'manga', filters: f({ repo }), reveal: false })
+			.rows.map((r) => [r.name, r.repoId, r.versionCode]);
+
+	it('REPOSITORY finds a package in any repository that lists it, and the row stays the first one’s', () => {
+		db.prepare(
+			`INSERT INTO engine_repos (id, base, name, fingerprint, added_at) VALUES (2, 'https://r2/', 'Repo Two', 'f', 0)`
+		).run();
+		try {
+			listing('g.en', 'English One', 5, { repo: 2 });
+			listing('z.two', 'Only Two', 1, { repo: 2 });
+			expect(rows('e2')).toEqual([
+				['English One', 1, 1],
+				['Only Two', 2, 1]
+			]);
+			expect(rows('e1')).toContainEqual(['English One', 1, 1]);
+			expect(rows('e1').map(([name]) => name)).not.toContain('Only Two');
+			// Still one row a package, unfiltered.
+			expect(rows('').filter(([name]) => name === 'English One')).toEqual([['English One', 1, 1]]);
+		} finally {
+			db.prepare(`DELETE FROM engine_repos WHERE id = 2`).run();
+		}
+	});
+});
+
 describe('removing an extension', () => {
 	it('reaches a group’s books by their own keys: counted once per source, and only its own queued book taken out', () => {
 		ext('m.grouped', 'Grouped Source');
@@ -343,6 +373,49 @@ describe('removing an extension', () => {
 });
 
 describe('TRY AGAIN', () => {
+	it('refuses sources another installed extension has, naming it, and writes none of them', async () => {
+		mkdirSync(store, { recursive: true });
+		writeFileSync(join(store, `${'c.failed'.padEnd(64, '0')}.apk`), Buffer.from('apk'));
+		db.prepare(
+			`INSERT INTO kept_answers (source_id, what, is_list, settings, answer, kept_at) VALUES ('10', 'popular', 1, '', '[]', 1)`
+		).run();
+		const holders = db.prepare(`SELECT id, pkg FROM engine_sources WHERE id IN ('10', '71')`);
+		const before = holders.all();
+		let loaded = false;
+		try {
+			const e = await manage
+				.loadAgain('c.failed', async () => {
+					loaded = true;
+					return {
+						info: {
+							name: 'Broken',
+							versionName: '1.0',
+							versionCode: 1,
+							sources: [
+								{ id: 71, name: 'Broken', lang: 'en' },
+								{ id: 10, name: 'Broken', lang: 'en' }
+							]
+						}
+					};
+				})
+				.catch((x) => x);
+			expect(loaded).toBe(true);
+			expect(e).toBeInstanceOf(SourceHeldError);
+			const why = 'Current already has one of its sources: remove it first';
+			expect(e.message).toBe(why);
+			expect(before).toEqual([{ id: '10', pkg: 'a.current' }]);
+			expect(holders.all()).toEqual(before);
+			expect(
+				db.prepare(`SELECT failed, name FROM engine_extensions WHERE pkg = 'c.failed'`).get()
+			).toEqual({ failed: why, name: 'Broken' });
+			expect(
+				db.prepare(`SELECT COUNT(*) AS n FROM kept_answers WHERE source_id = '10'`).get()
+			).toEqual({ n: 1 });
+		} finally {
+			db.prepare(`DELETE FROM kept_answers WHERE source_id = '10'`).run();
+		}
+	});
+
 	it('loads the kept APK again, clearing the failure and naming its sources', async () => {
 		mkdirSync(store, { recursive: true });
 		writeFileSync(join(store, `${'c.failed'.padEnd(64, '0')}.apk`), Buffer.from('apk'));
@@ -379,5 +452,83 @@ describe('TRY AGAIN', () => {
 				info: { name: '', versionName: '', versionCode: 0, sources: [] }
 			}))
 		).toBe(false);
+	});
+});
+
+describe('TRY AGAIN, the action', () => {
+	// loadAgain is stubbed, so only the action's answer to each outcome is under test.
+	let answer: () => Promise<boolean>;
+	let actions: typeof import('../src/routes/browse/extensions/+page.server').actions;
+	// The page's own copy after resetModules: the file's SourceHeldError is another class.
+	let Held: typeof SourceHeldError;
+	const env = { url: process.env.ENGINE_URL, token: process.env.ENGINE_TOKEN };
+	const pkg = 'eu.example.extension.b';
+
+	beforeEach(async () => {
+		vi.resetModules();
+		vi.doMock('$lib/server/engine/manage', async (orig) => ({
+			...(await orig<typeof import('$lib/server/engine/manage')>()),
+			loadAgain: () => answer()
+		}));
+		({ actions } = await import('../src/routes/browse/extensions/+page.server'));
+		({ SourceHeldError: Held } = await import('$lib/server/engine/extensions'));
+		process.env.ENGINE_URL = 'http://127.0.0.1:1';
+		process.env.ENGINE_TOKEN = 'engine-manage';
+	});
+
+	afterEach(() => {
+		vi.doUnmock('$lib/server/engine/manage');
+		vi.resetModules();
+		for (const [k, v] of [
+			['ENGINE_URL', env.url],
+			['ENGINE_TOKEN', env.token]
+		] as const)
+			if (v === undefined) delete process.env[k];
+			else process.env[k] = v;
+	});
+
+	const post = () => {
+		const form = new FormData();
+		form.set('pkg', pkg);
+		return actions.retry({
+			request: new Request('http://localhost/browse/extensions', { method: 'POST', body: form })
+		} as never) as Promise<{ status: number; data: Record<string, unknown> }>;
+	};
+
+	it('answers sources another extension has with the band, naming it, and says so in the log', async () => {
+		answer = async () => {
+			throw new Held({ pkg: 'eu.example.extension.a', name: 'Example A' }, 'Example A', 1);
+		};
+		const logged: string[] = [];
+		const error = console.error;
+		console.error = (line: string) => void logged.push(line);
+		try {
+			const got = await post();
+			expect(got).toMatchObject({
+				status: 409,
+				data: { pkg, message: 'Example A already has one of its sources: remove it first' }
+			});
+			expect(got.data.signers).toBeUndefined();
+			expect(logged).toEqual([
+				`tsundoku: extensions: WARN ${pkg} refused: Example A already has one of its sources: remove it first`
+			]);
+		} finally {
+			console.error = error;
+		}
+	});
+
+	it('says it still does not load when it does not', async () => {
+		answer = async () => false;
+		expect(await post()).toMatchObject({
+			status: 502,
+			data: { pkg, message: 'It still does not load' }
+		});
+	});
+
+	it('lets any other failure through to the error page', async () => {
+		answer = async () => {
+			throw new Error('the engine fell over');
+		};
+		await expect(post()).rejects.toThrow('the engine fell over');
 	});
 });
