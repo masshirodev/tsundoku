@@ -3118,17 +3118,49 @@ describe('ADD TO A SHOW', () => {
 	it('FOLLOW follows the appended last season, and its UNDO gives the show its own back', () => {
 		db.prepare(`UPDATE series SET followed_at = ? WHERE id = 102`).run(at(6));
 		db.prepare(`UPDATE series SET followed_at = ? WHERE id = 103`).run(at(7));
+		// Read before the merge, which moves each season's key onto the show's rows.
+		const [second, third] = [own(102).key, own(103).key];
 		books.mergeSeasons({ seriesIds: [101, 102], name: 'One Show', now: NOW });
 		expect(db.prepare(`SELECT followed_at FROM series WHERE id = 101`).get()).toEqual({
 			followed_at: at(6)
 		});
+		books.appendSeasons({ showId: 101, seriesIds: [103], now: NOW });
+		// Followed, and now asking the newcomer's source: the show's own FOLLOW is kept.
+		expect(db.prepare(`SELECT followed_at FROM series WHERE id = 101`).get()).toEqual({
+			followed_at: at(6)
+		});
+		expect(facts.followOrigin(101, db).key).toBe(third);
+		books.undoAppend(101, NOW, NOW);
+		expect(db.prepare(`SELECT followed_at FROM series WHERE id = 101`).get()).toEqual({
+			followed_at: at(6)
+		});
+		expect(facts.followOrigin(101, db).key).toBe(second);
+	});
+
+	it('a followed show stays followed when an unfollowed season joins, asking it now', () => {
+		db.prepare(`UPDATE series SET followed_at = ? WHERE id = 102`).run(at(6));
+		const third = own(103).key;
+		books.mergeSeasons({ seriesIds: [101, 102], name: 'One Show', now: NOW });
+		books.appendSeasons({ showId: 101, seriesIds: [103], now: NOW });
+		expect(db.prepare(`SELECT followed_at FROM series WHERE id = 101`).get()).toEqual({
+			followed_at: at(6)
+		});
+		expect(facts.followOrigin(101, db)).toEqual({ key: third, season: 3 });
+	});
+
+	it('a show nobody followed takes the newcomer’s FOLLOW, and its UNDO leaves it unfollowed', () => {
+		db.prepare(`UPDATE series SET followed_at = ? WHERE id = 103`).run(at(7));
+		books.mergeSeasons({ seriesIds: [101, 102], name: 'One Show', now: NOW });
 		books.appendSeasons({ showId: 101, seriesIds: [103], now: NOW });
 		expect(db.prepare(`SELECT followed_at FROM series WHERE id = 101`).get()).toEqual({
 			followed_at: at(7)
 		});
 		books.undoAppend(101, NOW, NOW);
 		expect(db.prepare(`SELECT followed_at FROM series WHERE id = 101`).get()).toEqual({
-			followed_at: at(6)
+			followed_at: null
+		});
+		expect(db.prepare(`SELECT followed_at FROM series WHERE id = 103`).get()).toEqual({
+			followed_at: at(7)
 		});
 	});
 
@@ -3396,5 +3428,140 @@ describe('renumbering seasons, and putting one back', () => {
 		books.takeOutSeason(101, 3, NOW);
 		books.putSeasonBack(101, 103, 3, NOW);
 		expect(followed()).toBe(at(7));
+	});
+});
+
+/**
+ * MIGHT BE SEASON N OF <SHOW> (doc/WORKS.md, "A season added later"): the
+ * offer a series added later gets, and every reason it gets none. The shows
+ * here are made up; the fixture's Work is taken away, since a series in a
+ * Work is offered nothing.
+ */
+describe('MIGHT BE SEASON N OF <SHOW>', () => {
+	const lantern = (id: number, title: string, key = `aniyomi:7:/hl-${id}`) => {
+		series({
+			id,
+			key,
+			folder: `Anime/HL ${id}`,
+			title,
+			rating: 0,
+			favourite: 0,
+			addedAt: at(id - 200),
+			season: 1,
+			read: 'none'
+		});
+		insert(`INSERT INTO anime_series (series_id, folder) VALUES (?, ?)`, [id, `Anime/HL ${id}`]);
+		episode(id, 1, 1, 'no');
+		return id;
+	};
+	beforeEach(() => {
+		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+		lantern(201, 'Harbor Lanterns');
+		lantern(202, 'Harbor Lanterns Season 2');
+	});
+
+	it('offers a merged show its next season, with the reason the board words', () => {
+		books.mergeSeasons({ seriesIds: [201, 202], name: 'Harbor Lanterns', now: NOW });
+		lantern(203, 'Harbor Lanterns Season 3');
+		expect(books.seasonOfferFor(203, false)).toEqual({
+			showId: 201,
+			name: 'Harbor Lanterns',
+			merged: true,
+			season: 3,
+			reason: 'SAME SOURCE · THE SAME TITLE WITH “SEASON 3” · THAT SHOW HAS 2 SEASONS, 2 EPISODES',
+			key: 'show:aniyomi:7:/hl-201'
+		});
+		// The show itself, and a season inside it, are offered nothing.
+		expect(books.seasonOfferFor(201, false)).toBeNull();
+		expect(books.seasonOfferFor(202, false)).toBeNull();
+	});
+
+	it('offers an anime of one season its second, which GROUP AS ONE SHOW would merge', () => {
+		expect(books.seasonOfferFor(202, false)).toEqual({
+			showId: 201,
+			name: 'Harbor Lanterns',
+			merged: false,
+			season: 2,
+			reason: 'SAME SOURCE · THE SAME TITLE WITH “SEASON 2” · THAT SERIES HAS 1 SEASON, 1 EPISODE',
+			key: 'show:aniyomi:7:/hl-201'
+		});
+		// Nothing is offered the other way round: the first season names no marker.
+		expect(books.seasonOfferFor(201, false)).toBeNull();
+	});
+
+	it('takes an anime on its own for a first season only when its title names none', () => {
+		db.prepare(`UPDATE series SET title = 'Harbor Lanterns Season 3' WHERE id = 201`).run();
+		// "Season 2" does not follow a "Season 3" standing alone.
+		expect(books.seasonOfferFor(202, false)).toBeNull();
+	});
+
+	it('offers nothing from another source, for another show, or past the next season', () => {
+		books.mergeSeasons({ seriesIds: [201, 202], name: 'Harbor Lanterns', now: NOW });
+		lantern(203, 'Harbor Lanterns Season 3', 'aniyomi:9:/elsewhere');
+		lantern(204, 'Harbor Lanterns of the North Season 3');
+		lantern(205, 'Harbor Lanterns Season 5');
+		expect(books.seasonOfferFor(203, false)).toBeNull();
+		expect(books.seasonOfferFor(204, false)).toBeNull();
+		expect(books.seasonOfferFor(205, false)).toBeNull();
+	});
+
+	it('offers nothing for a hidden series with reveal off, and only a show hidden the same way', () => {
+		books.mergeSeasons({ seriesIds: [201, 202], name: 'Harbor Lanterns', now: NOW });
+		lantern(203, 'Harbor Lanterns Season 3');
+		library.setHidden([203], true);
+		expect(books.seasonOfferFor(203, false)).toBeNull();
+		// Reveal on: a hidden newcomer cannot join a visible show.
+		expect(books.seasonOfferFor(203, true)).toBeNull();
+		library.setHidden([201], true);
+		expect(books.seasonOfferFor(203, true)?.showId).toBe(201);
+		expect(books.seasonOfferFor(203, false)).toBeNull();
+	});
+
+	it('offers nothing to a series in a Work, nor a show one of a Work', () => {
+		lantern(203, 'Harbor Lanterns Season 2', 'aniyomi:7:/hl-203');
+		const work = insert(`INSERT INTO works (name, created_at, order_mode) VALUES (?, ?, 'hand')`, [
+			'Lanterns',
+			NOW
+		]);
+		insert(`INSERT INTO work_series (work_id, series_id, position) VALUES (?, ?, 1)`, [work, 202]);
+		expect(books.seasonOfferFor(202, false)).toBeNull();
+		insert(`INSERT INTO work_series (work_id, series_id, position) VALUES (?, ?, 2)`, [work, 201]);
+		expect(books.seasonOfferFor(203, false)).toBeNull();
+	});
+
+	it('NOT THIS never offers that show to that series again, and its UNDO brings it back', () => {
+		books.mergeSeasons({ seriesIds: [201, 202], name: 'Harbor Lanterns', now: NOW });
+		lantern(203, 'Harbor Lanterns Season 3');
+		const key = books.seasonOfferFor(203, false)!.key;
+		books.declineSeasonOffer(203, key, NOW);
+		expect(books.seasonOfferFor(203, false)).toBeNull();
+		books.undoSeasonDecline(203, key);
+		expect(books.seasonOfferFor(203, false)?.showId).toBe(201);
+	});
+
+	it('a source key longer than the library file keeps is cut, and NOT THIS still holds', () => {
+		const long = `aniyomi:7:/${'x'.repeat(600)}`;
+		db.prepare(`UPDATE series SET origin_key = ? WHERE id = 201`).run(long);
+		books.mergeSeasons({ seriesIds: [201, 202], name: 'Harbor Lanterns', now: NOW });
+		lantern(203, 'Harbor Lanterns Season 3');
+		const key = books.seasonOfferFor(203, false)!.key;
+		// `tmdb_offers_declined.offer` is `text(500)` in the library file.
+		expect(key).toBe(`show:${long.slice(0, 480)}`);
+		books.declineSeasonOffer(203, key, NOW);
+		expect(books.seasonOfferFor(203, false)).toBeNull();
+	});
+
+	it('ADD AS SEASON N makes the newcomer the season FOLLOW follows', () => {
+		db.prepare(`UPDATE series SET followed_at = ? WHERE id = 202`).run(at(6));
+		books.mergeSeasons({ seriesIds: [201, 202], name: 'Harbor Lanterns', now: NOW });
+		lantern(203, 'Harbor Lanterns Season 3');
+		const offer = books.seasonOfferFor(203, false)!;
+		books.appendSeasons({ showId: offer.showId, seriesIds: [203], now: NOW });
+		expect(facts.followOrigin(201, db)).toEqual({ key: 'aniyomi:7:/hl-203', season: 3 });
+		expect(db.prepare(`SELECT followed_at FROM series WHERE id = 201`).get()).toEqual({
+			followed_at: at(6)
+		});
+		// Once in the show, it is offered nothing.
+		expect(books.seasonOfferFor(203, false)).toBeNull();
 	});
 });

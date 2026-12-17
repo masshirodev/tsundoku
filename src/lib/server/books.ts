@@ -8,12 +8,12 @@ import { isSameWork } from './work-identity.ts';
 import { hueFor } from '../library/cover.ts';
 import { setKey, suggestionSets, type Candidate, type Suggestion } from '../library/books.ts';
 import type { Rating } from '../library/types.ts';
-import { kindFacts, kindsGrouped, type Kind } from '../library/kinds.ts';
-import { keyFamily, parseKey } from '../library/downloads.ts';
+import { KINDS, kindFacts, kindsGrouped, type Kind } from '../library/kinds.ts';
+import { keyFamily, parseKey, sourceOfKey } from '../library/downloads.ts';
 import { resequenceAnime, seasonFacts } from './season-facts.ts';
 import { factsOfRow, marksOfOldRow, namedHere, readFacts, writeFacts } from './series-edit.ts';
 import { keepName } from '../library/series-edit.ts';
-import { rankShows } from '../library/season-name.ts';
+import { newcomerSeason, rankShows, seasonMark } from '../library/season-name.ts';
 import { isChosen } from '../library/cover-pick.ts';
 import { coverToPart, coverToSeries, NO_PICTURE, readChoice, singleBook } from './series-covers.ts';
 
@@ -2816,6 +2816,146 @@ export function showsToJoin(seriesIds: number[], reveal: boolean): ShowToJoin[] 
 	).map((s) => shows.find((x) => x.id === s.id)!);
 }
 
+/**
+ * MIGHT BE SEASON N OF <SHOW> (doc/WORKS.md, "A season added later"): the
+ * one show a series added later might be the next season of. Nothing joins
+ * here: ADD AS SEASON N opens the GROUP sheet, and only its tap merges.
+ */
+export type SeasonOffer = {
+	/** The show: a merged one, or an anime of one season (`merged` false). */
+	showId: number;
+	name: string;
+	merged: boolean;
+	/** The number the newcomer would take: the show's seasons plus one. */
+	season: number;
+	/** `SAME SOURCE · THE SAME TITLE WITH “SEASON 3” · THAT SHOW HAS 2 SEASONS, 40 EPISODES`. */
+	reason: string;
+	/** What NOT THIS stores for the newcomer (`tmdb_offers_declined`): `show:<the show's key>`. */
+	key: string;
+};
+
+/**
+ * The offer for one series, or null. None for a series that is not an
+ * anime in the library, is hidden with reveal off, holds more than one season
+ * of its own, is merged or held by a merge, or is in a Work; and none naming
+ * a show it could not join: another source, another hidden-ness or root, one
+ * in a Work, or one the user said NOT THIS to for this series. The title rule
+ * is `newcomerSeason`: the show's name or a season's title with the next
+ * season's marker after it. Of several shows that pass, the one watched most
+ * recently, then the one made first (`rankShows`).
+ */
+export function seasonOfferFor(seriesId: number, reveal: boolean): SeasonOffer | null {
+	const db = getDb();
+	const me = db
+		.prepare(`SELECT id, title, origin_key AS key FROM series WHERE id = ?`)
+		.get(seriesId) as { id: number; title: string; key: string | null } | undefined;
+	if (!me || newcomerRefusal(db, seriesId) !== null) return null;
+	const hidden = isHiddenSeries(db, seriesId);
+	// The card's rule, said first and cheaply: the filters below would come to
+	// the same (reveal off lists no hidden show, and a hidden newcomer joins only
+	// a hidden one), after reading every anime in the library.
+	if (hidden && !reveal) return null;
+	if (workHoldingSeries(db, seriesId) !== null) return null;
+	const source = sourceOfKey(me.key);
+	if (!source) return null;
+	const declined = db.prepare(
+		`SELECT 1 FROM tmdb_offers_declined WHERE series_id = ? AND offer = ?`
+	);
+	// Cut to what the library file keeps (`tmdb_offers_declined.offer`, 500) and
+	// UNDO takes: a prefix of a source key is as stable as the key across a
+	// restore, where a cut the file made on its own would no longer match.
+	const keyOf = (show: { id: number; key: string | null }) =>
+		`show:${(show.key ?? `series-${show.id}`).slice(0, 480)}`;
+	type Candidate = {
+		id: number;
+		name: string;
+		key: string | null;
+		watchedAt: number | null;
+		merged: number;
+	};
+	// Video kinds only, in SQL: the library's other series can never be a season.
+	const video = KINDS.filter((k) => kindFacts(k).medium === 'video');
+	const candidates = db
+		.prepare(
+			`SELECT s.id, s.title AS name, s.origin_key AS key,
+				(SELECT MAX(e.last_opened_at) FROM entries e WHERE e.series_id = s.id) AS watchedAt,
+				EXISTS (SELECT 1 FROM season_merges m WHERE m.series_id = s.id) AS merged
+			FROM series s JOIN roots r ON r.id = s.root_id
+			WHERE s.id != ? AND s.reserve_at IS NULL AND s.kind IN (${video.map(() => '?').join(',')})
+			AND ${libraryWhere(reveal)}`
+		)
+		.all(seriesId, ...video) as Candidate[];
+	const seasonsOf = db.prepare(
+		`SELECT origin_key AS key, COALESCE(source_title, '') AS title
+		FROM series_season_facts WHERE series_id = ? ORDER BY season`
+	);
+	// The cheap tests first (the source, then the title), the refusals last.
+	const shows = candidates
+		.map((c) => {
+			const facts = c.merged
+				? (seasonsOf.all(c.id) as { key: string | null; title: string }[]).map((f) => ({
+						key: f.key ?? c.key,
+						title: f.title
+					}))
+				: [{ key: c.key, title: c.name }];
+			return { ...c, facts, seasons: facts.map((f) => f.title) };
+		})
+		.filter((c) => c.facts.some((f) => sourceOfKey(f.key) === source))
+		// An anime on its own is a show's first season only when its title says no
+		// other: "X Season 3" alone is no show of one that "X Season 2" follows.
+		.filter((c) => c.merged || seasonMark(c.name) === null)
+		.map((c) => ({ ...c, mark: newcomerSeason(me.title, { name: c.name, seasons: c.seasons }) }))
+		.filter((c) => c.mark !== null)
+		.filter((c) => {
+			if (c.merged) return appendRefusal(db, c.id, [seriesId]) === null;
+			// An anime of one season, which GROUP AS ONE SHOW would merge with it.
+			if (newcomerRefusal(db, c.id) !== null) return false;
+			if (workHoldingSeries(db, c.id) !== null) return false;
+			const roots = [c.id, seriesId].map((id) => seriesRow(db, id)!.root_id);
+			return alike(db, roots) && isHiddenSeries(db, c.id) === hidden;
+		})
+		.filter((c) => !declined.get(seriesId, keyOf(c)));
+	const show = rankShows([me.title], shows)[0];
+	if (!show) return null;
+	const episodes = (
+		db
+			.prepare(
+				`SELECT COUNT(*) AS n FROM entries WHERE series_id = ? AND shadowed = 0 AND matter = ''`
+			)
+			.get(show.id) as { n: number }
+	).n;
+	const n = show.facts.length;
+	return {
+		showId: show.id,
+		name: show.name,
+		merged: show.merged === 1,
+		season: n + 1,
+		reason: [
+			'SAME SOURCE',
+			`THE SAME TITLE WITH “${show.mark!.marker.toUpperCase()}”`,
+			`THAT ${show.merged ? 'SHOW' : 'SERIES'} HAS ${n} ${n === 1 ? 'SEASON' : 'SEASONS'}, ${episodes} ${episodes === 1 ? 'EPISODE' : 'EPISODES'}`
+		].join(' · '),
+		key: keyOf(show)
+	};
+}
+
+/** NOT THIS on MIGHT BE SEASON N: this series is never offered that show again. */
+export function declineSeasonOffer(seriesId: number, key: string, now = Date.now()): void {
+	getDb()
+		.prepare(
+			`INSERT INTO tmdb_offers_declined (series_id, offer, at) VALUES (?, ?, ?)
+			ON CONFLICT (series_id, offer) DO NOTHING`
+		)
+		.run(seriesId, key, now);
+}
+
+/** UNDO on NOT THIS · WON'T ASK AGAIN: the offer can come back. */
+export function undoSeasonDecline(seriesId: number, key: string): void {
+	getDb()
+		.prepare(`DELETE FROM tmdb_offers_declined WHERE series_id = ? AND offer = ?`)
+		.run(seriesId, key);
+}
+
 export type AppendResult = { seriesId: number; added: number[]; seasons: number; at: number };
 
 /**
@@ -2883,7 +3023,13 @@ export function appendSeasons(opts: {
 			const shelvesBefore = had(
 				`SELECT collection_id AS id FROM collection_series WHERE series_id = ?`
 			);
-			const followedSet = data[data.length - 1].followed;
+			// FOLLOW asks the last season, which is now the newcomer: a show that
+			// was followed stays followed, now asking the newcomer's source, and
+			// nothing else about it changes; a show nobody followed takes the
+			// newcomer's FOLLOW, if it had one (doc/WORKS.md, "Adding a season to a
+			// show"). The merge's own rule (the last season's alone) is for a show
+			// being made, where no show's FOLLOW is there yet to keep.
+			const followedSet = show.followed ?? data[data.length - 1].followed;
 
 			if (pathSet !== null)
 				db.prepare(`UPDATE series SET path = ? WHERE id = ?`).run(pathSet, target);

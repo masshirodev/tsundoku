@@ -168,3 +168,47 @@ export function rankShows<
 			a.id - b.id
 	);
 }
+
+/**
+ * MIGHT BE SEASON N OF <SHOW> (doc/WORKS.md, "A season added later"): the
+ * season a newcomer's title says it is of a show, or null. The title must be
+ * **the show's own name, or one of its seasons' titles, with a season marker
+ * after it and nothing else**: "Lanterns Season 3", "Lanterns 3rd Season",
+ * "Lanterns S3", "Lanterns Part 3" and "Lanterns III" are season 3 of
+ * "Lanterns"; "Lanterns of the North Season 3" is another show, and so is
+ * "Lanterns" alone. And the marker must name **the next season**, the one the
+ * show does not have yet: a "Season 2" beside a show of two is likely a second
+ * copy of the season it has, and a "Season 5" beside a show of two would skip
+ * two. A bare numeral from III up counts here, where `seasonMark` refuses it,
+ * because the name before it must already be the show's and the number the
+ * very next: a seventh entry of a series is offered only beside a show of that
+ * name with six seasons, never beside one with fewer.
+ */
+export function newcomerSeason(
+	title: string,
+	show: { name: string; seasons: string[] }
+): SeasonMark | null {
+	const t = title.trim();
+	const mark = seasonMark(t) ?? bareNumeral(t);
+	if (!mark) return null;
+	const stem = words(
+		t
+			.slice(0, t.length - mark.marker.length)
+			.replace(/[\s:–—-]+$/u, '')
+			.trim()
+	).join(' ');
+	if (stem === '') return null;
+	const names = new Set(
+		[show.name, ...show.seasons].map((n) => words(stripSeason(n).name).join(' ')).filter(Boolean)
+	);
+	if (!names.has(stem)) return null;
+	const have = Math.max(1, show.seasons.length);
+	return mark.season === have + 1 ? mark : null;
+}
+
+/** A trailing Roman numeral from III to XX, the marker `seasonMark` keeps for a title's own. */
+function bareNumeral(title: string): SeasonMark | null {
+	const m = trailing(/(?:^|\s)([IVX]{3,5}|IV|V|VI|IX|X)$/, title);
+	if (!m || ROMAN[m[1]] === undefined) return null;
+	return { season: ROMAN[m[1]], marker: title.slice(m.index).trim() };
+}

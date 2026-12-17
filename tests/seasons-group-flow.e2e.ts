@@ -1431,3 +1431,122 @@ test('SEASONS · EDIT takes one season out, UNDO puts it back as S2, and UNGROUP
 	).toBeUndefined();
 	after.close();
 });
+
+/**
+ * MIGHT BE SEASON N OF <SHOW> (doc/WORKS.md, "A season added later"): a
+ * newcomer from a merged show's source, titled as its next season, is offered
+ * under ADDED TO THE LIBRARY. ADD AS SEASON N is ADD TO A SHOW with the
+ * newcomer ticked and last; NOT THIS never asks again, and its UNDO does.
+ */
+test.describe('MIGHT BE SEASON N OF <SHOW>', () => {
+	let showId = 0;
+	let newcomerId = 0;
+
+	test.beforeEach(async ({ page }) => {
+		const merging = await openGroup(page, SEASONS.slice(0, 2));
+		await merging.getByRole('button', { name: /MERGE · 2 SEASONS INTO ONE SERIES/ }).click();
+		await page.waitForURL(/\/series\/\d+\?created=2&merge=1/);
+		showId = Number(new URL(page.url()).pathname.split('/').pop());
+		const db = new Database(dbPath, { readonly: true });
+		newcomerId = (
+			db.prepare(`SELECT id FROM series WHERE title = ?`).get(SEASONS[2]) as { id: number }
+		).id;
+		db.close();
+	});
+
+	test.afterEach(async ({ page }) => {
+		await page.request.post(`/series/${showId}?/ungroup`, {
+			form: { show: '1' },
+			headers: { accept: 'text/html', origin: base },
+			maxRedirects: 0
+		});
+		const db = new Database(dbPath);
+		db.prepare(`DELETE FROM tmdb_offers_declined WHERE offer LIKE 'show:%'`).run();
+		db.close();
+	});
+
+	/** The panel is drawn twice, one of them hidden by the layout: the shown one. */
+	const offerBand = (page: Page) => page.locator('section.season-offer:visible');
+
+	test('the offer sits under ADDED TO THE LIBRARY, and ADD AS SEASON 3 adds it last', async ({
+		page
+	}) => {
+		// `added` is ADD's own mark (a source's `<id>~<path>`): the band shows.
+		await page.goto(`/series/${newcomerId}?added=7~e2e-lantern-s3`);
+		const added = page.locator('.band', { hasText: 'ADDED TO THE LIBRARY' });
+		await expect(added).toBeVisible();
+		const offer = offerBand(page);
+		await expect(offer).toContainText('MIGHT BE SEASON 3 OF LANTERN KEEPER');
+		await expect(offer.locator('.offer-why')).toHaveText(
+			'SAME SOURCE · THE SAME TITLE WITH “SEASON 3” · THAT SHOW HAS 2 SEASONS, 4 EPISODES'
+		);
+		const above = (await added.boundingBox())!;
+		const below = (await offer.boundingBox())!;
+		expect(below.y).toBeGreaterThan(above.y);
+
+		await offer.getByRole('button', { name: 'ADD AS SEASON 3' }).click();
+		const sheet = groupSheet(page);
+		await expect(sheet).toBeVisible();
+		await expect(sheet).toContainText('ADD AS A SEASON · FROM MIGHT BE SEASON 3');
+		await expect(sheet.locator('.ex.picked .ex-title')).toHaveText('Lantern Keeper');
+		await expect(sheet.locator('.sl.order-label')).toContainText('THE NEWCOMER GOES LAST');
+		const rows = sheet.locator('.rows.grows .row');
+		await expect(rows.locator('.num')).toHaveText(['S1', 'S2', 'S3']);
+		// The newcomer is the board's `.gr.new`, ticked, and last.
+		const fresh = sheet.locator('.row.gr.new');
+		await expect(fresh).toHaveCount(1);
+		await expect(rows.last()).toHaveClass(/\bnew\b/);
+		await expect(fresh.locator('.a')).toHaveText(SEASONS[2]);
+		await expect(fresh.getByRole('checkbox')).toHaveAttribute('aria-checked', 'true');
+		await expect(sheet.locator('.keeps')).toContainText('THE SEASON FOLLOW FOLLOWS');
+		await sheet.getByRole('button', { name: /ADD · SEASON 3 TO LANTERN KEEPER/ }).click();
+
+		await page.waitForURL(new RegExp(`/series/${showId}\\?created=1&append=\\d+`));
+		await expect(page.locator('.band', { hasText: 'ADDED · 1 SEASON · S3' })).toBeVisible();
+		const db = new Database(dbPath, { readonly: true });
+		// S3 is last, and FOLLOW asks the last season's source entry: the newcomer's.
+		expect(
+			db
+				.prepare(
+					`SELECT season, source_title, origin_key FROM series_season_facts
+					WHERE series_id = ? ORDER BY season DESC LIMIT 1`
+				)
+				.get(showId)
+		).toEqual({ season: 3, source_title: SEASONS[2], origin_key: 'aniyomi:7:/lantern-s3' });
+		db.close();
+	});
+
+	test('NOT THIS never asks again, and its UNDO asks once more', async ({ page }) => {
+		await page.goto(`/series/${newcomerId}`);
+		const offer = offerBand(page);
+		await expect(offer).toBeVisible();
+		await offer.getByRole('button', { name: 'NOT THIS' }).click();
+		const band = page.locator('.band:visible', { hasText: 'NOT THIS · WON’T ASK AGAIN' });
+		await expect(band).toBeVisible();
+		await expect(offer).toHaveCount(0);
+		const declined = () => {
+			const db = new Database(dbPath, { readonly: true });
+			const rows = db
+				.prepare(`SELECT offer FROM tmdb_offers_declined WHERE series_id = ?`)
+				.all(newcomerId);
+			db.close();
+			return rows;
+		};
+		expect(declined()).toEqual([{ offer: 'show:aniyomi:7:/lantern' }]);
+
+		// UNDO asks again, in place.
+		await band.getByRole('button', { name: 'UNDO' }).click();
+		await expect(offer).toBeVisible();
+		await expect(band).toHaveCount(0);
+		expect(declined()).toEqual([]);
+
+		// And NOT THIS is for good: a fresh visit draws no offer.
+		await offer.getByRole('button', { name: 'NOT THIS' }).click();
+		await expect(band).toBeVisible();
+		await page.goto(`/series/${newcomerId}`);
+		// The page is drawn on the server: what loaded is what it offers.
+		await expect(page.getByRole('button', { name: 'SEASONS · EDIT' })).toHaveCount(0);
+		await expect(offerBand(page)).toHaveCount(0);
+		expect(declined()).toEqual([{ offer: 'show:aniyomi:7:/lantern' }]);
+	});
+});

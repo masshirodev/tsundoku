@@ -4,7 +4,8 @@ import {
 	rankShows,
 	seasonMark,
 	stripSeason,
-	titleCloseness
+	titleCloseness,
+	newcomerSeason
 } from '$lib/library/season-name';
 
 /**
@@ -185,5 +186,69 @@ describe('titleCloseness and rankShows (ADD TO A SHOW’s list)', () => {
 		expect(rankShows(['Nothing', 'Quiet Orchard Part 2'], shows).map((s) => s.id)).toEqual([
 			3, 4, 1, 2
 		]);
+	});
+});
+
+describe('newcomerSeason: MIGHT BE SEASON N OF <SHOW>', () => {
+	const two = { name: 'Harbor Lanterns', seasons: ['Harbor Lanterns', 'Harbor Lanterns Season 2'] };
+
+	it('reads the next season in every marker the card names', () => {
+		for (const title of [
+			'Harbor Lanterns Season 3',
+			'Harbor Lanterns 3rd Season',
+			'Harbor Lanterns S3',
+			'Harbor Lanterns Part 3',
+			'Harbor Lanterns III',
+			'Harbor Lanterns: Season 3',
+			'harbor lanterns season 3'
+		])
+			expect(newcomerSeason(title, two)?.season, title).toBe(3);
+		expect(newcomerSeason('Harbor Lanterns Season 3', two)?.marker).toBe('Season 3');
+		expect(newcomerSeason('Harbor Lanterns III', two)?.marker).toBe('III');
+	});
+
+	it('matches a season’s own title as well as the show’s name', () => {
+		const renamed = { name: 'Lanterns', seasons: ['Harbor Lanterns', 'Harbor Lanterns Season 2'] };
+		expect(newcomerSeason('Harbor Lanterns Season 3', renamed)?.season).toBe(3);
+	});
+
+	it('offers an unmerged anime its second season', () => {
+		const one = { name: 'Harbor Lanterns', seasons: ['Harbor Lanterns'] };
+		expect(newcomerSeason('Harbor Lanterns Season 2', one)?.season).toBe(2);
+		expect(newcomerSeason('Harbor Lanterns II', one)?.season).toBe(2);
+		expect(
+			newcomerSeason('Harbor Lanterns Season 2', { name: 'Harbor Lanterns', seasons: [] })?.season
+		).toBe(2);
+	});
+
+	it('never names another show', () => {
+		for (const title of [
+			// A longer name is another show, even with the right number.
+			'Harbor Lanterns of the North Season 3',
+			'Harbor Lanterns Origins III',
+			// A shorter one too.
+			'Harbor Season 3',
+			// No marker: the same title is not a season.
+			'Harbor Lanterns',
+			// A marker leading the title is the title's own.
+			'Season 3 Harbor Lanterns',
+			// Words in another order.
+			'Lanterns Harbor Season 3'
+		])
+			expect(newcomerSeason(title, two), title).toBeNull();
+	});
+
+	it('offers only the next season: not one the show has, and not one past it', () => {
+		expect(newcomerSeason('Harbor Lanterns Season 2', two)).toBeNull();
+		expect(newcomerSeason('Harbor Lanterns Season 5', two)).toBeNull();
+		expect(newcomerSeason('Harbor Lanterns IV', two)).toBeNull();
+	});
+
+	it('reads a numeral only as the next season of a show of that very name', () => {
+		const six = { name: 'Far Kingdom', seasons: ['Far Kingdom', 'b', 'c', 'd', 'e', 'f'] };
+		expect(newcomerSeason('Far Kingdom VII', six)?.season).toBe(7);
+		expect(
+			newcomerSeason('Far Kingdom VII', { name: 'Far Kingdom', seasons: ['Far Kingdom'] })
+		).toBeNull();
 	});
 });

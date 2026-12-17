@@ -1121,6 +1121,11 @@ NOTHING DOWNLOADED`); its cells are the series' as ever.
 Every other series, an anime of one season included, draws none of it: the
 load's `showSeasons` is empty for a series with no merge journal.
 
+A newcomer that looks like a show's next season draws the other way round:
+MIGHT BE SEASON N OF <SHOW>, under CONTINUE, with ADD AS SEASON N and NOT
+THIS (the load's `seasonOffer`; [`WORKS.md`](WORKS.md), "A season added
+later").
+
 ## The seasons around it
 
 An anime linked to its own AniList entries shows, in its episode list, dim

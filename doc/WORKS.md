@@ -4,6 +4,10 @@ Two ways to make several series read as one run: a **Work** groups series so
 finishing one leads into the next, and **merged seasons** turn an anime's
 seasons into one series, so a show is one tile.
 
+**Status.** Part A of the design's calls (merged seasons: ONE SHOW, ADD TO A
+SHOW, SEASONS · EDIT and UNGROUP, the merged show's screen and MIGHT BE
+SEASON N) is done.
+
 ## Two ways of grouping
 
 - **A Work** is a level above series that merges nothing: a name, an order
@@ -361,7 +365,9 @@ repository with the public cut), and is built from it:
   to `/series/<show>?/addToShow` from the library, `/search` and the series
   screen alike, so no page needs an action of its own.
 - **Shelves and tags join; rating and FAV stay the show's**, as do its name
-  and cover. FOLLOW follows the new last season, as the merge's does.
+  and cover. FOLLOW asks the new last season's source (`followOrigin`), as
+  the merge's does; **the show keeps its FOLLOW**, and a show nobody followed
+  takes the newcomers' (the last one's).
 
 `appendSeasons` moves each newcomer exactly as the merge moves a season
 (`absorbSeasons` is the one body for both): its episodes become the show's
@@ -384,6 +390,53 @@ that season too.
 The append lands on the show with `?created=N&append=<moment>`, whose band,
 `ADDED · 2 SEASONS · S3, S4`, draws only while the show still holds that
 append; its UNDO posts `?/undoAppend`.
+
+### A season added later
+
+**MIGHT BE SEASON N OF <SHOW>** is MIGHT CONTINUE's band, for a show: on a
+newcomer's screen, under ADDED TO THE LIBRARY and under CONTINUE, it reads
+`MIGHT BE SEASON 3 OF <SHOW>` over `SAME SOURCE · THE SAME TITLE WITH
+“SEASON 3” · THAT SHOW HAS 2 SEASONS, 40 EPISODES`. Nothing merges without the
+sheet's tap. `seasonOfferFor` (`books.ts`) asks:
+
+- **The newcomer** could join a show at all (`newcomerRefusal`: video, no
+  show of its own, one season of its own), is in no Work, and has a source
+  entry. A hidden newcomer with reveal off is offered nothing.
+- **The show** is an anime in the library (`libraryWhere(reveal)`, so with
+  reveal off no hidden one) from **the same source**: one of its seasons'
+  source entries (`sourceOfKey`) is the newcomer's source. It is a merged show
+  ADD TO A SHOW could take the newcomer into (`appendRefusal`), or an anime on
+  its own, one season, whose title names no season marker, that ONE SHOW
+  could merge with it.
+- **The title** (`newcomerSeason`, `season-name.ts`) is the show's name, or
+  one of its seasons' titles, with a season marker after it and nothing else:
+  `Season 3`, `3rd Season`, `S3`, `Part 3` or a bare `III`. The marker must
+  name **the next season**: a `Season 2` beside a show of two is likely a copy
+  of the one it has, and a `Season 5` would skip two. Another show's title
+  (`<SHOW> of the North Season 3`) never matches.
+
+Of several, the closest title first, then the one watched most recently
+(`rankShows`). **ADD AS SEASON N** opens the GROUP sheet titled `ADD AS A
+SEASON · FROM MIGHT BE SEASON N`: on a merged show, ADD TO A SHOW with that
+show picked, its seasons above, and the newcomer ticked and last (`.gr.new`,
+`NEW ·`), its foot `ADD · SEASON N TO <SHOW>`; on an anime on its own, ONE
+SHOW · NEW SERIES with the two. The add is the same `appendSeasons` or merge,
+with the same band and UNDO, and the newcomer becomes the season FOLLOW
+follows.
+
+**NOT THIS dismisses for good**, from the band or the sheet: it posts
+`?/dismissSeasonOffer` with the offer's key, `show:<the show's source key>`,
+and is kept in `tmdb_offers_declined` (series, offer), the series' per-offer
+NOT THIS table the backup already carries, beside the TMDB offers' own keys.
+So the band does not come back for these two, while another show could still
+be offered. Its band, `NOT THIS · WON’T ASK AGAIN`, has an UNDO
+(`?/undoSeasonOffer`). `work_dismissals` is not used: its keys are a Work's
+and a series', and the backup reads them so.
+
+Specs: `tests/season-name.spec.ts` (the title rule),
+`tests/seasons-merge-db.spec.ts` ("MIGHT BE SEASON N OF <SHOW>", and FOLLOW on
+append) and `tests/seasons-group-flow.e2e.ts` (the offer, ADD, NOT THIS and
+its UNDO).
 
 ### SEASONS · EDIT
 
@@ -1274,8 +1327,10 @@ port (the works-flow arrangement), and it runs once, in `tablet-portrait`.
 - **A newcomer in a Work cannot join a show** until it is taken out of the
   Work: the journal's Works are merge time's, and a membership made since has
   no place in it.
-- **No MIGHT BE SEASON N offer.** The only offer is MIGHT CONTINUE's
-  title-stem rule; nothing detects franchises, seasons or authors beyond it.
+- **MIGHT BE SEASON N asks one source and one title rule.** A season from
+  another source, or titled otherwise (a subtitle instead of a number), is
+  never offered; ADD TO A SHOW takes it by hand. Beyond it and MIGHT
+  CONTINUE's title stem, nothing detects franchises or authors.
 - **Two sources of one work** stay the duplicates review's, never a Work.
 - **The next part is not cached ahead** on a device: offline, it opens only
   if it was cached on its own.

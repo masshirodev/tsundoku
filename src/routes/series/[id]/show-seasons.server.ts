@@ -1,7 +1,8 @@
 import { getDb } from '$lib/server/db';
-import { showSeasons } from '$lib/server/books';
+import { seasonOfferFor, showSeasons, type SeasonOffer } from '$lib/server/books';
 import { sourceLabel } from '$lib/server/move';
-import { seasonOrigin } from '$lib/server/season-facts';
+import { seasonOrigin, showRowFacts, type ShowRowFacts } from '$lib/server/season-facts';
+import type { Kind } from '$lib/library/types';
 
 /**
  * A merged show's seasons as its screen draws them (doc/ANIME.md, "A merged
@@ -64,4 +65,44 @@ export function showSeasonLines(seriesId: number): ShowSeasonLine[] {
 			followed: s.number === last && series.followed_at !== null
 		};
 	});
+}
+
+/** A row of the GROUP sheet, as ADD AS SEASON N opens it: its show line's facts with it. */
+export type OfferBook = {
+	seriesId: number;
+	title: string;
+	hue: number;
+	addedAt: number;
+	cover: number | null;
+	kind: Kind;
+	entryCount: number;
+	readCount: number;
+	show: ShowRowFacts | null;
+};
+
+/**
+ * MIGHT BE SEASON N OF <SHOW> (doc/WORKS.md, "A season added later"), with
+ * the rows its sheet opens on: the newcomer alone for a merged show (the
+ * show's own seasons come from `/series/<id>/shows`), or the anime it would
+ * be merged with first and the newcomer last.
+ */
+export function seasonOfferPage(
+	seriesId: number,
+	reveal: boolean
+): (SeasonOffer & { books: OfferBook[] }) | null {
+	const offer = seasonOfferFor(seriesId, reveal);
+	if (!offer) return null;
+	const ids = offer.merged ? [seriesId] : [offer.showId, seriesId];
+	const facts = showRowFacts(ids, reveal);
+	const row = getDb().prepare(
+		`SELECT s.id AS seriesId, s.title, s.hue, s.added_at AS addedAt, s.cover_at AS cover, s.kind,
+			(SELECT COUNT(*) FROM entries e WHERE e.series_id = s.id AND e.shadowed = 0 AND e.matter = '') AS entryCount,
+			(SELECT COUNT(*) FROM entries e WHERE e.series_id = s.id AND e.read_at IS NOT NULL) AS readCount
+		FROM series s WHERE s.id = ?`
+	);
+	const books = ids.map((id) => ({
+		...(row.get(id) as Omit<OfferBook, 'show'>),
+		show: facts[String(id)] ?? null
+	}));
+	return { ...offer, books };
 }

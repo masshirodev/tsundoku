@@ -134,6 +134,9 @@
 		onreview,
 		workOffer = null,
 		workOfferDismissed = null,
+		seasonOffer = null,
+		seasonOfferDismissed = null,
+		onseasonreview,
 		onworkreview,
 		cta = $bindable<HTMLElement | null>(null),
 		outline = false,
@@ -207,6 +210,15 @@
 		onreview?: () => void;
 		/** MIGHT CONTINUE <WORK> · AS PART N (W7): only for a series in no Work. */
 		workOffer?: WorkOffer | null;
+		/**
+		 * MIGHT BE SEASON N OF <SHOW> (doc/WORKS.md, "A season added later"):
+		 * under CONTINUE, as MIGHT CONTINUE is. ADD AS SEASON N opens the GROUP
+		 * sheet; NOT THIS never asks again.
+		 */
+		seasonOffer?: { name: string; season: number; reason: string; key: string } | null;
+		/** Set just after its NOT THIS, so the band can offer UNDO. */
+		seasonOfferDismissed?: string | null;
+		onseasonreview?: () => void;
 		/** A merged show: UNGROUP is its undo. Never an ordinary anime with seasons. */
 		merged?: boolean;
 		/**
@@ -1932,6 +1944,35 @@
 			{#snippet action()}
 				<form method="POST" action="?/undoWorkOffer" use:enhance>
 					<input type="hidden" name="key" value={workOfferDismissed} />
+					<button type="submit">UNDO</button>
+				</form>
+			{/snippet}
+		</Band>
+	{/if}
+
+	{#if !outline && seasonOffer}
+		<!-- MIGHT BE SEASON N (doc/WORKS.md, "A season added later"): MIGHT
+		     CONTINUE's band, for a show. Nothing merges without the sheet's tap. -->
+		<section class="sugg offer season-offer" aria-label="Might be season {seasonOffer.season}">
+			<div class="sugg-head offer-head">
+				<span>MIGHT BE SEASON {seasonOffer.season} OF {seasonOffer.name.toUpperCase()}</span>
+				<span class="dim offer-why">{seasonOffer.reason}</span>
+			</div>
+			<div class="sugg-actions">
+				<button type="button" onclick={() => onseasonreview?.()}
+					>ADD AS SEASON {seasonOffer.season}</button
+				>
+				<form method="POST" action="?/dismissSeasonOffer" use:enhance>
+					<input type="hidden" name="seasonKey" value={seasonOffer.key} />
+					<button type="submit" class="dim">NOT THIS</button>
+				</form>
+			</div>
+		</section>
+	{:else if !outline && seasonOfferDismissed}
+		<Band title="NOT THIS · WON’T ASK AGAIN" ondismiss={dropAnswer}>
+			{#snippet action()}
+				<form method="POST" action="?/undoSeasonOffer" use:enhance>
+					<input type="hidden" name="seasonKey" value={seasonOfferDismissed} />
 					<button type="submit">UNDO</button>
 				</form>
 			{/snippet}

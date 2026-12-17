@@ -265,6 +265,12 @@
 	);
 	/** REVIEW → on MIGHT CONTINUE <WORK>: the sheet, in ADD TO A WORK. */
 	let reviewingWork = $state(false);
+	/** ADD AS SEASON N on MIGHT BE SEASON N: the sheet, on that show. */
+	let reviewingSeason = $state(false);
+	/** Its NOT THIS's key, so the band can offer UNDO. */
+	const seasonOfferDismissed = $derived(
+		latest && 'seasonOfferDismissed' in latest ? String(latest.seasonOfferDismissed) : null
+	);
 	/** GROUP AS A WORK on an IN LIBRARY row: the other series, while its sheet is open. */
 	let groupingForm = $state<GroupBook | null>(null);
 	/** A film collection's GROUP →: the GROUP sheet with the parts in the library. */
@@ -1565,6 +1571,9 @@
 					workOffer={data.workOffer}
 					{workOfferDismissed}
 					onworkreview={() => (reviewingWork = true)}
+					seasonOffer={data.seasonOffer}
+					{seasonOfferDismissed}
+					onseasonreview={() => (reviewingSeason = true)}
 					ocr={data.ocr}
 					twin={data.twin}
 					keptBoth={form && 'refused' in form && 'failed' in form
@@ -1901,6 +1910,26 @@
 			parts: data.workOffer.parts
 		}}
 		onclose={() => (reviewingWork = false)}
+	/>
+{/if}
+
+{#if data.seasonOffer}
+	<!-- MIGHT BE SEASON N's ADD AS SEASON N: ADD TO A SHOW on that show with
+	     this series ticked and last, or ONE SHOW · NEW SERIES with the anime
+	     it would be merged with. -->
+	<GroupSheet
+		open={reviewingSeason}
+		books={data.seasonOffer.books}
+		existing={[]}
+		answers={['show', 'work']}
+		seasonOffer={{
+			showId: data.seasonOffer.showId,
+			merged: data.seasonOffer.merged,
+			season: data.seasonOffer.season,
+			key: data.seasonOffer.key,
+			newcomer: data.series.id
+		}}
+		onclose={() => (reviewingSeason = false)}
 	/>
 {/if}
 

@@ -1,7 +1,7 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import { wantPictures } from '$lib/server/anime/pictures';
 import { undoOf } from './edit/posted-kind';
-import { showSeasonLines } from './show-seasons.server';
+import { seasonOfferPage, showSeasonLines } from './show-seasons.server';
 import {
 	automaticCover,
 	coversChanged,
@@ -88,7 +88,10 @@ import {
 	takeOutSeason,
 	ungroupSeasons,
 	renumberSeasons,
-	mergeSeasons
+	mergeSeasons,
+	seasonOfferFor,
+	declineSeasonOffer,
+	undoSeasonDecline
 } from '$lib/server/books';
 import { bookEditions, setBookLanguage } from '$lib/server/editions';
 import {
@@ -305,6 +308,9 @@ export const load: PageServerLoad = async ({ params, cookies, url, parent }) => 
 		// <WORK>"): the one Work this title continues, for a series in none. It
 		// only offers.
 		workOffer: workOfferFor(series.id, reveal),
+		// MIGHT BE SEASON N OF <SHOW> (doc/WORKS.md, "A season added later"): the
+		// show this anime might be the next season of. It only offers.
+		seasonOffer: seasonOfferPage(series.id, reveal),
 		editing: url.searchParams.get('edit') === 'tags',
 		// A book of a series of books opened on its own: its pages. A doujin with
 		// an extra beside it takes one too, which is how the extra is reached.
@@ -1080,6 +1086,29 @@ export const actions: Actions = {
 		// The key names the series it was offered to: this screen dismisses its own.
 		if (!key || !key.endsWith(`:${s.id}`)) return fail(400, { message: 'NO SUCH OFFER' });
 		return { workOfferDismissed: dismissWorkOffer(key) };
+	},
+
+	/**
+	 * NOT THIS on MIGHT BE SEASON N: this series is never offered that show
+	 * again. Only the offer this screen reads now can be declined, so a stale
+	 * key from another page stores nothing.
+	 */
+	dismissSeasonOffer: async ({ request, params, cookies }) => {
+		const s = target(params, cookies);
+		const key = String((await request.formData()).get('seasonKey') ?? '');
+		const now = seasonOfferFor(s.id, isRevealed(cookies));
+		if (!now || now.key !== key) return fail(400, { message: 'NO SUCH OFFER' });
+		declineSeasonOffer(s.id, key);
+		return { seasonOfferDismissed: key };
+	},
+
+	/** UNDO on its NOT THIS · WON'T ASK AGAIN: the offer can come back. */
+	undoSeasonOffer: async ({ request, params, cookies }) => {
+		const s = target(params, cookies);
+		const key = String((await request.formData()).get('seasonKey') ?? '');
+		if (!/^show:.{1,480}$/.test(key)) return fail(400, { message: 'NO SUCH OFFER' });
+		undoSeasonDecline(s.id, key);
+		return { ok: true };
 	},
 
 	/** UNDO on NOT THIS · WON'T ASK AGAIN: the offer comes back. */
