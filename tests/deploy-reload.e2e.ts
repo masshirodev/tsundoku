@@ -4,7 +4,9 @@ import { test, expect } from './fixtures';
  * A deploy reaches the installed app (doc/SERVING.md): an app left open
  * runs the build it loaded, so once the server's version moves, the next tap
  * loads the screen whole, from the new build. Read-only; a new deployment is
- * faked by answering the version check with another version.
+ * faked by answering the version check with another version. A page whose
+ * own scripts fail to load (an older build's kept screen) reloads once, and
+ * never twice.
  */
 const marker = (page: import('@playwright/test').Page) =>
 	page.evaluate(() => (window as unknown as { marker?: number }).marker);
@@ -30,4 +32,113 @@ test('without a deploy, a tap stays a client-side navigation', async ({ page }) 
 	await page.locator('a.search-hint').click();
 	await page.waitForURL(/\/search/);
 	expect(await marker(page)).toBe(1);
+});
+
+/**
+ * A page that cannot load its own scripts (src/app.html, doc/SERVING.md): a
+ * screen kept from an older build names chunks the server no longer has, and
+ * SvelteKit's client, unable to start, draws its bare `500 | Internal Error`.
+ * The page reloads once, from the network, and never twice. The worker is
+ * blocked: it answers out of `page.route`'s sight, and these cases count
+ * documents.
+ */
+test.describe('a page whose own scripts fail to load', () => {
+	test.use({ serviceWorkers: 'block' });
+
+	/** The page's document loads so far: asked for, and committed (the old one gone). */
+	function documents(page: import('@playwright/test').Page) {
+		const loads = { count: 0, committed: 0 };
+		page.on('request', (r) => {
+			if (r.resourceType() === 'document' && r.frame() === page.mainFrame()) loads.count++;
+		});
+		// Not `framenavigated`, which the client's own replaceState fires too.
+		page.on('domcontentloaded', () => loads.committed++);
+		return loads;
+	}
+
+	/** A chunk answers 404 while `gone()` says so, and is served otherwise. */
+	async function missing(page: import('@playwright/test').Page, glob: string, gone: () => boolean) {
+		await page.route(glob, (r) =>
+			gone() ? r.fulfill({ status: 404, contentType: 'text/plain', body: 'gone' }) : r.continue()
+		);
+	}
+
+	test('the root layout’s chunk missing once: one reload, then the library', async ({ page }) => {
+		const loads = documents(page);
+		// An earlier build's reload in this tab does not stop this build's.
+		await page.addInitScript(() => sessionStorage.setItem('tsundoku.reloaded:AnOlderBuild', '1'));
+		await missing(page, '**/_app/immutable/nodes/0.*.js', () => loads.count === 1);
+		// The frame's own goto: the fixture's waits for a hydration the first
+		// document never reaches.
+		await page.mainFrame().goto('/');
+		await expect(page.locator('#svelte-announcer')).toBeAttached();
+		await expect(page.locator('a.search-hint')).toBeVisible();
+		expect(loads.count).toBe(2);
+		await expect(page.getByText('Internal Error')).toHaveCount(0);
+	});
+
+	test('the root layout’s chunk missing every time: one reload and no second', async ({ page }) => {
+		const loads = documents(page);
+		await missing(page, '**/_app/immutable/nodes/0.*.js', () => true);
+		// The second document's start fails as the first did: its unhandled
+		// rejection comes after the error page is drawn and after the guard
+		// has decided, so it marks the moment a reload would have begun. Only
+		// once that document is in: the first one's errors can still arrive
+		// while its reload is on the way.
+		const failed = new Promise<void>((done) =>
+			page.on('pageerror', () => loads.committed === 2 && done())
+		);
+		await page.mainFrame().goto('/');
+		await failed;
+		await expect(page.getByText('Internal Error')).toBeVisible();
+		// A round trip through the page: a reload begun before it would have
+		// reported its document request by now.
+		await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(null))));
+		expect(loads.count).toBe(2);
+	});
+
+	test('the client’s start missing once: one reload, then the library', async ({ page }) => {
+		const loads = documents(page);
+		await missing(page, '**/_app/immutable/entry/start.*.js', () => loads.count === 1);
+		await page.mainFrame().goto('/');
+		await expect(page.locator('#svelte-announcer')).toBeAttached();
+		await expect(page.locator('a.search-hint')).toBeVisible();
+		expect(loads.count).toBe(2);
+	});
+
+	test('with no storage to remember a reload by, it does not reload', async ({ page }) => {
+		const loads = documents(page);
+		await page.addInitScript(() =>
+			Object.defineProperty(window, 'sessionStorage', {
+				get() {
+					throw new DOMException('refused', 'SecurityError');
+				}
+			})
+		);
+		const said = page.waitForEvent('console', (m) => m.text().includes('no storage'));
+		await missing(page, '**/_app/immutable/nodes/0.*.js', () => true);
+		await page.mainFrame().goto('/');
+		await said;
+		await expect(page.getByText('Internal Error')).toBeVisible();
+		await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(null))));
+		expect(loads.count).toBe(1);
+	});
+
+	test('a route’s chunk missing once the app runs: no reload of the page being left', async ({
+		page
+	}) => {
+		const loads = documents(page);
+		await page.mainFrame().goto('/');
+		await expect(page.locator('#svelte-announcer')).toBeAttached();
+		let gone = false;
+		const asked = page.waitForRequest('**/_app/immutable/nodes/*.js');
+		await missing(page, '**/_app/immutable/nodes/*.js', () => gone);
+		gone = true;
+		await page.locator('a.search-hint').click();
+		await asked;
+		// SvelteKit's own handling: the address moves on, with the app's error screen.
+		await page.waitForURL(/\/search/);
+		await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(null))));
+		expect(loads.count).toBe(1);
+	});
 });

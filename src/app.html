@@ -69,6 +69,77 @@
 				};
 			})();
 		</script>
+		<script>
+			// A page that cannot load its own scripts reloads once, from the
+			// network (doc/SERVING.md, "A deploy reaches the tablet"). A screen
+			// kept by an older build names files the server no longer has, and
+			// SvelteKit's client, unable to start, would stand on its bare
+			// "500 | Internal Error". Before the boot runs, so a failed `start`
+			// or `app` is heard too: Vite reports a chunk it could not load as
+			// `vite:preloadError`, and the boot's import as an unhandled
+			// rejection. Once per build per tab, kept in sessionStorage under the
+			// page's `start` file, so a reload that fails again stands and says
+			// so, and a later deploy still gets its one. No storage, no reload.
+			// The web edition starts itself (web/boot.js) and shows its own
+			// could-not-start screen, so this stays out of its way.
+			(() => {
+				const FAILED = [
+					'Failed to fetch dynamically imported module', // Chromium
+					'error loading dynamically imported module', // Firefox
+					'Importing a module script failed', // Safari, which names no file
+					'Unable to preload CSS for' // Vite's own, for a stylesheet
+				];
+				// The page's build, and whether it is the web edition's shell, read
+				// once the page is parsed: the error page SvelteKit draws replaces
+				// both the head and the boot.
+				let page = null;
+				const read = () =>
+					(page ??= {
+						web: !!document.querySelector('script[src$="/boot.js"]'),
+						build:
+							[...document.querySelectorAll('script:not([src])')]
+								.map((s) => /\/_app\/immutable\/entry\/start\.([\w-]+)\.js/.exec(s.textContent))
+								.find(Boolean)?.[1] ?? null
+					});
+				addEventListener('DOMContentLoaded', read);
+				let done = false;
+				const heard = (reason) => {
+					if (done || read().web) return;
+					const message = String(reason?.message ?? reason ?? '');
+					if (!FAILED.some((f) => message.includes(f))) return;
+					// The file, where the browser names it: only this origin's build files.
+					const file = /\bhttps?:\/\/\S+/.exec(message)?.[0];
+					if (file && !file.startsWith(location.origin + '/_app/immutable/')) return;
+					done = true;
+					// Why not to reload, or null to reload.
+					let stop = 'no build named on this page';
+					try {
+						const key = page.build && 'tsundoku.reloaded:' + page.build;
+						if (key) stop = sessionStorage.getItem(key) === null ? null : 'it failed again';
+						if (!stop) sessionStorage.setItem(key, file ?? message);
+					} catch {
+						stop = 'no storage to remember a reload by';
+					}
+					if (stop) {
+						console.warn(
+							`tsundoku: a file of this page failed to load; not reloading (${stop}):`,
+							message
+						);
+						return;
+					}
+					console.warn('tsundoku: a file of this page failed to load; reloading once:', message);
+					location.reload();
+				};
+				// Once the app runs (its announcer is drawn), a route's chunk that
+				// fails is SvelteKit's own to handle: it loads the destination whole
+				// after a deploy, or shows the app's error screen. A reload here
+				// would reload the page being left, not the one asked for.
+				addEventListener('vite:preloadError', (e) => {
+					if (!document.getElementById('svelte-announcer')) heard(e.payload);
+				});
+				addEventListener('unhandledrejection', (e) => heard(e.reason));
+			})();
+		</script>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">

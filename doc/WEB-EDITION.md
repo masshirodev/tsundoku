@@ -231,6 +231,19 @@ ran the new client against the old server. Now (`src/lib/web/builds.ts`,
   page that kept messaging the old worker would hold the new one back (the
   test watches the registration instead).
 
+**The self-hosted app's reload-once stays out of the way here.** The shell is
+generated from the same `src/app.html`, so it carries the inline script that
+reloads a page once when its own scripts fail to load (doc/SERVING.md, "A
+deploy reaches the tablet"). It does nothing in the web edition, where the
+page loads `/boot.js`: `boot.js` starts the app itself and turns a failure
+before the first screen into its could-not-start screen, with TRY AGAIN, and
+the rules above keep every running build's files, so a missing chunk is a
+broken deploy rather than an update. A reload there would race that screen,
+and hide it. The service worker's other half of the fix, keeping old builds'
+shells for kept screens, does not reach the web edition either: its worker
+keeps no screens (every navigation gets the shell) and its `activate`
+deletes nothing.
+
 `web/tests/new-build.e2e.ts` makes a second build from `build-web/` the way a
 deploy changes the host (a new version, every server chunk renamed), opens a
 tab on the first, switches the host, and checks that the open tab still opens
