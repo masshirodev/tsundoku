@@ -262,7 +262,8 @@ export type PluginLoader = (file: string) => Promise<{ name: string; version: st
 const hostLoader: PluginLoader = (file) => novelHost().info(file);
 
 /**
- * Downloads [id]'s file from the repository that lists it, keeps it under
+ * Downloads [id]'s file from the repository that lists it (an update, from
+ * the one it came from: `novelListingToInstall`), keeps it under
  * its hash, loads it in the host, and records it. An update keeps the
  * previous file a week for BACK TO. A file that won't load is kept, and
  * said so (NEEDS A HAND), as an extension that fails to load is.

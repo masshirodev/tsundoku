@@ -449,10 +449,12 @@ function store(apk: Uint8Array): string {
 }
 
 /**
- * Downloads [pkg]'s APK from the repository that lists it, checks it is
- * signed by that repository's key, keeps it, loads it into the engine, and
- * records it with its sources. An update keeps the previous version a week.
- * Throws UntrustedError (and installs nothing) when the signature doesn't hold.
+ * Downloads [pkg]'s APK from the repository that lists it (an update, from
+ * the one it came from: `listingToInstall`), checks it is signed by that
+ * repository's key, keeps it, loads it into the engine, and records it with
+ * its sources. An update keeps the previous version a week. Throws
+ * UntrustedError when the signature doesn't hold, and SourceHeldError when
+ * another installed extension has its sources; either installs nothing.
  */
 export async function install(
 	pkg: string,
