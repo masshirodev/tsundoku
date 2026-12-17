@@ -185,6 +185,9 @@ test('the phone scans it, is signed in, and the computer lists it with SIGN OUT'
 	// SIGN OUT: at once, and the phone's next page is the sign-in page.
 	await page.getByRole('button', { name: 'SIGN OUT' }).click();
 	await expect(page.getByRole('button', { name: 'SIGN OUT' })).toHaveCount(0);
+	// With no password only a code signs in here, so SIGN OUT left no other
+	// sign-in behind and there is nothing more to say: no band.
+	await expect(page.locator('#s-devices').getByText(/^SIGNED OUT · /)).toHaveCount(0);
 	await phone.reload();
 	await expect(phone).toHaveURL(/\/login/);
 	await phone.close();
@@ -334,6 +337,10 @@ test('with a password, SIGN OUT says a sign-in made with it stays in, and offers
 			.locator('.row.device')
 			.filter({ has: page.getByRole('button', { name: /^SHOW/ }) });
 		const before = await rows.count();
+		// An earlier case's phone may still be paired (its check-in races its close),
+		// so SIGN OUT is counted from here, and the phone below is found by its id.
+		const signOuts = devices.getByRole('button', { name: 'SIGN OUT' });
+		const pairedBefore = await signOuts.count();
 		const typed = await browser.newPage({ storageState: { cookies: [], origins: [] } });
 		others.push(typed);
 		await typed.goto('/login');
@@ -348,7 +355,7 @@ test('with a password, SIGN OUT says a sign-in made with it stays in, and offers
 		await page.reload();
 		await hydrated(page);
 		await expect(rows).toHaveCount(before + 1);
-		await expect(devices.getByRole('button', { name: 'SIGN OUT' })).toHaveCount(0);
+		await expect(signOuts).toHaveCount(pairedBefore);
 
 		// A phone pairs over Wi-Fi with a code, and checks in.
 		const on = await page.request.post(`${local}/api/wifi`, {
@@ -366,15 +373,21 @@ test('with a password, SIGN OUT says a sign-in made with it stays in, and offers
 		);
 		await phone.goto(`${new URL(code!.url).origin}/settings#s-devices`);
 		await expect(phone.getByText('SET ON THE COMPUTER ONLY')).toBeVisible();
-		await linked;
+		const phoneId = ((await linked).request().postDataJSON() as { id: string }).id;
 
 		await page.reload();
 		await hydrated(page);
-		const signOut = devices.getByRole('button', { name: 'SIGN OUT' });
+		const pairingInput = `input[name="id"][value="${phoneId}"]`;
+		const phonePairing = devices.locator(pairingInput);
+		const signOut = devices
+			.locator('.row.device')
+			.filter({ has: page.locator(pairingInput) })
+			.getByRole('button', { name: 'SIGN OUT' });
 		await expect(signOut).toHaveCount(1);
 		await expect(devices.locator('.band')).toHaveCount(0);
 		await signOut.click();
-		await expect(signOut).toHaveCount(0);
+		await expect(phonePairing).toHaveCount(0);
+		await expect(signOuts).toHaveCount(pairedBefore);
 		const band = devices.locator('.band');
 		await expect(band.locator('.title')).toHaveText(/^SIGNED OUT · \S/);
 		await expect(band).toContainText(
