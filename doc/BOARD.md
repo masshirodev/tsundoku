@@ -57,8 +57,8 @@ and Owner decision. Some cards carry none.
 
 ### State
 
-- **Blocked**: waiting on something outside the card and unable to move. It comes off the moment the thing
-  it waits on arrives.
+- **Blocked**: waiting on something outside the card and unable to move. It
+  comes off the moment the thing it waits on arrives.
 - **Later**: wanted, but deliberately after the work at hand; nobody picks it
   up first.
 - **Owner decision**: waiting on the owner's call. Agents write the options
@@ -142,14 +142,17 @@ plainly needs a design first, even when it carries no Design label.
 
 **Engine is different in kind.** An Engine card does not wait for anything to
 be lifted: it belongs to the loop Kantoku runs for tsundoku-engine, which
-plans only Engine cards, while this repository's loop skips them, so the two
-never plan the same card. The label stays on the card. The engine's loop is
-started on Engine cards in To Do, so an Engine card in Backlog is taken by
-neither loop. Engine joined the list later than the others, when
-tsundoku-engine got a loop of its own.
+plans only Engine cards, while this repository's loop never takes one, scoped
+or not, so the two never plan the same card. The label stays on the card. The
+engine's loop is started on Engine cards in To Do, so an Engine card still in
+Backlog waits there for the owner to move it. Engine joined the list later
+than the others, when tsundoku-engine got a loop of its own.
 
-**Cloud is not on the list**, and does not need to be: a Cloud card stays in
-Backlog, and the loop plans from To Do.
+**Cloud is not on the list.** The loop with no scope never reaches a Cloud
+card, because it plans from To Do and the card stays in Backlog. But a run
+scoped to a label or to chosen cards takes its candidates from any column and
+removes only the labels above, so it can take a Cloud card: such a scope has
+to leave Cloud cards out.
 
 A new label gets its line on this page in the same change that adds it to the
 board.
