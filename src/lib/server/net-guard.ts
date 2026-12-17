@@ -53,10 +53,40 @@ export async function checkPublic(url: string): Promise<URL> {
 		if (isLocalName(host)) throw new NotPublicError(`${u.hostname} is not on the internet`);
 		return u;
 	}
-	const addrs = isIP(host) ? [host] : (await lookup(host, { all: true })).map((a) => a.address);
+	const addrs = isIP(host) ? [host] : await resolveInTime(host, u.hostname);
 	if (addrs.length === 0 || !addrs.every(isPublicIp))
 		throw new NotPublicError(`${u.hostname} is not on the internet`);
 	return u;
+}
+
+/** How long `checkPublic` waits for a name to resolve. */
+export const LOOKUP_MS = 5_000;
+
+/**
+ * [host]'s addresses, or NotPublicError once LOOKUP_MS pass without them. A
+ * resolver that stalls never answers at all, and every guarded fetch waits on
+ * this check (a novel's call, a solve, a cover), so without a bound one stalled
+ * name held its caller for good. Given up on, the name counts as not on the
+ * internet, as the owner chose: the lookup itself can't be cancelled and is
+ * left to finish on its own, its late answer or failure ignored. The timer is
+ * unref'd so a waiting check never keeps the process alive, and cleared when
+ * the lookup answers first.
+ */
+async function resolveInTime(host: string, hostname: string): Promise<string[]> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<never>((_, reject) => {
+		timer = setTimeout(
+			() => reject(new NotPublicError(`${hostname} did not resolve in time`)),
+			LOOKUP_MS
+		);
+		timer.unref?.();
+	});
+	try {
+		const found = await Promise.race([lookup(host, { all: true }), late]);
+		return found.map((a) => a.address);
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 type LookupCallback = (

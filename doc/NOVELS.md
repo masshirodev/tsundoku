@@ -370,7 +370,9 @@ address.
 - **The host asks the parent**, since a solver is a local address it refuses:
   `{ op: 'challenge', id, url }` over IPC, the URL and nothing else. The
   parent checks the address is on the internet (`checkPublic` in
-  `net-guard.ts`) before the solver hears of it, asks FlareSolverr, and
+  `net-guard.ts`; a name whose lookup has not answered in **5 s** counts as
+  not on the internet, `<host> did not resolve in time`) before the solver
+  hears of it, asks FlareSolverr, and
   answers `{ op: 'challenge-result', id, ok, value }` with that host's
   clearance cookies and its user agent. Never the solver's address, never
   `.env`, never a cookie for another host, and none from a redirect's host. A
@@ -509,8 +511,14 @@ error, fixed? }`, a sentence, marked `fixed` when no new solve can change it
   address this app could not look up — a DNS failure, not the site's answer —
   lands there too (`the address could not be checked (getaddrinfo EAI_AGAIN
 …)`, marked `unsent`): the browser was never asked, and asking again asks the
-  lookup again rather than paying a solve for a hiccup. The same lookup of the
-  address the browser **ended on**, after it already answered, is neither: the
+  lookup again rather than paying a solve for a hiccup. A lookup that has not
+  answered at all after 5 s is not that: `checkPublic` stops waiting and
+  refuses the name (`refused: <host> did not resolve in time`, marked `fixed`,
+  below), since a resolver that stalls may never answer and the call would
+  wait on it for good; a stall on the address the browser ended at is `fixed`
+  the same way, worded `the solver's browser ended at <host>, which is not on
+the internet`. A lookup of the
+  address the browser **ended on** that fails, after it already answered, is neither: the
   browser was asked, so not `unsent`, and a retry may succeed, so not `fixed`.
   It is marked `unchecked` and has a sentence of its own, `"<host>'s page was
 fetched and not used: <why>"`, which claims no check, since none failed: the
@@ -761,7 +769,9 @@ base64url>`, as a Mihon source's manga is `<source>~<url>`
 URL), `tests/novel-source-db.spec.ts` (BROWSE's NOVELS rows, pages until an
 empty one, covers and the blank, LATEST, filters and search as LNReader takes
 them, a paged preview, ADD and its entries and tags, IN LIBRARY and hidden,
-SEARCH THE SOURCES), `tests/net-guard.spec.ts`, `tests/novel-host.spec.ts`
+SEARCH THE SOURCES), `tests/net-guard.spec.ts` (with a lookup that stalls:
+refused at 5 s, not before, its timer unref'd and cleared, a late answer
+ignored), `tests/novel-host.spec.ts`
 (an empty answer explained), and the novels test in
 `tests/browse-extensions.e2e.ts` (the plugin under NOVELS, its page without
 SETTINGS, and its loopback site refused on the page).
