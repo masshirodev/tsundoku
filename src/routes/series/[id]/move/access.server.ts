@@ -1,5 +1,7 @@
 import { error, type Cookies } from '@sveltejs/kit';
 import { isRevealed } from '$lib/server/prefs';
+import { showSeasons } from '$lib/server/books';
+import { seasonOrigin } from '$lib/server/season-facts';
 import { seriesPage } from '$lib/server/series';
 import { isDownloadsError, searchSource } from '$lib/server/downloads';
 import {
@@ -7,6 +9,7 @@ import {
 	moveSources,
 	moveState,
 	MoveError,
+	sourceLabel,
 	type MoveComparison,
 	type MoveState
 } from '$lib/server/move';
@@ -37,6 +40,28 @@ export function movable(
 	return { id, reveal, state, series };
 }
 
+/**
+ * The season a MOVE is about (`?season=N`, a merged show's SOURCE line's
+ * MOVE →; doc/MOVE.md, "A season with a source of its own"), with the
+ * source's title for it, which the search starts from. Null for the series'
+ * own MOVE. A number that is not a season of this merged show is the same 404
+ * as a series MOVE is not offered for: a MOVE of nothing would re-key nothing.
+ */
+export function seasonScope(
+	id: number,
+	raw: string | null | undefined
+): { season: number; title: string; source: string } | null {
+	if (raw === null || raw === undefined || raw === '') return null;
+	const n = /^\d+$/.test(raw) ? Number(raw) : NaN;
+	const s = showSeasons(id).find((x) => x.number === n);
+	if (!s) error(404, 'not found');
+	return {
+		season: s.number,
+		title: s.title,
+		source: sourceLabel(id, seasonOrigin(id, s.number), '') || 'its source'
+	};
+}
+
 /** The offset the URL or the form names, when it is a whole number. */
 export const offsetOf = (raw: string | null | undefined): number | null =>
 	raw && /^\d+$/.test(raw) ? Number(raw) : null;
@@ -65,11 +90,13 @@ export async function compared(
 	to: string,
 	reveal: boolean,
 	offset: number | null,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	/** One season's MOVE (`seasonScope`), or null for the series'. */
+	season: number | null = null
 ): Promise<Settled<MoveComparison>> {
 	return inTurn({ source: to.split('~')[0] ?? '', series: id, signal }, async () => {
 		try {
-			const value = await moveComparison(id, to, reveal, offset);
+			const value = await moveComparison(id, to, reveal, offset, Date.now(), season);
 			return value ? { ok: true, value } : { ok: false, error: 'This series does not move' };
 		} catch (e) {
 			if (e instanceof MoveError || isDownloadsError(e))

@@ -1098,6 +1098,29 @@ Tests: `tests/series-add-shelf.e2e.ts` (the four devices),
 `tests/tv-series-seasons.e2e.ts` (the TV's walk), `tests/series-db.spec.ts`
 (the writes and UNDO's cascade, read from the database).
 
+## A merged show
+
+A show merged from several anime series (GROUP AS ONE SHOW,
+[`WORKS.md`](WORKS.md), "Grouping seasons into one show") is one series on
+this screen, and these are the rows it changes; the words and the rules are
+[`ANIME.md`](ANIME.md), "A merged show's screen".
+
+- The header's count line inks the show's size, `52 EPISODES · 3 SEASONS`.
+- The list's season heads are the show's own, two lines with the source's
+  title under each, beside the dim heads of "The seasons around it" (below),
+  which name seasons the series does not hold. The season being watched folds
+  its own watched run; one watched through folds whole.
+- DOWNLOAD's text speaks per season (`S2 · 3 of 12 here`, `S3 STREAMS ·
+NOTHING DOWNLOADED`); its cells are the series' as ever.
+- SOURCE is a line a season with MOVE → on each, in LISTS' line idiom; on
+  the phone it is under DETAILS with the rows it sits among.
+- The list head carries SEASONS · EDIT before `#`: ↑ ↓, ✕ and UNGROUP, each
+  with a band and UNDO ([`WORKS.md`](WORKS.md), "SEASONS · EDIT"). FILE keeps
+  its UNGROUP, which lands on the library with no band.
+
+Every other series, an anime of one season included, draws none of it: the
+load's `showSeasons` is empty for a series with no merge journal.
+
 ## The seasons around it
 
 An anime linked to its own AniList entries shows, in its episode list, dim

@@ -182,7 +182,12 @@
 		offset: number | null,
 		signal: AbortSignal
 	): Promise<Settled<MoveComparison>> {
-		const u = new URLSearchParams(offset === null ? { to } : { to, offset: String(offset) });
+		const u = new URLSearchParams({
+			to,
+			...(offset === null ? {} : { offset: String(offset) }),
+			// One season's MOVE compares that season alone.
+			...(data.season ? { season: String(data.season.number) } : {})
+		});
 		try {
 			const r = await fetch(`${base}/compare?${u}`, { cache: 'no-store', signal });
 			if (!r.ok) return { ok: false, error: asSentence(answered(editionHere(), r.status)) };
@@ -324,7 +329,11 @@
 		<div class="bar-title">
 			<div class="t">MOVE TO ANOTHER SOURCE</div>
 			<div class="s">
-				{data.series.title.toUpperCase()} · NOW FROM {data.state.source.toUpperCase()}
+				{#if data.season}
+					{data.series.title.toUpperCase()} · SEASON {data.season.number} · NOW FROM {data.season.source.toUpperCase()}
+				{:else}
+					{data.series.title.toUpperCase()} · NOW FROM {data.state.source.toUpperCase()}
+				{/if}
 			</div>
 		</div>
 	{/snippet}
@@ -335,6 +344,7 @@
 	<div class="mv" class:comparing={!!selected}>
 		<section class="cands" aria-label="Candidates">
 			<form class="qform" method="GET" action={base} aria-label="Search the sources">
+				{#if data.season}<input type="hidden" name="season" value={data.season.number} />{/if}
 				<label class="box">
 					<span class="p">/</span>
 					<input
@@ -351,7 +361,12 @@
 					<div class="names">
 						<span class="k">OTHER NAMES</span>
 						{#each data.names as name (name)}
-							<a class="chip sm" href="{base}?q={encodeURIComponent(name)}">{name}</a>
+							<a
+								class="chip sm"
+								href="{base}?q={encodeURIComponent(name)}{data.season
+									? `&season=${data.season.number}`
+									: ''}">{name}</a
+							>
 						{/each}
 					</div>
 				{/if}
@@ -509,6 +524,7 @@
 			{/if}
 
 			<form class="paste" method="GET" action={base}>
+				{#if data.season}<input type="hidden" name="season" value={data.season.number} />{/if}
 				<input name="paste" placeholder="PASTE A LINK" aria-label="Paste a series' address" />
 				<span class="d">A SERIES' ADDRESS ON A SOURCE'S SITE</span>
 				<button type="submit">ASK IT</button>
@@ -731,11 +747,17 @@
 						>
 						<div class="note">
 							<span class="ink">NOTHING DOWNLOADS ON MOVE</span>
-							<span>MOVE BACK STAYS ON THE SERIES FOR 30 DAYS</span>
+							<!-- A season has no way back (doc/MOVE.md): only the series keeps one. -->
+							<span
+								>{data.season
+									? `ONLY SEASON ${data.season.number} MOVES · A SEASON HAS NO MOVE BACK`
+									: 'MOVE BACK STAYS ON THE SERIES FOR 30 DAYS'}</span
+							>
 						</div>
 						<!-- The candidate this comparison is of, never another the URL has moved on to. -->
 						<input type="hidden" name="to" value={c.candidate.mangaId} />
 						<input type="hidden" name="offset" value={String(c.offset?.value ?? 1)} />
+						{#if data.season}<input type="hidden" name="season" value={data.season.number} />{/if}
 						<button class="go" type="submit" data-focus-mark="in"
 							>MOVE TO {c.candidate.source.toUpperCase()} →</button
 						>

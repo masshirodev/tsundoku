@@ -1,6 +1,7 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import { wantPictures } from '$lib/server/anime/pictures';
 import { undoOf } from './edit/posted-kind';
+import { showSeasonLines } from './show-seasons.server';
 import {
 	automaticCover,
 	coversChanged,
@@ -85,7 +86,9 @@ import {
 	putSeasonBack,
 	showSeasons,
 	takeOutSeason,
-	ungroupSeasons
+	ungroupSeasons,
+	renumberSeasons,
+	mergeSeasons
 } from '$lib/server/books';
 import { bookEditions, setBookLanguage } from '$lib/server/editions';
 import {
@@ -327,7 +330,8 @@ export const load: PageServerLoad = async ({ params, cookies, url, parent }) => 
 		// UNDO is offered only while its seasons are there to take out.
 		appends: appendsOf(series.id),
 		// SEASONS · EDIT's rows: a merged show's seasons in order, empty for any other series.
-		showSeasons: showSeasons(series.id),
+		// A merged show's seasons: SEASONS · EDIT, the list's heads, SOURCE's lines.
+		showSeasons: showSeasonLines(series.id),
 		// OCR's progress with the pack that reads its pages (doc/LANGUAGES.md, "OCR"),
 		// and the words looked up. Never for novels, which are text, nor anime,
 		// which has no pages (doc/ANIME.md).
@@ -1274,6 +1278,60 @@ export const actions: Actions = {
 		redirect(303, `/series/${show}?${query}`);
 	},
 
+	/**
+	 * SEASONS · EDIT's ↑ ↓: one season swapped with its neighbour, so both are
+	 * renumbered (doc/WORKS.md, "SEASONS · EDIT"). The band names the move, and
+	 * its UNDO is the same swap again. The show keeps its id: the numbers move,
+	 * the rows do not.
+	 */
+	renumberSeasons: async ({ request, params, cookies }) => {
+		const s = target(params, cookies);
+		const form = await request.formData();
+		const season = Number(form.get('season'));
+		const to = form.get('dir') === 'up' ? season - 1 : season + 1;
+		const n = showSeasons(s.id).length;
+		if (!Number.isInteger(season) || season < 1 || season > n || to < 1 || to > n)
+			return fail(400, { message: 'NO SUCH SEASON' });
+		const order = Array.from({ length: n }, (_, i) => i + 1);
+		[order[season - 1], order[to - 1]] = [order[to - 1], order[season - 1]];
+		try {
+			renumberSeasons(s.id, order);
+		} catch (e) {
+			if (e instanceof GroupingError) return fail(400, { message: e.message.toUpperCase() });
+			throw e;
+		}
+		// The band's UNDO is the same swap; it lands with no band, or UNDO would offer UNDO.
+		if (form.get('undo') === '1') redirect(303, `/series/${s.id}`);
+		redirect(303, `/series/${s.id}?${new URLSearchParams({ renumbered: `${season}-${to}` })}`);
+	},
+
+	/**
+	 * SEASONS · EDIT's UNGROUP's UNDO: the series it split, merged again in the
+	 * order they were numbered and under the name the show had. A series since
+	 * changed so that it cannot be a season (grouped elsewhere, gone, hidden
+	 * apart) refuses the whole, as GROUP AS ONE SHOW would.
+	 */
+	regroupSeasons: async ({ request, params, cookies }) => {
+		const s = target(params, cookies);
+		const form = await request.formData();
+		const ids = String(form.get('ids') ?? '')
+			.split(',')
+			.map(Number);
+		if (ids[0] !== s.id || ids.length < 2 || ids.some((id) => !Number.isInteger(id) || id <= 0))
+			return fail(400, { message: 'NOTHING TO GROUP AGAIN' });
+		const reveal = isRevealed(cookies);
+		if (ids.some((id) => heldByMerge(id) || !seriesPage(id, reveal)))
+			return fail(400, { message: 'A SEASON NO LONGER EXISTS ON ITS OWN' });
+		try {
+			mergeSeasons({ seriesIds: ids, name: String(form.get('name') ?? '') });
+		} catch (e) {
+			if (e instanceof GroupingError) return fail(400, { message: e.message.toUpperCase() });
+			throw e;
+		}
+		void refreshCovers({ ids: [s.id], remote: false });
+		redirect(303, `/series/${s.id}`);
+	},
+
 	/** The take-out's UNDO: the season goes back in under the number it had. */
 	putSeasonBack: async ({ request, params, cookies }) => {
 		const s = target(params, cookies);
@@ -1322,8 +1380,16 @@ export const actions: Actions = {
 		const fromShow = form.get('show') === '1';
 		try {
 			if (mergeState(s.id)) {
+				const name = s.title;
 				const made = ungroupSeasons(s.id);
 				void refreshCovers({ ids: made, remote: false });
+				// SEASONS · EDIT's UNGROUP lands on what was S1, whose band's UNDO
+				// groups them again; FILE's lands on the library, as it always has.
+				if (form.get('edit') === '1')
+					redirect(
+						303,
+						`/series/${made[0]}?${new URLSearchParams({ ungrouped: made.join(','), name })}`
+					);
 			} else if (fromShow) {
 				redirect(303, `/series/${s.id}`);
 			} else if (isVolumeSeries(s)) {

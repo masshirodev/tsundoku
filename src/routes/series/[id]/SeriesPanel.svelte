@@ -11,7 +11,14 @@
 	import NotYet from '$lib/components/web/NotYet.svelte';
 	import HelpMark from '$lib/components/help/HelpMark.svelte';
 	import HelpSheet from '$lib/components/help/HelpSheet.svelte';
-	import { animeContinue, seriesCountLine } from '$lib/library/anime';
+	import {
+		animeContinue,
+		openSeason,
+		seriesCountLine,
+		seriesCountParts,
+		showDownloadLines
+	} from '$lib/library/anime';
+	import type { ShowSeasonLine } from './show-seasons.server';
 	import { ocrLines, type OcrPlace } from '$lib/ocr/place';
 	import { enhance } from '$app/forms';
 	import type { ActionResult, SubmitFunction } from '@sveltejs/kit';
@@ -152,6 +159,7 @@
 		onwhole,
 		work = null,
 		merged = false,
+		show = null,
 		readMs = 0,
 		takenOut = null,
 		dropAnswer = () => undefined,
@@ -201,6 +209,12 @@
 		workOffer?: WorkOffer | null;
 		/** A merged show: UNGROUP is its undo. Never an ordinary anime with seasons. */
 		merged?: boolean;
+		/**
+		 * A merged show's seasons (doc/ANIME.md, "A merged show's screen"): the
+		 * count line inks its size, DOWNLOAD speaks per season, and SOURCE is a
+		 * line a season with MOVE → on each. Null draws any other series as it was.
+		 */
+		show?: ShowSeasonLine[] | null;
 		/** Set just after NOT THIS, so its band can offer UNDO. */
 		workOfferDismissed?: string | null;
 		/** REVIEW → on the offer: the page opens the sheet in ADD TO A WORK. */
@@ -507,9 +521,20 @@
 	const notHere = $derived(
 		(downloads?.kind === 'ok' || downloads?.kind === 'down') && !!downloads.notHere
 	);
+	/**
+	 * A merged show's DOWNLOAD, said per season: only while the engine answers
+	 * and the screen is online, where the row's own second line has nothing
+	 * else to explain (a dimmed cell's reason stays the row's).
+	 */
+	const showDl = $derived(
+		show && downloads?.kind === 'ok' && offline.online ? showDownloadLines(series.entries) : null
+	);
+	/** The season being watched: its SOURCE tag is inverted. */
+	const watchingSeason = $derived(show ? openSeason(series.entries) : null);
 	/** The DOWNLOAD row as drawn: a film's one file, or the series'. */
 	const dlRow = $derived.by((): DownloadRow | null => {
-		const row = filmDl ?? seriesDl;
+		const base = filmDl ?? seriesDl;
+		const row = base && showDl ? { ...base, a: showDl.a, b: showDl.b ?? base.b } : base;
 		if (!notHere || !row) return row;
 		// This edition keeps none of them, so no cell of its row queues one.
 		// REFRESH only asks the source; FOLLOW queues what arrives, so it can
@@ -1002,6 +1027,11 @@
 						genre: film.genre,
 						watched: !!filmed?.quiet
 					})}
+				</div>
+			{:else if anime && !outline && show}
+				{@const c = seriesCountParts(series.entries)}
+				<div class="count">
+					<span class="ink">{c.size}</span>{c.watched ? ` · ${c.watched}` : ''}
 				</div>
 			{:else if anime && !outline}<div class="count">{seriesCountLine(series.entries)}</div>{/if}
 			<!-- The time read, as a fact beside the read progress: the reading
@@ -1606,18 +1636,56 @@
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve() -->
 			<a class="lc" href={moveHref} data-focus-mark="in">MOVE →</a>
 		{/snippet}
-		<div class="row link-row source-row">
-			<div class="label">SOURCE</div>
-			<div class="lk">
-				<div class="lk-a">{move.source}</div>
-				<div class="lk-b" class:ink={!!move.trouble}>{move.trouble ?? move.meta}</div>
-				{#if move.former}
-					<div class="lk-b">WAS {move.former.name.toUpperCase()} · UNTIL {formerUntil}</div>
-				{/if}
+		{#if show}
+			<!-- A merged show: a line a season, in LISTS' line idiom, the season being
+			     watched inverted, and MOVE → moving that season alone (doc/MOVE.md,
+			     "A season with a source of its own"). -->
+			<div class="row source-row show-sources">
+				<div class="label top">SOURCE</div>
+				<div class="lines">
+					{#each show as l (l.number)}
+						<div class="ln" data-season={l.number}>
+							<span class="tg" class:now={l.number === watchingSeason}>S{l.number}</span>
+							<span class="tx">
+								<span class="a">{l.source}</span>
+								<span class="b"
+									>{#if l.followed}<span class="ink">FOLLOWED</span>{/if}{l.followed
+										? ` · ${l.listed}`
+										: l.listed}</span
+								>
+							</span>
+							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve() -->
+							<a
+								class="c"
+								href="{moveHref}?season={l.number}"
+								data-focus-mark="in"
+								aria-label="Move season {l.number} to another source">MOVE →</a
+							>
+						</div>
+					{/each}
+					{#if move.trouble}<div class="ln-note ink">{move.trouble}</div>{/if}
+					{#if move.former}
+						<div class="ln-note">WAS {move.former.name.toUpperCase()} · UNTIL {formerUntil}</div>
+						<form method="POST" action="?/moveBack" use:enhance class="lc-form">
+							<button type="submit" class="lc" data-focus-mark="in">MOVE BACK</button>
+						</form>
+					{/if}
+				</div>
 			</div>
-			<div class="lcs inline">{@render sourceCells()}</div>
-		</div>
-		<div class="lcs stack">{@render sourceCells()}</div>
+		{:else}
+			<div class="row link-row source-row">
+				<div class="label">SOURCE</div>
+				<div class="lk">
+					<div class="lk-a">{move.source}</div>
+					<div class="lk-b" class:ink={!!move.trouble}>{move.trouble ?? move.meta}</div>
+					{#if move.former}
+						<div class="lk-b">WAS {move.former.name.toUpperCase()} · UNTIL {formerUntil}</div>
+					{/if}
+				</div>
+				<div class="lcs inline">{@render sourceCells()}</div>
+			</div>
+			<div class="lcs stack">{@render sourceCells()}</div>
+		{/if}
 	{/if}
 {/snippet}
 
@@ -3027,6 +3095,89 @@
 		.file-row.many .cells > :first-child .edit {
 			border-left: 0;
 		}
+	}
+	/* A merged show's SOURCE: LISTS' line (ListsRow), a line a season. */
+	.show-sources {
+		align-items: stretch;
+	}
+	.show-sources .label.top {
+		align-items: flex-start;
+		padding-top: 18px;
+	}
+	.show-sources .lines {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	.show-sources .ln {
+		display: flex;
+		align-items: stretch;
+		min-height: 56px;
+		border-bottom: 1px solid var(--line-subtle);
+	}
+	.show-sources .ln:last-of-type {
+		border-bottom: 0;
+	}
+	.show-sources .tg {
+		width: 64px;
+		flex-shrink: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		border-right: 1px solid var(--line-1);
+		font: 500 11px var(--font-mono);
+		letter-spacing: 0.04em;
+		color: var(--text-2);
+	}
+	/* The season being watched: inverted, the house mark for "active". */
+	.show-sources .tg.now {
+		background: var(--surface-inverse);
+		color: var(--text-inverse);
+	}
+	.show-sources .tx {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		justify-content: center;
+		gap: 4px;
+		padding: 8px 14px;
+	}
+	.show-sources .a {
+		font: 500 14px/1.3 var(--font-sans);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.show-sources .b {
+		font: 400 12px/1.35 var(--font-mono);
+		color: var(--text-2);
+	}
+	.show-sources .b .ink,
+	.show-sources .ln-note.ink {
+		color: var(--text-1);
+	}
+	.show-sources .c {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 64px;
+		padding: 0 14px;
+		border-left: 1px solid var(--line-1);
+		color: var(--text-1);
+		font: 500 12px var(--font-mono);
+		letter-spacing: 0.04em;
+		white-space: nowrap;
+		text-decoration: none;
+	}
+	.show-sources .ln-note {
+		padding: 10px 14px 0;
+		font: 400 12px/1.35 var(--font-mono);
+		color: var(--text-2);
+	}
+	.count .ink {
+		color: var(--text-1);
 	}
 	/* SOURCE and DOWNLOAD keep LINK's old row shape: the design's literals. */
 	.link-row {

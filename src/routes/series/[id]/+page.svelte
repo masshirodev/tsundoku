@@ -215,6 +215,29 @@
 		if (data.showSeasons.some((s) => s.seriesId === id)) return null;
 		return { id, from };
 	});
+	/**
+	 * SEASONS · EDIT's ↑ ↓: "3-2" is S3 become S2 (and S2 become S3). Its UNDO
+	 * is the same swap from the other side. Only on a merged show with both.
+	 */
+	const renumbered = $derived.by(() => {
+		const m = /^(\d+)-(\d+)$/.exec(page.url.searchParams.get('renumbered') ?? '');
+		if (!m) return null;
+		const [from, to] = [Number(m[1]), Number(m[2])];
+		const n = data.showSeasons.length;
+		if (Math.abs(from - to) !== 1 || from < 1 || to < 1 || from > n || to > n) return null;
+		return { from, to };
+	});
+	/**
+	 * SEASONS · EDIT's UNGROUP, landed on what was S1: the series it split, in
+	 * their order, and the show's name. Its UNDO groups them again; it goes
+	 * once this series is in a show again.
+	 */
+	const ungrouped = $derived.by(() => {
+		const ids = (page.url.searchParams.get('ungrouped') ?? '').split(',').map(Number);
+		if (ids.length < 2 || ids[0] !== data.series.id || data.showSeasons.length > 0) return null;
+		if (ids.some((id) => !Number.isInteger(id) || id <= 0)) return null;
+		return { ids, name: page.url.searchParams.get('name') ?? '' };
+	});
 	/** Its UNDO is in flight: a second press is the 500 this band once caused. */
 	let undoingShow = $state(false);
 	const undoShow: SubmitFunction = () => {
@@ -1416,6 +1439,37 @@
 				</form>
 			{/snippet}
 		</Band>
+	{:else if renumbered}
+		<!-- SEASONS · EDIT's ↑ ↓: two seasons swap numbers, and UNDO swaps them back. -->
+		<Band
+			title="S{renumbered.from} IS S{renumbered.to} NOW · S{renumbered.to} IS S{renumbered.from}"
+			detail="EPISODES, WATCHED AND SOURCES MOVE WITH THEIR SEASON · UNDO PUTS THE NUMBERS BACK"
+			ondismiss={() => clearBandUrl(['renumbered'])}
+		>
+			{#snippet action()}
+				<form method="POST" action="?/renumberSeasons" use:enhance={undoShow}>
+					<input type="hidden" name="season" value={renumbered.to} />
+					<input type="hidden" name="dir" value={renumbered.to < renumbered.from ? 'down' : 'up'} />
+					<input type="hidden" name="undo" value="1" />
+					<button type="submit" disabled={undoingShow}>UNDO</button>
+				</form>
+			{/snippet}
+		</Band>
+	{:else if ungrouped}
+		<!-- SEASONS · EDIT's UNGROUP: each season its own series again; UNDO groups them again. -->
+		<Band
+			title="UNGROUPED · {ungrouped.ids.length} SERIES, EACH ITS OWN AGAIN"
+			detail="WITH THEIR SOURCES, LINKS, FILES AND WHAT'S WATCHED · UNDO MAKES THE SHOW AGAIN"
+			ondismiss={() => clearBandUrl(['ungrouped', 'name'])}
+		>
+			{#snippet action()}
+				<form method="POST" action="?/regroupSeasons" use:enhance={undoShow}>
+					<input type="hidden" name="ids" value={ungrouped.ids.join(',')} />
+					<input type="hidden" name="name" value={ungrouped.name} />
+					<button type="submit" disabled={undoingShow}>UNDO</button>
+				</form>
+			{/snippet}
+		</Band>
 	{:else if takenOutSeason}
 		<!-- SEASONS · EDIT's ✕: a series of its own again, and UNDO puts it back. -->
 		<Band
@@ -1531,6 +1585,7 @@
 					noVideo={data.move.band}
 					work={data.work}
 					merged={!!data.merged}
+					show={data.showSeasons.length > 1 ? data.showSeasons : null}
 					readMs={data.readMs}
 					takenOut={latest && 'workTakenOut' in latest
 						? {
@@ -1603,6 +1658,7 @@
 					otherForms={data.otherForms?.rows ?? null}
 					ongroup={(b) => (groupingForm = b)}
 					onseasons={data.showSeasons.length > 1 ? () => (editingSeasons = true) : undefined}
+					show={data.showSeasons.length > 1 ? data.showSeasons : null}
 				/>
 			{:else}
 				{#if data.opds}<OpdsStrip opds={data.opds} keeping={data.opdsKeep} />{/if}

@@ -391,7 +391,16 @@ A merged show's episode list carries **SEASONS · EDIT** in its head, beside
 `#` (an ordinary anime with seasons of its own never draws it). It opens the
 show's seasons in place (`SeasonsSheet.svelte`, the series route's own sheet,
 in the GROUP sheet's row idiom): `S1`, `S2`, … with the source's title for
-each and its `EP. · WATCHED` line.
+each and its `EP. · WATCHED` line. Each change closes the sheet and lands
+with a band whose UNDO undoes only it. The rest of the merged show's screen
+(the count, the list's heads, DOWNLOAD and SOURCE per season) is
+[`ANIME.md`](ANIME.md), "A merged show's screen".
+
+- **↑ ↓ swap a season with its neighbour** (`?/renumberSeasons`, with the
+  season and `up` or `down`; ↑ on S1 and ↓ on the last are dim). It lands on
+  the show, whose id never changes, with `?renumbered=3-2`, and its band
+  says `S3 IS S2 NOW · S2 IS S3`; **UNDO is the same swap again**, posted
+  with `undo=1`, which lands with no band, so UNDO is never offered an UNDO.
 
 - **✕ takes one season out** (`?/takeOutSeason`, `takeOutSeason`), from
   three seasons up: two seasons are one show or none, and **UNGROUP**, the
@@ -403,6 +412,15 @@ each and its `EP. · WATCHED` line.
   show's merge holds, since the take-out put its membership back there; its
   journal record is marked `back`, so no ADD band offers it, and the show's
   FOLLOW stays the show's unless the season is the last again.
+- **UNGROUP from the sheet** (`?/ungroup` with `edit=1`) lands on what was S1,
+  `?ungrouped=<ids in season order>&name=<the show's name>`, with the band
+  `UNGROUPED · 3 SERIES, EACH ITS OWN AGAIN`. Its **UNDO groups them again**
+  (`?/regroupSeasons`, `mergeSeasons` over the same ids in the same order and
+  under the same name), refused whole when any of them can no longer be a
+  season (gone, hidden, in another show) as GROUP AS ONE SHOW would refuse
+  it. The show made again is a new merge: what UNGROUP put back is merged
+  afresh, so ADD TO A SHOW's per-append UNDO is not carried across. FILE's
+  UNGROUP lands on the library, as it always has, with no band.
 - **`renumberSeasons`** permutes a show's seasons: every row keyed by a
   season (`series_season_facts`, `series_season_links`, the `season_link_*`
   and `season_tracker_*` rows, the episodes, and a waiting highlight before
@@ -1197,9 +1215,14 @@ answers, NAME and its `WITHOUT “SEASON 2”` label, SEASONS' order, the 52px
 number cell and 34px cover of its rows, the explanation and the merge foot.
 It is pinned by hand rather than regenerated, because the generator would
 write `@playwright/test` back (doc/TESTING.md, "Regenerating the frame
-spec"), and it runs once, in `tablet-landscape`, skipping the other device
-projects. It seeds three anime seasons of its own, because the seed holds no
-anime.
+spec"), and those cases run once, in `tablet-landscape`, skipping the other
+device projects. Its second describe is the merged show's series screen
+([`ANIME.md`](ANIME.md), "A merged show's screen") on all four device
+projects, each at its own size: the count line, the heads and folds, DOWNLOAD
+and SOURCE per season with MOVE →, SEASONS · EDIT's ↑ ↓ and UNGROUP with
+their UNDOs, and an anime of one season unchanged. It seeds anime of its own
+(two seasons for the sheet, a made-up show of three and a one-season anime
+for the screen), because the seed holds no anime, in a database per worker.
 
 ### The flow
 

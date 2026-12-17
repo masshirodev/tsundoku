@@ -12,6 +12,7 @@
 		episodeStatus,
 		hasSeasons,
 		seasonLabel,
+		showHeadLine,
 		watchedFraction
 	} from '$lib/library/anime';
 	import {
@@ -29,6 +30,7 @@
 	import type { AroundHead, SeasonsAround } from '$lib/library/seasons-around';
 	import OtherForms from './OtherForms.svelte';
 	import type { GroupOther, OtherFormRow } from './other-forms.server';
+	import type { ShowSeasonLine } from './show-seasons.server';
 
 	/**
 	 * An anime series' episodes (doc/ANIME.md): EntryList's list with episodes
@@ -53,7 +55,8 @@
 		tagSource = null,
 		otherForms = null,
 		ongroup,
-		onseasons
+		onseasons,
+		show = null
 	}: {
 		series: SeriesPage;
 		selecting: boolean;
@@ -83,7 +86,14 @@
 		ongroup?: GroupOther;
 		/** A merged show's SEASONS · EDIT (doc/WORKS.md); absent on any other series. */
 		onseasons?: () => void;
+		/**
+		 * A merged show's seasons (doc/ANIME.md, "A merged show's screen"): each
+		 * head carries its source's title and what is here, and the season being
+		 * watched folds its watched run. Null keeps any other anime's list.
+		 */
+		show?: ShowSeasonLine[] | null;
 	} = $props();
+	const showTitle = (season: number) => show?.find((s) => s.number === season) ?? null;
 
 	/** The extras line unfolded, for this series only: another series' list opens folded. */
 	let extrasOpenFor = $state<number | null>(null);
@@ -109,7 +119,7 @@
 
 	let expanded = $state(false);
 	const current = $derived(currentEntry(series.entries));
-	const rows = $derived(episodeRows(series.entries, { expanded, current }));
+	const rows = $derived(episodeRows(series.entries, { expanded, current, show: !!show }));
 	const seasons = $derived(hasSeasons(series.entries));
 
 	// ---- # --------------------------------------------------------------------------------
@@ -211,9 +221,39 @@
 				<li class="fold">
 					<!-- The stripes are a stylesheet picture: the hover tint must not replace them (doc/MOTION.md). -->
 					<button type="button" data-picture onclick={() => (expanded = true)}>
-						<span>↑ {seasonLabel(row.season, row.from, row.to)}</span>
+						{#if show}
+							<span
+								>↑ <span class="ink">SEASON {row.season}</span> · EP. {formatNumber(
+									row.from
+								)}{row.to !== row.from ? ` – ${formatNumber(row.to)}` : ''}</span
+							>
+						{:else}
+							<span>↑ {seasonLabel(row.season, row.from, row.to)}</span>
+						{/if}
 						<span>{row.count} WATCHED · SHOW</span>
 					</button>
+				</li>
+			{:else if row.type === 'watched'}
+				<li class="fold">
+					<button type="button" data-picture onclick={() => (expanded = true)}>
+						<span
+							>↑ EP. {formatNumber(row.from)}{row.to !== row.from
+								? ` – ${formatNumber(row.to)}`
+								: ''}</span
+						>
+						<span>WATCHED · SHOW</span>
+					</button>
+				</li>
+			{:else if row.type === 'head' && show}
+				{@const line = showTitle(row.season)}
+				<li class="season show-head">
+					<span class="l">
+						<span>{seasonLabel(row.season, row.from, row.to)}</span>
+						{#if line?.title}<span class="s"
+								>{line.title}{line.listed.endsWith(' OUT') ? ` · ${line.listed}` : ''}</span
+							>{/if}
+					</span>
+					<span class="d">{showHeadLine(row)}</span>
 				</li>
 			{:else if row.type === 'head'}
 				<li class="season">
@@ -437,6 +477,34 @@
 	}
 	.season .d {
 		color: var(--text-2);
+	}
+	/* A merged show's head: two lines, the source's title dim under the season (13px, 56px). */
+	.season.show-head {
+		height: auto;
+		min-height: 56px;
+		padding-top: 8px;
+		padding-bottom: 8px;
+		font-size: 13px;
+	}
+	.show-head .l {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		min-width: 0;
+	}
+	.show-head .s {
+		font: 400 12px var(--font-mono);
+		letter-spacing: 0.02em;
+		color: var(--text-2);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.show-head .d {
+		flex-shrink: 0;
+	}
+	.fold .ink {
+		color: var(--text-1);
 	}
 	/* The seasons around it: the season head's own row, dimmer, never
 	   louder than a head of the series' own. */

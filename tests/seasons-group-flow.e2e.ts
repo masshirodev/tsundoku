@@ -1353,8 +1353,8 @@ test('ADD TO A SHOW appends the next seasons last, and its UNDO takes out only t
 /**
  * SEASONS · EDIT's ✕ and UNGROUP (doc/WORKS.md, "SEASONS · EDIT"): a season
  * taken out is a series of its own again, the band's UNDO puts it back under
- * the number it had, and the sheet's UNGROUP ends the show. It ends where it
- * began: the three seasons as three series.
+ * the number it had, and the sheet's UNGROUP ends the show, landing on what
+ * was S1. It ends where it began: the three seasons as three series.
  */
 test('SEASONS · EDIT takes one season out, UNDO puts it back as S2, and UNGROUP splits all', async ({
 	page
@@ -1413,7 +1413,10 @@ test('SEASONS · EDIT takes one season out, UNDO puts it back as S2, and UNGROUP
 		await page.getByRole('button', { name: 'SEASONS · EDIT' }).click();
 		await expect(sheet.getByRole('button', { name: /^Take .* out$/ })).toHaveCount(3);
 		await sheet.getByRole('button', { name: /UNGROUP · 3 SERIES/ }).click();
-		await page.waitForURL(/\/\?sort=added$/);
+		// The sheet's UNGROUP lands on what was S1, with its band (FILE's lands on the library).
+		await page.waitForURL(new RegExp(`/series/${showId}\\?ungrouped=`));
+		await expect(page.locator('.band', { hasText: 'UNGROUPED · 3 SERIES' })).toBeVisible();
+		await page.goto('/?sort=added');
 		for (const title of SEASONS) await expect(tileByTitle(page, title)).toHaveCount(1);
 	} finally {
 		await page.request.post(`/series/${showId}?/ungroup`, {

@@ -8,10 +8,10 @@
 
 	/**
 	 * SEASONS · EDIT (doc/WORKS.md, "SEASONS · EDIT"): a merged show's seasons
-	 * in place, numbered as the show numbers them. ✕ takes one out, a series of
-	 * its own again, with a band whose UNDO puts it back under its number;
-	 * UNGROUP splits them all. Two seasons are one show or none, so ✕ is
-	 * offered from three, and UNGROUP always.
+	 * in place, numbered as the show numbers them. ↑ ↓ swap a season with its
+	 * neighbour; ✕ takes one out, a series of its own again; UNGROUP splits them
+	 * all. Each lands with a band whose UNDO puts it back. Two seasons are one
+	 * show or none, so ✕ is offered from three, and UNGROUP always.
 	 */
 	let {
 		open,
@@ -48,6 +48,10 @@
 	};
 
 	const canTakeOut = $derived(seasons.length > 2);
+	const NUDGES = [
+		{ dir: 'up', glyph: '↑', word: 'earlier' },
+		{ dir: 'down', glyph: '↓', word: 'later' }
+	] as const;
 </script>
 
 <Sheet {open} {onclose} label="Edit seasons">
@@ -66,6 +70,19 @@
 					<span class="t"
 						><span class="a">{s.title}</span><span class="b">{line(s.number)}</span></span
 					>
+					{#each NUDGES as m (m.dir)}
+						{@const none = m.dir === 'up' ? s.number === 1 : s.number === seasons.length}
+						<form method="POST" action="?/renumberSeasons" use:enhance={press}>
+							<input type="hidden" name="season" value={s.number} />
+							<input type="hidden" name="dir" value={m.dir} />
+							<button
+								type="submit"
+								class="nudge"
+								disabled={busy || none}
+								aria-label="Move {s.title} {m.word}">{m.glyph}</button
+							>
+						</form>
+					{/each}
 					{#if canTakeOut}
 						<form method="POST" action="?/takeOutSeason" use:enhance={press}>
 							<input type="hidden" name="season" value={s.number} />
@@ -79,14 +96,15 @@
 		</ol>
 		<div class="keeps">
 			{#if canTakeOut}
-				✕ MAKES A SEASON <span class="ink">A SERIES OF ITS OWN</span> AGAIN, WITH ITS SOURCE, LINK, FILES
-				AND WHAT'S WATCHED. UNDO PUTS IT BACK.
+				↑ ↓ RENUMBER. ✕ MAKES A SEASON <span class="ink">A SERIES OF ITS OWN</span> AGAIN, WITH ITS SOURCE,
+				LINK, FILES AND WHAT'S WATCHED. EACH HAS AN UNDO.
 			{:else}
-				TWO SEASONS ARE ONE SHOW OR NONE: <span class="ink">UNGROUP</span> PUTS BOTH BACK.
+				↑ ↓ RENUMBER. TWO SEASONS ARE ONE SHOW OR NONE: <span class="ink">UNGROUP</span> PUTS BOTH BACK.
 			{/if}
 		</div>
 		<form method="POST" action="?/ungroup" class="foot" use:enhance={press}>
 			<input type="hidden" name="show" value="1" />
+			<input type="hidden" name="edit" value="1" />
 			<button type="submit" class="ungroup" disabled={busy}
 				>UNGROUP · {seasons.length} SERIES<span class="m">EACH ITS OWN AGAIN</span></button
 			>
@@ -183,6 +201,11 @@
 	}
 	.row form {
 		display: flex;
+	}
+	.nudge {
+		width: 48px;
+		border-left: var(--hairline);
+		font: 500 16px var(--font-mono);
 	}
 	.out {
 		width: 56px;

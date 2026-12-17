@@ -24,6 +24,8 @@ export type Episode = {
 
 type E = Pick<SeriesEntry, 'id' | 'number' | 'readAt' | 'lastPosition' | 'lastOpenedAt'> & {
 	episode?: Episode | null;
+	/** A file here: what a merged show's heads and DOWNLOAD count. */
+	available?: boolean;
 };
 
 /** "14:32", "1:02:03": a time on a clock, never negative. */
@@ -99,7 +101,18 @@ export const hasSeasons = (entries: E[]) =>
 
 export type EpisodeRow<T extends E = SeriesEntry> =
 	| { type: 'fold'; season: number; from: number; to: number; count: number }
-	| { type: 'head'; season: number; from: number; to: number; watched: number; count: number }
+	| {
+			type: 'head';
+			season: number;
+			from: number;
+			to: number;
+			watched: number;
+			count: number;
+			/** Episodes with a file here: a merged show's head only. */
+			here?: number;
+	  }
+	/** A merged show's season being watched: its own watched run before the one playing. */
+	| { type: 'watched'; season: number; from: number; to: number; count: number }
 	| { type: 'episode'; entry: T; current: boolean };
 
 /**
@@ -111,7 +124,16 @@ export type EpisodeRow<T extends E = SeriesEntry> =
  */
 export function episodeRows<T extends E>(
 	entries: T[],
-	opts: { expanded?: boolean; current?: T | null } = {}
+	opts: {
+		expanded?: boolean;
+		current?: T | null;
+		/**
+		 * A merged show (doc/ANIME.md, "A merged show's screen"): the season
+		 * being watched also folds the watched episodes it opens with. Any other
+		 * anime keeps its list as it was.
+		 */
+		show?: boolean;
+	} = {}
 ): EpisodeRow<T>[] {
 	const current = opts.current === undefined ? currentEntry(entries as never) : opts.current;
 	const row = (e: T): EpisodeRow<T> => ({
@@ -136,11 +158,80 @@ export function episodeRows<T extends E>(
 		if (!opts.expanded && watched === g.items.length && !holdsCurrent && g.items.length > 1)
 			out.push({ type: 'fold', season: g.season, from, to, count: watched });
 		else {
-			out.push({ type: 'head', season: g.season, from, to, watched, count: g.items.length });
-			out.push(...g.items.map(row));
+			out.push({
+				type: 'head',
+				season: g.season,
+				from,
+				to,
+				watched,
+				count: g.items.length,
+				...(opts.show ? { here: g.items.filter((e) => e.available).length } : {})
+			});
+			// The run watched before the episode playing, on a merged show only: a
+			// show's seasons are long, and the one being watched would otherwise
+			// open on everything already seen in it.
+			const run = opts.show && !opts.expanded && holdsCurrent ? watchedRun(g.items) : 0;
+			if (run > 1)
+				out.push({
+					type: 'watched',
+					season: g.season,
+					from,
+					to: episodeNumber(g.items[run - 1]),
+					count: run
+				});
+			out.push(...g.items.slice(run > 1 ? run : 0).map(row));
 		}
 	}
 	return out;
+}
+
+/** How many episodes a season opens with that are watched, before the first that is not. */
+function watchedRun<T extends E>(items: T[]): number {
+	const i = items.findIndex((e) => e.readAt === null);
+	return i < 0 ? items.length : i;
+}
+
+/**
+ * A merged show's season head, right-hand side: "6 WATCHED · 3 HERE", or
+ * "STREAMS · NOTHING DOWNLOADED" once for a season with no file here, where
+ * each of its rows would otherwise say it alone.
+ */
+export function showHeadLine(row: { watched: number; here?: number }): string {
+	const watched = row.watched ? `${row.watched} WATCHED` : 'NONE WATCHED';
+	if (!row.here)
+		return row.watched
+			? `${watched} · STREAMS · NOTHING DOWNLOADED`
+			: 'STREAMS · NOTHING DOWNLOADED';
+	return `${watched} · ${row.here} HERE`;
+}
+
+/**
+ * A merged show's DOWNLOAD row, said per season (doc/ANIME.md, "A merged
+ * show's screen"): the season being watched as "S2 · 3 of 12 here", and the
+ * seasons still to watch with nothing here as "S3 STREAMS · NOTHING
+ * DOWNLOADED" (or "S3, S4 STREAM · …"). Null where the show has one season,
+ * which has no "per".
+ */
+export function showDownloadLines<E2 extends E>(
+	entries: E2[]
+): { a: string; b: string | null } | null {
+	const seasons = seasonsOf(entries).filter((s) => s.season > 0);
+	if (seasons.length < 2) return null;
+	const open = openSeason(entries);
+	const here = (season: number) =>
+		entries.filter((e) => (e.episode?.season ?? 0) === season && e.available).length;
+	const at = seasons.find((s) => s.season === open) ?? seasons[0];
+	// A season watched through needs nothing here, so only one with episodes still to watch is named.
+	const streaming = seasons.filter(
+		(s) => s.season !== at.season && here(s.season) === 0 && s.watched < s.count
+	);
+	const a = `S${at.season} · ${here(at.season)} of ${at.count} here`;
+	if (!streaming.length) return { a, b: null };
+	const tags = streaming.map((s) => `S${s.season}`).join(', ');
+	return {
+		a,
+		b: `${tags} ${streaming.length === 1 ? 'STREAMS' : 'STREAM'} · NOTHING DOWNLOADED`
+	};
 }
 
 /** A season's own words: "SEASON 2 · EP. 1 – 12"; season 0 is the episodes the source gave none. */
@@ -338,12 +429,20 @@ export function episodeCount(entries: E[]): string {
 
 /** The series' count line: "24 EPISODES · 2 SEASONS · 18 WATCHED". */
 export function seriesCountLine(entries: E[]): string {
+	const { size, watched } = seriesCountParts(entries);
+	return [size, watched].filter(Boolean).join(' · ');
+}
+
+/**
+ * The count line in its two halves, for a merged show's header, which inks
+ * the show's size ("52 EPISODES · 3 SEASONS") and leaves "34 WATCHED" plain.
+ */
+export function seriesCountParts(entries: E[]): { size: string; watched: string } {
 	const seasons = new Set(entries.map((e) => e.episode?.season).filter((s) => s != null)).size;
 	const watched = entries.filter((e) => e.readAt !== null).length;
 	const parts = [`${entries.length} EPISODE${entries.length === 1 ? '' : 'S'}`];
 	if (seasons > 0) parts.push(`${seasons} SEASON${seasons === 1 ? '' : 'S'}`);
-	if (watched > 0) parts.push(`${watched} WATCHED`);
-	return parts.join(' · ');
+	return { size: parts.join(' · '), watched: watched > 0 ? `${watched} WATCHED` : '' };
 }
 
 /**
