@@ -1280,7 +1280,8 @@ test('PUT BACK on the upper of two bands puts the pad back on the row, not on th
 		.getByRole('region', { name: 'About this series' })
 		.getByRole('button', { name: 'Rate 3 of 10' })
 		.focus();
-	await page.keyboard.press('Enter');
+	// OK on a half rates nothing on a TV; → does, and its save is the one lost.
+	await page.keyboard.press('ArrowRight');
 	await expect(page.locator('.stack .band')).toHaveCount(2);
 	await page.locator('.panel .cta').focus();
 	await page.keyboard.press('ArrowRight');
@@ -1411,7 +1412,8 @@ test('two failed saves: ↓ reaches the upper band first, then the lower', async
 		.getByRole('region', { name: 'About this series' })
 		.getByRole('button', { name: 'Rate 3 of 10' })
 		.focus();
-	await page.keyboard.press('Enter');
+	// OK on a half rates nothing on a TV; → does, and its save is the one lost.
+	await page.keyboard.press('ArrowRight');
 	await expect(page.locator('.stack .band')).toHaveCount(2);
 	// → from a rating walks the rating's own cells, and → from FAV, low in the
 	// column on a TV (the block under CONTINUE), meets the two bands' cells

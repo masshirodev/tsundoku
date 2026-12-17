@@ -4,9 +4,10 @@ import { expect, test } from './fixtures';
  * The series screen on a TV. It opens Boku no Kokoro no Yabai Yatsu, which no
  * flow file writes: the flow files run beside the `tv` project on the shared
  * preview's one database (doc/TESTING.md, "The readers beside the flows"). The
- * RATING test moves the rating one half-bar down and back, so the series ends
- * where it started (8), and the FAV test presses FAV twice, so it ends as it
- * started. The block's DOWNLOAD and FOLLOW panels need a series with a
+ * RATING cases move the rating one half-bar down and back, take the series to
+ * unrated, and tap it a half-bar down, each put back in a `finally`, so the
+ * series ends where it started (8), and the FAV test presses FAV twice, so it
+ * ends as it started. The block's DOWNLOAD and FOLLOW panels need a series with a
  * source, which the seed has none of: those open Lindenborough Heir on the
  * browse world's server (tv-move's), and only read.
  */
