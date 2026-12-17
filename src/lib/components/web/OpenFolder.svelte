@@ -27,7 +27,8 @@
 	let { add = false, compact = false }: { add?: boolean; compact?: boolean } = $props();
 
 	let way = $state<WayHere>('kept');
-	let browser = $state('CHROME');
+	// The browser's name in capitals (CHROME), or none when it is not one we name.
+	let browser = $state<string | null>('CHROME');
 	let host = $state('');
 	let quota = $state<{ quota: number; usage: number } | null>(null);
 	let busy = $state(false);
@@ -37,10 +38,16 @@
 
 	onMount(() => {
 		way = wayHere(window as unknown as Parameters<typeof wayHere>[0]);
-		browser = browserName(navigator.userAgent) ?? 'THE BROWSER';
+		browser = browserName(navigator.userAgent);
 		host = location.host.toUpperCase();
 		void share().then((s) => (quota = s));
 	});
+
+	// In a sentence, a brand is cased as one (Chrome); a browser we cannot name
+	// is the language's own words, where Portuguese already puts the article.
+	const brand = $derived(browser && browser.charAt(0) + browser.slice(1).toLowerCase());
+	const named = $derived(brand ?? m.folder_browser_unknown());
+	const namedFirst = $derived(brand ?? m.folder_browser_unknown_first());
 
 	/** The folder is read: the scan starts and the library shows it under way. */
 	async function scan() {
@@ -137,8 +144,8 @@
 			{way === 'files'
 				? m.folder_open_p_files()
 				: way === 'pick'
-					? m.folder_open_p_pick({ browser: browser.charAt(0) + browser.slice(1).toLowerCase() })
-					: m.folder_open_p_kept({ browser: browser.charAt(0) + browser.slice(1).toLowerCase() })}
+					? m.folder_open_p_pick({ browser: named })
+					: m.folder_open_p_kept({ browser: namedFirst })}
 		</p>
 		<div class="k">{way === 'files' ? m.folder_holds_files() : m.folder_holds()}</div>
 		<ul class="holds">
@@ -170,7 +177,7 @@
 			{way === 'files'
 				? shareLine
 				: way === 'kept'
-					? m.folder_open_note_kept({ browser, host })
+					? m.folder_open_note_kept({ browser: browser ?? named, host })
 					: m.folder_open_note_pick()}
 		</div>
 		{#if way === 'files'}<div class="k">{m.folder_whole_folder({ host })}</div>{/if}

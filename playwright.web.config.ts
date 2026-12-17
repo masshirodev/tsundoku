@@ -42,7 +42,10 @@ export default defineConfig({
 	reporter: [['list']],
 	use: {
 		baseURL: `http://localhost:${port}`,
-		trace: 'retain-on-failure'
+		trace: 'retain-on-failure',
+		// The specs read English (doc/I18N.md): AUTO follows the browser, so the
+		// browser is told what to say rather than inheriting the machine's.
+		locale: 'en-US'
 	},
 	projects: [
 		{

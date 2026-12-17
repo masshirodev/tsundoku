@@ -1263,6 +1263,8 @@
 	"folder_open_files": "ABRIR ARQUIVOS →",
 	"folder_open_note_kept": "O {browser} PERGUNTA UMA VEZ SE {host} PODE VER A PASTA · NADA É GRAVADO NELA",
 	"folder_open_note_pick": "A PASTA É LIDA NESTA ABA · NADA É GRAVADO NELA",
+	"folder_browser_unknown": "navegador",
+	"folder_browser_unknown_first": "navegador",
 	"folder_share_none": "COPIADOS · ESTE NAVEGADOR DÁ CERCA DE {quota} · NADA USADO AINDA",
 	"folder_share_used": "COPIADOS · {used} DE CERCA DE {quota} USADOS",
 	"folder_share_unknown": "COPIADOS · A COTA DESTE NAVEGADOR AINDA NÃO É MEDIDA",

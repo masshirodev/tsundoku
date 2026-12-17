@@ -27,6 +27,7 @@ import { appBridge, appEngine } from './app-bridge.js';
 import { pathOf, timingOn, timings } from './timing.js';
 import { withoutKeepalive } from './keepalive.js';
 import { answerCallback } from '$lib/web/cloud/callback';
+import { LANGUAGES_HEADER, tabLocale } from '$lib/i18n/locale';
 
 /** The Android app's native side, inside the app (doc/ANDROID-EDITION.md); else null. */
 const app = appBridge(window);
@@ -292,7 +293,18 @@ function startServer() {
 		if (timing.on) sentAt.set(id, { path: pathOf(String(data.url)), sent: performance.now() });
 		// The browser's cookies go with the request, read now, so a cookie set
 		// by the answer before this one is in it (web/cookies.js).
-		worker.postMessage({ ...data, id, cookie: document.cookie }, data.body ? [data.body] : []);
+		// The tab's languages too, so the server decides the language from
+		// what the tab decided from (src/lib/i18n/locale.ts, `tabLocale`).
+		const headers = [
+			.../** @type {[string, string][]} */ (data.headers ?? []).filter(
+				([k]) => k.toLowerCase() !== LANGUAGES_HEADER
+			),
+			[LANGUAGES_HEADER, navigator.languages.join(',')]
+		];
+		worker.postMessage(
+			{ ...data, headers, id, cookie: document.cookie },
+			data.body ? [data.body] : []
+		);
 	};
 	/** A request answered whole: its port let go, and its time logged (web/timing.js). @param {number} id @param {number} [status] */
 	const finish = (id, status) => {
@@ -534,6 +546,10 @@ async function boot() {
 	quietly(() => localStorage.setItem(OPENED_KEY, '1'));
 	quietly(() => sessionStorage.removeItem(START_KEY));
 	handOver();
+	// The shell was built once, in English, for every reader: the language is
+	// this tab's to decide, by the order its server follows, before the client
+	// reads it off <html lang> (src/hooks.client.ts, doc/I18N.md).
+	document.documentElement.lang = tabLocale(document.cookie, navigator.languages);
 	window.__tsundokuStart();
 }
 

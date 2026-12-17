@@ -1,13 +1,21 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import { getLocale, locales, overwriteGetLocale } from '$lib/paraglide/runtime';
+import {
+	extractLocaleFromHeader,
+	getLocale,
+	locales,
+	overwriteGetLocale
+} from '$lib/paraglide/runtime';
 import { m } from '$lib/paraglide/messages';
 import {
 	chosenLocale,
 	ENDONYMS,
 	LANG_COOKIE,
+	languagesFromHeader,
 	localeFromCookieHeader,
-	localeFromLang
+	localeFromLang,
+	localeFromLanguages,
+	tabLocale
 } from '$lib/i18n/locale';
 import { num, upper } from '$lib/i18n/format';
 import { countLine, importDoneLine, startView, trailDone } from '../src/lib/library/start';
@@ -79,6 +87,55 @@ describe('who decides the language', () => {
 		expect(localeFromLang('pt-BR')).toBe('pt-BR');
 		expect(localeFromLang('')).toBe('en');
 		expect(localeFromLang(undefined)).toBe('en');
+	});
+	it('the web edition: the cookie wins over every language the browser has', () => {
+		expect(tabLocale(`${LANG_COOKIE}=en`, ['pt-BR'])).toBe('en');
+		expect(tabLocale(`x=1; ${LANG_COOKIE}=pt-BR`, ['en-US', 'en'])).toBe('pt-BR');
+	});
+	it('the web edition: an unknown cookie is AUTO, and the browser decides', () => {
+		expect(tabLocale(`${LANG_COOKIE}=fr`, ['pt-BR'])).toBe('pt-BR');
+		expect(tabLocale(`${LANG_COOKIE}=auto`, ['pt-BR'])).toBe('pt-BR');
+		expect(tabLocale('', ['pt-BR'])).toBe('pt-BR');
+		expect(tabLocale(null, ['pt-BR'])).toBe('pt-BR');
+	});
+	it('the web edition: the first language of ours, by tag and then by base', () => {
+		expect(localeFromLanguages(['pt-BR', 'en'])).toBe('pt-BR');
+		expect(localeFromLanguages(['fr-FR', 'pt-br', 'en'])).toBe('pt-BR');
+		expect(localeFromLanguages(['en-GB', 'pt-BR'])).toBe('en');
+		// Ours is Brazilian Portuguese alone, whose base is no locale of ours:
+		// `pt` and `pt-PT` match nothing, as Accept-Language on the server.
+		expect(localeFromLanguages(['pt'])).toBeUndefined();
+		expect(localeFromLanguages(['pt-PT', 'pt-BR'])).toBe('pt-BR');
+		expect(localeFromLanguages(['pt-PT', 'en'])).toBe('en');
+		expect(tabLocale(null, ['pt-PT'])).toBe('en');
+	});
+	it('the web edition: nothing known, or nothing at all, is English', () => {
+		expect(tabLocale(null, ['fr-FR', 'de'])).toBe('en');
+		expect(tabLocale(null, [])).toBe('en');
+		expect(tabLocale(null, undefined)).toBe('en');
+		expect(tabLocale(undefined, null)).toBe('en');
+	});
+	it('the tab’s languages travel to its server as one header, in order', () => {
+		expect(languagesFromHeader('pt-BR,en-US, en')).toEqual(['pt-BR', 'en-US', 'en']);
+		expect(languagesFromHeader('')).toBeUndefined();
+		expect(languagesFromHeader(null)).toBeUndefined();
+		expect(tabLocale(null, languagesFromHeader(['fr', 'pt-BR'].join(',')))).toBe('pt-BR');
+	});
+	it('matches as the self-hosted server reads Accept-Language, list for list', () => {
+		// Every ordered pair of these tags, as navigator.languages lists them,
+		// against Paraglide's own reading of the same list as a header.
+		const bases = ['en', 'EN', 'pt', 'Pt', 'fr', 'es', 'de', 'zh', 'ja'];
+		const regions = ['', '-BR', '-br', '-PT', '-GB', '-US', '-Hant', '-419'];
+		const tags = bases.flatMap((b) => regions.map((r) => b + r));
+		let pairs = 0;
+		for (const a of tags)
+			for (const b of tags) {
+				const header = `${a},${b}`;
+				const request = new Request('http://x/', { headers: { 'accept-language': header } });
+				expect(localeFromLanguages([a, b]), header).toBe(extractLocaleFromHeader(request));
+				pairs++;
+			}
+		expect(pairs).toBe(72 * 72);
 	});
 	it('without a request, English: the specs read the base', () => {
 		expect(getLocale()).toBe('en');

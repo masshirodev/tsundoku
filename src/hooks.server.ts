@@ -7,7 +7,12 @@ import { startTmdbFill } from '$lib/server/tmdb-fill';
 import { sequence } from '@sveltejs/kit/hooks';
 import { defineCustomServerStrategy } from '$lib/paraglide/runtime';
 import { paraglideMiddleware } from '$lib/paraglide/server';
-import { localeFromCookieHeader } from '$lib/i18n/locale';
+import {
+	LANGUAGES_HEADER,
+	languagesFromHeader,
+	localeFromCookieHeader,
+	tabLocale
+} from '$lib/i18n/locale';
 import {
 	SESSION_COOKIE,
 	authMode,
@@ -117,9 +122,20 @@ const guard: Handle = async ({ event, resolve }) => {
 	return response;
 };
 
-// The device's own choice of language, then the browser's (doc/I18N.md).
+// The device's own choice of language, then the browser's (doc/I18N.md). The
+// web edition's shell is built once, so its tab decides before the app starts
+// (web/boot.js); its server decides the same way from the same cookie and the
+// tab's languages, and never reads Accept-Language, which each browser's
+// service worker relays its own way.
 defineCustomServerStrategy('custom-choice', {
-	getLocale: (request) => localeFromCookieHeader(request?.headers.get('cookie') ?? null)
+	getLocale: (request) => {
+		const cookie = request?.headers.get('cookie') ?? null;
+		if (!__WEB_EDITION__) return localeFromCookieHeader(cookie);
+		const languages =
+			languagesFromHeader(request?.headers.get(LANGUAGES_HEADER)) ??
+			globalThis.navigator?.languages;
+		return tabLocale(cookie, languages);
+	}
 });
 
 /**

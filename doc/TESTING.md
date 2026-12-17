@@ -152,6 +152,12 @@ them.
 - **Chromium and Firefox**, every spec in both: the web edition has to work in
   each, and they differ exactly where it lives (service workers, OPFS, Web
   Locks).
+- **In English**: the config pins `locale: 'en-US'`, as the main suite's
+  does, because the tab follows `navigator.languages` (doc/I18N.md), and a
+  machine whose browser is not in English would turn every spec's English
+  assertions red. `web/tests/start-locale.e2e.ts` sets `pt-BR` itself, and
+  checks that GET STARTED, its folder and cloud ways and the sidebar carry no
+  word only English has, against lists it makes from `messages/`.
 - **Every test is a first visit**: a fresh context, so a fresh service worker
   and an empty OPFS, at most one reload (none when the service worker claims
   the tab before `boot.js` looks), every migration. About 5 s alone; the
