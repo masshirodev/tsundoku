@@ -395,6 +395,114 @@ describe('updating, and going back', () => {
 	});
 });
 
+describe('two repositories listing one package', () => {
+	const ONE = 'https://one.example/';
+	const TWO = 'https://two.example/';
+	const A = 'eu.example.extension.a';
+	const at = (base: string, code: number, apk: string) => ({
+		...listing(code, apk),
+		name: 'Example A',
+		packageName: A,
+		resources: { apkUrl: `${base}${apk}`, iconUrl: '', jarUrl: '' }
+	});
+	const meta = (name: string) => ({ meta: { name, signingKeyFingerprint: KEIYOUSHI } });
+	const lists = (base: string, ...entries: unknown[]) => {
+		files[`${base}index.json`] = {
+			...index(...entries),
+			name: base === ONE ? 'Repo One' : 'Repo Two'
+		};
+	};
+	const row = () =>
+		db.prepare(`SELECT repo_id, version_code FROM engine_extensions WHERE pkg = ?`).get(A) as {
+			repo_id: number | null;
+			version_code: number;
+		};
+	/** Both repositories added, [A] installed from [from] at code 2. */
+	async function installedFrom(from: 'one' | 'two') {
+		files[`${ONE}repo.json`] = meta('Repo One');
+		files[`${TWO}repo.json`] = meta('Repo Two');
+		for (const base of [ONE, TWO]) {
+			files[`${base}webtoons.apk`] = webtoons;
+			files[`${base}mangadex.apk`] = mangadex;
+		}
+		lists(ONE, ...(from === 'one' ? [at(ONE, 2, 'webtoons.apk')] : []));
+		lists(TWO, ...(from === 'two' ? [at(TWO, 2, 'webtoons.apk')] : []));
+		const one = await ext.addRepo(ONE, 1000, fetcher);
+		const two = await ext.addRepo(TWO, 1000, fetcher);
+		await ext.install(A, 2000, fetcher, loader);
+		expect(row()).toEqual({ repo_id: from === 'one' ? one : two, version_code: 2 });
+		return { one, two };
+	}
+
+	it('offers and installs the update of the repository it came from, though a lower one lists it', async () => {
+		const { one, two } = await installedFrom('two');
+		// The first repository now lists it too, at the installed version.
+		lists(ONE, at(ONE, 2, 'webtoons.apk'));
+		lists(TWO, at(TWO, 3, 'mangadex.apk'));
+		await ext.refreshRepo(one, 3000, fetcher);
+		await ext.refreshRepo(two, 3000, fetcher);
+		expect(ext.installed()[0].update).toBe('1.6.3');
+		await ext.install(A, 4000, fetcher, loader);
+		expect(row()).toEqual({ repo_id: two, version_code: 3 });
+		expect(ext.extensionFor('2522335540328470744')!.handle).toBe(handleOf(mangadex));
+	});
+
+	it('never offers another repository’s newer version, even when its own stopped answering', async () => {
+		const { one } = await installedFrom('one');
+		lists(TWO, at(TWO, 3, 'mangadex.apk'));
+		await ext.refreshRepo(2, 3000, fetcher);
+		expect(ext.installed()[0].update).toBeNull();
+		delete files[`${ONE}index.json`];
+		expect(await ext.refreshRepo(one, 4000, fetcher)).toBe(false);
+		expect(ext.listRepos().find((r) => r.id === one)!.failedAt).toBe(4000);
+		expect(ext.installed()[0].update).toBeNull();
+		// UPDATE pressed anyway (UPDATE ALL, a page loaded before): its own kept listing.
+		await ext.install(A, 5000, fetcher, loader);
+		expect(row()).toEqual({ repo_id: one, version_code: 2 });
+	});
+
+	it('asks its own repository again when the APK is gone, not the next one that lists it', async () => {
+		const { one } = await installedFrom('one');
+		lists(TWO, at(TWO, 3, 'mangadex.apk'));
+		await ext.refreshRepo(2, 3000, fetcher);
+		// Its repository deleted the APK and stopped answering: the refusal says so.
+		delete files[`${ONE}webtoons.apk`];
+		delete files[`${ONE}index.json`];
+		await expect(ext.install(A, 4000, fetcher, loader)).rejects.toThrow(
+			`${ONE}webtoons.apk answered 404`
+		);
+		expect(row()).toEqual({ repo_id: one, version_code: 2 });
+		// It answers again, with a newer APK under a new name: that one, from there.
+		lists(ONE, at(ONE, 4, 'mangadex.apk'));
+		await ext.install(A, 5000, fetcher, loader);
+		expect(row()).toEqual({ repo_id: one, version_code: 4 });
+	});
+
+	it('says its repository no longer lists it, when only another one does', async () => {
+		const { one } = await installedFrom('one');
+		lists(ONE);
+		lists(TWO, at(TWO, 3, 'mangadex.apk'));
+		await ext.refreshRepo(one, 3000, fetcher);
+		await ext.refreshRepo(2, 3000, fetcher);
+		expect(ext.installed()[0].update).toBeNull();
+		await expect(ext.install(A, 4000, fetcher, loader)).rejects.toThrow(
+			`Repo One no longer lists ${A}`
+		);
+		expect(row()).toEqual({ repo_id: one, version_code: 2 });
+	});
+
+	it('updates from any repository that lists it once its own was removed', async () => {
+		const { one, two } = await installedFrom('one');
+		lists(TWO, at(TWO, 3, 'mangadex.apk'));
+		await ext.refreshRepo(two, 3000, fetcher);
+		ext.removeRepo(one);
+		expect(row().repo_id).toBeNull();
+		expect(ext.installed()[0].update).toBe('1.6.3');
+		await ext.install(A, 4000, fetcher, loader);
+		expect(row()).toEqual({ repo_id: two, version_code: 3 });
+	});
+});
+
 describe('removing', () => {
 	it('takes the extension and its APK, and keeps its sources’ settings for a reinstall', async () => {
 		await ext.addRepo(BASE, 1000, fetcher);

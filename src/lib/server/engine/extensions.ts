@@ -322,18 +322,14 @@ export function listings(db: Database.Database = getDb()): (Listing & { repoId: 
 	).map((r) => ({ ...(JSON.parse(r.listing) as Listing), repoId: r.repo_id }));
 }
 
-export function findListing(
-	pkg: string,
-	db: Database.Database
-): (Listing & { repoId: number; fingerprint: string; repoBase: string }) | null {
-	const row = db
-		.prepare(
-			`SELECT l.repo_id, l.listing, r.fingerprint, r.base FROM engine_listings l JOIN engine_repos r ON r.id = l.repo_id
-			WHERE l.pkg = ? ORDER BY r.failed_at IS NOT NULL, r.id LIMIT 1`
-		)
-		.get(pkg) as
-		{ repo_id: number; listing: string; fingerprint: string; base: string } | undefined;
-	return row
+/** A listing as install reads it: with its repository's key and address. */
+export type RepoListing = Listing & { repoId: number; fingerprint: string; repoBase: string };
+
+type ListingRow = { repo_id: number; listing: string; fingerprint: string; base: string };
+const LISTING_SQL = `SELECT l.repo_id, l.listing, r.fingerprint, r.base FROM engine_listings l
+	JOIN engine_repos r ON r.id = l.repo_id`;
+const asRepoListing = (row: ListingRow | undefined): RepoListing | null =>
+	row
 		? {
 				...(JSON.parse(row.listing) as Listing),
 				repoId: row.repo_id,
@@ -341,6 +337,48 @@ export function findListing(
 				repoBase: row.base
 			}
 		: null;
+
+/**
+ * Any repository's listing of [pkg]: a first install's, and what "no
+ * repository lists it" (obsolete, REMOVE's stay rule) and the icon read.
+ * Where two repositories list it, one that answers wins over one that
+ * failed, then the lowest id: choosing between them is not offered yet.
+ */
+export function findListing(pkg: string, db: Database.Database): RepoListing | null {
+	return asRepoListing(
+		db
+			.prepare(`${LISTING_SQL} WHERE l.pkg = ? ORDER BY r.failed_at IS NOT NULL, r.id LIMIT 1`)
+			.get(pkg) as ListingRow | undefined
+	);
+}
+
+/**
+ * What INSTALL, UPDATE and UPDATES read for [pkg]. An installed extension
+ * updates only from the repository it came from (`engine_extensions.repo_id`),
+ * even when that repository stopped answering (its listings are kept) or
+ * another lists a newer version: another repository's APK is signed by
+ * another key, and moving to it unasked is what Mihon refuses. Null with
+ * [origin] named when that repository no longer lists it. A first install,
+ * or one whose repository the reader removed (`repo_id` NULL), has no origin
+ * to stay with and reads `findListing`.
+ */
+export function listingToInstall(
+	pkg: string,
+	db: Database.Database
+): { listing: RepoListing | null; origin: string | null } {
+	const origin = db
+		.prepare(
+			`SELECT r.id, r.name FROM engine_extensions e JOIN engine_repos r ON r.id = e.repo_id WHERE e.pkg = ?`
+		)
+		.get(pkg) as { id: number; name: string } | undefined;
+	if (!origin) return { listing: findListing(pkg, db), origin: null };
+	return {
+		listing: asRepoListing(
+			db.prepare(`${LISTING_SQL} WHERE l.repo_id = ? AND l.pkg = ?`).get(origin.id, pkg) as
+				ListingRow | undefined
+		),
+		origin: origin.name
+	};
 }
 
 /** Keeps [apk] in the store under its handle, written beside and renamed, so a crash never leaves half an APK. */
@@ -368,18 +406,29 @@ export async function install(
 	loader: Loader = engineLoader,
 	db: Database.Database = getDb()
 ): Promise<void> {
-	let listing = findListing(pkg, db);
-	if (!listing) throw new RepoError(`No repository lists ${pkg}`);
+	const asked = listingToInstall(pkg, db);
+	let listing = asked.listing;
+	if (!listing)
+		throw new RepoError(
+			asked.origin ? `${asked.origin} no longer lists ${pkg}` : `No repository lists ${pkg}`
+		);
 	let res = await fetcher(listing.apkUrl, originOf(listing.repoBase));
 	// The index this install read can be days old, and a repository deletes an
 	// APK when it publishes the next version: MoviesMod 16.4 answered 404 once
 	// the repository had 16.5. Read that
-	// repository's index again, once, and ask for the APK it lists now.
+	// repository's index again, once, and ask for the APK it lists now. An
+	// update asks its own repository again, never another one through this door.
 	if (res.status === 404 || res.status === 410) {
 		const gone = listing.apkUrl;
 		await refreshRepo(listing.repoId, now, fetcher, db);
-		const fresh = findListing(pkg, db);
-		if (!fresh) throw new RepoError(`No repository lists ${pkg} any more`);
+		const again = listingToInstall(pkg, db);
+		const fresh = again.listing;
+		if (!fresh)
+			throw new RepoError(
+				again.origin
+					? `${again.origin} no longer lists ${pkg}`
+					: `No repository lists ${pkg} any more`
+			);
 		if (fresh.apkUrl !== gone) {
 			listing = fresh;
 			res = await fetcher(listing.apkUrl, originOf(listing.repoBase));
@@ -539,7 +588,7 @@ export type Installed = {
 	repoId: number | null;
 	previousVersion: string | null;
 	previousUntil: number | null;
-	/** The repository's newer version, when it has one. */
+	/** Its own repository's newer version, when it has one (`listingToInstall`). */
 	update: string | null;
 	sources: { id: string; name: string; lang: string }[];
 	/** Its code uses a WebView (migration 78): NEEDS A WEBVIEW. False while not known. */
@@ -569,7 +618,8 @@ export function installed(db: Database.Database = getDb()): Installed[] {
 		`SELECT id, name, lang FROM engine_sources WHERE pkg = ? ORDER BY lang, name`
 	);
 	return rows.map((r) => {
-		const listing = findListing(r.pkg, db);
+		// The same listing UPDATE installs, so UPDATES offers only what it would.
+		const listing = listingToInstall(r.pkg, db).listing;
 		return {
 			pkg: r.pkg,
 			name: r.name,

@@ -1012,6 +1012,21 @@ lists now, and the previous one is kept a week: the row offers BACK TO 1.6.2
 until then. A source's kept answers are forgotten on either, since what it
 lists may have changed.
 
+**An update comes from the repository it was installed from**
+(`engine_extensions.repo_id`, read by `listingToInstall` in `extensions.ts`),
+and UPDATES offers what that repository lists, never another's newer version:
+two repositories sign with two keys, and moving to the other unasked is what
+Mihon refuses. A repository that stopped answering is still the one asked
+(its listings are kept), so the band says what failed rather than the update
+quietly coming from elsewhere; an APK it deleted is asked for again from its
+own index only. When it no longer lists the package while another does, the
+extension is neither obsolete nor updatable, and UPDATE says
+`<REPOSITORY> NO LONGER LISTS <PACKAGE>`. Only one whose repository was
+removed updates from any repository that lists it, its APK still checked
+against that repository's key. A first INSTALL takes the first repository
+that lists the package (one that answers before one that failed, then the
+oldest added); choosing between them is not offered yet.
+
 **Removing says what stays** (the app's ConfirmSheet, one fact a line: "41
 SERIES HERE COME FROM IT · They stay in the library…", as every irreversible
 action asks; `?remove=<package>` so it opens without script): the series that
@@ -1665,6 +1680,11 @@ are found by those words and a locator matches by substring.
   source not named; BROWSE's list (the chosen languages, a language named
   only where an extension lists several, RECENT's four and its hidden rule,
   updates counted only for what may be seen).
+- `tests/engine-extensions-db.spec.ts`, "two repositories listing one
+  package": UPDATES and UPDATE read the repository it came from, though a
+  lower one lists it, a failed one included; an APK it deleted is asked for
+  again there only; its repository no longer listing it says so; one whose
+  repository was removed updates from the other.
 - `tests/engine-manage-db.spec.ts`: INSTALLED's three sections and BACK TO's
   week, a mostly-hidden extension only in reveal, AVAILABLE's languages and
   LANGUAGE, 18+ listed and filtered, INSTALLED, REPOSITORY and IN LIBRARY, a
