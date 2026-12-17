@@ -279,3 +279,56 @@ export const unregisteredLine = (on: Edition): string =>
 /** The band's detail when a sign-in was asked for and there is no app to sign in with. */
 export const unconfiguredDetail = (on: Edition): string =>
 	on === 'self' ? 'ITS APP KEYS AREN’T IN .ENV · DOC/SECRETS.MD' : SIGN_IN_ELSEWHERE;
+
+/**
+ * The web build's public AniList and MyAnimeList client ids
+ * (`__TRACKER_APPS__`; doc/TRACKING.md, "In the web edition"), as given to
+ * the build. A client id is public, sent in every sign-in link, so it ships in
+ * the page as the cloud's values do (doc/WEB-CLOUD.md, "Configuration"). Each
+ * value is one id for every origin, or `<origin>=<id>` pairs, since AniList
+ * takes a single redirect address per app and the web edition is served at
+ * more than one origin.
+ */
+export type TrackerApps = { anilist: string; mal: string };
+export const NO_TRACKER_APPS: TrackerApps = { anilist: '', mal: '' };
+
+/**
+ * What vite.config.ts builds in: the web build's two values, and none at all
+ * for the self-hosted build, whose sign-in is its environment's app with a
+ * secret (doc/SECRETS.md).
+ */
+export function trackerAppsFrom(
+	env: Record<string, string | undefined>,
+	web: boolean
+): TrackerApps {
+	if (!web) return { ...NO_TRACKER_APPS };
+	return {
+		anilist: (env.TSUNDOKU_ANILIST_CLIENT_ID ?? '').trim(),
+		mal: (env.TSUNDOKU_MAL_CLIENT_ID ?? '').trim()
+	};
+}
+
+/**
+ * The client id a value names for an origin: the pair for exactly that
+ * origin, else a bare id (one for every origin), else ''. A pair for another
+ * origin is never borrowed: its app would send the reader back there.
+ */
+export function clientIdFor(value: string, origin: string): string {
+	let any = '';
+	for (const item of value.split(/[\s,]+/).filter(Boolean)) {
+		const eq = item.indexOf('=');
+		if (eq < 0) {
+			any ||= item;
+			continue;
+		}
+		const id = item.slice(eq + 1);
+		let at: string;
+		try {
+			at = new URL(item.slice(0, eq)).origin;
+		} catch {
+			continue;
+		}
+		if (id && at === origin) return id;
+	}
+	return any;
+}

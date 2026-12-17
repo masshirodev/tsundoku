@@ -42,24 +42,25 @@ check, so it is on whoever adds it.
 
 **The keys, the non-secret ones too:**
 
-| Key                                 | What for                                                                                                                               |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `TSUNDOKU_TOKEN`                    | Signing in to the app ([`INSTALL.md`](INSTALL.md))                                                                                     |
-| `DATABASE_PATH`, `LIBRARY_ROOT`     | Which library `serve` opens ([`SERVING.md`](SERVING.md))                                                                               |
-| `TSUNDOKU_HOME`, `BACKUP_DIR`       | The data folders; not secrets ([`DISTRIBUTION.md`](DISTRIBUTION.md))                                                                   |
-| `KUMIKO_TOKEN`, `KUMIKO_DECK`       | Mined words to Kumiko ([`JAPANESE.md`](JAPANESE.md)); or typed in SETTINGS (above)                                                     |
-| `ANILIST_CLIENT_*`, `MAL_CLIENT_*`  | Tracking sign-ins ([`TRACKING.md`](TRACKING.md))                                                                                       |
-| `TMDB_API_RC_TOKEN`, `TMDB_API_KEY` | The TMDB catalogue for films and shows; either one                                                                                     |
-| `RANOBE_TOKEN`                      | Novels to Ranobe ([`RANOBE.md`](RANOBE.md)); or typed in SETTINGS (above)                                                              |
-| `RANOBE_SUGGEST_TOKEN`              | Suggestions to Ranobe, as its app account (RANOBE.md)                                                                                  |
-| `ENGINE_URL`                        | The extension engine ([`EXTENSION-ENGINE.md`](EXTENSION-ENGINE.md)); not a secret, `http://127.0.0.1:4590`                             |
-| `ENGINE_TOKEN`                      | The engine's bearer token: the compose file requires it, tsundoku sends it                                                             |
-| `NOVEL_SOLVER_URL`                  | Where the app reaches the solver for a novel plugin's site check ([`NOVELS.md`](NOVELS.md)); `http://127.0.0.1:8193/v1` in development |
-| `TSUNDOKU_GOOGLE_CLIENT_ID`         | The web edition's Google sign-in; public, not a secret ([`WEB-CLOUD.md`](WEB-CLOUD.md), "Configuration")                               |
-| `TSUNDOKU_GOOGLE_PICKER_API_KEY`    | The web edition's Google picker; public, not a secret, despite its name                                                                |
-| `TSUNDOKU_GOOGLE_PROJECT_NUMBER`    | The picker's app ID; public                                                                                                            |
-| `TSUNDOKU_DROPBOX_APP_KEY`          | The web edition's Dropbox sign-in; public, not a secret, despite its name                                                              |
-| `TSUNDOKU_ONEDRIVE_CLIENT_ID`       | The web edition's Microsoft sign-in; public                                                                                            |
+| Key                                                    | What for                                                                                                                               |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `TSUNDOKU_TOKEN`                                       | Signing in to the app ([`INSTALL.md`](INSTALL.md))                                                                                     |
+| `DATABASE_PATH`, `LIBRARY_ROOT`                        | Which library `serve` opens ([`SERVING.md`](SERVING.md))                                                                               |
+| `TSUNDOKU_HOME`, `BACKUP_DIR`                          | The data folders; not secrets ([`DISTRIBUTION.md`](DISTRIBUTION.md))                                                                   |
+| `KUMIKO_TOKEN`, `KUMIKO_DECK`                          | Mined words to Kumiko ([`JAPANESE.md`](JAPANESE.md)); or typed in SETTINGS (above)                                                     |
+| `ANILIST_CLIENT_*`, `MAL_CLIENT_*`                     | Tracking sign-ins ([`TRACKING.md`](TRACKING.md))                                                                                       |
+| `TMDB_API_RC_TOKEN`, `TMDB_API_KEY`                    | The TMDB catalogue for films and shows; either one                                                                                     |
+| `RANOBE_TOKEN`                                         | Novels to Ranobe ([`RANOBE.md`](RANOBE.md)); or typed in SETTINGS (above)                                                              |
+| `RANOBE_SUGGEST_TOKEN`                                 | Suggestions to Ranobe, as its app account (RANOBE.md)                                                                                  |
+| `ENGINE_URL`                                           | The extension engine ([`EXTENSION-ENGINE.md`](EXTENSION-ENGINE.md)); not a secret, `http://127.0.0.1:4590`                             |
+| `ENGINE_TOKEN`                                         | The engine's bearer token: the compose file requires it, tsundoku sends it                                                             |
+| `NOVEL_SOLVER_URL`                                     | Where the app reaches the solver for a novel plugin's site check ([`NOVELS.md`](NOVELS.md)); `http://127.0.0.1:8193/v1` in development |
+| `TSUNDOKU_GOOGLE_CLIENT_ID`                            | The web edition's Google sign-in; public, not a secret ([`WEB-CLOUD.md`](WEB-CLOUD.md), "Configuration")                               |
+| `TSUNDOKU_GOOGLE_PICKER_API_KEY`                       | The web edition's Google picker; public, not a secret, despite its name                                                                |
+| `TSUNDOKU_GOOGLE_PROJECT_NUMBER`                       | The picker's app ID; public                                                                                                            |
+| `TSUNDOKU_DROPBOX_APP_KEY`                             | The web edition's Dropbox sign-in; public, not a secret, despite its name                                                              |
+| `TSUNDOKU_ONEDRIVE_CLIENT_ID`                          | The web edition's Microsoft sign-in; public                                                                                            |
+| `TSUNDOKU_ANILIST_CLIENT_ID`, `TSUNDOKU_MAL_CLIENT_ID` | The web edition's AniList and MyAnimeList sign-ins; public, the web build only ([`TRACKING.md`](TRACKING.md), "In the web edition")    |
 
 **The five cloud values are read at build time, by the web build only**
 (`vite.config.ts`), and set into the page, where anyone can read them: a
@@ -68,7 +69,10 @@ a client secret. So they are not in `SECRET_ENV`, and SAVE A REPORT doesn't
 take them out. `tests/secrets.spec.ts` doesn't flag the two named `*_KEY`,
 because nothing in `src/` reads them from the environment. The deployed
 build takes them from GitHub repository variables, not secrets
-([`WEB-CLOUD.md`](WEB-CLOUD.md), "Configuration").
+([`WEB-CLOUD.md`](WEB-CLOUD.md), "Configuration"). **The two tracker ids
+are the same kind of value**, read the same way into `__TRACKER_APPS__`, and
+are not the self-hosted app's `ANILIST_CLIENT_ID` and `MAL_CLIENT_ID`, which
+come with a secret ([`TRACKING.md`](TRACKING.md), "In the web edition").
 
 The serving settings (`HOST`, `PORT`, `TSUNDOKU_SERVE`, `TSUNDOKU_HTTPS_PORT`,
 `TSUNDOKU_BIND_ANY`) and the data folders' overrides are in `.env.example`

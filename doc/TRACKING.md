@@ -59,6 +59,106 @@ computer that serves tsundoku, as do its backups ([`BACKUPS.md`](BACKUPS.md)). *
 forgets the token and what waited to be sent -- a series' sends and an
 anime's season sends alike. What the list said stays, as of then.
 
+### In the web edition
+
+The web edition and THIS PHONE have no environment of their own, so the
+install's own app (`ANILIST_CLIENT_*`, `MAL_CLIENT_*`) is never there. Their
+sign-in is the **build's public app** instead: a client id with no secret,
+built into the web build the way the cloud's values are
+([`WEB-CLOUD.md`](WEB-CLOUD.md), "Configuration").
+
+- **The ids.** `TSUNDOKU_ANILIST_CLIENT_ID` and `TSUNDOKU_MAL_CLIENT_ID`,
+  read by `vite.config.ts` for the web build only (`trackerAppsFrom`) into
+  one constant, `__TRACKER_APPS__`, beside `__CLOUD_CONFIG__`. The
+  self-hosted build gets empty strings and signs in as above, with its own
+  app and its secret. A client id is public, sent in every sign-in link, so
+  it is not in `SECRET_ENV` and `src/` reads no variable for it. It is read in
+  one place, behind a `typeof` guard (`builtApps`, `src/lib/server/tracking.ts`),
+  since a bundle built without it (`web/tests/library-file.e2e.ts`'s) has
+  none.
+- **One redirect address per AniList app.** AniList takes a single redirect
+  URL for an app, and the web edition is served at three origins:
+  `https://tsundoku.lt`, `http://localhost:42160` locally, and
+  `https://local.tsundoku.invalid` on THIS PHONE. So each value is one id for
+  every origin, or `<origin>=<id>` pairs separated by spaces
+  (`clientIdFor`, `src/lib/library/tracking.ts`), and SIGN IN is offered only
+  at an origin the build has an id for (`signInWay`). Anywhere else, and in
+  every build with no id, the row says `SIGN-IN IS IN THE SELF-HOSTED APP`
+  and offers no SIGN IN. MAL takes several redirect URLs, so one bare id
+  serves all three.
+- **AniList: the implicit grant.** A browser-only AniList app has no
+  secret, so not the code grant (which needs one): `response_type=token`,
+  and the token comes back **in the address's fragment**, a year's, with no
+  refresh. No server ever sees a fragment.
+- **MyAnimeList: the code grant with plain PKCE, and no secret**, for an app
+  registered as "other". The code is traded at
+  `myanimelist.net/v1/oauth2/token` with `client_id` and `code_verifier`,
+  and so is the refresh (`malToken`). `client_secret` is sent only where the
+  environment has one: the install's own app still sends it.
+- **The way back is a page**, `/settings/catalogues/<service>/return`, not
+  the server's route beside it: that route answers a GET with no `code` by
+  starting a new sign-in, so a fragment's return would loop to AniList, and
+  the web edition answers every navigation with its shell, where only a
+  page runs. SIGN IN → opens the page with `?start`; its load makes the
+  state (and MAL's verifier), keeps it in a 10-minute cookie
+  (`tsundoku_oauth_public`, path `/`, since in the web edition a request
+  carries the leading tab's `document.cookie`), and the page sends the
+  reader off with `location.replace`. Coming back, the page reads the answer
+  (the fragment's, then the query's), takes it out of the address and of
+  history with `replaceState`, posts it to its action, which checks the
+  state kept for it and saves the account as the server's route does
+  (`publicSignInFinish`: the same viewer read and `tracker_accounts` write),
+  then goes to SETTINGS with the band, replacing itself. A state it did not
+  keep, or kept for the other catalogue, is SIGN-IN FAILED; the catalogue's
+  own refusal is SIGN-IN CANCELLED. `tests/tracking-db.spec.ts` holds it all
+  with `fetch` stubbed: the authorize addresses, the fragment saved, MAL's
+  exchange and refresh with no secret, and the action refusing a state.
+- **Other sites.** From the web edition MAL is reached through the fetcher:
+  its token endpoint and API allow no cross-site reads, so with no fetcher
+  the sign-in says `SIGN-IN FAILED`. AniList's GraphQL allows them, as LINK
+  already shows ([`PARITY.md`](PARITY.md)).
+- **Unchecked without the network**: AniList's implicit grant echoing
+  `state` in the fragment (OAuth 2.0 says it does, and the code relies on
+  it), its taking `redirect_uri` with `response_type=token`, MAL's "other"
+  app trading a code and a refresh with no secret, and THIS PHONE's round
+  trip (its WebView follows the link off its origin, and the catalogue's
+  redirect back is answered by the app's own site). No app is registered
+  yet, so no build has an id, and the e2e suite sees part one's words.
+
+#### Registering the apps (the owner's part)
+
+Until both are registered and the deployed build is given their ids, the web
+edition reads `SIGN-IN IS IN THE SELF-HOSTED APP` on both rows.
+
+**AniList** (`https://anilist.co/settings/developer`, Create New Client), one
+client per origin, since each takes one redirect URL:
+
+1. Name it, and set the **Redirect URL** to
+   `https://tsundoku.lt/settings/catalogues/anilist/return`.
+2. Its **ID** goes in `TSUNDOKU_ANILIST_CLIENT_ID` as
+   `https://tsundoku.lt=<id>`. Never use its secret.
+3. For the local web edition, a second client with
+   `http://localhost:42160/settings/catalogues/anilist/return`, and for THIS
+   PHONE a third with
+   `https://local.tsundoku.invalid/settings/catalogues/anilist/return`,
+   each added as another pair, space-separated.
+
+**MyAnimeList** (`https://myanimelist.net/apiconfig`, Create ID):
+
+1. **App Type: other** (a public client: no secret is used).
+2. **App Redirect URL**: all three, one per line:
+   `https://tsundoku.lt/settings/catalogues/mal/return`,
+   `http://localhost:42160/settings/catalogues/mal/return`,
+   `https://local.tsundoku.invalid/settings/catalogues/mal/return`.
+3. Its **Client ID** is `TSUNDOKU_MAL_CLIENT_ID`, bare.
+
+**Where they go**: the checkout's `.env` for a local build (`.env.example`
+lists both, commented out), and GitHub **repository variables** of the same
+names for the deployed build, passed in by `.github/workflows/web.yml`'s
+Build step as the cloud's are.
+
+## Reading the lists
+
 ## Reading the lists
 
 - **When:** straight after a sign-in, and in the pass after every import,
@@ -320,7 +420,8 @@ SELF-HOSTED APP`.
 - **Trakt is declared, not built**: no app fields, sign-in or sends. Films
   and shows are tracked nowhere but the local log.
 - **No field for an install's own AniList or MAL app on SETTINGS**: the app's
-  id and secret come from `.env` only.
+  id and secret come from `.env` only, and the web edition's public ids from
+  its build ("In the web edition").
 - **Rereads.** AniList's REPEATING reads as READING, and sending never
   lowers the chapter, so a reread from chapter 1 sends nothing until it
   passes the old chapter.

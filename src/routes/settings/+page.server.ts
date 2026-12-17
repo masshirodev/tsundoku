@@ -195,7 +195,8 @@ export const load: PageServerLoad = async ({ cookies, url, locals, isDataRequest
 		catalogues: {
 			linked: linkCount(),
 			toReview: linkQueueCount(reveal) + ranobeQueueCount() + tmdbQueueCount(reveal),
-			accounts: accounts(),
+			// The page's origin: the build's public app may be registered for some origins only.
+			accounts: accounts(url.origin),
 			// Ranobe's row (doc/RANOBE.md): no sign-in, a token typed here or the environment's.
 			ranobe: ranobeAccount(),
 			// TMDB's row: a key typed here, or the environment's.

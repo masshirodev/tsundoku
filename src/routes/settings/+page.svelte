@@ -2007,6 +2007,17 @@
 						{:else if a.configured}
 							{#if netOff}
 								<span class="cell acc dim" aria-disabled="true">SIGN IN →</span>
+							{:else if a.signIn === 'public'}
+								<!-- The build's public app (doc/TRACKING.md, "In the web edition"): a page
+								     sends the reader off and reads the answer when they're back. Never
+								     preloaded: its load makes the sign-in's state. -->
+								<a
+									class="cell acc"
+									href="{resolve('/settings/catalogues/[service]/return', {
+										service: a.service
+									})}?start"
+									data-sveltekit-preload-data="off">SIGN IN →</a
+								>
 							{:else}
 								<!-- A full navigation: off to the catalogue and back (doc/TRACKING.md). -->
 								<a

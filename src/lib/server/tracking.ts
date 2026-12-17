@@ -38,9 +38,11 @@ import {
 } from './season-links.ts';
 import { watchedReached } from '../library/anime.ts';
 import {
+	NO_TRACKER_APPS,
 	SERVICES,
 	SERVICE_NAME,
 	chapterReached,
+	clientIdFor,
 	listState,
 	progressToSend,
 	statusFrom,
@@ -49,7 +51,8 @@ import {
 	type SeasonTrackFacts,
 	type Service,
 	type Status,
-	type TrackFacts
+	type TrackFacts,
+	type TrackerApps
 } from '../library/tracking.ts';
 
 /**
@@ -87,11 +90,59 @@ export function account(service: Service): Account | null {
 	);
 }
 
-/** Whether a catalogue can be signed in to at all: its app registered, its keys in .env. */
+/** Whether a catalogue can be signed in to with the install's own app: its keys in .env. */
 export const configured = (service: Service) =>
 	service === 'anilist'
 		? !!env('ANILIST_CLIENT_ID') && !!env('ANILIST_CLIENT_SECRET')
 		: !!env('MAL_CLIENT_ID') && !!env('MAL_CLIENT_SECRET');
+
+// ---- the web build's public apps ------------------------------------------------------------
+
+/** For specs: the build's values, as a web build would have them. */
+let appsForSpecs: TrackerApps | null = null;
+export function setTrackerApps(apps: TrackerApps | null): void {
+	appsForSpecs = apps;
+}
+
+/**
+ * The build's public client ids (`__TRACKER_APPS__`, vite.config.ts): empty in
+ * the self-hosted build. Behind a `typeof` guard, as `cloudConfig()` is: a
+ * bundle built without the constant (web/tests' own) has none at all.
+ */
+function builtApps(): TrackerApps {
+	if (appsForSpecs) return appsForSpecs;
+	const built = typeof __TRACKER_APPS__ === 'undefined' ? null : __TRACKER_APPS__;
+	return { ...NO_TRACKER_APPS, ...(built ?? {}) };
+}
+
+/** The public client id this build has for a catalogue at this origin; '' for none. */
+export const publicClientId = (service: Service, origin: string): string =>
+	clientIdFor(builtApps()[service], origin);
+
+/**
+ * How SIGN IN works here, at this origin: with the install's own app and its
+ * secret, through the server (`server`); with the build's public app, a
+ * sign-in that needs no secret (`public`, the web edition and THIS PHONE);
+ * or not at all. The install's own app wins.
+ */
+export function signInWay(service: Service, origin: string): 'server' | 'public' | null {
+	if (configured(service)) return 'server';
+	return publicClientId(service, origin) ? 'public' : null;
+}
+
+/**
+ * The origin this server answers on when nothing hands it one: the web
+ * edition's server worker has its tab's (`self.location`), a computer's
+ * server has none. MAL's refresh asks it, for the public app's id.
+ */
+const ownOrigin = (): string => (globalThis as { location?: Location }).location?.origin ?? '';
+
+/** MAL's client id for a token request: the install's own, else the build's public one. */
+const malClientId = (origin: string) => env('MAL_CLIENT_ID') || publicClientId('mal', origin);
+
+/** MAL's secret, only where the environment has one: a public client has none to send. */
+const malSecret = (): Record<string, string> =>
+	env('MAL_CLIENT_SECRET') ? { client_secret: env('MAL_CLIENT_SECRET') } : {};
 
 // ---- signing in ---------------------------------------------------------------------------
 
@@ -188,13 +239,25 @@ export async function signInFinish(
 					{
 						grant_type: 'authorization_code',
 						client_id: env('MAL_CLIENT_ID'),
-						client_secret: env('MAL_CLIENT_SECRET'),
+						...malSecret(),
 						redirect_uri: redirectUri(origin, service),
 						code: o.code,
 						code_verifier: verifier ?? ''
 					},
 					false
 				);
+	return saveSignIn(service, tokens, now);
+}
+
+/**
+ * The account saved, once a sign-in has its token: who it is, read with the
+ * token, then the row. Then the list is read, in the background.
+ */
+async function saveSignIn(
+	service: Service,
+	tokens: Tokens,
+	now: number
+): Promise<{ userName: string; listRead: Promise<unknown> }> {
 	const who =
 		service === 'anilist' ? await anilistViewer(tokens.access) : await malViewer(tokens.access);
 	getDb()
@@ -211,6 +274,90 @@ export async function signInFinish(
 		console.error(`tsundoku: reading the ${service} list failed:`, e)
 	);
 	return { userName: who.name, listRead };
+}
+
+// ---- signing in with the build's public app (the web edition, THIS PHONE) -----------------
+
+/**
+ * Where a public sign-in comes back: a page, not the server's route, because
+ * AniList's answer to a browser-only app is in the address's fragment, which
+ * no server ever sees, and because the web edition answers a navigation with
+ * its shell, where only a page runs (doc/TRACKING.md, "In the web edition").
+ */
+export const returnUri = (origin: string, service: Service) =>
+	`${origin}/settings/catalogues/${service}/return`;
+
+/**
+ * The first half of a sign-in with no secret. AniList: its implicit grant,
+ * the token coming back in the fragment. MAL: the code grant with a plain
+ * PKCE verifier, as the install's own app does, traded without a secret
+ * (an app registered as "other"). Null: no public app for this origin.
+ */
+export function publicSignInStart(
+	service: Service,
+	origin: string
+): { url: string; keep: string } | null {
+	const clientId = publicClientId(service, origin);
+	if (!clientId) return null;
+	const state = randomBytes(18).toString('base64url');
+	if (service === 'anilist') {
+		const q = new URLSearchParams({
+			client_id: clientId,
+			redirect_uri: returnUri(origin, service),
+			response_type: 'token',
+			state
+		});
+		return { url: `https://anilist.co/api/v2/oauth/authorize?${q}`, keep: state };
+	}
+	const verifier = randomBytes(48).toString('base64url');
+	const q = new URLSearchParams({
+		response_type: 'code',
+		client_id: clientId,
+		redirect_uri: returnUri(origin, service),
+		state,
+		code_challenge: verifier,
+		code_challenge_method: 'plain'
+	});
+	return { url: `https://myanimelist.net/v1/oauth2/authorize?${q}`, keep: `${state}.${verifier}` };
+}
+
+/**
+ * The second half: the answer the return page read, checked against the
+ * state kept for this sign-in, and the account saved as `signInFinish` saves
+ * it. AniList's answer is the token itself; MAL's is a code, traded with the
+ * verifier and no secret.
+ */
+export async function publicSignInFinish(
+	service: Service,
+	origin: string,
+	o: { state: string; kept: string; token?: string; expiresIn?: number; code?: string },
+	now = Date.now()
+): Promise<{ userName: string; listRead: Promise<unknown> }> {
+	const [state, verifier] = o.kept.split('.');
+	if (!state || state !== o.state) throw new SignedOut('the sign-in came back for another request');
+	if (service === 'anilist') {
+		if (!o.token) throw new SignedOut('AniList sent no token');
+		const expiresIn = o.expiresIn && o.expiresIn > 0 ? o.expiresIn : null;
+		return saveSignIn(
+			service,
+			{ access: o.token, refresh: null, expiresAt: expiresIn ? now + expiresIn * 1000 : null },
+			now
+		);
+	}
+	const clientId = publicClientId(service, origin);
+	if (!clientId || !o.code) throw new SignedOut('MAL sent no code');
+	const tokens = await tokenRequest(
+		'https://myanimelist.net/v1/oauth2/token',
+		{
+			grant_type: 'authorization_code',
+			client_id: clientId,
+			redirect_uri: returnUri(origin, service),
+			code: o.code,
+			code_verifier: verifier ?? ''
+		},
+		false
+	);
+	return saveSignIn(service, tokens, now);
 }
 
 /** SIGN OUT: the token goes, and so does what waited to be sent; what the list said stays, as of then. */
@@ -270,8 +417,8 @@ async function malToken(a: Account, now = Date.now()): Promise<string> {
 		'https://myanimelist.net/v1/oauth2/token',
 		{
 			grant_type: 'refresh_token',
-			client_id: env('MAL_CLIENT_ID'),
-			client_secret: env('MAL_CLIENT_SECRET'),
+			client_id: malClientId(ownOrigin()),
+			...malSecret(),
 			refresh_token: a.refresh_token
 		},
 		false
@@ -1318,7 +1465,10 @@ function seasonsTracking(seriesId: number, hidden: boolean): SeasonTrack[] {
 
 export type AccountView = {
 	service: Service;
+	/** Whether SIGN IN is offered here at all (`signIn` is not null). */
 	configured: boolean;
+	/** How it signs in here: the install's own app, the build's public one, or not at all. */
+	signIn: 'server' | 'public' | null;
 	userName: string | null;
 	listReadAt: number | null;
 	/** A year's AniList token: when it runs out. */
@@ -1329,8 +1479,11 @@ export type AccountView = {
 	linked: number;
 };
 
-/** SETTINGS' CATALOGUES rows (Catalogue Links 1u, 1v). */
-export function accounts(): AccountView[] {
+/**
+ * SETTINGS' CATALOGUES rows (Catalogue Links 1u, 1v). `origin` is the one
+ * the page is on: a public app may be registered for some origins only.
+ */
+export function accounts(origin = ownOrigin()): AccountView[] {
 	const db = getDb();
 	return SERVICES.map((service) => {
 		const a = account(service);
@@ -1364,7 +1517,8 @@ export function accounts(): AccountView[] {
 		).n;
 		return {
 			service,
-			configured: configured(service),
+			configured: signInWay(service, origin) !== null,
+			signIn: signInWay(service, origin),
 			userName: a?.user_name ?? null,
 			listReadAt: a?.list_read_at ?? null,
 			expiresAt: a?.expires_at ?? null,
