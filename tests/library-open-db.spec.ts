@@ -10,7 +10,7 @@ import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSy
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Each case opens whole files, some of them three times.
 vi.setConfig({ testTimeout: 30_000 });
@@ -60,7 +60,14 @@ const elsewhere = (): Db => {
 
 /** A file of the sample library, saved as another install would. */
 async function sampleFile(
-	opts: { mode?: 'shown' | 'all'; hidden?: boolean; password?: string; pictures?: boolean } = {}
+	opts: {
+		mode?: 'shown' | 'all';
+		hidden?: boolean;
+		password?: string;
+		pictures?: boolean;
+		/** Anything more the other install holds, written before it saves. */
+		also?: (db: Db) => void;
+	} = {}
 ): Promise<Uint8Array> {
 	const there = mkdtempSync(join(tmpdir(), 'library-open-there-'));
 	try {
@@ -70,6 +77,7 @@ async function sampleFile(
 			area: there,
 			covers: (process.env.COVER_PICTURES_DIR = join(there, 'cover-pictures'))
 		});
+		opts.also?.(db);
 		const stream = saveLibrary(db, {
 			mode: opts.mode ?? 'all',
 			pictures: opts.pictures ?? true,
@@ -899,5 +907,119 @@ describe('what is left to do', () => {
 		getDb().exec(`UPDATE series SET hidden = 1 WHERE origin_key LIKE 'opds:%'`);
 		expect(names()).not.toContain('server');
 		expect(told.fileResult(importRow(id)!, true).entry.left.map((r) => r.what)).toContain('server');
+	});
+});
+
+/**
+ * A tracker the file names is one to sign in to later where this install can
+ * sign in at all (doc/TRACKING.md, "In the web edition"): with its own app, or
+ * with the web build's public one at this server's origin, which in the web
+ * edition's server worker is the tab's `location`. Elsewhere it is not yet.
+ */
+describe('a tracker the file names', () => {
+	const WEB = 'https://tsundoku.lt';
+	const OWN = ['ANILIST_CLIENT_ID', 'ANILIST_CLIENT_SECRET', 'MAL_CLIENT_ID', 'MAL_CLIENT_SECRET'];
+	const saved = Object.fromEntries(OWN.map((k) => [k, process.env[k]]));
+	let tr: typeof import('$lib/server/tracking');
+	beforeEach(async () => {
+		tr = await import('$lib/server/tracking');
+		for (const k of OWN) delete process.env[k];
+		tr.setTrackerApps(null);
+	});
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		tr.setTrackerApps(null);
+		for (const k of OWN)
+			if (saved[k] === undefined) delete process.env[k];
+			else process.env[k] = saved[k];
+	});
+
+	/** The sample's AniList account, and a MyAnimeList one beside it. */
+	let bytes: Uint8Array | null = null;
+	const bothTrackers = async () =>
+		(bytes ??= await sampleFile({
+			hidden: false,
+			also: (db) =>
+				db
+					.prepare(
+						`INSERT INTO tracker_accounts (service, user_id, user_name, access_token, refresh_token, signed_in_at)
+						VALUES ('mal', 'made-up-mal-user', 'made-up-reader', 'made-up-access', 'made-up-refresh', ?)`
+					)
+					.run(T0)
+		}));
+
+	/** Which trackers the preview and the open's result call later, and which not yet. */
+	async function told() {
+		const said = await import('$lib/server/library-file/opened');
+		const id = await taken(await bothTrackers());
+		const open = await unlock(id, null);
+		if (!open.ok) throw new Error('not unlocked');
+		const preview = said.filePreview(importRow(id)!, open.holds, true);
+		expect(await startOpen(id)).toEqual({ started: true });
+		await settled(id);
+		const result = said.fileResult(importRow(id)!, true);
+		const names = (rows: { what: string; name?: string }[]) =>
+			rows
+				.filter((r) => r.what === 'tracker')
+				.map((r) => r.name)
+				.sort();
+		return {
+			later: names(preview.signIns.filter((r) => r.later)),
+			notLater: names(preview.signIns.filter((r) => !r.later)),
+			left: names(result.entry.left),
+			notYet: names(result.notYet)
+		};
+	}
+
+	it('is not yet anywhere when the install has no app and the build none', async () => {
+		expect(await told()).toEqual({
+			later: [],
+			notLater: ['AniList', 'MyAnimeList'],
+			left: [],
+			notYet: ['AniList', 'MyAnimeList']
+		});
+	});
+
+	it('is later for a public id the build has for any origin, and not for another origin’s', async () => {
+		tr.setTrackerApps({ anilist: `${WEB}=plant-al`, mal: 'plant-mal' });
+		expect(await told()).toEqual({
+			later: ['MyAnimeList'],
+			notLater: ['AniList'],
+			left: ['MyAnimeList'],
+			notYet: ['AniList']
+		});
+	});
+
+	it('is later for the build’s public ids at the server worker’s own origin', async () => {
+		tr.setTrackerApps({ anilist: `${WEB}=plant-al`, mal: 'plant-mal' });
+		vi.stubGlobal('location', { origin: WEB });
+		expect(await told()).toEqual({
+			later: ['AniList', 'MyAnimeList'],
+			notLater: [],
+			left: ['AniList', 'MyAnimeList'],
+			notYet: []
+		});
+	});
+
+	it('does not borrow a public id paired with another origin than the tab’s', async () => {
+		tr.setTrackerApps({ anilist: 'https://local.tsundoku.invalid=plant-al-local', mal: '' });
+		vi.stubGlobal('location', { origin: WEB });
+		expect(await told()).toEqual({
+			later: [],
+			notLater: ['AniList', 'MyAnimeList'],
+			left: [],
+			notYet: ['AniList', 'MyAnimeList']
+		});
+	});
+
+	it('is later with the install’s own app, with no public id at all', async () => {
+		process.env.MAL_CLIENT_ID = 'plant-own-mal';
+		process.env.MAL_CLIENT_SECRET = 'plant-own-secret';
+		expect(await told()).toEqual({
+			later: ['MyAnimeList'],
+			notLater: ['AniList'],
+			left: ['MyAnimeList'],
+			notYet: ['AniList']
+		});
 	});
 });

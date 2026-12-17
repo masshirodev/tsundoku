@@ -579,6 +579,11 @@ log's entry. The row keeps what the file needed (`needs`), never whether it is d
 row ticks wherever in the app it was done. With reveal off, a row only hidden series need
 is not there.
 
+A tracker the file names is a sign-in for later, in the preview and as a row here, where
+this install can sign in to it at all: with its own app, or with the web build's public
+one at this origin (`canSignIn`, [`TRACKING.md`](TRACKING.md), "In the web edition").
+Anywhere else it is under NOT YET.
+
 ### UNDO
 
 Until the next open **has succeeded**, or for seven days (`UNDO_MS`). It climbs the copy

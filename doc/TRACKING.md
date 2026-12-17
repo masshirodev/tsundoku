@@ -113,6 +113,15 @@ built into the web build the way the cloud's values are
   own refusal is SIGN-IN CANCELLED. `tests/tracking-db.spec.ts` holds it all
   with `fetch` stubbed: the authorize addresses, the fragment saved, MAL's
   exchange and refresh with no secret, and the action refusing a state.
+- **A library file says the same.** Opening a library file that names a
+  tracker, the preview's sign-ins and the result's LEFT TO DO call that
+  tracker's sign-in possible (`later`, and a row under what is left) exactly
+  where SETTINGS offers SIGN IN: `canTrack` in
+  `src/lib/server/library-file/opened.ts` asks `canSignIn`, the install's own
+  app or the build's public one at the server's own origin, which in the web
+  edition's server worker is the tab's `location`. Anywhere else the tracker
+  is under NOT YET. `tests/library-open-db.spec.ts` ("a tracker the file
+  names") holds both, with the origin stubbed.
 - **Other sites.** From the web edition MAL is reached through the fetcher:
   its token endpoint and API allow no cross-site reads, so with no fetcher
   the sign-in says `SIGN-IN FAILED`. AniList's GraphQL allows them, as LINK
