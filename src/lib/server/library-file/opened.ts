@@ -19,7 +19,7 @@ import { getDb } from '../db.ts';
 import { edition } from '../edition.ts';
 import { importRow, type ImportRow, type ImportState } from '../import/backup.ts';
 import { libraryRoot } from '../import/index.ts';
-import { configured } from '../tracking.ts';
+import { canSignIn } from '../tracking.ts';
 import { IN_LIBRARY_SQL, visibleWhere } from '../visibility.ts';
 import { placedSeries, standingOf, whatIsHere, type Here, type Standing } from './here.ts';
 import { factsInFile, factsOf, matcher, type Match, type Row as FactsRow } from './facts.ts';
@@ -488,9 +488,13 @@ function mergePreview(
 	};
 }
 
-/** Whether this install can sign in to it at all: its app is registered in a computer's own settings. */
+/**
+ * Whether this install can sign in to it at all: its own app, or the web
+ * build's public one at this server's origin (the tab's, in the server worker),
+ * exactly where SETTINGS offers SIGN IN.
+ */
 const canTrack = (service: string) =>
-	(service === 'anilist' || service === 'mal') && configured(service);
+	(service === 'anilist' || service === 'mal') && canSignIn(service);
 
 // ---- while it runs ---------------------------------------------------------------------
 

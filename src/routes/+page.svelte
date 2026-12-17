@@ -2139,10 +2139,10 @@
 					href={data.filters.kind
 						? `${resolve('/search')}?kind=${data.filters.kind}`
 						: resolve('/search')}
-					aria-label="Search"
+					aria-label={m.search_label()}
 					data-focus-mark="in"
-					><span class="short">/<span class="word"> search</span></span><span class="long"
-						>/ search title, tag, artist</span
+					><span class="short">/<span class="word"> {m.search_word()}</span></span><span
+						class="long">/ {m.search_hint()}</span
 					></a
 				>
 				<!-- eslint-enable svelte/no-navigation-without-resolve -->
