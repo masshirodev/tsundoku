@@ -319,11 +319,12 @@ test('UNDO puts the three seasons back under their own tiles', async ({ page }) 
 	expect((after.prepare(`SELECT COUNT(*) AS n FROM season_merges`).get() as { n: number }).n).toBe(
 		0
 	);
-	// The three seasons, the ordinary show, and the long pair the 360 px case uses.
+	// The three seasons, the ordinary show, the long pair the 360 px case uses,
+	// and MIGHT BE SEASON 2's two worlds (the twins and their newcomer, the solo pair).
 	expect(
 		(after.prepare(`SELECT COUNT(*) AS n FROM series WHERE kind = 'anime'`).get() as { n: number })
 			.n
-	).toBe(6);
+	).toBe(3 + 1 + LONG.length + 3 + SOLO.length);
 	const first = (
 		after.prepare(`SELECT id FROM series WHERE title = ?`).get(SEASONS[0]) as { id: number }
 	).id;
