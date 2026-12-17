@@ -62,3 +62,12 @@ test('a sign-in that came back refused says so, and changes nothing', async ({ p
 	await page.goto('/settings?signin=refused&service=anilist');
 	await expect(page.getByText('ANILIST SIGN-IN CANCELLED')).toBeVisible();
 });
+
+test('a sign-in asked for with no app says, in the self-hosted app, where its keys go', async ({
+	page
+}) => {
+	await page.goto('/settings?signin=unconfigured&service=mal');
+	const band = page.locator('.band', { hasText: 'MAL ISN’T SET UP' });
+	await expect(band).toContainText('ITS APP KEYS AREN’T IN .ENV · DOC/SECRETS.MD');
+	await expect(page.getByText('SIGN-IN IS IN THE SELF-HOSTED APP')).toHaveCount(0);
+});

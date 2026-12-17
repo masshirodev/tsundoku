@@ -96,12 +96,12 @@ without.
 
 ## Catalogues
 
-| Feature                                     | SELF-HOSTED                                | WEB                                                                                                                                                               | THIS PHONE                   |
-| ------------------------------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| LINK to AniList, SEARCH AGAIN, PASTE A LINK | WORKS                                      | WORKS                                                                                                                                                             | WORKS · UNCHECKED _(traced)_ |
-| TMDB's films and shows, with a key of yours | WORKS                                      | WORKS: the key is checked with TMDB from the tab                                                                                                                  | WORKS · UNCHECKED _(traced)_ |
-| Tracking: AniList and MyAnimeList sign-in   | WORKS, where the install has their app ids | NOT YET: the app's ids come from a computer's environment, so SETTINGS says `THE APP ISN'T REGISTERED · SEE DOC/SECRETS.MD`, which a reader can't act on. No card | NOT YET · the same           |
-| Ranobe                                      | WORKS, with a token in `.env`              | NOT YET: the same, and it says `RANOBE_TOKEN IN .ENV`. No card                                                                                                    | NOT YET · the same           |
+| Feature                                     | SELF-HOSTED                                | WEB                                                                                                                                   | THIS PHONE                   |
+| ------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| LINK to AniList, SEARCH AGAIN, PASTE A LINK | WORKS                                      | WORKS                                                                                                                                 | WORKS · UNCHECKED _(traced)_ |
+| TMDB's films and shows, with a key of yours | WORKS                                      | WORKS: the key is checked with TMDB from the tab                                                                                      | WORKS · UNCHECKED _(traced)_ |
+| Tracking: AniList and MyAnimeList sign-in   | WORKS, where the install has their app ids | NOT YET: the app's ids come from a computer's environment, so SETTINGS says `SIGN-IN IS IN THE SELF-HOSTED APP` and offers no SIGN IN | NOT YET · the same           |
+| Ranobe                                      | WORKS, with a token in `.env`              | NOT YET: the same, and it says `RANOBE_TOKEN IN .ENV`. No card                                                                        | NOT YET · the same           |
 
 ## Keeping it safe, and the app itself
 

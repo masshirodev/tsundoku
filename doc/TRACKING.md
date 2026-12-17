@@ -199,7 +199,13 @@ the rating, sent when the rating is set. AniList gets it as `scoreRaw` (its 100)
   review item each ([`LINKS.md`](LINKS.md)).
 
   A catalogue whose keys aren't in `.env` says **THE APP ISN'T REGISTERED**
-  and offers no SIGN IN. Offline, the section says so and its cells dim.
+  and offers no SIGN IN, in the self-hosted app, where `.env` is where the
+  install's own app goes. The web edition and THIS PHONE have no environment
+  a reader can edit, so there it says **SIGN-IN IS IN THE SELF-HOSTED APP**
+  instead, and so does the band of a sign-in asked for with no app
+  (`unregisteredLine`, `unconfiguredDetail` in `src/lib/library/tracking.ts`;
+  `tests/tracking-domain.spec.ts` holds all three editions). Offline, the
+  section says so and its cells dim.
 
 - **LISTS** ([`SERIES.md`](SERIES.md), "LISTS", has every state): tracking is
   not a row of its own. Each list's word is on its line,
@@ -264,8 +270,10 @@ OR SHOWS` (`tests/tracking-flow.e2e.ts`).
 
 - **Every sign-in is an app of the install's own, then SIGN IN →.** Writing to
   a list needs a registered app (Trakt works the same way). The app's id and
-  secret come from `.env` ([`SECRETS.md`](SECRETS.md)); an install without
-  them reads `THE APP ISN'T REGISTERED · SEE DOC/SECRETS.MD` on SETTINGS.
+  secret come from `.env` ([`SECRETS.md`](SECRETS.md)); a self-hosted install
+  without them reads `THE APP ISN'T REGISTERED · SEE DOC/SECRETS.MD` on
+  SETTINGS, and the web edition and THIS PHONE read `SIGN-IN IS IN THE
+SELF-HOSTED APP`.
 - **Nothing a film does may be sent to MAL.** The capability list is the gate;
   there is no runtime guess.
 - **No account is required.** With none, the local log is the record. A

@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { ago, chapterReached, progressToSend, statusFrom, statusTo } from '$lib/library/tracking';
+import {
+	SIGN_IN_ELSEWHERE,
+	ago,
+	chapterReached,
+	progressToSend,
+	statusFrom,
+	statusTo,
+	unconfiguredDetail,
+	unregisteredLine
+} from '$lib/library/tracking';
 import {
 	partOf,
 	partsLabel,
@@ -261,5 +270,20 @@ describe('the trackers’ contract', () => {
 		expect(trackersFor('anime')).toEqual(['anilist', 'mal', 'trakt']);
 		expect(trackersFor('manhwa')).toEqual(['anilist', 'mal']);
 		expect(TRACKERS.mal.takesWords).toBe('COMICS AND ANIME · NEVER FILMS OR SHOWS');
+	});
+});
+
+describe('a tracker with no app to sign in with', () => {
+	it('points the self-hosted app at its environment, and says elsewhere where the sign-in is', () => {
+		// Every edition, each line and the band's detail.
+		expect(unregisteredLine('self')).toBe('THE APP ISN’T REGISTERED · SEE DOC/SECRETS.MD');
+		expect(unconfiguredDetail('self')).toBe('ITS APP KEYS AREN’T IN .ENV · DOC/SECRETS.MD');
+		for (const on of ['web', 'local'] as const) {
+			expect(unregisteredLine(on)).toBe('SIGN-IN IS IN THE SELF-HOSTED APP');
+			expect(unconfiguredDetail(on)).toBe(SIGN_IN_ELSEWHERE);
+			// Nothing there names a file or a doc the reader can't open.
+			expect(unregisteredLine(on)).not.toMatch(/\.ENV|SECRETS/);
+			expect(unconfiguredDetail(on)).not.toMatch(/\.ENV|SECRETS/);
+		}
 	});
 });

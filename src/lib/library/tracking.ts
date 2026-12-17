@@ -6,6 +6,7 @@
  */
 
 import { isAnime } from './catalogue.ts';
+import type { Edition } from './start.ts';
 import type { Kind } from './types.ts';
 
 export type Service = 'anilist' | 'mal';
@@ -260,3 +261,21 @@ export const TRACKERS: Record<Tracker, TrackerFacts> = {
 /** The trackers that take a kind, in the order SETTINGS lists them. */
 export const trackersFor = (kind: Kind): Tracker[] =>
 	(Object.keys(TRACKERS) as Tracker[]).filter((t) => TRACKERS[t].takes.includes(kind));
+
+/**
+ * What SETTINGS says of AniList or MAL when this install has no app to sign
+ * in with (doc/TRACKING.md, "Where it can be set up"). The self-hosted app
+ * registers its own in its environment (doc/SECRETS.md), so it points there.
+ * The web edition and THIS PHONE have no environment the reader can edit, so
+ * pointing at `.env` would be a step nobody there can take: they say where
+ * the sign-in is instead.
+ */
+export const SIGN_IN_ELSEWHERE = 'SIGN-IN IS IN THE SELF-HOSTED APP';
+
+/** An AniList or MAL row's meta line with no app here. */
+export const unregisteredLine = (on: Edition): string =>
+	on === 'self' ? 'THE APP ISN’T REGISTERED · SEE DOC/SECRETS.MD' : SIGN_IN_ELSEWHERE;
+
+/** The band's detail when a sign-in was asked for and there is no app to sign in with. */
+export const unconfiguredDetail = (on: Edition): string =>
+	on === 'self' ? 'ITS APP KEYS AREN’T IN .ENV · DOC/SECRETS.MD' : SIGN_IN_ELSEWHERE;

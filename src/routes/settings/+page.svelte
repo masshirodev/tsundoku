@@ -21,7 +21,14 @@
 	import Band, { clearBandUrl } from '$lib/components/chrome/Band.svelte';
 	import QrCode from '$lib/components/content/QrCode.svelte';
 	import { offline } from '$lib/offline.svelte';
-	import { SERVICE_NAME, TRACKERS, clock, type Service } from '$lib/library/tracking';
+	import {
+		SERVICE_NAME,
+		TRACKERS,
+		clock,
+		unconfiguredDetail,
+		unregisteredLine,
+		type Service
+	} from '$lib/library/tracking';
 	import type { AccountView } from '$lib/server/tracking';
 	import {
 		DEVICE_KEYS,
@@ -940,8 +947,7 @@
 	const count = (n: number) => n.toLocaleString('en-US');
 	const DAY = 24 * 3600_000;
 	function accountMeta(a: AccountView): { text: string; alert: boolean } {
-		if (!a.configured)
-			return { text: 'THE APP ISN’T REGISTERED · SEE DOC/SECRETS.MD', alert: false };
+		if (!a.configured) return { text: unregisteredLine(data.edition), alert: false };
 		if (!a.userName)
 			return { text: `${count(a.linked)} LINKED · SHOWN, BUT NOTHING SENT`, alert: false };
 		const head = a.service === 'anilist' ? 'MAIN LIST · READ AND WRITTEN' : 'READ AND WRITTEN';
@@ -986,10 +992,7 @@
 		if (s.outcome === 'refused')
 			return { title: `${name} SIGN-IN CANCELLED`, detail: 'NOTHING CHANGED' };
 		if (s.outcome === 'unconfigured')
-			return {
-				title: `${name} ISN’T SET UP`,
-				detail: 'ITS APP KEYS AREN’T IN .ENV · DOC/SECRETS.MD'
-			};
+			return { title: `${name} ISN’T SET UP`, detail: unconfiguredDetail(data.edition) };
 		return { title: `${name} SIGN-IN FAILED`, detail: 'NOTHING CHANGED · TRY AGAIN' };
 	});
 
