@@ -204,7 +204,11 @@ export function listNovelRepos(db: Database.Database = getDb()): NovelRepo[] {
 	}));
 }
 
-/** Every repository's plugins, the first repository's where two list one. */
+/**
+ * Every repository's plugins, the first repository's where two list one: a
+ * first install's, AVAILABLE's row, what "no repository lists it" (obsolete)
+ * and the icon read. Choosing between them is not offered yet.
+ */
 export function novelListings(
 	db: Database.Database = getDb()
 ): (NovelListing & { repoId: number })[] {
@@ -225,6 +229,35 @@ export function findNovelListing(id: string, db: Database.Database = getDb()) {
 	return novelListings(db).find((l) => l.id === id) ?? null;
 }
 
+/**
+ * What INSTALL, UPDATE and UPDATES read for plugin [id]. An installed plugin
+ * updates only from the repository it came from (`novel_plugins.repo_id`),
+ * even when that repository stopped answering (its listings are kept) or
+ * another lists a newer version: two repositories' files are two authors'
+ * code, and moving to the other unasked is not an update. Null with [origin]
+ * named when that repository no longer lists it. A first install, or one
+ * whose repository the reader removed (`repo_id` NULL), reads
+ * `findNovelListing`.
+ */
+export function novelListingToInstall(
+	id: string,
+	db: Database.Database = getDb()
+): { listing: (NovelListing & { repoId: number }) | null; origin: string | null } {
+	const origin = db
+		.prepare(
+			`SELECT r.id, r.name FROM novel_plugins p JOIN novel_repos r ON r.id = p.repo_id WHERE p.id = ?`
+		)
+		.get(id) as { id: number; name: string } | undefined;
+	if (!origin) return { listing: findNovelListing(id, db), origin: null };
+	const row = db
+		.prepare(`SELECT listing FROM novel_listings WHERE repo_id = ? AND plugin = ?`)
+		.get(origin.id, id) as { listing: string } | undefined;
+	return {
+		listing: row ? { ...(JSON.parse(row.listing) as NovelListing), repoId: origin.id } : null,
+		origin: origin.name
+	};
+}
+
 export type PluginLoader = (file: string) => Promise<{ name: string; version: string }>;
 const hostLoader: PluginLoader = (file) => novelHost().info(file);
 
@@ -241,8 +274,11 @@ export async function installPlugin(
 	loader: PluginLoader = hostLoader,
 	db: Database.Database = getDb()
 ): Promise<void> {
-	const listing = findNovelListing(id, db);
-	if (!listing) throw new NovelRepoError(`No repository lists ${id}`);
+	const { listing, origin } = novelListingToInstall(id, db);
+	if (!listing)
+		throw new NovelRepoError(
+			origin ? `${origin} no longer lists ${id}` : `No repository lists ${id}`
+		);
 	const repo = db.prepare(`SELECT url FROM novel_repos WHERE id = ?`).get(listing.repoId) as
 		{ url: string } | undefined;
 	const res = await fetcher(listing.url, repo ? originOf(repo.url) : null);
@@ -391,6 +427,8 @@ export function installedPlugins(db: Database.Database = getDb()): InstalledPlug
 		}[]
 	).map((r) => {
 		const l = listings.get(r.id);
+		// The same listing UPDATE installs, so UPDATES offers only what it would.
+		const own = novelListingToInstall(r.id, db).listing;
 		return {
 			id: r.id,
 			name: r.name,
@@ -399,7 +437,7 @@ export function installedPlugins(db: Database.Database = getDb()): InstalledPlug
 			version: r.version,
 			failed: r.failed,
 			repoId: r.repo_id,
-			update: l && newer(l.version, r.version) ? l.version : null,
+			update: own && newer(own.version, r.version) ? own.version : null,
 			previousVersion: r.previous_version,
 			previousUntil: r.previous_until,
 			obsolete: !l,
@@ -506,6 +544,14 @@ export function pluginsAvailable(opts: {
 	const asked = f.langs ?? opts.languages;
 	const have = new Set(installedPlugins(db).map((p) => p.id));
 	const all = novelListings(db);
+	// A row is the first repository's (`novelListings`); REPOSITORY reads every
+	// repository that lists the plugin, so filtering to the second still finds it.
+	const listedBy = new Map<string, Set<number>>();
+	for (const r of db.prepare(`SELECT repo_id, plugin FROM novel_listings`).all() as {
+		repo_id: number;
+		plugin: string;
+	}[])
+		listedBy.set(r.plugin, (listedBy.get(r.plugin) ?? new Set()).add(r.repo_id));
 	// Series here a plugin's sources hold, as the viewer may see them: IN LIBRARY.
 	const inLibrary = new Set(
 		seriesByPlugin(db, `${IN_LIBRARY_SQL}${opts.reveal ? '' : ` AND ${VISIBLE_SQL}`}`).map(
@@ -517,7 +563,7 @@ export function pluginsAvailable(opts: {
 			(l) =>
 				searchMatches(opts.q ?? '', [l.name]) &&
 				(f.installed === 'any' || have.has(l.id) === (f.installed === 'yes')) &&
-				(!f.repo || f.repo === `n${l.repoId}`) &&
+				(!f.repo || [...(listedBy.get(l.id) ?? [])].some((id) => f.repo === `n${id}`)) &&
 				f.adult !== 'only' &&
 				(!f.library || inLibrary.has(l.id))
 		)
