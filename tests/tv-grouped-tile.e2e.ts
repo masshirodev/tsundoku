@@ -12,6 +12,18 @@ import { zip } from './helpers/zip-writer';
 import { sheetMeta } from '../src/lib/library/labels';
 import type { SeriesCard } from '../src/lib/library/types';
 
+/**
+ * A grouped series on a TV (doc/LIBRARY.md, "Grouped series"): a tile has no
+ * caption at 960x540, so the badge and the stack carry it; the focus line
+ * names a grouped novel's volume and chapter, and a merged show keeps its own
+ * line, its seasons striped behind it. A grouped novel's line reads
+ * `NOVEL · 3 VOLUMES · VOL. 2 · CH. 1`, then the remote's `HOLD OK · OPTIONS`.
+ *
+ * It seeds a database and serves the build on a port of its own: the `tv`
+ * project shares one seeded database with the flow files, and a group made
+ * there would take three novels off every other spec's grid.
+ */
+
 const esc = (s: string) =>
 	s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const doc = (title: string, body: string) => `<?xml version="1.0" encoding="utf-8"?>
@@ -38,17 +50,6 @@ function coverless(title: string): Buffer {
 		{ name: 'OEBPS/ch1.xhtml', data: doc('Chapter 1', '<h1>Chapter 1</h1><p>One.</p>') }
 	]);
 }
-
-/**
- * A grouped series on a TV (doc/LIBRARY.md, "Grouped series"): a tile
- * has no caption at 960x540, so the badge and the stack carry it, and the
- * focus line names the group and where the owner is -- `NOVEL · 3 VOLUMES ·
- * VOL. 2 · CH. 1`, then the remote's `HOLD OK · OPTIONS`.
- *
- * It seeds a database and serves the build on a port of its own: the `tv`
- * project shares one seeded database with the flow files, and a group made
- * there would take three novels off every other spec's grid.
- */
 
 const root = mkdtempSync(join(tmpdir(), 'tsundoku-tv-grouped-'));
 const dbPath = join(root, 'library.sqlite');

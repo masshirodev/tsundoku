@@ -13,6 +13,25 @@ import { E2E_TOKEN } from '../playwright.config';
 import { sampleEpub } from '../src/lib/server/pages/sample-epub';
 import { zip } from './helpers/zip-writer';
 
+/**
+ * The grouped tile in a real browser, for a series grouped from volumes and a
+ * show merged from seasons (doc/LIBRARY.md, "Grouped series"): the stack and
+ * its offsets, the face a coverless group borrows, HIDDEN and `↓ n` on the
+ * face, and the badge's two forms against FAV, measured at nine widths in
+ * every mode.
+ *
+ * Generated from the design's mock, and checked in deliberately. These assert
+ * the frame and the measurements -- the part visual review reliably misses.
+ * The numbers are hand-set in the mock and do not round to a spacing ladder,
+ * so a later pass that tidies them would silently redraw the screen. That is
+ * what this is here to stop; it is not pedantry.
+ *
+ * Regenerating overwrites this file. The preamble that seeds a database and
+ * serves it on a port of its own, and the hand-written state cases after the
+ * generated one, are hand edits (doc/TESTING.md, "Regenerating the frame
+ * spec"); the generated case is the one named `region5`.
+ */
+
 const esc = (s: string) =>
 	s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const doc = (title: string, body: string) => `<?xml version="1.0" encoding="utf-8"?>
@@ -39,21 +58,6 @@ function coverless(title: string): Buffer {
 		{ name: 'OEBPS/ch1.xhtml', data: doc('Chapter 1', '<h1>Chapter 1</h1><p>One.</p>') }
 	]);
 }
-
-/**
- * The grouped tile, in a real browser (doc/LIBRARY.md, "Grouped series").
- *
- * Generated from the design's mock, and checked in deliberately. These assert
- * the frame and the measurements -- the part visual review reliably misses.
- * The numbers are hand-set in the mock and do not round to a spacing ladder,
- * so a later pass that tidies them would silently redraw the screen. That is
- * what this is here to stop; it is not pedantry.
- *
- * Regenerating overwrites this file. The preamble that seeds a database and
- * serves it on a port of its own, and the hand-written state cases after the
- * generated one, are hand edits (doc/TESTING.md, "Regenerating the frame
- * spec"); the generated case is the one named `region5`.
- */
 
 // Drawn at the board's own 800x1280, which is `tablet-portrait`; every other
 // device project skips itself, and the hook never starts a preview there.
