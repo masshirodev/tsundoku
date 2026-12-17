@@ -74,9 +74,25 @@ instead of one ("Signing in").
   for nothing.
 
 **A value left out turns its service off** in that build. Google Drive needs
-all three of its values. A service that is off is still drawn, dimmed, with
-`NOT OFFERED IN THIS BUILD`, so the screens look the same in every build and
-the reader sees what exists (`offered`, `src/lib/web/cloud/services.ts`).
+all three of its values (`offered`, `src/lib/web/cloud/services.ts`). A
+sign-in that cannot work is not offered on the first screen: tsundoku.lt went
+out with no client ids, and its GET STARTED drew three SIGN IN → buttons that
+did nothing (the owner's screenshot, 2026-12-17; the button was disabled, so
+a press was dropped, but it kept its border, capitals and 44-pixel cell and
+read as one that should work). So:
+
+- **A service that is off keeps its row without a button**: its name,
+  dimmed, and `NOT OFFERED IN THIS BUILD` under it, in GET STARTED's list and
+  in SETTINGS' row of a service not signed in (`CloudStart.svelte`, through
+  `only`). The row keeps `data-cloud-service`; it has no
+  `data-cloud-sign-in`.
+- **With none of the three offered, there is no cloud way**: GET STARTED's
+  part one is the folder alone, with no order or numbers to swap, as it was
+  before the cloud came, then OR · A LIBRARY YOU SAVED (`offeredServices`,
+  which `StartList.svelte` and `CloudStart.svelte` both ask). The
+  configuration is a build constant, so the first paint is right.
+- **A build with every id draws exactly what it drew before**: the three
+  rows, each with SIGN IN →, and the two ways in their device order.
 
 **How they reach the page.** `vite.config.ts` reads them for the web build
 only and sets them into the code as one constant, `__CLOUD_CONFIG__`, beside
@@ -389,7 +405,9 @@ All drawn by the web edition only.
   tablet the cloud comes first; on a computer the folder does. The order and
   the numbers are swapped by the device rule in CSS, so the first paint is
   right. Each service's row says what it lets tsundoku see, and SIGN IN →
-  opens the sheet.
+  opens the sheet. A service the build does not offer has no SIGN IN →, and
+  a build that offers none draws no cloud way: the folder alone
+  ("Configuration").
 - **The sign-in sheet** (`CloudLayer.svelte`; SignIn-Tablet, SignIn-Phone)
   says what the service will see, that tsundoku only reads, that the sign-in
   stays in this browser, and that nothing goes through tsundoku.lt, before
@@ -522,7 +540,13 @@ building it:
 
 - `tests/web/cloud-oauth.spec.ts`: each service's authorize address, the
   callback's answer, the code traded with the verifier and no secret,
-  renewal where each service allows it, and which services a build offers.
+  renewal where each service allows it, and which services a build offers
+  (`offeredServices`: none with no id, one with one, Drive only with all
+  three of its values, all three with every id). That pure function is what
+  decides GET STARTED's cloud way, so a web build without `CLOUD_TEST_ENV`
+  is not built for an e2e of the no-id case: the build every web spec uses
+  offers all three, and `web/tests/cloud.e2e.ts` holds that case's three rows
+  and their sign-ins.
 - `tests/web/cloud-drive.spec.ts`: the picker's answer as picks, ADD MORE,
   folder names and loose files, Drive-Back's summary, the four failures,
   ranged reads, RESCAN's gone files, and a 401 renewed once.

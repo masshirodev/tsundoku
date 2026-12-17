@@ -20,6 +20,7 @@
 	import OpenFolder from '$lib/components/web/OpenFolder.svelte';
 	import ConnectServer from './ConnectServer.svelte';
 	import CloudStart from '$lib/components/web/CloudStart.svelte';
+	import { cloudConfig, offeredServices } from '$lib/web/cloud/services';
 
 	/**
 	 * GET STARTED's seven steps in two parts (doc/ONBOARDING.md): on
@@ -99,6 +100,8 @@
 		novel: m.first_kind_novel
 	} as const;
 	const n = $derived(extras?.sources.length ?? 0);
+	/** Whether the web build offers any cloud service: a build constant, so the first paint is right. */
+	const cloudOffered = offeredServices(cloudConfig()).length > 0;
 </script>
 
 <div class="ob-list">
@@ -197,6 +200,15 @@
 	</div>
 {/snippet}
 
+{#snippet webRest()}
+	<!-- A third way: a library saved in another tsundoku (doc/LIBRARY-FILE.md). -->
+	<div class="field saved">
+		<div class="k">{m.start_file_or()}</div>
+		<div class="backups">{@render fileRow(m.start_file_meta_web())}</div>
+	</div>
+	<ConnectServer edition="web" />
+{/snippet}
+
 {#snippet fileRow(meta: string)}
 	<div>
 		<span class="tx"><span class="a">{m.start_file_name()}</span><span class="b">{meta}</span></span
@@ -263,6 +275,13 @@
 			<a class="btn primary" href={TRAIL.ext!.href} onclick={go('ext')}>{m.start_ext_go()}</a>
 			<span class="tick-note">{m.start_ticks_ext()}</span>
 		</div>
+	{:else if id === 'library' && view.web && !cloudOffered}
+		<!-- A build that offers no cloud service (no OAuth client id yet): the
+		     folder alone, with no order or numbers to keep, as before the cloud
+		     came, since a way that cannot be used is not offered on the first
+		     screen (doc/WEB-CLOUD.md, "The screens"). -->
+		<OpenFolder />
+		{@render webRest()}
 	{:else if id === 'library' && view.web}
 		<!-- The web edition: either way ticks it (note n1). On a phone or a tablet
 		     the cloud comes first, since it holds the whole library where the
@@ -287,12 +306,7 @@
 				<OpenFolder />
 			</section>
 		</div>
-		<!-- A third way: a library saved in another tsundoku (doc/LIBRARY-FILE.md). -->
-		<div class="field saved">
-			<div class="k">{m.start_file_or()}</div>
-			<div class="backups">{@render fileRow(m.start_file_meta_web())}</div>
-		</div>
-		<ConnectServer edition="web" />
+		{@render webRest()}
 	{:else if id === 'library'}
 		<!-- A library file first, since it brings everything at once (doc/LIBRARY-FILE.md).
 		     Then the three backups, IMPORT A BACKUP on the one that is read today; Aniyomi and LNReader stay NOT YET until their importers land.
