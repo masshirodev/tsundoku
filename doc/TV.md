@@ -344,7 +344,10 @@ series. The player's letter keys stay for keyboards: Space, ←/→ seek 10 s,
 ↑/↓ volume, F, M, C, S, N, ? (`src/routes/read/[entry]/VideoPlayer.svelte`).
 
 - **The settings cell** opens the 420 px panel every sheet is, the picture
-  playing at the left, focus on its first row; ←/→ move along a row, OK takes
+  playing at the left, focus on its first row, on the quality in use (the
+  first when none is, after a refused height), so OK there keeps it; that is
+  also where focus goes back to when a server failing over redraws the rows;
+  ←/→ move along a row, OK takes
   the value, BACK closes and gives focus back to the cell. Its rows are the
   sheet's: QUALITY, SERVER, AUDIO, SUBTITLES, SPEED, DIM and ALL SETTINGS →.
   With a language row's MORE list open, BACK closes the list first and gives
