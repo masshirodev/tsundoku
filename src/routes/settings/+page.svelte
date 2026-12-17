@@ -420,6 +420,12 @@
 	let keyShown = $state(false);
 	let keyChecking = $state(false);
 	let keyRemoving = $state(false);
+	/** Ranobe's row: the same five, for a token typed here (service-tokens.ts). */
+	let rbOpen = $state(false);
+	let rbValue = $state('');
+	let rbShown = $state(false);
+	let rbChecking = $state(false);
+	let rbRemoving = $state(false);
 	/** The saved band's ✕: gone until the next save. */
 	let keyBandGone = $state(false);
 	$effect(() => {
@@ -1669,14 +1675,24 @@
 			</form>
 		{/if}
 	{:else if row.id === 'ranobe'}
-		<div class="row acct ranobe" class:dim={netOff}>
+		{@const t = rb.token}
+		<!-- Ranobe: a token typed here, checked with Ranobe before it is kept and never shown
+		     again, as TMDB's key is. The environment's token wins and has no cells. A TV reads it. -->
+		<div class="row acct ranobe" id="ranobe" class:dim={netOff && !rbOpen}>
 			<div class="label">RANOBE</div>
 			<div class="ctl">
 				<div class="acct-body">
 					<div class="who">
-						{#if rb.configured}
+						{#if rbRemoving}
+							<div class="name">Remove the token?</div>
+							<div class="meta">LINKS AND WHAT WAS SENT STAY · NOTHING MORE IS SENT</div>
+						{:else if rb.configured}
 							<!-- Ranobe has no endpoint naming a token's account, so the account's name can't be shown (doc/RANOBE.md). -->
-							<div class="name">Token in .env</div>
+							<div class="name">
+								{t.source === 'env'
+									? `Token set · ends in ${t.endsIn}`
+									: `Token saved · ends in ${t.endsIn}`}
+							</div>
 							<div class="meta" class:alert={rbSend.alert}>{rbSend.text}</div>
 							<div class="meta">
 								{rbPassHead}{#if rb.toChoose}
@@ -1686,19 +1702,137 @@
 									: ''}
 							</div>
 						{:else}
-							<div class="name muted">Not configured</div>
-							<div class="meta">NO TOKEN · RANOBE_TOKEN IN .ENV</div>
+							<div class="name muted">No token</div>
+							<div class="meta">
+								{#if rbChecking}
+									CHECKING THE TOKEN WITH RANOBE
+								{:else}
+									<span class="not-tv">NOVELS · A TOKEN OF YOURS SENDS WHAT YOU READ</span><span
+										class="tv-only">ADD ONE FROM A PHONE OR COMPUTER · SETTINGS › CATALOGUES</span
+									>
+								{/if}
+							</div>
 						{/if}
 					</div>
-					{#if rb.configured && rb.failed.count}
-						<form method="POST" action="?/retryRanobe" use:enhance class="cell-form">
-							<button type="submit" class="cell" disabled={netOff}>TRY AGAIN</button>
+					{#if rbRemoving}
+						<button type="button" class="cell not-tv" onclick={() => (rbRemoving = false)}
+							>KEEP</button
+						>
+						<form
+							method="POST"
+							action="?/ranobeTokenRemove"
+							class="cell-form not-tv"
+							use:enhance={() =>
+								async ({ update }) => {
+									rbRemoving = false;
+									await update();
+								}}
+						>
+							<button type="submit" class="cell">REMOVE TOKEN</button>
 						</form>
+					{:else}
+						{#if rb.configured && rb.failed.count}
+							<form method="POST" action="?/retryRanobe" use:enhance class="cell-form">
+								<button type="submit" class="cell" disabled={netOff}>TRY AGAIN</button>
+							</form>
+						{/if}
+						{#if t.source === 'saved'}
+							<button
+								type="button"
+								class="cell not-tv"
+								class:acc={rbOpen}
+								aria-expanded={rbOpen}
+								onclick={() => (rbOpen = !rbOpen)}>REPLACE</button
+							>
+							<button
+								type="button"
+								class="cell not-tv"
+								onclick={() => ((rbRemoving = true), (rbOpen = false))}>REMOVE</button
+							>
+						{:else if !t.source}
+							<button
+								type="button"
+								class="cell not-tv"
+								class:acc={rbOpen}
+								aria-expanded={rbOpen}
+								onclick={() => (rbOpen = !rbOpen)}>ADD TOKEN</button
+							>
+						{/if}
 					{/if}
 				</div>
 			</div>
 			{#if !phone.current}<div class="scope"><span class="sa quiet">ALL DEVICES</span></div>{/if}
 		</div>
+		{#if rbOpen}
+			<form
+				method="POST"
+				action="?/ranobeToken"
+				class="pw-form not-tv"
+				use:enhance={() => {
+					rbChecking = true;
+					return async ({ result, update }) => {
+						rbChecking = false;
+						await update({ reset: false });
+						if (result.type === 'success') {
+							rbOpen = false;
+							rbValue = '';
+						}
+					};
+				}}
+			>
+				<label class="pw-l" for="ranobe-token">YOUR RANOBE TOKEN</label>
+				<span class="key-field" class:wrong={form?.ranobeToken === 'refused'}>
+					<input
+						id="ranobe-token"
+						name="token"
+						type={rbShown ? 'text' : 'password'}
+						autocomplete="off"
+						spellcheck="false"
+						bind:value={rbValue}
+						readonly={rbChecking}
+						onblur={() => (rbShown = false)}
+					/>
+					<button
+						type="button"
+						class="key-show"
+						onmousedown={(e) => e.preventDefault()}
+						onclick={() => (rbShown = !rbShown)}>SHOW</button
+					>
+				</span>
+				<p
+					class="pw-p"
+					class:alert={!!form?.ranobeToken &&
+						form.ranobeToken !== 'saved' &&
+						form.ranobeToken !== 'removed'}
+				>
+					{#if netOff}
+						OFFLINE · A TOKEN IS CHECKED BEFORE IT'S KEPT, SO SAVE WAITS FOR THE CONNECTION
+					{:else if form?.ranobeToken === 'refused'}
+						RANOBE DIDN'T TAKE THAT TOKEN · NOTHING SAVED<br />CHECK IT'S THE WHOLE TOKEN, WITH
+						NOTHING BEFORE OR AFTER IT
+					{:else if form?.ranobeToken === 'offline'}
+						RANOBE DIDN'T ANSWER · NOTHING SAVED · TRY AGAIN WHEN IT'S BACK
+					{:else}
+						A token from your Ranobe account. tsundoku checks it with Ranobe before keeping it,
+						keeps it on this install, and never shows it again.
+					{/if}
+				</p>
+				<div class="key-acts">
+					<button
+						type="submit"
+						class="pw-go"
+						class:waiting={rbChecking}
+						disabled={netOff || rbChecking || !rbValue.trim()}
+						>{rbChecking ? 'CHECKING WITH RANOBE' : 'SAVE'}</button
+					>
+					<button
+						type="button"
+						class="pw-go plain"
+						onclick={() => ((rbOpen = false), (rbValue = ''))}>CANCEL</button
+					>
+				</div>
+			</form>
+		{/if}
 	{:else}
 		{@const a = data.catalogues.accounts.find((x) => x.service === row.id)}
 		{#if a}

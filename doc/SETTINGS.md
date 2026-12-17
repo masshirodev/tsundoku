@@ -289,6 +289,14 @@ set in the environment wins, reads `KEY SET · ENDS IN …` and has no cells. A
 TV reads the row and says to add a key from a phone or computer. The series
 screen's lists link here at `?section=catalogues#tmdb`.
 
+**RANOBE** (`#ranobe`) takes a token the same way: ADD TOKEN, SAVE checked
+with Ranobe first, `TOKEN SAVED · ENDS IN …` with REPLACE and REMOVE, the
+environment's `RANOBE_TOKEN` winning with no cells ([`RANOBE.md`](RANOBE.md),
+"SETTINGS"). It is offered in every edition, scoped ALL DEVICES as TMDB's
+row is: a friend's install can't edit `.env` either, and the web edition and
+THIS PHONE keep it in their own database ([`SECRETS.md`](SECRETS.md), "Typed
+in SETTINGS").
+
 ## 07 — BROWSE
 
 Only while tsundoku downloads on its own engine. **LANGUAGES** has a chip for

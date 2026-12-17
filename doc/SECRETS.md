@@ -13,10 +13,24 @@ else needs Infisical: any way of writing `.env` works.
 
 ## What's in it
 
-**One secret is not in `.env`: a TMDB key typed in SETTINGS.** It is the
-install's own, kept in the database's `settings` table beside the trackers'
-OAuth tokens, and shown only by its last four characters. The environment's
-`TMDB_API_RC_TOKEN` or `TMDB_API_KEY` always wins over it.
+### Typed in SETTINGS
+
+**Some secrets are not in `.env`: the ones typed in SETTINGS › CATALOGUES.**
+A TMDB key (`src/lib/server/tmdb-key.ts`) and a Ranobe token
+(`src/lib/server/service-tokens.ts`). Each is the install's own, kept in the
+database's `settings` table beside the trackers' OAuth tokens, and shown
+only by its last four characters. That database is where the reader is, so a
+token typed in the web edition stays in that browser and one typed on THIS
+PHONE stays in the app: nothing is sent anywhere but to its own service.
+`.env` is the reader's own and only ever appended to, so a screen never
+writes it. **The environment always wins**: `TMDB_API_RC_TOKEN` or
+`TMDB_API_KEY` over the typed key, `RANOBE_TOKEN` over the typed token, and
+the row then says it is set there and offers nothing to change. Each typed
+one is in `knownSecrets()` (SAVE A REPORT takes it out) and stays out of a
+library file (`SETTINGS_OUT`, [`LIBRARY-FILE.md`](LIBRARY-FILE.md)).
+`tests/service-tokens-db.spec.ts` and `tests/secrets.spec.ts` hold it.
+
+### The list
 
 **A new secret goes on the list.** `src/lib/server/secrets.ts` is the one
 list of what the app keeps secret, and SAVE A REPORT takes every value on it
@@ -36,7 +50,7 @@ check, so it is on whoever adds it.
 | `KUMIKO_TOKEN`, `KUMIKO_DECK`       | Mined words to Kumiko ([`JAPANESE.md`](JAPANESE.md))                                                                                   |
 | `ANILIST_CLIENT_*`, `MAL_CLIENT_*`  | Tracking sign-ins ([`TRACKING.md`](TRACKING.md))                                                                                       |
 | `TMDB_API_RC_TOKEN`, `TMDB_API_KEY` | The TMDB catalogue for films and shows; either one                                                                                     |
-| `RANOBE_TOKEN`                      | Novels to Ranobe ([`RANOBE.md`](RANOBE.md))                                                                                            |
+| `RANOBE_TOKEN`                      | Novels to Ranobe ([`RANOBE.md`](RANOBE.md)); or typed in SETTINGS (above)                                                              |
 | `RANOBE_SUGGEST_TOKEN`              | Suggestions to Ranobe, as its app account (RANOBE.md)                                                                                  |
 | `ENGINE_URL`                        | The extension engine ([`EXTENSION-ENGINE.md`](EXTENSION-ENGINE.md)); not a secret, `http://127.0.0.1:4590`                             |
 | `ENGINE_TOKEN`                      | The engine's bearer token: the compose file requires it, tsundoku sends it                                                             |

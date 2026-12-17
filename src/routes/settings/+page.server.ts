@@ -10,6 +10,8 @@ import { linkCount, linkQueueCount } from '$lib/server/catalogue';
 import { tmdbQueueCount } from '$lib/server/tmdb-links';
 import { accounts, retry, signOut } from '$lib/server/tracking';
 import { ranobeAccount, ranobeQueueCount, retryRanobe } from '$lib/server/ranobe-review';
+import { checkRanobeToken } from '$lib/server/ranobe';
+import { removeRanobeToken, saveRanobeToken } from '$lib/server/service-tokens';
 import { SERVICES, type Service } from '$lib/library/tracking';
 import { downloadsBackend } from '$lib/server/engine/run';
 import { browseLanguages } from '$lib/server/engine/browse';
@@ -188,7 +190,7 @@ export const load: PageServerLoad = async ({ cookies, url, locals, isDataRequest
 			linked: linkCount(),
 			toReview: linkQueueCount(reveal) + ranobeQueueCount() + tmdbQueueCount(reveal),
 			accounts: accounts(),
-			// Ranobe's row (doc/RANOBE.md): no sign-in, a token in .env.
+			// Ranobe's row (doc/RANOBE.md): no sign-in, a token typed here or the environment's.
 			ranobe: ranobeAccount(),
 			// TMDB's row: a key typed here, or the environment's.
 			tmdb: tmdbKeyRow()
@@ -274,6 +276,27 @@ export const actions: Actions = {
 		}
 		if (outcome !== 'ok') return fail(422, { tmdbKey: outcome });
 		return { tmdbKey: 'saved' as const, waiting: waitingForAKey() };
+	},
+	/**
+	 * SAVE on Ranobe's row: checked with Ranobe first, kept only if Ranobe
+	 * takes it, as TMDB's key is. Offline is its own answer, so a good token is
+	 * never called wrong.
+	 */
+	ranobeToken: async ({ request }) => {
+		const token = String((await request.formData()).get('token') ?? '');
+		let outcome: Awaited<ReturnType<typeof saveRanobeToken>>;
+		try {
+			outcome = await saveRanobeToken(token, checkRanobeToken);
+		} catch {
+			return fail(503, { ranobeToken: 'offline' as const });
+		}
+		if (outcome !== 'ok') return fail(422, { ranobeToken: outcome });
+		return { ranobeToken: 'saved' as const };
+	},
+	/** REMOVE TOKEN: the token alone; links and what was sent stay. */
+	ranobeTokenRemove: async () => {
+		removeRanobeToken();
+		return { ranobeToken: 'removed' as const };
 	},
 	/** REMOVE KEY: the key alone; links and overviews stay. */
 	tmdbKeyRemove: async () => {

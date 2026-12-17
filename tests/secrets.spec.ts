@@ -51,9 +51,11 @@ const STORED = {
 	anilistAccess: 'plant-anilist-access-bbbb',
 	malAccess: 'plant-mal-access-cccc',
 	malRefresh: 'plant-mal-refresh-dddd',
-	made: 'plant-loopback-header-eeee'
+	made: 'plant-loopback-header-eeee',
+	ranobeSaved: 'plant-ranobe-saved-ffff'
 };
 setSetting('tmdb_key', STORED.tmdbSaved);
+setSetting('ranobe_token', STORED.ranobeSaved);
 const account = getDb().prepare(
 	`INSERT INTO tracker_accounts (service, user_id, user_name, access_token, refresh_token, signed_in_at)
 	 VALUES (?, '1', 'reader', ?, ?, 0)`

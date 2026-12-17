@@ -48,6 +48,9 @@ const DEFAULTS = {
 	tmdb_key: '',
 	tmdb_key_checked_at: '',
 	tmdb_key_refused_at: '',
+	// Ranobe's token typed in SETTINGS › CATALOGUES (service-tokens.ts), '' for
+	// none. The environment's RANOBE_TOKEN wins when it has one, as TMDB's does.
+	ranobe_token: '',
 	// The last library file saved (doc/LIBRARY-FILE.md, "What is remembered"):
 	// JSON, or ''. It says how many hidden series went in, so it reaches a page
 	// only through `lastSaved` (library-file/record.ts).

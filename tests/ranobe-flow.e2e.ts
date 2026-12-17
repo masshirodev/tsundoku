@@ -263,7 +263,8 @@ test('SETTINGS has a RANOBE row with no sign-in', async ({ page }) => {
 	await page.goto('/settings');
 	const row = page.locator('.acct.ranobe');
 	await expect(row.locator('.label')).toHaveText('RANOBE');
-	await expect(row.locator('.name')).toHaveText('Token in .env');
+	// The environment's token: its last four, and no cell to replace or remove it.
+	await expect(row.locator('.name')).toHaveText('Token set · ends in oken');
 	await expect(row.locator('.meta').first()).toHaveText(
 		'NOVELS · READ AND WRITTEN · NOTHING SENT YET'
 	);

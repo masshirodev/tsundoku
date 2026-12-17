@@ -1,4 +1,5 @@
 import { expect, test } from './fixtures';
+import { hydrated } from './helpers/hydration';
 
 /**
  * Tracking end to end (doc/TRACKING.md), as the e2e server has it: no
@@ -43,9 +44,14 @@ test('SETTINGS lists both catalogues, not signed in, and why they can’t be yet
 		'No key',
 		'Not signed in',
 		'Not signed in',
-		'Not configured'
+		'No token'
 	]);
-	await expect(rows.nth(3).locator('.meta')).toHaveText('NO TOKEN · RANOBE_TOKEN IN .ENV');
+	await expect(rows.nth(3).locator('.meta .not-tv')).toHaveText(
+		'NOVELS · A TOKEN OF YOURS SENDS WHAT YOU READ'
+	);
+	// A TV's words are there for a TV alone.
+	await expect(rows.nth(3).locator('.meta .tv-only')).toBeHidden();
+	await expect(rows.nth(3).getByRole('button', { name: 'ADD TOKEN' })).toBeVisible();
 	// The e2e server has no app keys: no SIGN IN to offer.
 	await expect(rows.nth(1).locator('.meta')).toHaveText(
 		'THE APP ISN’T REGISTERED · SEE DOC/SECRETS.MD'
@@ -56,6 +62,37 @@ test('SETTINGS lists both catalogues, not signed in, and why they can’t be yet
 		'COMICS AND ANIME',
 		'COMICS AND ANIME · NEVER FILMS OR SHOWS'
 	]);
+});
+
+/**
+ * Ranobe's token typed here is checked with Ranobe before it is kept. The e2e
+ * server reaches no catalogue, so the check finds Ranobe not answering: the
+ * form says so and nothing is kept, which is also why this shared server's
+ * database is left as it was.
+ */
+test('a Ranobe token is checked before it is kept: Ranobe not answering keeps nothing', async ({
+	page
+}) => {
+	await page.goto('/settings?section=catalogues#ranobe');
+	await hydrated(page);
+	const row = page.locator('.acct.ranobe');
+	await expect(page.locator('#ranobe-token')).toHaveCount(0);
+	await row.getByRole('button', { name: 'ADD TOKEN' }).click();
+	const field = page.locator('#ranobe-token');
+	await expect(field).toHaveAttribute('type', 'password');
+	const save = page.locator('form[action="?/ranobeToken"]').getByRole('button', { name: 'SAVE' });
+	await expect(save).toBeDisabled();
+	await field.fill('plant-ranobe-typed-e2e-zzzz');
+	const answered = page.waitForResponse(
+		(r) => r.url().includes('/settings?/ranobeToken') && r.request().method() === 'POST'
+	);
+	await save.click();
+	await answered;
+	await expect(page.getByText("RANOBE DIDN'T ANSWER · NOTHING SAVED")).toBeVisible();
+	await expect(row.locator('.name')).toHaveText('No token');
+	// Nothing was kept: a fresh load says the same.
+	await page.reload();
+	await expect(page.locator('.acct.ranobe .name')).toHaveText('No token');
 });
 
 test('a sign-in that came back refused says so, and changes nothing', async ({ page }) => {

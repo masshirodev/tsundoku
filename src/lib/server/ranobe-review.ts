@@ -38,6 +38,7 @@ import {
 	type RanobeRow
 } from '../library/ranobe.ts';
 import type { Kind } from '../library/types.ts';
+import { ranobeTokenRow, type TokenRow } from './service-tokens.ts';
 
 /**
  * Choosing a Ranobe work (Ranobe Review; doc/RANOBE.md, "The review"), and
@@ -689,6 +690,7 @@ export function ranobeSeries(seriesId: number): RanobeSeries | null {
 			: null,
 		facts: {
 			configured: configured(),
+			tokenFrom: ranobeTokenRow().source === 'saved' ? 'saved' : 'env',
 			hidden: !!s.hidden,
 			linked: !!s.work,
 			suggested: !!suggested,
@@ -738,6 +740,8 @@ export async function retryRanobe(seriesId?: number): Promise<void> {
 
 export type RanobeAccount = {
 	configured: boolean;
+	/** The token in use: the environment's or one typed here, and its last four (service-tokens.ts). */
+	token: TokenRow;
 	/** The app account's token is there: novels can be suggested, and wait for approval. */
 	suggests: boolean;
 	/** Suggestions waiting for approval on Ranobe. */
@@ -770,6 +774,7 @@ export function ranobeAccount(): RanobeAccount {
 		).n;
 	return {
 		configured: configured(),
+		token: ranobeTokenRow(),
 		suggests: suggestConfigured(),
 		suggested: (
 			db
