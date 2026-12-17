@@ -1082,6 +1082,22 @@ the key it was signed with beside the repository's, both at once. There's no
 review step and no install anyway: a tap that runs code signed by an unknown
 key is what the check is there to stop.
 
+**An extension whose sources another one has is not installed.** A source id
+is one installed extension's: its series (`mihon:<id>:…`), settings and kept
+answers follow the id, and a fork that kept its original's name and language
+has the original's ids. So INSTALL or UPDATE of a package with a source id
+another installed extension holds is refused, by the index's ids before
+anything is fetched and by the engine's own after it loads but before
+anything is written (its APK is not kept), and the band names the one that
+has them: `EXAMPLE A ALREADY HAS ONE OF ITS SOURCES: REMOVE IT FIRST ·
+NOTHING CHANGED`, with its package beside the name when the two share it
+(`refuseHeldSources` in `extensions.ts`, `SourceHeldError`, a 409). TRY AGAIN,
+the other writer of an extension's sources, asks the same and answers the
+same band, keeping the words as the row's failure. The first installed keeps
+its sources; removing it lets the other in. There's no REPLACE yet. A
+database where the second already took them is left as it is: the first's
+next UPDATE is then refused, naming the second.
+
 **An APK the repository has replaced is asked for again from its index.** The
 listings are read when a repository is added and when REFRESH asks, so they can
 be days old, and a repository deletes an APK when it publishes the next
@@ -1688,13 +1704,18 @@ are found by those words and a locator matches by substring.
   lower one lists it, a failed one included; an APK it deleted is asked for
   again there only; its repository no longer listing it says so; one whose
   repository was removed updates from the other.
+- `tests/engine-extensions-db.spec.ts`, "two extensions with one source id":
+  refused by the index's ids before a fetch, by the engine's before a write
+  (its APK not kept unless installed), the other order, a fork named as its
+  original, an update of its own, and INSTALL's 409 band and WARN line.
 - `tests/engine-manage-db.spec.ts`: INSTALLED's three sections and BACK TO's
   week, a mostly-hidden extension only in reveal, AVAILABLE's languages and
   LANGUAGE, 18+ listed and filtered, INSTALLED, REPOSITORY (a package two
-  repositories list found under either, one row drawn from the first) and IN LIBRARY, a
-  search ignoring case and spacing, REMOVE's counts and what it takes out of
-  the queue, TRY AGAIN. `tests/ext-filters.spec.ts`: the filters' URL,
-  LANGUAGE's toggles, the search's folding.
+  repositories list found under either, one row drawn from the first) and IN
+  LIBRARY, a search ignoring case and spacing, REMOVE's counts and what it
+  takes out of the queue, TRY AGAIN (sources another extension has refused,
+  none written). `tests/ext-filters.spec.ts`: the filters' URL, LANGUAGE's
+  toggles, the search's folding.
 - `tests/browse-extensions.e2e.ts`: a repository asked, refused and added; an
   install, CHECK NOW, UPDATE, BACK TO and REMOVE through the sheet, against
   real signed APKs over https; an untrusted install refused with both keys;

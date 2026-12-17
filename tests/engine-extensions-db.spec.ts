@@ -503,6 +503,168 @@ describe('two repositories listing one package', () => {
 	});
 });
 
+describe('two extensions with one source id', () => {
+	const A = 'eu.example.extension.a';
+	const B = 'eu.example.extension.b';
+	const S = '2522335540328470744';
+	const entry = (pkg: string, name: string, apk: string, ids: string[]) => ({
+		...listing(2, apk),
+		name,
+		packageName: pkg,
+		sources: ids.map((id) => ({ id, name: 'Shared', language: 'en', homeUrl: '' }))
+	});
+	let asked: string[];
+	const counting: Fetcher = async (url, trusted) => {
+		asked.push(url);
+		return fetcher(url, trusted);
+	};
+	/** An engine that reports [ids] as the APK's sources, whatever the index said. */
+	const claims =
+		(name: string, ids: string[]): Loader =>
+		async (apk) => {
+			loads.push(apk);
+			return {
+				handle: handleOf(apk),
+				info: {
+					name,
+					versionName: '1.0',
+					versionCode: 0,
+					sources: ids.map((id) => ({ id, name: 'Shared', lang: 'en' }))
+				}
+			};
+		};
+	const holders = () => db.prepare(`SELECT id, pkg FROM engine_sources ORDER BY id`).all();
+	const pkgs = () => ext.installed().map((i) => i.pkg);
+	const kept = () =>
+		(
+			db.prepare(`SELECT COUNT(*) AS n FROM kept_answers WHERE source_id = ?`).get(S) as {
+				n: number;
+			}
+		).n;
+	const inStore = (apk: Uint8Array) => existsSync(join(store, `${handleOf(apk)}.apk`));
+	/** A and [b] listed by one repository; A installed, with an answer kept for S. */
+	async function aInstalled(b = entry(B, 'Example B', 'mangadex.apk', [S])) {
+		// The store outlives each case: start with neither APK in it.
+		for (const apk of [webtoons, mangadex])
+			rmSync(join(store, `${handleOf(apk)}.apk`), { force: true });
+		files[`${BASE}index.json`] = index(entry(A, 'Example A', 'webtoons.apk', [S]), b);
+		await ext.addRepo(BASE, 1000, fetcher);
+		await ext.install(A, 2000, fetcher, claims('Example A', [S]));
+		db.prepare(
+			`INSERT INTO kept_answers (source_id, what, is_list, settings, answer, kept_at) VALUES (?, 'popular', 1, '', '[]', 1)`
+		).run(S);
+		asked = [];
+		loads = [];
+	}
+
+	it('refuses one whose index lists a source another has, before fetching anything, naming it', async () => {
+		await aInstalled();
+		const e = await ext.install(B, 3000, counting, claims('Example B', [S])).catch((x) => x);
+		expect(e).toBeInstanceOf(ext.SourceHeldError);
+		expect(e.message).toBe('Example A already has one of its sources: remove it first');
+		expect(e.holder).toEqual({ pkg: A, name: 'Example A' });
+		expect(asked).toEqual([]);
+		expect(loads).toEqual([]);
+		expect(inStore(mangadex)).toBe(false);
+		expect(pkgs()).toEqual([A]);
+		expect(holders()).toEqual([{ id: S, pkg: A }]);
+		expect(kept()).toBe(1);
+		// Removing the one that has it lets the other in.
+		ext.remove(A);
+		await ext.install(B, 4000, counting, claims('Example B', [S]));
+		expect(pkgs()).toEqual([B]);
+		expect(holders()).toEqual([{ id: S, pkg: B }]);
+	});
+
+	it('refuses by the engine’s word when the index did not say, and keeps nothing', async () => {
+		await aInstalled(entry(B, 'Example B', 'mangadex.apk', ['999']));
+		const e = await ext.install(B, 3000, counting, claims('Example B', ['999', S])).catch((x) => x);
+		expect(e).toBeInstanceOf(ext.SourceHeldError);
+		expect(e.message).toBe('Example A already has one of its sources: remove it first');
+		// Fetched and loaded, then refused before anything was written: its APK is not kept.
+		expect(asked).toEqual([`${BASE}mangadex.apk`]);
+		expect(loads).toHaveLength(1);
+		expect(inStore(mangadex)).toBe(false);
+		expect(inStore(webtoons)).toBe(true);
+		expect(pkgs()).toEqual([A]);
+		expect(holders()).toEqual([{ id: S, pkg: A }]);
+		expect(kept()).toBe(1);
+	});
+
+	it('keeps the APK it refused when an installed extension’s is the same file', async () => {
+		await aInstalled(entry(B, 'Example B', 'webtoons.apk', ['999']));
+		await expect(ext.install(B, 3000, counting, claims('Example B', [S]))).rejects.toBeInstanceOf(
+			ext.SourceHeldError
+		);
+		expect(inStore(webtoons)).toBe(true);
+		expect(ext.extensionFor(S)!.pkg).toBe(A);
+	});
+
+	it('refuses the first when the second came first, and tells a fork named as its original by its package', async () => {
+		files[`${BASE}index.json`] = index(
+			entry(A, 'Example A', 'webtoons.apk', [S, '7']),
+			entry(B, 'Example A', 'mangadex.apk', [S, '7'])
+		);
+		await ext.addRepo(BASE, 1000, fetcher);
+		await ext.install(B, 2000, fetcher, claims('Example A', [S, '7']));
+		await expect(ext.install(A, 3000, fetcher, claims('Example A', [S, '7']))).rejects.toThrow(
+			`Example A (${B}) already has 2 of its sources: remove it first`
+		);
+		expect(pkgs()).toEqual([B]);
+		expect(holders()).toEqual([
+			{ id: S, pkg: B },
+			{ id: '7', pkg: B }
+		]);
+	});
+
+	it('still updates one that holds its own sources', async () => {
+		await aInstalled();
+		files[`${BASE}index.json`] = index(
+			{ ...entry(A, 'Example A', 'mangadex.apk', [S]), versionCode: '3' },
+			entry(B, 'Example B', 'mangadex.apk', [S])
+		);
+		await ext.refreshRepo(1, 3000, fetcher);
+		await ext.install(A, 4000, fetcher, claims('Example A', [S]));
+		expect(ext.installed()[0]).toMatchObject({ pkg: A, versionCode: 3 });
+		expect(holders()).toEqual([{ id: S, pkg: A }]);
+	});
+
+	it('answers INSTALL with the band, naming it, and says so in the log', async () => {
+		await aInstalled();
+		const { actions } = await import('../src/routes/browse/extensions/+page.server');
+		const env = { url: process.env.ENGINE_URL, token: process.env.ENGINE_TOKEN };
+		process.env.ENGINE_URL = 'http://127.0.0.1:1';
+		process.env.ENGINE_TOKEN = 'engine-extensions';
+		const logged: string[] = [];
+		const error = console.error;
+		console.error = (line: string) => void logged.push(line);
+		try {
+			const form = new FormData();
+			form.set('pkg', B);
+			const answer = (await actions.install({
+				request: new Request('http://localhost/browse/extensions', { method: 'POST', body: form })
+			} as never)) as { status: number; data: Record<string, unknown> };
+			expect(answer).toMatchObject({
+				status: 409,
+				data: { pkg: B, message: 'Example A already has one of its sources: remove it first' }
+			});
+			expect(answer.data.signers).toBeUndefined();
+			expect(logged).toEqual([
+				`tsundoku: extensions: WARN ${B} refused: Example A already has one of its sources: remove it first`
+			]);
+		} finally {
+			console.error = error;
+			for (const [k, v] of [
+				['ENGINE_URL', env.url],
+				['ENGINE_TOKEN', env.token]
+			] as const)
+				if (v === undefined) delete process.env[k];
+				else process.env[k] = v;
+		}
+		expect(pkgs()).toEqual([A]);
+	});
+});
+
 describe('removing', () => {
 	it('takes the extension and its APK, and keeps its sources’ settings for a reinstall', async () => {
 		await ext.addRepo(BASE, 1000, fetcher);

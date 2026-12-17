@@ -54,6 +54,58 @@ export class UntrustedError extends Error {
 }
 
 /**
+ * Installing would take source ids another installed extension holds (a fork
+ * that kept the original's name and language has its ids). A source id is
+ * one extension's: its series, settings and kept answers follow the id, so
+ * the second install is refused, the first keeps them, and nothing was
+ * written. Carries the holder, named first so the band reads.
+ */
+export class SourceHeldError extends Error {
+	holder: { pkg: string; name: string };
+	constructor(holder: { pkg: string; name: string }, label: string, count: number) {
+		super(
+			`${label} already has ${count === 1 ? 'one of its sources' : `${count} of its sources`}: remove it first`
+		);
+		this.holder = holder;
+	}
+}
+
+/**
+ * Refuses, with SourceHeldError, source [ids] another installed extension
+ * than [pkg] holds; [name] is [pkg]'s own, so a fork named as its original is
+ * told apart by its package. `engine_sources.id` is one row an id, and both of
+ * its writers (`install` and TRY AGAIN's `loadAgain`) ask this before writing,
+ * so the extension that had the id first keeps it.
+ */
+export function refuseHeldSources(
+	db: Database.Database,
+	pkg: string,
+	name: string,
+	ids: string[]
+): void {
+	if (ids.length === 0) return;
+	const held = db
+		.prepare(
+			`SELECT s.pkg, e.name, COUNT(*) AS n FROM engine_sources s JOIN engine_extensions e ON e.pkg = s.pkg
+			WHERE s.id IN (SELECT value FROM json_each(?)) AND s.pkg != ?
+			GROUP BY s.pkg ORDER BY s.pkg LIMIT 1`
+		)
+		.get(JSON.stringify([...new Set(ids)]), pkg) as
+		{ pkg: string; name: string; n: number } | undefined;
+	if (!held) return;
+	const namesake =
+		held.name.toLowerCase() === name.toLowerCase() ||
+		!!db
+			.prepare(`SELECT 1 FROM engine_extensions WHERE name = ? COLLATE NOCASE AND pkg != ?`)
+			.get(held.name, held.pkg);
+	throw new SourceHeldError(
+		{ pkg: held.pkg, name: held.name },
+		namesake ? `${held.name} (${held.pkg})` : held.name,
+		held.n
+	);
+}
+
+/**
  * What fetching needs; injectable so the rules can be tested without a network.
  * [trusted] is the origin of the repository address the user typed: only
  * there may a fetch reach their own network (`trustingFetch`).
@@ -415,6 +467,14 @@ export async function install(
 		throw new RepoError(
 			asked.origin ? `${asked.origin} no longer lists ${pkg}` : `No repository lists ${pkg}`
 		);
+	// Checked before anything is fetched or kept, by what the index says; the
+	// engine's own word is checked again below, before anything is written.
+	refuseHeldSources(
+		db,
+		pkg,
+		listing.name,
+		listing.sources.map((s) => s.id)
+	);
 	let res = await fetcher(listing.apkUrl, originOf(listing.repoBase));
 	// The index this install read can be days old, and a repository deletes an
 	// APK when it publishes the next version: MoviesMod 16.4 answered 404 once
@@ -465,40 +525,52 @@ export async function install(
 	const before = db
 		.prepare(`SELECT handle, version_name FROM engine_extensions WHERE pkg = ?`)
 		.get(pkg) as { handle: string; version_name: string } | undefined;
-	db.transaction(() => {
-		const isUpdate = before && before.handle !== handle;
-		db.prepare(
-			`INSERT INTO engine_extensions (pkg, repo_id, name, kind, version_code, version_name, lib, adult, handle,
-				previous_handle, previous_version, previous_until, installed_at, updated_at, failed, webview)
-			VALUES (@pkg, @repo, @name, @kind, @code, @version, @lib, @adult, @handle, NULL, NULL, NULL, @now, @now, @failed, @webview)
-			ON CONFLICT (pkg) DO UPDATE SET repo_id = @repo, name = @name, kind = @kind, version_code = @code,
-				version_name = @version, lib = @lib, adult = @adult, handle = @handle, updated_at = @now, failed = @failed,
-				webview = @webview,
-				previous_handle = CASE WHEN @isUpdate THEN engine_extensions.handle ELSE previous_handle END,
-				previous_version = CASE WHEN @isUpdate THEN engine_extensions.version_name ELSE previous_version END,
-				previous_until = CASE WHEN @isUpdate THEN @until ELSE previous_until END`
-		).run({
-			pkg,
-			repo: listing.repoId,
-			name: info?.name || listing.name,
-			kind: listing.kind,
-			code: listing.versionCode,
-			version: info?.versionName || listing.versionName,
-			lib: listing.lib,
-			adult: listing.adult ? 1 : 0,
-			handle,
-			now,
-			failed,
-			webview,
-			isUpdate: isUpdate ? 1 : 0,
-			until: now + KEEP_PREVIOUS_MS
-		});
-		setSources(
-			db,
-			pkg,
-			info ? info.sources.map((s) => ({ ...s, id: String(s.id) })) : listing.sources
-		);
-	})();
+	const sources = info ? info.sources.map((s) => ({ ...s, id: String(s.id) })) : listing.sources;
+	const isUpdate = before && before.handle !== handle;
+	const row = {
+		pkg,
+		repo: listing.repoId,
+		name: info?.name || listing.name,
+		kind: listing.kind,
+		code: listing.versionCode,
+		version: info?.versionName || listing.versionName,
+		lib: listing.lib,
+		adult: listing.adult ? 1 : 0,
+		handle,
+		now,
+		failed,
+		webview,
+		isUpdate: isUpdate ? 1 : 0,
+		until: now + KEEP_PREVIOUS_MS
+	};
+	try {
+		db.transaction(() => {
+			// The engine's sources can differ from the index's; a refusal here
+			// undoes the transaction, so nothing below is written.
+			refuseHeldSources(
+				db,
+				pkg,
+				row.name,
+				sources.map((s) => s.id)
+			);
+			db.prepare(
+				`INSERT INTO engine_extensions (pkg, repo_id, name, kind, version_code, version_name, lib, adult, handle,
+					previous_handle, previous_version, previous_until, installed_at, updated_at, failed, webview)
+				VALUES (@pkg, @repo, @name, @kind, @code, @version, @lib, @adult, @handle, NULL, NULL, NULL, @now, @now, @failed, @webview)
+				ON CONFLICT (pkg) DO UPDATE SET repo_id = @repo, name = @name, kind = @kind, version_code = @code,
+					version_name = @version, lib = @lib, adult = @adult, handle = @handle, updated_at = @now, failed = @failed,
+					webview = @webview,
+					previous_handle = CASE WHEN @isUpdate THEN engine_extensions.handle ELSE previous_handle END,
+					previous_version = CASE WHEN @isUpdate THEN engine_extensions.version_name ELSE previous_version END,
+					previous_until = CASE WHEN @isUpdate THEN @until ELSE previous_until END`
+			).run(row);
+			setSources(db, pkg, sources);
+		})();
+	} catch (e) {
+		// The APK kept above is no one's now, unless it already was someone's.
+		if (e instanceof SourceHeldError) dropUnheld(handle, db);
+		throw e;
+	}
 }
 
 function setSources(
@@ -507,6 +579,8 @@ function setSources(
 	sources: { id: string; name: string; lang: string; baseUrl?: string }[]
 ) {
 	db.prepare(`DELETE FROM engine_sources WHERE pkg = ?`).run(pkg);
+	// OR REPLACE meets only an id the extension lists twice: another
+	// extension's ids were refused before this (`refuseHeldSources`).
 	const put = db.prepare(
 		`INSERT OR REPLACE INTO engine_sources (id, pkg, name, lang, base_url) VALUES (?, ?, ?, ?, ?)`
 	);
@@ -546,6 +620,16 @@ export function back(pkg: string, now = Date.now(), db: Database.Database = getD
 	return true;
 }
 
+/** Deletes [handle]'s APK from the store unless an installed version or a kept previous one is it. */
+function dropUnheld(handle: string, db: Database.Database) {
+	if (
+		!db
+			.prepare(`SELECT 1 FROM engine_extensions WHERE handle = ? OR previous_handle = ?`)
+			.get(handle, handle)
+	)
+		rmSync(apkPath(handle), { force: true });
+}
+
 /** Uninstalls [pkg]. Its sources go; their preferences stay for a reinstall. */
 export function remove(pkg: string, db: Database.Database = getDb()): void {
 	const row = db
@@ -553,14 +637,7 @@ export function remove(pkg: string, db: Database.Database = getDb()): void {
 		.get(pkg) as { handle: string; previous_handle: string | null } | undefined;
 	if (!row) return;
 	db.prepare(`DELETE FROM engine_extensions WHERE pkg = ?`).run(pkg);
-	for (const h of [row.handle, row.previous_handle])
-		if (
-			h &&
-			!db
-				.prepare(`SELECT 1 FROM engine_extensions WHERE handle = ? OR previous_handle = ?`)
-				.get(h, h)
-		)
-			rmSync(apkPath(h), { force: true });
+	for (const h of [row.handle, row.previous_handle]) if (h) dropUnheld(h, db);
 }
 
 /** Drops previous versions older than their week. */

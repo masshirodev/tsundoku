@@ -15,6 +15,7 @@ const { ensureRoot, writeSeries } = await import('$lib/server/import/write');
 const { forgetSourceUse } = await import('$lib/server/library-sources');
 const { setSetting } = await import('$lib/server/settings');
 const manage = await import('$lib/server/engine/manage');
+const { SourceHeldError } = await import('$lib/server/engine/extensions');
 const { groupIntoSeries } = await import('$lib/server/books');
 const { enqueue } = await import('$lib/server/engine/queue');
 
@@ -372,6 +373,49 @@ describe('removing an extension', () => {
 });
 
 describe('TRY AGAIN', () => {
+	it('refuses sources another installed extension has, naming it, and writes none of them', async () => {
+		mkdirSync(store, { recursive: true });
+		writeFileSync(join(store, `${'c.failed'.padEnd(64, '0')}.apk`), Buffer.from('apk'));
+		db.prepare(
+			`INSERT INTO kept_answers (source_id, what, is_list, settings, answer, kept_at) VALUES ('10', 'popular', 1, '', '[]', 1)`
+		).run();
+		const holders = db.prepare(`SELECT id, pkg FROM engine_sources WHERE id IN ('10', '71')`);
+		const before = holders.all();
+		let loaded = false;
+		try {
+			const e = await manage
+				.loadAgain('c.failed', async () => {
+					loaded = true;
+					return {
+						info: {
+							name: 'Broken',
+							versionName: '1.0',
+							versionCode: 1,
+							sources: [
+								{ id: 71, name: 'Broken', lang: 'en' },
+								{ id: 10, name: 'Broken', lang: 'en' }
+							]
+						}
+					};
+				})
+				.catch((x) => x);
+			expect(loaded).toBe(true);
+			expect(e).toBeInstanceOf(SourceHeldError);
+			const why = 'Current already has one of its sources: remove it first';
+			expect(e.message).toBe(why);
+			expect(before).toEqual([{ id: '10', pkg: 'a.current' }]);
+			expect(holders.all()).toEqual(before);
+			expect(
+				db.prepare(`SELECT failed, name FROM engine_extensions WHERE pkg = 'c.failed'`).get()
+			).toEqual({ failed: why, name: 'Broken' });
+			expect(
+				db.prepare(`SELECT COUNT(*) AS n FROM kept_answers WHERE source_id = '10'`).get()
+			).toEqual({ n: 1 });
+		} finally {
+			db.prepare(`DELETE FROM kept_answers WHERE source_id = '10'`).run();
+		}
+	});
+
 	it('loads the kept APK again, clearing the failure and naming its sources', async () => {
 		mkdirSync(store, { recursive: true });
 		writeFileSync(join(store, `${'c.failed'.padEnd(64, '0')}.apk`), Buffer.from('apk'));

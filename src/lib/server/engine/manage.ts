@@ -11,7 +11,9 @@ import {
 	findListing,
 	installed,
 	listings,
+	refuseHeldSources,
 	remove,
+	SourceHeldError,
 	type ExtensionInfo,
 	type Installed
 } from './extensions.ts';
@@ -389,7 +391,11 @@ export function removeExtension(pkg: string, db: Database.Database = getDb()): v
 /**
  * TRY AGAIN on an extension that failed to load: the same APK, kept in the
  * store, offered to the engine again (a fix to the engine, or the engine
- * back up, is what changes between tries). True when it loaded.
+ * back up, is what changes between tries). True when it loaded. A failed
+ * install recorded its index's sources, and the engine's can differ: one
+ * another installed extension holds is refused as INSTALL refuses it
+ * (`refuseHeldSources`), its sources left as they were and the reason kept
+ * as its failure, and the SourceHeldError thrown for the band.
  */
 export async function loadAgain(
 	pkg: string,
@@ -404,6 +410,12 @@ export async function loadAgain(
 	try {
 		const { info } = await loader(new Uint8Array(readFileSync(path)));
 		db.transaction(() => {
+			refuseHeldSources(
+				db,
+				pkg,
+				info.name,
+				info.sources.map((s) => String(s.id))
+			);
 			db.prepare(`UPDATE engine_extensions SET failed = '', name = ? WHERE pkg = ?`).run(
 				info.name,
 				pkg
@@ -426,6 +438,7 @@ export async function loadAgain(
 			(e as Error).message || 'failed to load',
 			pkg
 		);
+		if (e instanceof SourceHeldError) throw e;
 		return false;
 	}
 }

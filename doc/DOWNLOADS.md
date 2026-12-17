@@ -284,7 +284,9 @@ update keeps the previous version a week for BACK TO; removing an extension
 keeps its sources' preferences. An installed extension updates only from the
 repository it came from (`engine_extensions.repo_id`, `listingToInstall`),
 even while that repository fails, and from the first that lists it only once
-the reader removed that one.
+the reader removed that one. A source id belongs to one installed extension:
+an install, an update or TRY AGAIN whose sources another installed extension
+holds is refused before anything is written, naming it (`refuseHeldSources`).
 
 ### The queue and the worker
 

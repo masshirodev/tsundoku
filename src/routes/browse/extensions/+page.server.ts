@@ -15,6 +15,7 @@ import {
 	previewRepo,
 	refreshRepo,
 	removeRepo,
+	SourceHeldError,
 	UntrustedError
 } from '$lib/server/engine/extensions';
 import {
@@ -129,6 +130,8 @@ function refusal(e: unknown, pkg = '', subject = pkg) {
 			signers: e.signers,
 			expected: e.expected
 		});
+	// Nothing is wrong with the repository: another installed extension has its sources.
+	if (e instanceof SourceHeldError) return fail(409, { pkg, message: e.message });
 	if (e instanceof RepoError || e instanceof NovelRepoError)
 		return fail(502, { pkg, message: e.message });
 	return fail(502, { pkg, message: (e as Error).message || 'failed' });
@@ -569,8 +572,14 @@ export const actions: Actions = {
 		guard();
 		const pkg = pkgOf(await request.formData());
 		const plugin = pluginOf(pkg);
-		if (!(await (plugin ? reloadPlugin(plugin) : loadAgain(pkg))))
-			return fail(502, { pkg, message: 'It still does not load' });
+		try {
+			if (!(await (plugin ? reloadPlugin(plugin) : loadAgain(pkg))))
+				return fail(502, { pkg, message: 'It still does not load' });
+		} catch (e) {
+			// It loaded, and another installed extension has its sources: the band names it.
+			if (e instanceof SourceHeldError) return refusal(e, pkg);
+			throw e;
+		}
 		return { done: pkg };
 	},
 	remove: async ({ request }) => {
