@@ -97,6 +97,7 @@
 		unitLabel
 	} from '$lib/library/labels';
 	import { coverSrc, readHref, seriesHref, shelfHref, withParam } from '$lib/library/links';
+	import { volumeMeta, volumeSub, type GroupedCard } from '$lib/library/grouped';
 	import { upper } from '$lib/i18n/format';
 	import type { Rating, RefreshBatch, SeriesCard, Shelf } from '$lib/library/types';
 	import { wholeBand, wholeLine, type LibraryCard } from '$lib/library/works';
@@ -1630,7 +1631,8 @@
 	 * you are, +N NEW, and FAV -- the same facts the cover's sheet opens with
 	 * (sheetMeta), so the line and the panel agree.
 	 */
-	const focusMeta = (s: SeriesCard) => `${sheetMeta(s)}${s.favourite ? ' · FAV' : ''}`;
+	const focusMeta = (s: SeriesCard & Pick<GroupedCard, 'volumes'>) =>
+		`${s.volumes ? volumeMeta(s) : sheetMeta(s)}${s.favourite ? ' · FAV' : ''}`;
 
 	/** A card's languages as codes: a folded book's, else its `language:` tag. */
 	const codesOf = (s: SeriesCard) => s.languages ?? (s.language ? [langCode(s.language)] : []);
@@ -2663,7 +2665,9 @@
 							title={item.title}
 							meta={item.work
 								? item.entryLabel.toUpperCase()
-								: continueSub(item, isOffline ? { cached } : undefined)}
+								: item.volume
+									? volumeSub(item.kind, item.volume, isOffline ? { cached } : undefined)
+									: continueSub(item, isOffline ? { cached } : undefined)}
 							work={item.work ?? null}
 							progress={item.entryFraction ?? progress(item)}
 							src={coverSrc(item.id, item.cover)}
@@ -2824,6 +2828,7 @@
 							src={coverSrc(s.id, s.cover)}
 							title={s.title}
 							hue={s.hue}
+							volumes={(s as GroupedCard).volumes ?? null}
 							rating={ratingNow.get(s.id) ?? s.rating}
 							favourite={favNow.get(s.id) ?? s.favourite}
 							favUnsaved={unsaved('fav', s.id, s.favourite)}

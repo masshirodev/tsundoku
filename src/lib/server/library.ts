@@ -4,7 +4,7 @@ import { m } from '../paraglide/messages.js';
 import { HIDDEN_SQL, IN_LIBRARY_SQL, VISIBLE_SQL } from './visibility.ts';
 import { getSetting } from './settings.ts';
 import { langCode, openingEdition } from '../library/editions.ts';
-import { kindFacts } from '../library/kinds.ts';
+import { kindFacts, kindsGrouped } from '../library/kinds.ts';
 import { likePattern } from '../library/search.ts';
 import {
 	dayStart,
@@ -25,6 +25,14 @@ import {
 	type LibraryCard,
 	type WorkTile
 } from '../library/works.ts';
+import {
+	groupedVolumes,
+	type GroupedCard,
+	type GroupedVolumes,
+	type VolumeAt
+} from '../library/grouped.ts';
+import { volumePlace, type SeriesEntry } from '../library/series.ts';
+import type { BookChoice } from '../library/cover.ts';
 import { partsOfWorks, workCovers, workRecords } from './works.ts';
 // ONE-OFF is books.ts's: one rule for the shelf, the device and the
 // binder. A Mihon series with one chapter so far is still a series.
@@ -51,6 +59,17 @@ const VISIBLE = VISIBLE_SQL;
 const visibility = (reveal: boolean) =>
 	reveal ? IN_LIBRARY_SQL : `${VISIBLE} AND ${IN_LIBRARY_SQL}`;
 
+/**
+ * The kinds whose GROUP binds one book per volume into one novel
+ * (doc/BOOKS.md, "Volumes of a novel"), from the registry (`kindsGrouped`,
+ * never a kind's name). The card query walks a series' entries for its
+ * volumes only for these kinds, so a manga shelf pays nothing for a fact it
+ * cannot have.
+ */
+const VOLUME_KINDS_SQL = kindsGrouped('volumes')
+	.map((k) => `'${k}'`)
+	.join(', ');
+
 type CardRow = {
 	id: number;
 	title: string;
@@ -75,6 +94,17 @@ type CardRow = {
 	work_name?: string | null;
 	work_part?: number | null;
 	work_size?: number | null;
+	volume_count: number | null;
+	vol1: number | null;
+	vol2: number | null;
+	vol3: number | null;
+	vol4: number | null;
+	vchoice1: string | null;
+	vchoice2: string | null;
+	vchoice3: string | null;
+	vchoice4: string | null;
+	vol_now: number | null;
+	ch_now: number | null;
 };
 
 /**
@@ -111,6 +141,49 @@ function cardQuery(where: string, order: string, limit = ''): string {
 		WHERE e.shadowed = 0 AND (e.added_at > t.last_opened
 			OR (e.read_at IS NULL AND COALESCE(e.arrived_at, 0) > t.last_opened))
 		GROUP BY e.series_id
+	), vrows AS MATERIALIZED (
+		-- A series grouped from volumes, in one pass over the picked *volume
+		-- kinds'* entries, by the series screen's own rule (\`volumesIn\` in
+		-- src/lib/library/series.ts): the entries not set aside, in reading
+		-- order, a volume being a run of one file. Windows, not a read per
+		-- series: every grouped tile on the page is answered from here.
+		SELECT e.series_id, e.id, e.position, e.file, e.available, e.matter, e.last_opened_at,
+			e.cover_page, e.cover_picture, e.cover_cut, e.volume <> '' AS titled,
+			e.file IS NOT LAG(e.file) OVER (PARTITION BY e.series_id ORDER BY e.position, e.id) AS head
+		FROM entries e JOIN picked p ON p.id = e.series_id JOIN series vs ON vs.id = e.series_id
+		WHERE vs.kind IN (${VOLUME_KINDS_SQL}) AND e.shadowed = 0
+	), vruns AS MATERIALIZED (
+		SELECT vrows.*,
+			SUM(head) OVER (PARTITION BY series_id ORDER BY position, id ROWS UNBOUNDED PRECEDING) AS run,
+			-- Runs are volumes only once some entry names its volume.
+			MAX(titled) OVER (PARTITION BY series_id) AS any_titled
+		FROM vrows
+	), vmarks AS MATERIALIZED (
+		SELECT series_id, id, run, matter, last_opened_at, cover_page, cover_picture, cover_cut,
+			-- The route answers for an available EPUB only (\`readVolumeCover\`).
+			available = 1 AND file LIKE '%.epub' AS readable,
+			cover_picture <> '' OR cover_page IS NOT NULL AS chose,
+			ROW_NUMBER() OVER (PARTITION BY series_id, run, available = 1 AND file LIKE '%.epub'
+				ORDER BY position, id) AS rn_read,
+			ROW_NUMBER() OVER (PARTITION BY series_id, run, cover_picture <> '' OR cover_page IS NOT NULL
+				ORDER BY position, id) AS rn_chose,
+			-- A chapter's place inside its volume; matter is not counted.
+			ROW_NUMBER() OVER (PARTITION BY series_id, run, matter = '' ORDER BY position, id) AS rn_ch,
+			-- The entry opened last (NULLs sort last in DESC).
+			ROW_NUMBER() OVER (PARTITION BY series_id ORDER BY last_opened_at DESC, position, id) AS rn_now
+		FROM vruns WHERE any_titled
+	), vsum AS MATERIALIZED (
+		SELECT series_id, MAX(run) AS volume_count,
+			${[1, 2, 3, 4]
+				.map(
+					(n) => `MAX(CASE WHEN run = ${n} AND readable AND rn_read = 1 THEN id END) AS vol${n},
+			MAX(CASE WHEN run = ${n} AND chose AND rn_chose = 1 THEN json_object('page', cover_page,
+				'picture', cover_picture, 'cut', cover_cut) END) AS vchoice${n},`
+				)
+				.join('\n\t\t\t')}
+			MAX(CASE WHEN rn_now = 1 AND last_opened_at IS NOT NULL THEN run END) AS vol_now,
+			MAX(CASE WHEN rn_now = 1 AND last_opened_at IS NOT NULL AND matter = '' THEN rn_ch END) AS ch_now
+		FROM vmarks GROUP BY series_id HAVING MAX(run) > 1
 	)
 	SELECT s.id, s.title, s.kind, s.rating, s.favourite,
 		${HIDDEN_SQL} AS hidden, s.hue, s.indexed_at, s.added_at,
@@ -136,11 +209,14 @@ function cardQuery(where: string, order: string, limit = ''): string {
 		(SELECT COUNT(*) FROM work_series n WHERE n.work_id = ws.work_id
 			AND (n.position < ws.position
 				OR (n.position = ws.position AND n.series_id <= ws.series_id))) AS work_part,
-		(SELECT COUNT(*) FROM work_series n WHERE n.work_id = ws.work_id) AS work_size
+		(SELECT COUNT(*) FROM work_series n WHERE n.work_id = ws.work_id) AS work_size,
+		vs.volume_count, vs.vol1, vs.vol2, vs.vol3, vs.vol4,
+		vs.vchoice1, vs.vchoice2, vs.vchoice3, vs.vchoice4, vs.vol_now, vs.ch_now
 	FROM picked p JOIN series s ON s.id = p.id JOIN roots r ON r.id = s.root_id
 	LEFT JOIN stats t ON t.series_id = s.id LEFT JOIN fresh f ON f.series_id = s.id
 	LEFT JOIN langs l ON l.series_id = s.id
 	LEFT JOIN work_series ws ON ws.series_id = s.id LEFT JOIN works w ON w.id = ws.work_id
+	LEFT JOIN vsum vs ON vs.series_id = s.id
 	ORDER BY ${order} ${limit}`;
 }
 
@@ -198,7 +274,36 @@ function withEditions<T extends SeriesCard>(cards: T[]): T[] {
 	});
 }
 
-function toCard(row: CardRow): LibraryCard {
+/** A volume's chosen cover, as the card query packs it. */
+function choiceOf(json: string | null): BookChoice | null {
+	if (!json) return null;
+	const c = JSON.parse(json) as { page: number | null; picture: string | null; cut: number | null };
+	return { page: c.page, picture: c.picture ?? '', cut: c.cut };
+}
+
+/** The volumes a grouped series' card carries, or null for any other card. */
+function volumesOf(row: CardRow): GroupedVolumes | null {
+	if (row.volume_count == null || !groupedVolumes(row.kind, row.volume_count)) return null;
+	return {
+		count: row.volume_count,
+		spots: [
+			[row.vol1, row.vchoice1],
+			[row.vol2, row.vchoice2],
+			[row.vol3, row.vchoice3],
+			[row.vol4, row.vchoice4]
+		].map(([entry, chosen]) => ({
+			entry: (entry as number | null) ?? null,
+			chosen: choiceOf(chosen as string | null)
+		})),
+		at: row.vol_now != null ? { volume: row.vol_now, chapter: row.ch_now ?? null } : null
+	};
+}
+
+function toCard(row: CardRow): GroupedCard {
+	// A series grouped from volumes: VOLUMES · n on the tile, the first
+	// volumes' covers in the stack. A plain card gains no key at all, so every
+	// reader that compares whole cards sees the card it always did.
+	const volumes = volumesOf(row);
 	return {
 		id: row.id,
 		title: row.title,
@@ -227,7 +332,8 @@ function toCard(row: CardRow): LibraryCard {
 						name: row.work_name ?? '',
 						part: row.work_part ?? 0,
 						of: row.work_size ?? 0
-					}
+					},
+		...(volumes ? { volumes } : {})
 	};
 }
 
@@ -520,7 +626,7 @@ export function languagesOn(
  */
 export function listSeries(
 	opts: ListOpts & { limit?: number; offset?: number; seed?: number }
-): LibraryCard[] {
+): GroupedCard[] {
 	const where = listWhere(opts);
 	const rows = getDb()
 		.prepare(cardQuery(where.sql, orderFor(opts), 'LIMIT ? OFFSET ?'))
@@ -589,7 +695,7 @@ function byWork(parts: ReturnType<typeof partsOfWorks>): Map<number, typeof part
 }
 
 /** The cards for these series, in one query: a page asks once, never per tile. */
-function cardsOf(ids: number[]): Map<number, LibraryCard> {
+function cardsOf(ids: number[]): Map<number, GroupedCard> {
 	if (ids.length === 0) return new Map();
 	const rows = getDb()
 		.prepare(cardQuery(`s.id IN (${ids.map(() => '?').join(',')})`, 's.id'))
@@ -606,14 +712,20 @@ function cardsOf(ids: number[]): Map<number, LibraryCard> {
 function workCard(
 	id: number,
 	name: string,
-	face: LibraryCard,
+	face: GroupedCard,
 	parts: ReturnType<typeof partsOfWorks>,
 	cover: string | null
-): LibraryCard & { tile: WorkTile } {
+): GroupedCard & { tile: WorkTile } {
 	const ordered = inOrder(parts);
 	const rated = ordered.filter((p) => p.rating > 0);
+	// A Work is not itself a group, even when the part it wears is: its own
+	// card keeps the summed line (sheetMeta), and the group stays on the part
+	// (`tile.face`) that may be drawn as one. The key is left off rather than
+	// nulled, so a Work's card is the one it always was.
+	const own: GroupedCard = { ...face };
+	delete own.volumes;
 	return {
-		...face,
+		...own,
 		title: name,
 		rating: (rated.length
 			? Math.round(rated.reduce((n, p) => n + p.rating, 0) / rated.length)
@@ -747,7 +859,7 @@ function unitQuery(where: string, vis: string, order: string, limit = ''): strin
  */
 export function listTiles(
 	opts: ListOpts & { limit?: number; offset?: number; seed?: number }
-): LibraryCard[] {
+): GroupedCard[] {
 	const where = listWhere(opts);
 	const sort = opts.sort ?? 'recent';
 	const order = unitOrder(sort, opts.dir ?? naturalDir(sort), opts.shelf, opts.seed);
@@ -785,7 +897,7 @@ export function listTiles(
  * asked. Hidden means hidden as in `listTiles`: with reveal off a hidden
  * series is never answered. Order is by face id, which no reader relies on.
  */
-export function tilesOf(ids: readonly number[], reveal: boolean): LibraryCard[] {
+export function tilesOf(ids: readonly number[], reveal: boolean): GroupedCard[] {
 	if (ids.length === 0) return [];
 	const want = JSON.stringify([...new Set(ids)]);
 	const all = listWhere({ reveal, shelf: 'all' });
@@ -876,7 +988,7 @@ export function resumeEntry(seriesId: number): { id: number; label: string } | n
 export function continueReading(
 	reveal: boolean,
 	limit = 4
-): { items: ContinueLine[]; total: number } {
+): { items: (ContinueLine & { volume?: VolumeAt })[]; total: number } {
 	const db = getDb();
 	const open = `
 		FROM series s JOIN roots r ON r.id = s.root_id
@@ -895,11 +1007,31 @@ export function continueReading(
 		FROM entries e WHERE e.series_id = ? AND e.shadowed = 0 AND e.last_opened_at IS NOT NULL
 		ORDER BY e.last_opened_at DESC LIMIT 1`
 	);
+	// A grouped novel's place for CONTINUE's "VOL. 1 · CH. 4 OF 9": the series
+	// screen's own rule (`volumePlace`) over the series' entries as that screen
+	// lists them, so the row and the screen cannot disagree. Read only for a
+	// card that carries volumes: a plain row pays nothing.
+	const volumeEntries = db.prepare(
+		`SELECT id, file, volume, matter FROM entries WHERE series_id = ? AND shadowed = 0
+		ORDER BY position, id`
+	);
+	function volumeAt(card: GroupedCard, entryId: number): VolumeAt | undefined {
+		if (!card.volumes) return undefined;
+		// `volumePlace` reads only these four fields of an entry.
+		const entries = volumeEntries.all(card.id) as Pick<
+			SeriesEntry,
+			'id' | 'file' | 'volume' | 'matter'
+		>[];
+		return (
+			volumePlace({ kind: card.kind, entries: entries as SeriesEntry[] }, { id: entryId }) ??
+			undefined
+		);
+	}
 	const cards = withEditions(rows.map(toCard));
 	const byId = new Map(cards.map((c) => [c.id, c]));
 
 	/** The label and the way in for a card, from the entry the user last had open. */
-	function entryLine(card: LibraryCard) {
+	function entryLine(card: GroupedCard) {
 		const entry = last.get(card.id) as
 			| {
 					id: number;
@@ -916,6 +1048,7 @@ export function continueReading(
 			  }
 			| undefined;
 		if (!entry) return null;
+		const volume = volumeAt(card, entry.id);
 		// An episode says where watching got to: "S2 EP. 7 · 14:32 LEFT" (doc/ANIME.md).
 		const entryLabel =
 			kindFacts(card.kind).medium === 'video'
@@ -944,6 +1077,7 @@ export function continueReading(
 			entryLabel,
 			lastReadAt: entry.last_opened_at,
 			resumeId: resumeEntry(card.id)?.id ?? null,
+			...(volume ? { volume } : {}),
 			...(kindFacts(card.kind).medium === 'video' &&
 			entry.duration_s &&
 			entry.last_position !== null
@@ -984,7 +1118,7 @@ export function continueReading(
 
 	type WorkLine = Omit<NonNullable<ContinueLine['work']>, 'partTitle'> & { partTitle: string };
 	type Candidate =
-		| { card: LibraryCard; lastReadAt: number; workId: null }
+		| { card: GroupedCard; lastReadAt: number; workId: null }
 		| { card: null; lastReadAt: number; workId: number };
 	// Sort and slice on keys alone: `entryLine` costs two prepared reads per
 	// row, and a Work's row costs its parts, and the section shows `limit`.
@@ -999,8 +1133,8 @@ export function continueReading(
 	const total = candidates.length;
 
 	/** The shown Works' rows: their parts in one grouped pass, and the cards of the parts they open. */
-	function workLines(ids: number[]): Map<number, { card: LibraryCard; work: WorkLine }> {
-		const out = new Map<number, { card: LibraryCard; work: WorkLine }>();
+	function workLines(ids: number[]): Map<number, { card: GroupedCard; work: WorkLine }> {
+		const out = new Map<number, { card: GroupedCard; work: WorkLine }>();
 		if (ids.length === 0) return out;
 		const partsByWork = byWork(partsOfWorks(ids, reveal));
 		const records = new Map(workRecords(ids).map((w) => [w.id, w]));
@@ -1030,7 +1164,7 @@ export function continueReading(
 		return out;
 	}
 
-	const items: ContinueLine[] = [];
+	const items: (ContinueLine & { volume?: VolumeAt })[] = [];
 	// In slices of `limit`: a Work the SQL counted but whose row cannot be
 	// drawn (its parts went in between, a race) gives its place to the next.
 	for (let at = 0; at < candidates.length && items.length < limit; at += limit) {
@@ -1161,9 +1295,17 @@ export function search(query: string, reveal: boolean, limit = 30): SearchResult
 		ELSE '[]' END) a`;
 	const altLike = `EXISTS (SELECT 1 FROM ${altNames('s')}
 		WHERE a.type = 'text' AND a.value LIKE @like ESCAPE '\\')`;
+	// A volume's own title is `entries.volume` (doc/BOOKS.md, "Volumes of a
+	// novel"), written by GROUP. A query that names only one volume finds the
+	// series it belongs to, once: an EXISTS, the same one-hit-per-series shape
+	// as a tag, and escaped as the neighbouring LIKEs are. A set-aside entry is
+	// no name of anything.
+	const volLike = `EXISTS (SELECT 1 FROM entries e
+		WHERE e.series_id = s.id AND e.shadowed = 0 AND e.volume <> ''
+			AND e.volume LIKE @like ESCAPE '\\')`;
 	const matched = `
 		FROM series s JOIN roots r ON r.id = s.root_id
-		WHERE ${where} AND (s.title LIKE @like ESCAPE '\\' OR ${altLike} OR s.id IN (
+		WHERE ${where} AND (s.title LIKE @like ESCAPE '\\' OR ${altLike} OR ${volLike} OR s.id IN (
 			SELECT st.series_id FROM series_tags st JOIN tags t ON t.id = st.tag_id
 			WHERE t.value LIKE @like ESCAPE '\\'))`;
 	const titleTotal = (db.prepare(`SELECT COUNT(*) AS n ${matched}`).get({ like }) as { n: number })
@@ -1172,7 +1314,7 @@ export function search(query: string, reveal: boolean, limit = 30): SearchResult
 		.prepare(
 			cardQuery(
 				`s.id IN (SELECT s.id ${matched})`,
-				`(s.title LIKE @like ESCAPE '\\') DESC, ${altLike} DESC, s.title COLLATE NOCASE`,
+				`(s.title LIKE @like ESCAPE '\\') DESC, ${altLike} DESC, ${volLike} DESC, s.title COLLATE NOCASE`,
 				'LIMIT @limit'
 			)
 		)
@@ -1191,10 +1333,22 @@ export function search(query: string, reveal: boolean, limit = 30): SearchResult
 			ORDER BY a.key LIMIT 1`
 		)
 		.pluck();
+	// The volume a query named, so the hit says how it was found rather than
+	// looking like a wrong answer.
+	const volFound = db
+		.prepare(
+			`SELECT e.volume FROM entries e
+			WHERE e.series_id = @id AND e.shadowed = 0 AND e.volume <> ''
+				AND e.volume LIKE @like ESCAPE '\\'
+			ORDER BY e.position, e.id LIMIT 1`
+		)
+		.pluck();
 	const titles = rows.map((row) => {
 		if (row.title.toLowerCase().includes(q)) return { ...toCard(row), why: 'TITLE' };
 		const alt = altFound.get({ id: row.id, like }) as string | undefined;
 		if (alt) return { ...toCard(row), why: `ALSO ${alt}` };
+		const vol = volFound.get({ id: row.id, like }) as string | undefined;
+		if (vol) return { ...toCard(row), why: `VOLUME ${vol}` };
 		const t = firstTag.get(row.id, like) as { namespace: string; value: string } | undefined;
 		const why = t ? `TAG ${t.namespace ? `${t.namespace} · ` : ''}${t.value}` : 'TAG';
 		return { ...toCard(row), why };
