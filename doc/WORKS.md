@@ -422,7 +422,11 @@ SEES ONLY SOME OF THE PARTS, SO IT CANNOT SET THEM`, never the Work's own: a
   unpressed. The RATING label says `RATING` while the visible parts agree and
   `PARTS DIFFER` when they do not: visible parts that differ make the Work's
   parts differ whatever the hidden part holds, so the label reveals nothing
-  about it. The `.mix` line says why neither is settable.
+  about it. The `.mix` line says why neither is settable. **The panel's place
+  drops its `OF m` on such a read** for the same reason: `PART n, MADE <date>`,
+  where a whole read says `PART n OF m`. Its `n` stays the place among the
+  visible parts (with the first part hidden, the second is `PART 1`), since a
+  `PART 2` with one part drawn would tell the page a part is hidden.
   `N OF M` stays on the button for a whole read whose parts differ, where `M`
   is the Work's every part (`tests/works-flow.e2e.ts`, "FAV on a read that
   sees only some parts").
@@ -536,8 +540,8 @@ on a TV, the header in portrait) with THE RUN beside it. `workPage` returning
 null is the 404, for a missing id and for a hidden Work with reveal off.
 
 - **The panel**: the parts' covers fanned, `WORK · <KINDS>`, the name, `N
-SERIES · N CHAPTERS · N READ` (or `ALL READ`), `PART n OF m, MADE <date>`,
-  RATING and FAV, CONTINUE across the Work, ORDER, SHELVES (the union of the
+SERIES · N CHAPTERS · N READ` (or `ALL READ`), `PART n OF m, MADE <date>`
+  (`PART n` on a read that sees only some parts), RATING and FAV, CONTINUE across the Work, ORDER, SHELVES (the union of the
   parts'), and FILE with UNGROUP.
 - **RATING and FAV are derived** ("A Work's rating and FAV", above).
 - **THE RUN** is a 128px row per part in the Work's order: the number cell
@@ -614,7 +618,7 @@ page that can see only some parts (reveal off, a hidden part) shows and does
 not offer: `workPage.total` is what tells it so. What it shows is the visible
 parts' average, under `RATING` while the visible parts agree and `PARTS
 DIFFER` when they do not (true of the Work whatever the hidden part holds), and
-FAV with no count, beside the line
+FAV with no count (as the panel's `PART n` has no `OF m`), beside the line
 `THIS PAGE SEES ONLY SOME OF THE PARTS, SO IT CANNOT SET THEM` (the Rules
 above).
 
