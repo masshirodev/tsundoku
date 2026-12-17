@@ -236,6 +236,89 @@ describe('a series grouped from volumes', () => {
 	});
 });
 
+describe('the volume pass reads only the novels that name a volume', () => {
+	// The series screen's rule has no runs until some entry names its volume
+	// (`volumesIn`), so a web novel with no volume titles can never be grouped,
+	// however many files it has. Its entries must not reach the windows at
+	// all: a 1,500-chapter novel sorted four times over for a fact it cannot
+	// have is what this pins. Not timed (time is flaky): the shelf's own card
+	// statement is cut before its last SELECT and asked which series' entries
+	// reached `vrows`.
+	it('an untitled novel of many files never reaches the windows; a grouped one does', () => {
+		const now = Date.UTC(2026, 9, 3);
+		const rootId = (
+			db().prepare(`SELECT id FROM roots ORDER BY id LIMIT 1`).get() as { id: number }
+		).id;
+		const untitled = Number(
+			db()
+				.prepare(
+					`INSERT INTO series (root_id, title, kind, rating, favourite, hidden, public, hue,
+						added_at, indexed_at, source, path, direction, description)
+					 VALUES (?, 'Untitled Web Novel', 'novel', 0, 0, 0, 1, 10, ?, ?, 'epub', '/web', NULL, '')`
+				)
+				.run(rootId, now, now).lastInsertRowid
+		);
+		const add = db().prepare(
+			`INSERT INTO entries (series_id, position, label, added_at, read_at, last_opened_at,
+				page_count, file, bytes, locator, volume, shadowed, matter, available)
+			 VALUES (?, ?, ?, ?, NULL, NULL, 0, ?, 0, '', '', 0, '', 1)`
+		);
+		// Every chapter its own file: runs of one file each, were runs counted.
+		// As long as a real web novel, and the statistics say so, so the planner
+		// sees the library the pass is for.
+		db().transaction(() => {
+			for (let n = 1; n <= 2000; n++) add.run(untitled, n, `Ch. ${n}`, now, `web-${n}.epub`);
+		})();
+		db().exec('ANALYZE');
+		try {
+			const conn = db();
+			const prepare = conn.prepare.bind(conn);
+			let card: { sql: string; args: unknown[] } | null = null;
+			conn.prepare = ((sql: string) => {
+				const stmt = prepare(sql);
+				if (!/\bvrows\b/.test(sql)) return stmt;
+				const all = stmt.all.bind(stmt);
+				stmt.all = ((...args: unknown[]) => {
+					card = { sql, args };
+					return all(...args);
+				}) as typeof stmt.all;
+				return stmt;
+			}) as typeof conn.prepare;
+			let tiles: GroupedCard[];
+			try {
+				tiles = lib.listTiles({ reveal: false });
+			} finally {
+				conn.prepare = prepare;
+			}
+			expect(tiles.some((c) => c.id === untitled)).toBe(true);
+			expect('volumes' in tiles.find((c) => c.id === untitled)!).toBe(false);
+			const { sql, args } = card!;
+			const cut = sql.lastIndexOf('SELECT s.id, s.title');
+			expect(cut, 'the card statement ends in its card SELECT').toBeGreaterThan(0);
+			const walked = (
+				db()
+					.prepare(`${sql.slice(0, cut)} SELECT DISTINCT series_id AS id FROM vrows`)
+					.all(...args) as { id: number }[]
+			).map((r) => r.id);
+			expect(walked, 'the grouped novel is walked').toContain(grouped);
+			expect(walked, 'the untitled novel is not').not.toContain(untitled);
+			// The page drives: neither step walks every series or every entry.
+			const plan = (
+				db()
+					.prepare(`EXPLAIN QUERY PLAN ${sql.slice(0, cut)} SELECT series_id FROM vrows`)
+					.all(...args) as { detail: string }[]
+			).map((r) => r.detail);
+			expect(
+				plan.filter((d) => /^SCAN (e|vs|t)\b/.test(d)),
+				plan.join('\n')
+			).toEqual([]);
+		} finally {
+			db().prepare(`DELETE FROM entries WHERE series_id = ?`).run(untitled);
+			db().prepare(`DELETE FROM series WHERE id = ?`).run(untitled);
+		}
+	});
+});
+
 describe('finding a series by a volume’s title', () => {
 	it('finds the series it belongs to, once, and says which volume', () => {
 		const found = lib.search(ONE, false);

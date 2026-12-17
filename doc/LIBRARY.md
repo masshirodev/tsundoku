@@ -720,6 +720,29 @@ correlated subqueries and with `cardQuery`:
 | Search    | 272 ms     | 57 ms       |
 | NEW shelf | 379 ms     | 6 ms        |
 
+**The volume pass** ("Grouped series") runs its window sorts only over the
+novels that name a volume. A materialized `vseries` step first keeps the
+picked volume-kind series that have an entry, not set aside, with a volume
+title (the series screen's own rule: no volumes until one is named), and the
+windows read only those series' entries. A novel with no volume titles pays
+one look down its own entries on `entries_series`, unsorted, which stops at
+the first titled entry; it is never sorted. The page drives both steps
+(`CROSS JOIN`), so neither walks every series or every entry in the library.
+Measured in a scratch database: the sample seed plus 150 untitled novels of
+1,500 chapters, each chapter its own file, against the same series as manga
+(which skip the pass), and with one grouped novel of ten volumes among them:
+
+| Query                | Windows over every novel | Titled novels only | Same series as manga |
+| -------------------- | ------------------------ | ------------------ | -------------------- |
+| A page of 60         | 333 ms                   | 97 ms              | 81 ms                |
+| ALL shelf            | 787 ms                   | 133 ms             | 114 ms               |
+| Search               | 721 ms                   | 95 ms              | 75 ms                |
+| CONTINUE             | 174 ms                   | 37 ms              | 32 ms                |
+| ALL, one grouped too | 770 ms                   | 136 ms             | 123 ms               |
+
+`tests/grouped-tile-db.spec.ts` pins that an untitled novel's entries never
+reach the windows.
+
 ## Pages
 
 The grid arrives a page of 120 tiles at a time (`GRID_PAGE`,

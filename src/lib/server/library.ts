@@ -153,22 +153,32 @@ function cardQuery(where: string, order: string, limit = ''): string {
 		WHERE e.shadowed = 0 AND (e.added_at > t.last_opened
 			OR (e.read_at IS NULL AND COALESCE(e.arrived_at, 0) > t.last_opened))
 		GROUP BY e.series_id
+	), vseries AS MATERIALIZED (
+		-- The picked *volume kinds'* series that name a volume anywhere: runs
+		-- are volumes only once some entry not set aside names its volume
+		-- (\`volumesIn\`). Decided here, before any window, so a web novel of
+		-- 1,500 chapters with no volume titles is read by its own entries'
+		-- index range and never sorted below.
+		-- CROSS JOIN keeps SQLite from turning these around: the picked page
+		-- drives, never a walk of every series or every entry in the library.
+		SELECT p.id AS series_id FROM picked p CROSS JOIN series vs ON vs.id = p.id
+		WHERE vs.kind IN (${VOLUME_KINDS_SQL})
+			AND EXISTS (SELECT 1 FROM entries t
+				WHERE t.series_id = p.id AND t.shadowed = 0 AND t.volume <> '')
 	), vrows AS MATERIALIZED (
-		-- A series grouped from volumes, in one pass over the picked *volume
-		-- kinds'* entries, by the series screen's own rule (\`volumesIn\` in
+		-- A series grouped from volumes, in one pass over those series'
+		-- entries, by the series screen's own rule (\`volumesIn\` in
 		-- src/lib/library/series.ts): the entries not set aside, in reading
 		-- order, a volume being a run of one file. Windows, not a read per
 		-- series: every grouped tile on the page is answered from here.
 		SELECT e.series_id, e.id, e.position, e.file, e.available, e.matter, e.last_opened_at,
-			e.cover_page, e.cover_picture, e.cover_cut, e.volume <> '' AS titled,
+			e.cover_page, e.cover_picture, e.cover_cut,
 			e.file IS NOT LAG(e.file) OVER (PARTITION BY e.series_id ORDER BY e.position, e.id) AS head
-		FROM entries e JOIN picked p ON p.id = e.series_id JOIN series vs ON vs.id = e.series_id
-		WHERE vs.kind IN (${VOLUME_KINDS_SQL}) AND e.shadowed = 0
+		FROM vseries v CROSS JOIN entries e ON e.series_id = v.series_id
+		WHERE e.shadowed = 0
 	), vruns AS MATERIALIZED (
 		SELECT vrows.*,
-			SUM(head) OVER (PARTITION BY series_id ORDER BY position, id ROWS UNBOUNDED PRECEDING) AS run,
-			-- Runs are volumes only once some entry names its volume.
-			MAX(titled) OVER (PARTITION BY series_id) AS any_titled
+			SUM(head) OVER (PARTITION BY series_id ORDER BY position, id ROWS UNBOUNDED PRECEDING) AS run
 		FROM vrows
 	), vmarks AS MATERIALIZED (
 		SELECT series_id, id, run, matter, last_opened_at, cover_page, cover_picture, cover_cut,
@@ -183,7 +193,7 @@ function cardQuery(where: string, order: string, limit = ''): string {
 			ROW_NUMBER() OVER (PARTITION BY series_id, run, matter = '' ORDER BY position, id) AS rn_ch,
 			-- The entry opened last (NULLs sort last in DESC).
 			ROW_NUMBER() OVER (PARTITION BY series_id ORDER BY last_opened_at DESC, position, id) AS rn_now
-		FROM vruns WHERE any_titled
+		FROM vruns
 	), vsum AS MATERIALIZED (
 		SELECT series_id, MAX(run) AS volume_count,
 			${[1, 2, 3, 4]
