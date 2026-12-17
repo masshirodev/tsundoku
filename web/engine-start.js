@@ -35,6 +35,7 @@ export const ENGINE_JAR = '/engine/engine-browser.jar';
  *   origin: string,
  *   onNews?: (news: EngineNews) => void,
  *   timing?: { on: boolean, record(t: { kind: string, [k: string]: unknown }): void },
+ *   jarKept?: () => Promise<boolean>,
  *   now?: () => number,
  *   channel?: () => { port1: MessagePort, port2: MessagePort }
  * }} deps
@@ -47,12 +48,22 @@ export function engineStarter({
 	origin,
 	onNews = () => {},
 	timing = { on: false, record() {} },
+	jarKept = keptJar,
 	now = () => performance.now(),
 	channel = () => new MessageChannel()
 }) {
 	/** @type {WorkerLike | null} */
 	let worker = null;
 	let trying = false;
+	/**
+	 * Whether the engine this tab starts is a cold one (the timing log's
+	 * `start` record): no jar kept yet when the tab first looked, before
+	 * `hasJar` asks for it, since the service worker keeps the whole jar the
+	 * moment any range of it is asked for. Read once: every later start in this
+	 * tab finds the jar its first one asked for. Null until read.
+	 * @type {boolean | null}
+	 */
+	let cold = null;
 
 	/** @param {EngineNews} news @param {MessagePort} [port] */
 	const tell = (news, port) => {
@@ -65,6 +76,8 @@ export function engineStarter({
 		if (worker || trying) return;
 		trying = true;
 		try {
+			// Only for the log: off, nothing is looked up.
+			if (timing.on && cold === null) cold = !(await jarKept());
 			if (!(await hasJar())) return tell({ state: 'off', why: 'no engine in this build' });
 			const connection = await connect();
 			if (connection.state !== 'ready' || !('fetcher' in connection))
@@ -96,7 +109,17 @@ export function engineStarter({
 					});
 				} else if (data?.type === 'engine-timing') timing.record(data.timing);
 			};
-			w.postMessage({ type: 'engine-start', jar: ENGINE_JAR, origin, timing: timing.on }, [port2]);
+			w.postMessage(
+				{
+					type: 'engine-start',
+					jar: ENGINE_JAR,
+					origin,
+					timing: timing.on,
+					...(timing.on ? { cold: cold === true } : {})
+				},
+				[port2]
+			);
+			cold = false;
 		} finally {
 			trying = false;
 		}
@@ -108,6 +131,21 @@ export function engineStarter({
 			return worker !== null;
 		}
 	};
+}
+
+/**
+ * Whether the service worker keeps the engine's jar already (`engineFile`,
+ * src/service-worker.ts). The tab cannot name the serving build's own cache,
+ * so a jar kept by any build counts: a new build's first start, its old
+ * build's jar not yet cleared, reads as warm.
+ */
+async function keptJar() {
+	try {
+		if (typeof caches === 'undefined') return false;
+		return (await caches.match(new URL(ENGINE_JAR, location.href).href)) !== undefined;
+	} catch {
+		return false;
+	}
 }
 
 /**

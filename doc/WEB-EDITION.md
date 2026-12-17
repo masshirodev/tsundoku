@@ -1242,7 +1242,11 @@ the leading tab (web/engine-start.js) → the fetcher extension → the site
   downloaded behind them all ([`DOWNLOADS.md`](DOWNLOADS.md), "In a tab"), and answers a call that throws with `ERR`,
   never stalling the rest. The cost is that the
   engine works one request at a time; doing several at once needs the engine
-  to run them on Java threads of its own (c1139).
+  to run them on Java threads of its own (c1139). tsundoku-engine has that
+  half now (`BrowserEngine.submit`, which queues a call on a pool of the
+  engine's own threads and answers it through a native `deliver`; its
+  `doc/FORK.md`, "The browser target"), and this queue still sends one call
+  into Java at a time: the client's half is still to do.
 - **No second client.** The server code's engine client
   (`src/lib/server/engine/client.ts`) talks to `ENGINE_URL` as it always does.
   In the web edition that names an origin that exists nowhere, and the server
@@ -1384,11 +1388,51 @@ log, `web/timing.js`, is off unless the browser's `localStorage` has
 `tsundoku-timing` set to `"1"`; it then keeps, in the leading tab, as
 `window.__tsundokuTimings`:
 
-| kind      | what                                                                                             | from                  |
-| --------- | ------------------------------------------------------------------------------------------------ | --------------------- |
-| `request` | an app request, service worker to server and back; `waited`, a picture held in the server worker | `web/boot.js`         |
-| `call`    | a call into the engine: time queued, time in Java                                                | `web/engine-queue.js` |
-| `site`    | one of the engine's fetches through the fetcher                                                  | `web/engine-start.js` |
+| kind      | what                                                                                                                                               | from                                           |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `request` | an app request, service worker to server and back; `waited`, a picture held in the server worker                                                   | `web/boot.js`                                  |
+| `call`    | a call into the engine: `waited` (queued), `ran`, and where `ran` went: `java`, `fetching` and `fetches`, `scripting` and `scripts`, `jar` (below) | `web/engine-queue.js`, `web/engine-profile.js` |
+| `start`   | the engine's start: `runtime`, `library`, `started` (ms since its worker began), `state`, `jar`, the reads during it, and `cold`                   | `web/engine-worker.js`                         |
+| `site`    | one of the engine's fetches through the fetcher                                                                                                    | `web/engine-start.js`                          |
+
+**Where a call's `ran` goes** (`web/engine-profile.js`, kept in the engine's
+worker). Java waits in one of two natives whenever it leaves CheerpJ:
+`fetchNative`, a request through the tab and the fetcher, and
+`evaluateNative`, an extension's script in the sandbox. The worker sees each
+begin and end, so a call's record says:
+
+- `fetching`: ms with at least one fetch outstanding, and `fetches`, how many
+  the call began. Fetches at once are one wait (the union of their times, not
+  the sum), since an extension can fetch on several Java threads at once.
+- `scripting`: ms with a script outstanding and no fetch, and `scripts`. A
+  script run while a fetch waits counts as the fetch's, so the three parts add
+  up to `ran`.
+- `java`: `ran − fetching − scripting`, never below 0. That is everything
+  else, all together: the extension's own code, Jsoup, regular expressions,
+  JSON (kotlinx.serialization, Gson), OkHttp's plumbing above the transport,
+  and class loading's CPU. JavaScript cannot divide it further: from
+  the worker, a call into Java is one wait between the call and its answer,
+  broken only by the natives. A sampling profile of the engine's worker can,
+  or timers on the Java side (below).
+- `jar`: `{ reads, bytes, ms }`, the jar's range reads the call began, from the
+  worker's Resource Timing: class loading's input, which is inside `java`. A
+  call whose classes are all loaded reads nothing.
+
+A native carries no call's id, so the split rests on one call into Java at a
+time, which is what the queue does. A call that overlapped another (once the
+queue sends several, above) is recorded with `concurrent: true` and no split,
+rather than with a number that is wrong. The `start` record's `cold` is true
+when the tab, before it first asked for the jar, found none kept by the
+service worker, so this is the first engine started in this browser, or since
+its kept jars were cleared. It is decided in the tab (`web/engine-start.js`),
+before its own check that the build has a jar, since that check asks for a
+range and the service worker keeps the whole jar the moment it is asked for;
+a later start in the same tab is warm. The tab cannot name the serving build's
+cache, so a jar kept by any build counts: a new build's first start reads as
+warm while the old build's jar is still kept. Converted extensions, kept under
+`/files/engine`, are not part of the test either. Whether the browser's cache held CheerpJ's runtime is not known: the
+CDN's answers carry no sizes to a page. The log is off by default, and off,
+the worker wraps nothing, observes nothing and posts nothing.
 
 Paths only, never a query (a search or a token can be private), and nothing
 leaves the browser. To take one by hand, in the console:
@@ -1412,6 +1456,120 @@ Central; the whole write-up is on c1134):
   the tab every commit is a write to OPFS (about 30 ms each). One transaction
   made it 0.17 s, and READ to the first page 7.8 s. Other loops that write
   outside a transaction cost the same way; see c1134.
+
+**Where a call's time goes (c1387): not measured yet.** The split above is
+built, and the numbers are still to take: the box it was built on has no
+engine jar, so nothing in it ran Java in CheerpJ. Two steps fill it, each in
+Chromium and Firefox, cold and warm:
+
+1. **The walk**, `web/tests/engine-profile.e2e.ts`, with the jar
+   (`TSUNDOKU_ENGINE_JAR`, "Testing"): a source's POPULAR, a series and its
+   chapter list, a chapter's pages and its first page, against the made-up
+   site, twice. Cold: after the extension is installed, the service worker's
+   kept jar is deleted, so the walk's engine is the build's first start in
+   that browser, fetching and keeping the jar again, while the converted
+   extension (`/files/engine`) and CheerpJ's runtime in the browser's HTTP
+   cache stay warm. Warm: the next visit, everything kept. So the two compare
+   a reader's first visit after installing an extension with every visit
+   after it; a browser's very first start is not in the walk (it is the run's first
+   document, before the install, whose log the walk does not read), nor is an
+   extension's conversion. It
+   attaches every record and a table
+   per browser and visit (one row a call: the step, `waited`, `ran`, `java`,
+   `fetching` and `fetches`, `scripting` and `scripts`, the jar's reads, bytes
+   and ms; and the start's steps and reads), and **time to first page**, from
+   the press on ▶ READ to the first page's image decoded: the number a change
+   to the engine's speed is measured by, before and after.
+2. **By hand, on Weeb Central**, with the console snippet above: the same
+   path on a real source, which the made-up site's small pages cannot stand
+   for. Name the source, never a series' title, id or page: this repository is
+   public.
+
+The table goes here, beside the 2026-11-26 numbers: per browser, cold and
+warm, per step, the median `java`, `fetching`, `scripting` and jar reads, and
+the start's `runtime`, `library` and `started`.
+
+**What `java` is made of** needs a sampling profile of the engine's worker, by
+hand, in each browser: Chromium's DevTools (Performance, with the worker's
+thread) or the Firefox Profiler, recording one chapter's page list warm. It
+must answer, in this order:
+
+- Do CheerpJ's compiled functions carry Java's class and method names in the
+  profile? Nothing written says so; it is to be seen. If they do not, the
+  library split needs timers on the Java side, which are tsundoku-engine's.
+- Of `java`, what share is under `org.jsoup`, `java.util.regex`,
+  `kotlinx.serialization` or Gson, `okhttp3` and `okio`, the extension's own
+  package, and CheerpJ itself (its class loader, compiling a method on first
+  use)?
+- Does the share change between cold and warm, that is, how much of a cold
+  call is loading and compiling classes rather than running them?
+
+**Handing the hot library calls to the browser** (the card's second step) is
+tsundoku-engine's work, and waits on that profile naming a library. CheerpJ's
+`natives` option implements Java methods declared `native` ("In Java, native
+methods are marked by the `native` keyword in their declaration", and the
+function is named `Java_<fully-qualified-class-name>_<method-name>`:
+cheerpj.com/docs/guides/implementing-native-methods, read 2026-12-17); nothing
+there says it can replace a method that is not. So each replacement is:
+
+- **A Java class that declares the native and routes the library's entry point
+  to it**: for Jsoup, a `Jsoup.parse` (or `Parser`) whose body calls a
+  `static native String parseNative(String html, String baseUri)` that the
+  engine's worker answers with the browser's `DOMParser`, the tree crossing
+  back as text Jsoup can build its `Document` from; for regular expressions,
+  `java.util.regex.Pattern` and `Matcher` methods that call a native on the
+  browser's `RegExp`, only for patterns that mean the same in both.
+- **In the slim jar in the library's place**, the way the browser target's
+  `ConnectInterceptor` and `QuickJs` replace OkHttp's and AndroidCompat's: its
+  inputs are read with that module's classes first, and the first copy of a
+  name wins (tsundoku-engine's `doc/FORK.md`, "The slim jar").
+- **A parity spec against the JVM**: the same pages from the test repository's
+  extensions parsed by the desktop engine and by the replacement, the answers
+  compared whole, before any extension sees it.
+- **For regular expressions, the semantic gaps first.** What Java's `Pattern`
+  has that `RegExp` does not, or means otherwise (docs.oracle.com, Java 21's
+  `Pattern`, and MDN's regular expression cheatsheet, both read 2026-12-17):
+  possessive quantifiers (`X*+`) and atomic groups (`(?>X)`); `\G`, the end of
+  the previous match; `\Q…\E` quoting; class union (`[a-d[m-p]]`) and
+  intersection (`[a-z&&[def]]`); `\p{Alpha}` and the other POSIX classes, which
+  are US-ASCII only, and `\p{javaLowerCase}`; embedded flags such as `(?i)`
+  anywhere in a pattern, taking effect where they stand (`RegExp` has only
+  `(?ims:…)` around a group); `$`, which in Java also matches before a final
+  line terminator; `.`, whose line terminators in Java include `\u0085`; and
+  `\R`, `\X`, `\h`, `\v`, `\N{name}`, `\x{h…h}`. Still to read from the
+  `Matcher` and `String` documentation before any pattern goes over:
+  lookbehind's limits on each side, `Matcher.region`, `lookingAt` and
+  `hitEnd`, and the replacement string's syntax (`$1`, `${name}`). A pattern
+  that uses any of these stays in Java.
+
+The Java half would be written down in tsundoku-engine's `doc/FORK.md`, "The
+browser target", beside the two natives it already has.
+
+**Keeping what survives a visit** (the card's third step) waits on the
+profile too. Each lever, and what the numbers must show for it to be worth it:
+
+- **The jar** is already kept whole by the service worker, which cuts each
+  range from it ("Its jar", above). If a warm start's `jar.ms` is still large,
+  the cost is CheerpJ reading and opening the jar, not the network, and the
+  lever is a smaller jar (tsundoku-engine's slim jar), not another cache.
+- **Converted extensions** are already kept under `/files/engine`. A cold first
+  call to an extension carries its conversion; skipping it is tsundoku-engine's
+  prebuilt extension jars (its `doc/FORK.md`, "Not done yet").
+- **CheerpJ's runtime** comes from its CDN, as the Community licence requires
+  ("Serving the CheerpJ runtime from anywhere other than the CheerpJ CDN counts
+  as self-hosting", cheerpj.com/docs/licensing, read 2026-12-17). Worth asking
+  about only if a warm start's `runtime` step is mostly fetching it; keeping it
+  in the app's own cache could count as self-hosting, which is the owner's
+  decision, not code. `cheerpjInit`'s `preloadResources` (a list of the
+  runtime's files, taken with `cjGetRuntimeResources()`, fetched early from
+  the CDN and kept by the browser's cache) stays within the licence, and is
+  worth trying if the `runtime` step waits on many small fetches.
+- **The engine's warm state** (classes loaded and compiled, `initApplication`
+  done): CheerpJ 5.0's documentation offers no way to keep it. The 25 options
+  `cheerpjInit` documents (read 2026-12-17) have none that snapshots the JVM or
+  its compiled code; the only thing kept across visits is the runtime's files,
+  in the browser's cache. So the `library` and `started` steps are paid on
+  every visit, whatever the profile says, until CheerpJ offers one.
 
 **Commits, then (c1148).** What a write costs in the tab is the number of
 commits, so a loop writes in one transaction. Found with a probe over the
@@ -2024,7 +2182,7 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   its two ways and the sidebar in one language, the tab's and its server's,
   whatever the browser's `Accept-Language` says, and in English under the
   cookie a choice of English leaves ([`I18N.md`](I18N.md), "Tests"); the
-  rest of the suite runs in `en-US`, pinned in the config. `web/tests/csp.e2e.ts` runs the build under its Content-Security-Policy, from a host of its own (`web/tests/csp-server.ts`): the start, a write and a reload with nothing refused, the three policies on what ran, the script sandbox under the engine worker's policy and refused under the page's, the plugin box under its own on a later visit, an HLS episode playing, and this document quoting the three ("The Content-Security-Policy"). `web/tests/novels.e2e.ts` runs novel plugins, a hostile one among them, with no policy from the host and under these ([`NOVELS.md`](NOVELS.md), "Its tests"). `web/tests/anime.e2e.ts` plays an episode, HLS and MP4, from a source and an engine stood in for ([`ANIME.md`](ANIME.md), "In a tab and on THIS PHONE"). `web/tests/folder.e2e.ts` reads a folder of the reader's own
+  rest of the suite runs in `en-US`, pinned in the config. `web/tests/csp.e2e.ts` runs the build under its Content-Security-Policy, from a host of its own (`web/tests/csp-server.ts`): the start, a write and a reload with nothing refused, the three policies on what ran, the script sandbox under the engine worker's policy and refused under the page's, the plugin box under its own on a later visit, an HLS episode playing, and this document quoting the three ("The Content-Security-Policy"). `web/tests/novels.e2e.ts` runs novel plugins, a hostile one among them, with no policy from the host and under these ([`NOVELS.md`](NOVELS.md), "Its tests"). `web/tests/anime.e2e.ts` plays an episode, HLS and MP4, from a source and an engine stood in for ([`ANIME.md`](ANIME.md), "In a tab and on THIS PHONE"). `web/tests/engine-profile.e2e.ts`, with the engine's jar, walks to a chapter's first page with the timing log on, once with the jar just forgotten by the service worker and once with everything kept, holds the shape of each call's split and the start's record, and attaches the records, a table and time to first page ("Where a call's time goes"). `web/tests/folder.e2e.ts` reads a folder of the reader's own
   ([`WEB-FOLDER.md`](WEB-FOLDER.md), "Testing"), `web/tests/import.e2e.ts`
   imports a Mihon backup ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "In the web
   edition"), `web/tests/duplicates.e2e.ts` finds the same book twice in a picked

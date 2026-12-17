@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { decodeHead, encodeAnswer, encodeHead } from '../../web/engine-frame.js';
 import { ENGINE_ORIGIN, VIDEO_SLICE, enginePort } from '../../web/engine-port.js';
+import { engineProfile } from '../../web/engine-profile.js';
 import {
 	DOWNLOAD_HEADER,
 	DOWNLOAD_PASSES,
@@ -422,5 +423,59 @@ describe('a download’s pages in the engine queue', () => {
 		});
 		// One with no mark is not taken apart at all.
 		expect(unmarked(frame('/image/a'))).toEqual({ head: frame('/image/a'), download: false });
+	});
+});
+
+describe('the engine queue with a profile (web/engine-profile.js)', () => {
+	const JAR = '/engine/engine-browser.jar';
+
+	it('adds the split to each call’s record, keeping `waited` and `ran` as they were', async () => {
+		let clock = 0;
+		const now = () => clock;
+		const profile = engineProfile({ jar: JAR, now });
+		let settle = () => {};
+		const fetchNative = profile.natives.fetch(
+			() => new Promise<string>((r) => (settle = () => r('ok')))
+		);
+		const seen: unknown[] = [];
+		const call = engineQueue(
+			async () => {
+				clock += 10;
+				const fetched = fetchNative();
+				clock += 40;
+				settle();
+				await fetched;
+				clock += 20;
+				return 'answer';
+			},
+			{ onTiming: (t) => seen.push(t), profile, now }
+		);
+		expect(await call('GET\nhttp://engine.tsundoku.invalid/dalvik?q=secret\n', '')).toBe('answer');
+		expect(seen).toEqual([
+			{
+				kind: 'call',
+				path: '/dalvik',
+				waited: 0,
+				ran: 70,
+				fetching: 40,
+				fetches: 1,
+				scripting: 0,
+				scripts: 0,
+				java: 30,
+				jar: { reads: 0, bytes: 0, ms: 0 }
+			}
+		]);
+	});
+
+	it('never tells a profile anything when there is no log', async () => {
+		const told: string[] = [];
+		const call = engineQueue(async () => 'answer', {
+			profile: {
+				begin: () => told.push('begin'),
+				end: () => (told.push('end'), {})
+			}
+		});
+		expect(await call('GET\nhttp://engine.tsundoku.invalid/dalvik\n', '')).toBe('answer');
+		expect(told).toEqual([]);
 	});
 });
