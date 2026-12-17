@@ -527,6 +527,11 @@ test('a TV walks to the EXTENSIONS row with the arrows and opens it', async ({
 		expect(await page.evaluate(() => matchMedia('(pointer: none)').matches)).toBe(true);
 		const link = page.locator('#s-browse .row.extensions a');
 		await expect(link).toBeVisible();
+		// The TV adds no key or token and imports no file, so those cells are not
+		// drawn there and are not stops on the walk.
+		for (const name of ['ADD KEY', 'ADD TOKEN'])
+			await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
+		await expect(page.getByRole('link', { name: /^CHOOSE A FILE/ })).toHaveCount(0);
 		const onLink = () => link.evaluate((a) => a === document.activeElement);
 		// A bounded walk: SETTINGS opened at 07 has a few stops before the row.
 		for (let i = 0; i < 40 && !(await onLink()); i += 1) await page.keyboard.press('ArrowDown');

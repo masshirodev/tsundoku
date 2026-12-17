@@ -3897,7 +3897,11 @@
 	}
 	/* The TV never imports: the row says so, with no button and nothing to focus. */
 	@media (pointer: none) and (min-width: 900px) {
-		.not-tv {
+		/* `.cell` and `.cell-form` come later in this sheet with the same weight, so a
+		   bare `.not-tv` lost to them and the TV could focus ADD KEY or CHOOSE A FILE. */
+		.not-tv,
+		.cell.not-tv,
+		.cell-form.not-tv {
 			display: none;
 		}
 		.tv-only {
