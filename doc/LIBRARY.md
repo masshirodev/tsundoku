@@ -183,6 +183,123 @@ The three reads behind a page are independent of the tiles' number: the
 units, the cards of the parts drawn, and every part of every Work on the
 page (`listTiles`, `cardsOf`, `partsOfWorks` in `src/lib/server/library.ts`).
 
+## Grouped series
+
+Two kinds of series are one thing made of several, and the library draws both
+as a **Work's stack**: a face, at most two sheets behind it at 5px and 10px
+(each held off by a 1px page gap), and a badge in the cell where a Work says
+`WORK · N`. Their foot is the series' own **rating bars**, not a Work's
+segments: a grouped series is one series, with one rating. `CoverTile` takes
+the group as a `volumes` or a `seasons` prop; without either the tile is the
+tile it always was, and a plain card carries no new key at all.
+
+What counts is asked of the registry, never of a kind's name
+(`src/lib/library/kinds.ts`); the pure rule, the stack and the words are
+`src/lib/library/grouped.ts`, held by `tests/grouped-tile-domain.spec.ts`.
+
+- **A series grouped from volumes** ([`BOOKS.md`](BOOKS.md), "Volumes of a
+  novel"): its kind's `grouping` is `volumes`, and it holds two or more
+  volumes **by the series screen's own rule** (`volumesIn`, `isVolumeSeries`,
+  `volumePlace` in `src/lib/library/series.ts`): once some entry names its
+  volume, a volume is a run of entries, not set aside, from one file, in
+  reading order. A one-file novel is a book. A PDF or another file among the
+  volumes is a volume, as the screen counts it. `tests/grouped-tile-db.spec.ts`
+  holds the card and the screen side by side.
+- **A show merged from seasons** ([`WORKS.md`](WORKS.md), "Grouping seasons
+  into one show"): its kind's medium is video, and it holds two or more
+  season rows (`series_season_facts`), counted live -- the app's own "merged"
+  test (`showRowFacts`). A show taken down to one season is a series again,
+  UNGROUP leaves none, and an anime that only lists two seasons from one source
+  has no rows and is no group.
+
+**The stack never draws more than there is**: two volumes or two seasons stand
+one deep, three or more two deep.
+
+- **A grouped novel's face** is the series' own cover, and the two volumes
+  after the first stand behind it (its own cover was made from the first). A
+  series with none **borrows** a volume's: V1 is asked for
+  (`GET /series/volume-cover/<entry>`, with the chosen cover's version in the
+  URL); one that answers with nothing is not asked again, and when the face
+  and both behind it have answered with nothing the borrowing moves on, up to
+  the fourth volume, the last the card carries. A volume whose file is gone,
+  or is not an available EPUB (all the route answers for), is never asked: its
+  spot is stripes.
+- **The borrowing face is found by what loaded, not predicted.** Whether a
+  volume has a cover is only known by asking, so the tile paints V1's stripes,
+  asks the volumes behind it, and promotes the first that answers once every
+  volume before it has answered with nothing: a V3 that answers before V2
+  waits its turn. With none, every slot stays striped and the stripes keep the
+  title; a borrowed cover is art, and the title is not drawn over it. A reload
+  that changes a later spot keeps a face that already loaded. Each answer is
+  read from the image itself, so a late answer from the previous volume, landing
+  on an element that already asks the next, is never taken for the next one's.
+- **A merged show's face** is the show's own cover (or its stripes and title),
+  and **the sheets behind it are stripes**: a merged season keeps no cover of
+  its own (see "Limits").
+
+**The badge** says `VOLUMES · n` or `SEASONS · n`, and in a narrow cell
+`VOL · n` or `SEAS · n`. Both words are in the markup; the tile's **container
+width** picks one (`@container (width < 135px)` in `CoverTile.svelte`), the
+short span is hidden from assistive tech, and the long words stay the tile's
+accessible name at every width. 135 px is measured, not guessed: the long words
+are 87 px wide with one digit and 94 px with two, FAV is 31 px, and a 125 px
+face (a 135 px container) is the narrowest that holds both. The short words
+are 59 px (`VOL · 2`) and 66 px (`VOL · 10`, `SEAS · 2`). Measured by
+`tests/grouped-tile-frame.e2e.ts` on favourited tiles:
+
+| viewport    | face  | container | words | badge against FAV                           |
+| ----------- | ----- | --------- | ----- | ------------------------------------------- |
+| 360         | 89.3  | 99        | short | **meets**: 0.7 px (one digit), 7.7 px (two) |
+| 393         | 100.3 | 110       | short | clear by 10.3 / 3.3 px                      |
+| 412         | 106.7 | 117       | short | clear by 16.7 / 9.7 px                      |
+| 480         | 129.3 | 139       | long  | clear by 11.3 / 4.3 px                      |
+| 600         | 69.2  | 79        | short | **meets**: 20.8 / 27.8 px                   |
+| 800 (board) | 102.5 | 113       | short | clear by 12.5 / 5.5 px                      |
+| 1024        | 82.9  | 93        | short | **meets**: 7.1 / 14.1 px                    |
+| 1280        | 111.3 | 121       | short | clear by 21.3 / 14.3 px                     |
+| 1440        | 129.1 | 139       | long  | clear by 11.1 / 4.1 px                      |
+| TV 960x540  | 112.8 | 123       | short | clear by 19.8 / 12.8 px (FAV 34 px)         |
+
+Where it still meets, see "Limits". A TV WebView too old for container queries
+draws the long words.
+
+- **FAV sits on the face**, at its top-right corner, not the stack's: editable,
+  offline (where it is drawn inside the cover) and in SELECT alike.
+- **SELECT** rings the face only and keeps the stack outside it. Every bulk
+  action applies to the group whole, as to any tile. The tick is drawn over the
+  badge (z-index 3 to its 2), and the unselected box is opaque so the badge
+  does not show through it.
+- **Hidden means hidden.** A hidden group is not listed with reveal off, and
+  the volume-cover route 404s for its volumes; with reveal on the tile wears
+  HIDDEN bottom-left, as a Work does, and `+N` and the languages keep out of
+  that corner. `↓ n` (kept or cached) sits in the face's own corner.
+- **The title is the series'.** A volume's title never becomes the tile's. A
+  Work whose face part is grouped is still a Work: its card and focus line keep
+  the Work's own, never one part's volumes.
+
+**CONTINUE** says `NOVEL · VOL. 2 · CH. 4 OF 9` for a grouped novel: the place
+is `volumePlace`'s, the chapter counted inside its volume. On front or back
+matter there is no chapter, so the line says only `VOL. n`. Offline it keeps
+the row's own contract: `NOVEL · NOT CACHED`, or the volume line with `CACHED`
+after it. The cover stays single (a stack at 40 px is noise). A merged show's
+row is the show's own, unchanged.
+
+**On a TV** the tile has no caption: the badge and the stack carry it. The focus
+line says `NOVEL · 6 VOLUMES · VOL. 1 · CH. 4` for a grouped novel, then the
+remote's HOLD OK · OPTIONS; a merged show's focus line is the one it always had
+(`sheetMeta`: `ANIME · 3 EP · 0 WATCHED`), with no SEASONS in it.
+
+**Finding** a volume's own title finds the series it belongs to, once: the
+search reads `entries.volume` that is not set aside, escaped as its neighbours
+are, and the hit says `VOLUME <title>`.
+
+**One statement per shelf.** The card query (`cardQuery` in
+`src/lib/server/library.ts`) reads the volumes in window passes over the
+picked _volume kinds'_ entries only, and counts the seasons in one grouped
+pass over the picked _video kinds'_ season rows, never the merge's journal.
+A shelf runs the same statements with a group on it as without; a manga shelf's
+entries are never walked for a fact they cannot have.
+
 ## The CONTINUE row
 
 One row per series or Work in progress (`ContinueRow.svelte`). **Every series
@@ -602,6 +719,29 @@ correlated subqueries and with `cardQuery`:
 | CONTINUE  | 222 ms     | 22 ms       |
 | Search    | 272 ms     | 57 ms       |
 | NEW shelf | 379 ms     | 6 ms        |
+
+**The volume pass** ("Grouped series") runs its window sorts only over the
+novels that name a volume. A materialized `vseries` step first keeps the
+picked volume-kind series that have an entry, not set aside, with a volume
+title (the series screen's own rule: no volumes until one is named), and the
+windows read only those series' entries. A novel with no volume titles pays
+one look down its own entries on `entries_series`, unsorted, which stops at
+the first titled entry; it is never sorted. The page drives both steps
+(`CROSS JOIN`), so neither walks every series or every entry in the library.
+Measured in a scratch database: the sample seed plus 150 untitled novels of
+1,500 chapters, each chapter its own file, against the same series as manga
+(which skip the pass), and with one grouped novel of ten volumes among them:
+
+| Query                | Windows over every novel | Titled novels only | Same series as manga |
+| -------------------- | ------------------------ | ------------------ | -------------------- |
+| A page of 60         | 333 ms                   | 97 ms              | 81 ms                |
+| ALL shelf            | 787 ms                   | 133 ms             | 114 ms               |
+| Search               | 721 ms                   | 95 ms              | 75 ms                |
+| CONTINUE             | 174 ms                   | 37 ms              | 32 ms                |
+| ALL, one grouped too | 770 ms                   | 136 ms             | 123 ms               |
+
+`tests/grouped-tile-db.spec.ts` pins that an untitled novel's entries never
+reach the windows.
 
 ## Pages
 
@@ -1253,6 +1393,14 @@ THE CLOUD · 4.2 GB`; [`WEB-CLOUD.md`](WEB-CLOUD.md), "The scan").
 
 ## Limits
 
+- **A merged show's seasons have no cover of their own**, so the sheets behind
+  its face are stripes: the merge deletes the absorbed series, and the only
+  per-season picture is a catalogue URL a tile never loads.
+- **On the narrowest grid cells even the short badge meets FAV**: at 360 px
+  (face 89.3 px) by 0.7 px with one digit and 7.7 px with two, at 600 px
+  (69.2 px) by 20.8 / 27.8 px, at 1024 px (82.9 px) by 7.1 / 14.1 px
+  ("Grouped series"). A third, shorter form or another place for FAV is the
+  owner's to choose; until then those widths are pinned as they are.
 - **TAG in the bulk bar is disabled.** Tags are edited one series at a time, on
   the series screen; there is no bulk tag editor.
 - **No list view.** The grid is the only layout.
