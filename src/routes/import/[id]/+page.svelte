@@ -654,9 +654,13 @@
 							{o.shelves?.length === 1 ? 'shelf' : 'shelves'}, and {n(o.rated ?? 0)} rated from a category
 						</div>
 						<div class="b">
-							{(o.shelves ?? []).join(' · ').toUpperCase()}{o.leftOut?.length
-								? ` · ${o.leftOut.join(', ').toUpperCase()} LEFT OUT`
-								: ''}
+							<!-- Parts joined, so no shelf left after the filter leaves no leading separator. -->
+							{[
+								...(o.shelves ?? []),
+								...(o.leftOut?.length ? [`${o.leftOut.join(', ')} LEFT OUT`] : [])
+							]
+								.join(' · ')
+								.toUpperCase()}
 						</div>
 					</div>
 				</div>

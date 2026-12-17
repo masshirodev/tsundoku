@@ -395,8 +395,20 @@ since the import is no longer named, and with reveal off one only a hidden
 series needs is not named at all (its name is that series' trail). The page
 is not sent it either: the log's entry and the result page's row carry the
 outcome filtered (`visibleRow`, `import/log.ts`), never the stored row. The
-shelf names the file made are drawn as they are, reveal or not: whether a
-shelf only hidden series are on counts as hidden is the owner's call. A refused file is listed (NOT READ). A preview nobody
+shelf names the file made go through `visibleRow` too (`visibleShelves`):
+with reveal on they are drawn as stored; with reveal off a name stays only
+while a series this import created, that the viewer may see, is on a shelf of
+that name now, matched as the import found the shelf (`ensureShelf`'s
+`name = ?`, so without regard to case). A shelf only hidden series are on is
+not named, and neither, as with the sources, is one the visible series were
+taken off since, or one renamed or deleted: it reads the present and fails
+toward hiding. Only created series count, since only they put a name in the
+outcome: a series it merged with, put on a shelf of that name by hand, does
+not name it. The counts follow the names (the result page's `1 SHELF` and its
+row), and nothing hidden is counted for them in the section; `RATED` still
+counts every series rated by a category, a bare number. When no shelf is left
+and categories were left out, the line reads `<CATEGORIES> LEFT OUT` alone.
+A refused file is listed (NOT READ). A preview nobody
 imported is not an import and is not listed. `?open=backup:<id>` (or
 `scan:<id>`) opens that entry on arrival: GET STARTED's 03, done by an
 import, links its entry so. `?job=<scan job id>` opens the entry of that job,

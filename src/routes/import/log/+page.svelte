@@ -338,10 +338,15 @@
 										<div class="kv">
 											<div class="k">SHELVES</div>
 											<div>
-												{(e.outcome.shelves ?? []).join(' · ').toUpperCase()}{e.outcome.leftOut
-													?.length
-													? ` · ${e.outcome.leftOut.join(', ').toUpperCase()} LEFT OUT`
-													: ''}
+												<!-- Parts joined, so no shelf left after the filter leaves no leading separator. -->
+												{[
+													...(e.outcome.shelves ?? []),
+													...(e.outcome.leftOut?.length
+														? [`${e.outcome.leftOut.join(', ')} LEFT OUT`]
+														: [])
+												]
+													.join(' · ')
+													.toUpperCase()}
 											</div>
 										</div>
 									{/if}

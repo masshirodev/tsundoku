@@ -134,7 +134,10 @@ hidden series and a hidden root's (Hentoid) included, because a friend can't
 be expected to know to turn hidden mode on first. The screen that says what it
 brought keeps the rule even so: with reveal off, what belongs to hidden series
 is a **count in a section closed by default** (`3 HIDDEN ITEMS`), never a
-title or a Work's name, and those appear only with reveal on.
+title or a Work's name, and those appear only with reveal on. Nor, with
+reveal off, does it name a source or a shelf that only hidden series need or
+are on: the log's entry and the result page are sent the outcome with those
+names left out, not only drawn without them.
 [`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "The log", has the rule and where it is enforced.
 
 ## What leaves the box for AniList
