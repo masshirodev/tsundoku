@@ -1029,8 +1029,8 @@
 		/>
 	</div>
 
-	<!-- ↓ from CONTINUE on a TV lands on the block's chosen half, not the first:
-	     OK there clicks the half it is on, and on the first that would rate 1. -->
+	<!-- ↓ from CONTINUE on a TV lands on the block's chosen half, not the first,
+	     so the mark starts at the value (OK there rates nothing; ← → do). -->
 	<!-- eslint-disable svelte/no-navigation-without-resolve -- readHref() resolves -->
 	<a
 		class="cta"
