@@ -45,8 +45,10 @@
 	const rating = $derived(workRating(parts, data.total));
 	const fav = $derived(workFavourite(parts, data.total));
 	// A read that sees only some parts (reveal off, a hidden part): its numbers
-	// are the visible parts', so FAV draws no `N OF M` (a `1 OF 1` reads as the
-	// whole Work). The label says RATING while the visible parts agree, and
+	// are the visible parts', so FAV draws no `N OF M` and the panel's place no
+	// `PART n OF m` (a `1 OF 1` reads as the whole Work). The place's `n` stays
+	// the visible one: a `PART 2` with one part drawn would say a part is
+	// hidden. The label says RATING while the visible parts agree, and
 	// PARTS DIFFER when they do not: two visible parts that differ make the
 	// Work's parts differ whatever the hidden one holds, so saying so reveals
 	// nothing. The `.mix` line says why neither is settable (doc/WORKS.md).
@@ -296,8 +298,9 @@
 							CHAPTERS · {counts.allRead ? 'ALL READ' : `${count(counts.read)} READ`}
 						</div>
 						<div class="count">
-							{currentAt >= 0 ? `PART ${currentAt + 1} OF ${parts.length}` : 'THE RUN IS READ'},
-							MADE
+							{currentAt >= 0
+								? `PART ${currentAt + 1}${partial ? '' : ` OF ${parts.length}`}`
+								: 'THE RUN IS READ'}, MADE
 							{month(work.createdAt)}
 						</div>
 					</div>

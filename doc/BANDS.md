@@ -143,6 +143,24 @@ band on screen").
 
 ### Banners
 
+**A progress band's door is its end cell.** `Banner.svelte`'s `progress` kind
+is a column (title and detail, the 4px bar, the meta line) at 16px/10px, and
+with `cell` and `cellHref` a link after it: accent, as the action kind's cells
+are, its own hairline against the column, the band's whole height (about 90px
+on the four devices, 97 on a TV, so well over `--hit-min`), out to the band's
+edge, and `data-focus-mark="in"`. It holds the door's words only; the count
+beside it stays prose on the meta line (`metaRight`), so the cell fits a 360px
+phone beside the title. Three bands carry one: the library's import bands,
+`LOG →` (a backup importing, and a library file opening), to the job's own
+entry in IMPORT LOG; the downloads page's three progress bands, `NEW →`, to
+the last hour's arrivals on the NEW shelf, with `N DOWNLOADED IN THE LAST HOUR`
+(`N IN 1 H` on a phone, `N IN THE LAST HOUR` on the episode lane) left as
+prose; and THIS PHONE's keeping band, `ON THIS PHONE →` (`ON THIS TABLET →`),
+to its settings. A scan's band with no door keeps its right side
+(`<SOURCE> · 1 OF 3`) as prose and draws no cell. The band keeps
+`role="status"`; `tests/closed-blocks.e2e.ts` measures the cell on the four
+devices and a TV, and `tests/start-flow.e2e.ts` follows `LOG →`.
+
 `Banner.svelte`'s `action` kind takes the same optional ✕ cell as `Band`
 (`ondismiss`): after the action cell, its own hairline, 48px, plain rather
 than accent, `data-focus-mark="in"`, named `m.band_dismiss()` unless the caller

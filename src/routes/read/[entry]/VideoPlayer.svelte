@@ -308,6 +308,13 @@
 
 	const server = $derived(streams?.servers.find((s) => s.n === serverN) ?? null);
 	const quality = $derived(server?.qualities[qualityIndex] ?? null);
+	/**
+	 * Where PLAYBACK's QUALITY row puts the focus when it opens: the quality in
+	 * use, so OK or Enter keeps it; the first when none is (a refused height
+	 * sets `qualityIndex` to -1, and CHOOSE opens this sheet), never the
+	 * sheet's ✕.
+	 */
+	const qualityStart = $derived(quality ? qualityIndex : 0);
 	const order = $derived(streams?.servers.map((s) => s.n) ?? []);
 	/** NO SERVER's reasons, counted over the servers that failed; empty when no host said. */
 	const whyNone = $derived(hostReasons(order.map((n) => (failed.has(n) ? hostSaid[n] : null))));
@@ -3702,7 +3709,7 @@
 									<button
 										type="button"
 										class:on={i === qualityIndex}
-										data-focus-start={i === 0 ? '' : undefined}
+										data-focus-start={i === qualityStart ? '' : undefined}
 										onclick={() => setQuality(i)}>{qualityName(q)}</button
 									>
 								{/each}

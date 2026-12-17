@@ -666,6 +666,55 @@ test.describe('on a desktop', () => {
 		await expect(page.locator('.cells .grow')).toContainText('720P');
 	});
 
+	test('PLAYBACK opened by a key lands on the quality in use, so Enter there keeps it', async ({
+		page
+	}) => {
+		await answerServers(page, [{ heights: [1080, 720] }]);
+		await openPlaying(page);
+		const cell = page.locator('.cells .grow');
+		await expect(cell).toContainText('1080P', { timeout: 20_000 });
+		// 720P, chosen in the sheet by the pointer: this episode's alone.
+		const sheet = await openSheet(page);
+		const qualities = sheet.locator('.srow2').first().locator('.seg button');
+		await qualities.filter({ hasText: /^720P$/ }).click();
+		await expect(cell).toContainText('720P', { timeout: 20_000 });
+		await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+		await expect(sheet).toHaveCount(0);
+		// Enter on the playback cell: focus in the sheet, on 720P, not on its first quality.
+		await cell.focus();
+		await page.keyboard.press('Enter');
+		await expect(sheet).toBeVisible();
+		const on = qualities.filter({ hasText: /^720P$/ });
+		await expect(on).toHaveClass(/\bon\b/);
+		await expect(on).toBeFocused();
+		await expect(qualities.first()).toHaveText('1080P');
+		// So Enter there leaves it as it is.
+		await page.keyboard.press('Enter');
+		await expect(on).toHaveClass(/\bon\b/);
+		await expect(cell).toContainText('720P');
+	});
+
+	test('CHOOSE by a key, with no quality in use, lands on the first quality, not the sheet’s ✕', async ({
+		page
+	}) => {
+		test.setTimeout(120_000);
+		await answerServers(page, [{ heights: [1080], broken: true }], [{ heights: [720] }]);
+		await settingsNeverLower(page, true);
+		await openPlayer(page);
+		const panel = page.locator('.inter');
+		await expect(panel).toContainText('NOTHING KEEPS THE QUALITY', { timeout: 30_000 });
+		const choose = panel.getByRole('button', { name: 'CHOOSE' });
+		await choose.focus();
+		await page.keyboard.press('Enter');
+		const sheet = page.getByRole('dialog', { name: 'Playback settings' });
+		await expect(sheet).toBeVisible();
+		const qualities = sheet.locator('.srow2').first().locator('.seg button');
+		// The refusal left none in use.
+		await expect(sheet.locator('.seg button.on', { hasText: /^\d+P$/ })).toHaveCount(0);
+		await expect(qualities.first()).toBeFocused();
+		await expect(sheet.getByRole('button', { name: 'Close', exact: true })).not.toBeFocused();
+	});
+
 	test("a quality chosen from CHOOSE is this episode's: kept through a fatal error, and the next episode starts on the device's", async ({
 		page
 	}) => {
