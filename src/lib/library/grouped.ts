@@ -92,6 +92,16 @@ export function volumeStack(volumes: GroupedVolumes, hasCover: boolean, at = 0):
 	return { face: spots[i] ?? null, behind: spots.slice(i + 1, i + 3) };
 }
 
+/**
+ * The badge's words, long and short: `VOLUMES · 5` and `VOL · 5`. Both are
+ * drawn and the tile's container width shows one (doc/LIBRARY.md, "Grouped
+ * series"), so a narrow face keeps the count clear of FAV; the long words are
+ * the badge's accessible name at every width.
+ */
+export function groupBadge(volumes: GroupedVolumes): { long: string; short: string } {
+	return { long: `VOLUMES · ${volumes.count}`, short: `VOL · ${volumes.count}` };
+}
+
 /** "NOVEL · 6 VOLUMES · VOL. 1 · CH. 4", a TV's focus line for a grouped tile. */
 export function volumeMeta(card: { kind: Kind; volumes?: GroupedVolumes | null }): string {
 	const parts = [kindLabel(card.kind)];

@@ -330,7 +330,12 @@ test('the tile is the stack: the next volumes behind the face, VOLUMES · 3, rat
 		.locator('.grid .tile')
 		.filter({ has: page.locator('.title', { hasText: /^Grouped Volumes$/ }) });
 	await expect(tile).toBeVisible({ timeout: 15_000 });
-	await expect(tile.locator('.bdg.wb')).toHaveText('VOLUMES · 3');
+	// Both words are in the badge; this cell is narrow, so the short one is
+	// drawn, and the long one stays the tile's accessible name.
+	await expect(tile.locator('.bdg.wb .long')).toHaveText('VOLUMES · 3');
+	await expect(tile.locator('.bdg.wb .short')).toHaveText('VOL · 3');
+	await expect(tile.locator('.bdg.wb .short')).toBeVisible();
+	await expect(tile.locator('.open')).toHaveAccessibleName(/VOLUMES · 3\b/);
 	// The series' title, not any volume's.
 	await expect(tile.locator('.title')).toHaveText('Grouped Volumes');
 	// No Work: no PART foot and no frames class.
@@ -734,7 +739,12 @@ test('a coverless group of six asks its four spots once and settles', async ({ p
 	await expect(tile).toBeVisible({ timeout: 15_000 });
 	// The card carries four spots, so a group of six is asked for four: the
 	// walk's last place is the fourth, not the group's count.
-	await expect(tile.locator('.bdg.wb')).toHaveText('VOLUMES · 6');
+	// Both words are in the badge; this cell is narrow, so the short one is
+	// drawn, and the long one stays the tile's accessible name.
+	await expect(tile.locator('.bdg.wb .long')).toHaveText('VOLUMES · 6');
+	await expect(tile.locator('.bdg.wb .short')).toHaveText('VOL · 6');
+	await expect(tile.locator('.bdg.wb .short')).toBeVisible();
+	await expect(tile.locator('.open')).toHaveAccessibleName(/VOLUMES · 6\b/);
 	await expect(tile.locator('.stk > .face .borrowed')).toHaveCount(0);
 	await expect
 		.poll(() => [...new Set(mine())].sort((a, b) => a - b))

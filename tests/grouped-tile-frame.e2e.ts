@@ -666,3 +666,115 @@ test.describe('at a phone’s width', () => {
 		);
 	});
 });
+
+/**
+ * FAV and the badge share a grouped tile's face: FAV in the top-right corner,
+ * the count in the top-left. Under a container width the badge says the short
+ * word (`VOL · n`), so FAV never covers the count. Asserted by the boxes the
+ * browser laid out, with the tile really favourited, for one and two digits.
+ */
+type Box = { x: number; y: number; width: number; height: number };
+const meets = (a: Box, b: Box) =>
+	a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+/**
+ * The badge's shown words, the box it paints (its padding included) and the
+ * box of the shown words' glyphs: the long words stay in the accessible tree
+ * when the short ones are drawn, clipped to a pixel, so what is shown is the
+ * span that has a box.
+ */
+async function shownBadge(tile: Locator) {
+	return tile.locator('.bdg.wb').evaluate((node) => {
+		const spans = [...node.querySelectorAll<HTMLElement>(':scope > .long, :scope > .short')];
+		const shown = spans.filter((s) => s.getBoundingClientRect().width > 1.5);
+		const el = shown.length === 1 ? shown[0] : (node as HTMLElement);
+		const box = (r: DOMRect) => ({ x: r.x, y: r.y, width: r.width, height: r.height });
+		return {
+			text: el.innerText,
+			// Svelte adds its scope class beside the one this reads.
+			form: shown.length !== 1 ? 'none' : shown[0].classList.contains('short') ? 'short' : 'long',
+			box: box(node.getBoundingClientRect()),
+			glyphs: box(el.getBoundingClientRect()),
+			container: (node.closest('.tile') as HTMLElement).clientWidth - 20
+		};
+	});
+}
+
+const FAVOURITED = [
+	['Pair Volumes', 2],
+	['Frame Volumes', 3],
+	['Ten Volumes', 10]
+] as const;
+
+/**
+ * The tile width under which the badge says the short word: the container's
+ * 135 px, where the full two-digit `VOLUMES · 10` (94 px) and FAV (31 px)
+ * fill a 125 px face. CoverTile.svelte's `@container` rule says the same.
+ */
+const SHORT_BELOW = 135;
+
+/**
+ * Where even the short word meets FAV, as measured: at 360 px the face is
+ * 89.3 px, and the short one-digit badge (59 px) overlaps FAV's 31 px by
+ * 0.7 px of padding, the two-digit one (66 px) by 7.7 px over the count's
+ * last glyph; at 600 px (69.2 px) by 20.8 and 27.8 px; at 1024 px (82.9 px)
+ * by 7.1 and 14.1 px. Neither a third word nor moving FAV is this file's to
+ * choose (doc/LIBRARY.md, "Limits"), so these widths are pinned as they are.
+ */
+const MEETS_AT = new Set([360, 600, 1024]);
+
+for (const width of [360, 393, 412, 800, 480, 600, 1024, 1280, 1440]) {
+	test.describe(`at ${width} px`, () => {
+		test.use({ viewport: { width, height: width === 800 ? 1280 : 900 } });
+
+		test('FAV never covers the count on a favourited grouped tile, in any mode', async ({
+			page,
+			context
+		}) => {
+			const check = async (mode: string, fav: (tile: Locator) => Locator) => {
+				for (const [title, count] of FAVOURITED) {
+					const tile = groupedTile(page, title);
+					await tile.scrollIntoViewIfNeeded();
+					const favBox = (await fav(tile).boundingBox())!;
+					const shown = await shownBadge(tile);
+					const face = (await tile.locator('.stk > .face .cover').boundingBox())!;
+					console.log(
+						`${width} ${mode}: ${title} face ${face.width.toFixed(1)} container ${shown.container} ` +
+							`badge "${shown.text}" ${shown.box.width.toFixed(1)} FAV ${favBox.width.toFixed(1)} ` +
+							`room ${(face.width - favBox.width).toFixed(1)} ` +
+							`overlap ${(shown.box.x + shown.box.width - favBox.x).toFixed(1)}`
+					);
+					const short = shown.container < SHORT_BELOW;
+					expect(shown.form, `${width} ${mode}, ${title}: the form for the width`).toBe(
+						short ? 'short' : 'long'
+					);
+					expect(shown.text).toBe(short ? `VOL · ${count}` : `VOLUMES · ${count}`);
+					// The long words are the name a screen reader says, whatever is drawn.
+					await expect(tile.locator('.open')).toHaveAccessibleName(
+						new RegExp(`VOLUMES · ${count}\\b`)
+					);
+					await expect(tile.locator('.open')).not.toHaveAccessibleName(/VOL · /);
+					expect(
+						meets(shown.box, favBox),
+						`${width} ${mode}, ${title}: FAV and the badge ${MEETS_AT.has(width) ? 'still meet' : 'do not meet'}`
+					).toBe(MEETS_AT.has(width));
+				}
+			};
+			await page.goto(`${base}/`);
+			await check('editable', (tile) => tile.locator('.fav .badge'));
+			// Offline, FAV is no control: the badge is drawn inside the cover.
+			await context.setOffline(true);
+			try {
+				await expect(groupedTile(page, 'Frame Volumes').locator('.fav')).toHaveCount(0);
+				await check('offline', (tile) => tile.locator('.stk > .face .badge.accent.top-right'));
+			} finally {
+				await context.setOffline(false);
+			}
+			await expect(groupedTile(page, 'Frame Volumes').locator('.fav')).toHaveCount(1);
+			// SELECT draws it inside the cover too.
+			await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+			await expect(groupedTile(page, 'Frame Volumes').locator('.check')).toBeVisible();
+			await check('select', (tile) => tile.locator('.stk > .face .badge.accent.top-right'));
+		});
+	});
+}

@@ -148,6 +148,26 @@ test.beforeAll(async () => {
 			'OEBPS/ch1.xhtml',
 			`Borrowed on the TV ${n}`
 		);
+	// Favourited groups of two and ten volumes: FAV and the badge share the
+	// face, the two-digit count is the widest badge.
+	const favGroup = db.prepare(
+		`INSERT INTO series (root_id, title, kind, rating, favourite, hidden, public, hue,
+			added_at, indexed_at, source, path, direction, description)
+		 VALUES (1, ?, 'novel', 7, 1, 0, 1, 90, ?, ?, 'epub', 'sample:tv-fav', NULL, '')`
+	);
+	const favEntry = db.prepare(
+		`INSERT INTO entries (series_id, position, label, added_at, read_at, last_opened_at,
+			page_count, file, bytes, locator, volume, shadowed, matter, available)
+		 VALUES (?, ?, ?, ?, NULL, NULL, 0, ?, 0, 'OEBPS/ch1.xhtml', ?, 0, '', 0)`
+	);
+	for (const [title, count] of [
+		['Two on the TV', 2],
+		['Ten on the TV', 10]
+	] as const) {
+		const id = Number(favGroup.run(title, now - 10, now - 10).lastInsertRowid);
+		for (let n = 1; n <= count; n++)
+			favEntry.run(id, n, `Vol. ${n}`, now - 10, `${title}-${n}.epub`, `${title} ${n}`);
+	}
 	db.close();
 
 	const started = await serve(
@@ -180,7 +200,12 @@ test('the tile draws the stack, and the focus line names the group and the volum
 	await expect(tile).toBeVisible();
 	// No caption: at 960x540 the title leaves the cell.
 	await expect(tile.locator('.title')).toBeHidden();
-	await expect(tile.locator('.bdg.wb')).toHaveText('VOLUMES · 3');
+	// Both words are in the badge; this cell is narrow, so the short one is
+	// drawn, and the long one stays the tile's accessible name.
+	await expect(tile.locator('.bdg.wb .long')).toHaveText('VOLUMES · 3');
+	await expect(tile.locator('.bdg.wb .short')).toHaveText('VOL · 3');
+	await expect(tile.locator('.bdg.wb .short')).toBeVisible();
+	await expect(tile.locator('.open')).toHaveAccessibleName(/VOLUMES · 3\b/);
 	// Three volumes, and every slot is stripes: the stack still draws two
 	// behind the face, held off by the page gap.
 	await expect(tile.locator('.stk > .s1')).toHaveCount(1);
@@ -235,4 +260,39 @@ test('a borrowed cover is no place for the stripes’ title, and the none state 
 		return (hit as HTMLElement | null)?.className ?? '';
 	});
 	expect(noneFoot).toContain('stripe-title');
+});
+
+test('FAV and the count share a favourited tile’s face without meeting', async ({ page }) => {
+	await page.goto(`${base}/?shelf=all&sort=title`);
+	for (const [title, count] of [
+		['Two on the TV', 2],
+		['Ten on the TV', 10]
+	] as const) {
+		const tile = page.locator('.grid .tile.grouped', { hasText: title });
+		await tile.scrollIntoViewIfNeeded();
+		const badge = tile.locator('.bdg.wb');
+		const fav = (await tile.locator('.badge.accent.top-right').boundingBox())!;
+		const box = (await badge.boundingBox())!;
+		const face = (await tile.locator('.stk > .face .cover').boundingBox())!;
+		const shown = await badge.evaluate((node) =>
+			[...node.querySelectorAll<HTMLElement>(':scope > .long, :scope > .short')]
+				.filter((s) => s.getBoundingClientRect().width > 1.5)
+				.map((s) => s.innerText)
+		);
+		const container = await tile.evaluate((n) => (n as HTMLElement).clientWidth - 20);
+		console.log(
+			`tv: ${title} face ${face.width.toFixed(1)} container ${container} badge "${shown}" ` +
+				`${box.width.toFixed(1)} FAV ${fav.width.toFixed(1)} overlap ${(box.x + box.width - fav.x).toFixed(1)}`
+		);
+		expect(shown).toHaveLength(1);
+		// The tile's width decides the word: a TV's cell is under the 135 px
+		// container where the long words would meet FAV with two digits.
+		expect(shown[0]).toBe(container < 135 ? `VOL · ${count}` : `VOLUMES · ${count}`);
+		const meet =
+			box.x < fav.x + fav.width &&
+			fav.x < box.x + box.width &&
+			box.y < fav.y + fav.height &&
+			fav.y < box.y + box.height;
+		expect(meet, `${title}: FAV and the badge do not meet`).toBe(false);
+	}
 });

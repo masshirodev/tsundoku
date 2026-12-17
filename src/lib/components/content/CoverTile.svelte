@@ -4,7 +4,12 @@
 	import Badge from './Badge.svelte';
 	import RatingBars from './RatingBars.svelte';
 	import RatingSlider from '$lib/components/controls/RatingSlider.svelte';
-	import { volumeStack, type GroupedVolumes, type VolumeSpot } from '$lib/library/grouped';
+	import {
+		groupBadge,
+		volumeStack,
+		type GroupedVolumes,
+		type VolumeSpot
+	} from '$lib/library/grouped';
 	import { volumeCoverSrc } from '$lib/library/links';
 	import type { Rating } from '$lib/library/types';
 
@@ -117,6 +122,7 @@
 	/** A borrowed image is on screen, so the stripes' title must stay off it. */
 	let faceShown = $state(false);
 	const stack = $derived(volumes ? volumeStack(volumes, !!src, borrowAt) : null);
+	const badge = $derived(volumes ? groupBadge(volumes) : null);
 	const borrowing = $derived(!!volumes && !src);
 	/** The spots this group really has, in reading order. */
 	const visible = $derived(
@@ -383,8 +389,14 @@
 							     bottom-left (WorkTile). -->
 							<Badge tone="reveal" corner={volumes ? 'bottom-left' : 'top-left'}>HIDDEN</Badge>
 						{/if}
-						{#if volumes}
-							<span class="bdg wb">VOLUMES · {volumes.count}</span>
+						{#if badge}
+							<!-- Both words, one shown by the tile's width; the long one stays
+							     the accessible name when the short one is drawn. -->
+							<span class="bdg wb"
+								><span class="long">{badge.long}</span><span class="short" aria-hidden="true"
+									>{badge.short}</span
+								></span
+							>
 						{/if}
 						{#if !(editable && onfavourite)}
 							{#if favUnsaved}
@@ -583,6 +595,29 @@
 		top: 0;
 		background: var(--surface-inverse);
 		color: var(--text-inverse);
+	}
+	.bdg .short {
+		display: none;
+	}
+	/*
+	 * Under this width the face cannot hold FAV beside the full word with a
+	 * two-digit count, so the badge says the short one. Measured: the full
+	 * `VOLUMES · 10` is 94 px and FAV 31 px, so the face needs 125 px, which is
+	 * a 135 px container (the face is the tile's content less the stack's
+	 * 10 px). By width, not by FAV, so a row of tiles reads alike.
+	 */
+	@container (width < 135px) {
+		.bdg .long {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
+		.bdg .short {
+			display: inline;
+		}
 	}
 	.tile:has(.open:active) {
 		background: var(--surface-inverse);

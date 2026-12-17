@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { KINDS, kindFacts } from '$lib/library/kinds';
 import {
+	groupBadge,
 	groupedVolumes,
 	volumeMeta,
 	volumeStack,
@@ -141,5 +142,18 @@ describe('the meta lines', () => {
 		expect(volumeSub('novel', { volume: 1, chapter: 4, of: 9 }, { cached: true })).toBe(
 			'NOVEL · VOL. 1 · CH. 4 OF 9 · CACHED'
 		);
+	});
+});
+
+describe('the badge', () => {
+	it('carries the long words and the short ones, each with the count', () => {
+		expect(groupBadge({ count: 3, spots: [], at: null })).toEqual({
+			long: 'VOLUMES · 3',
+			short: 'VOL · 3'
+		});
+		expect(groupBadge({ count: 12, spots: [], at: null })).toEqual({
+			long: 'VOLUMES · 12',
+			short: 'VOL · 12'
+		});
 	});
 });
