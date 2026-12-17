@@ -510,6 +510,37 @@ test.describe('a merged show’s series screen', () => {
 		expect(none.status()).toBe(404);
 	});
 
+	test('a season’s MOVE → keeps its season through a tap, a back and a forward, and a reload', async ({
+		page
+	}) => {
+		await page.goto(`/series/${showId}`);
+		const details = page.getByRole('button', { name: /^DETAILS/ });
+		if (await details.isVisible()) await details.click();
+		const source = page.locator('.show-sources');
+		const from = (await source.locator('.ln').nth(1).locator('.a').innerText()).trim();
+		expect(from).not.toBe('');
+		const scoped = async () => {
+			await expect(page).toHaveURL(new RegExp(`/series/${showId}/move\\?season=2$`));
+			await expect(page.locator('.bar-title .s')).toContainText(`SEASON 2 · NOW FROM ${from}`);
+			await expect(
+				page.getByRole('textbox', { name: 'Search the sources for this title' })
+			).toHaveValue(SHOW[1]);
+		};
+
+		// A tap on the link: the app's own navigation, a push.
+		await source.getByRole('link', { name: 'Move season 2 to another source' }).click();
+		await scoped();
+		// Back to the show, then forward again: popstate both ways.
+		await page.goBack();
+		await expect(page).toHaveURL(new RegExp(`/series/${showId}$`));
+		await expect(page.locator('.names .count').first()).toContainText('3 SEASONS');
+		await page.goForward();
+		await scoped();
+		// And a whole load of the same address.
+		await page.reload();
+		await scoped();
+	});
+
 	test('SEASONS · EDIT: ↓ renumbers with a band and UNDO, and UNGROUP’s UNDO makes the show again', async ({
 		page
 	}) => {
