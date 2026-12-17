@@ -26,6 +26,18 @@ describe('the timing log', () => {
 		expect(off.log).toEqual([]);
 	});
 
+	it('keeps a record’s nested parts, such as a call’s jar reads, as given', () => {
+		const on = timings({ on: true, now: () => 1 });
+		const jar = { reads: 3, bytes: 4096, ms: 12 };
+		on.record({ kind: 'call', path: '/dalvik', ran: 40, java: 30, fetching: 10, jar });
+		expect(on.log).toEqual([
+			{ kind: 'call', path: '/dalvik', ran: 40, java: 30, fetching: 10, jar, at: 1 }
+		]);
+		const off = timings({ on: false });
+		off.record({ kind: 'start', runtime: 1, jar });
+		expect(off.log).toEqual([]);
+	});
+
 	it('drops queries, which can carry a search or a token', () => {
 		expect(pathOf('http://localhost/browse/1?q=private')).toBe('/browse/1');
 		expect(pathOf('/api/x?y=1')).toBe('/api/x');

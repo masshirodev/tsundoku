@@ -580,6 +580,38 @@ describe('the timing log (web/timing.js)', () => {
 		]);
 	});
 
+	it('records the engine’s start and a call’s split as the worker sends them', async () => {
+		const timing = timings({ on: true, now: () => 9 });
+		const t = await fetchOnce(timing);
+		const start = {
+			kind: 'start',
+			runtime: 900,
+			library: 6100,
+			started: 8000,
+			cold: true,
+			jar: { reads: 412, bytes: 17_000_000, ms: 2300 },
+			state: 'ready'
+		};
+		const call = {
+			kind: 'call',
+			path: '/dalvik',
+			waited: 0,
+			ran: 5000,
+			fetching: 600,
+			fetches: 2,
+			scripting: 0,
+			scripts: 0,
+			java: 4400,
+			jar: { reads: 30, bytes: 900_000, ms: 150 }
+		};
+		t.fromWorker({ type: 'engine-timing', timing: start });
+		t.fromWorker({ type: 'engine-timing', timing: call });
+		expect(timing.log.slice(-2)).toEqual([
+			{ ...start, at: 9 },
+			{ ...call, at: 9 }
+		]);
+	});
+
 	it('records nothing, and tells the engine nothing, when off', async () => {
 		const timing = timings({ on: false });
 		const t = await fetchOnce(timing);

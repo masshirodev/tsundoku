@@ -124,13 +124,17 @@ function why(e) {
 }
 
 /**
+ * @template T
  * @param {(head: string, body: string) => Promise<string>} handle the call into Java
- * @param {{ onTiming?: (t: { kind: 'call', path: string, waited: number, ran: number }) => void,
- *   now?: () => number }} [options] `onTiming` hears each call's wait and run (web/timing.js)
+ * @param {{ onTiming?: (t: { kind: 'call', path: string, waited: number, ran: number, [k: string]: unknown }) => void,
+ *   profile?: { begin(at: number): T, end(call: T, ran: number, at: number): object },
+ *   now?: () => number }} [options] `onTiming` hears each call's wait and run (web/timing.js);
+ *   `profile`, told when each call into Java begins and answers, adds where its run
+ *   went to the same record (web/engine-profile.js)
  * @returns {(head: string, body: string) => Promise<string>} the same call, queued;
  *   a call that throws answers `ERR <why>` (web/engine-frame.js) instead
  */
-export function engineQueue(handle, { onTiming, now = () => performance.now() } = {}) {
+export function engineQueue(handle, { onTiming, profile, now = () => performance.now() } = {}) {
 	/** @typedef {{ head: string, body: string, done: (answer: string) => void, queued: number, rank: number }} Call */
 	/** @type {Call[]} */
 	const pages = [];
@@ -198,18 +202,25 @@ export function engineQueue(handle, { onTiming, now = () => performance.now() } 
 		try {
 			for (let call = following(); call; call = following()) {
 				const started = now();
+				// Only what the log will hear: without one, the profile is never told.
+				const profiled = onTiming && profile ? { call: profile.begin(started) } : null;
 				let answer;
 				try {
 					answer = await handle(call.head, call.body);
 				} catch (e) {
 					answer = `ERR ${why(e)}`;
 				}
-				onTiming?.({
-					kind: 'call',
-					path: siteOfFrame(call.head),
-					waited: Math.round(started - call.queued),
-					ran: Math.round(now() - started)
-				});
+				if (onTiming) {
+					const ended = now();
+					const ran = Math.round(ended - started);
+					onTiming({
+						kind: 'call',
+						path: siteOfFrame(call.head),
+						waited: Math.round(started - call.queued),
+						ran,
+						...(profile && profiled ? profile.end(profiled.call, ran, ended) : {})
+					});
+				}
 				if (isVideo(call.head)) keepEnd(call, answer);
 				call.done(answer);
 			}

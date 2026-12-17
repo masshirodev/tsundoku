@@ -10,6 +10,7 @@
 //
 // The frame on both crossings is web/engine-frame.js's.
 
+import { engineProfile } from './engine-profile.js';
 import { engineQueue } from './engine-queue.js';
 import { scriptSandbox } from './script-sandbox.js';
 
@@ -59,10 +60,22 @@ const say = (state, more = {}) => self.postMessage({ type: 'engine-state', state
  * @param {boolean} timing whether the tab keeps the timing log (web/timing.js)
  */
 async function start(jar, origin, port, timing) {
+	// Where the time goes, only when the log is on: off, the natives go to
+	// CheerpJ bare, nothing observes, and nothing is posted (web/engine-profile.js).
+	const profile = timing ? profiled(jar) : null;
+	/** Whether this build's jar was kept already: read before CheerpJ asks for it, and before the clock starts. */
+	const kept = profile ? await jarKept(jar) : false;
 	const t0 = performance.now();
 	const ms = () => Math.round(performance.now() - t0);
 	/** @type {Record<string, number>} */
 	const steps = {};
+	/** @param {Record<string, unknown>} more */
+	const startTiming = (more) =>
+		profile &&
+		self.postMessage({
+			type: 'engine-timing',
+			timing: { kind: 'start', ...steps, cold: !kept, jar: profile.started(t0), ...more }
+		});
 	try {
 		say('starting', { step: 'runtime' });
 		// @ts-expect-error -- importScripts exists in a classic worker
@@ -71,8 +84,12 @@ async function start(jar, origin, port, timing) {
 		await cheerpjInit({
 			version: 21,
 			natives: {
-				Java_tsundoku_browser_BrowserTransport_fetchNative,
-				Java_tsundoku_browser_BrowserScripts_evaluateNative
+				Java_tsundoku_browser_BrowserTransport_fetchNative: profile
+					? profile.natives.fetch(Java_tsundoku_browser_BrowserTransport_fetchNative)
+					: Java_tsundoku_browser_BrowserTransport_fetchNative,
+				Java_tsundoku_browser_BrowserScripts_evaluateNative: profile
+					? profile.natives.script(Java_tsundoku_browser_BrowserScripts_evaluateNative)
+					: Java_tsundoku_browser_BrowserScripts_evaluateNative
 			}
 		});
 		steps.runtime = ms();
@@ -90,12 +107,14 @@ async function start(jar, origin, port, timing) {
 		// One call into Java at a time, pages before covers (web/engine-queue.js).
 		const call = engineQueue((head, body) => engine.handle(head, body), {
 			// Only when the tab asked for the log (web/timing.js).
-			onTiming: timing ? (t) => self.postMessage({ type: 'engine-timing', timing: t }) : undefined
+			onTiming: timing ? (t) => self.postMessage({ type: 'engine-timing', timing: t }) : undefined,
+			profile: profile ?? undefined
 		});
 		port.onmessage = async ({ data }) => {
 			const answer = await call(String(data.head), String(data.body ?? ''));
 			port.postMessage({ id: data.id, answer });
 		};
+		startTiming({ state: 'ready' });
 		say('ready', { steps });
 	} catch (e) {
 		// A Java exception is not a JavaScript one: String() on it can throw.
@@ -105,7 +124,42 @@ async function start(jar, origin, port, timing) {
 		} catch {
 			/* keep the plain words */
 		}
+		startTiming({ state: 'failed' });
 		say('failed', { why, steps });
+	}
+}
+
+/**
+ * A profile of the engine's calls, with the jar's range reads observed from now
+ * on, however many: the worker's Resource Timing buffer keeps 250, and CheerpJ
+ * reads the jar in many more ranges than that.
+ * @param {string} jar
+ */
+function profiled(jar) {
+	/** @type {PerformanceObserver | null} */
+	let observer = null;
+	const profile = engineProfile({ jar, pending: () => observer?.takeRecords() ?? [] });
+	try {
+		observer = new PerformanceObserver((list) => profile.observed(list.getEntries()));
+		observer.observe({ type: 'resource', buffered: true });
+	} catch {
+		// No Resource Timing in this worker: the split stands, with no jar reads.
+	}
+	return profile;
+}
+
+/**
+ * Whether the service worker already kept this build's jar (src/service-worker.ts,
+ * `engineFile`), so the engine started here before on this build: a warm start.
+ * CheerpJ's runtime comes from its CDN, whose answers carry no sizes to a page
+ * (no Timing-Allow-Origin), so whether the browser's cache had it is not known.
+ * @param {string} jar
+ */
+async function jarKept(jar) {
+	try {
+		return (await caches.match(new URL(jar, self.location.origin).href)) !== undefined;
+	} catch {
+		return false;
 	}
 }
 
