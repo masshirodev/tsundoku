@@ -162,8 +162,8 @@ test.beforeAll(async () => {
 	);
 	// The shelves the file made: one only a hidden series is on, one a
 	// visible series it created is on. The lone import's one shelf is its
-	// hidden series' alone, a category was left out of it, and one series
-	// was rated by a category, so the result page draws the shelves' row.
+	// hidden series' alone, a category was left out of it, and nothing was
+	// rated by a category: with reveal off only LEFT OUT is left to draw.
 	const shelf = db.prepare(`INSERT INTO collections (name, position) VALUES (?, 90)`);
 	const onShelf = db.prepare(
 		`INSERT INTO collection_series (collection_id, series_id) VALUES (?, ?)`
@@ -172,7 +172,7 @@ test.beforeAll(async () => {
 	onShelf.run(shelf.run('Open Shelf Name').lastInsertRowid, 6336);
 	onShelf.run(shelf.run('Only Hidden Shelf').lastInsertRowid, 6339);
 	db.prepare(`UPDATE imports SET outcome = ? WHERE id = 6338`).run(
-		JSON.stringify({ shelves: ['Only Hidden Shelf'], leftOut: ['Skipped Category'], rated: 1 })
+		JSON.stringify({ shelves: ['Only Hidden Shelf'], leftOut: ['Skipped Category'], rated: 0 })
 	);
 	db.close();
 	// `vite` itself rather than `npx vite`, so the pid is the server's.
@@ -278,8 +278,9 @@ test('every shelf of an import hidden leaves the categories left out, with no se
 	await noHiddenShelves(page, 'Import log', 'Skipped Category');
 	await page.goto('/import/6338');
 	const result = page.getByRole('region', { name: 'The result' });
-	await expect(result.getByText('0 shelves, and 1 rated from a category')).toBeVisible();
+	// The categories left out are still named, with no count of nothing above them.
 	await expect(result.getByText('SKIPPED CATEGORY LEFT OUT', { exact: true })).toBeVisible();
+	await expect(result.getByText('0 shelves, and 0 rated from a category')).toHaveCount(0);
 	await noSecrets(page);
 	await noHiddenShelves(page, 'The result', 'Skipped Category');
 });

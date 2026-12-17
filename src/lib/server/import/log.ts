@@ -95,7 +95,8 @@ export function sourcesLacking(
  *   needs is not named: the name is the series' trail.
  * - `shelves`: with reveal on, as stored. With reveal off, a name stays only
  *   while a series this import created, that the viewer may see, is on a
- *   shelf of exactly that name now (`visibleShelves`). A shelf only hidden
+ *   shelf of that name now, matched as `ensureShelf` found it, so without
+ *   regard to case (`visibleShelves`). A shelf only hidden
  *   series are on is not named, and neither is one the visible series were
  *   taken off since, or one renamed or deleted: like the sources, it reads
  *   the present, and fails toward hiding.

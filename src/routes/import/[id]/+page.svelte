@@ -646,13 +646,17 @@
 					<a class="ac go" href="{resolve('/browse/extensions')}?tab=repos">ADD A REPOSITORY</a>
 				</div>
 			{/if}
-			{#if (o.shelves?.length ?? 0) > 0 || (o.rated ?? 0) > 0}
+			<!-- The one row that names the categories left out, so it is drawn for them
+			     alone too: with reveal off every shelf can be filtered away. -->
+			{#if (o.shelves?.length ?? 0) > 0 || (o.rated ?? 0) > 0 || o.leftOut?.length}
 				<div class="r">
 					<div class="tx">
-						<div class="a">
-							{o.shelves?.length ?? 0}
-							{o.shelves?.length === 1 ? 'shelf' : 'shelves'}, and {n(o.rated ?? 0)} rated from a category
-						</div>
+						{#if (o.shelves?.length ?? 0) > 0 || (o.rated ?? 0) > 0}
+							<div class="a">
+								{o.shelves?.length ?? 0}
+								{o.shelves?.length === 1 ? 'shelf' : 'shelves'}, and {n(o.rated ?? 0)} rated from a category
+							</div>
+						{/if}
 						<div class="b">
 							<!-- Parts joined, so no shelf left after the filter leaves no leading separator. -->
 							{[
