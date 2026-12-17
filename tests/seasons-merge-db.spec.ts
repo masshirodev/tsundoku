@@ -1828,16 +1828,20 @@ describe('a hide made while merged', () => {
 		expect(hidden()).toEqual([{ id: 101, hidden: 1 }, ...all(0).slice(1)]);
 	});
 
-	/** A journal as written before `hidden` was kept on it. */
-	const asBefore = () => {
-		const row = db.prepare(`SELECT facts FROM season_merges WHERE series_id = 101`).get() as {
+	/**
+	 * A journal as `mergeSeasons` wrote it before the hide state was kept on it
+	 * (the base's, since the merge landed): no hide field at all.
+	 */
+	const asBefore = (show = 101) => {
+		const row = db.prepare(`SELECT facts FROM season_merges WHERE series_id = ?`).get(show) as {
 			facts: string;
 		};
 		const facts = JSON.parse(row.facts) as Record<string, unknown>;
-		expect(facts.hidden).toBeDefined();
-		delete facts.hidden;
-		db.prepare(`UPDATE season_merges SET facts = ? WHERE series_id = 101`).run(
-			JSON.stringify(facts)
+		expect(facts.hiddenInEffect).toBeDefined();
+		delete facts.hiddenInEffect;
+		db.prepare(`UPDATE season_merges SET facts = ? WHERE series_id = ?`).run(
+			JSON.stringify(facts),
+			show
 		);
 	};
 	const putBackThenHandOn = () => {
@@ -1862,6 +1866,108 @@ describe('a hide made while merged', () => {
 		library.setHidden([101], false);
 		putBackThenHandOn();
 		expect(hidden()).toEqual(all(0));
+	});
+
+	// Seasons hidden in effect merge whatever their own flags say: in a hidden
+	// root, one hidden by HIDE (hidden=1) and one hidden only by its root
+	// (hidden=0, public=0) are alike to the merge. The baseline is that shared
+	// effective state, so a show passing to a season whose flag differs is no
+	// HIDE or UNHIDE.
+	const HID = { hidden: 1, public: 0 };
+	const BY_ROOT = { hidden: 0, public: 0 };
+	const SHOWN = { hidden: 0, public: 1 };
+	const mixedInHiddenRoot = (...byRoot: number[]) => {
+		db.prepare(`UPDATE roots SET hidden = 1 WHERE id = 1`).run();
+		db.prepare(`UPDATE series SET hidden = 1, public = 0 WHERE root_id = 1`).run();
+		for (const id of byRoot)
+			db.prepare(`UPDATE series SET hidden = 0, public = 0 WHERE id = ?`).run(id);
+	};
+
+	it('mixed flags in a hidden root: a first-season take-out and UNGROUP leave every season hidden', () => {
+		mixedInHiddenRoot(102);
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		books.takeOutSeason(101, 1, NOW); // the show is 102 now
+		books.ungroupSeasons(102, NOW);
+		expect(state(101)).toEqual(HID);
+		expect(state(102)).toEqual(BY_ROOT);
+		expect(state(103)).toEqual(HID);
+	});
+
+	it('mixed flags in a hidden root: a later season taken out of the handed-on show comes out hidden', () => {
+		// A season in a Work is no newcomer, and the put-back is an append.
+		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+		mixedInHiddenRoot(102);
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		books.takeOutSeason(101, 1, NOW); // the show is 102 now, of two
+		books.putSeasonBack(102, 101, 1, NOW + 1); // of three again, 101 as S1
+		expect(books.showSeasons(102).map((s) => s.seriesId)).toEqual([101, 102, 103]);
+		books.takeOutSeason(102, 3, NOW + 2); // not the show's row: the idx > 0 path
+		expect(state(103)).toEqual(HID);
+		books.ungroupSeasons(102, NOW);
+		expect(state(101)).toEqual(HID);
+		expect(state(102)).toEqual(BY_ROOT);
+	});
+
+	it('mixed flags in a hidden root: an UNHIDE on a show whose own flag was already 0 still reaches every season', () => {
+		// The show's raw flag is 0 before and after the UNHIDE (only `public`
+		// moves), so the hide state that changed is the effective one.
+		mixedInHiddenRoot(102);
+		books.mergeSeasons({ seriesIds: [102, 101, 103], name: 'One Show', now: NOW });
+		expect(library.setHidden([102], false)).toBe(1);
+		books.ungroupSeasons(102, NOW);
+		for (const id of [101, 102, 103]) expect(state(id)).toEqual(SHOWN);
+	});
+
+	it('mixed flags in a hidden root: an UNHIDE after a first-season take-out reaches the seasons still in the show', () => {
+		mixedInHiddenRoot(102);
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		books.takeOutSeason(101, 1, NOW); // the show is 102 now
+		library.setHidden([102], false);
+		books.ungroupSeasons(102, NOW);
+		// S1 left the show hidden, before the unhide: a series of its own since.
+		expect(state(101)).toEqual(HID);
+		expect(state(102)).toEqual(SHOWN);
+		expect(state(103)).toEqual(SHOWN);
+	});
+
+	it('mixed flags in a hidden root: a season appended with another flag than the show’s comes out hidden from its UNDO and the UNGROUP', () => {
+		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+		fourth();
+		mixedInHiddenRoot(102, 103, 104);
+		books.mergeSeasons({ seriesIds: [101, 102, 104], name: 'One Show', now: NOW });
+		// 103's flag is 0 where the show's (101) is 1; both are hidden in effect.
+		const added = books.appendSeasons({ showId: 101, seriesIds: [103], now: NOW + 1 });
+		books.takeOutSeason(101, 1, NOW + 2); // the show is 102 now, its own flag 0
+		expect(books.undoAppend(102, added.at, NOW + 3)).toEqual([103]);
+		expect(state(103)).toEqual(BY_ROOT);
+		books.ungroupSeasons(102, NOW);
+		expect(state(101)).toEqual(HID);
+		expect(state(102)).toEqual(BY_ROOT);
+		expect(state(104)).toEqual(BY_ROOT);
+	});
+
+	it('a journal from before the hide state was kept, mixed flags in a hidden root: nothing comes out visible', () => {
+		mixedInHiddenRoot(102);
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		asBefore();
+		books.takeOutSeason(101, 1, NOW); // the show is 102 now
+		books.ungroupSeasons(102, NOW);
+		expect(state(101)).toEqual(HID);
+		expect(state(102)).toEqual(BY_ROOT);
+		expect(state(103)).toEqual(HID);
+	});
+
+	it('a journal from before the hide state was kept: a show hidden only by its root is hidden, so UNGROUP shows nothing', () => {
+		// The fallback reads the first season's own flag with its root's: the
+		// flag alone (0) would make the merge look visible and the UNGROUP
+		// apply the show's 0, which in a hidden root makes a series public.
+		mixedInHiddenRoot(102);
+		books.mergeSeasons({ seriesIds: [102, 101, 103], name: 'One Show', now: NOW });
+		asBefore(102);
+		books.ungroupSeasons(102, NOW);
+		expect(state(101)).toEqual(HID);
+		expect(state(102)).toEqual(BY_ROOT);
+		expect(state(103)).toEqual(HID);
 	});
 });
 
@@ -2936,8 +3042,8 @@ describe('a placeholder in a journal’s Work', () => {
 
 	it('writes nothing onto the second show’s placeholder when the show is shown while merged', () => {
 		// The same setup, with the show hidden at merge time so that a SHOW while
-		// merged is the hide the journal carries (its word is `hidden: 1`, the
-		// live row 0). 11 is the second merge's placeholder by then.
+		// merged is the hide the journal carries (its `hiddenInEffect` is 1, the
+		// live show's 0). 11 is the second merge's placeholder by then.
 		twoWorks();
 		library.setHidden([101], true);
 		books.mergeSeasons({ seriesIds: [101, 102], now: NOW });
@@ -3075,6 +3181,26 @@ describe('ADD TO A SHOW', () => {
 		expect(dump()).toEqual(merged);
 		expect(books.ungroupSeasons(101, NOW)).toEqual([101, 102]);
 		expect(dump()).toEqual(before);
+	});
+
+	it('the library tile counts the appended season, and stops counting it after the UNDO', () => {
+		// The tile's `SEASONS · n` counts the show's live season rows
+		// (library.ts's `ssum`), which the append writes and its UNDO takes away.
+		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+		fourth();
+		const seasons = () =>
+			(library.tilesOf([101], true).find((c) => c.id === 101) as { seasons?: { count: number } })
+				?.seasons;
+		books.mergeSeasons({ seriesIds: [101, 102], name: 'One Show', now: NOW });
+		expect(seasons()).toEqual({ count: 2 });
+		const added = books.appendSeasons({ showId: 101, seriesIds: [103], now: NOW + 1 });
+		expect(seasons(), 'the third season reaches the card').toEqual({ count: 3 });
+		books.appendSeasons({ showId: 101, seriesIds: [104], now: NOW + 2 });
+		expect(seasons()).toEqual({ count: 4 });
+		books.undoAppend(101, added.at, NOW + 3);
+		expect(seasons()).toEqual({ count: 3 });
+		books.ungroupSeasons(101, NOW);
+		expect(seasons(), 'a series again, no group').toBeUndefined();
 	});
 
 	it('UNGROUP after an append puts every series back, the appended one too', () => {

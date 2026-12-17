@@ -1360,13 +1360,19 @@ type MergeJournal = {
 	 */
 	appends?: AppendRecord[];
 	/**
-	 * The show's hide state at merge time, which every merged season had too.
-	 * Written once by the merge and never by a hand-on: once the show passes to
-	 * a season that joined later, that season's snapshot is its own state then,
-	 * not the merge's. Absent on a journal written before it was kept, and
-	 * filled in by `readJournal`.
+	 * Whether the show was hidden **in effect** at merge time, 1 or 0:
+	 * `HIDDEN_SQL`'s answer (its own `hidden`, or a hidden root it is not public
+	 * in), never the raw `series.hidden` flag. The merge refuses only a mix of
+	 * hidden-in-effect and visible-in-effect seasons, so this is what every merged
+	 * season shares; their raw flags may differ (in a hidden root, one hidden by
+	 * HIDE and one hidden only by its root merge together). The undo compares it
+	 * with the show's live effective hidden-ness (`isHiddenSeries`), the same
+	 * kind of value. Written once by the merge and never by a hand-on: once the
+	 * show passes to a season that joined later, that season's snapshot is its
+	 * own state then, not the merge's. Absent on a journal written before it was
+	 * kept, and filled in by `readJournal`.
 	 */
-	hidden?: number;
+	hiddenInEffect?: number;
 };
 
 type AppendRecord = {
@@ -1374,8 +1380,12 @@ type AppendRecord = {
 	at: number;
 	/** The seasons it brought, in their order; one taken out since leaves the list. */
 	ids: number[];
-	/** The show's hide state then, which every season it brought had too. */
-	hidden: number;
+	/**
+	 * Whether the show was hidden **in effect** when this append was made, 1 or
+	 * 0 (`HIDDEN_SQL`'s answer, as `MergeJournal.hiddenInEffect`): a newcomer
+	 * must share it, though its raw flag may differ from the show's.
+	 */
+	hiddenInEffect: number;
 	/** Tags and shelves the show gained from it: the ones it did not have before. */
 	tags: number[];
 	shelves: number[];
@@ -1866,14 +1876,19 @@ function readJournal(db: Database.Database, seriesId: number): MergeJournal | nu
 		{ facts: string } | undefined;
 	if (!row) return null;
 	const journal = JSON.parse(row.facts) as MergeJournal;
-	// A journal from before `hidden` was kept: the merge-time state is any
-	// merged season's snapshot (they were all alike), so the first one no
-	// append record brought. Read here, before anything changes it, and kept by
-	// the next write.
-	if (journal.hidden === undefined) {
+	// A journal written before the hide state was kept (every merge since the
+	// merge landed, with no hide field at all): the merge-time effective state
+	// is any merged season's, since the merge refused a mix, so the first one no
+	// append record brought. Its snapshot holds its own `hidden` and `public`
+	// but not its root's flag, so the root's is read as it is now: no screen
+	// changes a root's `hidden` once the root is made (only the import's and
+	// the library file's inserts write it). Read here, before anything changes
+	// the rows, and kept by the next write.
+	if (journal.hiddenInEffect === undefined) {
 		const added = new Set((journal.appends ?? []).flatMap((a) => a.ids));
 		const merged = journal.order.find((id) => !added.has(id)) ?? journal.target;
-		journal.hidden = Number(journal.snapshots[String(merged)]?.series.hidden ?? 0);
+		const snap = journal.snapshots[String(merged)]?.series;
+		journal.hiddenInEffect = snap ? hiddenInEffectOf(db, snap) : 0;
 	}
 	return journal;
 }
@@ -2213,34 +2228,50 @@ function rehomeAddedEntries(
 }
 
 /**
- * A series' live hide state, read before the journal puts its own back: a HIDE
- * or UNHIDE made while merged is the show's, and it decides every season's on
- * the undo.
+ * `HIDDEN_SQL` over a series row as a snapshot holds it, 1 or 0: its own
+ * `hidden`, or `public = 0` in a root that is hidden. The root's flag is read
+ * as it stands now (a snapshot keeps the series' columns, not its root's).
  */
-function liveHiddenOf(db: Database.Database, id: number): number | null {
-	return (
-		(db.prepare(`SELECT hidden FROM series WHERE id = ?`).get(id) as { hidden: number })?.hidden ??
-		null
-	);
+function hiddenInEffectOf(db: Database.Database, row: JsonRow): number {
+	if (Number(row.hidden ?? 0) === 1) return 1;
+	const root = db.prepare(`SELECT hidden FROM roots WHERE id = ?`).get(row.root_id as never) as
+		{ hidden: number } | undefined;
+	return root?.hidden === 1 && Number(row.public ?? 0) === 0 ? 1 : 0;
 }
 
 /**
- * The show's hide state at merge time, as the journal has it: never the
- * snapshot of `journal.target`, which after a hand-on may be a season that
- * joined later.
+ * The show's live hide state, read before the journal puts its own back: a
+ * HIDE or UNHIDE made while merged is the show's, and it decides every
+ * season's on the undo. `inEffect` (1 or 0, `HIDDEN_SQL`'s) is what is compared
+ * with the journal's baseline, which is the same kind of value; `raw` is the
+ * show's own `series.hidden`, which `applyHidden` writes onto each season when
+ * the two differ. Null when the show's row is gone.
+ */
+function liveHiddenOf(db: Database.Database, id: number): { raw: number; inEffect: number } | null {
+	const row = db.prepare(`SELECT hidden FROM series WHERE id = ?`).get(id) as
+		{ hidden: number } | undefined;
+	if (!row) return null;
+	return { raw: row.hidden, inEffect: isHiddenSeries(db, id) ? 1 : 0 };
+}
+
+/**
+ * Whether the show was hidden in effect at merge time, as the journal has it:
+ * never the snapshot of `journal.target`, which after a hand-on may be a
+ * season that joined later.
  */
 function journalHidden(journal: MergeJournal): number {
-	return journal.hidden ?? 0;
+	return journal.hiddenInEffect ?? 0;
 }
 
 /**
- * The show's hide state when this season joined it: merge time, or its
- * append's. A season whose state the show has changed since was hidden or
- * shown while merged, and that choice is the show's and survives the undo.
+ * Whether the show was hidden in effect when this season joined it: merge
+ * time, or its append's. A season whose state the show has changed since was
+ * hidden or shown while merged, and that choice is the show's and survives
+ * the undo.
  */
 function joinedHidden(journal: MergeJournal, id: number): number {
 	const added = journal.appends?.find((a) => a.ids.includes(id));
-	return added ? added.hidden : journalHidden(journal);
+	return added ? added.hiddenInEffect : journalHidden(journal);
 }
 
 /** A season out of the show is out of the append that brought it. */
@@ -2314,18 +2345,22 @@ function restoreAll(db: Database.Database, journal: MergeJournal, tables: ChildT
 	// series the user has grouped elsewhere since is not its member, and the
 	// other Work must not be made mixed.
 	// Each season against the moment it joined: a season ADD TO A SHOW brought
-	// later is compared with the show as it was then.
+	// later is compared with the show as it was then. Effective with effective:
+	// the show's own flag may differ from a season's with nobody pressing
+	// anything (mixed flags in a hidden root), and applying it then would make
+	// a season public. Only a changed effective state is a HIDE or UNHIDE, and
+	// then the show's own flag is what the user set.
 	if (liveHidden !== null)
 		for (const id of journal.order)
-			if (liveHidden !== joinedHidden(journal, id)) applyHidden(db, id, liveHidden);
-	if (liveHidden !== null && liveHidden !== journalHidden(journal)) {
+			if (liveHidden.inEffect !== joinedHidden(journal, id)) applyHidden(db, id, liveHidden.raw);
+	if (liveHidden !== null && liveHidden.inEffect !== journalHidden(journal)) {
 		for (const m of journal.workMembers ?? [])
 			if (
 				!lostWorks.has(Number(m.work_id)) &&
 				canRestoreMember(db, m) &&
 				willExist(db, m.series_id)
 			)
-				applyHidden(db, m.series_id, liveHidden);
+				applyHidden(db, m.series_id, liveHidden.raw);
 	}
 }
 
@@ -2691,7 +2726,9 @@ export function mergeSeasons(opts: {
 				snapshots,
 				works,
 				workMembers,
-				hidden: Number(snapshots[String(target)].series.hidden ?? 0)
+				// The show's snapshot is the merge's moment: effective, as the undo
+				// compares it (every merged season shares it; their flags need not).
+				hiddenInEffect: hiddenInEffectOf(db, snapshots[String(target)].series)
 			};
 			writeJournal(db, journal, now);
 			reserveReservations(db, journal, now);
@@ -3015,8 +3052,11 @@ export function appendSeasons(opts: {
 				mergeFile: rebaseFile(paths.get(e.series_id) ?? '', targetPath, e.file)
 			}));
 			const show = db
-				.prepare(`SELECT hidden, followed_at AS followed FROM series WHERE id = ?`)
-				.get(target) as { hidden: number; followed: number | null };
+				.prepare(`SELECT followed_at AS followed FROM series WHERE id = ?`)
+				.get(target) as { followed: number | null };
+			// Read before anything is absorbed: the show's moment, effective, as
+			// the merge's own baseline is.
+			const showHiddenInEffect = isHiddenSeries(db, target) ? 1 : 0;
 			const had = (sql: string) =>
 				new Set((db.prepare(sql).all(target) as { id: number }[]).map((r) => r.id));
 			const tagsBefore = had(`SELECT tag_id AS id FROM series_tags WHERE series_id = ?`);
@@ -3061,7 +3101,7 @@ export function appendSeasons(opts: {
 				{
 					at: now,
 					ids: [...ids],
-					hidden: show.hidden,
+					hiddenInEffect: showHiddenInEffect,
 					tags,
 					shelves,
 					followedBefore: show.followed,
@@ -3364,8 +3404,8 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 				restoreSnapshot(db, taken, snap, lostWorks);
 				// A hide made while merged is the show's; the season goes out
 				// hidden with it.
-				if (liveHidden !== null && liveHidden !== joinedHidden(journal, taken))
-					applyHidden(db, taken, liveHidden);
+				if (liveHidden !== null && liveHidden.inEffect !== joinedHidden(journal, taken))
+					applyHidden(db, taken, liveHidden.raw);
 				restoreEntries(
 					db,
 					journal,

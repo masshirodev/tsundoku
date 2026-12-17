@@ -194,16 +194,27 @@ watched, partly watched and streaming.
 
 **A hide made while merged is the show's, and survives the undo.** HIDE and
 UNHIDE write the show's `hidden` and `public` (`library.setHidden`), while the
-journal holds each season's own from merge time. Privacy must not be undone by
-putting a show back together, so the undo compares the show's live `hidden`
-with the journal's merge-time one (`hidden` on the journal, written by the
-merge and never by a take-out that hands the show on: a season that joined
-later and now holds the show has its own snapshot, no picture of the merge;
-a journal from before the field reads a merged season's snapshot once) and,
-when they differ, gives **every season** that value
-with `setHidden`'s own rule: hiding takes back `public`, unhiding clears the
-flag and in a hidden root makes the series public. A season taken out takes the
-show's live hide state too. **Rating, FAV, FOLLOW and a RENAME made while
+journal holds each season's own from merge time. The merged seasons share
+hidden-ness **in effect** (`HIDDEN_SQL`: their own flag, or a hidden root they
+are not public in), not the flag: the merge refuses only a mix of hidden and
+visible, so in a hidden root a season hidden by HIDE (`hidden = 1`) and one
+hidden only by its root (`hidden = 0, public = 0`) merge together, and once the
+show passes to a season whose flag differs, the show's flag changes with nobody
+pressing anything. Privacy must not be undone by putting a show back together,
+so the undo compares the show's live **effective** hidden-ness
+(`isHiddenSeries`, read before anything is restored) with the effective
+hidden-ness it had at merge time (`hiddenInEffect` on the journal, 1 or 0,
+written by the merge and never by a take-out that hands the show on: a season
+that joined later and now holds the show has its own snapshot, no picture of
+the merge). Only when the two differ was a HIDE or UNHIDE made while merged,
+and then **every season** gets the show's own live flag with `setHidden`'s own
+rule: hiding takes back `public`, unhiding clears the flag and in a hidden root
+makes the series public. When they agree, every season comes back as its
+snapshot. A journal written before the field (every merge before it was kept)
+has none; `readJournal` fills it once from the first merged season's snapshot
+(`hidden`, `public`) with its root's `hidden` as it is now, which no screen
+changes once a root is made. A season taken out takes the show's live hide
+state too, by the same comparison. **Rating, FAV, FOLLOW and a RENAME made while
 merged are the show's** and are not carried: the undo puts each season's own
 back from the journal, exactly as the merge found them.
 
@@ -384,8 +395,9 @@ since, and the journal's own picture of the seasons' highlights, as UNGROUP's.
 A season taken out by hand since is not taken twice; an UNDO that would leave
 a show of one refuses and says UNGROUP. A hide made while merged is compared,
 season by season, with the show as it was when that season joined it
-(`joinedHidden`), so an UNHIDE made after a hidden season was added reaches
-that season too.
+(`joinedHidden`: the append record's `hiddenInEffect`, the show's effective
+hidden-ness at that moment, the same kind of value as the merge's), so an
+UNHIDE made after a hidden season was added reaches that season too.
 
 The append lands on the show with `?created=N&append=<moment>`, whose band,
 `ADDED · 2 SEASONS · S3, S4`, draws only while the show still holds that
