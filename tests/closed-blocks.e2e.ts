@@ -3,9 +3,9 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium, type Locator, type Page } from '@playwright/test';
+import { chromium, devices, type Locator, type Page } from '@playwright/test';
 import Database from 'better-sqlite3';
-import { expect, test } from './fixtures';
+import { expect, test, waitsForHydration } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
 import { startPreview } from './highlights-preview';
 import { HOST_ARGS } from './helpers/host-args';
@@ -335,6 +335,124 @@ test.describe('screens of a world of its own', () => {
 			test.info().project.name !== 'desktop',
 			'its own world is served once, on the desktop'
 		);
+	});
+
+	test('a progress band’s LOG → is its end cell, the band’s whole height, on the four devices and a TV', async ({
+		page,
+		browser
+	}) => {
+		test.setTimeout(120_000);
+		// A backup importing, as an import writes its job and its first series.
+		const now = Date.now();
+		const db = new Database(dbPath);
+		const run = (q: string, ...a: unknown[]) => db.prepare(q).run(...a);
+		try {
+			run(`INSERT INTO roots (id, name, path) VALUES (7301, 'Mihon', ?)`, join(scratch, 'band'));
+			run(
+				`INSERT INTO scan_jobs (id, started_at, source_label, bytes_done, bytes_total, series_found)
+				VALUES (7301, ?, 'MIHON BACKUP', 2, 10, 1)`,
+				now
+			);
+			run(
+				`INSERT INTO series (id, root_id, title, kind, added_at, indexed_at, origin_key, scan_job_id)
+				VALUES (7301, 7301, 'Band Import', 'manga', ?, ?, 'mihon:7301:/band', 7301)`,
+				now,
+				now
+			);
+		} finally {
+			db.close();
+		}
+		const storageState = await page.context().storageState();
+		const tv = await chromium.launch({
+			args: [...HOST_ARGS, '--blink-settings=availablePointerTypes=none,availableHoverTypes=none']
+		});
+		const seen: string[] = [];
+		try {
+			for (const [name, use, inBrowser] of [
+				['phone', devices['Pixel 7'], browser],
+				[
+					'tablet-portrait',
+					{ ...devices['Galaxy Tab S4'], viewport: { width: 800, height: 1280 } },
+					browser
+				],
+				[
+					'tablet-landscape',
+					{ ...devices['Galaxy Tab S4 landscape'], viewport: { width: 1280, height: 800 } },
+					browser
+				],
+				[
+					'desktop',
+					{ ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
+					browser
+				],
+				['tv', { viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 }, tv]
+			] as const) {
+				const context = await inBrowser.newContext({ ...use, storageState });
+				try {
+					const p = waitsForHydration(await context.newPage());
+					await p.goto(`${base}/`);
+					if (name === 'tv')
+						expect(await p.evaluate(() => matchMedia('(pointer: none)').matches)).toBe(true);
+					const band = p.getByRole('status').filter({ hasText: 'IMPORTING · MIHON BACKUP' });
+					const cell = band.getByRole('link', { name: 'LOG →', exact: true });
+					const c = await read(cell);
+					const b = await read(band);
+					seen.push(`${name}: cell ${c.rect.height}px, band ${b.rect.height}px, hit ${c.hit}px`);
+					// Its hairline against the band's column, at least --hit-min tall.
+					dividesRow(c);
+					// The band's whole height, above the band's own rule, and out to its edge.
+					expect(b.width.bottom).toBe('1px');
+					near(c.rect.top, b.rect.top, `${name}: the cell’s top`);
+					near(c.rect.bottom, b.rect.bottom - 1, `${name}: the cell’s bottom`);
+					near(c.rect.right, b.rect.right, `${name}: the cell at the edge`);
+					// Accent, as an action band's cell is.
+					const [ground, accent] = await cell.evaluate((n) => {
+						const probe = document.createElement('i');
+						probe.style.color = 'var(--accent)';
+						n.appendChild(probe);
+						const out = [getComputedStyle(n).backgroundColor, getComputedStyle(probe).color];
+						probe.remove();
+						return out;
+					});
+					expect(ground).toBe(accent);
+					// The count stays prose on the meta line; the cell holds the door alone.
+					await expect(band).toContainText('1 SO FAR ON NEW');
+					await expect(cell).toHaveText('LOG →');
+					await expect(cell).toHaveAttribute('data-focus-mark', 'in');
+					await expect(cell).toHaveAttribute('href', '/import/log?job=7301');
+				} finally {
+					await context.close();
+				}
+			}
+			test.info().annotations.push({ type: 'measured', description: seen.join('; ') });
+			console.log(`progress band cells: ${seen.join('; ')}`);
+			// It goes where it says.
+			await page.goto(`${base}/`);
+			const band = page.getByRole('status').filter({ hasText: 'IMPORTING · MIHON BACKUP' });
+			await band.getByRole('link', { name: 'LOG →', exact: true }).click();
+			await expect(page).toHaveURL(/\/import\/log\?job=7301$/);
+			// A band with no door keeps its right side as prose, and no cell.
+			const db2 = new Database(dbPath);
+			try {
+				db2.prepare(`UPDATE scan_jobs SET source_label = 'SUWAYOMI' WHERE id = 7301`).run();
+			} finally {
+				db2.close();
+			}
+			await page.goto(`${base}/`);
+			const plain = page.getByRole('status').filter({ hasText: '1 SERIES SO FAR' });
+			await expect(plain).toContainText(/SUWAYOMI · \d+ OF \d+/);
+			await expect(plain.getByRole('link')).toHaveCount(0);
+		} finally {
+			await tv.close();
+			const db3 = new Database(dbPath);
+			try {
+				db3.prepare(`DELETE FROM series WHERE id = 7301`).run();
+				db3.prepare(`DELETE FROM scan_jobs WHERE id = 7301`).run();
+				db3.prepare(`DELETE FROM roots WHERE id = 7301`).run();
+			} finally {
+				db3.close();
+			}
+		}
 	});
 
 	test('the first day’s EXTENSIONS → is a cell standing on its rows’ rule', async ({ page }) => {

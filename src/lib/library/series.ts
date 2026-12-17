@@ -285,6 +285,11 @@ export function openingOf<E extends { entryId: number; base: boolean; rows: Page
  * - `dimmed`: drawn dim and inert. NOT READ YET is a server's book in a
  *   format not read here (`notReadYet`); NO FILE a chapter with no file that
  *   cannot be read online. An episode streams, so it is never NO FILE.
+ * - `whole`: what it opens is a server's book sent only whole and not kept
+ *   (`LibraryOpds.files`): its download comes first, as a tap on its row
+ *   does, so the cell goes to the download's page, never to a reader with no
+ *   pages (doc/OPDS.md, "In the library"). Only ever true of a book that
+ *   reads online, since a book read nowhere is NO FILE first.
  * - `stop`: what kind of focus stop the cell is. `link` when it opens
  *   something; `inert` when it is dimmed, a stop that says why it opens
  *   nothing; `none` with nothing to open and nothing to say (no entries, a
@@ -301,21 +306,38 @@ export function continueCta(o: {
 	anime: boolean;
 	readOnline: boolean;
 	notYet: readonly number[];
+	/** A server's books sent only whole, not kept; a page held from before the field has none. */
+	whole?: readonly number[];
 }): {
 	opens: number | null;
 	label: string;
 	short: string;
 	dimmed: 'not-yet' | 'no-file' | null;
+	whole: boolean;
 	stop: 'link' | 'inert' | 'none';
 } {
 	const { action, outline, anime, readOnline } = o;
 	if (outline)
-		return { opens: null, label: 'CONTINUE', short: 'CONTINUE', dimmed: null, stop: 'none' };
+		return {
+			opens: null,
+			label: 'CONTINUE',
+			short: 'CONTINUE',
+			dimmed: null,
+			whole: false,
+			stop: 'none'
+		};
 	const opening = openingOf(o.editions);
 	if (opening) {
 		const label =
 			!o.editions!.read && opening.at !== null ? `READ FROM P. ${opening.at + 1}` : action.label;
-		return { opens: opening.edition.entryId, label, short: label, dimmed: null, stop: 'link' };
+		return {
+			opens: opening.edition.entryId,
+			label,
+			short: label,
+			dimmed: null,
+			whole: false,
+			stop: 'link'
+		};
 	}
 	const entry = action.entry;
 	if (notReadYet(entry, o.notYet))
@@ -324,15 +346,24 @@ export function continueCta(o: {
 			label: action.label,
 			short: 'NOT READ YET',
 			dimmed: 'not-yet',
+			whole: false,
 			stop: 'inert'
 		};
 	if (entry && !entry.available && !anime && !readOnline)
-		return { opens: null, label: action.label, short: 'NO FILE', dimmed: 'no-file', stop: 'inert' };
+		return {
+			opens: null,
+			label: action.label,
+			short: 'NO FILE',
+			dimmed: 'no-file',
+			whole: false,
+			stop: 'inert'
+		};
 	return {
 		opens: entry ? entry.id : null,
 		label: action.label,
 		short: action.short || action.label,
 		dimmed: null,
+		whole: !!entry && !entry.available && !!o.whole?.includes(entry.id),
 		stop: entry ? 'link' : 'none'
 	};
 }

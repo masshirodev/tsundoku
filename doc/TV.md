@@ -233,11 +233,17 @@ BACK · LIBRARY`, and RATING's `← → ONE HALF-BAR · OK OR BACK DONE`) is
   - RATING's cell is the slider (its label, the value, the ten halves), not
     the board's `RATING · 9 →` readout over read-only bars: the same keys
     (← → by half a bar, ↑ ↓ out), with no edit mode to enter or leave. OK is
-    not the board's "OK … DONE": OK on a TV is a click, and it commits the
-    focused half. ↓ from CONTINUE puts the focus on the stored value's half,
-    so OK on arrival stores what was there; after ← or → the focus stays on
-    the half it came in on while the value moves, and OK then sets that
-    half's value back. `tests/tv-series.e2e.ts` pins the first.
+    the board's "OK … DONE": OK on a half (or on the 0, where a slider draws
+    it) leaves the rating as it is and the focus where it is, so ← → are the
+    only keys that change it, on a rated series and an unrated one alike (the
+    focus lands on the first half there, and OK used to rate it 1). OK is
+    the focus layer's click, which carries no pointer (`pointerType` ''),
+    and `RatingSlider` takes no rating from such a click on a TV, for every
+    rating slider (the series block, the Work screen's, the sheets, the bulk
+    bar's RATE); a pointer's tap still sets the half tapped. ↓ from CONTINUE
+    puts the focus on the stored value's half, so the mark starts at the
+    value. `tests/tv-series.e2e.ts` pins OK on the chosen half, OK on an
+    unrated series, the Work screen's submit halves and its 0, and the tap.
   - The column is a little lower than the board's: CONTINUE at 271, not 258,
     since the identity keeps its 16 px padding under the bars (its content
     ends at 239, inside the board's 100–258), and the block at 351–466.
@@ -344,7 +350,10 @@ series. The player's letter keys stay for keyboards: Space, ←/→ seek 10 s,
 ↑/↓ volume, F, M, C, S, N, ? (`src/routes/read/[entry]/VideoPlayer.svelte`).
 
 - **The settings cell** opens the 420 px panel every sheet is, the picture
-  playing at the left, focus on its first row; ←/→ move along a row, OK takes
+  playing at the left, focus on its first row, on the quality in use (the
+  first when none is, after a refused height), so OK there keeps it; that is
+  also where focus goes back to when a server failing over redraws the rows;
+  ←/→ move along a row, OK takes
   the value, BACK closes and gives focus back to the cell. Its rows are the
   sheet's: QUALITY, SERVER, AUDIO, SUBTITLES, SPEED, DIM and ALL SETTINGS →.
   With a language row's MORE list open, BACK closes the list first and gives

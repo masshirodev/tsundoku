@@ -416,8 +416,9 @@ were. Where the focus goes follows the sheet, as a scope's start does:
 - **Otherwise its declared start wins**: the `start` selectors it gave
   `focusScope`, then its `data-focus-start`, then its first control. So a
   reader's READING opens on the mode or layout in use, the text reader's
-  CONTENTS on the chapter being read, the player's PLAYBACK on its first
-  quality and KEYS on its first row, rather than each one's ✕.
+  CONTENTS on the chapter being read, the player's PLAYBACK on the quality in
+  use (its first when none is) and KEYS on its first row, rather than each
+  one's ✕.
 - **And it is shown**, as a scope's start is (`take`, then `reveal`). The
   text reader's CONTENTS scrolls itself, as it mounts, to the series' current
   chapter (the unread one opened last), and the chapter in the reader is

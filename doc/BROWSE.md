@@ -1012,6 +1012,21 @@ lists now, and the previous one is kept a week: the row offers BACK TO 1.6.2
 until then. A source's kept answers are forgotten on either, since what it
 lists may have changed.
 
+**An update comes from the repository it was installed from**
+(`engine_extensions.repo_id`, read by `listingToInstall` in `extensions.ts`),
+and UPDATES offers what that repository lists, never another's newer version:
+two repositories sign with two keys, and moving to the other unasked is what
+Mihon refuses. A repository that stopped answering is still the one asked
+(its listings are kept), so the band says what failed rather than the update
+quietly coming from elsewhere; an APK it deleted is asked for again from its
+own index only. When it no longer lists the package while another does, the
+extension is neither obsolete nor updatable, and UPDATE says
+`<REPOSITORY> NO LONGER LISTS <PACKAGE>`. Only one whose repository was
+removed updates from any repository that lists it, its APK still checked
+against that repository's key. A first INSTALL takes the first repository
+that lists the package (one that answers before one that failed, then the
+oldest added); choosing between them is not offered yet.
+
 **Removing says what stays** (the app's ConfirmSheet, one fact a line: "41
 SERIES HERE COME FROM IT · They stay in the library…", as every irreversible
 action asks; `?remove=<package>` so it opens without script): the series that
@@ -1047,6 +1062,9 @@ scripts held back.
 - **INSTALLED** (ANY, INSTALLED, NOT INSTALLED), **REPOSITORY** (when there are
   two or more), **18+** (ANY, ONLY, NONE; not for novels, which LNReader never
   marks), **IN LIBRARY** (sources with series here, as the viewer may see them).
+  REPOSITORY keeps every package the chosen repository lists, though a package
+  two repositories list is one row drawn from the first of them (its version
+  and sources are that one's): filtering to the second still finds it.
 
 **18+ is listed for everyone, marked.** An extension its repository flags as
 adult is listed with its 18+ mark, its icon is served, and the 18+ row filters
@@ -1063,6 +1081,22 @@ its repository lists is refused before anything is kept, and the page shows
 the key it was signed with beside the repository's, both at once. There's no
 review step and no install anyway: a tap that runs code signed by an unknown
 key is what the check is there to stop.
+
+**An extension whose sources another one has is not installed.** A source id
+is one installed extension's: its series (`mihon:<id>:…`), settings and kept
+answers follow the id, and a fork that kept its original's name and language
+has the original's ids. So INSTALL or UPDATE of a package with a source id
+another installed extension holds is refused, by the index's ids before
+anything is fetched and by the engine's own after it loads but before
+anything is written (its APK is not kept), and the band names the one that
+has them: `EXAMPLE A ALREADY HAS ONE OF ITS SOURCES: REMOVE IT FIRST ·
+NOTHING CHANGED`, with its package beside the name when the two share it
+(`refuseHeldSources` in `extensions.ts`, `SourceHeldError`, a 409). TRY AGAIN,
+the other writer of an extension's sources, asks the same and answers the
+same band, keeping the words as the row's failure. The first installed keeps
+its sources; removing it lets the other in. There's no REPLACE yet. A
+database where the second already took them is left as it is: the first's
+next UPDATE is then refused, naming the second.
 
 **An APK the repository has replaced is asked for again from its index.** The
 listings are read when a repository is added and when REFRESH asks, so they can
@@ -1665,12 +1699,25 @@ are found by those words and a locator matches by substring.
   source not named; BROWSE's list (the chosen languages, a language named
   only where an extension lists several, RECENT's four and its hidden rule,
   updates counted only for what may be seen).
+- `tests/engine-extensions-db.spec.ts`, "two repositories listing one
+  package": UPDATES and UPDATE read the repository it came from, though a
+  lower one lists it, a failed one included; an APK it deleted is asked for
+  again there only; its repository no longer listing it says so; one whose
+  repository was removed updates from the other.
+- `tests/engine-extensions-db.spec.ts`, "two extensions with one source id":
+  refused by the index's ids before a fetch, by the engine's before a write
+  (its APK not kept unless installed), the other order, a fork named as its
+  original, an update of its own, and INSTALL's 409 band and WARN line.
 - `tests/engine-manage-db.spec.ts`: INSTALLED's three sections and BACK TO's
   week, a mostly-hidden extension only in reveal, AVAILABLE's languages and
-  LANGUAGE, 18+ listed and filtered, INSTALLED, REPOSITORY and IN LIBRARY, a
-  search ignoring case and spacing, REMOVE's counts and what it takes out of
-  the queue, TRY AGAIN. `tests/ext-filters.spec.ts`: the filters' URL,
-  LANGUAGE's toggles, the search's folding.
+  LANGUAGE, 18+ listed and filtered, INSTALLED, REPOSITORY (a package two
+  repositories list found under either, one row drawn from the first) and IN
+  LIBRARY, a search ignoring case and spacing, REMOVE's counts and what it
+  takes out of the queue, TRY AGAIN (sources another extension has refused,
+  none written), and TRY AGAIN's action (that refusal answered with the band,
+  409 and a WARN line; still not loading, 502; any other failure the error
+  page), with `loadAgain` mocked. `tests/ext-filters.spec.ts`: the filters' URL, LANGUAGE's
+  toggles, the search's folding.
 - `tests/browse-extensions.e2e.ts`: a repository asked, refused and added; an
   install, CHECK NOW, UPDATE, BACK TO and REMOVE through the sheet, against
   real signed APKs over https; an untrusted install refused with both keys;

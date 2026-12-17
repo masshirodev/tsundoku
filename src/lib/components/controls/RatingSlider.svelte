@@ -165,6 +165,22 @@
 		commit(Math.min(10, Math.max(floor, shown + (e.key === 'ArrowRight' ? 1 : -1))));
 	}
 
+	/**
+	 * On a TV, OK on a half or the 0 rates nothing: ← → are what rate there
+	 * (`adjust`), and OK only leaves the value as it is, as the board's hint,
+	 * OK OR BACK DONE, says; otherwise OK on an unrated series' first half
+	 * rated it 1. OK is the focus layer's `click()`, a click no pointer made:
+	 * measured in the `tv` project's Chromium, a PointerEvent with
+	 * `pointerType` '' and `detail` 0 (a WebView too old to make clicks
+	 * PointerEvents is asked `detail`). A pointer's tap still rates, on a TV
+	 * too: its click names the pointer, and a tap on a half commits on
+	 * `pointerup` anyway. Not the threshold's links: OK there is a link's.
+	 */
+	function okOnTv(e: MouseEvent): boolean {
+		if (!tvScreen.current || mode !== 'rate') return false;
+		return 'pointerType' in e ? (e as PointerEvent).pointerType === '' : e.detail === 0;
+	}
+
 	const blocks = [0, 1, 2, 3, 4];
 	const style = $derived(
 		[
@@ -212,7 +228,11 @@
 				{disabled}
 				data-focus-adjust={tvScreen.current ? '' : undefined}
 				onkeydown={adjust}
-				onclick={() => flashBulk(0)}>0</button
+				onclick={(e) => {
+					// A submit button posts on any click; OK on a TV must not.
+					if (okOnTv(e)) return e.preventDefault();
+					flashBulk(0);
+				}}>0</button
 			>
 		{:else}
 			<button
@@ -222,7 +242,9 @@
 				{disabled}
 				data-focus-adjust={tvScreen.current ? '' : undefined}
 				onkeydown={adjust}
-				onclick={() => commit(0)}>0</button
+				onclick={(e) => {
+					if (!okOnTv(e)) commit(0);
+				}}>0</button
 			>
 		{/if}
 	{/if}
@@ -271,6 +293,9 @@
 							aria-pressed={bulk ? undefined : chosen}
 							{disabled}
 							onkeydown={adjust}
+							onclick={(e) => {
+								if (okOnTv(e)) e.preventDefault();
+							}}
 						></button>
 					{:else}
 						<button
@@ -282,7 +307,9 @@
 							aria-pressed={chosen}
 							{disabled}
 							onkeydown={adjust}
-							onclick={() => commit(n)}
+							onclick={(e) => {
+								if (!okOnTv(e)) commit(n);
+							}}
 						></button>
 					{/if}
 				{/each}

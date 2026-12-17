@@ -263,6 +263,19 @@ test('eight cells on one row, and the first arrow lands on ▶❚❚', async ({ 
 test('the settings cell opens the 420px panel, ← → changes a row, BACK gives focus back', async ({
 	page
 }) => {
+	// A second, lower quality of the same clip, so there is another to choose.
+	await page.route(
+		(u) => /\/api\/anime\/episode\/\d+\/videos/.test(u.pathname),
+		async (route) => {
+			const answer = await route.fetch();
+			const list = await answer.json();
+			for (const s of list.servers) {
+				const q = s.qualities[0];
+				if (q) s.qualities = [q, { ...q, label: '240p', height: 240, src: `${q.src}#240` }];
+			}
+			await route.fulfill({ response: answer, json: list });
+		}
+	);
 	await openEpisode(page);
 	await play(page);
 	// Paused: SPEED's 1× below plays the clip at its own speed (the slowdown in
@@ -278,8 +291,11 @@ test('the settings cell opens the 420px panel, ← → changes a row, BACK gives
 	const panel = page.getByRole('dialog', { name: 'Playback settings' });
 	await expect(panel).toBeVisible();
 	expect((await panel.boundingBox())!.width).toBe(420);
-	// It opens on its first row, not on its ✕ (TV-Focus, "A PANEL").
-	await expect(panel.locator('.srow2').first().locator('button').first()).toBeFocused();
+	// It opens on its first row, not on its ✕ (TV-Focus, "A PANEL"), on the
+	// quality in use: here the first, the one this server plays from.
+	const qualities = panel.locator('.srow2').first().locator('button');
+	await expect(qualities.first()).toHaveClass(/\bon\b/);
+	await expect(qualities.first()).toBeFocused();
 
 	// ← → move along the row and OK takes the value. SPEED is this episode's
 	// alone, so nothing here changes what the series carries to every episode.
@@ -300,6 +316,27 @@ test('the settings cell opens the 420px panel, ← → changes a row, BACK gives
 	await page.keyboard.press('Escape');
 	await expect(panel).toHaveCount(0);
 	await expect(settings).toBeFocused();
+
+	// Another quality chosen (this episode's alone, so nothing is kept past
+	// it): the panel opens on that one, so OK there keeps it.
+	await page.keyboard.press('Enter');
+	await expect(panel).toBeVisible();
+	await expect(qualities.first()).toBeFocused();
+	await page.keyboard.press('ArrowRight');
+	const second = qualities.nth(1);
+	await expect(second).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(second).toHaveClass(/\bon\b/);
+	await page.keyboard.press('Escape');
+	await expect(panel).toHaveCount(0);
+	await expect(settings).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(panel).toBeVisible();
+	await expect(second).toHaveClass(/\bon\b/);
+	await expect(second).toBeFocused();
+	await expect(qualities.first()).not.toHaveClass(/\bon\b/);
+	await page.keyboard.press('Escape');
+	await expect(panel).toHaveCount(0);
 });
 
 /**

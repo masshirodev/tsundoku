@@ -808,16 +808,22 @@
 				)
 			: null
 	);
-	/** An edition that keeps nothing of this family: its doors to the queue go, and reading online, which asks `dlStates`, stays. */
+	/** An edition that keeps nothing of this family: its doors to the queue go, and reading online stays. */
 	const notHere = $derived('notHere' in data.downloads && !!data.downloads.notHere);
 	const keepsIt = $derived(data.downloads.kind === 'ok' && !notHere);
 	const canDownload = $derived(keepsIt && !!dlStates && offline.online);
-	/** The series reads its chapters online here: the panel's CONTINUE and the bar's ▶ both ask it. */
-	const readsOnlineHere = $derived(!!dlStates && offline.online);
+	/**
+	 * The series reads its chapters online here: the panel's CONTINUE and the
+	 * bar's ▶ both ask it, as the rows do (a source the engine serves, or a
+	 * server of the reader's own, which needs no engine; doc/OPDS.md, "In the
+	 * library"). Offline nothing reads online; the rows say so on their own.
+	 */
+	const readsOnlineHere = $derived((!!dlStates || !!data.opds?.server) && offline.online);
 	/**
 	 * The bar's ▶: what the panel's CTA opens and says, decided once
 	 * (`continueCta`): a folded book's edition, NO FILE and NOT READ YET dimmed
-	 * and opening nothing. The bar is never drawn under the outline.
+	 * and opening nothing, a book sent whole its download (`keepThenOpen`, as
+	 * its row). The bar is never drawn under the outline.
 	 */
 	const go = $derived(
 		continueCta({
@@ -826,7 +832,8 @@
 			outline: false,
 			anime: kindFacts(series.kind).medium === 'video',
 			readOnline: readsOnlineHere,
-			notYet
+			notYet,
+			whole: data.opds?.files
 		})
 	);
 	/** The bulk bar's DOWNLOAD: selected chapters it would queue or retry. */
@@ -1094,7 +1101,20 @@
 			<a
 				class="cell go"
 				class:dim={go.dimmed !== null}
-				href={go.opens === null ? undefined : readHref(go.opens)}
+				href={go.opens === null
+					? undefined
+					: go.whole
+						? resolve('/read/[entry]/download', { entry: String(go.opens) })
+						: readHref(go.opens)}
+				data-sveltekit-preload-data={go.whole ? 'off' : undefined}
+				onclick={(e) => {
+					// A book sent whole: its download first, as its row; nothing preloaded
+					// before it is asked for (SeriesPanel's `openWhole`).
+					if (!go.whole || go.opens === null || e.button !== 0) return;
+					if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+					e.preventDefault();
+					void keepThenOpen(go.opens);
+				}}
 				aria-disabled={go.stop === 'inert' || undefined}
 				tabindex={go.stop === 'inert' ? 0 : undefined}
 				data-focus-mark="in"
@@ -1414,6 +1434,8 @@
 					highlights={data.highlights}
 					readOnline={readsOnlineHere}
 					{notYet}
+					whole={data.opds?.files}
+					onwhole={(id) => void keepThenOpen(id)}
 					shelves={data.shelves}
 					cached={cachedCount}
 					kept={keptHere?.kept ?? 0}

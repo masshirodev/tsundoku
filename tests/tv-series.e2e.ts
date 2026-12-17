@@ -4,9 +4,10 @@ import { expect, test } from './fixtures';
  * The series screen on a TV. It opens Boku no Kokoro no Yabai Yatsu, which no
  * flow file writes: the flow files run beside the `tv` project on the shared
  * preview's one database (doc/TESTING.md, "The readers beside the flows"). The
- * RATING test moves the rating one half-bar down and back, so the series ends
- * where it started (8), and the FAV test presses FAV twice, so it ends as it
- * started. The block's DOWNLOAD and FOLLOW panels need a series with a
+ * RATING cases move the rating one half-bar down and back, take the series to
+ * unrated, and tap it a half-bar down, each put back in a `finally`, so the
+ * series ends where it started (8), and the FAV test presses FAV twice, so it
+ * ends as it started. The block's DOWNLOAD and FOLLOW panels need a series with a
  * source, which the seed has none of: those open Lindenborough Heir on the
  * browse world's server (tv-move's), and only read.
  */
@@ -39,83 +40,268 @@ test('the first arrow lands on ▶ CONTINUE', async ({ page }) => {
 	expect(onContinue).toBe(true);
 });
 
-test('RATING keeps ← →: the value moves, the mark does not walk the halves', async ({ page }) => {
-	await open(page);
-	// On a TV the slider is the block's copy, under CONTINUE (the other is hidden).
-	const halves = page.locator('.tv-block .rs .half');
-	// Which half-cell is the chosen one: its index is the value, in half-bars.
-	const chosen = () =>
-		halves.evaluateAll((cells) =>
-			cells.findIndex((c) => c.getAttribute('aria-pressed') === 'true')
-		);
-	const before = await chosen();
-	expect(before).toBeGreaterThan(0);
-	await expect(page.locator('.rs:visible')).toHaveCount(1);
-	// ↓ from CONTINUE enters the block on RATING, as the board's hint says, on
-	// the chosen half (its index is the value less one).
-	await page.keyboard.press('ArrowDown');
-	await page.keyboard.press('ArrowDown');
-	const first = halves.nth(before);
-	await expect(first).toHaveAttribute('aria-pressed', 'true');
-	expect(await first.evaluate((n) => n === document.activeElement)).toBe(true);
-	// The row says it owns ← → (src/lib/focus/dom.ts, keepsArrow).
-	expect(
-		await page.locator('.tv-block .rs .track').evaluate((n) => n.hasAttribute('data-focus-adjust'))
-	).toBe(true);
+/** Which half-cell is the chosen one: its index is the value less one, -1 unrated. */
+const chosenOf = (halves: import('@playwright/test').Locator) =>
+	halves.evaluateAll((cells) => cells.findIndex((c) => c.getAttribute('aria-pressed') === 'true'));
 
-	await page.keyboard.press('ArrowLeft');
-	// One half-bar down, and focus stayed on the half-cell it was on.
-	await expect.poll(chosen).toBe(before - 1);
-	expect(await first.evaluate((n) => n === document.activeElement)).toBe(true);
-
-	const back = page.waitForResponse(
-		(r) =>
-			r.url().endsWith('?/rate') &&
-			r.request().method() === 'POST' &&
-			// The chosen half's index is the value less one ("Rate 1 of 10" is the first).
-			r
-				.request()
-				.postData()
-				?.includes(`\r\n\r\n${before + 1}\r\n`) === true
-	);
-	await page.keyboard.press('ArrowRight');
-	// And back: the series is as it was, and stored so (the page is not left mid-save).
-	await expect.poll(chosen).toBe(before);
-	expect(await first.evaluate((n) => n === document.activeElement)).toBe(true);
-	expect((await back).ok()).toBe(true);
-});
-
-test('↓ ↓ from arrival lands on the chosen half, and OK there leaves the rating as it was', async ({
-	page
-}) => {
-	await open(page);
-	const halves = page.locator('.tv-block .rs .half');
-	const chosen = () =>
-		halves.evaluateAll((cells) =>
-			cells.findIndex((c) => c.getAttribute('aria-pressed') === 'true')
-		);
-	const before = await chosen();
-	expect(before).toBeGreaterThan(0);
-	await page.keyboard.press('ArrowDown');
-	await page.keyboard.press('ArrowDown');
-	const focused = await page.evaluate(() => {
+/** The block's half that has focus, by its name, or '' when focus is elsewhere. */
+const focusedHalf = (page: import('@playwright/test').Page) =>
+	page.evaluate(() => {
 		const a = document.activeElement as HTMLElement | null;
 		return a?.matches('.tv-block .half') ? (a.getAttribute('aria-label') ?? '') : '';
 	});
-	expect(focused).toBe(`Rate ${before + 1} of 10`);
-	// OK is a click on a TV: it commits the half it is on, which is the stored value.
-	const posted = page
-		.waitForResponse((r) => r.url().endsWith('?/rate') && r.request().method() === 'POST', {
-			timeout: 3_000
-		})
-		.catch(() => null);
+
+/** The series' rating set through its screen's own action, as the slider posts it. */
+async function rateBy(page: import('@playwright/test').Page, series: string, n: number) {
+	const status = await page.evaluate(
+		async ([url, value]) => {
+			const body = new FormData();
+			body.set('rating', value);
+			const r = await fetch(url, {
+				method: 'POST',
+				body,
+				headers: { 'x-sveltekit-action': 'true' }
+			});
+			return r.status;
+		},
+		[`${series}?/rate`, String(n)]
+	);
+	expect(status).toBe(200);
+}
+
+/**
+ * OK on the focused half: the click reaches it (so the silence after means
+ * something), and nothing is posted to `?/rate` over a whole window.
+ */
+async function okPostsNothing(page: import('@playwright/test').Page) {
+	const posts: string[] = [];
+	const onRequest = (r: import('@playwright/test').Request) => {
+		if (r.method() === 'POST' && r.url().endsWith('?/rate')) posts.push(r.postData() ?? '');
+	};
+	page.on('request', onRequest);
+	await page.evaluate(() => {
+		const w = window as unknown as { __okClicks: string[] };
+		w.__okClicks = [];
+		document.addEventListener(
+			'click',
+			(e) => {
+				const t = e.target as HTMLElement;
+				if (t.matches('.tv-block .half')) w.__okClicks.push(t.getAttribute('aria-label') ?? '');
+			},
+			{ capture: true, once: true }
+		);
+	});
+	const on = await focusedHalf(page);
 	await page.keyboard.press('Enter');
-	const answer = await posted;
-	if (answer) expect(answer.ok()).toBe(true);
-	await expect.poll(chosen).toBe(before);
-	await page.reload();
-	await expect(page.getByRole('heading', { name: TITLE })).toBeVisible();
-	await expect.poll(chosen).toBe(before);
+	await expect
+		.poll(() => page.evaluate(() => (window as unknown as { __okClicks: string[] }).__okClicks))
+		.toEqual([on]);
+	const until = Date.now() + 1500;
+	await expect
+		.poll(
+			() => (posts.length ? `posted ${posts.length}` : Date.now() >= until ? 'quiet' : 'watching'),
+			{ timeout: 7_500, intervals: [100] }
+		)
+		.toBe('quiet');
+	page.off('request', onRequest);
+}
+
+test.describe('RATING', () => {
+	// One series, its rating moved and put back: these run in order, never beside each other.
+	test.describe.configure({ mode: 'default' });
+
+	test('RATING keeps ← →: the value moves, the mark does not walk the halves', async ({ page }) => {
+		await open(page);
+		// On a TV the slider is the block's copy, under CONTINUE (the other is hidden).
+		const halves = page.locator('.tv-block .rs .half');
+		// Which half-cell is the chosen one: its index is the value, in half-bars.
+		const chosen = () =>
+			halves.evaluateAll((cells) =>
+				cells.findIndex((c) => c.getAttribute('aria-pressed') === 'true')
+			);
+		const before = await chosen();
+		expect(before).toBeGreaterThan(0);
+		await expect(page.locator('.rs:visible')).toHaveCount(1);
+		// ↓ from CONTINUE enters the block on RATING, as the board's hint says, on
+		// the chosen half (its index is the value less one).
+		await page.keyboard.press('ArrowDown');
+		await page.keyboard.press('ArrowDown');
+		const first = halves.nth(before);
+		await expect(first).toHaveAttribute('aria-pressed', 'true');
+		expect(await first.evaluate((n) => n === document.activeElement)).toBe(true);
+		// The row says it owns ← → (src/lib/focus/dom.ts, keepsArrow).
+		expect(
+			await page
+				.locator('.tv-block .rs .track')
+				.evaluate((n) => n.hasAttribute('data-focus-adjust'))
+		).toBe(true);
+
+		await page.keyboard.press('ArrowLeft');
+		// One half-bar down, and focus stayed on the half-cell it was on.
+		await expect.poll(chosen).toBe(before - 1);
+		expect(await first.evaluate((n) => n === document.activeElement)).toBe(true);
+
+		const back = page.waitForResponse(
+			(r) =>
+				r.url().endsWith('?/rate') &&
+				r.request().method() === 'POST' &&
+				// The chosen half's index is the value less one ("Rate 1 of 10" is the first).
+				r
+					.request()
+					.postData()
+					?.includes(`\r\n\r\n${before + 1}\r\n`) === true
+		);
+		await page.keyboard.press('ArrowRight');
+		// And back: the series is as it was, and stored so (the page is not left mid-save).
+		await expect.poll(chosen).toBe(before);
+		expect(await first.evaluate((n) => n === document.activeElement)).toBe(true);
+		expect((await back).ok()).toBe(true);
+	});
+
+	test('↓ ↓ from arrival lands on the chosen half, and OK there leaves the rating as it was', async ({
+		page
+	}) => {
+		await open(page);
+		const halves = page.locator('.tv-block .rs .half');
+		const before = await chosenOf(halves);
+		expect(before).toBeGreaterThan(0);
+		await page.keyboard.press('ArrowDown');
+		await page.keyboard.press('ArrowDown');
+		await expect(focusedHalf(page)).resolves.toBe(`Rate ${before + 1} of 10`);
+		// OK, the board's OK OR BACK DONE: it reaches the half, and posts nothing.
+		await okPostsNothing(page);
+		await expect.poll(() => chosenOf(halves)).toBe(before);
+		await expect(focusedHalf(page)).resolves.toBe(`Rate ${before + 1} of 10`);
+		await page.reload();
+		await expect(page.getByRole('heading', { name: TITLE })).toBeVisible();
+		await expect.poll(() => chosenOf(halves)).toBe(before);
+	});
+
+	test('unrated, ↓ ↓ lands on the first half, and OK there does not rate it 1', async ({
+		page
+	}) => {
+		await open(page);
+		const halves = page.locator('.tv-block .rs .half');
+		const before = await chosenOf(halves);
+		expect(before).toBeGreaterThan(0);
+		const series = new URL(page.url()).pathname;
+		// Unrated through the screen's own action, and put back the same way.
+		await rateBy(page, series, 0);
+		try {
+			await page.reload();
+			await expect(page.getByRole('heading', { name: TITLE })).toBeVisible();
+			await expect.poll(() => chosenOf(halves)).toBe(-1);
+			await page.keyboard.press('ArrowDown');
+			await page.keyboard.press('ArrowDown');
+			await expect(focusedHalf(page)).resolves.toBe('Rate 1 of 10');
+			await okPostsNothing(page);
+			await expect.poll(() => chosenOf(halves)).toBe(-1);
+			await page.reload();
+			await expect(page.getByRole('heading', { name: TITLE })).toBeVisible();
+			await expect.poll(() => chosenOf(halves)).toBe(-1);
+			// ← → still rate: → takes it to 1, ← back to unrated.
+			await page.keyboard.press('ArrowDown');
+			await page.keyboard.press('ArrowDown');
+			await expect(focusedHalf(page)).resolves.toBe('Rate 1 of 10');
+			const one = page.waitForResponse(
+				(r) =>
+					r.url().endsWith('?/rate') && r.request().postData()?.includes('\r\n\r\n1\r\n') === true
+			);
+			await page.keyboard.press('ArrowRight');
+			expect((await one).ok()).toBe(true);
+			await expect.poll(() => chosenOf(halves)).toBe(0);
+			const none = page.waitForResponse(
+				(r) =>
+					r.url().endsWith('?/rate') && r.request().postData()?.includes('\r\n\r\n0\r\n') === true
+			);
+			await page.keyboard.press('ArrowLeft');
+			expect((await none).ok()).toBe(true);
+			await expect.poll(() => chosenOf(halves)).toBe(-1);
+		} finally {
+			await rateBy(page, series, before + 1);
+		}
+		await page.reload();
+		await expect(page.getByRole('heading', { name: TITLE })).toBeVisible();
+		await expect.poll(() => chosenOf(halves)).toBe(before);
+	});
+
+	test('a pointer’s tap on a half still rates on a TV', async ({ page }) => {
+		await open(page);
+		const halves = page.locator('.tv-block .rs .half');
+		const before = await chosenOf(halves);
+		expect(before).toBeGreaterThan(0);
+		const series = new URL(page.url()).pathname;
+		try {
+			// A mouse plugged into the TV: a tap on the half below the chosen one rates it.
+			const lower = page.waitForResponse(
+				(r) =>
+					r.url().endsWith('?/rate') &&
+					r.request().postData()?.includes(`\r\n\r\n${before}\r\n`) === true
+			);
+			await halves.nth(before - 1).click();
+			expect((await lower).ok()).toBe(true);
+			await expect.poll(() => chosenOf(halves)).toBe(before - 1);
+		} finally {
+			await rateBy(page, series, before + 1);
+		}
+		await page.reload();
+		await expect(page.getByRole('heading', { name: TITLE })).toBeVisible();
+		await expect.poll(() => chosenOf(halves)).toBe(before);
+	});
+});
+
+/**
+ * The Work screen's RATING is the slider's other kind of half, a submit button
+ * in a form, which posts on any click. The seed's Work (Kamome Tetsudou: every
+ * part unrated, so its rating is settable) is shared with the frame specs, so
+ * its `?/rate` is answered here and never reaches the database, even if OK
+ * did post.
+ */
+test('the Work screen’s RATING: OK on a half or the 0 posts nothing on a TV', async ({ page }) => {
+	const posts: string[] = [];
+	await page.route(
+		(u) => /^\/work\/\d+$/.test(u.pathname) && u.search === '?/rate',
+		async (route) => {
+			posts.push(route.request().postData() ?? '');
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: '{"type":"success","status":200}'
+			});
+		}
+	);
+	await page.goto('/?sort=title');
+	await page.locator('.grid .tile.work', { hasText: 'Kamome Tetsudou' }).click();
+	await expect(page).toHaveURL(/\/work\/\d+$/);
+	await expect(page.locator('.rrow .rs .lab-top')).toHaveText('UNRATED');
+	for (const cell of [
+		page.locator('.rrow .rs .half').first(),
+		page.locator('.rrow .rs .zero'),
+		page.locator('.rrow .rs .half').nth(6)
+	]) {
+		await expect(cell).toBeVisible();
+		await cell.focus();
+		// Heard first, then pressed: so the silence after is OK's, not a press that never came.
+		await cell.evaluate((n) => {
+			const w = window as unknown as { __okHit: boolean };
+			w.__okHit = false;
+			n.addEventListener('click', () => (w.__okHit = true), { once: true });
+		});
+		await page.keyboard.press('Enter');
+		await expect
+			.poll(() => page.evaluate(() => (window as unknown as { __okHit: boolean }).__okHit))
+			.toBe(true);
+		const until = Date.now() + 1500;
+		await expect
+			.poll(
+				() =>
+					posts.length ? `posted ${posts.join(' | ')}` : Date.now() >= until ? 'quiet' : 'watching',
+				{ timeout: 7_500, intervals: [100] }
+			)
+			.toBe('quiet');
+	}
+	await expect(page.locator('.rrow .rs .lab-top')).toHaveText('UNRATED');
+	await expect(page).toHaveURL(/\/work\/\d+$/);
 });
 
 test('every row of the column fits its 352px, nothing sits over ▶ CONTINUE, and MORE’s rows fit its panel', async ({

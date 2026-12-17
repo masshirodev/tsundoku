@@ -12,6 +12,7 @@ const { getDb } = await import('$lib/server/db');
 const plugins = await import('$lib/server/novels/plugins');
 const solver = await import('$lib/server/novels/solver');
 const { NotPublicError } = await import('$lib/server/net-guard');
+const { NO_EXT_FILTERS } = await import('$lib/library/ext-filters');
 const { parseIndex, langCode, newer, repoUrl, isNovelRepoAddress, NovelRepoError } =
 	await import('$lib/library/lnreader-index');
 type Fetcher = import('$lib/server/novels/plugins').Fetcher;
@@ -173,6 +174,110 @@ describe('a plugin', () => {
 		plugins.removePlugin('royalroad');
 		expect(plugins.installedPlugins()).toEqual([]);
 		expect(existsSync(file)).toBe(false);
+	});
+});
+
+describe('two repositories listing one plugin', () => {
+	const ONE = 'https://one.example/plugins.min.json';
+	const TWO = 'https://two.example/plugins.min.json';
+	const X = 'exampleplugin';
+	const own = (id: string, version: string, repo: string) => ({
+		id,
+		name: id === X ? 'Example Plugin' : 'Other Plugin',
+		site: `https://${id}.example/`,
+		lang: 'English',
+		version,
+		url: `${new URL(repo).origin}/${id}-${version}.js`,
+		iconUrl: `${new URL(repo).origin}/${id}.png`
+	});
+	/** [repo] lists [versions] of X (none: only another plugin, as an index is never empty). */
+	const lists = (repo: string, ...versions: string[]) => {
+		const entries = versions.length
+			? versions.map((v) => own(X, v, repo))
+			: [own('otherplugin', '1.0.0', repo)];
+		files[repo] = JSON.stringify(entries);
+		for (const e of entries) files[e.url] = `exports.default = { id: "${e.id}" }; // ${e.version}`;
+	};
+	const quiet = async () => ({ name: 'Example Plugin', version: '' });
+	const row = () =>
+		db.prepare(`SELECT repo_id, version FROM novel_plugins WHERE id = ?`).get(X) as {
+			repo_id: number | null;
+			version: string;
+		};
+	const mine = () => plugins.installedPlugins().find((p) => p.id === X)!;
+	/** Both repositories added, X installed at 1.0.0 from [from]. */
+	async function installedFrom(from: 'one' | 'two') {
+		lists(ONE, ...(from === 'one' ? ['1.0.0'] : []));
+		lists(TWO, ...(from === 'two' ? ['1.0.0'] : []));
+		const one = await plugins.addNovelRepo(ONE, 1_000, fetcher);
+		const two = await plugins.addNovelRepo(TWO, 1_000, fetcher);
+		await plugins.installPlugin(X, 1_000, fetcher, quiet);
+		expect(row()).toEqual({ repo_id: from === 'one' ? one : two, version: '1.0.0' });
+		return { one, two };
+	}
+
+	it('offers and installs the update of the repository it came from, though a lower one lists it', async () => {
+		const { one, two } = await installedFrom('two');
+		lists(ONE, '1.0.0');
+		lists(TWO, '1.1.0');
+		await plugins.refreshNovelRepo(one, 2_000, fetcher);
+		await plugins.refreshNovelRepo(two, 2_000, fetcher);
+		expect(mine().update).toBe('1.1.0');
+		await plugins.installPlugin(X, 3_000, fetcher, quiet);
+		expect(row()).toEqual({ repo_id: two, version: '1.1.0' });
+	});
+
+	it('never offers another repository’s newer version, even when its own stopped answering', async () => {
+		const { one, two } = await installedFrom('two');
+		lists(ONE, '1.1.0');
+		await plugins.refreshNovelRepo(one, 2_000, fetcher);
+		expect(mine().update).toBeNull();
+		delete files[TWO];
+		expect(await plugins.refreshNovelRepo(two, 3_000, fetcher)).toBe(false);
+		expect(mine().update).toBeNull();
+		await plugins.installPlugin(X, 4_000, fetcher, quiet);
+		expect(row()).toEqual({ repo_id: two, version: '1.0.0' });
+	});
+
+	it('says its repository no longer lists it, when only another one does', async () => {
+		const { one, two } = await installedFrom('one');
+		lists(ONE);
+		lists(TWO, '1.1.0');
+		await plugins.refreshNovelRepo(one, 2_000, fetcher);
+		await plugins.refreshNovelRepo(two, 2_000, fetcher);
+		expect(mine()).toMatchObject({ update: null, obsolete: false });
+		await expect(plugins.installPlugin(X, 3_000, fetcher, quiet)).rejects.toThrow(
+			`one.example no longer lists ${X}`
+		);
+		expect(row()).toEqual({ repo_id: one, version: '1.0.0' });
+	});
+
+	it('updates from any repository that lists it once its own was removed', async () => {
+		const { one, two } = await installedFrom('one');
+		lists(TWO, '1.1.0');
+		await plugins.refreshNovelRepo(two, 2_000, fetcher);
+		plugins.removeNovelRepo(one);
+		expect(row().repo_id).toBeNull();
+		expect(mine().update).toBe('1.1.0');
+		await plugins.installPlugin(X, 3_000, fetcher, quiet);
+		expect(row()).toEqual({ repo_id: two, version: '1.1.0' });
+	});
+
+	it('REPOSITORY finds it under either repository, and the row stays the first one’s', async () => {
+		lists(ONE, '1.0.0');
+		lists(TWO, '1.1.0');
+		const one = await plugins.addNovelRepo(ONE, 1_000, fetcher);
+		const two = await plugins.addNovelRepo(TWO, 1_000, fetcher);
+		const under = (repo: number) =>
+			plugins
+				.pluginsAvailable({
+					filters: { ...NO_EXT_FILTERS, repo: `n${repo}` },
+					languages: []
+				})
+				.rows.map((r) => [r.id, r.repoId, r.version]);
+		expect(under(two)).toEqual([[X, one, '1.0.0']]);
+		expect(under(one)).toEqual([[X, one, '1.0.0']]);
+		expect(plugins.pluginsAvailable({ languages: [] }).rows).toHaveLength(1);
 	});
 });
 

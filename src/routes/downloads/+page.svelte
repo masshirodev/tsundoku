@@ -173,8 +173,9 @@
 				detail="CH. {formatNumber(d.number)}{pages}"
 				progress={p.fraction}
 				meta="{count(v.queued)} QUEUED · {v.series} SERIES{spaceLine && ` · ${spaceLine}`}"
-				metaRight="{count(data.recent.hour)} DOWNLOADED IN THE LAST HOUR · NEW →"
-				metaHref={newHref}
+				metaRight="{count(data.recent.hour)} DOWNLOADED IN THE LAST HOUR"
+				cell="NEW →"
+				cellHref={newHref}
 			/>
 		</div>
 		<div class="short">
@@ -185,7 +186,8 @@
 				progress={p.fraction}
 				meta="{count(v.queued)} QUEUED"
 				metaRight="{count(data.recent.hour)} IN 1 H"
-				metaHref={newHref}
+				cell="NEW →"
+				cellHref={newHref}
 			/>
 		</div>
 	{:else if v && paused && v.queued > 0}
@@ -204,8 +206,9 @@
 			detail="{Math.round(d.progress * 100)}%"
 			progress={d.progress}
 			meta="{count(v.queued)} QUEUED · {v.series} SERIES"
-			metaRight="{count(data.recent.hour)} IN THE LAST HOUR · NEW →"
-			metaHref={newHref}
+			metaRight="{count(data.recent.hour)} IN THE LAST HOUR"
+			cell="NEW →"
+			cellHref={newHref}
 		/>
 	{/if}
 
