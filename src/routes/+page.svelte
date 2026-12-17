@@ -2371,8 +2371,8 @@
 				total: count(data.scan.bytesTotal)
 			})}
 			progress={data.scan.bytesTotal > 0 ? data.scan.bytesDone / data.scan.bytesTotal : 0}
-			metaRight={m.open_band_log()}
-			metaHref="/import/log?job={data.scan.id}"
+			cell={m.open_band_log()}
+			cellHref="/import/log?job={data.scan.id}"
 		/>
 	{:else if data.scan && scanning && data.scan.sourceLabel === BACKUP_LABEL}
 		<!-- A backup importing:
@@ -2385,8 +2385,8 @@
 			detail="{count(data.scan.bytesDone)} OF {count(data.scan.bytesTotal)} SERIES"
 			progress={data.scan.bytesTotal > 0 ? data.scan.bytesDone / data.scan.bytesTotal : 0}
 			meta="{count(data.scan.seriesFound)} SO FAR ON NEW"
-			metaRight="LOG →"
-			metaHref="/import/log?job={data.scan.id}"
+			cell="LOG →"
+			cellHref="/import/log?job={data.scan.id}"
 		/>
 	{:else if data.scan && scanning}
 		<Banner
@@ -2473,8 +2473,8 @@
 				title={keepBand.title}
 				progress={keepBand.bar}
 				meta={keepBand.detail}
-				metaRight="{keeping.tablet ? m.local_on_tablet() : m.local_on_phone()} →"
-				metaHref={resolve('/settings/phone')}
+				cell="{keeping.tablet ? m.local_on_tablet() : m.local_on_phone()} →"
+				cellHref={resolve('/settings/phone')}
 			/>
 		{:else}
 			<Banner

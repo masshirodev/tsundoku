@@ -10,7 +10,8 @@
 	 * disagree -- see doc/design/README.md, "Departures".
 	 *
 	 * - `reveal`: 52px magenta, `● HIDDEN SHOWN`, an outlined HIDE AGAIN.
-	 * - `progress`: panel band, title + detail, a 4px bar, a second meta row.
+	 * - `progress`: panel band, title + detail, a 4px bar, a second meta row,
+	 *   and with `cellHref` an accent end cell, full height (doc/BANDS.md).
 	 * - `action`: 60px panel band, two stacked lines, an accent action cell,
 	 *   and with `ondismiss` `Band`'s plain ✕ cell after it (doc/BANDS.md).
 	 * - `info`: 48px panel band, one line, detail on the right.
@@ -23,7 +24,8 @@
 		detailHref,
 		meta,
 		metaRight,
-		metaHref,
+		cell,
+		cellHref,
 		progress,
 		action,
 		ondismiss,
@@ -35,11 +37,16 @@
 		detail?: string;
 		/** Where an action band's detail line leads, when it is a link ("SEE LOG"). */
 		detailHref?: string;
-		/** Second row of a progress band. */
+		/** Second row of a progress band: its left and right, both prose. */
 		meta?: string;
 		metaRight?: string;
-		/** Where the second row's right side leads, when it is a link ("NEW →"). */
-		metaHref?: string;
+		/**
+		 * A progress band's door (`LOG →`, `NEW →`, `ON THIS PHONE →`): the
+		 * band's end cell, its whole height, with its words only; the count
+		 * beside it stays prose in `metaRight`.
+		 */
+		cell?: string;
+		cellHref?: string;
 		progress?: number;
 		/** The action cell: a form button or a link, supplied by the caller. */
 		action?: Snippet;
@@ -72,18 +79,21 @@
 	</div>
 {:else if kind === 'progress'}
 	<div class="band progress" role="status">
-		<div class="line">
-			<div>{title}</div>
-			{#if detail}<div class="dim">{detail}</div>{/if}
+		<div class="col">
+			<div class="line">
+				<div>{title}</div>
+				{#if detail}<div class="dim">{detail}</div>{/if}
+			</div>
+			<ProgressBar value={progress ?? 0} height={4} />
+			<div class="line meta">
+				<div>{meta}</div>
+				{#if metaRight}<div>{metaRight}</div>{/if}
+			</div>
 		</div>
-		<ProgressBar value={progress ?? 0} height={4} />
-		<div class="line meta">
-			<div>{meta}</div>
-			{#if metaRight && metaHref}
-				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the caller resolves it -->
-				<a class="meta-link" href={metaHref}>{metaRight}</a>
-			{:else if metaRight}<div>{metaRight}</div>{/if}
-		</div>
+		{#if cell && cellHref}
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the caller resolves it -->
+			<a class="door" href={cellHref} data-focus-mark="in">{cell}</a>
+		{/if}
 	</div>
 {:else if kind === 'action'}
 	<div class="band act" role="status">
@@ -144,12 +154,32 @@
 		letter-spacing: inherit;
 		cursor: pointer;
 	}
+	/* A row: the band's column at 16px/10px, then its door, if it has one. */
 	.progress {
+		border-bottom: var(--hairline);
+		background: var(--surface-panel);
+	}
+	.col {
+		flex: 1;
+		min-width: 0;
+		display: flex;
 		flex-direction: column;
 		gap: 10px;
 		padding: 16px var(--pad);
-		border-bottom: var(--hairline);
-		background: var(--surface-panel);
+	}
+	/* The door is a cell, as every band's action is (`.act`'s): accent, the
+	   band's whole height, out to its edge, its hairline against the column. */
+	.door {
+		flex-shrink: 0;
+		display: flex;
+		align-items: center;
+		padding: 0 var(--pad);
+		border-left: var(--hairline);
+		background: var(--accent);
+		color: var(--on-accent);
+		font: var(--type-control);
+		white-space: nowrap;
+		text-decoration: none;
 	}
 	/* One line each, as the mocks draw them: a long title is cut, never wrapped. */
 	.line {
@@ -169,10 +199,6 @@
 	.meta {
 		font: var(--type-meta);
 		color: var(--text-2);
-	}
-	.meta-link {
-		color: var(--text-2);
-		text-decoration: none;
 	}
 	.act {
 		align-items: center;
