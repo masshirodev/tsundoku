@@ -115,20 +115,81 @@ Never for a hidden series, while reveal is on, or incognito.
 
 `src/service-worker.ts` answers from three caches:
 
-| Cache                    | What                                         | How                                                                                                |
-| ------------------------ | -------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `tsundoku-shell-<build>` | this build's scripts, styles, fonts, statics | cache first; old builds' shells deleted (the web edition: once no open tab runs them, c1138)       |
-| `tsundoku-entries`       | cached chapters                              | page images **cache first**; manifests and the reader's page network first, the cache when offline |
-| `tsundoku-screens`       | the last copy of each screen and its data    | network first; used only when the network fails                                                    |
+| Cache                    | What                                         | How                                                                                                                             |
+| ------------------------ | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `tsundoku-shell-<build>` | this build's scripts, styles, fonts, statics | cache first; an old build's shell stays while a kept screen names it (below; the web edition: while an open tab runs it, c1138) |
+| `tsundoku-entries`       | cached chapters                              | page images **cache first**; manifests and the reader's page network first, the cache when offline                              |
+| `tsundoku-screens`       | the last copy of each screen and its data    | network first; used only when the network fails                                                                                 |
 
-Offline, a screen never seen falls back to the library's last copy. Writes
-(POSTs) always go to the network. The reader reads `?p` from the URL itself,
-because a cached reader page was rendered for whatever page it was cached at.
+Offline, a screen never seen falls back to the library's last copy where
+that copy can run: one level down (`/search`, `/settings`). Its files are
+named relative to the page (`./_app/…`), so under `/series/<id>` they would be
+`/series/_app/…`, which nothing serves, and the answer there is `503 offline`.
+Writes (POSTs) always go to the network. The reader reads `?p` from the URL
+itself, because a cached reader page was rendered for whatever page it was
+cached at.
 
 **Nothing rendered while reveal is on is kept.** The server marks those
 responses `cache-control: no-store` (`src/hooks.server.ts`), and the service
 worker never stores a `no-store` response. So the offline library can't show a
 hidden title, even when reveal was on the last time the library loaded.
+
+### A screen kept under an older build
+
+A kept screen, and a chapter's reader page in `tsundoku-entries`, are HTML
+naming the files of the build that drew them: its stylesheets and SvelteKit's
+`start` and `app` entries, which the page's inline boot imports (the rest of
+the build is named in the `Link` header and in those entries' own imports).
+After an update the server no longer has them. Served then, such a copy draws,
+its scripts 404, and SvelteKit's client stands on its bare
+`500 | Internal Error`: seen after 2026.12.14, when a navigation's request
+failed and the worker answered with a screen kept by the build before
+(c1386). So (`src/lib/cache/kept-shells.ts`):
+
+- **Which build a copy needs is read from the copy**, not stamped on it: a
+  stamp would miss every copy already on a device. The names are
+  content-hashed, so any cache holding them runs the page, whatever build
+  wrote it, and a shell is a whole build, kept at once.
+- **A copy is answered only when its files are at hand.** When the network
+  fails, each kept document in the caches the request falls back to, then the
+  library's copy, is checked in turn: one whose files are in no shell is
+  passed over, and with none left the answer is `503 offline`. A screen's
+  data (`__data.json`) and a chapter's pages name no file and are answered as
+  before.
+- **An update keeps an old shell while a kept document names it.** The
+  self-hosted worker's `activate` reads every document in `tsundoku-screens`
+  and every reader page in `tsundoku-entries`, keeps each older
+  `tsundoku-shell-<build>` holding a file one of them needs, and deletes the
+  rest. A file is taken from the new build's shell where it has it, so a
+  file two builds share holds no old shell back. Files under
+  `/_app/immutable/` are answered from whichever cache has them, then the
+  network, so an old screen runs offline with its own old scripts, and a tab
+  left open across the update can still load a route it had not opened.
+- **A screen that can never run again is deleted** from `tsundoku-screens`
+  (its files are in no shell: the copies kept before this fix, whose shells
+  that worker had already deleted), so the library's CONTINUE row offers no
+  band to it. A reader page is the device cache's: it stays, and the cache's
+  own pass replaces it the next time the chapter opens online.
+- **When an old shell goes.** At the next `activate` after no kept document
+  names it: an old screen is replaced the next time it is seen online, and a
+  reader page the next time its chapter opens, so a shell lasts until then,
+  for a chapter kept and never opened again until it is hidden or
+  un-cached. There is no count or age bound: one build's shell is about
+  16 MB (1,335 files in `build/client/_app`), and the alternative, an old copy
+  treated as missing, would open no kept chapter offline after an update
+  until it was read online again.
+- **One line in the worker's console** says, at each update, which shells
+  were kept, how many dropped, how many kept documents were read and how many
+  could not run, and how long it took; another, for each navigation whose
+  fetch failed, what was answered (doc/SERVING.md, "A deploy reaches the
+  tablet", says where to read them). An `activate` whose check fails keeps
+  every old shell, and says so.
+
+A copy kept under an older build that runs is the old client against the new
+server once the network is back: its next navigation reads the new build's
+data. The deploy check (doc/SERVING.md) notices at its five-minute poll or
+when the app comes back to the front, and a page that cannot load its own
+scripts reloads once, from the network (`src/app.html`).
 
 ## Hiding takes it off the device
 
@@ -507,6 +568,11 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
 - `tests/pending-queue.spec.ts`: which answers keep the reading queue.
 - `tests/cache-sweep.spec.ts`, `tests/device-cache-db.spec.ts`: hiding takes a
   series off the device.
+- `tests/service-worker-builds.spec.ts`: the rules of a screen kept under an
+  older build (`kept-shells.ts`), on pages taken from a real build: the files
+  a page names, read past a title that looks like one; a copy passed over
+  for the library's, or for the 503; which shells an update keeps, and which
+  copies it deletes.
 - `tests/offline-flow.e2e.ts`: the production service worker end to end. It
   caches ahead, reads the next chapter with the network cut, queues the
   events, replays them when back online, and checks ↓ CACHE / REMOVE CACHE
@@ -515,7 +581,12 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   and LOOK UP (by a link, from `__data.json`, and by a load, from the page),
   and a keep pass online replaces both copies. With the service worker
   blocked, a keep pass answered for `__data.json` with a redirect, or with a
-  load's error, leaves the kept copy as it was.
+  load's error, leaves the kept copy as it was. A kept screen rewritten to
+  name a `start` no cache has is not the answer offline (the 503 under
+  `/series/<id>`; the library's copy at `/search`, which runs), and the worker
+  installed again keeps the old shell a kept screen names, drops the one
+  nothing names, answers the kept one's file offline, and deletes the screen
+  that can never run.
 - `tests/keep-plan.spec.ts`: the computer's plan and which kept series it
   hides. `tests/keep-app.spec.ts`: reading the app's answers, the sums, the
   queue's band and the PHONE row's words. `tests/phone-app-keep.e2e.ts`: the
@@ -542,6 +613,12 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   Changes made offline (a rating, FAV) need the network: only reading
   progress and highlights ("Writes that wait", above) are queued.
 - **Hidden series can't be read offline,** by design.
+- **A screen never kept, offline, is `503 offline`** below the top level:
+  the library's copy runs only one level down (`/search`), since its files are
+  named relative to it. The self-hosted app has no offline page of its own.
+- **An old build's shell can stay a long time:** as long as a kept reader page
+  names it, until its chapter is opened online again or hidden ("A screen
+  kept under an older build", above).
 - **Kept chapters can't be read yet.** K1 copies, shows and removes; the
   reader opening the files is K2.
 - **The copy stops after six hours in a day** of running in the background

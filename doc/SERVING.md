@@ -226,6 +226,55 @@ service worker leaves alone) every five minutes (`version.pollInterval` in
 (`src/routes/+layout.svelte`). Back and forward stay client-side, so history
 doesn't jump. `tests/deploy-reload.e2e.ts` fakes a deploy and checks both.
 
+That check runs inside the app, so it cannot help a page whose own scripts
+never loaded: a screen the service worker kept under the build before,
+answered when a navigation's fetch failed, names files the server no longer
+has, and SvelteKit's client stands on its bare `500 | Internal Error`. Two
+things keep that from happening:
+
+- **The service worker answers only with a copy that can run**, and keeps an
+  old build's files while a kept screen names them, so offline after an
+  update still draws (doc/OFFLINE.md, "A screen kept under an older build").
+  A screen never kept is `503 offline` below the top level: the self-hosted
+  app has no offline page of its own.
+- **A page that cannot load its own scripts reloads once** (an inline script
+  in `src/app.html`, before SvelteKit's boot): when `start`, `app` or the
+  first screen's chunk fails to load, from this origin's `/_app/immutable/`.
+  The reload goes through the service worker like any navigation, so "from
+  the network" holds as far as the worker lets it: when the fetch fails
+  again, it can no longer hand back a copy that cannot run. Once per build per
+  tab, remembered in sessionStorage (`tsundoku.reloaded:<build>`, whose value
+  is the file that failed); a second failure stands, and so does a page with
+  no storage, rather than risk a loop. Once the app runs, a route's chunk that
+  fails is SvelteKit's to handle (it loads the destination whole after a
+  deploy, or shows the app's error screen), so the page being left is never
+  reloaded for it. In Firefox the reload can be followed by a second load of
+  the same address: SvelteKit's error path, its data fetch cut short by the
+  reload, navigates there itself; the guard still holds at one reload of
+  ours. `tests/deploy-reload.e2e.ts` covers a missing first chunk once and
+  every time, a missing `start`, an older build's flag, no storage, and a
+  route's chunk after the start.
+
+**Where to look when it happens again.** Nothing reaches the server's log: a
+fetch that failed never arrived there. Three lines, all starting `tsundoku:`:
+
+- the page's, before its one reload (`… failed to load; reloading once: …`)
+  and when it stands (`… not reloading (it failed again): …`). In the page's
+  console: turn on Firefox's "Persist Logs" or Chromium's "Preserve log"
+  first, or the reload clears the first line; the session storage entry
+  above keeps the file either way (Firefox: Storage › Session Storage;
+  Chromium: Application › Session storage);
+- the service worker's, for each navigation whose fetch failed (`… could not
+be fetched (TypeError: …); answered with …`: the kept copy and the shell
+  its files are in, the library's copy, or `503 offline`, and any copy
+  refused because its files are in no cache), and one at each update (`build
+… keeps …; dropped …; … ms`). Chromium shows them in the page's console too
+  (measured); otherwise, and in Firefox, they are in the worker's own console:
+  `about:debugging#/runtime/this-firefox` › Service Workers › the app's
+  worker › Inspect, or Chromium's DevTools › Application › Service workers.
+  Firefox's placement was not measured here (its automation does not run a
+  controlled page's requests through the worker).
+
 ## The server runs from a copy of the build
 
 `yarn run serve` copies `build/` into `.serving/<timestamp>/` when it starts,
