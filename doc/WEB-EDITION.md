@@ -1422,10 +1422,15 @@ A native carries no call's id, so the split rests on one call into Java at a
 time, which is what the queue does. A call that overlapped another (once the
 queue sends several, above) is recorded with `concurrent: true` and no split,
 rather than with a number that is wrong. The `start` record's `cold` is true
-when the service worker did not yet keep the build's jar, so this is the
-build's first engine start in this browser; a new build's first start is cold
-by that test while its converted extensions, kept under `/files/engine`, are
-not. Whether the browser's cache held CheerpJ's runtime is not known: the
+when the tab, before it first asked for the jar, found none kept by the
+service worker, so this is the first engine started in this browser, or since
+its kept jars were cleared. It is decided in the tab (`web/engine-start.js`),
+before its own check that the build has a jar, since that check asks for a
+range and the service worker keeps the whole jar the moment it is asked for;
+a later start in the same tab is warm. The tab cannot name the serving build's
+cache, so a jar kept by any build counts: a new build's first start reads as
+warm while the old build's jar is still kept. Converted extensions, kept under
+`/files/engine`, are not part of the test either. Whether the browser's cache held CheerpJ's runtime is not known: the
 CDN's answers carry no sizes to a page. The log is off by default, and off,
 the worker wraps nothing, observes nothing and posts nothing.
 
@@ -1460,7 +1465,16 @@ Chromium and Firefox, cold and warm:
 1. **The walk**, `web/tests/engine-profile.e2e.ts`, with the jar
    (`TSUNDOKU_ENGINE_JAR`, "Testing"): a source's POPULAR, a series and its
    chapter list, a chapter's pages and its first page, against the made-up
-   site, cold, then again after a reload. It attaches every record and a table
+   site, twice. Cold: after the extension is installed, the service worker's
+   kept jar is deleted, so the walk's engine is the build's first start in
+   that browser, fetching and keeping the jar again, while the converted
+   extension (`/files/engine`) and CheerpJ's runtime in the browser's HTTP
+   cache stay warm. Warm: the next visit, everything kept. So the two compare
+   a reader's first visit after installing an extension with every visit
+   after it; a browser's very first start is not in the walk (it is the run's first
+   document, before the install, whose log the walk does not read), nor is an
+   extension's conversion. It
+   attaches every record and a table
    per browser and visit (one row a call: the step, `waited`, `ran`, `java`,
    `fetching` and `fetches`, `scripting` and `scripts`, the jar's reads, bytes
    and ms; and the start's steps and reads), and **time to first page**, from
@@ -2168,7 +2182,7 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   its two ways and the sidebar in one language, the tab's and its server's,
   whatever the browser's `Accept-Language` says, and in English under the
   cookie a choice of English leaves ([`I18N.md`](I18N.md), "Tests"); the
-  rest of the suite runs in `en-US`, pinned in the config. `web/tests/csp.e2e.ts` runs the build under its Content-Security-Policy, from a host of its own (`web/tests/csp-server.ts`): the start, a write and a reload with nothing refused, the three policies on what ran, the script sandbox under the engine worker's policy and refused under the page's, the plugin box under its own on a later visit, an HLS episode playing, and this document quoting the three ("The Content-Security-Policy"). `web/tests/novels.e2e.ts` runs novel plugins, a hostile one among them, with no policy from the host and under these ([`NOVELS.md`](NOVELS.md), "Its tests"). `web/tests/anime.e2e.ts` plays an episode, HLS and MP4, from a source and an engine stood in for ([`ANIME.md`](ANIME.md), "In a tab and on THIS PHONE"). `web/tests/engine-profile.e2e.ts`, with the engine's jar, walks to a chapter's first page cold and warm with the timing log on, holds the shape of each call's split and the start's record, and attaches the records, a table and time to first page ("Where a call's time goes"). `web/tests/folder.e2e.ts` reads a folder of the reader's own
+  rest of the suite runs in `en-US`, pinned in the config. `web/tests/csp.e2e.ts` runs the build under its Content-Security-Policy, from a host of its own (`web/tests/csp-server.ts`): the start, a write and a reload with nothing refused, the three policies on what ran, the script sandbox under the engine worker's policy and refused under the page's, the plugin box under its own on a later visit, an HLS episode playing, and this document quoting the three ("The Content-Security-Policy"). `web/tests/novels.e2e.ts` runs novel plugins, a hostile one among them, with no policy from the host and under these ([`NOVELS.md`](NOVELS.md), "Its tests"). `web/tests/anime.e2e.ts` plays an episode, HLS and MP4, from a source and an engine stood in for ([`ANIME.md`](ANIME.md), "In a tab and on THIS PHONE"). `web/tests/engine-profile.e2e.ts`, with the engine's jar, walks to a chapter's first page with the timing log on, once with the jar just forgotten by the service worker and once with everything kept, holds the shape of each call's split and the start's record, and attaches the records, a table and time to first page ("Where a call's time goes"). `web/tests/folder.e2e.ts` reads a folder of the reader's own
   ([`WEB-FOLDER.md`](WEB-FOLDER.md), "Testing"), `web/tests/import.e2e.ts`
   imports a Mihon backup ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "In the web
   edition"), `web/tests/duplicates.e2e.ts` finds the same book twice in a picked
