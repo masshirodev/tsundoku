@@ -192,7 +192,11 @@ watched, partly watched and streaming.
 UNHIDE write the show's `hidden` and `public` (`library.setHidden`), while the
 journal holds each season's own from merge time. Privacy must not be undone by
 putting a show back together, so the undo compares the show's live `hidden`
-with the journal's and, when they differ, gives **every season** that value
+with the journal's merge-time one (`hidden` on the journal, written by the
+merge and never by a take-out that hands the show on: a season that joined
+later and now holds the show has its own snapshot, no picture of the merge;
+a journal from before the field reads a merged season's snapshot once) and,
+when they differ, gives **every season** that value
 with `setHidden`'s own rule: hiding takes back `public`, unhiding clears the
 flag and in a hidden root makes the series public. A season taken out takes the
 show's live hide state too. **Rating, FAV, FOLLOW and a RENAME made while

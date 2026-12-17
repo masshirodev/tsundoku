@@ -1778,6 +1778,91 @@ describe('a hide made while merged', () => {
 		books.ungroupSeasons(101, NOW);
 		for (const id of [101, 102, 103]) expect(state(id)).toEqual({ hidden: 0, public: 1 });
 	});
+
+	// The show handed on to a season that joined later (a take-out's UNDO, or
+	// ADD TO A SHOW): that season's own snapshot is no picture of the show at
+	// merge time, so the merge-time seasons must not be compared with it.
+	const hidden = () =>
+		db.prepare(`SELECT id, hidden FROM series WHERE id IN (101, 102, 103) ORDER BY id`).all();
+	const handedToPutBack = (unhide: boolean) => {
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		library.setHidden([101], true);
+		books.takeOutSeason(101, 2, NOW);
+		books.putSeasonBack(101, 102, 2, NOW + 1);
+		books.takeOutSeason(101, 1, NOW + 2); // the show is 102 now
+		if (unhide) library.setHidden([102], false);
+		books.ungroupSeasons(102, NOW);
+	};
+	const handedToAppended = (unhide: boolean) => {
+		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+		books.mergeSeasons({ seriesIds: [101, 102], name: 'One Show', now: NOW });
+		library.setHidden([101], true);
+		library.setHidden([103], true);
+		books.appendSeasons({ showId: 101, seriesIds: [103], now: NOW });
+		books.renumberSeasons(101, [1, 3, 2], NOW);
+		books.takeOutSeason(101, 1, NOW); // the show is 103 now
+		if (unhide) library.setHidden([103], false);
+		books.ungroupSeasons(103, NOW);
+	};
+	const all = (h: number) => [101, 102, 103].map((id) => ({ id, hidden: h }));
+
+	it('a hide made while merged reaches a merge-time season after the show passes to a put-back one', () => {
+		handedToPutBack(false);
+		expect(hidden()).toEqual(all(1));
+	});
+
+	it('a hide made while merged reaches a merge-time season after the show passes to an appended one', () => {
+		handedToAppended(false);
+		expect(hidden()).toEqual(all(1));
+	});
+
+	it('an unhide after the show passes to a put-back season brings every season out shown', () => {
+		handedToPutBack(true);
+		// S1 left the show hidden before the unhide: a series of its own since.
+		expect(hidden()).toEqual([{ id: 101, hidden: 1 }, ...all(0).slice(1)]);
+	});
+
+	it('an unhide after the show passes to an appended season brings every season out shown', () => {
+		handedToAppended(true);
+		// S1 left the show hidden before the unhide: a series of its own since.
+		expect(hidden()).toEqual([{ id: 101, hidden: 1 }, ...all(0).slice(1)]);
+	});
+
+	/** A journal as written before `hidden` was kept on it. */
+	const asBefore = () => {
+		const row = db.prepare(`SELECT facts FROM season_merges WHERE series_id = 101`).get() as {
+			facts: string;
+		};
+		const facts = JSON.parse(row.facts) as Record<string, unknown>;
+		expect(facts.hidden).toBeDefined();
+		delete facts.hidden;
+		db.prepare(`UPDATE season_merges SET facts = ? WHERE series_id = 101`).run(
+			JSON.stringify(facts)
+		);
+	};
+	const putBackThenHandOn = () => {
+		books.takeOutSeason(101, 2, NOW);
+		books.putSeasonBack(101, 102, 2, NOW + 1);
+		books.takeOutSeason(101, 1, NOW + 2); // the show is 102 now
+		books.ungroupSeasons(102, NOW);
+	};
+
+	it('a journal from before the hide state was kept: a hide made while merged still reaches all', () => {
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		asBefore();
+		library.setHidden([101], true);
+		putBackThenHandOn();
+		expect(hidden()).toEqual(all(1));
+	});
+
+	it('a journal from before the hide state was kept: a show hidden when merged and shown since comes out shown', () => {
+		library.setHidden([101, 102, 103], true);
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		asBefore();
+		library.setHidden([101], false);
+		putBackThenHandOn();
+		expect(hidden()).toEqual(all(0));
+	});
 });
 
 describe('a journal row whose entry is gone', () => {

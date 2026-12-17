@@ -1359,6 +1359,14 @@ type MergeJournal = {
 	 * UNDO takes out only what came in. Absent on a journal no append touched.
 	 */
 	appends?: AppendRecord[];
+	/**
+	 * The show's hide state at merge time, which every merged season had too.
+	 * Written once by the merge and never by a hand-on: once the show passes to
+	 * a season that joined later, that season's snapshot is its own state then,
+	 * not the merge's. Absent on a journal written before it was kept, and
+	 * filled in by `readJournal`.
+	 */
+	hidden?: number;
 };
 
 type AppendRecord = {
@@ -1856,7 +1864,18 @@ function restoreEntries(
 function readJournal(db: Database.Database, seriesId: number): MergeJournal | null {
 	const row = db.prepare(`SELECT facts FROM season_merges WHERE series_id = ?`).get(seriesId) as
 		{ facts: string } | undefined;
-	return row ? (JSON.parse(row.facts) as MergeJournal) : null;
+	if (!row) return null;
+	const journal = JSON.parse(row.facts) as MergeJournal;
+	// A journal from before `hidden` was kept: the merge-time state is any
+	// merged season's snapshot (they were all alike), so the first one no
+	// append record brought. Read here, before anything changes it, and kept by
+	// the next write.
+	if (journal.hidden === undefined) {
+		const added = new Set((journal.appends ?? []).flatMap((a) => a.ids));
+		const merged = journal.order.find((id) => !added.has(id)) ?? journal.target;
+		journal.hidden = Number(journal.snapshots[String(merged)]?.series.hidden ?? 0);
+	}
+	return journal;
 }
 
 /**
@@ -2205,9 +2224,13 @@ function liveHiddenOf(db: Database.Database, id: number): number | null {
 	);
 }
 
-/** The show's hide state at merge time, as the journal has it. */
+/**
+ * The show's hide state at merge time, as the journal has it: never the
+ * snapshot of `journal.target`, which after a hand-on may be a season that
+ * joined later.
+ */
 function journalHidden(journal: MergeJournal): number {
-	return Number(journal.snapshots[String(journal.target)]?.series.hidden ?? 0);
+	return journal.hidden ?? 0;
 }
 
 /**
@@ -2661,7 +2684,15 @@ export function mergeSeasons(opts: {
 						w.name as never
 					);
 			resequenceAnime(db, target);
-			const journal: MergeJournal = { target, order, entries, snapshots, works, workMembers };
+			const journal: MergeJournal = {
+				target,
+				order,
+				entries,
+				snapshots,
+				works,
+				workMembers,
+				hidden: Number(snapshots[String(target)].series.hidden ?? 0)
+			};
 			writeJournal(db, journal, now);
 			reserveReservations(db, journal, now);
 			return { seriesId: target, seasons: order.length, order };
