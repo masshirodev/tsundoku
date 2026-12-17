@@ -587,6 +587,53 @@ describe('the refusals', () => {
 		expect(() => books.mergeSeasons({ seriesIds: [101, 102, 103] })).toThrow(/hidden and visible/);
 	});
 
+	// The roots alone are not the rule: in one root, a hidden series and a
+	// visible one differ in effect (HIDDEN_SQL), and the journal's hide
+	// baseline is the one effective state every merged season shares.
+	it('refuses a hidden and a visible series in one visible root, and writes nothing', () => {
+		db.prepare(`UPDATE series SET hidden = 1, public = 0 WHERE id = 103`).run();
+		const before = dump();
+		expect(() => books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW })).toThrow(
+			/hidden and visible/
+		);
+		expect(dump()).toEqual(before);
+	});
+
+	it('refuses, in a hidden root, a series made public beside one hidden only by its root', () => {
+		db.prepare(`UPDATE roots SET hidden = 1 WHERE id = 1`).run();
+		db.prepare(`UPDATE series SET hidden = 0, public = 0 WHERE id IN (101, 102, 103)`).run();
+		expect(library.setHidden([101], false)).toBe(1);
+		expect(db.prepare(`SELECT public FROM series WHERE id = 101`).get()).toEqual({ public: 1 });
+		expect(() => books.mergeSeasons({ seriesIds: [101, 102], now: NOW })).toThrow(
+			/hidden and visible/
+		);
+	});
+
+	it('refuses to merge again (UNGROUP’s UNDO) once one of the split series was hidden', () => {
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		books.ungroupSeasons(101, NOW);
+		library.setHidden([103], true);
+		expect(() =>
+			books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW })
+		).toThrow(/hidden and visible/);
+	});
+
+	it('refuses the hidden-and-visible mix both ways round, so no take-out can reach it', () => {
+		// The shape that once came out of a first-season take-out and UNGROUP
+		// with a hidden season shown: it can no longer be merged at all.
+		db.prepare(`UPDATE series SET hidden = 1, public = 0 WHERE id IN (101, 103)`).run();
+		db.prepare(`UPDATE series SET hidden = 0, public = 0 WHERE id = 102`).run();
+		expect(() =>
+			books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW })
+		).toThrow(/hidden and visible/);
+		db.prepare(`UPDATE series SET hidden = 0 WHERE id IN (101, 103)`).run();
+		db.prepare(`UPDATE series SET hidden = 1 WHERE id = 102`).run();
+		expect(() =>
+			books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW })
+		).toThrow(/hidden and visible/);
+		expect(db.prepare(`SELECT COUNT(*) AS n FROM season_merges`).get()).toEqual({ n: 0 });
+	});
+
 	it('refuses a season already merged, and a show of one', () => {
 		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
 		insert(
@@ -3043,9 +3090,10 @@ describe('a placeholder in a journal’s Work', () => {
 	it('writes nothing onto the second show’s placeholder when the show is shown while merged', () => {
 		// The same setup, with the show hidden at merge time so that a SHOW while
 		// merged is the hide the journal carries (its `hiddenInEffect` is 1, the
-		// live show's 0). 11 is the second merge's placeholder by then.
+		// live show's 0). 11 is the second merge's placeholder by then. Both
+		// seasons are hidden: the merge refuses a hidden and a visible one.
 		twoWorks();
-		library.setHidden([101], true);
+		library.setHidden([101, 102], true);
 		books.mergeSeasons({ seriesIds: [101, 102], now: NOW });
 		books.mergeSeasons({ seriesIds: [20, 11], now: at(6) });
 		library.setHidden([101], false);

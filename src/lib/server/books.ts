@@ -1362,9 +1362,10 @@ type MergeJournal = {
 	/**
 	 * Whether the show was hidden **in effect** at merge time, 1 or 0:
 	 * `HIDDEN_SQL`'s answer (its own `hidden`, or a hidden root it is not public
-	 * in), never the raw `series.hidden` flag. The merge refuses only a mix of
-	 * hidden-in-effect and visible-in-effect seasons, so this is what every merged
-	 * season shares; their raw flags may differ (in a hidden root, one hidden by
+	 * in), never the raw `series.hidden` flag. The merge refuses a mix of
+	 * hidden-in-effect and visible-in-effect seasons (`mergeSeasons`' own
+	 * `isHiddenSeries` check, as `appendRefusal`'s), and nothing finer, so this
+	 * is what every merged season shares; their raw flags may differ (in a hidden root, one hidden by
 	 * HIDE and one hidden only by its root merge together). The undo compares it
 	 * with the show's live effective hidden-ness (`isHiddenSeries`), the same
 	 * kind of value. Written once by the merge and never by a hand-on: once the
@@ -2590,6 +2591,14 @@ export function mergeSeasons(opts: {
 				)
 			)
 				throw new GroupingError(MIXED);
+			// Alike roots are not enough: in one root a hidden series and a visible
+			// one differ in effect (HIDDEN_SQL), as ADD TO A SHOW's own refusal
+			// says. The journal's hide baseline (`hiddenInEffect`) is the one
+			// effective state every season shares, so a mix is refused here, from
+			// any door: a direct or stale `/?/group`, or UNGROUP's UNDO after one
+			// split series was hidden or shown.
+			const hidden = isHiddenSeries(db, order[0]);
+			if (order.some((id) => isHiddenSeries(db, id) !== hidden)) throw new GroupingError(MIXED);
 			for (const s of seasons) {
 				if (seasonFacts(s.id, db).length > 0)
 					throw new GroupingError(`"${s.title}" is already part of a merged show`);

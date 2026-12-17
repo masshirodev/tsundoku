@@ -158,8 +158,12 @@ show:
   an earlier season's follow does not follow it.
 
 It refuses a selection that is not all video (the registry's `medium`, never a
-kind's name), mixed hidden and visible roots (`alike`), a series already part
-of a merged show, a selection touching **two Works**, and a series that
+kind's name), mixed hidden and visible roots (`alike`), a mix of hidden and
+visible series in effect (`isHiddenSeries`, `HIDDEN_SQL`: a series' own flag,
+or a hidden root it is not public in; as ADD TO A SHOW's `appendRefusal`
+does, so a hidden and a visible series in one root are refused too, from any
+door: the library's `/?/group`, a stale one, or UNGROUP's UNDO after one split
+series was hidden or shown), a series already part of a merged show, a selection touching **two Works**, and a series that
 already holds more than one season of its own (its link and source would not
 have one season number to take). The sheet offers ONE SHOW only for what the
 merge would accept: two or more video series, all hidden or all visible, in
@@ -196,8 +200,9 @@ watched, partly watched and streaming.
 UNHIDE write the show's `hidden` and `public` (`library.setHidden`), while the
 journal holds each season's own from merge time. The merged seasons share
 hidden-ness **in effect** (`HIDDEN_SQL`: their own flag, or a hidden root they
-are not public in), not the flag: the merge refuses only a mix of hidden and
-visible, so in a hidden root a season hidden by HIDE (`hidden = 1`) and one
+are not public in), not the flag: the merge refuses a mix of hidden and
+visible in effect (`mergeSeasons`' `isHiddenSeries` check, as ADD TO A SHOW's
+`appendRefusal`), and nothing finer, so in a hidden root a season hidden by HIDE (`hidden = 1`) and one
 hidden only by its root (`hidden = 0, public = 0`) merge together, and once the
 show passes to a season whose flag differs, the show's flag changes with nobody
 pressing anything. Privacy must not be undone by putting a show back together,
