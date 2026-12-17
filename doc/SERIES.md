@@ -1124,7 +1124,8 @@ load's `showSeasons` is empty for a series with no merge journal.
 A newcomer that looks like a show's next season draws the other way round:
 MIGHT BE SEASON N OF <SHOW>, under CONTINUE, with ADD AS SEASON N and NOT
 THIS (the load's `seasonOffer`; [`WORKS.md`](WORKS.md), "A season added
-later").
+later"). NOT THIS's band and its UNDO are drawn above the offer when the
+reload offers another show at once.
 
 ## The seasons around it
 

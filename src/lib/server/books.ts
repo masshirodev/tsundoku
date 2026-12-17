@@ -2878,8 +2878,8 @@ export type SeasonOffer = {
  * a show it could not join: another source, another hidden-ness or root, one
  * in a Work, or one the user said NOT THIS to for this series. The title rule
  * is `newcomerSeason`: the show's name or a season's title with the next
- * season's marker after it. Of several shows that pass, the one watched most
- * recently, then the one made first (`rankShows`).
+ * season's marker after it. Of several shows that pass, the closest title,
+ * then the one watched most recently, then the one made first (`rankShows`).
  */
 export function seasonOfferFor(seriesId: number, reveal: boolean): SeasonOffer | null {
 	const db = getDb();

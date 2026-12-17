@@ -442,13 +442,16 @@ and is kept in `tmdb_offers_declined` (series, offer), the series' per-offer
 NOT THIS table the backup already carries, beside the TMDB offers' own keys.
 So the band does not come back for these two, while another show could still
 be offered. Its band, `NOT THIS · WON’T ASK AGAIN`, has an UNDO
-(`?/undoSeasonOffer`). `work_dismissals` is not used: its keys are a Work's
+(`?/undoSeasonOffer`), and is drawn whenever NOT THIS was just pressed: when
+another show also matches, the reload offers that one at once, and the band
+stays above the new offer, so the UNDO of the first answer is still in reach. `work_dismissals` is not used: its keys are a Work's
 and a series', and the backup reads them so.
 
 Specs: `tests/season-name.spec.ts` (the title rule),
 `tests/seasons-merge-db.spec.ts` ("MIGHT BE SEASON N OF <SHOW>", and FOLLOW on
 append) and `tests/seasons-group-flow.e2e.ts` (the offer, ADD, NOT THIS and
-its UNDO).
+its UNDO; NOT THIS with a second show to offer; and ADD AS SEASON 2 on an anime
+on its own, posting the library's GROUP from the series screen).
 
 ### SEASONS · EDIT
 

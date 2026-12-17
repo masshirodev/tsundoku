@@ -1950,6 +1950,19 @@
 		</Band>
 	{/if}
 
+	{#if !outline && seasonOfferDismissed}
+		<!-- Whenever NOT THIS was just pressed, a next show offered or not:
+		     the reload can offer the next-ranked show at once, and its UNDO
+		     must still be reachable. First, as it speaks of the answer given. -->
+		<Band title="NOT THIS · WON’T ASK AGAIN" ondismiss={dropAnswer}>
+			{#snippet action()}
+				<form method="POST" action="?/undoSeasonOffer" use:enhance>
+					<input type="hidden" name="seasonKey" value={seasonOfferDismissed} />
+					<button type="submit">UNDO</button>
+				</form>
+			{/snippet}
+		</Band>
+	{/if}
 	{#if !outline && seasonOffer}
 		<!-- MIGHT BE SEASON N (doc/WORKS.md, "A season added later"): MIGHT
 		     CONTINUE's band, for a show. Nothing merges without the sheet's tap. -->
@@ -1968,15 +1981,6 @@
 				</form>
 			</div>
 		</section>
-	{:else if !outline && seasonOfferDismissed}
-		<Band title="NOT THIS · WON’T ASK AGAIN" ondismiss={dropAnswer}>
-			{#snippet action()}
-				<form method="POST" action="?/undoSeasonOffer" use:enhance>
-					<input type="hidden" name="seasonKey" value={seasonOfferDismissed} />
-					<button type="submit">UNDO</button>
-				</form>
-			{/snippet}
-		</Band>
 	{/if}
 
 	{#if !outline && keptBothNote}
