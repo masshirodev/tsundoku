@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { defaultShowName, seasonMark, stripSeason } from '$lib/library/season-name';
+import {
+	defaultShowName,
+	rankShows,
+	seasonMark,
+	stripSeason,
+	titleCloseness
+} from '$lib/library/season-name';
 
 /**
  * The name rule (doc/WORKS.md, "Per-season sources"). Migration
@@ -127,5 +133,57 @@ describe('defaultShowName', () => {
 		});
 		expect(defaultShowName([])).toEqual({ name: '', without: null });
 		expect(defaultShowName(['  '])).toEqual({ name: '', without: null });
+	});
+});
+
+describe('titleCloseness and rankShows (ADD TO A SHOW’s list)', () => {
+	const show = (id: number, name: string, seasons: string[], watchedAt: number | null) => ({
+		id,
+		name,
+		seasons,
+		watchedAt
+	});
+
+	it('counts the words a newcomer shares from the start, without either season marker', () => {
+		expect(titleCloseness('Harbor Lanterns Season 3', show(1, 'Harbor Lanterns', [], null))).toBe(
+			2
+		);
+		expect(
+			titleCloseness('Harbor Lanterns: 3rd Season', show(1, 'Harbor Lanterns', [], null))
+		).toBe(2);
+		expect(titleCloseness('Harbor Gate', show(1, 'Harbor Lanterns', [], null))).toBe(1);
+		expect(titleCloseness('Quiet Orchard II', show(1, 'Harbor Lanterns', [], null))).toBe(0);
+	});
+
+	it('reads a renamed show by its seasons’ own titles too', () => {
+		expect(
+			titleCloseness(
+				'Harbor Lanterns Season 3',
+				show(1, 'My Lanterns', ['Harbor Lanterns', 'Harbor Lanterns Season 2'], null)
+			)
+		).toBe(2);
+	});
+
+	it('ignores case, accents and punctuation', () => {
+		expect(titleCloseness('CAFÉ, Lantern — S2', show(1, 'cafe lantern', [], null))).toBe(2);
+	});
+
+	it('orders by the closest title, then the one watched last, then the one made first', () => {
+		const shows = [
+			show(3, 'Quiet Orchard', [], 900),
+			show(2, 'Harbor Lanterns', [], 100),
+			show(1, 'Harbor Gate', [], 500),
+			show(4, 'Another Orchard', [], 900)
+		];
+		expect(rankShows(['Harbor Lanterns Season 3'], shows).map((s) => s.id)).toEqual([2, 1, 3, 4]);
+		expect(rankShows(['Nothing Alike'], shows).map((s) => s.id)).toEqual([3, 4, 1, 2]);
+		// A show never watched comes after one that was.
+		expect(
+			rankShows(['Nothing'], [show(5, 'A', [], null), show(6, 'B', [], 1)]).map((s) => s.id)
+		).toEqual([6, 5]);
+		// Against several titles, a show's best counts.
+		expect(rankShows(['Nothing', 'Quiet Orchard Part 2'], shows).map((s) => s.id)).toEqual([
+			3, 4, 1, 2
+		]);
 	});
 });

@@ -119,3 +119,52 @@ export function defaultShowName(titles: string[]): { name: string; without: stri
 	const marked = best.mark ? best : stripped.find((s) => s.mark);
 	return { name: best.name, without: marked?.mark ? marked.mark.marker.toUpperCase() : null };
 }
+
+/** A title's words, lower-cased, with punctuation dropped: what "close" compares. */
+function words(title: string): string[] {
+	return title
+		.toLowerCase()
+		.normalize('NFKD')
+		.replace(/[\u0300-\u036f]/g, '')
+		.split(/[^\p{L}\p{N}]+/u)
+		.filter(Boolean);
+}
+
+/**
+ * How close a newcomer's title is to a show: the most words, from the start,
+ * that its name without a season marker shares with the show's name or with
+ * any of the show's seasons' titles without theirs. 0 shares nothing.
+ */
+export function titleCloseness(
+	newcomer: string,
+	show: { name: string; seasons: string[] }
+): number {
+	const mine = words(stripSeason(newcomer).name);
+	let best = 0;
+	for (const title of [show.name, ...show.seasons]) {
+		const theirs = words(stripSeason(title).name);
+		let n = 0;
+		while (n < mine.length && n < theirs.length && mine[n] === theirs[n]) n++;
+		best = Math.max(best, n);
+	}
+	return best;
+}
+
+/**
+ * ADD TO A SHOW's list (doc/WORKS.md): the closest title first, then the
+ * show watched most recently, then the one made first. `titles` are the
+ * selection's; a show's closeness is its best against any of them.
+ */
+export function rankShows<
+	T extends { id: number; name: string; seasons: string[]; watchedAt: number | null }
+>(titles: string[], shows: T[]): T[] {
+	const close = new Map(
+		shows.map((s) => [s.id, Math.max(0, ...titles.map((t) => titleCloseness(t, s)))])
+	);
+	return [...shows].sort(
+		(a, b) =>
+			(close.get(b.id) ?? 0) - (close.get(a.id) ?? 0) ||
+			(b.watchedAt ?? -1) - (a.watchedAt ?? -1) ||
+			a.id - b.id
+	);
+}
