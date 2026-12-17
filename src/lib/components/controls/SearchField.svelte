@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { m } from '$lib/paraglide/messages';
+
 	/**
 	 * The search input. The leading `/` is a prompt glyph drawn by the field,
 	 * not part of the value -- so the reveal command is typed as `/reveal`,
@@ -7,7 +9,7 @@
 	let {
 		value = $bindable(''),
 		name = 'q',
-		placeholder = 'search title, tag, artist',
+		placeholder = m.search_hint(),
 		autofocus = false,
 		input = $bindable<HTMLInputElement | null>(null)
 	}: {
@@ -35,7 +37,7 @@
 		autocapitalize="off"
 		spellcheck="false"
 		enterkeyhint="search"
-		aria-label="Search"
+		aria-label={m.search_label()}
 	/>
 </label>
 

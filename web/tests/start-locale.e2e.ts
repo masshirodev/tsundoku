@@ -58,13 +58,26 @@ function onlyIn(mine: Messages, theirs: Messages): string[] {
 const ENGLISH_ONLY = onlyIn(en, pt);
 const PORTUGUESE_ONLY = onlyIn(pt, en);
 
-/** The four regions the first screen is read in. */
+/** The five regions the first screen is read in. */
 const REGIONS = {
 	'the open step': '[data-step="library"].open',
 	'the folder way': '[data-open-folder]',
 	'the cloud way': '[data-cloud-start]',
-	'the sidebar': 'aside.sidebar'
+	'the sidebar': 'aside.sidebar',
+	'the search hint': 'a.search-hint'
 };
+
+/**
+ * The library header's search hint in a language: its drawn words, and the
+ * name it is found by. The fragment check reads only the drawn span and skips
+ * a word under four letters and every label, so both are asserted here. The
+ * suite's viewport (1440 wide) shows the long form.
+ */
+async function searchHintIn(page: Page, messages: Messages) {
+	const hint = page.locator('a.search-hint').first();
+	await expect(hint.locator('.long')).toHaveText(`/ ${messages.search_hint as string}`);
+	await expect(hint).toHaveAttribute('aria-label', messages.search_label as string);
+}
 
 /** Each region's drawn text (CSS upper-cases several labels, so compared without case). */
 async function drawnText(page: Page): Promise<Record<string, string>> {
@@ -90,6 +103,7 @@ test.describe('a browser in Portuguese', () => {
 		// either would make the check below pass on anything.
 		expect(ENGLISH_ONLY.length).toBeGreaterThan(500);
 		expect(ENGLISH_ONLY).toContain('Open a folder');
+		expect(ENGLISH_ONLY).toContain('search title, tag, artist');
 
 		await page.goto('/');
 		await ready(page);
@@ -99,6 +113,7 @@ test.describe('a browser in Portuguese', () => {
 		await expect(page.getByText('SEUS ARQUIVOS', { exact: true })).toBeVisible();
 		await expect(page.locator('[data-step="library"] .st-title')).toContainText('Abrir uma pasta');
 		await expect(page.locator('aside.sidebar')).toContainText(/primeiros passos/i);
+		await searchHintIn(page, pt);
 
 		expect(foundIn(await drawnText(page), ENGLISH_ONLY)).toEqual([]);
 	});
@@ -115,6 +130,7 @@ test.describe('a browser in Portuguese', () => {
 		await expect(page.locator('html')).toHaveAttribute('lang', 'en');
 		await expect(page.getByText('YOUR FILES', { exact: true })).toBeVisible();
 		await expect(page.locator('[data-step="library"] .st-title')).toContainText('Open a folder');
+		await searchHintIn(page, en);
 
 		expect(foundIn(await drawnText(page), PORTUGUESE_ONLY)).toEqual([]);
 	});
@@ -139,6 +155,7 @@ test.describe('a browser whose languages and Accept-Language disagree', () => {
 		// Made by the in-tab server's load, so in the language it decided.
 		await expect(page.getByText('SEUS ARQUIVOS', { exact: true })).toBeVisible();
 		await expect(page.locator('[data-step="library"] .st-title')).toContainText('Abrir uma pasta');
+		await searchHintIn(page, pt);
 
 		expect(foundIn(await drawnText(page), ENGLISH_ONLY)).toEqual([]);
 	});
