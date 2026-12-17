@@ -58,13 +58,12 @@ const say = (state, more = {}) => self.postMessage({ type: 'engine-state', state
  * @param {string} origin the origin the server worker reaches the engine by
  * @param {MessagePort} port the server worker's line to the engine
  * @param {boolean} timing whether the tab keeps the timing log (web/timing.js)
+ * @param {boolean} cold whether the tab found no jar kept before it asked for one (web/engine-start.js)
  */
-async function start(jar, origin, port, timing) {
+async function start(jar, origin, port, timing, cold) {
 	// Where the time goes, only when the log is on: off, the natives go to
 	// CheerpJ bare, nothing observes, and nothing is posted (web/engine-profile.js).
 	const profile = timing ? profiled(jar) : null;
-	/** Whether this build's jar was kept already: read before CheerpJ asks for it, and before the clock starts. */
-	const kept = profile ? await jarKept(jar) : false;
 	const t0 = performance.now();
 	const ms = () => Math.round(performance.now() - t0);
 	/** @type {Record<string, number>} */
@@ -74,7 +73,7 @@ async function start(jar, origin, port, timing) {
 		profile &&
 		self.postMessage({
 			type: 'engine-timing',
-			timing: { kind: 'start', ...steps, cold: !kept, jar: profile.started(t0), ...more }
+			timing: { kind: 'start', ...steps, cold, jar: profile.started(t0), ...more }
 		});
 	try {
 		say('starting', { step: 'runtime' });
@@ -148,24 +147,9 @@ function profiled(jar) {
 	return profile;
 }
 
-/**
- * Whether the service worker already kept this build's jar (src/service-worker.ts,
- * `engineFile`), so the engine started here before on this build: a warm start.
- * CheerpJ's runtime comes from its CDN, whose answers carry no sizes to a page
- * (no Timing-Allow-Origin), so whether the browser's cache had it is not known.
- * @param {string} jar
- */
-async function jarKept(jar) {
-	try {
-		return (await caches.match(new URL(jar, self.location.origin).href)) !== undefined;
-	} catch {
-		return false;
-	}
-}
-
 self.onmessage = ({ data, ports }) => {
 	if (data?.type === 'engine-start')
-		void start(data.jar, data.origin, ports[0], data.timing === true);
+		void start(data.jar, data.origin, ports[0], data.timing === true, data.cold === true);
 	else if (data?.type === 'engine-fetched') {
 		const settle = fetching.get(data.id);
 		fetching.delete(data.id);

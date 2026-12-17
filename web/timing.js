@@ -20,8 +20,10 @@
 //            whose natives cannot be told apart from JavaScript
 //   start    the engine's start: runtime, library, started (ms since the worker began,
 //            as the `ready` news has them), state ('ready' or 'failed'), jar (the reads
-//            during the start), and cold, true when the service worker did not yet keep
-//            this build's jar: the build's first start in this browser
+//            during the start), and cold, true when the tab, before it first asked for the
+//            jar, found none kept by the service worker (of any build: the tab cannot name
+//            the serving build's cache), so the first engine started in this browser, or
+//            since its kept jars were cleared (web/engine-start.js)
 //   site     one of the engine's fetches through the fetcher: host, path, ms, status, bytes
 
 /** @typedef {{ kind: string, [k: string]: unknown }} Timing */

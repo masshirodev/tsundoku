@@ -419,7 +419,17 @@ describe('a video, a slice at a time', { timeout: 30_000 }, () => {
 /** A server worker and an engine worker, stood in for. */
 function tab(
 	connection: () => Promise<unknown>,
-	{ jar = true, timing }: { jar?: boolean; timing?: ReturnType<typeof timings> } = {}
+	{
+		jar = true,
+		timing,
+		hasJar = async () => jar,
+		jarKept
+	}: {
+		jar?: boolean;
+		timing?: ReturnType<typeof timings>;
+		hasJar?: () => Promise<boolean>;
+		jarKept?: () => Promise<boolean>;
+	} = {}
 ) {
 	const toServer: { message: Record<string, unknown>; ports: number }[] = [];
 	const toWorker: Record<string, unknown>[] = [];
@@ -439,7 +449,8 @@ function tab(
 		},
 		connect: connection as never,
 		makeWorker,
-		hasJar: async () => jar,
+		hasJar,
+		jarKept,
 		origin: ENGINE_ORIGIN,
 		timing,
 		now: () => 1000
@@ -580,36 +591,55 @@ describe('the timing log (web/timing.js)', () => {
 		]);
 	});
 
-	it('records the engine’s start and a call’s split as the worker sends them', async () => {
-		const timing = timings({ on: true, now: () => 9 });
-		const t = await fetchOnce(timing);
-		const start = {
-			kind: 'start',
-			runtime: 900,
-			library: 6100,
-			started: 8000,
-			cold: true,
-			jar: { reads: 412, bytes: 17_000_000, ms: 2300 },
-			state: 'ready'
-		};
-		const call = {
-			kind: 'call',
-			path: '/dalvik',
-			waited: 0,
-			ran: 5000,
-			fetching: 600,
-			fetches: 2,
-			scripting: 0,
-			scripts: 0,
-			java: 4400,
-			jar: { reads: 30, bytes: 900_000, ms: 150 }
-		};
-		t.fromWorker({ type: 'engine-timing', timing: start });
-		t.fromWorker({ type: 'engine-timing', timing: call });
-		expect(timing.log.slice(-2)).toEqual([
-			{ ...start, at: 9 },
-			{ ...call, at: 9 }
-		]);
+	it('tells the engine whether the jar was kept before the tab first asked for it', async () => {
+		// The service worker keeps the whole jar the moment any range of it is
+		// asked for (`engineFile`), so `hasJar` itself makes it kept.
+		const kept = new Set<string>();
+		const looked: string[] = [];
+		let state = 'missing';
+		const fetcher = fetcherAnswering({ status: 200, headers: [], body: new Uint8Array() });
+		const t = tab(async () => (state === 'ready' ? { state, fetcher } : { state }), {
+			timing: timings({ on: true }),
+			hasJar: async () => {
+				looked.push('hasJar');
+				kept.add(ENGINE_JAR);
+				return true;
+			},
+			jarKept: async () => {
+				looked.push('jarKept');
+				return kept.has(ENGINE_JAR);
+			}
+		});
+		// No fetcher yet: the jar is asked for, and no engine starts.
+		await t.starter.attempt();
+		expect(t.toWorker).toHaveLength(0);
+		// The first engine this tab starts is cold all the same: the tab looked first.
+		state = 'ready';
+		await t.starter.attempt();
+		expect(t.toWorker[0]).toMatchObject({ type: 'engine-start', timing: true, cold: true });
+		expect(looked).toEqual(['jarKept', 'hasJar', 'hasJar']);
+		// A start that fails and is tried again finds the jar the first one asked for.
+		t.fromWorker({ type: 'engine-state', state: 'failed', why: 'out of memory' });
+		await t.starter.attempt();
+		expect(t.toWorker.at(-1)).toMatchObject({ type: 'engine-start', cold: false });
+	});
+
+	it('a tab that finds the jar kept starts a warm engine, and with the log off looks for nothing', async () => {
+		const fetcher = fetcherAnswering({ status: 200, headers: [], body: new Uint8Array() });
+		const warm = tab(async () => ({ state: 'ready', fetcher }), {
+			timing: timings({ on: true }),
+			jarKept: async () => true
+		});
+		await warm.starter.attempt();
+		expect(warm.toWorker[0]).toMatchObject({ type: 'engine-start', cold: false });
+		const jarKept = vi.fn(async () => false);
+		const off = tab(async () => ({ state: 'ready', fetcher }), {
+			timing: timings({ on: false }),
+			jarKept
+		});
+		await off.starter.attempt();
+		expect(off.toWorker[0]).not.toHaveProperty('cold');
+		expect(jarKept).not.toHaveBeenCalled();
 	});
 
 	it('records nothing, and tells the engine nothing, when off', async () => {
