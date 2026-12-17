@@ -3,10 +3,20 @@ import { afterEach, describe, expect, it } from 'vitest';
 // Before anything imports db.ts: getDb() reads this once and memoises.
 process.env.DATABASE_PATH = ':memory:';
 delete process.env.RANOBE_TOKEN;
+delete process.env.KUMIKO_TOKEN;
+delete process.env.KUMIKO_DECK;
 
 const { getSetting, setSetting } = await import('$lib/server/settings');
-const { ranobeToken, ranobeTokenRow, removeRanobeToken, saveRanobeToken } =
-	await import('$lib/server/service-tokens');
+const {
+	kumikoAccount,
+	kumikoRow,
+	ranobeToken,
+	ranobeTokenRow,
+	removeKumiko,
+	removeRanobeToken,
+	saveKumiko,
+	saveRanobeToken
+} = await import('$lib/server/service-tokens');
 
 /**
  * The tokens typed in SETTINGS › CATALOGUES (doc/SECRETS.md, "Typed in
@@ -15,7 +25,10 @@ const { ranobeToken, ranobeTokenRow, removeRanobeToken, saveRanobeToken } =
  */
 afterEach(() => {
 	delete process.env.RANOBE_TOKEN;
+	delete process.env.KUMIKO_TOKEN;
+	delete process.env.KUMIKO_DECK;
 	removeRanobeToken();
+	removeKumiko();
 });
 
 const takes = async () => 'ok' as const;
@@ -66,5 +79,42 @@ describe('Ranobe’s token', () => {
 		expect(ranobeTokenRow()).toEqual({ source: null, endsIn: '' });
 		// Only the token: the TMDB key beside it stays.
 		expect(getSetting('tmdb_key')).toBe('plant-tmdb-beside-dddd');
+	});
+});
+
+describe('Kumiko’s token and deck', () => {
+	it('are nowhere until both are typed, and a half is not saved', () => {
+		expect(kumikoRow()).toEqual({ source: null, endsIn: '', deck: '' });
+		expect(saveKumiko('plant-kumiko-typed-7k7k', '  ')).toBe('empty');
+		expect(saveKumiko('  ', 'plant-deck')).toBe('empty');
+		expect(getSetting('kumiko_token')).toBe('');
+		expect(getSetting('kumiko_deck')).toBe('');
+
+		expect(saveKumiko(' plant-kumiko-typed-7k7k ', ' plant-deck ')).toBe('ok');
+		expect(kumikoRow()).toEqual({ source: 'saved', endsIn: '7k7k', deck: 'plant-deck' });
+		expect(kumikoAccount()).toEqual({
+			token: 'plant-kumiko-typed-7k7k',
+			deck: 'plant-deck',
+			source: 'saved'
+		});
+	});
+
+	it('the environment wins as a pair when it names a token, and REMOVE takes the typed pair', () => {
+		expect(saveKumiko('plant-kumiko-typed-7k7k', 'plant-deck')).toBe('ok');
+		process.env.KUMIKO_TOKEN = 'plant-kumiko-env-5e5e';
+		process.env.KUMIKO_DECK = 'plant-deck-env';
+		expect(kumikoRow()).toEqual({ source: 'env', endsIn: '5e5e', deck: 'plant-deck-env' });
+		// Its deck alone: never the one typed here.
+		delete process.env.KUMIKO_DECK;
+		expect(kumikoAccount()).toEqual({ token: 'plant-kumiko-env-5e5e', deck: '', source: 'env' });
+		// A deck in the environment with no token there leaves the typed pair in use.
+		delete process.env.KUMIKO_TOKEN;
+		process.env.KUMIKO_DECK = 'plant-deck-env';
+		expect(kumikoAccount().source).toBe('saved');
+		expect(kumikoAccount().deck).toBe('plant-deck');
+
+		removeKumiko();
+		expect(getSetting('kumiko_token')).toBe('');
+		expect(getSetting('kumiko_deck')).toBe('');
 	});
 });

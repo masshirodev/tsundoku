@@ -92,8 +92,13 @@
 	</TopBar>
 
 	{#if !data.setUp && kept.length > 0}
+		<!-- Its token and deck are typed on SETTINGS' KUMIKO row, in every edition. -->
 		<div class="band">
-			<span>KUMIKO ISN'T SET UP</span><span class="dim">{kept.length} APPROVED ARE KEPT</span>
+			<span>KUMIKO ISN'T SET UP</span><span class="dim"
+				>{kept.length} APPROVED ARE KEPT ·
+				<a class="setup" href="{resolve('/settings')}?section=catalogues#kumiko">SET IT UP →</a
+				></span
+			>
 		</div>
 	{:else if kept.length > 0 || (result && result.failed > 0)}
 		<div class="band">
@@ -231,6 +236,11 @@
 		font-size: 17px;
 	}
 	/* What the last SEND came to, on the panel ground. */
+	.band .setup {
+		color: var(--text-1);
+		text-decoration: underline;
+		text-underline-offset: 3px;
+	}
 	.band {
 		display: flex;
 		align-items: center;

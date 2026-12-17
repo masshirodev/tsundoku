@@ -52,10 +52,14 @@ const STORED = {
 	malAccess: 'plant-mal-access-cccc',
 	malRefresh: 'plant-mal-refresh-dddd',
 	made: 'plant-loopback-header-eeee',
-	ranobeSaved: 'plant-ranobe-saved-ffff'
+	ranobeSaved: 'plant-ranobe-saved-ffff',
+	kumikoSaved: 'plant-kumiko-saved-gggg'
 };
 setSetting('tmdb_key', STORED.tmdbSaved);
 setSetting('ranobe_token', STORED.ranobeSaved);
+setSetting('kumiko_token', STORED.kumikoSaved);
+// The deck is not a secret: it is shown on the row, and a report may carry it.
+setSetting('kumiko_deck', 'plant-deck-shown');
 const account = getDb().prepare(
 	`INSERT INTO tracker_accounts (service, user_id, user_name, access_token, refresh_token, signed_in_at)
 	 VALUES (?, '1', 'reader', ?, ?, 0)`

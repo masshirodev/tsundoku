@@ -1,6 +1,7 @@
 import { composeCard, furigana, rankCandidates, type LookupRecord } from 'kotoba';
 import { getDb } from '../../db.ts';
 import { VISIBLE_SQL } from '../../visibility.ts';
+import { kumikoAccount } from '../../service-tokens.ts';
 import { lookupJmdict } from './dict.ts';
 import { minesFor } from '../index.ts';
 
@@ -167,10 +168,14 @@ export function sentCount(): number {
 
 type Kumiko = { url: string; token: string; deck: string };
 
-/** Where approved words go: a deck in Kumiko (doc/JAPANESE.md). Null until set up. */
+/**
+ * Where approved words go: a deck in Kumiko (doc/JAPANESE.md). Null until set
+ * up. The token and deck are the environment's (`KUMIKO_TOKEN`,
+ * `KUMIKO_DECK`), else the ones typed in SETTINGS › CATALOGUES
+ * (service-tokens.ts); Kumiko's address is the environment's alone.
+ */
 export function kumiko(): Kumiko | null {
-	const token = process.env.KUMIKO_TOKEN;
-	const deck = process.env.KUMIKO_DECK;
+	const { token, deck } = kumikoAccount();
 	if (!token || !deck) return null;
 	return { url: (process.env.KUMIKO_URL ?? 'https://kumiko.ink').replace(/\/$/, ''), token, deck };
 }

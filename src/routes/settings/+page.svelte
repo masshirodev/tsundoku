@@ -426,6 +426,12 @@
 	let rbShown = $state(false);
 	let rbChecking = $state(false);
 	let rbRemoving = $state(false);
+	/** Kumiko's row: open, the token and deck typed, SHOW, REMOVE asked. */
+	let kmOpen = $state(false);
+	let kmToken = $state('');
+	let kmDeck = $state('');
+	let kmShown = $state(false);
+	let kmRemoving = $state(false);
 	/** The saved band's ✕: gone until the next save. */
 	let keyBandGone = $state(false);
 	$effect(() => {
@@ -1829,6 +1835,144 @@
 						type="button"
 						class="pw-go plain"
 						onclick={() => ((rbOpen = false), (rbValue = ''))}>CANCEL</button
+					>
+				</div>
+			</form>
+		{/if}
+	{:else if row.id === 'kumiko'}
+		{@const km = data.catalogues.kumiko}
+		<!-- Kumiko: where WORDS sends the words approved there (doc/JAPANESE.md). A token and a deck
+		     typed here, never shown again but by the token's last four; the environment's pair wins
+		     and has no cells. Unchecked until the first SEND. A TV reads it. -->
+		<div class="row acct kumiko" id="kumiko" class:dim={off && !kmOpen}>
+			<div class="label">KUMIKO</div>
+			<div class="ctl">
+				<div class="acct-body">
+					<div class="who">
+						{#if kmRemoving}
+							<div class="name">Remove the token?</div>
+							<div class="meta">THE WORDS AND WHAT WAS SENT STAY · NOTHING MORE IS SENT</div>
+						{:else if km.source}
+							<div class="name">
+								{km.source === 'env'
+									? `Token set · ends in ${km.endsIn}`
+									: `Token saved · ends in ${km.endsIn}`}
+							</div>
+							<div class="meta">
+								{km.deck
+									? `WORDS GO TO DECK ${km.deck.toUpperCase()}${km.source === 'env' ? ' · SET IN THE ENVIRONMENT' : ''}`
+									: 'NO DECK · KUMIKO_DECK IN THE ENVIRONMENT'}
+							</div>
+						{:else}
+							<div class="name muted">No token</div>
+							<div class="meta">
+								<span class="not-tv">WORDS · A TOKEN AND A DECK SEND THE WORDS YOU APPROVE</span
+								><span class="tv-only"
+									>ADD ONE FROM A PHONE OR COMPUTER · SETTINGS › CATALOGUES</span
+								>
+							</div>
+						{/if}
+					</div>
+					{#if kmRemoving}
+						<button type="button" class="cell not-tv" onclick={() => (kmRemoving = false)}
+							>KEEP</button
+						>
+						<form
+							method="POST"
+							action="?/kumikoRemove"
+							class="cell-form not-tv"
+							use:enhance={() =>
+								async ({ update }) => {
+									kmRemoving = false;
+									await update();
+								}}
+						>
+							<button type="submit" class="cell">REMOVE TOKEN</button>
+						</form>
+					{:else if km.source === 'saved'}
+						<button
+							type="button"
+							class="cell not-tv"
+							class:acc={kmOpen}
+							aria-expanded={kmOpen}
+							onclick={() => ((kmOpen = !kmOpen), (kmDeck = km.deck))}>REPLACE</button
+						>
+						<button
+							type="button"
+							class="cell not-tv"
+							onclick={() => ((kmRemoving = true), (kmOpen = false))}>REMOVE</button
+						>
+					{:else if !km.source}
+						<button
+							type="button"
+							class="cell not-tv"
+							class:acc={kmOpen}
+							aria-expanded={kmOpen}
+							onclick={() => (kmOpen = !kmOpen)}>ADD TOKEN</button
+						>
+					{/if}
+				</div>
+			</div>
+			{#if !phone.current}<div class="scope"><span class="sa quiet">ALL DEVICES</span></div>{/if}
+		</div>
+		{#if kmOpen}
+			<form
+				method="POST"
+				action="?/kumiko"
+				class="pw-form not-tv"
+				use:enhance={() =>
+					async ({ result, update }) => {
+						await update({ reset: false });
+						if (result.type === 'success') {
+							kmOpen = false;
+							kmToken = '';
+							kmDeck = '';
+						}
+					}}
+			>
+				<label class="pw-l" for="kumiko-token">YOUR KUMIKO TOKEN</label>
+				<span class="key-field">
+					<input
+						id="kumiko-token"
+						name="token"
+						type={kmShown ? 'text' : 'password'}
+						autocomplete="off"
+						spellcheck="false"
+						bind:value={kmToken}
+						onblur={() => (kmShown = false)}
+					/>
+					<button
+						type="button"
+						class="key-show"
+						onmousedown={(e) => e.preventDefault()}
+						onclick={() => (kmShown = !kmShown)}>SHOW</button
+					>
+				</span>
+				<label class="pw-l" for="kumiko-deck">DECK</label>
+				<input
+					id="kumiko-deck"
+					name="deck"
+					autocomplete="off"
+					spellcheck="false"
+					bind:value={kmDeck}
+				/>
+				<p class="pw-p" class:alert={form?.kumiko === 'empty'}>
+					{#if form?.kumiko === 'empty'}
+						A TOKEN AND A DECK ARE BOTH NEEDED · NOTHING SAVED
+					{:else}
+						A token from your Kumiko account, and the id of the deck the words go to. Nothing checks
+						them until the first SEND. tsundoku keeps the token on this install, and never shows it
+						again.
+					{/if}
+				</p>
+				<div class="key-acts">
+					<button type="submit" class="pw-go" disabled={off || !kmToken.trim() || !kmDeck.trim()}
+						>SAVE</button
+					>
+					<button
+						type="button"
+						class="pw-go plain"
+						onclick={() => ((kmOpen = false), (kmToken = ''), (kmDeck = ''))}>CANCEL</button
 					>
 				</div>
 			</form>

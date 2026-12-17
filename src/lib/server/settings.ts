@@ -51,6 +51,11 @@ const DEFAULTS = {
 	// Ranobe's token typed in SETTINGS › CATALOGUES (service-tokens.ts), '' for
 	// none. The environment's RANOBE_TOKEN wins when it has one, as TMDB's does.
 	ranobe_token: '',
+	// Kumiko's token and the deck mined words go to, typed in SETTINGS ›
+	// CATALOGUES (service-tokens.ts), '' for none. The environment's
+	// KUMIKO_TOKEN, with its KUMIKO_DECK, wins as a pair when it names a token.
+	kumiko_token: '',
+	kumiko_deck: '',
 	// The last library file saved (doc/LIBRARY-FILE.md, "What is remembered"):
 	// JSON, or ''. It says how many hidden series went in, so it reaches a page
 	// only through `lastSaved` (library-file/record.ts).

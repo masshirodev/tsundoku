@@ -11,7 +11,13 @@ import { tmdbQueueCount } from '$lib/server/tmdb-links';
 import { accounts, retry, signOut } from '$lib/server/tracking';
 import { ranobeAccount, ranobeQueueCount, retryRanobe } from '$lib/server/ranobe-review';
 import { checkRanobeToken } from '$lib/server/ranobe';
-import { removeRanobeToken, saveRanobeToken } from '$lib/server/service-tokens';
+import {
+	kumikoRow,
+	removeKumiko,
+	removeRanobeToken,
+	saveKumiko,
+	saveRanobeToken
+} from '$lib/server/service-tokens';
 import { SERVICES, type Service } from '$lib/library/tracking';
 import { downloadsBackend } from '$lib/server/engine/run';
 import { browseLanguages } from '$lib/server/engine/browse';
@@ -193,7 +199,9 @@ export const load: PageServerLoad = async ({ cookies, url, locals, isDataRequest
 			// Ranobe's row (doc/RANOBE.md): no sign-in, a token typed here or the environment's.
 			ranobe: ranobeAccount(),
 			// TMDB's row: a key typed here, or the environment's.
-			tmdb: tmdbKeyRow()
+			tmdb: tmdbKeyRow(),
+			// Kumiko's row (doc/JAPANESE.md): where WORDS sends, a token and a deck typed here or the environment's.
+			kumiko: kumikoRow()
 		},
 		// How a sign-in went, coming back from the catalogue.
 		signin: url.searchParams.has('signin')
@@ -297,6 +305,21 @@ export const actions: Actions = {
 	ranobeTokenRemove: async () => {
 		removeRanobeToken();
 		return { ranobeToken: 'removed' as const };
+	},
+	/**
+	 * SAVE on Kumiko's row: a token and the deck its words go to. Unchecked,
+	 * since nothing here reads a Kumiko token's decks: the first SEND is the check.
+	 */
+	kumiko: async ({ request }) => {
+		const form = await request.formData();
+		const outcome = saveKumiko(String(form.get('token') ?? ''), String(form.get('deck') ?? ''));
+		if (outcome !== 'ok') return fail(422, { kumiko: outcome });
+		return { kumiko: 'saved' as const };
+	},
+	/** REMOVE TOKEN on Kumiko's row: the token and deck; the words and what was sent stay. */
+	kumikoRemove: async () => {
+		removeKumiko();
+		return { kumiko: 'removed' as const };
 	},
 	/** REMOVE KEY: the key alone; links and overviews stay. */
 	tmdbKeyRemove: async () => {

@@ -39,13 +39,18 @@ test('SETTINGS lists both catalogues, not signed in, and why they can’t be yet
 	const rows = page.getByRole('region', { name: '06 — CATALOGUES' }).locator('.acct');
 	// TMDB's key row comes first (its own cases are in tmdb-key-flow.e2e.ts),
 	// and Ranobe's row is there without a token too, saying so (doc/RANOBE.md).
-	await expect(rows.locator('.label')).toHaveText(['TMDB', 'ANILIST', 'MAL', 'RANOBE']);
+	// KUMIKO, where WORDS sends, is last: a token and a deck (doc/JAPANESE.md).
+	await expect(rows.locator('.label')).toHaveText(['TMDB', 'ANILIST', 'MAL', 'RANOBE', 'KUMIKO']);
 	await expect(rows.locator('.name')).toHaveText([
 		'No key',
 		'Not signed in',
 		'Not signed in',
+		'No token',
 		'No token'
 	]);
+	await expect(rows.nth(4).locator('.meta .not-tv')).toHaveText(
+		'WORDS · A TOKEN AND A DECK SEND THE WORDS YOU APPROVE'
+	);
 	await expect(rows.nth(3).locator('.meta .not-tv')).toHaveText(
 		'NOVELS · A TOKEN OF YOURS SENDS WHAT YOU READ'
 	);
@@ -93,6 +98,44 @@ test('a Ranobe token is checked before it is kept: Ranobe not answering keeps no
 	// Nothing was kept: a fresh load says the same.
 	await page.reload();
 	await expect(page.locator('.acct.ranobe .name')).toHaveText('No token');
+});
+
+/**
+ * Kumiko's token and deck are kept without a check (nothing reads a token's
+ * decks), so a half is refused here, before anything is written. The whole
+ * pair is not saved on this shared server: WORDS on every flow file beside
+ * this one would then send.
+ */
+test('KUMIKO asks for a token and a deck, and SAVE waits for both', async ({ page }) => {
+	await page.goto('/settings?section=catalogues#kumiko');
+	await hydrated(page);
+	const row = page.locator('#kumiko');
+	await expect(page.locator('#kumiko-token')).toHaveCount(0);
+	await row.getByRole('button', { name: 'ADD TOKEN' }).click();
+	await expect(page.locator('#kumiko-token')).toHaveAttribute('type', 'password');
+	const save = page.locator('form[action="?/kumiko"]').getByRole('button', { name: 'SAVE' });
+	await expect(save).toBeDisabled();
+	await page.locator('#kumiko-token').fill('plant-kumiko-typed-e2e-yyyy');
+	await expect(save).toBeDisabled();
+	await page.locator('#kumiko-deck').fill('plant-deck');
+	await expect(save).toBeEnabled();
+	// Posted with the deck emptied again, as a page without its own check would: refused, nothing kept.
+	const answer = await page.evaluate(async () => {
+		const body = new FormData();
+		body.set('token', 'plant-kumiko-typed-e2e-yyyy');
+		body.set('deck', ' ');
+		const r = await fetch('/settings?/kumiko', {
+			method: 'POST',
+			headers: { 'x-sveltekit-action': 'true' },
+			body
+		});
+		return r.json();
+	});
+	expect(answer).toMatchObject({ type: 'failure', status: 422 });
+	await page.getByRole('button', { name: 'CANCEL' }).last().click();
+	await expect(page.locator('#kumiko-token')).toHaveCount(0);
+	await page.reload();
+	await expect(page.locator('#kumiko .name')).toHaveText('No token');
 });
 
 test('a sign-in that came back refused says so, and changes nothing', async ({ page }) => {

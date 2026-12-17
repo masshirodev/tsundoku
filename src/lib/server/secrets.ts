@@ -41,7 +41,7 @@ export function rememberSecret(value: string): void {
 }
 
 /**
- * What the database keeps: the TMDB key and Ranobe's token typed in SETTINGS, the trackers'
+ * What the database keeps: the TMDB key and Ranobe's and Kumiko's tokens typed in SETTINGS, the trackers'
  * OAuth tokens, and the sign-ins of the reader's own servers (doc/OPDS.md),
  * a Kavita key in an address included.
  */
@@ -54,6 +54,7 @@ function stored(): string[] {
 	return [
 		getSetting('tmdb_key').trim(),
 		getSetting('ranobe_token').trim(),
+		getSetting('kumiko_token').trim(),
 		...tokens.flatMap((t) => [t.access_token, t.refresh_token ?? '']),
 		...serverSecrets(db)
 	];
