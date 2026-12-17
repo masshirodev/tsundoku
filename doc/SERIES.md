@@ -24,13 +24,18 @@ sheet.
   opening edition, `▶ READ FROM P. n` while it is begun, in whichever language
   it opens; a chapter with no file that cannot be read online dimmed as
   `▶ NO FILE`, and a server's book not read here yet as `▶ NOT READ YET`,
-  both opening nothing but still a stop that says why; with nothing to open
+  both opening nothing but still a stop that says why; a server's book not
+  kept reads from the server, as its row does, and one the server sends only
+  whole goes to its download first (doc/OPDS.md, "In the library"); offline
+  neither reads, so both are `▶ NO FILE`; with nothing to open
   at all (no entries, a film with none) the cell is not a stop; a film's own
   step (its length, or the time left),
   and `↺ WATCH AGAIN` once watched, as the panel says. Before, the bar opened the series' next
   chapter whatever the CTA opened, and a chapter the CTA refused. Tested in
-  `tests/series-domain.spec.ts` (the decision) and `tests/editions-flow.e2e.ts`
-  (the folded book, CONTINUE scrolled away, in English and in Japanese).
+  `tests/series-domain.spec.ts` (the decision), `tests/editions-flow.e2e.ts`
+  (the folded book, CONTINUE scrolled away, in English and in Japanese) and
+  `tests/browse-opds.e2e.ts` (a server's series: read online, offline, and a
+  book sent whole).
 - **Landscape and desktop** (≥1024px): metadata is a 440px panel that scrolls on
   its own, and the list keeps the full height with its own scroll.
 - The order inside the metadata is identity, then rating and FAV, then CONTINUE,

@@ -148,6 +148,8 @@
 		noVideo = null,
 		readOnline = false,
 		notYet = [],
+		whole = [],
+		onwhole,
 		work = null,
 		merged = false,
 		readMs = 0,
@@ -260,6 +262,10 @@
 		readOnline?: boolean;
 		/** A server's books not read here yet (doc/OPDS.md): START names one and opens nothing. */
 		notYet?: number[];
+		/** A server's books sent only whole (doc/OPDS.md): START goes to the download's page. */
+		whole?: number[];
+		/** START on a book sent whole: its download starts, as its row's does, and its page opens. */
+		onwhole?: (id: number) => void;
 		/** Where this series sits in its Work (W5; doc/WORKS.md): the WORK row and its sheet. */
 		work?: SeriesWorkRow | null;
 		/** Time read, ms, from the reading log: READ 12 H 40, or WATCHED. */
@@ -909,11 +915,33 @@
 	 * with no file doesn't open, unless it reads online, and an episode streams,
 	 * so it plays either way ("Two kinds of have").
 	 */
-	const go = $derived(continueCta({ action, editions, outline, anime, readOnline, notYet }));
+	const go = $derived(continueCta({ action, editions, outline, anime, readOnline, notYet, whole }));
 	const notYetCta = $derived(go.dimmed === 'not-yet');
 	const noFile = $derived(go.dimmed === 'no-file');
-	/** Where the cover goes: the same place as ▶ CONTINUE, once it's known. */
-	const resumeHref = $derived(go.opens === null ? undefined : readHref(go.opens));
+	/**
+	 * Where the cover goes: the same place as ▶ CONTINUE, once it's known. A
+	 * book sent whole goes to its download's page, which offers the download
+	 * when no script runs; with one, `openWhole` starts it first.
+	 */
+	const resumeHref = $derived(
+		go.opens === null
+			? undefined
+			: go.whole
+				? resolve('/read/[entry]/download', { entry: String(go.opens) })
+				: readHref(go.opens)
+	);
+	/**
+	 * A plain press on a cell that opens a book sent whole: the page starts its
+	 * download. Such a cell preloads nothing: a hover's preload of the
+	 * download's page would be read before the download is asked for, and say
+	 * it never started.
+	 */
+	function openWhole(e: MouseEvent) {
+		if (!go.whole || go.opens === null || !onwhole) return;
+		if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+		e.preventDefault();
+		onwhole(go.opens);
+	}
 </script>
 
 <section class="panel" aria-label="About this series">
@@ -924,6 +952,8 @@
 		<svelte:element
 			this={resumeHref ? 'a' : 'div'}
 			href={resumeHref}
+			onclick={openWhole}
+			data-sveltekit-preload-data={go.whole ? 'off' : undefined}
 			aria-hidden={resumeHref ? 'true' : undefined}
 			tabindex={resumeHref ? -1 : undefined}
 			class="cover"
@@ -999,8 +1029,8 @@
 		/>
 	</div>
 
-	<!-- ↓ from CONTINUE on a TV lands on the block's chosen half, not the first:
-	     OK there clicks the half it is on, and on the first that would rate 1. -->
+	<!-- ↓ from CONTINUE on a TV lands on the block's chosen half, not the first,
+	     so the mark starts at the value (OK there rates nothing; ← → do). -->
 	<!-- eslint-disable svelte/no-navigation-without-resolve -- readHref() resolves -->
 	<a
 		class="cta"
@@ -1008,6 +1038,8 @@
 		class:quiet
 		bind:this={cta}
 		href={resumeHref}
+		onclick={openWhole}
+		data-sveltekit-preload-data={go.whole ? 'off' : undefined}
 		aria-disabled={!resumeHref}
 		data-focus-id="series-continue"
 		data-focus-start="true"

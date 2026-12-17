@@ -491,6 +491,10 @@ test('FAV on a read that sees only some parts draws no count, and a whole mixed 
 			'THIS PAGE SEES ONLY SOME OF THE PARTS, SO IT CANNOT SET THEM'
 		);
 		await expect(page.locator('.rrow')).not.toContainText(/\bOF\b/);
+		// Nor does the panel's place: the one part seen is PART 1, of nothing it can name.
+		const place = page.locator('.names .count').nth(1);
+		await expect(place).toHaveText(/^PART 1,\s+MADE\s+\d/);
+		await expect(place).not.toContainText(/\bOF\b/);
 
 		// Reveal on: the whole read, both favourites, pressed and no count.
 		await revealOn(page);
@@ -499,6 +503,7 @@ test('FAV on a read that sees only some parts draws no count, and a whole mixed 
 		await expect(fav).toHaveAttribute('aria-pressed', 'true');
 		await expect(fav.locator('.n')).toHaveCount(0);
 		await expect(page.locator('.mix')).toHaveCount(0);
+		await expect(place).toHaveText(/^PART 1 OF 2,\s+MADE\s+\d/);
 	} finally {
 		write(
 			`UPDATE series SET hidden = 0,

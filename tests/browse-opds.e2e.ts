@@ -372,6 +372,67 @@ test('in the library: READ FROM the server, its rows read online, and KEEP OFFLI
 	await expect(page.locator('.entry', { hasText: 'ONLINE' })).toHaveCount(0);
 });
 
+test('in the library: START reads an unkept book from the server, as its row does, and offline it opens nothing', async ({
+	page,
+	context
+}) => {
+	await addKomga(page);
+	await page
+		.getByRole('link', { name: /Lantern Harbor Vol\. 01/ })
+		.first()
+		.click();
+	// The cases above took this series out with their server; adding it again
+	// may have brought it back, so it may be in already.
+	const add = page.getByRole('button', { name: '+ ADD TO LIBRARY' });
+	const inLibrary = page.getByRole('link', { name: 'IN LIBRARY →' });
+	await expect(add.or(inLibrary)).toBeVisible();
+	if (await add.isVisible()) await add.click();
+	await inLibrary.click();
+	await expect(page).toHaveURL(/\/series\/\d+$/);
+	await hydrated(page);
+	await expect(page.locator('[data-opds-strip]')).toContainText('0 OF 3 KEPT OFFLINE');
+	// The cell lands on a book nothing has kept, and reads it as its row does.
+	const cta = page.locator('a.cta');
+	await expect(cta).toHaveAttribute('href', /\/read\/\d+$/);
+	const id = Number((await cta.getAttribute('href'))!.match(/\/read\/(\d+)$/)![1]);
+	await expect(page.locator(`#entry-${id}`)).toContainText('ONLINE');
+	await expect(cta).not.toContainText('NOT DOWNLOADED');
+	await expect(cta).not.toContainText('NO FILE');
+	await expect(cta).not.toHaveAttribute('aria-disabled', 'true');
+	// The top bar's ▶, once the cell has scrolled away, goes to the same book.
+	const tall = page.viewportSize()!;
+	await page.setViewportSize({ width: 800, height: 420 });
+	await page.locator('.entry').last().scrollIntoViewIfNeeded();
+	await page.mouse.wheel(0, 3000);
+	const bar = page.locator('header.bar');
+	await expect(bar).toHaveClass(/compact/);
+	const go = bar.locator('a.cell.go');
+	await expect(go).toBeVisible();
+	await expect(go).toHaveAttribute('href', `/read/${id}`);
+	await expect(go).not.toHaveText(/NO FILE/);
+	// Offline nothing reads from the server, so both cells are dimmed and open nothing.
+	await context.setOffline(true);
+	try {
+		await expect(go).toHaveText(/^▶\s+NO FILE$/);
+		await expect(go).not.toHaveAttribute('href');
+		await expect(cta).toHaveAttribute('aria-disabled', 'true');
+		await expect(cta).not.toHaveAttribute('href');
+	} finally {
+		await context.setOffline(false);
+	}
+	await expect(go).toHaveAttribute('href', `/read/${id}`);
+	await page.setViewportSize(tall);
+	await page.locator('a.cta').scrollIntoViewIfNeeded();
+	const before = komga.requests.filter((r) => /\/books\/b1\d\/pages\//.test(r.url)).length;
+	await cta.click();
+	await expect(page).toHaveURL(new RegExp(`/read/${id}$`));
+	await expect(page.locator('img').first()).toBeVisible();
+	// Page by page from the server, with its sign-in.
+	const pages = komga.requests.filter((r) => /\/books\/b1\d\/pages\//.test(r.url)).slice(before);
+	expect(pages.length).toBeGreaterThan(0);
+	expect(pages.every((r) => r.headers.authorization)).toBe(true);
+});
+
 test('a book sent whole, from the library’s series page: its row downloads it, then the reader opens, and one read nowhere yet says NOT READ YET', async ({
 	page
 }) => {
@@ -462,4 +523,97 @@ test('CONTINUE on a book read nowhere yet: the compact bar’s ▶ says NOT READ
 	await staysPut(page, asked, here);
 	// Vol. 1 still opens from its row, and nothing else was asked on the way.
 	await opensOnly(page, asked, page.locator('.entry', { hasText: /Vol\. 1\b/ }));
+});
+
+test.describe('a book sent whole, from CONTINUE', () => {
+	// The bar's press holds its download back with `page.route`, which never
+	// sees what the service worker asks for.
+	test.use({ serviceWorkers: 'block' });
+
+	test('CONTINUE on a book sent whole: the cell and the compact bar’s ▶ start its download, as its row does, then the reader opens', async ({
+		page
+	}) => {
+		await page.goto('/browse/server/add');
+		await page.getByLabel('ADDRESS').fill(`${hostOf(calibre)}/opds`);
+		await page.getByRole('button', { name: 'CHECK →' }).click();
+		await page.getByLabel('NAME', { exact: true }).fill(OPDS_USER);
+		await page.getByLabel('PASSWORD').fill(OPDS_PASSWORD);
+		await page.getByRole('button', { name: 'SIGN IN AND CHECK →' }).click();
+		await page.getByRole('button', { name: 'ADD THE SERVER →' }).click();
+		await searchServer(page, 'orchard');
+		await page.locator('a.row', { hasText: 'Quiet Orchard' }).click();
+		const add = page.getByRole('button', { name: '+ ADD TO LIBRARY' });
+		const inLibrary = page.getByRole('link', { name: 'IN LIBRARY →' });
+		await expect(add.or(inLibrary)).toBeVisible();
+		if (await add.isVisible()) await add.click();
+		await inLibrary.click();
+		await expect(page).toHaveURL(/\/series\/\d+$/);
+		await hydrated(page);
+		// Vol. 2 read through: CONTINUE lands on Vol. 3, whose CBZ the server sends
+		// whole and which no case here keeps before this one.
+		const vol3 = page.locator('.entry', { hasText: /Vol\. 3\b/ });
+		const id = Number((await vol3.getAttribute('id'))!.replace('entry-', ''));
+		await page
+			.locator('.entry', { hasText: /Vol\. 2\b/ })
+			.locator('.entry-btn')
+			// A book read nowhere yet opens nothing, but still takes a hold.
+			.click({ button: 'right', force: true });
+		await expect(page.getByText(/MARKED READ THROUGH/)).toBeVisible();
+		const cta = page.locator('a.cta');
+		// Without the page's script the link is the download's own page, never a reader with nothing to show.
+		await expect(cta).toHaveAttribute('href', `/read/${id}/download`);
+		await expect(cta).not.toContainText('NOT DOWNLOADED');
+		await page.setViewportSize({ width: 800, height: 420 });
+		await page.locator('.entry').last().scrollIntoViewIfNeeded();
+		await page.mouse.wheel(0, 3000);
+		const go = page.locator('header.bar').locator('a.cell.go');
+		await expect(go).toBeVisible();
+		await expect(go).toHaveAttribute('href', `/read/${id}/download`);
+		const keeps: string[] = [];
+		// What was asked, in order: the download, then its page's data. A page
+		// preloaded on the press, before the download was asked, would say it
+		// never started.
+		const order: string[] = [];
+		page.on('request', (r) => {
+			const u = new URL(r.url());
+			if (r.method() === 'POST' && u.search.includes('opdsKeepOne')) {
+				keeps.push(r.postData() ?? '');
+				order.push('keep');
+			}
+			if (u.pathname === `/read/${id}/download/__data.json`) order.push('page');
+		});
+		// The bar's ▶ first, its download held back so the book is still unkept
+		// for the panel's cell after: the download is asked for, as a tap on its
+		// row asks, and the download's page opens.
+		await page.route(/[?&]\/opdsKeepOne/, (r) =>
+			r.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: '{"type":"success","status":200}'
+			})
+		);
+		await go.click();
+		await expect(page).toHaveURL(new RegExp(`/read/${id}/download$`));
+		expect(keeps).toHaveLength(1);
+		expect(keeps[0]).toContain(String(id));
+		expect(order[0]).toBe('keep');
+		expect(order).toContain('page');
+		await page.unroute(/[?&]\/opdsKeepOne/);
+		await page.goBack();
+		await expect(page).toHaveURL(/\/series\/\d+$/);
+		await hydrated(page);
+		await page.locator('a.cta').scrollIntoViewIfNeeded();
+		order.length = 0;
+		await cta.click();
+		// The panel's cell: its download starts, and once the book is kept the
+		// reader opens on its pages. A book this small is often kept before its
+		// page loads, which then hands over to the reader at once, so the page
+		// is pinned by the bar's held press above, not here.
+		await expect(page).toHaveURL(new RegExp(`/read/${id}$`), { timeout: 15_000 });
+		expect(keeps).toHaveLength(2);
+		expect(keeps[1]).toContain(String(id));
+		expect(order[0]).toBe('keep');
+		expect(order).toContain('page');
+		await expect(page.locator('img').first()).toBeVisible();
+	});
 });

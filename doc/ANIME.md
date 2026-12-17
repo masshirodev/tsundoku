@@ -736,6 +736,10 @@ screen but the video, and the subtitles, until a tap.
   episode only, and NEVER LOWER keeps that height until the episode ends. The
   next episode starts on the device's QUALITY again (the page keys the player
   on the episode, so nothing carries over). The sheet ends with ALL SETTINGS →.
+  Opened by a key (Enter on the cell, a TV's OK, CHOOSE), it puts focus on
+  the quality in use, so a second Enter keeps it; with none in use (a height
+  NEVER LOWER refused), on the first quality, never the sheet's ✕
+  (`tests/browse-player-stall.e2e.ts`, `tests/tv-player.e2e.ts`).
 - **The settings sheet's languages.** A language is its short code
   everywhere in a row -- `JA`, `EN`, `PT-BR`, `ES-419`, `ZH-HANT`, `NB` -- and
   its name in full is the cell's `title` and accessible name ("Portuguese

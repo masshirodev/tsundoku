@@ -199,6 +199,7 @@ describe('CONTINUE, decided once for the panel and the bar (continueCta)', () =>
 			label: 'START',
 			short: 'CH. 1',
 			dimmed: null,
+			whole: false,
 			stop: 'link'
 		});
 		// No short words: the label stands in.
@@ -216,6 +217,7 @@ describe('CONTINUE, decided once for the panel and the bar (continueCta)', () =>
 			label: 'READ FROM P. 2',
 			short: 'READ FROM P. 2',
 			dimmed: null,
+			whole: false,
 			stop: 'link'
 		});
 		// Never begun, or read: the series' own words, still the edition.
@@ -240,6 +242,7 @@ describe('CONTINUE, decided once for the panel and the bar (continueCta)', () =>
 			label: 'START',
 			short: 'NO FILE',
 			dimmed: 'no-file',
+			whole: false,
 			stop: 'inert'
 		});
 		expect(
@@ -265,14 +268,81 @@ describe('CONTINUE, decided once for the panel and the bar (continueCta)', () =>
 			label: 'START',
 			short: 'NOT READ YET',
 			dimmed: 'not-yet',
+			whole: false,
 			stop: 'inert'
 		});
+	});
+
+	it('a server’s book sent whole opens its download, only while it reads online and is not kept', () => {
+		const away = { ...first, available: false };
+		const whole = [away.id];
+		expect(
+			continueCta({ ...plain, readOnline: true, whole, action: step(away), editions: null })
+		).toEqual({
+			opens: away.id,
+			label: 'START',
+			short: 'CH. 1',
+			dimmed: null,
+			whole: true,
+			stop: 'link'
+		});
+		// Offline, or its server gone, nothing reads it: NO FILE, as before.
+		expect(continueCta({ ...plain, whole, action: step(away), editions: null })).toMatchObject({
+			opens: null,
+			dimmed: 'no-file',
+			whole: false
+		});
+		// Kept since the page was drawn: the reader, not the download.
+		expect(
+			continueCta({ ...plain, readOnline: true, whole, action: step(first), editions: null })
+		).toMatchObject({ opens: first.id, whole: false });
+		// NOT READ YET is asked first, whatever else the book is.
+		expect(
+			continueCta({
+				...plain,
+				readOnline: true,
+				whole,
+				notYet: whole,
+				action: step(away),
+				editions: null
+			})
+		).toMatchObject({ opens: null, dimmed: 'not-yet', whole: false });
+		// Another book sent whole is not this one; a page held from before the field has none.
+		expect(
+			continueCta({
+				...plain,
+				readOnline: true,
+				whole: [second.id],
+				action: step(away),
+				editions: null
+			})
+		).toMatchObject({ opens: away.id, whole: false });
+		expect(
+			continueCta({ ...plain, readOnline: true, action: step(away), editions: null })
+		).toMatchObject({ opens: away.id, whole: false });
+		// A folded book opens its edition, never a download.
+		expect(
+			continueCta({
+				...plain,
+				readOnline: true,
+				whole: [2],
+				action: step(away),
+				editions: folded(null)
+			})
+		).toMatchObject({ opens: 2, whole: false });
 	});
 
 	it('the outline opens nothing and says CONTINUE, whatever it stands on', () => {
 		expect(
 			continueCta({ ...plain, outline: true, action: step(first), editions: folded(2) })
-		).toEqual({ opens: null, label: 'CONTINUE', short: 'CONTINUE', dimmed: null, stop: 'none' });
+		).toEqual({
+			opens: null,
+			label: 'CONTINUE',
+			short: 'CONTINUE',
+			dimmed: null,
+			whole: false,
+			stop: 'none'
+		});
 	});
 
 	it('nothing to continue opens nothing, is not dimmed, and is not a stop', () => {
