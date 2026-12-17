@@ -370,6 +370,61 @@ describe('the preview, and IMPORT', () => {
 		}
 	});
 
+	it('names in its log entry only the shelves a series the viewer may see is on', () => {
+		const stored = b.importRow(first)!.outcome;
+		// What the import put on shelves: 'To Read', with only Myst on it.
+		expect(stored.shelves).toEqual(['To Read']);
+		const myst = series('Myst, Might, Mayhem')!.id;
+		const drawing = series('Drawing: Saikyou Mangaka')!.id;
+		const academy = series('Academy’s Undercover Professor')!.id;
+		// Two more names, as a file could have brought them: one written in
+		// another case than the shelf it went onto, and one that only a
+		// series this import merged with is on.
+		const outcome = { ...stored, shelves: ['To Read', 'open shelf', 'Merged Only'] };
+		const add = db().prepare(`INSERT INTO collections (name, position) VALUES (?, 90)`);
+		const open = Number(add.run('Open Shelf').lastInsertRowid);
+		const merged = Number(add.run('Merged Only').lastInsertRowid);
+		const on = db().prepare(
+			`INSERT INTO collection_series (collection_id, series_id) VALUES (?, ?)`
+		);
+		on.run(open, drawing);
+		on.run(merged, academy);
+		const created = db().prepare(
+			`UPDATE import_series SET created = ? WHERE import_id = ? AND series_id = ?`
+		);
+		const setOutcome = db().prepare(`UPDATE imports SET outcome = ? WHERE id = ?`);
+		setOutcome.run(JSON.stringify(outcome), first);
+		created.run(0, first, academy);
+		db().prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(myst);
+		const shelves = (reveal: boolean) => {
+			const entry = log.importLog(reveal).find((e) => e.kind === 'backup' && e.id === first);
+			return entry?.kind === 'backup' ? entry.outcome.shelves : null;
+		};
+		try {
+			// Myst is hidden and alone on To Read; Academy, merged, vouches for no
+			// name a created series brought. The stored spelling is what is sent.
+			expect(shelves(false)).toEqual(['open shelf']);
+			const row = b.importRow(first)!;
+			expect(log.visibleRow(row, false).outcome.shelves).toEqual(['open shelf']);
+			// Shelves are filtered whether or not the import lacked a source.
+			const noneLacking = { ...row, outcome: { ...row.outcome, noSource: undefined } };
+			const plain = log.visibleRow(noneLacking, false).outcome;
+			expect(plain.shelves).toEqual(['open shelf']);
+			expect(plain.noSource).toBeUndefined();
+			// With reveal on, every name as stored.
+			expect(shelves(true)).toEqual(['To Read', 'open shelf', 'Merged Only']);
+			expect(log.visibleRow(row, true).outcome.shelves).toEqual(outcome.shelves);
+			// Myst visible again: To Read is named again.
+			db().prepare(`UPDATE series SET hidden = 0 WHERE id = ?`).run(myst);
+			expect(shelves(false)).toEqual(['To Read', 'open shelf']);
+		} finally {
+			db().prepare(`UPDATE series SET hidden = 0 WHERE id = ?`).run(myst);
+			created.run(1, first, academy);
+			setOutcome.run(JSON.stringify(stored), first);
+			db().prepare(`DELETE FROM collections WHERE id IN (?, ?)`).run(open, merged);
+		}
+	});
+
 	it('a refused file is in the log, a preview nobody imported is not', () => {
 		const entries = log.importLog(true);
 		expect(entries.some((e) => e.kind === 'backup' && e.state === 'refused')).toBe(true);

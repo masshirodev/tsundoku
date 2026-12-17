@@ -53,6 +53,29 @@ const noSecrets = async (page: Page) => {
 	for (const s of [...SECRETS, ...SECRETS.map((x) => x.toUpperCase())])
 		expect(text).not.toContain(s);
 };
+// Shelves only hidden series are on: their names are those series' trail.
+// They are checked in what this screen sends and draws, not the whole page,
+// because the sidebar still lists every shelf by name whatever the reveal
+// mode (`listShelves`, `src/lib/server/library.ts`), and the layout's data
+// with it. `shown` is a name the screen does carry, so the check is known to
+// have read the outcome.
+const HIDDEN_SHELVES = ['Secret Shelf Name', 'Only Hidden Shelf'];
+const noHiddenShelves = async (page: Page, region: string, shown: string) => {
+	const at = new URL(page.url());
+	const answer = await page.request.get(
+		`${at.pathname.replace(/\/$/, '')}/__data.json${at.search}`
+	);
+	expect(answer.ok()).toBe(true);
+	// The page's own node is the last: the layouts' come first.
+	const sent = JSON.stringify((await answer.json()).nodes.at(-1));
+	const drawn = await page.getByRole('region', { name: region }).innerHTML();
+	expect(sent).toContain(shown);
+	expect(drawn).toContain(shown.toUpperCase());
+	for (const s of [...HIDDEN_SHELVES, ...HIDDEN_SHELVES.map((x) => x.toUpperCase())]) {
+		expect(sent).not.toContain(s);
+		expect(drawn).not.toContain(s);
+	}
+};
 
 test.beforeAll(async () => {
 	test.setTimeout(180_000);
@@ -133,8 +156,23 @@ test.beforeAll(async () => {
 			noSource: [
 				{ id: '424242', name: 'Secret Source Name' },
 				{ id: '434343', name: 'Open Source Name' }
-			]
+			],
+			shelves: ['Secret Shelf Name', 'Open Shelf Name']
 		})
+	);
+	// The shelves the file made: one only a hidden series is on, one a
+	// visible series it created is on. The lone import's one shelf is its
+	// hidden series' alone, a category was left out of it, and nothing was
+	// rated by a category: with reveal off only LEFT OUT is left to draw.
+	const shelf = db.prepare(`INSERT INTO collections (name, position) VALUES (?, 90)`);
+	const onShelf = db.prepare(
+		`INSERT INTO collection_series (collection_id, series_id) VALUES (?, ?)`
+	);
+	onShelf.run(shelf.run('Secret Shelf Name').lastInsertRowid, 6332);
+	onShelf.run(shelf.run('Open Shelf Name').lastInsertRowid, 6336);
+	onShelf.run(shelf.run('Only Hidden Shelf').lastInsertRowid, 6339);
+	db.prepare(`UPDATE imports SET outcome = ? WHERE id = 6338`).run(
+		JSON.stringify({ shelves: ['Only Hidden Shelf'], leftOut: ['Skipped Category'], rated: 0 })
 	);
 	db.close();
 	// `vite` itself rather than `npx vite`, so the pid is the server's.
@@ -195,7 +233,11 @@ test('with reveal off, the log counts what is hidden, folded, and names none of 
 	await expect(
 		page.getByText('NONE INSTALLED FOR OPEN SOURCE NAME', { exact: true })
 	).toBeVisible();
+	// The shelves it made: only the one a series the viewer sees is on.
+	const log = page.getByRole('region', { name: 'Import log' });
+	await expect(log.getByText('OPEN SHELF NAME', { exact: true })).toBeVisible();
 	await noSecrets(page);
+	await noHiddenShelves(page, 'Import log', 'Open Shelf Name');
 });
 
 test('the result page says the same, closed, and names none of it', async ({ page }) => {
@@ -203,7 +245,15 @@ test('the result page says the same, closed, and names none of it', async ({ pag
 	const fold = page.locator('details.fold');
 	await expect(fold.locator('summary')).toHaveText(/^4 HIDDEN ITEMS\s*↓$/);
 	await expect(fold).not.toHaveAttribute('open', /.*/);
+	// The shelves counted are the ones named: the open one alone.
+	await expect(page.locator('.lab', { hasText: 'WHAT CAME IN' })).toHaveText(
+		/01 — WHAT CAME IN\s*1\s+SHELF · 0 RATED$/
+	);
+	const result = page.getByRole('region', { name: 'The result' });
+	await expect(result.getByText('1 shelf, and 0 rated from a category')).toBeVisible();
+	await expect(result.getByText('OPEN SHELF NAME', { exact: true })).toBeVisible();
 	await noSecrets(page);
+	await noHiddenShelves(page, 'The result', 'Open Shelf Name');
 });
 
 test('one hidden series and nothing dropped is one item, in the singular', async ({ page }) => {
@@ -216,6 +266,23 @@ test('one hidden series and nothing dropped is one item, in the singular', async
 	await page.goto('/import/6338');
 	await expect(page.locator('details.fold summary')).toHaveText(/^1 HIDDEN ITEM\s*↓$/);
 	await noSecrets(page);
+});
+
+test('every shelf of an import hidden leaves the categories left out, with no separator before them', async ({
+	page
+}) => {
+	await page.goto('/import/log?open=backup:6338');
+	const log = page.getByRole('region', { name: 'Import log' });
+	await expect(log.getByText('SKIPPED CATEGORY LEFT OUT', { exact: true })).toBeVisible();
+	await noSecrets(page);
+	await noHiddenShelves(page, 'Import log', 'Skipped Category');
+	await page.goto('/import/6338');
+	const result = page.getByRole('region', { name: 'The result' });
+	// The categories left out are still named, with no count of nothing above them.
+	await expect(result.getByText('SKIPPED CATEGORY LEFT OUT', { exact: true })).toBeVisible();
+	await expect(result.getByText('0 shelves, and 0 rated from a category')).toHaveCount(0);
+	await noSecrets(page);
+	await noHiddenShelves(page, 'The result', 'Skipped Category');
 });
 
 test('an import with nothing hidden has no section at all', async ({ page }) => {
@@ -241,5 +308,15 @@ test('with reveal on, the same lines where they are today, and no section', asyn
 	await expect(page.locator('.entry', { hasText: 'CLOSE ↑' })).toContainText('3 NEW');
 	await expect(
 		page.getByText('NONE INSTALLED FOR SECRET SOURCE NAME, OPEN SOURCE NAME', { exact: true })
+	).toBeVisible();
+	const log = page.getByRole('region', { name: 'Import log' });
+	await expect(log.getByText('SECRET SHELF NAME · OPEN SHELF NAME', { exact: true })).toBeVisible();
+	await page.goto('/import/6330');
+	await expect(page.locator('.lab', { hasText: 'WHAT CAME IN' })).toHaveText(
+		/01 — WHAT CAME IN\s*2\s+SHELVES · 0 RATED$/
+	);
+	await page.goto('/import/log?open=backup:6338');
+	await expect(
+		log.getByText('ONLY HIDDEN SHELF · SKIPPED CATEGORY LEFT OUT', { exact: true })
 	).toBeVisible();
 });

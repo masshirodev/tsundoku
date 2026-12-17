@@ -87,19 +87,64 @@ export function sourcesLacking(
 }
 
 /**
- * An import's row as a viewer may be sent it: its outcome's `noSource` only
- * the sources a series this viewer may see still lacks (`sourcesLacking`'s
- * rule). With reveal off a source only a hidden series needs is not named:
- * the name is the series' trail. Both the log's entry and the result page
- * send this, never the stored row.
+ * An import's row as a viewer may be sent it. Both the log's entry and the
+ * result page send this, never the stored row.
+ *
+ * - `noSource`: only the sources a series this viewer may see still lacks
+ *   (`sourcesLacking`'s rule). With reveal off a source only a hidden series
+ *   needs is not named: the name is the series' trail.
+ * - `shelves`: with reveal on, as stored. With reveal off, a name stays only
+ *   while a series this import created, that the viewer may see, is on a
+ *   shelf of that name now, matched as `ensureShelf` found it, so without
+ *   regard to case (`visibleShelves`). A shelf only hidden
+ *   series are on is not named, and neither is one the visible series were
+ *   taken off since, or one renamed or deleted: like the sources, it reads
+ *   the present, and fails toward hiding.
+ *
+ * Each field is filtered on its own: an import that lacked no source still
+ * has its shelves filtered, which is the usual case.
  */
 export function visibleRow(
 	row: ImportRow,
 	reveal: boolean,
 	db: Database.Database = getDb()
 ): ImportRow {
-	if (!row.outcome.noSource) return row;
-	return { ...row, outcome: { ...row.outcome, noSource: lackingSources(row, reveal, db) } };
+	const outcome = { ...row.outcome };
+	if (outcome.noSource) outcome.noSource = lackingSources(row, reveal, db);
+	if (outcome.shelves && !reveal) outcome.shelves = visibleShelves(row, db);
+	return { ...row, outcome };
+}
+
+/**
+ * The stored shelf names a visible series this import created is on now.
+ * Only created series vouch for a name, since `outcome.shelves` was only
+ * ever filled from them (backup.ts, `written`): a visible series merged into
+ * and put by hand on a shelf of the same name must not name a shelf a hidden
+ * created series brought. Matched as `ensureShelf` finds a shelf, by
+ * `c.name = ?`, so with the column's own `COLLATE NOCASE`: the file's
+ * `to read` went onto a `To Read` already here, and is named while a visible
+ * series is on it. One query over the import's series, whatever the count of
+ * names; the stored names and their order are what is sent.
+ */
+function visibleShelves(row: ImportRow, db: Database.Database): string[] {
+	const shelves = row.outcome.shelves ?? [];
+	if (shelves.length === 0) return [];
+	const kept = new Set(
+		db
+			.prepare(
+				`SELECT DISTINCT j.key FROM json_each(?) j
+				WHERE EXISTS (
+					SELECT 1 FROM import_series i JOIN series s ON s.id = i.series_id
+					JOIN roots r ON r.id = s.root_id
+					JOIN collection_series cs ON cs.series_id = s.id
+					JOIN collections c ON c.id = cs.collection_id
+					WHERE i.import_id = ? AND i.created = 1 AND ${visibleWhere(false)}
+						AND c.name = j.value)`
+			)
+			.pluck()
+			.all(JSON.stringify(shelves), row.id) as number[]
+	);
+	return shelves.filter((_, i) => kept.has(i));
 }
 
 function lackingSources(
