@@ -83,8 +83,9 @@ jobs:
       #
       # The cloud services' OAuth values are repository variables, not
       # secrets: each ships in the page by design, and a browser-only app has
-      # no secret to keep (doc/WEB-CLOUD.md, "Configuration"). A variable not
-      # set builds an edition that doesn't offer that service.
+      # no secret to keep (doc/WEB-CLOUD.md, "Configuration"), and so do the
+      # trackers' public client ids (doc/TRACKING.md, "In the web edition").
+      # A variable not set builds an edition that doesn't offer that service.
       - name: Build
         working-directory: tsundoku
         env:
@@ -96,6 +97,8 @@ jobs:
           TSUNDOKU_GOOGLE_PROJECT_NUMBER: ${{ vars.TSUNDOKU_GOOGLE_PROJECT_NUMBER }}
           TSUNDOKU_DROPBOX_APP_KEY: ${{ vars.TSUNDOKU_DROPBOX_APP_KEY }}
           TSUNDOKU_ONEDRIVE_CLIENT_ID: ${{ vars.TSUNDOKU_ONEDRIVE_CLIENT_ID }}
+          TSUNDOKU_ANILIST_CLIENT_ID: ${{ vars.TSUNDOKU_ANILIST_CLIENT_ID }}
+          TSUNDOKU_MAL_CLIENT_ID: ${{ vars.TSUNDOKU_MAL_CLIENT_ID }}
         run: |
           yarn run build:web
           test -s build-web/index.html
