@@ -196,13 +196,29 @@
 
 	/** What each drawn volume image has already answered, read from the image itself. */
 	function settleFromImages() {
-		for (const img of tile?.querySelectorAll<HTMLImageElement>('img[data-at]') ?? []) {
-			if (!img.complete) continue;
-			const at = Number(img.dataset.at);
-			if (img.naturalWidth > 0) {
-				coverLoaded(at);
-				if (img.classList.contains('borrowed')) faceShown = true;
-			} else coverFailed(at);
+		for (const img of tile?.querySelectorAll<HTMLImageElement>('img[data-at]') ?? []) settle(img);
+	}
+
+	/**
+	 * Record what one image answered, from the image's own state and not from
+	 * the event that woke us: an element is reused when the walk moves on, so
+	 * the previous volume's load or error can arrive after its `src` and
+	 * `data-at` already name the next volume. Such an answer is stale -- a
+	 * newer request is pending (`complete` is false), or the image says the
+	 * opposite -- and its own event will follow.
+	 */
+	function settle(img: HTMLImageElement, said?: 'load' | 'error') {
+		if (!img.complete) return;
+		const ok = img.naturalWidth > 0;
+		if (said && (said === 'load') !== ok) return;
+		const at = Number(img.dataset.at);
+		img.hidden = !ok;
+		if (ok) {
+			coverLoaded(at);
+			if (img.classList.contains('borrowed')) faceShown = true;
+		} else {
+			if (img.classList.contains('borrowed')) faceShown = false;
+			coverFailed(at);
 		}
 	}
 
@@ -212,23 +228,8 @@
 	function coverFailed(at: number) {
 		if (at >= 0 && !failed.includes(at)) failed = [...failed, at];
 	}
-	function onFaceLoad(e: Event) {
-		(e.currentTarget as HTMLImageElement).hidden = false;
-		faceShown = true;
-		coverLoaded(faceAt);
-	}
-	function onFaceError(e: Event, at: number) {
-		(e.currentTarget as HTMLImageElement).hidden = true;
-		faceShown = false;
-		coverFailed(at);
-	}
-	function slotLoad(at: number, e: Event) {
-		(e.currentTarget as HTMLImageElement).hidden = false;
-		coverLoaded(at);
-	}
-	function slotError(at: number, e: Event) {
-		(e.currentTarget as HTMLImageElement).hidden = true;
-		coverFailed(at);
+	function answered(e: Event, said: 'load' | 'error') {
+		settle(e.currentTarget as HTMLImageElement, said);
 	}
 
 	// The picker closes on a tap anywhere else, or Esc, without choosing.
@@ -360,8 +361,8 @@
 										alt=""
 										loading="lazy"
 										decoding="async"
-										onload={(e) => slotLoad(b.at, e)}
-										onerror={(e) => slotError(b.at, e)}
+										onload={(e) => answered(e, 'load')}
+										onerror={(e) => answered(e, 'error')}
 									/>
 								{/if}
 							</span>
@@ -380,8 +381,8 @@
 								alt=""
 								loading="lazy"
 								decoding="async"
-								onload={(e) => onFaceLoad(e)}
-								onerror={(e) => onFaceError(e, faceAt)}
+								onload={(e) => answered(e, 'load')}
+								onerror={(e) => answered(e, 'error')}
 							/>
 						{/if}
 						{#if hidden}

@@ -543,6 +543,17 @@ test('a face whose first volume 404s borrows the second, from real EPUBs', async
 	await expect(face).toHaveAttribute('src', new RegExp(`/series/volume-cover/${v2}$`));
 	// Both volumes were really asked: V1 answered 404, V2 answered the cover.
 	await expect.poll(mine).toEqual([v1, v2].sort((a, b) => a - b));
+	// The face's element is reused when the walk moves on, so V1's answer can
+	// land on it after it already asks V2 (seen under load: V1's error queued
+	// behind the read-back that moved the face). That late error is V1's, not
+	// V2's: the face keeps V2's cover.
+	await face.evaluate((i: HTMLImageElement) => i.dispatchEvent(new Event('error')));
+	await expect(face).toHaveCount(1);
+	await expect(face).toHaveAttribute('src', new RegExp(`/series/volume-cover/${v2}$`));
+	expect(
+		await face.evaluate((i: HTMLImageElement) => (i.hidden ? 0 : i.naturalWidth))
+	).toBeGreaterThan(0);
+	await expect(tile.locator('.stripe-title')).toHaveCount(0);
 	// The walk is rebuilt on a second paint, and finds the same cover again.
 	await page.reload();
 	await expect
