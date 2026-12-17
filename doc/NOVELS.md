@@ -631,6 +631,20 @@ POPULAR, a preview and a first chapter through the real host:
 - **Every chapter's request ended where the plugin asked it to**, so the page
   a chapter's pictures resolve against is the one the downloader computed: none
   of these hosts redirected a chapter.
+- **Free Web Novel's chapter is a check to the host's own fetch, so page
+  mode is not what costs it** (measured 2026-12-17, without a solver: Node
+  24's `fetch` and `https.get`, and curl, one chapter request at a time, two
+  minutes apart). With the host's user agent, a chapter answers `403` with
+  `cf-mitigated: challenge`, and so does a desktop Chrome's user agent in
+  full (`Chrome/140.0.0.0`). curl, sending the same user agent and the same
+  headers from the same address, reads the chapter over HTTP/1.1 and HTTP/2
+  alike, and so does Node with a user agent that names no full Chrome
+  version. So what the check answers is Node's own connection (its TLS
+  handshake, as far as these requests can tell) under a user agent that
+  claims Chrome, not the address, the headers or the protocol: taking a
+  page-mode host's chapters off the browser would meet the same check. About ten requests inside a minute put every client, curl
+  included, behind the check for a few minutes. Why the solver's browser
+  does not come back from the chapter is still not measured ("Limits").
 - **Novel Bin is not a bot-check question.** Its API
   (`api/cdn/lists/web_popular.json`) answers the site's own SPA shell,
   `200 text/html`, where the plugin expects JSON, so the plugin throws
@@ -655,6 +669,20 @@ NOVEL_SOLVER_URL=http://127.0.0.1:8193/v1 \
 
 A row that no longer matches is a measurement that has moved, not a bug: run
 the probe again before trusting it.
+
+Free Web Novel's chapter against the host's own fetch needs no solver: one
+request from Node with the host's user agent (`USER_AGENT` in
+`plugin-host.cjs`) and one from curl with the same, two minutes apart, where
+`<chapter>` is a chapter's address on the site. A `403` with
+`cf-mitigated: challenge` from Node and a `200` from curl is the measurement above.
+
+```sh
+UA="<the host's USER_AGENT>"
+node -e 'fetch(process.argv[1], { headers: { "user-agent": process.argv[2] } })
+  .then((r) => console.log(r.status, r.headers.get("cf-mitigated")))' '<chapter>' "$UA"
+sleep 120
+curl -s -o /dev/null -w '%{http_code}\n' -A "$UA" '<chapter>'
+```
 
 `scripts/probes/solver-reach.ts` measures what the solver's own browser can
 reach of the workstation's network ("And a solve is the app's", above). It
@@ -961,7 +989,9 @@ asked again, an unfollowed novel left alone) and the FOLLOW cell in
   `X-Requested-With`, cannot be read through it.
 - Free Web Novel's chapter pages don't come through page mode: the solver's
   browser does not return from navigating to a chapter within its timeout,
-  though it does for the novel page and a plain request gets the chapter. Why
-  is not known.
+  though it does for the novel page. A plain request gets the chapter, but
+  the host's own fetch does not: it is a check to Node's fetch under a
+  browser's user agent ("Measured live"), so page mode is the only way the
+  host has to it. Why the browser does not return is not known.
 - Covers and a chapter's pictures are fetched by the server, not through the
   solver, so a site that checks those too leaves them out.
