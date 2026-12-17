@@ -2,12 +2,25 @@
  * Where the web edition's time goes on the way to a chapter's first page
  * (doc/WEB-EDITION.md, "Where a call's time goes"): a source's POPULAR, a
  * series with its chapter list, and one chapter's page list and first page,
- * walked once cold (a new browser, the engine's first start) and again warm
- * (a reload in the same browser), with the timing log on. Each call into the
+ * walked twice with the timing log on, cold and then warm. Each call into the
  * engine is split into Java, the network and scripts (web/engine-profile.js),
  * and the engine's start into its steps; the records and a table of them are
  * attached to the test, in Chromium and Firefox, and so is time to first page:
  * from the press that opens the chapter to its first page's image decoded.
+ *
+ * Every document load starts an engine of its own (web/boot.js), and the log
+ * is the document's, so the starts go: 1, `ready` (the app's first visit, the
+ * one start that is cold in every way); 2 and 3, installWebtoons' two pages,
+ * which convert the extension and keep it under /files/engine; then the
+ * service worker's kept jar is deleted, from a static file of the origin that
+ * runs no engine, so nothing asks for the jar again before 4, the cold walk's
+ * own document: the build's first start in this browser by the `start`
+ * record's rule (web/engine-start.js), the jar fetched and kept anew, while
+ * the converted extension and CheerpJ's runtime in the browser's HTTP cache
+ * are still warm; and 5, the warm walk's document, everything kept. So the two
+ * walks compare an engine whose jar was not yet kept with one whose jar was,
+ * the extension converted for both: a reader's first visit after installing,
+ * against every visit after it.
  *
  * It asserts the records' shape, never a duration: a test that times the
  * machine is a flake waiting for load. The numbers are for reading.
@@ -204,10 +217,23 @@ test('the way to a chapter’s first page, cold and warm: each call split into J
 		});
 		await ready(page);
 		await installWebtoons(page, repo.base);
+		// The jar forgotten, from a document that runs no engine: the next
+		// start is the build's first in this browser again.
+		await page.goto('/engine-worker.js');
+		const forgotten = await page.evaluate(async () => {
+			let n = 0;
+			for (const name of await caches.keys()) {
+				const cache = await caches.open(name);
+				for (const req of await cache.keys())
+					if (new URL(req.url).pathname.startsWith('/engine/') && (await cache.delete(req))) n++;
+			}
+			return n;
+		});
+		expect(forgotten, 'the service worker kept the jar').toBeGreaterThan(0);
 
 		const runs: { name: string; starts: Start[]; calls: Call[] }[] = [];
 		for (const name of ['cold', 'warm']) {
-			if (name === 'warm') await page.reload();
+			// Each walk opens BROWSE as a document of its own: one engine start each.
 			const { steps, firstPage } = await walk(page);
 			const records = await log(page);
 			const starts = records.filter((r): r is Start => r.kind === 'start');
