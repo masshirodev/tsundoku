@@ -192,6 +192,21 @@ describe('signing in with the build’s public app', () => {
 		for (const k of OWN) process.env[k] = saved[k];
 	});
 
+	it('can sign in with the build’s public app where SIGN IN is offered, not only with the install’s own', () => {
+		expect(tr.configured('anilist')).toBe(false);
+		expect(tr.canSignIn('anilist', WEB)).toBe(true);
+		expect(tr.canSignIn('mal', WEB)).toBe(true);
+		// An origin the build has no AniList app for.
+		expect(tr.canSignIn('anilist', 'https://local.tsundoku.invalid')).toBe(false);
+		tr.setTrackerApps(null);
+		expect(tr.canSignIn('anilist', WEB)).toBe(false);
+		expect(tr.canSignIn('mal', WEB)).toBe(false);
+		process.env.MAL_CLIENT_ID = 'plant-mal-own';
+		process.env.MAL_CLIENT_SECRET = 'plant-mal-own-secret';
+		expect(tr.canSignIn('mal', WEB)).toBe(true);
+		expect(tr.canSignIn('mal', '')).toBe(true);
+	});
+
 	it('is offered only where the build has an app for this origin, and the install’s own wins', () => {
 		expect(tr.signInWay('anilist', WEB)).toBe('public');
 		expect(tr.signInWay('anilist', 'http://localhost:42160')).toBe('public');

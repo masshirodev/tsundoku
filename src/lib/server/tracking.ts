@@ -137,6 +137,14 @@ export function signInWay(service: Service, origin: string): 'server' | 'public'
  */
 const ownOrigin = (): string => (globalThis as { location?: Location }).location?.origin ?? '';
 
+/**
+ * Whether SIGN IN works here at all: the install's own app, or the build's
+ * public one for this origin. `configured()` is the install's own app only, so
+ * a reader of "can this install track" asks this instead.
+ */
+export const canSignIn = (service: Service, origin = ownOrigin()): boolean =>
+	signInWay(service, origin) !== null;
+
 /** MAL's client id for a token request: the install's own, else the build's public one. */
 const malClientId = (origin: string) => env('MAL_CLIENT_ID') || publicClientId('mal', origin);
 
