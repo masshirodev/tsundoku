@@ -33,6 +33,7 @@ import {
 	cloudConfig,
 	isService,
 	offered,
+	offeredServices,
 	redirectUri,
 	rootOf,
 	serviceOfPath,
@@ -58,6 +59,23 @@ describe('which services a build offers', () => {
 		expect(offered('drive', { ...config, googleProjectNumber: '' })).toBe(false);
 		expect(offered('dropbox', { ...NO_CONFIG, dropboxAppKey: 'k' })).toBe(true);
 		expect(offered('onedrive', { ...NO_CONFIG, onedriveClientId: 'c' })).toBe(true);
+	});
+
+	it('lists the services a build offers, none when it has no id at all', () => {
+		// The live build before its OAuth clients exist: no cloud way on GET STARTED.
+		expect(offeredServices(NO_CONFIG)).toEqual([]);
+		// One id: that service alone.
+		expect(offeredServices({ ...NO_CONFIG, dropboxAppKey: 'k' })).toEqual(['dropbox']);
+		expect(offeredServices({ ...NO_CONFIG, onedriveClientId: 'c' })).toEqual(['onedrive']);
+		// Drive with two of its three values is still not offered.
+		expect(offeredServices({ ...NO_CONFIG, googleClientId: 'g', googlePickerKey: 'p' })).toEqual(
+			[]
+		);
+		expect(offeredServices({ ...config, dropboxAppKey: '', onedriveClientId: '' })).toEqual([
+			'drive'
+		]);
+		// Every id: all three, in the screens' order, as the test build has them.
+		expect(offeredServices(config)).toEqual(['drive', 'dropbox', 'onedrive']);
 	});
 
 	it('reads an empty configuration in the specs, where nothing is built in', () => {

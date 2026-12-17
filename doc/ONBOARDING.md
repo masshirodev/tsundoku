@@ -262,14 +262,18 @@ its GET STARTED is its own (the handoff `web-edition-folder`'s note n1;
   hover). Its body is `OpenFolder.svelte`: what a folder can hold (a folder
   per series, Mihon's downloads, Hentoid's folder, EPUB at any depth: READ;
   CBR · PDF: NOT YET · LISTED, NOT READ), that nothing is uploaded, and the
-  one press, OPEN A FOLDER → or OPEN FILES →. Beside it, **From your cloud
-  storage** (`CloudStart.svelte`): Google Drive, Dropbox and OneDrive, each
-  with what it lets tsundoku see and SIGN IN →
-  ([`WEB-CLOUD.md`](WEB-CLOUD.md)). Either way ticks the step (the handoff
-  `web-edition-cloud`'s note n1). Under them, **OR · A LIBRARY YOU SAVED**: OPEN A
-  FILE → to `/import`, the third way ([`LIBRARY-FILE.md`](LIBRARY-FILE.md)). On a phone or tablet the cloud is 01 and
-  the device's own files 02; on a computer the folder stays 01. The order is
-  the device rule in CSS. The step ticks when a scan has brought a series in,
+  one press, OPEN A FOLDER → or OPEN FILES →. Beside it, when the build
+  offers a cloud service, **From your cloud storage** (`CloudStart.svelte`):
+  Google Drive, Dropbox and OneDrive, each with what it lets tsundoku see and
+  SIGN IN →, or, for a service the build has no client id for, its name
+  dimmed and NOT OFFERED IN THIS BUILD with no button
+  ([`WEB-CLOUD.md`](WEB-CLOUD.md), "Configuration"). Either way ticks the
+  step (the handoff `web-edition-cloud`'s note n1). On a phone or tablet the
+  cloud is 01 and the device's own files 02; on a computer the folder stays 01. The order is the device rule in CSS. The cloud way, its order and its
+  numbers are there only when the build offers a service: with none, part
+  one is the folder alone, unnumbered, as it was before the cloud. Under
+  them, **OR · A LIBRARY YOU SAVED**: OPEN A FILE → to `/import`, the third
+  way ([`LIBRARY-FILE.md`](LIBRARY-FILE.md)). The step ticks when a scan has brought a series in,
   `DONE · 212 SERIES FROM THE FOLDER` (the words say the folder even when the
   series came from the cloud; [`WEB-FOLDER.md`](WEB-FOLDER.md)).
 - **Part two, ALSO: SOURCES ON THE WEB · OPTIONAL**, holds 02 Add a

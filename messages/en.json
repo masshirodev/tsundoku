@@ -1263,6 +1263,8 @@
 	"folder_open_files": "OPEN FILES →",
 	"folder_open_note_kept": "{browser} ASKS ONCE TO LET {host} VIEW THE FOLDER · NOTHING IS WRITTEN TO IT",
 	"folder_open_note_pick": "THE FOLDER IS READ IN THIS TAB · NOTHING IS WRITTEN TO IT",
+	"folder_browser_unknown": "your browser",
+	"folder_browser_unknown_first": "Your browser",
 	"folder_share_none": "COPIED IN · THIS BROWSER GRANTS ABOUT {quota} · NONE USED YET",
 	"folder_share_used": "COPIED IN · {used} OF ABOUT {quota} USED",
 	"folder_share_unknown": "COPIED IN · THIS BROWSER’S SHARE IS NOT MEASURED YET",

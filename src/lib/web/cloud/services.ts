@@ -43,7 +43,9 @@ export function cloudConfig(): CloudConfig {
 /**
  * Whether the build can offer the service at all: the OAuth app's public
  * values are all there. A service the build lacks is not offered: its row
- * is drawn disabled, saying so (doc/WEB-CLOUD.md, "Configuration").
+ * keeps its name, dimmed, says so, and has no SIGN IN →, since a sign-in
+ * that cannot work is not offered on the first screen (doc/WEB-CLOUD.md,
+ * "Configuration").
  */
 export function offered(service: CloudService, c: CloudConfig): boolean {
 	switch (service) {
@@ -55,6 +57,15 @@ export function offered(service: CloudService, c: CloudConfig): boolean {
 			return !!c.onedriveClientId;
 	}
 }
+
+/**
+ * The services the build offers, in the screens' order. None means GET
+ * STARTED draws no cloud way at all, and part one is the folder alone
+ * (StartList.svelte, CloudStart.svelte ask this same question). The build's
+ * configuration is a constant, so the first paint is already right.
+ */
+export const offeredServices = (c: CloudConfig): CloudService[] =>
+	SERVICES.filter((s) => offered(s, c));
 
 /** The service's own name, as it writes it: set in text, never in its colours (note n1). */
 export const SERVICE_NAME: Record<CloudService, string> = {

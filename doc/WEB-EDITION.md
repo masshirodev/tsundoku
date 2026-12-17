@@ -500,8 +500,13 @@ TypeScript. Each part is checked against the real thing in
   request's language in one. The browser has none, so this one holds one
   store at a time. Requests that interleave would see each other's store; in
   the web edition every request is the same reader's, in the same language, so
-  the answer is the same. Anything that needs a real per-request store must not
-  rely on it.
+  the answer is the same. That holds by construction: the server decides each
+  request's language from the tab's cookie and the tab's own
+  `navigator.languages`, which `boot.js` sends with every request it relays,
+  never from `Accept-Language`, so two requests of one tab can't be decided
+  apart unless the reader changes the language, and that change reloads
+  ([`I18N.md`](I18N.md), "Which language a device reads"). Anything that
+  needs a real per-request store must not rely on it.
 
 ## The fetcher
 
@@ -1958,9 +1963,10 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
 
 ### What it does not do yet
 
-- **The screens are in English only.** They are drawn before any of the app
-  has loaded, including its language; the app's own takeover band is
-  translated.
+- **The screens are in English only.** They are drawn by the shell before
+  any of the app has loaded; the app's own takeover band is translated.
+  `boot.js` now decides the tab's language before the app starts (`tabLocale`,
+  [`I18N.md`](I18N.md)), so they could be given it; that is not done yet.
 - **A first visit's first paint can change font.** Plex Mono is not cached
   before the first visit, so the screen's text may be drawn in the fallback
   face for a moment (the positions hold; the widths change). Preloading the
@@ -2013,7 +2019,12 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   per failure, her line on each real failure, not before the reveal nor on a
   later visit nor under 520 px tall, both themes and the ribbon, and that she
   is in the served `index.html` and not in `boot.js`), and a write
-  lost in a takeover. `web/tests/csp.e2e.ts` runs the build under its Content-Security-Policy, from a host of its own (`web/tests/csp-server.ts`): the start, a write and a reload with nothing refused, the three policies on what ran, the script sandbox under the engine worker's policy and refused under the page's, the plugin box under its own on a later visit, an HLS episode playing, and this document quoting the three ("The Content-Security-Policy"). `web/tests/novels.e2e.ts` runs novel plugins, a hostile one among them, with no policy from the host and under these ([`NOVELS.md`](NOVELS.md), "Its tests"). `web/tests/anime.e2e.ts` plays an episode, HLS and MP4, from a source and an engine stood in for ([`ANIME.md`](ANIME.md), "In a tab and on THIS PHONE"). `web/tests/folder.e2e.ts` reads a folder of the reader's own
+  lost in a takeover. `web/tests/start-locale.e2e.ts` opens it in a
+  Portuguese browser: `<html lang>` and every word of GET STARTED's open step,
+  its two ways and the sidebar in one language, the tab's and its server's,
+  whatever the browser's `Accept-Language` says, and in English under the
+  cookie a choice of English leaves ([`I18N.md`](I18N.md), "Tests"); the
+  rest of the suite runs in `en-US`, pinned in the config. `web/tests/csp.e2e.ts` runs the build under its Content-Security-Policy, from a host of its own (`web/tests/csp-server.ts`): the start, a write and a reload with nothing refused, the three policies on what ran, the script sandbox under the engine worker's policy and refused under the page's, the plugin box under its own on a later visit, an HLS episode playing, and this document quoting the three ("The Content-Security-Policy"). `web/tests/novels.e2e.ts` runs novel plugins, a hostile one among them, with no policy from the host and under these ([`NOVELS.md`](NOVELS.md), "Its tests"). `web/tests/anime.e2e.ts` plays an episode, HLS and MP4, from a source and an engine stood in for ([`ANIME.md`](ANIME.md), "In a tab and on THIS PHONE"). `web/tests/folder.e2e.ts` reads a folder of the reader's own
   ([`WEB-FOLDER.md`](WEB-FOLDER.md), "Testing"), `web/tests/import.e2e.ts`
   imports a Mihon backup ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "In the web
   edition"), `web/tests/duplicates.e2e.ts` finds the same book twice in a picked

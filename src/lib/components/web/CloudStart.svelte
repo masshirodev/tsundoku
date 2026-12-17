@@ -8,6 +8,7 @@
 		SERVICE_NAME,
 		cloudConfig,
 		offered,
+		offeredServices,
 		type CloudService
 	} from '$lib/web/cloud/services';
 	import { cloud, refreshCloud, serviceNow } from '$lib/web/cloud/state.svelte';
@@ -19,9 +20,11 @@
 	 * n1): the three services, each with what it lets tsundoku see, and SIGN
 	 * IN →, which opens the sheet that says what the service will see before
 	 * its window does (CloudLayer.svelte). A service the build has no OAuth
-	 * app for is drawn, dimmed, as not offered here (doc/WEB-CLOUD.md,
-	 * "Configuration"). `only` draws one service's row alone: SETTINGS' row of
-	 * a service not signed in.
+	 * app for keeps its name, dimmed, says it is not offered here, and has no
+	 * SIGN IN →: a button that could do nothing read as one that should work.
+	 * With none offered the block is not drawn at all (StartList.svelte draws
+	 * the folder alone then; doc/WEB-CLOUD.md, "Configuration"). `only` draws
+	 * one service's row alone: SETTINGS' row of a service not signed in.
 	 */
 	let { only = null }: { only?: CloudService | null } = $props();
 
@@ -44,6 +47,7 @@
 	}
 
 	const list = $derived(only ? [only] : SERVICES);
+	const any = offeredServices(config).length > 0;
 </script>
 
 {#snippet row(s: CloudService)}
@@ -66,24 +70,26 @@
 				{/if}
 			</span>
 		</span>
-		<button
-			type="button"
-			class="go"
-			disabled={!on || cloud.signing === s}
-			onclick={() => press(s)}
-			data-cloud-sign-in={s}
-			>{cloud.signing === s
-				? m.cloud_waiting()
-				: a?.present && a.signIn === 'ok'
-					? m.cloud_open()
-					: m.cloud_sign_in()}</button
-		>
+		{#if on}
+			<button
+				type="button"
+				class="go"
+				disabled={cloud.signing === s}
+				onclick={() => press(s)}
+				data-cloud-sign-in={s}
+				>{cloud.signing === s
+					? m.cloud_waiting()
+					: a?.present && a.signIn === 'ok'
+						? m.cloud_open()
+						: m.cloud_sign_in()}</button
+			>
+		{/if}
 	</li>
 {/snippet}
 
 {#if only}
 	<ul class="services">{@render row(only)}</ul>
-{:else}
+{:else if any}
 	<div class="cloud" data-cloud-start>
 		<div class="k">{m.cloud_start_kicker()}</div>
 		<p>
