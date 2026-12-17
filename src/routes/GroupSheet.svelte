@@ -152,6 +152,20 @@
 	/** What a show's default name lost: `SEASON 2`, for the NAME label. */
 	let showWithout = $state<string | null>(null);
 	let into = $state<number | null>(null);
+	/**
+	 * ADD TO A SHOW's list (doc/WORKS.md, "Adding a season to a show"): the
+	 * merged shows the selection could join, closest title first, read from
+	 * `/series/<id>/shows` when ONE SHOW is offered. Empty until it answers, or
+	 * when it fails: the cell then stays at · 0.
+	 */
+	type JoinableShow = {
+		id: number;
+		name: string;
+		seasons: { number: number; title: string }[];
+	};
+	let shows = $state<JoinableShow[]>([]);
+	/** The pick unfolded: the list folds to the picked show, and CHANGE opens it. */
+	let changing = $state(false);
 	/** Why the last try didn't group, from the server; shown until the next. */
 	let refused = $state('');
 	let busy = $state(false);
@@ -216,7 +230,33 @@
 			const def = defaultFor(answer);
 			name = def.name;
 			showWithout = def.without;
+			changing = false;
+			shows = [];
 		});
+	});
+
+	// The shows a ONE SHOW selection could join, asked once per opening. A
+	// sheet closed before the answer lands drops it.
+	$effect(() => {
+		if (!open || !answers.includes('show') || books.length === 0) return;
+		const [first, ...rest] = untrack(() => books.map((b) => b.seriesId));
+		let live = true;
+		fetch(`/series/${first}/shows`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ ids: rest })
+		})
+			.then((r) => (r.ok ? r.json() : []))
+			.then((list: JoinableShow[]) => {
+				if (!live) return;
+				shows = list;
+				// One season can only be added: NEW SERIES needs two.
+				if (answer === 'show' && books.length < 2 && list.length > 0) mode = 'existing';
+			})
+			.catch(() => {});
+		return () => {
+			live = false;
+		};
 	});
 
 	const withId = (b: Book) => ({ ...b, id: b.seriesId });
@@ -288,7 +328,7 @@
 	/** The INTO choice's list: the answer's own, so a Work never offers a series. */
 	const intoList = $derived(
 		show
-			? []
+			? shows.map((s) => ({ id: s.id, title: s.name, books: s.seasons.length }))
 			: work
 				? joinableWorks.map((w) => ({ id: w.id, title: w.name, books: w.series }))
 				: answer === 'volumes'
@@ -304,6 +344,10 @@
 	 */
 	const intoValue = $derived(
 		into !== null && intoList.some((s) => s.id === into) ? into : (intoList[0]?.id ?? null)
+	);
+	/** The show ADD TO A SHOW would add to, and its seasons as they stand. */
+	const intoShow = $derived(
+		show && mode === 'existing' ? (shows.find((s) => s.id === intoValue) ?? null) : null
 	);
 	const canCreate = $derived(
 		mode === 'new'
@@ -434,7 +478,11 @@
 					role="radio"
 					aria-checked={mode === 'new'}
 					class:on={mode === 'new'}
-					onclick={() => (mode = 'new')}>{work ? 'NEW WORK' : 'NEW SERIES'}</button
+					disabled={show && books.length < 2}
+					onclick={() => (mode = 'new')}
+					>{work ? 'NEW WORK' : 'NEW SERIES'}{#if show && books.length < 2}<span class="m"
+							>NEEDS 2</span
+						>{/if}</button
 				>
 				<button
 					type="button"
@@ -442,7 +490,10 @@
 					aria-checked={mode === 'existing'}
 					class:on={mode === 'existing'}
 					disabled={intoList.length === 0}
-					onclick={() => (mode = 'existing')}
+					onclick={() => {
+						mode = 'existing';
+						changing = false;
+					}}
 					>{work ? 'ADD TO A WORK' : show ? 'ADD TO A SHOW' : 'ADD TO EXISTING'} · {intoList.length}</button
 				>
 			</div>
@@ -470,6 +521,44 @@
 				placeholder={work ? 'NAME IT FOR YOURSELF' : ''}
 				autocomplete="off"
 			/>
+		{:else if show}
+			<!-- The pick: a radio list, closest title first, folded to the picked
+			     show once there is one; CHANGE opens it again. -->
+			<div class="sl">
+				<span>SHOW</span><span>{changing || !intoShow ? 'CLOSEST TITLE FIRST' : ''}</span>
+			</div>
+			<div class="existing">
+				{#if intoShow && !changing}
+					<div class="ex on picked">
+						<span class="ex-title">{intoShow.name}</span>
+						<span class="dim"
+							>{intoShow.seasons.length}
+							{intoShow.seasons.length === 1 ? 'SEASON' : 'SEASONS'}</span
+						>
+						<button type="button" class="change" onclick={() => (changing = true)}>CHANGE</button>
+					</div>
+				{:else}
+					{#each shows as s (s.id)}
+						<label class="ex" class:on={intoValue === s.id}>
+							<input
+								type="radio"
+								name="show-pick"
+								value={s.id}
+								checked={intoValue === s.id}
+								onclick={() => {
+									// A click, not a change: picking the show already picked folds too.
+									into = s.id;
+									changing = false;
+								}}
+							/>
+							<span class="ex-title">{s.name}</span>
+							<span class="dim"
+								>{s.seasons.length} {s.seasons.length === 1 ? 'SEASON' : 'SEASONS'}</span
+							>
+						</label>
+					{/each}
+				{/if}
+			</div>
 		{:else}
 			<div class="sl">
 				<span>{work ? 'WORK' : 'SERIES'}</span><span
@@ -495,9 +584,13 @@
 
 		{#if !offer}
 			<div class="sl order-label">
-				<span>{show ? `SEASONS · ${chosen.length}` : 'ORDER'}</span><span
+				<span
+					>{show ? `SEASONS · ${chosen.length + (intoShow?.seasons.length ?? 0)}` : 'ORDER'}</span
+				><span
 					>{show
-						? 'THE ORDER IS THE NUMBERING'
+						? intoShow
+							? 'THE NEW ONES GO LAST'
+							: 'THE ORDER IS THE NUMBERING'
 						: work && orderMode === 'hand'
 							? 'BY HAND: AS SELECTED'
 							: orderLabel}</span
@@ -529,6 +622,16 @@
 		{/if}
 
 		<ol class="rows" class:grows={work || show}>
+			{#if intoShow}
+				<!-- The show as it stands: its numbers kept, no ↑ ↓, not posted. -->
+				{#each intoShow.seasons as f (f.number)}
+					<li class="row gr inrun">
+						<span class="num">S{f.number}</span>
+						<span class="t"><span class="a">{f.title}</span><span class="b">IN THE SHOW</span></span
+						>
+					</li>
+				{/each}
+			{/if}
 			{#if offer}
 				<!-- The run it would join, as it stands: numbered, not ticked, not posted. -->
 				{#each offer.parts as p, i (p.seriesId)}
@@ -562,7 +665,9 @@
 							><span class="box" class:on>{on ? '✓' : ''}</span></button
 						>
 					{/if}
-					<span class="num">{show ? `S${i + 1}` : numbers[b.seriesId]}</span>
+					<span class="num"
+						>{show ? `S${i + 1 + (intoShow?.seasons.length ?? 0)}` : numbers[b.seriesId]}</span
+					>
 					<span class="cov"
 						><Cover src={coverSrc(b.seriesId, b.cover)} hue={b.hue} width={34} height={49} /></span
 					>
@@ -615,6 +720,18 @@
 				EACH KEEPS ITS OWN <span class="ink">RATING, FAV, FOLLOW, LINK AND FOLDER</span>. NOTHING
 				MERGES; UNGROUP PUTS {chosen.length === 1 ? 'ONE SERIES' : `${chosen.length} SERIES`} BACK.
 			</div>
+		{:else if intoShow}
+			<!-- What an append promises: the show stays itself, and each season its own things. -->
+			<div class="keeps">
+				{chosen.length === 1 ? 'ITS' : 'THEIR'} EPISODES BECOME
+				<span class="ink"
+					>{chosen.length === 1
+						? `SEASON ${intoShow.seasons.length + 1}`
+						: `SEASONS ${intoShow.seasons.length + 1} – ${intoShow.seasons.length + chosen.length}`}</span
+				>
+				OF {intoShow.name.toUpperCase()}. SHELVES AND TAGS JOIN THE SHOW'S; ITS RATING AND FAV STAY.
+				EACH SEASON KEEPS ITS SOURCE ENTRY, ITS ANILIST LINK, ITS FOLDER AND WHAT'S WATCHED.
+			</div>
 		{:else if show}
 			<!-- What the merge promises: one tile, and every season's own things stay its own. -->
 			<div class="keeps">
@@ -666,9 +783,17 @@
 					? absolute
 						? '/?/addToWork'
 						: '?/addToWork'
-					: undefined}
+					: intoShow
+						? `/series/${intoShow.id}?/addToShow`
+						: undefined}
 			>
-				{#if show}
+				{#if intoShow}
+					<!-- The foot names the show in full. -->
+					ADD · {chosen.length}
+					{chosen.length === 1 ? 'SEASON' : 'SEASONS'} TO {intoShow.name.toUpperCase()}<span
+						class="m">UNDO AFTER</span
+					>
+				{:else if show}
 					MERGE · {chosen.length} SEASONS INTO ONE SERIES<span class="m">UNDO AFTER</span>
 				{:else if !work}
 					{mode === 'new'
@@ -833,6 +958,19 @@
 	}
 	.ex.on .dim {
 		color: inherit;
+	}
+	/* The folded pick: the picked show and its CHANGE, the row's own end cell. */
+	.ex.picked {
+		cursor: default;
+		padding-right: 0;
+	}
+	.change {
+		align-self: stretch;
+		padding: 0 24px;
+		border-left: var(--hairline);
+		color: inherit;
+		font: 500 14px var(--font-mono);
+		letter-spacing: 0.04em;
 	}
 	.rows {
 		list-style: none;

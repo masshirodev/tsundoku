@@ -3184,3 +3184,132 @@ describe('the shows a selection can join', () => {
 		expect(books.showsToJoin([103], false)).toEqual([]);
 	});
 });
+
+/**
+ * SEASONS · EDIT (doc/WORKS.md, "SEASONS · EDIT"): ↑ ↓ renumber, ✕ takes one
+ * out, and the take-out's UNDO puts it back under the number it had. Each
+ * case ends with UNGROUP and the whole database as it was before the merge:
+ * what a renumber moved, the journal still knows.
+ */
+describe('renumbering seasons, and putting one back', () => {
+	const seasonsOf = (id: number) =>
+		db
+			.prepare(
+				`SELECT season, origin_key AS key FROM series_season_facts WHERE series_id = ? ORDER BY season`
+			)
+			.all(id) as { season: number; key: string }[];
+
+	it('swaps two seasons with everything keyed by them, and UNGROUP still puts every series back', () => {
+		const keys = [101, 102, 103].map((id) => own(id).key);
+		const before = dump();
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		books.renumberSeasons(101, [2, 1, 3], NOW);
+		expect(seasonsOf(101)).toEqual([
+			{ season: 1, key: keys[1] },
+			{ season: 2, key: keys[0] },
+			{ season: 3, key: keys[2] }
+		]);
+		// The episodes moved with their season, and their places follow the numbering.
+		expect(
+			db
+				.prepare(
+					`SELECT season, COUNT(*) AS n, MIN(position) AS first FROM entries WHERE series_id = 101 GROUP BY season ORDER BY season`
+				)
+				.all()
+		).toEqual([
+			{ season: 1, n: 2, first: 1 },
+			{ season: 2, n: 2, first: 3 },
+			{ season: 3, n: 2, first: 5 }
+		]);
+		// The links and the tracking state keyed by season went too.
+		expect(
+			db
+				.prepare(
+					`SELECT season, anilist_id FROM series_season_links WHERE series_id = 101 ORDER BY season`
+				)
+				.all()
+		).toEqual([
+			{ season: 1, anilist_id: 9002 },
+			{ season: 2, anilist_id: 9001 },
+			{ season: 3, anilist_id: 9003 }
+		]);
+		expect(
+			db.prepare(`SELECT season FROM season_tracker_state WHERE series_id = 101`).all()
+		).toEqual([{ season: 1 }]);
+		// A highlight on an episode follows it.
+		expect(db.prepare(`SELECT season FROM highlights WHERE entry_id IS NOT NULL`).all()).toEqual([
+			{ season: 1 }
+		]);
+		expect(books.showSeasons(101).map((s) => s.seriesId)).toEqual([102, 101, 103]);
+		books.ungroupSeasons(101, NOW);
+		expect(dump()).toEqual(before);
+	});
+
+	it('refuses an order that is not the show’s seasons', () => {
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		expect(() => books.renumberSeasons(101, [1, 2], NOW)).toThrow(/not the show’s/);
+		expect(() => books.renumberSeasons(101, [1, 1, 3], NOW)).toThrow(/not the show’s/);
+		expect(() => books.renumberSeasons(102, [1], NOW)).toThrow(/not a merged show/);
+	});
+
+	it('takes out the show’s own row after it was renumbered away from S1', () => {
+		const before = dump();
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		books.renumberSeasons(101, [2, 1, 3], NOW);
+		// The show's own row is S2 now; taking it out hands the show to S1's series.
+		expect(books.takeOutSeason(101, 2, NOW)).toBe(101);
+		expect(books.showSeasons(102).map((s) => s.seriesId)).toEqual([102, 103]);
+		expect(db.prepare(`SELECT 1 FROM series WHERE id = 101 AND reserve_at IS NULL`).get()).toEqual({
+			1: 1
+		});
+		books.ungroupSeasons(102, NOW);
+		expect(dump()).toEqual(before);
+	});
+
+	it('takes out another series sitting at S1, and the show’s own row stays the show', () => {
+		const before = dump();
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		// The show's own row last: S1 and S2 are other series.
+		books.renumberSeasons(101, [2, 3, 1], NOW);
+		expect(books.showSeasons(101).map((s) => s.seriesId)).toEqual([102, 103, 101]);
+		expect(books.takeOutSeason(101, 1, NOW)).toBe(102);
+		expect(books.showSeasons(101).map((s) => s.seriesId)).toEqual([103, 101]);
+		expect(books.mergeState(101)?.seasons).toBe(2);
+		books.ungroupSeasons(101, NOW);
+		expect(dump()).toEqual(before);
+	});
+
+	it('puts a taken-out season back under the number it had, held Work and all', () => {
+		// The fixture's Work 5 holds all three: the merge holds it for its undo,
+		// and the take-out puts season 2's membership back into that held Work.
+		const before = dump();
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		const merged = seasonsOf(101);
+		books.takeOutSeason(101, 2, NOW);
+		expect(db.prepare(`SELECT work_id FROM work_series WHERE series_id = 102`).get()).toEqual({
+			work_id: 5
+		});
+		books.putSeasonBack(101, 102, 2, NOW);
+		expect(seasonsOf(101)).toEqual(merged);
+		expect(books.showSeasons(101).map((s) => s.seriesId)).toEqual([101, 102, 103]);
+		// A put-back is no ADD TO A SHOW: no band offers it, and its UNDO is refused.
+		expect(books.appendsOf(101)).toEqual([]);
+		books.ungroupSeasons(101, NOW);
+		expect(dump()).toEqual(before);
+	});
+
+	it('a put-back keeps the show’s FOLLOW unless it is the last season again', () => {
+		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+		db.prepare(`UPDATE series SET followed_at = ? WHERE id = 103`).run(at(7));
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		const followed = () =>
+			(db.prepare(`SELECT followed_at AS f FROM series WHERE id = 101`).get() as { f: number }).f;
+		expect(followed()).toBe(at(7));
+		books.takeOutSeason(101, 2, NOW);
+		books.putSeasonBack(101, 102, 2, NOW);
+		expect(followed()).toBe(at(7));
+		books.takeOutSeason(101, 3, NOW);
+		books.putSeasonBack(101, 103, 3, NOW);
+		expect(followed()).toBe(at(7));
+	});
+});

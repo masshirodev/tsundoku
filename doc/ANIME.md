@@ -100,6 +100,13 @@ Pure, and what every screen reads (`tests/anime.spec.ts`):
   also draws the seasons before it, NEXT SEASON and the extras as dim heads,
   from the relation cache ([`SERIES.md`](SERIES.md), "The seasons around
   it").
+- **Merged seasons** (a show grouped from several anime series,
+  [`WORKS.md`](WORKS.md), "Grouping seasons into one show"): the list head
+  carries SEASONS · EDIT, whose sheet takes one season out (✕, from three
+  seasons, with a band and UNDO that puts it back in its place) or UNGROUPs
+  the lot. More seasons join an existing show from the library's GROUP sheet,
+  ADD TO A SHOW · N: they go last, and their UNDO takes out only those
+  ([`WORKS.md`](WORKS.md), "Adding a season to a show").
 
 `tests/browse-anime.e2e.ts`, on the browse server's seeded "Tsukiakari no
 Ryokōsha" (`tests/browse-setup.ts`), pins the shelf, CONTINUE, the count, the

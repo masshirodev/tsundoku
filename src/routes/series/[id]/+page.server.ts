@@ -79,6 +79,12 @@ import {
 	EditionError,
 	unfoldEditions,
 	mergeState,
+	appendSeasons,
+	appendsOf,
+	undoAppend,
+	putSeasonBack,
+	showSeasons,
+	takeOutSeason,
 	ungroupSeasons
 } from '$lib/server/books';
 import { bookEditions, setBookLanguage } from '$lib/server/editions';
@@ -317,6 +323,11 @@ export const load: PageServerLoad = async ({ params, cookies, url, parent }) => 
 		// A merged show: UNGROUP is its undo, and only a show that
 		// has a journal offers it. An ordinary anime with seasons has none.
 		merged: mergeState(series.id),
+		// ADD TO A SHOW's bands: each append the show still holds, so a band's
+		// UNDO is offered only while its seasons are there to take out.
+		appends: appendsOf(series.id),
+		// SEASONS · EDIT's rows: a merged show's seasons in order, empty for any other series.
+		showSeasons: showSeasons(series.id),
 		// OCR's progress with the pack that reads its pages (doc/LANGUAGES.md, "OCR"),
 		// and the words looked up. Never for novels, which are text, nor anime,
 		// which has no pages (doc/ANIME.md).
@@ -1204,6 +1215,92 @@ export const actions: Actions = {
 				s.entries.filter((e) => ids.includes(e.id)).map((e) => e.file)
 			);
 		else recover([s.id, ...takeOut(s.id, ids)]);
+		redirect(303, `/series/${s.id}`);
+	},
+
+	/**
+	 * ADD TO A SHOW (doc/WORKS.md, "Adding a season to a show"): the posted
+	 * series join this merged show as its last seasons, in the order posted.
+	 * The GROUP sheet posts here by the show's own path from the library,
+	 * `/search` and the series screen, and lands on the show with the band
+	 * whose UNDO takes out only what came in.
+	 */
+	addToShow: async ({ request, params, cookies }) => {
+		const s = target(params, cookies);
+		const form = await request.formData();
+		const seriesIds = form.getAll('series').map(Number).filter(Number.isInteger);
+		// A newcomer the viewer cannot see is no series, as on its own screen.
+		for (const id of seriesIds)
+			if (heldByMerge(id) || !seriesPage(id, isRevealed(cookies)))
+				return fail(400, { groupMessage: 'A SEASON NO LONGER EXISTS' });
+		let made;
+		try {
+			made = appendSeasons({ showId: s.id, seriesIds });
+		} catch (e) {
+			if (e instanceof GroupingError) return fail(400, { groupMessage: e.message.toUpperCase() });
+			throw e;
+		}
+		const query = new URLSearchParams({
+			created: String(made.added.length),
+			append: String(made.at)
+		});
+		redirect(303, `/series/${s.id}?${query}`);
+	},
+
+	/**
+	 * SEASONS · EDIT's ✕: one season out of a merged show of three or more,
+	 * a series of its own again. Landing on the show (a new id when the
+	 * season was the show's own row), with a band whose UNDO puts it back
+	 * under the number it had. Two seasons are UNGROUP's: a show of one
+	 * cannot exist, and the sheet offers no ✕ there.
+	 */
+	takeOutSeason: async ({ request, params, cookies }) => {
+		const s = target(params, cookies);
+		const season = Number((await request.formData()).get('season'));
+		const seasons = showSeasons(s.id);
+		if (seasons.length < 3)
+			return fail(400, { message: 'TWO SEASONS ARE ONE SHOW OR NONE: UNGROUP SPLITS THEM' });
+		const out = seasons.find((x) => x.number === season);
+		if (!out) return fail(400, { message: 'NO SUCH SEASON' });
+		try {
+			takeOutSeason(s.id, season);
+		} catch (e) {
+			if (e instanceof GroupingError) return fail(400, { message: e.message.toUpperCase() });
+			throw e;
+		}
+		void refreshCovers({ ids: [out.seriesId], remote: false });
+		const show = out.seriesId === s.id ? seasons.find((x) => x.seriesId !== s.id)!.seriesId : s.id;
+		const query = new URLSearchParams({ out: String(out.seriesId), from: String(season) });
+		redirect(303, `/series/${show}?${query}`);
+	},
+
+	/** The take-out's UNDO: the season goes back in under the number it had. */
+	putSeasonBack: async ({ request, params, cookies }) => {
+		const s = target(params, cookies);
+		const form = await request.formData();
+		const id = Number(form.get('series'));
+		if (heldByMerge(id) || !seriesPage(id, isRevealed(cookies)))
+			return fail(400, { message: 'THAT SEASON NO LONGER EXISTS' });
+		try {
+			putSeasonBack(s.id, id, Number(form.get('season')));
+		} catch (e) {
+			if (e instanceof GroupingError) return fail(400, { message: e.message.toUpperCase() });
+			throw e;
+		}
+		redirect(303, `/series/${s.id}`);
+	},
+
+	/** ADD TO A SHOW's UNDO: the seasons that append brought go back out, and nothing else. */
+	undoAppend: async ({ request, params, cookies }) => {
+		const s = target(params, cookies);
+		const at = Number((await request.formData()).get('at'));
+		try {
+			const out = undoAppend(s.id, at);
+			void refreshCovers({ ids: out, remote: false });
+		} catch (e) {
+			if (e instanceof GroupingError) return fail(400, { message: e.message.toUpperCase() });
+			throw e;
+		}
 		redirect(303, `/series/${s.id}`);
 	},
 

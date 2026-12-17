@@ -91,9 +91,9 @@ The GROUP sheet's AS row has `ONE SHOW · SEASONS OF ONE SERIES` beside
 selection bars prepend it to `groupAnswers`, which stays the books' rule).
 `A WORK` stays for any selection. The rest of the sheet is the Work's shape:
 
-- `INTO`: `NEW SERIES` / `ADD TO A SHOW · 0`. Adding a season to an existing
-  show is not built, so the cell is drawn disabled at `· 0`, and `?/group`
-  takes only a new show ("Limits").
+- `INTO`: `NEW SERIES` / `ADD TO A SHOW · N`, N being the merged shows the
+  selection could join (below, "Adding a season to a show"). `NEW SERIES`
+  needs two seasons: one selected season can only be added.
 - `NAME`: **the shortest title, with its trailing season marker taken off** —
   _Season 2_, _2nd Season_, _S2_, _Part 2_, _II_, and a numeral after a
   Season or Part word (_Season III_, _Part II_), with a Part after a Season
@@ -304,8 +304,8 @@ draws it. The series screen's UNGROUP catches a `GroupingError` and shows its
 message in the refusal band, so a restore that cannot put a series back says
 so rather than answering 500.
 
-`takeOutSeason(seriesId, season)` is the take-one-out server function (no
-screen calls it yet; "Limits"): a season becomes a series of its own again
+`takeOutSeason(seriesId, season)` is the take-one-out server function,
+SEASONS · EDIT's ✕ (below): a season becomes a series of its own again
 with its source, link, files and watched state, and the show keeps the rest,
 renumbered. Taking the **first** season out hands the show to the next
 season's row, under the name it was merged with, and puts the first back as
@@ -329,6 +329,86 @@ Work can hold the show, so if the new show were already in another Work the
 two are left as they are; the paths that make a Work refuse a merged season
 outright (it is out of the library while merged), so that refusal is
 reachable only through an id a stranger may hold.
+
+### Adding a season to a show
+
+**ADD TO A SHOW · N** is ONE SHOW's second INTO answer. Its design survives
+only as the summary in commit `5ed307b2` (the handoff went to the design
+repository with the public cut), and is built from it:
+
+- **N counts the merged shows the selection could join, and lists nothing
+  else.** `showsToJoin` (`books.ts`), asked by the sheet as
+  `POST /series/<id>/shows` (the selection's first series in the path, the
+  rest in the body), when ONE SHOW is offered: every selected series must be
+  a newcomer the show can take (video, no show of its own, one season of its
+  own), as hidden as the show (`HIDDEN_SQL`, beside the merge's `alike`
+  roots), and in no Work but the one this show's merge holds for its undo. A
+  selection any of whose series cannot join answers 0. With reveal off no
+  hidden show is listed; since a newcomer joins only a show as hidden as
+  itself, a hidden id asked with reveal off learns nothing.
+- **The pick is a radio list, the closest title first, then the show watched
+  most recently** (`rankShows`, `season-name.ts`: the most words a newcomer's
+  name without its season marker shares, from the start, with the show's
+  name or any of its seasons' titles), and it **folds to the picked row with
+  CHANGE**.
+- **The show's rows keep their numbers, with no ↑ ↓, and the newcomers go
+  last**, numbered on from the show; they keep ↑ ↓ among themselves.
+- **The foot names the show in full**: `ADD · 2 SEASONS TO <SHOW>`, posted
+  to `/series/<show>?/addToShow` from the library, `/search` and the series
+  screen alike, so no page needs an action of its own.
+- **Shelves and tags join; rating and FAV stay the show's**, as do its name
+  and cover. FOLLOW follows the new last season, as the merge's does.
+
+`appendSeasons` moves each newcomer exactly as the merge moves a season
+(`absorbSeasons` is the one body for both): its episodes become the show's
+next season numbers, `episode_number` the source's; its source, folder,
+title, link and tracking rows go into the show's per-season rows; its log,
+queue and failures follow; its series row goes, its id held by a placeholder.
+Its snapshot joins the merge's journal, so **UNGROUP walks every append and
+the merge back**, each series under its own id. The journal's `appends`
+remembers what each append changed on the show itself (the tags and shelves
+it gained, FOLLOW, a folder a show with none took), so **its UNDO
+(`undoAppend`) takes out only what came in**: its seasons, the last first, as
+the take-out does, then those changes, each only where nothing has changed it
+since, and the journal's own picture of the seasons' highlights, as UNGROUP's.
+A season taken out by hand since is not taken twice; an UNDO that would leave
+a show of one refuses and says UNGROUP. A hide made while merged is compared,
+season by season, with the show as it was when that season joined it
+(`joinedHidden`), so an UNHIDE made after a hidden season was added reaches
+that season too.
+
+The append lands on the show with `?created=N&append=<moment>`, whose band,
+`ADDED · 2 SEASONS · S3, S4`, draws only while the show still holds that
+append; its UNDO posts `?/undoAppend`.
+
+### SEASONS · EDIT
+
+A merged show's episode list carries **SEASONS · EDIT** in its head, beside
+`#` (an ordinary anime with seasons of its own never draws it). It opens the
+show's seasons in place (`SeasonsSheet.svelte`, the series route's own sheet,
+in the GROUP sheet's row idiom): `S1`, `S2`, … with the source's title for
+each and its `EP. · WATCHED` line.
+
+- **✕ takes one season out** (`?/takeOutSeason`, `takeOutSeason`), from
+  three seasons up: two seasons are one show or none, and **UNGROUP**, the
+  sheet's foot, splits them. The take-out lands on the show (the next
+  season's id when the season was the show's own row) with
+  `?out=<series>&from=<n>`, and its band's **UNDO puts the season back under
+  the number it had** (`putSeasonBack`: it joins as a newcomer does, and is
+  renumbered into its place). A put-back season may be in the Work this
+  show's merge holds, since the take-out put its membership back there; its
+  journal record is marked `back`, so no ADD band offers it, and the show's
+  FOLLOW stays the show's unless the season is the last again.
+- **`renumberSeasons`** permutes a show's seasons: every row keyed by a
+  season (`series_season_facts`, `series_season_links`, the `season_link_*`
+  and `season_tracker_*` rows, the episodes, and a waiting highlight before
+  them so `highlights_entry_numbered` never joins it to another season's
+  episode) moves with it through negative numbers, and the journal's order
+  with them, so UNGROUP and a take-out still know which series each season
+  was. The show's own row may then stand at any number: a take-out of it
+  first renumbers it to S1, then hands the show on as the first-season
+  take-out always has, and every other season goes through the ordinary
+  take-out whatever its number.
 
 ## Schema
 
@@ -1151,15 +1231,22 @@ anime selection opens the sheet on ONE SHOW, the NAME loses its `Season 2`,
 `S1`/`S2`/`S3` say the order, MERGE lands on the show's screen with its band,
 UNDO restores all three under their own tiles, an ordinary anime with seasons
 never draws UNGROUP, and a direct `?/group` with `answer=show` and a manga is
-refused. It merges series, so it seeds its own database and serves it on a free
+refused. Its last two cases are ADD TO A SHOW (two seasons appended to a
+merged show, the folded pick and CHANGE, the show's rows above, the foot, the
+band and its UNDO) and SEASONS · EDIT (✕ on S2, the band's UNDO back to S2,
+UNGROUP from the sheet), each ending with no show left. It merges series, so it seeds its own database and serves it on a free
 port (the works-flow arrangement), and it runs once, in `tablet-portrait`.
 
 ## Limits
 
-- **A merged show has no screen of its own for its seasons.** No screen lists
-  a show's seasons to edit them or take one out (`takeOutSeason` exists with
-  no caller in a screen), and a season cannot be added to an existing show:
-  ADD TO A SHOW is drawn disabled at `· 0`.
+- **One season is added from the library only beside another.** The
+  library's and `/search`'s bars offer ONE SHOW from two video series up
+  (`isSeasonSet`, `src/lib/library/books.ts`, not this route's), so a single
+  season reaches ADD TO A SHOW from them only once that rule lets one through;
+  the sheet itself takes one (`NEW SERIES` then needs two).
+- **A newcomer in a Work cannot join a show** until it is taken out of the
+  Work: the journal's Works are merge time's, and a membership made since has
+  no place in it.
 - **No MIGHT BE SEASON N offer.** The only offer is MIGHT CONTINUE's
   title-stem rule; nothing detects franchises, seasons or authors beyond it.
 - **Two sources of one work** stay the duplicates review's, never a Work.

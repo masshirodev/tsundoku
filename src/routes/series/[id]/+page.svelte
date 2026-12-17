@@ -29,6 +29,7 @@
 	import BookSheet from './BookSheet.svelte';
 	import type { GroupBook } from './other-forms.server';
 	import GroupSheet from '../../GroupSheet.svelte';
+	import SeasonsSheet from './SeasonsSheet.svelte';
 	import Band, { clearBandUrl } from '$lib/components/chrome/Band.svelte';
 	import KeepAsk from '$lib/components/web/KeepAsk.svelte';
 	import NavLine from '$lib/components/waiting/NavLine.svelte';
@@ -191,6 +192,29 @@
 	const mergedShow = $derived(
 		!!data.merged && page.url.searchParams.get('merge') === '1' && created > 0
 	);
+	/**
+	 * ADD TO A SHOW's band: the append the redirect names, while the show still
+	 * holds it. Its UNDO takes out only the seasons that append brought.
+	 */
+	const appended = $derived.by(() => {
+		const at = Number(page.url.searchParams.get('append'));
+		if (!at || created <= 0) return null;
+		return data.appends.find((a) => a.at === at) ?? null;
+	});
+	/** SEASONS · EDIT is open: a merged show's seasons, ✕ and UNGROUP. */
+	let editingSeasons = $state(false);
+	/**
+	 * A take-out's band: the season the redirect names, while it is a series
+	 * of its own and not back in the show. Its UNDO puts it back under the
+	 * number it had.
+	 */
+	const takenOutSeason = $derived.by(() => {
+		const id = Number(page.url.searchParams.get('out'));
+		const from = Number(page.url.searchParams.get('from'));
+		if (!id || !from || data.showSeasons.length < 2) return null;
+		if (data.showSeasons.some((s) => s.seriesId === id)) return null;
+		return { id, from };
+	});
 	/** Its UNDO is in flight: a second press is the 500 this band once caused. */
 	let undoingShow = $state(false);
 	const undoShow: SubmitFunction = () => {
@@ -1392,6 +1416,39 @@
 				</form>
 			{/snippet}
 		</Band>
+	{:else if takenOutSeason}
+		<!-- SEASONS · EDIT's ✕: a series of its own again, and UNDO puts it back. -->
+		<Band
+			title="S{takenOutSeason.from} TAKEN OUT · A SERIES OF ITS OWN AGAIN"
+			detail="WITH ITS SOURCE, LINK, FILES AND WHAT'S WATCHED · UNDO PUTS IT BACK AS S{takenOutSeason.from}"
+			ondismiss={() => clearBandUrl(['out', 'from'])}
+		>
+			{#snippet action()}
+				<form method="POST" action="?/putSeasonBack" use:enhance={undoShow}>
+					<input type="hidden" name="series" value={takenOutSeason.id} />
+					<input type="hidden" name="season" value={takenOutSeason.from} />
+					<button type="submit" disabled={undoingShow}>UNDO</button>
+				</form>
+			{/snippet}
+		</Band>
+	{:else if appended}
+		<!-- ADD TO A SHOW: UNDO takes out only what came in. -->
+		<Band
+			title="ADDED · {appended.seasons.length} {appended.seasons.length === 1
+				? 'SEASON'
+				: 'SEASONS'} · {appended.seasons.map((n) => `S${n}`).join(', ')}"
+			detail="THE SHOW KEEPS ITS RATING AND FAV · UNDO TAKES {appended.seasons.length === 1
+				? 'IT'
+				: 'THEM'} OUT"
+			ondismiss={() => clearBandUrl(['created', 'append'])}
+		>
+			{#snippet action()}
+				<form method="POST" action="?/undoAppend" use:enhance={undoShow}>
+					<input type="hidden" name="at" value={appended.at} />
+					<button type="submit" disabled={undoingShow}>UNDO</button>
+				</form>
+			{/snippet}
+		</Band>
 	{:else if mergedShow}
 		<!-- GROUP AS ONE SHOW: one tile, one CONTINUE, and UNDO is UNGROUP. -->
 		<Band
@@ -1406,7 +1463,7 @@
 				</form>
 			{/snippet}
 		</Band>
-	{:else if created > 0 && !reordering && page.url.searchParams.get('merge') !== '1'}
+	{:else if created > 0 && !reordering && page.url.searchParams.get('merge') !== '1' && !page.url.searchParams.has('append')}
 		<Band
 			title={added ? `${created} ${unit} ADDED` : `SERIES CREATED · ${created} ${unit}`}
 			detail={added ? 'AT THE END · ORDER TO CHANGE' : `ORDERED ${createdOrder} · ORDER TO CHANGE`}
@@ -1545,6 +1602,7 @@
 					tagSource={data.tagSource}
 					otherForms={data.otherForms?.rows ?? null}
 					ongroup={(b) => (groupingForm = b)}
+					onseasons={data.showSeasons.length > 1 ? () => (editingSeasons = true) : undefined}
 				/>
 			{:else}
 				{#if data.opds}<OpdsStrip opds={data.opds} keeping={data.opdsKeep} />{/if}
@@ -1849,6 +1907,15 @@
 		books={data.suggestion.books}
 		existing={data.otherSeries}
 		onclose={() => (reviewing = false)}
+	/>
+{/if}
+
+{#if data.showSeasons.length > 1}
+	<SeasonsSheet
+		open={editingSeasons}
+		seasons={data.showSeasons}
+		entries={series.entries}
+		onclose={() => (editingSeasons = false)}
 	/>
 {/if}
 

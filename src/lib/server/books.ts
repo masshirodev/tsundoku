@@ -1376,6 +1376,11 @@ type AppendRecord = {
 	followedSet: number | null;
 	/** A show with no folder takes the first newcomer's: what it set, or null. */
 	pathSet: string | null;
+	/**
+	 * A take-out's UNDO (`putSeasonBack`), not an ADD TO A SHOW: kept for the
+	 * hide baseline, offered by no band, and refused by `undoAppend`.
+	 */
+	back?: true;
 };
 
 /** The tables that key a season: a merge renumbers each one's `season`. */
@@ -2697,9 +2702,22 @@ function newcomerRefusal(db: Database.Database, id: number): string | null {
 	if (kindFacts(s.kind).medium !== 'video') return 'only anime seasons make a show';
 	if (seasonFacts(s.id, db).length > 0) return `"${s.title}" is already part of a merged show`;
 	if (ownSeasonOf(db, s.id) === 0) return `"${s.title}" already holds more than one season`;
-	if (workHoldingSeries(db, s.id) !== null)
-		return `"${s.title}" is in a Work: take it out of the Work first`;
 	return null;
+}
+
+/**
+ * Whether a newcomer's Work keeps it from this show: any Work but the one
+ * this show's merge holds for its undo. A season taken out goes back into
+ * that held Work (the take-out's own rule), and its snapshot carries the
+ * membership, so UNGROUP still brings the Work back whole; any other Work's
+ * membership has no place in the journal, whose Works are merge time's.
+ */
+function inOtherWork(db: Database.Database, showId: number, id: number): boolean {
+	const work = workHoldingSeries(db, id);
+	if (work === null) return false;
+	return !db
+		.prepare(`SELECT 1 FROM season_reservations WHERE merge = ? AND kind = 'works' AND id = ?`)
+		.get(showId, work);
 }
 
 /** Why these newcomers cannot join this show, or null. */
@@ -2712,6 +2730,9 @@ function appendRefusal(db: Database.Database, showId: number, ids: number[]): st
 	if (!alike(db, roots)) return MIXED;
 	const hidden = isHiddenSeries(db, showId);
 	if (ids.some((id) => isHiddenSeries(db, id) !== hidden)) return MIXED;
+	const worked = ids.find((id) => inOtherWork(db, showId, id));
+	if (worked !== undefined)
+		return `"${seriesRow(db, worked)?.title ?? ''}" is in a Work: take it out of the Work first`;
 	return null;
 }
 
@@ -2881,10 +2902,12 @@ export function appendSeasons(opts: {
 /** The appends a show's band can still undo: each one's moment and the seasons it brought, by number. */
 export function appendsOf(seriesId: number): { at: number; seasons: number[] }[] {
 	const journal = readJournal(getDb(), seriesId);
-	return (journal?.appends ?? []).map((a) => ({
-		at: a.at,
-		seasons: a.ids.map((id) => journal!.order.indexOf(id) + 1)
-	}));
+	return (journal?.appends ?? [])
+		.filter((a) => !a.back)
+		.map((a) => ({
+			at: a.at,
+			seasons: a.ids.map((id) => journal!.order.indexOf(id) + 1)
+		}));
 }
 
 /**
@@ -2900,7 +2923,7 @@ export function undoAppend(showId: number, at: number, now = Date.now()): number
 	return db
 		.transaction((): number[] => {
 			const journal = readJournal(db, showId);
-			const record = journal?.appends?.find((a) => a.at === at);
+			const record = journal?.appends?.find((a) => a.at === at && !a.back);
 			if (!journal || !record) throw new GroupingError('that season is no longer in the show');
 			const taking = record.ids.filter((id) => journal.order.includes(id));
 			if (journal.order.length - taking.length < 2)
@@ -2937,6 +2960,68 @@ export function undoAppend(showId: number, at: number, now = Date.now()): number
 		.immediate();
 }
 
+export type ShowSeason = {
+	/** Its number in the show: S1, S2, … */
+	number: number;
+	/** The series it was, and is again once taken out. */
+	seriesId: number;
+	/** The source's title for it, as the merge kept it. */
+	title: string;
+};
+
+/** A merged show's seasons in order, for SEASONS · EDIT. Empty for any other series. */
+export function showSeasons(seriesId: number): ShowSeason[] {
+	const db = getDb();
+	const journal = readJournal(db, seriesId);
+	if (!journal) return [];
+	const titles = new Map(
+		(
+			db
+				.prepare(
+					`SELECT season, COALESCE(source_title, '') AS title FROM series_season_facts WHERE series_id = ?`
+				)
+				.all(seriesId) as { season: number; title: string }[]
+		).map((r) => [r.season, r.title])
+	);
+	return journal.order.map((id, i) => ({
+		number: i + 1,
+		seriesId: id,
+		title: titles.get(i + 1) ?? ''
+	}));
+}
+
+/**
+ * A take-out's UNDO: the season taken out goes back into the show under the
+ * number it had. It joins as ADD TO A SHOW's newcomers do (so UNGROUP still
+ * puts it back as its own series) and is renumbered into its place; the show's
+ * FOLLOW stays the show's unless it is the last season again.
+ */
+export function putSeasonBack(
+	showId: number,
+	seriesId: number,
+	season: number,
+	now = Date.now()
+): void {
+	const db = getDb();
+	db.transaction(() => {
+		const before = db.prepare(`SELECT followed_at AS f FROM series WHERE id = ?`).get(showId) as
+			{ f: number | null } | undefined;
+		const made = appendSeasons({ showId, seriesIds: [seriesId], now });
+		const journal = readJournal(db, showId)!;
+		const record = journal.appends!.find((a) => a.at === made.at && a.ids.includes(seriesId))!;
+		record.back = true;
+		writeJournal(db, journal, now);
+		const n = made.seasons;
+		const place = Math.min(Math.max(1, Math.trunc(season)), n);
+		if (place !== n) {
+			const order = Array.from({ length: n - 1 }, (_, i) => i + 1);
+			order.splice(place - 1, 0, n);
+			permuteSeasons(db, readJournal(db, showId)!, order, now);
+			db.prepare(`UPDATE series SET followed_at = ? WHERE id = ?`).run(before?.f ?? null, showId);
+		}
+	}).immediate();
+}
+
 /**
  * UNGROUP a merged show: every season is a series of its own again, with its
  * own id, source, folder, link, rating, FAV, tags, shelves, Work and watched
@@ -2967,6 +3052,69 @@ function endWorksOfOne(db: Database.Database) {
 	).run();
 }
 
+/** The tables whose rows a show keys by its season: a renumber permutes each. */
+const SEASON_KEYED = ['series_season_facts', 'series_season_links', ...SEASON_TABLES] as const;
+
+/**
+ * Renumber a show's seasons in place: `seasons` is the show's season numbers
+ * in their new order (`[2, 1, 3]` swaps the first two). Every row keyed by a
+ * season moves with it, through negative numbers so no primary key collides,
+ * and the journal's order with them, so an undo still knows which series each
+ * season was. A waiting highlight moves before the episodes, so
+ * `highlights_entry_numbered` never joins it to another season's episode;
+ * a joined one follows its episode through that trigger.
+ */
+function permuteSeasons(
+	db: Database.Database,
+	journal: MergeJournal,
+	seasons: number[],
+	now: number
+) {
+	const n = journal.order.length;
+	const sorted = [...seasons].sort((a, b) => a - b);
+	if (seasons.length !== n || sorted.some((v, i) => v !== i + 1))
+		throw new GroupingError('the seasons named are not the show’s');
+	const to = new Map(seasons.map((old, i) => [old, i + 1]));
+	if ([...to].every(([old, next]) => old === next)) return;
+	const target = journal.target;
+	const cases = (sign: 1 | -1) =>
+		[...to].map(([old, next]) => `WHEN ${old} THEN ${sign * next}`).join(' ');
+	const negate = (table: string, where = '') => {
+		db.prepare(
+			`UPDATE ${quoteName(table)} SET season = CASE season ${cases(-1)} END
+			WHERE series_id = ? AND season BETWEEN 1 AND ${n}${where}`
+		).run(target);
+		db.prepare(
+			`UPDATE ${quoteName(table)} SET season = -season WHERE series_id = ? AND season < 0${where}`
+		).run(target);
+	};
+	negate('highlights', ' AND entry_id IS NULL');
+	for (const table of SEASON_KEYED) negate(table);
+	db.prepare(
+		`UPDATE entries SET season = CASE season ${cases(1)} END
+		WHERE series_id = ? AND season BETWEEN 1 AND ${n}`
+	).run(target);
+	const order = new Array<number>(n);
+	for (const [old, next] of to) order[next - 1] = journal.order[old - 1];
+	journal.order = order;
+	resequenceAnime(db, target);
+	writeJournal(db, journal, now);
+}
+
+/**
+ * SEASONS · EDIT's ↑ ↓: renumber a merged show's seasons, `seasons` being
+ * its season numbers in their new order. What each season holds goes with
+ * it; UNGROUP and a take-out still put every series back as it was.
+ */
+export function renumberSeasons(seriesId: number, seasons: number[], now = Date.now()): void {
+	const db = getDb();
+	db.transaction(() => {
+		const journal = readJournal(db, seriesId);
+		if (!journal) throw new GroupingError('this series is not a merged show');
+		permuteSeasons(db, journal, seasons, now);
+	}).immediate();
+}
+
 /**
  * Take one season out of a merged show (SEASONS · EDIT; no screen yet).
  * A season becomes a series of its own again with its source, link, files and
@@ -2978,14 +3126,27 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 	const db = getDb();
 	return db
 		.transaction((): number => {
-			const journal = readJournal(db, seriesId);
+			let journal = readJournal(db, seriesId);
 			if (!journal) throw new GroupingError('this series is not a merged show');
-			const idx = season - 1;
+			let idx = season - 1;
 			if (!Number.isInteger(idx) || idx < 0 || idx >= journal.order.length)
 				throw new GroupingError('no such season');
 			if (journal.order.length < 2) throw new GroupingError('a show needs two seasons');
 			const tables = seriesChildTables(db);
 			const taken = journal.order[idx];
+			// The show's own row renumbered away from S1 (SEASONS · EDIT's ↑ ↓) comes
+			// to the front first, so the path below hands the show on as it always
+			// has; the seasons before it close up again when it goes.
+			if (taken === journal.target && idx > 0 && journal.order.length > 2) {
+				permuteSeasons(
+					db,
+					journal,
+					[season, ...journal.order.map((_, i) => i + 1).filter((n) => n !== season)],
+					now
+				);
+				journal = readJournal(db, seriesId)!;
+				idx = 0;
+			}
 			const known = new Set(journal.entries.map((e) => e.id));
 
 			// Two seasons: taking either out restores both, and the show is gone.
@@ -2996,7 +3157,7 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 				return taken;
 			}
 
-			if (idx > 0) {
+			if (taken !== journal.target) {
 				const snap = journal.snapshots[String(taken)];
 				const showPath = seriesPathOf(db, seriesId);
 				const liveFolders = liveSeasonFolders(db, journal);

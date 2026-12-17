@@ -52,7 +52,8 @@
 		around = null,
 		tagSource = null,
 		otherForms = null,
-		ongroup
+		ongroup,
+		onseasons
 	}: {
 		series: SeriesPage;
 		selecting: boolean;
@@ -80,6 +81,8 @@
 		/** The same work's other forms: a folded line under the season heads. */
 		otherForms?: OtherFormRow[] | null;
 		ongroup?: GroupOther;
+		/** A merged show's SEASONS · EDIT (doc/WORKS.md); absent on any other series. */
+		onseasons?: () => void;
 	} = $props();
 
 	/** The extras line unfolded, for this series only: another series' list opens folded. */
@@ -172,6 +175,9 @@
 				<span>{episodeCount(series.entries)}</span>
 			</div>
 			{#if !selecting}
+				{#if onseasons}
+					<button type="button" class="tool" onclick={onseasons}>SEASONS · EDIT</button>
+				{/if}
 				<button type="button" class="tool" onclick={openJump} aria-label="Go to episode number"
 					>#</button
 				>
