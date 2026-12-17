@@ -52,12 +52,14 @@ export const actions: Actions = {
 		cookies.delete(COOKIE, { path: '/' });
 		const field = (k: string) => String(form.get(k) ?? '');
 		if (field('error')) return { outcome: 'refused' as const };
-		// A state kept for another catalogue's sign-in is not this one's.
-		if (!kept.startsWith(`${service}.`)) return fail(400, { outcome: 'failed' as const });
+		// The cookie is `<service>.<state>[.<verifier>]`. A state kept for another
+		// catalogue's sign-in is not this one's, however its state reads.
+		const dot = kept.indexOf('.');
+		if (dot < 0 || kept.slice(0, dot) !== service) return fail(400, { outcome: 'failed' as const });
 		try {
 			await publicSignInFinish(service, url.origin, {
 				state: field('state'),
-				kept: kept.slice(service.length + 1),
+				kept: kept.slice(dot + 1),
 				token: field('access_token') || undefined,
 				expiresIn: Number(field('expires_in')) || undefined,
 				code: field('code') || undefined
