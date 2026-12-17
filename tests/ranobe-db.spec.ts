@@ -84,7 +84,11 @@ const fake: typeof fetch = async (input, init) => {
 	const path = url.pathname.replace('/api/v1', '');
 	const method = init?.method ?? 'GET';
 	const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-	calls.push({ method, path, body, auth: new Headers(init?.headers).get('authorization') });
+	const auth = new Headers(init?.headers).get('authorization');
+	calls.push({ method, path, body, auth });
+	// Ranobe's answers to a token it does not take: unknown, or without the scope a read needs.
+	if (auth === 'Bearer plant-ranobe-unknown') return error(401, 'unauthorized');
+	if (auth === 'Bearer plant-ranobe-no-scope') return error(403, 'forbidden');
 	if (path === '/lookup') {
 		const known: Record<string, string> = {
 			'anilist:85470': 'w632',
@@ -491,5 +495,80 @@ describe('without a token', () => {
 		await rb.flush();
 		expect(calls).toHaveLength(0);
 		process.env.RANOBE_TOKEN = 'rb_test';
+	});
+});
+
+const { getSetting, setSetting, clearSetting } = await import('$lib/server/settings');
+const { saveRanobeToken, removeRanobeToken, ranobeTokenRow } =
+	await import('$lib/server/service-tokens');
+
+describe('a token typed in SETTINGS', () => {
+	const restore = () => {
+		process.env.RANOBE_TOKEN = 'rb_test';
+		clearSetting('ranobe_token');
+	};
+
+	it('is the one sent with when the environment has none, and the environment’s wins over it', async () => {
+		try {
+			process.env.RANOBE_TOKEN = '';
+			expect(rb.configured()).toBe(false);
+			setSetting('ranobe_token', 'plant-ranobe-saved-1234');
+			expect(rb.configured()).toBe(true);
+			expect(ranobeSeries(HONZUKI)?.facts.tokenFrom).toBe('saved');
+			await rb.syncRanobe(NOW);
+			expect(calls.length).toBeGreaterThan(0);
+			expect(new Set(calls.map((c) => c.auth))).toEqual(
+				new Set(['Bearer plant-ranobe-saved-1234'])
+			);
+
+			calls = [];
+			process.env.RANOBE_TOKEN = 'rb_test';
+			expect(ranobeSeries(HONZUKI)?.facts.tokenFrom).toBe('env');
+			expect(ranobeTokenRow()).toEqual({ source: 'env', endsIn: 'test' });
+			await rb.syncRanobe(NOW);
+			expect(calls.length).toBeGreaterThan(0);
+			expect(new Set(calls.map((c) => c.auth))).toEqual(new Set(['Bearer rb_test']));
+		} finally {
+			restore();
+		}
+	});
+
+	it('SAVE keeps a token Ranobe takes, and nothing Ranobe refuses or never answers', async () => {
+		try {
+			process.env.RANOBE_TOKEN = '';
+			expect(await saveRanobeToken('  ', rb.checkRanobeToken)).toBe('empty');
+			expect(calls).toHaveLength(0);
+
+			expect(await saveRanobeToken(' plant-ranobe-good-aaaa ', rb.checkRanobeToken)).toBe('ok');
+			expect(getSetting('ranobe_token')).toBe('plant-ranobe-good-aaaa');
+			// The check is the typed token's own read, not the one in use.
+			expect(calls).toEqual([
+				{
+					method: 'GET',
+					path: '/me/library',
+					body: undefined,
+					auth: 'Bearer plant-ranobe-good-aaaa'
+				}
+			]);
+
+			// REPLACE with one Ranobe refuses: the one in use stays.
+			for (const bad of ['plant-ranobe-unknown', 'plant-ranobe-no-scope'])
+				expect(await saveRanobeToken(bad, rb.checkRanobeToken)).toBe('refused');
+			expect(getSetting('ranobe_token')).toBe('plant-ranobe-good-aaaa');
+
+			// Not answering is not a refusal: it throws, and nothing is written.
+			down = true;
+			await expect(
+				saveRanobeToken('plant-ranobe-later-bbbb', rb.checkRanobeToken)
+			).rejects.toThrow();
+			down = false;
+			expect(getSetting('ranobe_token')).toBe('plant-ranobe-good-aaaa');
+
+			removeRanobeToken();
+			expect(getSetting('ranobe_token')).toBe('');
+			expect(rb.configured()).toBe(false);
+		} finally {
+			restore();
+		}
 	});
 });

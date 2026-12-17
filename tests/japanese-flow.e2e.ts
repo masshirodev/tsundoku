@@ -219,6 +219,28 @@ test('a word looked up waits in /words until approved; unset Kumiko keeps it', a
 		'true'
 	);
 
+	// And where to set it up: SETTINGS' KUMIKO row, by a push. Back, a popstate,
+	// returns to WORDS with the approval still kept.
+	await page.getByRole('link', { name: 'SET IT UP →' }).click();
+	await page.waitForURL(/\/settings\?section=catalogues#kumiko$/);
+	await expect(page.locator('#kumiko')).toBeInViewport();
+	await expect(page.locator('#kumiko .label')).toHaveText('KUMIKO');
+	await page.goBack();
+	await page.waitForURL(/\/words$/);
+	await expect(page.getByText("KUMIKO ISN'T SET UP")).toBeVisible();
+	await expect(row.getByRole('button', { name: 'Approve 東門' })).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
+	// A whole load of the link's address lands on the same row.
+	await page.goto(
+		await page
+			.getByRole('link', { name: 'SET IT UP →' })
+			.getAttribute('href')
+			.then((h) => h!)
+	);
+	await expect(page.locator('#kumiko')).toBeInViewport();
+
 	// The series screen counts it.
 	await page.goto(`/series/${id}`);
 	await expect(page.locator('.row', { hasText: 'WORDS' })).toContainText('TO REVIEW');

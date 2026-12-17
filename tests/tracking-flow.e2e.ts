@@ -1,4 +1,5 @@
 import { expect, test } from './fixtures';
+import { hydrated } from './helpers/hydration';
 
 /**
  * Tracking end to end (doc/TRACKING.md), as the e2e server has it: no
@@ -38,14 +39,24 @@ test('SETTINGS lists both catalogues, not signed in, and why they can’t be yet
 	const rows = page.getByRole('region', { name: '06 — CATALOGUES' }).locator('.acct');
 	// TMDB's key row comes first (its own cases are in tmdb-key-flow.e2e.ts),
 	// and Ranobe's row is there without a token too, saying so (doc/RANOBE.md).
-	await expect(rows.locator('.label')).toHaveText(['TMDB', 'ANILIST', 'MAL', 'RANOBE']);
+	// KUMIKO, where WORDS sends, is last: a token and a deck (doc/JAPANESE.md).
+	await expect(rows.locator('.label')).toHaveText(['TMDB', 'ANILIST', 'MAL', 'RANOBE', 'KUMIKO']);
 	await expect(rows.locator('.name')).toHaveText([
 		'No key',
 		'Not signed in',
 		'Not signed in',
-		'Not configured'
+		'No token',
+		'No token'
 	]);
-	await expect(rows.nth(3).locator('.meta')).toHaveText('NO TOKEN · RANOBE_TOKEN IN .ENV');
+	await expect(rows.nth(4).locator('.meta .not-tv')).toHaveText(
+		'WORDS · A TOKEN AND A DECK SEND THE WORDS YOU APPROVE'
+	);
+	await expect(rows.nth(3).locator('.meta .not-tv')).toHaveText(
+		'NOVELS · A TOKEN OF YOURS SENDS WHAT YOU READ'
+	);
+	// A TV's words are there for a TV alone.
+	await expect(rows.nth(3).locator('.meta .tv-only')).toBeHidden();
+	await expect(rows.nth(3).getByRole('button', { name: 'ADD TOKEN' })).toBeVisible();
 	// The e2e server has no app keys: no SIGN IN to offer.
 	await expect(rows.nth(1).locator('.meta')).toHaveText(
 		'THE APP ISN’T REGISTERED · SEE DOC/SECRETS.MD'
@@ -58,7 +69,85 @@ test('SETTINGS lists both catalogues, not signed in, and why they can’t be yet
 	]);
 });
 
+/**
+ * Ranobe's token typed here is checked with Ranobe before it is kept. The e2e
+ * server reaches no catalogue, so the check finds Ranobe not answering: the
+ * form says so and nothing is kept, which is also why this shared server's
+ * database is left as it was.
+ */
+test('a Ranobe token is checked before it is kept: Ranobe not answering keeps nothing', async ({
+	page
+}) => {
+	await page.goto('/settings?section=catalogues#ranobe');
+	await hydrated(page);
+	const row = page.locator('.acct.ranobe');
+	await expect(page.locator('#ranobe-token')).toHaveCount(0);
+	await row.getByRole('button', { name: 'ADD TOKEN' }).click();
+	const field = page.locator('#ranobe-token');
+	await expect(field).toHaveAttribute('type', 'password');
+	const save = page.locator('form[action="?/ranobeToken"]').getByRole('button', { name: 'SAVE' });
+	await expect(save).toBeDisabled();
+	await field.fill('plant-ranobe-typed-e2e-zzzz');
+	const answered = page.waitForResponse(
+		(r) => r.url().includes('/settings?/ranobeToken') && r.request().method() === 'POST'
+	);
+	await save.click();
+	await answered;
+	await expect(page.getByText("RANOBE DIDN'T ANSWER · NOTHING SAVED")).toBeVisible();
+	await expect(row.locator('.name')).toHaveText('No token');
+	// Nothing was kept: a fresh load says the same.
+	await page.reload();
+	await expect(page.locator('.acct.ranobe .name')).toHaveText('No token');
+});
+
+/**
+ * Kumiko's token and deck are kept without a check (nothing reads a token's
+ * decks), so a half is refused here, before anything is written. The whole
+ * pair is not saved on this shared server: WORDS on every flow file beside
+ * this one would then send.
+ */
+test('KUMIKO asks for a token and a deck, and SAVE waits for both', async ({ page }) => {
+	await page.goto('/settings?section=catalogues#kumiko');
+	await hydrated(page);
+	const row = page.locator('#kumiko');
+	await expect(page.locator('#kumiko-token')).toHaveCount(0);
+	await row.getByRole('button', { name: 'ADD TOKEN' }).click();
+	await expect(page.locator('#kumiko-token')).toHaveAttribute('type', 'password');
+	const save = page.locator('form[action="?/kumiko"]').getByRole('button', { name: 'SAVE' });
+	await expect(save).toBeDisabled();
+	await page.locator('#kumiko-token').fill('plant-kumiko-typed-e2e-yyyy');
+	await expect(save).toBeDisabled();
+	await page.locator('#kumiko-deck').fill('plant-deck');
+	await expect(save).toBeEnabled();
+	// Posted with the deck emptied again, as a page without its own check would: refused, nothing kept.
+	const answer = await page.evaluate(async () => {
+		const body = new FormData();
+		body.set('token', 'plant-kumiko-typed-e2e-yyyy');
+		body.set('deck', ' ');
+		const r = await fetch('/settings?/kumiko', {
+			method: 'POST',
+			headers: { 'x-sveltekit-action': 'true' },
+			body
+		});
+		return r.json();
+	});
+	expect(answer).toMatchObject({ type: 'failure', status: 422 });
+	await page.getByRole('button', { name: 'CANCEL' }).last().click();
+	await expect(page.locator('#kumiko-token')).toHaveCount(0);
+	await page.reload();
+	await expect(page.locator('#kumiko .name')).toHaveText('No token');
+});
+
 test('a sign-in that came back refused says so, and changes nothing', async ({ page }) => {
 	await page.goto('/settings?signin=refused&service=anilist');
 	await expect(page.getByText('ANILIST SIGN-IN CANCELLED')).toBeVisible();
+});
+
+test('a sign-in asked for with no app says, in the self-hosted app, where its keys go', async ({
+	page
+}) => {
+	await page.goto('/settings?signin=unconfigured&service=mal');
+	const band = page.locator('.band', { hasText: 'MAL ISN’T SET UP' });
+	await expect(band).toContainText('ITS APP KEYS AREN’T IN .ENV · DOC/SECRETS.MD');
+	await expect(page.getByText('SIGN-IN IS IN THE SELF-HOSTED APP')).toHaveCount(0);
 });

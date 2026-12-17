@@ -171,6 +171,249 @@ describe('signing in', () => {
 	});
 });
 
+/**
+ * The web build's public apps (doc/TRACKING.md, "In the web edition"): no
+ * secret anywhere. The install's own app is taken out of the environment for
+ * these, as a web build has none, and put back after.
+ */
+describe('signing in with the build’s public app', () => {
+	const WEB = 'https://tsundoku.lt';
+	const OWN = ['ANILIST_CLIENT_ID', 'ANILIST_CLIENT_SECRET', 'MAL_CLIENT_ID', 'MAL_CLIENT_SECRET'];
+	const saved = Object.fromEntries(OWN.map((k) => [k, process.env[k]]));
+	beforeEach(() => {
+		for (const k of OWN) delete process.env[k];
+		tr.setTrackerApps({
+			anilist: `${WEB}=plant-al-public http://localhost:42160=plant-al-local`,
+			mal: 'plant-mal-public'
+		});
+	});
+	afterEach(() => {
+		tr.setTrackerApps(null);
+		for (const k of OWN) process.env[k] = saved[k];
+	});
+
+	it('can sign in with the build’s public app where SIGN IN is offered, not only with the install’s own', () => {
+		expect(tr.configured('anilist')).toBe(false);
+		expect(tr.canSignIn('anilist', WEB)).toBe(true);
+		expect(tr.canSignIn('mal', WEB)).toBe(true);
+		// An origin the build has no AniList app for.
+		expect(tr.canSignIn('anilist', 'https://local.tsundoku.invalid')).toBe(false);
+		tr.setTrackerApps(null);
+		expect(tr.canSignIn('anilist', WEB)).toBe(false);
+		expect(tr.canSignIn('mal', WEB)).toBe(false);
+		process.env.MAL_CLIENT_ID = 'plant-mal-own';
+		process.env.MAL_CLIENT_SECRET = 'plant-mal-own-secret';
+		expect(tr.canSignIn('mal', WEB)).toBe(true);
+		expect(tr.canSignIn('mal', '')).toBe(true);
+	});
+
+	it('is offered only where the build has an app for this origin, and the install’s own wins', () => {
+		expect(tr.signInWay('anilist', WEB)).toBe('public');
+		expect(tr.signInWay('anilist', 'http://localhost:42160')).toBe('public');
+		// THIS PHONE's origin has no AniList app of its own: no SIGN IN there.
+		expect(tr.signInWay('anilist', 'https://local.tsundoku.invalid')).toBeNull();
+		expect(tr.signInWay('mal', 'https://local.tsundoku.invalid')).toBe('public');
+		expect(tr.accounts(WEB).map((a) => [a.service, a.signIn, a.configured])).toEqual([
+			['anilist', 'public', true],
+			['mal', 'public', true]
+		]);
+		expect(tr.accounts('https://local.tsundoku.invalid')[0]).toMatchObject({
+			signIn: null,
+			configured: false
+		});
+		// None built in: nothing, as the self-hosted build without .env keys.
+		tr.setTrackerApps(null);
+		expect(tr.signInWay('anilist', WEB)).toBeNull();
+		expect(tr.publicSignInStart('mal', WEB)).toBeNull();
+		for (const k of OWN) process.env[k] = saved[k];
+		expect(tr.signInWay('anilist', WEB)).toBe('server');
+	});
+
+	it('sends AniList’s reader to its implicit grant, and MAL’s to a code with a plain verifier', () => {
+		const al = tr.publicSignInStart('anilist', WEB)!;
+		const a = new URL(al.url);
+		expect(a.origin + a.pathname).toBe('https://anilist.co/api/v2/oauth/authorize');
+		expect(Object.fromEntries(a.searchParams)).toEqual({
+			client_id: 'plant-al-public',
+			redirect_uri: `${WEB}/settings/catalogues/anilist/return`,
+			response_type: 'token',
+			state: al.keep
+		});
+		// The origin's own id, never another origin's.
+		expect(
+			new URL(tr.publicSignInStart('anilist', 'http://localhost:42160')!.url).searchParams.get(
+				'client_id'
+			)
+		).toBe('plant-al-local');
+
+		const m = tr.publicSignInStart('mal', WEB)!;
+		const u = new URL(m.url);
+		expect(u.origin + u.pathname).toBe('https://myanimelist.net/v1/oauth2/authorize');
+		expect(u.searchParams.get('client_id')).toBe('plant-mal-public');
+		expect(u.searchParams.get('response_type')).toBe('code');
+		expect(u.searchParams.get('redirect_uri')).toBe(`${WEB}/settings/catalogues/mal/return`);
+		expect(u.searchParams.get('code_challenge_method')).toBe('plain');
+		const [state, verifier] = m.keep.split('.');
+		expect(u.searchParams.get('state')).toBe(state);
+		expect(u.searchParams.get('code_challenge')).toBe(verifier);
+	});
+
+	it('saves AniList’s token from the fragment with no exchange, and refuses another request’s', async () => {
+		const { keep } = tr.publicSignInStart('anilist', WEB)!;
+		await expect(
+			tr.publicSignInFinish('anilist', WEB, {
+				state: 'someone-else',
+				kept: keep,
+				token: 'plant-al-implicit'
+			})
+		).rejects.toThrow();
+		await expect(
+			tr.publicSignInFinish('anilist', WEB, { state: keep, kept: keep, token: '' })
+		).rejects.toThrow();
+		expect(tr.account('anilist')).toBeNull();
+		expect(sent).toHaveLength(0);
+
+		const { listRead } = await tr.publicSignInFinish(
+			'anilist',
+			WEB,
+			{ state: keep, kept: keep, token: 'plant-al-implicit', expiresIn: 31_536_000 },
+			NOW
+		);
+		await listRead;
+		expect(tr.account('anilist')).toMatchObject({
+			user_name: 'masshiro',
+			access_token: 'plant-al-implicit',
+			refresh_token: null,
+			expires_at: NOW + 31_536_000_000
+		});
+		// No token endpoint: the token came in the fragment. Who it is was read with it.
+		expect(sent.some((x) => x.url.includes('/oauth/token'))).toBe(false);
+		expect(sent[0]).toMatchObject({
+			url: 'https://graphql.anilist.co',
+			auth: 'Bearer plant-al-implicit'
+		});
+	});
+
+	it('trades MAL’s code and refreshes its token with no secret sent', async () => {
+		const { url, keep } = tr.publicSignInStart('mal', WEB)!;
+		const state = new URL(url).searchParams.get('state')!;
+		const { listRead } = await tr.publicSignInFinish(
+			'mal',
+			WEB,
+			{ state, kept: keep, code: 'plant-mal-code' },
+			NOW
+		);
+		await listRead;
+		const exchange = sent.find((x) => x.url === 'https://myanimelist.net/v1/oauth2/token')!;
+		expect(exchange.body).toEqual({
+			grant_type: 'authorization_code',
+			client_id: 'plant-mal-public',
+			redirect_uri: `${WEB}/settings/catalogues/mal/return`,
+			code: 'plant-mal-code',
+			code_verifier: keep.split('.')[1]
+		});
+		expect(tr.account('mal')).toMatchObject({
+			user_name: 'masshiro',
+			refresh_token: 'mal-refresh'
+		});
+
+		// A day before it runs out, reading the list refreshes it: the public id, no secret.
+		db.prepare(`UPDATE tracker_accounts SET expires_at = ? WHERE service = 'mal'`).run(
+			Date.now() + 3600_000
+		);
+		sent = [];
+		await tr.readList('mal');
+		const refresh = sent.find((x) => x.url === 'https://myanimelist.net/v1/oauth2/token')!;
+		expect(refresh.body).toEqual({
+			grant_type: 'refresh_token',
+			client_id: 'plant-mal-public',
+			refresh_token: 'mal-refresh'
+		});
+	});
+
+	it('the install’s own MAL app still sends its secret, to exchange and to refresh', async () => {
+		for (const k of OWN) process.env[k] = saved[k];
+		await signIn('mal');
+		const exchange = sent.find((x) => x.url === 'https://myanimelist.net/v1/oauth2/token')!;
+		expect(exchange.body).toMatchObject({ client_id: 'mal-id', client_secret: 'mal-secret' });
+		db.prepare(`UPDATE tracker_accounts SET expires_at = ? WHERE service = 'mal'`).run(
+			Date.now() + 3600_000
+		);
+		sent = [];
+		await tr.readList('mal');
+		expect(
+			sent.find((x) => x.url === 'https://myanimelist.net/v1/oauth2/token')!.body
+		).toMatchObject({ client_id: 'mal-id', client_secret: 'mal-secret' });
+	});
+});
+
+describe('the return page’s action', () => {
+	const WEB = 'https://tsundoku.lt';
+	const OWN = ['ANILIST_CLIENT_ID', 'ANILIST_CLIENT_SECRET', 'MAL_CLIENT_ID', 'MAL_CLIENT_SECRET'];
+	const saved = Object.fromEntries(OWN.map((k) => [k, process.env[k]]));
+	beforeEach(() => {
+		for (const k of OWN) delete process.env[k];
+		tr.setTrackerApps({ anilist: 'plant-al-public', mal: 'plant-mal-public' });
+	});
+	afterEach(() => {
+		tr.setTrackerApps(null);
+		for (const k of OWN) process.env[k] = saved[k];
+	});
+
+	/** The action as SvelteKit calls it, with a cookie jar of one. */
+	async function post(service: string, fields: Record<string, string>, cookie: string | null) {
+		const { actions } =
+			await import('../src/routes/settings/catalogues/[service]/return/+page.server');
+		const jar = new Map(cookie === null ? [] : [['tsundoku_oauth_public', cookie]]);
+		const body = new FormData();
+		for (const [k, v] of Object.entries(fields)) body.set(k, v);
+		const url = new URL(`${WEB}/settings/catalogues/${service}/return`);
+		const answer = await (actions.default as (e: unknown) => Promise<unknown>)({
+			params: { service },
+			url,
+			request: new Request(url, { method: 'POST', body }),
+			cookies: {
+				get: (n: string) => jar.get(n),
+				delete: (n: string) => void jar.delete(n),
+				set: (n: string, v: string) => void jar.set(n, v)
+			}
+		});
+		return {
+			answer: answer as { status?: number; data?: { outcome: string } } & { outcome?: string },
+			jar
+		};
+	}
+
+	it('refuses a state it did not keep, and the one kept for another catalogue', async () => {
+		const { keep } = tr.publicSignInStart('anilist', WEB)!;
+		const token = { access_token: 'plant-al-implicit', expires_in: '31536000' };
+		const outcome = (a: { status?: number; data?: { outcome: string }; outcome?: string }) =>
+			a.data?.outcome ?? a.outcome;
+
+		const other = await post('anilist', { ...token, state: 'not-the-one-kept' }, `anilist.${keep}`);
+		expect(other.answer.status).toBe(400);
+		expect(outcome(other.answer)).toBe('failed');
+		// Used up either way.
+		expect(other.jar.size).toBe(0);
+		expect(outcome((await post('anilist', { ...token, state: keep }, null)).answer)).toBe('failed');
+		expect(outcome((await post('anilist', { ...token, state: keep }, `mal.${keep}`)).answer)).toBe(
+			'failed'
+		);
+		expect(tr.account('anilist')).toBeNull();
+		expect(sent).toHaveLength(0);
+
+		// The catalogue's refusal is a refusal, not a failure.
+		expect(
+			outcome((await post('anilist', { error: 'access_denied' }, `anilist.${keep}`)).answer)
+		).toBe('refused');
+
+		const ok = await post('anilist', { ...token, state: keep }, `anilist.${keep}`);
+		expect(outcome(ok.answer)).toBe('ok');
+		expect(tr.account('anilist')).toMatchObject({ access_token: 'plant-al-implicit' });
+		expect(ok.jar.size).toBe(0);
+	});
+});
+
 describe('reading the lists', () => {
 	it('links an AniList entry to its one series by title, with its score as the rating (1w)', async () => {
 		const tog = idOf('Tower of God');

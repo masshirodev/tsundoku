@@ -21,8 +21,11 @@ install has no token, so it gets the password.
 so rotating the token signs everything out, and only that does: there is no
 session table, so SIGN OUT on a device in SETTINGS › 08 — DEVICES (which ends
 a pairing) cannot end a session made with the token
-(`tests/pairing-sign-out-db.spec.ts`). [`SECRETS.md`](SECRETS.md) says
-where it lives.
+(`tests/pairing-sign-out-db.spec.ts`). So on a token install SIGN OUT's band
+says so: `SIGNED OUT · <DEVICE>`, then `A BROWSER SIGNED IN WITH THE TOKEN
+STAYS IN UNTIL TSUNDOKU_TOKEN CHANGES · DOC/SIGN-IN.MD` (the action's answer
+names the install's kind, `ends: 'token'`; `tests/settings-devices.e2e.ts`).
+[`SECRETS.md`](SECRETS.md) says where it lives.
 
 **Without a token, every built bundle answers 503**, however it was started.
 Only `vite dev` lets every request in with no token (`authMode` in
@@ -80,7 +83,14 @@ session: the cookie is derived from it, not kept in a table, so there is no
 one session to delete, and SIGN OUT on a device in SETTINGS › 08 — DEVICES,
 which deletes that device's pairing, leaves a session the same browser made
 with the password signed in ([`WIFI.md`](WIFI.md), "Limits";
-`tests/pairing-sign-out-db.spec.ts`). Written whole and renamed into place, mode 600. Read on every
+`tests/pairing-sign-out-db.spec.ts`). SIGN OUT says so where it can matter:
+with a password set, its band reads `SIGNED OUT · <DEVICE>` and `A BROWSER
+SIGNED IN WITH THE PASSWORD STAYS IN · CHANGING THE PASSWORD SIGNS OUT EVERY
+ONE BUT THIS`, and offers CHANGE PASSWORD, which opens the PASSWORD row's own
+form (it asks for the current password first). With no password nothing more
+is said: over Wi-Fi only a code signs in, so there is no such session to have
+missed (`tests/friend-wifi.e2e.ts`, last case). Ending one browser's session
+alone would take a session table, which this install does not keep. Written whole and renamed into place, mode 600. Read on every
 request, kept while its mtime is the same, so a reset takes effect at once.
 
 **No password is for this computer only.**

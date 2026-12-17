@@ -282,12 +282,28 @@ Kumiko is a separate self-hosted app with a flashcards module; tsundoku sends
 it notes over its HTTP API. Approved words go to the deck `KUMIKO_DECK`, made
 as kotoba makes a card (`composeCard`: the word with furigana, its glosses,
 the sentence), tagged `tsundoku,<series-slug>`:
-`POST {KUMIKO_URL}/api/flashcards/notes`, one per word, with `KUMIKO_TOKEN`
-and `KUMIKO_DECK` from `.env` (`KUMIKO_URL` defaults to `https://kumiko.ink`).
-A word counts as sent only once Kumiko answers with the note's id. Until then
-it's `pending`: the screen says **KUMIKO DID NOT ANSWER · N APPROVED ARE
-KEPT**, or **KUMIKO ISN'T SET UP** on a workstation with no token, keeps them
-marked, and **RETRY SEND** sends them again.
+`POST {KUMIKO_URL}/api/flashcards/notes`, one per word, with a token and a
+deck: `KUMIKO_TOKEN` and `KUMIKO_DECK` from the environment, or the pair
+typed on SETTINGS › CATALOGUES › KUMIKO (`#kumiko`), kept in this install's
+own database (`src/lib/server/service-tokens.ts`; [`SECRETS.md`](SECRETS.md),
+"Typed in SETTINGS"). The environment's pair wins as soon as it names a
+token, its deck then `KUMIKO_DECK` alone, never half of each. The row takes
+both or nothing; SAVE is unchecked, since nothing in tsundoku reads a
+token's account or decks, so the first SEND is the check. `KUMIKO_URL`
+stays the environment's and defaults to `https://kumiko.ink`. A word counts
+as sent only once Kumiko answers with the note's id. Until then it's
+`pending`: the screen says **KUMIKO DID NOT ANSWER · N APPROVED ARE KEPT**,
+or **KUMIKO ISN'T SET UP · N APPROVED ARE KEPT · SET IT UP →** with no token
+anywhere, the link opening the KUMIKO row (a push; Back returns to WORDS,
+`tests/japanese-flow.e2e.ts`), keeps them marked, and **RETRY SEND** sends
+them again.
+
+In the web edition and on THIS PHONE there is no dictionary (no JMdict), so a
+card carries what there is: the word, its reading and the sentence, with no
+meaning ([`PARITY.md`](PARITY.md), "Looking words up"). Kumiko is reached
+from there through the fetcher, or not at all where it refuses cross-site
+reads, and a send that can't get through is KUMIKO DID NOT ANSWER, as
+offline.
 
 ## Tests
 

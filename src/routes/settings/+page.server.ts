@@ -10,6 +10,14 @@ import { linkCount, linkQueueCount } from '$lib/server/catalogue';
 import { tmdbQueueCount } from '$lib/server/tmdb-links';
 import { accounts, retry, signOut } from '$lib/server/tracking';
 import { ranobeAccount, ranobeQueueCount, retryRanobe } from '$lib/server/ranobe-review';
+import { checkRanobeToken } from '$lib/server/ranobe';
+import {
+	kumikoRow,
+	removeKumiko,
+	removeRanobeToken,
+	saveKumiko,
+	saveRanobeToken
+} from '$lib/server/service-tokens';
 import { SERVICES, type Service } from '$lib/library/tracking';
 import { downloadsBackend } from '$lib/server/engine/run';
 import { browseLanguages } from '$lib/server/engine/browse';
@@ -30,7 +38,14 @@ import {
 import { clearOverride, lastChoice, overrides } from '$lib/server/anime/choices';
 import { isDeviceId, listDevices, setDeviceKey, startFrom } from '$lib/server/devices';
 import { DEVICE_KEYS, type Json, type ValueId } from '$lib/settings/catalog';
-import { currentLogin, friendLogin, localOnly, setSession, slowDown } from '$lib/server/auth';
+import {
+	authMode,
+	currentLogin,
+	friendLogin,
+	localOnly,
+	setSession,
+	slowDown
+} from '$lib/server/auth';
 import { dataPaths } from '$lib/server/data-dirs';
 import { MIN_PASSWORD, makeLogin, sessionFor, verifyPassword, writeLogin } from '$lib/server/login';
 import { checkIfStale, updateView } from '$lib/server/updates';
@@ -180,11 +195,14 @@ export const load: PageServerLoad = async ({ cookies, url, locals, isDataRequest
 		catalogues: {
 			linked: linkCount(),
 			toReview: linkQueueCount(reveal) + ranobeQueueCount() + tmdbQueueCount(reveal),
-			accounts: accounts(),
-			// Ranobe's row (doc/RANOBE.md): no sign-in, a token in .env.
+			// The page's origin: the build's public app may be registered for some origins only.
+			accounts: accounts(url.origin),
+			// Ranobe's row (doc/RANOBE.md): no sign-in, a token typed here or the environment's.
 			ranobe: ranobeAccount(),
 			// TMDB's row: a key typed here, or the environment's.
-			tmdb: tmdbKeyRow()
+			tmdb: tmdbKeyRow(),
+			// Kumiko's row (doc/JAPANESE.md): where WORDS sends, a token and a deck typed here or the environment's.
+			kumiko: kumikoRow()
 		},
 		// How a sign-in went, coming back from the catalogue.
 		signin: url.searchParams.has('signin')
@@ -223,6 +241,17 @@ export const load: PageServerLoad = async ({ cookies, url, locals, isDataRequest
 	};
 };
 
+/**
+ * The sign-in SIGN OUT cannot reach on this install. A friend's with a
+ * password: a browser that typed it. With no password, nothing: over Wi-Fi
+ * only a code signs in (doc/SIGN-IN.md), so there is no such session to have
+ * missed. A token install: a browser that typed the token.
+ */
+function sessionLeft(): 'password' | 'token' | null {
+	if (friendLogin()) return currentLogin()?.kind === 'password' ? 'password' : null;
+	return authMode().configured ? 'token' : null;
+}
+
 const serviceOf = async (request: Request): Promise<Service | null> => {
 	const s = String((await request.formData()).get('service') ?? '') as Service;
 	return SERVICES.includes(s) ? s : null;
@@ -257,17 +286,61 @@ export const actions: Actions = {
 		if (outcome !== 'ok') return fail(422, { tmdbKey: outcome });
 		return { tmdbKey: 'saved' as const, waiting: waitingForAKey() };
 	},
+	/**
+	 * SAVE on Ranobe's row: checked with Ranobe first, kept only if Ranobe
+	 * takes it, as TMDB's key is. Offline is its own answer, so a good token is
+	 * never called wrong.
+	 */
+	ranobeToken: async ({ request }) => {
+		const token = String((await request.formData()).get('token') ?? '');
+		let outcome: Awaited<ReturnType<typeof saveRanobeToken>>;
+		try {
+			outcome = await saveRanobeToken(token, checkRanobeToken);
+		} catch {
+			return fail(503, { ranobeToken: 'offline' as const });
+		}
+		if (outcome !== 'ok') return fail(422, { ranobeToken: outcome });
+		return { ranobeToken: 'saved' as const };
+	},
+	/** REMOVE TOKEN: the token alone; links and what was sent stay. */
+	ranobeTokenRemove: async () => {
+		removeRanobeToken();
+		return { ranobeToken: 'removed' as const };
+	},
+	/**
+	 * SAVE on Kumiko's row: a token and the deck its words go to. Unchecked,
+	 * since nothing here reads a Kumiko token's decks: the first SEND is the check.
+	 */
+	kumiko: async ({ request }) => {
+		const form = await request.formData();
+		const outcome = saveKumiko(String(form.get('token') ?? ''), String(form.get('deck') ?? ''));
+		if (outcome !== 'ok') return fail(422, { kumiko: outcome });
+		return { kumiko: 'saved' as const };
+	},
+	/** REMOVE TOKEN on Kumiko's row: the token and deck; the words and what was sent stay. */
+	kumikoRemove: async () => {
+		removeKumiko();
+		return { kumiko: 'removed' as const };
+	},
 	/** REMOVE KEY: the key alone; links and overviews stay. */
 	tmdbKeyRemove: async () => {
 		removeTmdbKey();
 		return { tmdbKey: 'removed' as const };
 	},
-	/** SIGN OUT a phone paired over Wi-Fi: at once, no confirm; a new code brings it back (doc/WIFI.md). */
+	/**
+	 * SIGN OUT a paired phone or TV: at once, no confirm; a new code brings it
+	 * back (doc/WIFI.md). It ends the pairing and nothing else, so the answer
+	 * also says which other sign-in this install has that it did not end: a
+	 * session made with the password or the token is derived from that secret,
+	 * not stored, and only a new secret ends it (doc/SIGN-IN.md). The row is
+	 * gone once the page reloads, so the band that says it is drawn from here.
+	 */
 	signOutDevice: async ({ request, locals }) => {
 		if (locals.via === 'lan') return fail(403, { message: 'set on the computer only' });
 		const id = String((await request.formData()).get('id') ?? '');
+		const label = listDevices().find((d) => d.id === id)?.label ?? '';
 		if (!signOutDevice(id)) return fail(404, { message: 'no such device' });
-		return { ok: true };
+		return { signedOut: label, ends: sessionLeft() };
 	},
 	/**
 	 * NEW CODE on DEVICES' TV block: the six digits a remote types. The

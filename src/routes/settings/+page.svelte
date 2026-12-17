@@ -21,7 +21,14 @@
 	import Band, { clearBandUrl } from '$lib/components/chrome/Band.svelte';
 	import QrCode from '$lib/components/content/QrCode.svelte';
 	import { offline } from '$lib/offline.svelte';
-	import { SERVICE_NAME, TRACKERS, clock, type Service } from '$lib/library/tracking';
+	import {
+		SERVICE_NAME,
+		TRACKERS,
+		clock,
+		unconfiguredDetail,
+		unregisteredLine,
+		type Service
+	} from '$lib/library/tracking';
 	import type { AccountView } from '$lib/server/tracking';
 	import {
 		DEVICE_KEYS,
@@ -413,11 +420,56 @@
 	let keyShown = $state(false);
 	let keyChecking = $state(false);
 	let keyRemoving = $state(false);
+	/** Ranobe's row: the same five, for a token typed here (service-tokens.ts). */
+	let rbOpen = $state(false);
+	let rbValue = $state('');
+	let rbShown = $state(false);
+	let rbChecking = $state(false);
+	let rbRemoving = $state(false);
+	/** Kumiko's row: open, the token and deck typed, SHOW, REMOVE asked. */
+	let kmOpen = $state(false);
+	let kmToken = $state('');
+	let kmDeck = $state('');
+	let kmShown = $state(false);
+	let kmRemoving = $state(false);
 	/** The saved band's ✕: gone until the next save. */
 	let keyBandGone = $state(false);
 	$effect(() => {
 		if (form?.tmdbKey === 'saved') keyBandGone = false;
 	});
+	/**
+	 * DEVICES' SIGN OUT band: what it ended, and the sign-in it could not
+	 * (doc/SIGN-IN.md). The server says which this install has; with neither,
+	 * there is nothing more to say and no band.
+	 */
+	let signOutBandGone = $state(false);
+	$effect(() => {
+		if (form && 'signedOut' in form) signOutBandGone = false;
+	});
+	const signOutBand = $derived.by(() => {
+		if (!form || !('signedOut' in form) || !form.ends || signOutBandGone) return null;
+		const title = `SIGNED OUT · ${(form.signedOut || 'THAT DEVICE').toUpperCase()}`;
+		return form.ends === 'password'
+			? {
+					title,
+					detail:
+						'A BROWSER SIGNED IN WITH THE PASSWORD STAYS IN · CHANGING THE PASSWORD SIGNS OUT EVERY ONE BUT THIS',
+					change: true
+				}
+			: {
+					title,
+					detail:
+						'A BROWSER SIGNED IN WITH THE TOKEN STAYS IN UNTIL TSUNDOKU_TOKEN CHANGES · DOC/SIGN-IN.MD',
+					change: false
+				};
+	});
+	/** The band's CHANGE PASSWORD: the PASSWORD row's own form, which asks for the current one. */
+	async function changePassword() {
+		pw = 'set';
+		await tick();
+		document.getElementById('pw-current')?.scrollIntoView({ block: 'center' });
+		document.getElementById('pw-current')?.focus({ preventScroll: true });
+	}
 
 	// ---- this device, and the one shown -------------------------------------------------
 	let myId = $state('');
@@ -907,8 +959,7 @@
 	const count = (n: number) => n.toLocaleString('en-US');
 	const DAY = 24 * 3600_000;
 	function accountMeta(a: AccountView): { text: string; alert: boolean } {
-		if (!a.configured)
-			return { text: 'THE APP ISN’T REGISTERED · SEE DOC/SECRETS.MD', alert: false };
+		if (!a.configured) return { text: unregisteredLine(data.edition), alert: false };
 		if (!a.userName)
 			return { text: `${count(a.linked)} LINKED · SHOWN, BUT NOTHING SENT`, alert: false };
 		const head = a.service === 'anilist' ? 'MAIN LIST · READ AND WRITTEN' : 'READ AND WRITTEN';
@@ -953,10 +1004,7 @@
 		if (s.outcome === 'refused')
 			return { title: `${name} SIGN-IN CANCELLED`, detail: 'NOTHING CHANGED' };
 		if (s.outcome === 'unconfigured')
-			return {
-				title: `${name} ISN’T SET UP`,
-				detail: 'ITS APP KEYS AREN’T IN .ENV · DOC/SECRETS.MD'
-			};
+			return { title: `${name} ISN’T SET UP`, detail: unconfiguredDetail(data.edition) };
 		return { title: `${name} SIGN-IN FAILED`, detail: 'NOTHING CHANGED · TRY AGAIN' };
 	});
 
@@ -1117,6 +1165,15 @@
 					{#if band && band.at === s.id}
 						{@render resetBand()}
 					{/if}
+					{#if s.id === 'devices' && signOutBand}
+						<Band
+							title={signOutBand.title}
+							detail={signOutBand.detail}
+							wrap
+							action={signOutBand.change ? changeCell : undefined}
+							ondismiss={() => (signOutBandGone = true)}
+						/>
+					{/if}
 					<div class="rows">
 						{#each s.rows as row (row.id)}
 							<!-- The web edition says who can clear the library right above the row that saves it. -->
@@ -1193,6 +1250,9 @@
 		</div>
 	</div>
 </div>
+
+{#snippet changeCell()}<button type="button" onclick={changePassword}>CHANGE PASSWORD</button
+	>{/snippet}
 
 {#snippet resetBand()}
 	{#if band}
@@ -1621,14 +1681,24 @@
 			</form>
 		{/if}
 	{:else if row.id === 'ranobe'}
-		<div class="row acct ranobe" class:dim={netOff}>
+		{@const t = rb.token}
+		<!-- Ranobe: a token typed here, checked with Ranobe before it is kept and never shown
+		     again, as TMDB's key is. The environment's token wins and has no cells. A TV reads it. -->
+		<div class="row acct ranobe" id="ranobe" class:dim={netOff && !rbOpen}>
 			<div class="label">RANOBE</div>
 			<div class="ctl">
 				<div class="acct-body">
 					<div class="who">
-						{#if rb.configured}
+						{#if rbRemoving}
+							<div class="name">Remove the token?</div>
+							<div class="meta">LINKS AND WHAT WAS SENT STAY · NOTHING MORE IS SENT</div>
+						{:else if rb.configured}
 							<!-- Ranobe has no endpoint naming a token's account, so the account's name can't be shown (doc/RANOBE.md). -->
-							<div class="name">Token in .env</div>
+							<div class="name">
+								{t.source === 'env'
+									? `Token set · ends in ${t.endsIn}`
+									: `Token saved · ends in ${t.endsIn}`}
+							</div>
 							<div class="meta" class:alert={rbSend.alert}>{rbSend.text}</div>
 							<div class="meta">
 								{rbPassHead}{#if rb.toChoose}
@@ -1638,19 +1708,275 @@
 									: ''}
 							</div>
 						{:else}
-							<div class="name muted">Not configured</div>
-							<div class="meta">NO TOKEN · RANOBE_TOKEN IN .ENV</div>
+							<div class="name muted">No token</div>
+							<div class="meta">
+								{#if rbChecking}
+									CHECKING THE TOKEN WITH RANOBE
+								{:else}
+									<span class="not-tv">NOVELS · A TOKEN OF YOURS SENDS WHAT YOU READ</span><span
+										class="tv-only">ADD ONE FROM A PHONE OR COMPUTER · SETTINGS › CATALOGUES</span
+									>
+								{/if}
+							</div>
 						{/if}
 					</div>
-					{#if rb.configured && rb.failed.count}
-						<form method="POST" action="?/retryRanobe" use:enhance class="cell-form">
-							<button type="submit" class="cell" disabled={netOff}>TRY AGAIN</button>
+					{#if rbRemoving}
+						<button type="button" class="cell not-tv" onclick={() => (rbRemoving = false)}
+							>KEEP</button
+						>
+						<form
+							method="POST"
+							action="?/ranobeTokenRemove"
+							class="cell-form not-tv"
+							use:enhance={() =>
+								async ({ update }) => {
+									rbRemoving = false;
+									await update();
+								}}
+						>
+							<button type="submit" class="cell">REMOVE TOKEN</button>
 						</form>
+					{:else}
+						{#if rb.configured && rb.failed.count}
+							<form method="POST" action="?/retryRanobe" use:enhance class="cell-form">
+								<button type="submit" class="cell" disabled={netOff}>TRY AGAIN</button>
+							</form>
+						{/if}
+						{#if t.source === 'saved'}
+							<button
+								type="button"
+								class="cell not-tv"
+								class:acc={rbOpen}
+								aria-expanded={rbOpen}
+								onclick={() => (rbOpen = !rbOpen)}>REPLACE</button
+							>
+							<button
+								type="button"
+								class="cell not-tv"
+								onclick={() => ((rbRemoving = true), (rbOpen = false))}>REMOVE</button
+							>
+						{:else if !t.source}
+							<button
+								type="button"
+								class="cell not-tv"
+								class:acc={rbOpen}
+								aria-expanded={rbOpen}
+								onclick={() => (rbOpen = !rbOpen)}>ADD TOKEN</button
+							>
+						{/if}
 					{/if}
 				</div>
 			</div>
 			{#if !phone.current}<div class="scope"><span class="sa quiet">ALL DEVICES</span></div>{/if}
 		</div>
+		{#if rbOpen}
+			<form
+				method="POST"
+				action="?/ranobeToken"
+				class="pw-form not-tv"
+				use:enhance={() => {
+					rbChecking = true;
+					return async ({ result, update }) => {
+						rbChecking = false;
+						await update({ reset: false });
+						if (result.type === 'success') {
+							rbOpen = false;
+							rbValue = '';
+						}
+					};
+				}}
+			>
+				<label class="pw-l" for="ranobe-token">YOUR RANOBE TOKEN</label>
+				<span class="key-field" class:wrong={form?.ranobeToken === 'refused'}>
+					<input
+						id="ranobe-token"
+						name="token"
+						type={rbShown ? 'text' : 'password'}
+						autocomplete="off"
+						spellcheck="false"
+						bind:value={rbValue}
+						readonly={rbChecking}
+						onblur={() => (rbShown = false)}
+					/>
+					<button
+						type="button"
+						class="key-show"
+						onmousedown={(e) => e.preventDefault()}
+						onclick={() => (rbShown = !rbShown)}>SHOW</button
+					>
+				</span>
+				<p
+					class="pw-p"
+					class:alert={!!form?.ranobeToken &&
+						form.ranobeToken !== 'saved' &&
+						form.ranobeToken !== 'removed'}
+				>
+					{#if netOff}
+						OFFLINE · A TOKEN IS CHECKED BEFORE IT'S KEPT, SO SAVE WAITS FOR THE CONNECTION
+					{:else if form?.ranobeToken === 'refused'}
+						RANOBE DIDN'T TAKE THAT TOKEN · NOTHING SAVED<br />CHECK IT'S THE WHOLE TOKEN, WITH
+						NOTHING BEFORE OR AFTER IT
+					{:else if form?.ranobeToken === 'offline'}
+						RANOBE DIDN'T ANSWER · NOTHING SAVED · TRY AGAIN WHEN IT'S BACK
+					{:else}
+						A token from your Ranobe account. tsundoku checks it with Ranobe before keeping it,
+						keeps it on this install, and never shows it again.
+					{/if}
+				</p>
+				<div class="key-acts">
+					<button
+						type="submit"
+						class="pw-go"
+						class:waiting={rbChecking}
+						disabled={netOff || rbChecking || !rbValue.trim()}
+						>{rbChecking ? 'CHECKING WITH RANOBE' : 'SAVE'}</button
+					>
+					<button
+						type="button"
+						class="pw-go plain"
+						onclick={() => ((rbOpen = false), (rbValue = ''))}>CANCEL</button
+					>
+				</div>
+			</form>
+		{/if}
+	{:else if row.id === 'kumiko'}
+		{@const km = data.catalogues.kumiko}
+		<!-- Kumiko: where WORDS sends the words approved there (doc/JAPANESE.md). A token and a deck
+		     typed here, never shown again but by the token's last four; the environment's pair wins
+		     and has no cells. Unchecked until the first SEND. A TV reads it. -->
+		<div class="row acct kumiko" id="kumiko" class:dim={off && !kmOpen}>
+			<div class="label">KUMIKO</div>
+			<div class="ctl">
+				<div class="acct-body">
+					<div class="who">
+						{#if kmRemoving}
+							<div class="name">Remove the token?</div>
+							<div class="meta">THE WORDS AND WHAT WAS SENT STAY · NOTHING MORE IS SENT</div>
+						{:else if km.source}
+							<div class="name">
+								{km.source === 'env'
+									? `Token set · ends in ${km.endsIn}`
+									: `Token saved · ends in ${km.endsIn}`}
+							</div>
+							<div class="meta">
+								{km.deck
+									? `WORDS GO TO DECK ${km.deck.toUpperCase()}${km.source === 'env' ? ' · SET IN THE ENVIRONMENT' : ''}`
+									: 'NO DECK · KUMIKO_DECK IN THE ENVIRONMENT'}
+							</div>
+						{:else}
+							<div class="name muted">No token</div>
+							<div class="meta">
+								<span class="not-tv">WORDS · A TOKEN AND A DECK SEND THE WORDS YOU APPROVE</span
+								><span class="tv-only"
+									>ADD ONE FROM A PHONE OR COMPUTER · SETTINGS › CATALOGUES</span
+								>
+							</div>
+						{/if}
+					</div>
+					{#if kmRemoving}
+						<button type="button" class="cell not-tv" onclick={() => (kmRemoving = false)}
+							>KEEP</button
+						>
+						<form
+							method="POST"
+							action="?/kumikoRemove"
+							class="cell-form not-tv"
+							use:enhance={() =>
+								async ({ update }) => {
+									kmRemoving = false;
+									await update();
+								}}
+						>
+							<button type="submit" class="cell">REMOVE TOKEN</button>
+						</form>
+					{:else if km.source === 'saved'}
+						<button
+							type="button"
+							class="cell not-tv"
+							class:acc={kmOpen}
+							aria-expanded={kmOpen}
+							onclick={() => ((kmOpen = !kmOpen), (kmDeck = km.deck))}>REPLACE</button
+						>
+						<button
+							type="button"
+							class="cell not-tv"
+							onclick={() => ((kmRemoving = true), (kmOpen = false))}>REMOVE</button
+						>
+					{:else if !km.source}
+						<button
+							type="button"
+							class="cell not-tv"
+							class:acc={kmOpen}
+							aria-expanded={kmOpen}
+							onclick={() => (kmOpen = !kmOpen)}>ADD TOKEN</button
+						>
+					{/if}
+				</div>
+			</div>
+			{#if !phone.current}<div class="scope"><span class="sa quiet">ALL DEVICES</span></div>{/if}
+		</div>
+		{#if kmOpen}
+			<form
+				method="POST"
+				action="?/kumiko"
+				class="pw-form not-tv"
+				use:enhance={() =>
+					async ({ result, update }) => {
+						await update({ reset: false });
+						if (result.type === 'success') {
+							kmOpen = false;
+							kmToken = '';
+							kmDeck = '';
+						}
+					}}
+			>
+				<label class="pw-l" for="kumiko-token">YOUR KUMIKO TOKEN</label>
+				<span class="key-field">
+					<input
+						id="kumiko-token"
+						name="token"
+						type={kmShown ? 'text' : 'password'}
+						autocomplete="off"
+						spellcheck="false"
+						bind:value={kmToken}
+						onblur={() => (kmShown = false)}
+					/>
+					<button
+						type="button"
+						class="key-show"
+						onmousedown={(e) => e.preventDefault()}
+						onclick={() => (kmShown = !kmShown)}>SHOW</button
+					>
+				</span>
+				<label class="pw-l" for="kumiko-deck">DECK</label>
+				<input
+					id="kumiko-deck"
+					name="deck"
+					autocomplete="off"
+					spellcheck="false"
+					bind:value={kmDeck}
+				/>
+				<p class="pw-p" class:alert={form?.kumiko === 'empty'}>
+					{#if form?.kumiko === 'empty'}
+						A TOKEN AND A DECK ARE BOTH NEEDED · NOTHING SAVED
+					{:else}
+						A token from your Kumiko account, and the id of the deck the words go to. Nothing checks
+						them until the first SEND. tsundoku keeps the token on this install, and never shows it
+						again.
+					{/if}
+				</p>
+				<div class="key-acts">
+					<button type="submit" class="pw-go" disabled={off || !kmToken.trim() || !kmDeck.trim()}
+						>SAVE</button
+					>
+					<button
+						type="button"
+						class="pw-go plain"
+						onclick={() => ((kmOpen = false), (kmToken = ''), (kmDeck = ''))}>CANCEL</button
+					>
+				</div>
+			</form>
+		{/if}
 	{:else}
 		{@const a = data.catalogues.accounts.find((x) => x.service === row.id)}
 		{#if a}
@@ -1681,6 +2007,17 @@
 						{:else if a.configured}
 							{#if netOff}
 								<span class="cell acc dim" aria-disabled="true">SIGN IN →</span>
+							{:else if a.signIn === 'public'}
+								<!-- The build's public app (doc/TRACKING.md, "In the web edition"): a page
+								     sends the reader off and reads the answer when they're back. Never
+								     preloaded: its load makes the sign-in's state. -->
+								<a
+									class="cell acc"
+									href="{resolve('/settings/catalogues/[service]/return', {
+										service: a.service
+									})}?start"
+									data-sveltekit-preload-data="off">SIGN IN →</a
+								>
 							{:else}
 								<!-- A full navigation: off to the catalogue and back (doc/TRACKING.md). -->
 								<a
@@ -3560,7 +3897,11 @@
 	}
 	/* The TV never imports: the row says so, with no button and nothing to focus. */
 	@media (pointer: none) and (min-width: 900px) {
-		.not-tv {
+		/* `.cell` and `.cell-form` come later in this sheet with the same weight, so a
+		   bare `.not-tv` lost to them and the TV could focus ADD KEY or CHOOSE A FILE. */
+		.not-tv,
+		.cell.not-tv,
+		.cell-form.not-tv {
 			display: none;
 		}
 		.tv-only {

@@ -50,7 +50,9 @@ v1, "For Tsundoku", and the steps below use its numbers.
 
 ## The token
 
-`RANOBE_TOKEN` in `.env` ([`SECRETS.md`](SECRETS.md)). It's a personal token
+Typed on SETTINGS › CATALOGUES › RANOBE (below), or `RANOBE_TOKEN` in `.env`,
+which wins over a typed one ([`SECRETS.md`](SECRETS.md), "Typed in
+SETTINGS"). It's a personal token
 made in Ranobe's _Settings › Connected apps_ with **Read catalogue**, **Write
 library** and **Suggest entries** (`catalogue:read`, `library:write`,
 `catalogue:write`). With no token, nothing here runs and nothing is asked.
@@ -447,17 +449,32 @@ UP ON RANOBE`, PASTE A LINK only, as the accent.
 
 A third row in 02 — CATALOGUES, 84px for its three lines:
 
-- `Token in .env` (Ranobe has no endpoint naming a token's account:
-  `/me/tokens` is session-only), and the send line: `NOVELS · READ AND WRITTEN
-· LAST SENT 14:20`, or `4 UNITS NOT SENT · RANOBE DID NOT ANSWER · 09:14`
-  with TRY AGAIN.
+- The token, by its last four characters (Ranobe has no endpoint naming a
+  token's account: `/me/tokens` is session-only): `Token saved · ends in
+1a2b` for one typed here, with REPLACE and REMOVE, or `Token set · ends in
+9z8y` for the environment's `RANOBE_TOKEN`, which wins and has no cells
+  ([`SECRETS.md`](SECRETS.md), "Typed in SETTINGS"). Then the send line:
+  `NOVELS · READ AND WRITTEN · LAST SENT 14:20`, or `4 UNITS NOT SENT · RANOBE
+DID NOT ANSWER · 09:14` with TRY AGAIN.
 - The pass's line: `LAST PASS 14:20 · 8 LINKED · 1 TO CHOOSE · 14 NOT ON
 RANOBE`, and `N SUGGESTED` while suggestions wait. **TO CHOOSE** counts
   series with candidates and opens `/links`; **NOT ON RANOBE** counts those
   settled so or with nothing found. The two never count a series twice. TO
   CHOOSE is left out at 0.
-- No token: `Not configured`, `NO TOKEN · RANOBE_TOKEN IN .ENV`, nothing to
-  tap.
+- No token: `No token`, `NOVELS · A TOKEN OF YOURS SENDS WHAT YOU READ`, and
+  ADD TOKEN. Its field is a password field with SHOW; SAVE checks the token
+  first with the one read it makes that names no work (`GET /me/library`,
+  one item; `checkRanobeToken`), keeps nothing Ranobe refuses (401 or 403),
+  and says `RANOBE DIDN'T ANSWER · NOTHING SAVED` when Ranobe can't be
+  reached, as TMDB's key does; offline, SAVE waits for the connection.
+  REMOVE asks in the row and takes the token alone: links and what was sent
+  stay. A TV reads the row and is told to add one from a phone or computer.
+  The token is the reader's; `RANOBE_SUGGEST_TOKEN`, the app account's for
+  suggestions, is never typed.
+- A send refused for its token says where a new one goes, from where the one
+  in use came: `A NEW RANOBE_TOKEN IN .ENV, THEN TRY AGAIN` for the
+  environment's, `A NEW TOKEN IN SETTINGS › CATALOGUES, THEN TRY AGAIN` for a
+  typed one (`tokenFrom` on `RanobeFacts`).
 
 The section's TO REVIEW count, and the library's links band, count Ranobe's
 queue with AniList's: it's one review.

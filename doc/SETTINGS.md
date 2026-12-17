@@ -272,7 +272,7 @@ the cloud is touched.
 
 ## 06 — Catalogues
 
-TMDB's key, the AniList and MAL sign-ins, and Ranobe's row
+TMDB's key, the AniList and MAL sign-ins, Ranobe's row and Kumiko's
 ([`TRACKING.md`](TRACKING.md), [`RANOBE.md`](RANOBE.md)). Each shows who's
 signed in, what was sent, and what wasn't. The cells are SIGN IN →, SIGN OUT
 and TRY AGAIN. The header counts the links and what's waiting in the link
@@ -288,6 +288,23 @@ a41f`, with REPLACE and REMOVE, and the key is never shown whole again. A key
 set in the environment wins, reads `KEY SET · ENDS IN …` and has no cells. A
 TV reads the row and says to add a key from a phone or computer. The series
 screen's lists link here at `?section=catalogues#tmdb`.
+
+**RANOBE** (`#ranobe`) takes a token the same way: ADD TOKEN, SAVE checked
+with Ranobe first, `TOKEN SAVED · ENDS IN …` with REPLACE and REMOVE, the
+environment's `RANOBE_TOKEN` winning with no cells ([`RANOBE.md`](RANOBE.md),
+"SETTINGS"). It is offered in every edition, scoped ALL DEVICES as TMDB's
+row is: a friend's install can't edit `.env` either, and the web edition and
+THIS PHONE keep it in their own database ([`SECRETS.md`](SECRETS.md), "Typed
+in SETTINGS").
+
+**KUMIKO** (`#kumiko`) comes last: where WORDS sends the words approved
+there ([`JAPANESE.md`](JAPANESE.md), "Kumiko"). ADD TOKEN opens a token field
+with SHOW and a DECK field; SAVE needs both, and is unchecked. Saved, the row
+reads `TOKEN SAVED · ENDS IN …` and `WORDS GO TO DECK …`, with REPLACE (the
+deck filled in again) and REMOVE. The environment's pair wins, reads `TOKEN
+SET · ENDS IN …` and has no cells. Every edition, ALL DEVICES. WORDS' `KUMIKO
+ISN'T SET UP` links here at `?section=catalogues#kumiko`, and the section's
+search words take `kumiko` and `words`.
 
 ## 07 — BROWSE
 

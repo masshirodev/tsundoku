@@ -8,6 +8,13 @@ declare global {
 	 * the build was given none, and in the self-hosted build.
 	 */
 	const __CLOUD_CONFIG__: import('$lib/web/cloud/services').CloudConfig;
+	/**
+	 * The web edition's public AniList and MyAnimeList client ids
+	 * (vite.config.ts, doc/TRACKING.md "In the web edition"): empty strings
+	 * where the build was given none, and in the self-hosted build. Read
+	 * behind a `typeof` guard: a bundle built without it has none at all.
+	 */
+	const __TRACKER_APPS__: import('$lib/library/tracking').TrackerApps;
 	namespace App {
 		interface Locals {
 			authed: boolean;
