@@ -103,9 +103,10 @@ const listing = (
 	pkg: string,
 	name: string,
 	code: number,
-	o: { adult?: boolean; langs?: string[] } = {}
+	o: { adult?: boolean; langs?: string[]; repo?: number } = {}
 ) =>
-	db.prepare(`INSERT INTO engine_listings (repo_id, pkg, listing) VALUES (1, ?, ?)`).run(
+	db.prepare(`INSERT INTO engine_listings (repo_id, pkg, listing) VALUES (?, ?, ?)`).run(
+		o.repo ?? 1,
 		pkg,
 		JSON.stringify({
 			pkg,
@@ -281,6 +282,34 @@ describe('the available list (doc/BROWSE.md, "Filters")', () => {
 		expect(
 			names(manage.availableView({ kind: 'manga', filters: f({ library: true }), reveal: false }))
 		).toEqual(['Updatable']);
+	});
+});
+
+describe('the available list with two repositories', () => {
+	const f = (o: Partial<ExtFilters>): ExtFilters => ({ ...NO_EXT_FILTERS, langs: [], ...o });
+	const rows = (repo: string) =>
+		manage
+			.availableView({ kind: 'manga', filters: f({ repo }), reveal: false })
+			.rows.map((r) => [r.name, r.repoId, r.versionCode]);
+
+	it('REPOSITORY finds a package in any repository that lists it, and the row stays the first one’s', () => {
+		db.prepare(
+			`INSERT INTO engine_repos (id, base, name, fingerprint, added_at) VALUES (2, 'https://r2/', 'Repo Two', 'f', 0)`
+		).run();
+		try {
+			listing('g.en', 'English One', 5, { repo: 2 });
+			listing('z.two', 'Only Two', 1, { repo: 2 });
+			expect(rows('e2')).toEqual([
+				['English One', 1, 1],
+				['Only Two', 2, 1]
+			]);
+			expect(rows('e1')).toContainEqual(['English One', 1, 1]);
+			expect(rows('e1').map(([name]) => name)).not.toContain('Only Two');
+			// Still one row a package, unfiltered.
+			expect(rows('').filter(([name]) => name === 'English One')).toEqual([['English One', 1, 1]]);
+		} finally {
+			db.prepare(`DELETE FROM engine_repos WHERE id = 2`).run();
+		}
 	});
 });
 

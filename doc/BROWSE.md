@@ -1062,6 +1062,9 @@ scripts held back.
 - **INSTALLED** (ANY, INSTALLED, NOT INSTALLED), **REPOSITORY** (when there are
   two or more), **18+** (ANY, ONLY, NONE; not for novels, which LNReader never
   marks), **IN LIBRARY** (sources with series here, as the viewer may see them).
+  REPOSITORY keeps every package the chosen repository lists, though a package
+  two repositories list is one row drawn from the first of them (its version
+  and sources are that one's): filtering to the second still finds it.
 
 **18+ is listed for everyone, marked.** An extension its repository flags as
 adult is listed with its 18+ mark, its icon is served, and the 18+ row filters
@@ -1687,7 +1690,8 @@ are found by those words and a locator matches by substring.
   repository was removed updates from the other.
 - `tests/engine-manage-db.spec.ts`: INSTALLED's three sections and BACK TO's
   week, a mostly-hidden extension only in reveal, AVAILABLE's languages and
-  LANGUAGE, 18+ listed and filtered, INSTALLED, REPOSITORY and IN LIBRARY, a
+  LANGUAGE, 18+ listed and filtered, INSTALLED, REPOSITORY (a package two
+  repositories list found under either, one row drawn from the first) and IN LIBRARY, a
   search ignoring case and spacing, REMOVE's counts and what it takes out of
   the queue, TRY AGAIN. `tests/ext-filters.spec.ts`: the filters' URL,
   LANGUAGE's toggles, the search's folding.

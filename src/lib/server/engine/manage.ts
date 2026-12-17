@@ -208,12 +208,21 @@ export function availableView(opts: {
 	const have = new Set(installed().map((e) => e.pkg));
 	const sources = new Map<string, BrowseSource[]>();
 	for (const s of browseSources(true)) sources.set(s.pkg, [...(sources.get(s.pkg) ?? []), s]);
-	// One row a package, from the first repository that lists it.
-	const seen = new Set<string>();
+	// One row a package, drawn from the first repository that lists it
+	// (`listings()` is in repository order): its version, sources and `repoId`
+	// are that repository's. Saying that another
+	// repository has it too is not drawn yet. REPOSITORY reads [listedBy], every
+	// repository that lists the package, so filtering to the second one still
+	// finds it.
+	const listedBy = new Map<string, Set<number>>();
 	const pool: AvailableRow[] = [];
 	for (const l of listings()) {
-		if (seen.has(l.pkg)) continue;
-		seen.add(l.pkg);
+		const repos = listedBy.get(l.pkg);
+		if (repos) {
+			repos.add(l.repoId);
+			continue;
+		}
+		listedBy.set(l.pkg, new Set([l.repoId]));
 		const theirs = sources.get(l.pkg) ?? [];
 		const mostlyHidden = theirs.length > 0 && theirs.every((s) => s.mostlyHidden);
 		if (!opts.reveal && mostlyHidden) continue;
@@ -241,7 +250,7 @@ export function availableView(opts: {
 			(r) =>
 				searchMatches(opts.q ?? '', [r.name, ...r.sources.map((s) => s.name)]) &&
 				(f.installed === 'any' || r.installed === (f.installed === 'yes')) &&
-				(!f.repo || f.repo === `e${r.repoId}`) &&
+				(!f.repo || [...listedBy.get(r.pkg)!].some((id) => f.repo === `e${id}`)) &&
 				(f.adult === 'any' || r.adult === (f.adult === 'only')) &&
 				(!f.library || r.series > 0)
 		)

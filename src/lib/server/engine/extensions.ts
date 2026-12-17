@@ -312,10 +312,13 @@ function listingsOf(repoId: number, db: Database.Database): Listing[] {
 	).map((r) => JSON.parse(r.listing) as Listing);
 }
 
-/** Every listing of every repository, with the repository it's from. */
+/**
+ * Every listing of every repository, with the repository it's from, in
+ * repository order: where two list one package, AVAILABLE draws the first.
+ */
 export function listings(db: Database.Database = getDb()): (Listing & { repoId: number })[] {
 	return (
-		db.prepare(`SELECT repo_id, listing FROM engine_listings`).all() as {
+		db.prepare(`SELECT repo_id, listing FROM engine_listings ORDER BY repo_id, pkg`).all() as {
 			repo_id: number;
 			listing: string;
 		}[]
