@@ -1714,7 +1714,9 @@ are found by those words and a locator matches by substring.
   repositories list found under either, one row drawn from the first) and IN
   LIBRARY, a search ignoring case and spacing, REMOVE's counts and what it
   takes out of the queue, TRY AGAIN (sources another extension has refused,
-  none written). `tests/ext-filters.spec.ts`: the filters' URL, LANGUAGE's
+  none written), and TRY AGAIN's action (that refusal answered with the band,
+  409 and a WARN line; still not loading, 502; any other failure the error
+  page), with `loadAgain` mocked. `tests/ext-filters.spec.ts`: the filters' URL, LANGUAGE's
   toggles, the search's folding.
 - `tests/browse-extensions.e2e.ts`: a repository asked, refused and added; an
   install, CHECK NOW, UPDATE, BACK TO and REMOVE through the sheet, against

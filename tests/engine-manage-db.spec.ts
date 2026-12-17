@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NO_EXT_FILTERS, type ExtFilters } from '../src/lib/library/ext-filters';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -452,5 +452,83 @@ describe('TRY AGAIN', () => {
 				info: { name: '', versionName: '', versionCode: 0, sources: [] }
 			}))
 		).toBe(false);
+	});
+});
+
+describe('TRY AGAIN, the action', () => {
+	// loadAgain is stubbed, so only the action's answer to each outcome is under test.
+	let answer: () => Promise<boolean>;
+	let actions: typeof import('../src/routes/browse/extensions/+page.server').actions;
+	// The page's own copy after resetModules: the file's SourceHeldError is another class.
+	let Held: typeof SourceHeldError;
+	const env = { url: process.env.ENGINE_URL, token: process.env.ENGINE_TOKEN };
+	const pkg = 'eu.example.extension.b';
+
+	beforeEach(async () => {
+		vi.resetModules();
+		vi.doMock('$lib/server/engine/manage', async (orig) => ({
+			...(await orig<typeof import('$lib/server/engine/manage')>()),
+			loadAgain: () => answer()
+		}));
+		({ actions } = await import('../src/routes/browse/extensions/+page.server'));
+		({ SourceHeldError: Held } = await import('$lib/server/engine/extensions'));
+		process.env.ENGINE_URL = 'http://127.0.0.1:1';
+		process.env.ENGINE_TOKEN = 'engine-manage';
+	});
+
+	afterEach(() => {
+		vi.doUnmock('$lib/server/engine/manage');
+		vi.resetModules();
+		for (const [k, v] of [
+			['ENGINE_URL', env.url],
+			['ENGINE_TOKEN', env.token]
+		] as const)
+			if (v === undefined) delete process.env[k];
+			else process.env[k] = v;
+	});
+
+	const post = () => {
+		const form = new FormData();
+		form.set('pkg', pkg);
+		return actions.retry({
+			request: new Request('http://localhost/browse/extensions', { method: 'POST', body: form })
+		} as never) as Promise<{ status: number; data: Record<string, unknown> }>;
+	};
+
+	it('answers sources another extension has with the band, naming it, and says so in the log', async () => {
+		answer = async () => {
+			throw new Held({ pkg: 'eu.example.extension.a', name: 'Example A' }, 'Example A', 1);
+		};
+		const logged: string[] = [];
+		const error = console.error;
+		console.error = (line: string) => void logged.push(line);
+		try {
+			const got = await post();
+			expect(got).toMatchObject({
+				status: 409,
+				data: { pkg, message: 'Example A already has one of its sources: remove it first' }
+			});
+			expect(got.data.signers).toBeUndefined();
+			expect(logged).toEqual([
+				`tsundoku: extensions: WARN ${pkg} refused: Example A already has one of its sources: remove it first`
+			]);
+		} finally {
+			console.error = error;
+		}
+	});
+
+	it('says it still does not load when it does not', async () => {
+		answer = async () => false;
+		expect(await post()).toMatchObject({
+			status: 502,
+			data: { pkg, message: 'It still does not load' }
+		});
+	});
+
+	it('lets any other failure through to the error page', async () => {
+		answer = async () => {
+			throw new Error('the engine fell over');
+		};
+		await expect(post()).rejects.toThrow('the engine fell over');
 	});
 });
