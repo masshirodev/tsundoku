@@ -418,6 +418,39 @@
 	$effect(() => {
 		if (form?.tmdbKey === 'saved') keyBandGone = false;
 	});
+	/**
+	 * DEVICES' SIGN OUT band: what it ended, and the sign-in it could not
+	 * (doc/SIGN-IN.md). The server says which this install has; with neither,
+	 * there is nothing more to say and no band.
+	 */
+	let signOutBandGone = $state(false);
+	$effect(() => {
+		if (form && 'signedOut' in form) signOutBandGone = false;
+	});
+	const signOutBand = $derived.by(() => {
+		if (!form || !('signedOut' in form) || !form.ends || signOutBandGone) return null;
+		const title = `SIGNED OUT · ${(form.signedOut || 'THAT DEVICE').toUpperCase()}`;
+		return form.ends === 'password'
+			? {
+					title,
+					detail:
+						'A BROWSER SIGNED IN WITH THE PASSWORD STAYS IN · CHANGING THE PASSWORD SIGNS OUT EVERY ONE BUT THIS',
+					change: true
+				}
+			: {
+					title,
+					detail:
+						'A BROWSER SIGNED IN WITH THE TOKEN STAYS IN UNTIL TSUNDOKU_TOKEN CHANGES · DOC/SIGN-IN.MD',
+					change: false
+				};
+	});
+	/** The band's CHANGE PASSWORD: the PASSWORD row's own form, which asks for the current one. */
+	async function changePassword() {
+		pw = 'set';
+		await tick();
+		document.getElementById('pw-current')?.scrollIntoView({ block: 'center' });
+		document.getElementById('pw-current')?.focus({ preventScroll: true });
+	}
 
 	// ---- this device, and the one shown -------------------------------------------------
 	let myId = $state('');
@@ -1117,6 +1150,15 @@
 					{#if band && band.at === s.id}
 						{@render resetBand()}
 					{/if}
+					{#if s.id === 'devices' && signOutBand}
+						<Band
+							title={signOutBand.title}
+							detail={signOutBand.detail}
+							wrap
+							action={signOutBand.change ? changeCell : undefined}
+							ondismiss={() => (signOutBandGone = true)}
+						/>
+					{/if}
 					<div class="rows">
 						{#each s.rows as row (row.id)}
 							<!-- The web edition says who can clear the library right above the row that saves it. -->
@@ -1193,6 +1235,9 @@
 		</div>
 	</div>
 </div>
+
+{#snippet changeCell()}<button type="button" onclick={changePassword}>CHANGE PASSWORD</button
+	>{/snippet}
 
 {#snippet resetBand()}
 	{#if band}

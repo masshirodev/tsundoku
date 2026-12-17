@@ -300,3 +300,110 @@ test('OFF stops listening on the Wi-Fi; the computer goes on', async ({
 		await fresh.dispose();
 	}
 });
+
+/**
+ * With a password set, SIGN OUT ends a phone's pairing and the band says what
+ * it cannot end: a browser that typed the password, whose session is derived
+ * from the password's secret (doc/SIGN-IN.md). It offers CHANGE PASSWORD,
+ * which opens the PASSWORD row's own form. Last in the file: every case above
+ * runs with no password, and this one puts `login.json` back as it found it
+ * (no password) and WI-FI back to OFF, whatever happens.
+ */
+test('with a password, SIGN OUT says a sign-in made with it stays in, and offers CHANGE PASSWORD', async ({
+	page,
+	browser,
+	request
+}) => {
+	test.setTimeout(90_000);
+	const PASSWORD = 'plant-friend-password';
+	const others: import('@playwright/test').Page[] = [];
+	try {
+		await page.goto('/settings#s-devices');
+		await hydrated(page);
+		const devices = page.locator('#s-devices');
+		// SET, from none: no current password to give, and this browser stays in.
+		await devices.getByRole('button', { name: 'SET', exact: true }).click();
+		await page.locator('#pw-new').fill(PASSWORD);
+		await page.locator('#pw-again').fill(PASSWORD);
+		await page.getByRole('button', { name: 'SET PASSWORD' }).click();
+		await expect(page.getByText('PASSWORD SET')).toBeVisible();
+
+		// A second browser signs in with the password and opens SETTINGS: it is
+		// a DEVICES row like any other, with no SIGN OUT, because it holds no pairing.
+		const rows = devices
+			.locator('.row.device')
+			.filter({ has: page.getByRole('button', { name: /^SHOW/ }) });
+		const before = await rows.count();
+		const typed = await browser.newPage({ storageState: { cookies: [], origins: [] } });
+		others.push(typed);
+		await typed.goto('/login');
+		await typed.getByLabel('PASSWORD').fill(PASSWORD);
+		await typed.getByRole('button', { name: 'UNLOCK' }).click();
+		await expect(typed).toHaveURL('/');
+		const registered = typed.waitForResponse(
+			(r) => new URL(r.url()).pathname === '/api/devices/sync' && r.ok()
+		);
+		await typed.goto('/settings#s-devices');
+		await registered;
+		await page.reload();
+		await hydrated(page);
+		await expect(rows).toHaveCount(before + 1);
+		await expect(devices.getByRole('button', { name: 'SIGN OUT' })).toHaveCount(0);
+
+		// A phone pairs over Wi-Fi with a code, and checks in.
+		const on = await page.request.post(`${local}/api/wifi`, {
+			data: { action: 'on' },
+			headers: { origin: local }
+		});
+		expect(on.ok()).toBe(true);
+		const { code } = (await on.json()) as Wifi;
+		const phone = await browser.newPage({ storageState: { cookies: [], origins: [] } });
+		others.push(phone);
+		await phone.goto(code!.url);
+		await expect(phone).toHaveURL(/\/welcome$/);
+		const linked = phone.waitForResponse(
+			(r) => new URL(r.url()).pathname === '/api/devices/sync' && r.ok()
+		);
+		await phone.goto(`${new URL(code!.url).origin}/settings#s-devices`);
+		await expect(phone.getByText('SET ON THE COMPUTER ONLY')).toBeVisible();
+		await linked;
+
+		await page.reload();
+		await hydrated(page);
+		const signOut = devices.getByRole('button', { name: 'SIGN OUT' });
+		await expect(signOut).toHaveCount(1);
+		await expect(devices.locator('.band')).toHaveCount(0);
+		await signOut.click();
+		await expect(signOut).toHaveCount(0);
+		const band = devices.locator('.band');
+		await expect(band.locator('.title')).toHaveText(/^SIGNED OUT · \S/);
+		await expect(band).toContainText(
+			'A BROWSER SIGNED IN WITH THE PASSWORD STAYS IN · CHANGING THE PASSWORD SIGNS OUT EVERY ONE BUT THIS'
+		);
+		await expect(band).not.toContainText('TSUNDOKU_TOKEN');
+
+		// What it says is true: the phone is out, the browser that typed the password is in.
+		await phone.reload();
+		await expect(phone).toHaveURL(/\/login/);
+		await typed.reload();
+		await expect(typed).toHaveURL(/\/settings/);
+		await expect(typed.getByText('08 — DEVICES').first()).toBeVisible();
+
+		// CHANGE PASSWORD opens the PASSWORD row's form, which asks for the current one.
+		await expect(page.locator('#pw-current')).toHaveCount(0);
+		await band.getByRole('button', { name: 'CHANGE PASSWORD' }).click();
+		await expect(page.locator('#pw-current')).toBeFocused();
+		await expect(page.locator('#pw-current')).toBeInViewport();
+		await expect(page.locator('#pw-new')).toBeVisible();
+		await expect(
+			page.getByText('Every other browser signed in to tsundoku will have to sign in again.')
+		).toBeVisible();
+	} finally {
+		for (const p of others) await p.close().catch(() => {});
+		writeLogin(FRIEND_HOME, makeLogin(null));
+		await request.post(`${local}/api/wifi`, {
+			data: { action: 'off' },
+			headers: { origin: local }
+		});
+	}
+});
