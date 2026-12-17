@@ -80,8 +80,11 @@ The self-hosted app's (`src/lib/server/novels/`):
   runs twice: on the URL first, and again in the connection pool's lookup,
   on the addresses the socket actually connects to, so a name can't answer
   a public address to the check and a private one to the connection. The
-  process's global fetch uses the same pool. Tests open a loopback port
-  through the parent's own message; nothing else can.
+  process's global fetch uses the same pool. The host's first check
+  (`checkUrl` in `plugin-host.cjs`) looks the name up itself, and that lookup
+  has no time limit yet: a stalled resolver holds the call until the app's
+  120 s limit on a plugin's call ends it. Tests open a loopback port through
+  the parent's own message; nothing else can.
 - **A site's browser check is the app's to solve.** The host can't reach a
   solver, since a solver is one of the local addresses it refuses, so a 403 or
   503 carrying Cloudflare's markers makes it ask the **parent** over IPC,
@@ -370,7 +373,9 @@ address.
 - **The host asks the parent**, since a solver is a local address it refuses:
   `{ op: 'challenge', id, url }` over IPC, the URL and nothing else. The
   parent checks the address is on the internet (`checkPublic` in
-  `net-guard.ts`) before the solver hears of it, asks FlareSolverr, and
+  `net-guard.ts`; a name whose lookup has not answered in **5 s** counts as
+  not on the internet, `<host> did not resolve in time`) before the solver
+  hears of it, asks FlareSolverr, and
   answers `{ op: 'challenge-result', id, ok, value }` with that host's
   clearance cookies and its user agent. Never the solver's address, never
   `.env`, never a cookie for another host, and none from a redirect's host. A
@@ -509,9 +514,20 @@ error, fixed? }`, a sentence, marked `fixed` when no new solve can change it
   address this app could not look up — a DNS failure, not the site's answer —
   lands there too (`the address could not be checked (getaddrinfo EAI_AGAIN
 …)`, marked `unsent`): the browser was never asked, and asking again asks the
-  lookup again rather than paying a solve for a hiccup. The same lookup of the
-  address the browser **ended on**, after it already answered, is neither: the
-  browser was asked, so not `unsent`, and a retry may succeed, so not `fixed`.
+  lookup again rather than paying a solve for a hiccup. The plugin's call
+  looks the name up itself first (the host's own check, above), and that
+  lookup has no time limit yet: a name whose resolver stalls holds the call
+  there until the app's limit on a plugin's call, 120 s, ends it as "The
+  plugin did not answer in time" and starts a fresh host, and the app's check
+  is never asked. Only when the host's lookup has answered and the app's own
+  lookup then stalls does the app stop waiting after 5 s and refuse the name,
+  as `refused: <host> did not resolve in time`, marked `fixed` (below). The
+  app checks the address the browser ended at before anything else does, so
+  a stall there is refused after 5 s too, marked `fixed` and worded
+  `the solver's browser ended at <host>, which is not on the internet`. A
+  lookup of the address the browser **ended on** that fails, after it
+  already answered, is neither: the browser was asked, so not `unsent`, and
+  a retry may succeed, so not `fixed`.
   It is marked `unchecked` and has a sentence of its own, `"<host>'s page was
 fetched and not used: <why>"`, which claims no check, since none failed: the
   lookup was this app's. TRY AGAIN asks the page again, forgets no memo and
@@ -761,7 +777,9 @@ base64url>`, as a Mihon source's manga is `<source>~<url>`
 URL), `tests/novel-source-db.spec.ts` (BROWSE's NOVELS rows, pages until an
 empty one, covers and the blank, LATEST, filters and search as LNReader takes
 them, a paged preview, ADD and its entries and tags, IN LIBRARY and hidden,
-SEARCH THE SOURCES), `tests/net-guard.spec.ts`, `tests/novel-host.spec.ts`
+SEARCH THE SOURCES), `tests/net-guard.spec.ts` (with a lookup that stalls:
+refused at 5 s, not before, its timer unref'd and cleared, a late answer
+ignored), `tests/novel-host.spec.ts`
 (an empty answer explained), and the novels test in
 `tests/browse-extensions.e2e.ts` (the plugin under NOVELS, its page without
 SETTINGS, and its loopback site refused on the page).

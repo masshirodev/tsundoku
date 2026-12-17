@@ -20,8 +20,10 @@ const AT_CONNECT: Record<string, string[]> = {
 };
 const answers = (table: Record<string, string[]>, host: string) =>
 	(table[host] ?? []).map((address) => ({ address, family: address.includes(':') ? 6 : 4 }));
+// A name in STALLED answers when its test says so, or never: a resolver that stalls.
+const STALLED = new Map<string, Promise<{ address: string; family: number }[]>>();
 vi.mock('node:dns/promises', () => ({
-	lookup: async (host: string) => answers(ADDRESSES, host)
+	lookup: async (host: string) => STALLED.get(host) ?? answers(ADDRESSES, host)
 }));
 vi.mock('node:dns', () => ({
 	lookup: (
@@ -39,6 +41,7 @@ vi.mock('node:dns', () => ({
 const {
 	checkPublic,
 	isPrivateIp,
+	LOOKUP_MS,
 	isPublicIp,
 	NotPublicError,
 	publicFetch,
@@ -49,7 +52,11 @@ const {
 	trustingFetch
 } = await import('$lib/server/net-guard');
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.useRealTimers();
+	STALLED.clear();
+});
 
 describe('an address', () => {
 	it('is private on the workstation’s own networks, and public elsewhere', () => {
@@ -151,6 +158,127 @@ describe('an address', () => {
 			'not a url'
 		])
 			await expect(checkPublic(url), url).rejects.toBeInstanceOf(NotPublicError);
+	});
+});
+
+describe('a name that does not resolve', () => {
+	/** A lookup for [host] that answers only when its test calls `answer` or `fail`. */
+	const stall = (host: string) => {
+		type Found = { address: string; family: number }[];
+		let answer: (found: Found) => void = () => {};
+		let fail: (e: Error) => void = () => {};
+		STALLED.set(
+			host,
+			new Promise((ok, no) => {
+				answer = ok;
+				fail = no;
+			})
+		);
+		return { answer: (a: string) => answer([{ address: a, family: 4 }]), fail };
+	};
+	/** What [p] has come to so far: 'pending', its value, or what it threw. */
+	const watch = (p: Promise<unknown>) => {
+		const seen: { now: unknown } = { now: 'pending' };
+		p.then(
+			(v) => (seen.now = v),
+			(e) => (seen.now = e)
+		);
+		return seen;
+	};
+
+	it('is not on the internet once the lookup has stalled for 5 s', async () => {
+		vi.useFakeTimers();
+		stall('stalled.example');
+		const seen = watch(checkPublic('https://stalled.example/a.jpg'));
+		expect(LOOKUP_MS).toBe(5_000);
+		await vi.advanceTimersByTimeAsync(LOOKUP_MS - 1);
+		expect(seen.now).toBe('pending');
+		await vi.advanceTimersByTimeAsync(1);
+		expect(seen.now).toBeInstanceOf(NotPublicError);
+		expect((seen.now as Error).message).toBe('stalled.example did not resolve in time');
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it('does not keep the process alive while it waits', async () => {
+		vi.useFakeTimers();
+		stall('stalled.example');
+		const seen = watch(checkPublic('https://stalled.example/'));
+		await vi.advanceTimersByTimeAsync(0);
+		const timers: { hasRef(): boolean }[] = [];
+		const set = setTimeout;
+		// The bound's own timer, read back through a second check that starts now.
+		vi.stubGlobal('setTimeout', (...args: Parameters<typeof setTimeout>) => {
+			const t = set(...args) as unknown as { hasRef(): boolean };
+			timers.push(t);
+			return t;
+		});
+		const second = watch(checkPublic('https://stalled.example/b'));
+		await vi.advanceTimersByTimeAsync(0);
+		vi.unstubAllGlobals();
+		expect(timers).toHaveLength(1);
+		expect(timers[0].hasRef()).toBe(false);
+		await vi.advanceTimersByTimeAsync(LOOKUP_MS);
+		expect(seen.now).toBeInstanceOf(NotPublicError);
+		expect(second.now).toBeInstanceOf(NotPublicError);
+	});
+
+	it('is judged by its addresses when they come in time, and leaves no timer behind', async () => {
+		vi.useFakeTimers();
+		const late = stall('late.example');
+		const inside = stall('late-inside.example');
+		const seen = watch(checkPublic('https://late.example/'));
+		const refused = watch(checkPublic('https://late-inside.example/'));
+		await vi.advanceTimersByTimeAsync(LOOKUP_MS - 1);
+		expect(vi.getTimerCount()).toBe(2);
+		late.answer('93.184.215.14');
+		inside.answer('10.0.0.5');
+		await vi.advanceTimersByTimeAsync(0);
+		expect(seen.now).toBeInstanceOf(URL);
+		expect(refused.now).toBeInstanceOf(NotPublicError);
+		expect((refused.now as Error).message).toBe('late-inside.example is not on the internet');
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it('keeps a lookup that fails in time as the network’s failure, not the guard’s', async () => {
+		vi.useFakeTimers();
+		const lookup = stall('flaky.example');
+		const seen = watch(checkPublic('https://flaky.example/'));
+		lookup.fail(
+			Object.assign(new Error('getaddrinfo EAI_AGAIN flaky.example'), { code: 'EAI_AGAIN' })
+		);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(seen.now).toBeInstanceOf(Error);
+		expect(seen.now).not.toBeInstanceOf(NotPublicError);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it('ignores the lookup’s answer or failure when it comes after the bound', async () => {
+		vi.useFakeTimers();
+		const answered = stall('slow.example');
+		const failed = stall('slower.example');
+		const seen = watch(checkPublic('https://slow.example/'));
+		const too = watch(checkPublic('https://slower.example/'));
+		await vi.advanceTimersByTimeAsync(LOOKUP_MS);
+		answered.answer('93.184.215.14');
+		// Rejected after the race settled: an unhandled rejection here fails the run.
+		failed.fail(new Error('getaddrinfo ENOTFOUND slower.example'));
+		await vi.advanceTimersByTimeAsync(0);
+		expect((seen.now as Error).message).toBe('slow.example did not resolve in time');
+		expect((too.now as Error).message).toBe('slower.example did not resolve in time');
+	});
+
+	it('refuses a guarded fetch to it without asking the site', async () => {
+		vi.useFakeTimers();
+		stall('stalled.example');
+		const fetch = vi.fn(async () => new Response('ok'));
+		vi.stubGlobal('fetch', fetch);
+		const seen = watch(publicFetch('https://site.example/a'));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(seen.now).toBeInstanceOf(Response);
+		const stalled = watch(publicFetch('https://stalled.example/a'));
+		await vi.advanceTimersByTimeAsync(LOOKUP_MS);
+		expect(stalled.now).toBeInstanceOf(NotPublicError);
+		expect(fetch.mock.calls.map((c) => (c as unknown[])[0])).toEqual(['https://site.example/a']);
 	});
 });
 
