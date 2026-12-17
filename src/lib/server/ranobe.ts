@@ -3,6 +3,7 @@ import { getDb } from './db.ts';
 import { IN_LIBRARY_SQL, VISIBLE_SQL } from './visibility.ts';
 import { sourceFlagSql } from './engine/source-flags.ts';
 import { SignedOut, Unreachable } from './catalogue.ts';
+import { ranobeToken } from './service-tokens.ts';
 import { cleanTitle, coverOnly, isAnime } from '../library/catalogue.ts';
 import {
 	DEFAULT_LANG,
@@ -47,9 +48,13 @@ import type { Kind } from '../library/types.ts';
  */
 
 const BASE = () => (process.env.RANOBE_URL ?? 'https://ranobe.ink/api/v1').replace(/\/$/, '');
-const token = () => process.env.RANOBE_TOKEN ?? '';
+/** The reader's token: the environment's `RANOBE_TOKEN`, else one typed in SETTINGS (service-tokens.ts). */
+const token = () => ranobeToken();
 
-/** Whether Ranobe can be written to at all: a token in .env (doc/SECRETS.md). */
+/**
+ * Whether Ranobe can be written to at all: a token, from the environment or
+ * typed in SETTINGS (doc/SECRETS.md). Every caller asks only that.
+ */
 export const configured = () => token() !== '';
 
 /**
@@ -86,7 +91,7 @@ export function setRanobeFetch(f: Fetch | null): void {
 
 export async function api<T>(
 	path: string,
-	init: { method?: string; body?: unknown; key?: string; as?: 'suggest' } = {}
+	init: { method?: string; body?: unknown; key?: string; as?: 'suggest'; bearer?: string } = {}
 ): Promise<T | null> {
 	// The e2e server reaches no catalogue at all, Ranobe included.
 	if (process.env.TSUNDOKU_ANILIST === 'off' || process.env.TSUNDOKU_RANOBE === 'off')
@@ -98,7 +103,7 @@ export async function api<T>(
 				method: init.method ?? 'GET',
 				headers: {
 					accept: 'application/json',
-					authorization: `Bearer ${init.as === 'suggest' ? suggestToken() : token()}`,
+					authorization: `Bearer ${init.bearer ?? (init.as === 'suggest' ? suggestToken() : token())}`,
 					...(init.body !== undefined ? { 'content-type': 'application/json' } : {}),
 					...(init.key ? { 'idempotency-key': init.key } : {})
 				},
@@ -124,6 +129,23 @@ export async function api<T>(
 		throw new Refused(res.status, code, body?.error?.details ?? {});
 	}
 	throw new Unreachable('rate limited');
+}
+
+/**
+ * SAVE's check of a token typed in SETTINGS, before it is kept: the reader's
+ * library, one item. Ranobe names no account for a token (doc/RANOBE.md,
+ * "SETTINGS"), but this read is the token's own, so a refusal is the token's.
+ * Refused: Ranobe said 401 or 403. Anything else that isn't an answer throws,
+ * as offline does, and nothing is kept.
+ */
+export async function checkRanobeToken(candidate: string): Promise<'ok' | 'refused'> {
+	try {
+		await api('/me/library?limit=1', { bearer: candidate });
+		return 'ok';
+	} catch (e) {
+		if (e instanceof SignedOut || (e instanceof Refused && e.status === 403)) return 'refused';
+		throw e;
+	}
 }
 
 export const why = (e: unknown) =>

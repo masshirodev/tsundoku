@@ -105,7 +105,11 @@ test.beforeAll(async () => {
 	// of 56-73; `serve` itself gives each up to 60 s.
 	test.setTimeout(120_000);
 	await Promise.all([
-		serve(door, `http://tsundoku.test:${new URL(door.base).port}`),
+		// The tailnet name is let past vite's own host check, as playwright.config.ts
+		// lets the shared preview's: a TV checks in at that name.
+		serve(door, `http://tsundoku.test:${new URL(door.base).port}`, {
+			__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: 'tsundoku.test'
+		}),
 		serve(bare, null),
 		serve(engine, null, { ENGINE_URL: 'http://127.0.0.1:1', ENGINE_TOKEN: 'e2e-engine-token' })
 	]);
@@ -523,6 +527,11 @@ test('a TV walks to the EXTENSIONS row with the arrows and opens it', async ({
 		expect(await page.evaluate(() => matchMedia('(pointer: none)').matches)).toBe(true);
 		const link = page.locator('#s-browse .row.extensions a');
 		await expect(link).toBeVisible();
+		// The TV adds no key or token and imports no file, so those cells are not
+		// drawn there and are not stops on the walk.
+		for (const name of ['ADD KEY', 'ADD TOKEN'])
+			await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
+		await expect(page.getByRole('link', { name: /^CHOOSE A FILE/ })).toHaveCount(0);
 		const onLink = () => link.evaluate((a) => a === document.activeElement);
 		// A bounded walk: SETTINGS opened at 07 has a few stops before the row.
 		for (let i = 0; i < 40 && !(await onLink()); i += 1) await page.keyboard.press('ArrowDown');
@@ -532,4 +541,58 @@ test('a TV walks to the EXTENSIONS row with the arrows and opens it', async ({
 	} finally {
 		await tv.close();
 	}
+});
+
+/**
+ * SIGN OUT on a token install ends the pairing, and the band says what it
+ * leaves: a browser that typed the token stays signed in until the token
+ * changes (doc/SIGN-IN.md). The TV pairs with the six digits and checks in at
+ * the tailnet host its cookie opens, as the app does, so DEVICES has its row.
+ */
+test('SIGN OUT on a token install says a sign-in made with the token stays in', async ({
+	browser
+}, info) => {
+	const { page } = await settings(browser, info, door);
+	await freshCode(page);
+	const { code } = await tvCode(page);
+	const tv = await request.newContext({ baseURL: door.base });
+	const tvId = '5160a7e0-0000-4000-8000-00000000d00e';
+	try {
+		const paired = await tv.post('/pair/tv', {
+			form: { code: code! },
+			headers: { origin: door.base, accept: 'text/html' },
+			maxRedirects: 0
+		});
+		expect(paired.status()).toBe(303);
+		const synced = await tv.post('/api/devices/sync', {
+			headers: { host: `tsundoku.test:${new URL(door.base).port}` },
+			data: { id: tvId, kind: 'tv', settings: {}, register: true }
+		});
+		expect(synced.status(), await synced.text()).toBe(200);
+	} finally {
+		await tv.dispose();
+	}
+
+	await page.goto('/settings#s-devices');
+	await hydrated(page);
+	const devices = page.locator('#s-devices');
+	const signOut = devices.getByRole('button', { name: 'SIGN OUT' });
+	await expect(signOut).toHaveCount(1);
+	await expect(devices.locator('.band')).toHaveCount(0);
+	await signOut.click();
+	await expect(signOut).toHaveCount(0);
+	const band = devices.locator('.band');
+	await expect(band.locator('.title')).toHaveText(/^SIGNED OUT · \S/);
+	await expect(band).toContainText(
+		'A BROWSER SIGNED IN WITH THE TOKEN STAYS IN UNTIL TSUNDOKU_TOKEN CHANGES · DOC/SIGN-IN.MD'
+	);
+	// The password's words and button are a friend's install's, never a token's.
+	await expect(band).not.toContainText('PASSWORD');
+	await expect(page.getByRole('button', { name: 'CHANGE PASSWORD' })).toHaveCount(0);
+	// What it says is true: this browser, signed in with the token, is still in.
+	await page.reload();
+	await expect(page.getByText('08 — DEVICES').first()).toBeVisible();
+	await expect(page).toHaveURL(/\/settings/);
+	// The band was the action's answer, not the page's: a reload has none.
+	await expect(devices.locator('.band')).toHaveCount(0);
 });

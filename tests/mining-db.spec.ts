@@ -240,3 +240,61 @@ describe('POST /api/lookups', () => {
 		expect(rows('取る')).toBe(2);
 	});
 });
+
+describe('Kumiko typed in SETTINGS', () => {
+	const env = { token: process.env.KUMIKO_TOKEN, deck: process.env.KUMIKO_DECK };
+	const restore = async () => {
+		const { removeKumiko } = await import('$lib/server/service-tokens');
+		removeKumiko();
+		process.env.KUMIKO_TOKEN = env.token;
+		process.env.KUMIKO_DECK = env.deck;
+	};
+
+	it('sends with the token and deck typed here when the environment names no token', async () => {
+		const { saveKumiko } = await import('$lib/server/service-tokens');
+		try {
+			delete process.env.KUMIKO_TOKEN;
+			delete process.env.KUMIKO_DECK;
+			expect(mining.kumiko()).toBeNull();
+			expect(saveKumiko('plant-kumiko-typed-7k7k', 'plant-deck-typed')).toBe('ok');
+			// Kumiko's address stays the environment's.
+			expect(mining.kumiko()).toEqual({
+				url: 'https://kumiko.test',
+				token: 'plant-kumiko-typed-7k7k',
+				deck: 'plant-deck-typed'
+			});
+			look(visible, '手袋', '手袋', day + 4_000_000);
+			const k = fakeKumiko();
+			// What waited from an earlier case goes too: every send carries the typed pair.
+			expect(await mining.decide({ approve: ['手袋'], reject: [] }, k.fetcher)).toMatchObject({
+				failed: 0,
+				setUp: true
+			});
+			expect(k.sent.some((c) => String(c.body.front).includes('手袋'))).toBe(true);
+			for (const c of k.sent) {
+				expect(c.auth).toBe('Bearer plant-kumiko-typed-7k7k');
+				expect(c.body.deckId).toBe('plant-deck-typed');
+			}
+		} finally {
+			await restore();
+		}
+	});
+
+	it('the environment’s pair wins as soon as it names a token, its own deck or none', async () => {
+		const { saveKumiko } = await import('$lib/server/service-tokens');
+		try {
+			expect(saveKumiko('plant-kumiko-typed-7k7k', 'plant-deck-typed')).toBe('ok');
+			process.env.KUMIKO_TOKEN = 'plant-kumiko-env-5e5e';
+			process.env.KUMIKO_DECK = 'plant-deck-env';
+			expect(mining.kumiko()).toMatchObject({
+				token: 'plant-kumiko-env-5e5e',
+				deck: 'plant-deck-env'
+			});
+			// A token in the environment with no deck is not half the screen's.
+			delete process.env.KUMIKO_DECK;
+			expect(mining.kumiko()).toBeNull();
+		} finally {
+			await restore();
+		}
+	});
+});

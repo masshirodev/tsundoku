@@ -398,6 +398,12 @@ export const coverNote = (c: Pick<RanobeCandidate, 'cover'>) =>
 
 export type RanobeFacts = {
 	configured: boolean;
+	/**
+	 * Where the token in use comes from: the environment's `RANOBE_TOKEN`, or
+	 * one typed in SETTINGS. A new token goes where the old one is, since the
+	 * environment's wins over a typed one. Absent is the environment's.
+	 */
+	tokenFrom?: 'env' | 'saved';
 	hidden: boolean;
 	linked: boolean;
 	/** Suggested to Ranobe from its EPUB, waiting for approval there. */
@@ -521,7 +527,13 @@ export function ranobeLines(
 	if (f.failed && !o.offline) {
 		const second =
 			f.failed.error === 'RANOBE REFUSED THE TOKEN'
-				? line('A NEW RANOBE_TOKEN IN .ENV, THEN TRY AGAIN', '', false)
+				? line(
+						f.tokenFrom === 'saved'
+							? 'A NEW TOKEN IN SETTINGS › CATALOGUES, THEN TRY AGAIN'
+							: 'A NEW RANOBE_TOKEN IN .ENV, THEN TRY AGAIN',
+						'',
+						false
+					)
 				: f.failed.error === 'RANOBE REFUSED IT'
 					? line(
 							`THE ${f.comic ? 'WORK' : 'EDITION'} HAS NO ${unitLabel(f.failed.unit)} · TRIED AGAIN WITH THE NEXT SEND`,

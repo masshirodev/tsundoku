@@ -857,7 +857,19 @@ export const SECTIONS: SectionDef[] = [
 		id: 'catalogues',
 		n: '06',
 		title: 'CATALOGUES',
-		words: ['catalogues', 'anilist', 'mal', 'ranobe', 'tracking', 'tmdb', 'key', 'films', 'shows'],
+		words: [
+			'catalogues',
+			'anilist',
+			'mal',
+			'ranobe',
+			'tracking',
+			'tmdb',
+			'key',
+			'films',
+			'shows',
+			'kumiko',
+			'words'
+		],
 		rows: [
 			// TMDB first: films and shows, a key and no sign-in.
 			{ id: 'tmdb', label: 'TMDB', where: 'all', control: { type: 'account', id: 'tmdb' } },
@@ -868,7 +880,9 @@ export const SECTIONS: SectionDef[] = [
 				control: { type: 'account', id: 'anilist' }
 			},
 			{ id: 'mal', label: 'MAL', where: 'all', control: { type: 'account', id: 'mal' } },
-			{ id: 'ranobe', label: 'RANOBE', where: 'all', control: { type: 'account', id: 'ranobe' } }
+			{ id: 'ranobe', label: 'RANOBE', where: 'all', control: { type: 'account', id: 'ranobe' } },
+			// Where WORDS sends mined words: a token and a deck, no sign-in.
+			{ id: 'kumiko', label: 'KUMIKO', where: 'all', control: { type: 'account', id: 'kumiko' } }
 		]
 	},
 	{

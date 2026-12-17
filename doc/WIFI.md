@@ -73,7 +73,10 @@ address.
   `tests/pairing-sign-out-db.spec.ts` holds it: each copy is shown signed in
   first, then refused on the read straight after `signOutDevice`. Two
   sign-ins SIGN OUT does not reach are in "Limits": a pairing whose phone
-  never checked in, and a session made with the password.
+  never checked in, and a session made with the password. With a password
+  set, SIGN OUT's band names the second and offers CHANGE PASSWORD
+  ([`SIGN-IN.md`](SIGN-IN.md)); with none, there is no such session and no
+  band.
 - **The typed address** opens the sign-in page. With a password set, the
   password signs in (OR SIGN IN WITH THE PASSWORD). With none, nothing does:
   over Wi-Fi a code is the only way in (ONLY A CODE SIGNS IN HERE), and no
@@ -430,7 +433,13 @@ a time.
   signed in until the password is changed (or removed) in SETTINGS, which
   makes a new secret. On a token install the same is true of the token's
   session until the token changes ([`SIGN-IN.md`](SIGN-IN.md)). Held in
-  `tests/pairing-sign-out-db.spec.ts`.
+  `tests/pairing-sign-out-db.spec.ts`. SIGN OUT's band says so after it
+  ends a pairing, and on a friend's install with a password offers CHANGE
+  PASSWORD (`tests/friend-wifi.e2e.ts`, `tests/settings-devices.e2e.ts`).
+  Such a browser is not missing from DEVICES: once it opens SETTINGS it
+  checks in (`/api/devices/sync` with `register`) and has a row like any
+  other, only with no SIGN OUT, since it holds no pairing, and nothing on the
+  row says how it signed in.
 - Opening the QR's link on the computer itself redeems the code (using it
   up) and pairs that tab, and a pairing, synced or not, keeps NO PHONE HAS
   REACHED away across OFF and ON (`pairedCount()`), a tab that never synced

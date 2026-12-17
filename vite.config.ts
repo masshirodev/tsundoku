@@ -4,6 +4,7 @@ import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig, loadEnv } from 'vite';
 import { paraglideVitePlugin } from '@inlang/paraglide-js';
 import { paraglide } from './paraglide.config.js';
+import { trackerAppsFrom } from './src/lib/library/tracking.ts';
 
 // The web edition is a second build of the same app (doc/WEB-EDITION.md).
 const web = process.env.TSUNDOKU_WEB === '1';
@@ -22,7 +23,17 @@ const cloud = {
 	onedriveClientId: cloudEnv.TSUNDOKU_ONEDRIVE_CLIENT_ID ?? ''
 };
 
-const define = { __WEB_EDITION__: JSON.stringify(web), __CLOUD_CONFIG__: JSON.stringify(cloud) };
+// AniList's and MyAnimeList's public client ids (doc/TRACKING.md, "In the web
+// edition"), the same way: the web build only, public by design. The
+// self-hosted build gets empty strings and signs in with its environment's
+// app and secret, as before.
+const trackers = trackerAppsFrom(cloudEnv, web);
+
+const define = {
+	__WEB_EDITION__: JSON.stringify(web),
+	__CLOUD_CONFIG__: JSON.stringify(cloud),
+	__TRACKER_APPS__: JSON.stringify(trackers)
+};
 
 export default defineConfig({
 	// A constant, never an environment variable: in the self-hosted build it is

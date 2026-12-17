@@ -317,6 +317,25 @@ describe('the TRACKING line', () => {
 		expect(f('RANOBE REFUSED THE TOKEN')?.lines[1].l).toBe(
 			'A NEW RANOBE_TOKEN IN .ENV, THEN TRY AGAIN'
 		);
+		// A new token goes where the refused one is: the environment's wins over
+		// a typed one, so typing one in SETTINGS helps only when it was typed there.
+		const refused = { failed: { unit: 'e1:volume:5', error: 'RANOBE REFUSED THE TOKEN', at: NOW } };
+		expect(lines({ ...refused, tokenFrom: 'env' })?.lines[1].l).toBe(
+			'A NEW RANOBE_TOKEN IN .ENV, THEN TRY AGAIN'
+		);
+		expect(lines({ ...refused, tokenFrom: 'saved' })?.lines[1].l).toBe(
+			'A NEW TOKEN IN SETTINGS › CATALOGUES, THEN TRY AGAIN'
+		);
+		// The source changes only that line.
+		expect(lines({ ...refused, tokenFrom: 'saved' })?.lines[0]).toEqual(
+			lines({ ...refused, tokenFrom: 'env' })?.lines[0]
+		);
+		expect(
+			lines({
+				failed: { unit: 'e1:volume:5', error: 'RANOBE DID NOT ANSWER', at: NOW },
+				tokenFrom: 'saved'
+			})?.lines
+		).toEqual(f('RANOBE DID NOT ANSWER')?.lines);
 		expect(f('RANOBE REFUSED IT')?.lines[1].l).toBe(
 			'THE EDITION HAS NO VOL. 5 · TRIED AGAIN WITH THE NEXT SEND'
 		);

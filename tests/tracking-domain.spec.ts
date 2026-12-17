@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { ago, chapterReached, progressToSend, statusFrom, statusTo } from '$lib/library/tracking';
+import {
+	SIGN_IN_ELSEWHERE,
+	ago,
+	chapterReached,
+	clientIdFor,
+	trackerAppsFrom,
+	progressToSend,
+	statusFrom,
+	statusTo,
+	unconfiguredDetail,
+	unregisteredLine
+} from '$lib/library/tracking';
 import {
 	partOf,
 	partsLabel,
@@ -261,5 +272,56 @@ describe('the trackers’ contract', () => {
 		expect(trackersFor('anime')).toEqual(['anilist', 'mal', 'trakt']);
 		expect(trackersFor('manhwa')).toEqual(['anilist', 'mal']);
 		expect(TRACKERS.mal.takesWords).toBe('COMICS AND ANIME · NEVER FILMS OR SHOWS');
+	});
+});
+
+describe('a tracker with no app to sign in with', () => {
+	it('points the self-hosted app at its environment, and says elsewhere where the sign-in is', () => {
+		// Every edition, each line and the band's detail.
+		expect(unregisteredLine('self')).toBe('THE APP ISN’T REGISTERED · SEE DOC/SECRETS.MD');
+		expect(unconfiguredDetail('self')).toBe('ITS APP KEYS AREN’T IN .ENV · DOC/SECRETS.MD');
+		for (const on of ['web', 'local'] as const) {
+			expect(unregisteredLine(on)).toBe('SIGN-IN IS IN THE SELF-HOSTED APP');
+			expect(unconfiguredDetail(on)).toBe(SIGN_IN_ELSEWHERE);
+			// Nothing there names a file or a doc the reader can't open.
+			expect(unregisteredLine(on)).not.toMatch(/\.ENV|SECRETS/);
+			expect(unconfiguredDetail(on)).not.toMatch(/\.ENV|SECRETS/);
+		}
+	});
+});
+
+describe('the web build’s public tracker apps', () => {
+	const env = {
+		TSUNDOKU_ANILIST_CLIENT_ID: ' plant-al-public ',
+		TSUNDOKU_MAL_CLIENT_ID: 'plant-mal-public',
+		ANILIST_CLIENT_ID: 'plant-own-al'
+	};
+
+	it('are built into the web build only: the self-hosted one has none, whatever its environment', () => {
+		expect(trackerAppsFrom(env, false)).toEqual({ anilist: '', mal: '' });
+		expect(trackerAppsFrom(env, true)).toEqual({
+			anilist: 'plant-al-public',
+			mal: 'plant-mal-public'
+		});
+		expect(trackerAppsFrom({}, true)).toEqual({ anilist: '', mal: '' });
+	});
+
+	it('name an id for an origin: its own pair, else one for every origin, never another’s', () => {
+		const both = 'https://tsundoku.lt=plant-al-lt http://localhost:42160=plant-al-local';
+		expect(clientIdFor(both, 'https://tsundoku.lt')).toBe('plant-al-lt');
+		expect(clientIdFor(both, 'http://localhost:42160')).toBe('plant-al-local');
+		expect(clientIdFor(both, 'https://local.tsundoku.invalid')).toBe('');
+		// A bare id is every origin's, and a pair still wins at its own.
+		expect(clientIdFor('plant-any', 'https://local.tsundoku.invalid')).toBe('plant-any');
+		expect(clientIdFor(`plant-any,${both}`, 'https://tsundoku.lt')).toBe('plant-al-lt');
+		expect(clientIdFor(`${both} plant-any`, 'https://local.tsundoku.invalid')).toBe('plant-any');
+		// An origin is compared as an origin: a trailing slash is the same one.
+		expect(clientIdFor('https://tsundoku.lt/=plant-slash', 'https://tsundoku.lt')).toBe(
+			'plant-slash'
+		);
+		// Not an address, or no id: nothing.
+		expect(clientIdFor('not-an-origin=plant-x', 'https://tsundoku.lt')).toBe('');
+		expect(clientIdFor('https://tsundoku.lt=', 'https://tsundoku.lt')).toBe('');
+		expect(clientIdFor('', 'https://tsundoku.lt')).toBe('');
 	});
 });

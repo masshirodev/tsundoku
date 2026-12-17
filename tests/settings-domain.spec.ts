@@ -76,6 +76,13 @@ describe('the catalogue', () => {
 			expect(used.has(id as ValueId) || shown.has(id)).toBe(true);
 	});
 
+	it('06 ends in KUMIKO, after RANOBE, and its words find the section', () => {
+		const rows = SECTIONS.find((s) => s.id === 'catalogues')!.rows.map((r) => r.id);
+		expect(rows).toEqual(['tmdb', 'anilist', 'mal', 'ranobe', 'kumiko']);
+		for (const word of ['kumiko', 'words', 'ranobe', 'tmdb'])
+			expect(sectionFor(word), word).toBe('catalogues');
+	});
+
 	it('SAVE comes before the import in 05, and its words find the section', () => {
 		const rows = SECTIONS.find((s) => s.id === 'library')!.rows.map((r) => r.id);
 		expect(rows).toEqual(['books-open-in', 'save', 'import']);
