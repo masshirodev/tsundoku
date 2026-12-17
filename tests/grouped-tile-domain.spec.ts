@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { KINDS, kindFacts } from '$lib/library/kinds';
 import {
 	groupBadge,
+	groupedSeasons,
 	groupedVolumes,
+	seasonDepth,
 	volumeMeta,
 	volumeStack,
 	volumeSub,
@@ -147,13 +149,46 @@ describe('the meta lines', () => {
 
 describe('the badge', () => {
 	it('carries the long words and the short ones, each with the count', () => {
-		expect(groupBadge({ count: 3, spots: [], at: null })).toEqual({
+		const volumes = (count: number) => ({ count, spots: [], at: null });
+		expect(groupBadge({ volumes: volumes(3) })).toEqual({
 			long: 'VOLUMES · 3',
 			short: 'VOL · 3'
 		});
-		expect(groupBadge({ count: 12, spots: [], at: null })).toEqual({
+		expect(groupBadge({ volumes: volumes(12) })).toEqual({
 			long: 'VOLUMES · 12',
 			short: 'VOL · 12'
 		});
+		expect(groupBadge({ seasons: { count: 2 } })).toEqual({
+			long: 'SEASONS · 2',
+			short: 'SEAS · 2'
+		});
+		expect(groupBadge({ seasons: { count: 11 } })).toEqual({
+			long: 'SEASONS · 11',
+			short: 'SEAS · 11'
+		});
+	});
+
+	it('says nothing for a card that is not grouped', () => {
+		expect(groupBadge({})).toBeNull();
+		expect(groupBadge({ volumes: null, seasons: null })).toBeNull();
+	});
+});
+
+describe('a show merged from seasons', () => {
+	it('is grouped for a video kind with two or more seasons, asked of the registry', () => {
+		for (const kind of KINDS) {
+			const video = kindFacts(kind).medium === 'video';
+			expect(groupedSeasons(kind, 2), kind).toBe(video);
+			expect(groupedSeasons(kind, 5), kind).toBe(video);
+			// A show taken down to one season is a series again.
+			expect(groupedSeasons(kind, 1), kind).toBe(false);
+			expect(groupedSeasons(kind, 0), kind).toBe(false);
+		}
+	});
+
+	it('stands one sheet deep for two seasons and two for three or more', () => {
+		expect(seasonDepth({ count: 2 })).toBe(1);
+		expect(seasonDepth({ count: 3 })).toBe(2);
+		expect(seasonDepth({ count: 9 })).toBe(2);
 	});
 });

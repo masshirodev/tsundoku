@@ -4,7 +4,7 @@ import { m } from '../paraglide/messages.js';
 import { HIDDEN_SQL, IN_LIBRARY_SQL, VISIBLE_SQL } from './visibility.ts';
 import { getSetting } from './settings.ts';
 import { langCode, openingEdition } from '../library/editions.ts';
-import { kindFacts, kindsGrouped } from '../library/kinds.ts';
+import { KINDS, kindFacts, kindsGrouped } from '../library/kinds.ts';
 import { likePattern } from '../library/search.ts';
 import {
 	dayStart,
@@ -26,8 +26,10 @@ import {
 	type WorkTile
 } from '../library/works.ts';
 import {
+	groupedSeasons,
 	groupedVolumes,
 	type GroupedCard,
+	type GroupedSeasons,
 	type GroupedVolumes,
 	type VolumeAt
 } from '../library/grouped.ts';
@@ -70,6 +72,15 @@ const VOLUME_KINDS_SQL = kindsGrouped('volumes')
 	.map((k) => `'${k}'`)
 	.join(', ');
 
+/**
+ * The kinds a merged show can be (doc/WORKS.md, "Grouping seasons into one
+ * show"): the registry's video medium, as `showRowFacts` narrows its own
+ * "merged" test. The card query counts season rows only for these.
+ */
+const SHOW_KINDS_SQL = KINDS.filter((k) => kindFacts(k).medium === 'video')
+	.map((k) => `'${k}'`)
+	.join(', ');
+
 type CardRow = {
 	id: number;
 	title: string;
@@ -105,6 +116,7 @@ type CardRow = {
 	vchoice4: string | null;
 	vol_now: number | null;
 	ch_now: number | null;
+	season_count: number | null;
 };
 
 /**
@@ -184,6 +196,15 @@ function cardQuery(where: string, order: string, limit = ''): string {
 			MAX(CASE WHEN rn_now = 1 AND last_opened_at IS NOT NULL THEN run END) AS vol_now,
 			MAX(CASE WHEN rn_now = 1 AND last_opened_at IS NOT NULL AND matter = '' THEN rn_ch END) AS ch_now
 		FROM vmarks GROUP BY series_id HAVING MAX(run) > 1
+	), ssum AS MATERIALIZED (
+		-- A show merged from seasons: its live season rows, one grouped count
+		-- over the picked *video kinds'* series. Never the merge's journal: a
+		-- season taken out or added is in these rows the moment it is.
+		SELECT f.series_id, COUNT(*) AS season_count
+		FROM series_season_facts f JOIN picked p ON p.id = f.series_id
+		JOIN series ss ON ss.id = f.series_id
+		WHERE ss.kind IN (${SHOW_KINDS_SQL})
+		GROUP BY f.series_id HAVING COUNT(*) > 1
 	)
 	SELECT s.id, s.title, s.kind, s.rating, s.favourite,
 		${HIDDEN_SQL} AS hidden, s.hue, s.indexed_at, s.added_at,
@@ -211,12 +232,13 @@ function cardQuery(where: string, order: string, limit = ''): string {
 				OR (n.position = ws.position AND n.series_id <= ws.series_id))) AS work_part,
 		(SELECT COUNT(*) FROM work_series n WHERE n.work_id = ws.work_id) AS work_size,
 		vs.volume_count, vs.vol1, vs.vol2, vs.vol3, vs.vol4,
-		vs.vchoice1, vs.vchoice2, vs.vchoice3, vs.vchoice4, vs.vol_now, vs.ch_now
+		vs.vchoice1, vs.vchoice2, vs.vchoice3, vs.vchoice4, vs.vol_now, vs.ch_now,
+		sm.season_count
 	FROM picked p JOIN series s ON s.id = p.id JOIN roots r ON r.id = s.root_id
 	LEFT JOIN stats t ON t.series_id = s.id LEFT JOIN fresh f ON f.series_id = s.id
 	LEFT JOIN langs l ON l.series_id = s.id
 	LEFT JOIN work_series ws ON ws.series_id = s.id LEFT JOIN works w ON w.id = ws.work_id
-	LEFT JOIN vsum vs ON vs.series_id = s.id
+	LEFT JOIN vsum vs ON vs.series_id = s.id LEFT JOIN ssum sm ON sm.series_id = s.id
 	ORDER BY ${order} ${limit}`;
 }
 
@@ -299,11 +321,19 @@ function volumesOf(row: CardRow): GroupedVolumes | null {
 	};
 }
 
+/** The seasons a merged show's card carries, or null for any other card. */
+function seasonsOf(row: CardRow): GroupedSeasons | null {
+	if (row.season_count == null || !groupedSeasons(row.kind, row.season_count)) return null;
+	return { count: row.season_count };
+}
+
 function toCard(row: CardRow): GroupedCard {
 	// A series grouped from volumes: VOLUMES · n on the tile, the first
-	// volumes' covers in the stack. A plain card gains no key at all, so every
-	// reader that compares whole cards sees the card it always did.
+	// volumes' covers in the stack; a merged show: SEASONS · n, stripes behind
+	// its own face. A plain card gains no key at all, so every reader that
+	// compares whole cards sees the card it always did.
 	const volumes = volumesOf(row);
+	const seasons = seasonsOf(row);
 	return {
 		id: row.id,
 		title: row.title,
@@ -333,7 +363,8 @@ function toCard(row: CardRow): GroupedCard {
 						part: row.work_part ?? 0,
 						of: row.work_size ?? 0
 					},
-		...(volumes ? { volumes } : {})
+		...(volumes ? { volumes } : {}),
+		...(seasons ? { seasons } : {})
 	};
 }
 
@@ -724,6 +755,7 @@ function workCard(
 	// nulled, so a Work's card is the one it always was.
 	const own: GroupedCard = { ...face };
 	delete own.volumes;
+	delete own.seasons;
 	return {
 		...own,
 		title: name,

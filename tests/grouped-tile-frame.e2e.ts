@@ -74,6 +74,8 @@ let tenId = 0;
 let plainFavId = 0;
 let resetFirst = 0;
 let resetThird = 0;
+let pairShowId = 0;
+let trioShowId = 0;
 
 const freePort = () =>
 	new Promise<number>((resolve, reject) => {
@@ -238,7 +240,44 @@ test.beforeAll(async ({}, info) => {
 		if (n === 1) resetFirst = id;
 		if (n === 3) resetThird = id;
 	}
+	// Two favourited shows merged from seasons, two and three deep. Each season
+	// is an anime series of its own until the app's own writer merges them
+	// (`mergeSeasons`, run against this world's database below), so the
+	// season rows the tile counts are the ones a merge really leaves.
+	const seasonsOf = (title: string, n: number, at: number) =>
+		Array.from({ length: n }, (_, i) => {
+			const name = i === 0 ? title : `${title} ${i + 1}`;
+			const id = Number(
+				series.run(name, 'anime', 0, i === 0 ? 1 : 0, 150 + 20 * i, at, at, `sample:${name}`, '')
+					.lastInsertRowid
+			);
+			entry.run(id, 1, 'Ep. 1', at, `${name}.mkv`, '', '', 0);
+			return id;
+		});
+	const pairSeasons = seasonsOf('Pair Seasons', 2, now - 700);
+	const trioSeasons = seasonsOf('Trio Seasons', 3, now - 800);
 	db.close();
+	const merged = execFileSync(
+		process.execPath,
+		[
+			'--experimental-strip-types',
+			'--input-type=module',
+			'--eval',
+			`const { mergeSeasons } = await import('./src/lib/server/books.ts');
+			const out = JSON.parse(process.env.SHOWS).map((ids) => mergeSeasons({ seriesIds: ids }).seriesId);
+			process.stdout.write(JSON.stringify(out));`
+		],
+		{
+			env: {
+				...process.env,
+				DATABASE_PATH: dbPath,
+				NODE_NO_WARNINGS: '1',
+				SHOWS: JSON.stringify([pairSeasons, trioSeasons])
+			},
+			encoding: 'utf8'
+		}
+	);
+	[pairShowId, trioShowId] = JSON.parse(merged) as number[];
 	const started = await serve(
 		{
 			...process.env,
@@ -667,6 +706,35 @@ test.describe('at a phone’s width', () => {
 	});
 });
 
+test('a merged show stands striped sheets behind its own face, one per season past the first', async ({
+	page
+}) => {
+	await page.goto(`${base}/`);
+	for (const [title, id, deep] of [
+		['Pair Seasons', pairShowId, 1],
+		['Trio Seasons', trioShowId, 2]
+	] as const) {
+		const tile = groupedTile(page, title);
+		await expect(tile).toHaveCount(1);
+		// The merge's first season is the show, under its own title and id.
+		await expect(tile.locator('.open')).toHaveAttribute('data-focus-id', `series-${id}`);
+		await expect(tile.locator('.stk > .s1')).toHaveCount(1);
+		await expect(tile.locator('.stk > .s2')).toHaveCount(deep - 1);
+		// A merged season keeps no cover: the sheets are stripes, never an ask.
+		await expect(tile.locator('.stk > .s1 img, .stk > .s2 img, .stk img.slot')).toHaveCount(0);
+		// The face is the show's own: with no cover, its stripes and its title.
+		await expect(tile.locator('.stk > .face img.borrowed')).toHaveCount(0);
+		const face = (await tile.locator('.stk > .face .cover').boundingBox())!;
+		const s1 = (await tile.locator('.stk > .s1 .cover').boundingBox())!;
+		// The Work's offsets: the next sheet 5 px right and up of the face.
+		expect(s1.x - face.x).toBeCloseTo(5, 0);
+		expect(face.y - s1.y).toBeCloseTo(5, 0);
+		await expect(tile.locator('.bdg.wb .long')).toHaveText(`SEASONS · ${deep + 1}`);
+	}
+	// Seasons merged away are on no tile of their own.
+	await expect(page.locator('.grid .tile .title', { hasText: /^Pair Seasons 2$/ })).toHaveCount(0);
+});
+
 /**
  * FAV and the badge share a grouped tile's face: FAV in the top-right corner,
  * the count in the top-left. Under a container width the badge says the short
@@ -700,10 +768,13 @@ async function shownBadge(tile: Locator) {
 	});
 }
 
+/** Each favourited grouped tile: its title, the long and short words, and its count. */
 const FAVOURITED = [
-	['Pair Volumes', 2],
-	['Frame Volumes', 3],
-	['Ten Volumes', 10]
+	['Pair Volumes', 'VOLUMES', 'VOL', 2],
+	['Frame Volumes', 'VOLUMES', 'VOL', 3],
+	['Ten Volumes', 'VOLUMES', 'VOL', 10],
+	['Pair Seasons', 'SEASONS', 'SEAS', 2],
+	['Trio Seasons', 'SEASONS', 'SEAS', 3]
 ] as const;
 
 /**
@@ -732,7 +803,7 @@ for (const width of [360, 393, 412, 800, 480, 600, 1024, 1280, 1440]) {
 			context
 		}) => {
 			const check = async (mode: string, fav: (tile: Locator) => Locator) => {
-				for (const [title, count] of FAVOURITED) {
+				for (const [title, long, word, count] of FAVOURITED) {
 					const tile = groupedTile(page, title);
 					await tile.scrollIntoViewIfNeeded();
 					const favBox = (await fav(tile).boundingBox())!;
@@ -748,12 +819,12 @@ for (const width of [360, 393, 412, 800, 480, 600, 1024, 1280, 1440]) {
 					expect(shown.form, `${width} ${mode}, ${title}: the form for the width`).toBe(
 						short ? 'short' : 'long'
 					);
-					expect(shown.text).toBe(short ? `VOL · ${count}` : `VOLUMES · ${count}`);
+					expect(shown.text).toBe(short ? `${word} · ${count}` : `${long} · ${count}`);
 					// The long words are the name a screen reader says, whatever is drawn.
 					await expect(tile.locator('.open')).toHaveAccessibleName(
-						new RegExp(`VOLUMES · ${count}\\b`)
+						new RegExp(`${long} · ${count}\\b`)
 					);
-					await expect(tile.locator('.open')).not.toHaveAccessibleName(/VOL · /);
+					await expect(tile.locator('.open')).not.toHaveAccessibleName(new RegExp(`${word} · `));
 					expect(
 						meets(shown.box, favBox),
 						`${width} ${mode}, ${title}: FAV and the badge ${MEETS_AT.has(width) ? 'still meet' : 'do not meet'}`

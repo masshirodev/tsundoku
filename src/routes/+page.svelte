@@ -2829,6 +2829,7 @@
 							title={s.title}
 							hue={s.hue}
 							volumes={(s as GroupedCard).volumes ?? null}
+							seasons={(s as GroupedCard).seasons ?? null}
 							rating={ratingNow.get(s.id) ?? s.rating}
 							favourite={favNow.get(s.id) ?? s.favourite}
 							favUnsaved={unsaved('fav', s.id, s.favourite)}

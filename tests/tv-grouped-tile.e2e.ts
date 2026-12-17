@@ -9,6 +9,8 @@ import { startPreview } from './highlights-preview';
 import { E2E_TOKEN } from '../playwright.config';
 import { sampleEpub } from '../src/lib/server/pages/sample-epub';
 import { zip } from './helpers/zip-writer';
+import { sheetMeta } from '../src/lib/library/labels';
+import type { SeriesCard } from '../src/lib/library/types';
 
 const esc = (s: string) =>
 	s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -52,6 +54,7 @@ const root = mkdtempSync(join(tmpdir(), 'tsundoku-tv-grouped-'));
 const dbPath = join(root, 'library.sqlite');
 let server: ChildProcess | null = null;
 let base = '';
+let showId = 0;
 
 const freePort = () =>
 	new Promise<number>((resolve, reject) => {
@@ -168,7 +171,50 @@ test.beforeAll(async () => {
 		for (let n = 1; n <= count; n++)
 			favEntry.run(id, n, `Vol. ${n}`, now - 10, `${title}-${n}.epub`, `${title} ${n}`);
 	}
+	// A favourited show merged from three seasons, by the app's own writer
+	// (`mergeSeasons`, run against this world's database below): each season
+	// an anime series of its own until then, one episode each.
+	const season = db.prepare(
+		`INSERT INTO series (root_id, title, kind, rating, favourite, hidden, public, hue,
+			added_at, indexed_at, source, path, direction, description)
+		 VALUES (1, ?, 'anime', 7, ?, 0, 1, 160, ?, ?, 'epub', ?, NULL, '')`
+	);
+	const episode = db.prepare(
+		`INSERT INTO entries (series_id, position, label, added_at, read_at, last_opened_at,
+			page_count, file, bytes, locator, volume, shadowed, matter, available)
+		 VALUES (?, 1, 'Ep. 1', ?, NULL, NULL, 0, ?, 0, '', '', 0, '', 0)`
+	);
+	const seasons = ['Seasons on the TV', 'Seasons on the TV 2', 'Seasons on the TV 3'].map(
+		(title, i) => {
+			const id = Number(
+				season.run(title, i === 0 ? 1 : 0, now - 20, now - 20, `sample:${title}`).lastInsertRowid
+			);
+			episode.run(id, now - 20, `${title}.mkv`);
+			return id;
+		}
+	);
 	db.close();
+	showId = Number(
+		execFileSync(
+			process.execPath,
+			[
+				'--experimental-strip-types',
+				'--input-type=module',
+				'--eval',
+				`const { mergeSeasons } = await import('./src/lib/server/books.ts');
+				process.stdout.write(String(mergeSeasons({ seriesIds: JSON.parse(process.env.SEASONS) }).seriesId));`
+			],
+			{
+				env: {
+					...process.env,
+					DATABASE_PATH: dbPath,
+					NODE_NO_WARNINGS: '1',
+					SEASONS: JSON.stringify(seasons)
+				},
+				encoding: 'utf8'
+			}
+		)
+	);
 
 	const started = await serve(
 		{
@@ -264,9 +310,10 @@ test('a borrowed cover is no place for the stripes’ title, and the none state 
 
 test('FAV and the count share a favourited tile’s face without meeting', async ({ page }) => {
 	await page.goto(`${base}/?shelf=all&sort=title`);
-	for (const [title, count] of [
-		['Two on the TV', 2],
-		['Ten on the TV', 10]
+	for (const [title, long, word, count] of [
+		['Two on the TV', 'VOLUMES', 'VOL', 2],
+		['Ten on the TV', 'VOLUMES', 'VOL', 10],
+		['Seasons on the TV', 'SEASONS', 'SEAS', 3]
 	] as const) {
 		const tile = page.locator('.grid .tile.grouped', { hasText: title });
 		await tile.scrollIntoViewIfNeeded();
@@ -287,7 +334,7 @@ test('FAV and the count share a favourited tile’s face without meeting', async
 		expect(shown).toHaveLength(1);
 		// The tile's width decides the word: a TV's cell is under the 135 px
 		// container where the long words would meet FAV with two digits.
-		expect(shown[0]).toBe(container < 135 ? `VOL · ${count}` : `VOLUMES · ${count}`);
+		expect(shown[0]).toBe(container < 135 ? `${word} · ${count}` : `${long} · ${count}`);
 		const meet =
 			box.x < fav.x + fav.width &&
 			fav.x < box.x + box.width &&
@@ -295,4 +342,34 @@ test('FAV and the count share a favourited tile’s face without meeting', async
 			fav.y < box.y + box.height;
 		expect(meet, `${title}: FAV and the badge do not meet`).toBe(false);
 	}
+});
+
+test('a merged show is one tile of striped sheets, and its focus line is the show’s own', async ({
+	page
+}) => {
+	await page.goto(`${base}/?shelf=all&sort=title`);
+	const tile = page.locator('.grid .tile.grouped', { hasText: 'Seasons on the TV' });
+	await expect(tile).toHaveCount(1);
+	await expect(tile.locator('.open')).toHaveAttribute('data-focus-id', `series-${showId}`);
+	// The seasons merged into it are on no tile of their own.
+	await expect(page.locator('.grid .tile', { hasText: 'Seasons on the TV 2' })).toHaveCount(0);
+	await expect(tile.locator('.bdg.wb .long')).toHaveText('SEASONS · 3');
+	await expect(tile.locator('.bdg.wb .short')).toHaveText('SEAS · 3');
+	await expect(tile.locator('.open')).toHaveAccessibleName(/SEASONS · 3\b/);
+	// Three seasons: two sheets behind the face, stripes, no picture asked.
+	await expect(tile.locator('.stk > .s1')).toHaveCount(1);
+	await expect(tile.locator('.stk > .s2')).toHaveCount(1);
+	await expect(tile.locator('.stk img')).toHaveCount(0);
+	const bg = await tile
+		.locator('.stk > .s2 .cover')
+		.evaluate((node) => getComputedStyle(node).backgroundImage);
+	expect(bg).toContain('repeating-linear-gradient');
+
+	// The focus line is the one the show had before it was grouped: its kind,
+	// its episodes and how many are watched, then FAV -- no SEASONS in it.
+	await tile.locator('.open').focus();
+	const line = page.getByTestId('focus-line');
+	await expect(line.locator('.name')).toHaveText('Seasons on the TV');
+	const meta = sheetMeta({ kind: 'anime', entryCount: 3, readCount: 0, newCount: 0 } as SeriesCard);
+	await expect(line.locator('.meta')).toHaveText(`${meta} · FAV`);
 });

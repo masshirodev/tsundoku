@@ -1,15 +1,19 @@
 /**
- * A series grouped from volumes, as the library's tile draws it
- * (doc/LIBRARY.md, "Grouped series"). Pure: what counts as grouped, the face
- * and the stack, the badge's count, and the words CONTINUE and a TV's focus
- * line say are decided here. The one aggregate that reads the facts is
- * `cardQuery` in `src/lib/server/library.ts`.
+ * A series grouped from volumes, or a show merged from seasons, as the
+ * library's tile draws it (doc/LIBRARY.md, "Grouped series"). Pure: what
+ * counts as grouped, the face and the stack, the badge's words, and the words
+ * CONTINUE and a TV's focus line say are decided here. The one aggregate that
+ * reads the facts is `cardQuery` in `src/lib/server/library.ts`.
  *
  * What a volume is, is the series screen's rule (`volumesIn`,
  * `isVolumeSeries`, `volumePlace` in `series.ts`): a run of entries from one
  * file, once some entry names its volume, with a chapter counted inside its
  * volume and front and back matter not counted. The card query says the same
  * in SQL, and `tests/grouped-tile-db.spec.ts` holds the two side by side.
+ *
+ * What a merged show is, is the app's own test (`showRowFacts`): a series of a
+ * video kind holding season rows (`series_season_facts`), counted live, two or
+ * more -- a show taken down to one season is a series again.
  */
 
 import type { BookChoice } from './cover.ts';
@@ -50,8 +54,20 @@ export type GroupedVolumes = {
 	at: { volume: number; chapter: number | null } | null;
 };
 
+/**
+ * What a card carries when its series is a show merged from seasons: how many
+ * seasons it holds, two or more. A merged show keeps no cover per season (the
+ * merge deletes the absorbed series, and the only per-season picture is a
+ * remote catalogue URL a tile never loads), so the sheets behind its face are
+ * stripes.
+ */
+export type GroupedSeasons = { count: number };
+
 /** A card of the library's grid, with the group a grouped series carries. */
-export type GroupedCard = LibraryCard & { volumes?: GroupedVolumes | null };
+export type GroupedCard = LibraryCard & {
+	volumes?: GroupedVolumes | null;
+	seasons?: GroupedSeasons | null;
+};
 
 /**
  * A grouped novel's place for CONTINUE's line: `volumePlace`'s own answer,
@@ -66,6 +82,22 @@ export type VolumeAt = { volume: number; chapter: number | null; of: number };
  */
 export function groupedVolumes(kind: Kind, count: number): boolean {
 	return kindFacts(kind).grouping === 'volumes' && count > 1;
+}
+
+/**
+ * A show the tile groups: its kind's medium is video -- the registry again --
+ * and it holds two or more seasons.
+ */
+export function groupedSeasons(kind: Kind, count: number): boolean {
+	return kindFacts(kind).medium === 'video' && count > 1;
+}
+
+/**
+ * How many sheets stand behind a merged show's face: one for two seasons, two
+ * for three or more, as a Work's stack and a group of volumes draw them.
+ */
+export function seasonDepth(seasons: GroupedSeasons): number {
+	return Math.max(0, Math.min(2, seasons.count - 1));
 }
 
 /** The face's borrowed volume, and at most two volumes standing behind it. */
@@ -93,13 +125,21 @@ export function volumeStack(volumes: GroupedVolumes, hasCover: boolean, at = 0):
 }
 
 /**
- * The badge's words, long and short: `VOLUMES · 5` and `VOL · 5`. Both are
- * drawn and the tile's container width shows one (doc/LIBRARY.md, "Grouped
- * series"), so a narrow face keeps the count clear of FAV; the long words are
- * the badge's accessible name at every width.
+ * The badge's words, long and short: `VOLUMES · 5` and `VOL · 5`, or
+ * `SEASONS · 2` and `SEAS · 2`. Both are drawn and the tile's container width
+ * shows one (doc/LIBRARY.md, "Grouped series"), so a narrow face keeps the
+ * count clear of FAV; the long words are the badge's accessible name at every
+ * width. Null for a card that is not grouped.
  */
-export function groupBadge(volumes: GroupedVolumes): { long: string; short: string } {
-	return { long: `VOLUMES · ${volumes.count}`, short: `VOL · ${volumes.count}` };
+export function groupBadge(group: {
+	volumes?: GroupedVolumes | null;
+	seasons?: GroupedSeasons | null;
+}): { long: string; short: string } | null {
+	if (group.volumes)
+		return { long: `VOLUMES · ${group.volumes.count}`, short: `VOL · ${group.volumes.count}` };
+	if (group.seasons)
+		return { long: `SEASONS · ${group.seasons.count}`, short: `SEAS · ${group.seasons.count}` };
+	return null;
 }
 
 /** "NOVEL · 6 VOLUMES · VOL. 1 · CH. 4", a TV's focus line for a grouped tile. */

@@ -6,7 +6,9 @@
 	import RatingSlider from '$lib/components/controls/RatingSlider.svelte';
 	import {
 		groupBadge,
+		seasonDepth,
 		volumeStack,
+		type GroupedSeasons,
 		type GroupedVolumes,
 		type VolumeSpot
 	} from '$lib/library/grouped';
@@ -32,6 +34,7 @@
 		src,
 		hue,
 		volumes = null,
+		seasons = null,
 		rating = 0,
 		favourite = false,
 		favUnsaved = false,
@@ -63,6 +66,12 @@
 		 * as it always did.
 		 */
 		volumes?: GroupedVolumes | null;
+		/**
+		 * A show merged from seasons: the same stack, of stripes (a merged
+		 * season keeps no cover of its own), with `SEASONS · n` in the badge's
+		 * cell. Its face is the show's own cover.
+		 */
+		seasons?: GroupedSeasons | null;
 		rating?: Rating;
 		favourite?: boolean;
 		/**
@@ -122,7 +131,11 @@
 	/** A borrowed image is on screen, so the stripes' title must stay off it. */
 	let faceShown = $state(false);
 	const stack = $derived(volumes ? volumeStack(volumes, !!src, borrowAt) : null);
-	const badge = $derived(volumes ? groupBadge(volumes) : null);
+	const badge = $derived(groupBadge({ volumes, seasons }));
+	/** Drawn as a Work is: the stack's offsets, FAV and HIDDEN on the face. */
+	const grouped = $derived(!!volumes || !!seasons);
+	/** How many striped sheets stand behind a merged show's face. */
+	const sheets = $derived(seasons && !volumes ? seasonDepth(seasons) : 0);
 	const borrowing = $derived(!!volumes && !src);
 	/** The spots this group really has, in reading order. */
 	const visible = $derived(
@@ -321,7 +334,7 @@
 		<div class="skel-rating"></div>
 	</div>
 {:else}
-	<div class="tile" class:grouped={!!volumes} class:dimmed bind:this={tile} data-hover="group">
+	<div class="tile" class:grouped class:dimmed bind:this={tile} data-hover="group">
 		<button
 			type="button"
 			class="open"
@@ -341,7 +354,7 @@
 			onclick={click}
 			oncontextmenu={contextmenu}
 		>
-			<span class="stk" class:grouped={!!volumes}>
+			<span class="stk" class:grouped>
 				{#if stack}
 					<!-- The next volumes' own covers, farthest first; a volume with no
 					     cover keeps the stripes Cover draws underneath. While the face is
@@ -368,6 +381,15 @@
 							</span>
 						{/if}
 					{/each}
+				{:else if sheets}
+					<!-- A merged show's seasons have no cover of their own to stand
+					     here, so the sheets are stripes: one for two seasons, two for
+					     three or more. -->
+					{#each [1, 0] as k (k)}
+						{#if k < sheets}
+							<span class={k === 1 ? 's2' : 's1'}><Cover src={null} {hue} /></span>
+						{/if}
+					{/each}
 				{/if}
 				<span class="face">
 					<Cover {src} {hue} ring={selected} stripeTitle={faceShown ? undefined : title}>
@@ -388,7 +410,7 @@
 						{#if hidden}
 							<!-- A grouped tile is drawn as a Work is, whose HIDDEN sits
 							     bottom-left (WorkTile). -->
-							<Badge tone="reveal" corner={volumes ? 'bottom-left' : 'top-left'}>HIDDEN</Badge>
+							<Badge tone="reveal" corner={grouped ? 'bottom-left' : 'top-left'}>HIDDEN</Badge>
 						{/if}
 						{#if badge}
 							<!-- Both words, one shown by the tile's width; the long one stays
@@ -415,7 +437,7 @@
 							{/if}
 						{/if}
 						<!-- On a grouped tile HIDDEN holds the bottom-left corner, as on a Work. -->
-						{#if !(volumes && hidden)}
+						{#if !(grouped && hidden)}
 							{#if newCount > 0}<Badge corner="bottom-left">+{newCount}</Badge>
 							{:else if languages.length > 1}<Badge corner="bottom-left"
 									>{languages.join(' · ')}</Badge
@@ -538,10 +560,11 @@
 	}
 	/*
 	 * A grouped series (doc/LIBRARY.md, "Grouped series"): the Work's offsets,
-	 * filled with the volumes' own covers. `.stk` is the cover's box only when
-	 * grouped, so every plain tile's layout is the one it had. The next two
-	 * volumes sit behind the face at 5px and 10px, each held off by a 1px page
-	 * gap, and the stack draws no more than the series holds.
+	 * filled with the volumes' own covers, or with stripes behind a merged
+	 * show. `.stk` is the cover's box only when grouped, so every plain tile's
+	 * layout is the one it had. The next two sheets sit behind the face at 5px
+	 * and 10px, each held off by a 1px page gap, and the stack draws no more
+	 * than the series holds.
 	 */
 	.stk,
 	.face {
@@ -740,7 +763,7 @@
 		background: var(--accent);
 	}
 	/*
-	 * A grouped tile's unselected box is opaque: the VOLUMES badge sits under
+	 * A grouped tile's unselected box is opaque: the group's badge sits under
 	 * it, so a transparent box takes the badge's own colour for its border and
 	 * shows the badge's text through it. `:not(.on)` keeps this rule from
 	 * outranking `.check.on`'s accent. A plain tile is unchanged -- its check
