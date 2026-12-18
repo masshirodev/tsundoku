@@ -149,7 +149,11 @@ failed and the worker answered with a screen kept by the build before
 - **Which build a copy needs is read from the copy**, not stamped on it: a
   stamp would miss every copy already on a device. The names are
   content-hashed, so any cache holding them runs the page, whatever build
-  wrote it, and a shell is a whole build, kept at once.
+  wrote it, and a shell is a whole build, kept at once. The boot's imports
+  are read only in the double quotes SvelteKit writes: the screen's data in
+  the boot escapes a double quote but not a single one, so a title or a
+  description saying `import('./_app/immutable/…')` names no file, and its
+  screen is not refused offline for it.
 - **A copy is answered only when its files are at hand.** When the network
   fails, each kept document in the caches the request falls back to, then the
   library's copy, is checked in turn: one whose files are in no shell is

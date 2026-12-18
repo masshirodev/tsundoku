@@ -123,6 +123,22 @@ describe('the files a kept document needs', () => {
 		expect(named).not.toContain('/_app/immutable/x.css');
 		expect(named).not.toContain('/_app/immutable/chunks/InAString.css');
 		expect(named.sort()).toEqual(files(A).sort());
+
+		// The boot's data escapes double quotes but not single ones, so a title
+		// or a description holding the import single-quoted sits in the script
+		// as it is: it names no file.
+		const single = "import('./_app/immutable/chunks/Quoted.js')";
+		const described = page(A, '.', single)
+			.replace(`<a class="tile">${single}</a>`, '<a class="tile">An Invented Series</a>')
+			.replace(
+				'title:',
+				`description:${JSON.stringify(`See ${single.replace('Quoted', 'Described')}.`)},title:`
+			);
+		expect(described).toContain(`title:"${single}"`);
+		expect(described).toContain(
+			`description:"See import('./_app/immutable/chunks/Described.js').",`
+		);
+		expect(namedChunks(described, HOME).sort()).toEqual(files(A).sort());
 	});
 
 	it('leaves out what is not the build’s own content-named files', () => {
@@ -130,11 +146,11 @@ describe('the files a kept document needs', () => {
 		expect(named.some((p) => p.includes('manifest') || p.includes('favicon'))).toBe(false);
 	});
 
-	it('reads single quotes too, and skips an address that is not one, or none', () => {
+	it('reads a link’s single quotes but only the double-quoted import SvelteKit writes, and skips an address that is not one, or none', () => {
 		const html = `<link rel='modulepreload' href='./_app/immutable/chunks/One.js'>
 			<link rel="stylesheet" href="http://[/_app/immutable/assets/Broken.css">
 			<link rel="preconnect">
-			<script>import('./_app/immutable/entry/start.Two.js')</script>`;
+			<script>import("./_app/immutable/entry/start.Two.js"); import('./_app/immutable/entry/Three.js')</script>`;
 		expect(namedChunks(html, HOME)).toEqual([
 			'/_app/immutable/entry/start.Two.js',
 			'/_app/immutable/chunks/One.js'
