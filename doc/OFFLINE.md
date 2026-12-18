@@ -191,9 +191,11 @@ failed and the worker answered with a screen kept by the build before
 
 A copy kept under an older build that runs is the old client against the new
 server once the network is back: its next navigation reads the new build's
-data. The deploy check (doc/SERVING.md) notices at its five-minute poll or
-when the app comes back to the front, and a page that cannot load its own
-scripts reloads once, from the network (`src/app.html`).
+data. The deploy check (doc/SERVING.md) asks once when such a page mounts
+online, so the first tap after the network is back loads the next screen
+whole from the new build; started offline, it asks at its five-minute poll or
+when the app comes back to the front. A page that cannot load its own scripts
+reloads once, from the network (`src/app.html`).
 
 ## Hiding takes it off the device
 

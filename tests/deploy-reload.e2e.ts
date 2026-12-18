@@ -12,7 +12,11 @@ const marker = (page: import('@playwright/test').Page) =>
 	page.evaluate(() => (window as unknown as { marker?: number }).marker);
 
 test('after a deploy, the next tap loads the new build whole', async ({ page }) => {
+	// The check at mount answers first, from this build, so the deploy below is
+	// learnt from the app coming back to the front.
+	const mounted = page.waitForResponse('**/_app/version.json');
 	await page.goto('/');
+	await mounted;
 	await page.evaluate(() => ((window as unknown as { marker: number }).marker = 1));
 	await page.route('**/_app/version.json', (r) =>
 		r.fulfill({ contentType: 'application/json', body: JSON.stringify({ version: 'a-new-build' }) })
@@ -32,6 +36,82 @@ test('without a deploy, a tap stays a client-side navigation', async ({ page }) 
 	await page.locator('a.search-hint').click();
 	await page.waitForURL(/\/search/);
 	expect(await marker(page)).toBe(1);
+});
+
+/**
+ * The check at mount: a screen kept by an older build that starts offline and
+ * runs on once the network is back knows of the deploy before its first tap.
+ * The answers are routed before the page loads, so only the mount can have
+ * asked; nothing here brings the app back to the front.
+ */
+test.describe('the build is asked for once at mount', () => {
+	const answer = (page: import('@playwright/test').Page, version: () => string) =>
+		page.route('**/_app/version.json', (r) =>
+			r.fulfill({ contentType: 'application/json', body: JSON.stringify({ version: version() }) })
+		);
+
+	test('a deploy before the page loaded: the first tap loads the new build whole', async ({
+		page
+	}) => {
+		await answer(page, () => 'a-new-build');
+		const asked = page.waitForResponse('**/_app/version.json');
+		await page.goto('/');
+		await asked;
+		await page.evaluate(() => ((window as unknown as { marker: number }).marker = 1));
+		await page.locator('a.search-hint').click();
+		await page.waitForURL(/\/search/);
+		await expect.poll(() => marker(page)).toBeUndefined();
+	});
+
+	test('the build’s own version at mount: the tap stays client-side', async ({ page }) => {
+		const own = String(
+			((await (await page.request.get('/_app/version.json')).json()) as { version: string }).version
+		);
+		await answer(page, () => own);
+		const asked = page.waitForResponse('**/_app/version.json');
+		await page.goto('/');
+		await asked;
+		await page.evaluate(() => ((window as unknown as { marker: number }).marker = 1));
+		await page.locator('a.search-hint').click();
+		await page.waitForURL(/\/search/);
+		expect(await marker(page)).toBe(1);
+	});
+
+	test('offline at mount nothing is asked, and a failed check says nothing', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('console', (m) => {
+			if (m.type() === 'error') errors.push(m.text());
+		});
+		page.on('pageerror', (e) => errors.push(e.message));
+		let asked = 0;
+		await page.route('**/_app/version.json', (r) => {
+			asked++;
+			return r.abort('internetdisconnected');
+		});
+		// The browser says it is offline while the page itself still loads.
+		await page.addInitScript(() =>
+			Object.defineProperty(Navigator.prototype, 'onLine', { get: () => false })
+		);
+		await page.goto('/');
+		await expect(page.locator('a.search-hint')).toBeVisible();
+		// The app at the front again, with the browser still offline: nothing either.
+		await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+		expect(asked).toBe(0);
+		// Online, a check that cannot reach the server fails without a word, and
+		// the next tap stays client-side.
+		await page.evaluate(() => {
+			Object.defineProperty(Navigator.prototype, 'onLine', { get: () => true });
+			(window as unknown as { marker: number }).marker = 1;
+		});
+		const failed = page.waitForEvent('requestfailed', (r) => r.url().includes('version.json'));
+		await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+		await failed;
+		await page.locator('a.search-hint').click();
+		await page.waitForURL(/\/search/);
+		expect(await marker(page)).toBe(1);
+		expect(asked).toBe(1);
+		expect(errors.filter((e) => !/Failed to load resource/.test(e))).toEqual([]);
+	});
 });
 
 /**

@@ -221,7 +221,10 @@ device.
 
 So the app asks for the build's version (`/_app/version.json`, which the
 service worker leaves alone) every five minutes (`version.pollInterval` in
-`vite.config.ts`) and whenever it comes back to the front. The first tap or
+`vite.config.ts`), whenever it comes back to the front, and once each time a
+page loads whole, in every edition, while the device is online: one small
+request per load, so a screen kept by an older build that started offline is
+caught at its first tap once the network is back. The first tap or
 `goto()` after a deploy then loads the next screen whole, from the new build
 (`src/routes/+layout.svelte`). Back and forward stay client-side, so history
 doesn't jump. `tests/deploy-reload.e2e.ts` fakes a deploy and checks both.

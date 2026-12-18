@@ -317,8 +317,14 @@
 	// loaded: the server's new screens never draw, and its new data has nowhere
 	// to go. So the build's version is asked every five minutes (vite.config.ts)
 	// and whenever the app comes back to the front, and the first navigation
-	// after a deploy loads the next screen whole, from the new build.
+	// after a deploy loads the next screen whole, from the new build. It is also
+	// asked once at mount: a screen kept by an older build that starts offline
+	// and runs on once the network is back is the old client against the new
+	// server, and the first tap after such a start must load the page whole. A
+	// check that fails says nothing (SvelteKit's `check` answers false), and
+	// offline nothing is asked.
 	onMount(() => {
+		if (navigator.onLine) void updated.check();
 		const back = () => {
 			if (document.visibilityState === 'visible' && navigator.onLine) void updated.check();
 		};
