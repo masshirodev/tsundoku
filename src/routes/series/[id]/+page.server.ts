@@ -1,6 +1,7 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import { wantPictures } from '$lib/server/anime/pictures';
 import { undoOf } from './edit/posted-kind';
+import { seasonOfferPage, showSeasonLines } from './show-seasons.server';
 import {
 	automaticCover,
 	coversChanged,
@@ -79,7 +80,18 @@ import {
 	EditionError,
 	unfoldEditions,
 	mergeState,
-	ungroupSeasons
+	appendSeasons,
+	appendsOf,
+	undoAppend,
+	putSeasonBack,
+	showSeasons,
+	takeOutSeason,
+	ungroupSeasons,
+	renumberSeasons,
+	mergeSeasons,
+	seasonOfferFor,
+	declineSeasonOffer,
+	undoSeasonDecline
 } from '$lib/server/books';
 import { bookEditions, setBookLanguage } from '$lib/server/editions';
 import {
@@ -296,6 +308,9 @@ export const load: PageServerLoad = async ({ params, cookies, url, parent }) => 
 		// <WORK>"): the one Work this title continues, for a series in none. It
 		// only offers.
 		workOffer: workOfferFor(series.id, reveal),
+		// MIGHT BE SEASON N OF <SHOW> (doc/WORKS.md, "A season added later"): the
+		// show this anime might be the next season of. It only offers.
+		seasonOffer: seasonOfferPage(series.id, reveal),
 		editing: url.searchParams.get('edit') === 'tags',
 		// A book of a series of books opened on its own: its pages. A doujin with
 		// an extra beside it takes one too, which is how the extra is reached.
@@ -317,6 +332,12 @@ export const load: PageServerLoad = async ({ params, cookies, url, parent }) => 
 		// A merged show: UNGROUP is its undo, and only a show that
 		// has a journal offers it. An ordinary anime with seasons has none.
 		merged: mergeState(series.id),
+		// ADD TO A SHOW's bands: each append the show still holds, so a band's
+		// UNDO is offered only while its seasons are there to take out.
+		appends: appendsOf(series.id),
+		// SEASONS · EDIT's rows: a merged show's seasons in order, empty for any other series.
+		// A merged show's seasons: SEASONS · EDIT, the list's heads, SOURCE's lines.
+		showSeasons: showSeasonLines(series.id),
 		// OCR's progress with the pack that reads its pages (doc/LANGUAGES.md, "OCR"),
 		// and the words looked up. Never for novels, which are text, nor anime,
 		// which has no pages (doc/ANIME.md).
@@ -1067,6 +1088,29 @@ export const actions: Actions = {
 		return { workOfferDismissed: dismissWorkOffer(key) };
 	},
 
+	/**
+	 * NOT THIS on MIGHT BE SEASON N: this series is never offered that show
+	 * again. Only the offer this screen reads now can be declined, so a stale
+	 * key from another page stores nothing.
+	 */
+	dismissSeasonOffer: async ({ request, params, cookies }) => {
+		const s = target(params, cookies);
+		const key = String((await request.formData()).get('seasonKey') ?? '');
+		const now = seasonOfferFor(s.id, isRevealed(cookies));
+		if (!now || now.key !== key) return fail(400, { message: 'NO SUCH OFFER' });
+		declineSeasonOffer(s.id, key);
+		return { seasonOfferDismissed: key };
+	},
+
+	/** UNDO on its NOT THIS · WON'T ASK AGAIN: the offer can come back. */
+	undoSeasonOffer: async ({ request, params, cookies }) => {
+		const s = target(params, cookies);
+		const key = String((await request.formData()).get('seasonKey') ?? '');
+		if (!/^show:.{1,480}$/.test(key)) return fail(400, { message: 'NO SUCH OFFER' });
+		undoSeasonDecline(s.id, key);
+		return { ok: true };
+	},
+
 	/** UNDO on NOT THIS · WON'T ASK AGAIN: the offer comes back. */
 	undoWorkOffer: async ({ request, params, cookies }) => {
 		const s = target(params, cookies);
@@ -1208,6 +1252,146 @@ export const actions: Actions = {
 	},
 
 	/**
+	 * ADD TO A SHOW (doc/WORKS.md, "Adding a season to a show"): the posted
+	 * series join this merged show as its last seasons, in the order posted.
+	 * The GROUP sheet posts here by the show's own path from the library,
+	 * `/search` and the series screen, and lands on the show with the band
+	 * whose UNDO takes out only what came in.
+	 */
+	addToShow: async ({ request, params, cookies }) => {
+		const s = target(params, cookies);
+		const form = await request.formData();
+		const seriesIds = form.getAll('series').map(Number).filter(Number.isInteger);
+		// A newcomer the viewer cannot see is no series, as on its own screen.
+		for (const id of seriesIds)
+			if (heldByMerge(id) || !seriesPage(id, isRevealed(cookies)))
+				return fail(400, { groupMessage: 'A SEASON NO LONGER EXISTS' });
+		let made;
+		try {
+			made = appendSeasons({ showId: s.id, seriesIds });
+		} catch (e) {
+			if (e instanceof GroupingError) return fail(400, { groupMessage: e.message.toUpperCase() });
+			throw e;
+		}
+		const query = new URLSearchParams({
+			created: String(made.added.length),
+			append: String(made.at)
+		});
+		redirect(303, `/series/${s.id}?${query}`);
+	},
+
+	/**
+	 * SEASONS · EDIT's ✕: one season out of a merged show of three or more,
+	 * a series of its own again. Landing on the show (a new id when the
+	 * season was the show's own row), with a band whose UNDO puts it back
+	 * under the number it had. Two seasons are UNGROUP's: a show of one
+	 * cannot exist, and the sheet offers no ✕ there.
+	 */
+	takeOutSeason: async ({ request, params, cookies }) => {
+		const s = target(params, cookies);
+		const season = Number((await request.formData()).get('season'));
+		const seasons = showSeasons(s.id);
+		if (seasons.length < 3)
+			return fail(400, { message: 'TWO SEASONS ARE ONE SHOW OR NONE: UNGROUP SPLITS THEM' });
+		const out = seasons.find((x) => x.number === season);
+		if (!out) return fail(400, { message: 'NO SUCH SEASON' });
+		try {
+			takeOutSeason(s.id, season);
+		} catch (e) {
+			if (e instanceof GroupingError) return fail(400, { message: e.message.toUpperCase() });
+			throw e;
+		}
+		void refreshCovers({ ids: [out.seriesId], remote: false });
+		const show = out.seriesId === s.id ? seasons.find((x) => x.seriesId !== s.id)!.seriesId : s.id;
+		const query = new URLSearchParams({ out: String(out.seriesId), from: String(season) });
+		redirect(303, `/series/${show}?${query}`);
+	},
+
+	/**
+	 * SEASONS · EDIT's ↑ ↓: one season swapped with its neighbour, so both are
+	 * renumbered (doc/WORKS.md, "SEASONS · EDIT"). The band names the move, and
+	 * its UNDO is the same swap again. The show keeps its id: the numbers move,
+	 * the rows do not.
+	 */
+	renumberSeasons: async ({ request, params, cookies }) => {
+		const s = target(params, cookies);
+		const form = await request.formData();
+		const season = Number(form.get('season'));
+		const to = form.get('dir') === 'up' ? season - 1 : season + 1;
+		const n = showSeasons(s.id).length;
+		if (!Number.isInteger(season) || season < 1 || season > n || to < 1 || to > n)
+			return fail(400, { message: 'NO SUCH SEASON' });
+		const order = Array.from({ length: n }, (_, i) => i + 1);
+		[order[season - 1], order[to - 1]] = [order[to - 1], order[season - 1]];
+		try {
+			renumberSeasons(s.id, order);
+		} catch (e) {
+			if (e instanceof GroupingError) return fail(400, { message: e.message.toUpperCase() });
+			throw e;
+		}
+		// The band's UNDO is the same swap; it lands with no band, or UNDO would offer UNDO.
+		if (form.get('undo') === '1') redirect(303, `/series/${s.id}`);
+		redirect(303, `/series/${s.id}?${new URLSearchParams({ renumbered: `${season}-${to}` })}`);
+	},
+
+	/**
+	 * SEASONS · EDIT's UNGROUP's UNDO: the series it split, merged again in the
+	 * order they were numbered and under the name the show had. A series since
+	 * changed so that it cannot be a season (grouped elsewhere, gone, hidden
+	 * apart) refuses the whole, as GROUP AS ONE SHOW would.
+	 */
+	regroupSeasons: async ({ request, params, cookies }) => {
+		const s = target(params, cookies);
+		const form = await request.formData();
+		const ids = String(form.get('ids') ?? '')
+			.split(',')
+			.map(Number);
+		if (ids[0] !== s.id || ids.length < 2 || ids.some((id) => !Number.isInteger(id) || id <= 0))
+			return fail(400, { message: 'NOTHING TO GROUP AGAIN' });
+		const reveal = isRevealed(cookies);
+		if (ids.some((id) => heldByMerge(id) || !seriesPage(id, reveal)))
+			return fail(400, { message: 'A SEASON NO LONGER EXISTS ON ITS OWN' });
+		try {
+			mergeSeasons({ seriesIds: ids, name: String(form.get('name') ?? '') });
+		} catch (e) {
+			if (e instanceof GroupingError) return fail(400, { message: e.message.toUpperCase() });
+			throw e;
+		}
+		void refreshCovers({ ids: [s.id], remote: false });
+		redirect(303, `/series/${s.id}`);
+	},
+
+	/** The take-out's UNDO: the season goes back in under the number it had. */
+	putSeasonBack: async ({ request, params, cookies }) => {
+		const s = target(params, cookies);
+		const form = await request.formData();
+		const id = Number(form.get('series'));
+		if (heldByMerge(id) || !seriesPage(id, isRevealed(cookies)))
+			return fail(400, { message: 'THAT SEASON NO LONGER EXISTS' });
+		try {
+			putSeasonBack(s.id, id, Number(form.get('season')));
+		} catch (e) {
+			if (e instanceof GroupingError) return fail(400, { message: e.message.toUpperCase() });
+			throw e;
+		}
+		redirect(303, `/series/${s.id}`);
+	},
+
+	/** ADD TO A SHOW's UNDO: the seasons that append brought go back out, and nothing else. */
+	undoAppend: async ({ request, params, cookies }) => {
+		const s = target(params, cookies);
+		const at = Number((await request.formData()).get('at'));
+		try {
+			const out = undoAppend(s.id, at);
+			void refreshCovers({ ids: out, remote: false });
+		} catch (e) {
+			if (e instanceof GroupingError) return fail(400, { message: e.message.toUpperCase() });
+			throw e;
+		}
+		redirect(303, `/series/${s.id}`);
+	},
+
+	/**
 	 * UNGROUP: every book back out as a single, every volume of a novel back
 	 * into a series of its own (doc/BOOKS.md), or a merged show's seasons back
 	 * into the series they were, each under its own id (doc/WORKS.md, "Per-season
@@ -1225,8 +1409,16 @@ export const actions: Actions = {
 		const fromShow = form.get('show') === '1';
 		try {
 			if (mergeState(s.id)) {
+				const name = s.title;
 				const made = ungroupSeasons(s.id);
 				void refreshCovers({ ids: made, remote: false });
+				// SEASONS · EDIT's UNGROUP lands on what was S1, whose band's UNDO
+				// groups them again; FILE's lands on the library, as it always has.
+				if (form.get('edit') === '1')
+					redirect(
+						303,
+						`/series/${made[0]}?${new URLSearchParams({ ungrouped: made.join(','), name })}`
+					);
 			} else if (fromShow) {
 				redirect(303, `/series/${s.id}`);
 			} else if (isVolumeSeries(s)) {

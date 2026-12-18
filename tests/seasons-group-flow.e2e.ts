@@ -43,6 +43,15 @@ const SEASONS = ['Lantern Keeper', 'Lantern Keeper Season 2', 'Lantern Keeper Se
 const LONG = ['Long Runner', 'Long Runner Season 2'];
 /** One series that already holds two seasons of its own: never a season set. */
 const ORDINARY = 'Two Seasons, One Series';
+/**
+ * Two anime of one season with the same title, from the same source, and a
+ * newcomer that could be the second season of either: MIGHT BE SEASON 2 has
+ * two shows to offer, one after the other.
+ */
+const TWIN = 'Ember Gate';
+const TWIN_NEW = 'Ember Gate Season 2';
+/** An anime of one season and its newcomer: ADD AS SEASON 2 makes the show. */
+const SOLO = ['Quill Harbor', 'Quill Harbor Season 2'];
 
 test.use({ baseURL: base });
 
@@ -139,6 +148,11 @@ function seedAnime() {
 	season(SEASONS[0], 'aniyomi:7:/lantern', 'Anime/Lantern', 1);
 	season(SEASONS[1], 'aniyomi:7:/lantern-s2', 'Anime/Lantern S2', 2);
 	season(SEASONS[2], 'aniyomi:7:/lantern-s3', 'Anime/Lantern S3', 3);
+	season(TWIN, 'aniyomi:7:/ember-a', 'Anime/Ember A', 1);
+	season(TWIN, 'aniyomi:7:/ember-b', 'Anime/Ember B', 1);
+	season(TWIN_NEW, 'aniyomi:7:/ember-s2', 'Anime/Ember S2', 2);
+	season(SOLO[0], 'aniyomi:7:/quill', 'Anime/Quill', 1);
+	season(SOLO[1], 'aniyomi:7:/quill-s2', 'Anime/Quill S2', 2);
 	// The longest line a row draws at 360 px: 120 episodes, 120 watched, 120 HERE.
 	LONG.forEach((title, i) => {
 		const id = show(title, `aniyomi:7:/long-${i + 1}`, `Anime/Long ${i + 1}`);
@@ -305,11 +319,12 @@ test('UNDO puts the three seasons back under their own tiles', async ({ page }) 
 	expect((after.prepare(`SELECT COUNT(*) AS n FROM season_merges`).get() as { n: number }).n).toBe(
 		0
 	);
-	// The three seasons, the ordinary show, and the long pair the 360 px case uses.
+	// The three seasons, the ordinary show, the long pair the 360 px case uses,
+	// and MIGHT BE SEASON 2's two worlds (the twins and their newcomer, the solo pair).
 	expect(
 		(after.prepare(`SELECT COUNT(*) AS n FROM series WHERE kind = 'anime'`).get() as { n: number })
 			.n
-	).toBe(6);
+	).toBe(3 + 1 + LONG.length + 3 + SOLO.length);
 	const first = (
 		after.prepare(`SELECT id FROM series WHERE title = ?`).get(SEASONS[0]) as { id: number }
 	).id;
@@ -1196,4 +1211,477 @@ test('a sheet on a selection no show line could describe does not wait for one',
 	const waited = Date.now() - at;
 	expect(waited, 'a sheet with no show rows opens at once').toBeLessThan(2500);
 	await sheet.getByRole('button', { name: 'CANCEL' }).click();
+});
+
+/**
+ * ADD TO A SHOW (doc/WORKS.md, "Adding a season to a show"): with a merged
+ * show in the library, ONE SHOW's INTO offers it, the pick folds to it with
+ * CHANGE, the show's seasons keep their numbers above the newcomers, and the
+ * foot names the show. The append lands on the show with a band whose UNDO
+ * takes out only what came in. It leaves the world as it found it: its merge
+ * is undone, and the fourth season it adds by SQL is deleted. The show an
+ * earlier case leaves merged stays, and is offered beside this one.
+ */
+test('ADD TO A SHOW appends the next seasons last, and its UNDO takes out only those', async ({
+	page
+}) => {
+	const merging = await openGroup(page, SEASONS.slice(0, 2));
+	await merging.getByRole('button', { name: /MERGE · 2 SEASONS INTO ONE SERIES/ }).click();
+	await page.waitForURL(/\/series\/\d+\?created=2&merge=1/);
+	const showId = Number(new URL(page.url()).pathname.split('/').pop());
+
+	const fourth = 'Lantern Keeper Season 4';
+	const write = new Database(dbPath);
+	const root = (
+		write.prepare(`SELECT root_id AS id FROM series WHERE id = ?`).get(showId) as {
+			id: number;
+		}
+	).id;
+	const now = Date.UTC(2026, 10, 10);
+	const fourthId = Number(
+		write
+			.prepare(
+				`INSERT INTO series (root_id, title, kind, status, source, path, origin_key, source_url,
+					added_at, indexed_at, in_library, hue)
+				VALUES (?, ?, 'anime', 'ongoing', 'Kakkoi', '', 'aniyomi:7:/lantern-s4',
+					'https://example.test/lantern-s4', ?, ?, 1, 200)`
+			)
+			.run(root, fourth, now, now).lastInsertRowid
+	);
+	write
+		.prepare(
+			`INSERT INTO entries (series_id, position, label, title, added_at, page_count, file,
+				available, duration_s, season, episode_number, source_url, origin_source)
+			VALUES (?, 1, 'Ep. 1', ?, ?, 0, '', 0, 1440, 4, 1, 'https://example.test/lantern-s4/1', '')`
+		)
+		.run(fourthId, `${fourth} 1`, now);
+	write.close();
+
+	try {
+		const sheet = await openGroup(page, [SEASONS[2], fourth]);
+		await expect(sheet.getByRole('radio', { name: /ONE SHOW/ })).toHaveAttribute(
+			'aria-checked',
+			'true'
+		);
+		// N counts the merged shows this selection could join. An earlier case
+		// leaves its own show merged, so in this file's run there is more than
+		// the one made here; this show, the closest title, comes first.
+		const read = new Database(dbPath, { readonly: true });
+		const thirdId = (
+			read.prepare(`SELECT id FROM series WHERE title = ?`).get(SEASONS[2]) as { id: number }
+		).id;
+		read.close();
+		const joinable = (await (
+			await page.request.post(`/series/${thirdId}/shows`, { data: { ids: [fourthId] } })
+		).json()) as { id: number }[];
+		expect(joinable[0].id).toBe(showId);
+		const add = sheet.getByRole('radio', {
+			name: new RegExp(`ADD TO A SHOW · ${joinable.length}`)
+		});
+		await expect(add).toBeEnabled();
+		await add.click();
+		// The pick folds to the picked show, with CHANGE to open the list again.
+		const picked = sheet.locator('.ex.picked');
+		await expect(picked.locator('.ex-title')).toHaveText('Lantern Keeper');
+		await expect(picked).toContainText('2 SEASONS');
+		await picked.getByRole('button', { name: 'CHANGE' }).click();
+		await expect(sheet.getByRole('radio', { name: /Lantern Keeper/ })).toHaveCount(1);
+		await sheet.locator('.ex', { hasText: 'Lantern Keeper' }).click();
+		await expect(sheet.locator('.ex.picked')).toBeVisible();
+
+		// The show's seasons keep their numbers, with no ↑ ↓; the newcomers go last.
+		await expect(sheet.locator('.sl.order-label')).toContainText('SEASONS · 4');
+		await expect(sheet.locator('.sl.order-label')).toContainText('THE NEW ONES GO LAST');
+		const rows = sheet.locator('.rows.grows .row');
+		await expect(rows).toHaveCount(4);
+		await expect(rows.locator('.num')).toHaveText(['S1', 'S2', 'S3', 'S4']);
+		await expect(rows.nth(0).locator('.b')).toHaveText('IN THE SHOW');
+		await expect(rows.nth(0).getByRole('button', { name: /^Move / })).toHaveCount(0);
+		await expect(rows.nth(2).locator('.a')).toHaveText(SEASONS[2]);
+		await expect(rows.nth(3).locator('.a')).toHaveText(fourth);
+		await expect(sheet.locator('.keeps')).toContainText('SEASONS 3 – 4');
+		await expect(sheet.locator('.keeps')).toContainText('ITS RATING AND FAV STAY');
+		// The foot names the show in full.
+		const go = sheet.getByRole('button', { name: /ADD · 2 SEASONS TO LANTERN KEEPER/ });
+		await go.click();
+
+		await page.waitForURL(new RegExp(`/series/${showId}\\?created=2&append=\\d+`));
+		const band = page.locator('.band', { hasText: 'ADDED · 2 SEASONS · S3, S4' });
+		await expect(band).toBeVisible();
+		const merged = new Database(dbPath, { readonly: true });
+		expect(
+			merged
+				.prepare(
+					`SELECT season, source_title FROM series_season_facts WHERE series_id = ? ORDER BY season`
+				)
+				.all(showId)
+		).toEqual([
+			{ season: 1, source_title: SEASONS[0] },
+			{ season: 2, source_title: SEASONS[1] },
+			{ season: 3, source_title: SEASONS[2] },
+			{ season: 4, source_title: fourth }
+		]);
+		merged.close();
+
+		await band.getByRole('button', { name: 'UNDO' }).click();
+		await page.waitForURL(new RegExp(`/series/${showId}$`));
+		await expect(page.locator('.band', { hasText: 'ADDED ·' })).toHaveCount(0);
+		const undone = new Database(dbPath, { readonly: true });
+		// The show is the merge's two seasons again; the two came back as series.
+		expect(
+			undone
+				.prepare(`SELECT season FROM series_season_facts WHERE series_id = ? ORDER BY season`)
+				.all(showId)
+		).toEqual([{ season: 1 }, { season: 2 }]);
+		expect(
+			undone
+				.prepare(
+					`SELECT title FROM series WHERE title IN (?, ?) AND reserve_at IS NULL ORDER BY title`
+				)
+				.all(SEASONS[2], fourth)
+		).toEqual([{ title: SEASONS[2] }, { title: fourth }]);
+		undone.close();
+		// The band's URL after the undo draws no band, and a second UNDO is refused.
+		const again = await page.request.post(`/series/${showId}?/undoAppend`, {
+			form: { at: '1' },
+			headers: { accept: 'text/html', origin: base },
+			maxRedirects: 0
+		});
+		expect(again.status()).toBe(400);
+	} finally {
+		await page.request.post(`/series/${showId}?/ungroup`, {
+			form: { show: '1' },
+			headers: { accept: 'text/html', origin: base },
+			maxRedirects: 0
+		});
+		const clean = new Database(dbPath);
+		clean.prepare(`DELETE FROM series WHERE id = ?`).run(fourthId);
+		clean.close();
+	}
+	const after = new Database(dbPath, { readonly: true });
+	expect(
+		after.prepare(`SELECT 1 FROM season_merges WHERE series_id = ?`).get(showId)
+	).toBeUndefined();
+	after.close();
+});
+
+/**
+ * SEASONS · EDIT's ✕ and UNGROUP (doc/WORKS.md, "SEASONS · EDIT"): a season
+ * taken out is a series of its own again, the band's UNDO puts it back under
+ * the number it had, and the sheet's UNGROUP ends the show, landing on what
+ * was S1. It ends where it began: the three seasons as three series.
+ */
+test('SEASONS · EDIT takes one season out, UNDO puts it back as S2, and UNGROUP splits all', async ({
+	page
+}) => {
+	// An ordinary anime with seasons of its own is no merged show: no SEASONS · EDIT.
+	const db0 = new Database(dbPath, { readonly: true });
+	const ordinary = (
+		db0.prepare(`SELECT id FROM series WHERE title = ?`).get(ORDINARY) as { id: number }
+	).id;
+	db0.close();
+	await page.goto(`/series/${ordinary}`);
+	await expect(page.getByRole('button', { name: 'SEASONS · EDIT' })).toHaveCount(0);
+
+	const merging = await openGroup(page, SEASONS);
+	await merging.getByRole('button', { name: /MERGE · 3 SEASONS INTO ONE SERIES/ }).click();
+	await page.waitForURL(/\/series\/\d+\?created=3&merge=1/);
+	const showId = Number(new URL(page.url()).pathname.split('/').pop());
+	const seasonsOfShow = () => {
+		const db = new Database(dbPath, { readonly: true });
+		const rows = db
+			.prepare(
+				`SELECT source_title AS t FROM series_season_facts WHERE series_id = ? ORDER BY season`
+			)
+			.all(showId) as { t: string }[];
+		db.close();
+		return rows.map((r) => r.t);
+	};
+	try {
+		await page.goto(`/series/${showId}`);
+		await page.getByRole('button', { name: 'SEASONS · EDIT' }).click();
+		const sheet = page.getByRole('dialog', { name: 'Edit seasons' });
+		await expect(sheet).toBeVisible();
+		const rows = sheet.locator('.rows .row');
+		await expect(rows.locator('.num')).toHaveText(['S1', 'S2', 'S3']);
+		await expect(rows.locator('.a')).toHaveText(SEASONS);
+		await expect(rows.nth(0).locator('.b')).toHaveText('2 EP. · 1 WATCHED');
+		await sheet.getByRole('button', { name: `Take ${SEASONS[1]} out` }).click();
+
+		await page.waitForURL(new RegExp(`/series/${showId}\\?out=\\d+&from=2`));
+		const band = page.locator('.band', { hasText: 'S2 TAKEN OUT' });
+		await expect(band).toBeVisible();
+		expect(seasonsOfShow()).toEqual([SEASONS[0], SEASONS[2]]);
+		// A series of its own again, in the library.
+		const db = new Database(dbPath, { readonly: true });
+		expect(
+			db.prepare(`SELECT in_library, reserve_at FROM series WHERE title = ?`).get(SEASONS[1])
+		).toEqual({ in_library: 1, reserve_at: null });
+		db.close();
+
+		await band.getByRole('button', { name: 'UNDO' }).click();
+		await page.waitForURL(new RegExp(`/series/${showId}$`));
+		expect(seasonsOfShow()).toEqual(SEASONS);
+		await expect(page.locator('.band', { hasText: 'TAKEN OUT' })).toHaveCount(0);
+
+		// Two seasons are one show or none: the sheet offers ✕ from three only.
+		await page.getByRole('button', { name: 'SEASONS · EDIT' }).click();
+		await expect(sheet.getByRole('button', { name: /^Take .* out$/ })).toHaveCount(3);
+		await sheet.getByRole('button', { name: /UNGROUP · 3 SERIES/ }).click();
+		// The sheet's UNGROUP lands on what was S1, with its band (FILE's lands on the library).
+		await page.waitForURL(new RegExp(`/series/${showId}\\?ungrouped=`));
+		await expect(page.locator('.band', { hasText: 'UNGROUPED · 3 SERIES' })).toBeVisible();
+		await page.goto('/?sort=added');
+		for (const title of SEASONS) await expect(tileByTitle(page, title)).toHaveCount(1);
+	} finally {
+		await page.request.post(`/series/${showId}?/ungroup`, {
+			form: { show: '1' },
+			headers: { accept: 'text/html', origin: base },
+			maxRedirects: 0
+		});
+	}
+	const after = new Database(dbPath, { readonly: true });
+	expect(
+		after.prepare(`SELECT 1 FROM season_merges WHERE series_id = ?`).get(showId)
+	).toBeUndefined();
+	after.close();
+});
+
+/**
+ * MIGHT BE SEASON N OF <SHOW> (doc/WORKS.md, "A season added later"): a
+ * newcomer from a merged show's source, titled as its next season, is offered
+ * under ADDED TO THE LIBRARY. ADD AS SEASON N is ADD TO A SHOW with the
+ * newcomer ticked and last; NOT THIS never asks again, and its UNDO does.
+ */
+test.describe('MIGHT BE SEASON N OF <SHOW>', () => {
+	let showId = 0;
+	let newcomerId = 0;
+
+	test.beforeEach(async ({ page }) => {
+		const merging = await openGroup(page, SEASONS.slice(0, 2));
+		await merging.getByRole('button', { name: /MERGE · 2 SEASONS INTO ONE SERIES/ }).click();
+		await page.waitForURL(/\/series\/\d+\?created=2&merge=1/);
+		showId = Number(new URL(page.url()).pathname.split('/').pop());
+		const db = new Database(dbPath, { readonly: true });
+		newcomerId = (
+			db.prepare(`SELECT id FROM series WHERE title = ?`).get(SEASONS[2]) as { id: number }
+		).id;
+		db.close();
+	});
+
+	test.afterEach(async ({ page }) => {
+		await page.request.post(`/series/${showId}?/ungroup`, {
+			form: { show: '1' },
+			headers: { accept: 'text/html', origin: base },
+			maxRedirects: 0
+		});
+		const db = new Database(dbPath);
+		db.prepare(`DELETE FROM tmdb_offers_declined WHERE offer LIKE 'show:%'`).run();
+		db.close();
+	});
+
+	/** The panel is drawn twice, one of them hidden by the layout: the shown one. */
+	const offerBand = (page: Page) => page.locator('section.season-offer:visible');
+
+	test('the offer sits under ADDED TO THE LIBRARY, and ADD AS SEASON 3 adds it last', async ({
+		page
+	}) => {
+		// `added` is ADD's own mark (a source's `<id>~<path>`): the band shows.
+		await page.goto(`/series/${newcomerId}?added=7~e2e-lantern-s3`);
+		const added = page.locator('.band', { hasText: 'ADDED TO THE LIBRARY' });
+		await expect(added).toBeVisible();
+		const offer = offerBand(page);
+		await expect(offer).toContainText('MIGHT BE SEASON 3 OF LANTERN KEEPER');
+		await expect(offer.locator('.offer-why')).toHaveText(
+			'SAME SOURCE · THE SAME TITLE WITH “SEASON 3” · THAT SHOW HAS 2 SEASONS, 4 EPISODES'
+		);
+		const above = (await added.boundingBox())!;
+		const below = (await offer.boundingBox())!;
+		expect(below.y).toBeGreaterThan(above.y);
+
+		await offer.getByRole('button', { name: 'ADD AS SEASON 3' }).click();
+		const sheet = groupSheet(page);
+		await expect(sheet).toBeVisible();
+		await expect(sheet).toContainText('ADD AS A SEASON · FROM MIGHT BE SEASON 3');
+		await expect(sheet.locator('.ex.picked .ex-title')).toHaveText('Lantern Keeper');
+		await expect(sheet.locator('.sl.order-label')).toContainText('THE NEWCOMER GOES LAST');
+		const rows = sheet.locator('.rows.grows .row');
+		await expect(rows.locator('.num')).toHaveText(['S1', 'S2', 'S3']);
+		// The newcomer is the board's `.gr.new`, ticked, and last.
+		const fresh = sheet.locator('.row.gr.new');
+		await expect(fresh).toHaveCount(1);
+		await expect(rows.last()).toHaveClass(/\bnew\b/);
+		await expect(fresh.locator('.a')).toHaveText(SEASONS[2]);
+		await expect(fresh.getByRole('checkbox')).toHaveAttribute('aria-checked', 'true');
+		await expect(sheet.locator('.keeps')).toContainText('THE SEASON FOLLOW FOLLOWS');
+		await sheet.getByRole('button', { name: /ADD · SEASON 3 TO LANTERN KEEPER/ }).click();
+
+		await page.waitForURL(new RegExp(`/series/${showId}\\?created=1&append=\\d+`));
+		await expect(page.locator('.band', { hasText: 'ADDED · 1 SEASON · S3' })).toBeVisible();
+		const db = new Database(dbPath, { readonly: true });
+		// S3 is last, and FOLLOW asks the last season's source entry: the newcomer's.
+		expect(
+			db
+				.prepare(
+					`SELECT season, source_title, origin_key FROM series_season_facts
+					WHERE series_id = ? ORDER BY season DESC LIMIT 1`
+				)
+				.get(showId)
+		).toEqual({ season: 3, source_title: SEASONS[2], origin_key: 'aniyomi:7:/lantern-s3' });
+		db.close();
+	});
+
+	test('NOT THIS never asks again, and its UNDO asks once more', async ({ page }) => {
+		await page.goto(`/series/${newcomerId}`);
+		const offer = offerBand(page);
+		await expect(offer).toBeVisible();
+		await offer.getByRole('button', { name: 'NOT THIS' }).click();
+		const band = page.locator('.band:visible', { hasText: 'NOT THIS · WON’T ASK AGAIN' });
+		await expect(band).toBeVisible();
+		await expect(offer).toHaveCount(0);
+		const declined = () => {
+			const db = new Database(dbPath, { readonly: true });
+			const rows = db
+				.prepare(`SELECT offer FROM tmdb_offers_declined WHERE series_id = ?`)
+				.all(newcomerId);
+			db.close();
+			return rows;
+		};
+		expect(declined()).toEqual([{ offer: 'show:aniyomi:7:/lantern' }]);
+
+		// UNDO asks again, in place.
+		await band.getByRole('button', { name: 'UNDO' }).click();
+		await expect(offer).toBeVisible();
+		await expect(band).toHaveCount(0);
+		expect(declined()).toEqual([]);
+
+		// And NOT THIS is for good: a fresh visit draws no offer.
+		await offer.getByRole('button', { name: 'NOT THIS' }).click();
+		await expect(band).toBeVisible();
+		await page.goto(`/series/${newcomerId}`);
+		// The page is drawn on the server: what loaded is what it offers.
+		await expect(page.getByRole('button', { name: 'SEASONS · EDIT' })).toHaveCount(0);
+		await expect(offerBand(page)).toHaveCount(0);
+		expect(declined()).toEqual([{ offer: 'show:aniyomi:7:/lantern' }]);
+	});
+});
+
+test.describe('MIGHT BE SEASON 2 of an anime on its own', () => {
+	const idsOf = (title: string) => {
+		const db = new Database(dbPath, { readonly: true });
+		const ids = (
+			db.prepare(`SELECT id FROM series WHERE title = ? ORDER BY id`).all(title) as {
+				id: number;
+			}[]
+		).map((r) => r.id);
+		db.close();
+		return ids;
+	};
+	const declined = (id: number) => {
+		const db = new Database(dbPath, { readonly: true });
+		const rows = db
+			.prepare(`SELECT offer FROM tmdb_offers_declined WHERE series_id = ? ORDER BY offer`)
+			.all(id);
+		db.close();
+		return rows;
+	};
+	const offerBand = (page: Page) => page.locator('section.season-offer:visible');
+
+	test.afterEach(() => {
+		const db = new Database(dbPath);
+		db.prepare(`DELETE FROM tmdb_offers_declined WHERE offer LIKE 'show:%'`).run();
+		db.close();
+	});
+
+	test('NOT THIS with a second show to offer: its band and UNDO stay, beside the next offer', async ({
+		page
+	}) => {
+		const [newcomer] = idsOf(TWIN_NEW);
+		expect(idsOf(TWIN)).toHaveLength(2);
+		await page.goto(`/series/${newcomer}`);
+		const offer = offerBand(page);
+		await expect(offer).toContainText('MIGHT BE SEASON 2 OF EMBER GATE');
+		await offer.getByRole('button', { name: 'NOT THIS' }).click();
+		// The first show (made first) is declined, and the other is offered now.
+		await expect.poll(() => declined(newcomer)).toEqual([{ offer: 'show:aniyomi:7:/ember-a' }]);
+		const band = page.locator('.band:visible', { hasText: 'NOT THIS · WON’T ASK AGAIN' });
+		await expect(band).toBeVisible();
+		await expect(offer).toContainText('MIGHT BE SEASON 2 OF EMBER GATE');
+		// The band speaks of the answer just given, so it comes first.
+		expect((await band.boundingBox())!.y).toBeLessThan((await offer.boundingBox())!.y);
+
+		// Its UNDO is reachable, and takes back that NOT THIS alone.
+		await band.getByRole('button', { name: 'UNDO' }).click();
+		await expect(band).toHaveCount(0);
+		await expect.poll(() => declined(newcomer)).toEqual([]);
+		await expect(offer).toContainText('MIGHT BE SEASON 2 OF EMBER GATE');
+
+		// NOT THIS twice: both shows declined, no offer left, the band still there.
+		await offer.getByRole('button', { name: 'NOT THIS' }).click();
+		await expect(band).toBeVisible();
+		await expect.poll(() => declined(newcomer)).toHaveLength(1);
+		await offer.getByRole('button', { name: 'NOT THIS' }).click();
+		await expect
+			.poll(() => declined(newcomer))
+			.toEqual([{ offer: 'show:aniyomi:7:/ember-a' }, { offer: 'show:aniyomi:7:/ember-b' }]);
+		await expect(offer).toHaveCount(0);
+		await expect(band).toBeVisible();
+	});
+
+	test('ADD AS SEASON 2 opens ONE SHOW · NEW SERIES with both, and makes a show of two', async ({
+		page
+	}) => {
+		const [first] = idsOf(SOLO[0]);
+		const [newcomer] = idsOf(SOLO[1]);
+		await page.goto(`/series/${newcomer}`);
+		const offer = offerBand(page);
+		await expect(offer).toContainText('MIGHT BE SEASON 2 OF QUILL HARBOR');
+		await expect(offer.locator('.offer-why')).toHaveText(
+			'SAME SOURCE · THE SAME TITLE WITH “SEASON 2” · THAT SERIES HAS 1 SEASON, 2 EPISODES'
+		);
+		await offer.getByRole('button', { name: 'ADD AS SEASON 2' }).click();
+		const sheet = groupSheet(page);
+		await expect(sheet).toBeVisible();
+		await expect(sheet.getByRole('radio', { name: /ONE SHOW/ })).toHaveAttribute(
+			'aria-checked',
+			'true'
+		);
+		await expect(sheet.getByRole('radio', { name: 'NEW SERIES' })).toHaveAttribute(
+			'aria-checked',
+			'true'
+		);
+		const rows = sheet.locator('.rows.grows .row');
+		await expect(rows.locator('.num')).toHaveText(['S1', 'S2']);
+		await expect(rows.locator('.a')).toHaveText(SOLO);
+		await expect(rows.last()).toHaveClass(/\bnew\b/);
+
+		// The sheet posts the library's GROUP, from the series screen.
+		const posted = page.waitForRequest(
+			(r) =>
+				r.method() === 'POST' && new URL(r.url()).pathname === '/' && r.url().includes('/group')
+		);
+		await sheet.getByRole('button', { name: /MERGE · 2 SEASONS INTO ONE SERIES/ }).click();
+		await posted;
+		await page.waitForURL(new RegExp(`/series/${first}\\?created=2&merge=1`));
+		await expect(page.locator('.names .count').first()).toContainText('2 SEASONS');
+		const db = new Database(dbPath, { readonly: true });
+		expect(
+			db
+				.prepare(
+					`SELECT season, source_title AS title FROM series_season_facts WHERE series_id = ? ORDER BY season`
+				)
+				.all(first)
+		).toEqual([
+			{ season: 1, title: SOLO[0] },
+			{ season: 2, title: SOLO[1] }
+		]);
+		db.close();
+
+		await page.request.post(`/series/${first}?/ungroup`, {
+			form: { show: '1' },
+			headers: { accept: 'text/html', origin: base },
+			maxRedirects: 0
+		});
+		expect(idsOf(SOLO[1])).toEqual([newcomer]);
+	});
 });

@@ -100,10 +100,68 @@ Pure, and what every screen reads (`tests/anime.spec.ts`):
   also draws the seasons before it, NEXT SEASON and the extras as dim heads,
   from the relation cache ([`SERIES.md`](SERIES.md), "The seasons around
   it").
+- **Merged seasons** (a show grouped from several anime series,
+  [`WORKS.md`](WORKS.md), "Grouping seasons into one show"): the screen
+  below, "A merged show's screen". More seasons join an existing show from
+  the library's GROUP sheet, ADD TO A SHOW · N: they go last, and their UNDO
+  takes out only those ([`WORKS.md`](WORKS.md), "Adding a season to a show").
 
 `tests/browse-anime.e2e.ts`, on the browse server's seeded "Tsukiakari no
 Ryokōsha" (`tests/browse-setup.ts`), pins the shelf, CONTINUE, the count, the
 season fold and heads, each status, and the list's measurements.
+
+### A merged show's screen
+
+A show merged from several source entries is one series whose seasons each
+came from somewhere of their own, so its screen says which, where an
+ordinary anime has nothing to say. **Every change here is the merged show's
+alone**: the series screen asks `showSeasonLines`
+(`src/routes/series/[id]/show-seasons.server.ts`), which answers nothing for
+any series without a merge journal, and an anime of one season, or an
+ordinary anime whose source numbers its own seasons, draws exactly what it
+drew before.
+
+- **The count line** inks the show's size: `52 EPISODES · 3 SEASONS` in ink,
+  `· 34 WATCHED` as before (`seriesCountParts`, `src/lib/library/anime.ts`).
+  Nothing else in the header changes.
+- **The list** (`episodeRows(…, { show: true })`): a season watched through
+  folds into one row, `↑ SEASON 1 · EP. 1 – 28` / `28 WATCHED · SHOW`, its
+  season in ink. The season being watched opens with its own watched run
+  folded (`↑ EP. 1 – 4` / `WATCHED · SHOW`) when that run is two episodes or
+  more, and the seasons after it are open below. Each head is two lines, 56px
+  and 13px: the season's span over the source's own title for it, dim, at
+  12px; where the catalogue counts more episodes than the source lists, the
+  title is followed by `· 2 OF 12 OUT`. Its right side says
+  `6 WATCHED · 3 HERE`, or, for a season with no file here, `STREAMS ·
+NOTHING DOWNLOADED` once on the head (with `N WATCHED ·` before it when
+  some are watched), so the rows under it need not each say so. SHOW opens
+  every fold at once, as on any list.
+- **DOWNLOAD speaks per season** (`showDownloadLines`): the season being
+  watched as `S2 · 3 of 12 here`, and the seasons still to watch with nothing
+  here as `S3 STREAMS · NOTHING DOWNLOADED` (`S3, S4 STREAM · …` for more). A
+  season watched through needs nothing here and is not named. Only while the
+  downloader answers and the screen is online: offline, or with the engine
+  down, the row keeps its own second line, which says why its cells are dim.
+- **SOURCE is a line a season**, in LISTS' line idiom (a 64px `S1` tag,
+  inverted on the season being watched; the source's name over
+  `28 EP. LISTED`, or `2 OF 12 OUT`; `FOLLOWED` in ink on the last season,
+  the one FOLLOW follows, "FOLLOW and REFRESH" below). **MOVE → is on every
+  line** and moves that season alone: it opens `/series/<id>/move?season=N`,
+  which searches by that season's own title, names the season in its bar
+  (`<SHOW> · SEASON 3 · NOW FROM <SOURCE>`), and moves with
+  `applyMove(…, { season })` ([`MOVE.md`](MOVE.md), "A season with a source
+  of its own"). Its note says a season has no MOVE BACK, since none is kept.
+  A season the show does not have is the move page's 404. The series' own
+  trouble line and MOVE BACK stay under the lines.
+- **SEASONS · EDIT** in the list head opens the seasons in place: ↑ ↓ swap a
+  season with its neighbour, ✕ takes one out (from three seasons), UNGROUP
+  splits them all, each landing with a band and an UNDO
+  ([`WORKS.md`](WORKS.md), "SEASONS · EDIT").
+
+`tests/seasons-group-frame.e2e.ts` pins all of it on the four device projects,
+each at its own size, on a made-up show of three seasons it merges in a
+database of its own; its last case checks that an anime of one season keeps
+the screen it had.
 
 ## Finding and adding
 

@@ -119,3 +119,96 @@ export function defaultShowName(titles: string[]): { name: string; without: stri
 	const marked = best.mark ? best : stripped.find((s) => s.mark);
 	return { name: best.name, without: marked?.mark ? marked.mark.marker.toUpperCase() : null };
 }
+
+/** A title's words, lower-cased, with punctuation dropped: what "close" compares. */
+function words(title: string): string[] {
+	return title
+		.toLowerCase()
+		.normalize('NFKD')
+		.replace(/[\u0300-\u036f]/g, '')
+		.split(/[^\p{L}\p{N}]+/u)
+		.filter(Boolean);
+}
+
+/**
+ * How close a newcomer's title is to a show: the most words, from the start,
+ * that its name without a season marker shares with the show's name or with
+ * any of the show's seasons' titles without theirs. 0 shares nothing.
+ */
+export function titleCloseness(
+	newcomer: string,
+	show: { name: string; seasons: string[] }
+): number {
+	const mine = words(stripSeason(newcomer).name);
+	let best = 0;
+	for (const title of [show.name, ...show.seasons]) {
+		const theirs = words(stripSeason(title).name);
+		let n = 0;
+		while (n < mine.length && n < theirs.length && mine[n] === theirs[n]) n++;
+		best = Math.max(best, n);
+	}
+	return best;
+}
+
+/**
+ * ADD TO A SHOW's list (doc/WORKS.md): the closest title first, then the
+ * show watched most recently, then the one made first. `titles` are the
+ * selection's; a show's closeness is its best against any of them.
+ */
+export function rankShows<
+	T extends { id: number; name: string; seasons: string[]; watchedAt: number | null }
+>(titles: string[], shows: T[]): T[] {
+	const close = new Map(
+		shows.map((s) => [s.id, Math.max(0, ...titles.map((t) => titleCloseness(t, s)))])
+	);
+	return [...shows].sort(
+		(a, b) =>
+			(close.get(b.id) ?? 0) - (close.get(a.id) ?? 0) ||
+			(b.watchedAt ?? -1) - (a.watchedAt ?? -1) ||
+			a.id - b.id
+	);
+}
+
+/**
+ * MIGHT BE SEASON N OF <SHOW> (doc/WORKS.md, "A season added later"): the
+ * season a newcomer's title says it is of a show, or null. The title must be
+ * **the show's own name, or one of its seasons' titles, with a season marker
+ * after it and nothing else**: "Lanterns Season 3", "Lanterns 3rd Season",
+ * "Lanterns S3", "Lanterns Part 3" and "Lanterns III" are season 3 of
+ * "Lanterns"; "Lanterns of the North Season 3" is another show, and so is
+ * "Lanterns" alone. And the marker must name **the next season**, the one the
+ * show does not have yet: a "Season 2" beside a show of two is likely a second
+ * copy of the season it has, and a "Season 5" beside a show of two would skip
+ * two. A bare numeral from III up counts here, where `seasonMark` refuses it,
+ * because the name before it must already be the show's and the number the
+ * very next: a seventh entry of a series is offered only beside a show of that
+ * name with six seasons, never beside one with fewer.
+ */
+export function newcomerSeason(
+	title: string,
+	show: { name: string; seasons: string[] }
+): SeasonMark | null {
+	const t = title.trim();
+	const mark = seasonMark(t) ?? bareNumeral(t);
+	if (!mark) return null;
+	const stem = words(
+		t
+			.slice(0, t.length - mark.marker.length)
+			.replace(/[\s:–—-]+$/u, '')
+			.trim()
+	).join(' ');
+	if (stem === '') return null;
+	const names = new Set(
+		[show.name, ...show.seasons].map((n) => words(stripSeason(n).name).join(' ')).filter(Boolean)
+	);
+	if (!names.has(stem)) return null;
+	const have = Math.max(1, show.seasons.length);
+	return mark.season === have + 1 ? mark : null;
+}
+
+/** A trailing Roman numeral from III to XX, the marker `seasonMark` keeps for a title's own. */
+function bareNumeral(title: string): SeasonMark | null {
+	const m = trailing(/(?:^|\s)([IVX]{3,5}|IV|V|VI|IX|X)$/, title);
+	if (!m || ROMAN[m[1]] === undefined) return null;
+	return { season: ROMAN[m[1]], marker: title.slice(m.index).trim() };
+}

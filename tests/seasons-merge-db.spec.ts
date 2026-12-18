@@ -587,6 +587,53 @@ describe('the refusals', () => {
 		expect(() => books.mergeSeasons({ seriesIds: [101, 102, 103] })).toThrow(/hidden and visible/);
 	});
 
+	// The roots alone are not the rule: in one root, a hidden series and a
+	// visible one differ in effect (HIDDEN_SQL), and the journal's hide
+	// baseline is the one effective state every merged season shares.
+	it('refuses a hidden and a visible series in one visible root, and writes nothing', () => {
+		db.prepare(`UPDATE series SET hidden = 1, public = 0 WHERE id = 103`).run();
+		const before = dump();
+		expect(() => books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW })).toThrow(
+			/hidden and visible/
+		);
+		expect(dump()).toEqual(before);
+	});
+
+	it('refuses, in a hidden root, a series made public beside one hidden only by its root', () => {
+		db.prepare(`UPDATE roots SET hidden = 1 WHERE id = 1`).run();
+		db.prepare(`UPDATE series SET hidden = 0, public = 0 WHERE id IN (101, 102, 103)`).run();
+		expect(library.setHidden([101], false)).toBe(1);
+		expect(db.prepare(`SELECT public FROM series WHERE id = 101`).get()).toEqual({ public: 1 });
+		expect(() => books.mergeSeasons({ seriesIds: [101, 102], now: NOW })).toThrow(
+			/hidden and visible/
+		);
+	});
+
+	it('refuses to merge again (UNGROUP’s UNDO) once one of the split series was hidden', () => {
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		books.ungroupSeasons(101, NOW);
+		library.setHidden([103], true);
+		expect(() =>
+			books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW })
+		).toThrow(/hidden and visible/);
+	});
+
+	it('refuses the hidden-and-visible mix both ways round, so no take-out can reach it', () => {
+		// The shape that once came out of a first-season take-out and UNGROUP
+		// with a hidden season shown: it can no longer be merged at all.
+		db.prepare(`UPDATE series SET hidden = 1, public = 0 WHERE id IN (101, 103)`).run();
+		db.prepare(`UPDATE series SET hidden = 0, public = 0 WHERE id = 102`).run();
+		expect(() =>
+			books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW })
+		).toThrow(/hidden and visible/);
+		db.prepare(`UPDATE series SET hidden = 0 WHERE id IN (101, 103)`).run();
+		db.prepare(`UPDATE series SET hidden = 1 WHERE id = 102`).run();
+		expect(() =>
+			books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW })
+		).toThrow(/hidden and visible/);
+		expect(db.prepare(`SELECT COUNT(*) AS n FROM season_merges`).get()).toEqual({ n: 0 });
+	});
+
 	it('refuses a season already merged, and a show of one', () => {
 		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
 		insert(
@@ -1778,6 +1825,197 @@ describe('a hide made while merged', () => {
 		books.ungroupSeasons(101, NOW);
 		for (const id of [101, 102, 103]) expect(state(id)).toEqual({ hidden: 0, public: 1 });
 	});
+
+	// The show handed on to a season that joined later (a take-out's UNDO, or
+	// ADD TO A SHOW): that season's own snapshot is no picture of the show at
+	// merge time, so the merge-time seasons must not be compared with it.
+	const hidden = () =>
+		db.prepare(`SELECT id, hidden FROM series WHERE id IN (101, 102, 103) ORDER BY id`).all();
+	const handedToPutBack = (unhide: boolean) => {
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		library.setHidden([101], true);
+		books.takeOutSeason(101, 2, NOW);
+		books.putSeasonBack(101, 102, 2, NOW + 1);
+		books.takeOutSeason(101, 1, NOW + 2); // the show is 102 now
+		if (unhide) library.setHidden([102], false);
+		books.ungroupSeasons(102, NOW);
+	};
+	const handedToAppended = (unhide: boolean) => {
+		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+		books.mergeSeasons({ seriesIds: [101, 102], name: 'One Show', now: NOW });
+		library.setHidden([101], true);
+		library.setHidden([103], true);
+		books.appendSeasons({ showId: 101, seriesIds: [103], now: NOW });
+		books.renumberSeasons(101, [1, 3, 2], NOW);
+		books.takeOutSeason(101, 1, NOW); // the show is 103 now
+		if (unhide) library.setHidden([103], false);
+		books.ungroupSeasons(103, NOW);
+	};
+	const all = (h: number) => [101, 102, 103].map((id) => ({ id, hidden: h }));
+
+	it('a hide made while merged reaches a merge-time season after the show passes to a put-back one', () => {
+		handedToPutBack(false);
+		expect(hidden()).toEqual(all(1));
+	});
+
+	it('a hide made while merged reaches a merge-time season after the show passes to an appended one', () => {
+		handedToAppended(false);
+		expect(hidden()).toEqual(all(1));
+	});
+
+	it('an unhide after the show passes to a put-back season brings every season out shown', () => {
+		handedToPutBack(true);
+		// S1 left the show hidden before the unhide: a series of its own since.
+		expect(hidden()).toEqual([{ id: 101, hidden: 1 }, ...all(0).slice(1)]);
+	});
+
+	it('an unhide after the show passes to an appended season brings every season out shown', () => {
+		handedToAppended(true);
+		// S1 left the show hidden before the unhide: a series of its own since.
+		expect(hidden()).toEqual([{ id: 101, hidden: 1 }, ...all(0).slice(1)]);
+	});
+
+	/**
+	 * A journal as `mergeSeasons` wrote it before the hide state was kept on it
+	 * (the base's, since the merge landed): no hide field at all.
+	 */
+	const asBefore = (show = 101) => {
+		const row = db.prepare(`SELECT facts FROM season_merges WHERE series_id = ?`).get(show) as {
+			facts: string;
+		};
+		const facts = JSON.parse(row.facts) as Record<string, unknown>;
+		expect(facts.hiddenInEffect).toBeDefined();
+		delete facts.hiddenInEffect;
+		db.prepare(`UPDATE season_merges SET facts = ? WHERE series_id = ?`).run(
+			JSON.stringify(facts),
+			show
+		);
+	};
+	const putBackThenHandOn = () => {
+		books.takeOutSeason(101, 2, NOW);
+		books.putSeasonBack(101, 102, 2, NOW + 1);
+		books.takeOutSeason(101, 1, NOW + 2); // the show is 102 now
+		books.ungroupSeasons(102, NOW);
+	};
+
+	it('a journal from before the hide state was kept: a hide made while merged still reaches all', () => {
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		asBefore();
+		library.setHidden([101], true);
+		putBackThenHandOn();
+		expect(hidden()).toEqual(all(1));
+	});
+
+	it('a journal from before the hide state was kept: a show hidden when merged and shown since comes out shown', () => {
+		library.setHidden([101, 102, 103], true);
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		asBefore();
+		library.setHidden([101], false);
+		putBackThenHandOn();
+		expect(hidden()).toEqual(all(0));
+	});
+
+	// Seasons hidden in effect merge whatever their own flags say: in a hidden
+	// root, one hidden by HIDE (hidden=1) and one hidden only by its root
+	// (hidden=0, public=0) are alike to the merge. The baseline is that shared
+	// effective state, so a show passing to a season whose flag differs is no
+	// HIDE or UNHIDE.
+	const HID = { hidden: 1, public: 0 };
+	const BY_ROOT = { hidden: 0, public: 0 };
+	const SHOWN = { hidden: 0, public: 1 };
+	const mixedInHiddenRoot = (...byRoot: number[]) => {
+		db.prepare(`UPDATE roots SET hidden = 1 WHERE id = 1`).run();
+		db.prepare(`UPDATE series SET hidden = 1, public = 0 WHERE root_id = 1`).run();
+		for (const id of byRoot)
+			db.prepare(`UPDATE series SET hidden = 0, public = 0 WHERE id = ?`).run(id);
+	};
+
+	it('mixed flags in a hidden root: a first-season take-out and UNGROUP leave every season hidden', () => {
+		mixedInHiddenRoot(102);
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		books.takeOutSeason(101, 1, NOW); // the show is 102 now
+		books.ungroupSeasons(102, NOW);
+		expect(state(101)).toEqual(HID);
+		expect(state(102)).toEqual(BY_ROOT);
+		expect(state(103)).toEqual(HID);
+	});
+
+	it('mixed flags in a hidden root: a later season taken out of the handed-on show comes out hidden', () => {
+		// A season in a Work is no newcomer, and the put-back is an append.
+		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+		mixedInHiddenRoot(102);
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		books.takeOutSeason(101, 1, NOW); // the show is 102 now, of two
+		books.putSeasonBack(102, 101, 1, NOW + 1); // of three again, 101 as S1
+		expect(books.showSeasons(102).map((s) => s.seriesId)).toEqual([101, 102, 103]);
+		books.takeOutSeason(102, 3, NOW + 2); // not the show's row: the idx > 0 path
+		expect(state(103)).toEqual(HID);
+		books.ungroupSeasons(102, NOW);
+		expect(state(101)).toEqual(HID);
+		expect(state(102)).toEqual(BY_ROOT);
+	});
+
+	it('mixed flags in a hidden root: an UNHIDE on a show whose own flag was already 0 still reaches every season', () => {
+		// The show's raw flag is 0 before and after the UNHIDE (only `public`
+		// moves), so the hide state that changed is the effective one.
+		mixedInHiddenRoot(102);
+		books.mergeSeasons({ seriesIds: [102, 101, 103], name: 'One Show', now: NOW });
+		expect(library.setHidden([102], false)).toBe(1);
+		books.ungroupSeasons(102, NOW);
+		for (const id of [101, 102, 103]) expect(state(id)).toEqual(SHOWN);
+	});
+
+	it('mixed flags in a hidden root: an UNHIDE after a first-season take-out reaches the seasons still in the show', () => {
+		mixedInHiddenRoot(102);
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		books.takeOutSeason(101, 1, NOW); // the show is 102 now
+		library.setHidden([102], false);
+		books.ungroupSeasons(102, NOW);
+		// S1 left the show hidden, before the unhide: a series of its own since.
+		expect(state(101)).toEqual(HID);
+		expect(state(102)).toEqual(SHOWN);
+		expect(state(103)).toEqual(SHOWN);
+	});
+
+	it('mixed flags in a hidden root: a season appended with another flag than the show’s comes out hidden from its UNDO and the UNGROUP', () => {
+		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+		fourth();
+		mixedInHiddenRoot(102, 103, 104);
+		books.mergeSeasons({ seriesIds: [101, 102, 104], name: 'One Show', now: NOW });
+		// 103's flag is 0 where the show's (101) is 1; both are hidden in effect.
+		const added = books.appendSeasons({ showId: 101, seriesIds: [103], now: NOW + 1 });
+		books.takeOutSeason(101, 1, NOW + 2); // the show is 102 now, its own flag 0
+		expect(books.undoAppend(102, added.at, NOW + 3)).toEqual([103]);
+		expect(state(103)).toEqual(BY_ROOT);
+		books.ungroupSeasons(102, NOW);
+		expect(state(101)).toEqual(HID);
+		expect(state(102)).toEqual(BY_ROOT);
+		expect(state(104)).toEqual(BY_ROOT);
+	});
+
+	it('a journal from before the hide state was kept, mixed flags in a hidden root: nothing comes out visible', () => {
+		mixedInHiddenRoot(102);
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		asBefore();
+		books.takeOutSeason(101, 1, NOW); // the show is 102 now
+		books.ungroupSeasons(102, NOW);
+		expect(state(101)).toEqual(HID);
+		expect(state(102)).toEqual(BY_ROOT);
+		expect(state(103)).toEqual(HID);
+	});
+
+	it('a journal from before the hide state was kept: a show hidden only by its root is hidden, so UNGROUP shows nothing', () => {
+		// The fallback reads the first season's own flag with its root's: the
+		// flag alone (0) would make the merge look visible and the UNGROUP
+		// apply the show's 0, which in a hidden root makes a series public.
+		mixedInHiddenRoot(102);
+		books.mergeSeasons({ seriesIds: [102, 101, 103], name: 'One Show', now: NOW });
+		asBefore(102);
+		books.ungroupSeasons(102, NOW);
+		expect(state(101)).toEqual(HID);
+		expect(state(102)).toEqual(BY_ROOT);
+		expect(state(103)).toEqual(HID);
+	});
 });
 
 describe('a journal row whose entry is gone', () => {
@@ -2851,10 +3089,11 @@ describe('a placeholder in a journal’s Work', () => {
 
 	it('writes nothing onto the second show’s placeholder when the show is shown while merged', () => {
 		// The same setup, with the show hidden at merge time so that a SHOW while
-		// merged is the hide the journal carries (its word is `hidden: 1`, the
-		// live row 0). 11 is the second merge's placeholder by then.
+		// merged is the hide the journal carries (its `hiddenInEffect` is 1, the
+		// live show's 0). 11 is the second merge's placeholder by then. Both
+		// seasons are hidden: the merge refuses a hidden and a visible one.
 		twoWorks();
-		library.setHidden([101], true);
+		library.setHidden([101, 102], true);
 		books.mergeSeasons({ seriesIds: [101, 102], now: NOW });
 		books.mergeSeasons({ seriesIds: [20, 11], now: at(6) });
 		library.setHidden([101], false);
@@ -2897,5 +3136,606 @@ describe('the show line’s read', () => {
 			[bump(), at(1)]
 		);
 		expect(Object.keys(facts.showRowFacts([101, manga], true))).toEqual(['101']);
+	});
+});
+
+/** A fourth season, its own series: one episode, watched, in its own folder. */
+function fourth(over: Partial<Show> = {}): number {
+	const s: Show = {
+		id: 104,
+		key: 'aniyomi:7:/harbor-lanterns-s4',
+		folder: 'Anime/Harbor Lanterns S4',
+		title: 'Harbor Lanterns Season 4',
+		rating: 3,
+		favourite: 0,
+		addedAt: at(4),
+		season: 4,
+		read: 'all',
+		...over
+	};
+	series(s);
+	insert(`INSERT INTO anime_series (series_id, folder) VALUES (?, ?)`, [s.id, s.folder]);
+	episode(s.id, s.season, 1, 'yes');
+	return s.id;
+}
+
+/** A seed series' own facts, read before a merge takes its row: no title repeated here. */
+const own = (id: number) =>
+	db.prepare(`SELECT title, origin_key AS key FROM series WHERE id = ?`).get(id) as {
+		title: string;
+		key: string;
+	};
+
+/**
+ * ADD TO A SHOW (doc/WORKS.md, "Adding a season to a show"): seasons appended
+ * to a show merged before. The fixture's Work is taken away first, since a
+ * series in a Work is no newcomer; a fourth series is made-up, as every new
+ * title in this public repository must be.
+ */
+describe('ADD TO A SHOW', () => {
+	beforeEach(() => {
+		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+	});
+
+	it('appends a season last, keeps the show’s rating, FAV and name, and its UNDO puts back the merge exactly', () => {
+		const before = dump();
+		const third = {
+			...own(103),
+			...(db.prepare(`SELECT folder FROM anime_series WHERE series_id = 103`).get() as {
+				folder: string;
+			})
+		};
+		books.mergeSeasons({ seriesIds: [101, 102], name: 'One Show', now: NOW });
+		const merged = dump();
+		const made = books.appendSeasons({ showId: 101, seriesIds: [103], now: NOW });
+		expect(made).toEqual({ seriesId: 101, added: [103], seasons: 3, at: NOW });
+		// Its episodes are season 3 of the show, episode_number the source's.
+		expect(
+			db
+				.prepare(
+					`SELECT season, episode_number FROM entries WHERE series_id = 101 AND season = 3 ORDER BY episode_number`
+				)
+				.all()
+		).toEqual([
+			{ season: 3, episode_number: 1 },
+			{ season: 3, episode_number: 2 }
+		]);
+		expect(db.prepare(`SELECT 1 FROM series WHERE id = 103 AND reserve_at IS NULL`).get()).toBe(
+			undefined
+		);
+		expect(
+			db
+				.prepare(
+					`SELECT season, origin_key, folder FROM series_season_facts WHERE series_id = 101 AND season = 3`
+				)
+				.get()
+		).toEqual({ season: 3, origin_key: third.key, folder: third.folder });
+		// The legacy link of season 3 is the show's season-3 link now.
+		expect(
+			db
+				.prepare(`SELECT anilist_id FROM series_season_links WHERE series_id = 101 AND season = 3`)
+				.get()
+		).toEqual({ anilist_id: 9003 });
+		// The show's own: the merge's highest rating and FAV, not season 3's 7 and 0.
+		expect(
+			db.prepare(`SELECT rating, favourite, title FROM series WHERE id = 101`).get()
+		).toMatchObject({ rating: 9, favourite: 1 });
+		// The shelf season 3 was on joins (season 2 brought it already), the queue follows.
+		expect(db.prepare(`SELECT series_id FROM download_queue`).all()).toEqual([{ series_id: 101 }]);
+		expect(books.appendsOf(101)).toEqual([{ at: NOW, seasons: [3] }]);
+		expect(books.mergeState(101)?.seasons).toBe(3);
+
+		expect(books.undoAppend(101, NOW, NOW)).toEqual([103]);
+		expect(dump()).toEqual(merged);
+		expect(books.ungroupSeasons(101, NOW)).toEqual([101, 102]);
+		expect(dump()).toEqual(before);
+	});
+
+	it('the library tile counts the appended season, and stops counting it after the UNDO', () => {
+		// The tile's `SEASONS · n` counts the show's live season rows
+		// (library.ts's `ssum`), which the append writes and its UNDO takes away.
+		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+		fourth();
+		const seasons = () =>
+			(library.tilesOf([101], true).find((c) => c.id === 101) as { seasons?: { count: number } })
+				?.seasons;
+		books.mergeSeasons({ seriesIds: [101, 102], name: 'One Show', now: NOW });
+		expect(seasons()).toEqual({ count: 2 });
+		const added = books.appendSeasons({ showId: 101, seriesIds: [103], now: NOW + 1 });
+		expect(seasons(), 'the third season reaches the card').toEqual({ count: 3 });
+		books.appendSeasons({ showId: 101, seriesIds: [104], now: NOW + 2 });
+		expect(seasons()).toEqual({ count: 4 });
+		books.undoAppend(101, added.at, NOW + 3);
+		expect(seasons()).toEqual({ count: 3 });
+		books.ungroupSeasons(101, NOW);
+		expect(seasons(), 'a series again, no group').toBeUndefined();
+	});
+
+	it('UNGROUP after an append puts every series back, the appended one too', () => {
+		const before = dump();
+		books.mergeSeasons({ seriesIds: [101, 102], name: 'One Show', now: NOW });
+		books.appendSeasons({ showId: 101, seriesIds: [103], now: NOW });
+		expect(books.ungroupSeasons(101, NOW)).toEqual([101, 102, 103]);
+		expect(dump()).toEqual(before);
+	});
+
+	it('appends two in the order given, and its UNDO takes out both and the tags they brought', () => {
+		fourth();
+		insert(`INSERT INTO tags (id, namespace, value) VALUES (3, 'studio', 'Made Up')`, []);
+		db.prepare(`INSERT INTO series_tags (series_id, tag_id) VALUES (104, 3)`).run();
+		const titles = [101, 102, 103].map((id) => own(id).title);
+		const before = dump();
+		books.mergeSeasons({ seriesIds: [101, 102], name: 'One Show', now: NOW });
+		const merged = dump();
+		books.appendSeasons({ showId: 101, seriesIds: [104, 103], now: NOW + 1 });
+		expect(
+			db
+				.prepare(
+					`SELECT season, source_title FROM series_season_facts WHERE series_id = 101 ORDER BY season`
+				)
+				.all()
+		).toEqual([
+			{ season: 1, source_title: titles[0] },
+			{ season: 2, source_title: titles[1] },
+			{ season: 3, source_title: 'Harbor Lanterns Season 4' },
+			{ season: 4, source_title: titles[2] }
+		]);
+		expect(
+			db.prepare(`SELECT 1 FROM series_tags WHERE series_id = 101 AND tag_id = 3`).get()
+		).toEqual({ 1: 1 });
+		expect(books.undoAppend(101, NOW + 1, NOW)).toEqual([104, 103]);
+		expect(dump()).toEqual(merged);
+		books.ungroupSeasons(101, NOW);
+		expect(dump()).toEqual(before);
+	});
+
+	it('FOLLOW follows the appended last season, and its UNDO gives the show its own back', () => {
+		db.prepare(`UPDATE series SET followed_at = ? WHERE id = 102`).run(at(6));
+		db.prepare(`UPDATE series SET followed_at = ? WHERE id = 103`).run(at(7));
+		// Read before the merge, which moves each season's key onto the show's rows.
+		const [second, third] = [own(102).key, own(103).key];
+		books.mergeSeasons({ seriesIds: [101, 102], name: 'One Show', now: NOW });
+		expect(db.prepare(`SELECT followed_at FROM series WHERE id = 101`).get()).toEqual({
+			followed_at: at(6)
+		});
+		books.appendSeasons({ showId: 101, seriesIds: [103], now: NOW });
+		// Followed, and now asking the newcomer's source: the show's own FOLLOW is kept.
+		expect(db.prepare(`SELECT followed_at FROM series WHERE id = 101`).get()).toEqual({
+			followed_at: at(6)
+		});
+		expect(facts.followOrigin(101, db).key).toBe(third);
+		books.undoAppend(101, NOW, NOW);
+		expect(db.prepare(`SELECT followed_at FROM series WHERE id = 101`).get()).toEqual({
+			followed_at: at(6)
+		});
+		expect(facts.followOrigin(101, db).key).toBe(second);
+	});
+
+	it('a followed show stays followed when an unfollowed season joins, asking it now', () => {
+		db.prepare(`UPDATE series SET followed_at = ? WHERE id = 102`).run(at(6));
+		const third = own(103).key;
+		books.mergeSeasons({ seriesIds: [101, 102], name: 'One Show', now: NOW });
+		books.appendSeasons({ showId: 101, seriesIds: [103], now: NOW });
+		expect(db.prepare(`SELECT followed_at FROM series WHERE id = 101`).get()).toEqual({
+			followed_at: at(6)
+		});
+		expect(facts.followOrigin(101, db)).toEqual({ key: third, season: 3 });
+	});
+
+	it('a show nobody followed takes the newcomer’s FOLLOW, and its UNDO leaves it unfollowed', () => {
+		db.prepare(`UPDATE series SET followed_at = ? WHERE id = 103`).run(at(7));
+		books.mergeSeasons({ seriesIds: [101, 102], name: 'One Show', now: NOW });
+		books.appendSeasons({ showId: 101, seriesIds: [103], now: NOW });
+		expect(db.prepare(`SELECT followed_at FROM series WHERE id = 101`).get()).toEqual({
+			followed_at: at(7)
+		});
+		books.undoAppend(101, NOW, NOW);
+		expect(db.prepare(`SELECT followed_at FROM series WHERE id = 101`).get()).toEqual({
+			followed_at: null
+		});
+		expect(db.prepare(`SELECT followed_at FROM series WHERE id = 103`).get()).toEqual({
+			followed_at: at(7)
+		});
+	});
+
+	it('a hide made while merged is the show’s: an UNHIDE after a hidden append reaches the appended season too', () => {
+		books.mergeSeasons({ seriesIds: [101, 102], name: 'One Show', now: NOW });
+		library.setHidden([101], true);
+		library.setHidden([103], true);
+		books.appendSeasons({ showId: 101, seriesIds: [103], now: NOW });
+		library.setHidden([101], false);
+		books.ungroupSeasons(101, NOW);
+		expect(
+			db.prepare(`SELECT id, hidden FROM series WHERE id IN (101, 102, 103) ORDER BY id`).all()
+		).toEqual([
+			{ id: 101, hidden: 0 },
+			{ id: 102, hidden: 0 },
+			{ id: 103, hidden: 0 }
+		]);
+	});
+
+	it('a HIDE after an append reaches every season, through a take-out of the appended one as well', () => {
+		books.mergeSeasons({ seriesIds: [101, 102], name: 'One Show', now: NOW });
+		books.appendSeasons({ showId: 101, seriesIds: [103], now: NOW });
+		library.setHidden([101], true);
+		books.undoAppend(101, NOW, NOW);
+		expect(db.prepare(`SELECT hidden FROM series WHERE id = 103`).get()).toEqual({ hidden: 1 });
+	});
+
+	it('its UNDO takes out only what is still in, and refuses to leave a show of one', () => {
+		fourth();
+		books.mergeSeasons({ seriesIds: [101, 102], name: 'One Show', now: NOW });
+		books.appendSeasons({ showId: 101, seriesIds: [103, 104], now: NOW });
+		// Season 3 (103) taken out by hand first: the UNDO takes 104 alone.
+		books.takeOutSeason(101, 3, NOW);
+		expect(books.appendsOf(101)).toEqual([{ at: NOW, seasons: [3] }]);
+		expect(books.undoAppend(101, NOW, NOW)).toEqual([104]);
+		expect(books.appendsOf(101)).toEqual([]);
+		expect(() => books.undoAppend(101, NOW, NOW)).toThrow(/no longer in the show/);
+
+		books.appendSeasons({ showId: 101, seriesIds: [103], now: NOW + 5 });
+		books.takeOutSeason(101, 2, NOW);
+		expect(() => books.undoAppend(101, NOW + 5, NOW)).toThrow(/UNGROUP it instead/);
+		expect(books.mergeState(101)?.seasons).toBe(2);
+	});
+
+	it('refuses what cannot join: a Work’s series, another visibility, a show that is not merged, itself', () => {
+		fourth();
+		books.mergeSeasons({ seriesIds: [101, 102], name: 'One Show', now: NOW });
+		insert(`INSERT INTO works (id, name, created_at, order_mode) VALUES (6, 'Run', ?, 'hand')`, [
+			at(4)
+		]);
+		db.prepare(
+			`INSERT INTO work_series (work_id, series_id, position) VALUES (6, 103, 1), (6, 104, 2)`
+		).run();
+		expect(() => books.appendSeasons({ showId: 101, seriesIds: [103], now: NOW })).toThrow(
+			/in a Work/
+		);
+		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+		library.setHidden([103], true);
+		expect(() => books.appendSeasons({ showId: 101, seriesIds: [103], now: NOW })).toThrow(
+			/hidden and visible/
+		);
+		expect(() => books.appendSeasons({ showId: 104, seriesIds: [103], now: NOW })).toThrow(
+			/not a merged show/
+		);
+		expect(() => books.appendSeasons({ showId: 101, seriesIds: [101], now: NOW })).toThrow(
+			/already part of a merged show/
+		);
+		db.prepare(`UPDATE series SET kind = 'manga' WHERE id = 104`).run();
+		expect(() => books.appendSeasons({ showId: 101, seriesIds: [104], now: NOW })).toThrow(
+			/only anime/
+		);
+		expect(books.mergeState(101)?.seasons).toBe(2);
+	});
+});
+
+describe('the shows a selection can join', () => {
+	beforeEach(() => {
+		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+	});
+
+	it('lists merged shows only, closest title first, then the one watched last', () => {
+		// Two shows: 101 + 102, and a made-up pair whose title is far from season 3's.
+		for (const [id, title, key] of [
+			[201, 'Quiet Orchard', 'aniyomi:7:/orchard'],
+			[202, 'Quiet Orchard Season 2', 'aniyomi:7:/orchard-s2']
+		] as const) {
+			series({
+				id,
+				key,
+				folder: '',
+				title,
+				rating: 0,
+				favourite: 0,
+				addedAt: at(1),
+				season: 1,
+				read: 'none'
+			});
+			episode(id, id === 201 ? 1 : 2, 1, 'no');
+		}
+		const titles = [101, 102].map((id) => own(id).title);
+		books.mergeSeasons({ seriesIds: [101, 102], name: 'One Show', now: NOW });
+		books.mergeSeasons({ seriesIds: [201, 202], name: 'Quiet Orchard', now: NOW });
+		// The orchard was watched later, but the seed's season 3 is closest to the first show.
+		db.prepare(`UPDATE entries SET last_opened_at = ? WHERE series_id = 201`).run(at(20));
+		expect(books.showsToJoin([103], true).map((s) => s.id)).toEqual([101, 201]);
+		expect(books.showsToJoin([103], true)[0].seasons).toEqual([
+			{ number: 1, title: titles[0] },
+			{ number: 2, title: titles[1] }
+		]);
+		// A made-up newcomer close to neither: the one watched last leads.
+		fourth({ title: 'Something Else Entirely' });
+		expect(books.showsToJoin([104], true).map((s) => s.id)).toEqual([201, 101]);
+		// A merged show is no newcomer; nor is a series in a Work: none to join.
+		expect(books.showsToJoin([101], true)).toEqual([]);
+		insert(`INSERT INTO works (id, name, created_at, order_mode) VALUES (6, 'Run', ?, 'hand')`, [
+			at(4)
+		]);
+		db.prepare(
+			`INSERT INTO work_series (work_id, series_id, position) VALUES (6, 103, 1), (6, 104, 2)`
+		).run();
+		expect(books.showsToJoin([103], true)).toEqual([]);
+	});
+
+	it('lists a hidden show to a hidden newcomer with reveal on, and nothing with reveal off', () => {
+		books.mergeSeasons({ seriesIds: [101, 102], name: 'One Show', now: NOW });
+		library.setHidden([101, 103], true);
+		expect(books.showsToJoin([103], true).map((s) => s.id)).toEqual([101]);
+		expect(books.showsToJoin([103], false)).toEqual([]);
+		// A visible newcomer is offered no hidden show.
+		library.setHidden([103], false);
+		expect(books.showsToJoin([103], true)).toEqual([]);
+		// With reveal off a hidden newcomer learns nothing: it joins only a show as
+		// hidden as itself, and reveal off lists none.
+		library.setHidden([101, 103], false);
+		expect(books.showsToJoin([103], false).map((s) => s.id)).toEqual([101]);
+		library.setHidden([103], true);
+		db.prepare(`UPDATE series SET hidden = 0 WHERE id = 101`).run();
+		expect(books.showsToJoin([103], false)).toEqual([]);
+	});
+});
+
+/**
+ * SEASONS · EDIT (doc/WORKS.md, "SEASONS · EDIT"): ↑ ↓ renumber, ✕ takes one
+ * out, and the take-out's UNDO puts it back under the number it had. Each
+ * case ends with UNGROUP and the whole database as it was before the merge:
+ * what a renumber moved, the journal still knows.
+ */
+describe('renumbering seasons, and putting one back', () => {
+	const seasonsOf = (id: number) =>
+		db
+			.prepare(
+				`SELECT season, origin_key AS key FROM series_season_facts WHERE series_id = ? ORDER BY season`
+			)
+			.all(id) as { season: number; key: string }[];
+
+	it('swaps two seasons with everything keyed by them, and UNGROUP still puts every series back', () => {
+		const keys = [101, 102, 103].map((id) => own(id).key);
+		const before = dump();
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		books.renumberSeasons(101, [2, 1, 3], NOW);
+		expect(seasonsOf(101)).toEqual([
+			{ season: 1, key: keys[1] },
+			{ season: 2, key: keys[0] },
+			{ season: 3, key: keys[2] }
+		]);
+		// The episodes moved with their season, and their places follow the numbering.
+		expect(
+			db
+				.prepare(
+					`SELECT season, COUNT(*) AS n, MIN(position) AS first FROM entries WHERE series_id = 101 GROUP BY season ORDER BY season`
+				)
+				.all()
+		).toEqual([
+			{ season: 1, n: 2, first: 1 },
+			{ season: 2, n: 2, first: 3 },
+			{ season: 3, n: 2, first: 5 }
+		]);
+		// The links and the tracking state keyed by season went too.
+		expect(
+			db
+				.prepare(
+					`SELECT season, anilist_id FROM series_season_links WHERE series_id = 101 ORDER BY season`
+				)
+				.all()
+		).toEqual([
+			{ season: 1, anilist_id: 9002 },
+			{ season: 2, anilist_id: 9001 },
+			{ season: 3, anilist_id: 9003 }
+		]);
+		expect(
+			db.prepare(`SELECT season FROM season_tracker_state WHERE series_id = 101`).all()
+		).toEqual([{ season: 1 }]);
+		// A highlight on an episode follows it.
+		expect(db.prepare(`SELECT season FROM highlights WHERE entry_id IS NOT NULL`).all()).toEqual([
+			{ season: 1 }
+		]);
+		expect(books.showSeasons(101).map((s) => s.seriesId)).toEqual([102, 101, 103]);
+		books.ungroupSeasons(101, NOW);
+		expect(dump()).toEqual(before);
+	});
+
+	it('refuses an order that is not the show’s seasons', () => {
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		expect(() => books.renumberSeasons(101, [1, 2], NOW)).toThrow(/not the show’s/);
+		expect(() => books.renumberSeasons(101, [1, 1, 3], NOW)).toThrow(/not the show’s/);
+		expect(() => books.renumberSeasons(102, [1], NOW)).toThrow(/not a merged show/);
+	});
+
+	it('takes out the show’s own row after it was renumbered away from S1', () => {
+		const before = dump();
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		books.renumberSeasons(101, [2, 1, 3], NOW);
+		// The show's own row is S2 now; taking it out hands the show to S1's series.
+		expect(books.takeOutSeason(101, 2, NOW)).toBe(101);
+		expect(books.showSeasons(102).map((s) => s.seriesId)).toEqual([102, 103]);
+		expect(db.prepare(`SELECT 1 FROM series WHERE id = 101 AND reserve_at IS NULL`).get()).toEqual({
+			1: 1
+		});
+		books.ungroupSeasons(102, NOW);
+		expect(dump()).toEqual(before);
+	});
+
+	it('takes out another series sitting at S1, and the show’s own row stays the show', () => {
+		const before = dump();
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		// The show's own row last: S1 and S2 are other series.
+		books.renumberSeasons(101, [2, 3, 1], NOW);
+		expect(books.showSeasons(101).map((s) => s.seriesId)).toEqual([102, 103, 101]);
+		expect(books.takeOutSeason(101, 1, NOW)).toBe(102);
+		expect(books.showSeasons(101).map((s) => s.seriesId)).toEqual([103, 101]);
+		expect(books.mergeState(101)?.seasons).toBe(2);
+		books.ungroupSeasons(101, NOW);
+		expect(dump()).toEqual(before);
+	});
+
+	it('puts a taken-out season back under the number it had, held Work and all', () => {
+		// The fixture's Work 5 holds all three: the merge holds it for its undo,
+		// and the take-out puts season 2's membership back into that held Work.
+		const before = dump();
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		const merged = seasonsOf(101);
+		books.takeOutSeason(101, 2, NOW);
+		expect(db.prepare(`SELECT work_id FROM work_series WHERE series_id = 102`).get()).toEqual({
+			work_id: 5
+		});
+		books.putSeasonBack(101, 102, 2, NOW);
+		expect(seasonsOf(101)).toEqual(merged);
+		expect(books.showSeasons(101).map((s) => s.seriesId)).toEqual([101, 102, 103]);
+		// A put-back is no ADD TO A SHOW: no band offers it, and its UNDO is refused.
+		expect(books.appendsOf(101)).toEqual([]);
+		books.ungroupSeasons(101, NOW);
+		expect(dump()).toEqual(before);
+	});
+
+	it('a put-back keeps the show’s FOLLOW unless it is the last season again', () => {
+		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+		db.prepare(`UPDATE series SET followed_at = ? WHERE id = 103`).run(at(7));
+		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
+		const followed = () =>
+			(db.prepare(`SELECT followed_at AS f FROM series WHERE id = 101`).get() as { f: number }).f;
+		expect(followed()).toBe(at(7));
+		books.takeOutSeason(101, 2, NOW);
+		books.putSeasonBack(101, 102, 2, NOW);
+		expect(followed()).toBe(at(7));
+		books.takeOutSeason(101, 3, NOW);
+		books.putSeasonBack(101, 103, 3, NOW);
+		expect(followed()).toBe(at(7));
+	});
+});
+
+/**
+ * MIGHT BE SEASON N OF <SHOW> (doc/WORKS.md, "A season added later"): the
+ * offer a series added later gets, and every reason it gets none. The shows
+ * here are made up; the fixture's Work is taken away, since a series in a
+ * Work is offered nothing.
+ */
+describe('MIGHT BE SEASON N OF <SHOW>', () => {
+	const lantern = (id: number, title: string, key = `aniyomi:7:/hl-${id}`) => {
+		series({
+			id,
+			key,
+			folder: `Anime/HL ${id}`,
+			title,
+			rating: 0,
+			favourite: 0,
+			addedAt: at(id - 200),
+			season: 1,
+			read: 'none'
+		});
+		insert(`INSERT INTO anime_series (series_id, folder) VALUES (?, ?)`, [id, `Anime/HL ${id}`]);
+		episode(id, 1, 1, 'no');
+		return id;
+	};
+	beforeEach(() => {
+		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+		lantern(201, 'Harbor Lanterns');
+		lantern(202, 'Harbor Lanterns Season 2');
+	});
+
+	it('offers a merged show its next season, with the reason the board words', () => {
+		books.mergeSeasons({ seriesIds: [201, 202], name: 'Harbor Lanterns', now: NOW });
+		lantern(203, 'Harbor Lanterns Season 3');
+		expect(books.seasonOfferFor(203, false)).toEqual({
+			showId: 201,
+			name: 'Harbor Lanterns',
+			merged: true,
+			season: 3,
+			reason: 'SAME SOURCE · THE SAME TITLE WITH “SEASON 3” · THAT SHOW HAS 2 SEASONS, 2 EPISODES',
+			key: 'show:aniyomi:7:/hl-201'
+		});
+		// The show itself, and a season inside it, are offered nothing.
+		expect(books.seasonOfferFor(201, false)).toBeNull();
+		expect(books.seasonOfferFor(202, false)).toBeNull();
+	});
+
+	it('offers an anime of one season its second, which GROUP AS ONE SHOW would merge', () => {
+		expect(books.seasonOfferFor(202, false)).toEqual({
+			showId: 201,
+			name: 'Harbor Lanterns',
+			merged: false,
+			season: 2,
+			reason: 'SAME SOURCE · THE SAME TITLE WITH “SEASON 2” · THAT SERIES HAS 1 SEASON, 1 EPISODE',
+			key: 'show:aniyomi:7:/hl-201'
+		});
+		// Nothing is offered the other way round: the first season names no marker.
+		expect(books.seasonOfferFor(201, false)).toBeNull();
+	});
+
+	it('takes an anime on its own for a first season only when its title names none', () => {
+		db.prepare(`UPDATE series SET title = 'Harbor Lanterns Season 3' WHERE id = 201`).run();
+		// "Season 2" does not follow a "Season 3" standing alone.
+		expect(books.seasonOfferFor(202, false)).toBeNull();
+	});
+
+	it('offers nothing from another source, for another show, or past the next season', () => {
+		books.mergeSeasons({ seriesIds: [201, 202], name: 'Harbor Lanterns', now: NOW });
+		lantern(203, 'Harbor Lanterns Season 3', 'aniyomi:9:/elsewhere');
+		lantern(204, 'Harbor Lanterns of the North Season 3');
+		lantern(205, 'Harbor Lanterns Season 5');
+		expect(books.seasonOfferFor(203, false)).toBeNull();
+		expect(books.seasonOfferFor(204, false)).toBeNull();
+		expect(books.seasonOfferFor(205, false)).toBeNull();
+	});
+
+	it('offers nothing for a hidden series with reveal off, and only a show hidden the same way', () => {
+		books.mergeSeasons({ seriesIds: [201, 202], name: 'Harbor Lanterns', now: NOW });
+		lantern(203, 'Harbor Lanterns Season 3');
+		library.setHidden([203], true);
+		expect(books.seasonOfferFor(203, false)).toBeNull();
+		// Reveal on: a hidden newcomer cannot join a visible show.
+		expect(books.seasonOfferFor(203, true)).toBeNull();
+		library.setHidden([201], true);
+		expect(books.seasonOfferFor(203, true)?.showId).toBe(201);
+		expect(books.seasonOfferFor(203, false)).toBeNull();
+	});
+
+	it('offers nothing to a series in a Work, nor a show one of a Work', () => {
+		lantern(203, 'Harbor Lanterns Season 2', 'aniyomi:7:/hl-203');
+		const work = insert(`INSERT INTO works (name, created_at, order_mode) VALUES (?, ?, 'hand')`, [
+			'Lanterns',
+			NOW
+		]);
+		insert(`INSERT INTO work_series (work_id, series_id, position) VALUES (?, ?, 1)`, [work, 202]);
+		expect(books.seasonOfferFor(202, false)).toBeNull();
+		insert(`INSERT INTO work_series (work_id, series_id, position) VALUES (?, ?, 2)`, [work, 201]);
+		expect(books.seasonOfferFor(203, false)).toBeNull();
+	});
+
+	it('NOT THIS never offers that show to that series again, and its UNDO brings it back', () => {
+		books.mergeSeasons({ seriesIds: [201, 202], name: 'Harbor Lanterns', now: NOW });
+		lantern(203, 'Harbor Lanterns Season 3');
+		const key = books.seasonOfferFor(203, false)!.key;
+		books.declineSeasonOffer(203, key, NOW);
+		expect(books.seasonOfferFor(203, false)).toBeNull();
+		books.undoSeasonDecline(203, key);
+		expect(books.seasonOfferFor(203, false)?.showId).toBe(201);
+	});
+
+	it('a source key longer than the library file keeps is cut, and NOT THIS still holds', () => {
+		const long = `aniyomi:7:/${'x'.repeat(600)}`;
+		db.prepare(`UPDATE series SET origin_key = ? WHERE id = 201`).run(long);
+		books.mergeSeasons({ seriesIds: [201, 202], name: 'Harbor Lanterns', now: NOW });
+		lantern(203, 'Harbor Lanterns Season 3');
+		const key = books.seasonOfferFor(203, false)!.key;
+		// `tmdb_offers_declined.offer` is `text(500)` in the library file.
+		expect(key).toBe(`show:${long.slice(0, 480)}`);
+		books.declineSeasonOffer(203, key, NOW);
+		expect(books.seasonOfferFor(203, false)).toBeNull();
+	});
+
+	it('ADD AS SEASON N makes the newcomer the season FOLLOW follows', () => {
+		db.prepare(`UPDATE series SET followed_at = ? WHERE id = 202`).run(at(6));
+		books.mergeSeasons({ seriesIds: [201, 202], name: 'Harbor Lanterns', now: NOW });
+		lantern(203, 'Harbor Lanterns Season 3');
+		const offer = books.seasonOfferFor(203, false)!;
+		books.appendSeasons({ showId: offer.showId, seriesIds: [203], now: NOW });
+		expect(facts.followOrigin(201, db)).toEqual({ key: 'aniyomi:7:/hl-203', season: 3 });
+		expect(db.prepare(`SELECT followed_at FROM series WHERE id = 201`).get()).toEqual({
+			followed_at: at(6)
+		});
+		// Once in the show, it is offered nothing.
+		expect(books.seasonOfferFor(203, false)).toBeNull();
 	});
 });

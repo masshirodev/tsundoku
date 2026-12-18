@@ -2,17 +2,18 @@ import type Database from 'better-sqlite3';
 import { posix } from './fspath.ts';
 import { commonDir, fileIn, isUnder, widenTo } from './paths.ts';
 import { dataPaths } from './data-dirs.ts';
-import { libraryWhere } from './visibility.ts';
+import { HIDDEN_SQL, libraryWhere } from './visibility.ts';
 import { getDb } from './db.ts';
 import { isSameWork } from './work-identity.ts';
 import { hueFor } from '../library/cover.ts';
 import { setKey, suggestionSets, type Candidate, type Suggestion } from '../library/books.ts';
 import type { Rating } from '../library/types.ts';
-import { kindFacts, kindsGrouped, type Kind } from '../library/kinds.ts';
-import { keyFamily, parseKey } from '../library/downloads.ts';
+import { KINDS, kindFacts, kindsGrouped, type Kind } from '../library/kinds.ts';
+import { keyFamily, parseKey, sourceOfKey } from '../library/downloads.ts';
 import { resequenceAnime, seasonFacts } from './season-facts.ts';
 import { factsOfRow, marksOfOldRow, namedHere, readFacts, writeFacts } from './series-edit.ts';
 import { keepName } from '../library/series-edit.ts';
+import { newcomerSeason, rankShows, seasonMark } from '../library/season-name.ts';
 import { isChosen } from '../library/cover-pick.ts';
 import { coverToPart, coverToSeries, NO_PICTURE, readChoice, singleBook } from './series-covers.ts';
 
@@ -1351,6 +1352,54 @@ type MergeJournal = {
 	 * merged would otherwise lose its place.
 	 */
 	workMembers: { work_id: number; series_id: number; position: number }[];
+	/**
+	 * Each ADD TO A SHOW made since the merge, oldest first: the seasons it
+	 * brought (their snapshots, entries and places are in the fields above, as
+	 * a merged season's are) and what it changed on the show itself, so its
+	 * UNDO takes out only what came in. Absent on a journal no append touched.
+	 */
+	appends?: AppendRecord[];
+	/**
+	 * Whether the show was hidden **in effect** at merge time, 1 or 0:
+	 * `HIDDEN_SQL`'s answer (its own `hidden`, or a hidden root it is not public
+	 * in), never the raw `series.hidden` flag. The merge refuses a mix of
+	 * hidden-in-effect and visible-in-effect seasons (`mergeSeasons`' own
+	 * `isHiddenSeries` check, as `appendRefusal`'s), and nothing finer, so this
+	 * is what every merged season shares; their raw flags may differ (in a hidden root, one hidden by
+	 * HIDE and one hidden only by its root merge together). The undo compares it
+	 * with the show's live effective hidden-ness (`isHiddenSeries`), the same
+	 * kind of value. Written once by the merge and never by a hand-on: once the
+	 * show passes to a season that joined later, that season's snapshot is its
+	 * own state then, not the merge's. Absent on a journal written before it was
+	 * kept, and filled in by `readJournal`.
+	 */
+	hiddenInEffect?: number;
+};
+
+type AppendRecord = {
+	/** When it was made: the band's UNDO names the append by it. */
+	at: number;
+	/** The seasons it brought, in their order; one taken out since leaves the list. */
+	ids: number[];
+	/**
+	 * Whether the show was hidden **in effect** when this append was made, 1 or
+	 * 0 (`HIDDEN_SQL`'s answer, as `MergeJournal.hiddenInEffect`): a newcomer
+	 * must share it, though its raw flag may differ from the show's.
+	 */
+	hiddenInEffect: number;
+	/** Tags and shelves the show gained from it: the ones it did not have before. */
+	tags: number[];
+	shelves: number[];
+	/** FOLLOW follows the last season: the show's `followed_at` before, and what it set. */
+	followedBefore: number | null;
+	followedSet: number | null;
+	/** A show with no folder takes the first newcomer's: what it set, or null. */
+	pathSet: string | null;
+	/**
+	 * A take-out's UNDO (`putSeasonBack`), not an ADD TO A SHOW: kept for the
+	 * hide baseline, offered by no band, and refused by `undoAppend`.
+	 */
+	back?: true;
 };
 
 /** The tables that key a season: a merge renumbers each one's `season`. */
@@ -1826,7 +1875,23 @@ function restoreEntries(
 function readJournal(db: Database.Database, seriesId: number): MergeJournal | null {
 	const row = db.prepare(`SELECT facts FROM season_merges WHERE series_id = ?`).get(seriesId) as
 		{ facts: string } | undefined;
-	return row ? (JSON.parse(row.facts) as MergeJournal) : null;
+	if (!row) return null;
+	const journal = JSON.parse(row.facts) as MergeJournal;
+	// A journal written before the hide state was kept (every merge since the
+	// merge landed, with no hide field at all): the merge-time effective state
+	// is any merged season's, since the merge refused a mix, so the first one no
+	// append record brought. Its snapshot holds its own `hidden` and `public`
+	// but not its root's flag, so the root's is read as it is now: no screen
+	// changes a root's `hidden` once the root is made (only the import's and
+	// the library file's inserts write it). Read here, before anything changes
+	// the rows, and kept by the next write.
+	if (journal.hiddenInEffect === undefined) {
+		const added = new Set((journal.appends ?? []).flatMap((a) => a.ids));
+		const merged = journal.order.find((id) => !added.has(id)) ?? journal.target;
+		const snap = journal.snapshots[String(merged)]?.series;
+		journal.hiddenInEffect = snap ? hiddenInEffectOf(db, snap) : 0;
+	}
+	return journal;
 }
 
 /**
@@ -2164,20 +2229,59 @@ function rehomeAddedEntries(
 }
 
 /**
- * A series' live hide state, read before the journal puts its own back: a HIDE
- * or UNHIDE made while merged is the show's, and it decides every season's on
- * the undo.
+ * `HIDDEN_SQL` over a series row as a snapshot holds it, 1 or 0: its own
+ * `hidden`, or `public = 0` in a root that is hidden. The root's flag is read
+ * as it stands now (a snapshot keeps the series' columns, not its root's).
  */
-function liveHiddenOf(db: Database.Database, id: number): number | null {
-	return (
-		(db.prepare(`SELECT hidden FROM series WHERE id = ?`).get(id) as { hidden: number })?.hidden ??
-		null
-	);
+function hiddenInEffectOf(db: Database.Database, row: JsonRow): number {
+	if (Number(row.hidden ?? 0) === 1) return 1;
+	const root = db.prepare(`SELECT hidden FROM roots WHERE id = ?`).get(row.root_id as never) as
+		{ hidden: number } | undefined;
+	return root?.hidden === 1 && Number(row.public ?? 0) === 0 ? 1 : 0;
 }
 
-/** The show's hide state at merge time, as the journal has it. */
+/**
+ * The show's live hide state, read before the journal puts its own back: a
+ * HIDE or UNHIDE made while merged is the show's, and it decides every
+ * season's on the undo. `inEffect` (1 or 0, `HIDDEN_SQL`'s) is what is compared
+ * with the journal's baseline, which is the same kind of value; `raw` is the
+ * show's own `series.hidden`, which `applyHidden` writes onto each season when
+ * the two differ. Null when the show's row is gone.
+ */
+function liveHiddenOf(db: Database.Database, id: number): { raw: number; inEffect: number } | null {
+	const row = db.prepare(`SELECT hidden FROM series WHERE id = ?`).get(id) as
+		{ hidden: number } | undefined;
+	if (!row) return null;
+	return { raw: row.hidden, inEffect: isHiddenSeries(db, id) ? 1 : 0 };
+}
+
+/**
+ * Whether the show was hidden in effect at merge time, as the journal has it:
+ * never the snapshot of `journal.target`, which after a hand-on may be a
+ * season that joined later.
+ */
 function journalHidden(journal: MergeJournal): number {
-	return Number(journal.snapshots[String(journal.target)]?.series.hidden ?? 0);
+	return journal.hiddenInEffect ?? 0;
+}
+
+/**
+ * Whether the show was hidden in effect when this season joined it: merge
+ * time, or its append's. A season whose state the show has changed since was
+ * hidden or shown while merged, and that choice is the show's and survives
+ * the undo.
+ */
+function joinedHidden(journal: MergeJournal, id: number): number {
+	const added = journal.appends?.find((a) => a.ids.includes(id));
+	return added ? added.hiddenInEffect : journalHidden(journal);
+}
+
+/** A season out of the show is out of the append that brought it. */
+function dropFromAppends(journal: MergeJournal, id: number) {
+	if (!journal.appends) return;
+	for (const a of journal.appends) a.ids = a.ids.filter((x) => x !== id);
+	journal.appends = journal.appends.filter((a) => a.ids.length > 0);
+	// A journal with no append left is the merge's own again, field for field.
+	if (journal.appends.length === 0) delete journal.appends;
 }
 
 /**
@@ -2241,15 +2345,23 @@ function restoreAll(db: Database.Database, journal: MergeJournal, tables: ChildT
 	// of the Work, which is hidden whole. A
 	// series the user has grouped elsewhere since is not its member, and the
 	// other Work must not be made mixed.
-	if (liveHidden !== null && liveHidden !== journalHidden(journal)) {
-		for (const id of journal.order) applyHidden(db, id, liveHidden);
+	// Each season against the moment it joined: a season ADD TO A SHOW brought
+	// later is compared with the show as it was then. Effective with effective:
+	// the show's own flag may differ from a season's with nobody pressing
+	// anything (mixed flags in a hidden root), and applying it then would make
+	// a season public. Only a changed effective state is a HIDE or UNHIDE, and
+	// then the show's own flag is what the user set.
+	if (liveHidden !== null)
+		for (const id of journal.order)
+			if (liveHidden.inEffect !== joinedHidden(journal, id)) applyHidden(db, id, liveHidden.raw);
+	if (liveHidden !== null && liveHidden.inEffect !== journalHidden(journal)) {
 		for (const m of journal.workMembers ?? [])
 			if (
 				!lostWorks.has(Number(m.work_id)) &&
 				canRestoreMember(db, m) &&
 				willExist(db, m.series_id)
 			)
-				applyHidden(db, m.series_id, liveHidden);
+				applyHidden(db, m.series_id, liveHidden.raw);
 	}
 }
 
@@ -2332,6 +2444,119 @@ function removeMergeAddedWorkRows(
 	}
 }
 
+/** What a season brings into a show, read before anything is written. */
+type SeasonData = ReturnType<typeof seasonData>;
+
+function seasonData(db: Database.Database, s: SeriesRow, season: number) {
+	const meta = db
+		.prepare(`SELECT origin_key AS key, path, followed_at AS followed FROM series WHERE id = ?`)
+		.get(s.id) as { key: string | null; path: string; followed: number | null };
+	return {
+		series: s,
+		season,
+		key: meta.key,
+		path: meta.path,
+		followed: meta.followed,
+		folder:
+			(
+				db.prepare(`SELECT folder FROM anime_series WHERE series_id = ?`).get(s.id) as
+					{ folder: string } | undefined
+			)?.folder ?? null,
+		links: db
+			.prepare(`SELECT * FROM series_season_links WHERE series_id = ?`)
+			.all(s.id) as JsonRow[],
+		legacy:
+			(db.prepare(`SELECT * FROM series_links WHERE series_id = ?`).get(s.id) as JsonRow) ?? null,
+		tables: SEASON_TABLES.map((table) => ({
+			table,
+			rows: db
+				.prepare(`SELECT * FROM ${quoteName(table)} WHERE series_id = ?`)
+				.all(s.id) as JsonRow[]
+		}))
+	};
+}
+
+/**
+ * Move each season onto the show under its number: its episodes (named from
+ * the show's folder), their log rows, queue and failures, its link and
+ * tracking state, and its source, folder and title as a per-season row. Every
+ * season but the show's own row is then deleted, with what cascades; the
+ * journal holds what the undo needs. One body for the merge and for ADD TO A
+ * SHOW, so the two cannot come to move a season differently. The caller has
+ * cleared the show's own rows that these replace.
+ */
+function absorbSeasons(
+	db: Database.Database,
+	target: number,
+	targetPath: string,
+	data: SeasonData[]
+) {
+	// The episodes, their log rows and their queue follow the show; each
+	// moved episode's file is named from the show's folder, and one that
+	// cannot be named is no longer marked available.
+	const set = db.prepare(
+		`UPDATE entries SET series_id = ?, season = ?, file = ?, available = ? WHERE id = ?`
+	);
+	for (const d of data) {
+		const moved = db
+			.prepare(`SELECT id, file, available FROM entries WHERE series_id = ?`)
+			.all(d.series.id) as { id: number; file: string; available: number }[];
+		for (const e of moved) {
+			const file = rebaseFile(d.path, targetPath, e.file);
+			set.run(target, d.season, file, file === '' ? 0 : e.available, e.id);
+		}
+	}
+	const others = data.filter((d) => d.series.id !== target);
+	for (const d of others)
+		for (const table of ENTRY_TABLES)
+			db.prepare(`UPDATE ${quoteName(table)} SET series_id = ? WHERE series_id = ?`).run(
+				target,
+				d.series.id
+			);
+	// Each season's link and tracking state, under its new season number.
+	for (const d of data) {
+		for (const row of d.links)
+			insertRow(db, 'series_season_links', { ...row, series_id: target, season: d.season });
+		if (d.links.length === 0 && d.legacy) {
+			const l = d.legacy;
+			if (l.anilist_id !== null || l.mal_id !== null)
+				db.prepare(
+					`INSERT OR REPLACE INTO series_season_links
+					(series_id, season, part, anilist_id, mal_id, via, title, cover_url, linked_at,
+						resolved_at, filled_rating, score, format)
+					VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
+				).run(
+					target,
+					d.season,
+					l.anilist_id as never,
+					l.mal_id as never,
+					l.via as never,
+					l.title as never,
+					l.cover_url as never,
+					l.linked_at as never,
+					l.resolved_at as never,
+					l.filled_rating as never,
+					l.score as never
+				);
+		}
+		for (const group of d.tables)
+			for (const row of group.rows)
+				insertRow(db, group.table, { ...row, series_id: target, season: d.season });
+	}
+	const ids = data.map((d) => d.series.id);
+	db.prepare(`DELETE FROM series_links WHERE series_id IN (${ids.map(() => '?').join(',')})`).run(
+		...ids
+	);
+	// The seasons' own rows go, and with them what cascades: the journal
+	// has every row the undo will need to put them back.
+	for (const d of others) db.prepare(`DELETE FROM series WHERE id = ?`).run(d.series.id);
+	for (const d of data)
+		db.prepare(
+			`INSERT INTO series_season_facts (series_id, season, origin_key, folder, source_title)
+			VALUES (?, ?, ?, ?, ?)`
+		).run(target, d.season, d.key, d.folder, d.series.title);
+}
+
 export type MergeResult = { seriesId: number; seasons: number; order: number[] };
 
 /**
@@ -2366,6 +2591,14 @@ export function mergeSeasons(opts: {
 				)
 			)
 				throw new GroupingError(MIXED);
+			// Alike roots are not enough: in one root a hidden series and a visible
+			// one differ in effect (HIDDEN_SQL), as ADD TO A SHOW's own refusal
+			// says. The journal's hide baseline (`hiddenInEffect`) is the one
+			// effective state every season shares, so a mix is refused here, from
+			// any door: a direct or stale `/?/group`, or UNGROUP's UNDO after one
+			// split series was hidden or shown.
+			const hidden = isHiddenSeries(db, order[0]);
+			if (order.some((id) => isHiddenSeries(db, id) !== hidden)) throw new GroupingError(MIXED);
 			for (const s of seasons) {
 				if (seasonFacts(s.id, db).length > 0)
 					throw new GroupingError(`"${s.title}" is already part of a merged show`);
@@ -2407,37 +2640,7 @@ export function mergeSeasons(opts: {
 				if (w) works.push(w);
 			}
 
-			const data = seasons.map((s, i) => {
-				const meta = db
-					.prepare(
-						`SELECT origin_key AS key, path, followed_at AS followed FROM series WHERE id = ?`
-					)
-					.get(s.id) as { key: string | null; path: string; followed: number | null };
-				return {
-					series: s,
-					season: i + 1,
-					key: meta.key,
-					path: meta.path,
-					followed: meta.followed,
-					folder:
-						(
-							db.prepare(`SELECT folder FROM anime_series WHERE series_id = ?`).get(s.id) as
-								{ folder: string } | undefined
-						)?.folder ?? null,
-					links: db
-						.prepare(`SELECT * FROM series_season_links WHERE series_id = ?`)
-						.all(s.id) as JsonRow[],
-					legacy:
-						(db.prepare(`SELECT * FROM series_links WHERE series_id = ?`).get(s.id) as JsonRow) ??
-						null,
-					tables: SEASON_TABLES.map((table) => ({
-						table,
-						rows: db
-							.prepare(`SELECT * FROM ${quoteName(table)} WHERE series_id = ?`)
-							.all(s.id) as JsonRow[]
-					}))
-				};
-			});
+			const data = seasons.map((s, i) => seasonData(db, s, i + 1));
 			const target = order[0];
 			// The show's folder is the first season's that has one, so a streaming
 			// first season does not erase the later seasons' files; the journal's
@@ -2503,80 +2706,39 @@ export function mergeSeasons(opts: {
 					);
 				}
 			}
-			// The episodes, their log rows and their queue follow the show; each
-			// moved episode's file is named from the show's folder, and one that
-			// cannot be named is no longer marked available.
-			for (const d of data) {
-				const moved = db
-					.prepare(`SELECT id, file, available FROM entries WHERE series_id = ?`)
-					.all(d.series.id) as { id: number; file: string; available: number }[];
-				const set = db.prepare(
-					`UPDATE entries SET series_id = ?, season = ?, file = ?, available = ? WHERE id = ?`
-				);
-				for (const e of moved) {
-					const file = rebaseFile(d.path, targetPath, e.file);
-					set.run(target, d.season, file, file === '' ? 0 : e.available, e.id);
-				}
-			}
-			for (const d of data.slice(1)) {
-				db.prepare(`UPDATE reading_events SET series_id = ? WHERE series_id = ?`).run(
-					target,
-					d.series.id
-				);
-				db.prepare(`UPDATE download_queue SET series_id = ? WHERE series_id = ?`).run(
-					target,
-					d.series.id
-				);
-				db.prepare(`UPDATE episode_failures SET series_id = ? WHERE series_id = ?`).run(
-					target,
-					d.series.id
-				);
-			}
-			// Each season's link and tracking state, under its new season number.
+			// Each season's link and tracking state goes in under its new season
+			// number, so the show's own rows under their old numbers go first.
 			db.prepare(`DELETE FROM series_season_links WHERE series_id = ?`).run(target);
 			for (const table of SEASON_TABLES)
 				db.prepare(`DELETE FROM ${quoteName(table)} WHERE series_id = ?`).run(target);
-			for (const d of data) {
-				for (const row of d.links)
-					insertRow(db, 'series_season_links', { ...row, series_id: target, season: d.season });
-				if (d.links.length === 0 && d.legacy) {
-					const l = d.legacy;
-					if (l.anilist_id !== null || l.mal_id !== null)
-						db.prepare(
-							`INSERT OR REPLACE INTO series_season_links
-							(series_id, season, part, anilist_id, mal_id, via, title, cover_url, linked_at,
-								resolved_at, filled_rating, score, format)
-							VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
-						).run(
-							target,
-							d.season,
-							l.anilist_id as never,
-							l.mal_id as never,
-							l.via as never,
-							l.title as never,
-							l.cover_url as never,
-							l.linked_at as never,
-							l.resolved_at as never,
-							l.filled_rating as never,
-							l.score as never
-						);
-				}
-				for (const group of d.tables)
-					for (const row of group.rows)
-						insertRow(db, group.table, { ...row, series_id: target, season: d.season });
-			}
-			db.prepare(`DELETE FROM series_links WHERE series_id IN (${inList})`).run();
-			// The seasons' own rows go, and with them what cascades: the journal
-			// has every row this merge will need to put them back.
-			for (const d of data.slice(1)) db.prepare(`DELETE FROM series WHERE id = ?`).run(d.series.id);
 			db.prepare(`DELETE FROM series_season_facts WHERE series_id = ?`).run(target);
-			for (const d of data)
-				db.prepare(
-					`INSERT INTO series_season_facts (series_id, season, origin_key, folder, source_title)
-					VALUES (?, ?, ?, ?, ?)`
-				).run(target, d.season, d.key, d.folder, d.series.title);
+			const endedBefore = (w: JsonRow) =>
+				!!db
+					.prepare(`SELECT 1 FROM works_ended WHERE created_at = ? AND name = ?`)
+					.get(w.created_at as never, w.name as never);
+			const keptEnded = works.filter(endedBefore);
+			absorbSeasons(db, target, targetPath, data);
+			// A Work the merge ends is held for the undo, not ended by the user:
+			// `work_ended_kept` would keep its facts for an UNDO of an end no one
+			// made, and UNGROUP, which brings the Work back, would leave that row.
+			for (const w of works)
+				if (!keptEnded.includes(w))
+					db.prepare(`DELETE FROM works_ended WHERE created_at = ? AND name = ?`).run(
+						w.created_at as never,
+						w.name as never
+					);
 			resequenceAnime(db, target);
-			const journal: MergeJournal = { target, order, entries, snapshots, works, workMembers };
+			const journal: MergeJournal = {
+				target,
+				order,
+				entries,
+				snapshots,
+				works,
+				workMembers,
+				// The show's snapshot is the merge's moment: effective, as the undo
+				// compares it (every merged season shares it; their flags need not).
+				hiddenInEffect: hiddenInEffectOf(db, snapshots[String(target)].series)
+			};
 			writeJournal(db, journal, now);
 			reserveReservations(db, journal, now);
 			return { seriesId: target, seasons: order.length, order };
@@ -2591,6 +2753,499 @@ export function mergeState(seriesId: number): { seasons: number; madeAt: number 
 		.get(seriesId) as { made_at: number; facts: string } | undefined;
 	if (!row) return null;
 	return { seasons: (JSON.parse(row.facts) as MergeJournal).order.length, madeAt: row.made_at };
+}
+
+/** A series' effective hidden-ness, `HIDDEN_SQL`'s: its own flag, or a hidden root it is not public in. */
+function isHiddenSeries(db: Database.Database, id: number): boolean {
+	return !!db
+		.prepare(
+			`SELECT 1 FROM series s JOIN roots r ON r.id = s.root_id WHERE s.id = ? AND ${HIDDEN_SQL}`
+		)
+		.get(id);
+}
+
+/**
+ * Why a series cannot be a newcomer to any show, or null. The merge's own
+ * refusals, and one of its own: a series in a Work. Its Work membership has no
+ * place in the show's journal (the journal's Works are merge time's), so it is
+ * taken out of its Work first, and the sheet offers it no show until then.
+ */
+function newcomerRefusal(db: Database.Database, id: number): string | null {
+	const s = seriesRow(db, id);
+	const live = db.prepare(
+		`SELECT 1 FROM series WHERE id = ? AND reserve_at IS NULL AND in_library = 1`
+	);
+	if (!s || !live.get(id)) return 'a season no longer exists';
+	if (kindFacts(s.kind).medium !== 'video') return 'only anime seasons make a show';
+	if (seasonFacts(s.id, db).length > 0) return `"${s.title}" is already part of a merged show`;
+	if (ownSeasonOf(db, s.id) === 0) return `"${s.title}" already holds more than one season`;
+	return null;
+}
+
+/**
+ * Whether a newcomer's Work keeps it from this show: any Work but the one
+ * this show's merge holds for its undo. A season taken out goes back into
+ * that held Work (the take-out's own rule), and its snapshot carries the
+ * membership, so UNGROUP still brings the Work back whole; any other Work's
+ * membership has no place in the journal, whose Works are merge time's.
+ */
+function inOtherWork(db: Database.Database, showId: number, id: number): boolean {
+	const work = workHoldingSeries(db, id);
+	if (work === null) return false;
+	return !db
+		.prepare(`SELECT 1 FROM season_reservations WHERE merge = ? AND kind = 'works' AND id = ?`)
+		.get(showId, work);
+}
+
+/** Why these newcomers cannot join this show, or null. */
+function appendRefusal(db: Database.Database, showId: number, ids: number[]): string | null {
+	if (!readJournal(db, showId)) return 'this series is not a merged show';
+	if (ids.includes(showId)) return 'a show cannot take itself';
+	const show = seriesRow(db, showId);
+	if (!show) return 'the show no longer exists';
+	const roots = [show.root_id, ...ids.map((id) => seriesRow(db, id)?.root_id ?? show.root_id)];
+	if (!alike(db, roots)) return MIXED;
+	const hidden = isHiddenSeries(db, showId);
+	if (ids.some((id) => isHiddenSeries(db, id) !== hidden)) return MIXED;
+	const worked = ids.find((id) => inOtherWork(db, showId, id));
+	if (worked !== undefined)
+		return `"${seriesRow(db, worked)?.title ?? ''}" is in a Work: take it out of the Work first`;
+	return null;
+}
+
+export type ShowToJoin = {
+	id: number;
+	name: string;
+	/** Its seasons as they stand, in order: S1, S2, … */
+	seasons: { number: number; title: string }[];
+	/** Its last watch, for the list's order after the closest title. */
+	watchedAt: number | null;
+};
+
+/**
+ * ADD TO A SHOW · N: the merged shows this selection could join, the closest
+ * title first, then the one watched most recently (doc/WORKS.md). Nothing
+ * else: a selection any of whose series cannot be a newcomer joins none, so
+ * N is 0. `reveal` off lists no hidden show; and since a newcomer joins only
+ * a show as hidden as itself, a hidden id asked with reveal off learns nothing.
+ */
+export function showsToJoin(seriesIds: number[], reveal: boolean): ShowToJoin[] {
+	const db = getDb();
+	const ids = [...new Set(seriesIds)];
+	if (ids.length === 0 || ids.some((id) => newcomerRefusal(db, id) !== null)) return [];
+	const shows = (
+		db
+			.prepare(
+				`SELECT s.id, s.title AS name,
+					(SELECT MAX(e.last_opened_at) FROM entries e WHERE e.series_id = s.id) AS watchedAt
+				FROM season_merges m JOIN series s ON s.id = m.series_id JOIN roots r ON r.id = s.root_id
+				WHERE ${libraryWhere(reveal)}`
+			)
+			.all() as { id: number; name: string; watchedAt: number | null }[]
+	)
+		.filter((s) => appendRefusal(db, s.id, ids) === null)
+		.map((s) => ({
+			...s,
+			seasons: (
+				db
+					.prepare(
+						`SELECT season AS number, COALESCE(source_title, '') AS title FROM series_season_facts
+						WHERE series_id = ? ORDER BY season`
+					)
+					.all(s.id) as { number: number; title: string }[]
+			).map((f) => ({ number: f.number, title: f.title }))
+		}));
+	const titles = ids.map((id) => seriesRow(db, id)?.title ?? '');
+	return rankShows(
+		titles,
+		shows.map((s) => ({ ...s, seasons: s.seasons.map((f) => f.title) }))
+	).map((s) => shows.find((x) => x.id === s.id)!);
+}
+
+/**
+ * MIGHT BE SEASON N OF <SHOW> (doc/WORKS.md, "A season added later"): the
+ * one show a series added later might be the next season of. Nothing joins
+ * here: ADD AS SEASON N opens the GROUP sheet, and only its tap merges.
+ */
+export type SeasonOffer = {
+	/** The show: a merged one, or an anime of one season (`merged` false). */
+	showId: number;
+	name: string;
+	merged: boolean;
+	/** The number the newcomer would take: the show's seasons plus one. */
+	season: number;
+	/** `SAME SOURCE · THE SAME TITLE WITH “SEASON 3” · THAT SHOW HAS 2 SEASONS, 40 EPISODES`. */
+	reason: string;
+	/** What NOT THIS stores for the newcomer (`tmdb_offers_declined`): `show:<the show's key>`. */
+	key: string;
+};
+
+/**
+ * The offer for one series, or null. None for a series that is not an
+ * anime in the library, is hidden with reveal off, holds more than one season
+ * of its own, is merged or held by a merge, or is in a Work; and none naming
+ * a show it could not join: another source, another hidden-ness or root, one
+ * in a Work, or one the user said NOT THIS to for this series. The title rule
+ * is `newcomerSeason`: the show's name or a season's title with the next
+ * season's marker after it. Of several shows that pass, the closest title,
+ * then the one watched most recently, then the one made first (`rankShows`).
+ */
+export function seasonOfferFor(seriesId: number, reveal: boolean): SeasonOffer | null {
+	const db = getDb();
+	const me = db
+		.prepare(`SELECT id, title, origin_key AS key FROM series WHERE id = ?`)
+		.get(seriesId) as { id: number; title: string; key: string | null } | undefined;
+	if (!me || newcomerRefusal(db, seriesId) !== null) return null;
+	const hidden = isHiddenSeries(db, seriesId);
+	// The card's rule, said first and cheaply: the filters below would come to
+	// the same (reveal off lists no hidden show, and a hidden newcomer joins only
+	// a hidden one), after reading every anime in the library.
+	if (hidden && !reveal) return null;
+	if (workHoldingSeries(db, seriesId) !== null) return null;
+	const source = sourceOfKey(me.key);
+	if (!source) return null;
+	const declined = db.prepare(
+		`SELECT 1 FROM tmdb_offers_declined WHERE series_id = ? AND offer = ?`
+	);
+	// Cut to what the library file keeps (`tmdb_offers_declined.offer`, 500) and
+	// UNDO takes: a prefix of a source key is as stable as the key across a
+	// restore, where a cut the file made on its own would no longer match.
+	const keyOf = (show: { id: number; key: string | null }) =>
+		`show:${(show.key ?? `series-${show.id}`).slice(0, 480)}`;
+	type Candidate = {
+		id: number;
+		name: string;
+		key: string | null;
+		watchedAt: number | null;
+		merged: number;
+	};
+	// Video kinds only, in SQL: the library's other series can never be a season.
+	const video = KINDS.filter((k) => kindFacts(k).medium === 'video');
+	const candidates = db
+		.prepare(
+			`SELECT s.id, s.title AS name, s.origin_key AS key,
+				(SELECT MAX(e.last_opened_at) FROM entries e WHERE e.series_id = s.id) AS watchedAt,
+				EXISTS (SELECT 1 FROM season_merges m WHERE m.series_id = s.id) AS merged
+			FROM series s JOIN roots r ON r.id = s.root_id
+			WHERE s.id != ? AND s.reserve_at IS NULL AND s.kind IN (${video.map(() => '?').join(',')})
+			AND ${libraryWhere(reveal)}`
+		)
+		.all(seriesId, ...video) as Candidate[];
+	const seasonsOf = db.prepare(
+		`SELECT origin_key AS key, COALESCE(source_title, '') AS title
+		FROM series_season_facts WHERE series_id = ? ORDER BY season`
+	);
+	// The cheap tests first (the source, then the title), the refusals last.
+	const shows = candidates
+		.map((c) => {
+			const facts = c.merged
+				? (seasonsOf.all(c.id) as { key: string | null; title: string }[]).map((f) => ({
+						key: f.key ?? c.key,
+						title: f.title
+					}))
+				: [{ key: c.key, title: c.name }];
+			return { ...c, facts, seasons: facts.map((f) => f.title) };
+		})
+		.filter((c) => c.facts.some((f) => sourceOfKey(f.key) === source))
+		// An anime on its own is a show's first season only when its title says no
+		// other: "X Season 3" alone is no show of one that "X Season 2" follows.
+		.filter((c) => c.merged || seasonMark(c.name) === null)
+		.map((c) => ({ ...c, mark: newcomerSeason(me.title, { name: c.name, seasons: c.seasons }) }))
+		.filter((c) => c.mark !== null)
+		.filter((c) => {
+			if (c.merged) return appendRefusal(db, c.id, [seriesId]) === null;
+			// An anime of one season, which GROUP AS ONE SHOW would merge with it.
+			if (newcomerRefusal(db, c.id) !== null) return false;
+			if (workHoldingSeries(db, c.id) !== null) return false;
+			const roots = [c.id, seriesId].map((id) => seriesRow(db, id)!.root_id);
+			return alike(db, roots) && isHiddenSeries(db, c.id) === hidden;
+		})
+		.filter((c) => !declined.get(seriesId, keyOf(c)));
+	const show = rankShows([me.title], shows)[0];
+	if (!show) return null;
+	const episodes = (
+		db
+			.prepare(
+				`SELECT COUNT(*) AS n FROM entries WHERE series_id = ? AND shadowed = 0 AND matter = ''`
+			)
+			.get(show.id) as { n: number }
+	).n;
+	const n = show.facts.length;
+	return {
+		showId: show.id,
+		name: show.name,
+		merged: show.merged === 1,
+		season: n + 1,
+		reason: [
+			'SAME SOURCE',
+			`THE SAME TITLE WITH “${show.mark!.marker.toUpperCase()}”`,
+			`THAT ${show.merged ? 'SHOW' : 'SERIES'} HAS ${n} ${n === 1 ? 'SEASON' : 'SEASONS'}, ${episodes} ${episodes === 1 ? 'EPISODE' : 'EPISODES'}`
+		].join(' · '),
+		key: keyOf(show)
+	};
+}
+
+/** NOT THIS on MIGHT BE SEASON N: this series is never offered that show again. */
+export function declineSeasonOffer(seriesId: number, key: string, now = Date.now()): void {
+	getDb()
+		.prepare(
+			`INSERT INTO tmdb_offers_declined (series_id, offer, at) VALUES (?, ?, ?)
+			ON CONFLICT (series_id, offer) DO NOTHING`
+		)
+		.run(seriesId, key, now);
+}
+
+/** UNDO on NOT THIS · WON'T ASK AGAIN: the offer can come back. */
+export function undoSeasonDecline(seriesId: number, key: string): void {
+	getDb()
+		.prepare(`DELETE FROM tmdb_offers_declined WHERE series_id = ? AND offer = ?`)
+		.run(seriesId, key);
+}
+
+export type AppendResult = { seriesId: number; added: number[]; seasons: number; at: number };
+
+/**
+ * ADD TO A SHOW: put seasons into a merged show as its last ones, in the
+ * order given. Each moves as a merged season does (`absorbSeasons`), its
+ * snapshot joins the journal, and the show keeps its rating, FAV, name and
+ * cover; its tags and shelves join the show's, and FOLLOW follows the new last
+ * season. The journal remembers what this append changed on the show
+ * (`AppendRecord`), so its UNDO (`undoAppend`) takes out only what came in,
+ * and UNGROUP puts every season back, appended or merged.
+ */
+export function appendSeasons(opts: {
+	showId: number;
+	seriesIds: number[];
+	now?: number;
+}): AppendResult {
+	const db = getDb();
+	const now = opts.now ?? Date.now();
+	return db
+		.transaction((): AppendResult => {
+			const target = opts.showId;
+			const ids = opts.seriesIds;
+			if (ids.length === 0) throw new GroupingError('no season to add');
+			if (new Set(ids).size !== ids.length) throw new GroupingError('a season is named twice');
+			for (const id of ids) {
+				const why = newcomerRefusal(db, id);
+				if (why) throw new GroupingError(why);
+			}
+			const why = appendRefusal(db, target, ids);
+			if (why) throw new GroupingError(why);
+			const journal = readJournal(db, target)!;
+			if (ids.some((id) => journal.order.includes(id)))
+				throw new GroupingError('a season is already part of this show');
+
+			const tables = seriesChildTables(db);
+			const seasons = ids.map((id) => seriesRow(db, id)!);
+			for (const s of seasons) journal.snapshots[String(s.id)] = snapshotSeries(db, s.id, tables);
+			const base = journal.order.length;
+			const data = seasons.map((s, i) => seasonData(db, s, base + i + 1));
+			// A show that has no folder (every season streamed) takes the first
+			// newcomer's that has one, as the merge would have; its episodes have
+			// no file to be named from it.
+			const showPath = seriesPathOf(db, target);
+			const pathSet = showPath === '' ? (data.find((d) => d.path !== '')?.path ?? null) : null;
+			const targetPath = pathSet ?? showPath;
+			const paths = new Map(data.map((d) => [d.series.id, d.path]));
+			const marks = ids.map(() => '?').join(',');
+			const entries = (
+				db
+					.prepare(
+						`SELECT id, series_id, season, position, file, available FROM entries
+						WHERE series_id IN (${marks}) ORDER BY id`
+					)
+					.all(...ids) as Omit<EntrySnapshot, 'mergeFile'>[]
+			).map((e) => ({
+				...e,
+				mergeFile: rebaseFile(paths.get(e.series_id) ?? '', targetPath, e.file)
+			}));
+			const show = db
+				.prepare(`SELECT followed_at AS followed FROM series WHERE id = ?`)
+				.get(target) as { followed: number | null };
+			// Read before anything is absorbed: the show's moment, effective, as
+			// the merge's own baseline is.
+			const showHiddenInEffect = isHiddenSeries(db, target) ? 1 : 0;
+			const had = (sql: string) =>
+				new Set((db.prepare(sql).all(target) as { id: number }[]).map((r) => r.id));
+			const tagsBefore = had(`SELECT tag_id AS id FROM series_tags WHERE series_id = ?`);
+			const shelvesBefore = had(
+				`SELECT collection_id AS id FROM collection_series WHERE series_id = ?`
+			);
+			// FOLLOW asks the last season, which is now the newcomer: a show that
+			// was followed stays followed, now asking the newcomer's source, and
+			// nothing else about it changes; a show nobody followed takes the
+			// newcomer's FOLLOW, if it had one (doc/WORKS.md, "Adding a season to a
+			// show"). The merge's own rule (the last season's alone) is for a show
+			// being made, where no show's FOLLOW is there yet to keep.
+			const followedSet = show.followed ?? data[data.length - 1].followed;
+
+			if (pathSet !== null)
+				db.prepare(`UPDATE series SET path = ? WHERE id = ?`).run(pathSet, target);
+			db.prepare(`UPDATE series SET followed_at = ? WHERE id = ?`).run(followedSet, target);
+			db.prepare(
+				`INSERT OR IGNORE INTO series_tags (series_id, tag_id)
+				SELECT ?, tag_id FROM series_tags WHERE series_id IN (${marks})`
+			).run(target, ...ids);
+			db.prepare(
+				`INSERT OR IGNORE INTO collection_series (collection_id, series_id)
+				SELECT collection_id, ? FROM collection_series WHERE series_id IN (${marks})`
+			).run(target, ...ids);
+			const gained = (sql: string, before: Set<number>) =>
+				(db.prepare(sql).all(target) as { id: number }[])
+					.map((r) => r.id)
+					.filter((id) => !before.has(id));
+			const tags = gained(`SELECT tag_id AS id FROM series_tags WHERE series_id = ?`, tagsBefore);
+			const shelves = gained(
+				`SELECT collection_id AS id FROM collection_series WHERE series_id = ?`,
+				shelvesBefore
+			);
+			absorbSeasons(db, target, targetPath, data);
+			resequenceAnime(db, target);
+
+			journal.order.push(...ids);
+			journal.entries.push(...entries);
+			journal.appends = [
+				...(journal.appends ?? []),
+				{
+					at: now,
+					ids: [...ids],
+					hiddenInEffect: showHiddenInEffect,
+					tags,
+					shelves,
+					followedBefore: show.followed,
+					followedSet,
+					pathSet
+				}
+			];
+			writeJournal(db, journal, now);
+			reserveReservations(db, journal, now);
+			return { seriesId: target, added: [...ids], seasons: journal.order.length, at: now };
+		})
+		.immediate();
+}
+
+/** The appends a show's band can still undo: each one's moment and the seasons it brought, by number. */
+export function appendsOf(seriesId: number): { at: number; seasons: number[] }[] {
+	const journal = readJournal(getDb(), seriesId);
+	return (journal?.appends ?? [])
+		.filter((a) => !a.back)
+		.map((a) => ({
+			at: a.at,
+			seasons: a.ids.map((id) => journal!.order.indexOf(id) + 1)
+		}));
+}
+
+/**
+ * ADD TO A SHOW's UNDO: take out exactly the seasons that append brought, the
+ * last first, each as SEASONS · EDIT's ✕ would (`takeOutSeason`), then give
+ * the show back what the append changed on it -- the tags and shelves it
+ * gained, its FOLLOW and its folder -- where nothing has changed them since.
+ * A season taken out since is not taken twice. Refuses where the show would
+ * be left with one season: that is UNGROUP, and the band does not say so.
+ */
+export function undoAppend(showId: number, at: number, now = Date.now()): number[] {
+	const db = getDb();
+	return db
+		.transaction((): number[] => {
+			const journal = readJournal(db, showId);
+			const record = journal?.appends?.find((a) => a.at === at && !a.back);
+			if (!journal || !record) throw new GroupingError('that season is no longer in the show');
+			const taking = record.ids.filter((id) => journal.order.includes(id));
+			if (journal.order.length - taking.length < 2)
+				throw new GroupingError('the show would keep one season: UNGROUP it instead');
+			// Each season's highlights as the journal has them, read before the
+			// take-out drops its snapshot: moving an episode back fires
+			// `highlights_entry_numbered`, and the undo's picture wins, as UNGROUP's does.
+			const highlights = { ...journal, order: taking };
+			for (const id of [...taking].reverse()) {
+				const order = readJournal(db, showId)!.order;
+				takeOutSeason(showId, order.indexOf(id) + 1, now);
+			}
+			restoreJournalHighlights(db, highlights, taking);
+			for (const tag of record.tags)
+				db.prepare(`DELETE FROM series_tags WHERE series_id = ? AND tag_id = ?`).run(showId, tag);
+			for (const shelf of record.shelves)
+				db.prepare(`DELETE FROM collection_series WHERE series_id = ? AND collection_id = ?`).run(
+					showId,
+					shelf
+				);
+			db.prepare(`UPDATE series SET followed_at = ? WHERE id = ? AND followed_at IS ?`).run(
+				record.followedBefore,
+				showId,
+				record.followedSet
+			);
+			// The folder goes back to none only while no episode is named from it.
+			if (record.pathSet !== null)
+				db.prepare(
+					`UPDATE series SET path = '' WHERE id = ? AND path = ?
+						AND NOT EXISTS (SELECT 1 FROM entries WHERE series_id = ? AND file != '')`
+				).run(showId, record.pathSet, showId);
+			return taking;
+		})
+		.immediate();
+}
+
+export type ShowSeason = {
+	/** Its number in the show: S1, S2, … */
+	number: number;
+	/** The series it was, and is again once taken out. */
+	seriesId: number;
+	/** The source's title for it, as the merge kept it. */
+	title: string;
+};
+
+/** A merged show's seasons in order, for SEASONS · EDIT. Empty for any other series. */
+export function showSeasons(seriesId: number): ShowSeason[] {
+	const db = getDb();
+	const journal = readJournal(db, seriesId);
+	if (!journal) return [];
+	const titles = new Map(
+		(
+			db
+				.prepare(
+					`SELECT season, COALESCE(source_title, '') AS title FROM series_season_facts WHERE series_id = ?`
+				)
+				.all(seriesId) as { season: number; title: string }[]
+		).map((r) => [r.season, r.title])
+	);
+	return journal.order.map((id, i) => ({
+		number: i + 1,
+		seriesId: id,
+		title: titles.get(i + 1) ?? ''
+	}));
+}
+
+/**
+ * A take-out's UNDO: the season taken out goes back into the show under the
+ * number it had. It joins as ADD TO A SHOW's newcomers do (so UNGROUP still
+ * puts it back as its own series) and is renumbered into its place; the show's
+ * FOLLOW stays the show's unless it is the last season again.
+ */
+export function putSeasonBack(
+	showId: number,
+	seriesId: number,
+	season: number,
+	now = Date.now()
+): void {
+	const db = getDb();
+	db.transaction(() => {
+		const before = db.prepare(`SELECT followed_at AS f FROM series WHERE id = ?`).get(showId) as
+			{ f: number | null } | undefined;
+		const made = appendSeasons({ showId, seriesIds: [seriesId], now });
+		const journal = readJournal(db, showId)!;
+		const record = journal.appends!.find((a) => a.at === made.at && a.ids.includes(seriesId))!;
+		record.back = true;
+		writeJournal(db, journal, now);
+		const n = made.seasons;
+		const place = Math.min(Math.max(1, Math.trunc(season)), n);
+		if (place !== n) {
+			const order = Array.from({ length: n - 1 }, (_, i) => i + 1);
+			order.splice(place - 1, 0, n);
+			permuteSeasons(db, readJournal(db, showId)!, order, now);
+			db.prepare(`UPDATE series SET followed_at = ? WHERE id = ?`).run(before?.f ?? null, showId);
+		}
+	}).immediate();
 }
 
 /**
@@ -2623,6 +3278,69 @@ function endWorksOfOne(db: Database.Database) {
 	).run();
 }
 
+/** The tables whose rows a show keys by its season: a renumber permutes each. */
+const SEASON_KEYED = ['series_season_facts', 'series_season_links', ...SEASON_TABLES] as const;
+
+/**
+ * Renumber a show's seasons in place: `seasons` is the show's season numbers
+ * in their new order (`[2, 1, 3]` swaps the first two). Every row keyed by a
+ * season moves with it, through negative numbers so no primary key collides,
+ * and the journal's order with them, so an undo still knows which series each
+ * season was. A waiting highlight moves before the episodes, so
+ * `highlights_entry_numbered` never joins it to another season's episode;
+ * a joined one follows its episode through that trigger.
+ */
+function permuteSeasons(
+	db: Database.Database,
+	journal: MergeJournal,
+	seasons: number[],
+	now: number
+) {
+	const n = journal.order.length;
+	const sorted = [...seasons].sort((a, b) => a - b);
+	if (seasons.length !== n || sorted.some((v, i) => v !== i + 1))
+		throw new GroupingError('the seasons named are not the show’s');
+	const to = new Map(seasons.map((old, i) => [old, i + 1]));
+	if ([...to].every(([old, next]) => old === next)) return;
+	const target = journal.target;
+	const cases = (sign: 1 | -1) =>
+		[...to].map(([old, next]) => `WHEN ${old} THEN ${sign * next}`).join(' ');
+	const negate = (table: string, where = '') => {
+		db.prepare(
+			`UPDATE ${quoteName(table)} SET season = CASE season ${cases(-1)} END
+			WHERE series_id = ? AND season BETWEEN 1 AND ${n}${where}`
+		).run(target);
+		db.prepare(
+			`UPDATE ${quoteName(table)} SET season = -season WHERE series_id = ? AND season < 0${where}`
+		).run(target);
+	};
+	negate('highlights', ' AND entry_id IS NULL');
+	for (const table of SEASON_KEYED) negate(table);
+	db.prepare(
+		`UPDATE entries SET season = CASE season ${cases(1)} END
+		WHERE series_id = ? AND season BETWEEN 1 AND ${n}`
+	).run(target);
+	const order = new Array<number>(n);
+	for (const [old, next] of to) order[next - 1] = journal.order[old - 1];
+	journal.order = order;
+	resequenceAnime(db, target);
+	writeJournal(db, journal, now);
+}
+
+/**
+ * SEASONS · EDIT's ↑ ↓: renumber a merged show's seasons, `seasons` being
+ * its season numbers in their new order. What each season holds goes with
+ * it; UNGROUP and a take-out still put every series back as it was.
+ */
+export function renumberSeasons(seriesId: number, seasons: number[], now = Date.now()): void {
+	const db = getDb();
+	db.transaction(() => {
+		const journal = readJournal(db, seriesId);
+		if (!journal) throw new GroupingError('this series is not a merged show');
+		permuteSeasons(db, journal, seasons, now);
+	}).immediate();
+}
+
 /**
  * Take one season out of a merged show (SEASONS · EDIT; no screen yet).
  * A season becomes a series of its own again with its source, link, files and
@@ -2634,14 +3352,27 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 	const db = getDb();
 	return db
 		.transaction((): number => {
-			const journal = readJournal(db, seriesId);
+			let journal = readJournal(db, seriesId);
 			if (!journal) throw new GroupingError('this series is not a merged show');
-			const idx = season - 1;
+			let idx = season - 1;
 			if (!Number.isInteger(idx) || idx < 0 || idx >= journal.order.length)
 				throw new GroupingError('no such season');
 			if (journal.order.length < 2) throw new GroupingError('a show needs two seasons');
 			const tables = seriesChildTables(db);
 			const taken = journal.order[idx];
+			// The show's own row renumbered away from S1 (SEASONS · EDIT's ↑ ↓) comes
+			// to the front first, so the path below hands the show on as it always
+			// has; the seasons before it close up again when it goes.
+			if (taken === journal.target && idx > 0 && journal.order.length > 2) {
+				permuteSeasons(
+					db,
+					journal,
+					[season, ...journal.order.map((_, i) => i + 1).filter((n) => n !== season)],
+					now
+				);
+				journal = readJournal(db, seriesId)!;
+				idx = 0;
+			}
 			const known = new Set(journal.entries.map((e) => e.id));
 
 			// Two seasons: taking either out restores both, and the show is gone.
@@ -2652,7 +3383,7 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 				return taken;
 			}
 
-			if (idx > 0) {
+			if (taken !== journal.target) {
 				const snap = journal.snapshots[String(taken)];
 				const showPath = seriesPathOf(db, seriesId);
 				const liveFolders = liveSeasonFolders(db, journal);
@@ -2682,8 +3413,8 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 				restoreSnapshot(db, taken, snap, lostWorks);
 				// A hide made while merged is the show's; the season goes out
 				// hidden with it.
-				if (liveHidden !== null && liveHidden !== journalHidden(journal))
-					applyHidden(db, taken, liveHidden);
+				if (liveHidden !== null && liveHidden.inEffect !== joinedHidden(journal, taken))
+					applyHidden(db, taken, liveHidden.raw);
 				restoreEntries(
 					db,
 					journal,
@@ -2777,6 +3508,7 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 					(m) => Number(m.series_id) !== taken
 				);
 				delete journal.snapshots[String(taken)];
+				dropFromAppends(journal, taken);
 				writeJournal(db, journal, now);
 				// A Work that ends here keeps its id reserved for the undo: reserve
 				// after ending, never before, or a new Work takes the id.
@@ -2943,6 +3675,7 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 			journal.workMembers = (journal.workMembers ?? []).filter(
 				(m) => Number(m.series_id) !== taken
 			);
+			dropFromAppends(journal, taken);
 			writeJournal(db, journal, now, seriesId);
 			// A Work that ends here keeps its id reserved for the undo.
 			endWorksOfOne(db);

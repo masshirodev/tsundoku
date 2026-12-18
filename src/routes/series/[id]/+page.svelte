@@ -29,6 +29,7 @@
 	import BookSheet from './BookSheet.svelte';
 	import type { GroupBook } from './other-forms.server';
 	import GroupSheet from '../../GroupSheet.svelte';
+	import SeasonsSheet from './SeasonsSheet.svelte';
 	import Band, { clearBandUrl } from '$lib/components/chrome/Band.svelte';
 	import KeepAsk from '$lib/components/web/KeepAsk.svelte';
 	import NavLine from '$lib/components/waiting/NavLine.svelte';
@@ -191,6 +192,52 @@
 	const mergedShow = $derived(
 		!!data.merged && page.url.searchParams.get('merge') === '1' && created > 0
 	);
+	/**
+	 * ADD TO A SHOW's band: the append the redirect names, while the show still
+	 * holds it. Its UNDO takes out only the seasons that append brought.
+	 */
+	const appended = $derived.by(() => {
+		const at = Number(page.url.searchParams.get('append'));
+		if (!at || created <= 0) return null;
+		return data.appends.find((a) => a.at === at) ?? null;
+	});
+	/** SEASONS · EDIT is open: a merged show's seasons, ✕ and UNGROUP. */
+	let editingSeasons = $state(false);
+	/**
+	 * A take-out's band: the season the redirect names, while it is a series
+	 * of its own and not back in the show. Its UNDO puts it back under the
+	 * number it had.
+	 */
+	const takenOutSeason = $derived.by(() => {
+		const id = Number(page.url.searchParams.get('out'));
+		const from = Number(page.url.searchParams.get('from'));
+		if (!id || !from || data.showSeasons.length < 2) return null;
+		if (data.showSeasons.some((s) => s.seriesId === id)) return null;
+		return { id, from };
+	});
+	/**
+	 * SEASONS · EDIT's ↑ ↓: "3-2" is S3 become S2 (and S2 become S3). Its UNDO
+	 * is the same swap from the other side. Only on a merged show with both.
+	 */
+	const renumbered = $derived.by(() => {
+		const m = /^(\d+)-(\d+)$/.exec(page.url.searchParams.get('renumbered') ?? '');
+		if (!m) return null;
+		const [from, to] = [Number(m[1]), Number(m[2])];
+		const n = data.showSeasons.length;
+		if (Math.abs(from - to) !== 1 || from < 1 || to < 1 || from > n || to > n) return null;
+		return { from, to };
+	});
+	/**
+	 * SEASONS · EDIT's UNGROUP, landed on what was S1: the series it split, in
+	 * their order, and the show's name. Its UNDO groups them again; it goes
+	 * once this series is in a show again.
+	 */
+	const ungrouped = $derived.by(() => {
+		const ids = (page.url.searchParams.get('ungrouped') ?? '').split(',').map(Number);
+		if (ids.length < 2 || ids[0] !== data.series.id || data.showSeasons.length > 0) return null;
+		if (ids.some((id) => !Number.isInteger(id) || id <= 0)) return null;
+		return { ids, name: page.url.searchParams.get('name') ?? '' };
+	});
 	/** Its UNDO is in flight: a second press is the 500 this band once caused. */
 	let undoingShow = $state(false);
 	const undoShow: SubmitFunction = () => {
@@ -218,6 +265,12 @@
 	);
 	/** REVIEW → on MIGHT CONTINUE <WORK>: the sheet, in ADD TO A WORK. */
 	let reviewingWork = $state(false);
+	/** ADD AS SEASON N on MIGHT BE SEASON N: the sheet, on that show. */
+	let reviewingSeason = $state(false);
+	/** Its NOT THIS's key, so the band can offer UNDO. */
+	const seasonOfferDismissed = $derived(
+		latest && 'seasonOfferDismissed' in latest ? String(latest.seasonOfferDismissed) : null
+	);
 	/** GROUP AS A WORK on an IN LIBRARY row: the other series, while its sheet is open. */
 	let groupingForm = $state<GroupBook | null>(null);
 	/** A film collection's GROUP →: the GROUP sheet with the parts in the library. */
@@ -1392,6 +1445,70 @@
 				</form>
 			{/snippet}
 		</Band>
+	{:else if renumbered}
+		<!-- SEASONS · EDIT's ↑ ↓: two seasons swap numbers, and UNDO swaps them back. -->
+		<Band
+			title="S{renumbered.from} IS S{renumbered.to} NOW · S{renumbered.to} IS S{renumbered.from}"
+			detail="EPISODES, WATCHED AND SOURCES MOVE WITH THEIR SEASON · UNDO PUTS THE NUMBERS BACK"
+			ondismiss={() => clearBandUrl(['renumbered'])}
+		>
+			{#snippet action()}
+				<form method="POST" action="?/renumberSeasons" use:enhance={undoShow}>
+					<input type="hidden" name="season" value={renumbered.to} />
+					<input type="hidden" name="dir" value={renumbered.to < renumbered.from ? 'down' : 'up'} />
+					<input type="hidden" name="undo" value="1" />
+					<button type="submit" disabled={undoingShow}>UNDO</button>
+				</form>
+			{/snippet}
+		</Band>
+	{:else if ungrouped}
+		<!-- SEASONS · EDIT's UNGROUP: each season its own series again; UNDO groups them again. -->
+		<Band
+			title="UNGROUPED · {ungrouped.ids.length} SERIES, EACH ITS OWN AGAIN"
+			detail="WITH THEIR SOURCES, LINKS, FILES AND WHAT'S WATCHED · UNDO MAKES THE SHOW AGAIN"
+			ondismiss={() => clearBandUrl(['ungrouped', 'name'])}
+		>
+			{#snippet action()}
+				<form method="POST" action="?/regroupSeasons" use:enhance={undoShow}>
+					<input type="hidden" name="ids" value={ungrouped.ids.join(',')} />
+					<input type="hidden" name="name" value={ungrouped.name} />
+					<button type="submit" disabled={undoingShow}>UNDO</button>
+				</form>
+			{/snippet}
+		</Band>
+	{:else if takenOutSeason}
+		<!-- SEASONS · EDIT's ✕: a series of its own again, and UNDO puts it back. -->
+		<Band
+			title="S{takenOutSeason.from} TAKEN OUT · A SERIES OF ITS OWN AGAIN"
+			detail="WITH ITS SOURCE, LINK, FILES AND WHAT'S WATCHED · UNDO PUTS IT BACK AS S{takenOutSeason.from}"
+			ondismiss={() => clearBandUrl(['out', 'from'])}
+		>
+			{#snippet action()}
+				<form method="POST" action="?/putSeasonBack" use:enhance={undoShow}>
+					<input type="hidden" name="series" value={takenOutSeason.id} />
+					<input type="hidden" name="season" value={takenOutSeason.from} />
+					<button type="submit" disabled={undoingShow}>UNDO</button>
+				</form>
+			{/snippet}
+		</Band>
+	{:else if appended}
+		<!-- ADD TO A SHOW: UNDO takes out only what came in. -->
+		<Band
+			title="ADDED · {appended.seasons.length} {appended.seasons.length === 1
+				? 'SEASON'
+				: 'SEASONS'} · {appended.seasons.map((n) => `S${n}`).join(', ')}"
+			detail="THE SHOW KEEPS ITS RATING AND FAV · UNDO TAKES {appended.seasons.length === 1
+				? 'IT'
+				: 'THEM'} OUT"
+			ondismiss={() => clearBandUrl(['created', 'append'])}
+		>
+			{#snippet action()}
+				<form method="POST" action="?/undoAppend" use:enhance={undoShow}>
+					<input type="hidden" name="at" value={appended.at} />
+					<button type="submit" disabled={undoingShow}>UNDO</button>
+				</form>
+			{/snippet}
+		</Band>
 	{:else if mergedShow}
 		<!-- GROUP AS ONE SHOW: one tile, one CONTINUE, and UNDO is UNGROUP. -->
 		<Band
@@ -1406,7 +1523,7 @@
 				</form>
 			{/snippet}
 		</Band>
-	{:else if created > 0 && !reordering && page.url.searchParams.get('merge') !== '1'}
+	{:else if created > 0 && !reordering && page.url.searchParams.get('merge') !== '1' && !page.url.searchParams.has('append')}
 		<Band
 			title={added ? `${created} ${unit} ADDED` : `SERIES CREATED · ${created} ${unit}`}
 			detail={added ? 'AT THE END · ORDER TO CHANGE' : `ORDERED ${createdOrder} · ORDER TO CHANGE`}
@@ -1454,6 +1571,9 @@
 					workOffer={data.workOffer}
 					{workOfferDismissed}
 					onworkreview={() => (reviewingWork = true)}
+					seasonOffer={data.seasonOffer}
+					{seasonOfferDismissed}
+					onseasonreview={() => (reviewingSeason = true)}
 					ocr={data.ocr}
 					twin={data.twin}
 					keptBoth={form && 'refused' in form && 'failed' in form
@@ -1474,6 +1594,7 @@
 					noVideo={data.move.band}
 					work={data.work}
 					merged={!!data.merged}
+					show={data.showSeasons.length > 1 ? data.showSeasons : null}
 					readMs={data.readMs}
 					takenOut={latest && 'workTakenOut' in latest
 						? {
@@ -1545,6 +1666,8 @@
 					tagSource={data.tagSource}
 					otherForms={data.otherForms?.rows ?? null}
 					ongroup={(b) => (groupingForm = b)}
+					onseasons={data.showSeasons.length > 1 ? () => (editingSeasons = true) : undefined}
+					show={data.showSeasons.length > 1 ? data.showSeasons : null}
 				/>
 			{:else}
 				{#if data.opds}<OpdsStrip opds={data.opds} keeping={data.opdsKeep} />{/if}
@@ -1790,6 +1913,26 @@
 	/>
 {/if}
 
+{#if data.seasonOffer}
+	<!-- MIGHT BE SEASON N's ADD AS SEASON N: ADD TO A SHOW on that show with
+	     this series ticked and last, or ONE SHOW · NEW SERIES with the anime
+	     it would be merged with. -->
+	<GroupSheet
+		open={reviewingSeason}
+		books={data.seasonOffer.books}
+		existing={[]}
+		answers={['show', 'work']}
+		seasonOffer={{
+			showId: data.seasonOffer.showId,
+			merged: data.seasonOffer.merged,
+			season: data.seasonOffer.season,
+			key: data.seasonOffer.key,
+			newcomer: data.series.id
+		}}
+		onclose={() => (reviewingSeason = false)}
+	/>
+{/if}
+
 {#if data.otherForms}
 	<!-- OTHER FORMS' GROUP AS A WORK: both series picked, this one first;
 	     ORDER, the name and UNDO are the flow's own. -->
@@ -1849,6 +1992,15 @@
 		books={data.suggestion.books}
 		existing={data.otherSeries}
 		onclose={() => (reviewing = false)}
+	/>
+{/if}
+
+{#if data.showSeasons.length > 1}
+	<SeasonsSheet
+		open={editingSeasons}
+		seasons={data.showSeasons}
+		entries={series.entries}
+		onclose={() => (editingSeasons = false)}
 	/>
 {/if}
 

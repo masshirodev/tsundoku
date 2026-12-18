@@ -5,7 +5,7 @@ import { hasScript } from '$lib/server/prefs';
 import { downloadsBackend } from '$lib/server/engine/run';
 import { parseSourceMangaId } from '$lib/server/engine/backend';
 import { pastedSourceId } from './paste.server';
-import { askOne, compared, movable, offsetOf } from './access.server';
+import { askOne, compared, movable, offsetOf, seasonScope } from './access.server';
 import { applyMove, candidateOf, moveSources, MoveError, withLanguages } from '$lib/server/move';
 import { isDownloadsError } from '$lib/server/downloads';
 
@@ -39,10 +39,12 @@ export const load: PageServerLoad = async ({ params, cookies, url, untrack }) =>
 	const { id, reveal, state, series } = movable(params.id, cookies);
 	const script = hasScript(cookies);
 
+	// One season of a merged show (its SOURCE line's MOVE →), searched by that season's own title.
+	const scope = seasonScope(id, url.searchParams.get('season'));
 	const qParam = url.searchParams.get('q');
 	// A hidden series is never searched by itself (LINK's rule): the field is
 	// filled and nothing is asked until the user taps SEARCH.
-	const q = qParam !== null ? qParam.trim() : series.hidden ? '' : series.title;
+	const q = qParam !== null ? qParam.trim() : series.hidden ? '' : scope?.title || series.title;
 
 	// OTHER NAMES: the series' own alternative titles, and its catalogue's names.
 	const names = [...new Set([...series.altTitles, ...linkedNames(id)].filter(Boolean))];
@@ -67,7 +69,7 @@ export const load: PageServerLoad = async ({ params, cookies, url, untrack }) =>
 		: [];
 	// Streamed with script, so the list paints at once and the comparison
 	// follows; waited for without it.
-	const comparison = to ? compared(id, to, reveal, offset) : null;
+	const comparison = to ? compared(id, to, reveal, offset, undefined, scope?.season ?? null) : null;
 
 	return {
 		series: {
@@ -81,6 +83,8 @@ export const load: PageServerLoad = async ({ params, cookies, url, untrack }) =>
 			hue: series.hue
 		},
 		state,
+		/** One season's MOVE: its number and its source, which the bar names. */
+		season: scope ? { number: scope.season, source: scope.source } : null,
 		q,
 		names,
 		to,
@@ -106,6 +110,7 @@ export const actions: Actions = {
 		const form = await request.formData();
 		const to = String(form.get('to') ?? '');
 		const offset = offsetOf(String(form.get('offset') ?? ''));
+		const scope = seasonScope(id, form.get('season') as string | null);
 		if (!parseSourceMangaId(to)) return fail(400, { message: 'choose a candidate first' });
 		try {
 			const candidate = await candidateOf(state.kind, to);
@@ -118,7 +123,7 @@ export const actions: Actions = {
 					url: candidate.url
 				},
 				candidate.chapters,
-				{ offset: offset ?? 1 }
+				{ offset: offset ?? 1, ...(scope ? { season: scope.season } : {}) }
 			);
 			redirect(303, `/series/${id}?moved=1&added=${result.added}&kept=${result.kept}`);
 		} catch (e) {

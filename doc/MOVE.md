@@ -8,9 +8,12 @@ the series a second time would leave its progress behind.
 
 MOVE moves the series itself. It is a page of its own,
 `/series/[id]/move`, opened from the SOURCE row on the series screen or from
-the player's NO SERVER. It asks every installed source that serves the series' medium as
-they answer, lays the picked candidate beside the series by number before
-anything changes, and moves on one tap. The series screen comes back as the
+the player's NO SERVER; a merged show's SOURCE line opens it for one season
+(`?season=N`, `seasonScope` in `series/[id]/move/access.server.ts`, which
+answers 404 for a season the show does not have). It asks every installed
+source that serves the series' medium as they answer, lays the picked
+candidate beside the series by number before anything changes, and moves on
+one tap. The series screen comes back as the
 same series with a new source.
 
 Which series MOVE is offered for, and how its map reads them, is the kind
@@ -97,7 +100,7 @@ change what a MOVE is about, by the season each entry resolves to:
   with a source of its own is neither compared nor rekeyed: its row and its
   entries stay where they are, and `former_key` remains the series'. A season
   row that named the series' key follows it, there and back.
-- **A MOVE of one season** (`applyMove(…, { season })`; no screen calls it)
+- **A MOVE of one season** (`applyMove(…, { season })`; a merged show's SOURCE line's MOVE →, `/series/<id>/move?season=N`, doc/SERIES.md "A merged show")
   re-keys that season's row alone, and writes one if the season had none, and
   a source listing one season is that season here, whatever number it gives
   itself. **`series.former_key`, `former_at` and MOVE BACK do not move**: they
@@ -506,8 +509,7 @@ checks the copy, the current-one rule, and the cascade.
   be undone; a third step is another MOVE. Every key is kept for the backup's
   lookup (`series_former_keys`), but MOVE BACK offers only the last one.
 - **PLAYS needs script**, and checks only the CONTINUE episode.
-- **A season's MOVE has no screen**: `applyMove(…, { season })` is there, and
-  nothing on screen calls it.
+- **A season's MOVE has no MOVE BACK**: the screen says so (`ONLY SEASON N MOVES · A SEASON HAS NO MOVE BACK`); its key joins `series_former_keys`, which a backup and a scan still find the series by, but which no MOVE BACK offers.
 
 ## Tests
 
