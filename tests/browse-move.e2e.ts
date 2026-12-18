@@ -180,6 +180,38 @@ test('a series moves to another entry, keeps what it lacks and adds what it has,
 	await expect(panel.getByText('SOURCE', { exact: true })).toBeVisible();
 });
 
+test("MOVE's ← steps back to the series, and the series' ← then leaves it: no loop between the two", async ({
+	page
+}) => {
+	// The owner's report (2026-12-18): series → MOVE → ← → ← came back to MOVE,
+	// and every ← after it alternated between the two. MOVE's ← was a plain link,
+	// so it pushed the series again on top of MOVE; it goes back now, as every ←
+	// does (doc/NAVIGATION.md, "How a back link decides").
+	await page.goto('/?sort=title');
+	await page.waitForLoadState('networkidle');
+	const library = new URL(page.url()).pathname;
+	await page.locator('.grid .tile', { hasText: TITLE }).click();
+	await page.waitForURL(/\/series\/\d+$/);
+	const series = page.url();
+	const steps = await page.evaluate(() => history.length);
+
+	await page
+		.getByRole('region', { name: 'About this series' })
+		.getByRole('link', { name: 'MOVE →' })
+		.click();
+	await expect(page).toHaveURL(/\/series\/\d+\/move/);
+	await page.locator('a.cell.back').click();
+	await expect(page).toHaveURL(series);
+	expect(
+		await page.evaluate(() => history.length),
+		'MOVE’s ← stepped back, it pushed nothing'
+	).toBe(steps + 1);
+
+	await page.locator('a.cell.back[data-focus-id="series-back"]').click();
+	await expect(page).not.toHaveURL(/\/move/);
+	expect(new URL(page.url()).pathname).toBe(library);
+});
+
 /**
  * The move page's frame (doc/MOVE.md):
  * the candidates' 440px column beside the comparison at 1280, one column below

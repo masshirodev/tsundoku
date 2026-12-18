@@ -7,6 +7,7 @@
 	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
 	import { page } from '$app/state';
+	import { backLink } from '$lib/back';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { untrack } from 'svelte';
 	import { isSettled, type Settled } from '$lib/library/settled';
@@ -320,9 +321,10 @@
 		<a
 			class="cell back"
 			href={resolve('/series/[id]', { id: String(data.series.id) })}
+			use:backLink
 			data-focus-mark="in"
 		>
-			← <span class="long">SERIES</span>
+			← <span class="long" data-back-word>SERIES</span>
 		</a>
 	{/snippet}
 	{#snippet middle()}
