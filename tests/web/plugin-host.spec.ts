@@ -538,6 +538,37 @@ describe('a worker’s word', () => {
 		expect(asked.join()).not.toMatch(/again|half/);
 	});
 
+	it('one that asks in a loop past the waiting line is ended, long before its call’s limit', async () => {
+		let asked = 0;
+		const { h, ended } = host(
+			{
+				// Asks without waiting for answers, a turn of the clock apart.
+				loop: plugin(
+					`searchNovels: async () => { for (;;) { fetch('https://novels.example/').catch(() => {}); await new Promise((r) => setTimeout(r, 0)) } }`
+				),
+				other: plugin(`searchNovels: async () => ['other']`)
+			},
+			{
+				// The first request never answers, the second waits, the rest are refused.
+				fetch: () => {
+					asked++;
+					return new Promise(() => {});
+				},
+				limits: { requests: 1, waiting: 1, strays: 3 }
+			}
+		);
+		await h.info('other');
+		const started = Date.now();
+		// A limit with room: without the count the call runs to all of it.
+		await expect(h.call('loop', 'searchNovels', [], 30_000)).rejects.toThrow(
+			'The plugin asked for more than it may'
+		);
+		expect(Date.now() - started).toBeLessThan(20_000);
+		await vi.waitFor(() => expect(ended).toHaveLength(1));
+		expect(asked).toBe(1);
+		await expect(h.call('other', 'searchNovels', [])).resolves.toEqual(['other']);
+	}, 40_000);
+
 	it('has no way to speak to the box', async () => {
 		const { h } = host({
 			a: plugin(`searchNovels: async () => [typeof postMessage, typeof onmessage]`)
