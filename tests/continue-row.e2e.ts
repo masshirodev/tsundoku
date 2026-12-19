@@ -1,5 +1,5 @@
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
-import { rmSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,12 +7,14 @@ import { type Locator, type Page, type Request } from '@playwright/test';
 import { E2E_TOKEN } from '../playwright.config';
 import { markerPath } from '../src/lib/cache/policy';
 import { expect, hydrated, test } from './fixtures';
+import { startPreview } from './highlights-preview';
 
 /**
  * The library's CONTINUE row (doc/LIBRARY.md, "The CONTINUE row"):
  * ▶ centred by what is drawn rather than by a font's metrics, on every device
  * the row is drawn on, so a plain `*.e2e.ts` in the four device projects.
- * Read-only: nothing here writes to the database the other projects share.
+ * Read-only on the database the other projects share; a describe that needs the
+ * row to hold still has a world of its own (`ownWorld`).
  */
 
 /** The ink inside a cell, from its own pixels: what the eye gets, whatever drew it. */
@@ -304,11 +306,71 @@ test.describe('the band opens the entry, ▶ the reader', () => {
 });
 
 /**
- * A held press opens what a grid tile's hold opens. The sheet is only
- * read, so the shared database is untouched.
+ * The describe's own server: a fresh seed on a preview on an OS port, as the
+ * frames do (`tests/works-library-frame.e2e.ts`). On the shared database the
+ * row's series is Drawing's, and the flow files use it: one hides it for a
+ * moment (`offline-flow.e2e.ts`, HIDE), and the sheet's read then answers 404 and
+ * none opens. Others read more, and what was read last is the first row. `only` is
+ * the one project to run in.
+ */
+function ownWorld(name: string, only?: string) {
+	const work = join(tmpdir(), `tsundoku-e2e-continue-${name}-${process.pid}`);
+	let server: ChildProcess | null = null;
+	let base = '';
+
+	// eslint-disable-next-line no-empty-pattern -- Playwright needs the object pattern
+	test.use({ baseURL: async ({}, use) => use(base) });
+
+	// eslint-disable-next-line no-empty-pattern -- as above
+	test.beforeAll(async ({}, info) => {
+		test.skip(!!only && info.project.name !== only, 'once');
+		test.setTimeout(120_000);
+		const port = await new Promise<number>((resolve, reject) => {
+			const probe = createServer();
+			probe.once('error', reject);
+			probe.listen(0, '127.0.0.1', () => {
+				const { port } = probe.address() as AddressInfo;
+				probe.close(() => resolve(port));
+			});
+		});
+		base = `http://localhost:${port}`;
+		rmSync(work, { recursive: true, force: true });
+		mkdirSync(join(work, 'library'), { recursive: true });
+		const env = {
+			...process.env,
+			DATABASE_PATH: join(work, 'library.sqlite'),
+			TSUNDOKU_HOME: join(work, 'home'),
+			LIBRARY_ROOT: join(work, 'library')
+		};
+		execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/seed.ts'], {
+			env: { ...env, NODE_NO_WARNINGS: '1' },
+			stdio: 'pipe'
+		});
+		server = await startPreview(
+			() =>
+				spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
+					env: { ...env, TSUNDOKU_TOKEN: E2E_TOKEN, TSUNDOKU_ANILIST: 'off' },
+					stdio: 'ignore'
+				}),
+			base,
+			`the CONTINUE row's preview (${name})`
+		);
+	});
+
+	test.afterAll(() => {
+		server?.kill();
+		server = null;
+		rmSync(work, { recursive: true, force: true });
+	});
+}
+
+/**
+ * A held press opens what a grid tile's hold opens.
  */
 test.describe('a held press on the row', () => {
 	const SERIES_READ = /\/api\/series\/\d+$/;
+	ownWorld('hold');
+	/** The sheet of the row's series, named before the press that opens it. */
 	const sheetOf = async (page: Page) => {
 		const title = (await row(page).locator('.title').textContent())!.trim();
 		return page.getByRole('dialog', { name: title });
@@ -371,6 +433,7 @@ test.describe('a held press on the row', () => {
 			if (new URL(r.url()).pathname.startsWith('/read/')) left.push(r.url());
 		};
 		page.on('request', leaving);
+		const sheet = await sheetOf(page);
 		await press.down(...(await centre(target)));
 		await asked; // the hold fired: its read is out
 		await press.up();
@@ -379,7 +442,7 @@ test.describe('a held press on the row', () => {
 		expect(left, 'the release asked for no next screen').toEqual([]);
 		expect(new URL(page.url()).pathname, 'the release went nowhere').toBe('/');
 		release();
-		await expect(await sheetOf(page)).toBeVisible();
+		await expect(sheet).toBeVisible();
 		await page.unroute(SERIES_READ);
 	}
 
@@ -449,6 +512,7 @@ test.describe('a held press on the row', () => {
 
 	test('a press that travels is a scroll, not a hold', async ({ page }) => {
 		await page.goto('/');
+		const sheet = await sheetOf(page);
 		const box = (await row(page).locator('a.band').boundingBox())!;
 		let asked = 0;
 		page.on('request', (r) => {
@@ -462,7 +526,7 @@ test.describe('a held press on the row', () => {
 		await page.mouse.move(box.x + 1, box.y - 40);
 		await page.mouse.up();
 		expect(asked, 'no sheet was asked for').toBe(0);
-		await expect(await sheetOf(page)).toHaveCount(0);
+		await expect(sheet).toHaveCount(0);
 	});
 
 	test('a disabled ▶ still hands a hold to the row', async ({ page }, info) => {
@@ -472,8 +536,9 @@ test.describe('a held press on the row', () => {
 		// `resumeId: null` draws this; the seed has no such row in view.
 		await go.evaluate((n) => ((n as HTMLButtonElement).disabled = true));
 		const box = (await go.boundingBox())!;
+		const sheet = await sheetOf(page);
 		await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'right' });
-		await expect(await sheetOf(page)).toBeVisible();
+		await expect(sheet).toBeVisible();
 	});
 
 	test('offline it says what a tile says: the read fails and no sheet opens, on both', async ({
@@ -563,69 +628,14 @@ test.describe('a held press on the row', () => {
  * A Work's row has no sheet, because a Work's tile has none. The seed's Work
  * (fixtures.ts, `WORK_NAME`) is CONTINUE's fourth row on a fresh seed, but the
  * shared database's flows read other series while this runs and push it off
- * CONTINUE's four. So this is the frames' arrangement
- * (`tests/works-library-frame.e2e.ts`): a fresh seed of its own on a preview on
- * an OS port, which the case only reads and taps.
+ * CONTINUE's four. So this too has a world of its own.
  */
 test.describe('a Work’s row', () => {
-	const dbPath = join(tmpdir(), `tsundoku-e2e-continue-${process.pid}.sqlite`);
-	let server: ChildProcess | null = null;
-	let base = '';
-
-	// eslint-disable-next-line no-empty-pattern -- Playwright needs the object pattern
-	test.beforeAll(async ({}, info) => {
-		test.skip(info.project.name !== 'tablet-portrait', 'once');
-		test.setTimeout(120_000);
-		const port = await new Promise<number>((resolve, reject) => {
-			const probe = createServer();
-			probe.once('error', reject);
-			probe.listen(0, '127.0.0.1', () => {
-				const { port } = probe.address() as AddressInfo;
-				probe.close(() => resolve(port));
-			});
-		});
-		base = `http://localhost:${port}`;
-		rmSync(dbPath, { force: true });
-		execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/seed.ts'], {
-			env: { ...process.env, DATABASE_PATH: dbPath, NODE_NO_WARNINGS: '1' },
-			stdio: 'pipe'
-		});
-		server = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-			env: {
-				...process.env,
-				DATABASE_PATH: dbPath,
-				TSUNDOKU_TOKEN: E2E_TOKEN,
-				TSUNDOKU_ANILIST: 'off',
-				LIBRARY_ROOT: join(tmpdir(), `tsundoku-e2e-continue-empty-${process.pid}`),
-				TSUNDOKU_HOME: join(tmpdir(), `tsundoku-e2e-continue-home-${process.pid}`)
-			},
-			stdio: 'ignore'
-		});
-		let up = false;
-		for (let i = 0; i < 120 && !up; i++) {
-			try {
-				up = (await fetch(`${base}/`, { redirect: 'manual' })).status > 0;
-			} catch {
-				await new Promise((r) => setTimeout(r, 500));
-			}
-		}
-		if (!up) throw new Error('the preview never answered');
-	});
-
-	test.afterAll(() => {
-		server?.kill();
-		server = null;
-		rmSync(dbPath, { force: true });
-	});
+	ownWorld('work', 'tablet-portrait');
 
 	test('takes no hold, so a held OK stays a press, and a tap still opens the Work', async ({
-		browser
-	}, info) => {
-		const context = await browser.newContext({
-			storageState: info.project.use.storageState as string,
-			baseURL: base
-		});
-		const page = await context.newPage();
+		page
+	}) => {
 		await page.goto('/');
 		await hydrated(page);
 		const workRow = page.locator('.cont > .row.work', { hasText: 'Kamome Tetsudou' });
@@ -644,6 +654,5 @@ test.describe('a Work’s row', () => {
 		await workRow.locator('a.band').click();
 		await page.waitForURL(/\/work\/\d+/);
 		await expect(page.locator('.ident h1')).toHaveText('Kamome Tetsudou');
-		await context.close();
 	});
 });

@@ -166,6 +166,11 @@ export async function fetcherBrowser(
 		throw new Error(`No fetcher build in ${build}: run \`yarn run build:fetcher --dev\` first.`);
 	const profile = mkdtempSync(join(process.cwd(), 'test-results', `${name}-profile-`));
 	const common = { headless: true, baseURL, viewport: { width: 1440, height: 900 } };
+	// Chromium puts a persistent profile's lock, a unix socket, in a folder it
+	// makes under TMPDIR, and a socket's path holds 107 bytes: with TMPDIR deep in
+	// a worktree it aborts at launch ("Socket path too long"). So Chromium's own
+	// TMPDIR is a short one; it holds that socket, not the profile's data.
+	const sockets = browserName === 'firefox' ? null : mkdtempSync('/tmp/tsundoku-');
 	let context: BrowserContext;
 	if (browserName === 'firefox') {
 		const port = await freePort();
@@ -182,6 +187,9 @@ export async function fetcherBrowser(
 				'dom.storageManager.prompt.testing': true,
 				'dom.storageManager.prompt.testing.allow': true,
 				'network.dns.localDomains': FAKED_HOSTS.join(','),
+				// No proxy of the environment's, as in Chromium below; a made-up
+				// site's own proxy, next, wins.
+				'network.proxy.type': 0,
 				...site?.firefoxPrefs
 			}
 		});
@@ -190,10 +198,15 @@ export async function fetcherBrowser(
 		context = await chromium.launchPersistentContext(profile, {
 			...common,
 			channel: 'chromium',
+			env: { ...process.env, TMPDIR: sockets! },
 			args: [
 				`--disable-extensions-except=${FETCHER}`,
 				`--load-extension=${FETCHER}`,
-				`--host-resolver-rules=${FAKED_HOSTS.map((h) => `MAP ${h} 127.0.0.1`).join(',')}`
+				`--host-resolver-rules=${FAKED_HOSTS.map((h) => `MAP ${h} 127.0.0.1`).join(',')}`,
+				// A proxy from the environment would be asked for the faked hosts
+				// instead, past the rule above. playwright.web.config.ts deletes
+				// those variables; a run under another config may not.
+				'--no-proxy-server'
 			]
 		});
 	}
@@ -212,6 +225,7 @@ export async function fetcherBrowser(
 		close: async () => {
 			await context.close();
 			rmSync(profile, { recursive: true, force: true });
+			if (sockets) rmSync(sockets, { recursive: true, force: true });
 		}
 	};
 }

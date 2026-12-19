@@ -3,7 +3,8 @@
 import './tests/helpers/run-dir';
 import { defineConfig, devices } from '@playwright/test';
 import { createHash } from 'node:crypto';
-import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BROWSE_PORT } from './tests/browse-world';
 import { FRIEND_PORT } from './tests/friend-world';
@@ -19,6 +20,45 @@ import { EN_PACK_PATH } from './tests/helpers/en-pack-path';
 delete process.env.TMDB_API_KEY;
 delete process.env.TMDB_API_RC_TOKEN;
 delete process.env.TMDB_API_URL;
+
+// No e2e reaches the network either: every outside service is a fake on
+// loopback. A shell that exports a proxy (HTTP_PROXY and friends, as this
+// box's does) hands it to every browser the suite starts, Chromium on Linux
+// takes it from these variables, and a proxied request never uses the
+// browser's own --host-resolver-rules: the TV's `tsundoku.test`
+// (tests/tv-pair-origins.e2e.ts) and the friend world's Wi-Fi address were
+// asked of the proxy and answered 501. Deleted here, before any server or
+// worker starts, so nothing the suite starts inherits one. The web suite's
+// config does the same.
+for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY']) {
+	delete process.env[name];
+	delete process.env[name.toLowerCase()];
+}
+
+// Playwright's browsers live in a folder of this repository's own
+// (doc/TESTING.md, "E2E specs"), not the shared ~/.cache/ms-playwright: any
+// other repository's `playwright install` collects from that folder every
+// browser no install of its own still names, and this suite then fails at
+// launch with "Executable doesn't exist". The same path is in
+// playwright.web.config.ts and package.json's `test:e2e:install`; keep the
+// three equal. A path already set wins (a wave worktree's own copy), and CI
+// keeps Playwright's default, where .github/workflows/ installs. The runner
+// read the variable before this line ran, but it launches no browser: every
+// worker, and every browser a spec launches itself, starts after it.
+if (!process.env.PLAYWRIGHT_BROWSERS_PATH && !process.env.CI) {
+	process.env.PLAYWRIGHT_BROWSERS_PATH = join(homedir(), '.cache', 'tsundoku', 'ms-playwright');
+}
+// Said once, by the runner: each worker loads this file again.
+if (
+	process.env.PLAYWRIGHT_BROWSERS_PATH &&
+	!process.env.TEST_WORKER_INDEX &&
+	!existsSync(process.env.PLAYWRIGHT_BROWSERS_PATH)
+) {
+	console.warn(
+		`No browsers at ${process.env.PLAYWRIGHT_BROWSERS_PATH}: run \`yarn run test:e2e:install\`, ` +
+			'not a bare `npx playwright install`, which installs to the shared folder.'
+	);
+}
 
 const previewPort = Number.parseInt(process.env.PLAYWRIGHT_PORT ?? '4183', 10);
 

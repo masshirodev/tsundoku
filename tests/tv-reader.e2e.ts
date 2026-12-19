@@ -1,9 +1,18 @@
+import Database from 'better-sqlite3';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { E2E_TOKEN } from '../playwright.config';
 import { expect, readerReady, test } from './fixtures';
+import { startPreview } from './highlights-preview';
 
 /**
- * The reader on a TV (TV-Reader). Read-only: it reads in incognito, so
- * turning a page writes nothing to the shared database, and it reads the
- * series reader-layout reads (Sousou no Frieren).
+ * The reader on a TV (TV-Reader). Read-only on the shared database: it reads in
+ * incognito, so turning a page writes nothing there, and it reads the series
+ * reader-layout reads (Sousou no Frieren). Its last describe deletes a series,
+ * so it plays in a world of its own: a seeded database and a preview of the same
+ * build, on a port the OS hands out.
  */
 
 test.beforeEach(async ({ page }) => {
@@ -319,4 +328,142 @@ test("on a vertical strip, an arrow past the chrome's last cell does not move th
 		inEnd = await page.evaluate(() => !!document.activeElement?.closest('[data-end-page]'));
 	}
 	expect(inEnd).toBe(true);
+});
+
+/**
+ * DELETE on the end page by the remote: `DeleteSheet` is the series screen's, and
+ * here it opens over a reader that keeps its own keys. The sheet's confirm really
+ * deletes, which is why the world is this describe's own.
+ */
+test.describe('DELETE on the end page', () => {
+	const TITLE = 'Sousou no Frieren';
+	let work = '';
+	let dbPath = '';
+	let base = '';
+	let preview: ChildProcess | null = null;
+
+	const left = () => {
+		const db = new Database(dbPath, { readonly: true });
+		try {
+			return (
+				db.prepare(`SELECT COUNT(*) AS n FROM series WHERE title = ?`).get(TITLE) as { n: number }
+			).n;
+		} finally {
+			db.close();
+		}
+	};
+
+	test.beforeAll(async () => {
+		test.setTimeout(120_000);
+		work = mkdtempSync(join(process.env.TMPDIR ?? join(process.cwd(), 'temp'), 'tsundoku-tvend-'));
+		dbPath = join(work, 'library.sqlite');
+		execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/seed.ts'], {
+			env: { ...process.env, DATABASE_PATH: dbPath, NODE_NO_WARNINGS: '1' },
+			stdio: 'pipe'
+		});
+		const port = await new Promise<number>((ok, no) => {
+			const probe = createServer();
+			probe.once('error', no);
+			probe.listen(0, '127.0.0.1', () => {
+				const { port } = probe.address() as AddressInfo;
+				probe.close(() => ok(port));
+			});
+		});
+		base = `http://localhost:${port}`;
+		preview = await startPreview(
+			() =>
+				spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
+					env: {
+						...process.env,
+						DATABASE_PATH: dbPath,
+						TSUNDOKU_TOKEN: E2E_TOKEN,
+						TSUNDOKU_ANILIST: 'off',
+						LIBRARY_ROOT: join(work, 'library'),
+						COVER_DIR: join(work, 'covers'),
+						TSUNDOKU_HOME: join(work, 'home'),
+						BACKUP_DIR: join(work, 'backups')
+					},
+					stdio: 'ignore'
+				}),
+			base,
+			'the end page preview'
+		);
+	});
+
+	test.afterAll(() => {
+		preview?.kill();
+		if (work) rmSync(work, { recursive: true, force: true });
+	});
+
+	test('the pad reaches DELETE, CANCEL gives it back to the cell, and the confirm lands on the library', async ({
+		page
+	}) => {
+		test.setTimeout(60_000);
+		await page.goto(`${base}/?sort=title`);
+		await page.locator('.grid .tile', { hasText: TITLE }).locator('.open').focus();
+		await page.keyboard.press('Enter');
+		await page.waitForURL(/\/series\/\d+/);
+		await page.getByRole('link', { name: /▶/ }).first().focus();
+		await page.keyboard.press('Enter');
+		await readerReady(page);
+		await page.goto(`${page.url().replace(/\?.*$/, '')}?p=last`);
+		await readerReady(page);
+		// R→L: ← is the turn past the last page.
+		const end = page.locator('[data-end-page]');
+		await expect(async () => {
+			if (!(await end.count())) await page.keyboard.press('ArrowLeft');
+			await expect(end).toBeVisible({ timeout: 1_000 });
+		}).toPass();
+
+		const del = end.getByRole('button', { name: 'DELETE', exact: true });
+		const onDelete = () => del.evaluate((n) => n === document.activeElement);
+		const stops: string[] = [];
+		for (let i = 0; i < 20 && !(await onDelete()); i++) {
+			await page.keyboard.press('ArrowDown');
+			stops.push(
+				await page.evaluate(() =>
+					(document.activeElement?.textContent ?? '').replace(/\s+/g, ' ').trim()
+				)
+			);
+		}
+		expect(await onDelete(), `the stops on the way: ${JSON.stringify(stops)}`).toBe(true);
+
+		// OK opens the sheet, and the pad is in it.
+		const sheet = page.getByRole('dialog', { name: `DELETE ${TITLE.toUpperCase()}?` });
+		await page.keyboard.press('Enter');
+		await expect(sheet).toBeVisible();
+		const inSheet = () => sheet.evaluate((n) => n.contains(document.activeElement));
+		await expect.poll(inSheet).toBe(true);
+		const cancel = sheet.getByRole('button', { name: 'CANCEL' });
+		const go = sheet.getByRole('button', { name: 'DELETE', exact: true });
+		const walk = async (to: typeof go, keys: string[]) => {
+			for (const key of keys) {
+				if (await to.evaluate((n) => n === document.activeElement)) return;
+				await page.keyboard.press(key);
+				// The sheet keeps every arrow: none reaches the page under it.
+				expect(await inSheet(), `${key} stays in the sheet`).toBe(true);
+			}
+			await expect(to).toBeFocused();
+		};
+		const DOWN = ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown'];
+
+		// CANCEL: the series stays, and the pad is back on DELETE.
+		await walk(cancel, [...DOWN, 'ArrowLeft']);
+		await page.keyboard.press('Enter');
+		await expect(sheet).toHaveCount(0);
+		await expect(del).toBeFocused();
+		await expect(end).toBeVisible();
+		expect(left()).toBe(1);
+
+		// Again, and confirmed: the library, without the series.
+		await page.keyboard.press('Enter');
+		await expect(sheet).toBeVisible();
+		await expect.poll(inSheet).toBe(true);
+		await walk(go, [...DOWN, 'ArrowRight']);
+		await page.keyboard.press('Enter');
+		await page.waitForURL((u) => u.pathname === '/');
+		await expect(page.locator('.grid .tile').first()).toBeVisible();
+		await expect(page.locator('.grid .tile', { hasText: TITLE })).toHaveCount(0);
+		expect(left()).toBe(0);
+	});
 });

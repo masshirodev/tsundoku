@@ -17,6 +17,16 @@ type Wifi = { on: boolean; phone: string | null; code: { url: string; state: str
 const wifi = async (request: import('@playwright/test').APIRequestContext) =>
 	(await (await request.get(`${local}/api/wifi`)).json()) as Wifi;
 
+/**
+ * The phone's check-in answered: the root layout sends one on every load, and
+ * it is what gives the pairing its DEVICES row. Set up before the load that
+ * sends it. Resolves the phone's device id.
+ */
+const checkedIn = (phone: import('@playwright/test').Page) =>
+	phone
+		.waitForResponse((r) => new URL(r.url()).pathname === '/api/devices/sync' && r.ok())
+		.then((r) => (r.request().postDataJSON() as { id: string }).id);
+
 test.beforeAll(() => {
 	// No password: the computer opens straight in, and over Wi-Fi only a code signs in.
 	writeLogin(FRIEND_HOME, makeLogin(null));
@@ -220,9 +230,12 @@ test('a paired phone opening SETTINGS over Wi-Fi leaves a burned TV code burned'
 	expect(pairCode?.state).toBe('live');
 
 	const phone = await browser.newPage({ storageState: { cookies: [], origins: [] } });
+	let phoneId: string | null = null;
 	try {
+		const paired = checkedIn(phone);
 		await phone.goto(pairCode!.url);
 		await expect(phone).toHaveURL(/\/welcome$/);
+		phoneId = await paired;
 
 		// The TV's code is live, then burned from the Wi-Fi by five wrong tries.
 		const { code, state } = await onComputer();
@@ -244,13 +257,27 @@ test('a paired phone opening SETTINGS over Wi-Fi leaves a burned TV code burned'
 		expect(await onComputer()).toEqual(expect.objectContaining({ code, state: 'burned' }));
 
 		// The paired phone opens SETTINGS at the Wi-Fi address: its load ran.
+		const again = checkedIn(phone);
 		await phone.goto(`${origin}/settings#s-devices`);
 		await expect(phone.getByText('SET ON THE COMPUTER ONLY')).toBeVisible();
+		await again;
 
 		// The server, not the page: the same code, still burned.
 		expect(await onComputer()).toEqual(expect.objectContaining({ code, state: 'burned' }));
 	} finally {
 		await phone.close().catch(() => {});
+		// The pairing outlives the phone's page: signed out as the computer's SIGN
+		// OUT does it, so the cases below start with no phone paired. Both
+		// check-ins were answered above, so none lands after this.
+		if (phoneId) {
+			const out = await request.post(`${local}/settings?/signOutDevice`, {
+				form: { id: phoneId },
+				headers: { origin: local, 'x-sveltekit-action': 'true' }
+			});
+			expect
+				.soft(((await out.json()) as { type: string }).type, 'the phone is signed out')
+				.toBe('success');
+		}
 	}
 });
 
@@ -337,25 +364,23 @@ test('with a password, SIGN OUT says a sign-in made with it stays in, and offers
 			.locator('.row.device')
 			.filter({ has: page.getByRole('button', { name: /^SHOW/ }) });
 		const before = await rows.count();
-		// An earlier case's phone may still be paired (its check-in races its close),
-		// so SIGN OUT is counted from here, and the phone below is found by its id.
+		// Every case above signs its phone out, so no device here holds a pairing;
+		// the phone below is found by its id.
 		const signOuts = devices.getByRole('button', { name: 'SIGN OUT' });
-		const pairedBefore = await signOuts.count();
+		await expect(signOuts).toHaveCount(0);
 		const typed = await browser.newPage({ storageState: { cookies: [], origins: [] } });
 		others.push(typed);
 		await typed.goto('/login');
 		await typed.getByLabel('PASSWORD').fill(PASSWORD);
 		await typed.getByRole('button', { name: 'UNLOCK' }).click();
 		await expect(typed).toHaveURL('/');
-		const registered = typed.waitForResponse(
-			(r) => new URL(r.url()).pathname === '/api/devices/sync' && r.ok()
-		);
+		const registered = checkedIn(typed);
 		await typed.goto('/settings#s-devices');
 		await registered;
 		await page.reload();
 		await hydrated(page);
 		await expect(rows).toHaveCount(before + 1);
-		await expect(signOuts).toHaveCount(pairedBefore);
+		await expect(signOuts).toHaveCount(0);
 
 		// A phone pairs over Wi-Fi with a code, and checks in.
 		const on = await page.request.post(`${local}/api/wifi`, {
@@ -368,12 +393,10 @@ test('with a password, SIGN OUT says a sign-in made with it stays in, and offers
 		others.push(phone);
 		await phone.goto(code!.url);
 		await expect(phone).toHaveURL(/\/welcome$/);
-		const linked = phone.waitForResponse(
-			(r) => new URL(r.url()).pathname === '/api/devices/sync' && r.ok()
-		);
+		const linked = checkedIn(phone);
 		await phone.goto(`${new URL(code!.url).origin}/settings#s-devices`);
 		await expect(phone.getByText('SET ON THE COMPUTER ONLY')).toBeVisible();
-		const phoneId = ((await linked).request().postDataJSON() as { id: string }).id;
+		const phoneId = await linked;
 
 		await page.reload();
 		await hydrated(page);
@@ -387,7 +410,7 @@ test('with a password, SIGN OUT says a sign-in made with it stays in, and offers
 		await expect(devices.locator('.band')).toHaveCount(0);
 		await signOut.click();
 		await expect(phonePairing).toHaveCount(0);
-		await expect(signOuts).toHaveCount(pairedBefore);
+		await expect(signOuts).toHaveCount(0);
 		const band = devices.locator('.band');
 		await expect(band.locator('.title')).toHaveText(/^SIGNED OUT · \S/);
 		await expect(band).toContainText(

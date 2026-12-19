@@ -1470,6 +1470,11 @@ test('the panel keeps its head in the safe area, on the ground, when MORE is scr
 }) => {
 	await bridge(page, [{ origin: HOME, name: 'ZEN-HOME', tvName: '', opened: Date.now() }]);
 	const sheet = await openMore(page);
+	// The panel slides in from the right (doc/MOTION.md): until it rests, a point
+	// a third of the way across it is off the screen, and nothing is there.
+	await sheet.evaluate((n) =>
+		Promise.all(n.getAnimations().map((a) => a.finished.catch(() => undefined)))
+	);
 	const facts = await sheet.evaluate((el) => {
 		el.scrollTop = el.scrollHeight;
 		const head = el.querySelector<HTMLElement>('.sheet-head')!;

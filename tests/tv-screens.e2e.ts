@@ -106,3 +106,33 @@ test("reveal's frame is drawn 20px in, for a TV that crops its edges", async ({ 
 	// 6px of magenta, the TV's own width (TV Calls, "Reveal, and the overscan").
 	await expect(frame).toHaveCSS('box-shadow', /6px/);
 });
+
+/**
+ * What SETTINGS keeps from a TV, and what only a TV is told, by what the browser
+ * computes: a rule of the same weight later in the sheet once drew ADD KEY and
+ * CHOOSE A FILE there, and the pad could stop on them. The cells a key, a token or
+ * the engine draws are `settings-devices.e2e.ts`'s, in a world that has them.
+ */
+test('SETTINGS draws none of its .not-tv cells and every .tv-only line', async ({ page }) => {
+	await page.goto('/settings');
+	expect(
+		await page.evaluate(() => matchMedia('(pointer: none) and (min-width: 900px)').matches)
+	).toBe(true);
+	const read = (selector: string) =>
+		page.locator(selector).evaluateAll((all) =>
+			all.map((n) => ({
+				words: (n.textContent ?? '').replace(/\s+/g, ' ').trim(),
+				display: getComputedStyle(n).display
+			}))
+		);
+	const kept = await read('.not-tv');
+	const told = await read('.tv-only');
+	// The page has them: an empty one would pass the two checks after these.
+	expect(kept.length).toBeGreaterThanOrEqual(10);
+	expect(told.length).toBeGreaterThanOrEqual(4);
+	expect(kept.map((k) => k.words)).toEqual(
+		expect.arrayContaining(['ADD KEY', 'ADD TOKEN', 'CHOOSE A FILE →', 'IMPORT LOG →'])
+	);
+	expect(kept.filter((k) => k.display !== 'none')).toEqual([]);
+	expect(told.filter((k) => k.display === 'none')).toEqual([]);
+});

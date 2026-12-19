@@ -7,6 +7,35 @@
 // database, token or engine. Its specs are web/tests/*.e2e.ts, outside the
 // main suite's `tests/`, so neither runner collects the other's.
 import { defineConfig, devices } from '@playwright/test';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+// The browsers' folder of this repository's own, as in playwright.config.ts
+// (doc/TESTING.md, "E2E specs"): the same path, set the same way.
+if (!process.env.PLAYWRIGHT_BROWSERS_PATH && !process.env.CI) {
+	process.env.PLAYWRIGHT_BROWSERS_PATH = join(homedir(), '.cache', 'tsundoku', 'ms-playwright');
+}
+// Said once, by the runner: each worker loads this file again.
+if (
+	process.env.PLAYWRIGHT_BROWSERS_PATH &&
+	!process.env.TEST_WORKER_INDEX &&
+	!existsSync(process.env.PLAYWRIGHT_BROWSERS_PATH)
+) {
+	console.warn(
+		`No browsers at ${process.env.PLAYWRIGHT_BROWSERS_PATH}: run \`yarn run test:e2e:install\`, ` +
+			'not a bare `npx playwright install`, which installs to the shared folder.'
+	);
+}
+
+// No proxy for anything this suite starts, as in playwright.config.ts: every
+// site and service the specs reach is on loopback or behind a
+// --host-resolver-rules name, and a proxy taken from the environment never
+// resolves such a name (web/tests/pictures-wait.e2e.ts was red through one).
+for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY']) {
+	delete process.env[name];
+	delete process.env[name.toLowerCase()];
+}
 
 const port = Number.parseInt(process.env.PLAYWRIGHT_WEB_PORT ?? '4185', 10);
 
@@ -76,8 +105,13 @@ export default defineConfig({
 				// `build-web/`, like the self-hosted one, so it takes the same
 				// lock: never two builds at once, never one under a running preview
 				// (scripts/build-lock.mjs).
+				//
+				// The dictionary first, as in playwright.config.ts: `build:web`
+				// refuses to build without static/dict, which git ignores and only
+				// an install fills, so a fresh worktree would stop here.
 				command:
 					`node scripts/build-lock.mjs --port ${port} ` +
+					`--prepare "node node_modules/kotoba/scripts/sync-dict.js static/dict" ` +
 					`--build "${cloudEnv} yarn run build:web" ` +
 					`--serve "PORT=${port} yarn run serve:web"`,
 				port,

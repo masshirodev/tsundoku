@@ -2412,18 +2412,19 @@ describe('the seed’s Work', () => {
 		expect(continuePart(parts)?.title).toBe(WORK_ROWS[1].title);
 	});
 
-	it('is the Work createWork makes of the same series', () => {
+	it('holds its rows in the order they are written, ordered by hand, made when the seed was', () => {
 		const db = getDb();
-		const id = seeded();
-		const row = () =>
-			db.prepare(`SELECT name, created_at AS createdAt, order_mode AS mode FROM works`).get();
-		const members = () =>
-			db.prepare(`SELECT series_id AS seriesId, position FROM work_series ORDER BY position`).all();
-		const before = { work: row(), members: members() };
-		const { createdAt } = before.work as { createdAt: number };
-		const seriesIds = works.workParts(id, true).map((p) => p.seriesId);
-		db.prepare(`DELETE FROM works`).run();
-		works.createWork({ seriesIds, name: WORK_NAME, order: 'hand', now: createdAt });
-		expect({ work: row(), members: members() }).toEqual(before);
+		seeded();
+		expect(
+			db.prepare(`SELECT name, created_at AS createdAt, order_mode AS mode FROM works`).all()
+		).toEqual([{ name: WORK_NAME, createdAt: SEEDED_AT, mode: 'hand' }]);
+		expect(
+			db
+				.prepare(
+					`SELECT s.title, ws.position FROM work_series ws JOIN series s ON s.id = ws.series_id
+						ORDER BY ws.position`
+				)
+				.all()
+		).toEqual(WORK_ROWS.map((r, i) => ({ title: r.title, position: i + 1 })));
 	});
 });

@@ -1,3 +1,4 @@
+import Database from 'better-sqlite3';
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
@@ -538,6 +539,47 @@ test('a TV walks to the EXTENSIONS row with the arrows and opens it', async ({
 		expect(await onLink()).toBe(true);
 		await page.keyboard.press('Enter');
 		await expect(page).toHaveURL(/\/browse\/extensions$/);
+
+		// A key and two tokens saved: other cells, and a form and a question behind
+		// them, none of them a TV's. Saved straight into this install's settings,
+		// since SAVE asks the service first. The TV has no way to press what it does
+		// not draw, so each is pressed by script, to see what a phone's press would
+		// leave on it.
+		const db = new Database(engine.db);
+		try {
+			const put = db.prepare(
+				`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`
+			);
+			for (const key of ['tmdb_key', 'ranobe_token', 'kumiko_token']) put.run(key, 'made-up-0000');
+			put.run('kumiko_deck', 'made-up');
+		} finally {
+			db.close();
+		}
+		// The forms REPLACE opens are left out: `.pw-form` is set later in the sheet
+		// than the rule, so one would be drawn. No press a TV has opens one.
+		const kept = page.locator('.not-tv:not(.pw-form)');
+		const drawn = () =>
+			kept.evaluateAll((all) =>
+				all
+					.filter((n) => getComputedStyle(n).display !== 'none')
+					.map((n) => (n.textContent ?? '').replace(/\s+/g, ' ').trim())
+			);
+		const press = (name: string) =>
+			page
+				.locator('button.not-tv', { hasText: new RegExp(`^\\s*${name}\\s*$`) })
+				.evaluateAll((all) => all.forEach((n) => (n as HTMLElement).click()));
+		await page.goto('/settings');
+		await hydrated(page);
+		await expect(kept.filter({ hasText: /^\s*REPLACE\s*$/ })).toHaveCount(3);
+		await expect(kept.filter({ hasText: /^\s*REMOVE\s*$/ })).toHaveCount(3);
+		expect(await drawn()).toEqual([]);
+		await press('REPLACE');
+		await expect(page.locator('form.pw-form.not-tv')).toHaveCount(3);
+		expect(await drawn()).toEqual([]);
+		await press('REMOVE');
+		await expect(kept.filter({ hasText: /^\s*KEEP\s*$/ })).toHaveCount(3);
+		await expect(page.locator('form.cell-form.not-tv')).toHaveCount(3);
+		expect(await drawn()).toEqual([]);
 	} finally {
 		await tv.close();
 	}

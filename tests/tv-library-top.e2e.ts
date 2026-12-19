@@ -74,7 +74,7 @@ test('the remote reaches SORT, OK opens it on the choice in use, and the pad wal
 	await expect.poll(() => focused(page)).toBe('RECENTLY READ');
 	const walked = [await focused(page)];
 	const drawn = [await drawnAtCentre(page)];
-	for (let i = 0; i < 5; i++) {
+	for (let i = 0; i < 6; i++) {
 		await page.keyboard.press('ArrowDown');
 		walked.push(await focused(page));
 		drawn.push(await drawnAtCentre(page));
@@ -88,6 +88,7 @@ test('the remote reaches SORT, OK opens it on the choice in use, and the pad wal
 		'PROGRESS',
 		'TITLE',
 		'RATING',
+		'PUBLIC SCORE',
 		'RANDOM'
 	]);
 	// The list keeps the pad: past the last there is nowhere, and the screen

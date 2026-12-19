@@ -8,7 +8,7 @@
 	"scripts": {
 		"dev": "vite dev --port 42143",
 		"build": "vite build",
-		"build:web": "TSUNDOKU_WEB=1 vite build",
+		"build:web": "node -e \"const g=process.getBuiltinModule('fs').statSync;const no='base cc check tid tid_map tid_pos unk unk_char unk_compat unk_invoke unk_map unk_pos'.split(' ').filter(n=>!g('static/dict/'+n+'.dat.gz',{throwIfNoEntry:false})?.size);if(no.length){console.error('The web build needs the Japanese dictionary, and static/dict has no '+no.map(n=>n+'.dat.gz').join(', ')+'. Make it with: node node_modules/kotoba/scripts/sync-dict.js static/dict');process.exit(1)}\" && TSUNDOKU_WEB=1 vite build",
 		"serve:web": "node web/serve.js",
 		"test:web": "playwright test -c playwright.web.config.ts",
 		"build:fetcher": "node --experimental-strip-types fetcher/build.ts",
@@ -27,7 +27,7 @@
 		"test:unit": "vitest",
 		"test:coverage": "vitest run --coverage",
 		"test:e2e": "playwright test",
-		"test:e2e:install": "playwright install chromium firefox",
+		"test:e2e:install": "if [ -z \"$PLAYWRIGHT_BROWSERS_PATH\" ] && [ -z \"$CI\" ]; then export PLAYWRIGHT_BROWSERS_PATH=\"$HOME/.cache/tsundoku/ms-playwright\"; fi; playwright install chromium firefox",
 		"test:e2e:dependants": "node --experimental-strip-types scripts/e2e-dependants.ts",
 		"e2e:table": "node --experimental-strip-types scripts/e2e-table.ts",
 		"test:all": "yarn run test && yarn run test:e2e",
