@@ -25,7 +25,7 @@ import { engineBoard } from '$lib/web/engine-state';
 import { NO_FETCHER, fetcherConnection } from './site-fetch.js';
 import { appBridge, appEngine } from './app-bridge.js';
 import { pathOf, timingOn, timings } from './timing.js';
-import { withoutKeepalive } from './keepalive.js';
+import { withoutKeepaliveOrNoStore } from './keepalive.js';
 import { answerCallback } from '$lib/web/cloud/callback';
 import { LANGUAGES_HEADER, tabLocale } from '$lib/i18n/locale';
 
@@ -86,8 +86,9 @@ import {
 } from './start.js';
 
 // Before the app runs a single request: its own keepalive requests would
-// skip the service worker in Firefox, and with it the server (web/keepalive.js).
-window.fetch = withoutKeepalive(window.fetch.bind(window), location.origin);
+// skip the service worker in Firefox, and with it the server, and its forms'
+// no-store posts be refused offline (web/keepalive.js).
+window.fetch = withoutKeepaliveOrNoStore(window.fetch.bind(window), location.origin);
 
 const LOCK = 'tsundoku-server';
 const MSG = {

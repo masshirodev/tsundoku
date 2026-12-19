@@ -17,7 +17,11 @@ the browser. All of it needs a secure context, so it needs HTTPS or localhost
   web edition and on THIS PHONE the server runs in the browser that asks, so it is
   never out of reach: with the network off the library scrolls on and opens its
   series, a rating and a setting are saved, LISTS and KIND can be changed, a
-  passage is kept at once, and a word is looked up. The offline shelf, the dimmed
+  passage is kept at once, and a word is looked up. In Firefox that takes the page's
+  fetch sending its own `no-store` requests, every form's, with the default cache
+  mode, since Firefox refuses `no-store` offline before the service worker is asked
+  ([`WEB-EDITION.md`](WEB-EDITION.md), "No `no-store` to the app's own address
+  either"). The offline shelf, the dimmed
   tiles and `○ OFFLINE · CACHED STILL OPENS` are the self-hosted app's alone.
 
 What is below is the self-hosted app's, unless a section names another edition.

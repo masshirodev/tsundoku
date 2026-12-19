@@ -147,6 +147,17 @@ wraps the page's `fetch` before the app runs (`web/keepalive.js`) and drops
 the flag from any request to the app's own origin; it bought nothing here,
 since the server it would keep a request alive for is the same tab.
 
+**No `no-store` to the app's own address either.** Firefox refuses a
+`cache: 'no-store'` request while it is offline, before the service worker is
+asked (`NetworkError`), and SvelteKit posts every form that way. So with the
+network off no edit, rating or shelf change saved in Firefox, though the server
+is in the tab. The same wrapper sends such a request to the app's own origin
+with the browser's default cache mode: a POST is never taken from the HTTP
+cache, and the service worker answers every one of them from the tab's server.
+Another site's request keeps its mode. `web/tests/series-edit.e2e.ts` edits and
+saves offline in both browsers; it lifts its own route first, because while a
+context routes, Firefox sends the page's own requests past the service worker.
+
 **Reading is kept until the server has it.** The tab that leads is the
 server, so closing or reloading it right after a chapter's last page took the
 FINISH on its way with it. In the web edition every reading event is kept in
