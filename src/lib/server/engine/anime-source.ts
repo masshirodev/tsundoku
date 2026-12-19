@@ -7,6 +7,7 @@ import { libraryRoot } from '../import/index.ts';
 import { refreshCovers } from '../covers.ts';
 import { keepOrPromote } from '../browsing.ts';
 import { forgetSourceUse } from '../library-sources.ts';
+import { replanEpisodes } from '../anime/replan.ts';
 import { checkPublic } from '../net-guard.ts';
 import { coverRoute } from '../novels/source.ts';
 import { planAnime, type AnimeEpisode } from '../../import/anime-plan.ts';
@@ -209,8 +210,6 @@ async function replanRecord(id: string, seriesId: number, now: number): Promise<
 		const a = lastShown(id) ?? (await fetchAnime(id));
 		if (!a) return;
 		const plan = planOf(a, now);
-		// follow.ts imports this module, so it is reached at the call.
-		const { replanEpisodes } = await import('../anime/follow.ts');
 		const db = getDb();
 		db.transaction(() => replanEpisodes(db, seriesId, plan.entries, null))();
 	} catch {
