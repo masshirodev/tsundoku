@@ -218,8 +218,24 @@ test('the way to a chapter’s first page, cold and warm: each call split into J
 		await ready(page);
 		await installWebtoons(page, repo.base);
 		// The jar forgotten, from a document that runs no engine: the next
-		// start is the build's first in this browser again.
+		// start is the build's first in this browser again. Every document's
+		// boot asks the service worker to keep the shell (web/boot.js,
+		// MSG.precache), the jar in it, so the jar is waited for before it is
+		// deleted: a copy put back after the delete would make the cold walk warm.
 		await page.goto('/engine-worker.js');
+		const kept = () =>
+			page.evaluate(async () => {
+				let n = 0;
+				for (const name of await caches.keys()) {
+					const cache = await caches.open(name);
+					for (const req of await cache.keys())
+						if (new URL(req.url).pathname.startsWith('/engine/')) n++;
+				}
+				return n;
+			});
+		await expect
+			.poll(kept, { timeout: 60_000, message: 'the shell never held the jar' })
+			.toBeGreaterThan(0);
 		const forgotten = await page.evaluate(async () => {
 			let n = 0;
 			for (const name of await caches.keys()) {
@@ -229,6 +245,8 @@ test('the way to a chapter’s first page, cold and warm: each call split into J
 			}
 			return n;
 		});
+		// And gone for good: nothing late has put it back.
+		expect(await kept(), 'the jar came back after it was deleted').toBe(0);
 		expect(forgotten, 'the service worker kept the jar').toBeGreaterThan(0);
 
 		const runs: { name: string; starts: Start[]; calls: Call[] }[] = [];

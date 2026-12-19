@@ -1490,13 +1490,14 @@ when the tab, before it first asked for the jar, found none kept by the
 service worker, so this is the first engine started in this browser, or since
 its kept jars were cleared. It is decided in the tab (`web/engine-start.js`),
 before its own check that the build has a jar, since that check asks for a
-range and the service worker keeps the whole jar the moment it is asked for;
-a later start in the same tab is warm. The tab cannot name the serving build's
+range and the service worker keeps the whole jar the moment it is asked for; a
+later start in the same tab is warm. The tab cannot name the serving build's
 cache, so a jar kept by any build counts: a new build's first start reads as
 warm while the old build's jar is still kept. Converted extensions, kept under
-`/files/engine`, are not part of the test either. Whether the browser's cache held CheerpJ's runtime is not known: the
-CDN's answers carry no sizes to a page. The log is off by default, and off,
-the worker wraps nothing, observes nothing and posts nothing.
+`/files/engine`, are not part of the test either. Whether the browser's cache
+held CheerpJ's runtime is not known: the CDN's answers carry no sizes to a
+page. The log is off by default, and off, the worker wraps nothing, observes
+nothing and posts nothing.
 
 Paths only, never a query (a search or a token can be private), and nothing
 leaves the browser. To take one by hand, in the console:
@@ -1534,16 +1535,15 @@ Chromium and Firefox, cold and warm:
    that browser, fetching and keeping the jar again, while the converted
    extension (`/files/engine`) and CheerpJ's runtime in the browser's HTTP
    cache stay warm. Warm: the next visit, everything kept. So the two compare
-   a reader's first visit after installing an extension with every visit
-   after it; a browser's very first start is not in the walk (it is the run's first
+   a reader's first visit after installing an extension with every visit after
+   it; a browser's very first start is not in the walk (it is the run's first
    document, before the install, whose log the walk does not read), nor is an
-   extension's conversion. It
-   attaches every record and a table
-   per browser and visit (one row a call: the step, `waited`, `ran`, `java`,
-   `fetching` and `fetches`, `scripting` and `scripts`, the jar's reads, bytes
-   and ms; and the start's steps and reads), and **time to first page**, from
-   the press on ▶ READ to the first page's image decoded: the number a change
-   to the engine's speed is measured by, before and after.
+   extension's conversion. It attaches every record and a table per browser
+   and visit (one row a call: the step, `waited`, `ran`, `java`, `fetching`
+   and `fetches`, `scripting` and `scripts`, the jar's reads, bytes and ms;
+   and the start's steps and reads), and **time to first page**, from the
+   press on ▶ READ to the first page's image decoded: the number a change to
+   the engine's speed is measured by, before and after.
 2. **By hand, on Weeb Central**, with the console snippet above: the same
    path on a real source, which the made-up site's small pages cannot stand
    for. Name the source, never a series' title, id or page: this repository is

@@ -10,7 +10,7 @@
  * clock moves only when a case moves it. The Resource Timing entries are
  * objects of the shape a PerformanceObserver hands over, made by hand.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { engineProfile, outstanding } from '../../web/engine-profile.js';
 
 const JAR = '/engine/engine-browser.jar';
@@ -295,5 +295,61 @@ describe('the timed natives', () => {
 		await expect(answer).rejects.toThrow('network');
 		at(100);
 		expect(profile.end(call, 100, 100)).toMatchObject({ fetching: 30, java: 70 });
+	});
+});
+
+describe('the worker’s start record', () => {
+	/**
+	 * The worker itself (web/engine-worker.js), with a stood-in `self`: CheerpJ's
+	 * loader cannot be fetched here, so the start fails at once and posts its
+	 * `start` record with `state: 'failed'`, carrying the `cold` it was given.
+	 */
+	async function startRecord(message: Record<string, unknown>) {
+		const posted: unknown[] = [];
+		const self: { onmessage?: (e: { data: unknown; ports: unknown[] }) => void } & Record<
+			string,
+			unknown
+		> = { postMessage: (m: unknown) => posted.push(m) };
+		vi.stubGlobal('self', self);
+		vi.stubGlobal('importScripts', () => {
+			throw new Error('no CheerpJ in a spec');
+		});
+		vi.resetModules();
+		await import('../../web/engine-worker.js');
+		self.onmessage!({
+			data: {
+				type: 'engine-start',
+				jar: JAR,
+				origin: 'http://engine.test',
+				timing: true,
+				...message
+			},
+			ports: [{}]
+		});
+		await vi.waitFor(() =>
+			expect(posted.some((m) => (m as { type?: string }).type === 'engine-timing')).toBe(true)
+		);
+		const record = posted.find((m) => (m as { type?: string }).type === 'engine-timing') as {
+			timing: { kind: string; state: string; cold: unknown };
+		};
+		return record.timing;
+	}
+
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('carries `cold: true` as true', async () => {
+		expect(await startRecord({ cold: true })).toMatchObject({
+			kind: 'start',
+			state: 'failed',
+			cold: true
+		});
+	});
+
+	it('is not cold when the tab said nothing of it', async () => {
+		expect((await startRecord({})).cold).toBe(false);
+	});
+
+	it('is cold only for true itself, not for a word that looks like it', async () => {
+		expect((await startRecord({ cold: 'yes' })).cold).toBe(false);
 	});
 });
