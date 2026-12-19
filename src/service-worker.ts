@@ -110,6 +110,9 @@ sw.addEventListener('install', (event) => {
 sw.addEventListener('message', (event) => {
 	if (!web || !builds) return;
 	const data = event.data as { type?: string; build?: unknown } | null;
+	// The leader, while an answer is open: the message itself is the event that
+	// keeps this worker up, and it is held until nothing is open (relay.ts).
+	if (data?.type === MESSAGES.awake) return void event.waitUntil(web.quiet());
 	const from = event.source as { id?: unknown } | null;
 	const id = typeof from?.id === 'string' ? from.id : null;
 	// A tab's build, said on its own (every tab, at its start and when asked)
@@ -457,4 +460,13 @@ sw.addEventListener('fetch', (event) => {
 	// Anything else of this origin is the server's too (a route's own file,
 	// an endpoint outside /api/): the self-hosted app's goes to the network.
 	if (web) event.respondWith(web.send(req));
+});
+
+// Every request the handler above sent to the tab's server is held open until
+// its body has been passed on: `respondWith` keeps the worker only until the
+// head, and a streamed body can take a minute (a source that is slow to
+// answer). With the leader's `awake` messages, Firefox does not end the
+// worker mid-answer (doc/WEB-EDITION.md, "Kept awake while it answers").
+sw.addEventListener('fetch', (event) => {
+	if (web?.busy()) event.waitUntil(web.quiet());
 });

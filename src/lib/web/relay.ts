@@ -38,8 +38,19 @@ export const MESSAGES = {
 	/** service worker → every other window: reload, onto the new build */
 	reload: 'tsundoku-reload',
 	/** a page → service worker, with a port: which build are you? (answers its version) */
-	workerBuild: 'tsundoku-worker-build'
+	workerBuild: 'tsundoku-worker-build',
+	/** leader → service worker, every few seconds while an answer is open: stay up */
+	awake: 'tsundoku-awake'
 } as const;
+
+/**
+ * How often the leader says `awake` while it has an answer open (`web/boot.js`
+ * keeps its own copy). Firefox ends a service worker 30 s after its last
+ * event (`dom.serviceWorkers.idle_timeout`), a streamed body still being
+ * passed on or not; a message from a window is an event, and starts the count
+ * again (doc/WEB-EDITION.md, "Kept awake while it answers").
+ */
+export const AWAKE_EVERY_MS = 10_000;
 
 /** How long a request waits for a leader before it is answered 503. A first
  * visit climbs every migration before its server is ready, about 4 s. */
@@ -93,6 +104,23 @@ export function relay(clients: Clients, { waitMs = LEADER_WAIT_MS } = {}) {
 	 * each does if that leader is lost (answered, or its stream ended). */
 	const inFlight = new Map<string, Set<() => void>>();
 	let next = 1;
+	/** Requests not yet answered whole, streamed bodies included, and who waits for none. */
+	let open = 0;
+	let quietWaiters: (() => void)[] = [];
+
+	/** One more request open: what to call, once, when it is over. */
+	function opened(): () => void {
+		open++;
+		let closed = false;
+		return () => {
+			if (closed) return;
+			closed = true;
+			if (--open > 0) return;
+			const woken = quietWaiters;
+			quietWaiters = [];
+			for (const wake of woken) wake();
+		};
+	}
 
 	/**
 	 * A leader is gone (its lock passed on, or its window closed): what it was
@@ -140,12 +168,28 @@ export function relay(clients: Clients, { waitMs = LEADER_WAIT_MS } = {}) {
 		return found;
 	}
 
-	/** The server's answer to `request`, through the leading tab. */
-	async function send(request: Request): Promise<Response> {
+	/**
+	 * The server's answer to `request`, through the leading tab. Open, for
+	 * `quiet()`, from this call until its body has been passed on whole: the
+	 * count goes up before the first `await`, so the `fetch` event that called
+	 * it can still hold the worker for it.
+	 */
+	function send(request: Request): Promise<Response> {
+		const close = opened();
+		return relayed(request, close).catch((e: unknown) => {
+			close();
+			throw e;
+		});
+	}
+
+	async function relayed(request: Request, close: () => void): Promise<Response> {
 		const body =
 			request.method === 'GET' || request.method === 'HEAD' ? null : await request.arrayBuffer();
 		const client = await leader();
-		if (!client) return text(503, 'no open tab is running the web edition’s server');
+		if (!client) {
+			close();
+			return text(503, 'no open tab is running the web edition’s server');
+		}
 		const channel = new MessageChannel();
 		const id = client.id;
 		const pending = inFlight.get(id) ?? new Set();
@@ -157,6 +201,7 @@ export function relay(clients: Clients, { waitMs = LEADER_WAIT_MS } = {}) {
 			const done = () => {
 				pending.delete(onLost);
 				channel.port1.close();
+				close();
 			};
 			// Lost before its answer: answered as lost. Lost part-way through a
 			// streamed body: that body ends in an error, never hangs.
@@ -221,7 +266,15 @@ export function relay(clients: Clients, { waitMs = LEADER_WAIT_MS } = {}) {
 		return true;
 	}
 
-	return { send, onMessage };
+	return {
+		send,
+		onMessage,
+		/** Whether a request is open. */
+		busy: () => open > 0,
+		/** Settles once no request is open: the worker is held until then (src/service-worker.ts). */
+		quiet: (): Promise<void> =>
+			open === 0 ? Promise.resolve() : new Promise((resolve) => quietWaiters.push(resolve))
+	};
 }
 
 /**

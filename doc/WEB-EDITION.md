@@ -77,6 +77,27 @@ off part-way by the server ends in an error, and so does one whose tab is
 lost part-way, rather than hanging; the timing log ("Measuring") keeps both a
 streamed answer's head and its end.
 
+**Kept awake while it answers.** A browser ends a service worker that has had
+no event for a while, and the `fetch` event's `respondWith` counts only until
+the head. Firefox ends it `dom.serviceWorkers.idle_timeout` after its last
+event (30 s by default), and an answer whose body was still waiting on a slow
+source (a stuck novel plugin, an engine call) was ended there mid-body: the
+page got a clean end with the rest missing, and no error. Measured in
+Firefox with that limit at 5 s and at 15 s: the head came at once, the worker
+was started again at the limit, and the body stopped. Since c1323 the leading
+tab (`web/boot.js`) posts `tsundoku-awake` to the service worker every 10 s
+while any answer it relays is open, and the worker holds that message's
+event (and each `fetch` that comes while one is open) with `waitUntil` until
+the relay has none open (`busy()`, `quiet()` in `src/lib/web/relay.ts`). A
+message from a page is an event, so the idle count starts again each time.
+`web/tests/long-answer.e2e.ts` holds a source's list 60 s in Chromium and
+Firefox, and 45 s in Firefox with both limits at 15 s, and both Firefox
+cases lose the list without the keep-awake. If the worker is ended anyway
+(the tab gone quiet, a browser that caps a worker's life), the page still
+sees a clean end: the worker that would say otherwise is the one ended. A
+request the router makes for a link did not end this way in Firefox, even at
+5 s; only the page's own `fetch()` did.
+
 ### Pages before pictures
 
 The server worker answers many requests at once, but they share one thread
