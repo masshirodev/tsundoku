@@ -415,7 +415,8 @@ describe('a host in a worktree whose node_modules is a chain of links to another
 	// A worktree is set up with node_modules linked to the main checkout's, and
 	// Node's loader reads a module at its real path, outside the linked name the
 	// permission model was given: the host died on its first require.
-	const worktree = mkdtempSync(join(tmpdir(), 'tsundoku-linked-worktree-'));
+	// Its real path: the case is the links named here, not one above the temporary folder.
+	const worktree = realpathSync(mkdtempSync(join(tmpdir(), 'tsundoku-linked-worktree-')));
 	let linked: NovelHost | undefined;
 
 	afterAll(() => {
@@ -443,6 +444,47 @@ describe('a host in a worktree whose node_modules is a chain of links to another
 			linked = new NovelHost(hostOpts());
 			// The host is forked on its first call, with the root as it is then.
 			expect(await linked.info(good)).toMatchObject({ id: 'good', name: 'Good Novels' });
+		} finally {
+			if (was === undefined) delete process.env.TSUNDOKU_ROOT;
+			else process.env.TSUNDOKU_ROOT = was;
+		}
+	});
+});
+
+describe('a host whose project and store are reached through a linked folder above them', () => {
+	// Not the links `readable` follows: one higher up, whose folder the host must
+	// never be given whole. Node stats every folder above the file it starts.
+	const base = mkdtempSync(join(tmpdir(), 'tsundoku-linked-above-'));
+	let under: NovelHost | undefined;
+
+	afterAll(() => {
+		under?.stop();
+		rmSync(base, { recursive: true, force: true });
+	});
+
+	it('starts there, reads a plugin by the path the app has for it, and is given no folder above', async () => {
+		for (const file of [
+			'src/lib/server/novels/plugin-host.cjs',
+			'src/lib/server/net-guard.ts',
+			'src/lib/server/public-ip.ts'
+		]) {
+			mkdirSync(join(base, 'kept/project', file, '..'), { recursive: true });
+			copyFileSync(resolve(file), join(base, 'kept/project', file));
+		}
+		symlinkSync(realpathSync('node_modules'), join(base, 'kept/project/node_modules'));
+		mkdirSync(join(base, 'kept/plugins'));
+		symlinkSync(join(base, 'kept'), join(base, 'linked'));
+		const plugins = join(base, 'linked/plugins');
+		const file = join(plugins, 'good.js');
+		copyFileSync(good, file);
+		const was = process.env.TSUNDOKU_ROOT;
+		process.env.TSUNDOKU_ROOT = join(base, 'linked/project');
+		try {
+			under = new NovelHost({ ...hostOpts(), store: plugins });
+			expect(await under.info(file)).toMatchObject({ id: 'good', name: 'Good Novels' });
+			const given = hostExecArgv(plugins);
+			for (const above of ['kept', 'linked', 'kept/project', 'linked/project'])
+				expect(given).not.toContain(`--allow-fs-read=${join(realpathSync(base), above)}`);
 		} finally {
 			if (was === undefined) delete process.env.TSUNDOKU_ROOT;
 			else process.env.TSUNDOKU_ROOT = was;
@@ -1051,7 +1093,7 @@ describe('a name whose lookup stalls', () => {
 	it('is refused at the guard’s bound, and a lookup that fails in time is its own error', async () => {
 		const file = join(store, 'stalling.cjs');
 		writeFileSync(file, PROBE);
-		child = fork(file, [], {
+		child = fork(realpathSync(file), [], {
 			execArgv: hostExecArgv(store),
 			env: {},
 			stdio: ['ignore', 'ignore', 'ignore', 'ipc']

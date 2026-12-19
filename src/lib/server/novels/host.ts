@@ -143,7 +143,23 @@ type Pending = {
 	timer: ReturnType<typeof setTimeout>;
 };
 
-const root = () => process.env.TSUNDOKU_ROOT ?? process.cwd();
+/** [path] where it really is, or as it's written while it doesn't exist. */
+function real(path: string): string {
+	try {
+		return realpathSync(path);
+	} catch {
+		return resolve(path);
+	}
+}
+
+/**
+ * The project, where it really is. Node finds a program's real path by a stat
+ * of every folder above it, so a root written through a linked folder has the
+ * host refused its own file, and allowing that folder would open all of it:
+ * the paths are resolved here, where they can be, and the host is given the
+ * real ones.
+ */
+const root = () => real(process.env.TSUNDOKU_ROOT ?? process.cwd());
 export const hostFile = () => join(root(), 'src/lib/server/novels/plugin-host.cjs');
 /**
  * The address guard the host requires: the server's own (net-guard.ts), one
@@ -187,9 +203,15 @@ function readable(path: string): string[] {
 export function hostExecArgv(store: string): string[] {
 	return [
 		'--permission',
-		...[hostFile(), ...guardFiles(), join(root(), 'node_modules'), resolve(store)].flatMap((path) =>
-			readable(path).map((p) => `--allow-fs-read=${p}`)
-		)
+		...[
+			hostFile(),
+			...guardFiles(),
+			join(root(), 'node_modules'),
+			// As it's written, which is how the app names a plugin in it, and where
+			// it really is.
+			resolve(store),
+			real(store)
+		].flatMap((path) => readable(path).map((p) => `--allow-fs-read=${p}`))
 	];
 }
 
