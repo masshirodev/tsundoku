@@ -1346,8 +1346,12 @@ never `backOrigin` (doc/NAVIGATION.md, "From a source"). EXTENSIONS draws one
 row per package (`{#each s.rows as r (r.pkg)}`), and the cell opens the first
 source BROWSE lists of it (`r.shown[0]`): a package with several languages
 still has one cell, since the list has no row per language to put a second on.
+A long list's CHANGE ▾ is a history entry of its own, so from there ← goes one
+step, says Back and closes the list, and the next ← goes to where SETTINGS was
+opened from; a pick or a SAVE on the way changes neither.
 `tests/browse-settings-back.e2e.ts` walks both origins, the reload, the new
-tab, the bookmark and forged origins, on a desktop and a phone.
+tab, the bookmark, forged origins, and CHANGE ▾ with a pick and a SAVE, on a
+desktop and a phone.
 
 Many sources have settings: a mirror, a language, image quality, a login. The
 engine describes them (`preferencesManga`); **tsundoku keeps the values**
