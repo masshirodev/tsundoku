@@ -12,6 +12,9 @@ import { sourceKindOfKey } from '../engine/source-kind.ts';
 import { buriedTest, lift, scopeOf } from '../tombstones.ts';
 import { TSUNDOKU_DEVICE } from '../engine/device.ts';
 import { backupSays } from '../series-edit.ts';
+import { nameFromRoot } from '../books.ts';
+import { kindFacts, type Kind } from '../../library/kinds.ts';
+import { parseKey } from '../../library/downloads.ts';
 
 /**
  * The one writer every importer uses (doc/IMPORT-MIHON.md, doc/IMPORT-HENTOID.md):
@@ -71,6 +74,50 @@ function holdsBooks(db: Database.Database, seriesId: number): boolean {
 			`SELECT 1 FROM entry_origins eo JOIN entries e ON e.id = eo.entry_id WHERE e.series_id = ? LIMIT 1`
 		)
 		.get(seriesId);
+}
+
+/**
+ * A book grouped before its key was kept (migration 76) has only its chapter's
+ * address, which a backup naming it gives a key to: it reads online and downloads
+ * again (doc/BOOKS.md, "Where a book's origin lives"). Two mirrors of one site give
+ * a chapter one address, so this is done only where nothing is left to guess: the
+ * backup's series is that one chapter, one entry in the whole library has its
+ * address, and it is a keyless book of a group with no key of its own.
+ */
+function giveKeyBack(db: Database.Database, s: PlannedSeries, seriesId: number): void {
+	const key = parseKey(s.originKey);
+	const [e] = s.entries;
+	if (!key || !e || e.sourceUrl === '') return;
+	const found = db
+		.prepare(
+			`SELECT e.id, e.series_id AS series, s.kind, e.origin_source AS source,
+				s.origin_key IS NULL AND NOT EXISTS (SELECT 1 FROM entry_origins o WHERE o.entry_id = e.id)
+					AND NOT EXISTS (SELECT 1 FROM series_season_facts f WHERE f.series_id = s.id AND f.origin_key IS NOT NULL) AS keyless,
+				(SELECT COUNT(*) FROM entries x WHERE x.series_id = s.id) AS books
+			FROM entries e JOIN series s ON s.id = e.series_id WHERE e.source_url = ? LIMIT 2`
+		)
+		.all(e.sourceUrl) as {
+		id: number;
+		series: number;
+		kind: Kind;
+		source: string;
+		keyless: number;
+		books: number;
+	}[];
+	if (found.length !== 1) return;
+	const [book] = found;
+	if (book.series !== seriesId || book.keyless === 0 || book.books < 2) return;
+	if (kindFacts(book.kind).grouping !== 'books') return;
+	// MOVE wrote where it came from: another source's is another book.
+	if (book.source !== '' && book.source !== key.sourceId) return;
+	// Its address at the source is the key's until the source is asked. Left out, this
+	// device's own backup wouldn't name the book (`deviceBackup`), and a download of it
+	// would come in as a series of its own.
+	db.prepare(
+		`INSERT OR IGNORE INTO entry_origins (entry_id, origin_key, source_title, engine_url) VALUES (?, ?, ?, ?)`
+	).run(book.id, s.originKey, s.title, key.url);
+	// As GROUP does, or its next download would take the group's folder for its own.
+	nameFromRoot(db, seriesId);
 }
 
 function ensureShelf(db: Database.Database, name: string): number {
@@ -189,6 +236,7 @@ export function writeSeries(
 	// chapter is gone for this plan when it was deleted at this plan's source,
 	// or at no source in particular; a plan whose key names no source (a
 	// folder) passes by a chapter deleted at any (tombstones.ts).
+	const one = s.entries.length === 1;
 	const gone = asked ? () => false : buriedTest(db, s.originKey);
 	if (gone(s.originKey)) return { created: false, entriesAdded: 0, filesAttached: 0 };
 	if (s.entries.some((e) => gone(e.sourceUrl))) {
@@ -249,7 +297,10 @@ export function writeSeries(
 								.get(e.sourceUrl) as { id: number } | undefined
 					)
 					.find((r) => r !== undefined);
-				if (moved) seriesId = moved.id;
+				if (moved) {
+					seriesId = moved.id;
+					if (one) giveKeyBack(db, s, seriesId);
+				}
 			}
 
 			// A book grouped as a volume of a novel (doc/BOOKS.md): the series is

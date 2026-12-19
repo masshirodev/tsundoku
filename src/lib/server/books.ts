@@ -244,7 +244,7 @@ function holdsSourceKey(db: Database.Database, s: SeriesRow, entryId: number): b
  * `<library>/Mihon` and migration 97 moved one made earlier. Such a root names
  * nothing outside the devices, so the library's own folder stands in for it.
  */
-function nameFromRoot(db: Database.Database, seriesId: number) {
+export function nameFromRoot(db: Database.Database, seriesId: number) {
 	const { path, root } = db
 		.prepare(
 			`SELECT s.path, r.path AS root FROM series s JOIN roots r ON r.id = s.root_id WHERE s.id = ?`

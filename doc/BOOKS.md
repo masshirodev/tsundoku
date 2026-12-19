@@ -184,7 +184,14 @@ key of its own and has books grouped into it follows that key.
 rebuild from.** What such a book keeps is its chapter's address and
 `origin_source` (only MOVE writes it); the source id and the manga's address
 went with its series row, and nothing else recorded them. Such a book answers
-`none` until it is added again from the source.
+`none` until it is added again from the source, **or a Mihon backup names it**
+(`giveKeyBack`, `import/write.ts`). Two mirrors of one site give a chapter one
+address, so the key is written only where nothing is left to guess: the
+backup's series is that one chapter, one entry in the whole library has its
+address, and that entry is a keyless book in a group of two or more with no key
+of its own, whose `origin_source`, where MOVE wrote one, is the backup's. The
+group is then named from its root, as GROUP names it, so the next download
+lands beside the other books' files. A book that has its key is never touched.
 
 ### A volume's cover
 
