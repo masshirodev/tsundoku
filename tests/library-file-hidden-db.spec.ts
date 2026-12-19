@@ -452,6 +452,8 @@ describe('in no file, whoever is asking', () => {
 		const secrets = knownSecrets();
 		for (const s of [
 			NEVER.tmdbKey,
+			NEVER.ranobeToken,
+			NEVER.kumikoToken,
 			NEVER.trackerToken,
 			NEVER.trackerRefresh,
 			NEVER.serverPassword,

@@ -79,6 +79,8 @@ export const NEVER = {
 	trackerRefresh: 'qzvnever-refresh-token',
 	trackerUser: 'qzvnever-user-id',
 	tmdbKey: 'qzvnever-tmdb-key',
+	ranobeToken: 'qzvnever-ranobe-token',
+	kumikoToken: 'qzvnever-kumiko-token',
 	revealKey: 'qzvnever-reveal-key',
 	pairedHash: 'qzvnever-paired-token-hash',
 	credential: 'qzvnever-credential-id',
@@ -865,6 +867,8 @@ export function sampleLibrary(db: Database.Database, { hidden, area, covers }: O
 			})
 		);
 		set('tmdb_key', NEVER.tmdbKey);
+		set('ranobe_token', NEVER.ranobeToken);
+		set('kumiko_token', NEVER.kumikoToken);
 		set('reveal_key', NEVER.revealKey);
 		set('source.pinned:660101', '1');
 		set('source.off-history:ln:made-up-plugin', '1');
