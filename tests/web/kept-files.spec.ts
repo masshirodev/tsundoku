@@ -5,8 +5,10 @@
  * after a visit that ended midway.
  *
  * The storage is a stand-in for OPFS with the habits the code meets: names are
- * answered asynchronously, a file being written is locked to anyone else, and a
- * write past the quota either throws QuotaExceededError or comes up short.
+ * answered asynchronously, a file being written or removed is locked to anyone
+ * else (NoModificationAllowedError, as Chromium answered a second removal of a
+ * chapter's file while the first was under way), and a write past the quota
+ * either throws QuotaExceededError or comes up short.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import BetterSqlite from 'better-sqlite3';
@@ -18,6 +20,10 @@ const named = (name: string) => Object.assign(new Error(name), { name });
 /** A site's storage: one folder of files, and how much it may hold. */
 function storage(quota = Infinity, shortWrites = false) {
 	const files = new Map<string, { bytes: Uint8Array; open: boolean }>();
+	/** Removals under way, each asked of the folder, and names to refuse once. */
+	const going = new Set<string>();
+	const removals: string[] = [];
+	const refuse = new Set<string>();
 	const used = () => [...files.values()].reduce((n, f) => n + f.bytes.length, 0);
 	const folder = {
 		async getFileHandle(name: string, opts: { create?: boolean } = {}) {
@@ -49,8 +55,14 @@ function storage(quota = Infinity, shortWrites = false) {
 			};
 		},
 		async removeEntry(name: string) {
+			removals.push(name);
 			if (!files.has(name)) throw named('NotFoundError');
-			if (files.get(name)!.open) throw named('NoModificationAllowedError');
+			// Held by a writer, by another removal under way, or refused once on purpose.
+			if (files.get(name)!.open || going.has(name) || refuse.delete(name))
+				throw named('NoModificationAllowedError');
+			going.add(name);
+			await new Promise((r) => setTimeout(r, 5));
+			going.delete(name);
 			files.delete(name);
 		},
 		async *keys() {
@@ -64,7 +76,7 @@ function storage(quota = Infinity, shortWrites = false) {
 			return folder;
 		}
 	});
-	return { root, files, used, asked };
+	return { root, files, used, asked, removals, refuse };
 }
 
 type Disk = ReturnType<typeof storage>;
@@ -178,6 +190,42 @@ describe('a file opened to be written', () => {
 		await vi.waitFor(() => expect(disk.used()).toBe(100));
 		await fs.promises.rm('/s', { recursive: true });
 		expect(disk.used()).toBe(0);
+	});
+
+	it('rm answers once its bytes are gone, asking the folder once though rmSync began it', async () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		try {
+			const fs = opened();
+			await write(fs, '/a', bytes(100));
+			const [file] = disk.files.keys();
+			await fs.promises.rm('/a');
+			expect(disk.used()).toBe(0);
+			expect(disk.removals).toEqual([file]);
+			expect(warn).not.toHaveBeenCalled();
+		} finally {
+			warn.mockRestore();
+		}
+	});
+
+	it('bytes the browser would not remove are asked again at the next write, not only at the next start', async () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		try {
+			const fs = opened();
+			await write(fs, '/a', bytes(100));
+			const [file] = disk.files.keys();
+			disk.refuse.add(file);
+			await fs.promises.rm('/a');
+			expect(disk.used()).toBe(100);
+			expect(warn).toHaveBeenCalledTimes(1);
+			// The next file written asks again, and it goes.
+			await write(fs, '/b', bytes(10));
+			await vi.waitFor(() => expect(disk.used()).toBe(10));
+			expect(disk.removals.filter((f) => f === file)).toHaveLength(2);
+			expect(fs.existsSync('/a')).toBe(false);
+			expect(warn).toHaveBeenCalledTimes(1);
+		} finally {
+			warn.mockRestore();
+		}
 	});
 
 	it('a small file written over it takes its place, and its bytes go', async () => {

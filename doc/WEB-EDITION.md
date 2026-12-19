@@ -1079,6 +1079,12 @@ and its journal).
   written whole before a row names them, and a row goes before its bytes do. The
   next start, once the pool is this worker's alone, drops bytes no row names and
   rows whose bytes are gone (`tidyFiles`).
+- **A file is removed once at a time.** The browser refuses to remove a file
+  something holds, another removal of it included (`NoModificationAllowedError`),
+  and `rm` drops the bytes `rmSync` has just begun to drop: so a second ask
+  joins the removal under way and answers when the bytes are gone. A file
+  refused because a writer still held it is asked again at the next write and
+  whenever a writer lets go, not left for the next start.
 - **A database is no file of `node:fs`.** The library's, and the two a library file's
   open makes ([`LIBRARY-FILE.md`](LIBRARY-FILE.md), "The open"), are the pool's, which
   the table knows nothing of: `Database.files` (`web/sqlite.js`) says which are there

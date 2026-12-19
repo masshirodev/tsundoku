@@ -46,16 +46,51 @@ export function createKept(root, { name = () => crypto.randomUUID() } = {}) {
 		return opened;
 	};
 
+	/**
+	 * Removals under way, by name. The browser refuses to remove a file
+	 * another removal of it holds (NoModificationAllowedError), and a file can
+	 * be let go twice at once: `rm` drops the bytes `rmSync` has just begun to
+	 * drop. So a second ask joins the first, and answers when the bytes are gone.
+	 * @type {Map<string, Promise<void>>}
+	 */
+	const removing = new Map();
+	/**
+	 * Files the browser would not remove because something still held them (a
+	 * writer not yet let go): asked again at the next `create` and whenever a
+	 * writer lets go, not only at the next start's tidy.
+	 * @type {Set<string>}
+	 */
+	const refused = new Set();
+
+	/** @param {string} file @returns {Promise<void>} */
+	function remove(file) {
+		let going = removing.get(file);
+		if (!going) {
+			going = drop(file).finally(() => removing.delete(file));
+			removing.set(file, going);
+		}
+		return going;
+	}
+
 	/** @param {string} file */
-	async function remove(file) {
+	async function drop(file) {
 		try {
 			await (await folder()).removeEntry(file);
+			refused.delete(file);
 		} catch (e) {
-			// Gone already is gone; held by a reader, the next start's tidy takes it.
-			if (/** @type {{ name?: string }} */ (e)?.name !== 'NotFoundError')
-				console.warn(`tsundoku: a file's bytes stay until the next start: ${e}`);
+			const why = /** @type {{ name?: string }} */ (e)?.name;
+			// Gone already is gone.
+			if (why === 'NotFoundError') return void refused.delete(file);
+			if (refused.has(file)) return;
+			if (why === 'NoModificationAllowedError') refused.add(file);
+			console.warn(`tsundoku: a file's bytes stay for now, asked again later: ${e}`);
 		}
 	}
+
+	/** The files refused before, asked again: something may have let them go since. */
+	const again = () => {
+		for (const file of refused) void remove(file);
+	};
 
 	return {
 		remove,
@@ -66,6 +101,7 @@ export function createKept(root, { name = () => crypto.randomUUID() } = {}) {
 		 * @returns {Promise<{ file: string, writer: KeptWriter }>}
 		 */
 		async create() {
+			again();
 			const file = name();
 			const handle = await (await folder()).getFileHandle(file, { create: true });
 			const access = await handle.createSyncAccessHandle();
@@ -74,6 +110,7 @@ export function createKept(root, { name = () => crypto.randomUUID() } = {}) {
 			const letGo = () => {
 				if (open) access.close();
 				open = false;
+				again();
 			};
 			return {
 				file,

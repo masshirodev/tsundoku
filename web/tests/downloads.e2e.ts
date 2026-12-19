@@ -310,7 +310,12 @@ test('a chapter downloads across a reload, reads with the network off, and gives
 			const files = await kept(page);
 			expect(files).toHaveLength(CHAPTERS);
 			for (const size of files) expect(size).toBeGreaterThan(CHAPTER_BYTES);
-			expect(await usage(page)).toBeGreaterThan(before + CHAPTERS * CHAPTER_BYTES * 0.9);
+			// The browser's estimate is rounded and catches up with a write a moment
+			// late (doc/DOWNLOADS.md, "A full device waits"): once in four it still
+			// said 50.6 MB where 51.4 were written. What it promises is to come to it.
+			await expect
+				.poll(() => usage(page), { timeout: 30_000 })
+				.toBeGreaterThan(before + CHAPTERS * CHAPTER_BYTES * 0.9);
 			// Still this series' own chapters: no second series was made of the files.
 			await open(page, '/?shelf=all');
 			await expect(page.locator('.grid .tile:visible')).toHaveCount(1);
