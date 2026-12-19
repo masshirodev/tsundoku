@@ -445,10 +445,6 @@ committed. The fixtures copy their shape, not their content.
 
 ## Limits
 
-- **Mihon's books are never checked for duplicates.** Duplicate-book
-  detection needs a cover hash, and only Hentoid's import has one
-  ([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md)): galleries from Mihon sources
-  have none.
 - **CONTINUE counts every series with a chapter opened and one unread**,
   whatever shelf it is on, Dropped included.
 - **ZIP64 archives** are reported as unreadable, not read. A chapter is nowhere

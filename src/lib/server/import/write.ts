@@ -467,7 +467,7 @@ export function writeSeries(
 				db.prepare(`SELECT path FROM series WHERE id = ?`).get(seriesId) as { path: string }
 			).path;
 			const find = db.prepare(
-				`SELECT id, read_at, unread_at, last_opened_at, available, file FROM entries
+				`SELECT id, read_at, unread_at, last_opened_at, available, file, bytes FROM entries
 				WHERE series_id = @series AND ((@url != '' AND (source_url = @url OR former_url = @url
 						OR EXISTS (SELECT 1 FROM entry_former_urls f
 							WHERE f.entry_id = entries.id AND f.former_url = @url)))
@@ -477,11 +477,11 @@ export function writeSeries(
 			// the series may know it by the backup's path once the two are one
 			// (adoptNamed): the same file, or else the same number, is that chapter.
 			const findFile = db.prepare(
-				`SELECT id, read_at, unread_at, last_opened_at, available, file FROM entries
+				`SELECT id, read_at, unread_at, last_opened_at, available, file, bytes FROM entries
 				WHERE series_id = @series AND file = @file`
 			);
 			const findLabel = db.prepare(
-				`SELECT id, read_at, unread_at, last_opened_at, available, file FROM entries
+				`SELECT id, read_at, unread_at, last_opened_at, available, file, bytes FROM entries
 				WHERE series_id = @series AND label = @label
 				ORDER BY available, position, id`
 			);
@@ -514,6 +514,7 @@ export function writeSeries(
 					last_opened_at: number | null;
 					available: number;
 					file: string;
+					bytes: number | null;
 				};
 				const free = (rows: unknown[]) => (rows as Had[]).find((r) => !taken.has(r.id));
 				let had = free(find.all({ series: seriesId, url: e.sourceUrl, file }));
@@ -584,6 +585,10 @@ export function writeSeries(
 						// Another file: its pages' borders are measured again (doc/READER.md, "Crop borders").
 						if (had.file !== file)
 							db.prepare(`DELETE FROM page_crops WHERE entry_id = ?`).run(entryId);
+						// And its pages' hashes, which a file written over changes as well: they
+						// would go on finding the book it was (doc/DUPLICATE-BOOKS.md).
+						if (had.file !== file || had.bytes !== e.bytes)
+							db.prepare(`DELETE FROM page_hashes WHERE entry_id = ?`).run(entryId);
 						db.prepare(
 							`UPDATE entries SET available = 1, file = ?, bytes = ?, page_count = ?,
 								cover_file = COALESCE(?, cover_file), cover_phash = COALESCE(?, cover_phash)

@@ -10,6 +10,11 @@
 /** Past this many bits apart, covers stop being the same book (measured: 151 pairs at 8, 3,266 at 12). */
 export const COVER_BITS = 8;
 /**
+ * The same for tsundoku's own hash of a book's first page, which every book has and
+ * Hentoid's have beside their own: two algorithms, so two comparisons, each its own line.
+ */
+export const OWN_COVER_BITS = 10;
+/**
  * Pages are matched a little more loosely: scans of one page differ more than
  * covers. Measured on real pairs: the same page lands at
  * 0–12 bits, a different one at 23 and up, and almost nothing between.
@@ -64,6 +69,24 @@ export const pairKey = (a: number, b: number) => (a < b ? `${a},${b}` : `${b},${
 export type BookHash = { entryId: number; seriesId: number; hash: string };
 
 /**
+ * A hash cut into `n` pieces, as keys. Two hashes fewer than `n` bits apart have a piece
+ * that is the same in both, since the bits that differ can't reach every one: only books
+ * sharing a piece are worth comparing, not each with every other.
+ */
+function pieces([hi, lo]: [number, number], n: number): number[] {
+	const out: number[] = [];
+	for (let k = 0; k < n; k++) {
+		const from = Math.floor((k * 64) / n);
+		const to = Math.floor(((k + 1) * 64) / n);
+		let v = 0;
+		for (let i = from; i < to; i++)
+			v = v * 2 + (i < 32 ? (hi >>> (31 - i)) & 1 : (lo >>> (63 - i)) & 1);
+		out.push(v);
+	}
+	return out;
+}
+
+/**
  * Pairs of books whose covers are alike, closest first. Two books of one
  * series are never a pair (grouped already, or one book's two volumes), nor
  * is a pair already settled.
@@ -76,13 +99,22 @@ export function candidatePairs(
 	const usableBooks = books.filter((b) => usable(b.hash));
 	const split = usableBooks.map((b) => halves(b.hash));
 	const out: { a: number; b: number; bits: number }[] = [];
-	for (let i = 0; i < usableBooks.length; i++) {
-		for (let j = i + 1; j < usableBooks.length; j++) {
-			if (usableBooks[i].seriesId === usableBooks[j].seriesId) continue;
-			const bits = popcount(split[i][0] ^ split[j][0]) + popcount(split[i][1] ^ split[j][1]);
-			if (bits > maxBits) continue;
-			const [a, b] = [usableBooks[i].entryId, usableBooks[j].entryId].sort((x, y) => x - y);
-			if (!settled.has(pairKey(a, b))) out.push({ a, b, bits });
+	const keys = split.map((h) => pieces(h, maxBits + 1));
+	for (let k = 0; k <= maxBits; k++) {
+		const alike = new Map<number, number[]>();
+		for (let j = 0; j < usableBooks.length; j++) {
+			const at = alike.get(keys[j][k]) ?? [];
+			if (!at.length) alike.set(keys[j][k], at);
+			for (const i of at) {
+				if (usableBooks[i].seriesId === usableBooks[j].seriesId) continue;
+				const bits = popcount(split[i][0] ^ split[j][0]) + popcount(split[i][1] ^ split[j][1]);
+				if (bits > maxBits) continue;
+				// Met already, by an earlier piece they share.
+				if (keys[i].findIndex((v, n) => v === keys[j][n]) < k) continue;
+				const [a, b] = [usableBooks[i].entryId, usableBooks[j].entryId].sort((x, y) => x - y);
+				if (!settled.has(pairKey(a, b))) out.push({ a, b, bits });
+			}
+			at.push(j);
 		}
 	}
 	return out.sort((x, y) => x.bits - y.bits || x.a - y.a || x.b - y.b);

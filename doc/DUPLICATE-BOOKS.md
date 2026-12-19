@@ -12,17 +12,29 @@ their own: [`DUPLICATE-CHAPTERS.md`](DUPLICATE-CHAPTERS.md).)
 `findDuplicates`, `src/lib/server/dupes.ts`; the rules are pure, in
 `src/lib/library/dupes.ts`.
 
-1. **Covers.** Hentoid stores a 64-bit perceptual hash of every book's cover
-   (`entries.cover_phash`, from the import). No other importer has one (see
-   "Limits"). Every book with a usable one is compared with every other:
-   **8 bits apart or fewer** is a candidate. A blank or single-colour cover (a
-   hash of all, or all but one, zeros or ones, such as Hentoid's
-   `8000000000000000`) is never compared: it "matches" every other blank. Two
-   books of one series are never a pair.
-2. **Pages.** Hentoid hashes covers only, so for the books in a candidate pair
-   the workstation hashes every page itself: a difference hash of the page's
-   9×8 grey thumbnail (`imageHash`, with sharp), kept in `page_hashes`
-   (migration 22). The two books' pages are then lined up (`matchPages`, a
+1. **Covers**, two ways, and a pair found both ways is one pair:
+   - **Hentoid's hash.** Hentoid stores a 64-bit perceptual hash of every
+     book's cover (`entries.cover_phash`, from the import). Two books that have
+     one are a candidate at **8 bits apart or fewer** (`COVER_BITS`).
+   - **Our own**, of every book's first page, Hentoid's books included
+     (`hashCovers`), so a book from Mihon or any other importer is compared
+     with Hentoid's and with each other. A candidate at **10 bits or fewer**
+     (`OWN_COVER_BITS`). It is never put in `cover_phash`: the two are
+     different algorithms, and a distance between them means nothing. The first
+     page is hashed, not the cover's thumbnail, so both books give the same
+     crop of the same picture.
+
+   A blank or single-colour cover (a hash of all, or all but one, zeros or
+   ones, such as Hentoid's `8000000000000000`) is never compared: it "matches"
+   every other blank. Two books of one series are never a pair. Books aren't
+   compared each with every other: a hash is cut into one piece more than the
+   bits allowed, and two that are close enough have a piece in common
+   (`candidatePairs`).
+
+2. **Pages.** For the books in a candidate pair every page is hashed: a
+   difference hash of the page's 9×8 grey thumbnail (`imageHash`, with sharp),
+   the one our covers have, kept in `page_hashes` (migration 22; page 0 is the
+   cover's). The two books' pages are then lined up (`matchPages`, a
    longest common run where "equal" is 12 bits or fewer), so a page one copy
    lacks, or a credits page one site added, shows where it falls.
 3. **Same book, or alike covers.** A pair counts only when at least half the
@@ -33,6 +45,30 @@ Measured on a real library: 4,069 books with a usable hash, 150 candidate
 pairs, **98 the same book** (69 likely, 24 maybe, 5 in two languages). Page
 distances split cleanly: the same page lands at 0–12 bits, a different one at
 23 and up.
+
+**Our covers' line, 10 bits, was measured on made-up covers**, since no real
+library was at hand: 300 drawn ones, each made smaller, re-encoded as JPEG and
+WebP, brightened, scanned grey and cropped.
+
+| What the other copy is   | 8 bits or fewer | 10 or fewer | 12 or fewer |
+| ------------------------ | --------------- | ----------- | ----------- |
+| smaller, or a worse JPEG | 99–100%         | 100%        | 100%        |
+| WebP                     | 89%             | 96%         | 99%         |
+| cropped 2%               | 93%             | 98%         | 100%        |
+| cropped 5%               | 35%             | 57%         | 76%         |
+| another cover (44,850)   | none            | none        | 1 pair      |
+
+A line too loose costs time and never a wrong pair: the pages still settle it
+(`sameBook`).
+
+**Our covers are hashed a thousand books a pass** (`COVERS_PER_PASS`), one at a
+time, giving way to whatever else asks between two. The next pass goes on from
+the last book tried, so one whose page won't draw takes no turn from the rest;
+it is tried again when the pass comes round to it. The log says how many are
+left (`dupes: 1,200 covers not hashed yet`, without the comma). **No book is
+downloaded for a hash**: one read online or kept in cloud storage isn't hashed.
+A file written over, or another in its place, loses its hashes at the import
+that sees it (`import/write.ts`).
 
 It runs after every import (`startScan`, so the sync timer's too) and by hand
 with `yarn run dupes`. For a pair that counts, it also makes every page's
@@ -58,7 +94,7 @@ and 77 ms, worst 179 and 391).
 
 **Cloud storage is left out** ([`WEB-CLOUD.md`](WEB-CLOUD.md)): its scan does not
 look for duplicates, because hashing would download every page of both books.
-Its books have no cover hash either, so a folder's scan never compares them.
+A folder's scan hashes no cover of its books either, so it never compares them.
 
 ## The pair
 
@@ -195,21 +231,23 @@ reveal off, a pair with a hidden book isn't in any list or count.
 
 ## Limits
 
-- **Only books Hentoid hashed are compared.** Books from other importers
-  (Mihon's local books and galleries from its sources, and a few others; 2,929
-  of 6,998 in the library measured above) have no `cover_phash`. Hashing their
-  covers here (`imageHash` does it) would bring them in.
+- **A copy cropped harder than a few percent can be missed**, as can one whose
+  first page is another (a credits page put before the cover).
+- **A large library is compared over several imports**, a thousand covers each.
 - **A manga series in two languages** is the same idea one level up, and is
   not handled.
 
 ## Tests
 
-- `tests/dupes-domain.spec.ts`: distances, blank covers, candidate pairs,
+- `tests/dupes-domain.spec.ts`: distances, blank covers, candidate pairs (the
+  same ones comparing each with every other finds),
   pages lined up, the rules of the pick, fold and confidence, carry-over, same
   book or alike covers.
 - `tests/dupes-db.spec.ts`: hidden pairs hidden, finding again from the
   hashes, a decision waiting for UNDO, KEEP BOTH remembered, KEEP's carry-over
-  and delete. `tests/dupes-group-db.spec.ts`: GROUP AS A SERIES.
+  and delete; and our own covers: paired with Hentoid's books, covers alike over
+  different pages, an answered pair staying answered, the passes, cloud storage
+  left out, a file written over. `tests/dupes-group-db.spec.ts`: GROUP AS A SERIES.
   `tests/duplicates-db.spec.ts`: the scanlator collapse, and a fold the state
   refuses (answered under `refused`, dropped, and not tried again).
 - `tests/folder-import-db.spec.ts` ("duplicate books in a picked folder"): found
