@@ -78,8 +78,8 @@ joined list of them names the missing one.
 the `series`, the `entry` or the `work` that says it has one (`coverPicture`), of at most 32 MiB.
 It is looked at and decoded before it is kept, and named by its own bytes, never by
 the file. WITHOUT PICTURES leaves it out with everything said of it, so its series
-opens automatic; a library whose only pictures are covers is asked nothing, and they
-go in. `FORMAT` stayed 1 for it: no release had the format yet.
+opens automatic. A library whose only pictures are covers is asked as any other, and
+the size beside the choice counts them. `FORMAT` stayed 1 for it: no release had the format yet.
 
 A picture carries no path: what it is (`copy`, `still` or `cover`) and its type (`webp`,
 `mkv` or `png`). `picture-end` says how many bytes came and whether they are the

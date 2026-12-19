@@ -57,9 +57,14 @@ export function keptHere(on: Edition, bytes: number, tablet = isTablet()): strin
 export const uninstalling = (tablet = isTablet()): string =>
 	tablet ? m.save_row_uninstall_tablet() : m.save_row_uninstall_phone();
 
-/** 212 PICTURES · 38 CLIPS · 340 MB · why. */
-export function picturesLine(p: { pages: number; clips: number; bytes: number }): string {
-	if (p.pages + p.clips === 0) return m.save_pictures_none();
+/** 212 PICTURES · 38 CLIPS · 340 MB · why. Chosen covers are in the size alone. */
+export function picturesLine(p: {
+	pages: number;
+	clips: number;
+	covers: number;
+	bytes: number;
+}): string {
+	if (p.pages + p.clips + p.covers === 0) return m.save_pictures_none();
 	return line(
 		p.pages > 0 && m.save_pictures_n({ count: p.pages, n: num(p.pages) }),
 		p.clips > 0 && m.save_clips_n({ count: p.clips, n: num(p.clips) }),

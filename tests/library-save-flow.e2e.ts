@@ -47,6 +47,8 @@ const install = (name: string, port: number): Install => ({
 const main = install('main', await freePort());
 const withThem = install('with', await freePort());
 const without = install('without', await freePort());
+/** One whose only pictures are the covers somebody chose. */
+const coversOnly = install('covers', await freePort());
 /** A picture so a save takes long enough to be stopped, and the choice has a size. */
 const PICTURE = 60 * 1024 * 1024;
 
@@ -123,12 +125,16 @@ test.beforeAll(async () => {
 		}),
 		serve(without, (db) =>
 			sampleLibrary(db, { hidden: false, area: join(without.home, 'highlights') })
-		)
+		),
+		serve(coversOnly, (db) => {
+			sampleLibrary(db, { hidden: false, covers: join(coversOnly.home, 'cover-pictures') });
+			db.prepare(`DELETE FROM highlights`).run();
+		})
 	]);
 });
 
 test.afterAll(() => {
-	for (const at of [main, withThem, without]) {
+	for (const at of [main, withThem, without, coversOnly]) {
 		at.server?.kill();
 		at.server = null;
 	}
@@ -484,6 +490,28 @@ test.describe('the seed’s library', () => {
 				await expect(heading(page, 'Saved.')).toBeVisible();
 				await shot('saved');
 			});
+});
+
+test.describe('a library whose only pictures are chosen covers', () => {
+	test.use({ baseURL: coversOnly.base });
+
+	test('is asked about them, and they go in or stay out as asked', async ({ page }) => {
+		await page.goto('/settings/save');
+		const pictures = page.getByRole('switch', { name: 'pictures and clips' });
+		await expect(pictures).toBeChecked();
+		// Its size and why, and never that there are none.
+		await expect(page.getByText('NONE KEPT YET')).toHaveCount(0);
+		await expect(
+			page.getByText(/^[\d.]+ [KM]?B · THEY EXIST NOWHERE ELSE ONCE THE ORIGINAL IS GONE$/)
+		).toBeVisible();
+		const whole = await read((await pressed(page, go(page))).path);
+		expect(whole.counts.pictures).toBeGreaterThan(0);
+		await page.getByRole('button', { name: 'SAVE AGAIN' }).click();
+		await pictures.click();
+		await expect(pictures).not.toBeChecked();
+		const bare = await read((await pressed(page, go(page))).path);
+		expect(bare.counts).toMatchObject({ pictures: 0, missingPictures: 0 });
+	});
 });
 
 test('reveal off: a library with hidden series draws what one without does', async ({ page }) => {

@@ -49,7 +49,7 @@ import { goesIn, type Mode, type Rule } from './rule.ts';
  */
 export type SaveOptions = {
 	mode: Mode;
-	/** Highlights' pictures and clips. Their text and notes always go in. */
+	/** Highlights' pictures and clips, and the chosen covers. Text and notes always go in. */
 	pictures: boolean;
 	/** Locks the file. Never an empty string: the caller refuses that. */
 	password?: string | null;
@@ -200,7 +200,7 @@ export async function* libraryItems(
 		for (const l of lines) {
 			yield { line: l.line };
 			for (const p of l.pictures ?? []) {
-				if (!opts.pictures && p.what !== 'cover') continue;
+				if (!opts.pictures) continue;
 				yield* pictureItems(p, counts, line);
 				opts.watch?.(counts, false);
 			}
@@ -209,11 +209,7 @@ export async function* libraryItems(
 
 	yield { line: line('library', { format: FORMAT, ...opts.by }) };
 	let since = performance.now();
-	// A library whose only pictures are covers is asked nothing about leaving them
-	// out (settings/save), and one left out without a word may exist nowhere else.
-	const asked = whatGoesIn(db, opts.mode).pictures;
-	const covers = opts.pictures || asked.pages + asked.clips === 0;
-	const series = seriesReader(db, rule, line, clean, written, counts, covers, opts.area);
+	const series = seriesReader(db, rule, line, clean, written, counts, opts.pictures, opts.area);
 	for (let last = 0; ;) {
 		const next = series(last);
 		if (!next) break;
@@ -226,7 +222,7 @@ export async function* libraryItems(
 		}
 	}
 	// Read before the orphans' pictures: what they point at is as it is now.
-	const rest = restOf(db, rule, line, written, counts, covers);
+	const rest = restOf(db, rule, line, written, counts, opts.pictures);
 	yield* out(rest);
 	const orphans = orphanReader(db, rule, line, written, counts, opts.area);
 	for (let last = 0; ;) {

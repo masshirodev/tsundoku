@@ -177,10 +177,18 @@ describe('a chosen cover in the file', () => {
 		for (const { v } of records.filter((r) => ['series', 'entry'].includes(r.t)))
 			expect([v.coverPicture, v.coverFrom]).toEqual([false, '']);
 	});
-	it('goes in where no highlight has a picture, since nobody was asked', async () => {
+	it('stays out of a file without pictures though no highlight has one, its series automatic', async () => {
 		source.exec(`DELETE FROM highlights`);
-		const { db } = await fill(await save(source, { pictures: false }));
-		expect(namesIn(db)).toHaveLength(5);
+		const file = await save(source, { pictures: false });
+		const { db } = await fill(file);
+		expect(namesIn(db)).toEqual([]);
+		expect(choices(db)).toEqual([]);
+		// Left out on purpose: none is called missing.
+		expect((await (await opened(file)).checked()).counts).toMatchObject({
+			pictures: 0,
+			missingPictures: 0
+		});
+		expect(namesIn((await fill(await save(source))).db)).toHaveLength(5);
 	});
 });
 const namesIn = (db: Db) =>

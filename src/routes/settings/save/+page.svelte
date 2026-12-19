@@ -49,7 +49,8 @@
 	let locked = $state(false);
 	let word = $state('');
 	let again = $state('');
-	const some = $derived(holds.pictures.pages + holds.pictures.clips > 0);
+	/** Chosen covers are asked about too: they go in, or stay out, with the rest. */
+	const some = $derived(holds.pictures.pages + holds.pictures.clips + holds.pictures.covers > 0);
 
 	/** What the room is here, where anybody says. `times`: a phone holds the file twice for a moment. */
 	let room = $state<{ free: number; times: number } | null>(null);
