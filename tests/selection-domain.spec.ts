@@ -7,6 +7,7 @@ import {
 	LIBRARY_READ_WAIT_MS,
 	landing,
 	pickedOfCard,
+	pickedOfItem,
 	pickedOfCards,
 	pickedOfPart,
 	fetchWithin,
@@ -25,6 +26,7 @@ import {
 	type FactsAnswer,
 	type Picked
 } from '../src/lib/library/selection';
+import type { TagItem } from '../src/lib/library/books';
 import type { LibraryCard, WorkPart } from '../src/lib/library/works';
 
 // The facts SELECT keeps about each series it ticked, so a selection that
@@ -336,6 +338,59 @@ describe('pickedOfCard and pickedOfPart: a search hit carries what GROUP and SHO
 		expect(pickedOfPart(part({ read: 1 }), 'Zelkova', null).meta).not.toMatch(/READ/);
 		// No entries is never finished.
 		expect(pickedOfPart(part({ entries: 0, read: 0 }), 'Z', null).meta).not.toMatch(/READ/);
+	});
+});
+
+describe('pickedOfItem: a person page’s series draws a show’s line too', () => {
+	const item = (over: Partial<TagItem> = {}): TagItem => ({
+		key: 's12',
+		seriesId: 12,
+		cover: 3,
+		coverPage: null,
+		entryId: null,
+		title: 'Tidepool Watch',
+		kind: 'anime',
+		rating: 0,
+		favourite: false,
+		hidden: true,
+		pages: 0,
+		read: false,
+		readCount: 6,
+		progress: null,
+		seriesTitle: null,
+		position: null,
+		total: null,
+		groupable: false,
+		addedAt: 77,
+		entries: 12,
+		languages: ['EN'],
+		downloaded: true,
+		...over
+	});
+	const show = { source: 'Kakkoi', year: 2026, here: 3, merged: false };
+
+	it('keeps the count read and the show facts the page read, beside the page’s own line', () => {
+		expect(pickedOfItem(item(), { id: 3, name: 'Tidepool' }, show)).toMatchObject({
+			id: 12,
+			addedAt: 77,
+			cover: 3,
+			entryCount: 12,
+			readCount: 6,
+			show,
+			merged: false,
+			meta: 'ANIME · 12 EP',
+			work: { id: 3, name: 'Tidepool' },
+			inWork: 'Tidepool',
+			hidden: true,
+			languages: undefined
+		});
+		expect(pickedOfItem(item({ read: true, readCount: 12 }), null).meta).toBe(
+			'ANIME · 12 EP · READ'
+		);
+	});
+	it('says a show already merged is, so GROUP does not offer ONE SHOW for it', () => {
+		expect(pickedOfItem(item(), null, { ...show, merged: true }).merged).toBe(true);
+		expect(pickedOfItem(item(), null).merged).toBe(false);
 	});
 });
 

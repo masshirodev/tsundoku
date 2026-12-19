@@ -810,6 +810,24 @@ describe('ONE-OFF counts one book the same way everywhere', () => {
 		await beside(grouped.id, { matter: 'back', shadowed: 0 }, () => {
 			expect(total()).toBe(books);
 		});
+		// A series' own count read is its card's, and a book's is whether it was finished.
+		const lone = page().items.find((i) => i.entryId === null)!;
+		const read = getDb().prepare(`UPDATE entries SET read_at = ? WHERE series_id = ?`);
+		const was = getDb()
+			.prepare(`SELECT id, read_at AS at FROM entries WHERE series_id = ?`)
+			.all(lone.seriesId) as { id: number; at: number | null }[];
+		read.run(1, lone.seriesId);
+		try {
+			const cards = new Map(lib.listSeries({ reveal: true }).map((c) => [c.id, c]));
+			for (const i of page().items)
+				expect(i.readCount, i.title).toBe(
+					i.entryId === null ? cards.get(i.seriesId)!.readCount : Number(i.read)
+				);
+			expect(tileOf(lone.seriesId).readCount).toBeGreaterThan(0);
+		} finally {
+			for (const e of was)
+				getDb().prepare(`UPDATE entries SET read_at = ? WHERE id = ?`).run(e.at, e.id);
+		}
 		// The lone book on the same page: one book, whatever sits beside it, and
 		// a singleton only when nothing does (what `groupIntoSeries` binds).
 		const alone = page().items.find((i) => i.entryId === null && i.kind === 'doujin')!;

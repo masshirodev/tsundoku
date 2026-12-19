@@ -163,6 +163,7 @@ export function tagPage(key: string, reveal: boolean): ShownPage | null {
 			hidden: b.hidden === 1,
 			pages: b.pages,
 			read: b.read_at !== null,
+			readCount: b.read_at !== null ? 1 : 0,
 			progress:
 				b.read_at === null && b.last_position !== null && b.pages > 0
 					? (b.last_position + 1) / b.pages
@@ -190,6 +191,7 @@ export function tagPage(key: string, reveal: boolean): ShownPage | null {
 			hidden: s.hidden === 1,
 			pages: s.pages,
 			read: s.entries > 0 && s.readCount === s.entries,
+			readCount: s.readCount,
 			progress:
 				kindFacts(s.kind).grouping === 'books' && s.lastPosition !== null && s.pages > 0
 					? (s.lastPosition + 1) / s.pages

@@ -1,4 +1,5 @@
 import { SvelteSet } from 'svelte/reactivity';
+import type { TagItem } from './books.ts';
 import { hueFor } from './cover.ts';
 import { count, kindLabel, sheetMeta, unitLabel } from './labels.ts';
 import { isFinished, type LibraryCard, type WorkPart } from './works.ts';
@@ -217,6 +218,36 @@ export function pickedOfCard(
 		language: c.language ?? null,
 		languages: c.languages,
 		alone: c.alone
+	};
+}
+
+/**
+ * A series on a person's or a tag's page, as a selection keeps it. `meta` is the page's
+ * own line, READ as a flag; a show's row draws `show` and `readCount` instead.
+ */
+export function pickedOfItem(
+	i: TagItem,
+	work: WorkName | null,
+	show: ShowFacts | null = null
+): Picked {
+	return {
+		id: i.seriesId,
+		title: i.title,
+		hue: hueFor(i.title),
+		addedAt: i.addedAt,
+		cover: i.cover,
+		kind: i.kind,
+		entryCount: i.entries,
+		readCount: i.readCount,
+		meta: `${kindLabel(i.kind)} · ${count(i.entries)} ${unitLabel(i.kind)}${i.read ? ' · READ' : ''}`,
+		show,
+		merged: show?.merged === true,
+		work,
+		inWork: work?.name ?? null,
+		hidden: i.hidden,
+		// FOLD is the grid's: a person page's series never folded from here.
+		language: null,
+		languages: undefined
 	};
 }
 

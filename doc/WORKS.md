@@ -120,8 +120,9 @@ selection bars prepend it to `groupAnswers`, which stays the books' rule).
   the selection: a season past the
   first page draws its own line rather than the library's `ANIME · …
 WATCHED`, and a read that fails or never answers still opens the sheet, with
-  the line the row has. A person page's row, whose `TagItem` carries a READ
-  flag and no count, keeps the library's line.
+  the line the row has. A person's or a tag's page draws the same
+  line (`pickedOfItem`): its `TagItem` carries `readCount` beside the READ flag,
+  and its load answers the facts of every series on it.
 - `MERGE · N SEASONS INTO ONE SERIES`, with `UNDO AFTER` beside it.
 
 ### The merge
@@ -169,10 +170,10 @@ have one season number to take). The sheet offers ONE SHOW only for what the
 merge would accept: two or more video series, all hidden or all visible, in
 at most one Work (`isSeasonSet` reads `Picked`'s `hidden` and `work`), and none
 of them already a merged show (`Picked.merged`, which the show facts carry:
-the library's and the search's `groupFacts`, and `/series/facts` for the pages
+the library's, a person page's and the search's `groupFacts`, and `/series/facts` for the pages
 after the first and SELECT ALL's by-id read, all through
-`showFactsWithMerged`). Where no show facts were read (a person page's series,
-or a read that failed) the page does not know, and MERGE's refusal says it. A
+`showFactsWithMerged`). Where no show facts were read (a read that
+failed) the page does not know, and MERGE's refusal says it. A
 series that holds more than one season of its own is the one refusal the page
 never knows before it posts. `?/group` posts `answer=show`, lands on the show's screen
 with `?created=N&merge=1`, and that band's UNDO is **UNGROUP**. The band draws

@@ -2647,6 +2647,72 @@ async function tagSeries(page: Page, title: string, tag: string, on: boolean) {
 	await expect(edit).toBeHidden();
 }
 
+test('a person’s page draws a season’s own line in GROUP’s sheet, WATCHED counted', async ({
+	page
+}) => {
+	const titles = ['Tidepool Watch', 'Tidepool Watch Season 2'];
+	const db = new Database(dbPath);
+	const at = Date.UTC(2026, 10, 10);
+	const ids: number[] = [];
+	const tag = Number(
+		db.prepare(`INSERT INTO tags (namespace, value) VALUES ('artist', 'Ren Mizuhara')`).run()
+			.lastInsertRowid
+	);
+	try {
+		const root = (
+			db.prepare(`SELECT id FROM roots WHERE hidden = 0 LIMIT 1`).get() as { id: number }
+		).id;
+		titles.forEach((title, i) => {
+			const id = Number(
+				db
+					.prepare(
+						`INSERT INTO series (root_id, title, kind, status, source, path, origin_key,
+							source_url, added_at, indexed_at, in_library, hue)
+						VALUES (?, ?, 'anime', 'completed', 'Kakkoi', '', ?, '', ?, ?, 1, 200)`
+					)
+					.run(root, title, `aniyomi:7:/tide-${i + 1}`, at + i, at + i).lastInsertRowid
+			);
+			ids.push(id);
+			db.prepare(
+				`INSERT INTO series_season_links (series_id, season, part, via, linked_at, year, episodes)
+				VALUES (?, 1, 1, 'list', ?, 2027, 3)`
+			).run(id, at);
+			for (const n of [1, 2, 3])
+				db.prepare(
+					`INSERT INTO entries (series_id, position, label, title, added_at, page_count, file,
+						available, duration_s, season, episode_number, source_url, origin_source, read_at)
+					VALUES (?, ?, ?, '', ?, 0, '', ?, 1440, 1, ?, '', '', ?)`
+				).run(id, n, `Ep. ${n}`, at, n === 1 ? 1 : 0, n, n <= 2 - i ? at : null);
+			db.prepare(`INSERT INTO series_tags (series_id, tag_id) VALUES (?, ?)`).run(id, tag);
+		});
+		await page.goto('/?tag=' + encodeURIComponent('artist:Ren Mizuhara'));
+		await page.waitForLoadState('networkidle');
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		for (const t of titles)
+			await page
+				.locator('.grid li')
+				.filter({ has: page.getByText(t, { exact: true }) })
+				.getByRole('button')
+				.click();
+		await page.getByRole('button', { name: 'GROUP', exact: true }).click();
+		const sheet = groupSheet(page);
+		await expect(sheet).toBeVisible();
+		const line = (t: string) =>
+			sheet
+				.locator('.rows.grows .row')
+				.filter({ has: page.locator('.a', { hasText: new RegExp(`^${t}$`) }) })
+				.locator('.b');
+		await sheet.getByRole('radio', { name: /ONE SHOW/ }).click();
+		// No extension is installed here to name the source, so the line starts past it.
+		await expect(line(titles[0])).toHaveText('3 EP. · 2027 · 2 WATCHED · 1 HERE');
+		await expect(line(titles[1])).toHaveText('3 EP. · 2027 · 1 WATCHED · 1 HERE');
+	} finally {
+		for (const id of ids) db.prepare(`DELETE FROM series WHERE id = ?`).run(id);
+		db.prepare(`DELETE FROM tags WHERE id = ?`).run(tag);
+		db.close();
+	}
+});
+
 test('one Work end to end: a person’s page groups three, part 1 read to its end opens part 2, the run moves on, and a TAKE OUT’s UNDO and UNGROUP end where it began', async ({
 	page
 }) => {

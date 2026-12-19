@@ -218,6 +218,8 @@ export type TagItem = {
 	/** Pages or entries, and how far: drives the meta line. */
 	pages: number;
 	read: boolean;
+	/** How many of `entries` are finished: WATCHED on a show's row in GROUP's sheet. */
+	readCount: number;
 	progress: number | null;
 	/** For a book in a series: the series and the book's place in it. */
 	seriesTitle: string | null;

@@ -77,7 +77,6 @@
 	import { cloud as webCloud } from '$lib/web/cloud/state.svelte';
 	import TagChip from '$lib/components/controls/TagChip.svelte';
 	import { tagHref } from '$lib/library/links';
-	import { hueFor } from '$lib/library/cover';
 	import { desktop, phone, tv, wide } from '$lib/device.svelte';
 	import { offline } from '$lib/offline.svelte';
 	import { keeping } from '$lib/app/keep.svelte';
@@ -86,15 +85,13 @@
 		continueSub,
 		count,
 		dirLabel,
-		kindLabel,
 		naturalDir,
 		newSeed,
 		parseSort,
 		progress,
 		SORT_NAME,
 		SORTS,
-		sheetMeta,
-		unitLabel
+		sheetMeta
 	} from '$lib/library/labels';
 	import { coverSrc, readHref, seriesHref, shelfHref, withParam } from '$lib/library/links';
 	import { volumeMeta, volumeSub, type GroupedCard } from '$lib/library/grouped';
@@ -107,6 +104,7 @@
 		landing,
 		pickedInOrder,
 		pickedOfCard,
+		pickedOfItem,
 		pickedOfPart,
 		refreshFacts,
 		drawnToNote,
@@ -1089,26 +1087,7 @@
 		const out: Picked[] = [];
 		for (const i of data.person?.items ?? []) {
 			if (i.entryId !== null) continue;
-			out.push({
-				id: i.seriesId,
-				title: i.title,
-				hue: hueFor(i.title),
-				addedAt: i.addedAt,
-				cover: i.cover,
-				kind: i.kind,
-				entryCount: i.entries,
-				// A person page's tag item carries a READ flag, not a count, and the
-				// page reads no show facts for it: its row keeps the library's line.
-				readCount: 0,
-				show: null,
-				meta: `${kindLabel(i.kind)} · ${count(i.entries)} ${unitLabel(i.kind)}${i.read ? ' · READ' : ''}`,
-				work: work(i.seriesId),
-				inWork: work(i.seriesId)?.name ?? null,
-				hidden: i.hidden,
-				// FOLD is the grid's: a person page's series never folded from here.
-				language: null,
-				languages: undefined
-			});
+			out.push(pickedOfItem(i, work(i.seriesId), showFactsOf(i.seriesId)));
 		}
 		for (const c of series) {
 			if (!c.tile) {
