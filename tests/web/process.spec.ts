@@ -19,23 +19,53 @@ globalThis.setInterval = node.setInterval;
 
 afterAll(() => vi.unstubAllGlobals());
 
+/**
+ * The timers `run` sets, held and never fired: the test fires them. No real
+ * timer, because a process stalled past the pause finds it and the next turn
+ * due at once, and then the order of the two says how busy the machine is.
+ */
+function timersSetBy(run: () => void): { fire: () => void; ms: number }[] {
+	const timers: { fire: () => void; ms: number }[] = [];
+	globalThis.setTimeout = ((fire: () => void, ms: number) => {
+		timers.push({ fire, ms });
+		return timers.length;
+	}) as unknown as typeof setTimeout;
+	try {
+		run();
+	} finally {
+		globalThis.setTimeout = node.setTimeout;
+	}
+	return timers;
+}
+
+/** `count` turns of the event loop, each a message that waits for the one before. */
+async function turns(count: number): Promise<void> {
+	const { port1, port2 } = new MessageChannel();
+	for (let i = 0; i < count; i++)
+		await new Promise<void>((resolve) => {
+			port1.onmessage = () => resolve();
+			port2.postMessage('next step');
+		});
+	port1.close();
+}
+
 it('is defined where the browser has none, and is not Node’s own', () => {
 	expect(web).toBeTypeOf('function');
 	expect(web).not.toBe(node.setImmediate);
 });
 
 it('leaves room between batches for a request that takes many turns', async () => {
-	const { port1, port2 } = new MessageChannel();
-	let turns = 0;
-	// Each step of the answer waits for the one before, as a screen's data does.
-	port1.onmessage = () => {
-		turns += 1;
-		if (turns < 20) setTimeout(() => port2.postMessage('next step'), 0);
-	};
-	port2.postMessage('a screen asks');
-	await new Promise((resolve) => web(resolve));
-	port1.close();
-	expect(turns).toBe(20);
+	const ran: unknown[] = [];
+	const timers = timersSetBy(() => web((...args: unknown[]) => ran.push(args), 1, 'one'));
+	// One pause, long enough for twenty of a browser's nested timers, which it
+	// holds to 4 ms each.
+	expect(timers).toHaveLength(1);
+	expect(timers[0].ms).toBeGreaterThanOrEqual(20 * 4);
+	// No number of turns calls back: only the pause's end does.
+	await turns(20);
+	expect(ran).toEqual([]);
+	timers[0].fire();
+	expect(ran).toEqual([[1, 'one']]);
 });
 
 it('runs each callback once, in order, with its arguments', async () => {
