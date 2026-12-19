@@ -256,7 +256,13 @@ things keep that from happening:
   reload, navigates there itself; the guard still holds at one reload of
   ours. `tests/deploy-reload.e2e.ts` covers a missing first chunk once and
   every time, a missing `start`, an older build's flag, no storage, and a
-  route's chunk after the start.
+  route's chunk after the start, in the four Chromium device projects; and
+  the first chunk missing once and every time in Firefox, launched by the case
+  in the `desktop` project alone, where it holds one `reloading once` line, at
+  most SvelteKit's one load more (3 documents in 7 of 8 runs), and no load
+  after the page settles. The web edition's shell is left alone: its boot
+  shows its own could-not-start screen, and `web/tests/start.e2e.ts` fails its
+  `start` before the hand-over to show that the page loads no third time.
 
 **Where to look when it happens again.** Nothing reaches the server's log: a
 fetch that failed never arrived there. Three lines, all starting `tsundoku:`:

@@ -204,6 +204,65 @@ test.describe('a page whose own scripts fail to load', () => {
 		expect(loads.count).toBe(1);
 	});
 
+	/**
+	 * Firefox, which the main config has no project for: launched by the case,
+	 * in one project only. There SvelteKit's `load_root_error_page` often loads
+	 * the address once more after the guard's reload (a native navigation, not
+	 * ours), so documents are counted apart from the guard's own line.
+	 */
+	test('in Firefox too: the root layout’s chunk missing once, then every time: one reload, never a second', async ({
+		playwright,
+		baseURL,
+		storageState,
+		locale
+	}, testInfo) => {
+		test.skip(testInfo.project.name !== 'desktop', 'one Firefox run is enough');
+		const firefox = await playwright.firefox.launch();
+		try {
+			for (const every of [false, true]) {
+				const context = await firefox.newContext({
+					baseURL,
+					storageState,
+					locale,
+					serviceWorkers: 'block'
+				});
+				const page = await context.newPage();
+				const loads = documents(page);
+				const reloads: string[] = [];
+				const stood: string[] = [];
+				page.on('console', (m) => {
+					if (m.text().includes('reloading once')) reloads.push(m.text());
+					if (m.text().includes('not reloading')) stood.push(m.text());
+				});
+				await missing(page, '**/_app/immutable/nodes/0.*.js', () => every || loads.count === 1);
+				await page.goto('/', { waitUntil: 'commit' });
+				if (every) {
+					// The reloaded document fails as the first did, and the guard stands.
+					await expect.poll(() => stood.length, { timeout: 30_000 }).toBeGreaterThan(0);
+					await expect(page.getByText('Internal Error')).toBeVisible();
+				} else {
+					await expect(page.locator('#svelte-announcer')).toBeAttached({ timeout: 30_000 });
+					await expect(page.locator('a.search-hint')).toBeVisible();
+				}
+				// Settled: nothing more loads in a while, so there is no loop.
+				const settled = loads.count;
+				await page.waitForTimeout(3_000);
+				expect(loads.count, 'a document loaded after the page settled').toBe(settled);
+				expect(reloads, `${every ? 'every time' : 'once'}: the guard's reloads`).toHaveLength(1);
+				// Ours, and at most SvelteKit's one more.
+				expect(loads.count).toBeGreaterThanOrEqual(2);
+				expect(loads.count).toBeLessThanOrEqual(3);
+				testInfo.annotations.push({
+					type: 'firefox documents',
+					description: `${every ? 'every time' : 'once'}: ${loads.count}`
+				});
+				await context.close();
+			}
+		} finally {
+			await firefox.close();
+		}
+	});
+
 	test('a route’s chunk missing once the app runs: no reload of the page being left', async ({
 		page
 	}) => {
