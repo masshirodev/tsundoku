@@ -54,8 +54,13 @@ The self-hosted app's (`src/lib/server/novels/`):
   the first call and again after it dies), **under Node's permission model**:
   it may read only itself, the address guard (`src/lib/server/net-guard.ts`,
   and `public-ip.ts`, which it imports which addresses are public from), the
-  project's `node_modules` and the plugin store, and may not write, spawn
-  processes, start workers or load addons. Its **environment is empty**, so
+  project's `node_modules` and the plugin store (each also through every link
+  on the way to its real path, and at it, as a worktree's linked
+  `node_modules` needs), and may not write, spawn processes, start workers or
+  load addons. A link further up, in a folder above the project or the store,
+  is resolved by the app before it starts the host, never given to it: that
+  would open the whole folder. So a `node_modules` link whose target is itself
+  written through such a folder is still refused. Its **environment is empty**, so
   nothing in `.env` is there to read.
 - **A vm context per plugin**, whose `require` gives only LNReader's shims
   (`@libs/*`, written from their documented behaviour) and the libraries
