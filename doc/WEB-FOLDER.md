@@ -306,6 +306,16 @@ whose EPUB keys take a `keyBase`), and REMOVE's take-out (`takeOutUnder`,
 ## What is not here yet
 
 - **CBR, PDF and 7z** are named, not read (decision 2).
+- **Video files** (an MP4, an MKV) are neither read nor named: the scan
+  builds a Mihon source and an EPUB source (`pickedSources`,
+  `src/lib/server/import/folder.ts`) and no anime one, and NOT READ's names
+  (`notReadByName`) have no reason for a video, so an episode in the folder is
+  passed over as a picture is. Once a scan lists one, its bytes need nothing
+  more: the episode's route (`/api/anime/file/<entry>`) asks `statSync` and
+  `createReadStream(path, { start, end })`, which the mount answers from the
+  File's `slice()`, and `web/stream.js` hands that stream on (measured over a
+  3 MB file: a 1 MiB range and the last 10 bytes came back exact). Whether the
+  browser can decode it, and the words when it can't, are the player's.
 - **A Mihon backup** in the folder is named, not read: it comes in through
   IMPORT A BACKUP, which reads it in this edition too
   ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "In the web edition").
