@@ -14,10 +14,16 @@ import {
  * minutes, it signs the phone in as a device of its own and shows the
  * welcome screen; a used or expired code goes to the sign-in page, which
  * says which. A phone that's already in goes straight to the library.
- * Only over Wi-Fi: on the computer itself there's nothing to pair.
+ * Only over Wi-Fi, and never from the computer itself, though its own home
+ * address comes in by the Wi-Fi listener: there's nothing to pair there, the
+ * code would be used up, and the pairing would keep NO PHONE HAS REACHED away
+ * for good (doc/WIFI.md). That listener marks the computer's own requests
+ * `x-tsundoku-self: 1` and removes the header from every other
+ * (src/lib/server/lan-listen.ts).
  */
 export const GET: RequestHandler = ({ params, request, cookies, locals, url }) => {
-	if (locals.via !== 'lan' || locals.paired) redirect(303, '/');
+	if (locals.via !== 'lan' || locals.paired || request.headers.get('x-tsundoku-self') === '1')
+		redirect(303, '/');
 	const ua = request.headers.get('user-agent') ?? '';
 	const result = pairing.redeem(params.code, Date.now(), pairedLabel(ua));
 	if (result !== 'ok')
