@@ -1242,11 +1242,7 @@ export const actions: Actions = {
 	undoAdd: async ({ request, params, cookies }) => {
 		const s = target(params, cookies);
 		const ids = entryIds(await request.formData());
-		if (kindFacts(s.kind).medium === 'text')
-			takeOutVolumes(
-				s.id,
-				s.entries.filter((e) => ids.includes(e.id)).map((e) => e.file)
-			);
+		if (kindFacts(s.kind).medium === 'text') takeOutVolumes(s.id, ids);
 		else recover([s.id, ...takeOut(s.id, ids)]);
 		redirect(303, `/series/${s.id}`);
 	},

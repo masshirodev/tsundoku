@@ -190,13 +190,37 @@ export function entryTitle(e: SeriesEntry, kind: Kind): string {
 	return e.title ? `Chapter ${n} - ${e.title}` : `Chapter ${n}`;
 }
 
-/** A series' entries by volume: one run per file, in reading order. */
+/** What says which volume an entry is in; `available` is 0 or 1 read straight from a row. */
+export type VolumeFacts = { file: string; volume: string; available: boolean | number };
+
+/**
+ * Whether an entry's `file` is a file of its own. A chapter not downloaded from a novel's
+ * source has none: `''`, or the folder of its series where it was grouped before GROUP
+ * left it `''`. A book whose file is gone still names it. `OWN_FILE_SQL` says the same in SQL.
+ */
+export const hasOwnFile = (e: Pick<VolumeFacts, 'file' | 'available'>): boolean =>
+	!!e.available || /\.(epub|pdf)$/i.test(e.file);
+
+/** `hasOwnFile` over an entry `e`. */
+export const OWN_FILE_SQL = `(e.available = 1 OR e.file LIKE '%.epub' OR e.file LIKE '%.pdf')`;
+
+/**
+ * Whether two entries beside each other are of one volume: of one file, or, where either
+ * has no file of its own, of one title. So a book's chapters not downloaded stay with the
+ * ones that are, and apart from the next book's.
+ */
+export const sameVolume = (a: VolumeFacts, b: VolumeFacts): boolean =>
+	a.volume && b.volume && !(hasOwnFile(a) && hasOwnFile(b))
+		? a.volume === b.volume
+		: a.file === b.file;
+
+/** A series' entries by volume: the runs of one volume (`sameVolume`), in reading order. */
 export function volumesIn(entries: SeriesEntry[]): SeriesEntry[][] {
 	if (!entries.some((e) => e.volume)) return entries.length ? [entries] : [];
 	const out: SeriesEntry[][] = [];
 	for (const e of entries) {
 		const last = out[out.length - 1];
-		if (last && last[0].file === e.file) last.push(e);
+		if (last && sameVolume(last[last.length - 1], e)) last.push(e);
 		else out.push([e]);
 	}
 	return out;
@@ -739,7 +763,7 @@ export function railTicks(entries: SeriesEntry[]): { label: string; fraction: nu
 	return marks.map((n) => ({ label: formatNumber(n), fraction: (n - first) / span }));
 }
 
-/** The volume an entry is in, 1-based by its file; null when the series has one volume. */
+/** The volume an entry is in, 1-based; null when the series has one volume. */
 export function volumeOf(entries: SeriesEntry[], entry: SeriesEntry): number | null {
 	const volumes = volumesIn(entries);
 	if (volumes.length < 2) return null;

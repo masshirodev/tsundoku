@@ -29,6 +29,7 @@ import {
 	tagGroups,
 	volumeMeta,
 	volumePlace,
+	volumesIn,
 	type SeriesEntry
 } from '$lib/library/series';
 import { SerialSaves } from '../src/lib/serial-saves';
@@ -578,6 +579,37 @@ describe('volumes of a novel', () => {
 				entries[1]
 			)
 		).toBeNull();
+	});
+
+	it('keeps a volume whole when only some of it is downloaded, and apart from the next', () => {
+		const row = (id: number, volume: string, file: string, available: boolean) => ({
+			...chapters(1, 0)[0],
+			id,
+			volume,
+			file,
+			available
+		});
+		const runs = (entries: SeriesEntry[]) => volumesIn(entries).map((v) => v.map((e) => e.id));
+		expect(
+			runs([
+				row(1, 'One', '', false),
+				row(2, 'One', 'One.epub', true),
+				row(3, 'One', '../folder', false),
+				row(4, 'Two', '../folder', false),
+				row(5, 'Two', '', false),
+				row(6, 'Three', '', false)
+			])
+		).toEqual([[1, 2, 3], [4, 5], [6]]);
+		// Two books of one title are two, and so is one whose file is gone for now.
+		expect(
+			runs([
+				row(1, 'Same', 'a.epub', true),
+				row(2, 'Same', 'b.epub', true),
+				row(3, 'Same', 'c.pdf', false)
+			])
+		).toEqual([[1], [2], [3]]);
+		// With no titles at all it is one, whatever the files.
+		expect(runs([row(1, '', '', false), row(2, '', 'a.epub', true)])).toEqual([[1, 2]]);
 	});
 
 	it('CONTINUE names the volume and counts the chapter inside it, not across the series', () => {

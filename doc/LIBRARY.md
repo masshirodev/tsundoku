@@ -207,7 +207,8 @@ What counts is asked of the registry, never of a kind's name
   volumes **by the series screen's own rule** (`volumesIn`, `isVolumeSeries`,
   `volumePlace` in `src/lib/library/series.ts`): once some entry names its
   volume, a volume is a run of entries, not set aside, from one file, in
-  reading order. A one-file novel is a book. A PDF or another file among the
+  reading order, and a chapter not downloaded is in the run of its title
+  (`sameVolume`; [`BOOKS.md`](BOOKS.md)). A one-file novel is a book. A PDF or another file among the
   volumes is a volume, as the screen counts it. `tests/grouped-tile-db.spec.ts`
   holds the card and the screen side by side.
 - **A show merged from seasons** ([`WORKS.md`](WORKS.md), "Grouping seasons

@@ -33,7 +33,12 @@ import {
 	type GroupedVolumes,
 	type VolumeAt
 } from '../library/grouped.ts';
-import { volumePlace, type SeriesEntry } from '../library/series.ts';
+import {
+	OWN_FILE_SQL,
+	volumePlace,
+	type SeriesEntry,
+	type VolumeFacts
+} from '../library/series.ts';
 import type { BookChoice } from '../library/cover.ts';
 import { partialWorks, partsOfWorks, workCovers, workRecords } from './works.ts';
 // ONE-OFF is books.ts's: one rule for the shelf, the device and the
@@ -172,13 +177,19 @@ function cardQuery(reveal: boolean, where: string, order: string, limit = ''): s
 		-- A series grouped from volumes, in one pass over those series'
 		-- entries, by the series screen's own rule (\`volumesIn\` in
 		-- src/lib/library/series.ts): the entries not set aside, in reading
-		-- order, a volume being a run of one file. Windows, not a read per
-		-- series: every grouped tile on the page is answered from here.
+		-- order, a volume being a run of one file, or of one title where either
+		-- of two beside each other has no file of its own (\`sameVolume\`).
+		-- Windows, not a read per series: every grouped tile on the page is
+		-- answered from here.
 		SELECT e.series_id, e.id, e.position, e.file, e.available, e.matter, e.last_opened_at,
 			e.cover_page, e.cover_picture, e.cover_cut,
-			e.file IS NOT LAG(e.file) OVER (PARTITION BY e.series_id ORDER BY e.position, e.id) AS head
+			CASE WHEN e.volume <> '' AND LAG(e.volume) OVER vbefore <> ''
+				AND NOT (${OWN_FILE_SQL} AND LAG(${OWN_FILE_SQL}) OVER vbefore)
+				THEN e.volume <> LAG(e.volume) OVER vbefore
+				ELSE e.file IS NOT LAG(e.file) OVER vbefore END AS head
 		FROM vseries v CROSS JOIN entries e ON e.series_id = v.series_id
 		WHERE e.shadowed = 0
+		WINDOW vbefore AS (PARTITION BY e.series_id ORDER BY e.position, e.id)
 	), vruns AS MATERIALIZED (
 		SELECT vrows.*,
 			SUM(head) OVER (PARTITION BY series_id ORDER BY position, id ROWS UNBOUNDED PRECEDING) AS run
@@ -1062,16 +1073,14 @@ export function continueReading(
 	// lists them, so the row and the screen cannot disagree. Read only for a
 	// card that carries volumes: a plain row pays nothing.
 	const volumeEntries = db.prepare(
-		`SELECT id, file, volume, matter FROM entries WHERE series_id = ? AND shadowed = 0
+		`SELECT id, file, volume, available, matter FROM entries WHERE series_id = ? AND shadowed = 0
 		ORDER BY position, id`
 	);
 	function volumeAt(card: GroupedCard, entryId: number): VolumeAt | undefined {
 		if (!card.volumes) return undefined;
-		// `volumePlace` reads only these four fields of an entry.
-		const entries = volumeEntries.all(card.id) as Pick<
-			SeriesEntry,
-			'id' | 'file' | 'volume' | 'matter'
-		>[];
+		// `volumePlace` reads only these five fields of an entry.
+		const entries = volumeEntries.all(card.id) as (VolumeFacts &
+			Pick<SeriesEntry, 'id' | 'matter'>)[];
 		return (
 			volumePlace({ kind: card.kind, entries: entries as SeriesEntry[] }, { id: entryId }) ??
 			undefined

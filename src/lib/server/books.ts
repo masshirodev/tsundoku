@@ -13,6 +13,7 @@ import { keyFamily, parseKey, sourceOfKey } from '../library/downloads.ts';
 import { resequenceAnime, seasonFacts } from './season-facts.ts';
 import { factsOfRow, marksOfOldRow, namedHere, readFacts, writeFacts } from './series-edit.ts';
 import { keepName } from '../library/series-edit.ts';
+import { hasOwnFile, sameVolume, type VolumeFacts } from '../library/series.ts';
 import { newcomerSeason, rankShows, seasonMark } from '../library/season-name.ts';
 import { isChosen } from '../library/cover-pick.ts';
 import { coverToPart, coverToSeries, NO_PICTURE, readChoice, singleBook } from './series-covers.ts';
@@ -458,6 +459,7 @@ type VolumeEntry = {
 	id: number;
 	file: string;
 	volume: string;
+	available: number;
 	source_url: string;
 	locator: string;
 };
@@ -465,23 +467,33 @@ type VolumeEntry = {
 function volumeEntries(db: Database.Database, seriesId: number): VolumeEntry[] {
 	return db
 		.prepare(
-			`SELECT id, file, volume, source_url, locator FROM entries WHERE series_id = ? ORDER BY position, id`
+			`SELECT id, file, volume, available, source_url, locator FROM entries WHERE series_id = ? ORDER BY position, id`
 		)
 		.all(seriesId) as VolumeEntry[];
 }
 
-/** A series' volumes in reading order: its entries, one run per file. */
-export function volumesOf<E extends { file: string }>(entries: E[]): E[][] {
+/**
+ * A series' volumes in reading order, by the screen's rule (`sameVolume`). A file's entries
+ * are one volume even where another's stand between them, since UNGROUP moves the file.
+ */
+export function volumesOf<E extends VolumeFacts>(entries: E[]): E[][] {
+	// One book until some entry names its volume, as on the screen (`volumesIn`).
+	if (!entries.some((e) => e.volume)) return entries.length ? [entries] : [];
 	const out: E[][] = [];
 	const at = new Map<string, E[]>();
+	let last: { e: E; run: E[] } | null = null;
 	for (const e of entries) {
-		let v = at.get(e.file);
-		if (!v) {
-			v = [];
-			at.set(e.file, v);
-			out.push(v);
+		// A chapter with no file and no title to go by is told by its file, as ever.
+		const byFile = hasOwnFile(e) || e.volume === '';
+		let run: E[] | undefined =
+			last && sameVolume(last.e, e) ? last.run : byFile ? at.get(e.file) : undefined;
+		if (!run) {
+			run = [];
+			out.push(run);
 		}
-		v.push(e);
+		run.push(e);
+		if (byFile && !at.has(e.file)) at.set(e.file, run);
+		last = { e, run };
 	}
 	return out;
 }
@@ -613,7 +625,8 @@ function groupVolumes(
 			move.run(
 				target.id,
 				next++,
-				relative(targetPath, join(from, e.file)),
+				// A chapter not downloaded has no file, and the folder isn't it.
+				hasOwnFile(e) ? relative(targetPath, join(from, e.file)) : '',
 				e.volume || b.title,
 				e.id
 			);
@@ -640,9 +653,14 @@ function groupVolumes(
  * Take volumes out of a series of volumes, each back into a series of its
  * own under its book's title, found by its file again at the next scan. The
  * series' rating, FAV, tags and shelves go with each; progress is on the
- * entries and moves with them. `files` defaults to every volume.
+ * entries and moves with them. `which` names the volumes by an entry's id, or
+ * by file; it defaults to every one.
  */
-export function takeOutVolumes(seriesId: number, files?: string[], now = Date.now()): number[] {
+export function takeOutVolumes(
+	seriesId: number,
+	which?: readonly (number | string)[],
+	now = Date.now()
+): number[] {
 	const db = getDb();
 	return db
 		.transaction((): number[] => {
@@ -659,8 +677,9 @@ export function takeOutVolumes(seriesId: number, files?: string[], now = Date.no
 			};
 			const created: number[] = [];
 			for (const vol of volumesOf(volumeEntries(db, seriesId))) {
-				if (files && !files.includes(vol[0].file)) continue;
-				const abs = join(path, vol[0].file);
+				if (which && !vol.some((e) => which.includes(e.id) || which.includes(e.file))) continue;
+				// Where its book is. With nothing of it downloaded it has no folder, as ADD leaves it.
+				const held = vol.find(hasOwnFile);
 				const title = vol[0].volume || series.title;
 				const at = vol[0].source_url.lastIndexOf(`!${vol[0].locator}`);
 				const origin =
@@ -691,7 +710,7 @@ export function takeOutVolumes(seriesId: number, files?: string[], now = Date.no
 							).at ?? series.added_at,
 							now,
 							series.source,
-							dirname(abs),
+							held ? dirname(join(path, held.file)) : '',
 							extra.direction,
 							extra.description,
 							// Each volume taken out reads as its series did.
@@ -706,7 +725,7 @@ export function takeOutVolumes(seriesId: number, files?: string[], now = Date.no
 				const set = db.prepare(
 					`UPDATE entries SET series_id = ?, position = ?, file = ?, volume = '' WHERE id = ?`
 				);
-				vol.forEach((e, i) => set.run(single, i + 1, basename(abs), e.id));
+				vol.forEach((e, i) => set.run(single, i + 1, hasOwnFile(e) ? basename(e.file) : '', e.id));
 				carryQueued(db, single, volIds);
 				db.prepare(
 					`INSERT OR IGNORE INTO series_tags (series_id, tag_id) SELECT ?, tag_id FROM series_tags WHERE series_id = ?`
