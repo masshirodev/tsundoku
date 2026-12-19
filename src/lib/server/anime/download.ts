@@ -38,7 +38,7 @@ import { kindFacts, storageOf } from '../../library/kinds.ts';
 import { tmdbQuery } from '../../library/tmdb.ts';
 import { tmdbFacts } from '../tmdb-links.ts';
 import type { SeriesDownloads } from '../download-types.ts';
-import { hostLine } from '../../library/player.ts';
+import { hostFailureIn, hostLine } from '../../library/player.ts';
 import { episodeStreams, hostFailureAt, probe, type StreamServer } from './streams.ts';
 
 /**
@@ -672,9 +672,10 @@ export function animeSeriesDownloads(
 				pages: q.pages,
 				fraction: q.pages > 0 ? q.donePages / q.pages : 0
 			};
-		else if (q?.state === 'failed')
-			states[e.id] = { kind: 'failed', chapterId: e.id, tries: q.tries };
-		else states[e.id] = { kind: 'none', chapterId: e.id };
+		else if (q?.state === 'failed') {
+			const why = hostFailureIn(q.error);
+			states[e.id] = { kind: 'failed', chapterId: e.id, tries: q.tries, ...(why && { why }) };
+		} else states[e.id] = { kind: 'none', chapterId: e.id };
 	}
 	const queuedElsewhere = [...rows.values()].filter(
 		(r) => r.seriesId !== seriesId && r.state !== 'failed'

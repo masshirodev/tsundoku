@@ -1,5 +1,6 @@
 import { formatBytes, formatNumber, type SeriesEntry } from './series.ts';
 import { engineDownLine } from '../waiting.ts';
+import type { HostFailure } from './streams.ts';
 import { m } from '../paraglide/messages.js';
 import {
 	KEY_PREFIX,
@@ -48,7 +49,8 @@ export type DownloadState =
 	| { kind: 'importing' }
 	| { kind: 'queued'; chapterId: number }
 	| { kind: 'downloading'; chapterId: number; page: number; pages: number; fraction: number }
-	| { kind: 'failed'; chapterId: number; tries: number }
+	/** `why`: what an episode's host did to it, only where the host said. */
+	| { kind: 'failed'; chapterId: number; tries: number; why?: HostFailure }
 	/** Not on disk, and nothing under way. `chapterId` null: the source doesn't list it. */
 	| { kind: 'none'; chapterId: number | null };
 
@@ -167,8 +169,10 @@ export function chapterStates(
  * The row's status column for a chapter with no file. Null leaves the row's
  * own word (READ, the page) alone.
  *
- * There is no FAILED · NOT FOUND: the queue says a chapter failed and how
- * often it tried, never why (doc/DOWNLOADS.md, "The series screen").
+ * There is no FAILED · NOT FOUND: a row says a chapter failed and how often it
+ * tried, never why. An episode whose host turned the file away is the one that
+ * knows (`why`), and its row says it on a line of its own, beside this
+ * (EpisodeList.svelte; doc/DOWNLOADS.md, "The series screen").
  */
 export function downloadStatus(s: DownloadState | undefined, short = false): string | null {
 	switch (s?.kind) {

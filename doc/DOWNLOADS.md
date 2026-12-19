@@ -373,7 +373,9 @@ already }`: `already` counts the chapters it was asked for (every unread one
   the plain row.
 - **A failure says how often it was tried**, not why: `FAILED · 3 TRIES`. The
   queue keeps the reason in a word (`download_queue.failure`), and no screen
-  shows it.
+  shows it. The exception is an episode whose host turned the file away: its
+  row says the host's part under FAILED, `THE HOST REFUSED THIS VIDEO` where
+  the list is wide and `HOST REFUSED` elsewhere, the player's own short words.
 - **SELECT** puts DOWNLOAD first in the bulk bar, counted: the selected
   chapters it would queue or retry. On a phone the five actions wrap into two
   rows.

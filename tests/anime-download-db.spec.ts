@@ -334,6 +334,16 @@ describe('downloading an episode', () => {
 			[said, 'THE HOST REFUSED THIS VIDEO', 3],
 			[unsaid, null, 3]
 		]);
+		// The series screen's row is told the same, and only where a host said.
+		const rows = anime.animeSeriesDownloads(
+			shown,
+			[said, unsaid].map((id) => ({ id, available: false }))
+		);
+		expect(rows).toMatchObject({ kind: 'ok' });
+		expect((rows as { states: unknown }).states).toEqual({
+			[said]: { kind: 'failed', chapterId: said, tries: 3, why: 'refused' },
+			[unsaid]: { kind: 'failed', chapterId: unsaid, tries: 3 }
+		});
 		db.prepare(`DELETE FROM download_queue`).run();
 	});
 
