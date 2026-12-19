@@ -36,6 +36,7 @@ const mark = (n: number, more: Partial<Mark> = {}): Mark => ({
 const series = (more: Partial<Facts> = {}): Facts => ({
 	key: 'mihon:1:/a',
 	partKeys: [],
+	seasonKeys: [],
 	formerKeys: [],
 	title: 'A',
 	addedAt: 5,

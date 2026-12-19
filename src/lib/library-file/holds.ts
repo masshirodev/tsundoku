@@ -30,6 +30,9 @@ export type FileSeries = {
 	sources: string[];
 	/** Its seasons' and its grouped books' keys. */
 	partKeys: string[];
+	seasonKeys: string[];
+	/** What its source calls a season, by the season's key. */
+	seasonTitles: ReadonlyMap<string, string>;
 	addedAt: number;
 	formerKeys: string[];
 	place: Place;
@@ -206,6 +209,10 @@ export function holdsCollector(): {
 				key: (v.originKey as string | null) ?? null,
 				sources: [],
 				partKeys: (v.seasons as Values[]).flatMap((x) => text(x.originKey) || []),
+				seasonKeys: (v.seasons as Values[]).flatMap((x) => text(x.originKey) || []),
+				seasonTitles: new Map(
+					(v.seasons as Values[]).map((x) => [text(x.originKey), text(x.sourceTitle)])
+				),
 				addedAt: num(v.addedAt),
 				formerKeys: (v.formerKeys as Values[]).flatMap((x) => text(x.originKey) || []),
 				place: { at: 'computer' },

@@ -52,6 +52,7 @@ export function factsOf(
 			id: s.id,
 			key: s.key,
 			partKeys: [],
+			seasonKeys: [],
 			formerKeys: [],
 			title: s.title,
 			addedAt: s.at,
@@ -65,7 +66,11 @@ export function factsOf(
 			inLibrary: s.lib === 1,
 			saved: s.saved === 1
 		});
-	const onto = (id: number, list: 'partKeys' | 'formerKeys' | 'shelves', v: string) => {
+	const onto = (
+		id: number,
+		list: 'partKeys' | 'seasonKeys' | 'formerKeys' | 'shelves',
+		v: string
+	) => {
 		(out.get(id)?.[list] as string[] | undefined)?.push(v);
 	};
 	const seasonKey = new Map<string, string>();
@@ -73,6 +78,7 @@ export function factsOf(
 		`SELECT series_id AS id, season, origin_key AS key FROM ${schema}.series_season_facts WHERE origin_key IS NOT NULL`
 	)) {
 		onto(r.id, 'partKeys', r.key);
+		onto(r.id, 'seasonKeys', r.key);
 		seasonKey.set(`${r.id} ${r.season}`, r.key);
 	}
 	for (const r of all<{ id: number; key: string }>(
@@ -138,6 +144,7 @@ export function factsOf(
 export const factsInFile = (s: FileSeries): Facts => ({
 	key: s.key,
 	partKeys: s.partKeys,
+	seasonKeys: s.seasonKeys,
 	formerKeys: s.formerKeys,
 	title: s.title,
 	addedAt: s.addedAt,
@@ -194,6 +201,8 @@ export type Match = {
 	pairs: (number | null)[];
 	/** For each of the file's chapters, the series here it goes to, or null for the file's own. */
 	lands: (number | null)[];
+	/** The same of any chapter that is paired with none, by the book or the season it is. */
+	goes: (home: string | null) => number | null;
 };
 
 /**
@@ -225,11 +234,39 @@ export function matcher(here: Map<number, Row>, reveal: boolean) {
 		const marks = rows.flatMap((r) => r.marks);
 		const entries = rows.flatMap((r) => r.entryIds.map((entry) => ({ id: entry, series: r.id })));
 		const visible = shown.reduce((a, r) => a + r.marks.length, 0);
-		const pairs = pair(file.marks, marks.slice(0, visible), moved);
+		/** The series here that had this key, or has the one the file's left: its own chapters. */
+		const before = (home: string): Row | undefined =>
+			rows.find((r) => r.formerKeys.includes(home)) ??
+			(home === file.key
+				? rows.find((r) => file.formerKeys.some((k) => k === r.key || r.partKeys.includes(k)))
+				: undefined);
+		const split = file.key === null && to.key !== null;
+		const goes = (home: string | null): number | null => {
+			if (moved) return to.id;
+			const at = home === null ? null : holds(home);
+			if (at !== null) return at;
+			if (split) return null;
+			// A season nobody here holds: in another's series it would take that one's key,
+			// and the next open would not know it. It comes in as a series of its own.
+			const season =
+				home !== null &&
+				file.key !== null &&
+				(home === file.key || file.seasonKeys.includes(home)) &&
+				!before(home);
+			return season ? null : (home !== null && before(home)?.id) || to.id;
+		};
+		const theirMarks = moved
+			? file.marks
+			: file.marks.map((mark) => {
+					if (mark.home === null || holds(mark.home) !== null) return mark;
+					const known = before(mark.home)?.key;
+					return known ? { ...mark, home: known } : mark;
+				});
+		const pairs = pair(theirMarks, marks.slice(0, visible), moved);
 		if (visible < marks.length) {
 			const rest = file.marks.flatMap((_, i) => (pairs[i] === null ? [i] : []));
 			const theirs = pair(
-				rest.map((i) => file.marks[i]),
+				rest.map((i) => theirMarks[i]),
 				marks.slice(visible),
 				moved
 			);
@@ -238,15 +275,11 @@ export function matcher(here: Map<number, Row>, reveal: boolean) {
 				if (at !== null) pairs[i] = visible + at;
 			});
 		}
-		const split = file.key === null && to.key !== null;
 		const lands = file.marks.map((mark, i) => {
 			const at = pairs[i];
-			if (at !== null) return entries[at].series;
-			// A book or a season that is a series of its own here goes with it.
-			const home = moved || mark.home === null ? null : holds(mark.home);
-			return home ?? (split ? null : to.id);
+			return at === null ? goes(mark.home) : entries[at].series;
 		});
-		return { to, rows, split, moved, facts: { ...to, marks }, entries, pairs, lands };
+		return { to, rows, split, moved, facts: { ...to, marks }, entries, pairs, lands, goes };
 	};
 
 	/**
@@ -257,7 +290,8 @@ export function matcher(here: Map<number, Row>, reveal: boolean) {
 	 */
 	const told = (
 		file: Facts,
-		m: Match | null
+		m: Match | null,
+		chapters: readonly Chapter[]
 	): {
 		file: Facts;
 		match: Match | null;
@@ -271,11 +305,11 @@ export function matcher(here: Map<number, Row>, reveal: boolean) {
 		// One with nothing to say was paired with none: it goes where its book is.
 		const unsaid = ({ mark, home }: Pick<Chapter, 'mark' | 'home'>) => {
 			if (mark !== null) return !kept.has(mark);
-			const at = home === null ? null : holds(home);
+			const at = m.goes(home);
 			return at !== null && !shows(here.get(at)!);
 		};
 		if (rows.length === 0)
-			return m.split && left.length > 0 ? { file: of, match: null, unsaid } : null;
+			return chapters.some((c) => !unsaid(c)) ? { file: of, match: null, unsaid } : null;
 		// The shown ones' chapters come first, so every place kept is still its own.
 		const n = rows.reduce((a, r) => a + r.marks.length, 0);
 		return {

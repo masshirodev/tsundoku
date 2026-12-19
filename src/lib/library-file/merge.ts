@@ -31,6 +31,8 @@ export type Keys = {
 	key: string | null;
 	/** Its seasons' and its grouped books'. */
 	partKeys: readonly string[];
+	/** Of those, its seasons'. */
+	seasonKeys: readonly string[];
 	formerKeys: readonly string[];
 	/** For one with no key at all: its title, and when it was made, which its file keeps. */
 	title: string;

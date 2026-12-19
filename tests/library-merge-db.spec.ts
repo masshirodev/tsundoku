@@ -292,6 +292,268 @@ describe('the same file again', () => {
 	});
 });
 
+describe('a show of the file’s with one season here', () => {
+	type Season = 'a' | 'b';
+	const NUMBER = { a: 1, b: 2 };
+	const THEIRS = { a: 'b', b: 'a' } as const;
+	/** One season as a series of its own, read nowhere. */
+	const here = (has: Season, more: Row = {}) => {
+		const id = series(getDb(), {
+			title: `Here ${has}`,
+			kind: 'anime',
+			origin_key: `mihon:9:/${has}`,
+			...more
+		});
+		entry(getDb(), id, 1, {
+			source_url: `/${has}/1`,
+			season: 1,
+			episode_number: 1,
+			label: 'Ep. 1'
+		});
+		return id;
+	};
+	/** Both seasons as one show, an episode read and one not in each, on a shelf and in a Work. */
+	const show = (change: (db: Db, id: number) => void = () => {}) =>
+		saved(
+			other((db) => {
+				const id = series(db, {
+					title: 'The show',
+					kind: 'anime',
+					origin_key: 'mihon:9:/a',
+					source_url: 'https://made.up/a',
+					rating: 8
+				});
+				const film = series(db, { title: 'The film', kind: 'anime', origin_key: 'mihon:9:/film' });
+				entry(db, film, 1, { source_url: '/film/1', season: 1, episode_number: 1 });
+				db.exec(`INSERT INTO collections (id, name, position) VALUES (1, 'Theirs', 1);
+					INSERT INTO collection_series (collection_id, series_id) VALUES (1, ${id});
+					INSERT INTO works (id, name, created_at, order_mode) VALUES (1, 'The whole', 5, 'hand');
+					INSERT INTO work_series (work_id, series_id, position) VALUES (1, ${id}, 1), (1, ${film}, 2);
+					INSERT INTO series_former_keys (series_id, origin_key, left_at) VALUES (${id}, 'mihon:9:/left', 4);
+					INSERT INTO reading_events (at, series_id, entry_id, kind) VALUES (900, ${id}, NULL, 'finish')`);
+				for (const x of ['a', 'b'] as const) {
+					const season = NUMBER[x];
+					db.prepare(
+						`INSERT INTO series_season_facts (series_id, season, origin_key, source_title) VALUES (?, ?, ?, ?)`
+					).run(id, season, `mihon:9:/${x}`, `Season ${x}`);
+					db.prepare(
+						`INSERT INTO series_season_links (series_id, season, part, via, linked_at, year, episodes)
+						VALUES (?, ?, 1, 'list', 5, ?, 2)`
+					).run(id, season, 2020 + season);
+					for (const n of [1, 2]) {
+						const e = entry(db, id, 2 * season + n, {
+							source_url: `/${x}/${n}`,
+							season,
+							episode_number: n,
+							label: `${x} ${n} there`,
+							read_at: n === 1 ? 500 + season : null
+						});
+						if (n === 1)
+							db.prepare(
+								`INSERT INTO reading_events (at, series_id, entry_id, kind) VALUES (?, ?, ?, 'finish')`
+							).run(500 + season, id, e);
+					}
+				}
+				change(db, id);
+			})
+		);
+	const episodes = (id: number) =>
+		getDb()
+			.prepare(
+				`SELECT source_url AS at, read_at AS read FROM entries WHERE series_id = ? ORDER BY 1`
+			)
+			.all(id);
+	const of = (x: Season) => [
+		{ at: `/${x}/1`, read: 500 + NUMBER[x] },
+		{ at: `/${x}/2`, read: null }
+	];
+	const made = (x: Season) =>
+		one<Row & { id: number }>(
+			`SELECT s.* FROM series s WHERE s.title = ? AND s.origin_key = ?`,
+			`Season ${x}`,
+			`mihon:9:/${x}`
+		);
+	const cases = (['a', 'b'] as const).flatMap((has) => [ON, OFF].map((how) => ({ has, how })));
+
+	it.each(cases)(
+		'the other comes in as a series of its own, once, however often it is opened (has $has, $how)',
+		async ({ has, how }) => {
+			const id = here(has);
+			const bytes = await show();
+			const other = THEIRS[has];
+			await opened(bytes, how);
+			expect(episodes(id)).toEqual(of(has));
+			const its = made(other);
+			expect(episodes(its.id)).toEqual(of(other));
+			// Each key on one series, and each season's link where the season is.
+			expect(
+				getDb()
+					.prepare(
+						`SELECT series_id AS id, season, origin_key AS key FROM series_season_facts ORDER BY 1, 2`
+					)
+					.all()
+			).toEqual([{ id: its.id, season: NUMBER[other], key: `mihon:9:/${other}` }]);
+			expect(
+				getDb()
+					.prepare(`SELECT series_id AS id, season, year FROM series_season_links ORDER BY 1`)
+					.all()
+			).toEqual([
+				{ id, season: NUMBER[has], year: 2020 + NUMBER[has] },
+				{ id: its.id, season: NUMBER[other], year: 2020 + NUMBER[other] }
+			]);
+			// The address and the key it left are the show's own season's.
+			expect(its).toMatchObject({
+				rating: 8,
+				source_url: other === 'a' ? 'https://made.up/a' : ''
+			});
+			expect(getDb().prepare(`SELECT series_id AS id FROM series_former_keys`).all()).toEqual([
+				{ id: other === 'a' ? its.id : id }
+			]);
+			expect(
+				getDb()
+					.prepare(
+						`SELECT s.title FROM work_series x JOIN series s ON s.id = x.series_id ORDER BY x.position`
+					)
+					.all()
+					.map((s) => (s as { title: string }).title)
+					.sort()
+			).toEqual([`Here ${has}`, `Season ${other}`, 'The film'].sort());
+			// Each reading once, with its season; one of no episode is the show's own season's.
+			const where = { [has]: id, [other]: its.id } as Record<Season, number>;
+			expect(
+				getDb().prepare(`SELECT at, series_id AS id FROM reading_events ORDER BY at`).all()
+			).toEqual([
+				{ at: 501, id: where.a },
+				{ at: 502, id: where.b },
+				{ at: 900, id: where.a }
+			]);
+			const once = everything(getDb(), OWN);
+			for (let n = 0; n < 2; n++) {
+				await opened(bytes, how);
+				const again = everything(getDb(), OWN);
+				for (const t of Object.keys(once)) expect(again[t], t).toEqual(once[t]);
+			}
+			expect(getDb().pragma('foreign_key_check')).toEqual([]);
+		}
+	);
+
+	it.each(cases)(
+		'the preview says the two, and the result the same (has $has, $how)',
+		async ({ has, how }) => {
+			here(has);
+			const bytes = await show();
+			const p = await preview(await taken(bytes), how.reveal!);
+			const other = THEIRS[has];
+			expect(p).toMatchObject({
+				series: 3,
+				kinds: [{ kind: 'anime', series: 3 }],
+				chaptersRead: 2
+			});
+			expect(p.merge).toMatchObject({ fresh: 2, here: 1, moves: 1, stays: 0 });
+			expect(
+				p.rows
+					.filter((r) => r.title !== 'The film')
+					.map((r) => [r.title, r.what, r.read, r.chapters])
+			).toEqual([
+				['The show', 'moves', 1, 2],
+				[`Season ${other}`, 'new', 1, 2]
+			]);
+			// What moves here is the season that is here.
+			expect(p.merge!.examples).toContainEqual(
+				expect.objectContaining({ what: 'moves', file: `${has} 1 there`, after: 'Ep. 1' })
+			);
+			expect(p.merge!.examples).toContainEqual(
+				expect.objectContaining({ what: 'new', after: `${other} 1 there` })
+			);
+			const id = await opened(bytes, how);
+			expect(told.fileEntry(importRow(id)!, how.reveal!)).toMatchObject({
+				series: 3,
+				fresh: 2,
+				moved: 1
+			});
+		}
+	);
+
+	it.each(['a', 'b'] as const)(
+		'hidden here (%s) and reveal off: the other is new, and nothing says why it is alone',
+		async (has) => {
+			const id = here(has, { hidden: 1, title: 'Secret' });
+			series(getDb(), { title: 'Another', origin_key: 'mihon:9:/z' });
+			const bytes = await show();
+			const p = await preview(await taken(bytes), false);
+			expect(p).toMatchObject({
+				series: 2,
+				chaptersRead: 1,
+				merge: { fresh: 2, here: 0, moves: 0 }
+			});
+			expect(JSON.stringify(p)).not.toContain(`${has} 1 there`);
+			expect(JSON.stringify(p)).not.toMatch(/secret/i);
+			for (const how of [OFF, { ...OFF, replace: true }]) {
+				const before = hiddenRows();
+				const open = await opened(bytes, how);
+				const its = made(THEIRS[has]);
+				expect(episodes(its.id)).toEqual(of(THEIRS[has]));
+				expect(told.fileEntry(importRow(open)!, false)).toMatchObject({ series: 2 });
+				if (how === OFF) expect(episodes(id)).toEqual(of(has));
+				// REPLACE leaves every row of the hidden one as it is.
+				else for (const k of Object.keys(before)) expect(hiddenRows()[k], k).toEqual(before[k]);
+			}
+		}
+	);
+
+	it.each(['a', 'b'] as const)('UNDO puts back one season (%s) and no Work', async (has) => {
+		here(has);
+		const before = everything(getDb(), OWN);
+		const id = await opened(await show());
+		expect(await undoOpen(id)).toEqual({ undone: true });
+		const after = everything(getDb(), OWN);
+		for (const t of Object.keys(before)) expect(after[t], t).toEqual(before[t]);
+	});
+
+	it('a season the file has that a show here hasn’t is one too, and both here leave none', async () => {
+		const id = here('a');
+		run(
+			`INSERT INTO series_season_facts (series_id, season, origin_key) VALUES (?, 1, 'mihon:9:/a'), (?, 2, 'mihon:9:/b')`,
+			id,
+			id
+		);
+		entry(getDb(), id, 2, { source_url: '/b/1', season: 2, episode_number: 1 });
+		const third = (db: Db, show: number) => {
+			db.prepare(
+				`INSERT INTO series_season_facts (series_id, season, origin_key) VALUES (?, 3, 'mihon:9:/c')`
+			).run(show);
+			entry(db, show, 9, { source_url: '/c/1', season: 3, episode_number: 1, read_at: 900 });
+		};
+		expect((await preview(await taken(await show()), true)).merge).toMatchObject({ here: 1 });
+		const bytes = await show(third);
+		await opened(bytes);
+		// With no name of its own there, the show's.
+		const its = one<{ id: number }>(`SELECT id FROM series WHERE origin_key = 'mihon:9:/c'`);
+		expect(one(`SELECT title FROM series WHERE id = ?`, its.id)).toEqual({ title: 'The show' });
+		expect(episodes(its.id)).toEqual([{ at: '/c/1', read: 900 }]);
+		const once = everything(getDb(), OWN);
+		await opened(bytes);
+		expect(everything(getDb(), OWN)).toEqual(once);
+	});
+
+	it('a season known here by a key it left is that one, and stays one', async () => {
+		const id = here('b', { origin_key: 'mihon:9:/b' });
+		run(
+			`INSERT INTO series_former_keys (series_id, origin_key, left_at) VALUES (?, 'mihon:9:/a', 3)`,
+			id
+		);
+		const bytes = await show();
+		await opened(bytes);
+		expect(getDb().prepare(`SELECT title FROM series ORDER BY title`).all()).toEqual([
+			{ title: 'Here b' },
+			{ title: 'The film' }
+		]);
+		const once = everything(getDb(), OWN);
+		await opened(bytes);
+		expect(everything(getDb(), OWN)).toEqual(once);
+	});
+});
+
 describe('what this library already says', () => {
 	it('stays: title, rating, tags, a link, the answer that there is none, a file on this disk', async () => {
 		const id = series(getDb(), { title: 'Mine', rating: 8, status: '', path: '/r/a' });

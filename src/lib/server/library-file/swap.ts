@@ -78,6 +78,9 @@ export type Took = {
 export type Pictures = { was: number; id: number }[];
 
 type Run = (sql: string, ...args: unknown[]) => Database.RunResult;
+/** Of a season of the file's, in `f`, and a series made here, in `m`: one of its entries came to it. */
+const CAME = `EXISTS (SELECT 1 FROM opened.entries o JOIN temp.map_entry e ON e.was = o.id
+	WHERE o.series_id = f.series_id AND o.season IS f.season AND e.series = m.id)`;
 const runner =
 	(db: Database.Database): Run =>
 	(sql, ...args) =>
@@ -107,9 +110,17 @@ export type Plan = {
 	unmarked: number[];
 };
 
+/** What a made series is of the file's: all of it, or only the seasons nobody here holds. */
+const PART = { whole: 0, withItsOwn: 1, without: 2 } as const;
+
 /**
  * Who every row of the file is here, written to `temp.map_*`. Asked just before the
  * transaction, with nothing let in between, since the pictures are named by it.
+ *
+ * A show of the file's can be two rows of `map_series`: the series here that has one
+ * of its seasons, and one made for the seasons nobody here holds (`part`), which
+ * takes the key of its first (`key`) where the show's own season is elsewhere.
+ * `main` is the one that stands for it where only one can: the one with that season.
  */
 export function planOpen(db: Database.Database, above: Above, how: How): Plan {
 	const rule = goesIn(how.reveal ? 'all' : 'shown');
@@ -117,10 +128,11 @@ export function planOpen(db: Database.Database, above: Above, how: How): Plan {
 	const file = factsOf(db, 'opened');
 	const { match } = matcher(here, how.reveal);
 	db.exec(`DROP TABLE IF EXISTS temp.map_series; DROP TABLE IF EXISTS temp.map_entry; DROP TABLE IF EXISTS temp.map_high;
-		CREATE TEMP TABLE map_series (was INTEGER PRIMARY KEY, id INTEGER, made INTEGER, own INTEGER);
+		CREATE TEMP TABLE map_series (was INTEGER, id INTEGER, made INTEGER, own INTEGER, part INTEGER, main INTEGER, key TEXT);
+		CREATE INDEX temp.map_series_was ON map_series (was);
 		CREATE TEMP TABLE map_entry (was INTEGER PRIMARY KEY, id INTEGER, series INTEGER, made INTEGER);
 		CREATE TEMP TABLE map_high (was INTEGER PRIMARY KEY, id INTEGER, series INTEGER, entry INTEGER, how TEXT);`);
-	const putSeries = db.prepare(`INSERT INTO temp.map_series VALUES (?, ?, ?, ?)`);
+	const putSeries = db.prepare(`INSERT INTO temp.map_series VALUES (?, ?, ?, ?, ?, ?, ?)`);
 	const putEntry = db.prepare(`INSERT INTO temp.map_entry VALUES (?, ?, ?, ?)`);
 	const plan: Plan = {
 		how,
@@ -143,7 +155,7 @@ export function planOpen(db: Database.Database, above: Above, how: How): Plan {
 			const m = match(f);
 			const made = f.id + above.series;
 			if (!m) {
-				putSeries.run(f.id, made, 1, 1);
+				putSeries.run(f.id, made, 1, 1, PART.whole, 1, null);
 				for (const e of f.entryIds) putEntry.run(e, e + above.entries, made, 1);
 				continue;
 			}
@@ -152,9 +164,10 @@ export function planOpen(db: Database.Database, above: Above, how: How): Plan {
 				how.replace && !how.reveal ? m.rows.flatMap((r) => (r.hidden ? [r.id] : [])) : []
 			);
 			const rows = m.rows.filter((r) => !still.has(r.id));
-			if (rows.length === 0 && !m.split) continue;
 			for (const r of rows) met.add(r.id);
 			let leftover = false;
+			/** The seasons nobody here holds, each by its key, with its number. */
+			const unheld = new Map<string, number>();
 			f.marks.forEach((mark, i) => {
 				const at = m.pairs[i];
 				const was = f.entryIds[i];
@@ -173,19 +186,32 @@ export function planOpen(db: Database.Database, above: Above, how: How): Plan {
 					return;
 				}
 				const to = lands ?? made;
-				if (lands === null) leftover = true;
-				else if (mark.readAt !== null || mark.position !== null) moved.add(to);
+				if (lands === null) {
+					leftover = true;
+					if (mark.home !== null) unheld.set(mark.home, mark.season ?? 0);
+				} else if (mark.readAt !== null || mark.position !== null) moved.add(to);
 				putEntry.run(was, was + above.entries, to, 1);
 			});
-			// A group of books all of which are hidden here: nothing of it is for them.
+			// Every part of it is hidden here: nothing of it is for them.
 			if (rows.length === 0 && !leftover) continue;
-			putSeries.run(
-				f.id,
-				leftover ? made : m.to.id,
-				leftover ? 1 : 0,
-				leftover || !m.split ? 1 : 0
-			);
-			if (m.split) continue;
+			if (m.split) {
+				if (leftover) putSeries.run(f.id, made, 1, 1, PART.whole, 1, null);
+				else putSeries.run(f.id, m.to.id, 0, 0, PART.whole, 1, null);
+				continue;
+			}
+			const withItsOwn = f.key !== null && unheld.has(f.key);
+			if (rows.length > 0) putSeries.run(f.id, m.to.id, 0, 1, PART.whole, withItsOwn ? 0 : 1, null);
+			if (leftover)
+				putSeries.run(
+					f.id,
+					made,
+					1,
+					1,
+					withItsOwn ? PART.withItsOwn : PART.without,
+					withItsOwn || rows.length === 0 ? 1 : 0,
+					withItsOwn ? null : ([...unheld].sort((a, b) => a[1] - b[1])[0]?.[0] ?? null)
+				);
+			if (rows.length === 0) continue;
 			const counted = how.reveal || (!f.hidden && !m.to.hidden);
 			if (f.hidden && !m.to.hidden) plan.apart.push(m.to.id);
 			if (counted) plan.counted.push(m.to.id);
@@ -227,7 +253,7 @@ function highlights(db: Database.Database, plan: Plan, shown: string): void {
 		for (const h of all<High & { series: number | null; entry: number | null; kept: number }>(
 			`SELECT h.id, ${same} AS same, h.copy_path AS copy, h.hidden, COALESCE(e.series, s.id) AS series, e.id AS entry,
 				((h.series_id IS NULL OR s.id IS NOT NULL) AND (h.entry_id IS NULL OR e.id IS NOT NULL)) AS kept
-			FROM opened.highlights h LEFT JOIN temp.map_series s ON s.was = h.series_id
+			FROM opened.highlights h LEFT JOIN temp.map_series s ON s.was = h.series_id AND s.main = 1
 			LEFT JOIN temp.map_entry e ON e.was = h.entry_id ORDER BY h.id`
 		)) {
 			if (!h.kept) continue;
@@ -332,6 +358,9 @@ const INSTEAD: Record<string, string> = {
 	ranobe_decisions: 'ranobe_links'
 };
 
+/** What else of a show's is said of its own season, by its key. */
+const ITS_OWN = ['tmdb_offers_declined', 'series_former_keys'];
+
 export function takeIn(
 	db: Database.Database,
 	plan: Plan,
@@ -346,6 +375,9 @@ export function takeIn(
 	markUnmarked(db, 'opened');
 
 	const entryOf = (col: string) => `(SELECT m.id FROM temp.map_entry m WHERE m.was = ${col})`;
+	/** The same, of an entry that went to the series itself: another's is nothing it can point at. */
+	const ownEntryOf = (col: string) =>
+		`(SELECT x.id FROM temp.map_entry x WHERE x.was = ${col} AND x.series = m.id)`;
 	// What is a group's own goes to none of the series its books are here.
 	const ofSeries = (table: string, made = false) =>
 		`opened.${table} t JOIN temp.map_series m ON m.was = t.series_id AND m.${made ? 'made' : 'own'} = 1`;
@@ -370,9 +402,15 @@ export function takeIn(
 				id: 'm.id',
 				root_id: root,
 				scan_job_id: String(job.jobId),
-				cover_entry: entryOf('t.cover_entry'),
+				cover_entry: ownEntryOf('t.cover_entry'),
+				// One season of a show is known by that season's name, where the file has it.
+				title: `CASE WHEN m.part = ${PART.whole} THEN t.title ELSE COALESCE((SELECT MAX(NULLIF(f.source_title, ''))
+					FROM opened.series_season_facts f WHERE f.series_id = t.id AND ${CAME} HAVING COUNT(*) = 1), t.title) END`,
+				// The address of the season that is elsewhere.
+				source_url: `CASE WHEN m.part = ${PART.without} THEN '' ELSE t.source_url END`,
 				// A group some of whose books were here already keeps no key of theirs.
-				origin_key: `CASE WHEN EXISTS (SELECT 1 FROM main.series x WHERE x.origin_key = t.origin_key) THEN NULL ELSE t.origin_key END`
+				origin_key: `CASE WHEN m.part = ${PART.without} THEN m.key
+					WHEN EXISTS (SELECT 1 FROM main.series x WHERE x.origin_key = t.origin_key) THEN NULL ELSE t.origin_key END`
 			}
 		)
 	);
@@ -434,7 +472,7 @@ export function takeIn(
 		);
 	}
 
-	covers(db, entryOf);
+	covers(db, entryOf, ownEntryOf);
 
 	for (const { table } of SERIES_CHILDREN) {
 		// What makes a show of seasons is this library's for one that is here.
@@ -449,8 +487,18 @@ export function takeIn(
 		const where = [
 			answered,
 			seasonal &&
+				`((m.made = 1 AND m.part = ${PART.whole}) OR EXISTS (SELECT 1 FROM main.entries e WHERE e.series_id = m.id AND e.season IS t.season))`,
+			// The same number here can be another season: one that is a series of its own.
+			seasonal &&
 				!made &&
-				`(m.made = 1 OR EXISTS (SELECT 1 FROM main.entries e WHERE e.series_id = m.id AND e.season IS t.season))`,
+				`(m.made = 1 OR NOT EXISTS (SELECT 1 FROM opened.series_season_facts f
+					WHERE f.series_id = t.series_id AND f.season = t.season AND (
+						EXISTS (SELECT 1 FROM main.series x WHERE x.origin_key = f.origin_key AND x.id != m.id)
+						OR EXISTS (SELECT 1 FROM main.series_season_facts x WHERE x.origin_key = f.origin_key AND x.series_id != m.id))))`,
+			// A link, an answer and a key it left are its own season's, wherever that is.
+			!seasonal &&
+				(instead || ITS_OWN.includes(table)) &&
+				`(m.part != ${PART.without} AND (m.main = 1 OR m.made = 1))`,
 			// A key some series here has is not one another left.
 			table === 'series_former_keys' &&
 				`t.origin_key NOT IN (SELECT origin_key FROM main.series WHERE origin_key IS NOT NULL)`
@@ -488,7 +536,7 @@ export function takeIn(
 		insertFrom(
 			db,
 			'reading_events',
-			`opened.reading_events t JOIN temp.map_series m ON m.was = t.series_id
+			`opened.reading_events t JOIN temp.map_series m ON m.was = t.series_id AND m.main = 1
 				LEFT JOIN temp.map_entry e ON e.was = t.entry_id
 			WHERE (t.entry_id IS NULL OR e.was IS NOT NULL)
 				AND ((m.made = 1 AND (e.was IS NULL OR e.made = 1)) OR NOT EXISTS (SELECT 1 FROM main.reading_events r
@@ -616,13 +664,17 @@ export function takeIn(
  * and goes over whole or not at all. A volume's is on any entry of its file, so
  * one chosen here on another of them stands.
  */
-function covers(db: Database.Database, entryOf: (col: string) => string): void {
+function covers(
+	db: Database.Database,
+	entryOf: (col: string) => string,
+	ownEntryOf: (col: string) => string
+): void {
 	const run = runner(db);
 	const rest = ['cover_picture', 'cover_cut', 'cover_from', 'cover_set_at'];
 	const set = rest.map((c) => `${c} = f.${c}`).join(', ');
 	run(
 		`UPDATE main.series AS h SET cover_entry = f.at_entry, cover_page = f.cover_page, ${set}
-		FROM (SELECT m.id AS at, ${entryOf('t.cover_entry')} AS at_entry, t.cover_page, ${rest.map((c) => `t.${c}`).join(', ')}
+		FROM (SELECT m.id AS at, ${ownEntryOf('t.cover_entry')} AS at_entry, t.cover_page, ${rest.map((c) => `t.${c}`).join(', ')}
 			FROM opened.series t JOIN temp.map_series m ON m.was = t.id WHERE m.made = 0 AND m.own = 1) f
 		WHERE h.id = f.at AND h.cover_picture = '' AND h.cover_entry IS NULL AND h.cover_set_at IS NULL
 			AND (f.cover_picture != '' OR (f.at_entry IS NOT NULL AND f.cover_page IS NOT NULL))`
@@ -669,7 +721,7 @@ function takeSettings(db: Database.Database, plan: Plan): number {
  * The series here that a Work's cover was taken from in the file. One this open
  * leaves alone (hidden here) is said by -1: the cover was its, and isn't shown.
  */
-const PART = `CASE WHEN t.cover_part IS NULL THEN NULL ELSE COALESCE((SELECT m.id FROM temp.map_series m WHERE m.was = t.cover_part), -1) END`;
+const COVER_PART = `CASE WHEN t.cover_part IS NULL THEN NULL ELSE COALESCE((SELECT m.id FROM temp.map_series m WHERE m.was = t.cover_part AND m.main = 1), -1) END`;
 
 /**
  * A Work comes in when none of its parts is in one here. Where its parts are in
@@ -681,10 +733,10 @@ function works(db: Database.Database): void {
 	const all = reader(db);
 	const base = highest(db, `SELECT MAX(id) AS n FROM main.works`);
 	const parts = Map.groupBy(
-		all<{ work: number; id: number; made: number; on: number | null }>(
-			`SELECT t.work_id AS work, m.id, m.made, w.work_id AS "on" FROM opened.work_series t
+		all<{ work: number; was: number; id: number; made: number; on: number | null }>(
+			`SELECT t.work_id AS work, t.series_id AS was, m.id, m.made, w.work_id AS "on" FROM opened.work_series t
 			JOIN temp.map_series m ON m.was = t.series_id LEFT JOIN main.work_series w ON w.series_id = m.id
-			ORDER BY t.work_id, t.position`
+			ORDER BY t.work_id, t.position, m.main DESC`
 		),
 		(p) => p.work
 	);
@@ -692,11 +744,12 @@ function works(db: Database.Database): void {
 		const ids = [...new Set(of.map((p) => p.id))];
 		const on = new Set(of.flatMap((p) => p.on ?? []));
 		if (on.size === 0) {
-			if (ids.length < 2) continue;
+			// Two of the file's parts, and not one show that came in as two.
+			if (new Set(of.map((p) => p.was)).size < 2 || ids.length < 2) continue;
 			run(
 				insertFrom(db, 'works', `opened.works t WHERE t.id = ?`, {
 					id: `t.id + ${base}`,
-					cover_part: PART
+					cover_part: COVER_PART
 				}),
 				work
 			);
@@ -714,7 +767,7 @@ function works(db: Database.Database): void {
 			run(
 				`UPDATE main.works AS h SET cover_picture = f.cover_picture, cover_cut = f.cover_cut,
 					cover_from = f.cover_from, cover_set_at = f.cover_set_at, cover_part = f.part
-				FROM (SELECT t.*, ${PART} AS part FROM opened.works t WHERE t.id = ?) f
+				FROM (SELECT t.*, ${COVER_PART} AS part FROM opened.works t WHERE t.id = ?) f
 				WHERE h.id = ? AND h.cover_picture = '' AND h.cover_set_at IS NULL AND f.cover_picture != ''`,
 				work,
 				to
@@ -737,7 +790,9 @@ function answers(db: Database.Database): void {
 	const all = reader(db);
 	const ids = (map: string) =>
 		new Map(
-			all<{ was: number; id: number }>(`SELECT was, id FROM temp.${map}`).map((m) => [m.was, m.id])
+			all<{ was: number; id: number }>(
+				`SELECT was, id FROM temp.${map}${map === 'map_series' ? ' WHERE main = 1' : ''}`
+			).map((m) => [m.was, m.id])
 		);
 	const series = ids('map_series');
 	const group = db.prepare(

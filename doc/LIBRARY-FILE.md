@@ -504,6 +504,13 @@ title, its kind and when it was made.
 
 - **A show merged here and not there**, or the other way: each season's chapters go where
   the season is.
+- **A season nobody here holds comes in as a series of its own** (`goes`, `facts.ts`), whether
+  one season of the show is here or several. Put into the series that has another season, its
+  chapters would take that season's key, and the next open of the same file would not know
+  them: each one added them again. It has the season's key, its name where the file has it, and
+  the show's rating, FAV and shelves; what is said of the show's own season (its link, its
+  address, the keys it left) goes to whichever of the two that is. It joins the Work its other
+  seasons are in. The preview counts and lists it as one more series, and new.
 - **A group of the file's whose books are single series here**: each book's reading goes to
   the book; the group's own rating and shelves go nowhere; books not here come in as the
   file's group.
@@ -551,8 +558,8 @@ neither as this library says it nor as the file does. A chapter nobody has opene
 book or its season (`unsaid`, over every chapter of the file's: `Chapter`, `holds.ts`), and its
 readings and highlights go with it. **Only the sizes are whole**: what the file weighs and the
 room it takes are the disk's. The hidden part's reading still moves forward, unsaid. The rating, FAV and shelves are a shown part's, or for a group nobody's. One
-whose every part is hidden here is counted nowhere, unless the file's group has a book this
-library hasn't: that comes in as a new series of what is left.
+whose every part is hidden here is counted nowhere, unless the file's has a book or a season
+this library hasn't: that comes in as a new series of what is left.
 
 A library of hidden series alone looks empty with reveal off, and is answered as an empty
 one, so the file's settings come too.
