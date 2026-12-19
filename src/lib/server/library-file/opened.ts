@@ -22,7 +22,15 @@ import { libraryRoot } from '../import/index.ts';
 import { canSignIn } from '../tracking.ts';
 import { IN_LIBRARY_SQL, visibleWhere } from '../visibility.ts';
 import { placedSeries, standingOf, whatIsHere, type Here, type Standing } from './here.ts';
-import { factsInFile, factsOf, matcher, type Match, type Row as FactsRow } from './facts.ts';
+import {
+	factsInFile,
+	factsOf,
+	matcher,
+	tallyOf,
+	type Match,
+	type Row as FactsRow,
+	type Tally
+} from './facts.ts';
 import { undoUntil } from './open.ts';
 import { lastSaved } from './record.ts';
 import { goesIn } from './rule.ts';
@@ -281,6 +289,7 @@ export function filePreview(
 	const { match, told } = matcher(rows, reveal);
 	const met = new Map<FileSeries, Match>();
 	const facts = new Map<FileSeries, Facts>();
+	const tallies = new Map<FileSeries, Tally>();
 	/** Series here the file has something of, and their chapters it has as read. */
 	const matched = new Set<number>();
 	const readThere = new Set<number>();
@@ -294,6 +303,7 @@ export function filePreview(
 			if (!s.hidden) besides.add(s);
 			continue;
 		}
+		tallies.set(s, tallyOf(s, t.unsaid));
 		const m = t.match;
 		if (!m) continue;
 		for (const r of m.rows) matched.add(r.id);
@@ -316,14 +326,28 @@ export function filePreview(
 	for (const s of v.series) kinds.set(s.kind, (kinds.get(s.kind) ?? 0) + 1);
 	const elsewhere = elsewhereOf(v.series, v.servers, here);
 	const at = (what: Elsewhere['at']) => elsewhere.filter((e) => e.at === what).length;
+	// What it weighs is the disk's, and whole; what is counted is the viewer's.
 	const about = weighs(v);
+	const tallied = v.series.map((s) => tallies.get(s)!);
+	const total = (of: (t: Tally) => number) => tallied.reduce((a, t) => a + of(t), 0);
+	const besideIt = (of: 'n' | 'pictured') =>
+		v.series.reduce((a, s) => a + s.highlights[of] - tallies.get(s)!.highlights[of], 0);
 	// What is here counts as the viewer sees it, or the copy's size would say more.
 	const mine = whatGoesIn(db, reveal ? 'all' : 'shown');
 	return {
 		file: cardOf(row, holds.manifest),
 		merge:
 			mine.series > 0
-				? mergePreview(row, v, met, verdicts, { rows, matched, readThere }, mine, reveal, db)
+				? mergePreview(
+						row,
+						v,
+						met,
+						verdicts,
+						{ rows, matched, readThere, readings: total((t) => t.readings) },
+						mine,
+						reveal,
+						db
+					)
 				: null,
 		copy: rounded(databaseBytes(mine)),
 		series: v.series.length,
@@ -337,8 +361,8 @@ export function filePreview(
 			clouds: at('cloud'),
 			computer: at('computer') > 0
 		},
-		withReading: v.series.filter((s) => s.read > 0).length,
-		chaptersRead: v.series.reduce((a, s) => a + s.read, 0),
+		withReading: tallied.filter((t) => t.read > 0).length,
+		chaptersRead: total((t) => t.read),
 		needs: needsOf(
 			v.series,
 			{ sources: v.sources, repositories: v.repositories, repoOf: repoOfSource(holds, v) },
@@ -349,8 +373,8 @@ export function filePreview(
 		rated: v.series.filter((s) => s.rating > 0).length,
 		favourites: v.series.filter((s) => s.favourite).length,
 		highlights: {
-			n: v.highlights.n,
-			pictured: v.highlights.pictured,
+			n: v.highlights.n - besideIt('n'),
+			pictured: v.highlights.pictured - besideIt('pictured'),
 			bytes: v.highlights.bytes + v.covers
 		},
 		repositories: v.repositories.map((r) => r.name || hostOf(r.address)),
@@ -373,12 +397,12 @@ export function filePreview(
 			text: rounded(roomToOpen(about, mine, false)),
 			free: freeHere()
 		},
-		rows: v.series.map((s) => ({
+		rows: v.series.map((s, i) => ({
 			title: s.title,
 			kind: s.kind,
 			source: s.source,
-			read: s.read,
-			chapters: s.entries,
+			read: tallied[i].read,
+			chapters: tallied[i].chapters,
 			shelves: s.shelves,
 			standing: standingOf({ place: s.place, sources: s.sources, files: false }, here),
 			what: verdicts.get(s)!.what
@@ -391,7 +415,13 @@ function mergePreview(
 	v: View,
 	met: Map<FileSeries, Match>,
 	verdicts: Map<FileSeries, Verdict>,
-	here: { rows: Map<number, FactsRow>; matched: Set<number>; readThere: Set<number> },
+	here: {
+		rows: Map<number, FactsRow>;
+		matched: Set<number>;
+		readThere: Set<number>;
+		/** The file's, as the viewer is told of them. */
+		readings: number;
+	},
 	mine: ReturnType<typeof whatGoesIn>,
 	reveal: boolean,
 	db: Database.Database
@@ -477,7 +507,7 @@ function mergePreview(
 			).length,
 			readings: {
 				here: mine.readings,
-				file: v.series.reduce((a, s) => a + s.readings, 0)
+				file: here.readings
 			}
 		},
 		saved: (lastSaved(reveal)?.at ?? 0) > row.createdAt

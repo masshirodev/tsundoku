@@ -65,8 +65,9 @@ export function finder(
 	const unnamed = (k: Keys) => `${k.kind} ${k.addedAt} ${k.title}`;
 	const add = (m: Map<string, number[]>, k: string, id: number) => {
 		const on = m.get(k);
-		if (on) on.push(id);
-		else m.set(k, [id]);
+		if (!on) m.set(k, [id]);
+		// Once a key: a group says its book's again for every chapter of it.
+		else if (on.at(-1) !== id) on.push(id);
 	};
 	const best = (ids: readonly number[] = []): number | null => ids.find(shown) ?? ids[0] ?? null;
 	for (const s of here) {
@@ -75,15 +76,15 @@ export function finder(
 		for (const k of s.formerKeys) add(former, k, s.id);
 		if (s.key === null && s.partKeys.length === 0) add(keyless, unnamed(s), s.id);
 	}
-	const holds = (k: string) => best([...(own.get(k) ?? []), ...(part.get(k) ?? [])]);
+	const holds = (k: string) => best([...new Set([...(own.get(k) ?? []), ...(part.get(k) ?? [])])]);
 	return {
 		/** Whose book or season this is. */
 		holds,
 		/** Its own key, then its parts', then one this library moved away from, then one the file did. */
 		find(s: Keys): number | null {
-			const keys = [...(s.key === null ? [] : [s.key]), ...s.partKeys];
+			const keys = [...new Set([...(s.key === null ? [] : [s.key]), ...s.partKeys])];
 			const on = (f: (k: string) => number | null, list: readonly string[]) =>
-				best(list.flatMap((k) => f(k) ?? []));
+				best([...new Set(list.flatMap((k) => f(k) ?? []))]);
 			return (
 				on(holds, keys) ??
 				on((k) => best(former.get(k)), keys) ??

@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import type { FileSeries } from '../../library-file/holds.ts';
+import type { Chapter, FileSeries } from '../../library-file/holds.ts';
 import {
 	finder,
 	pair,
@@ -148,6 +148,33 @@ export const factsInFile = (s: FileSeries): Facts => ({
 	marks: s.reading
 });
 
+/** How much of a file's series a viewer is told of: what is `unsaid` is in none of it. */
+export type Tally = {
+	chapters: number;
+	read: number;
+	readings: number;
+	highlights: { n: number; pictured: number };
+};
+export function tallyOf(s: FileSeries, unsaid: (c: Chapter) => boolean): Tally {
+	const out = {
+		chapters: 0,
+		read: 0,
+		readings: s.readings,
+		highlights: { n: s.highlights.n, pictured: s.highlights.pictured }
+	};
+	for (const c of s.chapters) {
+		if (unsaid(c)) {
+			out.readings -= c.readings;
+			out.highlights.n -= c.highlights.n;
+			out.highlights.pictured -= c.highlights.pictured;
+		} else if (c.listed) {
+			out.chapters++;
+			if (c.read) out.read++;
+		}
+	}
+	return out;
+}
+
 export type Match = {
 	/** This library's series it is, whose own facts it meets: one the viewer is shown, where any is. */
 	to: Row;
@@ -188,7 +215,7 @@ export function matcher(here: Map<number, Row>, reveal: boolean) {
 		const moved =
 			file.key !== null && !keys.has(file.key) && !file.partKeys.some((k) => keys.has(k));
 		const found = [to];
-		for (const k of moved ? [] : [file.key, ...file.partKeys]) {
+		for (const k of moved ? [] : new Set([file.key, ...file.partKeys])) {
 			const other = k === null ? null : holds(k);
 			const row = other === null ? null : here.get(other)!;
 			if (row && !found.includes(row)) found.push(row);
@@ -225,18 +252,35 @@ export function matcher(here: Map<number, Row>, reveal: boolean) {
 	/**
 	 * What the viewer is told of it: nothing of a chapter that goes to a series
 	 * hidden here, neither what it says here nor what the file says of it. Null when
-	 * that is all of it. No `match` when what is left is new to them.
+	 * that is all of it. No `match` when what is left is new to them. `unsaid` is
+	 * asked of every chapter of the file's, read or not.
 	 */
-	const told = (file: Facts, m: Match | null): { file: Facts; match: Match | null } | null => {
-		if (!m || m.rows.every(shows)) return { file, match: m };
+	const told = (
+		file: Facts,
+		m: Match | null
+	): {
+		file: Facts;
+		match: Match | null;
+		unsaid: (c: Pick<Chapter, 'mark' | 'home'>) => boolean;
+	} | null => {
+		if (!m || m.rows.every(shows)) return { file, match: m, unsaid: () => false };
 		const rows = m.rows.filter(shows);
 		const left = m.lands.flatMap((id, i) => (id === null || shows(here.get(id)!) ? [i] : []));
 		const of = { ...file, marks: left.map((i) => file.marks[i]) };
-		if (rows.length === 0) return m.split && left.length > 0 ? { file: of, match: null } : null;
+		const kept = new Set(left);
+		// One with nothing to say was paired with none: it goes where its book is.
+		const unsaid = ({ mark, home }: Pick<Chapter, 'mark' | 'home'>) => {
+			if (mark !== null) return !kept.has(mark);
+			const at = home === null ? null : holds(home);
+			return at !== null && !shows(here.get(at)!);
+		};
+		if (rows.length === 0)
+			return m.split && left.length > 0 ? { file: of, match: null, unsaid } : null;
 		// The shown ones' chapters come first, so every place kept is still its own.
 		const n = rows.reduce((a, r) => a + r.marks.length, 0);
 		return {
 			file: of,
+			unsaid,
 			match: {
 				...m,
 				rows,

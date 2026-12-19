@@ -76,6 +76,32 @@ describe('the same series', () => {
 	});
 });
 
+it('asks of a series once a key, however many of its chapters say it', () => {
+	const asked: number[] = [];
+	const long = Array.from({ length: 50 }, () => 'book');
+	const { find, holds } = finder(
+		[
+			{ id: 1, ...series({ key: null, partKeys: long }) },
+			{ id: 2, ...series({ key: 'book', partKeys: ['book', ...long] }) },
+			{ id: 3, ...series({ key: null, partKeys: long }) },
+			{ id: 4, ...series({ key: 'new', formerKeys: ['left', 'left', 'left'] }) }
+		],
+		(id) => {
+			asked.push(id);
+			return false;
+		}
+	);
+	// Its own key first, then the books', in the order they were first seen.
+	expect(holds('book')).toBe(2);
+	expect(asked).toEqual([2, 1, 3]);
+	asked.length = 0;
+	expect(find(series({ key: null, partKeys: long }))).toBe(2);
+	expect(asked).toEqual([2, 1, 3, 2]);
+	asked.length = 0;
+	expect(find(series({ key: 'left' }))).toBe(4);
+	expect(asked).toEqual([4, 4]);
+});
+
 describe('the same chapter', () => {
 	it('by address before number, whichever comes first', () => {
 		const here = [mark(1, { url: '/x' }), mark(1, { url: '/y' })];

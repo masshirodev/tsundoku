@@ -34,7 +34,6 @@ export type FileSeries = {
 	formerKeys: string[];
 	place: Place;
 	entries: number;
-	read: number;
 	rating: number;
 	favourite: boolean;
 	shelves: string[];
@@ -46,6 +45,20 @@ export type FileSeries = {
 	hiddenHighlights: Marks;
 	/** Its entries with something to say of reading: what a merge compares. */
 	reading: Mark[];
+	/** Every entry, in the file's order: what is counted of one, where part of it isn't the viewer's. */
+	chapters: Chapter[];
+};
+
+/** One entry, as a count needs it: `home` is the key of the book or the season it is (`Mark`). */
+export type Chapter = {
+	home: string | null;
+	/** Its place in `reading`, or null with nothing to say. */
+	mark: number | null;
+	/** Whether it is a chapter of the list, and not another's copy. */
+	listed: boolean;
+	read: boolean;
+	readings: number;
+	highlights: { n: number; pictured: number };
 };
 
 /** Highlights, how many of them came with a picture or a clip, and those files' bytes. */
@@ -132,12 +145,13 @@ export function holdsCollector(): {
 		browsed: boolean;
 	} | null = null;
 	/** Whose picture the next one is. */
-	let picture: { of: Marks; counted: boolean } | null = null;
+	let picture: { of: Marks; on?: Chapter; counted: boolean } | null = null;
 	/** Or it is a chosen cover, which is no highlight's. */
 	let cover = false;
-	const mark = (of: Marks) => {
+	const mark = (of: Marks, on?: Chapter) => {
 		of.n++;
-		picture = { of, counted: false };
+		if (on) on.highlights.n++;
+		picture = { of, on, counted: false };
 	};
 
 	const close = () => {
@@ -158,6 +172,10 @@ export function holdsCollector(): {
 		now = null;
 	};
 
+	/** By its number in its series, from 1, as the file names it. */
+	const chapterOf = (nth: unknown) =>
+		typeof nth === 'number' ? now?.s.chapters[nth - 1] : undefined;
+
 	function each(item: Checked): void {
 		if ('bytes' in item) return;
 		const { t, v } = item;
@@ -168,7 +186,10 @@ export function holdsCollector(): {
 			if (t === 'picture' || !v.whole || !picture) return;
 			picture.of.bytes += num(v.bytes);
 			// A clip has two files, and is one highlight.
-			if (!picture.counted) picture.of.pictured++;
+			if (!picture.counted) {
+				picture.of.pictured++;
+				if (picture.on) picture.on.highlights.pictured++;
+			}
 			picture.counted = true;
 			return;
 		}
@@ -189,7 +210,6 @@ export function holdsCollector(): {
 				formerKeys: (v.formerKeys as Values[]).flatMap((x) => text(x.originKey) || []),
 				place: { at: 'computer' },
 				entries: 0,
-				read: 0,
 				rating: num(v.rating),
 				favourite: v.favourite === true,
 				shelves: v.shelves as string[],
@@ -197,7 +217,8 @@ export function holdsCollector(): {
 				highlights: noMarks(),
 				hiddenHighlights: noMarks(),
 				covers: 0,
-				reading: []
+				reading: [],
+				chapters: []
 			};
 			const seasons = new Map(
 				(v.seasons as Values[]).flatMap((x) =>
@@ -211,11 +232,19 @@ export function holdsCollector(): {
 			const { s } = now;
 			const origin = v.origin as Values | null;
 			if (origin) s.partKeys.push(text(origin.originKey));
-			if (v.shadowed !== true) {
-				s.entries++;
-				if (typeof v.readAt === 'number') s.read++;
-			}
-			if (v.readAt !== null || v.lastOpenedAt !== null || v.unreadAt !== null)
+			if (v.shadowed !== true) s.entries++;
+			const home =
+				(origin && text(origin.originKey)) || (now.seasons.get(orNull(v.season)) ?? s.key);
+			const said = v.readAt !== null || v.lastOpenedAt !== null || v.unreadAt !== null;
+			s.chapters.push({
+				home,
+				mark: said ? s.reading.length : null,
+				listed: v.shadowed !== true,
+				read: typeof v.readAt === 'number',
+				readings: 0,
+				highlights: { n: 0, pictured: 0 }
+			});
+			if (said)
 				s.reading.push({
 					url: text(v.sourceUrl),
 					file: text(v.file),
@@ -227,16 +256,20 @@ export function holdsCollector(): {
 					openedAt: orNull(v.lastOpenedAt),
 					position: orNull(v.lastPosition),
 					offset: orNull(v.lastOffset),
-					home: (origin && text(origin.originKey)) || (now.seasons.get(orNull(v.season)) ?? s.key),
+					home,
 					formerUrls: [
 						text(v.formerUrl),
 						...(v.formerUrls as Values[]).map((f) => text(f.formerUrl))
 					].filter((u) => u !== '')
 				});
-		} else if (t === 'event' && now) now.s.readings++;
-		else if (t === 'highlight' && now)
-			mark(v.hidden === true && !now.s.hidden ? now.s.hiddenHighlights : now.s.highlights);
-		else if (t === 'orphan') mark(v.hidden === true ? out.hiddenOrphans : out.orphans);
+		} else if (t === 'event' && now) {
+			now.s.readings++;
+			const on = chapterOf(v.entry);
+			if (on) on.readings++;
+		} else if (t === 'highlight' && now) {
+			if (v.hidden === true && !now.s.hidden) mark(now.s.hiddenHighlights);
+			else mark(now.s.highlights, chapterOf(v.entry));
+		} else if (t === 'orphan') mark(v.hidden === true ? out.hiddenOrphans : out.orphans);
 		else if (t === 'work' && cover)
 			out.workCovers.push({
 				parts: (v.series as number[]).map((n) => all[n - 1]),

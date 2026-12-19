@@ -547,8 +547,10 @@ does not.
 **A group or a show with a part hidden here** is told as its shown parts alone. The series
 shown are asked first at each step (`matcher`, `facts.ts`), and a chapter that goes to a
 hidden one is in nothing the viewer is given: no count, no example, no number of REPLACE's,
-neither as this library says it nor as the file does. Only the hidden part's reading moves
-forward, unsaid. The rating, FAV and shelves are a shown part's, or for a group nobody's. One
+neither as this library says it nor as the file does. A chapter nobody has opened goes by its
+book or its season (`unsaid`, over every chapter of the file's: `Chapter`, `holds.ts`), and its
+readings and highlights go with it. **Only the sizes are whole**: what the file weighs and the
+room it takes are the disk's. The hidden part's reading still moves forward, unsaid. The rating, FAV and shelves are a shown part's, or for a group nobody's. One
 whose every part is hidden here is counted nowhere, unless the file's group has a book this
 library hasn't: that comes in as a new series of what is left.
 

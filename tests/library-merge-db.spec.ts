@@ -1093,6 +1093,68 @@ describe('a series here with a part hidden', () => {
 		}
 	);
 
+	it.each(cases)(
+		'no count of the preview has a chapter of the hidden $as ($hide), read or not',
+		async ({ as, hide, open }) => {
+			const bytes = await file(as, ['a', 'b'], null);
+			make(as, hide);
+			const counts = (p: Awaited<ReturnType<typeof preview>>) => ({
+				rows: p.rows.map((r) => [r.read, r.chapters]),
+				withReading: p.withReading,
+				chaptersRead: p.chaptersRead,
+				readings: p.merge!.replace.readings.file,
+				highlights: p.highlights.n
+			});
+			const whole = await preview(await taken(bytes), true);
+			expect(counts(whole)).toEqual({
+				rows: [[2, 4]],
+				withReading: 1,
+				chaptersRead: 2,
+				readings: 4,
+				highlights: 4
+			});
+			const p = await preview(await taken(bytes), false);
+			expect(counts(p)).toEqual({
+				rows: [[1, 2]],
+				withReading: 1,
+				chaptersRead: 1,
+				readings: 2,
+				highlights: 2
+			});
+			// With the shown one unread in the file, the hidden one's reading isn't the group's.
+			const unread = await saved(
+				other((db) => {
+					const id = series(db, {
+						title: 'Both',
+						kind: as === 'book' ? 'doujin' : 'anime',
+						origin_key: as === 'book' ? null : 'mihon:9:/a'
+					});
+					(['a', 'b'] as const).forEach((x, i) => {
+						if (as === 'season')
+							db.prepare(
+								`INSERT INTO series_season_facts (series_id, season, origin_key) VALUES (?, ?, ?)`
+							).run(id, i + 1, `mihon:9:/${x}`);
+						const e = entry(db, id, i + 1, {
+							source_url: `/${x}/1`,
+							season: as === 'season' ? i + 1 : null,
+							read_at: x === open ? null : 500
+						});
+						if (as === 'book')
+							db.prepare(`INSERT INTO entry_origins (entry_id, origin_key) VALUES (?, ?)`).run(
+								e,
+								`mihon:9:/${x}`
+							);
+					});
+				})
+			);
+			expect(counts(await preview(await taken(unread), false))).toMatchObject({
+				rows: [[0, 1]],
+				withReading: 0,
+				chaptersRead: 0
+			});
+		}
+	);
+
 	it('a group whose books are all hidden here: only a book this library hasn’t comes in, and is new', async () => {
 		for (const how of [OFF, { ...OFF, replace: true }]) {
 			clean();
