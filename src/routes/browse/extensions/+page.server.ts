@@ -20,6 +20,7 @@ import {
 } from '$lib/server/engine/extensions';
 import {
 	availableView,
+	extensionCounts,
 	installedView,
 	loadAgain,
 	novelsAvailable,
@@ -326,13 +327,7 @@ export const load: PageServerLoad = async ({ url, cookies, request }) => {
 		if (pressFits(to)) redirect(303, to);
 	}
 	const counts = {
-		installed:
-			installedNow.needsHand.length +
-			installedNow.updates.length +
-			installedNow.current.length +
-			pluginsNow.needsHand.length +
-			pluginsNow.updates.length +
-			pluginsNow.current.length,
+		installed: extensionCounts(reveal, installedNow, pluginsNow).installed,
 		repos: repos.length + novelRepos.length
 	};
 	const checkedAt = [...repos, ...novelRepos].reduce<number | null>(

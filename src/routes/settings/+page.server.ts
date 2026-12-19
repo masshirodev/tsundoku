@@ -21,8 +21,7 @@ import {
 import { SERVICES, type Service } from '$lib/library/tracking';
 import { downloadsBackend } from '$lib/server/engine/run';
 import { browseLanguages } from '$lib/server/engine/browse';
-import { installedView, pluginsShown } from '$lib/server/engine/manage';
-import { pluginView } from '$lib/server/novels/plugins';
+import { extensionCounts } from '$lib/server/engine/manage';
 import { listings } from '$lib/server/engine/extensions';
 import { engineConfigured } from '$lib/server/engine/client';
 import { removeChromium, setWebView, webviewView } from '$lib/server/engine/webview';
@@ -71,22 +70,6 @@ const DEFAULT_LANGUAGES = ['en', 'ja'];
 
 /** The cells shown: what's chosen, then the commonest others, twelve at most. */
 const LANGUAGE_CELLS = 12;
-
-/**
- * The EXTENSIONS row's counts (doc/SETTINGS.md, "07 — BROWSE"): what
- * EXTENSIONS' own INSTALLED tab counts, from the same two views its load
- * reads (`installedView`, and the plugins through `pluginsShown`), so the two
- * screens never disagree, hidden ones included only inside reveal. Both are
- * the database's record of what is installed and what its repositories
- * offer, so they answer whether or not the engine is running now.
- */
-function extensionCounts(reveal: boolean): { installed: number; updates: number } {
-	const apks = installedView(reveal);
-	const plugins = pluginsShown(pluginView(reveal), reveal);
-	const n = (v: { needsHand: unknown[]; updates: unknown[]; current: unknown[] }) =>
-		v.needsHand.length + v.updates.length + v.current.length;
-	return { installed: n(apks) + n(plugins), updates: apks.updates.length + plugins.updates.length };
-}
 
 /**
  * SETTINGS, one page (doc/SETTINGS.md): every
