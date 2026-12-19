@@ -2275,6 +2275,18 @@ function joinedHidden(journal: MergeJournal, id: number): number {
 	return added ? added.hiddenInEffect : journalHidden(journal);
 }
 
+/**
+ * Whether a show still asks before it is linked (`link_asks`) once its seasons
+ * are `left`: while one of them had its kind changed here, as its snapshot has
+ * it. A flag none of the journal's seasons explains stays: asking once too often
+ * is safe, and linking without asking is not.
+ */
+function asksWith(journal: MergeJournal, live: unknown, left: number[]): number {
+	const asks = (ids: number[]) =>
+		ids.some((id) => Number(journal.snapshots[String(id)]?.series.link_asks ?? 0) === 1);
+	return asks(left) || (Number(live) === 1 && !asks(journal.order)) ? 1 : 0;
+}
+
 /** A season out of the show is out of the append that brought it. */
 function dropFromAppends(journal: MergeJournal, id: number) {
 	if (!journal.appends) return;
@@ -3082,7 +3094,11 @@ export function appendSeasons(opts: {
 
 			if (pathSet !== null)
 				db.prepare(`UPDATE series SET path = ? WHERE id = ?`).run(pathSet, target);
-			db.prepare(`UPDATE series SET followed_at = ? WHERE id = ?`).run(followedSet, target);
+			// A newcomer whose kind was changed here still asks before it is linked, so the show does.
+			db.prepare(
+				`UPDATE series SET followed_at = ?,
+					link_asks = (SELECT MAX(link_asks) FROM series WHERE id IN (?, ${marks})) WHERE id = ?`
+			).run(followedSet, target, ...ids, target);
 			db.prepare(
 				`INSERT OR IGNORE INTO series_tags (series_id, tag_id)
 				SELECT ?, tag_id FROM series_tags WHERE series_id IN (${marks})`
@@ -3499,7 +3515,15 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 					).run(seriesId, at);
 				resequenceAnime(db, taken);
 				resequenceAnime(db, seriesId);
-				journal.order = journal.order.filter((id) => id !== taken);
+				const left = journal.order.filter((id) => id !== taken);
+				const { asks } = db
+					.prepare(`SELECT link_asks AS asks FROM series WHERE id = ?`)
+					.get(seriesId) as { asks: number };
+				db.prepare(`UPDATE series SET link_asks = ? WHERE id = ?`).run(
+					asksWith(journal, asks, left),
+					seriesId
+				);
+				journal.order = left;
 				journal.entries = journal.entries.filter((e) => e.series_id !== taken);
 				// A season out of the journal is out of its Work membership too: the
 				// show's later UNGROUP must not reach the series the user has since
@@ -3578,6 +3602,11 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 						live[col] as never,
 						nextTarget
 					);
+			// Not the show's flag as it stands: the season that left may be the one it was for.
+			db.prepare(`UPDATE series SET link_asks = ? WHERE id = ?`).run(
+				asksWith(journal, live.link_asks, journal.order.slice(1)),
+				nextTarget
+			);
 			db.prepare(`DELETE FROM series_season_facts WHERE series_id = ?`).run(nextTarget);
 			db.prepare(`DELETE FROM series_season_links WHERE series_id = ?`).run(nextTarget);
 			for (const table of SEASON_TABLES)

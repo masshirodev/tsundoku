@@ -40,7 +40,8 @@ const { rewriteVideoNfos, seriesFolder } = await import('$lib/server/anime/downl
 const { episodeFile } = await import('$lib/server/anime/streams');
 const { currentSprite, spritePath } = await import('$lib/server/anime/sprites');
 const { chosenMarks, saveMark } = await import('$lib/server/anime/marks');
-const { mergeSeasons } = await import('$lib/server/books');
+const { appendSeasons, mergeSeasons, takeOutSeason, undoAppend } =
+	await import('$lib/server/books');
 const { readFacts } = await import('$lib/server/series-edit');
 import type { Kind } from '$lib/library/kinds';
 
@@ -521,6 +522,53 @@ describe('what its new catalogue finds waits for the reader', () => {
 		mergeSeasons({ seriesIds: [a.id, b.id], name: 'Whole' });
 		await refreshLinks({ now: 900 });
 		expect(links(a.id)).toEqual([]);
+	});
+
+	const asks = (...ids: number[]) =>
+		ids.map((id) => db.prepare(`SELECT link_asks FROM series WHERE id = ?`).pluck().get(id));
+	/** `count` anime, the `changed`th of them a show made an anime. */
+	async function animeWith(changed: number, count: number, name: string): Promise<number[]> {
+		const out: number[] = [];
+		for (let n = 1; n <= count; n++) {
+			const s = await series(n === changed ? 'show' : 'anime', `${name} ${n}`, [1]);
+			if (n === changed) await go(s.id, 'anime');
+			out.push(s.id);
+		}
+		return out;
+	}
+
+	it.each([
+		['the first season of three, the last changed', 3, 3, 1],
+		['the first season of three, the one after it changed', 2, 3, 1],
+		['the first season of three, itself the one changed', 1, 3, 1],
+		['a later season of three, the last changed', 3, 3, 2],
+		['a later season of three, itself the one changed', 2, 3, 2],
+		['one of two', 2, 2, 1]
+	])('also once a season is taken out of the show: %s', async (_, changed, count, out) => {
+		const ids = await animeWith(changed, count, `Taken ${changed} ${count} ${out}`);
+		mergeSeasons({ seriesIds: ids, name: `Taken ${changed} ${count} ${out} Whole` });
+		const taken = takeOutSeason(ids[0], out);
+		expect(taken).toBe(ids[out - 1]);
+		const show = count === 2 ? ids[1] : out === 1 ? ids[1] : ids[0];
+		// The one whose kind was changed asks wherever it is now, and the other doesn't.
+		const inShow = changed !== out;
+		expect(asks(show, taken)).toEqual(inShow ? [1, 0] : [0, 1]);
+		await refreshLinks({ now: 900 });
+		expect(links(inShow ? show : taken)).toEqual([]);
+		expect(links(inShow ? taken : show)).not.toEqual([]);
+	});
+
+	it('also once it is added to a show, until that is undone', async () => {
+		const [a, b, c] = await animeWith(3, 3, 'Added Late');
+		mergeSeasons({ seriesIds: [a, b], name: 'Added Late Whole' });
+		const { at } = appendSeasons({ showId: a, seriesIds: [c] });
+		expect(asks(a)).toEqual([1]);
+		await refreshLinks({ now: 900 });
+		expect(links(a)).toEqual([]);
+		undoAppend(a, at);
+		expect(asks(a, c)).toEqual([0, 1]);
+		await refreshLinks({ now: 901 });
+		expect(links(c)).toEqual([]);
 	});
 });
 
