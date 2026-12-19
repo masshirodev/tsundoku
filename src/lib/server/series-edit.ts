@@ -192,7 +192,7 @@ function change(
 // ---- who writes them -----------------------------------------------------------------
 
 /** Whether it was made by GROUP AS ONE SHOW. A season that only moved has a row with no title. */
-const isShow = (seriesId: number, db: Database.Database): boolean =>
+export const isShow = (seriesId: number, db: Database.Database = getDb()): boolean =>
 	(
 		db
 			.prepare(
@@ -372,7 +372,8 @@ export function saveSeries(
 				seriesId,
 				now,
 				(of) => readChoice(seriesId, of, db),
-				(from, to) => kindRefusal(seriesId, from, to, db) === null
+				(from, to) => kindRefusal(seriesId, from, to, db) === null,
+				{ show: isShow(seriesId, db) }
 			);
 			if (saved.kind === 'saved') {
 				writeFacts(seriesId, saved.facts, db);

@@ -781,6 +781,10 @@ of one that is only `source_*` moves. A blank answer says nothing.
   source changing its own words meanwhile is not that: what was typed is saved,
   and the newer words are offered after.
 - A value typed back to what the source says makes the fact the source's again.
+  **Not a show's title**: it stays set here though its first season is called the
+  same, and only USE THE SOURCE'S gives it back, which the page offers for a show
+  even while the two are the same (`asked`; typing in the field again is not asking).
+  Whether the series is a show is read by the server (`isShow`), never posted.
 
 **UNDO** (`undoSave`) puts back each fact as that save found it, whose it was with
 it, unless someone changed it since; the others still go back, and the answer
@@ -794,8 +798,8 @@ names alone: RENAME put them there in order, so the first is the title it came
 with, and the title is set here when the two differ. A merged show's title, and
 one a fold carried over from a folder's series, could change with no name left
 behind, so one that is neither its season's nor its folder's is set here too,
-with the source's unknown until it next answers. A merged show's title is always
-set here, its first season's own title too: several seasons with a title in
+with the source's unknown until it next answers. A merged show's title is set
+here until its source's is asked for, its first season's own title too: several seasons with a title in
 `series_season_facts` are a show someone grouped and named. (A season that only
 MOVED has a row there without one.) The same reading is given to a
 library file saved before then, a merge made before and a folder taken out before.

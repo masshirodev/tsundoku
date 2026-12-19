@@ -421,6 +421,8 @@ export type Typed = {
 	description: string;
 	status: string;
 	keep: Partial<Record<Told, string>>;
+	/** The source's title was asked for (USE THE SOURCE'S), and not typed over since. */
+	asked?: boolean;
 };
 
 /** What the page opened with, as it posts it back: no text longer than a title. */
@@ -449,23 +451,30 @@ export function openedFacts(k: SeriesFacts): OpenedFacts {
 
 /**
  * The changes in what was typed. One typed back to what it was is none, and the
- * source's own words, typed or asked for, are the source's again. A name is told
- * by its words: the spaces it is stored with are no change.
+ * source's own words, typed or asked for, are the source's again. Not a show's
+ * title: typed, it is the show's name whatever its first season is called, and
+ * only asking for the source's gives it back. A name is told by its words: the
+ * spaces it is stored with are no change.
  */
-export function editOf(opened: OpenedFacts, typed: Typed): SeriesEdit {
+export function editOf(
+	opened: OpenedFacts,
+	typed: Typed,
+	{ show: ofSeasons = false } = {}
+): SeriesEdit {
 	const edit: SeriesEdit = {};
 	for (const f of TOLD) {
 		const was = opened.was[f];
 		const says = opened.says[f];
 		const value = typed[f];
 		const is = (w: string) => (f === 'description' ? signed(f, value) === w : same(f, value, w));
-		if (is(was.value)) {
+		const named = ofSeasons && f === 'title';
+		const gives = was.set !== null && says !== null && is(says) && (!named || typed.asked === true);
+		if (is(was.value) && !(named && gives)) {
 			const kept = typed.keep[f];
 			if (kept !== undefined) edit.keep = { ...edit.keep, [f]: kept };
 			continue;
 		}
-		edit[f] =
-			was.set !== null && says !== null && is(says) ? { was, source: true } : { was, to: value };
+		edit[f] = gives ? { was, source: true } : { was, to: value };
 	}
 	const picked = (typed.cover ?? []).filter((c) => !sameCover({ ...c.was, from: '' }, c.to));
 	if (picked.length > 0) edit.cover = picked;
@@ -683,7 +692,8 @@ export function save(
 	seriesId: number,
 	now: number,
 	coverNow: CoverNow = () => null,
-	mayBe: MayBe = anyKind
+	mayBe: MayBe = anyKind,
+	{ show: ofSeasons = false } = {}
 ): Saved {
 	const refusals = refusalsOf(facts, edit);
 	const covers = edit.cover ?? [];
@@ -742,8 +752,10 @@ export function save(
 		const before = { was: k[f], set: k.set[f], seen: k.seen[f] };
 		const says = sourceWord(k, f);
 		const to = wanted(k, f, c);
-		// Typed back to what the source says, or asked for it: the source's again.
-		const given = k.set[f] !== null && says !== null && (!('to' in c) || same(f, to, says));
+		// Typed back to what the source says, or asked for it: the source's again. A show's title
+		// only when asked for, as `follow` has it: its source is its first season's.
+		const typedBack = !(ofSeasons && f === 'title') && same(f, to, says ?? '');
+		const given = k.set[f] !== null && says !== null && (!('to' in c) || typedBack);
 		if (given) giveBack(k, f, at);
 		else {
 			// A title's spaces are folded when it is saved, so only the very same one is no change.

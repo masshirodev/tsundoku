@@ -444,6 +444,48 @@ describe('what was typed, against what the page opened with', () => {
 		expect(factsIn(edit)).toEqual(['title', 'names', 'description', 'status']);
 	});
 
+	it('a show’s title is the source’s again only when asked for, also where it is the very same', () => {
+		const show = nameHere(facts({ title: 'Lanterns' }), 'Lamps', 50);
+		const ofShow = { show: true };
+		const typed = { ...blank(show), title: 'Lanterns' };
+		const named = editOf(openedFacts(show), typed, ofShow);
+		expect(named.title).toMatchObject({ to: 'Lanterns' });
+		const asked = editOf(openedFacts(show), { ...typed, asked: true }, ofShow);
+		expect(asked.title).toMatchObject({ source: true });
+		// Any other series’ is, either way.
+		expect(editOf(openedFacts(show), typed).title).toMatchObject({ source: true });
+
+		const by = (edit: SeriesEdit, k = show, at = 100) => {
+			const s = save(k, edit, 1, at, undefined, undefined, ofShow);
+			if (s.kind !== 'saved') throw new Error(`not saved: ${JSON.stringify(s)}`);
+			return s;
+		};
+		const held = by(named);
+		expect(held.facts).toMatchObject({ title: 'Lanterns', set: { title: 100 } });
+		expect(follow(held.facts, { title: 'Lanterns S1' }, 110, ofShow).title).toBe('Lanterns');
+		expect(putBack(held.facts, posted(held.undo)).facts).toEqual(show);
+
+		// Called what its source says by now: no change typed, and one when asked.
+		const same = openedFacts(held.facts);
+		expect(editOf(same, blank(held.facts), ofShow)).toEqual({});
+		const given = by(editOf(same, { ...blank(held.facts), asked: true }, ofShow), held.facts, 200);
+		expect(given).toMatchObject({ changed: ['title'], facts: { set: { title: null } } });
+		expect(follow(given.facts, { title: 'Lanterns S1' }, 210, ofShow).title).toBe('Lanterns S1');
+		expect(putBack(given.facts, posted(given.undo)).facts).toEqual(held.facts);
+
+		// Its synopsis follows the rule every series has.
+		const told = by(to(show, 'description', 'Mine.')).facts;
+		const back = editOf(
+			openedFacts(told),
+			{ ...blank(told), description: 'A road of salt.' },
+			ofShow
+		);
+		expect(back.description).toMatchObject({ source: true });
+		expect(
+			by(to(told, 'description', 'A road of salt.'), told, 300).facts.set.description
+		).toBeNull();
+	});
+
 	it('KEEP THESE is a change by itself, and none once the words are typed over', () => {
 		const k = follow(saved(facts(), to(facts(), 'title', 'Mine')).facts, { title: 'B' }, 110);
 		const kept = { ...blank(k), keep: { title: 'B' } };
