@@ -944,6 +944,12 @@ function hold(key: string, e: unknown, now: number): void {
 	holds.set(key, { tries, until: now + backoffMs(tries, why) });
 }
 
+/** RETRY: the reader asks for these now, so a wait their hand-over was given is over. */
+function letGo(ids: number[]): void {
+	for (const key of holds.keys())
+		if (ids.some((id) => key.startsWith(`stamp ${id} `))) holds.delete(key);
+}
+
 /**
  * Which extension, and which of its settings, a source is asked with now: a
  * chapter handed over before an UPDATE or a change of settings holds a call made
@@ -1235,6 +1241,7 @@ export async function tellPhone(
 	what: 'pause' | 'resume' | 'retry',
 	ids: number[] = []
 ): Promise<void> {
+	if (what === 'retry') letGo(ids);
 	try {
 		await phoneBridge()?.call('queue-control', what, ids.join(','));
 	} catch (e) {

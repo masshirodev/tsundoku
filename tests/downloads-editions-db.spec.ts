@@ -988,6 +988,32 @@ describe('on the phone, where the app downloads', () => {
 			}
 		});
 
+		it('RETRY ends the wait of a chapter whose hand-over again failed, and of no other', async () => {
+			const app = theApp();
+			queue.enqueue([idOf(1), idOf(2)]);
+			await roundAt(app);
+			db.prepare(`DELETE FROM engine_chapters WHERE entry_id IN (?, ?)`).run(idOf(1), idOf(2));
+			chapters = [3];
+			const updated = 'f'.repeat(64);
+			db.prepare(`UPDATE engine_extensions SET handle = ?`).run(updated);
+			const asksWith = (i: number) =>
+				JSON.parse(Buffer.from(app.items[i].body, 'base64').toString()).extensionId;
+			try {
+				await roundAt(app);
+				// Listed again at once; the wait has not passed.
+				db.prepare(
+					`INSERT INTO engine_chapters (entry_id, engine_url, name) VALUES (?, '/m/a/1', 'Chapter 1'), (?, '/m/a/2', 'Chapter 2')`
+				).run(idOf(1), idOf(2));
+				await roundAt(app, 3_000);
+				expect([asksWith(0), asksWith(1)]).toEqual(['b'.repeat(64), 'b'.repeat(64)]);
+				await worker.tellPhone('retry', [idOf(1)]);
+				await roundAt(app);
+				expect([asksWith(0), asksWith(1)]).toEqual([updated, 'b'.repeat(64)]);
+			} finally {
+				db.prepare(`UPDATE engine_extensions SET handle = ?`).run('b'.repeat(64));
+			}
+		});
+
 		it('its extension can’t be sent to the app’s engine: tried again after a wait', async () => {
 			const app = theApp();
 			queue.enqueue([idOf(1)]);
