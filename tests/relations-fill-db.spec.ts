@@ -768,6 +768,62 @@ describe('AniList down as a whole', () => {
 			expect(c.error).not.toHaveBeenCalled();
 		});
 
+		it('more that each fail alone than are asked again don’t hold the queue either', async () => {
+			fresh();
+			const many = fill.HELD_ASKED + 2;
+			const { shows } = library(many + 1, 0);
+			quietly();
+			const alone = Array.from({ length: many }, (_, i) => 300_000 + 10 * i);
+			before = (_n, ids) =>
+				ids.some((id) => alone.includes(id)) ? new Response('', { status: 500 }) : undefined;
+			const { loop, at } = ticking();
+			for (let i = 0; i < many * fill.HOSTAGE_TICKS; i++) await loop.tick();
+			expect(relationRows()).toBe(0);
+			heard();
+			await loop.tick();
+			// The one behind them all is stored, and the first held wait the day; the
+			// last two were only asked past, and are the next tick's, as due as before.
+			expect(graphOf(shows[many])).not.toBeNull();
+			expect(requests).toBe(1 + fill.HELD_ASKED);
+			for (const id of shows.slice(0, fill.HELD_ASKED))
+				expect(row(id), `series ${id}`).toMatchObject({ graph: null, tried_at: at() });
+			for (const id of shows.slice(fill.HELD_ASKED, many)) expect(row(id)).toBeUndefined();
+			heard();
+			await loop.tick();
+			loop.stop();
+			// Stopped on the first of them, refused as before: one request, nothing stamped.
+			expect(requests).toBe(1);
+			for (const id of shows.slice(fill.HELD_ASKED, many)) expect(row(id)).toBeUndefined();
+		});
+
+		it('a long outage costs the tick back no more than its pass and the few it asks again', async () => {
+			fresh();
+			const holds = fill.HELD_ASKED + 6;
+			const { shows } = library(holds + 10, 0);
+			quietly();
+			before = html(502);
+			const { loop } = ticking();
+			for (let i = 0; i < holds * fill.HOSTAGE_TICKS; i++) {
+				heard();
+				await loop.tick();
+				expect(requests, `tick ${i}`).toBe(1);
+			}
+			before = null;
+			heard();
+			await loop.tick();
+			// A pass of ten, and the first held: every walk here is one request.
+			expect(requests).toBe(10 + fill.HELD_ASKED);
+			const stored = () => shows.filter((id) => row(id)?.graph).length;
+			expect(stored()).toBe(10 + fill.HELD_ASKED);
+			await loop.tick();
+			loop.stop();
+			expect(stored()).toBe(shows.length);
+			// At the worst walks, with five linked seasons a show, that is inside the interval.
+			const worst = rel.worstPassRequests(5) + fill.HELD_ASKED * (14 + 5);
+			expect(worst).toBe(277);
+			expect(worst * cat.ANILIST_SPACING_MS).toBeLessThan(TICK);
+		});
+
 		it('an anime held, then the comics batch behind it held too: both released, the next due asked', async () => {
 			fresh();
 			const { shows, books } = library(1, 12);

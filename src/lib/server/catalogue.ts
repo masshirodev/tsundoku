@@ -1565,7 +1565,8 @@ export type FillResult = RelationsPass & {
  * asked once more, in their order: a 5xx again is the one it stopped on alone
  * (an anime, or a comics batch), counted as failed (`stampFailed`) so it waits
  * the day as any failure does, and the rest are asked on; an answer is stored,
- * so an outage that ends costs the series it held nothing.
+ * so an outage that ends costs the series it held nothing. `past` are more it has seen
+ * stop: left out as well, and not asked again here, so they stay due.
  */
 export async function fillRelations(
 	opts: {
@@ -1573,6 +1574,7 @@ export async function fillRelations(
 		log?: (line: string) => void;
 		stop?: () => boolean;
 		hostages?: readonly number[];
+		past?: readonly number[];
 	} = {}
 ): Promise<FillResult> {
 	const out: FillResult = {
@@ -1598,7 +1600,7 @@ export async function fillRelations(
 		});
 	const hostages = opts.hostages?.length ? opts.hostages : undefined;
 	try {
-		Object.assign(out, await pass({ skip: hostages }));
+		Object.assign(out, await pass({ skip: hostages && [...hostages, ...(opts.past ?? [])] }));
 		// Only an answer says AniList is up: a pass that asked nothing proves nothing.
 		if (hostages && out.refreshed + out.failed > 0) {
 			const released: number[] = [];

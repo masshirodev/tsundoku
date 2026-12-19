@@ -29,10 +29,12 @@ import { fillRelations, releaseAnilistWaits, type FillResult } from './catalogue
  * never queued, and never passes the limit, since the queue's spacing holds
  * whatever a pass takes. While a series is held (`HOSTAGE_TICKS`), every tick
  * is a probe, until one gets through. Down, a probe is one request as any down
- * tick. The tick that gets through asks each held anime or comics batch once
- * more beside its pass, 14 + S requests a held anime at worst (220 at S = 5
- * with one held, 462 s, still inside the interval). That happens once, as the
- * hold ends, and the series refused again then wait the day.
+ * tick. The tick that gets through asks the first `HELD_ASKED` (4) held, an
+ * anime or a comics batch each, once more beside its pass: 14 + S requests a held
+ * anime at worst, so 277 at S = 5 (582 s, still inside the interval), however
+ * many a long outage held. The others were only asked past, which costs no
+ * request, and are due again as they were at the next tick. That happens once,
+ * as the hold ends, and the series refused again then wait the day.
  */
 export const FILL_EVERY_MS = 10 * 60 * 1000;
 /** After startup settles: migrations are done by now, and nothing here races them. */
@@ -60,6 +62,7 @@ type Fill = (opts: {
 	log: (line: string) => void;
 	stop: () => boolean;
 	hostages?: readonly number[];
+	past?: readonly number[];
 }) => Promise<FillResult>;
 
 /**
@@ -79,6 +82,15 @@ type Fill = (opts: {
 export const HOSTAGE_TICKS = 5;
 
 /**
+ * How many of the held the tick that gets through asks again, the first held first. A
+ * long outage holds one more every `HOSTAGE_TICKS` ticks, some 28 a day, and asking them
+ * all would cost that tick N times a walk. What is capped is the asking, not the holding:
+ * were only four held, five that each fail alone would take turns at the front of the
+ * order, and nothing behind them would ever be asked.
+ */
+export const HELD_ASKED = 4;
+
+/**
  * The ticks. A tick that finds a pass running does nothing, so a slow pass
  * (a 429's wait included) is never joined and never queued behind. A pass that
  * can't reach AniList, or a database another process has locked for longer than
@@ -93,7 +105,8 @@ export function fillLoop(cadence: Cadence, fill: Fill = fillRelations) {
 	let said: string | null = null;
 	// The series held: every tick asks past them. And the series the last down
 	// ticks stopped on, and how many ticks in a row, which joins them at HOSTAGE_TICKS.
-	let held: number[] = [];
+	// One element is what one request stopped on: an anime, or a comics batch of ten.
+	let held: number[][] = [];
 	let streak: { key: string; ids: number[]; ticks: number } | null = null;
 	const note = (why: string) => {
 		if (said !== why) console.log(`[relations] ${why}: the next pass carries on`);
@@ -106,7 +119,8 @@ export function fillLoop(cadence: Cadence, fill: Fill = fillRelations) {
 			const r = await fill({
 				log: (line) => console.log(`[relations] ${line}`),
 				stop: () => stopped,
-				hostages: held.length ? held : undefined
+				hostages: held.length ? held.slice(0, HELD_ASKED).flat() : undefined,
+				past: held.length > HELD_ASKED ? held.slice(HELD_ASKED).flat() : undefined
 			});
 			if (r.unreachable) {
 				// A probe's stop counts as any tick's: a second series failing alone
@@ -119,14 +133,15 @@ export function fillLoop(cadence: Cadence, fill: Fill = fillRelations) {
 						? { ...streak, ticks: streak.ticks + 1 }
 						: { key, ids: r.stoppedAt!, ticks: 1 };
 				if (streak && streak.ticks >= HOSTAGE_TICKS) {
-					held = [...new Set([...held, ...streak.ids])];
+					held = [...held, streak.ids];
 					streak = null;
 				}
 				note('AniList is unreachable');
 			} else if (!r.skipped) {
 				// A tick that got through clears what is held: the probe asked them
 				// again and released (stamped) those refused, or found nothing else
-				// due to ask, and the next tick asks them as before.
+				// due to ask, and the next tick asks them as before, with those past
+				// HELD_ASKED, which it did not ask.
 				held = [];
 				streak = null;
 				said = null;
