@@ -1206,10 +1206,13 @@ no H.264.
   ours, so nothing is built for playback: the handoff's own "if only the
   latter, the clip promises nothing". A clip burned into an MP4 is cut in the
   look ([`HIGHLIGHTS.md`](HIGHLIGHTS.md), "The MP4").
-- **The burned line's face is the machine's.** libass reads TTF and OTF
-  through fontconfig, and the app's IBM Plex is woff2 only, so a workstation
-  without IBM Plex Sans installed burns its own sans; the size, colour, box,
-  outline and place are the look's.
+- **The burned line's face is Plex for Latin text only.** The release ships
+  IBM Plex Sans as TTF beside its ffmpeg and the export points fontconfig at
+  it ([`HIGHLIGHTS.md`](HIGHLIGHTS.md), "The MP4"), so a workstation without
+  Plex burns Latin text in Plex; another script (Japanese, Cyrillic) falls
+  back to the machine's own fonts, and an ffmpeg that isn't the bundle's
+  finds only the machine's. The size, colour, box, outline and place are the
+  look's.
 - **Each series' subtitle size is gone.** The handoff makes the look the
   library's, so migration 89 took the size once (SETTINGS' default if set,
   else the last choice, else M), wrote it into the look as 80, 100 or 125 %,
@@ -1219,7 +1222,8 @@ no H.264.
 
 - A clip played on `/highlights` draws the browser's own controls and no
   line of ours, so it does not follow the look.
-- The burned-in line is not drawn in IBM Plex unless the machine has it.
+- The burned-in line is drawn in IBM Plex for Latin text only: the bundle
+  ships Plex's `latin` subset, and other scripts take the machine's fonts.
 - The browser's own picture-in-picture draws the track its own way: the
   look cannot reach it.
 

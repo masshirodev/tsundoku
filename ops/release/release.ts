@@ -30,6 +30,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writePlexFonts } from './fonts.ts';
 import { serverModules, spawnedPackages } from './modules.ts';
 import { forgetSmoked } from './smoked.ts';
 
@@ -295,6 +296,8 @@ for (const platform of platforms) {
 			if (f.endsWith('.a')) rmSync(join(dir, 'ffmpeg/lib', f));
 	}
 	copyFileSync(join(ff, 'LICENSE.txt'), join(dir, 'ffmpeg/LICENSE.txt'));
+	// IBM Plex Sans as TTF, which libass finds through fontconfig, for a clip's burned line.
+	writePlexFonts(join(src, 'node_modules/@fontsource/ibm-plex-sans'), join(dir, 'ffmpeg/fonts'));
 
 	// The engine, the launcher, and what a friend reads.
 	mkdirSync(join(dir, 'engine'));
@@ -582,6 +585,12 @@ function notices(
 		pins.ffmpeg.licence,
 		readFileSync(join(dir, 'ffmpeg/LICENSE.txt'), 'utf8'),
 		`Unmodified, from ${pins.ffmpeg[platform].url}. Source: ${pins.ffmpeg.source}`
+	);
+	add(
+		'IBM Plex Sans (ffmpeg/fonts/)',
+		'SIL Open Font License 1.1',
+		readFileSync(join(dir, 'ffmpeg/fonts/LICENSE-IBM-Plex.txt'), 'utf8'),
+		"@fontsource/ibm-plex-sans's Latin WOFF files, unpacked to TrueType (ops/release/fonts.ts), otherwise unmodified."
 	);
 	// Linked into the tray: the Go modules its binary says it carries
 	// (`go version -m`), so a dependency only one platform links is listed

@@ -1,6 +1,15 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync
+} from 'node:fs';
 import { join } from 'node:path';
+import { writePlexFonts } from '../ops/release/fonts';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -269,6 +278,36 @@ describe('the look a track is burned in', () => {
 	}, 120_000);
 });
 
+describe('the fonts a burn is told of', () => {
+	it('are the release’s beside its ffmpeg, and none for an ffmpeg that is not the bundle’s', () => {
+		expect(exp.bundleFonts('ffmpeg')).toBeNull();
+		const bare = mkdtempSync(join(work, 'bare-'));
+		expect(exp.bundleFonts(join(bare, 'ffmpeg/bin/ffmpeg'))).toBeNull();
+		mkdirSync(join(bare, 'ffmpeg/fonts'), { recursive: true });
+		writeFileSync(join(bare, 'ffmpeg/fonts/LICENSE.txt'), 'no face');
+		expect(exp.bundleFonts(join(bare, 'ffmpeg/bin/ffmpeg'))).toBeNull();
+		writeFileSync(join(bare, 'ffmpeg/fonts/Face.ttf'), '');
+		expect(exp.bundleFonts(join(bare, 'ffmpeg/bin/ffmpeg'))).toBe(join(bare, 'ffmpeg/fonts'));
+	});
+
+	it('come first, then what this machine read before: its own file, its system’s, or Windows’ folder', () => {
+		const dir = mkdtempSync(join(work, 'conf-'));
+		const read = (before: string | undefined, platform: NodeJS.Platform) =>
+			readFileSync(exp.fontConfig('/f & <g>', dir, before, platform), 'utf8');
+		const linux = read(undefined, 'linux');
+		expect(linux).toContain('<dir>/f &amp; &lt;g&gt;</dir>');
+		expect(linux).toContain(`<cachedir>${join(dir, 'cache')}</cachedir>`);
+		expect(linux).toContain('<include ignore_missing="yes">/etc/fonts/fonts.conf</include>');
+		expect(linux.indexOf('<dir>')).toBeLessThan(linux.indexOf('<include'));
+		expect(read('/home/a/"x".conf', 'linux')).toContain(
+			'<include ignore_missing="yes">/home/a/&quot;x&quot;.conf</include>'
+		);
+		const win = read(undefined, 'win32');
+		expect(win).toContain('<dir>WINDOWSFONTDIR</dir>');
+		expect(win).not.toContain('/etc/fonts');
+	});
+});
+
 describe('the MP4', () => {
 	it('with each track and with none: H.264 and AAC, one audio, no subtitle stream, the clip’s length, and the track in the pixels', async () => {
 		const id = await keptClip();
@@ -388,6 +427,41 @@ describe('the MP4', () => {
 		// NONE draws no words and needs no font.
 		const none = await exp.makeMp4(highlight(id), null, never());
 		none.stream.destroy();
+	}, 120_000);
+
+	it('on a machine with no font at all, the release’s Plex beside its ffmpeg draws the line', async () => {
+		const id = await keptClip();
+		// The release's layout: ffmpeg/bin/ffmpeg, and ffmpeg/fonts/ beside it.
+		const bundle = mkdtempSync(join(work, 'bundle-'));
+		mkdirSync(join(bundle, 'ffmpeg/bin'), { recursive: true });
+		const real =
+			BINARIES.ffmpeg ?? execFileSync('sh', ['-c', 'command -v ffmpeg']).toString().trim();
+		symlinkSync(real, join(bundle, 'ffmpeg/bin/ffmpeg'));
+		writePlexFonts(
+			join(process.cwd(), 'node_modules/@fontsource/ibm-plex-sans'),
+			join(bundle, 'ffmpeg/fonts')
+		);
+		// What this machine's fontconfig read before: nothing.
+		const conf = join(work, 'nofont-plex');
+		mkdirSync(conf, { recursive: true });
+		writeFileSync(
+			join(conf, 'fonts.conf'),
+			`<?xml version="1.0"?>\n<fontconfig><cachedir>${join(conf, 'cache')}</cachedir></fontconfig>\n`
+		);
+		process.env.FONTCONFIG_FILE = join(conf, 'fonts.conf');
+		process.env.FFMPEG = join(bundle, 'ffmpeg/bin/ffmpeg');
+		expect(exp.bundleFonts()).toBe(join(bundle, 'ffmpeg/fonts'));
+		const out = mkdtempSync(join(work, 'plex-'));
+		const eng = await exported(id, 0, join(out, 'eng.mp4'));
+		const none = await exported(id, null, join(out, 'none.mp4'));
+		// Plex is the only face there is, so the words in the pixels are Plex's.
+		const quiet = cueRegionDifference(frameAt(eng, 4.5), frameAt(none, 4.5));
+		expect(cueRegionDifference(frameAt(eng, 2), frameAt(none, 2))).toBeGreaterThan(quiet * 4 + 2);
+		// Told of Plex first, and of what it read before after.
+		const told = readFileSync(join(area, '.fontconfig/fonts.conf'), 'utf8');
+		expect(told).toContain(`<dir>${join(bundle, 'ffmpeg/fonts')}</dir>`);
+		expect(told).toContain(`<include ignore_missing="yes">${join(conf, 'fonts.conf')}</include>`);
+		expect(partsLeft()).toEqual([]);
 	}, 120_000);
 
 	it('the asker going away kills ffmpeg and leaves no file', async () => {
