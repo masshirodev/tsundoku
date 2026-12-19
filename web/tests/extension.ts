@@ -187,6 +187,9 @@ export async function fetcherBrowser(
 				'dom.storageManager.prompt.testing': true,
 				'dom.storageManager.prompt.testing.allow': true,
 				'network.dns.localDomains': FAKED_HOSTS.join(','),
+				// No proxy of the environment's, as in Chromium below; a made-up
+				// site's own proxy, next, wins.
+				'network.proxy.type': 0,
 				...site?.firefoxPrefs
 			}
 		});
@@ -199,7 +202,11 @@ export async function fetcherBrowser(
 			args: [
 				`--disable-extensions-except=${FETCHER}`,
 				`--load-extension=${FETCHER}`,
-				`--host-resolver-rules=${FAKED_HOSTS.map((h) => `MAP ${h} 127.0.0.1`).join(',')}`
+				`--host-resolver-rules=${FAKED_HOSTS.map((h) => `MAP ${h} 127.0.0.1`).join(',')}`,
+				// A proxy from the environment would be asked for the faked hosts
+				// instead, past the rule above. playwright.web.config.ts deletes
+				// those variables; a run under another config may not.
+				'--no-proxy-server'
 			]
 		});
 	}
