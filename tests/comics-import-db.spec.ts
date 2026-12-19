@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
+import sharp from 'sharp';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { zip } from './helpers/zip-writer';
 
@@ -15,6 +16,7 @@ const { getDb } = await import('$lib/server/db');
 const { runImport } = await import('$lib/server/import');
 const { readName } = await import('$lib/server/import/comics');
 const { manifest, readPage } = await import('$lib/server/pages');
+const { readCover, refreshSeriesCover } = await import('$lib/server/covers');
 
 /** Loose comics under Library/ (doc/IMPORT-FORMATS.md, "Loose comics"), of made-up pages. */
 const there = spawnSync('bsdtar', ['--version']).status === 0;
@@ -231,6 +233,35 @@ describe('reading one', () => {
 		expect((await manifest(entry('Wake'), false))!.pages).toHaveLength(2);
 		expect((await readPage(entry('Wake'), 1, false))!.type).toBe('image/png');
 	});
+
+	it.skipIf(!there)(
+		'a RAR called a CBZ reads as the RAR it is, its cover too (skipped with no bsdtar)',
+		async () => {
+			const png = await sharp({
+				create: { width: 60, height: 90, channels: 3, background: '#274' }
+			})
+				.png()
+				.toBuffer();
+			put(
+				'Library/The Long Ferry v01.cbz',
+				rar([
+					['10.png', Buffer.from('ten')],
+					['2.png', png]
+				])
+			);
+			await runImport(library);
+			expect(brief()).toEqual(['The Long Ferry | Vol. 1 | 2']);
+			const id = entry('The Long Ferry');
+			expect((await manifest(id, true))!.pages).toHaveLength(2);
+			const first = (await readPage(id, 0, true))!;
+			const out: Buffer[] = [];
+			for await (const c of first.body as AsyncIterable<Buffer>) out.push(c);
+			expect([first.type, Buffer.concat(out)]).toEqual(['image/png', png]);
+			const series = db.prepare(`SELECT id FROM series`).pluck().get() as number;
+			await refreshSeriesCover(series);
+			expect(await readCover(series, true)).not.toBeNull();
+		}
+	);
 
 	it('with no bsdtar it is listed and here, its failure counted, and the reader says why', async () => {
 		put('Library/Wake.cbr', rar(pages('1.png', '2.png')));

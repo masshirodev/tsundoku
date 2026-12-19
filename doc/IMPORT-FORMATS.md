@@ -104,7 +104,7 @@ v01 - Ash (1991) (digital).cbr` and `The Long Ferry v02 - Wake.cbz` are Vol. 1
   `Chapter 12`) is that chapter. With no number at all the file is a series
   of its own.
 - **`ComicInfo.xml`** in a CBZ gives the series and the number before the name
-  does, the kind (its genres) and the summary. A CBR's isn't read.
+  does, the kind (its genres) and the summary. A RAR's isn't read.
 - **The kind** is what `kindOf` says of the genres, which without any is the
   registry's plain comic kind. No kind is a western comic's own, so a series
   with no genres is set to read **left to right**; DIRECTION on its screen
@@ -119,8 +119,11 @@ v01 - Ash (1991) (digital).cbr` and `The Long Ferry v02 - Wake.cbz` are Vol. 1
 RAR has no small reader, and a solid one can't give its tenth page without the
 nine before it. So a CBR is unpacked once, by **`bsdtar`** (libarchive's; Arch's
 `libarchive`, Debian's `libarchive-tools`), to a cache and read from there
-(`src/lib/server/rar.ts`). `BSDTAR` names another one. A file called CBR that is
-a ZIP, which many are, is read as the ZIP it is.
+(`src/lib/server/rar.ts`). `BSDTAR` names another one.
+
+**A comic is read as what it is, not what it is called**, by the scan, the
+reader and the cover alike: a ZIP called `.cbr`, which many are, is read as the
+ZIP it is, and a RAR called `.cbz` is unpacked as a CBR is.
 
 - **The archive is not trusted.** `bsdtar` is started with no shell, on an
   absolute path, only for a file that starts as a RAR does, and **writes no
