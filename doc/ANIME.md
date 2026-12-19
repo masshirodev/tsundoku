@@ -205,7 +205,10 @@ its SETTINGS, search inside it.
   seconds later, and the extension then refuses with something untrue: Movies
   Mod finds its season pages but no episode links on them, and says "Only Zip
   Pack Available" for a show whose episodes the preview had just listed.
-  FOLLOW and REFRESH still ask afresh, as does a preview older than that.
+  FOLLOW and REFRESH still ask afresh, as does a preview older than that: its
+  ▶ and ADD then say the words as the source's claim, with its own text
+  ([`BROWSE.md`](BROWSE.md), "A pack of seasons, and an episode only in a
+  season's zip").
 - **Seasons.** A season comes from the episode's own name where the engine
   flattens a source's seasons into one entry ("Season 2 - Episode 3", or with
   no dash when the episode follows the season straight away, "Season 4 Ep 8",
