@@ -350,16 +350,17 @@ export function workRating(parts: WorkPart[], total: number): WorkRating {
  * goes to a tracker either way; only ratings do. `total` is the Work's member
  * count, as for `workRating`: a partial view is never settable.
  *
- * `count` and `of` are both over the parts given, so the control's
- * `1 OF 2` is one fraction of one set: on a reveal-off read of a Work with a
- * hidden part, `of` is the visible parts, and favouriting the hidden one
- * changes neither number (a count that rose would say so).
+ * `count` and `of` are both over the parts given: one fraction of one set. On a
+ * reveal-off read of a Work with a hidden part the Work screen draws no count at
+ * all (doc/WORKS.md), since a fraction of the visible parts reads as the Work's;
+ * favouriting the hidden one changes neither number (a count that rose would
+ * say so).
  */
 export type WorkFavourite = {
 	/** true when every part is a favourite, false when none, null while mixed. */
 	value: boolean | null;
 	settable: boolean;
-	/** How many of the parts given are a favourite: the control's "N OF M" while mixed. */
+	/** How many of the parts given are a favourite: the control's "N OF M" on a whole read that is mixed. */
 	count: number;
 	/** How many parts that count is out of: the parts given, never the hidden ones. */
 	of: number;
