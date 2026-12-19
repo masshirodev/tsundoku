@@ -399,7 +399,8 @@ describe('pickedOfCards: the by-id answer, as facts', () => {
 				face,
 				parts: [part({ seriesId: 20 }), part({ seriesId: 21, title: 'Zelkova: Crown' })],
 				newCount: 0,
-				hidden: false
+				hidden: false,
+				partial: false
 			}
 		};
 		const got = pickedOfCards([card({ id: 7 }), card({ id: 8 }), tile], new Set([7, 21, 99]));

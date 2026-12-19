@@ -601,7 +601,13 @@ SEES ONLY SOME OF THE PARTS, SO IT CANNOT SET THEM`, never the Work's own: a
   drops its `OF m` on such a read** for the same reason: `PART n, MADE <date>`,
   where a whole read says `PART n OF m`. Its `n` stays the place among the
   visible parts (with the first part hidden, the second is `PART 1`), since a
-  `PART 2` with one part drawn would tell the page a part is hidden.
+  `PART 2` with one part drawn would tell the page a part is hidden. **So does
+  every place a part's place is drawn** (`partWords`): the library tile's foot,
+  the end page's and the player's next part, the series screen's WORK row and
+  its sheet. The reads keep `of`, the count of the visible parts, because the
+  run's last part is `part === of`, and carry `partial` beside it, never the
+  whole count. Finding's `PART 2 · <WORK>` feet count among the visible parts
+  too (`cardQuery`; `workFeetFor`, told `reveal`).
   `N OF M` stays on the button for a whole read whose parts differ, where `M`
   is the Work's every part (`tests/works-flow.e2e.ts`, "FAV on a read that
   sees only some parts").
@@ -659,12 +665,14 @@ read a shelf series by series, `library-db` the most
   `touched`), newest chapter, latest added. The order lives in SQL rather than
   a `sortKey` on the part facts, because the page sorts units before it knows
   which tiles they are; there is no `works.updated_at`.
-- **The reads are three, whatever the page's size**: the units, the cards of
-  the parts drawn, and every part of every Work on the page in one grouped
-  pass (`partsOfWorks`). `workParts` is never called once per tile.
+- **The reads are the same few, whatever the page's size**: the units, the cards of
+  the parts drawn, every part of every Work on the page in one grouped
+  pass (`partsOfWorks`), and those Works' covers and whole counts (`workCovers`,
+  `partialWorks`). `workParts` is never called once per tile.
 - **A Work tile's foot** is `workFoot`: one segment per part (done grey, now
   ink, to come dark) and `PART 2 OF 3`, `UP NEXT · PART 2` when CONTINUE's
   part has not been started. The phone's foot says `2 OF 3` / `NEXT`, in CSS.
+  On a partial read both say `PART 2`.
 - **SELECT on a Work tile selects its parts**: the bulk bar's actions all act
   on series, and a Work is one tile over them.
 
@@ -1078,7 +1086,8 @@ SERIES`, and stays pressable, so a retry is a second press. A SvelteKit
   after a reload would otherwise queue chapters 11-20 as well. Some of the
   ten queued now and the rest already under way says `QUEUED ✓`: something
   was queued by the press.
-- **The last part** says `THE WORK IS READ · n OF m`, the Work's name, what it
+- **The last part** says `THE WORK IS READ · n OF m` (no `n OF m` on a partial
+  read), the Work's name, what it
   held, and WORK → in place of START, never an empty block. An earlier part of
   a run that is read through is the series' own end page, with the foot still
   offering the Work: `THE WORK IS READ · 1 OF 2` would read as its own

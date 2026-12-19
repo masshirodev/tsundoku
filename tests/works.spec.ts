@@ -11,10 +11,12 @@ import {
 	isFinished,
 	nextPart,
 	partPlace,
+	partWords,
 	partState,
 	workEndMode,
 	workFavourite,
 	workFoot,
+	workFootShort,
 	workHeld,
 	workPartMeta,
 	nextPartWords,
@@ -117,6 +119,20 @@ describe('CONTINUE’s part', () => {
 		expect(facePart([])).toBeNull();
 		const one = [part({ seriesId: 1, position: 1 })];
 		expect(workFoot(one)).toEqual({ segments: [], label: null, upNext: false });
+	});
+	it('says the place with no OF on a read that sees only some of the parts', () => {
+		expect(partWords(2, 3)).toBe('PART 2 OF 3');
+		expect(partWords(2, 3, true)).toBe('PART 2');
+		const parts = [
+			read(part({ seriesId: 1, position: 1, lastOpenedAt: 1 })),
+			part({ seriesId: 2, position: 2, read: 2, lastOpenedAt: 2 })
+		];
+		const [whole, some] = [workFoot(parts), workFoot(parts, true)];
+		expect([whole.label, workFootShort(whole, parts)]).toEqual(['PART 2 OF 2', '2 OF 2']);
+		expect([some.label, workFootShort(some, parts, true)]).toEqual(['PART 2', 'PART 2']);
+		const done = parts.map(read);
+		expect(workFoot(done).label).toBe('PART 2 OF 2');
+		expect(workFoot(done, true).label).toBe('PART 2');
 	});
 });
 

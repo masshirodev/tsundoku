@@ -554,6 +554,17 @@ test('a read that sees only some parts says PARTS DIFFER when the parts it sees 
 			await expect(page.locator('.mix')).toHaveText(
 				'THIS PAGE SEES ONLY SOME OF THE PARTS, SO IT CANNOT SET THEM'
 			);
+
+			// Nor is the two it sees a count anywhere a part's place is drawn.
+			const [first] = await partIds(page, `/work/${workId}`);
+			await page.goto('/');
+			const foot = workTile(page, 'Split Run').locator('.ft');
+			await expect(foot).toContainText(/PART \d/);
+			await expect(foot).not.toContainText(/\bOF\b/);
+			await page.goto(`/series/${first}`);
+			const row = page.locator('.work-row');
+			await expect(row).toContainText(/PART 1 · /);
+			await expect(row).not.toContainText(/PART \d OF/);
 		} finally {
 			write(
 				`UPDATE series SET hidden = 0,
@@ -2692,13 +2703,33 @@ test('one Work end to end: a person’s page groups three, part 1 read to its en
 	const last = entryOf(first, 'DESC');
 	const next = entryOf(second, 'ASC');
 	db.close();
-	await page.goto(`/read/${last}?p=last`);
-	await readerReady(page);
-	await page.waitForLoadState('networkidle');
-	// A manga reads R→L: ← is forward, and past the last page is the end page.
-	await page.keyboard.press('ArrowLeft');
-	await expect(page.locator('[data-end-page]')).toBeVisible();
 	const block = page.locator('.end .nextw');
+	const toTheEnd = async () => {
+		await page.goto(`/read/${last}?p=last`);
+		await readerReady(page);
+		await page.waitForLoadState('networkidle');
+		// A manga reads R→L: ← is forward, and past the last page is the end page.
+		await page.keyboard.press('ArrowLeft');
+		await expect(page.locator('[data-end-page]')).toBeVisible();
+	};
+	// With the third part hidden the next one is PART 2 of nothing it can name.
+	const rw = new Database(dbPath);
+	try {
+		const was = rw.prepare(`SELECT hidden, public FROM series WHERE title = ?`).get(third);
+		rw.prepare(`UPDATE series SET hidden = 1, public = 0 WHERE title = ?`).run(third);
+		try {
+			await toTheEnd();
+			await expect(block.locator('.k')).toHaveText(/^\s*NEXT IN AOI RUN · PART 2\s*$/);
+		} finally {
+			rw.prepare(`UPDATE series SET hidden = @hidden, public = @public WHERE title = @title`).run({
+				...(was as { hidden: number; public: number }),
+				title: third
+			});
+		}
+	} finally {
+		rw.close();
+	}
+	await toTheEnd();
 	await expect(block).toContainText('NEXT IN AOI RUN · PART 2 OF 3');
 	await expect(block).toContainText(second);
 

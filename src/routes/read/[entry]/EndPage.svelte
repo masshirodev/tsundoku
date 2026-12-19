@@ -4,7 +4,13 @@
 	import Cover from '$lib/components/content/Cover.svelte';
 	import { coverSrc, readHref } from '$lib/library/links';
 	import { count, unitLabel } from '$lib/library/labels';
-	import { kindVerb, nextPartWords, workPartMeta, type WorkEnd } from '$lib/library/works';
+	import {
+		kindVerb,
+		nextPartWords,
+		partWords,
+		workPartMeta,
+		type WorkEnd
+	} from '$lib/library/works';
 	import type { Kind } from '$lib/library/types';
 	import { offline } from '$lib/offline.svelte';
 	import { fileOpensOffline } from '$lib/library/downloads';
@@ -448,7 +454,9 @@
 			{#if runRead && work}
 				<!-- The run is read (Work-EndStates 4): its name, what it held, and WORK → where START was. -->
 				<div class="kicker">
-					<span class="ink">THE WORK IS READ · {work.part} OF {work.of}</span>
+					<span class="ink"
+						>THE WORK IS READ{work.partial ? '' : ` · ${work.part} OF ${work.of}`}</span
+					>
 					<span>STARTED {started}</span>
 				</div>
 			{/if}
@@ -479,7 +487,11 @@
 					<div class="col">
 						<div class="info">
 							<div class="k">
-								NEXT IN {work.name.toUpperCase()} · PART {work.part + 1} OF {work.of}
+								NEXT IN {work.name.toUpperCase()} · {partWords(
+									work.part + 1,
+									work.of,
+									work.partial
+								)}
 							</div>
 							<div class="big m">{work.next.title}</div>
 							{#if offlineState}

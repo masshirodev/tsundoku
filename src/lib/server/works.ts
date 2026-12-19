@@ -523,6 +523,23 @@ function memberCount(db: Database.Database, workId: number): number {
 	).n;
 }
 
+/**
+ * The Works of which a read saw only some parts: whether, and never how many more. A
+ * screen that draws a place there leaves out its `OF m` (`partWords`).
+ */
+export function partialWorks(parts: readonly { workId: number }[]): Set<number> {
+	const seen = new Map<number, number>();
+	for (const p of parts) seen.set(p.workId, (seen.get(p.workId) ?? 0) + 1);
+	if (seen.size === 0) return new Set();
+	const rows = getDb()
+		.prepare(
+			`SELECT work_id AS id, COUNT(*) AS n FROM work_series
+			WHERE work_id IN (${placeholders(seen.size)}) GROUP BY work_id`
+		)
+		.all(...seen.keys()) as { id: number; n: number }[];
+	return new Set(rows.filter((r) => r.n > (seen.get(r.id) ?? 0)).map((r) => r.id));
+}
+
 // ---- reads --------------------------------------------------------------------
 
 /**
@@ -785,7 +802,9 @@ export type SeriesWorkRow = {
 	 * Work its id names now (`mustBeWork`). */
 	createdAt: number;
 	part: number;
+	/** The parts this viewer may see; not drawn when `partial`, since they aren't all. */
 	of: number;
+	partial: boolean;
 	/** Where this part is: not started, in progress, caught up, read through. */
 	state: PartState;
 	mode: WorkEndMode;
@@ -821,6 +840,7 @@ export function seriesWorkRow(seriesId: number, reveal: boolean): SeriesWorkRow 
 		createdAt: work.createdAt,
 		part: place.part,
 		of: place.of,
+		partial: partialWorks(parts).has(work.id),
 		state: partState(current),
 		mode,
 		prev: i > 0 ? { seriesId: ordered[i - 1].seriesId, title: ordered[i - 1].title } : null,
@@ -843,17 +863,20 @@ export function seriesWorkRow(seriesId: number, reveal: boolean): SeriesWorkRow 
  * The part is a place, counted the way `partPlace` counts it (the members
  * before this one in `position, series_id` order, plus one), never the raw
  * `position`: a take-out leaves the others' positions alone, so after a
- * middle one goes the last part's position is past the count.
+ * middle one goes the last part's position is past the count. With `reveal` off it is
+ * counted among the parts the viewer may see, as the Work's own screen counts it: a
+ * `PART 2` whose first part is hidden would say that there is one.
  */
-export function workFeetFor(seriesIds: number[]): Map<number, WorkFootFacts> {
+export function workFeetFor(seriesIds: number[], reveal = true): Map<number, WorkFootFacts> {
 	if (seriesIds.length === 0) return new Map();
+	const seen = `SELECT COUNT(*) FROM work_series x JOIN series s ON s.id = x.series_id
+		JOIN roots r ON r.id = s.root_id WHERE x.work_id = ws.work_id AND ${libraryWhere(reveal)}`;
 	const rows = getDb()
 		.prepare(
 			`SELECT ws.series_id AS seriesId, ws.work_id AS workId, w.name,
-				(SELECT COUNT(*) FROM work_series x WHERE x.work_id = ws.work_id
-					AND (x.position < ws.position
-						OR (x.position = ws.position AND x.series_id <= ws.series_id))) AS part,
-				(SELECT COUNT(*) FROM work_series x WHERE x.work_id = ws.work_id) AS total
+				(${seen} AND (x.position < ws.position
+					OR (x.position = ws.position AND x.series_id <= ws.series_id))) AS part,
+				(${seen}) AS total
 			FROM work_series ws JOIN works w ON w.id = ws.work_id
 			WHERE ws.series_id IN (${placeholders(seriesIds.length)}) AND ${NOT_HELD}`
 		)
@@ -937,6 +960,7 @@ export function workEndOf(seriesId: number, reveal: boolean): WorkEnd | null {
 		createdAt: work.createdAt,
 		part: place.part,
 		of: place.of,
+		partial: partialWorks(parts).has(work.id),
 		mode,
 		next: next ? nextFacts(next) : null,
 		held: mode === 'read' ? workHeld(parts) : null

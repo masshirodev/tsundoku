@@ -18,7 +18,8 @@
 	 * part instead of rating bars: a Work has no rating of its own.
 	 *
 	 * `tile.parts` is every part the viewer can see, which is what the segments,
-	 * the PART n OF m and the sums are about.
+	 * the PART n OF m and the sums are about; `OF m` is left out when they are
+	 * not all of the Work's (`tile.partial`).
 	 */
 	let {
 		tile,
@@ -48,7 +49,7 @@
 	} = $props();
 
 	const parts = $derived(inOrder(tile.parts));
-	const foot = $derived(workFoot(parts));
+	const foot = $derived(workFoot(parts, tile.partial));
 	const current = $derived(continuePart(parts));
 	// HIDDEN is the Work's mark, not the face's: a Work is hidden or shown
 	// whole, and a part hidden on its own after grouping still means the run
@@ -57,7 +58,7 @@
 	const place = $derived(
 		current ? parts.findIndex((p) => p.seriesId === current.seriesId) + 1 : parts.length
 	);
-	const word = $derived(workFootShort(foot, parts));
+	const word = $derived(workFootShort(foot, parts, tile.partial));
 </script>
 
 <div class="tile work" class:dimmed data-hover="group">
@@ -110,7 +111,7 @@
 					{#if foot.upNext}
 						<span class="ink">UP NEXT</span> · PART {place}
 					{:else}
-						<span class="ink">PART {place}</span> OF {parts.length}
+						<span class="ink">PART {place}</span>{tile.partial ? '' : ` OF ${parts.length}`}
 					{/if}
 				</span>
 				<span class="short">{word}</span>

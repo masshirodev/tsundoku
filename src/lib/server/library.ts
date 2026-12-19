@@ -35,7 +35,7 @@ import {
 } from '../library/grouped.ts';
 import { volumePlace, type SeriesEntry } from '../library/series.ts';
 import type { BookChoice } from '../library/cover.ts';
-import { partsOfWorks, workCovers, workRecords } from './works.ts';
+import { partialWorks, partsOfWorks, workCovers, workRecords } from './works.ts';
 // ONE-OFF is books.ts's: one rule for the shelf, the device and the
 // binder. A Mihon series with one chapter so far is still a series.
 import { ONE_OFF_SQL } from './books.ts';
@@ -132,7 +132,10 @@ type CardRow = {
  * This takes about 16 ms, with the covering index `entries_card` (migration 12).
  * MATERIALIZED keeps SQLite from flattening it back into the slow shape.
  */
-function cardQuery(where: string, order: string, limit = ''): string {
+function cardQuery(reveal: boolean, where: string, order: string, limit = ''): string {
+	// The members a part's place is counted among: the ones this viewer may see.
+	const members = `SELECT COUNT(*) FROM work_series n JOIN series s ON s.id = n.series_id
+			JOIN roots r ON r.id = s.root_id WHERE n.work_id = ws.work_id AND ${visibility(reveal)}`;
 	return `
 	WITH picked AS MATERIALIZED (
 		SELECT s.id FROM series s JOIN roots r ON r.id = s.root_id WHERE ${where}
@@ -237,10 +240,9 @@ function cardQuery(where: string, order: string, limit = ''): string {
 		ws.work_id AS work_id, w.name AS work_name,
 		-- The part's place, as partPlace counts it (src/lib/library/works.ts),
 		-- not its raw position: a take-out leaves the other positions sparse.
-		(SELECT COUNT(*) FROM work_series n WHERE n.work_id = ws.work_id
-			AND (n.position < ws.position
-				OR (n.position = ws.position AND n.series_id <= ws.series_id))) AS work_part,
-		(SELECT COUNT(*) FROM work_series n WHERE n.work_id = ws.work_id) AS work_size,
+		(${members} AND (n.position < ws.position
+			OR (n.position = ws.position AND n.series_id <= ws.series_id))) AS work_part,
+		(${members}) AS work_size,
 		vs.volume_count, vs.vol1, vs.vol2, vs.vol3, vs.vol4,
 		vs.vchoice1, vs.vchoice2, vs.vchoice3, vs.vchoice4, vs.vol_now, vs.ch_now,
 		sm.season_count
@@ -670,7 +672,7 @@ export function listSeries(
 ): GroupedCard[] {
 	const where = listWhere(opts);
 	const rows = getDb()
-		.prepare(cardQuery(where.sql, orderFor(opts), 'LIMIT ? OFFSET ?'))
+		.prepare(cardQuery(opts.reveal, where.sql, orderFor(opts), 'LIMIT ? OFFSET ?'))
 		// SQLite reads a negative LIMIT as none.
 		.all(...where.params, opts.limit ?? -1, opts.offset ?? 0) as CardRow[];
 	return withEditions(rows.map(toCard));
@@ -736,10 +738,10 @@ function byWork(parts: ReturnType<typeof partsOfWorks>): Map<number, typeof part
 }
 
 /** The cards for these series, in one query: a page asks once, never per tile. */
-function cardsOf(ids: number[]): Map<number, GroupedCard> {
+function cardsOf(ids: number[], reveal: boolean): Map<number, GroupedCard> {
 	if (ids.length === 0) return new Map();
 	const rows = getDb()
-		.prepare(cardQuery(`s.id IN (${ids.map(() => '?').join(',')})`, 's.id'))
+		.prepare(cardQuery(reveal, `s.id IN (${ids.map(() => '?').join(',')})`, 's.id'))
 		.all(...ids) as CardRow[];
 	return new Map(withEditions(rows.map(toCard)).map((c) => [c.id, c]));
 }
@@ -755,7 +757,8 @@ function workCard(
 	name: string,
 	face: GroupedCard,
 	parts: ReturnType<typeof partsOfWorks>,
-	cover: string | null
+	cover: string | null,
+	partial: boolean
 ): GroupedCard & { tile: WorkTile } {
 	const ordered = inOrder(parts);
 	const rated = ordered.filter((p) => p.rating > 0);
@@ -787,6 +790,7 @@ function workCard(
 			parts: ordered,
 			newCount: ordered.reduce((n, p) => n + p.newCount, 0),
 			hidden: ordered.some((p) => p.hidden),
+			partial,
 			cover
 		} satisfies WorkTile
 	};
@@ -909,10 +913,11 @@ export function listTiles(
 		.prepare(unitQuery(where.sql, visibility(opts.reveal), order, 'LIMIT ? OFFSET ?'))
 		.all(...where.params, opts.limit ?? -1, opts.offset ?? 0) as UnitRow[];
 	if (rows.length === 0) return [];
-	const cards = cardsOf([...new Set(rows.map((r) => r.seriesId))]);
+	const cards = cardsOf([...new Set(rows.map((r) => r.seriesId))], opts.reveal);
 	const workIds = [...new Set(rows.map((r) => r.workId).filter((id): id is number => id != null))];
 	const parts = byWork(partsOfWorks(workIds, opts.reveal));
 	const covers = workCovers(workIds, opts.reveal);
+	const partial = partialWorks([...parts.values()].flat());
 	return rows.map((row) => {
 		const face = cards.get(row.seriesId)!;
 		if (row.workId == null) return { ...face, work: null };
@@ -922,7 +927,8 @@ export function listTiles(
 			row.workName ?? face.title,
 			face,
 			own,
-			covers.get(row.workId) ?? null
+			covers.get(row.workId) ?? null,
+			partial.has(row.workId)
 		);
 	});
 }
@@ -955,10 +961,11 @@ export function tilesOf(ids: readonly number[], reveal: boolean): GroupedCard[] 
 		.prepare(unitQuery(`${all.sql} AND ${near}`, visibility(reveal), 'u.series'))
 		.all(...all.params, want, ...all.params, want, ...all.params) as UnitRow[];
 	if (rows.length === 0) return [];
-	const cards = cardsOf([...new Set(rows.map((r) => r.seriesId))]);
+	const cards = cardsOf([...new Set(rows.map((r) => r.seriesId))], reveal);
 	const workIds = [...new Set(rows.map((r) => r.workId).filter((id): id is number => id != null))];
 	const parts = byWork(partsOfWorks(workIds, reveal));
 	const covers = workCovers(workIds, reveal);
+	const partial = partialWorks([...parts.values()].flat());
 	return rows.map((row) => {
 		const face = cards.get(row.seriesId)!;
 		if (row.workId == null) return { ...face, work: null };
@@ -967,7 +974,8 @@ export function tilesOf(ids: readonly number[], reveal: boolean): GroupedCard[] 
 			row.workName ?? face.title,
 			face,
 			parts.get(row.workId) ?? [],
-			covers.get(row.workId) ?? null
+			covers.get(row.workId) ?? null,
+			partial.has(row.workId)
 		);
 	});
 }
@@ -1038,7 +1046,7 @@ export function continueReading(
 			AND EXISTS (SELECT 1 FROM entries e WHERE e.series_id = s.id AND e.last_opened_at IS NOT NULL)
 			AND EXISTS (SELECT 1 FROM entries e WHERE e.series_id = s.id AND e.shadowed = 0 AND e.matter = '' AND e.read_at IS NULL)`;
 	const rows = db
-		.prepare(cardQuery(`s.id IN (SELECT s.id ${open})`, `t.last_opened DESC`))
+		.prepare(cardQuery(reveal, `s.id IN (SELECT s.id ${open})`, `t.last_opened DESC`))
 		.all() as CardRow[];
 	// A book in a series of books is named by its place in the user's order
 	// ("Book 3"), since its own label is just "Book" (doc/BOOKS.md).
@@ -1198,7 +1206,10 @@ export function continueReading(
 		// The part CONTINUE opens may be the one it has not started, which the
 		// open-series query above does not carry (it has no last open). One read
 		// for the shown Works' parts, never one per Work.
-		const extra = cardsOf([...new Set(picks.map((p) => p.seriesId).filter((id) => !byId.has(id)))]);
+		const extra = cardsOf(
+			[...new Set(picks.map((p) => p.seriesId).filter((id) => !byId.has(id)))],
+			reveal
+		);
 		for (const pick of picks) {
 			const card = byId.get(pick.seriesId) ?? extra.get(pick.seriesId);
 			if (card) out.set(pick.id, { card, work: { ...pick.work, partTitle: card.title } });
@@ -1354,6 +1365,7 @@ export function search(query: string, reveal: boolean, limit = 30): SearchResult
 	const rows = db
 		.prepare(
 			cardQuery(
+				reveal,
 				`s.id IN (SELECT s.id ${matched})`,
 				`(s.title LIKE @like ESCAPE '\\') DESC, ${altLike} DESC, ${volLike} DESC, s.title COLLATE NOCASE`,
 				'LIMIT @limit'
@@ -1412,19 +1424,22 @@ export function search(query: string, reveal: boolean, limit = 30): SearchResult
 	const workIds = workRows.map((w) => w.id);
 	const parts = byWork(partsOfWorks(workIds, reveal));
 	const covers = workCovers(workIds, reveal);
+	const partial = partialWorks([...parts.values()].flat());
 	// The face is CONTINUE's part, or the last part once the run is read
 	// (`facePart`): a Work whose every part is finished is still one the user
 	// typed the name of, and leaving it out of the hits would hide it entirely.
 	const faceIds = workIds
 		.map((id) => facePart(parts.get(id) ?? [])?.seriesId)
 		.filter((id): id is number => id !== undefined);
-	const faces = cardsOf([...new Set(faceIds)]);
+	const faces = cardsOf([...new Set(faceIds)], reveal);
 	const works: WorkTile[] = [];
 	for (const row of workRows) {
 		const own = parts.get(row.id) ?? [];
 		const face = faces.get(facePart(own)?.seriesId ?? -1);
 		if (!face) continue;
-		works.push(workCard(row.id, row.name, face, own, covers.get(row.id) ?? null).tile);
+		works.push(
+			workCard(row.id, row.name, face, own, covers.get(row.id) ?? null, partial.has(row.id)).tile
+		);
 	}
 
 	return {
@@ -1445,8 +1460,9 @@ export function seriesDetail(id: number, reveal: boolean): SeriesDetail | null {
 	const db = getDb();
 	// Asked by id, a browsing record (doc/READING-ONLINE.md) is found: its player and
 	// reader run on it. Only hiddenness applies.
-	const row = db.prepare(cardQuery(`s.id = ? AND ${reveal ? '1' : VISIBLE}`, 's.id')).get(id) as
-		CardRow | undefined;
+	const row = db
+		.prepare(cardQuery(reveal, `s.id = ? AND ${reveal ? '1' : VISIBLE}`, 's.id'))
+		.get(id) as CardRow | undefined;
 	if (!row) return null;
 	const collections = (
 		db.prepare(`SELECT collection_id FROM collection_series WHERE series_id = ?`).all(id) as {

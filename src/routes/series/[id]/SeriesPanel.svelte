@@ -92,7 +92,7 @@
 	import type { PendingFailed, Refusal } from '$lib/server/dupes';
 	import type { SeriesDownloads } from '$lib/server/downloads';
 	import type { MoveState } from '$lib/server/move';
-	import { partDone, wholeBand } from '$lib/library/works';
+	import { partDone, partWords, wholeBand } from '$lib/library/works';
 	import type { SeriesWorkRow, TakeOutFacts, WorkOffer } from '$lib/server/works';
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
 	import { longpress } from '$lib/actions/longpress';
@@ -439,7 +439,7 @@
 	 */
 	const workLine = $derived.by(() => {
 		if (!work) return { lead: '', ink: '' };
-		const place = `PART ${work.part} OF ${work.of}`;
+		const place = partWords(work.part, work.of, work.partial);
 		if (work.youAreIn) return { lead: `${place} · YOU'RE IN `, ink: work.youAreIn.toUpperCase() };
 		if (work.nextTitle) return { lead: `${place} · NEXT · `, ink: work.nextTitle.toUpperCase() };
 		return { lead: place, ink: '' };
@@ -2289,7 +2289,7 @@
 		<div class="sh-head">
 			<div class="sh-title">
 				<div class="t">{work.name.toUpperCase()} · WORK</div>
-				<div class="s">PART {work.part} OF {work.of}</div>
+				<div class="s">{partWords(work.part, work.of, work.partial)}</div>
 			</div>
 		</div>
 		<div class="prow">
