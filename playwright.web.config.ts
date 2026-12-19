@@ -105,8 +105,13 @@ export default defineConfig({
 				// `build-web/`, like the self-hosted one, so it takes the same
 				// lock: never two builds at once, never one under a running preview
 				// (scripts/build-lock.mjs).
+				//
+				// The dictionary first, as in playwright.config.ts: `build:web`
+				// refuses to build without static/dict, which git ignores and only
+				// an install fills, so a fresh worktree would stop here.
 				command:
 					`node scripts/build-lock.mjs --port ${port} ` +
+					`--prepare "node node_modules/kotoba/scripts/sync-dict.js static/dict" ` +
 					`--build "${cloudEnv} yarn run build:web" ` +
 					`--serve "PORT=${port} yarn run serve:web"`,
 				port,

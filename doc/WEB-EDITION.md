@@ -2307,6 +2307,10 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   worktree it aborted at launch with "Socket path too long". The folder holds
   that socket and is removed with the browser; the profile itself stays in
   `test-results/`.
+- `yarn run build:web` refuses to build, before Vite starts, while `static/dict`
+  lacks any of kuromoji's twelve files, and names the command that copies them: a
+  site built without them looks fine and every Japanese look-up fails. An install
+  fills the folder, and `yarn run test:web` fills it again before its build.
 - `tests/web/cloud-offered.spec.ts`, in the unit suite: GET STARTED in a build
   that offers no cloud service, one, or all. The web suite has one build, and it
   carries every service's id, so the folder alone and a row with no SIGN IN →
