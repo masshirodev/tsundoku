@@ -97,11 +97,32 @@ async function checkUrl(url) {
 	const port = u.port || (u.protocol === 'https:' ? '443' : '80');
 	if (allowed.has(`${u.hostname}:${port}`)) return;
 	const host = u.hostname.replace(/^\[|\]$/g, '');
-	const addrs = net.isIP(host)
-		? [host]
-		: (await dns.lookup(host, { all: true })).map((a) => a.address);
+	const addrs = net.isIP(host) ? [host] : await resolveInTime(host, u.hostname);
 	if (addrs.length === 0 || !addrs.every(guard.isPublicIp))
 		throw new Error(`refused: ${u.hostname} is not on the internet`);
+}
+
+/**
+ * [host]'s addresses, refused once the guard's LOOKUP_MS pass without them, as
+ * the app's own check is: a resolver that stalls never answers, and the 30 s a
+ * request has is its fetch's signal, which a lookup before it never sees. The
+ * lookup can't be cancelled, so its late answer is ignored.
+ */
+async function resolveInTime(host, hostname) {
+	let timer;
+	const late = new Promise((_, no) => {
+		timer = setTimeout(
+			() => no(new Error(`refused: ${hostname} did not resolve in time`)),
+			guard.LOOKUP_MS
+		);
+		timer.unref();
+	});
+	try {
+		const found = await Promise.race([dns.lookup(host, { all: true }), late]);
+		return found.map((a) => a.address);
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 /**

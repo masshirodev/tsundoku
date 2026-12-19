@@ -1,5 +1,6 @@
 import { isRefusedCheck } from '../src/routes/browse/[source]/refused-check';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { fork, type ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
@@ -14,7 +15,8 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { NovelHost, NovelHostError } from '$lib/server/novels/host';
+import { LOOKUP_MS } from '$lib/server/net-guard';
+import { hostExecArgv, hostFile, NovelHost, NovelHostError } from '$lib/server/novels/host';
 import type { PageAnswer, PageRequest } from '$lib/server/novels/solver';
 
 // The LNReader plugin host (doc/NOVELS.md, "The plugin host"): a
@@ -985,6 +987,90 @@ describe('a check bound to the browser that solved it: page mode', () => {
 		} finally {
 			bare.stop();
 		}
+	});
+});
+
+describe('a name whose lookup stalls', () => {
+	/**
+	 * The host under its own flags, its resolver played: `stalled.example` never
+	 * answers and `gone.example` fails at once. The guard's 5 s timer fires in
+	 * 50 ms, so the case waits for the bound and not for five seconds. It says
+	 * whether each such timer was left to hold the process, and whether it was
+	 * cleared.
+	 */
+	const PROBE = `
+		const dns = require('node:dns/promises');
+		dns.lookup = (host) =>
+			host === 'gone.example'
+				? Promise.reject(Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }))
+				: new Promise(() => {});
+		const real = globalThis.setTimeout;
+		const clear = globalThis.clearTimeout;
+		const bounds = new Map();
+		globalThis.setTimeout = (f, ms, ...a) => {
+			const t = real(f, ms === ${LOOKUP_MS} ? 50 : ms, ...a);
+			if (ms === ${LOOKUP_MS}) {
+				const b = { holds: null, cleared: false };
+				bounds.set(t, b);
+				// Once its maker has run on: a cleared timer no longer says.
+				queueMicrotask(() => (b.holds = t.hasRef()));
+			}
+			return t;
+		};
+		globalThis.clearTimeout = (t) => {
+			if (bounds.has(t)) bounds.get(t).cleared = true;
+			return clear(t);
+		};
+		process.on('message', (m) => {
+			if (m.op === 'bounds')
+				process.send({ id: m.id, ok: true, value: [...bounds.values()] });
+		});
+		require(${JSON.stringify(hostFile())});
+	`;
+	let child: ChildProcess | undefined;
+	let next = 1;
+	const ask = (msg: Record<string, unknown>) =>
+		new Promise<{ ok: boolean; value?: unknown; error?: string }>((ok, fail) => {
+			const id = next++;
+			const timer = setTimeout(() => fail(new Error('the host did not answer')), 4_000);
+			const heard = (m: { id: number; ok: boolean }) => {
+				// The host answers the probe's own message too, as one it doesn't know.
+				if (m.id !== id || (msg.op === 'bounds' && !m.ok)) return;
+				clearTimeout(timer);
+				child!.off('message', heard);
+				ok(m);
+			};
+			child!.on('message', heard);
+			child!.send({ id, ...msg });
+		});
+
+	afterAll(() => {
+		child?.kill();
+	});
+
+	it('is refused at the guard’s bound, and a lookup that fails in time is its own error', async () => {
+		const file = join(store, 'stalling.cjs');
+		writeFileSync(file, PROBE);
+		child = fork(file, [], {
+			execArgv: hostExecArgv(store),
+			env: {},
+			stdio: ['ignore', 'ignore', 'ignore', 'ipc']
+		});
+		const stalled = plugin('good', { SITE: 'https://stalled.example/' }, 'stalled');
+		const gone = plugin('good', { SITE: 'https://gone.example/' }, 'gone');
+		// An empty answer's reason (`explained`): LNReader's fetchText says '' of any failure.
+		expect(await ask({ op: 'call', file: stalled, method: 'popularNovels', args: [1] })).toEqual({
+			id: 1,
+			ok: false,
+			error: 'refused: stalled.example did not resolve in time'
+		});
+		const failed = await ask({ op: 'call', file: gone, method: 'popularNovels', args: [1] });
+		expect(failed).toMatchObject({ ok: false, error: expect.stringContaining('ENOTFOUND') });
+		// One timer a lookup, none holding the host up and none left behind.
+		expect((await ask({ op: 'bounds' })).value).toEqual([
+			{ holds: false, cleared: true },
+			{ holds: false, cleared: true }
+		]);
 	});
 });
 
