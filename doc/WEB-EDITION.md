@@ -1193,6 +1193,19 @@ cookies. So the server worker's `fetch` (`web/site-fetch.js`) sends:
   files does) still answers, and one that does not fails as a network error,
   as a computer with no network would.
 
+**A cover the tab could not ask for is asked again.** A series' cover that
+failed is not asked for again for a week ([`COVERS.md`](COVERS.md)), so that a
+scan does not keep asking a site that refuses. Before c1327 the tab's own
+refusal counted too: after an import with no fetcher, every cover whose site
+refuses other pages failed, and installing the fetcher the next day changed
+nothing for a week. Now a cover's fetch that _throws_ in a tab (no fetcher, or
+no network) sets no week, and the next pass asks again; a site's status, a
+picture that is not one, a timeout, an address that is not public and a
+picture too big still do (`refusedByTab`, `src/lib/server/covers.ts`). THIS
+PHONE asks through the app's own client, where a throw is the site's, so it
+counts there as on a server. Rows an earlier build set this way still wait
+out their week: nothing clears them when a fetcher first answers.
+
 The headers go as they were given, so a video's host gets the `Referer` the source
 asked for: a `Request` made in a browser drops that one, `Origin` and `Cookie`
 without a word. (The fetcher sends the browser's own cookies whatever it is

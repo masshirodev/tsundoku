@@ -11,6 +11,14 @@ vi.mock('node:dns/promises', () => ({
 	]
 }));
 
+// Which edition is asking: a cover's fetch that throws means something else
+// in a tab with no fetcher (covers.ts, `refusedByTab`).
+const on = vi.hoisted(() => ({ edition: 'self' as 'self' | 'web' | 'local' }));
+vi.mock('$lib/server/edition', async (real) => ({
+	...(await real<typeof import('$lib/server/edition')>()),
+	edition: () => on.edition
+}));
+
 const work = mkdtempSync(join(tmpdir(), 'tsundoku-covers-'));
 // Before anything imports db.ts: getDb() reads this once and memoises.
 process.env.DATABASE_PATH = ':memory:';
@@ -91,7 +99,10 @@ const online = series({
 });
 const bare = series({ title: 'Nothing', available: false });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+	vi.unstubAllGlobals();
+	on.edition = 'self';
+});
 
 describe('covers', () => {
 	it('come from the files first, and never ask a site without leave', async () => {
@@ -208,6 +219,64 @@ describe('covers', () => {
 		expect(await readCover(hidden, false)).toBeNull();
 		expect((await readCover(hidden, true))?.at).toBe(5000);
 		expect(await readCover(local, false)).not.toBeNull();
+	});
+});
+
+describe('a cover the tab could not ask for', () => {
+	const siteOnly = (title: string) =>
+		series({ title, available: false, coverUrl: `https://site.example/covers/${title}.jpg` });
+	const refused = () =>
+		vi.fn(async () => {
+			throw new TypeError('NetworkError when attempting to fetch resource.');
+		});
+
+	it('in a tab, a fetch that throws costs the site nothing: the next pass asks again', async () => {
+		on.edition = 'web';
+		const id = siteOnly('tab-refused');
+		const fetch = refused();
+		vi.stubGlobal('fetch', fetch);
+		await refreshCovers({ ids: [id], remote: true, now: 50_000 });
+		expect(fetch).toHaveBeenCalledTimes(1);
+		expect(row(id).cover_failed_at).toBeNull();
+		// The fetcher installed (or the network back): asked, and made.
+		const answered = vi.fn(async () => new Response(new Uint8Array(png), { status: 200 }));
+		vi.stubGlobal('fetch', answered);
+		await refreshCovers({ ids: [id], remote: true, now: 60_000 });
+		expect(answered).toHaveBeenCalledTimes(1);
+		expect(row(id).cover_key).toBe('url:https://site.example/covers/tab-refused.jpg');
+	});
+
+	it('in a tab, a site that answers 403 or times out is still left for a week', async () => {
+		on.edition = 'web';
+		const status = siteOnly('tab-403');
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response('no', { status: 403 }))
+		);
+		await refreshCovers({ ids: [status], remote: true, now: 70_000 });
+		expect(row(status).cover_failed_at).toBe(70_000);
+		const slow = siteOnly('tab-timeout');
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => {
+				throw new DOMException('The operation timed out.', 'TimeoutError');
+			})
+		);
+		await refreshCovers({ ids: [slow], remote: true, now: 80_000 });
+		expect(row(slow).cover_failed_at).toBe(80_000);
+	});
+
+	it('on THIS PHONE and on a server, a fetch that throws is the site’s, as before', async () => {
+		for (const edition of ['local', 'self'] as const) {
+			on.edition = edition;
+			const id = siteOnly(`thrown-${edition}`);
+			const fetch = refused();
+			vi.stubGlobal('fetch', fetch);
+			await refreshCovers({ ids: [id], remote: true, now: 90_000 });
+			expect(row(id).cover_failed_at).toBe(90_000);
+			await refreshCovers({ ids: [id], remote: true, now: 100_000 });
+			expect(fetch).toHaveBeenCalledTimes(1);
+		}
 	});
 });
 

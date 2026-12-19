@@ -27,7 +27,8 @@ import { openingEdition } from '../library/editions.ts';
 import { linkCover } from './catalogue.ts';
 import { workCoverOf } from './works.ts';
 import { engineAuth } from './engine/auth.ts';
-import { publicFetch, readCapped } from './net-guard.ts';
+import { NotPublicError, publicFetch, readCapped, TooLargeError } from './net-guard.ts';
+import { edition } from './edition.ts';
 import { dataPaths } from './data-dirs.ts';
 import { kindFacts, type Kind } from '../library/kinds.ts';
 import { serverFor } from './opds/servers.ts';
@@ -56,6 +57,24 @@ import { askServer } from './opds/client.ts';
 
 export const THUMB_WIDTH = 400;
 const RETRY_FAILED_MS = 7 * 24 * 3600_000;
+
+/**
+ * Whether a cover's fetch failed in this tab rather than at its site. A tab
+ * with no fetcher asks with the browser's own fetch, which throws at once for
+ * a site that refuses other pages, and so does one with no network: neither
+ * says anything of the site, so neither may cost it a week (the next pass,
+ * with a fetcher or the network back, asks again). A timeout, an address
+ * that isn't public and a picture too big are the site's. THIS PHONE asks
+ * through the app's own client, and the self-hosted server through Node's, so
+ * a throw there is the site's too (series-covers.ts tells the same apart for
+ * a series' pictures).
+ */
+function refusedByTab(e: unknown): boolean {
+	if (edition() !== 'web') return false;
+	if (e instanceof NotPublicError || e instanceof TooLargeError) return false;
+	const name = (e as Error | null)?.name;
+	return name !== 'TimeoutError' && name !== 'AbortError';
+}
 
 export function coverDir(): string {
 	return dataPaths().covers;
@@ -636,9 +655,15 @@ export async function refreshCover(
 		s.cover_key === key && s.cover_at !== null && existsSync(thumbPath(s.id));
 	/** Another was chosen while this one was read: what is drawn now is that one's. */
 	let late = false;
+	/** The last `make` that failed was refused by this tab, not by its site (`refusedByTab`). */
+	let refusedHere = false;
 	const make = async (source: Source): Promise<boolean> => {
 		if (fresh(source.key)) return true;
-		const bytes = await source.read().catch(() => null);
+		refusedHere = false;
+		const bytes = await source.read().catch((e: unknown) => {
+			refusedHere = refusedByTab(e);
+			return null;
+		});
 		if (!bytes) return false;
 		try {
 			const thumb = await thumbnail(bytes, source.crop, source.cut);
@@ -689,7 +714,8 @@ export async function refreshCover(
 				return 'made';
 			}
 			// Remembered, so a scan doesn't ask a refusing site again for a week.
-			db.prepare(`UPDATE series SET cover_failed_at = ? WHERE id = ?`).run(now, s.id);
+			if (!refusedHere)
+				db.prepare(`UPDATE series SET cover_failed_at = ? WHERE id = ?`).run(now, s.id);
 		}
 	}
 	const linked = linkSource(s);
