@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { hueFor } from '../library/cover.ts';
 import { SAMPLE_PREFIX } from './pages/sample.ts';
 import { foldEditions, groupIntoSeries } from './books.ts';
+import { createWork } from './works.ts';
 import type { Kind, Rating } from '../library/types.ts';
 import { kindFacts } from '../library/kinds.ts';
 
@@ -671,23 +672,13 @@ export function seedSample(db: Database.Database, now = Date.now()): void {
 		Array.from({ length: PAGES.doujin }, (_, i) => ({ a: i + 1, b: i + 1 }))
 	);
 
-	// The Work, in its parts' own order: the two rows `createWork` (works.ts)
-	// writes for a new Work ordered by hand, of series in no Work. Not a call to
-	// it: `site/test/captures.e2e.ts` imports this file, and works.ts would take
-	// library.ts into the site's typecheck, which has neither its `Map.groupBy`
-	// nor the build's `__WEB_EDITION__`. `tests/works-db.spec.ts` holds the seeded
-	// Work to the one `createWork` makes of the same series.
-	db.transaction(() => {
-		const workId = Number(
-			db
-				.prepare(`INSERT INTO works (name, created_at, order_mode) VALUES (?, ?, 'hand')`)
-				.run(WORK_NAME, now).lastInsertRowid
-		);
-		const member = db.prepare(
-			`INSERT INTO work_series (work_id, series_id, position) VALUES (?, ?, ?)`
-		);
-		WORK_ROWS.forEach((r, i) => member.run(workId, idOf(r.title), i + 1));
-	}).immediate();
+	// The Work, in its parts' own order, made as the library's own sheet makes one.
+	createWork({
+		seriesIds: WORK_ROWS.map((r) => idOf(r.title)),
+		name: WORK_NAME,
+		order: 'hand',
+		now
+	});
 
 	// Duplicate books (doc/DUPLICATE-BOOKS.md): Rakugaki and its [Digital]
 	// twin share a cover hash and every page's, and the pair is found already,
