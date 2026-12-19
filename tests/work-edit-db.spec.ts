@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
@@ -460,6 +460,45 @@ describe('with reveal off, a hidden part', () => {
 		await another(w.parts[2]);
 		await servesNone(w, name);
 		saved(w, { cover: name, cut: 0.7 });
+		await servesNone(w, name);
+	});
+	it('picked again from its part, deleted and added again, it is that part’s: shown and hidden with it', async () => {
+		const w = await mixed();
+		const gone = w.parts[2];
+		const name = await take(w, gone);
+		saved(w, { cover: name });
+		const file = join(process.env.COVER_DIR!, `${gone}.webp`);
+		const bytes = readFileSync(file);
+		db.prepare(`DELETE FROM series WHERE id = ?`).run(gone);
+		// Added again: another row, with the very cover it had.
+		const again = await part('Added Again');
+		writeFileSync(join(process.env.COVER_DIR!, `${again}.webp`), bytes);
+		works.addSeries(w.id, again);
+		// Cut again with nothing picked, it is nobody's still.
+		saved(w, { cover: name, cut: 0.4 });
+		await servesNone(w, name);
+
+		expect(await take(w, again)).toBe(name);
+		const undo = saved(w, { cover: name, cut: 0.7 });
+		expect(row(w.id)).toMatchObject({ cover_picture: name, cover_cut: 0.7, cover_part: again });
+		expect(works.workCovers([w.id], false).size).toBe(1);
+		expect(await status(call(coverRoute.GET as never, { id: w.id }, false))).toBe(200);
+		// Cut again, put back by UNDO, or left alone: it is that part's.
+		saved(w, { cover: name, cut: 0.2 });
+		expect(row(w.id).cover_part).toBe(again);
+		setHidden([again], true);
+		const hidden = async () => {
+			expect(works.workCovers([w.id], false).size).toBe(0);
+			expect(await status(call(coverRoute.GET as never, { id: w.id }, false))).toBe(404);
+			expect(await status(call(picture.GET as never, { id: w.id, name }, false))).toBe(404);
+		};
+		await hidden();
+		works.undoWorkSave(w.id, w.createdAt, undo, true);
+		expect(row(w.id).cover_part).toBe(again);
+		await hidden();
+		// And its id, once it is gone too, gives it to no one else.
+		db.prepare(`DELETE FROM series WHERE id = ?`).run(again);
+		await another(again);
 		await servesNone(w, name);
 	});
 	it('nor by the UNDO of a later cover, pressed once the id is another’s', async () => {

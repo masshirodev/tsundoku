@@ -1076,7 +1076,10 @@ export function workCoverOf(
  * What a picture of this Work's is and the part it was taken from, or null for
  * one this viewer may not be shown, save or put back. **Of the one it wears now
  * the row is the truth**: a trigger keeps its part right when that series is
- * deleted, and the file that says what was brought is told nothing.
+ * deleted, and the file that says what was brought is told nothing. A part that
+ * is gone stays so until the same picture is taken from a series that is here: the
+ * file names that one then, by when it was added too, and the cover is that part's
+ * again, hidden and shown with it.
  */
 function originFor(
 	db: Database.Database,
@@ -1086,8 +1089,12 @@ function originFor(
 ): { from: string; part: number | null } | null {
 	if (!hasPicture(name)) return null;
 	const worn = workChoice(db, o.id, reveal);
-	if (worn.picture === name) return { from: worn.from, part: partOf(db, o.id) };
 	const one = brought(o, name, db);
+	if (worn.picture === name) {
+		const part = partOf(db, o.id);
+		const again = part === NOBODYS && one && one.part !== null && one.part !== NOBODYS;
+		return again ? one : { from: worn.from, part };
+	}
 	const shows = (part: number | null) =>
 		db
 			.prepare(`SELECT ${coverShows(reveal, '@part')} WHERE @part IS NULL OR @part IS NOT NULL`)

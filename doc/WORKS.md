@@ -700,7 +700,9 @@ whole, but a part can be hidden alone (`workVisibility`: `mixed`). Then:
   picker's file says: a trigger keeps the row right when a series is deleted. Any other
   picture, one an UNDO puts back or one not saved yet, is told from that file, which
   keeps the part's id **and when it was added**. A series given the id later is not it:
-  the part is then nobody's (-1), even if it was shown when it was deleted;
+  the part is then nobody's (-1), even if it was shown when it was deleted. Nobody's
+  stays so through a new cut, and ends when the same cover is taken in the picker from
+  a part that is there: it is that part's, hidden and shown with it;
 - a band saved with reveal on isn't drawn once it is off.
 
 A picture of the reader's own is served while any part shows, as the name is.
