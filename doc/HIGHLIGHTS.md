@@ -206,9 +206,9 @@ off.
 
 **In a tab and on THIS PHONE** the server is in the browser, so a press with no
 network goes straight to it ([`OFFLINE.md`](OFFLINE.md), "Two questions"): a
-passage is kept at once. A page is not kept in either edition yet, with a network or
-without: its copy needs a part of `sharp` the browser's stand-in hasn't got, and the
-band says `P. 1 NOT KEPT · TSUNDOKU REFUSED IT` ([`PARITY.md`](PARITY.md)). The lines
+passage is kept at once. A page is kept too: its copy is made in the browser by
+the `sharp` stand-in (`web/sharp.js`), except a spread larger than the browser's canvas,
+which the band refuses ([`PARITY.md`](PARITY.md)). The lines
 here that name the workstation say this browser or this device there
 (`src/lib/web/words.ts`), and SAVE CLIP saves the MKV as kept, since no ffmpeg makes
 an MP4.

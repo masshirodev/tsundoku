@@ -154,7 +154,7 @@ in [`LINKS.md`](LINKS.md), "TMDB links"; in short:
 - **Three tables of their own** (migration 80, `server/tmdb-links.ts`):
   `series_tmdb_links` (the link, and what the screen draws without asking
   again: overview, poster, backdrop, a film's runtime and collection, a show's
-  season count), `tmdb_link_searches` and `tmdb_link_candidates`.
+  season count, TMDB's score and votes), `tmdb_link_searches` and `tmdb_link_candidates`.
 - **Sure** (`tmdbSure`): one result whose title or original title equals one
   of the series', and, when the source named a year, of that year one either
   way. Anything less goes to the review on `/links`, whose third service is
@@ -305,9 +305,10 @@ scan finds them.
 - KIND takes DIRECTION's place (a video has no direction) and lives inside
   DETAILS on a phone.
 - On a wide screen the list's column is **the stage**: the TMDB backdrop at
-  16:9, `01 — THE COLLECTION`, and `02 — ABOUT`. With no link the stage is
+  16:9, `01 — THE COLLECTION`, and `02 — ABOUT`, with TMDB's score in its foot
+  ([`RATINGS.md`](RATINGS.md), "What everyone gives it"). With no link the stage is
   empty. On a TV the stage is facts only: its rows hold no focusable cell, and
-  ABOUT is not drawn.
+  ABOUT is not drawn, so the score is on the identity.
 
 **A show** is an anime's screen, with what surrounds it from TMDB drawn in
 the three places above.
@@ -343,10 +344,10 @@ environment's key wins. It is read at every call, so a key added takes effect
 without a restart ([`LINKS.md`](LINKS.md), "Which catalogue, and whether it
 can answer"; [`SECRETS.md`](SECRETS.md)).
 
-| Without           | Works                                                                                                         | Off                                                                                                  |
-| ----------------- | ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| A TMDB key        | browse, add, download, play, the local watch log, the source's title and cover, the source's own next episode | the TMDB link, overview, runtime, year, backdrop, the seasons around a show, and a film's collection |
-| A tracker account | the local log, statistics, ratings                                                                            | sending to and reading from a tracker                                                                |
+| Without           | Works                                                                                                         | Off                                                                                                         |
+| ----------------- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| A TMDB key        | browse, add, download, play, the local watch log, the source's title and cover, the source's own next episode | the TMDB link, overview, runtime, year, score, backdrop, the seasons around a show, and a film's collection |
+| A tracker account | the local log, statistics, ratings                                                                            | sending to and reading from a tracker                                                                       |
 
 With no key the link pass searches nothing and marks nothing, so the first
 pass after a key is added finds the library unsearched: that pass is the

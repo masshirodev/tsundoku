@@ -264,7 +264,10 @@ export type WorkEnd = {
 	name: string;
 	createdAt: number;
 	part: number;
+	/** The parts this viewer may see, so the run's last one is `part === of`. */
 	of: number;
+	/** Those aren't all of the Work's, and `of` is not drawn (`partWords`). */
+	partial: boolean;
 	mode: WorkEndMode;
 	next: WorkNextPart | null;
 	/** "2 SERIES · 227 CHAPTERS · MONSTER 10, PLUTO UNRATED", for mode 'read'. */
@@ -289,7 +292,15 @@ export type WorkFoot = {
 
 export const PART_NONE: WorkFoot = { segments: [], label: null, upNext: false };
 
-export function workFoot(parts: WorkPart[]): WorkFoot {
+/**
+ * A part's place in words. `OF m` is the whole Work's count, so a read that sees only some
+ * of the parts says `PART n` alone, n among the ones it sees: the count of those would read
+ * as the Work's (doc/WORKS.md, "A Work's rating and FAV").
+ */
+export const partWords = (n: number, of: number, partial = false): string =>
+	partial ? `PART ${n}` : `PART ${n} OF ${of}`;
+
+export function workFoot(parts: WorkPart[], partial = false): WorkFoot {
 	const ordered = inOrder(parts);
 	// A Work of one cannot exist; if one is ever handed here, say nothing
 	// rather than "PART 1 OF 1".
@@ -300,11 +311,15 @@ export function workFoot(parts: WorkPart[]): WorkFoot {
 		return isFinished(p) ? 'done' : 'to-come';
 	});
 	if (!current)
-		return { segments, label: `PART ${ordered.length} OF ${ordered.length}`, upNext: false };
+		return {
+			segments,
+			label: partWords(ordered.length, ordered.length, partial),
+			upNext: false
+		};
 	const n = ordered.findIndex((p) => p.seriesId === current.seriesId) + 1;
 	if (partState(current) === 'not-started')
 		return { segments, label: `UP NEXT · PART ${n}`, upNext: true };
-	return { segments, label: `PART ${n} OF ${ordered.length}`, upNext: false };
+	return { segments, label: partWords(n, ordered.length, partial), upNext: false };
 }
 
 /**
@@ -350,16 +365,17 @@ export function workRating(parts: WorkPart[], total: number): WorkRating {
  * goes to a tracker either way; only ratings do. `total` is the Work's member
  * count, as for `workRating`: a partial view is never settable.
  *
- * `count` and `of` are both over the parts given, so the control's
- * `1 OF 2` is one fraction of one set: on a reveal-off read of a Work with a
- * hidden part, `of` is the visible parts, and favouriting the hidden one
- * changes neither number (a count that rose would say so).
+ * `count` and `of` are both over the parts given: one fraction of one set. On a
+ * reveal-off read of a Work with a hidden part the Work screen draws no count at
+ * all (doc/WORKS.md), since a fraction of the visible parts reads as the Work's;
+ * favouriting the hidden one changes neither number (a count that rose would
+ * say so).
  */
 export type WorkFavourite = {
 	/** true when every part is a favourite, false when none, null while mixed. */
 	value: boolean | null;
 	settable: boolean;
-	/** How many of the parts given are a favourite: the control's "N OF M" while mixed. */
+	/** How many of the parts given are a favourite: the control's "N OF M" on a whole read that is mixed. */
 	count: number;
 	/** How many parts that count is out of: the parts given, never the hidden ones. */
 	of: number;
@@ -591,6 +607,8 @@ export type WorkTile = {
 	parts: WorkPart[];
 	newCount: number;
 	hidden: boolean;
+	/** `parts` isn't all of the Work's: the foot's place has no `OF m` (`partWords`). */
+	partial: boolean;
 	/** The version of its own cover, when one is chosen that this viewer may see; the face's is drawn without. */
 	cover?: string | null;
 };
@@ -651,13 +669,13 @@ export type ContinueLine = ContinueItem & {
 };
 
 /** "PART 2", "NEXT", "ALL READ": the tile foot's label, in the phone's shorter words. */
-export function workFootShort(foot: WorkFoot, parts: WorkPart[]): string {
+export function workFootShort(foot: WorkFoot, parts: WorkPart[], partial = false): string {
 	if (foot.label === null) return '';
 	if (foot.upNext) return 'NEXT';
 	const current = continuePart(parts);
 	if (!current) return 'ALL READ';
 	const n = inOrder(parts).findIndex((p) => p.seriesId === current.seriesId) + 1;
-	return `${n} OF ${parts.length}`;
+	return partial ? `PART ${n}` : `${n} OF ${parts.length}`;
 }
 
 /**

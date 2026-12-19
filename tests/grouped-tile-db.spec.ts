@@ -547,18 +547,15 @@ describe('an online novel grouped from volumes, some not downloaded', () => {
 	it('is told as the series screen tells it, downloaded or not', () => {
 		const { page, card, runs } = screenAgrees(online);
 		expect(page.entries).toHaveLength(9);
-		// What the writers leave today: the first volume's two downloaded
-		// chapters name its book, and every chapter not downloaded -- the first
-		// volume's third and all of the second and third volumes' -- names one
-		// and the same file, so the screen's runs (one per file) make them one
-		// run. Three volumes read as two, on the screen and on the tile alike;
-		// the tile follows the screen, whose rule this is.
+		// The first volume's third chapter isn't in its book, and nothing of the
+		// other two is here: none of the seven has a file, or a folder for one.
 		const notDownloaded = page.entries.filter((e) => !e.available);
-		expect(notDownloaded).toHaveLength(7);
-		expect(new Set(notDownloaded.map((e) => e.file)).size).toBe(1);
-		expect(runs.map((r) => r.length)).toEqual([2, 7]);
-		expect(card.volumes!.count).toBe(2);
-		// Only the downloaded volume has a cover to ask; the other is stripes.
+		expect(notDownloaded.map((e) => e.file)).toEqual(Array(7).fill(''));
+		expect(runs.map((r) => r.map((e) => e.volume))).toEqual(
+			[1, 2, 3].map((vol) => Array(3).fill(`Online Volume ${vol}`))
+		);
+		expect(card.volumes!.count).toBe(3);
+		// Only the downloaded volume has a cover to ask; the others are stripes.
 		expect(card.volumes!.spots.map((s) => s.entry)).toEqual([runs[0][0].id, null, null, null]);
 	});
 
@@ -568,8 +565,86 @@ describe('an online novel grouped from volumes, some not downloaded', () => {
 			.get(online) as { id: number };
 		open(last.id);
 		const { place, row } = screenAgrees(online);
-		expect(place).toEqual({ volume: 2, chapter: 7, of: 7 });
-		expect(volumeSub('novel', row!.volume!)).toBe('NOVEL · VOL. 2 · CH. 7 OF 7');
+		expect(place).toEqual({ volume: 3, chapter: 3, of: 3 });
+		expect(volumeSub('novel', row!.volume!)).toBe('NOVEL · VOL. 3 · CH. 3 OF 3');
+	});
+
+	it('a group made when GROUP wrote them the folder’s name reads the same', () => {
+		const was = db().prepare(`SELECT id, file FROM entries WHERE series_id = ?`).all(online) as {
+			id: number;
+			file: string;
+		}[];
+		const set = db().prepare(`UPDATE entries SET file = ? WHERE id = ?`);
+		try {
+			for (const e of was) if (e.file === '') set.run('../../shelf', e.id);
+			const { runs, card } = screenAgrees(online);
+			expect(runs.map((r) => r.length)).toEqual([3, 3, 3]);
+			expect(card.volumes!.count).toBe(3);
+		} finally {
+			for (const e of was) set.run(e.file, e.id);
+		}
+	});
+
+	it('tells two books of one title by their files, whatever format they are in', () => {
+		const ids = seriesPage(online, true)!.entries.map((e) => e.id);
+		const same = db().transaction(() => {
+			const set = db().prepare(
+				`UPDATE entries SET volume = 'Same', available = 1, file = ?, last_opened_at = ? WHERE id = ?`
+			);
+			ids.slice(3).forEach((id, i) => set.run(i < 3 ? 'two.bin' : 'three.bin', 9e12 + i, id));
+			const { runs, place, row } = screenAgrees(online);
+			expect(runs.map((r) => r.length)).toEqual([3, 3, 3]);
+			expect(place).toEqual({ volume: 3, chapter: 3, of: 3 });
+			expect(row!.volume).toEqual(place);
+			throw new Error('undo');
+		});
+		expect(same).toThrow(/^undo$/);
+	});
+
+	it('taken apart, gives each volume back its own chapters, and its book to the one that has it', () => {
+		const back = db().transaction(() => {
+			const of = (id: number) =>
+				db()
+					.prepare(
+						`SELECT s.title, s.path, s.origin_key AS key, json_group_array(e.file) AS files,
+							json_group_array(e.source_url) AS urls, MAX(e.volume) AS volume
+						FROM series s JOIN (SELECT * FROM entries ORDER BY position) e ON e.series_id = s.id
+						WHERE s.id = ?`
+					)
+					.get(id) as Record<string, string>;
+			const before = of(online);
+			const urls = (vol: number) => chapters(vol, 3).map((c) => c.path);
+			// One volume, by its first entry, as UNDO of ADD TO EXISTING names it: it alone.
+			const second = seriesPage(online, true)!.entries[3].id;
+			const [two] = books.takeOutVolumes(online, [second]);
+			expect(seriesPage(online, true)!.entries.map((e) => e.volume)).toEqual([
+				...Array(3).fill('Online Volume 1'),
+				...Array(3).fill('Online Volume 3')
+			]);
+			// The rest as a group made when GROUP wrote them the folder's name.
+			db()
+				.prepare(`UPDATE entries SET file = '../../shelf' WHERE series_id = ? AND file = ''`)
+				.run(online);
+			const [one, three] = books.takeOutVolumes(online);
+			const made = [one, two, three].map(of);
+			expect(made.map((m) => m.title)).toEqual([1, 2, 3].map((v) => `Online Volume ${v}`));
+			expect(made.map((m) => JSON.parse(m.urls))).toEqual([1, 2, 3].map(urls));
+			expect(made.map((m) => JSON.parse(m.files))).toEqual([
+				['Online Volume 1.epub', 'Online Volume 1.epub', ''],
+				['', '', ''],
+				['', '', '']
+			]);
+			expect(made.map((m) => m.path)).toEqual([before.path, '', '']);
+			expect(made.map((m) => m.volume)).toEqual(['', '', '']);
+			expect(new Set(made.map((m) => m.key)).size).toBe(3);
+			expect(made.every((m) => m.key?.startsWith('lnreader:'))).toBe(true);
+			// And grouped again, the three it was.
+			const again = books.groupIntoSeries({ seriesIds: [one, two, three], name: 'Again' });
+			expect(again.volumes).toHaveLength(3);
+			expect(screenAgrees(again.seriesId).runs.map((r) => r.length)).toEqual([3, 3, 3]);
+			throw new Error('undo');
+		});
+		expect(back).toThrow(/^undo$/);
 	});
 });
 
@@ -663,11 +738,11 @@ describe('a show merged from seasons', () => {
 			seriesIds: [show('Salt Road'), show('Salt Road Second'), show('Salt Road Third')],
 			now
 		}).seriesId;
-		expect(counted(two)!.seasons).toEqual({ count: 2 });
-		expect(counted(three)!.seasons).toEqual({ count: 3 });
+		expect(counted(two)!.seasons).toMatchObject({ count: 2 });
+		expect(counted(three)!.seasons).toMatchObject({ count: 3 });
 		// On the grid as by id: SELECT reads the same card.
 		const grid = lib.listTiles({ reveal: false }).find((c) => c.id === three) as GroupedCard;
-		expect(grid.seasons).toEqual({ count: 3 });
+		expect(grid.seasons).toMatchObject({ count: 3 });
 		expect(grid.volumes, 'a show is no group of volumes').toBeUndefined();
 		// The focus line keeps the show's own sheetMeta, as before the merge.
 		expect(sheetMeta(grid)).not.toMatch(/SEASONS/);
@@ -684,9 +759,9 @@ describe('a show merged from seasons', () => {
 	it('loses the group when a season taken out leaves one', () => {
 		const ids = [show('Paper Comet'), show('Paper Comet Second'), show('Paper Comet Third')];
 		const merged = books.mergeSeasons({ seriesIds: ids, now }).seriesId;
-		expect(counted(merged)!.seasons).toEqual({ count: 3 });
+		expect(counted(merged)!.seasons).toMatchObject({ count: 3 });
 		books.takeOutSeason(merged, 3, now);
-		expect(counted(merged)!.seasons, 'three less one is still a show').toEqual({ count: 2 });
+		expect(counted(merged)!.seasons, 'three less one is still a show').toMatchObject({ count: 2 });
 		// Two seasons: taking either out puts both back as series of their own.
 		books.takeOutSeason(merged, 2, now);
 		for (const id of ids) {
@@ -699,7 +774,7 @@ describe('a show merged from seasons', () => {
 	it('UNGROUP leaves no group on any of its series', () => {
 		const ids = [show('Moss Engine'), show('Moss Engine Second')];
 		const merged = books.mergeSeasons({ seriesIds: ids, now }).seriesId;
-		expect(counted(merged)!.seasons).toEqual({ count: 2 });
+		expect(counted(merged)!.seasons).toMatchObject({ count: 2 });
 		books.ungroupSeasons(merged, now);
 		for (const id of ids) expect('seasons' in cardOf(id)!).toBe(false);
 	});
@@ -721,7 +796,7 @@ describe('a show merged from seasons', () => {
 		try {
 			expect(lib.listTiles({ reveal: false }).some((c) => c.id === merged)).toBe(false);
 			expect(lib.tilesOf([merged], false)).toEqual([]);
-			expect(counted(merged, true)!.seasons).toEqual({ count: 2 });
+			expect(counted(merged, true)!.seasons).toMatchObject({ count: 2 });
 		} finally {
 			lib.setHidden([merged], false);
 		}

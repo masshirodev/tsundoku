@@ -106,6 +106,12 @@
 	let description = $state(untrack(() => base.description));
 	let status = $state(untrack(() => base.status));
 	let keep = $state.raw<Partial<Record<Told, string>>>({});
+	/**
+	 * USE THE SOURCE'S was pressed on the title and it wasn't typed over since. Only a show's
+	 * tells it from the same words typed (`editOf`).
+	 */
+	let asked = $state(false);
+	const show = untrack(() => view.work === null && view.show);
 
 	// ---- the cover ---------------------------------------------------------------------
 
@@ -277,6 +283,7 @@
 		description,
 		status,
 		keep,
+		asked,
 		cover: Object.values(picks).map(({ of, pick }) => ({
 			of,
 			was: coverSign(coverNow(of).choice),
@@ -284,7 +291,7 @@
 		})),
 		kind: kindPicked ?? undefined
 	});
-	const edit = $derived(editOf(opened, typed));
+	const edit = $derived(editOf(opened, typed, { show }));
 	const changed = $derived(factsIn(edit));
 	const problems = $derived(refusalsOf(base, edit));
 	const problem = (f: Fact) => [...problems, ...refused].find((r) => r.fact === f);
@@ -333,8 +340,10 @@
 	function useSource(f: Told) {
 		const words = sourceWord(base, f);
 		if (words === null) return;
-		if (f === 'title') title = words;
-		else if (f === 'description') description = words;
+		if (f === 'title') {
+			title = words;
+			asked = true;
+		} else if (f === 'description') description = words;
 		else status = words;
 		const { [f]: _kept, ...rest } = keep;
 		void _kept;
@@ -568,8 +577,10 @@
 			};
 		} else {
 			if (theirs) {
-				if (f === 'title') title = now.title;
-				else if (f === 'description') description = now.description;
+				if (f === 'title') {
+					title = now.title;
+					asked = false;
+				} else if (f === 'description') description = now.description;
 				else status = now.status;
 			}
 			base = {
@@ -788,6 +799,7 @@
 				name="keep-{f}"
 				value={words}
 			/>{/each}
+		{#if asked}<input type="hidden" name="asked" value="1" />{/if}
 		{#if edit.status}<input type="hidden" name="status" value={status} />{/if}
 		{#if edit.cover}<input type="hidden" name="cover" value={JSON.stringify(edit.cover)} />{/if}
 		{#if edit.kind}<input type="hidden" name="kind" value={JSON.stringify(edit.kind)} />{/if}
@@ -875,6 +887,7 @@
 								class="field"
 								class:bad={!!problem('title')}
 								bind:value={title}
+								oninput={() => (asked = false)}
 								placeholder={isWork ? m.work_field_name() : m.edit_field_title()}
 								autocomplete="off"
 								aria-invalid={!!problem('title')}
@@ -891,6 +904,9 @@
 						<div class="row low">
 							<div class="val"><span class="meta">{m.edit_not_said({ source })}</span></div>
 						</div>
+					{:else if source && titleSaid.words !== null && show && base.set.title !== null && !asked && same('title', title, titleSaid.words)}
+						<!-- A show's name is the reader's though its source says the same: only asking gives it back. -->
+						{@render offer('title', m.edit_same_title({ source }), '', false, true)}
 					{:else if source && titleSaid.words !== null && same('title', title, titleSaid.words)}
 						<div class="row low">
 							<div class="val"><span class="meta">{m.edit_same_title({ source })}</span></div>

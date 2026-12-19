@@ -70,8 +70,9 @@ made, and the version in its URL (`/api/series/<id>/cover?v=<cover_at>`,
 while reveal is off.
 
 A fetch that fails (a 403, a timeout, a site that's gone) is remembered in
-`cover_failed_at` and not tried again for a week. The first page stands in
-meanwhile, if there is one.
+`cover_failed_at` and not tried again for a week. In a tab, a fetch the browser
+itself refused (no fetcher, no network) is not remembered: the next pass asks
+again. The first page stands in meanwhile, if there is one.
 
 ## When covers are made
 
@@ -80,6 +81,10 @@ meanwhile, if there is one.
 - **`yarn run covers`** by hand, or `yarn run covers --local` to use files only
   and send nothing to any site. `yarn run import` leaves covers to this, and
   says so.
+- **A merged show's seasons** keep copies of the thumbnails they had when they
+  joined (`seasons/` in the covers folder; [`LIBRARY.md`](LIBRARY.md), "Grouped
+  series"). A pass over the whole library makes the ones a show lacks, and every
+  pass sweeps those no season names.
 - **Never in the specs.** `runImport` only makes covers when asked
   (`{ covers: true }`), so tests don't write to the library disk or reach the
   internet.

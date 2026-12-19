@@ -1002,7 +1002,7 @@ describe('a tracker the file names', () => {
 	});
 
 	it('does not borrow a public id paired with another origin than the tab’s', async () => {
-		tr.setTrackerApps({ anilist: 'https://local.tsundoku.invalid=plant-al-local', mal: '' });
+		tr.setTrackerApps({ anilist: 'https://local.tsundoku.invalid=plant-al-local' });
 		vi.stubGlobal('location', { origin: WEB });
 		expect(await told()).toEqual({
 			later: [],

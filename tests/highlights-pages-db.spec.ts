@@ -690,4 +690,45 @@ describe('hidden, and the pointer’s life after', () => {
 		expect(lost.lose).toBe(1);
 		expect(lost.named.map((n) => n.place)).toEqual(['CH. 1 · P. 3']);
 	});
+
+	it('keeps the series’ key on a season with a source of its own, so it follows the show and comes back with it', async () => {
+		const s = await downloaded('Two seasons');
+		const [own, second] = ['mihon:100:/Two seasons', 'mihon:200:/season two'];
+		const addSeason = (series: number) => {
+			db.prepare(
+				`INSERT INTO series_season_facts (series_id, season, origin_key) VALUES (?, 2, ?)`
+			).run(series, second);
+			return Number(
+				db
+					.prepare(
+						`INSERT INTO entries (series_id, position, label, added_at, available, file, page_count,
+							season, episode_number)
+						VALUES (?, 2, 'Ch. 1', ?, 1, 'ch1', 3, 2, 1)`
+					)
+					.run(series, NOW).lastInsertRowid
+			);
+		};
+		const entry = addSeason(s.series);
+		const { highlight } = await keepPage({ entryId: entry, page: 0 }, false);
+		const kept = () =>
+			db
+				.prepare(
+					`SELECT series_id, entry_id, origin_key, number, season, state FROM highlights WHERE id = ?`
+				)
+				.get(highlight.id);
+		const there = { series_id: s.series, entry_id: entry, number: 1, season: 2, state: 'ok' };
+		expect(kept()).toEqual({ ...there, origin_key: own });
+
+		// A MOVE of the show takes it along, the season's own source or not.
+		db.prepare(`UPDATE series SET origin_key = 'mihon:300:/moved' WHERE id = ?`).run(s.series);
+		expect(kept()).toEqual({ ...there, origin_key: 'mihon:300:/moved' });
+
+		// The show deleted and added again finds it, in the season it was in.
+		await deleteSeries([s.series], false, { now: NOW, highlights: false });
+		expect(kept()).toMatchObject({ series_id: null, entry_id: null, state: 'orphan_series' });
+		const again = await downloaded('Two seasons again');
+		db.prepare(`UPDATE series SET origin_key = 'mihon:300:/moved' WHERE id = ?`).run(again.series);
+		const back = addSeason(again.series);
+		expect(kept()).toMatchObject({ series_id: again.series, entry_id: back, state: 'ok' });
+	});
 });

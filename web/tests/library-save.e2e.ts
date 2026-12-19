@@ -255,6 +255,8 @@ test.describe('on THIS PHONE', () => {
 			/** Set to hold the sheet open until it is called. */
 			answer: null as ((said: string) => void) | null,
 			hold: false,
+			/** A provider that gives the file no name. */
+			nameless: false,
 			async call(op: string, args: string[]): Promise<string> {
 				if (!op.startsWith('save-')) return 'ERR nothing in this test';
 				app.ops.push(op);
@@ -277,7 +279,7 @@ test.describe('on THIS PHONE', () => {
 					case 'save-sheet': {
 						app.sheets.push(args[1]);
 						if (app.hold) return new Promise((r) => (app.answer = r));
-						return app.sheet.startsWith('SAVED') ? app.sheet + args[1] : app.sheet;
+						return app.sheet.startsWith('SAVED') && !app.nameless ? app.sheet + args[1] : app.sheet;
 					}
 					default:
 						return 'OK';
@@ -360,6 +362,16 @@ test.describe('on THIS PHONE', () => {
 		await go(page).click();
 		await expect(heading(page, 'Saved.')).toBeVisible(SOON);
 		await expect(page.locator('.file')).not.toContainText('DOWNLOADS');
+
+		// Nor does a place that gives no name leave the file without one.
+		app.nameless = true;
+		await open(page, '/settings/save');
+		await go(page).click();
+		await expect(heading(page, 'Saved.')).toBeVisible(SOON);
+		const asked = app.sheets.at(-1)!;
+		await expect(page.locator('.file')).toContainText(asked);
+		await open(page, '/settings');
+		await expect(row(page)).toContainText(asked);
 	});
 
 	test('closed, no room, nobody to ask, and a file left behind: nothing is called saved', async ({

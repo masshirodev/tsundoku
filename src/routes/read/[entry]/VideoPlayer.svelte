@@ -111,7 +111,7 @@
 	import { canPip, copyStyles, documentPip, moveBack, moveInto, srclang } from './pip';
 	import Cover from '$lib/components/content/Cover.svelte';
 	import { count as grouped, kindLabel, unitLabel } from '$lib/library/labels';
-	import { kindVerb, type WorkEnd, type WorkNextPart } from '$lib/library/works';
+	import { kindVerb, partWords, type WorkEnd, type WorkNextPart } from '$lib/library/works';
 	import {
 		type HostFailure,
 		langName,
@@ -2879,7 +2879,7 @@
 		<section class="upn" aria-label="Next in the Work">
 			<div class="k">
 				<span>NEXT IN THE WORK · {kindVerb(workNext.kind)}</span>
-				<span>PART {work.part + 1} OF {work.of}</span>
+				<span>{partWords(work.part + 1, work.of, work.partial)}</span>
 			</div>
 			<div class="bd">
 				<span class="cv"

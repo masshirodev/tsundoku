@@ -201,6 +201,49 @@ describe('writes touch only what was asked', () => {
 		expect(lib.setInCollection([target.id], id, false)).toBe(1);
 		expect(() => lib.createCollection('   ')).toThrow();
 	});
+
+	it('names no shelf only hidden series are on while reveal is off, and counts the visible ones of the others', () => {
+		const [a, b] = lib.listSeries({ reveal: false });
+		const shelf = (name: string, ids: number[]) => {
+			const id = lib.createCollection(name);
+			lib.setInCollection(ids, id, true);
+			return id;
+		};
+		const ids = [
+			shelf('Kept Apart', [a.id]),
+			shelf('Half And Half', [a.id, b.id]),
+			shelf('Not Filled Yet', [])
+		];
+		lib.setHidden([a.id], true);
+		const listed = (reveal: boolean) =>
+			lib
+				.listShelves({ reveal, withNew: false })
+				.filter((s) => ids.some((id) => s.key === `c:${id}`))
+				.map((s) => [s.name, s.count]);
+		const found = (reveal: boolean) => lib.search('kept apart', reveal).shelves.map((s) => s.name);
+		try {
+			expect(listed(false)).toEqual([
+				['Half And Half', 1],
+				['Not Filled Yet', 0]
+			]);
+			expect(found(false)).toEqual([]);
+			expect(listed(true)).toEqual([
+				['Kept Apart', 1],
+				['Half And Half', 2],
+				['Not Filled Yet', 0]
+			]);
+			expect(found(true)).toEqual(['Kept Apart']);
+			// Made again by its name, with no word that it is there, and named once it holds a
+			// series the viewer sees.
+			expect(lib.createCollection('Kept Apart')).toBe(ids[0]);
+			expect(listed(false)).toHaveLength(2);
+			lib.setInCollection([b.id], ids[0], true);
+			expect(listed(false)[0]).toEqual(['Kept Apart', 1]);
+		} finally {
+			lib.setHidden([a.id], false);
+			for (const id of ids) getDb().prepare(`DELETE FROM collections WHERE id = ?`).run(id);
+		}
+	});
 });
 
 describe('the FILTER panel (doc/FILTERS.md)', () => {
@@ -767,6 +810,24 @@ describe('ONE-OFF counts one book the same way everywhere', () => {
 		await beside(grouped.id, { matter: 'back', shadowed: 0 }, () => {
 			expect(total()).toBe(books);
 		});
+		// A series' own count read is its card's, and a book's is whether it was finished.
+		const lone = page().items.find((i) => i.entryId === null)!;
+		const read = getDb().prepare(`UPDATE entries SET read_at = ? WHERE series_id = ?`);
+		const was = getDb()
+			.prepare(`SELECT id, read_at AS at FROM entries WHERE series_id = ?`)
+			.all(lone.seriesId) as { id: number; at: number | null }[];
+		read.run(1, lone.seriesId);
+		try {
+			const cards = new Map(lib.listSeries({ reveal: true }).map((c) => [c.id, c]));
+			for (const i of page().items)
+				expect(i.readCount, i.title).toBe(
+					i.entryId === null ? cards.get(i.seriesId)!.readCount : Number(i.read)
+				);
+			expect(tileOf(lone.seriesId).readCount).toBeGreaterThan(0);
+		} finally {
+			for (const e of was)
+				getDb().prepare(`UPDATE entries SET read_at = ? WHERE id = ?`).run(e.at, e.id);
+		}
 		// The lone book on the same page: one book, whatever sits beside it, and
 		// a singleton only when nothing does (what `groupIntoSeries` binds).
 		const alone = page().items.find((i) => i.entryId === null && i.kind === 'doujin')!;

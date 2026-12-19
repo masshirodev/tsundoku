@@ -79,6 +79,8 @@ export const NEVER = {
 	trackerRefresh: 'qzvnever-refresh-token',
 	trackerUser: 'qzvnever-user-id',
 	tmdbKey: 'qzvnever-tmdb-key',
+	ranobeToken: 'qzvnever-ranobe-token',
+	kumikoToken: 'qzvnever-kumiko-token',
 	revealKey: 'qzvnever-reveal-key',
 	pairedHash: 'qzvnever-paired-token-hash',
 	credential: 'qzvnever-credential-id',
@@ -511,6 +513,7 @@ export function sampleLibrary(db: Database.Database, { hidden, area, covers }: O
 				season,
 				origin_key: `aniyomi:660103:/lamps-${season}`,
 				folder: `${NEVER.seriesPath} season ${season}`,
+				cover_file: `${NEVER.seriesPath} season ${season}.webp`,
 				source_title: `Lamps ${season}`
 			});
 			insert('series_season_links', {
@@ -672,7 +675,10 @@ export function sampleLibrary(db: Database.Database, { hidden, area, covers }: O
 			seasons: 1,
 			collection_id: 72,
 			collection_name: 'Weathers',
-			linked_at: T0
+			linked_at: T0,
+			public_score: 7.8,
+			public_votes: 12_345,
+			public_at: T0
 		});
 		insert('tmdb_link_searches', {
 			series_id: film,
@@ -865,6 +871,8 @@ export function sampleLibrary(db: Database.Database, { hidden, area, covers }: O
 			})
 		);
 		set('tmdb_key', NEVER.tmdbKey);
+		set('ranobe_token', NEVER.ranobeToken);
+		set('kumiko_token', NEVER.kumikoToken);
 		set('reveal_key', NEVER.revealKey);
 		set('source.pinned:660101', '1');
 		set('source.off-history:ln:made-up-plugin', '1');

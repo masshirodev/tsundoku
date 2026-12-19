@@ -405,6 +405,23 @@ describe('a Work’s rating and FAV', () => {
 		expect(workRating(all.parts, all.total)).toEqual({ shown: 6, settable: false, value: null });
 	});
 
+	it('names to a partial read only the shelves a part it sees is on', () => {
+		const [a, b] = AGREE.map(idOf) as number[];
+		const { work } = works.createWork({ seriesIds: [a, b], name: 'Shelved', now: NOW });
+		const ids = ['Seen Shelf', 'Both Shelf', 'Kept Apart'].map((n) => lib.createCollection(n));
+		lib.setInCollection([a], ids[0], true);
+		lib.setInCollection([a, b], ids[1], true);
+		lib.setInCollection([b], ids[2], true);
+		lib.setHidden([b], true);
+		const names = (reveal: boolean) =>
+			works
+				.workPage(work.id, { reveal })!
+				.shelves.filter((s) => ids.includes(s.id))
+				.map((s) => s.name);
+		expect(names(false)).toEqual(['Seen Shelf', 'Both Shelf']);
+		expect(names(true)).toEqual(['Seen Shelf', 'Both Shelf', 'Kept Apart']);
+	});
+
 	it('shows a partial read the visible parts’ own numbers, which a hidden part never moves', () => {
 		const [a, b] = AGREE.map(idOf) as number[];
 		const { work } = works.createWork({ seriesIds: [a, b], name: 'Seen', now: NOW });
@@ -1002,6 +1019,75 @@ describe('a part’s place after a take-out', () => {
 		expect(
 			lib.search('Tensei Shitara', true).titles.find((t) => t.id === last)!.work
 		).toMatchObject({ part: 3, of: 3 });
+	});
+
+	it('counts a part’s place among the parts a read may see, and says when they aren’t all', () => {
+		const ids = [
+			idOf('Isekai Ojisan')!,
+			idOf('Isekai Yakkyoku')!,
+			idOf('Tensei Shitara Ken Deshita')!
+		];
+		const { work } = works.createWork({ seriesIds: ids, name: 'Part Seen', now: NOW });
+		const last = ids[2];
+		const told = (reveal: boolean) => {
+			const hit = lib.search('Tensei Shitara', reveal).titles.find((t) => t.id === last)!;
+			const tile = lib
+				.listTiles({ shelf: 'all', reveal, limit: 500 })
+				.find((c) => c.tile?.id === work.id)!.tile!;
+			const named = lib.search('Part Seen', reveal).works.find((w) => w.id === work.id)!;
+			const asked = lib.tilesOf([last], reveal).find((c) => c.tile?.id === work.id)!.tile!;
+			const pick = ({ part, of }: { part: number; of: number }) => [part, of];
+			return {
+				hit: pick(hit.work!),
+				// The long press's sheet reads it off the same answer (`SeriesSheet`).
+				detail: pick((lib.seriesDetail(last, reveal) as unknown as typeof hit).work!),
+				foot: pick(works.workFeetFor([last], reveal).get(last)!),
+				row: pick(works.seriesWorkRow(last, reveal)!),
+				end: pick(works.workEndOf(last, reveal)!),
+				tiles: [tile, named, asked].map((t) => [t.parts.length, t.partial]),
+				partial: [
+					works.seriesWorkRow(last, reveal)!.partial,
+					works.workEndOf(last, reveal)!.partial
+				],
+				label: workFoot(tile.parts, tile.partial).label
+			};
+		};
+		const whole = (reveal: boolean) => ({
+			hit: [3, 3],
+			detail: [3, 3],
+			foot: [3, 3],
+			row: [3, 3],
+			end: [3, 3],
+			tiles: [3, 3, 3].map((n) => [n, false]),
+			partial: [false, false],
+			label: told(reveal).label
+		});
+		expect(told(false)).toEqual(whole(false));
+		expect(told(false).label).toMatch(/PART \d/);
+
+		lib.setHidden([ids[0]], true);
+		const seen = told(false);
+		expect(seen).toEqual({
+			hit: [2, 2],
+			detail: [2, 2],
+			foot: [2, 2],
+			row: [2, 2],
+			end: [2, 2],
+			tiles: [2, 2, 2].map((n) => [n, true]),
+			partial: [true, true],
+			label: seen.label
+		});
+		expect(seen.label).not.toMatch(/ OF /);
+		// Nothing that read sends tells the whole count, or the hidden part.
+		const sent = JSON.stringify([
+			works.seriesWorkRow(last, false),
+			works.workEndOf(last, false),
+			lib.tilesOf([last], false).map((c) => c.tile)
+		]);
+		expect(sent).not.toContain('Isekai Ojisan');
+		expect(sent).not.toMatch(/"(of|total|part)":3/);
+		// With reveal on, the three it is.
+		expect(told(true)).toEqual(whole(true));
 	});
 
 	it('breaks a tie of positions by series id, as partPlace does', () => {

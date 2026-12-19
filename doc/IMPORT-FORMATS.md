@@ -89,6 +89,64 @@ OPF + NCX, images under `OEBPS/Images`. Moon+ Reader keeps its positions in its
 own database, which is not reachable from shared storage; text progress starts
 fresh.
 
+## Loose comics
+
+Every `.cbr` and `.cbz` under the library folder's `Library/` (or `Books/`), at
+any depth, beside the EPUBs there, which [`IMPORT-EPUB.md`](IMPORT-EPUB.md)
+takes. The self-hosted scan only: `src/lib/server/import/comics.ts`.
+
+- **One file is one volume**, and the files of one folder that say one name
+  are one series. What comes before the volume, the chapter or the number is
+  the series, and what comes after is that volume's own name: `The Long Ferry
+v01 - Ash (1991) (digital).cbr` and `The Long Ferry v02 - Wake.cbz` are Vol. 1
+  and Vol. 2 of The Long Ferry. What is in brackets says nothing, and a year
+  standing alone is part of the name. A name with a chapter in it (`c011`,
+  `Chapter 12`) is that chapter. With no number at all the file is a series
+  of its own.
+- **`ComicInfo.xml`** in a CBZ gives the series and the number before the name
+  does, the kind (its genres) and the summary. A RAR's isn't read.
+- **The kind** is what `kindOf` says of the genres, which without any is the
+  registry's plain comic kind. No kind is a western comic's own, so a series
+  with no genres is set to read **left to right**; DIRECTION on its screen
+  changes it.
+- **The key** is `comic:<folder>//<name, in small letters>` and a volume's is
+  `<key>#<file name>`, so the same files again change nothing. An EPUB's is
+  `epub:`: a CBZ and an EPUB of one name are two series.
+- **A file that went** is left as it was, as an EPUB is.
+
+### A CBR
+
+RAR has no small reader, and a solid one can't give its tenth page without the
+nine before it. So a CBR is unpacked once, by **`bsdtar`** (libarchive's; Arch's
+`libarchive`, Debian's `libarchive-tools`), to a cache and read from there
+(`src/lib/server/rar.ts`). `BSDTAR` names another one.
+
+**A comic is read as what it is, not what it is called**, by the scan, the
+reader and the cover alike: a ZIP called `.cbr`, which many are, is read as the
+ZIP it is, and a RAR called `.cbz` is unpacked as a CBR is.
+
+- **The archive is not trusted.** `bsdtar` is started with no shell, on an
+  absolute path, only for a file that starts as a RAR does, and **writes no
+  file**: it turns the archive into a tar on its output, and tsundoku writes the
+  pictures in it under numbers. No name of the archive's reaches the disk.
+- **Limits:** five minutes, 5,000 pages and 2 GB unpacked. Past one it is
+  refused, and nothing of it stays.
+- **The cache** is `comics/` in the covers folder, a folder a comic, named by
+  its path, size and date, so a changed file is unpacked again. It is kept
+  under 4 GB: after each comic unpacked the ones opened longest ago go. It can
+  be deleted at any time.
+- **With no `bsdtar`**, or for a CBR that is damaged or locked, the comic is
+  listed and its file is here. The scan counts it as failed and logs why, the
+  pages it was known to have are kept, and opening it says why.
+
+**Limits.** The cover unpacks the first volume whole. In the web edition and on
+THIS PHONE a CBR is NOT READ ("A plain folder of comics", below): neither can
+start a program.
+
+Tests: `tests/rar.spec.ts`, `tests/comics-import-db.spec.ts`. Their archives are
+written by hand, with stored members: nothing free makes a RAR, and compressed
+ones were not tried here.
+
 ## A plain folder of comics
 
 What the web edition reads from a folder its reader picked, for whatever no

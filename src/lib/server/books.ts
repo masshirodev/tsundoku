@@ -1,4 +1,7 @@
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
+import { join as joinFolder } from './fspath.ts';
 import { posix } from './fspath.ts';
 import { commonDir, fileIn, isUnder, widenTo } from './paths.ts';
 import { dataPaths } from './data-dirs.ts';
@@ -13,6 +16,7 @@ import { keyFamily, parseKey, sourceOfKey } from '../library/downloads.ts';
 import { resequenceAnime, seasonFacts } from './season-facts.ts';
 import { factsOfRow, marksOfOldRow, namedHere, readFacts, writeFacts } from './series-edit.ts';
 import { keepName } from '../library/series-edit.ts';
+import { hasOwnFile, sameVolume, type VolumeFacts } from '../library/series.ts';
 import { newcomerSeason, rankShows, seasonMark } from '../library/season-name.ts';
 import { isChosen } from '../library/cover-pick.ts';
 import { coverToPart, coverToSeries, NO_PICTURE, readChoice, singleBook } from './series-covers.ts';
@@ -243,7 +247,7 @@ function holdsSourceKey(db: Database.Database, s: SeriesRow, entryId: number): b
  * `<library>/Mihon` and migration 97 moved one made earlier. Such a root names
  * nothing outside the devices, so the library's own folder stands in for it.
  */
-function nameFromRoot(db: Database.Database, seriesId: number) {
+export function nameFromRoot(db: Database.Database, seriesId: number) {
 	const { path, root } = db
 		.prepare(
 			`SELECT s.path, r.path AS root FROM series s JOIN roots r ON r.id = s.root_id WHERE s.id = ?`
@@ -458,6 +462,7 @@ type VolumeEntry = {
 	id: number;
 	file: string;
 	volume: string;
+	available: number;
 	source_url: string;
 	locator: string;
 };
@@ -465,23 +470,33 @@ type VolumeEntry = {
 function volumeEntries(db: Database.Database, seriesId: number): VolumeEntry[] {
 	return db
 		.prepare(
-			`SELECT id, file, volume, source_url, locator FROM entries WHERE series_id = ? ORDER BY position, id`
+			`SELECT id, file, volume, available, source_url, locator FROM entries WHERE series_id = ? ORDER BY position, id`
 		)
 		.all(seriesId) as VolumeEntry[];
 }
 
-/** A series' volumes in reading order: its entries, one run per file. */
-export function volumesOf<E extends { file: string }>(entries: E[]): E[][] {
+/**
+ * A series' volumes in reading order, by the screen's rule (`sameVolume`). A file's entries
+ * are one volume even where another's stand between them, since UNGROUP moves the file.
+ */
+export function volumesOf<E extends VolumeFacts>(entries: E[]): E[][] {
+	// One book until some entry names its volume, as on the screen (`volumesIn`).
+	if (!entries.some((e) => e.volume)) return entries.length ? [entries] : [];
 	const out: E[][] = [];
 	const at = new Map<string, E[]>();
+	let last: { e: E; run: E[] } | null = null;
 	for (const e of entries) {
-		let v = at.get(e.file);
-		if (!v) {
-			v = [];
-			at.set(e.file, v);
-			out.push(v);
+		// A chapter with no file and no title to go by is told by its file, as ever.
+		const byFile = hasOwnFile(e) || e.volume === '';
+		let run: E[] | undefined =
+			last && sameVolume(last.e, e) ? last.run : byFile ? at.get(e.file) : undefined;
+		if (!run) {
+			run = [];
+			out.push(run);
 		}
-		v.push(e);
+		run.push(e);
+		if (byFile && !at.has(e.file)) at.set(e.file, run);
+		last = { e, run };
 	}
 	return out;
 }
@@ -613,7 +628,8 @@ function groupVolumes(
 			move.run(
 				target.id,
 				next++,
-				relative(targetPath, join(from, e.file)),
+				// A chapter not downloaded has no file, and the folder isn't it.
+				hasOwnFile(e) ? relative(targetPath, join(from, e.file)) : '',
 				e.volume || b.title,
 				e.id
 			);
@@ -640,9 +656,14 @@ function groupVolumes(
  * Take volumes out of a series of volumes, each back into a series of its
  * own under its book's title, found by its file again at the next scan. The
  * series' rating, FAV, tags and shelves go with each; progress is on the
- * entries and moves with them. `files` defaults to every volume.
+ * entries and moves with them. `which` names the volumes by an entry's id, or
+ * by file; it defaults to every one.
  */
-export function takeOutVolumes(seriesId: number, files?: string[], now = Date.now()): number[] {
+export function takeOutVolumes(
+	seriesId: number,
+	which?: readonly (number | string)[],
+	now = Date.now()
+): number[] {
 	const db = getDb();
 	return db
 		.transaction((): number[] => {
@@ -659,8 +680,9 @@ export function takeOutVolumes(seriesId: number, files?: string[], now = Date.no
 			};
 			const created: number[] = [];
 			for (const vol of volumesOf(volumeEntries(db, seriesId))) {
-				if (files && !files.includes(vol[0].file)) continue;
-				const abs = join(path, vol[0].file);
+				if (which && !vol.some((e) => which.includes(e.id) || which.includes(e.file))) continue;
+				// Where its book is. With nothing of it downloaded it has no folder, as ADD leaves it.
+				const held = vol.find(hasOwnFile);
 				const title = vol[0].volume || series.title;
 				const at = vol[0].source_url.lastIndexOf(`!${vol[0].locator}`);
 				const origin =
@@ -691,7 +713,7 @@ export function takeOutVolumes(seriesId: number, files?: string[], now = Date.no
 							).at ?? series.added_at,
 							now,
 							series.source,
-							dirname(abs),
+							held ? dirname(join(path, held.file)) : '',
 							extra.direction,
 							extra.description,
 							// Each volume taken out reads as its series did.
@@ -706,7 +728,7 @@ export function takeOutVolumes(seriesId: number, files?: string[], now = Date.no
 				const set = db.prepare(
 					`UPDATE entries SET series_id = ?, position = ?, file = ?, volume = '' WHERE id = ?`
 				);
-				vol.forEach((e, i) => set.run(single, i + 1, basename(abs), e.id));
+				vol.forEach((e, i) => set.run(single, i + 1, hasOwnFile(e) ? basename(e.file) : '', e.id));
 				carryQueued(db, single, volIds);
 				db.prepare(
 					`INSERT OR IGNORE INTO series_tags (series_id, tag_id) SELECT ?, tag_id FROM series_tags WHERE series_id = ?`
@@ -2275,6 +2297,18 @@ function joinedHidden(journal: MergeJournal, id: number): number {
 	return added ? added.hiddenInEffect : journalHidden(journal);
 }
 
+/**
+ * Whether a show still asks before it is linked (`link_asks`) once its seasons
+ * are `left`: while one of them had its kind changed here, as its snapshot has
+ * it. A flag none of the journal's seasons explains stays: asking once too often
+ * is safe, and linking without asking is not.
+ */
+function asksWith(journal: MergeJournal, live: unknown, left: number[]): number {
+	const asks = (ids: number[]) =>
+		ids.some((id) => Number(journal.snapshots[String(id)]?.series.link_asks ?? 0) === 1);
+	return asks(left) || (Number(live) === 1 && !asks(journal.order)) ? 1 : 0;
+}
+
 /** A season out of the show is out of the append that brought it. */
 function dropFromAppends(journal: MergeJournal, id: number) {
 	if (!journal.appends) return;
@@ -2444,16 +2478,98 @@ function removeMergeAddedWorkRows(
 	}
 }
 
+/** Where a merged season's cover is kept: beside the series' own, under a name of its content. */
+export const seasonCoverDir = () => joinFolder(dataPaths().covers, 'seasons');
+
+/**
+ * A series' thumbnail copied to where a show keeps its seasons' (doc/LIBRARY.md,
+ * "Grouped series"), and its name there, or null where it has none to copy. Never
+ * the series' own file: its id is handed out again one day, and a season's number
+ * changes. Written anew even where a copy is there, so the sweep sees it is in use.
+ * A copy that fails is a season with no cover, never a merge that fails.
+ */
+function keepSeasonCover(id: number): string | null {
+	try {
+		const bytes = readFileSync(joinFolder(dataPaths().covers, `${id}.webp`));
+		const name = `${createHash('sha1').update(bytes).digest('hex')}.webp`;
+		const dir = seasonCoverDir();
+		mkdirSync(dir, { recursive: true });
+		const partial = joinFolder(dir, `${name}.${process.pid}.partial`);
+		writeFileSync(partial, bytes);
+		renameSync(partial, joinFolder(dir, name));
+		return name;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * The covers of the series about to become seasons, by id. Asked before the
+ * transaction that writes their names: a file doesn't roll back, and one no row
+ * names is swept (`sweepSeasonCovers`, covers.ts).
+ */
+function keepSeasonCovers(db: Database.Database, ids: number[]): Map<number, string | null> {
+	const made = db.prepare(`SELECT cover_at AS at FROM series WHERE id = ?`);
+	return new Map(
+		[...new Set(ids)].map((id) => {
+			// No version, no cover: a file under the id is not this series'.
+			const row = made.get(id) as { at: number | null } | undefined;
+			return [id, row?.at == null ? null : keepSeasonCover(id)];
+		})
+	);
+}
+
+/**
+ * Covers for the seasons of shows merged before they were kept, or whose file is
+ * gone: each absorbed series' thumbnail is still on the disk while the show holds
+ * its id for UNGROUP. The show's own season is asked only while the show still
+ * wears what it wore then. `holds`: whether a kept file is there.
+ */
+export function refillSeasonCovers(holds: (file: string) => boolean): void {
+	const db = getDb();
+	const lacking = new Map<number, number[]>();
+	for (const f of db
+		.prepare(
+			`SELECT f.series_id AS id, f.season, f.cover_file AS file FROM series_season_facts f
+			JOIN season_merges m ON m.series_id = f.series_id`
+		)
+		.all() as { id: number; season: number; file: string | null }[])
+		if (f.file === null || !holds(f.file))
+			lacking.set(f.id, [...(lacking.get(f.id) ?? []), f.season]);
+	const now = db.prepare(`SELECT cover_key AS key, reserve_at AS held FROM series WHERE id = ?`);
+	const put = db.prepare(
+		`UPDATE series_season_facts SET cover_file = ? WHERE series_id = ? AND season = ?`
+	);
+	for (const [show, seasons] of lacking) {
+		const journal = readJournal(db, show);
+		for (const season of journal ? seasons : []) {
+			const id = journal!.order[season - 1];
+			const was = journal!.snapshots[String(id)]?.series;
+			const row = now.get(id) as { key: string; held: number | null } | undefined;
+			if (!was || was.cover_at == null || !row) continue;
+			if (id === show ? row.key !== was.cover_key : row.held === null) continue;
+			const file = keepSeasonCover(id);
+			if (file) put.run(file, show, season);
+		}
+	}
+}
+
 /** What a season brings into a show, read before anything is written. */
 type SeasonData = ReturnType<typeof seasonData>;
 
-function seasonData(db: Database.Database, s: SeriesRow, season: number) {
+function seasonData(
+	db: Database.Database,
+	s: SeriesRow,
+	season: number,
+	covers: Map<number, string | null>
+) {
 	const meta = db
 		.prepare(`SELECT origin_key AS key, path, followed_at AS followed FROM series WHERE id = ?`)
 		.get(s.id) as { key: string | null; path: string; followed: number | null };
 	return {
 		series: s,
 		season,
+		cover: covers.get(s.id) ?? null,
 		key: meta.key,
 		path: meta.path,
 		followed: meta.followed,
@@ -2523,8 +2639,8 @@ function absorbSeasons(
 				db.prepare(
 					`INSERT OR REPLACE INTO series_season_links
 					(series_id, season, part, anilist_id, mal_id, via, title, cover_url, linked_at,
-						resolved_at, filled_rating, score, format)
-					VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
+						resolved_at, filled_rating, score, format, public_score, public_mean, public_at)
+					VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`
 				).run(
 					target,
 					d.season,
@@ -2536,7 +2652,10 @@ function absorbSeasons(
 					l.linked_at as never,
 					l.resolved_at as never,
 					l.filled_rating as never,
-					l.score as never
+					l.score as never,
+					l.public_score as never,
+					l.public_mean as never,
+					l.public_at as never
 				);
 		}
 		for (const group of d.tables)
@@ -2552,9 +2671,9 @@ function absorbSeasons(
 	for (const d of others) db.prepare(`DELETE FROM series WHERE id = ?`).run(d.series.id);
 	for (const d of data)
 		db.prepare(
-			`INSERT INTO series_season_facts (series_id, season, origin_key, folder, source_title)
-			VALUES (?, ?, ?, ?, ?)`
-		).run(target, d.season, d.key, d.folder, d.series.title);
+			`INSERT INTO series_season_facts (series_id, season, origin_key, folder, source_title, cover_file)
+			VALUES (?, ?, ?, ?, ?, ?)`
+		).run(target, d.season, d.key, d.folder, d.series.title, d.cover);
 }
 
 export type MergeResult = { seriesId: number; seasons: number; order: number[] };
@@ -2574,6 +2693,7 @@ export function mergeSeasons(opts: {
 }): MergeResult {
 	const db = getDb();
 	const now = opts.now ?? Date.now();
+	const covers = keepSeasonCovers(db, opts.seriesIds);
 	return db
 		.transaction((): MergeResult => {
 			const order = opts.seriesIds;
@@ -2640,7 +2760,7 @@ export function mergeSeasons(opts: {
 				if (w) works.push(w);
 			}
 
-			const data = seasons.map((s, i) => seasonData(db, s, i + 1));
+			const data = seasons.map((s, i) => seasonData(db, s, i + 1, covers));
 			const target = order[0];
 			// The show's folder is the first season's that has one, so a streaming
 			// first season does not erase the later seasons' files; the journal's
@@ -3020,6 +3140,7 @@ export function appendSeasons(opts: {
 }): AppendResult {
 	const db = getDb();
 	const now = opts.now ?? Date.now();
+	const covers = keepSeasonCovers(db, opts.seriesIds);
 	return db
 		.transaction((): AppendResult => {
 			const target = opts.showId;
@@ -3040,7 +3161,7 @@ export function appendSeasons(opts: {
 			const seasons = ids.map((id) => seriesRow(db, id)!);
 			for (const s of seasons) journal.snapshots[String(s.id)] = snapshotSeries(db, s.id, tables);
 			const base = journal.order.length;
-			const data = seasons.map((s, i) => seasonData(db, s, base + i + 1));
+			const data = seasons.map((s, i) => seasonData(db, s, base + i + 1, covers));
 			// A show that has no folder (every season streamed) takes the first
 			// newcomer's that has one, as the merge would have; its episodes have
 			// no file to be named from it.
@@ -3082,7 +3203,11 @@ export function appendSeasons(opts: {
 
 			if (pathSet !== null)
 				db.prepare(`UPDATE series SET path = ? WHERE id = ?`).run(pathSet, target);
-			db.prepare(`UPDATE series SET followed_at = ? WHERE id = ?`).run(followedSet, target);
+			// A newcomer whose kind was changed here still asks before it is linked, so the show does.
+			db.prepare(
+				`UPDATE series SET followed_at = ?,
+					link_asks = (SELECT MAX(link_asks) FROM series WHERE id IN (?, ${marks})) WHERE id = ?`
+			).run(followedSet, target, ...ids, target);
 			db.prepare(
 				`INSERT OR IGNORE INTO series_tags (series_id, tag_id)
 				SELECT ?, tag_id FROM series_tags WHERE series_id IN (${marks})`
@@ -3499,7 +3624,15 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 					).run(seriesId, at);
 				resequenceAnime(db, taken);
 				resequenceAnime(db, seriesId);
-				journal.order = journal.order.filter((id) => id !== taken);
+				const left = journal.order.filter((id) => id !== taken);
+				const { asks } = db
+					.prepare(`SELECT link_asks AS asks FROM series WHERE id = ?`)
+					.get(seriesId) as { asks: number };
+				db.prepare(`UPDATE series SET link_asks = ? WHERE id = ?`).run(
+					asksWith(journal, asks, left),
+					seriesId
+				);
+				journal.order = left;
 				journal.entries = journal.entries.filter((e) => e.series_id !== taken);
 				// A season out of the journal is out of its Work membership too: the
 				// show's later UNGROUP must not reach the series the user has since
@@ -3578,6 +3711,11 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 						live[col] as never,
 						nextTarget
 					);
+			// Not the show's flag as it stands: the season that left may be the one it was for.
+			db.prepare(`UPDATE series SET link_asks = ? WHERE id = ?`).run(
+				asksWith(journal, live.link_asks, journal.order.slice(1)),
+				nextTarget
+			);
 			db.prepare(`DELETE FROM series_season_facts WHERE series_id = ?`).run(nextTarget);
 			db.prepare(`DELETE FROM series_season_links WHERE series_id = ?`).run(nextTarget);
 			for (const table of SEASON_TABLES)
@@ -3587,15 +3725,11 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 			for (const row of facts) {
 				const n = Number(row.season);
 				if (n <= 1) continue;
-				db.prepare(
-					`INSERT INTO series_season_facts (series_id, season, origin_key, folder, source_title)
-					VALUES (?, ?, ?, ?, ?)`
-				).run(
-					nextTarget,
-					n - 1,
-					row.origin_key as never,
-					row.folder as never,
-					row.source_title as never
+				insertRow(
+					db,
+					'series_season_facts',
+					{ ...row, series_id: nextTarget, season: n - 1 },
+					'plain'
 				);
 			}
 			for (const row of links) {

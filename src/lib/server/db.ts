@@ -2271,7 +2271,36 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 
 	// Migration 97: one `Mihon` root (`oneMihonRoot`, below; doc/SYNC.md, "One
 	// root per source").
-	(conn) => oneMihonRoot(conn)
+	(conn) => oneMihonRoot(conn),
+
+	// Migration 98: the cover a season wore when it joined its show (doc/LIBRARY.md,
+	// "Grouped series"): a file's name in the covers folder's `seasons/`, NULL for
+	// none. Run again, it adds none twice.
+	(conn) => {
+		const has = conn.prepare(`SELECT name FROM pragma_table_info('series_season_facts')`);
+		if (!has.pluck().all().includes('cover_file'))
+			conn.exec(`ALTER TABLE series_season_facts ADD COLUMN cover_file TEXT`);
+	},
+
+	// Migration 99: what everyone gives an entry, beside its link (doc/RATINGS.md,
+	// "What everyone gives it"): AniList's two averages out of 100, TMDB's out of 10
+	// with its votes, and when it was asked for, NULL for never. `score` there is the
+	// reader's own. Run again, it adds none twice.
+	(conn) => {
+		const add = (table: string, columns: Record<string, string>) => {
+			const has = conn.prepare(`SELECT name FROM pragma_table_info(?)`).pluck().all(table);
+			for (const [name, type] of Object.entries(columns))
+				if (!has.includes(name)) conn.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+		};
+		const anilist = { public_score: 'INTEGER', public_mean: 'INTEGER', public_at: 'INTEGER' };
+		add('series_links', anilist);
+		add('series_season_links', anilist);
+		add('series_tmdb_links', {
+			public_score: 'REAL',
+			public_votes: 'INTEGER',
+			public_at: 'INTEGER'
+		});
+	}
 ];
 
 /**

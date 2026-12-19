@@ -5,15 +5,18 @@ import { join } from '../fspath.ts';
 import { getDb } from '../db.ts';
 import { listZip, pageMembers, readMember, type ZipMember } from '../zip.ts';
 import { imageSize, imageType } from './image-size.ts';
+import { ComicError, isRar, unpacked } from '../rar.ts';
 import { SAMPLE_PREFIX, samplePage, sampleSize } from './sample.ts';
 
 /**
  * Where an entry's pages come from, and the pages themselves (doc/READER.md).
- * Four sources, decided per entry:
+ * Five sources, decided per entry:
  *
  * - `entry_pages` rows: a folder of loose images in a stored order (Hentoid,
  *   where one folder can hold several entries);
- * - a `.cbz` / `.zip` file: its images, in Mihon's natural order;
+ * - a ZIP (`.cbz`, `.zip`): its images, in Mihon's natural order;
+ * - a RAR (`.cbr`): unpacked once to a cache and read as a folder (rar.ts). Either
+ *   one is told by how the file starts, whichever of those it is called;
  * - a folder: its images, naturally sorted (Mihon without "save as CBZ");
  * - a `sample:` series: generated pages for the seed library.
  *
@@ -37,7 +40,8 @@ export type Manifest = {
 type Source =
 	| { kind: 'sample'; hue: number; count: number }
 	| { kind: 'zip'; path: string }
-	| { kind: 'folder'; dir: string; files: string[] };
+	/** `of`: the CBR the folder was unpacked from, whose date and size are the pages' version. */
+	| { kind: 'folder'; dir: string; files: string[]; of?: string };
 
 const IMAGE = /\.(jpe?g|png|webp|gif|avif|jxl)$/i;
 const natural = (a: string, b: string) =>
@@ -74,10 +78,18 @@ async function sourceOf(e: EntryRow): Promise<Source | null> {
 	if (stored.length) return { kind: 'folder', dir: base, files: stored.map((p) => p.file) };
 	try {
 		const info = await stat(base);
-		if (info.isFile()) return /\.(cbz|zip)$/i.test(base) ? { kind: 'zip', path: base } : null;
+		if (info.isFile()) {
+			if (!/\.(cbz|zip|cbr)$/i.test(base)) return null;
+			// What it is and not what it's called, as the import counted it: plenty of
+			// files called CBR are a ZIP, and some called CBZ are a RAR.
+			if (!isRar(await headBytes(base, 8))) return { kind: 'zip', path: base };
+			return { kind: 'folder', ...(await unpacked(base)), of: base };
+		}
 		const files = (await readdir(base)).filter((f) => IMAGE.test(f)).sort(natural);
 		return { kind: 'folder', dir: base, files };
-	} catch {
+	} catch (e) {
+		// Why it can't be read, for the reader's page: nothing else here knows.
+		if (e instanceof ComicError) (await import('@sveltejs/kit')).error(415, e.message);
 		return null;
 	}
 }
@@ -99,8 +111,9 @@ const manifests = new Map<string, Manifest>();
 
 async function versionOf(src: Source): Promise<string> {
 	if (src.kind === 'sample') return `s${src.count}`;
-	const s = await stat(src.kind === 'zip' ? src.path : src.dir);
-	return `${Math.round(s.mtimeMs)}-${src.kind === 'zip' ? s.size : src.files.length}`;
+	const folder = src.kind === 'folder' && !src.of;
+	const s = await stat(src.kind === 'zip' ? src.path : (src.of ?? src.dir));
+	return `${Math.round(s.mtimeMs)}-${folder ? src.files.length : s.size}`;
 }
 
 export async function manifest(entryId: number, reveal: boolean): Promise<Manifest | null> {

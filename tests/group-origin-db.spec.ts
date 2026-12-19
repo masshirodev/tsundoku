@@ -30,6 +30,8 @@ const { queueRows, enqueue: enqueueEntries } = await import('$lib/server/engine/
 const worker = await import('$lib/server/engine/worker');
 const { attachWritten, runImport } = await import('$lib/server/import/index');
 const { cbz, comicInfo } = await import('./helpers/mihon-fixture');
+const { planMihon } = await import('$lib/import/mihon-plan');
+const { ensureRoot, writeSeries } = await import('$lib/server/import/write');
 const { saveSeries } = await import('$lib/server/series-edit');
 const { refreshMany, refreshSeries } = await import('$lib/server/refresh');
 const { deleteBook, deleteSeries } = await import('$lib/server/delete');
@@ -1043,6 +1045,151 @@ describe('every other reader of a key', () => {
 			`INSERT INTO series_season_facts (series_id, season, origin_key) VALUES (?, 0, 'mihon:9:/s')`
 		).run(o.id);
 		expect(entryOrigin(e.id)).toBe('mihon:9:/s');
+	});
+});
+
+describe('a book grouped before its key was kept, named by a backup', () => {
+	/** A group as one made then is: its books hold their chapters' addresses and nothing else. */
+	const old = async (a = NH, b = NH) => {
+		const made = { ...(await pair(a, b)), path: '' };
+		made.path = row(made.seriesId).path;
+		db.prepare(`DELETE FROM entry_origins`).run();
+		db.prepare(`UPDATE series SET path = '' WHERE id = ?`).run(made.seriesId);
+		return made;
+	};
+	const root = () => ensureRoot(db, 'Mihon', join(library, 'Mihon'), false);
+	/** A Mihon backup's gallery, read there: one chapter under its own address, as `addresses` has it. */
+	const backup = (source: string, url: string, addresses = [`${url}/read`]) => {
+		const [plan] = planMihon(
+			{
+				manga: [
+					{
+						source,
+						url,
+						title: `Named ${url.split('/').pop()}`,
+						artist: '',
+						author: '',
+						description: '',
+						genres: [],
+						status: 1,
+						thumbnailUrl: '',
+						dateAdded: null,
+						viewer: 0,
+						chapters: addresses.map((address, i) => ({
+							url: address,
+							name: `Chapter ${i + 1}`,
+							scanlator: '',
+							read: true,
+							bookmark: false,
+							lastPageRead: 0,
+							dateFetch: 5,
+							dateUpload: 5,
+							number: i + 1,
+							sourceOrder: 0
+						})),
+						categories: [],
+						favorite: true,
+						history: [],
+						trackers: []
+					}
+				],
+				categories: [],
+				sources: new Map([[source, 'Made up']])
+			},
+			[],
+			deps.now()
+		).series;
+		return writeSeries(plan, { rootId: root(), jobId: null, now: deps.now(), deviceRoot: library });
+	};
+	const keys = () =>
+		db.prepare(`SELECT entry_id AS id, origin_key AS key FROM entry_origins ORDER BY 1`).all();
+	const count = () => (db.prepare(`SELECT COUNT(*) AS n FROM series`).get() as { n: number }).n;
+
+	it('gets its key, reads online and is read as the backup has it; the other book is untouched', async () => {
+		const { one, seriesId, entryIds, path } = await old();
+		expect(readsOnline(entryIds[0])).toBe(false);
+		expect(backup(NH.id, one.url)).toMatchObject({ created: false, entriesAdded: 0 });
+		expect(keys()).toEqual([{ id: entryIds[0], key: one.key }]);
+		// Named from its root, as GROUP leaves one whose books have keys.
+		expect(path).not.toBe('');
+		expect(row(seriesId).path).toBe(path);
+		expect(readsOnline(entryIds[0])).toBe(true);
+		expect(readsOnline(entryIds[1])).toBe(false);
+		expect(
+			db.prepare(`SELECT id FROM entries WHERE series_id = ? AND read_at IS NOT NULL`).all(seriesId)
+		).toEqual([{ id: entryIds[0] }]);
+		expect(count()).toBe(1);
+	});
+
+	it('the same backup twice changes nothing the second time', async () => {
+		const { one, two, seriesId } = await old();
+		for (const g of [one, two]) backup(NH.id, g.url);
+		const state = () => [keys(), entriesOf(seriesId), row(seriesId)];
+		const once = state();
+		expect(keys()).toHaveLength(2);
+		for (const g of [one, two]) expect(backup(NH.id, g.url)).toMatchObject({ created: false });
+		expect(state()).toEqual(once);
+	});
+
+	it('downloads into the library again, and neither book’s file is marked gone', async () => {
+		const { one, two, seriesId, entryIds } = await old();
+		for (const g of [one, two]) backup(NH.id, g.url);
+		expect(engine.enqueue(seriesId, entryIds)).toEqual({ queued: 2, missing: 0 });
+		const written: string[] = [];
+		const d = { ...deps, arrived: (f: string) => written.push(f) };
+		expect(await worker.runOnce(d)).toBe(1);
+		expect(await worker.runOnce(d)).toBe(1);
+		for (const f of written) expect(await attachWritten(library, [f], deps.now())).toEqual([]);
+		const after = entriesOf(seriesId);
+		expect(after.map((e) => e.available)).toEqual([1, 1]);
+		for (const e of after) expect(existsSync(join(row(seriesId).path, e.file))).toBe(true);
+	});
+
+	it('leaves a book that has its key, at another source or this one', async () => {
+		const { one, entryIds } = await pair();
+		const was = keys();
+		// A mirror whose gallery has the same address.
+		backup(HI.id, one.url);
+		expect(keys()).toEqual(was);
+		expect(was).toContainEqual({ id: entryIds[0], key: one.key });
+	});
+
+	it('writes nothing where the address is not proof', async () => {
+		// Two books with one address.
+		const twice = await old();
+		db.prepare(`UPDATE entries SET source_url = ? WHERE id = ?`).run(
+			`${twice.one.url}/read`,
+			twice.entryIds[1]
+		);
+		backup(NH.id, twice.one.url);
+		expect(keys()).toEqual([]);
+
+		// The backup's has more chapters than the one: a series, not this book.
+		const many = await old();
+		backup(NH.id, many.one.url, [`${many.one.url}/read`, `${many.one.url}/more`]);
+		expect(keys()).toEqual([]);
+
+		// MOVE wrote another source on the book.
+		const moved = await old();
+		db.prepare(`UPDATE entries SET origin_source = ? WHERE id = ?`).run(HI.id, moved.entryIds[0]);
+		backup(NH.id, moved.one.url);
+		expect(keys()).toEqual([]);
+		db.prepare(`UPDATE entries SET origin_source = ? WHERE id = ?`).run(NH.id, moved.entryIds[1]);
+		backup(NH.id, moved.two.url);
+		expect(keys()).toEqual([{ id: moved.entryIds[1], key: moved.two.key }]);
+	});
+
+	it('gives none to a series that has a key, or whose chapters are no books', async () => {
+		const keyed = await old();
+		db.prepare(`UPDATE series SET origin_key = 'mihon:9:/its-own' WHERE id = ?`).run(
+			keyed.seriesId
+		);
+		backup(NH.id, keyed.one.url);
+		expect(keys()).toEqual([]);
+		const chapters = await old();
+		db.prepare(`UPDATE series SET kind = 'manga' WHERE id = ?`).run(chapters.seriesId);
+		backup(NH.id, chapters.one.url);
+		expect(keys()).toEqual([]);
 	});
 });
 

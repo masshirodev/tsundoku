@@ -10,9 +10,10 @@
 		volumeStack,
 		type GroupedSeasons,
 		type GroupedVolumes,
+		type SeasonSpot,
 		type VolumeSpot
 	} from '$lib/library/grouped';
-	import { volumeCoverSrc } from '$lib/library/links';
+	import { seasonCoverSrc, volumeCoverSrc } from '$lib/library/links';
 	import type { Rating } from '$lib/library/types';
 
 	/**
@@ -67,9 +68,9 @@
 		 */
 		volumes?: GroupedVolumes | null;
 		/**
-		 * A show merged from seasons: the same stack, of stripes (a merged
-		 * season keeps no cover of its own), with `SEASONS · n` in the badge's
-		 * cell. Its face is the show's own cover.
+		 * A show merged from seasons: the same stack, of the covers its other
+		 * seasons wore when they joined, or stripes, with `SEASONS · n` in the
+		 * badge's cell. Its face is always the show's own cover.
 		 */
 		seasons?: GroupedSeasons | null;
 		rating?: Rating;
@@ -134,7 +135,7 @@
 	const badge = $derived(groupBadge({ volumes, seasons }));
 	/** Drawn as a Work is: the stack's offsets, FAV and HIDDEN on the face. */
 	const grouped = $derived(!!volumes || !!seasons);
-	/** How many striped sheets stand behind a merged show's face. */
+	/** How many sheets stand behind a merged show's face. */
 	const sheets = $derived(seasons && !volumes ? seasonDepth(seasons) : 0);
 	const borrowing = $derived(!!volumes && !src);
 	/** The spots this group really has, in reading order. */
@@ -149,6 +150,10 @@
 	const spotKey = $derived(
 		volumes ? `${volumes.count}|${visible.map((s) => spotSrc(s) ?? '-').join(',')}` : ''
 	);
+
+	function sheetSrc(spot: SeasonSpot | undefined): string | null {
+		return spot?.cover ? seasonCoverSrc({ ...spot, cover: spot.cover }) : null;
+	}
 
 	/** A volume's cover URL, as the series screen's volume heads ask for it. */
 	function spotSrc(spot: VolumeSpot): string | null {
@@ -382,12 +387,13 @@
 						{/if}
 					{/each}
 				{:else if sheets}
-					<!-- A merged show's seasons have no cover of their own to stand
-					     here, so the sheets are stripes: one for two seasons, two for
-					     three or more. -->
+					<!-- A merged show's other seasons: one sheet for two, two for three
+					     or more, each the cover kept for it, or stripes. -->
 					{#each [1, 0] as k (k)}
 						{#if k < sheets}
-							<span class={k === 1 ? 's2' : 's1'}><Cover src={null} {hue} /></span>
+							<span class={k === 1 ? 's2' : 's1'}
+								><Cover src={sheetSrc(seasons?.behind[k])} {hue} /></span
+							>
 						{/if}
 					{/each}
 				{/if}
@@ -560,8 +566,7 @@
 	}
 	/*
 	 * A grouped series (doc/LIBRARY.md, "Grouped series"): the Work's offsets,
-	 * filled with the volumes' own covers, or with stripes behind a merged
-	 * show. `.stk` is the cover's box only when grouped, so every plain tile's
+	 * filled with the volumes' own covers, or a merged show's other seasons'. `.stk` is the cover's box only when grouped, so every plain tile's
 	 * layout is the one it had. The next two sheets sit behind the face at 5px
 	 * and 10px, each held off by a 1px page gap, and the stack draws no more
 	 * than the series holds.

@@ -87,14 +87,15 @@ const { search } = await import('$lib/server/library');
 const { libraryIndex } = await import('$lib/server/library-sources');
 const { linkableByTitle } = await import('$lib/server/catalogue');
 const { readFacts, saveSeries, undoSave } = await import('$lib/server/series-edit');
-const { newerWord, openedWith } = await import('$lib/library/series-edit');
+const { newerWord, openedFacts, openedWith } = await import('$lib/library/series-edit');
 const { applyMove, applyMoveBack } = await import('$lib/server/move');
 const { mergeSeasons, takeOutSeason, ungroupSeasons } = await import('$lib/server/books');
 const { writeSeries } = await import('$lib/server/import/write');
 const { remember } = await import('$lib/server/import/picked');
 const { editUndo } = await import('../src/routes/series/[id]/posted-facts');
+const { actions: editActions } = await import('../src/routes/series/[id]/edit/+page.server');
 const { backup } = await import('./helpers/mihon-fixture');
-import type { SeriesEdit, SeriesFacts, Told } from '$lib/library/series-edit';
+import type { SeriesEdit, SeriesFacts, SeriesUndo, Told } from '$lib/library/series-edit';
 import type { PlannedSeries } from '$lib/import/plan';
 
 const db = getDb();
@@ -991,6 +992,56 @@ describe('a show made of seasons', () => {
 			await refreshSeries(pair[0], later());
 		}
 		expect(facts(pair[0])).toMatchObject({ title: 'Harbour', set: { title: 0 } });
+	});
+
+	it('keeps a title typed back to its first season’s, and gives it back when the page asks for that one', async () => {
+		const url = '/anime/typed-back-1';
+		const pair = [
+			await add('anime', url, 'Beacons', 1),
+			await add('anime', '/anime/typed-back-2', 'Beacons Season 2', 1)
+		];
+		const show = pair[0];
+		const refresh = async (title: string) => {
+			says.set(url, { title, description: 'E.', status: 1 });
+			await refreshSeries(show, later());
+		};
+		/** SAVE as the page posts it: what it opened with, the title, and whether that was asked for. */
+		const post = async (title: string, asked = false) => {
+			const form = new FormData();
+			form.set('opened', JSON.stringify(openedFacts(facts(show))));
+			form.set('title', title);
+			if (asked) form.set('asked', '1');
+			form.set('description', facts(show).description);
+			const request = new Request('http://x/', {
+				method: 'POST',
+				body: form,
+				headers: { 'x-sveltekit-action': 'true' }
+			});
+			const a = (await editActions.default({
+				request,
+				params: { id: String(show) },
+				cookies: { get: () => undefined }
+			} as never)) as { kind: string; undo: SeriesUndo };
+			expect(a.kind).toBe('saved');
+			return editUndo(JSON.parse(JSON.stringify(a.undo)), show)!;
+		};
+		mergeSeasons({ seriesIds: pair, name: 'Beacons', now: later() });
+		await post('Signals');
+		const typed = await post('Beacons');
+		expect(facts(show)).toMatchObject({ title: 'Beacons', source: { title: 'Beacons' } });
+		await refresh('Beacons S1 (TV)');
+		expect(facts(show)).toMatchObject({ title: 'Beacons', source: { title: 'Beacons S1 (TV)' } });
+		undoSave(typed, true);
+		expect(facts(show).title).toBe('Signals');
+
+		const asked = await post('Beacons S1 (TV)', true);
+		expect(facts(show)).toMatchObject({ title: 'Beacons S1 (TV)', set: { title: null } });
+		await refresh('Beacons First');
+		expect(facts(show).title).toBe('Beacons First');
+		undoSave(asked, true);
+		expect(facts(show)).toMatchObject({ title: 'Signals', source: { title: 'Beacons First' } });
+		await refresh('Beacons');
+		expect(facts(show).title).toBe('Signals');
 	});
 
 	it('goes on under its name when its first season leaves, over the next season’s own', async () => {

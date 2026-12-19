@@ -5,6 +5,7 @@ import { databaseBytes, roomToOpen, rounded, type Weighs } from '../../library-f
 import { merged, type Facts, type Verdict } from '../../library-file/merge.ts';
 import {
 	viewOf,
+	type Chapter,
 	type FileSeries,
 	type FileSource,
 	type Holds,
@@ -17,12 +18,20 @@ import { SERVICE_NAME } from '../../web/cloud/services.ts';
 import { importArea } from '../data-dirs.ts';
 import { getDb } from '../db.ts';
 import { edition } from '../edition.ts';
-import { importRow, type ImportRow, type ImportState } from '../import/backup.ts';
+import { importRow, shelfNames, type ImportRow, type ImportState } from '../import/backup.ts';
 import { libraryRoot } from '../import/index.ts';
 import { canSignIn } from '../tracking.ts';
 import { IN_LIBRARY_SQL, visibleWhere } from '../visibility.ts';
 import { placedSeries, standingOf, whatIsHere, type Here, type Standing } from './here.ts';
-import { factsInFile, factsOf, matcher, type Match, type Row as FactsRow } from './facts.ts';
+import {
+	factsInFile,
+	factsOf,
+	matcher,
+	tallyOf,
+	type Match,
+	type Row as FactsRow,
+	type Tally
+} from './facts.ts';
 import { undoUntil } from './open.ts';
 import { lastSaved } from './record.ts';
 import { goesIn } from './rule.ts';
@@ -271,6 +280,79 @@ function repoOfSource(h: Holds, v: View) {
 	};
 }
 
+/** One series as it will be: what the preview counts and lists. */
+type Line = {
+	s: FileSeries;
+	title: string;
+	tally: Tally;
+	d: Verdict;
+	/** The series here it is, or null for one that comes in. */
+	m: Match | null;
+};
+
+/**
+ * One of the file's, or two: a show with a season nobody here holds is the series
+ * here, and one of its own for what is left (`goes`, facts.ts), as the write makes it.
+ */
+function linesOf(
+	s: FileSeries,
+	t: { file: Facts; match: Match | null },
+	found: Match | null,
+	tally: Tally,
+	unsaid: (c: Chapter) => boolean
+): Line[] {
+	// Only browsed here: it comes into the library, as a new one does.
+	const m = t.match?.to.inLibrary ? t.match : null;
+	const one = (file: Facts, pairs?: (number | null)[]) => merged(file, m?.facts ?? null, { pairs });
+	const alone = (c: Chapter) =>
+		!unsaid(c) && (c.mark === null ? found!.goes(c.home) : found!.lands[c.mark]) === null;
+	const apart = t.match && !t.match.split ? s.chapters.filter(alone) : [];
+	if (!t.match || apart.length === 0) {
+		// Its other seasons are nobody's to speak of: what comes in is what is left.
+		const left = found && !found.split && !t.match ? s.chapters.filter((c) => !unsaid(c)) : [];
+		return [{ s, title: titleOf(s, left), tally, d: one(t.file, m?.pairs), m }];
+	}
+	const here = t.match.lands.flatMap((id, i) => (id === null ? [] : [i]));
+	const rest = t.match.lands.flatMap((id, i) => (id === null ? [i] : []));
+	const marks = (of: number[]) => ({ ...t.file, marks: of.map((i) => t.file.marks[i]) });
+	const stays = tallyOf(s, (c) => unsaid(c) || alone(c));
+	const { match } = t;
+	return [
+		{
+			s,
+			title: s.title,
+			tally: stays,
+			d: one(
+				marks(here),
+				here.map((i) => match.pairs[i])
+			),
+			m
+		},
+		{
+			s,
+			title: titleOf(s, apart),
+			tally: {
+				chapters: tally.chapters - stays.chapters,
+				read: tally.read - stays.read,
+				readings: tally.readings - stays.readings,
+				highlights: {
+					n: tally.highlights.n - stays.highlights.n,
+					pictured: tally.highlights.pictured - stays.highlights.pictured
+				}
+			},
+			d: merged(marks(rest), null),
+			m: null
+		}
+	];
+}
+
+/** One season of a show comes in under that season's name, where the file has it (swap.ts). */
+function titleOf(s: FileSeries, chapters: Chapter[]): string {
+	const seasons = new Set(chapters.map((c) => c.home));
+	const [only] = seasons;
+	return (seasons.size === 1 && only && s.seasonTitles.get(only)) || s.title;
+}
+
 export function filePreview(
 	row: ImportRow,
 	holds: Holds,
@@ -279,8 +361,8 @@ export function filePreview(
 ): FilePreview {
 	const rows = factsOf(db, 'main', goesIn(reveal ? 'all' : 'shown'));
 	const { match, told } = matcher(rows, reveal);
-	const met = new Map<FileSeries, Match>();
-	const facts = new Map<FileSeries, Facts>();
+	const lines = new Map<FileSeries, Line[]>();
+	const whole = new Map<FileSeries, Tally>();
 	/** Series here the file has something of, and their chapters it has as read. */
 	const matched = new Set<number>();
 	const readThere = new Set<number>();
@@ -288,12 +370,15 @@ export function filePreview(
 	const besides = new Set<FileSeries>();
 	for (const s of holds.series) {
 		const all = factsInFile(s);
-		const t = told(all, match(all));
-		facts.set(s, t?.file ?? all);
+		const found = match(all);
+		const t = told(all, found, s.chapters);
 		if (!t) {
 			if (!s.hidden) besides.add(s);
 			continue;
 		}
+		const tally = tallyOf(s, t.unsaid);
+		whole.set(s, tally);
+		lines.set(s, linesOf(s, t, found, tally, t.unsaid));
 		const m = t.match;
 		if (!m) continue;
 		for (const r of m.rows) matched.add(r.id);
@@ -301,32 +386,37 @@ export function filePreview(
 			const at = m.pairs[i];
 			if (f.readAt !== null && at !== null) readThere.add(m.entries[at].id);
 		});
-		// Only browsed here: it comes into the library, as a new one does.
-		if (m.to.inLibrary) met.set(s, m);
 	}
 	const v = viewOf(holds, reveal, besides);
-	const verdicts = new Map<FileSeries, Verdict>(
-		v.series.map((s) => {
-			const m = met.get(s);
-			return [s, merged(facts.get(s)!, m?.facts ?? null, { pairs: m?.pairs })];
-		})
-	);
+	const all = v.series.flatMap((s) => lines.get(s)!);
 	const here = whatIsHere(db);
 	const kinds = new Map<Kind, number>();
-	for (const s of v.series) kinds.set(s.kind, (kinds.get(s.kind) ?? 0) + 1);
+	for (const { s } of all) kinds.set(s.kind, (kinds.get(s.kind) ?? 0) + 1);
 	const elsewhere = elsewhereOf(v.series, v.servers, here);
 	const at = (what: Elsewhere['at']) => elsewhere.filter((e) => e.at === what).length;
+	// What it weighs is the disk's, and whole; what is counted is the viewer's.
 	const about = weighs(v);
+	const total = (of: (t: Tally) => number) => all.reduce((a, x) => a + of(x.tally), 0);
+	const besideIt = (of: 'n' | 'pictured') =>
+		v.series.reduce((a, s) => a + s.highlights[of] - whole.get(s)!.highlights[of], 0);
 	// What is here counts as the viewer sees it, or the copy's size would say more.
 	const mine = whatGoesIn(db, reveal ? 'all' : 'shown');
 	return {
 		file: cardOf(row, holds.manifest),
 		merge:
 			mine.series > 0
-				? mergePreview(row, v, met, verdicts, { rows, matched, readThere }, mine, reveal, db)
+				? mergePreview(
+						row,
+						v,
+						all,
+						{ rows, matched, readThere, readings: total((t) => t.readings) },
+						mine,
+						reveal,
+						db
+					)
 				: null,
 		copy: rounded(databaseBytes(mine)),
-		series: v.series.length,
+		series: all.length,
 		kinds: [...kinds]
 			.map(([kind, series]) => ({ kind, series }))
 			.sort((a, b) => b.series - a.series || (a.kind < b.kind ? -1 : 1)),
@@ -337,8 +427,8 @@ export function filePreview(
 			clouds: at('cloud'),
 			computer: at('computer') > 0
 		},
-		withReading: v.series.filter((s) => s.read > 0).length,
-		chaptersRead: v.series.reduce((a, s) => a + s.read, 0),
+		withReading: all.filter((x) => x.tally.read > 0).length,
+		chaptersRead: total((t) => t.read),
 		needs: needsOf(
 			v.series,
 			{ sources: v.sources, repositories: v.repositories, repoOf: repoOfSource(holds, v) },
@@ -349,8 +439,8 @@ export function filePreview(
 		rated: v.series.filter((s) => s.rating > 0).length,
 		favourites: v.series.filter((s) => s.favourite).length,
 		highlights: {
-			n: v.highlights.n,
-			pictured: v.highlights.pictured,
+			n: v.highlights.n - besideIt('n'),
+			pictured: v.highlights.pictured - besideIt('pictured'),
 			bytes: v.highlights.bytes + v.covers
 		},
 		repositories: v.repositories.map((r) => r.name || hostOf(r.address)),
@@ -373,15 +463,15 @@ export function filePreview(
 			text: rounded(roomToOpen(about, mine, false)),
 			free: freeHere()
 		},
-		rows: v.series.map((s) => ({
-			title: s.title,
+		rows: all.map(({ s, title, tally, d }) => ({
+			title,
 			kind: s.kind,
 			source: s.source,
-			read: s.read,
-			chapters: s.entries,
+			read: tally.read,
+			chapters: tally.chapters,
 			shelves: s.shelves,
 			standing: standingOf({ place: s.place, sources: s.sources, files: false }, here),
-			what: verdicts.get(s)!.what
+			what: d.what
 		}))
 	};
 }
@@ -389,14 +479,18 @@ export function filePreview(
 function mergePreview(
 	row: ImportRow,
 	v: View,
-	met: Map<FileSeries, Match>,
-	verdicts: Map<FileSeries, Verdict>,
-	here: { rows: Map<number, FactsRow>; matched: Set<number>; readThere: Set<number> },
+	all: Line[],
+	here: {
+		rows: Map<number, FactsRow>;
+		matched: Set<number>;
+		readThere: Set<number>;
+		/** The file's, as the viewer is told of them. */
+		readings: number;
+	},
 	mine: ReturnType<typeof whatGoesIn>,
 	reveal: boolean,
 	db: Database.Database
 ): MergePreview {
-	const all = v.series.map((s) => ({ s, d: verdicts.get(s)!, m: met.get(s) ?? null }));
 	const n = (is: (x: (typeof all)[number]) => boolean) => all.filter(is).length;
 	// A group whose books are single series here has nothing of its own to compare.
 	const whole = all.filter((x) => x.m !== null && !x.m.split);
@@ -405,18 +499,14 @@ function mergePreview(
 		as: (x: (typeof all)[number]) => Example
 	) => all.filter(is).slice(0, 1).map(as);
 	const read = (x: (typeof all)[number], what: 'moves' | 'stays' | 'new'): Example => ({
-		title: x.s.title,
+		title: x.title,
 		what,
 		here: x.d.here,
 		file: x.d.file,
 		after: x.d.after
 	});
 	const gained = whole.filter((x) => x.d.shelvesGained.length > 0);
-	const named = new Set(
-		(db.prepare(`SELECT name FROM collections`).all() as { name: string }[]).map((c) =>
-			noCase(c.name)
-		)
-	);
+	const named = new Set(shelfNames(db, reveal).map(noCase));
 	const only = v.shelves.filter((name) => !named.has(noCase(name)));
 	const onlySet = new Set(only.map(noCase));
 	const saved = [...here.rows.values()].filter((r) => r.saved && r.inLibrary);
@@ -443,13 +533,13 @@ function mergePreview(
 				.filter((x) => x.d.ratingsDiffer)
 				.slice(0, 1)
 				.map((x): Example => ({
-					title: x.s.title,
+					title: x.title,
 					what: 'rating',
 					here: x.m!.to.rating,
 					file: x.s.rating
 				})),
 			...gained.slice(0, 1).map((x): Example => ({
-				title: x.s.title,
+				title: x.title,
 				what: 'shelf',
 				here: [...x.m!.to.shelves],
 				file: x.s.shelves,
@@ -481,7 +571,7 @@ function mergePreview(
 			).length,
 			readings: {
 				here: mine.readings,
-				file: v.series.reduce((a, s) => a + s.readings, 0)
+				file: here.readings
 			}
 		},
 		saved: (lastSaved(reveal)?.at ?? 0) > row.createdAt

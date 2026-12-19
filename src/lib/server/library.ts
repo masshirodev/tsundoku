@@ -3,6 +3,7 @@ import { getDb } from './db.ts';
 import { m } from '../paraglide/messages.js';
 import { HIDDEN_SQL, IN_LIBRARY_SQL, VISIBLE_SQL } from './visibility.ts';
 import { getSetting } from './settings.ts';
+import { catalogueConfigured } from './catalogues.ts';
 import { langCode, openingEdition } from '../library/editions.ts';
 import { KINDS, kindFacts, kindsGrouped } from '../library/kinds.ts';
 import { likePattern } from '../library/search.ts';
@@ -33,9 +34,14 @@ import {
 	type GroupedVolumes,
 	type VolumeAt
 } from '../library/grouped.ts';
-import { volumePlace, type SeriesEntry } from '../library/series.ts';
+import {
+	OWN_FILE_SQL,
+	volumePlace,
+	type SeriesEntry,
+	type VolumeFacts
+} from '../library/series.ts';
 import type { BookChoice } from '../library/cover.ts';
-import { partsOfWorks, workCovers, workRecords } from './works.ts';
+import { partialWorks, partsOfWorks, workCovers, workRecords } from './works.ts';
 // ONE-OFF is books.ts's: one rule for the shelf, the device and the
 // binder. A Mihon series with one chapter so far is still a series.
 import { ONE_OFF_SQL } from './books.ts';
@@ -117,6 +123,10 @@ type CardRow = {
 	vol_now: number | null;
 	ch_now: number | null;
 	season_count: number | null;
+	season2: number | null;
+	season3: number | null;
+	scover2: string | null;
+	scover3: string | null;
 };
 
 /**
@@ -132,7 +142,10 @@ type CardRow = {
  * This takes about 16 ms, with the covering index `entries_card` (migration 12).
  * MATERIALIZED keeps SQLite from flattening it back into the slow shape.
  */
-function cardQuery(where: string, order: string, limit = ''): string {
+function cardQuery(reveal: boolean, where: string, order: string, limit = ''): string {
+	// The members a part's place is counted among: the ones this viewer may see.
+	const members = `SELECT COUNT(*) FROM work_series n JOIN series s ON s.id = n.series_id
+			JOIN roots r ON r.id = s.root_id WHERE n.work_id = ws.work_id AND ${visibility(reveal)}`;
 	return `
 	WITH picked AS MATERIALIZED (
 		SELECT s.id FROM series s JOIN roots r ON r.id = s.root_id WHERE ${where}
@@ -169,13 +182,19 @@ function cardQuery(where: string, order: string, limit = ''): string {
 		-- A series grouped from volumes, in one pass over those series'
 		-- entries, by the series screen's own rule (\`volumesIn\` in
 		-- src/lib/library/series.ts): the entries not set aside, in reading
-		-- order, a volume being a run of one file. Windows, not a read per
-		-- series: every grouped tile on the page is answered from here.
+		-- order, a volume being a run of one file, or of one title where either
+		-- of two beside each other has no file of its own (\`sameVolume\`).
+		-- Windows, not a read per series: every grouped tile on the page is
+		-- answered from here.
 		SELECT e.series_id, e.id, e.position, e.file, e.available, e.matter, e.last_opened_at,
 			e.cover_page, e.cover_picture, e.cover_cut,
-			e.file IS NOT LAG(e.file) OVER (PARTITION BY e.series_id ORDER BY e.position, e.id) AS head
+			CASE WHEN e.volume <> '' AND LAG(e.volume) OVER vbefore <> ''
+				AND NOT (${OWN_FILE_SQL} AND LAG(${OWN_FILE_SQL}) OVER vbefore)
+				THEN e.volume <> LAG(e.volume) OVER vbefore
+				ELSE e.file IS NOT LAG(e.file) OVER vbefore END AS head
 		FROM vseries v CROSS JOIN entries e ON e.series_id = v.series_id
 		WHERE e.shadowed = 0
+		WINDOW vbefore AS (PARTITION BY e.series_id ORDER BY e.position, e.id)
 	), vruns AS MATERIALIZED (
 		SELECT vrows.*,
 			SUM(head) OVER (PARTITION BY series_id ORDER BY position, id ROWS UNBOUNDED PRECEDING) AS run
@@ -210,11 +229,21 @@ function cardQuery(where: string, order: string, limit = ''): string {
 		-- A show merged from seasons: its live season rows, one grouped count
 		-- over the picked *video kinds'* series. Never the merge's journal: a
 		-- season taken out or added is in these rows the moment it is.
-		SELECT f.series_id, COUNT(*) AS season_count
-		FROM series_season_facts f JOIN picked p ON p.id = f.series_id
-		JOIN series ss ON ss.id = f.series_id
-		WHERE ss.kind IN (${SHOW_KINDS_SQL})
-		GROUP BY f.series_id HAVING COUNT(*) > 1
+		-- The two behind the face, with their covers: the show's own season first,
+		-- since the face is its cover wherever it was renumbered to, then by number.
+		SELECT series_id, COUNT(*) AS season_count,
+			MAX(CASE WHEN rn = 2 THEN season END) AS season2,
+			MAX(CASE WHEN rn = 3 THEN season END) AS season3,
+			MAX(CASE WHEN rn = 2 THEN cover_file END) AS scover2,
+			MAX(CASE WHEN rn = 3 THEN cover_file END) AS scover3
+		FROM (
+			SELECT f.series_id, f.season, f.cover_file, ROW_NUMBER() OVER (PARTITION BY f.series_id
+				ORDER BY f.origin_key IS NOT NULL AND f.origin_key IS ss.origin_key DESC, f.season) AS rn
+			FROM series_season_facts f JOIN picked p ON p.id = f.series_id
+			JOIN series ss ON ss.id = f.series_id
+			WHERE ss.kind IN (${SHOW_KINDS_SQL})
+		)
+		GROUP BY series_id HAVING COUNT(*) > 1
 	)
 	SELECT s.id, s.title, s.kind, s.rating, s.favourite,
 		${HIDDEN_SQL} AS hidden, s.hue, s.indexed_at, s.added_at,
@@ -237,13 +266,12 @@ function cardQuery(where: string, order: string, limit = ''): string {
 		ws.work_id AS work_id, w.name AS work_name,
 		-- The part's place, as partPlace counts it (src/lib/library/works.ts),
 		-- not its raw position: a take-out leaves the other positions sparse.
-		(SELECT COUNT(*) FROM work_series n WHERE n.work_id = ws.work_id
-			AND (n.position < ws.position
-				OR (n.position = ws.position AND n.series_id <= ws.series_id))) AS work_part,
-		(SELECT COUNT(*) FROM work_series n WHERE n.work_id = ws.work_id) AS work_size,
+		(${members} AND (n.position < ws.position
+			OR (n.position = ws.position AND n.series_id <= ws.series_id))) AS work_part,
+		(${members}) AS work_size,
 		vs.volume_count, vs.vol1, vs.vol2, vs.vol3, vs.vol4,
 		vs.vchoice1, vs.vchoice2, vs.vchoice3, vs.vchoice4, vs.vol_now, vs.ch_now,
-		sm.season_count
+		sm.season_count, sm.season2, sm.season3, sm.scover2, sm.scover3
 	FROM picked p JOIN series s ON s.id = p.id JOIN roots r ON r.id = s.root_id
 	LEFT JOIN stats t ON t.series_id = s.id LEFT JOIN fresh f ON f.series_id = s.id
 	LEFT JOIN langs l ON l.series_id = s.id
@@ -334,13 +362,18 @@ function volumesOf(row: CardRow): GroupedVolumes | null {
 /** The seasons a merged show's card carries, or null for any other card. */
 function seasonsOf(row: CardRow): GroupedSeasons | null {
 	if (row.season_count == null || !groupedSeasons(row.kind, row.season_count)) return null;
-	return { count: row.season_count };
+	return {
+		count: row.season_count,
+		behind: [[row.season2, row.scover2] as const, [row.season3, row.scover3] as const].flatMap(
+			([season, cover]) => (season === null ? [] : [{ series: row.id, season, cover }])
+		)
+	};
 }
 
 function toCard(row: CardRow): GroupedCard {
 	// A series grouped from volumes: VOLUMES · n on the tile, the first
-	// volumes' covers in the stack; a merged show: SEASONS · n, stripes behind
-	// its own face. A plain card gains no key at all, so every reader that
+	// volumes' covers in the stack; a merged show: SEASONS · n, its other
+	// seasons' covers behind its own face. A plain card gains no key at all, so every reader that
 	// compares whole cards sees the card it always did.
 	const volumes = volumesOf(row);
 	const seasons = seasonsOf(row);
@@ -422,6 +455,17 @@ function progressTier(d: 'ASC' | 'DESC'): string {
 }
 
 /**
+ * A series' public score out of 100, for PUBLIC SCORE's order alone: AniList's and
+ * TMDB's scales are never drawn as one (doc/RATINGS.md, "What everyone gives it"). A
+ * show linked a season at a time is the average of its entries'. NULL for none, which
+ * is last whichever way the order runs.
+ */
+const publicScoreSql = (id: string) => `COALESCE(
+	${catalogueConfigured('tmdb') ? `(SELECT l.public_score * 10 FROM series_tmdb_links l WHERE l.series_id = ${id}),` : ''}
+	(SELECT AVG(COALESCE(l.public_score, l.public_mean)) FROM series_season_links l WHERE l.series_id = ${id}),
+	(SELECT COALESCE(l.public_score, l.public_mean) FROM series_links l WHERE l.series_id = ${id}))`;
+
+/**
  * Each sort in either direction (`?dir=`). RECENTLY READ counts a series
  * never opened as read when it was added, so a new add is found at the
  * top of the default sort; turned round it's the exact mirror, the
@@ -434,6 +478,7 @@ const ORDER: Record<Exclude<Sort, 'random'>, (d: 'ASC' | 'DESC') => string> = {
 	recent: (d) => `COALESCE(t.last_opened, s.added_at) ${d}, s.id ${d}`,
 	title: (d) => `s.title COLLATE NOCASE ${d}, s.id ${d}`,
 	rating: (d) => `s.rating ${d}, s.title COLLATE NOCASE ASC, s.id ASC`,
+	public: (d) => `${publicScoreSql('s.id')} ${d} NULLS LAST, s.title COLLATE NOCASE ASC, s.id ASC`,
 	added: (d) => `s.added_at ${d}, s.id ${d}`
 };
 
@@ -670,7 +715,7 @@ export function listSeries(
 ): GroupedCard[] {
 	const where = listWhere(opts);
 	const rows = getDb()
-		.prepare(cardQuery(where.sql, orderFor(opts), 'LIMIT ? OFFSET ?'))
+		.prepare(cardQuery(opts.reveal, where.sql, orderFor(opts), 'LIMIT ? OFFSET ?'))
 		// SQLite reads a negative LIMIT as none.
 		.all(...where.params, opts.limit ?? -1, opts.offset ?? 0) as CardRow[];
 	return withEditions(rows.map(toCard));
@@ -736,10 +781,10 @@ function byWork(parts: ReturnType<typeof partsOfWorks>): Map<number, typeof part
 }
 
 /** The cards for these series, in one query: a page asks once, never per tile. */
-function cardsOf(ids: number[]): Map<number, GroupedCard> {
+function cardsOf(ids: number[], reveal: boolean): Map<number, GroupedCard> {
 	if (ids.length === 0) return new Map();
 	const rows = getDb()
-		.prepare(cardQuery(`s.id IN (${ids.map(() => '?').join(',')})`, 's.id'))
+		.prepare(cardQuery(reveal, `s.id IN (${ids.map(() => '?').join(',')})`, 's.id'))
 		.all(...ids) as CardRow[];
 	return new Map(withEditions(rows.map(toCard)).map((c) => [c.id, c]));
 }
@@ -755,7 +800,8 @@ function workCard(
 	name: string,
 	face: GroupedCard,
 	parts: ReturnType<typeof partsOfWorks>,
-	cover: string | null
+	cover: string | null,
+	partial: boolean
 ): GroupedCard & { tile: WorkTile } {
 	const ordered = inOrder(parts);
 	const rated = ordered.filter((p) => p.rating > 0);
@@ -787,6 +833,7 @@ function workCard(
 			parts: ordered,
 			newCount: ordered.reduce((n, p) => n + p.newCount, 0),
 			hidden: ordered.some((p) => p.hidden),
+			partial,
 			cover
 		} satisfies WorkTile
 	};
@@ -813,6 +860,8 @@ function unitOrder(sort: Sort, dir: Dir, shelf: string | undefined, seed = 1): s
 		return shelf === 'new' ? `k.arrived_at ${d}, u.series ${d}` : `k.added_at ${d}, u.series ${d}`;
 	if (sort === 'rating')
 		return `COALESCE(k.rating, 0) ${d}, COALESCE(w.name, fs.title) COLLATE NOCASE ASC, u.series ASC`;
+	if (sort === 'public')
+		return `k.public ${d} NULLS LAST, COALESCE(w.name, fs.title) COLLATE NOCASE ASC, u.series ASC`;
 	if (sort === 'progress') {
 		const begun = `(k.opened > 0 OR k.read_count > 0)`;
 		const reading = `(${begun} AND k.read_count < k.entry_count)`;
@@ -869,7 +918,10 @@ function unitQuery(where: string, vis: string, order: string, limit = ''): strin
 			MAX(COALESCE(st.last_opened, s.added_at)) AS touched,
 			SUM(COALESCE(st.entry_count, 0)) AS entry_count,
 			SUM(COALESCE(st.read_count, 0)) AS read_count,
-			COUNT(st.last_opened) AS opened
+			COUNT(st.last_opened) AS opened${
+				// Read for its own order alone: every other would look up a score a series.
+				order.startsWith('k.public') ? `, AVG(${publicScoreSql('m.series')}) AS public` : ''
+			}
 		FROM members m JOIN series s ON s.id = m.series
 		LEFT JOIN stats st ON st.series_id = m.series
 		GROUP BY unit
@@ -909,10 +961,11 @@ export function listTiles(
 		.prepare(unitQuery(where.sql, visibility(opts.reveal), order, 'LIMIT ? OFFSET ?'))
 		.all(...where.params, opts.limit ?? -1, opts.offset ?? 0) as UnitRow[];
 	if (rows.length === 0) return [];
-	const cards = cardsOf([...new Set(rows.map((r) => r.seriesId))]);
+	const cards = cardsOf([...new Set(rows.map((r) => r.seriesId))], opts.reveal);
 	const workIds = [...new Set(rows.map((r) => r.workId).filter((id): id is number => id != null))];
 	const parts = byWork(partsOfWorks(workIds, opts.reveal));
 	const covers = workCovers(workIds, opts.reveal);
+	const partial = partialWorks([...parts.values()].flat());
 	return rows.map((row) => {
 		const face = cards.get(row.seriesId)!;
 		if (row.workId == null) return { ...face, work: null };
@@ -922,7 +975,8 @@ export function listTiles(
 			row.workName ?? face.title,
 			face,
 			own,
-			covers.get(row.workId) ?? null
+			covers.get(row.workId) ?? null,
+			partial.has(row.workId)
 		);
 	});
 }
@@ -955,10 +1009,11 @@ export function tilesOf(ids: readonly number[], reveal: boolean): GroupedCard[] 
 		.prepare(unitQuery(`${all.sql} AND ${near}`, visibility(reveal), 'u.series'))
 		.all(...all.params, want, ...all.params, want, ...all.params) as UnitRow[];
 	if (rows.length === 0) return [];
-	const cards = cardsOf([...new Set(rows.map((r) => r.seriesId))]);
+	const cards = cardsOf([...new Set(rows.map((r) => r.seriesId))], reveal);
 	const workIds = [...new Set(rows.map((r) => r.workId).filter((id): id is number => id != null))];
 	const parts = byWork(partsOfWorks(workIds, reveal));
 	const covers = workCovers(workIds, reveal);
+	const partial = partialWorks([...parts.values()].flat());
 	return rows.map((row) => {
 		const face = cards.get(row.seriesId)!;
 		if (row.workId == null) return { ...face, work: null };
@@ -967,7 +1022,8 @@ export function tilesOf(ids: readonly number[], reveal: boolean): GroupedCard[] 
 			row.workName ?? face.title,
 			face,
 			parts.get(row.workId) ?? [],
-			covers.get(row.workId) ?? null
+			covers.get(row.workId) ?? null,
+			partial.has(row.workId)
 		);
 	});
 }
@@ -1038,7 +1094,7 @@ export function continueReading(
 			AND EXISTS (SELECT 1 FROM entries e WHERE e.series_id = s.id AND e.last_opened_at IS NOT NULL)
 			AND EXISTS (SELECT 1 FROM entries e WHERE e.series_id = s.id AND e.shadowed = 0 AND e.matter = '' AND e.read_at IS NULL)`;
 	const rows = db
-		.prepare(cardQuery(`s.id IN (SELECT s.id ${open})`, `t.last_opened DESC`))
+		.prepare(cardQuery(reveal, `s.id IN (SELECT s.id ${open})`, `t.last_opened DESC`))
 		.all() as CardRow[];
 	// A book in a series of books is named by its place in the user's order
 	// ("Book 3"), since its own label is just "Book" (doc/BOOKS.md).
@@ -1054,16 +1110,14 @@ export function continueReading(
 	// lists them, so the row and the screen cannot disagree. Read only for a
 	// card that carries volumes: a plain row pays nothing.
 	const volumeEntries = db.prepare(
-		`SELECT id, file, volume, matter FROM entries WHERE series_id = ? AND shadowed = 0
+		`SELECT id, file, volume, available, matter FROM entries WHERE series_id = ? AND shadowed = 0
 		ORDER BY position, id`
 	);
 	function volumeAt(card: GroupedCard, entryId: number): VolumeAt | undefined {
 		if (!card.volumes) return undefined;
-		// `volumePlace` reads only these four fields of an entry.
-		const entries = volumeEntries.all(card.id) as Pick<
-			SeriesEntry,
-			'id' | 'file' | 'volume' | 'matter'
-		>[];
+		// `volumePlace` reads only these five fields of an entry.
+		const entries = volumeEntries.all(card.id) as (VolumeFacts &
+			Pick<SeriesEntry, 'id' | 'matter'>)[];
 		return (
 			volumePlace({ kind: card.kind, entries: entries as SeriesEntry[] }, { id: entryId }) ??
 			undefined
@@ -1198,7 +1252,10 @@ export function continueReading(
 		// The part CONTINUE opens may be the one it has not started, which the
 		// open-series query above does not carry (it has no last open). One read
 		// for the shown Works' parts, never one per Work.
-		const extra = cardsOf([...new Set(picks.map((p) => p.seriesId).filter((id) => !byId.has(id)))]);
+		const extra = cardsOf(
+			[...new Set(picks.map((p) => p.seriesId).filter((id) => !byId.has(id)))],
+			reveal
+		);
 		for (const pick of picks) {
 			const card = byId.get(pick.seriesId) ?? extra.get(pick.seriesId);
 			if (card) out.set(pick.id, { card, work: { ...pick.work, partTitle: card.title } });
@@ -1259,18 +1316,17 @@ export function listShelves(opts: { reveal: boolean; withNew: boolean }): Shelf[
 	// and RATED are filters too.
 
 	const collections = db
-		.prepare(`SELECT id, name FROM collections ORDER BY position, id`)
-		.all() as {
-		id: number;
-		name: string;
-	}[];
+		.prepare(
+			`SELECT id, name, EXISTS (SELECT 1 FROM collection_series WHERE collection_id = c.id) AS held
+			FROM collections c ORDER BY position, id`
+		)
+		.all() as { id: number; name: string; held: number }[];
 	for (const c of collections) {
-		shelves.push({
-			key: `c:${c.id}`,
-			name: c.name,
-			kind: 'collection',
-			count: n(shelfClause(`c:${c.id}`).sql, c.id)
-		});
+		const count = n(shelfClause(`c:${c.id}`).sql, c.id);
+		// A shelf only hidden series are on is named nowhere while reveal is off: its name is
+		// theirs. One with nothing on it is the reader's own, made and not filled yet.
+		if (!opts.reveal && count === 0 && c.held) continue;
+		shelves.push({ key: `c:${c.id}`, name: c.name, kind: 'collection', count });
 	}
 
 	// A hidden root is itself a shelf while reveal is on, and does not exist
@@ -1355,6 +1411,7 @@ export function search(query: string, reveal: boolean, limit = 30): SearchResult
 	const rows = db
 		.prepare(
 			cardQuery(
+				reveal,
 				`s.id IN (SELECT s.id ${matched})`,
 				`(s.title LIKE @like ESCAPE '\\') DESC, ${altLike} DESC, ${volLike} DESC, s.title COLLATE NOCASE`,
 				'LIMIT @limit'
@@ -1413,19 +1470,22 @@ export function search(query: string, reveal: boolean, limit = 30): SearchResult
 	const workIds = workRows.map((w) => w.id);
 	const parts = byWork(partsOfWorks(workIds, reveal));
 	const covers = workCovers(workIds, reveal);
+	const partial = partialWorks([...parts.values()].flat());
 	// The face is CONTINUE's part, or the last part once the run is read
 	// (`facePart`): a Work whose every part is finished is still one the user
 	// typed the name of, and leaving it out of the hits would hide it entirely.
 	const faceIds = workIds
 		.map((id) => facePart(parts.get(id) ?? [])?.seriesId)
 		.filter((id): id is number => id !== undefined);
-	const faces = cardsOf([...new Set(faceIds)]);
+	const faces = cardsOf([...new Set(faceIds)], reveal);
 	const works: WorkTile[] = [];
 	for (const row of workRows) {
 		const own = parts.get(row.id) ?? [];
 		const face = faces.get(facePart(own)?.seriesId ?? -1);
 		if (!face) continue;
-		works.push(workCard(row.id, row.name, face, own, covers.get(row.id) ?? null).tile);
+		works.push(
+			workCard(row.id, row.name, face, own, covers.get(row.id) ?? null, partial.has(row.id)).tile
+		);
 	}
 
 	return {
@@ -1446,8 +1506,9 @@ export function seriesDetail(id: number, reveal: boolean): SeriesDetail | null {
 	const db = getDb();
 	// Asked by id, a browsing record (doc/READING-ONLINE.md) is found: its player and
 	// reader run on it. Only hiddenness applies.
-	const row = db.prepare(cardQuery(`s.id = ? AND ${reveal ? '1' : VISIBLE}`, 's.id')).get(id) as
-		CardRow | undefined;
+	const row = db
+		.prepare(cardQuery(reveal, `s.id = ? AND ${reveal ? '1' : VISIBLE}`, 's.id'))
+		.get(id) as CardRow | undefined;
 	if (!row) return null;
 	const collections = (
 		db.prepare(`SELECT collection_id FROM collection_series WHERE series_id = ?`).all(id) as {

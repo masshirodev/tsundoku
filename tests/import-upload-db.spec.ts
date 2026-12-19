@@ -370,6 +370,52 @@ describe('the preview, and IMPORT', () => {
 		}
 	});
 
+	it('counts as rated only the series the viewer may see, and never more than it rated', () => {
+		const stored = b.importRow(first)!.outcome;
+		const made = db()
+			.prepare(`SELECT series_id FROM import_series WHERE import_id = ? AND created = 1`)
+			.pluck()
+			.all(first) as number[];
+		const shown = made.filter(
+			(id) => db().prepare(`SELECT hidden FROM series WHERE id = ?`).pluck().get(id) === 0
+		);
+		expect(shown.length).toBeGreaterThan(2);
+		const rate = db().prepare(`UPDATE series SET rating = ? WHERE id = ?`);
+		const hide = db().prepare(`UPDATE series SET hidden = ? WHERE id = ?`);
+		const setOutcome = db().prepare(`UPDATE imports SET outcome = ? WHERE id = ?`);
+		const told = (reveal: boolean) => {
+			const entry = log.importLog(reveal).find((e) => e.kind === 'backup' && e.id === first);
+			const row = log.visibleRow(b.importRow(first)!, reveal).outcome.rated;
+			expect(entry?.kind === 'backup' ? entry.outcome.rated : null).toBe(row);
+			return row;
+		};
+		const before = shown.map((id) =>
+			db().prepare(`SELECT rating FROM series WHERE id = ?`).pluck().get(id)
+		);
+		try {
+			setOutcome.run(JSON.stringify({ ...stored, rated: 2 }), first);
+			for (const id of shown) rate.run(0, id);
+			rate.run(8, shown[0]);
+			rate.run(6, shown[1]);
+			expect([told(false), told(true)]).toEqual([2, 2]);
+			hide.run(1, shown[0]);
+			expect([told(false), told(true)]).toEqual([1, 2]);
+			hide.run(0, shown[0]);
+			// A third the reader rated since isn't one it did.
+			rate.run(9, shown[2]);
+			expect(told(false)).toBe(2);
+			// One from before the count was kept has none to say.
+			const { rated: _rated, ...older } = stored;
+			void _rated;
+			setOutcome.run(JSON.stringify(older), first);
+			expect(told(false)).toBeUndefined();
+		} finally {
+			shown.forEach((id, i) => rate.run(before[i], id));
+			hide.run(0, shown[0]);
+			setOutcome.run(JSON.stringify(stored), first);
+		}
+	});
+
 	it('names in its log entry only the shelves a series the viewer may see is on', () => {
 		const stored = b.importRow(first)!.outcome;
 		// What the import put on shelves: 'To Read', with only Myst on it.
@@ -508,6 +554,31 @@ describe('a second backup of the same library', () => {
 				.get(d.id)
 		).toEqual({ n: 1 });
 		expect(log.importCounts(second, true)).toMatchObject({ fresh: 1, merged: 4 });
+	});
+
+	it('says a shelf is here only to a viewer who may see what is on it', async () => {
+		const d = series('Drawing: Saikyou Mangaka')!;
+		const here = (reveal: boolean) =>
+			['Mine', 'To Read', 'Empty One'].map((n) =>
+				b.libraryFacts('mihon', -1, db(), reveal).shelves.has(n)
+			);
+		const empty = db().prepare(`INSERT INTO collections (name, position) VALUES ('Empty One', 91)`);
+		const made = empty.run().lastInsertRowid;
+		try {
+			expect([here(false), here(true)]).toEqual([
+				[true, true, true],
+				[true, true, true]
+			]);
+			// Mine holds this one alone, and To Read a visible one.
+			setHidden([d.id], true);
+			expect([here(false), here(true)]).toEqual([
+				[false, true, true],
+				[true, true, true]
+			]);
+		} finally {
+			setHidden([d.id], false);
+			db().prepare(`DELETE FROM collections WHERE id = ?`).run(made);
+		}
 	});
 
 	it('a series deleted in the app is counted as gone, and stays', async () => {
@@ -682,6 +753,96 @@ describe('an import whose process died', () => {
 		await held.job;
 		await b.settled();
 		expect(b.importRow(id)!.state).toBe('done');
+	});
+});
+
+describe('several series in one commit', () => {
+	const many = (from: string, n: number) =>
+		gz(
+			backup(
+				[],
+				Array.from({ length: n }, (_, i) => [
+					[1, 2131019126180322627n],
+					[2, `/series/${from}-${i}`],
+					[3, `${from} ${i}`],
+					[
+						16,
+						[
+							[1, `/chapters/${from}-${i}`],
+							[2, 'Chapter 1'],
+							[9, { f32: 1 }]
+						]
+					],
+					[100, true]
+				]) as never
+			)
+		);
+	const start = async (bytes: Uint8Array) => {
+		const r = await upload(bytes);
+		const id = r.state === 'read' ? r.id : -1;
+		expect(await b.startBackupImport(id)).toEqual({ started: true });
+		return id;
+	};
+	/** What STOPPED says, and the series the import is known to have written. */
+	const counts = (id: number) => ({
+		done: b.importRow(id)!.seriesDone,
+		wrote: (
+			db().prepare(`SELECT COUNT(*) AS n FROM import_series WHERE import_id = ?`).get(id) as {
+				n: number;
+			}
+		).n
+	});
+
+	it('gives way between them, with the count right each time', async () => {
+		const id = await start(many('batched', 70));
+		const seen = new Set<number>();
+		while (['running', 'waiting'].includes(b.importRow(id)!.state)) {
+			const { done, wrote } = counts(id);
+			expect(done).toBe(wrote);
+			seen.add(done);
+			await new Promise((r) => setImmediate(r));
+		}
+		await b.settled();
+		expect(b.importRow(id)!.state).toBe('done');
+		const total = b.importRow(id)!.seriesTotal!;
+		const between = [...seen].filter((n) => n > 0 && n < total);
+		expect(between.length).toBeGreaterThanOrEqual(3);
+		for (const [i, n] of between.entries())
+			expect(n - (between[i - 1] ?? 0)).toBeLessThanOrEqual(20);
+		expect(counts(id)).toEqual({ done: total, wrote: total });
+	});
+
+	it.each([
+		['a series', `BEFORE INSERT ON series WHEN NEW.title = 'thrown 24'`],
+		[
+			'its place in the count',
+			`BEFORE UPDATE OF series_done ON imports WHEN NEW.series_done = OLD.series_total - 5`
+		]
+	])('one that throws (%s) is not there, and those before it are, counted', async (_, when) => {
+		db().exec(`DELETE FROM series WHERE title LIKE 'thrown %';
+			CREATE TRIGGER throwing ${when} BEGIN SELECT RAISE(ABORT, 'made to throw'); END`);
+		let id: number;
+		try {
+			id = await start(many('thrown', 30));
+			await b.settled();
+		} finally {
+			db().exec(`DROP TRIGGER throwing`);
+		}
+		expect(b.importRow(id)!.state).toBe('failed');
+		const { done, wrote } = counts(id);
+		expect(done).toBe(wrote);
+		const there = (
+			db().prepare(`SELECT title FROM series WHERE title LIKE 'thrown %' ORDER BY id`).all() as {
+				title: string;
+			}[]
+		).map((s) => s.title);
+		// In the middle of the second commit: some of it stands, the one that threw doesn't.
+		expect(there.length).toBeGreaterThan(20);
+		expect(there).toEqual(Array.from({ length: there.length }, (_, i) => `thrown ${i}`));
+		expect(there.length).toBeLessThan(30);
+		expect(jobs().at(-1)!.finished_at).not.toBeNull();
+		expect(done - there.length).toBeGreaterThanOrEqual(0);
+		expect(done - there.length).toBeLessThanOrEqual(4);
 	});
 });
 

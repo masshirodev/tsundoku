@@ -156,9 +156,9 @@ export class LibrarySaving {
 			if (made && (made.state !== 'made' || made.bytes !== bytes)) return not({ end: 'failed' });
 			if (out.asks) this.state = { at: 'sheet', bytes };
 			const end = await out.finish(name);
-			if (end.end === 'saved') this.#said(id, end.name, bytes);
 			if (!ours()) return;
 			if (end.end !== 'saved') return not(end);
+			this.#said(id, end.name, bytes);
 			this.#now = null;
 			this.state = {
 				at: 'saved',

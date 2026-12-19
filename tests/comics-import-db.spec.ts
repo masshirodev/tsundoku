@@ -1,0 +1,289 @@
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { crc32 } from 'node:zlib';
+import sharp from 'sharp';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { zip } from './helpers/zip-writer';
+
+// Before anything imports db.ts: getDb() reads this once and memoises.
+process.env.DATABASE_PATH = ':memory:';
+const top = mkdtempSync(join(tmpdir(), 'tsundoku-comics-'));
+process.env.COVER_DIR = join(top, 'covers');
+
+const { getDb } = await import('$lib/server/db');
+const { runImport } = await import('$lib/server/import');
+const { readName } = await import('$lib/server/import/comics');
+const { manifest, readPage } = await import('$lib/server/pages');
+const { readCover, refreshSeriesCover } = await import('$lib/server/covers');
+
+/** Loose comics under Library/ (doc/IMPORT-FORMATS.md, "Loose comics"), of made-up pages. */
+const there = spawnSync('bsdtar', ['--version']).status === 0;
+/** A number as RAR 5 writes it: seven bits a byte, the lowest first. */
+const vint = (n: number): number[] =>
+	n < 0x80 ? [n] : [(n & 0x7f) | 0x80, ...vint(Math.floor(n / 128))];
+const le32 = (n: number) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
+/** A RAR 5 of stored members, by hand: nothing here can make one (doc/IMPORT-FORMATS.md, "Loose comics"). */
+const rar = (members: [name: string, data: Uint8Array][]): Buffer => {
+	const block = (type: number, body: number[], data?: Uint8Array) => {
+		const head = [
+			...vint(type),
+			...vint(data ? 2 : 0),
+			...(data ? vint(data.length) : []),
+			...body
+		];
+		const sized = Buffer.from([...vint(head.length), ...head]);
+		return Buffer.concat([Buffer.from(le32(crc32(sized))), sized, data ?? Buffer.alloc(0)]);
+	};
+	return Buffer.concat([
+		Buffer.from('Rar!\x1a\x07\x01\x00', 'latin1'),
+		block(1, vint(0)),
+		...members.map(([name, data]) => {
+			const n = Buffer.from(name);
+			return block(
+				2,
+				[
+					...vint(4),
+					...vint(data.length),
+					...vint(0o100644),
+					...le32(crc32(data)),
+					...vint(0),
+					...vint(1),
+					...vint(n.length),
+					...n
+				],
+				data
+			);
+		}),
+		block(5, vint(0))
+	]);
+};
+
+const db = getDb();
+const library = join(top, 'library');
+const put = (path: string, data: Uint8Array) => {
+	mkdirSync(join(library, path, '..'), { recursive: true });
+	writeFileSync(join(library, path), data);
+};
+const pages = (...names: string[]): [string, Buffer][] => names.map((n) => [n, Buffer.from(n)]);
+const cbz = (names: string[], info = '') =>
+	zip([
+		...pages(...names).map(([name, data]) => ({ name, data })),
+		...(info ? [{ name: 'ComicInfo.xml', data: Buffer.from(info) }] : [])
+	]);
+const rows = () =>
+	db
+		.prepare(
+			`SELECT s.title, s.kind, s.direction, e.label, e.position, e.page_count AS pages, e.available, e.file
+			FROM entries e JOIN series s ON s.id = e.series_id ORDER BY s.title, s.path, e.position`
+		)
+		.all() as {
+		title: string;
+		kind: string;
+		direction: string | null;
+		label: string;
+		position: number;
+		pages: number;
+		available: number;
+		file: string;
+	}[];
+const brief = () => rows().map((r) => `${r.title} | ${r.label} | ${r.pages}`);
+const entry = (title: string) =>
+	db
+		.prepare(`SELECT e.id FROM entries e JOIN series s ON s.id = e.series_id WHERE s.title = ?`)
+		.pluck()
+		.get(title) as number;
+
+beforeEach(() => {
+	db.exec('DELETE FROM series; DELETE FROM roots');
+	rmSync(library, { recursive: true, force: true });
+	rmSync(process.env.COVER_DIR!, { recursive: true, force: true });
+	mkdirSync(join(library, 'Library'), { recursive: true });
+});
+afterEach(() => void delete process.env.BSDTAR);
+afterAll(() => rmSync(top, { recursive: true, force: true }));
+
+describe('what a comic’s name says', () => {
+	it.each([
+		['The Long Ferry v01 - Wake (1991) (digital).cbr', 'The Long Ferry', 1, 'Vol.'],
+		['The Long Ferry v10.cbr', 'The Long Ferry', 10, 'Vol.'],
+		['The Long Ferry, Vol. 2.5.cbz', 'The Long Ferry', 2.5, 'Vol.'],
+		['The_Long_Ferry_012_(2015)_[scan-3].cbz', 'The Long Ferry', 12, 'Vol.'],
+		['The Long Ferry #7 - 1984.cbz', 'The Long Ferry', 7, 'Vol.'],
+		['The Long Ferry v02 c011.cbz', 'The Long Ferry', 11, 'Ch.'],
+		['The Long Ferry - Chapter 12.cbz', 'The Long Ferry', 12, 'Ch.'],
+		['99 Ferries v03.cbz', '99 Ferries', 3, 'Vol.'],
+		['Harbour 2049.cbz', 'Harbour 2049', -1, 'Vol.'],
+		['Harbour 51 003.cbz', 'Harbour 51', 3, 'Vol.'],
+		['Wake.cbz', 'Wake', -1, 'Vol.'],
+		['012.cbz', '012', 12, 'Vol.']
+	])('%s', (file, series, number, unit) => {
+		expect(readName(file)).toEqual({ series, number, unit });
+	});
+});
+
+describe('a scan', () => {
+	it.skipIf(!there)(
+		'a file is a volume, the files of one name one series, each folder by itself (skipped with no bsdtar)',
+		async () => {
+			put('Library/The Long Ferry v02 - Wake.cbr', rar(pages('2.png', '10.png', '1.png')));
+			put('Library/The Long Ferry v01 - Ash (1991).cbr', rar(pages('1.png', '2.png')));
+			put('Library/the long ferry v10.cbz', cbz(['1.png']));
+			put('Library/Deep/The Long Ferry v01.cbz', cbz(['1.png', '2.png', '3.png', '4.png']));
+			// A ZIP somebody called a CBR.
+			put('Library/Wake.cbr', cbz(['1.png', '2.png', '3.png', '4.png', '5.png']));
+			put('Library/.hidden v01.cbz', cbz(['1.png']));
+			await runImport(library);
+			expect(brief()).toEqual([
+				'The Long Ferry | Vol. 1 | 2',
+				'The Long Ferry | Vol. 2 | 3',
+				'The Long Ferry | Vol. 10 | 1',
+				'The Long Ferry | Vol. 1 | 4',
+				'Wake | Wake | 5'
+			]);
+			expect(rows().every((r) => r.direction === 'ltr' && r.available === 1)).toBe(true);
+			const before = [rows(), db.prepare(`SELECT id, origin_key, path FROM series`).all()];
+			await runImport(library);
+			expect([rows(), db.prepare(`SELECT id, origin_key, path FROM series`).all()]).toEqual(before);
+		}
+	);
+
+	it('takes the series, the number and the kind from ComicInfo.xml when it has one', async () => {
+		put(
+			'Library/lf-a.cbz',
+			cbz(
+				['1.png'],
+				`<ComicInfo><Series>The Long Ferry</Series><Number>3</Number><Genre>Manhwa, Drama</Genre></ComicInfo>`
+			)
+		);
+		await runImport(library);
+		expect(brief()).toEqual(['The Long Ferry | Vol. 3 | 1']);
+		expect(rows()[0]).toMatchObject({ kind: 'manhwa', direction: null });
+	});
+
+	it('leaves the EPUB importer’s books alone, and it leaves these', async () => {
+		put('Library/The Long Ferry v01.cbz', cbz(['1.png']));
+		put('Library/The Long Ferry v01.epub', cbz(['1.png']));
+		await runImport(library);
+		const keys = () =>
+			db.prepare(`SELECT origin_key FROM series ORDER BY origin_key`).pluck().all() as string[];
+		const first = keys();
+		expect(first.map((k) => k.split(':')[0])).toEqual(['comic', 'epub']);
+		await runImport(library);
+		expect(keys()).toEqual(first);
+	});
+
+	it('a library with none has no such source', async () => {
+		put('Library/.hidden v01.cbz', cbz(['1.png']));
+		expect((await runImport(library)).sources).toHaveLength(1);
+		put('Library/Deep/Wake.cbz', cbz(['1.png']));
+		expect((await runImport(library)).sources).toHaveLength(2);
+	});
+
+	it('a file that went stays as an EPUB that went does: nothing is marked or deleted', async () => {
+		put('Library/The Long Ferry v01.cbz', cbz(['1.png']));
+		put('Library/The Long Ferry v02.cbz', cbz(['1.png']));
+		await runImport(library);
+		rmSync(join(library, 'Library/The Long Ferry v01.cbz'));
+		await runImport(library);
+		expect(rows().map((r) => [r.label, r.available])).toEqual([
+			['Vol. 1', 1],
+			['Vol. 2', 1]
+		]);
+	});
+});
+
+describe('reading one', () => {
+	it.skipIf(!there)('in natural order, from the cache (skipped with no bsdtar)', async () => {
+		put('Library/Wake.cbr', rar(pages('10.png', '2.png')));
+		await runImport(library);
+		const m = await manifest(entry('Wake'), false);
+		expect(m!.pages).toHaveLength(2);
+		const read = async (i: number) => {
+			const p = (await readPage(entry('Wake'), i, false))!;
+			const out: Buffer[] = [];
+			for await (const c of p.body as AsyncIterable<Buffer>) out.push(c);
+			return [p.type, Buffer.concat(out).toString()];
+		};
+		expect([await read(0), await read(1)]).toEqual([
+			['image/png', '2.png'],
+			['image/png', '10.png']
+		]);
+		// Another file under the name is another version, or a page kept would be the old one's.
+		put('Library/Wake.cbr', rar(pages('1.png', '2.png', '3.png')));
+		const again = await manifest(entry('Wake'), false);
+		expect(again!.pages).toHaveLength(3);
+		expect(again!.version).not.toBe(m!.version);
+		// The same file is the same version, its cache gone or not, and a page kept stays good.
+		rmSync(join(process.env.COVER_DIR!, 'comics'), { recursive: true });
+		await new Promise((r) => setTimeout(r, 20));
+		expect((await manifest(entry('Wake'), false))!.version).toBe(again!.version);
+		// One of as many pages and the same date is told by its size.
+		const at = statSync(join(library, 'Library/Wake.cbr')).mtime;
+		put('Library/Wake.cbr', rar(pages('1.png', '2.png', '13.png')));
+		utimesSync(join(library, 'Library/Wake.cbr'), at, at);
+		expect((await manifest(entry('Wake'), false))!.version).not.toBe(again!.version);
+	});
+
+	it('a ZIP called a CBR reads as the ZIP it is, with no bsdtar', async () => {
+		process.env.BSDTAR = join(top, 'no such program');
+		put('Library/Wake.cbr', cbz(['1.png', '2.png']));
+		await runImport(library);
+		expect((await manifest(entry('Wake'), false))!.pages).toHaveLength(2);
+		expect((await readPage(entry('Wake'), 1, false))!.type).toBe('image/png');
+	});
+
+	it.skipIf(!there)(
+		'a RAR called a CBZ reads as the RAR it is, its cover too (skipped with no bsdtar)',
+		async () => {
+			const png = await sharp({
+				create: { width: 60, height: 90, channels: 3, background: '#274' }
+			})
+				.png()
+				.toBuffer();
+			put(
+				'Library/The Long Ferry v01.cbz',
+				rar([
+					['10.png', Buffer.from('ten')],
+					['2.png', png]
+				])
+			);
+			await runImport(library);
+			expect(brief()).toEqual(['The Long Ferry | Vol. 1 | 2']);
+			const id = entry('The Long Ferry');
+			expect((await manifest(id, true))!.pages).toHaveLength(2);
+			const first = (await readPage(id, 0, true))!;
+			const out: Buffer[] = [];
+			for await (const c of first.body as AsyncIterable<Buffer>) out.push(c);
+			expect([first.type, Buffer.concat(out)]).toEqual(['image/png', png]);
+			const series = db.prepare(`SELECT id FROM series`).pluck().get() as number;
+			await refreshSeriesCover(series);
+			expect(await readCover(series, true)).not.toBeNull();
+		}
+	);
+
+	it('with no bsdtar it is listed and here, its failure counted, and the reader says why', async () => {
+		put('Library/Wake.cbr', rar(pages('1.png', '2.png')));
+		process.env.BSDTAR = join(top, 'no such program');
+		const summary = await runImport(library);
+		expect(summary.failedFiles).toBe(1);
+		expect(rows()[0]).toMatchObject({ available: 1, pages: 0 });
+		await expect(manifest(entry('Wake'), false)).rejects.toMatchObject({
+			status: 415,
+			body: { message: expect.stringContaining('NO bsdtar') }
+		});
+		// Hidden is not found, not "can't be opened".
+		db.prepare(`UPDATE series SET hidden = 1`).run();
+		expect(await manifest(entry('Wake'), false)).toBeNull();
+	});
+
+	it('a scan with no bsdtar doesn’t forget how many pages it has', async () => {
+		put('Library/Wake.cbr', rar(pages('1.png', '2.png')));
+		process.env.BSDTAR = join(top, 'no such program');
+		await runImport(library);
+		db.prepare(`UPDATE entries SET page_count = 2`).run();
+		await runImport(library);
+		expect(rows()[0]).toMatchObject({ available: 1, pages: 2 });
+	});
+});

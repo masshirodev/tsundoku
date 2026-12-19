@@ -184,7 +184,14 @@ key of its own and has books grouped into it follows that key.
 rebuild from.** What such a book keeps is its chapter's address and
 `origin_source` (only MOVE writes it); the source id and the manga's address
 went with its series row, and nothing else recorded them. Such a book answers
-`none` until it is added again from the source.
+`none` until it is added again from the source, **or a Mihon backup names it**
+(`giveKeyBack`, `import/write.ts`). Two mirrors of one site give a chapter one
+address, so the key is written only where nothing is left to guess: the
+backup's series is that one chapter, one entry in the whole library has its
+address, and that entry is a keyless book in a group of two or more with no key
+of its own, whose `origin_source`, where MOVE wrote one, is the backup's. The
+group is then named from its root, as GROUP names it, so the next download
+lands beside the other books' files. A book that has its key is never touched.
 
 ### A volume's cover
 
@@ -271,7 +278,7 @@ The model is the same tables again:
 
 | Thing             | What it is                                                                                          |
 | ----------------- | --------------------------------------------------------------------------------------------------- |
-| Volume            | Every entry of one EPUB file, in a `novel` series.                                                  |
+| Volume            | Every entry of one EPUB file, in a `novel` series; a chapter not downloaded, by its volume's title. |
 | Series of volumes | A `novel` whose entries come from two or more files (`isVolumeSeries()`).                           |
 | `entries.volume`  | The title of the book an entry came from, set by grouping (migration 16). `''` in a one-book novel. |
 | An entry's `file` | Relative to the series' path, as always. Grouping takes the folder the volumes share.               |
@@ -281,7 +288,8 @@ What grouping does (`groupVolumes` in `src/lib/server/books.ts`):
 - every entry moves to the series, keeping its read state, position in the
   book and log rows. Positions run 1…n across the volumes, in the order chosen;
 - each file is re-expressed from the shared folder
-  (`Light novels/Winter Garden Vol 1.epub`);
+  (`Light novels/Winter Garden Vol 1.epub`). A chapter not downloaded has none
+  and keeps none;
 - the series takes the highest rating of its volumes, FAV if any had it, all
   their tags and shelves, and the first volume's cover (made off the request);
 - the series takes the first volume's layout (`direction`) and page direction
@@ -300,10 +308,19 @@ VOLUME 2 · 12 · 3 READ"), each with its own front and back matter. Only the vo
 being read folds its read chapters. The text reader downloads each volume's
 EPUB on its own, when reading reaches it ([`TEXT-READER.md`](TEXT-READER.md)).
 
+Volumes of an **online novel** may be downloaded in part or not at all. Two
+entries beside each other are of one volume when they are of one file, or, where
+either has no file of its own (`hasOwnFile`), of one `entries.volume`
+(`sameVolume` in `src/lib/library/series.ts`; the card query says it in SQL). So a
+volume's missing chapters stay under its head and the next volume has its own. A
+group made before GROUP left their `file` empty holds the folder there, and reads
+the same. Two volumes of one title beside each other, neither with a file, are one.
+
 **UNGROUP** (`takeOutVolumes`) gives every volume a series of its own again:
 
 - its book's title;
-- its folder and file name;
+- its folder and file name. A chapter not downloaded has no file, and a volume with
+  none downloaded no folder, as ADD leaves a novel;
 - the series' rating, FAV, tags and shelves;
 - the series' layout and page direction (`direction`, `text_direction`: an
   R→L novel's volumes read R→L on their own);

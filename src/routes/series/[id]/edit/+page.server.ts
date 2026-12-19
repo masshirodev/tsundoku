@@ -2,7 +2,7 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { isRevealed } from '$lib/server/prefs';
 import { tvAsks } from '$lib/server/library-file/view';
-import { saveSeries } from '$lib/server/series-edit';
+import { isShow, saveSeries } from '$lib/server/series-edit';
 import { editOf, TOLD, type Typed } from '$lib/library/series-edit';
 import { coversChanged, refreshSeriesCover } from '$lib/server/covers';
 import { openedFacts, parsePosted, postedCovers } from '../posted-facts';
@@ -52,7 +52,8 @@ export const actions: Actions = {
 			status: text('status') ?? opened.was.status.value,
 			keep: {},
 			cover,
-			kind
+			kind,
+			asked: text('asked') !== null
 		};
 		const added = text('add')?.trim();
 		if (added) typed.names.push(added);
@@ -60,7 +61,7 @@ export const actions: Actions = {
 			const words = text(`keep-${f}`);
 			if (words !== null) typed.keep[f] = words;
 		}
-		const edit = editOf(opened, typed);
+		const edit = editOf(opened, typed, { show: isShow(id) });
 		// A form without the field says nothing of the synopsis; an empty one empties it.
 		if (text('description') === null) delete edit.description;
 		const saved = saveSeries(id, edit, isRevealed(cookies));

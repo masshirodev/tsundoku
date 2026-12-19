@@ -41,7 +41,12 @@ There is no state prop: every state is the result of real data or real input.
 Enforced in SQL (`src/lib/server/library.ts`), not in the page. While reveal is
 off, a series hidden directly or through a hidden root is not listed, counted,
 searched, suggested or served by `/api/series/[id]` (which answers 404, the same
-as a series that doesn't exist). A hidden root isn't even named as a shelf. So
+as a series that doesn't exist). A hidden root isn't even named as a shelf, and
+neither is a shelf that only hidden series are on (`listShelves`): not in the
+sidebar, the search or a sheet of shelves, on a Work's screen, or as already here
+in a preview of a backup or a library file. A shelf with nothing on it is still
+listed, and a shelf of both counts its visible series. Making a shelf by such a
+name is not refused: it is that shelf, listed once a visible series is on it. So
 while reveal is off, a hidden title never reaches the browser at all.
 `tests/library-db.spec.ts` and `tests/library-flow.e2e.ts` both assert it.
 
@@ -166,7 +171,8 @@ follows one rule: **browsing shows the run, finding shows the series**.
   Work's parts too and drops them. `tests/works-library-db.spec.ts` pins the
   rows, order and count.
 - **Sorts** place a Work by its most recent part: its latest read, its
-  newest chapter, its latest added; TITLE by the Work's name. The unit
+  newest chapter, its latest added; TITLE by the Work's name; PUBLIC SCORE by
+  its parts' average. The unit
   query aggregates over every part, so a Work sits where the part you would
   open sits.
 - **Counts count tiles**: `countTiles`, `countListed`, `listShelves` and the
@@ -202,7 +208,8 @@ What counts is asked of the registry, never of a kind's name
   volumes **by the series screen's own rule** (`volumesIn`, `isVolumeSeries`,
   `volumePlace` in `src/lib/library/series.ts`): once some entry names its
   volume, a volume is a run of entries, not set aside, from one file, in
-  reading order. A one-file novel is a book. A PDF or another file among the
+  reading order, and a chapter not downloaded is in the run of its title
+  (`sameVolume`; [`BOOKS.md`](BOOKS.md)). A one-file novel is a book. A PDF or another file among the
   volumes is a volume, as the screen counts it. `tests/grouped-tile-db.spec.ts`
   holds the card and the screen side by side.
 - **A show merged from seasons** ([`WORKS.md`](WORKS.md), "Grouping seasons
@@ -234,8 +241,23 @@ one deep, three or more two deep.
   read from the image itself, so a late answer from the previous volume, landing
   on an element that already asks the next, is never taken for the next one's.
 - **A merged show's face** is the show's own cover (or its stripes and title),
-  and **the sheets behind it are stripes**: a merged season keeps no cover of
-  its own (see "Limits").
+  never a season's. **The sheets behind it are its other seasons' covers**, by
+  number: the season the show itself came from is the face, so it is never
+  behind it, wherever it was renumbered to. A season with no cover is stripes.
+
+**Where a season's cover comes from.** The merge deletes the series a season
+was, so GROUP and ADD TO A SHOW copy the thumbnail it wore then, a cover the
+reader chose included, into the covers folder's `seasons/`, under the hash of
+its bytes. `series_season_facts.cover_file` names it, and goes with the season
+through a renumber, a take-out and their UNDO. The copy is made before the
+merge's transaction, since a file doesn't roll back, and one that can't be made
+is a season with stripes, never a merge that fails.
+`GET /series/season-cover/<series>/<season>?v=<file>` serves it: 404 while the
+show is hidden and reveal is off, kept for good only under its own name. UNGROUP
+gives each season its own series and cover back and has no use for the copy;
+the covers pass ([`COVERS.md`](COVERS.md)) sweeps a copy no season names, once
+it is an hour old. A show merged before covers were kept gets its seasons' from
+the same pass, out of the thumbnails its held ids still have on the disk.
 
 **The badge** says `VOLUMES · n` or `SEASONS · n`, and in a narrow cell
 `VOL · n` or `SEAS · n`. Both words are in the markup; the tile's **container
@@ -902,8 +924,8 @@ beside it, so any sort is one choice away and every order runs both ways.
   `src/lib/components/controls/`), blocky like the filters. A cell in the
   label's own type names the sort, with ▾; it opens a column of FILTER's
   blocky cells (52px, 14px mono, the full-ink rule on top, the one in use
-  inverted): RECENTLY READ, RECENTLY ADDED, PROGRESS, TITLE, RATING, RANDOM
-  (`SORTS`, `src/lib/library/labels.ts`). Choosing one goes to its URL. The
+  inverted): RECENTLY READ, RECENTLY ADDED, PROGRESS, TITLE, RATING, PUBLIC
+  SCORE, RANDOM (`SORTS`, `src/lib/library/labels.ts`). Choosing one goes to its URL. The
   list hangs from the whole SORT block, ↓ / ↑ included, right edges together.
   Escape, a tap anywhere outside (which opens nothing under it) or the cell
   again close it without choosing. On a TV or a keyboard the open list is a
@@ -934,6 +956,9 @@ beside it, so any sort is one choice away and every order runs both ways.
   the bottom (never opened, then finished, then begun). Unlike the other
   sorts, ↑ doesn't reverse inside a tier: the most recent stays first.
   `progressTier`, `src/lib/server/library.ts`.
+- **PUBLIC SCORE** (`sort=public`) is what AniList's and TMDB's users give it
+  ([`RATINGS.md`](RATINGS.md), "What everyone gives it"), best first. What has
+  none is last whichever way the order runs, by title.
 - **The toggle beside it turns the order round** (`?dir=asc|desc`). It reads
   A–Z / Z–A beside TITLE and ↓ / ↑ beside the rest, ↓ being high to low:
   most recent, newest, best first. Each sort has its own direction (TITLE
@@ -1393,9 +1418,10 @@ THE CLOUD · 4.2 GB`; [`WEB-CLOUD.md`](WEB-CLOUD.md), "The scan").
 
 ## Limits
 
-- **A merged show's seasons have no cover of their own**, so the sheets behind
-  its face are stripes: the merge deletes the absorbed series, and the only
-  per-season picture is a catalogue URL a tile never loads.
+- **A merged season's cover is the one it had when it joined.** It doesn't follow
+  its source, and a season that had none keeps its stripes: the only other
+  picture is a catalogue URL, which a tile never loads. A library opened from a
+  file on another device has stripes too, since the pictures aren't in the file.
 - **On the narrowest grid cells even the short badge meets FAV**: at 360 px
   (face 89.3 px) by 0.7 px with one digit and 7.7 px with two, at 600 px
   (69.2 px) by 20.8 / 27.8 px, at 1024 px (82.9 px) by 7.1 / 14.1 px

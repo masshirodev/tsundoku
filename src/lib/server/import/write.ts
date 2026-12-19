@@ -12,6 +12,9 @@ import { sourceKindOfKey } from '../engine/source-kind.ts';
 import { buriedTest, lift, scopeOf } from '../tombstones.ts';
 import { TSUNDOKU_DEVICE } from '../engine/device.ts';
 import { backupSays } from '../series-edit.ts';
+import { nameFromRoot } from '../books.ts';
+import { kindFacts, type Kind } from '../../library/kinds.ts';
+import { parseKey } from '../../library/downloads.ts';
 
 /**
  * The one writer every importer uses (doc/IMPORT-MIHON.md, doc/IMPORT-HENTOID.md):
@@ -64,6 +67,19 @@ export function ensureNamedRoot(
 	return row?.id ?? ensureRoot(db, name, path, hidden);
 }
 
+/**
+ * Whether any series is known by its download folder alone, which `adoptFolder`
+ * looks for among every row of the library: asked first of the key's index, since
+ * that look reads past each synopsis, and slowed a large import down as it went.
+ */
+function holdsFolders(db: Database.Database): boolean {
+	return !!db
+		.prepare(
+			`SELECT 1 FROM series WHERE origin_key >= 'mihon-dir:' AND origin_key < 'mihon-dir;' LIMIT 1`
+		)
+		.get();
+}
+
 /** A series a book was grouped into, folded into or moved to: each book keeps its own key. */
 function holdsBooks(db: Database.Database, seriesId: number): boolean {
 	return !!db
@@ -71,6 +87,50 @@ function holdsBooks(db: Database.Database, seriesId: number): boolean {
 			`SELECT 1 FROM entry_origins eo JOIN entries e ON e.id = eo.entry_id WHERE e.series_id = ? LIMIT 1`
 		)
 		.get(seriesId);
+}
+
+/**
+ * A book grouped before its key was kept (migration 76) has only its chapter's
+ * address, which a backup naming it gives a key to: it reads online and downloads
+ * again (doc/BOOKS.md, "Where a book's origin lives"). Two mirrors of one site give
+ * a chapter one address, so this is done only where nothing is left to guess: the
+ * backup's series is that one chapter, one entry in the whole library has its
+ * address, and it is a keyless book of a group with no key of its own.
+ */
+function giveKeyBack(db: Database.Database, s: PlannedSeries, seriesId: number): void {
+	const key = parseKey(s.originKey);
+	const [e] = s.entries;
+	if (!key || !e || e.sourceUrl === '') return;
+	const found = db
+		.prepare(
+			`SELECT e.id, e.series_id AS series, s.kind, e.origin_source AS source,
+				s.origin_key IS NULL AND NOT EXISTS (SELECT 1 FROM entry_origins o WHERE o.entry_id = e.id)
+					AND NOT EXISTS (SELECT 1 FROM series_season_facts f WHERE f.series_id = s.id AND f.origin_key IS NOT NULL) AS keyless,
+				(SELECT COUNT(*) FROM entries x WHERE x.series_id = s.id) AS books
+			FROM entries e JOIN series s ON s.id = e.series_id WHERE e.source_url = ? LIMIT 2`
+		)
+		.all(e.sourceUrl) as {
+		id: number;
+		series: number;
+		kind: Kind;
+		source: string;
+		keyless: number;
+		books: number;
+	}[];
+	if (found.length !== 1) return;
+	const [book] = found;
+	if (book.series !== seriesId || book.keyless === 0 || book.books < 2) return;
+	if (kindFacts(book.kind).grouping !== 'books') return;
+	// MOVE wrote where it came from: another source's is another book.
+	if (book.source !== '' && book.source !== key.sourceId) return;
+	// Its address at the source is the key's until the source is asked. Left out, this
+	// device's own backup wouldn't name the book (`deviceBackup`), and a download of it
+	// would come in as a series of its own.
+	db.prepare(
+		`INSERT OR IGNORE INTO entry_origins (entry_id, origin_key, source_title, engine_url) VALUES (?, ?, ?, ?)`
+	).run(book.id, s.originKey, s.title, key.url);
+	// As GROUP does, or its next download would take the group's folder for its own.
+	nameFromRoot(db, seriesId);
 }
 
 function ensureShelf(db: Database.Database, name: string): number {
@@ -189,6 +249,7 @@ export function writeSeries(
 	// chapter is gone for this plan when it was deleted at this plan's source,
 	// or at no source in particular; a plan whose key names no source (a
 	// folder) passes by a chapter deleted at any (tombstones.ts).
+	const one = s.entries.length === 1;
 	const gone = asked ? () => false : buriedTest(db, s.originKey);
 	if (gone(s.originKey)) return { created: false, entriesAdded: 0, filesAttached: 0 };
 	if (s.entries.some((e) => gone(e.sourceUrl))) {
@@ -229,7 +290,7 @@ export function writeSeries(
 			const folderPlan = s.originKey.startsWith('mihon-dir:');
 			if (folderPlan) {
 				if (!leftKey) seriesId = adoptNamed(db, s, opts.rootId, opts.now, dropped) ?? seriesId;
-			} else if (seriesId === null) {
+			} else if (seriesId === null && holdsFolders(db)) {
 				seriesId = adoptFolder(db, s, opts.rootId, opts.now);
 			}
 			let created = false;
@@ -237,19 +298,25 @@ export function writeSeries(
 			// this source or another -- a Hentoid book grouped with another
 			// root's is in a series of that root (doc/BOOKS.md).
 			if (seriesId === null && !asked) {
-				const moved = s.entries
-					.filter((e) => e.sourceUrl !== '')
-					.map(
-						(e) =>
-							db
-								.prepare(
-									`SELECT e.series_id AS id FROM entries e JOIN series s ON s.id = e.series_id
-									WHERE e.source_url = ? LIMIT 1`
-								)
-								.get(e.sourceUrl) as { id: number } | undefined
-					)
-					.find((r) => r !== undefined);
-				if (moved) seriesId = moved.id;
+				const urls = s.entries.map((e) => e.sourceUrl).filter((u) => u !== '');
+				// One look through the entries for all of them: no index serves an address
+				// alone, and a look a chapter made each series slower than the one before.
+				const at = new Map(
+					(
+						db
+							.prepare(
+								`SELECT source_url AS url, MIN(series_id) AS id FROM entries
+								WHERE source_url IN (SELECT value FROM json_each(?)) GROUP BY source_url`
+							)
+							.all(JSON.stringify(urls)) as { url: string; id: number }[]
+					).map((r) => [r.url, r.id])
+				);
+				const first = urls.find((u) => at.has(u));
+				const moved = first === undefined ? undefined : { id: at.get(first)! };
+				if (moved) {
+					seriesId = moved.id;
+					if (one) giveKeyBack(db, s, seriesId);
+				}
 			}
 
 			// A book grouped as a volume of a novel (doc/BOOKS.md): the series is
@@ -400,7 +467,7 @@ export function writeSeries(
 				db.prepare(`SELECT path FROM series WHERE id = ?`).get(seriesId) as { path: string }
 			).path;
 			const find = db.prepare(
-				`SELECT id, read_at, unread_at, last_opened_at, available, file FROM entries
+				`SELECT id, read_at, unread_at, last_opened_at, available, file, bytes FROM entries
 				WHERE series_id = @series AND ((@url != '' AND (source_url = @url OR former_url = @url
 						OR EXISTS (SELECT 1 FROM entry_former_urls f
 							WHERE f.entry_id = entries.id AND f.former_url = @url)))
@@ -410,11 +477,11 @@ export function writeSeries(
 			// the series may know it by the backup's path once the two are one
 			// (adoptNamed): the same file, or else the same number, is that chapter.
 			const findFile = db.prepare(
-				`SELECT id, read_at, unread_at, last_opened_at, available, file FROM entries
+				`SELECT id, read_at, unread_at, last_opened_at, available, file, bytes FROM entries
 				WHERE series_id = @series AND file = @file`
 			);
 			const findLabel = db.prepare(
-				`SELECT id, read_at, unread_at, last_opened_at, available, file FROM entries
+				`SELECT id, read_at, unread_at, last_opened_at, available, file, bytes FROM entries
 				WHERE series_id = @series AND label = @label
 				ORDER BY available, position, id`
 			);
@@ -447,6 +514,7 @@ export function writeSeries(
 					last_opened_at: number | null;
 					available: number;
 					file: string;
+					bytes: number | null;
 				};
 				const free = (rows: unknown[]) => (rows as Had[]).find((r) => !taken.has(r.id));
 				let had = free(find.all({ series: seriesId, url: e.sourceUrl, file }));
@@ -517,11 +585,24 @@ export function writeSeries(
 						// Another file: its pages' borders are measured again (doc/READER.md, "Crop borders").
 						if (had.file !== file)
 							db.prepare(`DELETE FROM page_crops WHERE entry_id = ?`).run(entryId);
+						// And its pages' hashes, which a file written over changes as well: they
+						// would go on finding the book it was (doc/DUPLICATE-BOOKS.md).
+						if (had.file !== file || had.bytes !== e.bytes)
+							db.prepare(`DELETE FROM page_hashes WHERE entry_id = ?`).run(entryId);
 						db.prepare(
-							`UPDATE entries SET available = 1, file = ?, bytes = ?, page_count = ?,
-								cover_file = COALESCE(?, cover_file), cover_phash = COALESCE(?, cover_phash)
-							WHERE id = ?`
-						).run(file, e.bytes, e.pageCount, e.coverFile ?? null, e.coverPhash ?? null, entryId);
+							// A count that couldn't be had this time (a CBR and no bsdtar) leaves the one had before.
+							`UPDATE entries SET available = 1, file = @file, bytes = @bytes,
+								page_count = CASE WHEN @pages = 0 AND file = @file THEN page_count ELSE @pages END,
+								cover_file = COALESCE(@cover, cover_file), cover_phash = COALESCE(@phash, cover_phash)
+							WHERE id = @id`
+						).run({
+							file,
+							bytes: e.bytes,
+							pages: e.pageCount,
+							cover: e.coverFile ?? null,
+							phash: e.coverPhash ?? null,
+							id: entryId
+						});
 						setPages(db, entryId, e);
 					}
 					// Read state only moves forward: never un-read what tsundoku read. And

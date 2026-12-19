@@ -105,8 +105,8 @@ four chapters) splits 17 + 18 + 6 + 5.
 ## Duplicates
 
 The same book from two sites (nhentai and Hentai2Read, say) imports as two
-books. `cover_phash` is what finds them: duplicate-book detection compares the
-covers and offers each pair to settle by hand
+books. Duplicate-book detection finds them by their covers, by `cover_phash` and
+by tsundoku's own hash, and offers each pair to settle by hand
 ([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md)).
 
 ## Limits

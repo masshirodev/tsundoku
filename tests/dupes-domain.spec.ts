@@ -3,9 +3,11 @@ import {
 	candidatePairs,
 	carryOver,
 	confidence,
+	COVER_BITS,
 	distance,
 	kindOf,
 	matchPages,
+	OWN_COVER_BITS,
 	pageList,
 	pairKey,
 	pick,
@@ -70,6 +72,56 @@ describe('candidate pairs', () => {
 			{ a: 2, b: 4, bits: 2 },
 			{ a: 1, b: 2, bits: 3 }
 		]);
+	});
+	it('finds every pair comparing each with every other would, once, at either line', () => {
+		// Hashes in clusters, from a small generator: near ones, far ones, and some the
+		// same in several of the pieces the index looks them up by.
+		let x = 7;
+		const rnd = (n: number) => ((x = (Math.imul(x, 1103515245) + 12345) >>> 0), (x >>> 8) % n);
+		const flip = (hex: string, bits: number) => {
+			const d = [...hex].map((c) => parseInt(c, 16));
+			for (let i = 0; i < bits; i++) d[rnd(16)] ^= 1 << rnd(4);
+			return d.map((v) => v.toString(16)).join('');
+		};
+		const centres = Array.from({ length: 12 }, () =>
+			Array.from({ length: 16 }, () => rnd(16).toString(16)).join('')
+		);
+		const many = Array.from({ length: 400 }, (_, i) => ({
+			entryId: 1000 - i,
+			seriesId: i >> 1,
+			hash: flip(centres[rnd(12)], rnd(14))
+		}));
+		for (const bits of [COVER_BITS, OWN_COVER_BITS]) {
+			const each = new Map<string, number>();
+			for (const [i, a] of many.entries())
+				for (const b of many.slice(i + 1)) {
+					const d = distance(a.hash, b.hash);
+					if (d <= bits && a.seriesId !== b.seriesId) each.set(pairKey(a.entryId, b.entryId), d);
+				}
+			const found = candidatePairs(many, new Set(), bits);
+			expect(each.size).toBeGreaterThan(100);
+			expect(found).toHaveLength(each.size);
+			expect(new Map(found.map((p) => [pairKey(p.a, p.b), p.bits]))).toEqual(each);
+		}
+	});
+	it('finds two at the very line, with a bit apart in every piece of the hash but one', () => {
+		for (const bits of [COVER_BITS, OWN_COVER_BITS])
+			for (let same = 0; same <= bits; same++) {
+				const d = [...H].map((c) => parseInt(c, 16));
+				for (let piece = 0; piece <= bits; piece++) {
+					const at = Math.floor((piece * 64) / (bits + 1));
+					if (piece !== same) d[at >> 2] ^= 8 >> (at & 3);
+				}
+				const other = d.map((v) => v.toString(16)).join('');
+				const two = [
+					{ entryId: 1, seriesId: 1, hash: H },
+					{ entryId: 2, seriesId: 2, hash: other }
+				];
+				expect(candidatePairs(two, new Set(), bits), `${bits}, piece ${same}`).toEqual([
+					{ a: 1, b: 2, bits }
+				]);
+				expect(candidatePairs(two, new Set(), bits - 1)).toEqual([]);
+			}
 	});
 	it('leaves out a pair already settled, whichever way round', () => {
 		expect(candidatePairs(books, new Set([pairKey(2, 1)])).map((p) => pairKey(p.a, p.b))).toEqual([

@@ -11,12 +11,16 @@ import { readPageThumb, refreshCovers } from './covers.ts';
 const deleting = () => import('./delete.ts');
 const grouping = () => import('./books.ts');
 import { sharedStart } from '../library/books.ts';
+import { kindsGrouped } from '../library/kinds.ts';
+import { serviceOfPath } from '../web/cloud/services.ts';
+import { SAMPLE_PREFIX } from './pages/sample.ts';
 import { langCode, partOfBigger } from '../library/editions.ts';
 import {
 	candidatePairs,
 	confidence,
 	kindOf,
 	matchPages,
+	OWN_COVER_BITS,
 	pairKey,
 	sameBook,
 	pick,
@@ -30,9 +34,9 @@ import {
 /**
  * Duplicate books on the workstation (doc/DUPLICATE-BOOKS.md).
  *
- * - **Finding:** books whose Hentoid cover hashes are close become candidate
- *   pairs; each book in one gets its pages hashed here (Hentoid hashes covers
- *   only), and the pair's pages are lined up. `findDuplicates` does it after
+ * - **Finding:** books whose cover hashes are close, Hentoid's or our own of the
+ *   first page, become candidate pairs; each book in one gets its pages hashed
+ *   here, and the pair's pages are lined up. `findDuplicates` does it after
  *   an import, and `yarn run dupes` by hand.
  * - **Deciding:** the review settles a pair at a time. A decision waits until
  *   the next one (or leaving the review), so UNDO only has to forget it;
@@ -196,6 +200,51 @@ async function pageHashes(entryId: number): Promise<string[]> {
 	return out;
 }
 
+/** Where the pass before stopped, so one that can't reach every book goes on from there. */
+let coverFrom = 0;
+/** The covers one pass hashes: about a minute of it. `yarn run dupes` says how many are left. */
+const COVERS_PER_PASS = 1000;
+const BOOK_KINDS = kindsGrouped('books')
+	.map((k) => `'${k}'`)
+	.join(', ');
+/** The books compared: each shown as itself, with its file here. */
+const COMPARED = `s.kind IN (${BOOK_KINDS}) AND e.shadowed = 0 AND e.available = 1`;
+
+/**
+ * Our own hash of every book's cover, its first page, kept where a pair's pages are
+ * (`page_hashes`, page 0): Hentoid's books too, whose own hash is another algorithm's,
+ * so that like is compared with like. One at a time, up to `limit`, giving way to
+ * whatever else asks between two books, and going on at the next pass after the last
+ * one tried. Never a book read online or kept in cloud storage, whose page would be a
+ * download, nor the seed's, whose pages are drawn. Returns how many are left.
+ */
+async function hashCovers(limit: number): Promise<number> {
+	const db = getDb();
+	const due = (
+		db
+			.prepare(
+				`SELECT e.id, s.path FROM entries e JOIN series s ON s.id = e.series_id
+				WHERE ${COMPARED} AND s.path != '' AND NOT EXISTS (
+					SELECT 1 FROM page_hashes h WHERE h.entry_id = e.id AND h.page = 0 AND h.hash != '')
+				ORDER BY e.id <= ?, e.id`
+			)
+			.all(coverFrom) as { id: number; path: string }[]
+	).filter((r) => serviceOfPath(r.path) === null && !r.path.startsWith(SAMPLE_PREFIX));
+	const put = db.prepare(
+		`INSERT OR REPLACE INTO page_hashes (entry_id, page, hash)
+		SELECT id, 0, ? FROM entries WHERE id = ?`
+	);
+	let left = due.length;
+	for (const { id } of due.slice(0, limit)) {
+		const h = await pageHash(id, 0);
+		// Deleted while it was read: nothing to keep it for.
+		if (h) left -= put.run(h, id).changes;
+		coverFrom = id;
+		await new Promise((resolve) => setImmediate(resolve));
+	}
+	return left;
+}
+
 /** A typical page's size: the median of the manifest's. */
 async function pageSize(entryId: number): Promise<[number, number]> {
 	const m = await manifest(entryId, true);
@@ -208,29 +257,41 @@ async function pageSize(entryId: number): Promise<[number, number]> {
 type Stored = { rows: PageRow[]; sizes: Record<number, [number, number]> };
 
 /**
- * Find the pairs (doc/DUPLICATE-BOOKS.md, "Finding"): every book with a
- * usable cover hash against every other, then each new pair's pages. Pairs
- * no longer close, or settled, go. Logs counts only.
+ * Find the pairs (doc/DUPLICATE-BOOKS.md, "Finding"): covers alike by Hentoid's
+ * hash, where both books have one, or by our own (`hashCovers`), then each new pair's
+ * pages. Pairs no longer close, or settled, go. Logs counts only. `covers` is how many
+ * are hashed at most.
  */
 export async function findDuplicates(
-	o: { now?: number; log?: (line: string) => void } = {}
+	o: { now?: number; log?: (line: string) => void; covers?: number } = {}
 ): Promise<{ pairs: number; hashed: number }> {
 	const db = getDb();
 	const log = o.log ?? (() => {});
-	const books = (
-		db
-			.prepare(
-				`SELECT e.id AS entryId, e.series_id AS seriesId, e.cover_phash AS hash
-				FROM entries e JOIN series s ON s.id = e.series_id
-				WHERE s.kind = 'doujin' AND e.shadowed = 0 AND e.available = 1 AND e.cover_phash IS NOT NULL`
-			)
-			.all() as { entryId: number; seriesId: number; hash: string }[]
-	).map((b) => ({ ...b, hash: b.hash.toLowerCase() }));
+	const left = await hashCovers(o.covers ?? COVERS_PER_PASS);
+	if (left) log(`dupes: ${left} covers not hashed yet`);
+	const hashesOf = (hash: string, join = '') =>
+		(
+			db
+				.prepare(
+					`SELECT e.id AS entryId, e.series_id AS seriesId, ${hash} AS hash
+					FROM entries e JOIN series s ON s.id = e.series_id ${join}
+					WHERE ${COMPARED} AND ${hash} IS NOT NULL`
+				)
+				.all() as { entryId: number; seriesId: number; hash: string }[]
+		).map((b) => ({ ...b, hash: b.hash.toLowerCase() }));
+	const hentoid = hashesOf('e.cover_phash');
+	const own = hashesOf('h.hash', 'JOIN page_hashes h ON h.entry_id = e.id AND h.page = 0');
 	const settled = new Set(
 		(db.prepare(`SELECT pair FROM dupe_decisions`).all() as { pair: string }[]).map((r) => r.pair)
 	);
-	const found = candidatePairs(books, settled);
-	log(`dupes: ${found.length} pairs from ${books.length} books`);
+	const found = candidatePairs(hentoid, settled);
+	// Found both ways is one pair, once.
+	const met = new Set(found.map((p) => pairKey(p.a, p.b)));
+	found.push(
+		...candidatePairs(own, settled, OWN_COVER_BITS).filter((p) => !met.has(pairKey(p.a, p.b)))
+	);
+	const books = new Set([...hentoid, ...own].map((b) => b.entryId)).size;
+	log(`dupes: ${found.length} pairs from ${books} books`);
 	const known = new Set(
 		(db.prepare(`SELECT a, b FROM dupe_pairs`).all() as { a: number; b: number }[]).map((r) =>
 			pairKey(r.a, r.b)

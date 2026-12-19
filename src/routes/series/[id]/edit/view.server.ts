@@ -5,7 +5,7 @@ import { seriesDetail } from '$lib/server/library';
 import { feedOfKey } from '$lib/server/opds/library';
 import { serverFor } from '$lib/server/opds/servers';
 import { kindDirection } from '$lib/server/series';
-import { readFacts } from '$lib/server/series-edit';
+import { isShow, readFacts } from '$lib/server/series-edit';
 import { automaticCover } from '$lib/server/covers';
 import { linkCover } from '$lib/server/catalogue';
 import { coverParts, readChoice } from '$lib/server/series-covers';
@@ -171,6 +171,8 @@ export function editView(seriesId: number, reveal: boolean, db: Database.Databas
 		work: null,
 		series: card,
 		facts,
+		/** Grouped from seasons: its title is its own, whatever its source calls the first of them. */
+		show: isShow(seriesId, db),
 		source: sourceNameOf(seriesId, db),
 		cover: {
 			...coverView(seriesId, card.kind, sourceNameOf(seriesId, db), db),

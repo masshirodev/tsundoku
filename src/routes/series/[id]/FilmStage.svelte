@@ -4,7 +4,7 @@
 	import { seriesHref } from '$lib/library/links';
 	import { tagSearchHref } from '$lib/library/tag-search';
 	import type { CollectionItem, CollectionRow, CollectionView } from '$lib/library/surroundings';
-	import type { TmdbTitle } from '$lib/library/tmdb';
+	import { tmdbScoreWords, type TmdbTitle } from '$lib/library/tmdb';
 
 	/**
 	 * A film's stage: where a wide device's list column would be, a film has
@@ -41,6 +41,8 @@
 	let openFor = $state<number | null>(null);
 	const open = $derived(openFor === seriesId);
 	let loaded = $state(false);
+	/** What TMDB's users give it, in ABOUT's foot, where TMDB is named. */
+	const score = $derived(tmdbScoreWords(facts));
 
 	/** FIND: the screen's own source searched for the part's title (the tag search's mechanism, as the anime heads do). */
 	function findHref(title: string): string | null {
@@ -175,10 +177,11 @@
 		</div>
 	{/if}
 
-	{#if facts?.overview}
+	{#if facts?.overview || score}
 		<div class="block about not-tv">
 			<div class="lab"><span>02 — ABOUT</span><span>TMDB</span></div>
-			<p>{facts.overview}</p>
+			{#if facts?.overview}<p>{facts.overview}</p>{/if}
+			{#if score}<div class="score">{score}</div>{/if}
 			{#if genres.length}<div class="genres">{genres.join(' · ').toUpperCase()}</div>{/if}
 		</div>
 	{/if}
@@ -319,6 +322,7 @@
 		font: 400 15px/1.55 var(--font-sans);
 		color: var(--text-prose);
 	}
+	.score,
 	.genres {
 		font: 400 12px/1.5 var(--font-mono);
 		letter-spacing: 0.02em;

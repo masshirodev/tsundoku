@@ -54,6 +54,52 @@ the reader's end page and sheets, the text reader, and the tile.
   stays 9 (`scoreToRating`; other scales are read as out of 10 first). UNDO
   takes it back. A series already rated keeps its rating.
 
+## What everyone gives it
+
+AniList's and TMDB's public scores are shown beside the rating and are never
+mixed into it: no score fills a rating, and each is in its own catalogue's
+words and scale.
+
+- **AniList's** is `ANILIST 84%`: `averageScore`, or `meanScore` while AniList
+  has too few votes for an average (`anilistScoreWords`,
+  `src/lib/library/catalogue.ts`). It is on the series screen's identity, under
+  the count. A show of several seasons says which one it is for, `· SEASON 2`:
+  the season LISTS speaks of.
+- **TMDB's** is `TMDB 7.8 · 12K VOTES` (`tmdbScoreWords`,
+  `src/lib/library/tmdb.ts`). A show has it in the same place. A film has it in
+  ABOUT's foot, where TMDB is named; a TV draws no ABOUT, so there a film's is
+  on its identity.
+- **No score says nothing.** An entry nobody voted on (TMDB answers 0 of 0) has
+  none, and nothing says one is missing. With no TMDB key there is none either,
+  the one kept from when there was a key included. A link to an entry of
+  another kind has none: that entry is another work's.
+
+**Where it is kept:** on the link's row, with when it was asked for
+(`public_score`, `public_mean` or `public_votes`, `public_at`; migration 99),
+in `series_links`, `series_season_links` and `series_tmdb_links`. It comes and
+goes with the link, so another entry's link brings another score, and UNLINK's
+UNDO brings back the one it had. SAVE TO A FILE leaves it out: any install asks
+for its own.
+
+**Asked again after a week** (`PUBLIC_STALE_MS`), the longest ago first, only
+for what is in the library and not hidden:
+
+- AniList's, fifty entries at a tick of the relation cache's timer and no
+  import's link pass (`refreshPublicScores`; [`LINKS.md`](LINKS.md), "How the
+  cache fills");
+- TMDB's, in TMDB's own pass (`refreshScores`, `tmdb-links.ts`). It writes the
+  score and nothing else of the link.
+
+One that can't be had waits a day and keeps the score it has, and so does one
+whose entry is gone, for the week. A score asked again is no act of the
+reader's, so it never refuses the UNDO of LINK N SEASONS.
+
+**PUBLIC SCORE, a sort** ([`LIBRARY.md`](LIBRARY.md), "Sort and direction"),
+is the one place the two scales meet: TMDB's is read times ten. A show stands
+at the average of its seasons' entries and a Work at the average of its parts
+shown, which is a place in an order and is drawn nowhere. What has no score is
+last in both directions. Tests: `tests/public-scores-db.spec.ts`.
+
 ## The RATED threshold
 
 The slider in mode `min` (filled from the threshold up, no 0 cell, written in

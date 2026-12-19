@@ -64,6 +64,7 @@
 	import type { TmdbLinkState } from '$lib/server/tmdb-links';
 	import type { FilmPage } from './film.server';
 	import type { DownloadCell, DownloadRow } from '$lib/library/downloads';
+	import { tmdbScoreWords } from '$lib/library/tmdb';
 	import {
 		filmAction,
 		filmCountLine,
@@ -92,7 +93,7 @@
 	import type { PendingFailed, Refusal } from '$lib/server/dupes';
 	import type { SeriesDownloads } from '$lib/server/downloads';
 	import type { MoveState } from '$lib/server/move';
-	import { partDone, wholeBand } from '$lib/library/works';
+	import { partDone, partWords, wholeBand } from '$lib/library/works';
 	import type { SeriesWorkRow, TakeOutFacts, WorkOffer } from '$lib/server/works';
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
 	import { longpress } from '$lib/actions/longpress';
@@ -439,7 +440,7 @@
 	 */
 	const workLine = $derived.by(() => {
 		if (!work) return { lead: '', ink: '' };
-		const place = `PART ${work.part} OF ${work.of}`;
+		const place = partWords(work.part, work.of, work.partial);
 		if (work.youAreIn) return { lead: `${place} · YOU'RE IN `, ink: work.youAreIn.toUpperCase() };
 		if (work.nextTitle) return { lead: `${place} · NEXT · `, ink: work.nextTitle.toUpperCase() };
 		return { lead: place, ink: '' };
@@ -516,6 +517,15 @@
 	});
 	/** The offer NOT THIS just declined, for its band's UNDO. */
 	let declined = $state<string | null>(null);
+	/**
+	 * Its catalogue's public score in that catalogue's words, or ''. An anime's is of the
+	 * season LISTS speaks of, named where there is more than one.
+	 */
+	const publicScore = $derived.by(() => {
+		const words = film ? tmdbScoreWords(film.facts) : (link?.linked?.publicScore ?? '');
+		const of = words && seasons && seasons.length > 1 ? link?.season : null;
+		return of ? `${words} · SEASON ${of}` : words;
+	});
 	/** A show's seasons from TMDB: the SEASONS row and SEASON N IS OUT. */
 	const showView = $derived(film?.surround?.kind === 'seasons' ? film.surround.view : null);
 	/** FIND for a show's missing season: the screen's own source searched for the show's name. */
@@ -1046,6 +1056,11 @@
 					<span class="ink">{c.size}</span>{c.watched ? ` · ${c.watched}` : ''}
 				</div>
 			{:else if anime && !outline}<div class="count">{seriesCountLine(series.entries)}</div>{/if}
+			{#if !outline && publicScore}
+				<!-- What everyone gives it (doc/RATINGS.md). A film's is in ABOUT, beside TMDB's
+				     words, which a TV doesn't draw. -->
+				<div class="count public" class:tv-only={film?.film}>{publicScore}</div>
+			{/if}
 			<!-- The time read, as a fact beside the read progress: the reading
 			     log's, so it is only what was recorded, and nothing when none was. -->
 			{#if !outline && readMs > 0}
@@ -2289,7 +2304,7 @@
 		<div class="sh-head">
 			<div class="sh-title">
 				<div class="t">{work.name.toUpperCase()} · WORK</div>
-				<div class="s">PART {work.part} OF {work.of}</div>
+				<div class="s">{partWords(work.part, work.of, work.partial)}</div>
 			</div>
 		</div>
 		<div class="prow">
@@ -2425,6 +2440,7 @@
 	   identity's read-only bars and the block; the slider's own copy is the
 	   other devices'. */
 	.tv-rb,
+	.public.tv-only,
 	.tv-block {
 		display: none;
 	}
@@ -3678,6 +3694,9 @@
 		   on 1px rules. The identity carries the rating as bars instead. */
 		.rate-here {
 			display: none;
+		}
+		.public.tv-only {
+			display: block;
 		}
 		.tv-rb {
 			display: block;

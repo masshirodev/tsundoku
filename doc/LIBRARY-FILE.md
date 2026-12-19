@@ -78,8 +78,8 @@ joined list of them names the missing one.
 the `series`, the `entry` or the `work` that says it has one (`coverPicture`), of at most 32 MiB.
 It is looked at and decoded before it is kept, and named by its own bytes, never by
 the file. WITHOUT PICTURES leaves it out with everything said of it, so its series
-opens automatic; a library whose only pictures are covers is asked nothing, and they
-go in. `FORMAT` stayed 1 for it: no release had the format yet.
+opens automatic. A library whose only pictures are covers is asked as any other, and
+the size beside the choice counts them. `FORMAT` stayed 1 for it: no release had the format yet.
 
 A picture carries no path: what it is (`copy`, `still` or `cover`) and its type (`webp`,
 `mkv` or `png`). `picture-end` says how many bytes came and whether they are the
@@ -297,11 +297,16 @@ Cancel in the browser's dialog, reaches no page: the screen says Saved. What a
 page can know is that the browser had no room to gather the file in, and only
 then does it say THIS BROWSER HAS NO ROOM FOR THE FILE.
 
+**CANCEL stands until the download starts.** The browser may still be finishing the
+file once every byte has come, so `finish` asks again before it hands the file over,
+and a save is told to the server only after it is known to be wanted.
+
 **THIS PHONE** has no download listener, so a blob's link does nothing there. The
 page sends the file to the app a piece at a time, in base64, waiting for each
 answer ([`ANDROID.md`](ANDROID.md), "Saving a file"), and the app asks Android
 where it goes. Saved, closed, no room, nobody to ask and failed are each an
-answer. TO DOWNLOADS is said only when the place is Android's own Downloads. The
+answer. A place that gives the file no name leaves it the one that was asked for.
+TO DOWNLOADS is said only when the place is Android's own Downloads. The
 file is named for the phone's model, which the page passes on; the route takes it
 from THIS PHONE alone.
 
@@ -499,6 +504,13 @@ title, its kind and when it was made.
 
 - **A show merged here and not there**, or the other way: each season's chapters go where
   the season is.
+- **A season nobody here holds comes in as a series of its own** (`goes`, `facts.ts`), whether
+  one season of the show is here or several. Put into the series that has another season, its
+  chapters would take that season's key, and the next open of the same file would not know
+  them: each one added them again. It has the season's key, its name where the file has it, and
+  the show's rating, FAV and shelves; what is said of the show's own season (its link, its
+  address, the keys it left) goes to whichever of the two that is. It joins the Work its other
+  seasons are in. The preview counts and lists it as one more series, and new.
 - **A group of the file's whose books are single series here**: each book's reading goes to
   the book; the group's own rating and shelves go nowhere; books not here come in as the
   file's group.
@@ -542,10 +554,12 @@ does not.
 **A group or a show with a part hidden here** is told as its shown parts alone. The series
 shown are asked first at each step (`matcher`, `facts.ts`), and a chapter that goes to a
 hidden one is in nothing the viewer is given: no count, no example, no number of REPLACE's,
-neither as this library says it nor as the file does. Only the hidden part's reading moves
-forward, unsaid. The rating, FAV and shelves are a shown part's, or for a group nobody's. One
-whose every part is hidden here is counted nowhere, unless the file's group has a book this
-library hasn't: that comes in as a new series of what is left.
+neither as this library says it nor as the file does. A chapter nobody has opened goes by its
+book or its season (`unsaid`, over every chapter of the file's: `Chapter`, `holds.ts`), and its
+readings and highlights go with it. **Only the sizes are whole**: what the file weighs and the
+room it takes are the disk's. The hidden part's reading still moves forward, unsaid. The rating, FAV and shelves are a shown part's, or for a group nobody's. One
+whose every part is hidden here is counted nowhere, unless the file's has a book or a season
+this library hasn't: that comes in as a new series of what is left.
 
 A library of hidden series alone looks empty with reveal off, and is answered as an empty
 one, so the file's settings come too.

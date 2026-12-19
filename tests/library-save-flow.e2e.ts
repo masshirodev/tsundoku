@@ -47,6 +47,8 @@ const install = (name: string, port: number): Install => ({
 const main = install('main', await freePort());
 const withThem = install('with', await freePort());
 const without = install('without', await freePort());
+/** One whose only pictures are the covers somebody chose. */
+const coversOnly = install('covers', await freePort());
 /** A picture so a save takes long enough to be stopped, and the choice has a size. */
 const PICTURE = 60 * 1024 * 1024;
 
@@ -123,12 +125,16 @@ test.beforeAll(async () => {
 		}),
 		serve(without, (db) =>
 			sampleLibrary(db, { hidden: false, area: join(without.home, 'highlights') })
-		)
+		),
+		serve(coversOnly, (db) => {
+			sampleLibrary(db, { hidden: false, covers: join(coversOnly.home, 'cover-pictures') });
+			db.prepare(`DELETE FROM highlights`).run();
+		})
 	]);
 });
 
 test.afterAll(() => {
-	for (const at of [main, withThem, without]) {
+	for (const at of [main, withThem, without, coversOnly]) {
 		at.server?.kill();
 		at.server = null;
 	}
@@ -350,6 +356,41 @@ test.describe('the seed’s library', () => {
 		expect(downloads).toBe(0);
 	});
 
+	test('CANCEL once every byte is here, while the browser finishes the file: no download, and nothing called saved', async ({
+		page
+	}) => {
+		let downloads = 0;
+		page.on('download', () => downloads++);
+		const said: string[] = [];
+		page.on('request', (r) => {
+			if (r.method() === 'POST' && /library-file\/[0-9a-f]{32}/.test(r.url())) said.push(r.url());
+		});
+		await page.goto('/settings/save');
+		await waitsForHydration(page);
+		await page.evaluate(() => {
+			const w = window as unknown as { __whole: boolean; __letGo: () => void };
+			w.__whole = false;
+			const held = new Promise<void>((go) => (w.__letGo = go));
+			const real = Response.prototype.blob;
+			Response.prototype.blob = async function () {
+				const whole = await real.call(this);
+				w.__whole = true;
+				await held;
+				return whole;
+			};
+		});
+		await go(page).click();
+		await page.waitForFunction(() => (window as unknown as { __whole: boolean }).__whole);
+		await page.getByRole('button', { name: 'CANCEL' }).click();
+		await expect(go(page)).toBeVisible();
+		await page.evaluate(() => (window as unknown as { __letGo: () => void }).__letGo());
+		// A save after it, to its end: were the first still coming, it would have come by now.
+		await pressed(page, go(page));
+		await expect(heading(page, 'Saved.')).toBeVisible();
+		await expect.poll(() => said.length).toBe(1);
+		expect(downloads).toBe(1);
+	});
+
 	test('a file that breaks off is not a saved one, and TRY AGAIN saves it', async ({ page }) => {
 		await page.goto('/settings/save');
 		await page.route('**/api/library-file', (r) => r.abort());
@@ -484,6 +525,28 @@ test.describe('the seed’s library', () => {
 				await expect(heading(page, 'Saved.')).toBeVisible();
 				await shot('saved');
 			});
+});
+
+test.describe('a library whose only pictures are chosen covers', () => {
+	test.use({ baseURL: coversOnly.base });
+
+	test('is asked about them, and they go in or stay out as asked', async ({ page }) => {
+		await page.goto('/settings/save');
+		const pictures = page.getByRole('switch', { name: 'pictures and clips' });
+		await expect(pictures).toBeChecked();
+		// Its size and why, and never that there are none.
+		await expect(page.getByText('NONE KEPT YET')).toHaveCount(0);
+		await expect(
+			page.getByText(/^[\d.]+ [KM]?B · THEY EXIST NOWHERE ELSE ONCE THE ORIGINAL IS GONE$/)
+		).toBeVisible();
+		const whole = await read((await pressed(page, go(page))).path);
+		expect(whole.counts.pictures).toBeGreaterThan(0);
+		await page.getByRole('button', { name: 'SAVE AGAIN' }).click();
+		await pictures.click();
+		await expect(pictures).not.toBeChecked();
+		const bare = await read((await pressed(page, go(page))).path);
+		expect(bare.counts).toMatchObject({ pictures: 0, missingPictures: 0 });
+	});
 });
 
 test('reveal off: a library with hidden series draws what one without does', async ({ page }) => {

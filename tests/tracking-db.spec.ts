@@ -207,6 +207,16 @@ describe('signing in with the build’s public app', () => {
 		expect(tr.canSignIn('mal', '')).toBe(true);
 	});
 
+	it('reads a catalogue the build has no app for as not configured, with only the other set', () => {
+		tr.setTrackerApps({ anilist: 'plant-al-public' });
+		expect(tr.accounts(WEB).map((a) => [a.service, a.signIn, a.configured])).toEqual([
+			['anilist', 'public', true],
+			['mal', null, false]
+		]);
+		expect(tr.canSignIn('mal', WEB)).toBe(false);
+		expect(tr.publicSignInStart('mal', WEB)).toBeNull();
+	});
+
 	it('is offered only where the build has an app for this origin, and the install’s own wins', () => {
 		expect(tr.signInWay('anilist', WEB)).toBe('public');
 		expect(tr.signInWay('anilist', 'http://localhost:42160')).toBe('public');

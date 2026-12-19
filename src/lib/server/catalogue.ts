@@ -7,6 +7,7 @@ import { clearAniSkip } from './anime/marks.ts';
 import { KINDS, anilistType, anilistTypeOf, kindFacts } from '../library/kinds.ts';
 import {
 	ANIME_FORMATS,
+	anilistScoreWords,
 	candidateKind,
 	candidateRows,
 	coverLines,
@@ -16,6 +17,8 @@ import {
 	isCutShort,
 	matchTitles,
 	normaliseTitle,
+	PUBLIC_STALE_MS,
+	publicRetryAt,
 	scoreToRating,
 	searchTitles,
 	sureMatch,
@@ -209,6 +212,7 @@ export const anilistPublic = (query: string, variables: Record<string, unknown> 
 
 export const MEDIA = `fragment M on Media {
 	id idMal format countryOfOrigin status chapters volumes episodes season seasonYear synonyms
+	averageScore meanScore
 	title { romaji english native }
 	startDate { year }
 	coverImage { extraLarge large }
@@ -229,6 +233,8 @@ export type Media = {
 	title: { romaji: string | null; english: string | null; native: string | null };
 	startDate: { year: number | null } | null;
 	coverImage: { extraLarge: string | null; large: string | null } | null;
+	averageScore?: number | null;
+	meanScore?: number | null;
 };
 
 export function toCandidate(m: Media): Candidate {
@@ -250,8 +256,27 @@ export function toCandidate(m: Media): Candidate {
 		season: m.season ?? null,
 		seasonYear: m.seasonYear ?? null,
 		status: m.status ?? '',
-		coverUrl: m.coverImage?.extraLarge || m.coverImage?.large || ''
+		coverUrl: m.coverImage?.extraLarge || m.coverImage?.large || '',
+		...(m.averageScore === undefined
+			? {}
+			: { publicScore: m.averageScore, publicMean: m.meanScore ?? null })
 	};
+}
+
+/**
+ * An entry's public score as a link row keeps it: the two averages and when they were
+ * asked for. None for a link across kinds, whose entry is another work's. A candidate
+ * the review kept may be months old, so its score waits for the next pass to ask again.
+ */
+export function publicOf(
+	kind: Kind | null,
+	c: Candidate,
+	via: Via | 'relations' | null,
+	now: number
+): [score: number | null, mean: number | null, at: number | null] {
+	if (kind && (coverOnly(kind, c.format) || wrongKind(kind, c.format))) return [null, null, now];
+	const fresh = c.publicScore !== undefined && via !== 'review' && via !== 'relations';
+	return [c.publicScore ?? null, c.publicMean ?? null, fresh ? now : null];
 }
 
 /** The two families a MAL id belongs to: anime's ids and manga's are separate sequences. */
@@ -326,6 +351,8 @@ type LinkRow = {
 	resolved_at: number | null;
 	filled_rating: number | null;
 	score: number | null;
+	public_score: number | null;
+	public_mean: number | null;
 	format: string | null;
 	/** AniList's countryOfOrigin and start year (migration 70); NULL until asked, '' when unknown. */
 	country: string | null;
@@ -392,7 +419,8 @@ export function linkFromTracker(
 	if (had) {
 		db.prepare(
 			`UPDATE series_links SET mal_id = ?, anilist_id = NULL, title = '', cover_url = '',
-				resolved_at = NULL, format = NULL, country = NULL, year = NULL, score = ?, linked_at = ?
+				resolved_at = NULL, format = NULL, country = NULL, year = NULL, public_score = NULL,
+				public_mean = NULL, public_at = NULL, score = ?, linked_at = ?
 				WHERE series_id = ?`
 		).run(mal.id, mal.score || null, now, seriesId);
 		clearAniSkip(seriesId, db);
@@ -431,13 +459,15 @@ export function link(seriesId: number, c: Candidate, via: Via, now = Date.now())
 	const db = getDb();
 	db.transaction(() => {
 		db.prepare(
-			`INSERT INTO series_links (series_id, anilist_id, mal_id, via, title, cover_url, linked_at, resolved_at, format, country, year)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO series_links (series_id, anilist_id, mal_id, via, title, cover_url, linked_at, resolved_at, format, country, year,
+				public_score, public_mean, public_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (series_id) DO UPDATE SET anilist_id = excluded.anilist_id, mal_id = excluded.mal_id,
 				via = excluded.via, title = excluded.title, cover_url = excluded.cover_url,
 				linked_at = excluded.linked_at, resolved_at = excluded.resolved_at,
 				filled_rating = NULL, score = NULL, format = excluded.format,
-				country = excluded.country, year = excluded.year`
+				country = excluded.country, year = excluded.year, public_score = excluded.public_score,
+				public_mean = excluded.public_mean, public_at = excluded.public_at`
 		).run(
 			seriesId,
 			c.anilistId,
@@ -449,7 +479,8 @@ export function link(seriesId: number, c: Candidate, via: Via, now = Date.now())
 			now,
 			c.format,
 			c.country,
-			c.year
+			c.year,
+			...publicOf(kindOf(seriesId), c, via, now)
 		);
 		db.prepare(`DELETE FROM link_decisions WHERE series_id = ?`).run(seriesId);
 		clearAniSkip(seriesId, db);
@@ -519,7 +550,10 @@ const SHARED_COLUMNS = [
 	'resolved_at',
 	'filled_rating',
 	'score',
-	'format'
+	'format',
+	'public_score',
+	'public_mean',
+	'public_at'
 ] as const;
 /** Every column of a comic's `series_links` row past its key: what UNDO puts back. */
 const LINK_COLUMNS = [...SHARED_COLUMNS, 'country', 'year'] as const;
@@ -638,9 +672,10 @@ function rowFrom(r: unknown, cols: readonly string[]): TakenRow | null {
 	const o = r as Record<string, unknown>;
 	const out: TakenRow = {};
 	for (const c of cols) {
-		const v = o[c];
+		// A band drawn before migration 99 names no public score: none, and the next pass asks.
+		const v = o[c] === undefined && c.startsWith('public_') ? null : o[c];
 		if (v !== null && typeof v !== 'string' && typeof v !== 'number') return null;
-		out[c] = v ?? null;
+		out[c] = v;
 	}
 	// The tables' own CHECK on `via`: a posted word outside it is refused here,
 	// not by SQLite halfway through the UNDO.
@@ -1016,7 +1051,8 @@ export async function resolveLinks(now = Date.now()): Promise<number> {
 	const alById = new Map((await lookup('id_in')).map((c) => [c.anilistId, c]));
 	const set = db.prepare(
 		`UPDATE series_links SET anilist_id = ?, mal_id = COALESCE(?, mal_id), title = ?, cover_url = ?, resolved_at = ?,
-			format = ?, country = ?, year = ? WHERE series_id = ?`
+			format = ?, country = ?, year = ?, public_score = ?, public_mean = ?, public_at = ?
+		WHERE series_id = ?`
 	);
 	// A link resolved before migration 70 learns only what it lacks: its title,
 	// cover and format were settled then, and the user may have chosen them.
@@ -1046,12 +1082,86 @@ export async function resolveLinks(now = Date.now()): Promise<number> {
 					c.format,
 					c.country,
 					c.year,
+					...publicOf(w.kind, c, null, now),
 					w.series_id
 				);
 				n += 1;
 			} else none.run(now, w.series_id);
 		}
 	})();
+	return n;
+}
+
+/** How many entries' scores one pass asks for: a request each of anime and of the rest, at most. */
+const SCORES_PER_PASS = 50;
+
+/**
+ * The public scores that are a week old, or were never asked for, asked again by id,
+ * the longest ago first: "Where a link comes from" asks only what isn't resolved, so a
+ * link would never be asked for again (doc/RATINGS.md, "What everyone gives it"). Only
+ * what is shown in the library, never a hidden series. One request that fails leaves its
+ * entries a day, and ends the turn.
+ */
+export async function refreshPublicScores(now = Date.now()): Promise<number> {
+	if (process.env.TSUNDOKU_ANILIST === 'off') return 0;
+	const db = getDb();
+	const tables = ['series_links', 'series_season_links'] as const;
+	const due = db
+		.prepare(
+			`SELECT id, kind FROM (${tables
+				.map(
+					(t) => `SELECT l.anilist_id AS id, s.kind, l.public_at AS at FROM ${t} l
+				JOIN series s ON s.id = l.series_id JOIN roots r ON r.id = s.root_id
+				WHERE l.anilist_id IS NOT NULL AND ${IN_LIBRARY_SQL} AND ${VISIBLE_SQL}
+					AND (l.public_at IS NULL OR l.public_at <= @before)`
+				)
+				.join(' UNION ALL ')})
+			ORDER BY at IS NOT NULL, at, id LIMIT ${SCORES_PER_PASS}`
+		)
+		.all({ before: now - PUBLIC_STALE_MS }) as { id: number; kind: Kind }[];
+	const types = Map.groupBy(
+		due.filter((d) => anilistTypeOf(d.kind) !== null),
+		(d) => anilistTypeOf(d.kind)
+	);
+	let n = 0;
+	for (const rows of types.values()) {
+		const ids = [...new Set(rows.map((r) => r.id))];
+		let found: Map<number, Candidate> | null = null;
+		let failed: unknown;
+		try {
+			found = new Map((await byIds(ids, 'id_in', rows[0].kind)).map((c) => [c.anilistId, c]));
+		} catch (e) {
+			failed = e;
+		}
+		const kinds = KINDS.filter((k) => anilistTypeOf(k) === anilistTypeOf(rows[0].kind));
+		db.transaction(() => {
+			for (const t of tables) {
+				// Every link of the entry that may be asked about, the ones not due yet too.
+				const held = db.prepare(
+					`SELECT DISTINCT l.series_id AS series, s.kind FROM ${t} l
+					JOIN series s ON s.id = l.series_id JOIN roots r ON r.id = s.root_id
+					WHERE l.anilist_id = ? AND ${IN_LIBRARY_SQL} AND ${VISIBLE_SQL}
+						AND s.kind IN (${kinds.map((k) => `'${k}'`).join(', ')})`
+				);
+				const put = db.prepare(
+					`UPDATE ${t} SET public_score = ?, public_mean = ?, public_at = ?
+					WHERE series_id = ? AND anilist_id = ?`
+				);
+				const stamp = db.prepare(
+					`UPDATE ${t} SET public_at = ? WHERE series_id = ? AND anilist_id = ?`
+				);
+				for (const id of ids)
+					for (const l of held.all(id) as { series: number; kind: Kind }[]) {
+						const c = found?.get(id);
+						if (c) put.run(...publicOf(l.kind, c, null, now), l.series, id);
+						// Gone from AniList, or nothing came back: what it had stays.
+						else stamp.run(found ? now : publicRetryAt(now), l.series, id);
+					}
+			}
+		})();
+		if (!found) throw failed;
+		n += ids.length;
+	}
 	return n;
 }
 
@@ -1565,7 +1675,8 @@ export type FillResult = RelationsPass & {
  * asked once more, in their order: a 5xx again is the one it stopped on alone
  * (an anime, or a comics batch), counted as failed (`stampFailed`) so it waits
  * the day as any failure does, and the rest are asked on; an answer is stored,
- * so an outage that ends costs the series it held nothing.
+ * so an outage that ends costs the series it held nothing. `past` are more it has seen
+ * stop: left out as well, and not asked again here, so they stay due.
  */
 export async function fillRelations(
 	opts: {
@@ -1573,6 +1684,7 @@ export async function fillRelations(
 		log?: (line: string) => void;
 		stop?: () => boolean;
 		hostages?: readonly number[];
+		past?: readonly number[];
 	} = {}
 ): Promise<FillResult> {
 	const out: FillResult = {
@@ -1598,7 +1710,7 @@ export async function fillRelations(
 		});
 	const hostages = opts.hostages?.length ? opts.hostages : undefined;
 	try {
-		Object.assign(out, await pass({ skip: hostages }));
+		Object.assign(out, await pass({ skip: hostages && [...hostages, ...(opts.past ?? [])] }));
 		// Only an answer says AniList is up: a pass that asked nothing proves nothing.
 		if (hostages && out.refreshed + out.failed > 0) {
 			const released: number[] = [];
@@ -1940,12 +2052,16 @@ export type LinkState = {
 		 */
 		country: string | null;
 		year: number | null;
+		/** `ANILIST 84%`, or '' (`anilistScoreWords`): this entry's, a season's for an anime. */
+		publicScore?: string;
 	} | null;
 	/**
 	 * What settled it when no link stands: NONE OF THESE or an UNLINK.
 	 * The line says so in the decision's own word, and its FIND goes plain.
 	 */
 	decision: SeasonDecision | null;
+	/** An anime's: the season this is of. */
+	season?: number;
 	/** Not linked: what the last pass found. */
 	candidates: number;
 	searched: boolean;
@@ -1990,7 +2106,8 @@ export function linkState(seriesId: number, season?: number): LinkState | null {
 					kind: l.format ? candidateKind({ format: l.format, country: '' }) : null,
 					format: l.format || null,
 					country: l.country || null,
-					year: l.year
+					year: l.year,
+					publicScore: anilistScoreWords(l.public_score, l.public_mean)
 				}
 			: null,
 		decision: l ? null : decisionOf(db, seriesId),
@@ -2007,6 +2124,22 @@ function decisionOf(db: Database.Database, seriesId: number): SeasonDecision | n
 	const d = db.prepare(`SELECT decision FROM link_decisions WHERE series_id = ?`).get(seriesId) as
 		{ decision: SeasonDecision } | undefined;
 	return d?.decision ?? null;
+}
+
+/** What AniList gives a season's entry; a link from before migration 62 is the series' own row. */
+function seasonScoreWords(seriesId: number, season: number, part: number): string {
+	const db = getDb();
+	const of = (from: string, ...at: number[]) =>
+		db.prepare(`SELECT public_score AS score, public_mean AS mean FROM ${from}`).get(...at) as
+			{ score: number | null; mean: number | null } | undefined;
+	const s =
+		of(
+			'series_season_links WHERE series_id = ? AND season = ? AND part = ?',
+			seriesId,
+			season,
+			part
+		) ?? of('series_links WHERE series_id = ?', seriesId);
+	return s ? anilistScoreWords(s.score, s.mean) : '';
 }
 
 /**
@@ -2041,10 +2174,12 @@ function seasonLinkState(
 					kind: l.format ? candidateKind({ format: l.format, country: '' }) : null,
 					format: l.format || null,
 					country: null,
-					year: l.year ?? null
+					year: l.year ?? null,
+					publicScore: seasonScoreWords(seriesId, at, l.part)
 				}
 			: null,
 		decision: l ? null : (sv?.decision ?? null),
+		season: at,
 		candidates: sv?.candidates ?? 0,
 		searched: sv?.searched ?? false,
 		queued: sv?.queued ?? false,
