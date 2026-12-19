@@ -13,16 +13,11 @@
  * drawn here: a coloured panel on white paper, a different panel each page.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
 import sharp from 'sharp';
 import { zip } from '../../tests/helpers/zip-writer';
 import { fromBlob } from '../../src/lib/library-file/container.ts';
 import { openLibraryFile } from '../../src/lib/library-file/read.ts';
-
-mkdirSync(join(process.cwd(), 'temp'), { recursive: true });
-const scratch = mkdtempSync(join(process.cwd(), 'temp', 'web-pages-e2e-'));
-test.afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** A page: 400 x 600 of white paper, a panel 40 px in from each side and 60 from top and bottom. */
 const PAGE = { width: 400, height: 600, x: 40, y: 60 };
@@ -52,7 +47,8 @@ async function drawn(n: number): Promise<Buffer> {
 const TITLE = 'Lantern Ward';
 async function comic(): Promise<string> {
 	const pages = await Promise.all([1, 2, 3, 4, 5].map(drawn));
-	const file = join(scratch, `${TITLE} Ch. 1.cbz`);
+	// The test's own folder: one made for the file is gone when its worker comes to the next case.
+	const file = test.info().outputPath(`${TITLE} Ch. 1.cbz`);
 	writeFileSync(
 		file,
 		zip(pages.map((data, i) => ({ name: `${String(i + 1).padStart(3, '0')}.png`, data })))
