@@ -138,6 +138,20 @@ function refusal(e: unknown, pkg = '', subject = pkg) {
 	return fail(502, { pkg, message: (e as Error).message || 'failed' });
 }
 
+/**
+ * A bulk update's refusal, the names grouped by reason: one suffix for them all
+ * gave the wrong reason to each. `held` names another installed extension that has
+ * the sources, which is what the user has to remove.
+ */
+function notUpdated(failed: string[], untrusted: string[], held: string[]): string {
+	const parts: string[] = [];
+	if (held.length) parts.push(`${held.join(', ')} did not update`);
+	if (failed.length) parts.push(`${failed.join(', ')} did not update`);
+	if (untrusted.length)
+		parts.push(`${untrusted.join(', ')} (signed with another key than its repository)`);
+	return parts.join(' · ');
+}
+
 /** The packages INSTALLED draws now, as the selection may hold them. */
 function drawnPackages(
 	installedNow: {
@@ -412,6 +426,9 @@ export const load: PageServerLoad = async ({ url, cookies, request }) => {
 					ver: url.searchParams.getAll('ver'),
 					failed: listParam(url.searchParams, 'miss'),
 					untrusted: listParam(url.searchParams, 'untrusted'),
+					held: listParam(url.searchParams, 'held'),
+					// Positional as `ver` is: the extension that has each one's sources.
+					by: url.searchParams.getAll('by'),
 					of: Number(url.searchParams.get('of')) || 0,
 					noUpdate: Number(url.searchParams.get('no')) || 0
 				}
@@ -534,13 +551,15 @@ export const actions: Actions = {
 	updateAll: async ({ cookies }) => {
 		guard();
 		const failed: string[] = [];
+		const held: string[] = [];
 		for (const e of installedView(isRevealed(cookies)).updates) {
 			try {
 				await install(e.pkg);
 				forgetPackage(e.pkg);
 			} catch (err) {
 				warnRefused(e.pkg, err);
-				failed.push(e.name);
+				if (err instanceof SourceHeldError) held.push(`${e.name} (${err.message})`);
+				else failed.push(e.name);
 			}
 		}
 		for (const p of pluginsShown(pluginView(isRevealed(cookies)), isRevealed(cookies)).updates) {
@@ -551,7 +570,7 @@ export const actions: Actions = {
 				failed.push(p.name);
 			}
 		}
-		if (failed.length) return fail(502, { message: `${failed.join(', ')} did not update` });
+		if (failed.length || held.length) return fail(502, { message: notUpdated(failed, [], held) });
 		return { done: 'all' };
 	},
 	back: async ({ request }) => {
@@ -726,6 +745,8 @@ export const actions: Actions = {
 		/** A repository that did not answer, and a signature that did not match, said apart. */
 		const failed: string[] = [];
 		const untrusted: string[] = [];
+		/** Refused for its sources: which installed extension has them. */
+		const held = new Map<string, SourceHeldError>();
 		for (const pkg of asked) {
 			try {
 				const plugin = pluginOf(pkg);
@@ -734,38 +755,45 @@ export const actions: Actions = {
 				forgetPackage(pkg);
 				done.push(pkg);
 			} catch (e) {
+				warnRefused(pkg, e);
 				if (e instanceof UntrustedError) untrusted.push(pkg);
+				else if (e instanceof SourceHeldError) held.set(pkg, e);
 				else failed.push(pkg);
 			}
 		}
 		// A failed update is not a success with a smaller count: with
 		// nothing taken, answer as UPDATE ALL does, and keep SELECT and its ticks.
-		// A repository that did not answer and a signature that did not match are
-		// named apart: one suffix for all names reported the wrong one for each.
 		if (done.length === 0) {
-			const namesOf = (list: string[]) => list.map((pkg) => named.get(pkg) ?? pkg).join(', ');
-			const parts: string[] = [];
-			if (failed.length) parts.push(`${namesOf(failed)} did not update`);
-			if (untrusted.length)
-				parts.push(`${namesOf(untrusted)} (signed with another key than its repository)`);
-			return fail(502, { message: parts.join(' · '), selected: pkgs });
+			const namesOf = (list: string[]) => list.map((pkg) => named.get(pkg) ?? pkg);
+			return fail(502, {
+				message: notUpdated(
+					namesOf(failed),
+					namesOf(untrusted),
+					[...held].map(([pkg, e]) => `${named.get(pkg) ?? pkg} (${e.message})`)
+				),
+				selected: pkgs
+			});
 		}
 		// What each updated row's version is now: UNDO carries it, so a row that
 		// has gone back since (its own BACK TO) cannot be swapped forward again.
 		const versions = new Map<string, string>();
 		for (const e of installed()) versions.set(e.pkg, e.versionName);
 		for (const p of installedPlugins()) versions.set(`ln:${p.id}`, p.version);
-		redirect(
-			303,
+		const to = (by: string[]) =>
 			`${PAGE}?${bandQuery('update', {
 				done,
 				ver: done.map((pkg) => versions.get(pkg) ?? ''),
 				miss: failed,
 				untrusted,
+				held: [...held.keys()],
+				by,
 				of: asked.length,
 				no: pkgs.length - asked.length
-			})}`
-		);
+			})}`;
+		// Measured before the first install without the holders' names: where they
+		// don't fit, the band says it without them.
+		const named_ = to([...held.values()].map((e) => e.holder.name));
+		redirect(303, pressFits(named_) ? named_ : to([]));
 	},
 	/** UNDO on a bulk UPDATE: BACK TO for every row it updated, and only when every one can. */
 	undoUpdate: async ({ cookies, request }) => {
