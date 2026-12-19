@@ -991,8 +991,10 @@ which of the two is answering a check.
 
 ## Extensions and repositories
 
-`/browse/extensions`, BROWSE's back room, from the EXTENSIONS cell on its bar
-and from any failed source's row. Three tabs in the URL (`tab`), every
+`/browse/extensions`, BROWSE's back room, from the EXTENSIONS cell on its bar,
+from any failed source's row, and from SETTINGS › 07 — BROWSE's EXTENSIONS row
+([`SETTINGS.md`](SETTINGS.md)), whose counts are INSTALLED's own
+(`extensionCounts`). Three tabs in the URL (`tab`), every
 action a form post, so all of it works without script. The domain is
 `src/lib/server/engine/manage.ts` over `extensions.ts`.
 
