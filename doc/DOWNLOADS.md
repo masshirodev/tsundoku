@@ -226,6 +226,15 @@ readable, and a chapter name both have still meets.
 phone's cases) downloads both on a computer, in a tab's worker and through the
 phone's stand-in, and reads back each file's own chapter.
 
+One title from two sources of different names (`Made Up` and `Made Up Check`,
+which read one site, so the series' addresses are the same) is no collision:
+each source has its folder. The same spec adds both with ADD, downloads a
+chapter of each and finds them at the next start, in every edition, and both
+keep their chapters. A phone was seen putting the second's chapters back to
+ONLINE at its next start (an emulator, wave 54); the server's side does not do
+it with the phone's stand-in, on this code or on wave 54's, so what is left is
+the app's own side, which no spec here runs.
+
 ## Attaching
 
 **Each worker attaches what it just wrote** (`attachWritten`,

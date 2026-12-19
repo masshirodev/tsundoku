@@ -678,6 +678,38 @@ describe('two series of one title', () => {
 		}
 	);
 
+	it.each([
+		['in a tab', 'web', tab],
+		['on a computer', 'self', computer]
+	] as const)(
+		'from two sources, at one address, each keeps its own chapters through the next start, %s',
+		async (_, edition, deps) => {
+			on.edition = edition;
+			const backend = await import('$lib/server/engine/backend');
+			db.exec('DELETE FROM series');
+			db.prepare(
+				`INSERT OR IGNORE INTO engine_sources (id, pkg, name, lang, base_url) VALUES ('7302', 'made.up', 'Made Up Check', 'en', 'https://made.up.invalid')`
+			).run();
+			const one = await backend.addToLibrary(backend.sourceMangaId(SOURCE, '/m/a'), tab.now());
+			const two = await backend.addToLibrary(backend.sourceMangaId('7302', '/m/a'), tab.now());
+			const ids = [idOf(1, one), idOf(1, two)];
+			queue.enqueue(ids);
+			// A computer takes both at once, a tab one by one.
+			let done = 0;
+			for (let i = 0; i < 4 && done < 2; i++) done += await worker.runOnce(deps);
+			expect(done).toBe(2);
+			// Nothing attached before the next start: it finds them.
+			written = [];
+			const left = await settleDownloaded();
+			await attachWritten(library, left);
+			settled();
+			expect(ids.map(fileOf)).toEqual([
+				join(downloadsFolder(), 'Made Up (EN)', 'A Strip', 'Ch. 1.cbz'),
+				join(downloadsFolder(), 'Made Up Check (EN)', 'A Strip', 'Ch. 1.cbz')
+			]);
+		}
+	);
+
 	it('the one whose files are already in the folder keeps it, though the other came first', async () => {
 		const other = addSeries(`mihon:${SOURCE}:/m/b`, 'A Strip', ['/m/b/1', '/m/b/2']);
 		queue.enqueue([idOf(1, other)]);
@@ -886,6 +918,38 @@ describe('on the phone, where the app downloads', () => {
 		expect(await round(app)).toEqual([join(folder, 'A Strip', 'Ch. 1.cbz')]);
 		expect(queue.queueRows().map((r) => r.entryId)).toEqual([idOf(1, other)]);
 		expect(app.items.map((i) => i.path)).toEqual(['Made Up (EN)/A Strip (2)/Ch. 1.cbz']);
+	});
+
+	it('one title from two sources, at one address, keeps each one’s chapters through the next start', async () => {
+		const backend = await import('$lib/server/engine/backend');
+		db.exec('DELETE FROM series');
+		db.prepare(
+			`INSERT OR IGNORE INTO engine_sources (id, pkg, name, lang, base_url) VALUES ('7302', 'made.up', 'Made Up Check', 'en', 'https://made.up.invalid')`
+		).run();
+		const app = theApp();
+		// ADD, as the app does it: the importer's writer would take the second for the first.
+		const one = await backend.addToLibrary(backend.sourceMangaId(SOURCE, '/m/a'), tab.now());
+		const two = await backend.addToLibrary(backend.sourceMangaId('7302', '/m/a'), tab.now());
+		expect(one).not.toBe(two);
+		const ids = [idOf(1, one), idOf(2, one), idOf(1, two), idOf(2, two)];
+		queue.enqueue(ids);
+		await round(app);
+		// All of them land with this library closed: the next start finds them.
+		for (const id of ids) app.land(id);
+		await round(app);
+		const left = await settleDownloaded();
+		worker.nameWritten(tab, true);
+		await attachWritten(library, left);
+		settled();
+		const folder = (s: string) => join(downloadsFolder(), s, 'A Strip');
+		expect(ids.map(fileOf)).toEqual([
+			join(folder('Made Up (EN)'), 'Ch. 1.cbz'),
+			join(folder('Made Up (EN)'), 'Ch. 2.cbz'),
+			join(folder('Made Up Check (EN)'), 'Ch. 1.cbz'),
+			join(folder('Made Up Check (EN)'), 'Ch. 2.cbz')
+		]);
+		expect(await settleDownloaded()).toEqual([]);
+		expect(ids.map((id) => fileOf(id) !== null)).toEqual([true, true, true, true]);
 	});
 
 	it('an extension the app’s engine lost is sent once, for every chapter of it, and they go on', async () => {
