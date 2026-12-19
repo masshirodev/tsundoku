@@ -1,9 +1,13 @@
 /**
  * A comic's pages where the server is in the tab, through the sharp stand-in
  * (web/sharp.js, doc/WEB-EDITION.md, "The stand-ins"), in Chromium and
- * Firefox: HIGHLIGHT on one page and on a spread (BOTH AS ONE). The page's
- * copy is made in the tab (src/lib/server/highlights/pages.ts, `pageCopy`),
- * drawn in HIGHLIGHTS, and carried by SAVE THIS LIBRARY's file with its picture.
+ * Firefox:
+ *
+ * - HIGHLIGHT on one page and on a spread (BOTH AS ONE): the page's copy is
+ *   made in the tab (src/lib/server/highlights/pages.ts, `pageCopy`), drawn in
+ *   HIGHLIGHTS, and carried by SAVE THIS LIBRARY's file with its picture;
+ * - CROP BORDERS: a page drawn on white paper is measured in the tab
+ *   (src/lib/server/pages/crops.ts) and its border found.
  *
  * The comic is copied in by OPEN FILES. Its title is invented and its pages are
  * drawn here: a coloured panel on white paper, a different panel each page.
@@ -162,4 +166,23 @@ test('HIGHLIGHT on a page and on a spread: kept in the tab, in HIGHLIGHTS, and i
 			['webp', 2 * PAGE.width, PAGE.height]
 		].sort()
 	);
+});
+
+test('CROP BORDERS finds a page’s white paper in the tab', async ({ page }) => {
+	const entry = await inTheLibrary(page);
+	await readAt(page, entry, 1);
+	const crops = await page.evaluate(async (id) => {
+		const r = await fetch(`/api/entries/${id}/crops`);
+		return { status: r.status, body: (await r.json()) as { crops: number[][] } };
+	}, entry);
+	expect(crops.status).toBe(200);
+	expect(crops.body.crops).toHaveLength(5);
+	// top, right, bottom, left, as shares of the page: 60/600 and 40/400, measured
+	// on a copy 300 px wide, so to a pixel of it.
+	for (const [top, right, bottom, left] of crops.body.crops) {
+		expect(top).toBeCloseTo(PAGE.y / PAGE.height, 1);
+		expect(bottom).toBeCloseTo(PAGE.y / PAGE.height, 1);
+		expect(left).toBeCloseTo(PAGE.x / PAGE.width, 1);
+		expect(right).toBeCloseTo(PAGE.x / PAGE.width, 1);
+	}
 });

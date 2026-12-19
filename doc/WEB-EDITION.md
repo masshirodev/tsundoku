@@ -477,7 +477,7 @@ TypeScript. Each part is checked against the real thing in
   failed on this until 2026-11-26. Where such a name leads is checked by the
   fetcher ("The reader's own network", below).
 - **`sharp` → `web/sharp.js`.** Native code cannot load in a tab, so the
-  server worker answers five of its chains from `createImageBitmap` and
+  server worker answers six of its chains from `createImageBitmap` and
   `OffscreenCanvas`:
   - **`rotate().resize().webp().toBuffer()`**, a thumbnail (a browse cover, a
     page, an episode still, an icon), drawn by the browser. Its cut and size are
@@ -506,6 +506,12 @@ TypeScript. Each part is checked against the real thing in
     past the browser's canvas is not kept (measured: Chromium drew 16384 ×
     16384 and refused 20000 × 20000 at `convertToBlob`; Firefox drew 20000 ×
     20000 and refused 20000 × 30000).
+  - **`trim({ threshold })`**, a page's plain border for CROP BORDERS
+    (`pages/crops.ts`), by `trimBox`: sharp 0.34's rule, the top-left pixel as
+    the background, each channel smoothed by a 3 × 3 median first (the edges
+    copied), any channel past the threshold content, a picture all background
+    kept whole. `tests/web-edition.spec.ts` holds it to real sharp on framed
+    pages, specks and thin lines, and the offsets carry sharp's signs.
 
   **A hash made here matches one made by sharp**, so a library could move
   between editions and keep its hashes. A page matches another within 12 bits
@@ -517,7 +523,12 @@ TypeScript. Each part is checked against the real thing in
   to the same numbers. (A plain average of the pixels was tried: up to 14 bits.)
 
   Every other call still throws, naming itself: `jpeg` and `toFile` (a
-  poster), and `trim` (crop borders). The settings calls are accepted.
+  poster). The settings calls are accepted. Until 2026-12 `png`, `trim` and
+  `composite` threw too, and CROP BORDERS kept "no border" for every
+  page it asked: a measure sharp cannot run now keeps nothing, and a library
+  in a tab or on THIS PHONE forgets what it kept before once, the first time a
+  chapter's borders are asked (`page_crops_cleared` in `settings`, a key no
+  library file carries).
 
 - **`node:zlib` → `web/zlib.js`**, five calls. Two read, in Node's callback form:
   `inflateRaw`, a CBZ's or an EPUB's deflated member (`src/lib/server/zip.ts`),

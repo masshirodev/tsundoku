@@ -16,10 +16,13 @@
 //   sharp({ create }).composite([{ input, left, top }]).png().toBuffer(), and
 //   .resize({ width, height, fit: 'inside' }).webp({ quality }) after either
 //     a page's copy, one page or a spread (src/lib/server/highlights/pages.ts)
+//   sharp(input).trim({ threshold }).toBuffer({ resolveWithObject: true })
+//     a page's plain border (src/lib/server/pages/crops.ts), by `trimBox`
 //
 // `resolveWithObject` answers `{ data, info }` with the size drawn and the
 // format the browser really encoded (a canvas hands back PNG for a WebP past
-// 16383 px). Every other call (trim, jpeg, files) says it is not in the web edition yet. The settings sharp takes
+// 16383 px), and a trim's offsets with sharp's signs. Every other call (jpeg,
+// files) says it is not in the web edition yet. The settings sharp takes
 // while modules load (cache, concurrency) are accepted and ignored.
 //
 // The browser draws a thumbnail, whose exact pixels nobody compares. It does
@@ -245,6 +248,50 @@ export function pixelStats(px) {
 	return { channels: mean === 255 && stdev === 0 ? channels.slice(0, 3) : channels };
 }
 
+// ---- a plain border, as sharp finds it --------------------------------------
+
+/**
+ * The box `trim` keeps of a picture, as sharp 0.34 (libvips' find_trim)
+ * finds it: the background is the top-left pixel; each channel is first
+ * smoothed by a 3 x 3 median, the edges copied outward, so a speck or a line
+ * one pixel thin is not content; a pixel is content where any channel differs
+ * from the background by more than `threshold`. A picture that is all
+ * background is kept whole, as sharp keeps it. Transparency is not weighed.
+ * @param {Uint8ClampedArray | Uint8Array} data RGBA
+ * @param {number} width @param {number} height @param {number} threshold
+ * @returns {Box}
+ */
+export function trimBox(data, width, height, threshold) {
+	const bg = [data[0], data[1], data[2]];
+	let left = width;
+	let top = height;
+	let right = -1;
+	let bottom = -1;
+	const at = (/** @type {number} */ x, /** @type {number} */ y, /** @type {number} */ c) =>
+		data[
+			(Math.min(height - 1, Math.max(0, y)) * width + Math.min(width - 1, Math.max(0, x))) * 4 + c
+		];
+	const window = new Array(9);
+	for (let y = 0; y < height; y++)
+		for (let x = 0; x < width; x++) {
+			let content = false;
+			for (let c = 0; c < 3 && !content; c++) {
+				let n = 0;
+				for (let dy = -1; dy <= 1; dy++)
+					for (let dx = -1; dx <= 1; dx++) window[n++] = at(x + dx, y + dy, c);
+				window.sort((a, b) => a - b);
+				content = Math.abs(window[4] - bg[c]) > threshold;
+			}
+			if (!content) continue;
+			if (x < left) left = x;
+			if (x > right) right = x;
+			if (y < top) top = y;
+			if (y > bottom) bottom = y;
+		}
+	if (right < 0) return { left: 0, top: 0, width, height };
+	return { left, top, width: right - left + 1, height: bottom - top + 1 };
+}
+
 // ---- the chains -------------------------------------------------------------
 
 /**
@@ -334,7 +381,7 @@ async function pixels(input, upright) {
  *   background: { r: number, g: number, b: number, alpha?: number } } }} Created
  * @typedef {{ input: Input, left?: number, top?: number }} Layer
  * @typedef {{ format: string, width: number, height: number, channels: number,
- *   size: number }} Info
+ *   size: number, trimOffsetLeft?: number, trimOffsetTop?: number }} Info
  */
 
 /** @param {Input | Created} input */
@@ -364,6 +411,8 @@ function pipeline(source) {
 	let format = 'webp';
 	/** @type {Layer[]} */
 	let layers = [];
+	/** @type {number | null} */
+	let trimAt = null;
 	/** The picture to start from, as a canvas: made, or read. */
 	const start = async () => {
 		if (made) {
@@ -420,6 +469,28 @@ function pipeline(source) {
 		} finally {
 			if ('close' in from) from.close();
 		}
+		/** @type {Box | null} */
+		let cut = null;
+		if (trimAt !== null) {
+			const ctx = /** @type {OffscreenCanvasRenderingContext2D} */ (
+				canvas.getContext('2d', { willReadFrequently: true })
+			);
+			const { width, height } = canvas;
+			cut = trimBox(ctx.getImageData(0, 0, width, height).data, width, height, trimAt);
+			const kept = new OffscreenCanvas(cut.width, cut.height);
+			/** @type {OffscreenCanvasRenderingContext2D} */ (kept.getContext('2d')).drawImage(
+				canvas,
+				cut.left,
+				cut.top,
+				cut.width,
+				cut.height,
+				0,
+				0,
+				cut.width,
+				cut.height
+			);
+			canvas = kept;
+		}
 		const blob = await canvas.convertToBlob(
 			format === 'png' ? { type: 'image/png' } : { type: 'image/webp', quality }
 		);
@@ -433,7 +504,8 @@ function pipeline(source) {
 				width: canvas.width,
 				height: canvas.height,
 				channels: 4,
-				size: data.length
+				size: data.length,
+				...(cut && { trimOffsetLeft: -cut.left, trimOffsetTop: -cut.top })
 			}
 		};
 	}
@@ -485,11 +557,15 @@ function pipeline(source) {
 			layers = list;
 			return self;
 		},
+		/** Its plain border cut away (`trimBox`). @param {{ threshold?: number }} [o] */
+		trim: (o) => {
+			trimAt = o?.threshold ?? 10;
+			return self;
+		},
 		async stats() {
 			return pixelStats((await pixels(input, upright)).data);
 		},
 		toBuffer,
-		trim: notYet('trim'),
 		jpeg: notYet('jpeg'),
 		toFile: notYet('toFile')
 	};

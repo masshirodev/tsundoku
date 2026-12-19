@@ -13,7 +13,14 @@ import { randomBytes } from 'node:crypto';
 import realSharp from 'sharp';
 import * as nodeNet from 'node:net';
 import * as webNet from '../web/net.js';
-import webSharp, { asStored, greyPixels, pixelStats, plan, resizeOf } from '../web/sharp.js';
+import webSharp, {
+	asStored,
+	greyPixels,
+	pixelStats,
+	plan,
+	resizeOf,
+	trimBox
+} from '../web/sharp.js';
 
 type Resize = import('sharp').ResizeOptions & { fit?: 'cover' | 'inside'; position?: 'top' };
 import WebSqlite, { load, ready } from '../web/sqlite.js';
@@ -320,14 +327,97 @@ describe('the sharp stand-in', () => {
 		expect([p.sx, p.sy, p.sw, p.sh]).toEqual([0, 0, w, h]);
 	});
 
-	it('says which call is not in the web edition, and takes png and composite', () => {
-		for (const call of ['trim', 'jpeg', 'toFile'])
+	it('says which call is not in the web edition, and takes png, composite and trim', () => {
+		for (const call of ['jpeg', 'toFile'])
 			expect(() => (webSharp(new Uint8Array()) as any)[call](), call).toThrow(
 				new RegExp(`sharp\\.${call} .*not in the web edition`)
 			);
 		const chain = webSharp(new Uint8Array());
 		expect(chain.png()).toBe(chain);
 		expect(chain.composite([])).toBe(chain);
+		expect(chain.trim({ threshold: 24 })).toBe(chain);
+	});
+});
+
+describe('a plain border without sharp', () => {
+	/** A picture of one colour with blocks of another, as PNG, by real sharp. */
+	async function framed(
+		w: number,
+		h: number,
+		bg: { r: number; g: number; b: number },
+		blocks: { x: number; y: number; w: number; h: number; c: { r: number; g: number; b: number } }[]
+	) {
+		const layers = await Promise.all(
+			blocks.map(async (b) => ({
+				input: await realSharp({
+					create: { width: b.w, height: b.h, channels: 3, background: b.c }
+				})
+					.png()
+					.toBuffer(),
+				left: b.x,
+				top: b.y
+			}))
+		);
+		return realSharp({ create: { width: w, height: h, channels: 3, background: bg } })
+			.composite(layers)
+			.png()
+			.toBuffer();
+	}
+	const white = { r: 255, g: 255, b: 255 };
+	const black = { r: 0, g: 0, b: 0 };
+	const cases: [string, Parameters<typeof framed>][] = [
+		['a white-framed page', [100, 80, white, [{ x: 10, y: 7, w: 60, h: 50, c: black }]]],
+		[
+			'a black-framed page',
+			[100, 80, black, [{ x: 3, y: 20, w: 90, h: 30, c: { r: 200, g: 180, b: 20 } }]]
+		],
+		[
+			'a page with no border',
+			[
+				100,
+				80,
+				{ r: 20, g: 20, b: 20 },
+				[{ x: 0, y: 0, w: 100, h: 80, c: { r: 200, g: 10, b: 10 } }]
+			]
+		],
+		['one colour all over', [100, 80, { r: 240, g: 240, b: 240 }, []]],
+		[
+			'a grey just inside the threshold',
+			[100, 80, white, [{ x: 10, y: 10, w: 50, h: 50, c: { r: 231, g: 231, b: 231 } }]]
+		],
+		[
+			'one channel just past it',
+			[100, 80, white, [{ x: 10, y: 10, w: 50, h: 50, c: { r: 230, g: 255, b: 255 } }]]
+		],
+		['a line one pixel thin', [100, 80, white, [{ x: 40, y: 10, w: 1, h: 50, c: black }]]],
+		['a line two pixels thin', [100, 80, white, [{ x: 40, y: 10, w: 2, h: 50, c: black }]]],
+		['a speck in a corner', [100, 80, white, [{ x: 98, y: 78, w: 2, h: 2, c: black }]]],
+		['a short line on an edge', [100, 80, white, [{ x: 99, y: 30, w: 1, h: 5, c: black }]]],
+		[
+			'two blocks apart',
+			[
+				100,
+				80,
+				white,
+				[
+					{ x: 10, y: 10, w: 5, h: 5, c: black },
+					{ x: 80, y: 60, w: 5, h: 5, c: black }
+				]
+			]
+		]
+	];
+	it.each(cases)('finds %s as sharp’s trim does', async (_, args) => {
+		const image = await framed(...args);
+		const real = await realSharp(image)
+			.trim({ threshold: 24 })
+			.toBuffer({ resolveWithObject: true });
+		const { data, width, height } = await rgba(image);
+		expect(trimBox(data, width, height, 24)).toEqual({
+			left: Math.abs(real.info.trimOffsetLeft ?? 0),
+			top: Math.abs(real.info.trimOffsetTop ?? 0),
+			width: real.info.width,
+			height: real.info.height
+		});
 	});
 });
 
@@ -598,7 +688,7 @@ describe('the sharp stand-in’s chains, on a browser stood in for', () => {
 	});
 });
 
-describe('a page’s copy, on a canvas stood in for', () => {
+describe('a page’s copy and its border, on a canvas stood in for', () => {
 	type Pixels = { width: number; height: number; data: Uint8ClampedArray };
 	/**
 	 * An OffscreenCanvas that really holds pixels, drawn nearest-neighbour, and
@@ -741,6 +831,45 @@ describe('a page’s copy, on a canvas stood in for', () => {
 			.webp({ quality: 90 })
 			.toBuffer({ resolveWithObject: true });
 		expect(fitted.info).toMatchObject({ format: 'webp', width: 16383, height: 2 });
+	});
+
+	it('answers crops.ts’ measure: the small copy, then its trim with sharp’s signs', async () => {
+		canvasBrowser();
+		const page = await realSharp({
+			create: { width: 600, height: 900, channels: 3, background: '#ffffff' }
+		})
+			.composite([
+				{
+					input: await drawnPage(7, 480, 700),
+					left: 60,
+					top: 100
+				}
+			])
+			.png()
+			.toBuffer();
+		const ask = (s: typeof webSharp | typeof realSharp) =>
+			(s as typeof realSharp)(page, { failOn: 'none', animated: false })
+				.rotate()
+				.resize({ width: 300, withoutEnlargement: true })
+				.png()
+				.toBuffer({ resolveWithObject: true });
+		const small = await ask(webSharp);
+		expect(small.info).toMatchObject({ width: 300, height: 450, format: 'png' });
+		const t = (await webSharp(small.data)
+			.trim({ threshold: 24 })
+			.toBuffer({ resolveWithObject: true })) as {
+			info: { width: number; height: number; trimOffsetLeft: number; trimOffsetTop: number };
+		};
+		const real = await realSharp((await ask(realSharp)).data)
+			.trim({ threshold: 24 })
+			.toBuffer({ resolveWithObject: true });
+		// The small copies are drawn by different hands: a pixel either way.
+		expect(t.info.trimOffsetLeft).toBeLessThan(0);
+		expect(t.info.trimOffsetTop).toBeLessThan(0);
+		expect(Math.abs(t.info.trimOffsetLeft - real.info.trimOffsetLeft!)).toBeLessThanOrEqual(1);
+		expect(Math.abs(t.info.trimOffsetTop - real.info.trimOffsetTop!)).toBeLessThanOrEqual(1);
+		expect(Math.abs(t.info.width - real.info.width)).toBeLessThanOrEqual(2);
+		expect(Math.abs(t.info.height - real.info.height)).toBeLessThanOrEqual(2);
 	});
 });
 
