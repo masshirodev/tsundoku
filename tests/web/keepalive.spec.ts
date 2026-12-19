@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { withoutKeepaliveOrNoStore } from '../../web/keepalive.js';
 
 // web/keepalive.js: Firefox sends a keepalive request past the service worker,
-// and refuses a no-store one while offline before the worker is asked, so the
+// and refuses a no-store write while offline before the worker is asked, so the
 // web edition's page sends its own without either.
 describe('the page’s fetch in the web edition', () => {
 	const ORIGIN = 'https://tsundoku.lt';
@@ -38,11 +38,11 @@ describe('the page’s fetch in the web edition', () => {
 		expect(calls[2][1]).toBeUndefined();
 	});
 
-	it('sends its own no-store request with the default cache mode, a form’s post and a Request’s own included', async () => {
+	it('sends its own no-store write with the default cache mode, a form’s post and a Request’s own included', async () => {
 		const { calls, wrapped } = seen();
 		const body = new URLSearchParams({ title: 'x' });
 		await wrapped('/series/7/edit?/save', { method: 'POST', cache: 'no-store', body });
-		await wrapped(`${ORIGIN}/api/updates`, { cache: 'no-store' });
+		await wrapped(`${ORIGIN}/api/updates`, { method: 'patch', cache: 'no-store' });
 		const own = new Request(`${ORIGIN}/series/7/edit?/save`, {
 			method: 'POST',
 			cache: 'no-store',
@@ -55,6 +55,17 @@ describe('the page’s fetch in the web edition', () => {
 		expect(calls[2][0]).toBe(own);
 		const sent = new Request(calls[2][0] as Request, calls[2][1]);
 		expect([sent.cache, sent.method, await sent.text()]).toEqual(['default', 'POST', 'a=1']);
+	});
+
+	it('leaves its own no-store read as it was: the build’s version must not come from the HTTP cache', async () => {
+		const { calls, wrapped } = seen();
+		const init: RequestInit = { cache: 'no-store' };
+		await wrapped('/_app/version.json', init);
+		await wrapped(new Request(`${ORIGIN}/_app/version.json`, { cache: 'no-store' }));
+		await wrapped('/_app/version.json', { ...init, keepalive: true });
+		expect(calls[0][1]).toBe(init);
+		expect(calls[1][1]).toBeUndefined();
+		expect(calls[2][1]).toEqual({ cache: 'no-store', keepalive: false });
 	});
 
 	it('leaves another site’s no-store request, and its own other cache modes, as they were', async () => {

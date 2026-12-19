@@ -1,5 +1,5 @@
-// The page's fetch, minus `keepalive` and `cache: 'no-store'` for its own
-// address (doc/WEB-EDITION.md, "One service worker").
+// The page's fetch, minus `keepalive`, and minus `cache: 'no-store'` on a
+// write, for its own address (doc/WEB-EDITION.md, "One service worker").
 //
 // The web edition's server answers through the app's service worker, and
 // Firefox does not send a keepalive request through a service worker: it goes
@@ -13,10 +13,12 @@
 // before the service worker is asked (a NetworkError), and SvelteKit posts
 // every form that way (`enhance`, `fetch(action, { cache: 'no-store', … })`).
 // So with the network off nothing could be saved in Firefox, though the server
-// is in the tab. Such a request is sent with the browser's default instead: a
-// POST is never taken from the HTTP cache, and every request to this address
-// is the service worker's to answer, from the server in the tab, not the HTTP
-// cache's.
+// is in the tab. Such a write is sent with the browser's default instead,
+// which changes nothing else: a POST is never taken from the HTTP cache.
+//
+// A read keeps its `no-store`. Some go to the host and not to the server in
+// the tab (`/_app/version.json`, the build's own version), and the default
+// would let the HTTP cache answer with an old one, the network off included.
 //
 // Other addresses keep both: a request to another site is not the app's.
 
@@ -28,7 +30,9 @@
 export function withoutKeepaliveOrNoStore(fetch, origin) {
 	return function (input, init) {
 		const request = input instanceof Request ? input : null;
-		const noStore = (init?.cache ?? request?.cache) === 'no-store';
+		const method = (init?.method ?? request?.method ?? 'GET').toUpperCase();
+		const noStore =
+			(init?.cache ?? request?.cache) === 'no-store' && method !== 'GET' && method !== 'HEAD';
 		const keepalive = init?.keepalive ?? request?.keepalive ?? false;
 		if (!keepalive && !noStore) return fetch(input, init);
 		let url;
