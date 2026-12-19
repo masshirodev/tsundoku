@@ -595,6 +595,10 @@ export async function attachWritten(
 	return left;
 }
 
+/** How much one commit holds: it has the write lock while it lasts. */
+const BATCH = 20;
+const BATCH_MS = 250;
+
 async function run(
 	sources: Source[],
 	now: number,
@@ -654,8 +658,7 @@ async function run(
 				backup: plan.backup,
 				dropped: []
 			};
-			let written = 0;
-			for (const series of plan.series) {
+			const writeOne = db.transaction((series: PlannedSeries) => {
 				const r = writeSeries(
 					series,
 					{
@@ -668,30 +671,67 @@ async function run(
 					},
 					db
 				);
-				if (r.created) out.seriesCreated += 1;
-				else out.seriesUpdated += 1;
 				source.written?.(db, series, r.created);
-				if (source.counts === 'series') p.bytesDone += 1;
-				out.entriesAdded += r.entriesAdded;
-				out.filesAttached += r.filesAttached;
-				for (const d of r.dropped ?? []) {
-					out.dropped.push(d);
-					dropping.push({
+				return {
+					...r,
+					kept: (r.dropped ?? []).map((d) => ({
 						...d,
 						hiddenAtFold: hiddenNow(db, d.seriesId),
 						parts: d.ended ? [] : partsOf(db, d.workId, d.workAt)
-					});
-					console.log(`[import] ${droppedLine(d)}`);
+					}))
+				};
+			});
+			/**
+			 * Several series in one commit, each whole with its place in the count or not
+			 * there at all. A commit is what is slow in a tab (doc/IMPORT-BACKUP.md, "How
+			 * long it takes"). One that throws leaves those before it written. Nothing is
+			 * awaited here, or another request's writes would join it.
+			 */
+			const writeSome = db.transaction((from: number): { next: number; threw: unknown[] } => {
+				const since = Date.now();
+				let at = from;
+				while (at < plan.series.length) {
+					const series = plan.series[at];
+					let r: ReturnType<typeof writeOne>;
+					try {
+						r = writeOne(series);
+					} catch (e) {
+						return { next: at, threw: [e] };
+					}
+					at += 1;
+					if (r.created) out.seriesCreated += 1;
+					else out.seriesUpdated += 1;
+					if (source.counts === 'series') p.bytesDone += 1;
+					out.entriesAdded += r.entriesAdded;
+					out.filesAttached += r.filesAttached;
+					dropping.push(...r.kept);
+					for (const d of r.dropped ?? []) {
+						out.dropped.push(d);
+						console.log(`[import] ${droppedLine(d)}`);
+					}
+					// The band counts arrivals ("N SERIES SO FAR") and is shown while
+					// reveal may be off: nothing hidden, by series or by root, counts.
+					// A series its source's ADDED HIDDEN hid is hidden too.
+					if (r.created && !series.hidden && !r.addedHidden && !source.hidden) p.seriesFound += 1;
+					if (at - from >= BATCH || Date.now() - since >= BATCH_MS) break;
 				}
-				// The band counts arrivals ("N SERIES SO FAR") and is shown while
-				// reveal may be off: nothing hidden, by series or by root, counts.
-				// A series its source's ADDED HIDDEN hid is hidden too.
-				if (r.created && !series.hidden && !r.addedHidden && !source.hidden) p.seriesFound += 1;
-				if (++written % 20 === 0) {
-					flush();
-					// Let requests in between batches: the library polls this job.
-					await new Promise((r) => setImmediate(r));
+				flush();
+				return { next: at, threw: [] };
+			});
+			for (let at = 0; at < plan.series.length;) {
+				const kept = dropping.length;
+				let some: ReturnType<typeof writeSome>;
+				try {
+					some = writeSome.immediate(at);
+				} catch (e) {
+					// The commit itself failed: none of it stands, and the log names no fold of it.
+					dropping.length = kept;
+					throw e;
 				}
+				if (some.threw.length > 0) throw some.threw[0];
+				at = some.next;
+				// Let requests in between batches: the library polls this job.
+				if (at < plan.series.length) await new Promise((r) => setImmediate(r));
 			}
 			plan.after?.(db, rootId);
 			created += out.seriesCreated;
@@ -710,8 +750,8 @@ async function run(
 		return summary;
 	} catch (e) {
 		flush();
-		// Each series is written in its own transaction, so a fold before the
-		// throw stands: the log names what it dropped, the source that threw
+		// Each series before the throw was written, so a fold of one of them
+		// stands: the log names what it dropped, the source that threw
 		// included (`dropping`), as it would at the end.
 		db.prepare(
 			`UPDATE scan_jobs SET finished_at = ?, failed_files = failed_files + 1, dropped = ? WHERE id = ?`

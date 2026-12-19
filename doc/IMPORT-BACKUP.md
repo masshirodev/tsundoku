@@ -353,6 +353,32 @@ series; and refuses a file cut short.
 The result page's merged row says READING ONLY MOVED FORWARD with no count:
 how many series' reading moved is not measured by the writer.
 
+### How long it takes
+
+In a tab a commit is slow: the database is a file in the browser's own storage.
+So the writer puts several series in one commit (`writeSome`, `import/index.ts`),
+up to twenty or a quarter of a second, and lets other requests in between two.
+Each series is still whole or absent, with its place in the count: one that
+throws leaves those before it written, and a tab closed part-way has lost at most
+the commit it was in.
+
+Two looks through the library were made for each new series, and cost more the
+larger it was: one through every entry for each chapter, to find books grouped
+since, and one through every series for a download folder to take over. The first
+is now one query a series; the second is asked only where the library holds a
+series made from a download folder (`holdsFolders`, `import/write.ts`).
+
+Measured in the web edition with made-up backups, into an empty library:
+
+| Backup                                          | Step               | Chromium, before | Chromium | Firefox, before | Firefox |
+| ----------------------------------------------- | ------------------ | ---------------- | -------- | --------------- | ------- |
+| 21 MB, 420 series of 40 chapters, long synopses | upload and preview | 3 s              | 3 s      | 2.6 s           | 2.6 s   |
+| the same                                        | IMPORT             | 211 s            | 15 s     | 84 s            | 8 s     |
+| 600 series of 2 chapters                        | IMPORT             | 45 s             | 6.5 s    | 62 s            | 5.7 s   |
+
+The upload and the reading were never the slow part. A library that does hold
+download folders' series still pays the second look for each new series.
+
 ## Hidden series
 
 **An import takes everything, whatever the reveal mode.** Someone importing
@@ -460,7 +486,7 @@ says to err on. The record speaks only for the fold and for those parts: a
 Work hidden after its fold whose parts were then deleted or given to
 another Work is past what anything kept can tell. With reveal on, every line
 is drawn. A run that throws part-way still records
-the folds it made (each series is its own transaction); a job a dead process
+the folds it made (each series before the throw was written); a job a dead process
 left lists none.
 
 ### Storage

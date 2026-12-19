@@ -67,6 +67,19 @@ export function ensureNamedRoot(
 	return row?.id ?? ensureRoot(db, name, path, hidden);
 }
 
+/**
+ * Whether any series is known by its download folder alone, which `adoptFolder`
+ * looks for among every row of the library: asked first of the key's index, since
+ * that look reads past each synopsis, and slowed a large import down as it went.
+ */
+function holdsFolders(db: Database.Database): boolean {
+	return !!db
+		.prepare(
+			`SELECT 1 FROM series WHERE origin_key >= 'mihon-dir:' AND origin_key < 'mihon-dir;' LIMIT 1`
+		)
+		.get();
+}
+
 /** A series a book was grouped into, folded into or moved to: each book keeps its own key. */
 function holdsBooks(db: Database.Database, seriesId: number): boolean {
 	return !!db
@@ -277,7 +290,7 @@ export function writeSeries(
 			const folderPlan = s.originKey.startsWith('mihon-dir:');
 			if (folderPlan) {
 				if (!leftKey) seriesId = adoptNamed(db, s, opts.rootId, opts.now, dropped) ?? seriesId;
-			} else if (seriesId === null) {
+			} else if (seriesId === null && holdsFolders(db)) {
 				seriesId = adoptFolder(db, s, opts.rootId, opts.now);
 			}
 			let created = false;
@@ -285,18 +298,21 @@ export function writeSeries(
 			// this source or another -- a Hentoid book grouped with another
 			// root's is in a series of that root (doc/BOOKS.md).
 			if (seriesId === null && !asked) {
-				const moved = s.entries
-					.filter((e) => e.sourceUrl !== '')
-					.map(
-						(e) =>
-							db
-								.prepare(
-									`SELECT e.series_id AS id FROM entries e JOIN series s ON s.id = e.series_id
-									WHERE e.source_url = ? LIMIT 1`
-								)
-								.get(e.sourceUrl) as { id: number } | undefined
-					)
-					.find((r) => r !== undefined);
+				const urls = s.entries.map((e) => e.sourceUrl).filter((u) => u !== '');
+				// One look through the entries for all of them: no index serves an address
+				// alone, and a look a chapter made each series slower than the one before.
+				const at = new Map(
+					(
+						db
+							.prepare(
+								`SELECT source_url AS url, MIN(series_id) AS id FROM entries
+								WHERE source_url IN (SELECT value FROM json_each(?)) GROUP BY source_url`
+							)
+							.all(JSON.stringify(urls)) as { url: string; id: number }[]
+					).map((r) => [r.url, r.id])
+				);
+				const first = urls.find((u) => at.has(u));
+				const moved = first === undefined ? undefined : { id: at.get(first)! };
 				if (moved) {
 					seriesId = moved.id;
 					if (one) giveKeyBack(db, s, seriesId);

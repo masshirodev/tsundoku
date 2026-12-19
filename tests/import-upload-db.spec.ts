@@ -756,6 +756,96 @@ describe('an import whose process died', () => {
 	});
 });
 
+describe('several series in one commit', () => {
+	const many = (from: string, n: number) =>
+		gz(
+			backup(
+				[],
+				Array.from({ length: n }, (_, i) => [
+					[1, 2131019126180322627n],
+					[2, `/series/${from}-${i}`],
+					[3, `${from} ${i}`],
+					[
+						16,
+						[
+							[1, `/chapters/${from}-${i}`],
+							[2, 'Chapter 1'],
+							[9, { f32: 1 }]
+						]
+					],
+					[100, true]
+				]) as never
+			)
+		);
+	const start = async (bytes: Uint8Array) => {
+		const r = await upload(bytes);
+		const id = r.state === 'read' ? r.id : -1;
+		expect(await b.startBackupImport(id)).toEqual({ started: true });
+		return id;
+	};
+	/** What STOPPED says, and the series the import is known to have written. */
+	const counts = (id: number) => ({
+		done: b.importRow(id)!.seriesDone,
+		wrote: (
+			db().prepare(`SELECT COUNT(*) AS n FROM import_series WHERE import_id = ?`).get(id) as {
+				n: number;
+			}
+		).n
+	});
+
+	it('gives way between them, with the count right each time', async () => {
+		const id = await start(many('batched', 70));
+		const seen = new Set<number>();
+		while (['running', 'waiting'].includes(b.importRow(id)!.state)) {
+			const { done, wrote } = counts(id);
+			expect(done).toBe(wrote);
+			seen.add(done);
+			await new Promise((r) => setImmediate(r));
+		}
+		await b.settled();
+		expect(b.importRow(id)!.state).toBe('done');
+		const total = b.importRow(id)!.seriesTotal!;
+		const between = [...seen].filter((n) => n > 0 && n < total);
+		expect(between.length).toBeGreaterThanOrEqual(3);
+		for (const [i, n] of between.entries())
+			expect(n - (between[i - 1] ?? 0)).toBeLessThanOrEqual(20);
+		expect(counts(id)).toEqual({ done: total, wrote: total });
+	});
+
+	it.each([
+		['a series', `BEFORE INSERT ON series WHEN NEW.title = 'thrown 24'`],
+		[
+			'its place in the count',
+			`BEFORE UPDATE OF series_done ON imports WHEN NEW.series_done = OLD.series_total - 5`
+		]
+	])('one that throws (%s) is not there, and those before it are, counted', async (_, when) => {
+		db().exec(`DELETE FROM series WHERE title LIKE 'thrown %';
+			CREATE TRIGGER throwing ${when} BEGIN SELECT RAISE(ABORT, 'made to throw'); END`);
+		let id: number;
+		try {
+			id = await start(many('thrown', 30));
+			await b.settled();
+		} finally {
+			db().exec(`DROP TRIGGER throwing`);
+		}
+		expect(b.importRow(id)!.state).toBe('failed');
+		const { done, wrote } = counts(id);
+		expect(done).toBe(wrote);
+		const there = (
+			db().prepare(`SELECT title FROM series WHERE title LIKE 'thrown %' ORDER BY id`).all() as {
+				title: string;
+			}[]
+		).map((s) => s.title);
+		// In the middle of the second commit: some of it stands, the one that threw doesn't.
+		expect(there.length).toBeGreaterThan(20);
+		expect(there).toEqual(Array.from({ length: there.length }, (_, i) => `thrown ${i}`));
+		expect(there.length).toBeLessThan(30);
+		expect(jobs().at(-1)!.finished_at).not.toBeNull();
+		expect(done - there.length).toBeGreaterThanOrEqual(0);
+		expect(done - there.length).toBeLessThanOrEqual(4);
+	});
+});
+
 describe('a scan asked for during a backup’s import', () => {
 	it('waits its turn, says so, then reads the folder in a job of its own', async () => {
 		const { writeFileSync } = await import('node:fs');
