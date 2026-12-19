@@ -41,7 +41,12 @@ There is no state prop: every state is the result of real data or real input.
 Enforced in SQL (`src/lib/server/library.ts`), not in the page. While reveal is
 off, a series hidden directly or through a hidden root is not listed, counted,
 searched, suggested or served by `/api/series/[id]` (which answers 404, the same
-as a series that doesn't exist). A hidden root isn't even named as a shelf. So
+as a series that doesn't exist). A hidden root isn't even named as a shelf, and
+neither is a shelf that only hidden series are on (`listShelves`): not in the
+sidebar, the search or a sheet of shelves, on a Work's screen, or as already here
+in a preview of a backup or a library file. A shelf with nothing on it is still
+listed, and a shelf of both counts its visible series. Making a shelf by such a
+name is not refused: it is that shelf, listed once a visible series is on it. So
 while reveal is off, a hidden title never reaches the browser at all.
 `tests/library-db.spec.ts` and `tests/library-flow.e2e.ts` both assert it.
 

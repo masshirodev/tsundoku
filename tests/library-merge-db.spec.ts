@@ -778,6 +778,29 @@ describe('hidden, four ways', () => {
 		expect(told.fileEntry(importRow(done)!, true)).toMatchObject({ series: 4, moved: 4 });
 	});
 
+	it('a shelf of the file that only hidden series are on here is a new one to who can’t see them', async () => {
+		const shelve = (db: Db, n: number) => {
+			const c = db
+				.prepare(`INSERT INTO collections (name, position) VALUES ('Kept Apart', 1)`)
+				.run().lastInsertRowid;
+			db.prepare(
+				`INSERT INTO collection_series (collection_id, series_id) SELECT ?, id FROM series WHERE title = ?`
+			).run(c, `Way ${n}`);
+		};
+		make(getDb(), [2, 4], false);
+		shelve(getDb(), 2);
+		const id = await taken(
+			await saved(
+				other((db) => {
+					make(db, [3, 4], true);
+					shelve(db, 1);
+				})
+			)
+		);
+		expect((await preview(id, false)).merge!.shelves).toEqual({ names: ['Kept Apart'], series: 1 });
+		expect((await preview(id, true)).merge!.shelves).toEqual({ names: [], series: 0 });
+	});
+
 	it('a highlight hidden by itself is counted only with reveal on', async () => {
 		const marks = async (hide: boolean, reveal: boolean) => {
 			const file = await sampleFile(

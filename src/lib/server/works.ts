@@ -19,7 +19,7 @@
 import type Database from 'better-sqlite3';
 import { getDb } from './db.ts';
 import { isSameWork } from './work-identity.ts';
-import { HIDDEN_SQL, IN_LIBRARY_SQL, libraryWhere } from './visibility.ts';
+import { HIDDEN_SQL, IN_LIBRARY_SQL, libraryWhere, visibleWhere } from './visibility.ts';
 import { setFavourite, setHidden, setRating } from './library.ts';
 import { RATING_MAX } from '../library/rating.ts';
 import { likePattern } from '../library/search.ts';
@@ -636,17 +636,26 @@ export function workPage(workId: number, opts: { reveal: boolean }): WorkPage | 
 		parts,
 		total: memberCount(db, workId),
 		cover: workCovers([workId], opts.reveal).get(workId) ?? null,
-		shelves: shelvesOf(db, workId)
+		shelves: shelvesOf(db, workId, opts.reveal)
 	};
 }
 
-/** A Work's shelves: every collection any of its parts is on, which is what makes the Work be on it. */
-function shelvesOf(db: Database.Database, workId: number): { id: number; name: string }[] {
+/**
+ * A Work's shelves: every collection any of its parts is on, which is what makes the Work
+ * be on it. Of the parts this viewer may see: a shelf a hidden one alone is on would name it.
+ */
+function shelvesOf(
+	db: Database.Database,
+	workId: number,
+	reveal: boolean
+): { id: number; name: string }[] {
 	return db
 		.prepare(
 			`SELECT c.id, c.name FROM collections c WHERE c.id IN (
 				SELECT cs.collection_id FROM collection_series cs
-				WHERE cs.series_id IN (SELECT series_id FROM work_series WHERE work_id = ?)
+				JOIN work_series ws ON ws.series_id = cs.series_id
+				JOIN series s ON s.id = ws.series_id JOIN roots r ON r.id = s.root_id
+				WHERE ws.work_id = ? AND ${visibleWhere(reveal)}
 			) ORDER BY c.position, c.id`
 		)
 		.all(workId) as { id: number; name: string }[];

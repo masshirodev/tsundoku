@@ -17,7 +17,7 @@ import { SERVICE_NAME } from '../../web/cloud/services.ts';
 import { importArea } from '../data-dirs.ts';
 import { getDb } from '../db.ts';
 import { edition } from '../edition.ts';
-import { importRow, type ImportRow, type ImportState } from '../import/backup.ts';
+import { importRow, shelfNames, type ImportRow, type ImportState } from '../import/backup.ts';
 import { libraryRoot } from '../import/index.ts';
 import { canSignIn } from '../tracking.ts';
 import { IN_LIBRARY_SQL, visibleWhere } from '../visibility.ts';
@@ -412,11 +412,7 @@ function mergePreview(
 		after: x.d.after
 	});
 	const gained = whole.filter((x) => x.d.shelvesGained.length > 0);
-	const named = new Set(
-		(db.prepare(`SELECT name FROM collections`).all() as { name: string }[]).map((c) =>
-			noCase(c.name)
-		)
-	);
+	const named = new Set(shelfNames(db, reveal).map(noCase));
 	const only = v.shelves.filter((name) => !named.has(noCase(name)));
 	const onlySet = new Set(only.map(noCase));
 	const saved = [...here.rows.values()].filter((r) => r.saved && r.inLibrary);

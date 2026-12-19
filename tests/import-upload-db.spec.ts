@@ -510,6 +510,31 @@ describe('a second backup of the same library', () => {
 		expect(log.importCounts(second, true)).toMatchObject({ fresh: 1, merged: 4 });
 	});
 
+	it('says a shelf is here only to a viewer who may see what is on it', async () => {
+		const d = series('Drawing: Saikyou Mangaka')!;
+		const here = (reveal: boolean) =>
+			['Mine', 'To Read', 'Empty One'].map((n) =>
+				b.libraryFacts('mihon', -1, db(), reveal).shelves.has(n)
+			);
+		const empty = db().prepare(`INSERT INTO collections (name, position) VALUES ('Empty One', 91)`);
+		const made = empty.run().lastInsertRowid;
+		try {
+			expect([here(false), here(true)]).toEqual([
+				[true, true, true],
+				[true, true, true]
+			]);
+			// Mine holds this one alone, and To Read a visible one.
+			setHidden([d.id], true);
+			expect([here(false), here(true)]).toEqual([
+				[false, true, true],
+				[true, true, true]
+			]);
+		} finally {
+			setHidden([d.id], false);
+			db().prepare(`DELETE FROM collections WHERE id = ?`).run(made);
+		}
+	});
+
 	it('a series deleted in the app is counted as gone, and stays', async () => {
 		// The app's library without Bunk Beds and the "+" series: three of the
 		// five the last import brought, enough to be the same library.

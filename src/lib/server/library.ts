@@ -1259,18 +1259,17 @@ export function listShelves(opts: { reveal: boolean; withNew: boolean }): Shelf[
 	// and RATED are filters too.
 
 	const collections = db
-		.prepare(`SELECT id, name FROM collections ORDER BY position, id`)
-		.all() as {
-		id: number;
-		name: string;
-	}[];
+		.prepare(
+			`SELECT id, name, EXISTS (SELECT 1 FROM collection_series WHERE collection_id = c.id) AS held
+			FROM collections c ORDER BY position, id`
+		)
+		.all() as { id: number; name: string; held: number }[];
 	for (const c of collections) {
-		shelves.push({
-			key: `c:${c.id}`,
-			name: c.name,
-			kind: 'collection',
-			count: n(shelfClause(`c:${c.id}`).sql, c.id)
-		});
+		const count = n(shelfClause(`c:${c.id}`).sql, c.id);
+		// A shelf only hidden series are on is named nowhere while reveal is off: its name is
+		// theirs. One with nothing on it is the reader's own, made and not filled yet.
+		if (!opts.reveal && count === 0 && c.held) continue;
+		shelves.push({ key: `c:${c.id}`, name: c.name, kind: 'collection', count });
 	}
 
 	// A hidden root is itself a shelf while reveal is on, and does not exist

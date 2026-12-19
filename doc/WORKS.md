@@ -719,7 +719,7 @@ null is the 404, for a missing id and for a hidden Work with reveal off.
 - **The panel**: the parts' covers fanned, `WORK · <KINDS>`, the name, `N
 SERIES · N CHAPTERS · N READ` (or `ALL READ`), `PART n OF m, MADE <date>`
   (`PART n` on a read that sees only some parts), RATING and FAV, CONTINUE across the Work, ORDER, SHELVES (the union of the
-  parts'), and FILE with UNGROUP.
+  parts' this read sees), and FILE with UNGROUP.
 - **RATING and FAV are derived** ("A Work's rating and FAV", above).
 - **THE RUN** is a 128px row per part in the Work's order: the number cell
   inverted on the part CONTINUE opens (`NOW`), a 68px cover, the title, `KIND

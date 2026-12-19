@@ -514,10 +514,27 @@ async function readStored(row: ImportRow): Promise<Reading> {
 }
 
 /**
+ * The shelves here by name, as a viewer may be told of them: with reveal off, not one
+ * only hidden series are on (`listShelves`' rule). A preview that called such a shelf
+ * already here would say that it is.
+ */
+export function shelfNames(db: Database.Database, reveal: boolean): string[] {
+	return db
+		.prepare(
+			`SELECT c.name FROM collections c
+			WHERE NOT EXISTS (SELECT 1 FROM collection_series WHERE collection_id = c.id)
+				OR EXISTS (SELECT 1 FROM collection_series cs JOIN series s ON s.id = cs.series_id
+					JOIN roots r ON r.id = s.root_id WHERE cs.collection_id = c.id AND ${visibleWhere(reveal)})`
+		)
+		.pluck()
+		.all() as string[];
+}
+
+/**
  * The library's side of a preview: what is here, the shelves, the sources.
  * What is here, and what an earlier import brought, follow reveal: with it
- * off, a hidden series is neither ALREADY HERE nor GONE, so nothing on the
- * preview says one exists.
+ * off, a hidden series is neither ALREADY HERE nor GONE, and a shelf only such
+ * series are on isn't here, so nothing on the preview says one exists.
  */
 export function libraryFacts(
 	app: BackupApp,
@@ -545,9 +562,7 @@ export function libraryFacts(
 		if (r.u) set.add(r.u);
 		here.set(r.k, set);
 	}
-	const shelves = new Set(
-		(db.prepare(`SELECT name FROM collections`).all() as { name: string }[]).map((r) => r.name)
-	);
+	const shelves = new Set(shelfNames(db, reveal));
 	const installed = new Set(
 		(
 			db

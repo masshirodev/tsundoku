@@ -46,19 +46,19 @@ const SECRETS = [
 	'Secret Work Name',
 	'Lone Secret',
 	// A source only a hidden series needs: its name is that series' trail.
-	'Secret Source Name'
+	'Secret Source Name',
+	// Shelves only hidden series are on, which the sidebar doesn't list either.
+	'Secret Shelf Name',
+	'Only Hidden Shelf'
 ];
 const noSecrets = async (page: Page) => {
 	const text = await page.content();
 	for (const s of [...SECRETS, ...SECRETS.map((x) => x.toUpperCase())])
 		expect(text).not.toContain(s);
 };
-// Shelves only hidden series are on: their names are those series' trail.
-// They are checked in what this screen sends and draws, not the whole page,
-// because the sidebar still lists every shelf by name whatever the reveal
-// mode (`listShelves`, `src/lib/server/library.ts`), and the layout's data
-// with it. `shown` is a name the screen does carry, so the check is known to
-// have read the outcome.
+// The shelves' names once more in what the screen fetches when it is opened from
+// another, which the page's own text is not. `shown` is a name the screen does
+// carry, so the check is known to have read the outcome.
 const HIDDEN_SHELVES = ['Secret Shelf Name', 'Only Hidden Shelf'];
 const noHiddenShelves = async (page: Page, region: string, shown: string) => {
 	const at = new URL(page.url());

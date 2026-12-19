@@ -405,6 +405,23 @@ describe('a Work’s rating and FAV', () => {
 		expect(workRating(all.parts, all.total)).toEqual({ shown: 6, settable: false, value: null });
 	});
 
+	it('names to a partial read only the shelves a part it sees is on', () => {
+		const [a, b] = AGREE.map(idOf) as number[];
+		const { work } = works.createWork({ seriesIds: [a, b], name: 'Shelved', now: NOW });
+		const ids = ['Seen Shelf', 'Both Shelf', 'Kept Apart'].map((n) => lib.createCollection(n));
+		lib.setInCollection([a], ids[0], true);
+		lib.setInCollection([a, b], ids[1], true);
+		lib.setInCollection([b], ids[2], true);
+		lib.setHidden([b], true);
+		const names = (reveal: boolean) =>
+			works
+				.workPage(work.id, { reveal })!
+				.shelves.filter((s) => ids.includes(s.id))
+				.map((s) => s.name);
+		expect(names(false)).toEqual(['Seen Shelf', 'Both Shelf']);
+		expect(names(true)).toEqual(['Seen Shelf', 'Both Shelf', 'Kept Apart']);
+	});
+
 	it('shows a partial read the visible parts’ own numbers, which a hidden part never moves', () => {
 		const [a, b] = AGREE.map(idOf) as number[];
 		const { work } = works.createWork({ seriesIds: [a, b], name: 'Seen', now: NOW });
