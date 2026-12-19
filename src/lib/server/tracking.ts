@@ -98,10 +98,13 @@ export const configured = (service: Service) =>
 
 // ---- the web build's public apps ------------------------------------------------------------
 
-/** For specs: the build's values, as a web build would have them. */
+/**
+ * For specs: the build's values, as a web build would have them. A service
+ * left out has no app, as one left out of the build has none.
+ */
 let appsForSpecs: TrackerApps | null = null;
-export function setTrackerApps(apps: TrackerApps | null): void {
-	appsForSpecs = apps;
+export function setTrackerApps(apps: Partial<TrackerApps> | null): void {
+	appsForSpecs = apps && { ...NO_TRACKER_APPS, ...apps };
 }
 
 /**
