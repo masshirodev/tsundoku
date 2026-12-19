@@ -17,8 +17,9 @@ import { revealOn } from './helpers/reveal';
  * build, on its own seeded database, with ENGINE_URL pointing at the fake.
  * Nothing here can reach a real site.
  *
- * The queue starts paused and the fake has no pages to give, so nothing is
- * ever written or imported: what's tested is every screen over tsundoku's
+ * The queue starts paused and the fake has no pages to give (one case holds
+ * that answer, so a download stands in progress while it reads the bands), so
+ * nothing is ever written or imported: what's tested is every screen over tsundoku's
  * queue, read back from the database itself. The download is the worker's
  * spec's (engine-worker-db.spec.ts).
  */
@@ -37,6 +38,11 @@ let grow = false;
 let grow32 = false;
 /** A source whose search fails while set: DOWNLOADS' DID NOT ANSWER. */
 let searchFails: string | null = null;
+/**
+ * While set, the source's answer to "which pages" and "which videos" is held: what
+ * RESUME starts stays in progress until `release()`, which then fails it, as ever.
+ */
+let holding: { answers: (() => void)[]; asked: Set<string> } | null = null;
 /** How many times each source was asked to search: what TRY AGAIN may add to. */
 const searchCalls: Record<string, number> = {};
 const ids = { linden: 0, hidden: 0, bato: 0 };
@@ -102,8 +108,14 @@ function startFake(): Promise<void> {
 				case 'getChapterList':
 					return json(chapters(url, url === '/manga/side' ? 12 : grow32 ? 32 : grow ? 31 : 30));
 				case 'getPageList':
+				case 'getVideoList': {
 					// Nothing is ever downloaded here: the queue is the subject.
-					return res.writeHead(500).end(JSON.stringify({ error: 'fake: no pages' }));
+					const none = () => res.writeHead(500).end(JSON.stringify({ error: 'fake: no pages' }));
+					if (!holding) return none();
+					holding.asked.add(b.method);
+					holding.answers.push(none);
+					return;
+				}
 				case 'supportLatestManga':
 					return json(false);
 				case 'filterSchemaManga':
@@ -759,6 +771,158 @@ test('PAUSE and RESUME: RESUME is the accent cell while paused (state 9)', async
 	await expect(page.getByRole('button', { name: 'PAUSE' })).toBeVisible();
 	await page.getByRole('button', { name: 'PAUSE' }).click();
 	await expect(page.getByRole('button', { name: 'RESUME' })).toBeVisible();
+});
+
+/**
+ * The band of a download in progress: NEW → is its end cell, the band's whole
+ * height, as the import band's LOG → is (tests/closed-blocks.e2e.ts). A chapter
+ * has a band for a wide screen and one for a phone, an episode one of its own in
+ * its own lane. The engine's answer is held, so both stay in progress for as long
+ * as they are read.
+ */
+test('a download in progress: NEW → is its band’s end cell, wide, on a phone, and in the episode lane', async ({
+	page
+}) => {
+	test.setTimeout(60_000);
+	const db = new Database(dbPath);
+	const before = db.prepare(`SELECT * FROM download_queue ORDER BY position`).all() as Record<
+		string,
+		unknown
+	>[];
+	const root = (db.prepare(`SELECT id FROM roots WHERE name = 'Library'`).get() as { id: number })
+		.id;
+	// An episode from an anime source, beside the chapters already queued.
+	db.prepare(
+		`INSERT INTO engine_extensions (pkg, name, kind, version_code, version_name, lib, handle, installed_at, updated_at)
+		VALUES ('e2e.anime', 'Anime Source', 'anime', 1, '14.1', '14', ?, 0, 0)`
+	).run('e2e.anime'.padEnd(64, '0'));
+	db.prepare(
+		`INSERT INTO engine_sources (id, pkg, name, lang, base_url) VALUES ('333', 'e2e.anime', 'Anime Source', 'en', 'https://example.org')`
+	).run();
+	const anime = Number(
+		db
+			.prepare(
+				`INSERT INTO series (root_id, title, kind, source, hue, added_at, indexed_at, origin_key, in_library)
+				VALUES (?, 'Held Show', 'anime', 'aniyomi', 210, 0, 0, 'aniyomi:333:/held', 1)`
+			)
+			.run(root).lastInsertRowid
+	);
+	const episode = Number(
+		db
+			.prepare(
+				`INSERT INTO entries (series_id, position, label, episode_number, added_at, file, bytes, page_count, available, source_url)
+				VALUES (?, 7, 'Episode 7', 7, 0, '', 0, 0, 0, '/held/7')`
+			)
+			.run(anime).lastInsertRowid
+	);
+	db.prepare(
+		`INSERT INTO download_queue (entry_id, series_id, position, state, tries, queued_at) VALUES (?, ?, 99, 'queued', 0, 0)`
+	).run(episode, anime);
+	// The hidden series' chapters share the source and would go first, and the page
+	// says nothing of a hidden download.
+	db.prepare(`DELETE FROM download_queue WHERE series_id = ?`).run(ids.hidden);
+	const held = { answers: [] as (() => void)[], asked: new Set<string>() };
+	holding = held;
+	try {
+		await page.goto('/downloads');
+		await page.getByRole('button', { name: 'RESUME' }).click();
+		await expect(page.getByRole('button', { name: 'PAUSE' })).toBeVisible();
+		await expect
+			.poll(() => [...held.asked].sort(), { timeout: 20_000 })
+			.toEqual(['getPageList', 'getVideoList']);
+
+		const chapter = 'DOWNLOADING · LINDENBOROUGH HEIR';
+		for (const [name, width, height, where, words] of [
+			['wide', 800, 1280, '.long', chapter],
+			['phone', 412, 839, '.short', chapter],
+			['episode, wide', 800, 1280, '', 'DOWNLOADING · HELD SHOW · EP. 7'],
+			['episode, phone', 412, 839, '', 'DOWNLOADING · HELD SHOW · EP. 7']
+		] as const) {
+			await page.setViewportSize({ width, height });
+			await page.goto('/downloads');
+			const band = page
+				.locator(where ? `.downloads ${where}` : '.downloads')
+				.getByRole('status')
+				.filter({ hasText: words });
+			await expect(band, name).toBeVisible();
+			// The other width's band of the chapter is in the page and not drawn.
+			if (where)
+				await expect(
+					page
+						.locator(`.downloads ${where === '.long' ? '.short' : '.long'}`)
+						.getByRole('status', { includeHidden: true })
+				).toBeHidden();
+			const cell = band.getByRole('link', { name: 'NEW →', exact: true });
+			await expect(cell, name).toHaveAttribute('href', '/?shelf=new');
+			const at = await cell.evaluate((n) => {
+				const band = n.closest('[role="status"]')!;
+				const box = (e: Element) => {
+					const r = e.getBoundingClientRect();
+					return { top: r.top, right: r.right, bottom: r.bottom, height: r.height };
+				};
+				const probe = document.createElement('i');
+				probe.style.cssText =
+					'position:absolute;display:block;height:var(--hit-min);color:var(--accent)';
+				n.appendChild(probe);
+				const out = {
+					cell: box(n),
+					band: box(band),
+					rule: getComputedStyle(band).borderBottomWidth,
+					left: getComputedStyle(n).borderLeftWidth,
+					ground: getComputedStyle(n).backgroundColor,
+					accent: getComputedStyle(probe).color,
+					hit: probe.getBoundingClientRect().height
+				};
+				probe.remove();
+				return out;
+			});
+			// Its hairline against the band's column, the band's whole height above
+			// the band's own rule, and out to its edge.
+			expect(at.left, name).toBe('1px');
+			expect(at.rule, name).toBe('1px');
+			expect(at.cell.height, name).toBeGreaterThanOrEqual(at.hit);
+			expect(at.cell.top, name).toBeCloseTo(at.band.top, 1);
+			expect(at.cell.bottom, name).toBeCloseTo(at.band.bottom - 1, 1);
+			expect(at.cell.right, name).toBeCloseTo(at.band.right, 1);
+			expect(at.ground, name).toBe(at.accent);
+		}
+		// Still the same download: nothing was asked again while it was read.
+		expect(held.answers.length).toBe(2);
+		await page.getByRole('button', { name: 'PAUSE' }).click();
+		await expect(page.getByRole('button', { name: 'RESUME' })).toBeVisible();
+	} finally {
+		// Paused first, whatever failed above, so letting the answers go starts nothing else.
+		db.prepare(
+			`INSERT INTO settings (key, value) VALUES ('downloads_paused_at', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`
+		).run(String(Date.now()));
+		holding = null;
+		for (const answer of held.answers) answer();
+		// Each lane writes its failure once its answer is in; then the queue is put back.
+		await expect
+			.poll(
+				() =>
+					(
+						db
+							.prepare(`SELECT COUNT(*) AS n FROM download_queue WHERE state = 'downloading'`)
+							.get() as { n: number }
+					).n,
+				{ timeout: 20_000 }
+			)
+			.toBe(0);
+		db.transaction(() => {
+			db.prepare(`DELETE FROM download_queue`).run();
+			for (const row of before) {
+				const cols = Object.keys(row);
+				db.prepare(
+					`INSERT INTO download_queue (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`
+				).run(...cols.map((c) => row[c]));
+			}
+			db.prepare(`DELETE FROM series WHERE id = ?`).run(anime);
+			db.prepare(`DELETE FROM engine_sources WHERE pkg = 'e2e.anime'`).run();
+			db.prepare(`DELETE FROM engine_extensions WHERE pkg = 'e2e.anime'`).run();
+		})();
+		db.close();
+	}
 });
 
 // Last: once the engine stops answering, the screens say so.
