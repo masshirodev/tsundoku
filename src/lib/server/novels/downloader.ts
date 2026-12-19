@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { dirname, join, posix } from '../fspath.ts';
 import type Database from 'better-sqlite3';
@@ -9,7 +9,18 @@ import { listZip, readMember } from '../zip.ts';
 import { publicFetch, readCapped } from '../net-guard.ts';
 import { imageType } from '../engine/protocol.ts';
 import { TSUNDOKU_DEVICE } from '../engine/device.ts';
-import { failed, isPaused, nextUp, queueRows, recover } from '../engine/queue.ts';
+import {
+	failed,
+	isPaused,
+	nextUp,
+	queueOf,
+	queueRows,
+	recover,
+	waitFor,
+	type QueueRow
+} from '../engine/queue.ts';
+import { edition, hasDisk } from '../edition.ts';
+import { fits, isFull, readRoom, type Room } from '../../web/room.ts';
 import { mihonFolderName } from '../../import/mihon-plan.ts';
 import {
 	CHAPTER_HREF,
@@ -53,6 +64,16 @@ const PAUSE_MS = 1000;
 const MAX_IMAGES = 40;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
+/**
+ * What a tab and THIS PHONE wait for rather than fail at (doc/DOWNLOADS.md,
+ * "In a tab"): as the engine's worker has (engine/worker.ts).
+ */
+export type NovelWaits = {
+	/** The room the browser leaves; null when it won't say. */
+	room: () => Promise<Room | null>;
+	online: () => boolean;
+};
+
 export type ImageFetch = (url: string, referer: string) => Promise<Buffer | null>;
 
 export type NovelDeps = {
@@ -65,6 +86,8 @@ export type NovelDeps = {
 	pause?: () => Promise<void>;
 	/** Each file written, as it lands: attached at once (engine/run.ts). */
 	arrived?: (file: string) => void;
+	/** Where the books share the browser's storage; none on a computer. */
+	waits?: NovelWaits;
 };
 
 /** Why a chapter didn't download, in the queue's words (failure, as the engine's are). */
@@ -72,8 +95,8 @@ export type NovelFailure = 'source' | 'not-found' | 'not-at-source' | 'disk';
 
 export class NovelDownloadError extends Error {
 	readonly failure: NovelFailure;
-	constructor(message: string, failure: NovelFailure) {
-		super(message);
+	constructor(message: string, failure: NovelFailure, cause?: unknown) {
+		super(message, { cause });
 		this.failure = failure;
 	}
 }
@@ -434,7 +457,18 @@ export async function writeBook(
 		writeFileSync(`${path}.partial`, book);
 		renameSync(`${path}.partial`, path);
 	} catch (err) {
-		throw new NovelDownloadError(`The book couldn’t be written: ${(err as Error).message}`, 'disk');
+		// Half a book would hold the very room that was missing.
+		if (d.waits)
+			try {
+				rmSync(`${path}.partial`, { force: true });
+			} catch {
+				// The same refusal: the next write goes over it.
+			}
+		throw new NovelDownloadError(
+			`The book couldn’t be written: ${(err as Error).message}`,
+			'disk',
+			err
+		);
 	}
 	const put = d.db.prepare(
 		`INSERT OR REPLACE INTO novel_chapters (entry_id, downloaded_at) VALUES (?, ?)`
@@ -475,7 +509,8 @@ function batchOf(
  * One series' batch: each chapter fetched in turn (marked DOWNLOADING as it
  * goes), then the book written with those that came, and they leave the
  * queue. A chapter that failed counts a try; if the book can't be written,
- * every chapter of the batch does.
+ * every chapter of the batch does. But for what `waits` says to wait for: no
+ * network, and a write refused for want of room, spend none.
  */
 async function runBatch(first: number, d: NovelDeps): Promise<number> {
 	const { seriesId, key: own, jobs } = batchOf(d.db, first, d.now());
@@ -490,18 +525,30 @@ async function runBatch(first: number, d: NovelDeps): Promise<number> {
 	const mark = d.db.prepare(
 		`UPDATE download_queue SET state = 'downloading', pages = 1, done_pages = ? WHERE entry_id = ?`
 	);
+	const get = d.fetchImage ?? fetchImage;
+	const offline = () => d.waits !== undefined && !d.waits.online();
+	// A picture that doesn't come is left out of the book for good. One the lost
+	// network took must not be: the chapter is put back, and asked for whole.
+	const image: ImageFetch = async (url, referer) => {
+		const bytes = await get(url, referer);
+		if (!bytes && offline()) throw new NovelDownloadError('The network went', 'source');
+		return bytes;
+	};
 	const arrived: FetchedChapter[] = [];
 	for (const [i, j] of jobs.entries()) {
 		// PAUSE between chapters takes effect at once; what came is still written.
 		if (i > 0 && isPaused()) break;
 		if (i > 0) await (d.pause ?? (() => new Promise((r) => setTimeout(r, PAUSE_MS))))();
+		if (offline()) break;
 		mark.run(0, j.entryId);
 		try {
-			arrived.push(
-				await fetchChapter(p, { ...j, id: j.entryId }, p.lang, d.fetchImage ?? fetchImage)
-			);
+			arrived.push(await fetchChapter(p, { ...j, id: j.entryId }, p.lang, image));
 			mark.run(1, j.entryId);
 		} catch (err) {
+			if (offline()) {
+				waitFor(j.entryId, 'down', d.now() + DOWN_WAIT_MS, d.db);
+				break;
+			}
 			const f = err instanceof NovelDownloadError ? err.failure : 'source';
 			failed(j.entryId, f, (err as Error).message, d.now(), d.db);
 		}
@@ -511,6 +558,12 @@ async function runBatch(first: number, d: NovelDeps): Promise<number> {
 	try {
 		file = await writeBook(seriesId, p, arrived, d);
 	} catch (err) {
+		if (d.waits && (isFull(err) || isFull((err as Error).cause))) {
+			// Known before the rows say so: a full database can refuse those too.
+			refused = { free: (await d.waits.room())?.free ?? 0, files: filesHere(d.db) };
+			d.db.transaction(() => arrived.forEach((a) => waitFor(a.entryId, 'full', 0, d.db)))();
+			return 0;
+		}
 		const f = err instanceof NovelDownloadError ? err.failure : 'disk';
 		for (const a of arrived) failed(a.entryId, f, (err as Error).message, d.now(), d.db);
 		return 0;
@@ -521,9 +574,124 @@ async function runBatch(first: number, d: NovelDeps): Promise<number> {
 	return arrived.length;
 }
 
-/** One pass: a batch for each plugin that has chapters ready, LANES at once. Returns how many chapters arrived. */
+// ---- in a tab and on THIS PHONE -----------------------------------------------------------
+
+/** How long a chapter waits for a network that went while it was asked for. */
+const DOWN_WAIT_MS = 30_000;
+
+/**
+ * What a chapter adds to a book, until the book's own say more. Not
+ * `UNKNOWN_CHAPTER`, which is a manga's: 25 MB each would ask 250 MB for a
+ * batch of text. A chapter of text is tens of kilobytes, stored as it is, and
+ * one with a few illustrations about this.
+ */
+const NOVEL_CHAPTER = 1024 * 1024;
+
+/**
+ * A write found no room, whatever the browser had said: what it said then, and
+ * how many files were here. Null when none has.
+ */
+let refused: { free: number; files: number } | null = null;
+
+const filesHere = (db: Database.Database): number =>
+	(db.prepare(`SELECT COUNT(*) AS n FROM entries WHERE available = 1`).get() as { n: number }).n;
+
+/**
+ * Whether the last refusal still stands: until the browser reports more room
+ * than it did then, or a file here is removed. A book's bytes are in the
+ * database, which keeps the size it had when they go, so a removal may never
+ * show in the browser's number.
+ */
+function stillRefused(room: Room | null, db: Database.Database): boolean {
+	if (!refused) return false;
+	const files = filesHere(db);
+	const removed = files < refused.files;
+	refused.files = files;
+	if (removed || (room !== null && room.free > refused.free + 1024 * 1024)) refused = null;
+	return refused !== null;
+}
+
+/**
+ * The room a batch needs: its whole book again, since the new one is written
+ * beside the old before taking its place, and the chapters it adds, each as
+ * large as those the book holds or `NOVEL_CHAPTER`, whichever is more.
+ */
+function likelyNeed(first: number, d: NovelDeps): number {
+	const { seriesId, key, jobs } = batchOf(d.db, first, d.now());
+	const held = d.db
+		.prepare(
+			`SELECT COUNT(c.entry_id) AS chapters,
+				MAX(CASE WHEN e.file LIKE '%.epub' AND s.path != '' THEN s.path END) AS dir,
+				MAX(CASE WHEN e.file LIKE '%.epub' THEN e.file END) AS file
+			FROM entries e JOIN series s ON s.id = e.series_id
+			LEFT JOIN novel_chapters c ON c.entry_id = e.id
+			WHERE e.series_id = ? AND ${entryOriginSql('e', 's')} IS ?`
+		)
+		.get(seriesId, key) as { chapters: number; dir: string | null; file: string | null };
+	// Written and not attached yet, the book is known by its place alone.
+	const placed =
+		key === seriesRow(d.db, seriesId)?.origin_key
+			? (d.db.prepare(`SELECT file FROM novel_series WHERE series_id = ?`).get(seriesId) as
+					{ file: string } | undefined)
+			: undefined;
+	const path = placed
+		? join(d.library, placed.file)
+		: held.dir && held.file
+			? join(held.dir, held.file)
+			: null;
+	const book = path ? (statSync(path, { throwIfNoEntry: false })?.size ?? 0) : 0;
+	return book + jobs.length * Math.max(NOVEL_CHAPTER, book / Math.max(1, held.chapters));
+}
+
+/** A chapter still waiting in the queue: the reader may have taken it out since it was picked. */
+const stillQueued = (j: QueueRow, db: Database.Database): boolean =>
+	db
+		.prepare(`SELECT 1 FROM download_queue WHERE entry_id = ? AND state = 'queued'`)
+		.get(j.entryId) !== undefined;
+
+/**
+ * One pass where the books share the browser's storage. The plugins take turns
+ * here, so each batch's room is asked for after the last one's book is written.
+ *
+ * NO ROOM LEFT says the queue stands still, and the engine's worker shares the
+ * mark: it clears it from every row when it starts a chapter. So a novel takes
+ * the mark off novels only, and puts it on only when nothing went this pass and
+ * no manga is going either. Otherwise the two would undo each other every few
+ * seconds, and the band would come and go.
+ */
+async function runWaiting(d: NovelDeps, waits: NovelWaits): Promise<number> {
+	let done = 0;
+	let went = false;
+	const held: QueueRow[] = [];
+	for (const j of nextUp(LANES, d.now(), d.db, SOURCE_KINDS.lnreader)) {
+		const room = await waits.room();
+		if (isPaused() || !waits.online()) return done;
+		if (!stillQueued(j, d.db)) continue;
+		if (stillRefused(room, d.db) || (room && !fits(room, likelyNeed(j.entryId, d)))) {
+			held.push(j);
+			continue;
+		}
+		const clear = d.db.prepare(`UPDATE download_queue SET failure = '' WHERE entry_id = ?`);
+		for (const r of queueOf(SOURCE_KINDS.lnreader, d.db))
+			if (r.failure === 'full') clear.run(r.entryId);
+		went = true;
+		done += await runBatch(j.entryId, d);
+	}
+	const mangaGoing = queueOf(SOURCE_KINDS.mihon, d.db).some(
+		(r) => r.state === 'downloading' || (r.state === 'queued' && r.failure !== 'full')
+	);
+	if (!went && !mangaGoing)
+		for (const j of held) if (j.failure !== 'full') waitFor(j.entryId, 'full', 0, d.db);
+	return done;
+}
+
+/**
+ * One pass: a batch for each plugin that has chapters ready, LANES at once (in
+ * turn where `waits` are). Returns how many chapters arrived.
+ */
 export async function runNovelOnce(d: NovelDeps): Promise<number> {
 	if (isPaused()) return 0;
+	if (d.waits) return d.waits.online() ? runWaiting(d, d.waits) : 0;
 	const jobs = nextUp(LANES, d.now(), d.db, SOURCE_KINDS.lnreader);
 	const done = await Promise.all(jobs.map((j) => runBatch(j.entryId, d)));
 	return done.reduce((a, b) => a + b, 0);
@@ -533,6 +701,9 @@ export async function runNovelOnce(d: NovelDeps): Promise<number> {
 
 let loop: ReturnType<typeof setTimeout> | null = null;
 let running = false;
+
+/** As the engine's worker waits (engine/worker.ts), on THIS PHONE too. */
+const siteWaits: NovelWaits = { room: () => readRoom(), online: () => navigator.onLine !== false };
 
 /**
  * Starts the novel downloader in the app, once, beside the engine's
@@ -546,14 +717,24 @@ export function startNovelWorker(
 ): void {
 	if (loop || running) return;
 	recover(db, SOURCE_KINDS.lnreader);
-	const d: NovelDeps = { db, library, now: Date.now };
+	const d: NovelDeps = {
+		db,
+		library,
+		now: Date.now,
+		...(hasDisk(edition()) ? {} : { waits: siteWaits })
+	};
+	/** A pass ended without settling its rows: a full database refused even that. */
+	let unsettled = false;
 	const tick = async () => {
 		running = true;
 		try {
+			if (unsettled) recover(db, SOURCE_KINDS.lnreader);
+			unsettled = false;
 			const written: string[] = [];
 			d.arrived = (file) => written.push(file);
 			if ((await runNovelOnce(d)) > 0) onArrived(written);
 		} catch (err) {
+			unsettled = d.waits !== undefined;
 			console.warn(`tsundoku: novel downloader: ${(err as Error).message}`);
 		} finally {
 			running = false;
