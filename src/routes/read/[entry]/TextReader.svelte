@@ -1384,6 +1384,48 @@
 		drawMarks();
 	}
 
+	/**
+	 * Waiting quotes of this chapter another tab's pass has sent. A quote's
+	 * answer is not told across tabs (pending-highlights.ts, `QueueChange`), so
+	 * the chapter's rows are asked again and the row over each one's words is
+	 * what it became: drawn in its place, so that a DELETE reaches the row, not
+	 * a device that no longer holds the quote. Only the copies sent are
+	 * dropped; every other waiting quote stays, and so does what a press drew
+	 * meanwhile (`loadMarks` keeps those the same way). Told twice (each tab
+	 * hears it), the second finds no copy and changes nothing.
+	 */
+	async function adoptSent(id: number, keys: Set<string>) {
+		const load = marksLoad;
+		const list = await fetchQuotes(id);
+		if (load !== marksLoad || entry?.id !== id) return;
+		const joining = new Set([...joinedBy.values()].flat().map((j) => j.id));
+		const rows = anchored(
+			list.filter((q) => !goneHere.has(q.id) && !joining.has(q.id)),
+			id
+		);
+		const rowAt = new Map(rows.map((r) => [spanOf(r), r]));
+		const have = new Set(quotes.map((q) => q.id));
+		const taken = quotes.flatMap((q) => {
+			const row = q.waiting && keys.has(q.waiting) ? rowAt.get(spanOf(q)) : undefined;
+			return row ? [{ copy: q.id, row }] : [];
+		});
+		if (taken.length === 0) return;
+		for (const { copy, row } of taken) {
+			// What outlives the copy follows it, as `settleQuote` does for an answer.
+			settledAs.set(copy, row.id);
+			if (openId === copy) {
+				openId = row.id;
+				openNoteFocus = false;
+			}
+		}
+		const gone = new Set(taken.map((t) => t.copy));
+		const added = [...new Map(taken.map((t) => [t.row.id, t.row])).values()].filter(
+			(r) => !have.has(r.id)
+		);
+		quotes = [...quotes.filter((q) => !gone.has(q.id)), ...added];
+		drawMarks();
+	}
+
 	/** Every quote against the words as they are now; what changed is told, not asked. */
 	function anchored(list: KeptQuote[], id: number): KeptQuote[] {
 		if (!flat) return list;
@@ -2036,6 +2078,8 @@
 		void tellRefused();
 		return onQueueChange(({ sent, refused }) => {
 			const mine = entry?.id;
+			/** This chapter's waiting quotes another tab sent: told with no answer (`adoptSent`). */
+			const sentElsewhere: string[] = [];
 			for (const { item, answer } of sent) {
 				if (!isQuoteKey(item.key)) continue;
 				const made = (answer as { highlight?: KeptQuote; folded?: number[] } | null)?.highlight;
@@ -2048,7 +2092,10 @@
 				const showing = quotes.find((q) => q.waiting === item.key);
 				if (showing && made)
 					settleQuote(showing.id, made, (answer as { folded?: number[] }).folded ?? [], item.entry);
+				else if (showing) sentElsewhere.push(item.key);
 			}
+			if (sentElsewhere.length > 0 && mine !== undefined)
+				void adoptSent(mine, new Set(sentElsewhere));
 			if (refused.some((i) => isQuoteKey(i.key) && i.entry === mine)) {
 				const gone = quotes.filter((q) => refused.some((i) => i.key === q.waiting));
 				for (const q of gone) {

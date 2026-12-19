@@ -937,6 +937,48 @@ test('a workstation that takes the POST and never answers: the quote waits, and 
 	await expect(page.locator('.mk')).toHaveText(w.word);
 });
 
+test('a quote another tab sent is drawn as its row here, and DELETE here takes the row for good', async ({
+	page
+}) => {
+	const id = chapterId();
+	// This tab can send nothing: the quote waits on the device for another
+	// tab's pass, which is told across tabs with no answer for a quote.
+	await page.route('**/api/highlights/quotes', (r) =>
+		r.request().method() === 'POST' ? r.abort() : r.continue()
+	);
+	await open(page, id);
+	const w = await word(page, 2);
+	await longPress(page, w.x, w.y);
+	await bar(page).getByRole('button', { name: 'HIGHLIGHT' }).click();
+	await expect.poll(async () => (await queued(page)).length).toBe(1);
+	await expect(page.locator('.mk')).toHaveText(w.word);
+	await expect(page.locator(SETTLED)).toHaveCount(0);
+	const other = await page.context().newPage();
+	try {
+		// Its start sends what waits on the device.
+		await open(other, id);
+		await expect.poll(() => quotesOf(id).length, { timeout: 30_000 }).toBe(1);
+		await expect.poll(async () => (await queued(page)).length).toBe(0);
+		// Here: the row, kept, in the waiting copy's place, and once.
+		await expect(page.locator(SETTLED, { hasText: w.word })).toBeVisible();
+		await expect(page.locator('.mk')).toHaveCount(1);
+		await page.locator('.mk').first().click();
+		await expect(sheet(page).getByText('WAITING TO BE SENT')).toHaveCount(0);
+		await sheet(page).getByRole('button', { name: 'DELETE' }).click();
+		await expect(page.locator('.mk')).toHaveCount(0);
+		await expect.poll(() => quotesOf(id).length).toBe(0);
+		await page.unroute('**/api/highlights/quotes');
+		await page.reload();
+		await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
+		await expect(page.locator('.flow')).toHaveCSS('column-gap', /px/);
+		await page.waitForTimeout(500);
+		await expect(page.locator('.mk')).toHaveCount(0);
+		expect(quotesOf(id)).toHaveLength(0);
+	} finally {
+		await other.close();
+	}
+});
+
 test('refused on arrival: no marker, no title, and DISMISS', async ({ page }) => {
 	const id = chapterId();
 	await page.route('**/api/highlights/quotes', (r) => {
