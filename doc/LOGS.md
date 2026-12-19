@@ -19,6 +19,12 @@ The launcher writes them (`ops/release/launcher/log.ts`):
   rotate in time too.
 - **Written as it comes**, synchronously: a line is on disk before a crash
   can lose it. A few lines a second at most.
+- **The last half line is kept**: what a child printed without a line's end
+  before it stopped is written as a line when it ends (`follow`), since a
+  crash's last words are often cut short. The launcher reads its pipes to
+  their end first, so those words come before `--- stopped (code)`; when
+  something the child started still holds a pipe open, it stops waiting after
+  0.3 s. A character cut short there is U+FFFD.
 - **Read as UTF-8 across chunks**: a child's output is decoded with one
   decoder per stream that keeps a character's first bytes when a pipe read
   ends inside it, so a character split between two reads arrives whole
@@ -91,7 +97,8 @@ computer's logs.
 
 ## Tests
 
-`tests/launcher-log.spec.ts` (stamping, half lines, a character split
+`tests/launcher-log.spec.ts` (stamping, half lines, the last one of a
+child that crashed, a character split
 between chunks, rotation counted in bytes),
 `tests/report.spec.ts` (the scrubbing), `tests/secrets.spec.ts` (a report
 built over a log that prints every secret the install knows carries none of
