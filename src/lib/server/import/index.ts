@@ -14,6 +14,7 @@ import { join, relative } from '../fspath.ts';
 import { readdirSync } from 'node:fs';
 import { isUnder } from '../paths.ts';
 import { hentoidBytes, hentoidRoot, planHentoidFolder } from './hentoid.ts';
+import { comicBytes, hasComics, planComicFolder } from './comics.ts';
 import { epubBytes, epubRoot, planEpubFile, planEpubFolder } from './epub.ts';
 import { animeBytes, animeSeriesDirs, planAnimeFolders, planAnimeSeries } from './anime.ts';
 import { VIDEO_STORAGE } from '../../library/kinds.ts';
@@ -305,6 +306,20 @@ function sourcesAt(library: string, device: string | null, home: string): Source
 				planOne: async (file, now) => planAnimeSeries(library, file, now, v.kind)
 			});
 		}
+	// Loose comics beside them: every CBR and CBZ under Library/ (doc/IMPORT-FORMATS.md, "Loose comics").
+	if (books && hasComics(books))
+		out.push({
+			name: 'Library',
+			device,
+			root: books,
+			hidden: false,
+			markMissing: false,
+			bytes: () => comicBytes(books),
+			plan: async (progress, now) => ({
+				series: await planComicFolder(books, library, progress, now),
+				skipped: 0
+			})
+		});
 	return out;
 }
 

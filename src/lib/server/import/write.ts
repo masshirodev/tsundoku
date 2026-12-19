@@ -590,10 +590,19 @@ export function writeSeries(
 						if (had.file !== file || had.bytes !== e.bytes)
 							db.prepare(`DELETE FROM page_hashes WHERE entry_id = ?`).run(entryId);
 						db.prepare(
-							`UPDATE entries SET available = 1, file = ?, bytes = ?, page_count = ?,
-								cover_file = COALESCE(?, cover_file), cover_phash = COALESCE(?, cover_phash)
-							WHERE id = ?`
-						).run(file, e.bytes, e.pageCount, e.coverFile ?? null, e.coverPhash ?? null, entryId);
+							// A count that couldn't be had this time (a CBR and no bsdtar) leaves the one had before.
+							`UPDATE entries SET available = 1, file = @file, bytes = @bytes,
+								page_count = CASE WHEN @pages = 0 AND file = @file THEN page_count ELSE @pages END,
+								cover_file = COALESCE(@cover, cover_file), cover_phash = COALESCE(@phash, cover_phash)
+							WHERE id = @id`
+						).run({
+							file,
+							bytes: e.bytes,
+							pages: e.pageCount,
+							cover: e.coverFile ?? null,
+							phash: e.coverPhash ?? null,
+							id: entryId
+						});
 						setPages(db, entryId, e);
 					}
 					// Read state only moves forward: never un-read what tsundoku read. And
