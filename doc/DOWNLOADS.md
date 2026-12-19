@@ -376,6 +376,8 @@ already }`: `already` counts the chapters it was asked for (every unread one
   shows it. The exception is an episode whose host turned the file away: its
   row says the host's part under FAILED, `THE HOST REFUSED THIS VIDEO` where
   the list is wide and `HOST REFUSED` elsewhere, the player's own short words.
+  `/downloads` says it too, `FAILED · THE HOST REFUSED THIS VIDEO · 3 TRIES`
+  ([`ANIME.md`](ANIME.md), "Downloading").
 - **SELECT** puts DOWNLOAD first in the bulk bar, counted: the selected
   chapters it would queue or retry. On a phone the five actions wrap into two
   rows.

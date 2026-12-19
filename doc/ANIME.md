@@ -314,8 +314,9 @@ once a candidate is picked, and MOVE never waits on it.
   final address, or the page's first words, say so). **not-video**: a 2xx that
   is a web page where media was expected, by its content type **and** its first
   bytes, since some hosts dress segments as `text/html` and they play; the
-  bytes read to tell are put back, never the file buffered. A playlist that
-  isn't one is passed on as it came. A 5xx, a timeout and the engine being down
+  bytes read to tell are put back, never the file buffered. A `.m3u8`
+  address that answers a web page is one of these too, where a playlist was
+  expected; any other text that isn't a playlist is passed on as it came. A 5xx, a timeout and the engine being down
   are none of these. The media route answers a host's failure 502 with
   `{ message, host }`, which a `<video>` and hls.js never show the player, so
   the last one is kept in memory beside the token, and beside every playlist it
