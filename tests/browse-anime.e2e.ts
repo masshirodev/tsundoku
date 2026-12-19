@@ -194,9 +194,8 @@ test('an episode a site has only as a season’s zip: the extension’s words re
 }) => {
 	// Moonlit Zip's extension throws "Only Zip Pack Available" for an episode's
 	// videos, as the engine answers a throw: 500 with its words. The preview
-	// can't know before it asks, so the refusal is the player's to say, and the
-	// player doesn't say it yet (doc/BROWSE.md, "A pack of seasons, and an
-	// episode only in a season's zip"); this pins that the words get that far.
+	// can't know before it asks, so the refusal is the player's to say
+	// (doc/BROWSE.md, "A pack of seasons, and an episode only in a season's zip").
 	await page.goto(previewOf('/show/zip'));
 	const asked = page.waitForResponse((r) =>
 		/^\/api\/anime\/episode\/\d+\/videos$/.test(new URL(r.url()).pathname)
@@ -206,7 +205,10 @@ test('an episode a site has only as a season’s zip: the extension’s words re
 	const answer = await asked;
 	expect(answer.status()).toBe(503);
 	expect(await answer.json()).toEqual({ failed: 'source', message: 'Only Zip Pack Available' });
-	await expect(page.locator('.inter')).toBeVisible();
+	const panel = page.locator('.inter');
+	await expect(panel.locator('.label')).toHaveText('ONLY AS A SEASON ZIP');
+	await expect(panel).toContainText('("Only Zip Pack Available")');
+	await expect(panel).toContainText('NO SERVER TO TRY');
 });
 
 test('▶ and ADD on a show whose source lists only a season’s zip: the band says the source’s claim, with its words', async ({

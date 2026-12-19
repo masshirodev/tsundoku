@@ -412,10 +412,12 @@ episode's servers by id for ten minutes (`resolved`,
   The engine answers the throw with a 500 and its words, and
   `/api/anime/episode/<id>/videos` passes them on as `503 { failed: 'source',
 message }`; the case "an episode a site has only as a season's zip" pins
-  that much. The player doesn't read the words yet: it says NO SERVER
-  ANSWERED and "The source listed no servers for this episode", which is
-  untrue of a source that said why. Saying it belongs to the player
-  (`src/routes/read/[entry]/VideoPlayer.svelte`) and is still open.
+  that. The player knows the words the same way and says ONLY AS A SEASON
+  ZIP · NO SERVER TO TRY, with the source's words quoted, where it otherwise
+  says NO SERVER ANSWERED. TRY AGAIN and ANOTHER SOURCE stay. The episode
+  still counts as one its source sent no video for (NOT JUST THIS EPISODE,
+  [`ANIME.md`](ANIME.md), "NO SERVER is remembered"): the source has nothing
+  to play, and another may.
 
 The words aren't always true: a site that turns a source away for a moment can
 make Movies Mod say this of a show whose episodes it does list, so the band
