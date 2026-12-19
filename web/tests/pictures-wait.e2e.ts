@@ -13,6 +13,10 @@
  * server fetches an icon only when it is on the internet (from the typed
  * repository's own origin it may be local: own-network.e2e.ts). Chromium only: Firefox resolves that name to whichever loopback
  * it likes, and the lanes are the same script in both.
+ *
+ * Chromium sends that name to a proxy named in the environment (`HTTP_PROXY`)
+ * rather than through its resolver rules, so behind one no icon reaches this
+ * test's site and the case is red: run it with the proxy unset.
  */
 import { expect, test } from '@playwright/test';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -155,8 +159,13 @@ test('a screen of icons held unanswered: four asked for at a time, and a navigat
 		await page.locator('a.tab', { hasText: 'AVAILABLE' }).click();
 		await expect.poll(() => repo.asked.size, { timeout: 60_000 }).toBeGreaterThan(8);
 		expect(repo.most).toBe(4);
+	} catch (e) {
+		// Said here: in `finally` the test is not marked failed yet, so a check
+		// of its status there never printed this. A proxy taken from the
+		// environment shows here as icons the site was never asked for.
+		console.log(`${browser.report()}\nicons asked: ${repo.asked.size}`);
+		throw e;
 	} finally {
-		if (test.info().status !== test.info().expectedStatus) console.log(browser.report());
 		await browser.close();
 	}
 });
