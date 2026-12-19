@@ -99,6 +99,9 @@ const linkCols: Shape = {
 	year
 };
 
+/** What everyone gives an entry, beside its link (doc/RATINGS.md). */
+const PUBLIC = { public_score: AGAIN, public_mean: AGAIN, public_at: AGAIN };
+
 export const TABLES = {
 	// ---- a series, in its own record -----------------------------------------------------
 	series: {
@@ -176,7 +179,8 @@ export const TABLES = {
 	},
 	series_links: {
 		cols: { ...linkCols, via: needed(oneOf(VIA)), country: orNull(text(100)) },
-		by: { series_id: 'its series’ record' }
+		by: { series_id: 'its series’ record' },
+		out: PUBLIC
 	},
 	series_season_links: {
 		cols: {
@@ -186,7 +190,8 @@ export const TABLES = {
 			via: needed(oneOf([...VIA, 'relations'])),
 			episodes: countOrNull
 		},
-		by: { series_id: 'its series’ record' }
+		by: { series_id: 'its series’ record' },
+		out: PUBLIC
 	},
 	series_season_facts: {
 		cols: {
@@ -214,7 +219,8 @@ export const TABLES = {
 			collection_name: text(2_000),
 			linked_at: time
 		},
-		by: { series_id: 'its series’ record' }
+		by: { series_id: 'its series’ record' },
+		out: { public_score: AGAIN, public_votes: AGAIN, public_at: AGAIN }
 	},
 	link_decisions: {
 		cols: { decision: needed(oneOf(DECISIONS)), at: time },

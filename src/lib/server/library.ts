@@ -3,6 +3,7 @@ import { getDb } from './db.ts';
 import { m } from '../paraglide/messages.js';
 import { HIDDEN_SQL, IN_LIBRARY_SQL, VISIBLE_SQL } from './visibility.ts';
 import { getSetting } from './settings.ts';
+import { catalogueConfigured } from './catalogues.ts';
 import { langCode, openingEdition } from '../library/editions.ts';
 import { KINDS, kindFacts, kindsGrouped } from '../library/kinds.ts';
 import { likePattern } from '../library/search.ts';
@@ -454,6 +455,17 @@ function progressTier(d: 'ASC' | 'DESC'): string {
 }
 
 /**
+ * A series' public score out of 100, for PUBLIC SCORE's order alone: AniList's and
+ * TMDB's scales are never drawn as one (doc/RATINGS.md, "What everyone gives it"). A
+ * show linked a season at a time is the average of its entries'. NULL for none, which
+ * is last whichever way the order runs.
+ */
+const publicScoreSql = (id: string) => `COALESCE(
+	${catalogueConfigured('tmdb') ? `(SELECT l.public_score * 10 FROM series_tmdb_links l WHERE l.series_id = ${id}),` : ''}
+	(SELECT AVG(COALESCE(l.public_score, l.public_mean)) FROM series_season_links l WHERE l.series_id = ${id}),
+	(SELECT COALESCE(l.public_score, l.public_mean) FROM series_links l WHERE l.series_id = ${id}))`;
+
+/**
  * Each sort in either direction (`?dir=`). RECENTLY READ counts a series
  * never opened as read when it was added, so a new add is found at the
  * top of the default sort; turned round it's the exact mirror, the
@@ -466,6 +478,7 @@ const ORDER: Record<Exclude<Sort, 'random'>, (d: 'ASC' | 'DESC') => string> = {
 	recent: (d) => `COALESCE(t.last_opened, s.added_at) ${d}, s.id ${d}`,
 	title: (d) => `s.title COLLATE NOCASE ${d}, s.id ${d}`,
 	rating: (d) => `s.rating ${d}, s.title COLLATE NOCASE ASC, s.id ASC`,
+	public: (d) => `${publicScoreSql('s.id')} ${d} NULLS LAST, s.title COLLATE NOCASE ASC, s.id ASC`,
 	added: (d) => `s.added_at ${d}, s.id ${d}`
 };
 
@@ -847,6 +860,8 @@ function unitOrder(sort: Sort, dir: Dir, shelf: string | undefined, seed = 1): s
 		return shelf === 'new' ? `k.arrived_at ${d}, u.series ${d}` : `k.added_at ${d}, u.series ${d}`;
 	if (sort === 'rating')
 		return `COALESCE(k.rating, 0) ${d}, COALESCE(w.name, fs.title) COLLATE NOCASE ASC, u.series ASC`;
+	if (sort === 'public')
+		return `k.public ${d} NULLS LAST, COALESCE(w.name, fs.title) COLLATE NOCASE ASC, u.series ASC`;
 	if (sort === 'progress') {
 		const begun = `(k.opened > 0 OR k.read_count > 0)`;
 		const reading = `(${begun} AND k.read_count < k.entry_count)`;
@@ -903,7 +918,10 @@ function unitQuery(where: string, vis: string, order: string, limit = ''): strin
 			MAX(COALESCE(st.last_opened, s.added_at)) AS touched,
 			SUM(COALESCE(st.entry_count, 0)) AS entry_count,
 			SUM(COALESCE(st.read_count, 0)) AS read_count,
-			COUNT(st.last_opened) AS opened
+			COUNT(st.last_opened) AS opened${
+				// Read for its own order alone: every other would look up a score a series.
+				order.startsWith('k.public') ? `, AVG(${publicScoreSql('m.series')}) AS public` : ''
+			}
 		FROM members m JOIN series s ON s.id = m.series
 		LEFT JOIN stats st ON st.series_id = m.series
 		GROUP BY unit

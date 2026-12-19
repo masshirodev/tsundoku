@@ -34,7 +34,29 @@ export type TmdbTitle = {
 	seasons: number | null;
 	/** A film's collection, when it belongs to one: the sequels and prequels. */
 	collection: { id: number; name: string } | null;
+	/** What TMDB's users give it, out of 10, and how many did. No votes is no score, never 0. */
+	score?: number | null;
+	votes?: number | null;
 };
+
+/** `12K`, `1.2K`, `812`: a count of votes, short. */
+const votesShort = (n: number): string => {
+	for (const [of, unit] of [
+		[1e6, 'M'],
+		[1e3, 'K']
+	] as const)
+		if (n >= of) {
+			const x = Math.floor((n / of) * 10) / 10;
+			return `${x < 10 ? x : Math.floor(x)}${unit}`;
+		}
+	return String(n);
+};
+
+/** `TMDB 7.8 · 12K VOTES`, or '' for no score. */
+export function tmdbScoreWords(t: Pick<TmdbTitle, 'score' | 'votes'> | null): string {
+	if (!t?.score || !t.votes) return '';
+	return `TMDB ${t.score.toFixed(1)} · ${votesShort(t.votes)} VOTE${t.votes === 1 ? '' : 'S'}`;
+}
 
 // ---- what surrounds an entry --------------------------------------------------------------
 

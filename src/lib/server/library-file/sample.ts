@@ -675,7 +675,10 @@ export function sampleLibrary(db: Database.Database, { hidden, area, covers }: O
 			seasons: 1,
 			collection_id: 72,
 			collection_name: 'Weathers',
-			linked_at: T0
+			linked_at: T0,
+			public_score: 7.8,
+			public_votes: 12_345,
+			public_at: T0
 		});
 		insert('tmdb_link_searches', {
 			series_id: film,

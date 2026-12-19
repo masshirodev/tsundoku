@@ -171,7 +171,8 @@ follows one rule: **browsing shows the run, finding shows the series**.
   Work's parts too and drops them. `tests/works-library-db.spec.ts` pins the
   rows, order and count.
 - **Sorts** place a Work by its most recent part: its latest read, its
-  newest chapter, its latest added; TITLE by the Work's name. The unit
+  newest chapter, its latest added; TITLE by the Work's name; PUBLIC SCORE by
+  its parts' average. The unit
   query aggregates over every part, so a Work sits where the part you would
   open sits.
 - **Counts count tiles**: `countTiles`, `countListed`, `listShelves` and the
@@ -923,8 +924,8 @@ beside it, so any sort is one choice away and every order runs both ways.
   `src/lib/components/controls/`), blocky like the filters. A cell in the
   label's own type names the sort, with ▾; it opens a column of FILTER's
   blocky cells (52px, 14px mono, the full-ink rule on top, the one in use
-  inverted): RECENTLY READ, RECENTLY ADDED, PROGRESS, TITLE, RATING, RANDOM
-  (`SORTS`, `src/lib/library/labels.ts`). Choosing one goes to its URL. The
+  inverted): RECENTLY READ, RECENTLY ADDED, PROGRESS, TITLE, RATING, PUBLIC
+  SCORE, RANDOM (`SORTS`, `src/lib/library/labels.ts`). Choosing one goes to its URL. The
   list hangs from the whole SORT block, ↓ / ↑ included, right edges together.
   Escape, a tap anywhere outside (which opens nothing under it) or the cell
   again close it without choosing. On a TV or a keyboard the open list is a
@@ -955,6 +956,9 @@ beside it, so any sort is one choice away and every order runs both ways.
   the bottom (never opened, then finished, then begun). Unlike the other
   sorts, ↑ doesn't reverse inside a tier: the most recent stays first.
   `progressTier`, `src/lib/server/library.ts`.
+- **PUBLIC SCORE** (`sort=public`) is what AniList's and TMDB's users give it
+  ([`RATINGS.md`](RATINGS.md), "What everyone gives it"), best first. What has
+  none is last whichever way the order runs, by title.
 - **The toggle beside it turns the order round** (`?dir=asc|desc`). It reads
   A–Z / Z–A beside TITLE and ↓ / ↑ beside the rest, ↓ being high to low:
   most recent, newest, best first. Each sort has its own direction (TITLE

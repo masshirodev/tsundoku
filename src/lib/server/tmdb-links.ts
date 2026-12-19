@@ -17,7 +17,7 @@ import {
 	type TmdbTitle
 } from '../library/tmdb.ts';
 import { tmdbMedia } from './tmdb.ts';
-import { normaliseTitle, type Row } from '../library/catalogue.ts';
+import { normaliseTitle, PUBLIC_STALE_MS, publicRetryAt, type Row } from '../library/catalogue.ts';
 
 /**
  * TMDB links, a film's and a show's (doc/LINKS.md, "TMDB links").
@@ -67,6 +67,10 @@ type LinkRow = {
 	collection_name: string;
 	linked_at: number;
 	backdrop_url: string;
+	public_score: number | null;
+	public_votes: number | null;
+	/** When its score was last asked for; NULL for never (`refreshScores`). */
+	public_at: number | null;
 };
 
 type SearchRow = {
@@ -99,7 +103,11 @@ export const titleOfLink = (l: LinkRow): TmdbTitle => ({
 	backdrop: l.backdrop_url || null,
 	runtime: l.runtime,
 	seasons: l.seasons,
-	collection: l.collection_id !== null ? { id: l.collection_id, name: l.collection_name } : null
+	collection: l.collection_id !== null ? { id: l.collection_id, name: l.collection_name } : null,
+	// With no key there is no score, not the one from when there was.
+	...(l.public_score && catalogueConfigured('tmdb')
+		? { score: l.public_score, votes: l.public_votes }
+		: {})
 });
 
 /** The candidates the last search kept, best first. */
@@ -144,14 +152,17 @@ function writeLink(seriesId: number, t: TmdbTitle, via: TmdbVia, now: number): v
 	const db = getDb();
 	db.prepare(
 		`INSERT INTO series_tmdb_links (series_id, tmdb_id, media, via, title, original_title, year,
-			overview, poster_url, runtime, seasons, collection_id, collection_name, linked_at, backdrop_url)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			overview, poster_url, runtime, seasons, collection_id, collection_name, linked_at, backdrop_url,
+			public_score, public_votes, public_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (series_id) DO UPDATE SET tmdb_id = excluded.tmdb_id, media = excluded.media,
 			via = excluded.via, title = excluded.title, original_title = excluded.original_title,
 			year = excluded.year, overview = excluded.overview, poster_url = excluded.poster_url,
 			runtime = excluded.runtime, seasons = excluded.seasons,
 			collection_id = excluded.collection_id, collection_name = excluded.collection_name,
-			linked_at = excluded.linked_at, backdrop_url = excluded.backdrop_url`
+			linked_at = excluded.linked_at, backdrop_url = excluded.backdrop_url,
+			public_score = excluded.public_score, public_votes = excluded.public_votes,
+			public_at = excluded.public_at`
 	).run(
 		seriesId,
 		t.id,
@@ -167,7 +178,10 @@ function writeLink(seriesId: number, t: TmdbTitle, via: TmdbVia, now: number): v
 		t.collection?.id ?? null,
 		t.collection?.name ?? '',
 		now,
-		t.backdrop ?? ''
+		t.backdrop ?? '',
+		t.score ?? null,
+		t.votes ?? null,
+		now
 	);
 	db.prepare(
 		`UPDATE tmdb_link_searches SET decision = NULL, decided_at = NULL WHERE series_id = ?`
@@ -216,8 +230,9 @@ export function tmdbUndo(seriesId: number, before: TmdbBefore): void {
 			db.prepare(`DELETE FROM series_tmdb_links WHERE series_id = ?`).run(seriesId);
 			db.prepare(
 				`INSERT INTO series_tmdb_links (series_id, tmdb_id, media, via, title, original_title, year,
-					overview, poster_url, runtime, seasons, collection_id, collection_name, linked_at, backdrop_url)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+					overview, poster_url, runtime, seasons, collection_id, collection_name, linked_at, backdrop_url,
+					public_score, public_votes, public_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 			).run(
 				seriesId,
 				l.tmdb_id,
@@ -233,7 +248,10 @@ export function tmdbUndo(seriesId: number, before: TmdbBefore): void {
 				l.collection_id,
 				l.collection_name,
 				l.linked_at,
-				l.backdrop_url
+				l.backdrop_url,
+				l.public_score,
+				l.public_votes,
+				l.public_at
 			);
 		} else db.prepare(`DELETE FROM series_tmdb_links WHERE series_id = ?`).run(seriesId);
 		decide(seriesId, before.decision, before.decision ? Date.now() : null);
@@ -309,7 +327,59 @@ async function find(kind: TmdbKind, query: string, year: number | null): Promise
 	return hits.length || year === null ? hits : client.search(kind, query, null);
 }
 
-export type TmdbPassResult = { searched: number; linked: number; offered: number };
+export type TmdbPassResult = {
+	searched: number;
+	linked: number;
+	offered: number;
+	/** Links whose score was asked for again; absent for none. */
+	scored?: number;
+};
+
+/**
+ * The scores that are a week old, or were never asked for, asked again by id: each
+ * linked film or show shown in the library, the longest ago first, up to `limit`.
+ * Only the score is written; the link keeps what it was made with. One that can't be
+ * had waits a day and ends the turn, so it isn't the first asked at the next tick.
+ */
+async function refreshScores(
+	limit: number,
+	now: number,
+	log?: (line: string) => void
+): Promise<number> {
+	const db = getDb();
+	const due = db
+		.prepare(
+			`SELECT s.id, s.kind, l.tmdb_id AS tmdb FROM series_tmdb_links l
+			JOIN series s ON s.id = l.series_id JOIN roots r ON r.id = s.root_id
+			WHERE ${LINKABLE} AND ${VISIBLE_SQL} AND (l.public_at IS NULL OR l.public_at <= ?)
+			ORDER BY l.public_at IS NOT NULL, l.public_at, s.id LIMIT ?`
+		)
+		.all(now - PUBLIC_STALE_MS, limit) as { id: number; kind: TmdbKind; tmdb: number }[];
+	// By the entry too: the link may be another's by the time TMDB answers.
+	const put = db.prepare(
+		`UPDATE series_tmdb_links SET public_score = ?, public_votes = ?, public_at = ?
+		WHERE series_id = ? AND tmdb_id = ?`
+	);
+	const later = db.prepare(
+		`UPDATE series_tmdb_links SET public_at = ? WHERE series_id = ? AND tmdb_id = ?`
+	);
+	let n = 0;
+	for (const r of due) {
+		let t: TmdbTitle | null;
+		try {
+			t = await catalogueClient('tmdb').byId(r.kind, r.tmdb);
+		} catch (e) {
+			later.run(publicRetryAt(now), r.id, r.tmdb);
+			log?.(`tmdb: a score: ${e instanceof Error ? e.message : String(e)}`);
+			break;
+		}
+		// Gone from TMDB: asked, and what it had stays.
+		if (t) put.run(t.score ?? null, t.votes ?? null, now, r.id, r.tmdb);
+		else later.run(now, r.id, r.tmdb);
+		n += 1;
+	}
+	return n;
+}
 
 /**
  * The pass (after an import and in `yarn run links`, beside AniList's): up to
@@ -359,6 +429,8 @@ export async function tmdbPass(
 		else if (found.length) out.offered += 1;
 	}
 	if (rows.length) opts.log?.(`tmdb: ${out.searched} searched, ${out.linked} linked`);
+	const scored = await refreshScores(opts.limit ?? 60, now, opts.log);
+	if (scored) out.scored = scored;
 	return out;
 }
 

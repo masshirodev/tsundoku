@@ -113,12 +113,15 @@ does not hold, so a film never gets an AniList line; `tmdbLinkState` is its.
   AniList outage never stops it, and a TMDB failure is `tmdbError`, never
   AniList's `unreachable`. AniList's own failure still reaches the caller,
   after TMDB ran. A hidden series is never searched; a settled one never again.
+  Last, it asks again for the scores a week old, a request a link, up to the
+  pass's own limit ([`RATINGS.md`](RATINGS.md), "What everyone gives it").
 - **Its own timer** (`tmdb-fill.ts`, started in `hooks.server.ts`'s `init`
   beside the relation cache's): twenty films or shows every ten minutes, the
   first a minute after startup. Without it the pass would run only after an
   import and from `yarn run links`, and a film comes from BROWSE's ADD, so an
   install that never imports would never be backfilled. Twenty is at most sixty
-  requests (a search, the same without a year, the sure match's details) against
+  requests (a search, the same without a year, the sure match's details), and
+  twenty more for scores a week old, against
   TMDB's fifty a second. Under a stand-in TMDB (`TMDB_API_URL`) it runs only
   when `TSUNDOKU_TMDB_FILL_MS` asks.
 - **No key is a state.** With no key the pass searches nothing and **marks
@@ -628,10 +631,13 @@ every install fills the same way: the units in `ops/systemd/` are one
 deployment's, and nothing like them ships with an install, Windows included.
 A link is asked with no import and no `yarn run links`.
 
-The timer runs only the relations step (`fillRelations` in `catalogue.ts`),
-never `refreshLinks` whole, so it never searches a title. It asks by AniList
-id, with no sign-in; a hidden series' id is asked as the import's pass always
-asks it, since an entry's relations are no more private than its id.
+The timer runs the relations step (`fillRelations` in `catalogue.ts`) and then
+the public scores that are due (`refreshPublicScores`; [`RATINGS.md`](RATINGS.md),
+"What everyone gives it"), never `refreshLinks` whole, so it never searches a
+title. A tick that stood aside or couldn't reach AniList asks for no score, and
+a score that can't be had is only logged: it holds no series. It asks by AniList
+id, with no sign-in; a hidden series' id is asked for its relations as the import's
+pass always asks it (never for its score), since an entry's relations are no more private than its id.
 
 **The cadence.** The first pass comes 60 s after the app starts, then one every
 10 minutes. AniList's limit is 30 requests a minute (its answer's
@@ -649,12 +655,13 @@ limit, since the 2.1 s spacing holds whatever a pass takes. While a series
 is held ("A 5xx of one series' own", below) every tick asks past it, and a
 down one is still one request. The tick that gets through asks the first four
 held (`HELD_ASKED`) once more beside its pass, 14 + S requests a held anime at
-worst: 277 at S = 5, 582 s, still inside the interval, however many a long
+worst: 277 at S = 5, 582 s (586 s with the scores' two requests, one of anime
+and one of the rest), still inside the interval, however many a long
 outage held. That happens once, as the hold ends, and the others, only asked
 past, are due at the next tick. A usual pass is
 far less: a library of comics costs one request a pass, and a library of 480
 linked anime takes 48 passes, about eight hours, once. After that a pass asks
-only for what is due: a new link, and a graph reaching seven days.
+only for what is due: a new link, and a graph or a score reaching seven days.
 
 **When nothing is due, a pass asks nothing, and the timer is free of the
 network and of the database's write lock.** That is the steady state

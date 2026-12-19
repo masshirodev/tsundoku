@@ -31,7 +31,24 @@ export type Candidate = {
 	/** 'RELEASING', 'FINISHED', 'HIATUS', 'CANCELLED', 'NOT_YET_RELEASED'. */
 	status: string;
 	coverUrl: string;
+	/**
+	 * What everyone on AniList gives it, out of 100: its own weighted average, and the
+	 * plain mean it has before there are votes enough. Absent where nothing asked.
+	 */
+	publicScore?: number | null;
+	publicMean?: number | null;
 };
+
+/** A public score is asked for again after a week: it drifts slowly. */
+export const PUBLIC_STALE_MS = 7 * 24 * 3600_000;
+/** What `public_at` says of an ask that failed: due again in a day, never at once. */
+export const publicRetryAt = (now: number) => now - PUBLIC_STALE_MS + 24 * 3600_000;
+
+/** `ANILIST 84%`: the average, else the mean AniList itself shows until there is one; '' for neither. */
+export function anilistScoreWords(score: number | null, mean: number | null): string {
+	const n = score ?? mean;
+	return n ? `ANILIST ${n}%` : '';
+}
 
 /**
  * A title as compared: case, accents, punctuation and spacing are left out,

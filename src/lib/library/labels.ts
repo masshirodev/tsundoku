@@ -56,10 +56,18 @@ export function sheetMeta(item: SeriesCard): string {
 	return parts.join(' · ');
 }
 
-export type Sort = 'recent' | 'progress' | 'title' | 'rating' | 'added' | 'random';
+export type Sort = 'recent' | 'progress' | 'title' | 'rating' | 'public' | 'added' | 'random';
 
 /** The SORT menu's order. */
-export const SORTS: readonly Sort[] = ['recent', 'added', 'progress', 'title', 'rating', 'random'];
+export const SORTS: readonly Sort[] = [
+	'recent',
+	'added',
+	'progress',
+	'title',
+	'rating',
+	'public',
+	'random'
+];
 
 /** What each sort is called in the menu, without a direction. */
 export const SORT_NAME: Record<Sort, string> = {
@@ -68,6 +76,7 @@ export const SORT_NAME: Record<Sort, string> = {
 	progress: 'PROGRESS',
 	title: 'TITLE',
 	rating: 'RATING',
+	public: 'PUBLIC SCORE',
 	random: 'RANDOM'
 };
 

@@ -8,7 +8,9 @@ import {
 	anilistPublic,
 	toCandidate,
 	type Media,
-	type Via
+	type Via,
+	kindOf,
+	publicOf
 } from './catalogue.ts';
 import { clearAniSkip } from './anime/marks.ts';
 import { askAlone, askEntries, voided, type Ask } from './relations.ts';
@@ -542,13 +544,16 @@ export function linkSeason(
 		if (seasonHolding(seriesId, season, part, c)) return false;
 		db.prepare(
 			`INSERT INTO series_season_links
-				(series_id, season, part, anilist_id, mal_id, via, title, cover_url, linked_at, resolved_at, format, episodes, year)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				(series_id, season, part, anilist_id, mal_id, via, title, cover_url, linked_at, resolved_at, format, episodes, year,
+				public_score, public_mean, public_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (series_id, season, part) DO UPDATE SET anilist_id = excluded.anilist_id,
 				mal_id = excluded.mal_id, via = excluded.via, title = excluded.title,
 				cover_url = excluded.cover_url, linked_at = excluded.linked_at,
 				resolved_at = excluded.resolved_at, filled_rating = NULL, score = NULL,
-				format = excluded.format, episodes = excluded.episodes, year = excluded.year`
+				format = excluded.format, episodes = excluded.episodes, year = excluded.year,
+				public_score = excluded.public_score, public_mean = excluded.public_mean,
+				public_at = excluded.public_at`
 		).run(
 			seriesId,
 			season,
@@ -562,7 +567,8 @@ export function linkSeason(
 			now,
 			c.format,
 			c.episodes ?? null,
-			c.year ?? null
+			c.year ?? null,
+			...publicOf(kindOf(seriesId), c, via, now)
 		);
 		db.prepare(
 			`DELETE FROM season_link_decisions WHERE series_id = ? AND season = ? AND part = ?`
@@ -694,6 +700,8 @@ function storedCandidate(
 /** Thrown inside a season's write to undo every part of it. */
 class PairRefused extends Error {}
 
+/** What a pass writes over a link by itself: never a sign the reader touched it since. */
+const PUBLIC_COLUMNS = ['public_score', 'public_mean', 'public_at'] as const;
 /** Every column of a season's link row past its key: what a LINK N SEASONS UNDO puts back. */
 const SEASON_COLUMNS = [
 	'anilist_id',
@@ -707,7 +715,8 @@ const SEASON_COLUMNS = [
 	'score',
 	'format',
 	'episodes',
-	'year'
+	'year',
+	...PUBLIC_COLUMNS
 ] as const;
 
 type RowFacts = Record<string, string | number | null>;
@@ -767,7 +776,12 @@ function decisionFacts(
 }
 
 const sameRow = (a: RowFacts | null, b: RowFacts | null) =>
-	(a === null && b === null) || (!!a && !!b && SEASON_COLUMNS.every((c) => a[c] === b[c]));
+	(a === null && b === null) ||
+	(!!a &&
+		!!b &&
+		SEASON_COLUMNS.every(
+			(c) => (PUBLIC_COLUMNS as readonly string[]).includes(c) || a[c] === b[c]
+		));
 const sameDecision = (a: DecisionFacts | null, b: DecisionFacts | null) =>
 	(!a && !b) || (!!a && !!b && a.decision === b.decision && a.at === b.at);
 
@@ -777,9 +791,10 @@ function rowFromFacts(raw: unknown): RowFacts | null {
 	const o = raw as Record<string, unknown>;
 	const out: RowFacts = {};
 	for (const c of SEASON_COLUMNS) {
-		const v = o[c];
+		// A band drawn before migration 99 names no public score: none, and the next pass asks.
+		const v = o[c] === undefined && (PUBLIC_COLUMNS as readonly string[]).includes(c) ? null : o[c];
 		if (v !== null && typeof v !== 'string' && typeof v !== 'number') return null;
-		out[c] = v ?? null;
+		out[c] = v;
 	}
 	// The table's own CHECK on `via`: a posted word outside it is refused here,
 	// not by SQLite halfway through the UNDO.
@@ -1740,7 +1755,8 @@ export async function resolveSeasonLinks(now = Date.now()): Promise<number> {
 	if (!waiting.length) return 0;
 	const set = db.prepare(
 		`UPDATE series_season_links SET anilist_id = ?, mal_id = COALESCE(?, mal_id), title = ?,
-			cover_url = ?, resolved_at = ?, format = ?, episodes = ?, year = ?
+			cover_url = ?, resolved_at = ?, format = ?, episodes = ?, year = ?,
+			public_score = ?, public_mean = ?, public_at = ?
 		WHERE series_id = ? AND season = ? AND part = ?`
 	);
 	const none = db.prepare(
@@ -1785,6 +1801,7 @@ export async function resolveSeasonLinks(now = Date.now()): Promise<number> {
 					c.format,
 					c.episodes ?? null,
 					c.year,
+					...publicOf(kindOf(w.series_id), c, null, now),
 					w.series_id,
 					w.season,
 					w.part

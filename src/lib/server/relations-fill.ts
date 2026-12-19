@@ -1,4 +1,9 @@
-import { fillRelations, releaseAnilistWaits, type FillResult } from './catalogue.ts';
+import {
+	fillRelations,
+	refreshPublicScores,
+	releaseAnilistWaits,
+	type FillResult
+} from './catalogue.ts';
 
 /**
  * The relation cache's own timer (doc/LINKS.md, "How the cache
@@ -35,6 +40,8 @@ import { fillRelations, releaseAnilistWaits, type FillResult } from './catalogue
  * many a long outage held. The others were only asked past, which costs no
  * request, and are due again as they were at the next tick. That happens once,
  * as the hold ends, and the series refused again then wait the day.
+ *
+ * Two requests more a tick are the public scores (`refreshPublicScores`): 586 s at worst.
  */
 export const FILL_EVERY_MS = 10 * 60 * 1000;
 /** After startup settles: migrations are done by now, and nothing here races them. */
@@ -64,6 +71,23 @@ type Fill = (opts: {
 	hostages?: readonly number[];
 	past?: readonly number[];
 }) => Promise<FillResult>;
+
+/**
+ * A tick's work: the relations, then the public scores that are due (doc/RATINGS.md,
+ * "What everyone gives it"). One tick, so the two never run beside each other. Scores
+ * that can't be had wait a day (`refreshPublicScores`) and are no series' to be held
+ * for, so a failure of theirs is only said.
+ */
+const work: Fill = async (o) => {
+	const r = await fillRelations(o);
+	if (r.unreachable || r.skipped || o.stop()) return r;
+	try {
+		await refreshPublicScores();
+	} catch (e) {
+		o.log(`public scores: ${e instanceof Error ? e.message : String(e)}`);
+	}
+	return r;
+};
 
 /**
  * Down ticks in a row stopped on the same series before the next tick asks
@@ -99,7 +123,7 @@ export const HELD_ASKED = 4;
  * (`held`), and every tick after asks past all that are held, until one gets
  * through; a tick that gets through clears them.
  */
-export function fillLoop(cadence: Cadence, fill: Fill = fillRelations) {
+export function fillLoop(cadence: Cadence, fill: Fill = work) {
 	let busy = false;
 	let stopped = false;
 	let said: string | null = null;

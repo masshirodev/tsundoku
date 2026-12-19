@@ -1016,7 +1016,7 @@ describe('migration 83: OCR per series and language pack', () => {
 		db.pragma('user_version = 82');
 
 		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(98);
+		expect(db.pragma('user_version', { simple: true })).toBe(99);
 		books.ungroupSeasons(1, 10);
 		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
 			{ id: 1, title: 'S1' },
@@ -1498,7 +1498,7 @@ describe('migration 89: the subtitle size becomes the library’s look', () => {
 	it('leaves a fresh database with no settings', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(98);
+		expect(conn.pragma('user_version', { simple: true })).toBe(99);
 		expect(conn.prepare(`SELECT key FROM settings ORDER BY key`).all()).toEqual([]);
 	});
 });
@@ -1679,7 +1679,7 @@ describe('migration 91: what a source last answered, for the web edition', () =>
 		climb(conn);
 		conn.pragma('user_version = 90');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(98);
+		expect(conn.pragma('user_version', { simple: true })).toBe(99);
 	});
 });
 
@@ -1805,7 +1805,7 @@ describe('migration 92: whose each of a series’ facts is', () => {
 		conn.pragma('user_version = 91');
 		climb(conn);
 		expect(rows()).toEqual(before);
-		expect(conn.pragma('user_version', { simple: true })).toBe(98);
+		expect(conn.pragma('user_version', { simple: true })).toBe(99);
 	});
 });
 
@@ -1918,7 +1918,7 @@ describe('migration 97: one Mihon root', () => {
 			[4, 'Mihon local', '/lib/Mihon/local']
 		]);
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(98);
+		expect(conn.pragma('user_version', { simple: true })).toBe(99);
 		expect(rootsOf(conn)).toEqual([
 			{ id: 1, name: 'Mihon', path: '/lib/Mihon' },
 			{ id: 2, name: 'Hentoid', path: '/lib/H/.Hentoid' },
@@ -2003,11 +2003,49 @@ describe('migration 98: a season’s cover in its show', () => {
 		climb(conn, 98);
 		expect(rows()).toEqual([{ season: 1, origin_key: 'aniyomi:7:/one', cover_file: 'a.webp' }]);
 	});
+});
+
+describe('migration 99: what everyone gives an entry', () => {
+	it('gives every link none, due at once, and keeps what one has when it runs again', () => {
+		const conn = new Database(':memory:');
+		climb(conn, 98);
+		conn.exec(`
+			INSERT INTO roots (id, name, path) VALUES (1, 'R', '/r');
+			INSERT INTO series (id, root_id, title, kind, added_at) VALUES
+				(1, 1, 'Comic', 'manga', 0), (2, 1, 'Show', 'anime', 0), (3, 1, 'Film', 'movie', 0);
+			INSERT INTO series_links (series_id, anilist_id, via, linked_at) VALUES (1, 10, 'exact', 5);
+			INSERT INTO series_season_links (series_id, season, part, anilist_id, via, linked_at) VALUES (2, 1, 1, 20, 'exact', 5);
+			INSERT INTO series_tmdb_links (series_id, tmdb_id, media, via, title, linked_at) VALUES (3, 30, 'movie', 'review', 'Film', 5);
+		`);
+		const rows = () => [
+			...['series_links', 'series_season_links'].map((t) =>
+				conn.prepare(`SELECT linked_at, public_score, public_mean, public_at FROM ${t}`).get()
+			),
+			conn
+				.prepare(`SELECT linked_at, public_score, public_votes, public_at FROM series_tmdb_links`)
+				.get()
+		];
+		climb(conn, 99);
+		expect(rows()).toEqual([
+			{ linked_at: 5, public_score: null, public_mean: null, public_at: null },
+			{ linked_at: 5, public_score: null, public_mean: null, public_at: null },
+			{ linked_at: 5, public_score: null, public_votes: null, public_at: null }
+		]);
+		conn.exec(`
+			UPDATE series_links SET public_score = 84, public_at = 6;
+			UPDATE series_season_links SET public_mean = 70;
+			UPDATE series_tmdb_links SET public_score = 7.8, public_votes = 12;
+		`);
+		const kept = rows();
+		conn.pragma('user_version = 98');
+		climb(conn, 99);
+		expect(rows()).toEqual(kept);
+	});
 
 	// The top migration's own block says it is the top; the next one moves this line.
 	it('is the top of a fresh database', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(98);
+		expect(conn.pragma('user_version', { simple: true })).toBe(99);
 	});
 });

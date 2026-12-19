@@ -103,7 +103,17 @@ type Row = {
 	runtime?: number | null;
 	number_of_seasons?: number;
 	belongs_to_collection?: { id: number; name: string } | null;
+	vote_average?: number | null;
+	vote_count?: number | null;
 };
+
+/** Its score, only where somebody voted: TMDB answers 0 of 0 for an entry nobody rated. */
+function votesOf(r: Row): Pick<TmdbTitle, 'score' | 'votes'> {
+	const { vote_average: score, vote_count: votes } = r;
+	return votes && Number.isInteger(votes) && votes > 0 && score && score > 0 && score <= 10
+		? { score, votes }
+		: {};
+}
 
 /** One result, for the kind the search ran in. */
 function toTitle(r: Row, media: 'movie' | 'tv'): TmdbTitle {
@@ -126,7 +136,8 @@ function toTitle(r: Row, media: 'movie' | 'tv'): TmdbTitle {
 		collection:
 			media === 'movie' && r.belongs_to_collection
 				? { id: r.belongs_to_collection.id, name: r.belongs_to_collection.name }
-				: null
+				: null,
+		...votesOf(r)
 	};
 }
 

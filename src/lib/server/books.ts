@@ -2639,8 +2639,8 @@ function absorbSeasons(
 				db.prepare(
 					`INSERT OR REPLACE INTO series_season_links
 					(series_id, season, part, anilist_id, mal_id, via, title, cover_url, linked_at,
-						resolved_at, filled_rating, score, format)
-					VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
+						resolved_at, filled_rating, score, format, public_score, public_mean, public_at)
+					VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`
 				).run(
 					target,
 					d.season,
@@ -2652,7 +2652,10 @@ function absorbSeasons(
 					l.linked_at as never,
 					l.resolved_at as never,
 					l.filled_rating as never,
-					l.score as never
+					l.score as never,
+					l.public_score as never,
+					l.public_mean as never,
+					l.public_at as never
 				);
 		}
 		for (const group of d.tables)
