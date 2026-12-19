@@ -35,10 +35,12 @@ Portuguese ([`I18N.md`](I18N.md)).
   or not its tab ever sends a request with the new cookie. A `devices` row
   is written by a browser's check-in (`POST /api/devices/sync`): a paired
   phone's first one, a browser that opened SETTINGS, or any browser with a
-  setting to keep. Two things take a tick away again: SIGN OUT on a paired
+  setting to keep. Three things take a tick away again: SIGN OUT on a paired
   device's row (deletes its `paired_devices` row; its `devices` row, if it
-  checked in as a phone, still counts), and a device unseen for 180 days
-  (`FORGET_MS`, deleted at the next check-in).
+  checked in as a phone, still counts); a pairing whose phone never checked
+  in, once no request has carried it for 30 days (`pruneUnsynced`, run before
+  the count); and a device unseen for 180 days (`FORGET_MS`, deleted at the
+  next check-in).
 - **What ticks a step without a reload**. A step is ticked by what
   is there, and much of it arrives from elsewhere: a phone pairing, a
   download finishing, another tab. The list is the layout's load, which a
