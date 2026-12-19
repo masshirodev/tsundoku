@@ -144,7 +144,8 @@ show:
   take-one-out names its episodes back from the season's folder, and the
   journal restores the original.
 - **Each season's source, folder and title go into `series_season_facts`**,
-  one row a season; its link (and `season_link_searches`, `season_link_*`,
+  one row a season, with a copy of the cover it wore (migration 98's
+  `cover_file`; [`LIBRARY.md`](LIBRARY.md), "Grouped series"); its link (and `season_link_searches`, `season_link_*`,
   `season_tracker_*`) moves into the season rows with the same new season
   number. A legacy `series_links` row is the season's link when it has no
   season row.

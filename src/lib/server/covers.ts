@@ -1,4 +1,4 @@
-import { existsSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { dirname, join } from './fspath.ts';
@@ -24,6 +24,7 @@ export { loadSharp };
 import { listZip, readMember } from './zip.ts';
 import { getSetting } from './settings.ts';
 import { openingEdition } from '../library/editions.ts';
+import { refillSeasonCovers, seasonCoverDir } from './books.ts';
 import { linkCover } from './catalogue.ts';
 import { workCoverOf } from './works.ts';
 import { engineAuth } from './engine/auth.ts';
@@ -773,6 +774,9 @@ export async function refreshCovers(
 	};
 	await Promise.all([worker(), worker(), worker()]);
 	await sweepVolumeCovers();
+	// The whole library's pass alone: each show lacking one has its merge's record read.
+	if (!opts.ids) refillSeasonCovers((file) => existsSync(join(seasonCoverDir(), file)));
+	sweepSeasonCovers();
 	return counts;
 }
 
@@ -981,6 +985,59 @@ async function sweepVolumeCovers(): Promise<void> {
 	for (const f of files)
 		if (![...live].some((k) => f.startsWith(`${k}-`)))
 			await unlink(join(dir, f)).catch(() => undefined);
+}
+
+// ---- seasons -------------------------------------------------------------------
+
+/**
+ * A merged show's season's cover, as it was when the season joined (doc/LIBRARY.md,
+ * "Grouped series"). Hidden means hidden, as for a volume's.
+ */
+export async function readSeasonCover(
+	seriesId: number,
+	season: number,
+	reveal: boolean
+): Promise<{ body: Buffer; version: string } | null> {
+	const row = getDb()
+		.prepare(
+			`SELECT f.cover_file AS file FROM series_season_facts f JOIN series s ON s.id = f.series_id
+			JOIN roots r ON r.id = s.root_id
+			WHERE f.series_id = ? AND f.season = ? AND f.cover_file IS NOT NULL AND (? OR ${VISIBLE_SQL})`
+		)
+		.get(seriesId, season, reveal ? 1 : 0) as { file: string } | undefined;
+	if (!row) return null;
+	const body = await readFile(join(seasonCoverDir(), row.file)).catch(() => null);
+	return body && { body, version: row.file };
+}
+
+/** A copy made this recently may be a merge's that has not written its row yet. */
+const SEASON_COVER_GRACE_MS = 3600_000;
+
+/** Covers no season has: an UNGROUP's, a take-out's, a deleted show's, a failed merge's. */
+function sweepSeasonCovers(): void {
+	const dir = seasonCoverDir();
+	let files: string[];
+	try {
+		files = readdirSync(dir);
+	} catch {
+		return;
+	}
+	if (files.length === 0) return;
+	const live = new Set(
+		getDb()
+			.prepare(`SELECT cover_file FROM series_season_facts WHERE cover_file IS NOT NULL`)
+			.pluck()
+			.all() as string[]
+	);
+	for (const f of files) {
+		if (live.has(f)) continue;
+		try {
+			if (Date.now() - statSync(join(dir, f)).mtimeMs >= SEASON_COVER_GRACE_MS)
+				rmSync(join(dir, f), { force: true });
+		} catch {
+			// Gone already, or held open: the next pass asks again.
+		}
+	}
 }
 
 // ---- page thumbnails ---------------------------------------------------------------

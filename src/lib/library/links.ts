@@ -95,6 +95,13 @@ export const volumeCoverSrc = (entryId: number, chosen: BookChoice | null) =>
 	resolve('/series/volume-cover/[entry]', { entry: String(entryId) }) +
 	(chosen ? `?v=${bookCoverVersion(chosen)}` : '');
 
+/** A merged show's season's cover, kept when it joined: its file's name is its version. */
+export const seasonCoverSrc = (spot: { series: number; season: number; cover: string }) =>
+	`${resolve('/series/season-cover/[series]/[season]', {
+		series: String(spot.series),
+		season: String(spot.season)
+	})}?v=${spot.cover}`;
+
 /**
  * A page's thumbnail in a book's page grid (0-based page). `v` follows the
  * book's size and page count: it changes when the file does.

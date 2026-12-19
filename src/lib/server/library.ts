@@ -122,6 +122,10 @@ type CardRow = {
 	vol_now: number | null;
 	ch_now: number | null;
 	season_count: number | null;
+	season2: number | null;
+	season3: number | null;
+	scover2: string | null;
+	scover3: string | null;
 };
 
 /**
@@ -224,11 +228,21 @@ function cardQuery(reveal: boolean, where: string, order: string, limit = ''): s
 		-- A show merged from seasons: its live season rows, one grouped count
 		-- over the picked *video kinds'* series. Never the merge's journal: a
 		-- season taken out or added is in these rows the moment it is.
-		SELECT f.series_id, COUNT(*) AS season_count
-		FROM series_season_facts f JOIN picked p ON p.id = f.series_id
-		JOIN series ss ON ss.id = f.series_id
-		WHERE ss.kind IN (${SHOW_KINDS_SQL})
-		GROUP BY f.series_id HAVING COUNT(*) > 1
+		-- The two behind the face, with their covers: the show's own season first,
+		-- since the face is its cover wherever it was renumbered to, then by number.
+		SELECT series_id, COUNT(*) AS season_count,
+			MAX(CASE WHEN rn = 2 THEN season END) AS season2,
+			MAX(CASE WHEN rn = 3 THEN season END) AS season3,
+			MAX(CASE WHEN rn = 2 THEN cover_file END) AS scover2,
+			MAX(CASE WHEN rn = 3 THEN cover_file END) AS scover3
+		FROM (
+			SELECT f.series_id, f.season, f.cover_file, ROW_NUMBER() OVER (PARTITION BY f.series_id
+				ORDER BY f.origin_key IS NOT NULL AND f.origin_key IS ss.origin_key DESC, f.season) AS rn
+			FROM series_season_facts f JOIN picked p ON p.id = f.series_id
+			JOIN series ss ON ss.id = f.series_id
+			WHERE ss.kind IN (${SHOW_KINDS_SQL})
+		)
+		GROUP BY series_id HAVING COUNT(*) > 1
 	)
 	SELECT s.id, s.title, s.kind, s.rating, s.favourite,
 		${HIDDEN_SQL} AS hidden, s.hue, s.indexed_at, s.added_at,
@@ -256,7 +270,7 @@ function cardQuery(reveal: boolean, where: string, order: string, limit = ''): s
 		(${members}) AS work_size,
 		vs.volume_count, vs.vol1, vs.vol2, vs.vol3, vs.vol4,
 		vs.vchoice1, vs.vchoice2, vs.vchoice3, vs.vchoice4, vs.vol_now, vs.ch_now,
-		sm.season_count
+		sm.season_count, sm.season2, sm.season3, sm.scover2, sm.scover3
 	FROM picked p JOIN series s ON s.id = p.id JOIN roots r ON r.id = s.root_id
 	LEFT JOIN stats t ON t.series_id = s.id LEFT JOIN fresh f ON f.series_id = s.id
 	LEFT JOIN langs l ON l.series_id = s.id
@@ -347,13 +361,18 @@ function volumesOf(row: CardRow): GroupedVolumes | null {
 /** The seasons a merged show's card carries, or null for any other card. */
 function seasonsOf(row: CardRow): GroupedSeasons | null {
 	if (row.season_count == null || !groupedSeasons(row.kind, row.season_count)) return null;
-	return { count: row.season_count };
+	return {
+		count: row.season_count,
+		behind: [[row.season2, row.scover2] as const, [row.season3, row.scover3] as const].flatMap(
+			([season, cover]) => (season === null ? [] : [{ series: row.id, season, cover }])
+		)
+	};
 }
 
 function toCard(row: CardRow): GroupedCard {
 	// A series grouped from volumes: VOLUMES · n on the tile, the first
-	// volumes' covers in the stack; a merged show: SEASONS · n, stripes behind
-	// its own face. A plain card gains no key at all, so every reader that
+	// volumes' covers in the stack; a merged show: SEASONS · n, its other
+	// seasons' covers behind its own face. A plain card gains no key at all, so every reader that
 	// compares whole cards sees the card it always did.
 	const volumes = volumesOf(row);
 	const seasons = seasonsOf(row);

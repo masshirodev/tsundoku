@@ -56,13 +56,18 @@ export type GroupedVolumes = {
 };
 
 /**
- * What a card carries when its series is a show merged from seasons: how many
- * seasons it holds, two or more. A merged show keeps no cover per season (the
- * merge deletes the absorbed series, and the only per-season picture is a
- * remote catalogue URL a tile never loads), so the sheets behind its face are
- * stripes.
+ * One season on the tile, and the cover kept for it when it joined the show
+ * (`seasonCoverSrc`), or null for none: its sheet is stripes, never an ask.
  */
-export type GroupedSeasons = { count: number };
+export type SeasonSpot = { series: number; season: number; cover: string | null };
+
+/** What a card carries when its series is a show merged from seasons. */
+export type GroupedSeasons = {
+	/** How many seasons, two or more. */
+	count: number;
+	/** The one or two behind the show's own cover, nearest first: never the season it came from. */
+	behind: SeasonSpot[];
+};
 
 /** A card of the library's grid, with the group a grouped series carries. */
 export type GroupedCard = LibraryCard & {
@@ -97,7 +102,7 @@ export function groupedSeasons(kind: Kind, count: number): boolean {
  * How many sheets stand behind a merged show's face: one for two seasons, two
  * for three or more, as a Work's stack and a group of volumes draw them.
  */
-export function seasonDepth(seasons: GroupedSeasons): number {
+export function seasonDepth(seasons: Pick<GroupedSeasons, 'count'>): number {
 	return Math.max(0, Math.min(2, seasons.count - 1));
 }
 
@@ -134,7 +139,7 @@ export function volumeStack(volumes: GroupedVolumes, hasCover: boolean, at = 0):
  */
 export function groupBadge(group: {
 	volumes?: GroupedVolumes | null;
-	seasons?: GroupedSeasons | null;
+	seasons?: Pick<GroupedSeasons, 'count'> | null;
 }): { long: string; short: string } | null {
 	if (group.volumes)
 		return { long: `VOLUMES · ${group.volumes.count}`, short: `VOL · ${group.volumes.count}` };

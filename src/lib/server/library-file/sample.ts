@@ -513,6 +513,7 @@ export function sampleLibrary(db: Database.Database, { hidden, area, covers }: O
 				season,
 				origin_key: `aniyomi:660103:/lamps-${season}`,
 				folder: `${NEVER.seriesPath} season ${season}`,
+				cover_file: `${NEVER.seriesPath} season ${season}.webp`,
 				source_title: `Lamps ${season}`
 			});
 			insert('series_season_links', {

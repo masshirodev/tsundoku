@@ -2271,7 +2271,16 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 
 	// Migration 97: one `Mihon` root (`oneMihonRoot`, below; doc/SYNC.md, "One
 	// root per source").
-	(conn) => oneMihonRoot(conn)
+	(conn) => oneMihonRoot(conn),
+
+	// Migration 98: the cover a season wore when it joined its show (doc/LIBRARY.md,
+	// "Grouped series"): a file's name in the covers folder's `seasons/`, NULL for
+	// none. Run again, it adds none twice.
+	(conn) => {
+		const has = conn.prepare(`SELECT name FROM pragma_table_info('series_season_facts')`);
+		if (!has.pluck().all().includes('cover_file'))
+			conn.exec(`ALTER TABLE series_season_facts ADD COLUMN cover_file TEXT`);
+	}
 ];
 
 /**

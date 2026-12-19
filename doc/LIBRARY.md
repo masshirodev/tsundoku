@@ -240,8 +240,23 @@ one deep, three or more two deep.
   read from the image itself, so a late answer from the previous volume, landing
   on an element that already asks the next, is never taken for the next one's.
 - **A merged show's face** is the show's own cover (or its stripes and title),
-  and **the sheets behind it are stripes**: a merged season keeps no cover of
-  its own (see "Limits").
+  never a season's. **The sheets behind it are its other seasons' covers**, by
+  number: the season the show itself came from is the face, so it is never
+  behind it, wherever it was renumbered to. A season with no cover is stripes.
+
+**Where a season's cover comes from.** The merge deletes the series a season
+was, so GROUP and ADD TO A SHOW copy the thumbnail it wore then, a cover the
+reader chose included, into the covers folder's `seasons/`, under the hash of
+its bytes. `series_season_facts.cover_file` names it, and goes with the season
+through a renumber, a take-out and their UNDO. The copy is made before the
+merge's transaction, since a file doesn't roll back, and one that can't be made
+is a season with stripes, never a merge that fails.
+`GET /series/season-cover/<series>/<season>?v=<file>` serves it: 404 while the
+show is hidden and reveal is off, kept for good only under its own name. UNGROUP
+gives each season its own series and cover back and has no use for the copy;
+the covers pass ([`COVERS.md`](COVERS.md)) sweeps a copy no season names, once
+it is an hour old. A show merged before covers were kept gets its seasons' from
+the same pass, out of the thumbnails its held ids still have on the disk.
 
 **The badge** says `VOLUMES · n` or `SEASONS · n`, and in a narrow cell
 `VOL · n` or `SEAS · n`. Both words are in the markup; the tile's **container
@@ -1399,9 +1414,10 @@ THE CLOUD · 4.2 GB`; [`WEB-CLOUD.md`](WEB-CLOUD.md), "The scan").
 
 ## Limits
 
-- **A merged show's seasons have no cover of their own**, so the sheets behind
-  its face are stripes: the merge deletes the absorbed series, and the only
-  per-season picture is a catalogue URL a tile never loads.
+- **A merged season's cover is the one it had when it joined.** It doesn't follow
+  its source, and a season that had none keeps its stripes: the only other
+  picture is a catalogue URL, which a tile never loads. A library opened from a
+  file on another device has stripes too, since the pictures aren't in the file.
 - **On the narrowest grid cells even the short badge meets FAV**: at 360 px
   (face 89.3 px) by 0.7 px with one digit and 7.7 px with two, at 600 px
   (69.2 px) by 20.8 / 27.8 px, at 1024 px (82.9 px) by 7.1 / 14.1 px

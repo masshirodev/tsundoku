@@ -195,7 +195,7 @@ export const TABLES = {
 			source_title: text(2_000)
 		},
 		by: { series_id: 'its series’ record' },
-		out: { folder: DISK }
+		out: { folder: DISK, cover_file: DISK }
 	},
 	series_tmdb_links: {
 		cols: {

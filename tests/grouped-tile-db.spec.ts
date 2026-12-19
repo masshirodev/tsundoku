@@ -738,11 +738,11 @@ describe('a show merged from seasons', () => {
 			seriesIds: [show('Salt Road'), show('Salt Road Second'), show('Salt Road Third')],
 			now
 		}).seriesId;
-		expect(counted(two)!.seasons).toEqual({ count: 2 });
-		expect(counted(three)!.seasons).toEqual({ count: 3 });
+		expect(counted(two)!.seasons).toMatchObject({ count: 2 });
+		expect(counted(three)!.seasons).toMatchObject({ count: 3 });
 		// On the grid as by id: SELECT reads the same card.
 		const grid = lib.listTiles({ reveal: false }).find((c) => c.id === three) as GroupedCard;
-		expect(grid.seasons).toEqual({ count: 3 });
+		expect(grid.seasons).toMatchObject({ count: 3 });
 		expect(grid.volumes, 'a show is no group of volumes').toBeUndefined();
 		// The focus line keeps the show's own sheetMeta, as before the merge.
 		expect(sheetMeta(grid)).not.toMatch(/SEASONS/);
@@ -759,9 +759,9 @@ describe('a show merged from seasons', () => {
 	it('loses the group when a season taken out leaves one', () => {
 		const ids = [show('Paper Comet'), show('Paper Comet Second'), show('Paper Comet Third')];
 		const merged = books.mergeSeasons({ seriesIds: ids, now }).seriesId;
-		expect(counted(merged)!.seasons).toEqual({ count: 3 });
+		expect(counted(merged)!.seasons).toMatchObject({ count: 3 });
 		books.takeOutSeason(merged, 3, now);
-		expect(counted(merged)!.seasons, 'three less one is still a show').toEqual({ count: 2 });
+		expect(counted(merged)!.seasons, 'three less one is still a show').toMatchObject({ count: 2 });
 		// Two seasons: taking either out puts both back as series of their own.
 		books.takeOutSeason(merged, 2, now);
 		for (const id of ids) {
@@ -774,7 +774,7 @@ describe('a show merged from seasons', () => {
 	it('UNGROUP leaves no group on any of its series', () => {
 		const ids = [show('Moss Engine'), show('Moss Engine Second')];
 		const merged = books.mergeSeasons({ seriesIds: ids, now }).seriesId;
-		expect(counted(merged)!.seasons).toEqual({ count: 2 });
+		expect(counted(merged)!.seasons).toMatchObject({ count: 2 });
 		books.ungroupSeasons(merged, now);
 		for (const id of ids) expect('seasons' in cardOf(id)!).toBe(false);
 	});
@@ -796,7 +796,7 @@ describe('a show merged from seasons', () => {
 		try {
 			expect(lib.listTiles({ reveal: false }).some((c) => c.id === merged)).toBe(false);
 			expect(lib.tilesOf([merged], false)).toEqual([]);
-			expect(counted(merged, true)!.seasons).toEqual({ count: 2 });
+			expect(counted(merged, true)!.seasons).toMatchObject({ count: 2 });
 		} finally {
 			lib.setHidden([merged], false);
 		}

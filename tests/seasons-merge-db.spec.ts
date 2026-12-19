@@ -3240,13 +3240,13 @@ describe('ADD TO A SHOW', () => {
 			(library.tilesOf([101], true).find((c) => c.id === 101) as { seasons?: { count: number } })
 				?.seasons;
 		books.mergeSeasons({ seriesIds: [101, 102], name: 'One Show', now: NOW });
-		expect(seasons()).toEqual({ count: 2 });
+		expect(seasons()).toMatchObject({ count: 2 });
 		const added = books.appendSeasons({ showId: 101, seriesIds: [103], now: NOW + 1 });
-		expect(seasons(), 'the third season reaches the card').toEqual({ count: 3 });
+		expect(seasons(), 'the third season reaches the card').toMatchObject({ count: 3 });
 		books.appendSeasons({ showId: 101, seriesIds: [104], now: NOW + 2 });
-		expect(seasons()).toEqual({ count: 4 });
+		expect(seasons()).toMatchObject({ count: 4 });
 		books.undoAppend(101, added.at, NOW + 3);
-		expect(seasons()).toEqual({ count: 3 });
+		expect(seasons()).toMatchObject({ count: 3 });
 		books.ungroupSeasons(101, NOW);
 		expect(seasons(), 'a series again, no group').toBeUndefined();
 	});

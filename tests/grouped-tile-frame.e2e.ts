@@ -12,6 +12,7 @@ import { withAppBridge } from './app-bridge-stub';
 import { E2E_TOKEN } from '../playwright.config';
 import { sampleEpub } from '../src/lib/server/pages/sample-epub';
 import { zip } from './helpers/zip-writer';
+import { samplePage } from '../src/lib/server/pages/sample';
 
 /**
  * The grouped tile in a real browser, for a series grouped from volumes and a
@@ -260,6 +261,13 @@ test.beforeAll(async ({}, info) => {
 		});
 	const pairSeasons = seasonsOf('Pair Seasons', 2, now - 700);
 	const trioSeasons = seasonsOf('Trio Seasons', 3, now - 800);
+	// The third has a cover as the covers pass leaves one; the others have none.
+	mkdirSync(join(home, 'covers'), { recursive: true });
+	writeFileSync(join(home, 'covers', `${trioSeasons[2]}.webp`), samplePage(120, 1));
+	db.prepare(`UPDATE series SET cover_key = 'made', cover_at = ? WHERE id = ?`).run(
+		now,
+		trioSeasons[2]
+	);
 	db.close();
 	const merged = execFileSync(
 		process.execPath,
@@ -275,6 +283,7 @@ test.beforeAll(async ({}, info) => {
 			env: {
 				...process.env,
 				DATABASE_PATH: dbPath,
+				TSUNDOKU_HOME: home,
 				NODE_NO_WARNINGS: '1',
 				SHOWS: JSON.stringify([pairSeasons, trioSeasons])
 			},
@@ -710,9 +719,14 @@ test.describe('at a phone’s width', () => {
 	});
 });
 
-test('a merged show stands striped sheets behind its own face, one per season past the first', async ({
+test('a merged show stands a sheet behind its own face for each season past the first: the cover kept for it, or stripes', async ({
 	page
 }) => {
+	const asked: string[] = [];
+	page.on('request', (r) => {
+		const { pathname } = new URL(r.url());
+		if (pathname.startsWith('/series/season-cover/')) asked.push(pathname);
+	});
 	await page.goto(`${base}/`);
 	for (const [title, id, deep] of [
 		['Pair Seasons', pairShowId, 1],
@@ -724,7 +738,7 @@ test('a merged show stands striped sheets behind its own face, one per season pa
 		await expect(tile.locator('.open')).toHaveAttribute('data-focus-id', `series-${id}`);
 		await expect(tile.locator('.stk > .s1')).toHaveCount(1);
 		await expect(tile.locator('.stk > .s2')).toHaveCount(deep - 1);
-		// A merged season keeps no cover: the sheets are stripes, never an ask.
+		// The sheets are backgrounds over stripes, never an image of their own.
 		await expect(tile.locator('.stk > .s1 img, .stk > .s2 img, .stk img.slot')).toHaveCount(0);
 		// The face is the show's own: with no cover, its stripes and its title.
 		await expect(tile.locator('.stk > .face img.borrowed')).toHaveCount(0);
@@ -735,6 +749,21 @@ test('a merged show stands striped sheets behind its own face, one per season pa
 		expect(face.y - s1.y).toBeCloseTo(5, 0);
 		await expect(tile.locator('.bdg.wb .long')).toHaveText(`SEASONS · ${deep + 1}`);
 	}
+	// Only the season that had a cover has one to ask for, and it answers.
+	const sheet = (title: string, at: string) =>
+		groupedTile(page, title)
+			.locator(`.stk > ${at} .cover`)
+			.evaluate((el) => getComputedStyle(el).backgroundImage);
+	expect(await sheet('Pair Seasons', '.s1')).not.toContain('url(');
+	expect(await sheet('Trio Seasons', '.s1')).not.toContain('url(');
+	const art = (await sheet('Trio Seasons', '.s2')).match(/url\("([^"]+)"\)/)![1];
+	expect(art).toContain(`/series/season-cover/${trioShowId}/3?v=`);
+	const res = await page.request.get(art);
+	expect(res.status()).toBe(200);
+	expect(res.headers()['cache-control']).toContain('immutable');
+	expect(Buffer.from(await res.body()).equals(samplePage(120, 1))).toBe(true);
+	expect((await page.request.get(`${art}x`)).headers()['cache-control']).toBe('private, no-cache');
+	await expect.poll(() => asked).toEqual([`/series/season-cover/${trioShowId}/3`]);
 	// Seasons merged away are on no tile of their own.
 	await expect(page.locator('.grid .tile .title', { hasText: /^Pair Seasons 2$/ })).toHaveCount(0);
 });
