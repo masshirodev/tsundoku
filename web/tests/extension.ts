@@ -166,6 +166,11 @@ export async function fetcherBrowser(
 		throw new Error(`No fetcher build in ${build}: run \`yarn run build:fetcher --dev\` first.`);
 	const profile = mkdtempSync(join(process.cwd(), 'test-results', `${name}-profile-`));
 	const common = { headless: true, baseURL, viewport: { width: 1440, height: 900 } };
+	// Chromium puts a persistent profile's lock, a unix socket, in a folder it
+	// makes under TMPDIR, and a socket's path holds 107 bytes: with TMPDIR deep in
+	// a worktree it aborts at launch ("Socket path too long"). So Chromium's own
+	// TMPDIR is a short one; it holds that socket, not the profile's data.
+	const sockets = browserName === 'firefox' ? null : mkdtempSync('/tmp/tsundoku-');
 	let context: BrowserContext;
 	if (browserName === 'firefox') {
 		const port = await freePort();
@@ -190,6 +195,7 @@ export async function fetcherBrowser(
 		context = await chromium.launchPersistentContext(profile, {
 			...common,
 			channel: 'chromium',
+			env: { ...process.env, TMPDIR: sockets! },
 			args: [
 				`--disable-extensions-except=${FETCHER}`,
 				`--load-extension=${FETCHER}`,
@@ -212,6 +218,7 @@ export async function fetcherBrowser(
 		close: async () => {
 			await context.close();
 			rmSync(profile, { recursive: true, force: true });
+			if (sockets) rmSync(sockets, { recursive: true, force: true });
 		}
 	};
 }

@@ -2300,6 +2300,13 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   rules where they are used: no OCR row and `?/ocr` refused, the end page's
   DELETE saying nothing of files the tab never downloaded, and SAVE CLIP a
   plain link to the clip as kept. doc/TESTING.md, "The web edition".
+  A spec that needs the fetcher opens its browser with `fetcherBrowser`
+  (`web/tests/extension.ts`), which gives Chromium a short `TMPDIR` of its own
+  under `/tmp`: Chromium keeps a persistent profile's lock there as a unix
+  socket, whose path holds 107 bytes, and with the run's `TMPDIR` deep in a
+  worktree it aborted at launch with "Socket path too long". The folder holds
+  that socket and is removed with the browser; the profile itself stays in
+  `test-results/`.
 - `tests/web/fs.spec.ts`, `kept-files.spec.ts` and `phone-files.spec.ts`, in the
   unit suite: the files, against Node's own; the large ones beside the table; and
   the phone app's folder ("Files").
