@@ -1532,6 +1532,14 @@ fifty a run at most, oldest first. Places follow the source's order, so an
 episode it inserted moves the ones after it. A source that fails isn't
 recorded as asked.
 
+**An episode the series already has takes the plan's season, number and label
+too** (`replanEpisodes`, `src/lib/server/anime/replan.ts`), on FOLLOW's ask, on
+REFRESH and on an ADD that promotes a browsing record, so a series written by
+a planner fixed since heals the next time its source is asked. What the user
+set stays: watched, the place in an episode, a filler or recap mark. In a
+series with season rows, a plan from the show's own key, stamped with no
+season, keeps every stored season and rewrites the number and label alone.
+
 **FOLLOW asks the last season's source** (`followOrigin` in
 `season-facts.ts`): of a series with season rows, the highest season it knows
 of, by its rows and its entries, the one that can still air. A last season
