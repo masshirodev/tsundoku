@@ -9,7 +9,7 @@ This document covers the whole feature: adding a server, signing in, the server'
 1. **A sign-in is asked for only on a 401.** It can be a name and password (HTTP Basic) or an API key. Kavita's address, which carries its key, needs no form at all.
 2. **A series is read from the server each time.** KEEP OFFLINE downloads it. A book the server sends only as a whole file is downloaded to be read, and stays kept.
 3. **The same series from another source stays apart.** Its page says SAME TITLE on the meta line. Nothing is merged.
-4. **Nothing is sent back to the server.** Reading progress stays in tsundoku (card c1229, "Sync reading progress back to an OPDS server", holds the follow-up). Two editions of a series are not joined either (card c1228).
+4. **The first build sent nothing back to the server.** Reading progress stayed in tsundoku, and sending it was left to a card of its own (c1229). That card is built: Komga and Kavita are now told where the reader is (see "Progress sent back"). Two editions of a series are not joined (card c1228).
 5. **The self-hosted app gets the same screens, without the fetcher's step.** Its FOUND says REACHED BY THIS COMPUTER.
 
 ## Where it lives in the code
@@ -29,6 +29,7 @@ This document covers the whole feature: adding a server, signing in, the server'
 | `src/lib/server/opds/library.ts`                | ADD: the series in the library, one entry per book (`opds_books`); SAME TITLE; the library page's view |
 | `src/lib/server/opds/read.ts`                   | Reading page by page (OPDS-PSE in 1.2, a page manifest in 2.0)                                         |
 | `src/lib/server/opds/keep.ts`                   | Keeping a book offline, one at a time or a whole series                                                |
+| `src/lib/server/opds/progress.ts`               | Telling Komga and Kavita where the reader is in their books                                            |
 | `src/lib/server/opds/remove.ts`                 | REMOVE, keeping or taking out its series, and bringing them back                                       |
 | `src/routes/browse/server/`                     | ADD A SERVER (`add/`), a server's page (`[id]/`), a series on it (`[id]/series/`), BROWSE's rows       |
 | `src/routes/read/[entry]/download/`             | 00 — DOWNLOADING THE FILE, for a book sent whole                                                       |
@@ -112,6 +113,35 @@ A book streamed by page opens in the ordinary reader. Its manifest version start
 
 READ on a book the server sends only whole opens **00 — DOWNLOADING THE FILE** at `/read/<entry>/download`. It shows how far the download has got and a CANCEL button, and the reader opens by itself once the book is kept. The file comes in 8 MB `Range` pieces, so a large file never crosses the fetcher as one message (Chromium caps one at 64 MB). It is written beside the target as `.partial` and renamed when complete. A book bigger than the room left (the browser's share in the web edition, the disk elsewhere) is refused before anything is written: TOO BIG FOR THIS BROWSER'S SHARE. A failed or cancelled download keeps nothing and offers DOWNLOAD AGAIN.
 
+## Progress sent back
+
+Reading a server's book is recorded in tsundoku, as any reading is, and then sent to the server it came from, so the server's own apps show where the reader is (`src/lib/server/opds/progress.ts`). It is always on, in every edition; there is no switch. A book kept offline sends too, for as long as its server is added.
+
+| Server                     | What it is sent                                                                                                                                                                                                     |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Komga                      | `PATCH /api/v1/books/{id}/read-progress`: `{ page, completed: false }`, the page counted from 1, or `{ completed: true }`. The book's id is in its addresses.                                                       |
+| Kavita                     | `POST /api/Reader/progress`, with the library, series, volume and chapter ids from its page stream's address and `pageNum`. It wants a token, bought with the key in its address (`POST /api/Plugin/authenticate`). |
+| Calibre-Web, any other one | Nothing: they have no API for it. OPDS-PSE's `lastRead` can only be read.                                                                                                                                           |
+
+**When.** The reader's one progress call (`/api/reading`) records the event first and never waits for the server.
+
+- **A page turned** is held for five seconds, and only the last one goes. Closing the book sends the held page at once.
+- **A finished book** is sent as completed, in place of a held page. To Kavita that is the chapter's page count.
+- One book's sends go one after the other, so a slow page never lands on top of a finish.
+
+**What is not sent.**
+
+- **Reading incognito.** It is never recorded, so it is never sent.
+- **Pages of a book already finished here.** Both servers would un-read it. It stays finished, as it does in tsundoku, until it is marked unread.
+- **A page read offline and sent late,** when the book has been read since.
+- **MARK READ and MARK UNREAD.** Only the reader sends.
+
+**Asking for a page is not reading it.** Kavita moves the reader's place to every page it is asked for, unless the address says `saveProgress=false`. tsundoku asks ahead, keeps whole books offline and reads incognito, so `pseAddress` (`src/lib/opds/feed.ts`) puts that on every one of Kavita's page addresses.
+
+**When the server doesn't take it.** A server away, a refused sign-in or any other answer is written once to the log, by its cause and never with an address, since that may hold the key. The reading is saved here all the same. Nothing is asked again until the next event. The one exception is a Kavita token that ran out (they last three days): a new one is bought once, and the send tried once more.
+
+The requests were written from the two servers' own source (Komga's `BookController`, Kavita's `ReaderController`, `PluginController` and `OPDSController`), read in December 2026. They have not been run against a real Komga or Kavita.
+
 ## Kept offline
 
 Kept books are written to `<library>/OPDS/<series>/<entry>.cbz`, a folder no scan reads. The entry becomes available and is then read like any file, with or without the server. A book streamed by page is kept by fetching its pages and zipping them into a CBZ.
@@ -183,16 +213,17 @@ Where the boards and the repository disagree, the repository wins. These are the
 - **EPUB from a server** (see Departures).
 - **A book from a 1.2 list opens as a series of one.** Only Komga's OPDS 2.0 feed links a book to its series (`metadata.belongsTo.series`). Komga's 1.2 lists (On Deck, Keep Reading, Latest books) and Kavita's chapter entries carry no series link: the series is only in Komga's title (`<series> <n>: <title>`). Calibre-Web puts it only in the entry's content (`SERIES: <name> [<index>]`). A tile from such a list opens a page holding that one book. Reading the series from the title or content text would join them, which is left for a follow-up. Kavita's own lists are of series, so they are not affected.
 - **GET STARTED's block has no end-to-end test of its own.** Its facts are tested (`tests/opds-flow-db.spec.ts`, `tests/start-domain.spec.ts`) and its way back (`?from=start` returns to `/start`) is walked in `tests/browse-opds.e2e.ts`.
-- **Progress sync back to the server** (card c1229) and **joining editions** (card c1228), by the owner's answer 4.
+- **Joining editions** (card c1228), by the owner's answer 4.
 
 ## Tests
 
 - **`tests/opds-domain.spec.ts`**: the pure half. It covers reading an address, CHECK against the fake servers, both feed versions, formats, and the tabs.
 - **`tests/opds-library-db.spec.ts`**: the servers kept; the sign-in sent to its own origin only; ADD; reading over PSE and a manifest; keeping a book (streamed, and sent whole in pieces); too big, CANCEL; SAME TITLE; covers; and the books named NOT READ YET for the library's series page, a CBR sent whole and a real EPUB book from the fake Calibre-Web, besides a stored book whose file is rewritten into an EPUB.
 - **`tests/opds-flow-db.spec.ts`**: the screens' server half. It covers CHECK and the held ticket, the key masked in every address FOUND shows, CHANGE SIGN-IN refused, a server's page and a series (hidden kept out), REMOVE keeping or taking out and bringing back, KEEP OFFLINE on a series and CANCEL, and GET STARTED's facts.
+- **`tests/opds-progress-db.spec.ts`**: progress sent back, through the reader's own call. It covers what Komga and Kavita are each sent, pages held and the last one sent, a page still on its way let land before the finish, a finished book paged through again, a late offline event, a server away or refusing, Kavita's token bought once and again when it runs out, `saveProgress=false` on every Kavita page read or kept, and nothing for Calibre-Web, incognito or a book of no server. The fakes have none of these routes, so the requests are read where they leave.
 - **`tests/browse-opds.e2e.ts`** (the `browse` project): the screens in the self-hosted build. It covers adding Komga with the sign-in asked only after the 401, a term typed into a server's search while its app script is held is kept through hydration and is what Enter searches for, Kavita's key never in the page or a link, ADD and READ page by page with the sign-in on every page request, Calibre-Web's whole file downloaded and then read, a server away with TRY AGAIN, and SETTINGS' row and REMOVE. Then, from the library's series page: READ FROM the server, its rows ONLINE, KEEP OFFLINE keeping all three books, and a whole-file book's row downloading it before the reader opens, after an ADD from GET STARTED that returns to `/start`. The same page pins NOT READ YET for both kinds of book nothing reads yet, a CBR sent whole and an EPUB (Calibre-Web's Quiet Orchard Vol. 2 and Vol. 4): in ink, and a tap that asks nothing of `/read/` and stays put for a whole second, not just until the network is quiet (a navigation started late would pass that), followed by Vol. 1 opening, so the watch is shown to see a row that does open. That no such row draws a ↓ is not asked: a server's series downloads nothing on that page, so no row of it has one. The top bar's ▶, once CONTINUE has scrolled away, refuses such a book too; that refusal is pinned on the CBR (Vol. 2) only, the book CONTINUE lands on, not on the EPUB. The server's own page lists both as NOT READ YET with no READ. Its last step resets the fake engine, because SETTINGS asks the engine what it can do, and the next file reads the engine's calls as its own.
 - **`tests/browse-server-add-frame.e2e.ts`, `browse-server-frame.e2e.ts`, `browse-server-series-frame.e2e.ts`**: generated by `gen-conformance` from the boards Add-Address, Server-Landscape and Series-Tablet (maps in `temp/design/`, untracked). They pin the frame and the measurements of ADD A SERVER, a server's page and a series on it. The server pages are measured against **Frame Shelf**, a fake Kavita that `tests/browse-setup.ts` starts and adds as server 900 before any spec runs; `browse-opds.e2e.ts` removes every server but that one. Regions a self-hosted page doesn't draw (step 01, the fetcher's) or that need a typed address (the live WHERE line) are left out of the maps.
 - **`fetcher/test/browsers.e2e.ts`**: the fetcher passes `Authorization` and `X-API-Key`, and a 401 Basic challenge reaches the page without a browser dialog.
-- **`web/tests/opds.e2e.ts`** (the web suite, Chromium and Firefox): the web edition's own walk, through the real development fetcher. ADD A SERVER's three steps, ALLOW AND CHECK → on the fake Komga, the sign-in asked after its 401, FOUND and ADD THE SERVER, its page, a series and ADD, then READ turned page by page to the fourth, each page its own request with the sign-in and the book's whole file never asked.
+- **`web/tests/opds.e2e.ts`** (the web suite, Chromium and Firefox): the web edition's own walk, through the real development fetcher. ADD A SERVER's three steps, ALLOW AND CHECK → on the fake Komga, the sign-in asked after its 401, FOUND and ADD THE SERVER, its page, a series and ADD, then READ turned page by page to the fourth, each page its own request with the sign-in and the book's whole file never asked. Then the server is told of it: Komga's `PATCH` leaves through the fetcher, with the sign-in.
 
 The fake servers (`tests/helpers/opds-server.ts`) speak as Komga (OPDS 2.0, Basic sign-in), Kavita (1.2 with PSE, its key in the address) and Calibre-Web (1.2, whole files only, Basic sign-in, a search template), with invented titles only. One book, Quiet Orchard Vol. 4, is listed only as an EPUB: Calibre-Web sends it whole, so it is NOT READ YET there, while Komga and Kavita stream it page by page, as they stream every book. They support `Range`, record every request with its headers, and can be taken down (`setDown`) to test a server away.

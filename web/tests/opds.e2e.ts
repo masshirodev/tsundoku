@@ -3,7 +3,7 @@
  * the real development fetcher (`yarn run build:fetcher --dev`), in Chromium
  * and Firefox: ADD A SERVER from its address, the sign-in once it asks, FOUND
  * and ADD THE SERVER, its page, a series, and READ page by page, each page
- * asked of the server with its sign-in.
+ * asked of the server with its sign-in, and the server told where the reader is.
  *
  * Against the fake Komga (tests/helpers/opds-server.ts), never a real one,
  * with its invented titles. It listens on 127.0.0.1, which the development
@@ -93,6 +93,15 @@ test('a server of your own in a tab: added through the fetcher, browsed, and rea
 		const asked = komga.requests.slice(before).filter((r) => /\/books\/b11\//.test(r.url));
 		expect(asked.filter((r) => /\/books\/b11\/file\//.test(r.url))).toEqual([]);
 		expect(asked.every((r) => r.headers.authorization)).toBe(true);
+
+		// Its last page finishes it, and the server is told so through the fetcher.
+		// The fake has no such route (404), and reading goes on all the same.
+		const told = () => komga.requests.filter((r) => r.url === '/api/v1/books/b11/read-progress');
+		await expect.poll(() => told().length, { timeout: 30_000 }).toBeGreaterThan(0);
+		expect(told().every((r) => r.method === 'PATCH')).toBe(true);
+		expect(told().every((r) => r.headers.authorization?.startsWith('Basic '))).toBe(true);
+		expect(told()[0].headers['content-type']).toBe('application/json');
+		await expect(page.getByRole('img', { name: 'Page 4', exact: true }).first()).toBeVisible();
 	} catch (e) {
 		console.log(
 			`${browser.report()}\nthe server was asked: ${komga.requests.map((r) => r.url).join(', ')}`

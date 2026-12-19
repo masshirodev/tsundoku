@@ -508,9 +508,20 @@ export function searchAddress(template: string, words: string): string {
  * Page `index` (from 0) of a PSE book: `{pageNumber}` counts from 0 in the
  * specification (OPDS-PSE 1.0, 1.1, 1.2), and `{maxWidth}` is given a width
  * no tablet's screen needs more of.
+ *
+ * Kavita takes a page asked for as a page read, and moves the reader's place
+ * to it, unless it is told not to. Pages are asked ahead, kept offline and
+ * read incognito here, so it always is: where the reader is goes back on its
+ * own (src/lib/server/opds/progress.ts).
  */
 export function pseAddress(template: string, index: number, maxWidth = 2400): string {
-	return template
+	const page = template
 		.replace(/\{pageNumber\}/g, String(index))
 		.replace(/\{maxWidth\}/g, String(maxWidth));
+	return KAVITA_PAGE.test(page) && !/[?&]saveProgress=/i.test(page)
+		? `${page}&saveProgress=false`
+		: page;
 }
+
+/** Kavita's page stream: `/api/opds/{its key}/image?…&chapterId=…`. */
+const KAVITA_PAGE = /\/api\/opds\/[^/?#]+\/image\?[^#]*\bchapterId=/i;
