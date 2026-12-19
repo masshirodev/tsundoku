@@ -37,7 +37,7 @@ The launcher writes them (`ops/release/launcher/log.ts`):
 The app writes to its log, not to the launcher's window: a Windows console in
 QuickEdit selection freezes whatever writes to it ([`RELEASE.md`](RELEASE.md),
 "The launcher"). If the app stops by itself, the window shows the end of its
-log, or, started from the tray, the tray's menu offers to open it.
+log (`Log.last`, the same lines whole, however the pipe cut them), or, started from the tray, the tray's menu offers to open it.
 
 Started from the tray ([`TRAY.md`](TRAY.md), "Logs"), two more:
 `launcher.log`, the launcher's own lines, which a hidden window can't show,

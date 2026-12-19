@@ -14,6 +14,8 @@ export type Level = 'INFO' | 'ERROR';
 
 export const MAX_BYTES = 5 * 1024 * 1024;
 export const KEEP = 4;
+/** How many lines `Log.last` holds. */
+export const LAST = 12;
 
 /** One line as it's written: `2026-10-30T18:03:23.487Z INFO  text`. */
 export const stamp = (at: Date, level: Level, text: string) =>
@@ -27,6 +29,8 @@ export class Log {
 	readonly file: string;
 	private o: { max?: number; keep?: number; now?: () => Date };
 	private size: number;
+	/** A child's last lines, whole as the file has them: what the launcher shows when one stops. */
+	readonly last: string[] = [];
 	/** What came without its line's end yet, per level. */
 	private partial: Record<Level, string> = { INFO: '', ERROR: '' };
 	/**
@@ -64,7 +68,14 @@ export class Log {
 		const text = typeof chunk === 'string' ? chunk : this.decoders[level].write(chunk);
 		const lines = (this.partial[level] + text).split(/\r?\n/);
 		this.partial[level] = lines.pop() ?? '';
-		for (const l of lines) if (l.length) this.line(level, l);
+		for (const l of lines) if (l.length) this.said(level, l);
+	}
+
+	/** One line of a child's. */
+	private said(level: Level, text: string) {
+		this.line(level, text);
+		this.last.push(text);
+		if (this.last.length > LAST) this.last.shift();
 	}
 
 	/**
@@ -75,7 +86,7 @@ export class Log {
 	flush(level: Level) {
 		const rest = this.partial[level] + this.decoders[level].end();
 		this.partial[level] = '';
-		if (rest.length) this.line(level, rest);
+		if (rest.length) this.said(level, rest);
 	}
 
 	/** tsundoku.log -> .1 -> .2 ... the oldest past `keep` deleted. */

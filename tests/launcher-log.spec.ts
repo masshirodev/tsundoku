@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { follow, Log, stamp } from '../ops/release/launcher/log.ts';
+import { follow, LAST, Log, stamp } from '../ops/release/launcher/log.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'tsundoku-log-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -62,6 +62,22 @@ describe('the bundle’s logs', () => {
 		expect(readFileSync(file, 'utf8').split('\n').filter(Boolean)).toEqual([
 			'2026-10-30T18:03:23.487Z INFO  up',
 			'2026-10-30T18:03:23.487Z ERROR it died of \ufffd'
+		]);
+	});
+
+	it('holds a child’s last lines whole, however its output was cut, and not the launcher’s own', () => {
+		const log = new Log(join(dir, 'h.log'), { now: () => at });
+		log.line('INFO', '--- starting');
+		for (let i = 0; i < LAST; i++) log.write('INFO', `line ${i}\n`);
+		const bytes = Buffer.from('no \u3042 here\n');
+		log.write('ERROR', bytes.subarray(0, 4));
+		log.write('ERROR', bytes.subarray(4));
+		log.write('ERROR', 'cut');
+		log.flush('ERROR');
+		expect(log.last).toEqual([
+			...Array.from({ length: LAST - 2 }, (_, i) => `line ${i + 2}`),
+			'no \u3042 here',
+			'cut'
 		]);
 	});
 

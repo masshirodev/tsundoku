@@ -418,18 +418,11 @@ const server = spawn(p.server.cmd, p.server.args, {
 	detached: !windows
 });
 children.add(server);
-// The last lines, to show if it stops: a start that fails says why here.
-const tail: string[] = [];
-for (const out of [server.stdout, server.stderr]) {
-	out?.on('data', (chunk: Buffer) => {
-		tail.push(...chunk.toString().split(/\r?\n/).filter(Boolean));
-		tail.splice(0, Math.max(0, tail.length - 12));
-	});
-}
 follow(server, serverLog, (code) => {
 	if (!stopping && code) {
 		console.error(`\ntsundoku stopped (${code}). The end of its log (${appLog}):\n`);
-		console.error(tail.map((l) => `  ${l}`).join('\n'));
+		// Its last lines: a start that fails says why here.
+		console.error(serverLog.last.map((l) => `  ${l}`).join('\n'));
 		emit({ event: 'stopped', code, log: appLog });
 		// A window that closes at once says nothing: wait to be read, as above.
 		// The tray has no window; it says so in its menu instead.
