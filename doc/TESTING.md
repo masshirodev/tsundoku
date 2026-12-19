@@ -20,7 +20,12 @@ yarn run test                                      # the whole unit suite, for a
 yarn run test:e2e                                  # the whole e2e suite, by hand, when a change worries you
 yarn run test:e2e:dependants                       # after every whole e2e run
 yarn run test:web                                  # the web edition, when web/ or what it runs changed
+yarn run test:e2e:install                          # once per checkout, and after @playwright/test changes
 ```
+
+Playwright's browsers are installed in a folder of this repository's own,
+`~/.cache/tsundoku/ms-playwright` ("E2E specs", below), so another
+repository's install cannot remove them.
 
 The tiers, cheapest first:
 
@@ -428,6 +433,31 @@ browserName: 'firefox' })` inside the `browse` project. Each Playwright
 release pins its own browser revisions (`playwright-core/browsers.json`), so
 run the script again after `@playwright/test` changes, or that file fails at
 launch with "Executable doesn't exist".
+
+**They live in a folder of this repository's own, `~/.cache/tsundoku/ms-playwright`**,
+not Playwright's shared `~/.cache/ms-playwright`. Any other repository's
+`playwright install` removes from the shared folder every browser no install
+of its own still names, so once every e2e run here
+failed at launch until the browsers were installed again. Both configs
+(`playwright.config.ts`, `playwright.web.config.ts`) set
+`PLAYWRIGHT_BROWSERS_PATH` to that folder, and `yarn run test:e2e:install`
+installs into it; the three name the same path. A fresh checkout runs
+`yarn run test:e2e:install` once; a bare `npx playwright install` installs to
+the shared folder, where the suite does not look, and the configs warn when
+the folder is missing. Two rules keep it out of the way:
+
+- A `PLAYWRIGHT_BROWSERS_PATH` already in the environment wins, in the configs
+  and the script alike. A worktree that may not write outside itself installs
+  under its own `temp/pw-browsers` and runs with the variable set to it.
+- Under `CI` nothing is set: the workflows (`.github/workflows/browsers.yml`)
+  install with `npx playwright install` to Playwright's default, and run there.
+
+The runner reads the variable before a config sets it, which is harmless: the
+runner launches no browser. Every worker, and every browser a spec launches
+itself (`tv-pair-origins`, `settings-devices`, the web suite's
+`fetcherBrowser`), starts after the config has run, and finds the folder.
+`fetcher/playwright.config.ts` and `site/`'s configs (`yarn run test:fetcher`,
+`site:test`, `site:captures`) do not set it yet, and use the shared folder.
 
 `playwright.config.ts` builds the app, seeds a fresh database in the run's own
 temporary folder (never the development one; "One folder per run", above), and

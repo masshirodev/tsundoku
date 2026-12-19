@@ -27,7 +27,7 @@
 		"test:unit": "vitest",
 		"test:coverage": "vitest run --coverage",
 		"test:e2e": "playwright test",
-		"test:e2e:install": "playwright install chromium firefox",
+		"test:e2e:install": "if [ -z \"$PLAYWRIGHT_BROWSERS_PATH\" ] && [ -z \"$CI\" ]; then export PLAYWRIGHT_BROWSERS_PATH=\"$HOME/.cache/tsundoku/ms-playwright\"; fi; playwright install chromium firefox",
 		"test:e2e:dependants": "node --experimental-strip-types scripts/e2e-dependants.ts",
 		"e2e:table": "node --experimental-strip-types scripts/e2e-table.ts",
 		"test:all": "yarn run test && yarn run test:e2e",
