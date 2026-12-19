@@ -15,7 +15,7 @@ import * as nodeNet from 'node:net';
 import * as webNet from '../web/net.js';
 import webSharp, { asStored, greyPixels, pixelStats, plan, resizeOf } from '../web/sharp.js';
 
-type Resize = import('sharp').ResizeOptions & { fit?: 'cover'; position?: 'top' };
+type Resize = import('sharp').ResizeOptions & { fit?: 'cover' | 'inside'; position?: 'top' };
 import WebSqlite, { load, ready } from '../web/sqlite.js';
 import * as webPath from '../web/node-path.js';
 import { nodeStubs } from '../web/node-stubs.js';
@@ -297,11 +297,37 @@ describe('the sharp stand-in', () => {
 		expect([p.dw, p.dh]).toEqual([real!.info.width, real!.info.height]);
 	});
 
-	it('says which call is not in the web edition', () => {
-		for (const call of ['trim', 'composite', 'png', 'jpeg', 'toFile'])
+	// A page's copy fitted to WebP's limit (highlights/pages.ts, `fitWebp`), and
+	// the same rule in a box small enough to try any shape in.
+	it.each([
+		[20000, 1000, 16383],
+		[1000, 20000, 16383],
+		[1000, 333, 300],
+		[333, 1000, 300],
+		[1001, 667, 300],
+		[401, 401, 300],
+		[100, 50, 300]
+	])('fits %ix%i inside a %i square as sharp does', async (w, h, side) => {
+		const r = { width: side, height: side, fit: 'inside' } as const;
+		const real = await realSharp({
+			create: { width: w, height: h, channels: 3, background: '#808080' }
+		})
+			.resize(r)
+			.raw()
+			.toBuffer({ resolveWithObject: true });
+		const p = plan(w, h, r);
+		expect([p.dw, p.dh]).toEqual([real.info.width, real.info.height]);
+		expect([p.sx, p.sy, p.sw, p.sh]).toEqual([0, 0, w, h]);
+	});
+
+	it('says which call is not in the web edition, and takes png and composite', () => {
+		for (const call of ['trim', 'jpeg', 'toFile'])
 			expect(() => (webSharp(new Uint8Array()) as any)[call](), call).toThrow(
 				new RegExp(`sharp\\.${call} .*not in the web edition`)
 			);
+		const chain = webSharp(new Uint8Array());
+		expect(chain.png()).toBe(chain);
+		expect(chain.composite([])).toBe(chain);
 	});
 });
 
@@ -569,6 +595,152 @@ describe('the sharp stand-in’s chains, on a browser stood in for', () => {
 		await expect(webSharp(image).grayscale().resize(9, 8).raw().toBuffer()).rejects.toThrow(
 			/not in the web edition/
 		);
+	});
+});
+
+describe('a page’s copy, on a canvas stood in for', () => {
+	type Pixels = { width: number; height: number; data: Uint8ClampedArray };
+	/**
+	 * An OffscreenCanvas that really holds pixels, drawn nearest-neighbour, and
+	 * encodes through real sharp: as a browser, past 16383 px it hands back
+	 * PNG for a WebP. createImageBitmap decodes through real sharp, upright.
+	 */
+	function canvasBrowser() {
+		const encoded: string[] = [];
+		class Canvas implements Pixels {
+			data: Uint8ClampedArray;
+			constructor(
+				public width: number,
+				public height: number
+			) {
+				this.data = new Uint8ClampedArray(width * height * 4);
+			}
+			getContext() {
+				// The pixels this canvas holds, for the context to draw into.
+				const { data: own, width, height } = this;
+				return {
+					fillStyle: '',
+					imageSmoothingQuality: 'low',
+					fillRect(x: number, y: number, w: number, h: number) {
+						const [r, g, b, a] = (/rgba?\(([^)]*)\)/.exec(this.fillStyle)?.[1] ?? '0,0,0,1')
+							.split(',')
+							.map(Number);
+						for (let j = y; j < y + h; j++)
+							for (let i = x; i < x + w; i++)
+								own.set([r, g, b, Math.round((a ?? 1) * 255)], (j * width + i) * 4);
+					},
+					drawImage(src: Pixels, ...n: number[]) {
+						const [sx, sy, sw, sh, dx, dy, dw, dh] =
+							n.length === 2 ? [0, 0, src.width, src.height, n[0], n[1], src.width, src.height] : n;
+						for (let j = 0; j < dh; j++)
+							for (let i = 0; i < dw; i++) {
+								const x = dx + i;
+								const y = dy + j;
+								if (x < 0 || y < 0 || x >= width || y >= height) continue;
+								const from =
+									((sy + Math.floor((j * sh) / dh)) * src.width + sx + Math.floor((i * sw) / dw)) *
+									4;
+								own.set(src.data.subarray(from, from + 4), (y * width + x) * 4);
+							}
+					},
+					getImageData: (x: number, y: number, w: number, h: number) => {
+						const data = new Uint8ClampedArray(w * h * 4);
+						for (let j = 0; j < h; j++)
+							data.set(
+								own.subarray(((y + j) * width + x) * 4, ((y + j) * width + x + w) * 4),
+								j * w * 4
+							);
+						return { data };
+					}
+				};
+			}
+			async convertToBlob({ type }: { type: string }) {
+				const webp = type === 'image/webp' && Math.max(this.width, this.height) <= 16383;
+				const raw = realSharp(Buffer.from(this.data), {
+					raw: { width: this.width, height: this.height, channels: 4 }
+				});
+				const bytes = await (webp ? raw.webp() : raw.png()).toBuffer();
+				encoded.push(`${type}->${webp ? 'webp' : 'png'}`);
+				return new Blob([new Uint8Array(bytes)], { type: webp ? 'image/webp' : 'image/png' });
+			}
+		}
+		vi.stubGlobal('OffscreenCanvas', Canvas);
+		vi.stubGlobal('createImageBitmap', async (blob: Blob) => {
+			const bytes = Buffer.from(await blob.arrayBuffer());
+			const { data, info } = await realSharp(bytes)
+				.rotate()
+				.ensureAlpha()
+				.raw()
+				.toBuffer({ resolveWithObject: true });
+			return {
+				width: info.width,
+				height: info.height,
+				data: new Uint8ClampedArray(data),
+				close: () => {}
+			};
+		});
+		return { encoded };
+	}
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('answers pages.ts’ chains: one page upright, then a spread composited and fitted', async () => {
+		const { encoded } = canvasBrowser();
+		const page = await realSharp(await drawnPage(5, 60, 90))
+			.jpeg()
+			.withMetadata({ orientation: 6 })
+			.toBuffer();
+		const up = await webSharp(page).rotate().png().toBuffer({ resolveWithObject: true });
+		expect(up.info).toMatchObject({ format: 'png', width: 90, height: 60 });
+		expect((await realSharp(up.data).metadata()).format).toBe('png');
+		const other = await webSharp(await drawnPage(6, 45, 30))
+			.rotate()
+			.png()
+			.toBuffer({ resolveWithObject: true });
+		const scaled = await webSharp(other.data)
+			.resize({ height: 60 })
+			.png()
+			.toBuffer({ resolveWithObject: true });
+		expect(scaled.info).toMatchObject({ width: 90, height: 60 });
+		const flat = await webSharp({
+			create: { width: 180, height: 60, channels: 3, background: { r: 0, g: 0, b: 0 } }
+		})
+			.composite([
+				{ input: scaled.data, left: 0, top: 0 },
+				{ input: up.data, left: 90, top: 0 }
+			])
+			.png()
+			.toBuffer();
+		// Each half is its page: a pixel of each, where it was drawn.
+		const both = await rgba(flat);
+		const left = await rgba(scaled.data);
+		const right = await rgba(up.data);
+		expect([...both.data.subarray((30 * 180 + 10) * 4, (30 * 180 + 10) * 4 + 3)]).toEqual([
+			...left.data.subarray((30 * 90 + 10) * 4, (30 * 90 + 10) * 4 + 3)
+		]);
+		expect([...both.data.subarray((30 * 180 + 100) * 4, (30 * 180 + 100) * 4 + 3)]).toEqual([
+			...right.data.subarray((30 * 90 + 10) * 4, (30 * 90 + 10) * 4 + 3)
+		]);
+		const copy = await webSharp(flat).webp({ quality: 90 }).toBuffer({ resolveWithObject: true });
+		expect(copy.info).toMatchObject({ format: 'webp', width: 180, height: 60 });
+		expect((await realSharp(copy.data).metadata()).format).toBe('webp');
+		expect(encoded.at(-1)).toBe('image/webp->webp');
+	});
+
+	it('says PNG when the browser handed back PNG for a WebP too large for it', async () => {
+		canvasBrowser();
+		const wide = await webSharp({
+			create: { width: 16384, height: 2, channels: 3, background: { r: 9, g: 9, b: 9 } }
+		})
+			.webp({ quality: 90 })
+			.toBuffer({ resolveWithObject: true });
+		expect(wide.info).toMatchObject({ format: 'png', width: 16384, height: 2 });
+		const fitted = await webSharp({
+			create: { width: 16384, height: 2, channels: 3, background: { r: 9, g: 9, b: 9 } }
+		})
+			.resize({ width: 16383, height: 16383, fit: 'inside' })
+			.webp({ quality: 90 })
+			.toBuffer({ resolveWithObject: true });
+		expect(fitted.info).toMatchObject({ format: 'webp', width: 16383, height: 2 });
 	});
 });
 

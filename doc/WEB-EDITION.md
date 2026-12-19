@@ -477,7 +477,7 @@ TypeScript. Each part is checked against the real thing in
   failed on this until 2026-11-26. Where such a name leads is checked by the
   fetcher ("The reader's own network", below).
 - **`sharp` → `web/sharp.js`.** Native code cannot load in a tab, so the
-  server worker answers four of its chains from `createImageBitmap` and
+  server worker answers five of its chains from `createImageBitmap` and
   `OffscreenCanvas`:
   - **`rotate().resize().webp().toBuffer()`**, a thumbnail (a browse cover, a
     page, an episode still, an icon), drawn by the browser. Its cut and size are
@@ -496,6 +496,16 @@ TypeScript. Each part is checked against the real thing in
     (`anime/pictures.ts`). Nothing reaches it in a tab: the frame it measures
     comes from ffmpeg, which is never asked for one here
     ([`ANIME.md`](ANIME.md), "In a tab and on THIS PHONE").
+  - **a page's copy** for HIGHLIGHT on a page (`highlights/pages.ts`,
+    `pageCopy`): `rotate().png()`, then for a spread a picture made with
+    `sharp({ create })`, the pages drawn over it by `composite()`, and
+    `resize({ fit: 'inside' })` to WebP's 16383 px before `webp()`.
+    `toBuffer({ resolveWithObject: true })` answers `{ data, info }`, its
+    `format` the one the browser really encoded: a canvas hands back PNG for a
+    WebP past 16383 px. The spread is drawn whole before it is fitted, so one
+    past the browser's canvas is not kept (measured: Chromium drew 16384 ×
+    16384 and refused 20000 × 20000 at `convertToBlob`; Firefox drew 20000 ×
+    20000 and refused 20000 × 30000).
 
   **A hash made here matches one made by sharp**, so a library could move
   between editions and keep its hashes. A page matches another within 12 bits
@@ -506,10 +516,8 @@ TypeScript. Each part is checked against the real thing in
   800 × 9000, and `web/tests/duplicates.e2e.ts` holds each browser's own decoders
   to the same numbers. (A plain average of the pixels was tried: up to 14 bits.)
 
-  Every other call still throws, naming itself: `png` and `trim` (crop
-  borders), `png` and `composite` (a highlight's copy of the page), `jpeg` and
-  `toFile` (a poster), and `metadata` and `extract`, which nothing asks for. The
-  settings calls are accepted.
+  Every other call still throws, naming itself: `jpeg` and `toFile` (a
+  poster), and `trim` (crop borders). The settings calls are accepted.
 
 - **`node:zlib` → `web/zlib.js`**, five calls. Two read, in Node's callback form:
   `inflateRaw`, a CBZ's or an EPUB's deflated member (`src/lib/server/zip.ts`),
