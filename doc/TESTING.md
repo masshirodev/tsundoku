@@ -62,7 +62,10 @@ Always spelled `yarn run`: Yarn 1's builtin `check` shadows the script and exits
 
 The hooks: `pre-commit` runs lint-staged. `pre-push` runs the hook-arming
 check, `check`, `lint` and the unit specs the push reaches (`--changed` against
-the upstream). The e2e suite stays manual because it builds the app.
+the upstream), and `tests/e2e-table.spec.ts` by name when the push adds, removes
+or renames an e2e file or touches this one: the spec reads both at run time, so
+`--changed` never reaches it. The e2e suite stays manual because it builds the
+app.
 
 CI (`.github/workflows/ci.yml`) runs on a push to main and on every pull
 request: `check`, `lint` and the whole unit suite (with ffmpeg and chromaprint

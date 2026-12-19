@@ -78,6 +78,20 @@ else
 		exit 1
 	fi
 	ok "unit tests passed"
+
+	# doc/TESTING.md's e2e table is read at run time, from the files and from
+	# Playwright's own list, so no import leads to it and `--changed` never picks
+	# its spec for an e2e file that came, went or was renamed, nor for the doc
+	# edited by hand. About 35 s, most of it Playwright listing its projects.
+	if [ -n "$(git diff --name-only --diff-filter=ADR "$base"...HEAD -- 'tests/*.e2e.ts' 'tests/**/*.e2e.ts')" ] ||
+		[ -n "$(git diff --name-only "$base"...HEAD -- doc/TESTING.md)" ]; then
+		step "e2e table (doc/TESTING.md)"
+		if ! npx vitest run tests/e2e-table.spec.ts; then
+			fail "the e2e table is stale - run: yarn run e2e:table"
+			exit 1
+		fi
+		ok "e2e table matches the files"
+	fi
 fi
 
 printf "\n${GREEN}${BOLD}[ok] pre-push checks passed${RESET}\n"
