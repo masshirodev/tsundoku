@@ -2307,6 +2307,12 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   worktree it aborted at launch with "Socket path too long". The folder holds
   that socket and is removed with the browser; the profile itself stays in
   `test-results/`.
+- `tests/web/cloud-offered.spec.ts`, in the unit suite: GET STARTED in a build
+  that offers no cloud service, one, or all. The web suite has one build, and it
+  carries every service's id, so the folder alone and a row with no SIGN IN →
+  are drawn nowhere else. The spec renders the two components as the server
+  does, with the ids each case names; a second web build would double the
+  suite's build to read the same HTML.
 - `tests/web/fs.spec.ts`, `kept-files.spec.ts` and `phone-files.spec.ts`, in the
   unit suite: the files, against Node's own; the large ones beside the table; and
   the phone app's folder ("Files").

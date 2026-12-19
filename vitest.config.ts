@@ -6,8 +6,9 @@ import { paraglide } from './paraglide.config.js';
 
 // Separate from vite.config.ts, and without `sveltekit()`, for the reasons
 // Kumiko gives in its own vitest.config.ts: specs import plain TypeScript and
-// `.svelte.ts` rune modules, never components, so the Kit plugin would only
-// contribute the $lib alias below while making `svelte-kit sync` a
+// `.svelte.ts` rune modules, and one renders components on the server
+// (tests/web/cloud-offered.spec.ts), so the Kit plugin would only contribute
+// the $lib alias below while making `svelte-kit sync` a
 // prerequisite of every unit test. `vite.config.ts` is also what the Playwright
 // webServer builds, so test-only settings there would reach production.
 export default defineConfig({
@@ -22,8 +23,9 @@ export default defineConfig({
 			onedriveClientId: ''
 		})
 	},
-	// `svelte()` for the `.svelte.ts` transform only. configFile: false because
-	// there is no svelte.config.js; the compiler options live in vite.config.ts.
+	// `svelte()` for `.svelte.ts` and the components a spec renders. configFile:
+	// false because there is no svelte.config.js; the compiler options live in
+	// vite.config.ts.
 	// Paraglide so the specs find src/lib/paraglide compiled (doc/I18N.md).
 	plugins: [paraglideVitePlugin(paraglide), svelte({ configFile: false })],
 	resolve: {
@@ -33,7 +35,8 @@ export default defineConfig({
 			'$app/environment': fileURLToPath(
 				new URL('./tests/stubs/app-environment.ts', import.meta.url)
 			),
-			'$app/forms': fileURLToPath(new URL('./tests/stubs/app-forms.ts', import.meta.url))
+			'$app/forms': fileURLToPath(new URL('./tests/stubs/app-forms.ts', import.meta.url)),
+			'$app/navigation': fileURLToPath(new URL('./tests/stubs/app-navigation.ts', import.meta.url))
 		}
 	},
 	test: {
