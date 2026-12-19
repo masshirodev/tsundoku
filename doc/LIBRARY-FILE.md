@@ -297,11 +297,16 @@ Cancel in the browser's dialog, reaches no page: the screen says Saved. What a
 page can know is that the browser had no room to gather the file in, and only
 then does it say THIS BROWSER HAS NO ROOM FOR THE FILE.
 
+**CANCEL stands until the download starts.** The browser may still be finishing the
+file once every byte has come, so `finish` asks again before it hands the file over,
+and a save is told to the server only after it is known to be wanted.
+
 **THIS PHONE** has no download listener, so a blob's link does nothing there. The
 page sends the file to the app a piece at a time, in base64, waiting for each
 answer ([`ANDROID.md`](ANDROID.md), "Saving a file"), and the app asks Android
 where it goes. Saved, closed, no room, nobody to ask and failed are each an
-answer. TO DOWNLOADS is said only when the place is Android's own Downloads. The
+answer. A place that gives the file no name leaves it the one that was asked for.
+TO DOWNLOADS is said only when the place is Android's own Downloads. The
 file is named for the phone's model, which the page passes on; the route takes it
 from THIS PHONE alone.
 

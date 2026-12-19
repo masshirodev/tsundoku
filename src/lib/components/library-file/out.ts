@@ -43,7 +43,11 @@ export function browserOut(): Out {
 	const blob = new Response(through.readable).blob();
 	// Asked after in `finish`; until then a failure is a write's to say.
 	blob.catch(() => {});
-	const drop = () => void into.abort().catch(() => {});
+	let dropped = false;
+	const drop = () => {
+		dropped = true;
+		void into.abort().catch(() => {});
+	};
 	/** The browser had no memory or no storage for it: the one failure a page here is told of. */
 	const not = (e: unknown): End => {
 		drop();
@@ -63,7 +67,11 @@ export function browserOut(): Out {
 		finish: async (name) => {
 			try {
 				await into.close();
-				saveBlob(await blob, name);
+				const whole = await blob;
+				// CANCEL is there while the browser finishes it, and a closed stream can't
+				// be aborted: without asking, the file would be downloaded all the same.
+				if (dropped) return { end: 'closed' };
+				saveBlob(whole, name);
 				return { end: 'saved', name, place: 'downloads' };
 			} catch (e) {
 				return not(e);
@@ -144,6 +152,8 @@ export function phoneOut(app: AppCalls): Out {
 			const made = await ended((await app.call('save-done', id, String(n))) || 'ERR', app);
 			if (made) return made;
 			const end = await ended((await app.call('save-sheet', id, name)) || 'ERR', app);
+			// Some providers give the file no name: it is the one that was asked for, as far as is known.
+			if (end?.end === 'saved' && end.name.trim() === '') return { ...end, name };
 			return end ?? { end: 'failed' };
 		},
 		drop() {

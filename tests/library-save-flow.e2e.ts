@@ -356,6 +356,41 @@ test.describe('the seed’s library', () => {
 		expect(downloads).toBe(0);
 	});
 
+	test('CANCEL once every byte is here, while the browser finishes the file: no download, and nothing called saved', async ({
+		page
+	}) => {
+		let downloads = 0;
+		page.on('download', () => downloads++);
+		const said: string[] = [];
+		page.on('request', (r) => {
+			if (r.method() === 'POST' && /library-file\/[0-9a-f]{32}/.test(r.url())) said.push(r.url());
+		});
+		await page.goto('/settings/save');
+		await waitsForHydration(page);
+		await page.evaluate(() => {
+			const w = window as unknown as { __whole: boolean; __letGo: () => void };
+			w.__whole = false;
+			const held = new Promise<void>((go) => (w.__letGo = go));
+			const real = Response.prototype.blob;
+			Response.prototype.blob = async function () {
+				const whole = await real.call(this);
+				w.__whole = true;
+				await held;
+				return whole;
+			};
+		});
+		await go(page).click();
+		await page.waitForFunction(() => (window as unknown as { __whole: boolean }).__whole);
+		await page.getByRole('button', { name: 'CANCEL' }).click();
+		await expect(go(page)).toBeVisible();
+		await page.evaluate(() => (window as unknown as { __letGo: () => void }).__letGo());
+		// A save after it, to its end: were the first still coming, it would have come by now.
+		await pressed(page, go(page));
+		await expect(heading(page, 'Saved.')).toBeVisible();
+		await expect.poll(() => said.length).toBe(1);
+		expect(downloads).toBe(1);
+	});
+
 	test('a file that breaks off is not a saved one, and TRY AGAIN saves it', async ({ page }) => {
 		await page.goto('/settings/save');
 		await page.route('**/api/library-file', (r) => r.abort());
