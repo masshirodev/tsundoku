@@ -732,6 +732,104 @@ test('the source’s newer words: offered, taken, or kept off, and a REFRESH nev
 	await expect(heading(page)).toHaveText('Salt Road III');
 });
 
+/**
+ * A link pressed while a form's answer reloads the screen (src/lib/refresh.ts,
+ * `retryDroppedLinks`). REFRESH's `update()` reads the screen's data again and
+ * then reads it once more: a link pressed during the first is taken over by
+ * the second, which SvelteKit's `invalidateAll` does to any navigation in
+ * flight. The loads are slowed so the press lands in that window every time.
+ * The worker is blocked: it answers `__data.json` out of `page.route`'s sight.
+ */
+test.describe('a link pressed the moment a form answers', () => {
+	test.use({ serviceWorkers: 'block' });
+
+	/**
+	 * The series' data a little slow and the edit page's slower, from `on()`.
+	 * `edits` counts the edit page's data asked for, `delivered` those answered:
+	 * a retry is a second ask.
+	 */
+	async function slowed(page: Page, id: number) {
+		const seen = { on: false, edits: 0, delivered: 0 };
+		const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+		await page.route(`**/series/${id}/__data.json*`, async (r) => {
+			if (seen.on) await wait(500);
+			await r.continue().catch(() => {});
+		});
+		await page.route(`**/series/${id}/edit/__data.json*`, async (r) => {
+			seen.edits++;
+			if (seen.on) await wait(1_500);
+			await r.continue().catch(() => {});
+			seen.delivered++;
+		});
+		return { seen, on: () => (seen.on = true) };
+	}
+	/** Presses REFRESH and waits for its answer only, not for the screen it reloads. */
+	async function refreshAnswered(page: Page) {
+		const answered = page.waitForResponse((r) => r.url().includes('?/refresh'));
+		await page
+			.getByRole('button', { name: /REFRESH/ })
+			.first()
+			.click();
+		await answered;
+	}
+	/**
+	 * The edit page's one load answered and left behind, and no second asked
+	 * over a window longer than a retry's own slowed load would take to begin.
+	 */
+	async function notAgain(page: Page, seen: { edits: number; delivered: number }, url: RegExp) {
+		await expect.poll(() => seen.delivered).toBe(1);
+		await page.waitForTimeout(2_000);
+		expect(seen.edits).toBe(1);
+		await expect(page).toHaveURL(url);
+	}
+
+	test('EDIT pressed at REFRESH’s answer opens the edit page', async ({ page }) => {
+		const id = series('Pressed At Once');
+		await page.goto(`${BASE}/series/${id}`);
+		const { on } = await slowed(page, id);
+		on();
+		await refreshAnswered(page);
+		await way(page).click();
+		await onEdit(page, id);
+		await expect(titleField(page)).toHaveValue('Pressed At Once');
+	});
+
+	test('a second link pressed after it wins, and the first does not come back', async ({
+		page
+	}) => {
+		const id = series('Pressed Twice');
+		await page.goto(`${BASE}/series/${id}`);
+		const { seen, on } = await slowed(page, id);
+		on();
+		await refreshAnswered(page);
+		await way(page).click();
+		await expect.poll(() => seen.edits).toBe(1);
+		await page.locator('a.lc', { hasText: 'MOVE →' }).first().click();
+		await notAgain(page, seen, new RegExp(`/series/${id}/move(\\?.*)?$`));
+	});
+
+	test('back pressed after it goes back, and the link does not come back', async ({ page }) => {
+		const id = series('Pressed Then Back');
+		await page.goto(`${BASE}/`);
+		// In by the app's router, so back is a popstate and not a whole load.
+		await page.evaluate((href) => {
+			const a = document.createElement('a');
+			a.href = href;
+			document.body.append(a);
+			a.click();
+			a.remove();
+		}, `/series/${id}`);
+		await expect(heading(page)).toHaveText('Pressed Then Back');
+		const { seen, on } = await slowed(page, id);
+		on();
+		await refreshAnswered(page);
+		await way(page).click();
+		await expect.poll(() => seen.edits).toBe(1);
+		await page.goBack();
+		await notAgain(page, seen, new RegExp(`^${BASE}/(\\?.*)?$`));
+	});
+});
+
 test('the other names: removed, refocused, and off the search', async ({ page }) => {
 	const id = series('Many Names', {
 		alt_titles: JSON.stringify(['Zephyrine One', 'Zephyrine Two'])

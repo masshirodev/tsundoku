@@ -49,8 +49,11 @@ const SCRIPT = /<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi;
 const LINK = /<link\b[^>]*>/gi;
 const HREF = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
 // The quote must open the argument: a string in the page's data that says
-// `import("…")` is written `import(\"…\")` inside the script.
-const IMPORT = /\bimport\(\s*(?:"([^"\\]+)"|'([^'\\]+)')\s*\)/g;
+// `import("…")` is written `import(\"…\")` inside the script. Only the double
+// quote SvelteKit writes (render.js, `import(${s(…)})` with JSON's quotes): the
+// data does not escape a single one, so a title saying `import('…')` would read
+// as a file the screen needs, and refuse it offline.
+const IMPORT = /\bimport\(\s*"([^"\\]+)"\s*\)/g;
 
 /** Whether a kept answer is a document, by its content type. */
 export const isDocument = (contentType: string | null) => /^text\/html\b/i.test(contentType ?? '');
@@ -77,7 +80,7 @@ export function namedChunks(html: string, url: string): string[] {
 		}
 	};
 	const outside = html.replace(SCRIPT, (_, body: string) => {
-		for (const m of body.matchAll(IMPORT)) add(m[1] ?? m[2]);
+		for (const m of body.matchAll(IMPORT)) add(m[1]);
 		return '';
 	});
 	for (const [tag] of outside.matchAll(LINK)) {

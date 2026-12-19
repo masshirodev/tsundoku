@@ -88,15 +88,32 @@ function within<T>(ms: number, work: Promise<T>, what: string): Promise<T> {
 export async function askServer(
 	s: Server,
 	href: string,
-	opts: { accept?: string; range?: [number, number]; timeoutMs?: number } = {}
+	opts: {
+		accept?: string;
+		range?: [number, number];
+		timeoutMs?: number;
+		/** A write to the server's own API (progress.ts): its method, a JSON body, and headers of its own. */
+		method?: 'GET' | 'POST' | 'PATCH';
+		json?: unknown;
+		headers?: Record<string, string>;
+	} = {}
 ): Promise<Response> {
 	const live = liveAddress(s, href);
 	if (!sameServer(s, live)) throw new NotThisServer(keptAddress(s, live));
-	const headers: Record<string, string> = { Accept: opts.accept ?? ACCEPT, ...headersFor(s) };
+	const headers: Record<string, string> = {
+		Accept: opts.accept ?? ACCEPT,
+		...headersFor(s),
+		...opts.headers
+	};
 	if (opts.range) headers.Range = `bytes=${opts.range[0]}-${opts.range[1]}`;
+	const init: RequestInit = { headers, method: opts.method ?? 'GET' };
+	if (opts.json !== undefined) {
+		headers['Content-Type'] = 'application/json';
+		init.body = JSON.stringify(opts.json);
+	}
 	let res: Response;
 	try {
-		res = await within(opts.timeoutMs ?? FEED_MS, fetch(live, { headers }), s.name);
+		res = await within(opts.timeoutMs ?? FEED_MS, fetch(live, init), s.name);
 	} catch (e) {
 		noteAnswer(s.id, false);
 		if (e instanceof ServerAway) throw e;

@@ -8,7 +8,21 @@
  * Shelf names are invented; nothing here is a real library.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import Database from 'better-sqlite3';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import sharp from 'sharp';
+import { zip } from '../../tests/helpers/zip-writer';
+import { highlightsArea } from '../../src/lib/server/data-dirs.ts';
+import { climb } from '../../src/lib/server/db.ts';
+import { sampleLibrary, T0 } from '../../src/lib/server/library-file/sample.ts';
+import { saveLibrary } from '../../src/lib/server/library-file/write.ts';
+
+// Each worker's own, made again for each case: a worker that ran one browser's
+// cases and cleaned up may be handed the other's.
+const scratch = join(process.cwd(), 'temp', `web-edition-e2e-${process.pid}`);
+test.beforeEach(() => void mkdirSync(scratch, { recursive: true }));
+test.afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 /**
  * Opens the app: web/boot.js has handed over to it, and it has hydrated
@@ -130,4 +144,113 @@ test('with no engine in the build, the tab says so and the library works without
 		return r.status;
 	});
 	expect(jar).toBe(404);
+});
+
+// ---- the edition's rules, where they are used ------------------------------
+
+/** A comic of two plain pages, copied in by OPEN FILES: the series screen it lands on. */
+async function aComic(page: Page): Promise<string> {
+	const pages = await Promise.all(
+		[1, 2].map((n) =>
+			sharp({
+				create: { width: 300, height: 450, channels: 3, background: { r: 60 * n, g: 90, b: 160 } }
+			})
+				.png()
+				.toBuffer()
+		)
+	);
+	const file = join(scratch, 'Kite Ledger Ch. 1.cbz');
+	writeFileSync(file, zip(pages.map((data, i) => ({ name: `00${i + 1}.png`, data }))));
+	await open(page);
+	await page.locator('[data-open-files]').setInputFiles(file);
+	await expect(page.getByText(/✓ 1 SERIES/)).toBeVisible({ timeout: 120_000 });
+	await open(page, '/?shelf=all');
+	await page.locator('.grid .tile:visible', { hasText: 'Kite Ledger' }).first().click();
+	await expect(page).toHaveURL(/\/series\/\d+/);
+	return new URL(page.url()).pathname;
+}
+
+test('nothing reads a page’s words in a tab: no OCR row, and ?/ocr is refused', async ({
+	page
+}) => {
+	test.setTimeout(240_000);
+	const series = await aComic(page);
+	// The series screen draws no OCR row where no edition but the self-hosted one runs it.
+	await expect(page.locator('.panel-col').getByText('Kite Ledger').first()).toBeVisible();
+	await expect(page.locator('.ocr-row')).toHaveCount(0);
+	const asked = await page.evaluate(
+		(at) =>
+			fetch(`${at}?/ocr`, {
+				method: 'POST',
+				headers: {
+					'content-type': 'application/x-www-form-urlencoded',
+					'x-sveltekit-action': 'true'
+				},
+				body: ''
+			}).then((r) => r.json()),
+		series
+	);
+	expect(asked).toMatchObject({ type: 'failure', status: 400 });
+	expect(JSON.stringify(asked)).toContain('nothing here reads pages');
+});
+
+test('the end page’s DELETE says nothing of files the tab never downloaded', async ({ page }) => {
+	test.setTimeout(240_000);
+	await aComic(page);
+	await page.locator('a[href^="/read/"]:visible').first().click();
+	await expect(page).toHaveURL(/\/read\/\d+/);
+	const end = page.locator('[data-end-page]');
+	await expect(async () => {
+		await page.keyboard.press('PageDown');
+		await expect(end).toBeVisible({ timeout: 1_000 });
+	}).toPass({ timeout: 60_000 });
+	await end.getByRole('button', { name: 'DELETE', exact: true }).click();
+	const sheet = page.locator('[data-end-sheet]').getByRole('dialog');
+	await expect(sheet).toContainText('DELETE KITE LEDGER?');
+	await expect(sheet).toContainText('ITS READING HISTORY GOES WITH IT.');
+	// The copied-in CBZ is not one this edition downloaded (`erases` is false), so
+	// no line of files: neither the workstation's trash nor this device's erasing.
+	await expect(sheet).not.toContainText('FILES');
+});
+
+test('SAVE CLIP is a plain link to the clip as kept: no MP4 is made in a tab', async ({ page }) => {
+	test.setTimeout(240_000);
+	// A library a computer saved, its clip with it (the sample's clip, a made-up MKV).
+	const area = join(scratch, `area-${test.info().project.name}`);
+	mkdirSync(area, { recursive: true });
+	const db = new Database(':memory:');
+	db.pragma('foreign_keys = ON');
+	climb(db);
+	sampleLibrary(db, { hidden: false, area });
+	const bytes = Buffer.from(
+		await new Response(
+			saveLibrary(db, {
+				mode: 'all',
+				pictures: true,
+				area: highlightsArea({ HIGHLIGHTS_DIR: area }),
+				by: { app: '2.1', install: 'made-up', edition: 'self', savedAt: T0 }
+			})
+		).arrayBuffer()
+	);
+	await open(page, '/import');
+	await page.getByLabel('The backup file').setInputFiles({
+		name: 'tsundoku-made-up-2026-03-03.tsundoku',
+		mimeType: 'application/octet-stream',
+		buffer: bytes
+	});
+	await page.getByRole('button', { name: /^OPEN [\d,]+ SERIES →$/ }).click({ timeout: 60_000 });
+	await expect(page.getByText(/series opened into this library\.$/)).toBeVisible({
+		timeout: 120_000
+	});
+
+	await open(page, '/highlights');
+	await page.locator('a[href*="open="]', { hasText: 'Lamps Over Water' }).first().click();
+	await expect(page).toHaveURL(/[?&]open=\d+/);
+	const save = page.getByRole('link', { name: 'SAVE CLIP' });
+	await expect(save).toHaveAttribute('download', '');
+	await expect(page.getByRole('button', { name: 'SAVE CLIP' })).toHaveCount(0);
+	const saved = page.waitForEvent('download');
+	await save.click();
+	const download = await saved;
+	expect(readFileSync((await download.path())!)).toEqual(readFileSync(join(area, 'clips/3.mkv')));
 });

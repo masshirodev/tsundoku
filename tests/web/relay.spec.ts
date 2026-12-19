@@ -281,6 +281,56 @@ describe('a streamed answer', () => {
 		await expect(reader.read()).rejects.toThrow('the source went away');
 	});
 
+	it('is open from the call until its body is passed on whole, so the worker is held for it', async () => {
+		const settled = vi.fn();
+		const a = windowClient('a');
+		const w = world(a);
+		w.leads(a);
+		const answer = w.r.send(new Request('https://t.test/source/__data.json'));
+		// Counted before the first await: the fetch event can still be held for it.
+		expect(w.r.busy()).toBe(true);
+		void w.r.quiet().then(settled);
+		await tick();
+		const port = requests(a)[0].port!;
+		port.postMessage({ status: 200, statusText: 'OK', headers: [], body: null, stream: true });
+		const reader = (await answer).body!.getReader();
+		port.postMessage({ type: RELAY_CHUNK, chunk: enc('head') });
+		expect(await read(reader)).toBe('head');
+		// The head has come and the page reads: still open.
+		await tick();
+		expect(settled).not.toHaveBeenCalled();
+		expect(w.r.busy()).toBe(true);
+		port.postMessage({ type: RELAY_END });
+		expect(await read(reader)).toBeNull();
+		await vi.waitFor(() => expect(settled).toHaveBeenCalledTimes(1));
+		expect(w.r.busy()).toBe(false);
+		await expect(w.r.quiet()).resolves.toBeUndefined();
+	});
+
+	it('is let go when it ends in an error, when its tab is lost, when the page stops reading, and with no leader', async () => {
+		const failed = await streaming();
+		failed.post({ type: RELAY_END, error: 'the source went away' });
+		await expect(failed.reader.read()).rejects.toThrow();
+		expect(failed.r.busy()).toBe(false);
+
+		const lost = await streaming();
+		lost.close(lost.a);
+		lost.leads(lost.b);
+		await expect(lost.reader.read()).rejects.toThrow(LOST_STREAM);
+		expect(lost.r.busy()).toBe(false);
+
+		const left = await streaming();
+		await left.reader.cancel();
+		expect(left.r.busy()).toBe(false);
+
+		const nobody = world();
+		await expect(nobody.r.send(new Request('https://t.test/api/x'))).resolves.toHaveProperty(
+			'status',
+			503
+		);
+		expect(nobody.r.busy()).toBe(false);
+	});
+
 	it('ends in an error, never hangs, when its tab is lost part-way', async () => {
 		const { post, reader, close, a, leads, b } = await streaming();
 		post({ type: RELAY_CHUNK, chunk: enc('half') });

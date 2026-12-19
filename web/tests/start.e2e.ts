@@ -568,6 +568,48 @@ test.describe('could not start', () => {
 		await expect(she(page)).toHaveText('No storage, no shelves. Take it up with your browser.');
 	});
 
+	/**
+	 * The shell's guard (src/app.html): a page whose own module fails to load
+	 * reloads once, but the web edition's shell starts itself and shows this
+	 * screen instead, so the guard stays out of its way while the boot's
+	 * script is on the page.
+	 */
+	test('the client’s start missing before the hand-over: could not start, and no reload', async ({
+		context,
+		page
+	}) => {
+		await context.addInitScript(() => {
+			const loads = Number(sessionStorage.getItem('test.documents') ?? '0') + 1;
+			sessionStorage.setItem('test.documents', String(loads));
+		});
+		// The shell names a start file the server does not have, as one kept
+		// from an older build would. Not by routing: in Firefox the service
+		// worker answers the page out of the route's sight. The boot calls it
+		// at the hand-over, on the controlled page after the first visit's
+		// own reload.
+		await context.addInitScript(() => {
+			let start: (() => unknown) | undefined;
+			Object.defineProperty(window, '__tsundokuStart', {
+				configurable: true,
+				get: () => start,
+				set: () => {
+					start = () =>
+						import(/* @vite-ignore */ `${location.origin}/_app/immutable/entry/start.gone.js`);
+				}
+			});
+		});
+		await page.goto('/', { waitUntil: 'commit' });
+		await expect(page.locator('#web-start .ws-label')).toContainText('COULD NOT START', {
+			timeout: 30_000
+		});
+		await expect(page.locator('html')).toHaveAttribute('data-web-boot', 'failed');
+		// A reload begun by the guard would have loaded a document by now.
+		await page.waitForTimeout(2_000);
+		await expect(page.locator('#web-start .ws-label')).toContainText('COULD NOT START');
+		// The boot's own reload, and nothing after it.
+		expect(await page.evaluate(() => sessionStorage.getItem('test.documents'))).toBe('2');
+	});
+
 	test('anything else shows what it said, selectable and copied whole', async ({
 		context,
 		page,

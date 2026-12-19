@@ -38,7 +38,10 @@ export const LIMITS = {
 	waiting: 256,
 	/** The longest message a worker may send. */
 	text: 48 * 1024 * 1024,
-	/** How many messages that answer nothing a worker may send before it is ended. */
+	/**
+	 * How many messages that answer nothing a worker may send before it is
+	 * ended, requests refused past `waiting` among them.
+	 */
 	strays: 100
 };
 
@@ -264,7 +267,12 @@ export function pluginHost({ open, runtime, read, fetch, local = false, limits =
 			return m.loaded ? live.loaded.resolve(true) : live.loaded.reject(new Error(said(m.error)));
 		if (Number.isSafeInteger(m?.fetch) && m.fetch > live.seen) {
 			live.seen = m.fetch;
-			return asks(live, m);
+			// A request past the waiting line is refused, and counts as a stray:
+			// otherwise a plugin that asks in a loop holds the worker's thread
+			// until its call's own limit, and every other plugin's answers wait.
+			if (!asks(live, m) && ++live.strays > max.strays)
+				end(p, 'The plugin asked for more than it may');
+			return;
 		}
 		const call = live.call;
 		if (call && m?.id === call.id) {
@@ -282,12 +290,19 @@ export function pluginHost({ open, runtime, read, fetch, local = false, limits =
 
 	// ---- its requests -----------------------------------------------------------
 
-	/** A request a worker asks for, in its turn. @param {Live} live @param {any} m */
+	/**
+	 * A request a worker asks for, in its turn. The plugin's own fetch is
+	 * answered either way, refused or not, so it always settles.
+	 * @param {Live} live @param {any} m @returns {boolean} whether it was taken
+	 */
 	function asks(live, m) {
-		if (live.waiting.length >= max.waiting)
-			return tell(live, { n: m.fetch, error: 'refused: too many requests at once' });
+		if (live.waiting.length >= max.waiting) {
+			tell(live, { n: m.fetch, error: 'refused: too many requests at once' });
+			return false;
+		}
 		live.waiting.push({ m, call: live.call });
 		sendNext(live);
+		return true;
 	}
 
 	/** @param {Live} live */

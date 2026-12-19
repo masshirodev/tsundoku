@@ -3,6 +3,7 @@ import type { RequestHandler } from './$types';
 import { isIncognito, isRevealed } from '$lib/server/prefs';
 import { readableEntry, recordReading } from '$lib/server/series';
 import { afterReading } from '$lib/server/tracking';
+import { sendProgress } from '$lib/server/opds/progress';
 
 const KINDS = new Set(['open', 'page', 'finish', 'close']);
 
@@ -67,5 +68,8 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	// A chapter finished moves the catalogues forward (doc/TRACKING.md). Incognito
 	// never gets here: nothing recorded, nothing sent.
 	if (kind === 'finish') afterReading(seriesId);
+	// A server's book tells that server where the reader is (doc/OPDS.md,
+	// "Progress sent back"), on its own time: the answer never waits for it.
+	sendProgress({ entryId, kind: kind as 'open' | 'page' | 'finish' | 'close', page, at });
 	return json({ saved: true });
 };

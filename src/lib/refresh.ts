@@ -1,4 +1,4 @@
-import { invalidate, invalidateAll } from '$app/navigation';
+import { afterNavigate, beforeNavigate, goto, invalidate, invalidateAll } from '$app/navigation';
 import { navigating, page } from '$app/state';
 
 /**
@@ -38,4 +38,67 @@ export function refreshUnlessLeaving(): Promise<void> {
 export function refreshInBackground(key?: string): Promise<void> {
 	if (navigating.to) return Promise.resolve();
 	return key ? invalidate(key) : invalidateAll();
+}
+
+/** A link's own router option, read as SvelteKit reads it: the closest element that names it. */
+function linkOption(a: Element, name: string): boolean | undefined {
+	const value = a.closest(`[data-sveltekit-${name}]`)?.getAttribute(`data-sveltekit-${name}`);
+	if (value === '' || value === 'true') return true;
+	if (value === 'off' || value === 'false') return false;
+	return undefined;
+}
+
+/**
+ * Presses a link again when a refresh dropped it (doc/NAVIGATION.md, beside
+ * `refreshUnlessLeaving`). Called once, as the root layout starts, so it
+ * covers every screen.
+ *
+ * A form's `use:enhance` calls `invalidateAll` once its answer arrives, and
+ * SvelteKit's `invalidateAll`, like `invalidate`, takes over a navigation in
+ * flight: the navigation's `complete` rejects with "navigation aborted" and
+ * the old screen is drawn again, so a link pressed just after SAVE or REFRESH
+ * did nothing. The forms are in every route, so the retry is here, once,
+ * and only when nothing else explains the end:
+ *
+ * - a cancel on purpose (the deploy guard's `nav.cancel()`, which loads the
+ *   page whole) rejects with "navigation cancelled" instead, and is left be;
+ * - a newer navigation (a second tap, back or forward, a `goto`) aborts it
+ *   the same way. SvelteKit runs no `beforeNavigate` for a navigation that
+ *   starts while another is on its way, so a newer one is told by
+ *   `navigating` naming another destination (still on its way), by an
+ *   arrival since the press (`afterNavigate`), or by the address having moved
+ *   (back and forward move it first);
+ * - only a link: back and forward move the address before the screen loads,
+ *   and a `goto` here would push a history entry, while a `goto`'s own
+ *   options (`replaceState`, `state`) are not on the navigation to copy;
+ * - the address is still where the link was pressed, not where it pointed.
+ *
+ * The retry is a `goto`, never retried in turn.
+ */
+export function retryDroppedLinks(): void {
+	let arrivals = 0;
+	afterNavigate(() => void arrivals++);
+	beforeNavigate((nav) => {
+		if (nav.type !== 'link' || nav.willUnload || !nav.to) return;
+		const to = nav.to;
+		const from = location.href;
+		const seen = arrivals;
+		// The click's own link, for the options SvelteKit took from it.
+		const target = (nav as { event?: Event }).event?.target;
+		const a = target instanceof Element ? target.closest('a') : null;
+		const opts = a
+			? {
+					replaceState: linkOption(a, 'replacestate') ?? to.url.href === from,
+					noScroll: linkOption(a, 'noscroll'),
+					keepFocus: linkOption(a, 'keepfocus')
+				}
+			: {};
+		nav.complete.catch((e: unknown) => {
+			if (!(e instanceof Error) || e.message !== 'navigation aborted') return;
+			if ((navigating.to && navigating.to !== to) || arrivals !== seen) return;
+			if (location.href !== from || location.href === to.url.href) return;
+			// eslint-disable-next-line svelte/no-navigation-without-resolve -- the link's own resolved address
+			void goto(to.url, opts);
+		});
+	});
 }

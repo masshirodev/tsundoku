@@ -1,5 +1,6 @@
 import type { ReadStream } from 'node:fs';
 import { getDb } from '../db.ts';
+import { edition } from '../edition.ts';
 import { manifest, readPage } from './index.ts';
 import { insetOf, NO_INSET, type Inset } from '../../reader/crop.ts';
 
@@ -23,16 +24,30 @@ async function bytesOf(body: Buffer | ReadStream): Promise<Buffer> {
 	return Buffer.concat(chunks);
 }
 
-async function measure(image: Buffer): Promise<Inset> {
+/**
+ * The page's inset, or null when it could not be measured: sharp refusing the
+ * chain (an edition whose sharp lacked `png` or `trim` did) or a picture it
+ * cannot read. A measure that ran is kept, "nothing to trim" included; one
+ * that could not run answers no border for now and keeps nothing, so the next
+ * ask measures again.
+ */
+/** sharp, asked for once: the four measures at once share the one import. */
+const loadSharp = () => import('sharp');
+let sharpLoaded: ReturnType<typeof loadSharp> | undefined;
+const sharpOf = async () => (await (sharpLoaded ??= loadSharp())).default;
+
+async function measure(image: Buffer): Promise<Inset | null> {
 	process.env.VIPS_WARNING ??= '0';
-	const sharp = (await import('sharp')).default;
-	const small = await sharp(image, { failOn: 'none', animated: false })
-		.rotate()
-		.resize({ width: SAMPLE_WIDTH, withoutEnlargement: true })
-		.png()
-		.toBuffer({ resolveWithObject: true });
-	const { width, height } = small.info;
+	const sharp = await sharpOf();
 	try {
+		const small = await sharp(image, { failOn: 'none', animated: false })
+			.rotate()
+			.resize({ width: SAMPLE_WIDTH, withoutEnlargement: true })
+			.png()
+			.toBuffer({ resolveWithObject: true });
+		const { width, height } = small.info;
+		// sharp 0.34 keeps a picture of one colour whole, so it is measured as
+		// having no border rather than throwing.
 		const t = await sharp(small.data)
 			.trim({ threshold: THRESHOLD })
 			.toBuffer({ resolveWithObject: true });
@@ -45,9 +60,37 @@ async function measure(image: Buffer): Promise<Inset> {
 			h: t.info.height
 		});
 	} catch {
-		// One colour all over: nothing to crop.
-		return NO_INSET;
+		return null;
 	}
+}
+
+/**
+ * Where the server is in a tab or on THIS PHONE, every border measured before
+ * their sharp could measure one was kept as none. Those are forgotten once,
+ * remembered under a key of this file's own: the settings table is key and
+ * value, a key outside `DEFAULTS` travels in no library file
+ * (library-file/settings.ts, `settingFits`), and neither does `page_crops`.
+ * A computer's server always could measure, so it keeps its rows.
+ */
+export const CROPS_CLEARED_KEY = 'page_crops_cleared';
+let clearedHere = false;
+function forgetUnmeasured(db: ReturnType<typeof getDb>) {
+	if (clearedHere || edition() === 'self') return;
+	db.transaction(() => {
+		const done = db.prepare(`SELECT 1 FROM settings WHERE key = ?`).get(CROPS_CLEARED_KEY);
+		if (done) return;
+		db.prepare(`DELETE FROM page_crops`).run();
+		db.prepare(`INSERT INTO settings (key, value) VALUES (?, ?)`).run(
+			CROPS_CLEARED_KEY,
+			String(Date.now())
+		);
+	})();
+	clearedHere = true;
+}
+
+/** Tests only: the next `cropsFor` reads the key again, as a new server would. */
+export function forgetClearedHere() {
+	clearedHere = false;
 }
 
 /** Every page's inset, measuring those not measured yet. Null: no such (visible) chapter. */
@@ -55,6 +98,7 @@ export async function cropsFor(entryId: number, reveal: boolean): Promise<Inset[
 	const m = await manifest(entryId, reveal);
 	if (!m) return null;
 	const db = getDb();
+	forgetUnmeasured(db);
 	const known = new Map(
 		(
 			db
@@ -77,7 +121,8 @@ export async function cropsFor(entryId: number, reveal: boolean): Promise<Inset[
 		while (next < missing.length) {
 			const i = missing[next++];
 			const page = await readPage(entryId, i, reveal).catch(() => null);
-			const inset = page ? await measure(await bytesOf(page.body)).catch(() => NO_INSET) : NO_INSET;
+			const inset = page ? await measure(await bytesOf(page.body)).catch(() => null) : null;
+			if (!inset) continue;
 			save.run(entryId, i, ...inset);
 			known.set(i, inset);
 		}

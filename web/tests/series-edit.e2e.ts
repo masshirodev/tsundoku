@@ -1,8 +1,8 @@
 /**
  * The edit page where the server is in the tab (doc/SERIES.md, "The edit page"):
  * a library imported from a backup, one series edited, saved, undone and left, in
- * Chromium and Firefox; with the network off (Chromium), which stops nothing, since
- * no other machine is asked; a change made in another tab; and the same on THIS PHONE.
+ * Chromium and Firefox; with the network off, which stops nothing, since no other
+ * machine is asked; a change made in another tab; and the same on THIS PHONE.
  *
  * The app is stood in for in the page, as web/app-bridge.js sees it, and answers
  * nothing: the edit page asks nothing of it. No phone has drawn this.
@@ -26,12 +26,31 @@ async function open(page: Page, path: string) {
 	await expect(page.locator('#svelte-announcer')).toBeAttached(SOON);
 }
 
-async function library(context: BrowserContext, page: Page, baseURL: string) {
-	const { origin } = new URL(baseURL);
-	await context.route(
+/** Nothing is asked of another site. */
+const othersRefused = (context: BrowserContext, origin: string) =>
+	context.route(
 		(url) => /^https?:/.test(url.href) && url.origin !== origin,
 		(route) => route.abort()
 	);
+
+/**
+ * The network off. The route goes first: while a context routes, Firefox
+ * sends the page's own requests past the service worker, to a network that is
+ * off, so nothing would reach the server in the tab whatever the app did
+ * (measured: a plain GET of the page's own data refused). Offline, no other
+ * site is reached anyway.
+ */
+async function networkOff(page: Page) {
+	await page.context().unrouteAll();
+	await page.context().setOffline(true);
+}
+async function networkOn(page: Page) {
+	await page.context().setOffline(false);
+	await othersRefused(page.context(), new URL(page.url()).origin);
+}
+
+async function library(context: BrowserContext, page: Page, baseURL: string) {
+	await othersRefused(context, new URL(baseURL).origin);
 	const lantern = [
 		[1, 2131019126180322627n],
 		[2, '/series/lantern'],
@@ -96,9 +115,11 @@ async function toSeries(page: Page, title = TITLE) {
 }
 
 /**
- * `offline`: Chromium's. SvelteKit posts every form with `cache: 'no-store'`, and
- * Firefox refuses such a request while it is offline before the service worker, so
- * before the server in this tab, is asked: no form of the app's saves there then.
+ * With the network off, in both browsers. SvelteKit posts every form with
+ * `cache: 'no-store'`, and Firefox refuses such a request while it is offline
+ * before the service worker, so before the server in this tab, is asked: the
+ * page's fetch sends the tab's own with the default mode (web/keepalive.js), or no form
+ * of the app's would save there then.
  */
 async function editsAndUndoes(page: Page, offline: boolean) {
 	await toSeries(page);
@@ -113,13 +134,13 @@ async function editsAndUndoes(page: Page, offline: boolean) {
 	// The network is none of this server's: nothing here waits for it.
 	if (offline) {
 		await keptForOffline(page);
-		await page.context().setOffline(true);
+		await networkOff(page);
 	}
 	await expect(page.getByText(/OFFLINE · CHANGES/)).toHaveCount(0);
 	await expect(save(page)).toBeEnabled();
 	await save(page).click();
 	await expect(heading(page)).toHaveText('Paper Lantern, Mine', SOON);
-	await page.context().setOffline(false);
+	if (offline) await networkOn(page);
 	const band = page.locator('.band', {
 		hasText: 'EDITED · TITLE, OTHER NAMES, MANGA → MANHWA, SYNOPSIS, STATUS'
 	});
@@ -132,11 +153,14 @@ async function editsAndUndoes(page: Page, offline: boolean) {
 	await expect(heading(page)).toHaveText(TITLE);
 	await expect(page.locator('.band', { hasText: 'PUT BACK · ' })).toContainText(', MANGA,');
 
-	// Kept for good when it isn't undone, through a reload that starts the server again.
+	// Kept for good when it isn't undone, saved offline too, through a reload with
+	// the network back that starts the server again.
 	await way(page).click();
 	await titleField(page).fill('Paper Lantern, Kept');
+	if (offline) await networkOff(page);
 	await save(page).click();
 	await expect(heading(page)).toHaveText('Paper Lantern, Kept', SOON);
+	if (offline) await networkOn(page);
 	await page.reload();
 	await expect(heading(page)).toHaveText('Paper Lantern, Kept', SOON);
 	await expect(page.locator('.band', { hasText: 'EDITED · ' })).toHaveCount(0);
@@ -159,11 +183,10 @@ async function leavesAsking(page: Page, title: string) {
 test('in a tab: edits, saves with no network, undoes and leaves', async ({
 	context,
 	page,
-	baseURL,
-	browserName
+	baseURL
 }) => {
 	await library(context, page, baseURL!);
-	await editsAndUndoes(page, browserName === 'chromium');
+	await editsAndUndoes(page, true);
 	await leavesAsking(page, 'Paper Lantern, Kept');
 });
 

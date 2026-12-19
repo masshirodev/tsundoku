@@ -1,7 +1,7 @@
 // sharp, the native image library, for the web edition's server worker
 // (doc/WEB-EDITION.md, "The stand-ins"). A tab cannot load native code, but a
 // worker has createImageBitmap and OffscreenCanvas, which do what tsundoku
-// asks of sharp here. Four chains:
+// asks of sharp here. These chains:
 //
 //   sharp(input, opts).rotate().resize({...}).webp({ quality }).toBuffer()
 //     a browse cover, a page thumbnail, an episode still, an icon
@@ -12,10 +12,18 @@
 //     the grey pixels a page's hash is made of (src/lib/server/dupes.ts)
 //   sharp(input).stats()
 //     each channel's mean and deviation (src/lib/server/anime/pictures.ts)
+//   sharp(input).rotate().png().toBuffer({ resolveWithObject: true }), and
+//   sharp({ create }).composite([{ input, left, top }]).png().toBuffer(), and
+//   .resize({ width, height, fit: 'inside' }).webp({ quality }) after either
+//     a page's copy, one page or a spread (src/lib/server/highlights/pages.ts)
+//   sharp(input).trim({ threshold }).toBuffer({ resolveWithObject: true })
+//     a page's plain border (src/lib/server/pages/crops.ts), by `trimBox`
 //
-// Every other call (trim, composite, files) says it is not in the
-// web edition yet. The settings sharp takes while modules load (cache,
-// concurrency) are accepted and ignored.
+// `resolveWithObject` answers `{ data, info }` with the size drawn and the
+// format the browser really encoded (a canvas hands back PNG for a WebP past
+// 16383 px), and a trim's offsets with sharp's signs. Every other call (jpeg,
+// files) says it is not in the web edition yet. The settings sharp takes
+// while modules load (cache, concurrency) are accepted and ignored.
 //
 // The browser draws a thumbnail, whose exact pixels nobody compares. It does
 // not shrink the grey pixels: browsers smooth a page drawn at 9 x 8 each in
@@ -64,6 +72,16 @@ export function plan(w0, h0, r, box) {
 	if (!r || (!r.width && !r.height)) return { ...whole, dw: w0, dh: h0 };
 	if (r.width && r.height) {
 		if (r.fit === 'fill') return { ...whole, dw: r.width, dh: r.height };
+		if (r.fit === 'inside') {
+			// The whole picture, as large as fits the box, its aspect kept.
+			const k = Math.min(r.width / w0, r.height / h0);
+			if (r.withoutEnlargement && k >= 1) return { ...whole, dw: w0, dh: h0 };
+			return {
+				...whole,
+				dw: Math.max(1, Math.round(w0 * k)),
+				dh: Math.max(1, Math.round(h0 * k))
+			};
+		}
 		if (r.fit && r.fit !== 'cover')
 			throw new Error(`sharp resize fit "${r.fit}" is not in the web edition yet`);
 		let dw = r.width;
@@ -230,6 +248,50 @@ export function pixelStats(px) {
 	return { channels: mean === 255 && stdev === 0 ? channels.slice(0, 3) : channels };
 }
 
+// ---- a plain border, as sharp finds it --------------------------------------
+
+/**
+ * The box `trim` keeps of a picture, as sharp 0.34 (libvips' find_trim)
+ * finds it: the background is the top-left pixel; each channel is first
+ * smoothed by a 3 x 3 median, the edges copied outward, so a speck or a line
+ * one pixel thin is not content; a pixel is content where any channel differs
+ * from the background by more than `threshold`. A picture that is all
+ * background is kept whole, as sharp keeps it. Transparency is not weighed.
+ * @param {Uint8ClampedArray | Uint8Array} data RGBA
+ * @param {number} width @param {number} height @param {number} threshold
+ * @returns {Box}
+ */
+export function trimBox(data, width, height, threshold) {
+	const bg = [data[0], data[1], data[2]];
+	let left = width;
+	let top = height;
+	let right = -1;
+	let bottom = -1;
+	const at = (/** @type {number} */ x, /** @type {number} */ y, /** @type {number} */ c) =>
+		data[
+			(Math.min(height - 1, Math.max(0, y)) * width + Math.min(width - 1, Math.max(0, x))) * 4 + c
+		];
+	const window = new Array(9);
+	for (let y = 0; y < height; y++)
+		for (let x = 0; x < width; x++) {
+			let content = false;
+			for (let c = 0; c < 3 && !content; c++) {
+				let n = 0;
+				for (let dy = -1; dy <= 1; dy++)
+					for (let dx = -1; dx <= 1; dx++) window[n++] = at(x + dx, y + dy, c);
+				window.sort((a, b) => a - b);
+				content = Math.abs(window[4] - bg[c]) > threshold;
+			}
+			if (!content) continue;
+			if (x < left) left = x;
+			if (x > right) right = x;
+			if (y < top) top = y;
+			if (y > bottom) bottom = y;
+		}
+	if (right < 0) return { left: 0, top: 0, width, height };
+	return { left, top, width: right - left + 1, height: bottom - top + 1 };
+}
+
 // ---- the chains -------------------------------------------------------------
 
 /**
@@ -313,8 +375,23 @@ async function pixels(input, upright) {
 	}
 }
 
-/** @param {Input} input */
-function pipeline(input) {
+/**
+ * A picture made, not read: sharp's `{ create }` input, one colour all over.
+ * @typedef {{ create: { width: number, height: number, channels?: number,
+ *   background: { r: number, g: number, b: number, alpha?: number } } }} Created
+ * @typedef {{ input: Input, left?: number, top?: number }} Layer
+ * @typedef {{ format: string, width: number, height: number, channels: number,
+ *   size: number, trimOffsetLeft?: number, trimOffsetTop?: number }} Info
+ */
+
+/** @param {Input | Created} input */
+const isCreated = (input) =>
+	!(input instanceof Uint8Array) && !(input instanceof ArrayBuffer) && 'create' in input;
+
+/** @param {Input | Created} source */
+function pipeline(source) {
+	const made = isCreated(source) ? /** @type {Created} */ (source).create : null;
+	const input = /** @type {Input} */ (made ? new Uint8Array() : source);
 	/** @type {Resize | undefined} */
 	let size;
 	/** @type {Box | undefined} */
@@ -330,6 +407,108 @@ function pipeline(input) {
 	let upright = false;
 	let grey = false;
 	let raw = false;
+	/** What the browser is asked to encode. */
+	let format = 'webp';
+	/** @type {Layer[]} */
+	let layers = [];
+	/** @type {number | null} */
+	let trimAt = null;
+	/** The picture to start from, as a canvas: made, or read. */
+	const start = async () => {
+		if (made) {
+			const canvas = new OffscreenCanvas(made.width, made.height);
+			const ctx = /** @type {OffscreenCanvasRenderingContext2D} */ (canvas.getContext('2d'));
+			const { r, g, b, alpha = 1 } = made.background;
+			ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${alpha})`;
+			ctx.fillRect(0, 0, made.width, made.height);
+			return canvas;
+		}
+		return null;
+	};
+	/**
+	 * What the chain made: its bytes, or with `resolveWithObject` its bytes
+	 * and `info`, as sharp answers.
+	 * @overload
+	 * @param {{ resolveWithObject: true }} o
+	 * @returns {Promise<{ data: Buffer, info: Info }>}
+	 */
+	/**
+	 * @overload
+	 * @param {{ resolveWithObject?: false }} [o]
+	 * @returns {Promise<Buffer>}
+	 */
+	/**
+	 * @param {{ resolveWithObject?: boolean }} [o]
+	 * @returns {Promise<Buffer | { data: Buffer, info: Info }>}
+	 */
+	async function toBuffer(o) {
+		if (grey || raw) {
+			// The one chain of either: both, stretched to a size.
+			if (!grey || !raw || !size?.width || !size.height || size.fit !== 'fill')
+				return notYet('grayscale and raw, but for a filled size,')();
+			const { width, height, data } = await pixels(input, upright);
+			return Buffer.from(greyPixels(data, width, height, size.width, size.height));
+		}
+		const from = (await start()) ?? (await bitmapOf());
+		/** @type {OffscreenCanvas} */
+		let canvas;
+		try {
+			const p = plan(from.width, from.height, size, box);
+			canvas = new OffscreenCanvas(p.dw, p.dh);
+			const ctx = /** @type {OffscreenCanvasRenderingContext2D} */ (canvas.getContext('2d'));
+			ctx.imageSmoothingQuality = 'high';
+			ctx.drawImage(from, p.sx, p.sy, p.sw, p.sh, 0, 0, p.dw, p.dh);
+			for (const layer of layers) {
+				const bitmap = await decode(layer.input, false);
+				try {
+					ctx.drawImage(bitmap, layer.left ?? 0, layer.top ?? 0);
+				} finally {
+					bitmap.close();
+				}
+			}
+		} finally {
+			if ('close' in from) from.close();
+		}
+		/** @type {Box | null} */
+		let cut = null;
+		if (trimAt !== null) {
+			const ctx = /** @type {OffscreenCanvasRenderingContext2D} */ (
+				canvas.getContext('2d', { willReadFrequently: true })
+			);
+			const { width, height } = canvas;
+			cut = trimBox(ctx.getImageData(0, 0, width, height).data, width, height, trimAt);
+			const kept = new OffscreenCanvas(cut.width, cut.height);
+			/** @type {OffscreenCanvasRenderingContext2D} */ (kept.getContext('2d')).drawImage(
+				canvas,
+				cut.left,
+				cut.top,
+				cut.width,
+				cut.height,
+				0,
+				0,
+				cut.width,
+				cut.height
+			);
+			canvas = kept;
+		}
+		const blob = await canvas.convertToBlob(
+			format === 'png' ? { type: 'image/png' } : { type: 'image/webp', quality }
+		);
+		const data = Buffer.from(await blob.arrayBuffer());
+		if (!o?.resolveWithObject) return data;
+		return {
+			data,
+			info: {
+				// What was really encoded, not what was asked.
+				format: blob.type.replace(/^image\//, ''),
+				width: canvas.width,
+				height: canvas.height,
+				channels: 4,
+				size: data.length,
+				...(cut && { trimOffsetLeft: -cut.left, trimOffsetTop: -cut.top })
+			}
+		};
+	}
 	const self = {
 		rotate: () => {
 			upright = true;
@@ -366,35 +545,27 @@ function pipeline(input) {
 		/** @param {{ quality?: number }} [o] */
 		webp: (o) => {
 			quality = (o?.quality ?? 80) / 100;
+			format = 'webp';
+			return self;
+		},
+		png: () => {
+			format = 'png';
+			return self;
+		},
+		/** Pictures drawn over this one, after its resize, as sharp does. @param {Layer[]} list */
+		composite: (list) => {
+			layers = list;
+			return self;
+		},
+		/** Its plain border cut away (`trimBox`). @param {{ threshold?: number }} [o] */
+		trim: (o) => {
+			trimAt = o?.threshold ?? 10;
 			return self;
 		},
 		async stats() {
 			return pixelStats((await pixels(input, upright)).data);
 		},
-		async toBuffer() {
-			if (grey || raw) {
-				// The one chain of either: both, stretched to a size.
-				if (!grey || !raw || !size?.width || !size.height || size.fit !== 'fill')
-					return notYet('grayscale and raw, but for a filled size,')();
-				const { width, height, data } = await pixels(input, upright);
-				return Buffer.from(greyPixels(data, width, height, size.width, size.height));
-			}
-			const bitmap = await bitmapOf();
-			try {
-				const p = plan(bitmap.width, bitmap.height, size, box);
-				const canvas = new OffscreenCanvas(p.dw, p.dh);
-				const ctx = /** @type {OffscreenCanvasRenderingContext2D} */ (canvas.getContext('2d'));
-				ctx.imageSmoothingQuality = 'high';
-				ctx.drawImage(bitmap, p.sx, p.sy, p.sw, p.sh, 0, 0, p.dw, p.dh);
-				const blob = await canvas.convertToBlob({ type: 'image/webp', quality });
-				return Buffer.from(await blob.arrayBuffer());
-			} finally {
-				bitmap.close();
-			}
-		},
-		trim: notYet('trim'),
-		composite: notYet('composite'),
-		png: notYet('png'),
+		toBuffer,
 		jpeg: notYet('jpeg'),
 		toFile: notYet('toFile')
 	};
@@ -402,7 +573,7 @@ function pipeline(input) {
 }
 
 const sharp = Object.assign(
-	/** @param {Input} input */
+	/** @param {Input | Created} input */
 	(input) => pipeline(input),
 	{
 		cache: () => ({}),

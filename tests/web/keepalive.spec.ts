@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { withoutKeepalive } from '../../web/keepalive.js';
+import { withoutKeepaliveOrNoStore } from '../../web/keepalive.js';
 
 // web/keepalive.js: Firefox sends a keepalive request past the service worker,
-// so the web edition's page sends its own without the flag.
+// and refuses a no-store write while offline before the worker is asked, so the
+// web edition's page sends its own without either.
 describe('the page’s fetch in the web edition', () => {
 	const ORIGIN = 'https://tsundoku.lt';
 	const seen = () => {
@@ -13,7 +14,7 @@ describe('the page’s fetch in the web edition', () => {
 		});
 		return {
 			calls,
-			wrapped: withoutKeepalive(fetch as unknown as typeof globalThis.fetch, ORIGIN)
+			wrapped: withoutKeepaliveOrNoStore(fetch as unknown as typeof globalThis.fetch, ORIGIN)
 		};
 	};
 
@@ -35,5 +36,46 @@ describe('the page’s fetch in the web edition', () => {
 		expect(calls[0][1]).toBe(init);
 		expect(calls[1][1]).toEqual({ method: 'GET' });
 		expect(calls[2][1]).toBeUndefined();
+	});
+
+	it('sends its own no-store write with the default cache mode, a form’s post and a Request’s own included', async () => {
+		const { calls, wrapped } = seen();
+		const body = new URLSearchParams({ title: 'x' });
+		await wrapped('/series/7/edit?/save', { method: 'POST', cache: 'no-store', body });
+		await wrapped(`${ORIGIN}/api/updates`, { method: 'patch', cache: 'no-store' });
+		const own = new Request(`${ORIGIN}/series/7/edit?/save`, {
+			method: 'POST',
+			cache: 'no-store',
+			body: 'a=1'
+		});
+		await wrapped(own);
+		expect(calls.map(([, i]) => i?.cache)).toEqual(['default', 'default', 'default']);
+		expect(calls[0][1]).toMatchObject({ method: 'POST', body });
+		// The Request is sent as it was, with the field over it: the fetch reads both.
+		expect(calls[2][0]).toBe(own);
+		const sent = new Request(calls[2][0] as Request, calls[2][1]);
+		expect([sent.cache, sent.method, await sent.text()]).toEqual(['default', 'POST', 'a=1']);
+	});
+
+	it('leaves its own no-store read as it was: the build’s version must not come from the HTTP cache', async () => {
+		const { calls, wrapped } = seen();
+		const init: RequestInit = { cache: 'no-store' };
+		await wrapped('/_app/version.json', init);
+		await wrapped(new Request(`${ORIGIN}/_app/version.json`, { cache: 'no-store' }));
+		await wrapped('/_app/version.json', { ...init, keepalive: true });
+		expect(calls[0][1]).toBe(init);
+		expect(calls[1][1]).toBeUndefined();
+		expect(calls[2][1]).toEqual({ cache: 'no-store', keepalive: false });
+	});
+
+	it('leaves another site’s no-store request, and its own other cache modes, as they were', async () => {
+		const { calls, wrapped } = seen();
+		const init: RequestInit = { cache: 'no-store' };
+		await wrapped('https://elsewhere.example/a', init);
+		await wrapped(new Request('https://elsewhere.example/b', { cache: 'no-store' }));
+		await wrapped('/api/reload', { cache: 'reload' });
+		expect(calls[0][1]).toBe(init);
+		expect(calls[1][1]).toBeUndefined();
+		expect(calls[2][1]).toEqual({ cache: 'reload' });
 	});
 });

@@ -256,17 +256,21 @@ async function have(...ns: number[]) {
 }
 
 describe('what each edition downloads', () => {
-	it('is every family on a computer, and manga in a tab and on the phone', () => {
+	it('is every family on a computer, and manga and novels in a tab and on the phone', () => {
 		const families = ['mihon', 'lnreader', 'aniyomi'] as const;
 		const of = (e: Edition) => families.filter((f) => downloadsHere(e, f));
-		expect([of('self'), of('web'), of('local')]).toEqual([[...families], ['mihon'], ['mihon']]);
+		expect([of('self'), of('web'), of('local')]).toEqual([
+			[...families],
+			['mihon', 'lnreader'],
+			['mihon', 'lnreader']
+		]);
 		expect([hasDisk('self'), hasDisk('web'), hasDisk('local')]).toEqual([true, false, false]);
 	});
 
 	it.each([
 		['self', [1, 1, 1]],
-		['web', [1, 0, 0]],
-		['local', [1, 0, 0]]
+		['web', [1, 1, 0]],
+		['local', [1, 1, 0]]
 	] as [Edition, number[]][])('%s: the queue takes no other, whoever asks', (edition, taken) => {
 		on.edition = edition;
 		const novel = addSeries('lnreader:made.up:/novel', 'A Novel', ['/novel/1']);
@@ -282,7 +286,8 @@ describe('what each edition downloads', () => {
 		expect(await followNew(10)).toEqual({ series: 1, queued: 1 });
 		// The step of a novel's or an anime's FOLLOW ends at the same queue.
 		const novel = addSeries('lnreader:made.up:/novel', 'A Novel', ['/novel/1']);
-		expect(queue.enqueue([idOf(1, novel)])).toBe(0);
+		const anime = addSeries(`aniyomi:${SOURCE}:/anime`, 'An Anime', ['/anime/1']);
+		expect([queue.enqueue([idOf(1, novel)]), queue.enqueue([idOf(1, anime)])]).toEqual([1, 0]);
 	});
 });
 

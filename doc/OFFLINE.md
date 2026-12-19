@@ -17,7 +17,11 @@ the browser. All of it needs a secure context, so it needs HTTPS or localhost
   web edition and on THIS PHONE the server runs in the browser that asks, so it is
   never out of reach: with the network off the library scrolls on and opens its
   series, a rating and a setting are saved, LISTS and KIND can be changed, a
-  passage is kept at once, and a word is looked up. The offline shelf, the dimmed
+  passage is kept at once, and a word is looked up. In Firefox that takes the page's
+  fetch sending its own `no-store` writes, every form's, with the default cache
+  mode, since Firefox refuses `no-store` offline before the service worker is asked
+  ([`WEB-EDITION.md`](WEB-EDITION.md), "No `no-store` on a write to the app's
+  own address either"). The offline shelf, the dimmed
   tiles and `○ OFFLINE · CACHED STILL OPENS` are the self-hosted app's alone.
 
 What is below is the self-hosted app's, unless a section names another edition.
@@ -149,7 +153,11 @@ failed and the worker answered with a screen kept by the build before
 - **Which build a copy needs is read from the copy**, not stamped on it: a
   stamp would miss every copy already on a device. The names are
   content-hashed, so any cache holding them runs the page, whatever build
-  wrote it, and a shell is a whole build, kept at once.
+  wrote it, and a shell is a whole build, kept at once. The boot's imports
+  are read only in the double quotes SvelteKit writes: the screen's data in
+  the boot escapes a double quote but not a single one, so a title or a
+  description saying `import('./_app/immutable/…')` names no file, and its
+  screen is not refused offline for it.
 - **A copy is answered only when its files are at hand.** When the network
   fails, each kept document in the caches the request falls back to, then the
   library's copy, is checked in turn: one whose files are in no shell is
@@ -187,9 +195,11 @@ failed and the worker answered with a screen kept by the build before
 
 A copy kept under an older build that runs is the old client against the new
 server once the network is back: its next navigation reads the new build's
-data. The deploy check (doc/SERVING.md) notices at its five-minute poll or
-when the app comes back to the front, and a page that cannot load its own
-scripts reloads once, from the network (`src/app.html`).
+data. The deploy check (doc/SERVING.md) asks once when such a page mounts
+online, so the first tap after the network is back loads the next screen
+whole from the new build; started offline, it asks at its five-minute poll or
+when the app comes back to the front. A page that cannot load its own scripts
+reloads once, from the network (`src/app.html`).
 
 ## Hiding takes it off the device
 

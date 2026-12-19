@@ -8,24 +8,39 @@
  * The engine is a stand-in behind the real queue (web/engine-queue.js), as
  * video/world.ts stands one in: the real one takes seconds a page. It differs
  * in that it runs no extension and is ready at once; like the real one it takes
- * one call at a time and forgets its pages' tokens with each start. The last
- * case is the real jar, on a made-up webtoons.com. Titles are invented.
+ * one call at a time and forgets its pages' tokens with each start. A novel's
+ * chapter is downloaded too, from a real novel plugin run by the real host that
+ * answers from itself; its book is written to the server worker's files table.
+ * The last case is the real jar, on a made-up webtoons.com. Titles are invented.
  */
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:https';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
 import sharp from 'sharp';
 import { decodeHead, encodeAnswer, fromBase64 } from '../engine-frame.js';
 import {
+	extensionRow,
 	fakeWebtoons,
 	fetcherBrowser,
 	installWebtoons,
 	ready as readyWithJar,
-	startRepo
+	startRepo,
+	type FakeSite
 } from './extension';
-import { inATab, up, type AnimeEngine } from './video/world';
+import { animeEngine, inATab, up, type AnimeEngine } from './video/world';
 
 const PAGES = 4;
 const CHAPTERS = 3;
+
+// Each worker's own, so one worker's clean-up never takes another's files: the
+// novel plugin's repository keeps its certificate here.
+const scratch = join(process.cwd(), 'temp', `web-downloads-e2e-${process.pid}`);
+test.beforeEach(() => void mkdirSync(scratch, { recursive: true }));
+test.afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 /**
  * A chapter's pages: noise, which nothing compresses, so each is about 2 MB and
@@ -207,9 +222,9 @@ const open = async (page: Page, path: string) => {
 	await page.goto(path);
 	await up(page);
 };
-/** A chapter's row on the series screen. */
+/** A chapter's row on the series screen: a manga's says its name, a novel's `Ch. n`. */
 const row = (page: Page, n: number) =>
-	page.locator('.entry', { hasText: new RegExp(`Chapter ${n}\\b`) });
+	page.locator('.entry', { hasText: new RegExp(`(Chapter|Ch\\.) ${n}\\b`) });
 /** Its file is here: nothing left to ask of it. */
 const isHere = (page: Page, n: number) =>
 	expect(row(page, n)).toHaveClass(/\bdl-have\b/, { timeout: 90_000 });
@@ -310,7 +325,12 @@ test('a chapter downloads across a reload, reads with the network off, and gives
 			const files = await kept(page);
 			expect(files).toHaveLength(CHAPTERS);
 			for (const size of files) expect(size).toBeGreaterThan(CHAPTER_BYTES);
-			expect(await usage(page)).toBeGreaterThan(before + CHAPTERS * CHAPTER_BYTES * 0.9);
+			// The browser's estimate is rounded and catches up with a write a moment
+			// late (doc/DOWNLOADS.md, "A full device waits"): once in four it still
+			// said 50.6 MB where 51.4 were written. What it promises is to come to it.
+			await expect
+				.poll(() => usage(page), { timeout: 30_000 })
+				.toBeGreaterThan(before + CHAPTERS * CHAPTER_BYTES * 0.9);
 			// Still this series' own chapters: no second series was made of the files.
 			await open(page, '/?shelf=all');
 			await expect(page.locator('.grid .tile:visible')).toHaveCount(1);
@@ -595,6 +615,173 @@ test('a page turned to goes before the chapter being downloaded', async ({
 			titles: ['Lantern Bay', 'Paper Moths']
 		}
 	);
+});
+
+/** A novel chapter's words: about 1.75 MB of letters, so its book weighs MBs, not bytes. */
+const NOVEL_WORDS = 250_000;
+
+/** A novel plugin that answers from itself, so no site is needed: two novels of two chapters. */
+const NOVELS = `
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+var novels = { "/comet": "Paper Comet", "/lamp": "Night Lamp" };
+exports.default = {
+	id: "shelf", name: "Shelf Novels", site: "https://shelf.example/", version: "1.0.0",
+	popularNovels: async function (page) {
+		return page > 1 ? [] : Object.keys(novels).map(function (p) { return { name: novels[p], path: p } });
+	},
+	searchNovels: async function () { return []; },
+	parseNovel: async function (path) {
+		return { path: path, name: novels[path], status: "Ongoing", chapters: [1, 2].map(function (n) {
+			return { name: "Chapter " + n, path: path + "/" + n, chapterNumber: n };
+		}) };
+	},
+	parseChapter: async function (path) {
+		// Words drawn from the chapter's path, so each chapter is its own and a
+		// zip cannot fold it to nothing.
+		var seed = 0, words = [];
+		for (var i = 0; i < path.length; i++) seed = (seed * 31 + path.charCodeAt(i)) >>> 0;
+		for (var w = 0; w < ${NOVEL_WORDS}; w++) {
+			var word = "";
+			for (var l = 0; l < 6; l++) {
+				seed = (Math.imul(seed ^ (seed >>> 15), 2246822519) + 0x9e3779b9) >>> 0;
+				word += String.fromCharCode(97 + (seed % 26));
+			}
+			words.push(word);
+		}
+		return "<p>The lamp went out. (" + path + ")</p><p>" + words.join(" ") + "</p>";
+	}
+};`;
+
+/**
+ * The plugin's repository, over https as the app asks of one, with a certificate
+ * made for this run. Chromium's requests for it are answered by Playwright, and
+ * Firefox, whose extension requests Playwright can't answer, takes the
+ * certificate as it is.
+ */
+async function novelRepo(): Promise<FakeSite & { address: string }> {
+	const dir = mkdtempSync(join(scratch, 'tls-'));
+	const [key, cert] = [join(dir, 'key.pem'), join(dir, 'cert.pem')];
+	execFileSync(
+		'openssl',
+		[
+			...'req -x509 -newkey rsa:2048 -nodes -days 1 -keyout'.split(' '),
+			key,
+			'-out',
+			cert,
+			...['-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1']
+		],
+		{ stdio: 'ignore' }
+	);
+	let base = '';
+	const asked: string[] = [];
+	const answer = (path: string) => {
+		asked.push(path);
+		const body =
+			path === '/shelf.js'
+				? NOVELS
+				: path === '/plugins.min.json'
+					? JSON.stringify([
+							{
+								id: 'shelf',
+								name: 'Shelf Novels',
+								site: 'https://shelf.example/',
+								lang: 'English',
+								version: '1.0.0',
+								url: `${base}/shelf.js`,
+								iconUrl: ''
+							}
+						])
+					: null;
+		// Any page may read it, as GitHub's raw files allow.
+		return {
+			status: body ? 200 : 404,
+			headers: { 'access-control-allow-origin': '*' },
+			body: body ?? ''
+		};
+	};
+	const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (req, res) => {
+		const a = answer(req.url ?? '');
+		res.writeHead(a.status, a.headers).end(a.body);
+	});
+	await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+	base = `https://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	return {
+		address: `${base}/plugins.min.json`,
+		asked,
+		route: (context) =>
+			context.route(`${base}/**`, (route) =>
+				route.fulfill(answer(new URL(route.request().url()).pathname))
+			),
+		firefoxPrefs: {},
+		close: () => void server.close()
+	};
+}
+
+// ---- a novel ----------------------------------------------------------------
+
+test('a novel’s chapter downloads into its book and reads with the network off', async ({
+	baseURL,
+	browserName
+}) => {
+	test.setTimeout(420_000);
+	const repo = await novelRepo();
+	const browser = await fetcherBrowser(baseURL, 'downloads-novel', browserName, repo);
+	try {
+		const { page, context } = browser;
+		page.setDefaultTimeout(60_000);
+		// No manga or anime source is asked: the engine is stood in so none waits on it.
+		await inATab(context, animeEngine());
+		await expect(async () => {
+			await open(page, `/browse/extensions?tab=repos&add=${encodeURIComponent(repo.address)}`);
+			await expect(page.locator('.found')).toContainText('NOVEL PLUGIN', { timeout: 15_000 });
+		}).toPass({ timeout: 150_000 });
+		await page.getByRole('button', { name: /^ADD / }).click();
+		await expect(extensionRow(page, '127.0.0.1')).toBeVisible();
+		await open(page, '/browse/extensions?tab=available&kind=novels');
+		const plugin = extensionRow(page, 'Shelf Novels');
+		await plugin.getByRole('button', { name: 'INSTALL' }).click();
+		await expect(plugin).toContainText('INSTALLED ✓');
+
+		await open(page, '/browse/ln:shelf');
+		await page.locator('a[href^="/downloads/source/"]', { hasText: 'Paper Comet' }).click();
+		await page.getByRole('button', { name: /^\+ ADD/ }).click();
+		await expect(page).toHaveURL(/\/series\/\d+/);
+		const path = new URL(page.url()).pathname;
+		// The door is open, and says nothing of NOT YET.
+		await expect(page.locator('[data-not-yet]')).toHaveCount(0);
+
+		await select(page, [1], /^DOWNLOAD/);
+		await isHere(page, 1);
+		await expect(row(page, 2)).not.toHaveClass(/dl-have/);
+		// The book is written, its one chapter in it: the panel reads the file
+		// itself. Not the browser's estimate: the book is a row of the server
+		// worker's files table, not a kept file, and writing it moved the estimate
+		// by -0.5 MB in Chromium and +3.5 MB in Firefox.
+		await open(page, path);
+		await expect(page.getByText(/1 OF 2 DOWNLOADED · 1 EPUB · 1\.\d MB/)).toBeVisible();
+
+		// Offline, with the reader's own cache emptied: the book or nothing.
+		await keptForOffline(page);
+		await forgetCache(page);
+		await context.setOffline(true);
+		const asked = repo.asked.length;
+		await row(page, 1).locator('.entry-btn').click();
+		await expect(page).toHaveURL(/\/read\/\d+/);
+		// Unzipped and laid out from the book: Chromium took past ten seconds for its MBs.
+		await expect(page.getByText('The lamp went out. (/comet/1)').first()).toBeVisible({
+			timeout: 60_000
+		});
+		// Nothing was asked of the plugin's repository to read it.
+		expect(repo.asked.slice(asked)).toEqual([]);
+		await context.setOffline(false);
+	} catch (e) {
+		console.log(browser.report());
+		throw e;
+	} finally {
+		await browser.close();
+		repo.close();
+	}
 });
 
 test('through the real engine: a chapter’s pages come from the jar and are kept', async ({

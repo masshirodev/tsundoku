@@ -1,0 +1,520 @@
+/**
+ * The novel downloader where the server has no disk of its own, a tab and THIS
+ * PHONE (src/lib/server/novels/downloader.ts, `NovelWaits`; doc/DOWNLOADS.md,
+ * "In a tab"): no network and no room are waits that spend no try, a refused
+ * write leaves nothing half made, and the mark DOWNLOADS' band reads is not
+ * taken off and put on by the two workers in turn. With no waits, a computer's,
+ * the same failures count their tries. The fake host is a novel plugin's, as in
+ * tests/novel-download-db.spec.ts; titles are invented.
+ */
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import type { Room } from '$lib/web/room';
+import type { Edition } from '$lib/library/start';
+
+process.env.DATABASE_PATH = ':memory:';
+const work = mkdtempSync(join(tmpdir(), 'tsundoku-novel-tab-'));
+const library = join(work, 'library');
+process.env.NOVEL_STORE = join(work, 'store');
+process.env.LIBRARY_ROOT = library;
+process.env.COVER_DIR = join(work, 'covers');
+afterAll(() => rmSync(work, { recursive: true, force: true }));
+
+const on = vi.hoisted(() => ({
+	edition: 'web' as Edition,
+	/** The error code a book's write is refused with, once half of it is down. */
+	refuse: ''
+}));
+vi.mock('$lib/server/edition', async (real) => ({
+	...(await real<typeof import('$lib/server/edition')>()),
+	edition: () => on.edition
+}));
+vi.mock('node:fs', async (real) => {
+	const fs = await real<typeof import('node:fs')>();
+	const writeFileSync = (...a: Parameters<typeof fs.writeFileSync>) => {
+		if (!on.refuse || !String(a[0]).endsWith('.partial')) return fs.writeFileSync(...a);
+		fs.writeFileSync(a[0], 'half a book');
+		throw Object.assign(new Error('no room'), { code: on.refuse });
+	};
+	return { ...fs, writeFileSync, default: { ...fs, writeFileSync } };
+});
+
+const MB = 1024 * 1024;
+let online = true;
+let room: Room | null;
+let asked: string[] = [];
+/** Run as a chapter is asked for: the network going, the reader pressing. */
+let during: (path: string) => void = () => {};
+const PLATE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+const fakeHost = {
+	chapter: async (_file: string, path: string) => {
+		asked.push(path);
+		during(path);
+		if (!online) throw new Error('fetch failed');
+		if (path.endsWith('/broken')) throw new Error('www.good.example answered 503');
+		return {
+			html: `<p>Text of ${path}.</p>${path.endsWith('/1') ? '<img src="/plate.png">' : ''}`,
+			url: `https://good.example${path}`
+		};
+	},
+	call: async (_file: string, method: string, args: unknown[]) => {
+		if (method !== 'parseNovel') return null;
+		return {
+			name: `Paper Comet ${args[0]}`,
+			path: args[0],
+			author: 'Mio Sakuraba',
+			genres: 'Fantasy',
+			status: 'Ongoing',
+			summary: 'Made up.',
+			chapters: ['1', '2', '3', 'broken'].map((n, i) => ({
+				name: `Chapter ${i + 1}`,
+				path: `${args[0]}/${n}`
+			}))
+		};
+	}
+};
+vi.mock('$lib/server/novels/plugins', async (original) => ({
+	...(await original<typeof import('$lib/server/novels/plugins')>()),
+	novelHost: () => fakeHost
+}));
+vi.stubGlobal(
+	'fetch',
+	vi.fn(async () => new Response('no', { status: 404 }))
+);
+
+const { getDb } = await import('$lib/server/db');
+const queue = await import('$lib/server/engine/queue');
+const worker = await import('$lib/server/engine/worker');
+const source = await import('$lib/server/novels/source');
+const { attachWritten } = await import('$lib/server/import/index');
+const { readEpub } = await import('$lib/server/import/epub');
+const { runNovelOnce, bookFile } = await import('$lib/server/novels/downloader');
+
+const db = getDb();
+for (const id of ['good', 'fine'])
+	db.prepare(
+		`INSERT INTO novel_plugins (id, name, site, lang, version, hash, installed_at, updated_at, failed)
+		VALUES (?, ?, 'https://good.example/', 'en', '1.0.0', 'h1', 0, 0, '')`
+	).run(id, `${id} novels`);
+
+let now = 1_000_000;
+let written: string[] = [];
+let plate: () => Buffer | null = () => PLATE;
+const waits = { room: async () => room, online: () => online };
+const computer = {
+	db,
+	library,
+	now: () => now,
+	fetchImage: async () => plate(),
+	pause: async () => {},
+	arrived: (f: string) => void written.push(f)
+};
+const tab = { ...computer, waits };
+
+/** Each case its own novel, so its own book and its own rows. */
+let made = 0;
+async function novel(plugin = 'good') {
+	const path = `/n${++made}`;
+	const id = await source.addNovel(
+		`ln:${plugin}~${Buffer.from(path).toString('base64url')}`,
+		(now += 1000)
+	);
+	const entry = (n: string | number) =>
+		(
+			db
+				.prepare(`SELECT id FROM entries WHERE series_id = ? AND source_url = ?`)
+				.get(id, `${path}/${n}`) as { id: number }
+		).id;
+	return { id, path, entry, book: () => join(library, bookFile(db, id, `${plugin} novels`)) };
+}
+const row = (id: number) => queue.queueRows(db).find((r) => r.entryId === id);
+const marked = () =>
+	queue
+		.queueRows(db)
+		.filter((r) => r.failure === 'full')
+		.map((r) => r.entryId);
+
+beforeEach(async () => {
+	on.edition = 'web';
+	on.refuse = '';
+	online = true;
+	during = () => {};
+	plate = () => PLATE;
+	written = [];
+	db.exec(`DELETE FROM download_queue`);
+	// A refusal of the case before is over once the browser has more than it had then.
+	room = { used: 0, free: 1e15 + made * 10 * MB };
+	const n = await novel();
+	queue.enqueue([n.entry(2)], now, db);
+	expect(await runNovelOnce(tab)).toBe(1);
+	room = { used: 0, free: 10_000 * MB };
+	asked = [];
+	written = [];
+});
+
+describe('with no network', () => {
+	it('starts nothing over four passes, spends no try, and goes on once it is back', async () => {
+		const n = await novel();
+		queue.enqueue([n.entry(1)], now, db);
+		online = false;
+		for (let i = 0; i < 4; i++) {
+			expect(await runNovelOnce(tab)).toBe(0);
+			now += 60 * 60_000;
+		}
+		expect(asked).toEqual([]);
+		expect(row(n.entry(1))).toMatchObject({ state: 'queued', tries: 0, failure: '' });
+		online = true;
+		expect(await runNovelOnce(tab)).toBe(1);
+		expect(queue.queueRows(db)).toEqual([]);
+	});
+
+	it('going while a chapter is asked for puts it back for 30 s, and asks for no other', async () => {
+		const n = await novel();
+		queue.enqueue([n.entry(1), n.entry(2), n.entry(3)], now, db);
+		during = (path) => {
+			if (path.endsWith('/2')) online = false;
+		};
+		// What came before it went is kept.
+		expect(await runNovelOnce(tab)).toBe(1);
+		expect(asked).toEqual([`${n.path}/1`, `${n.path}/2`]);
+		expect(row(n.entry(2))).toMatchObject({
+			state: 'queued',
+			tries: 0,
+			failure: 'down',
+			nextAt: now + 30_000
+		});
+		expect(row(n.entry(3))).toMatchObject({ state: 'queued', tries: 0, failure: '' });
+		during = () => {};
+		online = true;
+		now += 30_000;
+		expect(await runNovelOnce(tab)).toBe(2);
+	});
+
+	it('going before a chapter’s picture came puts the chapter back, not into the book without it', async () => {
+		const n = await novel();
+		queue.enqueue([n.entry(1)], now, db);
+		plate = () => {
+			online = false;
+			return null;
+		};
+		expect(await runNovelOnce(tab)).toBe(0);
+		expect(row(n.entry(1))).toMatchObject({ state: 'queued', tries: 0, failure: 'down' });
+		plate = () => PLATE;
+		online = true;
+		now += 30_000;
+		expect(await runNovelOnce(tab)).toBe(1);
+		expect(
+			[...(await readEpub(n.book())).sizes.keys()].filter((f) => f.includes('/Images/'))
+		).toHaveLength(1);
+	});
+
+	it('is not what a source’s own error is: with the network on, that counts a try', async () => {
+		const n = await novel();
+		queue.enqueue([n.entry('broken')], now, db);
+		for (let i = 0; i < 3; i++) {
+			await runNovelOnce(tab);
+			now += 60 * 60_000;
+		}
+		expect(row(n.entry('broken'))).toMatchObject({ state: 'failed', tries: 3, failure: 'source' });
+	});
+});
+
+describe('with no room', () => {
+	it('fetches nothing, waits as full with no try spent, and goes on when there is room', async () => {
+		const n = await novel();
+		queue.enqueue([n.entry(1), n.entry(2)], now, db);
+		room = { used: 1000 * MB, free: 0 };
+		for (let i = 0; i < 4; i++) expect(await runNovelOnce(tab)).toBe(0);
+		expect(asked).toEqual([]);
+		expect(existsSync(n.book())).toBe(false);
+		expect(row(n.entry(1))).toMatchObject({ state: 'queued', tries: 0, failure: 'full' });
+		expect(queue.waitsForRoom(db)).toBe(true);
+		room = { used: 500 * MB, free: 500 * MB };
+		expect(await runNovelOnce(tab)).toBe(2);
+		expect(queue.waitsForRoom(db)).toBe(false);
+	});
+
+	it('asks room for a batch of text, not of manga, past the reserve', async () => {
+		const n = await novel();
+		queue.enqueue([n.entry(1), n.entry(2)], now, db);
+		// A tenth of 100 MB is kept back: 2 MB are left, less a byte, then whole.
+		room = { used: 88 * MB + 1, free: 12 * MB - 1 };
+		expect(await runNovelOnce(tab)).toBe(0);
+		room = { used: 88 * MB, free: 12 * MB };
+		expect(await runNovelOnce(tab)).toBe(2);
+	});
+
+	it.each([
+		['attached', true],
+		['written and not attached yet', false]
+	])('counts the whole book again, %s, beside what the batch adds', async (_, attach) => {
+		const n = await novel();
+		// A picture makes the book weigh 6 MB: one chapter of it, so the next is guessed as much.
+		plate = () => Buffer.concat([PLATE, Buffer.alloc(6 * MB, 7)]);
+		queue.enqueue([n.entry(1)], now, db);
+		expect(await runNovelOnce(tab)).toBe(1);
+		if (attach) expect(await attachWritten(library, written, now)).toEqual([]);
+		const size = statSync(n.book()).size;
+		expect(size).toBeGreaterThan(6 * MB);
+		queue.enqueue([n.entry(2)], now, db);
+		const total = 1000 * MB;
+		const free = total / 10 + 2 * size;
+		room = { used: total - free + 1, free: free - 1 };
+		expect(await runNovelOnce(tab)).toBe(0);
+		expect(marked()).toEqual([n.entry(2)]);
+		room = { used: total - free, free };
+		expect(await runNovelOnce(tab)).toBe(1);
+	});
+
+	it('a browser that won’t say its room is not a full one', async () => {
+		const n = await novel();
+		queue.enqueue([n.entry(1)], now, db);
+		room = null;
+		expect(await runNovelOnce(tab)).toBe(1);
+	});
+
+	it('holds back the novel that doesn’t fit, not another plugin’s that does', async () => {
+		const big = await novel();
+		plate = () => Buffer.concat([PLATE, Buffer.alloc(20 * MB, 7)]);
+		queue.enqueue([big.entry(1)], now, db);
+		expect(await runNovelOnce(tab)).toBe(1);
+		const small = await novel('fine');
+		queue.enqueue([big.entry(2), small.entry(2)], now, db);
+		asked = [];
+		room = { used: 890 * MB, free: 110 * MB };
+		expect(await runNovelOnce(tab)).toBe(1);
+		expect(asked).toEqual([`${small.path}/2`]);
+		// Something went, so the queue doesn't stand still: no mark until nothing does.
+		expect(row(big.entry(2))).toMatchObject({ state: 'queued', tries: 0, failure: '' });
+		await runNovelOnce(tab);
+		expect(marked()).toEqual([big.entry(2)]);
+	});
+
+	it('a chapter taken out of the queue while the room is asked for is left alone', async () => {
+		const n = await novel();
+		queue.enqueue([n.entry(1)], now, db);
+		const leaving = {
+			...tab,
+			waits: {
+				...waits,
+				room: async () => {
+					queue.dequeue([n.entry(1)], db);
+					return room;
+				}
+			}
+		};
+		expect(await runNovelOnce(leaving)).toBe(0);
+		expect(asked).toEqual([]);
+	});
+});
+
+describe('a refused write', () => {
+	it.each(['ENOSPC', 'SQLITE_IOERR', 'SQLITE_IOERR_WRITE', 'SQLITE_FULL'])(
+		'with %s: the whole batch waits, no try spent, no half book, and not asked again until more is free',
+		async (code) => {
+			const n = await novel();
+			queue.enqueue([n.entry(1), n.entry(2)], now, db);
+			on.refuse = code;
+			expect(await runNovelOnce(tab)).toBe(0);
+			for (const c of [1, 2])
+				expect(row(n.entry(c))).toMatchObject({ state: 'queued', tries: 0, failure: 'full' });
+			expect(existsSync(`${n.book()}.partial`)).toBe(false);
+			expect(existsSync(n.book())).toBe(false);
+			// Asked for nothing while the browser says what it said, or will not say.
+			on.refuse = '';
+			asked = [];
+			const said = room!;
+			for (const r of [said, said, null]) {
+				room = r;
+				expect(await runNovelOnce(tab)).toBe(0);
+			}
+			expect(asked).toEqual([]);
+			expect(marked()).toHaveLength(2);
+			room = { used: 0, free: said.free + 2 * MB };
+			expect(await runNovelOnce(tab)).toBe(2);
+			expect(marked()).toEqual([]);
+		}
+	);
+
+	it('is forgotten once a file here is removed, though the browser’s number has not moved', async () => {
+		const old = await novel();
+		queue.enqueue([old.entry(2)], now, db);
+		expect(await runNovelOnce(tab)).toBe(1);
+		expect(await attachWritten(library, written, now)).toEqual([]);
+		const n = await novel();
+		queue.enqueue([n.entry(1)], now, db);
+		on.refuse = 'SQLITE_FULL';
+		expect(await runNovelOnce(tab)).toBe(0);
+		on.refuse = '';
+		expect(await runNovelOnce(tab)).toBe(0);
+		db.prepare(`UPDATE entries SET available = 0, file = '' WHERE id = ?`).run(old.entry(2));
+		expect(await runNovelOnce(tab)).toBe(1);
+	});
+
+	it('for another reason than room is a failure, as anywhere', async () => {
+		const n = await novel();
+		queue.enqueue([n.entry(1)], now, db);
+		on.refuse = 'EACCES';
+		expect(await runNovelOnce(tab)).toBe(0);
+		expect(row(n.entry(1))).toMatchObject({ state: 'queued', tries: 1, failure: 'disk' });
+	});
+});
+
+describe('a database too full even to say a chapter waits', () => {
+	it('gives the chapter back at the next pass, rather than leave it DOWNLOADING', async () => {
+		const n = await novel();
+		queue.enqueue([n.entry(2)], Date.now(), db);
+		on.refuse = 'SQLITE_FULL';
+		let refusing = true;
+		const full = new Proxy(db, {
+			get(target, key) {
+				if (key !== 'prepare') {
+					const v = Reflect.get(target, key);
+					return typeof v === 'function' ? v.bind(target) : v;
+				}
+				return (sql: string) => {
+					if (refusing && sql.includes(`SET state = 'queued', failure = ?`))
+						throw Object.assign(new Error('full'), { code: 'SQLITE_FULL' });
+					return target.prepare(sql);
+				};
+			}
+		});
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		vi.useFakeTimers();
+		try {
+			vi.resetModules();
+			const fresh = await import('$lib/server/novels/downloader');
+			fresh.startNovelWorker(library, () => {}, full);
+			await vi.advanceTimersByTimeAsync(1500);
+			expect(warn).toHaveBeenCalledTimes(1);
+			expect(row(n.entry(2))).toMatchObject({ state: 'downloading' });
+			refusing = false;
+			await vi.advanceTimersByTimeAsync(3000);
+			expect(row(n.entry(2))).toMatchObject({ state: 'queued', tries: 0, failure: 'full' });
+			expect(asked).toHaveLength(1);
+		} finally {
+			vi.useRealTimers();
+			warn.mockRestore();
+		}
+	});
+});
+
+describe('beside the engine’s worker, NO ROOM LEFT does not come and go', () => {
+	let strips = 0;
+	/** A manga's chapter in the queue, of a source nothing here can ask. */
+	function manga(): number {
+		const k = ++strips;
+		const root = (db.prepare(`SELECT MIN(id) AS id FROM roots`).get() as { id: number }).id;
+		const series = db
+			.prepare(
+				`INSERT INTO series (root_id, title, kind, added_at, origin_key) VALUES (?, ?, 'manga', 1, ?)`
+			)
+			.run(root, `A Strip ${k}`, `mihon:7301:/strip-${k}`).lastInsertRowid as number;
+		const id = db
+			.prepare(
+				`INSERT INTO entries (series_id, position, label, added_at, available, source_url) VALUES (?, 1, 'Ch. 1', 1, 0, ?)`
+			)
+			.run(series, `/strip-${k}/1`).lastInsertRowid as number;
+		expect(queue.enqueue([id], now, db)).toBe(1);
+		return id;
+	}
+	const mangaPass = () =>
+		worker.runOnce({ db, library, now: () => now, waits } as Parameters<typeof worker.runOnce>[0]);
+
+	it('both waiting: each leaves the other’s mark, pass after pass', async () => {
+		const n = await novel();
+		queue.enqueue([n.entry(1)], now, db);
+		const m = manga();
+		room = { used: 1000 * MB, free: 0 };
+		await mangaPass();
+		await runNovelOnce(tab);
+		const seen: number[][] = [];
+		for (let i = 0; i < 4; i++) {
+			await mangaPass();
+			seen.push(marked());
+			await runNovelOnce(tab);
+			seen.push(marked());
+		}
+		expect(new Set(seen.map(String))).toEqual(new Set([String([n.entry(1), m])]));
+	});
+
+	it('a novel that goes takes the mark off novels only', async () => {
+		const n = await novel();
+		queue.enqueue([n.entry(1)], now, db);
+		const m = manga();
+		queue.waitFor(n.entry(1), 'full', 0, db);
+		queue.waitFor(m, 'full', 0, db);
+		expect(await runNovelOnce(tab)).toBe(1);
+		expect(marked()).toEqual([m]);
+	});
+
+	it('a manga going: the novel waits without the mark, and takes it once the manga is done', async () => {
+		const n = await novel();
+		queue.enqueue([n.entry(1)], now, db);
+		const m = manga();
+		room = { used: 1000 * MB, free: 0 };
+		db.prepare(`UPDATE download_queue SET state = 'downloading' WHERE entry_id = ?`).run(m);
+		for (let i = 0; i < 3; i++) {
+			// What the engine's worker does as it starts each chapter.
+			queue.roomCame(db);
+			expect(await runNovelOnce(tab)).toBe(0);
+			expect(marked()).toEqual([]);
+		}
+		expect(asked).toEqual([]);
+		db.prepare(`DELETE FROM download_queue WHERE entry_id = ?`).run(m);
+		await runNovelOnce(tab);
+		expect(marked()).toEqual([n.entry(1)]);
+	});
+});
+
+describe('on a computer, with no waits, as it was', () => {
+	it('a source out of reach and a refused write both count their tries, and the browser is asked nothing', async () => {
+		on.edition = 'self';
+		const n = await novel();
+		queue.enqueue([n.entry(1)], now, db);
+		online = false;
+		for (let i = 0; i < 3; i++) {
+			await runNovelOnce(computer);
+			now += 60 * 60_000;
+		}
+		expect(row(n.entry(1))).toMatchObject({ state: 'failed', tries: 3, failure: 'source' });
+		online = true;
+		queue.retry([n.entry(1)], db);
+		on.refuse = 'ENOSPC';
+		for (let i = 0; i < 3; i++) {
+			await runNovelOnce(computer);
+			now += 60 * 60_000;
+		}
+		expect(row(n.entry(1))).toMatchObject({ state: 'failed', tries: 3, failure: 'disk' });
+	});
+
+	it.each([
+		['web', 0],
+		['local', 0],
+		['self', 1]
+	] as const)(
+		'the app’s own worker on %s, offline, asks a source %i times',
+		async (which, asks) => {
+			on.edition = which;
+			const n = await novel();
+			queue.enqueue([n.entry(1)], Date.now(), db);
+			online = false;
+			vi.stubGlobal('navigator', { onLine: false });
+			vi.useFakeTimers();
+			const started = vi.spyOn(globalThis, 'setTimeout');
+			try {
+				vi.resetModules();
+				const fresh = await import('$lib/server/novels/downloader');
+				fresh.startNovelWorker(library, () => {}, db);
+				await vi.advanceTimersByTimeAsync(1500);
+				expect(started).toHaveBeenCalled();
+				expect(asked).toHaveLength(asks);
+			} finally {
+				vi.useRealTimers();
+				vi.unstubAllGlobals();
+			}
+		}
+	);
+});

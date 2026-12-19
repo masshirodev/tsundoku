@@ -25,7 +25,7 @@ import { engineBoard } from '$lib/web/engine-state';
 import { NO_FETCHER, fetcherConnection } from './site-fetch.js';
 import { appBridge, appEngine } from './app-bridge.js';
 import { pathOf, timingOn, timings } from './timing.js';
-import { withoutKeepalive } from './keepalive.js';
+import { withoutKeepaliveOrNoStore } from './keepalive.js';
 import { answerCallback } from '$lib/web/cloud/callback';
 import { LANGUAGES_HEADER, tabLocale } from '$lib/i18n/locale';
 
@@ -86,8 +86,9 @@ import {
 } from './start.js';
 
 // Before the app runs a single request: its own keepalive requests would
-// skip the service worker in Firefox, and with it the server (web/keepalive.js).
-window.fetch = withoutKeepalive(window.fetch.bind(window), location.origin);
+// skip the service worker in Firefox, and with it the server, and its forms'
+// no-store posts be refused offline (web/keepalive.js).
+window.fetch = withoutKeepaliveOrNoStore(window.fetch.bind(window), location.origin);
 
 const LOCK = 'tsundoku-server';
 const MSG = {
@@ -97,8 +98,11 @@ const MSG = {
 	precache: 'tsundoku-precache',
 	build: 'tsundoku-build',
 	whichBuild: 'tsundoku-which-build',
-	reload: 'tsundoku-reload'
+	reload: 'tsundoku-reload',
+	awake: 'tsundoku-awake'
 };
+/** How often the leader says `awake` while an answer is open (relay.ts, `AWAKE_EVERY_MS`). */
+const AWAKE_EVERY_MS = 10_000;
 
 /** The build this tab runs (the adapter writes it into the shell): said to the
  * service worker, which keeps its files while the tab is open (c1138). */
@@ -286,10 +290,29 @@ function startServer() {
 	/** @type {Map<number, { path: string, sent: number, head?: number, status?: number, waited?: number }>} when each request left (and its head came back), for the timing log */
 	const sentAt = new Map();
 	let next = 1;
+	/**
+	 * While an answer is open the service worker passing it on is told every
+	 * few seconds: Firefox ends a worker 30 s after its last event, mid-body,
+	 * and the page's answer then just stops (src/lib/web/relay.ts, `awake`).
+	 * @type {ReturnType<typeof setInterval> | null}
+	 */
+	let awake = null;
+	const keepAwake = () => {
+		if (pending.size > 0) {
+			awake ??= setInterval(
+				() => navigator.serviceWorker.controller?.postMessage({ type: MSG.awake }),
+				AWAKE_EVERY_MS
+			);
+		} else if (awake) {
+			clearInterval(awake);
+			awake = null;
+		}
+	};
 	/** @type {(message: any, ports: readonly MessagePort[]) => void} */
 	const relay = (data, ports) => {
 		const id = next++;
 		pending.set(id, ports[0]);
+		keepAwake();
 		if (timing.on) sentAt.set(id, { path: pathOf(String(data.url)), sent: performance.now() });
 		// The browser's cookies go with the request, read now, so a cookie set
 		// by the answer before this one is in it (web/cookies.js).
@@ -309,6 +332,7 @@ function startServer() {
 	/** A request answered whole: its port let go, and its time logged (web/timing.js). @param {number} id @param {number} [status] */
 	const finish = (id, status) => {
 		pending.delete(id);
+		keepAwake();
 		const sent = sentAt.get(id);
 		if (!sent) return;
 		sentAt.delete(id);
