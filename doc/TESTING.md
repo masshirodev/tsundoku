@@ -27,6 +27,19 @@ Playwright's browsers are installed in a folder of this repository's own,
 `~/.cache/tsundoku/ms-playwright` ("E2E specs", below), so another
 repository's install cannot remove them.
 
+**No proxy reaches a browser the suites start.** Both Playwright configs
+delete `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` (each in both cases) before
+any server or worker starts, because no spec reaches the network: every
+outside service is a fake on loopback. Headless Chromium on Linux takes its
+proxy from those variables, and a proxied request never uses the browser's
+`--host-resolver-rules`, so a shell that exports one sent the TV's
+`tsundoku.test` (`tv-pair-origins.e2e.ts`, every case from the third on) and
+the friend world's Wi-Fi address (`friend-wifi.e2e.ts`) to the proxy, which
+answered 501. No spec needs the proxy: the two that want one
+(`web/tests/novels.e2e.ts`, `web/tests/extension.ts`'s fake site) start their
+own and point Firefox at it by preference. `playwright install` is not under
+the configs and still uses a proxy the shell names.
+
 The tiers, cheapest first:
 
 - **Every commit**: `check`, `lint`, and the unit specs the change reaches.

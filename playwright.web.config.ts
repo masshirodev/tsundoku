@@ -28,6 +28,15 @@ if (
 	);
 }
 
+// No proxy for anything this suite starts, as in playwright.config.ts: every
+// site and service the specs reach is on loopback or behind a
+// --host-resolver-rules name, and a proxy taken from the environment never
+// resolves such a name (web/tests/pictures-wait.e2e.ts was red through one).
+for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY']) {
+	delete process.env[name];
+	delete process.env[name.toLowerCase()];
+}
+
 const port = Number.parseInt(process.env.PLAYWRIGHT_WEB_PORT ?? '4185', 10);
 
 // The cloud services' public OAuth values, made up: the build offers all

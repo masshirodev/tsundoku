@@ -21,6 +21,20 @@ delete process.env.TMDB_API_KEY;
 delete process.env.TMDB_API_RC_TOKEN;
 delete process.env.TMDB_API_URL;
 
+// No e2e reaches the network either: every outside service is a fake on
+// loopback. A shell that exports a proxy (HTTP_PROXY and friends, as this
+// box's does) hands it to every browser the suite starts, Chromium on Linux
+// takes it from these variables, and a proxied request never uses the
+// browser's own --host-resolver-rules: the TV's `tsundoku.test`
+// (tests/tv-pair-origins.e2e.ts) and the friend world's Wi-Fi address were
+// asked of the proxy and answered 501. Deleted here, before any server or
+// worker starts, so nothing the suite starts inherits one. The web suite's
+// config does the same.
+for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY']) {
+	delete process.env[name];
+	delete process.env[name.toLowerCase()];
+}
+
 // Playwright's browsers live in a folder of this repository's own
 // (doc/TESTING.md, "E2E specs"), not the shared ~/.cache/ms-playwright: any
 // other repository's `playwright install` collects from that folder every
