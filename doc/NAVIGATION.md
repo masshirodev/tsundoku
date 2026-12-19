@@ -147,7 +147,22 @@ them is a 404, so they are back links, not "Screens that are gone". The progress
 view's poll stops refreshing once a back step has begun
 (`refreshUnlessLeaving`, `src/lib/refresh.ts`): SvelteKit's `invalidateAll`
 takes over a navigation in flight, so a tick during the step would cancel it
-and redraw the progress with the address already on IMPORT. HISTORY's
+and redraw the progress with the address already on IMPORT. A form does
+the same to a tap: `use:enhance` reads the screen's data again once its answer
+arrives (REFRESH's reads it twice), and a link pressed in that instant was
+taken over and did nothing. So the root layout presses such a link again, once
+(`retryDroppedLinks`, `src/lib/refresh.ts`), on every screen: only a plain link
+(a push), only when SvelteKit ended it as taken over ("navigation aborted"),
+not cancelled on purpose (the deploy guard's whole load), only when nothing
+newer has started (a second tap, back or forward, a screen's own `goto`) and
+the address is still where it was pressed. SvelteKit runs no `beforeNavigate`
+for a navigation started while another is on its way, so a newer one is told
+by `navigating` naming another destination, by an arrival since the press, or
+by the address having moved. Back and forward are never retried, since they move the
+address first, nor a `goto`, whose `replaceState` the navigation does not
+carry; a whole load has nothing in flight to take over
+(`tests/series-edit-flow.e2e.ts`, "a link pressed the moment a form answers").
+HISTORY's
 EARLIER → pushes `/history?before=…`, the same path: its ← LIBRARY is then one
 step back to HISTORY's first page, saying BACK, as the browser's back would.
 SETTINGS' section index (on a wide screen) scrolls to the section and replaces
