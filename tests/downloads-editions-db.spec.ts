@@ -99,16 +99,18 @@ beforeAll(async () => {
 		let raw = '';
 		req.on('data', (c) => (raw += c));
 		req.on('end', () => {
-			const b = JSON.parse(raw || '{}') as { method?: string };
+			const b = JSON.parse(raw || '{}') as { method?: string; mangaData?: { url?: string } };
+			// Every series is called 'A Strip'; its chapters are under its own address.
+			const manga = b.mangaData?.url || '/m/a';
 			const json = (v: unknown) =>
 				res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(v));
 			asks.push(b.method ?? '');
 			if (broken !== null) return void res.writeHead(500).end(broken);
-			if (b.method === 'getDetailsManga') return json({ url: '/m/a', title: 'A Strip' });
+			if (b.method === 'getDetailsManga') return json({ url: manga, title: 'A Strip' });
 			if (b.method === 'getChapterList')
 				return json(
 					chapters.map((n) => ({
-						url: `/m/a/${n}`,
+						url: `${manga}/${n}`,
 						name: `Chapter ${n}`,
 						scanlator: null,
 						chapter_number: n
@@ -604,6 +606,124 @@ describe('after a visit that ended midway', () => {
 	});
 });
 
+/** What chapter a downloaded file says it is: its ComicInfo's address at the source. */
+async function webOf(path: string): Promise<string> {
+	const bytes = readFileSync(path);
+	const fh = await open(path);
+	try {
+		const info = (await listZip(fh, bytes.length)).find((m) => m.name === 'ComicInfo.xml')!;
+		return /<Web>([^<]*)<\/Web>/.exec((await readMember(fh, info)).toString())![1];
+	} finally {
+		await fh.close();
+	}
+}
+
+/** Where entry [id]'s file is, once attached; null while it has none. */
+const fileOf = (id: number) => {
+	const r = db
+		.prepare(
+			`SELECT s.path, e.file, e.available FROM entries e JOIN series s ON s.id = e.series_id WHERE e.id = ?`
+		)
+		.get(id) as { path: string; file: string; available: number };
+	return r.available ? join(r.path, r.file) : null;
+};
+
+/** The device backup's name for each series, by its key's address: what names its folder. */
+const backupTitles = () =>
+	Object.fromEntries(worker.deviceBackup(db).manga.map((m) => [`${m.source} ${m.url}`, m.title]));
+
+describe('two series of one title', () => {
+	const computer = { db, library, now: tab.now, arrived: tab.arrived };
+
+	it.each([
+		['in a tab', 'web', tab],
+		['on a computer', 'self', computer]
+	] as const)(
+		'at one source each download to a folder of their own and read their own pages, %s',
+		async (_, edition, deps) => {
+			on.edition = edition;
+			const other = addSeries(`mihon:${SOURCE}:/m/b`, 'A Strip', ['/m/b/1', '/m/b/2']);
+			queue.enqueue([idOf(1), idOf(1, other)]);
+			for (let i = 0; i < 2; i++) expect(await worker.runOnce(deps)).toBe(1);
+			const folder = join(downloadsFolder(), 'Made Up (EN)');
+			expect(written).toEqual([
+				join(folder, 'A Strip', 'Ch. 1.cbz'),
+				join(folder, 'A Strip (2)', 'Ch. 1.cbz')
+			]);
+			expect(await attachWritten(library, written.splice(0))).toEqual([]);
+			expect([fileOf(idOf(1)), fileOf(idOf(1, other))]).toEqual([
+				join(folder, 'A Strip', 'Ch. 1.cbz'),
+				join(folder, 'A Strip (2)', 'Ch. 1.cbz')
+			]);
+			expect(await webOf(fileOf(idOf(1))!)).toBe('https://made.up.invalid/m/a/1');
+			expect(await webOf(fileOf(idOf(1, other))!)).toBe('https://made.up.invalid/m/b/1');
+			// The mark is the folder's, never the series' name here.
+			expect(backupTitles()).toEqual({
+				[`${SOURCE} /m/a`]: 'A Strip',
+				[`${SOURCE} /m/b`]: 'A Strip (2)'
+			});
+			expect(
+				db
+					.prepare(`SELECT title FROM series ORDER BY id`)
+					.all()
+					.map((r) => (r as { title: string }).title)
+			).toEqual(['A Strip', 'A Strip']);
+			// And the next start finds each where it is.
+			expect(await settleDownloaded()).toEqual([]);
+			settled();
+			expect([entryOf(1).available, fileOf(idOf(1, other))]).toEqual([
+				1,
+				join(folder, 'A Strip (2)', 'Ch. 1.cbz')
+			]);
+		}
+	);
+
+	it('the one whose files are already in the folder keeps it, though the other came first', async () => {
+		const other = addSeries(`mihon:${SOURCE}:/m/b`, 'A Strip', ['/m/b/1', '/m/b/2']);
+		queue.enqueue([idOf(1, other)]);
+		expect(await worker.runOnce(tab)).toBe(1);
+		await attachWritten(library, written.splice(0));
+		const folder = join(downloadsFolder(), 'Made Up (EN)');
+		expect(fileOf(idOf(1, other))).toBe(join(folder, 'A Strip', 'Ch. 1.cbz'));
+		queue.enqueue([idOf(2)]);
+		expect(await worker.runOnce(tab)).toBe(1);
+		expect(written).toEqual([join(folder, 'A Strip (2)', 'Ch. 2.cbz')]);
+		await attachWritten(library, written.splice(0));
+		expect([fileOf(idOf(2)), fileOf(idOf(1, other))]).toEqual([
+			join(folder, 'A Strip (2)', 'Ch. 2.cbz'),
+			join(folder, 'A Strip', 'Ch. 1.cbz')
+		]);
+		expect(await webOf(fileOf(idOf(1, other))!)).toBe('https://made.up.invalid/m/b/1');
+	});
+
+	it('told apart only by case, which a phone’s storage does not do, each has its own', async () => {
+		const other = addSeries(`mihon:${SOURCE}:/m/b`, 'A STRIP', ['/m/b/1']);
+		queue.enqueue([idOf(1), idOf(1, other)]);
+		for (let i = 0; i < 2; i++) expect(await worker.runOnce(tab)).toBe(1);
+		const folder = join(downloadsFolder(), 'Made Up (EN)');
+		expect(written).toEqual([
+			join(folder, 'A Strip', 'Ch. 1.cbz'),
+			join(folder, 'A STRIP (2)', 'Ch. 1.cbz')
+		]);
+	});
+
+	it('at two sources of one name, which Mihon gives one folder, each has its own', async () => {
+		db.prepare(
+			`INSERT OR IGNORE INTO engine_sources (id, pkg, name, lang, base_url) VALUES ('7303', 'made.up', 'Made Up', 'en', 'https://made.up.invalid')`
+		).run();
+		const other = addSeries(`mihon:7303:/m/b`, 'A Strip', ['/m/b/1']);
+		queue.enqueue([idOf(1), idOf(1, other)]);
+		for (let i = 0; i < 2; i++) expect(await worker.runOnce(tab)).toBe(1);
+		const folder = join(downloadsFolder(), 'Made Up (EN)');
+		expect(written).toEqual([
+			join(folder, 'A Strip', 'Ch. 1.cbz'),
+			join(folder, 'A Strip (2)', 'Ch. 1.cbz')
+		]);
+		await attachWritten(library, written.splice(0));
+		expect(await webOf(fileOf(idOf(1, other))!)).toBe('https://made.up.invalid/m/b/1');
+	});
+});
+
 describe('on the phone, where the app downloads', () => {
 	/**
 	 * The app's queue as KeepQueue.kt answers it, files on this disk. It differs
@@ -727,17 +847,45 @@ describe('on the phone, where the app downloads', () => {
 		expect(queue.queueRows()).toHaveLength(1);
 	});
 
-	it('two series of one title at one source share a file’s place, and neither is fetched for ever', async () => {
+	it('two series of one title at one source are each handed a place of their own, and keep their own chapter', async () => {
 		const app = theApp();
 		const other = addSeries(`mihon:${SOURCE}:/m/b`, 'A Strip', ['/m/b/1']);
 		const both = [idOf(1), idOf(1, other)];
 		queue.enqueue(both);
 		await round(app);
-		for (const id of both) app.land(id);
-		const place = join(downloadsFolder(), 'Made Up (EN)', 'A Strip', 'Ch. 1.cbz');
-		expect(await round(app)).toEqual([place, place]);
+		expect(app.items.map((i) => i.path)).toEqual([
+			'Made Up (EN)/A Strip/Ch. 1.cbz',
+			'Made Up (EN)/A Strip (2)/Ch. 1.cbz'
+		]);
+		// The first lands alone: the other's place is not taken for it.
+		app.land(idOf(1));
+		const folder = join(downloadsFolder(), 'Made Up (EN)');
+		expect(await round(app)).toEqual([join(folder, 'A Strip', 'Ch. 1.cbz')]);
+		expect(queue.queueRows().map((r) => r.entryId)).toEqual([idOf(1, other)]);
+		expect(app.items.map((i) => i.id)).toEqual([idOf(1, other)]);
+		app.land(idOf(1, other));
+		const landed = await round(app);
+		expect(landed).toEqual([join(folder, 'A Strip (2)', 'Ch. 1.cbz')]);
 		expect(queue.queueRows()).toEqual([]);
-		expect(app.items).toEqual([]);
+		worker.nameWritten(tab, true);
+		await attachWritten(library, [join(folder, 'A Strip', 'Ch. 1.cbz'), ...landed]);
+		expect(await webOf(fileOf(idOf(1))!)).toBe('https://made.up.invalid/m/a/1');
+		expect(await webOf(fileOf(idOf(1, other))!)).toBe('https://made.up.invalid/m/b/1');
+	});
+
+	it('a file already at the first one’s place is not taken for the other’s', async () => {
+		const app = theApp();
+		const other = addSeries(`mihon:${SOURCE}:/m/b`, 'A Strip', ['/m/b/1']);
+		// Both asked about before (a read online, a REFRESH), and nothing handed over yet.
+		await worker.resolveSeries(seriesId, tab, true);
+		await worker.resolveSeries(other, tab, true);
+		const folder = join(downloadsFolder(), 'Made Up (EN)');
+		mkdirSync(join(folder, 'A Strip'), { recursive: true });
+		writeFileSync(join(folder, 'A Strip', 'Ch. 1.cbz'), zip([{ name: '001.jpg', data: page(1) }]));
+		queue.enqueue([idOf(1), idOf(1, other)]);
+		expect(await round(app)).toEqual([join(folder, 'A Strip', 'Ch. 1.cbz')]);
+		expect(queue.queueRows().map((r) => r.entryId)).toEqual([idOf(1, other)]);
+		expect(app.items.map((i) => i.path)).toEqual(['Made Up (EN)/A Strip (2)/Ch. 1.cbz']);
 	});
 
 	it('an extension the app’s engine lost is sent once, for every chapter of it, and they go on', async () => {

@@ -194,6 +194,38 @@ synced folder) is read for its `Mihon/autobackup` backup, which brings a series,
 its chapters and its reading but attaches no files. Any other device's `Mihon/`
 folder is not read.
 
+### Two series of one title
+
+Mihon names a series' folder by its source's name and language and the series'
+title, so two series of one title at one source (two editions, a remake), or at
+two sources of one name, would write to one folder. On a computer or in a tab
+the second's chapter replaced the first's of the same name; on THIS PHONE the
+first's file was taken for the second's, which was then never fetched and
+opened the wrong pages. Mihon's own layout has the same collision.
+
+So before a chapter's place is worked out (a download, a hand-over to the
+phone, a round looking for what landed), `ownFolders` (`engine/worker.ts`)
+gives every series a folder of its own: where two would meet, one keeps the
+title and the other's folder title takes a mark, `A Strip (2)`, then `(3)`,
+whichever is free. Folders are compared as a phone's storage compares them,
+without case, so `A Strip` and `A STRIP` meet too. The title with its mark is
+the series' folder title (`engine_series.title`, a grouped book's
+`engine_title`), and the device's backup names the series by it, so the import
+finds each folder's own series with nothing else told. The series' own title,
+the one every screen shows, does not change: tsundoku's own backup is never
+taken as the source's words ([`SERIES.md`](SERIES.md), "Who speaks for the source").
+
+**Who keeps the title:** the one with files in the folder already, then the
+one here first (its first chapter's entry, which keeps its id through GROUP
+and UNGROUP). One with files is never given a mark: its files are where its
+name says, so every existing folder stays readable. Two that both have files
+in one folder (downloaded before this) keep sharing it: what each has stays
+readable, and a chapter name both have still meets.
+
+`tests/downloads-editions-db.spec.ts` ("two series of one title", and the
+phone's cases) downloads both on a computer, in a tab's worker and through the
+phone's stand-in, and reads back each file's own chapter.
+
 ## Attaching
 
 **Each worker attaches what it just wrote** (`attachWritten`,
@@ -309,7 +341,8 @@ no retries.
 **The device's backup carries the library's own keys and URLs**, never the
 source's new ones, and a series' folder title is fixed at its first download
 (`engine_series.title`), since the importer pairs a folder with its series by
-it. Tested end to end on a series whose source moved its URLs
+it; it takes a mark only where it would share another series' folder ("Two
+series of one title", above). Tested end to end on a series whose source moved its URLs
 (`tests/engine-worker-db.spec.ts`). A chapter's number is its position, but a
 grouped book's position is its slot in the group ([`BOOKS.md`](BOOKS.md)), so
 its number is read from the source's own name for the chapter, as Mihon reads

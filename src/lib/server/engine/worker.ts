@@ -370,18 +370,10 @@ async function atSource(entryId: number, d: Pick<Deps, 'db' | 'now'>) {
 			.get(entryId) as typeof chapter;
 	}
 	if (!chapter) throw new EngineError('The source no longer lists this chapter', 'not-at-source');
-	// The folder a chapter goes to is named by what its source was first called.
-	const book = isBook ? bookOrigin(entryId, d.db)! : null;
-	const series = (
-		book
-			? { title: book.engineTitle ?? book.sourceTitle }
-			: d.db.prepare(`SELECT title FROM engine_series WHERE series_id = ?`).get(e.series_id)
-	) as { title: string };
 
 	return {
 		e,
 		source,
-		series,
 		ext,
 		sourceId,
 		chapterData: { url: chapter.engine_url, name: chapter.name }
@@ -395,7 +387,7 @@ async function atSource(entryId: number, d: Pick<Deps, 'db' | 'now'>) {
  * (doc/READING-ONLINE.md, "Manga online").
  */
 export async function chapterAtSource(entryId: number, d: Pick<Deps, 'db' | 'now'>) {
-	const { e, source, series, ext, sourceId, chapterData } = await atSource(entryId, d);
+	const { e, source, ext, sourceId, chapterData } = await atSource(entryId, d);
 	const pages = await call<{ index: number; url: string; imageUrl: string | null }[]>(
 		ext,
 		'getPageList',
@@ -403,7 +395,7 @@ export async function chapterAtSource(entryId: number, d: Pick<Deps, 'db' | 'now
 		{ sourceId, preferences: preferences(sourceId, d.db) }
 	);
 	if (pages.length === 0) throw new EngineError('The chapter has no pages', 'source');
-	return { e, source, series, pages };
+	return { e, source, pages };
 }
 
 /** Where a chapter's file goes under `downloads/`, as Mihon names it. */
@@ -413,6 +405,125 @@ export const chapterPath = (
 	e: { label: string; title: string; scanlator: string }
 ): string =>
 	[sourceDir(source.name, source.lang), mihonFolderName(seriesTitle), chapterFile(e)].join('/');
+
+/** A series, or a book of a group, whose downloads go to a folder of its title at each of [sources]. */
+type Claim = {
+	book: boolean;
+	id: number;
+	series: number;
+	title: string;
+	/** `<Source> (<LANG>)`, one for each source its chapters are from. */
+	sources: Set<string>;
+};
+
+/** Folders as any disk tells them apart: a phone's storage takes two cases of a name for one. */
+const foldersOf = (c: Claim, title = c.title) =>
+	[...c.sources].map((s) => `${s}/${mihonFolderName(title)}`.toLowerCase());
+
+/** The [n]th series of one title: marked after a title cut short enough for the mark to stay (`mihonFolderName`). */
+const nthTitle = (title: string, n: number) => `${title.slice(0, 220).trimEnd()} (${n})`;
+
+/**
+ * Gives every series a download folder of its own (doc/DOWNLOADS.md, "Two
+ * series of one title"). Mihon names a folder by its source and its series'
+ * title, so two series of one title at one source, or at two sources of one
+ * name, would write to one, and a chapter of one would be taken for the
+ * other's. The title a folder is named by is kept beside the series
+ * (`engine_series.title`, a book's `engine_title`), and it is what the device's
+ * backup calls the series, so one marked `(2)` there finds its own folder at
+ * every import with nothing else told.
+ *
+ * Who has files in a folder keeps its name, then who was here first. One with
+ * files is never renamed: they are where its name says.
+ */
+export function ownFolders(db: Database.Database): void {
+	const rows = db
+		.prepare(
+			`SELECT 0 AS book, es.series_id AS id, es.series_id AS series, es.title, src.name, src.lang
+			FROM engine_series es JOIN engine_sources src ON src.id = es.source_id
+			UNION
+			SELECT 0, es.series_id, es.series_id, es.title, src.name, src.lang
+			FROM entries e JOIN engine_series es ON es.series_id = e.series_id
+				JOIN engine_sources src ON src.id = e.origin_source
+			WHERE e.origin_source != ''
+			UNION
+			SELECT 1, eo.entry_id, e.series_id, eo.engine_title, src.name, src.lang
+			FROM entry_origins eo JOIN entries e ON e.id = eo.entry_id
+				JOIN engine_sources src ON src.id = COALESCE(NULLIF(e.origin_source, ''),
+					substr(eo.origin_key, 7, instr(substr(eo.origin_key, 7), ':') - 1))
+			WHERE eo.engine_title IS NOT NULL`
+		)
+		.all() as {
+		book: number;
+		id: number;
+		series: number;
+		title: string;
+		name: string;
+		lang: string;
+	}[];
+	const claims = new Map<string, Claim>();
+	for (const r of rows) {
+		const key = `${r.book} ${r.id}`;
+		const c = claims.get(key) ?? { ...r, book: r.book === 1, sources: new Set<string>() };
+		c.sources.add(sourceDir(r.name, r.lang));
+		claims.set(key, c);
+	}
+	const count = new Map<string, number>();
+	for (const c of claims.values())
+		for (const f of foldersOf(c)) count.set(f, (count.get(f) ?? 0) + 1);
+	const meets = (c: Claim) => foldersOf(c).some((f) => count.get(f)! > 1);
+	const clash = [...claims.values()].filter(meets);
+	if (clash.length === 0) return;
+
+	const taken = new Set([...claims.values()].filter((c) => !meets(c)).flatMap((c) => foldersOf(c)));
+	const files = db.prepare(
+		`SELECT e.id, s.path, e.file FROM entries e JOIN series s ON s.id = e.series_id
+		WHERE e.series_id = ? AND e.available = 1 AND e.file != ''`
+	);
+	const first = db.prepare(
+		`SELECT MIN(id) AS id FROM entries WHERE series_id = ? AND id NOT IN (SELECT entry_id FROM entry_origins)`
+	);
+	const ranked = clash
+		.map((c) => {
+			const mine = foldersOf(c).map((f) => `/devices/${TSUNDOKU_DEVICE}/mihon/downloads/${f}`);
+			const holds = (files.all(c.series) as { id: number; path: string; file: string }[]).some(
+				(f) =>
+					(!c.book || f.id === c.id) &&
+					mine.some((m) => dirname(join(f.path, f.file)).toLowerCase().endsWith(m))
+			);
+			// An entry keeps its id through GROUP and UNGROUP, a series doesn't.
+			const since = c.book ? c.id : ((first.get(c.series) as { id: number | null }).id ?? Infinity);
+			return { c, holds, since };
+		})
+		.sort((a, b) => Number(b.holds) - Number(a.holds) || a.since - b.since || a.c.id - b.c.id);
+	const name = {
+		series: db.prepare(`UPDATE engine_series SET title = ? WHERE series_id = ?`),
+		book: db.prepare(`UPDATE entry_origins SET engine_title = ? WHERE entry_id = ?`)
+	};
+	db.transaction(() => {
+		for (const { c, holds } of ranked) {
+			const free = (title: string) => foldersOf(c, title).every((f) => !taken.has(f));
+			let title = c.title;
+			if (!holds) for (let n = 2; !free(title); n++) title = nthTitle(c.title, n);
+			for (const f of foldersOf(c, title)) taken.add(f);
+			if (title !== c.title) (c.book ? name.book : name.series).run(title, c.id);
+		}
+	})();
+}
+
+/** The title a chapter's folder is named by, once `atSource` has asked about it: its own series', or its own book's. */
+function folderTitle(entryId: number, db: Database.Database): string {
+	ownFolders(db);
+	return (
+		db
+			.prepare(
+				`SELECT COALESCE(eo.engine_title, eo.source_title, es.title) AS title FROM entries e
+				LEFT JOIN entry_origins eo ON eo.entry_id = e.id
+				LEFT JOIN engine_series es ON es.series_id = e.series_id WHERE e.id = ?`
+			)
+			.get(entryId) as { title: string }
+	).title;
+}
 
 /** The ComicInfo.xml inside it, which is what the importer knows the chapter by. */
 const infoOf = (
@@ -511,7 +622,8 @@ async function cbzWriter(path: string) {
  * order as they come, and renamed.
  */
 export async function downloadChapter(entryId: number, d: Deps): Promise<string> {
-	const { e, source, series, pages } = await chapterAtSource(entryId, d);
+	const { e, source, pages } = await chapterAtSource(entryId, d);
+	const title = folderTitle(entryId, d.db);
 	d.db
 		.prepare(`UPDATE download_queue SET pages = ?, done_pages = 0 WHERE entry_id = ?`)
 		.run(pages.length, entryId);
@@ -519,7 +631,7 @@ export async function downloadChapter(entryId: number, d: Deps): Promise<string>
 	const progress = d.db.prepare(
 		`UPDATE download_queue SET done_pages = done_pages + 1 WHERE entry_id = ?`
 	);
-	const path = join(mihonDir(d), 'downloads', chapterPath(source, series.title, e));
+	const path = join(mihonDir(d), 'downloads', chapterPath(source, title, e));
 	mkdirSync(dirname(path), { recursive: true });
 	const partial = `${path}.partial`;
 	const cbz = await cbzWriter(partial);
@@ -566,7 +678,7 @@ export async function downloadChapter(entryId: number, d: Deps): Promise<string>
 		await cbz.add({
 			name: 'ComicInfo.xml',
 			deflate: true,
-			data: infoOf(e, source, series.title)
+			data: infoOf(e, source, title)
 		});
 		await cbz.finish();
 	} catch (err) {
@@ -972,7 +1084,8 @@ function stampOf(sourceId: string, db: Database.Database): string {
 
 /** How a chapter is fetched without this library: `getPageList` as the engine takes it, and its file. */
 async function handOver(entryId: number, d: Deps) {
-	const { e, source, series, ext, sourceId, chapterData } = await atSource(entryId, d);
+	const { e, source, ext, sourceId, chapterData } = await atSource(entryId, d);
+	const title = folderTitle(entryId, d.db);
 	const body = JSON.stringify({
 		chapterData,
 		method: 'getPageList',
@@ -988,10 +1101,10 @@ async function handOver(entryId: number, d: Deps) {
 	});
 	return {
 		id: entryId,
-		path: chapterPath(source, series.title, e),
+		path: chapterPath(source, title, e),
 		head: ['POST', address, ...headers.map(([k, v]) => `${k}: ${v}`)].join('\n') + '\n',
 		body: Buffer.from(body).toString('base64'),
-		info: infoOf(e, source, series.title),
+		info: infoOf(e, source, title),
 		stamp: stampOf(sourceId, d.db),
 		bytes: Math.round(likelySize(e.series_id, d.db))
 	};
@@ -999,8 +1112,8 @@ async function handOver(entryId: number, d: Deps) {
 
 /**
  * Where each chapter with no file would have one, under `downloads/`. Two of one
- * place are possible: Mihon names a folder by its source and its series' title,
- * and a source can have two series of one title.
+ * place are possible: two chapters of one series that share a name, or two
+ * series whose files were already in one folder (`ownFolders`).
  */
 function placesOf(db: Database.Database): { id: number; path: string }[] {
 	const rows = db
@@ -1099,6 +1212,8 @@ export async function phoneRound(d: Deps, phone: PhoneBridge): Promise<string[]>
 		// Finished while nobody here was looking, or never handed over: the files say which.
 		await phone.refresh();
 		const root = join(mihonDir(d), 'downloads');
+		// Before any file is looked for: one in another series' folder is that one's.
+		ownFolders(d.db);
 		// By chapter, not by path: of two with one place both have landed, or the
 		// other would be handed over again for ever.
 		const there = new Map(placesOf(d.db).map((p) => [p.id, join(root, p.path)]));
