@@ -1879,10 +1879,10 @@ app when it cannot start (handoff `web-edition-start`, its Start-, Fail- and
 Takeover boards; built in card c1128). The pieces:
 
 - **`web/start.js`**: the screen's markup and CSS (Tsumiko's included,
-  "Tsumiko" below), the two scripts the shell runs before its first paint,
-  and the rules (where a start is, what a failure was). The adapter puts the screen into `index.html`
-  (`paintTheStart`, after `holdTheStart`); `boot.js` imports the rest, and
-  the build bundles it into `boot.js`.
+  "Tsumiko" below), the two scripts the shell runs before its first paint, and
+  the rules (where a start is, what a failure was). The adapter puts the
+  screen into `index.html` (`paintTheStart`, after `holdTheStart`); `boot.js`
+  imports the rest, and the build bundles it into `boot.js`.
 - **`web/boot.js`** moves the screen on as each step really finishes, draws a
   failure in its place, and takes it away once the app has drawn.
 - **`web/worker.js`** says when the server's code has loaded and when the
@@ -2168,20 +2168,21 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
 
 ### Where it departs from the handoff
 
-| Where                              | Departs because                                                                                                                                                                                                                                                                              |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Padding on a desktop               | The handoff's desktop board pads the label and the content 32px; the screen uses `--pad` (24px), which is what the library under it uses, so the app opens without the label moving.                                                                                                         |
-| The top bar's left cell on a phone | The handoff pads it 24px and shows 積ん読; the library pads it `--pad` (16px) and hides 積ん読 on a phone, and the screen does what the library does, so the wordmark does not move when the app opens.                                                                                      |
-| Where the band sits                | The handoff draws the takeover band under the screen's bar. A takeover can come from any screen, so the layout draws it, and the layout's bands sit above the screen's bar (where incognito's is).                                                                                           |
-| The action's name                  | "NEW SHELF" is the form action's own name in words (`newShelf`), not a label written for it, and stays English in the Portuguese app.                                                                                                                                                        |
-| The site's name                    | The handoff writes tsundoku.lt; the screens say the address they are on (`location.host`).                                                                                                                                                                                                   |
-| COPY and COPY THE ADDRESS          | Say COPIED for 2 s after copying; the handoff draws no answer.                                                                                                                                                                                                                               |
-| "Read more" buttons                | The handoff gives them no destination; they open the sections of this document above, in the public repository.                                                                                                                                                                              |
-| The unknown failure's error line   | The handoff's `Error: [TEXT]`; the error is printed as the browser prints it, its name first (`TypeError: …`), so a server worker's `Error: …` is not doubled.                                                                                                                               |
-| A failure's title on a desktop     | Not drawn; the tablet's 28px.                                                                                                                                                                                                                                                                |
-| Tsumiko's per-state check          | The handoff asks a unit check that each step and failure shows one face and one line. The unit runner (Node, no DOM) has no CSS engine, so that check is in the browser spec, with real CSS in both browsers; the unit spec checks her markup, her CSS's presence and order, and her weight. |
-| Tsumiko's CSS                      | Split one rule per line, like the rest of `START_STYLE`; no value changed. 3,570 bytes rather than the handoff's 3,526, 2,844 gzipped with the rest of her rather than 2,811.                                                                                                                |
-| Wide layouts                       | The handoff's landscape board (text beside the steps, 48px apart, steps 460px) applies from 1024px wide; its desktop board (56px, 440px) where the app has its desktop layout (a fine pointer as well).                                                                                      |
+| Where                              | Departs because                                                                                                                                                                                                                                                                                                                                                                               |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Padding on a desktop               | The handoff's desktop board pads the label and the content 32px; the screen uses `--pad` (24px), which is what the library under it uses, so the app opens without the label moving.                                                                                                                                                                                                          |
+| The top bar's left cell on a phone | The handoff pads it 24px and shows 積ん読; the library pads it `--pad` (16px) and hides 積ん読 on a phone, and the screen does what the library does, so the wordmark does not move when the app opens.                                                                                                                                                                                       |
+| Where the band sits                | The handoff draws the takeover band under the screen's bar. A takeover can come from any screen, so the layout draws it, and the layout's bands sit above the screen's bar (where incognito's is).                                                                                                                                                                                            |
+| The action's name                  | "NEW SHELF" is the form action's own name in words (`newShelf`), not a label written for it, and stays English in the Portuguese app.                                                                                                                                                                                                                                                         |
+| The site's name                    | The handoff writes tsundoku.lt; the screens say the address they are on (`location.host`).                                                                                                                                                                                                                                                                                                    |
+| COPY and COPY THE ADDRESS          | Say COPIED for 2 s after copying; the handoff draws no answer.                                                                                                                                                                                                                                                                                                                                |
+| "Read more" buttons                | The handoff gives them no destination; they open the sections of this document above, in the public repository.                                                                                                                                                                                                                                                                               |
+| The unknown failure's error line   | The handoff's `Error: [TEXT]`; the error is printed as the browser prints it, its name first (`TypeError: …`), so a server worker's `Error: …` is not doubled.                                                                                                                                                                                                                                |
+| A failure's title on a desktop     | Not drawn; the tablet's 28px.                                                                                                                                                                                                                                                                                                                                                                 |
+| Tsumiko's per-state check          | The handoff asks a unit check that each step and failure shows one face and one line. The unit runner (Node, no DOM) has no CSS engine, so that check is in the browser spec, with real CSS in both browsers; the unit spec checks her markup, her CSS's presence and order, and her weight.                                                                                                  |
+| Tsumiko in both themes             | The handoff asks a light run compared against a dark run. Each theme has a run of its own, started in it (`web/tests/start.e2e.ts`, "is drawn in the … theme"), but the colours are compared within one run: the other theme is put on the same screen by setting `data-theme`, and her face, accent and ribbon must change with it. A light run's colours are never set beside a dark run's. |
+| Tsumiko's CSS                      | Split one rule per line, like the rest of `START_STYLE`; no value changed. 3,570 bytes rather than the handoff's 3,526, 2,844 gzipped with the rest of her rather than 2,811.                                                                                                                                                                                                                 |
+| Wide layouts                       | The handoff's landscape board (text beside the steps, 48px apart, steps 460px) applies from 1024px wide; its desktop board (56px, 440px) where the app has its desktop layout (a fine pointer as well).                                                                                                                                                                                       |
 
 ### What it does not do yet
 
@@ -2218,13 +2219,13 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   `destination` it passes on.
 - `tests/web/request-lanes.spec.ts`, in the unit suite: which lane a request
   goes in and the lanes' order ("Pages before pictures").
-- `tests/web/start.spec.ts`, in the unit suite: the starting screen's
-  rules (`web/start.js`): where a start is and what it carries over a
-  reload, what the screen says at each step (drawn on stand-in elements,
-  from the function's own text as the shell inlines it), what each failure
-  was, the could-not-start screens' words, the shell's painting, and
-  Tsumiko's markup, CSS and weight. `tests/web/takeover.spec.ts`: a lost write's answer, and
-  the band's words for it.
+- `tests/web/start.spec.ts`, in the unit suite: the starting screen's rules
+  (`web/start.js`): where a start is and what it carries over a reload, what
+  the screen says at each step (drawn on stand-in elements, from the
+  function's own text as the shell inlines it), what each failure was, the
+  could-not-start screens' words, the shell's painting, and Tsumiko's markup,
+  CSS and weight. `tests/web/takeover.spec.ts`: a lost write's answer, and the
+  band's words for it.
 - **`yarn run test:web`**: the web build in Chromium and Firefox
   (`playwright.web.config.ts`, specs in `web/tests/`). It builds `build-web/`
   (under the same build lock as the main suite's build), serves it on 4185,
@@ -2234,30 +2235,45 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   files passing the server by. `web/tests/start.e2e.ts` opens the web edition
   as "Starting, and when it cannot" describes: the steps' marks and the rule,
   FIRST VISIT and its reload, a later visit, the app opening without its
-  wordmark moving (desktop and phone), the screen's measurements, each
-  failure it can force (no service workers, no Web Locks, storage refused by
-  the page or by the server worker's pool, a missing part found by the
-  server worker, anything else), Tsumiko (one face and one line per step and
-  per failure, her line on each real failure, not before the reveal nor on a
-  later visit nor under 520 px tall, both themes and the ribbon, and that she
-  is in the served `index.html` and not in `boot.js`), and a write
-  lost in a takeover. `web/tests/start-locale.e2e.ts` opens it in a
-  Portuguese browser: `<html lang>` and every word of GET STARTED's open step,
-  its two ways and the sidebar in one language, the tab's and its server's,
-  whatever the browser's `Accept-Language` says, and in English under the
-  cookie a choice of English leaves ([`I18N.md`](I18N.md), "Tests"); the
-  rest of the suite runs in `en-US`, pinned in the config. `web/tests/csp.e2e.ts` runs the build under its Content-Security-Policy, from a host of its own (`web/tests/csp-server.ts`): the start, a write and a reload with nothing refused, the three policies on what ran, the script sandbox under the engine worker's policy and refused under the page's, the plugin box under its own on a later visit, an HLS episode playing, and this document quoting the three ("The Content-Security-Policy"). `web/tests/novels.e2e.ts` runs novel plugins, a hostile one among them, with no policy from the host and under these ([`NOVELS.md`](NOVELS.md), "Its tests"). `web/tests/anime.e2e.ts` plays an episode, HLS and MP4, from a source and an engine stood in for ([`ANIME.md`](ANIME.md), "In a tab and on THIS PHONE"). `web/tests/engine-profile.e2e.ts`, with the engine's jar, walks to a chapter's first page with the timing log on, once with the jar just forgotten by the service worker and once with everything kept, holds the shape of each call's split and the start's record, and attaches the records, a table and time to first page ("Where a call's time goes"). `web/tests/folder.e2e.ts` reads a folder of the reader's own
+  wordmark moving (desktop and phone), the screen's measurements, each failure
+  it can force (no service workers, no Web Locks, storage refused by the page
+  or by the server worker's pool, a missing part found by the server worker,
+  anything else), Tsumiko (one face and one line per step and per failure, her
+  line on each real failure, not before the reveal nor on a later visit nor
+  under 520 px tall, both themes and the ribbon, and that she is in the served
+  `index.html` and not in `boot.js`), and a write lost in a takeover.
+  `web/tests/start-locale.e2e.ts` opens it in a Portuguese browser:
+  `<html lang>` and every word of GET STARTED's open step, its two ways and
+  the sidebar in one language, the tab's and its server's, whatever the
+  browser's `Accept-Language` says, and in English under the cookie a choice
+  of English leaves ([`I18N.md`](I18N.md), "Tests"); the rest of the suite
+  runs in `en-US`, pinned in the config. `web/tests/csp.e2e.ts` runs the build
+  under its Content-Security-Policy, from a host of its own
+  (`web/tests/csp-server.ts`): the start, a write and a reload with nothing
+  refused, the three policies on what ran, the script sandbox under the engine
+  worker's policy and refused under the page's, the plugin box under its own
+  on a later visit, an HLS episode playing, and this document quoting the
+  three ("The Content-Security-Policy"). `web/tests/novels.e2e.ts` runs novel
+  plugins, a hostile one among them, with no policy from the host and under
+  these ([`NOVELS.md`](NOVELS.md), "Its tests"). `web/tests/anime.e2e.ts`
+  plays an episode, HLS and MP4, from a source and an engine stood in for
+  ([`ANIME.md`](ANIME.md), "In a tab and on THIS PHONE").
+  `web/tests/engine-profile.e2e.ts`, with the engine's jar, walks to a
+  chapter's first page with the timing log on, once with the jar just
+  forgotten by the service worker and once with everything kept, holds the
+  shape of each call's split and the start's record, and attaches the records,
+  a table and time to first page ("Where a call's time goes").
+  `web/tests/folder.e2e.ts` reads a folder of the reader's own
   ([`WEB-FOLDER.md`](WEB-FOLDER.md), "Testing"), `web/tests/import.e2e.ts`
   imports a Mihon backup ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "In the web
-  edition"), `web/tests/duplicates.e2e.ts` finds the same book twice in a picked
-  folder ([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md), "In the web edition"), and
-  `web/tests/cloud.e2e.ts`
-  the reader's cloud storage, every service stood in for
-  ([`WEB-CLOUD.md`](WEB-CLOUD.md), "Testing"). `web/tests/downloads.e2e.ts`
-  downloads a manga's chapters into the tab and reads them with the network off,
-  and `web/tests/phone-downloads.e2e.ts` does it in LOCAL with the app stood in for
-  ([`DOWNLOADS.md`](DOWNLOADS.md), "Where each edition downloads"). doc/TESTING.md,
-  "The web edition".
+  edition"), `web/tests/duplicates.e2e.ts` finds the same book twice in a
+  picked folder ([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md), "In the web
+  edition"), and `web/tests/cloud.e2e.ts` the reader's cloud storage, every
+  service stood in for ([`WEB-CLOUD.md`](WEB-CLOUD.md), "Testing").
+  `web/tests/downloads.e2e.ts` downloads a manga's chapters into the tab and
+  reads them with the network off, and `web/tests/phone-downloads.e2e.ts` does
+  it in LOCAL with the app stood in for ([`DOWNLOADS.md`](DOWNLOADS.md),
+  "Where each edition downloads"). doc/TESTING.md, "The web edition".
 - `tests/web/fs.spec.ts`, `kept-files.spec.ts` and `phone-files.spec.ts`, in the
   unit suite: the files, against Node's own; the large ones beside the table; and
   the phone app's folder ("Files").
