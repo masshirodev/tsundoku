@@ -370,6 +370,52 @@ describe('the preview, and IMPORT', () => {
 		}
 	});
 
+	it('counts as rated only the series the viewer may see, and never more than it rated', () => {
+		const stored = b.importRow(first)!.outcome;
+		const made = db()
+			.prepare(`SELECT series_id FROM import_series WHERE import_id = ? AND created = 1`)
+			.pluck()
+			.all(first) as number[];
+		const shown = made.filter(
+			(id) => db().prepare(`SELECT hidden FROM series WHERE id = ?`).pluck().get(id) === 0
+		);
+		expect(shown.length).toBeGreaterThan(2);
+		const rate = db().prepare(`UPDATE series SET rating = ? WHERE id = ?`);
+		const hide = db().prepare(`UPDATE series SET hidden = ? WHERE id = ?`);
+		const setOutcome = db().prepare(`UPDATE imports SET outcome = ? WHERE id = ?`);
+		const told = (reveal: boolean) => {
+			const entry = log.importLog(reveal).find((e) => e.kind === 'backup' && e.id === first);
+			const row = log.visibleRow(b.importRow(first)!, reveal).outcome.rated;
+			expect(entry?.kind === 'backup' ? entry.outcome.rated : null).toBe(row);
+			return row;
+		};
+		const before = shown.map((id) =>
+			db().prepare(`SELECT rating FROM series WHERE id = ?`).pluck().get(id)
+		);
+		try {
+			setOutcome.run(JSON.stringify({ ...stored, rated: 2 }), first);
+			for (const id of shown) rate.run(0, id);
+			rate.run(8, shown[0]);
+			rate.run(6, shown[1]);
+			expect([told(false), told(true)]).toEqual([2, 2]);
+			hide.run(1, shown[0]);
+			expect([told(false), told(true)]).toEqual([1, 2]);
+			hide.run(0, shown[0]);
+			// A third the reader rated since isn't one it did.
+			rate.run(9, shown[2]);
+			expect(told(false)).toBe(2);
+			// One from before the count was kept has none to say.
+			const { rated: _rated, ...older } = stored;
+			void _rated;
+			setOutcome.run(JSON.stringify(older), first);
+			expect(told(false)).toBeUndefined();
+		} finally {
+			shown.forEach((id, i) => rate.run(before[i], id));
+			hide.run(0, shown[0]);
+			setOutcome.run(JSON.stringify(stored), first);
+		}
+	});
+
 	it('names in its log entry only the shelves a series the viewer may see is on', () => {
 		const stored = b.importRow(first)!.outcome;
 		// What the import put on shelves: 'To Read', with only Myst on it.

@@ -157,13 +157,16 @@ test.beforeAll(async () => {
 				{ id: '424242', name: 'Secret Source Name' },
 				{ id: '434343', name: 'Open Source Name' }
 			],
-			shelves: ['Secret Shelf Name', 'Open Shelf Name']
+			shelves: ['Secret Shelf Name', 'Open Shelf Name'],
+			rated: 2
 		})
 	);
+	// One of the two it rated is hidden, and so is the lone import's one.
+	db.prepare(`UPDATE series SET rating = 8 WHERE id IN (6332, 6336, 6339)`).run();
 	// The shelves the file made: one only a hidden series is on, one a
 	// visible series it created is on. The lone import's one shelf is its
-	// hidden series' alone, a category was left out of it, and nothing was
-	// rated by a category: with reveal off only LEFT OUT is left to draw.
+	// hidden series' alone, and so is its one rating, and a category was left
+	// out of it: with reveal off only LEFT OUT is left to draw.
 	const shelf = db.prepare(`INSERT INTO collections (name, position) VALUES (?, 90)`);
 	const onShelf = db.prepare(
 		`INSERT INTO collection_series (collection_id, series_id) VALUES (?, ?)`
@@ -172,7 +175,7 @@ test.beforeAll(async () => {
 	onShelf.run(shelf.run('Open Shelf Name').lastInsertRowid, 6336);
 	onShelf.run(shelf.run('Only Hidden Shelf').lastInsertRowid, 6339);
 	db.prepare(`UPDATE imports SET outcome = ? WHERE id = 6338`).run(
-		JSON.stringify({ shelves: ['Only Hidden Shelf'], leftOut: ['Skipped Category'], rated: 0 })
+		JSON.stringify({ shelves: ['Only Hidden Shelf'], leftOut: ['Skipped Category'], rated: 1 })
 	);
 	db.close();
 	// `vite` itself rather than `npx vite`, so the pid is the server's.
@@ -247,10 +250,10 @@ test('the result page says the same, closed, and names none of it', async ({ pag
 	await expect(fold).not.toHaveAttribute('open', /.*/);
 	// The shelves counted are the ones named: the open one alone.
 	await expect(page.locator('.lab', { hasText: 'WHAT CAME IN' })).toHaveText(
-		/01 — WHAT CAME IN\s*1\s+SHELF · 0 RATED$/
+		/01 — WHAT CAME IN\s*1\s+SHELF · 1 RATED$/
 	);
 	const result = page.getByRole('region', { name: 'The result' });
-	await expect(result.getByText('1 shelf, and 0 rated from a category')).toBeVisible();
+	await expect(result.getByText('1 shelf, and 1 rated from a category')).toBeVisible();
 	await expect(result.getByText('OPEN SHELF NAME', { exact: true })).toBeVisible();
 	await noSecrets(page);
 	await noHiddenShelves(page, 'The result', 'Open Shelf Name');
@@ -280,7 +283,8 @@ test('every shelf of an import hidden leaves the categories left out, with no se
 	const result = page.getByRole('region', { name: 'The result' });
 	// The categories left out are still named, with no count of nothing above them.
 	await expect(result.getByText('SKIPPED CATEGORY LEFT OUT', { exact: true })).toBeVisible();
-	await expect(result.getByText('0 shelves, and 0 rated from a category')).toHaveCount(0);
+	await expect(result.getByText('rated from a category')).toHaveCount(0);
+	await expect(page.locator('.lab', { hasText: 'WHAT CAME IN' })).toHaveText(/ · 0 RATED$/);
 	await noSecrets(page);
 	await noHiddenShelves(page, 'The result', 'Skipped Category');
 });
@@ -313,7 +317,7 @@ test('with reveal on, the same lines where they are today, and no section', asyn
 	await expect(log.getByText('SECRET SHELF NAME · OPEN SHELF NAME', { exact: true })).toBeVisible();
 	await page.goto('/import/6330');
 	await expect(page.locator('.lab', { hasText: 'WHAT CAME IN' })).toHaveText(
-		/01 — WHAT CAME IN\s*2\s+SHELVES · 0 RATED$/
+		/01 — WHAT CAME IN\s*2\s+SHELVES · 2 RATED$/
 	);
 	await page.goto('/import/log?open=backup:6338');
 	await expect(

@@ -100,6 +100,8 @@ export function sourcesLacking(
  *   series are on is not named, and neither is one the visible series were
  *   taken off since, or one renamed or deleted: like the sources, it reads
  *   the present, and fails toward hiding.
+ * - `rated`: with reveal on, as stored. With reveal off, the series among them this
+ *   viewer may see (`visibleRated`).
  *
  * Each field is filtered on its own: an import that lacked no source still
  * has its shelves filtered, which is the usual case.
@@ -112,7 +114,26 @@ export function visibleRow(
 	const outcome = { ...row.outcome };
 	if (outcome.noSource) outcome.noSource = lackingSources(row, reveal, db);
 	if (outcome.shelves && !reveal) outcome.shelves = visibleShelves(row, db);
+	if (outcome.rated !== undefined && !reveal) outcome.rated = visibleRated(row, db);
 	return { ...row, outcome };
+}
+
+/**
+ * How many series the import rated, of those this viewer may see: the visible series it
+ * created that have a rating now. Which ones a category rated is not kept, and one rated
+ * since by the reader would be counted too, so it is never more than the number stored.
+ * It can be less: a rating taken off since, or a rated series deleted, is not counted.
+ */
+function visibleRated(row: ImportRow, db: Database.Database): number {
+	const now = db
+		.prepare(
+			`SELECT COUNT(*) FROM import_series i JOIN series s ON s.id = i.series_id
+			JOIN roots r ON r.id = s.root_id
+			WHERE i.import_id = ? AND i.created = 1 AND s.rating > 0 AND ${visibleWhere(false)}`
+		)
+		.pluck()
+		.get(row.id) as number;
+	return Math.min(now, row.outcome.rated ?? 0);
 }
 
 /**

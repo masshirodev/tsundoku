@@ -405,8 +405,9 @@ taken off since, or one renamed or deleted: it reads the present and fails
 toward hiding. Only created series count, since only they put a name in the
 outcome: a series it merged with, put on a shelf of that name by hand, does
 not name it. The counts follow the names (the result page's `1 SHELF` and its
-row), and nothing hidden is counted for them in the section; `RATED` still
-counts every series rated by a category, a bare number. When no shelf is left
+row), and nothing hidden is counted for them in the section. `RATED` counts the
+visible series it created that have a rating now, never more than it rated
+(`visibleRated`): less where a rating was taken off since. When no shelf is left
 and categories were left out, the line reads `<CATEGORIES> LEFT OUT` alone.
 A refused file is listed (NOT READ). A preview nobody
 imported is not an import and is not listed. `?open=backup:<id>` (or
