@@ -45,7 +45,7 @@ test('SORT opens a list of blocky choices, picks one, and the grid takes its ord
 	await expect(cell(page)).toHaveAttribute('aria-expanded', 'true');
 	// FILTER's rows, as a column: 52px cells in 14px mono, the full-ink rule on top.
 	const opts = menu(page).getByRole('menuitemradio');
-	await expect(opts).toHaveCount(6);
+	await expect(opts).toHaveCount(7);
 	for (const opt of await opts.all()) {
 		expect((await opt.boundingBox())!.height).toBeGreaterThanOrEqual(52);
 		await expect(opt).toHaveCSS('font-size', '14px');

@@ -2218,6 +2218,7 @@ test('SORT is a menu, and the toggle beside it turns the order round', async ({ 
 		'PROGRESS',
 		'TITLE',
 		'RATING',
+		'PUBLIC SCORE',
 		'RANDOM'
 	]);
 	await expect(page.getByRole('menuitemradio', { checked: true })).toHaveText('RECENTLY READ');
