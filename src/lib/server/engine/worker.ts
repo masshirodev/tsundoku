@@ -7,6 +7,7 @@ import type Database from 'better-sqlite3';
 import { getDb } from '../db.ts';
 import { zip } from '../zip-write.ts';
 import { comicInfoXml } from '../../import/comicinfo.ts';
+import { chapterNumberOf } from '../../import/chapter-number.ts';
 import { encodeBackup, type MihonBackup, type MihonManga } from '../../import/mihon-backup.ts';
 import { mihonFolderName } from '../../import/mihon-plan.ts';
 import { parseKey } from '../../library/downloads.ts';
@@ -649,12 +650,16 @@ export function deviceBackup(db: Database.Database): MihonBackup {
 		});
 	}
 	// A grouped book is its own manga at its source: its folder and
-	// its file come back through its own key, whichever series holds it now.
+	// its file come back through its own key, whichever series holds it now. Its
+	// number is read from the source's own name for the chapter, as Mihon reads
+	// it: its position here is its slot in the group, which its source never
+	// said. Unknown (-1) when the name has none.
 	const books = db
 		.prepare(
 			`SELECT eo.origin_key, eo.engine_title, eo.source_title, e.source_url, e.label, e.title,
-				e.scanlator, e.position, e.added_at
+				e.scanlator, e.added_at, c.name AS source_name
 			FROM entry_origins eo JOIN entries e ON e.id = eo.entry_id
+			LEFT JOIN engine_chapters c ON c.entry_id = e.id
 			WHERE eo.engine_url IS NOT NULL AND e.source_url != ''`
 		)
 		.all() as {
@@ -665,8 +670,8 @@ export function deviceBackup(db: Database.Database): MihonBackup {
 		label: string;
 		title: string;
 		scanlator: string;
-		position: number;
 		added_at: number;
+		source_name: string | null;
 	}[];
 	for (const b of books) {
 		const key = parseKey(b.origin_key);
@@ -694,7 +699,7 @@ export function deviceBackup(db: Database.Database): MihonBackup {
 					lastPageRead: 0,
 					dateFetch: b.added_at,
 					dateUpload: b.added_at,
-					number: b.position,
+					number: chapterNumberOf(b.source_title, b.source_name ?? ''),
 					sourceOrder: 0
 				}
 			],

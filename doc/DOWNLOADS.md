@@ -310,7 +310,10 @@ no retries.
 source's new ones, and a series' folder title is fixed at its first download
 (`engine_series.title`), since the importer pairs a folder with its series by
 it. Tested end to end on a series whose source moved its URLs
-(`tests/engine-worker-db.spec.ts`).
+(`tests/engine-worker-db.spec.ts`). A chapter's number is its position, but a
+grouped book's position is its slot in the group ([`BOOKS.md`](BOOKS.md)), so
+its number is read from the source's own name for the chapter, as Mihon reads
+one, and is unknown (-1) when the name has none or isn't kept.
 
 ### The screens' backend
 
