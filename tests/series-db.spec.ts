@@ -510,6 +510,80 @@ describe('the source a series’ tags search', () => {
 			else process.env.ENGINE_TOKEN = before.token;
 		}
 	});
+	it('names a merged show’s last season’s source, not the first season’s its own key holds', async () => {
+		const { tagSourceOf } = await import('../src/routes/series/[id]/tag-source.server');
+		const { forgetSourceUse } = await import('$lib/server/library-sources');
+		const { mergeSeasons } = await import('$lib/server/books');
+		const db = getDb();
+		const root = (
+			db.prepare(`SELECT id FROM roots WHERE hidden = 0 LIMIT 1`).get() as { id: number }
+		).id;
+		// The sources the case above installs, here again so this case stands alone.
+		const ext = db.prepare(
+			`INSERT OR IGNORE INTO engine_extensions (pkg, name, kind, version_code, version_name, lib, handle, installed_at, updated_at, failed)
+			VALUES (?, ?, ?, 1, '1', '1', ?, 0, 0, ?)`
+		);
+		const src = db.prepare(
+			`INSERT OR IGNORE INTO engine_sources (id, pkg, name, lang, base_url) VALUES (?, ?, ?, 'en', '')`
+		);
+		ext.run('t.manga', 'Comics', 'manga', 't.manga'.padEnd(64, '0'), '');
+		src.run('7100', 't.manga', 'Comics Here');
+		ext.run('t.broken', 'Broken', 'manga', 't.broken'.padEnd(64, '0'), 'protobuf');
+		src.run('7300', 't.broken', 'Broken Here');
+		ext.run('t.hidden', 'Hidden', 'manga', 't.hidden'.padEnd(64, '0'), '');
+		src.run('7400', 't.hidden', 'Hidden Here');
+		const add = (title: string, key: string, hidden = 0) =>
+			Number(
+				db
+					.prepare(
+						`INSERT INTO series (root_id, title, kind, source, hue, added_at, indexed_at, origin_key, in_library, hidden)
+						VALUES (?, ?, 'anime', 'aniyomi', 0, 0, 0, ?, 1, ?)`
+					)
+					.run(root, title, key, hidden).lastInsertRowid
+			);
+		// Season 1 on a source whose page cannot open (broken), season 2 on one that can.
+		const show = add('T Two Seasons', 'aniyomi:7300:/s1');
+		const second = add('T Two Seasons 2', 'aniyomi:7100:/s2');
+		mergeSeasons({ seriesIds: [show, second] });
+		// The merge writes each season's key into its row; the show's own is still season 1's.
+		expect(db.prepare(`SELECT origin_key FROM series WHERE id = ?`).pluck().get(show)).toBe(
+			'aniyomi:7300:/s1'
+		);
+		expect(
+			db
+				.prepare(
+					`SELECT season, origin_key FROM series_season_facts WHERE series_id = ? ORDER BY season`
+				)
+				.all(show)
+		).toEqual([
+			{ season: 1, origin_key: 'aniyomi:7300:/s1' },
+			{ season: 2, origin_key: 'aniyomi:7100:/s2' }
+		]);
+		// The same first season alone, with no rows of seasons: its own key, which names none.
+		const alone = add('T One Season', 'aniyomi:7300:/s9');
+		// A show whose last season is on a source mostly hidden here.
+		const hiddenShow = add('T Hidden Seasons', 'aniyomi:7100:/h1');
+		const hiddenSecond = add('T Hidden Seasons 2', 'aniyomi:7400:/h2');
+		mergeSeasons({ seriesIds: [hiddenShow, hiddenSecond] });
+		for (const n of [5, 6, 7]) add(`T Hidden ${n}`, `mihon:7400:/h${n}`, 1);
+		forgetSourceUse();
+
+		const before = { url: process.env.ENGINE_URL, token: process.env.ENGINE_TOKEN };
+		process.env.ENGINE_URL = 'http://127.0.0.1:1';
+		process.env.ENGINE_TOKEN = 'spec';
+		try {
+			expect(tagSourceOf(show, true)).toEqual({ id: '7100', name: 'Comics Here' });
+			expect(tagSourceOf(show, false)).toEqual({ id: '7100', name: 'Comics Here' });
+			expect(tagSourceOf(alone, true)).toBeNull();
+			expect(tagSourceOf(hiddenShow, false)).toBeNull();
+			expect(tagSourceOf(hiddenShow, true)).toEqual({ id: '7400', name: 'Hidden Here' });
+		} finally {
+			if (before.url === undefined) delete process.env.ENGINE_URL;
+			else process.env.ENGINE_URL = before.url;
+			if (before.token === undefined) delete process.env.ENGINE_TOKEN;
+			else process.env.ENGINE_TOKEN = before.token;
+		}
+	});
 });
 
 describe('PUT ON A SHELF under ADDED TO THE LIBRARY, and its UNDO', () => {
