@@ -1577,6 +1577,7 @@
 	"cloud_way_title": "Do seu armazenamento na nuvem",
 	"cloud_way_files": "Abrir arquivos deste aparelho",
 	"cloud_not_offered": "NÃO OFERECIDO NESTA VERSÃO",
+	"cloud_not_on_phone": "AINDA NÃO NESTE CELULAR · NENHUM SERVIÇO CONHECE O ENDEREÇO DO PRÓPRIO APP, ENTÃO ENTRAR NÃO TEM PARA ONDE VOLTAR",
 	"cloud_row_signing": "ENTRANDO, NA JANELA DE {company}",
 	"cloud_row_cancelled": "ENTRADA CANCELADA · NADA GUARDADO",
 	"cloud_row_signed": "CONECTADO · {account}",

@@ -13,6 +13,7 @@
 	} from '$lib/web/cloud/services';
 	import { cloud, refreshCloud, serviceNow } from '$lib/web/cloud/state.svelte';
 	import { companyOf, seesLine } from '$lib/web/cloud/view';
+	import { editionHere } from '$lib/web/room';
 
 	/**
 	 * GET STARTED's cloud storage in the web edition (handoff
@@ -24,12 +25,16 @@
 	 * SIGN IN →: a button that could do nothing read as one that should work.
 	 * With none offered the block is not drawn at all (StartList.svelte draws
 	 * the folder alone then; doc/WEB-CLOUD.md, "Configuration"). `only` draws
-	 * one service's row alone: SETTINGS' row of a service not signed in.
+	 * one service's row alone: SETTINGS' row of a service not signed in. On
+	 * THIS PHONE every row is drawn so, NOT YET with its reason: no service
+	 * knows the app's own address (`local.tsundoku.invalid`), so a sign-in
+	 * would have nowhere to come back to (doc/PARITY.md).
 	 */
 	let { only = null }: { only?: CloudService | null } = $props();
 
 	let host = $state('');
 	const config = cloudConfig();
+	const phone = editionHere() === 'local';
 
 	onMount(() => {
 		host = location.host.toUpperCase();
@@ -51,13 +56,15 @@
 </script>
 
 {#snippet row(s: CloudService)}
-	{@const on = offered(s, config)}
+	{@const on = !phone && offered(s, config)}
 	{@const a = serviceNow(s)}
 	<li class:off={!on} data-cloud-service={s}>
 		<span class="tx">
 			<span class="a">{SERVICE_NAME[s]}</span>
 			<span class="k sees">
-				{#if !on}
+				{#if phone}
+					{m.cloud_not_on_phone()}
+				{:else if !on}
 					{m.cloud_not_offered()}
 				{:else if cloud.signing === s}
 					{m.cloud_row_signing({ company: companyOf(s) })}

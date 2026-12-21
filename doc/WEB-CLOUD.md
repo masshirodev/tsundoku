@@ -437,7 +437,14 @@ GOOGLE’S WINDOW` with SHOW IT AGAIN and CANCEL.
   three rows. The service's row has the account, how long the sign-in lasts,
   SIGN OUT and REMOVE. PICKED has what was picked and ADD MORE. KEPT has how
   it is kept, RESCAN and CHANGE. A service not signed in has GET STARTED's
-  row. One NOT READ row covers every service.
+  row. One NOT READ row covers every service. **On THIS PHONE** every
+  service's row is dimmed, with no SIGN IN, and says `NOT YET ON THIS PHONE ·
+NO SERVICE KNOWS THE APP’S OWN ADDRESS, SO A SIGN-IN HAS NOWHERE TO COME
+BACK TO` (`CloudStart.svelte`): the app's origin (`local.tsundoku.invalid`)
+  is registered with no service. No service can be signed in there already: a
+  sign-in is kept in the browser that made it, and a library file opened on
+  the phone carries none (`cloud_source` stays as it was,
+  `src/lib/library-file/putback.ts`). GET STARTED draws no cloud way there.
 - **REMOVE** (`RemoveCloudSheet.svelte`, Settings-Remove-Desktop): keep its
   series (the default) or take them out, remembered by series key, as the
   folder's REMOVE does (`takeOutUnder`, `picked.ts`). Either way the sign-in

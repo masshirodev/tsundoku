@@ -1577,6 +1577,7 @@
 	"cloud_way_title": "From your cloud storage",
 	"cloud_way_files": "Open files from this device",
 	"cloud_not_offered": "NOT OFFERED IN THIS BUILD",
+	"cloud_not_on_phone": "NOT YET ON THIS PHONE · NO SERVICE KNOWS THE APP’S OWN ADDRESS, SO A SIGN-IN HAS NOWHERE TO COME BACK TO",
 	"cloud_row_signing": "SIGNING IN, IN {company}’S WINDOW",
 	"cloud_row_cancelled": "SIGN-IN CANCELLED · NOTHING KEPT",
 	"cloud_row_signed": "SIGNED IN · {account}",
