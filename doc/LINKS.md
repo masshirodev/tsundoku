@@ -998,9 +998,9 @@ Extra Edition`, `SPIN-OFF Gun Gale Online`), whatever its format or
     first). **`ALREADY UNDONE` ends the band as a successful UNDO would**:
     the queue goes back, the offer goes, and the season is drawn again, while
     the reason stays in its own band (`ALREADY UNDONE · NOTHING UNDONE`), so
-    the reader sees why the band left. **Every other refusal (`LINKED OR
-DECIDED AGAIN SINCE`, `SEASON N HOLDS ITS ENTRY NOW`) and a press that
-    gets no answer keep the band and its UNDO**, with the
+    the reader sees why the band left. **Every other refusal
+    (`LINKED OR DECIDED AGAIN SINCE`, `SEASON N HOLDS ITS ENTRY NOW`) and a
+    press that gets no answer keep the band and its UNDO**, with the
     reason said in its own band above it (`… · NOTHING UNDONE`, or
     `THE WORKSTATION DID NOT ANSWER · NOTHING CHANGED`), so it can be pressed
     again; so does another decision failing while the band is up. Only a
