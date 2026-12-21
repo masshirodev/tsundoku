@@ -187,8 +187,12 @@ proto tcp`. firewalld: a rich rule in the default zone, limited to the
   `TSUNDOKU_FIREWALL_QUIET_MS`, and `TSUNDOKU_LAN_SELF_REACHES=1` (read by
   `startListeners`), which counts the computer's own requests as a phone's:
   the e2e's only "phone" is this machine on its own home address, so its two
-  NO PHONE HAS REACHED cases set it, and every install a "phone" pairs with, and the skip itself is proved by
-  `tests/lan-listen.spec.ts` instead.
+  NO PHONE HAS REACHED cases set it, and so does every install a "phone"
+  pairs with (`tests/friend-setup.ts`'s, which serves every friend file but
+  the firewall's, and `friend-pair-firefox.e2e.ts`'s own). With it set, no
+  e2e walks the computer reaching itself: the mark is held by
+  `tests/lan-listen.spec.ts` and the pair route's refusal by
+  `tests/pair-code-db.spec.ts` instead.
 
 HELP's 04 says the same ([`HELP.md`](HELP.md)).
 
@@ -544,4 +548,6 @@ after OFF and ON; both with this machine standing for the phone by
 sets of HTTPS prefs and in Chromium as a Pixel 7, through a logging relay,
 lands on the welcome screen in one navigation, signed in; and the tick on GET
 STARTED); `friend-wifi.e2e.ts` also pins the panel's FOR THE APP digits and
-its arrangement around the address.
+its arrangement around the address. Both pair with this machine standing for
+the phone by `TSUNDOKU_LAN_SELF_REACHES`, set by `tests/friend-setup.ts` and
+by `friend-pair-firefox.e2e.ts`'s own install.

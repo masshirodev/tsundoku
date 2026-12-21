@@ -58,7 +58,9 @@ export default async function setup() {
 				BACKUP_DIR: join(FRIEND_HOME, 'backups'),
 				// Nothing real: no engine, no AniList.
 				ENGINE_URL: 'http://127.0.0.1:1',
-				TSUNDOKU_ANILIST: 'off'
+				TSUNDOKU_ANILIST: 'off',
+				// The friend files' "phone" is this machine on its own home address.
+				TSUNDOKU_LAN_SELF_REACHES: '1'
 			},
 			stdio: 'ignore'
 		}
