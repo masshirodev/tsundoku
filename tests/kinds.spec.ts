@@ -832,11 +832,6 @@ const ALLOWED: { file: string; reason: string }[] = [
 		reason: 'Fixtures: one series of each kind, shaped like what an importer makes.'
 	},
 	{
-		file: 'src/lib/server/japanese/ocr.ts',
-		reason:
-			"SQL: OCR is for pages and the registry's medium is not a column. The one text kind is named; a new text kind must change the line."
-	},
-	{
 		file: 'src/lib/server/ranobe.ts',
 		reason: "Ranobe's own kinds and its work-versus-edition rule (doc/RANOBE.md)."
 	},

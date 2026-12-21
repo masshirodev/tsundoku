@@ -117,7 +117,8 @@ MATCH · NOT ONE BOOK`. Such an asked-for pair is stored with `bits = -1`, so
 ## OCR
 
 A folded book that has a Japanese edition is read by OCR in that edition only
-(`OCR_ENTRY`, `src/lib/server/japanese/ocr.ts`). The English base isn't queued.
+(`entrySql`, `src/lib/server/ocr/queue.ts`, with the pack's `language`). The
+English base isn't queued.
 
 ## Tests
 

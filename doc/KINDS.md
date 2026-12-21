@@ -403,8 +403,6 @@ kinds, SQL that cannot ask the registry, fixtures, or a tracker's rule:
   its transport (the MAL id family, the GraphQL type, the format list each
   kind is asked with).
 - **`server/fixtures.ts`**: one series of each kind, shaped like an import's.
-- **`server/japanese/ocr.ts`**: SQL; OCR is for pages, and the one text kind
-  is named.
 - **`server/ranobe.ts`** and **`library/ranobe.ts`**: which kinds Ranobe
   tracks and its work-versus-edition rule.
 - **`server/tracking.ts`**: MAL and AniList track a comic and an anime, never
