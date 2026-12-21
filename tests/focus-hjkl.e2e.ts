@@ -14,7 +14,11 @@ import { startPreview } from './highlights-preview';
  * on the library grid, down a series screen, and on a search result, each
  * letter lands where its arrow lands from the same place. A letter typed
  * into the search box is typed, Shift+H is free, and a text reader's
- * selection keeps its own H. Desktop only: the card is a computer's
+ * selection keeps its own H. The readers take a key too: Enter on the text
+ * reader's READING and the image reader's SETTINGS opens its sheet, a sheet
+ * opened by a key takes focus and gives it back, READING holds Tab, the text
+ * reader's CONTENTS opened by a key lands on the chapter being read, and in
+ * incognito the text reader keeps only the L it still reads. Desktop only: the card is a computer's
  * keyboard, and a TV's own case (H on the image reader's controls) is in
  * tv-highlights-manga. The shared seed is only read here; the text reader's
  * case keeps a highlight, so it seeds a database of its own and serves the
