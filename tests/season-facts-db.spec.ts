@@ -918,6 +918,24 @@ describe('the anime importer folds a season’s folder onto its series', () => {
 			expect(entriesOf(a).find((e) => e.season === 1)).toMatchObject({ available: 0 });
 			expect(entriesOf(a).find((e) => e.season === 2)).toMatchObject({ available: 1 });
 		});
+
+		it('a season’s file gone before the series’ own folder arrives is named from there too, still gone', () => {
+			const a = waiting();
+			importFolder('Late', NOW);
+			rmSync(join(library, 'Anime', 'Late', 'Season 02'), { recursive: true });
+			importFolder('Late', NOW + 1);
+			expect(entriesOf(a).find((e) => e.season === 2)).toMatchObject({
+				file: 'Season 02/Late S02E01.mkv',
+				available: 0
+			});
+			importFolder('Merged', NOW + 2);
+			expect(pathOf(a)).toBe(join(library, 'Anime', 'Merged'));
+			// Gone is not forgotten: the row keeps pointing at where its file was.
+			expect(entriesOf(a).find((e) => e.season === 2)).toMatchObject({
+				file: '../Late/Season 02/Late S02E01.mkv',
+				available: 0
+			});
+		});
 	});
 
 	it('a series with no rows found in another folder is renamed nothing, as it was', () => {

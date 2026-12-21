@@ -1270,10 +1270,12 @@ pure parts in `src/lib/library/anime-files.ts`).
   is what the importer folds it back onto the series by; its files are named
   from the series' folder (`../Other/Season 02/…`), so each folder answers
   only for its own on a rescan. **The order the folders are found in changes
-  nothing.** A series with no folder yet is named from the first one to
-  arrive, even a season's; when its own arrives, every file it knows is named
-  again from there, in the same transaction, which is not an arrival
-  (`nameFilesFrom`, `import/write.ts`).
+  no file's name or place.** A series with no folder yet is named from the
+  first one to arrive, even a season's; when its own arrives, every file it
+  knows is named again from there, one marked gone included, in the same
+  transaction, which is not an arrival (`nameFilesFrom`, `import/write.ts`).
+  The order does decide the status and the synopsis: a folder fills them only
+  while they are empty, so the first folder to arrive gives them.
 
 - **One MKV an episode**: ffmpeg copies the video, each separate audio track
   and each subtitle track (as SubRip, which every player reads) into one
