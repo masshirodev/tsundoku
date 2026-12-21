@@ -460,7 +460,12 @@ NOTHING WAS READ`, with TRY AGAIN.
 - **Files gone** (Err-Gone): found at RESCAN and listed with where they were
   (`GoneSheet.svelte`), PICK IT AGAIN → going back to the picker. Their
   chapters stay in the library until TAKE THE N OUT. They are never deleted
-  silently.
+  silently. TAKE THE N OUT (`takeOutGone`) takes out only what the sheet
+  showed: with reveal off, a hidden series' gone files are neither taken out
+  nor cleared from the list, which still names them with reveal on. A series
+  it leaves with no chapter goes, remembered by its key first, as REMOVE's
+  take-out does, so picking the same files again brings back its rating,
+  favourite, shelves and the reading of each chapter that comes back.
 - **The service not answering**: chapters kept here still open; the ▶ of
   one that isn't kept says `○ GOOGLE DRIVE ISN’T ANSWERING`.
 - **Offline**: chapters kept here open; the band says the rest need a
@@ -573,8 +578,8 @@ building it:
   walked a level at a time, where an item is from its parent's path, the
   account, reads from the download address with no token, the address asked
   for again once it stops working, and a choice made into files.
-- `tests/cloud-import-db.spec.ts`: the record, reveal, TAKE THE N OUT,
-  REMOVE, a scan that refuses before it starts, and one that starts and
+- `tests/cloud-import-db.spec.ts`: the record, reveal, TAKE THE N OUT (with
+  reveal off and on, and a series it empties remembered), REMOVE, a scan that refuses before it starts, and one that starts and
   records the gone files beside those already listed.
 - `tests/migrations-db.spec.ts`: migration 88.
 - `web/tests/cloud.e2e.ts`, in Chromium and Firefox: sign in, pick, read,

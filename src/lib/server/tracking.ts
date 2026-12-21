@@ -877,23 +877,39 @@ function targets(seriesId: number): Target[] {
 	return out;
 }
 
-function waitingRow(t: Target) {
+/** What a target waits to send, and when it was last wanted: what a send compares on its way back. */
+type Waiting = {
+	progress: number | null;
+	status: Status | null;
+	score: number | null;
+	wanted_at: number;
+};
+
+function waitingRow(t: Target): Waiting | undefined {
 	const db = getDb();
 	if (isAnime(t.kind))
 		return db
 			.prepare(
-				`SELECT progress, status, score FROM season_tracker_sends
+				`SELECT progress, status, score, wanted_at FROM season_tracker_sends
 				WHERE series_id = ? AND season = ? AND part = ? AND service = ?`
 			)
-			.get(t.seriesId, t.season, t.part, t.service) as
-			{ progress: number | null; status: Status | null; score: number | null } | undefined;
+			.get(t.seriesId, t.season, t.part, t.service) as Waiting | undefined;
 	return db
 		.prepare(
-			`SELECT progress, status, score FROM tracker_sends WHERE series_id = ? AND service = ?`
+			`SELECT progress, status, score, wanted_at FROM tracker_sends WHERE series_id = ? AND service = ?`
 		)
-		.get(t.seriesId, t.service) as
-		{ progress: number | null; status: Status | null; score: number | null } | undefined;
+		.get(t.seriesId, t.service) as Waiting | undefined;
 }
+
+/**
+ * The waiting row's own condition, for the write a send makes on its way
+ * back: only a row that still holds what went. A newer chapter's `want`
+ * rewrites the row while a send is out, and that row is not this send's to
+ * delete or mark failed. Compared on the values too, not only `wanted_at`:
+ * two wants in one millisecond share it.
+ */
+const STILL_SENT = `wanted_at = ? AND progress IS ? AND status IS ? AND score IS ?`;
+const stillSent = (w: Waiting) => [w.wanted_at, w.progress, w.status, w.score];
 
 function stateRow(t: Target) {
 	const db = getDb();
@@ -1101,86 +1117,124 @@ function pruneSends(seriesId: number, live: Target[]): void {
 }
 
 /**
- * Send what waits: each catalogue its own, one at a time. A send that fails
- * stays, with why, for TRY AGAIN or the next chapter read. A season's send is
- * its own row, so one season's failure never holds another's up.
+ * Each series' sends, one pass at a time: a pass started while another is out
+ * for the same series waits for it, whoever started it (a chapter finished, a
+ * rating, TRY AGAIN, the series page's SEND). Two chapters finished quickly
+ * then reach the catalogue in order, 5 before 6, and the later pass reads the
+ * row as the earlier one left it. The entry goes once its tail settles.
+ */
+const inFlight = new Map<number, Promise<unknown>>();
+
+function inLine<T>(seriesId: number, run: () => Promise<T>): Promise<T> {
+	const mine = (inFlight.get(seriesId) ?? Promise.resolve()).catch(() => {}).then(run);
+	const tail = mine.catch(() => {});
+	inFlight.set(seriesId, tail);
+	void tail.then(() => {
+		if (inFlight.get(seriesId) === tail) inFlight.delete(seriesId);
+	});
+	return mine;
+}
+
+/**
+ * Send what waits: each catalogue its own, one at a time, and one pass at a
+ * time for a series (`inLine`). A send that fails stays, with why, for TRY
+ * AGAIN or the next chapter read. A season's send is its own row, so one
+ * season's failure never holds another's up. A row leaves, or is marked
+ * failed, only if it still holds what went (`STILL_SENT`).
  */
 export async function sendPending(
 	opts: { seriesId?: number; now?: number; season?: number } = {}
 ): Promise<{ sent: number; failed: number }> {
-	const db = getDb();
-	const now = opts.now ?? Date.now();
 	const ids = opts.seriesId !== undefined ? [opts.seriesId] : pendingSeries();
 	let sent = 0;
 	let failed = 0;
 	for (const seriesId of ids) {
-		const live = targets(seriesId);
-		pruneSends(seriesId, live);
-		for (const target of live) {
-			// TRY AGAIN on one season's line sends that season's alone: its
-			// line is the one that failed, and another season's wait is its own.
-			if (opts.season !== undefined && target.season !== opts.season) continue;
-			const w = waitingRow(target);
-			if (!w) continue;
-			try {
-				await sendOne(target, w, now);
-				const had = stateRow(target);
-				const row = {
-					status: w.status ?? had?.status ?? 'reading',
-					score: w.score !== null ? w.score || null : (had?.score ?? null),
-					progress: Math.max(w.progress ?? 0, had?.progress ?? 0)
-				};
-				db.transaction(() => {
-					if (isAnime(target.kind)) {
-						db.prepare(
-							`INSERT INTO season_tracker_state (series_id, season, part, service, status, score, progress, sent_at)
-							VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-							ON CONFLICT (series_id, season, part, service) DO UPDATE SET status = excluded.status,
-								score = excluded.score, progress = excluded.progress, sent_at = excluded.sent_at`
-						).run(
-							seriesId,
-							target.season,
-							target.part,
-							target.service,
-							row.status,
-							row.score,
-							row.progress,
-							now
-						);
-						db.prepare(
-							`DELETE FROM season_tracker_sends WHERE series_id = ? AND season = ? AND part = ? AND service = ?`
-						).run(seriesId, target.season, target.part, target.service);
-					} else {
-						db.prepare(
-							`INSERT INTO tracker_state (series_id, service, status, score, progress, sent_at) VALUES (?, ?, ?, ?, ?, ?)
-							ON CONFLICT (series_id, service) DO UPDATE SET status = excluded.status, score = excluded.score,
-								progress = excluded.progress, sent_at = excluded.sent_at`
-						).run(seriesId, target.service, row.status, row.score, row.progress, now);
-						db.prepare(`DELETE FROM tracker_sends WHERE series_id = ? AND service = ?`).run(
-							seriesId,
-							target.service
-						);
-					}
-				})();
-				sent += 1;
-			} catch (e) {
-				const why =
-					e instanceof SignedOut
-						? `${SERVICE_NAME[target.service]} SIGN-IN EXPIRED`
-						: e instanceof Unreachable
-							? `${SERVICE_NAME[target.service]} DID NOT ANSWER`
-							: `${SERVICE_NAME[target.service]} REFUSED IT`;
-				if (isAnime(target.kind))
+		const r = await inLine(seriesId, () => sendSeries(seriesId, opts));
+		sent += r.sent;
+		failed += r.failed;
+	}
+	return { sent, failed };
+}
+
+async function sendSeries(
+	seriesId: number,
+	opts: { now?: number; season?: number }
+): Promise<{ sent: number; failed: number }> {
+	const db = getDb();
+	// Read when its turn comes, not when it was asked: a pass that waited is later.
+	const now = opts.now ?? Date.now();
+	let sent = 0;
+	let failed = 0;
+	const live = targets(seriesId);
+	pruneSends(seriesId, live);
+	for (const target of live) {
+		// TRY AGAIN on one season's line sends that season's alone: its
+		// line is the one that failed, and another season's wait is its own.
+		if (opts.season !== undefined && target.season !== opts.season) continue;
+		const w = waitingRow(target);
+		if (!w) continue;
+		try {
+			await sendOne(target, w, now);
+			// What went is what the catalogue now holds, so the state says it,
+			// whatever the row has been asked for since.
+			const had = stateRow(target);
+			const row = {
+				status: w.status ?? had?.status ?? 'reading',
+				score: w.score !== null ? w.score || null : (had?.score ?? null),
+				progress: Math.max(w.progress ?? 0, had?.progress ?? 0)
+			};
+			db.transaction(() => {
+				if (isAnime(target.kind)) {
 					db.prepare(
-						`UPDATE season_tracker_sends SET failed_at = ?, error = ?
-						WHERE series_id = ? AND season = ? AND part = ? AND service = ?`
-					).run(now, why, seriesId, target.season, target.part, target.service);
-				else
+						`INSERT INTO season_tracker_state (series_id, season, part, service, status, score, progress, sent_at)
+						VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+						ON CONFLICT (series_id, season, part, service) DO UPDATE SET status = excluded.status,
+							score = excluded.score, progress = excluded.progress, sent_at = excluded.sent_at`
+					).run(
+						seriesId,
+						target.season,
+						target.part,
+						target.service,
+						row.status,
+						row.score,
+						row.progress,
+						now
+					);
 					db.prepare(
-						`UPDATE tracker_sends SET failed_at = ?, error = ? WHERE series_id = ? AND service = ?`
-					).run(now, why, seriesId, target.service);
-				failed += 1;
-			}
+						`DELETE FROM season_tracker_sends
+						WHERE series_id = ? AND season = ? AND part = ? AND service = ? AND ${STILL_SENT}`
+					).run(seriesId, target.season, target.part, target.service, ...stillSent(w));
+				} else {
+					db.prepare(
+						`INSERT INTO tracker_state (series_id, service, status, score, progress, sent_at) VALUES (?, ?, ?, ?, ?, ?)
+						ON CONFLICT (series_id, service) DO UPDATE SET status = excluded.status, score = excluded.score,
+							progress = excluded.progress, sent_at = excluded.sent_at`
+					).run(seriesId, target.service, row.status, row.score, row.progress, now);
+					db.prepare(
+						`DELETE FROM tracker_sends WHERE series_id = ? AND service = ? AND ${STILL_SENT}`
+					).run(seriesId, target.service, ...stillSent(w));
+				}
+			})();
+			sent += 1;
+		} catch (e) {
+			const why =
+				e instanceof SignedOut
+					? `${SERVICE_NAME[target.service]} SIGN-IN EXPIRED`
+					: e instanceof Unreachable
+						? `${SERVICE_NAME[target.service]} DID NOT ANSWER`
+						: `${SERVICE_NAME[target.service]} REFUSED IT`;
+			// A row wanted again since is on its way, not failed.
+			if (isAnime(target.kind))
+				db.prepare(
+					`UPDATE season_tracker_sends SET failed_at = ?, error = ?
+					WHERE series_id = ? AND season = ? AND part = ? AND service = ? AND ${STILL_SENT}`
+				).run(now, why, seriesId, target.season, target.part, target.service, ...stillSent(w));
+			else
+				db.prepare(
+					`UPDATE tracker_sends SET failed_at = ?, error = ?
+					WHERE series_id = ? AND service = ? AND ${STILL_SENT}`
+				).run(now, why, seriesId, target.service, ...stillSent(w));
+			failed += 1;
 		}
 	}
 	return { sent, failed };

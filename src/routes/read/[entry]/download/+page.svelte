@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
-	import { goto, invalidateAll } from '$app/navigation';
-	import { onDestroy } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { pollWhileVisible, refreshUnlessLeaving } from '$lib/refresh';
 	import { sizeName } from '$lib/opds/formats';
 	import { m } from '$lib/paraglide/messages';
 	import type { PageData } from './$types';
@@ -18,17 +18,17 @@
 	const reader = $derived(resolve('/read/[entry]', { entry: String(data.entry) }));
 	const back = $derived(resolve('/series/[id]', { id: String(data.seriesId) }));
 
-	let timer: ReturnType<typeof setInterval> | undefined;
+	// Asked again while it runs and the tab is shown. Its ways out are the ←
+	// link and the system's back (Esc, a phone's back), a popstate: the screen's
+	// own refresh skips once either has begun (`$lib/refresh`).
 	$effect(() => {
 		if (st?.state === 'done') {
 			void goto(reader, { replaceState: true });
 			return;
 		}
 		if (st?.state !== 'running') return;
-		timer = setInterval(() => void invalidateAll(), 500);
-		return () => clearInterval(timer);
+		return pollWhileVisible(500, refreshUnlessLeaving);
 	});
-	onDestroy(() => clearInterval(timer));
 </script>
 
 <svelte:head><title>{data.title.toLowerCase()} · downloading · tsundoku</title></svelte:head>

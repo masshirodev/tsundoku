@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
 // Before anything imports db.ts: getDb() reads this once and memoises.
 process.env.DATABASE_PATH = ':memory:';
@@ -100,7 +100,7 @@ describe('mining', () => {
 	it('sends only what was approved, records what was rejected, and offers neither again', async () => {
 		const k = fakeKumiko();
 		const r = await mining.decide({ approve: ['描く'], reject: ['東門'] }, k.fetcher);
-		expect(r).toEqual({ sent: 1, failed: 0, rejected: 1, setUp: true });
+		expect(r).toEqual({ sent: 1, failed: 0, refused: 0, rejected: 1, setUp: true });
 		expect(k.sent).toHaveLength(1);
 		expect(k.sent[0].url).toBe('https://kumiko.test/api/flashcards/notes');
 		expect(k.sent[0].auth).toBe('Bearer test-token');
@@ -178,6 +178,42 @@ describe('mining', () => {
 		expect(lookup('ja', '返す')).toBe(true);
 		expect(lookup(undefined, '返す')).toBe(true);
 		expect(rows('返す')).toBe(2);
+	});
+});
+
+describe('the HIDDEN chip on a word', () => {
+	it('is the hidden rule itself: a series made public out of a hidden root is not hidden, its own flag is', () => {
+		const inHiddenRoot = db
+			.prepare(
+				`SELECT s.id FROM series s JOIN roots r ON r.id = s.root_id
+				WHERE r.hidden = 1 AND s.hidden = 0 AND s.id <> ? LIMIT 1`
+			)
+			.pluck()
+			.get(hidden) as number;
+		const own = seriesOf('Chainsaw Man');
+		const other = db
+			.prepare(
+				`SELECT s.id FROM series s JOIN roots r ON r.id = s.root_id
+				WHERE r.hidden = 0 AND s.hidden = 0 AND s.id <> ? LIMIT 1`
+			)
+			.pluck()
+			.get(own) as number;
+		db.prepare(`UPDATE series SET public = 1 WHERE id = ?`).run(inHiddenRoot);
+		db.prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(other);
+		try {
+			look(inHiddenRoot, '霧雨', '霧雨', day + 900_000);
+			look(other, '木漏れ日', '木漏れ日', day + 960_000);
+			const shown = mining.candidates(false).find((c) => c.lemma === '霧雨');
+			// Offered with reveal off, and not marked: the chip would tell its root is hidden.
+			expect(shown?.series.hidden).toBe(false);
+			expect(mining.candidates(true).find((c) => c.lemma === '霧雨')?.series.hidden).toBe(false);
+			expect(mining.candidates(false).map((c) => c.lemma)).not.toContain('木漏れ日');
+			expect(mining.candidates(true).find((c) => c.lemma === '木漏れ日')?.series.hidden).toBe(true);
+		} finally {
+			db.prepare(`UPDATE series SET public = 0 WHERE id = ?`).run(inHiddenRoot);
+			db.prepare(`UPDATE series SET hidden = 0 WHERE id = ?`).run(other);
+			db.prepare(`DELETE FROM lookups WHERE lemma IN ('霧雨', '木漏れ日')`).run();
+		}
 	});
 });
 
@@ -296,5 +332,116 @@ describe('Kumiko typed in SETTINGS', () => {
 		} finally {
 			await restore();
 		}
+	});
+});
+
+describe('sending to Kumiko, word by word', () => {
+	/**
+	 * A stand-in Kumiko that answers each word as the case says, and records
+	 * every POST with its idempotency key. Like Kumiko's notes API it makes one
+	 * note per key: a key it has seen answers the note it made then.
+	 */
+	type Answer = 'note' | number | 'down' | 'lands-then-down' | 'no-id';
+	function kumiko(answer: (front: string, n: number) => Answer, slow = 0) {
+		const posts: { front: string; key: string | null }[] = [];
+		const notes = new Map<string, string>();
+		const fetcher = (async (_url: string, init: RequestInit) => {
+			const front = String(JSON.parse(String(init.body)).front);
+			const key = new Headers(init.headers).get('idempotency-key');
+			posts.push({ front, key });
+			if (slow) await new Promise((r) => setTimeout(r, slow));
+			const a = answer(front, posts.filter((p) => p.front === front).length);
+			if (a === 'down') throw new TypeError('fetch failed');
+			if (typeof a === 'number') return new Response('no', { status: a });
+			if (a === 'no-id') return Response.json({});
+			const id = (key && notes.get(key)) ?? `note-${notes.size + 1}`;
+			if (key) notes.set(key, id);
+			// The note is made, and the answer never arrives: a timeout that landed.
+			if (a === 'lands-then-down') throw new DOMException('timed out', 'TimeoutError');
+			return Response.json({ note: { id } });
+		}) as unknown as typeof fetch;
+		return { posts, notes, fetcher };
+	}
+	const approve = (...lemmas: string[]) =>
+		lemmas.forEach((l, i) =>
+			db
+				.prepare(`INSERT INTO mined (lemma, status, decided_at) VALUES (?, 'pending', ?)`)
+				.run(l, i + 1)
+		);
+	const status = (lemma: string) =>
+		db.prepare(`SELECT status FROM mined WHERE lemma = ?`).pluck().get(lemma);
+
+	beforeEach(() => {
+		db.prepare(`DELETE FROM mined`).run();
+	});
+
+	it('sends each word with a key of its own, ASCII, the same on RETRY after a timeout that landed', async () => {
+		approve('手紙', '夕焼け');
+		const k = kumiko((front, n) => (front === '手紙' && n === 1 ? 'lands-then-down' : 'note'));
+		// The first word's note is made, its answer lost: the pass stops, both kept.
+		expect(await mining.flushPending(k.fetcher)).toEqual({
+			sent: 0,
+			failed: 2,
+			refused: 0,
+			setUp: true
+		});
+		expect(status('手紙')).toBe('pending');
+		expect(await mining.flushPending(k.fetcher)).toMatchObject({ sent: 2, failed: 0 });
+		const tegami = k.posts.filter((p) => p.front === '手紙');
+		expect(tegami).toHaveLength(2);
+		expect(tegami[0].key).toBe(mining.wordKey('fdk_test', '手紙'));
+		expect(tegami[0].key).toMatch(/^[\x21-\x7e]+$/);
+		expect(tegami[1].key).toBe(tegami[0].key);
+		// Another word, another key; and one note each, the retried word included.
+		expect(k.posts.find((p) => p.front === '夕焼け')?.key).not.toBe(tegami[0].key);
+		expect(k.notes.size).toBe(2);
+		expect(db.prepare(`SELECT note_id FROM mined WHERE lemma = '手紙'`).pluck().get()).toBe(
+			'note-1'
+		);
+	});
+
+	it('sets a word Kumiko refuses aside, and sends the rest', async () => {
+		approve('一', '二', '三');
+		const k = kumiko((front) => (front === '一' ? 400 : 'note'));
+		expect(await mining.flushPending(k.fetcher)).toEqual({
+			sent: 2,
+			failed: 1,
+			refused: 1,
+			setUp: true
+		});
+		expect([status('一'), status('二'), status('三')]).toEqual(['pending', 'sent', 'sent']);
+		// An answer with no note id keeps its word too, and the pass goes on.
+		db.prepare(`DELETE FROM mined`).run();
+		approve('四', '五');
+		const quiet = kumiko((front) => (front === '四' ? 'no-id' : 'note'));
+		expect(await mining.flushPending(quiet.fetcher)).toMatchObject({ sent: 1, failed: 1 });
+		expect([status('四'), status('五')]).toEqual(['pending', 'sent']);
+	});
+
+	it('stops the pass when Kumiko is down for every word: a 5xx, the token, the rate, no answer', async () => {
+		for (const down of [500, 503, 401, 403, 429, 'down'] as const) {
+			db.prepare(`DELETE FROM mined`).run();
+			approve('一', '二', '三');
+			const k = kumiko(() => down);
+			expect(await mining.flushPending(k.fetcher), String(down)).toEqual({
+				sent: 0,
+				failed: 3,
+				refused: 0,
+				setUp: true
+			});
+			expect(k.posts, String(down)).toHaveLength(1);
+		}
+	});
+
+	it('posts each word once when SEND and RETRY run at once', async () => {
+		approve('一', '二');
+		const k = kumiko(() => 'note', 20);
+		const [a, b] = await Promise.all([
+			mining.flushPending(k.fetcher),
+			mining.flushPending(k.fetcher)
+		]);
+		expect(k.posts.map((p) => p.front)).toEqual(['一', '二']);
+		expect(a.sent + b.sent).toBe(2);
+		expect([status('一'), status('二')]).toEqual(['sent', 'sent']);
 	});
 });

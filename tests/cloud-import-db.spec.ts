@@ -190,13 +190,105 @@ describe('TAKE THE N OUT', () => {
 			},
 			1
 		);
-		expect(takeOutGone(db(), 'drive')).toBe(2);
+		expect(takeOutGone(db(), 'drive', true, 1)).toBe(2);
 		const left = db().prepare(`SELECT id FROM series ORDER BY id`).all() as { id: number }[];
 		expect(left.map((s) => s.id)).toEqual([a]);
 		expect(left.map((s) => s.id)).not.toContain(b);
 		expect(cloudRecord(db(), 'drive', true)!.gone).toEqual([]);
-		expect(takeOutGone(db(), 'drive')).toBe(0);
-		expect(takeOutGone(db(), 'dropbox')).toBe(0);
+		expect(takeOutGone(db(), 'drive', true, 1)).toBe(0);
+		expect(takeOutGone(db(), 'dropbox', true, 1)).toBe(0);
+	});
+
+	/** A scan that found these paths gone from Google Drive. */
+	const goneFound = (paths: string[]) =>
+		recordCloudScan(
+			db(),
+			'drive',
+			{
+				files: 1,
+				bytes: 1,
+				notRead: [],
+				gone: paths.map((path) => ({ path, why: 'gone' })),
+				missing: []
+			},
+			1
+		);
+	const chapters = (id: number) =>
+		db().prepare(`SELECT file FROM entries WHERE series_id = ? ORDER BY file`).pluck().all(id);
+	const listed = () =>
+		cloudRecord(db(), 'drive', true)!
+			.gone.map((g) => g.path)
+			.sort();
+
+	it('takes out only what reveal off showed: a hidden series’ gone file stays, and stays listed', () => {
+		reset();
+		choose();
+		const shown = series('/cloud/drive/Series A', ['v01.cbz', 'v02.cbz']);
+		const hidden = series('/cloud/drive/Hidden one', ['v01.cbz', 'v02.cbz'], { hidden: 1 });
+		goneFound(['Series A/v02.cbz', 'Hidden one/v02.cbz']);
+		// The sheet with reveal off counts one.
+		expect(cloudRecord(db(), 'drive', false)!.gone).toHaveLength(1);
+		expect(takeOutGone(db(), 'drive', false, 2)).toBe(1);
+		expect(chapters(shown)).toEqual(['v01.cbz']);
+		expect(chapters(hidden)).toEqual(['v01.cbz', 'v02.cbz']);
+		expect(listed()).toEqual(['Hidden one/v02.cbz']);
+		// With reveal on, the rest goes, and the list is empty.
+		expect(takeOutGone(db(), 'drive', true, 3)).toBe(1);
+		expect(chapters(hidden)).toEqual(['v01.cbz']);
+		expect(listed()).toEqual([]);
+	});
+
+	it('remembers a series it empties, so the same files picked again bring back what was set', async () => {
+		const { restoreRemembered } = await import('$lib/server/import/picked');
+		reset();
+		choose();
+		const emptied = series('/cloud/drive/Series A', ['v01.cbz']);
+		const partly = series('/cloud/drive/Series B', ['v01.cbz', 'v02.cbz']);
+		const key = db().prepare(`SELECT origin_key FROM series WHERE id = ?`).pluck();
+		const [emptiedKey, partlyKey] = [key.get(emptied), key.get(partly)] as string[];
+		db()
+			.prepare(`UPDATE series SET rating = 4, favourite = 1 WHERE id IN (?, ?)`)
+			.run(emptied, partly);
+		db().prepare(`UPDATE entries SET read_at = 77 WHERE series_id = ?`).run(emptied);
+		goneFound(['Series A/v01.cbz', 'Series B/v02.cbz']);
+		expect(takeOutGone(db(), 'drive', false, 5)).toBe(2);
+		const remembered = db()
+			.prepare(`SELECT origin_key, remembered_at FROM remembered_series`)
+			.all();
+		// A series that keeps a chapter is not remembered: it is still here.
+		expect(remembered).toEqual([{ origin_key: emptiedKey, remembered_at: 5 }]);
+		expect(chapters(partly)).toEqual(['v01.cbz']);
+		expect(key.get(partly)).toBe(partlyKey);
+
+		// The scan finds the same files again: a new series under the same key.
+		const back = series('/cloud/drive/Series A', ['v01.cbz']);
+		db().prepare(`UPDATE series SET origin_key = ? WHERE id = ?`).run(emptiedKey, back);
+		expect(restoreRemembered(db(), emptiedKey)).toBe(true);
+		expect(db().prepare(`SELECT rating, favourite FROM series WHERE id = ?`).get(back)).toEqual({
+			rating: 4,
+			favourite: 1
+		});
+		expect(
+			db().prepare(`SELECT read_at FROM entries WHERE series_id = ?`).pluck().all(back)
+		).toEqual([77]);
+	});
+
+	it('brings back no chapter the files did not bring back', async () => {
+		const { restoreRemembered } = await import('$lib/server/import/picked');
+		reset();
+		choose();
+		const emptied = series('/cloud/drive/Series A', ['v01.cbz', 'v02.cbz']);
+		const k = db()
+			.prepare(`SELECT origin_key FROM series WHERE id = ?`)
+			.pluck()
+			.get(emptied) as string;
+		goneFound(['Series A/v01.cbz', 'Series A/v02.cbz']);
+		expect(takeOutGone(db(), 'drive', true, 5)).toBe(2);
+		// Only one file comes back.
+		const back = series('/cloud/drive/Series A', ['v02.cbz']);
+		db().prepare(`UPDATE series SET origin_key = ? WHERE id = ?`).run(k, back);
+		expect(restoreRemembered(db(), k)).toBe(true);
+		expect(chapters(back)).toEqual(['v02.cbz']);
 	});
 });
 

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
+	import { pollWhileVisible, refreshInBackground } from '$lib/refresh';
 	import { num } from '$lib/i18n/format';
 	import { m } from '$lib/paraglide/messages';
 	import type { LibraryOpds } from '$lib/server/opds/library';
@@ -19,10 +19,11 @@
 		keeping: { at: number; of: number } | null;
 	} = $props();
 
+	// Asked again while it runs and the tab is shown, never over a tap or the
+	// screen's ←, a back step (`$lib/refresh`).
 	$effect(() => {
 		if (!keeping) return;
-		const t = setInterval(() => void invalidateAll(), 1000);
-		return () => clearInterval(t);
+		return pollWhileVisible(1000, refreshInBackground);
 	});
 </script>
 

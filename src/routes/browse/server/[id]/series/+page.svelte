@@ -2,7 +2,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { enhance } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
+	import { pollWhileVisible, refreshInBackground } from '$lib/refresh';
 	import Band from '$lib/components/chrome/Band.svelte';
 	import Cover from '$lib/components/content/Cover.svelte';
 	import { sizeName, formatName } from '$lib/opds/formats';
@@ -25,11 +25,11 @@
 	const hue = $derived(v ? [...v.title].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 0) : 0);
 	const downloading = $derived(!!v?.books.some((b) => b.keep?.state === 'running'));
 
-	// A book downloading is asked about again until it is kept.
+	// A book downloading is asked about again until it is kept, while the tab
+	// is shown, never over a tap (`$lib/refresh`).
 	$effect(() => {
 		if (!downloading) return;
-		const t = setInterval(() => void invalidateAll(), 1000);
-		return () => clearInterval(t);
+		return pollWhileVisible(1000, refreshInBackground);
 	});
 
 	/** A book's line: its format, size, and how it reads here (note n4). */

@@ -27,6 +27,7 @@ const rel = await import('$lib/server/relations');
 const cat = await import('$lib/server/catalogue');
 const seasons = await import('$lib/server/season-links');
 const works = await import('$lib/server/works');
+const { setHidden } = await import('$lib/server/library');
 const { candidateKind } = await import('$lib/library/catalogue');
 const { otherFormsView } = await import('../src/routes/series/[id]/other-forms.server');
 
@@ -391,6 +392,20 @@ describe('the Work on an IN LIBRARY row', () => {
 		const { show, manga, row } = await setup();
 		works.createWork({ seriesIds: [show, manga], name: 'Ranma', order: 'hand' });
 		expect(row()?.work).toMatchObject({ state: 'same', part: 2 });
+	});
+
+	it('counts the other’s part among the parts the viewer may see: a hidden part 1 is not counted outside reveal', async () => {
+		const { show, manga, row } = await setup();
+		const before = series('Ranma Work Prequel', 'manga');
+		works.createWork({ seriesIds: [before, manga, show], name: 'Ranma', order: 'hand' });
+		// HIDE on the part alone (not the whole Work): the Work is partly hidden.
+		setHidden([before], true);
+		// With reveal on the manga is part 2; with it off, PART 2 would say there is a part before it.
+		expect(otherFormsView(show, true)?.rows.find((r) => r.seriesId === manga)?.work).toMatchObject({
+			state: 'same',
+			part: 2
+		});
+		expect(row()?.work).toEqual({ state: 'same', workId: expect.any(Number), part: 1 });
 	});
 
 	it('offers nothing when one is in another Work, or each in its own', async () => {

@@ -277,7 +277,14 @@ every path; [`LINKS.md`](LINKS.md), "One season, one entry").
 
 `tracker_sends` holds one row per series and catalogue: the furthest wanted.
 It's gone once sent, and `tracker_state` takes the new chapter and
-`sent_at`. An anime's waits in `season_tracker_sends`, one row a season and
+`sent_at`. A series' sends go one pass at a time, whoever starts one (a
+chapter finished, a rating, TRY AGAIN, the series page): a pass started while
+another is out waits for it, so two chapters finished quickly reach the
+catalogue in order, 5 before 6. A row leaves, or is marked failed, only if it
+still holds what went (its `wanted_at`, progress, status and score): a chapter
+read while a send was out rewrites the row, which then stays for its own send,
+and an older send's failure never marks the newer want FAILED. `tracker_state`
+says what went. An anime's waits in `season_tracker_sends`, one row a season and
 part, so a failure on one season never holds another's send up. A send that fails stays with why: **DID NOT ANSWER** (no
 answer), **SIGN-IN EXPIRED** (a 401), **REFUSED IT** (anything else). It's
 sent again with the next chapter read, or now with **TRY AGAIN** on its line

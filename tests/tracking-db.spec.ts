@@ -725,6 +725,108 @@ describe('sending', () => {
 		expect(patch.body).toMatchObject({ num_chapters_read: '593', status: 'reading' });
 	});
 
+	/**
+	 * A catalogue that holds the first MAL write until the case lets it land,
+	 * or fail as a network does. What the catalogue receives is recorded when
+	 * it lands (`sent`, by the fake), so a held write that lands late is late.
+	 */
+	const holdFirstMal = () => {
+		let land: (fail: boolean) => void = () => {};
+		const gate = new Promise<boolean>((r) => (land = r));
+		let held = false;
+		vi.stubGlobal('fetch', (async (input, init) => {
+			if (!held && String(input).includes('/my_list_status')) {
+				held = true;
+				if (await gate) throw new TypeError('fetch failed');
+			}
+			return fake(input, init);
+		}) as typeof fetch);
+		return {
+			land,
+			held: async () => {
+				for (let i = 0; i < 200 && !held; i++) await new Promise((r) => setTimeout(r, 5));
+				expect(held).toBe(true);
+			}
+		};
+	};
+	const malWrites = () =>
+		sent
+			.filter((s) => s.url.includes('/my_list_status'))
+			.map((s) => Number((s.body as { num_chapters_read: string }).num_chapters_read));
+	/** Until every send of the series is done: the chain's own tail, through a send that waits in it. */
+	const settled = (id: number) => tr.sendPending({ seriesId: id });
+	const readThrough = (id: number, position: number, at: number | null) =>
+		db
+			.prepare(`UPDATE entries SET read_at = ? WHERE series_id = ? AND position = ?`)
+			.run(at, id, position);
+
+	it('sends two chapters finished quickly in order, whatever the first’s answer takes', async () => {
+		const tog = linkTog();
+		await signIn('mal');
+		const gate = holdFirstMal();
+		try {
+			tr.afterReading(tog);
+			await gate.held();
+			readThrough(tog, 594, NOW);
+			tr.afterReading(tog);
+			// The second waits its turn: nothing more reaches MAL while the first is out.
+			await new Promise((r) => setTimeout(r, 50));
+			expect(malWrites()).toEqual([]);
+			gate.land(false);
+			await settled(tog);
+			expect(malWrites()).toEqual([593, 594]);
+			expect(state(tog, 'mal')).toMatchObject({ progress: 594 });
+			expect(waiting(tog, 'mal')).toBeUndefined();
+		} finally {
+			readThrough(tog, 594, null);
+		}
+	});
+
+	it('keeps a row wanted again while its send was out, and sends it next', async () => {
+		const tog = linkTog();
+		await signIn('mal');
+		const gate = holdFirstMal();
+		try {
+			tr.queueProgress(tog);
+			const out = tr.sendPending({ seriesId: tog });
+			await gate.held();
+			readThrough(tog, 594, NOW);
+			// A newer chapter rewrites the row, with no send of its own yet.
+			expect(tr.queueProgress(tog)).toBe(1);
+			gate.land(false);
+			await out;
+			// 593 went and is the state; the row still wants 594, and is not the old send's to delete.
+			expect(malWrites()).toEqual([593]);
+			expect(state(tog, 'mal')).toMatchObject({ progress: 593 });
+			expect(waiting(tog, 'mal')).toMatchObject({ progress: 594, failed_at: null });
+			await tr.sendPending({ seriesId: tog });
+			expect(malWrites()).toEqual([593, 594]);
+			expect(waiting(tog, 'mal')).toBeUndefined();
+		} finally {
+			readThrough(tog, 594, null);
+		}
+	});
+
+	it('never marks failed a row wanted again while an older send that failed was out', async () => {
+		const tog = linkTog();
+		await signIn('mal');
+		const gate = holdFirstMal();
+		try {
+			tr.queueProgress(tog);
+			const out = tr.sendPending({ seriesId: tog });
+			await gate.held();
+			readThrough(tog, 594, NOW);
+			expect(tr.queueProgress(tog)).toBe(1);
+			gate.land(true);
+			expect(await out).toEqual({ sent: 0, failed: 1 });
+			// The newer want is on its way, not FAILED.
+			expect(waiting(tog, 'mal')).toMatchObject({ progress: 594, failed_at: null, error: null });
+			expect(state(tog, 'mal')).toBeUndefined();
+		} finally {
+			readThrough(tog, 594, null);
+		}
+	});
+
 	it('sends status and score from the sheet, the score as AniList’s 100', async () => {
 		const tog = linkTog();
 		await signIn('anilist');

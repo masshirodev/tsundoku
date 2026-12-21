@@ -3,7 +3,7 @@
  * a navigation in flight, the same screen's included, and the one after a
  * reader's answer skips only when the screen is being left.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const nav = vi.hoisted(() => ({
 	invalidate: vi.fn(async () => {}),
@@ -16,7 +16,8 @@ const state = vi.hoisted(() => ({
 vi.mock('$app/navigation', () => nav);
 vi.mock('$app/state', () => state);
 
-const { refreshInBackground, refreshUnlessLeaving } = await import('$lib/refresh');
+const { pollWhileVisible, refreshInBackground, refreshUnlessLeaving } =
+	await import('$lib/refresh');
 
 beforeEach(() => {
 	nav.invalidate.mockClear();
@@ -39,6 +40,119 @@ describe('refreshInBackground', () => {
 		await refreshInBackground();
 		expect(nav.invalidate).not.toHaveBeenCalled();
 		expect(nav.invalidateAll).not.toHaveBeenCalled();
+	});
+
+	it('skips while a back step has moved the address and navigating shows nothing yet', async () => {
+		// A popstate moves `location` before any handler runs: a poll's tick in
+		// that window would take the back press over.
+		vi.stubGlobal('location', { pathname: '/' });
+		state.page.url = new URL('http://x/series/7');
+		try {
+			await refreshInBackground('tsundoku:scan');
+			await refreshInBackground();
+			expect(nav.invalidate).not.toHaveBeenCalled();
+			expect(nav.invalidateAll).not.toHaveBeenCalled();
+			// Back on the screen's own address, it refreshes again.
+			vi.stubGlobal('location', { pathname: '/series/7' });
+			await refreshInBackground();
+			expect(nav.invalidateAll).toHaveBeenCalledTimes(1);
+		} finally {
+			state.page.url = new URL('http://x/');
+		}
+	});
+});
+
+describe('pollWhileVisible', () => {
+	/** A document whose visibility a case sets, with the listeners it was given. */
+	const doc = vi.hoisted(() => ({
+		visibilityState: 'visible' as 'visible' | 'hidden',
+		listeners: new Set<() => void>(),
+		addEventListener(type: string, f: () => void) {
+			if (type === 'visibilitychange') this.listeners.add(f);
+		},
+		removeEventListener(type: string, f: () => void) {
+			if (type === 'visibilitychange') this.listeners.delete(f);
+		}
+	}));
+	const show = (v: 'visible' | 'hidden') => {
+		doc.visibilityState = v;
+		for (const f of doc.listeners) f();
+	};
+	beforeEach(() => {
+		vi.useFakeTimers();
+		doc.visibilityState = 'visible';
+		doc.listeners.clear();
+		vi.stubGlobal('document', doc);
+	});
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it('asks every interval while the tab is shown, and stops when told', async () => {
+		const ask = vi.fn(async () => {});
+		const stop = pollWhileVisible(1000, ask);
+		expect(ask).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(ask).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(ask).toHaveBeenCalledTimes(2);
+		stop();
+		await vi.advanceTimersByTimeAsync(5000);
+		show('visible');
+		expect(ask).toHaveBeenCalledTimes(2);
+		expect(doc.listeners.size).toBe(0);
+	});
+
+	it('asks nothing while the tab is hidden, and once at once when it is shown again', async () => {
+		const ask = vi.fn(async () => {});
+		const stop = pollWhileVisible(1000, ask);
+		show('hidden');
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(ask).not.toHaveBeenCalled();
+		show('visible');
+		expect(ask).toHaveBeenCalledTimes(1);
+		// Then on its interval again, not twice over.
+		await vi.advanceTimersByTimeAsync(999);
+		expect(ask).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(ask).toHaveBeenCalledTimes(2);
+		stop();
+	});
+
+	it('waits for an answer before the next ask, however long it takes', async () => {
+		let answer = () => {};
+		const ask = vi.fn(() => new Promise<void>((r) => (answer = r)));
+		const stop = pollWhileVisible(500, ask);
+		await vi.advanceTimersByTimeAsync(500);
+		expect(ask).toHaveBeenCalledTimes(1);
+		// A slow answer: no second ask on top of it, the tab shown again included.
+		await vi.advanceTimersByTimeAsync(5000);
+		show('visible');
+		expect(ask).toHaveBeenCalledTimes(1);
+		answer();
+		await vi.advanceTimersByTimeAsync(500);
+		expect(ask).toHaveBeenCalledTimes(2);
+		stop();
+	});
+
+	it('keeps asking after a refresh that failed', async () => {
+		const ask = vi.fn(async () => {
+			throw new Error('away');
+		});
+		const stop = pollWhileVisible(100, ask);
+		await vi.advanceTimersByTimeAsync(300);
+		expect(ask).toHaveBeenCalledTimes(3);
+		stop();
+	});
+
+	it('drives the poll the screens give it: the background refresh skips while leaving', async () => {
+		const stop = pollWhileVisible(1000, () => refreshInBackground());
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(nav.invalidateAll).toHaveBeenCalledTimes(1);
+		state.navigating.to = { route: { id: '/series/[id]' } };
+		await vi.advanceTimersByTimeAsync(3000);
+		expect(nav.invalidateAll).toHaveBeenCalledTimes(1);
+		stop();
 	});
 });
 
