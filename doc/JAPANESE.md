@@ -294,7 +294,17 @@ token, its deck then `KUMIKO_DECK` alone, never half of each. The row takes
 both or nothing; SAVE is unchecked, since nothing in tsundoku reads a
 token's account or decks, so the first SEND is the check. `KUMIKO_URL`
 stays the environment's and defaults to `https://kumiko.ink`. A word counts
-as sent only once Kumiko answers with the note's id. Until then it's
+as sent only once Kumiko answers with the note's id. Each word goes with an
+`idempotency-key` of its own (`wordKey`: a hash of the deck and the word, the
+same on every pass), so a RETRY after a timeout whose note did land makes no
+second note; one pass runs at a time, so SEND and RETRY pressed together post
+a word once. A word Kumiko answers but won't take (a 4xx other than 401, 403
+or 429), or takes with no note id, is set aside, still `pending`, and the rest
+go on; the pass stops for the rest only when Kumiko does not answer (a network
+error, the 15 s timeout) or answers for every word (a 5xx, 401 or 403 for the
+token, 429). The answer counts a refused word in `failed` and in `refused`.
+A refusal is not remembered across passes: the next SEND or RETRY asks for it
+again. A word not sent yet is
 `pending`: the screen says **KUMIKO DID NOT ANSWER · N APPROVED ARE KEPT**,
 or **KUMIKO ISN'T SET UP · N APPROVED ARE KEPT · SET IT UP →** with no token
 anywhere, the link opening the KUMIKO row (a push; Back returns to WORDS,
@@ -323,7 +333,9 @@ offline.
   a tap, the OCR row's lines, `/words`.
 - `tests/mining-db.spec.ts`: logging (and hidden series refused), candidates
   (the HIDDEN mark of a series made public out of a hidden root),
-  SEND against a stand-in Kumiko (sent only with a note id, the rest kept),
+  SEND against a stand-in Kumiko (sent only with a note id, the rest kept; the
+  key per word and a RETRY after a timeout that landed; a refused word set
+  aside; what stops a pass; two passes at once),
   counts.
 - `tests/language-packs.spec.ts`: the registries, `/api/define`'s default,
   which pack reads a series, the reader's pack, and the timer with no, one and

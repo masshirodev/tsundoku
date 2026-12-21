@@ -1,4 +1,5 @@
 import { composeCard, furigana, rankCandidates, type LookupRecord } from 'kotoba';
+import { createHash } from 'node:crypto';
 import { getDb } from '../../db.ts';
 import { HIDDEN_SQL, VISIBLE_SQL } from '../../visibility.ts';
 import { kumikoAccount } from '../../service-tokens.ts';
@@ -216,7 +217,14 @@ const slug = (t: string) =>
 		.replace(/^-|-$/g, '')
 		.slice(0, 40);
 
-export type SendResult = { sent: number; failed: number; rejected: number; setUp: boolean };
+export type SendResult = {
+	sent: number;
+	failed: number;
+	/** Of `failed`, the words Kumiko answered and would not take: set aside, the rest sent. */
+	refused: number;
+	rejected: number;
+	setUp: boolean;
+};
 
 /**
  * The review's SEND: rejected words are recorded; approved ones become
@@ -242,11 +250,51 @@ export async function decide(
 	return { ...r, rejected: o.reject.length };
 }
 
-/** Send every approved word Kumiko doesn't have yet. RETRY is this. */
-export async function flushPending(
+/**
+ * The idempotency key a word is sent with: the same for the same word into
+ * the same deck, on every pass, so a RETRY after a timeout whose note did land
+ * makes no second note. From the word's own row, not `decided_at`, which an
+ * approve of a still-pending word rewrites. Hashed, since a header is Latin-1
+ * and a lemma is Japanese.
+ */
+export const wordKey = (deck: string, lemma: string) =>
+	`tsundoku-word-${createHash('sha256').update(`${deck}\0${lemma}`).digest('hex')}`;
+
+/**
+ * Whether an answer says Kumiko is down for every word, not refusing this
+ * one: a server error, the token (401, 403), or too many asks (429).
+ */
+const stopsThePass = (status: number) =>
+	status >= 500 || status === 401 || status === 403 || status === 429;
+
+/** One pass at a time: SEND and RETRY pressed together would post a word twice before either marks it. */
+let passing: Promise<unknown> = Promise.resolve();
+
+/**
+ * Send every approved word Kumiko doesn't have yet. RETRY is this. One pass
+ * at a time: a call made while one runs waits for it, then sends what is
+ * still pending.
+ *
+ * A word Kumiko answers but won't take (a 4xx other than the token's or the
+ * rate's) is set aside: it stays pending, counts in `failed` and `refused`,
+ * and the rest go. So does an answer with no note id: with the key, asking
+ * again is safe. What ends the pass is Kumiko not answering (a thrown fetch,
+ * a timeout) or answering for every word (`stopsThePass`): the rest stay
+ * pending, for RETRY.
+ */
+export function flushPending(
 	fetcher: typeof fetch = fetch,
 	now = Date.now()
-): Promise<{ sent: number; failed: number; setUp: boolean }> {
+): Promise<{ sent: number; failed: number; refused: number; setUp: boolean }> {
+	const mine = passing.catch(() => {}).then(() => onePass(fetcher, now));
+	passing = mine;
+	return mine;
+}
+
+async function onePass(
+	fetcher: typeof fetch,
+	now: number
+): Promise<{ sent: number; failed: number; refused: number; setUp: boolean }> {
 	const db = getDb();
 	const pending = (
 		db.prepare(`SELECT lemma FROM mined WHERE status = 'pending' ORDER BY decided_at`).all() as {
@@ -254,14 +302,20 @@ export async function flushPending(
 		}[]
 	).map((r) => r.lemma);
 	const k = kumiko();
-	if (!k) return { sent: 0, failed: pending.length, setUp: false };
+	if (!k) return { sent: 0, failed: pending.length, refused: 0, setUp: false };
 	let sent = 0;
+	let refused = 0;
 	for (const lemma of pending) {
 		const card = cardFor(lemma);
+		let res: Response;
 		try {
-			const res = await fetcher(`${k.url}/api/flashcards/notes`, {
+			res = await fetcher(`${k.url}/api/flashcards/notes`, {
 				method: 'POST',
-				headers: { authorization: `Bearer ${k.token}`, 'content-type': 'application/json' },
+				headers: {
+					authorization: `Bearer ${k.token}`,
+					'content-type': 'application/json',
+					'idempotency-key': wordKey(k.deck, lemma)
+				},
 				body: JSON.stringify({
 					front: card.front,
 					back: card.back,
@@ -271,21 +325,28 @@ export async function flushPending(
 				}),
 				signal: AbortSignal.timeout(15_000)
 			});
-			if (!res.ok) break;
-			const body = (await res.json().catch(() => ({}))) as { id?: string; note?: { id?: string } };
-			// Sent only with Kumiko's word for it: a note id.
-			const id = body.note?.id ?? body.id;
-			if (typeof id !== 'string') break;
-			db.prepare(
-				`UPDATE mined SET status = 'sent', decided_at = ?, note_id = ? WHERE lemma = ?`
-			).run(now, id, lemma);
-			sent += 1;
 		} catch {
 			// Kumiko didn't answer: the rest stay pending, for RETRY.
 			break;
 		}
+		if (stopsThePass(res.status)) break;
+		if (!res.ok) {
+			// This word refused: set aside, still pending, and the rest go.
+			refused += 1;
+			continue;
+		}
+		const body = (await res.json().catch(() => ({}))) as { id?: string; note?: { id?: string } };
+		// Sent only with Kumiko's word for it: a note id. Without one it waits.
+		const id = body.note?.id ?? body.id;
+		if (typeof id !== 'string') continue;
+		db.prepare(`UPDATE mined SET status = 'sent', decided_at = ?, note_id = ? WHERE lemma = ?`).run(
+			now,
+			id,
+			lemma
+		);
+		sent += 1;
 	}
-	return { sent, failed: pending.length - sent, setUp: true };
+	return { sent, failed: pending.length - sent, refused, setUp: true };
 }
 
 // ---- counts the screens show ---------------------------------------------------
