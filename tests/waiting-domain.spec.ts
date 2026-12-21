@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { overwriteGetLocale } from '$lib/paraglide/runtime';
 import {
 	askedLine,
 	destinationOf,
 	engineDownLine,
+	engineStarting,
 	engineStartingLine,
 	fillOf,
 	nextChangeIn,
@@ -81,5 +83,17 @@ describe('destinationOf', () => {
 		);
 		// Another tab's clock a moment behind this one's never counts below nothing.
 		expect(engineStartingLine(1, -300)).toContain(' · 0 S SO FAR · ');
+	});
+
+	it('says it in Portuguese too, the language of the call', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		try {
+			expect(engineStarting()).toBe('O MOTOR ESTÁ INICIANDO NESTA ABA');
+			expect(engineStartingLine(2, 14_900)).toBe(
+				'2 DE 3 · AS CLASSES DA EXTENSÃO · 14 S ATÉ AGORA · CERCA DE 20 S A CADA VISITA'
+			);
+		} finally {
+			overwriteGetLocale(() => 'en');
+		}
 	});
 });

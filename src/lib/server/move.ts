@@ -21,7 +21,8 @@ import {
 	seasonOrigin,
 	seasonRowOf
 } from './season-facts.ts';
-import { ago } from '../library/tracking.ts';
+import { dateWords } from '../i18n/format.ts';
+import { agoLine } from '../library/tracking.ts';
 import {
 	animeKeyOf,
 	keyOf,
@@ -158,8 +159,7 @@ export function sourceLabel(seriesId: number, key: string | null, fallback = '')
 	return `source ${id}`;
 }
 
-const dayOf = (at: number) =>
-	new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).toUpperCase();
+const dayOf = (at: number) => dateWords(at);
 
 /** "1, 2, 7 and 8" — the episodes a line names. */
 function listed(numbers: number[]): string {
@@ -309,7 +309,7 @@ export function moveState(seriesId: number, now = Date.now()): MoveState {
 		.get(seriesId) as { resolved_at: number | null } | undefined;
 	const noun = kindUnit(kind).long;
 	const meta = [
-		resolved?.resolved_at ? `LAST ASKED ${ago(resolved.resolved_at, now)}` : '',
+		resolved?.resolved_at ? agoLine('LAST ASKED', resolved.resolved_at, now) : '',
 		`${entries.n} ${noun}${entries.n === 1 ? '' : 'S'} LISTED`
 	]
 		.filter(Boolean)

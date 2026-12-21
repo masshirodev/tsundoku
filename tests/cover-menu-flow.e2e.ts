@@ -1,4 +1,5 @@
 import { type Locator, type Page } from '@playwright/test';
+import Database from 'better-sqlite3';
 import { expect, readerReady, test } from './fixtures';
 
 /**
@@ -139,4 +140,178 @@ test('the PAGES grid: long-press a cell, COVER, and the corner that marks it', a
 	await expect(cell.locator('.is-cover')).toHaveText('COVER');
 	await page.getByRole('button', { name: 'UNDO' }).click();
 	await expect(cell.locator('.is-cover')).toHaveCount(0);
+});
+
+test('the PAGES grid draws a COVER the workstation did not take, until PUT BACK; UNDO says when it is not put back', async ({
+	page
+}) => {
+	const alert = page.locator('[role="alert"]');
+	await page.goto('/search');
+	await page.getByRole('searchbox').fill('/reveal');
+	await page.keyboard.press('Enter');
+	await page.waitForURL(/\/$/);
+	await page.goto('/?sort=title');
+	await page.locator('.grid .tile', { hasText: 'Kōhai no Himitsu Nikki' }).first().click();
+	await page.waitForURL(/\/series\/\d+/);
+	const cell = page.locator('[data-cell="3"]');
+	// Measured at each press: the save band coming and going moves the page.
+	// Each press waits for the last menu to have gone, or `hold` sees it leaving.
+	const press = async () => {
+		await cell.scrollIntoViewIfNeeded();
+		const box = (await cell.boundingBox())!;
+		await hold(page, box.x + box.width / 2, box.y + box.height / 2);
+		await expect(menu(page)).toBeVisible();
+	};
+
+	// No answer: the choice is drawn at once and stays, with PUT BACK.
+	await page.route('**/api/covers', (route) => route.abort());
+	await press();
+	await menu(page)
+		.getByRole('button', { name: /SET AS COVER/ })
+		.click();
+	await expect(menu(page)).toHaveCount(0);
+	await expect(alert).toContainText('COVER NOT SAVED');
+	await expect(cell.locator('.is-cover')).toHaveText('COVER');
+	await alert.getByRole('button', { name: /PUT BACK/ }).click();
+	await expect(alert).toHaveCount(0);
+	await expect(cell.locator('.is-cover')).toHaveCount(0);
+
+	// Stored, then an UNDO with no answer: it says so, and LEAVE IT draws what is kept.
+	await page.unroute('**/api/covers');
+	await press();
+	await menu(page)
+		.getByRole('button', { name: /SET AS COVER/ })
+		.click();
+	await expect(menu(page)).toHaveCount(0);
+	await expect(page.getByText('COVER · P. 4')).toBeVisible();
+	await expect(cell.locator('.is-cover')).toHaveText('COVER');
+	await page.route('**/api/covers', (route) => route.abort());
+	await page.getByRole('button', { name: 'UNDO' }).click();
+	await expect(alert).toContainText('COVER NOT PUT BACK');
+	await expect(cell.locator('.is-cover')).toHaveCount(0);
+	await alert.getByRole('button', { name: 'LEAVE IT' }).click();
+	await expect(alert).toHaveCount(0);
+	await expect(cell.locator('.is-cover')).toHaveText('COVER');
+
+	// Back to automatic, as this file leaves it.
+	await page.unroute('**/api/covers');
+	await press();
+	await menu(page)
+		.getByRole('button', { name: /BACK TO AUTOMATIC/ })
+		.click();
+	await expect(menu(page)).toHaveCount(0);
+	await expect(cell.locator('.is-cover')).toHaveCount(0);
+	await page.reload();
+	await expect(page.locator('[data-cell="3"] .is-cover')).toHaveCount(0);
+});
+
+test('the series screen holds still under the PAGES grid’s menu, and scrolls once it closes', async ({
+	page
+}) => {
+	const width = page.viewportSize()!.width;
+	await page.setViewportSize({ width, height: 600 });
+	await page.goto('/search');
+	await page.getByRole('searchbox').fill('/reveal');
+	await page.keyboard.press('Enter');
+	await page.waitForURL(/\/$/);
+	await page.goto('/?sort=title');
+	await page.locator('.grid .tile', { hasText: 'Kōhai no Himitsu Nikki' }).first().click();
+	await page.waitForURL(/\/series\/\d+/);
+	const cell = page.locator('[data-cell="2"]');
+	await cell.scrollIntoViewIfNeeded();
+	const box = (await cell.boundingBox())!;
+	await hold(page, box.x + box.width / 2, box.y + box.height / 2);
+	const before = await page.evaluate(() => window.scrollY);
+
+	// Over the scrim, above the sheet: where a finger would be.
+	await page.mouse.move(width / 2, 40);
+	await page.mouse.wheel(0, 600);
+	// The lock itself, since a wheel alone can't speak for a touch drag on the phone.
+	expect(await page.evaluate(() => getComputedStyle(document.documentElement).overflowY)).toBe(
+		'hidden'
+	);
+	await page.waitForTimeout(150);
+	expect(await page.evaluate(() => window.scrollY)).toBe(before);
+
+	await page.keyboard.press('Escape');
+	await expect(menu(page)).toHaveCount(0);
+	expect(await page.evaluate(() => document.documentElement.style.overflow)).toBe('');
+	await page.mouse.wheel(0, 600);
+	await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(before);
+});
+
+test('a BOOK COVER not saved stays with its book: another entry of the grid does not wear it', async ({
+	page
+}) => {
+	test.setTimeout(90_000);
+	// No seed series has an extra, so one is put beside Kaori Mama's books, as
+	// books-flow does, and removed after. Its link (`?book=`) keeps the series
+	// screen in its book branch, so the same grid draws both entries.
+	const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!);
+	const { series, book } = db
+		.prepare(
+			`SELECT s.id AS series, e.id AS book FROM series s JOIN entries e ON e.series_id = s.id
+			WHERE s.title = 'Kaori Mama' AND e.title = 'Kaori Mama on Bath Duty'`
+		)
+		.get() as { series: number; book: number };
+	const extra = Number(
+		db
+			.prepare(
+				`INSERT INTO entries (series_id, position, label, title, added_at, page_count, file, bytes, matter, available)
+				VALUES (?, 99, 'Extra', 'A Cover Menu Extra', 0, 10, '', 0, 'front', 1)`
+			)
+			.run(series).lastInsertRowid
+	);
+	const alert = page.locator('[role="alert"]');
+	const corner = page.locator('.grid .is-cover');
+	const press = async (n: number) => {
+		const cell = page.locator(`[data-cell="${n}"]`);
+		await cell.scrollIntoViewIfNeeded();
+		const box = (await cell.boundingBox())!;
+		await hold(page, box.x + box.width / 2, box.y + box.height / 2);
+	};
+	try {
+		await page.goto('/search');
+		await page.getByRole('searchbox').fill('/reveal');
+		await page.keyboard.press('Enter');
+		await page.waitForURL(/\/$/);
+		await page.goto(`/series/${series}?book=${book}`);
+		await expect(page.locator('a[data-extra]')).toHaveText([/A Cover Menu Extra/]);
+
+		// No answer: book A draws its choice, with PUT BACK.
+		await page.route('**/api/covers', (route) => route.abort());
+		await press(3);
+		await menu(page)
+			.getByRole('button', { name: /SET AS BOOK COVER/ })
+			.click();
+		await expect(menu(page)).toHaveCount(0);
+		await expect(alert).toContainText('COVER NOT SAVED');
+		await expect(page.locator('[data-cell="3"] .is-cover')).toHaveText('COVER');
+
+		// The extra, in the same grid: not A's corner, and not A's choice in its menu.
+		// From the keyboard: the save stack pinned at the foot covers the link
+		// under the grid (a press there lands on the band).
+		await page.locator('a[data-extra]').focus();
+		await page.keyboard.press('Enter');
+		await expect(page).toHaveURL(new RegExp(`[?&]book=${extra}(&|$)`));
+		await expect(page.locator('[data-cell="9"]')).toBeVisible();
+		await expect(corner).toHaveCount(0);
+		await press(3);
+		await expect(menu(page).getByRole('button', { name: /SET AS BOOK COVER/ })).toBeVisible();
+		await expect(menu(page).getByRole('button', { name: /BACK TO AUTOMATIC/ })).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await expect(menu(page)).toHaveCount(0);
+
+		// Back to A while its band is up: its choice is drawn again, and PUT BACK takes it away.
+		await page.goBack();
+		await expect(page).toHaveURL(new RegExp(`[?&]book=${book}(&|$)`));
+		await expect(page.locator('[data-cell="3"] .is-cover')).toHaveText('COVER');
+		await alert.getByRole('button', { name: /PUT BACK/ }).click();
+		await expect(alert).toHaveCount(0);
+		await expect(corner).toHaveCount(0);
+		await page.unroute('**/api/covers');
+	} finally {
+		db.prepare(`DELETE FROM entries WHERE id = ?`).run(extra);
+		db.close();
+	}
 });

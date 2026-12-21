@@ -223,6 +223,20 @@ const SAYS: [string, (on: Edition) => string, string, string, string][] = [
 		'KEPT ON THIS DEVICE'
 	],
 	[
+		'a default a device may override',
+		words.defaultScope,
+		'DEFAULT · EVERY DEVICE',
+		'DEFAULT · FOR THE LIBRARY',
+		'DEFAULT · FOR THE LIBRARY'
+	],
+	[
+		'who sets the WebView where no launcher does',
+		words.webviewWhere,
+		'SET WHERE THE ENGINE IS STARTED (ENGINE_WEBVIEW)',
+		'JAVA IN A TAB HAS NO WEBVIEW, SO THE EXTENSIONS THAT NEED ONE DON’T RUN HERE YET',
+		'THE PHONE’S OWN WEBVIEW · NOTHING TO DOWNLOAD'
+	],
+	[
 		'where a page’s copy is',
 		words.copyPlace,
 		'A COPY ON THE WORKSTATION',
@@ -263,6 +277,27 @@ const SAYS: [string, (on: Edition) => string, string, string, string][] = [
 		'THEIR FILES MOVE TO THE TRASH FOLDER ON THE WORKSTATION.',
 		'FILES DOWNLOADED HERE ARE ERASED. YOUR OWN FILES STAY.',
 		'FILES DOWNLOADED HERE ARE ERASED. YOUR OWN FILES STAY.'
+	],
+	[
+		'the other copy of a pair, under KEEP',
+		words.toTrash,
+		'TO TRASH',
+		'LEAVES THE LIBRARY',
+		'LEAVES THE LIBRARY'
+	],
+	[
+		'a pair kept',
+		(on) => words.keptOne(on, 'A', 'B'),
+		'KEPT A · B TO THE TRASH',
+		'KEPT A · B LEAVES THE LIBRARY · YOUR OWN FILES STAY',
+		'KEPT A · B LEAVES THE LIBRARY · YOUR OWN FILES STAY'
+	],
+	[
+		'a KEEP refused',
+		words.keepRefused,
+		'A BOOK CAN’T GO TO THE TRASH · THE PAIR ISN’T WHAT IT WAS',
+		'A BOOK CAN’T LEAVE THE LIBRARY · THE PAIR ISN’T WHAT IT WAS',
+		'A BOOK CAN’T LEAVE THE LIBRARY · THE PAIR ISN’T WHAT IT WAS'
 	],
 	['a scan', words.scanning, 'SCANNING ON WORKSTATION', 'READING YOUR FILES', 'READING YOUR FILES'],
 	[

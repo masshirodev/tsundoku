@@ -6,7 +6,7 @@
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
 	import { m } from '$lib/paraglide/messages';
 	import { num } from '$lib/i18n/format';
-	import { browserName } from '$lib/web/keep';
+	import { browserName, browserWords } from '$lib/web/keep';
 	import { folder, refreshFolder, settling } from '$lib/web/folder-state.svelte';
 	import {
 		askAgain,
@@ -46,10 +46,10 @@
 	 * - A copy into this browser: its progress, and the share running out.
 	 */
 
-	const browser =
-		typeof navigator === 'undefined'
-			? 'THE BROWSER'
-			: (browserName(navigator.userAgent) ?? 'THE BROWSER');
+	const named = browserWords(
+		typeof navigator === 'undefined' ? null : browserName(navigator.userAgent)
+	);
+	const browser = named.caps;
 
 	type Ask = { to: URL; delta: number | null; whole: boolean };
 	let asking = $state<Ask | null>(null);
@@ -365,10 +365,7 @@
 				<h2>{m.folder_ask_pick_h({ name: f.name })}</h2>
 				<p>
 					{m.folder_ask_pick_p({
-						browser:
-							browser === 'THE BROWSER'
-								? browser
-								: browser.charAt(0) + browser.slice(1).toLowerCase()
+						browser: named.first
 					})}
 				</p>
 				<div class="k">{m.folder_ask_pick_note({ browser, size: size(f.bytes) })}</div>
@@ -382,10 +379,10 @@
 				</div>
 			{:else}
 				<h2>
-					{m.folder_ask_kept_h({ browser: browser.charAt(0) + browser.slice(1).toLowerCase() })}
+					{m.folder_ask_kept_h({ browser: named.first })}
 				</h2>
 				<p>
-					{m.folder_ask_kept_p({ browser: browser.charAt(0) + browser.slice(1).toLowerCase() })}
+					{m.folder_ask_kept_p({ browser: named.within })}
 				</p>
 				<div class="k">{m.folder_ask_kept_note({ browser })}</div>
 				<div class="acts">

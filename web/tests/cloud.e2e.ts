@@ -449,3 +449,70 @@ test.describe('Google Drive', () => {
 		await drawn(page);
 	});
 });
+
+test.describe('THIS PHONE', () => {
+	// The app's WebView is a Chromium, and the phone app never runs in Firefox.
+	test.skip(
+		({ browserName }) => browserName !== 'chromium',
+		"the phone app's WebView is a Chromium"
+	);
+
+	/**
+	 * The phone app as LOCAL's origin sees it, copied from local-start.e2e.ts
+	 * with what this case needs: `tsundokuNative`, which makes the tab's server
+	 * LOCAL, answering no site request, and `TsundokuTV` listing LOCAL alone.
+	 */
+	async function asTheApp(context: BrowserContext) {
+		await context.addInitScript(() => {
+			const SEP = '\u0001';
+			const port: {
+				onmessage: ((e: { data: string }) => void) | null;
+				postMessage: (t: string) => void;
+			} = {
+				onmessage: null,
+				postMessage(text: string) {
+					const [id] = text.split(SEP);
+					port.onmessage?.({ data: id + SEP + 'ERR nothing answers in this test' });
+				}
+			};
+			(window as unknown as { tsundokuNative: unknown }).tsundokuNative = port;
+			const here = {
+				origin: location.origin,
+				name: '',
+				tvName: '',
+				shown: '',
+				opened: 1,
+				inUse: true,
+				local: true,
+				series: 0,
+				bytes: 0,
+				free: 41_000_000_000
+			};
+			(window as unknown as { TsundokuTV: Record<string, unknown> }).TsundokuTV = {
+				servers: (which?: string) => JSON.stringify(which === 'local' ? [here] : []),
+				welcome: () => undefined,
+				open: () => undefined,
+				holds: () => undefined,
+				named: () => undefined
+			};
+		});
+	}
+
+	test('SETTINGS’ cloud rows say NOT YET with the reason, and offer no SIGN IN', async ({
+		context,
+		page
+	}) => {
+		test.setTimeout(120_000);
+		await asTheApp(context);
+		await page.goto('/settings');
+		await ready(page);
+		// The build offers all three (CLOUD_TEST_ENV): only the phone holds them back.
+		for (const service of ['drive', 'dropbox', 'onedrive']) {
+			const row = page.locator(`[data-row="cloud-${service}"]`);
+			await expect(row).toContainText(
+				'NOT YET ON THIS PHONE · NO SERVICE KNOWS THE APP’S OWN ADDRESS, SO A SIGN-IN HAS NOWHERE TO COME BACK TO'
+			);
+			await expect(row.locator(`[data-cloud-sign-in="${service}"]`)).toHaveCount(0);
+		}
+	});
+});

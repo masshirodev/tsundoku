@@ -71,11 +71,13 @@ const REGIONS = {
  * The library header's search hint in a language: its drawn words, and the
  * name it is found by. The fragment check reads only the drawn span and skips
  * a word under four letters and every label, so both are asserted here. The
- * suite's viewport (1440 wide) shows the long form.
+ * suite's viewport (1440 wide) shows the long form; the short one (`/ search`,
+ * drawn under 1024) is read by its text, which a hidden span still has.
  */
 async function searchHintIn(page: Page, messages: Messages) {
 	const hint = page.locator('a.search-hint').first();
 	await expect(hint.locator('.long')).toHaveText(`/ ${messages.search_hint as string}`);
+	await expect(hint.locator('.short .word')).toHaveText(messages.search_word as string);
 	await expect(hint).toHaveAttribute('aria-label', messages.search_label as string);
 }
 
@@ -116,6 +118,54 @@ test.describe('a browser in Portuguese', () => {
 		await searchHintIn(page, pt);
 
 		expect(foundIn(await drawnText(page), ENGLISH_ONLY)).toEqual([]);
+
+		// /search's field, whose words are SearchField's own defaults.
+		await page.goto('/search');
+		await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+		await expect(page.getByRole('searchbox', { name: pt.search_label as string })).toHaveAttribute(
+			'placeholder',
+			pt.search_hint as string
+		);
+	});
+
+	test('the empty screens, IMPORT and SETTINGS’ frame are in Portuguese too', async ({ page }) => {
+		// Each screen's own words, then none of English's in the parts this
+		// edition's empty screens draw (a screen's top bar is not among them yet).
+		const screens: [string, string[], string][] = [
+			['/history', ['.empty'], pt.history_empty_h as string],
+			['/downloads', ['.empty', '.recent-row'], pt.downloads_empty_h as string],
+			['/browse', ['.empty', 'form.field', '.holds', 'p.prose'], pt.browse_empty_h as string],
+			['/import', ['section'], pt.import_where_head as string],
+			[
+				'/settings',
+				['.bar', '[data-row="kept"]', '[data-row="cleared"]'],
+				pt.name_settings as string
+			]
+		];
+		for (const [path, regions, said] of screens) {
+			await page.goto(path);
+			await ready(page);
+			await expect(page.locator(regions[0]).first(), path).toContainText(said);
+			for (const region of regions) {
+				const text = (await page.locator(region).first().innerText()).toLowerCase();
+				// SETTINGS names the device by catalog.ts' `deviceName` (THIS DESKTOP),
+				// not translated yet, and KEPT's line carries it.
+				const known = path === '/settings' ? ['THIS'] : [];
+				expect(
+					ENGLISH_ONLY.filter((f) => !known.includes(f) && text.includes(f.toLowerCase())),
+					`${path} ${region}`
+				).toEqual([]);
+			}
+		}
+		await page.goto('/browse');
+		await ready(page);
+		await expect(page.locator('.hold').last()).toContainText(pt.browse_holds_novels_repo as string);
+		await page.goto('/settings');
+		await ready(page);
+		await expect(page.locator('[data-row="kept"] .label')).toHaveText(
+			pt.settings_kept_label as string
+		);
+		await expect(page.locator('[data-row="kept"] .name')).toHaveText(/^Neste navegador, em /);
 	});
 
 	test('the choice of English in SETTINGS wins over the browser, on both sides', async ({
@@ -159,4 +209,15 @@ test.describe('a browser whose languages and Accept-Language disagree', () => {
 
 		expect(foundIn(await drawnText(page), ENGLISH_ONLY)).toEqual([]);
 	});
+
+	for (const first of ['/browse', '/browse/extensions'])
+		test(`BROWSE’s first languages are the tab’s too, written by ${first}`, async ({ page }) => {
+			// The install's first visit to either writes them; SETTINGS › 07 draws them pressed.
+			await page.goto(first);
+			await ready(page);
+			await page.goto('/settings');
+			await ready(page);
+			const chosen = page.locator('form[action="?/browseLanguage"] button[aria-pressed="true"]');
+			await expect(chosen).toHaveText(['PT-BR', 'PT', 'EN']);
+		});
 });

@@ -1,4 +1,4 @@
-import { num, upper } from '$lib/i18n/format';
+import { dateWords, num, upper } from '$lib/i18n/format';
 import { m } from '$lib/paraglide/messages';
 import { getLocale } from '$lib/paraglide/runtime';
 import { isTablet } from '$lib/app/servers';
@@ -18,9 +18,7 @@ const decimal = () => (1.5).toLocaleString(getLocale()).charAt(1);
 /** 3 DEC, and with the time 3 DEC, 22:10: day first in every language, as the app writes it. */
 export function when(at: number, time = false): string {
 	const d = new Date(at);
-	const month = d.toLocaleDateString(getLocale(), { month: 'short' }).replace(/\.$/, '');
-	const year = d.getFullYear() === new Date().getFullYear() ? '' : ` ${d.getFullYear()}`;
-	const day = upper(`${d.getDate()} ${month}${year}`);
+	const day = dateWords(d, { year: d.getFullYear() !== new Date().getFullYear() });
 	if (!time) return day;
 	const two = (n: number) => String(n).padStart(2, '0');
 	return `${day}, ${two(d.getHours())}:${two(d.getMinutes())}`;

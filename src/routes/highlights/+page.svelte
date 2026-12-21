@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { copyText } from '$lib/clipboard';
 	import BackToTop from '$lib/components/chrome/BackToTop.svelte';
 	import { editionHere } from '$lib/web/room';
 	import { place } from '$lib/web/words';
@@ -35,6 +36,8 @@
 	import { desktop } from '$lib/device.svelte';
 	import { panelFit } from '$lib/panel-fit';
 	import { lockPage } from '$lib/scroll-lock';
+	import { focusScope } from '$lib/focus';
+	import { leave } from '$lib/motion';
 	import type { PageProps } from './$types';
 	import SaveClipSheet from './SaveClipSheet.svelte';
 	import { onMount } from 'svelte';
@@ -151,8 +154,7 @@
 		return `${resolve('/api/highlights/export')}${s ? `?${s}` : ''}`;
 	});
 	async function copyAll() {
-		await navigator.clipboard.writeText(markdown);
-		copied = data.items.length;
+		if (await copyText(markdown)) copied = data.items.length;
 	}
 
 	const copyHref = (h: Highlight, which: 'copy' | 'still', save = false) =>
@@ -538,8 +540,7 @@
 								class="cell g"
 								data-focus-mark="in"
 								onclick={async () => {
-									await navigator.clipboard.writeText(open.quote);
-									copied = 1;
+									if (await copyText(open.quote)) copied = 1;
 								}}>COPY</button
 							>
 						{:else if open.copyPath && open.kind === 'clip' && !data.mp4}
@@ -588,18 +589,38 @@
 	<SaveClipSheet h={saving} onclose={() => (saving = null)} />
 {/if}
 
+<!-- A panel at the side, not the bottom sheet `Sheet` draws (X1), so it keeps
+     the sheet's keys itself: Escape (and a remote's BACK, which a scope's
+     Escape is) closes it, and focus stays inside while it is open. -->
+<svelte:window
+	onkeydown={(e) => {
+		if (exporting && e.key === 'Escape') exporting = false;
+	}}
+/>
+
 {#if exporting}
 	<!-- X1: what leaves, previewed, then COPY ALL or the file. -->
-	<div class="scrim" role="presentation" onclick={() => (exporting = false)}></div>
-	<div class="export rise" role="dialog" aria-label="Export" aria-modal="true">
+	<div class="scrim" role="presentation" onclick={() => (exporting = false)} out:leave></div>
+	<div
+		class="export rise"
+		role="dialog"
+		aria-label="Export"
+		aria-modal="true"
+		use:focusScope
+		out:leave={'right'}
+	>
 		<div class="sh">
 			<span class="lbl"
 				>EXPORT · {(data.seriesTitle ?? m.name_highlights()).toUpperCase()} · {num(
 					data.items.length
 				)} · {num(data.items.filter((h) => h.note.trim()).length)} NOTES</span
 			>
-			<button type="button" class="cell x" aria-label="Close" onclick={() => (exporting = false)}
-				>✕</button
+			<button
+				type="button"
+				class="cell x"
+				aria-label="Close"
+				data-focus-mark="in"
+				onclick={() => (exporting = false)}>✕</button
 			>
 		</div>
 		<pre class="md">{markdown}</pre>

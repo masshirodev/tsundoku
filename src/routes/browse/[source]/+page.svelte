@@ -778,9 +778,8 @@
 		<div class="label">
 			<div>01 — {tabTitle}</div>
 			<div class="r">
-				{#if starting}{#if keptHits}<span class="long">WAITING FOR THE ENGINE ·&nbsp;</span><span
-							>FROM YOUR LAST VISIT</span
-						>{:else}WAITING FOR THE ENGINE{/if}{:else if !results && check.since !== null}WAITING
+				{#if starting}{#if keptHits?.length}<span class="long">WAITING FOR THE ENGINE ·&nbsp;</span
+						><span>FROM YOUR LAST VISIT</span>{:else}WAITING FOR THE ENGINE{/if}{:else if !results && check.since !== null}WAITING
 					FOR THE SITE{:else if !results}ASKING {name.toUpperCase()}{:else if results.more}<span
 						>{count(results.hits.length)} SO FAR</span
 					>{#if js}<span class="long">&nbsp;· MORE AS YOU SCROLL</span>{/if}{:else}{count(

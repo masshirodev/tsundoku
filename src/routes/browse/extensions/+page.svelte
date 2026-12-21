@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { dateWords } from '$lib/i18n/format';
 	import { backLink } from '$lib/back';
 	import HelpMark from '$lib/components/help/HelpMark.svelte';
 	import HelpSheet from '$lib/components/help/HelpSheet.svelte';
@@ -19,7 +20,7 @@
 	import { extFilterParams } from '$lib/library/ext-filters';
 	import { extensionsFrom, keepOrigin } from '$lib/library/tag-search';
 	import ExtFilter from './ExtFilter.svelte';
-	import { ago } from '$lib/library/tracking';
+	import { agoLine } from '$lib/library/tracking';
 	import { isSearchCommand, runSearchCommand } from '$lib/library/commands';
 	import ExtRow from './ExtRow.svelte';
 	import SelectBand from './SelectBand.svelte';
@@ -461,7 +462,7 @@
 					}}
 				>
 					<span class="top"
-						>{data.checkedAt ? `CHECKED ${ago(data.checkedAt, data.now)}` : 'NEVER CHECKED'}</span
+						>{data.checkedAt ? agoLine('CHECKED', data.checkedAt, data.now) : 'NEVER CHECKED'}</span
 					>
 					<button
 						type="submit"
@@ -1141,7 +1142,7 @@
 			<span class="l">02 — REPOSITORIES</span>
 			<span class="r"
 				>{data.repos.length + (data.novelRepos?.length ?? 0)}{data.checkedAt
-					? ` · CHECKED ${ago(data.checkedAt, data.now)}`
+					? ` · ${agoLine('CHECKED', data.checkedAt, data.now)}`
 					: ''}</span
 			>
 		</div>
@@ -1161,7 +1162,7 @@
 					rule={!!r.failedAt}
 					state={r.failedAt ? 'STOPPED ANSWERING' : ''}
 					sub={r.failedAt
-						? ` · SINCE ${new Date(r.failedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).toUpperCase()} · ${r.installed ? `${plural(r.installed, 'EXTENSION')} INSTALLED FROM IT KEEP RUNNING, WITHOUT UPDATES` : 'NOTHING INSTALLED FROM IT'}`
+						? ` · SINCE ${dateWords(r.failedAt)} · ${r.installed ? `${plural(r.installed, 'EXTENSION')} INSTALLED FROM IT KEEP RUNNING, WITHOUT UPDATES` : 'NOTHING INSTALLED FROM IT'}`
 						: r.base.replace(/^https?:\/\//, '')}
 					kind={kinds.join(', ') || '—'}
 					version={r.failedAt
@@ -1190,7 +1191,7 @@
 					rule={!!r.failedAt}
 					state={r.failedAt ? 'STOPPED ANSWERING' : ''}
 					sub={r.failedAt
-						? ` · SINCE ${new Date(r.failedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).toUpperCase()} · ${r.installed ? `${plural(r.installed, 'PLUGIN')} INSTALLED FROM IT KEEP RUNNING, WITHOUT UPDATES` : 'NOTHING INSTALLED FROM IT'}`
+						? ` · SINCE ${dateWords(r.failedAt)} · ${r.installed ? `${plural(r.installed, 'PLUGIN')} INSTALLED FROM IT KEEP RUNNING, WITHOUT UPDATES` : 'NOTHING INSTALLED FROM IT'}`
 						: r.url.replace(/^https?:\/\//, '')}
 					kind="NOVELS"
 					version={r.failedAt ? 'NOT REACHED' : plural(r.plugins, 'PLUGIN')}

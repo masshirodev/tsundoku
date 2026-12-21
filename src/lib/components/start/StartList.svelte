@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { copyText } from '$lib/clipboard';
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import {
@@ -57,12 +58,8 @@
 	let address = $state('');
 	let copied = $state<string | null>(null);
 	async function copy(text: string) {
-		try {
-			await navigator.clipboard.writeText(text);
-		} catch {
-			// Over plain http (a phone over Wi-Fi) there's no clipboard: the words are there to type.
-			return;
-		}
+		// Nothing copied: the words are there to type.
+		if (!(await copyText(text))) return;
 		copied = text;
 		setTimeout(() => (copied = copied === text ? null : copied), 1500);
 	}

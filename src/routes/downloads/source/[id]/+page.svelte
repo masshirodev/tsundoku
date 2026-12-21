@@ -1,5 +1,7 @@
 <script lang="ts">
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
+	// `m` is the series' metadata on this page, so the messages take another name.
+	import { m as say } from '$lib/paraglide/messages';
 	import { page } from '$app/state';
 	import { trail } from '$lib/start-trail.svelte';
 	import { applyAction, enhance } from '$app/forms';
@@ -283,9 +285,10 @@
 
 					{#if !data.downloadsHere}
 						<NotYet
-							label="DOWNLOAD"
-							line="DOWNLOADING TO THIS DEVICE"
-							sub="{anime ? 'WATCH' : 'READ'} ONLINE ABOVE · NOTHING IS KEPT HERE"
+							what="download"
+							label={say.not_yet_download()}
+							line={say.not_yet_download_line()}
+							sub={anime ? say.not_yet_watch_above() : say.not_yet_read_above()}
 						/>
 					{:else}
 						{@render downloadRow()}

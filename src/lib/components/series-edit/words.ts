@@ -1,6 +1,5 @@
-import { getLocale } from '$lib/paraglide/runtime';
 import { m } from '$lib/paraglide/messages';
-import { num, upper } from '$lib/i18n/format';
+import { dateWords, num, upper } from '$lib/i18n/format';
 import {
 	LIMITS,
 	statusCell,
@@ -50,15 +49,7 @@ export function statusWord(status: string): string {
 }
 
 /** "3 DEC" in the device's language. */
-export const day = (at: number) =>
-	upper(
-		new Date(at)
-			.toLocaleDateString(getLocale() === 'en' ? 'en-GB' : getLocale(), {
-				day: 'numeric',
-				month: 'short'
-			})
-			.replace(/\./g, '')
-	);
+export const day = (at: number) => dateWords(at);
 
 export function refusalWord(r: Refusal, work = false): string {
 	if (r.why === 'blank') return work ? m.work_blank() : m.edit_blank();

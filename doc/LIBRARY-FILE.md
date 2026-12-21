@@ -79,7 +79,9 @@ the `series`, the `entry` or the `work` that says it has one (`coverPicture`), o
 It is looked at and decoded before it is kept, and named by its own bytes, never by
 the file. WITHOUT PICTURES leaves it out with everything said of it, so its series
 opens automatic. A library whose only pictures are covers is asked as any other, and
-the size beside the choice counts them. `FORMAT` stayed 1 for it: no release had the format yet.
+the size beside the choice counts them; the choice, its row's size and the
+no-room line say covers (`save_pictures`, `save_row_about_with`,
+`save_full_do_without`). `FORMAT` stayed 1 for it: no release had the format yet.
 
 A picture carries no path: what it is (`copy`, `still` or `cover`) and its type (`webp`,
 `mkv` or `png`). `picture-end` says how many bytes came and whether they are the
@@ -105,7 +107,7 @@ database, in or out with the reason; this is the summary.
 
 | In                                                                                                                     | Out                                                                                                                                               |
 | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Series and entries: titles, sources, addresses, covers' addresses, the cover chosen and its picture, kind, rating, FAV | Files, pages, covers, hashes, crops, OCR text: facts of this disk, or made again                                                                  |
+| Series and entries: titles, sources, addresses, cover addresses, a chosen cover (picture, if asked), kind, rating, FAV | Files, pages, covers, hashes, crops, OCR text: facts of this disk, or made again                                                                  |
 | Progress, and the whole reading log with the day each reading was on                                                   | Folders of this machine: `roots`, `series.path`, the picked folder                                                                                |
 | Shelves, Works, editions, books' origins, a merged show's seasons with their sources and links                         | UNGROUP's way back for a merged show (`season_merges`)                                                                                            |
 | Links to AniList, MAL, TMDB and Ranobe, and the answers given about them                                               | What those services hold: tracker state, queues to send, candidates, relations                                                                    |

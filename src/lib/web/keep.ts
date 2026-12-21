@@ -12,6 +12,10 @@
  * no and one never asked both answer `persisted() === false`.
  */
 
+import type { Edition } from '../library/start.ts';
+import { m } from '../paraglide/messages.js';
+import { keptPlace } from './words.ts';
+
 /** What SETTINGS needs to know about the library's storage. */
 export type KeepState = {
 	/** The browser has agreed not to clear the site's storage by itself. */
@@ -31,6 +35,25 @@ export function browserName(userAgent: string): string | null {
 	return null;
 }
 
+/**
+ * A browser as the screens name it: `caps` in a label (FIREFOX, THE BROWSER),
+ * `first` to start a sentence and `within` inside one (Firefox; Your browser,
+ * your browser). `brand` is `browserName`'s answer, null when it has none, so
+ * nothing compares a fallback's words.
+ */
+export function browserWords(brand: string | null): {
+	caps: string;
+	first: string;
+	within: string;
+} {
+	const title = brand && brand.charAt(0) + brand.slice(1).toLowerCase();
+	return {
+		caps: brand ?? m.folder_browser_unknown_caps(),
+		first: title || m.folder_browser_unknown_first(),
+		within: title || m.folder_browser_unknown()
+	};
+}
+
 /** What SETTINGS says (handoff `web-edition-start`, `Keep-Refused`). */
 export type KeepLines = {
 	/** The standing band over SETTINGS, or none. */
@@ -40,35 +63,40 @@ export type KeepLines = {
 };
 
 /**
+ * @param on the edition: in a tab the library is the browser's site data; on
+ *   THIS PHONE it is the app's own storage, which no browser's answer decides
  * @param device how SETTINGS names this device, `THIS TABLET`
  * @param saved whether the library was ever saved to a file, in words: CLEARED BY's end
  */
-export function keepLines(s: KeepState, device: string, saved: string): KeepLines {
-	const where = `In this browser, on ${device.toLowerCase()}`;
-	const who = s.browser ?? 'THE BROWSER';
-	const noCopy = `NOTHING IS UPLOADED · NO OTHER COPY · ${saved}`;
+export function keepLines(on: Edition, s: KeepState, device: string, saved: string): KeepLines {
+	const noCopy = m.keep_no_copy({ saved });
+	if (on === 'local')
+		return {
+			band: null,
+			kept: { name: m.keep_local_where(), meta: keptPlace(on), ask: null },
+			cleared: { name: m.keep_local_cleared(), meta: noCopy }
+		};
+	const where = m.keep_where({ device: device.toLowerCase() });
+	const who = s.browser ?? m.folder_browser_unknown_caps();
 	if (s.persisted)
 		return {
 			band: null,
-			kept: { name: where, meta: `KEPT · ${who} WON'T CLEAR IT BY ITSELF`, ask: null },
-			cleared: { name: 'Only you, by clearing this site’s data', meta: noCopy }
+			kept: { name: where, meta: m.keep_kept_meta({ browser: who }), ask: null },
+			cleared: { name: m.keep_cleared_you(), meta: noCopy }
 		};
-	const cleared = {
-		name: 'The browser, when the disk fills, or when its site data is cleared',
-		meta: noCopy
-	};
+	const cleared = { name: m.keep_cleared_browser(), meta: noCopy };
 	if (!s.asked)
 		return {
 			band: null,
-			kept: { name: where, meta: 'NOT KEPT FOR SURE · NOT ASKED YET', ask: 'ASK' },
+			kept: { name: where, meta: m.keep_not_asked(), ask: m.keep_ask() },
 			cleared
 		};
 	return {
 		band: {
-			title: '○ THIS BROWSER CAN CLEAR THE LIBRARY',
-			detail: `${who === 'THE BROWSER' ? 'IT' : who} WAS ASKED TO KEEP IT AND SAID NO. IT MAY CLEAR IT WHEN THE DISK FILLS, AND CLEARING SITE DATA ALWAYS DOES. UNTIL THERE ARE ACCOUNTS, THIS BROWSER HOLDS THE ONLY COPY.`
+			title: m.keep_band_title(),
+			detail: s.browser ? m.keep_band_detail({ browser: s.browser }) : m.keep_band_detail_unnamed()
 		},
-		kept: { name: where, meta: `NOT KEPT FOR SURE · ${who} SAID NO`, ask: 'ASK AGAIN' },
+		kept: { name: where, meta: m.keep_refused_meta({ browser: who }), ask: m.keep_ask_again() },
 		cleared
 	};
 }
@@ -125,17 +153,16 @@ export function onFirstAdd(s: KeepState): 'band' | 'silent' | 'none' {
 	return s.browser === 'FIREFOX' ? 'band' : 'silent';
 }
 
-/** The band's words, for the browser that asks (Keep-Ask). */
+/** The band's words, for the browser that asks (Keep-Ask); `browser` null when it has no name. */
 export function keepAskBand(browser: string | null): {
 	title: string;
 	detail: string;
 	action: string;
 } {
-	const who = browser ?? 'THE BROWSER';
-	const short = browser ? browser : 'IT';
+	const who = browser ?? m.folder_browser_unknown_caps();
 	return {
-		title: `KEEP THIS LIBRARY IN ${who}`,
-		detail: `${who} ASKS ONCE · UNTIL THEN, A FULL DISK COULD CLEAR IT`,
-		action: `ASK ${short} →`
+		title: m.keep_ask_title({ browser: who }),
+		detail: m.keep_ask_detail({ browser: who }),
+		action: browser ? m.keep_ask_action({ browser }) : m.keep_ask_action_unnamed()
 	};
 }

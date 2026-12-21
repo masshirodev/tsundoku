@@ -103,18 +103,33 @@ export const enginePartLine = (on: Edition) =>
 		? 'THE WORKSTATION ANSWERED · THE PART THAT TALKS TO SOURCES DID NOT'
 		: `NOT ANSWERING · ${engineWhere(on)}`;
 
-/** What an engine that is starting is doing (handoff `web-edition-states`, the Engine boards). */
-export const ENGINE_STEPS = ['LOADING THE ENGINE', "THE EXTENSION'S CLASSES", 'THE FIRST CALL'];
+/**
+ * What an engine that is starting is doing (handoff `web-edition-states`, the
+ * Engine boards). Functions, not constants: a message is said in the language
+ * of the call, never of the import.
+ */
+export const engineSteps = () => [
+	m.engine_step_loading(),
+	m.engine_step_classes(),
+	m.engine_step_first_call()
+];
 
 /** The engine-starting band's first line: only ever the web edition's. */
-export const ENGINE_STARTING = 'THE ENGINE IS STARTING IN THIS TAB';
+export const engineStarting = () => m.engine_starting();
 
 /**
  * Its second: the step it is on (1 to 3), how long since the start began, and
  * what a start takes, since each visit has one.
  */
-export const engineStartingLine = (step: 1 | 2 | 3, elapsed: number) =>
-	`${step} OF ${ENGINE_STEPS.length} · ${ENGINE_STEPS[step - 1]} · ${Math.max(0, Math.floor(elapsed / 1000))} S SO FAR · ABOUT 20 S EACH VISIT`;
+export function engineStartingLine(step: 1 | 2 | 3, elapsed: number): string {
+	const steps = engineSteps();
+	return m.engine_starting_line({
+		step,
+		of: steps.length,
+		what: steps[step - 1],
+		s: Math.max(0, Math.floor(elapsed / 1000))
+	});
+}
 
 export const askedLine = (elapsed: number) =>
 	`ASKED ${Math.floor(elapsed / 1000)} S AGO · STILL ASKING`;

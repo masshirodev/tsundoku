@@ -95,7 +95,7 @@
 	} from '$lib/library/labels';
 	import { coverSrc, readHref, seriesHref, shelfHref, withParam } from '$lib/library/links';
 	import { volumeMeta, volumeSub, type GroupedCard } from '$lib/library/grouped';
-	import { upper } from '$lib/i18n/format';
+	import { num, upper } from '$lib/i18n/format';
 	import type { Rating, RefreshBatch, SeriesCard, Shelf } from '$lib/library/types';
 	import { wholeBand, wholeLine, type LibraryCard } from '$lib/library/works';
 	import { pageQuery } from '$lib/library/paging';
@@ -1646,9 +1646,7 @@
 		if (deviceShelf) return cachedSeries.length;
 		return data.shelfTotal ?? data.total;
 	});
-	const outOf = $derived(
-		`${showing.toLocaleString('en-US')} OF ${shelfSize.toLocaleString('en-US')}`
-	);
+	const outOf = $derived(`${num(showing)} OF ${num(shelfSize)}`);
 	const shelfName = $derived(
 		data.shelf === 'cached'
 			? 'Cached'
@@ -2159,7 +2157,7 @@
 							reveal={data.reveal}
 							following={data.following}
 							title={shelfName.toUpperCase()}
-							count={nFilters ? outOf : shelfSize.toLocaleString('en-US')}
+							count={nFilters ? outOf : num(shelfSize)}
 							href={filterHref}
 							formAction={resolve('/')}
 							keep={keepParams}
@@ -2765,7 +2763,7 @@
 							reveal={data.reveal}
 							following={data.following}
 							title={shelfName.toUpperCase()}
-							count={nFilters ? outOf : shelfSize.toLocaleString('en-US')}
+							count={nFilters ? outOf : num(shelfSize)}
 							href={filterHref}
 							formAction={resolve('/')}
 							keep={keepParams}
@@ -2841,19 +2839,12 @@
 				<!-- The end of what's loaded: coming near it asks for the next page. -->
 				<div class="more" use:nearEnd>
 					{#if moreFailed}
-						<span
-							>{series.length.toLocaleString('en-US')} OF {data.total.toLocaleString('en-US')} · THE REST
-							DID NOT LOAD</span
-						>
+						<span>{num(series.length)} OF {num(data.total)} · THE REST DID NOT LOAD</span>
 						<button type="button" onclick={() => void loadMore()}>RETRY</button>
 					{:else if isOffline}
-						<span
-							>{series.length.toLocaleString('en-US')} OF {data.total.toLocaleString('en-US')} · {SERVER_OUT.rest}</span
-						>
+						<span>{num(series.length)} OF {num(data.total)} · {SERVER_OUT.rest}</span>
 					{:else}
-						<span
-							>{series.length.toLocaleString('en-US')} OF {data.total.toLocaleString('en-US')}</span
-						>
+						<span>{num(series.length)} OF {num(data.total)}</span>
 						<span>{loadingMore ? 'LOADING' : ''}</span>
 					{/if}
 				</div>
@@ -2892,20 +2883,20 @@
 			{@const all = bandCounts?.all ?? 0}
 			<div class="empty-result">
 				<p class="empty-title">No {kindWord(data.filters.kind).toLowerCase()} on {shelfName}.</p>
-				<p class="empty-sub">The shelf holds {all.toLocaleString('en-US')}.</p>
+				<p class="empty-sub">The shelf holds {num(all)}.</p>
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- kindHref resolves -->
 				<a class="empty-clear" href={kindHref(null)} data-sveltekit-noscroll
-					>✕ ALL KINDS · SHOW {all.toLocaleString('en-US')}</a
+					>✕ ALL KINDS · SHOW {num(all)}</a
 				>
 			</div>
 		{:else if shown.length === 0 && nFilters > 0 && !outlined}
 			<!-- Filters that leave nothing: a narrow question about one shelf, not an empty library. -->
 			<div class="empty-result">
 				<p class="empty-title">Nothing on {shelfName} matches these filters.</p>
-				<p class="empty-sub">The shelf holds {shelfSize.toLocaleString('en-US')}.</p>
+				<p class="empty-sub">The shelf holds {num(shelfSize)}.</p>
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- filterHref resolves -->
 				<a class="empty-clear" href={filterHref(NO_FILTERS)} data-sveltekit-noscroll
-					>✕ CLEAR · SHOW {shelfSize.toLocaleString('en-US')}</a
+					>✕ CLEAR · SHOW {num(shelfSize)}</a
 				>
 			</div>
 		{:else if shown.length === 0}

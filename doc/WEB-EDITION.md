@@ -372,7 +372,9 @@ Edge decide silently, Firefox asks the visitor. `$lib/web/keep.ts` reads the
 answer, asks, and remembers that it asked, since a browser that said no and
 one never asked both answer "not persisted". SETTINGS' 05 — LIBRARY has two
 rows in the web edition only, KEPT (where the library is, and the browser's
-answer, with ASK or ASK AGAIN) and CLEARED BY; when the browser was asked and
+answer, with ASK or ASK AGAIN) and CLEARED BY. On THIS PHONE the two name
+the app's own storage and what clears it, clearing the app's data or removing
+the app, with no browser to ask (`keepLines` takes the edition first); when the browser was asked and
 said no, a standing band over SETTINGS says the library can be cleared and
 that the browser holds the only copy (handoff `web-edition-start`,
 `Keep-Refused`; the `Band` component's `wrap`, so the detail is read whole).
@@ -1372,7 +1374,7 @@ the leading tab (web/engine-start.js) → the fetcher extension → the site
   (cheerpj.com/docs/licensing, read 2026-11-26). The same licence asks for "a
   'Built with CheerpJ' credit in your application", naming no place, link or
   logo. It is a row in SETTINGS › 07 — BROWSE, under EXTENSIONS: ENGINE ·
-  BUILT WITH CHEERPJ, linking to cheerpj.com (`cheerpjRow`, web edition only,
+  BUILT WITH CHEERPJ, linking to cheerpj.com (`cheerpjRow`, a tab's only, not THIS PHONE's, which has no CheerpJ,
   c1135). The self-hosted app runs the engine as a JVM and shows none.
 - **What the app adds to the contract** (tsundoku-engine's `doc/FORK.md`,
   "The browser target"):
@@ -2065,7 +2067,12 @@ step's rule carries `:not([data-failed])`. Why not on a later visit: it is
 over in a second or two, and a face seen for one second reads as a flicker,
 not a welcome. Why not under 520 px tall (a phone held sideways): her block
 would push the four steps below the fold. That rule is the last in the
-screen's CSS and `!important`, so nothing later can draw her back. She never
+screen's CSS and `!important`, so nothing later can draw her back. Without
+her the steps still did not fit at 844 × 390 (the last one ended at 495 px),
+so the same window draws the frame tighter, spacing only (`START_STYLE`'s
+`max-height:519px` block: the label's padding, the body's gap, the steps'
+height): the last step ends at 368 px, and the test asks it to be wholly in
+view, not only drawn. She never
 replaces an instruction: on a could-not-start screen she comes after its own
 words and buttons.
 
@@ -2183,6 +2190,16 @@ AGAIN submits the same form again, with the same button, from the tab that
 took over; the layout keeps the last form sent for each action's name, and
 offers TRY AGAIN only while that form is still on the screen.
 
+**A form that reads its own answer checks for the loss first.** Where a
+screen reads the ActionResult itself instead of leaving it to `page.form`,
+a lost write is told from a refusal by `takenOver(result.data)`, and the
+screen says the change is not confirmed (`notDone` or `unsure` in
+`src/lib/web/words.ts`), never that it did not happen: GROUP's sheet, the
+end page's UNHIDE, + ADD TO LIBRARY and DELETE (`THE CHANGE IS NOT CONFIRMED
+· …`, since the row's line may name none of the page's controls), the
+search's selection bar and its UNDO, and the series screen's shelf chips,
+KIND's CHANGE and a Work's UNDO.
+
 Anything else that was lost (a screen's data, an endpoint) is still answered
 503 with "the tab that ran the server closed; try again".
 
@@ -2260,7 +2277,7 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   or by the server worker's pool, a missing part found by the server worker,
   anything else), Tsumiko (one face and one line per step and per failure, her
   line on each real failure, not before the reveal nor on a later visit nor
-  under 520 px tall, both themes and the ribbon, and that she is in the served
+  under 520 px tall, where all four steps are in view, both themes and the ribbon, and that she is in the served
   `index.html` and not in `boot.js`), and a write lost in a takeover.
   `web/tests/start-locale.e2e.ts` opens it in a Portuguese browser:
   `<html lang>` and every word of GET STARTED's open step, its two ways and

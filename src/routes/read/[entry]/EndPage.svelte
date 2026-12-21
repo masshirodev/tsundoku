@@ -1,5 +1,7 @@
 <script lang="ts">
-	import { filesOf, notHere, opensOnce } from '$lib/web/words';
+	import { dateWords } from '$lib/i18n/format';
+	import { filesOf, notDone, notHere, opensOnce } from '$lib/web/words';
+	import { takenOver } from '$lib/web/takeover';
 	import RatingSlider from '$lib/components/controls/RatingSlider.svelte';
 	import Cover from '$lib/components/content/Cover.svelte';
 	import { coverSrc, readHref } from '$lib/library/links';
@@ -146,13 +148,7 @@
 
 	const back = $derived(mode === 'rtl' ? '→' : '←');
 	const nextTitle = $derived(next?.title ?? '');
-	const staleDay = $derived(
-		stale
-			? new Date(stale.since)
-					.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
-					.toUpperCase()
-			: ''
-	);
+	const staleDay = $derived(stale ? dateWords(stale.since) : '');
 	/**
 	 * The run is read at its last part (Work-EndStates 4): the page speaks for
 	 * the Work, not the series. An earlier part of a read run falls through to
@@ -160,13 +156,7 @@
 	 * own contradiction; the foot still offers the Work.
 	 */
 	const runRead = $derived(variant === 'series' && work?.mode === 'read' && work.part === work.of);
-	const started = $derived(
-		work
-			? new Date(work.createdAt)
-					.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })
-					.toUpperCase()
-			: ''
-	);
+	const started = $derived(work ? dateWords(work.createdAt, { day: false, year: true }) : '');
 	/** The part's own chapter word: CH. for pages, VOL. for a novel's volumes. */
 	const partUnit = (k: Kind) => unitLabel(k);
 	/** The next part's first chapter, if it can open at all. */
@@ -339,7 +329,7 @@
 	async function afterDelete(r: ActionResult) {
 		if (r.type !== 'success') {
 			deleting = false;
-			rowError = rowRefusal();
+			rowError = rowRefusal(undefined, r);
 			return;
 		}
 		deleting = false;
@@ -368,7 +358,11 @@
 	 * a `failure`, answering that form. Anything else from that form is an
 	 * `error`, and the other forms' failures mean something else.
 	 */
-	function rowRefusal(hide?: ActionResult): string {
+	function rowRefusal(hide?: ActionResult, any: ActionResult | undefined = hide): string {
+		// Lost with the tab that ran the server (takeover.ts): the write may have
+		// been made, so it is not denied. The words are the edition's change, never
+		// "DELETE NOT CONFIRMED", which would hold this page's DELETE.
+		if (any?.type === 'failure' && takenOver(any.data)) return notDone(editionHere(), 'change');
 		return hide?.type === 'failure' ? SERIES_CHANGED : COULD_NOT_SAVE;
 	}
 	const downloadCell = $derived(
@@ -668,7 +662,7 @@
 								adding = false;
 								if (result.type === 'redirect' || result.type === 'success') added = true;
 								else if (result.type === 'failure' || result.type === 'error')
-									rowError = rowRefusal();
+									rowError = rowRefusal(undefined, result);
 							};
 						}}
 					>

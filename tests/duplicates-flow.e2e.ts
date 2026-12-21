@@ -70,6 +70,79 @@ test('KEEP waits: UNDO brings the pair back, nothing deleted', async ({ page }) 
 	await expect(page.locator('.counter')).toHaveText('01 OF 01');
 });
 
+test('an UNDO that gets no answer says so and stays; pressed again it takes the KEEP back', async ({
+	page
+}) => {
+	await command(page, '/reveal');
+	await page.goto('/duplicates');
+	await page.getByRole('button', { name: 'KEEP B', exact: true }).click();
+	await expect(page.locator('.review .band[role="status"]')).toContainText(
+		'KEPT B · A TO THE TRASH'
+	);
+	// The UNDO's post, and only it, gets no answer.
+	await page.route('**/api/dupes', (route) =>
+		route.request().method() === 'POST' && 'undo' in (route.request().postDataJSON() ?? {})
+			? route.abort()
+			: route.fallback()
+	);
+	await page.getByRole('button', { name: 'UNDO' }).click();
+	await expect(page.locator('.review .band[role="alert"]')).toHaveText(
+		'THE WORKSTATION DID NOT ANSWER · NOTHING CHANGED'
+	);
+	await expect(page.locator('.review .band[role="status"]')).toContainText(
+		'KEPT B · A TO THE TRASH'
+	);
+	await expect(page.getByRole('button', { name: 'UNDO' })).toBeVisible();
+	await page.unroute('**/api/dupes');
+	await page.getByRole('button', { name: 'UNDO' }).click();
+	await expect(page.locator('.counter')).toHaveText('01 OF 01');
+	await expect(page.locator('.review .band[role="alert"]')).toHaveCount(0);
+});
+
+test('✕ clears KEEP’s band and its UNDO; the KEEP still waits, and leaving carries it out', async ({
+	page
+}) => {
+	await command(page, '/reveal');
+	await page.goto('/duplicates');
+	const decided = page.waitForRequest(
+		(r) => r.method() === 'POST' && 'pair' in (r.postDataJSON() ?? {})
+	);
+	await page.getByRole('button', { name: 'KEEP B', exact: true }).click();
+	const pair = ((await decided).postDataJSON() as { pair: string }).pair;
+	const status = page.locator('.review .band[role="status"]');
+	await expect(status).toContainText('KEPT B · A TO THE TRASH');
+	await status.getByRole('button', { name: 'Dismiss this band' }).click();
+	await expect(status).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'UNDO' })).toHaveCount(0);
+
+	// Leaving asks for the waiting KEEP to be carried out, as it does with the
+	// band up. Held here, so the seed's book is not moved to the trash.
+	const applies: unknown[] = [];
+	await page.route('**/api/dupes', (route) => {
+		const body = route.request().postDataJSON() ?? {};
+		if (route.request().method() === 'POST' && 'apply' in body) {
+			applies.push(body);
+			return route.abort();
+		}
+		return route.fallback();
+	});
+	await page.evaluate(() => {
+		const a = document.createElement('a');
+		a.href = '/search';
+		document.body.append(a);
+		a.click();
+	});
+	await page.waitForURL(/\/search$/);
+	await expect.poll(() => applies.length).toBe(1);
+	await page.unroute('**/api/dupes');
+
+	// Taken back by hand, as the band's UNDO would have: the pair is there again.
+	const back = await page.request.post('/api/dupes', { data: { undo: pair } });
+	expect(back.ok()).toBe(true);
+	await page.goto('/duplicates');
+	await expect(page.locator('.counter')).toHaveText('01 OF 01');
+});
+
 test('the series screen offers the pair too, and REVIEW opens on it', async ({ page }) => {
 	await command(page, '/reveal');
 	await page.goto('/?sort=title');
@@ -283,6 +356,18 @@ test.describe('a fold the state refuses', () => {
 	test.afterAll(() => {
 		preview?.kill();
 		rmSync(work, { recursive: true, force: true });
+	});
+
+	test.describe('in a zone ahead of UTC', () => {
+		// UTC+14: this block's books were added at noon UTC on 6 Nov, which is
+		// 2 a.m. on the 7th there. Read only: the pair stays as it was.
+		test.use({ timezoneId: 'Pacific/Kiritimati' });
+		test('ADDED is the reader’s own day', async ({ page }) => {
+			await page.goto(`${BASE}/duplicates?pair=${encodeURIComponent(world!.fold)}`);
+			await expect(page.locator('.counter')).toHaveText('01 OF 02');
+			const added = page.locator('.row', { has: page.locator('.rl', { hasText: /^ADDED$/ }) });
+			await expect(added.locator('.rv')).toHaveText(['2026-11-07', '2026-11-07']);
+		});
 	});
 
 	test('the pair comes back undecided, and the screen says why', async ({ page }) => {

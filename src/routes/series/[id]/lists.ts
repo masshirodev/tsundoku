@@ -15,6 +15,7 @@ import { anilistUrl, isAnime, malUrl, viaLabel, type SeasonRow } from '$lib/libr
 import { partsLabel, seasonPlan } from '$lib/library/anime';
 import {
 	ago,
+	agoLine,
 	clock,
 	listState,
 	mainList,
@@ -244,7 +245,7 @@ const sameState = (a: ListState | null, b: ListState | null) =>
 function sentWords(f: TrackFacts, o: { offline: boolean; now: number }): string {
 	if (o.offline) return f.sentAt ? `AS OF ${clock(f.sentAt)}` : '';
 	if (f.waiting) return 'SENDING';
-	return f.sentAt ? `SENT ${ago(f.sentAt, o.now)}` : '';
+	return f.sentAt ? agoLine('SENT', f.sentAt, o.now) : '';
 }
 
 /** A send that failed: its own reason, and when. */

@@ -17,8 +17,7 @@
 	import { deviceValues } from '$lib/settings/stamped';
 	import { readLocal } from '$lib/settings/local';
 	import { m } from '$lib/paraglide/messages';
-	import { num, upper } from '$lib/i18n/format';
-	import { getLocale } from '$lib/paraglide/runtime';
+	import { dateWords, num, upper } from '$lib/i18n/format';
 	import { pageOrigin, withInUse } from './servers-in-use';
 	import { hasBridge, onPush, send } from '$lib/app/bridge';
 	import {
@@ -75,12 +74,8 @@
 	} = $props();
 
 	/** 2 NOV, in the device's language. */
-	const day = (at: number) => {
-		const d = new Date(at);
-		const month = d.toLocaleDateString(getLocale(), { month: 'short' }).replace(/\.$/, '');
-		// Day first, as the design writes it, whatever order the language prefers.
-		return upper(`${d.getDate()} ${month}`);
-	};
+	// Day first, as the design writes it, whatever order the language prefers.
+	const day = (at: number) => dateWords(at);
 
 	// ---- SERVERS (doc/ANDROID.md, "Servers") ----
 	/*

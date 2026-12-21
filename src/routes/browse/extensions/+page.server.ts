@@ -50,7 +50,7 @@ import { isNovelRepoAddress, NovelRepoError } from '$lib/library/lnreader-index'
 import { holdPost } from '../test-hold.server';
 import { getDb } from '$lib/server/db';
 import { seedBrowseLanguages } from '$lib/server/settings';
-import { chosenLocale, LANG_COOKIE } from '$lib/i18n/locale';
+import { browserLanguages, chosenLocale, LANG_COOKIE } from '$lib/i18n/locale';
 import {
 	SOURCE_FLAGS,
 	isSourceFlag,
@@ -293,10 +293,7 @@ export const load: PageServerLoad = async ({ url, cookies, request }) => {
 	// from this device's (doc/BROWSE.md, "Which sources"), as BROWSE's own load
 	// does: GET STARTED's repository step lands here first, and AVAILABLE is
 	// filtered by them (`browseLanguages`, here and in `availableView`).
-	seedBrowseLanguages(
-		chosenLocale(cookies.get(LANG_COOKIE)),
-		request.headers.get('accept-language')
-	);
+	seedBrowseLanguages(chosenLocale(cookies.get(LANG_COOKIE)), browserLanguages(request));
 	const reveal = isRevealed(cookies);
 	const asked = url.searchParams.get('tab');
 	const tab: Tab = asked === 'available' || asked === 'repos' ? asked : 'installed';

@@ -665,6 +665,48 @@ test('SERIES TO LINK’s ✕ is the band’s own plain cell too, under its own n
 	}
 });
 
+test('LINKS: a decision’s band has its ✕ after its actions, and the ✕ clears it', async ({
+	page
+}) => {
+	// The review needs a series in its queue: one of this case's own, searched
+	// with nothing found, as the cover pass leaves it. SKIP writes only
+	// `skipped_at`, put back after with every other row's.
+	const title = 'Band Link Skip';
+	const db = new Database(dbPath);
+	const skipped = db.prepare(`SELECT series_id, skipped_at FROM link_searches`).all() as {
+		series_id: number;
+		skipped_at: number | null;
+	}[];
+	db.prepare(
+		`INSERT INTO series (root_id, title, kind, source, hue, added_at, indexed_at, origin_key, in_library, cover_key)
+		SELECT root_id, ?, kind, source, hue, added_at, indexed_at, 'band-link:2', 1, '' FROM series WHERE title = 'Isekai Ojisan'`
+	).run(title);
+	db.prepare(
+		`INSERT INTO link_searches (series_id, query, searched_at, found)
+		SELECT id, title, ?, 0 FROM series WHERE title = ?`
+	).run(Date.now(), title);
+	db.close();
+	try {
+		await page.goto(`${BASE}/links`);
+		await page.getByRole('button', { name: 'SKIP', exact: true }).click();
+		const decided = page.locator('.band[role="status"]', { hasText: 'SKIPPED' });
+		await expect(decided).toBeVisible();
+		await decided.getByRole('button', { name: DISMISS }).click();
+		await expect(decided).toHaveCount(0);
+	} finally {
+		const back = new Database(dbPath);
+		const put = back.prepare(`UPDATE link_searches SET skipped_at = ? WHERE series_id = ?`);
+		for (const r of skipped) put.run(r.skipped_at, r.series_id);
+		back
+			.prepare(
+				`DELETE FROM link_searches WHERE series_id = (SELECT id FROM series WHERE title = ?)`
+			)
+			.run(title);
+		back.prepare(`DELETE FROM series WHERE title = ?`).run(title);
+		back.close();
+	}
+});
+
 test('a Band over a Banner: a double press on the first ✕ does not reach the ✕ that moves up', async ({
 	page
 }) => {
@@ -814,6 +856,40 @@ test('/highlights: ✕ takes HIGHLIGHT DELETED, a reload keeps it gone, it stays
 	await expect(refused).toHaveCount(0);
 	await page.reload();
 	await expect(refused).toHaveCount(0);
+});
+
+test('/highlights over plain http: COPY and COPY ALL still copy, with no clipboard API', async ({
+	page
+}) => {
+	putHighlight('Quote copied without a clipboard');
+	// What a plain-http address gives: no `navigator.clipboard`. Each
+	// `execCommand('copy')` records the selection it would copy.
+	await page.addInitScript(() => {
+		Object.defineProperty(Navigator.prototype, 'clipboard', { get: () => undefined });
+		const copies: string[] = [];
+		(window as unknown as { copies: string[] }).copies = copies;
+		document.execCommand = (command: string) => {
+			if (command !== 'copy') return false;
+			const area = document.activeElement as HTMLTextAreaElement | null;
+			copies.push(area?.value ?? '');
+			return true;
+		};
+	});
+	await page.goto(`${BASE}/highlights`);
+	const open = page.locator('aside.open');
+	await page.locator('a.hl', { hasText: 'Quote copied without a clipboard' }).click();
+	await open.getByRole('button', { name: 'COPY', exact: true }).click();
+	await expect(band(page, 'COPIED · 1')).toBeVisible();
+	const copies = () => page.evaluate(() => (window as unknown as { copies: string[] }).copies);
+	expect(await copies()).toEqual(['Quote copied without a clipboard']);
+	await open.getByRole('link', { name: 'Close' }).click();
+	await x(band(page, 'COPIED · 1')).click();
+	await expect(band(page, 'COPIED')).toHaveCount(0);
+	// The disk line's EXPORT → (the header's EXPORT is a series' list's).
+	await page.getByRole('button', { name: 'EXPORT →' }).click();
+	await page.getByRole('button', { name: 'COPY ALL' }).click();
+	await expect(band(page, 'COPIED · 1')).toBeVisible();
+	expect((await copies())[1]).toContain('Quote copied without a clipboard');
 });
 
 test('/search: ✕ takes HIDDEN, a reload keeps it gone, and the Work stays hidden', async ({

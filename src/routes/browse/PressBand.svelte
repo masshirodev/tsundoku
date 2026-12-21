@@ -14,6 +14,7 @@
 		shelfLine
 	} from '$lib/library/add-shelf';
 	import type { Shelf } from '$lib/library/types';
+	import { dismissed, mayDismiss } from '$lib/components/chrome/Band.svelte';
 
 	/**
 	 * A press's one band, under the bar of every browse screen while this tab has a run. While it
@@ -60,6 +61,18 @@
 			BAND_SHELVES
 		)
 	);
+	/**
+	 * ✕, through the one double-tap guard every band's ✕ shares (doc/BANDS.md):
+	 * this band sits above the others on a browse screen, so the one under it
+	 * moves up under the pointer when it goes. It goes at once, so the wait
+	 * starts here, not when a component is destroyed.
+	 */
+	function close(e: MouseEvent) {
+		if (!mayDismiss(e.timeStamp)) return;
+		sel.closeRun();
+		dismissed();
+	}
+
 	function chip(id: number, name: string) {
 		if (!run) return;
 		const putOn = !on.has(id);
@@ -117,9 +130,7 @@
 				{/if}
 			{/if}
 			{#if lines.kind !== 'running'}
-				<button type="button" class="c x" aria-label="Close" onclick={() => sel.closeRun()}
-					>✕</button
-				>
+				<button type="button" class="c x" aria-label="Close" onclick={close}>✕</button>
 			{/if}
 		</div>
 		{#if lines.kind !== 'undone' && offered.chips.length > 0}

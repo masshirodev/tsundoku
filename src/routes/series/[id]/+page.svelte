@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { editionHere } from '$lib/web/room';
-	import { filesOf } from '$lib/web/words';
+	import { filesOf, noAnswer, notDone, unsure } from '$lib/web/words';
+	import { takenOver } from '$lib/web/takeover';
 	import { animeConfirm, animeContinue } from '$lib/library/anime';
 	import { resolve } from '$app/paths';
 	import EpisodeList from './EpisodeList.svelte';
@@ -279,11 +280,17 @@
 	let kindOpen = $state(false);
 	let kindSwitched = $state<{ done: string; where: string; undo: boolean } | null>(null);
 	/** Why nothing moved, in the server's words: a file began to download, a folder is there already. */
-	const notSwitched = (result: ActionResult) => ({
-		done: 'THE KIND DIDN’T CHANGE',
-		where: String((result.type === 'failure' && result.data?.message) || 'NO ANSWER').toUpperCase(),
-		undo: false
-	});
+	const notSwitched = (result: ActionResult) =>
+		// Lost with the tab that ran the server: the move may have been made.
+		result.type === 'failure' && takenOver(result.data)
+			? { done: unsure(editionHere(), 'change'), where: noAnswer(editionHere()), undo: false }
+			: {
+					done: 'THE KIND DIDN’T CHANGE',
+					where: String(
+						(result.type === 'failure' && result.data?.message) || 'NO ANSWER'
+					).toUpperCase(),
+					undo: false
+				};
 	type MadeWork = { work: { name: string }; members: unknown[] };
 	/**
 	 * That sheet's answer, which the sheet hands over (see its `ondone`). It
@@ -308,7 +315,11 @@
 		async ({ result, update }) => {
 			await update();
 			if (result.type === 'success') made = null;
-			else if (result.type === 'failure') {
+			else if (result.type === 'failure' && takenOver(result.data)) {
+				// Lost with the tab that ran the server: it may have been undone.
+				await invalidateAll();
+				if (made) made.refused = notDone(editionHere(), 'undo');
+			} else if (result.type === 'failure') {
 				// `update()` re-reads the page only on a success, and a refusal means
 				// what the rows drew has moved on.
 				await invalidateAll();
@@ -1003,6 +1014,8 @@
 	let namingShelf = $state(false);
 	/** Why the last chip's tap wrote nothing, drawn in the strip so the band and its UNDO stay. */
 	let shelfRefused = $state('');
+	/** A chip's post lost with the tab that ran the server: not known, so not "NOT SHELVED". */
+	let shelfUnsure = $state('');
 	/**
 	 * A chip's post carries the page's own query (`added`, `queued`, `from`):
 	 * without script its answer is a load of the action's URL, which would
@@ -1028,7 +1041,14 @@
 		const id = String(formData.get('collection') ?? '');
 		const putOn = formData.get('on') === '1';
 		shelfRefused = '';
+		shelfUnsure = '';
 		return async ({ result, update }) => {
+			if (result.type === 'failure' && takenOver(result.data)) {
+				// Lost with the tab that ran the server: the shelf may have changed.
+				shelfUnsure = notDone(editionHere(), 'change');
+				await invalidateAll();
+				return;
+			}
 			if (result.type === 'failure') {
 				const said = result.data?.message;
 				shelfRefused = typeof said === 'string' ? said : 'nothing changed';
@@ -1272,6 +1292,7 @@
 				}}>+ NEW SHELF</button
 			>
 			{#if shelfRefused}<span class="refused">NOT SHELVED: {shelfRefused.toUpperCase()}</span>{/if}
+			{#if shelfUnsure}<span class="refused">{shelfUnsure}</span>{/if}
 		</div>
 	{/if}
 	{#if kindSwitched}

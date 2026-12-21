@@ -3,11 +3,13 @@
  * each answer the browser can give, and the asking itself, with the browser's
  * storage stood in for.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { overwriteGetLocale } from '$lib/paraglide/runtime';
 import {
 	ASKED_KEY,
 	askToKeep,
 	browserName,
+	browserWords,
 	keepAskBand,
 	keepLines,
 	onFirstAdd,
@@ -24,6 +26,8 @@ const UA = {
 		'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'
 };
 
+afterEach(() => overwriteGetLocale(() => 'en'));
+
 describe('the browser’s name', () => {
 	it('names each, Edge before the Chrome it also claims to be', () => {
 		expect(browserName(UA.firefox)).toBe('FIREFOX');
@@ -36,6 +40,28 @@ describe('the browser’s name', () => {
 
 const NEVER = 'NEVER SAVED TO A FILE';
 
+describe('a browser in words', () => {
+	it('a label, a sentence’s start and its middle; a nameless one is the browser', () => {
+		expect(browserWords('FIREFOX')).toEqual({
+			caps: 'FIREFOX',
+			first: 'Firefox',
+			within: 'Firefox'
+		});
+		expect(browserWords(null)).toEqual({
+			caps: 'THE BROWSER',
+			first: 'Your browser',
+			within: 'your browser'
+		});
+		overwriteGetLocale(() => 'pt-BR');
+		// The Portuguese sentences carry their own article: "O {browser}".
+		expect(browserWords(null)).toEqual({
+			caps: 'NAVEGADOR',
+			first: 'navegador',
+			within: 'navegador'
+		});
+	});
+});
+
 describe('what SETTINGS says', () => {
 	it('CLEARED BY ends with whether it was saved to a file, in all three answers', () => {
 		for (const [persisted, asked] of [
@@ -45,12 +71,40 @@ describe('what SETTINGS says', () => {
 		])
 			for (const saved of [NEVER, 'SAVED 3 DEC'])
 				expect(
-					keepLines({ persisted, asked, browser: 'CHROME' }, 'THIS DESKTOP', saved).cleared.meta
+					keepLines('web', { persisted, asked, browser: 'CHROME' }, 'THIS DESKTOP', saved).cleared
+						.meta
 				).toBe(`NOTHING IS UPLOADED · NO OTHER COPY · ${saved}`);
 	});
 
+	it('on THIS PHONE: the app’s own storage, whatever the WebView answered, with no browser named', () => {
+		for (const [persisted, asked] of [
+			[true, true],
+			[false, false],
+			[false, true]
+		])
+			for (const browser of ['CHROME', null]) {
+				const l = keepLines('local', { persisted, asked, browser }, 'THIS PHONE', NEVER);
+				expect(l.band).toBeNull();
+				expect(l.kept).toEqual({
+					name: 'In the app’s own storage, on this phone',
+					meta: 'KEPT ON THIS DEVICE',
+					ask: null
+				});
+				expect(l.cleared).toEqual({
+					name: 'Clearing the app’s data, or removing the app',
+					meta: `NOTHING IS UPLOADED · NO OTHER COPY · ${NEVER}`
+				});
+				expect(JSON.stringify(l)).not.toMatch(/browser/i);
+			}
+	});
+
 	it('kept: no band, and only clearing the site’s data removes it', () => {
-		const l = keepLines({ persisted: true, asked: true, browser: 'FIREFOX' }, 'THIS TABLET', NEVER);
+		const l = keepLines(
+			'web',
+			{ persisted: true, asked: true, browser: 'FIREFOX' },
+			'THIS TABLET',
+			NEVER
+		);
 		expect(l.band).toBeNull();
 		expect(l.kept).toEqual({
 			name: 'In this browser, on this tablet',
@@ -62,6 +116,7 @@ describe('what SETTINGS says', () => {
 
 	it('never asked: no band (asking waits for the first series), and ASK', () => {
 		const l = keepLines(
+			'web',
 			{ persisted: false, asked: false, browser: 'CHROME' },
 			'THIS COMPUTER',
 			NEVER
@@ -73,7 +128,12 @@ describe('what SETTINGS says', () => {
 	});
 
 	it('asked and refused: the standing band, naming the browser, and ASK AGAIN', () => {
-		const l = keepLines({ persisted: false, asked: true, browser: 'FIREFOX' }, 'THIS PHONE', NEVER);
+		const l = keepLines(
+			'web',
+			{ persisted: false, asked: true, browser: 'FIREFOX' },
+			'THIS PHONE',
+			NEVER
+		);
 		expect(l.band?.title).toBe('○ THIS BROWSER CAN CLEAR THE LIBRARY');
 		expect(l.band?.detail).toMatch(/^FIREFOX WAS ASKED TO KEEP IT AND SAID NO\./);
 		expect(l.band?.detail).toMatch(/THIS BROWSER HOLDS THE ONLY COPY\.$/);
@@ -85,9 +145,33 @@ describe('what SETTINGS says', () => {
 	});
 
 	it('an unknown browser is “the browser”, never a blank', () => {
-		const l = keepLines({ persisted: false, asked: true, browser: null }, 'THIS TABLET', NEVER);
+		const l = keepLines(
+			'web',
+			{ persisted: false, asked: true, browser: null },
+			'THIS TABLET',
+			NEVER
+		);
 		expect(l.band?.detail).toMatch(/^IT WAS ASKED/);
 		expect(l.kept.meta).toBe('NOT KEPT FOR SURE · THE BROWSER SAID NO');
+	});
+	it('in Portuguese too, a named browser and an unknown one alike', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		const refused = (browser: string | null) =>
+			keepLines('web', { persisted: false, asked: true, browser }, 'THIS TABLET', 'NUNCA');
+		expect(refused('FIREFOX')).toMatchObject({
+			band: { title: '○ ESTE NAVEGADOR PODE APAGAR A BIBLIOTECA' },
+			kept: { name: 'Neste navegador, em this tablet', ask: 'PEDIR DE NOVO' },
+			cleared: { meta: 'NADA É ENVIADO · NENHUMA OUTRA CÓPIA · NUNCA' }
+		});
+		expect(refused('FIREFOX').band?.detail).toMatch(/^O FIREFOX FOI CONVIDADO/);
+		expect(refused(null).band?.detail).toMatch(/^ELE FOI CONVIDADO/);
+		expect(refused(null).kept.meta).toBe('NÃO ESTÁ GARANTIDA · O NAVEGADOR DISSE NÃO');
+		expect(keepAskBand('FIREFOX').action).toBe('PERGUNTAR AO FIREFOX →');
+		expect(keepAskBand(null)).toEqual({
+			title: 'GUARDAR ESTA BIBLIOTECA NO NAVEGADOR',
+			detail: 'O NAVEGADOR PERGUNTA UMA VEZ · ATÉ LÁ, UM DISCO CHEIO PODE APAGÁ-LA',
+			action: 'PERGUNTAR →'
+		});
 	});
 });
 

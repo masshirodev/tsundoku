@@ -12,6 +12,7 @@
 
 import { m } from '../paraglide/messages.js';
 import { upper } from '../i18n/format.ts';
+import type { Edition } from '../library/start.ts';
 
 export type HelpPart = {
 	/** The anchor a "?" opens the page at. */
@@ -43,9 +44,18 @@ export type HelpTopic = {
 };
 
 /** What an install is, for a topic that can't apply on it. */
-export type HelpPlace = { updater: boolean; overWifi: boolean };
+/** What can't apply here. `edition` is absent where the self-hosted app is meant. */
+export type HelpPlace = { updater: boolean; overWifi: boolean; edition?: Edition };
 
-export function topics(): HelpTopic[] {
+/** Where the queue runs: the server's computer, a tab while one is open, or the phone's app. */
+function queuePara(on: Edition): string {
+	const downloads = m.name_downloads();
+	if (on === 'web') return m.help_downloading_queue_para_tab({ downloads });
+	if (on === 'local') return m.help_downloading_queue_para_phone({ downloads });
+	return m.help_downloading_queue_para({ downloads });
+}
+
+export function topics(on: Edition = 'self'): HelpTopic[] {
 	const settings = m.name_settings();
 	const devices = m.name_devices_section();
 	const browse = m.name_browse();
@@ -150,7 +160,7 @@ export function topics(): HelpTopic[] {
 					id: 'queue',
 					title: m.help_downloading_queue_title(),
 					link: { label: `${m.name_downloads()} →`, href: '/downloads' },
-					paras: [m.help_downloading_queue_para({ downloads: m.name_downloads() })]
+					paras: [queuePara(on)]
 				}
 			]
 		},
@@ -271,7 +281,8 @@ export function topics(): HelpTopic[] {
 	];
 }
 
-export const topicBySlug = (slug: string) => topics().find((t) => t.slug === slug) ?? null;
+export const topicBySlug = (slug: string, on: Edition = 'self') =>
+	topics(on).find((t) => t.slug === slug) ?? null;
 
 /** The topic before and after, for ← and → at a topic's end. */
 export function neighbours(slug: string): { prev: HelpTopic | null; next: HelpTopic | null } {
@@ -284,6 +295,12 @@ export function neighbours(slug: string): { prev: HelpTopic | null; next: HelpTo
 export function notHere(slug: string, at: HelpPlace): { a: string; b: string } | null {
 	if (slug === 'updates' && !at.updater)
 		return { a: m.help_not_here_updates_a(), b: m.help_not_here_updates_b() };
+	// The phone topic is how a phone reaches a computer's server: a tab's
+	// library is in its browser, and THIS PHONE's is on the phone.
+	if (slug === 'phone' && at.edition === 'web')
+		return { a: m.help_not_here_phone_tab_a(), b: m.help_not_here_phone_tab_b() };
+	if (slug === 'phone' && at.edition === 'local')
+		return { a: m.help_not_here_phone_local_a(), b: m.help_not_here_phone_local_b() };
 	if (slug === 'phone' && at.overWifi)
 		return { a: m.help_not_here_phone_a(), b: m.help_not_here_phone_b() };
 	return null;

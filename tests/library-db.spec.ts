@@ -149,6 +149,40 @@ describe('search', () => {
 		expect(result.tags[0]).toMatchObject({ namespace: 'genre', value: 'isekai' });
 		expect(result.shelves.map((s) => s.name)).toContain('Isekai pile');
 	});
+
+	it('folds an accented capital as it folds A to a: a series and a shelf, each found by the other case', () => {
+		const db = getDb();
+		const root = (
+			db.prepare(`SELECT id FROM roots WHERE hidden = 0 ORDER BY id LIMIT 1`).get() as {
+				id: number;
+			}
+		).id;
+		const add = db.prepare(
+			`INSERT INTO series (root_id, title, kind, added_at, alt_titles) VALUES (?, ?, 'manga', 0, ?)`
+		);
+		const ids = [
+			Number(add.run(root, 'CAFÉ AU LAIT', '[]').lastInsertRowid),
+			Number(add.run(root, 'Summer Days', '["ÉTÉ INDIEN"]').lastInsertRowid)
+		];
+		const shelf = lib.createCollection('café du coin');
+		try {
+			const lower = lib.search('café', false);
+			expect(lower.titles.find((t) => t.title === 'CAFÉ AU LAIT')?.why).toBe('TITLE');
+			expect(lower.shelves.map((s) => s.name)).toContain('café du coin');
+			const upper = lib.search('CAFÉ', false);
+			expect(upper.titles.map((t) => t.title)).toContain('CAFÉ AU LAIT');
+			expect(upper.shelves.map((s) => s.name)).toContain('café du coin');
+			// Another name, by the same fold, and the count agrees with the hits.
+			const alt = lib.search('été', false);
+			expect(alt.titles.find((t) => t.title === 'Summer Days')?.why).toBe('ALSO ÉTÉ INDIEN');
+			expect(alt.titleTotal).toBe(alt.titles.length + alt.works.length);
+			// The fold is case alone: an accent is part of the word.
+			expect(lib.search('cafe au', false).titles.map((t) => t.title)).not.toContain('CAFÉ AU LAIT');
+		} finally {
+			db.prepare(`DELETE FROM series WHERE id IN (?, ?)`).run(...ids);
+			db.prepare(`DELETE FROM collections WHERE id = ?`).run(shelf);
+		}
+	});
 });
 
 describe('writes touch only what was asked', () => {

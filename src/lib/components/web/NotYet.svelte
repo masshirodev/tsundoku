@@ -4,6 +4,8 @@
 </script>
 
 <script lang="ts">
+	import { m } from '$lib/paraglide/messages';
+
 	/**
 	 * What this edition can't do and the self-hosted app can (handoff
 	 * `web-edition-states`, NotYetDownload and PhoneNotYet): a fact with a
@@ -12,12 +14,14 @@
 	 *
 	 * The words are the screen's. Which kind it is for, and when, is asked
 	 * where the row is drawn, never here, so one kind's row can go without the
-	 * others.
+	 * others. `what` names the row for a test or a style (`data-not-yet`), in
+	 * no language, since the label is translated.
 	 */
-	let { label, line, sub }: { label: string; line: string; sub?: string } = $props();
+	let { what, label, line, sub }: { what: string; label: string; line: string; sub?: string } =
+		$props();
 </script>
 
-<div class="not-yet" data-not-yet={label.toLowerCase()}>
+<div class="not-yet" data-not-yet={what}>
 	<div class="in">
 		<span class="k">{label}</span>
 		<span class="v">
@@ -25,7 +29,8 @@
 			{#if sub}<span class="b">{sub}</span>{/if}
 		</span>
 		<a class="cl" href={SELF_HOSTED} target="_blank" rel="noopener noreferrer external"
-			><span class="wide">IN THE SELF-HOSTED APP ↗</span><span class="narrow">SELF-HOSTED ↗</span
+			><span class="wide">{m.not_yet_link()}</span><span class="narrow"
+				>{m.not_yet_link_short()}</span
 			></a
 		>
 	</div>

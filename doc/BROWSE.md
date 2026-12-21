@@ -67,7 +67,11 @@ lands on EXTENSIONS) if the setting was never chosen (`seedBrowseLanguages`,
 `src/lib/server/settings.ts`, called by both loads before anything reads the
 languages, so AVAILABLE's first list is filtered by them). The device's language
 is read in [`I18N.md`](I18N.md)'s order: its APP LANGUAGE, else the best tag of
-its browser's `Accept-Language`. The tag is lowercased and, when it has a
+its browser's `Accept-Language`. In the web edition it is the tab's own list
+(`navigator.languages`, relayed as `x-tsundoku-languages`), the one its app
+language follows, and never the relayed `Accept-Language`, which each
+browser's service worker sends its own way (`browserLanguages`,
+`src/lib/i18n/locale.ts`). The tag is lowercased and, when it has a
 region, brings its primary language too, since one source says `pt-BR` and
 another `pt`; an English tag is `en` alone; `en` comes last. So a Brazilian
 browser writes `pt-br,pt,en`, a Spanish one `es-419,es,en`, a Japanese one
@@ -663,7 +667,17 @@ failure does too.
 - **Incognito** may draw what another visit kept, and keeps nothing.
 - **Gone** when the source's settings change (a hash of them is part of the
   row), and with the extension: an install, an update and a removal take its
-  sources' rows, and these go with them.
+  sources' rows, and these go with them. A preview's title goes when its
+  record is forgotten, by FORGET or the prune (`forgetTitle`, called from
+  `forgetRecord`): it is kept under the result's id, whose URL carries the
+  source's memo, so it is matched by the series' key, made without it.
+- **An empty list is kept too**, so it replaces an older one the source no
+  longer gives; it is drawn as the outline under `WAITING FOR THE ENGINE`,
+  never as `FROM YOUR LAST VISIT`, and so is a kept list whose every row is
+  hidden now.
+- **SEARCH THE SOURCES** draws each source still waiting for the engine as its
+  own numbered row; with ASK THEM pressed, the second section's go on from
+  the first's numbers.
 
 Only the web edition in a tab keeps any: the routes decide (`edition()`), and
 the table stays empty everywhere else.
@@ -851,7 +865,9 @@ ADDED · ASURA SCANS REFUSED 2 · KAGURABACHI DID NOT ANSWER` and **RETRY 3**,
 which asks the failed ones again in their lanes, in the same band. All added,
 its line names each source's count and the shelves chosen (`MANGADEX 9 · ASURA
 SCANS 5 · ON LATER`). When it ends, the screen's loads are read again, so the
-tiles say IN LIBRARY. ✕ closes it.
+tiles say IN LIBRARY. ✕ closes it, through the double-tap guard every band's ✕
+shares ([`BANDS.md`](BANDS.md)): the band sits above the screen's others, so
+the next one moves up under the pointer as it goes.
 
 **PUT ON A SHELF** is the ADD band's chips ("Shelves in the ADD band", below),
 applied to the whole press, and live from the run's start: a chip chosen while

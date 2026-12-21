@@ -1,13 +1,16 @@
 <script lang="ts">
 	import { editionHere } from '$lib/web/room';
-	import { couldNot, noChange } from '$lib/web/words';
+	import { couldNot, keepRefused, keptOne, noChange, toTrash } from '$lib/web/words';
 	import { backLink } from '$lib/back';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { untrack } from 'svelte';
+	import { m } from '$lib/paraglide/messages';
+	import { dismissed, mayDismiss } from '$lib/components/chrome/Band.svelte';
 	import { bookCoverSrc, pageThumbSrc } from '$lib/library/links';
 	import { RULES, carryOver, type Copy } from '$lib/library/dupes';
 	import { langCode } from '$lib/library/editions';
+	import { dayKey } from '$lib/library/history';
 	import { ratingText } from '$lib/library/rating';
 	import type { Rating } from '$lib/library/types';
 
@@ -78,7 +81,8 @@
 	const carry = $derived(pair && sel ? carryOver(pair[sel], pair[other(sel)]) : []);
 
 	// ---- the fields, and which differ ------------------------------------------------------
-	const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+	// The reader's own day, as HISTORY's: a book added in the evening is not tomorrow's.
+	const day = (at: number) => dayKey(new Date(at));
 	const FIELDS: [string, (c: Copy) => string][] = [
 		['SITE', (c) => (c.site || '—').toUpperCase()],
 		['LANGUAGE', (c) => (c.language || '—').toUpperCase()],
@@ -105,7 +109,7 @@
 		if (!pair) return '';
 		if (pair.folded?.side === k) return `FOLDED · ${pair.folded.codes.join(' · ')}`;
 		if (fold) return `EDITION · ${lang2(pair[k])}`;
-		if (sel !== k) return 'TO TRASH';
+		if (sel !== k) return toTrash(editionHere());
 		return sel === pair.pick!.keep ? 'KEEP · PICK' : 'KEEP · YOURS';
 	}
 	const L = $derived(sel?.toUpperCase() ?? '');
@@ -141,7 +145,7 @@
 	const REFUSED: Record<string, string> = {
 		fold: 'A BOOK CAN’T FOLD · SOMETHING SITS BESIDE IT',
 		group: 'TWO BOOKS CAN’T JOIN · THE PAIR ISN’T WHAT IT WAS',
-		keep: 'A BOOK CAN’T GO TO THE TRASH · THE PAIR ISN’T WHAT IT WAS'
+		keep: keepRefused(editionHere())
 	};
 	let refused = $state<Refusal[]>([]);
 	let stuck = $state<Stuck[]>([]);
@@ -233,6 +237,7 @@
 		const u = undo;
 		if (!u?.pair || !u.before || busy) return;
 		busy = true;
+		failed = null;
 		const answer = await post({ undo: u.pair });
 		busy = false;
 		if (!answer) {
@@ -255,9 +260,21 @@
 		chosen = null;
 	}
 
+	/**
+	 * ✕ clears the band, and its UNDO goes with it (doc/BANDS.md); the decision
+	 * stays done, waiting as it was, and leaving still carries it out.
+	 */
+	let waiting = false;
+	function dismissBand(e: MouseEvent) {
+		if (!mayDismiss(e.timeStamp)) return;
+		if (undo?.pair) waiting = true;
+		undo = null;
+		dismissed();
+	}
+
 	// Leaving carries out the decision still waiting.
 	beforeNavigate(() => {
-		if (untrack(() => undo?.pair))
+		if (untrack(() => undo?.pair) || waiting)
 			void fetch(resolve('/api/dupes'), {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
@@ -338,7 +355,7 @@
 				run: () =>
 					decide(
 						'keep',
-						`KEPT ${L} · ${O} TO THE TRASH`,
+						keptOne(editionHere(), L, O),
 						carry.length ? `${carry.join(', ')} MOVED TO ${L}` : 'NOTHING TO CARRY OVER'
 					),
 				strong: true
@@ -413,7 +430,10 @@
 
 	{#if failed}
 		<div class="band" role="alert"><div class="bt"><div>{failed}</div></div></div>
-	{:else if undo}
+	{/if}
+	<!-- A failure takes the place of a band with nothing to take back (OPEN → alone),
+	     never of an UNDO: an UNDO that got no answer can be pressed again. -->
+	{#if undo && (undo.pair || !failed)}
 		<div class="band" role="status">
 			<div class="bt">
 				<div class="line">{undo.title}</div>
@@ -424,6 +444,9 @@
 				{@const open = undo.open}
 				<button type="button" class="undo open" onclick={() => openFolded(open)}>OPEN →</button>
 			{/if}
+			<button type="button" class="undo x" aria-label={m.band_dismiss()} onclick={dismissBand}
+				>✕</button
+			>
 		</div>
 	{/if}
 	{#each refused as r (r.pair)}
@@ -701,6 +724,8 @@
 		flex-direction: column;
 		gap: 3px;
 		min-width: 0;
+		/* The cells after it sit together at the band's end. */
+		margin-right: auto;
 	}
 	.line {
 		white-space: nowrap;
@@ -723,6 +748,12 @@
 		color: var(--text-1);
 		font: 500 14px/1.2 var(--font-mono);
 		cursor: pointer;
+	}
+	/* The band's ✕, after its action, as `Band`'s cell is: 48px, inside the band's height. */
+	.undo.x {
+		flex: 0 0 48px;
+		justify-content: center;
+		padding: 0;
 	}
 	.undo.open {
 		background: var(--accent);

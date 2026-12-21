@@ -43,7 +43,7 @@
 	import type { Shelf } from '$lib/library/types';
 	import { booksOf, isBookSeries, isVolumeSeries } from '$lib/library/series';
 	import { m } from '$lib/paraglide/messages';
-	import { num } from '$lib/i18n/format';
+	import { dateWords, num } from '$lib/i18n/format';
 	import { suggestionLabel, type Suggestion } from '$lib/library/books';
 	import { readTime } from '$lib/library/history';
 	import { kindFacts, kindUnit } from '$lib/library/kinds';
@@ -458,7 +458,10 @@
 					offline.online,
 					clock,
 					downloads?.kind === 'ok' ? downloads.follow : null,
-					(at) => ago(at, Date.now()),
+					(at) => {
+						const a = ago(at, Date.now());
+						return a ? `${a} AGO` : 'JUST NOW';
+					},
 					anime ? EPISODES : undefined,
 					downloads?.kind === 'ok' && downloads.refreshable,
 					__WEB_EDITION__
@@ -736,13 +739,7 @@
 	const actionBase = $derived(resolve('/series/[id]', { id: String(series.id) }));
 	const moveHref = $derived(resolve('/series/[id]/move', { id: String(series.id) }));
 	/** "1 DEC": the last day MOVE BACK is offered. */
-	const formerUntil = $derived(
-		move?.former
-			? new Date(move.former.until)
-					.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
-					.toUpperCase()
-			: ''
-	);
+	const formerUntil = $derived(move?.former ? dateWords(move.former.until) : '');
 	let ratingNow = $state<Rating | null>(null);
 	let favNow = $state<boolean | null>(null);
 	const rating = $derived(ratingNow ?? series.rating);
@@ -2035,9 +2032,10 @@
 {#snippet dlGroup(row: DownloadRow)}
 	{#if notHere}
 		<NotYet
-			label="DOWNLOAD"
-			line="DOWNLOADING TO THIS DEVICE"
-			sub={anime ? 'NOTHING IS KEPT HERE' : 'READ ONLINE ABOVE · NOTHING IS KEPT HERE'}
+			what="download"
+			label={m.not_yet_download()}
+			line={m.not_yet_download_line()}
+			sub={anime ? m.not_yet_nothing_kept() : m.not_yet_read_above()}
 		/>
 		{#if row.cells.length}
 			<div class="row link-row dl-row">

@@ -9,12 +9,12 @@
 
 import { m } from '../paraglide/messages.js';
 import { sharedStart, titleWords } from './books.ts';
-import { num } from '../i18n/format.ts';
+import { dateWords, num } from '../i18n/format.ts';
 import { kindFacts } from './kinds.ts';
 import { count, kindLabel, unitLabel } from './labels.ts';
 import type { Direction } from './series.ts';
 import type { SeriesFacts } from './series-edit.ts';
-import { ago } from './tracking.ts';
+import { agoLine } from './tracking.ts';
 import type { ContinueItem, Kind, Rating, SeriesCard } from './types.ts';
 
 /** How a Work's parts are ordered: the user's hand, when each was added, or its title. */
@@ -474,14 +474,12 @@ export function runStatus(
 			: `${unitLabel(p.kind)}. ${p.read + 1}`;
 	return {
 		ink: `${chapter} OF ${p.entries}`,
-		sub: p.lastOpenedAt ? `OPENED ${ago(p.lastOpenedAt, opts.now ?? Date.now())}` : 'IN PROGRESS'
+		sub: p.lastOpenedAt ? agoLine('OPENED', p.lastOpenedAt, opts.now ?? Date.now()) : 'IN PROGRESS'
 	};
 }
 
 const monthOf = (opts: { month?: (ms: number) => string }) =>
-	opts.month ??
-	((ms: number) =>
-		new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).toUpperCase());
+	opts.month ?? ((ms: number) => dateWords(ms));
 
 /**
  * The Work screen's count line: "3 SERIES · 375 CHAPTERS · 86

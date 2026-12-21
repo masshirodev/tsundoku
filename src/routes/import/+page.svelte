@@ -187,7 +187,7 @@
 			type="file"
 			class="file"
 			{accept}
-			aria-label="The backup file"
+			aria-label={m.import_file_label()}
 			onchange={chosen}
 			tabindex="-1"
 		/>
@@ -212,20 +212,25 @@
 				<div class="sm wide">{m.pick_takes({ file: '.tsundoku', backup: '.tachibk' })}</div>
 			</div>
 			<div class="note narrow">
-				OPENS THE PHONE'S OWN FILE PICKER · {data.edition === 'local'
-					? 'THE FILE STAYS ON THIS PHONE, WHERE THE LIBRARY IS'
-					: data.edition === 'web'
-						? 'THE FILE STAYS IN THIS BROWSER, WHERE THE LIBRARY IS'
-						: 'THE FILE GOES TO YOUR COMPUTER, WHERE THE LIBRARY IS'}
+				{m.import_picker_note({
+					stays:
+						data.edition === 'local'
+							? m.import_stays_phone()
+							: data.edition === 'web'
+								? m.import_stays_browser()
+								: m.import_stays_computer()
+				})}
 			</div>
 		{:else if pick.kind === 'uploading'}
 			<div class="drop has" role="status">
 				<div class="r">
 					<div class="tx">
 						<div class="am">{pick.name}</div>
-						<div class="b">{sizeWords(pick.size)} · UPLOADING · {pct(pick)}%</div>
+						<div class="b">
+							{m.import_uploading({ size: sizeWords(pick.size), pct: pct(pick) })}
+						</div>
 					</div>
-					<button type="button" class="ac q" onclick={cancel}>CANCEL</button>
+					<button type="button" class="ac q" onclick={cancel}>{m.import_cancel()}</button>
 				</div>
 				<div class="prog"><i style:width="{pct(pick)}%"></i></div>
 			</div>
@@ -233,8 +238,8 @@
 			<div class="drop has" role="status">
 				<div class="r">
 					<div class="tx">
-						<div class="am">READING · {pick.name}</div>
-						<div class="b">{sizeWords(pick.size)} · NOTHING IS WRITTEN WHILE IT READS</div>
+						<div class="am">{m.import_reading({ name: pick.name })}</div>
+						<div class="b">{m.import_reading_note({ size: sizeWords(pick.size) })}</div>
 					</div>
 				</div>
 				<div class="prog wait"></div>
@@ -255,11 +260,7 @@
 			</div>
 		{/if}
 
-		<div class="lab">
-			<span>01 — WHERE EACH ONE IS MADE</span><span class="r wide"
-				>[CHECK] AGAINST CURRENT BUILDS</span
-			>
-		</div>
+		<div class="lab"><span>{m.import_where_head()}</span></div>
 		<div class="blk">
 			<div class="r">
 				<div class="tx">
@@ -271,56 +272,48 @@
 			<div class="r">
 				<div class="tx">
 					<div class="a">Mihon</div>
-					<div class="b">MORE › SETTINGS › DATA AND STORAGE › CREATE BACKUP</div>
+					<div class="b">{m.import_where_mihon_path()}</div>
 				</div>
-				<div class="cl wide">MANGA, MANHWA</div>
+				<div class="cl wide">{m.import_where_mihon_what()}</div>
 			</div>
 			<div class="r later">
 				<div class="tx">
 					<div class="a">Aniyomi</div>
-					<div class="b">MORE › SETTINGS › DATA AND STORAGE › CREATE BACKUP</div>
+					<div class="b">{m.import_where_aniyomi_path()}</div>
 				</div>
-				<div class="cl">NOT YET</div>
+				<div class="cl">{m.import_where_not_yet()}</div>
 			</div>
 			<div class="r later">
 				<div class="tx">
 					<div class="a">LNReader</div>
-					<div class="b">MORE › SETTINGS › BACKUP › CREATE BACKUP</div>
+					<div class="b">{m.import_where_lnreader_path()}</div>
 				</div>
-				<div class="cl">NOT YET</div>
+				<div class="cl">{m.import_where_not_yet()}</div>
 			</div>
 		</div>
-		<div class="note narrow">[CHECK] MENU PATHS AGAINST CURRENT BUILDS</div>
-		<div class="note">
-			ANIYOMI AND LNREADER BACKUPS ARE NOT READ YET: THEIR IMPORTERS ARE STILL BEING BUILT
-		</div>
+		<div class="note">{m.import_where_later()}</div>
 
 		<div class="two wide" class:alone={data.edition === 'local'}>
 			<!-- Inside the app the file is on this device already, and nothing pairs with a browser's library. -->
 			{#if data.edition !== 'local'}
 				<div>
-					<div class="k">THE FILE IS ON THE PHONE?</div>
+					<div class="k">{m.import_on_phone_head()}</div>
 					{#if data.edition === 'web'}
-						<p class="prose">
-							Copy the file to this computer, then choose it here. tsundoku opened in the phone's
-							browser reads it too, into a library of that browser's own.
-						</p>
+						<p class="prose">{m.import_on_phone_web()}</p>
 					{:else}
-						<p class="prose">
-							Open tsundoku on the phone and choose it there, from Downloads. No cable, no folder.
-						</p>
+						<p class="prose">{m.import_on_phone_self()}</p>
 						<a class="go" href="{resolve('/settings')}#s-devices"
-							>PAIR A PHONE · SETTINGS › 08 — DEVICES →</a
+							>{m.import_pair_phone({
+								settings: m.name_settings(),
+								devices: m.name_devices_section()
+							})}</a
 						>
 					{/if}
 				</div>
 			{/if}
 			<div>
-				<div class="k">NOTHING IS WRITTEN YET</div>
-				<p class="prose">
-					The next screen says what the file holds and which sources it needs. Only its own button,
-					OPEN or IMPORT, changes the library.
-				</p>
+				<div class="k">{m.import_nothing_yet_head()}</div>
+				<p class="prose">{m.import_nothing_yet()}</p>
 			</div>
 		</div>
 	</section>

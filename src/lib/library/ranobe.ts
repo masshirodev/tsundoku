@@ -460,6 +460,9 @@ export function remoteLine(r: NonNullable<RanobeFacts['remote']>): string {
 		.join(' · ');
 }
 
+/** SENT 12 MIN AGO, from the amount alone (`ago`), or SENT JUST NOW. */
+const sent = (amount: string | null) => (amount ? `SENT ${amount} AGO` : 'SENT JUST NOW');
+
 /**
  * The TRACKING row's lines for a novel: the first is what Ranobe
  * says, with what tsundoku did on the right; a second, quiet one only when
@@ -470,7 +473,7 @@ export function ranobeLines(
 	o: {
 		now: number;
 		offline: boolean;
-		ago: (at: number, now: number) => string;
+		ago: (at: number, now: number) => string | null;
 		clock: (at: number) => string;
 	}
 ): { lines: TrackLineOut[]; retry: boolean } | null {
@@ -559,7 +562,7 @@ export function ranobeLines(
 			? `AS OF ${o.clock(f.sentAt)}`
 			: ''
 		: f.sentAt
-			? `SENT ${o.ago(f.sentAt, o.now)}`
+			? sent(o.ago(f.sentAt, o.now))
 			: f.remote
 				? 'ON YOUR LIBRARY'
 				: 'ADDED ON THE FIRST READ';

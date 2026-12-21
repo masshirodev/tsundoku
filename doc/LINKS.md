@@ -709,6 +709,13 @@ series in the background, since the pass may be hours off, and its band says
 
 ## The screens
 
+### A decision's band
+
+Every decision on the review draws a band saying what was done, with UNDO
+where there is something to take back, and a ✕ after it
+([`BANDS.md`](BANDS.md)): the ✕ clears the band and its UNDO, and the decision
+stays.
+
 ### The library band
 
 **NN SERIES TO LINK · FOUND ON ANILIST, NOT FOR CERTAIN · REVIEW →**, below
@@ -758,7 +765,10 @@ and in tablet landscape.
 - **NONE OF THESE** is remembered. **SKIP** sends it to the back, and is
   offered when nothing was found too, so such a series doesn't block the
   queue. **PASTE A LINK** reads the link as one candidate, sending only its
-  id; its letter is the one after the search's candidates. An anime's paste
+  id; its letter is the one after the search's candidates. Reading changes
+  nothing, so a paste that gets no answer says only that
+  (`THE WORKSTATION DID NOT ANSWER`, `noAnswer`), not NOTHING CHANGED; SEARCH
+  AGAIN records its search, so its lost answer is a write's (`noChange`). An anime's paste
   is the item's season's: its rows are set against that season's title and
   episodes, and its LINK lands there.
 - **SEARCH AGAIN asks AniList at once** with the edited title, in the series'

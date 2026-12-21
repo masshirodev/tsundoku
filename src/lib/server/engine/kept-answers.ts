@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
+import type Database from 'better-sqlite3';
 import { getDb } from '../db.ts';
+import { animeKeyOf, keyOf } from '../../library/downloads.ts';
 import type { EngineManga } from './backend.ts';
+import { splitMemo } from './protocol.ts';
 
 /**
  * What a source last answered, kept in the library for the web edition
@@ -113,6 +116,30 @@ export const keepTitle = (
 
 export const keptTitle = (sourceId: string, id: string, settings: string) =>
 	read<string>(sourceId, `series:${id}`, settings);
+
+/**
+ * A previewed series forgotten (FORGET, or its record pruned): the title kept
+ * for it goes too, or the next wait would draw what was forgotten. The title
+ * is kept under the result's id, whose URL carries the source's memo; the
+ * series knows only its key, made of the URL without it (`keyOf`, or
+ * `animeKeyOf` for an anime source). So each kept title is read back to the
+ * key it would have, under whichever settings it was kept. Returns how many
+ * went.
+ */
+export function forgetTitle(key: string, db: Database.Database = getDb()): number {
+	const rows = db
+		.prepare(`SELECT rowid AS at, what FROM kept_answers WHERE what LIKE 'series:%'`)
+		.all() as { at: number; what: string }[];
+	const gone = rows.filter(({ what }) => {
+		const m = /^series:(\d+)~([A-Za-z0-9_-]+)$/.exec(what);
+		if (!m) return false;
+		const url = splitMemo(Buffer.from(m[2], 'base64url').toString('utf8')).url;
+		return keyOf(m[1], url) === key || animeKeyOf(m[1], url) === key;
+	});
+	const drop = db.prepare(`DELETE FROM kept_answers WHERE rowid = ?`);
+	for (const r of gone) drop.run(r.at);
+	return gone.length;
+}
 
 /** A source's settings changed, or its version: nothing it said before stands. */
 export function forgetKept(sourceId: string): void {

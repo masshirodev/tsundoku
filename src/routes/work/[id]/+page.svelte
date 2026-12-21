@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { dateWords } from '$lib/i18n/format';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import { onDestroy, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
@@ -55,8 +56,7 @@
 	const partial = $derived(parts.length < data.total);
 	const visibleSame = $derived(parts.every((p) => p.rating === parts[0]?.rating));
 	const finishedAt = $derived(Math.max(0, ...parts.map((p) => p.finishedAt ?? 0)));
-	const month = (ms: number) =>
-		new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).toUpperCase();
+	const month = (ms: number) => dateWords(ms);
 	const orderName = { hand: 'By hand', added: 'By date added', title: 'By title' } as const;
 
 	// ---- bands ------------------------------------------------------------

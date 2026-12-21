@@ -43,13 +43,13 @@
 		MARK_SELECTOR,
 		blockWords,
 		cellAround,
-		copyText,
 		onRect,
 		paintSpan,
 		shiftWord,
 		unpaint,
 		type BlockWords
 	} from '$lib/reader/text-marks';
+	import { copyText } from '$lib/clipboard';
 	import {
 		carriedBy,
 		isQuoteKey,

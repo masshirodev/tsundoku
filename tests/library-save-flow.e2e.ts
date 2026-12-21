@@ -534,6 +534,8 @@ test.describe('a library whose only pictures are chosen covers', () => {
 		await page.goto('/settings/save');
 		const pictures = page.getByRole('switch', { name: 'pictures and clips' });
 		await expect(pictures).toBeChecked();
+		// The switch says covers go with it: they are all this library has.
+		await expect(pictures).toHaveAccessibleName(/, and chosen covers$/);
 		// Its size and why, and never that there are none.
 		await expect(page.getByText('NONE KEPT YET')).toHaveCount(0);
 		await expect(

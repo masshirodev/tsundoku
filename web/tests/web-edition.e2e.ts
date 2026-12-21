@@ -13,6 +13,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { zip } from '../../tests/helpers/zip-writer';
+import { lostAnswer } from '../../src/lib/web/takeover';
 import { highlightsArea } from '../../src/lib/server/data-dirs.ts';
 import { climb } from '../../src/lib/server/db.ts';
 import { sampleLibrary, T0 } from '../../src/lib/server/library-file/sample.ts';
@@ -148,6 +149,26 @@ test('with no engine in the build, the tab says so and the library works without
 
 // ---- the edition's rules, where they are used ------------------------------
 
+test('BROWSE, SETTINGS and HELP say what is true in a tab', async ({ page }) => {
+	// BROWSE with nothing installed: plugins work here, so the novels' row says no NOT YET.
+	await open(page, '/browse');
+	await expect(page.locator('.hold', { hasText: 'NOVELS' })).toHaveText(
+		/^\s*NOVELS\s*AN LNREADER PLUGIN REPOSITORY\s*$/
+	);
+	// A default is the library's: a tab's library has one device.
+	await open(page, '/settings');
+	await expect(page.getByText('DEFAULT · FOR THE LIBRARY').first()).toBeVisible();
+	await expect(page.getByText('DEFAULT · EVERY DEVICE')).toHaveCount(0);
+	// YOUR PHONE is a computer's, and the queue is the tab's.
+	await open(page, '/help/phone');
+	await expect(page.locator('.not-here .a')).toHaveText(
+		'NOT IN A TAB · THIS LIBRARY LIVES IN THIS BROWSER'
+	);
+	await open(page, '/help/downloading');
+	await expect(page.getByText(/^Downloads run in this browser/)).toBeVisible();
+	await expect(page.getByText(/^Downloads run on the computer/)).toHaveCount(0);
+});
+
 /** A comic of two plain pages, copied in by OPEN FILES: the series screen it lands on. */
 async function aComic(page: Page): Promise<string> {
 	const pages = await Promise.all(
@@ -211,6 +232,86 @@ test('the end page’s DELETE says nothing of files the tab never downloaded', a
 	// The copied-in CBZ is not one this edition downloaded (`erases` is false), so
 	// no line of files: neither the workstation's trash nor this device's erasing.
 	await expect(sheet).not.toContainText('FILES');
+});
+
+/**
+ * The next POST to an action whose URL ends in [action] gets the relay's own
+ * answer for a server that went with its tab (`lostAnswer`), as the GroupSheet
+ * case in words.e2e.ts does; the post itself never reaches the server.
+ */
+async function loseNext(page: Page, action: string) {
+	const lost = lostAnswer(
+		new Request(`http://x/series/1${action}`, {
+			method: 'POST',
+			headers: { 'x-sveltekit-action': 'true' },
+			body: ''
+		})
+	);
+	await page.evaluate(
+		({ action, body, status, type }) => {
+			const real = window.fetch;
+			window.fetch = (input, init) => {
+				if (init?.method !== 'POST' || !String(input).endsWith(action)) return real(input, init);
+				window.fetch = real;
+				return Promise.resolve(new Response(body, { status, headers: { 'content-type': type } }));
+			};
+		},
+		{
+			action,
+			body: await lost.text(),
+			status: lost.status,
+			type: lost.headers.get('content-type')!
+		}
+	);
+}
+
+test('the end page’s UNHIDE and DELETE lost with the tab are not denied', async ({ page }) => {
+	test.setTimeout(240_000);
+	const series = await aComic(page);
+	// Hidden, and read under reveal, so the end page offers UNHIDE beside DELETE.
+	await page.getByRole('button', { name: 'HIDE', exact: true }).first().click();
+	await expect(page).not.toHaveURL(/\/series\/\d+/, { timeout: 60_000 });
+	await open(page, '/search');
+	await page.getByRole('searchbox').fill('/reveal');
+	await page.keyboard.press('Enter');
+	await page.waitForURL(/\/$/);
+	await open(page, series);
+	await page.locator('a[href^="/read/"]:visible').first().click();
+	await expect(page).toHaveURL(/\/read\/\d+/);
+	const end = page.locator('[data-end-page]');
+	await expect(async () => {
+		await page.keyboard.press('PageDown');
+		await expect(end).toBeVisible({ timeout: 1_000 });
+	}).toPass({ timeout: 60_000 });
+	const said = end.locator('.lib-err');
+	const unsure = 'THE CHANGE IS NOT CONFIRMED · TSUNDOKU DID NOT ANSWER';
+
+	await loseNext(page, '?/hide');
+	await end.getByRole('button', { name: 'UNHIDE', exact: true }).click();
+	await expect(said).toHaveText(unsure);
+	await expect(end).not.toContainText('THE SERIES CHANGED');
+
+	await loseNext(page, '?/delete');
+	await end.getByRole('button', { name: 'DELETE', exact: true }).click();
+	const sheet = page.locator('[data-end-sheet]').getByRole('dialog');
+	await sheet.locator('button.go').click();
+	await expect(sheet).toHaveCount(0);
+	await expect(said).toHaveText(unsure);
+	await expect(end).not.toContainText('COULD NOT SAVE');
+});
+
+test('the search’s selection bar does not deny a FAV lost with the tab', async ({ page }) => {
+	test.setTimeout(240_000);
+	await aComic(page);
+	await open(page, '/search?q=Kite');
+	await expect(page.locator('.hits .hit').first()).toBeVisible();
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	await page.locator('.hits .hit', { hasText: 'Kite Ledger' }).first().click();
+	await loseNext(page, '/?/bulk');
+	await page.getByRole('button', { name: 'FAV', exact: true }).click();
+	const said = page.locator('.fold-refused');
+	await expect(said).toHaveText('THE CHANGE IS NOT CONFIRMED · TSUNDOKU DID NOT ANSWER');
+	await expect(page.getByText('NOT DONE', { exact: true })).toHaveCount(0);
 });
 
 test('SAVE CLIP is a plain link to the clip as kept: no MP4 is made in a tab', async ({ page }) => {

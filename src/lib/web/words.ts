@@ -204,6 +204,18 @@ export const copyPlace = (on: Edition): string =>
 export const oneValue = (on: Edition): string =>
 	`${keptPlace(on)} · ${on === 'self' ? 'ONE VALUE EVERYWHERE' : m.words_one_value()}`;
 
+/** SETTINGS' scope cell of a row whose value is a default each device may override: a library in one browser has one device. */
+export const defaultScope = (on: Edition): string =>
+	on === 'self' ? 'DEFAULT · EVERY DEVICE' : m.words_default_scope();
+
+/** SETTINGS' WEBVIEW row, where no launcher holds its switch: who decides whether those extensions get a browser. */
+export const webviewWhere = (on: Edition): string =>
+	on === 'self'
+		? 'SET WHERE THE ENGINE IS STARTED (ENGINE_WEBVIEW)'
+		: on === 'web'
+			? m.words_webview_tab()
+			: m.words_webview_phone();
+
 /** The foot of the player's LOOK. */
 export const lookKept = (on: Edition): string =>
 	on === 'self'
@@ -221,6 +233,23 @@ export const filesOf = (on: Edition, one: boolean): string =>
 		: one
 			? m.delete_files_erased()
 			: m.words_files_erased();
+
+/**
+ * DUPLICATES' KEEP: what becomes of the other copy. On a computer it goes to
+ * the trash folder; in a tab and on THIS PHONE there is no trash, and the
+ * copy only leaves the library: a file of the reader's own (a picked folder's)
+ * stays where it is, one downloaded here is erased (`moveToTrash`, delete.ts).
+ */
+export const toTrash = (on: Edition): string =>
+	on === 'self' ? 'TO TRASH' : m.words_dupes_leaves();
+/** The band after KEEP: "KEPT A · B TO THE TRASH". */
+export const keptOne = (on: Edition, kept: string, other: string): string =>
+	on === 'self' ? `KEPT ${kept} · ${other} TO THE TRASH` : m.words_dupes_kept({ kept, other });
+/** A KEEP the library's state could not carry. */
+export const keepRefused = (on: Edition): string =>
+	on === 'self'
+		? 'A BOOK CAN’T GO TO THE TRASH · THE PAIR ISN’T WHAT IT WAS'
+		: m.words_dupes_keep_refused();
 
 /** The library's band while it reads the files. */
 export const scanning = (on: Edition): string =>

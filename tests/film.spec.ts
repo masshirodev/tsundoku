@@ -42,12 +42,30 @@ describe('the one primary cell', () => {
 		expect(a.progress).toBeCloseTo(76 / 118, 5);
 	});
 
+	// Local times throughout: Vitest's time zone is the machine's, and the day is the reader's.
 	it('watched, the cell goes quiet and says when', () => {
-		expect(filmAction([film({ readAt: Date.UTC(2026, 10, 3, 20) })], 118, NOW)).toMatchObject({
+		expect(
+			filmAction([film({ readAt: new Date(2026, 10, 3, 20).getTime() })], 118, NOW)
+		).toMatchObject({
 			label: 'WATCH AGAIN',
 			meta: 'WATCHED 3 NOV',
 			quiet: true
 		});
+	});
+
+	it('watched late in the evening, the day is still that day, in any zone', () => {
+		const late = new Date(2026, 10, 3, 23, 30).getTime();
+		expect(filmAction([film({ readAt: late })], 118, NOW).meta).toBe('WATCHED 3 NOV');
+		expect(
+			filmAction([film({ readAt: new Date(2026, 10, 4, 0, 30).getTime() })], 118, NOW).meta
+		).toBe('WATCHED 4 NOV');
+	});
+
+	it('on a 31 December evening, that day has no year, and last year’s has', () => {
+		const eve = new Date(2026, 11, 31, 22).getTime();
+		expect(filmAction([film({ readAt: eve })], 118, eve + 60_000).meta).toBe('WATCHED 31 DEC');
+		const lastYear = new Date(2025, 11, 31, 22).getTime();
+		expect(filmAction([film({ readAt: lastYear })], 118, eve).meta).toBe('WATCHED 31 DEC 2025');
 	});
 });
 

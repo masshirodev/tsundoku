@@ -141,9 +141,10 @@
 	{#if !data.here || data.stuck}
 		<!-- Said above a queue an older build filled, which is still listed, so it can be emptied. -->
 		<NotYet
-			label="DOWNLOAD"
-			line="DOWNLOADING TO THIS DEVICE"
-			sub="READ ONLINE FROM A SERIES · NOTHING IS KEPT HERE"
+			what="download"
+			label={m.not_yet_download()}
+			line={m.not_yet_download_line()}
+			sub={m.not_yet_read_from_series()}
 		/>
 	{/if}
 
@@ -360,14 +361,17 @@
 	{#if v && v.queued === 0 && v.failures.length === 0 && data.here}
 		<!-- Empty. A queue of hidden series alone draws this too, with reveal off. -->
 		<section class="empty">
-			<div class="empty-label">00 — NOTHING QUEUED</div>
-			<h2>Nothing is downloading.</h2>
-			<p>A series' DOWNLOAD row queues its chapters.</p>
+			<div class="empty-label">{m.downloads_empty_label()}</div>
+			<h2>{m.downloads_empty_h()}</h2>
+			<p>{m.downloads_empty_p()}</p>
 		</section>
 		<div class="recent-row">
-			<span>{count(data.recent.day)} DOWNLOADED IN 24 H{spaceLine && ` · ${spaceLine}`}</span>
+			<span
+				>{m.downloads_recent_day({ n: count(data.recent.day) })}{spaceLine &&
+					` · ${spaceLine}`}</span
+			>
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve() -->
-			<a href={newHref}>NEW SHELF →</a>
+			<a href={newHref}>{m.downloads_new_shelf()}</a>
 		</div>
 	{/if}
 </div>

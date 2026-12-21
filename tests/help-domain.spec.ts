@@ -148,6 +148,28 @@ describe('a "?" and its sheet', () => {
 		expect(notHere('updates', { updater: true, overWifi: false })).toBeNull();
 		expect(notHere('phone', { updater: true, overWifi: true })?.a).toBe('ALREADY IN OVER WI-FI');
 	});
+	it('a tab and THIS PHONE are told the phone topic is a computer’s, and where their downloads run', () => {
+		const at = { updater: false, overWifi: false };
+		expect(notHere('phone', at)).toBeNull();
+		expect(notHere('phone', { ...at, edition: 'self' })).toBeNull();
+		expect(notHere('phone', { ...at, edition: 'web' })?.a).toBe(
+			'NOT IN A TAB · THIS LIBRARY LIVES IN THIS BROWSER'
+		);
+		expect(notHere('phone', { ...at, edition: 'local' })?.a).toBe(
+			'NOT ON THIS PHONE · THE LIBRARY IS ALREADY ON IT'
+		);
+		const queue = (on?: 'self' | 'web' | 'local') =>
+			topicBySlug('downloading', on)!.parts.find((p) => p.id === 'queue')!.paras![0];
+		expect(queue()).toMatch(/^Downloads run on the computer tsundoku runs on/);
+		expect(queue('self')).toBe(queue());
+		expect(queue('web')).toMatch(/^Downloads run in this browser.*while tsundoku is open in a tab/);
+		expect(queue('local')).toMatch(/^Downloads run on this phone.*with the app closed too/);
+		overwriteGetLocale(() => 'pt-BR');
+		expect(queue('web')).toMatch(/^Os downloads rodam neste navegador/);
+		expect(notHere('phone', { ...at, edition: 'local' })?.a).toBe(
+			'NÃO NESTE CELULAR · A BIBLIOTECA JÁ ESTÁ NELE'
+		);
+	});
 	it('← and → between topics', () => {
 		expect(neighbours('start')).toEqual({ prev: null, next: topicBySlug('reading') });
 		expect(neighbours('report').next).toBeNull();

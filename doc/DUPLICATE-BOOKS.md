@@ -92,6 +92,17 @@ screens: for two books of 30 full-size pages it took 10 s in Chromium and 15 s
 in Firefox, and a screen asked meanwhile answered as fast as before (median 30
 and 77 ms, worst 179 and 391).
 
+**KEEP has no trash there.** A tab and THIS PHONE have no trash folder
+([`DELETING.md`](DELETING.md)): the other copy leaves the library, a file of
+the reader's own (the picked folder's) stays where it is, and one downloaded
+into the tab is erased. So the review says so: the other side's tag is
+`LEAVES THE LIBRARY` where a computer says `TO TRASH`, the band after KEEP
+reads `KEPT A · B LEAVES THE LIBRARY · YOUR OWN FILES STAY`, and a KEEP the
+library's state refuses says `A BOOK CAN’T LEAVE THE LIBRARY · THE PAIR ISN’T
+WHAT IT WAS` (`toTrash`, `keptOne` and `keepRefused` in `src/lib/web/words.ts`).
+THIS PHONE runs the same code and is given the same words, though DUPLICATES
+is not offered there yet ([`PARITY.md`](PARITY.md)).
+
 **Cloud storage is left out** ([`WEB-CLOUD.md`](WEB-CLOUD.md)): its scan does not
 look for duplicates, because hashing would download every page of both books.
 A folder's scan hashes no cover of its books either, so it never compares them.
@@ -129,9 +140,9 @@ review is ("12 OF 98").
   the other where they don't (portrait): the sides wrap (`flex: 1 1 560px`)
   rather than switching at a breakpoint.
 - Each side: cover, title, and the fields SITE, LANGUAGE, PAGES, PAGE SIZE,
-  ADDED, RATING, FAV, READ, SHELVES and SERIES. **What differs is marked** in
-  the accent with a square; what matches is quiet. Covers are the books' own
-  (`/api/entries/<id>/cover`).
+  ADDED (the reader's own day, as HISTORY's: `dayKey`), RATING, FAV, READ,
+  SHELVES and SERIES. **What differs is marked** in the accent with a square;
+  what matches is quiet. Covers are the books' own (`/api/entries/<id>/cover`).
 - **The pick comes selected** (KEEP · PICK); a tap on the other side selects
   it instead (KEEP · YOURS), and the reason line says so. The kept side says
   what it will take over from the other.
@@ -166,6 +177,10 @@ review, or when the library next loads (`applyPending`). So **UNDO** only
 forgets it; nothing is deleted and then brought back. SKIP isn't recorded: the
 pair goes to the back of this visit's queue and comes up again next time.
 
+The decision's band has a ✕ after its UNDO ([`BANDS.md`](BANDS.md)): it clears
+the band, and the UNDO with it, and leaves the decision waiting as it was, so
+leaving the review still carries it out.
+
 Once decisions are carried out, the covers of every series they touched are
 remade from the files, off the request. That covers a new series of books (its
 first book's cover), a fold, and a KEEP's series. A decision that was refused
@@ -194,7 +209,11 @@ the grouping or the delete actually raises is treated as one.
 
 UNDO after the decision was carried out says so (`THE DECISION WAS ALREADY
 CARRIED OUT · NOTHING CHANGED`) and takes nothing back; OPEN → after a fold
-opens the book unless the refusal or failure names that fold's own pair.
+opens the book unless the refusal or failure names that fold's own pair. An
+UNDO that gets no answer says so in a band of its own and keeps its own band
+and UNDO, so it can be pressed again before the review is left, which would
+carry the decision out (as the links page does); a band with nothing to take
+back, OPEN → alone, gives way to the failure.
 
 **A decision that fails for any other reason stays waiting.** A bug, or the
 disk refusing a file move, is not the library's state and nothing is gained by

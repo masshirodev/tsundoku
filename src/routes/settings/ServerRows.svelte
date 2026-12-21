@@ -38,14 +38,23 @@
 
 	const away = (s: ServerRow) =>
 		s.failedAt !== null && (s.answeredAt === null || s.failedAt > s.answeredAt);
+	/** ANSWERED 4 MIN AGO, or JUST NOW: `ago` is the amount alone. */
+	const answered = (at: number) => {
+		const a = ago(at, now);
+		return a ? m.opds_answered({ when: a }) : m.opds_answered_now();
+	};
+	const lastAnswered = (at: number) => {
+		const a = ago(at, now);
+		return a ? m.opds_last_answered({ when: a }) : m.opds_last_answered_now();
+	};
 	const status = (s: ServerRow) =>
 		[
 			away(s)
 				? s.answeredAt
-					? `${m.opds_not_answering()} · ${m.opds_last_answered({ when: ago(s.answeredAt, now) })}`
+					? `${m.opds_not_answering()} · ${lastAnswered(s.answeredAt)}`
 					: m.opds_not_answering()
 				: s.answeredAt
-					? m.opds_answered({ when: ago(s.answeredAt, now) })
+					? answered(s.answeredAt)
 					: null,
 			m.opds_series_in_library({ count: s.seriesHere, n: num(s.seriesHere) }),
 			s.pages === true ? m.opds_pages_one_by_one() : s.pages === false ? m.opds_files_only() : null
