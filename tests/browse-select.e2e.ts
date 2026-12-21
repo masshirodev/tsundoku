@@ -297,6 +297,60 @@ test.describe('on a tablet', () => {
 		await expect(band(page)).toHaveCount(0);
 	});
 
+	test('the press band’s ✕ starts the double tap’s wait: a second press does not take the band that moves up', async ({
+		page
+	}) => {
+		await page.goto(url(`/browse/${PAPER.id}`));
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		await tick(page, TITLES['/a/3']).click();
+		await bulk(page)
+			.getByRole('button', { name: /ADD \+ FIRST 10 EACH/ })
+			.click();
+		await expect(band(page)).toContainText('ADDED 1 SERIES');
+		// A band under it with its own ✕: the hidden ADD's, for the seed's
+		// series in the library. Client-side, so the press's band stays.
+		const { id } = read<{ id: number }>(
+			`SELECT id FROM series WHERE origin_key = ?`,
+			`mihon:${PAPER.id}:/a/1`
+		);
+		const preview = `${PAPER.id}~${Buffer.from('/a/1').toString('base64url')}`;
+		await page.evaluate((href) => {
+			const a = document.createElement('a');
+			a.href = href;
+			document.body.append(a);
+			a.click();
+		}, `/browse/${PAPER.id}?pages=2&added=hidden&series=${id}&preview=${preview}`);
+		const added = page.locator('.band:visible', { hasText: 'ADDED TO THE LIBRARY' });
+		await expect(added).toBeVisible();
+		await expect(band(page)).toBeVisible();
+
+		const close = band(page).getByRole('button', { name: 'Close' });
+		const first = (await close.boundingBox())!;
+		const secondPress = page.evaluate(
+			([px, py]) =>
+				new Promise<string | null>((done) => {
+					const seen = new MutationObserver(() => {
+						if (document.querySelector('[aria-label="The press"]')) return;
+						seen.disconnect();
+						const at = document.elementFromPoint(px, py) as HTMLElement | null;
+						at?.click();
+						done(at?.getAttribute('aria-label') ?? null);
+					});
+					seen.observe(document.body, { childList: true, subtree: true });
+				}),
+			[first.x + first.width / 2, first.y + first.height / 2] as const
+		);
+		await close.click();
+		// The second press landed on the ADDED band's ✕, and did nothing.
+		expect(await secondPress).toBe('Dismiss this band');
+		await expect(band(page)).toHaveCount(0);
+		await page.waitForTimeout(500);
+		await expect(added).toBeVisible();
+		// Past the window the ✕ is the user's own again.
+		await added.getByRole('button', { name: 'Dismiss this band' }).click();
+		await expect(added).toHaveCount(0);
+	});
+
 	test('a refusal is NOT ADDED with RETRY, and a stale tick is skipped and said', async ({
 		page
 	}) => {

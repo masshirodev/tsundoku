@@ -865,7 +865,9 @@ ADDED · ASURA SCANS REFUSED 2 · KAGURABACHI DID NOT ANSWER` and **RETRY 3**,
 which asks the failed ones again in their lanes, in the same band. All added,
 its line names each source's count and the shelves chosen (`MANGADEX 9 · ASURA
 SCANS 5 · ON LATER`). When it ends, the screen's loads are read again, so the
-tiles say IN LIBRARY. ✕ closes it.
+tiles say IN LIBRARY. ✕ closes it, through the double-tap guard every band's ✕
+shares ([`BANDS.md`](BANDS.md)): the band sits above the screen's others, so
+the next one moves up under the pointer as it goes.
 
 **PUT ON A SHELF** is the ADD band's chips ("Shelves in the ADD band", below),
 applied to the whole press, and live from the run's start: a chip chosen while

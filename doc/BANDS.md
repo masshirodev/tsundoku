@@ -102,6 +102,9 @@ to an existing one (`?/ungroup` against `?/undoAdd`), no other ✕ may remove
 | A source's settings                 | A refusal                                                                                                  | Form answer                                                    |
 | BROWSE, a source's page             | `ADDED TO THE LIBRARY, AND HIDDEN` (`AddedBand`)                                                           | URL (`added`, `series`, `preview`, `queued`, `new`, `refused`) |
 | BROWSE, a source's settings         | `N SERIES HIDDEN NOW` (`ConcealBand`)                                                                      | URL (`of`, `concealed`)                                        |
+| BROWSE, every screen                | `ADDED 14 SERIES · …`, a press's result, with RETRY and UNDO (`PressBand`)                                 | The app's memory (`browseSelection`)                           |
+| Duplicates                          | `KEPT B · A TO THE TRASH` and the other decisions, with UNDO                                               | The page                                                       |
+| Links                               | `LINKED · …`, `NONE OF THESE · …` and the other decisions, with UNDO                                       | The page                                                       |
 | Highlights                          | `HIGHLIGHT DELETED`, a refusal                                                                             | Form answer                                                    |
 | Highlights                          | `COPIED · N`                                                                                               | The page                                                       |
 | Search                              | `HIDDEN`/`SHOWN` a Work whole, with UNDO                                                                   | The page                                                       |
@@ -176,9 +179,19 @@ are either true now (`progress`, `info`) or reveal's own (HIDE AGAIN).
 
 **The double-tap guard is one, shared.** `Band.svelte`'s module script holds
 when a band last went (`lastGone`) and exports `mayDismiss(timeStamp)` and
-`dismissed()`; `Band` and `Banner` both use them, so a double press on one ✕
-cannot reach the ✕ that moves up under it, whichever component each band is
-(a form answer's `Band` over `IMPORT FINISHED`, for one).
+`dismissed()`; `Band` and `Banner` both use them, and so do the bands drawn
+by hand: BROWSE's press band (`PressBand.svelte`, which sits above every other
+band of a browse screen), and the decision bands of DUPLICATES and LINKS. So a
+double press on one ✕ cannot reach the ✕ that moves up under it, whichever
+component each band is (a form answer's `Band` over `IMPORT FINISHED`, for
+one; the press band over `ADDED TO THE LIBRARY, AND HIDDEN`, for another). A
+band that goes as its ✕ is pressed starts the wait there; one that goes later
+(a URL band, when its navigation lands) starts it when it is destroyed.
+
+**DUPLICATES' ✕ and a decision still waiting.** A KEEP or a fold is carried
+out when the review is left, not when it is pressed ([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md)).
+Its band's ✕ takes the UNDO away, as every ✕ does, and leaves the decision
+waiting as it was: leaving still carries it out.
 `tests/band-dismiss-flow.e2e.ts` holds the cells and the guard.
 
 ### The save stack and sheets

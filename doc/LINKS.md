@@ -709,6 +709,13 @@ series in the background, since the pass may be hours off, and its band says
 
 ## The screens
 
+### A decision's band
+
+Every decision on the review draws a band saying what was done, with UNDO
+where there is something to take back, and a ✕ after it
+([`BANDS.md`](BANDS.md)): the ✕ clears the band and its UNDO, and the decision
+stays.
+
 ### The library band
 
 **NN SERIES TO LINK · FOUND ON ANILIST, NOT FOR CERTAIN · REVIEW →**, below

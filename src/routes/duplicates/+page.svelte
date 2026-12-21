@@ -5,6 +5,8 @@
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { untrack } from 'svelte';
+	import { m } from '$lib/paraglide/messages';
+	import { dismissed, mayDismiss } from '$lib/components/chrome/Band.svelte';
 	import { bookCoverSrc, pageThumbSrc } from '$lib/library/links';
 	import { RULES, carryOver, type Copy } from '$lib/library/dupes';
 	import { langCode } from '$lib/library/editions';
@@ -256,9 +258,21 @@
 		chosen = null;
 	}
 
+	/**
+	 * ✕ clears the band, and its UNDO goes with it (doc/BANDS.md); the decision
+	 * stays done, waiting as it was, and leaving still carries it out.
+	 */
+	let waiting = false;
+	function dismissBand(e: MouseEvent) {
+		if (!mayDismiss(e.timeStamp)) return;
+		if (undo?.pair) waiting = true;
+		undo = null;
+		dismissed();
+	}
+
 	// Leaving carries out the decision still waiting.
 	beforeNavigate(() => {
-		if (untrack(() => undo?.pair))
+		if (untrack(() => undo?.pair) || waiting)
 			void fetch(resolve('/api/dupes'), {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
@@ -428,6 +442,9 @@
 				{@const open = undo.open}
 				<button type="button" class="undo open" onclick={() => openFolded(open)}>OPEN →</button>
 			{/if}
+			<button type="button" class="undo x" aria-label={m.band_dismiss()} onclick={dismissBand}
+				>✕</button
+			>
 		</div>
 	{/if}
 	{#each refused as r (r.pair)}
@@ -705,6 +722,8 @@
 		flex-direction: column;
 		gap: 3px;
 		min-width: 0;
+		/* The cells after it sit together at the band's end. */
+		margin-right: auto;
 	}
 	.line {
 		white-space: nowrap;
@@ -727,6 +746,12 @@
 		color: var(--text-1);
 		font: 500 14px/1.2 var(--font-mono);
 		cursor: pointer;
+	}
+	/* The band's ✕, after its action, as `Band`'s cell is: 48px, inside the band's height. */
+	.undo.x {
+		flex: 0 0 48px;
+		justify-content: center;
+		padding: 0;
 	}
 	.undo.open {
 		background: var(--accent);

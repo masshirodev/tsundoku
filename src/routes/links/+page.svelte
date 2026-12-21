@@ -19,6 +19,8 @@
 	import { catalogueType } from '$lib/library/catalogues';
 	import { seasonTag } from '$lib/library/anime';
 	import { SvelteMap } from 'svelte/reactivity';
+	import { m } from '$lib/paraglide/messages';
+	import { dismissed, mayDismiss } from '$lib/components/chrome/Band.svelte';
 	import { offline } from '$lib/offline.svelte';
 	import type { QueuedFrom, ReviewCandidate } from '$lib/server/catalogue';
 	import type { RanobeReviewCandidate, Sibling } from '$lib/server/ranobe-review';
@@ -1202,6 +1204,17 @@
 				<div class="line dim">{undo.detail}</div>
 			</div>
 			{#if undo.undo}<button type="button" class="undo" onclick={undoLast}>UNDO</button>{/if}
+			<!-- ✕ clears the band, and its UNDO goes with it: the decision stays (doc/BANDS.md). -->
+			<button
+				type="button"
+				class="undo x"
+				aria-label={m.band_dismiss()}
+				onclick={(e) => {
+					if (!mayDismiss(e.timeStamp)) return;
+					undo = null;
+					dismissed();
+				}}>✕</button
+			>
 		</div>
 	{/if}
 
@@ -1775,7 +1788,8 @@
 		display: flex;
 		flex-direction: column;
 		gap: 3px;
-		min-width: 0;
+		min-width: 0; /* The cells after it sit together at the band's end. */
+		margin-right: auto;
 	}
 	.line {
 		white-space: nowrap;
@@ -1801,6 +1815,12 @@
 		color: var(--text-1);
 		font: 500 14px/1.2 var(--font-mono);
 		cursor: pointer;
+	}
+	/* The band's ✕, after its action, as `Band`'s cell is: 48px, inside the band's height. */
+	.undo.x {
+		flex: 0 0 48px;
+		justify-content: center;
+		padding: 0;
 	}
 	.undo:active,
 	.home:active {

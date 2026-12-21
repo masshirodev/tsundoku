@@ -177,6 +177,10 @@ review, or when the library next loads (`applyPending`). So **UNDO** only
 forgets it; nothing is deleted and then brought back. SKIP isn't recorded: the
 pair goes to the back of this visit's queue and comes up again next time.
 
+The decision's band has a ✕ after its UNDO ([`BANDS.md`](BANDS.md)): it clears
+the band, and the UNDO with it, and leaves the decision waiting as it was, so
+leaving the review still carries it out.
+
 Once decisions are carried out, the covers of every series they touched are
 remade from the files, off the request. That covers a new series of books (its
 first book's cover), a fold, and a KEEP's series. A decision that was refused
