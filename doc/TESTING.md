@@ -123,8 +123,12 @@ built as above, and for its last case the jar. Its engine is a stand-in behind t
 real queue, with pages of about 2 MB each whose width says which they are, so a page
 drawn is known to be that page. Reading offline is proved by what did not happen:
 the reader's own cache is deleted first and the engine is asked for nothing. The full quota is Chromium's own, made small over CDP
-(`Storage.overrideQuotaForOrigin`), so a write there is really refused; Firefox has
-no such switch for one origin, so there the server worker's `estimate` is stood in.
+(`Storage.overrideQuotaForOrigin`), so a write there is really refused, and only
+that: Chromium's `estimate` still says the usage and 10 GiB more, so the room it
+gives is the room the browser enforces, with no tenth kept back. Firefox has no such
+switch for one origin, so there the server worker's `estimate` is stood in, its quota
+fixed at a visit's first question, and the case waits for it to be asked before
+REMOVE FILE.
 `web/tests/phone-downloads.e2e.ts` (Chromium only) is LOCAL with an app that keeps
 files in memory and copies when a case says so.
 `web/tests/not-yet.e2e.ts` holds what neither edition downloads: an episode and a
@@ -232,11 +236,10 @@ them.
 **Open reds and flakes of the web suite**, by title, as "Open flakes" (under
 "E2E specs") is for the main one:
 
-| File          | Test                                                                                     | What was seen                                                                      | What is known                                                                                                                               |
-| ------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `downloads`   | "no room for a second chapter: it waits, says so, and goes on when the first is removed" | Red 2 of 3 in Chromium and 3 of 3 in Firefox; red again in one later Chromium run. | Two causes: in Chromium the next chapter starts on a stale estimate (`roomFor`), in Firefox chapter 2 stays queued after REMOVE FILE. Open. |
-| `pages`       | not kept (Chromium)                                                                      | The shell’s boot failed once, before the case began.                               | 4 of 4 after. Cause not found.                                                                                                              |
-| `web-edition` | "SETTINGS › SAVE saves the report, not the app’s page" (Firefox)                         | No `download` event in 2 minutes, once in a 14-file run.                           | 12 of 12 after. Cause not found.                                                                                                            |
+| File          | Test                                                             | What was seen                                            | What is known                    |
+| ------------- | ---------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------- |
+| `pages`       | not kept (Chromium)                                              | The shell’s boot failed once, before the case began.     | 4 of 4 after. Cause not found.   |
+| `web-edition` | "SETTINGS › SAVE saves the report, not the app’s page" (Firefox) | No `download` event in 2 minutes, once in a 14-file run. | 12 of 12 after. Cause not found. |
 
 `pictures-wait` was red in Chromium behind a proxy named in the environment,
 which took the made-up host past `--host-resolver-rules`. It no longer is: the

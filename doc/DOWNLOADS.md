@@ -101,6 +101,13 @@ at 25 MB when it never had one.
   pool's only word for it. Both wait (`isFull`), neither leaves half a file, and
   that chapter isn't tried again until the browser says there is more room than
   it said then, or something is removed, or the next visit.
+- **In Chrome and Chromium the refusal is all there is.** Their estimate is what
+  is used plus a fixed 10 GiB, whatever the disk or a quota set over CDP
+  (WEB-EDITION.md, "A private window in Chrome", measured), so the room kept back
+  is kept back only from that number, and a full device is known when a write
+  is refused. Firefox's estimate is the browser's own, and there the worker
+  stops while there is still room. `web/tests/downloads.e2e.ts` holds each:
+  Chromium's quota made small for real, Firefox's `estimate` stood in.
 - **DOWNLOADS says so** in the band PAUSED uses: `NO ROOM LEFT · 2 WAIT`, with
   what is used and left. The progress band and the line at the foot say the same
   two numbers. They are the whole site's, the app and its library included, and
