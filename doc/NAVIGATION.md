@@ -381,6 +381,7 @@ Some actions end what their own screen shows, then redirect somewhere else:
 | TAKE OUT of a Work's second-to-last, or UNGROUP on a Work | the library              |
 | HIDE, with reveal off                                     | the library              |
 | DELETE on the series' last book                           | the library              |
+| DELETE on the reader's end page                           | the library              |
 
 HIDE covers both answers a Work's HIDE can give. `HIDE ALL n` (`HIDE ALL`
 with reveal off, when the count would be only the visible parts) redirects with `band=hidden` and
@@ -393,7 +394,8 @@ on top of a screen that no longer exists, so the system's back (a swipe on
 Android) would land on a 404. Each **replaces** the gone screen in history
 (`replacing` / `settleReplacing` in `src/lib/back.ts`), so back goes to
 wherever that screen was opened from. DELETE on the series itself does the
-same (`leaveDeleted`).
+same (`leaveDeleted`), and so does DELETE on the reader's end page
+(`afterDelete`, which steps back to the library when it is in the trail).
 
 **A preview ends in the same way**. + ADD TO LIBRARY and
 ADD AND DOWNLOAD end the preview, so the series they open takes its history

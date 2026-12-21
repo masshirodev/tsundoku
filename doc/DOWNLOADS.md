@@ -556,8 +556,10 @@ rather than search it, BROWSE ([`BROWSE.md`](BROWSE.md)).
   another kind's source), so an anime search does not wait on twenty manga
   extensions; the sources' tabs under it are that kind's ALL and its sources,
   and a source's tab keeps the kind. `?source=` still names one source under a
-  kind, whatever its kind. A word no installed source serves (`?kind=doujin`, a
-  typo) is ALL. Each kind tab counts the hits its sources found so far; a kind
+  kind, whatever its kind. A library kind no source family stores asks the
+  kind serving its medium (`?kind=manhwa` or `doujin` is `MANGA`). A word that
+  is no kind, or a kind whose medium no installed source serves, is ALL. Each
+  kind tab counts the hits its sources found so far; a kind
   this search did not ask, and ALL under a kind, show `—`. With sources of one
   kind only the band is not drawn, since ALL already is that kind. The library
   hands its kind on: filtered to one, its search cell opens
