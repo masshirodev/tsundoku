@@ -1070,16 +1070,18 @@ test('a show-facts answer asked for the old list is dropped after the filter cha
 	const tau = db.prepare(`SELECT id FROM series WHERE title = ?`).get(TAUS[0]) as { id: number };
 	db.prepare(`UPDATE entries SET available = 1 WHERE series_id = ? AND position = 2`).run(tau.id);
 	db.close();
-	// The list changes, and comes back: Tau One is drawn again, selected, and
-	// its facts are asked for again -- after A, so B cannot overtake it.
+	// The list changes, and comes back, and the selection survives it. A later
+	// ask (B) is sent only behind A -- the chain, not this case's own order --
+	// and is left unanswered, so A is the only answer the map could take.
 	await page.locator('.kinds .kc', { hasText: 'Manga' }).click();
 	await expect(page).toHaveURL(/kind=manga/);
 	await page.locator('.kinds .kc', { hasText: 'Anime' }).click();
 	await expect(page).toHaveURL(/kind=anime/);
-	// A answers now, with the old world; B is sent only behind it, and is left
-	// unanswered, so A is the only answer the map could take.
+	// A answers now, with the old world.
 	await facts.release();
-	await expect.poll(() => facts.asked(), 'B is sent only after A is delivered').toBeGreaterThan(1);
+	await expect
+		.poll(() => facts.asked(), 'a later ask is sent only after A is delivered')
+		.toBeGreaterThan(1);
 	await page.getByRole('button', { name: 'GROUP', exact: true }).click();
 	const sheet = groupSheet(page);
 	await expect(sheet).toBeVisible({ timeout: 10_000 });
