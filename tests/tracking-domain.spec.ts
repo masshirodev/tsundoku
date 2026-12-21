@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { m } from '$lib/paraglide/messages';
+import { overwriteGetLocale } from '$lib/paraglide/runtime';
 import {
 	SIGN_IN_ELSEWHERE,
 	ago,
+	agoLine,
 	chapterReached,
 	clientIdFor,
 	trackerAppsFrom,
@@ -257,10 +260,37 @@ describe('a season', () => {
 describe('the TRACKING row’s clock', () => {
 	const now = Date.UTC(2026, 8, 25, 14, 20);
 
-	it('counts time the way the row says it', () => {
-		expect(ago(now - 30_000, now)).toBe('JUST NOW');
-		expect(ago(now - 3 * 3600_000, now)).toBe('3 H AGO');
-		expect(ago(now - 3 * 24 * 3600_000, now)).toBe('3 D AGO');
+	it('counts time as an amount, which each line says AGO around', () => {
+		// Under a minute is no amount: each line says its own JUST NOW.
+		expect(ago(now - 30_000, now)).toBeNull();
+		expect(ago(now - 12 * 60_000, now)).toBe('12 MIN');
+		expect(ago(now - 3 * 3600_000, now)).toBe('3 H');
+		expect(ago(now - 3 * 24 * 3600_000, now)).toBe('3 D');
+		expect(agoLine('BROWSED', now - 3 * 3600_000, now)).toBe('BROWSED 3 H AGO');
+		expect(agoLine('CHECKED', now - 30_000, now)).toBe('CHECKED JUST NOW');
+	});
+
+	it('fills a server’s AGO lines once, in both languages', () => {
+		const when = ago(now - 4 * 60_000, now)!;
+		expect(m.opds_answered({ when })).toBe('ANSWERED 4 MIN AGO');
+		expect(m.opds_last_answered({ when })).toBe('LAST ANSWERED 4 MIN AGO');
+		expect(m.opds_away_detail_last({ host: 'NAS', when })).toContain(
+			' · LAST ANSWERED 4 MIN AGO · '
+		);
+		overwriteGetLocale(() => 'pt-BR');
+		try {
+			expect(m.opds_answered({ when })).toBe('RESPONDEU HÁ 4 MIN');
+			expect(m.opds_last_answered({ when })).toBe('RESPONDEU PELA ÚLTIMA VEZ HÁ 4 MIN');
+			expect(m.opds_away_detail_last({ host: 'NAS', when })).toContain(
+				' · RESPONDEU PELA ÚLTIMA VEZ HÁ 4 MIN · '
+			);
+			// Under a minute: a sentence of its own, with no HÁ.
+			expect(m.opds_answered_now()).toBe('RESPONDEU AGORA MESMO');
+			expect(m.opds_last_answered_now()).toBe('RESPONDEU PELA ÚLTIMA VEZ AGORA MESMO');
+			expect(m.opds_away_detail_last_now({ host: 'NAS' })).not.toContain('HÁ');
+		} finally {
+			overwriteGetLocale(() => 'en');
+		}
 	});
 });
 

@@ -19,7 +19,7 @@
 	import { extFilterParams } from '$lib/library/ext-filters';
 	import { extensionsFrom, keepOrigin } from '$lib/library/tag-search';
 	import ExtFilter from './ExtFilter.svelte';
-	import { ago } from '$lib/library/tracking';
+	import { agoLine } from '$lib/library/tracking';
 	import { isSearchCommand, runSearchCommand } from '$lib/library/commands';
 	import ExtRow from './ExtRow.svelte';
 	import SelectBand from './SelectBand.svelte';
@@ -461,7 +461,7 @@
 					}}
 				>
 					<span class="top"
-						>{data.checkedAt ? `CHECKED ${ago(data.checkedAt, data.now)}` : 'NEVER CHECKED'}</span
+						>{data.checkedAt ? agoLine('CHECKED', data.checkedAt, data.now) : 'NEVER CHECKED'}</span
 					>
 					<button
 						type="submit"
@@ -1141,7 +1141,7 @@
 			<span class="l">02 — REPOSITORIES</span>
 			<span class="r"
 				>{data.repos.length + (data.novelRepos?.length ?? 0)}{data.checkedAt
-					? ` · CHECKED ${ago(data.checkedAt, data.now)}`
+					? ` · ${agoLine('CHECKED', data.checkedAt, data.now)}`
 					: ''}</span
 			>
 		</div>

@@ -21,7 +21,7 @@ import {
 	seasonOrigin,
 	seasonRowOf
 } from './season-facts.ts';
-import { ago } from '../library/tracking.ts';
+import { agoLine } from '../library/tracking.ts';
 import {
 	animeKeyOf,
 	keyOf,
@@ -309,7 +309,7 @@ export function moveState(seriesId: number, now = Date.now()): MoveState {
 		.get(seriesId) as { resolved_at: number | null } | undefined;
 	const noun = kindUnit(kind).long;
 	const meta = [
-		resolved?.resolved_at ? `LAST ASKED ${ago(resolved.resolved_at, now)}` : '',
+		resolved?.resolved_at ? agoLine('LAST ASKED', resolved.resolved_at, now) : '',
 		`${entries.n} ${noun}${entries.n === 1 ? '' : 'S'} LISTED`
 	]
 		.filter(Boolean)

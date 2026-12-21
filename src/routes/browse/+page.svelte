@@ -10,7 +10,7 @@
 	import AddedBand from './AddedBand.svelte';
 	import OwnNetwork from '$lib/components/web/OwnNetwork.svelte';
 	import { ownNetwork } from '$lib/web/own-network.svelte';
-	import { ago } from '$lib/library/tracking';
+	import { agoLine } from '$lib/library/tracking';
 	import { count } from '$lib/library/downloads';
 	import {
 		FOLDED,
@@ -62,7 +62,7 @@
 			r.kind.toUpperCase(),
 			r.lang.toUpperCase(),
 			needs(r),
-			r.browsedAt && `BROWSED ${ago(r.browsedAt, data.now)}`
+			r.browsedAt && agoLine('BROWSED', r.browsedAt, data.now)
 		]
 			.filter(Boolean)
 			.join(' · ');

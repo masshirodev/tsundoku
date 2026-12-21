@@ -2033,6 +2033,7 @@
 	"opds_away_band": "○ {name} ISN’T ANSWERING",
 	"opds_away_detail": "OFF, OR YOU’RE AWAY FROM {host}’S NETWORK · THE LIBRARY AND KEPT BOOKS STILL OPEN",
 	"opds_away_detail_last": "OFF, OR YOU’RE AWAY FROM {host}’S NETWORK · LAST ANSWERED {when} AGO · THE LIBRARY AND KEPT BOOKS STILL OPEN",
+	"opds_away_detail_last_now": "OFF, OR YOU’RE AWAY FROM {host}’S NETWORK · LAST ANSWERED JUST NOW · THE LIBRARY AND KEPT BOOKS STILL OPEN",
 	"opds_signin_refused_band": "○ {name} REFUSED ITS SIGN-IN",
 	"opds_signin_refused_detail": "CHANGED ON THE SERVER? CHANGE IT HERE TOO · NOTHING IS MARKED MISSING",
 	"opds_change_signin": "CHANGE SIGN-IN",
@@ -2118,7 +2119,9 @@
 	"opds_kept_browser": "ADDRESSES AND SIGN-INS KEPT IN THIS BROWSER ONLY",
 	"opds_kept_library": "ADDRESSES AND SIGN-INS KEPT IN THIS LIBRARY ONLY",
 	"opds_last_answered": "LAST ANSWERED {when} AGO",
+	"opds_last_answered_now": "LAST ANSWERED JUST NOW",
 	"opds_answered": "ANSWERED {when} AGO",
+	"opds_answered_now": "ANSWERED JUST NOW",
 	"opds_series_in_library": [
 		{
 			"declarations": ["input count", "input n", "local countPlural = count: plural"],

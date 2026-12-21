@@ -22,6 +22,11 @@
 	const base = $derived(resolve('/browse/server/[id]', { id: String(s.id) }));
 	const hue = (t: string) => [...t].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 0);
 	const pad = (n: number) => String(n).padStart(2, '0');
+	/** The away band's detail with when it last answered: `ago` is the amount alone. */
+	const lastAway = (host: string, at: number) => {
+		const a = ago(at, data.now);
+		return a ? m.opds_away_detail_last({ host, when: a }) : m.opds_away_detail_last_now({ host });
+	};
 	const seriesHref = (feed: string, book: string | null) =>
 		`${resolve('/browse/server/[id]/series', { id: String(s.id) })}?feed=${encodeURIComponent(feed)}${book ? `&book=${encodeURIComponent(book)}` : ''}`;
 	const feedHref = (href: string) => `${base}?feed=${encodeURIComponent(href)}&row=1`;
@@ -70,7 +75,7 @@
 					{data.trouble.kind === 'sign-in'
 						? m.opds_signin_refused_detail()
 						: s.answeredAt
-							? m.opds_away_detail_last({ host: s.where, when: ago(s.answeredAt, data.now) })
+							? lastAway(s.where, s.answeredAt)
 							: m.opds_away_detail({ host: s.where })}
 				</div>
 			</div>

@@ -2033,6 +2033,7 @@
 	"opds_away_band": "○ {name} NÃO ESTÁ RESPONDENDO",
 	"opds_away_detail": "DESLIGADO, OU VOCÊ ESTÁ LONGE DA REDE DE {host} · A BIBLIOTECA E OS LIVROS GUARDADOS AINDA ABREM",
 	"opds_away_detail_last": "DESLIGADO, OU VOCÊ ESTÁ LONGE DA REDE DE {host} · RESPONDEU PELA ÚLTIMA VEZ HÁ {when} · A BIBLIOTECA E OS LIVROS GUARDADOS AINDA ABREM",
+	"opds_away_detail_last_now": "DESLIGADO, OU VOCÊ ESTÁ LONGE DA REDE DE {host} · RESPONDEU PELA ÚLTIMA VEZ AGORA MESMO · A BIBLIOTECA E OS LIVROS GUARDADOS AINDA ABREM",
 	"opds_signin_refused_band": "○ {name} RECUSOU O LOGIN",
 	"opds_signin_refused_detail": "MUDOU NO SERVIDOR? MUDE AQUI TAMBÉM · NADA É MARCADO COMO FALTANDO",
 	"opds_change_signin": "MUDAR LOGIN",
@@ -2118,7 +2119,9 @@
 	"opds_kept_browser": "ENDEREÇOS E LOGINS GUARDADOS SÓ NESTE NAVEGADOR",
 	"opds_kept_library": "ENDEREÇOS E LOGINS GUARDADOS SÓ NESTA BIBLIOTECA",
 	"opds_last_answered": "RESPONDEU PELA ÚLTIMA VEZ HÁ {when}",
+	"opds_last_answered_now": "RESPONDEU PELA ÚLTIMA VEZ AGORA MESMO",
 	"opds_answered": "RESPONDEU HÁ {when}",
+	"opds_answered_now": "RESPONDEU AGORA MESMO",
 	"opds_series_in_library": [
 		{
 			"declarations": ["input count", "input n", "local countPlural = count: plural"],

@@ -4,7 +4,7 @@
 	import { takenOver } from '$lib/web/takeover';
 	import BackToTop from '$lib/components/chrome/BackToTop.svelte';
 	import SourceRow from '../browse/SourceRow.svelte';
-	import { ago } from '$lib/library/tracking';
+	import { agoLine } from '$lib/library/tracking';
 	import {
 		afterNavigate,
 		beforeNavigate,
@@ -891,7 +891,7 @@
 					meta={[
 						r.kind.toUpperCase(),
 						r.lang.toUpperCase(),
-						r.browsedAt && `BROWSED ${ago(r.browsedAt, data.now)}`
+						r.browsedAt && agoLine('BROWSED', r.browsedAt, data.now)
 					]
 						.filter(Boolean)
 						.join(' · ')}

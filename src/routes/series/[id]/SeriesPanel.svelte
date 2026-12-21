@@ -458,7 +458,10 @@
 					offline.online,
 					clock,
 					downloads?.kind === 'ok' ? downloads.follow : null,
-					(at) => ago(at, Date.now()),
+					(at) => {
+						const a = ago(at, Date.now());
+						return a ? `${a} AGO` : 'JUST NOW';
+					},
 					anime ? EPISODES : undefined,
 					downloads?.kind === 'ok' && downloads.refreshable,
 					__WEB_EDITION__

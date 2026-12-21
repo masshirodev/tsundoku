@@ -130,14 +130,27 @@ export function progressToSend(o: {
 	return { progress: o.reached, status };
 }
 
-/** "12 MIN AGO", "3 H AGO", "2 D AGO", or "JUST NOW". */
-export function ago(at: number, now: number): string {
+/**
+ * How long ago, the amount alone: "12 MIN", "3 H", "2 D". Each caller says
+ * AGO (or its language's HÁ) in its own sentence. Under a minute it is null,
+ * so every caller says its own JUST NOW, never "JUST NOW AGO".
+ */
+export function ago(at: number, now: number): string | null {
 	const m = Math.floor((now - at) / 60_000);
-	if (m < 1) return 'JUST NOW';
-	if (m < 60) return `${m} MIN AGO`;
+	if (m < 1) return null;
+	if (m < 60) return `${m} MIN`;
 	const h = Math.floor(m / 60);
-	if (h < 48) return `${h} H AGO`;
-	return `${Math.floor(h / 24)} D AGO`;
+	if (h < 48) return `${h} H`;
+	return `${Math.floor(h / 24)} D`;
+}
+
+/**
+ * A line still in English that leads with its own word: "BROWSED 3 H AGO",
+ * "CHECKED JUST NOW". A message says its AGO itself, with `ago`.
+ */
+export function agoLine(lead: string, at: number, now: number): string {
+	const a = ago(at, now);
+	return a ? `${lead} ${a} AGO` : `${lead} JUST NOW`;
 }
 
 /** "09:14", local to the user's device. */
