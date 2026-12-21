@@ -71,11 +71,13 @@ const REGIONS = {
  * The library header's search hint in a language: its drawn words, and the
  * name it is found by. The fragment check reads only the drawn span and skips
  * a word under four letters and every label, so both are asserted here. The
- * suite's viewport (1440 wide) shows the long form.
+ * suite's viewport (1440 wide) shows the long form; the short one (`/ search`,
+ * drawn under 1024) is read by its text, which a hidden span still has.
  */
 async function searchHintIn(page: Page, messages: Messages) {
 	const hint = page.locator('a.search-hint').first();
 	await expect(hint.locator('.long')).toHaveText(`/ ${messages.search_hint as string}`);
+	await expect(hint.locator('.short .word')).toHaveText(messages.search_word as string);
 	await expect(hint).toHaveAttribute('aria-label', messages.search_label as string);
 }
 
@@ -116,6 +118,14 @@ test.describe('a browser in Portuguese', () => {
 		await searchHintIn(page, pt);
 
 		expect(foundIn(await drawnText(page), ENGLISH_ONLY)).toEqual([]);
+
+		// /search's field, whose words are SearchField's own defaults.
+		await page.goto('/search');
+		await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+		await expect(page.getByRole('searchbox', { name: pt.search_label as string })).toHaveAttribute(
+			'placeholder',
+			pt.search_hint as string
+		);
 	});
 
 	test('the choice of English in SETTINGS wins over the browser, on both sides', async ({
