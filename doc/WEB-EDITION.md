@@ -2067,7 +2067,12 @@ step's rule carries `:not([data-failed])`. Why not on a later visit: it is
 over in a second or two, and a face seen for one second reads as a flicker,
 not a welcome. Why not under 520 px tall (a phone held sideways): her block
 would push the four steps below the fold. That rule is the last in the
-screen's CSS and `!important`, so nothing later can draw her back. She never
+screen's CSS and `!important`, so nothing later can draw her back. Without
+her the steps still did not fit at 844 × 390 (the last one ended at 495 px),
+so the same window draws the frame tighter, spacing only (`START_STYLE`'s
+`max-height:519px` block: the label's padding, the body's gap, the steps'
+height): the last step ends at 368 px, and the test asks it to be wholly in
+view, not only drawn. She never
 replaces an instruction: on a could-not-start screen she comes after its own
 words and buttons.
 
@@ -2272,7 +2277,7 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   or by the server worker's pool, a missing part found by the server worker,
   anything else), Tsumiko (one face and one line per step and per failure, her
   line on each real failure, not before the reveal nor on a later visit nor
-  under 520 px tall, both themes and the ribbon, and that she is in the served
+  under 520 px tall, where all four steps are in view, both themes and the ribbon, and that she is in the served
   `index.html` and not in `boot.js`), and a write lost in a takeover.
   `web/tests/start-locale.e2e.ts` opens it in a Portuguese browser:
   `<html lang>` and every word of GET STARTED's open step, its two ways and

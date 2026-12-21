@@ -447,6 +447,8 @@ test.describe('Tsumiko, under 520px tall', () => {
 		await expect(screen.locator('.ws-steps')).toBeVisible();
 		await expect(screen.locator('.ws-step')).toHaveCount(4);
 		for (const row of await screen.locator('.ws-step').all()) await expect(row).toBeVisible();
+		// The fold: all four rows on screen, not only drawn.
+		await expect(screen.locator('.ws-step').last()).toBeInViewport({ ratio: 1 });
 		await expect(screen.locator('.ws-she')).toBeHidden();
 	});
 

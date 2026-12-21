@@ -496,8 +496,10 @@ ${TSUMIKO_BLOCK}
  * bar's cells and height (`TopBar`), the wordmark (`Wordmark`, 17px in the
  * desktop's sidebar), the section label (`SectionLabel`), the header's rule
  * (`NavLine`). The interior is the handoff's, transcribed
- * (doc/WEB-EDITION.md, "Where it departs from the handoff"). Tsumiko's comes
- * last, so her short-window rule is the last word on her `display`.
+ * (doc/WEB-EDITION.md, "Where it departs from the handoff"). Under 520px
+ * tall (a phone on its side) the same frame is drawn tighter, so all four
+ * steps sit above the fold. Tsumiko's comes last, so her short-window rule is
+ * the last word on her `display`.
  */
 export const START_STYLE = /* @__PURE__ */ (() => `
 .ws{position:fixed;inset:0;z-index:100;display:flex;overflow-y:auto;background:var(--surface-page);color:var(--text-1);font-family:var(--font-sans)}
@@ -561,6 +563,13 @@ export const START_STYLE = /* @__PURE__ */ (() => `
 .ws-body{gap:56px}
 .ws-prose{flex:0 1 560px}
 .ws-steps-at{flex:0 0 440px}
+}
+@media (max-height:519px){
+.ws-label{padding:10px var(--pad) 6px}
+.ws-body{gap:12px;padding-top:4px}
+.ws-prose-in{gap:6px}
+.ws-step{min-height:40px}
+.ws-text{padding:2px 0}
 }
 ${TSUMIKO_STYLE}
 `)();
