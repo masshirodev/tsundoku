@@ -19,7 +19,7 @@ import {
 	localeFromLanguages,
 	tabLocale
 } from '$lib/i18n/locale';
-import { num, upper } from '$lib/i18n/format';
+import { dateWords, monthWord, num, upper } from '$lib/i18n/format';
 import { countLine, importDoneLine, startView, trailDone } from '../src/lib/library/start';
 
 /** The languages (doc/I18N.md): two files that agree, and who decides. */
@@ -122,6 +122,19 @@ describe('who decides the language', () => {
 		expect(languagesFromHeader('')).toBeUndefined();
 		expect(languagesFromHeader(null)).toBeUndefined();
 		expect(tabLocale(null, languagesFromHeader(['fr', 'pt-BR'].join(',')))).toBe('pt-BR');
+	});
+	it('a date is day first, its month short, with no dot and SEP for September', () => {
+		// Local times: the day is the device's, whatever zone the suite runs in.
+		const sep = new Date(2026, 8, 3, 20, 0);
+		expect(monthWord(sep)).toBe('SEP');
+		expect(dateWords(sep)).toBe('3 SEP');
+		expect(dateWords(sep, { year: true })).toBe('3 SEP 2026');
+		expect(dateWords(sep, { day: false, year: true })).toBe('SEP 2026');
+		expect(dateWords(new Date(2026, 11, 25))).toBe('25 DEC');
+		overwriteGetLocale(() => 'pt-BR');
+		expect(dateWords(sep)).toBe('3 SET');
+		expect(dateWords(sep, { year: true })).toBe('3 SET 2026');
+		expect(dateWords(new Date(2026, 1, 9))).toBe('9 FEV');
 	});
 	it('BROWSE’s first languages: the request’s Accept-Language, and in a tab the tab’s list', () => {
 		const asked = (headers: Record<string, string>) =>

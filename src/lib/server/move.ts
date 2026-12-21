@@ -21,6 +21,7 @@ import {
 	seasonOrigin,
 	seasonRowOf
 } from './season-facts.ts';
+import { dateWords } from '../i18n/format.ts';
 import { agoLine } from '../library/tracking.ts';
 import {
 	animeKeyOf,
@@ -158,8 +159,7 @@ export function sourceLabel(seriesId: number, key: string | null, fallback = '')
 	return `source ${id}`;
 }
 
-const dayOf = (at: number) =>
-	new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).toUpperCase();
+const dayOf = (at: number) => dateWords(at);
 
 /** "1, 2, 7 and 8" — the episodes a line names. */
 function listed(numbers: number[]): string {

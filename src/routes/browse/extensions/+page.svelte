@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { dateWords } from '$lib/i18n/format';
 	import { backLink } from '$lib/back';
 	import HelpMark from '$lib/components/help/HelpMark.svelte';
 	import HelpSheet from '$lib/components/help/HelpSheet.svelte';
@@ -1161,7 +1162,7 @@
 					rule={!!r.failedAt}
 					state={r.failedAt ? 'STOPPED ANSWERING' : ''}
 					sub={r.failedAt
-						? ` · SINCE ${new Date(r.failedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).toUpperCase()} · ${r.installed ? `${plural(r.installed, 'EXTENSION')} INSTALLED FROM IT KEEP RUNNING, WITHOUT UPDATES` : 'NOTHING INSTALLED FROM IT'}`
+						? ` · SINCE ${dateWords(r.failedAt)} · ${r.installed ? `${plural(r.installed, 'EXTENSION')} INSTALLED FROM IT KEEP RUNNING, WITHOUT UPDATES` : 'NOTHING INSTALLED FROM IT'}`
 						: r.base.replace(/^https?:\/\//, '')}
 					kind={kinds.join(', ') || '—'}
 					version={r.failedAt
@@ -1190,7 +1191,7 @@
 					rule={!!r.failedAt}
 					state={r.failedAt ? 'STOPPED ANSWERING' : ''}
 					sub={r.failedAt
-						? ` · SINCE ${new Date(r.failedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).toUpperCase()} · ${r.installed ? `${plural(r.installed, 'PLUGIN')} INSTALLED FROM IT KEEP RUNNING, WITHOUT UPDATES` : 'NOTHING INSTALLED FROM IT'}`
+						? ` · SINCE ${dateWords(r.failedAt)} · ${r.installed ? `${plural(r.installed, 'PLUGIN')} INSTALLED FROM IT KEEP RUNNING, WITHOUT UPDATES` : 'NOTHING INSTALLED FROM IT'}`
 						: r.url.replace(/^https?:\/\//, '')}
 					kind="NOVELS"
 					version={r.failedAt ? 'NOT REACHED' : plural(r.plugins, 'PLUGIN')}

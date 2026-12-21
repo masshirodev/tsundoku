@@ -43,7 +43,7 @@
 	import type { Shelf } from '$lib/library/types';
 	import { booksOf, isBookSeries, isVolumeSeries } from '$lib/library/series';
 	import { m } from '$lib/paraglide/messages';
-	import { num } from '$lib/i18n/format';
+	import { dateWords, num } from '$lib/i18n/format';
 	import { suggestionLabel, type Suggestion } from '$lib/library/books';
 	import { readTime } from '$lib/library/history';
 	import { kindFacts, kindUnit } from '$lib/library/kinds';
@@ -739,13 +739,7 @@
 	const actionBase = $derived(resolve('/series/[id]', { id: String(series.id) }));
 	const moveHref = $derived(resolve('/series/[id]/move', { id: String(series.id) }));
 	/** "1 DEC": the last day MOVE BACK is offered. */
-	const formerUntil = $derived(
-		move?.former
-			? new Date(move.former.until)
-					.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
-					.toUpperCase()
-			: ''
-	);
+	const formerUntil = $derived(move?.former ? dateWords(move.former.until) : '');
 	let ratingNow = $state<Rating | null>(null);
 	let favNow = $state<boolean | null>(null);
 	const rating = $derived(ratingNow ?? series.rating);

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { dateWords } from '$lib/i18n/format';
 	import Cover from '$lib/components/content/Cover.svelte';
 	import { coverSrc, readHref, seriesHref } from '$lib/library/links';
 	import { kindLabel, unitLabel } from '$lib/library/labels';
@@ -51,8 +52,7 @@
 	const isCurrent = (p: WorkPart) => p.seriesId === currentId;
 	const currentIndex = $derived(parts.findIndex(isCurrent));
 
-	const month = (ms: number) =>
-		new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).toUpperCase();
+	const month = (ms: number) => dateWords(ms);
 
 	/** What the row says on its right (the design's status column), and on the phone in its meta line. */
 	function stateOf(p: WorkPartRow): { ink: string; sub: string } {

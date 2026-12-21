@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { dateWords } from '$lib/i18n/format';
 	import { filesOf, notDone, notHere, opensOnce } from '$lib/web/words';
 	import { takenOver } from '$lib/web/takeover';
 	import RatingSlider from '$lib/components/controls/RatingSlider.svelte';
@@ -147,13 +148,7 @@
 
 	const back = $derived(mode === 'rtl' ? '→' : '←');
 	const nextTitle = $derived(next?.title ?? '');
-	const staleDay = $derived(
-		stale
-			? new Date(stale.since)
-					.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
-					.toUpperCase()
-			: ''
-	);
+	const staleDay = $derived(stale ? dateWords(stale.since) : '');
 	/**
 	 * The run is read at its last part (Work-EndStates 4): the page speaks for
 	 * the Work, not the series. An earlier part of a read run falls through to
@@ -161,13 +156,7 @@
 	 * own contradiction; the foot still offers the Work.
 	 */
 	const runRead = $derived(variant === 'series' && work?.mode === 'read' && work.part === work.of);
-	const started = $derived(
-		work
-			? new Date(work.createdAt)
-					.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })
-					.toUpperCase()
-			: ''
-	);
+	const started = $derived(work ? dateWords(work.createdAt, { day: false, year: true }) : '');
 	/** The part's own chapter word: CH. for pages, VOL. for a novel's volumes. */
 	const partUnit = (k: Kind) => unitLabel(k);
 	/** The next part's first chapter, if it can open at all. */

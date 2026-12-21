@@ -5,7 +5,7 @@
 
 import { langName as trackLangName } from '$lib/library/streams';
 import { m } from '../paraglide/messages.js';
-import { getLocale } from '../paraglide/runtime.js';
+import { dateWords } from '../i18n/format.ts';
 
 /**
  * A language as the page says it: "JAPANESE", "PORTUGUESE (BRAZIL)". The
@@ -25,12 +25,7 @@ export function when(at: number, now = Date.now()): string {
 	today.setHours(0, 0, 0, 0);
 	if (at >= today.getTime()) return m.when_h_ago({ n: Math.floor(ms / 3600_000) });
 	if (at >= today.getTime() - DAY) return m.when_yesterday();
-	// English is said the British way, day first ("12 OCT"), as the design has it.
-	const locale = getLocale() === 'en' ? 'en-GB' : getLocale();
-	return new Date(at)
-		.toLocaleDateString(locale, { day: 'numeric', month: 'short' })
-		.toLocaleUpperCase(locale)
-		.replace('SEPT', 'SEP');
+	return dateWords(at);
 }
 
 export type Stand = { v: string | null; title: string | null; at: number } | null;

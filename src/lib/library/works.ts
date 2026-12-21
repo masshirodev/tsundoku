@@ -9,7 +9,7 @@
 
 import { m } from '../paraglide/messages.js';
 import { sharedStart, titleWords } from './books.ts';
-import { num } from '../i18n/format.ts';
+import { dateWords, num } from '../i18n/format.ts';
 import { kindFacts } from './kinds.ts';
 import { count, kindLabel, unitLabel } from './labels.ts';
 import type { Direction } from './series.ts';
@@ -479,9 +479,7 @@ export function runStatus(
 }
 
 const monthOf = (opts: { month?: (ms: number) => string }) =>
-	opts.month ??
-	((ms: number) =>
-		new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).toUpperCase());
+	opts.month ?? ((ms: number) => dateWords(ms));
 
 /**
  * The Work screen's count line: "3 SERIES · 375 CHAPTERS · 86

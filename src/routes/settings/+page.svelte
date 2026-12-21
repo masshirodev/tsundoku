@@ -13,7 +13,7 @@
 	import { appUpdater } from '$lib/app/update.svelte';
 	import { appLine, type AppUpdate } from '$lib/app/update';
 	import { m } from '$lib/paraglide/messages';
-	import { num } from '$lib/i18n/format';
+	import { dateWords, num } from '$lib/i18n/format';
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
 	import HelpMark from '$lib/components/help/HelpMark.svelte';
 	import HelpSheet from '$lib/components/help/HelpSheet.svelte';
@@ -980,7 +980,7 @@
 		// AniList's token lasts a year, with no refresh: say so a month ahead.
 		if (a.service === 'anilist' && a.expiresAt && a.expiresAt - Date.now() < 30 * DAY)
 			return {
-				text: `${head} · SIGN-IN RUNS OUT ${new Date(a.expiresAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).toUpperCase()}`,
+				text: `${head} · SIGN-IN RUNS OUT ${dateWords(a.expiresAt)}`,
 				alert: true
 			};
 		if (a.waiting) return { text: `${head} · ${a.waiting} WAITING`, alert: false };
@@ -1527,11 +1527,7 @@
 	{#if row.id === 'import'}
 		{@const last = data.lastImport}
 		{@const lastLine = last
-			? `LAST: ${last.app === 'tsundoku' ? FILE_LABEL : `${last.app.toUpperCase()} BACKUP`} · ${new Date(
-					last.at
-				)
-					.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
-					.toUpperCase()} · ${count(last.series)} SERIES`
+			? `LAST: ${last.app === 'tsundoku' ? FILE_LABEL : `${last.app.toUpperCase()} BACKUP`} · ${dateWords(last.at)} · ${count(last.series)} SERIES`
 			: 'NO IMPORT YET'}
 		<!-- On a TV: no button, and nothing to focus. -->
 		<div class="row acct import" class:dim={off}>
