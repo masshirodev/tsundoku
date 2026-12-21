@@ -120,7 +120,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 			entry: null,
 			takenOut: out.length
 		});
-	} else if (body?.op === 'gone-out') takeOutGone(db, service);
+	} else if (body?.op === 'gone-out') takeOutGone(db, service, isRevealed(cookies), now);
 	else error(400, 'choose, way, remove or gone-out');
 	return json({ services: await answer(bridge, isRevealed(cookies)), entry: null });
 };

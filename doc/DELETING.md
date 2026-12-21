@@ -44,7 +44,13 @@ key and the wheel: a wheel moves the sheet when the sheet has room to scroll
 and otherwise nothing, because a sheet with nothing to scroll would chain it to
 the strip below (`holdWheelForEndSheet`, `src/lib/reader/library-row.ts`).
 
-A hidden series is only deleted with reveal on, as it's only seen then.
+A hidden series is only deleted with reveal on, as it's only seen then. A
+cloud service's TAKE THE N OUT keeps to that too (`takeOutGone`,
+`src/lib/server/import/cloud.ts`): with reveal off it takes out only the gone
+files it showed, and a hidden series' stay, still listed for reveal on. The one
+exception is REMOVE on a picked folder or a cloud service with its series taken
+out (`takeOutUnder`), which takes every series under it, hidden ones included,
+since the source itself is going; each is remembered by its key.
 
 ## What a delete does
 

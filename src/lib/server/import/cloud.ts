@@ -1,11 +1,11 @@
 import type Database from 'better-sqlite3';
 import { getDb } from '../db.ts';
 import { isUnder } from '../paths.ts';
-import { VISIBLE_SQL } from '../visibility.ts';
+import { VISIBLE_SQL, visibleWhere } from '../visibility.ts';
 import type { NotRead } from '../../import/folder-plan.ts';
 import { pickedSources, type PickedReport } from './folder.ts';
 import { runImport, scanWaits } from './index.ts';
-import { takeOutUnder } from './picked.ts';
+import { remember, takeOutUnder } from './picked.ts';
 import { SERVICE_NAME, SERVICES, rootOf, type CloudService } from '../../web/cloud/services.ts';
 
 /**
@@ -191,34 +191,73 @@ export function clearGone(db: Database.Database, service: CloudService): void {
  * leave the library. A series left with none goes too; what the reader made
  * of a chapter goes with it, as a chapter deleted from a library folder
  * does.
+ *
+ * Only what the viewer was shown: with reveal off, a hidden series' gone
+ * files are neither taken out nor cleared from the list (hidden means
+ * hidden; doc/DELETING.md), and stay listed for reveal on. A path that names
+ * no hidden series can still be a hidden series' file, so the entries are
+ * read through the hidden rule too, not only the list. A series emptied
+ * here is remembered by its key first, as REMOVE's take-out does
+ * (`takeOutUnder`), so picking the same files again brings back its rating,
+ * favourite, shelves and reading. Answers how many chapters went.
  */
-export function takeOutGone(db: Database.Database, service: CloudService): number {
-	const r = cloudRecord(db, service, true);
-	if (!r || r.gone.length === 0) return 0;
-	const root = r.root;
+export function takeOutGone(
+	db: Database.Database,
+	service: CloudService,
+	reveal: boolean,
+	now: number
+): number {
+	const all = cloudRecord(db, service, true);
+	if (!all || all.gone.length === 0) return 0;
+	const shown = new Set(cloudRecord(db, service, reveal)!.gone.map((g) => g.path));
+	const root = all.root;
+	const entriesOf = (path: string, where: string) => {
+		const full = `${root}/${path}`;
+		const slash = full.lastIndexOf('/');
+		return db
+			.prepare(
+				`SELECT e.id, e.series_id FROM entries e JOIN series s ON s.id = e.series_id
+				JOIN roots r ON r.id = s.root_id
+				WHERE s.path = ? AND e.file = ? AND ${where}`
+			)
+			.all(full.slice(0, slash), full.slice(slash + 1)) as { id: number; series_id: number }[];
+	};
 	let out = 0;
 	db.transaction(() => {
-		for (const g of r.gone) {
-			const full = `${root}/${g.path}`;
-			const slash = full.lastIndexOf('/');
-			const dir = full.slice(0, slash);
-			const file = full.slice(slash + 1);
-			const rows = db
-				.prepare(
-					`SELECT e.id, e.series_id FROM entries e JOIN series s ON s.id = e.series_id
-					WHERE s.path = ? AND e.file = ?`
-				)
-				.all(dir, file) as { id: number; series_id: number }[];
-			for (const e of rows) {
-				db.prepare(`DELETE FROM entries WHERE id = ?`).run(e.id);
-				out += 1;
-				const left = db
-					.prepare(`SELECT COUNT(*) AS n FROM entries WHERE series_id = ?`)
-					.get(e.series_id) as { n: number };
-				if (left.n === 0) db.prepare(`DELETE FROM series WHERE id = ?`).run(e.series_id);
+		const taken = new Map<number, Set<number>>();
+		const kept: GoneFile[] = [];
+		for (const g of all.gone) {
+			// Hidden by its path: not the viewer's to take out, and still listed.
+			if (!shown.has(g.path)) {
+				kept.push(g);
+				continue;
 			}
+			for (const e of entriesOf(g.path, visibleWhere(reveal)))
+				taken.set(e.series_id, (taken.get(e.series_id) ?? new Set()).add(e.id));
+			// A file of a hidden series under a path that names none stays listed too.
+			if (!reveal && entriesOf(g.path, `NOT ${VISIBLE_SQL}`).length > 0) kept.push(g);
 		}
-		clearGone(db, service);
+		const count = db.prepare(`SELECT COUNT(*) FROM entries WHERE series_id = ?`).pluck();
+		const keyOf = db.prepare(`SELECT origin_key FROM series WHERE id = ?`).pluck();
+		const keep = db.prepare(
+			`INSERT OR REPLACE INTO remembered_series (origin_key, remembered_at, state) VALUES (?, ?, ?)`
+		);
+		for (const [seriesId, ids] of taken) {
+			const emptied = (count.get(seriesId) as number) === ids.size;
+			const key = emptied ? (keyOf.get(seriesId) as string | null) : null;
+			// Remembered before its chapters go, so their reading comes back with
+			// the files; a restore only writes onto chapters the scan made again.
+			if (key) keep.run(key, now, JSON.stringify(remember(db, seriesId)));
+			for (const id of ids) db.prepare(`DELETE FROM entries WHERE id = ?`).run(id);
+			out += ids.size;
+			if (emptied) db.prepare(`DELETE FROM series WHERE id = ?`).run(seriesId);
+		}
+		if (reveal) clearGone(db, service);
+		else
+			db.prepare(`UPDATE cloud_source SET gone = ? WHERE service = ?`).run(
+				JSON.stringify(kept),
+				service
+			);
 	})();
 	return out;
 }
