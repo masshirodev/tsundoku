@@ -215,6 +215,11 @@ result, marked **EXACT TITLE**, and waits for LINK. An equal title can still
 be the other work (a remake's manga, say), and the person searching is there
 to tell.
 
+A series whose video kind was changed here (`series.link_asks`) is never
+linked without the reader: the pass only offers what it finds for it, and a
+list read from AniList does not link it by its title
+([`FILMS-SHOWS.md`](FILMS-SHOWS.md), "Changing a video's kind").
+
 A link from Mihon comes from a backup placed in the library's
 `Mihon/autobackup` ([`IMPORT-MIHON.md`](IMPORT-MIHON.md)); only its MAL
 trackers are read.

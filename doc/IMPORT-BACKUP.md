@@ -299,10 +299,12 @@ LIBRARY’S OWN RECORDS COULD NOT BE READ · SEE THE SERVER’S LOG`), drawn as
   hand is left alone. `tests/import-upload-db.spec.ts` checks it from a
   library that came in from a first backup: rating, FAV, a shelf, hidden and
   direction set through the app's own functions, and title and kind set by
-  hand, all survive a second import; a series gone from the app stays. The
-  writer never touches the title or kind of a series it finds again; a title
-  is changed only by renaming the series (`renameSeries`,
-  `src/lib/server/series.ts`) and a kind only by switching it
+  hand, all survive a second import; a series gone from the app stays. A
+  title, a synopsis or a status set here is never written over; one that
+  isn't follows the backup's when it says other words
+  ([`SERIES.md`](SERIES.md), "Who speaks for the source"). The writer never
+  touches a kind: it changes only by SAVE on its edit page
+  (`src/lib/server/series-edit.ts`) or by the plan that moves a video's files
   (`src/lib/server/kind-switch.ts`).
 - **A source's ADDED HIDDEN applies** to the series it creates, as at a
   scan: a new series from a source with the switch on arrives hidden, and one

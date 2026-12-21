@@ -76,8 +76,8 @@ IN … · OTHERS IN …`, with RESET;
     alone: calling it a translator's note or credits would need knowing what
     the page is;
   - FOLDED: FROM THE DUPLICATES REVIEW, after the fold's date when the fold
-    went through the review, with RENAME, UNFOLD and HIDE. It stands in place
-    of the FILE row and names no other source.
+    went through the review, with UNFOLD and HIDE. It stands in place of the
+    FILE row and names no other source.
   - **No DELETE on a folded book**: unfold first. Deleting would take every
     language's files at once.
   - The PAGES grid shows the opening edition's pages, at the book's place,
