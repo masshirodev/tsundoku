@@ -39,7 +39,6 @@
 	import type { AccountView } from '$lib/server/tracking';
 	import {
 		DEVICE_KEYS,
-		SECTIONS,
 		VALUES,
 		deviceChanged,
 		deviceName,
@@ -54,6 +53,7 @@
 		scopeLabel,
 		sectionChanged,
 		sectionFor,
+		sections as catalogSections,
 		valueDef,
 		valueLabel,
 		type DeviceKind,
@@ -869,7 +869,7 @@
 			},
 			{ rootMargin: '-20% 0px -70% 0px' }
 		);
-		for (const s of SECTIONS) {
+		for (const s of catalogSections()) {
 			const el = document.getElementById(`s-${s.id}`);
 			if (el) io!.observe(el);
 		}
@@ -907,7 +907,7 @@
 	});
 
 	const sections = $derived(
-		SECTIONS.filter(
+		catalogSections().filter(
 			(s) => (s.id !== 'browse' || data.browse) && (s.id !== 'phone' || keeping.state !== null)
 		)
 	);

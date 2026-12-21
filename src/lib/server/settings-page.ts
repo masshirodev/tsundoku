@@ -4,7 +4,7 @@ import { libraryWhere } from './visibility.ts';
 import { kindDirection } from './series.ts';
 import { overrides } from './anime/choices.ts';
 import {
-	SECTIONS,
+	sections,
 	VALUES,
 	equal,
 	parseKept,
@@ -45,7 +45,7 @@ export function libraryValues(): Values {
 
 /** Every option a segmented row offers for [id]. */
 function optionsOf(id: ValueId): Json[] | null {
-	for (const s of SECTIONS)
+	for (const s of sections())
 		for (const r of s.rows)
 			if (r.control.type === 'seg')
 				for (const g of r.control.groups) if (g.value === id) return g.opts.map((o) => o.value);

@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	DEVICE_KEYS,
 	LIBRARY_KEYS,
-	SECTIONS,
 	VALUES,
+	sections,
 	deviceKind,
 	deviceLabel,
 	deviceName,
@@ -29,6 +29,7 @@ import { audioLine, differ, inUse, overrideLine, subsLine, when } from '$lib/set
 import { DEFAULT_SETTINGS, TEXT_FONTS } from '$lib/reader/text';
 import { modeLine } from '../src/routes/settings/mode-line';
 
+const SECTIONS = sections();
 const section = (id: string) => SECTIONS.find((s) => s.id === id)!;
 
 describe('TYPEFACE', () => {
