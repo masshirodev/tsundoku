@@ -233,6 +233,7 @@
 		const u = undo;
 		if (!u?.pair || !u.before || busy) return;
 		busy = true;
+		failed = null;
 		const answer = await post({ undo: u.pair });
 		busy = false;
 		if (!answer) {
@@ -413,7 +414,10 @@
 
 	{#if failed}
 		<div class="band" role="alert"><div class="bt"><div>{failed}</div></div></div>
-	{:else if undo}
+	{/if}
+	<!-- A failure takes the place of a band with nothing to take back (OPEN → alone),
+	     never of an UNDO: an UNDO that got no answer can be pressed again. -->
+	{#if undo && (undo.pair || !failed)}
 		<div class="band" role="status">
 			<div class="bt">
 				<div class="line">{undo.title}</div>

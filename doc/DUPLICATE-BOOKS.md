@@ -205,7 +205,11 @@ the grouping or the delete actually raises is treated as one.
 
 UNDO after the decision was carried out says so (`THE DECISION WAS ALREADY
 CARRIED OUT · NOTHING CHANGED`) and takes nothing back; OPEN → after a fold
-opens the book unless the refusal or failure names that fold's own pair.
+opens the book unless the refusal or failure names that fold's own pair. An
+UNDO that gets no answer says so in a band of its own and keeps its own band
+and UNDO, so it can be pressed again before the review is left, which would
+carry the decision out (as the links page does); a band with nothing to take
+back, OPEN → alone, gives way to the failure.
 
 **A decision that fails for any other reason stays waiting.** A bug, or the
 disk refusing a file move, is not the library's state and nothing is gained by

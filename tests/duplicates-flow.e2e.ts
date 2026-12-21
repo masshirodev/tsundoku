@@ -70,6 +70,35 @@ test('KEEP waits: UNDO brings the pair back, nothing deleted', async ({ page }) 
 	await expect(page.locator('.counter')).toHaveText('01 OF 01');
 });
 
+test('an UNDO that gets no answer says so and stays; pressed again it takes the KEEP back', async ({
+	page
+}) => {
+	await command(page, '/reveal');
+	await page.goto('/duplicates');
+	await page.getByRole('button', { name: 'KEEP B', exact: true }).click();
+	await expect(page.locator('.review .band[role="status"]')).toContainText(
+		'KEPT B · A TO THE TRASH'
+	);
+	// The UNDO's post, and only it, gets no answer.
+	await page.route('**/api/dupes', (route) =>
+		route.request().method() === 'POST' && 'undo' in (route.request().postDataJSON() ?? {})
+			? route.abort()
+			: route.fallback()
+	);
+	await page.getByRole('button', { name: 'UNDO' }).click();
+	await expect(page.locator('.review .band[role="alert"]')).toHaveText(
+		'THE WORKSTATION DID NOT ANSWER · NOTHING CHANGED'
+	);
+	await expect(page.locator('.review .band[role="status"]')).toContainText(
+		'KEPT B · A TO THE TRASH'
+	);
+	await expect(page.getByRole('button', { name: 'UNDO' })).toBeVisible();
+	await page.unroute('**/api/dupes');
+	await page.getByRole('button', { name: 'UNDO' }).click();
+	await expect(page.locator('.counter')).toHaveText('01 OF 01');
+	await expect(page.locator('.review .band[role="alert"]')).toHaveCount(0);
+});
+
 test('the series screen offers the pair too, and REVIEW opens on it', async ({ page }) => {
 	await command(page, '/reveal');
 	await page.goto('/?sort=title');
