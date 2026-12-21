@@ -550,9 +550,8 @@ function groupVolumes(
 			.prepare(`SELECT direction, description FROM series WHERE id = ?`)
 			.get(books[0].id) as { direction: string | null; description: string };
 		// The page direction (series.text_direction, migration 69) rides with the
-		// layout: the first volume's own, else the first that has one. NULL is the
-		// default L→R, and 'rtl' its only stored value, so a novel any volume of
-		// which was set to R→L stays R→L once its volumes are one series.
+		// layout: the first volume's own, else the first that has one. NULL is
+		// 'never chosen', and a chosen 'ltr' counts as a choice.
 		const text = textDirectionAmong(
 			db,
 			books.map((b) => b.id)

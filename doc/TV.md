@@ -125,8 +125,9 @@ pressed ([`ANDROID.md`](ANDROID.md), "Handing the app an address").
   draws the 64 px bar under the pinned KIND band (name, kind and counts,
   rating bars, `OK OPEN`, `HOLD OK OPTIONS`). It exists only on a TV.
 - **The library.** Top bar under the safe top, no sidebar, no SELECT. CONTINUE
-  is three 288×120 cards, each one button (the ▶ cell becomes the overlay, the
-  mark is drawn inside the card). A card is a grid: the cover is one column
+  is three 288×120 cards, each two stops: the band opens the entry and ▶ is a
+  48 px ruled cell at the card's end, the mark drawn inside each. A card is a
+  grid: the cover is one column
   and the progress bar spans under the title (72 px cover, 8/14 padding). The
   KIND band pins in the tabs' place; a focus line under it pins with it. The
   grid is six 144 px cells inside the safe margin; a tile is its cover, its

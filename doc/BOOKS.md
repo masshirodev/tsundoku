@@ -294,9 +294,9 @@ What grouping does (`groupVolumes` in `src/lib/server/books.ts`):
   their tags and shelves, and the first volume's cover (made off the request);
 - the series takes the first volume's layout (`direction`) and page direction
   (`text_direction`, the text reader's R→L): the first volume's own,
-  else the first later volume that has one. NULL is the default L→R and
-  `'rtl'` the only stored value, so a novel any volume of which was set to
-  R→L stays R→L. Volumes joining an existing series (ADD TO EXISTING) take
+  else the first later volume that has one. NULL is 'never chosen'; a chosen
+  L→R (`'ltr'`) counts as a choice, so a first volume set back to L→R
+  stays L→R. Volumes joining an existing series (ADD TO EXISTING) take
   that series' direction, as they take its layout;
 - the emptied series are deleted.
 

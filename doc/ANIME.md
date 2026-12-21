@@ -660,9 +660,10 @@ screen but the video, and the subtitles, until a tap.
   reads as a patch coming and going. Its ground is translucent, 70% of the
   page's, so the frame shows through while the controls are up, and its
   glyphs keep AA over a white frame and a black one.
-- **The cursor goes with the controls.** The readers' CURSOR row
-  (`tsundoku.reader.cursor`) is on for the player by default, and the player
-  has no timer of its own: the cursor disappears exactly when the controls go
+- **The cursor goes with the controls.** The player's own CURSOR
+  (`tsundoku:anime:cursor`, SETTINGS 03) is on by default (a device that
+  never set it reads the readers' `tsundoku.reader.cursor`, which stood for
+  it in older builds), and the player has no timer of its own: the cursor disappears exactly when the controls go
   during playback (`HIDE_MOUSE_MS` after the last move) and comes back with
   them — a move, a key, a pause. A sheet keeps both up, and so does an open
   KEYS dialog (`?`), so the cursor never hides over it or its ✕.
