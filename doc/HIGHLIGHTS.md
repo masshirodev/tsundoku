@@ -622,7 +622,8 @@ same switch.
 ## Getting them out
 
 - **EXPORT** on a series' list, and the page's **EXPORT →**: a sheet with the
-  Markdown that leaves, COLOURS (LEAVE OUT, AS A TAG), **COPY ALL**
+  Markdown that leaves (a panel at the side, keeping a sheet's keys: Escape or
+  BACK closes it, and focus stays in it while it is open), COLOURS (LEAVE OUT, AS A TAG), **COPY ALL**
   (`COPIED · 14` in the band, over a plain-http address too: every COPY is
   `copyText`, `src/lib/clipboard.ts`) and the file (`/api/highlights/export`,
   `hoshizora-no-shisho.md`).

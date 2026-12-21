@@ -308,6 +308,22 @@ test('search finds a quote by its words and a page by its note, the match in ful
 	await expect(page.locator('.lbl.found')).toHaveText('1 HIGHLIGHT · 1 SERIES');
 });
 
+test('EXPORT keeps the keys while it is open, and Escape closes it', async ({ page }) => {
+	await page.goto('/highlights');
+	const exp = page.getByRole('button', { name: 'EXPORT →' });
+	await exp.click();
+	const panel = page.getByRole('dialog', { name: 'Export' });
+	await expect(panel).toBeVisible();
+	// Tab past every control it has, and round again: focus never leaves it.
+	for (let i = 0; i < 6; i++) {
+		await page.keyboard.press('Tab');
+		await expect(panel.locator(':focus')).toHaveCount(1);
+	}
+	await page.keyboard.press('Escape');
+	await expect(panel).toHaveCount(0);
+	await expect(exp).toBeFocused();
+});
+
 test('/highlights in the search bar is a page result, and carries its words', async ({ page }) => {
 	await page.goto('/search');
 	await page.getByRole('searchbox').fill('/highlights lamps');
