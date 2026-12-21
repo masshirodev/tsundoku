@@ -546,18 +546,28 @@ const entryIds = (form: FormData) =>
 
 export const actions: Actions = {
 	/** KEEP OFFLINE: every book of a server's series kept here, one at a time. */
-	opdsKeep: ({ params }) => {
-		keepSeries(Number(params.id));
+	opdsKeep: ({ params, cookies }) => {
+		keepSeries(target(params, cookies).id);
 		return { opdsKeeping: true };
 	},
-	opdsKeepCancel: ({ params }) => {
-		cancelSeriesKeep(Number(params.id));
+	opdsKeepCancel: ({ params, cookies }) => {
+		cancelSeriesKeep(target(params, cookies).id);
 		return { opdsCancelled: true };
 	},
-	/** A row of a book sent whole: its download starts, and its page follows it. */
-	opdsKeepOne: async ({ request }) => {
+	/**
+	 * A row of a book sent whole: its download starts, and its page follows it.
+	 * Only a book of the series on screen: an entry of another series is the
+	 * same 404 as a hidden one, so the form cannot reach past this page.
+	 */
+	opdsKeepOne: async ({ request, params, cookies }) => {
+		const s = target(params, cookies);
 		const id = Number((await request.formData()).get('entry'));
-		if (Number.isInteger(id)) keepBook(id);
+		const of = Number.isInteger(id)
+			? (getDb().prepare(`SELECT series_id FROM entries WHERE id = ?`).get(id) as
+					{ series_id: number } | undefined)
+			: undefined;
+		if (of?.series_id !== s.id) error(404, 'not found');
+		keepBook(id);
 		return { opdsKeepingOne: id };
 	},
 	/**
