@@ -4,6 +4,7 @@ import { forgetSourceUse } from './library-sources.ts';
 import { hideIfAddedHidden } from './engine/source-flags.ts';
 import { KEEP_DAYS } from '../library/keep.ts';
 import { liftSeries } from './tombstones.ts';
+import { forgetTitle } from './engine/kept-answers.ts';
 
 /**
  * Browsing records, past their first open (doc/READING-ONLINE.md):
@@ -17,7 +18,8 @@ export const KEEP_MS = KEEP_DAYS * 24 * 60 * 60 * 1000;
 
 /**
  * FORGET: the record's place and marks go, and so does the record as the
- * preview shows it. The row stays, `pruned_at` set, because HISTORY keeps the
+ * preview shows it, its title kept for the engine's start included
+ * (`forgetTitle`). The row stays, `pruned_at` set, because HISTORY keeps the
  * reading that happened (dimmed, NOT KEPT). Never a library series.
  */
 export function forgetRecord(seriesId: number, now = Date.now(), db = getDb()): boolean {
@@ -29,6 +31,10 @@ export function forgetRecord(seriesId: number, now = Date.now(), db = getDb()): 
 		db.prepare(
 			`UPDATE entries SET read_at = NULL, last_position = NULL, last_opened_at = NULL WHERE series_id = ?`
 		).run(seriesId);
+		const { origin_key: key } = db
+			.prepare(`SELECT origin_key FROM series WHERE id = ?`)
+			.get(seriesId) as { origin_key: string | null };
+		if (key) forgetTitle(key, db);
 		return true;
 	})();
 }

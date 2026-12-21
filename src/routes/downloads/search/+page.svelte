@@ -342,7 +342,12 @@
 				<div>02 — THE OTHER {a.rest} · {restCounts.answered} ANSWERED</div>
 				<div>{count(restCounts.found)} FOUND</div>
 			</div>
-			{@render results(arrangedRest, foldOpen.rest)}
+			<!-- Its waiting sources go on numbering from the first section's. -->
+			{@render results(
+				arrangedRest,
+				foldOpen.rest,
+				arranged.asking.filter((s) => waitsOnEngine(s.id)).length
+			)}
 		{:else}
 			<!-- ALL SOURCES in the band and this row do the same thing (c1142). -->
 			<div class="ask-rest">
@@ -376,7 +381,11 @@
 	</div>
 {/snippet}
 
-{#snippet results(ar: typeof arranged, fold: { nothing: boolean; failed: boolean })}
+{#snippet results(
+	ar: typeof arranged,
+	fold: { nothing: boolean; failed: boolean },
+	from: number = 0
+)}
 	<!-- The order MOVE's candidates share (doc/READING-ONLINE.md, the search
 	     page): the sources with results first, in the order they answered;
 	     the ones still asking as one line; then, folded at the end, the ones
@@ -422,7 +431,7 @@
 	{@const asking = ar.asking.filter((s) => !waitsOnEngine(s.id))}
 	{#each held as s, i (s.id)}
 		<div class="label held" data-waiting-source={s.id}>
-			<span>{String(i + 1).padStart(2, '0')} — {sourceTitle(s)}</span>
+			<span>{String(from + i + 1).padStart(2, '0')} — {sourceTitle(s)}</span>
 			<span>WAITING FOR THE ENGINE</span>
 		</div>
 		<div class="one-row" aria-hidden="true">

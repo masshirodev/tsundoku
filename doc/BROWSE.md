@@ -663,7 +663,17 @@ failure does too.
 - **Incognito** may draw what another visit kept, and keeps nothing.
 - **Gone** when the source's settings change (a hash of them is part of the
   row), and with the extension: an install, an update and a removal take its
-  sources' rows, and these go with them.
+  sources' rows, and these go with them. A preview's title goes when its
+  record is forgotten, by FORGET or the prune (`forgetTitle`, called from
+  `forgetRecord`): it is kept under the result's id, whose URL carries the
+  source's memo, so it is matched by the series' key, made without it.
+- **An empty list is kept too**, so it replaces an older one the source no
+  longer gives; it is drawn as the outline under `WAITING FOR THE ENGINE`,
+  never as `FROM YOUR LAST VISIT`, and so is a kept list whose every row is
+  hidden now.
+- **SEARCH THE SOURCES** draws each source still waiting for the engine as its
+  own numbered row; with ASK THEM pressed, the second section's go on from
+  the first's numbers.
 
 Only the web edition in a tab keeps any: the routes decide (`edition()`), and
 the table stays empty everywhere else.

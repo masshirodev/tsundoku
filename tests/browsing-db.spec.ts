@@ -22,6 +22,7 @@ const { historyDays } = await import('$lib/server/history');
 const { recordReading, seriesPage } = await import('$lib/server/series');
 const { historyMeta } = await import('$lib/library/history');
 const { sourceMangaId } = await import('$lib/server/engine/backend');
+const { keepTitle, keptTitle } = await import('$lib/server/engine/kept-answers');
 
 // The browsing record (doc/READING-ONLINE.md): an episode played from a
 // source's preview without ADD. A series all the same, so the player works on
@@ -173,10 +174,18 @@ describe('a record forgotten or pruned', () => {
 			await import('$lib/server/browsing');
 		const key = `aniyomi:${ANIME}:/anime/kept`;
 		const sid = recordView(key)!.seriesId;
+		// The title its preview kept for the engine's start, under the result's id.
+		const id = sourceMangaId(ANIME, '/anime/kept');
+		const other = sourceMangaId(ANIME, '/anime/other');
+		keepTitle(ANIME, id, 's', 'Kept Show');
+		keepTitle(ANIME, other, 's', 'Other Show');
+		expect(keptTitle(ANIME, id, 's')).toBe('Kept Show');
 		// Never a library series.
 		expect(forgetRecord(seriesId)).toBe(false);
 		expect(forgetRecord(sid, 5_000)).toBe(true);
 		expect(recordView(key)).toBeNull();
+		expect(keptTitle(ANIME, id, 's')).toBeNull();
+		expect(keptTitle(ANIME, other, 's')).toBe('Other Show');
 		expect(
 			db
 				.prepare(
@@ -196,8 +205,11 @@ describe('a record forgotten or pruned', () => {
 				browsed_at: number;
 			}
 		).browsed_at;
+		keepTitle(ANIME, id, 's', 'Kept Show');
 		expect(pruneRecords(opened + KEEP_MS - 1)).toBe(0);
+		expect(keptTitle(ANIME, id, 's')).toBe('Kept Show');
 		expect(pruneRecords(opened + KEEP_MS + 1)).toBe(1);
+		expect(keptTitle(ANIME, id, 's')).toBeNull();
 		expect(historyDays(false).rows.find((r) => r.seriesId === sid)!.pruned).toBe('unopened');
 	});
 });

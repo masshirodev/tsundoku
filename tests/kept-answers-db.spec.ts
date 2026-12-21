@@ -12,8 +12,10 @@ const { ensureRoot, writeSeries } = await import('$lib/server/import/write');
 const { forgetSourceUse } = await import('$lib/server/library-sources');
 const { keepPreferences, setPreference } = await import('$lib/server/engine/extensions');
 const browse = await import('$lib/server/engine/browse');
-const { MAX_LISTS, MAX_TITLES, keepList, keepTitle, keptList, keptTitle } =
+const { MAX_LISTS, MAX_TITLES, forgetTitle, keepList, keepTitle, keptList, keptTitle } =
 	await import('$lib/server/engine/kept-answers');
+const { sourceMangaId } = await import('$lib/server/engine/backend');
+const { animeKeyOf, keyOf } = await import('$lib/library/downloads');
 
 /**
  * What a source last answered, kept for the web edition's next visit
@@ -213,6 +215,29 @@ describe('a previewed series’ kept title', () => {
 		expect(browse.keptSeriesTitle(SOURCE, '100~abd')).toBeNull();
 		browse.titleKeeper('ln:x', 'ln:x~abc')('A Novel');
 		expect(browse.keptSeriesTitle('ln:x', 'ln:x~abc')).toBeNull();
+	});
+});
+
+describe('a forgotten series’ kept title', () => {
+	it('goes by the series’ key, whatever memo its result’s URL carried, under any settings', () => {
+		const memo = '/lantern|mangayomi-memo|eyJhIjoxfQ';
+		const withMemo = sourceMangaId(SOURCE, memo);
+		const plain = sourceMangaId(SOURCE, '/paper');
+		keepTitle(SOURCE, withMemo, 'b', 'Lantern Bay');
+		keepTitle(SOURCE, plain, 'a', 'Paper Moths');
+		expect(keptTitle(SOURCE, withMemo, 'b')).toBe('Lantern Bay');
+		// The key is the URL without its memo, as the series row holds it.
+		expect(forgetTitle(keyOf(SOURCE, '/lantern'))).toBe(1);
+		expect(keptTitle(SOURCE, withMemo, 'b')).toBeNull();
+		expect(keptTitle(SOURCE, plain, 'a')).toBe('Paper Moths');
+		// An anime series' key names the same source and URL its own way.
+		expect(forgetTitle(animeKeyOf(SOURCE, '/paper'))).toBe(1);
+		expect(keptTitle(SOURCE, plain, 'a')).toBeNull();
+		// A key nothing was kept for, and lists, are left alone.
+		keepTitle(SOURCE, plain, 'a', 'Paper Moths');
+		expect(forgetTitle(keyOf(SOURCE, '/elsewhere'))).toBe(0);
+		expect(forgetTitle(keyOf('999', '/paper'))).toBe(0);
+		expect(keptTitle(SOURCE, plain, 'a')).toBe('Paper Moths');
 	});
 });
 

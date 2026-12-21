@@ -17,6 +17,8 @@ import { decodeHead, encodeAnswer, fromBase64 } from '../engine-frame.js';
 import { fakeWebtoons, fetcherBrowser, installWebtoons, ready, startRepo } from './extension';
 
 const SOURCE = { id: '1', name: 'Webtoons.com', lang: 'en', baseUrl: 'https://example.org' };
+/** A second source of the same extension, for a case that needs two. */
+const OTHER = { id: '2', name: 'Lantern Comics', lang: 'en', baseUrl: 'https://example.net' };
 
 /** What the stand-in engine does next, set by a case between two visits. */
 type Engine = {
@@ -27,6 +29,8 @@ type Engine = {
 	holdCalls: boolean;
 	popular: string[];
 	asked: string[];
+	/** What the extension says it holds, read when it is installed. */
+	sources: (typeof SOURCE)[];
 };
 
 async function standInEngine(context: BrowserContext): Promise<Engine> {
@@ -35,7 +39,8 @@ async function standInEngine(context: BrowserContext): Promise<Engine> {
 		fail: false,
 		holdCalls: false,
 		popular: ['Lantern Bay', 'Paper Moths'],
-		asked: []
+		asked: [],
+		sources: [SOURCE]
 	};
 	const until = async (held: () => boolean) => {
 		while (held()) await new Promise((r) => setTimeout(r, 50));
@@ -45,7 +50,7 @@ async function standInEngine(context: BrowserContext): Promise<Engine> {
 		const title = engine.popular.find((t) => url(t) === b.mangaData?.url) ?? engine.popular[0];
 		switch (method) {
 			case 'extensionInfo':
-				return { name: SOURCE.name, versionName: '1.6.2', sources: [SOURCE] };
+				return { name: SOURCE.name, versionName: '1.6.2', sources: engine.sources };
 			case 'supportLatestManga':
 				return true;
 			case 'getPopularManga':
@@ -159,11 +164,13 @@ test.afterAll(() => repo?.close());
 async function withSource(
 	baseURL: string | undefined,
 	browserName: string,
-	run: (page: Page, engine: Engine, context: BrowserContext) => Promise<void>
+	run: (page: Page, engine: Engine, context: BrowserContext) => Promise<void>,
+	sources = [SOURCE]
 ) {
 	test.setTimeout(300_000);
 	const browser = await fetcherBrowser(baseURL, 'engine-starting', browserName);
 	const engine = await standInEngine(browser.context);
+	engine.sources = sources;
 	try {
 		await open(browser.page, '/');
 		await engineIs(browser.page, 'ready');
@@ -287,6 +294,24 @@ test('what is kept obeys what is hidden now, and incognito keeps nothing', async
 	});
 });
 
+test('a kept list with nothing in it is not drawn as the last visit', async ({
+	baseURL,
+	browserName
+}) => {
+	await withSource(baseURL, browserName, async (page, engine) => {
+		// The source said nothing last visit: an empty list is kept, and replaces an older one.
+		engine.popular = [];
+		await open(page, '/browse/1');
+		await expect(page.getByText('NOTHING HERE')).toBeVisible({ timeout: 60_000 });
+
+		engine.hold.ready = true;
+		await open(page, '/browse/1');
+		await step(page, 2);
+		await expect(page.locator('.label .r')).toHaveText('WAITING FOR THE ENGINE');
+		await expect(page.locator('[data-kept-list]')).toHaveCount(0);
+	});
+});
+
 test('a search of the sources draws each one waiting; a preview its title from the last visit; BROWSE does not wait', async ({
 	baseURL,
 	browserName
@@ -335,6 +360,29 @@ test('a search of the sources draws each one waiting; a preview its title from t
 		await expect(starting(page)).toHaveCount(0);
 		await expect(waits).toHaveCount(0);
 	});
+});
+
+test('SEARCH THE SOURCES with ASK THEM pressed numbers the second section’s waiting sources on from the first’s', async ({
+	baseURL,
+	browserName
+}) => {
+	await withSource(
+		baseURL,
+		browserName,
+		async (page, engine) => {
+			// Browsed last, so a search asks it first, and the other only on ASK THEM.
+			await open(page, '/browse/1');
+			await expect(tile(page, 'Lantern Bay')).toBeVisible({ timeout: 60_000 });
+
+			engine.hold.ready = true;
+			await open(page, '/downloads/search?q=glass&all=1');
+			await step(page, 2);
+			await expect(page.locator('[data-waiting-source="1"]')).toContainText('01 — WEBTOONS.COM');
+			await expect(page.locator('.rest-label')).toContainText('02 — THE OTHER 1');
+			await expect(page.locator('[data-waiting-source="2"]')).toContainText('02 — LANTERN COMICS');
+		},
+		[SOURCE, OTHER]
+	);
 });
 
 test('another tab of the browser says it too, and a start that fails gives way to the not-answering line', async ({
