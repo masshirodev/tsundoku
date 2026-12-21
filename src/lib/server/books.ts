@@ -7,6 +7,7 @@ import { commonDir, fileIn, isUnder, widenTo } from './paths.ts';
 import { dataPaths } from './data-dirs.ts';
 import { HIDDEN_SQL, libraryWhere } from './visibility.ts';
 import { getDb } from './db.ts';
+import { forgetSourceUse } from './library-sources.ts';
 import { isSameWork } from './work-identity.ts';
 import { hueFor } from '../library/cover.ts';
 import { setKey, suggestionSets, type Candidate, type Suggestion } from '../library/books.ts';
@@ -2328,6 +2329,8 @@ function applyHidden(db: Database.Database, id: number, hidden: number) {
 			public = CASE WHEN ? = 1 THEN 0 ELSE (SELECT r.hidden FROM roots r WHERE r.id = series.root_id) END
 		WHERE id = ?`
 	).run(hidden, hidden, id);
+	// As `setHidden` does: the minute's count of hidden series per source is stale.
+	forgetSourceUse();
 }
 
 /**

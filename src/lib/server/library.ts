@@ -3,6 +3,7 @@ import { getDb } from './db.ts';
 import { m } from '../paraglide/messages.js';
 import { HIDDEN_SQL, IN_LIBRARY_SQL, VISIBLE_SQL } from './visibility.ts';
 import { getSetting } from './settings.ts';
+import { forgetSourceUse } from './library-sources.ts';
 import { catalogueConfigured } from './catalogues.ts';
 import { langCode, openingEdition } from '../library/editions.ts';
 import { KINDS, kindFacts, kindsGrouped } from '../library/kinds.ts';
@@ -1574,13 +1575,19 @@ export function setFavourite(ids: number[], favourite: boolean): number {
  */
 export function setHidden(ids: number[], hidden: boolean): number {
 	if (ids.length === 0) return 0;
-	return getDb()
+	const changed = getDb()
 		.prepare(
 			`UPDATE series SET hidden = ?,
 				public = CASE WHEN ? = 1 THEN 0 ELSE (SELECT r.hidden FROM roots r WHERE r.id = series.root_id) END
 			WHERE id IN (${inList(ids)})`
 		)
 		.run(hidden ? 1 : 0, hidden ? 1 : 0, ...ids).changes;
+	// The minute's count of each source's hidden series is stale now: BROWSE's
+	// source list and IN LIBRARY would name a source just hidden for a minute.
+	// Inside a caller's transaction this is safe: the database is synchronous,
+	// and a rollback costs one fresh count.
+	forgetSourceUse();
+	return changed;
 }
 
 export function setInCollection(ids: number[], collectionId: number, on: boolean): number {
