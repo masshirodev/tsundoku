@@ -980,6 +980,11 @@ NONE OF THESE, a search), undoing each. So Mount Hua has two writers on
 different fields, `links-flow` (its link) and `series-flow` (its rating and
 FAV), each putting back what it wrote: every unrated series in the seed already
 has a flow writing it, and a new one would mean editing the shared seed.
+`privacy-flow`'s cases that hide and group insert hidden manga of their own
+(`Qx673 Gimel`, `Qx714 Alef`, `Qx714 Bet`) through `PLAYWRIGHT_DATABASE_PATH`,
+group two of them into a Work (`Qx714 Run`) through the library's own GROUP,
+and delete them, the Work with them, in the same case, so nothing beside them
+reads what they write.
 
 **The readers beside the flows.** The `tv` project and the device projects run
 at the same time as the flows, so a series one of them reads is safe only if no

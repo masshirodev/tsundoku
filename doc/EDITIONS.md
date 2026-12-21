@@ -108,7 +108,8 @@ IN … · OTHERS IN …`, with RESET;
     only KEEP APART and SKIP.
   - After a fold, the band has OPEN →.
 - **Bulk bar**: selecting two or three single books, each in a language of
-  its own, turns GROUP into **FOLD AS LANGUAGES** (`EN · JA`, accent). Their
+  its own and with nothing beside it (the card's `alone`), turns GROUP into
+  **FOLD AS LANGUAGES** (`EN · JA`, accent). Their
   pages are hashed and lined up (`offerFold`), and the review opens on the
   pair. Pages that don't match are refused in a band: `THEIR PAGES DON'T
 MATCH · NOT ONE BOOK`. Such an asked-for pair is stored with `bits = -1`, so

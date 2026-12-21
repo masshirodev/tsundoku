@@ -592,11 +592,13 @@ is `refreshRelations`, up to 10 anime a pass (`refreshLinks({ relations })`),
 the ones never asked first, then the longest since asked. An anime is due
 when it has no graph, its graph can't answer for its links, or the graph is
 7 days old (`RELATIONS_STALE_MS`). A walk asks several entries to a request
-(aliases, `Media(id: $iN, type: ANIME)`), one request a step. **A failed walk
-keeps the graph the series had**: an error, an entry of a later round
-AniList answers nothing for, a walk past its rounds, or links that moved
-while AniList answered (the graph is checked against the links again before
-it is stored) moves only `tried_at`. A dead `first` or `last` keeps the
+(aliases, `Media(id: $iN, type: ANIME)`), one request a step; a first step
+AniList voids is asked again an entry at a time ("A middle season AniList
+answers nothing for", above). **A failed walk keeps the graph the series
+had**: an error, an entry of a later round AniList answers nothing for, a
+walk past its rounds, or links that moved while AniList answered (the graph
+is checked against the links again before it is stored) moves only
+`tried_at`. A dead `first` or `last` keeps the
 graph as well, and records the id beside it with `fetched_at` (above), so it
 is not due again for seven days. `Unreachable` stops the pass, as it does for
 links, and so does AniList being down (`AnilistDown`: a 5xx, a 403, a body

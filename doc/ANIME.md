@@ -436,8 +436,7 @@ has yet is probed once (the streams' `probe`) and the length is kept.
   season (`episode_number`; a flat list's position when it has none), and
   within the part for a season the catalogues split in two: the season's
   EP. 13 is part 2's EP. 1 under part 2's id. A season with no link of its
-  own is not looked up, whatever another season has. The first-season mirror
-  in `series_links` (`syncSeriesLink`) is not read: only a series with no
+  own is not looked up, whatever another season has. Only a series with no
   season rows at all is asked under its `series_links` link, for season 0 or
   1 alone, and after migration 68 no anime is such a series: a link made
   before season links existed (migration 62) is its season's row. **Migration
