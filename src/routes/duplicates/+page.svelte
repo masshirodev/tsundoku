@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { editionHere } from '$lib/web/room';
-	import { couldNot, noChange } from '$lib/web/words';
+	import { couldNot, keepRefused, keptOne, noChange, toTrash } from '$lib/web/words';
 	import { backLink } from '$lib/back';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -105,7 +105,7 @@
 		if (!pair) return '';
 		if (pair.folded?.side === k) return `FOLDED · ${pair.folded.codes.join(' · ')}`;
 		if (fold) return `EDITION · ${lang2(pair[k])}`;
-		if (sel !== k) return 'TO TRASH';
+		if (sel !== k) return toTrash(editionHere());
 		return sel === pair.pick!.keep ? 'KEEP · PICK' : 'KEEP · YOURS';
 	}
 	const L = $derived(sel?.toUpperCase() ?? '');
@@ -141,7 +141,7 @@
 	const REFUSED: Record<string, string> = {
 		fold: 'A BOOK CAN’T FOLD · SOMETHING SITS BESIDE IT',
 		group: 'TWO BOOKS CAN’T JOIN · THE PAIR ISN’T WHAT IT WAS',
-		keep: 'A BOOK CAN’T GO TO THE TRASH · THE PAIR ISN’T WHAT IT WAS'
+		keep: keepRefused(editionHere())
 	};
 	let refused = $state<Refusal[]>([]);
 	let stuck = $state<Stuck[]>([]);
@@ -338,7 +338,7 @@
 				run: () =>
 					decide(
 						'keep',
-						`KEPT ${L} · ${O} TO THE TRASH`,
+						keptOne(editionHere(), L, O),
 						carry.length ? `${carry.join(', ')} MOVED TO ${L}` : 'NOTHING TO CARRY OVER'
 					),
 				strong: true

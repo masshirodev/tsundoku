@@ -92,6 +92,17 @@ screens: for two books of 30 full-size pages it took 10 s in Chromium and 15 s
 in Firefox, and a screen asked meanwhile answered as fast as before (median 30
 and 77 ms, worst 179 and 391).
 
+**KEEP has no trash there.** A tab and THIS PHONE have no trash folder
+([`DELETING.md`](DELETING.md)): the other copy leaves the library, a file of
+the reader's own (the picked folder's) stays where it is, and one downloaded
+into the tab is erased. So the review says so: the other side's tag is
+`LEAVES THE LIBRARY` where a computer says `TO TRASH`, the band after KEEP
+reads `KEPT A · B LEAVES THE LIBRARY · YOUR OWN FILES STAY`, and a KEEP the
+library's state refuses says `A BOOK CAN’T LEAVE THE LIBRARY · THE PAIR ISN’T
+WHAT IT WAS` (`toTrash`, `keptOne` and `keepRefused` in `src/lib/web/words.ts`).
+THIS PHONE runs the same code and is given the same words, though DUPLICATES
+is not offered there yet ([`PARITY.md`](PARITY.md)).
+
 **Cloud storage is left out** ([`WEB-CLOUD.md`](WEB-CLOUD.md)): its scan does not
 look for duplicates, because hashing would download every page of both books.
 A folder's scan hashes no cover of its books either, so it never compares them.

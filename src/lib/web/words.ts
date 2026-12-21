@@ -222,6 +222,23 @@ export const filesOf = (on: Edition, one: boolean): string =>
 			? m.delete_files_erased()
 			: m.words_files_erased();
 
+/**
+ * DUPLICATES' KEEP: what becomes of the other copy. On a computer it goes to
+ * the trash folder; in a tab and on THIS PHONE there is no trash, and the
+ * copy only leaves the library: a file of the reader's own (a picked folder's)
+ * stays where it is, one downloaded here is erased (`moveToTrash`, delete.ts).
+ */
+export const toTrash = (on: Edition): string =>
+	on === 'self' ? 'TO TRASH' : m.words_dupes_leaves();
+/** The band after KEEP: "KEPT A · B TO THE TRASH". */
+export const keptOne = (on: Edition, kept: string, other: string): string =>
+	on === 'self' ? `KEPT ${kept} · ${other} TO THE TRASH` : m.words_dupes_kept({ kept, other });
+/** A KEEP the library's state could not carry. */
+export const keepRefused = (on: Edition): string =>
+	on === 'self'
+		? 'A BOOK CAN’T GO TO THE TRASH · THE PAIR ISN’T WHAT IT WAS'
+		: m.words_dupes_keep_refused();
+
 /** The library's band while it reads the files. */
 export const scanning = (on: Edition): string =>
 	on === 'self' ? 'SCANNING ON WORKSTATION' : m.words_scanning();

@@ -13,7 +13,7 @@
  * picker taken away (folder.e2e.ts says why).
  */
 import { expect, test, type Page } from '@playwright/test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
 
@@ -107,11 +107,11 @@ async function reveal(page: Page) {
 	await page.waitForURL(/\/$/);
 }
 
-test('the same book twice in a picked folder is found, and said only with reveal on', async ({
-	page,
-	browserName
-}) => {
-	test.setTimeout(300_000);
+/** The folder picked and read; resolves once the scan has looked for duplicates. */
+async function pickAndScan(
+	page: Page,
+	browserName: string
+): Promise<{ root: string; logged: string[] }> {
 	if (browserName === 'chromium')
 		await page.addInitScript(() => {
 			delete (window as unknown as Record<string, unknown>).showDirectoryPicker;
@@ -140,6 +140,15 @@ test('the same book twice in a picked folder is found, and said only with reveal
 			timeout: 120_000
 		})
 		.toBeGreaterThan(0);
+	return { root, logged };
+}
+
+test('the same book twice in a picked folder is found, and said only with reveal on', async ({
+	page,
+	browserName
+}) => {
+	test.setTimeout(300_000);
+	const { logged } = await pickAndScan(page, browserName);
 	expect(logged.join('\n')).not.toMatch(/Paper Comet|Tin Harbour/);
 
 	// Found, and hidden: nothing says so with reveal off.
@@ -159,6 +168,48 @@ test('the same book twice in a picked folder is found, and said only with reveal
 	await expect(page.locator('.plabel')).toContainText(`${PAGES} MATCH · 0 ALONE`);
 	// The larger copy is the pick, by the sizes of its pages.
 	await expect(page.locator('.s2')).toContainText('SHARPER');
+});
+
+test('KEEP takes the other copy out of the library, and its file stays in the folder', async ({
+	page,
+	browserName
+}) => {
+	test.setTimeout(300_000);
+	const { root } = await pickAndScan(page, browserName);
+	await reveal(page);
+	await page.goto('/duplicates');
+	await started(page);
+	await expect(page.locator('.counter')).toHaveText('01 OF 01', { timeout: 30_000 });
+	// A picked folder has no trash: the other copy leaves the library, nothing more.
+	const loser = page.locator('.side', { hasText: 'Paper Comet Small' });
+	await expect(loser.locator('.tag')).toHaveText('LEAVES THE LIBRARY');
+	await expect(page.locator('.review')).not.toContainText('TRASH');
+	const keep = page.locator('.actions button.strong');
+	await expect(keep).toHaveText(/^KEEP [AB]$/);
+	const kept = (await keep.innerText()).slice(-1);
+	const other = kept === 'A' ? 'B' : 'A';
+	await keep.click();
+	await expect(page.locator('.review .band')).toContainText(
+		`KEPT ${kept} · ${other} LEAVES THE LIBRARY · YOUR OWN FILES STAY`
+	);
+	// A library load carries the decision out; then the copy is gone, and its file is not.
+	await page.goto('/');
+	await started(page);
+	await page.goto('/search?q=Paper%20Comet');
+	await started(page);
+	const hits = page.locator('.hits .hit');
+	await expect(hits.first()).toContainText('Paper Comet', { timeout: 30_000 });
+	await expect(hits).toHaveCount(1);
+	await expect(hits).not.toContainText('Small');
+	const small = join(root, 'Hentoid', 'made-up', 'drawn - Paper Comet Small - [2]');
+	expect(readdirSync(small).sort()).toEqual([
+		'0001.jpg',
+		'0002.jpg',
+		'0003.jpg',
+		'0004.jpg',
+		'0005.jpg',
+		'contentV2.json'
+	]);
 });
 
 test('a page hashes here as sharp hashes it on a computer, whatever it is kept as', async ({

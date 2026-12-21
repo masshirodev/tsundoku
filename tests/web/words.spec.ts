@@ -264,6 +264,27 @@ const SAYS: [string, (on: Edition) => string, string, string, string][] = [
 		'FILES DOWNLOADED HERE ARE ERASED. YOUR OWN FILES STAY.',
 		'FILES DOWNLOADED HERE ARE ERASED. YOUR OWN FILES STAY.'
 	],
+	[
+		'the other copy of a pair, under KEEP',
+		words.toTrash,
+		'TO TRASH',
+		'LEAVES THE LIBRARY',
+		'LEAVES THE LIBRARY'
+	],
+	[
+		'a pair kept',
+		(on) => words.keptOne(on, 'A', 'B'),
+		'KEPT A · B TO THE TRASH',
+		'KEPT A · B LEAVES THE LIBRARY · YOUR OWN FILES STAY',
+		'KEPT A · B LEAVES THE LIBRARY · YOUR OWN FILES STAY'
+	],
+	[
+		'a KEEP refused',
+		words.keepRefused,
+		'A BOOK CAN’T GO TO THE TRASH · THE PAIR ISN’T WHAT IT WAS',
+		'A BOOK CAN’T LEAVE THE LIBRARY · THE PAIR ISN’T WHAT IT WAS',
+		'A BOOK CAN’T LEAVE THE LIBRARY · THE PAIR ISN’T WHAT IT WAS'
+	],
 	['a scan', words.scanning, 'SCANNING ON WORKSTATION', 'READING YOUR FILES', 'READING YOUR FILES'],
 	[
 		'RESCAN’s question',
