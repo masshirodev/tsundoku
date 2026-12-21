@@ -12,7 +12,7 @@
  * fetcher's ALLOW) is not drawn. The web edition's ALLOW has no end-to-end
  * spec yet (doc/OPDS.md, "What is not done").
  */
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page, Route } from '@playwright/test';
 import { createServer, request as askUpstream } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { expect, hydrated, test } from './fixtures';
@@ -463,7 +463,7 @@ test.describe('a poll while KEEP OFFLINE runs', () => {
 
 			// Every other screen's data takes three seconds: three of the poll's
 			// intervals, so a poll that took over a navigation would have its turn.
-			const slow = async (route: import('@playwright/test').Route) => {
+			const slow = async (route: Route) => {
 				if (new URL(route.request().url()).pathname === `${seriesPath}/__data.json`)
 					return route.continue();
 				await new Promise((r) => setTimeout(r, 3000));
