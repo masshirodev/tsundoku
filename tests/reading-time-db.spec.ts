@@ -354,3 +354,50 @@ describe('migration 65: anime watched before episodes were timed gets the time i
 		});
 	});
 });
+
+describe('an event sent twice by its device', () => {
+	// A day of its own, after every other row here, so HISTORY's day is this case's alone.
+	const day = (h: number) => new Date(2031, 5, 3, h).getTime();
+	const entryOf = (seriesId: number) => series.seriesPage(seriesId, true)!.entries[0].id;
+	const rowsOn = (from: number) =>
+		getDb()
+			.prepare(`SELECT kind, duration_ms AS ms, client_id AS id FROM reading_events WHERE at >= ?`)
+			.all(from);
+
+	it('is one row and one duration, and HISTORY counts it once', () => {
+		const ev = {
+			seriesId: visibleId,
+			entryId: entryOf(visibleId),
+			kind: 'page' as const,
+			page: 2,
+			durationMs: 12 * minute,
+			now: day(10),
+			clientId: 'a1b2c3d4-sent-twice'
+		};
+		expect(series.recordReading(ev)).toBe(true);
+		// The second copy, from another tab or after a lost answer, a little later.
+		expect(series.recordReading({ ...ev, now: day(11) })).toBe(false);
+		expect(rowsOn(day(0))).toEqual([{ kind: 'page', ms: 12 * minute, id: 'a1b2c3d4-sent-twice' }]);
+		const row = history
+			.historyDays(false, { days: 1 })
+			.rows.filter((r) => r.day === '2031-06-03' && r.seriesId === visibleId);
+		expect(row.map((r) => r.timeMs)).toEqual([12 * minute]);
+	});
+
+	it('without an id, as an older client sends it, is two rows', () => {
+		const ev = {
+			seriesId: visibleId,
+			entryId: entryOf(visibleId),
+			kind: 'page' as const,
+			page: 3,
+			durationMs: minute,
+			now: day(20)
+		};
+		expect(series.recordReading(ev)).toBe(true);
+		expect(series.recordReading(ev)).toBe(true);
+		expect(rowsOn(day(20))).toEqual([
+			{ kind: 'page', ms: minute, id: null },
+			{ kind: 'page', ms: minute, id: null }
+		]);
+	});
+});

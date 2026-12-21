@@ -345,6 +345,12 @@ export type ReadingEvent = {
 	/** An episode (doc/ANIME.md): `page` is seconds into it, and this its length as the player measured it. */
 	lengthS?: number;
 	now?: number;
+	/**
+	 * The id the device gave the event (doc/READING-LOG.md), so one sent twice
+	 * is recorded once. Absent from an older client, and from every writer that
+	 * isn't a device's reader.
+	 */
+	clientId?: string;
 };
 
 /**
@@ -354,14 +360,18 @@ export type ReadingEvent = {
  *
  * Built ahead of the reader on purpose (doc/READING-LOG.md). The reader's
  * incognito mode is the one caller that must not reach this at all.
+ *
+ * Answers whether it recorded: false for an event whose `clientId` is already
+ * in the log, which changes nothing at all, position included.
  */
-export function recordReading(e: ReadingEvent): void {
+export function recordReading(e: ReadingEvent): boolean {
 	const db = getDb();
 	const now = e.now ?? Date.now();
 	let page = e.page ?? null;
 	let total = e.total ?? null;
 	let entryId = e.entryId;
 	const duration = Math.max(0, Math.round(e.durationMs ?? 0));
+	let recorded = false;
 	db.transaction(() => {
 		// An edition of a folded book (doc/EDITIONS.md) keeps no progress of its
 		// own: its page is the base's matched page, so every language resumes
@@ -378,19 +388,26 @@ export function recordReading(e: ReadingEvent): void {
 			if (page !== null) page = editionToBase(JSON.parse(ed.edition_rows ?? '[]'), page).page;
 			total = null;
 		}
+		const owned = db
+			.prepare(`SELECT 1 FROM entries WHERE id = ? AND series_id = ?`)
+			.get(e.entryId, e.seriesId);
+		if (!owned) throw new Error(`entry ${e.entryId} is not in series ${e.seriesId}`);
+		// A repeat of an event already logged is the one unique index on a client
+		// id (migration 100): no conflict target, so nothing else is let go.
+		const logged = db
+			.prepare(
+				`INSERT INTO reading_events (at, series_id, entry_id, kind, page, duration_ms, client_id)
+				VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`
+			)
+			.run(now, e.seriesId, entryId, e.kind, page, duration, e.clientId ?? null);
+		if (logged.changes === 0) return;
+		recorded = true;
+		// After the log, so a repeat arriving late doesn't name an edition read before.
 		if (ed?.language)
 			db.prepare(
 				`UPDATE series SET edition_read = ? WHERE id = ?
 				AND EXISTS (SELECT 1 FROM entries WHERE series_id = ? AND edition_of IS NOT NULL)`
 			).run(ed.language, e.seriesId, e.seriesId);
-		const owned = db
-			.prepare(`SELECT 1 FROM entries WHERE id = ? AND series_id = ?`)
-			.get(e.entryId, e.seriesId);
-		if (!owned) throw new Error(`entry ${e.entryId} is not in series ${e.seriesId}`);
-		db.prepare(
-			`INSERT INTO reading_events (at, series_id, entry_id, kind, page, duration_ms)
-			VALUES (?, ?, ?, ?, ?, ?)`
-		).run(now, e.seriesId, entryId, e.kind, page, duration);
 		// Position and last-opened only move forward in time: an event read
 		// offline and sent later is logged at its own time, but never drags the
 		// entry back past something read since (doc/OFFLINE.md).
@@ -415,6 +432,7 @@ export function recordReading(e: ReadingEvent): void {
 			id: entryId
 		});
 	}).immediate();
+	return recorded;
 }
 
 /**

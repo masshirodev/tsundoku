@@ -123,7 +123,7 @@
 	import { page } from '$app/state';
 	import { offline } from '$lib/offline.svelte';
 	import { keepEpisodesAhead } from '$lib/cache/device';
-	import { closeReading, flushPending, postReading } from '$lib/cache/pending';
+	import { closeReading, eventId, flushPending, postReading } from '$lib/cache/pending';
 	import { refreshInBackground } from '$lib/refresh';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { tv } from '$lib/device.svelte';
@@ -1377,6 +1377,7 @@
 		if (data.incognito) return;
 		const durationMs = kind === 'open' ? 0 : watch.lap();
 		const body = JSON.stringify({
+			id: eventId(),
 			seriesId: data.series.id,
 			entryId: ep.id,
 			kind,

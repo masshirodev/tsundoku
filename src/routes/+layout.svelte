@@ -127,14 +127,16 @@
 	// follows a theme switched in place (src/lib/app/surface.ts).
 	onMount(() => followSurface());
 	onMount(() => appUpdater.connect());
-	// The web edition's server ran in the tab: reading it was sending when the
-	// tab last closed is kept, and sent now (src/lib/cache/pending.ts).
-	if (__WEB_EDITION__)
-		onMount(() => {
-			void flushPending().then((taken) => {
-				if (taken > 0) void refreshInBackground();
-			});
+	// Reading kept on the device (an event offline, one whose answer never
+	// came, the web edition's server gone with the tab) is sent on opening the
+	// app, on every edition; while anything waits the queue keeps itself going
+	// (src/lib/cache/pending.ts). Only what the server didn't have yet refreshes.
+	onMount(() => {
+		if (offline.serverOut) return;
+		void flushPending().then((taken) => {
+			if (taken > 0) void refreshInBackground();
 		});
+	});
 
 	// The scan action's refusal is drawn by the empty library only, so the
 	// sidebar's RESCAN says it in its own place rather than nowhere. A scan

@@ -17,7 +17,7 @@
 	import { offline } from '$lib/offline.svelte';
 	import { cacheBook } from '$lib/cache/device';
 	import { MemberUnavailable } from '$lib/epub/remote';
-	import { closeReading, flushPending, postReading } from '$lib/cache/pending';
+	import { closeReading, eventId, flushPending, postReading } from '$lib/cache/pending';
 	import { entryDocs } from '$lib/epub/epub';
 	import {
 		HOLD_TURN_MS,
@@ -1094,6 +1094,7 @@
 		if (!entry || !chapter) return;
 		const now = Date.now();
 		const body = JSON.stringify({
+			id: eventId(),
 			seriesId: series.id,
 			entryId: entry.id,
 			kind,

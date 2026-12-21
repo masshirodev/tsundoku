@@ -48,7 +48,7 @@
 	import { offline } from '$lib/offline.svelte';
 	import { fileOpensOffline } from '$lib/library/downloads';
 	import { keepAhead } from '$lib/cache/device';
-	import { closeReading, flushPending, postReading } from '$lib/cache/pending';
+	import { closeReading, eventId, flushPending, postReading } from '$lib/cache/pending';
 	import {
 		dismissRefused,
 		isQuoteKey,
@@ -1056,6 +1056,7 @@
 		if (!data.manifest) return;
 		const now = Date.now();
 		const body = JSON.stringify({
+			id: eventId(),
 			seriesId: data.series.id,
 			entryId: data.entry.id,
 			kind,

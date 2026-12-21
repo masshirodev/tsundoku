@@ -2300,6 +2300,25 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 			public_votes: 'INTEGER',
 			public_at: 'INTEGER'
 		});
+	},
+
+	// Migration 100: the id a reading event is given on the device that read it
+	// (doc/READING-LOG.md; doc/OFFLINE.md, "Reading offline doesn't lose stats"),
+	// not the server's own `id`. A device can send one event twice (two tabs
+	// flushing one queue, an answer lost after the server took it), and the
+	// unique index lets the second go. Partial, so every row without one -- every
+	// row from before this, the seed, an import, MARK READ, a library file, an
+	// older client -- stays NULL and stays allowed. Duplicates already in the log
+	// are left alone: nothing tells two real reads from one sent twice. Run
+	// again, it adds none twice.
+	(conn) => {
+		const has = conn.prepare(`SELECT name FROM pragma_table_info('reading_events')`);
+		if (!has.pluck().all().includes('client_id'))
+			conn.exec(`ALTER TABLE reading_events ADD COLUMN client_id TEXT`);
+		conn.exec(
+			`CREATE UNIQUE INDEX IF NOT EXISTS reading_events_client ON reading_events(client_id)
+			WHERE client_id IS NOT NULL`
+		);
 	}
 ];
 

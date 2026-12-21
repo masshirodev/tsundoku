@@ -234,19 +234,39 @@ caches two chapters, hides the series and sees them go.
 
 ## Reading offline doesn't lose stats
 
-A progress event that can't reach the workstation is kept in this browser's
-`localStorage` (`tsundoku.pending`, up to 2000 events), with the time it
-happened. It's sent when the workstation answers again: after the reader's next
-successful event, or when the browser comes back online. An event is dropped
-only when the workstation refuses that event for good, a 4xx about it (an
-entry since removed, a series hidden again); a 5xx, no answer, a 401, 403,
-408 or 429 keeps the whole queue for the next try, since the first flush after
-a reconnection often meets a workstation still starting
-(`tests/pending-queue.spec.ts`). `/api/reading` logs it
-at its own time (clamped to the last 30 days, never in the future), so history
-puts it on the day it was read. Replayed events **never move progress
-backwards**: position and last-opened only advance in time, so an old event
-arriving late can't undo something read since.
+Every progress event is kept in this browser's `localStorage`
+(`tsundoku.pending`, up to 2000 events), with the time it happened, **before it
+is sent**, on every edition, and let go once the workstation has it. A
+workstation that stalls mid-answer (asleep, a tunnel that dropped the
+connection without closing it) costs nothing: the send gives up after
+`ANSWER_MS` (20 s, `answerTimeout` from `pending-highlights.ts`) and the event
+stays, and a page closed meanwhile leaves it kept, not lost. On a computer the
+reader's close on the way out is a beacon, which outlives the page, and is kept
+only when the beacon can't go.
+
+What is kept is sent **when the app opens** (`+layout.svelte`, every edition),
+**every 15 seconds while anything waits**, **on coming back to the tab**, when
+the browser comes back online, and after the reader's next successful event.
+The timer and the return-to-tab listener exist only while something waits; a
+computer that says it's offline is asked nothing until it comes back. **One tab
+sends at a time**, by a `navigator.locks` lock (`tsundoku.pending`) where the
+browser has one. A plain-http address (a phone reading a computer's app) has no
+lock, since it needs a secure context, so two tabs there can send one event at
+once: **each event carries an id made on the device** (`eventId`, 32 hex
+digits, from `crypto.getRandomValues`, since `crypto.randomUUID` is missing on
+plain http), and the workstation records an id it already has once
+(doc/READING-LOG.md). A repeat answers `saved` like any other, so the device
+lets go of it, with `repeat` so the queue doesn't refresh the screen for it.
+
+An event is dropped only when the workstation refuses that event for good, a
+4xx about it (an entry since removed, a series hidden again); a 5xx, no answer,
+a 401, 403, 408 or 429 keeps the whole queue for the next try, since the first
+flush after a reconnection often meets a workstation still starting
+(`tests/pending-queue.spec.ts`). `/api/reading` logs it at its own time
+(clamped to the last 30 days, never in the future), so history puts it on the
+day it was read. Replayed events **never move progress backwards**: position
+and last-opened only advance in time, so an old event arriving late can't undo
+something read since.
 
 ## Writes that wait
 
@@ -255,8 +275,8 @@ the first other write that waits, and `src/lib/cache/pending-highlights.ts` is
 the mechanism for any like it**: an item names its own address and body,
 so a page and a quote go through it; a rating or FAV does not. It is in IndexedDB, so it outlives the app being closed,
 and it's sent by the layout (`+layout.svelte`, on opening and whenever the
-device's connection comes back), so it doesn't need a reader open, where
-`flushPending` does.
+device's connection comes back), so it doesn't need a reader open; reading
+progress is sent the same way (above).
 
 A quote's item holds the book's words, so a hidden series' reader and reveal never
 queue one, and a refused one is stripped to its key and label. Each reader tells

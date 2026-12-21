@@ -383,7 +383,11 @@ export const TABLES = {
 			day: orNull(text(20))
 		},
 		by: { series_id: 'the series record before it', entry_id: '`entry`, its number in the series' },
-		out: { id: ID }
+		out: {
+			id: ID,
+			client_id:
+				'one device’s mark against sending an event twice; a file’s events are already matched by entry, kind and moment'
+		}
 	},
 	highlights: {
 		cols: {

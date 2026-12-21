@@ -6,6 +6,8 @@ import { afterReading } from '$lib/server/tracking';
 import { sendProgress } from '$lib/server/opds/progress';
 
 const KINDS = new Set(['open', 'page', 'finish', 'close']);
+/** A device's id for an event: short, and nothing a log or a URL has to escape. */
+const EVENT_ID = /^[0-9a-z-]{1,64}$/;
 
 /**
  * The reader's one progress call (doc/READING-LOG.md): open, page, finish,
@@ -29,6 +31,9 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	const total = body?.total == null ? undefined : Number(body.total);
 	// An episode (doc/ANIME.md): `page` is seconds into it, `length` how long it is.
 	const lengthS = body?.length == null ? undefined : Number(body.length);
+	// The device's own id for the event (doc/READING-LOG.md): one sent twice
+	// (two tabs, an answer lost) is recorded once. An older client sends none.
+	const clientId = body?.id == null ? undefined : body.id;
 	// Read offline and sent later: the event keeps the time it happened, so
 	// history puts it on the right day. Never in the future, never older than
 	// a month (doc/OFFLINE.md).
@@ -45,7 +50,8 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 		(durationMs !== undefined && !Number.isFinite(durationMs)) ||
 		(offset !== undefined && (!Number.isInteger(offset) || offset < 0)) ||
 		(total !== undefined && (!Number.isInteger(total) || total < 1)) ||
-		(lengthS !== undefined && (!Number.isFinite(lengthS) || lengthS <= 0 || lengthS > 86_400))
+		(lengthS !== undefined && (!Number.isFinite(lengthS) || lengthS <= 0 || lengthS > 86_400)) ||
+		(clientId !== undefined && (typeof clientId !== 'string' || !EVENT_ID.test(clientId)))
 	) {
 		error(400, 'bad reading event');
 	}
@@ -54,7 +60,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	if (!readableEntry(seriesId, entryId, isRevealed(cookies))) error(404, 'not found');
 
 	if (isIncognito(cookies)) return json({ saved: false });
-	recordReading({
+	const recorded = recordReading({
 		seriesId,
 		entryId,
 		kind: kind as 'open' | 'page' | 'finish' | 'close',
@@ -63,8 +69,13 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 		total,
 		durationMs,
 		lengthS,
-		now: at
+		now: at,
+		clientId: clientId as string | undefined
 	});
+	// A repeat (sent twice from one device) was recorded the first time: it
+	// sends nothing on again, and still answers that it is saved, so the
+	// device lets go of it; `repeat` tells its queue nothing changed here.
+	if (!recorded) return json({ saved: true, repeat: true });
 	// A chapter finished moves the catalogues forward (doc/TRACKING.md). Incognito
 	// never gets here: nothing recorded, nothing sent.
 	if (kind === 'finish') afterReading(seriesId);
