@@ -2077,14 +2077,26 @@
 		});
 	});
 
-	async function noteKept(note: string): Promise<boolean> {
-		const o = hlOpen;
-		if (!o) return false;
+	/**
+	 * The open sheet's note sender, bound to its highlight when the sheet opens:
+	 * the sheet sends what wasn't saved as it goes (BACK, a chapter opening),
+	 * when `hlOpen` is already null.
+	 */
+	const noteFor =
+		(o: NonNullable<typeof hlOpen>) =>
+		(note: string, { keepalive }: { keepalive: boolean }) =>
+			noteKept(o, note, keepalive);
+	async function noteKept(
+		o: NonNullable<typeof hlOpen>,
+		note: string,
+		keepalive: boolean
+	): Promise<boolean> {
 		try {
 			const r = await fetch(resolve('/api/highlights/[id]', { id: String(o.kept.id) }), {
 				method: 'PATCH',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ note })
+				body: JSON.stringify({ note }),
+				keepalive
 			});
 			if (!r.ok) return false;
 		} catch {
@@ -2909,7 +2921,7 @@
 			kept={hlOpen.kept}
 			entryName={hlOpen.entryName}
 			offline={offline.serverOut}
-			onnote={noteKept}
+			onnote={noteFor(hlOpen)}
 			ondelete={() => void deleteKept()}
 			onclose={() => (hlOpen = null)}
 		/>

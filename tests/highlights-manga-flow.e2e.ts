@@ -198,6 +198,60 @@ test('✓ HIGHLIGHTED opens the page’s sheet and never unmarks; NOTE, SAVE IMA
 	await expect(page.locator('.track .tick')).toHaveCount(1);
 });
 
+test('a note that did not save keeps the sheet open once with the words; BACK sends what was typed', async ({
+	page
+}) => {
+	const entry = await readAt(page, 'Boku no Kokoro no Yabai Yatsu', 2);
+	await cell(page).click();
+	await expect(cell(page)).toHaveText('✓ HIGHLIGHTED');
+	await cell(page).click();
+	await expect(sheet(page)).toBeVisible();
+	let refuse = true;
+	await page.route('**/api/highlights/*', (route) =>
+		route.request().method() === 'PATCH' && refuse
+			? route.fulfill({ status: 503, body: 'down' })
+			: route.fallback()
+	);
+	const patch = () => page.waitForResponse((r) => r.request().method() === 'PATCH');
+	await sheet(page).locator('textarea').fill('Kept here, not lost.');
+	let answered = patch();
+	await sheet(page).getByRole('button', { name: 'Close' }).click();
+	expect((await answered).status()).toBe(503);
+	// ✕ after a failed save: the sheet stays, with the words and why.
+	await expect(sheet(page).locator('textarea')).toHaveValue('Kept here, not lost.');
+	await expect(sheet(page)).toContainText('NOTE NOT SAVED · IT STAYS HERE');
+	expect(kept(entry)[0].note).toBe('');
+	// The workstation answers again: ✕ saves, and closes.
+	refuse = false;
+	answered = patch();
+	// Still there to press: a sheet that closed anyway is gone (its outro aside).
+	await sheet(page).getByRole('button', { name: 'Close' }).click({ timeout: 5_000 });
+	expect((await answered).ok()).toBe(true);
+	await expect(sheet(page)).toHaveCount(0);
+	expect(kept(entry)[0].note).toBe('Kept here, not lost.');
+	// Opened again, words typed and left unsaved (the field left while the
+	// workstation refused them), then BACK (the app's BACK, never a key): they
+	// go on the sheet's way out.
+	await controls(page);
+	await cell(page).click();
+	await expect(sheet(page).locator('textarea')).toHaveValue('Kept here, not lost.');
+	refuse = true;
+	await sheet(page).locator('textarea').fill('Sent on the way out.');
+	answered = patch();
+	await sheet(page).locator('.h').click();
+	expect((await answered).status()).toBe(503);
+	await expect(sheet(page)).toContainText('NOTE NOT SAVED · IT STAYS HERE');
+	refuse = false;
+	answered = patch();
+	expect(
+		await page.evaluate(() => (window as unknown as { tsundokuBack: () => boolean }).tsundokuBack())
+	).toBe(true);
+	await expect(sheet(page)).toHaveCount(0);
+	expect((await answered).ok()).toBe(true);
+	await expect.poll(() => kept(entry)[0].note).toBe('Sent on the way out.');
+	await page.unroute('**/api/highlights/*');
+});
+
 test('DELETE, HIGHLIGHT again, then UNDO: the page keeps one highlight, the same one', async ({
 	page
 }) => {

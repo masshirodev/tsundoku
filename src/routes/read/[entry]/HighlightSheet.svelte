@@ -5,6 +5,7 @@
 	import { focusScope } from '$lib/focus';
 	import { resolve } from '$app/paths';
 	import { pageSheetHead, pageSheetLine, type KeptPage } from '$lib/library/highlights';
+	import { noteDraft, type NoteSave } from '$lib/reader/note-draft.svelte';
 
 	/**
 	 * A kept page's sheet, opened from ✓ HIGHLIGHTED or the page menu's ✓
@@ -13,7 +14,10 @@
 	 * at once, with the band's UNDO.
 	 *
 	 * The note is saved when it changes and the field is left, or the sheet
-	 * closes; a note that did not save says so in the sheet and keeps the words.
+	 * closes; a note that did not save says so in the sheet and keeps the words,
+	 * and the sheet stays open once (`noteDraft`, the three sheets' one draft).
+	 * Gone without a close (BACK, the next chapter opening), the words go on the
+	 * way out.
 	 */
 	let {
 		kept,
@@ -26,32 +30,26 @@
 		kept: KeptPage;
 		entryName: string;
 		offline?: boolean;
-		/** Answers whether the workstation took the note. */
-		onnote: (note: string) => Promise<boolean>;
+		/**
+		 * Answers whether the workstation took the note. Bound to this highlight
+		 * when the sheet opens: it is called after the sheet has gone too.
+		 */
+		onnote: NoteSave;
 		ondelete: () => void;
 		onclose: () => void;
 	} = $props();
 
 	// The sheet edits its own copy of the note: the page's list follows once it saves.
 	// svelte-ignore state_referenced_locally
-	let note = $state(kept.note);
-	// svelte-ignore state_referenced_locally
-	let saved = $state(kept.note);
-	let failed = $state(false);
+	const draft = noteDraft(onnote, kept.note);
 	const copy = $derived(
 		resolve('/api/highlights/[id]/[file]', { id: String(kept.id), file: 'copy' })
 	);
 
-	async function save() {
-		if (note.trim() === saved.trim()) return;
-		const ok = await onnote(note);
-		failed = !ok;
-		if (ok) saved = note;
-	}
 	async function close() {
-		await save();
-		onclose();
+		if (await draft.close()) onclose();
 	}
+	$effect(() => () => draft.destroy());
 
 	// Drawn only while open: the page under its scrim holds still for as long
 	// as it is, as under a Sheet (src/lib/scroll-lock.ts).
@@ -96,13 +94,13 @@
 		<label class="note">
 			<span class="nl">NOTE</span>
 			<textarea
-				bind:value={note}
+				bind:value={draft.note}
 				rows="3"
 				maxlength="4000"
 				disabled={offline}
 				placeholder="A few lines of your own"
-				onblur={() => void save()}></textarea>
-			{#if failed}<span class="nf">NOTE NOT SAVED · IT STAYS HERE</span>{/if}
+				onblur={() => void draft.save()}></textarea>
+			{#if draft.failed}<span class="nf">NOTE NOT SAVED · IT STAYS HERE</span>{/if}
 		</label>
 	</div>
 	<div class="made">{pageSheetLine(kept, Date.now(), editionHere())}</div>

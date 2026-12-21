@@ -2140,7 +2140,11 @@
 		drawMarks();
 	}
 
-	async function patchQuote(held: Shown, body: Record<string, string>): Promise<boolean> {
+	async function patchQuote(
+		held: Shown,
+		body: Record<string, string>,
+		keepalive = false
+	): Promise<boolean> {
 		let q = currentOf(held);
 		// On its way: it will have a row, or a place in the queue, when that's over.
 		if (q.id < 0 && !q.waiting) {
@@ -2158,7 +2162,9 @@
 			const res = await fetch(resolve('/api/highlights/[id]', { id: String(q.id) }), {
 				method: 'PATCH',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify(body)
+				body: JSON.stringify(body),
+				// A note sent as its sheet goes with the page.
+				keepalive
 			});
 			return res.ok;
 		} catch {
@@ -2166,8 +2172,12 @@
 		}
 	}
 
-	async function saveNote(held: Shown, note: string): Promise<boolean> {
-		const ok = await patchQuote(held, { note });
+	async function saveNote(
+		held: Shown,
+		note: string,
+		{ keepalive } = { keepalive: false }
+	): Promise<boolean> {
+		const ok = await patchQuote(held, { note }, keepalive);
 		if (ok) changeQuote(currentOf(held).id, { note: note.trim() });
 		return ok;
 	}
@@ -3191,7 +3201,7 @@
 			focusNote={openNoteFocus}
 			copied={quoteCopied}
 			waiting={!!openQuote.waiting}
-			onnote={(n) => saveNote(heldQuote ?? openQuote, n)}
+			onnote={(n, o) => saveNote(heldQuote ?? openQuote, n, o)}
 			oncolour={(c) => setColour(openQuote, c)}
 			oncopy={() => void copyQuote(openQuote)}
 			ondelete={() => void deleteQuote(currentOf(heldQuote ?? openQuote))}

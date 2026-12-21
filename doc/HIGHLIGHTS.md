@@ -157,8 +157,11 @@ P. 23`.
   gutter (full bleed, or zoomed past 100%) nothing shows. A tap on ✓
   HIGHLIGHTED opens the page's sheet; it never unmarks.
 - **The page's sheet**: the copy, NOTE (saved when the field is left or the
-  sheet closes; a note the workstation refused says NOTE NOT SAVED and keeps
-  the words), `MADE 4 NOV · A COPY ON THE WORKSTATION · 1 MB` (the size is
+  sheet closes; a save the workstation refused says NOTE NOT SAVED · IT STAYS
+  HERE and keeps the sheet open once with the words, closing again with nothing
+  new typed lets them go, and BACK or the next chapter opening send them on the
+  way out, unanswered; the three note sheets share one draft, `noteDraft` in
+  `src/lib/reader/note-draft.svelte.ts`), `MADE 4 NOV · A COPY ON THE WORKSTATION · 1 MB` (the size is
   `sizeWord`, the disk line's one rule), **SAVE IMAGE** (the copy, `?save=1`)
   and **DELETE**, at once, with the band's **HIGHLIGHT DELETED · UNDO** (the
   same `UNDO_MS` as `/highlights`). On a TV the sheet is READING's 420px panel
@@ -506,9 +509,13 @@ waiting, and the next pass carries it. A note written in the moment the item
 left the queue finds the row by its own id; if nothing took it, the sheet says
 `NOTE NOT SAVED` rather than claiming it.
 
-**Every way of closing the sheet sends the draft**: ✕ and the scrim wait for it,
-and Escape, BACK, DELETE and a chapter's opening reach the same save (the sheet's
-teardown, which holds the quote rather than asking which is open).
+**Every way of closing the sheet sends the draft**: ✕, the scrim and DELETE wait
+for it, and Escape, BACK and a chapter's opening send it on the sheet's way out,
+unanswered (`keepalive`; the sheet's teardown, which holds the quote rather than
+asking which is open). **A save that fails keeps the sheet open once** with the
+words and NOTE NOT SAVED · IT STAYS HERE; closing again with nothing new typed
+lets them go, as the page's sheet and a clip's do (`noteDraft`,
+`src/lib/reader/note-draft.svelte.ts`).
 
 **Hidden means hidden on the device too.** A press in a hidden series or with
 reveal on is not queued (the words would stay behind): the band says
@@ -766,7 +773,8 @@ made is lost to a restart without a word: the owner marks it again.
 - **CLIP KEPT's band** (A7) reads `CLIP KEPT · 1:32 · EP. 7 · 12:04–13:36`, then
   **NOTE**, then **OPEN →**, and stays 6 s while the controls are up (it waits
   for them otherwise). **NOTE** opens a small sheet over the picture
-  (`ClipNoteSheet.svelte`, a copy of the page sheet's NOTE, not shared) with the
+  (`ClipNoteSheet.svelte`, on the same note draft as the page's and the quote's
+  sheets, `noteDraft`) with the
   clip's note in a textarea, empty for a clip just made, and pauses the episode;
   closing it plays the episode again only if it was playing when NOTE was
   pressed. The note is saved by `PATCH /api/highlights/<id>` `{ note }` when the
