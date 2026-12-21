@@ -119,7 +119,7 @@
 	import { folder as folderState, refreshFolder } from '$lib/web/folder-state.svelte';
 	import { askAgain as askFolder, openKeptFolder, scanFolder, share } from '$lib/web/folder';
 	import { folderMeta, notReadMeta, size as folderSize } from '$lib/web/folder-view';
-	import { browserName } from '$lib/web/keep';
+	import { browserName, browserWords } from '$lib/web/keep';
 	import type { FolderAnswer } from '$lib/web/folder-view';
 	import { askToKeep, keepLines, readKeep, type KeepLines, type KeepState } from '$lib/web/keep';
 	import { keeping } from '$lib/app/keep.svelte';
@@ -562,13 +562,14 @@
 	let removing = $state(false);
 	let notReadOpen = $state(false);
 	let wfShare = $state<{ quota: number; usage: number } | null>(null);
-	let wfBrowser = $state('THE BROWSER');
+	let wfBrand = $state<string | null>(null);
+	const wfBrowser = $derived(browserWords(wfBrand).caps);
 	let wfNow = $state(Date.now());
 	if (__WEB_EDITION__)
 		onMount(() => {
 			void refreshFolder();
 			void share().then((x) => (wfShare = x));
-			wfBrowser = browserName(navigator.userAgent) ?? 'THE BROWSER';
+			wfBrand = browserName(navigator.userAgent);
 			const t = setInterval(() => (wfNow = Date.now()), 60_000);
 			return () => clearInterval(t);
 		});
@@ -766,7 +767,7 @@
 		if (needsWorkstation(row)) return row.where === 'all' ? SERVER_OUT.all : SERVER_OUT.default;
 		return scopeLabel(row, devName, data.edition);
 	}
-	const resetWord = (row: RowDef) => row.reset ?? 'RESET';
+	const resetWord = (row: RowDef) => row.reset ?? m.settings_reset();
 
 	// ---- the zoom cells and the novel size ----------------------------------------------------
 	const zoomOf = (id: ValueId) => (typeof values[id] === 'number' ? (values[id] as number) : 1);
@@ -1021,7 +1022,11 @@
 		deviceChanged(deviceValues(deviceIds, settings));
 	const myChanged = $derived(changedOn(local));
 	const changedWord = (n: number) =>
-		n ? `${n} SETTING${n === 1 ? '' : 'S'} CHANGED` : 'NOTHING CHANGED';
+		n === 0
+			? m.settings_nothing_changed()
+			: n === 1
+				? m.settings_one_changed()
+				: m.settings_n_changed({ n });
 	const others = $derived(data.devices.filter((d) => d.id !== myId));
 	async function startFromDevice(from: string) {
 		if (
@@ -1049,12 +1054,12 @@
 	<div class="bar">
 		{#if !desktop.current}
 			<a class="back" href={resolve('/')} use:backLink
-				><span class="arrow">←</span><span data-back-word>LIBRARY</span></a
+				><span class="arrow">←</span><span data-back-word>{m.name_library()}</span></a
 			>
 		{/if}
-		<h1>SETTINGS</h1>
+		<h1>{m.name_settings()}</h1>
 		<div class="dev" class:ink={!!other}>
-			{other ? `SHOWING: ${kindWord(other.kind)}` : devName}
+			{other ? m.settings_showing_bar({ kind: kindWord(other.kind) }) : devName}
 		</div>
 	</div>
 
@@ -1084,19 +1089,17 @@
 		     DEVICES, and what it changes is everything above. -->
 		<div class="topband stays" bind:offsetHeight={bandH}>
 			<div class="tb-text">
-				<div class="a">SHOWING THE {kindWord(other.kind)}'S SETTINGS</div>
-				<div class="b">
-					CHANGES REACH IT THE NEXT TIME IT OPENS · ALL-DEVICE ROWS ARE THE SAME EVERYWHERE
-				</div>
+				<div class="a">{m.settings_showing_head({ kind: kindWord(other.kind) })}</div>
+				<div class="b">{m.settings_showing_detail()}</div>
 			</div>
 			<button type="button" class="tb-cell" onclick={() => (showing = null)}
-				>BACK TO {deviceName(myKind, true)}</button
+				>{m.settings_back_to({ device: deviceName(myKind, true) })}</button
 			>
 		</div>
 	{:else if off}
 		<div class="topband">
 			<div class="tb-text">
-				<div class="a">○ OFFLINE</div>
+				<div class="a">{m.settings_offline()}</div>
 				<div class="b">
 					{devName}{SERVER_OUT.rows}
 				</div>
@@ -1114,7 +1117,8 @@
 						onclick={(e) => toSection(e, s.id)}
 						class:on={active === s.id}
 						aria-current={active === s.id ? 'true' : undefined}
-						><span>{s.n} {s.short ?? s.title}</span><span class="n">{n ? `${n} CHANGED` : ''}</span
+						><span>{s.n} {s.short ?? s.title}</span><span class="n"
+							>{n ? m.settings_changed({ n }) : ''}</span
 						></a
 					>
 				{/each}
@@ -1124,22 +1128,23 @@
 		<div class="content">
 			{#if storeLines?.band}
 				<Band title={storeLines.band.title} detail={storeLines.band.detail} wrap>
-					{#snippet action()}<button type="button" onclick={askAgain}>ASK AGAIN</button>{/snippet}
+					{#snippet action()}<button type="button" onclick={askAgain}>{m.keep_ask_again()}</button
+						>{/snippet}
 				</Band>
 			{/if}
 			{#if !wide.current}
 				<div class="legend">
 					<div class="lg">
-						<div class="lg-a">ALL DEVICES</div>
+						<div class="lg-a">{m.settings_legend_all()}</div>
 						<div class="lg-b">{oneValue(editionHere())}</div>
 					</div>
 					<div class="lg">
 						<div class="lg-a">{devName}</div>
-						<div class="lg-b">KEPT FOR THIS DEVICE · OTHERS KEEP THEIR OWN</div>
+						<div class="lg-b">{m.settings_legend_device()}</div>
 					</div>
 					<div class="lg">
-						<div class="lg-a">DEFAULT</div>
-						<div class="lg-b">WHERE THINGS START · A SERIES CAN DIFFER</div>
+						<div class="lg-a">{m.settings_legend_default()}</div>
+						<div class="lg-b">{m.settings_legend_default_b()}</div>
 					</div>
 				</div>
 			{/if}
@@ -1150,23 +1155,31 @@
 					<div class="sec-head">
 						<h2>{s.n} — {titleOf(s)}</h2>
 						<span class="sec-right">
-							{#if s.id === 'library'}<span>{count(data.folded)} FOLDED</span>
+							{#if s.id === 'library'}<span>{m.settings_folded({ n: count(data.folded) })}</span>
 							{:else if s.id === 'catalogues'}<span
 									>{netOff
 										? signInsNeed(editionHere())
-										: `${count(data.catalogues.linked)} LINKED · ${data.catalogues.toReview} TO REVIEW`}</span
+										: m.settings_linked({
+												linked: count(data.catalogues.linked),
+												review: data.catalogues.toReview
+											})}</span
 								>
 							{:else if s.id === 'browse' && data.browse}<span
 									>{data.browse.chosen.map((l) => l.toUpperCase()).join(', ')}</span
 								>
-							{:else if s.id === 'devices'}<span>{data.devices.length} KEPT</span>
+							{:else if s.id === 'devices'}<span
+									>{m.settings_devices_kept({ n: data.devices.length })}</span
+								>
 							{:else if s.id === 'phone'}<span>{m.keep_settings_only()}</span>
-							{:else if n}<span>{n} CHANGED ·</span><button
+							{:else if n}<span>{m.settings_changed({ n })} ·</span><button
 									type="button"
 									class="link"
 									onclick={() =>
-										reset(s.rows, s.id, `SECTION RESET · ${n} SETTING${n === 1 ? '' : 'S'}`)}
-									>{phone.current ? 'RESET' : 'RESET SECTION'}</button
+										reset(
+											s.rows,
+											s.id,
+											n === 1 ? m.settings_section_reset_one() : m.settings_section_reset({ n })
+										)}>{phone.current ? m.settings_reset() : m.settings_reset_section()}</button
 								>{/if}
 						</span>
 					</div>
@@ -1269,7 +1282,7 @@
 				<div class="a">{band.a}</div>
 				<div class="b">{band.b}</div>
 			</div>
-			<button type="button" class="sb-cell" onclick={undo}>UNDO</button>
+			<button type="button" class="sb-cell" onclick={undo}>{m.settings_undo()}</button>
 		</div>
 	{/if}
 {/snippet}
@@ -1292,7 +1305,10 @@
 		{/if}
 	{/if}
 	{#if rowChanged(row, values) && !needsWorkstation(row)}
-		<button type="button" class="reset" onclick={() => reset([row], row.id, `${row.label} RESET`)}
+		<button
+			type="button"
+			class="reset"
+			onclick={() => reset([row], row.id, m.settings_row_reset({ label: row.label }))}
 			>{resetWord(row)}</button
 		>
 	{/if}
@@ -2127,7 +2143,7 @@
 	{@const lan = data.viaLan}
 	{@const removable = v.managed && !v.on && !v.restarting && v.chromium.bytes !== null}
 	<div class="row wifi webview" class:dim={off}>
-		<div class="label top">WEBVIEW</div>
+		<div class="label top">{m.settings_webview()}</div>
 		<div class="ctl col">
 			{#if v.managed}
 				<form
@@ -2139,18 +2155,18 @@
 					aria-label="The engine's WebView"
 				>
 					<button name="on" value="off" aria-pressed={!on} disabled={webviewBusy || lan || off}
-						>{!on && v.restarting ? 'OFF · RESTARTING THE ENGINE…' : 'OFF'}</button
+						>{!on && v.restarting ? m.settings_off_restarting() : m.settings_off()}</button
 					>
 					<button
 						name="on"
 						value="on"
 						aria-pressed={on}
 						disabled={webviewBusy || lan || off || v.support === 'unsupported'}
-						>{on && v.restarting ? 'ON · RESTARTING THE ENGINE…' : 'ON'}</button
+						>{on && v.restarting ? m.settings_on_restarting() : m.settings_on()}</button
 					>
 				</form>
 			{:else}
-				<div class="wifi-value">{v.support === 'on' ? 'ON' : 'OFF'}</div>
+				<div class="wifi-value">{v.support === 'on' ? m.settings_on() : m.settings_off()}</div>
 			{/if}
 			<div class="wifi-meta" class:loud={v.status?.state === 'failed'}>
 				{v.managed ? '' : `${webviewWhere(data.edition)} · `}{v.line}
@@ -2465,7 +2481,7 @@
 {#snippet keptRows(k: KeepLines)}
 	<!-- The web edition only: where the library lives (handoff web-edition-start, Keep-Refused). -->
 	<div class="row device" data-row="kept">
-		<div class="label"><span class="full">KEPT</span></div>
+		<div class="label"><span class="full">{m.settings_kept_label()}</span></div>
 		<div class="ctl">
 			<div class="acct-body">
 				<div class="who">
@@ -2483,7 +2499,7 @@
 		{#if !phone.current}<div class="scope"><span class="sa">{devName}</span></div>{/if}
 	</div>
 	<div class="row device" data-row="cleared">
-		<div class="label"><span class="full">CLEARED BY</span></div>
+		<div class="label"><span class="full">{m.settings_cleared_label()}</span></div>
 		<div class="ctl">
 			<div class="acct-body">
 				<div class="who">
@@ -3116,8 +3132,8 @@
 			<div class="label">
 				{mine
 					? other
-						? `${deviceWord(d.kind, d.label)} · THIS`
-						: 'THIS'
+						? m.settings_device_this_after({ device: deviceWord(d.kind, d.label) })
+						: m.settings_device_this()
 					: deviceWord(d.kind, d.label)}
 			</div>
 			<div class="ctl">
@@ -3128,14 +3144,16 @@
 							{#if data.paired[d.id]}
 								{pairedMeta(data.paired[d.id], mine, n)}
 							{:else}
-								{mine ? 'OPEN NOW' : `LAST OPENED ${when(d.seenAt)}`} · {changedWord(n)}
+								{mine ? m.settings_open_now() : m.settings_last_opened({ when: when(d.seenAt) })} · {changedWord(
+									n
+								)}
 							{/if}
 						</div>
 					</div>
 					{#if !mine && myChanged === 0 && changedOn(plain(d.settings)) > 0}
 						<!-- A new device starts on the defaults; its first visit offers another's (question 1). -->
 						<button type="button" class="cell" disabled={off} onclick={() => startFromDevice(d.id)}
-							>START FROM</button
+							>{m.settings_start_from()}</button
 						>
 					{/if}
 					<button
@@ -3144,13 +3162,14 @@
 						class:acc={shownHere}
 						aria-pressed={shownHere}
 						disabled={off && !mine}
-						onclick={() => (showing = mine ? null : d.id)}>{shownHere ? 'SHOWING' : 'SHOW'}</button
+						onclick={() => (showing = mine ? null : d.id)}
+						>{shownHere ? m.settings_showing() : m.settings_show()}</button
 					>
 					{#if data.paired[d.id] && !mine && !data.viaLan}
 						<!-- A lost phone (doc/WIFI.md): at once, no confirm; a new code brings it back. -->
 						<form method="POST" action="?/signOutDevice" use:enhance class="cell-form">
 							<input type="hidden" name="id" value={d.id} />
-							<button type="submit" class="cell" disabled={off}>SIGN OUT</button>
+							<button type="submit" class="cell" disabled={off}>{m.settings_sign_out()}</button>
 						</form>
 					{/if}
 				</div>

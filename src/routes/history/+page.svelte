@@ -12,6 +12,7 @@
 	import { registerBack } from '$lib/focus';
 	import { coverSrc, seriesHref } from '$lib/library/links';
 	import type { HistoryRow } from '$lib/library/history';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * History: CONTINUE going further back. One row per series per day; a tap
@@ -113,9 +114,9 @@
 
 	{#if data.days.length === 0}
 		<section class="empty">
-			<div class="empty-label">00 — NO HISTORY</div>
-			<h2>Nothing read yet.</h2>
-			<p>Each day you read, the series you opened are listed here with how far you got.</p>
+			<div class="empty-label">{m.history_empty_label()}</div>
+			<h2>{m.history_empty_h()}</h2>
+			<p>{m.history_empty_p()}</p>
 		</section>
 		<div class="empty-after" aria-hidden="true"></div>
 	{:else}

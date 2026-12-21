@@ -3,7 +3,7 @@
 	import Band from '$lib/components/chrome/Band.svelte';
 	import { m } from '$lib/paraglide/messages';
 	import { num } from '$lib/i18n/format';
-	import { browserName } from '$lib/web/keep';
+	import { browserName, browserWords } from '$lib/web/keep';
 	import { copyIn, share } from '$lib/web/folder';
 	import { folder, refreshFolder } from '$lib/web/folder-state.svelte';
 	import { copyFits, doneLine, size } from '$lib/web/folder-view';
@@ -23,12 +23,14 @@
 	const CHOSEN_KEY = 'tsundoku.folder.chosen';
 	const f = $derived(folder.now);
 	let listing = $state(false);
-	let browser = $state('THE BROWSER');
+	let brand = $state<string | null>(null);
+	const named = $derived(browserWords(brand));
+	const browser = $derived(named.caps);
 	let quota = $state<{ quota: number; usage: number } | null>(null);
 	let chosen = $state<string | null>(null);
 
 	onMount(() => {
-		browser = browserName(navigator.userAgent) ?? 'THE BROWSER';
+		brand = browserName(navigator.userAgent);
 		try {
 			chosen = localStorage.getItem(CHOSEN_KEY);
 		} catch {
@@ -95,7 +97,7 @@
 				<div class="way">
 					<div class="t">{m.folder_copy_into({ browser })}</div>
 					<p>
-						{m.folder_copy_into_p({ browser: browser.charAt(0) + browser.slice(1).toLowerCase() })}
+						{m.folder_copy_into_p({ browser: named.within })}
 					</p>
 					{#if fits && quota}
 						<div class="k">

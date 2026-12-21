@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { ENGINE_STARTING, engineStartingLine } from '$lib/waiting';
+	import { engineStarting, engineStartingLine } from '$lib/waiting';
 	import type { EngineWait } from '$lib/web/engine-state';
 
 	/**
@@ -20,7 +20,7 @@
 
 <div class="starting" data-engine-starting={wait.step}>
 	<div class="band">
-		<div role="status">{ENGINE_STARTING}</div>
+		<div role="status">{engineStarting()}</div>
 		<div class="d" aria-hidden="true">{engineStartingLine(wait.step, now - wait.since)}</div>
 	</div>
 	<div class="meter" aria-hidden="true">

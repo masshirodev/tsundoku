@@ -4,6 +4,8 @@
  */
 
 import { langName as trackLangName } from '$lib/library/streams';
+import { m } from '../paraglide/messages.js';
+import { getLocale } from '../paraglide/runtime.js';
 
 /**
  * A language as the page says it: "JAPANESE", "PORTUGUESE (BRAZIL)". The
@@ -17,15 +19,17 @@ const DAY = 24 * 3600_000;
 /** "2 H AGO", "YESTERDAY", "12 OCT": when a choice was made, as the page says it. */
 export function when(at: number, now = Date.now()): string {
 	const ms = now - at;
-	if (ms < 60_000) return 'JUST NOW';
-	if (ms < 3600_000) return `${Math.floor(ms / 60_000)} MIN AGO`;
+	if (ms < 60_000) return m.when_just_now();
+	if (ms < 3600_000) return m.when_min_ago({ n: Math.floor(ms / 60_000) });
 	const today = new Date(now);
 	today.setHours(0, 0, 0, 0);
-	if (at >= today.getTime()) return `${Math.floor(ms / 3600_000)} H AGO`;
-	if (at >= today.getTime() - DAY) return 'YESTERDAY';
+	if (at >= today.getTime()) return m.when_h_ago({ n: Math.floor(ms / 3600_000) });
+	if (at >= today.getTime() - DAY) return m.when_yesterday();
+	// English is said the British way, day first ("12 OCT"), as the design has it.
+	const locale = getLocale() === 'en' ? 'en-GB' : getLocale();
 	return new Date(at)
-		.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
-		.toUpperCase()
+		.toLocaleDateString(locale, { day: 'numeric', month: 'short' })
+		.toLocaleUpperCase(locale)
 		.replace('SEPT', 'SEP');
 }
 
@@ -72,10 +76,11 @@ export function overrideLine(
 }
 
 /** "14 SERIES DIFFER →", "1 SERIES DIFFERS →", "3 BOOKS DIFFER →"; nothing at none. */
-export function differ(n: number, noun = 'SERIES'): string {
+export function differ(n: number, noun: 'SERIES' | 'BOOK' = 'SERIES'): string {
 	if (n <= 0) return '';
-	const word = noun === 'SERIES' || n === 1 ? noun : `${noun}S`;
-	return `${n} ${word} ${n === 1 ? 'DIFFERS' : 'DIFFER'} →`;
+	if (noun === 'BOOK')
+		return n === 1 ? m.settings_differ_books_one() : m.settings_differ_books({ n });
+	return n === 1 ? m.settings_differ_series_one() : m.settings_differ_series({ n });
 }
 
 /** A zoom cell's IN USE: the screen class this device is on now. */

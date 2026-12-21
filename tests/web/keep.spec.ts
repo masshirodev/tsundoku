@@ -3,11 +3,13 @@
  * each answer the browser can give, and the asking itself, with the browser's
  * storage stood in for.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { overwriteGetLocale } from '$lib/paraglide/runtime';
 import {
 	ASKED_KEY,
 	askToKeep,
 	browserName,
+	browserWords,
 	keepAskBand,
 	keepLines,
 	onFirstAdd,
@@ -24,6 +26,8 @@ const UA = {
 		'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'
 };
 
+afterEach(() => overwriteGetLocale(() => 'en'));
+
 describe('the browser’s name', () => {
 	it('names each, Edge before the Chrome it also claims to be', () => {
 		expect(browserName(UA.firefox)).toBe('FIREFOX');
@@ -35,6 +39,28 @@ describe('the browser’s name', () => {
 });
 
 const NEVER = 'NEVER SAVED TO A FILE';
+
+describe('a browser in words', () => {
+	it('a label, a sentence’s start and its middle; a nameless one is the browser', () => {
+		expect(browserWords('FIREFOX')).toEqual({
+			caps: 'FIREFOX',
+			first: 'Firefox',
+			within: 'Firefox'
+		});
+		expect(browserWords(null)).toEqual({
+			caps: 'THE BROWSER',
+			first: 'Your browser',
+			within: 'your browser'
+		});
+		overwriteGetLocale(() => 'pt-BR');
+		// The Portuguese sentences carry their own article: "O {browser}".
+		expect(browserWords(null)).toEqual({
+			caps: 'NAVEGADOR',
+			first: 'navegador',
+			within: 'navegador'
+		});
+	});
+});
 
 describe('what SETTINGS says', () => {
 	it('CLEARED BY ends with whether it was saved to a file, in all three answers', () => {
@@ -127,6 +153,25 @@ describe('what SETTINGS says', () => {
 		);
 		expect(l.band?.detail).toMatch(/^IT WAS ASKED/);
 		expect(l.kept.meta).toBe('NOT KEPT FOR SURE · THE BROWSER SAID NO');
+	});
+	it('in Portuguese too, a named browser and an unknown one alike', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		const refused = (browser: string | null) =>
+			keepLines('web', { persisted: false, asked: true, browser }, 'THIS TABLET', 'NUNCA');
+		expect(refused('FIREFOX')).toMatchObject({
+			band: { title: '○ ESTE NAVEGADOR PODE APAGAR A BIBLIOTECA' },
+			kept: { name: 'Neste navegador, em this tablet', ask: 'PEDIR DE NOVO' },
+			cleared: { meta: 'NADA É ENVIADO · NENHUMA OUTRA CÓPIA · NUNCA' }
+		});
+		expect(refused('FIREFOX').band?.detail).toMatch(/^O FIREFOX FOI CONVIDADO/);
+		expect(refused(null).band?.detail).toMatch(/^ELE FOI CONVIDADO/);
+		expect(refused(null).kept.meta).toBe('NÃO ESTÁ GARANTIDA · O NAVEGADOR DISSE NÃO');
+		expect(keepAskBand('FIREFOX').action).toBe('PERGUNTAR AO FIREFOX →');
+		expect(keepAskBand(null)).toEqual({
+			title: 'GUARDAR ESTA BIBLIOTECA NO NAVEGADOR',
+			detail: 'O NAVEGADOR PERGUNTA UMA VEZ · ATÉ LÁ, UM DISCO CHEIO PODE APAGÁ-LA',
+			action: 'PERGUNTAR →'
+		});
 	});
 });
 

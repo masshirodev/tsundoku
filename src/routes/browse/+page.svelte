@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '$lib/paraglide/messages';
 	import { backLink } from '$lib/back';
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
 	import { resolve } from '$app/paths';
@@ -263,16 +264,13 @@
 	{#if total === 0}
 		<!-- The first run: no repository ships. -->
 		<div class="empty">
-			<div class="lab">00 — NO SOURCES YET</div>
-			<div class="h">Nothing to browse yet.</div>
-			<p>
-				Sources come from extension repositories, and tsundoku ships none. Paste the address of a
-				repository you trust: it says what it holds before anything is installed.
-			</p>
+			<div class="lab">{m.browse_empty_label()}</div>
+			<div class="h">{m.browse_empty_h()}</div>
+			<p>{m.browse_empty_p()}</p>
 		</div>
 		<form method="GET" action={extensionsHref} class="field">
 			<input type="hidden" name="tab" value="repos" />
-			<label for="repo-address">REPOSITORY ADDRESS</label>
+			<label for="repo-address">{m.start_repo_address()}</label>
 			<div class="box">
 				<input
 					id="repo-address"
@@ -282,21 +280,22 @@
 					inputmode="url"
 					required
 				/>
-				<button type="submit">ADD</button>
+				<button type="submit">{m.browse_empty_add()}</button>
 			</div>
 		</form>
-		<div class="label first"><span>WHAT A REPOSITORY HOLDS</span><span></span></div>
+		<div class="label first"><span>{m.browse_holds_label()}</span><span></span></div>
 		<div class="holds">
-			<div class="hold"><span>MANGA, MANHWA, DOUJINSHI</span><span>A MIHON REPOSITORY</span></div>
-			<div class="hold"><span>ANIME</span><span>AN ANIYOMI REPOSITORY</span></div>
 			<div class="hold">
-				<span>NOVELS</span><span>AN LNREADER PLUGIN REPOSITORY</span>
+				<span>{m.start_holds_manga()}</span><span>{m.browse_holds_manga_repo()}</span>
+			</div>
+			<div class="hold">
+				<span>{m.start_holds_anime()}</span><span>{m.browse_holds_anime_repo()}</span>
+			</div>
+			<div class="hold">
+				<span>{m.start_holds_novels()}</span><span>{m.browse_holds_novels_repo()}</span>
 			</div>
 		</div>
-		<p class="prose">
-			The library, its search and every series still open without one. A series' DOWNLOAD row
-			appears once its source is installed.
-		</p>
+		<p class="prose">{m.browse_empty_prose()}</p>
 	{:else}
 		{#if list.pinned.length}
 			<!-- 01 — PINNED (c1142): what a search asks by default. Pinned sources

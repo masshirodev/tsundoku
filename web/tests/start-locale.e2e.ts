@@ -128,6 +128,46 @@ test.describe('a browser in Portuguese', () => {
 		);
 	});
 
+	test('the empty screens, IMPORT and SETTINGS’ frame are in Portuguese too', async ({ page }) => {
+		// Each screen's own words, then none of English's in the parts this
+		// edition's empty screens draw (a screen's top bar is not among them yet).
+		const screens: [string, string[], string][] = [
+			['/history', ['.empty'], pt.history_empty_h as string],
+			['/downloads', ['.empty', '.recent-row'], pt.downloads_empty_h as string],
+			['/browse', ['.empty', 'form.field', '.holds', 'p.prose'], pt.browse_empty_h as string],
+			['/import', ['section'], pt.import_where_head as string],
+			[
+				'/settings',
+				['.bar', '[data-row="kept"]', '[data-row="cleared"]'],
+				pt.name_settings as string
+			]
+		];
+		for (const [path, regions, said] of screens) {
+			await page.goto(path);
+			await ready(page);
+			await expect(page.locator(regions[0]).first(), path).toContainText(said);
+			for (const region of regions) {
+				const text = (await page.locator(region).first().innerText()).toLowerCase();
+				// SETTINGS names the device by catalog.ts' `deviceName` (THIS DESKTOP),
+				// not translated yet, and KEPT's line carries it.
+				const known = path === '/settings' ? ['THIS'] : [];
+				expect(
+					ENGLISH_ONLY.filter((f) => !known.includes(f) && text.includes(f.toLowerCase())),
+					`${path} ${region}`
+				).toEqual([]);
+			}
+		}
+		await page.goto('/browse');
+		await ready(page);
+		await expect(page.locator('.hold').last()).toContainText(pt.browse_holds_novels_repo as string);
+		await page.goto('/settings');
+		await ready(page);
+		await expect(page.locator('[data-row="kept"] .label')).toHaveText(
+			pt.settings_kept_label as string
+		);
+		await expect(page.locator('[data-row="kept"] .name')).toHaveText(/^Neste navegador, em /);
+	});
+
 	test('the choice of English in SETTINGS wins over the browser, on both sides', async ({
 		page,
 		context,

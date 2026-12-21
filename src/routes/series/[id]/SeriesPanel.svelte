@@ -2035,9 +2035,10 @@
 {#snippet dlGroup(row: DownloadRow)}
 	{#if notHere}
 		<NotYet
-			label="DOWNLOAD"
-			line="DOWNLOADING TO THIS DEVICE"
-			sub={anime ? 'NOTHING IS KEPT HERE' : 'READ ONLINE ABOVE · NOTHING IS KEPT HERE'}
+			what="download"
+			label={m.not_yet_download()}
+			line={m.not_yet_download_line()}
+			sub={anime ? m.not_yet_nothing_kept() : m.not_yet_read_above()}
 		/>
 		{#if row.cells.length}
 			<div class="row link-row dl-row">
