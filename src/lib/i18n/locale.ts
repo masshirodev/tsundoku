@@ -72,6 +72,20 @@ export const languagesFromHeader = (value: string | null | undefined): string[] 
 				.filter(Boolean)
 		: undefined;
 
+/**
+ * This device's languages, best first, as an `Accept-Language`-shaped list for
+ * BROWSE's first languages (`firstBrowseLanguages`). The self-hosted app reads
+ * the request's own header. The web edition reads the tab's list, as its app
+ * language does (hooks.server.ts): the relayed Accept-Language is each
+ * browser's service worker's own, and can disagree with the tab.
+ */
+export function browserLanguages(request: Request, web: boolean = __WEB_EDITION__): string | null {
+	if (!web) return request.headers.get('accept-language');
+	const tab =
+		languagesFromHeader(request.headers.get(LANGUAGES_HEADER)) ?? globalThis.navigator?.languages;
+	return tab?.length ? tab.join(',') : null;
+}
+
 /** What <html lang> says, for the client: the server already decided (hooks.server.ts). */
 export const localeFromLang = (lang: string | undefined): Locale =>
 	chosenLocale(lang) ?? baseLocale;

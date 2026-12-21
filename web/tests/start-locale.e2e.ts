@@ -169,4 +169,15 @@ test.describe('a browser whose languages and Accept-Language disagree', () => {
 
 		expect(foundIn(await drawnText(page), ENGLISH_ONLY)).toEqual([]);
 	});
+
+	for (const first of ['/browse', '/browse/extensions'])
+		test(`BROWSE’s first languages are the tab’s too, written by ${first}`, async ({ page }) => {
+			// The install's first visit to either writes them; SETTINGS › 07 draws them pressed.
+			await page.goto(first);
+			await ready(page);
+			await page.goto('/settings');
+			await ready(page);
+			const chosen = page.locator('form[action="?/browseLanguage"] button[aria-pressed="true"]');
+			await expect(chosen).toHaveText(['PT-BR', 'PT', 'EN']);
+		});
 });

@@ -67,7 +67,11 @@ lands on EXTENSIONS) if the setting was never chosen (`seedBrowseLanguages`,
 `src/lib/server/settings.ts`, called by both loads before anything reads the
 languages, so AVAILABLE's first list is filtered by them). The device's language
 is read in [`I18N.md`](I18N.md)'s order: its APP LANGUAGE, else the best tag of
-its browser's `Accept-Language`. The tag is lowercased and, when it has a
+its browser's `Accept-Language`. In the web edition it is the tab's own list
+(`navigator.languages`, relayed as `x-tsundoku-languages`), the one its app
+language follows, and never the relayed `Accept-Language`, which each
+browser's service worker sends its own way (`browserLanguages`,
+`src/lib/i18n/locale.ts`). The tag is lowercased and, when it has a
 region, brings its primary language too, since one source says `pt-BR` and
 another `pt`; an English tag is `en` alone; `en` comes last. So a Brazilian
 browser writes `pt-br,pt,en`, a Spanish one `es-419,es,en`, a Japanese one

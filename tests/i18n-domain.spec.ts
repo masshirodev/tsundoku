@@ -8,9 +8,11 @@ import {
 } from '$lib/paraglide/runtime';
 import { m } from '$lib/paraglide/messages';
 import {
+	browserLanguages,
 	chosenLocale,
 	ENDONYMS,
 	LANG_COOKIE,
+	LANGUAGES_HEADER,
 	languagesFromHeader,
 	localeFromCookieHeader,
 	localeFromLang,
@@ -120,6 +122,19 @@ describe('who decides the language', () => {
 		expect(languagesFromHeader('')).toBeUndefined();
 		expect(languagesFromHeader(null)).toBeUndefined();
 		expect(tabLocale(null, languagesFromHeader(['fr', 'pt-BR'].join(',')))).toBe('pt-BR');
+	});
+	it('BROWSE’s first languages: the request’s Accept-Language, and in a tab the tab’s list', () => {
+		const asked = (headers: Record<string, string>) =>
+			new Request('http://tsundoku.test/browse', { headers });
+		const both = asked({ 'accept-language': 'en-US,en;q=0.9', [LANGUAGES_HEADER]: 'pt-BR,en-US' });
+		expect(browserLanguages(both, false)).toBe('en-US,en;q=0.9');
+		expect(browserLanguages(both, true)).toBe('pt-BR,en-US');
+		expect(browserLanguages(asked({}), false)).toBeNull();
+		// A request that came through no tab: the worker's own languages, as the app language.
+		const worker = globalThis.navigator?.languages ?? [];
+		expect(browserLanguages(asked({ 'accept-language': 'fr' }), true)).toBe(
+			worker.length ? worker.join(',') : null
+		);
 	});
 	it('matches as the self-hosted server reads Accept-Language, list for list', () => {
 		// Every ordered pair of these tags, as navigator.languages lists them,
