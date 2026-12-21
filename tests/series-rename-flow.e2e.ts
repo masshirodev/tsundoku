@@ -128,7 +128,7 @@ test.afterAll(() => {
 });
 
 /**
- * DETAILS folds FILE on a phone and a TV: open it the way the user
+ * DETAILS folds FILE on a phone: open it the way the user
  * does, by its line, and wait for the answer, which comes once the page runs.
  */
 async function openDetails(page: Page) {

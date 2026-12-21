@@ -597,10 +597,10 @@ counted without reveal. On a TV it is the same page as elsewhere.
 
 ## The series screen's row
 
-**HIGHLIGHTS · 14 · 3 NOTES →** after ABOUT, above the phone's (and the TV's)
-DETAILS fold; after LISTS on the tablet and the desktop. Only when the series
-has one. A book's quotes are counted bare (`14`), a manga's pages and an
-anime's clips by their word (`6 PAGES · 1 NOTE`, `4 CLIPS`): `seriesLine`,
+**HIGHLIGHTS · 14 · 3 NOTES →** after ABOUT, above the phone's DETAILS fold
+(on a TV, under the block); after LISTS on the tablet and the desktop. Only
+when the series has one. A book's quotes are counted bare (`14`), a manga's
+pages and an anime's clips by their word (`6 PAGES · 1 NOTE`, `4 CLIPS`): `seriesLine`,
 `src/lib/library/highlights.ts`. It opens `/highlights?series=<id>`. The row
 is in the markup twice (after ABOUT, and in LISTS' group), one shown per
 layout, because the screen places rows with CSS `order` and the phone's fold

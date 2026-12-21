@@ -6,7 +6,7 @@ import { revealOn } from './helpers/reveal';
  * Tab and a screen reader read the series panel in the order it is drawn
  * (WCAG 2.4.3, doc/SERIES.md, "Two markups"). Where nothing folds, the
  * screen's order is the DOM's: DOWNLOAD, ABOUT, TAGS, the bands,
- * DIRECTION, SHELVES, LISTS to SOURCE, FILE; on a phone or a TV the bands,
+ * DIRECTION, SHELVES, LISTS to SOURCE, FILE; on a phone the bands,
  * SHELVES and ABOUT stand above DETAILS and TAGS stays inside it, and the other
  * copy of each of the four is `display: none`. A plain
  * `*.e2e.ts`, so it runs on the four device projects: the walk by Tab needs a
