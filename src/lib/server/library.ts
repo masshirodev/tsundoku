@@ -1362,31 +1362,77 @@ export type SearchResult = {
 	titleTotal: number;
 };
 
+/**
+ * One fold for both sides of a library search, the query and every name it is
+ * compared with: case, by the language's rules, and nothing else (an accent
+ * stays, as does punctuation). A shelf, a series and a Work are found by the
+ * same rule, so `CAFÉ` finds "café" wherever it is.
+ */
+const searchFold = (s: string) => s.toLocaleLowerCase();
+
+/**
+ * The `LIKE` that finds at least every name `searchFold` does, for the SQL
+ * pass a search narrows first. SQLite's `LIKE` folds ASCII letters only, and
+ * no SQL function may fold the rest (the tab's database has no user
+ * functions: `web/sqlite.js`), so each letter outside ASCII that has another
+ * case is any one character here, and the fold keeps the names that match.
+ */
+function widePattern(query: string): string {
+	return likePattern(query).replace(/[^\p{ASCII}]/gu, (c) =>
+		c.toLocaleLowerCase() !== c || c.toLocaleUpperCase() !== c ? '_' : c
+	);
+}
+
+/** The text members of a JSON list of names, as `json_each` with `a.type = 'text'` reads them. */
+function namesIn(raw: string | null, listsOnly: boolean): string[] {
+	let v: unknown;
+	try {
+		v = JSON.parse(raw ?? '');
+	} catch {
+		return [];
+	}
+	const all = Array.isArray(v)
+		? v
+		: listsOnly
+			? []
+			: v !== null && typeof v === 'object'
+				? Object.values(v)
+				: [v];
+	return all.filter((n): n is string => typeof n === 'string');
+}
+
 export function search(query: string, reveal: boolean, limit = 30): SearchResult {
 	const db = getDb();
-	const like = likePattern(query);
+	// A pass in SQL with the wide pattern, then the fold on what it found.
+	const like = widePattern(query);
+	const q = searchFold(query.trim());
+	const has = (name: string) => searchFold(name).includes(q);
 	const where = visibility(reveal);
 
-	const tags = db
-		.prepare(
-			`SELECT t.namespace, t.value, COUNT(DISTINCT s.id) AS n
+	const tags = (
+		db
+			.prepare(
+				`SELECT t.namespace, t.value, COUNT(DISTINCT s.id) AS n
 			FROM tags t JOIN series_tags st ON st.tag_id = t.id
 			JOIN series s ON s.id = st.series_id JOIN roots r ON r.id = s.root_id
 			WHERE t.value LIKE ? ESCAPE '\\' AND ${where}
-			GROUP BY t.id ORDER BY n DESC, t.value LIMIT 8`
-		)
-		.all(like) as { namespace: string; value: string; n: number }[];
+			GROUP BY t.id ORDER BY n DESC, t.value`
+			)
+			.all(like) as { namespace: string; value: string; n: number }[]
+	)
+		.filter((t) => has(t.value))
+		.slice(0, 8);
 
 	const shelves = listShelves({ reveal, withNew: false }).filter(
-		(s) => s.kind !== 'smart' && s.name.toLowerCase().includes(query.trim().toLowerCase())
+		(s) => s.kind !== 'smart' && has(s.name)
 	);
 
-	// A title match ranks above another name's, and that above a tag
-	// match, and each series appears once with the reason it matched. Another
-	// name is a member of `alt_titles` (a rename's old name, a seed's
-	// alternative), matched one by one, never the list's JSON text, so a
-	// query can't match across two names or a quote; a column that isn't a
-	// list (never written so, but its readers parse it bare) is no names.
+	// A title match ranks above another name's, that above a volume's, and
+	// that above a tag's, and each series appears once with the reason it
+	// matched. Another name is a member of `alt_titles` (a rename's old name,
+	// a seed's alternative), matched one by one, never the list's JSON text,
+	// so a query can't match across two names or a quote; a column that isn't
+	// a list (never written so, but its readers parse it bare) is no names.
 	// Nested, since CASE evaluates only the branch it takes and `json_type`
 	// throws on malformed JSON, where an AND may evaluate both sides.
 	const altNames = (alias: string) => `json_each(CASE WHEN json_valid(${alias}.alt_titles)
@@ -1396,78 +1442,87 @@ export function search(query: string, reveal: boolean, limit = 30): SearchResult
 		WHERE a.type = 'text' AND a.value LIKE @like ESCAPE '\\')`;
 	// A volume's own title is `entries.volume` (doc/BOOKS.md, "Volumes of a
 	// novel"), written by GROUP. A query that names only one volume finds the
-	// series it belongs to, once: an EXISTS, the same one-hit-per-series shape
-	// as a tag, and escaped as the neighbouring LIKEs are. A set-aside entry is
-	// no name of anything.
+	// series it belongs to, once: the same one-hit-per-series shape as a tag,
+	// and escaped as the neighbouring LIKEs are. A set-aside entry is no name
+	// of anything.
 	const volLike = `EXISTS (SELECT 1 FROM entries e
 		WHERE e.series_id = s.id AND e.shadowed = 0 AND e.volume <> ''
 			AND e.volume LIKE @like ESCAPE '\\')`;
-	const matched = `
-		FROM series s JOIN roots r ON r.id = s.root_id
-		WHERE ${where} AND (s.title LIKE @like ESCAPE '\\' OR ${altLike} OR ${volLike} OR s.id IN (
-			SELECT st.series_id FROM series_tags st JOIN tags t ON t.id = st.tag_id
-			WHERE t.value LIKE @like ESCAPE '\\'))`;
-	const titleTotal = (db.prepare(`SELECT COUNT(*) AS n ${matched}`).get({ like }) as { n: number })
-		.n;
+	const candidates = db
+		.prepare(
+			`SELECT s.id, s.title, s.alt_titles AS alts
+			FROM series s JOIN roots r ON r.id = s.root_id
+			WHERE ${where} AND (s.title LIKE @like ESCAPE '\\' OR ${altLike} OR ${volLike} OR s.id IN (
+				SELECT st.series_id FROM series_tags st JOIN tags t ON t.id = st.tag_id
+				WHERE t.value LIKE @like ESCAPE '\\'))`
+		)
+		.all({ like }) as { id: number; title: string; alts: string | null }[];
+	// Its volumes and tags the wide pass let through, in the order the reason names the first.
+	const volumesOf = db
+		.prepare(
+			`SELECT e.volume FROM entries e
+			WHERE e.series_id = ? AND e.shadowed = 0 AND e.volume <> ''
+				AND e.volume LIKE ? ESCAPE '\\'
+			ORDER BY e.position, e.id`
+		)
+		.pluck();
+	const tagsOf = db.prepare(
+		`SELECT t.namespace, t.value FROM series_tags st JOIN tags t ON t.id = st.tag_id
+		WHERE st.series_id = ? AND t.value LIKE ? ESCAPE '\\' ORDER BY t.namespace, t.value`
+	);
+	/** Which name found it, and its rank: so the tile under its new name doesn't look like a wrong answer. */
+	function foundBy(c: (typeof candidates)[number]): { rank: number; why: string } | null {
+		if (has(c.title)) return { rank: 0, why: 'TITLE' };
+		const alt = namesIn(c.alts, true).find(has);
+		if (alt !== undefined) return { rank: 1, why: `ALSO ${alt}` };
+		const vol = (volumesOf.all(c.id, like) as string[]).find(has);
+		if (vol !== undefined) return { rank: 2, why: `VOLUME ${vol}` };
+		const t = (tagsOf.all(c.id, like) as { namespace: string; value: string }[]).find((t) =>
+			has(t.value)
+		);
+		return t ? { rank: 3, why: `TAG ${t.namespace ? `${t.namespace} · ` : ''}${t.value}` } : null;
+	}
+	const found = new Map<number, { rank: number; why: string }>();
+	for (const c of candidates) {
+		const f = foundBy(c);
+		if (f) found.set(c.id, f);
+	}
+	const titleTotal = found.size;
+	const ranks = Object.fromEntries([...found].map(([id, f]) => [id, f.rank]));
 	const rows = db
 		.prepare(
 			cardQuery(
 				reveal,
-				`s.id IN (SELECT s.id ${matched})`,
-				`(s.title LIKE @like ESCAPE '\\') DESC, ${altLike} DESC, ${volLike} DESC, s.title COLLATE NOCASE`,
+				`s.id IN (SELECT value FROM json_each(@ids))`,
+				`json_extract(@ranks, '$."' || s.id || '"'), s.title COLLATE NOCASE`,
 				'LIMIT @limit'
 			)
 		)
-		.all({ like, limit }) as CardRow[];
-	const firstTag = db.prepare(
-		`SELECT t.namespace, t.value FROM series_tags st JOIN tags t ON t.id = st.tag_id
-		WHERE st.series_id = ? AND t.value LIKE ? ESCAPE '\\' ORDER BY t.namespace, t.value LIMIT 1`
-	);
-	const q = query.trim().toLowerCase();
-	// Which other name it was found by, by the same LIKE that found it, so
-	// the tile under its new name doesn't look like a wrong answer.
-	const altFound = db
-		.prepare(
-			`SELECT a.value FROM series s, ${altNames('s')}
-			WHERE s.id = @id AND a.type = 'text' AND a.value LIKE @like ESCAPE '\\'
-			ORDER BY a.key LIMIT 1`
-		)
-		.pluck();
-	// The volume a query named, so the hit says how it was found rather than
-	// looking like a wrong answer.
-	const volFound = db
-		.prepare(
-			`SELECT e.volume FROM entries e
-			WHERE e.series_id = @id AND e.shadowed = 0 AND e.volume <> ''
-				AND e.volume LIKE @like ESCAPE '\\'
-			ORDER BY e.position, e.id LIMIT 1`
-		)
-		.pluck();
-	const titles = rows.map((row) => {
-		if (row.title.toLowerCase().includes(q)) return { ...toCard(row), why: 'TITLE' };
-		const alt = altFound.get({ id: row.id, like }) as string | undefined;
-		if (alt) return { ...toCard(row), why: `ALSO ${alt}` };
-		const vol = volFound.get({ id: row.id, like }) as string | undefined;
-		if (vol) return { ...toCard(row), why: `VOLUME ${vol}` };
-		const t = firstTag.get(row.id, like) as { namespace: string; value: string } | undefined;
-		const why = t ? `TAG ${t.namespace ? `${t.namespace} · ` : ''}${t.value}` : 'TAG';
-		return { ...toCard(row), why };
-	});
+		.all({
+			ids: JSON.stringify([...found.keys()]),
+			ranks: JSON.stringify(ranks),
+			limit
+		}) as CardRow[];
+	const titles = rows.map((row) => ({ ...toCard(row), why: found.get(row.id)?.why ?? 'TITLE' }));
 
 	// A Work is found by its own names, whatever its parts are called: the run
 	// is one thing and searching for it must not hide it behind a part.
-	const workRows = db
-		.prepare(
-			`SELECT w.id, w.name FROM works w
+	const workRows = (
+		db
+			.prepare(
+				`SELECT w.id, w.name, w.other_names AS others FROM works w
 			WHERE (w.name LIKE @like ESCAPE '\\' OR EXISTS (SELECT 1 FROM json_each(
 					CASE WHEN json_valid(w.other_names) THEN w.other_names ELSE '[]' END) a
 				WHERE a.type = 'text' AND a.value LIKE @like ESCAPE '\\'))
 			AND EXISTS (
 				SELECT 1 FROM work_series ws JOIN series s ON s.id = ws.series_id
 				JOIN roots r ON r.id = s.root_id WHERE ws.work_id = w.id AND ${where})
-			ORDER BY w.name COLLATE NOCASE, w.id LIMIT @limit`
-		)
-		.all({ like, limit }) as { id: number; name: string }[];
+			ORDER BY w.name COLLATE NOCASE, w.id`
+			)
+			.all({ like }) as { id: number; name: string; others: string | null }[]
+	)
+		.filter((w) => has(w.name) || namesIn(w.others, false).some(has))
+		.slice(0, limit);
 	const workIds = workRows.map((w) => w.id);
 	const parts = byWork(partsOfWorks(workIds, reveal));
 	const covers = workCovers(workIds, reveal);
