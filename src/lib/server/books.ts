@@ -2686,8 +2686,8 @@ export type MergeResult = { seriesId: number; seasons: number; order: number[] }
  * other season's episodes, log rows, progress, source, folder and link move
  * onto it. The sheet's order is the season numbering. Refuses anything the
  * show cannot be: a selection that is not all anime, mixed hidden and visible
- * roots (`alike`), a season already merged, two Works, or a series that
- * already holds more than one season.
+ * roots (`alike`) or series in effect (`isHiddenSeries`), a season already
+ * merged, two Works, or a series that already holds more than one season.
  */
 export function mergeSeasons(opts: {
 	seriesIds: number[];

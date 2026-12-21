@@ -2063,7 +2063,8 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 	// show links the same entry. Filled by TMDB's timer and after a LINK, never
 	// while a screen waits; a screen draws what is here or nothing.
 	// `tmdb_offers_declined` is the user's NOT THIS on an offer (SEASON 4 IS OUT,
-	// a collection's GROUP →), which no later refresh asks again.
+	// a collection's GROUP →, MIGHT BE SEASON N's `show:<key>`), which no later
+	// refresh asks again.
 	`
 	CREATE TABLE tmdb_surroundings (
 		media TEXT NOT NULL CHECK (media IN ('tv', 'collection')),
