@@ -12,7 +12,7 @@
 	import { MediaQuery, SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { TV } from '$lib/device.svelte';
 	import { navigating, page } from '$app/state';
-	import { refreshUnlessLeaving } from '$lib/refresh';
+	import { pollWhileVisible, refreshInBackground, refreshUnlessLeaving } from '$lib/refresh';
 	import Banner from '$lib/components/chrome/Banner.svelte';
 	import { browser, version } from '$app/environment';
 	import UpdateModal from './UpdateModal.svelte';
@@ -311,11 +311,12 @@
 	let winH = $state(0);
 
 	// While an import runs on the workstation, follow it: the band's bytes and
-	// the arriving grid come from the job row, re-read every two seconds.
+	// the arriving grid come from the job row, re-read two seconds after each
+	// answer while the tab is shown. A refresh nobody asked for: it never takes
+	// over a tap on a series whose screen is still loading (`$lib/refresh`).
 	$effect(() => {
 		if (!scanning) return;
-		const timer = setInterval(() => void invalidateAll(), 2000);
-		return () => clearInterval(timer);
+		return pollWhileVisible(2000, refreshInBackground);
 	});
 	const justImported = $derived(data.scan !== null && data.scan.finishedAt !== null);
 	/** The web edition's scan end's ✕ posts what IMPORT FINISHED's does. */

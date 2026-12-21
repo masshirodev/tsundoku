@@ -162,6 +162,19 @@ by the address having moved. Back and forward are never retried, since they move
 address first, nor a `goto`, whose `replaceState` the navigation does not
 carry; a whole load has nothing in flight to take over
 (`tests/series-edit-flow.e2e.ts`, "a link pressed the moment a form answers").
+A poll is a refresh nobody asked for, so it goes through `refreshInBackground`
+(`src/lib/refresh.ts`), which skips while any navigation is on its way and
+while a back or forward step has moved the address off the screen (a popstate
+moves `location` before `navigating` shows anything); a screen that polls and
+is left by a back step it starts itself uses `refreshUnlessLeaving`. The polls
+ask through `pollWhileVisible`, the same file: again a set time after each
+answer, never on a clock, and nothing while the tab is hidden, asking once at
+once when it is shown again. The library's import poll (2 s), KEEP OFFLINE's
+strip on the series page (1 s) and a server's series page while a book
+downloads (1 s) use `refreshInBackground`; a book sent whole's download page
+(500 ms), whose ways out are its ← and the system's back, uses
+`refreshUnlessLeaving` (`tests/refresh.spec.ts`; `tests/browse-opds.e2e.ts`,
+"KEEP OFFLINE's poll never takes over ← or the system's back").
 HISTORY's
 EARLIER → pushes `/history?before=…`, the same path: its ← LIBRARY is then one
 step back to HISTORY's first page, saying BACK, as the browser's back would.

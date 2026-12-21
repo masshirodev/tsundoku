@@ -13,6 +13,8 @@
  * spec yet (doc/OPDS.md, "What is not done").
  */
 import type { Locator, Page } from '@playwright/test';
+import { createServer, request as askUpstream } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { expect, hydrated, test } from './fixtures';
 import { resetEngine } from './browse-world';
 import {
@@ -370,6 +372,137 @@ test('in the library: READ FROM the server, its rows read online, and KEEP OFFLI
 	await strip.getByRole('button', { name: 'KEEP OFFLINE' }).click();
 	await expect(strip).toContainText('ALL KEPT OFFLINE', { timeout: 20_000 });
 	await expect(page.locator('.entry', { hasText: 'ONLINE' })).toHaveCount(0);
+});
+
+/**
+ * A stand-in in front of a fake server that holds every ranged request (a
+ * book's download, piece by piece) until `release`, so a KEEP OFFLINE stays
+ * running for as long as a case needs. The fake servers' hrefs are paths, so
+ * everything asked through it stays on its address. Its port is the OS's.
+ */
+async function holdingDownloads(target: OpdsServer) {
+	const up = new URL(target.url);
+	const held: (() => void)[] = [];
+	let holding = true;
+	const server = createServer((req, res) => {
+		const go = () => {
+			const ask = askUpstream(
+				{
+					host: up.hostname,
+					port: up.port,
+					method: req.method,
+					path: req.url,
+					headers: { ...req.headers, host: up.host }
+				},
+				(answer) => {
+					res.writeHead(answer.statusCode ?? 502, answer.headers);
+					answer.pipe(res);
+				}
+			);
+			ask.on('error', () => res.destroy());
+			req.pipe(ask);
+		};
+		if (holding && req.headers.range) held.push(go);
+		else go();
+	});
+	await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+	const { port } = server.address() as AddressInfo;
+	return {
+		host: `127.0.0.1:${port}`,
+		held: () => held.length,
+		release() {
+			holding = false;
+			for (const go of held.splice(0)) go();
+		},
+		close: () =>
+			new Promise<void>((r) => {
+				server.closeAllConnections();
+				server.close(() => r());
+			})
+	};
+}
+
+test.describe('a poll while KEEP OFFLINE runs', () => {
+	// The screen behind is held with `page.route`, which never sees what the
+	// service worker asks for.
+	test.use({ serviceWorkers: 'block' });
+
+	test('in the library: KEEP OFFLINE’s poll never takes over ← or the system’s back on their way to a slow screen', async ({
+		page
+	}) => {
+		const proxy = await holdingDownloads(calibre);
+		try {
+			await page.goto('/browse/server/add');
+			await page.getByLabel('ADDRESS').fill(`${proxy.host}/opds`);
+			await page.getByRole('button', { name: 'CHECK →' }).click();
+			await page.getByLabel('NAME', { exact: true }).fill(OPDS_USER);
+			await page.getByLabel('PASSWORD').fill(OPDS_PASSWORD);
+			await page.getByRole('button', { name: 'SIGN IN AND CHECK →' }).click();
+			await page.getByRole('button', { name: 'ADD THE SERVER →' }).click();
+			await searchServer(page, 'orchard');
+			await page.locator('a.row', { hasText: 'Quiet Orchard' }).click();
+			const add = page.getByRole('button', { name: '+ ADD TO LIBRARY' });
+			const inLibrary = page.getByRole('link', { name: 'IN LIBRARY →' });
+			await expect(add.or(inLibrary)).toBeVisible();
+			if (await add.isVisible()) await add.click();
+			await inLibrary.click();
+			await expect(page).toHaveURL(/\/series\/\d+$/);
+			const seriesUrl = page.url();
+			const seriesPath = new URL(seriesUrl).pathname;
+			await hydrated(page);
+			const strip = page.locator('[data-opds-strip]');
+			await strip.getByRole('button', { name: 'KEEP OFFLINE' }).click();
+			// The first book's download is held: KEEP OFFLINE runs, and its strip asks again.
+			await expect(strip).toContainText('KEEPING BOOK 1 OF', { timeout: 15_000 });
+			await expect.poll(() => proxy.held(), { timeout: 15_000 }).toBeGreaterThan(0);
+			const polled: number[] = [];
+			page.on('request', (r) => {
+				if (new URL(r.url()).pathname === `${seriesPath}/__data.json`) polled.push(Date.now());
+			});
+			await expect.poll(() => polled.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+
+			// Every other screen's data takes three seconds: three of the poll's
+			// intervals, so a poll that took over a navigation would have its turn.
+			const slow = async (route: import('@playwright/test').Route) => {
+				if (new URL(route.request().url()).pathname === `${seriesPath}/__data.json`)
+					return route.continue();
+				await new Promise((r) => setTimeout(r, 3000));
+				await route.continue().catch(() => {});
+			};
+			await page.route(/\/__data\.json/, slow);
+
+			// The screen's ←, whatever its way (a back step or a push).
+			await page.locator('header.bar a.cell.back').click();
+			await expect(page).not.toHaveURL(seriesUrl, { timeout: 10_000 });
+			await expect(strip).toHaveCount(0, { timeout: 10_000 });
+			// It stays where it landed: no late refresh draws the series again.
+			const landed = page.url();
+			await page.waitForTimeout(1500);
+			expect(page.url()).toBe(landed);
+			await expect(strip).toHaveCount(0);
+
+			// The system's back (Esc, a phone's back) is a popstate, which moves the
+			// address before the screen behind loads. From the series again, its
+			// KEEP OFFLINE still running.
+			await page.unroute(/\/__data\.json/, slow);
+			await page.goto(seriesUrl);
+			await hydrated(page);
+			await expect(strip).toContainText('KEEPING BOOK 1 OF');
+			const ticks = polled.length;
+			await expect.poll(() => polled.length, { timeout: 10_000 }).toBeGreaterThan(ticks + 1);
+			await page.route(/\/__data\.json/, slow);
+			await page.goBack();
+			await expect(page).toHaveURL(landed, { timeout: 10_000 });
+			await expect(strip).toHaveCount(0, { timeout: 10_000 });
+			await page.waitForTimeout(1500);
+			expect(page.url()).toBe(landed);
+			await expect(strip).toHaveCount(0);
+		} finally {
+			await page.unrouteAll({ behavior: 'ignoreErrors' });
+			proxy.release();
+			await proxy.close();
+		}
+	});
 });
 
 test('in the library: START reads an unkept book from the server, as its row does, and offline it opens nothing', async ({
