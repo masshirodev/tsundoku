@@ -20,8 +20,16 @@ import {
 import type { Kind } from '../../library/kinds.ts';
 import { wantPictures } from './pictures.ts';
 import { keptOf } from '../../settings/catalog.ts';
-import { EngineError } from '../engine/client.ts';
-import { failed, isPaused, nextUp, queueRows, recover } from '../engine/queue.ts';
+import { EngineError, engineDownSince } from '../engine/client.ts';
+import {
+	DOWN_WAIT_MS,
+	failed,
+	isPaused,
+	nextUp,
+	queueRows,
+	recover,
+	waitFor
+} from '../engine/queue.ts';
 import { parseAnimeKey, type DownloadState } from '../../library/downloads.ts';
 import {
 	episodeNfo,
@@ -400,7 +408,7 @@ type EpisodeRow = {
 
 /**
  * Downloads one queued episode into its series' folder. Throws an
- * AnimeDownloadError (the queue counts the try); writes nothing half-done:
+ * AnimeDownloadError (the queue counts the try, but for the engine's `down`); writes nothing half-done:
  * the MKV is written beside its place and renamed.
  */
 export async function downloadEpisode(entryId: number, d: AnimeDeps): Promise<string> {
@@ -575,7 +583,15 @@ export async function runAnimeOnce(d: AnimeDeps): Promise<number> {
 		return 1;
 	} catch (err) {
 		const f = err instanceof AnimeDownloadError ? err.failure : 'source';
-		failed(job.entryId, f, (err as Error).message, d.now(), d.db);
+		// No engine is no fault of the episode's: it waits without a try, as a
+		// chapter does, so an engine restarting for an update fails no queue.
+		// One that stops after the list reaches here as the source's (ffmpeg
+		// says only that its input failed), but leaves the client's mark: the
+		// list was asked afresh at this try's start, so a mark set since is
+		// this try's (doc/ANIME.md, "Downloading").
+		if (f === 'down' || (f === 'source' && engineDownSince() !== null))
+			waitFor(job.entryId, 'down', d.now() + DOWN_WAIT_MS, d.db);
+		else failed(job.entryId, f, (err as Error).message, d.now(), d.db);
 		return 0;
 	}
 }

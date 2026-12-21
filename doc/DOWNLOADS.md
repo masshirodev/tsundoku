@@ -26,6 +26,7 @@ downloads](#where-each-edition-downloads) says.
 | How many at once       | 3 sources, a chapter each, 6 pages at a time | 1 chapter, 2 pages at a time, behind whatever the reader asks for | 1 item of the one queue, a page at a time                                              |
 | No room left           | the try fails, as any other                  | it waits, with no try spent, and goes on by itself                | the same, under the LIMIT or 2 GB free                                                 |
 | Tries                  | 3, from 15 s apart                           | 3, from 15 s apart                                                | KEEP ON PHONE's: 4, 30 s, 2 min and 8 min apart                                        |
+| No engine answering    | it waits 30 s, with no try spent             | the same                                                          | the same                                                                               |
 | Taking one chapter off | delete the file in the folder, and scan      | SELECT › REMOVE FILE                                              | SELECT › REMOVE FILE                                                                   |
 | DELETE a series        | its files go to the trash folder             | its files are erased                                              | erased                                                                                 |
 
@@ -73,7 +74,7 @@ leads ([`WEB-EDITION.md`](WEB-EDITION.md), "One tab leads"). What is different:
   over (Node, this repository's worker against a local engine, 2026-12-12).
 - **No network and no engine are waits, not failures.** The queue stands still
   with no network, and a chapter whose engine doesn't answer is asked again in
-  30 s, its tries untouched.
+  30 s, its tries untouched, as on a computer.
 - **A live screen's stream is ended by the server every 15 s** and opened again by
   the screen (`STREAM_MS`, `downloads-watch.ts`). Firefox ends a service worker,
   and the stream passing through it, after about 30 s, and that `EventSource`
@@ -345,7 +346,13 @@ place, page by page in order as they come, and renames it. One chapter per sourc
 A failure backs off: 15 s doubling, 60 s doubling for a rate limit or a site's
 browser check, capped at 30 minutes; after three tries the chapter is FAILED
 and waits for RETRY. A chapter the source doesn't list fails at once, with
-no retries.
+no retries. **An engine that doesn't answer is no try** (its connection
+refused, as while its container restarts for an update): the chapter stays
+QUEUED with `failure = 'down'`, its tries untouched, and is asked again in
+30 s (`waitFor` and `DOWN_WAIT_MS`, `src/lib/server/engine/queue.ts`), on a
+computer as in a tab and on THIS PHONE, so a restart fails no queue. An
+episode waits the same way ([`ANIME.md`](ANIME.md), "Downloading"). No room
+on a computer is still a try: nothing there reads the room before a chapter.
 
 **The device's backup carries the library's own keys and URLs**, never the
 source's new ones, and a series' folder title is fixed at its first download

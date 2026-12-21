@@ -240,6 +240,13 @@ export type Wait =
 	/** Nothing to ask with: no network, or no engine. */
 	| 'down';
 
+/**
+ * How long a row waits for an engine or a network that isn't there, before
+ * it is asked again: every lane's, so an engine restarting for an update
+ * costs a queue no try anywhere (doc/DOWNLOADS.md, "Tries").
+ */
+export const DOWN_WAIT_MS = 30_000;
+
 /** Puts a chapter back as it was, waiting for `why`: queued, its tries untouched. */
 export function waitFor(
 	entryId: number,

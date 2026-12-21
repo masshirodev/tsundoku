@@ -1319,6 +1319,16 @@ pure parts in `src/lib/library/anime-files.ts`).
   host's reason. With several servers it is the last one's. `/downloads` says it on an episode's FAILED row, without the
   server: `FAILED · THE HOST REFUSED THIS VIDEO · 3 TRIES`. The queue's
   `failure` stays `source`, so it is tried again as any source's failure is.
+- **An engine that isn't answering is no try**, as for a chapter
+  ([`DOWNLOADS.md`](DOWNLOADS.md), "The queue and the worker"): the episode stays QUEUED
+  with `failure = 'down'`, its tries untouched, and is asked again in 30 s
+  (`DOWN_WAIT_MS`). That holds for the list refused, and for an engine that
+  stops after giving it (a container restarting mid-episode), which reaches
+  the lane only as ffmpeg's failed input: the list is asked afresh at each
+  try, which clears the client's mark that the engine isn't answering, so a
+  mark set since is this try's (`engineDownSince`, `runAnimeOnce`). An
+  engine that stops in the middle of a stream it was sending is not caught
+  this way: ffmpeg takes the cut for the stream's end.
 - **Quality**: SETTINGS · EPISODES (1080P by default, 720P, 360P); ALL's
   confirmation asks again for its episodes, with each height's ABOUT size
   from the source's bitrate (`/api/anime/series/<id>/sizes`: one episode's

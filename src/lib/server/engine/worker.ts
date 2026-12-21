@@ -37,6 +37,7 @@ import {
 } from './device.ts';
 import {
 	backoffMs,
+	DOWN_WAIT_MS,
 	failed,
 	isPaused,
 	nextUp,
@@ -89,7 +90,8 @@ type Deps = {
 	pace?: Pace;
 	/**
 	 * Where what the worker runs on can run out or go away, the tab: it waits
-	 * for both, where a computer's downloader counts a try.
+	 * for room and for the network, where a computer's downloader has neither
+	 * to read. An engine that isn't answering is waited for in both.
 	 */
 	waits?: Waits;
 };
@@ -880,14 +882,11 @@ async function roomFor(job: QueueRow, d: Deps, waits: Waits): Promise<boolean> {
 	return fits(room, likelySize(job.seriesId, d.db));
 }
 
-/** How long a chapter waits for an engine or a network that isn't there. */
-const DOWN_WAIT_MS = 30_000;
-
 /**
  * One pass: starts what can start (one chapter per source, `lanes` sources),
  * and waits for those. Each finished chapter leaves the queue; a failed one
- * counts a try, but for what `waits` says to wait for. Returns how many
- * finished.
+ * counts a try, but for an engine that isn't answering (on a computer too) and
+ * what `waits` says to wait for in a tab. Returns how many finished.
  */
 export async function runOnce(d: Deps): Promise<number> {
 	if (isPaused()) return 0;
@@ -922,7 +921,10 @@ export async function runOnce(d: Deps): Promise<number> {
 				if (d.waits && isFull(err)) {
 					refusedAt = (await d.waits.room())?.free ?? 0;
 					waitFor(j.entryId, 'full', 0, d.db);
-				} else if (d.waits && (f === 'down' || !d.waits.online()))
+				} else if (f === 'down' || (d.waits && !d.waits.online()))
+					// No engine is no fault of the chapter's, in every edition: an
+					// engine restarting for an update would otherwise fail a whole
+					// queue in three tries. No network is the tab's to say.
 					waitFor(j.entryId, 'down', d.now() + DOWN_WAIT_MS, d.db);
 				else failed(j.entryId, f, (err as Error).message, d.now(), d.db);
 			}
