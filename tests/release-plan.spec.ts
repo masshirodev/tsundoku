@@ -166,6 +166,26 @@ describe('the pinned files (ops/release/versions.json)', () => {
 		// ffmpeg's chromaprint muxer, so no fpcalc is pinned or shipped.
 		expect(pins.fpcalc).toBeUndefined();
 	});
+
+	it('takes ffmpeg from one build that its publisher keeps: the last of a month', () => {
+		// BtbN keeps the last 14 daily builds and each month's last for two
+		// years (its README, "Release Retention Policy"): a daily one is gone
+		// in a fortnight, and a release with an empty cache cannot be built.
+		const tag = (platform: string) =>
+			/\/releases\/download\/autobuild-(\d{4})-(\d{2})-(\d{2})-\d{2}-\d{2}\//.exec(
+				(pins.ffmpeg[platform] as { url: string }).url
+			);
+		const win = tag('win-x64');
+		const linux = tag('linux-x64');
+		expect(win?.[0]).toBeDefined();
+		expect(win?.[0]).toBe(linux?.[0]);
+		const [y, m, d] = win!.slice(1).map(Number);
+		// The day after it is in the next month.
+		expect(new Date(Date.UTC(y, m - 1, d + 1)).getUTCMonth()).not.toBe(m - 1);
+		// LGPL and shared, as RELEASE.md's "Pinned" chose, on both.
+		for (const platform of ['win-x64', 'linux-x64'])
+			expect((pins.ffmpeg[platform] as { url: string }).url).toMatch(/-lgpl-shared-/);
+	});
 });
 
 describe('solverAt', () => {
@@ -418,5 +438,54 @@ describe('what the launcher gives the server', () => {
 				}
 		expect(given.size).toBeGreaterThan(10);
 		expect([...given].filter((k) => !(SERVER_ENV as readonly string[]).includes(k))).toEqual([]);
+	});
+});
+
+// ops/release/fonts.ts: Plex for a clip's burned line, unpacked from
+// @fontsource's WOFF. A TrueType file says what it must sum to: each table's
+// checksum in the directory, and the whole file's in head's
+// checkSumAdjustment. Both hold only if every byte is where the font had it.
+describe('IBM Plex Sans as TTF, beside the bundle’s ffmpeg', () => {
+	const sum = (b: Buffer) => {
+		let s = 0;
+		const padded = Buffer.alloc((b.length + 3) & ~3);
+		b.copy(padded);
+		for (let i = 0; i < padded.length; i += 4) s = (s + padded.readUInt32BE(i)) >>> 0;
+		return s;
+	};
+	it('is each face whole, as the font itself sums', async () => {
+		const { PLEX_FACES, woffToSfnt } = await import('../ops/release/fonts.ts');
+		const pkg = join(
+			fileURLToPath(new URL('..', import.meta.url)),
+			'node_modules/@fontsource/ibm-plex-sans'
+		);
+		for (const face of PLEX_FACES) {
+			const ttf = woffToSfnt(readFileSync(join(pkg, 'files', `ibm-plex-sans-latin-${face}.woff`)));
+			expect(ttf.readUInt32BE(0), face).toBe(0x00010000);
+			const n = ttf.readUInt16BE(4);
+			const tags: string[] = [];
+			let head = -1;
+			for (let i = 0; i < n; i++) {
+				const at = 12 + i * 16;
+				const tag = ttf.toString('latin1', at, at + 4);
+				tags.push(tag);
+				const offset = ttf.readUInt32BE(at + 8);
+				const table = Buffer.from(ttf.subarray(offset, offset + ttf.readUInt32BE(at + 12)));
+				if (tag === 'head') {
+					head = offset;
+					table.writeUInt32BE(0, 8);
+				}
+				expect(sum(table), `${face} ${tag}`).toBe(ttf.readUInt32BE(at + 4));
+			}
+			expect(tags).toEqual([...tags].sort());
+			expect(tags).toEqual(expect.arrayContaining(['cmap', 'glyf', 'head', 'name']));
+			const whole = Buffer.from(ttf);
+			whole.writeUInt32BE(0, head + 8);
+			expect((0xb1b0afba - sum(whole)) >>> 0, face).toBe(ttf.readUInt32BE(head + 8));
+		}
+	});
+	it('refuses what is not a WOFF 1.0 file', async () => {
+		const { woffToSfnt } = await import('../ops/release/fonts.ts');
+		expect(() => woffToSfnt(Buffer.from('wOF2' + '\0'.repeat(60)))).toThrow('Not a WOFF 1.0 file');
 	});
 });

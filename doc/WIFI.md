@@ -187,8 +187,12 @@ proto tcp`. firewalld: a rich rule in the default zone, limited to the
   `TSUNDOKU_FIREWALL_QUIET_MS`, and `TSUNDOKU_LAN_SELF_REACHES=1` (read by
   `startListeners`), which counts the computer's own requests as a phone's:
   the e2e's only "phone" is this machine on its own home address, so its two
-  NO PHONE HAS REACHED cases set it, and the skip itself is proved by
-  `tests/lan-listen.spec.ts` instead.
+  NO PHONE HAS REACHED cases set it, and so does every install a "phone"
+  pairs with (`tests/friend-setup.ts`'s, which serves every friend file but
+  the firewall's, and `friend-pair-firefox.e2e.ts`'s own). With it set, no
+  e2e walks the computer reaching itself: the mark is held by
+  `tests/lan-listen.spec.ts` and the pair route's refusal by
+  `tests/pair-code-db.spec.ts` instead.
 
 HELP's 04 says the same ([`HELP.md`](HELP.md)).
 
@@ -440,15 +444,16 @@ a time.
   checks in (`/api/devices/sync` with `register`) and has a row like any
   other, only with no SIGN OUT, since it holds no pairing, and nothing on the
   row says how it signed in.
-- Opening the QR's link on the computer itself redeems the code (using it
-  up) and pairs that tab, and a pairing, synced or not, keeps NO PHONE HAS
-  REACHED away across OFF and ON (`pairedCount()`), a tab that never synced
-  until it is pruned (above). Only the home
-  address typed in a second tab is left out (`ownAddress`). The listener
-  marks the computer's own requests `x-tsundoku-self: 1` (overwritten on
-  every request, so a phone can't send it), so the pair route
-  (`src/routes/pair/[code]/+server.ts`) could refuse to redeem one, as it
-  already refuses a request off the Wi-Fi; it doesn't yet.
+- Opening the QR's link on the computer itself pairs nothing: the code stays
+  good for the phone, and the tab goes to the home address' front page, which
+  asks that browser to sign in as any there. The listener marks the
+  computer's own requests `x-tsundoku-self: 1` (overwritten on every request,
+  so a phone can't send it), and the pair route
+  (`src/routes/pair/[code]/+server.ts`) refuses one as it refuses a request
+  off the Wi-Fi. Redeemed, it used the code up and kept NO PHONE HAS REACHED
+  away for good (`pairedCount()`). Held by `tests/pair-code-db.spec.ts`. The
+  e2e's phones are this machine, so an install they pair with sets
+  `TSUNDOKU_LAN_SELF_REACHES=1`.
 - A second computer in the same house counts as a phone reaching this one,
   which is right: its request crosses this computer's firewall as a phone's
   does. Only this computer's own requests are left out.
@@ -543,4 +548,6 @@ after OFF and ON; both with this machine standing for the phone by
 sets of HTTPS prefs and in Chromium as a Pixel 7, through a logging relay,
 lands on the welcome screen in one navigation, signed in; and the tick on GET
 STARTED); `friend-wifi.e2e.ts` also pins the panel's FOR THE APP digits and
-its arrangement around the address.
+its arrangement around the address. Both pair with this machine standing for
+the phone by `TSUNDOKU_LAN_SELF_REACHES`, set by `tests/friend-setup.ts` and
+by `friend-pair-firefox.e2e.ts`'s own install.

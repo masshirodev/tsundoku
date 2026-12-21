@@ -253,6 +253,9 @@ describe('withoutServerEnv (an update’s installer)', () => {
 			PROTOCOL_HEADER: 'x-tsundoku-proto',
 			TSUNDOKU_SERVE: 'local',
 			ENGINE_TOKEN: 'secret',
+			TSUNDOKU_FIREWALL_PLATFORM: 'win32',
+			TSUNDOKU_FIREWALL_PROBE: 'ufw',
+			TSUNDOKU_FIREWALL_QUIET_MS: '1',
 			PATH: 'C:\\Windows',
 			USERPROFILE: 'C:\\Users\\ami'
 		});

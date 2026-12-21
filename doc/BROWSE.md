@@ -412,10 +412,12 @@ episode's servers by id for ten minutes (`resolved`,
   The engine answers the throw with a 500 and its words, and
   `/api/anime/episode/<id>/videos` passes them on as `503 { failed: 'source',
 message }`; the case "an episode a site has only as a season's zip" pins
-  that much. The player doesn't read the words yet: it says NO SERVER
-  ANSWERED and "The source listed no servers for this episode", which is
-  untrue of a source that said why. Saying it belongs to the player
-  (`src/routes/read/[entry]/VideoPlayer.svelte`) and is still open.
+  that. The player knows the words the same way and says ONLY AS A SEASON
+  ZIP · NO SERVER TO TRY, with the source's words quoted, where it otherwise
+  says NO SERVER ANSWERED. TRY AGAIN and ANOTHER SOURCE stay. The episode
+  still counts as one its source sent no video for (NOT JUST THIS EPISODE,
+  [`ANIME.md`](ANIME.md), "NO SERVER is remembered"): the source has nothing
+  to play, and another may.
 
 The words aren't always true: a site that turns a source away for a moment can
 make Movies Mod say this of a show whose episodes it does list, so the band
@@ -991,8 +993,10 @@ which of the two is answering a check.
 
 ## Extensions and repositories
 
-`/browse/extensions`, BROWSE's back room, from the EXTENSIONS cell on its bar
-and from any failed source's row. Three tabs in the URL (`tab`), every
+`/browse/extensions`, BROWSE's back room, from the EXTENSIONS cell on its bar,
+from any failed source's row, and from SETTINGS › 07 — BROWSE's EXTENSIONS row
+([`SETTINGS.md`](SETTINGS.md)), whose counts are INSTALLED's own
+(`extensionCounts`). Three tabs in the URL (`tab`), every
 action a form post, so all of it works without script. The domain is
 `src/lib/server/engine/manage.ts` over `extensions.ts`.
 
@@ -1344,8 +1348,12 @@ never `backOrigin` (doc/NAVIGATION.md, "From a source"). EXTENSIONS draws one
 row per package (`{#each s.rows as r (r.pkg)}`), and the cell opens the first
 source BROWSE lists of it (`r.shown[0]`): a package with several languages
 still has one cell, since the list has no row per language to put a second on.
+A long list's CHANGE ▾ is a history entry of its own, so from there ← goes one
+step, says Back and closes the list, and the next ← goes to where SETTINGS was
+opened from; a pick or a SAVE on the way changes neither.
 `tests/browse-settings-back.e2e.ts` walks both origins, the reload, the new
-tab, the bookmark and forged origins, on a desktop and a phone.
+tab, the bookmark, forged origins, and CHANGE ▾ with a pick and a SAVE, on a
+desktop and a phone.
 
 Many sources have settings: a mirror, a language, image quality, a login. The
 engine describes them (`preferencesManga`); **tsundoku keeps the values**

@@ -88,6 +88,10 @@ describe('the catalogue', () => {
 		expect(rows).toEqual(['books-open-in', 'save', 'import']);
 		for (const word of ['save', 'file', 'backup']) expect(sectionFor(word), word).toBe('library');
 	});
+	it('07’s words find EXTENSIONS’ row, in English and in Portuguese', () => {
+		for (const word of ['extensions', 'ext', 'extensoes', 'Extensões', 'sources'])
+			expect(sectionFor(word), word).toBe('browse');
+	});
 	it('keeps the library’s keys apart from the device’s', () => {
 		expect(LIBRARY_KEYS).toContain('anime_download_audio');
 		expect(LIBRARY_KEYS).not.toContain('tsundoku.reader.fit');

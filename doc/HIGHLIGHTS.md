@@ -721,8 +721,8 @@ made is lost to a restart without a word: the owner marks it again.
   (`ops/release/versions.json`), so the encoder is chosen at run time: libx264 if
   this ffmpeg has it, else libopenh264 (the bundle's), else libvpx-vp9. The
   lane's spec (`tests/highlights-clips-db.spec.ts`) runs on either binary by
-  `FFMPEG` and `FFPROBE`, and has been run whole on the pinned n8.1.3
-  (`temp/lgpl/ffmpeg/bin/` after extracting the pinned archive): every case
+  `FFMPEG` and `FFPROBE`, and has been run whole on n8.1.3-25, the earlier pin,
+  and on n8.1.3-1018, the pin since (each extracted from its archive): every case
   passes there, frame-exact downloaded and streamed cuts past the first minute,
   every track with its default, and the still included, and a made clip's
   video says `ENCODER=Lavc62.28.103 libopenh264` (`Lavc63.1.101 libx264` on
@@ -824,10 +824,27 @@ the copy does not.
   BOTTOM and RAISED along the bottom, TOP along the top, at 7 % or 18 % of
   the frame from that edge. libass draws a box or an outline, not both, so a
   boxed line has no outline. The sheet's MP4 foot says it while a track is
-  chosen: `BURNED IN AT 100% · WHITE · BOX 60%`. **The face is not
-  promised**: libass reads TTF and OTF through fontconfig, the app's IBM Plex
-  is woff2 only, and the bundle's ffmpeg is the release's, so a machine
-  without IBM Plex Sans installed draws its own sans. A clip played on
+  chosen: `BURNED IN AT 100% · WHITE · BOX 60%`. **The face is the
+  app's, IBM Plex Sans, shipped beside the bundle's ffmpeg**: libass finds
+  faces through fontconfig, which reads TTF and OTF and not the app's WOFF2,
+  so the release writes Plex's Latin regular, italic, bold and bold italic as
+  TTF into `ffmpeg/fonts/` (`ops/release/fonts.ts`, unpacked from
+  @fontsource's WOFF, the same Plex the app draws with, with its OFL licence
+  beside them). Where that folder sits beside the ffmpeg the export runs
+  (`bundleFonts`), the burn's `FONTCONFIG_FILE` is a file of its own in the
+  highlights area (`.fontconfig/fonts.conf`, `fontConfig`) that names the
+  folder first and then includes what the machine read before: the file
+  `FONTCONFIG_FILE` already named, else `/etc/fonts/fonts.conf`, or Windows'
+  font folder. So a machine without Plex installed burns Plex, and a
+  character outside Latin-1 (Japanese, Cyrillic) still falls back to the
+  machine's own fonts. Only the `latin` subset ships: @fontsource cuts Plex
+  into subsets that are each a font of the one family, and libass chooses
+  among a family's files by weight and slant, not by which holds a
+  character. An ffmpeg that isn't the bundle's (a development box's) finds
+  the machine's fonts as it always did. Measured on this box's n9.0.2 with no
+  Plex installed: libass logs `fontselect: (IBM Plex Sans, 400, 0) ->
+…/IBMPlexSans-latin-400-normal.ttf` and draws it; the release's pinned
+  build was not run (its archive's address answers 404). A clip played on
   `/highlights` is a plain `<video controls>` and promises nothing of the
   look.
 - **Track kinds.** A streamed clip's tracks are SRT (the lane writes
@@ -837,8 +854,11 @@ the copy does not.
   with its word (`EN · PICTURES`) and refused by the route: burning one would
   need an `overlay` graph scaled to the picture, and no ffmpeg can make a test
   file of one from text to prove it.
-- **Fonts.** libass draws nothing without a font, and the release ships none.
-  Measured on the pinned n8.1.3 with `FONTCONFIG_FILE` at an empty config: ffmpeg
+- **Fonts.** libass draws nothing without a font. The release ships Plex's
+  Latin faces (above), so a Latin line always has one; a line in another
+  script needs one of the machine's. `tests/highlights-clip-export-db.spec.ts`
+  burns a clip with fontconfig told of nothing but the bundle's folder, and
+  reads the line in the pixels. Measured on n8.1.3-25, the earlier pin, with `FONTCONFIG_FILE` at an empty config: ffmpeg
   exits 0 and the MP4 carries no text (its frame byte-identical to NONE's), and
   its log says `Failed to load fontconfig fonts!` and `fontselect: failed to
 find any fallback with glyph`. So the export runs at `-loglevel info`, reads
@@ -885,7 +905,10 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   (its KEYS list leaves them out). Its layout is the owner's to choose.
 - **The MP4's burn-in on Windows is unmeasured.** The Windows bundle's ffmpeg
   finds fonts by its own fontconfig, and whether it finds any on a friend's
-  Windows is not known: no VM ran this. A machine with none fails the export
+  Windows is not known: no VM ran this. The bundle's Plex is named to it in
+  a config file of the export's own, with Windows' font folder after it
+  (`WINDOWSFONTDIR`), so a Latin line should find Plex there; that is not
+  measured either. A machine with none fails the export
   with NO FONT ON THE WORKSTATION TO DRAW THE SUBTITLES rather than make it
   textless ("The MP4"); the next release's smoke test is where to read it.
 - **A picture subtitle track (PGS, DVD) is not burned** into an MP4; it stays
@@ -923,7 +946,7 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   kept, with each track and NONE, the burn-in proven by pixels, one audio, the
   route's refusals and hidden 404, no font, the abort, the time limit, BUSY and
   the sweep. Runs on either ffmpeg by `FFMPEG` and `FFPROBE`, and has been run
-  on the pinned n8.1.3 as well as the system's.
+  on the pinned n8.1.3-1018 and the earlier n8.1.3-25 as well as the system's.
 - `tests/browse-player-clip.e2e.ts`: MARK IN, OUT and KEEP through real ffmpeg,
   NOTE on the made band, and SAVE CLIP's sheet (the MP4 downloaded and read by
   ffprobe, the phone's share sheet).

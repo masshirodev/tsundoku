@@ -154,28 +154,43 @@ phone, which the smoke machines have not got.
 7. **The bundle** gets the launcher, `LICENSE`, `README.txt` (the user's
    instructions, `ops/release/README.txt`), `release.json` (every commit and
    version in it) and `THIRD-PARTY-NOTICES.txt`, then is zipped (Windows) or
-   tarred with xz (Linux).
+   tarred with xz (Linux). Beside ffmpeg go IBM Plex Sans's faces as
+   TrueType (`ffmpeg/fonts/`, for a clip's burned line, which libass draws
+   only from a font fontconfig can read), unpacked by `ops/release/fonts.ts`
+   from `@fontsource/ibm-plex-sans`'s WOFF files, a dependency already, so
+   nothing is fetched; their SIL Open Font License goes beside them and into
+   `THIRD-PARTY-NOTICES.txt`.
 
 ## Pinned
 
-| Component    | Version                   | Why this one                                                                   |
-| ------------ | ------------------------- | ------------------------------------------------------------------------------ |
-| Node         | 24.16.0                   | the development toolchain's. Only the program and its licence ship.            |
-| JRE          | Temurin 21.0.13+9         | the engine needs Java 21 (its image is `distroless/java21`).                   |
-| ffmpeg       | BtbN n8.1.3, LGPL, shared | LGPL rather than GPL; the shared build is half the size. `ffplay` is left out. |
-| FlareSolverr | 3.4.6                     | the version the development compose file runs.                                 |
+| Component    | Version                | Why this one                                                                   |
+| ------------ | ---------------------- | ------------------------------------------------------------------------------ |
+| Node         | 24.16.0                | the development toolchain's. Only the program and its licence ship.            |
+| JRE          | Temurin 21.0.13+9      | the engine needs Java 21 (its image is `distroless/java21`).                   |
+| ffmpeg       | BtbN 8.1, LGPL, shared | LGPL rather than GPL; the shared build is half the size. `ffplay` is left out. |
+| FlareSolverr | 3.4.6                  | the version the development compose file runs.                                 |
 
 `ops/release/versions.json` is the source of truth; this table is what it
-pins as written. BtbN deletes old builds after a while, which is what the
-cache is for. To change a pin, take the new file's checksum from its project
+pins as written. **BtbN keeps the last build of each month for two years**
+and only the last 14 daily builds besides (its README, "Release Retention
+Policy"), so ffmpeg is pinned to a month's last build, both platforms from
+the same one: `autobuild-2026-11-30-12-45`, release/8.1 at
+n8.1.3-1018-g945159fc5b. A daily build was pinned before it
+(`autobuild-2026-10-28-19-47`, n8.1.3-25) and was deleted, so a release
+could be built only where the archive was already cached;
+`tests/release-plan.spec.ts` now refuses a pin that is not a month's last.
+The project's releases now answer under `FFmpeg-Builds/FFmpeg-Builds` on
+GitHub, which is where the URLs point. To change a pin, take the new file's checksum from its project
 (Node's `SHASUMS256.txt`, Adoptium's API, GitHub's asset digest), never from
 a download of your own, and say so in the commit.
 
 **The pinned ffmpeg fingerprints by itself.** It is built `--enable-chromaprint`
 on both platforms: `ffmpeg -hide_banner -muxers` prints `E chromaprint
 Chromaprint`, and a six-second tone through `-f chromaprint -fp_format raw`
-gives 108 bytes, 27 points, exactly what `fpcalc` gives for the same tone
-(measured on the pinned Linux archive, sha256 `6d2016ff…`). So a bundle needs
+gives 108 bytes, 27 points (measured on the pinned Linux archive, sha256
+`179ac9ed…`; the earlier pin, n8.1.3-25, gave the same 108 bytes, exactly
+what `fpcalc` gives for that tone). The Windows archive's muxer and its
+fingerprint smoke (`smoke/fingerprint.ps1`) are run at the next release. So a bundle needs
 no chromaprint program beside it (`src/lib/server/anime/fingerprint.ts`
 prefers the muxer), and the smoke test checks that the bundle's own ffmpeg
 still can make points: a future pin without the muxer is the risk, not this
@@ -196,6 +211,7 @@ tsundoku/
   jre/                        Temurin
   engine/engine.jar
   ffmpeg/bin (+ lib on Linux)
+  ffmpeg/fonts/               IBM Plex Sans as TTF, for a clip's burned line (ops/release/fonts.ts)
   LICENSE  README.txt  release.json  THIRD-PARTY-NOTICES.txt
   flaresolverr/               only once its optional archive is unzipped here
 ```

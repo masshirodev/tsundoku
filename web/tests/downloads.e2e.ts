@@ -63,6 +63,8 @@ test.beforeAll(async () => {
 });
 /** A little less than any chapter weighs. */
 const CHAPTER_BYTES = 800 * 810 * 3 * PAGES;
+/** What Firefox's stand-in for the server worker's `estimate` says once it has a quota. */
+const QUOTA_FIXED = 'stand-in quota fixed';
 
 type Call = {
 	method: string;
@@ -445,13 +447,17 @@ test('no room for a second chapter: it waits, says so, and goes on when the firs
 			await isHere(page, 1);
 
 			/**
-			 * Room for half a chapter more, past the tenth kept back. Chromium's quota
-			 * is made small for real. Firefox has no switch for one origin in a
-			 * running browser, so there the server worker's `estimate` is stood in,
-			 * as it would answer at the start of each visit, and no write is really
-			 * refused.
+			 * Room for half a chapter more. Chromium's quota is made small for real,
+			 * and its `estimate` never says so (it answers what is used and 10 GiB
+			 * more), so there the browser refuses the write and the tenth kept back
+			 * plays no part. Firefox has no switch for one origin in a running
+			 * browser, so there the server worker's `estimate` is stood in, as it
+			 * would answer once a visit has begun, with half a chapter past the tenth,
+			 * and no write is really refused.
 			 */
 			let halfMore = async () => {};
+			/** In Firefox, the next visit's stand-in has its quota. */
+			let fixedOnce = async () => {};
 			const row2 = row(page, 2).getByRole('button', { name: /^Download/ });
 			if (browserName === 'chromium') {
 				const cdp = await context.newCDPSession(page);
@@ -472,10 +478,11 @@ test('no room for a second chapter: it waits, says so, and goes on when the firs
 				// What was written of it went, and the library still answers.
 				await expect.poll(() => kept(page), { timeout: 30_000 }).toHaveLength(1);
 				halfMore = async () => {
-					await quota(Math.round(((await usage(page)) + CHAPTER_BYTES / 2) / 0.9));
+					await quota((await usage(page)) + CHAPTER_BYTES / 2);
 				};
 			} else {
-				await context.addInitScript((room) => {
+				const standIn = { room: CHAPTER_BYTES / 2, said: QUOTA_FIXED };
+				await context.addInitScript(({ room, said }) => {
 					const Real = window.Worker;
 					window.Worker = new Proxy(Real, {
 						construct(real, [at, options]) {
@@ -488,7 +495,10 @@ test('no room for a second chapter: it waits, says so, and goes on when the firs
 								let quota = 0;
 								navigator.storage.estimate = async () => {
 									const { usage } = await ask();
-									quota ||= Math.round((usage + ${room}) / 0.9);
+									if (!quota) {
+										quota = Math.round((usage + ${room}) / 0.9);
+										console.info('${said}');
+									}
 									return { usage, quota };
 								};
 								const get = fetch.bind(globalThis);
@@ -499,7 +509,15 @@ test('no room for a second chapter: it waits, says so, and goes on when the firs
 							return Reflect.construct(real, [URL.createObjectURL(blob), options]);
 						}
 					});
-				}, CHAPTER_BYTES / 2);
+				}, standIn);
+				// Fixed at a visit's first question, not as it starts: what the
+				// visit itself writes is counted a few seconds after.
+				fixedOnce = () =>
+					new Promise<void>((done) =>
+						page.on('worker', (w) =>
+							w.on('console', (m) => void (m.text() === QUOTA_FIXED && done()))
+						)
+					);
 				await open(page, path);
 				await row2.click();
 			}
@@ -523,8 +541,12 @@ test('no room for a second chapter: it waits, says so, and goes on when the firs
 			await expect(band).toBeVisible();
 
 			// The first gives its space back, and the second goes on by itself.
+			const fixed = fixedOnce();
 			await open(page, path);
 			await halfMore();
+			// Asked after REMOVE FILE, the stand-in's quota would leave room for half a
+			// chapter again.
+			await fixed;
 			await select(page, [1], /^REMOVE FILE/);
 			await isHere(page, 2);
 			await expect(row(page, 3)).toHaveClass(/dl-queued/);

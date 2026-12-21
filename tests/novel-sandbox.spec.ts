@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { fork } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { hostExecArgv, NovelHost } from '$lib/server/novels/host';
@@ -117,7 +117,8 @@ describe('the plugin host’s process, for whatever gets out of the context', ()
 		const file = join(store, `probe-${Math.random().toString(36).slice(2)}.cjs`);
 		writeFileSync(file, code);
 		return new Promise((ok, fail) => {
-			const child = fork(file, [], {
+			// Its real path, as the host's own is started (host.ts, `root`).
+			const child = fork(realpathSync(file), [], {
 				execArgv: hostExecArgv(store),
 				env: {},
 				stdio: ['ignore', 'pipe', 'pipe', 'ipc']

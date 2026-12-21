@@ -205,7 +205,10 @@ its SETTINGS, search inside it.
   seconds later, and the extension then refuses with something untrue: Movies
   Mod finds its season pages but no episode links on them, and says "Only Zip
   Pack Available" for a show whose episodes the preview had just listed.
-  FOLLOW and REFRESH still ask afresh, as does a preview older than that.
+  FOLLOW and REFRESH still ask afresh, as does a preview older than that: its
+  ▶ and ADD then say the words as the source's claim, with its own text
+  ([`BROWSE.md`](BROWSE.md), "A pack of seasons, and an episode only in a
+  season's zip").
 - **Seasons.** A season comes from the episode's own name where the engine
   flattens a source's seasons into one entry ("Season 2 - Episode 3", or with
   no dash when the episode follows the season straight away, "Season 4 Ep 8",
@@ -311,8 +314,9 @@ once a candidate is picked, and MOVE never waits on it.
   final address, or the page's first words, say so). **not-video**: a 2xx that
   is a web page where media was expected, by its content type **and** its first
   bytes, since some hosts dress segments as `text/html` and they play; the
-  bytes read to tell are put back, never the file buffered. A playlist that
-  isn't one is passed on as it came. A 5xx, a timeout and the engine being down
+  bytes read to tell are put back, never the file buffered. A `.m3u8`
+  address that answers a web page is one of these too, where a playlist was
+  expected; any other text that isn't a playlist is passed on as it came. A 5xx, a timeout and the engine being down
   are none of these. The media route answers a host's failure 502 with
   `{ message, host }`, which a `<video>` and hls.js never show the player, so
   the last one is kept in memory beside the token, and beside every playlist it
@@ -536,10 +540,10 @@ also checks its frozen copy of `syncEndingAt` against the app's own rule on
 every entry.
 
 **ffmpeg's chromaprint muxer is the way** (`-f chromaprint -fp_format raw`),
-and every release bundle's pinned ffmpeg has it: BtbN's n8.1.3 LGPL build is
+and every release bundle's pinned ffmpeg has it: BtbN's 8.1 LGPL build is
 `--enable-chromaprint`, prints `E chromaprint Chromaprint` from `-muxers`, and
-makes 27 points of a six-second tone, exactly as `fpcalc` does
-([`RELEASE.md`](RELEASE.md), "Pinned"). Arch's ffmpeg (n9.0.1) is built
+makes 27 points of a six-second tone, as the earlier pin did, exactly as
+`fpcalc` does ([`RELEASE.md`](RELEASE.md), "Pinned"). Arch's ffmpeg (n9.0.1) is built
 without the muxer, so on such a build the extractor falls back to
 **`fpcalc`**, chromaprint's own program from the `chromaprint` package, fed
 the same audio through the same ffmpeg; the points are the same. Either way
@@ -1202,10 +1206,13 @@ no H.264.
   ours, so nothing is built for playback: the handoff's own "if only the
   latter, the clip promises nothing". A clip burned into an MP4 is cut in the
   look ([`HIGHLIGHTS.md`](HIGHLIGHTS.md), "The MP4").
-- **The burned line's face is the machine's.** libass reads TTF and OTF
-  through fontconfig, and the app's IBM Plex is woff2 only, so a workstation
-  without IBM Plex Sans installed burns its own sans; the size, colour, box,
-  outline and place are the look's.
+- **The burned line's face is Plex for Latin text only.** The release ships
+  IBM Plex Sans as TTF beside its ffmpeg and the export points fontconfig at
+  it ([`HIGHLIGHTS.md`](HIGHLIGHTS.md), "The MP4"), so a workstation without
+  Plex burns Latin text in Plex; another script (Japanese, Cyrillic) falls
+  back to the machine's own fonts, and an ffmpeg that isn't the bundle's
+  finds only the machine's. The size, colour, box, outline and place are the
+  look's.
 - **Each series' subtitle size is gone.** The handoff makes the look the
   library's, so migration 89 took the size once (SETTINGS' default if set,
   else the last choice, else M), wrote it into the look as 80, 100 or 125 %,
@@ -1215,7 +1222,8 @@ no H.264.
 
 - A clip played on `/highlights` draws the browser's own controls and no
   line of ours, so it does not follow the look.
-- The burned-in line is not drawn in IBM Plex unless the machine has it.
+- The burned-in line is drawn in IBM Plex for Latin text only: the bundle
+  ships Plex's `latin` subset, and other scripts take the machine's fonts.
 - The browser's own picture-in-picture draws the track its own way: the
   look cannot reach it.
 
@@ -1311,6 +1319,18 @@ pure parts in `src/lib/library/anime-files.ts`).
   host's reason. With several servers it is the last one's. `/downloads` says it on an episode's FAILED row, without the
   server: `FAILED · THE HOST REFUSED THIS VIDEO · 3 TRIES`. The queue's
   `failure` stays `source`, so it is tried again as any source's failure is.
+- **An engine that isn't answering is no try**, as for a chapter
+  ([`DOWNLOADS.md`](DOWNLOADS.md), "The queue and the worker"): the episode stays QUEUED
+  with `failure = 'down'`, its tries untouched, and is asked again in 30 s
+  (`DOWN_WAIT_MS`). That holds for the list refused, and for an engine that
+  stops after giving it (a container restarting mid-episode), which reaches
+  the lane only as ffmpeg's failed input: such a failure waits only when the
+  client's mark that the engine isn't answering was set during this try
+  (`engineDownSince`, `runAnimeOnce`). An older mark doesn't count: a list
+  that times out, or a source with no extension installed, clears nothing,
+  and those spend their try. An
+  engine that stops in the middle of a stream it was sending is not caught
+  this way: ffmpeg takes the cut for the stream's end.
 - **Quality**: SETTINGS · EPISODES (1080P by default, 720P, 360P); ALL's
   confirmation asks again for its episodes, with each height's ABOUT size
   from the source's bitrate (`/api/anime/series/<id>/sizes`: one episode's
@@ -1531,6 +1551,14 @@ through the one writer, and is queued in the episode lane unless watched,
 fifty a run at most, oldest first. Places follow the source's order, so an
 episode it inserted moves the ones after it. A source that fails isn't
 recorded as asked.
+
+**An episode the series already has takes the plan's season, number and label
+too** (`replanEpisodes`, `src/lib/server/anime/replan.ts`), on FOLLOW's ask, on
+REFRESH and on an ADD that promotes a browsing record, so a series written by
+a planner fixed since heals the next time its source is asked. What the user
+set stays: watched, the place in an episode, a filler or recap mark. In a
+series with season rows, a plan from the show's own key, stamped with no
+season, keeps every stored season and rewrites the number and label alone.
 
 **FOLLOW asks the last season's source** (`followOrigin` in
 `season-facts.ts`): of a series with season rows, the highest season it knows

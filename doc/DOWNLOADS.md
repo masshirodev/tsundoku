@@ -26,6 +26,7 @@ downloads](#where-each-edition-downloads) says.
 | How many at once       | 3 sources, a chapter each, 6 pages at a time | 1 chapter, 2 pages at a time, behind whatever the reader asks for | 1 item of the one queue, a page at a time                                              |
 | No room left           | the try fails, as any other                  | it waits, with no try spent, and goes on by itself                | the same, under the LIMIT or 2 GB free                                                 |
 | Tries                  | 3, from 15 s apart                           | 3, from 15 s apart                                                | KEEP ON PHONE's: 4, 30 s, 2 min and 8 min apart                                        |
+| No engine answering    | it waits 30 s, with no try spent             | the same                                                          | the same                                                                               |
 | Taking one chapter off | delete the file in the folder, and scan      | SELECT › REMOVE FILE                                              | SELECT › REMOVE FILE                                                                   |
 | DELETE a series        | its files go to the trash folder             | its files are erased                                              | erased                                                                                 |
 
@@ -73,7 +74,7 @@ leads ([`WEB-EDITION.md`](WEB-EDITION.md), "One tab leads"). What is different:
   over (Node, this repository's worker against a local engine, 2026-12-12).
 - **No network and no engine are waits, not failures.** The queue stands still
   with no network, and a chapter whose engine doesn't answer is asked again in
-  30 s, its tries untouched.
+  30 s, its tries untouched, as on a computer.
 - **A live screen's stream is ended by the server every 15 s** and opened again by
   the screen (`STREAM_MS`, `downloads-watch.ts`). Firefox ends a service worker,
   and the stream passing through it, after about 30 s, and that `EventSource`
@@ -100,6 +101,13 @@ at 25 MB when it never had one.
   pool's only word for it. Both wait (`isFull`), neither leaves half a file, and
   that chapter isn't tried again until the browser says there is more room than
   it said then, or something is removed, or the next visit.
+- **In Chrome and Chromium the refusal is all there is.** Their estimate is what
+  is used plus a fixed 10 GiB, whatever the disk or a quota set over CDP
+  (WEB-EDITION.md, "A private window in Chrome", measured), so the room kept back
+  is kept back only from that number, and a full device is known when a write
+  is refused. Firefox's estimate is the browser's own, and there the worker
+  stops while there is still room. `web/tests/downloads.e2e.ts` holds each:
+  Chromium's quota made small for real, Firefox's `estimate` stood in.
 - **DOWNLOADS says so** in the band PAUSED uses: `NO ROOM LEFT · 2 WAIT`, with
   what is used and left. The progress band and the line at the foot say the same
   two numbers. They are the whole site's, the app and its library included, and
@@ -193,6 +201,47 @@ Of the other Mihon folders on disk, the library's own `Mihon/` (the tablet's
 synced folder) is read for its `Mihon/autobackup` backup, which brings a series,
 its chapters and its reading but attaches no files. Any other device's `Mihon/`
 folder is not read.
+
+### Two series of one title
+
+Mihon names a series' folder by its source's name and language and the series'
+title, so two series of one title at one source (two editions, a remake), or at
+two sources of one name, would write to one folder. On a computer or in a tab
+the second's chapter replaced the first's of the same name; on THIS PHONE the
+first's file was taken for the second's, which was then never fetched and
+opened the wrong pages. Mihon's own layout has the same collision.
+
+So before a chapter's place is worked out (a download, a hand-over to the
+phone, a round looking for what landed), `ownFolders` (`engine/worker.ts`)
+gives every series a folder of its own: where two would meet, one keeps the
+title and the other's folder title takes a mark, `A Strip (2)`, then `(3)`,
+whichever is free. Folders are compared as a phone's storage compares them,
+without case, so `A Strip` and `A STRIP` meet too. The title with its mark is
+the series' folder title (`engine_series.title`, a grouped book's
+`engine_title`), and the device's backup names the series by it, so the import
+finds each folder's own series with nothing else told. The series' own title,
+the one every screen shows, does not change: tsundoku's own backup is never
+taken as the source's words ([`SERIES.md`](SERIES.md), "Who speaks for the source").
+
+**Who keeps the title:** the one with files in the folder already, then the
+one here first (its first chapter's entry, which keeps its id through GROUP
+and UNGROUP). One with files is never given a mark: its files are where its
+name says, so every existing folder stays readable. Two that both have files
+in one folder (downloaded before this) keep sharing it: what each has stays
+readable, and a chapter name both have still meets.
+
+`tests/downloads-editions-db.spec.ts` ("two series of one title", and the
+phone's cases) downloads both on a computer, in a tab's worker and through the
+phone's stand-in, and reads back each file's own chapter.
+
+One title from two sources of different names (`Made Up` and `Made Up Check`,
+which read one site, so the series' addresses are the same) is no collision:
+each source has its folder. The same spec adds both with ADD, downloads a
+chapter of each and finds them at the next start, in every edition, and both
+keep their chapters. A phone was seen putting the second's chapters back to
+ONLINE at its next start (an emulator, wave 54); the server's side does not do
+it with the phone's stand-in, on this code or on wave 54's, so what is left is
+the app's own side, which no spec here runs.
 
 ## Attaching
 
@@ -304,13 +353,23 @@ place, page by page in order as they come, and renames it. One chapter per sourc
 A failure backs off: 15 s doubling, 60 s doubling for a rate limit or a site's
 browser check, capped at 30 minutes; after three tries the chapter is FAILED
 and waits for RETRY. A chapter the source doesn't list fails at once, with
-no retries.
+no retries. **An engine that doesn't answer is no try** (its connection
+refused, as while its container restarts for an update): the chapter stays
+QUEUED with `failure = 'down'`, its tries untouched, and is asked again in
+30 s (`waitFor` and `DOWN_WAIT_MS`, `src/lib/server/engine/queue.ts`), on a
+computer as in a tab and on THIS PHONE, so a restart fails no queue. An
+episode waits the same way ([`ANIME.md`](ANIME.md), "Downloading"). No room
+on a computer is still a try: nothing there reads the room before a chapter.
 
 **The device's backup carries the library's own keys and URLs**, never the
 source's new ones, and a series' folder title is fixed at its first download
 (`engine_series.title`), since the importer pairs a folder with its series by
-it. Tested end to end on a series whose source moved its URLs
-(`tests/engine-worker-db.spec.ts`).
+it; it takes a mark only where it would share another series' folder ("Two
+series of one title", above). Tested end to end on a series whose source moved its URLs
+(`tests/engine-worker-db.spec.ts`). A chapter's number is its position, but a
+grouped book's position is its slot in the group ([`BOOKS.md`](BOOKS.md)), so
+its number is read from the source's own name for the chapter, as Mihon reads
+one, and is unknown (-1) when the name has none or isn't kept.
 
 ### The screens' backend
 
@@ -373,7 +432,11 @@ already }`: `already` counts the chapters it was asked for (every unread one
   the plain row.
 - **A failure says how often it was tried**, not why: `FAILED · 3 TRIES`. The
   queue keeps the reason in a word (`download_queue.failure`), and no screen
-  shows it.
+  shows it. The exception is an episode whose host turned the file away: its
+  row says the host's part under FAILED, `THE HOST REFUSED THIS VIDEO` where
+  the list is wide and `HOST REFUSED` elsewhere, the player's own short words.
+  `/downloads` says it too, `FAILED · THE HOST REFUSED THIS VIDEO · 3 TRIES`
+  ([`ANIME.md`](ANIME.md), "Downloading").
 - **SELECT** puts DOWNLOAD first in the bulk bar, counted: the selected
   chapters it would queue or retry. On a phone the five actions wrap into two
   rows.

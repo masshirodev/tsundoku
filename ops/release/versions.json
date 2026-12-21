@@ -37,16 +37,16 @@
 		}
 	},
 	"ffmpeg": {
-		"version": "n8.1.3-25-g611cec792a (BtbN, LGPL, shared)",
+		"version": "n8.1.3-1018-g945159fc5b (BtbN, LGPL, shared)",
 		"licence": "LGPL-2.1-or-later",
-		"source": "https://github.com/FFmpeg/FFmpeg/tree/611cec792a",
+		"source": "https://github.com/FFmpeg/FFmpeg/tree/945159fc5b",
 		"win-x64": {
-			"url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-28-19-47/ffmpeg-n8.1.3-25-g611cec792a-win64-lgpl-shared-8.1.zip",
-			"sha256": "0448c3f3b9bdc724cc0189d5ce6e6bfa5b8937e7ec408e1e97fb08719bdb3b92"
+			"url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1.zip",
+			"sha256": "ee25bbe9f737686b2184ff119cada3f3db3371e73d9a5839c63feaee84537d4e"
 		},
 		"linux-x64": {
-			"url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-28-19-47/ffmpeg-n8.1.3-25-g611cec792a-linux64-lgpl-shared-8.1.tar.xz",
-			"sha256": "6d2016ffe87b02703c7c36c3ccd7b6c6d79544352583c27554843e8efa11c20d"
+			"url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n8.1.3-1018-g945159fc5b-linux64-lgpl-shared-8.1.tar.xz",
+			"sha256": "179ac9ed630bb93420b17fd21a4c790cf32e10e6a171ea40decff096d103f727"
 		}
 	}
 }

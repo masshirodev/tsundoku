@@ -1,6 +1,10 @@
 import { test, expect } from './helpers/hydrated';
+import Database from 'better-sqlite3';
 import { parse } from 'devalue';
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { ANIME_SOURCE } from './browse-world';
+import { ownId } from './helpers/own-id';
 
 /**
  * An anime series in the library and on the series screen (doc/ANIME.md), on
@@ -69,6 +73,73 @@ test('an anime series: its count, CONTINUE, and episodes by season', async ({ pa
 	await page.getByLabel('GO TO EP.').fill('9');
 	await page.getByLabel('GO TO EP.').press('Enter');
 	await expect(row('A Letter from Hollin')).toHaveClass(/flash/);
+});
+
+test('a failed episode’s row says what its host did, in whole where the list is wide, and fits a phone', async ({
+	page
+}) => {
+	const file = readdirSync(process.env.TMPDIR!).find((f) =>
+		/^tsundoku-e2e-browse-.*\.sqlite$/.test(f)
+	);
+	const db = new Database(join(process.env.TMPDIR!, file!));
+	let series = 0;
+	try {
+		// A show of its own, gone after: no other case's queue or shelf has it for long.
+		const root = (db.prepare(`SELECT id FROM roots WHERE name = 'Library'`).get() as { id: number })
+			.id;
+		const now = Date.now();
+		series = Number(
+			db
+				.prepare(
+					`INSERT INTO series (root_id, title, kind, source, status, added_at, indexed_at, origin_key)
+					VALUES (?, 'A Show Refused', 'anime', 'AnimePahe', 'ongoing', ?, ?, ?)`
+				)
+				.run(root, now, now, `aniyomi:${ANIME_SOURCE.id}:/show/refused-${now}`).lastInsertRowid
+		);
+		const failed = (n: number, title: string, error: string) => {
+			const id = ownId();
+			db.prepare(
+				`INSERT INTO entries (id, series_id, position, label, title, added_at, season, episode_number, available, source_url)
+				VALUES (?, ?, ?, ?, ?, ?, 1, ?, 0, ?)`
+			).run(id, series, n, `Ep. ${n}`, title, now, n, `/ep/refused-${now}-${n}`);
+			db.prepare(
+				`INSERT INTO download_queue (entry_id, series_id, position, state, tries, failure, error, queued_at)
+				VALUES (?, ?, ?, 'failed', 3, 'source', ?, ?)`
+			).run(id, series, n, error, now);
+		};
+		failed(1, 'The Long Quota', 'TIDEWATER · THE HOST IS OVER ITS LIMIT · TRY LATER');
+		failed(2, 'The Plain Fault', 'Server returned 5XX Server Error reply');
+
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.goto(`/series/${series}`);
+		const row = (title: string) => page.locator('.entry', { hasText: title });
+		const status = row('The Long Quota').locator('.status');
+		await expect(status.locator('.said')).toHaveText('FAILED · 3 TRIES');
+		await expect(status.locator('.why:visible')).toHaveText(
+			'THE HOST IS OVER ITS LIMIT · TRY LATER'
+		);
+		// A failure no host explained says what it always did.
+		await expect(row('The Plain Fault').locator('.said')).toHaveText('FAILED · 3 TRIES');
+		await expect(row('The Plain Fault').locator('.why')).toHaveCount(0);
+
+		await page.setViewportSize({ width: 360, height: 740 });
+		await expect(status.locator('.why:visible')).toHaveText('HOST OVER LIMIT');
+		const fits = await row('The Long Quota').evaluate((el) => {
+			const box = (s: string) => el.querySelector(s)!.getBoundingClientRect();
+			const [r, s, t] = [el.getBoundingClientRect(), box('.status'), box('.text')];
+			return {
+				height: el.querySelector('.entry-btn')!.getBoundingClientRect().height,
+				inside: s.right <= r.right && s.top >= r.top && s.bottom <= r.bottom,
+				apart: t.right <= s.left + 0.5,
+				title: t.width > 80,
+				page: document.documentElement.scrollWidth <= innerWidth
+			};
+		});
+		expect(fits).toEqual({ height: 72, inside: true, apart: true, title: true, page: true });
+	} finally {
+		db.prepare(`DELETE FROM series WHERE id = ?`).run(series);
+		db.close();
+	}
 });
 
 test('an anime source is browsed, previewed with its EPISODES, and added by season', async ({
@@ -194,9 +265,8 @@ test('an episode a site has only as a season’s zip: the extension’s words re
 }) => {
 	// Moonlit Zip's extension throws "Only Zip Pack Available" for an episode's
 	// videos, as the engine answers a throw: 500 with its words. The preview
-	// can't know before it asks, so the refusal is the player's to say, and the
-	// player doesn't say it yet (doc/BROWSE.md, "A pack of seasons, and an
-	// episode only in a season's zip"); this pins that the words get that far.
+	// can't know before it asks, so the refusal is the player's to say
+	// (doc/BROWSE.md, "A pack of seasons, and an episode only in a season's zip").
 	await page.goto(previewOf('/show/zip'));
 	const asked = page.waitForResponse((r) =>
 		/^\/api\/anime\/episode\/\d+\/videos$/.test(new URL(r.url()).pathname)
@@ -206,7 +276,48 @@ test('an episode a site has only as a season’s zip: the extension’s words re
 	const answer = await asked;
 	expect(answer.status()).toBe(503);
 	expect(await answer.json()).toEqual({ failed: 'source', message: 'Only Zip Pack Available' });
-	await expect(page.locator('.inter')).toBeVisible();
+	const panel = page.locator('.inter');
+	await expect(panel.locator('.label')).toHaveText('ONLY AS A SEASON ZIP');
+	await expect(panel).toContainText('("Only Zip Pack Available")');
+	await expect(panel).toContainText('NO SERVER TO TRY');
+});
+
+test.describe('the zip words after TRY AGAIN', () => {
+	// The answer is held by page.route, which a service worker's fetch would pass by.
+	test.use({ serviceWorkers: 'block' });
+
+	test('TRY AGAIN that meets another refusal says that one, not the zip’s words again', async ({
+		page
+	}) => {
+		// The second answer is the one the videos route writes for a source that
+		// took too long (EngineError 'source' from engine/client.ts' `unreachable`):
+		// no zip in its words, so nothing the first answer said may stay.
+		let asked = 0;
+		await page.route(/\/api\/anime\/episode\/\d+\/videos/, async (route) => {
+			asked++;
+			if (asked === 1) return route.continue();
+			await route.fulfill({
+				status: 503,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					failed: 'source',
+					message: 'The source took longer than 60 s to answer'
+				})
+			});
+		});
+		await page.goto(previewOf('/show/zip'));
+		await page.getByRole('button', { name: 'Play S1 · Ep. 1', exact: true }).click();
+		await expect(page).toHaveURL(/\/read\/\d+/);
+		const panel = page.locator('.inter');
+		await expect(panel.locator('.label')).toHaveText('ONLY AS A SEASON ZIP');
+		const again = page.waitForRequest((r) => /[?&]fresh=1/.test(r.url()));
+		await panel.getByRole('button', { name: 'TRY AGAIN', exact: true }).click();
+		await again;
+		await expect(panel.locator('.label')).toHaveText('NO SERVER ANSWERED');
+		await expect(panel).not.toContainText('Only Zip Pack Available');
+		await expect(panel).not.toContainText('NO SERVER TO TRY');
+		expect(asked).toBeGreaterThanOrEqual(2);
+	});
 });
 
 test('▶ and ADD on a show whose source lists only a season’s zip: the band says the source’s claim, with its words', async ({

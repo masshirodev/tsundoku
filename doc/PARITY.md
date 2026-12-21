@@ -187,7 +187,7 @@ APK of 63.9 MB, and 82 MB for the four ABIs the app ships in one file.
 153.0.8010.12 and Firefox 155.0, the machine shared with other work (load 20 to 58), so the
 times are high and vary. The input is ffmpeg's `testsrc2` with noise and a melody of random notes,
 24 minutes of 1080p24 H.264 and AAC, served from the same machine in 240 segments of 6 s and
-as one MP4. Reference points: BtbN's LGPL n8.1.4-18 (the pinned n8.1.3-25 is no longer
+as one MP4. Reference points: BtbN's LGPL n8.1.4-18 (n8.1.3-25, pinned then, was no longer
 published). H.264 and AAC decoded in Playwright's Chromium too. AAC **encoding** was
 offered by none of the three, so an export copies the sound. Memory is the largest
 process of the browser, and a job's figure includes what the one before it left.

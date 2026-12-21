@@ -29,6 +29,11 @@ let empty = 0;
  * the file away, or the clip under another name.
  */
 let servers: { name: string; file: string }[] | null = null;
+/**
+ * Set to have the engine stop answering once it has given the list: an
+ * engine restarting mid-episode, so the stream through its proxy is refused.
+ */
+let stopAfterList = false;
 /** How often a host answered, for one that refuses only the first request. */
 const asked = new Map<string, number>();
 beforeAll(async () => {
@@ -63,6 +68,7 @@ beforeAll(async () => {
 				empty--;
 				return res.writeHead(200, { 'content-type': 'application/json' }).end('[]');
 			}
+			if (stopAfterList) process.env.ENGINE_URL = 'http://127.0.0.1:1';
 			if (servers)
 				return res.writeHead(200, { 'content-type': 'application/json' }).end(
 					JSON.stringify(
@@ -101,6 +107,8 @@ const { getDb } = await import('$lib/server/db');
 const { ensureNamedRoot } = await import('$lib/server/import/write');
 const { attachWritten, runImport } = await import('$lib/server/import/index');
 const queue = await import('$lib/server/engine/queue');
+const { engineDownSince } = await import('$lib/server/engine/client');
+const { downloadStatus } = await import('$lib/library/downloads');
 const downloads = await import('$lib/server/downloads');
 const anime = await import('$lib/server/anime/download');
 const seasons = await import('$lib/server/season-links');
@@ -334,6 +342,16 @@ describe('downloading an episode', () => {
 			[said, 'THE HOST REFUSED THIS VIDEO', 3],
 			[unsaid, null, 3]
 		]);
+		// The series screen's row is told the same, and only where a host said.
+		const rows = anime.animeSeriesDownloads(
+			shown,
+			[said, unsaid].map((id) => ({ id, available: false }))
+		);
+		expect(rows).toMatchObject({ kind: 'ok' });
+		expect((rows as { states: unknown }).states).toEqual({
+			[said]: { kind: 'failed', chapterId: said, tries: 3, why: 'refused' },
+			[unsaid]: { kind: 'failed', chapterId: unsaid, tries: 3 }
+		});
 		db.prepare(`DELETE FROM download_queue`).run();
 	});
 
@@ -425,6 +443,122 @@ describe('downloading an episode', () => {
 			db.prepare(`DELETE FROM series_season_links WHERE series_id = ?`).run(shown);
 			db.prepare(`DELETE FROM series_links WHERE series_id = ?`).run(shown);
 		}
+	});
+});
+
+describe('an engine that is not answering', () => {
+	const row = (id: number) =>
+		db
+			.prepare(`SELECT state, tries, failure, next_at FROM download_queue WHERE entry_id = ?`)
+			.get(id);
+
+	it('holds an episode without spending a try, and the episode comes when it answers', async () => {
+		db.prepare(`DELETE FROM download_queue`).run();
+		const id = episode(shown, 60, 'Held');
+		await downloads.enqueue(shown, [id], 720);
+		const real = process.env.ENGINE_URL;
+		let now = 1_800_000_100_000;
+		const lane = { ...deps, now: () => now, wait: async () => {} };
+		// Nothing listens there: the connection is refused, as while a container restarts.
+		process.env.ENGINE_URL = 'http://127.0.0.1:1';
+		try {
+			for (let i = 1; i <= queue.MAX_TRIES + 1; i++) {
+				expect(await anime.runAnimeOnce(lane)).toBe(0);
+				expect(row(id)).toEqual({
+					state: 'queued',
+					tries: 0,
+					failure: 'down',
+					next_at: now + queue.DOWN_WAIT_MS
+				});
+				// Not asked again before its wait is over.
+				expect(await anime.runAnimeOnce(lane)).toBe(0);
+				now += queue.DOWN_WAIT_MS;
+			}
+			// What the screens read: QUEUED with no try, never FAILED or TRY n.
+			const q = await downloads.queue();
+			expect(q.items.filter((i) => i.chapterId === id)).toMatchObject([
+				{ state: 'QUEUED', tries: 0 }
+			]);
+			const d = await downloads.seriesDownloads(shown, [{ id, available: false }]);
+			const state = d.kind === 'ok' ? d.states[id] : undefined;
+			expect(state).toEqual({ kind: 'queued', chapterId: id });
+			expect(downloadStatus(state)).toBe('QUEUED');
+		} finally {
+			process.env.ENGINE_URL = real;
+		}
+		expect(await anime.runAnimeOnce(lane)).toBe(1);
+		expect(row(id)).toBeUndefined();
+	});
+
+	it('holds one whose engine stopped after the list, which ffmpeg says only as a failed input', async () => {
+		db.prepare(`DELETE FROM download_queue`).run();
+		const id = episode(shown, 61, 'Cut Off');
+		await downloads.enqueue(shown, [id], 720);
+		const real = process.env.ENGINE_URL;
+		const lane = { ...deps, wait: async () => {} };
+		stopAfterList = true;
+		servers = [{ name: 'Kwik', file: 'clip' }];
+		try {
+			expect(await anime.runAnimeOnce(lane)).toBe(0);
+		} finally {
+			stopAfterList = false;
+			servers = null;
+			process.env.ENGINE_URL = real;
+		}
+		expect(row(id)).toEqual({
+			state: 'queued',
+			tries: 0,
+			failure: 'down',
+			next_at: deps.now() + queue.DOWN_WAIT_MS
+		});
+		// The engine back, the list asked afresh clears its mark: a host's own
+		// refusal is the source's again, and spends its try.
+		db.prepare(`UPDATE download_queue SET next_at = 0 WHERE entry_id = ?`).run(id);
+		servers = [{ name: 'Rosebay', file: 'refused' }];
+		try {
+			expect(await anime.runAnimeOnce(lane)).toBe(0);
+		} finally {
+			servers = null;
+		}
+		expect(row(id)).toMatchObject({ state: 'queued', tries: 1, failure: 'source' });
+	});
+
+	it('counts only a mark this try left: a failure that asks the engine nothing spends its try', async () => {
+		db.prepare(`DELETE FROM download_queue`).run();
+		const held = episode(shown, 62, 'Before');
+		await downloads.enqueue(shown, [held], 720);
+		const real = process.env.ENGINE_URL;
+		const lane = { ...deps, wait: async () => {} };
+		// A refusal leaves the client's mark, and nothing answers after it to clear it.
+		process.env.ENGINE_URL = 'http://127.0.0.1:1';
+		try {
+			expect(await anime.runAnimeOnce(lane)).toBe(0);
+		} finally {
+			process.env.ENGINE_URL = real;
+		}
+		expect(engineDownSince()).not.toBeNull();
+		db.prepare(`DELETE FROM download_queue`).run();
+		// A source no installed extension has: refused before anything is posted.
+		const orphan = Number(
+			db
+				.prepare(
+					`INSERT INTO series (root_id, title, kind, added_at, origin_key, hidden, source, description) VALUES (?, 'No Extension', 'anime', 0, 'aniyomi:7999:/show/none', 0, 'Gone', '')`
+				)
+				.run(root).lastInsertRowid
+		);
+		const id = episode(orphan, 1, 'Nobody');
+		await downloads.enqueue(orphan, [id], 720);
+		for (let i = 1; i <= queue.MAX_TRIES; i++) {
+			db.prepare(`UPDATE download_queue SET next_at = 0 WHERE entry_id = ?`).run(id);
+			expect(await anime.runAnimeOnce(lane)).toBe(0);
+			expect(row(id)).toMatchObject({
+				state: i < queue.MAX_TRIES ? 'queued' : 'failed',
+				tries: i,
+				failure: 'source'
+			});
+		}
+		// Still marked: the try was spent though the mark outlived it.
+		expect(engineDownSince()).not.toBeNull();
 	});
 });
 

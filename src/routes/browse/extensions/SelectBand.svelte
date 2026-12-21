@@ -39,6 +39,9 @@
 			ver: string[];
 			failed: string[];
 			untrusted: string[];
+			/** Refused: another installed extension has its sources, and `by` names that one. */
+			held: string[];
+			by: string[];
 			of: number;
 			noUpdate: number;
 		} | null;
@@ -75,6 +78,8 @@
 		'ver',
 		'stayed',
 		'untrusted',
+		'held',
+		'by',
 		'series',
 		'queued',
 		'followed',
@@ -172,6 +177,15 @@
 		if (update.untrusted.length)
 			parts.push(
 				`${named(update.untrusted)}: SIGNED WITH ANOTHER KEY THAN ITS REPOSITORY · NOTHING WAS INSTALLED`
+			);
+		if (update.held.length)
+			parts.push(
+				`${update.held
+					.map(
+						(p, i) =>
+							`${(names[p] ?? p).toUpperCase()}: ${(update.by[i] || 'ANOTHER EXTENSION').toUpperCase()} ALREADY HAS ITS SOURCES`
+					)
+					.join(' · ')} · REMOVE THAT ONE FIRST`
 			);
 		// Nothing failed: say what had no update at all, and that UNDO goes back.
 		if (!parts.length)

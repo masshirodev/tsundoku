@@ -402,6 +402,39 @@ describe('a chapter read online', () => {
 	});
 });
 
+// After the online cases, which read whichever chapter is still without a file.
+describe('an engine that is not answering', () => {
+	it('holds a chapter on a computer without spending a try, and the chapter comes when it answers', async () => {
+		const { retry, DOWN_WAIT_MS } = await import('$lib/server/engine/queue');
+		// Chapter 3, left FAILED by "a chapter that fails", back with no tries.
+		retry([entryId(3)]);
+		expect(queueRows()).toMatchObject([{ entryId: entryId(3), state: 'queued', tries: 0 }]);
+		const real = process.env.ENGINE_URL;
+		let now = 1_800_000_100_000;
+		// A computer's downloader: no `waits`, as startWorker gives it outside a tab.
+		const computer = { ...d, now: () => now };
+		// Nothing listens there: the connection is refused, as while a container restarts.
+		process.env.ENGINE_URL = 'http://127.0.0.1:1';
+		try {
+			for (let i = 1; i <= MAX_TRIES + 1; i++) {
+				expect(await runOnce(computer)).toBe(0);
+				expect(queueRows()).toMatchObject([
+					{ state: 'queued', tries: 0, failure: 'down', nextAt: now + DOWN_WAIT_MS }
+				]);
+				// Not asked again before its wait is over.
+				expect(await runOnce(computer)).toBe(0);
+				now += DOWN_WAIT_MS;
+			}
+		} finally {
+			process.env.ENGINE_URL = real;
+		}
+		// "a chapter that fails" left its pages a site's error page.
+		pageReply = () => ({ type: 'image/png', body: JPEG });
+		expect(await runOnce(computer)).toBe(1);
+		expect(queueRows()).toEqual([]);
+	});
+});
+
 /** A series and its entries as rows, for a scan to leave alone. */
 function snapshot(db: ReturnType<typeof getDb>, id: number) {
 	return {

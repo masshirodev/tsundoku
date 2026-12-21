@@ -295,6 +295,8 @@ async function ownInstall() {
 				...process.env,
 				TSUNDOKU_LOGIN: 'password',
 				TSUNDOKU_SERVE: 'local',
+				// The "phone" is this machine on its own home address.
+				TSUNDOKU_LAN_SELF_REACHES: '1',
 				TSUNDOKU_SNAPSHOT: 'off',
 				TSUNDOKU_PROJECT_ENV: 'off',
 				PORT: String(port),

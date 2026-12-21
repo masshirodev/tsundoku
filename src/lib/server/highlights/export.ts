@@ -1,7 +1,16 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { createReadStream, mkdirSync, openSync, rmSync, statSync, type ReadStream } from 'node:fs';
-import { join } from '../fspath.ts';
+import {
+	createReadStream,
+	mkdirSync,
+	openSync,
+	readdirSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+	type ReadStream
+} from 'node:fs';
+import { dirname, isAbsolute, join } from '../fspath.ts';
 import { highlightsArea } from '../data-dirs.ts';
 import { langCode } from '../../library/streams.ts';
 import { progressSeconds } from '../../library/anime-files.ts';
@@ -33,8 +42,8 @@ const FFMPEG = () => process.env.FFMPEG ?? 'ffmpeg';
 const FFPROBE = () => process.env.FFPROBE ?? 'ffprobe';
 
 /**
- * How long one export may take before it is stopped. Measured on the pinned
- * n8.1.3 with libopenh264: a 3:00 clip at 1080p with a track burned in took
+ * How long one export may take before it is stopped. Measured on
+ * n8.1.3-25, the earlier pin, with libopenh264: a 3:00 clip at 1080p with a track burned in took
  * 110 s and 114 s at a load average of 40 on a 12-thread Ryzen 5 5600X; ten
  * minutes is five times that, for a slower workstation.
  */
@@ -130,7 +139,8 @@ export function assColour(hex: string, opacity = 1): string {
  * SSA numbering, for a converted SRT and a v4.00+ ASS track alike (measured
  * on n9.0.1: 8, the numpad's top centre, drew the line mid-frame). libass
  * draws a box or an outline, not both, so a boxed line has no outline. The
- * face is asked for by name; a machine without it draws its own sans.
+ * face is asked for by name, and the release ships it beside its ffmpeg
+ * (`bundleFonts`); another ffmpeg on a machine without Plex draws its own sans.
  */
 export function forceStyle(look: SubLook, frame: { width: number; height: number }): string {
 	const px = subtitlePx(look.size, Math.round(frame.height * BURN_SHARE));
@@ -154,6 +164,54 @@ export function forceStyle(look: SubLook, frame: { width: number; height: number
 		['MarginV', Math.round(LINE_SHARE[look.pos] * frame.height)]
 	];
 	return fields.map(([k, v]) => `${k}=${v}`).join(',');
+}
+
+/**
+ * The fonts the release puts beside its ffmpeg (`ffmpeg/fonts/`, from
+ * ops/release/fonts.ts): IBM Plex Sans as TTF, which fontconfig reads and the
+ * app's WOFF2 is not. Null for an ffmpeg that isn't the bundle's (a PATH name,
+ * the system's), which finds the machine's fonts as it always did.
+ */
+export function bundleFonts(ffmpeg = FFMPEG()): string | null {
+	if (!isAbsolute(ffmpeg)) return null;
+	const dir = join(dirname(dirname(ffmpeg)), 'fonts');
+	try {
+		return readdirSync(dir).some((f) => /\.(ttf|otf)$/i.test(f)) ? dir : null;
+	} catch {
+		return null;
+	}
+}
+
+const xml = (s: string) =>
+	s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/**
+ * A fontconfig file that reads [fonts] first, then whatever this machine's
+ * ffmpeg read before: the file `FONTCONFIG_FILE` named, else the system's own
+ * (`/etc/fonts/fonts.conf`; Windows' font folder, which fontconfig calls
+ * `WINDOWSFONTDIR`). So the look's `FontName=IBM Plex Sans` finds Plex on a
+ * machine without it, and a line Plex has no glyphs for (Japanese) still falls
+ * back to the machine's fonts. Its cache is kept beside it.
+ */
+export function fontConfig(
+	fonts: string,
+	dir: string,
+	before = process.env.FONTCONFIG_FILE,
+	platform: NodeJS.Platform = process.platform
+): string {
+	mkdirSync(dir, { recursive: true });
+	const after = before
+		? `<include ignore_missing="yes">${xml(before)}</include>`
+		: platform === 'win32'
+			? '<dir>WINDOWSFONTDIR</dir>'
+			: '<include ignore_missing="yes">/etc/fonts/fonts.conf</include>';
+	const file = join(dir, 'fonts.conf');
+	writeFileSync(
+		file,
+		`<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">\n<fontconfig>\n` +
+			`\t<dir>${xml(fonts)}</dir>\n\t<cachedir>${xml(join(dir, 'cache'))}</cachedir>\n\t${after}\n</fontconfig>\n`
+	);
+	return file;
 }
 
 /**
@@ -311,6 +369,14 @@ export async function makeMp4(
 			0,
 			audio.findIndex((s) => s.disposition?.default === 1)
 		);
+		// Plex for the burn, where the bundle has it beside its ffmpeg.
+		const fonts = burn !== null ? bundleFonts() : null;
+		const env = fonts
+			? {
+					...process.env,
+					FONTCONFIG_FILE: fontConfig(fonts, join(area.root, '.fontconfig'))
+				}
+			: undefined;
 		const stderr = await run(
 			[
 				'-nostdin',
@@ -346,6 +412,7 @@ export async function makeMp4(
 				part
 			],
 			area.clips,
+			env,
 			slot,
 			signal,
 			limitMs,
@@ -377,6 +444,7 @@ export async function makeMp4(
 function run(
 	args: string[],
 	cwd: string,
+	env: NodeJS.ProcessEnv | undefined,
 	slot: { child: ChildProcess | null },
 	signal: AbortSignal,
 	limitMs: number,
@@ -384,7 +452,7 @@ function run(
 ): Promise<string> {
 	return new Promise((ok, no) => {
 		if (signal.aborted) return no(new ExportError('gone'));
-		const p = spawn(FFMPEG(), args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+		const p = spawn(FFMPEG(), args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
 		slot.child = p;
 		let out = '';
 		let err = '';
