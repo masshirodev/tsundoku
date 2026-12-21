@@ -2264,7 +2264,7 @@
 	"save_row_last": "LAST SAVED {when}",
 	"save_row_never": "NEVER SAVED",
 	"save_row_about": "ABOUT {size}",
-	"save_row_about_with": "ABOUT {text}, OR {all} WITH HIGHLIGHTS’ PICTURES AND CLIPS",
+	"save_row_about_with": "ABOUT {text}, OR {all} WITH HIGHLIGHTS’ PICTURES AND CLIPS, AND CHOSEN COVERS",
 	"save_row_hidden_in": "{n} HIDDEN IN IT",
 	"save_row_hidden_out": "HIDDEN LEFT OUT",
 	"save_row_move": "TO MOVE IT, OPEN THE FILE IN THE WEB EDITION, ON A PHONE OR ON ANOTHER COMPUTER",
@@ -2330,7 +2330,7 @@
 	"save_not_foot": "FETCHED AGAIN FROM THEIR SOURCE, OR READ FROM THE FOLDER OR SERVER THEY CAME FROM",
 	"save_choices": "CHOICES",
 	"save_choices_on": "{n} ON",
-	"save_pictures": "Highlights’ pictures and clips",
+	"save_pictures": "Highlights’ pictures and clips, and chosen covers",
 	"save_pictures_n": [
 		{
 			"declarations": ["input count", "input n", "local countPlural = count: plural"],
@@ -2487,7 +2487,7 @@
 	"save_full_free": "{free} IS FREE",
 	"save_no_file_left": "NO FILE WAS LEFT",
 	"save_full_do": "FREE SOME ROOM",
-	"save_full_do_without": "FREE SOME ROOM, OR SAVE WITHOUT THE PICTURES AND CLIPS: ABOUT {size}",
+	"save_full_do_without": "FREE SOME ROOM, OR SAVE WITHOUT THE PICTURES, CLIPS AND COVERS: ABOUT {size}",
 	"save_without": "SAVE WITHOUT PICTURES · ABOUT {size} →",
 	"save_failed_a": "THE FILE WASN’T MADE WHOLE",
 	"save_failed_do": "TRY AGAIN FROM THE START",

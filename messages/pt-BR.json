@@ -2264,7 +2264,7 @@
 	"save_row_last": "SALVA POR ÚLTIMO EM {when}",
 	"save_row_never": "NUNCA SALVA",
 	"save_row_about": "CERCA DE {size}",
-	"save_row_about_with": "CERCA DE {text}, OU {all} COM AS IMAGENS E OS CLIPES DOS DESTAQUES",
+	"save_row_about_with": "CERCA DE {text}, OU {all} COM AS IMAGENS E OS CLIPES DOS DESTAQUES, E AS CAPAS ESCOLHIDAS",
 	"save_row_hidden_in": "{n} OCULTAS NELE",
 	"save_row_hidden_out": "OCULTAS DEIXADAS DE FORA",
 	"save_row_move": "PARA LEVAR A BIBLIOTECA, ABRA O ARQUIVO NA EDIÇÃO WEB, EM UM CELULAR OU EM OUTRO COMPUTADOR",
@@ -2330,7 +2330,7 @@
 	"save_not_foot": "BUSCADOS DE NOVO NA FONTE, OU LIDOS DA PASTA OU DO SERVIDOR DE ONDE VIERAM",
 	"save_choices": "ESCOLHAS",
 	"save_choices_on": "{n} ATIVAS",
-	"save_pictures": "Imagens e clipes dos destaques",
+	"save_pictures": "Imagens e clipes dos destaques, e capas escolhidas",
 	"save_pictures_n": [
 		{
 			"declarations": ["input count", "input n", "local countPlural = count: plural"],
@@ -2487,7 +2487,7 @@
 	"save_full_free": "HÁ {free} LIVRES",
 	"save_no_file_left": "NENHUM ARQUIVO FICOU",
 	"save_full_do": "LIBERE ESPAÇO",
-	"save_full_do_without": "LIBERE ESPAÇO, OU SALVE SEM AS IMAGENS E OS CLIPES: CERCA DE {size}",
+	"save_full_do_without": "LIBERE ESPAÇO, OU SALVE SEM AS IMAGENS, OS CLIPES E AS CAPAS: CERCA DE {size}",
 	"save_without": "SALVAR SEM IMAGENS · CERCA DE {size} →",
 	"save_failed_a": "O ARQUIVO NÃO FICOU COMPLETO",
 	"save_failed_do": "TENTE DE NOVO DO COMEÇO",
