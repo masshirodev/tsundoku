@@ -1626,6 +1626,12 @@ CACHED and is dimmed; the NEXT page never counts into an episode that can't
 play. On the series screen, the rows the device doesn't keep read NOT CACHED
 and dim.
 
+**A watch while the workstation is out of reach is not lost**: its FINISH and
+the time it played wait on the device and are sent when the workstation
+answers again, as a chapter's reading does, on every edition (`sendProgress`
+in `src/lib/cache/pending.ts`; [`OFFLINE.md`](OFFLINE.md), "Reading offline
+doesn't lose stats"; `tests/browse-player-watching.e2e.ts`).
+
 `tests/episode-cache.spec.ts` (what's kept, its own budget and markers, the
 Range slices) and the FOLLOW test in `tests/anime-source-db.spec.ts`.
 

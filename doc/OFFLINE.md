@@ -244,6 +244,12 @@ stays, and a page closed meanwhile leaves it kept, not lost. On a computer the
 reader's close on the way out is a beacon, which outlives the page, and is kept
 only when the beacon can't go.
 
+The image reader, the text reader and the player send through one function,
+`sendProgress`, which builds the event and adds its moment and its id. Only
+**the page itself going** (`pagehide`, or a navigation that unloads it) goes by
+the beacon; a close on a move inside the app is posted and kept like any other
+event until the workstation has it.
+
 What is kept is sent **when the app opens** (`+layout.svelte`, every edition),
 **every 15 seconds while anything waits**, **on coming back to the tab**, when
 the browser comes back online, and after the reader's next successful event.

@@ -362,3 +362,55 @@ describe('eventId', () => {
 		expect(eventId()).not.toBe(a);
 	});
 });
+
+describe('sendProgress, the readers’ and the player’s one send', () => {
+	const fields = { seriesId: 3, entryId: 7, page: 120, length: 1440, durationMs: 15_000 };
+
+	it('posts the event with its moment and its own id, kept until the server has it', async () => {
+		const { sendProgress } = await import('$lib/cache/pending');
+		const seen: string[] = [];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (_u: string, init: RequestInit) => {
+				seen.push(String(init.body));
+				expect(queued()).toEqual([String(init.body)]);
+				return json(200);
+			})
+		);
+		const before = Date.now();
+		const res = await sendProgress('finish', fields);
+		expect(res?.ok).toBe(true);
+		const body = JSON.parse(seen[0]) as Record<string, unknown>;
+		expect(body).toMatchObject({ ...fields, kind: 'finish' });
+		expect(body.id).toMatch(/^[0-9a-f]{32}$/);
+		expect(body.at).toBeGreaterThanOrEqual(before);
+		expect(store.has(KEY)).toBe(false);
+	});
+
+	it('keeps a FINISH that found no workstation, on a computer as in a tab', async () => {
+		const { sendProgress } = await import('$lib/cache/pending');
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => {
+				throw new TypeError('Failed to fetch');
+			})
+		);
+		expect(await sendProgress('finish', fields)).toBeNull();
+		expect(queued().map((b) => JSON.parse(b).kind)).toEqual(['finish']);
+	});
+
+	it('posts a close that is not the page going, and beacons only the one that is', async () => {
+		const { sendProgress } = await import('$lib/cache/pending');
+		const beacon = vi.fn(() => true);
+		vi.stubGlobal('navigator', { sendBeacon: beacon, onLine: true });
+		const posted = vi.fn(async () => json(200));
+		vi.stubGlobal('fetch', posted);
+		await sendProgress('close', fields);
+		expect(posted).toHaveBeenCalledOnce();
+		expect(beacon).not.toHaveBeenCalled();
+		expect(await sendProgress('close', fields, { leaving: true })).toBeNull();
+		expect(beacon).toHaveBeenCalledOnce();
+		expect(posted).toHaveBeenCalledOnce();
+		expect(store.has(KEY)).toBe(false);
+	});
+});

@@ -121,6 +121,48 @@ export function closeReading(body: string, online: boolean, web = __WEB_EDITION_
 	if (!sent) queuePending(body);
 }
 
+/** What a reader or the player says of where it is; `sendProgress` adds the rest. */
+export type ProgressFields = {
+	seriesId: number;
+	entryId: number;
+	/** A page, a text's paragraph, or an episode's second. */
+	page: number;
+	/** Text: the character in the paragraph, and how many paragraphs there are. */
+	offset?: number;
+	total?: number;
+	/** An episode's length in seconds, once the player knows it. */
+	length?: number;
+	durationMs: number;
+};
+
+/**
+ * The one progress send of the image reader, the text reader and the player,
+ * on every edition (doc/OFFLINE.md, "Reading offline doesn't lose stats"). It
+ * adds the moment and the event's id, and answers the server's response, or
+ * null when it wasn't reached, didn't answer in time, or `leaving`.
+ *
+ * `leaving` is the page itself going (`pagehide`, or a navigation that unloads
+ * it): the event goes by `closeReading`, which outlives the page. Any other
+ * event, a close on an in-app move included, is posted and kept until the
+ * workstation has it.
+ */
+export async function sendProgress(
+	kind: 'open' | 'page' | 'finish' | 'close',
+	fields: ProgressFields,
+	{ leaving = false } = {}
+): Promise<Response | null> {
+	const { seriesId, entryId, ...rest } = fields;
+	const body = JSON.stringify({ id: eventId(), seriesId, entryId, kind, ...rest, at: Date.now() });
+	if (leaving) {
+		closeReading(
+			body,
+			(globalThis.navigator as { onLine?: boolean } | undefined)?.onLine !== false
+		);
+		return null;
+	}
+	return postReading(body);
+}
+
 /**
  * Whether an answer means this event will never be taken, so it is dropped
  * rather than left to block the rest behind it: a 4xx about the event itself

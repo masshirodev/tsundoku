@@ -17,7 +17,7 @@
 	import { offline } from '$lib/offline.svelte';
 	import { cacheBook } from '$lib/cache/device';
 	import { MemberUnavailable } from '$lib/epub/remote';
-	import { closeReading, eventId, flushPending, postReading } from '$lib/cache/pending';
+	import { flushPending, sendProgress } from '$lib/cache/pending';
 	import { entryDocs } from '$lib/epub/epub';
 	import {
 		HOLD_TURN_MS,
@@ -1084,7 +1084,8 @@
 	let saved = $state(true);
 	let finished = false;
 
-	async function send(kind: 'open' | 'page' | 'finish' | 'close') {
+	/** [leaving]: the page itself is going, not just the reader (`sendProgress`). */
+	async function send(kind: 'open' | 'page' | 'finish' | 'close', leaving = false) {
 		// Opened incognito: nothing here is saved, whatever the cookie says
 		// later. The hide that ends incognito is a beacon (doc/PRIVACY.md, step
 		// 2) and this page outlives it until the app comes back, so a settle or
@@ -1092,22 +1093,20 @@
 		// reading with no cookie to stop it.
 		if (data.incognito) return;
 		if (!entry || !chapter) return;
-		const now = Date.now();
-		const body = JSON.stringify({
-			id: eventId(),
-			seriesId: series.id,
-			entryId: entry.id,
-			kind,
-			page: pos.block,
-			offset: pos.offset,
-			total: Math.max(1, chapter.blocks.length),
-			durationMs: kind === 'open' ? 0 : clock.lap(now),
-			at: now
-		});
 		// Kept until the server has it, and on leaving kept for the next
 		// start where the server goes with the page (src/lib/cache/pending.ts).
-		if (kind === 'close') return closeReading(body, offline.online);
-		const res = await postReading(body);
+		const res = await sendProgress(
+			kind,
+			{
+				seriesId: series.id,
+				entryId: entry.id,
+				page: pos.block,
+				offset: pos.offset,
+				total: Math.max(1, chapter.blocks.length),
+				durationMs: kind === 'open' ? 0 : clock.lap(Date.now())
+			},
+			{ leaving }
+		);
 		if (res?.ok) {
 			saved = ((await res.json()) as { saved: boolean }).saved;
 			void flushPending();
@@ -1150,12 +1149,12 @@
 	});
 
 	afterNavigate(forgetReaderMove);
-	beforeNavigate(({ to }) => {
+	beforeNavigate(({ to, willUnload }) => {
 		if (to?.route.id === '/read/[entry]') return;
 		// The close carries the place; a settle still to come would write the
 		// reader's URL onto the screen being opened.
 		clearTimeout(settle);
-		void send('close');
+		void send('close', willUnload);
 	});
 
 	/**
@@ -2839,7 +2838,7 @@
 		};
 		void wake();
 		document.addEventListener('visibilitychange', visible);
-		const leave = () => send('close');
+		const leave = () => send('close', true);
 		addEventListener('pagehide', leave);
 		return () => {
 			document.removeEventListener('visibilitychange', visible);

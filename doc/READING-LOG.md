@@ -18,7 +18,7 @@ can be rebuilt from a log that was never written. See "Who reads it".
   and the log can never disagree. It refuses an entry that isn't in the named
   series and writes nothing. The reader ([`READER.md`](READER.md)) posts to
   `/api/reading` and nothing else to record progress: open, page (once
-  settled), finish, and close by beacon.
+  settled), finish, and close, by a beacon only when the page itself goes.
 - **Each event carries the id its device gave it** (`id` in the body, kept as
   `client_id`, migration 100), and an event whose id is already logged is a
   repeat (two tabs sending one kept event, an answer lost after the server
