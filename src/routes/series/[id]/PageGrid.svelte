@@ -130,33 +130,45 @@
 	 * (doc/WAITING.md, "Writes that fail"): the grid's COVER corner and the
 	 * menu's rows read it before the workstation's answer. Each one goes when
 	 * its save is stored (the reloaded data says the same) or is put back.
-	 * A key absent is the workstation's; present, `null` is automatic. Raw,
-	 * so a take-back finds its own choice by identity, not a proxy of it.
+	 * A key absent is the workstation's; present, `null` is automatic. A
+	 * book's choice is kept under the entry it was made for: the screen keeps
+	 * this grid when `?book=` changes (an extra, another book), so another
+	 * book must not wear it, and coming back draws it again while its save
+	 * band is up. Each is wrapped, so a take-back finds its own choice by
+	 * identity (raw, not a proxy of it) and never a later one.
 	 */
-	let mine = $state.raw<{ book?: CoverChoice | null; series?: CoverChoice | null }>({});
+	type Made = { choice: CoverChoice | null };
+	let mine = $state.raw<{ books: Record<number, Made>; series?: CoverChoice | null }>({
+		books: {}
+	});
 	const chosenOf = (v: CoverBody['book'] | CoverBody['series'], entry: number) => {
 		const c = choiceOfBody(v, entry);
 		return isChosen(c) ? c : null;
 	};
 	/** Draws `b` here; what it returns takes exactly that back, unless a later choice replaced it. */
 	function applyLocal(b: CoverBody): () => void {
-		const made: typeof mine = {};
-		if ('book' in b) made.book = chosenOf(b.book, b.entryId);
-		if ('series' in b) made.series = chosenOf(b.series, b.entryId);
-		mine = { ...mine, ...made };
+		const made: Made | null = 'book' in b ? { choice: chosenOf(b.book, b.entryId) } : null;
+		const series = 'series' in b ? { set: chosenOf(b.series, b.entryId) } : null;
+		mine = {
+			books: made ? { ...mine.books, [b.entryId]: made } : mine.books,
+			...(series ? { series: series.set } : 'series' in mine ? { series: mine.series } : {})
+		};
 		return () => {
-			const left = { ...mine };
-			for (const k of ['book', 'series'] as const)
-				if (k in made && left[k] === made[k]) delete left[k];
+			const books = { ...mine.books };
+			if (made && books[b.entryId] === made) delete books[b.entryId];
+			const left: typeof mine = { books };
+			if ('series' in mine && !(series && mine.series === series.set)) left.series = mine.series;
 			mine = left;
 		};
 	}
-	const ownShown = $derived(book && 'book' in mine ? mine.book : cover.own?.[book?.id ?? -1]);
+	/** This book's own choice made here, if one is drawn: never another book's. */
+	const ownMade = $derived(book ? mine.books[book.id] : undefined);
+	const ownShown = $derived(ownMade ? ownMade.choice : cover.own?.[book?.id ?? -1]);
 	/** The book's page cover as drawn: a kept picture is no page, automatic is none. */
 	const coverPageShown = $derived(
-		book && 'book' in mine
-			? mine.book && !mine.book.picture
-				? mine.book.page
+		ownMade
+			? ownMade.choice && !ownMade.choice.picture
+				? ownMade.choice.page
 				: null
 			: (book?.coverPage ?? null)
 	);
