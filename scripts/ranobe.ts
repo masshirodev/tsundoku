@@ -6,7 +6,8 @@
  *
  *   yarn run ranobe
  *
- * Logs counts only, never titles. Needs RANOBE_TOKEN in .env.
+ * Logs counts only, never titles. Needs a Ranobe token: RANOBE_TOKEN in .env, or
+ * one typed in SETTINGS › CATALOGUES.
  */
 import { fileURLToPath } from 'node:url';
 
@@ -20,7 +21,9 @@ const { syncRanobe } = await import('../src/lib/server/ranobe.ts');
 const started = Date.now();
 const r = await syncRanobe();
 if (!r) {
-	console.log('ranobe: no RANOBE_TOKEN in .env, nothing to do (doc/SECRETS.md)');
+	console.log(
+		'ranobe: no Ranobe token (RANOBE_TOKEN in .env, or one typed in SETTINGS › CATALOGUES), nothing to do (doc/SECRETS.md)'
+	);
 	process.exit(0);
 }
 console.log(`ranobe: ${r.linked} linked by id, ${r.searched} searched by title for the review`);

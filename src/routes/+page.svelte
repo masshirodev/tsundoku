@@ -1550,9 +1550,9 @@
 		item.work ? `/work/${item.work.id}` : `/series/${item.id}`;
 	/**
 	 * Offline, which rows' pages this device has kept. Going to one it has not
-	 * is not an error anyone sees: the worker answers with the library's copy
-	 * under the series' URL (measured), so such a row goes nowhere. Only a
-	 * screen's document can be kept: SvelteKit sends `__data.json` as no-store,
+	 * is not an error anyone sees: the worker answers `503 offline` (the
+	 * library's copy cannot run under the series' URL), so such a row goes
+	 * nowhere. Only a screen's document can be kept: SvelteKit sends `__data.json` as no-store,
 	 * and the worker never stores that (`storable`).
 	 */
 	let keptScreens = $state.raw<string[]>([]);

@@ -362,9 +362,10 @@ row that takes no tap:
 | Offline, chapters on this device, its screen kept             | link                                                                                          | resumes |
 | Offline, chapters on this device, its screen never kept       | no link                                                                                       | resumes |
 
-Why the last row: offline, the worker answers a series it never kept with the
-library's copy, under the series' URL, so the tap would land on the library
-looking like nothing happened (measured: `/series/1` showing the library).
+Why the last row: offline, the worker answers a series it never kept with
+`503 offline` (`src/service-worker.ts`): the library's copy is the only
+screen it could offer, and its files, named from the series' URL, are in no
+cache, so it cannot run there. The tap would land on an error page.
 Only a screen's whole document can be kept, because SvelteKit sends
 `__data.json` as `no-store` and the worker never stores that
 (`src/service-worker.ts`, `storable`; [`OFFLINE.md`](OFFLINE.md)), so a series
