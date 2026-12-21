@@ -154,7 +154,12 @@ phone, which the smoke machines have not got.
 7. **The bundle** gets the launcher, `LICENSE`, `README.txt` (the user's
    instructions, `ops/release/README.txt`), `release.json` (every commit and
    version in it) and `THIRD-PARTY-NOTICES.txt`, then is zipped (Windows) or
-   tarred with xz (Linux).
+   tarred with xz (Linux). Beside ffmpeg go IBM Plex Sans's faces as
+   TrueType (`ffmpeg/fonts/`, for a clip's burned line, which libass draws
+   only from a font fontconfig can read), unpacked by `ops/release/fonts.ts`
+   from `@fontsource/ibm-plex-sans`'s WOFF files, a dependency already, so
+   nothing is fetched; their SIL Open Font License goes beside them and into
+   `THIRD-PARTY-NOTICES.txt`.
 
 ## Pinned
 
@@ -196,6 +201,7 @@ tsundoku/
   jre/                        Temurin
   engine/engine.jar
   ffmpeg/bin (+ lib on Linux)
+  ffmpeg/fonts/               IBM Plex Sans as TTF, for a clip's burned line (ops/release/fonts.ts)
   LICENSE  README.txt  release.json  THIRD-PARTY-NOTICES.txt
   flaresolverr/               only once its optional archive is unzipped here
 ```
