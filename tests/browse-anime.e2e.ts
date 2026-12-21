@@ -282,6 +282,44 @@ test('an episode a site has only as a season’s zip: the extension’s words re
 	await expect(panel).toContainText('NO SERVER TO TRY');
 });
 
+test.describe('the zip words after TRY AGAIN', () => {
+	// The answer is held by page.route, which a service worker's fetch would pass by.
+	test.use({ serviceWorkers: 'block' });
+
+	test('TRY AGAIN that meets another refusal says that one, not the zip’s words again', async ({
+		page
+	}) => {
+		// The second answer is the one the videos route writes for a source that
+		// took too long (EngineError 'source' from engine/client.ts' `unreachable`):
+		// no zip in its words, so nothing the first answer said may stay.
+		let asked = 0;
+		await page.route(/\/api\/anime\/episode\/\d+\/videos/, async (route) => {
+			asked++;
+			if (asked === 1) return route.continue();
+			await route.fulfill({
+				status: 503,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					failed: 'source',
+					message: 'The source took longer than 60 s to answer'
+				})
+			});
+		});
+		await page.goto(previewOf('/show/zip'));
+		await page.getByRole('button', { name: 'Play S1 · Ep. 1', exact: true }).click();
+		await expect(page).toHaveURL(/\/read\/\d+/);
+		const panel = page.locator('.inter');
+		await expect(panel.locator('.label')).toHaveText('ONLY AS A SEASON ZIP');
+		const again = page.waitForRequest((r) => /[?&]fresh=1/.test(r.url()));
+		await panel.getByRole('button', { name: 'TRY AGAIN', exact: true }).click();
+		await again;
+		await expect(panel.locator('.label')).toHaveText('NO SERVER ANSWERED');
+		await expect(panel).not.toContainText('Only Zip Pack Available');
+		await expect(panel).not.toContainText('NO SERVER TO TRY');
+		expect(asked).toBeGreaterThanOrEqual(2);
+	});
+});
+
 test('▶ and ADD on a show whose source lists only a season’s zip: the band says the source’s claim, with its words', async ({
 	page,
 	baseURL
