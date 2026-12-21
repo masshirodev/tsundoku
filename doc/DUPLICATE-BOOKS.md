@@ -140,9 +140,9 @@ review is ("12 OF 98").
   the other where they don't (portrait): the sides wrap (`flex: 1 1 560px`)
   rather than switching at a breakpoint.
 - Each side: cover, title, and the fields SITE, LANGUAGE, PAGES, PAGE SIZE,
-  ADDED, RATING, FAV, READ, SHELVES and SERIES. **What differs is marked** in
-  the accent with a square; what matches is quiet. Covers are the books' own
-  (`/api/entries/<id>/cover`).
+  ADDED (the reader's own day, as HISTORY's: `dayKey`), RATING, FAV, READ,
+  SHELVES and SERIES. **What differs is marked** in the accent with a square;
+  what matches is quiet. Covers are the books' own (`/api/entries/<id>/cover`).
 - **The pick comes selected** (KEEP · PICK); a tap on the other side selects
   it instead (KEEP · YOURS), and the reason line says so. The kept side says
   what it will take over from the other.

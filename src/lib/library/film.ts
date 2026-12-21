@@ -1,6 +1,7 @@
 import type { SeriesEntry } from './series.ts';
 import { runtimeWords, type TmdbTitle } from './tmdb.ts';
 import { dayWords } from './surroundings.ts';
+import { dayKey } from './history.ts';
 
 /**
  * A film's screen, the pure part. A film is a series of one entry with no
@@ -31,6 +32,16 @@ export type FilmAction = {
 };
 
 /**
+ * The day a film was watched, the reader's own, as HISTORY's days are
+ * (`dayKey`): an evening's film is not tomorrow's. `dayWords` reads the year
+ * it leaves out from `now` in UTC, as TMDB's dates are, so it is handed a time
+ * inside this local year: on a 31 December evening the year is still this one.
+ */
+function watchedDay(at: number, now: number): string {
+	return dayWords(dayKey(new Date(at)), Date.UTC(new Date(now).getFullYear(), 6, 1));
+}
+
+/**
  * The one primary cell. The length is the file's when it was measured, else
  * TMDB's runtime, else nothing: a cell never says a length nobody knows.
  */
@@ -40,7 +51,7 @@ export function filmAction(entries: Entry[], runtimeMin: number | null, now: num
 	const length = lengthS ? minutes(lengthS) : '';
 	if (!e) return { label: 'PLAY', meta: '', short: '', entry: null, quiet: false, progress: null };
 	if (e.readAt !== null) {
-		const day = dayWords(new Date(e.readAt).toISOString().slice(0, 10), now);
+		const day = watchedDay(e.readAt, now);
 		return {
 			label: 'WATCH AGAIN',
 			meta: `WATCHED ${day}`,

@@ -10,6 +10,7 @@
 	import { bookCoverSrc, pageThumbSrc } from '$lib/library/links';
 	import { RULES, carryOver, type Copy } from '$lib/library/dupes';
 	import { langCode } from '$lib/library/editions';
+	import { dayKey } from '$lib/library/history';
 	import { ratingText } from '$lib/library/rating';
 	import type { Rating } from '$lib/library/types';
 
@@ -80,7 +81,8 @@
 	const carry = $derived(pair && sel ? carryOver(pair[sel], pair[other(sel)]) : []);
 
 	// ---- the fields, and which differ ------------------------------------------------------
-	const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+	// The reader's own day, as HISTORY's: a book added in the evening is not tomorrow's.
+	const day = (at: number) => dayKey(new Date(at));
 	const FIELDS: [string, (c: Copy) => string][] = [
 		['SITE', (c) => (c.site || '—').toUpperCase()],
 		['LANGUAGE', (c) => (c.language || '—').toUpperCase()],

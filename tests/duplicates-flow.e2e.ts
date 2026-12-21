@@ -358,6 +358,18 @@ test.describe('a fold the state refuses', () => {
 		rmSync(work, { recursive: true, force: true });
 	});
 
+	test.describe('in a zone ahead of UTC', () => {
+		// UTC+14: this block's books were added at noon UTC on 6 Nov, which is
+		// 2 a.m. on the 7th there. Read only: the pair stays as it was.
+		test.use({ timezoneId: 'Pacific/Kiritimati' });
+		test('ADDED is the reader’s own day', async ({ page }) => {
+			await page.goto(`${BASE}/duplicates?pair=${encodeURIComponent(world!.fold)}`);
+			await expect(page.locator('.counter')).toHaveText('01 OF 02');
+			const added = page.locator('.row', { has: page.locator('.rl', { hasText: /^ADDED$/ }) });
+			await expect(added.locator('.rv')).toHaveText(['2026-11-07', '2026-11-07']);
+		});
+	});
+
 	test('the pair comes back undecided, and the screen says why', async ({ page }) => {
 		const fold = world!.fold;
 		await page.goto(`${BASE}/duplicates?pair=${encodeURIComponent(fold)}`);
