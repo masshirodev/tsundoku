@@ -87,7 +87,7 @@ export async function lookupAniSkip(
 	const episode = row.episode_number ?? (row.season === null ? row.position : null);
 	if (episode === null || !Number.isFinite(episode) || episode <= 0) return false;
 	// A MAL entry is one season (or one part of one): the episode's own
-	// season's link, never the series' first-season mirror.
+	// season's link.
 	const entry = episodeEntry(row.series_id, row.season, episode, db);
 	if (!entry || entry.malId === null || entry.malId <= 0) return false;
 	// No anime link, no lookup: a manga's MAL id is an unrelated anime's

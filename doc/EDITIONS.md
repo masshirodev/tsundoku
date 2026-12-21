@@ -76,8 +76,8 @@ IN … · OTHERS IN …`, with RESET;
     alone: calling it a translator's note or credits would need knowing what
     the page is;
   - FOLDED: FROM THE DUPLICATES REVIEW, after the fold's date when the fold
-    went through the review, with RENAME, UNFOLD and HIDE. It stands in place
-    of the FILE row and names no other source.
+    went through the review, with UNFOLD and HIDE. It stands in place of the
+    FILE row and names no other source.
   - **No DELETE on a folded book**: unfold first. Deleting would take every
     language's files at once.
   - The PAGES grid shows the opening edition's pages, at the book's place,
@@ -108,7 +108,8 @@ IN … · OTHERS IN …`, with RESET;
     only KEEP APART and SKIP.
   - After a fold, the band has OPEN →.
 - **Bulk bar**: selecting two or three single books, each in a language of
-  its own, turns GROUP into **FOLD AS LANGUAGES** (`EN · JA`, accent). Their
+  its own and with nothing beside it (the card's `alone`), turns GROUP into
+  **FOLD AS LANGUAGES** (`EN · JA`, accent). Their
   pages are hashed and lined up (`offerFold`), and the review opens on the
   pair. Pages that don't match are refused in a band: `THEIR PAGES DON'T
 MATCH · NOT ONE BOOK`. Such an asked-for pair is stored with `bits = -1`, so
@@ -117,7 +118,8 @@ MATCH · NOT ONE BOOK`. Such an asked-for pair is stored with `bits = -1`, so
 ## OCR
 
 A folded book that has a Japanese edition is read by OCR in that edition only
-(`OCR_ENTRY`, `src/lib/server/japanese/ocr.ts`). The English base isn't queued.
+(`entrySql`, `src/lib/server/ocr/queue.ts`, with the pack's `language`). The
+English base isn't queued.
 
 ## Tests
 

@@ -109,8 +109,8 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 		// row is part 2 stands on part 2, and its item is part 2's.
 		const item = second?.item ?? reviewItem(id, reveal, at?.season, at?.link?.part ?? 1);
 		if (!item) error(404, 'not found');
-		// The LINK row is the season's own, never the open season's or the
-		// series' mirror: a season with no row of its own is not linked.
+		// The LINK row is the season's own, never the open season's: a season
+		// with no row of its own is not linked.
 		const drawn = second?.drawn ?? seasonReview(id, at, view?.seasons.length ?? 0, access.hidden);
 		if (!drawn) error(404, 'not found');
 		const { single, season } = drawn;

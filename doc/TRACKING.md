@@ -194,11 +194,10 @@ began keeps what the send made of it.
 **An anime is one row a season**: `season_tracker_state`, keyed by
 the series, the season and the part, keeps each season's own entry's status,
 episode and score. Reading the list fills them from the season links'
-ids, exactly as `series_links` is filled for a comic. An anime's own
-`series_links` row, where it has season links, is only a mirror of its
-first season (`syncSeriesLink`) and is not read as the series' entry: that
-season's row already says what the list has. AniSkip and Jellyfin's
-`tvshow.nfo` read the season rows too (doc/ANIME.md). Migration 68 moves an
+ids, exactly as `series_links` is filled for a comic. An anime with season
+links has no `series_links` row (migration 74): its season rows say what
+the list has, and AniSkip and Jellyfin's `tvshow.nfo` read them too
+(doc/ANIME.md). Migration 68 moves an
 anime's older series-level link and `tracker_state` row onto the season the
 link stood for (`season_tracker_state`, and a waiting `tracker_sends` row to
 `season_tracker_sends`; doc/LINKS.md, "A link from before the seasons"). A
@@ -310,8 +309,7 @@ the rating, sent when the rating is set. AniList gets it as `scoreRaw` (its 100)
   - or, not signed in, `N LINKED · SHOWN, BUT NOTHING SENT`.
 
   The catalogues' line above them, `N LINKED · M TO REVIEW`, counts a linked
-  anime once, by any of its season links, whether or not its first season's
-  mirror is there (`linkCount`), and M counts an anime's open seasons one
+  anime once, by any of its season links (`linkCount`), and M counts an anime's open seasons one
   review item each ([`LINKS.md`](LINKS.md)).
 
   A catalogue whose keys aren't in `.env` says **THE APP ISN'T REGISTERED**

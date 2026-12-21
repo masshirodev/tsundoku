@@ -296,7 +296,7 @@ async function serveBook(page: Page, epub: Buffer) {
 /**
  * DIRECTION: R→L, remembered for the series, read again after a reload,
  * and doing nothing in SCROLL. It writes `series.text_direction` for this
- * file's own series, and puts it back (REMEMBER L→R stores NULL, the default)
+ * file's own series, and puts it back (REMEMBER L→R stores 'ltr')
  * however the case ends, through the same action the sheet posts to.
  */
 test('DIRECTION R→L is remembered for the series, survives a reload, and leaves SCROLL alone', async ({

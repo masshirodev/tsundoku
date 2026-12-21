@@ -375,9 +375,10 @@ export function writeSeries(
 			// folder's episodes are named from the folder the series is named from.
 			// A series that has none yet takes the first folder to arrive, even a
 			// season's, so its own folder arriving later takes over and what was
-			// named from the season's is named again from there: the result is the
-			// same whichever folder came first. A series with no season rows never
-			// takes this path.
+			// named from the season's is named again from there: every file ends
+			// named the same whichever folder came first (the status and synopsis
+			// are the first folder's, filled only while empty). A series with no
+			// season rows never takes this path.
 			let seasonFolderFrom: string | null = null;
 			if (seriesId !== null && volume === null && shared === null && s.path !== '') {
 				const { path } = db.prepare(`SELECT path FROM series WHERE id = ?`).get(seriesId) as {

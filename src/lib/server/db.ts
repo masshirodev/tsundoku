@@ -1625,7 +1625,7 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 	// v69: which way a novel's paged pages turn (doc/TEXT-READER.md,
 	// "Direction"). Its own column, because `direction` already holds a
 	// novel's layout (PAGED or SCROLL) and a novel reads both ways in either.
-	// NULL is the default, L→R, which REMEMBER L→R writes back as NULL; only
+	// NULL is the default, L→R, and REMEMBER L→R stores 'ltr'; only
 	// the text reader reads or writes it, and it means nothing for a series
 	// that isn't a novel. Nothing stored moves: every series starts at NULL.
 	`
@@ -2063,7 +2063,8 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 	// show links the same entry. Filled by TMDB's timer and after a LINK, never
 	// while a screen waits; a screen draws what is here or nothing.
 	// `tmdb_offers_declined` is the user's NOT THIS on an offer (SEASON 4 IS OUT,
-	// a collection's GROUP →), which no later refresh asks again.
+	// a collection's GROUP →, MIGHT BE SEASON N's `show:<key>`), which no later
+	// refresh asks again.
 	`
 	CREATE TABLE tmdb_surroundings (
 		media TEXT NOT NULL CHECK (media IN ('tv', 'collection')),

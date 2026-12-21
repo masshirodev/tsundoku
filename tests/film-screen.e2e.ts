@@ -66,8 +66,8 @@ test.beforeAll(async () => {
 		).run(id, title);
 		db.prepare(
 			`INSERT INTO series_tmdb_links (series_id, tmdb_id, media, via, title, year, overview, runtime,
-				collection_id, collection_name, linked_at)
-			VALUES (?, ?, 'movie', 'review', ?, ?, ?, ?, 500, 'The Long Ferry Collection', 1)`
+				collection_id, collection_name, linked_at, public_score, public_votes, public_at)
+			VALUES (?, ?, 'movie', 'review', ?, ?, ?, ?, 500, 'The Long Ferry Collection', 1, 7.8, 12345, ${Date.now()})`
 		).run(id, tmdbId, title, year, 'A ferry pilot takes on a passenger with no ticket.', runtime);
 		return id;
 	};
@@ -102,8 +102,8 @@ test.beforeAll(async () => {
 				`INSERT INTO entries (series_id, position, label, added_at, episode_number) VALUES (?, ?, ?, 1, ?)`
 			).run(id, n, `Ep. ${n}`, n);
 		db.prepare(
-			`INSERT INTO series_tmdb_links (series_id, tmdb_id, media, via, title, year, linked_at)
-			VALUES (?, 77, 'tv', 'review', 'Harbour Lights', 2022, 1)`
+			`INSERT INTO series_tmdb_links (series_id, tmdb_id, media, via, title, year, linked_at, public_score, public_votes, public_at)
+			VALUES (?, 77, 'tv', 'review', 'Harbour Lights', 2022, 1, 8, 990, ${Date.now()})`
 		).run(id);
 		return id;
 	};
@@ -185,6 +185,9 @@ test('a film: one cell, no list, the collection and ABOUT on the stage', async (
 	await expect(stage.getByRole('button', { name: 'GROUP →' })).toBeVisible();
 	await expect(stage).toContainText('02 — ABOUT');
 	await expect(stage).toContainText('A ferry pilot takes on a passenger');
+	// What TMDB's users give it, in ABOUT's foot and not on the identity too.
+	await expect(stage.locator('.score')).toHaveText('TMDB 7.8 · 12K VOTES');
+	await expect(page.locator('.panel .public')).toBeHidden();
 	await page.screenshot({ path: join(process.cwd(), 'temp', 'film-screen.png'), fullPage: false });
 	// IN LIBRARY → opens the other part.
 	await rows.nth(1).click();
@@ -229,6 +232,7 @@ test('a show: TMDB’s seasons as heads, SEASONS under LISTS, and SEASON 3 IS OU
 	page
 }) => {
 	await page.goto(`${BASE}/series/${secondSeason}`);
+	await expect(page.locator('.panel .public')).toHaveText('TMDB 8.0 · 990 VOTES');
 	const list = page.getByRole('region', { name: 'Episodes' });
 	const s1 = list.locator('.season.around', { hasText: 'SEASON 1' });
 	await expect(s1).toContainText('10 EP');

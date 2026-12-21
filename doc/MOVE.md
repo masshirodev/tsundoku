@@ -234,11 +234,12 @@ search asks it too.
 
 ## The screens
 
-- **SOURCE row** on the series screen, directly under LINK and COVER, before
-  TAGS and ABOUT: the source's name, then `LAST ASKED 2 H AGO · 25 EPISODES
-LISTED`, then `MOVE →`. In trouble the second line is in ink: `NO VIDEO FOR
-6 EPISODES SINCE 1 NOV`, `NOTHING NEW SINCE 6 SEP`, `NOT ANSWERED SINCE 28
-OCT`. A local import has no row; a series whose extension isn't installed
+- **SOURCE row** on the series screen, directly under COVER (LISTS above
+  them), before EDITIONS and FILE (and, in the fold, TAGS): the source's name,
+  then `LAST ASKED 2 H AGO · 25 EPISODES LISTED`, then `MOVE →`. In trouble
+  the second line is in ink: `NO VIDEO FOR 6 EPISODES SINCE 1 NOV`,
+  `NOTHING NEW SINCE 6 SEP`, `NOT ANSWERED SINCE 28 OCT`. A local import has
+  no row; a series whose extension isn't installed
   still has one (moving it to an installed source is its way out).
 - **NO VIDEO band** under CONTINUE, in the MIGHT BE ONE SERIES idiom, after NO
   SERVER on three episodes of one series within a day (or on every episode,

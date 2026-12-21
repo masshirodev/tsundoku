@@ -431,8 +431,7 @@ describe('an import a dead process left open', () => {
 /**
  * The importer's one delete of a series, `prunePageless`, keeps an empty
  * series only while nobody has touched it. A link is a touch, and an anime's
- * link is per season (migration 62): with only a later season linked there is no
- * `series_links` mirror (`syncSeriesLink` mirrors season 1 alone), so the
+ * link is per season (migration 62), with no `series_links` row beside it, so the
  * keep-test has to ask the season rows too.
  */
 describe('an empty series the user touched is never pruned', () => {

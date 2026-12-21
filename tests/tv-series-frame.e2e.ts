@@ -23,7 +23,8 @@ const base = process.env.PLAYWRIGHT_BASE_URL ?? '';
  * by title, as series-layout does -- Boku no Kokoro no Yabai Yatsu, which no flow file
  * writes (the flows run beside this project on the shared preview's database;
  * series-flow reads Tower of God and hides Ame no Hi no Toshokan, and tv-series' RATING
- * case moves this one's rating and back, which the frame does not read).
+ * cases move this one's rating (a half-bar down and back, to unrated, a tap a
+ * half-bar down, each put back in a `finally`), which the frame does not read).
  * This is the one hand edit to this generated file: regenerating writes the
  * plain `page.goto(base + '/')` back, and it has to be re-pointed.
  */

@@ -28,6 +28,14 @@ import { HOST_ARGS } from './helpers/host-args';
  * browse world's server 900, and GET STARTED's first day and the highlights
  * page come from a seeded database and a preview of their own, on the
  * desktop alone.
+ *
+ * A block no test world draws is drawn by its own shipped styles: an element
+ * put on the page with the component's scoped class (`hashOf`, `place`). A
+ * TV's case launches a pointerless Chromium of its own, once, from the
+ * desktop project, since a context cannot set the pointer type and Chromium
+ * is told through Blink's media-feature settings at launch, as the `tv`
+ * project is. The OPDS strip and loading list case reads the shared seed; the
+ * LOG band's lives in a world of its own.
  */
 
 type Sides = { top: string; right: string; bottom: string; left: string };

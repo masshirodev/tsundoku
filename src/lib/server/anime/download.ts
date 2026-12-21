@@ -352,7 +352,7 @@ async function writeSeriesFiles(
 	// AniList or MAL id would fetch another work's metadata, or another show's.
 	// They are the show's: season 1's link, else the earliest season linked,
 	// read from the season rows, so a show with only season 2 linked
-	// has them too. The first-season mirror, `series_links`, is not read.
+	// has them too.
 	const kind = kindOfRow(db, s);
 	// A season's own folder is its own show to Jellyfin, so the ids are that
 	// season's, and the key is the one its episodes come from: the importer

@@ -308,7 +308,7 @@ ALL 4 SEASONS`, `WATCHING · EP. 57 OF 96` / `SENT 12 MIN AGO`, counted
 - **Linked by its ids, or shortened.** `/lookup` asks with the show's
   AniList id and its MAL id as **`mal_anime:`** (MAL's anime ids are their
   own sequence): those of its lowest linked season, so a show linked only
-  from season 2 is asked about too (`series_links` holds no mirror then).
+  from season 2 is asked about too.
   Ranobe's review and its series rows name the same ids (`LINK_IDS_SQL`):
   `ANILIST 9600` for a show linked only from season 2, not NOT LINKED. The
   pass does not search an anime by title: the relation page already offers

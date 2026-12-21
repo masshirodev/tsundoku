@@ -599,9 +599,10 @@ with `fetchPage`.
 ### Measured live
 
 Sites change their checks and plugins drift from their sites, so these are
-measurements, not guarantees. They were taken against FlareSolverr 3.4.6 with
-the plugin files LNReader's repository publishes at v3.0.0, each asked
-POPULAR, a preview and a first chapter through the real host:
+measurements, not guarantees. The table and the bullets under it were taken
+against FlareSolverr 3.4.6 with the plugin files LNReader's repository
+publishes at v3.0.0, each asked POPULAR, a preview and a first chapter
+through the real host, except where a bullet says how it was taken:
 
 | Plugin         | Version | How it gets through                    | POPULAR                     | Preview                 | First chapter                |
 | -------------- | ------- | -------------------------------------- | --------------------------- | ----------------------- | ---------------------------- |
@@ -637,19 +638,21 @@ POPULAR, a preview and a first chapter through the real host:
   a chapter's pictures resolve against is the one the downloader computed: none
   of these hosts redirected a chapter.
 - **Free Web Novel's chapter is a check to the host's own fetch, so page
-  mode is not what costs it** (measured 2026-12-17, without a solver: Node
-  24's `fetch` and `https.get`, and curl, one chapter request at a time, two
-  minutes apart). With the host's user agent, a chapter answers `403` with
-  `cf-mitigated: challenge`, and so does a desktop Chrome's user agent in
-  full (`Chrome/140.0.0.0`). curl, sending the same user agent and the same
-  headers from the same address, reads the chapter over HTTP/1.1 and HTTP/2
-  alike, and so does Node with a user agent that names no full Chrome
-  version. So what the check answers is Node's own connection (its TLS
-  handshake, as far as these requests can tell) under a user agent that
-  claims Chrome, not the address, the headers or the protocol: taking a
-  page-mode host's chapters off the browser would meet the same check. About ten requests inside a minute put every client, curl
-  included, behind the check for a few minutes. Why the solver's browser
-  does not come back from the chapter is still not measured ("Limits").
+  mode is not what costs it** (measured 2026-12-17 without a solver or the
+  host, unlike the table: Node 24's `fetch` and `https.get`, and curl, one
+  chapter request at a time, two minutes apart). With the host's user agent,
+  a chapter answers `403` with `cf-mitigated: challenge`, and so does a
+  desktop Chrome's user agent in full (`Chrome/140.0.0.0`). curl, sending the
+  same user agent and the same headers from the same address, reads the
+  chapter over HTTP/1.1 and HTTP/2 alike, and so does Node with a desktop
+  user agent that names `Chrome/140`, with no `.0.0.0`. So what the check
+  answers is Node's own connection (its TLS handshake, as far as these
+  requests can tell) under a user agent that claims Chrome in full, not the
+  address, the headers or the protocol: taking a page-mode host's chapters
+  off the browser would meet the same check. About ten requests inside a
+  minute put every client, curl included, behind the check for a few
+  minutes. Why the solver's browser does not come back from the chapter is
+  still not measured ("Limits").
 - **Novel Bin is not a bot-check question.** Its API
   (`api/cdn/lists/web_popular.json`) answers the site's own SPA shell,
   `200 text/html`, where the plugin expects JSON, so the plugin throws
@@ -996,7 +999,7 @@ asked again, an unfollowed novel left alone) and the FOLLOW cell in
   browser does not return from navigating to a chapter within its timeout,
   though it does for the novel page. A plain request gets the chapter, but
   the host's own fetch does not: it is a check to Node's fetch under a
-  browser's user agent ("Measured live"), so page mode is the only way the
-  host has to it. Why the browser does not return is not known.
+  browser's user agent ("Measured live"), so page mode is, with its current
+  user agent, the only way the host has to it. Why the browser does not return is not known.
 - Covers and a chapter's pictures are fetched by the server, not through the
   solver, so a site that checks those too leaves them out.

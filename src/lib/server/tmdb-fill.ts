@@ -16,7 +16,8 @@ import { refreshSurroundings } from './tmdb-surround.ts';
  * **Why these numbers.** TMDB allows about fifty requests a second; a pass
  * spends at most three a film (the search, the same search without a year
  * should the year find nothing, and the sure match's details), so twenty films
- * is sixty requests, a second or two of TMDB's time, once every ten minutes. A
+ * is sixty requests, a second or two of TMDB's time, once every ten minutes; the
+ * scores that are a week old are twenty more at most (`refreshScores`). A
  * library of three hundred films backfills in under three hours and never
  * comes near the limit. The first tick waits a minute, as the relations' does,
  * so it never races startup's migrations.

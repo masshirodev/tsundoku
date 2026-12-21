@@ -94,7 +94,7 @@ pressed ([`ANDROID.md`](ANDROID.md), "Handing the app an address").
   closes what's open, then climbs to the top of the screen, then leaves; ▶❚❚
   on a tile resumes it; ⏪ ⏩ seek in the player and change chapter in the
   reader; MIC searches.
-- **The player:** the picture until a key, then all six controls on one row
+- **The player:** the picture until a key, then all eight controls on one row
   with the scrubber above; settings as a panel; SKIP INTRO shown alone and
   focused while offered, and the next-episode card's PLAY NOW focused the
   same way.
@@ -125,8 +125,9 @@ pressed ([`ANDROID.md`](ANDROID.md), "Handing the app an address").
   draws the 64 px bar under the pinned KIND band (name, kind and counts,
   rating bars, `OK OPEN`, `HOLD OK OPTIONS`). It exists only on a TV.
 - **The library.** Top bar under the safe top, no sidebar, no SELECT. CONTINUE
-  is three 288×120 cards, each one button (the ▶ cell becomes the overlay, the
-  mark is drawn inside the card). A card is a grid: the cover is one column
+  is three 288×120 cards, each two stops: the band opens the entry and ▶ is a
+  48 px ruled cell at the card's end, the mark drawn inside each. A card is a
+  grid: the cover is one column
   and the progress bar spans under the title (72 px cover, 8/14 padding). The
   KIND band pins in the tabs' place; a focus line under it pins with it. The
   grid is six 144 px cells inside the safe margin; a tile is its cover, its
@@ -302,13 +303,16 @@ half.
   tiles to the KIND band's chosen cell, anything else to `[data-focus-start]`
   (the first CONTINUE card, the series' ▶ CONTINUE, the bar on a player; the
   climb is the TV's only, a keyboard's Escape is not taken for it) — and at
-  the top of the screen says nothing took it. **A climb only lands out of
+  the top of the screen says nothing took it; the app then takes a history
+  step, or, on the library or with no earlier screen, asks for a second press
+  before leaving ([`ANDROID.md`](ANDROID.md), "The second press before
+  leaving"). **A climb only lands out of
   sight** (`inFullView` in `src/lib/focus/layer.ts`): with the target already
   on screen, a climb would cost a press for nothing, so with the top of the
   screen in full view BACK leaves at once. The pinned KIND band's chosen cell
   is always in sight, so on a scrolled library BACK goes straight to the
-  first CONTINUE card and the page's top; with the top in full view it
-  leaves. `BrowserBack`/`GoBack` then take the history step themselves.
+  first CONTINUE card and the page's top; with the top in full view it goes
+  straight to the toast that asks for the second press. `BrowserBack`/`GoBack` then take the history step themselves.
   **Escape does not itself leave a screen**: at the top `back()` returns
   false, and Escape is left to the browser, since it is also the way out of a
   filter panel, a lightbox and a typed field, and taking it unconditionally
@@ -326,7 +330,7 @@ half.
   library's focus line is pinned under its KIND band), so ↑ through the grid
   never leaves a row under them. `tests/tv-keys.e2e.ts` pins it.
 - **A remote's media keys**, on every device: ▶❚❚ plays or pauses, ⏩ ⏪ seek
-  10 s with the flash, ⏭ ⏮ the next and the previous episode
+  a minute with the flash, ⏭ ⏮ the next and the previous episode
   (`MediaPlayPause`, `MediaFastForward`, `MediaRewind`, `MediaTrackNext`,
   `MediaTrackPrevious`; a remote with ⏮ means the previous episode, and the
   player has a previous-episode cell). On the library, ▶❚❚ on a focused
@@ -337,10 +341,10 @@ half.
 ## The player
 
 The picture until a key; then, when no offer is up, OK, ↑ or ↓ brings the bar
-with focus on ▶❚❚, the six cells on one row: ▶❚❚ · −10 · +10 · ← EP. n · the
-stream's own cell, which opens the settings · EP. n+1 →, 76 px for the three
-on the left, under a 60 px scrubber, both bars' contents inside the safe
-margin. The bars themselves reach the screen's edges, the margin being their
+with focus on ▶❚❚, the eight cells on one row: ▶❚❚ · −1m · −10 · +10 · +1m ·
+← EP. n · the stream's own cell, which opens the settings · EP. n+1 →, 76 px
+for the five on the left, under a 60 px scrubber, both bars' contents inside
+the safe margin. The bars themselves reach the screen's edges, the margin being their
 padding (28 px top or bottom, 48 px sides; the cells one framed row 48 px
 in): set 28 px in, the picture would show above the top bar and under the
 cells. The middle cluster is not drawn (it is the thumb's), and nothing
@@ -499,7 +503,8 @@ the TV.
   `minSdk` 23, `targetSdk`/`compileSdk` 36.
 - **BACK is the app's**, through `OnBackPressedDispatcher`:
   `window.tsundokuBack()` first, then `canGoBack()`/`goBack()` for the app's
-  own pages and history, then leaving.
+  own pages and history, then leaving, on the second press
+  ([`ANDROID.md`](ANDROID.md), "The second press before leaving").
 - **MENU and the media keys** are taken before the WebView and delivered as
   the DOM keys the focus layer and the player read (`ContextMenu`,
   `MediaPlayPause`, `MediaFastForward`, `MediaRewind`, `MediaTrackNext`,

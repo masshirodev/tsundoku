@@ -255,8 +255,8 @@ test.describe('the band opens the entry, ▶ the reader', () => {
 
 		// A chapter on the tablet (the marker the reader's download leaves, which
 		// is all `cachedOn` reads) and the series' screen never seen: the worker
-		// would answer with the library under a series URL (measured), so
-		// the row must not offer it. ▶ stays, because the chapter really is here.
+		// would answer `503 offline` under a series URL (the library's copy
+		// cannot run there), so the row must not offer it. ▶ stays, because the chapter really is here.
 		const entry = 1;
 		await page.evaluate(
 			async ([marker]) => {

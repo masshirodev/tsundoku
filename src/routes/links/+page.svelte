@@ -967,7 +967,7 @@
 		await backToSeries(seriesId);
 	}
 
-	/** UNLINK on a season: its row goes, and the series' mirror with it. */
+	/** UNLINK on a season: its row goes. */
 	async function unlinkSeason() {
 		if (!item || !season || busy) return;
 		const it = item;

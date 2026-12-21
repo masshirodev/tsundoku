@@ -215,6 +215,11 @@ result, marked **EXACT TITLE**, and waits for LINK. An equal title can still
 be the other work (a remake's manga, say), and the person searching is there
 to tell.
 
+A series whose video kind was changed here (`series.link_asks`) is never
+linked without the reader: the pass only offers what it finds for it, and a
+list read from AniList does not link it by its title
+([`FILMS-SHOWS.md`](FILMS-SHOWS.md), "Changing a video's kind").
+
 A link from Mihon comes from a backup placed in the library's
 `Mihon/autobackup` ([`IMPORT-MIHON.md`](IMPORT-MIHON.md)); only its MAL
 trackers are read.
@@ -587,11 +592,13 @@ is `refreshRelations`, up to 10 anime a pass (`refreshLinks({ relations })`),
 the ones never asked first, then the longest since asked. An anime is due
 when it has no graph, its graph can't answer for its links, or the graph is
 7 days old (`RELATIONS_STALE_MS`). A walk asks several entries to a request
-(aliases, `Media(id: $iN, type: ANIME)`), one request a step. **A failed walk
-keeps the graph the series had**: an error, an entry of a later round
-AniList answers nothing for, a walk past its rounds, or links that moved
-while AniList answered (the graph is checked against the links again before
-it is stored) moves only `tried_at`. A dead `first` or `last` keeps the
+(aliases, `Media(id: $iN, type: ANIME)`), one request a step; a first step
+AniList voids is asked again an entry at a time ("A middle season AniList
+answers nothing for", above). **A failed walk keeps the graph the series
+had**: an error, an entry of a later round AniList answers nothing for, a
+walk past its rounds, or links that moved while AniList answered (the graph
+is checked against the links again before it is stored) moves only
+`tried_at`. A dead `first` or `last` keeps the
 graph as well, and records the id beside it with `fetched_at` (above), so it
 is not due again for seven days. `Unreachable` stops the pass, as it does for
 links, and so does AniList being down (`AnilistDown`: a 5xx, a 403, a body
@@ -993,9 +1000,9 @@ Extra Edition`, `SPIN-OFF Gun Gale Online`), whatever its format or
     first). **`ALREADY UNDONE` ends the band as a successful UNDO would**:
     the queue goes back, the offer goes, and the season is drawn again, while
     the reason stays in its own band (`ALREADY UNDONE · NOTHING UNDONE`), so
-    the reader sees why the band left. **Every other refusal (`LINKED OR
-DECIDED AGAIN SINCE`, `SEASON N HOLDS ITS ENTRY NOW`) and a press that
-    gets no answer keep the band and its UNDO**, with the
+    the reader sees why the band left. **Every other refusal
+    (`LINKED OR DECIDED AGAIN SINCE`, `SEASON N HOLDS ITS ENTRY NOW`) and a
+    press that gets no answer keep the band and its UNDO**, with the
     reason said in its own band above it (`… · NOTHING UNDONE`, or
     `THE WORKSTATION DID NOT ANSWER · NOTHING CHANGED`), so it can be pressed
     again; so does another decision failing while the band is up. Only a

@@ -362,9 +362,10 @@ row that takes no tap:
 | Offline, chapters on this device, its screen kept             | link                                                                                          | resumes |
 | Offline, chapters on this device, its screen never kept       | no link                                                                                       | resumes |
 
-Why the last row: offline, the worker answers a series it never kept with the
-library's copy, under the series' URL, so the tap would land on the library
-looking like nothing happened (measured: `/series/1` showing the library).
+Why the last row: offline, the worker answers a series it never kept with
+`503 offline` (`src/service-worker.ts`): the library's copy is the only
+screen it could offer, and its files, named from the series' URL, are in no
+cache, so it cannot run there. The tap would land on an error page.
 Only a screen's whole document can be kept, because SvelteKit sends
 `__data.json` as `no-store` and the worker never stores that
 (`src/service-worker.ts`, `storable`; [`OFFLINE.md`](OFFLINE.md)), so a series
@@ -487,52 +488,52 @@ though it is not drawn there.
   Every cell waits for all of SELECT ALL's reads, the id GET included
   (`selectingAll`, the GET and the by-id read behind it as one promise; a
   second press joins the first), and for every by-id read in flight: GROUP,
-  HIDE's sheet and DELETE before they open (so GROUP tapped while they are out
-  opens on every selected series, its sheet taking its rows once, on open),
-  - SHELF before its picker opens (the picker posts the selection at its own
-    press), and the plain submits, FAV, REFRESH and the plain HIDE and UNHIDE,
-    before they post (`waitThenSubmit` in `SelectionBar.svelte`). A plain
-    submit posts the ids selected when the reads have landed, not the ones its
-    form held at the press, so FAV pressed while the id GET is out favourites
-    every series SELECT ALL means. A plain HIDE or UNHIDE decides again once the
-    facts are in: a Work among the series read by id (one wholly past the loaded
-    pages, which had no tile to say so) opens HIDE's sheet, or makes UNHIDE the
-    Work's (`?/showAll`), as the cell drawn by then would, so no Work is hidden
-    or shown whole without the question. The wait is bounded (30 s,
-    `PLAIN_WAIT_MS`, the library read's own bound, so it outlasts an id GET
-    already out at the press), since a read may never answer: past it FAV and REFRESH
-    post what is selected by then, and a plain HIDE or UNHIDE that still has
-    series it knows nothing about refuses over the bar
-    (`NOT HIDDEN · N SERIES NOT READ YET · TRY AGAIN`) rather than act on them.
-    FOLD needs no wait: its cell is drawn only when every selected series' facts
-    are known. SHOW opens at once and its list grows as the ids land. A tap made
-    while the reads are out belongs to its selection: ✕ drops it, a later tap of
-    the bar drops it, and of two taps only the last acts; and it acts only on a
-    selection that still holds something, never as `DELETE 0 SERIES?` or a GROUP
-    of none.
-    A series unticked while the ids are out stays unticked. If the
-    id GET fails, the wait ends and the sheet opens on what is selected, which
-    is the loaded pages, and the bar counts the same. While it is out the sheet
-    says `N MORE FROM SELECT ALL · LOADING`; an id the server names missing is
-    taken out of the selection and said so
-    (`N GONE OR HIDDEN SINCE SELECT ALL · TAKEN OUT`, counting only ids still
-    out: one ticked again by hand is listed instead), so no bulk action posts a
-    series the viewer cannot see. An id that got neither a card nor a `missing`
-    entry (past the read's caps) is not gone: like a read that could not be
-    made (offline) it stays selected and unlisted
-    (`N MORE FROM SELECT ALL · NOT LOADED, SO NOT LISTED`), and the next SHOW
-    asks again. An answer that lands after ✕ is dropped, the id GET's too
-    (`UnseenFacts` in `src/lib/library/selection.ts`, `selectionRun` in
-    `+page.svelte`). One POST carries at most 10,000 ids, the grid's own cap, so
-    the client sends them in chunks of that; the cards are read by id, so a
-    series past the grid's 10,000th tile is answered like any other.
-    GROUP opens only on the whole selection: its rows are taken once, on open,
-    and its success ends SELECT, so a series still unread when it is pressed
-    (the by-id read failed) would be counted by the bar, missing from the
-    sheet, and dropped without a word. Instead GROUP refuses over the bar,
-    `GROUP NEEDS EVERY SERIES READ · N NOT READ · TRY AGAIN`, until the
-    selection moves; the next GROUP reads again and opens whole once that read
-    lands.
+  HIDE's sheet and DELETE before they open (so GROUP tapped while they are
+  out opens on every selected series, its sheet taking its rows once, on
+  open), + SHELF before its picker opens (the picker posts the selection at
+  its own press), and the plain submits, FAV, REFRESH and the plain HIDE and
+  UNHIDE, before they post (`waitThenSubmit` in `SelectionBar.svelte`). A plain
+  submit posts the ids selected when the reads have landed, not the ones its
+  form held at the press, so FAV pressed while the id GET is out favourites
+  every series SELECT ALL means. A plain HIDE or UNHIDE decides again once the
+  facts are in: a Work among the series read by id (one wholly past the loaded
+  pages, which had no tile to say so) opens HIDE's sheet, or makes UNHIDE the
+  Work's (`?/showAll`), as the cell drawn by then would, so no Work is hidden
+  or shown whole without the question. The wait is bounded (30 s,
+  `PLAIN_WAIT_MS`, the library read's own bound, so it outlasts an id GET
+  already out at the press), since a read may never answer: past it FAV and REFRESH
+  post what is selected by then, and a plain HIDE or UNHIDE that still has
+  series it knows nothing about refuses over the bar
+  (`NOT HIDDEN · N SERIES NOT READ YET · TRY AGAIN`) rather than act on them.
+  FOLD needs no wait: its cell is drawn only when every selected series' facts
+  are known. SHOW opens at once and its list grows as the ids land. A tap made
+  while the reads are out belongs to its selection: ✕ drops it, a later tap of
+  the bar drops it, and of two taps only the last acts; and it acts only on a
+  selection that still holds something, never as `DELETE 0 SERIES?` or a GROUP
+  of none.
+  A series unticked while the ids are out stays unticked. If the
+  id GET fails, the wait ends and the sheet opens on what is selected, which
+  is the loaded pages, and the bar counts the same. While it is out the sheet
+  says `N MORE FROM SELECT ALL · LOADING`; an id the server names missing is
+  taken out of the selection and said so
+  (`N GONE OR HIDDEN SINCE SELECT ALL · TAKEN OUT`, counting only ids still
+  out: one ticked again by hand is listed instead), so no bulk action posts a
+  series the viewer cannot see. An id that got neither a card nor a `missing`
+  entry (the read failed or could not be made, as offline) is not gone: it
+  stays selected and unlisted
+  (`N MORE FROM SELECT ALL · NOT LOADED, SO NOT LISTED`), and the next SHOW
+  asks again. An answer that lands after ✕ is dropped, the id GET's too
+  (`UnseenFacts` in `src/lib/library/selection.ts`, `selectionRun` in
+  `+page.svelte`). One POST carries at most 10,000 ids, the grid's own cap, so
+  the client sends them in chunks of that; the cards are read by id, so a
+  series past the grid's 10,000th tile is answered like any other.
+  GROUP opens only on the whole selection: its rows are taken once, on open,
+  and its success ends SELECT, so a series still unread when it is pressed
+  (the by-id read failed) would be counted by the bar, missing from the
+  sheet, and dropped without a word. Instead GROUP refuses over the bar,
+  `GROUP NEEDS EVERY SERIES READ · N NOT READ · TRY AGAIN`, until the
+  selection moves; the next GROUP reads again and opens whole once that read
+  lands.
 - **What ends SELECT** (and drops it): the bar's ✕, on the library or the
   search; GROUP's, HIDE's and DELETE's own success (`ondone`); the success of
   the bar's plain HIDE or UNHIDE and of UNHIDE on a Work's part (`?/showAll`,

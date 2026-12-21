@@ -16,7 +16,7 @@ import { freePort, previewId, SOURCE, startTagWorld, type TagWorld } from './hel
  * to three lines. Everywhere else these projects run (the tablet in both
  * orientations, the desktop) nothing folds, and ABOUT and TAGS stand under
  * REFRESH and FOLLOW. A plain `*.e2e.ts`, so it runs on the four device
- * projects; the TV's stop is tv-series-details.e2e.ts'.
+ * projects; the TV has no fold, its MORE is tv-series-more.e2e.ts'.
  *
  * It only reads the shared seed: Tower of God (series-layout's, unlinked, so
  * its line carries LISTS' NOT LINKED mark in ink) and Hoshi no Umi no
@@ -68,7 +68,7 @@ async function toggle(page: Page, to: boolean) {
 test.describe('on a phone', () => {
 	test.beforeEach(({ page }, info) => {
 		void page;
-		test.skip(info.project.name !== 'phone', 'the fold is the phone’s (and the TV’s)');
+		test.skip(info.project.name !== 'phone', 'the fold is the phone’s');
 	});
 
 	test('closed by default: SHELVES and ABOUT, then one 64px line, then the list', async ({
@@ -313,7 +313,7 @@ test.describe('on a phone', () => {
 
 		test.beforeAll(async ({ browser: _ }, info) => {
 			void _;
-			test.skip(info.project.name !== 'phone', 'the fold is the phone’s (and the TV’s)');
+			test.skip(info.project.name !== 'phone', 'the fold is the phone’s');
 			test.setTimeout(120_000);
 			work = mkdtempSync(join(tmpdir(), 'tsundoku-e2e-details-run-'));
 			dbPath = join(work, 'library.sqlite');
@@ -536,7 +536,7 @@ test.describe('where nothing folds', () => {
 		void page;
 		test.skip(
 			info.project.name === 'phone' || info.project.name === 'tv',
-			'the phone and the TV fold'
+			'the phone folds, and the TV draws MORE'
 		);
 	});
 

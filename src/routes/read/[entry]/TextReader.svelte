@@ -3169,7 +3169,8 @@
 		></button>
 		<!-- A focus scope: on a TV with the chrome up the pad goes in, on the
 		     row being read, and BACK gives it to CONTENTS again. Off a TV the reader
-		     is opted out and the scope is the no-op it is for READING. -->
+		     is opted out: no scope, but opened by a key it is handed focus on the
+		     row being read, as READING is (doc/FOCUS.md, handOff). -->
 		<div
 			class="contents rise"
 			out:leave={'down'}

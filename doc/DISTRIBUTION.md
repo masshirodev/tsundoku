@@ -26,8 +26,9 @@ What an install leaves out unless its owner sets it up: Ranobe (a separate
 reading catalogue tsundoku reports progress to, [`RANOBE.md`](RANOBE.md)),
 Kumiko flashcards (a separate self-hosted app the dictionary can add cards
 to, with a token and deck typed in SETTINGS or `KUMIKO_TOKEN`, at
-`KUMIKO_URL`), mokuro OCR, Syncthing tablet sync, MAL and AniList links
-(they need the person's own client ids, or the web build's public ones), and a
+`KUMIKO_URL`), mokuro OCR, Syncthing tablet sync, signing in to MAL and
+AniList lists (the person's own client ids, or the web build's public ones;
+linking a series needs neither, since AniList's search is public), and a
 nightly snapshot to a backup disk. Each is off when its variables are unset,
 and nothing fails when they are.
 

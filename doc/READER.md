@@ -352,10 +352,14 @@ A page kept for good, as a copy on the workstation and a way back
   screen (the one it reads as the page being read), outlined while the
   controls are up, and the cell names it (`HIGHLIGHT P. 23`).
 - **The cell**: HIGHLIGHT; KEEPING…, dashed, until the workstation has the
-  copy (`aria-disabled`, not `disabled`, so a TV's focus stays on it); ✓
-  HIGHLIGHTED, inverted, which opens the page's sheet; ○ HIGHLIGHT at 0.4
-  offline, whose press says it needs the workstation; INCOGNITO at 0.4,
-  disabled. A failure says why in the band (`P. 9 NOT KEPT · THE SOURCE DID
+  copy, and while a page waits on the device for the next connection
+  (`aria-disabled`, not `disabled`, so a TV's focus stays on it; pressed then,
+  it brings the band back); ✓ HIGHLIGHTED, inverted, which opens the page's
+  sheet; ○ HIGHLIGHT at 0.4 offline, whose press keeps the page on the device
+  ([`HIGHLIGHTS.md`](HIGHLIGHTS.md), "Pages"; [`OFFLINE.md`](OFFLINE.md),
+  "Writes that wait"), and says it needs the workstation only where nothing
+  may wait (a hidden series, reveal, or storage the device refused);
+  INCOGNITO at 0.4, disabled. A failure says why in the band (`P. 9 NOT KEPT · THE SOURCE DID
 NOT SEND IT`) with TRY AGAIN, and nothing is kept.
 - **Nothing over the art.** A yellow tick on the scrubber at each kept page;
   a 4px yellow rule in a letterboxed page's gutter, 6px off its outer edge

@@ -274,9 +274,9 @@ a book whose chapters have the title as heading, no heading, another
 heading, a `Chapter 4:` prefix, a full-page illustration first, and
 `Chapter 6` over a second heading that is the title, in PAGED
 and SCROLL, with a saved place reopened on its words; and the rule's
-side in a vertical book, computed and drawn, and END's colours in DARK, PAPER
-and under DIM). SCROLL's END is tested too, by computed value in DARK and
-PAPER: its rules, row, title and minutes against the start band's, its inner
+side in a vertical book, computed and drawn, and PAGED's END's colours
+(`.band`) in DARK, PAPER and under DIM). SCROLL's END is tested too, by
+computed value in DARK and PAPER: its rules, row, title and minutes against the start band's, its inner
 rule against the page's line, the ground it sits on against the page's, and
 the copy kept above the next chapter after a crossing).
 

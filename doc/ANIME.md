@@ -436,8 +436,7 @@ has yet is probed once (the streams' `probe`) and the length is kept.
   season (`episode_number`; a flat list's position when it has none), and
   within the part for a season the catalogues split in two: the season's
   EP. 13 is part 2's EP. 1 under part 2's id. A season with no link of its
-  own is not looked up, whatever another season has. The first-season mirror
-  in `series_links` (`syncSeriesLink`) is not read: only a series with no
+  own is not looked up, whatever another season has. Only a series with no
   season rows at all is asked under its `series_links` link, for season 0 or
   1 alone, and after migration 68 no anime is such a series: a link made
   before season links existed (migration 62) is its season's row. **Migration
@@ -661,9 +660,10 @@ screen but the video, and the subtitles, until a tap.
   reads as a patch coming and going. Its ground is translucent, 70% of the
   page's, so the frame shows through while the controls are up, and its
   glyphs keep AA over a white frame and a black one.
-- **The cursor goes with the controls.** The readers' CURSOR row
-  (`tsundoku.reader.cursor`) is on for the player by default, and the player
-  has no timer of its own: the cursor disappears exactly when the controls go
+- **The cursor goes with the controls.** The player's own CURSOR
+  (`tsundoku:anime:cursor`, SETTINGS 03) is on by default (a device that
+  never set it reads the readers' `tsundoku.reader.cursor`, which stood for
+  it in older builds), and the player has no timer of its own: the cursor disappears exactly when the controls go
   during playback (`HIDE_MOUSE_MS` after the last move) and comes back with
   them — a move, a key, a pause. A sheet keeps both up, and so does an open
   KEYS dialog (`?`), so the cursor never hides over it or its ✕.
@@ -773,6 +773,12 @@ screen but the video, and the subtitles, until a tap.
   MARK OUT and KEEP for a clip ([`HIGHLIGHTS.md`](HIGHLIGHTS.md), "Clips"),
   ENTER only while no other control has focus; a TV makes no clip, so they
   are not its keys and its KEYS list leaves them out.
+  KEYS' rows scroll under its head, each a stop, so a TV's pad walks to the
+  last. Unlike READING ([`READER.md`](READER.md)) it has no
+  `scroll-padding-top`: the head sits outside the scroller (`.krows`), and a
+  row's mark is drawn inside the row (`data-focus-mark="in"`), so nothing
+  covers or clips a focused row; a padding would only leave a sliver of the
+  row above. BACK closes it, and focus goes back to the control that had it.
 - **The settings sheet**, the middle cell ("JA · EN SUBS · 1080P · 1×"): a
   520px side sheet with the picture playing beside it. QUALITY (this
   server's), SERVER (the hosters by name, the one playing and the ones that
@@ -1270,10 +1276,12 @@ pure parts in `src/lib/library/anime-files.ts`).
   is what the importer folds it back onto the series by; its files are named
   from the series' folder (`../Other/Season 02/…`), so each folder answers
   only for its own on a rescan. **The order the folders are found in changes
-  nothing.** A series with no folder yet is named from the first one to
-  arrive, even a season's; when its own arrives, every file it knows is named
-  again from there, in the same transaction, which is not an arrival
-  (`nameFilesFrom`, `import/write.ts`).
+  no file's name or place.** A series with no folder yet is named from the
+  first one to arrive, even a season's; when its own arrives, every file it
+  knows is named again from there, one marked gone included, in the same
+  transaction, which is not an arrival (`nameFilesFrom`, `import/write.ts`).
+  The order does decide the status and the synopsis: a folder fills them only
+  while they are empty, so the first folder to arrive gives them.
 
 - **One MKV an episode**: ffmpeg copies the video, each separate audio track
   and each subtitle track (as SubRip, which every player reads) into one

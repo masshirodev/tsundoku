@@ -242,8 +242,8 @@ test('hovering the fold keeps its stripes', async ({ page }, info) => {
  * MORE's panel on a TV, the page elsewhere.
  */
 async function openDetails(page: import('@playwright/test').Page): Promise<Locator> {
-	// The TV first, before DETAILS_FOLDS is read: its query still names the
-	// TV (tests/helpers/details-folds.ts), where there is no fold any more.
+	// The TV first: it draws no fold (MORE instead), so DETAILS_FOLDS is not
+	// read here.
 	if (test.info().project.name === 'tv') {
 		const more = page.locator('header[aria-label="Series"] [data-more]');
 		await expect(more).toBeVisible();

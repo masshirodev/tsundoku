@@ -217,7 +217,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 			const count = seasonsLinked(linked, refused);
 			if (!linked.length) return json({ ok: false, ...count, refused }, { status: 409 });
 			recover(true);
-			// The season the page is on, as it now stands: a partial link
+			// The season the page is on, as it now stands: LINK N SEASONS
 			// leaves the page there, which redraws it from this rather than from
 			// the review it opened on.
 			const view = season !== undefined ? seriesSeasons(seriesId) : null;

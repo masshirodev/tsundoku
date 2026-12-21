@@ -170,7 +170,12 @@ What that means for each series:
   `<library>/Mihon` with the next backup, has them folded by migration 97: the
   second root's series move onto the first, which takes the `<library>/Mihon`
   path (a root made at the downloads' folder alone moves there too), and a
-  manga those two roots made two series of becomes one at the next scan. A series hidden through a source's CONCEAL
+  manga those two roots made two series of becomes one at the next scan. A
+  GROUP of doujins whose books share no folder takes its root's path
+  (`groupIntoSeries`, `src/lib/server/books.ts`), widened over each book's
+  file, so one made from Mihon's downloads (`devices/<device>/Mihon`) is named
+  from the library folder itself now that the root is `<library>/Mihon`; no
+  file moves. A series hidden through a source's CONCEAL
   stays hidden if it moved: its UNDO mark names the root it was under
   (`seriesMarks`), so UNDO no longer finds it, and it is shown by hand.
 - **A folder one device's download is keyed by** (`mihon-dir:…`, while no

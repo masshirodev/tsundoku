@@ -556,8 +556,10 @@ rather than search it, BROWSE ([`BROWSE.md`](BROWSE.md)).
   another kind's source), so an anime search does not wait on twenty manga
   extensions; the sources' tabs under it are that kind's ALL and its sources,
   and a source's tab keeps the kind. `?source=` still names one source under a
-  kind, whatever its kind. A word no installed source serves (`?kind=doujin`, a
-  typo) is ALL. Each kind tab counts the hits its sources found so far; a kind
+  kind, whatever its kind. A library kind no source family stores asks the
+  kind serving its medium (`?kind=manhwa` or `doujin` is `MANGA`). A word that
+  is no kind, or a kind whose medium no installed source serves, is ALL. Each
+  kind tab counts the hits its sources found so far; a kind
   this search did not ask, and ALL under a kind, show `—`. With sources of one
   kind only the band is not drawn, since ALL already is that kind. The library
   hands its kind on: filtered to one, its search cell opens
@@ -784,15 +786,16 @@ $LIBRARY_ROOT/Anime (hidden)/…  Shows (hidden)/…  Movies (hidden)/…   the 
   each rooted at its folder, so a file just written attaches under the root
   that holds it, and BROWSE's ADD roots a series by the kind it will have. An
   existing install's `Anime` root keeps its name and its identity.
-- **The kind switch moves the files** (`src/lib/server/kind-switch.ts`): a film
-  to a show and back, the two kinds TMDB holds (anime to a show crosses
-  catalogues). `planKindSwitch` says every path before anything moves, and
-  refuses in place (`MOVIE · A MOVIE IS ONE ENTRY, THIS HAS 8`). `switchKind`
-  moves the files, the NFOs and the poster first, and moves them back should
-  one refuse; then the kind, the root, the folder and the entries' files in one
-  transaction; then writes the new kind's NFOs. The TMDB link, search and
-  declined offers go, since TMDB is asked again as the other kind; progress,
-  rating, shelves and the Work stay. UNDO is remembered per series by the
+- **The kind switch moves the files** (`src/lib/server/kind-switch.ts`): an
+  anime, a film and a show, each to either of the others
+  ([`FILMS-SHOWS.md`](FILMS-SHOWS.md), "Changing a video's kind").
+  `planKindSwitch` says every path before anything moves, and refuses in place
+  (`MOVIE · A MOVIE IS ONE ENTRY, THIS HAS 8`). `switchKind` moves the files,
+  the NFOs and the poster first, and moves them back should one refuse; then
+  the kind, the root, the folder and the entries' files in one transaction;
+  then writes the new kind's NFOs. Every link, search and waiting send of the
+  kind it was goes; progress, rating, shelves and the Work stay. UNDO is
+  remembered per series by the
   workstation, and a restart forgets it (switching back still works).
 - **One root on purpose:** `delete.ts`'s `isUnder(library)` guard, backups, the
   hidden folders and RESCAN all assume it. A second root would quietly skip

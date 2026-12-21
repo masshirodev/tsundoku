@@ -147,11 +147,11 @@ without `content-length` still counts against the 3 GB.
 
 `src/service-worker.ts` answers from three caches:
 
-| Cache                    | What                                         | How                                                                                                                             |
-| ------------------------ | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `tsundoku-shell-<build>` | this build's scripts, styles, fonts, statics | cache first; an old build's shell stays while a kept screen names it (below; the web edition: while an open tab runs it, c1138) |
-| `tsundoku-entries`       | cached chapters                              | page images **cache first**; manifests and the reader's page network first, the cache when offline                              |
-| `tsundoku-screens`       | the last copy of each screen and its data    | network first; used only when the network fails                                                                                 |
+| Cache                    | What                                                                                           | How                                                                                                                             |
+| ------------------------ | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `tsundoku-shell-<build>` | this build's scripts, styles, fonts, statics                                                   | cache first; an old build's shell stays while a kept screen names it (below; the web edition: while an open tab runs it, c1138) |
+| `tsundoku-entries`       | cached chapters                                                                                | page images **cache first**; manifests and the reader's page network first, the cache when offline                              |
+| `tsundoku-screens`       | the last copy of each screen's document (`__data.json` is `no-store`, so its data is not kept) | network first; used only when the network fails                                                                                 |
 
 Offline, a screen never seen falls back to the library's last copy where
 that copy can run: one level down (`/search`, `/settings`). Its files are

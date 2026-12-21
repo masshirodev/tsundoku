@@ -179,8 +179,9 @@ download ticks it without a reload.
   it began (`before`), so a tick on the way is told from one done long ago.
 - **The next control wears a 2px accent ring**: + ADD TO LIBRARY on the
   preview while 06 is next, the DOWNLOAD row (on the preview or the series)
-  while 07 is; on a phone or a TV, while the series' DETAILS is folded, its
-  DETAILS line (doc/SERIES.md, "DETAILS").
+  while 07 is; on a phone, while the series' DETAILS is folded, its DETAILS
+  line (doc/SERIES.md, "DETAILS"); on a TV the block's DOWNLOAD cell
+  (doc/TV.md, "The series screen").
 - **On the series just added**, the band takes the place of ADDED TO THE
   LIBRARY: its chapters line ahead of the next step, and the same UNDO.
 - **On the phone** the band narrows to `← · 06 OF 07 · ✕`, and BACK → in

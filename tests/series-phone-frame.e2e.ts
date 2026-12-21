@@ -21,7 +21,7 @@ const base = process.env.PLAYWRIGHT_BASE_URL ?? '';
  * (1) it opens a series by title, Tower of God (series-layout's, read only
  * here), where the generator writes `page.goto(base + '/')`; (2) it runs on
  * the `phone` project alone, at the design's 390, because the fold is the
- * phone's and the TV's (the TV's measurements are tv-series-details.e2e.ts').
+ * phone's (the TV has MORE instead: tv-series-more.e2e.ts, series-layout.e2e.ts).
  */
 test.use({ viewport: { width: 390, height: 844 } });
 async function go(page: import('@playwright/test').Page) {

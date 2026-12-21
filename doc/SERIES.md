@@ -1167,15 +1167,15 @@ line. They reuse the list's season-head row (`EpisodeList.svelte`, 44px,
   deliberate tap.
 - **Nothing for** an unlinked anime, a manga, a novel or a doujin (no chain
   to read: the rule asks the registry for the AniList ANIME catalogue,
-  [`KINDS.md`](KINDS.md)), and nothing until the link pass has cached the
+  [`KINDS.md`](KINDS.md)), and nothing until a pass has cached the
   series' relations, or while the cache can't answer for the links it has now.
 
 **Which entries**: the walk goes back from the earliest linked season's entry
 and forward from the latest's, and steps over the seasons the series holds
 beyond them that no link names (a series holding seasons 3 and 4 with only 4
 linked offers no SEASON 3). **Where the data comes from**: the relation cache
-([`LINKS.md`](LINKS.md), "The relation cache"), filled by the link pass; the
-screen never asks AniList and never waits. Code:
+([`LINKS.md`](LINKS.md), "The relation cache"), filled by the background
+timer and the link pass; the screen never asks AniList and never waits. Code:
 `src/lib/library/seasons-around.ts` (the walk and the heads, pure),
 `src/lib/server/relations.ts` (the cache), `seasonsAroundOf` in the load.
 Tests: `series-seasons-domain.spec.ts`, `series-seasons-db.spec.ts`,
