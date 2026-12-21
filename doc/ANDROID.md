@@ -929,8 +929,9 @@ With two or more servers, the library's top bar says whose library this is:
 `ON LIVING ROOM` after the wordmark. `ON` is in the second ink
 (`tv_servers_on`: `ON`, `EM` in Portuguese), the name is the one the rows show
 (`shown`: the device's RENAME, else the server's own, else its host), upper
-case, clipped by an ellipsis at 180 px in a cell at most 200 px wide, with a
-hairline either side.
+case, in a cell at most 200 px wide with the design's 22 px of padding, so the
+name has 124 px and a longer one ends in an ellipsis, with a hairline either
+side.
 
 - **When it is drawn.** `+page.svelte` reads the bridge's `servers` when the
   library mounts, again a tick later (the layout's own mount, which runs after
@@ -2656,7 +2657,7 @@ an older server's own reads against the message object.
   without the bridge, with an APK without `servers`, with five kinds of answer
   that are not a list of servers, with two of which none is in use, or with one;
   two put the one in use after the wordmark, the device's name first, the
-  server's own without one, a long one clipped (200 and 180 px, the rules, `ON`
+  server's own without one, a long one clipped (a 200 px cell, 124 px of name, the rules, `ON`
   in the second ink); ↑ reaches it, OK opens SERVERS on the one not in use, MENU
   and BACK climb as from MORE, BACK closes onto the cell; OK on the one in use
   closes onto the cell; FORGET leaving one server takes the cell away and the

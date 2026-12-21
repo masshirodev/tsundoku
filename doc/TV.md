@@ -303,13 +303,16 @@ half.
   tiles to the KIND band's chosen cell, anything else to `[data-focus-start]`
   (the first CONTINUE card, the series' ▶ CONTINUE, the bar on a player; the
   climb is the TV's only, a keyboard's Escape is not taken for it) — and at
-  the top of the screen says nothing took it. **A climb only lands out of
+  the top of the screen says nothing took it; the app then takes a history
+  step, or, on the library or with no earlier screen, asks for a second press
+  before leaving ([`ANDROID.md`](ANDROID.md), "The second press before
+  leaving"). **A climb only lands out of
   sight** (`inFullView` in `src/lib/focus/layer.ts`): with the target already
   on screen, a climb would cost a press for nothing, so with the top of the
   screen in full view BACK leaves at once. The pinned KIND band's chosen cell
   is always in sight, so on a scrolled library BACK goes straight to the
-  first CONTINUE card and the page's top; with the top in full view it
-  leaves. `BrowserBack`/`GoBack` then take the history step themselves.
+  first CONTINUE card and the page's top; with the top in full view it goes
+  straight to the toast that asks for the second press. `BrowserBack`/`GoBack` then take the history step themselves.
   **Escape does not itself leave a screen**: at the top `back()` returns
   false, and Escape is left to the browser, since it is also the way out of a
   filter panel, a lightbox and a typed field, and taking it unconditionally
@@ -500,7 +503,8 @@ the TV.
   `minSdk` 23, `targetSdk`/`compileSdk` 36.
 - **BACK is the app's**, through `OnBackPressedDispatcher`:
   `window.tsundokuBack()` first, then `canGoBack()`/`goBack()` for the app's
-  own pages and history, then leaving.
+  own pages and history, then leaving, on the second press
+  ([`ANDROID.md`](ANDROID.md), "The second press before leaving").
 - **MENU and the media keys** are taken before the WebView and delivered as
   the DOM keys the focus layer and the player read (`ContextMenu`,
   `MediaPlayPause`, `MediaFastForward`, `MediaRewind`, `MediaTrackNext`,
