@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { editionHere } from '$lib/web/room';
-	import { SERVER_OUT, catalogueOut, noChange, nobodyAnswered } from '$lib/web/words';
+	import { SERVER_OUT, catalogueOut, noAnswer, noChange, nobodyAnswered } from '$lib/web/words';
 	import { backLink, entryBehind } from '$lib/back';
 	import { goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -842,7 +842,9 @@
 		});
 		if (mine !== reading) return;
 		if (!r) {
-			pasteNote = noChange(editionHere());
+			// Reading a paste changes nothing, so a lost answer is no answer, not
+			// an unconfirmed change (SEARCH AGAIN, which records its search, is one).
+			pasteNote = noAnswer(editionHere());
 			return;
 		}
 		if (r.status === 503) {

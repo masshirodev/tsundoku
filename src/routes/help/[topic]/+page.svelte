@@ -14,8 +14,8 @@
 	 * topics' index sits beside it.
 	 */
 	let { data } = $props();
-	const all = $derived(topics());
-	const topic = $derived(topicBySlug(data.slug)!);
+	const all = $derived(topics(data.place.edition));
+	const topic = $derived(topicBySlug(data.slug, data.place.edition)!);
 	const near = $derived(neighbours(data.slug));
 	const band = $derived(notHere(data.slug, data.place));
 	const partsLine = $derived(

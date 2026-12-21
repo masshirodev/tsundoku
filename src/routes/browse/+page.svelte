@@ -290,7 +290,7 @@
 			<div class="hold"><span>MANGA, MANHWA, DOUJINSHI</span><span>A MIHON REPOSITORY</span></div>
 			<div class="hold"><span>ANIME</span><span>AN ANIYOMI REPOSITORY</span></div>
 			<div class="hold">
-				<span>NOVELS</span><span>AN LNREADER PLUGIN REPOSITORY · NOT YET</span>
+				<span>NOVELS</span><span>AN LNREADER PLUGIN REPOSITORY</span>
 			</div>
 		</div>
 		<p class="prose">

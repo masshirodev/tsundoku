@@ -149,6 +149,26 @@ test('with no engine in the build, the tab says so and the library works without
 
 // ---- the edition's rules, where they are used ------------------------------
 
+test('BROWSE, SETTINGS and HELP say what is true in a tab', async ({ page }) => {
+	// BROWSE with nothing installed: plugins work here, so the novels' row says no NOT YET.
+	await open(page, '/browse');
+	await expect(page.locator('.hold', { hasText: 'NOVELS' })).toHaveText(
+		/^\s*NOVELS\s*AN LNREADER PLUGIN REPOSITORY\s*$/
+	);
+	// A default is the library's: a tab's library has one device.
+	await open(page, '/settings');
+	await expect(page.getByText('DEFAULT · FOR THE LIBRARY').first()).toBeVisible();
+	await expect(page.getByText('DEFAULT · EVERY DEVICE')).toHaveCount(0);
+	// YOUR PHONE is a computer's, and the queue is the tab's.
+	await open(page, '/help/phone');
+	await expect(page.locator('.not-here .a')).toHaveText(
+		'NOT IN A TAB · THIS LIBRARY LIVES IN THIS BROWSER'
+	);
+	await open(page, '/help/downloading');
+	await expect(page.getByText(/^Downloads run in this browser/)).toBeVisible();
+	await expect(page.getByText(/^Downloads run on the computer/)).toHaveCount(0);
+});
+
 /** A comic of two plain pages, copied in by OPEN FILES: the series screen it lands on. */
 async function aComic(page: Page): Promise<string> {
 	const pages = await Promise.all(

@@ -16,6 +16,8 @@
 
 import { ENDONYMS, LOCALES } from '../i18n/locale.ts';
 import { lookSummary, readLook, TODAYS_LOOK } from '../library/player.ts';
+import type { Edition } from '../library/start.ts';
+import { defaultScope } from '../web/words.ts';
 
 export type Json = string | number | boolean | null | Json[] | { [k: string]: Json };
 
@@ -1048,10 +1050,10 @@ export const DEVICE_KINDS: readonly DeviceKind[] = ['phone', 'tablet', 'desktop'
 export const deviceName = (kind: DeviceKind, own: boolean) =>
 	`${own ? 'THIS' : 'THE'} ${kind.toUpperCase()}`;
 
-/** The scope cell's first words. */
-export function scopeLabel(row: RowDef, device: string): string {
+/** The scope cell's first words; `on`, the edition, says what a default is the default of. */
+export function scopeLabel(row: RowDef, device: string, on: Edition = 'self'): string {
 	if (row.where === 'all') return 'ALL DEVICES';
-	if (row.where === 'default') return 'DEFAULT · EVERY DEVICE';
+	if (row.where === 'default') return defaultScope(on);
 	if (row.where === 'episode') return 'EACH EPISODE';
 	return row.control.type === 'zoom' ? `${device} · PER SCREEN` : device;
 }

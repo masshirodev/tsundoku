@@ -1,6 +1,7 @@
 import { error, redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { updatesOn } from '$lib/server/updates';
+import { edition } from '$lib/server/edition';
 import { topicBySlug } from '$lib/help/topics';
 import { m } from '$lib/paraglide/messages';
 
@@ -14,6 +15,6 @@ export const load: PageServerLoad = ({ params, locals }) => {
 	if (!topicBySlug(params.topic)) error(404, m.help_no_such_topic());
 	return {
 		slug: params.topic,
-		place: { updater: updatesOn(), overWifi: locals.via === 'lan' }
+		place: { updater: updatesOn(), overWifi: locals.via === 'lan', edition: edition() }
 	};
 };

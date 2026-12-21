@@ -223,6 +223,20 @@ const SAYS: [string, (on: Edition) => string, string, string, string][] = [
 		'KEPT ON THIS DEVICE'
 	],
 	[
+		'a default a device may override',
+		words.defaultScope,
+		'DEFAULT · EVERY DEVICE',
+		'DEFAULT · FOR THE LIBRARY',
+		'DEFAULT · FOR THE LIBRARY'
+	],
+	[
+		'who sets the WebView where no launcher does',
+		words.webviewWhere,
+		'SET WHERE THE ENGINE IS STARTED (ENGINE_WEBVIEW)',
+		'JAVA IN A TAB HAS NO WEBVIEW, SO THE EXTENSIONS THAT NEED ONE DON’T RUN HERE YET',
+		'THE PHONE’S OWN WEBVIEW · NOTHING TO DOWNLOAD'
+	],
+	[
 		'where a page’s copy is',
 		words.copyPlace,
 		'A COPY ON THE WORKSTATION',

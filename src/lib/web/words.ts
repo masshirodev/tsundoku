@@ -204,6 +204,18 @@ export const copyPlace = (on: Edition): string =>
 export const oneValue = (on: Edition): string =>
 	`${keptPlace(on)} · ${on === 'self' ? 'ONE VALUE EVERYWHERE' : m.words_one_value()}`;
 
+/** SETTINGS' scope cell of a row whose value is a default each device may override: a library in one browser has one device. */
+export const defaultScope = (on: Edition): string =>
+	on === 'self' ? 'DEFAULT · EVERY DEVICE' : m.words_default_scope();
+
+/** SETTINGS' WEBVIEW row, where no launcher holds its switch: who decides whether those extensions get a browser. */
+export const webviewWhere = (on: Edition): string =>
+	on === 'self'
+		? 'SET WHERE THE ENGINE IS STARTED (ENGINE_WEBVIEW)'
+		: on === 'web'
+			? m.words_webview_tab()
+			: m.words_webview_phone();
+
 /** The foot of the player's LOOK. */
 export const lookKept = (on: Edition): string =>
 	on === 'self'

@@ -162,6 +162,9 @@ describe('the catalogue', () => {
 		expect(scopeLabel(rows['fit'], 'THIS TABLET')).toBe('THIS TABLET');
 		expect(scopeLabel(rows['zoom'], 'THE DESKTOP')).toBe('THE DESKTOP · PER SCREEN');
 		expect(scopeLabel(rows['mode'], 'THIS TABLET')).toBe('DEFAULT · EVERY DEVICE');
+		// a tab's library has one device, so a default is not "every device"'s
+		expect(scopeLabel(rows['mode'], 'THIS BROWSER', 'web')).toBe('DEFAULT · FOR THE LIBRARY');
+		expect(scopeLabel(rows['mode'], 'THIS PHONE', 'local')).toBe('DEFAULT · FOR THE LIBRARY');
 		expect(scopeLabel(rows['episodes-at'], 'THIS TABLET')).toBe('ALL DEVICES');
 		expect(scopeLabel(rows['speed'], 'THIS TABLET')).toBe('EACH EPISODE');
 	});

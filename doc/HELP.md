@@ -58,7 +58,16 @@ the part never names the command that shows them.
   enough.
 - **A topic that can't apply here** still opens, with a dashed band under its
   title: UPDATES with no updater (the workstation), YOUR PHONE on a phone
-  already in over Wi-Fi.
+  already in over Wi-Fi, and YOUR PHONE in a tab or on THIS PHONE, where the
+  library is not a computer's (`HelpPlace.edition`, from the server's
+  `edition()`): the band says where the library is, and that the page below
+  is how a phone reaches a computer running tsundoku. The page still reads,
+  for the reader who has one.
+- **What changes by edition** is that band and 03's THE QUEUE: the computer
+  runs it, a tab runs it while one is open, THIS PHONE runs it with the app
+  closed too ([`DOWNLOADS.md`](DOWNLOADS.md)). `topics(on)` and
+  `topicBySlug(slug, on)` take the edition, and default to the self-hosted
+  words, which `/help` in the search field still shows.
 - **The ways in**: HELP, the sidebar foot's line above SETTINGS, which is last;
   HELP → in MORE, counting its topics; `/help` in the search field, and
   `/help <word>` for a topic (`/help phone`).

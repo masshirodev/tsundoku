@@ -1,6 +1,13 @@
 <script lang="ts">
 	import { editionHere } from '$lib/web/room';
-	import { SERVER_OUT, keptPlace, logsPlace, oneValue, signInsNeed } from '$lib/web/words';
+	import {
+		SERVER_OUT,
+		keptPlace,
+		logsPlace,
+		oneValue,
+		signInsNeed,
+		webviewWhere
+	} from '$lib/web/words';
 	import { updateRun } from '$lib/update-run.svelte';
 	import { kindFacts } from '$lib/library/kinds';
 	import { appUpdater } from '$lib/app/update.svelte';
@@ -532,6 +539,7 @@
 	const storeLines = $derived(
 		keep
 			? keepLines(
+					data.edition,
 					keep,
 					devName,
 					data.save.last
@@ -756,7 +764,7 @@
 	const needsWorkstation = (row: RowDef) => off && (row.where === 'all' || row.where === 'default');
 	function scopeOf(row: RowDef): string {
 		if (needsWorkstation(row)) return row.where === 'all' ? SERVER_OUT.all : SERVER_OUT.default;
-		return scopeLabel(row, devName);
+		return scopeLabel(row, devName, data.edition);
 	}
 	const resetWord = (row: RowDef) => row.reset ?? 'RESET';
 
@@ -1218,7 +1226,7 @@
 						{/if}
 						{#if s.id === 'browse' && data.browse}
 							{@render extensionsRow(data.browse.extensions)}
-							{#if __WEB_EDITION__}{@render cheerpjRow()}{/if}
+							{#if data.edition === 'web'}{@render cheerpjRow()}{/if}
 							{#if wv}
 								{@render webviewRow(wv)}
 							{/if}
@@ -2145,37 +2153,41 @@
 				<div class="wifi-value">{v.support === 'on' ? 'ON' : 'OFF'}</div>
 			{/if}
 			<div class="wifi-meta" class:loud={v.status?.state === 'failed'}>
-				{v.managed ? '' : 'SET WHERE THE ENGINE IS STARTED (ENGINE_WEBVIEW) · '}{v.line}
+				{v.managed ? '' : `${webviewWhere(data.edition)} · `}{v.line}
 			</div>
-			<div class="wifi-meta">
-				FOR THE FEW EXTENSIONS THAT NEED A BROWSER · CHROMIUM 111, ABOUT {CHROMIUM_MB} MB, DOWNLOADED
-				THE FIRST TIME ONE DOES · IT RUNS THEIR SITES' SCRIPTS WITHOUT A SANDBOX, SO IT STAYS OFF UNLESS
-				TURNED ON HERE
-			</div>
-			<div class="wifi-strip">
-				<div>
-					<div class="sk">CHROMIUM</div>
-					<div class="sv wv-dir">{v.chromium.dir ?? '—'}</div>
+			<!-- Chromium is the self-hosted engine's download: a tab has no WebView
+			     to give, and THIS PHONE lends its own. -->
+			{#if data.edition === 'self'}
+				<div class="wifi-meta">
+					FOR THE FEW EXTENSIONS THAT NEED A BROWSER · CHROMIUM 111, ABOUT {CHROMIUM_MB} MB, DOWNLOADED
+					THE FIRST TIME ONE DOES · IT RUNS THEIR SITES' SCRIPTS WITHOUT A SANDBOX, SO IT STAYS OFF UNLESS
+					TURNED ON HERE
 				</div>
-				<div class="wv-size">
-					<div class="wv-size-text">
-						<div class="sk">ON DISK</div>
-						<div class="sv">
-							{v.chromium.bytes === null ? 'NOT DOWNLOADED' : sizeWords(v.chromium.bytes)}
-						</div>
+				<div class="wifi-strip">
+					<div>
+						<div class="sk">CHROMIUM</div>
+						<div class="sv wv-dir">{v.chromium.dir ?? '—'}</div>
 					</div>
-					{#if removable}
-						<form method="POST" action="?/removeChromium" use:enhance={webviewPost}>
-							<button class="cell" disabled={webviewBusy || lan || off}>REMOVE</button>
-						</form>
-					{/if}
+					<div class="wv-size">
+						<div class="wv-size-text">
+							<div class="sk">ON DISK</div>
+							<div class="sv">
+								{v.chromium.bytes === null ? 'NOT DOWNLOADED' : sizeWords(v.chromium.bytes)}
+							</div>
+						</div>
+						{#if removable}
+							<form method="POST" action="?/removeChromium" use:enhance={webviewPost}>
+								<button class="cell" disabled={webviewBusy || lan || off}>REMOVE</button>
+							</form>
+						{/if}
+					</div>
 				</div>
-			</div>
+			{/if}
 			{#if form && 'webview' in form && typeof form.webview === 'string'}
 				<div class="wifi-meta loud">{form.webview.toUpperCase()}</div>
 			{/if}
 		</div>
-		{#if !phone.current}<div class="scope wifi-scope">
+		{#if !phone.current && data.edition === 'self'}<div class="scope wifi-scope">
 				<span class="sa">THIS COMPUTER</span>
 				<span class="sb2">OFF UNTIL TURNED ON HERE</span>
 			</div>{/if}

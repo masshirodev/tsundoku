@@ -12,7 +12,7 @@
 	 * says NOT HERE, and still opens.
 	 */
 	let { data } = $props();
-	const all = $derived(topics());
+	const all = $derived(topics(data.place.edition));
 	const metaOf = (slug: string, meta: string) =>
 		slug === 'start' && data.start
 			? m.help_meta_count({

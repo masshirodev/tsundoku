@@ -14,7 +14,9 @@ says what the three kinds mean.
 - **THIS TABLET** (or THIS PHONE, THIS DESKTOP): the device's own value, kept in
   its browser and mirrored on the workstation (see "Devices"). Shown in ink.
 - **DEFAULT · EVERY DEVICE**: where things start, which a series can differ
-  from. It comes with **N SERIES DIFFER →** when some do.
+  from. It comes with **N SERIES DIFFER →** when some do. In a tab and on THIS
+  PHONE it is **DEFAULT · FOR THE LIBRARY**, a library there having one device
+  (`scopeLabel`, through `defaultScope` in `src/lib/web/words.ts`).
 - **EACH EPISODE**: SPEED, listed but not set here.
 
 The catalogue of every setting is `src/lib/settings/catalog.ts`. It records
@@ -356,7 +358,11 @@ on. The row says so in its second meta line.
   the computer, never from a phone over Wi-Fi (403), as WI-FI is. Where
   tsundoku's launcher doesn't start the engine (development's compose
   engine), there is no switch: the row shows ON or OFF and says it is set
-  where the engine is started (`ENGINE_WEBVIEW`).
+  where the engine is started (`ENGINE_WEBVIEW`). In a tab it says instead
+  that Java in a tab has no WebView, and on THIS PHONE that the WebView is
+  the phone's own (`webviewWhere`, `src/lib/web/words.ts`). Neither draws
+  the Chromium line, the strip or THIS COMPUTER: Chromium is the
+  self-hosted engine's download.
 - **Its state**, the first meta line, from the engine's `GET /webview`:
   **NOT NEEDED YET**, **DOWNLOADING 40 %**, **READY · 1 PAGE OPEN**, or
   **FAILED: <the engine's reason>**, verbatim (the reason is written for

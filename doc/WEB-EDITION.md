@@ -372,7 +372,9 @@ Edge decide silently, Firefox asks the visitor. `$lib/web/keep.ts` reads the
 answer, asks, and remembers that it asked, since a browser that said no and
 one never asked both answer "not persisted". SETTINGS' 05 — LIBRARY has two
 rows in the web edition only, KEPT (where the library is, and the browser's
-answer, with ASK or ASK AGAIN) and CLEARED BY; when the browser was asked and
+answer, with ASK or ASK AGAIN) and CLEARED BY. On THIS PHONE the two name
+the app's own storage and what clears it, clearing the app's data or removing
+the app, with no browser to ask (`keepLines` takes the edition first); when the browser was asked and
 said no, a standing band over SETTINGS says the library can be cleared and
 that the browser holds the only copy (handoff `web-edition-start`,
 `Keep-Refused`; the `Band` component's `wrap`, so the detail is read whole).
@@ -1372,7 +1374,7 @@ the leading tab (web/engine-start.js) → the fetcher extension → the site
   (cheerpj.com/docs/licensing, read 2026-11-26). The same licence asks for "a
   'Built with CheerpJ' credit in your application", naming no place, link or
   logo. It is a row in SETTINGS › 07 — BROWSE, under EXTENSIONS: ENGINE ·
-  BUILT WITH CHEERPJ, linking to cheerpj.com (`cheerpjRow`, web edition only,
+  BUILT WITH CHEERPJ, linking to cheerpj.com (`cheerpjRow`, a tab's only, not THIS PHONE's, which has no CheerpJ,
   c1135). The self-hosted app runs the engine as a JVM and shows none.
 - **What the app adds to the contract** (tsundoku-engine's `doc/FORK.md`,
   "The browser target"):

@@ -12,6 +12,10 @@
  * no and one never asked both answer `persisted() === false`.
  */
 
+import type { Edition } from '../library/start.ts';
+import { m } from '../paraglide/messages.js';
+import { keptPlace } from './words.ts';
+
 /** What SETTINGS needs to know about the library's storage. */
 export type KeepState = {
 	/** The browser has agreed not to clear the site's storage by itself. */
@@ -40,13 +44,21 @@ export type KeepLines = {
 };
 
 /**
+ * @param on the edition: in a tab the library is the browser's site data; on
+ *   THIS PHONE it is the app's own storage, which no browser's answer decides
  * @param device how SETTINGS names this device, `THIS TABLET`
  * @param saved whether the library was ever saved to a file, in words: CLEARED BY's end
  */
-export function keepLines(s: KeepState, device: string, saved: string): KeepLines {
+export function keepLines(on: Edition, s: KeepState, device: string, saved: string): KeepLines {
+	const noCopy = `NOTHING IS UPLOADED · NO OTHER COPY · ${saved}`;
+	if (on === 'local')
+		return {
+			band: null,
+			kept: { name: m.keep_local_where(), meta: keptPlace(on), ask: null },
+			cleared: { name: m.keep_local_cleared(), meta: noCopy }
+		};
 	const where = `In this browser, on ${device.toLowerCase()}`;
 	const who = s.browser ?? 'THE BROWSER';
-	const noCopy = `NOTHING IS UPLOADED · NO OTHER COPY · ${saved}`;
 	if (s.persisted)
 		return {
 			band: null,
