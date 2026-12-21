@@ -255,11 +255,7 @@
 			</div>
 		{/if}
 
-		<div class="lab">
-			<span>01 — WHERE EACH ONE IS MADE</span><span class="r wide"
-				>[CHECK] AGAINST CURRENT BUILDS</span
-			>
-		</div>
+		<div class="lab"><span>{m.import_where_head()}</span></div>
 		<div class="blk">
 			<div class="r">
 				<div class="tx">
@@ -271,29 +267,26 @@
 			<div class="r">
 				<div class="tx">
 					<div class="a">Mihon</div>
-					<div class="b">MORE › SETTINGS › DATA AND STORAGE › CREATE BACKUP</div>
+					<div class="b">{m.import_where_mihon_path()}</div>
 				</div>
-				<div class="cl wide">MANGA, MANHWA</div>
+				<div class="cl wide">{m.import_where_mihon_what()}</div>
 			</div>
 			<div class="r later">
 				<div class="tx">
 					<div class="a">Aniyomi</div>
-					<div class="b">MORE › SETTINGS › DATA AND STORAGE › CREATE BACKUP</div>
+					<div class="b">{m.import_where_aniyomi_path()}</div>
 				</div>
-				<div class="cl">NOT YET</div>
+				<div class="cl">{m.import_where_not_yet()}</div>
 			</div>
 			<div class="r later">
 				<div class="tx">
 					<div class="a">LNReader</div>
-					<div class="b">MORE › SETTINGS › BACKUP › CREATE BACKUP</div>
+					<div class="b">{m.import_where_lnreader_path()}</div>
 				</div>
-				<div class="cl">NOT YET</div>
+				<div class="cl">{m.import_where_not_yet()}</div>
 			</div>
 		</div>
-		<div class="note narrow">[CHECK] MENU PATHS AGAINST CURRENT BUILDS</div>
-		<div class="note">
-			ANIYOMI AND LNREADER BACKUPS ARE NOT READ YET: THEIR IMPORTERS ARE STILL BEING BUILT
-		</div>
+		<div class="note">{m.import_where_later()}</div>
 
 		<div class="two wide" class:alone={data.edition === 'local'}>
 			<!-- Inside the app the file is on this device already, and nothing pairs with a browser's library. -->
