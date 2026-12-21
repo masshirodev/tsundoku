@@ -1,6 +1,6 @@
 import { composeCard, furigana, rankCandidates, type LookupRecord } from 'kotoba';
 import { getDb } from '../../db.ts';
-import { VISIBLE_SQL } from '../../visibility.ts';
+import { HIDDEN_SQL, VISIBLE_SQL } from '../../visibility.ts';
 import { kumikoAccount } from '../../service-tokens.ts';
 import { lookupJmdict } from './dict.ts';
 import { minesFor } from '../index.ts';
@@ -112,7 +112,7 @@ export function candidates(reveal: boolean): Candidate[] {
 	const rows = db
 		.prepare(
 			`SELECT l.id, l.at, l.series_id, l.lemma, l.surface, l.reading, l.pos, l.sentence, l.place,
-				s.title, (s.hidden = 1 OR r.hidden = 1) AS hidden, e.label, m.status
+				s.title, ${HIDDEN_SQL} AS hidden, e.label, m.status
 			FROM lookups l
 			JOIN series s ON s.id = l.series_id JOIN roots r ON r.id = s.root_id
 			LEFT JOIN entries e ON e.id = l.entry_id

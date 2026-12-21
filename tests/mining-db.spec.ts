@@ -181,6 +181,42 @@ describe('mining', () => {
 	});
 });
 
+describe('the HIDDEN chip on a word', () => {
+	it('is the hidden rule itself: a series made public out of a hidden root is not hidden, its own flag is', () => {
+		const inHiddenRoot = db
+			.prepare(
+				`SELECT s.id FROM series s JOIN roots r ON r.id = s.root_id
+				WHERE r.hidden = 1 AND s.hidden = 0 AND s.id <> ? LIMIT 1`
+			)
+			.pluck()
+			.get(hidden) as number;
+		const own = seriesOf('Chainsaw Man');
+		const other = db
+			.prepare(
+				`SELECT s.id FROM series s JOIN roots r ON r.id = s.root_id
+				WHERE r.hidden = 0 AND s.hidden = 0 AND s.id <> ? LIMIT 1`
+			)
+			.pluck()
+			.get(own) as number;
+		db.prepare(`UPDATE series SET public = 1 WHERE id = ?`).run(inHiddenRoot);
+		db.prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(other);
+		try {
+			look(inHiddenRoot, '霧雨', '霧雨', day + 900_000);
+			look(other, '木漏れ日', '木漏れ日', day + 960_000);
+			const shown = mining.candidates(false).find((c) => c.lemma === '霧雨');
+			// Offered with reveal off, and not marked: the chip would tell its root is hidden.
+			expect(shown?.series.hidden).toBe(false);
+			expect(mining.candidates(true).find((c) => c.lemma === '霧雨')?.series.hidden).toBe(false);
+			expect(mining.candidates(false).map((c) => c.lemma)).not.toContain('木漏れ日');
+			expect(mining.candidates(true).find((c) => c.lemma === '木漏れ日')?.series.hidden).toBe(true);
+		} finally {
+			db.prepare(`UPDATE series SET public = 0 WHERE id = ?`).run(inHiddenRoot);
+			db.prepare(`UPDATE series SET hidden = 0 WHERE id = ?`).run(other);
+			db.prepare(`DELETE FROM lookups WHERE lemma IN ('霧雨', '木漏れ日')`).run();
+		}
+	});
+});
+
 describe('POST /api/lookups', () => {
 	const cookies = (incognito = false) => ({
 		get: (name: string) => (incognito && name === INCOGNITO_COOKIE ? '1' : undefined)

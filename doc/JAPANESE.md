@@ -274,7 +274,10 @@ rejected (inverted, the row dimmed); unmarked words stay for next time. Tabs
 filter by series; REJECT ALL and APPROVE ALL mark what the tab shows. **SEND N
 TO KUMIKO** records the rejected (`mined.status = 'rejected'`, never shown
 again) and sends the approved. Hidden series' words, their tab and their
-counts exist only with reveal on.
+counts exist only with reveal on. A word's HIDDEN mark is the hidden rule
+itself (`HIDDEN_SQL`): a series made public out of a hidden root is shown
+with reveal off and is not marked, so the mark never tells that its root is
+hidden.
 
 ### Kumiko
 
@@ -318,7 +321,8 @@ offline.
   inflection, ordinals, blocks under a crop.
 - `tests/blocks-domain.spec.ts`: outlines, blocks under a crop, the block under
   a tap, the OCR row's lines, `/words`.
-- `tests/mining-db.spec.ts`: logging (and hidden series refused), candidates,
+- `tests/mining-db.spec.ts`: logging (and hidden series refused), candidates
+  (the HIDDEN mark of a series made public out of a hidden root),
   SEND against a stand-in Kumiko (sent only with a note id, the rest kept),
   counts.
 - `tests/language-packs.spec.ts`: the registries, `/api/define`'s default,
