@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { filesOf, notHere, opensOnce } from '$lib/web/words';
+	import { filesOf, notDone, notHere, opensOnce } from '$lib/web/words';
+	import { takenOver } from '$lib/web/takeover';
 	import RatingSlider from '$lib/components/controls/RatingSlider.svelte';
 	import Cover from '$lib/components/content/Cover.svelte';
 	import { coverSrc, readHref } from '$lib/library/links';
@@ -339,7 +340,7 @@
 	async function afterDelete(r: ActionResult) {
 		if (r.type !== 'success') {
 			deleting = false;
-			rowError = rowRefusal();
+			rowError = rowRefusal(undefined, r);
 			return;
 		}
 		deleting = false;
@@ -368,7 +369,11 @@
 	 * a `failure`, answering that form. Anything else from that form is an
 	 * `error`, and the other forms' failures mean something else.
 	 */
-	function rowRefusal(hide?: ActionResult): string {
+	function rowRefusal(hide?: ActionResult, any: ActionResult | undefined = hide): string {
+		// Lost with the tab that ran the server (takeover.ts): the write may have
+		// been made, so it is not denied. The words are the edition's change, never
+		// "DELETE NOT CONFIRMED", which would hold this page's DELETE.
+		if (any?.type === 'failure' && takenOver(any.data)) return notDone(editionHere(), 'change');
 		return hide?.type === 'failure' ? SERIES_CHANGED : COULD_NOT_SAVE;
 	}
 	const downloadCell = $derived(
@@ -668,7 +673,7 @@
 								adding = false;
 								if (result.type === 'redirect' || result.type === 'success') added = true;
 								else if (result.type === 'failure' || result.type === 'error')
-									rowError = rowRefusal();
+									rowError = rowRefusal(undefined, result);
 							};
 						}}
 					>

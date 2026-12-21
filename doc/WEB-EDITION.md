@@ -2183,6 +2183,16 @@ AGAIN submits the same form again, with the same button, from the tab that
 took over; the layout keeps the last form sent for each action's name, and
 offers TRY AGAIN only while that form is still on the screen.
 
+**A form that reads its own answer checks for the loss first.** Where a
+screen reads the ActionResult itself instead of leaving it to `page.form`,
+a lost write is told from a refusal by `takenOver(result.data)`, and the
+screen says the change is not confirmed (`notDone` or `unsure` in
+`src/lib/web/words.ts`), never that it did not happen: GROUP's sheet, the
+end page's UNHIDE, + ADD TO LIBRARY and DELETE (`THE CHANGE IS NOT CONFIRMED
+· …`, since the row's line may name none of the page's controls), the
+search's selection bar and its UNDO, and the series screen's shelf chips,
+KIND's CHANGE and a Work's UNDO.
+
 Anything else that was lost (a screen's data, an endpoint) is still answered
 503 with "the tab that ran the server closed; try again".
 

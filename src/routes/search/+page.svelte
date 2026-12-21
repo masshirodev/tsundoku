@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { notDone } from '$lib/web/words';
 	import { editionHere } from '$lib/web/room';
+	import { takenOver } from '$lib/web/takeover';
 	import BackToTop from '$lib/components/chrome/BackToTop.svelte';
 	import SourceRow from '../browse/SourceRow.svelte';
 	import { ago } from '$lib/library/tracking';
@@ -304,6 +305,13 @@
 	const undoHid: SubmitFunction =
 		() =>
 		async ({ result }) => {
+			// Lost with the tab that ran the server: it may have been undone, so the
+			// band says it isn't known, and the hits are read again.
+			if (result.type === 'failure' && hid && takenOver(result.data)) {
+				hid = { ...hid, refused: notDone(editionHere(), 'undo') };
+				await invalidateAll();
+				return;
+			}
 			if (result.type === 'failure' && hid) {
 				const why = result.data?.workMessage;
 				hid = { ...hid, refused: typeof why === 'string' ? why : 'NOT UNDONE' };
@@ -370,6 +378,14 @@
 		barRefused = '';
 		batch = null;
 		return async ({ result, update }) => {
+			// Lost with the tab that ran the server: not a refusal, and it may have
+			// been done, so the bar doesn't deny it and the hits are read again.
+			if (result.type === 'failure' && takenOver(result.data)) {
+				barRefused = notDone(editionHere(), 'change');
+				hid = null;
+				await invalidateAll();
+				return;
+			}
 			if (result.type === 'failure') {
 				const why = result.data?.foldMessage ?? result.data?.workMessage ?? result.data?.message;
 				barRefused = typeof why === 'string' ? why.toUpperCase() : 'NOT DONE';
