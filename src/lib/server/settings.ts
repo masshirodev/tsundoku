@@ -135,10 +135,10 @@ export function firstBrowseLanguages(
 }
 
 /**
- * Write BROWSE's first languages once, on the install's first BROWSE visit, if
- * they were never chosen. The setting is the install's, not the device's, so
- * whichever device opens BROWSE first (a paired phone, a TV) decides it, until
- * SETTINGS changes it. `DO NOTHING`, not `setSetting`'s upsert: two first
+ * Write BROWSE's first languages once, on the install's first visit to BROWSE or
+ * EXTENSIONS, if they were never chosen. The setting is the install's, not the
+ * device's, so whichever device opens either first (a paired phone, a TV)
+ * decides it, until SETTINGS changes it. `DO NOTHING`, not `setSetting`'s upsert: two first
  * visits at once, or a choice made in between, keep whichever row came first.
  * Answers whether it wrote.
  */

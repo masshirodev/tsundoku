@@ -54,8 +54,13 @@ The self-hosted app's (`src/lib/server/novels/`):
   the first call and again after it dies), **under Node's permission model**:
   it may read only itself, the address guard (`src/lib/server/net-guard.ts`,
   and `public-ip.ts`, which it imports which addresses are public from), the
-  project's `node_modules` and the plugin store, and may not write, spawn
-  processes, start workers or load addons. Its **environment is empty**, so
+  project's `node_modules` and the plugin store (each also through every link
+  on the way to its real path, and at it, as a worktree's linked
+  `node_modules` needs), and may not write, spawn processes, start workers or
+  load addons. A link further up, in a folder above the project or the store,
+  is resolved by the app before it starts the host, never given to it: that
+  would open the whole folder. So a `node_modules` link whose target is itself
+  written through such a folder is still refused. Its **environment is empty**, so
   nothing in `.env` is there to read.
 - **A vm context per plugin**, whose `require` gives only LNReader's shims
   (`@libs/*`, written from their documented behaviour) and the libraries
@@ -81,9 +86,10 @@ The self-hosted app's (`src/lib/server/novels/`):
   on the addresses the socket actually connects to, so a name can't answer
   a public address to the check and a private one to the connection. The
   process's global fetch uses the same pool. The host's first check
-  (`checkUrl` in `plugin-host.cjs`) looks the name up itself, and that lookup
-  has no time limit yet: a stalled resolver holds the call until the app's
-  120 s limit on a plugin's call ends it. Tests open a loopback port through
+  (`checkUrl` in `plugin-host.cjs`) looks the name up itself, and gives it the
+  app's own **5 s** (`LOOKUP_MS` in `net-guard.ts`): a name whose resolver
+  stalls is refused then, as `refused: <host> did not resolve in time`, rather
+  than holding the call until the app's 120 s limit on it. Tests open a loopback port through
   the parent's own message; nothing else can.
 - **A site's browser check is the app's to solve.** The host can't reach a
   solver, since a solver is one of the local addresses it refuses, so a 403 or
@@ -515,13 +521,12 @@ error, fixed? }`, a sentence, marked `fixed` when no new solve can change it
   lands there too (`the address could not be checked (getaddrinfo EAI_AGAIN
 …)`, marked `unsent`): the browser was never asked, and asking again asks the
   lookup again rather than paying a solve for a hiccup. The plugin's call
-  looks the name up itself first (the host's own check, above), and that
-  lookup has no time limit yet: a name whose resolver stalls holds the call
-  there until the app's limit on a plugin's call, 120 s, ends it as "The
-  plugin did not answer in time" and starts a fresh host, and the app's check
-  is never asked. Only when the host's lookup has answered and the app's own
-  lookup then stalls does the app stop waiting after 5 s and refuse the name,
-  as `refused: <host> did not resolve in time`, marked `fixed` (below). The
+  looks the name up itself first (the host's own check, above): a name whose
+  resolver stalls there is refused after 5 s, as
+  `refused: <host> did not resolve in time`, and neither the app nor the
+  browser is asked. When the host's lookup has answered and the app's own
+  then stalls, the app refuses the name after 5 s in the same words, marked
+  `fixed` (below). The
   app checks the address the browser ended at before anything else does, so
   a stall there is refused after 5 s too, marked `fixed` and worded
   `the solver's browser ended at <host>, which is not on the internet`. A

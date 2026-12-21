@@ -889,7 +889,7 @@ export const SECTIONS: SectionDef[] = [
 		id: 'browse',
 		n: '07',
 		title: 'BROWSE',
-		words: ['browse', 'sources'],
+		words: ['browse', 'sources', 'extensions', 'extensoes', 'extensões'],
 		rows: [
 			{
 				id: 'languages',

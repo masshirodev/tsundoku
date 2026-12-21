@@ -43,7 +43,7 @@ import { dataPaths } from '../app/src/lib/server/data-dirs.ts';
 import { ensureSetting, newToken } from '../app/src/lib/server/first-run.ts';
 import { clearLogin, readLogin } from '../app/src/lib/server/login.ts';
 import { readSwitch } from '../app/src/lib/server/engine/webview-switch.ts';
-import { Log } from './log.ts';
+import { follow, Log } from './log.ts';
 import {
 	engineTmpPath,
 	opener,
@@ -258,10 +258,8 @@ function helper(make: () => Proc, delay = 2000, started?: (c: ChildProcess) => v
 	});
 	children.add(child);
 	started?.(child);
-	child.stdout?.on('data', (c: Buffer) => log.write('INFO', c));
-	child.stderr?.on('data', (c: Buffer) => log.write('ERROR', c));
 	child.on('error', (e) => log.line('ERROR', `${proc.name} didn't start: ${e.message}`));
-	child.on('exit', (code) => {
+	follow(child, log, (code) => {
 		children.delete(child);
 		log.line(code ? 'ERROR' : 'INFO', `--- ${proc.name} stopped (${code})`);
 		if (stopping) return;
@@ -420,22 +418,11 @@ const server = spawn(p.server.cmd, p.server.args, {
 	detached: !windows
 });
 children.add(server);
-// The last lines, to show if it stops: a start that fails says why here.
-const tail: string[] = [];
-for (const [out, level] of [
-	[server.stdout, 'INFO'],
-	[server.stderr, 'ERROR']
-] as const) {
-	out?.on('data', (chunk: Buffer) => {
-		serverLog.write(level, chunk);
-		tail.push(...chunk.toString().split(/\r?\n/).filter(Boolean));
-		tail.splice(0, Math.max(0, tail.length - 12));
-	});
-}
-server.on('exit', (code) => {
+follow(server, serverLog, (code) => {
 	if (!stopping && code) {
 		console.error(`\ntsundoku stopped (${code}). The end of its log (${appLog}):\n`);
-		console.error(tail.map((l) => `  ${l}`).join('\n'));
+		// Its last lines: a start that fails says why here.
+		console.error(serverLog.last.map((l) => `  ${l}`).join('\n'));
 		emit({ event: 'stopped', code, log: appLog });
 		// A window that closes at once says nothing: wait to be read, as above.
 		// The tray has no window; it says so in its menu instead.

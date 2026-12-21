@@ -21,6 +21,7 @@ mkdirSync(process.env.ENGINE_STORE, { recursive: true });
 const installs = vi.hoisted(() => ({
 	fail: new Set<string>(),
 	untrusted: new Set<string>(),
+	held: new Map<string, string>(),
 	calls: [] as string[]
 }));
 vi.mock('$lib/server/engine/extensions', async (original) => {
@@ -30,6 +31,8 @@ vi.mock('$lib/server/engine/extensions', async (original) => {
 		install: async (pkg: string) => {
 			installs.calls.push(pkg);
 			if (installs.untrusted.has(pkg)) throw new mod.UntrustedError('signed by another key');
+			const holder = installs.held.get(pkg);
+			if (holder) throw new mod.SourceHeldError({ pkg: holder, name: holder }, holder, 1);
 			if (installs.fail.has(pkg)) throw new Error('its repository did not answer');
 		}
 	};
@@ -93,6 +96,7 @@ beforeEach(() => {
 	flags.setSourceFlag('500', 'offHistory', true);
 	installs.fail.clear();
 	installs.untrusted.clear();
+	installs.held.clear();
 	installs.calls.length = 0;
 });
 
@@ -114,6 +118,8 @@ async function loadAt(location: string, reveal = false) {
 			ver: string[];
 			failed: string[];
 			untrusted: string[];
+			held: string[];
+			by: string[];
 			of: number;
 		};
 		backBand: { done: string[] };
@@ -130,7 +136,7 @@ async function loadAt(location: string, reveal = false) {
 
 /** Run one of the page's actions with a form, and answer its redirect (or its failure). */
 async function act(
-	name: 'flags' | 'undoFlags' | 'updateSome' | 'undoUpdate' | 'removeSome' | 'back',
+	name: 'flags' | 'undoFlags' | 'updateAll' | 'updateSome' | 'undoUpdate' | 'removeSome' | 'back',
 	fields: Record<string, string | string[]>,
 	reveal = false
 ): Promise<{ status: number; location?: string; data?: Record<string, unknown> }> {
@@ -740,6 +746,62 @@ describe('a bulk UPDATE where nothing took is not UPDATED', () => {
 			'x.upf (signed with another key than its repository)'
 		);
 		dropPackages('x.upok', 'x.upf');
+	});
+});
+
+describe('a bulk UPDATE refused because another extension has its sources', () => {
+	const prep = () => {
+		for (const [pkg, id] of [
+			['x.free', '811'],
+			['x.held', '812']
+		] as const) {
+			extension(pkg, [{ id, lang: 'en' }]);
+			listAt(pkg, 9);
+		}
+	};
+	const warned = () => {
+		const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+		return {
+			lines: () => log.mock.calls.map((c) => String(c[0])),
+			restore: () => log.mockRestore()
+		};
+	};
+
+	it('names that extension in the band beside what took, and logs it', async () => {
+		prep();
+		installs.held.set('x.held', 'The Holder');
+		const log = warned();
+		const r = await act('updateSome', { pkg: ['x.free', 'x.held'] });
+		expect(r.status).toBe(303);
+		const { updateBand } = await loadAt(r.location!);
+		expect(updateBand).toMatchObject({
+			done: ['x.free'],
+			failed: [],
+			held: ['x.held'],
+			by: ['The Holder']
+		});
+		expect(log.lines().filter((l) => l.includes('WARN x.held refused: The Holder'))).toHaveLength(
+			1
+		);
+		log.restore();
+		dropPackages('x.free', 'x.held');
+	});
+
+	it('names it when nothing took, apart from one that just did not update', async () => {
+		prep();
+		installs.held.set('x.held', 'The Holder');
+		installs.fail.add('x.free');
+		const log = warned();
+		const some = await act('updateSome', { pkg: ['x.free', 'x.held'] });
+		const all = await act('updateAll', {});
+		for (const r of [some, all]) {
+			expect(r.status).toBe(502);
+			expect(String(r.data?.message)).toBe(
+				'x.held (The Holder already has one of its sources: remove it first) did not update · x.free did not update'
+			);
+		}
+		log.restore();
+		dropPackages('x.free', 'x.held');
 	});
 });
 

@@ -19,7 +19,7 @@ import {
 } from './extensions.ts';
 import { browseLanguages, browseSources, type BrowseSource } from './browse.ts';
 import { NO_EXT_FILTERS, searchMatches, type ExtFilters } from '../../library/ext-filters.ts';
-import { novelListings, pluginsAvailable } from '../novels/plugins.ts';
+import { novelListings, pluginView, pluginsAvailable } from '../novels/plugins.ts';
 
 /**
  * EXTENSIONS, BROWSE's back room (doc/BROWSE.md,
@@ -129,6 +129,24 @@ export function pluginsShown<R extends { id: string }>(
 		updates: keep(view.updates),
 		current: keep(view.current)
 	};
+}
+
+/**
+ * What INSTALLED counts: extensions and plugins together, and how many have an
+ * update waiting. One sum for EXTENSIONS' tab and for SETTINGS' EXTENSIONS row
+ * (doc/SETTINGS.md, "07 — BROWSE"), so the two never disagree, hidden ones
+ * included only inside reveal. It is the database's record of what is installed
+ * and what its repositories offer, so it answers with the engine stopped too. A
+ * caller that has the two views already passes them.
+ */
+export function extensionCounts(
+	reveal: boolean,
+	apks: PluginSections<unknown> = installedView(reveal),
+	plugins: PluginSections<unknown> = pluginsShown(pluginView(reveal), reveal)
+): { installed: number; updates: number } {
+	const n = (v: PluginSections<unknown>) =>
+		v.needsHand.length + v.updates.length + v.current.length;
+	return { installed: n(apks) + n(plugins), updates: apks.updates.length + plugins.updates.length };
 }
 
 /**

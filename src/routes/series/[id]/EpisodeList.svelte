@@ -21,6 +21,7 @@
 		type SeriesEntry,
 		type SeriesPage
 	} from '$lib/library/series';
+	import { hostLine, hostShort } from '$lib/library/player';
 	import { coverPlaceholder } from '$lib/library/cover';
 	import { offline } from '$lib/offline.svelte';
 	import type { KeptMark } from '$lib/app/keep-row';
@@ -162,6 +163,10 @@
 		if (dl?.kind === 'downloading') return `DOWNLOADING · ${Math.round(dl.fraction * 100)}%`;
 		return (dl && dl.kind !== 'none' && downloadStatus(dl)) || episodeStatus(e, isCurrent);
 	}
+
+	/** Why the host turned it away, under the FAILED this row says: never under another word. */
+	const whyOf = (e: SeriesEntry, dl: DownloadState | undefined) =>
+		dl?.kind === 'failed' && (offline.online || cached.has(e.id)) ? dl.why : undefined;
 </script>
 
 <section class="list" aria-label="Episodes">
@@ -264,6 +269,7 @@
 				{@const e = row.entry}
 				{@const on = selected.has(e.id)}
 				{@const dl = withLive(downloads?.get(e.id))}
+				{@const why = whyOf(e, dl)}
 				{@const state =
 					e.readAt !== null ? 'watched' : row.current && e.lastPosition !== null ? 'progress' : ''}
 				<li
@@ -312,11 +318,17 @@
 								<!-- An episode kept from the source the series left (doc/MOVE.md). -->
 								<span class="src">{e.originSource.toUpperCase()}</span>
 							{:else}
-								{status(e, row.current, dl)}{kept?.get(e.id)?.words
-									? ` · ${kept.get(e.id)!.words}`
-									: selecting && sizes?.get(e.id)
-										? ` · ${sizes.get(e.id)}`
-										: ''}
+								<span class="said"
+									>{status(e, row.current, dl)}{kept?.get(e.id)?.words
+										? ` · ${kept.get(e.id)!.words}`
+										: selecting && sizes?.get(e.id)
+											? ` · ${sizes.get(e.id)}`
+											: ''}</span
+								>
+								{#if why}
+									<span class="why wide">{hostLine(why)}</span>
+									<span class="why short">{hostShort(why)}</span>
+								{/if}
 							{/if}
 						</span>
 						<span class="cache"
@@ -667,7 +679,10 @@
 	}
 	.status {
 		display: flex;
-		align-items: center;
+		flex-direction: column;
+		align-items: flex-end;
+		justify-content: center;
+		gap: 5px;
 		padding: 0 10px;
 		font: 500 13px var(--font-mono);
 		color: var(--text-2);
@@ -675,6 +690,23 @@
 	}
 	.entry.progress .status {
 		color: var(--accent);
+	}
+	/* The host's reason in whole where the column has room for it, short elsewhere. */
+	.why {
+		font: 500 11px var(--font-mono);
+		letter-spacing: 0.02em;
+		color: var(--text-2);
+	}
+	.why.wide {
+		display: none;
+	}
+	@media (min-width: 1200px) {
+		.why.wide {
+			display: inline;
+		}
+		.why.short {
+			display: none;
+		}
 	}
 	/* An episode kept from the source the series left (doc/MOVE.md). */
 	.src {

@@ -474,6 +474,52 @@ describe('downloading a grouped book', () => {
 	});
 });
 
+describe('the device’s backup numbers a grouped book', () => {
+	const slots = (seriesId: number) =>
+		db
+			.prepare(
+				`SELECT position, label, available FROM entries WHERE series_id = ? ORDER BY position`
+			)
+			.all(seriesId);
+
+	it('as its source names the chapter, never by its slot, and reading it back moves no book', async () => {
+		const { seriesId, entryIds, one, two } = await pair();
+		for (const id of entryIds) await worker.resolveBook(id, deps, true);
+		db.prepare(`UPDATE engine_chapters SET name = 'Chapter 12.5' WHERE entry_id = ?`).run(
+			entryIds[1]
+		);
+		const numbers = () =>
+			new Map(
+				worker
+					.deviceBackup(db)
+					.manga.map((m) => [`mihon:${m.source}:${m.url}`, m.chapters[0].number])
+			);
+		// One whose name has no number is unknown, as Mihon says it.
+		expect(numbers()).toEqual(
+			new Map([
+				[one.key, -1],
+				[two.key, 12.5]
+			])
+		);
+		const before = slots(seriesId) as object[];
+		engine.enqueue(seriesId, entryIds);
+		const written: string[] = [];
+		const d = { ...deps, arrived: (f: string) => written.push(f) };
+		await worker.runOnce(d);
+		await worker.runOnce(d);
+		expect(await attachWritten(library, written, deps.now())).toEqual([]);
+		expect(slots(seriesId)).toEqual(before.map((e) => ({ ...e, available: 1 })));
+	});
+
+	it('is unknown when the source’s name for it isn’t kept, whatever the book is called here', async () => {
+		const { entryIds } = await pair();
+		for (const id of entryIds) await worker.resolveBook(id, deps, true);
+		db.prepare(`DELETE FROM engine_chapters`).run();
+		db.prepare(`UPDATE entries SET label = 'Ch. 3', title = 'Part 4'`).run();
+		expect(worker.deviceBackup(db).manga.map((m) => m.chapters[0].number)).toEqual([-1, -1]);
+	});
+});
+
 describe('UNGROUP and UNDO put the link back', () => {
 	/** A row to compare, field by field. */
 	const singleton = (id: number) => ({

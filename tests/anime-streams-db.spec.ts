@@ -37,6 +37,8 @@ const HOSTS: Record<
 	'gone.mkv': { status: 302, headers: { location: 'error' } },
 	error: { status: 404, headers: { 'content-type': 'text/html' }, body: PAGE },
 	'page.mkv': { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body: PAGE },
+	// A playlist's address that answers the site's own page.
+	'page.m3u8': { status: 200, headers: { 'content-type': 'text/html' }, body: PAGE },
 	'ok.mkv': {
 		status: 206,
 		headers: { 'content-type': 'video/x-matroska', 'content-range': 'bytes 0-3/4' },
@@ -614,6 +616,11 @@ describe.each([
 		expect(await fails('quota.mkv')).toEqual({ status: 502, host: 'limit', why: 'limit' });
 		expect(await fails('gone.mkv')).toEqual({ status: 502, host: 'limit', why: 'limit' });
 		expect(await fails('page.mkv')).toEqual({
+			status: 502,
+			host: 'not-video',
+			why: 'not-video'
+		});
+		expect(await fails('page.m3u8')).toEqual({
 			status: 502,
 			host: 'not-video',
 			why: 'not-video'

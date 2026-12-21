@@ -298,6 +298,11 @@ export const SERVER_ENV = [
 	// The address a signed-in user's AniList token is posted to: only the
 	// e2e's stand-in sets it, and it must never be inherited.
 	'TSUNDOKU_ANILIST_URL',
+	// The firewall help's test seams (firewall.ts): a tsundoku started from
+	// inside another must not take its made-up platform for the computer's.
+	'TSUNDOKU_FIREWALL_PLATFORM',
+	'TSUNDOKU_FIREWALL_PROBE',
+	'TSUNDOKU_FIREWALL_QUIET_MS',
 	'FFMPEG',
 	'FFPROBE'
 ] as const;

@@ -165,10 +165,16 @@ export const hostShort = (kind: HostFailure) => HOST_WORDS[kind].short;
  * something else (ffmpeg's own words, a disk): `hostLine` wrote it, so the
  * line is its end, after the server's name.
  */
-export const hostLineIn = (error: string): string | null =>
-	Object.values(HOST_WORDS)
-		.map((w) => w.line)
-		.find((l) => error === l || error.endsWith(` · ${l}`)) ?? null;
+export const hostLineIn = (error: string): string | null => {
+	const kind = hostFailureIn(error);
+	return kind && HOST_WORDS[kind].line;
+};
+
+/** The same, as what the host did: the series screen words it by its room. */
+export const hostFailureIn = (error: string): HostFailure | null =>
+	(Object.keys(HOST_WORDS) as HostFailure[]).find(
+		(k) => error === HOST_WORDS[k].line || error.endsWith(` · ${HOST_WORDS[k].line}`)
+	) ?? null;
 
 /**
  * Why none of an episode's servers sent video, for NO SERVER's prose: "2 were

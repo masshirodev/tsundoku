@@ -276,6 +276,13 @@
 	let hostSaid = $state<Record<number, HostFailure>>({});
 	let freshTried = false;
 	/**
+	 * The source's own words when it has the episode only inside a season's zip
+	 * ("Only Zip Pack Available"), else null. Known by its words, an extension's
+	 * text, never made a kind (doc/BROWSE.md, "A pack of seasons, and an episode
+	 * only in a season's zip").
+	 */
+	let zipSaid = $state<string | null>(null);
+	/**
 	 * The servers this outage has already moved to. NEVER LOWER's keep branch
 	 * records the server it leaves here, and a later move in the same outage
 	 * skips them all: without it two slow servers took turns for ever, each
@@ -720,6 +727,7 @@
 	async function resolveVideos(fresh: boolean): Promise<Streams | 'down' | 'none'> {
 		phase = 'resolving';
 		waited = 0;
+		zipSaid = null;
 		checkingSince = null;
 		const started = Date.now();
 		clearInterval(waitTimer);
@@ -741,8 +749,10 @@
 				`${resolve('/api/anime/episode/[entry]/videos', { entry: String(ep.id) })}${fresh ? '?fresh=1' : ''}`
 			);
 			if (r.status === 503) {
-				const j = (await r.json().catch(() => ({}))) as { failed?: string };
-				return j.failed === 'down' ? 'down' : 'none';
+				const j = (await r.json().catch(() => ({}))) as { failed?: string; message?: string };
+				if (j.failed === 'down') return 'down';
+				if (j.message && /only zip pack/i.test(j.message)) zipSaid = j.message;
+				return 'none';
 			}
 			if (!r.ok) return 'none';
 			const s = (await r.json()) as Streams;
@@ -3514,7 +3524,9 @@
 								: phase === 'noServer'
 									? keepQuality
 										? 'NOTHING KEEPS THE QUALITY'
-										: 'NO SERVER ANSWERED'
+										: zipSaid
+											? 'ONLY AS A SEASON ZIP'
+											: 'NO SERVER ANSWERED'
 									: phase === 'engine'
 										? 'SOURCES NOT ANSWERING'
 										: next
@@ -3543,7 +3555,9 @@
 								: phase === 'challenge'
 									? 'THE FIRST CALL OF THE DAY TAKES 20–45 S · THEN SECONDS'
 									: phase === 'noServer'
-										? `${order.length || 'NO'} TRIED`
+										? zipSaid && !keepQuality
+											? 'NO SERVER TO TRY'
+											: `${order.length || 'NO'} TRIED`
 										: phase === 'engine'
 											? enginePartLine(editionHere())
 											: next
@@ -3595,6 +3609,11 @@
 								: ''}
 							CHOOSE picks one of its servers or a lower quality by hand; TRY AGAIN asks the source for
 							its list afresh.
+						{:else if zipSaid}
+							The source says it has this episode only inside a whole season's zip ("{zipSaid}"),
+							which the player can't open. TRY AGAIN asks again: a site that turns the source away
+							for a moment can make it say this of an episode it does have. Another source may have
+							it as an episode.
 						{:else}
 							The source listed {order.length || 'no'} server{order.length === 1 ? '' : 's'} for this
 							episode and none of them sent video{whyNone ? `: ${whyNone}` : ''}. TRY AGAIN asks the
