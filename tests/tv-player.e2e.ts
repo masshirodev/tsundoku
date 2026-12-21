@@ -428,6 +428,9 @@ test('KEYS: the pad walks to the last row, and it is wholly on the panel', async
 	await play(page);
 	await page.locator('video').evaluate((v: HTMLVideoElement) => v.pause());
 	await expect(page.locator('.cells .pause')).toHaveAttribute('aria-label', 'Play');
+	// What had focus when the sheet opened, for after BACK.
+	const opener = await page.evaluateHandle(() => document.activeElement);
+	expect(await opener.evaluate((el) => el !== null && el !== document.body)).toBe(true);
 	await page.keyboard.press('Shift+Slash');
 	const keys = page.getByRole('dialog', { name: 'Keys' });
 	await expect(keys).toBeVisible();
@@ -476,9 +479,14 @@ test('KEYS: the pad walks to the last row, and it is wholly on the panel', async
 	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
 	await page.mouse.wheel(0, 300);
 	await expect.poll(() => keys.locator('.krows').evaluate((n) => n.scrollTop)).toBeGreaterThan(0);
-	// BACK closes it.
+	// BACK closes it, and focus goes back to what had it when it opened.
 	await page.keyboard.press('Escape');
 	await expect(keys).toHaveCount(0);
+	await expect
+		.poll(() => page.evaluate((el) => document.activeElement === el, opener), {
+			message: 'focus is back where the sheet was opened from'
+		})
+		.toBe(true);
 });
 
 test('the DIM range keeps ← → and lets ↑ leave it on a TV', async ({ page }) => {

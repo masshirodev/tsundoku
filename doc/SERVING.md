@@ -48,8 +48,10 @@ journalctl --user -u tsundoku -f          # and <data folder>/logs/
 
 `install-release.sh` unpacks the version's bundle into
 `~/.local/opt/tsundoku/<version>` (its SHA-256 checked, and only a version
-that passed the smoke test), moves the timers' checkout (`tsundoku-jobs`,
-beside the repo) to the same tag, points `current` at it and restarts. Older
+that passed the smoke test, whole or on Linux alone, `smoke.sh <v> linux-x64`:
+[`RELEASE.md`](RELEASE.md), "Which run each path needs"), moves the timers'
+checkout (`tsundoku-jobs`, beside the repo) to the same tag, points `current`
+at it and restarts. Older
 bundles stay beside it. **A change reaches the workstation only in a
 release**, as it reaches friends: there is no `yarn run build && restart`
 deploy.

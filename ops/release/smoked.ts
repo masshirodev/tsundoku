@@ -96,8 +96,11 @@ export function installProblem(out: string, version: string): string | null {
  * - A half that passed alone takes nothing away: a Linux run after a whole one
  *   leaves `.smoked` standing, since it rebuilt nothing and found nothing wrong.
  *
- * A run that stops before it ends (smoke.sh is `set -e`, so a bundle tar can't
- * read stops it) never gets here, and leaves the marks as they were.
+ * A failed Linux half is recorded as soon as it fails, before the Windows
+ * half starts, so a run that `set -e` stops later has already taken its marks
+ * away. Short of that, a run that stops before its end (a step before the
+ * Linux half, or one of the Windows half's unguarded ones) never gets here,
+ * and leaves the marks as they were.
  */
 export function recordSmoke(
 	out: string,

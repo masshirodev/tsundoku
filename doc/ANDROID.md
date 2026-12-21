@@ -1482,6 +1482,15 @@ with a fragment that acts (`#connect=…`). The client closes every way in:
   address (a hash change on the same document) changes the fragment from none to
   `#connect=X` and is taken again, where setting the same fragment would fire no
   `hashchange`.
+  The code screen's `← THE ADDRESS` (`src/routes/pair/tv/+page.svelte`) is
+  `history.back()`, a load of this entry, so after a given address
+  (`#connect=`) or the not-answering screen (`#lost=`), as after any entry
+  with no fragment, it lands on the first screen, not the screen it left;
+  only ADD A SERVER's `#add` comes back to the address screen. That holds
+  while the WebView's back-forward cache stays off, as it is (the app never
+  calls `setBackForwardCacheEnabled`): restored from that cache, the page
+  would come back as it was left, a retry still running, so turning it on
+  needs `stopRetry` on `pagehide` or the page checked again on `pageshow`.
 
 ### Launcher shortcuts
 

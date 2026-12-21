@@ -773,6 +773,12 @@ screen but the video, and the subtitles, until a tap.
   MARK OUT and KEEP for a clip ([`HIGHLIGHTS.md`](HIGHLIGHTS.md), "Clips"),
   ENTER only while no other control has focus; a TV makes no clip, so they
   are not its keys and its KEYS list leaves them out.
+  KEYS' rows scroll under its head, each a stop, so a TV's pad walks to the
+  last. Unlike READING ([`READER.md`](READER.md)) it has no
+  `scroll-padding-top`: the head sits outside the scroller (`.krows`), and a
+  row's mark is drawn inside the row (`data-focus-mark="in"`), so nothing
+  covers or clips a focused row; a padding would only leave a sliver of the
+  row above. BACK closes it, and focus goes back to the control that had it.
 - **The settings sheet**, the middle cell ("JA · EN SUBS · 1080P · 1×"): a
   520px side sheet with the picture playing beside it. QUALITY (this
   server's), SERVER (the hosters by name, the one playing and the ones that
