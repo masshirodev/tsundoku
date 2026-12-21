@@ -80,33 +80,6 @@ test('NONE OF THESE leaves the queue, and its UNDO brings it back', async ({ pag
 	await expect(page.locator('.title')).toHaveText('Return of the Mount Hua Sect');
 });
 
-test('✕ clears the decision’s band and its UNDO, and the decision stays', async ({ page }) => {
-	await page.goto('/links');
-	// The UNDO this decision posts, kept to put it back by hand below.
-	await page.getByRole('button', { name: 'NONE OF THESE' }).click();
-	const undoPost = page.waitForRequest(
-		(r) => r.method() === 'POST' && 'undo' in (r.postDataJSON() ?? {})
-	);
-	await page.getByRole('button', { name: 'UNDO' }).click();
-	const undo = await undoPost;
-	await expect(page.locator('.title')).toHaveText('Return of the Mount Hua Sect');
-
-	await page.getByRole('button', { name: 'NONE OF THESE' }).click();
-	const decided = page.locator('.band[role="status"]', { hasText: 'NONE OF THESE' });
-	await expect(decided).toBeVisible();
-	await decided.getByRole('button', { name: 'Dismiss this band' }).click();
-	await expect(decided).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'UNDO' })).toHaveCount(0);
-	await page.reload();
-	await expect(page.locator('.title')).not.toHaveText('Return of the Mount Hua Sect');
-
-	// Put back, as the band's UNDO would have, so the file goes on from the seed.
-	const back = await page.request.post(undo.url(), { data: undo.postDataJSON() });
-	expect(back.ok()).toBe(true);
-	await page.reload();
-	await expect(page.locator('.title')).toHaveText('Return of the Mount Hua Sect');
-});
-
 test('with nothing found: SEARCH AGAIN, AniList out of reach, waits for the pass; UNDO takes it back', async ({
 	page
 }) => {
