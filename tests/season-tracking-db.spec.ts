@@ -406,6 +406,94 @@ describe('sending a season', () => {
 		).toEqual({ n: 0 });
 	});
 
+	/** MAL holding the first anime write until the case lets it land, or fail as a network does. */
+	const holdFirstMal = () => {
+		let land: (fail: boolean) => void = () => {};
+		const gate = new Promise<boolean>((r) => (land = r));
+		let held = false;
+		vi.stubGlobal('fetch', (async (input, init) => {
+			if (!held && String(input).includes('/my_list_status')) {
+				held = true;
+				if (await gate) throw new TypeError('fetch failed');
+			}
+			return fake(input, init);
+		}) as typeof fetch);
+		return {
+			land,
+			held: async () => {
+				for (let i = 0; i < 200 && !held; i++) await new Promise((r) => setTimeout(r, 5));
+				expect(held).toBe(true);
+			}
+		};
+	};
+	const malEpisodes = () =>
+		sent
+			.filter((s) => s.url.includes('/my_list_status'))
+			.map((s) => Number((s.body as { num_watched_episodes: string }).num_watched_episodes));
+	const seasonWaiting = (id: number) =>
+		db
+			.prepare(
+				`SELECT progress, failed_at, error FROM season_tracker_sends WHERE series_id = ? AND season = 1 AND service = 'mal'`
+			)
+			.get(id);
+	const seasonState = (id: number) =>
+		db
+			.prepare(
+				`SELECT progress FROM season_tracker_state WHERE series_id = ? AND season = 1 AND service = 'mal'`
+			)
+			.get(id);
+	const oneSeason = async () => {
+		const id = show({ seasons: [[1, 2, 3, 4]] });
+		seasons.linkSeason(id, 1, 1, animeEntry(101, { mal: 501 }), 'review', NOW);
+		await signIn('mal');
+		markWatched(entryId(id, 1, 2));
+		return id;
+	};
+
+	it('sends two episodes watched quickly in order, one pass at a time for the show', async () => {
+		const id = await oneSeason();
+		const gate = holdFirstMal();
+		tr.afterReading(id);
+		await gate.held();
+		markWatched(entryId(id, 1, 3));
+		tr.afterReading(id);
+		await new Promise((r) => setTimeout(r, 50));
+		expect(malEpisodes()).toEqual([]);
+		gate.land(false);
+		await tr.sendPending({ seriesId: id });
+		expect(malEpisodes()).toEqual([2, 3]);
+		expect(seasonState(id)).toEqual({ progress: 3 });
+		expect(seasonWaiting(id)).toBeUndefined();
+	});
+
+	it('keeps a season’s row wanted again while its send was out, and never marks it failed', async () => {
+		const id = await oneSeason();
+		const gate = holdFirstMal();
+		tr.queueProgress(id);
+		const out = tr.sendPending({ seriesId: id });
+		await gate.held();
+		markWatched(entryId(id, 1, 3));
+		expect(tr.queueProgress(id)).toBe(1);
+		gate.land(true);
+		expect(await out).toEqual({ sent: 0, failed: 1 });
+		expect(seasonWaiting(id)).toEqual({ progress: 3, failed_at: null, error: null });
+
+		// The same, landing: the row stays for its own send.
+		await tr.sendPending({ seriesId: id });
+		expect(seasonState(id)).toEqual({ progress: 3 });
+		const again = holdFirstMal();
+		markWatched(entryId(id, 1, 4));
+		tr.queueProgress(id);
+		const next = tr.sendPending({ seriesId: id });
+		await again.held();
+		db.prepare(
+			`UPDATE season_tracker_sends SET status = 'on_hold' WHERE series_id = ? AND season = 1 AND service = 'mal'`
+		).run(id);
+		again.land(false);
+		await next;
+		expect(seasonWaiting(id)).toMatchObject({ progress: 4, failed_at: null });
+	});
+
 	it('counts within the season, and only forward', async () => {
 		const id = show({
 			seasons: [
