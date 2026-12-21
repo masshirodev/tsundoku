@@ -2656,7 +2656,7 @@ describe('a taken-out season and the journal', () => {
 		expect(works.workOfSeries(102)).toBeNull();
 		expect(works.seriesWorkRow(102, true)).toBeNull();
 		expect(works.workEndOf(102, true)).toBeNull();
-		expect(works.workFeetFor([101, 102, 103]).size).toBe(0);
+		expect(works.workFeetFor([101, 102, 103], true).size).toBe(0);
 		// Nor is it a Work to any list that names one: a tag page, the offer to a
 		// newcomer whose title continues its name, a picker's "in" line.
 		expect(works.worksOnTagPage([101, 102], true)).toEqual([]);

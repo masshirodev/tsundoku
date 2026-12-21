@@ -187,7 +187,9 @@ export const load: PageServerLoad = async ({ url, cookies, parent }) => {
 		...(person ? person.items.map((i) => i.seriesId) : []),
 		...tiles.flatMap((c) => (c.tile ? c.tile.parts.map((p) => p.seriesId) : [c.id]))
 	];
-	const workFeet = Object.fromEntries([...workFeetFor(tileIds)].map(([id, w]) => [String(id), w]));
+	const workFeet = Object.fromEntries(
+		[...workFeetFor(tileIds, reveal)].map(([id, w]) => [String(id), w])
+	);
 	return {
 		shelf,
 		tag,

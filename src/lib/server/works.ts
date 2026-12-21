@@ -867,7 +867,7 @@ export function seriesWorkRow(seriesId: number, reveal: boolean): SeriesWorkRow 
  * counted among the parts the viewer may see, as the Work's own screen counts it: a
  * `PART 2` whose first part is hidden would say that there is one.
  */
-export function workFeetFor(seriesIds: number[], reveal = true): Map<number, WorkFootFacts> {
+export function workFeetFor(seriesIds: number[], reveal: boolean): Map<number, WorkFootFacts> {
 	if (seriesIds.length === 0) return new Map();
 	const seen = `SELECT COUNT(*) FROM work_series x JOIN series s ON s.id = x.series_id
 		JOIN roots r ON r.id = s.root_id WHERE x.work_id = ws.work_id AND ${libraryWhere(reveal)}`;

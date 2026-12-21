@@ -609,7 +609,9 @@ SEES ONLY SOME OF THE PARTS, SO IT CANNOT SET THEM`, never the Work's own: a
   its sheet. The reads keep `of`, the count of the visible parts, because the
   run's last part is `part === of`, and carry `partial` beside it, never the
   whole count. Finding's `PART 2 · <WORK>` feet count among the visible parts
-  too (`cardQuery`; `workFeetFor`, told `reveal`).
+  too (`cardQuery`; `workFeetFor`, which takes `reveal` with no default):
+  search, a person's or tag page, and OTHER FORMS' `IN THIS WORK` row on the
+  series screen, where a form behind a hidden first part is `PART 1`.
   `N OF M` stays on the button for a whole read whose parts differ, where `M`
   is the Work's every part (`tests/works-flow.e2e.ts`, "FAV on a read that
   sees only some parts").

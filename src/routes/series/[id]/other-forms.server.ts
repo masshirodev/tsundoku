@@ -40,7 +40,7 @@ export function otherFormsView(seriesId: number, reveal: boolean): OtherForms | 
 	const self = forms && bookOf(seriesId);
 	if (!forms || !self) return null;
 	const held = forms.flatMap((f) => (f.seriesId === null ? [] : [f.seriesId]));
-	const feet = workFeetFor([seriesId, ...held]);
+	const feet = workFeetFor([seriesId, ...held], reveal);
 	const mine = feet.get(seriesId);
 	return {
 		self,
