@@ -1,0 +1,340 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+/**
+ * The device cache's own writes and drops (src/lib/cache/device.ts;
+ * doc/OFFLINE.md, "Novels are kept whole", "How an entry is cached", "Anime's
+ * episodes are a bucket of their own"), against a stand-in for the browser's
+ * Cache Storage and a `fetch` that answers as the workstation does.
+ */
+
+/** Cache Storage as the browser keeps it: by URL, the body read whole when put. */
+class FakeCache {
+	readonly urls = new Map<string, Response>();
+	async keys() {
+		return [...this.urls.keys()].map((u) => new Request(u));
+	}
+	async put(url: string, res: Response) {
+		const body = await res.arrayBuffer();
+		this.urls.set(
+			new URL(url, 'http://localhost').href,
+			new Response(body, { status: res.status, headers: res.headers })
+		);
+	}
+	async delete(req: Request | string) {
+		return this.urls.delete(
+			typeof req === 'string' ? new URL(req, 'http://localhost').href : req.url
+		);
+	}
+	async match(req: Request | string) {
+		return this.urls
+			.get(typeof req === 'string' ? new URL(req, 'http://localhost').href : req.url)
+			?.clone();
+	}
+	/** Path and query of everything kept, sorted. */
+	held() {
+		return [...this.urls.keys()].map((u) => new URL(u).pathname + new URL(u).search).sort();
+	}
+}
+
+const store = new Map<string, FakeCache>();
+vi.stubGlobal('caches', {
+	has: async (n: string) => store.has(n),
+	open: async (n: string) => {
+		if (!store.has(n)) store.set(n, new FakeCache());
+		return store.get(n)!;
+	},
+	delete: async (n: string) => store.delete(n)
+});
+
+vi.mock('$lib/offline.svelte', () => ({
+	CACHE_NAME: 'tsundoku-entries',
+	offline: { online: true, refresh: async () => {} }
+}));
+
+const device = await import('$lib/cache/device');
+
+const entries = () => store.get('tsundoku-entries') ?? new FakeCache();
+const episodes = () => store.get('tsundoku-episodes') ?? new FakeCache();
+
+type Answer = Response | (() => Response);
+/** The workstation: an answer per path (and query), and a record of what was asked. */
+let answers: Map<string, Answer>;
+let asked: { url: string; range: string | null }[];
+beforeEach(() => {
+	store.clear();
+	answers = new Map();
+	asked = [];
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async (url: string, init?: RequestInit) => {
+			const range = new Headers(init?.headers).get('range');
+			asked.push({ url, range });
+			const a = answers.get(range ? `${url} ${range}` : url) ?? answers.get(url);
+			if (!a) return new Response('not found', { status: 404 });
+			return typeof a === 'function' ? a() : a.clone();
+		})
+	);
+});
+
+const page = (html = '<!doctype html><p>reader</p>') =>
+	new Response(html, { headers: { 'content-type': 'text/html' } });
+const data = (body: unknown) =>
+	new Response(`${JSON.stringify(body)}\n`, { headers: { 'content-type': 'application/json' } });
+const READER_DATA = { type: 'data', nodes: [null, { type: 'data', data: [] }] };
+/** A reader's `__data.json`, as SvelteKit answers every one: `private, no-store`, reveal or not. */
+const readerData = (body: unknown = READER_DATA) =>
+	new Response(`${JSON.stringify(body)}\n`, {
+		headers: { 'content-type': 'application/json', 'cache-control': 'private, no-store' }
+	});
+/** A `fetch` that followed a redirect: another page's 200, `redirected` set. */
+const redirected = () => {
+	const res = page('<!doctype html><p>sign in</p>');
+	Object.defineProperty(res, 'redirected', { value: true });
+	return res;
+};
+/** The reader's own page and data for [id], as a signed-in workstation answers them. */
+function reader(id: number) {
+	answers.set(`/read/${id}`, page());
+	answers.set(`/read/${id}/__data.json`, readerData());
+}
+
+const bookUrl = (series: number, v: string, f?: string) =>
+	`/api/series/${series}/epub?v=${v}${f ? `&f=${encodeURIComponent(f)}` : ''}`;
+const bytes = (n: number) => new Uint8Array(n).fill(7);
+
+async function keepBook(series: number, entryIds: number[], v: string, f?: string, size = 100) {
+	for (const id of entryIds) reader(id);
+	await device.cacheBook({
+		seriesId: series,
+		entryIds,
+		openEntryId: entryIds[0],
+		url: bookUrl(series, v, f),
+		bytes: bytes(size),
+		version: v
+	});
+}
+
+describe('a novel, kept as books', () => {
+	it('lets a book go whole when one of its entries goes, and leaves the other file’s book', async () => {
+		await keepBook(1, [11, 12], 'a', 'one.epub', 100);
+		await keepBook(1, [13, 14], 'a', 'two.epub', 200);
+		expect(entries().held()).toContain('/api/series/1/epub?v=a&f=one.epub');
+		await device.dropEntry(12);
+		const held = entries().held();
+		expect(held.filter((p) => p.startsWith('/api/series/1/epub'))).toEqual([
+			'/api/series/1/epub?v=a&f=two.epub'
+		]);
+		expect(held.filter((p) => p.startsWith('/__cache/'))).toEqual([
+			'/__cache/series/1/entries/13',
+			'/__cache/series/1/entries/14'
+		]);
+		expect(held).not.toContain('/read/11');
+		// The open entry's reader, its data included, for the book that stays.
+		expect(held).toContain('/read/13');
+		expect(held).toContain('/read/13/__data.json');
+	});
+
+	it('REMOVE CACHE frees the EPUB, not only the markers', async () => {
+		await keepBook(2, [21, 22, 23], 'a');
+		expect(entries().held()).toContain('/api/series/2/epub?v=a');
+		await device.dropMany([23]);
+		expect(entries().held()).toEqual([]);
+	});
+
+	it('a new version replaces the older copy and the markers that named it', async () => {
+		await keepBook(3, [31, 32, 33], 'old');
+		// The same entries, a new version of the file.
+		await keepBook(3, [31, 32, 33], 'mid');
+		expect(
+			entries()
+				.held()
+				.filter((p) => p.startsWith('/api/series/3/epub'))
+		).toEqual(['/api/series/3/epub?v=mid']);
+		// Then one entry fewer.
+		await keepBook(3, [31, 32], 'new');
+		const held = entries().held();
+		expect(held.filter((p) => p.startsWith('/api/series/3/epub'))).toEqual([
+			'/api/series/3/epub?v=new'
+		]);
+		expect(held.filter((p) => p.startsWith('/__cache/'))).toEqual([
+			'/__cache/series/3/entries/31',
+			'/__cache/series/3/entries/32'
+		]);
+		const kept = await device.listCached();
+		expect(kept.map((m) => [m.entryId, m.book, m.bytes])).toEqual([
+			[31, '/api/series/3/epub?v=new', 100],
+			[32, '/api/series/3/epub?v=new', 0]
+		]);
+		// Another file of the same series is not an older version of this one.
+		await keepBook(3, [34], 'new', 'other.epub');
+		expect(entries().held()).toContain('/api/series/3/epub?v=new');
+	});
+
+	it('a marker kept before markers named their book takes every EPUB of its series with it', async () => {
+		const legacy = (entryId: number, bytes: number) =>
+			entries().put(
+				`/__cache/series/4/entries/${entryId}`,
+				data({ seriesId: 4, entryId, at: 1, bytes, version: 'a', pages: 0 })
+			);
+		await caches.open('tsundoku-entries');
+		await entries().put(bookUrl(4, 'a', 'one.epub'), new Response(bytes(50)));
+		await entries().put(bookUrl(4, 'a', 'two.epub'), new Response(bytes(50)));
+		await legacy(41, 50);
+		await legacy(42, 0);
+		await legacy(43, 50);
+		// A chapter of the same series, kept as pages, is not a book's.
+		await entries().put(
+			'/__cache/series/4/entries/44',
+			data({ seriesId: 4, entryId: 44, at: 1, bytes: 9, version: 'p', pages: 3 })
+		);
+		const kept = await device.listCached();
+		expect(kept.map((m) => m.book)).toEqual(['series 4', 'series 4', 'series 4', undefined]);
+		await device.dropEntry(42);
+		expect(entries().held()).toEqual(['/__cache/series/4/entries/44']);
+	});
+
+	it('keeps no reader copy that redirected, said redirect, or was rendered while reveal is on', async () => {
+		answers.set('/read/51', redirected);
+		answers.set('/read/51/__data.json', data({ type: 'redirect', location: '/' }));
+		await device.cacheBook({
+			seriesId: 5,
+			entryIds: [51],
+			openEntryId: 51,
+			url: bookUrl(5, 'a'),
+			bytes: bytes(10),
+			version: 'a'
+		});
+		let held = entries().held();
+		expect(held).not.toContain('/read/51');
+		expect(held).not.toContain('/read/51/__data.json');
+		// The book itself is the reader's own bytes, and is kept.
+		expect(held).toContain('/api/series/5/epub?v=a');
+		answers.set('/read/52', new Response('x', { headers: { 'cache-control': 'no-store' } }));
+		answers.set(
+			'/read/52/__data.json',
+			new Response(JSON.stringify(READER_DATA), { headers: { 'cache-control': 'no-store' } })
+		);
+		await device.cacheBook({
+			seriesId: 5,
+			entryIds: [52],
+			openEntryId: 52,
+			url: bookUrl(5, 'b', 'x.epub'),
+			bytes: bytes(10),
+			version: 'b'
+		});
+		held = entries().held();
+		expect(held).not.toContain('/read/52');
+		expect(held).not.toContain('/read/52/__data.json');
+	});
+});
+
+describe('an episode kept on the device', () => {
+	const SRC = '/api/anime/file/61';
+	const ASKED = `${SRC}?fresh=1`;
+	/** The workstation's file, its version, and whether it says its length. */
+	function workstation(body: Uint8Array, etag: string, length = true) {
+		answers.set(
+			'/api/anime/episode/61/videos',
+			data({
+				servers: [
+					{
+						name: 'DOWNLOADED',
+						qualities: [{ src: SRC, subtitles: [{ src: `${SRC}/subtitle/0` }] }]
+					}
+				]
+			})
+		);
+		answers.set(`${SRC}/subtitle/0`, new Response('WEBVTT'));
+		reader(61);
+		answers.set(ASKED, () => {
+			// A stream, as the file route sends it: no length unless it says one.
+			const stream = new ReadableStream<Uint8Array>({
+				start(c) {
+					c.enqueue(body.slice(0, 3));
+					c.enqueue(body.slice(3));
+					c.close();
+				}
+			});
+			const headers: Record<string, string> = { etag, 'content-type': 'video/x-matroska' };
+			if (length) headers['content-length'] = String(body.length);
+			return new Response(stream, { headers });
+		});
+		answers.set(
+			`${ASKED} bytes=0-0`,
+			() =>
+				new Response(body.slice(0, 1), {
+					status: 206,
+					headers: { etag, 'content-range': `bytes 0-0/${body.length}` }
+				})
+		);
+	}
+	const marker = async () =>
+		(await (await episodes().match('/__cache/episodes/6/61'))!.json()) as {
+			bytes: number;
+			version?: string;
+		};
+	const fileAsks = () => asked.filter((a) => a.url === ASKED && a.range === null).length;
+
+	it('is weighed by what was stored when the answer says no length', async () => {
+		workstation(bytes(1234), '"a"', false);
+		expect(await device.cacheEpisode(6, 61)).toBe(true);
+		expect(await marker()).toMatchObject({ bytes: 1234, version: '"a"' });
+		expect((await (await episodes().match(SRC))!.arrayBuffer()).byteLength).toBe(1234);
+	});
+
+	it('is fetched again when the workstation’s file changed, and not when it is the same', async () => {
+		workstation(bytes(10), '"a"');
+		await device.cacheEpisode(6, 61);
+		expect(fileAsks()).toBe(1);
+		// The same file: one byte asked, nothing fetched again.
+		expect(await device.cacheEpisode(6, 61)).toBe(true);
+		expect(fileAsks()).toBe(1);
+		expect(asked.filter((a) => a.range === 'bytes=0-0')).toHaveLength(1);
+		// Downloaded again on the workstation, the same size.
+		workstation(bytes(10).fill(9), '"b"');
+		expect(await device.cacheEpisode(6, 61)).toBe(true);
+		expect(fileAsks()).toBe(2);
+		expect(await marker()).toMatchObject({ bytes: 10, version: '"b"' });
+		expect(new Uint8Array(await (await episodes().match(SRC))!.arrayBuffer())[0]).toBe(9);
+	});
+
+	it('a marker kept before episodes had a version is kept again once', async () => {
+		workstation(bytes(10), '"a"');
+		await caches.open('tsundoku-episodes');
+		await episodes().put(
+			'/__cache/episodes/6/61',
+			data({ seriesId: 6, entryId: 61, at: 1, bytes: 0, subtitles: 0 })
+		);
+		await device.cacheEpisode(6, 61);
+		expect(fileAsks()).toBe(1);
+		expect(await marker()).toMatchObject({ bytes: 10, version: '"a"' });
+	});
+
+	it('keeps no player page that redirected or said redirect', async () => {
+		workstation(bytes(10), '"a"');
+		answers.set('/read/61', redirected);
+		answers.set('/read/61/__data.json', data({ type: 'redirect', location: '/' }));
+		expect(await device.cacheEpisode(6, 61)).toBe(true);
+		const held = episodes().held();
+		expect(held).toContain(SRC);
+		expect(held).not.toContain('/read/61');
+		expect(held).not.toContain('/read/61/__data.json');
+	});
+
+	it('goes whole: file, subtitles, its answer, its page and its marker', async () => {
+		workstation(bytes(10), '"a"');
+		await device.cacheEpisode(6, 61);
+		expect(episodes().held()).toEqual(
+			[
+				'/__cache/episodes/6/61',
+				SRC,
+				`${SRC}/subtitle/0`,
+				'/api/anime/episode/61/videos',
+				'/read/61',
+				'/read/61/__data.json'
+			].sort()
+		);
+		await device.dropMany([61]);
+		expect(episodes().held()).toEqual([]);
+	});
+});

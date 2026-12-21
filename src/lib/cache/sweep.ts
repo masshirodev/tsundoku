@@ -1,7 +1,7 @@
 import { resolve } from '$app/paths';
 import { CACHE_NAME, offline } from '$lib/offline.svelte';
 import { EPISODE_CACHE } from './device';
-import { parseEpisodeMarker, parseMarker } from './policy';
+import { idsInPath } from './policy';
 
 /**
  * Hiding takes a series off the device (doc/OFFLINE.md). Nothing is cached
@@ -32,28 +32,8 @@ async function bucket(name: string): Promise<Cache | null> {
 	}
 }
 
-const ENTRY_PATHS = [
-	/^\/api\/entries\/(\d+)\//,
-	/^\/read\/(\d+)(\/|$)/,
-	/^\/api\/anime\/episode\/(\d+)\//,
-	/^\/api\/anime\/file\/(\d+)(\/|$)/
-];
-const SERIES_PATHS = [/^\/api\/series\/(\d+)\/epub$/, /^\/series\/(\d+)(\/|$)/];
-
-/** The ids a cached URL belongs to, read off its path. */
-export function idsInPath(path: string): { series?: number; entry?: number } {
-	const m = parseMarker(path) ?? parseEpisodeMarker(path);
-	if (m) return { series: m.seriesId, entry: m.entryId };
-	for (const re of ENTRY_PATHS) {
-		const hit = re.exec(path);
-		if (hit) return { entry: Number(hit[1]) };
-	}
-	for (const re of SERIES_PATHS) {
-		const hit = re.exec(path);
-		if (hit) return { series: Number(hit[1]) };
-	}
-	return {};
-}
+/** The ids a cached URL belongs to: policy.ts' one list, which the drops read too. */
+export { idsInPath };
 
 const pathOf = (req: Request) => new URL(req.url).pathname;
 

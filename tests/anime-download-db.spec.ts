@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -229,6 +229,40 @@ describe('downloading an episode', () => {
 		const before = snapshot(shown);
 		await runImport(library, { now: deps.now() });
 		expect(snapshot(shown)).toEqual(before);
+	});
+
+	// A device that keeps the episode asks one byte to know whether the file
+	// changed since (doc/ANIME.md, "Offline"): the version is on every answer.
+	it('says its file’s version on the whole answer and a range alike, and a new one once it changes', async () => {
+		const { GET } = await import('../src/routes/api/anime/file/[entry]/+server');
+		const ask = async (range?: string) => {
+			const res = await GET({
+				params: { entry: String(ep1) },
+				cookies: { get: () => undefined },
+				request: new Request(`http://tsundoku.test/api/anime/file/${ep1}`, {
+					headers: range ? { range } : {}
+				})
+			} as unknown as Parameters<typeof GET>[0]);
+			await res.arrayBuffer();
+			return res;
+		};
+		const whole = await ask();
+		const one = await ask('bytes=0-0');
+		expect(one.status).toBe(206);
+		expect(one.headers.get('content-range')).toBe(`bytes 0-0/${statSync(file1).size}`);
+		expect(whole.headers.get('etag')).toMatch(/^"[0-9a-z]+-[0-9a-z]+"$/);
+		expect(one.headers.get('etag')).toBe(whole.headers.get('etag'));
+		expect(new Date(whole.headers.get('last-modified')!).getTime()).toBe(
+			Math.floor(statSync(file1).mtimeMs / 1000) * 1000
+		);
+		// The same size downloaded again: only its time tells it apart.
+		const { atime, mtime } = statSync(file1);
+		utimesSync(file1, atime, new Date(mtime.getTime() + 60_000));
+		try {
+			expect((await ask('bytes=0-0')).headers.get('etag')).not.toBe(whole.headers.get('etag'));
+		} finally {
+			utimesSync(file1, atime, mtime);
+		}
 	});
 
 	it('goes under Anime (hidden) for a hidden series, never where Jellyfin reads', async () => {

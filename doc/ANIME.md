@@ -1618,7 +1618,10 @@ What's kept is the file (streamed into the cache, never into memory), its
 subtitles, the answer naming it, and the player's page; the marker is written
 last, so a half-kept episode never counts. The service worker answers the
 player's Range requests by slicing the kept file ([`OFFLINE.md`](OFFLINE.md)).
-Nothing of a hidden series, nothing while reveal is on, nothing incognito.
+Nothing of a hidden series, nothing while reveal is on, nothing incognito. A
+kept episode is fetched again when its file changes on the workstation (the
+file route's `etag`, its size and time, asked one byte at a time), and it is
+weighed by what was stored, not by the answer's `content-length`.
 
 Offline, a kept episode plays under ○ OFFLINE · CACHED STILL PLAYS; one that
 isn't says NOT ON THIS DEVICE · ○ NOT CACHED; the next cell reads EP. 8 · NOT
