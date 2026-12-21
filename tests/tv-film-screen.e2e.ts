@@ -67,8 +67,8 @@ test.beforeAll(async () => {
 		).run(id, title);
 		db.prepare(
 			`INSERT INTO series_tmdb_links (series_id, tmdb_id, media, via, title, year, overview, runtime,
-				collection_id, collection_name, linked_at)
-			VALUES (?, ?, 'movie', 'review', ?, ?, ?, ?, 500, 'The Long Ferry Collection', 1)`
+				collection_id, collection_name, linked_at, public_score, public_votes, public_at)
+			VALUES (?, ?, 'movie', 'review', ?, ?, ?, ?, 500, 'The Long Ferry Collection', 1, 7.8, 12345, ${Date.now()})`
 		).run(id, tmdbId, title, year, 'A ferry pilot takes on a passenger with no ticket.', runtime);
 		return id;
 	};
@@ -103,8 +103,8 @@ test.beforeAll(async () => {
 				`INSERT INTO entries (series_id, position, label, added_at, episode_number) VALUES (?, ?, ?, 1, ?)`
 			).run(id, n, `Ep. ${n}`, n);
 		db.prepare(
-			`INSERT INTO series_tmdb_links (series_id, tmdb_id, media, via, title, year, linked_at)
-			VALUES (?, 77, 'tv', 'review', 'Harbour Lights', 2022, 1)`
+			`INSERT INTO series_tmdb_links (series_id, tmdb_id, media, via, title, year, linked_at, public_score, public_votes, public_at)
+			VALUES (?, 77, 'tv', 'review', 'Harbour Lights', 2022, 1, 8, 990, ${Date.now()})`
 		).run(id);
 		return id;
 	};
@@ -175,5 +175,7 @@ test('on a TV the stage is facts only: no links, no cells, no ABOUT', async ({ p
 	// Nothing on the stage takes focus: no link, no button, drawn.
 	await expect(stage.locator('a:visible, button:visible')).toHaveCount(0);
 	await expect(stage.getByText('02 — ABOUT')).toBeHidden();
+	// ABOUT isn't drawn, so its score stands on the identity.
+	await expect(page.locator('.panel .public')).toHaveText('TMDB 7.8 · 12K VOTES');
 	await expect(page.locator('.cta').first()).toContainText('▶ PLAY');
 });

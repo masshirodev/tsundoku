@@ -159,6 +159,12 @@ runs `fillRelations` (`catalogue.ts`), which runs `refreshRelations`
   prequel steps from the linked seasons): AniList ids the library never
   linked, read from AniList's own earlier answers. No title, path, file name,
   rating, reading or series id is in the request.
+- **The same timer asks for the public scores** (`refreshPublicScores`,
+  `catalogue.ts`; [`RATINGS.md`](RATINGS.md)): at most fifty AniList ids a
+  tick, each a week after it was last asked, with the link search's own
+  fixed query and no token. Only entries in the library, and **never a hidden
+  series'**: unlike the relations (below), a score is asked only for what the
+  library shows.
 - **No sign-in.** `anilistPublic` sends no token and no cookie, so AniList
   cannot tie the request to an account. It comes from the box, though, so
   AniList sees the box's address, as it does for every other request below.
