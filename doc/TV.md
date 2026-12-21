@@ -94,7 +94,7 @@ pressed ([`ANDROID.md`](ANDROID.md), "Handing the app an address").
   closes what's open, then climbs to the top of the screen, then leaves; ▶❚❚
   on a tile resumes it; ⏪ ⏩ seek in the player and change chapter in the
   reader; MIC searches.
-- **The player:** the picture until a key, then all six controls on one row
+- **The player:** the picture until a key, then all eight controls on one row
   with the scrubber above; settings as a panel; SKIP INTRO shown alone and
   focused while offered, and the next-episode card's PLAY NOW focused the
   same way.
@@ -326,7 +326,7 @@ half.
   library's focus line is pinned under its KIND band), so ↑ through the grid
   never leaves a row under them. `tests/tv-keys.e2e.ts` pins it.
 - **A remote's media keys**, on every device: ▶❚❚ plays or pauses, ⏩ ⏪ seek
-  10 s with the flash, ⏭ ⏮ the next and the previous episode
+  a minute with the flash, ⏭ ⏮ the next and the previous episode
   (`MediaPlayPause`, `MediaFastForward`, `MediaRewind`, `MediaTrackNext`,
   `MediaTrackPrevious`; a remote with ⏮ means the previous episode, and the
   player has a previous-episode cell). On the library, ▶❚❚ on a focused
@@ -337,10 +337,10 @@ half.
 ## The player
 
 The picture until a key; then, when no offer is up, OK, ↑ or ↓ brings the bar
-with focus on ▶❚❚, the six cells on one row: ▶❚❚ · −10 · +10 · ← EP. n · the
-stream's own cell, which opens the settings · EP. n+1 →, 76 px for the three
-on the left, under a 60 px scrubber, both bars' contents inside the safe
-margin. The bars themselves reach the screen's edges, the margin being their
+with focus on ▶❚❚, the eight cells on one row: ▶❚❚ · −1m · −10 · +10 · +1m ·
+← EP. n · the stream's own cell, which opens the settings · EP. n+1 →, 76 px
+for the five on the left, under a 60 px scrubber, both bars' contents inside
+the safe margin. The bars themselves reach the screen's edges, the margin being their
 padding (28 px top or bottom, 48 px sides; the cells one framed row 48 px
 in): set 28 px in, the picture would show above the top bar and under the
 cells. The middle cluster is not drawn (it is the thumb's), and nothing

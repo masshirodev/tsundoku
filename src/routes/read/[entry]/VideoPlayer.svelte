@@ -5721,7 +5721,7 @@
 	}
 	/*
 	 * The player on a TV: the safe margin applies to both
-	 * bars, the scrubber is 60px over 56px cells, and the six cells are one
+	 * bars, the scrubber is 60px over 56px cells, and the eight cells are one
 	 * closed row. The middle cluster is the thumb's -- on a TV, the picture is
 	 * the interface until a key, and then the bar is everything.
 	 *
