@@ -558,8 +558,10 @@ flows are `tests/settings-flow.e2e.ts`. The domain is covered by
   device's next check-in (its next page load, change, or reconnection). An
   app left open for days takes it on the next page it opens.
 - **The phone's bar at 360px** fits the brand, /, SELECT and MORE. Under
-  420px the search hint is / alone (the link is still named Search). `settings-flow.e2e.ts` checks this at the browser's default
-  font size; a phone with its font scaled up isn't checked.
+  420px the search hint is / alone (the link is still named by
+  `search_label`: Search, or Buscar in Portuguese). `settings-flow.e2e.ts`
+  checks this at the browser's default font size; a phone with its font
+  scaled up isn't checked.
 - **Reveal, incognito and the grid's page size aren't on the page.** The first
   two are the session's, and the third is a cookie
   only the tests set.
