@@ -21,6 +21,18 @@ import {
 } from '$lib/i18n/locale';
 import { dateWords, monthWord, num, upper } from '$lib/i18n/format';
 import { countLine, importDoneLine, startView, trailDone } from '../src/lib/library/start';
+import {
+	deviceLabel,
+	deviceName,
+	deviceWord,
+	movesLine,
+	resetMoves,
+	scopeLabel,
+	sectionFor,
+	sections,
+	valueLabel,
+	type RowDef
+} from '$lib/settings/catalog';
 
 /** The languages (doc/I18N.md): two files that agree, and who decides. */
 
@@ -331,5 +343,185 @@ describe('in Portuguese', () => {
 		expect(doneLine(f(1234, 3))).toBe('✓ 1.234 SÉRIES · 3 ARQUIVOS NÃO LIDOS');
 		expect(readWhen(0, 2 * 3_600_000)).toBe('LIDA HÁ 2 HORAS');
 		expect(readWhen(0, 3_600_000)).toBe('LIDA HÁ 1 HORA');
+	});
+});
+
+describe('SETTINGS’ catalog in Portuguese', () => {
+	const all = (lang: 'en' | 'pt-BR') => {
+		overwriteGetLocale(() => lang);
+		return sections();
+	};
+	const row = (lang: 'en' | 'pt-BR', id: string) =>
+		all(lang)
+			.flatMap((s) => s.rows)
+			.find((r) => r.id === id)!;
+	const optLabels = (r: RowDef) =>
+		r.control.type === 'seg' ? r.control.groups.flatMap((g) => g.opts.map((o) => o.label)) : [];
+
+	it('builds its words per call: the same catalog, in the language asked for', () => {
+		const en = all('en');
+		const pt = all('pt-BR');
+		// Nothing that is not a word moves between languages.
+		const shape = (ss: typeof en) =>
+			JSON.stringify(
+				ss.map((s) => [
+					s.id,
+					s.n,
+					s.words,
+					s.aliases,
+					s.rows.map((r) => [r.id, r.where, r.control.type, r.overrides])
+				])
+			);
+		expect(shape(pt)).toBe(shape(en));
+		expect(en.map((s) => s.title)).toEqual([
+			'READING · MANGA AND MANHWA',
+			'READING · NOVELS',
+			'WATCHING',
+			'DOWNLOADING',
+			'LIBRARY',
+			'CATALOGUES',
+			'BROWSE',
+			'DEVICES',
+			'THIS PHONE'
+		]);
+		expect(pt.map((s) => s.title)).toEqual([
+			'LEITURA · MANGÁ E MANHWA',
+			'LEITURA · NOVELS',
+			'ASSISTIR',
+			'DOWNLOADS',
+			'BIBLIOTECA',
+			'CATÁLOGOS',
+			'EXPLORAR',
+			'DISPOSITIVOS',
+			'ESTE CELULAR'
+		]);
+		expect(row('en', 'mode').meta).toBe(
+			'WHERE A SERIES OF THE KIND STARTS · REMEMBER IN THE READER MAKES A SERIES DIFFER'
+		);
+		expect(row('pt-BR', 'mode').meta).toBe(
+			'COMO UMA SÉRIE DO TIPO COMEÇA · LEMBRAR NO LEITOR FAZ A SÉRIE DIFERIR'
+		);
+		const mode = row('pt-BR', 'mode').control as { groups: { k?: string }[] };
+		expect(mode.groups.map((g) => g.k)).toEqual(['MANGÁ', 'MANHWA', 'DOUJIN']);
+		expect(optLabels(row('en', 'fit'))).toEqual(['WIDTH', 'HEIGHT', 'SCREEN']);
+		expect(optLabels(row('pt-BR', 'fit'))).toEqual(['LARGURA', 'ALTURA', 'TELA']);
+		expect(optLabels(row('pt-BR', 'spreads'))).toEqual(['DESLIGADO', 'LIGADO']);
+	});
+
+	it('leaves no English word on a row, but names, codes and sizes', () => {
+		// A row's label, meta, RESET, group names and options: each is a message,
+		// so in Portuguese it differs from its English, unless it is one of these.
+		const same = new Set([
+			// names: a service, a typeface, a code, a quality, a percentage
+			'TMDB',
+			'ANILIST',
+			'MAL',
+			'RANOBE',
+			'KUMIKO',
+			'PLEX SERIF',
+			'PLEX SANS',
+			'OPENDYSLEXIC',
+			'JA',
+			'EN',
+			'ES',
+			'ZH',
+			'KO',
+			'1080P',
+			'720P',
+			'360P',
+			'10%',
+			'20%',
+			'30%',
+			// the same word in both languages
+			'ZOOM',
+			'CURSOR',
+			'LAYOUT',
+			'FURIGANA',
+			'VOLUME',
+			'MANHWA',
+			'DOUJIN',
+			'NORMAL',
+			'AUTO',
+			'VERT.',
+			'PLAYER',
+			'ENGLISH',
+			'PORTUGUÊS (BRASIL)'
+		]);
+		const words = (lang: 'en' | 'pt-BR') =>
+			all(lang).flatMap((s) =>
+				s.rows.flatMap((r) => [
+					r.label,
+					r.short,
+					r.meta,
+					r.reset,
+					...(r.control.type === 'seg'
+						? r.control.groups.flatMap((g) => [g.k, ...g.opts.flatMap((o) => [o.label, o.short])])
+						: []),
+					...(r.control.type === 'zoom' ? r.control.cells.map((c) => c.h) : [])
+				])
+			);
+		const en = words('en');
+		const pt = words('pt-BR');
+		expect(pt.length).toBe(en.length);
+		const left = en.filter((w, i) => w !== undefined && w === pt[i] && !same.has(w));
+		expect(left).toEqual([]);
+	});
+
+	it('a Portuguese label with a word of nine letters or more carries a short one that fits', () => {
+		const fits = (label: string) => label.split(/\s+/).every((w) => [...w].length <= 8);
+		for (const s of all('pt-BR'))
+			for (const r of s.rows)
+				if (!fits(r.label)) {
+					expect(r.short, `${r.label} has no short label`).toBeDefined();
+					expect(fits(r.short!), `${r.short} is still too long`).toBe(true);
+				}
+	});
+
+	it('names a device, its kind and where a row applies', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(deviceName('phone', true)).toBe('ESTE CELULAR');
+		expect(deviceName('tv', true)).toBe('ESTA TV');
+		expect(deviceName('desktop', false)).toBe('O COMPUTADOR');
+		expect(deviceName('tv', false)).toBe('A TV');
+		expect(deviceWord('phone', 'Android phone · app 2026.11.05')).toBe('CELULAR · APP');
+		expect(deviceWord('desktop', 'Linux desktop · Firefox')).toBe('COMPUTADOR');
+		const rows = Object.fromEntries(sections().flatMap((s) => s.rows.map((r) => [r.id, r])));
+		expect(scopeLabel(rows['episodes-at'], 'ESTE TABLET')).toBe('TODOS OS DISPOSITIVOS');
+		expect(scopeLabel(rows['speed'], 'ESTE TABLET')).toBe('CADA EPISÓDIO');
+		expect(scopeLabel(rows['zoom'], 'O COMPUTADOR')).toBe('O COMPUTADOR · POR TELA');
+		// The stored label stays the server's English: it is data, read back by isAppLabel.
+		expect(deviceLabel('Mozilla/5.0 (Linux; Android 14) TsundokuApp/2026.11.05', 'phone')).toBe(
+			'Android phone · app 2026.11.05'
+		);
+		overwriteGetLocale(() => 'en');
+		expect(deviceName('tv', true)).toBe('THIS TV');
+		expect(deviceWord('phone', 'Android phone · app 2026.11.05')).toBe('PHONE · APP');
+	});
+
+	it('says a value and a RESET in the language', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(valueLabel('anime.audio', '')).toBe('SEGUIR O PLAYER');
+		expect(valueLabel('text.size', undefined)).toBe('O DO DISPOSITIVO');
+		expect(valueLabel('dl.audio', '')).toBe('TODOS');
+		const images = sections().find((s) => s.id === 'images')!;
+		expect(movesLine(resetMoves(images.rows, { 'reader.crop': true, 'mode.manhwa': 'rtl' }))).toBe(
+			'MODO MANHWA D→E → VERT. · CORTAR BORDAS LIGADO → DESLIGADO'
+		);
+	});
+
+	it('/settings takes Portuguese words beside the English, and no English start is taken', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(sectionFor('leitura')).toBe('images');
+		expect(sectionFor('dispositivos')).toBe('devices');
+		expect(sectionFor('explorar')).toBe('browse');
+		expect(sectionFor('legendas')).toBe('watching');
+		expect(sectionFor('dispo')).toBe('devices');
+		// Starts an English word answered before an alias began with them.
+		expect(sectionFor('l')).toBe('library');
+		expect(sectionFor('li')).toBe('library');
+		expect(sectionFor('ba')).toBe('library');
+		overwriteGetLocale(() => 'en');
+		expect(sectionFor('leitura')).toBe('images');
+		expect(sectionFor('watching')).toBe('watching');
 	});
 });
