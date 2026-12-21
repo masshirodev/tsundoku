@@ -3,14 +3,16 @@
 	import { resolve } from '$app/paths';
 	import { leave } from '$lib/motion';
 	import { focusScope } from '$lib/focus';
+	import { noteDraft } from '$lib/reader/note-draft.svelte';
 
 	/**
 	 * NOTE on CLIP KEPT's band (Anime.dc.html A7): a small sheet over the paused
 	 * picture with the clip's note, saved by `PATCH /api/highlights/<id>` the way
-	 * the page sheet saves a page's (`HighlightSheet.svelte`, the model, copied
-	 * rather than shared): when the field is left, and on closing. A save that
-	 * fails keeps the words here and says so; closing again with nothing typed
-	 * since lets them go, so a workstation that is away cannot hold the episode.
+	 * the page sheet saves a page's, through the one draft the three sheets share
+	 * (`noteDraft`, src/lib/reader/note-draft.svelte.ts): when the field is left,
+	 * and on closing. A save that fails keeps the words here and says so; closing
+	 * again with nothing typed since lets them go, so a workstation that is away
+	 * cannot hold the episode.
 	 *
 	 * Its own state, not the band's: the band's 6 s timer does not take it.
 	 * Who closes it is the player's (✕, ESC, BACK, a new KEEP's band) or the
@@ -32,16 +34,6 @@
 		onclose: (saved: string) => void;
 	} = $props();
 
-	// svelte-ignore state_referenced_locally
-	let note = $state(start);
-	// svelte-ignore state_referenced_locally
-	let saved = $state(start);
-	let failed = $state(false);
-	/** The words a close kept here after a failed save: closing again with these lets them go. */
-	let keptByClose: string | null = null;
-	let closed = false;
-	/** A save on its way: the blur's, when ✕ is pressed straight from the field. */
-	let pending: Promise<boolean> | null = null;
 	let field: HTMLTextAreaElement | undefined = $state();
 	const url = $derived(resolve('/api/highlights/[id]', { id: String(id) }));
 
@@ -59,46 +51,21 @@
 		}
 	}
 
-	async function save(): Promise<boolean> {
-		while (pending) await pending;
-		const text = note;
-		if (text.trim() === saved.trim()) return true;
-		pending = send(text);
-		const ok = await pending;
-		pending = null;
-		failed = !ok;
-		if (ok) saved = text;
-		return ok;
-	}
+	// svelte-ignore state_referenced_locally
+	const draft = noteDraft((text, o) => send(text, o.keepalive), start);
 
 	/**
 	 * ✕, ESC, BACK, the scrim: saved first, or kept here once. `now` (a new
 	 * KEEP's band) closes at once, the save sent on its way unanswered.
 	 */
 	export async function close(now = false): Promise<void> {
-		if (closed) return;
-		if (now) {
-			closed = true;
-			if (note.trim() !== saved.trim()) void send(note, true);
-			onclose(saved);
-			return;
-		}
-		const ok = await save();
-		if (closed) return;
-		if (!ok && keptByClose !== note) {
-			keptByClose = note;
-			return;
-		}
-		closed = true;
-		onclose(saved);
+		if (await draft.close(now)) onclose(draft.saved);
 	}
 
 	onMount(() => field?.focus({ preventScroll: true }));
 	// NEXT or leaving the episode unmounts the player and this with it: words not
 	// yet sent go with the page, unanswered.
-	onDestroy(() => {
-		if (!closed && note.trim() !== saved.trim()) void send(note, true);
-	});
+	onDestroy(() => draft.destroy());
 </script>
 
 <button
@@ -123,13 +90,13 @@
 		<span class="nl">NOTE</span>
 		<textarea
 			bind:this={field}
-			bind:value={note}
+			bind:value={draft.note}
 			rows="3"
 			maxlength="4000"
 			placeholder="A few lines of your own"
 			data-focus-start=""
-			onblur={() => void save()}></textarea>
-		{#if failed}<span class="nf">NOTE NOT SAVED · IT STAYS HERE</span>{/if}
+			onblur={() => void draft.save()}></textarea>
+		{#if draft.failed}<span class="nf">NOTE NOT SAVED · IT STAYS HERE</span>{/if}
 	</label>
 </div>
 

@@ -15,13 +15,20 @@ export const GET: RequestHandler = async ({ params, cookies, request }) => {
 	if (!Number.isInteger(id) || !episodeRow(id, isRevealed(cookies))) error(404, 'not found');
 	const path = episodeFile(id);
 	if (!path) error(404, 'not found');
-	const size = statSync(path).size;
+	const stat = statSync(path);
+	const size = stat.size;
 	const m = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('range') ?? '');
 	const headers: Record<string, string> = {
 		'content-type': 'video/x-matroska',
 		'accept-ranges': 'bytes',
-		'cache-control': 'private, max-age=3600'
+		'cache-control': 'private, max-age=3600',
+		// The file's own version, its size and time, on every answer, a range's
+		// included: a device that keeps the episode asks one byte of it to know
+		// whether the file was downloaded again since (doc/ANIME.md, "Offline").
+		etag: `"${size.toString(36)}-${Math.floor(stat.mtimeMs || 0).toString(36)}"`
 	};
+	if (stat.mtime instanceof Date && Number.isFinite(stat.mtime.getTime()))
+		headers['last-modified'] = stat.mtime.toUTCString();
 	if (!m || (m[1] === '' && m[2] === '')) {
 		headers['content-length'] = String(size);
 		return new Response(Readable.toWeb(createReadStream(path)) as ReadableStream, { headers });

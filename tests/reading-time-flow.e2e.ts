@@ -270,3 +270,82 @@ test('HISTORY: each row says its time, the total says SINCE, and hidden is hidde
 	);
 	expect(again).toBe(off);
 });
+
+test('two tabs coming back online send a page read offline once: HISTORY counts its time once', async ({
+	page
+}) => {
+	const context = page.context();
+	// A phone reading a computer's app over plain http has no navigator.locks
+	// (a secure context's), so each tab sends the queue on its own: what keeps
+	// the event once is then the workstation, by the event's id.
+	await context.addInitScript(() => {
+		Object.defineProperty(Navigator.prototype, 'locks', {
+			configurable: true,
+			get: () => undefined
+		});
+	});
+	// Once back online, each send is held until the other tab has sent the
+	// same event too (by its id), so both tabs are seen to send it.
+	let gather = false;
+	const sentIds: string[] = [];
+	const held = new Map<string, (() => void)[]>();
+	await context.route(`${base}/api/reading`, async (route) => {
+		if (!gather) return route.continue();
+		const id = String(JSON.parse(route.request().postData() ?? '{}').id);
+		sentIds.push(id);
+		const waiting = held.get(id) ?? [];
+		held.set(id, waiting);
+		const go = new Promise<void>((ok) => {
+			waiting.push(ok);
+			setTimeout(ok, 10_000);
+		});
+		if (waiting.length >= 2) for (const ok of waiting) ok();
+		await go;
+		await route.continue();
+	});
+	const other = await context.newPage();
+	await other.goto(`${base}/history`);
+	await expect(other.getByRole('region', { name: 'Time read' })).toBeVisible();
+	expect(await other.evaluate(() => 'locks' in navigator && !!navigator.locks)).toBe(false);
+
+	await page.clock.install();
+	await openSeries(page, 'Isekai Ojisan');
+	await page.getByRole('link', { name: /▶/ }).first().click();
+	await readerReady(page);
+	await page.waitForLoadState('networkidle');
+	await context.setOffline(true);
+	await page.clock.fastForward(90_000);
+	await page.keyboard.press('ArrowLeft');
+	await page.clock.fastForward(2_000);
+	const kept = () =>
+		page.evaluate(() =>
+			(JSON.parse(localStorage.getItem('tsundoku.pending') ?? '[]') as string[]).map(
+				(b) => JSON.parse(b) as { id?: string; kind: string }
+			)
+		);
+	await expect.poll(async () => (await kept()).map((e) => e.kind)).toContain('page');
+	const id = (await kept()).find((e) => e.kind === 'page')!.id!;
+	expect(id).toMatch(/^[0-9a-f]{32}$/);
+	expect(logged('Isekai Ojisan')).toBe(0);
+
+	gather = true;
+	await context.setOffline(false);
+	await expect.poll(kept, { timeout: 15_000 }).toEqual([]);
+	await expect.poll(() => sentIds.filter((s) => s === id).length, { timeout: 15_000 }).toBe(2);
+	// About 92 s: twice would be three minutes.
+	expect(logged('Isekai Ojisan')).toBeGreaterThanOrEqual(90_000);
+	expect(logged('Isekai Ojisan')).toBeLessThan(120_000);
+	await other.goto(`${base}/history`);
+	await expect(
+		other.locator('.row', { hasText: 'Isekai Ojisan' }).first().locator('.spent')
+	).toHaveText('1 MIN');
+	const db = new Database(dbPath, { readonly: true });
+	try {
+		expect(
+			db.prepare(`SELECT COUNT(*) AS n FROM reading_events WHERE client_id = ?`).get(id)
+		).toEqual({ n: 1 });
+	} finally {
+		db.close();
+	}
+	await other.close();
+});

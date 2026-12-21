@@ -1016,7 +1016,7 @@ describe('migration 83: OCR per series and language pack', () => {
 		db.pragma('user_version = 82');
 
 		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(99);
+		expect(db.pragma('user_version', { simple: true })).toBe(100);
 		books.ungroupSeasons(1, 10);
 		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
 			{ id: 1, title: 'S1' },
@@ -1498,7 +1498,7 @@ describe('migration 89: the subtitle size becomes the library’s look', () => {
 	it('leaves a fresh database with no settings', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(99);
+		expect(conn.pragma('user_version', { simple: true })).toBe(100);
 		expect(conn.prepare(`SELECT key FROM settings ORDER BY key`).all()).toEqual([]);
 	});
 });
@@ -1679,7 +1679,7 @@ describe('migration 91: what a source last answered, for the web edition', () =>
 		climb(conn);
 		conn.pragma('user_version = 90');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(99);
+		expect(conn.pragma('user_version', { simple: true })).toBe(100);
 	});
 });
 
@@ -1805,7 +1805,7 @@ describe('migration 92: whose each of a series’ facts is', () => {
 		conn.pragma('user_version = 91');
 		climb(conn);
 		expect(rows()).toEqual(before);
-		expect(conn.pragma('user_version', { simple: true })).toBe(99);
+		expect(conn.pragma('user_version', { simple: true })).toBe(100);
 	});
 });
 
@@ -1918,7 +1918,7 @@ describe('migration 97: one Mihon root', () => {
 			[4, 'Mihon local', '/lib/Mihon/local']
 		]);
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(99);
+		expect(conn.pragma('user_version', { simple: true })).toBe(100);
 		expect(rootsOf(conn)).toEqual([
 			{ id: 1, name: 'Mihon', path: '/lib/Mihon' },
 			{ id: 2, name: 'Hentoid', path: '/lib/H/.Hentoid' },
@@ -2041,11 +2041,51 @@ describe('migration 99: what everyone gives an entry', () => {
 		climb(conn, 99);
 		expect(rows()).toEqual(kept);
 	});
+});
+
+describe('migration 100: the id a device gives a reading event', () => {
+	it('adds it empty, takes one id once and any number of none, and runs again to the same', () => {
+		const conn = new Database(':memory:');
+		climb(conn, 99);
+		conn.exec(`
+			INSERT INTO roots (id, name, path) VALUES (1, 'R', '/r');
+			INSERT INTO series (id, root_id, title, kind, added_at) VALUES (1, 1, 'Comic', 'manga', 0);
+			INSERT INTO entries (id, series_id, position, label, added_at) VALUES (1, 1, 1, 'Ch. 1', 0);
+			INSERT INTO reading_events (at, series_id, entry_id, kind, page, duration_ms) VALUES
+				(10, 1, 1, 'page', 1, 5), (10, 1, 1, 'page', 1, 5);
+		`);
+		climb(conn, 100);
+		// Two rows already alike stay: nothing tells two reads from one sent twice.
+		expect(conn.prepare(`SELECT at, client_id FROM reading_events ORDER BY id`).all()).toEqual([
+			{ at: 10, client_id: null },
+			{ at: 10, client_id: null }
+		]);
+		const put = conn.prepare(
+			`INSERT INTO reading_events (at, series_id, entry_id, kind, client_id) VALUES (?, 1, 1, 'page', ?)`
+		);
+		put.run(20, 'ab-1');
+		expect(() => put.run(21, 'ab-1')).toThrow(/UNIQUE/);
+		put.run(22, null);
+		put.run(23, null);
+		const kept = conn.prepare(`SELECT at, client_id FROM reading_events ORDER BY id`).all();
+		expect(kept).toHaveLength(5);
+		conn.pragma('user_version = 99');
+		climb(conn, 100);
+		expect(conn.prepare(`SELECT at, client_id FROM reading_events ORDER BY id`).all()).toEqual(
+			kept
+		);
+		expect(
+			conn
+				.prepare(`SELECT name FROM pragma_index_list('reading_events') WHERE name = ?`)
+				.pluck()
+				.all('reading_events_client')
+		).toEqual(['reading_events_client']);
+	});
 
 	// The top migration's own block says it is the top; the next one moves this line.
 	it('is the top of a fresh database', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(99);
+		expect(conn.pragma('user_version', { simple: true })).toBe(100);
 	});
 });

@@ -123,7 +123,7 @@
 	import { page } from '$app/state';
 	import { offline } from '$lib/offline.svelte';
 	import { keepEpisodesAhead } from '$lib/cache/device';
-	import { closeReading, flushPending, postReading } from '$lib/cache/pending';
+	import { flushPending, sendProgress } from '$lib/cache/pending';
 	import { refreshInBackground } from '$lib/refresh';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { tv } from '$lib/device.svelte';
@@ -920,9 +920,10 @@
 	}
 
 	/**
-	 * The web edition's last visit kept what it was sending as it closed
-	 * (`send`), its place among it, and this page loaded before that was sent.
-	 * So it goes first, and the page is read again where there was any.
+	 * A last visit kept what it was sending as it closed or while offline
+	 * (`send`), its place and a FINISH among it, and this page loaded before
+	 * that was sent. So it goes first, and the page is read again where there
+	 * was any.
 	 */
 	async function sendKept() {
 		if (await flushPending()) await refreshInBackground();
@@ -1375,41 +1376,20 @@
 	/** [leaving]: the page itself is going, not just the player. */
 	async function send(kind: 'open' | 'page' | 'finish' | 'close', leaving = false) {
 		if (data.incognito) return;
-		const durationMs = kind === 'open' ? 0 : watch.lap();
-		const body = JSON.stringify({
-			seriesId: data.series.id,
-			entryId: ep.id,
+		// Kept until the server has it, on every edition, as the readers keep
+		// theirs: a FINISH and the time watched are events, and an episode kept
+		// on the device plays offline (src/lib/cache/pending.ts).
+		await sendProgress(
 			kind,
-			page: Math.max(0, Math.floor(time)),
-			...(duration > 0 ? { length: Math.round(duration) } : {}),
-			durationMs,
-			at: Date.now()
-		});
-		// The web edition's server goes with the tab, and Firefox sends what a
-		// closing page says past the service worker, so it is kept for the next
-		// start, as the readers keep theirs (src/lib/cache/pending.ts).
-		if (__WEB_EDITION__) {
-			if (leaving) closeReading(body, offline.online);
-			else await postReading(body);
-			return;
-		}
-		if (kind === 'close') {
-			navigator.sendBeacon?.(
-				resolve('/api/reading'),
-				new Blob([body], { type: 'application/json' })
-			);
-			return;
-		}
-		try {
-			await fetch(resolve('/api/reading'), {
-				method: 'POST',
-				body,
-				headers: { 'content-type': 'application/json' },
-				keepalive: true
-			});
-		} catch {
-			// Kept by the next one: positions only move forward.
-		}
+			{
+				seriesId: data.series.id,
+				entryId: ep.id,
+				page: Math.max(0, Math.floor(time)),
+				...(duration > 0 ? { length: Math.round(duration) } : {}),
+				durationMs: kind === 'open' ? 0 : watch.lap()
+			},
+			{ leaving }
+		);
 	}
 
 	const rangesOf = (b: TimeRanges): [number, number][] =>
@@ -2418,11 +2398,18 @@
 		cursorOn = playerCursorOn();
 		pipable = canPip();
 		let gone = false;
+		// In the web edition the server is this tab, so the wait is short and the
+		// place is read after it. A computer's workstation may not answer for a
+		// while (asleep, a tunnel down): the episode starts at once, and what
+		// was kept is sent beside it.
 		if (__WEB_EDITION__)
 			void sendKept()
 				.catch(() => undefined)
 				.then(() => gone || start());
-		else void start();
+		else {
+			void start();
+			void sendKept().catch(() => undefined);
+		}
 		const close = () => opened && void send('close', true);
 		addEventListener('pagehide', close);
 		return () => {

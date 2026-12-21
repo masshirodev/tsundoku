@@ -28,7 +28,18 @@ export function keepFor(entries: EntryRef[], currentId: number, ahead = AHEAD): 
 	return keep;
 }
 
-export type Cached = { seriesId: number; entryId: number; at: number; bytes: number };
+export type Cached = {
+	seriesId: number;
+	entryId: number;
+	at: number;
+	bytes: number;
+	/**
+	 * A novel's book (doc/OFFLINE.md, "Novels are kept whole"): every entry of
+	 * one EPUB has a marker naming it, and the first carries its bytes. Kept and
+	 * let go as one.
+	 */
+	book?: string;
+};
 
 /** Hundreds of pages, not the whole library: the tablet has other things on it. */
 export const BUDGET_BYTES = 2 * 1024 ** 3;
@@ -36,18 +47,72 @@ export const BUDGET_BYTES = 2 * 1024 ** 3;
 /**
  * Which cached entries to let go so the rest fits the budget: the ones
  * cached longest ago first, never one in `keep` (what is being read now).
+ * A book's entries are one item, weighed by all of them and let go together:
+ * one of its 0-byte markers alone frees nothing.
  */
 export function evict(cached: Cached[], keep: number[], budget = BUDGET_BYTES): number[] {
+	const items = new Map<string, { ids: number[]; bytes: number; at: number }>();
+	for (const c of cached) {
+		const key = c.book !== undefined ? `book ${c.book}` : `entry ${c.entryId}`;
+		const item = items.get(key) ?? { ids: [], bytes: 0, at: c.at };
+		item.ids.push(c.entryId);
+		item.bytes += c.bytes;
+		item.at = Math.min(item.at, c.at);
+		items.set(key, item);
+	}
 	let total = cached.reduce((n, c) => n + c.bytes, 0);
 	const out: number[] = [];
-	for (const c of [...cached].sort((a, b) => a.at - b.at)) {
+	for (const item of [...items.values()].sort((a, b) => a.at - b.at)) {
 		if (total <= budget) break;
-		if (keep.includes(c.entryId)) continue;
-		out.push(c.entryId);
-		total -= c.bytes;
+		if (item.ids.some((id) => keep.includes(id))) continue;
+		out.push(...item.ids);
+		total -= item.bytes;
 	}
 	return out;
 }
+
+/**
+ * Where an entry's and a series' copies sit, in every bucket: the one list the
+ * reader's drop, the player's drop, the budget's and the hide sweep's all read
+ * (`idsInPath`). Each pattern's first group is the id.
+ *
+ * Matched from `/`: the app has no base path (`vite.config.ts` sets no
+ * `paths.base`), so a kept URL's path is the route's own.
+ */
+const ENTRY_PATHS = [
+	// A chapter's manifest, its page images and its OCR'd text.
+	/^\/api\/entries\/(\d+)\//,
+	// The reader's (or the player's) page and its data.
+	/^\/read\/(\d+)(\/|$)/,
+	// The answer naming an episode's file.
+	/^\/api\/anime\/episode\/(\d+)\//,
+	// An episode's file and its subtitles.
+	/^\/api\/anime\/file\/(\d+)(\/|$)/
+];
+const SERIES_PATHS = [
+	// A novel's EPUB, every version and file of it.
+	/^\/api\/series\/(\d+)\/epub$/,
+	// The service worker's last copies of a series' screens.
+	/^\/series\/(\d+)(\/|$)/
+];
+
+/** The ids a cached URL belongs to, read off its path. */
+export function idsInPath(path: string): { series?: number; entry?: number } {
+	const m = parseMarker(path) ?? parseEpisodeMarker(path);
+	if (m) return { series: m.seriesId, entry: m.entryId };
+	for (const re of ENTRY_PATHS) {
+		const hit = re.exec(path);
+		if (hit) return { entry: Number(hit[1]) };
+	}
+	for (const re of SERIES_PATHS) {
+		const hit = re.exec(path);
+		if (hit) return { series: Number(hit[1]) };
+	}
+	return {};
+}
+
+/** A novel's EPUB, by its path alone (any version, any file of it). */
+export const isBookPath = (path: string) => SERIES_PATHS[0].test(path);
 
 /** The marker kept beside an entry's pages: what the offline screens count. */
 export const markerPath = (seriesId: number, entryId: number) =>

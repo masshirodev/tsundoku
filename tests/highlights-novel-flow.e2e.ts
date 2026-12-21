@@ -622,6 +622,57 @@ test('DELETE is at once, with UNDO, and its note comes back with it', async ({ p
 	await expect(page.locator('.nm')).toHaveCount(1);
 });
 
+test('a note that did not save keeps the sheet open once with the words; BACK sends what was typed', async ({
+	page
+}) => {
+	const id = chapterId();
+	await open(page, id);
+	await keepWord(page, id, 2);
+	await expect.poll(() => quotesOf(id).length).toBe(1);
+	await page.locator('.mk').first().click();
+	await expect(sheet(page)).toBeVisible();
+	let refuse = true;
+	await page.route('**/api/highlights/*', (route) =>
+		route.request().method() === 'PATCH' && refuse
+			? route.fulfill({ status: 503, body: 'down' })
+			: route.fallback()
+	);
+	await sheet(page).getByLabel('NOTE').fill('kept here');
+	// The typing's own save fails, and says so.
+	await expect(sheet(page)).toContainText('NOTE NOT SAVED · IT STAYS HERE');
+	// ✕ tries once more, and that is refused too.
+	const refused = page.waitForResponse((r) => r.request().method() === 'PATCH');
+	await sheet(page).getByRole('button', { name: 'Close', exact: true }).click();
+	expect((await refused).status()).toBe(503);
+	// ✕ after a failed save: the sheet stays, with the words.
+	await expect(sheet(page).getByLabel('NOTE')).toHaveValue('kept here');
+	expect(quotesOf(id)[0].note).toBe('');
+	// The workstation answers again: ✕ saves, and closes.
+	refuse = false;
+	// Still there to press: a sheet that closed anyway is gone (its outro aside).
+	await sheet(page).getByRole('button', { name: 'Close', exact: true }).click({ timeout: 5_000 });
+	await expect(sheet(page)).toHaveCount(0);
+	await expect.poll(() => quotesOf(id)[0].note).toBe('kept here');
+	// Opened again, words typed and left unsaved (the typing's own save
+	// refused, then the field's), then BACK: they go on the sheet's way out.
+	await page.locator('.mk').first().click();
+	await expect(sheet(page).getByLabel('NOTE')).toHaveValue('kept here');
+	refuse = true;
+	await sheet(page).getByLabel('NOTE').fill('sent on the way out');
+	await expect(sheet(page)).toContainText('NOTE NOT SAVED · IT STAYS HERE');
+	// The field left: its save is refused too, so BACK finds the words unsaved.
+	const left = page.waitForResponse((r) => r.request().method() === 'PATCH');
+	await sheet(page).locator('.h').click();
+	expect((await left).status()).toBe(503);
+	refuse = false;
+	expect(
+		await page.evaluate(() => (window as unknown as { tsundokuBack: () => boolean }).tsundokuBack())
+	).toBe(true);
+	await expect(sheet(page)).toHaveCount(0);
+	await expect.poll(() => quotesOf(id)[0].note).toBe('sent on the way out');
+	await page.unroute('**/api/highlights/*');
+});
+
 test('NOTE keeps it and opens the sheet on the note, the answer arriving under it', async ({
 	page
 }) => {

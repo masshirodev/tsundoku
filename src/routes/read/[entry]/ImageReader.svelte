@@ -48,7 +48,7 @@
 	import { offline } from '$lib/offline.svelte';
 	import { fileOpensOffline } from '$lib/library/downloads';
 	import { keepAhead } from '$lib/cache/device';
-	import { closeReading, flushPending, postReading } from '$lib/cache/pending';
+	import { flushPending, sendProgress } from '$lib/cache/pending';
 	import {
 		dismissRefused,
 		isQuoteKey,
@@ -1045,7 +1045,8 @@
 	let finished = false;
 	let saved = $state(true);
 
-	async function send(kind: 'open' | 'page' | 'finish' | 'close', page: number) {
+	/** [leaving]: the page itself is going, not just the reader (`sendProgress`). */
+	async function send(kind: 'open' | 'page' | 'finish' | 'close', page: number, leaving = false) {
 		// Opened incognito: nothing this reader sends is saved, whatever the
 		// cookie says later. The hide that ends incognito is a beacon
 		// (doc/PRIVACY.md, step 2) and this page keeps running until the app
@@ -1054,19 +1055,18 @@
 		// reading.
 		if (data.incognito) return;
 		if (!data.manifest) return;
-		const now = Date.now();
-		const body = JSON.stringify({
-			seriesId: data.series.id,
-			entryId: data.entry.id,
-			kind,
-			page,
-			durationMs: kind === 'open' ? 0 : clock.lap(now),
-			at: now
-		});
 		// Kept until the server has it, and on leaving kept for the next
 		// start where the server goes with the page (src/lib/cache/pending.ts).
-		if (kind === 'close') return closeReading(body, offline.online);
-		const res = await postReading(body);
+		const res = await sendProgress(
+			kind,
+			{
+				seriesId: data.series.id,
+				entryId: data.entry.id,
+				page,
+				durationMs: kind === 'open' ? 0 : clock.lap(Date.now())
+			},
+			{ leaving }
+		);
 		if (res?.ok) {
 			saved = ((await res.json()) as { saved: boolean }).saved;
 			void flushPending();
@@ -1102,13 +1102,13 @@
 		return () => clearTimeout(settle);
 	});
 
-	beforeNavigate(({ to }) => {
+	beforeNavigate(({ to, willUnload }) => {
 		// Moving between chapters is not leaving: the next one sends its own open.
 		if (to?.route.id === '/read/[entry]') return;
 		// The close carries the page; a settle still to come would write the
 		// reader's URL onto the screen being opened.
 		clearTimeout(settle);
-		void send('close', group[0]);
+		void send('close', group[0], willUnload);
 	});
 
 	// ---- the vertical strip -------------------------------------------------------------
@@ -2077,14 +2077,26 @@
 		});
 	});
 
-	async function noteKept(note: string): Promise<boolean> {
-		const o = hlOpen;
-		if (!o) return false;
+	/**
+	 * The open sheet's note sender, bound to its highlight when the sheet opens:
+	 * the sheet sends what wasn't saved as it goes (BACK, a chapter opening),
+	 * when `hlOpen` is already null.
+	 */
+	const noteFor =
+		(o: NonNullable<typeof hlOpen>) =>
+		(note: string, { keepalive }: { keepalive: boolean }) =>
+			noteKept(o, note, keepalive);
+	async function noteKept(
+		o: NonNullable<typeof hlOpen>,
+		note: string,
+		keepalive: boolean
+	): Promise<boolean> {
 		try {
 			const r = await fetch(resolve('/api/highlights/[id]', { id: String(o.kept.id) }), {
 				method: 'PATCH',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ note })
+				body: JSON.stringify({ note }),
+				keepalive
 			});
 			if (!r.ok) return false;
 		} catch {
@@ -2599,7 +2611,7 @@
 		};
 		void wake();
 		document.addEventListener('visibilitychange', visible);
-		const leave = () => send('close', group[0]);
+		const leave = () => send('close', group[0], true);
 		addEventListener('pagehide', leave);
 		return () => {
 			document.removeEventListener('visibilitychange', visible);
@@ -2909,7 +2921,7 @@
 			kept={hlOpen.kept}
 			entryName={hlOpen.entryName}
 			offline={offline.serverOut}
-			onnote={noteKept}
+			onnote={noteFor(hlOpen)}
 			ondelete={() => void deleteKept()}
 			onclose={() => (hlOpen = null)}
 		/>

@@ -41,3 +41,18 @@ describe('markers', () => {
 		expect(parseMarker('/api/entries/42/pages/0')).toBeNull();
 	});
 });
+
+describe('the budget weighs a book as one', () => {
+	it('lets a whole book go for its bytes, rather than one 0-byte marker of it', () => {
+		const book = '/api/series/1/epub?v=a';
+		const cached = [
+			{ seriesId: 1, entryId: 1, at: 1, bytes: 600, book },
+			{ seriesId: 1, entryId: 2, at: 1, bytes: 0, book },
+			{ seriesId: 1, entryId: 3, at: 1, bytes: 0, book },
+			{ seriesId: 2, entryId: 9, at: 2, bytes: 500 }
+		];
+		expect(evict(cached, [], 600)).toEqual([1, 2, 3]);
+		// Its open entry keeps the whole book, so the next oldest goes instead.
+		expect(evict(cached, [2], 600)).toEqual([9]);
+	});
+});

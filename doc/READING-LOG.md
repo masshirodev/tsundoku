@@ -18,7 +18,16 @@ can be rebuilt from a log that was never written. See "Who reads it".
   and the log can never disagree. It refuses an entry that isn't in the named
   series and writes nothing. The reader ([`READER.md`](READER.md)) posts to
   `/api/reading` and nothing else to record progress: open, page (once
-  settled), finish, and close by beacon.
+  settled), finish, and close, by a beacon only when the page itself goes.
+- **Each event carries the id its device gave it** (`id` in the body, kept as
+  `client_id`, migration 100), and an event whose id is already logged is a
+  repeat (two tabs sending one kept event, an answer lost after the server
+  took it): `recordReading()` writes nothing for it, position included, and
+  the route sends nothing on (no tracker, no OPDS progress) and answers
+  `{ saved: true, repeat: true }`. An event with no id, from an older client,
+  is recorded as before; rows written before migration 100 and every other
+  writer's carry none ([`OFFLINE.md`](OFFLINE.md), "Reading offline doesn't
+  lose stats").
 - **`markEntries()`** logs `mark_read` / `mark_unread`, but only for entries
   that actually changed state. A manual mark counts as finished, never as time
   spent.
@@ -31,6 +40,7 @@ can be rebuilt from a log that was never written. See "Who reads it".
 | `kind`        | `open`, `page`, `finish`, `close`, `mark_read`, `mark_unread`.                                                                                                                                                                            |
 | `page`        | 0-based page or text position, when the event has one.                                                                                                                                                                                    |
 | `duration_ms` | Reading time this event accounts for: the gap since the previous event in the same sitting, **capped by the reader** so a tablet left open overnight isn't eight hours of reading (see "The caps"). For an episode, what actually played. |
+| `client_id`   | The id the device made for the event, so one sent twice is logged once. NULL for every writer but a device's reader, and for rows from before migration 100.                                                                              |
 
 Deleting a series deletes its events. Deleting an entry keeps its events with
 `entry_id` nulled, so a series' totals survive a re-scan that renumbers files.

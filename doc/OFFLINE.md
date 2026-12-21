@@ -71,8 +71,19 @@ follows a sign-in, or the load sending a folded book or a shadowed chapter on,
 to another page's 200), and `__data.json`, for which SvelteKit answers a
 redirect as a 200 `{ type: 'redirect' }` that is not followed and a load's
 error as a 200 whose node says `{ type: 'error' }`, must be `{ type: 'data' }`
-with no error node. Signed out, the manifest asked first answers 401 and the
-pass stops before either.
+with no error node. Nor is either kept when the page was rendered while reveal
+is on: the hook marks it `no-store` then, and only the page can tell, since
+SvelteKit marks every `__data.json` `private, no-store` itself. **That one check passes every reader copy the
+device keeps**: a chapter's, a novel's (`cacheBook`) and an episode's
+(`cacheEpisode`). Signed out, the manifest asked first answers 401 and the
+pass stops before either. An API answer (an episode's file, its subtitles,
+the answer naming them) is kept only `ok` and not redirected: `/api/` answers
+a 401 signed out, never a redirect.
+
+**Where an entry's copies sit is one list** (`idsInPath`,
+`src/lib/cache/policy.ts`): the reader's drop (`dropEntry`), the player's
+(`dropEpisode`), the budget's and the hide sweep (`src/lib/cache/sweep.ts`)
+all read it, so none can leave a copy another one knows.
 
 **A copy kept before a release can still be old.** A pass runs only for the
 series open in the reader (`keepAhead`), or for the chapters the series screen
@@ -99,8 +110,16 @@ reader's "↓ CACHED" on the next chapter.
 A novel's EPUB is the unit, not its chapters ([`TEXT-READER.md`](TEXT-READER.md)).
 The reader downloads the whole book in the background on first open (it reads the first chapter file by file meanwhile, doc/TEXT-READER.md, "Opening"), and `cacheBook` puts that
 same download in `tsundoku-entries`, with the open entry's reader page and data
-and a marker for every entry. The book's size goes on the first marker, so the
-budget weighs it once. The service worker answers
+and a marker for every entry. Each marker names its book (the EPUB's URL), and
+the book's size goes on the first, so **a book is let go whole**: dropping any
+entry of it (delete after read, REMOVE CACHE, the 2 GB budget) takes its EPUB
+and every entry's marker with it, and the budget weighs and lets go a book as
+one item. A novel grouped from several EPUBs is several books, one per file.
+**A newer version of a book replaces the older one** when it is kept: the old
+EPUB, and the markers that named it. A marker kept before markers named their
+book (`pages: 0` and no book) can't tell which of its series' EPUBs it was, so
+dropping it lets go every EPUB of its series and every book marker of it; the
+reader keeps the book again on its next open online. The service worker answers
 `/api/series/<id>/epub?v=…` from the cache first, but never writes it: only
 the reader does, and it doesn't while a series is hidden, during reveal or in
 incognito.
@@ -114,6 +133,15 @@ downloaded on the workstation is kept, and this series' watched ones are let
 go; ↓ CACHE in SELECT keeps more. The file streams into the cache, never into
 memory, and the service worker slices it for the player's Range requests.
 Never for a hidden series, while reveal is on, or incognito.
+
+**A kept episode is fetched again when its file changes.** The file's answer
+carries an `etag` from its size and time (and `last-modified`), kept on the
+episode's marker; each pass asks one byte of the workstation's file
+(`Range: bytes=0-0`) and keeps it again when the `etag` differs. Since the
+service worker answers the file's own address from the kept copy, the device
+asks it under a query (`?fresh=1`) the copy is never kept under. **An episode
+is weighed by what was stored**, counted as it streams in, so an answer
+without `content-length` still counts against the 3 GB.
 
 ## The service worker
 
@@ -234,19 +262,45 @@ caches two chapters, hides the series and sees them go.
 
 ## Reading offline doesn't lose stats
 
-A progress event that can't reach the workstation is kept in this browser's
-`localStorage` (`tsundoku.pending`, up to 2000 events), with the time it
-happened. It's sent when the workstation answers again: after the reader's next
-successful event, or when the browser comes back online. An event is dropped
-only when the workstation refuses that event for good, a 4xx about it (an
-entry since removed, a series hidden again); a 5xx, no answer, a 401, 403,
-408 or 429 keeps the whole queue for the next try, since the first flush after
-a reconnection often meets a workstation still starting
-(`tests/pending-queue.spec.ts`). `/api/reading` logs it
-at its own time (clamped to the last 30 days, never in the future), so history
-puts it on the day it was read. Replayed events **never move progress
-backwards**: position and last-opened only advance in time, so an old event
-arriving late can't undo something read since.
+Every progress event is kept in this browser's `localStorage`
+(`tsundoku.pending`, up to 2000 events), with the time it happened, **before it
+is sent**, on every edition, and let go once the workstation has it. A
+workstation that stalls mid-answer (asleep, a tunnel that dropped the
+connection without closing it) costs nothing: the send gives up after
+`ANSWER_MS` (20 s, `answerTimeout` from `pending-highlights.ts`) and the event
+stays, and a page closed meanwhile leaves it kept, not lost. On a computer the
+reader's close on the way out is a beacon, which outlives the page, and is kept
+only when the beacon can't go.
+
+The image reader, the text reader and the player send through one function,
+`sendProgress`, which builds the event and adds its moment and its id. Only
+**the page itself going** (`pagehide`, or a navigation that unloads it) goes by
+the beacon; a close on a move inside the app is posted and kept like any other
+event until the workstation has it.
+
+What is kept is sent **when the app opens** (`+layout.svelte`, every edition),
+**every 15 seconds while anything waits**, **on coming back to the tab**, when
+the browser comes back online, and after the reader's next successful event.
+The timer and the return-to-tab listener exist only while something waits; a
+computer that says it's offline is asked nothing until it comes back. **One tab
+sends at a time**, by a `navigator.locks` lock (`tsundoku.pending`) where the
+browser has one. A plain-http address (a phone reading a computer's app) has no
+lock, since it needs a secure context, so two tabs there can send one event at
+once: **each event carries an id made on the device** (`eventId`, 32 hex
+digits, from `crypto.getRandomValues`, since `crypto.randomUUID` is missing on
+plain http), and the workstation records an id it already has once
+(doc/READING-LOG.md). A repeat answers `saved` like any other, so the device
+lets go of it, with `repeat` so the queue doesn't refresh the screen for it.
+
+An event is dropped only when the workstation refuses that event for good, a
+4xx about it (an entry since removed, a series hidden again); a 5xx, no answer,
+a 401, 403, 408 or 429 keeps the whole queue for the next try, since the first
+flush after a reconnection often meets a workstation still starting
+(`tests/pending-queue.spec.ts`). `/api/reading` logs it at its own time
+(clamped to the last 30 days, never in the future), so history puts it on the
+day it was read. Replayed events **never move progress backwards**: position
+and last-opened only advance in time, so an old event arriving late can't undo
+something read since.
 
 ## Writes that wait
 
@@ -255,8 +309,8 @@ the first other write that waits, and `src/lib/cache/pending-highlights.ts` is
 the mechanism for any like it**: an item names its own address and body,
 so a page and a quote go through it; a rating or FAV does not. It is in IndexedDB, so it outlives the app being closed,
 and it's sent by the layout (`+layout.svelte`, on opening and whenever the
-device's connection comes back), so it doesn't need a reader open, where
-`flushPending` does.
+device's connection comes back), so it doesn't need a reader open; reading
+progress is sent the same way (above).
 
 A quote's item holds the book's words, so a hidden series' reader and reveal never
 queue one, and a refused one is stripped to its key and label. Each reader tells

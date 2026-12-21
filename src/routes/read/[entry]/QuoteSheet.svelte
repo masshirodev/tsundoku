@@ -4,6 +4,7 @@
 	import { leave } from '$lib/motion';
 	import { lockPage } from '$lib/scroll-lock';
 	import { COLOURS, type Colour } from '$lib/library/highlights';
+	import { noteDraft, type NoteSave } from '$lib/reader/note-draft.svelte';
 
 	/**
 	 * The open highlight: the words, the three colours, NOTE, COPY and DELETE,
@@ -12,7 +13,8 @@
 	 * reader's band and its UNDO.
 	 *
 	 * The note saves as it's typed. A note that did not save says so
-	 * here and keeps the words, as a page's does.
+	 * here and keeps the words, and the sheet stays open once, as a page's and a
+	 * clip's do (`noteDraft`, the three sheets' one draft).
 	 */
 	let {
 		head,
@@ -40,8 +42,8 @@
 		focusNote: boolean;
 		waiting?: boolean;
 		copied?: boolean;
-		/** Answers whether the note was kept. */
-		onnote: (note: string) => Promise<boolean>;
+		/** Answers whether the note was kept; called after the sheet has gone too. */
+		onnote: NoteSave;
 		oncolour: (c: Colour) => void;
 		oncopy: () => void;
 		ondelete: () => void;
@@ -49,33 +51,24 @@
 	} = $props();
 
 	// The sheet edits its own copy of the note: the page's list follows once it saves.
+	// One save at a time is the draft's, so a blur, the typing's timer and a
+	// close don't send the same words twice.
 	// svelte-ignore state_referenced_locally
-	let draft = $state(note);
-	// svelte-ignore state_referenced_locally
-	let saved = note;
-	let failed = $state(false);
+	const draft = noteDraft(onnote, note);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const SAVE_MS = 400;
 
-	/** The text already on its way, so a blur and a close don't send it twice. */
-	let sending: string | null = null;
-	async function save() {
+	function save() {
 		clearTimeout(timer);
-		if (draft.trim() === saved.trim() || draft === sending) return;
-		const text = draft;
-		sending = text;
-		const ok = await onnote(text);
-		sending = null;
-		failed = !ok;
-		if (ok) saved = text;
+		return draft.save();
 	}
 	function typed() {
 		clearTimeout(timer);
-		timer = setTimeout(() => void save(), SAVE_MS);
+		timer = setTimeout(() => void draft.save(), SAVE_MS);
 	}
 	async function close() {
-		await save();
-		onclose();
+		clearTimeout(timer);
+		if (await draft.close()) onclose();
 	}
 	/** DELETE after the note has gone: UNDO brings back what was typed. */
 	async function del() {
@@ -83,7 +76,10 @@
 		ondelete();
 	}
 	// Every other way out (Escape, back, a chapter's opening) ends here: what was typed goes too.
-	$effect(() => () => void save());
+	$effect(() => () => {
+		clearTimeout(timer);
+		draft.destroy();
+	});
 
 	const word: Record<Colour, string> = { yellow: 'YELLOW', orange: 'ORANGE', blue: 'BLUE' };
 	const focused = (el: HTMLTextAreaElement) => {
@@ -129,10 +125,10 @@
 			maxlength="4000"
 			placeholder="A few lines"
 			use:focused
-			bind:value={draft}
+			bind:value={draft.note}
 			oninput={typed}
 			onblur={() => void save()}></textarea>
-		{#if failed}<div class="lbl nf">NOTE NOT SAVED · IT STAYS HERE</div>{/if}
+		{#if draft.failed}<div class="lbl nf">NOTE NOT SAVED · IT STAYS HERE</div>{/if}
 		{#if waiting}<div class="lbl">
 				{waitsToGo(editionHere())}
 			</div>{/if}

@@ -178,13 +178,22 @@ describe('the web edition, whose server goes with the tab (postReading, closeRea
 		expect(queued()).toEqual(['{"close":2}', '{"close":3}']);
 	});
 
-	it('keeps nothing ahead of time in the self-hosted app, and an unanswered event after', async () => {
-		const { postReading, release } = await held('network');
-		const answer = postReading('{"page":1}', false);
-		expect(store.has(KEY)).toBe(false);
-		release();
-		await answer;
+	// On a computer too: an answer that stalls, or a page closed before it
+	// came, would otherwise take the event with it.
+	it('keeps an event from before it is sent in the self-hosted app too, until the server has it', async () => {
+		const ok = await held(200);
+		const a = ok.postReading('{"page":1}', false);
 		expect(queued()).toEqual(['{"page":1}']);
+		ok.release();
+		await a;
+		expect(store.has(KEY)).toBe(false);
+		vi.resetModules();
+		const down = await held('network');
+		const b = down.postReading('{"page":2}', false);
+		expect(queued()).toEqual(['{"page":2}']);
+		down.release();
+		expect(await b).toBeNull();
+		expect(queued()).toEqual(['{"page":2}']);
 	});
 
 	// Firefox sends a keepalive request past the service worker, and a static
@@ -222,5 +231,186 @@ describe('the web edition, whose server goes with the tab (postReading, closeRea
 		await postReading('{"page":1}', true);
 		await postReading('{"page":2}', false);
 		expect(seen.map((i) => i.keepalive)).toEqual([false, true]);
+	});
+});
+
+describe('an answer that never comes, two tabs and the timer', () => {
+	afterEach(() => vi.useRealTimers());
+
+	/** fetch that never answers unless aborted, as a workstation stopped mid-answer. */
+	const stalled = vi.fn(
+		(_url: string, init: RequestInit) =>
+			new Promise<Response>((_, reject) =>
+				init.signal?.addEventListener('abort', () => reject(new DOMException('', 'AbortError')))
+			)
+	);
+
+	it('gives a stalled send up after its time, keeps the event, and the next flush still runs', async () => {
+		vi.useFakeTimers();
+		const { ANSWER_MS } = await import('$lib/cache/pending-highlights');
+		const { postReading, flushPending } = await import('$lib/cache/pending');
+		vi.stubGlobal('fetch', stalled);
+		const answer = postReading('{"finish":1}', false);
+		await vi.advanceTimersByTimeAsync(ANSWER_MS);
+		expect(await answer).toBeNull();
+		expect(queued()).toEqual(['{"finish":1}']);
+		// The queue's own send stalls the same way, and lets go of the flag after its time.
+		const first = flushPending();
+		await vi.advanceTimersByTimeAsync(ANSWER_MS);
+		expect(await first).toBe(0);
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => json(200))
+		);
+		expect(await flushPending()).toBe(1);
+		expect(store.has(KEY)).toBe(false);
+	});
+
+	it('sends a waiting event on its timer, with no online event', async () => {
+		vi.useFakeTimers();
+		const { RETRY_MS } = await import('$lib/cache/pending-highlights');
+		const { postReading } = await import('$lib/cache/pending');
+		const sent: string[] = [];
+		let up = false;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (_u: string, init: RequestInit) => {
+				sent.push(String(init.body));
+				if (!up) throw new TypeError('Failed to fetch');
+				return json(200);
+			})
+		);
+		await postReading('{"page":1}', false);
+		expect(queued()).toEqual(['{"page":1}']);
+		up = true;
+		await vi.advanceTimersByTimeAsync(RETRY_MS);
+		expect(sent).toEqual(['{"page":1}', '{"page":1}']);
+		expect(store.has(KEY)).toBe(false);
+		// Nothing left: the timer stops.
+		await vi.advanceTimersByTimeAsync(RETRY_MS * 3);
+		expect(sent).toHaveLength(2);
+	});
+
+	it('lets one tab send at a time where the browser has a lock', async () => {
+		// One holder per name, as navigator.locks gives with ifAvailable.
+		const held = new Set<string>();
+		vi.stubGlobal('navigator', {
+			locks: {
+				async request(
+					name: string,
+					_o: { ifAvailable: boolean },
+					f: (lock: unknown) => Promise<void>
+				) {
+					if (held.has(name)) return f(null);
+					held.add(name);
+					try {
+						return await f({ name });
+					} finally {
+						held.delete(name);
+					}
+				}
+			}
+		});
+		const one = await import('$lib/cache/pending');
+		vi.resetModules();
+		const two = await import('$lib/cache/pending');
+		expect(two).not.toBe(one);
+		one.queuePending('{"finish":1}');
+		const sent: string[] = [];
+		let release = () => {};
+		const gate = new Promise<void>((r) => (release = r));
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (_u: string, init: RequestInit) => {
+				sent.push(String(init.body));
+				await gate;
+				return json(200);
+			})
+		);
+		const a = one.flushPending();
+		const b = two.flushPending();
+		expect(await b).toBe(0);
+		release();
+		expect(await a).toBe(1);
+		expect(sent).toEqual(['{"finish":1}']);
+		expect(store.has(KEY)).toBe(false);
+	});
+
+	it('counts an event the server already had as nothing new', async () => {
+		const { flushPending, queuePending } = await import('$lib/cache/pending');
+		queuePending('{"id":"a1","finish":1}');
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(
+				async () =>
+					new Response('{"saved":true,"repeat":true}', {
+						headers: { 'content-type': 'application/json' }
+					})
+			)
+		);
+		expect(await flushPending()).toBe(0);
+		expect(store.has(KEY)).toBe(false);
+	});
+});
+
+describe('eventId', () => {
+	it('is 32 hex digits, made without crypto.randomUUID, and a new one each time', async () => {
+		vi.stubGlobal('crypto', { getRandomValues: globalThis.crypto.getRandomValues.bind(crypto) });
+		const { eventId } = await import('$lib/cache/pending');
+		const a = eventId();
+		expect(a).toMatch(/^[0-9a-f]{32}$/);
+		expect(eventId()).not.toBe(a);
+	});
+});
+
+describe('sendProgress, the readers’ and the player’s one send', () => {
+	const fields = { seriesId: 3, entryId: 7, page: 120, length: 1440, durationMs: 15_000 };
+
+	it('posts the event with its moment and its own id, kept until the server has it', async () => {
+		const { sendProgress } = await import('$lib/cache/pending');
+		const seen: string[] = [];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (_u: string, init: RequestInit) => {
+				seen.push(String(init.body));
+				expect(queued()).toEqual([String(init.body)]);
+				return json(200);
+			})
+		);
+		const before = Date.now();
+		const res = await sendProgress('finish', fields);
+		expect(res?.ok).toBe(true);
+		const body = JSON.parse(seen[0]) as Record<string, unknown>;
+		expect(body).toMatchObject({ ...fields, kind: 'finish' });
+		expect(body.id).toMatch(/^[0-9a-f]{32}$/);
+		expect(body.at).toBeGreaterThanOrEqual(before);
+		expect(store.has(KEY)).toBe(false);
+	});
+
+	it('keeps a FINISH that found no workstation, on a computer as in a tab', async () => {
+		const { sendProgress } = await import('$lib/cache/pending');
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => {
+				throw new TypeError('Failed to fetch');
+			})
+		);
+		expect(await sendProgress('finish', fields)).toBeNull();
+		expect(queued().map((b) => JSON.parse(b).kind)).toEqual(['finish']);
+	});
+
+	it('posts a close that is not the page going, and beacons only the one that is', async () => {
+		const { sendProgress } = await import('$lib/cache/pending');
+		const beacon = vi.fn(() => true);
+		vi.stubGlobal('navigator', { sendBeacon: beacon, onLine: true });
+		const posted = vi.fn(async () => json(200));
+		vi.stubGlobal('fetch', posted);
+		await sendProgress('close', fields);
+		expect(posted).toHaveBeenCalledOnce();
+		expect(beacon).not.toHaveBeenCalled();
+		expect(await sendProgress('close', fields, { leaving: true })).toBeNull();
+		expect(beacon).toHaveBeenCalledOnce();
+		expect(posted).toHaveBeenCalledOnce();
+		expect(store.has(KEY)).toBe(false);
 	});
 });

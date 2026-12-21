@@ -39,7 +39,7 @@ function freePort(): Promise<number> {
 }
 
 /**
- * The sample library, and two anime of one episode each on the browse world's
+ * The sample library, and three anime of one episode each on the browse world's
  * anime source, one per case: a watched episode sends no second `finish`.
  * One episode a series, so an end plays nothing on.
  */
@@ -60,7 +60,7 @@ function seed(dbPath: string): number[] {
 			`INSERT INTO engine_sources (id, pkg, name, lang, base_url) VALUES (?, ?, ?, 'en', 'https://anime.example')`
 		).run(ANIME_SOURCE.id, ANIME_SOURCE.pkg, ANIME_SOURCE.name);
 		const now = Date.UTC(2026, 10, 1, 12);
-		return [1, 2].map((n) => {
+		return [1, 2, 3].map((n) => {
 			const series = Number(
 				db
 					.prepare(
@@ -92,6 +92,7 @@ function seed(dbPath: string): number[] {
 }
 
 let work = '';
+let dbPath = '';
 let base = '';
 let episodes: number[] = [];
 let preview: ChildProcess | null = null;
@@ -100,7 +101,7 @@ test.describe.configure({ mode: 'serial', timeout: 90_000 });
 test.beforeAll(async () => {
 	test.setTimeout(120_000);
 	work = mkdtempSync(join(tmpdir(), 'tsundoku-e2e-watching-'));
-	const dbPath = join(work, 'library.sqlite');
+	dbPath = join(work, 'library.sqlite');
 	episodes = seed(dbPath);
 	const port = await freePort();
 	base = `http://localhost:${port}`;
@@ -136,14 +137,22 @@ test.afterAll(() => {
 	if (work) rmSync(work, { recursive: true, force: true });
 });
 
-type Posted = { kind: string; durationMs: number; page: number };
+type Posted = { id?: string; kind: string; durationMs: number; page: number };
 
-/** Every progress event the player sends, as it sent it (a beacon included). */
+/**
+ * Every progress event the player sends, as it sent it (a beacon included),
+ * once each: an event kept on the device is sent again under its own id
+ * until the workstation has it, and the workstation records it once.
+ */
 function recordPosts(page: Page): Posted[] {
 	const posts: Posted[] = [];
+	const seen = new Set<string>();
 	page.on('request', (r) => {
-		if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/reading')
-			posts.push(r.postDataJSON() as Posted);
+		if (r.method() !== 'POST' || new URL(r.url()).pathname !== '/api/reading') return;
+		const p = r.postDataJSON() as Posted;
+		if (p.id && seen.has(p.id)) return;
+		if (p.id) seen.add(p.id);
+		posts.push(p);
 	});
 	return posts;
 }
@@ -229,4 +238,55 @@ test('counts nothing while the page is hidden, though the picture plays', async 
 	// ...and every event said none of it was watched.
 	expect(posts.length).toBeGreaterThan(0);
 	expect(posts.map((p) => p.durationMs)).toEqual(posts.map(() => 0));
+});
+
+/** The episode's FINISH and the time watched, as the workstation logged them. */
+function logged(episode: number): { readAt: number | null; ms: number; finishes: number } {
+	const db = new Database(dbPath, { readonly: true });
+	try {
+		return db
+			.prepare(
+				`SELECT e.read_at AS readAt,
+					(SELECT COALESCE(SUM(duration_ms), 0) FROM reading_events WHERE entry_id = e.id) AS ms,
+					(SELECT COUNT(*) FROM reading_events WHERE entry_id = e.id AND kind = 'finish') AS finishes
+				FROM entries e WHERE e.id = ?`
+			)
+			.get(episode) as { readAt: number | null; ms: number; finishes: number };
+	} finally {
+		db.close();
+	}
+}
+
+// The self-hosted app with the workstation out of reach while an episode
+// plays to its end (a cached episode plays offline, doc/ANIME.md): the FINISH
+// and the time watched are kept on the device and sent when it answers again,
+// by the queue's own timer, with no reload and no online event.
+test('a FINISH that found no workstation is kept, and sent when it answers again', async ({
+	page
+}) => {
+	const posts = recordPosts(page);
+	let down = true;
+	await page.route(`${base}/api/reading`, (route) =>
+		down ? route.abort('internetdisconnected') : route.continue()
+	);
+	await openEpisode(page, episodes[2]);
+	const finish = finished(page);
+	await play(page);
+	await finish;
+	expect(logged(episodes[2])).toEqual({ readAt: null, ms: 0, finishes: 0 });
+	const kept = () =>
+		page.evaluate(() =>
+			(JSON.parse(localStorage.getItem('tsundoku.pending') ?? '[]') as string[]).map(
+				(b) => (JSON.parse(b) as { kind: string }).kind
+			)
+		);
+	await expect.poll(kept).toContain('finish');
+	down = false;
+	await expect.poll(() => logged(episodes[2]).readAt, { timeout: 40_000 }).not.toBeNull();
+	await expect.poll(kept, { timeout: 40_000 }).toEqual([]);
+	const got = logged(episodes[2]);
+	expect(got.finishes).toBe(1);
+	expect(got.ms).toBeGreaterThan(0);
+	// What the workstation logged is what the player counted, once.
+	expect(got.ms).toBe(posts.reduce((n, p) => n + p.durationMs, 0));
 });
