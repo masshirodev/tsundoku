@@ -15,6 +15,7 @@
 	import { longpress } from '$lib/actions/longpress';
 	import { offline } from '$lib/offline.svelte';
 	import { saves } from '$lib/saves.svelte';
+	import { lockPage } from '$lib/scroll-lock';
 	import Band from '$lib/components/chrome/Band.svelte';
 	import PageMenu from '$lib/components/content/PageMenu.svelte';
 	import {
@@ -118,6 +119,12 @@
 	// ---- the page menu: long-press a cell ----------------------------------
 	let menu = $state<{ page: number; rect: DOMRect } | null>(null);
 	let band = $state<{ title: string; detail: string; undo: CoverBody } | null>(null);
+	// The screen holds still under the open menu, as the reader's strip does:
+	// its scrim takes every tap, and a wheel or a drag over it must not move
+	// the grid out from under the ringed page (src/lib/scroll-lock.ts).
+	$effect(() => {
+		if (menu) return lockPage();
+	});
 	/**
 	 * A choice made here, drawn at once, as the image reader draws its own
 	 * (doc/WAITING.md, "Writes that fail"): the grid's COVER corner and the

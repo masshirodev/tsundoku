@@ -203,3 +203,38 @@ test('the PAGES grid draws a COVER the workstation did not take, until PUT BACK;
 	await page.reload();
 	await expect(page.locator('[data-cell="3"] .is-cover')).toHaveCount(0);
 });
+
+test('the series screen holds still under the PAGES grid’s menu, and scrolls once it closes', async ({
+	page
+}) => {
+	const width = page.viewportSize()!.width;
+	await page.setViewportSize({ width, height: 600 });
+	await page.goto('/search');
+	await page.getByRole('searchbox').fill('/reveal');
+	await page.keyboard.press('Enter');
+	await page.waitForURL(/\/$/);
+	await page.goto('/?sort=title');
+	await page.locator('.grid .tile', { hasText: 'Kōhai no Himitsu Nikki' }).first().click();
+	await page.waitForURL(/\/series\/\d+/);
+	const cell = page.locator('[data-cell="2"]');
+	await cell.scrollIntoViewIfNeeded();
+	const box = (await cell.boundingBox())!;
+	await hold(page, box.x + box.width / 2, box.y + box.height / 2);
+	const before = await page.evaluate(() => window.scrollY);
+
+	// Over the scrim, above the sheet: where a finger would be.
+	await page.mouse.move(width / 2, 40);
+	await page.mouse.wheel(0, 600);
+	// The lock itself, since a wheel alone can't speak for a touch drag on the phone.
+	expect(await page.evaluate(() => getComputedStyle(document.documentElement).overflowY)).toBe(
+		'hidden'
+	);
+	await page.waitForTimeout(150);
+	expect(await page.evaluate(() => window.scrollY)).toBe(before);
+
+	await page.keyboard.press('Escape');
+	await expect(menu(page)).toHaveCount(0);
+	expect(await page.evaluate(() => document.documentElement.style.overflow)).toBe('');
+	await page.mouse.wheel(0, 600);
+	await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(before);
+});
