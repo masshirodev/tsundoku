@@ -19,6 +19,7 @@
 	import PageMenu from '$lib/components/content/PageMenu.svelte';
 	import {
 		bandFor,
+		choiceOfBody,
 		coverSaveKey,
 		menuRows,
 		type Automatic,
@@ -26,7 +27,7 @@
 		type CoverWas,
 		type MenuRow
 	} from '$lib/library/cover-menu';
-	import type { CoverChoice } from '$lib/library/cover-pick';
+	import { isChosen, type CoverChoice } from '$lib/library/cover-pick';
 	import type { BookEditions } from '$lib/server/editions';
 	import { baseToEdition } from '$lib/library/editions';
 	import ExtrasList from './ExtrasList.svelte';
@@ -117,6 +118,41 @@
 	// ---- the page menu: long-press a cell ----------------------------------
 	let menu = $state<{ page: number; rect: DOMRect } | null>(null);
 	let band = $state<{ title: string; detail: string; undo: CoverBody } | null>(null);
+	/**
+	 * A choice made here, drawn at once, as the image reader draws its own
+	 * (doc/WAITING.md, "Writes that fail"): the grid's COVER corner and the
+	 * menu's rows read it before the workstation's answer. Each one goes when
+	 * its save is stored (the reloaded data says the same) or is put back.
+	 * A key absent is the workstation's; present, `null` is automatic. Raw,
+	 * so a take-back finds its own choice by identity, not a proxy of it.
+	 */
+	let mine = $state.raw<{ book?: CoverChoice | null; series?: CoverChoice | null }>({});
+	const chosenOf = (v: CoverBody['book'] | CoverBody['series'], entry: number) => {
+		const c = choiceOfBody(v, entry);
+		return isChosen(c) ? c : null;
+	};
+	/** Draws `b` here; what it returns takes exactly that back, unless a later choice replaced it. */
+	function applyLocal(b: CoverBody): () => void {
+		const made: typeof mine = {};
+		if ('book' in b) made.book = chosenOf(b.book, b.entryId);
+		if ('series' in b) made.series = chosenOf(b.series, b.entryId);
+		mine = { ...mine, ...made };
+		return () => {
+			const left = { ...mine };
+			for (const k of ['book', 'series'] as const)
+				if (k in made && left[k] === made[k]) delete left[k];
+			mine = left;
+		};
+	}
+	const ownShown = $derived(book && 'book' in mine ? mine.book : cover.own?.[book?.id ?? -1]);
+	/** The book's page cover as drawn: a kept picture is no page, automatic is none. */
+	const coverPageShown = $derived(
+		book && 'book' in mine
+			? mine.book && !mine.book.picture
+				? mine.book.page
+				: null
+			: (book?.coverPage ?? null)
+	);
 	const rows = $derived(
 		menu && book
 			? menuRows({
@@ -124,11 +160,11 @@
 					entry: book.id,
 					page: menu.page,
 					book: {
-						coverPage: book.coverPage,
+						coverPage: coverPageShown,
 						hasFile: cover.files.includes(book.id),
-						own: cover.own?.[book.id]
+						own: ownShown
 					},
-					series: cover,
+					series: 'series' in mine ? { ...cover, chosen: mine.series ?? null } : cover,
 					labelOf: (id) => series.entries.find((e) => e.id === id)?.label ?? ''
 				})
 			: []
@@ -154,17 +190,20 @@
 		if (row.target !== 'book') b.series = row.isThis ? null : { entry: book.id, page: m.page };
 		const text = bandFor(row, m.page, only ? book.title || book.label : series.title);
 		menu = null;
+		const takeBack = applyLocal(b);
 		const was = await post(b);
 		if (was) {
 			band = { ...text, undo: { entryId: b.entryId, ...was } };
 			await invalidateAll();
+			takeBack();
 		} else
+			// Not stored: the choice stays drawn, with RETRY and PUT BACK (doc/WAITING.md).
 			saves.fail({
 				what: `${row.target === 'book' ? 'BOOK COVER' : row.target === 'series' ? 'SERIES COVER' : 'COVER'} NOT SAVED`,
 				putBackLabel: 'PUT BACK',
 				key: coverSaveKey(b),
-				retry: async () => !!(await post(b)) && (await invalidateAll(), true),
-				putBack: () => undefined
+				retry: async () => !!(await post(b)) && (await invalidateAll(), takeBack(), true),
+				putBack: takeBack
 			});
 	}
 	/**
@@ -174,10 +213,27 @@
 	 */
 	const extras = $derived(extrasOf(series.entries));
 
+	/**
+	 * UNDO draws what was there at once, and says so when it is not stored, as
+	 * the reader does: LEAVE IT keeps the choice the workstation still has.
+	 */
 	async function undoBand() {
 		const u = band?.undo;
 		band = null;
-		if (u && (await post(u))) await invalidateAll();
+		if (!u) return;
+		const takeBack = applyLocal(u);
+		if (await post(u)) {
+			await invalidateAll();
+			takeBack();
+			return;
+		}
+		saves.fail({
+			what: 'COVER NOT PUT BACK',
+			putBackLabel: 'LEAVE IT',
+			key: coverSaveKey(u),
+			retry: async () => !!(await post(u)) && (await invalidateAll(), takeBack(), true),
+			putBack: takeBack
+		});
 	}
 </script>
 
@@ -217,7 +273,7 @@
 				aria-current={n === current ? 'page' : undefined}
 				data-cell={i}
 			>
-				{#if book?.coverPage === i}<span class="is-cover">COVER</span>{/if}
+				{#if coverPageShown === i}<span class="is-cover">COVER</span>{/if}
 				{#if book?.available}
 					<img
 						class="thumb"

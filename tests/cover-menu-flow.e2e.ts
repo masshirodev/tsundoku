@@ -140,3 +140,66 @@ test('the PAGES grid: long-press a cell, COVER, and the corner that marks it', a
 	await page.getByRole('button', { name: 'UNDO' }).click();
 	await expect(cell.locator('.is-cover')).toHaveCount(0);
 });
+
+test('the PAGES grid draws a COVER the workstation did not take, until PUT BACK; UNDO says when it is not put back', async ({
+	page
+}) => {
+	const alert = page.locator('[role="alert"]');
+	await page.goto('/search');
+	await page.getByRole('searchbox').fill('/reveal');
+	await page.keyboard.press('Enter');
+	await page.waitForURL(/\/$/);
+	await page.goto('/?sort=title');
+	await page.locator('.grid .tile', { hasText: 'Kōhai no Himitsu Nikki' }).first().click();
+	await page.waitForURL(/\/series\/\d+/);
+	const cell = page.locator('[data-cell="3"]');
+	// Measured at each press: the save band coming and going moves the page.
+	// Each press waits for the last menu to have gone, or `hold` sees it leaving.
+	const press = async () => {
+		await cell.scrollIntoViewIfNeeded();
+		const box = (await cell.boundingBox())!;
+		await hold(page, box.x + box.width / 2, box.y + box.height / 2);
+		await expect(menu(page)).toBeVisible();
+	};
+
+	// No answer: the choice is drawn at once and stays, with PUT BACK.
+	await page.route('**/api/covers', (route) => route.abort());
+	await press();
+	await menu(page)
+		.getByRole('button', { name: /SET AS COVER/ })
+		.click();
+	await expect(menu(page)).toHaveCount(0);
+	await expect(alert).toContainText('COVER NOT SAVED');
+	await expect(cell.locator('.is-cover')).toHaveText('COVER');
+	await alert.getByRole('button', { name: /PUT BACK/ }).click();
+	await expect(alert).toHaveCount(0);
+	await expect(cell.locator('.is-cover')).toHaveCount(0);
+
+	// Stored, then an UNDO with no answer: it says so, and LEAVE IT draws what is kept.
+	await page.unroute('**/api/covers');
+	await press();
+	await menu(page)
+		.getByRole('button', { name: /SET AS COVER/ })
+		.click();
+	await expect(menu(page)).toHaveCount(0);
+	await expect(page.getByText('COVER · P. 4')).toBeVisible();
+	await expect(cell.locator('.is-cover')).toHaveText('COVER');
+	await page.route('**/api/covers', (route) => route.abort());
+	await page.getByRole('button', { name: 'UNDO' }).click();
+	await expect(alert).toContainText('COVER NOT PUT BACK');
+	await expect(cell.locator('.is-cover')).toHaveCount(0);
+	await alert.getByRole('button', { name: 'LEAVE IT' }).click();
+	await expect(alert).toHaveCount(0);
+	await expect(cell.locator('.is-cover')).toHaveText('COVER');
+
+	// Back to automatic, as this file leaves it.
+	await page.unroute('**/api/covers');
+	await press();
+	await menu(page)
+		.getByRole('button', { name: /BACK TO AUTOMATIC/ })
+		.click();
+	await expect(menu(page)).toHaveCount(0);
+	await expect(cell.locator('.is-cover')).toHaveCount(0);
+	await page.reload();
+	await expect(page.locator('[data-cell="3"] .is-cover')).toHaveCount(0);
+});
