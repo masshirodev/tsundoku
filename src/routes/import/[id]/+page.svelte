@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { copyText } from '$lib/clipboard';
 	import FileScreen from './FileScreen.svelte';
 	import HiddenFold from '../HiddenFold.svelte';
 	import { deserialize, enhance } from '$app/forms';
@@ -94,12 +95,7 @@
 
 	let copied = $state(false);
 	async function copyPath(path: string) {
-		try {
-			await navigator.clipboard.writeText(path);
-			copied = true;
-		} catch {
-			copied = false;
-		}
+		copied = await copyText(path);
 	}
 </script>
 

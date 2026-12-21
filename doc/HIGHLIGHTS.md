@@ -622,8 +622,10 @@ same switch.
 ## Getting them out
 
 - **EXPORT** on a series' list, and the page's **EXPORT →**: a sheet with the
-  Markdown that leaves, COLOURS (LEAVE OUT, AS A TAG), **COPY ALL** (`COPIED ·
-14` in the band) and the file (`/api/highlights/export`, `hoshizora-no-shisho.md`).
+  Markdown that leaves, COLOURS (LEAVE OUT, AS A TAG), **COPY ALL**
+  (`COPIED · 14` in the band, over a plain-http address too: every COPY is
+  `copyText`, `src/lib/clipboard.ts`) and the file (`/api/highlights/export`,
+  `hoshizora-no-shisho.md`).
   Quotes as block quotes, notes as plain paragraphs under them, one heading per
   chapter in reading order; the page's export groups by series. Both are
   `toMarkdown`, one pure function.

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { copyText } from '$lib/clipboard';
 	import BackToTop from '$lib/components/chrome/BackToTop.svelte';
 	import { editionHere } from '$lib/web/room';
 	import { place } from '$lib/web/words';
@@ -151,8 +152,7 @@
 		return `${resolve('/api/highlights/export')}${s ? `?${s}` : ''}`;
 	});
 	async function copyAll() {
-		await navigator.clipboard.writeText(markdown);
-		copied = data.items.length;
+		if (await copyText(markdown)) copied = data.items.length;
 	}
 
 	const copyHref = (h: Highlight, which: 'copy' | 'still', save = false) =>
@@ -538,8 +538,7 @@
 								class="cell g"
 								data-focus-mark="in"
 								onclick={async () => {
-									await navigator.clipboard.writeText(open.quote);
-									copied = 1;
+									if (await copyText(open.quote)) copied = 1;
 								}}>COPY</button
 							>
 						{:else if open.copyPath && open.kind === 'clip' && !data.mp4}

@@ -183,26 +183,3 @@ export function onRect(r: DOMRect | null, x: number, y: number, slack = 6): bool
 		y <= r.bottom + slack
 	);
 }
-
-/** Copy to the clipboard, where the browser refuses it on a plain address too. */
-export async function copyText(text: string): Promise<boolean> {
-	try {
-		await navigator.clipboard.writeText(text);
-		return true;
-	} catch {
-		// `navigator.clipboard` is undefined on plain http, which a tailnet address can be.
-		const area = document.createElement('textarea');
-		area.value = text;
-		area.style.position = 'fixed';
-		area.style.opacity = '0';
-		document.body.append(area);
-		area.select();
-		try {
-			return document.execCommand('copy');
-		} catch {
-			return false;
-		} finally {
-			area.remove();
-		}
-	}
-}

@@ -816,6 +816,40 @@ test('/highlights: ✕ takes HIGHLIGHT DELETED, a reload keeps it gone, it stays
 	await expect(refused).toHaveCount(0);
 });
 
+test('/highlights over plain http: COPY and COPY ALL still copy, with no clipboard API', async ({
+	page
+}) => {
+	putHighlight('Quote copied without a clipboard');
+	// What a plain-http address gives: no `navigator.clipboard`. Each
+	// `execCommand('copy')` records the selection it would copy.
+	await page.addInitScript(() => {
+		Object.defineProperty(Navigator.prototype, 'clipboard', { get: () => undefined });
+		const copies: string[] = [];
+		(window as unknown as { copies: string[] }).copies = copies;
+		document.execCommand = (command: string) => {
+			if (command !== 'copy') return false;
+			const area = document.activeElement as HTMLTextAreaElement | null;
+			copies.push(area?.value ?? '');
+			return true;
+		};
+	});
+	await page.goto(`${BASE}/highlights`);
+	const open = page.locator('aside.open');
+	await page.locator('a.hl', { hasText: 'Quote copied without a clipboard' }).click();
+	await open.getByRole('button', { name: 'COPY', exact: true }).click();
+	await expect(band(page, 'COPIED · 1')).toBeVisible();
+	const copies = () => page.evaluate(() => (window as unknown as { copies: string[] }).copies);
+	expect(await copies()).toEqual(['Quote copied without a clipboard']);
+	await open.getByRole('link', { name: 'Close' }).click();
+	await x(band(page, 'COPIED · 1')).click();
+	await expect(band(page, 'COPIED')).toHaveCount(0);
+	// The disk line's EXPORT → (the header's EXPORT is a series' list's).
+	await page.getByRole('button', { name: 'EXPORT →' }).click();
+	await page.getByRole('button', { name: 'COPY ALL' }).click();
+	await expect(band(page, 'COPIED · 1')).toBeVisible();
+	expect((await copies())[1]).toContain('Quote copied without a clipboard');
+});
+
 test('/search: ✕ takes HIDDEN, a reload keeps it gone, and the Work stays hidden', async ({
 	page
 }) => {
