@@ -1324,9 +1324,11 @@ pure parts in `src/lib/library/anime-files.ts`).
   with `failure = 'down'`, its tries untouched, and is asked again in 30 s
   (`DOWN_WAIT_MS`). That holds for the list refused, and for an engine that
   stops after giving it (a container restarting mid-episode), which reaches
-  the lane only as ffmpeg's failed input: the list is asked afresh at each
-  try, which clears the client's mark that the engine isn't answering, so a
-  mark set since is this try's (`engineDownSince`, `runAnimeOnce`). An
+  the lane only as ffmpeg's failed input: such a failure waits only when the
+  client's mark that the engine isn't answering was set during this try
+  (`engineDownSince`, `runAnimeOnce`). An older mark doesn't count: a list
+  that times out, or a source with no extension installed, clears nothing,
+  and those spend their try. An
   engine that stops in the middle of a stream it was sending is not caught
   this way: ffmpeg takes the cut for the stream's end.
 - **Quality**: SETTINGS · EPISODES (1080P by default, 720P, 360P); ALL's

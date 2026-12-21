@@ -107,6 +107,7 @@ const { getDb } = await import('$lib/server/db');
 const { ensureNamedRoot } = await import('$lib/server/import/write');
 const { attachWritten, runImport } = await import('$lib/server/import/index');
 const queue = await import('$lib/server/engine/queue');
+const { engineDownSince } = await import('$lib/server/engine/client');
 const { downloadStatus } = await import('$lib/library/downloads');
 const downloads = await import('$lib/server/downloads');
 const anime = await import('$lib/server/anime/download');
@@ -520,6 +521,44 @@ describe('an engine that is not answering', () => {
 			servers = null;
 		}
 		expect(row(id)).toMatchObject({ state: 'queued', tries: 1, failure: 'source' });
+	});
+
+	it('counts only a mark this try left: a failure that asks the engine nothing spends its try', async () => {
+		db.prepare(`DELETE FROM download_queue`).run();
+		const held = episode(shown, 62, 'Before');
+		await downloads.enqueue(shown, [held], 720);
+		const real = process.env.ENGINE_URL;
+		const lane = { ...deps, wait: async () => {} };
+		// A refusal leaves the client's mark, and nothing answers after it to clear it.
+		process.env.ENGINE_URL = 'http://127.0.0.1:1';
+		try {
+			expect(await anime.runAnimeOnce(lane)).toBe(0);
+		} finally {
+			process.env.ENGINE_URL = real;
+		}
+		expect(engineDownSince()).not.toBeNull();
+		db.prepare(`DELETE FROM download_queue`).run();
+		// A source no installed extension has: refused before anything is posted.
+		const orphan = Number(
+			db
+				.prepare(
+					`INSERT INTO series (root_id, title, kind, added_at, origin_key, hidden, source, description) VALUES (?, 'No Extension', 'anime', 0, 'aniyomi:7999:/show/none', 0, 'Gone', '')`
+				)
+				.run(root).lastInsertRowid
+		);
+		const id = episode(orphan, 1, 'Nobody');
+		await downloads.enqueue(orphan, [id], 720);
+		for (let i = 1; i <= queue.MAX_TRIES; i++) {
+			db.prepare(`UPDATE download_queue SET next_at = 0 WHERE entry_id = ?`).run(id);
+			expect(await anime.runAnimeOnce(lane)).toBe(0);
+			expect(row(id)).toMatchObject({
+				state: i < queue.MAX_TRIES ? 'queued' : 'failed',
+				tries: i,
+				failure: 'source'
+			});
+		}
+		// Still marked: the try was spent though the mark outlived it.
+		expect(engineDownSince()).not.toBeNull();
 	});
 });
 

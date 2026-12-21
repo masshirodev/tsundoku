@@ -574,6 +574,8 @@ export async function runAnimeOnce(d: AnimeDeps): Promise<number> {
 	d.db
 		.prepare(`UPDATE download_queue SET state = 'downloading' WHERE entry_id = ?`)
 		.run(job.entryId);
+	// The client's clock, which stamps its mark: a mark from before this try is older.
+	const began = Date.now();
 	try {
 		const file = await downloadEpisode(job.entryId, d);
 		d.db.prepare(`DELETE FROM download_queue WHERE entry_id = ?`).run(job.entryId);
@@ -586,10 +588,11 @@ export async function runAnimeOnce(d: AnimeDeps): Promise<number> {
 		// No engine is no fault of the episode's: it waits without a try, as a
 		// chapter does, so an engine restarting for an update fails no queue.
 		// One that stops after the list reaches here as the source's (ffmpeg
-		// says only that its input failed), but leaves the client's mark: the
-		// list was asked afresh at this try's start, so a mark set since is
-		// this try's (doc/ANIME.md, "Downloading").
-		if (f === 'down' || (f === 'source' && engineDownSince() !== null))
+		// says only that its input failed), but leaves the client's mark. Only a
+		// mark set during this try counts: an older one may outlive it, since a
+		// list that times out or a source with no extension clears nothing
+		// (doc/ANIME.md, "Downloading").
+		if (f === 'down' || (f === 'source' && (engineDownSince() ?? -Infinity) >= began))
 			waitFor(job.entryId, 'down', d.now() + DOWN_WAIT_MS, d.db);
 		else failed(job.entryId, f, (err as Error).message, d.now(), d.db);
 		return 0;
