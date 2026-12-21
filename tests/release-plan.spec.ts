@@ -166,6 +166,26 @@ describe('the pinned files (ops/release/versions.json)', () => {
 		// ffmpeg's chromaprint muxer, so no fpcalc is pinned or shipped.
 		expect(pins.fpcalc).toBeUndefined();
 	});
+
+	it('takes ffmpeg from one build that its publisher keeps: the last of a month', () => {
+		// BtbN keeps the last 14 daily builds and each month's last for two
+		// years (its README, "Release Retention Policy"): a daily one is gone
+		// in a fortnight, and a release with an empty cache cannot be built.
+		const tag = (platform: string) =>
+			/\/releases\/download\/autobuild-(\d{4})-(\d{2})-(\d{2})-\d{2}-\d{2}\//.exec(
+				(pins.ffmpeg[platform] as { url: string }).url
+			);
+		const win = tag('win-x64');
+		const linux = tag('linux-x64');
+		expect(win?.[0]).toBeDefined();
+		expect(win?.[0]).toBe(linux?.[0]);
+		const [y, m, d] = win!.slice(1).map(Number);
+		// The day after it is in the next month.
+		expect(new Date(Date.UTC(y, m - 1, d + 1)).getUTCMonth()).not.toBe(m - 1);
+		// LGPL and shared, as RELEASE.md's "Pinned" chose, on both.
+		for (const platform of ['win-x64', 'linux-x64'])
+			expect((pins.ffmpeg[platform] as { url: string }).url).toMatch(/-lgpl-shared-/);
+	});
 });
 
 describe('solverAt', () => {

@@ -540,10 +540,10 @@ also checks its frozen copy of `syncEndingAt` against the app's own rule on
 every entry.
 
 **ffmpeg's chromaprint muxer is the way** (`-f chromaprint -fp_format raw`),
-and every release bundle's pinned ffmpeg has it: BtbN's n8.1.3 LGPL build is
+and every release bundle's pinned ffmpeg has it: BtbN's 8.1 LGPL build is
 `--enable-chromaprint`, prints `E chromaprint Chromaprint` from `-muxers`, and
-makes 27 points of a six-second tone, exactly as `fpcalc` does
-([`RELEASE.md`](RELEASE.md), "Pinned"). Arch's ffmpeg (n9.0.1) is built
+makes 27 points of a six-second tone, as the earlier pin did, exactly as
+`fpcalc` does ([`RELEASE.md`](RELEASE.md), "Pinned"). Arch's ffmpeg (n9.0.1) is built
 without the muxer, so on such a build the extractor falls back to
 **`fpcalc`**, chromaprint's own program from the `chromaprint` package, fed
 the same audio through the same ffmpeg; the points are the same. Either way

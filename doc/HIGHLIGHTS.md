@@ -721,8 +721,8 @@ made is lost to a restart without a word: the owner marks it again.
   (`ops/release/versions.json`), so the encoder is chosen at run time: libx264 if
   this ffmpeg has it, else libopenh264 (the bundle's), else libvpx-vp9. The
   lane's spec (`tests/highlights-clips-db.spec.ts`) runs on either binary by
-  `FFMPEG` and `FFPROBE`, and has been run whole on the pinned n8.1.3
-  (`temp/lgpl/ffmpeg/bin/` after extracting the pinned archive): every case
+  `FFMPEG` and `FFPROBE`, and has been run whole on n8.1.3-25, the earlier pin,
+  and on n8.1.3-1018, the pin since (each extracted from its archive): every case
   passes there, frame-exact downloaded and streamed cuts past the first minute,
   every track with its default, and the still included, and a made clip's
   video says `ENCODER=Lavc62.28.103 libopenh264` (`Lavc63.1.101 libx264` on
@@ -858,7 +858,7 @@ the copy does not.
   Latin faces (above), so a Latin line always has one; a line in another
   script needs one of the machine's. `tests/highlights-clip-export-db.spec.ts`
   burns a clip with fontconfig told of nothing but the bundle's folder, and
-  reads the line in the pixels. Measured on the pinned n8.1.3 with `FONTCONFIG_FILE` at an empty config: ffmpeg
+  reads the line in the pixels. Measured on n8.1.3-25, the earlier pin, with `FONTCONFIG_FILE` at an empty config: ffmpeg
   exits 0 and the MP4 carries no text (its frame byte-identical to NONE's), and
   its log says `Failed to load fontconfig fonts!` and `fontselect: failed to
 find any fallback with glyph`. So the export runs at `-loglevel info`, reads
@@ -946,7 +946,7 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   kept, with each track and NONE, the burn-in proven by pixels, one audio, the
   route's refusals and hidden 404, no font, the abort, the time limit, BUSY and
   the sweep. Runs on either ffmpeg by `FFMPEG` and `FFPROBE`, and has been run
-  on the pinned n8.1.3 as well as the system's.
+  on the pinned n8.1.3-1018 and the earlier n8.1.3-25 as well as the system's.
 - `tests/browse-player-clip.e2e.ts`: MARK IN, OUT and KEEP through real ffmpeg,
   NOTE on the made band, and SAVE CLIP's sheet (the MP4 downloaded and read by
   ffprobe, the phone's share sheet).

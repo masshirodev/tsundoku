@@ -42,8 +42,8 @@ const FFMPEG = () => process.env.FFMPEG ?? 'ffmpeg';
 const FFPROBE = () => process.env.FFPROBE ?? 'ffprobe';
 
 /**
- * How long one export may take before it is stopped. Measured on the pinned
- * n8.1.3 with libopenh264: a 3:00 clip at 1080p with a track burned in took
+ * How long one export may take before it is stopped. Measured on
+ * n8.1.3-25, the earlier pin, with libopenh264: a 3:00 clip at 1080p with a track burned in took
  * 110 s and 114 s at a load average of 40 on a 12-thread Ryzen 5 5600X; ten
  * minutes is five times that, for a slower workstation.
  */
