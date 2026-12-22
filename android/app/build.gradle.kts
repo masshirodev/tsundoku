@@ -199,6 +199,7 @@ fun CopySpec.engineSources() {
 	// The browser target's frames and session: the Android engine is it.
 	from(engineDir.resolve("browser/src/main/kotlin")) {
 		include(
+			"tsundoku/browser/BrowserCalls.kt",
 			"tsundoku/browser/BrowserEngine.kt",
 			"tsundoku/browser/BrowserSession.kt",
 			"tsundoku/browser/Frames.kt"
