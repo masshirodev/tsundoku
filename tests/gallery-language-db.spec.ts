@@ -2,7 +2,7 @@ import { beforeEach, expect, it } from 'vitest';
 
 process.env.DATABASE_PATH = ':memory:';
 const { getDb } = await import('$lib/server/db');
-const { fillLanguages } = await import('$lib/server/gallery-language');
+const { askLanguages, fillLanguages } = await import('$lib/server/gallery-language');
 const { reviewQueue } = await import('$lib/server/dupes');
 const { pairKey } = await import('$lib/library/dupes');
 
@@ -108,4 +108,84 @@ it('a translation stops reading as a copy to delete, and is offered as a fold', 
 	expect(kind()).toBe('dup');
 	fillLanguages();
 	expect(kind()).toBe('fold');
+});
+
+const local = (n: number) => `Someone - Paper Comet - [${n}]/chapter_1`;
+const PAGE = { title: 'Paper Comet', description: 'Languages: english\nPages: 4' };
+const notes = () =>
+	db.prepare(`SELECT entry_id, language, how FROM language_found ORDER BY entry_id`).all();
+
+it('asks the site for what no copy says, once each', async () => {
+	book(series('Paper Comet', 'japanese'), 'hentoid:NHENTAI:/1001/');
+	book(series('Paper Comet'), local(1001));
+	const s = series('Paper Comet');
+	const e = book(s, local(1002));
+	const gone = book(series('Paper Comet'), local(1003));
+	const other = book(series('Another Name'), local(1004));
+	const asked: string[] = [];
+	const ask = async (g: string) => (asked.push(g), g === '1003' ? null : PAGE);
+	expect(await askLanguages(ask, { pauseMs: 0 })).toEqual({
+		filled: 1,
+		unsettled: 2,
+		left: 0,
+		stopped: null
+	});
+	expect(asked).toEqual(['1002', '1003', '1004']);
+	expect(languages(s)).toEqual(['english']);
+	expect(notes().slice(1)).toEqual([
+		{ entry_id: e, language: 'english', how: 'site' },
+		{ entry_id: gone, language: '', how: 'site' },
+		{ entry_id: other, language: '', how: 'site' }
+	]);
+	await askLanguages(ask, { pauseMs: 0 });
+	expect(asked).toHaveLength(3);
+});
+
+it('a copy still gives a language to a book the site didn’t settle', async () => {
+	const s = series('Paper Comet');
+	const e = book(s, local(1002));
+	await askLanguages(async () => null, { pauseMs: 0 });
+	book(series('Paper Comet', 'english'), 'hentoid:NHENTAI:/1002/');
+	expect(fillLanguages()).toBe(1);
+	expect(languages(s)).toEqual(['english']);
+	expect(notes()).toEqual([{ entry_id: e, language: 'english', how: 'copy' }]);
+});
+
+it('stops at the first refusal and goes on from that book', async () => {
+	const ids = [1, 2, 3].map((n) => book(series('Paper Comet'), local(1000 + n)));
+	let refuse = true;
+	const ask = async (g: string) => {
+		if (g === '1002' && refuse) throw new Error('HTTP error 403');
+		return PAGE;
+	};
+	expect(await askLanguages(ask, { pauseMs: 0 })).toEqual({
+		filled: 1,
+		unsettled: 0,
+		left: 2,
+		stopped: 'HTTP error 403'
+	});
+	expect(notes()).toHaveLength(1);
+	refuse = false;
+	expect((await askLanguages(ask, { pauseMs: 0 })).filled).toBe(2);
+	expect(notes()).toHaveLength(ids.length);
+});
+
+it('stops at a page it can’t read, and at ten missing in a row, noting none of them', async () => {
+	for (let n = 0; n < 12; n++) book(series('Paper Comet'), local(1000 + n));
+	const wall = await askLanguages(async () => ({ title: 'Just a moment…' }), { pauseMs: 0 });
+	expect(wall).toMatchObject({ filled: 0, unsettled: 0, left: 12 });
+	expect(wall.stopped).not.toBeNull();
+	let calls = 0;
+	const lost = await askLanguages(async () => (calls++, null), { pauseMs: 0 });
+	expect(calls).toBe(10);
+	expect(lost).toMatchObject({ unsettled: 0, left: 12 });
+	expect(notes()).toEqual([]);
+});
+
+it('keeps to a limit', async () => {
+	for (let n = 0; n < 3; n++) book(series('Paper Comet'), local(1000 + n));
+	expect(await askLanguages(async () => PAGE, { pauseMs: 0, limit: 2 })).toMatchObject({
+		filled: 2,
+		left: 1
+	});
 });

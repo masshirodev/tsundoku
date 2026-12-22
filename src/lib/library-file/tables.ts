@@ -352,7 +352,12 @@ export const TABLES = {
 		by: { entry_id: 'its entry’s record' }
 	},
 	language_found: {
-		cols: { language: text(200), how: oneOf(['copy'], 'copy'), gallery: text(200), at: time },
+		cols: {
+			language: text(200),
+			how: oneOf(['copy', 'site'], 'copy'),
+			gallery: text(200),
+			at: time
+		},
 		by: { entry_id: 'its entry’s record' }
 	},
 	opds_books: {

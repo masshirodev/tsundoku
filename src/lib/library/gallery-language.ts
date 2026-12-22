@@ -1,7 +1,8 @@
 /**
  * The language of a book that says none (doc/DUPLICATE-BOOKS.md, "A book with
- * no language"), read off another copy of the same gallery. Pure: the
- * workstation (src/lib/server/gallery-language.ts) feeds it the rows.
+ * no language"), read off another copy of the same gallery, or off the gallery's
+ * own page. Pure: the workstation (src/lib/server/gallery-language.ts) feeds it
+ * the rows.
  *
  * Never from a book that only looks alike: a translation has the same
  * drawings, so covers and pages can't tell one from a copy.
@@ -68,4 +69,32 @@ export function languagesFromCopies(
 		if (said.size === 1) out.push({ entryId: b.entryId, language: [...said][0], gallery });
 	}
 	return out;
+}
+
+/** What the site's extension answers for a gallery: its details' title and description. */
+export type GalleryPage = { title?: string | null; description?: string | null };
+
+/**
+ * The language a gallery's own page gives a book, by the same rule as a copy's:
+ * the title and the page count must agree, since the number alone may be
+ * another site's. 'none' when it doesn't agree or names no one language, and
+ * 'unread' when the page has neither line: not a gallery's page as this knows
+ * it, so it says nothing about the book.
+ */
+export function languageFromPage(
+	book: Pick<GalleryBook, 'title' | 'pages'>,
+	page: GalleryPage
+): { language: string } | 'none' | 'unread' {
+	const line = (label: string) =>
+		new RegExp(`^\\W*${label}\\W+(.+)$`, 'im').exec(page.description ?? '')?.[1];
+	const pages = Number(/\d+/.exec(line('pages') ?? '')?.[0] ?? NaN);
+	const said = line('languages?');
+	if (!said && Number.isNaN(pages)) return 'unread';
+	const languages = (said ?? '')
+		.toLowerCase()
+		.split(',')
+		.map((l) => l.replace(/[^\p{L} ]/gu, '').trim())
+		.filter((l) => l && l !== 'translated' && l !== 'rewrite');
+	if (languages.length !== 1 || !(Math.abs(pages - book.pages) <= 2)) return 'none';
+	return titlesAgree(page.title ?? '', book.title) ? { language: languages[0] } : 'none';
 }

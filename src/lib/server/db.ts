@@ -2323,9 +2323,10 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 
 	// Migration 101: a language no importer gave a book, and how it was found
 	// (doc/DUPLICATE-BOOKS.md, "A book with no language"): `how` is 'copy' for
-	// another copy of the gallery numbered `gallery`. The language itself is a
-	// `language:` tag, as every book's is; the row stays when the reader takes the
-	// tag off, so it isn't found again. Run again, it changes nothing.
+	// another copy of the gallery numbered `gallery`, 'site' for its page there. The
+	// language itself is a `language:` tag, as every book's is; the row stays when
+	// the reader takes the tag off, so it isn't found again. An empty language is a
+	// book the site was asked about and didn't settle. Run again, it changes nothing.
 	(conn) => {
 		conn.exec(
 			`CREATE TABLE IF NOT EXISTS language_found (
