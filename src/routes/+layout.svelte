@@ -40,7 +40,8 @@
 	import { tellHolds } from '$lib/app/local-holds';
 	import { appUpdater } from '$lib/app/update.svelte';
 	import { offline } from '$lib/offline.svelte';
-	import { flushHighlights } from '$lib/cache/pending-highlights';
+	// The highlight kind of the outbox: loaded here, so every screen's pass sends it.
+	import '$lib/cache/pending-highlights';
 	import { sweepSoon } from '$lib/cache/sweep';
 	import { keepSweepSoon } from '$lib/app/keep.svelte';
 	import { SvelteMap } from 'svelte/reactivity';
@@ -82,14 +83,20 @@
 		again.form.requestSubmit(again.submitter?.isConnected ? again.submitter : undefined);
 	}
 
-	// Highlights kept offline go at the next connection, on any screen and with
-	// no further press (doc/OFFLINE.md): on opening the app, and each time
-	// the connection comes back. While anything waits, the call keeps itself going.
+	// What waits on the device's outbox (doc/OFFLINE.md, "Writes that wait":
+	// reading kept offline or unanswered, highlights) goes at the next
+	// connection, on any screen and with no further press: on opening the app,
+	// and each time the connection comes back. While anything waits, the
+	// outbox keeps itself going. Only reading the server didn't have yet
+	// refreshes the screen.
 	$effect(() => {
 		// In a tab and on the phone a passage needs no network to be sent, and a
 		// page read online still waits for one (src/lib/cache/pending-highlights.ts):
 		// so it is asked again when the network is back.
-		if (offline.online || !offline.serverOut) void flushHighlights();
+		if (offline.online || !offline.serverOut)
+			void flushPending({ again: true }).then((taken) => {
+				if (taken > 0) void refreshInBackground();
+			});
 	});
 
 	// What the device keeps of a series hidden since (or deleted) goes
@@ -128,16 +135,6 @@
 	// follows a theme switched in place (src/lib/app/surface.ts).
 	onMount(() => followSurface());
 	onMount(() => appUpdater.connect());
-	// Reading kept on the device (an event offline, one whose answer never
-	// came, the web edition's server gone with the tab) is sent on opening the
-	// app, on every edition; while anything waits the queue keeps itself going
-	// (src/lib/cache/pending.ts). Only what the server didn't have yet refreshes.
-	onMount(() => {
-		if (offline.serverOut) return;
-		void flushPending().then((taken) => {
-			if (taken > 0) void refreshInBackground();
-		});
-	});
 
 	// The scan action's refusal is drawn by the empty library only, so the
 	// sidebar's RESCAN says it in its own place rather than nowhere. A scan

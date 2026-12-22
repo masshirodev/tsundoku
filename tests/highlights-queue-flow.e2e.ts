@@ -596,12 +596,13 @@ test('a press answered after the reader has moved to the next chapter: its chapt
 }) => {
 	const [at, next] = [entryAt('Chainsaw Man', 5), entryAt('Chainsaw Man', 6)];
 	expect(keptPages(at)).toEqual([]);
-	// The page's answer, seen in the page: `keep()` draws from it in the same
-	// turn it reads it, so once this says so the answer has been handled.
+	// The page's answer, seen in the page as its body is read (`send` reads it as
+	// text): `keep()` draws from it right after, so once this says so and the
+	// workstation has the row, the answer has been handled.
 	await page.addInitScript(() => {
-		const json = Response.prototype.json;
-		Response.prototype.json = function (this: Response) {
-			const p = json.call(this);
+		const text = Response.prototype.text;
+		Response.prototype.text = function (this: Response) {
+			const p = text.call(this);
 			if (this.url.endsWith('/api/highlights/pages'))
 				void p.then(() => ((window as unknown as { answered: number }).answered = 1));
 			return p;

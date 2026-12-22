@@ -11,6 +11,33 @@ test.describe.configure({ mode: 'serial' });
 
 const TITLE = 'Drawing: Saikyou Mangaka wa Oekaki Skill de Isekai Musou Suru';
 
+/**
+ * The reading events waiting on the device, as the app keeps them
+ * (src/lib/cache/pending.ts): on the doorstep (`tsundoku.pending`), where every
+ * event goes first, and in the outbox's store, which a pass takes them into.
+ */
+const keptReading = (page: Page) =>
+	page.evaluate(async () => {
+		const door = JSON.parse(localStorage.getItem('tsundoku.pending') ?? '[]') as string[];
+		const items = await new Promise<{ kind?: string; body: unknown }[]>((ok) => {
+			const r = indexedDB.open('tsundoku.highlights-queue', 1);
+			r.onupgradeneeded = () => r.result.createObjectStore('items', { keyPath: 'key' });
+			r.onerror = () => ok([]);
+			r.onsuccess = () => {
+				const q = r.result.transaction('items').objectStore('items').getAll();
+				q.onsuccess = () => {
+					r.result.close();
+					ok(q.result);
+				};
+				q.onerror = () => {
+					r.result.close();
+					ok([]);
+				};
+			};
+		});
+		return [...door, ...items.filter((i) => i.kind === 'reading').map((i) => String(i.body))];
+	});
+
 async function seriesUrl(page: Page) {
 	await page.goto('/?sort=title');
 	await page.locator('.grid .tile', { hasText: TITLE }).click();
@@ -75,22 +102,18 @@ test('opening a chapter keeps it and the next two on the tablet, and they read o
 	// the turn had settled, and the replay left the chapter on P. 2.
 	await page.mouse.click(40, 640);
 	await expect
-		.poll(() =>
-			page.evaluate(() =>
-				(JSON.parse(localStorage.getItem('tsundoku.pending') ?? '[]') as string[]).map((b) => {
-					const r = JSON.parse(b) as { kind: string; page: number };
-					return `${r.kind}:${r.page}`;
-				})
-			)
+		.poll(async () =>
+			(await keptReading(page)).map((b) => {
+				const r = JSON.parse(b) as { kind: string; page: number };
+				return `${r.kind}:${r.page}`;
+			})
 		)
 		.toEqual(expect.arrayContaining(['open:1', 'page:2']));
 
 	// Back online: it reaches the workstation, at its own time.
 	await context.setOffline(false);
 	await page.evaluate(() => dispatchEvent(new Event('online')));
-	await expect
-		.poll(() => page.evaluate(() => localStorage.getItem('tsundoku.pending')), { timeout: 15000 })
-		.toBeNull();
+	await expect.poll(() => keptReading(page), { timeout: 15000 }).toEqual([]);
 	await page.goto(`/read/${entry + 1}`);
 	await readerReady(page);
 	await page.mouse.click(400, 640, { button: 'middle' });

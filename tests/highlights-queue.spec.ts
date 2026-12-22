@@ -135,6 +135,30 @@ describe('what an answer means', () => {
 });
 
 describe('the queue', () => {
+	it('lists highlights only: a reading event or a save waiting on the same outbox is no page', async () => {
+		await queueHighlight(page(1), 10);
+		for (const [key, kind] of [
+			['reading:a1', 'reading'],
+			['rating:4', 'save']
+		] as const)
+			store.items.set(key, {
+				key,
+				kind,
+				url: '/api/x',
+				body: '{}',
+				at: 5,
+				tries: 0,
+				refused: null
+			} as unknown as QueuedHighlight);
+		expect((await waitingHighlights()).map((i) => i.key)).toEqual(['7:1:']);
+		store.items.set('rating:5', {
+			...store.items.get('rating:4')!,
+			key: 'rating:5',
+			refused: 'gone'
+		});
+		expect(await refusedHighlights()).toEqual([]);
+	});
+
 	it('two presses are one item, and ask nothing of the workstation', async () => {
 		await queueHighlight(page(1), 10);
 		await queueHighlight(page(1), 20);
@@ -432,21 +456,20 @@ describe('keeping on trying while anything waits', () => {
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 		expect(store.items.size).toBe(1);
 		await vi.advanceTimersByTimeAsync(1);
-		// Given up, and asked again: the press's own retry came due meanwhile,
-		// so a second pass starts at once and meets the same silence.
-		expect(fetchMock).toHaveBeenCalledTimes(2);
+		// Given up. The press's own retry came due meanwhile, and leaves it to this
+		// pass, which starts it again as it ends: no second pass behind a silent one.
+		await pass;
+		expect(fetchMock).toHaveBeenCalledTimes(1);
 		expect(store.items.size).toBe(1);
 		expect(sent).toEqual([]);
 
-		// The workstation answers again: the pass out gives up in its turn, and
-		// the next one sends the item, once.
+		// The workstation answers again: the next pass sends the item, once.
 		fetchMock.mockImplementation(async () => answer(201));
-		await vi.advanceTimersByTimeAsync(ANSWER_MS + RETRY_MS);
-		await pass;
+		await vi.advanceTimersByTimeAsync(RETRY_MS);
 		off();
 		expect(sent).toEqual(['7:1:']);
 		expect(store.items.size).toBe(0);
-		expect(fetchMock).toHaveBeenCalledTimes(3);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
 		// Nothing left behind: no answer's timer, no retry.
 		expect(vi.getTimerCount()).toBe(0);
 	});

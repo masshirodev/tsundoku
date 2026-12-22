@@ -83,11 +83,17 @@ export type Sent = {
 	 * neither taken nor a refusal; a queue reads it as no answer.
 	 */
 	redirected: boolean;
-	/** The answer itself, for a caller that reads more (a header, a `'headers'` body). */
+	/** The answer itself, its body unread, for a caller that reads more (a header, a `'headers'` body). */
 	res: Response | null;
 };
 
-const isJson = (res: Response) => /json/.test(res.headers.get('content-type') ?? '');
+function asJson(text: string): unknown {
+	try {
+		return JSON.parse(text);
+	} catch {
+		return null;
+	}
+}
 
 const isAction = (init: RequestInit) =>
 	new Headers(init.headers).get('x-sveltekit-action') === 'true';
@@ -126,7 +132,12 @@ export async function send(
 				res
 			};
 		}
-		const body: unknown = isJson(res) ? await res.json().catch(() => null) : null;
+		// Read whole, then taken as JSON where it is JSON: a server's own answer
+		// is, whatever its content-type says, and a page served in its place is not.
+		// The caller's copy keeps its body unread, for a caller that reads it again.
+		const copy = res.clone();
+		const text = await res.text().catch(() => null);
+		const body: unknown = text === null ? null : asJson(text);
 		if (t.signal.aborted) return none;
 		const type = (body as { type?: unknown } | null)?.type;
 		const taken = isAction(rest) ? type === 'success' || type === 'redirect' : true;
@@ -136,7 +147,7 @@ export async function send(
 			body,
 			lost: nobodyAnswered(on, res),
 			redirected: res.redirected,
-			res
+			res: copy
 		};
 	} catch {
 		return none;
