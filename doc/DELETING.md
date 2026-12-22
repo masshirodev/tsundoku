@@ -13,6 +13,11 @@ duplicate, the same book downloaded twice. Every delete asks first.
 | The library's bulk bar (SELECT)     | Every selected series.                                                                                                                                                    |
 | The duplicates review, KEEP         | The other copy of a book ([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md)); the review is its confirmation, and UNDO works until the next decision.                            |
 
+**Another copy of the book here** (a pair the duplicates review holds): the
+confirmation of the first three says so and offers to let it take this one's
+place, series, history, highlights and all
+([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md), "Deleting a copy by hand").
+
 Each opens a confirmation (`ConfirmSheet`, `src/lib/components/chrome/`; on
 the series screen its copy `series/[id]/DeleteSheet.svelte`, for the
 highlights' row): the question, what it will do, CANCEL, and the action in

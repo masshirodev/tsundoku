@@ -2336,6 +2336,15 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 				at INTEGER NOT NULL
 			) WITHOUT ROWID`
 		);
+	},
+
+	// Migration 102: which series a KEEP between two series ends in
+	// (doc/DUPLICATE-BOOKS.md, "What KEEP hands over"): 1 is the other copy's,
+	// 0 the kept copy's own. Run again, it changes nothing.
+	(conn) => {
+		const has = conn.prepare(`SELECT name FROM pragma_table_info('dupe_decisions')`);
+		if (!has.pluck().all().includes('moves'))
+			conn.exec(`ALTER TABLE dupe_decisions ADD COLUMN moves INTEGER NOT NULL DEFAULT 0`);
 	}
 ];
 

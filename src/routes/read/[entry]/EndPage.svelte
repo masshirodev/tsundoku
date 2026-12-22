@@ -26,6 +26,8 @@
 	import { backLink, returnLink, stepsBackTo } from '$lib/back';
 	import type { ActionResult } from '@sveltejs/kit';
 	import DeleteSheet from '../../series/[id]/DeleteSheet.svelte';
+	import { HISTORY_GOES } from '$lib/library/dupes';
+	import type { OtherCopy } from '$lib/server/dupes';
 
 	/**
 	 * The page after the last page (Index Reader, states endch, endseries and
@@ -265,6 +267,8 @@
 	 */
 	let highlightsNow = $state<number | null>(null);
 	const highlights = $derived(highlightsNow ?? deleteAsk.highlights);
+	/** Another copy that may take this one's place, once the same ask answers. */
+	let copy = $state<OtherCopy | null>(null);
 	let highlightsAsk = 0;
 	// A count belongs to the series it was asked for. Under a strip, and at a
 	// novel's last volume, this page stays mounted while a link inside the app
@@ -275,6 +279,7 @@
 	$effect.pre(() => {
 		void seriesHref;
 		highlightsNow = null;
+		copy = null;
 		highlightsAsk++;
 	});
 
@@ -297,7 +302,10 @@
 		try {
 			const result = r?.ok ? deserialize(await r.text()) : null;
 			const n = result?.type === 'success' ? Number(result.data?.highlights) : NaN;
-			if (mine === highlightsAsk && Number.isInteger(n) && n >= 0) highlightsNow = n;
+			if (mine === highlightsAsk && Number.isInteger(n) && n >= 0) {
+				highlightsNow = n;
+				copy = (result?.type === 'success' && (result.data?.copy as OtherCopy | null)) || null;
+			}
 		} catch {
 			// Not an action's answer: the last count stands.
 		}
@@ -731,13 +739,14 @@
 				deleteAsk.entries,
 				// As on the series screen: a file in the reader's own folder stays, and nothing is said of it.
 				...(editionHere() === 'self' || deleteAsk.erases ? [filesOf(editionHere(), true)] : []),
-				'ITS READING HISTORY GOES WITH IT.',
+				HISTORY_GOES,
 				'A SCAN OR A SYNC WON’T BRING IT BACK.'
 			]}
 			confirm="DELETE"
 			action="{seriesHref}?/delete"
 			fields={{}}
 			{highlights}
+			{copy}
 			why="THEIR QUOTES, COPIES AND NOTES STAY ON THE HIGHLIGHTS PAGE, FROM A SERIES NO LONGER IN THE LIBRARY."
 			onclose={() => (deleting = false)}
 			ondone={afterDelete}

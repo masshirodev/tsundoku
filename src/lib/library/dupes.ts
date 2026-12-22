@@ -293,8 +293,9 @@ export function pick(a: Copy, b: Copy, rows: PageRow[]): Pick {
  * What the copy kept takes over from the one that goes, where the other had
  * more: the words the review shows ("RATING 3 · FAV · READ · SHELF WEEKEND").
  * The workstation carries the same things over (src/lib/server/dupes.ts).
+ * `moves`: of two copies each in a series, the kept one goes to the other's.
  */
-export function carryOver(keep: Copy, lose: Copy): string[] {
+export function carryOver(keep: Copy, lose: Copy, moves = false): string[] {
 	const bits: string[] = [];
 	if (lose.rating > keep.rating) bits.push(`RATING ${lose.rating}`);
 	if (lose.favourite && !keep.favourite) bits.push('FAV');
@@ -303,8 +304,12 @@ export function carryOver(keep: Copy, lose: Copy): string[] {
 		bits.push(lose.read === 'read' ? 'READ' : `READ TO P ${lose.read}`);
 	const shelves = lose.shelves.filter((s) => !keep.shelves.includes(s));
 	if (shelves.length) bits.push(`SHELF ${shelves.join(', ').toUpperCase()}`);
-	if (lose.series && !keep.series) bits.push(`PLACE IN ${lose.series.title.toUpperCase()}`);
+	if (lose.series && (!keep.series || moves))
+		bits.push(`PLACE IN ${lose.series.title.toUpperCase()}`);
 	// A series of books keeps its own place in a Work: only a single leaves one free.
 	if (lose.work && !lose.series && !keep.work) bits.push(`PLACE IN ${lose.work.toUpperCase()}`);
 	return bits;
 }
+
+/** DELETE's line on what a copy that leaves takes with it: not said where another takes its place. */
+export const HISTORY_GOES = 'ITS READING HISTORY GOES WITH IT.';

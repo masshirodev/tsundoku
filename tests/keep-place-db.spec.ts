@@ -6,7 +6,8 @@ vi.mock('$lib/server/covers', async (importOriginal) => ({
 }));
 process.env.DATABASE_PATH = ':memory:';
 const { getDb } = await import('$lib/server/db');
-const { applyPending } = await import('$lib/server/dupes');
+const { applyPending, decide, deleteForCopy, otherCopies, reviewQueue, twinsOf } =
+	await import('$lib/server/dupes');
 const { createWork } = await import('$lib/server/works');
 
 /**
@@ -222,5 +223,123 @@ describe('KEEP and a Work', () => {
 		]);
 		expect(members()).toEqual([sa, other]);
 		expect(history()).toEqual([{ s: sa, e: a, page: 2, ms: 1000 }]);
+	});
+});
+
+/** Two copies the finder paired, language and all, so the review holds them. */
+function paired(a: number, b: number, languages = ['english', 'english']) {
+	[a, b].forEach((id, i) =>
+		db.prepare(`UPDATE entries SET language = ? WHERE id = ?`).run(languages[i], id)
+	);
+	db.prepare(`INSERT INTO dupe_pairs (a, b, bits, rows, found_at) VALUES (?, ?, 0, ?, 1)`).run(
+		Math.min(a, b),
+		Math.max(a, b),
+		JSON.stringify({ rows: [1, 2, 3, 4].map((n) => ({ a: n, b: n })), sizes: {} })
+	);
+	return `${Math.min(a, b)},${Math.max(a, b)}`;
+}
+const booksOf = (seriesId: number) =>
+	db.prepare(`SELECT id FROM entries WHERE series_id = ? ORDER BY position`).pluck().all(seriesId);
+
+describe('KEEP between two series', () => {
+	const two = () => {
+		const [sa, sb] = [series('Comets'), series('Space')];
+		const a = [book(sa, 1, 'One'), book(sa, 2, 'Two'), book(sa, 3, 'Three')];
+		const b = [book(sb, 1, 'First'), book(sb, 2, 'Second'), book(sb, 3, 'Third')];
+		return { sa, sb, a, b, key: paired(a[1], b[1]) };
+	};
+
+	it('leaves the kept copy in its own series unless told', async () => {
+		const { sa, sb, a, b, key } = two();
+		await decide(key, 'keep', b[1], true);
+		await applyPending();
+		expect(booksOf(sa)).toEqual([a[0], a[2]]);
+		expect(booksOf(sb)).toEqual(b);
+	});
+
+	it('moves it to the other’s place when that one is chosen, its own history and highlights along', async () => {
+		const { sa, sb, a, b, key } = two();
+		read(sa, a[1], 1);
+		read(sb, b[1], 2);
+		db.prepare(
+			`INSERT INTO highlights (kind, series_id, entry_id, page, series_title, series_kind, made_at)
+			VALUES ('page', ?, ?, 2, 'Space', 'doujin', 1)`
+		).run(sb, b[1]);
+		await decide(key, 'keep', b[1], true, 2, true);
+		expect((await applyPending()).applied).toBe(1);
+		expect(booksOf(sa)).toEqual([a[0], b[1], a[2]]);
+		expect(booksOf(sb)).toEqual([b[0], b[2]]);
+		expect(history()).toEqual([
+			{ s: sa, e: b[1], page: 1, ms: 1000 },
+			{ s: sa, e: b[1], page: 2, ms: 1000 }
+		]);
+		expect(db.prepare(`SELECT series_id AS s, entry_id AS e, page FROM highlights`).all()).toEqual([
+			{ s: sa, e: b[1], page: 2 }
+		]);
+	});
+
+	it('has no choice to make when one is a single', async () => {
+		const sa = series('Comets');
+		const a = [book(sa, 1, 'One'), book(sa, 2, 'Two')];
+		const b = book(series('Paper Comet'));
+		const key = paired(a[1], b);
+		await decide(key, 'keep', a[1], true, 2, true);
+		expect(db.prepare(`SELECT moves FROM dupe_decisions`).pluck().get()).toBe(0);
+	});
+});
+
+describe('DELETE with another copy here', () => {
+	const inSeries = () => {
+		const sa = series('Comets');
+		const a = [book(sa, 1, 'One'), book(sa, 2, 'Two')];
+		const sb = series('Paper Comet 2');
+		const b = book(sb);
+		return { sa, a, sb, b, key: paired(a[1], b) };
+	};
+
+	it('offers the copy for its own book, and from the other side for the whole series', () => {
+		const { sa, a, sb, b, key } = inSeries();
+		expect(otherCopies(sa, twinsOf(sa, true))).toEqual({
+			[a[1]]: { key, title: 'Paper Comet 2', likely: true, review: false, alone: false }
+		});
+		expect(otherCopies(sb, twinsOf(sb, true))[b]).toMatchObject({ title: 'Two', alone: true });
+	});
+
+	it('offers no edition in another language', () => {
+		const [sa, sb] = [series('Paper Comet'), series('Paper Comet')];
+		paired(book(sa), book(sb), ['english', 'japanese']);
+		expect(twinsOf(sa, true)).toHaveLength(1);
+		expect(otherCopies(sa, twinsOf(sa, true))).toEqual({});
+	});
+
+	it('gives the copy the place, at once', async () => {
+		const { sa, a, b, key } = inSeries();
+		await deleteForCopy(key, sa, a[1], true);
+		expect(booksOf(sa)).toEqual([a[0], b]);
+		expect(seriesOf(a[1])).toBeUndefined();
+	});
+
+	it('refuses with nothing changed and nothing left waiting', async () => {
+		const { sa, a, sb, b, key } = inSeries();
+		// The wrong book, a series that holds more, and one that is not there.
+		await expect(deleteForCopy(key, sa, a[0], true)).rejects.toThrow('no such copy');
+		await expect(deleteForCopy(key, sa, null, true)).rejects.toThrow('holds other books');
+		await expect(deleteForCopy('1,2', sa, a[1], true)).rejects.toThrow('no such copy');
+		// A hidden copy can't take a place among visible books.
+		db.prepare(`UPDATE series SET root_id = ?, public = 0 WHERE id = ?`).run(hiddenRoot, sb);
+		await expect(deleteForCopy(key, sa, a[1], true)).rejects.toThrow();
+		await expect(deleteForCopy(key, sa, a[1], false)).rejects.toThrow('no such copy');
+		expect(booksOf(sa)).toEqual(a);
+		expect(seriesOf(b)).toBe(sb);
+		expect(reviewQueue(true)).toHaveLength(1);
+	});
+
+	it('leaves two copies in two series to the review', async () => {
+		const [sa, sb] = [series('Comets'), series('Space')];
+		const a = [book(sa, 1, 'One'), book(sa, 2, 'Two')];
+		const b = [book(sb, 1, 'First'), book(sb, 2, 'Second')];
+		const key = paired(a[1], b[1]);
+		expect(otherCopies(sa, twinsOf(sa, true))[a[1]].review).toBe(true);
+		await expect(deleteForCopy(key, sa, a[1], true)).rejects.toThrow('both are in a series');
 	});
 });

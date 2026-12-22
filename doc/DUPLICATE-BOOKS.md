@@ -278,8 +278,10 @@ The copy that goes leaves its whole place to the one that stays, in one
 transaction, before anything is deleted (`keepOne`, `handRecords`, `handWork`):
 
 - **Its place in a series of books**, when the kept copy is in none: it moves in
-  at the same number, with its own title, rating and tags (`moveBook`). A kept
-  copy already in another series stays there, and the other series loses the book.
+  at the same number, with its own title, rating and tags (`moveBook`). **Two
+  copies each in a series**: a book is in one at most, so the review asks, B STAYS
+  IN [COMETS · 02] [SPACE · 05], with the kept copy's own series chosen first.
+  The series not chosen loses the book (`dupe_decisions.moves`).
 - **Its place in a Work** ([`WORKS.md`](WORKS.md)), when the kept copy is in none.
   A kept single that moves into a series leaves that series its own place. One
   hidden and one visible refuse, as in a series of books.
@@ -291,6 +293,20 @@ transaction, before anything is deleted (`keepOne`, `handRecords`, `handWork`):
 - **A series' cover chosen from it**, as the matched page of the kept copy.
 - **How far it was read**, when that is further, also as the matched page, since
   that is where reading goes on.
+
+### Deleting a copy by hand
+
+DELETE on the series screen, on a book's sheet and on the reader's end page says
+ANOTHER COPY IS HERE when the book is in a pair the review holds
+(`otherCopies`), with a switch, IT TAKES THIS ONE'S PLACE: on for LIKELY SAME, off
+for MAYBE THE SAME. With it on, the delete is a KEEP of the other copy, carried
+out at once (`deleteForCopy`), since the confirmation did the asking. A refusal is
+said in the sheet and nothing is deleted.
+
+- An edition in another language is no copy, and is never offered.
+- Two copies each in a series: REVIEW → instead of the switch.
+- Deleting a whole series offers it only when the book is all the series holds.
+- The library's selection, which deletes many at once, doesn't ask.
 
 ## The ways in
 
@@ -324,8 +340,9 @@ reveal off, a pair with a hidden book isn't in any list or count.
 - `tests/gallery-language.spec.ts` and `tests/gallery-language-db.spec.ts`: the
   gallery's number in each shape, what must agree, and that a pair turns into a
   fold, a tag taken off stays off, and a series of books is left alone.
-- `tests/keep-place-db.spec.ts`: all that KEEP hands over, and a refusal that changes
-  nothing.
+- `tests/keep-place-db.spec.ts`: all that KEEP hands over, a refusal that changes
+  nothing, the choice between two series, and DELETE leaving the place to the
+  other copy. `tests/keep-choose-flow.e2e.ts`: both on the screens.
 - `tests/dupes-script-db.spec.ts`: `yarn run dupes`, run as its own process over
   more covers than an import's pass, leaves none unhashed.
 - `tests/dupes-db.spec.ts`: hidden pairs hidden, finding again from the
