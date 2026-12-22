@@ -146,7 +146,7 @@ test.describe('a browser that speaks Portuguese', () => {
 			const select = async (...titles: string[]) => {
 				await page.getByRole('button', { name: 'SELECT', exact: true }).click();
 				for (const title of titles) await tileByTitle(page, title).locator('.open').click();
-				await page.getByRole('button', { name: 'GROUP', exact: true }).click();
+				await page.getByRole('button', { name: 'AGRUPAR', exact: true }).click();
 			};
 			await select('Sakura no Uta', 'Sakura no Uta Zero');
 			const sheet = page.getByRole('dialog', { name: 'Group into a series' });

@@ -1062,8 +1062,8 @@
 	"search_word": "buscar",
 	"search_hint": "buscar título, tag, artista",
 	"search_label": "Buscar",
-	"library_show_asking": "MAIS {n} DO SELECT ALL · CARREGANDO",
-	"library_show_gone": "{n} APAGADAS OU OCULTADAS DESDE O SELECT ALL · RETIRADAS",
+	"library_show_asking": "MAIS {n} DO SELECIONAR TUDO · CARREGANDO",
+	"library_show_gone": "{n} APAGADAS OU OCULTADAS DESDE O SELECIONAR TUDO · RETIRADAS",
 	"web_takeover_title": "NADA MUDOU",
 	"web_takeover_detail": "A ABA QUE RODAVA O TSUNDOKU FECHOU NO ENVIO · ESTA ABA O RODA AGORA",
 	"web_takeover_retry": "TENTAR DE NOVO",
@@ -6284,6 +6284,226 @@
 			"match": {
 				"countPlural=one": "{n} RECENTE",
 				"countPlural=*": "{n} RECENTES"
+			}
+		}
+	],
+	"search_doc_title": "busca · tsundoku",
+	"search_bar_label": "Barra de busca",
+	"library_selected": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SELECIONADA",
+				"countPlural=*": "{n} SELECIONADAS"
+			}
+		}
+	],
+	"search_show": "MOSTRAR",
+	"search_not_undone": "NÃO DESFEITO",
+	"search_not_done": "NÃO FEITO",
+	"search_command": "COMANDO",
+	"search_page_hint": "/SETTINGS ABRE A PÁGINA · /SETTINGS WATCHING ABRE NUMA SEÇÃO",
+	"search_gate_tv": "NÃO NA TV · LIGUE O REVELAR PELO COMPUTADOR",
+	"search_gate_not_unlocked": "NÃO DESBLOQUEADO",
+	"search_gate_waiting": "COMANDO · ESPERANDO O DISPOSITIVO",
+	"search_gate_not_enrolled": "NÃO CADASTRADO",
+	"search_gate_reveal_first": "REVELE PRIMEIRO · SÓ UMA SESSÃO DESBLOQUEADA ADICIONA UM DISPOSITIVO",
+	"search_gate_no_lock": "SEM TRAVA · /reveal NÃO PEDE NADA",
+	"search_gate_no_webauthn": "ESTE NAVEGADOR NÃO CONSEGUE PERGUNTAR AO DISPOSITIVO · PRECISA DE HTTPS",
+	"search_gate_locked": "TRAVADO · /reveal AGORA PERGUNTA A ESTE DISPOSITIVO",
+	"search_gate_unlocked": "DESBLOQUEADO · /reveal NÃO PEDE NADA",
+	"search_fp_not_accepted": "DIGITAL NÃO ACEITA · NADA FOI MOSTRADO",
+	"search_fp_screen_lock": "O BLOQUEIO DE TELA TAMBÉM SERVE",
+	"search_tags_shelves": "TAGS E ESTANTES",
+	"search_shelf_ns": "estante",
+	"search_titles": "TÍTULOS",
+	"search_work_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "OBRA · {n} SÉRIE",
+				"countPlural=*": "OBRA · {n} SÉRIES"
+			}
+		}
+	],
+	"search_hit_part": "PARTE {part} · {name}",
+	"search_not_in_library": "AINDA NÃO ESTÃO NA BIBLIOTECA",
+	"search_the_sources": "BUSCAR NAS FONTES",
+	"search_results_arrive": "OS RESULTADOS CHEGAM UM A UM",
+	"search_sources_n": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FONTE",
+				"countPlural=*": "{n} FONTES"
+			}
+		}
+	],
+	"search_sources_n_kind": [
+		{
+			"declarations": ["input count", "input n", "input kind", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FONTE DE {kind}",
+				"countPlural=*": "{n} FONTES DE {kind}"
+			}
+		}
+	],
+	"search_sources_pinned": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FONTE FIXADA",
+				"countPlural=*": "{n} FONTES FIXADAS"
+			}
+		}
+	],
+	"search_sources_pinned_kind": [
+		{
+			"declarations": ["input count", "input n", "input kind", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FONTE DE {kind} FIXADA",
+				"countPlural=*": "{n} FONTES DE {kind} FIXADAS"
+			}
+		}
+	],
+	"search_sources_recent": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "A {n} ÚLTIMA EXPLORADA",
+				"countPlural=*": "AS {n} ÚLTIMAS EXPLORADAS"
+			}
+		}
+	],
+	"search_browse_a_source": "EXPLORAR UMA FONTE",
+	"search_all_sources": "TODAS AS FONTES",
+	"search_pins": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FIXADA",
+				"countPlural=*": "{n} FIXADAS"
+			}
+		}
+	],
+	"search_browse_note_pinned": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Digite para buscar na biblioteca. BUSCAR NAS FONTES vem depois dos títulos e consulta a {n} fixada.",
+				"countPlural=*": "Digite para buscar na biblioteca. BUSCAR NAS FONTES vem depois dos títulos e consulta as {n} fixadas."
+			}
+		}
+	],
+	"search_browse_note": "Digite para buscar na biblioteca. BUSCAR NAS FONTES vem depois dos títulos, como antes.",
+	"library_show_title": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "A SELEÇÃO · {n} SÉRIE",
+				"countPlural=*": "A SELEÇÃO · {n} SÉRIES"
+			}
+		}
+	],
+	"library_show_keep": "Manter {title}",
+	"library_show_in_work": "EM {name}",
+	"library_show_not_loaded": "MAIS {n} DO SELECIONAR TUDO · NÃO CARREGADAS, ENTÃO NÃO LISTADAS",
+	"library_bar_shelf": "+ ESTANTE",
+	"library_bar_tag": "TAG",
+	"library_bar_fold_long": "JUNTAR COMO IDIOMAS",
+	"library_bar_fold": "JUNTAR",
+	"library_bar_group": "AGRUPAR",
+	"library_bar_unhide": "MOSTRAR",
+	"library_bar_delete": "EXCLUIR",
+	"library_bar_not_hidden": "NÃO OCULTADAS",
+	"library_bar_not_shown": "NÃO MOSTRADAS",
+	"library_bar_unread": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE AINDA NÃO CARREGADA",
+				"countPlural=*": "{n} SÉRIES AINDA NÃO CARREGADAS"
+			}
+		}
+	],
+	"library_bar_still_reading": "O SELECIONAR TUDO AINDA ESTÁ CARREGANDO",
+	"library_bar_not_every_hidden": "NEM TODAS AS SÉRIES SELECIONADAS ESTÃO OCULTAS",
+	"library_bar_group_needs": "AGRUPAR PRECISA DE TODAS AS SÉRIES CARREGADAS",
+	"library_bar_group_unread": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} NÃO CARREGADA",
+				"countPlural=*": "{n} NÃO CARREGADAS"
+			}
+		}
+	],
+	"library_hide_title": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "OCULTAR {n} SÉRIE?",
+				"countPlural=*": "OCULTAR {n} SÉRIES?"
+			}
+		}
+	],
+	"library_hide_part_of": "PARTE DE {name}",
+	"library_hide_a_work": "UMA OBRA",
+	"library_hide_part_of_works": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "PARTE DE {n} OBRA",
+				"countPlural=*": "PARTE DE {n} OBRAS"
+			}
+		}
+	],
+	"library_delete_title": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "EXCLUIR {n} SÉRIE?",
+				"countPlural=*": "EXCLUIR {n} SÉRIES?"
+			}
+		}
+	],
+	"library_delete_history": "O HISTÓRICO DE LEITURA DELAS VAI JUNTO.",
+	"library_delete_no_return": "LER A PASTA OU SINCRONIZAR NÃO AS TRAZ DE VOLTA.",
+	"library_delete_highlights_stay": "AS CITAÇÕES, CÓPIAS E NOTAS DELAS FICAM NA PÁGINA DE DESTAQUES, COMO DE UMA SÉRIE QUE NÃO ESTÁ MAIS NA BIBLIOTECA.",
+	"library_delete_them_too": "EXCLUIR TAMBÉM",
+	"library_delete_n": "EXCLUIR {n}",
+	"library_work_made_detail": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE · CADA UMA FICA COMO ESTÁ",
+				"countPlural=*": "{n} SÉRIES · CADA UMA FICA COMO ESTÁ"
+			}
+		}
+	],
+	"library_work_added_detail": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE · NO FIM DA SEQUÊNCIA",
+				"countPlural=*": "{n} SÉRIES · NO FIM DA SEQUÊNCIA"
 			}
 		}
 	]

@@ -6286,5 +6286,225 @@
 				"countPlural=*": "{n} RECENT"
 			}
 		}
+	],
+	"search_doc_title": "search · tsundoku",
+	"search_bar_label": "Search bar",
+	"library_selected": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SELECTED",
+				"countPlural=*": "{n} SELECTED"
+			}
+		}
+	],
+	"search_show": "SHOW",
+	"search_not_undone": "NOT UNDONE",
+	"search_not_done": "NOT DONE",
+	"search_command": "COMMAND",
+	"search_page_hint": "/SETTINGS OPENS THE PAGE · /SETTINGS WATCHING OPENS IT AT A SECTION",
+	"search_gate_tv": "NOT ON A TV · TURN REVEAL ON FROM THE COMPUTER",
+	"search_gate_not_unlocked": "NOT UNLOCKED",
+	"search_gate_waiting": "COMMAND · WAITING FOR THE DEVICE",
+	"search_gate_not_enrolled": "NOT ENROLLED",
+	"search_gate_reveal_first": "REVEAL FIRST · ONLY AN UNLOCKED SESSION ADDS A DEVICE",
+	"search_gate_no_lock": "NO LOCK · /reveal ASKS NOTHING",
+	"search_gate_no_webauthn": "THIS BROWSER CANNOT ASK THE DEVICE · NEEDS HTTPS",
+	"search_gate_locked": "LOCKED · /reveal NOW ASKS THIS DEVICE",
+	"search_gate_unlocked": "UNLOCKED · /reveal ASKS NOTHING",
+	"search_fp_not_accepted": "FINGERPRINT NOT ACCEPTED · NOTHING SHOWN",
+	"search_fp_screen_lock": "SCREEN LOCK ALSO WORKS",
+	"search_tags_shelves": "TAGS & SHELVES",
+	"search_shelf_ns": "shelf",
+	"search_titles": "TITLES",
+	"search_work_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "WORK · {n} SERIES",
+				"countPlural=*": "WORK · {n} SERIES"
+			}
+		}
+	],
+	"search_hit_part": "PART {part} · {name}",
+	"search_not_in_library": "NOT IN THE LIBRARY YET",
+	"search_the_sources": "SEARCH THE SOURCES",
+	"search_results_arrive": "RESULTS ARRIVE ONE BY ONE",
+	"search_sources_n": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SOURCE",
+				"countPlural=*": "{n} SOURCES"
+			}
+		}
+	],
+	"search_sources_n_kind": [
+		{
+			"declarations": ["input count", "input n", "input kind", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} {kind} SOURCE",
+				"countPlural=*": "{n} {kind} SOURCES"
+			}
+		}
+	],
+	"search_sources_pinned": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} PINNED SOURCE",
+				"countPlural=*": "{n} PINNED SOURCES"
+			}
+		}
+	],
+	"search_sources_pinned_kind": [
+		{
+			"declarations": ["input count", "input n", "input kind", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} PINNED {kind} SOURCE",
+				"countPlural=*": "{n} PINNED {kind} SOURCES"
+			}
+		}
+	],
+	"search_sources_recent": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "THE {n} LAST BROWSED",
+				"countPlural=*": "THE {n} LAST BROWSED"
+			}
+		}
+	],
+	"search_browse_a_source": "BROWSE A SOURCE",
+	"search_all_sources": "ALL SOURCES",
+	"search_pins": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} PINNED",
+				"countPlural=*": "{n} PINNED"
+			}
+		}
+	],
+	"search_browse_note_pinned": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Type to search the library. SEARCH THE SOURCES follows the titles and asks the {n} pinned.",
+				"countPlural=*": "Type to search the library. SEARCH THE SOURCES follows the titles and asks the {n} pinned."
+			}
+		}
+	],
+	"search_browse_note": "Type to search the library. SEARCH THE SOURCES follows the titles, as before.",
+	"library_show_title": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "THE SELECTION · {n} SERIES",
+				"countPlural=*": "THE SELECTION · {n} SERIES"
+			}
+		}
+	],
+	"library_show_keep": "Keep {title}",
+	"library_show_in_work": "IN {name}",
+	"library_show_not_loaded": "{n} MORE FROM SELECT ALL · NOT LOADED, SO NOT LISTED",
+	"library_bar_shelf": "+ SHELF",
+	"library_bar_tag": "TAG",
+	"library_bar_fold_long": "FOLD AS LANGUAGES",
+	"library_bar_fold": "FOLD",
+	"library_bar_group": "GROUP",
+	"library_bar_unhide": "UNHIDE",
+	"library_bar_delete": "DELETE",
+	"library_bar_not_hidden": "NOT HIDDEN",
+	"library_bar_not_shown": "NOT SHOWN",
+	"library_bar_unread": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIES NOT READ YET",
+				"countPlural=*": "{n} SERIES NOT READ YET"
+			}
+		}
+	],
+	"library_bar_still_reading": "SELECT ALL IS STILL READING",
+	"library_bar_not_every_hidden": "NOT EVERY SERIES SELECTED IS HIDDEN",
+	"library_bar_group_needs": "GROUP NEEDS EVERY SERIES READ",
+	"library_bar_group_unread": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} NOT READ",
+				"countPlural=*": "{n} NOT READ"
+			}
+		}
+	],
+	"library_hide_title": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "HIDE {n} SERIES?",
+				"countPlural=*": "HIDE {n} SERIES?"
+			}
+		}
+	],
+	"library_hide_part_of": "PART OF {name}",
+	"library_hide_a_work": "A WORK",
+	"library_hide_part_of_works": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "PART OF {n} WORKS",
+				"countPlural=*": "PART OF {n} WORKS"
+			}
+		}
+	],
+	"library_delete_title": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "DELETE {n} SERIES?",
+				"countPlural=*": "DELETE {n} SERIES?"
+			}
+		}
+	],
+	"library_delete_history": "THEIR READING HISTORY GOES WITH THEM.",
+	"library_delete_no_return": "A SCAN OR A SYNC WON’T BRING THEM BACK.",
+	"library_delete_highlights_stay": "THEIR QUOTES, COPIES AND NOTES STAY ON THE HIGHLIGHTS PAGE, FROM A SERIES NO LONGER IN THE LIBRARY.",
+	"library_delete_them_too": "DELETE THEM TOO",
+	"library_delete_n": "DELETE {n}",
+	"library_work_made_detail": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIES · EACH KEEPS ITS OWN",
+				"countPlural=*": "{n} SERIES · EACH KEEPS ITS OWN"
+			}
+		}
+	],
+	"library_work_added_detail": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIES · AT THE END OF THE RUN",
+				"countPlural=*": "{n} SERIES · AT THE END OF THE RUN"
+			}
+		}
 	]
 }

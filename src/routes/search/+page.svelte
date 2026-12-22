@@ -4,7 +4,9 @@
 	import { takenOver } from '$lib/web/takeover';
 	import BackToTop from '$lib/components/chrome/BackToTop.svelte';
 	import SourceRow from '../browse/SourceRow.svelte';
-	import { agoLine } from '$lib/library/tracking';
+	import { ago } from '$lib/library/tracking';
+	import { kindName } from '$lib/i18n/kinds';
+	import { num, upper } from '$lib/i18n/format';
 	import {
 		afterNavigate,
 		beforeNavigate,
@@ -44,7 +46,7 @@
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import { wholeBand, type HideFacts, type ShowFacts, type WholeAnswer } from '$lib/library/works';
 	import { count, kindLabel } from '$lib/library/labels';
-	import { KIND_TAB } from '../downloads/search/source-kinds';
+	import { kindTab } from '../downloads/search/source-kinds';
 	import type { Kind } from '$lib/library/kinds';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -102,10 +104,20 @@
 	 * "THE 4 LAST BROWSED", or every source when none is pinned or browsed.
 	 */
 	const sourcesLine = (n: number, mode: string | null, kind: Kind | null) => {
-		const what = `${kind ? `${KIND_TAB[kind]} ` : ''}SOURCE${n === 1 ? '' : 'S'}`;
-		if (mode === 'pinned') return `${n} PINNED ${what}`;
-		if (mode === 'recent') return `THE ${n} LAST BROWSED`;
-		return `${n} ${what}`;
+		const how = { count: n, n: num(n) };
+		if (mode === 'recent') return m.search_sources_recent(how);
+		if (mode === 'pinned')
+			return kind
+				? m.search_sources_pinned_kind({ ...how, kind: kindTab(kind) })
+				: m.search_sources_pinned(how);
+		return kind
+			? m.search_sources_n_kind({ ...how, kind: kindTab(kind) })
+			: m.search_sources_n(how);
+	};
+	/** BROWSED 3 H AGO: `ago` is the amount alone, the message says AGO (or HÁ). */
+	const browsed = (at: number, now: number) => {
+		const a = ago(at, now);
+		return a ? m.browse_browsed({ when: a }) : m.browse_browsed_now();
 	};
 
 	// ---- SELECT on the search (doc/LIBRARY.md, "What ends SELECT") ----
@@ -227,6 +239,8 @@
 		if (t.state === 'some') return m.search_work_some_ticked({ ticked: t.ticked, total: t.total });
 		return '';
 	}
+	/** A Work's row: WORK · 2 SERIES. */
+	const workSeries = (n: number) => m.search_work_series({ count: n, n: num(n) });
 
 	/**
 	 * The kind the library was filtered to when its search cell was
@@ -314,7 +328,7 @@
 			}
 			if (result.type === 'failure' && hid) {
 				const why = result.data?.workMessage;
-				hid = { ...hid, refused: typeof why === 'string' ? why : 'NOT UNDONE' };
+				hid = { ...hid, refused: typeof why === 'string' ? why : m.search_not_undone() };
 				return;
 			}
 			if (result.type === 'error' && hid) {
@@ -388,7 +402,7 @@
 			}
 			if (result.type === 'failure') {
 				const why = result.data?.foldMessage ?? result.data?.workMessage ?? result.data?.message;
-				barRefused = typeof why === 'string' ? why.toUpperCase() : 'NOT DONE';
+				barRefused = typeof why === 'string' ? upper(why) : m.search_not_done();
 				// The newer answer, as on the library, where it replaces `form`
 				// and with it the band: the band's UNDO is not this one's.
 				hid = null;
@@ -528,7 +542,7 @@
 				command: '/reveal',
 				purpose: 'reveal',
 				status: 'done',
-				text: 'NOT ON A TV · TURN REVEAL ON FROM THE COMPUTER'
+				text: m.search_gate_tv()
 			};
 			return true;
 		}
@@ -564,23 +578,20 @@
 
 	async function ceremony(command: keyof typeof PURPOSE) {
 		const purpose = PURPOSE[command];
-		const fail = (text = 'NOT UNLOCKED') =>
+		const fail = (text = m.search_gate_not_unlocked()) =>
 			(gate = { command: `/${command}`, purpose, status: 'failed', text });
 		gate = {
 			command: `/${command}`,
 			purpose,
 			status: 'waiting',
-			text: 'COMMAND · WAITING FOR THE DEVICE'
+			text: m.search_gate_waiting()
 		};
-		const unanswered = purpose === 'enrol' ? 'NOT ENROLLED' : undefined;
+		const unanswered = purpose === 'enrol' ? m.search_gate_not_enrolled() : undefined;
 		// Never left on `waiting`: `onsubmit` drops every press until it changes,
 		// so a request that fails or never answers (OPTIONS_WAIT_MS) ends it.
 		const res = await post('/api/unlock/options', { purpose }, OPTIONS_WAIT_MS).catch(() => null);
 		if (!res) return fail(unanswered);
-		if (!res.ok)
-			return fail(
-				purpose === 'enrol' ? 'REVEAL FIRST · ONLY AN UNLOCKED SESSION ADDS A DEVICE' : undefined
-			);
+		if (!res.ok) return fail(purpose === 'enrol' ? m.search_gate_reveal_first() : undefined);
 		const o = await res.json().catch(() => null);
 		if (!o) return fail(unanswered);
 		if (!o.gated && purpose === 'reveal') {
@@ -594,11 +605,11 @@
 				command: '/unlock',
 				purpose,
 				status: 'done',
-				text: 'NO LOCK · /reveal ASKS NOTHING'
+				text: m.search_gate_no_lock()
 			};
 			return;
 		}
-		if (!browserSupportsWebAuthn()) return fail('THIS BROWSER CANNOT ASK THE DEVICE · NEEDS HTTPS');
+		if (!browserSupportsWebAuthn()) return fail(m.search_gate_no_webauthn());
 		try {
 			const response =
 				o.kind === 'register'
@@ -622,20 +633,19 @@
 			command: `/${command}`,
 			purpose,
 			status: 'done',
-			text:
-				purpose === 'enrol'
-					? 'LOCKED · /reveal NOW ASKS THIS DEVICE'
-					: 'UNLOCKED · /reveal ASKS NOTHING'
+			text: purpose === 'enrol' ? m.search_gate_locked() : m.search_gate_unlocked()
 		};
 	}
 </script>
 
-<svelte:head><title>search · tsundoku</title></svelte:head>
+<svelte:head><title>{m.search_doc_title()}</title></svelte:head>
 
 <form method="POST" class="search" bind:this={form} use:enhance={submit}>
-	<TopBar strong label="Search bar">
+	<TopBar strong label={m.search_bar_label()}>
 		{#snippet left()}
-			<a class="cell" href={resolve('/')} aria-label="Back to library" onclick={back}>←</a>
+			<a class="cell" href={resolve('/')} aria-label={m.downloads_back_library()} onclick={back}
+				>←</a
+			>
 		{/snippet}
 		{#snippet middle()}
 			<SearchField bind:value={q} bind:input autofocus />
@@ -647,7 +657,7 @@
 				onclick={() => {
 					q = '';
 					input?.focus();
-				}}>CLEAR</button
+				}}>{m.downloads_search_clear()}</button
 			>
 			{#if selecting}
 				<!-- Tablet and desktop: the selection beside the field. -->
@@ -663,10 +673,14 @@
 </form>
 
 {#snippet selection()}
-	<button type="button" class="sel-x" aria-label="Stop selecting" onclick={stopSelecting}>✕</button>
-	<div class="selected-count" aria-live="polite">{selected.size} SELECTED</div>
+	<button type="button" class="sel-x" aria-label={m.browse_stop_selecting()} onclick={stopSelecting}
+		>✕</button
+	>
+	<div class="selected-count" aria-live="polite">
+		{m.library_selected({ count: selected.size, n: num(selected.size) })}
+	</div>
 	<button type="button" class="sel-show" disabled={selected.size === 0} onclick={openShow}
-		>SHOW</button
+		>{m.search_show()}</button
 	>
 {/snippet}
 
@@ -685,19 +699,19 @@
 			<form method="POST" action={hidBand.action} use:enhance={undoHid}>
 				{#if hidBand.kind}<input type="hidden" name="kind" value={hidBand.kind} />{/if}
 				<input type="hidden" name="facts" value={hidBand.facts} />
-				<button type="submit">UNDO</button>
+				<button type="submit">{m.settings_undo()}</button>
 			</form>
 		{/snippet}
 	</Band>
 {/if}
 
 {#if pageCmd && !gate}
-	<div class="label first">COMMAND</div>
+	<div class="label first">{m.search_command()}</div>
 	<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- a page's own path, from parseSearch -->
 	<a class="page-cmd" href={pageCmd.href}><span>{pageCmd.label}</span><span>ENTER →</span></a>
-	<div class="page-hint">/SETTINGS OPENS THE PAGE · /SETTINGS WATCHING OPENS IT AT A SECTION</div>
+	<div class="page-hint">{m.search_page_hint()}</div>
 {:else if gate}
-	<div class="label first">COMMAND</div>
+	<div class="label first">{m.search_command()}</div>
 	<div class="cmd" role="status">
 		<span class="c">{gate.command}</span>
 		<span class="s">{gate.text}</span>
@@ -706,13 +720,13 @@
 				type="button"
 				class="again"
 				onclick={() => ceremony(gate!.command.slice(1) as 'reveal' | 'lock' | 'unlock')}
-				>TRY AGAIN</button
+				>{m.save_try_again()}</button
 			>
 		{/if}
 	</div>
 	{#if gate.status === 'failed' && gate.purpose !== 'enrol'}
 		<div class="fp-note">
-			<span>FINGERPRINT NOT ACCEPTED · NOTHING SHOWN</span><span>SCREEN LOCK ALSO WORKS</span>
+			<span>{m.search_fp_not_accepted()}</span><span>{m.search_fp_screen_lock()}</span>
 		</div>
 	{/if}
 {:else if data.result && query}
@@ -721,7 +735,7 @@
 		<!-- Selecting, a chip is a way to tick many (Rows, 03): the library at that
 		     tag or shelf, still selecting. -->
 		<div class="label first">
-			<div>TAGS &amp; SHELVES</div>
+			<div>{m.search_tags_shelves()}</div>
 			<div>
 				<span class="long">{m.search_chips_selecting()}</span><span class="short"
 					>{m.search_chips_selecting_short()}</span
@@ -739,7 +753,7 @@
 			{/each}
 			{#each r.shelves as sh (sh.key)}
 				<a class="chip" href={shelfHref(page.url, sh.key)}
-					><span class="dim">shelf</span><span>{sh.name}</span><span class="dim"
+					><span class="dim">{m.search_shelf_ns()}</span><span>{sh.name}</span><span class="dim"
 						>{count(sh.count)}</span
 					><span class="go" aria-hidden="true">→</span></a
 				>
@@ -747,7 +761,7 @@
 			<!-- eslint-enable svelte/no-navigation-without-resolve -->
 		</div>
 	{:else if r.tags.length > 0 || r.shelves.length > 0}
-		<div class="label first">TAGS &amp; SHELVES</div>
+		<div class="label first">{m.search_tags_shelves()}</div>
 		<div class="chips">
 			{#each r.tags as t (t.key)}
 				<TagChip
@@ -759,7 +773,7 @@
 			{/each}
 			{#each r.shelves as s (s.key)}
 				<TagChip
-					namespace="shelf"
+					namespace={m.search_shelf_ns()}
 					value={s.name}
 					count={count(s.count)}
 					href={shelfHref(page.url, s.key)}
@@ -770,7 +784,7 @@
 
 	{#if r.titleTotal > 0 || !data.sources || selecting}
 		<div class="label">
-			<div>TITLES</div>
+			<div>{m.search_titles()}</div>
 			<div>{count(r.titleTotal)}{selecting ? ` · ${m.search_tap_ticks()}` : ''}</div>
 		</div>
 	{/if}
@@ -802,8 +816,8 @@
 					<span class="text">
 						<span class="title">{w.name}</span>
 						<span class="why"
-							>{`WORK · ${w.parts.length} SERIES${t.state === 'none' ? '' : ' · '}`}<span
-								class="ink">{tickedLine(t)}</span
+							>{`${workSeries(w.parts.length)}${t.state === 'none' ? '' : ' · '}`}<span class="ink"
+								>{tickedLine(t)}</span
 							></span
 						>
 					</span>
@@ -819,7 +833,7 @@
 					/>
 					<span class="text">
 						<span class="title">{w.name}</span>
-						<span class="why">WORK · {w.parts.length} SERIES</span>
+						<span class="why">{workSeries(w.parts.length)}</span>
 					</span>
 				</a>
 			{/if}
@@ -847,7 +861,7 @@
 					<span class="title">{hm.pre}<mark>{hm.mid}</mark>{hm.post}</span>
 					<span class="why"
 						>{kindLabel(item.kind)} · {item.why}{item.work
-							? ` · PART ${item.work.part} · ${item.work.name.toUpperCase()}`
+							? ` · ${m.search_hit_part({ part: item.work.part, name: upper(item.work.name) })}`
 							: ''}</span
 					>
 				</span>
@@ -858,8 +872,8 @@
 		<!-- Not while selecting: nothing outside the library can be ticked. -->
 		<!-- No second field: the same query, carried to the sources. -->
 		<div class="label">
-			<div>SOURCES</div>
-			<div>NOT IN THE LIBRARY YET</div>
+			<div>{m.downloads_preview_sources()}</div>
+			<div>{m.search_not_in_library()}</div>
 		</div>
 		<a
 			class="to-sources"
@@ -869,9 +883,9 @@
 			data-sveltekit-preload-data="off"
 		>
 			<span class="text">
-				<span class="ts-t">SEARCH THE SOURCES</span>
+				<span class="ts-t">{m.search_the_sources()}</span>
 				<span class="ts-m"
-					>{sourcesLine(data.sources, data.sourcesMode, data.sourcesKind)} · RESULTS ARRIVE ONE BY ONE</span
+					>{sourcesLine(data.sources, data.sourcesMode, data.sourcesKind)} · {m.search_results_arrive()}</span
 				>
 			</span>
 			<span class="ts-go" aria-hidden="true">→</span>
@@ -880,8 +894,8 @@
 {:else if !query && data.browse && data.browse.total > 0 && !selecting}
 	<!-- BROWSE first in the empty search. -->
 	<div class="label first">
-		<div>BROWSE A SOURCE</div>
-		<div>{data.browse.pinned ? 'PINNED' : 'RECENT'}</div>
+		<div>{m.search_browse_a_source()}</div>
+		<div>{data.browse.pinned ? m.browse_pinned_section() : m.browse_recent()}</div>
 	</div>
 	{#if data.browse.recent.length}
 		<div class="b-rows">
@@ -889,9 +903,9 @@
 				<SourceRow
 					{r}
 					meta={[
-						r.kind.toUpperCase(),
+						kindName(r.kind),
 						r.lang.toUpperCase(),
-						r.browsedAt && agoLine('BROWSED', r.browsedAt, data.now)
+						r.browsedAt && browsed(r.browsedAt, data.now)
 					]
 						.filter(Boolean)
 						.join(' · ')}
@@ -901,16 +915,19 @@
 	{/if}
 	<a class="to-sources all" href={resolve('/browse')}>
 		<span class="text"
-			><span class="ts-t">ALL SOURCES · BROWSE</span>{#if data.browse.pinned}<span class="ts-m"
-					>{data.browse.pins} PINNED · {data.browse.total} IN ALL</span
+			><span class="ts-t">{m.search_all_sources()} · {m.name_browse()}</span
+			>{#if data.browse.pinned}<span class="ts-m"
+					>{m.search_pins({ count: data.browse.pins, n: num(data.browse.pins) })} · {m.browse_in_all(
+						{ n: num(data.browse.total) }
+					)}</span
 				>{/if}</span
 		>
-		<span class="ts-go">{data.browse.total} →</span>
+		<span class="ts-go">{num(data.browse.total)} →</span>
 	</a>
 	<p class="b-note">
-		Type to search the library. SEARCH THE SOURCES follows the titles{data.browse.pinned
-			? ` and asks the ${data.browse.pins} pinned.`
-			: ', as before.'}
+		{data.browse.pinned
+			? m.search_browse_note_pinned({ count: data.browse.pins, n: num(data.browse.pins) })
+			: m.search_browse_note()}
 	</p>
 {/if}
 

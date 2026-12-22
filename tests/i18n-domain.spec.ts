@@ -87,6 +87,7 @@ import {
 	type DownloadState,
 	type QueueItem
 } from '$lib/library/downloads';
+import { workBand } from '../src/routes/search/bar-answers';
 
 /**
  * EXTENSIONS' refusals below: vi.mock is hoisted over the whole file whatever
@@ -2362,3 +2363,55 @@ describe('sizes and days in the reader’s language', () => {
 		expect(both(() => since('2026-09-03'))).toEqual({ pt: 'SINCE 3 SET', en: 'SINCE 3 SEP' });
 	});
 });
+
+{
+	describe('SEARCH in Portuguese', () => {
+		const made = (members: number) => ({
+			made: { work: { name: 'Lantern Street' }, members: Array.from({ length: members }) }
+		});
+		const added = (facts: number) => ({
+			addedWork: { workId: 7, name: 'Lantern Street', facts: Array.from({ length: facts }) }
+		});
+
+		it('GROUP into a Work’s band, made: one and many', () => {
+			overwriteGetLocale(() => 'pt-BR');
+			expect(workBand(made(1))).toMatchObject({
+				title: 'LANTERN STREET É UMA OBRA',
+				detail: '1 SÉRIE · CADA UMA FICA COMO ESTÁ',
+				kind: 'create'
+			});
+			expect(workBand(made(3)).detail).toBe('3 SÉRIES · CADA UMA FICA COMO ESTÁ');
+			overwriteGetLocale(() => 'en');
+			expect(workBand(made(1))).toMatchObject({
+				title: 'LANTERN STREET IS A WORK',
+				detail: '1 SERIES · EACH KEEPS ITS OWN',
+				kind: 'create'
+			});
+			expect(workBand(made(3)).detail).toBe('3 SERIES · EACH KEEPS ITS OWN');
+		});
+
+		it('GROUP into a Work’s band, added to: one and many', () => {
+			overwriteGetLocale(() => 'pt-BR');
+			expect(workBand(added(1))).toMatchObject({
+				title: 'ADICIONADO A LANTERN STREET',
+				detail: '1 SÉRIE · NO FIM DA SEQUÊNCIA',
+				kind: 'add'
+			});
+			expect(workBand(added(2)).detail).toBe('2 SÉRIES · NO FIM DA SEQUÊNCIA');
+			overwriteGetLocale(() => 'en');
+			expect(workBand(added(1))).toMatchObject({
+				title: 'ADDED TO LANTERN STREET',
+				detail: '1 SERIES · AT THE END OF THE RUN',
+				kind: 'add'
+			});
+			expect(workBand(added(2)).detail).toBe('2 SERIES · AT THE END OF THE RUN');
+		});
+
+		it('a count past a thousand is the language’s own number', () => {
+			overwriteGetLocale(() => 'pt-BR');
+			expect(workBand(added(1200)).detail).toBe('1.200 SÉRIES · NO FIM DA SEQUÊNCIA');
+			overwriteGetLocale(() => 'en');
+			expect(workBand(added(1200)).detail).toBe('1,200 SERIES · AT THE END OF THE RUN');
+		});
+	});
+}
