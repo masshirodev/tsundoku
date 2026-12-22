@@ -47,7 +47,10 @@ and its siblings, and screens in `src/routes/`.
   database at another version ([`SERVING.md`](SERVING.md), "Who migrates").
 - **Hidden means hidden**: hidden roots and series are filtered in SQL
   (`src/lib/server/visibility.ts`, `src/lib/server/library.ts`), never in the
-  page, until reveal is on ([`PRIVACY.md`](PRIVACY.md)).
+  page, until reveal is on ([`PRIVACY.md`](PRIVACY.md)). Every route that takes
+  a series, an entry or a Work by id calls one guard first
+  (`src/lib/server/seen.ts`), and `tests/visibility-guard.spec.ts` fails on a
+  route that doesn't ([`LIBRARY.md`](LIBRARY.md), "Hidden means hidden").
 - **Signing in** is one shared secret, a token or a password, and a session
   cookie, because an `<img>` or a `<video>` cannot send a bearer header
   ([`SIGN-IN.md`](SIGN-IN.md)).

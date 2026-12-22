@@ -1,5 +1,8 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
+import { seenSeriesOr404 } from '$lib/server/seen';
+import { visibleSeries } from '$lib/server/visibility';
+import { getDb } from '$lib/server/db';
 import { isRevealed } from '$lib/server/prefs';
 import { tvAsks } from '$lib/server/library-file/view';
 import { isShow, saveSeries } from '$lib/server/series-edit';
@@ -9,18 +12,13 @@ import { openedFacts, parsePosted, postedCovers } from '../posted-facts';
 import { postedKind } from './posted-kind';
 import { editView } from './view.server';
 
-const idOf = (raw: string): number => {
-	const id = Number(raw);
-	if (!Number.isSafeInteger(id) || id <= 0) error(404, 'not found');
-	return id;
-};
-
 export const load: PageServerLoad = ({ params, cookies, request }) => {
-	const id = idOf(params.id);
+	const reveal = isRevealed(cookies);
+	const { id } = seenSeriesOr404(params.id, reveal);
 	// A TV types nothing: the address opens the series (doc/TV.md).
 	if (tvAsks(request)) redirect(303, `/series/${id}`);
-	// Hidden with reveal off, a browsing record, or no series: one answer for all three.
-	const view = editView(id, isRevealed(cookies));
+	// A browsing record has no edit page: the same answer as a hidden or missing series.
+	const view = editView(id, reveal);
 	if (!view) error(404, 'not found');
 	return view;
 };
@@ -32,7 +30,11 @@ export const actions: Actions = {
 	 * series screen its UNDO; without, the series opens with the new words.
 	 */
 	default: async ({ request, params, cookies }) => {
-		const id = idOf(params.id);
+		const id = Number(params.id);
+		// Gone, hidden since the page opened, or never there: the page's own GONE,
+		// not an error page, for a form that was drawn (the load's guard asked the same).
+		if (!visibleSeries(getDb(), id, isRevealed(cookies)))
+			return fail(404, { kind: 'gone' as const });
 		if (tvAsks(request)) redirect(303, `/series/${id}`);
 		const form = await request.formData();
 		const opened = openedFacts(parsePosted(form.get('opened')));

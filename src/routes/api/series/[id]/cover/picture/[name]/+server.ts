@@ -1,6 +1,7 @@
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { isRevealed } from '$lib/server/prefs';
+import { seenSeriesOr404 } from '$lib/server/seen';
 import { mayUse, pictureType, readPicture, seriesOwner } from '$lib/server/series-covers';
 
 /**
@@ -10,6 +11,7 @@ import { mayUse, pictureType, readPicture, seriesOwner } from '$lib/server/serie
  * and never a hidden one's with reveal off.
  */
 export const GET: RequestHandler = async ({ params, cookies }) => {
+	seenSeriesOr404(params.id, isRevealed(cookies));
 	const owner = seriesOwner(Number(params.id), isRevealed(cookies));
 	const bytes = owner && mayUse(owner, params.name) ? await readPicture(params.name) : null;
 	if (!bytes) error(404, 'not found');

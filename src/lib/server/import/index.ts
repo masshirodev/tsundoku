@@ -30,6 +30,13 @@ import { refreshLinks } from '../catalogue.ts';
 import type { PlannedSeries } from '../../import/plan.ts';
 import { dataPaths } from '../data-dirs.ts';
 import { HIDDEN_SQL } from '../visibility.ts';
+import {
+	addLeftovers,
+	dropLeftoversLater,
+	noLeftovers,
+	removeSeries,
+	touchedSql
+} from '../remove-series.ts';
 
 /**
  * Running an import (doc/IMPORT-MIHON.md, doc/IMPORT-HENTOID.md). One scan
@@ -126,16 +133,16 @@ export function sourcesIn(library: string): Source[] {
 /**
  * What earlier imports made of folders that turn out to hold no pages: an
  * entry planned from nothing but the thumbnail, and a series left with no
- * entries at all. Removed only while untouched -- never opened, unrated, not
- * a favourite, on no shelf, not linked, and in no Work. Not a delete: no
- * tombstone, so a download finished later imports as it would have.
+ * entries at all. An entry goes only while never opened, unrated and not a
+ * favourite; a series only while the reader has not touched it
+ * (`touchedSql`, remove-series.ts: a rating, a favourite, HIDE, a kind, cover
+ * or fact set here, a shelf, a reading log, a Work, a link or a link
+ * decision), and never a merge's placeholder. Not a delete: no tombstone,
+ * so a download finished later imports as it would have.
  *
- * "Linked" is every row a link leaves: `series_links` (a comic's, or an
- * anime's from before migration 62), a season's own link or decision
- * (migration 62), and a film's or a show's TMDB link or decision (migration
- * 80). The cascade would take those rows with the series. A Work is the user's
- * grouping, as a shelf is, and its delete would end the Work it leaves with
- * one (migration 61's trigger).
+ * A link's rows and a Work's membership are the reader's answers: the
+ * cascade would take them with the series, and a Work's delete would end the
+ * Work it leaves with one (migration 61's trigger).
  */
 export function prunePageless(
 	db: Database.Database,
@@ -159,21 +166,19 @@ export function prunePageless(
 			entries += 1;
 		}
 	}
-	const series = db
+	const empty = db
 		.prepare(
-			`DELETE FROM series WHERE root_id = ? AND COALESCE(rating, 0) = 0 AND favourite = 0
-				AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.series_id = series.id)
-				AND NOT EXISTS (SELECT 1 FROM collection_series c WHERE c.series_id = series.id)
-				AND NOT EXISTS (SELECT 1 FROM series_links l WHERE l.series_id = series.id)
-				AND NOT EXISTS (SELECT 1 FROM series_season_links l WHERE l.series_id = series.id)
-				AND NOT EXISTS (SELECT 1 FROM season_link_decisions d WHERE d.series_id = series.id)
-				AND NOT EXISTS (SELECT 1 FROM series_tmdb_links l WHERE l.series_id = series.id)
-				AND NOT EXISTS (SELECT 1 FROM tmdb_link_searches d WHERE d.series_id = series.id
-					AND d.decision IS NOT NULL)
-				AND NOT EXISTS (SELECT 1 FROM work_series w WHERE w.series_id = series.id)`
+			`SELECT s.id FROM series s WHERE s.root_id = ? AND s.reserve_at IS NULL
+				AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.series_id = s.id)
+				AND NOT ${touchedSql('s')}`
 		)
-		.run(rootId).changes;
-	return { entries, series };
+		.pluck()
+		.all(rootId) as number[];
+	// Inside the import's transaction: their cover files go once it has ended.
+	const left = noLeftovers();
+	for (const id of empty) addLeftovers(left, removeSeries(db, id));
+	dropLeftoversLater(db, left);
+	return { entries, series: empty.length };
 }
 
 function entriesIn(

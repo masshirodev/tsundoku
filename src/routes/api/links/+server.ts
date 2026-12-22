@@ -23,6 +23,7 @@ import {
 import {
 	holdsLine,
 	linkPicks,
+	parseLinkClaim,
 	parseSeasonUndoFacts,
 	seasonsLinked,
 	SeasonUndoRefused,
@@ -31,8 +32,8 @@ import {
 	seasonRelations,
 	secondPartRefusal,
 	seriesSeasons,
-	undoSeasonLink,
-	undoSeasonLinks
+	undoSeasonLinks,
+	unlinkSecondPart
 } from '$lib/server/season-links';
 import { seasonReview } from '../../links/review-state.server';
 import { isAnime, parsePasted } from '$lib/library/catalogue';
@@ -56,6 +57,8 @@ type Body = {
 	was?: QueuedFrom;
 	/** LINK N SEASONS' UNDO: the seasons the post wrote, and each part as it stood. */
 	facts?: unknown;
+	/** LINK's UNDO: the link its answer named (`claim`), the one UNDO may take back. */
+	claim?: unknown;
 	/** One season of an anime: FIND on its line, and LINK A TO SEASON n. */
 	season?: number;
 	part?: number;
@@ -110,10 +113,12 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 
 	try {
 		if (b.undo === 'link') {
-			// A part 1 that would leave its season's part 2 without a part 1 is
-			// refused, saying so: nothing changes.
+			// Only the link the LINK's answer named: one linked again since, or
+			// a band with no claim (drawn before claims were kept), is refused,
+			// saying so, and so is a part 1 that would leave its season's part 2
+			// without a part 1. Nothing changes.
 			try {
-				undoLink(seriesId, season, part);
+				undoLink(seriesId, parseLinkClaim(b.claim), season, part);
 			} catch (e) {
 				if (e instanceof SeasonUndoRefused) error(409, e.message);
 				throw e;
@@ -146,7 +151,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 			// A second part's own UNLINK takes part 2's row alone, and
 			// settles nothing: part 1 is still linked, so the season is too.
 			if (seasonal && season !== undefined && part === 2) {
-				undoSeasonLink(seriesId, season, 2);
+				unlinkSecondPart(seriesId, season);
 				recover(false);
 				return json({ ok: true });
 			}
@@ -243,10 +248,12 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 			}
 			// Refused when another season of the show holds the entry (a pasted
 			// link of season 1 for season 2): nothing is written.
+			// The link's own time, which its UNDO names it by (`claim`).
+			const now = Date.now();
 			const done =
 				seasonal && season !== undefined
-					? linkSeason(seriesId, season, part, c, b.pasted ? 'pasted' : 'review')
-					: link(seriesId, c, b.pasted ? 'pasted' : 'review');
+					? linkSeason(seriesId, season, part, c, b.pasted ? 'pasted' : 'review', now)
+					: link(seriesId, c, b.pasted ? 'pasted' : 'review', now);
 			if (!done) error(409, 'another season holds that entry');
 			// The cover follows in the background: the link's, if nothing comes before it.
 			recover(true);
@@ -264,7 +271,8 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 				title: c.title,
 				anilistId: c.anilistId,
 				malId: c.malId,
-				relations
+				relations,
+				claim: { anilistId: c.anilistId, linkedAt: now }
 			});
 		}
 	} catch (e) {

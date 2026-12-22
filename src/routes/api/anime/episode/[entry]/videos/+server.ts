@@ -1,6 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { isIncognito, isRevealed } from '$lib/server/prefs';
+import { seenEntryOr404 } from '$lib/server/seen';
 import { wantPictures } from '$lib/server/anime/pictures';
 import { wantSkipMarks } from '$lib/server/anime/skip-marks';
 import { wantSprite } from '$lib/server/anime/sprites';
@@ -20,6 +21,7 @@ import { recordNoVideo } from '$lib/server/move';
  * down is not the source's failure, and incognito leaves nothing behind.
  */
 export const GET: RequestHandler = async ({ params, cookies, url }) => {
+	seenEntryOr404(params.entry, isRevealed(cookies));
 	const id = Number(params.entry);
 	if (!Number.isInteger(id) || id <= 0) error(404, 'not found');
 	const incognito = isIncognito(cookies);

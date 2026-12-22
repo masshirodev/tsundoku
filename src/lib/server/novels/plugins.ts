@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:f
 import { join } from '../fspath.ts';
 import type Database from 'better-sqlite3';
 import { getDb } from '../db.ts';
-import { IN_LIBRARY_SQL, VISIBLE_SQL, visibleWhere } from '../visibility.ts';
+import { libraryWhere, VISIBLE_SQL } from '../visibility.ts';
 import {
 	newer,
 	NovelRepoError,
@@ -500,7 +500,7 @@ function seriesByPlugin(
  */
 export function pluginView(reveal: boolean, now = Date.now(), db: Database.Database = getDb()) {
 	const counts = new Map<string, { series: number; hidden: number }>();
-	for (const r of seriesByPlugin(db, `${IN_LIBRARY_SQL} AND ${visibleWhere(reveal)}`)) {
+	for (const r of seriesByPlugin(db, libraryWhere(reveal))) {
 		const id = r.plugin;
 		const c = counts.get(id) ?? { series: 0, hidden: 0 };
 		c.series++;
@@ -554,11 +554,7 @@ export function pluginsAvailable(opts: {
 	}[])
 		listedBy.set(r.plugin, (listedBy.get(r.plugin) ?? new Set()).add(r.repo_id));
 	// Series here a plugin's sources hold, as the viewer may see them: IN LIBRARY.
-	const inLibrary = new Set(
-		seriesByPlugin(db, `${IN_LIBRARY_SQL}${opts.reveal ? '' : ` AND ${VISIBLE_SQL}`}`).map(
-			(r) => r.plugin
-		)
-	);
+	const inLibrary = new Set(seriesByPlugin(db, libraryWhere(!!opts.reveal)).map((r) => r.plugin));
 	const matching = all
 		.filter(
 			(l) =>
@@ -613,9 +609,7 @@ export async function reloadPlugin(
 export function pluginRemoval(id: string, reveal: boolean, db: Database.Database = getDb()) {
 	const p = installedPlugins(db).find((x) => x.id === id);
 	if (!p) return null;
-	const seen = seriesByPlugin(db, IN_LIBRARY_SQL).filter(
-		(r) => r.plugin === id && (reveal || !r.hidden)
-	);
+	const seen = seriesByPlugin(db, libraryWhere(reveal)).filter((r) => r.plugin === id);
 	return {
 		name: p.name,
 		version: p.version,

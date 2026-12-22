@@ -2,6 +2,7 @@ import { error } from '@sveltejs/kit';
 import { Readable } from 'node:stream';
 import type { RequestHandler } from './$types';
 import { isRevealed } from '$lib/server/prefs';
+import { seenEntryOr404 } from '$lib/server/seen';
 import { readPage } from '$lib/server/pages';
 import { isOnlineVersion } from '$lib/server/pages/online';
 
@@ -12,6 +13,7 @@ import { isOnlineVersion } from '$lib/server/pages/online';
  * tablet may keep a page, hidden or not.
  */
 export const GET: RequestHandler = async ({ params, cookies, url }) => {
+	seenEntryOr404(params.id, isRevealed(cookies));
 	let page;
 	try {
 		page = await readPage(Number(params.id), Number(params.n), isRevealed(cookies));

@@ -37,6 +37,7 @@ import {
 	type SeasonLink
 } from './season-links.ts';
 import { watchedReached } from '../library/anime.ts';
+import { kindFacts } from '../library/kinds.ts';
 import {
 	NO_TRACKER_APPS,
 	SERVICES,
@@ -752,8 +753,10 @@ export async function readLists(now = Date.now()): Promise<void> {
  */
 export function catalogueTracks(kind: Kind): boolean {
 	if (isAnime(kind)) return true;
-	// A comic, and only a comic.
-	return kind === 'manga' || kind === 'manhwa';
+	// A comic, and only a comic: pages AniList lists as MANGA, and not one-off
+	// books (a doujin's `grouping`), which are never linked.
+	const f = kindFacts(kind);
+	return f.medium === 'pages' && f.catalogue.provider === 'anilist' && f.grouping !== 'books';
 }
 
 /**

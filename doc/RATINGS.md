@@ -12,7 +12,10 @@ Ratings out of 10, drawn in half-stars.
   filled): a 4 became an 8, and the odd numbers are new. The 0–5 columns stay
   as `rating5`, unread, rather than rebuilding two tables to drop them. The new columns carry `CHECK (rating BETWEEN 0 AND 10)`.
 - Out-of-range input is refused, never clamped (`parseRating`): a clamped 12
-  would silently become a 10 nobody chose.
+  would silently become a 10 nobody chose. An import reads another app's
+  scale the same way: Hentoid's stars are doubled and then parsed, so a count
+  past 5 or under 0 imports as unrated, never as 10 or 0
+  ([`IMPORT-HENTOID.md`](IMPORT-HENTOID.md)).
 - On a tile the five bars fill whole, and a half is the left half of a bar on
   its track. Unrated draws no track at all.
 

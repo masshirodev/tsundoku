@@ -184,6 +184,90 @@ When the library folder is a Syncthing receive-only folder, a file moved out of
 it shows up as a local change. Leave it: **Revert Local Changes** would fetch
 it from the device again, if the device still has it.
 
+## One way out
+
+A delete is one of sixteen places that take a series row out of the library.
+Every one goes through `removeSeries(db, id, opts)`
+(`src/lib/server/remove-series.ts`), inside its caller's transaction, and
+each asks by name for the side effects it has always had:
+
+| Path                                                                             | Where                                                                                         | `removeSeries` options                                                                         | Its files                         |
+| -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------- |
+| DELETE of a series                                                               | `delete.ts`, `deleteSeries`                                                                   | `bury` (its keys, its books' and seasons', its URLs per scope), `highlights` (DELETE THEM TOO) | after the commit                  |
+| DELETE of a series' last book                                                    | `delete.ts`, `deleteBook`                                                                     | none: the book was buried before                                                               | after the commit (new)            |
+| UNDO of ADD                                                                      | `engine/backend.ts`, `undoAdd`                                                                | none                                                                                           | right after (new)                 |
+| REMOVE a server, TAKE THEM OUT TOO                                               | `opds/remove.ts`, `removeServer`                                                              | `remember`, with `browsing` beside it                                                          | after the commit (new)            |
+| REMOVE the picked folder or a cloud service, take its series out                 | `import/picked.ts`, `takeOutUnder`                                                            | `remember`                                                                                     | after the commit (new)            |
+| TAKE THE N OUT (a cloud's gone files), a series emptied                          | `import/cloud.ts`, `takeOutGone`                                                              | `remember`, while its chapters are still there                                                 | after the commit (new)            |
+| A scan's empty series                                                            | `import/index.ts`, `prunePageless`                                                            | none: no tombstone, on purpose                                                                 | once the import's run ends (new)  |
+| A fold into another series                                                       | `import/fold.ts`, `foldSeries`                                                                | none                                                                                           | once the writer's run ends (new)  |
+| GROUP books, GROUP volumes, a take-out or MOVE that empties one, editions folded | `books.ts`: `absorb`, `groupVolumes`, `takeOutVolumes`, `takeOut`, `moveBook`, `foldEditions` | none                                                                                           | once the run ends (new)           |
+| A merge's absorbed seasons, a season taken out of a show                         | `books.ts`: `absorbSeasons`, `takeOutSeason`                                                  | `files: false`                                                                                 | kept: UNGROUP brings the ids back |
+
+Highlights keep each path's own answer: only DELETE removes them, and only
+with DELETE THEM TOO; everywhere else the triggers mark them ORPHAN. Reveal
+is the caller's to ask, with the lookup its path already uses:
+`removeSeries` takes an id. The trash stays `deleteSeries`' and
+`deleteBook`'s own: it moves the library's files, awaited before the
+transaction, which a synchronous transaction cannot hold.
+
+### The files that go with it
+
+`removeSeries` touches no file. It returns what to remove (`Leftovers`), and
+the caller hands that to `dropLeftovers` once its transaction has committed,
+or to `dropLeftoversLater` from inside a transaction it does not own (a
+fold, a scan, GROUP), which drops them once the current synchronous run, and
+the transaction with it, has ended. Either way a file goes only while no row
+has its id: a delete that rolled back keeps its row and so its files, and an
+id taken again since keeps what its new row made. Series and entry ids are
+both reused (`INTEGER PRIMARY KEY`, no `AUTOINCREMENT`).
+
+| File                                                                                                    | Keyed by                                  | Decision                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `covers/<id>.webp`, the series' tile                                                                    | series id                                 | goes. Only `deleteSeries` removed it before; a later series could inherit it (serving is held by `cover_at`, so a leftover, not a leak). |
+| `covers/episodes/<entry>.webp`, `.sprite.jpg`, `.sprite.json` (`anime/pictures.ts`, `anime/sprites.ts`) | entry id                                  | go, for the chapters still in the series as it goes (moved ones are another series' now).                                                |
+| `covers/pages/<entry>/`, `covers/books/<entry>-<key>.webp` (`covers.ts`)                                | entry id                                  | go, as the episode files do.                                                                                                             |
+| `covers/volumes/…`                                                                                      | the EPUB's path                           | stays: a volume is a file, not an id, and `sweepVolumeCovers` takes it.                                                                  |
+| `covers/seasons/<hash>.webp` (`seasonCoverDir`)                                                         | named in `series_season_facts.cover_file` | stays for `sweepSeasonCovers`, an hour after no row names it: a merge may be about to.                                                   |
+| `cover-pictures/<name>` (`cover_picture`)                                                               | named in rows                             | stays for `sweepPictures`: another series, a book or a Work may name the same picture.                                                   |
+
+**A merge's ids come back.** `absorbSeasons` and `takeOutSeason` delete
+rows that UNGROUP puts back with the same ids, so they pass `files: false`.
+The placeholder each leaves (`reserve_at`) holds the id too, so
+`dropLeftovers`' own check would keep the cover as well; the option says it
+where it is decided. GROUP of books, UNFOLD and a take-out make new rows, so
+their deleted ids' files go.
+
+### The one list, and "touched"
+
+What the reader made of a series is one list, `Remembered`
+(`remove-series.ts`): its title, kind, direction, rating, favourite, HIDE
+and `public` (the one-book-out-of-a-hidden-root mark), the facts and cover
+set here, its shelves, each chapter's read state, rating, favourite and
+cover, and the reading log. REMOVE's take-out keeps it by key
+(`remembered_series`) and `restoreRemembered` writes it back; a memory kept
+before `public` was reads it as `0`, the column's default.
+
+Whether the reader has touched a series at all is one predicate,
+`touchedSql('s')`, built from the same facts, read where they can be told
+from what a source wrote: a rating, a favourite, HIDE, `public`, a kind,
+cover or fact set here (`*_set_at`), a shelf, a chapter opened, read, rated
+or a favourite, a reading log; and, though a take-out does not keep them
+(a link is asked again), a Work, a link or a link decision. A direction is
+not in it: an import writes one at create and nothing says whose it was.
+`import/write.ts`' list of what an import never overwrites is a third view,
+of a different thing, and points here.
+
+**A scan's empty series** (`prunePageless`) goes only while untouched. It
+used to spare a rating, a favourite, a shelf, a Work and a link; it now also
+spares a series HIDDEN by hand (or marked `public`), one whose kind, cover
+or facts were set here, and one with a reading log. A merge's placeholder is
+never pruned: it was spared before by the rating and favourite it carries,
+and is now by `reserve_at` itself.
+
+Which UNDO takes back what, and how each knows it still may, is
+[`UNDO.md`](UNDO.md).
+
 ## Adding it back
 
 **An ADD the reader presses brings a deleted series back.** The tombstones are
@@ -253,4 +337,7 @@ twin's shared files stay, a hidden series is left alone, a book out of a
 series), `tests/downloads-editions-db.spec.ts` (erased where there is no disk to
 open), `tests/delete-flow.e2e.ts` (the confirmation, CANCEL, the bulk bar)
 and `tests/end-page-delete-flow.e2e.ts` (each end page, its own seeded
-database).
+database). `tests/remove-series-db.spec.ts` holds "One way out": a rollback
+keeps row and files, the files go only once dropped and only while no row
+has the id, a merge's UNGROUP finds its covers, every line of "touched", and
+what a scan prunes.

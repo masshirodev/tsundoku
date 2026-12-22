@@ -5,6 +5,7 @@ import type { Actions, PageServerLoad } from './$types';
 import { getDb } from '$lib/server/db';
 import { isIncognito, isRevealed } from '$lib/server/prefs';
 import { seriesPage } from '$lib/server/series';
+import { seenEntryOr404 } from '$lib/server/seen';
 import type { SeriesPage } from '$lib/library/series';
 import { seriesHighlights } from '$lib/server/highlights';
 import { otherCopies, twinsOf } from '$lib/server/dupes';
@@ -58,13 +59,17 @@ function deleteAsk(series: SeriesPage, reveal: boolean) {
 
 export const load: PageServerLoad = async ({ params, url, cookies }) => {
 	const reveal = isRevealed(cookies);
-	const entryId = Number(params.entry);
+	// Hidden means hidden: a hidden series is the same 404 as a missing one.
+	const { id: entryId } = seenEntryOr404(params.entry, reveal);
 	const row = getDb()
 		.prepare(`SELECT series_id, edition_of, title, page_count FROM entries WHERE id = ?`)
-		.get(entryId) as
-		{ series_id: number; edition_of: number | null; title: string; page_count: number } | undefined;
-	// Hidden means hidden: a hidden series is the same 404 as a missing one.
-	const series = row ? seriesPage(row.series_id, reveal) : null;
+		.get(entryId) as {
+		series_id: number;
+		edition_of: number | null;
+		title: string;
+		page_count: number;
+	};
+	const series = seriesPage(row.series_id, reveal);
 	if (!series) error(404, 'not found');
 
 	// A folded book (doc/EDITIONS.md): one book, read in any of its languages.
@@ -412,10 +417,7 @@ export const actions: Actions = {
 	 */
 	deleteAsk: async ({ params, cookies }) => {
 		const reveal = isRevealed(cookies);
-		const row = getDb()
-			.prepare(`SELECT series_id FROM entries WHERE id = ?`)
-			.get(Number(params.entry)) as { series_id: number } | undefined;
-		const series = row ? seriesPage(row.series_id, reveal) : null;
+		const series = seriesPage(seenEntryOr404(params.entry, reveal).seriesId, reveal);
 		if (!series) error(404, 'not found');
 		return {
 			highlights: seriesHighlights(series.id, reveal).length,
@@ -431,10 +433,8 @@ export const actions: Actions = {
 	 * one is the same 404 with reveal off.
 	 */
 	textDirection: async ({ request, params, cookies }) => {
-		const row = getDb()
-			.prepare(`SELECT series_id FROM entries WHERE id = ?`)
-			.get(Number(params.entry)) as { series_id: number } | undefined;
-		const series = row ? seriesPage(row.series_id, isRevealed(cookies)) : null;
+		const reveal = isRevealed(cookies);
+		const series = seriesPage(seenEntryOr404(params.entry, reveal).seriesId, reveal);
 		if (!series) error(404, 'not found');
 		if (!takesTextDirection(series.kind)) return fail(400, { message: 'not a book of text' });
 		const direction = parseTextDirection((await request.formData()).get('direction'));

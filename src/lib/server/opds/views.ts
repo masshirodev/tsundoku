@@ -1,5 +1,5 @@
 import { getDb } from '../db.ts';
-import { VISIBLE_SQL } from '../visibility.ts';
+import { libraryWhere } from '../visibility.ts';
 import { howRead, formatName, sizeName, type ReadWay } from '../../opds/formats.ts';
 import { tabsOf, homeRows, tabAt, type Tab, type TabId } from '../../opds/tabs.ts';
 import type { Book, Feed, NavItem } from '../../opds/feed.ts';
@@ -76,10 +76,10 @@ function shownInLibrary(keys: string[], reveal: boolean): Set<string> {
 	if (!keys.length) return new Set();
 	const rows = getDb()
 		.prepare(
-			`SELECT s.origin_key FROM series s JOIN roots r ON r.id = s.root_id WHERE s.in_library = 1 AND s.origin_key IN (${keys.map(() => '?').join(',')})
-			AND (? OR ${VISIBLE_SQL})`
+			`SELECT s.origin_key FROM series s JOIN roots r ON r.id = s.root_id
+			WHERE ${libraryWhere(reveal)} AND s.origin_key IN (${keys.map(() => '?').join(',')})`
 		)
-		.all(...keys, reveal ? 1 : 0) as { origin_key: string }[];
+		.all(...keys) as { origin_key: string }[];
 	return new Set(rows.map((r) => r.origin_key));
 }
 

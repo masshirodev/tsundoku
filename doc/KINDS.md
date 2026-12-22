@@ -383,32 +383,35 @@ kinds, SQL that cannot ask the registry, fixtures, or a tracker's rule:
 
 - **`src/lib/server/db.ts`**: the migrations are history; each says what the
   schema was when it ran, and a migration is never edited.
-- **`server/anime/marks.ts`**: SQL; AniSkip is looked up by a MAL id, which
-  only an anime's link carries.
 - **`server/anime/choices.ts`**: SQL; the old browser-kept player choices it
   adopts were only ever written for an anime.
-- **`server/dupes.ts`** and **`server/duplicates.ts`**: SQL; likely twin books
-  are found among doujin books, and a series of doujin books or a novel is
+- **`server/duplicates.ts`**: SQL; a series of doujin books or a novel is
   never collapsed as duplicate chapters
-  ([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md),
-  [`DUPLICATE-CHAPTERS.md`](DUPLICATE-CHAPTERS.md)).
+  ([`DUPLICATE-CHAPTERS.md`](DUPLICATE-CHAPTERS.md)).
 - **`server/epub.ts`** and **`server/novels/online.ts`**: SQL; an EPUB and a
   chapter read online are a novel's.
 - **`server/people.ts`**: SQL; a person's page lists a doujin of one book as a
   book.
 - **`server/settings-page.ts`**: SQL; N SERIES DIFFER is about reading
   direction, which only the kinds read in pages or text have.
-- **`library/catalogue.ts`** and **`server/catalogue.ts`**: AniList's own
-  words (a format and a country become a kind, the cover-only crossing), and
-  its transport (the MAL id family, the GraphQL type, the format list each
-  kind is asked with).
 - **`server/fixtures.ts`**: one series of each kind, shaped like an import's.
 - **`server/ranobe.ts`** and **`library/ranobe.ts`**: which kinds Ranobe
   tracks and its work-versus-edition rule.
-- **`server/tracking.ts`**: MAL and AniList track a comic and an anime, never
-  a doujin or a novel.
 
-Everything else asks the registry. The spec's failure message is the diff:
+Everything else asks the registry. The link review (`library/catalogue.ts`)
+asks it for the series' side: the COVER row's source wording by the kind's
+`sources` (an Aniyomi source's anime, film or show says THE SOURCE'S, never
+MIHON'S URL), EPISODES by `medium`, the cover-only crossing by `medium`, the
+anime rows by `isAnime`; its lines that decode AniList's own formats
+(`candidateKind`, `formatLabel`, `coverOnly`) never compare a kind with a name.
+`server/catalogue.ts` asks `isAnime` for the MAL id family and the anime
+formats, `medium === 'text'` for NOVEL, and `grouping === 'books'` for the
+kinds with no LINK row. `tracking.ts` asks `medium`, `catalogue.provider` and
+`grouping` for "a comic AniList lists as MANGA", and AniSkip's SQL
+(`anime/marks.ts`) spells the kinds `isAnime` picks, as `LINKABLE_KINDS` does.
+`server/dupes.ts` finds twin books by `kindsGrouped('books')`.
+
+The spec's failure message is the diff:
 every counted line outside the allow-list, with its file and number, so a
 change that adds one names it. A new check inside an allowed file still needs
 a sentence in that file's reason, and a new kind must be answered everywhere

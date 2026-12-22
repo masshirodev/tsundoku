@@ -7,6 +7,7 @@ import { getDb } from '$lib/server/db';
 import { drawsFrames, edition, runsFfmpeg } from '$lib/server/edition';
 import { manifest } from '$lib/server/pages/index';
 import { isRevealed } from '$lib/server/prefs';
+import { seenSeriesOr404 } from '$lib/server/seen';
 import {
 	bringFor,
 	dropUpload,
@@ -32,6 +33,7 @@ const ownerOf = (id: string, reveal: boolean): Owner =>
 const ofOf = (v: string | null): number | null => (v ? Number(v) : null);
 
 export const GET: RequestHandler = async ({ params, cookies, url }) => {
+	seenSeriesOr404(params.id, isRevealed(cookies));
 	const reveal = isRevealed(cookies);
 	const { id } = ownerOf(params.id, reveal);
 	const db = getDb();
@@ -101,6 +103,7 @@ export const GET: RequestHandler = async ({ params, cookies, url }) => {
 };
 
 export const POST: RequestHandler = async ({ params, cookies, url, request }) => {
+	seenSeriesOr404(params.id, isRevealed(cookies));
 	if (tvAsks(request)) error(403, 'not on a TV');
 	const reveal = isRevealed(cookies);
 	const owner = ownerOf(params.id, reveal);

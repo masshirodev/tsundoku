@@ -1,6 +1,7 @@
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { isRevealed } from '$lib/server/prefs';
+import { seenSeriesOr404 } from '$lib/server/seen';
 import { readSeasonCover } from '$lib/server/covers';
 
 /**
@@ -9,11 +10,9 @@ import { readSeasonCover } from '$lib/server/covers';
  * hidden: 404 while reveal is off.
  */
 export const GET: RequestHandler = async ({ params, cookies, url }) => {
-	const cover = await readSeasonCover(
-		Number(params.series),
-		Number(params.season),
-		isRevealed(cookies)
-	);
+	const reveal = isRevealed(cookies);
+	const { id } = seenSeriesOr404(params.series, reveal);
+	const cover = await readSeasonCover(id, Number(params.season), reveal);
 	if (!cover) error(404, 'not found');
 	return new Response(new Uint8Array(cover.body), {
 		headers: {

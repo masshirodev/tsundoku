@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import type Database from 'better-sqlite3';
 import { getDb } from '../db.ts';
-import { IN_LIBRARY_SQL, VISIBLE_SQL } from '../visibility.ts';
+import { libraryWhere, visibleWhere } from '../visibility.ts';
 import { parseKey } from '../../library/downloads.ts';
 import { entryOriginSql } from '../season-facts.ts';
 import type { Kind, Listing } from './repo-index.ts';
@@ -324,21 +324,22 @@ function seriesFrom(
 	const ids = new Set(sourcesOf(pkg, db));
 	const rows = db
 		.prepare(
-			`SELECT s.id, s.origin_key AS k, s.followed_at IS NOT NULL AS followed, NOT ${VISIBLE_SQL} AS hidden
-			FROM series s JOIN roots r ON r.id = s.root_id WHERE ${IN_LIBRARY_SQL} AND s.origin_key LIKE 'mihon:%'
+			`SELECT s.id, s.origin_key AS k, s.followed_at IS NOT NULL AS followed
+			FROM series s JOIN roots r ON r.id = s.root_id
+			WHERE ${libraryWhere(reveal)} AND s.origin_key LIKE 'mihon:%'
 			UNION ALL
-			SELECT s.id, eo.origin_key, s.followed_at IS NOT NULL, NOT ${VISIBLE_SQL}
+			SELECT s.id, eo.origin_key, s.followed_at IS NOT NULL
 			FROM entry_origins eo JOIN entries e ON e.id = eo.entry_id
 			JOIN series s ON s.id = e.series_id JOIN roots r ON r.id = s.root_id
-			WHERE ${IN_LIBRARY_SQL} AND eo.origin_key LIKE 'mihon:%'`
+			WHERE ${libraryWhere(reveal)} AND eo.origin_key LIKE 'mihon:%'`
 		)
-		.all() as { id: number; k: string; followed: number; hidden: number }[];
+		.all() as { id: number; k: string; followed: number }[];
 	const seen = new Set<string>();
 	const out: { id: number; source: string; followed: boolean }[] = [];
 	for (const r of rows) {
 		const source = parseKey(r.k)?.sourceId ?? '';
 		const pair = `${r.id}\u0000${source}`;
-		if (!ids.has(source) || (!reveal && r.hidden) || seen.has(pair)) continue;
+		if (!ids.has(source) || seen.has(pair)) continue;
 		seen.add(pair);
 		out.push({ id: r.id, source, followed: r.followed === 1 });
 	}
@@ -354,14 +355,13 @@ function queuedFrom(pkg: string, reveal: boolean, db: Database.Database): number
 	const ids = new Set(sourcesOf(pkg, db));
 	const rows = db
 		.prepare(
-			`SELECT q.entry_id AS entry, ${entryOriginSql('e', 's')} AS k, NOT ${VISIBLE_SQL} AS hidden
+			`SELECT q.entry_id AS entry, ${entryOriginSql('e', 's')} AS k
 			FROM download_queue q JOIN entries e ON e.id = q.entry_id
-			JOIN series s ON s.id = e.series_id JOIN roots r ON r.id = s.root_id`
+			JOIN series s ON s.id = e.series_id JOIN roots r ON r.id = s.root_id
+			WHERE ${visibleWhere(reveal)}`
 		)
-		.all() as { entry: number; k: string | null; hidden: number }[];
-	return rows
-		.filter((r) => ids.has(parseKey(r.k)?.sourceId ?? '') && (reveal || !r.hidden))
-		.map((r) => r.entry);
+		.all() as { entry: number; k: string | null }[];
+	return rows.filter((r) => ids.has(parseKey(r.k)?.sourceId ?? '')).map((r) => r.entry);
 }
 
 /**

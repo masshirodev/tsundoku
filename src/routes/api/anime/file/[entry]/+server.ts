@@ -3,6 +3,7 @@ import { createReadStream, statSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import type { RequestHandler } from './$types';
 import { isRevealed } from '$lib/server/prefs';
+import { seenEntryOr404 } from '$lib/server/seen';
 import { episodeFile, episodeRow } from '$lib/server/anime/streams';
 
 /**
@@ -11,6 +12,7 @@ import { episodeFile, episodeRow } from '$lib/server/anime/streams';
  * 404 with reveal off, as everywhere.
  */
 export const GET: RequestHandler = async ({ params, cookies, request }) => {
+	seenEntryOr404(params.entry, isRevealed(cookies));
 	const id = Number(params.entry);
 	if (!Number.isInteger(id) || !episodeRow(id, isRevealed(cookies))) error(404, 'not found');
 	const path = episodeFile(id);

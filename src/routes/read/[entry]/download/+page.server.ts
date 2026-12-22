@@ -2,6 +2,7 @@ import { error, redirect, type Cookies } from '@sveltejs/kit';
 import type { SeriesPage } from '$lib/library/series';
 import type { Actions, PageServerLoad } from './$types';
 import { getDb } from '$lib/server/db';
+import { seenEntryOr404 } from '$lib/server/seen';
 import { isRevealed } from '$lib/server/prefs';
 import { seriesPage } from '$lib/server/series';
 import { opdsBook, readWayOf } from '$lib/server/opds/library';
@@ -22,19 +23,16 @@ import { sizeName } from '$lib/opds/formats';
  * kept book would answer 303 and a hidden unkept one 404, which names the
  * hidden ones by id.
  */
-function visibleEntry(entry: string, cookies: Cookies): { id: number; series: SeriesPage } {
-	const id = Number(entry);
-	const row = Number.isInteger(id)
-		? (getDb().prepare(`SELECT series_id FROM entries WHERE id = ?`).get(id) as
-				{ series_id: number } | undefined)
-		: undefined;
-	const series = row ? seriesPage(row.series_id, isRevealed(cookies)) : null;
+function seenBook(entry: string, cookies: Cookies): { id: number; series: SeriesPage } {
+	const reveal = isRevealed(cookies);
+	const { id, seriesId } = seenEntryOr404(entry, reveal);
+	const series = seriesPage(seriesId, reveal);
 	if (!series) error(404, 'not found');
 	return { id, series };
 }
 
 export const load: PageServerLoad = ({ params, cookies }) => {
-	const { id, series } = visibleEntry(params.entry, cookies);
+	const { id, series } = seenBook(params.entry, cookies);
 	const b = opdsBook(id);
 	if (!b) error(404, 'not found');
 	if (b.available) redirect(303, `/read/${id}`);
@@ -53,11 +51,11 @@ export const load: PageServerLoad = ({ params, cookies }) => {
 
 export const actions: Actions = {
 	cancel: ({ params, cookies }) => {
-		cancelKeep(visibleEntry(params.entry, cookies).id);
+		cancelKeep(seenBook(params.entry, cookies).id);
 		return { cancelled: true };
 	},
 	again: ({ params, cookies }) => {
-		keepBook(visibleEntry(params.entry, cookies).id);
+		keepBook(seenBook(params.entry, cookies).id);
 		return { again: true };
 	}
 };

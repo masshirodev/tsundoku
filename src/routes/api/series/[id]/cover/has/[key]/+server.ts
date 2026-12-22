@@ -2,6 +2,7 @@ import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { optionTile } from '$lib/server/covers';
 import { isRevealed } from '$lib/server/prefs';
+import { seenSeriesOr404 } from '$lib/server/seen';
 import { pictureHead } from '$lib/library/picture-bytes';
 import { seriesOwner } from '$lib/server/series-covers';
 
@@ -12,6 +13,7 @@ import { seriesOwner } from '$lib/server/series-covers';
  * says so.
  */
 export const GET: RequestHandler = async ({ params, cookies, url }) => {
+	seenSeriesOr404(params.id, isRevealed(cookies));
 	if (!seriesOwner(Number(params.id), isRevealed(cookies))) error(404, 'not found');
 	const of = url.searchParams.get('of');
 	const tile = await optionTile(Number(params.id), of ? Number(of) : null, params.key);

@@ -299,17 +299,16 @@ function factsOf(db: Database.Database, id: number): FactsRow | undefined {
 export type WorkVisibility = 'hidden' | 'visible' | 'mixed';
 
 function workVisibility(db: Database.Database, workId: number): WorkVisibility | null {
-	const rows = db
+	const { parts, hidden } = db
 		.prepare(
-			`SELECT ${HIDDEN_SQL} AS hidden
+			`SELECT COUNT(*) AS parts, COALESCE(SUM(${HIDDEN_SQL}), 0) AS hidden
 			FROM work_series ws JOIN series s ON s.id = ws.series_id JOIN roots r ON r.id = s.root_id
 			WHERE ws.work_id = ?`
 		)
-		.all(workId) as { hidden: number }[];
-	if (rows.length === 0) return null;
-	const hidden = rows.filter((r) => r.hidden !== 0).length;
+		.get(workId) as { parts: number; hidden: number };
+	if (parts === 0) return null;
 	if (hidden === 0) return 'visible';
-	return hidden === rows.length ? 'hidden' : 'mixed';
+	return hidden === parts ? 'hidden' : 'mixed';
 }
 
 /**
@@ -636,6 +635,27 @@ function readParts(db: Database.Database, workIds: number[], where: string): Wor
 }
 
 /**
+ * The Work behind an id, or null when it no longer exists or the viewer may
+ * see none of its parts: a Work is hidden or shown whole, so being unable to
+ * see any part is being unable to see the Work. The one rule for a Work by id:
+ * `workPage` and the route guard (`seenWorkOr404`, seen.ts) both ask it. The
+ * parts are the ones `workParts` lists (`libraryWhere`), so a Work whose only
+ * visible part is a browsing record is no Work to this viewer either.
+ */
+export function visibleWork(workId: number, reveal: boolean): WorkRecord | null {
+	const db = getDb();
+	const work = workRow(db, workId);
+	if (!work) return null;
+	const seen = db
+		.prepare(
+			`SELECT 1 FROM work_series ws JOIN series s ON s.id = ws.series_id
+			JOIN roots r ON r.id = s.root_id WHERE ws.work_id = ? AND ${libraryWhere(reveal)} LIMIT 1`
+		)
+		.get(workId);
+	return seen ? work : null;
+}
+
+/**
  * A Work and its parts, or null when it no longer exists or nothing of it is
  * visible: a Work is hidden or shown whole, so being unable to see any part
  * is being unable to see the Work. `total` is every member, so a page that can
@@ -644,10 +664,9 @@ function readParts(db: Database.Database, workIds: number[], where: string): Wor
  */
 export function workPage(workId: number, opts: { reveal: boolean }): WorkPage | null {
 	const db = getDb();
-	const work = workRow(db, workId);
+	const work = visibleWork(workId, opts.reveal);
 	if (!work) return null;
 	const parts = workParts(workId, opts.reveal);
-	if (parts.length === 0) return null;
 	return {
 		work,
 		parts,

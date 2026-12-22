@@ -2,15 +2,18 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { tvAsks } from '$lib/server/library-file/view';
 import { isRevealed } from '$lib/server/prefs';
-import { saveWork, StaleWorkError } from '$lib/server/works';
+import { saveWork, StaleWorkError, visibleWork } from '$lib/server/works';
+import { seenWorkOr404 } from '$lib/server/seen';
 import { editOf, type Typed } from '$lib/library/series-edit';
 import { openedFacts, parsePosted, postedCovers } from '../../../series/[id]/posted-facts';
 import { workEditView } from './view.server';
 
 export const load: PageServerLoad = ({ params, cookies, request }) => {
+	const reveal = isRevealed(cookies);
+	const { id } = seenWorkOr404(params.id, reveal);
 	// A TV types nothing: the address opens the Work (doc/TV.md).
-	if (tvAsks(request)) redirect(303, `/work/${Number(params.id)}`);
-	const view = workEditView(Number(params.id), isRevealed(cookies));
+	if (tvAsks(request)) redirect(303, `/work/${id}`);
+	const view = workEditView(id, reveal);
 	if (!view) error(404, 'not found');
 	return view;
 };
@@ -23,8 +26,12 @@ export const actions: Actions = {
 	 */
 	default: async ({ request, params, cookies }) => {
 		const id = Number(params.id);
-		if (tvAsks(request)) redirect(303, `/work/${id}`);
 		const reveal = isRevealed(cookies);
+		// Gone, hidden since the page opened, or never there: the page's own GONE
+		// (the load's guard asked the same rule, `visibleWork`).
+		if (!Number.isInteger(id) || id <= 0 || !visibleWork(id, reveal))
+			return fail(404, { kind: 'gone' as const });
+		if (tvAsks(request)) redirect(303, `/work/${id}`);
 		const form = await request.formData();
 		const opened = openedFacts(parsePosted(form.get('opened')));
 		const cover = postedCovers(parsePosted(form.get('cover')));

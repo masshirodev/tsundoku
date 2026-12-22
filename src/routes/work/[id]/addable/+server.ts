@@ -1,7 +1,8 @@
-import { error, json } from '@sveltejs/kit';
+import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { isRevealed } from '$lib/server/prefs';
-import { addableSeries, workPage } from '$lib/server/works';
+import { addableSeries } from '$lib/server/works';
+import { seenWorkOr404 } from '$lib/server/seen';
 
 /**
  * The + ADD A SERIES picker's own read (doc/WORKS.md). The Work screen's load
@@ -10,9 +11,8 @@ import { addableSeries, workPage } from '$lib/server/works';
  * the same 404 as one that does not exist.
  */
 export const GET: RequestHandler = ({ params, url, cookies }) => {
-	const id = Number(params.id);
 	const reveal = isRevealed(cookies);
-	if (!Number.isInteger(id) || id <= 0 || !workPage(id, { reveal })) error(404, 'not found');
+	const { id } = seenWorkOr404(params.id, reveal);
 	const q = url.searchParams.get('q') ?? '';
 	const offset = Number(url.searchParams.get('offset') ?? '0');
 	// The sheet sends the page size it wants; `addableSeries` clamps it to

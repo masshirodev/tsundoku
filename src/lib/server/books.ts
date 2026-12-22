@@ -21,6 +21,7 @@ import { hasOwnFile, sameVolume, type VolumeFacts } from '../library/series.ts';
 import { newcomerSeason, rankShows, seasonMark } from '../library/season-name.ts';
 import { isChosen } from '../library/cover-pick.ts';
 import { coverToPart, coverToSeries, NO_PICTURE, readChoice, singleBook } from './series-covers.ts';
+import { dropLeftoversLater, removeSeries } from './remove-series.ts';
 
 const { dirname, join, relative, basename } = posix;
 
@@ -304,7 +305,7 @@ function absorb(db: Database.Database, singleton: SeriesRow, target: number, pos
 		target,
 		singleton.id
 	);
-	db.prepare(`DELETE FROM series WHERE id = ?`).run(singleton.id);
+	dropLeftoversLater(db, removeSeries(db, singleton.id));
 	return entryId;
 }
 
@@ -644,7 +645,7 @@ function groupVolumes(
 			SELECT collection_id, ? FROM collection_series WHERE series_id = ?`
 		).run(target.id, b.id);
 		db.prepare(`UPDATE reading_events SET series_id = ? WHERE series_id = ?`).run(target.id, b.id);
-		db.prepare(`DELETE FROM series WHERE id = ?`).run(b.id);
+		dropLeftoversLater(db, removeSeries(db, b.id));
 	}
 	// A new cover is made from the first volume at the next refresh, unless one was chosen.
 	if (!isChosen(readChoice(target.id, null, db)!))
@@ -743,7 +744,7 @@ export function takeOutVolumes(
 				created.push(single);
 			}
 			const left = volumesOf(volumeEntries(db, seriesId));
-			if (left.length === 0) db.prepare(`DELETE FROM series WHERE id = ?`).run(seriesId);
+			if (left.length === 0) dropLeftoversLater(db, removeSeries(db, seriesId));
 			else {
 				renumber(db, seriesId);
 				// One volume left is a book again, not a volume of one.
@@ -821,8 +822,7 @@ export function takeOut(seriesId: number, entryIds: number[], now = Date.now()):
 				coverToSeries(db, single);
 				created.push(single);
 			}
-			if (entryIdsOf(db, seriesId).length === 0)
-				db.prepare(`DELETE FROM series WHERE id = ?`).run(seriesId);
+			if (entryIdsOf(db, seriesId).length === 0) dropLeftoversLater(db, removeSeries(db, seriesId));
 			else {
 				renumber(db, seriesId);
 				coverToSeries(db, seriesId);
@@ -900,7 +900,7 @@ export function moveBook(fromSeries: number, entryId: number, toSeries: number):
 		).run(toSeries, entryId);
 		db.prepare(`UPDATE reading_events SET series_id = ? WHERE entry_id = ?`).run(toSeries, entryId);
 		if (entryIdsOf(db, fromSeries).length === 0)
-			db.prepare(`DELETE FROM series WHERE id = ?`).run(fromSeries);
+			dropLeftoversLater(db, removeSeries(db, fromSeries));
 		else {
 			renumber(db, fromSeries);
 			coverToSeries(db, fromSeries);
@@ -1223,7 +1223,7 @@ export function foldEditions(
 					baseSeries,
 					id
 				);
-				db.prepare(`DELETE FROM series WHERE id = ?`).run(id);
+				dropLeftoversLater(db, removeSeries(db, id));
 				folded.push(entry);
 			}
 			void now;
@@ -2679,7 +2679,9 @@ function absorbSeasons(
 	);
 	// The seasons' own rows go, and with them what cascades: the journal
 	// has every row the undo will need to put them back.
-	for (const d of others) db.prepare(`DELETE FROM series WHERE id = ?`).run(d.series.id);
+	// Their ids are reserved for UNGROUP, which puts the same rows back: the
+	// cover files stay for them.
+	for (const d of others) removeSeries(db, d.series.id, { files: false });
 	for (const d of data)
 		db.prepare(
 			`INSERT INTO series_season_facts (series_id, season, origin_key, folder, source_title, cover_file)
@@ -2896,10 +2898,9 @@ function isHiddenSeries(db: Database.Database, id: number): boolean {
 }
 
 /**
- * Why a series cannot be a newcomer to any show, or null. The merge's own
- * refusals, and one of its own: a series in a Work. Its Work membership has no
- * place in the show's journal (the journal's Works are merge time's), so it is
- * taken out of its Work first, and the sheet offers it no show until then.
+ * Why a series cannot be a newcomer to any show, or null: the merge's own
+ * refusals. A newcomer's Work is the show's to judge (`appendRefusal`), since
+ * a Work this show's journal names is welcome back where another is not.
  */
 function newcomerRefusal(db: Database.Database, id: number): string | null {
 	const s = seriesRow(db, id);
@@ -2919,17 +2920,33 @@ function newcomerRefusal(db: Database.Database, id: number): string | null {
  * that held Work (the take-out's own rule), and its snapshot carries the
  * membership, so UNGROUP still brings the Work back whole; any other Work's
  * membership has no place in the journal, whose Works are merge time's.
+ *
+ * A take-out's UNDO (`back`) also takes a season from a Work the merge left
+ * live, a Work that held the show and a member outside it: the take-out gave
+ * the season back to it, and the journal names it, so the same snapshot
+ * carries the membership, the absorb's delete takes the season out of it
+ * again, and UNGROUP gives it back. Only while it is the journal's Work by
+ * `isSameWork`: one ended since and its id reissued is a stranger.
  */
-function inOtherWork(db: Database.Database, showId: number, id: number): boolean {
+function inOtherWork(db: Database.Database, showId: number, id: number, back: boolean): boolean {
 	const work = workHoldingSeries(db, id);
 	if (work === null) return false;
-	return !db
+	const held = db
 		.prepare(`SELECT 1 FROM season_reservations WHERE merge = ? AND kind = 'works' AND id = ?`)
 		.get(showId, work);
+	if (held) return false;
+	if (!back) return true;
+	const named = readJournal(db, showId)?.works.find((w) => Number(w.id) === work);
+	return !(named && journalsWork(db, named));
 }
 
 /** Why these newcomers cannot join this show, or null. */
-function appendRefusal(db: Database.Database, showId: number, ids: number[]): string | null {
+function appendRefusal(
+	db: Database.Database,
+	showId: number,
+	ids: number[],
+	back = false
+): string | null {
 	if (!readJournal(db, showId)) return 'this series is not a merged show';
 	if (ids.includes(showId)) return 'a show cannot take itself';
 	const show = seriesRow(db, showId);
@@ -2938,7 +2955,7 @@ function appendRefusal(db: Database.Database, showId: number, ids: number[]): st
 	if (!alike(db, roots)) return MIXED;
 	const hidden = isHiddenSeries(db, showId);
 	if (ids.some((id) => isHiddenSeries(db, id) !== hidden)) return MIXED;
-	const worked = ids.find((id) => inOtherWork(db, showId, id));
+	const worked = ids.find((id) => inOtherWork(db, showId, id, back));
 	if (worked !== undefined)
 		return `"${seriesRow(db, worked)?.title ?? ''}" is in a Work: take it out of the Work first`;
 	return null;
@@ -3149,6 +3166,14 @@ export function appendSeasons(opts: {
 	seriesIds: number[];
 	now?: number;
 }): AppendResult {
+	return append(opts, false);
+}
+
+/** ADD TO A SHOW, or a take-out's UNDO (`back`, `putSeasonBack`), which `inOtherWork` reads. */
+function append(
+	opts: { showId: number; seriesIds: number[]; now?: number },
+	back: boolean
+): AppendResult {
 	const db = getDb();
 	const now = opts.now ?? Date.now();
 	const covers = keepSeasonCovers(db, opts.seriesIds);
@@ -3162,7 +3187,7 @@ export function appendSeasons(opts: {
 				const why = newcomerRefusal(db, id);
 				if (why) throw new GroupingError(why);
 			}
-			const why = appendRefusal(db, target, ids);
+			const why = appendRefusal(db, target, ids, back);
 			if (why) throw new GroupingError(why);
 			const journal = readJournal(db, target)!;
 			if (ids.some((id) => journal.order.includes(id)))
@@ -3368,7 +3393,7 @@ export function putSeasonBack(
 	db.transaction(() => {
 		const before = db.prepare(`SELECT followed_at AS f FROM series WHERE id = ?`).get(showId) as
 			{ f: number | null } | undefined;
-		const made = appendSeasons({ showId, seriesIds: [seriesId], now });
+		const made = append({ showId, seriesIds: [seriesId], now }, true);
 		const journal = readJournal(db, showId)!;
 		const record = journal.appends!.find((a) => a.at === made.at && a.ids.includes(seriesId))!;
 		record.back = true;
@@ -3809,7 +3834,9 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 			// The other seasons' rows were put back whole by `restoreAll`; their
 			// content is the show's now, so only the taken-out season and the new
 			// show keep a row.
-			for (const id of gone) db.prepare(`DELETE FROM series WHERE id = ?`).run(id);
+			// Still the journal's, put back by an UNGROUP with the same ids: their
+			// cover files stay for that.
+			for (const id of gone) removeSeries(db, id, { files: false });
 			journal.order = journal.order.slice(1);
 			journal.snapshots = Object.fromEntries(
 				journal.order.map((id) => [String(id), journal.snapshots[String(id)]])

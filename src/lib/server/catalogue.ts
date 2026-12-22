@@ -2,7 +2,13 @@ import type Database from 'better-sqlite3';
 import { getDb } from './db.ts';
 import { catalogueClient } from './catalogue-clients.ts';
 import { tmdbPass, type TmdbPassResult } from './tmdb-links.ts';
-import { HIDDEN_SQL, IN_LIBRARY_SQL, VISIBLE_SQL, visibleWhere } from './visibility.ts';
+import {
+	HIDDEN_SQL,
+	IN_LIBRARY_SQL,
+	VISIBLE_SQL,
+	visibleSeries,
+	visibleWhere
+} from './visibility.ts';
 import { clearAniSkip } from './anime/marks.ts';
 import { KINDS, anilistType, anilistTypeOf, kindFacts } from '../library/kinds.ts';
 import {
@@ -46,7 +52,11 @@ import {
 	seriesSeasons,
 	unlinkSeason,
 	undoNoneSeason,
-	undoSeasonLink
+	undoSeasonLink,
+	isClaimed,
+	RELINKED,
+	SeasonUndoRefused,
+	type LinkClaim
 } from './season-links.ts';
 import { seasonSearchTitle } from '../library/anime.ts';
 import {
@@ -279,12 +289,25 @@ export function publicOf(
 	return [c.publicScore ?? null, c.publicMean ?? null, fresh ? now : null];
 }
 
-/** The two families a MAL id belongs to: anime's ids and manga's are separate sequences. */
-export const family = (kind: Kind): 'anime' | 'comic' => (kind === 'anime' ? 'anime' : 'comic');
+/**
+ * The two families a MAL id belongs to: anime's ids and manga's are separate
+ * sequences. `isAnime` (library/catalogue.ts) is the registry's answer to
+ * "AniList lists it as ANIME", which is exactly MAL's anime family.
+ */
+export const family = (kind: Kind): 'anime' | 'comic' => (isAnime(kind) ? 'anime' : 'comic');
 
-/** The formats a kind can be: an anime its own, a novel NOVEL, anything else a comic. */
+/**
+ * The AniList formats a kind is searched with: an anime its own, a book of
+ * text NOVEL (AniList's light novels; a kind whose medium is text is one), and
+ * any other comic MANGA or ONE_SHOT. The medium, not the grouping: what
+ * AniList calls a NOVEL is prose, however its volumes are bound here.
+ */
 const formatsOf = (kind: Kind): string[] =>
-	kind === 'anime' ? [...ANIME_FORMATS] : kind === 'novel' ? ['NOVEL'] : ['MANGA', 'ONE_SHOT'];
+	isAnime(kind)
+		? [...ANIME_FORMATS]
+		: kindFacts(kind).medium === 'text'
+			? ['NOVEL']
+			: ['MANGA', 'ONE_SHOT'];
 
 /** Entries by AniList id or by MAL id, fifty to a request, in the kind's own catalogue. */
 export async function byIds(
@@ -515,17 +538,29 @@ export function linkFromList(
  * (if nobody changed it since). The series is back in the review. AniSkip's
  * answers go too: with no link there is no MAL entry.
  *
+ * Only the link `claim` names (doc/UNDO.md): the entry and the time the
+ * LINK's answer gave the page. A link made again since, in another tab or by
+ * a pass, is refused (`SeasonUndoRefused`, `RELINKED`) and stands; so is an
+ * UNDO with no claim, from a band drawn before claims were kept. No link at
+ * all is nothing to take back (false).
+ *
  * An anime's UNDO is the season's it acted on, which every caller
  * names; with none named it is the open season, since the season a LINK just
  * filled is no longer the one `seasonToLook` would answer.
  */
-export function undoLink(seriesId: number, season?: number, part = 1): boolean {
+export function undoLink(
+	seriesId: number,
+	claim: LinkClaim | null,
+	season?: number,
+	part = 1
+): boolean {
 	if (isAnime(kindOf(seriesId)))
-		return undoSeasonLink(seriesId, season ?? openSeasonOf(seriesId), part);
+		return undoSeasonLink(seriesId, season ?? openSeasonOf(seriesId), part, claim);
 	const db = getDb();
 	return db.transaction(() => {
 		const had = linkOf(db, seriesId);
 		if (!had) return false;
+		if (!isClaimed(had, claim)) throw new SeasonUndoRefused(RELINKED);
 		if (had.filled_rating)
 			db.prepare(`UPDATE series SET rating = 0 WHERE id = ? AND rating = ?`).run(
 				seriesId,
@@ -1408,7 +1443,8 @@ export async function searchSeries(
 	const crossed = new Set<number>();
 	const comics = rows
 		.map((_, i) => i)
-		.filter((i) => found[i].length === 0 && rows[i].kind === 'novel');
+		// A book of text (medium), which AniList may list only as its comic.
+		.filter((i) => found[i].length === 0 && kindFacts(rows[i].kind).medium === 'text');
 	if (comics.length) {
 		const third = await searchMany(
 			comics.map((i) => ({ title: tries[i][0], kind: 'manga' as Kind }))
@@ -2086,7 +2122,9 @@ export function linkState(seriesId: number, season?: number): LinkState | null {
 			`${ITEM_SQL.replace('FROM series s', `, ${HIDDEN_SQL} AS hidden FROM series s`)} WHERE s.id = ?`
 		)
 		.get(seriesId) as (ItemRow & { hidden: number }) | undefined;
-	if (!r || r.kind === 'doujin') return null;
+	// One-off books (`grouping === 'books'`: a doujin) are never in the LINK
+	// queue (`LINKABLE_KINDS`), so they have no LINK row either.
+	if (!r || kindFacts(r.kind).grouping === 'books') return null;
 	// A film or a show is TMDB's: its state is `tmdbLinkState`, never an AniList line.
 	if (kindFacts(r.kind).catalogue.provider !== 'anilist') return null;
 	if (isAnime(r.kind)) return seasonLinkState(seriesId, r, season);
@@ -2278,15 +2316,14 @@ export function asReviewCandidate(item: ReviewItem, c: Candidate): ReviewCandida
 	};
 }
 
-/** Whether a series can be seen (reveal on, or not hidden), and whether it's hidden. Null: no such series. */
+/**
+ * Whether a series can be seen (reveal on, or not hidden), and whether it's
+ * hidden. Null: no such series, or one the viewer may not see (`visibleSeries`,
+ * the route guard's lookup: a merge's placeholder is none either).
+ */
 export function seriesAccess(seriesId: number, reveal: boolean): { hidden: boolean } | null {
-	const r = getDb()
-		.prepare(
-			`SELECT ${HIDDEN_SQL} AS hidden FROM series s JOIN roots r ON r.id = s.root_id WHERE s.id = ?`
-		)
-		.get(seriesId) as { hidden: number } | undefined;
-	if (!r || (r.hidden && !reveal)) return null;
-	return { hidden: !!r.hidden };
+	const seen = visibleSeries(getDb(), seriesId, reveal);
+	return seen ? { hidden: seen.hidden } : null;
 }
 
 // ---- SEARCH AGAIN, now ----------------------------------------------------------------------

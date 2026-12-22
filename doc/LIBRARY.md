@@ -58,6 +58,45 @@ HIDE takes it back. Grouping keeps a series of books public only if every book
 was. The rule is written once, in `src/lib/server/visibility.ts`, and every
 query uses it.
 
+**One guard for every id.** The rule is written once, and so is its
+enforcement for a thing named by id. `visibility.ts` has two lookups,
+`visibleSeries(db, id, reveal)` and `visibleEntry(db, id, reveal)`, each one
+indexed query, and `src/lib/server/seen.ts` has the route guards built on them:
+`seenSeriesOr404`, `seenEntryOr404` and `seenWorkOr404` (on `visibleWork`,
+`works.ts`, the rule `workPage` answers by: a Work is hidden or shown whole).
+Every route that takes a series, an entry or a Work by id, in its path or its
+form, calls one first, so an id the viewer may not see answers exactly as an id
+nothing holds. `tests/visibility-guard.spec.ts` lists every route with a
+`[param]`, guarded (and by which guard) or exempt (and why: an OPDS server, an
+import run, a highlight that carries its own hidden mark, a token), and fails on
+a route in neither list; `tests/hidden-routes-db.spec.ts` holds what the guards
+do, through the routes' own handlers.
+
+- The lookups refuse a series hidden while reveal is off, and a merge's
+  placeholder (`reserve_at`: an absorbed season's id held for UNGROUP, which is
+  no series with reveal on as off). `seriesPage`, `readableEntry` (asked on
+  every page turn) and `seriesAccess` (the links screens) ask the same lookup.
+- They do **not** refuse a browsing record (`in_library = 0`): the readers open
+  one ([`READING-ONLINE.md`](READING-ONLINE.md)), so `/read/<entry>` keeps
+  working for it. Whether a screen takes one is its own question, asked after
+  the guard: the series screen's load sends one to its source's preview, and
+  its actions act on it, as before.
+- The phone's keep plan (`/api/keep/series/<id>`) asks the guard with reveal
+  off whatever the cookie: a hidden series is never kept.
+- A Work's screen answers a form about a Work the viewer may not see as it
+  answers one about an ended Work (the stale band), so a hidden Work and an
+  ended one cannot be told apart either. The edit pages' SAVE says GONE.
+- A server's series page (`/browse/server/<id>/series`) takes an entry id from
+  its form: CANCEL is guarded, and READ of a book whose library series the
+  viewer may not see answers as a book that isn't there, before any download
+  starts.
+
+Counts that leave hidden series out ask the rule in their query
+(`libraryWhere`, `visibleWhere`), not by filtering rows in JavaScript after it.
+A few read the hidden rows on purpose for something else (IN LIBRARY's index,
+the library file's matcher, the downloads queue, which is the engine's), and
+keep their filter there.
+
 ## Rating
 
 An integer 0–10 where **0 is unrated**, set with the blocky slider: five

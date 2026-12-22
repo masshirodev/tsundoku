@@ -1,6 +1,9 @@
 import { error, fail, isRedirect, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { isRevealed } from '$lib/server/prefs';
+import { getDb } from '$lib/server/db';
+import { seenEntryOr404 } from '$lib/server/seen';
+import { visibleEntry } from '$lib/server/visibility';
 import { serverParam, shownCatalog } from '$lib/server/opds/servers';
 import { feedOf } from '$lib/server/opds/client';
 import { addSeries, AddRefused, entriesOfBooks, seriesKey } from '$lib/server/opds/library';
@@ -73,7 +76,7 @@ export const actions: Actions = {
 	 * series not in the library is kept as a browsing record, as a source's
 	 * chapter read from its preview is (doc/READING-ONLINE.md).
 	 */
-	read: async ({ params, request }) => {
+	read: async ({ params, request, cookies }) => {
 		const s = serverParam(params.id);
 		if (!s) error(404, 'not found');
 		const a = await asked(request);
@@ -81,7 +84,10 @@ export const actions: Actions = {
 			const feed = await feedOf(s, a.feed);
 			const seriesId = addSeries(s, a.feed, feed, { alone: a.book, browsing: true });
 			const e = entriesOfBooks(seriesId, seriesKey(s, a.feed, a.book)).get(a.read);
-			if (!e) return fail(404, { refused: m.opds_refused_no_book() });
+			// A book of a library series the viewer may not see is no book here:
+			// keeping it would start a download its own page then 404s.
+			if (!e || !visibleEntry(getDb(), e.id, isRevealed(cookies)))
+				return fail(404, { refused: m.opds_refused_no_book() });
 			if (e.available || opdsReadsOnline(e.id)) redirect(303, `/read/${e.id}`);
 			const started = keepBook(e.id);
 			if (!started) return fail(404, { refused: m.opds_refused_not_book() });
@@ -93,9 +99,9 @@ export const actions: Actions = {
 		}
 	},
 	/** CANCEL on a book downloading: nothing of it is kept. */
-	cancel: async ({ request }) => {
+	cancel: async ({ request, cookies }) => {
 		const a = await asked(request);
-		if (Number.isInteger(a.entry)) cancelKeep(a.entry);
+		cancelKeep(seenEntryOr404(a.entry, isRevealed(cookies)).id);
 		return { cancelled: a.entry };
 	}
 };

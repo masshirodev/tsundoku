@@ -1459,14 +1459,15 @@ describe('a season’s second part by hand: + A SECOND PART, FROM EP. n', () => 
 		const id = show([12, 23]);
 		link(id, 2, 501);
 		link(id, 2, 502, 2);
-		expect(() => seasons.undoSeasonLink(id, 2, 1)).toThrow('PART 2 IS LINKED');
+		const claim = (anilistId: number) => ({ anilistId, linkedAt: NOW });
+		expect(() => seasons.undoSeasonLink(id, 2, 1, claim(501))).toThrow('PART 2 IS LINKED');
 		expect(linked(id)).toEqual([
 			[2, 1, 501],
 			[2, 2, 502]
 		]);
 		// Part 2's own UNLINK is not the refusal, and then part 1's UNDO is its own.
-		expect(seasons.undoSeasonLink(id, 2, 2)).toBe(true);
-		expect(seasons.undoSeasonLink(id, 2, 1)).toBe(true);
+		expect(seasons.unlinkSecondPart(id, 2)).toBe(true);
+		expect(seasons.undoSeasonLink(id, 2, 1, claim(501))).toBe(true);
 		expect(linked(id)).toEqual([]);
 	});
 
@@ -1504,6 +1505,81 @@ describe('a season’s second part by hand: + A SECOND PART, FROM EP. n', () => 
 		expect(linked(id)).toEqual([[2, 1, 501]]);
 		expect(seasons.seasonDecision(id, 2)).toBe(null);
 		expect((await page(id, 2)).season.second).toMatchObject({ from: 13, linked: false });
+	});
+});
+
+describe('LINK’s UNDO names its link', () => {
+	const cookies = { get: () => undefined } as never;
+	const api = async (body: object): Promise<{ status: number; body: Record<string, unknown> }> => {
+		try {
+			const r = await POST({
+				request: new Request('http://x/api/links', {
+					method: 'POST',
+					body: JSON.stringify(body)
+				}),
+				cookies
+			} as never);
+			return { status: r.status, body: (await r.json()) as Record<string, unknown> };
+		} catch (e) {
+			const x = e as { status: number; body: { message: string } };
+			if (typeof x?.status !== 'number') throw e;
+			return { status: x.status, body: { message: x.body.message } };
+		}
+	};
+	const linkAt = (id: number, anilistId: number) =>
+		api({ series: id, link: anilistId, season: 1, part: 1 });
+	const undo = (id: number, claim?: unknown) =>
+		api({ series: id, undo: 'link', season: 1, part: 1, claim });
+
+	beforeEach(() => {
+		// The covers' refresh and the relations after a LINK: nothing of the network is part of this.
+		vi.stubGlobal('fetch', async () => new Response('', { status: 404 }));
+	});
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('LINK’s answer is the claim, and UNDO with it takes the season’s link back', async () => {
+		const id = show([12]);
+		seasons.saveSeasonSearch(id, 1, 1, 'Show Season 1', [entryOf(501)], NOW);
+		const r = await linkAt(id, 501);
+		expect(r.status).toBe(200);
+		const claim = r.body.claim as { anilistId: number; linkedAt: number };
+		expect(claim).toEqual({ anilistId: 501, linkedAt: expect.any(Number) });
+		expect(
+			db
+				.prepare(`SELECT linked_at FROM series_season_links WHERE series_id = ? AND season = 1`)
+				.pluck()
+				.get(id)
+		).toBe(claim.linkedAt);
+		expect((await undo(id, claim)).status).toBe(200);
+		expect(linked(id)).toEqual([]);
+	});
+
+	it('another tab’s LINK since stands: the first band’s UNDO is refused, saying why', async () => {
+		const id = show([12]);
+		seasons.saveSeasonSearch(id, 1, 1, 'Show Season 1', [entryOf(501), entryOf(502)], NOW);
+		const first = (await linkAt(id, 501)).body.claim;
+		const second = (await linkAt(id, 502)).body.claim;
+		const refused = await undo(id, first);
+		expect(refused).toEqual({ status: 409, body: { message: 'LINKED OR DECIDED AGAIN SINCE' } });
+		expect(linked(id)).toEqual([[1, 1, 502]]);
+		// A band drawn before claims were kept posts none: refused the same way.
+		expect((await undo(id)).status).toBe(409);
+		expect(linked(id)).toEqual([[1, 1, 502]]);
+		expect((await undo(id, second)).status).toBe(200);
+		expect(linked(id)).toEqual([]);
+	});
+
+	it('the season function itself refuses a claim the row is not', () => {
+		const id = show([12]);
+		link(id, 1, 501);
+		expect(() => seasons.undoSeasonLink(id, 1, 1, { anilistId: 502, linkedAt: NOW })).toThrow(
+			'LINKED OR DECIDED AGAIN SINCE'
+		);
+		expect(() => seasons.undoSeasonLink(id, 1, 1, { anilistId: 501, linkedAt: NOW - 1 })).toThrow(
+			'LINKED OR DECIDED AGAIN SINCE'
+		);
+		expect(linked(id)).toEqual([[1, 1, 501]]);
+		expect(seasons.undoSeasonLink(id, 1, 1, { anilistId: 501, linkedAt: NOW })).toBe(true);
 	});
 });
 

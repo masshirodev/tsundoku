@@ -52,6 +52,13 @@ const TWIN = 'Ember Gate';
 const TWIN_NEW = 'Ember Gate Season 2';
 /** An anime of one season and its newcomer: ADD AS SEASON 2 makes the show. */
 const SOLO = ['Quill Harbor', 'Quill Harbor Season 2'];
+/**
+ * Three seasons in a Work with a member outside them: after their merge the
+ * Work holds the show and the outsider, and a season taken out goes back to it.
+ */
+const WORKED = ['Beacon Row', 'Beacon Row Season 2', 'Beacon Row Season 3'];
+const OUTSIDER = 'Beacon Row Shorts';
+const WORK = 'Beacon Row, Everything';
 
 test.use({ baseURL: base });
 
@@ -153,6 +160,22 @@ function seedAnime() {
 	season(TWIN_NEW, 'aniyomi:7:/ember-s2', 'Anime/Ember S2', 2);
 	season(SOLO[0], 'aniyomi:7:/quill', 'Anime/Quill', 1);
 	season(SOLO[1], 'aniyomi:7:/quill-s2', 'Anime/Quill S2', 2);
+	const worked = [
+		season(WORKED[0], 'aniyomi:7:/beacon', 'Anime/Beacon', 1),
+		season(WORKED[1], 'aniyomi:7:/beacon-s2', 'Anime/Beacon S2', 2),
+		season(WORKED[2], 'aniyomi:7:/beacon-s3', 'Anime/Beacon S3', 3),
+		season(OUTSIDER, 'aniyomi:7:/beacon-shorts', 'Anime/Beacon Shorts', 1)
+	];
+	const work = Number(
+		db
+			.prepare(`INSERT INTO works (name, created_at, order_mode) VALUES (?, ?, 'hand')`)
+			.run(WORK, now).lastInsertRowid
+	);
+	worked.forEach((id, i) =>
+		db
+			.prepare(`INSERT INTO work_series (work_id, series_id, position) VALUES (?, ?, ?)`)
+			.run(work, id, i + 1)
+	);
 	// The longest line a row draws at 360 px: 120 episodes, 120 watched, 120 HERE.
 	LONG.forEach((title, i) => {
 		const id = show(title, `aniyomi:7:/long-${i + 1}`, `Anime/Long ${i + 1}`);
@@ -320,11 +343,12 @@ test('UNDO puts the three seasons back under their own tiles', async ({ page }) 
 		0
 	);
 	// The three seasons, the ordinary show, the long pair the 360 px case uses,
-	// and MIGHT BE SEASON 2's two worlds (the twins and their newcomer, the solo pair).
+	// and MIGHT BE SEASON 2's two worlds (the twins and their newcomer, the solo pair), and the
+	// three seasons in a Work with their outsider.
 	expect(
 		(after.prepare(`SELECT COUNT(*) AS n FROM series WHERE kind = 'anime'`).get() as { n: number })
 			.n
-	).toBe(3 + 1 + LONG.length + 3 + SOLO.length);
+	).toBe(3 + 1 + LONG.length + 3 + SOLO.length + WORKED.length + 1);
 	const first = (
 		after.prepare(`SELECT id FROM series WHERE title = ?`).get(SEASONS[0]) as { id: number }
 	).id;
@@ -1447,6 +1471,89 @@ test('SEASONS · EDIT takes one season out, UNDO puts it back as S2, and UNGROUP
 		after.prepare(`SELECT 1 FROM season_merges WHERE series_id = ?`).get(showId)
 	).toBeUndefined();
 	after.close();
+});
+
+test('✕ on a season of a show in a Work, then UNDO: S3 again, and UNGROUP gives the Work back whole', async ({
+	page
+}) => {
+	const read = <T>(sql: string, ...args: unknown[]) => {
+		const db = new Database(dbPath, { readonly: true });
+		try {
+			return db.prepare(sql).all(...args) as T[];
+		} finally {
+			db.close();
+		}
+	};
+	const workId = read<{ id: number }>(`SELECT id FROM works WHERE name = ?`, WORK)[0].id;
+	// The library draws the Work as one tile, so its seasons are merged through
+	// GROUP's own action, as the sheet posts it.
+	const ids = WORKED.map(
+		(title) => read<{ id: number }>(`SELECT id FROM series WHERE title = ?`, title)[0].id
+	);
+	await page.goto('/?shelf=k:anime&sort=title');
+	const merged = await page.evaluate(async (seriesIds) => {
+		const form = new FormData();
+		form.set('answer', 'show');
+		form.set('name', 'Beacon Row');
+		for (const id of seriesIds) form.append('series', String(id));
+		const res = await fetch('/?/group', {
+			method: 'POST',
+			body: form,
+			headers: { 'x-sveltekit-action': 'true' }
+		});
+		return (await res.json()) as { type: string; location?: string };
+	}, ids);
+	expect(merged.type).toBe('redirect');
+	const showId = Number(new URL(merged.location!, base).pathname.split('/').pop());
+	expect(showId).toBe(ids[0]);
+	const members = () =>
+		read<{ title: string }>(
+			`SELECT s.title FROM work_series ws JOIN series s ON s.id = ws.series_id
+			WHERE ws.work_id = ? ORDER BY ws.position`,
+			workId
+		).map((r) => r.title);
+	const seasonsOfShow = () =>
+		read<{ t: string }>(
+			`SELECT source_title AS t FROM series_season_facts WHERE series_id = ? ORDER BY season`,
+			showId
+		).map((r) => r.t);
+	try {
+		// The merge leaves the Work the show and its outside member.
+		expect(members()).toEqual([WORKED[0], OUTSIDER]);
+		await page.goto(`/series/${showId}`);
+		await page.getByRole('button', { name: 'SEASONS · EDIT' }).click();
+		const sheet = page.getByRole('dialog', { name: 'Edit seasons' });
+		await sheet.getByRole('button', { name: `Take ${WORKED[2]} out` }).click();
+		await page.waitForURL(new RegExp(`/series/${showId}\\?out=\\d+&from=3`));
+		const band = page.locator('.band', { hasText: 'S3 TAKEN OUT' });
+		await expect(band).toBeVisible();
+		// The season taken out is the Work's again, as it was before the merge.
+		expect(members()).toContain(WORKED[2]);
+
+		// The band's UNDO puts it back as S3, out of the Work again.
+		await band.getByRole('button', { name: 'UNDO' }).click();
+		await page.waitForURL(new RegExp(`/series/${showId}$`));
+		await expect(page.locator('.band', { hasText: 'TAKEN OUT' })).toHaveCount(0);
+		expect(seasonsOfShow()).toEqual(WORKED);
+		expect(members()).toEqual([WORKED[0], OUTSIDER]);
+
+		await page.getByRole('button', { name: 'SEASONS · EDIT' }).click();
+		await expect(sheet.locator('.rows .row .num')).toHaveText(['S1', 'S2', 'S3']);
+		await sheet.getByRole('button', { name: /UNGROUP · 3 SERIES/ }).click();
+		await page.waitForURL(new RegExp(`/series/${showId}\\?ungrouped=`));
+		// The Work whole again: every season and the outsider, each where it was.
+		await page.goto(`/work/${workId}`);
+		const parts = page.locator('.run .part');
+		await expect(parts).toHaveCount(4);
+		for (const [i, title] of [...WORKED, OUTSIDER].entries())
+			await expect(parts.nth(i)).toContainText(title);
+	} finally {
+		await page.request.post(`/series/${showId}?/ungroup`, {
+			form: { show: '1' },
+			headers: { accept: 'text/html', origin: base },
+			maxRedirects: 0
+		});
+	}
 });
 
 /**

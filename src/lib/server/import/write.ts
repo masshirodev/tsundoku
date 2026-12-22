@@ -28,7 +28,12 @@ import { parseKey } from '../../library/downloads.ts';
  * - What the source owns is refreshed: files, sizes, pages, availability.
  *   Read state only moves forward. What the reader edits -- rating,
  *   favourite, hidden, shelves, tags, kind, direction -- is set once, when
- *   the series is created, and never again.
+ *   the series is created, and never again. That is what an import never
+ *   overwrites, not the list of what the reader made of a series
+ *   (`Remembered`, remove-series.ts), which a take-out keeps: tags are here
+ *   because a plan carries them (a backup's, a gallery's own); a chosen
+ *   cover, `public` and the facts set here are not, because no plan writes
+ *   them -- the facts' own rule is the next point's.
  * - A title, a synopsis and a status are the source's until they are set here
  *   (doc/SERIES.md, "Who speaks for the source"). Of the plans written here only
  *   another app's backup speaks: a file tsundoku wrote carries our own words

@@ -7,6 +7,7 @@ import { ensureNamedRoot, writeSeries } from '../import/write.ts';
 import { dataPaths } from '../data-dirs.ts';
 import { join } from '../fspath.ts';
 import { fetchNewCover } from '../covers.ts';
+import { dropLeftovers, removeSeries } from '../remove-series.ts';
 import {
 	forgetSourceUse,
 	libraryIndex,
@@ -726,7 +727,8 @@ export function undoAdd(seriesId: number): boolean {
 		)
 		.get(seriesId) as { n: number };
 	if (touched.n > 0) return false;
-	d.prepare(`DELETE FROM series WHERE id = ?`).run(seriesId);
+	// Its cover was fetched at ADD: it goes with the row.
+	dropLeftovers(d, removeSeries(d, seriesId));
 	forgetSourceUse();
 	return true;
 }

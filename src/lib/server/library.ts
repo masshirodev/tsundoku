@@ -1,7 +1,7 @@
 import { watchingAt } from '../library/anime.ts';
 import { getDb } from './db.ts';
 import { m } from '../paraglide/messages.js';
-import { HIDDEN_SQL, IN_LIBRARY_SQL, VISIBLE_SQL } from './visibility.ts';
+import { HIDDEN_SQL, libraryWhere, visibleWhere } from './visibility.ts';
 import { getSetting } from './settings.ts';
 import { forgetSourceUse } from './library-sources.ts';
 import { catalogueConfigured } from './catalogues.ts';
@@ -63,10 +63,8 @@ import type {
  * rather than filtered in the page, so a hidden title never reaches the
  * browser at all while reveal is off.
  */
-const VISIBLE = VISIBLE_SQL;
-// Every listing here is the library's, so a browsing record is never in one.
-const visibility = (reveal: boolean) =>
-	reveal ? IN_LIBRARY_SQL : `${VISIBLE} AND ${IN_LIBRARY_SQL}`;
+// Every listing here is the library's (`libraryWhere`), so a browsing record is
+// never in one; a read by id (`seriesDetail`) asks only `visibleWhere`.
 
 /**
  * The kinds whose GROUP binds one book per volume into one novel
@@ -146,7 +144,7 @@ type CardRow = {
 function cardQuery(reveal: boolean, where: string, order: string, limit = ''): string {
 	// The members a part's place is counted among: the ones this viewer may see.
 	const members = `SELECT COUNT(*) FROM work_series n JOIN series s ON s.id = n.series_id
-			JOIN roots r ON r.id = s.root_id WHERE n.work_id = ws.work_id AND ${visibility(reveal)}`;
+			JOIN roots r ON r.id = s.root_id WHERE n.work_id = ws.work_id AND ${libraryWhere(reveal)}`;
 	return `
 	WITH picked AS MATERIALIZED (
 		SELECT s.id FROM series s JOIN roots r ON r.id = s.root_id WHERE ${where}
@@ -641,7 +639,7 @@ function listWhere(opts: ListOpts): { sql: string; params: unknown[] } {
 	const tag = tagClause(opts.tag ?? null);
 	const filters = filterClause(opts.filters, opts.reveal);
 	return {
-		sql: `${visibility(opts.reveal)} AND ${shelf.sql} AND ${tag.sql} AND ${filters.sql}`,
+		sql: `${libraryWhere(opts.reveal)} AND ${shelf.sql} AND ${tag.sql} AND ${filters.sql}`,
 		params: [...shelf.params, ...tag.params, ...filters.params]
 	};
 }
@@ -739,7 +737,7 @@ export function tileIds(opts: ListOpts & { seed?: number }): number[] {
 	const sort = opts.sort ?? 'recent';
 	const order = unitOrder(sort, opts.dir ?? naturalDir(sort), opts.shelf, opts.seed);
 	const rows = getDb()
-		.prepare(unitQuery(where.sql, visibility(opts.reveal), order))
+		.prepare(unitQuery(where.sql, libraryWhere(opts.reveal), order))
 		.all(...where.params) as UnitRow[];
 	const workIds = [...new Set(rows.map((r) => r.workId).filter((id): id is number => id != null))];
 	const parts = byWork(partsOfWorks(workIds, opts.reveal));
@@ -754,7 +752,7 @@ export function tileIds(opts: ListOpts & { seed?: number }): number[] {
 export function countSeries(reveal: boolean): number {
 	const row = getDb()
 		.prepare(
-			`SELECT COUNT(*) AS n FROM series s JOIN roots r ON r.id = s.root_id WHERE ${visibility(reveal)}`
+			`SELECT COUNT(*) AS n FROM series s JOIN roots r ON r.id = s.root_id WHERE ${libraryWhere(reveal)}`
 		)
 		.get() as { n: number };
 	return row.n;
@@ -767,7 +765,7 @@ export function countSeries(reveal: boolean): number {
  * screen on its own.
  */
 export function countTiles(reveal: boolean): number {
-	return countUnitsOf(visibility(reveal), []);
+	return countUnitsOf(libraryWhere(reveal), []);
 }
 
 /** A Work's parts grouped, for a page of tiles. */
@@ -959,7 +957,7 @@ export function listTiles(
 	const sort = opts.sort ?? 'recent';
 	const order = unitOrder(sort, opts.dir ?? naturalDir(sort), opts.shelf, opts.seed);
 	const rows = getDb()
-		.prepare(unitQuery(where.sql, visibility(opts.reveal), order, 'LIMIT ? OFFSET ?'))
+		.prepare(unitQuery(where.sql, libraryWhere(opts.reveal), order, 'LIMIT ? OFFSET ?'))
 		.all(...where.params, opts.limit ?? -1, opts.offset ?? 0) as UnitRow[];
 	if (rows.length === 0) return [];
 	const cards = cardsOf([...new Set(rows.map((r) => r.seriesId))], opts.reveal);
@@ -1007,7 +1005,7 @@ export function tilesOf(ids: readonly number[], reveal: boolean): GroupedCard[] 
 		OR s.id IN (SELECT x.series_id FROM work_series x WHERE x.work_id IN
 			(SELECT y.work_id FROM work_series y WHERE y.series_id IN (${asked}))))`;
 	const rows = getDb()
-		.prepare(unitQuery(`${all.sql} AND ${near}`, visibility(reveal), 'u.series'))
+		.prepare(unitQuery(`${all.sql} AND ${near}`, libraryWhere(reveal), 'u.series'))
 		.all(...all.params, want, ...all.params, want, ...all.params) as UnitRow[];
 	if (rows.length === 0) return [];
 	const cards = cardsOf([...new Set(rows.map((r) => r.seriesId))], reveal);
@@ -1091,7 +1089,7 @@ export function continueReading(
 	const db = getDb();
 	const open = `
 		FROM series s JOIN roots r ON r.id = s.root_id
-		WHERE ${visibility(reveal)}
+		WHERE ${libraryWhere(reveal)}
 			AND EXISTS (SELECT 1 FROM entries e WHERE e.series_id = s.id AND e.last_opened_at IS NOT NULL)
 			AND EXISTS (SELECT 1 FROM entries e WHERE e.series_id = s.id AND e.shadowed = 0 AND e.matter = '' AND e.read_at IS NULL)`;
 	const rows = db
@@ -1206,7 +1204,7 @@ export function continueReading(
 						WHERE e.series_id = s.id AND e.shadowed = 0 AND e.matter = '' AND e.read_at IS NULL)
 					THEN 1 ELSE 0 END) AS unfinished
 			FROM work_series ws JOIN series s ON s.id = ws.series_id JOIN roots r ON r.id = s.root_id
-			WHERE ${visibility(reveal)}
+			WHERE ${libraryWhere(reveal)}
 			GROUP BY ws.work_id
 			HAVING lastReadAt IS NOT NULL AND unfinished = 1
 			ORDER BY ws.work_id`
@@ -1301,7 +1299,7 @@ export function continueReading(
 
 export function listShelves(opts: { reveal: boolean; withNew: boolean }): Shelf[] {
 	const db = getDb();
-	const where = visibility(opts.reveal);
+	const where = libraryWhere(opts.reveal);
 	// A shelf's count is its tiles (doc/WORKS.md): a Work of three parts is one.
 	const n = (extra: string, ...params: unknown[]) => countUnitsOf(`${where} AND ${extra}`, params);
 
@@ -1407,7 +1405,7 @@ export function search(query: string, reveal: boolean, limit = 30): SearchResult
 	const like = widePattern(query);
 	const q = searchFold(query.trim());
 	const has = (name: string) => searchFold(name).includes(q);
-	const where = visibility(reveal);
+	const where = libraryWhere(reveal);
 
 	const tags = (
 		db
@@ -1563,7 +1561,7 @@ export function seriesDetail(id: number, reveal: boolean): SeriesDetail | null {
 	// Asked by id, a browsing record (doc/READING-ONLINE.md) is found: its player and
 	// reader run on it. Only hiddenness applies.
 	const row = db
-		.prepare(cardQuery(reveal, `s.id = ? AND ${reveal ? '1' : VISIBLE}`, 's.id'))
+		.prepare(cardQuery(reveal, `s.id = ? AND ${visibleWhere(reveal)}`, 's.id'))
 		.get(id) as CardRow | undefined;
 	if (!row) return null;
 	const collections = (
@@ -1725,7 +1723,7 @@ export function anyFollowed(reveal: boolean): boolean {
 	return !!getDb()
 		.prepare(
 			`SELECT 1 FROM series s JOIN roots r ON r.id = s.root_id
-			WHERE s.followed_at IS NOT NULL AND ${visibility(reveal)} LIMIT 1`
+			WHERE s.followed_at IS NOT NULL AND ${libraryWhere(reveal)} LIMIT 1`
 		)
 		.get();
 }

@@ -5,7 +5,8 @@ import { VISIBLE_SQL, visibleWhere } from '../visibility.ts';
 import type { NotRead } from '../../import/folder-plan.ts';
 import { pickedSources, type PickedReport } from './folder.ts';
 import { runImport, scanWaits } from './index.ts';
-import { remember, takeOutUnder } from './picked.ts';
+import { takeOutUnder } from './picked.ts';
+import { addLeftovers, dropLeftovers, noLeftovers, removeSeries } from '../remove-series.ts';
 import { SERVICE_NAME, SERVICES, rootOf, type CloudService } from '../../web/cloud/services.ts';
 
 /**
@@ -223,6 +224,7 @@ export function takeOutGone(
 			.all(full.slice(0, slash), full.slice(slash + 1)) as { id: number; series_id: number }[];
 	};
 	let out = 0;
+	const left = noLeftovers();
 	db.transaction(() => {
 		const taken = new Map<number, Set<number>>();
 		const kept: GoneFile[] = [];
@@ -238,19 +240,14 @@ export function takeOutGone(
 			if (!reveal && entriesOf(g.path, `NOT ${VISIBLE_SQL}`).length > 0) kept.push(g);
 		}
 		const count = db.prepare(`SELECT COUNT(*) FROM entries WHERE series_id = ?`).pluck();
-		const keyOf = db.prepare(`SELECT origin_key FROM series WHERE id = ?`).pluck();
-		const keep = db.prepare(
-			`INSERT OR REPLACE INTO remembered_series (origin_key, remembered_at, state) VALUES (?, ?, ?)`
-		);
 		for (const [seriesId, ids] of taken) {
-			const emptied = (count.get(seriesId) as number) === ids.size;
-			const key = emptied ? (keyOf.get(seriesId) as string | null) : null;
-			// Remembered before its chapters go, so their reading comes back with
-			// the files; a restore only writes onto chapters the scan made again.
-			if (key) keep.run(key, now, JSON.stringify(remember(db, seriesId)));
-			for (const id of ids) db.prepare(`DELETE FROM entries WHERE id = ?`).run(id);
+			// An emptied series goes whole, its chapters with it, and is
+			// remembered first, while they are there, so their reading comes back
+			// with the files; a restore only writes onto chapters the scan made again.
+			if ((count.get(seriesId) as number) === ids.size)
+				addLeftovers(left, removeSeries(db, seriesId, { remember: { now } }));
+			else for (const id of ids) db.prepare(`DELETE FROM entries WHERE id = ?`).run(id);
 			out += ids.size;
-			if (emptied) db.prepare(`DELETE FROM series WHERE id = ?`).run(seriesId);
 		}
 		if (reveal) clearGone(db, service);
 		else
@@ -259,6 +256,7 @@ export function takeOutGone(
 				service
 			);
 	})();
+	dropLeftovers(db, left);
 	return out;
 }
 
@@ -278,13 +276,16 @@ export function removeCloud(
 ): number[] {
 	const r = cloudRecord(db, service, true);
 	if (!r) return [];
-	return db
+	const left = noLeftovers();
+	const ids = db
 		.transaction((): number[] => {
-			const ids = opts.takeOut ? takeOutUnder(db, r.root, now) : [];
+			const ids = opts.takeOut ? takeOutUnder(db, r.root, now, left) : [];
 			db.prepare(`DELETE FROM cloud_source WHERE service = ?`).run(service);
 			return ids;
 		})
 		.immediate();
+	dropLeftovers(db, left);
+	return ids;
 }
 
 /** Whether a series' path is a service's, and which. */

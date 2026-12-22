@@ -1,16 +1,16 @@
 import type Database from 'better-sqlite3';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, rename, rm, unlink } from 'node:fs/promises';
+import { cp, mkdir, rename, rm } from 'node:fs/promises';
 import { dirname, join, relative } from './fspath.ts';
 import { getDb } from './db.ts';
 import { seriesDetail } from './library.ts';
 import { libraryRoot } from './import/index.ts';
-import { coverDir } from './covers.ts';
 import { isUnder } from './paths.ts';
 import { SAMPLE_PREFIX } from './pages/sample.ts';
 import { dataPaths } from './data-dirs.ts';
 import { heldBy, heldByEntry, removeHighlightRows, unlinkCopies } from './highlights.ts';
-import { bury, scopesOf } from './tombstones.ts';
+import { bury } from './tombstones.ts';
+import { dropLeftovers, noLeftovers, removeSeries, seriesScopes } from './remove-series.ts';
 import { edition, hasDisk } from './edition.ts';
 import { roomMayHaveCome, syncPhone } from './engine/worker.ts';
 
@@ -34,6 +34,11 @@ import { roomMayHaveCome, syncPhone } from './engine/worker.ts';
  * transaction as the rows.
  *
  * Only files inside the library folder are ever moved.
+ *
+ * The rows, the tombstone, the highlights and the cover file are
+ * `removeSeries`' (remove-series.ts), as for every path that takes a series
+ * out. The trash stays here: it is a move of the library's own files,
+ * awaited before the transaction, which a synchronous one cannot hold.
  */
 
 export function trashDir(): string {
@@ -159,27 +164,6 @@ export type DeleteResult = {
 export type DeleteOptions = { now?: number; highlights?: boolean };
 
 /** `now` alone is how older callers pass it; both shapes are taken. */
-/**
- * The scopes a series' chapters are buried at (`scopesOf`): its own key's
- * source, and every source it is also found by, its seasons' keys and the
- * keys a MOVE left, so a scan of any of them still passes a deleted chapter
- * by. Read before the series row goes, which takes those rows with it.
- */
-function seriesScopes(
-	db: Database.Database,
-	seriesId: number,
-	originKey: string | null,
-	...more: (string | null)[]
-): string[] {
-	const others = db
-		.prepare(
-			`SELECT origin_key AS k FROM series_season_facts WHERE series_id = ?
-			UNION ALL SELECT origin_key FROM series_former_keys WHERE series_id = ?`
-		)
-		.all(seriesId, seriesId) as { k: string | null }[];
-	return scopesOf(originKey, [...others.map((r) => r.k), ...more]);
-}
-
 const optionsOf = (o: number | DeleteOptions | undefined): Required<DeleteOptions> =>
 	typeof o === 'number'
 		? { now: o, highlights: false }
@@ -222,36 +206,17 @@ export async function deleteSeries(
 		// Only what the viewer can see goes with it: a hidden highlight the
 		// viewer can't see is never deleted blind (doc/HIGHLIGHTS.md).
 		const theirs = highlights ? heldBy([id], reveal, db).ids : [];
-		const copies = db
-			.transaction((): string[] => {
-				// A grouped book's own key, and a merged show's seasons' keys:
-				// the deletion buries each at its source, as its own series'
-				// deletion would, so no scan of a season brings it back. Read
-				// here, before the series row's delete cascades both tables away.
-				const ownKeys = (
-					db
-						.prepare(
-							`SELECT eo.origin_key AS k FROM entry_origins eo JOIN entries e ON e.id = eo.entry_id
-							WHERE e.series_id = ?
-							UNION SELECT origin_key FROM series_season_facts
-							WHERE series_id = ? AND origin_key IS NOT NULL`
-						)
-						.all(id, id) as { k: string }[]
-				).map((r) => r.k);
-				bury(db, [row.origin_key ?? '', ...ownKeys], row.title, now);
-				// Its chapters at its own source, and at every source it is found by:
-				// the same paths at a mirror are another series' (tombstones.ts).
-				for (const scope of seriesScopes(db, id, row.origin_key))
-					bury(db, buried, row.title, now, scope);
-				db.prepare(`DELETE FROM series WHERE id = ?`).run(id);
-				const { gone, files } = removeHighlightRows(theirs, db);
-				result.highlights += gone;
-				return files;
-			})
+		const left = db
+			.transaction(() =>
+				removeSeries(db, id, {
+					bury: { now, title: row.title, urls: buried },
+					highlights: theirs
+				})
+			)
 			.immediate();
+		result.highlights += left.highlights;
 		// Only once the rows' delete has committed (doc/HIGHLIGHTS.md).
-		unlinkCopies(copies);
-		await unlink(join(coverDir(), `${id}.webp`)).catch(() => undefined);
+		dropLeftovers(db, left);
 		result.series += 1;
 		result.entries += entries.length;
 	}
@@ -291,6 +256,7 @@ export async function deleteBook(
 	const theirs = highlights ? heldByEntry(entryId, reveal, db) : [];
 	let removed = 0;
 	let copies: string[] = [];
+	let left = noLeftovers();
 	const seriesGone = db
 		.transaction((): boolean => {
 			({ gone: removed, files: copies } = removeHighlightRows(theirs, db));
@@ -305,19 +271,21 @@ export async function deleteBook(
 			for (const scope of seriesScopes(db, seriesId, row.origin_key, own?.k ?? null))
 				bury(db, [entries[0].source_url], title || row.title, now, scope);
 			db.prepare(`DELETE FROM entries WHERE id = ?`).run(entryId);
-			const left = db
+			const rest = db
 				.prepare(`SELECT id FROM entries WHERE series_id = ? ORDER BY position, id`)
 				.all(seriesId) as { id: number }[];
-			if (left.length === 0) {
-				db.prepare(`DELETE FROM series WHERE id = ?`).run(seriesId);
+			if (rest.length === 0) {
+				// Its last book: the series goes, and its cover file after the commit.
+				left = removeSeries(db, seriesId);
 				return true;
 			}
 			const set = db.prepare(`UPDATE entries SET position = ? WHERE id = ?`);
-			left.forEach((e, i) => set.run(i + 1, e.id));
+			rest.forEach((e, i) => set.run(i + 1, e.id));
 			return false;
 		})
 		.immediate();
 	// Only once the book's delete has committed: a rollback keeps both row and copy.
 	unlinkCopies(copies);
+	dropLeftovers(db, left);
 	return { series: seriesGone ? 1 : 0, entries: 1, files, seriesGone, highlights: removed };
 }

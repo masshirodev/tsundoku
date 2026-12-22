@@ -1,6 +1,7 @@
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { isRevealed } from '$lib/server/prefs';
+import { seenEntryOr404 } from '$lib/server/seen';
 import { readBookCover } from '$lib/server/covers';
 
 /**
@@ -10,6 +11,7 @@ import { readBookCover } from '$lib/server/covers';
  * is off.
  */
 export const GET: RequestHandler = async ({ params, cookies, url }) => {
+	seenEntryOr404(params.id, isRevealed(cookies));
 	const cover = await readBookCover(Number(params.id), isRevealed(cookies));
 	if (!cover) error(404, 'not found');
 	return new Response(new Uint8Array(cover.body), {

@@ -1377,6 +1377,98 @@ function filePlan(
 	};
 }
 
+describe('✕ on a season that was in a Work, then its UNDO', () => {
+	/** ✕ on season `n` of the show, then the band's UNDO: S`n` again, in the show. */
+	const roundTrip = (n: number) => {
+		const taken = books.takeOutSeason(101, n, NOW);
+		books.putSeasonBack(101, taken, n, NOW + 1);
+		expect(facts.seasonFacts(101, db).map((f) => f.season)).toEqual([1, 2, 3]);
+		expect(db.prepare(`SELECT series_id FROM season_merges`).pluck().all()).toEqual([101]);
+		return taken;
+	};
+	const membersOf = (work: number) =>
+		db
+			.prepare(`SELECT series_id FROM work_series WHERE work_id = ? ORDER BY position`)
+			.pluck()
+			.all(work);
+
+	it('the seed’s Work, every season of it merged', () => {
+		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
+		roundTrip(2);
+		books.ungroupSeasons(101, NOW);
+		expect(membersOf(5)).toEqual([101, 102, 103]);
+	});
+
+	it('a Work that holds the show and a member outside the merge', () => {
+		outsider(9, 'A Movie', 'aniyomi:7:/movie');
+		db.prepare(`DELETE FROM work_series WHERE work_id = 5`).run();
+		db.prepare(
+			`INSERT INTO work_series (work_id, series_id, position)
+			VALUES (5, 101, 1), (5, 102, 2), (5, 103, 3), (5, 9, 4)`
+		).run();
+		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
+		expect(membersOf(5)).toEqual([101, 9]);
+		roundTrip(3);
+		// Back in the show, so out of the Work again, which keeps the show as it had it.
+		expect(membersOf(5)).toEqual([101, 9]);
+		books.ungroupSeasons(101, NOW);
+		expect(membersOf(5)).toEqual([101, 102, 103, 9]);
+	});
+
+	it('a Work of the show made while merged, and the season taken out into it', () => {
+		outsider(9, 'A Movie', 'aniyomi:7:/movie');
+		db.exec(`DELETE FROM work_series; DELETE FROM works`);
+		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
+		const made = works.createWork({ seriesIds: [101, 9], name: 'Later', now: NOW + 1 }).work;
+		roundTrip(2);
+		expect(membersOf(made.id)).toEqual([101, 9]);
+	});
+
+	it('a Work that holds one season and a member outside the merge', () => {
+		outsider(9, 'A Movie', 'aniyomi:7:/movie');
+		db.prepare(`DELETE FROM work_series WHERE work_id = 5`).run();
+		db.prepare(
+			`INSERT INTO work_series (work_id, series_id, position) VALUES (5, 102, 1), (5, 9, 2)`
+		).run();
+		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
+		const merged = membersOf(5);
+		roundTrip(2);
+		expect(membersOf(5)).toEqual(merged);
+		books.ungroupSeasons(101, NOW);
+		expect(membersOf(5)).toEqual([102, 9]);
+	});
+
+	it('refuses the season back from a Work made since around it, the merge’s own ended', () => {
+		outsider(9, 'A Movie', 'aniyomi:7:/movie');
+		db.prepare(`DELETE FROM work_series WHERE work_id = 5`).run();
+		db.prepare(
+			`INSERT INTO work_series (work_id, series_id, position)
+			VALUES (5, 101, 1), (5, 102, 2), (5, 103, 3), (5, 9, 4)`
+		).run();
+		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
+		expect(books.takeOutSeason(101, 3, NOW)).toBe(103);
+		works.ungroup(5);
+		works.createWork({ seriesIds: [103, 9], name: 'A stranger', now: NOW + 1 });
+		expect(() => books.putSeasonBack(101, 103, 3, NOW + 2)).toThrow('is in a Work');
+	});
+
+	it('a Work ended while merged', () => {
+		outsider(9, 'A Movie', 'aniyomi:7:/movie');
+		db.prepare(`DELETE FROM work_series WHERE work_id = 5`).run();
+		db.prepare(
+			`INSERT INTO work_series (work_id, series_id, position)
+			VALUES (5, 101, 1), (5, 102, 2), (5, 103, 3), (5, 9, 4)`
+		).run();
+		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
+		works.ungroup(5);
+		roundTrip(2);
+		// Nothing to give the season back to: no live Work is made of the ended one.
+		expect(
+			db.prepare(`SELECT 1 FROM works WHERE id = 5 AND reserve_at IS NULL`).get()
+		).toBeUndefined();
+	});
+});
+
 describe('a file gained while merged', () => {
 	const give = () => {
 		const root = mkdtempSync(join(tmpdir(), 'seasons-gained-'));

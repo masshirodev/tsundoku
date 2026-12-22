@@ -27,7 +27,12 @@
 	import type { QueuedFrom, ReviewCandidate } from '$lib/server/catalogue';
 	import type { RanobeReviewCandidate, Sibling } from '$lib/server/ranobe-review';
 	import type { TmdbReviewCandidate } from '$lib/server/tmdb-links';
-	import type { RefusedPick, RelationOffer, SeasonUndoFacts } from '$lib/server/season-links';
+	import type {
+		LinkClaim,
+		RefusedPick,
+		RelationOffer,
+		SeasonUndoFacts
+	} from '$lib/server/season-links';
 
 	/**
 	 * The link review (doc/LINKS.md, doc/RANOBE.md): one series at a time, the
@@ -126,6 +131,8 @@
 			many?: number[];
 			/** LINK N SEASONS' UNDO: the seasons the post wrote, as they stood. */
 			facts?: SeasonUndoFacts;
+			/** LINK's UNDO: the link its answer named, the one UNDO may take back (doc/UNDO.md). */
+			claim?: LinkClaim;
 		} | null;
 		before: { queue: string[]; done: number };
 		/** A search's UNDO: the series as it was before, candidates and all. */
@@ -354,7 +361,8 @@
 				// The season the decision was about: UNDO takes that one back, not
 				// whichever the page happens to open on.
 				...(on ? { season: on.no, part: on.part } : {}),
-				was: kind === 'search' ? ((answer.was as QueuedFrom) ?? null) : undefined
+				was: kind === 'search' ? ((answer.was as QueuedFrom) ?? null) : undefined,
+				claim: kind === 'link' ? (answer.claim as LinkClaim | undefined) : undefined
 			},
 			before
 		};
@@ -374,7 +382,8 @@
 			part: u.undo.part,
 			was: u.undo.was,
 			many: u.undo.many,
-			facts: u.undo.facts
+			facts: u.undo.facts,
+			claim: u.undo.claim
 		});
 		if (!r?.ok) {
 			// A refusal says why (LINK N SEASONS' too). No answer at all has no body.
@@ -468,7 +477,10 @@
 				failed = failText(r, it.service);
 				return;
 			}
-			const a = (await r.json().catch(() => ({}))) as { relations?: RelationOffer[] };
+			const a = (await r.json().catch(() => ({}))) as {
+				relations?: RelationOffer[];
+				claim?: LinkClaim;
+			};
 			// No rest to show (AniList unreachable, or no chain neighbour inside the
 			// show's seasons): staying would redraw the untouched review, so the LINK
 			// goes back to the series as a one-season show's does.
@@ -491,7 +503,8 @@
 					service: it.service,
 					series: it.seriesId,
 					season: season.no,
-					part: season.part
+					part: season.part,
+					claim: a.claim
 				},
 				before
 			};

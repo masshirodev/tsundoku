@@ -6,6 +6,13 @@
  * series is the same 404 as a missing one, before anything is answered or
  * started; with reveal on each works. Against the fake OPDS server, as
  * tests/opds-library-db.spec.ts does.
+ *
+ * Then the route guards (src/lib/server/seen.ts) through the routes' own
+ * handlers, one per kind of id: the server's series page (its CANCEL and READ
+ * take an entry id from the form), a series by id, a Work by id, and the
+ * phone's keep plan, which asks with reveal off whatever the cookie says.
+ * tests/visibility-guard.spec.ts holds the shape (every `[id]` route calls a
+ * guard); these hold what the guard does.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -30,6 +37,14 @@ const { revealValue, REVEAL_COOKIE } = await import('$lib/server/prefs');
 const { SESSION_COOKIE } = await import('$lib/server/session');
 const download = await import('../src/routes/read/[entry]/download/+page.server');
 const screen = await import('../src/routes/series/[id]/+page.server');
+const onServer = await import('../src/routes/browse/server/[id]/series/+page.server');
+const seriesApi = await import('../src/routes/api/series/[id]/+server');
+const keepApi = await import('../src/routes/api/keep/series/[id]/+server');
+const workScreen = await import('../src/routes/work/[id]/+page.server');
+const addable = await import('../src/routes/work/[id]/addable/+server');
+const works = await import('$lib/server/works');
+const manage = await import('$lib/server/engine/manage');
+const plugins = await import('$lib/server/novels/plugins');
 
 type Found = Extract<Awaited<ReturnType<typeof checkServer>>, { kind: 'found' }>;
 const BASIC = { kind: 'basic' as const, user: OPDS_USER, password: OPDS_PASSWORD };
@@ -105,7 +120,7 @@ async function opdsSeries(path: string) {
 	const s = servers.listServers()[0] ?? servers.addServer(found, '', BASIC);
 	const href = `${calibre.url}/opds/x/${path}`;
 	const id = library.addSeries(s, href, await client.feedOf(s, href));
-	return { id, books: library.entriesOfBooks(id, library.seriesKey(s, href)) };
+	return { id, server: s.id, href, books: library.entriesOfBooks(id, library.seriesKey(s, href)) };
 }
 
 const hide = (id: number) => getDb().prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(id);
@@ -114,7 +129,9 @@ const rootOf = (id: number) =>
 
 beforeEach(() => {
 	const db = getDb();
-	db.exec(`DELETE FROM series; DELETE FROM tombstones; UPDATE roots SET hidden = 0;`);
+	db.exec(
+		`DELETE FROM works; DELETE FROM series; DELETE FROM tombstones; UPDATE roots SET hidden = 0;`
+	);
 	keep.forgetKeeps();
 });
 
@@ -239,5 +256,224 @@ describe('KEEP OFFLINE on the series page', () => {
 		hide(other.id);
 		expect(await seriesAction('opdsKeepOne', shown.id, false, theirs)).toEqual({ status: 404 });
 		expect(keep.keepState(theirs)).toBeNull();
+	});
+});
+
+/** A form action of the server's series page, with `fields` in its form. */
+const serverAction = (
+	name: 'cancel' | 'read',
+	server: number,
+	fields: Record<string, string>,
+	reveal: boolean
+) =>
+	outcome(() => {
+		const body = new FormData();
+		for (const [k, v] of Object.entries(fields)) body.append(k, v);
+		return (onServer.actions[name] as unknown as Fn)({
+			request: new Request(`http://localhost/browse/server/${server}/series?/${name}`, {
+				method: 'POST',
+				body
+			}),
+			params: { id: String(server) },
+			url: new URL(`http://localhost/browse/server/${server}/series`),
+			cookies: cookies(reveal)
+		});
+	});
+
+/** A `+server.ts` handler's answer: its status, thrown or returned. */
+const answer = async (run: () => unknown): Promise<number> => {
+	const o = await outcome(run);
+	return o.status ?? (o.value as Response).status;
+};
+
+describe("a server's series page with ids from its form", () => {
+	it('cancels nothing of a hidden series with reveal off: the same 404 as a missing book', async () => {
+		keep.forgetKeeps(100);
+		const { id, server, books } = await opdsSeries('series-s3');
+		const b = books.get('urn:fake:b31')!.id;
+		keep.keepBook(b);
+		hide(id);
+		const missing = await serverAction('cancel', server, { entry: '999999' }, false);
+		expect(missing).toEqual({ status: 404 });
+		expect(await serverAction('cancel', server, { entry: String(b) }, false)).toEqual(missing);
+		const s = await until(
+			() => keep.keepState(b),
+			(x) => x?.state !== 'running'
+		);
+		expect(s?.state).toBe('done');
+	});
+
+	it("cancels a hidden series' download with reveal on", async () => {
+		keep.forgetKeeps(100);
+		const { id, server, books } = await opdsSeries('series-s3');
+		const b = books.get('urn:fake:b31')!.id;
+		hide(id);
+		keep.keepBook(b);
+		expect((await serverAction('cancel', server, { entry: String(b) }, true)).value).toEqual({
+			cancelled: b
+		});
+		const s = await until(
+			() => keep.keepState(b),
+			(x) => x?.state !== 'running'
+		);
+		expect(s?.state).toBe('cancelled');
+	});
+
+	it("starts no download of a hidden library series' book with reveal off, and says no such book", async () => {
+		keep.forgetKeeps(100);
+		const { id, server, href, books } = await opdsSeries('series-s3');
+		const b = books.get('urn:fake:b31')!.id;
+		hide(id);
+		const read = { feed: href, read: 'urn:fake:b31' };
+		const off = await serverAction('read', server, read, false);
+		expect(off.status).toBeUndefined();
+		expect(off.value).toMatchObject({ status: 404 });
+		const none = await serverAction('read', server, { ...read, read: 'urn:fake:nothing' }, false);
+		expect(off).toEqual(none);
+		expect(keep.keepState(b)).toBeNull();
+		// With reveal on, READ starts the download and opens its page.
+		expect(await serverAction('read', server, read, true)).toEqual({ status: 303 });
+		expect(keep.keepState(b)).not.toBeNull();
+	});
+});
+
+describe('the route guards', () => {
+	it("answer a merge's placeholder as a missing series, with reveal on as off, before the library is asked", async () => {
+		const { id } = await opdsSeries('series-s3');
+		const get = (reveal: boolean) =>
+			answer(() =>
+				(seriesApi.GET as unknown as Fn)({ params: { id: String(id) }, cookies: cookies(reveal) })
+			);
+		expect(await get(false)).toBe(200);
+		// `seriesDetail` alone finds a placeholder: the guard runs first and refuses it.
+		getDb().prepare(`UPDATE series SET reserve_at = 1 WHERE id = ?`).run(id);
+		expect(await get(true)).toBe(404);
+		expect(await get(false)).toBe(404);
+	});
+
+	it("refuse a hidden series' keep plan with reveal on: it is never kept", async () => {
+		const { id } = await opdsSeries('series-s3');
+		hide(id);
+		const plan = await outcome(() =>
+			(keepApi.GET as unknown as Fn)({ params: { id: String(id) }, cookies: cookies(true) })
+		);
+		expect(plan).toEqual({ status: 404 });
+	});
+
+	it('answer a Work hidden whole as a missing one with reveal off, on its reads and its writes', async () => {
+		const a = await opdsSeries('series-s3');
+		const b = await opdsSeries('series-s1');
+		const facts = works.createWork({ seriesIds: [a.id, b.id], name: 'Two' });
+		const workId = facts.work.id;
+		const made = facts.work.createdAt;
+		const pick = (reveal: boolean, id = workId) =>
+			answer(() =>
+				(addable.GET as unknown as Fn)({
+					params: { id: String(id) },
+					url: new URL(`http://localhost/work/${id}/addable`),
+					cookies: cookies(reveal)
+				})
+			);
+		const rate = (reveal: boolean) =>
+			outcome(() => {
+				const body = new FormData();
+				body.append('rating', '8');
+				body.append('made', String(made));
+				return (workScreen.actions.rate as unknown as Fn)({
+					request: new Request(`http://localhost/work/${workId}?/rate`, { method: 'POST', body }),
+					params: { id: String(workId) },
+					cookies: cookies(reveal)
+				});
+			});
+		const rating = () =>
+			getDb().prepare(`SELECT rating FROM series WHERE id = ?`).pluck().get(a.id) as number | null;
+		expect(await pick(false)).toBe(200);
+
+		hide(a.id);
+		hide(b.id);
+		expect(await pick(false)).toBe(404);
+		expect(await pick(false, 999_999)).toBe(404);
+		expect(await pick(true)).toBe(200);
+		// A write with the right moment, posted by hand with reveal off: refused as
+		// an ended Work is, and nothing is written.
+		const refused = await rate(false);
+		expect(refused.value).toMatchObject({ status: 400, data: { stale: true } });
+		expect(rating() ?? 0).toBe(0);
+		expect((await rate(true)).value).toEqual({ ok: true });
+		expect(rating()).toBe(8);
+	});
+
+	it('show a Work with one part hidden to reveal off', async () => {
+		const a = await opdsSeries('series-s3');
+		const b = await opdsSeries('series-s1');
+		const workId = works.createWork({ seriesIds: [a.id, b.id], name: 'Two' }).work.id;
+		hide(a.id);
+		const page = await outcome(() =>
+			(workScreen.load as unknown as Fn)({
+				params: { id: String(workId) },
+				cookies: cookies(false)
+			})
+		);
+		expect(page.value).toMatchObject({ parts: [{ seriesId: b.id }] });
+	});
+});
+
+describe('what reveal hides, asked in SQL', () => {
+	/** A Mihon series from source `src`, one chapter queued, hidden or not. */
+	function sourceSeries(key: string, url: string, hidden: boolean): number {
+		const db = getDb();
+		const root = db.prepare(`SELECT id FROM roots ORDER BY id LIMIT 1`).pluck().get() as number;
+		const id = db
+			.prepare(
+				`INSERT INTO series (root_id, title, kind, hidden, origin_key, path, added_at)
+				VALUES (?, ?, 'manga', ?, ?, '', 0) RETURNING id`
+			)
+			.pluck()
+			.get(root, url, hidden ? 1 : 0, key) as number;
+		const entry = db
+			.prepare(
+				`INSERT INTO entries (series_id, position, label, source_url, added_at)
+				VALUES (?, 1, 'Ch. 1', ?, 0) RETURNING id`
+			)
+			.pluck()
+			.get(id, `${url}/1`) as number;
+		db.prepare(
+			`INSERT INTO download_queue (entry_id, series_id, position, queued_at) VALUES (?, ?, 1, 0)`
+		).run(entry, id);
+		return id;
+	}
+
+	it("counts an extension's series and queued chapters for REMOVE only as reveal shows them", async () => {
+		const db = getDb();
+		db.exec(
+			`DELETE FROM download_queue; DELETE FROM engine_sources; DELETE FROM engine_extensions;`
+		);
+		db.prepare(
+			`INSERT OR IGNORE INTO engine_repos (id, base, name, fingerprint, added_at) VALUES (1, 'https://r/', 'Repo', 'f', 0)`
+		).run();
+		db.prepare(
+			`INSERT INTO engine_extensions (pkg, repo_id, name, kind, version_code, version_name, lib, handle, installed_at, updated_at, failed)
+			VALUES ('x.pkg', 1, 'Ext', 'manga', 1, '1.0', '1.4', ?, 0, 0, '')`
+		).run('x'.padEnd(64, '0'));
+		db.prepare(
+			`INSERT INTO engine_sources (id, pkg, name, lang, base_url) VALUES ('901', 'x.pkg', 'Ext', 'en', '')`
+		).run();
+		sourceSeries('mihon:901:/seen', '/seen', false);
+		sourceSeries('mihon:901:/hidden', '/hidden', true);
+		expect(manage.removal('x.pkg', false)).toMatchObject({ series: 1, queued: 1 });
+		expect(manage.removal('x.pkg', true)).toMatchObject({ series: 2, queued: 2 });
+	});
+
+	it("counts a novel plugin's series for REMOVE only as reveal shows them", () => {
+		const db = getDb();
+		db.exec(`DELETE FROM novel_plugins;`);
+		db.prepare(
+			`INSERT INTO novel_plugins (id, name, site, lang, version, hash, installed_at, updated_at, failed)
+			VALUES ('plug', 'Plug', 'https://p/', 'en', '1.0.0', ?, 0, 0, '')`
+		).run('p'.repeat(64));
+		sourceSeries('lnreader:plug:/seen', '/seen', false);
+		sourceSeries('lnreader:plug:/hidden', '/hidden', true);
+		expect(plugins.pluginRemoval('plug', false)).toMatchObject({ series: 1 });
+		expect(plugins.pluginRemoval('plug', true)).toMatchObject({ series: 2 });
 	});
 });

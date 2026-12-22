@@ -1,6 +1,7 @@
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { isRevealed } from '$lib/server/prefs';
+import { seenWorkOr404 } from '$lib/server/seen';
 import { pictureType, readPicture } from '$lib/server/series-covers';
 import { mayUseForWork, workOwner } from '$lib/server/works';
 
@@ -9,6 +10,7 @@ import { mayUseForWork, workOwner } from '$lib/server/works';
  * drawn over. Never one taken from a part that is hidden, with reveal off.
  */
 export const GET: RequestHandler = async ({ params, cookies }) => {
+	seenWorkOr404(params.id, isRevealed(cookies));
 	const reveal = isRevealed(cookies);
 	const owner = workOwner(Number(params.id), reveal);
 	const bytes =
