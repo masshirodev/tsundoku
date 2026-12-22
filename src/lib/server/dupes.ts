@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import type Database from 'better-sqlite3';
 import type { ReadStream } from 'node:fs';
 import { getDb } from './db.ts';
 import { fillLanguages } from './gallery-language.ts';
@@ -15,7 +16,7 @@ import { sharedStart } from '../library/books.ts';
 import { kindsGrouped } from '../library/kinds.ts';
 import { serviceOfPath } from '../web/cloud/services.ts';
 import { SAMPLE_PREFIX } from './pages/sample.ts';
-import { langCode, partOfBigger } from '../library/editions.ts';
+import { baseToEdition, langCode, partOfBigger } from '../library/editions.ts';
 import {
 	candidatePairs,
 	confidence,
@@ -64,6 +65,7 @@ type Row = {
 	hidden: number;
 	books: number;
 	position: number;
+	work: string | null;
 };
 
 const TAG = (ns: string) => `COALESCE(
@@ -82,6 +84,7 @@ function copyOf(entryId: number, size: [number, number] = [0, 0]): Copy | null {
 				e.read_at, e.last_position, e.rating AS erating, e.favourite AS efav,
 				s.rating AS srating, s.favourite AS sfav, NOT ${VISIBLE_SQL} AS hidden, e.position,
 				(SELECT COUNT(*) FROM entries x WHERE x.series_id = s.id AND x.shadowed = 0) AS books,
+				(SELECT w.name FROM work_series ws JOIN works w ON w.id = ws.work_id WHERE ws.series_id = s.id) AS work,
 				COALESCE(e.language, ${TAG('language')}) AS language, ${TAG('source')} AS site
 			FROM entries e JOIN series s ON s.id = e.series_id JOIN roots r ON r.id = s.root_id
 			WHERE e.id = ?`
@@ -112,6 +115,7 @@ function copyOf(entryId: number, size: [number, number] = [0, 0]): Copy | null {
 		read: r.read_at !== null ? 'read' : r.last_position !== null ? r.last_position + 1 : null,
 		shelves,
 		series: single ? null : { id: r.series_id, title: r.stitle, position: r.position },
+		work: r.work,
 		hidden: !!r.hidden
 	};
 }
@@ -608,10 +612,91 @@ export async function applyPending(now = Date.now()): Promise<PendingApplied> {
 	return { applied, refused, failed };
 }
 
+/** Where a page of the copy that goes is in the kept one (0-based), by the pair's lined-up pages. */
+function pageIn(keepId: number, loseId: number): (page: number) => number {
+	const stored = getDb()
+		.prepare(`SELECT rows FROM dupe_pairs WHERE a = ? AND b = ?`)
+		.get(Math.min(keepId, loseId), Math.max(keepId, loseId)) as { rows: string } | undefined;
+	if (!stored) return (page) => page;
+	const { rows } = JSON.parse(stored.rows) as Stored;
+	const lined = loseId < keepId ? rows : rows.map((r) => ({ a: r.b, b: r.a }));
+	return (page) => baseToEdition(lined, page).page;
+}
+
+/**
+ * A series about to leave hands its place in a Work to the one that stands for
+ * it now. One already in a Work stays there: a series is in one at most. The
+ * books rule holds here too: a Work is all hidden or all visible.
+ */
+function handWork(db: Database.Database, from: number, to: number): void {
+	const inWork = db.prepare(`SELECT 1 FROM work_series WHERE series_id = ?`);
+	if (from === to || !inWork.get(from) || inWork.get(to)) return;
+	const visible = db
+		.prepare(`SELECT ${VISIBLE_SQL} FROM series s JOIN roots r ON r.id = s.root_id WHERE s.id = ?`)
+		.pluck();
+	if (visible.get(from) !== visible.get(to))
+		throw new DupeRefused("hidden and visible series can't share a Work");
+	db.prepare(`UPDATE work_series SET series_id = ? WHERE series_id = ?`).run(to, from);
+}
+
+/**
+ * The records that name the copy that goes, named to the kept one before the
+ * delete would take them: its reading history, its highlights, its tags and
+ * people, and a series cover chosen from it. A record keeps the page it was
+ * made at. The language and the site stay behind: they say what a file is, not
+ * what the book is.
+ */
+function handRecords(
+	db: Database.Database,
+	keepId: number,
+	lose: Copy,
+	page: (page: number) => number
+): void {
+	const seriesId = db
+		.prepare(`SELECT series_id FROM entries WHERE id = ?`)
+		.pluck()
+		.get(keepId) as number;
+	for (const table of ['reading_events', 'highlights']) {
+		db.prepare(`UPDATE ${table} SET entry_id = ?, series_id = ? WHERE entry_id = ?`).run(
+			keepId,
+			seriesId,
+			lose.entryId
+		);
+		// A single's series goes with it, and what names only the series would too.
+		if (!lose.series && lose.seriesId !== seriesId)
+			db.prepare(`UPDATE ${table} SET series_id = ? WHERE series_id = ? AND entry_id IS NULL`).run(
+				seriesId,
+				lose.seriesId
+			);
+	}
+	// The keys a highlight finds its way back by are its entry's.
+	db.prepare(
+		`UPDATE highlights SET (number, season) =
+			(SELECT COALESCE(episode_number, position), season FROM entries WHERE id = ?)
+		WHERE entry_id = ?`
+	).run(keepId, keepId);
+
+	const theirs = lose.series
+		? `SELECT tag_id FROM entry_tags WHERE entry_id = ${lose.entryId}`
+		: `SELECT tag_id FROM series_tags WHERE series_id = ${lose.seriesId}`;
+	const tags = `SELECT ?, t.id FROM tags t
+		WHERE t.id IN (${theirs}) AND t.namespace NOT IN ('language', 'source')`;
+	db.prepare(`INSERT OR IGNORE INTO series_tags (series_id, tag_id) ${tags}`).run(seriesId);
+	if (copyOf(keepId)?.series)
+		db.prepare(`INSERT OR IGNORE INTO entry_tags (entry_id, tag_id) ${tags}`).run(keepId);
+
+	const cover = db.prepare(`UPDATE series SET cover_entry = ?, cover_page = ? WHERE id = ?`);
+	for (const s of db
+		.prepare(`SELECT id, cover_page AS page FROM series WHERE cover_entry = ? AND id = ?`)
+		.all(lose.entryId, seriesId) as { id: number; page: number | null }[])
+		cover.run(keepId, s.page === null ? null : page(s.page), s.id);
+}
+
 /**
  * KEEP: the kept copy takes over what the other had more of (rating, FAV,
- * progress, shelves, a place in a series of books), then the other goes to
- * the trash as any delete does (doc/DELETING.md).
+ * progress, shelves), its place in a series of books or a Work, and the
+ * records that name it (`handRecords`), then the other goes to the trash as
+ * any delete does (doc/DELETING.md).
  *
  * What it takes over is one transaction: a KEEP refused halfway (a
  * book of another library folder, a series of books that isn't one any more)
@@ -637,6 +722,7 @@ async function keepOne(keepId: number, loseId: number, now: number): Promise<voi
 	const keep = copyOf(keepId);
 	const lose = copyOf(loseId);
 	if (!keep || !lose) return;
+	const page = pageIn(keepId, loseId);
 	const rating = Math.max(keep.rating, lose.rating);
 	const favourite = keep.favourite || lose.favourite;
 	const k = db
@@ -649,6 +735,7 @@ async function keepOne(keepId: number, loseId: number, now: number): Promise<voi
 	const l = db
 		.prepare(`SELECT read_at, last_position, last_opened_at FROM entries WHERE id = ?`)
 		.get(loseId) as typeof k;
+	const reached = l.last_position === null ? null : page(l.last_position);
 	let loser: { series_id: number; n: number } | undefined;
 	try {
 		loser = db
@@ -659,6 +746,9 @@ async function keepOne(keepId: number, loseId: number, now: number): Promise<voi
 					`INSERT OR IGNORE INTO collection_series (collection_id, series_id)
 					SELECT collection_id, ? FROM collection_series WHERE series_id IN (?, ?)`
 				).run(shelvesTo, keep.seriesId, lose.seriesId);
+				// Before the move, which deletes the kept single's own series.
+				if (!keep.series) handWork(db, keep.seriesId, shelvesTo);
+				if (!lose.series) handWork(db, lose.seriesId, shelvesTo);
 				// Its place in a series of books: the kept single moves in where the other was.
 				let inSeries = !!keep.series;
 				if (lose.series && !keep.series) {
@@ -688,17 +778,15 @@ async function keepOne(keepId: number, loseId: number, now: number): Promise<voi
 						favourite ? 1 : 0,
 						seriesId
 					);
+				handRecords(db, keepId, lose, page);
 				// Progress: read beats unread; otherwise the further page.
 				if (k.read_at === null && l.read_at !== null)
 					db.prepare(`UPDATE entries SET read_at = ?, last_position = NULL WHERE id = ?`).run(
 						l.read_at,
 						keepId
 					);
-				else if (k.read_at === null && (l.last_position ?? -1) > (k.last_position ?? -1))
-					db.prepare(`UPDATE entries SET last_position = ? WHERE id = ?`).run(
-						l.last_position,
-						keepId
-					);
+				else if (k.read_at === null && reached !== null && reached > (k.last_position ?? -1))
+					db.prepare(`UPDATE entries SET last_position = ? WHERE id = ?`).run(reached, keepId);
 				if ((l.last_opened_at ?? 0) > (k.last_opened_at ?? 0))
 					db.prepare(`UPDATE entries SET last_opened_at = ? WHERE id = ?`).run(
 						l.last_opened_at,

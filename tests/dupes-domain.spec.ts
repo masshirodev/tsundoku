@@ -38,6 +38,7 @@ const copy = (o: Partial<Copy>): Copy => ({
 	read: null,
 	shelves: [],
 	series: null,
+	work: null,
 	hidden: false,
 	...o
 });
@@ -223,6 +224,8 @@ describe('the rest', () => {
 			'PLACE IN NIGHT SHIFT'
 		]);
 		expect(carryOver(copy({ read: 18 }), copy({ read: 4 }))).toEqual([]);
+		expect(carryOver(copy({}), copy({ work: 'Skies' }))).toEqual(['PLACE IN SKIES']);
+		expect(carryOver(copy({ work: 'Seas' }), copy({ work: 'Skies' }))).toEqual([]);
 		expect(carryOver(copy({ read: 4 }), copy({ read: 18 }))).toEqual(['READ TO P 18']);
 	});
 });

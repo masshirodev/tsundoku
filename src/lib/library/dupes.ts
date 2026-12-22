@@ -186,6 +186,8 @@ export type Copy = {
 	shelves: string[];
 	/** The series of books it's in, and its place there; null for a single. */
 	series: { id: number; title: string; position: number } | null;
+	/** The Work its series is in, by name (doc/WORKS.md); null for none. */
+	work: string | null;
 	hidden: boolean;
 };
 
@@ -302,5 +304,7 @@ export function carryOver(keep: Copy, lose: Copy): string[] {
 	const shelves = lose.shelves.filter((s) => !keep.shelves.includes(s));
 	if (shelves.length) bits.push(`SHELF ${shelves.join(', ').toUpperCase()}`);
 	if (lose.series && !keep.series) bits.push(`PLACE IN ${lose.series.title.toUpperCase()}`);
+	// A series of books keeps its own place in a Work: only a single leaves one free.
+	if (lose.work && !lose.series && !keep.work) bits.push(`PLACE IN ${lose.work.toUpperCase()}`);
 	return bits;
 }

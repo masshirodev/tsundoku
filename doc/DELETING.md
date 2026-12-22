@@ -172,7 +172,8 @@ ERASED FROM THIS DEVICE`, and says nothing of files when the series has none
    way: its sheet says how many highlights the selection holds and across how
    many series (`?/held`), with the same switch, off each time it opens; a
    read that fails or takes over three seconds leaves the line and the switch
-   out, and the delete keeps them. The duplicates review's KEEP keeps them.
+   out, and the delete keeps them. The duplicates review's KEEP hands them to
+   the copy that stays.
 
 When the library folder is a Syncthing receive-only folder, a file moved out of
 it shows up as a local change. Leave it: **Revert Local Changes** would fetch

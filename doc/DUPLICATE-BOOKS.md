@@ -264,13 +264,33 @@ load calls `applyPending` on every load and answers even if it throws. A KEEP
 whose trash move fails is the case: the carry-over is committed, the loser
 stays, and the pair is retried on the next load.
 
-| Decision          | Carried out                                                                                                                                                                                                                                                                        |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| KEEP              | The kept copy takes over the higher rating, FAV, read state or the further page, the other's shelves, and its place in a series of books (moving in where it was). Then the other is **deleted** as any delete is: files to the trash, a tombstone ([`DELETING.md`](DELETING.md)). |
-| KEEP BOTH         | Nothing. The pair is never offered again, even after a rescan.                                                                                                                                                                                                                     |
-| GROUP AS A SERIES | The two become a series of books through the library's grouping ([`BOOKS.md`](BOOKS.md)), named by their titles' shared start. A book already in a series brings the other into it.                                                                                                |
-| KEEP APART        | As KEEP BOTH, for a fold.                                                                                                                                                                                                                                                          |
-| FOLD              | The two become one book in two languages ([`EDITIONS.md`](EDITIONS.md)): the folded side, else A, is the base. The band offers OPEN →, which carries it out now and opens the book.                                                                                                |
+| Decision          | Carried out                                                                                                                                                                                                                                                                |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| KEEP              | The kept copy takes over the higher rating, FAV, read state or the further page, the other's shelves, and its whole place ("What KEEP hands over", below). Then the other is **deleted** as any delete is: files to the trash, a tombstone ([`DELETING.md`](DELETING.md)). |
+| KEEP BOTH         | Nothing. The pair is never offered again, even after a rescan.                                                                                                                                                                                                             |
+| GROUP AS A SERIES | The two become a series of books through the library's grouping ([`BOOKS.md`](BOOKS.md)), named by their titles' shared start. A book already in a series brings the other into it.                                                                                        |
+| KEEP APART        | As KEEP BOTH, for a fold.                                                                                                                                                                                                                                                  |
+| FOLD              | The two become one book in two languages ([`EDITIONS.md`](EDITIONS.md)): the folded side, else A, is the base. The band offers OPEN →, which carries it out now and opens the book.                                                                                        |
+
+### What KEEP hands over
+
+The copy that goes leaves its whole place to the one that stays, in one
+transaction, before anything is deleted (`keepOne`, `handRecords`, `handWork`):
+
+- **Its place in a series of books**, when the kept copy is in none: it moves in
+  at the same number, with its own title, rating and tags (`moveBook`). A kept
+  copy already in another series stays there, and the other series loses the book.
+- **Its place in a Work** ([`WORKS.md`](WORKS.md)), when the kept copy is in none.
+  A kept single that moves into a series leaves that series its own place. One
+  hidden and one visible refuse, as in a series of books.
+- **Its reading history**, so the time read still counts, and **its highlights**,
+  which open the kept copy from now on. Both keep the page they were made at,
+  which can be a page off where the two copies differ.
+- **Its tags and people**, added to the kept copy's, but not `language:` and
+  `source:`: they say what a file is.
+- **A series' cover chosen from it**, as the matched page of the kept copy.
+- **How far it was read**, when that is further, also as the matched page, since
+  that is where reading goes on.
 
 ## The ways in
 
@@ -304,6 +324,8 @@ reveal off, a pair with a hidden book isn't in any list or count.
 - `tests/gallery-language.spec.ts` and `tests/gallery-language-db.spec.ts`: the
   gallery's number in each shape, what must agree, and that a pair turns into a
   fold, a tag taken off stays off, and a series of books is left alone.
+- `tests/keep-place-db.spec.ts`: all that KEEP hands over, and a refusal that changes
+  nothing.
 - `tests/dupes-script-db.spec.ts`: `yarn run dupes`, run as its own process over
   more covers than an import's pass, leaves none unhashed.
 - `tests/dupes-db.spec.ts`: hidden pairs hidden, finding again from the
