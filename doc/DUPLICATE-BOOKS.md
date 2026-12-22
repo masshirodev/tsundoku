@@ -138,9 +138,11 @@ yarn run languages --source <id> --limit 20   # a try first
 - **Each answer is written as it comes**, with `how` `site`. A gallery that
   isn't there, or doesn't agree, is noted with an empty language, so it isn't
   asked again; another copy may still give it one later.
-- **It stops at the first refusal or silence**, at a page it can't read, and at
-  ten missing galleries in a row, and leaves those books to ask again. The next
-  run goes on from there.
+- **It stops at the first refusal or silence** and at a page it can't read, and
+  leaves those books to ask again. The next run goes on from there.
+- **Ten missing galleries in a row** may be the site changed, so one it answered
+  before is asked again: when that one is there, the ten are gone and it goes on;
+  when it isn't, it stops and notes none of them.
 
 It logs counts, never titles. Run `yarn run dupes` after it: the pairs found
 before are read again with the new languages either way.
