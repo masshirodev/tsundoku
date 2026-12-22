@@ -239,7 +239,6 @@
 		if (t.state === 'some') return m.search_work_some_ticked({ ticked: t.ticked, total: t.total });
 		return '';
 	}
-	/** A Work's row: WORK · 2 SERIES. */
 	/**
 	 * Why a title was found, as the server words it (`TITLE`, `ALSO <alt>`,
 	 * `VOLUME <n>`, `TAG <ns · value>`): the word in the reader's language, and
@@ -255,6 +254,7 @@
 		return { word: '', data: why };
 	}
 
+	/** A Work's row: WORK · 2 SERIES. */
 	const workSeries = (n: number) => m.search_work_series({ count: n, n: num(n) });
 
 	/**
