@@ -153,14 +153,22 @@ export function sweepPlace(place: Place, s: Sweep): string[] {
 		}
 		for (const name of names) {
 			const path = join(dir, name);
-			const st = lstatSync(path, { throwIfNoEntry: false });
-			if (!st) continue;
-			if (isPartial(name)) {
-				if (gone(name, st.mtimeMs, place, s)) {
-					rmSync(path, { recursive: true, force: true });
-					taken.push(path);
-				}
-			} else if (place.deep && st.isDirectory()) walk(path);
+			// One file the process can't take (a read-only share, a file a container
+			// left as root, EBUSY on a share) costs itself only: a start never fails on it.
+			try {
+				const st = lstatSync(path, { throwIfNoEntry: false });
+				if (!st) continue;
+				if (isPartial(name)) {
+					if (gone(name, st.mtimeMs, place, s)) {
+						rmSync(path, { recursive: true, force: true });
+						taken.push(path);
+					}
+				} else if (place.deep && st.isDirectory()) walk(path);
+			} catch (e) {
+				console.warn(
+					`[downloads] left ${path}, half-written by ${place.writer}: ${(e as Error).message}`
+				);
+			}
 		}
 	};
 	walk(place.dir);

@@ -171,11 +171,16 @@ export const init: ServerInit = () => {
 	if (closed > 0) console.log(`[import] closed ${closed} import left unfinished by the last run`);
 	if (!building) {
 		// Before any writer starts: what a stopped process was writing (doc/DOWNLOADS.md).
-		const swept = sweepPartials().length;
-		if (swept > 0)
-			console.log(
-				`[downloads] took ${swept} file${swept === 1 ? '' : 's'} left half-written by the last run`
-			);
+		// Never the reason the server doesn't start: what it leaves, the next start takes.
+		try {
+			const swept = sweepPartials().length;
+			if (swept > 0)
+				console.log(
+					`[downloads] took ${swept} file${swept === 1 ? '' : 's'} left half-written by the last run`
+				);
+		} catch (e) {
+			console.error(`[downloads] the start-up sweep failed: ${(e as Error).message}`);
+		}
 		startRelationsFill();
 		// Films and shows: no key, no request; the first tick after one is the backfill.
 		startTmdbFill();

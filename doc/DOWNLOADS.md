@@ -446,6 +446,13 @@ process left half-written:
   `refresh()` has answered (`run.ts`, `settle`); a tab's downloads folder goes
   the same way.
 
+**The sweep never stops a start.** A file it may not remove (a read-only share,
+one a container left as root, a share that answers busy) is left with a warning
+naming the file and its writer, and the sweep goes on to the next; should the
+sweep itself fail, `init` logs `[downloads] the start-up sweep failed` and
+starts the fills and the keep lane all the same. What it leaves, the next start
+takes once it can.
+
 It walks the writers' folders only, never the library, which may be a NAS of a
 hundred thousand files, or OPFS, where a walk costs. The list, each with its
 writer, is `places()` in `partials.ts`: the downloads folder (chapters), the

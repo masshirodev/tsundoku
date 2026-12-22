@@ -5,8 +5,9 @@
  * one taken, nothing outside the writers' folders, and the phone's order (its
  * downloads folder only once the app has answered, in `settleDownloaded`).
  */
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+	chmodSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -171,6 +172,34 @@ describe('every writer’s folder and name', () => {
 		expect(sweep('web').sort()).toEqual(ours.sort());
 		expect(existsSync(downloads)).toBe(true);
 	});
+});
+
+describe('what it cannot take', () => {
+	// Root ignores a folder's mode, so there the file would go and the case says nothing.
+	it.skipIf(process.getuid?.() === 0)(
+		'leaves a file it may not remove, says whose it is, and still takes the others',
+		() => {
+			const shut = join(covers, 'episodes');
+			const left = put(join(shut, '12.webp.partial'), 2 * HOUR);
+			const taken = [
+				put(join(work, 'backups', 'library-20261222-040506.sqlite.partial'), 2 * HOUR),
+				put(join(covers, 'seasons', `abc.webp.${DEAD}.partial`), 2 * HOUR)
+			];
+			const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+			chmodSync(shut, 0o555);
+			try {
+				expect(sweep().sort()).toEqual(taken.sort());
+				expect(existsSync(left)).toBe(true);
+				expect(taken.filter(existsSync)).toEqual([]);
+				expect(warn).toHaveBeenCalledWith(
+					expect.stringMatching(/12\.webp\.partial.*anime\/pictures\.ts.*EACCES/)
+				);
+			} finally {
+				chmodSync(shut, 0o755);
+				warn.mockRestore();
+			}
+		}
+	);
 });
 
 describe('a running process', () => {
