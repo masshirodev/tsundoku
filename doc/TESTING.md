@@ -57,6 +57,18 @@ The last command runs the `duplicates` and `gate` projects on their own,
 because a red in any device project leaves them unrun in the whole run
 ("Load", below).
 
+**`check` gives svelte-check a 4 GiB heap** (`--max-old-space-size=4096`, in
+`check` and `check:watch`). Node's default heap depends on the machine's memory:
+2,240 MB on the 12 GB WSL box. svelte-check's peak for this tree is just above
+2 GB, because it holds the whole program at once. Most of that is the types of
+Node, the DOM, Playwright and Kysely. The 4,322 Paraglide message modules are
+not the cause: compiled as locale modules instead, the peak stays where it was.
+So the default had only a few tens of MB to spare, and wave 65's batch 8 used
+them up (mediabunny's types and the new media and engine modules). The gate's
+`check` died with "JavaScript heap out of memory" and no type error. The budget
+is a ceiling, not a target: a change that brings the peak near it is a change
+to look at, not a reason to raise it again.
+
 Always spelled `yarn run`: Yarn 1's builtin `check` shadows the script and exits
 0 having typechecked nothing.
 
