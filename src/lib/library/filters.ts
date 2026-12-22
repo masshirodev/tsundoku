@@ -1,6 +1,7 @@
 import { KINDS, kindFacts } from './kinds.ts';
 import { DEFAULT_MIN, minLabel, RATING_MAX } from './rating.ts';
-import { dateWords } from '../i18n/format.ts';
+import { dateWords, upper } from '../i18n/format.ts';
+import { m } from '../paraglide/messages.js';
 
 /**
  * The library's FILTER panel (doc/FILTERS.md). Shelves are *where*, filters
@@ -50,7 +51,12 @@ export type Progress = 'unread' | 'read';
 /** FORM's two answers: `oneoff` is a single book (`ONE_OFF_SQL`, server/books.ts), `series` the rest. */
 export type Form = 'series' | 'oneoff';
 const FORMS: readonly Form[] = ['series', 'oneoff'];
-const FORM_LABEL: Record<Form, string> = { series: 'SERIES', oneoff: 'ONE-OFF' };
+// Words are messages, called where drawn: a table made at import would be
+// made once, in English, for every request (doc/I18N.md).
+const FORM_LABEL: Record<Form, () => string> = {
+	series: m.library_f_series,
+	oneoff: m.library_f_oneoff
+};
 /**
  * The kinds the FILTER panel offers, in the panel's order -- the registry's
  * order (doc/KINDS.md), which is also the order `kindsAmong` and
@@ -58,16 +64,21 @@ const FORM_LABEL: Record<Form, string> = { series: 'SERIES', oneoff: 'ONE-OFF' }
  */
 export const FILTER_KINDS = KINDS;
 export type FilterKind = (typeof FILTER_KINDS)[number];
-/** The panel's word for a kind; DOUJINS and NOVELS are the filter's own plural, not `kindLabel`. */
-const KIND_LABEL: Record<FilterKind, string> = {
-	manga: 'MANGA',
-	manhwa: 'MANHWA',
-	doujin: 'DOUJINS',
-	novel: 'NOVELS',
-	anime: 'ANIME',
-	movie: 'MOVIES',
-	show: 'SHOWS'
+/**
+ * The panel's word for a kind; DOUJINS and NOVELS are the filter's own plural,
+ * not `kindLabel`: the KIND band's own word (`nav_shelf_*`), in capitals, so
+ * the section label says what the band's chosen cell says.
+ */
+const KIND_LABEL: Record<FilterKind, () => string> = {
+	manga: m.nav_shelf_manga,
+	manhwa: m.nav_shelf_manhwa,
+	doujin: m.nav_shelf_doujin,
+	novel: m.nav_shelf_novel,
+	anime: m.nav_shelf_anime,
+	movie: m.nav_shelf_movie,
+	show: m.nav_shelf_show
 };
+const kindWord = (k: FilterKind) => upper(KIND_LABEL[k]());
 const PROGRESSES: readonly Progress[] = ['unread', 'read'];
 
 export const NO_FILTERS: Filters = {
@@ -184,7 +195,10 @@ export function withFilters(params: URLSearchParams, f: Filters): URLSearchParam
 	return next;
 }
 
-const PROGRESS_LABEL: Record<Progress, string> = { unread: 'UNREAD', read: 'READ' };
+const PROGRESS_LABEL: Record<Progress, () => string> = {
+	unread: m.library_f_unread,
+	read: m.library_f_read
+};
 
 /**
  * The filters in words, for the section label ("02 — ALL · MANHWA · RATED 4+ ·
@@ -193,20 +207,28 @@ const PROGRESS_LABEL: Record<Progress, string> = { unread: 'UNREAD', read: 'READ
 export function filterWords(f: Filters): string[] {
 	const words: string[] = [];
 	// The kind first, as the shelf it replaced read (Kinds Calls: "02 — TO READ · ANIME · RATED 4+").
-	if (f.kind) words.push(KIND_LABEL[f.kind]);
-	if (f.min !== null) words.push(`RATED ${minLabel(f.min)}`);
-	if (f.unrated) words.push('UNRATED');
-	if (f.fav !== null) words.push(f.fav ? 'FAV' : 'NOT FAV');
-	if (f.form) words.push(FORM_LABEL[f.form]);
+	if (f.kind) words.push(kindWord(f.kind));
+	if (f.min !== null) words.push(m.library_f_rated({ min: minLabel(f.min) }));
+	if (f.unrated) words.push(m.parts_unrated());
+	if (f.fav !== null) words.push(f.fav ? m.library_person_fav() : m.library_f_not_fav());
+	if (f.form) words.push(FORM_LABEL[f.form]());
 	if (f.lang) words.push(f.lang.toUpperCase());
 	if (f.added)
 		words.push(
-			`SINCE ${dateWords(new Date(Number(f.added.slice(0, 4)), Number(f.added.slice(5, 7)) - 1, Number(f.added.slice(8))))}`
+			m.library_f_since({
+				date: dateWords(
+					new Date(
+						Number(f.added.slice(0, 4)),
+						Number(f.added.slice(5, 7)) - 1,
+						Number(f.added.slice(8))
+					)
+				)
+			})
 		);
-	if (f.dl !== null) words.push(f.dl ? 'DOWNLOADED' : 'NOT DOWNLOADED');
-	if (f.followed) words.push('FOLLOWED');
-	if (f.progress) words.push(PROGRESS_LABEL[f.progress]);
-	if (f.hidden) words.push('HIDDEN');
+	if (f.dl !== null) words.push(f.dl ? m.library_f_downloaded() : m.library_f_not_downloaded());
+	if (f.followed) words.push(m.library_f_followed());
+	if (f.progress) words.push(PROGRESS_LABEL[f.progress]());
+	if (f.hidden) words.push(m.library_f_hidden());
 	return words;
 }
 
@@ -388,16 +410,16 @@ export function filterRows(
 	const rows: Row[] = [
 		{
 			key: 'rating',
-			label: 'RATING',
+			label: m.dupes_f_rating(),
 			choices: [
 				{
-					label: 'ANY',
+					label: m.ext_f_any(),
 					on: f.min === null && !f.unrated,
 					to: set({ min: null, unrated: false })
 				},
-				{ label: 'UNRATED', on: f.unrated, to: set({ min: null, unrated: true }) },
+				{ label: m.parts_unrated(), on: f.unrated, to: set({ min: null, unrated: true }) },
 				{
-					label: 'AT LEAST',
+					label: m.library_f_at_least(),
 					on: f.min !== null,
 					to: set({ min: f.min ?? DEFAULT_MIN, unrated: false })
 				}
@@ -405,38 +427,38 @@ export function filterRows(
 		},
 		{
 			key: 'fav',
-			label: 'FAV',
+			label: m.library_person_fav(),
 			choices: [
-				{ label: 'ANY', on: f.fav === null, to: set({ fav: null }) },
-				{ label: 'FAV', on: f.fav === 1, to: set({ fav: 1 }) },
-				{ label: 'NOT FAV', on: f.fav === 0, to: set({ fav: 0 }) }
+				{ label: m.ext_f_any(), on: f.fav === null, to: set({ fav: null }) },
+				{ label: m.library_person_fav(), on: f.fav === 1, to: set({ fav: 1 }) },
+				{ label: m.library_f_not_fav(), on: f.fav === 0, to: set({ fav: 0 }) }
 			]
 		}
 	];
 	if (formRow)
 		rows.push({
 			key: 'form',
-			label: 'FORM',
+			label: m.library_f_form(),
 			choices: [
-				{ label: 'ANY', on: f.form === null, to: set({ form: null }) },
-				...FORMS.map((x) => ({ label: FORM_LABEL[x], on: f.form === x, to: set({ form: x }) }))
+				{ label: m.ext_f_any(), on: f.form === null, to: set({ form: null }) },
+				...FORMS.map((x) => ({ label: FORM_LABEL[x](), on: f.form === x, to: set({ form: x }) }))
 			]
 		});
 	if (kindRow && (kinds.length > 1 || f.kind))
 		rows.push({
 			key: 'kind',
-			label: 'KIND',
+			label: m.edit_fact_kind(),
 			choices: [
-				{ label: 'ANY', on: f.kind === null, to: set({ kind: null }) },
-				...kinds.map((k) => ({ label: KIND_LABEL[k], on: f.kind === k, to: set({ kind: k }) }))
+				{ label: m.ext_f_any(), on: f.kind === null, to: set({ kind: null }) },
+				...kinds.map((k) => ({ label: kindWord(k), on: f.kind === k, to: set({ kind: k }) }))
 			]
 		});
 	if (languages.length)
 		rows.push({
 			key: 'lang',
-			label: 'LANGUAGE',
+			label: m.dupes_f_language(),
 			choices: [
-				{ label: 'ANY', on: f.lang === null, to: set({ lang: null }) },
+				{ label: m.ext_f_any(), on: f.lang === null, to: set({ lang: null }) },
 				...languages.map((l) => ({
 					label: l.toUpperCase(),
 					on: f.lang === l,
@@ -446,45 +468,49 @@ export function filterRows(
 		});
 	rows.push({
 		key: 'added',
-		label: 'DATE ADDED',
-		choices: [{ label: 'ANY', on: f.added === null, to: set({ added: null }) }]
+		label: m.library_f_date_added(),
+		choices: [{ label: m.ext_f_any(), on: f.added === null, to: set({ added: null }) }]
 	});
 	rows.push({
 		key: 'dl',
-		label: 'DOWNLOADED',
+		label: m.library_f_downloaded(),
 		choices: [
-			{ label: 'ANY', on: f.dl === null, to: set({ dl: null }) },
-			{ label: 'YES', on: f.dl === 1, to: set({ dl: 1 }) },
-			{ label: 'NO', on: f.dl === 0, to: set({ dl: 0 }) }
+			{ label: m.ext_f_any(), on: f.dl === null, to: set({ dl: null }) },
+			{ label: m.library_f_yes(), on: f.dl === 1, to: set({ dl: 1 }) },
+			{ label: m.keep_data_no(), on: f.dl === 0, to: set({ dl: 0 }) }
 		]
 	});
 	// FOLLOW is a filter option, not a badge: the cover's four corners are taken (Download States 1d).
 	if (following || f.followed)
 		rows.push({
 			key: 'followed',
-			label: 'FOLLOWED',
+			label: m.library_f_followed(),
 			choices: [
-				{ label: 'ANY', on: !f.followed, to: set({ followed: false }) },
-				{ label: 'ONLY', on: f.followed, to: set({ followed: true }) }
+				{ label: m.ext_f_any(), on: !f.followed, to: set({ followed: false }) },
+				{ label: m.ext_f_only(), on: f.followed, to: set({ followed: true }) }
 			]
 		});
 	if (reading || f.progress)
 		rows.push({
 			key: 'progress',
-			label: 'READING',
+			label: m.library_f_reading(),
 			choices: [
-				{ label: 'ANY', on: f.progress === null, to: set({ progress: null }) },
-				{ label: 'UNREAD', on: f.progress === 'unread', to: set({ progress: 'unread' }) },
-				{ label: 'READ', on: f.progress === 'read', to: set({ progress: 'read' }) }
+				{ label: m.ext_f_any(), on: f.progress === null, to: set({ progress: null }) },
+				{
+					label: m.library_f_unread(),
+					on: f.progress === 'unread',
+					to: set({ progress: 'unread' })
+				},
+				{ label: m.library_f_read(), on: f.progress === 'read', to: set({ progress: 'read' }) }
 			]
 		});
 	if (reveal)
 		rows.push({
 			key: 'hidden',
-			label: '● HIDDEN',
+			label: m.library_f_hidden_row(),
 			choices: [
-				{ label: 'ANY', on: !f.hidden, to: set({ hidden: false }) },
-				{ label: 'ONLY', on: f.hidden, to: set({ hidden: true }) }
+				{ label: m.ext_f_any(), on: !f.hidden, to: set({ hidden: false }) },
+				{ label: m.ext_f_only(), on: f.hidden, to: set({ hidden: true }) }
 			]
 		});
 	return rows;

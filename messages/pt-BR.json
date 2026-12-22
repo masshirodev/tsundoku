@@ -6839,5 +6839,233 @@
 	"library_group_title_show": "AGRUPAR · {n} SELECIONADAS",
 	"library_group_title": "AGRUPAR {n} {noun}",
 	"library_group_not_done": "NÃO FEITO",
-	"library_group_did_not": "NÃO AGRUPOU"
+	"library_group_did_not": "NÃO AGRUPOU",
+	"library_cont_of": "{at} de {total}",
+	"library_cont_cached": "EM CACHE",
+	"library_cont_not_cached": "FORA DO CACHE",
+	"library_sort_recent": "ÚLTIMAS LIDAS",
+	"library_sort_added": "ÚLTIMAS ADICIONADAS",
+	"library_sort_progress": "PROGRESSO",
+	"library_sort_title": "TÍTULO",
+	"library_sort_rating": "NOTA",
+	"library_sort_public": "NOTA PÚBLICA",
+	"library_sort_random": "ALEATÓRIO",
+	"library_f_not_fav": "NÃO FAV",
+	"library_f_at_least": "NO MÍNIMO",
+	"library_f_form": "FORMATO",
+	"library_f_date_added": "DATA DE ENTRADA",
+	"library_f_downloaded": "BAIXADAS",
+	"library_f_not_downloaded": "NÃO BAIXADAS",
+	"library_f_followed": "SEGUIDAS",
+	"library_f_reading": "LEITURA",
+	"library_f_hidden_row": "● OCULTAS",
+	"library_f_hidden": "OCULTAS",
+	"library_f_yes": "SIM",
+	"library_f_unread": "NÃO LIDAS",
+	"library_f_read": "LIDAS",
+	"library_f_series": "SÉRIES",
+	"library_f_oneoff": "AVULSOS",
+	"library_f_rated": "NOTA {min}",
+	"library_f_since": "DESDE {date}",
+	"library_rating_range": "a nota precisa ser de 0 a 10",
+	"library_nothing_selected": "nada selecionado",
+	"library_fold_two_three": "JUNTE DOIS OU TRÊS LIVROS",
+	"library_fold_singles": "SÓ LIVROS AVULSOS SE JUNTAM",
+	"library_fold_extra": "UM LIVRO COM UM EXTRA OU UM DUPLICADO AO LADO NÃO SE JUNTA",
+	"library_fold_pages": "AS PÁGINAS NÃO BATEM · NÃO SÃO UM LIVRO SÓ",
+	"library_work_two": "UMA OBRA PRECISA DE DUAS SÉRIES",
+	"library_work_keeps": "UMA OBRA MANTÉM SUAS PARTES · MOVA UMA PELA TELA DELA",
+	"library_work_name": "UMA OBRA PRECISA DE UM NOME",
+	"library_pick_work": "ESCOLHA UMA OBRA",
+	"library_nothing_added": "NADA FOI ADICIONADO",
+	"library_person_fav_only": "só artistas, círculos e autores podem ser favoritos",
+	"library_unknown_command": "comando desconhecido",
+	"library_queue": "FILA",
+	"library_queue_label": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Fila de downloads, {n} capítulo",
+				"countPlural=*": "Fila de downloads, {n} capítulos"
+			}
+		}
+	],
+	"library_gone_ended": "{name} NÃO É MAIS UMA OBRA",
+	"library_gone_hidden": "{name} OCULTA",
+	"library_gone_taken_out": "OCULTA · RETIRADA",
+	"library_gone_ungrouped": "DESAGRUPADA · {name}",
+	"library_gone_one_left": "SOBROU UMA SÉRIE",
+	"library_n_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE",
+				"countPlural=*": "{n} SÉRIES"
+			}
+		}
+	],
+	"library_own_again": "UMA SÉRIE SOZINHA DE NOVO",
+	"library_n_own_again": "{n} SÉRIES SOZINHAS DE NOVO",
+	"library_every_own_again": "CADA SÉRIE ESTÁ SOZINHA DE NOVO",
+	"library_shown_by_undo": "DESFAZER MOSTRA DE NOVO",
+	"library_hidden_by_undo": "DESFAZER OCULTA DE NOVO",
+	"library_put_back_by_undo": "DESFAZER PÕE DE VOLTA",
+	"library_out_of_work": "FORA DA OBRA",
+	"library_out_of_works": "FORA DE {n} OBRAS",
+	"library_hidden_n": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "OCULTA · {n} SÉRIE",
+				"countPlural=*": "OCULTAS · {n} SÉRIES"
+			}
+		}
+	],
+	"library_taken_out_n": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "RETIRADA · {n} SÉRIE",
+				"countPlural=*": "RETIRADAS · {n} SÉRIES"
+			}
+		}
+	],
+	"library_shown_n": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "MOSTRADA · {n} SÉRIE",
+				"countPlural=*": "MOSTRADAS · {n} SÉRIES"
+			}
+		}
+	],
+	"library_fav_not_saved": "FAV NÃO SALVO",
+	"library_unfav_not_saved": "TIRAR FAV NÃO SALVO",
+	"library_put_back_fav": "RESTAURAR · FAV",
+	"library_put_back_not_fav": "RESTAURAR · NÃO FAV",
+	"library_rating_not_saved": "NOTA {rating} NÃO SALVA",
+	"library_put_back_rating": "RESTAURAR {rating}",
+	"library_importing": "IMPORTANDO · {what}",
+	"library_import_of": "{n} DE {total} SÉRIES",
+	"library_import_so_far_new": "{n} ATÉ AGORA EM NOVIDADES",
+	"library_scan_so_far": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE ATÉ AGORA",
+				"countPlural=*": "{n} SÉRIES ATÉ AGORA"
+			}
+		}
+	],
+	"library_scan_step": "{source} · {step} DE {steps}",
+	"library_import_finished": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "IMPORTAÇÃO CONCLUÍDA · {n} SÉRIE",
+				"countPlural=*": "IMPORTAÇÃO CONCLUÍDA · {n} SÉRIES"
+			}
+		}
+	],
+	"library_import_files_failed": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} ARQUIVO FALHOU · VER REGISTRO",
+				"countPlural=*": "{n} ARQUIVOS FALHARAM · VER REGISTRO"
+			}
+		}
+	],
+	"library_tidy_new": "ARRUMAR NOVIDADES →",
+	"library_offline_detail": "O QUE ESTÁ EM CACHE AINDA ABRE",
+	"library_downloads_failed": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} DOWNLOAD FALHOU",
+				"countPlural=*": "{n} DOWNLOADS FALHARAM"
+			}
+		}
+	],
+	"library_failed_series": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input titles",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE · {titles}",
+				"countPlural=*": "{n} SÉRIES · {titles}"
+			}
+		}
+	],
+	"library_review": "REVISAR →",
+	"library_dupes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} POSSÍVEL DUPLICADO",
+				"countPlural=*": "{n} POSSÍVEIS DUPLICADOS"
+			}
+		}
+	],
+	"library_dupes_detail": "MESMA CAPA, BAIXADA DUAS VEZES",
+	"library_to_link": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE A VINCULAR",
+				"countPlural=*": "{n} SÉRIES A VINCULAR"
+			}
+		}
+	],
+	"library_to_link_detail": "ENCONTRADAS NO ANILIST, SEM CERTEZA",
+	"library_to_link_dismiss": "Guardar as séries a vincular até o número crescer",
+	"library_to_link_review": "Revisar as séries a vincular",
+	"library_continue": "Continuar",
+	"library_cont_cached_of": "{n} DE {total} EM CACHE",
+	"library_cont_open": "{n} ABERTAS · {history} →",
+	"library_section_arriving": "Chegando",
+	"library_section_device": "Neste dispositivo",
+	"library_section_imported": "Recém-importadas",
+	"library_cached": "Em cache",
+	"library_tap_to_add": "TOQUE PARA ADICIONAR",
+	"library_newest_first": "AS NOVAS PRIMEIRO",
+	"library_sort_label": "Ordenar",
+	"library_sort_reverse": "Inverter a ordem",
+	"library_kind_focus": "{kind} · {n} EM {shelf}",
+	"library_kind_ok": "OK MOSTRA · A GRADE ESPERA",
+	"library_rest_failed": "{n} DE {total} · O RESTO NÃO CARREGOU",
+	"library_no_people": "NENHUMA PESSOA FAVORITA · DÊ FAV NA PÁGINA DELA",
+	"library_empty_shelf": "Nada em {shelf} ainda.",
+	"library_empty_shelf_how": "Mantenha uma capa pressionada e marque-a em {shelves}, ou {select} várias e {add}.",
+	"library_no_kind": "Nada de {kind} em {shelf}.",
+	"library_shelf_holds": "A estante tem {n}.",
+	"library_all_kinds": "✕ TODOS OS TIPOS · MOSTRAR {n}",
+	"library_no_match": "Nada em {shelf} atende a estes filtros.",
+	"library_nothing_on_shelf": "NADA NESTA ESTANTE",
+	"library_meta_new": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "+{n} NOVO",
+				"countPlural=*": "+{n} NOVOS"
+			}
+		}
+	]
 }

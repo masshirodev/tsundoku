@@ -21,7 +21,7 @@ import {
 } from '$lib/i18n/locale';
 import { dateWords, decimal, monthWord, num, upper } from '$lib/i18n/format';
 import { formatBytes } from '$lib/library/series';
-import { filterWords, NO_FILTERS } from '$lib/library/filters';
+import { filterRows, filterWords, NO_FILTERS, type Filters } from '$lib/library/filters';
 import { dayWords } from '$lib/library/surroundings';
 import { countLine, importDoneLine, startView, trailDone } from '../src/lib/library/start';
 import {
@@ -88,6 +88,15 @@ import {
 	type QueueItem
 } from '$lib/library/downloads';
 import { workBand } from '../src/routes/search/bar-answers';
+import {
+	continueSub,
+	count as labelCount,
+	percent,
+	sheetMeta,
+	sortName,
+	SORTS
+} from '$lib/library/labels';
+import type { ContinueItem, SeriesCard } from '$lib/library/types';
 
 /**
  * EXTENSIONS' refusals below: vi.mock is hoisted over the whole file whatever
@@ -2360,7 +2369,7 @@ describe('sizes and days in the reader’s language', () => {
 		});
 		expect(both(() => dayWords('2026-02-28', now))).toEqual({ pt: '28 FEV', en: '28 FEB' });
 		const since = (added: string) => filterWords({ ...NO_FILTERS, added }).at(-1);
-		expect(both(() => since('2026-09-03'))).toEqual({ pt: 'SINCE 3 SET', en: 'SINCE 3 SEP' });
+		expect(both(() => since('2026-09-03'))).toEqual({ pt: 'DESDE 3 SET', en: 'SINCE 3 SEP' });
 	});
 });
 
@@ -2412,6 +2421,184 @@ describe('sizes and days in the reader’s language', () => {
 			expect(workBand(added(1200)).detail).toBe('1.200 SÉRIES · NO FIM DA SEQUÊNCIA');
 			overwriteGetLocale(() => 'en');
 			expect(workBand(added(1200)).detail).toBe('1,200 SERIES · AT THE END OF THE RUN');
+		});
+	});
+}
+
+{
+	/** The same call in Portuguese, then in English. */
+	const both = <T>(fn: () => T): { pt: T; en: T } => {
+		overwriteGetLocale(() => 'pt-BR');
+		const pt = fn();
+		overwriteGetLocale(() => 'en');
+		return { pt, en: fn() };
+	};
+
+	const card = (over: Partial<SeriesCard> = {}): SeriesCard => ({
+		cover: null,
+		id: 1,
+		title: 'Lantern Street',
+		kind: 'manga',
+		rating: 0,
+		favourite: false,
+		hidden: false,
+		newCount: 3,
+		entryCount: 58,
+		readCount: 41,
+		hue: 30,
+		indexed: true,
+		addedAt: 0,
+		...over
+	});
+	const item = (over: Partial<SeriesCard> = {}, entryLabel = 'Ch. 214'): ContinueItem => ({
+		...card(over),
+		entryLabel,
+		lastReadAt: 0,
+		resumeId: null
+	});
+	const f = (patch: Partial<Filters>): Filters => ({ ...NO_FILTERS, ...patch });
+
+	describe('LIBRARY in Portuguese', () => {
+		it('groups a count and a percent the language’s way', () => {
+			expect(both(() => labelCount(1284))).toEqual({ pt: '1.284', en: '1,284' });
+			expect(both(() => percent(0.71))).toEqual({ pt: '71%', en: '71%' });
+		});
+
+		it('says a CONTINUE row’s kind, place and cache', () => {
+			const row = item({ kind: 'manga', entryCount: 1243 });
+			expect(both(() => continueSub(row))).toEqual({
+				pt: 'MANGÁ · Ch. 214 de 1.243',
+				en: 'MANGA · Ch. 214 of 1,243'
+			});
+			expect(both(() => continueSub(row, { cached: true }))).toEqual({
+				pt: 'MANGÁ · Ch. 214 de 1.243 · EM CACHE',
+				en: 'MANGA · Ch. 214 of 1,243 · CACHED'
+			});
+			expect(both(() => continueSub(row, { cached: false }))).toEqual({
+				pt: 'MANGÁ · FORA DO CACHE',
+				en: 'MANGA · NOT CACHED'
+			});
+		});
+
+		it('says the sheet’s meta line, +1 NEW and +3 NEW', () => {
+			expect(both(() => sheetMeta(card()))).toEqual({
+				pt: 'MANGÁ · 58 CAP · 41 LIDOS · +3 NOVOS',
+				en: 'MANGA · 58 CH · 41 READ · +3 NEW'
+			});
+			expect(both(() => sheetMeta(card({ newCount: 1 })))).toEqual({
+				pt: 'MANGÁ · 58 CAP · 41 LIDOS · +1 NOVO',
+				en: 'MANGA · 58 CH · 41 READ · +1 NEW'
+			});
+			expect(both(() => sheetMeta(card({ kind: 'anime', newCount: 0 })))).toEqual({
+				pt: 'ANIME · 58 EP · 41 VISTOS',
+				en: 'ANIME · 58 EP · 41 WATCHED'
+			});
+		});
+
+		it('names every sort', () => {
+			expect(both(() => SORTS.map(sortName))).toEqual({
+				pt: [
+					'ÚLTIMAS LIDAS',
+					'ÚLTIMAS ADICIONADAS',
+					'PROGRESSO',
+					'TÍTULO',
+					'NOTA',
+					'NOTA PÚBLICA',
+					'ALEATÓRIO'
+				],
+				en: [
+					'RECENTLY READ',
+					'RECENTLY ADDED',
+					'PROGRESS',
+					'TITLE',
+					'RATING',
+					'PUBLIC SCORE',
+					'RANDOM'
+				]
+			});
+		});
+
+		it('says the filters in words for the section label', () => {
+			const all = f({
+				kind: 'movie',
+				min: 8,
+				fav: 0,
+				form: 'oneoff',
+				lang: 'ja',
+				added: '2026-08-01',
+				dl: 0,
+				followed: true,
+				progress: 'unread',
+				hidden: true
+			});
+			expect(both(() => filterWords(all))).toEqual({
+				pt: [
+					'FILMES',
+					'NOTA 4+',
+					'NÃO FAV',
+					'AVULSOS',
+					'JA',
+					'DESDE 1 AGO',
+					'NÃO BAIXADAS',
+					'SEGUIDAS',
+					'NÃO LIDAS',
+					'OCULTAS'
+				],
+				en: [
+					'MOVIES',
+					'RATED 4+',
+					'NOT FAV',
+					'ONE-OFF',
+					'JA',
+					'SINCE 1 AUG',
+					'NOT DOWNLOADED',
+					'FOLLOWED',
+					'UNREAD',
+					'HIDDEN'
+				]
+			});
+			expect(
+				both(() =>
+					filterWords(f({ unrated: true, fav: 1, form: 'series', dl: 1, progress: 'read' }))
+				)
+			).toEqual({
+				pt: ['SEM NOTA', 'FAV', 'SÉRIES', 'BAIXADAS', 'LIDAS'],
+				en: ['UNRATED', 'FAV', 'SERIES', 'DOWNLOADED', 'READ']
+			});
+		});
+
+		it('draws the FILTER panel’s rows and choices', () => {
+			const rows = () =>
+				filterRows(NO_FILTERS, ['ja'], true, true, true, ['manga', 'show'], {
+					kind: true,
+					form: true
+				}).map((r) => [r.label, ...r.choices.map((c) => c.label)]);
+			expect(both(rows)).toEqual({
+				pt: [
+					['NOTA', 'QUALQUER', 'SEM NOTA', 'NO MÍNIMO'],
+					['FAV', 'QUALQUER', 'FAV', 'NÃO FAV'],
+					['FORMATO', 'QUALQUER', 'SÉRIES', 'AVULSOS'],
+					['TIPO', 'QUALQUER', 'MANGÁ', 'SÉRIES'],
+					['IDIOMA', 'QUALQUER', 'JA'],
+					['DATA DE ENTRADA', 'QUALQUER'],
+					['BAIXADAS', 'QUALQUER', 'SIM', 'NÃO'],
+					['SEGUIDAS', 'QUALQUER', 'SÓ'],
+					['LEITURA', 'QUALQUER', 'NÃO LIDAS', 'LIDAS'],
+					['● OCULTAS', 'QUALQUER', 'SÓ']
+				],
+				en: [
+					['RATING', 'ANY', 'UNRATED', 'AT LEAST'],
+					['FAV', 'ANY', 'FAV', 'NOT FAV'],
+					['FORM', 'ANY', 'SERIES', 'ONE-OFF'],
+					['KIND', 'ANY', 'MANGA', 'SHOWS'],
+					['LANGUAGE', 'ANY', 'JA'],
+					['DATE ADDED', 'ANY'],
+					['DOWNLOADED', 'ANY', 'YES', 'NO'],
+					['FOLLOWED', 'ANY', 'ONLY'],
+					['READING', 'ANY', 'UNREAD', 'READ'],
+					['● HIDDEN', 'ANY', 'ONLY']
+				]
+			});
 		});
 	});
 }

@@ -144,7 +144,7 @@ test.describe('a browser that speaks Portuguese', () => {
 			await page.goto('/');
 			// GROUP AS A WORK: two singles, a name, and the library's band.
 			const select = async (...titles: string[]) => {
-				await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+				await page.getByRole('button', { name: 'SELECIONAR', exact: true }).click();
 				for (const title of titles) await tileByTitle(page, title).locator('.open').click();
 				await page.getByRole('button', { name: 'AGRUPAR', exact: true }).click();
 			};

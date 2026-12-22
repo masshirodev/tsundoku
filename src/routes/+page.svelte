@@ -89,13 +89,13 @@
 		newSeed,
 		parseSort,
 		progress,
-		SORT_NAME,
+		sortName,
 		SORTS,
 		sheetMeta
 	} from '$lib/library/labels';
 	import { coverSrc, readHref, seriesHref, shelfHref, withParam } from '$lib/library/links';
 	import { volumeMeta, volumeSub, type GroupedCard } from '$lib/library/grouped';
-	import { num, upper } from '$lib/i18n/format';
+	import { decimal, num, upper } from '$lib/i18n/format';
 	import type { Rating, RefreshBatch, SeriesCard, Shelf } from '$lib/library/types';
 	import { wholeBand, wholeLine, type LibraryCard } from '$lib/library/works';
 	import { pageQuery } from '$lib/library/paging';
@@ -1240,12 +1240,17 @@
 		const out =
 			k === 0
 				? null
-				: `TAKEN OUT OF ${from === 1 ? 'THE WORK' : `${from} WORKS`} · ${
-						k === 1 ? 'A SERIES ON ITS OWN AGAIN' : `${k} SERIES ON THEIR OWN AGAIN`
+				: `${from === 1 ? m.library_out_of_work() : m.library_out_of_works({ n: num(from) })} · ${
+						k === 1 ? m.library_own_again() : m.library_n_own_again({ n: num(k) })
 					}`;
 		return {
-			title: n > 0 ? `HIDDEN · ${n} SERIES` : `TAKEN OUT · ${k} SERIES`,
-			detail: [out, n > 0 ? 'SHOWN AGAIN BY UNDO' : 'PUT BACK BY UNDO'].filter(Boolean).join(' · ')
+			title:
+				n > 0
+					? m.library_hidden_n({ count: n, n: num(n) })
+					: m.library_taken_out_n({ count: k, n: num(k) }),
+			detail: [out, n > 0 ? m.library_shown_by_undo() : m.library_put_back_by_undo()]
+				.filter(Boolean)
+				.join(' · ')
 		};
 	});
 	const shownBand = $derived(
@@ -1494,7 +1499,7 @@
 	function bandWords(what: string, id: number): Pick<FailedSave, 'what' | 'about'> {
 		const card = series.find((s) => s.id === id);
 		return card && !card.hidden
-			? { what, about: { series: id, name: card.title.toUpperCase() } }
+			? { what, about: { series: id, name: upper(card.title) } }
 			: { what };
 	}
 
@@ -1505,10 +1510,10 @@
 			`fav:${id}`,
 			{ id: String(id), on: on ? '1' : '0' },
 			() => ({
-				...bandWords(`${on ? 'FAV' : 'UNFAV'} NOT SAVED`, id),
+				...bandWords(on ? m.library_fav_not_saved() : m.library_unfav_not_saved(), id),
 				putBackLabel: series.find((s) => s.id === id)?.favourite
-					? 'PUT BACK · FAV'
-					: 'PUT BACK · NOT FAV',
+					? m.library_put_back_fav()
+					: m.library_put_back_not_fav(),
 				putBack: () => favNow.delete(id)
 			}),
 			() => {
@@ -1526,8 +1531,10 @@
 			`rating:${id}`,
 			{ id: String(id), rating: String(rating) },
 			() => ({
-				...bandWords(`RATING ${rating} NOT SAVED`, id),
-				putBackLabel: `PUT BACK ${series.find((s) => s.id === id)?.rating ?? 0}`,
+				...bandWords(m.library_rating_not_saved({ rating: String(rating) }), id),
+				putBackLabel: m.library_put_back_rating({
+					rating: String(series.find((s) => s.id === id)?.rating ?? 0)
+				}),
 				putBack: () => ratingNow.delete(id)
 			}),
 			() => {
@@ -1612,7 +1619,7 @@
 	 * (sheetMeta), so the line and the panel agree.
 	 */
 	const focusMeta = (s: SeriesCard & Pick<GroupedCard, 'volumes'>) =>
-		`${s.volumes ? volumeMeta(s) : sheetMeta(s)}${s.favourite ? ' · FAV' : ''}`;
+		`${s.volumes ? volumeMeta(s) : sheetMeta(s)}${s.favourite ? ` · ${m.library_person_fav()}` : ''}`;
 
 	/** A card's languages as codes: a folded book's, else its `language:` tag. */
 	const codesOf = (s: SeriesCard) => s.languages ?? (s.language ? [langCode(s.language)] : []);
@@ -1646,13 +1653,13 @@
 		if (deviceShelf) return cachedSeries.length;
 		return data.shelfTotal ?? data.total;
 	});
-	const outOf = $derived(`${num(showing)} OF ${num(shelfSize)}`);
+	const outOf = $derived(m.library_person_of({ shown: num(showing), total: num(shelfSize) }));
 	const shelfName = $derived(
 		data.shelf === 'cached'
-			? 'Cached'
+			? m.library_cached()
 			: data.shelf === 'kept'
 				? m.keep_shelf()
-				: (data.shelves.find((s) => s.key === data.shelf)?.name ?? 'Shelves')
+				: (data.shelves.find((s) => s.key === data.shelf)?.name ?? m.nav_shelves_label())
 	);
 	/** An empty shelf offers nothing to filter: no FILTER cell, one line on filling it. */
 	const canFilter = $derived(
@@ -1885,7 +1892,7 @@
 		if (!isOffline) return withKept(shelves);
 		const cached: Shelf = {
 			key: 'cached',
-			name: 'Cached',
+			name: m.library_cached(),
 			kind: 'smart',
 			count: Object.keys(offline.cached).length
 		};
@@ -1900,9 +1907,9 @@
 			const [ns, value] = data.tag.includes(':') ? data.tag.split(':', 2) : ['', data.tag];
 			return ns ? `${ns} · ${value}` : value;
 		}
-		if (scanning) return 'Arriving';
-		if (isOffline) return 'On this device';
-		if (justImported && data.shelf === 'new') return 'Just imported';
+		if (scanning) return m.library_section_arriving();
+		if (isOffline) return m.library_section_device();
+		if (justImported && data.shelf === 'new') return m.library_section_imported();
 		// The shelf by name, and what narrows it.
 		return shelfName;
 	});
@@ -1972,10 +1979,10 @@
 		}
 	}
 
-	const gb = (bytes: number) => (bytes / 1e9).toFixed(1).replace(/\.0$/, '');
+	const gb = (bytes: number) => decimal(bytes / 1e9, 1).replace(/[.,]0$/, '');
 
 	/** The SORT menu's choices, in `SORTS`' order. */
-	const SORT_CHOICES = SORTS.map((s) => ({ value: s, label: SORT_NAME[s] }));
+	const SORT_CHOICES = $derived(SORTS.map((s) => ({ value: s, label: sortName(s) })));
 
 	/** A sort from the SORT menu, in its own direction. */
 	function sortTo(raw: string) {
@@ -2019,18 +2026,20 @@
 	{#if appModalOpen && appOffer}<UpdateModal offer={appOffer} onlater={snoozeApp} app />{/if}
 
 	{#if selecting}
-		<TopBar inverse label="Selection">
+		<TopBar inverse label={m.browse_selection_label()}>
 			{#snippet left()}
 				<button
 					type="button"
 					class="cell-btn x"
-					aria-label="Stop selecting"
+					aria-label={m.browse_stop_selecting()}
 					data-focus-mark="in"
 					onclick={stopSelecting}>✕</button
 				>
 			{/snippet}
 			{#snippet middle()}
-				<div class="selected-count" aria-live="polite">{selected.size} SELECTED</div>
+				<div class="selected-count" aria-live="polite">
+					{m.library_selected({ count: selected.size, n: num(selected.size) })}
+				</div>
 				<!-- SHOW: the selection outlives the shelf, so what it holds is not
 				     all on screen; this lists it to review or untick. -->
 				<button
@@ -2038,7 +2047,7 @@
 					class="cell-btn show-cell"
 					data-focus-mark="in"
 					disabled={selected.size === 0}
-					onclick={openShow}>SHOW</button
+					onclick={openShow}>{m.search_show()}</button
 				>
 				<!-- The way to the search with SELECT on:
 				     the bar's empty middle, drawn like the library's own search hint; on a
@@ -2056,19 +2065,24 @@
 				<button
 					type="button"
 					class="cell-btn"
-					aria-label="SELECT ALL"
+					aria-label={m.ext_select_all()}
 					data-focus-mark="in"
 					onclick={selectAll}
-					><span class="all-long">SELECT ALL</span><span class="all-short"
+					><span class="all-long">{m.ext_select_all()}</span><span class="all-short"
 						>{m.library_select_all_short()}</span
 					></button
 				>
 			{/snippet}
 		</TopBar>
 	{:else if data.person}
-		<TopBar label="Library">
+		<TopBar label={m.nav_library_label()}>
 			{#snippet left()}
-				<a class="cell-btn back" href={resolve('/')} aria-label="Back to library" use:backLink>←</a>
+				<a
+					class="cell-btn back"
+					href={resolve('/')}
+					aria-label={m.downloads_back_library()}
+					use:backLink>←</a
+				>
 			{/snippet}
 			{#snippet middle()}
 				<div class="tag-title">
@@ -2076,11 +2090,13 @@
 				</div>
 			{/snippet}
 			{#snippet right()}
-				<button type="button" class="cell-btn select-cell" onclick={startSelecting}>SELECT</button>
+				<button type="button" class="cell-btn select-cell" onclick={startSelecting}
+					>{m.search_select()}</button
+				>
 			{/snippet}
 		</TopBar>
 	{:else}
-		<TopBar label="Library">
+		<TopBar label={m.nav_library_label()}>
 			{#snippet left()}
 				<!-- The app's name goes home: the library as it opens. -->
 				<!-- With the server cell, the wordmark is not an arrow stop: in the
@@ -2089,7 +2105,7 @@
 				<a
 					class="brand"
 					href={resolve('/')}
-					aria-label="Library"
+					aria-label={m.nav_library_label()}
 					data-focus-skip={onServer ? '' : undefined}><Wordmark /></a
 				>
 				{#if onServer}
@@ -2129,7 +2145,7 @@
 				{#if page.data.browse}
 					<!-- BROWSE, a cell before QUEUE on the tablet; the
 					     phone reaches it from the empty search, the desktop from the sidebar. -->
-					<a class="browse-cell" href={resolve('/browse')}>BROWSE</a>
+					<a class="browse-cell" href={resolve('/browse')}>{m.name_browse()}</a>
 				{/if}
 				{#if data.queue && data.queue.queued > 0}
 					<!-- QUEUE over its count, a cell before SELECT, only while something is queued.
@@ -2138,9 +2154,12 @@
 						class="queue-cell"
 						class:stale={data.queue.stale || isOffline}
 						href={resolve('/downloads')}
-						aria-label="Download queue, {data.queue.queued} chapters"
+						aria-label={m.library_queue_label({
+							count: data.queue.queued,
+							n: num(data.queue.queued)
+						})}
 					>
-						<span class="q-label">QUEUE</span>
+						<span class="q-label">{m.library_queue()}</span>
 						<span class="q-n">{count(data.queue.queued)}</span>
 					</a>
 				{/if}
@@ -2156,7 +2175,7 @@
 							countKind={false}
 							reveal={data.reveal}
 							following={data.following}
-							title={shelfName.toUpperCase()}
+							title={upper(shelfName)}
 							count={nFilters ? outOf : num(shelfSize)}
 							href={filterHref}
 							formAction={resolve('/')}
@@ -2173,7 +2192,7 @@
 					class:in-more={!!onServer}
 					data-focus-mark="in"
 					onclick={startSelecting}
-					disabled={data.empty}>SELECT</button
+					disabled={data.empty}>{m.search_select()}</button
 				>
 				<!-- MORE: the sidebar's foot as a sheet, on the tablet and phone. -->
 				<button
@@ -2183,7 +2202,7 @@
 					aria-expanded={moreOpen && moreAt === 'more'}
 					data-focus-mark="in"
 					data-focus-id="library-more"
-					onclick={() => openMore('more')}>MORE</button
+					onclick={() => openMore('more')}>{m.name_more()}</button
 				>
 			{/snippet}
 		</TopBar>
@@ -2197,19 +2216,19 @@
 		     claiming the Work was hidden whole. -->
 		<Band
 			title={gone.kind === 'ended'
-				? `${gone.name.toUpperCase()} IS NO LONGER A WORK`
+				? m.library_gone_ended({ name: upper(gone.name) })
 				: gone.kind === 'hidden'
-					? `${gone.name.toUpperCase()} HIDDEN`
+					? m.library_gone_hidden({ name: upper(gone.name) })
 					: gone.kind === 'taken-out'
-						? 'HIDDEN · TAKEN OUT'
-						: `UNGROUPED · ${gone.name.toUpperCase()}`}
+						? m.library_gone_taken_out()
+						: m.library_gone_ungrouped({ name: upper(gone.name) })}
 			detail={gone.kind === 'ended'
-				? 'ONE SERIES WAS LEFT'
+				? m.library_gone_one_left()
 				: gone.kind === 'hidden'
-					? `${wholeLine(1)}${gone.n > 0 ? ` · ${gone.n} SERIES` : ''}`
+					? `${wholeLine(1)}${gone.n > 0 ? ` · ${m.library_n_series({ count: gone.n, n: num(gone.n) })}` : ''}`
 					: gone.kind === 'taken-out'
-						? `A SERIES ON ITS OWN AGAIN${gone.ended ? ` · ${gone.name.toUpperCase()} IS NO LONGER A WORK` : ''} · SHOWN AGAIN BY UNDO`
-						: 'EVERY SERIES IS ITS OWN AGAIN'}
+						? `${m.library_own_again()}${gone.ended ? ` · ${m.library_gone_ended({ name: upper(gone.name) })}` : ''} · ${m.library_shown_by_undo()}`
+						: m.library_every_own_again()}
 			ondismiss={() => clearBandUrl(['band', 'facts', 'name', 'n'])}
 		>
 			{#snippet action()}
@@ -2227,7 +2246,7 @@
 					     carried it: a form's answer would not clear it. -->
 					<input type="hidden" name="from" value="band" />
 					<input type="hidden" name="facts" value={gone.facts} />
-					<button type="submit">UNDO</button>
+					<button type="submit">{m.edit_undo()}</button>
 				</form>
 			{/snippet}
 		</Band>
@@ -2241,7 +2260,7 @@
 					<form method="POST" action="?/undoWork" use:enhance={undoAfter}>
 						<input type="hidden" name="kind" value={madeBand.kind} />
 						<input type="hidden" name="facts" value={madeBand.facts} />
-						<button type="submit">UNDO</button>
+						<button type="submit">{m.edit_undo()}</button>
 					</form>
 				{/snippet}
 			</Band>
@@ -2258,7 +2277,7 @@
 				{#snippet action()}
 					<form method="POST" action="?/undoHide" use:enhance={undoAfter}>
 						<input type="hidden" name="facts" value={JSON.stringify(hideFacts)} />
-						<button type="submit">UNDO</button>
+						<button type="submit">{m.edit_undo()}</button>
 					</form>
 				{/snippet}
 			</Band>
@@ -2275,7 +2294,7 @@
 		     goes with ✕; this one goes when any form is sent or ✕/SELECT is
 		     pressed (`passed`). -->
 		<div class="lib-band">
-			<Band title={undoMessage} detail="NOTHING CHANGED" ondismiss={dropAnswer} />
+			<Band title={undoMessage} detail={m.refused_nothing()} ondismiss={dropAnswer} />
 		</div>
 	{/if}
 	{#if showFacts}
@@ -2283,14 +2302,16 @@
 		     HIDE, the other way round, because the same rule runs both ways. -->
 		<div class="lib-band">
 			<Band
-				title={shownBand?.title ?? `SHOWN · ${showFacts.shown.length} SERIES`}
-				detail={shownBand?.detail ?? `${showFacts.shown.length} SERIES · HIDDEN AGAIN BY UNDO`}
+				title={shownBand?.title ??
+					m.library_shown_n({ count: showFacts.shown.length, n: num(showFacts.shown.length) })}
+				detail={shownBand?.detail ??
+					`${m.library_n_series({ count: showFacts.shown.length, n: num(showFacts.shown.length) })} · ${m.library_hidden_by_undo()}`}
 				ondismiss={dropAnswer}
 			>
 				{#snippet action()}
 					<form method="POST" action="?/undoShow" use:enhance={undoAfter}>
 						<input type="hidden" name="facts" value={JSON.stringify(showFacts)} />
-						<button type="submit">UNDO</button>
+						<button type="submit">{m.edit_undo()}</button>
 					</form>
 				{/snippet}
 			</Band>
@@ -2361,11 +2382,14 @@
 		     id (`?job=`). -->
 		<Banner
 			kind="progress"
-			title="IMPORTING · {BACKUP_LABEL}"
-			detail="{count(data.scan.bytesDone)} OF {count(data.scan.bytesTotal)} SERIES"
+			title={m.library_importing({ what: BACKUP_LABEL })}
+			detail={m.library_import_of({
+				n: count(data.scan.bytesDone),
+				total: count(data.scan.bytesTotal)
+			})}
 			progress={data.scan.bytesTotal > 0 ? data.scan.bytesDone / data.scan.bytesTotal : 0}
-			meta="{count(data.scan.seriesFound)} SO FAR ON NEW"
-			cell="LOG →"
+			meta={m.library_import_so_far_new({ n: count(data.scan.seriesFound) })}
+			cell={m.open_band_log()}
 			cellHref="/import/log?job={data.scan.id}"
 		/>
 	{:else if data.scan && scanning}
@@ -2374,9 +2398,16 @@
 			title={scanningLine(editionHere())}
 			detail="{gb(data.scan.bytesDone)} / {gb(data.scan.bytesTotal)} GB"
 			progress={data.scan.bytesTotal > 0 ? data.scan.bytesDone / data.scan.bytesTotal : 0}
-			meta="{count(data.scan.seriesFound)} SERIES SO FAR"
+			meta={m.library_scan_so_far({
+				count: data.scan.seriesFound,
+				n: count(data.scan.seriesFound)
+			})}
 			metaRight={data.scan.sourceLabel
-				? `${data.scan.sourceLabel.toUpperCase()} · ${data.scan.step} OF ${data.scan.steps}`
+				? m.library_scan_step({
+						source: data.scan.sourceLabel.toUpperCase(),
+						step: num(data.scan.step),
+						steps: num(data.scan.steps)
+					})
 				: undefined}
 		/>
 	{:else if data.scan && justImported && __WEB_EDITION__ && webFolder.now?.present}
@@ -2426,9 +2457,15 @@
 		     band's LOG → uses. -->
 		<Banner
 			kind="action"
-			title="IMPORT FINISHED · {count(data.scan.seriesFound)} SERIES"
+			title={m.library_import_finished({
+				count: data.scan.seriesFound,
+				n: count(data.scan.seriesFound)
+			})}
 			detail={data.scan.failedFiles > 0
-				? `${count(data.scan.failedFiles)} FILES FAILED · SEE LOG`
+				? m.library_import_files_failed({
+						count: data.scan.failedFiles,
+						n: count(data.scan.failedFiles)
+					})
 				: undefined}
 			detailHref={data.scan.failedFiles > 0 ? `/import/log?job=${data.scan.id}` : undefined}
 			ondismiss={() => scanEndForm?.requestSubmit()}
@@ -2436,14 +2473,14 @@
 			{#snippet action()}
 				<form method="POST" action="?/dismissScan" use:enhance>
 					<input type="hidden" name="scan" value={data.scan?.id} />
-					<button type="submit">TIDY NEW →</button>
+					<button type="submit">{m.library_tidy_new()}</button>
 				</form>
 			{/snippet}
 		</Banner>
 	{/if}
 
 	{#if isOffline}
-		<Banner kind="info" title="○ OFFLINE" detail="CACHED STILL OPENS" />
+		<Banner kind="info" title={m.downloads_offline()} detail={m.library_offline_detail()} />
 	{/if}
 
 	{#if keepBand}
@@ -2518,15 +2555,18 @@
 		<!-- Failures are a band like POSSIBLE DUPLICATES, so the library says when something needs a hand. -->
 		<Banner
 			kind="action"
-			title="{String(data.queue.failed).padStart(2, '0')} DOWNLOAD{data.queue.failed === 1
-				? ''
-				: 'S'} FAILED"
-			detail="{data.queue.failedSeries.length} SERIES · {data.queue.failedSeries
-				.join(', ')
-				.toUpperCase()}"
+			title={m.library_downloads_failed({
+				count: data.queue.failed,
+				n: String(data.queue.failed).padStart(2, '0')
+			})}
+			detail={m.library_failed_series({
+				count: data.queue.failedSeries.length,
+				n: num(data.queue.failedSeries.length),
+				titles: upper(data.queue.failedSeries.join(', '))
+			})}
 		>
 			{#snippet action()}
-				<a href={resolve('/downloads')}>REVIEW →</a>
+				<a href={resolve('/downloads')}>{m.library_review()}</a>
 			{/snippet}
 		</Banner>
 	{/if}
@@ -2535,11 +2575,11 @@
 		<!-- Only while there are pairs the viewer can see (doc/DUPLICATE-BOOKS.md). -->
 		<Banner
 			kind="action"
-			title="{String(data.dupes).padStart(2, '0')} POSSIBLE DUPLICATE{data.dupes === 1 ? '' : 'S'}"
-			detail="SAME COVER, DOWNLOADED TWICE"
+			title={m.library_dupes({ count: data.dupes, n: String(data.dupes).padStart(2, '0') })}
+			detail={m.library_dupes_detail()}
 		>
 			{#snippet action()}
-				<a href={resolve('/duplicates')}>REVIEW →</a>
+				<a href={resolve('/duplicates')}>{m.library_review()}</a>
 			{/snippet}
 		</Banner>
 	{/if}
@@ -2551,16 +2591,18 @@
 		     anyone asking for the bar's MORE by name. -->
 		<Banner
 			kind="action"
-			title="{String(data.toLink).padStart(2, '0')} SERIES TO LINK"
-			detail={isOffline ? SERVER_OUT.review : 'FOUND ON ANILIST, NOT FOR CERTAIN'}
+			title={m.library_to_link({ count: data.toLink, n: String(data.toLink).padStart(2, '0') })}
+			detail={isOffline ? SERVER_OUT.review : m.library_to_link_detail()}
 			ondismiss={putLinksAway}
-			dismissLabel="Put away the series to link until the count grows"
+			dismissLabel={m.library_to_link_dismiss()}
 		>
 			{#snippet action()}
 				{#if isOffline}
-					<span class="dimmed" aria-disabled="true">REVIEW →</span>
+					<span class="dimmed" aria-disabled="true">{m.library_review()}</span>
 				{:else}
-					<a href={resolve('/links')} aria-label="Review the series to link">REVIEW →</a>
+					<a href={resolve('/links')} aria-label={m.library_to_link_review()}
+						>{m.library_review()}</a
+					>
 				{/if}
 			{/snippet}
 		</Banner>
@@ -2624,14 +2666,17 @@
 	{:else}
 		{#if showContinue}
 			<div class="cont-section">
-				<SectionLabel index={1} text="Continue" top={18}>
+				<SectionLabel index={1} text={m.library_continue()} top={18}>
 					{#snippet right()}
 						{#if isOffline}
-							{contShown.filter((c) => cachedOn(c) > 0).length} OF {contShown.length} CACHED
+							{m.library_cont_cached_of({
+								n: num(contShown.filter((c) => cachedOn(c) > 0).length),
+								total: num(contShown.length)
+							})}
 						{:else}
 							<!-- History is CONTINUE going further back. -->
 							<a class="to-history" href={resolve('/history')}
-								>{count(data.cont.total)} OPEN · HISTORY →</a
+								>{m.library_cont_open({ n: count(data.cont.total), history: m.name_history() })}</a
 							>
 						{/if}
 					{/snippet}
@@ -2672,20 +2717,28 @@
 			{#snippet right()}
 				{#if nFilters > 0}<span class="desk-count">{outOf} ·&nbsp;</span>{/if}
 				{#if selecting}
-					TAP TO ADD
+					{m.library_tap_to_add()}
 				{:else if scanning}
-					{outlined ? 'LOADING' : 'NEWEST FIRST'}
+					{outlined ? m.parts_loading() : m.library_newest_first()}
 				{:else}
 					<!-- A sort past 1 s outlines the grid: SORT stays drawn, dimmed, with
 					     LOADING beside it, so the cell holding focus never leaves the page
 					     (LOADING in its place would drop the mark to the body for as long
 					     as the outline lasted). -->
-					{#if outlined}<span class="loading">LOADING</span>{/if}
+					{#if outlined}<span class="loading">{m.parts_loading()}</span>{/if}
 					<span class="sort" class:busy={outlined} aria-busy={outlined}>
-						<ChoiceMenu label="Sort" choices={SORT_CHOICES} value={data.sort} onpick={sortTo} />
+						<ChoiceMenu
+							label={m.library_sort_label()}
+							choices={SORT_CHOICES}
+							value={data.sort}
+							onpick={sortTo}
+						/>
 						{#if data.sort !== 'random'}
-							<button type="button" class="dir" onclick={flipDir} aria-label="Reverse order"
-								>{dirLabel(data.sort, data.dir)}</button
+							<button
+								type="button"
+								class="dir"
+								onclick={flipDir}
+								aria-label={m.library_sort_reverse()}>{dirLabel(data.sort, data.dir)}</button
 							>
 						{/if}
 					</span>
@@ -2722,7 +2775,7 @@
 						class="klabel shelf"
 						data-focus-mark="in"
 						data-focus-id="kind-shelf"
-						onclick={toTabs}>{shelfName.toUpperCase()} <span aria-hidden="true">▴</span></button
+						onclick={toTabs}>{upper(shelfName)} <span aria-hidden="true">▴</span></button
 					>
 				{:else}
 					<div class="klabel">{upper(m.nav_kind_band())}</div>
@@ -2744,8 +2797,12 @@
 							data-focus-mark="in"
 							data-focus-id={`kind-${c.kind ?? 'all'}`}
 							data-focus-line
-							data-focus-title="{kindWord(c.kind)} · {count(c.n)} ON {shelfName.toUpperCase()}"
-							data-focus-meta={c.on ? 'SHOWING' : 'OK SHOWS THEM · THE GRID WAITS'}
+							data-focus-title={m.library_kind_focus({
+								kind: kindWord(c.kind),
+								n: count(c.n),
+								shelf: upper(shelfName)
+							})}
+							data-focus-meta={c.on ? m.settings_showing() : m.library_kind_ok()}
 							><span>{kindWord(c.kind)}</span><span class="n">{count(c.n)}</span></a
 						>
 						<!-- eslint-enable svelte/no-navigation-without-resolve -->
@@ -2762,7 +2819,7 @@
 							countKind={false}
 							reveal={data.reveal}
 							following={data.following}
-							title={shelfName.toUpperCase()}
+							title={upper(shelfName)}
 							count={nFilters ? outOf : num(shelfSize)}
 							href={filterHref}
 							formAction={resolve('/')}
@@ -2839,13 +2896,16 @@
 				<!-- The end of what's loaded: coming near it asks for the next page. -->
 				<div class="more" use:nearEnd>
 					{#if moreFailed}
-						<span>{num(series.length)} OF {num(data.total)} · THE REST DID NOT LOAD</span>
-						<button type="button" onclick={() => void loadMore()}>RETRY</button>
+						<span>{m.library_rest_failed({ n: num(series.length), total: num(data.total) })}</span>
+						<button type="button" onclick={() => void loadMore()}>{m.downloads_retry()}</button>
 					{:else if isOffline}
-						<span>{num(series.length)} OF {num(data.total)} · {SERVER_OUT.rest}</span>
+						<span
+							>{m.library_person_of({ shown: num(series.length), total: num(data.total) })} · {SERVER_OUT.rest}</span
+						>
 					{:else}
-						<span>{num(series.length)} OF {num(data.total)}</span>
-						<span>{loadingMore ? 'LOADING' : ''}</span>
+						<span>{m.library_person_of({ shown: num(series.length), total: num(data.total) })}</span
+						>
+						<span>{loadingMore ? m.parts_loading() : ''}</span>
 					{/if}
 				</div>
 			{/if}
@@ -2864,43 +2924,54 @@
 				{/each}
 			</div>
 			{#if data.people.length === 0}
-				<p class="none">NO FAVOURITE PEOPLE · FAV ONE FROM THEIR PAGE</p>
+				<p class="none">{m.library_no_people()}</p>
 			{/if}
 		{:else if shown.length === 0 && data.shelf.startsWith('c:') && (shelfSize === 0 || nFilters === 0) && !outlined}
 			<!-- A new shelf: empty until something is added, and says how. First,
 			     since a kind is carried across shelves: an empty shelf with a
 			     kind or a filter on is still empty, not "no manga here". -->
 			<div class="empty-shelf">
-				<p class="empty-title">Nothing on {shelfName} yet.</p>
+				<p class="empty-title">{m.library_empty_shelf({ shelf: shelfName })}</p>
 				<p class="empty-sub">
-					Long-press a cover and tick it under SHELVES, or SELECT several and + SHELF.
+					{m.library_empty_shelf_how({
+						shelves: m.name_shelves(),
+						select: m.search_select(),
+						add: m.library_bar_shelf()
+					})}
 				</p>
-				<button type="button" class="empty-select" onclick={startSelecting}>SELECT</button>
+				<button type="button" class="empty-select" onclick={startSelecting}
+					>{m.search_select()}</button
+				>
 			</div>
 		{:else if shown.length === 0 && kindAtZero && !outlined}
 			<!-- The kind chosen elsewhere, none of it here: the band
 			     keeps it at 0, and this says so with the way back to every kind. -->
 			{@const all = bandCounts?.all ?? 0}
 			<div class="empty-result">
-				<p class="empty-title">No {kindWord(data.filters.kind).toLowerCase()} on {shelfName}.</p>
-				<p class="empty-sub">The shelf holds {num(all)}.</p>
+				<p class="empty-title">
+					{m.library_no_kind({
+						kind: kindWord(data.filters.kind).toLocaleLowerCase(),
+						shelf: shelfName
+					})}
+				</p>
+				<p class="empty-sub">{m.library_shelf_holds({ n: num(all) })}</p>
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- kindHref resolves -->
 				<a class="empty-clear" href={kindHref(null)} data-sveltekit-noscroll
-					>✕ ALL KINDS · SHOW {num(all)}</a
+					>{m.library_all_kinds({ n: num(all) })}</a
 				>
 			</div>
 		{:else if shown.length === 0 && nFilters > 0 && !outlined}
 			<!-- Filters that leave nothing: a narrow question about one shelf, not an empty library. -->
 			<div class="empty-result">
-				<p class="empty-title">Nothing on {shelfName} matches these filters.</p>
-				<p class="empty-sub">The shelf holds {num(shelfSize)}.</p>
+				<p class="empty-title">{m.library_no_match({ shelf: shelfName })}</p>
+				<p class="empty-sub">{m.library_shelf_holds({ n: num(shelfSize) })}</p>
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- filterHref resolves -->
 				<a class="empty-clear" href={filterHref(NO_FILTERS)} data-sveltekit-noscroll
-					>✕ CLEAR · SHOW {num(shelfSize)}</a
+					>{m.library_person_clear({ n: num(shelfSize) })}</a
 				>
 			</div>
 		{:else if shown.length === 0}
-			<p class="none">NOTHING ON THIS SHELF</p>
+			<p class="none">{m.library_nothing_on_shelf()}</p>
 		{/if}
 	{/if}
 	{#if !selecting}<BackToTop room={false} />{/if}

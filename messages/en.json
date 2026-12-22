@@ -6839,5 +6839,233 @@
 	"library_group_title_show": "GROUP · {n} SELECTED",
 	"library_group_title": "GROUP {n} {noun}",
 	"library_group_not_done": "NOT DONE",
-	"library_group_did_not": "DID NOT GROUP"
+	"library_group_did_not": "DID NOT GROUP",
+	"library_cont_of": "{at} of {total}",
+	"library_cont_cached": "CACHED",
+	"library_cont_not_cached": "NOT CACHED",
+	"library_sort_recent": "RECENTLY READ",
+	"library_sort_added": "RECENTLY ADDED",
+	"library_sort_progress": "PROGRESS",
+	"library_sort_title": "TITLE",
+	"library_sort_rating": "RATING",
+	"library_sort_public": "PUBLIC SCORE",
+	"library_sort_random": "RANDOM",
+	"library_f_not_fav": "NOT FAV",
+	"library_f_at_least": "AT LEAST",
+	"library_f_form": "FORM",
+	"library_f_date_added": "DATE ADDED",
+	"library_f_downloaded": "DOWNLOADED",
+	"library_f_not_downloaded": "NOT DOWNLOADED",
+	"library_f_followed": "FOLLOWED",
+	"library_f_reading": "READING",
+	"library_f_hidden_row": "● HIDDEN",
+	"library_f_hidden": "HIDDEN",
+	"library_f_yes": "YES",
+	"library_f_unread": "UNREAD",
+	"library_f_read": "READ",
+	"library_f_series": "SERIES",
+	"library_f_oneoff": "ONE-OFF",
+	"library_f_rated": "RATED {min}",
+	"library_f_since": "SINCE {date}",
+	"library_rating_range": "rating must be 0-10",
+	"library_nothing_selected": "nothing selected",
+	"library_fold_two_three": "FOLD TWO OR THREE BOOKS",
+	"library_fold_singles": "ONLY SINGLE BOOKS FOLD",
+	"library_fold_extra": "A BOOK WITH AN EXTRA OR A DUPLICATE BESIDE IT CAN’T FOLD",
+	"library_fold_pages": "THEIR PAGES DON’T MATCH · NOT ONE BOOK",
+	"library_work_two": "A WORK NEEDS TWO SERIES",
+	"library_work_keeps": "A WORK KEEPS ITS PARTS · MOVE ONE FROM ITS OWN SCREEN",
+	"library_work_name": "A WORK NEEDS A NAME",
+	"library_pick_work": "PICK A WORK",
+	"library_nothing_added": "NOTHING WAS ADDED",
+	"library_person_fav_only": "only artists, circles and authors can be favourited",
+	"library_unknown_command": "unknown command",
+	"library_queue": "QUEUE",
+	"library_queue_label": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Download queue, {n} chapters",
+				"countPlural=*": "Download queue, {n} chapters"
+			}
+		}
+	],
+	"library_gone_ended": "{name} IS NO LONGER A WORK",
+	"library_gone_hidden": "{name} HIDDEN",
+	"library_gone_taken_out": "HIDDEN · TAKEN OUT",
+	"library_gone_ungrouped": "UNGROUPED · {name}",
+	"library_gone_one_left": "ONE SERIES WAS LEFT",
+	"library_n_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIES",
+				"countPlural=*": "{n} SERIES"
+			}
+		}
+	],
+	"library_own_again": "A SERIES ON ITS OWN AGAIN",
+	"library_n_own_again": "{n} SERIES ON THEIR OWN AGAIN",
+	"library_every_own_again": "EVERY SERIES IS ITS OWN AGAIN",
+	"library_shown_by_undo": "SHOWN AGAIN BY UNDO",
+	"library_hidden_by_undo": "HIDDEN AGAIN BY UNDO",
+	"library_put_back_by_undo": "PUT BACK BY UNDO",
+	"library_out_of_work": "TAKEN OUT OF THE WORK",
+	"library_out_of_works": "TAKEN OUT OF {n} WORKS",
+	"library_hidden_n": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "HIDDEN · {n} SERIES",
+				"countPlural=*": "HIDDEN · {n} SERIES"
+			}
+		}
+	],
+	"library_taken_out_n": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "TAKEN OUT · {n} SERIES",
+				"countPlural=*": "TAKEN OUT · {n} SERIES"
+			}
+		}
+	],
+	"library_shown_n": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "SHOWN · {n} SERIES",
+				"countPlural=*": "SHOWN · {n} SERIES"
+			}
+		}
+	],
+	"library_fav_not_saved": "FAV NOT SAVED",
+	"library_unfav_not_saved": "UNFAV NOT SAVED",
+	"library_put_back_fav": "PUT BACK · FAV",
+	"library_put_back_not_fav": "PUT BACK · NOT FAV",
+	"library_rating_not_saved": "RATING {rating} NOT SAVED",
+	"library_put_back_rating": "PUT BACK {rating}",
+	"library_importing": "IMPORTING · {what}",
+	"library_import_of": "{n} OF {total} SERIES",
+	"library_import_so_far_new": "{n} SO FAR ON NEW",
+	"library_scan_so_far": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIES SO FAR",
+				"countPlural=*": "{n} SERIES SO FAR"
+			}
+		}
+	],
+	"library_scan_step": "{source} · {step} OF {steps}",
+	"library_import_finished": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "IMPORT FINISHED · {n} SERIES",
+				"countPlural=*": "IMPORT FINISHED · {n} SERIES"
+			}
+		}
+	],
+	"library_import_files_failed": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FILES FAILED · SEE LOG",
+				"countPlural=*": "{n} FILES FAILED · SEE LOG"
+			}
+		}
+	],
+	"library_tidy_new": "TIDY NEW →",
+	"library_offline_detail": "CACHED STILL OPENS",
+	"library_downloads_failed": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} DOWNLOAD FAILED",
+				"countPlural=*": "{n} DOWNLOADS FAILED"
+			}
+		}
+	],
+	"library_failed_series": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input titles",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIES · {titles}",
+				"countPlural=*": "{n} SERIES · {titles}"
+			}
+		}
+	],
+	"library_review": "REVIEW →",
+	"library_dupes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} POSSIBLE DUPLICATE",
+				"countPlural=*": "{n} POSSIBLE DUPLICATES"
+			}
+		}
+	],
+	"library_dupes_detail": "SAME COVER, DOWNLOADED TWICE",
+	"library_to_link": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIES TO LINK",
+				"countPlural=*": "{n} SERIES TO LINK"
+			}
+		}
+	],
+	"library_to_link_detail": "FOUND ON ANILIST, NOT FOR CERTAIN",
+	"library_to_link_dismiss": "Put away the series to link until the count grows",
+	"library_to_link_review": "Review the series to link",
+	"library_continue": "Continue",
+	"library_cont_cached_of": "{n} OF {total} CACHED",
+	"library_cont_open": "{n} OPEN · {history} →",
+	"library_section_arriving": "Arriving",
+	"library_section_device": "On this device",
+	"library_section_imported": "Just imported",
+	"library_cached": "Cached",
+	"library_tap_to_add": "TAP TO ADD",
+	"library_newest_first": "NEWEST FIRST",
+	"library_sort_label": "Sort",
+	"library_sort_reverse": "Reverse order",
+	"library_kind_focus": "{kind} · {n} ON {shelf}",
+	"library_kind_ok": "OK SHOWS THEM · THE GRID WAITS",
+	"library_rest_failed": "{n} OF {total} · THE REST DID NOT LOAD",
+	"library_no_people": "NO FAVOURITE PEOPLE · FAV ONE FROM THEIR PAGE",
+	"library_empty_shelf": "Nothing on {shelf} yet.",
+	"library_empty_shelf_how": "Long-press a cover and tick it under {shelves}, or {select} several and {add}.",
+	"library_no_kind": "No {kind} on {shelf}.",
+	"library_shelf_holds": "The shelf holds {n}.",
+	"library_all_kinds": "✕ ALL KINDS · SHOW {n}",
+	"library_no_match": "Nothing on {shelf} matches these filters.",
+	"library_nothing_on_shelf": "NOTHING ON THIS SHELF",
+	"library_meta_new": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "+{n} NEW",
+				"countPlural=*": "+{n} NEW"
+			}
+		}
+	]
 }

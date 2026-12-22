@@ -1,5 +1,8 @@
 import { kindFacts, kindUnit } from './kinds.ts';
 import type { ContinueItem, Kind, SeriesCard } from './types.ts';
+import { m } from '../paraglide/messages.js';
+import { num } from '../i18n/format.ts';
+import { kindName, unitWords } from '../i18n/kinds.ts';
 
 /**
  * Copy for the library screen. The voice is a catalogue card: uppercase mono
@@ -7,11 +10,15 @@ import type { ContinueItem, Kind, SeriesCard } from './types.ts';
  * numbers for counts. See doc/design/README.md, "House rules".
  */
 
+/**
+ * The kind's registry word in English (MANGA), which other modules still draw
+ * and compare; a line drawn in the reader's language says `kindName`.
+ */
 export const kindLabel = (kind: Kind) => kind.toUpperCase();
 
-/** 1,284 -- counts are grouped, never abbreviated. */
+/** 1,284 -- counts are grouped, never abbreviated; 1.284 in Portuguese. */
 export function count(n: number): string {
-	return n.toLocaleString('en-US');
+	return num(n);
 }
 
 export function progress(item: Pick<SeriesCard, 'entryCount' | 'readCount'>): number {
@@ -20,13 +27,13 @@ export function progress(item: Pick<SeriesCard, 'entryCount' | 'readCount'>): nu
 }
 
 export function percent(fraction: number): string {
-	return `${Math.round(fraction * 100)}%`;
+	return `${num(Math.round(fraction * 100))}%`;
 }
 
 /** "MANHWA · Ch. 214 of 243" */
 export function continueSub(item: ContinueItem, offline?: { cached: boolean }): string {
-	const kind = kindLabel(item.kind);
-	if (offline && !offline.cached) return `${kind} · NOT CACHED`;
+	const kind = kindName(item.kind);
+	if (offline && !offline.cached) return `${kind} · ${m.library_cont_not_cached()}`;
 	// A single book has nothing to count: "DOUJIN", not "DOUJIN · Book of 1".
 	// An episode says the time left instead (doc/ANIME.md): "S2 EP. 7 · 14:32 LEFT".
 	const where =
@@ -35,24 +42,29 @@ export function continueSub(item: ContinueItem, offline?: { cached: boolean }): 
 			: kindFacts(item.kind).grouping === 'books' && item.entryCount <= 1
 				? null
 				: item.entryCount > 0
-					? `${item.entryLabel} of ${item.entryCount}`
+					? m.library_cont_of({ at: item.entryLabel, total: num(item.entryCount) })
 					: item.entryLabel;
-	const parts = [kind, where, offline ? 'CACHED' : null].filter((p) => p !== null);
+	const parts = [kind, where, offline ? m.library_cont_cached() : null].filter((p) => p !== null);
 	return parts.join(' · ');
 }
 
-/** Novels are counted in volumes, anime in episodes, everything with pages in chapters. */
+/**
+ * Novels are counted in volumes, anime in episodes, everything with pages in
+ * chapters. The registry's English (CH, VOL, EP): other modules key tables by
+ * it, and draw it through `unitWord`.
+ */
 export const unitLabel = (kind: Kind) => kindUnit(kind).short;
 
 /** "MANGA · 58 CH · 41 READ · +3 NEW"; an anime's are WATCHED. */
 export function sheetMeta(item: SeriesCard): string {
-	const unit = kindUnit(item.kind);
+	const unit = unitWords(kindUnit(item.kind));
 	// A film has no unit and no list: its one entry is watched, and no count
 	// would be true.
-	const parts = [kindLabel(item.kind)];
-	if (unit.short) parts.push(`${item.entryCount} ${unit.short}`);
-	parts.push(`${item.readCount} ${unit.done}`);
-	if (item.newCount > 0) parts.push(`+${item.newCount} NEW`);
+	const parts = [kindName(item.kind)];
+	if (unit.short) parts.push(`${num(item.entryCount)} ${unit.short}`);
+	parts.push(`${num(item.readCount)} ${unit.done}`);
+	if (item.newCount > 0)
+		parts.push(m.library_meta_new({ count: item.newCount, n: num(item.newCount) }));
 	return parts.join(' · ');
 }
 
@@ -69,16 +81,22 @@ export const SORTS: readonly Sort[] = [
 	'random'
 ];
 
-/** What each sort is called in the menu, without a direction. */
-export const SORT_NAME: Record<Sort, string> = {
-	recent: 'RECENTLY READ',
-	added: 'RECENTLY ADDED',
-	progress: 'PROGRESS',
-	title: 'TITLE',
-	rating: 'RATING',
-	public: 'PUBLIC SCORE',
-	random: 'RANDOM'
+/**
+ * What each sort is called in the menu, without a direction: messages, called
+ * where drawn, so each request reads its own language.
+ */
+export const SORT_NAME: Record<Sort, () => string> = {
+	recent: m.library_sort_recent,
+	added: m.library_sort_added,
+	progress: m.library_sort_progress,
+	title: m.library_sort_title,
+	rating: m.library_sort_rating,
+	public: m.library_sort_public,
+	random: m.library_sort_random
 };
+
+/** A sort's name in the reader's language: RECENTLY READ, ÚLTIMAS LIDAS. */
+export const sortName = (sort: Sort): string => SORT_NAME[sort]();
 
 export function parseSort(raw: string | null): Sort {
 	return SORTS.includes(raw as Sort) ? (raw as Sort) : 'recent';
