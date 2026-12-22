@@ -591,7 +591,11 @@
 	async function cacheSelection() {
 		caching = true;
 		try {
-			await cacheMany(series.id, toCache, kindFacts(series.kind).medium === 'video');
+			await cacheMany(series.id, toCache, kindFacts(series.kind).medium === 'video', {
+				hidden: series.hidden,
+				reveal: data.reveal,
+				incognito: data.incognito
+			});
 		} finally {
 			caching = false;
 		}

@@ -1160,27 +1160,31 @@
 
 	/**
 	 * Keep the book on the tablet once the whole of it has arrived (it
-	 * downloads behind the first chapter), never for a hidden series, while
-	 * revealed, or incognito.
+	 * downloads behind the first chapter). The cache refuses a hidden series,
+	 * reveal and incognito itself (`facts`).
 	 */
 	function keepBook() {
-		if (!book || !bookFile || series.hidden || data.reveal || data.incognito || !entry) return;
+		if (!book || !bookFile || !entry) return;
 		const version = versionOf(bookFile);
 		if (!version) return;
 		const file = bookFile;
 		const openEntryId = entry.id;
 		const seriesId = series.id;
 		const entryIds = entries.filter((e) => e.file === file).map((e) => e.id);
+		const facts = { hidden: series.hidden, reveal: data.reveal, incognito: data.incognito };
 		void book.whole.then((bytes) => {
 			if (!bytes) return;
-			void cacheBook({
-				seriesId,
-				entryIds,
-				openEntryId,
-				url: bookUrl(seriesId, version, fileParam(file)),
-				bytes,
-				version
-			});
+			void cacheBook(
+				{
+					seriesId,
+					entryIds,
+					openEntryId,
+					url: bookUrl(seriesId, version, fileParam(file)),
+					bytes,
+					version
+				},
+				facts
+			);
 		});
 	}
 

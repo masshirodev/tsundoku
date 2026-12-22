@@ -1473,11 +1473,10 @@
 
 	/**
 	 * While an episode plays, the device keeps the next one if it's downloaded.
-	 * Nothing of a hidden series, nothing while
-	 * reveal is on, nothing incognito: those leave nothing behind.
+	 * Nothing of a hidden series, nothing while reveal is on, nothing
+	 * incognito: the cache refuses those itself, from the facts given.
 	 */
 	function keepNext() {
-		if (data.series.hidden || data.incognito || page.data.reveal) return;
 		void keepEpisodesAhead(
 			data.series.id,
 			episodes.map((e, i) => ({
@@ -1486,7 +1485,8 @@
 				readAt: e.id === ep.id && finished ? Date.now() : e.readAt,
 				available: e.available
 			})),
-			ep.id
+			ep.id,
+			{ hidden: data.series.hidden, reveal: page.data.reveal, incognito: data.incognito }
 		).catch(() => undefined);
 	}
 

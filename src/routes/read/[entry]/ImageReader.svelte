@@ -626,10 +626,13 @@
 		favourite = data.series.books ? data.entry.favourite : data.series.favourite;
 		clock.resume(Date.now());
 		void send('open', at);
-		// Keep this chapter and the next ones on the tablet -- never for a
-		// hidden series, while revealed, or incognito: those leave nothing.
-		if (!data.series.hidden && !data.reveal && !data.incognito)
-			void keepAhead(data.series.id, data.series.entries, id);
+		// Keep this chapter and the next ones on the tablet. The cache refuses
+		// a hidden series, reveal and incognito itself: those leave nothing.
+		void keepAhead(data.series.id, data.series.entries, id, {
+			hidden: data.series.hidden,
+			reveal: data.reveal,
+			incognito: data.incognito
+		});
 	});
 
 	const group = $derived(groups[spreadOf(groups, at)] ?? [at]);

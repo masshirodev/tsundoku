@@ -79,6 +79,7 @@
 	import { tagHref } from '$lib/library/links';
 	import { desktop, phone, tv, wide } from '$lib/device.svelte';
 	import { offline } from '$lib/offline.svelte';
+	import { kept as screenKept } from '$lib/cache/buckets/screens';
 	import { keeping } from '$lib/app/keep.svelte';
 	import { keepControl, queueBand } from '$lib/app/keep';
 	import {
@@ -1550,8 +1551,6 @@
 	const columns = $derived(phone.current ? 3 : desktop.current ? 8 : wide.current ? 9 : 6);
 	const contShown = $derived(data.cont.items.slice(0, 4));
 
-	/** The screens the service worker keeps (src/service-worker.ts, `SCREENS`). */
-	const SCREENS_CACHE = 'tsundoku-screens';
 	/** A CONTINUE row's own page: a Work's row to its Work, as its tile opens. */
 	const rowPath = (item: (typeof contShown)[number]) =>
 		item.work ? `/work/${item.work.id}` : `/series/${item.id}`;
@@ -1560,7 +1559,7 @@
 	 * is not an error anyone sees: the worker answers `503 offline` (the
 	 * library's copy cannot run under the series' URL), so such a row goes
 	 * nowhere. Only a screen's document can be kept: SvelteKit sends `__data.json` as no-store,
-	 * and the worker never stores that (`storable`).
+	 * and the worker never stores that (`$lib/cache/buckets/screens`, `storable`).
 	 */
 	let keptScreens = $state.raw<string[]>([]);
 	$effect(() => {
@@ -1568,11 +1567,8 @@
 		const paths = contShown.map(rowPath);
 		let live = true;
 		void (async () => {
-			const cache = await caches.open(SCREENS_CACHE);
 			const kept: string[] = [];
-			for (const path of paths) {
-				if (await cache.match(path, { ignoreSearch: true })) kept.push(path);
-			}
+			for (const path of paths) if (await screenKept(path)) kept.push(path);
 			if (live) keptScreens = kept;
 		})();
 		return () => {

@@ -104,14 +104,17 @@ const bytes = (n: number) => new Uint8Array(n).fill(7);
 
 async function keepBook(series: number, entryIds: number[], v: string, f?: string, size = 100) {
 	for (const id of entryIds) reader(id);
-	await device.cacheBook({
-		seriesId: series,
-		entryIds,
-		openEntryId: entryIds[0],
-		url: bookUrl(series, v, f),
-		bytes: bytes(size),
-		version: v
-	});
+	await device.cacheBook(
+		{
+			seriesId: series,
+			entryIds,
+			openEntryId: entryIds[0],
+			url: bookUrl(series, v, f),
+			bytes: bytes(size),
+			version: v
+		},
+		{}
+	);
 }
 
 describe('a novel, kept as books', () => {
@@ -196,14 +199,17 @@ describe('a novel, kept as books', () => {
 	it('keeps no reader copy that redirected, said redirect, or was rendered while reveal is on', async () => {
 		answers.set('/read/51', redirected);
 		answers.set('/read/51/__data.json', data({ type: 'redirect', location: '/' }));
-		await device.cacheBook({
-			seriesId: 5,
-			entryIds: [51],
-			openEntryId: 51,
-			url: bookUrl(5, 'a'),
-			bytes: bytes(10),
-			version: 'a'
-		});
+		await device.cacheBook(
+			{
+				seriesId: 5,
+				entryIds: [51],
+				openEntryId: 51,
+				url: bookUrl(5, 'a'),
+				bytes: bytes(10),
+				version: 'a'
+			},
+			{}
+		);
 		let held = entries().held();
 		expect(held).not.toContain('/read/51');
 		expect(held).not.toContain('/read/51/__data.json');
@@ -214,14 +220,17 @@ describe('a novel, kept as books', () => {
 			'/read/52/__data.json',
 			new Response(JSON.stringify(READER_DATA), { headers: { 'cache-control': 'no-store' } })
 		);
-		await device.cacheBook({
-			seriesId: 5,
-			entryIds: [52],
-			openEntryId: 52,
-			url: bookUrl(5, 'b', 'x.epub'),
-			bytes: bytes(10),
-			version: 'b'
-		});
+		await device.cacheBook(
+			{
+				seriesId: 5,
+				entryIds: [52],
+				openEntryId: 52,
+				url: bookUrl(5, 'b', 'x.epub'),
+				bytes: bytes(10),
+				version: 'b'
+			},
+			{}
+		);
 		held = entries().held();
 		expect(held).not.toContain('/read/52');
 		expect(held).not.toContain('/read/52/__data.json');
@@ -336,5 +345,121 @@ describe('an episode kept on the device', () => {
 		);
 		await device.dropMany([61]);
 		expect(episodes().held()).toEqual([]);
+	});
+});
+
+describe('nothing is kept for a hidden series, while reveal is on, or incognito', () => {
+	const REFUSED = [{ hidden: true }, { reveal: true }, { incognito: true }];
+	const ENTRY_REFS = [
+		{ id: 71, position: 0, readAt: null, available: true },
+		{ id: 72, position: 1, readAt: null, available: true }
+	];
+	/** A chapter the workstation would hand over whole, and an episode downloaded on it. */
+	function workstation() {
+		for (const id of [71, 72]) {
+			answers.set(`/api/entries/${id}/pages`, data({ version: 'v1', pages: [{}] }));
+			answers.set(`/api/entries/${id}/pages/0?v=v1`, new Response(bytes(4)));
+			reader(id);
+		}
+		answers.set(
+			'/api/anime/episode/72/videos',
+			data({
+				servers: [{ name: 'DOWNLOADED', qualities: [{ src: '/api/anime/file/72', subtitles: [] }] }]
+			})
+		);
+		answers.set(
+			'/api/anime/file/72?fresh=1',
+			() => new Response(bytes(8), { headers: { etag: '"e"' } })
+		);
+	}
+	const keeps = {
+		'the reader’s keep pass (entries)': (f: object) => device.keepAhead(7, ENTRY_REFS, 71, f),
+		'a book (entries)': (f: object) =>
+			device.cacheBook(
+				{
+					seriesId: 7,
+					entryIds: [71],
+					openEntryId: 71,
+					url: bookUrl(7, 'a'),
+					bytes: bytes(9),
+					version: 'a'
+				},
+				f
+			),
+		'↓ CACHE of chapters (entries)': (f: object) => device.cacheMany(7, [71, 72], false, f),
+		'↓ CACHE of episodes (episodes)': (f: object) => device.cacheMany(7, [72], true, f),
+		'the player’s keep pass (episodes)': (f: object) =>
+			device.keepEpisodesAhead(7, ENTRY_REFS, 71, f)
+	};
+
+	for (const [name, keep] of Object.entries(keeps)) {
+		it(`${name}: asks nothing and puts nothing`, async () => {
+			workstation();
+			for (const facts of REFUSED) await keep(facts);
+			expect(asked).toEqual([]);
+			expect([...store.keys()]).toEqual([]);
+			// The same keep with nothing to refuse does fill its bucket.
+			await keep({ hidden: false, reveal: false, incognito: false });
+			expect(asked.length).toBeGreaterThan(0);
+			expect([...store.values()].some((c) => c.held().length > 0)).toBe(true);
+		});
+	}
+});
+
+describe('each bucket’s own “already kept”', () => {
+	it('an entry: its marker at the manifest’s version, or naming this very book', async () => {
+		const { kept } = await import('$lib/cache/buckets/entries');
+		const chapter = { seriesId: 1, entryId: 2, at: 0, bytes: 0, version: 'v1', pages: 3 };
+		expect(kept(null, { version: 'v1' })).toBe(false);
+		expect(kept(chapter, { version: 'v1' })).toBe(true);
+		expect(kept(chapter, { version: 'v2' })).toBe(false);
+		const ofBook = { ...chapter, pages: 0, book: '/api/series/1/epub?v=a' };
+		expect(kept(ofBook, { book: '/api/series/1/epub?v=a' })).toBe(true);
+		expect(kept(ofBook, { book: '/api/series/1/epub?v=b' })).toBe(false);
+		// A marker from before markers named their book is written again.
+		expect(kept(chapter, { book: '/api/series/1/epub?v=a' })).toBe(false);
+	});
+
+	it('an episode: its marker, and the workstation’s file the same one', async () => {
+		const { kept } = await import('$lib/cache/buckets/episodes');
+		const m = { seriesId: 1, entryId: 2, at: 0, bytes: 0, subtitles: 0, version: '"a"' };
+		expect(kept(null, '"a"')).toBe(false);
+		expect(kept(m, '"a"')).toBe(true);
+		expect(kept(m, '"b"')).toBe(false);
+		// Nobody answered the probe: what is kept stays.
+		expect(kept(m, null)).toBe(true);
+		// Kept before episodes had a version: kept again once.
+		expect(kept({ ...m, version: undefined }, '"a"')).toBe(false);
+	});
+
+	it('a screen: a copy under its path, whatever its query, never creating the bucket', async () => {
+		const { kept, SCREENS } = await import('$lib/cache/buckets/screens');
+		expect(await kept('/series/1')).toBe(false);
+		expect(store.has(SCREENS)).toBe(false);
+		const screens = new FakeCache();
+		store.set(SCREENS, screens);
+		await screens.put('/series/1', page());
+		const match = screens.match.bind(screens);
+		// Cache Storage's `ignoreSearch`, which the stand-in leaves out.
+		screens.match = async (req: Request | string, o?: { ignoreSearch?: boolean }) =>
+			match(o?.ignoreSearch ? new URL(String(req), 'http://localhost').pathname : req);
+		expect(await kept('/series/1?tab=2')).toBe(true);
+		expect(await kept('/series/2')).toBe(false);
+	});
+});
+
+describe('what the service worker may keep of a screen', () => {
+	it('an ok answer of this origin, never one marked no-store', async () => {
+		const { storable } = await import('$lib/cache/buckets/screens');
+		const basic = (init: ResponseInit = {}) => {
+			const res = new Response('<!doctype html>', init);
+			Object.defineProperty(res, 'type', { value: 'basic' });
+			return res;
+		};
+		expect(storable(basic())).toBe(true);
+		expect(storable(basic({ status: 500 }))).toBe(false);
+		expect(storable(basic({ headers: { 'cache-control': 'private, no-store' } }))).toBe(false);
+		// Not of this origin (a constructed answer is `default`, a fetched one `cors` or `opaque`).
+		expect(storable(new Response('x'))).toBe(false);
 	});
 });

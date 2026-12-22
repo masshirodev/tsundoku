@@ -36,6 +36,7 @@
 
 import { ANSWER_MS, answerTimeout } from '$lib/net/send';
 import { editionHere } from '$lib/web/room';
+import { mayLeave, type PrivacyFacts } from './privacy';
 
 export { ANSWER_MS, answerTimeout };
 
@@ -111,8 +112,8 @@ export function arrival(status: number | null, tries: number, sourceTries = true
  * tablet, and those leave nothing. The device cache asks the same
  * (`$lib/cache/device`'s keep functions): one rule, two users.
  */
-export type PrivacyFacts = { hidden?: boolean; reveal?: boolean; incognito?: boolean };
-export const mayQueue = (f: PrivacyFacts): boolean => !f.hidden && !f.reveal && !f.incognito;
+export type { PrivacyFacts };
+export const mayQueue: (f: PrivacyFacts) => boolean = mayLeave;
 
 /**
  * The database keeps the name it had when only highlights waited in it, and

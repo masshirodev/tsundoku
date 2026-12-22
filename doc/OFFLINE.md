@@ -46,11 +46,40 @@ each showing how many of the selection it would change.
 
 **Never cached:** a hidden series (hidden directly or by its root), anything
 while reveal is on, and anything while incognito. The cache is something left
-on the tablet, and those modes leave nothing behind.
+on the tablet, and those modes leave nothing behind. The cache refuses them
+itself: every keep (`keepAhead`, `cacheBook`, `cacheMany`,
+`keepEpisodesAhead`) is given the facts (`{ hidden, reveal, incognito }`) by
+its caller and, when one is set, asks the workstation nothing and puts
+nothing (`mayLeave`, `src/lib/cache/privacy.ts`). The outbox asks the same
+rule of the same facts (`mayQueue`, "Writes that wait").
 
 ## How an entry is cached
 
-`src/lib/cache/device.ts` writes into the `tsundoku-entries` bucket:
+### One module per bucket
+
+The device keeps three buckets apart on purpose (their budgets, writers and
+lifetimes differ), and each is one module under `src/lib/cache/buckets/`
+that owns its name, its "already kept" test and the check an answer passes
+before it is put. The service worker imports them, so they reach no `$app`,
+no runes and not `src/lib/offline.svelte.ts`, which imports the names from
+them instead.
+
+| Bucket              | Module        | Written by              | May be put                                                | Already kept (`kept`)                                                                              |
+| ------------------- | ------------- | ----------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `tsundoku-entries`  | `entries.ts`  | the readers and ↓ CACHE | a reader copy by `readerCopy`; an API answer by `apiCopy` | a chapter's marker at the manifest's version; a novel's entry's marker naming this book (its `v=`) |
+| `tsundoku-episodes` | `episodes.ts` | the player and ↓ CACHE  | the same two checks                                       | the episode's marker, and a one-byte probe saying the workstation's file is the same               |
+| `tsundoku-screens`  | `screens.ts`  | the service worker only | `storable`: `ok`, this origin, not `no-store`             | a copy under the screen's path, whatever its query (the library's CONTINUE offline)                |
+
+`readerCopy` and `apiCopy` sit in `buckets/base.ts` with what the buckets
+share (opening one, reading and writing a marker). The screens bucket's check
+is not `readerCopy`: that one reads a reader's `__data.json` and keeps it,
+and judges a page a keep pass asked for by name, while a screen is whatever
+was navigated to, kept as it passes through the worker, and its
+`__data.json` is never kept (SvelteKit sends each one `no-store`). The
+worker writes nothing into the other two buckets: it only reads them.
+
+`src/lib/cache/device.ts` fills and empties the first two, and is where the
+refusal sits (below, "Never cached"). It writes into `tsundoku-entries`:
 
 - the manifest (`/api/entries/<id>/pages`);
 - every page image;
@@ -65,7 +94,7 @@ and the reader's page and data are fetched again on every pass**: the pages
 keep their version, while what the reader is given changes with a release
 (migration 83 turned `ocr: { japanese }` into `ocr: { pack }`) and OCR reads a
 chapter after it is kept. A copy is replaced only by this chapter's own reader
-(`readerCopy` in `src/lib/cache/device.ts`), so a failed pass never costs the
+(`readerCopy` in `src/lib/cache/buckets/base.ts`), so a failed pass never costs the
 device what it had: the page must be `ok` and not redirected (`fetch`
 follows a sign-in, or the load sending a folded book or a shadowed chapter on,
 to another page's 200), and `__data.json`, for which SvelteKit answers a
@@ -76,9 +105,10 @@ is on: the hook marks it `no-store` then, and only the page can tell, since
 SvelteKit marks every `__data.json` `private, no-store` itself. **That one check passes every reader copy the
 device keeps**: a chapter's, a novel's (`cacheBook`) and an episode's
 (`cacheEpisode`). Signed out, the manifest asked first answers 401 and the
-pass stops before either. An API answer (an episode's file, its subtitles,
-the answer naming them) is kept only `ok` and not redirected: `/api/` answers
-a 401 signed out, never a redirect.
+pass stops before either. Every API answer (a chapter's manifest, page images
+and text; an episode's file, its subtitles and the answer naming them) is
+kept only `ok` and not redirected (`apiCopy`): `/api/` answers a 401 signed
+out, never a redirect.
 
 **Where an entry's copies sit is one list** (`idsInPath`,
 `src/lib/cache/policy.ts`): the reader's drop (`dropEntry`), the player's
@@ -145,13 +175,15 @@ without `content-length` still counts against the 3 GB.
 
 ## The service worker
 
-`src/service-worker.ts` answers from three caches:
+`src/service-worker.ts` answers from four caches, the last three named by
+their modules (above, "One module per bucket"):
 
 | Cache                    | What                                                                                           | How                                                                                                                             |
 | ------------------------ | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `tsundoku-shell-<build>` | this build's scripts, styles, fonts, statics                                                   | cache first; an old build's shell stays while a kept screen names it (below; the web edition: while an open tab runs it, c1138) |
-| `tsundoku-entries`       | cached chapters                                                                                | page images **cache first**; manifests and the reader's page network first, the cache when offline                              |
-| `tsundoku-screens`       | the last copy of each screen's document (`__data.json` is `no-store`, so its data is not kept) | network first; used only when the network fails                                                                                 |
+| `tsundoku-entries`       | cached chapters and novels                                                                     | page images and an EPUB **cache first**; manifests, text and the reader's page network first, the cache when offline            |
+| `tsundoku-episodes`      | an anime's kept episodes                                                                       | the file cache first, sliced for its ranges; its subtitles and answer network first                                             |
+| `tsundoku-screens`       | the last copy of each screen's document (`__data.json` is `no-store`, so its data is not kept) | network first, kept by `storable` (`buckets/screens.ts`); used only when the network fails                                      |
 
 Offline, a screen never seen falls back to the library's last copy where
 that copy can run: one level down (`/search`, `/settings`). Its files are
@@ -714,6 +746,10 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
 ## Tests
 
 - `tests/cache-policy.spec.ts`: the policy.
+- `tests/device-cache.spec.ts`: the device cache's writes and drops, each
+  bucket's "already kept", the screens bucket's `storable`, and every keep
+  asking nothing and putting nothing for a hidden series, reveal or
+  incognito.
 - `tests/series-db.spec.ts`: the forward-only replay rule.
 - `tests/outbox.spec.ts`: the outbox's one table of answers, every kind sent
   in order under one lock, the doorstep taken in once, and each kind listing

@@ -1,6 +1,9 @@
 import { resolve } from '$app/paths';
-import { CACHE_NAME, offline } from '$lib/offline.svelte';
-import { EPISODE_CACHE } from './device';
+import { offline } from '$lib/offline.svelte';
+import { existingBucket as bucket } from './buckets/base';
+import { ENTRIES } from './buckets/entries';
+import { EPISODES } from './buckets/episodes';
+import { SCREENS } from './buckets/screens';
 import { idsInPath } from './policy';
 
 /**
@@ -18,19 +21,10 @@ import { idsInPath } from './policy';
  * root) and a series hidden from another device.
  */
 
-/** The service worker's last copies of screens (src/service-worker.ts, `SCREENS`). */
-export const SCREENS_CACHE = 'tsundoku-screens';
+/** The service worker's last copies of screens (./buckets/screens.ts). */
+export const SCREENS_CACHE = SCREENS;
 
 export type Held = { series: number[]; entries: number[] };
-
-async function bucket(name: string): Promise<Cache | null> {
-	if (!('caches' in globalThis)) return null;
-	try {
-		return (await caches.has(name)) ? await caches.open(name) : null;
-	} catch {
-		return null;
-	}
-}
 
 /** The ids a cached URL belongs to: policy.ts' one list, which the drops read too. */
 export { idsInPath };
@@ -41,7 +35,7 @@ const pathOf = (req: Request) => new URL(req.url).pathname;
 export async function heldOnDevice(): Promise<Held> {
 	const series = new Set<number>();
 	const entries = new Set<number>();
-	for (const name of [CACHE_NAME, EPISODE_CACHE, SCREENS_CACHE]) {
+	for (const name of [ENTRIES, EPISODES, SCREENS]) {
 		const cache = await bucket(name);
 		if (!cache) continue;
 		for (const req of await cache.keys()) {
@@ -58,7 +52,7 @@ export async function forget(gone: Held): Promise<void> {
 	if (!gone.series.length && !gone.entries.length) return;
 	const series = new Set(gone.series);
 	const entries = new Set(gone.entries);
-	const buckets = (await Promise.all([CACHE_NAME, EPISODE_CACHE].map(bucket))).filter(
+	const buckets = (await Promise.all([ENTRIES, EPISODES].map(bucket))).filter(
 		(c): c is Cache => c !== null
 	);
 	// A gone series takes every entry its markers name, half-kept ones aside:
