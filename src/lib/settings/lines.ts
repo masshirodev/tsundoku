@@ -84,6 +84,10 @@ export function differ(n: number, noun: 'SERIES' | 'BOOK' = 'SERIES'): string {
 	return n === 1 ? m.settings_differ_series_one() : m.settings_differ_series({ n });
 }
 
-/** A zoom cell's IN USE: the screen class this device is on now. */
-export const inUse = (cell: string, narrow: boolean) =>
-	cell.endsWith(narrow ? '· PHONE' : '· WIDER');
+/**
+ * A zoom cell's IN USE: the screen class this device is on now. Read off the
+ * cell's value id (`zoom.paged.phone`), never its drawn header, which is in
+ * the reader's language.
+ */
+export const inUse = (value: string, narrow: boolean) =>
+	value.endsWith(narrow ? '.phone' : '.wide');

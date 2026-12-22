@@ -73,7 +73,7 @@
 		thisKind,
 		writeLocal
 	} from '$lib/settings/local';
-	import { audioLine, differ, overrideLine, subsLine, when } from '$lib/settings/lines';
+	import { audioLine, differ, inUse, overrideLine, subsLine, when } from '$lib/settings/lines';
 	import { clampZoom, stepZoom, zoomLabel } from '$lib/reader/zoom';
 	import { modeLine } from './mode-line';
 	import {
@@ -1425,9 +1425,7 @@
 						<div class="zoom" class:changed={isChanged(z.value, values[z.value])}>
 							<div class="zh">
 								<span>{z.h}</span><span class="flag"
-									>{!other && z.value.endsWith(phone.current ? '.phone' : '.wide')
-										? m.settings_in_use()
-										: ''}</span
+									>{!other && inUse(z.value, phone.current) ? m.settings_in_use() : ''}</span
 								>
 							</div>
 							<div class="zb">

@@ -370,9 +370,9 @@ describe('the page’s lines', () => {
 	});
 
 	it('marks the zoom cells this screen uses', () => {
-		expect(inUse('PAGED · WIDER', false)).toBe(true);
-		expect(inUse('PAGED · PHONE', false)).toBe(false);
-		expect(inUse('VERTICAL · PHONE', true)).toBe(true);
+		expect(inUse('zoom.paged.wide', false)).toBe(true);
+		expect(inUse('zoom.paged.phone', false)).toBe(false);
+		expect(inUse('zoom.vertical.phone', true)).toBe(true);
 	});
 });
 
