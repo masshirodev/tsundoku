@@ -1,6 +1,7 @@
 import { clock, isWatchedAt } from './anime.ts';
 import { formatNumber } from './series.ts';
 import type { HostFailure } from './streams.ts';
+import { m as say } from '../paraglide/messages.js';
 
 /**
  * The player's decisions, the pure part (doc/ANIME.md, "The player"): where
@@ -544,16 +545,38 @@ export function stepLook(look: SubLook, by: -1 | 1): SubLook {
 	return i < 0 || i >= SUB_STEPS.length ? look : { ...look, size: SUB_STEPS[i] };
 }
 
+/** The look's values in words, for `lookSummary`: functions, since the language is the request's. */
+const LOOK_COLOR: Record<SubColor, () => string> = {
+	white: say.player_look_line_white,
+	soft: say.player_look_line_soft,
+	yellow: say.player_look_line_yellow,
+	cyan: say.player_look_line_cyan
+};
+const LOOK_OUTLINE: Record<Exclude<SubOutline, 'none'>, () => string> = {
+	shadow: say.player_look_line_shadow,
+	thin: say.player_look_line_thin,
+	thick: say.player_look_line_thick
+};
+const LOOK_POS: Record<Exclude<SubPosition, 'bottom'>, () => string> = {
+	raised: say.player_look_line_raised,
+	top: say.player_look_line_top
+};
+
 /**
  * The look in a line, for the LOOK cell and the burned-in clip:
  * "100% · WHITE · BOX 60%", the outline and the position only when they are
  * not today's.
  */
 export function lookSummary(look: SubLook): string {
-	const bg = look.bg === 'none' ? 'NO BOX' : look.bg === 100 ? 'SOLID BOX' : `BOX ${look.bg}%`;
-	const parts = [`${look.size}%`, look.color.toUpperCase(), bg];
-	if (look.outline !== 'none') parts.push(look.outline.toUpperCase());
-	if (look.pos !== 'bottom') parts.push(look.pos.toUpperCase());
+	const bg =
+		look.bg === 'none'
+			? say.player_look_line_no_box()
+			: look.bg === 100
+				? say.player_look_line_solid_box()
+				: say.player_look_line_box({ n: String(look.bg) });
+	const parts = [`${look.size}%`, LOOK_COLOR[look.color](), bg];
+	if (look.outline !== 'none') parts.push(LOOK_OUTLINE[look.outline]());
+	if (look.pos !== 'bottom') parts.push(LOOK_POS[look.pos]());
 	return parts.join(' · ');
 }
 

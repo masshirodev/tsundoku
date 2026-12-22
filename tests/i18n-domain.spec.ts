@@ -33,6 +33,20 @@ import {
 	valueLabel,
 	type RowDef
 } from '$lib/settings/catalog';
+import { LANGS, langName, langWord } from '$lib/library/streams';
+import { langName as ranobeLangName, langWord as ranobeLangWord } from '$lib/library/ranobe';
+import { lookSummary, TODAYS_LOOK } from '$lib/library/player';
+import { audioLine, overrideLine, subsLine } from '$lib/settings/lines';
+import {
+	NEEDS,
+	firstUseLine,
+	needsWord,
+	stateLine,
+	webviewFailure,
+	webviewMark,
+	type WebViewStatus
+} from '$lib/webview';
+import { modeLine } from '../src/routes/settings/mode-line';
 
 /** The languages (doc/I18N.md): two files that agree, and who decides. */
 
@@ -481,14 +495,14 @@ describe('SETTINGS’ catalog in Portuguese', () => {
 		overwriteGetLocale(() => 'pt-BR');
 		expect(deviceName('phone', true)).toBe('ESTE CELULAR');
 		expect(deviceName('tv', true)).toBe('ESTA TV');
-		expect(deviceName('desktop', false)).toBe('O COMPUTADOR');
+		expect(deviceName('desktop', false)).toBe('O DESKTOP');
 		expect(deviceName('tv', false)).toBe('A TV');
 		expect(deviceWord('phone', 'Android phone · app 2026.11.05')).toBe('CELULAR · APP');
-		expect(deviceWord('desktop', 'Linux desktop · Firefox')).toBe('COMPUTADOR');
+		expect(deviceWord('desktop', 'Linux desktop · Firefox')).toBe('DESKTOP');
 		const rows = Object.fromEntries(sections().flatMap((s) => s.rows.map((r) => [r.id, r])));
 		expect(scopeLabel(rows['episodes-at'], 'ESTE TABLET')).toBe('TODOS OS DISPOSITIVOS');
 		expect(scopeLabel(rows['speed'], 'ESTE TABLET')).toBe('CADA EPISÓDIO');
-		expect(scopeLabel(rows['zoom'], 'O COMPUTADOR')).toBe('O COMPUTADOR · POR TELA');
+		expect(scopeLabel(rows['zoom'], 'O DESKTOP')).toBe('O DESKTOP · POR TELA');
 		// The stored label stays the server's English: it is data, read back by isAppLabel.
 		expect(deviceLabel('Mozilla/5.0 (Linux; Android 14) TsundokuApp/2026.11.05', 'phone')).toBe(
 			'Android phone · app 2026.11.05'
@@ -525,3 +539,395 @@ describe('SETTINGS’ catalog in Portuguese', () => {
 		expect(sectionFor('watching')).toBe('watching');
 	});
 });
+
+{
+	const pt = () => overwriteGetLocale(() => 'pt-BR');
+	const en = () => overwriteGetLocale(() => 'en');
+
+	/** Every language the track table knows, in Portuguese. */
+	const PT: Record<string, string> = {
+		af: 'Africâner',
+		am: 'Amárico',
+		ar: 'Árabe',
+		az: 'Azerbaijano',
+		be: 'Bielorrusso',
+		bg: 'Búlgaro',
+		bn: 'Bengali',
+		bs: 'Bósnio',
+		ca: 'Catalão',
+		cs: 'Tcheco',
+		cy: 'Galês',
+		da: 'Dinamarquês',
+		de: 'Alemão',
+		el: 'Grego',
+		en: 'Inglês',
+		es: 'Espanhol',
+		et: 'Estoniano',
+		eu: 'Basco',
+		fa: 'Persa',
+		fi: 'Finlandês',
+		fil: 'Filipino',
+		fr: 'Francês',
+		ga: 'Irlandês',
+		gl: 'Galego',
+		gu: 'Guzerate',
+		he: 'Hebraico',
+		hi: 'Híndi',
+		hr: 'Croata',
+		hu: 'Húngaro',
+		hy: 'Armênio',
+		id: 'Indonésio',
+		is: 'Islandês',
+		it: 'Italiano',
+		ja: 'Japonês',
+		ka: 'Georgiano',
+		kk: 'Cazaque',
+		km: 'Khmer',
+		kn: 'Canarês',
+		ko: 'Coreano',
+		lo: 'Laosiano',
+		lt: 'Lituano',
+		lv: 'Letão',
+		mk: 'Macedônio',
+		ml: 'Malaiala',
+		mn: 'Mongol',
+		mr: 'Marati',
+		ms: 'Malaio',
+		my: 'Birmanês',
+		nb: 'Norueguês bokmål',
+		ne: 'Nepalês',
+		nl: 'Holandês',
+		nn: 'Norueguês nynorsk',
+		no: 'Norueguês',
+		pa: 'Panjabi',
+		pl: 'Polonês',
+		pt: 'Português',
+		ro: 'Romeno',
+		ru: 'Russo',
+		si: 'Cingalês',
+		sk: 'Eslovaco',
+		sl: 'Esloveno',
+		sq: 'Albanês',
+		sr: 'Sérvio',
+		sv: 'Sueco',
+		sw: 'Suaíli',
+		ta: 'Tâmil',
+		te: 'Télugo',
+		th: 'Tailandês',
+		tr: 'Turco',
+		uk: 'Ucraniano',
+		und: 'Desconhecido',
+		ur: 'Urdu',
+		uz: 'Uzbeque',
+		vi: 'Vietnamita',
+		yue: 'Cantonês',
+		zh: 'Chinês',
+		zu: 'Zulu'
+	};
+
+	const NOW = new Date('2026-10-14T15:00:00').getTime();
+	const H = 3600_000;
+
+	const status = (over: Partial<WebViewStatus> = {}): WebViewStatus => ({
+		state: 'idle',
+		phase: null,
+		percent: null,
+		error: null,
+		openPages: 0,
+		waitingPages: 0,
+		dir: null,
+		...over
+	});
+
+	describe('settings-parts in Portuguese', () => {
+		it('draws every language the track table knows; langName stays the table’s English', () => {
+			for (const [code, name] of LANGS) {
+				pt();
+				expect(langWord(code), code).toBe(PT[code]);
+				expect(langName(code), code).toBe(name);
+				en();
+				expect(langWord(code), code).toBe(name);
+				expect(langName(code), code).toBe(name);
+			}
+			expect(Object.keys(PT).sort()).toEqual(LANGS.map(([c]) => c).sort());
+		});
+
+		it('names a variant, a blank label and an unknown one', () => {
+			const cases: [string, string, string][] = [
+				['pt-BR', 'Português (Brasil)', 'Portuguese (Brazil)'],
+				['Latin American Spanish', 'Espanhol (América Latina)', 'Spanish (Latin America)'],
+				['Chinese (Traditional)', 'Chinês (Tradicional)', 'Chinese (Traditional)'],
+				['zh-Hans', 'Chinês (Simplificado)', 'Chinese (Simplified)'],
+				['fr-CA', 'Francês (Canadá)', 'French (Canada)'],
+				['Norwegian (nob)', 'Norueguês bokmål', 'Norwegian Bokmål'],
+				['  ', 'Desconhecido', 'Unknown'],
+				['Klingon', 'Klingon', 'Klingon']
+			];
+			for (const [label, p, e] of cases) {
+				pt();
+				expect(langWord(label)).toBe(p);
+				expect(langName(label)).toBe(e);
+				en();
+				expect(langWord(label)).toBe(e);
+				expect(langName(label)).toBe(e);
+			}
+		});
+
+		it('names Ranobe’s languages, and any other by its code', () => {
+			const cases: [string, string, string][] = [
+				['en', 'INGLÊS', 'ENGLISH'],
+				['ja', 'JAPONÊS', 'JAPANESE'],
+				['pt', 'PORTUGUÊS', 'PORTUGUESE'],
+				['pt-BR', 'PORTUGUÊS', 'PORTUGUESE'],
+				['en-US', 'INGLÊS', 'ENGLISH'],
+				['ko', 'KO', 'KO'],
+				['zh-hant', 'ZH-HANT', 'ZH-HANT']
+			];
+			for (const [lang, p, e] of cases) {
+				pt();
+				expect(ranobeLangWord(lang)).toBe(p);
+				expect(ranobeLangName(lang)).toBe(e);
+				en();
+				expect(ranobeLangWord(lang)).toBe(e);
+				expect(ranobeLangName(lang)).toBe(e);
+			}
+		});
+
+		it('says AUDIO’s line', () => {
+			pt();
+			expect(audioLine('JA', null, NOW)).toBe(
+				'TODO ANIME COMEÇA EM JAPONÊS, A NÃO SER QUE UMA SÉRIE SEJA DIFERENTE'
+			);
+			expect(audioLine('PT-BR', null, NOW)).toBe(
+				'TODO ANIME COMEÇA EM PORTUGUÊS (BRASIL), A NÃO SER QUE UMA SÉRIE SEJA DIFERENTE'
+			);
+			expect(audioLine(undefined, null, NOW)).toBe(
+				'NADA DEFINIDO · O ORIGINAL DA FONTE TOCA PRIMEIRO'
+			);
+			expect(
+				audioLine(undefined, { v: 'JA', title: "Hollin's Ferry", at: NOW - 20 * H }, NOW)
+			).toBe(
+				"NADA DEFINIDO · VALE A ÚLTIMA ESCOLHA DO PLAYER: JA, EM HOLLIN'S FERRY ONTEM · ANTES DE QUALQUER ESCOLHA, O ORIGINAL DA FONTE"
+			);
+			expect(audioLine(undefined, { v: 'JA', title: null, at: NOW - 2 * H }, NOW)).toBe(
+				'NADA DEFINIDO · VALE A ÚLTIMA ESCOLHA DO PLAYER: JA HÁ 2 H · ANTES DE QUALQUER ESCOLHA, O ORIGINAL DA FONTE'
+			);
+			en();
+			expect(audioLine('JA', null, NOW)).toBe(
+				'EVERY ANIME STARTS IN JAPANESE, UNLESS A SERIES DIFFERS'
+			);
+			expect(audioLine(undefined, null, NOW)).toBe("NONE SET · THE SOURCE'S ORIGINAL PLAYS FIRST");
+			expect(
+				audioLine(undefined, { v: 'JA', title: "Hollin's Ferry", at: NOW - 20 * H }, NOW)
+			).toBe(
+				"NONE SET · THE PLAYER'S LAST CHOICE STANDS IN: JA, ON HOLLIN'S FERRY YESTERDAY · BEFORE ANY CHOICE, THE SOURCE'S ORIGINAL"
+			);
+			expect(audioLine(undefined, { v: 'JA', title: null, at: NOW - 2 * H }, NOW)).toBe(
+				"NONE SET · THE PLAYER'S LAST CHOICE STANDS IN: JA 2 H AGO · BEFORE ANY CHOICE, THE SOURCE'S ORIGINAL"
+			);
+		});
+
+		it('says SUBTITLES’ line', () => {
+			const last = { subs: { v: 'EN', title: null, at: 0 } };
+			const off = { subs: { v: null, title: null, at: 0 } };
+			pt();
+			const qual = (l: string) => `SÓ A FAIXA · ${l} · O ESTILO É A PRÓXIMA LINHA`;
+			expect(subsLine({ subs: 'EN' }, last)).toBe(
+				qual('INGLÊS, A NÃO SER QUE UMA SÉRIE SEJA DIFERENTE')
+			);
+			expect(subsLine({ subs: null }, last)).toBe(
+				qual('SEM LEGENDAS, A NÃO SER QUE UMA SÉRIE SEJA DIFERENTE')
+			);
+			expect(subsLine({}, last)).toBe(qual('NADA DEFINIDO · VALE A ÚLTIMA ESCOLHA DO PLAYER: EN'));
+			expect(subsLine({}, off)).toBe(
+				qual('NADA DEFINIDO · VALE A ÚLTIMA ESCOLHA DO PLAYER: DESLIGADO')
+			);
+			expect(subsLine({}, { subs: null })).toBe(
+				qual('NADA DEFINIDO · O IDIOMA DO DISPOSITIVO, ONDE A FONTE O TIVER')
+			);
+			en();
+			const which = (l: string) => `WHICH TRACK, ONLY · ${l} · HOW IT LOOKS IS THE NEXT ROW`;
+			expect(subsLine({ subs: 'ZH-HANT' }, last)).toBe(
+				which('CHINESE (TRADITIONAL), UNLESS A SERIES DIFFERS')
+			);
+			expect(subsLine({ subs: null }, last)).toBe(which('NO SUBTITLES, UNLESS A SERIES DIFFERS'));
+			expect(subsLine({}, off)).toBe(which("NONE SET · THE PLAYER'S LAST CHOICE STANDS IN: OFF"));
+			expect(subsLine({}, { subs: null })).toBe(
+				which("NONE SET · THE DEVICE'S LANGUAGE, WHERE THE SOURCE HAS IT")
+			);
+		});
+
+		it('says an override’s line', () => {
+			const at = new Date('2026-10-12T10:00:00').getTime();
+			pt();
+			expect(overrideLine('audio', 'EN', at, NOW)).toBe('ÁUDIO EN · ESCOLHIDO NO PLAYER, 12 OUT');
+			expect(overrideLine('subs', null, at, NOW)).toBe(
+				'LEGENDAS DESLIGADAS · ESCOLHIDO NO PLAYER, 12 OUT'
+			);
+			expect(overrideLine('subs', 'JA', NOW - 2 * H, NOW)).toBe(
+				'LEGENDAS JA · ESCOLHIDO NO PLAYER, HÁ 2 H'
+			);
+			en();
+			expect(overrideLine('audio', 'EN', at, NOW)).toBe('EN AUDIO · CHOSEN IN THE PLAYER, 12 OCT');
+			expect(overrideLine('subs', null, at, NOW)).toBe(
+				'SUBTITLES OFF · CHOSEN IN THE PLAYER, 12 OCT'
+			);
+			expect(overrideLine('subs', 'JA', NOW - 2 * H, NOW)).toBe(
+				'JA SUBTITLES · CHOSEN IN THE PLAYER, 2 H AGO'
+			);
+		});
+
+		it('says MODE’s and LAYOUT’s list line', () => {
+			pt();
+			expect(modeLine({ kind: 'manga', direction: 'ltr', rtl: false })).toBe(
+				'E→D · MANGÁ · ESCOLHIDO NO LEITOR'
+			);
+			expect(modeLine({ kind: 'novel', direction: 'paged', rtl: true })).toBe(
+				'PAGINADO · D→E · NOVEL · ESCOLHIDO NO LEITOR'
+			);
+			expect(modeLine({ kind: 'manga', direction: 'vertical', rtl: false })).toBe(
+				'VERTICAL · MANGÁ · ESCOLHIDO NO LEITOR'
+			);
+			expect(modeLine({ kind: 'novel', direction: 'scroll', rtl: false })).toBe(
+				'ROLAGEM · NOVEL · ESCOLHIDO NO LEITOR'
+			);
+			expect(modeLine({ kind: 'webtoon', direction: 'sideways', rtl: false })).toBe(
+				'SIDEWAYS · WEBTOON · ESCOLHIDO NO LEITOR'
+			);
+			en();
+			expect(modeLine({ kind: 'novel', direction: 'paged', rtl: true })).toBe(
+				'PAGED · R→L · NOVEL · CHOSEN IN THE READER'
+			);
+			expect(modeLine({ kind: 'manga', direction: 'vertical', rtl: false })).toBe(
+				'VERTICAL · MANGA · CHOSEN IN THE READER'
+			);
+			expect(modeLine({ kind: 'webtoon', direction: 'toString', rtl: false })).toBe(
+				'TOSTRING · WEBTOON · CHOSEN IN THE READER'
+			);
+		});
+
+		it('says the subtitle look in a line', () => {
+			pt();
+			expect(lookSummary(TODAYS_LOOK)).toBe('100% · BRANCO · FUNDO 60%');
+			expect(
+				lookSummary({ size: 125, color: 'cyan', bg: 100, outline: 'thin', pos: 'raised' })
+			).toBe('125% · CIANO · FUNDO SÓLIDO · FINO · ELEVADA');
+			expect(
+				lookSummary({ size: 70, color: 'soft', bg: 'none', outline: 'thick', pos: 'top' })
+			).toBe('70% · SUAVE · SEM FUNDO · GROSSO · TOPO');
+			expect(
+				lookSummary({ size: 80, color: 'yellow', bg: 80, outline: 'shadow', pos: 'bottom' })
+			).toBe('80% · AMARELO · FUNDO 80% · SOMBRA');
+			en();
+			expect(lookSummary(TODAYS_LOOK)).toBe('100% · WHITE · BOX 60%');
+			expect(
+				lookSummary({ size: 80, color: 'yellow', bg: 80, outline: 'shadow', pos: 'bottom' })
+			).toBe('80% · YELLOW · BOX 80% · SHADOW');
+		});
+
+		it('says NEEDS A WEBVIEW where drawn, and keeps NEEDS and the mark it stands for in English', () => {
+			pt();
+			expect(needsWord()).toBe('PRECISA DE UM WEBVIEW');
+			expect(NEEDS).toBe('NEEDS A WEBVIEW');
+			expect(webviewMark('on')).toBe(NEEDS);
+			expect(webviewMark('unknown')).toBe(NEEDS);
+			expect(webviewMark('off')).toBe('PRECISA DE UM WEBVIEW, QUE ESTA INSTALAÇÃO DESLIGOU');
+			expect(webviewMark('unsupported')).toBe('PRECISA DE UM WEBVIEW, QUE ESTE MOTOR NÃO RODA');
+			en();
+			expect(needsWord()).toBe(NEEDS);
+		});
+
+		it('says the WebView’s state line and its phases', () => {
+			pt();
+			expect(stateLine(null, 'unsupported')).toBe(
+				'ESTE MOTOR NÃO RODA UM · UM TSUNDOKU MAIS NOVO TRAZ UM'
+			);
+			expect(stateLine(null, 'on')).toBe('O MOTOR NÃO ESTÁ RESPONDENDO');
+			expect(stateLine(null, 'off')).toBe('DESLIGADO');
+			expect(stateLine(status({ state: 'off' }), 'off')).toBe('DESLIGADO');
+			expect(stateLine(status({ state: 'idle' }), 'on')).toBe('AINDA NÃO FOI PRECISO');
+			expect(
+				stateLine(status({ state: 'starting', phase: 'downloading', percent: 40 }), 'on')
+			).toBe('BAIXANDO 40 %');
+			const phases: [string | null, string][] = [
+				['locating', 'PROCURANDO'],
+				['downloading', 'BAIXANDO'],
+				['extracting', 'DESCOMPACTANDO'],
+				['installing', 'INSTALANDO'],
+				['initializing', 'INICIANDO'],
+				[null, 'INICIANDO']
+			];
+			for (const [phase, word] of phases)
+				expect(stateLine(status({ state: 'starting', phase }), 'on')).toBe(word);
+			expect(stateLine(status({ state: 'ready', openPages: 1 }), 'on')).toBe(
+				'PRONTO · 1 PÁGINA ABERTA'
+			);
+			expect(stateLine(status({ state: 'ready', openPages: 2, waitingPages: 3 }), 'on')).toBe(
+				'PRONTO · 2 PÁGINAS ABERTAS · 3 EM ESPERA'
+			);
+			expect(stateLine(status({ state: 'failed', error: 'no display' }), 'on')).toBe(
+				'FALHOU: no display'
+			);
+			expect(stateLine(status({ state: 'failed' }), 'on')).toBe('FALHOU: o motor não deu motivo');
+			en();
+			expect(stateLine(status({ state: 'starting', phase: 'locating' }), 'on')).toBe(
+				'LOOKING FOR IT'
+			);
+			expect(stateLine(status({ state: 'starting', phase: 'installing' }), 'on')).toBe(
+				'INSTALLING'
+			);
+			expect(stateLine(status({ state: 'starting', phase: 'downloading' }), 'on')).toBe(
+				'DOWNLOADING'
+			);
+			expect(stateLine(status({ state: 'ready', openPages: 0 }), 'on')).toBe(
+				'READY · 0 PAGES OPEN'
+			);
+			expect(stateLine(status({ state: 'failed' }), 'on')).toBe(
+				'FAILED: the engine gave no reason'
+			);
+		});
+
+		it('says the first-use line and a failure’s', () => {
+			pt();
+			const lead = 'OBTENDO O NAVEGADOR DE QUE ESTA FONTE PRECISA';
+			expect(firstUseLine(status({ state: 'starting', phase: 'downloading', percent: 40 }))).toBe(
+				`${lead} · 40 % DE CERCA DE 180 MB`
+			);
+			expect(firstUseLine(status({ state: 'starting', phase: 'locating' }))).toBe(
+				`${lead} · CERCA DE 180 MB`
+			);
+			expect(firstUseLine(status({ state: 'starting', phase: 'installing' }))).toBe(
+				`${lead} · INSTALANDO`
+			);
+			expect(firstUseLine(status({ state: 'failed' }))).toBe(
+				'O navegador de que esta fonte precisa falhou.'
+			);
+			// A failure's line is thrown and may be kept: English in every language.
+			expect(webviewFailure(status({ state: 'off' }))).toEqual({
+				line: 'NEEDS A WEBVIEW, WHICH THIS INSTALL HAS TURNED OFF',
+				state: 'off'
+			});
+			expect(webviewFailure(status({ state: 'starting', phase: 'installing' }))).toEqual({
+				line: 'GETTING THE BROWSER THIS SOURCE NEEDS · INSTALLING',
+				state: 'starting'
+			});
+			expect(
+				webviewFailure(status({ state: 'starting', phase: 'downloading', percent: 5 }))
+			).toEqual({
+				line: 'GETTING THE BROWSER THIS SOURCE NEEDS · 5 % OF ABOUT 180 MB',
+				state: 'starting'
+			});
+			expect(webviewFailure(status({ state: 'failed' }))).toEqual({
+				line: 'The browser this source needs failed.',
+				state: 'failed'
+			});
+			en();
+			expect(firstUseLine(status({ state: 'starting', phase: 'installing' }))).toBe(
+				'GETTING THE BROWSER THIS SOURCE NEEDS · INSTALLING'
+			);
+			expect(firstUseLine(status({ state: 'failed' }))).toBe(
+				'The browser this source needs failed.'
+			);
+		});
+	});
+}

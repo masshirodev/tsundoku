@@ -14,9 +14,9 @@
 		type KeepList,
 		type KeepListRow
 	} from '$lib/app/keep';
-	import { kindLabel } from '$lib/library/labels';
+	import { kindName } from '$lib/i18n/kinds';
 	import { formatBytes } from '$lib/library/series';
-	import type { Kind } from '$lib/library/types';
+	import { KINDS, type Kind } from '$lib/library/kinds';
 	import { num } from '$lib/i18n/format';
 	import { m } from '$lib/paraglide/messages';
 	import { SvelteSet } from 'svelte/reactivity';
@@ -79,10 +79,11 @@
 		picked.clear();
 	}
 
+	/** A row may be another computer's, of a kind this build doesn't know: said as stored. */
+	const kindWord = (k: string) =>
+		KINDS.includes(k as Kind) ? kindName(k as Kind) : k.toUpperCase();
 	const metaOf = (r: KeepListRow) =>
-		[kindLabel(r.kind as Kind), unitCount(r.kept, r.unit), formatBytes(r.bytes)]
-			.filter(Boolean)
-			.join(' · ');
+		[kindWord(r.kind), unitCount(r.kept, r.unit), formatBytes(r.bytes)].filter(Boolean).join(' · ');
 	const copyLine = (r: KeepListRow) =>
 		r.paused
 			? m.keep_list_row_paused({ done: num(r.done), items: num(r.queued) })
@@ -147,7 +148,9 @@
 			{/if}
 		{/snippet}
 		{#snippet middle()}
-			<h1 class="title">{selecting ? `${num(picked.size)} SELECTED` : title}</h1>
+			<h1 class="title">
+				{selecting ? m.keep_list_selected({ count: picked.size, n: num(picked.size) }) : title}
+			</h1>
 		{/snippet}
 		{#snippet right()}
 			{#if kept.length && !selecting}

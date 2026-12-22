@@ -3,7 +3,7 @@
  * the lines a row derives from what's set, what stands in, and when.
  */
 
-import { langName as trackLangName } from '$lib/library/streams';
+import { langWord } from '$lib/library/streams';
 import { m } from '../paraglide/messages.js';
 import { dateWords } from '../i18n/format.ts';
 
@@ -12,7 +12,7 @@ import { dateWords } from '../i18n/format.ts';
  * player's one table names it, so a variant, or any language the
  * player knows, reads as a name here too, never as its code.
  */
-export const langName = (code: string) => trackLangName(code).toUpperCase();
+export const langName = (code: string) => langWord(code).toUpperCase();
 
 const DAY = 24 * 3600_000;
 
@@ -31,17 +31,19 @@ export function when(at: number, now = Date.now()): string {
 export type Stand = { v: string | null; title: string | null; at: number } | null;
 
 /** A track as the meta line says it: "JA", "OFF". */
-const track = (v: string | null) => (v === null ? 'OFF' : v);
+const track = (v: string | null) => (v === null ? m.settings_off() : v);
 
 /**
  * AUDIO's meta line: what every anime starts in when a default is set; else
  * what stands in (the last choice, where and when), else the original.
  */
 export function audioLine(def: string | undefined, last: Stand, now = Date.now()): string {
-	if (def) return `EVERY ANIME STARTS IN ${langName(def)}, UNLESS A SERIES DIFFERS`;
-	if (!last?.v) return "NONE SET · THE SOURCE'S ORIGINAL PLAYS FIRST";
-	const where = last.title ? `, ON ${last.title.toUpperCase()}` : '';
-	return `NONE SET · THE PLAYER'S LAST CHOICE STANDS IN: ${last.v}${where} ${when(last.at, now)} · BEFORE ANY CHOICE, THE SOURCE'S ORIGINAL`;
+	if (def) return m.settings_audio_default({ lang: langName(def) });
+	if (!last?.v) return m.settings_audio_none();
+	const at = when(last.at, now);
+	return last.title
+		? m.settings_audio_stands_on({ track: last.v, title: last.title.toUpperCase(), when: at })
+		: m.settings_audio_stands({ track: last.v, when: at });
 }
 
 /**
@@ -49,13 +51,13 @@ export function audioLine(def: string | undefined, last: Stand, now = Date.now()
  * LOOK, the library's one value (doc/SETTINGS.md, "03 — Watching").
  */
 export function subsLine(def: { subs?: string | null }, last: { subs: Stand }): string {
-	const which = (line: string) => `WHICH TRACK, ONLY · ${line} · HOW IT LOOKS IS THE NEXT ROW`;
+	const which = (line: string) => m.settings_subs_which({ line });
 	if (def.subs !== undefined) {
-		const t = def.subs === null ? 'NO SUBTITLES' : langName(def.subs);
-		return which(`${t}, UNLESS A SERIES DIFFERS`);
+		const t = def.subs === null ? m.settings_subs_no_subtitles() : langName(def.subs);
+		return which(m.settings_subs_default({ lang: t }));
 	}
-	if (!last.subs) return which("NONE SET · THE DEVICE'S LANGUAGE, WHERE THE SOURCE HAS IT");
-	return which(`NONE SET · THE PLAYER'S LAST CHOICE STANDS IN: ${track(last.subs.v)}`);
+	if (!last.subs) return which(m.settings_subs_none());
+	return which(m.settings_subs_stands({ track: track(last.subs.v) }));
 }
 
 /** An override's line in the opened list: "EN AUDIO · CHOSEN IN THE PLAYER, 12 OCT". */
@@ -66,8 +68,12 @@ export function overrideLine(
 	now = Date.now()
 ): string {
 	const v =
-		what === 'audio' ? `${value} AUDIO` : value === null ? 'SUBTITLES OFF' : `${value} SUBTITLES`;
-	return `${v} · CHOSEN IN THE PLAYER, ${when(at, now)}`;
+		what === 'audio'
+			? m.settings_override_audio({ track: String(value) })
+			: value === null
+				? m.settings_override_subs_off()
+				: m.settings_override_subs({ track: value });
+	return m.settings_override_chosen({ what: v, when: when(at, now) });
 }
 
 /** "14 SERIES DIFFER →", "1 SERIES DIFFERS →", "3 BOOKS DIFFER →"; nothing at none. */

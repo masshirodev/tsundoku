@@ -5,6 +5,8 @@
  * tsundoku's own; and subtitles as WebVTT. No network, no database.
  */
 
+import { m as say } from '../paraglide/messages.js';
+
 /** A video as the engine answers getVideoList (doc/EXTENSION-ENGINE.md). */
 export type EngineVideo = {
 	url?: string;
@@ -579,10 +581,105 @@ function isPlausibly(first: string, code: string): boolean {
 }
 
 /**
+ * Each language's name in the reader's language, by its code: functions, not
+ * words, since the language is the request's. LANGS' English names stay what a
+ * label is matched against; these are only drawn (`langWord`).
+ */
+const NAME_WORDS: Record<string, () => string> = {
+	af: say.lang_af,
+	am: say.lang_am,
+	ar: say.lang_ar,
+	az: say.lang_az,
+	be: say.lang_be,
+	bg: say.lang_bg,
+	bn: say.lang_bn,
+	bs: say.lang_bs,
+	ca: say.lang_ca,
+	cs: say.lang_cs,
+	cy: say.lang_cy,
+	da: say.lang_da,
+	de: say.lang_de,
+	el: say.lang_el,
+	en: say.lang_en,
+	es: say.lang_es,
+	et: say.lang_et,
+	eu: say.lang_eu,
+	fa: say.lang_fa,
+	fi: say.lang_fi,
+	fil: say.lang_fil,
+	fr: say.lang_fr,
+	ga: say.lang_ga,
+	gl: say.lang_gl,
+	gu: say.lang_gu,
+	he: say.lang_he,
+	hi: say.lang_hi,
+	hr: say.lang_hr,
+	hu: say.lang_hu,
+	hy: say.lang_hy,
+	id: say.lang_id,
+	is: say.lang_is,
+	it: say.lang_it,
+	ja: say.lang_ja,
+	ka: say.lang_ka,
+	kk: say.lang_kk,
+	km: say.lang_km,
+	kn: say.lang_kn,
+	ko: say.lang_ko,
+	lo: say.lang_lo,
+	lt: say.lang_lt,
+	lv: say.lang_lv,
+	mk: say.lang_mk,
+	ml: say.lang_ml,
+	mn: say.lang_mn,
+	mr: say.lang_mr,
+	ms: say.lang_ms,
+	my: say.lang_my,
+	nb: say.lang_nb,
+	ne: say.lang_ne,
+	nl: say.lang_nl,
+	nn: say.lang_nn,
+	no: say.lang_no,
+	pa: say.lang_pa,
+	pl: say.lang_pl,
+	pt: say.lang_pt,
+	ro: say.lang_ro,
+	ru: say.lang_ru,
+	si: say.lang_si,
+	sk: say.lang_sk,
+	sl: say.lang_sl,
+	sq: say.lang_sq,
+	sr: say.lang_sr,
+	sv: say.lang_sv,
+	sw: say.lang_sw,
+	ta: say.lang_ta,
+	te: say.lang_te,
+	th: say.lang_th,
+	tr: say.lang_tr,
+	uk: say.lang_uk,
+	und: say.lang_und,
+	ur: say.lang_ur,
+	uz: say.lang_uz,
+	vi: say.lang_vi,
+	yue: say.lang_yue,
+	zh: say.lang_zh,
+	zu: say.lang_zu
+};
+
+/** A variant's word, by its base and code: "Brazil" in PORTUGUESE (BRAZIL). */
+const VARIANT_WORDS: Record<string, () => string> = {
+	'pt-BR': say.lang_variant_pt_br,
+	'es-419': say.lang_variant_es_419,
+	'zh-HANT': say.lang_variant_zh_hant,
+	'zh-HANS': say.lang_variant_zh_hans,
+	'fr-CA': say.lang_variant_fr_ca
+};
+
+/**
  * A track's language in full, for the cell's `title` and `aria-label` and
  * MORE's list: "Portuguese (Brazil)", "Norwegian Bokmål". A label
  * nobody knows is given back as the source wrote it, trimmed, and a blank
- * one is "Unknown".
+ * one is "Unknown". Always English: the server names tracks with it and keeps
+ * them for every reader; `langWord` is the reader's.
  */
 export function langName(lang: string): string {
 	const p = parseLang(lang);
@@ -590,6 +687,21 @@ export function langName(lang: string): string {
 	const name = NAME_OF.get(p.base) ?? p.base.toUpperCase();
 	const v = p.variant ? VARIANTS.find((x) => x.base === p.base && x.code === p.variant) : null;
 	return v ? `${name} (${v.name})` : name;
+}
+
+/**
+ * `langName` in the reader's language, where a page draws it: "Português
+ * (Brasil)". A label nobody knows is still given back as the source wrote it.
+ */
+export function langWord(lang: string): string {
+	const p = parseLang(lang);
+	if (!p) return lang.trim() || say.lang_und();
+	const word = Object.hasOwn(NAME_WORDS, p.base) ? NAME_WORDS[p.base] : null;
+	const name = word ? word() : (NAME_OF.get(p.base) ?? p.base.toUpperCase());
+	const v = p.variant ? VARIANTS.find((x) => x.base === p.base && x.code === p.variant) : null;
+	if (!v) return name;
+	const variant = VARIANT_WORDS[`${v.base}-${v.code}`];
+	return `${name} (${variant ? variant() : v.name})`;
 }
 
 /**

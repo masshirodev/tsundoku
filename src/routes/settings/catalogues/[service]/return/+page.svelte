@@ -4,6 +4,7 @@
 	import { goto, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { SERVICE_NAME } from '$lib/library/tracking';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * A sign-in with the build's public app, both ends (doc/TRACKING.md, "In the
@@ -47,11 +48,12 @@
 	});
 </script>
 
-<svelte:head><title>Signing in · tsundoku</title></svelte:head>
+<svelte:head><title>{m.settings_signin_title()} · tsundoku</title></svelte:head>
 
 <div class="return" role="status">
-	{data.to ? 'OFF TO' : 'BACK FROM'}
-	{SERVICE_NAME[data.service]} · SIGNING IN
+	{data.to
+		? m.settings_signin_off({ name: SERVICE_NAME[data.service] })
+		: m.settings_signin_back({ name: SERVICE_NAME[data.service] })}
 </div>
 
 <style>
