@@ -70,9 +70,22 @@ made, and the version in its URL (`/api/series/<id>/cover?v=<cover_at>`,
 while reveal is off.
 
 A fetch that fails (a 403, a timeout, a site that's gone) is remembered in
-`cover_failed_at` and not tried again for a week. In a tab, a fetch the browser
-itself refused (no fetcher, no network) is not remembered: the next pass asks
-again. The first page stands in meanwhile, if there is one.
+`cover_failed_at` and not tried again for a week. For a pass (START SCAN, an
+import, `yarn run covers`, LINK) the week begins at once. For a series just
+added it begins after its own tries that day ("Right after ADD"), from the last
+one. In a tab, a fetch the browser itself refused (no fetcher, no network) is
+not remembered: the next pass asks again. The first page stands in meanwhile, if
+there is one.
+
+A site gets 15 s to answer, and the engine's `/image/` proxy a minute, as its
+route does (`SITE_COVER_MS`, `ENGINE_COVER_MS`; "Why an anime's cover can
+fail"). Each failure leaves one line in the server's log, with the host alone
+and never the path, which carries the engine's token:
+
+```
+covers: series 412: 127.0.0.1:4567 answered 404
+covers: series 413: img.example failed: TimeoutError
+```
 
 ## When covers are made
 
@@ -136,6 +149,54 @@ to can be asked for sooner than that, so the library and the series screen wait 
 to 0.8 s for a cover known to be on its way (`coverComing`), and no time at all
 otherwise. When a slow site takes longer they show the stripes and load again until
 the fetch ends (`lookAgain`, `src/lib/look-again.svelte.ts`).
+
+**A site that fails then is asked again that day.** One bad answer at ADD would
+otherwise cost the series a week. So when ADD's pass counts a failure,
+`fetchNewCover` asks again a minute after it ends, then ten minutes after that
+try, then an hour after that: four asks in about 71 minutes. These tries alone
+pass the week (`refreshCovers({ pastTheWeek: true })`), so START SCAN in between
+still leaves the site alone. After the last one fails, the week begins from it,
+as a pass's would. A site that keeps refusing is asked four times, not every
+scan.
+
+- The tries stop when there is nothing left to ask for: a series gone (UNDO),
+  or a cover made or chosen meanwhile. A first page that is already the
+  stand-in does not stop them: the site's cover is the one wanted.
+- ADD again (UNDO, then ADD) starts the tries over, and the old wait is dropped.
+  There is one set of tries per series. ADD's own first pass still keeps a week
+  set earlier; only the tries pass it.
+- **The screen does not wait for them.** `coverComing` covers the first pass
+  alone, so the library and the series screen stop looking again once it ends.
+  A cover a later try makes shows on the next visit or load: `cover_at` is the
+  URL's version, so the browser takes the new one.
+- In a tab, a try the tab itself refused (no fetcher, no network) is asked again
+  too: by then the fetcher or the network may be back. The tries are timers in
+  the tab's worker, so closing the tab ends them, as a restart does on a
+  server.
+- They live in memory (`ladders`, `src/lib/server/covers.ts`): see "Limits".
+
+### Why an anime's cover can fail
+
+An anime from an Aniyomi source keeps the engine's `/image/<token>` address as
+its cover (`coverAddress`, `src/lib/server/engine/anime-source.ts`). Two things
+fail it, both read from the code, **not measured**: this machine had no engine
+to run.
+
+- **A timeout, which this fixes.** AnimePahe's poster host answers anything but
+  the extension's own client with a Cloudflare 403, so the engine fetches it
+  through that client, and the first poster after an engine restart waits for
+  the challenge's solve: 20-45 s measured for the engine-image route
+  ([`ANIME.md`](ANIME.md), "Covers"). The cover pass gave every address 15 s,
+  so such a cover timed out at ADD, and a timeout is the site's, so it cost the
+  week. Its `cover_failed_at` is the second ADD began, because a pass takes its
+  time before it asks. The engine's address now gets the route's minute.
+- **A token the engine forgot, which retrying can't fix.** The engine keeps its
+  tokens in memory, and after a restart an old `/image/` address answers 404
+  ([`EXTENSION-ENGINE.md`](EXTENSION-ENGINE.md), "Limits"). Nothing asks the
+  source for the poster again on its own, so the stored address stays dead,
+  and the tries after ADD all fail. If the log says `answered 404` for
+  `127.0.0.1:<engine port>`, this is the cause. Choosing a cover by hand, or a
+  link's cover, stands in meanwhile.
 
 ## Page thumbnails
 
@@ -331,6 +392,14 @@ what they're about.
 
 - **No zoom in the cut**, and no picture larger than 2,400 px is kept.
 - **No page menu in the text reader**: a novel's cover is its EPUB's.
+- **A restart drops a new series' tries** ("Right after ADD"). They are timers
+  in memory, so a restart within the hour after ADD (or a dev server's module
+  reload, or closing a tab of the web edition) ends them, and the series waits
+  out its week from the last failure, as before they existed. A column would
+  keep them, but `series.added_at` can't tell a series just added from an
+  import's old date.
+- **An engine's forgotten token is not asked for again** ("Why an anime's cover
+  can fail"): the source is not asked for a new address.
 
 ## On older browsers
 

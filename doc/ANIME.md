@@ -183,8 +183,9 @@ its SETTINGS, search inside it.
 - **Covers**: the engine's `/image/` proxy as for manga. The engine wraps
   anime posters too, through the extension's own client: AnimePahe's poster
   host answers anything else with a Cloudflare 403, and its first posters
-  after an engine restart wait out the solve (the cover route allows a
-  minute). An address is the engine's only when it is the loopback one the
+  after an engine restart wait out the solve (the cover route and the cover
+  pass each allow a minute; [`COVERS.md`](COVERS.md), "Why an anime's cover
+  can fail"). An address is the engine's only when it is the loopback one the
   engine handed out (`engineImageToken`): KickAssAnime's posters live at
   `https://kaa.lt/image/poster/…`, which would otherwise read as the engine's
   token "poster". A site's picture an older engine still hands back comes

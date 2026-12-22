@@ -53,7 +53,8 @@ import { askServer } from './opds/client.ts';
  * `series.cover_key` names what the thumbnail was made from, so a changed
  * source makes a new one and an unchanged one costs nothing; `cover_at` is
  * its version. A fetch that failed is remembered in `cover_failed_at` and not
- * tried again for a week, and the next source down stands in meanwhile.
+ * tried again for a week, and the next source down stands in meanwhile; a
+ * series just added is first asked again a few times that day (`fetchNewCover`).
  */
 
 export const THUMB_WIDTH = 400;
@@ -419,6 +420,34 @@ export async function coversChanged(
 /** A cover is a picture: a body past this is something else, and is not read to the end. */
 const MAX_COVER_BYTES = 20 * 1024 * 1024;
 
+/** How long the cover pass waits for a site's picture. */
+const SITE_COVER_MS = 15_000;
+/**
+ * How long it waits for the engine's /image/ proxy: the engine-image route's
+ * minute (src/routes/api/downloads/engine-image/[token]/+server.ts). The first
+ * poster from a site behind a challenge (AnimePahe's image host) waits for the
+ * solver, 20-45 s measured, so the site's 15 s lost every such cover to a
+ * timeout, and a timeout costs the site its week (doc/COVERS.md, "Why an
+ * anime's cover can fail").
+ */
+const ENGINE_COVER_MS = 60_000;
+
+/**
+ * An abort after `ms`, with the name `AbortSignal.timeout` gives it, so
+ * `refusedByTab` reads it as the site's. Cleared once the picture is read
+ * rather than left to run its minute, and unref'd so a wait never keeps a
+ * script alive.
+ */
+function deadline(ms: number): { signal: AbortSignal; clear: () => void } {
+	const ctl = new AbortController();
+	const timer = setTimeout(
+		() => ctl.abort(new DOMException('The cover took too long', 'TimeoutError')),
+		ms
+	);
+	timer.unref?.();
+	return { signal: ctl.signal, clear: () => clearTimeout(timer) };
+}
+
 function remoteSource(s: SeriesRow): Source | null {
 	if (!/^https?:\/\//.test(s.cover_url)) return null;
 	const url = s.cover_url.replace(/#.*$/, '');
@@ -447,18 +476,34 @@ function remoteSource(s: SeriesRow): Source | null {
 			// The engine is on the workstation by design. Any other address came
 			// from a source (a backup, a plugin), and stays on the internet.
 			const get = auth.authorization ? fetch : publicFetch;
-			const res = await get(url, {
-				headers: {
-					'user-agent':
-						'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140 Safari/537.36',
-					referer: `${origin}/`,
-					accept: 'image/avif,image/webp,image/*,*/*;q=0.8',
-					...auth
-				},
-				signal: AbortSignal.timeout(15_000)
-			});
-			if (!res.ok) return null;
-			return readCapped(res, MAX_COVER_BYTES);
+			const wait = deadline(auth.authorization ? ENGINE_COVER_MS : SITE_COVER_MS);
+			// The host alone: an engine's address carries its token in the path.
+			const said = (what: string) =>
+				console.log(`covers: series ${s.id}: ${new URL(url).host} ${what}`);
+			try {
+				const res = await get(url, {
+					headers: {
+						'user-agent':
+							'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140 Safari/537.36',
+						referer: `${origin}/`,
+						accept: 'image/avif,image/webp,image/*,*/*;q=0.8',
+						...auth
+					},
+					signal: wait.signal
+				});
+				if (!res.ok) {
+					// The engine's 404 is a token it forgot (a restart): asking again can't help.
+					said(`answered ${res.status}`);
+					await res.body?.cancel().catch(() => undefined);
+					return null;
+				}
+				return await readCapped(res, MAX_COVER_BYTES);
+			} catch (e) {
+				said(`failed: ${(e as Error | null)?.name ?? 'Error'}`);
+				throw e;
+			} finally {
+				wait.clear();
+			}
 		}
 	};
 }
@@ -636,11 +681,16 @@ function choiceNow(id: number): string | null {
 
 export type CoverResult = 'made' | 'kept' | 'none' | 'failed';
 
-/** Bring one series' thumbnail up to date. `remote`: may ask the source site. */
+/**
+ * Bring one series' thumbnail up to date. `remote`: may ask the source site.
+ * `pastTheWeek`: may ask it inside the week a failure set (`fetchNewCover`'s
+ * tries alone).
+ */
 export async function refreshCover(
 	{ id }: Pick<SeriesRow, 'id'>,
 	remote: boolean,
-	now = Date.now()
+	now = Date.now(),
+	pastTheWeek = false
 ): Promise<CoverResult> {
 	const db = getDb();
 	// Read here, not by the pass that listed it: a site's turn can be minutes later.
@@ -707,7 +757,8 @@ export async function refreshCover(
 	const site = remoteSource(s);
 	if (site) {
 		if (fresh(site.key)) return 'kept';
-		const due = s.cover_failed_at === null || now - s.cover_failed_at >= RETRY_FAILED_MS;
+		const due =
+			pastTheWeek || s.cover_failed_at === null || now - s.cover_failed_at >= RETRY_FAILED_MS;
 		if (remote && due) {
 			if (await make(site)) {
 				if (late) return 'kept';
@@ -742,7 +793,14 @@ export async function refreshCover(
  * so the source sites see a reader, not a crawler.
  */
 export async function refreshCovers(
-	opts: { ids?: number[]; remote?: boolean; now?: number; progress?: (r: CoverResult) => void } = {}
+	opts: {
+		ids?: number[];
+		remote?: boolean;
+		now?: number;
+		progress?: (r: CoverResult) => void;
+		/** Ask a site inside its week (`refreshCover`): a new series' own tries, never a pass. */
+		pastTheWeek?: boolean;
+	} = {}
 ): Promise<Record<CoverResult, number>> {
 	const db = getDb();
 	const where = opts.ids ? `WHERE id IN (${opts.ids.map(Number).join(',') || 'NULL'})` : '';
@@ -770,7 +828,7 @@ export async function refreshCovers(
 	let next = 0;
 	const worker = async () => {
 		while (next < needsRemote.length)
-			tally(await refreshCover(needsRemote[next++], true, opts.now));
+			tally(await refreshCover(needsRemote[next++], true, opts.now, opts.pastTheWeek));
 	};
 	await Promise.all([worker(), worker(), worker()]);
 	await sweepVolumeCovers();
@@ -786,20 +844,82 @@ const COVER_WAIT_MS = 800;
 const coming = new Map<number, Promise<void>>();
 
 /**
+ * When a new series' cover is asked again after its site failed, each wait
+ * from the end of the try before. One bad answer at ADD would otherwise cost
+ * the series a week; four in about 71 minutes, and then the week, still
+ * leaves a refusing site alone.
+ */
+const NEW_COVER_RETRIES_MS = [60_000, 600_000, 3_600_000];
+/**
+ * Each new series' tries, by id: one ladder a series, the latest ADD's, so an
+ * UNDO and a second ADD don't ask twice. Kept in memory, so a restart drops
+ * what is left (doc/COVERS.md, "Limits"): a column would need a migration,
+ * and `added_at` can't tell a series just added from an import's old date.
+ */
+const ladders = new Map<number, { timer?: ReturnType<typeof setTimeout> }>();
+
+/**
  * The cover of a series just added, fetched off the request so ADD answers at
  * once. The screen ADD leads to is asked for a moment later, before the cover is
- * there: `coverComing` is how it knows one is on its way.
+ * there: `coverComing` is how it knows one is on its way. A site that fails is
+ * asked again by `NEW_COVER_RETRIES_MS`, past its week, and the screen doesn't
+ * wait for those: a cover one makes shows on the next visit.
  */
 export function fetchNewCover(seriesId: number): void {
+	clearTimeout(ladders.get(seriesId)?.timer);
+	const ladder = {};
+	ladders.set(seriesId, ladder);
 	const pass: Promise<void> = refreshCovers({ ids: [seriesId], remote: true })
 		.then(
-			() => undefined,
-			(e: unknown) => console.error('covers: a new series’ cover failed', e)
+			(counts) => climb(seriesId, ladder, counts, 0),
+			(e: unknown) => {
+				console.error('covers: a new series’ cover failed', e);
+				climb(seriesId, ladder, null, 0);
+			}
 		)
 		.finally(() => {
 			if (coming.get(seriesId) === pass) coming.delete(seriesId);
 		});
 	coming.set(seriesId, pass);
+}
+
+/**
+ * After a new series' try: the next one when its site failed and a rung is
+ * left, else the end of its ladder. A series gone (UNDO) counts `none`, and one
+ * a pass or a choice covered meanwhile `made` or `kept`: neither asks again.
+ * `counts` is null for a try that threw, which is asked again as a failure is.
+ */
+function climb(
+	seriesId: number,
+	ladder: { timer?: ReturnType<typeof setTimeout> },
+	counts: Record<CoverResult, number> | null,
+	rung: number
+): void {
+	// A later ADD of the same series took over.
+	if (ladders.get(seriesId) !== ladder) return;
+	const wait = NEW_COVER_RETRIES_MS[rung];
+	if ((counts && !counts.failed) || wait === undefined) {
+		ladders.delete(seriesId);
+		return;
+	}
+	ladder.timer = setTimeout(() => {
+		if (ladders.get(seriesId) !== ladder) return;
+		refreshCovers({ ids: [seriesId], remote: true, pastTheWeek: true }).then(
+			(again) => climb(seriesId, ladder, again, rung + 1),
+			(e: unknown) => {
+				console.error('covers: a new series’ cover failed again', e);
+				climb(seriesId, ladder, null, rung + 1);
+			}
+		);
+	}, wait);
+	// Node's would keep a script alive for an hour; a tab's worker has no unref.
+	ladder.timer.unref?.();
+}
+
+/** Every new series' tries, dropped: a test's world ends long before an hour does. */
+export function stopNewCoverTries(): void {
+	for (const { timer } of ladders.values()) clearTimeout(timer);
+	ladders.clear();
 }
 
 /**
