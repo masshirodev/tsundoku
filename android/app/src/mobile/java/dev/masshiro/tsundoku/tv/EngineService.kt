@@ -65,6 +65,12 @@ private object EngineProcess {
 
 	@Synchronized
 	fun door(app: Application): IBinder = door ?: EngineDoor(app).also { door = it }
+
+	/** How often a call being served asks whether its caller is still there. */
+	private const val LOOK_MS = 250L
+
+	/** The calls this process serves, each interrupted once whoever asked it has gone: in this process alone. */
+	val hangUps = HungUpWatch(LOOK_MS)
 }
 
 // ---- one call, over a socket pair ---------------------------------------------------------------------
@@ -130,8 +136,10 @@ private fun talk(to: IBinder, name: String, code: Int, also: IBinder?, a: String
 /**
  * The other side of [talk], on a thread of its own: the transaction that brought
  * [end] has returned, since a process has few threads for those and a call can
- * wait minutes. [work] is told how to see that whoever asked has gone. Nothing
- * thrown here leaves it: it would end the process, and every other call in it.
+ * wait minutes. [work] is told how to see that whoever asked has gone, once both
+ * texts are read. Nothing thrown here leaves it: it would end the process, and
+ * every other call in it. An answer to a caller that has gone fails to be
+ * written, and is said as a call nobody waits for.
  */
 private fun serve(end: ParcelFileDescriptor, work: (String, String, () -> Boolean) -> String) {
 	threads.execute {
@@ -178,7 +186,8 @@ private class EngineDoor(private val app: Application) : Binder() {
 		data.enforceInterface(ENGINE)
 		val end = ParcelFileDescriptor.CREATOR.createFromParcel(data)
 		data.readStrongBinder()?.let { SourceChecks.ask = DeskThere(it) }
-		serve(end) { head, body, _ -> EngineHere.handle(app, head, body) }
+		// A caller that hung up (its page closed, its process ended) ends the call at its next step.
+		serve(end) { head, body, gone -> EngineProcess.hangUps.during(gone) { EngineHere.handle(app, head, body) } }
 		reply?.writeNoException()
 		return true
 	}

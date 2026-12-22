@@ -7,11 +7,15 @@ import android.net.ConnectivityManager
 import android.net.Network as AndroidNetwork
 import android.net.NetworkCapabilities
 import android.os.StatFs
+import android.system.Os
+import android.system.OsConstants
 import android.util.Log
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
@@ -361,7 +365,10 @@ class PhoneKeeper private constructor(private val context: Context) : Keeper {
 				val old = File(final.parentFile, "${item.id}$OLD")
 				old.deleteRecursively()
 				if (final.exists()) final.renameTo(old)
+				// Its files' names are entries of its own folder: on the disk before it is named kept.
+				syncFolder(part)
 				val moved = part.renameTo(final)
+				if (moved) syncFolder(final.parentFile)
 				old.deleteRecursively()
 				synchronized(lock) {
 					if (moved && item in q.queue) {
@@ -435,7 +442,7 @@ class PhoneKeeper private constructor(private val context: Context) : Keeper {
 			}
 		current = null
 		val moved = result is LocalCopier.Result.Done && part.renameTo(file)
-		if (!moved) part.delete()
+		if (moved) syncFolder(file.parentFile) else part.delete()
 		synchronized(lock) {
 			when (result) {
 				is LocalCopier.Result.Done ->
@@ -563,10 +570,43 @@ class PhoneKeeper private constructor(private val context: Context) : Keeper {
 			}
 	}
 
+	/**
+	 * The queue, written whole and synced before it takes the old one's name: an
+	 * empty `keep.json` reads as an empty queue, and the next start's [tidyDisk]
+	 * would then delete every computer's kept folder. A write that fails leaves the
+	 * old one as it was. Under [lock] after every item, so the sync costs a few ms
+	 * each time.
+	 */
 	private fun save() {
 		val tmp = File(root, "keep.json.tmp")
-		tmp.writeText(q.toJson())
-		if (!tmp.renameTo(saved)) Log.w(LOG, "could not save the queue")
+		val written =
+			try {
+				FileOutputStream(tmp).use { out ->
+					out.write(q.toJson().toByteArray())
+					out.fd.sync()
+				}
+				true
+			} catch (_: IOException) {
+				false
+			}
+		if (written && tmp.renameTo(saved)) syncFolder(root) else Log.w(LOG, "could not save the queue")
+	}
+
+	/**
+	 * A rename is on the disk once the folder holding it is: its entry is synced
+	 * too. Quietly: the file in it is whole either way, and a folder that can't
+	 * be synced must not fail a chapter that is.
+	 */
+	private fun syncFolder(dir: File?) {
+		if (dir == null) return
+		runCatching {
+			val fd = Os.open(dir.path, OsConstants.O_RDONLY, 0)
+			try {
+				Os.fsync(fd)
+			} finally {
+				Os.close(fd)
+			}
+		}
 	}
 
 	companion object {
