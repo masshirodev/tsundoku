@@ -265,6 +265,9 @@ or facts were set here, and one with a reading log. A merge's placeholder is
 never pruned: it was spared before by the rating and favourite it carries,
 and is now by `reserve_at` itself.
 
+Which UNDO takes back what, and how each knows it still may, is
+[`UNDO.md`](UNDO.md).
+
 ## Adding it back
 
 **An ADD the reader presses brings a deleted series back.** The tombstones are
