@@ -3,9 +3,9 @@ import { IN_LIBRARY_SQL, libraryWhere, VISIBLE_SQL } from './visibility.ts';
 import { sourcesWith } from './engine/source-flags.ts';
 import { namesOf } from './engine/device.ts';
 import { entryOriginSql } from './season-facts.ts';
+import { titleFold } from '../i18n/format.ts';
 import {
 	mostlyHidden,
-	normTitle,
 	sourceOfKey,
 	type QueueSeries,
 	type SourceUse
@@ -136,15 +136,15 @@ export function libraryIndex(reveal: boolean) {
 	for (const r of shown) {
 		const sourceId = sourceOfKey(r.k);
 		for (const alt of namesOf('', r.alts, r.said))
-			if (sourceId) byTitle.set(`${familyOf(r.k)}\u0000${normTitle(alt)}`, sourceId);
+			if (sourceId) byTitle.set(`${familyOf(r.k)}\u0000${titleFold(alt)}`, sourceId);
 	}
 	for (const r of shown) {
 		const sourceId = sourceOfKey(r.k);
-		if (sourceId) byTitle.set(`${familyOf(r.k)}\u0000${normTitle(r.title)}`, sourceId);
+		if (sourceId) byTitle.set(`${familyOf(r.k)}\u0000${titleFold(r.title)}`, sourceId);
 	}
 	/** Another source's series by this title, of the same family as `key`'s, or undefined. */
 	const sameTitle = (key: string, title: string) =>
-		byTitle.get(`${familyOf(key)}\u0000${normTitle(title)}`);
+		byTitle.get(`${familyOf(key)}\u0000${titleFold(title)}`);
 	// A twin in a mostly-hidden source is still a twin, but with reveal off the
 	// source isn't named: hidden means not named, not just not listed.
 	const use = sourceUse();

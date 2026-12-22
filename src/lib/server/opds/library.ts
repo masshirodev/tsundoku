@@ -9,7 +9,7 @@ import { hideIfAddedHidden } from '../engine/source-flags.ts';
 import { forgetSourceUse } from '../library-sources.ts';
 import { namesOf } from '../engine/device.ts';
 import { VISIBLE_SQL, IN_LIBRARY_SQL } from '../visibility.ts';
-import { normTitle } from '../../library/downloads.ts';
+import { titleFold } from '../../i18n/format.ts';
 import type { PlannedEntry, PlannedSeries } from '../../import/plan.ts';
 import type { Book, Feed } from '../../opds/feed.ts';
 import { howRead, type BookFile } from '../../opds/formats.ts';
@@ -274,7 +274,7 @@ export function sameTitleElsewhere(
 	reveal: boolean,
 	db = getDb()
 ): { from: string } | null {
-	const want = normTitle(title);
+	const want = titleFold(title);
 	if (!want) return null;
 	const rows = db
 		.prepare(
@@ -289,7 +289,7 @@ export function sameTitleElsewhere(
 		origin_key: string | null;
 	}[];
 	const hit = rows.find((r) =>
-		namesOf(r.title, r.alt_titles, r.source_title).some((n) => normTitle(n) === want)
+		namesOf(r.title, r.alt_titles, r.source_title).some((n) => titleFold(n) === want)
 	);
 	if (!hit) return null;
 	if (isOpdsKey(hit.origin_key)) {

@@ -2,7 +2,7 @@ import type { Kind } from '../library/types.ts';
 import type { MihonBackup } from './mihon-backup.ts';
 import { categoryEffect, type MihonPlan } from './mihon-plan.ts';
 import type { PlannedSeries } from './plan.ts';
-import { bytes, clockWord, dateWords, num } from '../i18n/format.ts';
+import { bytes, clockWord, dateWords, foldFinds, num } from '../i18n/format.ts';
 
 /**
  * IMPORT A BACKUP's preview (doc/IMPORT-BACKUP.md): what a backup holds,
@@ -252,9 +252,9 @@ export function seeAll(
 	rows: PreviewRow[],
 	opts: { query?: string; kind?: Kind | null; shown?: number }
 ): { rows: PreviewRow[]; matching: number } {
-	const q = (opts.query ?? '').trim().toLowerCase();
+	const q = (opts.query ?? '').trim();
 	const matching = rows.filter(
-		(r) => (!opts.kind || r.kind === opts.kind) && (q === '' || r.title.toLowerCase().includes(q))
+		(r) => (!opts.kind || r.kind === opts.kind) && (q === '' || foldFinds(r.title, q))
 	);
 	return { rows: matching.slice(0, opts.shown ?? SEE_ALL_PAGE), matching: matching.length };
 }

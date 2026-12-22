@@ -6,6 +6,7 @@
 
 import { anilistType, anilistTypeOf, kindFacts, type KindFacts } from './kinds.ts';
 import type { Kind } from './types.ts';
+import { titleFold } from '../i18n/format.ts';
 export type { Kind };
 
 /** One AniList entry, as the review and the series screen need it. */
@@ -50,24 +51,8 @@ export function anilistScoreWords(score: number | null, mean: number | null): st
 	return n ? `ANILIST ${n}%` : '';
 }
 
-/**
- * A title as compared: case, accents, punctuation and spacing are left out,
- * and so are curly quotes, which Mihon and AniList spell differently
- * ("Duke’s" / "Duke's"). CJK is kept as it is.
- */
-export function normaliseTitle(t: string): string {
-	return (
-		t
-			.normalize('NFKD')
-			.replace(/[\u0300-\u036f]/g, '')
-			// Hangul decomposes into its jamo; put the syllables back together.
-			.normalize('NFC')
-			.toLowerCase()
-			.replace(/[’‘'`´]/g, '')
-			.replace(/[^\p{L}\p{N}]+/gu, ' ')
-			.trim()
-	);
-}
+/** A title as compared ("Duke’s" = "Duke's"): format.ts' `titleFold`, kept for its importers. */
+export const normaliseTitle = titleFold;
 
 const BRACKETS = /\s*[([{【][^)\]}】]*[)\]}】]/g;
 

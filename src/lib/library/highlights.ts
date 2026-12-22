@@ -2,7 +2,14 @@ import { KINDS, kindUnit, type Kind } from './kinds.ts';
 import { formatNumber } from './series.ts';
 import type { Edition } from './start.ts';
 import { copyPlace, keptPlace } from '../web/words.ts';
-import { bytes, dayKey, dayWord as sayDay, durationWord, monthWord } from '../i18n/format.ts';
+import {
+	bytes,
+	dayKey,
+	dayWord as sayDay,
+	durationWord,
+	foldFinds,
+	monthWord
+} from '../i18n/format.ts';
 
 /**
  * Highlights (doc/HIGHLIGHTS.md): the rules the
@@ -219,11 +226,12 @@ export const NO_FILTER: HighlightFilter = { kind: null, series: null, lost: fals
 export type Found = 'quote' | 'note' | 'series';
 
 export function foundIn(h: Highlight, q: string): Found | null {
-	const needle = q.trim().toLowerCase();
+	const needle = q.trim();
 	if (needle === '') return null;
-	if (h.kind === 'quote' && h.quote.toLowerCase().includes(needle)) return 'quote';
-	if (h.note.toLowerCase().includes(needle)) return 'note';
-	if (h.seriesTitle.toLowerCase().includes(needle)) return 'series';
+	// Folded as titles are: "pokemon" finds "Pokémon" (format.ts' `foldFinds`).
+	if (h.kind === 'quote' && foldFinds(h.quote, needle)) return 'quote';
+	if (foldFinds(h.note, needle)) return 'note';
+	if (foldFinds(h.seriesTitle, needle)) return 'series';
 	return null;
 }
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { titleFold } from '$lib/i18n/format';
 import {
 	KIND_TAB,
 	kindAsked,
@@ -20,7 +21,6 @@ import {
 	highlight,
 	mostlyHidden,
 	nextToDownload,
-	normTitle,
 	offlineNeeds,
 	parseKey,
 	previewConfirm,
@@ -444,8 +444,8 @@ describe('searching the sources', () => {
 			post: ' Heir Returns'
 		});
 		expect(highlight('Kingdom', 'linden')).toEqual({ pre: 'Kingdom', mid: '', post: '' });
-		expect(normTitle('The Spark in Your Eyes!')).toBe(normTitle('the spark in your  eyes'));
-		expect(normTitle('Pokémon')).toBe('pokemon');
+		expect(titleFold('The Spark in Your Eyes!')).toBe(titleFold('the spark in your  eyes'));
+		expect(titleFold('Pokémon')).toBe('pokemon');
 	});
 });
 

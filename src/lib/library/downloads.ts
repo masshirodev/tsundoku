@@ -713,15 +713,6 @@ export function sourcesToSearch(
 /** More than half of what the library has from it is hidden. */
 export const mostlyHidden = (u: SourceUse) => u.series > 0 && u.hidden * 2 > u.series;
 
-/** A title as compared for "SAME TITLE IN LIBRARY": case, punctuation and spacing aside. */
-export const normTitle = (t: string) =>
-	t
-		.toLowerCase()
-		.normalize('NFKD')
-		.replace(/[̀-ͯ]/g, '')
-		.replace(/[^\p{L}\p{N}]+/gu, ' ')
-		.trim();
-
 /** The query's first occurrence in a title, for the result's highlight. */
 export function highlight(
 	title: string,

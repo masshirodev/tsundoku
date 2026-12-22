@@ -397,6 +397,23 @@ describe('the page’s orders, filters and search', () => {
 		expect(filterHighlights(list, { ...NO_FILTER, q: 'lamp' })).toEqual([q, n, s]);
 	});
 
+	it('finds without the accents, both ways, as titles are compared', () => {
+		const accented = page({ seriesTitle: 'Pokémon Adventures' });
+		const plain = page({ seriesTitle: 'Pokemon Adventures' });
+		expect(foundIn(accented, 'pokemon')).toBe('series');
+		expect(foundIn(plain, 'pokémon')).toBe('series');
+		expect(foundIn(h({ quote: 'Café au lait, again.' }), 'cafe au')).toBe('quote');
+		expect(foundIn(clip({ note: 'São Paulo at night' }), 'sao paulo')).toBe('note');
+		// Punctuation is a space on both sides.
+		expect(foundIn(page({ seriesTitle: 'Re:Zero' }), 're:zero')).toBe('series');
+		expect(foundIn(page({ seriesTitle: 'Re:Zero' }), 're zero')).toBe('series');
+		expect(foundIn(accented, 'digimon')).toBeNull();
+		expect(filterHighlights([accented, plain], { ...NO_FILTER, q: 'POKEMON' })).toEqual([
+			accented,
+			plain
+		]);
+	});
+
 	it('filters by kind, series and NO WAY BACK, and counts every kind', () => {
 		const a = h();
 		const b = page({ seriesId: 2 });
