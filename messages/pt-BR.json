@@ -4578,6 +4578,499 @@
 	"settings_codes_last": "OS CÓDIGOS DURAM 10 MIN",
 	"settings_each_signs_in": "CADA UM DÁ ACESSO A UM DISPOSITIVO, UMA VEZ",
 	"settings_new_codes": "NOVOS CÓDIGOS",
+	"name_installed_tab": "INSTALADAS",
+	"ext_page_title": "extensões · tsundoku",
+	"ext_selection_label": "Seleção",
+	"ext_stop_selecting": "Parar de selecionar",
+	"ext_selected": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SELECIONADA",
+				"countPlural=*": "{n} SELECIONADAS"
+			}
+		}
+	],
+	"ext_select_all": "SELECIONAR TUDO",
+	"ext_back_to": "Voltar a {place}",
+	"ext_checked": "VERIFICADO HÁ {when}",
+	"ext_checked_now": "VERIFICADO AGORA MESMO",
+	"ext_never_checked": "NUNCA VERIFICADO",
+	"ext_checking": "VERIFICANDO…",
+	"ext_check_now": "VERIFICAR AGORA",
+	"ext_tabs_label": "Extensões",
+	"ext_untrusted_title": "NÃO CONFIÁVEL · NADA FOI INSTALADO",
+	"ext_signed_with": "ASSINADA COM",
+	"ext_no_key": "NENHUMA CHAVE",
+	"ext_its_repo_lists": "O REPOSITÓRIO DELA LISTA",
+	"ext_webview_failed": "O NAVEGADOR QUE {names} PRECISA NÃO INICIOU",
+	"ext_webview_once": "PARA {names} · SÓ UMA VEZ, NA PRIMEIRA",
+	"ext_no_repos": "NENHUM REPOSITÓRIO AINDA",
+	"ext_no_repos_body": "Extensões vêm de repositórios, e o tsundoku não traz nenhum. Adicione um em {repos}: ele diz o que tem antes de qualquer instalação.",
+	"ext_no_longer_installed": "NÃO MUDOU · NÃO ESTÁ MAIS INSTALADA",
+	"ext_sources_unknown_row": "NÃO MUDOU · NÃO CARREGOU, ENTÃO AS FONTES DELA SÃO DESCONHECIDAS",
+	"ext_updating": "ATUALIZANDO",
+	"ext_updating_dots": "ATUALIZANDO…",
+	"ext_failed_to_load": "NÃO CARREGOU · {why}",
+	"ext_obsolete": "OBSOLETA",
+	"ext_gone_from_repo": "SAIU DO REPOSITÓRIO · AINDA CARREGA, NÃO VAI ATUALIZAR",
+	"ext_done_row": "FEITO",
+	"ext_sources": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FONTE",
+				"countPlural=*": "{n} FONTES"
+			}
+		}
+	],
+	"ext_sources_shown": "MOSTRANDO {shown} DE {sources}",
+	"ext_here": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE AQUI",
+				"countPlural=*": "{n} SÉRIES AQUI"
+			}
+		}
+	],
+	"ext_here_all_hidden": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE AQUI, OCULTA",
+				"countPlural=*": "{n} SÉRIES AQUI, TODAS OCULTAS"
+			}
+		}
+	],
+	"ext_here_some_hidden": "{series} SÉRIES AQUI, {hidden}",
+	"ext_n_hidden": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} OCULTA",
+				"countPlural=*": "{n} OCULTAS"
+			}
+		}
+	],
+	"ext_back_to_version": "VOLTAR PARA {version}",
+	"ext_update": "ATUALIZAR",
+	"ext_remove": "REMOVER",
+	"ext_remove_ask": "REMOVER…",
+	"ext_novels": "NOVELS",
+	"ext_needs_hand": "PRECISA DE AJUDA",
+	"ext_updates": "ATUALIZAÇÕES",
+	"ext_installed_section": "INSTALADAS",
+	"ext_nothing_updates_itself": "NADA ATUALIZA SOZINHO",
+	"ext_up_to_date": "EM DIA",
+	"ext_tick": "MARCAR {n}",
+	"ext_untick": "DESMARCAR {n}",
+	"ext_update_all": "ATUALIZAR TODAS {n}",
+	"ext_col_name_sources": "NOME · FONTES",
+	"ext_col_kind_language": "TIPO · IDIOMA",
+	"ext_col_version": "VERSÃO",
+	"ext_col_switches": "OPÇÕES",
+	"ext_col_name": "NOME",
+	"ext_col_name_address": "NOME · ENDEREÇO",
+	"ext_col_kind": "TIPO",
+	"ext_col_holds": "TEM",
+	"ext_bulk_label": "Ações da seleção",
+	"ext_hide": "OCULTAR",
+	"ext_hide_note": "ELAS SAEM DA LISTA",
+	"ext_flag_hidden": "OCULTA",
+	"ext_flag_added_hidden": "ADICIONADA OCULTA",
+	"ext_flag_off_history": "FORA DO HISTÓRICO",
+	"ext_flag_never_tracked": "NUNCA ACOMPANHADA",
+	"ext_ticked_rows": "AS LINHAS MARCADAS",
+	"ext_tap": "TOQUE: {what}",
+	"ext_tap_all_on": "LIGAR TODAS",
+	"ext_tap_all_off": "DESLIGAR TODAS",
+	"ext_tap_show_all": "MOSTRAR TODAS",
+	"ext_sources_not_known": "FONTES DESCONHECIDAS",
+	"ext_n_not_known": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} DESCONHECIDA",
+				"countPlural=*": "{n} DESCONHECIDAS"
+			}
+		}
+	],
+	"ext_of": "{a} DE {b}",
+	"ext_mixed": "MISTO",
+	"ext_n_part": "{n} EM PARTE",
+	"ext_its_sources_unknown": "AS FONTES DELA SÃO DESCONHECIDAS",
+	"ext_switch_part": "{name} {on} DE {total} FONTES",
+	"ext_no_switches": "NENHUMA OPÇÃO LIGADA",
+	"ext_update_n": "ATUALIZAR {n}",
+	"ext_of_n": "DE {n}",
+	"ext_ticked_with_one": "AS LINHAS MARCADAS QUE TÊM UMA",
+	"ext_nothing_may_go": "NADA PODE SAIR",
+	"ext_remove_n_ask": "REMOVER {n}…",
+	"ext_kinds_label": "Tipos",
+	"ext_search_placeholder": "/ buscar {n}",
+	"ext_search_label": "Buscar nas extensões disponíveis",
+	"ext_filter_manga": "EXTENSÕES DE MANGÁ",
+	"ext_filter_anime": "EXTENSÕES DE ANIME",
+	"ext_filter_novels": "EXTENSÕES DE NOVEL",
+	"ext_found": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} ENCONTRADA",
+				"countPlural=*": "{n} ENCONTRADAS"
+			}
+		}
+	],
+	"ext_every_language": "TODOS OS IDIOMAS",
+	"ext_other_languages": "+ {n} EM OUTROS IDIOMAS · MOSTRAR",
+	"ext_installing": "INSTALANDO",
+	"ext_installing_dots": "INSTALANDO…",
+	"ext_installed_state": "INSTALADA",
+	"ext_installed_tick": "INSTALADA ✓",
+	"ext_install": "INSTALAR",
+	"ext_untrusted": "NÃO CONFIÁVEL",
+	"ext_signed_unlisted": "ASSINADA COM UMA CHAVE QUE O REPOSITÓRIO NÃO LISTA",
+	"ext_not_installed": "NÃO INSTALADA",
+	"ext_prose_reveal": "Com o revelar ligado, as extensões de fontes quase todas ocultas também aparecem, com OCULTA no ícone. Desligar o revelar as tira da lista e das contagens.",
+	"ext_prose_available": "IDIOMA começa pelas CONFIGURAÇÕES ({langs}); FILTRAR o muda só nesta visita. 18+ marca uma extensão que o repositório indica como adulta. Uma extensão não confiável nunca é instalada: a chave com que foi assinada aparece ao lado da que o repositório lista.",
+	"ext_help_repos": "Ajuda: repositórios",
+	"ext_add_a_repo": "ADICIONAR UM REPOSITÓRIO",
+	"ext_paste_address": "COLE O ENDEREÇO",
+	"ext_repo_address_label": "O endereço de um repositório",
+	"ext_clear": "Limpar",
+	"ext_not_a_repo": "NÃO É UM REPOSITÓRIO",
+	"ext_not_a_repo_why": "O ENDEREÇO DE UM REPOSITÓRIO TERMINA EM index.min.json (MIHON, ANIYOMI) OU plugins.min.json (LNREADER), E COSTUMA ESTAR LINKADO NUMA PÁGINA DA WEB.",
+	"ext_found_head": "ENCONTRADO · {name} · {what}",
+	"ext_n_manga_ext": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} EXTENSÃO DE MANGÁ",
+				"countPlural=*": "{n} EXTENSÕES DE MANGÁ"
+			}
+		}
+	],
+	"ext_n_anime_ext": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} EXTENSÃO DE ANIME",
+				"countPlural=*": "{n} EXTENSÕES DE ANIME"
+			}
+		}
+	],
+	"ext_n_novel_plugin": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} PLUGIN DE NOVEL",
+				"countPlural=*": "{n} PLUGINS DE NOVEL"
+			}
+		}
+	],
+	"ext_nothing_listed": "NADA LISTADO",
+	"ext_found_plugins": "NADA É INSTALADO ATÉ VOCÊ ESCOLHER UM · O LNREADER NÃO ASSINA NADA: CADA PLUGIN É FIXADO PELO HASH AO SER INSTALADO",
+	"ext_found_extensions": "NADA É INSTALADO ATÉ VOCÊ ESCOLHER UMA · A CHAVE DE ASSINATURA DELE FICA GUARDADA PARA CONFERIR CADA INSTALAÇÃO",
+	"ext_add_name": "ADICIONAR {name}",
+	"ext_stopped_answering": "PAROU DE RESPONDER",
+	"ext_since": "DESDE {date}",
+	"ext_repo_ext_keep": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} EXTENSÃO INSTALADA DELE CONTINUA RODANDO, SEM ATUALIZAÇÕES",
+				"countPlural=*": "{n} EXTENSÕES INSTALADAS DELE CONTINUAM RODANDO, SEM ATUALIZAÇÕES"
+			}
+		}
+	],
+	"ext_repo_plugin_keep": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} PLUGIN INSTALADO DELE CONTINUA RODANDO, SEM ATUALIZAÇÕES",
+				"countPlural=*": "{n} PLUGINS INSTALADOS DELE CONTINUAM RODANDO, SEM ATUALIZAÇÕES"
+			}
+		}
+	],
+	"ext_nothing_installed_from": "NADA INSTALADO DELE",
+	"ext_not_reached": "SEM RESPOSTA",
+	"ext_n_extensions": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} EXTENSÃO",
+				"countPlural=*": "{n} EXTENSÕES"
+			}
+		}
+	],
+	"ext_n_plugins": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} PLUGIN",
+				"countPlural=*": "{n} PLUGINS"
+			}
+		}
+	],
+	"ext_n_installed": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} INSTALADA",
+				"countPlural=*": "{n} INSTALADAS"
+			}
+		}
+	],
+	"ext_n_plugins_installed": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} INSTALADO",
+				"countPlural=*": "{n} INSTALADOS"
+			}
+		}
+	],
+	"ext_prose_repos": "Os repositórios são verificados quando você pede; VERIFICAR AGORA pede na hora. REMOVER pergunta antes quando há extensões instaladas dele, e as deixa instaladas. Um repositório que para de responder mantém a linha até você removê-lo. Repositórios do Mihon têm mangá, os do Aniyomi, anime, e os do LNReader, novels.",
+	"ext_rm_some_title": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "REMOVER {n} EXTENSÃO?",
+				"countPlural=*": "REMOVER {n} EXTENSÕES?"
+			}
+		}
+	],
+	"ext_rm_some_of": "DE {n} SELECIONADAS",
+	"ext_rm_some_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "A {n} SÉRIE QUE VEM DELAS FICA, COM ARQUIVOS E TUDO.",
+				"countPlural=*": "AS {n} SÉRIES QUE VÊM DELAS FICAM, COM ARQUIVOS E TUDO."
+			}
+		}
+	],
+	"ext_rm_some_queued": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CAPÍTULO NA FILA SAI DA FILA.",
+				"countPlural=*": "{n} CAPÍTULOS NA FILA SAEM DA FILA."
+			}
+		}
+	],
+	"ext_rm_some_followed": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE SEGUIDA DEIXA DE SER VERIFICADA.",
+				"countPlural=*": "{n} SÉRIES SEGUIDAS DEIXAM DE SER VERIFICADAS."
+			}
+		}
+	],
+	"ext_rm_some_kept": "AS CONFIGURAÇÕES DELAS FICAM GUARDADAS PARA REINSTALAR.",
+	"ext_rm_some_stayed": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CONTINUA INSTALADA: OBSOLETA · NENHUM REPOSITÓRIO A LISTA, ENTÃO, UMA VEZ REMOVIDA, ELA NÃO PODERIA SER INSTALADA DE NOVO E AS CONFIGURAÇÕES DELA FICARIAM INACESSÍVEIS. REMOVA-A SOZINHA.",
+				"countPlural=*": "{n} CONTINUAM INSTALADAS: OBSOLETAS · NENHUM REPOSITÓRIO AS LISTA, ENTÃO, UMA VEZ REMOVIDAS, ELAS NÃO PODERIAM SER INSTALADAS DE NOVO E AS CONFIGURAÇÕES DELAS FICARIAM INACESSÍVEIS. REMOVA UMA DE CADA VEZ."
+			}
+		}
+	],
+	"ext_remove_n": "REMOVER {n}",
+	"ext_remove_name_q": "REMOVER {name}?",
+	"ext_remove_name": "REMOVER {name}",
+	"ext_rm_series_here": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE AQUI VEM DELA · Ela fica na biblioteca, com todos os capítulos já no disco.",
+				"countPlural=*": "{n} SÉRIES AQUI VÊM DELA · Elas ficam na biblioteca, com todos os capítulos já no disco."
+			}
+		}
+	],
+	"ext_rm_stop_downloading": "PARAM DE BAIXAR · A fila perde {queued}, e o tsundoku para de procurar novos em {followed}.",
+	"ext_rm_queued_chapters": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} capítulo",
+				"countPlural=*": "{n} capítulos"
+			}
+		}
+	],
+	"ext_rm_followed_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} série seguida",
+				"countPlural=*": "{n} séries seguidas"
+			}
+		}
+	],
+	"ext_rm_settings_kept": "AS CONFIGURAÇÕES FICAM GUARDADAS · Instalar {name} de novo as traz de volta.",
+	"ext_rm_repo_plugins_stay": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} PLUGIN INSTALADO DELE CONTINUA INSTALADO · Ele continua rodando, e para de receber atualizações.",
+				"countPlural=*": "{n} PLUGINS INSTALADOS DELE CONTINUAM INSTALADOS · Eles continuam rodando, e param de receber atualizações."
+			}
+		}
+	],
+	"ext_rm_repo_ext_stay": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} EXTENSÃO INSTALADA DELE CONTINUA INSTALADA · Ela continua rodando, e para de receber atualizações.",
+				"countPlural=*": "{n} EXTENSÕES INSTALADAS DELE CONTINUAM INSTALADAS · Elas continuam rodando, e param de receber atualizações."
+			}
+		}
+	],
+	"ext_rm_repo_listings": "A LISTA DELE SAI · Nada dele aparece em {available} até ele ser adicionado de novo.",
+	"ext_band_not_changed": "NÃO MUDOU",
+	"ext_band_hidden": "OCULTAS · {what}",
+	"ext_band_flag": "{flag} · {state} PARA {n}",
+	"ext_band_flag_of": "{flag} · {state} PARA {n} DE {of}",
+	"ext_meaning_hidden_on": "SAÍRAM DA LISTA E DA SELEÇÃO · O REVELAR AS MOSTRA",
+	"ext_meaning_hidden_off": "LISTADAS, BUSCADAS E NOMEADAS DE NOVO",
+	"ext_meaning_added_hidden_on": "UMA SÉRIE ADICIONADA DELAS CHEGA OCULTA",
+	"ext_meaning_added_hidden_off": "UMA SÉRIE ADICIONADA DELAS CHEGA À MOSTRA",
+	"ext_meaning_off_history_on": "AS LEITURAS DELAS SAEM DO HISTÓRICO, E AINDA CONTAM PARA O PROGRESSO",
+	"ext_meaning_off_history_off": "AS LEITURAS DELAS VOLTAM AO HISTÓRICO",
+	"ext_meaning_never_tracked_on": "NADA DELAS É ENVIADO AO ANILIST, MAL OU RANOBE",
+	"ext_meaning_never_tracked_off": "ELAS VOLTAM A SER ENVIADAS AO ANILIST, MAL E RANOBE",
+	"ext_band_gone": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} NÃO MUDOU: NÃO ESTÁ MAIS INSTALADA · SAIU DA LISTA E DA SELEÇÃO",
+				"countPlural=*": "{n} NÃO MUDARAM: NÃO ESTÃO MAIS INSTALADAS · SAÍRAM DA LISTA E DA SELEÇÃO"
+			}
+		}
+	],
+	"ext_band_miss": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} NÃO MUDOU, MARCADA ABAIXO",
+				"countPlural=*": "{n} NÃO MUDARAM, MARCADAS ABAIXO"
+			}
+		}
+	],
+	"ext_band_updated": "ATUALIZADAS · {what}",
+	"ext_band_updated_of": "ATUALIZADAS · {a} DE {b}",
+	"ext_band_no_answer": "{names}: O REPOSITÓRIO NÃO RESPONDEU · A LINHA AINDA OFERECE ATUALIZAR",
+	"ext_band_other_key": "{names}: ASSINADA COM OUTRA CHAVE QUE NÃO A DO REPOSITÓRIO · NADA FOI INSTALADO",
+	"ext_band_held": "{name}: {by} JÁ TEM AS FONTES DELA",
+	"ext_another_extension": "OUTRA EXTENSÃO",
+	"ext_band_remove_that": "REMOVA AQUELA ANTES",
+	"ext_band_no_update": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} NÃO TINHA ATUALIZAÇÃO · AS VERSÕES ANTIGAS FICAM GUARDADAS UMA SEMANA · DESFAZER VOLTA A ELAS",
+				"countPlural=*": "{n} NÃO TINHAM ATUALIZAÇÃO · AS VERSÕES ANTIGAS FICAM GUARDADAS UMA SEMANA · DESFAZER VOLTA A ELAS"
+			}
+		}
+	],
+	"ext_band_removed": "REMOVIDAS · {what}",
+	"ext_band_series_stay": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE FICA · AS CONFIGURAÇÕES DELAS FICAM GUARDADAS PARA REINSTALAR",
+				"countPlural=*": "{n} SÉRIES FICAM · AS CONFIGURAÇÕES DELAS FICAM GUARDADAS PARA REINSTALAR"
+			}
+		}
+	],
+	"ext_band_stayed": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CONTINUOU INSTALADA: OBSOLETA · NENHUM REPOSITÓRIO A LISTA, ENTÃO ELA NÃO PODERIA SER INSTALADA DE NOVO",
+				"countPlural=*": "{n} CONTINUARAM INSTALADAS: OBSOLETAS · NENHUM REPOSITÓRIO AS LISTA, ENTÃO ELAS NÃO PODERIAM SER INSTALADAS DE NOVO"
+			}
+		}
+	],
+	"ext_band_back": "VOLTARAM · {what}",
+	"ext_band_back_detail": "A VERSÃO DE ANTES DA ATUALIZAÇÃO VOLTOU",
+	"ext_f_mine": "MEUS",
+	"ext_f_any": "QUALQUER",
+	"ext_f_only": "SÓ",
+	"ext_f_none": "NENHUMA",
+	"ext_f_installed_row": "INSTALADA",
+	"ext_f_repository": "REPOSITÓRIO",
+	"ext_f_has_series": "TEM SÉRIES AQUI",
+	"ext_f_label": "Filtro",
+	"ext_f_label_on": "Filtro, {n} ativos",
+	"ext_f_filter": "FILTRAR",
+	"ext_f_close": "Fechar filtros",
+	"ext_f_group": "Filtros",
+	"ext_f_head": "FILTRAR {title}",
+	"ext_f_clear_all": "LIMPAR TUDO",
+	"ext_f_done": "PRONTO",
+	"ext_r_nothing_ticked": "NADA MARCADO",
+	"ext_r_nothing_may_go": "NADA MARCADO PODE SAIR",
+	"ext_r_nothing_may_go_names": "NADA MARCADO PODE SAIR · {names} {rest}",
+	"ext_r_obsolete_stay": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "ESTÁ OBSOLETA E FICA",
+				"countPlural=*": "ESTÃO OBSOLETAS E FICAM"
+			}
+		}
+	],
+	"ext_r_n_more": "MAIS {n}",
+	"ext_r_too_many": "FONTES DEMAIS PARA MUDAR DE UMA VEZ",
+	"ext_r_no_update": "NADA MARCADO TEM ATUALIZAÇÃO",
+	"ext_r_not_kept": "A versão anterior não está mais guardada",
+	"ext_r_still_not_loading": "Ainda não carrega",
+	"ext_r_no_switch": "Essa opção não existe",
+	"ext_r_not_on_off": "Nem ligado nem desligado",
+	"ext_r_nothing_to_undo": "Nada a desfazer",
+	"ext_r_did_not_update": "{names}: a atualização falhou",
+	"ext_r_other_key": "{names} (assinada com outra chave que não a do repositório)",
+	"ext_r_undo_row_changed": "DESFAZER RECUSADO · UMA LINHA MUDOU DESDE A ATUALIZAÇÃO · NADA MUDOU",
+	"ext_r_undo_not_kept": "A VERSÃO DE ANTES NÃO ESTÁ MAIS GUARDADA · NADA MUDOU",
+	"ext_r_index_other_key": "o índice dele é assinado por outra chave que não a do repositório",
+	"ext_r_undo_changed": "DESFAZER RECUSADO · {name} MUDOU DESDE ENTÃO",
+	"ext_r_a_source": "UMA FONTE",
 	"dupes_rule_complete": "COMPLETA ANTES DA PARCIAL",
 	"dupes_rule_sharper": "MAIS NÍTIDA",
 	"dupes_rule_more_pages": "MAIS PÁGINAS",
@@ -5189,6 +5682,7 @@
 	"words_approve_all": "APROVAR TODAS",
 	"error_not_found": "Não há nada aqui. O endereço pode ser antigo, ou o que ele indicava não existe mais.",
 	"error_other": "Algo deu errado nesta tela. Tente de novo, ou volte para a biblioteca.",
+	"ext_r_no_such_extension": "essa extensão não existe",
 	"browse_pinned_colon_aria": "Fixada: {name}",
 	"browse_source_doc_title": "{name} · explorar · tsundoku",
 	"browse_source_bar": "{name} em EXPLORAR",

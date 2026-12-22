@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	extractLocaleFromHeader,
 	getLocale,
@@ -62,6 +62,22 @@ import {
 	type PressAnswer,
 	type PressItem
 } from '$lib/library/browse-press';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+/**
+ * EXTENSIONS' refusals below: vi.mock is hoisted over the whole file whatever
+ * block it sits in, so it sits here, where it is seen to.
+ */
+vi.mock('$lib/server/engine/extensions', async (original) => {
+	const mod = await original<typeof import('../src/lib/server/engine/extensions')>();
+	return {
+		...mod,
+		install: async () => {
+			throw new Error('its repository did not answer');
+		}
+	};
+});
 
 /** The languages (doc/I18N.md): two files that agree, and who decides. */
 
@@ -1819,6 +1835,162 @@ describe('SETTINGS’ catalog in Portuguese', () => {
 			expect(both(() => concealing.conceal('no-such-source'))).toEqual({
 				pt: { ok: false, message: 'nada dela está à mostra' },
 				en: { ok: false, message: 'nothing from it is shown' }
+			});
+		});
+	});
+}
+
+{
+	// The Ranobe block above set this first; said again so the block stands alone.
+	process.env.DATABASE_PATH = ':memory:';
+	process.env.ENGINE_URL = 'http://127.0.0.1:1';
+	process.env.ENGINE_TOKEN = 'i18n-domain';
+	process.env.ENGINE_STORE = join(process.cwd(), 'temp', 'i18n-domain-store');
+	mkdirSync(process.env.ENGINE_STORE, { recursive: true });
+
+	const { getDb } = await import('$lib/server/db');
+	const band = await import('../src/routes/browse/extensions/select.server');
+	const extensionsPage = await import('../src/routes/browse/extensions/+page.server');
+	const { revealValue } = await import('$lib/server/prefs');
+
+	const db = getDb();
+	db.exec(
+		`INSERT INTO engine_repos (id, base, name, fingerprint, added_at) VALUES (1, 'https://r/', 'Repo', 'f', 0);`
+	);
+	const extension = (pkg: string, sourceId: string, versionCode = 1) => {
+		db.prepare(
+			`INSERT INTO engine_extensions (pkg, repo_id, name, kind, version_code, version_name, lib, handle, installed_at, updated_at, failed)
+		VALUES (?, 1, ?, 'manga', ?, '1.0', '1.4', ?, 0, 0, '')`
+		).run(pkg, pkg, versionCode, pkg.padEnd(64, '0'));
+		db.prepare(
+			`INSERT INTO engine_sources (id, pkg, name, lang, base_url) VALUES (?, ?, ?, 'en', 'https://example.org')`
+		).run(sourceId, pkg, pkg);
+	};
+	/** What the repository lists for [pkg]: a listing makes it not obsolete, a higher version an update. */
+	const listAt = (pkg: string, versionCode: number) =>
+		db.prepare(`INSERT INTO engine_listings (repo_id, pkg, listing) VALUES (1, ?, ?)`).run(
+			pkg,
+			JSON.stringify({
+				pkg,
+				name: pkg,
+				kind: 'manga',
+				versionCode,
+				versionName: `${versionCode}.0`,
+				lib: '1.4',
+				adult: false,
+				apkUrl: '',
+				jarUrl: null,
+				iconUrl: null,
+				sources: [{ id: `s-${pkg}`, name: pkg, lang: 'en', baseUrl: '' }]
+			})
+		);
+	// Obsolete: installed, listed by no repository. Updatable: listed at a newer version.
+	extension('x.obs', '9001');
+	extension('x.upd', '9002');
+	listAt('x.upd', 2);
+
+	const cookies = (reveal: boolean) => ({
+		get: (n: string) => (reveal && n === 'tsundoku_reveal' ? revealValue(undefined) : undefined)
+	});
+
+	async function act(
+		name: 'flags' | 'undoFlags' | 'updateSome' | 'back',
+		fields: Record<string, string | string[]>
+	): Promise<string> {
+		const form = new FormData();
+		for (const [key, value] of Object.entries(fields))
+			for (const v of Array.isArray(value) ? value : [value]) form.append(key, v);
+		const answer = (await extensionsPage.actions[name]({
+			request: new Request('http://localhost/browse/extensions', { method: 'POST', body: form }),
+			cookies: cookies(false)
+		} as never)) as { data?: { message?: string } };
+		return String(answer.data?.message);
+	}
+
+	async function removeRefusal(location: string): Promise<string | null> {
+		const out = (await extensionsPage.load({
+			url: new URL(location, 'http://localhost'),
+			request: new Request('http://localhost/browse/extensions'),
+			cookies: cookies(false)
+		} as never)) as unknown as { removeRefusal: string | null };
+		return out.removeRefusal;
+	}
+
+	/** Each language, in turn: what the server answers in it. */
+	async function both<T>(run: () => Promise<T> | T): Promise<{ pt: T; en: T }> {
+		overwriteGetLocale(() => 'pt-BR');
+		const pt = await run();
+		overwriteGetLocale(() => 'en');
+		return { pt, en: await run() };
+	}
+
+	describe('EXTENSIONS in Portuguese', () => {
+		it('UNDO’s refusal, naming a source or not', async () => {
+			const unknown = () =>
+				band.undoRefusal('offHistory', true, [{ sourceId: 'nowhere', previous: false }], false);
+			expect(await both(unknown)).toEqual({
+				pt: 'DESFAZER RECUSADO · UMA FONTE MUDOU DESDE ENTÃO',
+				en: 'UNDO REFUSED · A SOURCE WAS CHANGED SINCE'
+			});
+			const named = () =>
+				band.undoRefusal('offHistory', true, [{ sourceId: '9001', previous: false }], true);
+			expect(await both(named)).toEqual({
+				pt: 'DESFAZER RECUSADO · X.OBS MUDOU DESDE ENTÃO',
+				en: 'UNDO REFUSED · X.OBS WAS CHANGED SINCE'
+			});
+		});
+
+		it('the bar’s refusals', async () => {
+			expect(await both(() => act('flags', { flag: 'neverTracked', value: 'true' }))).toEqual({
+				pt: 'NADA MARCADO',
+				en: 'NOTHING TICKED'
+			});
+			expect(await both(() => act('flags', { flag: 'nope', value: 'true' }))).toEqual({
+				pt: 'Essa opção não existe',
+				en: 'No such switch'
+			});
+			expect(await both(() => act('flags', { flag: 'hidden', value: 'maybe' }))).toEqual({
+				pt: 'Nem ligado nem desligado',
+				en: 'Not on or off'
+			});
+			expect(await both(() => act('undoFlags', { flag: 'hidden', to: '1', from: '' }))).toEqual({
+				pt: 'Nada a desfazer',
+				en: 'Nothing to undo'
+			});
+			expect(await both(() => act('updateSome', { pkg: 'x.obs' }))).toEqual({
+				pt: 'NADA MARCADO TEM ATUALIZAÇÃO',
+				en: 'NOTHING TICKED HAS AN UPDATE'
+			});
+			expect(await both(() => act('back', { pkg: 'x.obs' }))).toEqual({
+				pt: 'A versão anterior não está mais guardada',
+				en: 'The previous version is no longer kept'
+			});
+		});
+
+		it('an update that took nothing names what did not update', async () => {
+			expect(await both(() => act('updateSome', { pkg: 'x.upd' }))).toEqual({
+				pt: 'x.upd: a atualização falhou',
+				en: 'x.upd did not update'
+			});
+		});
+
+		it('REMOVE’s question when nothing ticked may go, at one and at many', async () => {
+			expect(await both(() => removeRefusal('/browse/extensions?select=1&removeSel=1'))).toEqual({
+				pt: 'NADA MARCADO',
+				en: 'NOTHING TICKED'
+			});
+			expect(
+				await both(() => removeRefusal('/browse/extensions?select=1&removeSel=1&pkg=x.obs'))
+			).toEqual({
+				pt: 'NADA MARCADO PODE SAIR · X.OBS ESTÁ OBSOLETA E FICA',
+				en: 'NOTHING TICKED MAY GO · X.OBS IS OBSOLETE AND STAYS'
+			});
+			for (const pkg of ['x.ob2', 'x.ob3', 'x.ob4', 'x.ob5']) extension(pkg, `s-${pkg}`);
+			const many =
+				'/browse/extensions?select=1&removeSel=1&pkg=x.obs&pkg=x.ob2&pkg=x.ob3&pkg=x.ob4';
+			expect(await both(() => removeRefusal(many))).toEqual({
+				pt: 'NADA MARCADO PODE SAIR · X.OBS, X.OB2, X.OB3, MAIS 1 ESTÃO OBSOLETAS E FICAM',
+				en: 'NOTHING TICKED MAY GO · X.OBS, X.OB2, X.OB3, 1 MORE ARE OBSOLETE AND STAY'
 			});
 		});
 	});

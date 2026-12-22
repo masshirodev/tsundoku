@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { dateWords } from '$lib/i18n/format';
+	import { dateWords, num } from '$lib/i18n/format';
+	import { kindName } from '$lib/i18n/kinds';
 	import { backLink } from '$lib/back';
 	import HelpMark from '$lib/components/help/HelpMark.svelte';
 	import HelpSheet from '$lib/components/help/HelpSheet.svelte';
@@ -16,11 +17,10 @@
 	import { ownNetwork } from '$lib/web/own-network.svelte';
 	import { m } from '$lib/paraglide/messages';
 	import ConfirmSheet from '$lib/components/chrome/ConfirmSheet.svelte';
-	import { count } from '$lib/library/downloads';
 	import { extFilterParams } from '$lib/library/ext-filters';
 	import { extensionsFrom, keepOrigin } from '$lib/library/tag-search';
 	import ExtFilter from './ExtFilter.svelte';
-	import { agoLine } from '$lib/library/tracking';
+	import { ago } from '$lib/library/tracking';
 	import { isSearchCommand, runSearchCommand } from '$lib/library/commands';
 	import ExtRow from './ExtRow.svelte';
 	import SelectBand from './SelectBand.svelte';
@@ -28,7 +28,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { registerBack } from '$lib/focus';
 	import { WebViewWatch } from '$lib/webview-watch.svelte';
-	import { NEEDS } from '$lib/webview';
+	import { NEEDS, markWord } from '$lib/webview';
 
 	/**
 	 * EXTENSIONS: states in words, no new colour; updates ask and can be taken
@@ -79,16 +79,32 @@
 	}
 	const icon = (pkg: string) => resolve('/api/browse/icon/[pkg]', { pkg });
 	const hue = (s: string) => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 0);
-	const plural = (n: number, w: string) => `${count(n)} ${w}${n === 1 ? '' : 'S'}`;
+	const sources = (n: number) => m.ext_sources({ count: n, n: num(n) });
+	const nExtensions = (n: number) => m.ext_n_extensions({ count: n, n: num(n) });
+	const nPlugins = (n: number) => m.ext_n_plugins({ count: n, n: num(n) });
+	/** CHECKED 3 H AGO, or JUST NOW under a minute. */
+	const checkedLine = (at: number) => {
+		const when = ago(at, data.now);
+		return when ? m.ext_checked({ when }) : m.ext_checked_now();
+	};
+	/** FILTER's title, by AVAILABLE's tab: the family, not a kind. */
+	const FILTER_TITLES = {
+		mihon: m.ext_filter_manga,
+		aniyomi: m.ext_filter_anime,
+		lnreader: m.ext_filter_novels
+	};
 	const langs = (ls: string[]) => [...new Set(ls.map((l) => l.toUpperCase()))].join(', ');
 	const hereLine = (series: number, hidden: number) =>
 		series === 0
 			? ''
 			: hidden === 0
-				? `${count(series)} SERIES HERE`
+				? m.ext_here({ count: series, n: num(series) })
 				: hidden === series
-					? `${count(series)} SERIES HERE, ALL HIDDEN`
-					: `${count(series)} SERIES HERE, ${count(hidden)} HIDDEN`;
+					? m.ext_here_all_hidden({ count: series, n: num(series) })
+					: m.ext_here_some_hidden({
+							series: num(series),
+							hidden: m.ext_n_hidden({ count: hidden, n: num(hidden) })
+						});
 
 	/**
 	 * The sources BROWSE lists of an installed extension (the user's
@@ -104,7 +120,9 @@
 		);
 	const sourcesLine = (shown: { lang: string; series: number }[], total: number) => {
 		const n = listed(shown).length;
-		return n < total ? `${count(n)} OF ${plural(total, 'SOURCE')} SHOWN` : plural(total, 'SOURCE');
+		return n < total
+			? m.ext_sources_shown({ shown: num(n), sources: sources(total) })
+			: sources(total);
 	};
 
 	/** The form result for this package, if the last action was about it. */
@@ -192,10 +210,10 @@
 	 * so a row here is a package and a mixed cell is counted in extensions.
 	 */
 	const SWITCHES = [
-		{ flag: 'hidden', name: 'HIDDEN' },
-		{ flag: 'addedHidden', name: 'ADDED HIDDEN' },
-		{ flag: 'offHistory', name: 'OFF HISTORY' },
-		{ flag: 'neverTracked', name: 'NEVER TRACKED' }
+		{ flag: 'hidden', name: m.ext_flag_hidden },
+		{ flag: 'addedHidden', name: m.ext_flag_added_hidden },
+		{ flag: 'offHistory', name: m.ext_flag_off_history },
+		{ flag: 'neverTracked', name: m.ext_flag_never_tracked }
 	] as const;
 	type SwitchKey = (typeof SWITCHES)[number]['flag'];
 
@@ -338,31 +356,33 @@
 	 * ticked rows, with no count: the value it posts is the one drawn here.
 	 */
 	function cellNote(c: ReturnType<typeof cellFor>, flag: SwitchKey): string {
-		if (!js)
-			return `THE TICKED ROWS · TAP: ${c.state !== 'on' ? 'ALL ON' : flag === 'hidden' ? 'SHOW ALL' : 'ALL OFF'}`;
-		if (c.known === 0) return 'SOURCES NOT KNOWN';
-		const extra = c.total > c.known ? ` · ${c.total - c.known} NOT KNOWN` : '';
-		if (c.state === 'on')
-			return `${c.known} OF ${c.total} · TAP: ${flag === 'hidden' ? 'SHOW ALL' : 'ALL OFF'}${extra}`;
+		const tap = (what: () => string) => m.ext_tap({ what: what() });
+		const off = flag === 'hidden' ? m.ext_tap_show_all : m.ext_tap_all_off;
+		const of = (a: number) => m.ext_of({ a: num(a), b: num(c.total) });
+		if (!js) return `${m.ext_ticked_rows()} · ${tap(c.state !== 'on' ? m.ext_tap_all_on : off)}`;
+		if (c.known === 0) return m.ext_sources_not_known();
+		const unknown = c.total - c.known;
+		const extra = unknown > 0 ? ` · ${m.ext_n_not_known({ count: unknown, n: num(unknown) })}` : '';
+		if (c.state === 'on') return `${of(c.known)} · ${tap(off)}${extra}`;
 		const head =
 			c.state === 'mixed'
-				? `MIXED · ${c.on} OF ${c.total}${c.part ? ` · ${c.part} PART` : ''}`
-				: `0 OF ${c.total}`;
-		return `${head} · TAP: ALL ON${extra}`;
+				? `${m.ext_mixed()} · ${of(c.on)}${c.part ? ` · ${m.ext_n_part({ n: num(c.part) })}` : ''}`
+				: of(0);
+		return `${head} · ${tap(m.ext_tap_all_on)}${extra}`;
 	}
 	/** A row's read-only line in SELECT: its switches, or its split ones by source. */
 	function switchesOf(pkg: string): string {
 		const f = data.packageFlags[pkg];
-		if (!f || f.total === 0) return "ITS SOURCES AREN'T KNOWN";
+		if (!f || f.total === 0) return m.ext_its_sources_unknown();
 		// Hidden is not filtered here: the server sends no hidden count outside
 		// reveal (`flagsByPackage`), so there is nothing to hide.
 		const parts = SWITCHES.map((s) => {
 			const on = f.on[s.flag] ?? 0;
 			if (on === 0) return '';
-			if (on === f.total) return s.name;
-			return `${s.name} ${on} OF ${f.total} SOURCES`;
+			if (on === f.total) return s.name();
+			return m.ext_switch_part({ name: s.name(), on: num(on), total: num(f.total) });
 		}).filter(Boolean);
-		return parts.length ? parts.join(' · ') : 'NO SWITCHES ON';
+		return parts.length ? parts.join(' · ') : m.ext_no_switches();
 	}
 	/** The drawn rows' names, for a band that names a failed update. */
 	const names = $derived.by(() => {
@@ -395,7 +415,7 @@
 	);
 </script>
 
-<svelte:head><title>extensions · tsundoku</title></svelte:head>
+<svelte:head><title>{m.ext_page_title()}</title></svelte:head>
 
 <!-- Escape from a focused tick: an `input` keeps it from the layer (doc/FOCUS.md). -->
 <svelte:window onkeydown={selectKey} />
@@ -405,12 +425,12 @@
 <div class="screen" class:selecting>
 	{#if selecting}
 		<!-- SELECT's bar: ✕, the count, SELECT ALL. -->
-		<TopBar inverse label="Selection">
+		<TopBar inverse label={m.ext_selection_label()}>
 			{#snippet left()}
 				<a
 					class="cell x"
 					href={base}
-					aria-label="Stop selecting"
+					aria-label={m.ext_stop_selecting()}
 					data-focus-mark="in"
 					onclick={(e) => {
 						e.preventDefault();
@@ -419,33 +439,42 @@
 				>
 			{/snippet}
 			{#snippet middle()}
-				<div class="cell count" aria-live="polite">{selected.size} SELECTED</div>
+				<div class="cell count" aria-live="polite">
+					{m.ext_selected({ count: selected.size, n: num(selected.size) })}
+				</div>
 			{/snippet}
 			{#snippet right()}
 				<button
 					type="button"
 					class="cell all"
-					aria-label="SELECT ALL"
+					aria-label={m.ext_select_all()}
 					data-focus-mark="in"
 					onclick={selectAll}
-					><span class="all-long">SELECT ALL</span><span class="all-short">ALL</span></button
+					><span class="all-long">{m.ext_select_all()}</span><span class="all-short"
+						>{m.library_select_all_short()}</span
+					></button
 				>
 			{/snippet}
 		</TopBar>
 	{:else}
-		<TopBar label="EXTENSIONS">
+		<TopBar label={m.name_extensions()}>
 			{#snippet middle()}
-				<a class="cell back" href={resolve('/browse')} aria-label="Back to BROWSE" use:backLink>←</a
+				<a
+					class="cell back"
+					href={resolve('/browse')}
+					aria-label={m.ext_back_to({ place: m.name_browse() })}
+					use:backLink>←</a
 				>
 				<span class="cell title"
-					><span class="name">EXTENSIONS</span><span class="sub">BROWSE</span></span
+					><span class="name">{m.name_extensions()}</span><span class="sub">{m.name_browse()}</span
+					></span
 				>
 				<!-- SELECT: INSTALLED's, a cell between the title and CHECK NOW. Not on a TV. -->
 				{#if data.tab === 'installed'}
 					<a
 						class="cell sel"
 						href={link({ select: '1', pkg: null, removeSel: null })}
-						data-focus-mark="in">SELECT</a
+						data-focus-mark="in">{m.search_select()}</a
 					>
 				{/if}
 				<form
@@ -462,14 +491,14 @@
 					}}
 				>
 					<span class="top"
-						>{data.checkedAt ? agoLine('CHECKED', data.checkedAt, data.now) : 'NEVER CHECKED'}</span
+						>{data.checkedAt ? checkedLine(data.checkedAt) : m.ext_never_checked()}</span
 					>
 					<button
 						type="submit"
 						data-press="fill"
 						data-hover="off"
 						disabled={checking || data.counts.repos === 0}
-						>{checking ? 'CHECKING…' : 'CHECK NOW'}</button
+						>{checking ? m.ext_checking() : m.ext_check_now()}</button
 					>
 				</form>
 			{/snippet}
@@ -481,28 +510,26 @@
 	<!-- The way back to GET STARTED, while step 01's or 02's trip lasts (doc/ONBOARDING.md). -->
 	<StartTrail start={data.start} />
 
-	<nav class="tabs" aria-label="Extensions">
+	<nav class="tabs" aria-label={m.ext_tabs_label()}>
 		<a class="tab" class:on={data.tab === 'installed'} href={base}
-			>INSTALLED <span class="n">{data.counts.installed}</span></a
+			>{m.name_installed_tab()} <span class="n">{data.counts.installed}</span></a
 		>
 		{#if selecting}
 			<!-- Leaving the tab would drop the selection without a word: dimmed and inert. -->
 			<span class="tab off" aria-disabled="true"
-				>AVAILABLE <span class="n"
-					>{count(data.availableCounts.manga + data.availableCounts.anime)}</span
-				></span
+				>{m.name_available_tab()}
+				<span class="n">{num(data.availableCounts.manga + data.availableCounts.anime)}</span></span
 			>
 			<span class="tab off" aria-disabled="true"
-				>REPOSITORIES <span class="n">{data.counts.repos}</span></span
+				>{m.name_repositories_tab()} <span class="n">{data.counts.repos}</span></span
 			>
 		{:else}
 			<a class="tab" class:on={data.tab === 'available'} href="{base}?tab=available"
-				>AVAILABLE <span class="n"
-					>{count(data.availableCounts.manga + data.availableCounts.anime)}</span
-				></a
+				>{m.name_available_tab()}
+				<span class="n">{num(data.availableCounts.manga + data.availableCounts.anime)}</span></a
 			>
 			<a class="tab" class:on={data.tab === 'repos'} href="{base}?tab=repos"
-				>REPOSITORIES <span class="n">{data.counts.repos}</span></a
+				>{m.name_repositories_tab()} <span class="n">{data.counts.repos}</span></a
 			>
 		{/if}
 	</nav>
@@ -524,25 +551,27 @@
 	{#if untrustedKeys}
 		<!-- Never installed by a tap: the key it was signed with beside the one its repository lists. -->
 		<div class="untrusted" role="alert">
-			<div class="u-t">UNTRUSTED · NOTHING WAS INSTALLED</div>
+			<div class="u-t">{m.ext_untrusted_title()}</div>
 			<div class="u-k">
-				<span>SIGNED WITH</span><code
-					>{untrustedKeys.signers.length ? untrustedKeys.signers.join(', ') : 'NO KEY'}</code
+				<span>{m.ext_signed_with()}</span><code
+					>{untrustedKeys.signers.length ? untrustedKeys.signers.join(', ') : m.ext_no_key()}</code
 				>
 			</div>
-			<div class="u-k"><span>ITS REPOSITORY LISTS</span><code>{untrustedKeys.expected}</code></div>
+			<div class="u-k">
+				<span>{m.ext_its_repo_lists()}</span><code>{untrustedKeys.expected}</code>
+			</div>
 		</div>
 	{:else if refusal}
 		<Band
 			title={String(refusal.message).toUpperCase().slice(0, 160)}
-			detail="NOTHING CHANGED"
+			detail={m.refused_nothing()}
 			ondismiss={dropAnswer}
 		/>
 	{:else if data.removeRefusal}
 		<!-- REMOVE's question at an address carried no ticks, or none that may go: nothing changed. -->
 		<Band
 			title={data.removeRefusal}
-			detail="NOTHING CHANGED"
+			detail={m.refused_nothing()}
 			ondismiss={() => goto(link({ removeSel: null }), { noScroll: true, replaceState: true })}
 		/>
 	{/if}
@@ -550,28 +579,26 @@
 	{#if webviewSay && webview.view?.status?.state === 'failed'}
 		<!-- The engine's own words: written for a person to act on (FORK.md). -->
 		<Band
-			title="THE BROWSER {webviewNames.join(', ').toUpperCase()} NEEDS DIDN'T START"
+			title={m.ext_webview_failed({ names: webviewNames.join(', ').toUpperCase() })}
 			detail={webviewSay}
 		>
-			{#snippet action()}<a class="again" href="{resolve('/settings')}?section=browse">SETTINGS →</a
+			{#snippet action()}<a class="again" href="{resolve('/settings')}?section=browse"
+					>{m.name_settings()} →</a
 				>{/snippet}
 		</Band>
 	{:else if webviewSay}
 		<!-- Non-blocking: everything else here works while it comes. -->
 		<Band
 			title={webviewSay}
-			detail="FOR {webviewNames.join(', ').toUpperCase()} · ONCE, THE FIRST TIME"
+			detail={m.ext_webview_once({ names: webviewNames.join(', ').toUpperCase() })}
 		/>
 	{/if}
 
 	{#if data.counts.repos === 0 && data.tab !== 'repos'}
 		<div class="empty">
-			<div class="lab">00 — NO REPOSITORIES YET</div>
-			<p>
-				Extensions come from repositories, and tsundoku ships none. Add one in REPOSITORIES: it says
-				what it holds before anything is installed.
-			</p>
-			<a class="cta" href="{base}?tab=repos">REPOSITORIES →</a>
+			<div class="lab">00 — {m.ext_no_repos()}</div>
+			<p>{m.ext_no_repos_body({ repos: m.name_repositories_tab() })}</p>
+			<a class="cta" href="{base}?tab=repos">{m.name_repositories_tab()} →</a>
 		</div>
 	{/if}
 
@@ -611,28 +638,28 @@
 				ontoggle={() => toggleSelection(r.pkg)}
 				state={missed
 					? missed === 'gone'
-						? 'NOT CHANGED · NO LONGER INSTALLED'
-						: "NOT CHANGED · FAILED TO LOAD, SO ITS SOURCES AREN'T KNOWN"
+						? m.ext_no_longer_installed()
+						: m.ext_sources_unknown_row()
 					: busy === r.pkg
-						? 'UPDATING'
+						? m.ext_updating()
 						: r.failed
-							? `FAILED TO LOAD · ${r.failed.toUpperCase().slice(0, 40)}`
+							? m.ext_failed_to_load({ why: r.failed.toUpperCase().slice(0, 40) })
 							: r.obsolete
-								? 'OBSOLETE'
+								? m.ext_obsolete()
 								: ''}
 				sub={r.obsolete && !r.failed
-					? ` · GONE FROM ITS REPOSITORY · STILL LOADS, WON'T UPDATE${r.webview && data.webviewMark ? ` · ${data.webviewMark}` : ''}`
+					? ` · ${m.ext_gone_from_repo()}${r.webview && data.webviewMark ? ` · ${markWord(data.webviewMark)}` : ''}`
 					: [
 							(r.failed || busy === r.pkg) && '',
 							sourcesLine(r.shown, r.sources.length),
-							(r.webview && data.webviewMark) || '',
+							(r.webview && markWord(data.webviewMark)) || '',
 							hereLine(r.series, r.hidden),
-							res && 'done' in res ? 'DONE' : ''
+							res && 'done' in res ? m.ext_done_row() : ''
 						]
 							.filter((x) => x !== false && x !== '')
 							.join(' · ')
 							.replace(/^/, r.failed || busy === r.pkg ? ' · ' : '')}
-				kind="{r.kind.toUpperCase()} · {langs(
+				kind="{kindName(r.kind)} · {langs(
 					(listed(r.shown).length ? listed(r.shown) : r.sources).map((s) => s.lang)
 				) || '—'}"
 				version={r.update ? `${r.versionName} → ${r.update}` : r.versionName}
@@ -642,15 +669,15 @@
 					{#if r.failed}
 						<form method="POST" action="{base}?/retry" use:enhance={working(r.pkg)}>
 							<input type="hidden" name="pkg" value={r.pkg} />
-							<button class="act" disabled={busy === r.pkg}>TRY AGAIN</button>
+							<button class="act" disabled={busy === r.pkg}>{m.update_try_again()}</button>
 						</form>
 					{:else if r.backTo}
 						<form method="POST" action="{base}?/back" use:enhance={working(r.pkg)}>
 							<input type="hidden" name="pkg" value={r.pkg} />
-							<button class="act">BACK TO {r.backTo}</button>
+							<button class="act">{m.ext_back_to_version({ version: r.backTo })}</button>
 						</form>
 					{:else if settings}
-						<a class="act" href={settings}>SETTINGS</a>
+						<a class="act" href={settings}>{m.name_settings()}</a>
 					{:else}
 						<span class="act muted"></span>
 					{/if}
@@ -658,11 +685,13 @@
 						<form method="POST" action="{base}?/update" use:enhance={working(r.pkg)}>
 							<input type="hidden" name="pkg" value={r.pkg} />
 							<button class="act ink" disabled={!!busy}
-								>{busy === r.pkg ? 'UPDATING…' : 'UPDATE'}</button
+								>{busy === r.pkg ? m.ext_updating_dots() : m.ext_update()}</button
 							>
 						</form>
 					{:else}
-						<a class="act" href={link({ remove: r.pkg })} data-sveltekit-noscroll>REMOVE…</a>
+						<a class="act" href={link({ remove: r.pkg })} data-sveltekit-noscroll
+							>{m.ext_remove_ask()}</a
+						>
 					{/if}
 				{/snippet}
 			</ExtRow>
@@ -694,19 +723,19 @@
 				ontoggle={() => toggleSelection(key)}
 				state={missed
 					? missed === 'gone'
-						? 'NOT CHANGED · NO LONGER INSTALLED'
-						: "NOT CHANGED · FAILED TO LOAD, SO ITS SOURCES AREN'T KNOWN"
+						? m.ext_no_longer_installed()
+						: m.ext_sources_unknown_row()
 					: busy === key
-						? 'UPDATING'
+						? m.ext_updating()
 						: p.failed
-							? `FAILED TO LOAD · ${p.failed.toUpperCase().slice(0, 40)}`
+							? m.ext_failed_to_load({ why: p.failed.toUpperCase().slice(0, 40) })
 							: p.obsolete
-								? 'OBSOLETE'
+								? m.ext_obsolete()
 								: ''}
 				sub={p.obsolete && !p.failed
-					? " · GONE FROM ITS REPOSITORY · STILL LOADS, WON'T UPDATE"
-					: `${p.failed || busy === key ? ' · ' : ''}1 SOURCE${p.series ? ` · ${hereLine(p.series, p.hidden)}` : ''}`}
-				kind="NOVELS · {p.lang.toUpperCase() || '—'}"
+					? ` · ${m.ext_gone_from_repo()}`
+					: `${p.failed || busy === key ? ' · ' : ''}${sources(1)}${p.series ? ` · ${hereLine(p.series, p.hidden)}` : ''}`}
+				kind="{m.ext_novels()} · {p.lang.toUpperCase() || '—'}"
 				version={p.update ? `${p.version} → ${p.update}` : p.version}
 				versionInk={!!p.update}
 			>
@@ -714,12 +743,12 @@
 					{#if p.failed}
 						<form method="POST" action="{base}?/retry" use:enhance={working(key)}>
 							<input type="hidden" name="pkg" value={key} />
-							<button class="act" disabled={busy === key}>TRY AGAIN</button>
+							<button class="act" disabled={busy === key}>{m.update_try_again()}</button>
 						</form>
 					{:else if p.backTo}
 						<form method="POST" action="{base}?/back" use:enhance={working(key)}>
 							<input type="hidden" name="pkg" value={key} />
-							<button class="act">BACK TO {p.backTo}</button>
+							<button class="act">{m.ext_back_to_version({ version: p.backTo })}</button>
 						</form>
 					{:else}
 						<span class="act muted"></span>
@@ -728,19 +757,26 @@
 						<form method="POST" action="{base}?/update" use:enhance={working(key)}>
 							<input type="hidden" name="pkg" value={key} />
 							<button class="act ink" disabled={!!busy}
-								>{busy === key ? 'UPDATING…' : 'UPDATE'}</button
+								>{busy === key ? m.ext_updating_dots() : m.ext_update()}</button
 							>
 						</form>
 					{:else}
-						<a class="act" href={link({ remove: key })} data-sveltekit-noscroll>REMOVE…</a>
+						<a class="act" href={link({ remove: key })} data-sveltekit-noscroll
+							>{m.ext_remove_ask()}</a
+						>
 					{/if}
 				{/snippet}
 			</ExtRow>
 		{/snippet}
 		{@const sections = [
-			{ key: 'hand' as const, title: 'NEEDS A HAND', rows: v.needsHand, plugins: pv.needsHand },
-			{ key: 'updates' as const, title: 'UPDATES', rows: v.updates, plugins: pv.updates },
-			{ key: 'current' as const, title: 'INSTALLED', rows: v.current, plugins: pv.current }
+			{ key: 'hand' as const, title: m.ext_needs_hand(), rows: v.needsHand, plugins: pv.needsHand },
+			{ key: 'updates' as const, title: m.ext_updates(), rows: v.updates, plugins: pv.updates },
+			{
+				key: 'current' as const,
+				title: m.ext_installed_section(),
+				rows: v.current,
+				plugins: pv.current
+			}
 		]
 			.map((s) => ({ ...s, n: s.rows.length + s.plugins.length }))
 			.filter((s) => s.n > 0)}
@@ -753,9 +789,9 @@
 					<span class="r">
 						<span class="r-t"
 							>{s.n}{s.key === 'updates'
-								? ' · NOTHING UPDATES BY ITSELF'
+								? ` · ${m.ext_nothing_updates_itself()}`
 								: s.key === 'current'
-									? ' · UP TO DATE'
+									? ` · ${m.ext_up_to_date()}`
 									: ''}</span
 						>
 						{#if selectMode}
@@ -773,12 +809,14 @@
 								onclick={(e) => {
 									e.preventDefault();
 									toggleSection(pkgs);
-								}}>{all ? 'UNTICK' : 'TICK'} {s.n}</button
+								}}>{all ? m.ext_untick({ n: num(s.n) }) : m.ext_tick({ n: num(s.n) })}</button
 							>
 						{:else if s.key === 'updates'}
 							<form method="POST" action="{base}?/updateAll" use:enhance={working('*')}>
 								<button class="all" disabled={!!busy}
-									>{busy === '*' ? 'UPDATING…' : `UPDATE ALL ${s.n}`}</button
+									>{busy === '*'
+										? m.ext_updating_dots()
+										: m.ext_update_all({ n: num(s.n) })}</button
 								>
 							</form>
 						{/if}
@@ -786,9 +824,11 @@
 				</div>
 				{#if i === 0}
 					<div class="cols" aria-hidden="true">
-						<span class="c0">NAME · SOURCES</span><span class="c1">KIND · LANGUAGE</span><span
-							class="c2">VERSION</span
-						><span class="c3">{selectMode ? 'SWITCHES' : ''}</span>
+						<span class="c0">{m.ext_col_name_sources()}</span><span class="c1"
+							>{m.ext_col_kind_language()}</span
+						><span class="c2">{m.ext_col_version()}</span><span class="c3"
+							>{selectMode ? m.ext_col_switches() : ''}</span
+						>
 					</div>
 				{/if}
 				<div class="rows" class:bt={i > 0}>
@@ -807,7 +847,7 @@
 				aria-busy={bulkBusy !== ''}
 			>
 				{@render list(true)}
-				<div class="bulk" role="toolbar" aria-label="Selection actions">
+				<div class="bulk" role="toolbar" aria-label={m.ext_bulk_label()}>
 					<!-- A GET of this form (TICK n without script) replaces the action's
 					     query with the form's own data, so SELECT's state is carried as a
 					     field. The POST actions ignore it. -->
@@ -825,7 +865,8 @@
 									disabled={(js && c.known === 0) || bulkBusy !== ''}
 								>
 									<span class="w"
-										><span class="k">HIDE</span><span class="n">THEY LEAVE THE LIST</span></span
+										><span class="k">{m.ext_hide()}</span><span class="n">{m.ext_hide_note()}</span
+										></span
 									>
 								</button>
 							{:else}
@@ -838,7 +879,7 @@
 									disabled={(js && c.known === 0) || bulkBusy !== ''}
 								>
 									<span class="w"
-										><span class="k">{sw.name}</span><span class="n">{cellNote(c, sw.flag)}</span
+										><span class="k">{sw.name()}</span><span class="n">{cellNote(c, sw.flag)}</span
 										></span
 									>
 									<span class="trk" class:on={c.state === 'on'} class:mix={c.state === 'mixed'}
@@ -856,19 +897,21 @@
 							<span class="w"
 								><span class="k"
 									>{bulkBusy === 'update'
-										? 'UPDATING…'
+										? m.ext_updating_dots()
 										: js
-											? `UPDATE ${updateCount}`
-											: 'UPDATE'}</span
+											? m.ext_update_n({ n: num(updateCount) })
+											: m.ext_update()}</span
 								><span class="n"
-									>{js ? `OF ${selected.size}` : 'THE TICKED ROWS THAT HAVE ONE'}</span
+									>{js ? m.ext_of_n({ n: num(selected.size) }) : m.ext_ticked_with_one()}</span
 								></span
 							>
 						</button>
 						{#if js && removableCount === 0}
 							<span class="swc go solo dis" aria-disabled="true"
 								><span class="w"
-									><span class="k">REMOVE</span><span class="n">NOTHING MAY GO</span></span
+									><span class="k">{m.ext_remove()}</span><span class="n"
+										>{m.ext_nothing_may_go()}</span
+									></span
 								></span
 							>
 						{:else}
@@ -879,7 +922,9 @@
 								class="swc go solo"
 								formaction={askRemoveHref()}
 								disabled={bulkBusy !== ''}
-								>{js && removableCount ? `REMOVE ${removableCount}…` : 'REMOVE…'}</button
+								>{js && removableCount
+									? m.ext_remove_n_ask({ n: num(removableCount) })
+									: m.ext_remove_ask()}</button
 							>
 						{/if}
 					</div>
@@ -892,15 +937,15 @@
 
 	{#if data.available}
 		{@const a = data.available}
-		<nav class="tabs kinds" aria-label="Kinds">
+		<nav class="tabs kinds" aria-label={m.ext_kinds_label()}>
 			<a class="tab" class:on={a.family === 'mihon'} href={link({ kind: null, n: null })}
-				>MANGA <span class="n">{count(a.counts.manga)}</span></a
+				>{m.kind_manga()} <span class="n">{num(a.counts.manga)}</span></a
 			>
 			<a class="tab" class:on={a.family === 'aniyomi'} href={link({ kind: 'anime', n: null })}
-				>ANIME <span class="n">{count(a.counts.anime)}</span></a
+				>{m.kind_anime()} <span class="n">{num(a.counts.anime)}</span></a
 			>
 			<a class="tab" class:on={a.family === 'lnreader'} href={link({ kind: 'novels', n: null })}
-				>NOVELS <span class="n">{count(data.availableCounts.novels)}</span></a
+				>{m.ext_novels()} <span class="n">{num(data.availableCounts.novels)}</span></a
 			>
 		</nav>
 		{@const nv = data.novelsAvailable}
@@ -912,14 +957,16 @@
 				type="search"
 				name="q"
 				value={page.url.searchParams.get('q') ?? ''}
-				placeholder="/ search {count(
-					a.family === 'lnreader'
-						? data.availableCounts.novels
-						: a.family === 'mihon'
-							? a.counts.manga
-							: a.counts.anime
-				)}"
-				aria-label="Search the available extensions"
+				placeholder={m.ext_search_placeholder({
+					n: num(
+						a.family === 'lnreader'
+							? data.availableCounts.novels
+							: a.family === 'mihon'
+								? a.counts.manga
+								: a.counts.anime
+					)
+				})}
+				aria-label={m.ext_search_label()}
 				autocomplete="off"
 			/>
 			<ExtFilter
@@ -928,8 +975,11 @@
 				languages={nv ? nv.languages : a.languages}
 				repos={a.family === 'lnreader' ? data.filterRepos.novels : data.filterRepos.engine}
 				novels={a.family === 'lnreader'}
-				title="{a.kind === 'novels' ? 'NOVEL' : a.kind.toUpperCase()} EXTENSIONS"
-				count="{count(nv ? nv.rows.length : a.rows.length)} FOUND"
+				title={FILTER_TITLES[a.family]()}
+				count={m.ext_found({
+					count: nv ? nv.rows.length : a.rows.length,
+					n: num(nv ? nv.rows.length : a.rows.length)
+				})}
 				href={(f) => link({ ...extFilterParams(f), all: null, n: null })}
 			/>
 		</form>
@@ -938,20 +988,19 @@
 		{@const others = nv ? nv.otherLanguages : a.otherLanguages}
 		<div class="label first">
 			<span class="l"
-				>01 — {count(found)} FOUND{(nv ? nv.asked : a.asked).length
+				>01 — {m.ext_found({ count: found, n: num(found) })}{(nv ? nv.asked : a.asked).length
 					? ` · ${(nv ? nv.asked : a.asked).map((l) => l.toUpperCase()).join(', ')}`
-					: ' · EVERY LANGUAGE'}</span
+					: ` · ${m.ext_every_language()}`}</span
 			>
 			{#if others > 0}
 				<a class="r more" href={link({ lang: '', all: null, n: null })}
-					>+ {count(others)} IN OTHER LANGUAGES · SHOW</a
+					>{m.ext_other_languages({ n: num(others) })}</a
 				>
 			{/if}
 		</div>
 		<div class="cols" aria-hidden="true">
-			<span class="c0">NAME</span><span class="c1">KIND · LANGUAGE</span><span class="c2"
-				>VERSION</span
-			><span class="c3"></span>
+			<span class="c0">{m.ext_col_name()}</span><span class="c1">{m.ext_col_kind_language()}</span
+			><span class="c2">{m.ext_col_version()}</span><span class="c3"></span>
 		</div>
 		<div class="rows">
 			{#each nv ? nv.rows.slice(0, shown) : [] as l (l.id)}
@@ -961,20 +1010,20 @@
 					icon={icon(key)}
 					hue={hue(key)}
 					quiet={l.installed}
-					state={busy === key ? 'INSTALLING' : l.installed ? 'INSTALLED' : ''}
-					sub={l.installed || busy === key ? '' : '1 SOURCE'}
-					kind="NOVELS · {l.lang.toUpperCase() || '—'}"
+					state={busy === key ? m.ext_installing() : l.installed ? m.ext_installed_state() : ''}
+					sub={l.installed || busy === key ? '' : sources(1)}
+					kind="{m.ext_novels()} · {l.lang.toUpperCase() || '—'}"
 					version={l.version}
 				>
 					{#snippet actions()}
 						<span class="act muted"></span>
 						{#if l.installed}
-							<span class="act muted">INSTALLED ✓</span>
+							<span class="act muted">{m.ext_installed_tick()}</span>
 						{:else}
 							<form method="POST" action="{base}?/install" use:enhance={working(key)}>
 								<input type="hidden" name="pkg" value={key} />
 								<button class="act accent" disabled={!!busy}
-									>{busy === key ? 'INSTALLING…' : 'INSTALL'}</button
+									>{busy === key ? m.ext_installing_dots() : m.ext_install()}</button
 								>
 							</form>
 						{/if}
@@ -993,20 +1042,20 @@
 					rule={untrusted}
 					quiet={r.installed}
 					state={busy === r.pkg
-						? 'INSTALLING'
+						? m.ext_installing()
 						: untrusted
-							? 'UNTRUSTED'
+							? m.ext_untrusted()
 							: r.installed
-								? 'INSTALLED'
+								? m.ext_installed_state()
 								: ''}
 					sub={untrusted
-						? " · SIGNED WITH A KEY ITS REPOSITORY DOESN'T LIST"
+						? ` · ${m.ext_signed_unlisted()}`
 						: r.installed || busy === r.pkg
 							? hereLine(r.series, r.hidden)
 								? ` · ${hereLine(r.series, r.hidden)}`
 								: ''
-							: plural(r.sourcesShown, 'SOURCE')}
-					kind="{r.kind.toUpperCase()} · {langs(
+							: sources(r.sourcesShown)}
+					kind="{kindName(r.kind)} · {langs(
 						r.sources
 							.map((s) => s.lang)
 							.filter(
@@ -1023,14 +1072,14 @@
 					{#snippet actions()}
 						<span class="act muted"></span>
 						{#if r.installed}
-							<span class="act muted">INSTALLED ✓</span>
+							<span class="act muted">{m.ext_installed_tick()}</span>
 						{:else if untrusted}
-							<span class="act muted">NOT INSTALLED</span>
+							<span class="act muted">{m.ext_not_installed()}</span>
 						{:else}
 							<form method="POST" action="{base}?/install" use:enhance={working(r.pkg)}>
 								<input type="hidden" name="pkg" value={r.pkg} />
 								<button class="act accent" disabled={!!busy}
-									>{busy === r.pkg ? 'INSTALLING…' : 'INSTALL'}</button
+									>{busy === r.pkg ? m.ext_installing_dots() : m.ext_install()}</button
 								>
 							</form>
 						{/if}
@@ -1040,19 +1089,17 @@
 		</div>
 		{#if found > shown}
 			<div class="more-row">
-				<span>{count(shown)} OF {count(found)}</span>
-				<a href={link({ n: String(shown + 150) })} data-sveltekit-noscroll>MORE ↓</a>
+				<span>{m.ext_of({ a: num(shown), b: num(found) })}</span>
+				<a href={link({ n: String(shown + 150) })} data-sveltekit-noscroll>{m.opds_more()}</a>
 			</div>
 		{/if}
 		<p class="prose">
 			{#if data.reveal}
-				Inside reveal the mostly-hidden sources' extensions are listed too, with HIDDEN on their
-				icons. Ending reveal takes them out of the list and its counts.
+				{m.ext_prose_reveal()}
 			{:else}
-				LANGUAGE starts from SETTINGS ({data.languages.map((l) => l.toUpperCase()).join(', ')});
-				FILTER changes it for this visit only. 18+ marks an extension its repository flags as adult.
-				An untrusted extension is never installed: the key it was signed with is shown beside the
-				one its repository lists.
+				{m.ext_prose_available({
+					langs: data.languages.map((l) => l.toUpperCase()).join(', ')
+				})}
 			{/if}
 		</p>
 	{/if}
@@ -1063,10 +1110,10 @@
 			<button
 				type="button"
 				class="l ask"
-				aria-label="Help: repositories"
+				aria-label={m.ext_help_repos()}
 				aria-expanded={helpOpen}
-				onclick={() => (helpOpen = true)}>01 — ADD A REPOSITORY<HelpMark /></button
-			><span class="r">PASTE ITS ADDRESS</span>
+				onclick={() => (helpOpen = true)}>01 — {m.ext_add_a_repo()}<HelpMark /></button
+			><span class="r">{m.ext_paste_address()}</span>
 		</div>
 		<form method="GET" action={base} class="field">
 			<input type="hidden" name="tab" value="repos" />
@@ -1074,14 +1121,14 @@
 				name="add"
 				value={data.address}
 				placeholder="https://…/index.min.json"
-				aria-label="A repository’s address"
+				aria-label={m.ext_repo_address_label()}
 				autocomplete="off"
 				inputmode="url"
 			/>
 			{#if data.address}
-				<a class="f-btn" href="{base}?tab=repos" aria-label="Clear">✕</a>
+				<a class="f-btn" href="{base}?tab=repos" aria-label={m.ext_clear()}>✕</a>
 			{:else}
-				<button class="f-btn">ASK</button>
+				<button class="f-btn">{m.start_repo_ask()}</button>
 			{/if}
 		</form>
 		{#if data.preview && 'error' in data.preview && __WEB_EDITION__ && ownNetwork.in(data.preview.error)}
@@ -1099,10 +1146,9 @@
 		{:else if data.preview && 'error' in data.preview}
 			<div class="found rule">
 				<div class="f-text">
-					<div class="f-a">NOT A REPOSITORY</div>
+					<div class="f-a">{m.ext_not_a_repo()}</div>
 					<div class="f-b">
-						{data.preview.error.toUpperCase().slice(0, 160)} · A REPOSITORY'S ADDRESS ENDS IN index.min.json
-						(MIHON, ANIYOMI) OR plugins.min.json (LNREADER), AND IS OFTEN LINKED FROM A WEB PAGE.
+						{data.preview.error.toUpperCase().slice(0, 160)} · {m.ext_not_a_repo_why()}
 					</div>
 				</div>
 			</div>
@@ -1112,73 +1158,80 @@
 				<input type="hidden" name="address" value={p.base} />
 				<div class="f-text">
 					<div class="f-a">
-						FOUND · {p.name} · {[
-							p.manga && plural(p.manga, 'MANGA EXTENSION'),
-							p.anime && plural(p.anime, 'ANIME EXTENSION'),
-							p.novels && plural(p.novels, 'NOVEL PLUGIN')
-						]
-							.filter(Boolean)
-							.join(', ') || 'NOTHING LISTED'}
+						{m.ext_found_head({
+							name: p.name,
+							what:
+								[
+									p.manga && m.ext_n_manga_ext({ count: p.manga, n: num(p.manga) }),
+									p.anime && m.ext_n_anime_ext({ count: p.anime, n: num(p.anime) }),
+									p.novels && m.ext_n_novel_plugin({ count: p.novels, n: num(p.novels) })
+								]
+									.filter(Boolean)
+									.join(', ') || m.ext_nothing_listed()
+						})}
 					</div>
 					<div class="f-b">
 						{#if allowedNow}<span class="allowed"
 								>{m.own_network_allowed({ host: '' })}<span class="host">{allowedNow}</span></span
 							>
 							·
-						{/if}{p.novels
-							? 'NOTHING IS INSTALLED UNTIL YOU PICK ONE · LNREADER SIGNS NOTHING: EACH PLUGIN IS PINNED BY ITS HASH WHEN INSTALLED'
-							: 'NOTHING IS INSTALLED UNTIL YOU PICK ONE · ITS SIGNING KEY IS KEPT TO CHECK EVERY INSTALL'}
+						{/if}{p.novels ? m.ext_found_plugins() : m.ext_found_extensions()}
 					</div>
 					<!-- Before ADD in the DOM, so the keyboard and a screen reader meet it first (doc/BROWSE.md). -->
 					<div class="f-c" id="found-trust">
 						{p.novels ? m.repo_trust_plugin() : m.repo_trust_extension()}
 					</div>
 				</div>
-				<button class="f-add" aria-describedby="found-trust">ADD {p.name}</button>
+				<button class="f-add" aria-describedby="found-trust"
+					>{m.ext_add_name({ name: p.name })}</button
+				>
 			</form>
 		{/if}
 
 		<div class="label">
-			<span class="l">02 — REPOSITORIES</span>
+			<span class="l">02 — {m.name_repositories_tab()}</span>
 			<span class="r"
 				>{data.repos.length + (data.novelRepos?.length ?? 0)}{data.checkedAt
-					? ` · ${agoLine('CHECKED', data.checkedAt, data.now)}`
+					? ` · ${checkedLine(data.checkedAt)}`
 					: ''}</span
 			>
 		</div>
 		{#if data.repos.length + (data.novelRepos?.length ?? 0)}
 			<div class="cols" aria-hidden="true">
-				<span class="c0">NAME · ADDRESS</span><span class="c1">KIND</span><span class="c2"
-					>HOLDS</span
-				><span class="c3"></span>
+				<span class="c0">{m.ext_col_name_address()}</span><span class="c1">{m.ext_col_kind()}</span
+				><span class="c2">{m.ext_col_holds()}</span><span class="c3"></span>
 			</div>
 		{/if}
 		<div class="rows">
 			{#each data.repos as r (r.id)}
-				{@const kinds = [r.counts.manga && 'MANGA', r.counts.anime && 'ANIME'].filter(Boolean)}
+				{@const kinds = [r.counts.manga && m.kind_manga(), r.counts.anime && m.kind_anime()].filter(
+					Boolean
+				)}
 				<ExtRow
 					name={r.name}
 					icon={null}
 					rule={!!r.failedAt}
-					state={r.failedAt ? 'STOPPED ANSWERING' : ''}
+					state={r.failedAt ? m.ext_stopped_answering() : ''}
 					sub={r.failedAt
-						? ` · SINCE ${dateWords(r.failedAt)} · ${r.installed ? `${plural(r.installed, 'EXTENSION')} INSTALLED FROM IT KEEP RUNNING, WITHOUT UPDATES` : 'NOTHING INSTALLED FROM IT'}`
+						? ` · ${m.ext_since({ date: dateWords(r.failedAt) })} · ${r.installed ? m.ext_repo_ext_keep({ count: r.installed, n: num(r.installed) }) : m.ext_nothing_installed_from()}`
 						: r.base.replace(/^https?:\/\//, '')}
 					kind={kinds.join(', ') || '—'}
-					version={r.failedAt
-						? 'NOT REACHED'
-						: plural(r.counts.manga + r.counts.anime, 'EXTENSION')}
+					version={r.failedAt ? m.ext_not_reached() : nExtensions(r.counts.manga + r.counts.anime)}
 				>
 					{#snippet actions()}
-						<span class="act muted">{r.installed ? `${r.installed} INSTALLED` : ''}</span>
+						<span class="act muted"
+							>{r.installed
+								? m.ext_n_installed({ count: r.installed, n: num(r.installed) })
+								: ''}</span
+						>
 						{#if r.installed}
 							<a class="act" href={link({ removeRepo: String(r.id) })} data-sveltekit-noscroll
-								>REMOVE…</a
+								>{m.ext_remove_ask()}</a
 							>
 						{:else}
 							<form method="POST" action="{base}?/removeRepo" use:enhance>
 								<input type="hidden" name="id" value={r.id} />
-								<button class="act">REMOVE</button>
+								<button class="act">{m.ext_remove()}</button>
 							</form>
 						{/if}
 					{/snippet}
@@ -1189,24 +1242,28 @@
 					name={r.name}
 					icon={null}
 					rule={!!r.failedAt}
-					state={r.failedAt ? 'STOPPED ANSWERING' : ''}
+					state={r.failedAt ? m.ext_stopped_answering() : ''}
 					sub={r.failedAt
-						? ` · SINCE ${dateWords(r.failedAt)} · ${r.installed ? `${plural(r.installed, 'PLUGIN')} INSTALLED FROM IT KEEP RUNNING, WITHOUT UPDATES` : 'NOTHING INSTALLED FROM IT'}`
+						? ` · ${m.ext_since({ date: dateWords(r.failedAt) })} · ${r.installed ? m.ext_repo_plugin_keep({ count: r.installed, n: num(r.installed) }) : m.ext_nothing_installed_from()}`
 						: r.url.replace(/^https?:\/\//, '')}
-					kind="NOVELS"
-					version={r.failedAt ? 'NOT REACHED' : plural(r.plugins, 'PLUGIN')}
+					kind={m.ext_novels()}
+					version={r.failedAt ? m.ext_not_reached() : nPlugins(r.plugins)}
 				>
 					{#snippet actions()}
-						<span class="act muted">{r.installed ? `${r.installed} INSTALLED` : ''}</span>
+						<span class="act muted"
+							>{r.installed
+								? m.ext_n_plugins_installed({ count: r.installed, n: num(r.installed) })
+								: ''}</span
+						>
 						{#if r.installed}
 							<a class="act" href={link({ removeNovelRepo: String(r.id) })} data-sveltekit-noscroll
-								>REMOVE…</a
+								>{m.ext_remove_ask()}</a
 							>
 						{:else}
 							<form method="POST" action="{base}?/removeRepo" use:enhance>
 								<input type="hidden" name="id" value={r.id} />
 								<input type="hidden" name="kind" value="novels" />
-								<button class="act">REMOVE</button>
+								<button class="act">{m.ext_remove()}</button>
 							</form>
 						{/if}
 					{/snippet}
@@ -1214,10 +1271,7 @@
 			{/each}
 		</div>
 		<p class="prose">
-			Repositories are checked when you ask; CHECK NOW asks at once. REMOVE asks first when
-			installed extensions came from it, and leaves them installed. A repository that stops
-			answering keeps its row until you remove it. Mihon repositories hold manga, Aniyomi
-			repositories anime, LNReader's novels.
+			{m.ext_prose_repos()}
 		</p>
 	{/if}
 </div>
@@ -1229,17 +1283,17 @@
 	{@const n = r.pkgs.length}
 	<ConfirmSheet
 		open
-		title="REMOVE {count(n)} {n === 1 ? 'EXTENSION' : 'EXTENSIONS'}?"
+		title={m.ext_rm_some_title({ count: n, n: num(n) })}
 		lines={[
-			`OF ${count(r.of)} SELECTED · ${r.names.map((x) => x.toUpperCase()).join(' · ')}`,
-			`THE ${count(r.series)} SERIES THAT COME FROM THEM STAY, FILES AND ALL.`,
-			`${count(r.queued)} QUEUED CHAPTERS LEAVE THE QUEUE. · ${count(r.followed)} FOLLOWED SERIES STOP BEING CHECKED.`,
-			'THEIR SETTINGS ARE KEPT FOR A REINSTALL.',
+			`${m.ext_rm_some_of({ n: num(r.of) })} · ${r.names.map((x) => x.toUpperCase()).join(' · ')}`,
+			m.ext_rm_some_series({ count: r.series, n: num(r.series) }),
+			`${m.ext_rm_some_queued({ count: r.queued, n: num(r.queued) })} · ${m.ext_rm_some_followed({ count: r.followed, n: num(r.followed) })}`,
+			m.ext_rm_some_kept(),
 			r.stayed.length
-				? `${count(r.stayed.length)} STAY${r.stayed.length === 1 ? 'S' : ''} INSTALLED: OBSOLETE · NO REPOSITORY LISTS ${r.stayed.length === 1 ? 'IT' : 'THEM'}, SO ONCE REMOVED ${r.stayed.length === 1 ? 'IT COULD' : 'THEY COULD'} NOT BE INSTALLED AGAIN AND ${r.stayed.length === 1 ? 'ITS' : 'THEIR'} SETTINGS COULD NOT BE REACHED. REMOVE ${r.stayed.length === 1 ? 'IT' : 'THEM'} ONE AT A TIME.`
+				? m.ext_rm_some_stayed({ count: r.stayed.length, n: num(r.stayed.length) })
 				: ''
 		].filter(Boolean)}
-		confirm="REMOVE {count(n)}"
+		confirm={m.ext_remove_n({ n: num(n) })}
 		action="{base}?/removeSome"
 		fields={{ pkg: r.pkgs }}
 		onclose={closeRemoving}
@@ -1250,16 +1304,16 @@
 	{@const r = data.removing}
 	<ConfirmSheet
 		open
-		title="REMOVE {r.name.toUpperCase()}?"
+		title={m.ext_remove_name_q({ name: r.name.toUpperCase() })}
 		lines={[
-			`${plural(r.series ?? 0, 'SERIES')} HERE COME FROM IT · They stay in the library, with every chapter already on disk.`,
-			`THEY STOP DOWNLOADING · ${plural(r.queued ?? 0, 'queued chapter')} leave the queue, and ${plural(r.followed ?? 0, 'followed series')} stop being checked for new ones.`.replace(
-				/SERIESS/g,
-				'SERIES'
-			),
-			`ITS SETTINGS ARE KEPT · Installing ${r.name} again brings them back.`
+			m.ext_rm_series_here({ count: r.series ?? 0, n: num(r.series ?? 0) }),
+			m.ext_rm_stop_downloading({
+				queued: m.ext_rm_queued_chapters({ count: r.queued ?? 0, n: num(r.queued ?? 0) }),
+				followed: m.ext_rm_followed_series({ count: r.followed ?? 0, n: num(r.followed ?? 0) })
+			}),
+			m.ext_rm_settings_kept({ name: r.name })
 		]}
-		confirm="REMOVE {r.name.toUpperCase()}"
+		confirm={m.ext_remove_name({ name: r.name.toUpperCase() })}
 		action="{base}?/remove"
 		fields={{ pkg: r.pkg }}
 		onclose={() => goto(link({ remove: null }), { noScroll: true, replaceState: true })}
@@ -1270,12 +1324,12 @@
 	{@const r = data.removingNovelRepo}
 	<ConfirmSheet
 		open
-		title="REMOVE {r.name.toUpperCase()}?"
+		title={m.ext_remove_name_q({ name: r.name.toUpperCase() })}
 		lines={[
-			`${plural(r.installed, 'PLUGIN')} INSTALLED FROM IT STAY INSTALLED · They keep running, and stop getting updates.`,
-			`ITS LISTINGS GO · Nothing from it shows in AVAILABLE until it's added again.`
+			m.ext_rm_repo_plugins_stay({ count: r.installed, n: num(r.installed) }),
+			m.ext_rm_repo_listings({ available: m.name_available_tab() })
 		]}
-		confirm="REMOVE {r.name.toUpperCase()}"
+		confirm={m.ext_remove_name({ name: r.name.toUpperCase() })}
 		action="{base}?/removeRepo"
 		fields={{ id: String(r.id), kind: 'novels' }}
 		onclose={() => goto(link({ removeNovelRepo: null }), { noScroll: true, replaceState: true })}
@@ -1286,12 +1340,12 @@
 	{@const r = data.removingRepo}
 	<ConfirmSheet
 		open
-		title="REMOVE {r.name.toUpperCase()}?"
+		title={m.ext_remove_name_q({ name: r.name.toUpperCase() })}
 		lines={[
-			`${plural(r.installed, 'EXTENSION')} INSTALLED FROM IT STAY INSTALLED · They keep running, and stop getting updates.`,
-			`ITS LISTINGS GO · Nothing from it shows in AVAILABLE until it's added again.`
+			m.ext_rm_repo_ext_stay({ count: r.installed, n: num(r.installed) }),
+			m.ext_rm_repo_listings({ available: m.name_available_tab() })
 		]}
-		confirm="REMOVE {r.name.toUpperCase()}"
+		confirm={m.ext_remove_name({ name: r.name.toUpperCase() })}
 		action="{base}?/removeRepo"
 		fields={{ id: String(r.id) }}
 		onclose={() => goto(link({ removeRepo: null }), { noScroll: true, replaceState: true })}

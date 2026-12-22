@@ -1,7 +1,8 @@
 <script lang="ts">
 	import Band, { clearBandUrl } from '$lib/components/chrome/Band.svelte';
 	import { enhance } from '$app/forms';
-	import { count } from '$lib/library/downloads';
+	import { num } from '$lib/i18n/format';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * SELECT's band, under EXTENSIONS' tabs: one per press, what it set and how
@@ -107,42 +108,36 @@
 	);
 
 	const FLAG_NAMES = {
-		hidden: 'HIDDEN',
-		addedHidden: 'ADDED HIDDEN',
-		offHistory: 'OFF HISTORY',
-		neverTracked: 'NEVER TRACKED'
+		hidden: m.ext_flag_hidden,
+		addedHidden: m.ext_flag_added_hidden,
+		offHistory: m.ext_flag_off_history,
+		neverTracked: m.ext_flag_never_tracked
 	} as const;
 	const meaning = (flag: keyof typeof FLAG_NAMES, to: boolean) => {
-		if (flag === 'hidden')
-			return to
-				? 'THEY LEFT THE LIST AND THE SELECTION · REVEAL SHOWS THEM'
-				: 'LISTED, SEARCHED AND NAMED AGAIN';
+		if (flag === 'hidden') return to ? m.ext_meaning_hidden_on() : m.ext_meaning_hidden_off();
 		if (flag === 'addedHidden')
-			return to
-				? 'A SERIES ADDED FROM THEM ARRIVES HIDDEN'
-				: 'A SERIES ADDED FROM THEM ARRIVES SHOWN';
+			return to ? m.ext_meaning_added_hidden_on() : m.ext_meaning_added_hidden_off();
 		if (flag === 'offHistory')
-			return to
-				? 'THEIR READS LEAVE HISTORY, AND STILL COUNT FOR PROGRESS'
-				: 'THEIR READS SHOW IN HISTORY AGAIN';
-		return to
-			? 'NOTHING FROM THEM IS SENT TO ANILIST, MAL OR RANOBE'
-			: 'THEY ARE SENT TO ANILIST, MAL AND RANOBE AGAIN';
+			return to ? m.ext_meaning_off_history_on() : m.ext_meaning_off_history_off();
+		return to ? m.ext_meaning_never_tracked_on() : m.ext_meaning_never_tracked_off();
 	};
 
-	const ext = (n: number) => `${count(n)} ${n === 1 ? 'EXTENSION' : 'EXTENSIONS'}`;
-	const sources = (n: number) => `${count(n)} ${n === 1 ? 'SOURCE' : 'SOURCES'}`;
+	const ext = (n: number) => m.ext_n_extensions({ count: n, n: num(n) });
+	const sources = (n: number) => m.ext_sources({ count: n, n: num(n) });
 	const flagsTitle = $derived(
 		flags
 			? // Nothing could change (every row was gone or its sources unknown):
 				// do not name the switch as if it went on.
 				flags.chg === 0
-				? 'NOT CHANGED'
+				? m.ext_band_not_changed()
 				: flags.flag === 'hidden' && flags.to
-					? `HIDDEN · ${ext(flags.chg)}`
-					: `${FLAG_NAMES[flags.flag]} · ${flags.to ? 'ON' : 'OFF'} FOR ${count(flags.chg)}${
-							flags.chg === flags.of ? '' : ` OF ${count(flags.of)}`
-						}`
+					? m.ext_band_hidden({ what: ext(flags.chg) })
+					: (flags.chg === flags.of ? m.ext_band_flag : m.ext_band_flag_of)({
+							flag: FLAG_NAMES[flags.flag](),
+							state: flags.to ? m.settings_on() : m.settings_off(),
+							n: num(flags.chg),
+							of: num(flags.of)
+						})
 			: ''
 	);
 	const flagsDetail = $derived(
@@ -151,9 +146,11 @@
 					sources(flags.facts.length),
 					flags.chg === 0 ? '' : meaning(flags.flag, flags.to),
 					flags.gone.length
-						? `${count(flags.gone.length)} NOT CHANGED: NO LONGER INSTALLED · IT LEFT THE LIST AND THE SELECTION`
+						? m.ext_band_gone({ count: flags.gone.length, n: num(flags.gone.length) })
 						: '',
-					flags.miss.length ? `${count(flags.miss.length)} NOT CHANGED, MARKED BELOW` : ''
+					flags.miss.length
+						? m.ext_band_miss({ count: flags.miss.length, n: num(flags.miss.length) })
+						: ''
 				]
 					.filter(Boolean)
 					.join(' · ')
@@ -162,45 +159,40 @@
 	const updateTitle = $derived(
 		update
 			? update.done.length === update.of
-				? `UPDATED · ${ext(update.done.length)}`
-				: `UPDATED · ${count(update.done.length)} OF ${count(update.of)}`
+				? m.ext_band_updated({ what: ext(update.done.length) })
+				: m.ext_band_updated_of({ a: num(update.done.length), b: num(update.of) })
 			: ''
 	);
 	const updateDetail = $derived.by(() => {
 		if (!update) return '';
 		const named = (list: string[]) => list.map((p) => (names[p] ?? p).toUpperCase()).join(', ');
 		const parts: string[] = [];
-		if (update.failed.length)
-			parts.push(
-				`${named(update.failed)}: ITS REPOSITORY DIDN'T ANSWER · ITS ROW STILL OFFERS UPDATE`
-			);
+		if (update.failed.length) parts.push(m.ext_band_no_answer({ names: named(update.failed) }));
 		if (update.untrusted.length)
-			parts.push(
-				`${named(update.untrusted)}: SIGNED WITH ANOTHER KEY THAN ITS REPOSITORY · NOTHING WAS INSTALLED`
-			);
+			parts.push(m.ext_band_other_key({ names: named(update.untrusted) }));
 		if (update.held.length)
 			parts.push(
 				`${update.held
-					.map(
-						(p, i) =>
-							`${(names[p] ?? p).toUpperCase()}: ${(update.by[i] || 'ANOTHER EXTENSION').toUpperCase()} ALREADY HAS ITS SOURCES`
+					.map((p, i) =>
+						m.ext_band_held({
+							name: (names[p] ?? p).toUpperCase(),
+							by: (update.by[i] || m.ext_another_extension()).toUpperCase()
+						})
 					)
-					.join(' · ')} · REMOVE THAT ONE FIRST`
+					.join(' · ')} · ${m.ext_band_remove_that()}`
 			);
 		// Nothing failed: say what had no update at all, and that UNDO goes back.
 		if (!parts.length)
-			parts.push(
-				`${count(update.noUpdate)} HAD NO UPDATE · THE OLD VERSIONS ARE KEPT A WEEK · UNDO GOES BACK TO THEM`
-			);
+			parts.push(m.ext_band_no_update({ count: update.noUpdate, n: num(update.noUpdate) }));
 		return parts.join(' · ');
 	});
-	const removeTitle = $derived(remove ? `REMOVED · ${ext(remove.done.length)}` : '');
+	const removeTitle = $derived(remove ? m.ext_band_removed({ what: ext(remove.done.length) }) : '');
 	const removeDetail = $derived(
 		remove
 			? [
-					`${count(remove.series)} SERIES STAY · THEIR SETTINGS ARE KEPT FOR A REINSTALL`,
+					m.ext_band_series_stay({ count: remove.series, n: num(remove.series) }),
 					remove.stayed.length
-						? `${count(remove.stayed.length)} STAYED INSTALLED: OBSOLETE · NO REPOSITORY LISTS THEM, SO THEY COULD NOT BE INSTALLED AGAIN`
+						? m.ext_band_stayed({ count: remove.stayed.length, n: num(remove.stayed.length) })
 						: ''
 				]
 					.filter(Boolean)
@@ -221,7 +213,7 @@
 						<input type="hidden" name="select" value="1" />
 						{#each selection as pkg (pkg)}<input type="hidden" name="pkg" value={pkg} />{/each}
 					{/if}
-					<button type="submit">UNDO</button>
+					<button type="submit">{m.settings_undo()}</button>
 				</form>
 			{/if}
 		{/snippet}
@@ -236,7 +228,7 @@
 							name="ver"
 							value={update.ver[i] ?? ''}
 						/>{/each}
-					<button type="submit">UNDO</button>
+					<button type="submit">{m.settings_undo()}</button>
 				</form>
 			{/if}
 		{/snippet}
@@ -245,8 +237,8 @@
 	<Band title={removeTitle} detail={removeDetail} ondismiss={dismiss} />
 {:else if back}
 	<Band
-		title={`BACK TO · ${ext(back.done.length)}`}
-		detail="THE VERSION BEFORE THE UPDATE IS BACK"
+		title={m.ext_band_back({ what: ext(back.done.length) })}
+		detail={m.ext_band_back_detail()}
 		ondismiss={dismiss}
 	/>
 {/if}
