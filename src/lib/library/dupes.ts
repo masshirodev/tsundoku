@@ -7,6 +7,8 @@
  * tsundoku's own for pages. Images that look alike differ in few bits.
  */
 
+import { m as say } from '../paraglide/messages.js';
+
 /** Past this many bits apart, covers stop being the same book (measured: 151 pairs at 8, 3,266 at 12). */
 export const COVER_BITS = 8;
 /**
@@ -212,12 +214,13 @@ export type Pick = {
 	why: string;
 };
 
+/** The rules' names in order, by `rule - 1`: functions, so each is said in the reader's language. */
 export const RULES = [
-	'COMPLETE OVER PARTIAL',
-	'SHARPER',
-	'MORE PAGES',
-	'WHAT YOU CHOSE',
-	'OLDER'
+	say.dupes_rule_complete,
+	say.dupes_rule_sharper,
+	say.dupes_rule_more_pages,
+	say.dupes_rule_chosen,
+	say.dupes_rule_older
 ] as const;
 
 /** How much the reader has done with a copy: read, rated, FAV, shelved, in a series. */
@@ -246,7 +249,7 @@ export function pick(a: Copy, b: Copy, rows: PageRow[]): Pick {
 	const decide = (keep: 'a' | 'b', rule: Pick['rule'], why: string): Pick => ({
 		keep,
 		rule,
-		ruleName: RULES[rule - 1],
+		ruleName: RULES[rule - 1](),
 		why
 	});
 	const morePages = (rule: 1 | 3): Pick => {
@@ -257,8 +260,11 @@ export function pick(a: Copy, b: Copy, rows: PageRow[]): Pick {
 			keep,
 			rule,
 			lacks.length
-				? `MORE PAGES · ${other} IS MISSING ${pageList(lacks)}`
-				: `MORE PAGES · ${(keep === 'a' ? a : b).pages} AGAINST ${(keep === 'a' ? b : a).pages}`
+				? say.dupes_why_missing({ other, pages: pageList(lacks) })
+				: say.dupes_why_against({
+						kept: (keep === 'a' ? a : b).pages,
+						other: (keep === 'a' ? b : a).pages
+					})
 		);
 	};
 	// 1. Far more pages: the complete book over a part of it, however sharp.
@@ -272,7 +278,14 @@ export function pick(a: Copy, b: Copy, rows: PageRow[]): Pick {
 		return decide(
 			keep,
 			2,
-			`SHARPER · ${K} IS ${k.width} × ${k.height}, ${O} IS ${o.width} × ${o.height}`
+			say.dupes_why_sharper({
+				k: K,
+				kw: k.width,
+				kh: k.height,
+				o: O,
+				ow: o.width,
+				oh: o.height
+			})
 		);
 	}
 	// 3. A few more pages, when the pages are as sharp.
@@ -280,11 +293,11 @@ export function pick(a: Copy, b: Copy, rows: PageRow[]): Pick {
 	// 4. What the reader already chose.
 	if (tended(a) !== tended(b)) {
 		const keep = tended(a) > tended(b) ? 'a' : 'b';
-		return decide(keep, 4, `YOU READ, RATED OR SHELVED ${keep === 'a' ? 'A' : 'B'}`);
+		return decide(keep, 4, say.dupes_why_tended({ letter: keep === 'a' ? 'A' : 'B' }));
 	}
 	// 5. Older: downloaded first.
 	const keep = a.addedAt <= b.addedAt ? 'a' : 'b';
-	return decide(keep, 5, `DOWNLOADED FIRST · ${day(keep === 'a' ? a.addedAt : b.addedAt)}`);
+	return decide(keep, 5, say.dupes_why_older({ day: day(keep === 'a' ? a.addedAt : b.addedAt) }));
 }
 
 /**
@@ -294,13 +307,17 @@ export function pick(a: Copy, b: Copy, rows: PageRow[]): Pick {
  */
 export function carryOver(keep: Copy, lose: Copy): string[] {
 	const bits: string[] = [];
-	if (lose.rating > keep.rating) bits.push(`RATING ${lose.rating}`);
-	if (lose.favourite && !keep.favourite) bits.push('FAV');
+	if (lose.rating > keep.rating) bits.push(say.dupes_carry_rating({ n: lose.rating }));
+	if (lose.favourite && !keep.favourite) bits.push(say.dupes_fav());
 	const reached = (c: Copy) => (c.read === 'read' ? Infinity : (c.read ?? 0));
 	if (reached(lose) > reached(keep))
-		bits.push(lose.read === 'read' ? 'READ' : `READ TO P ${lose.read}`);
+		bits.push(
+			lose.read === 'read' ? say.dupes_read() : say.dupes_carry_read_to({ page: lose.read! })
+		);
 	const shelves = lose.shelves.filter((s) => !keep.shelves.includes(s));
-	if (shelves.length) bits.push(`SHELF ${shelves.join(', ').toUpperCase()}`);
-	if (lose.series && !keep.series) bits.push(`PLACE IN ${lose.series.title.toUpperCase()}`);
+	if (shelves.length)
+		bits.push(say.dupes_carry_shelf({ shelves: shelves.join(', ').toUpperCase() }));
+	if (lose.series && !keep.series)
+		bits.push(say.dupes_carry_place({ title: lose.series.title.toUpperCase() }));
 	return bits;
 }

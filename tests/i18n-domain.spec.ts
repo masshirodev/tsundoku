@@ -47,6 +47,7 @@ import {
 	type WebViewStatus
 } from '$lib/webview';
 import { modeLine } from '../src/routes/settings/mode-line';
+import { carryOver, pick, RULES, type Copy } from '$lib/library/dupes';
 
 /** The languages (doc/I18N.md): two files that agree, and who decides. */
 
@@ -928,6 +929,109 @@ describe('SETTINGS’ catalog in Portuguese', () => {
 			expect(firstUseLine(status({ state: 'failed' }))).toBe(
 				'The browser this source needs failed.'
 			);
+		});
+	});
+}
+
+{
+	/** Both languages' answers to one call: Portuguese first, then the English, unchanged. */
+	function both<T>(f: () => T): { pt: T; en: T } {
+		overwriteGetLocale(() => 'pt-BR');
+		const pt = f();
+		overwriteGetLocale(() => 'en');
+		return { pt, en: f() };
+	}
+	const copy = (o: Partial<Copy>): Copy => ({
+		entryId: 1,
+		seriesId: 1,
+		title: 'Summer Rain, Afterwards',
+		site: 'nhentai',
+		language: 'english',
+		pages: 24,
+		width: 1280,
+		height: 1810,
+		addedAt: Date.UTC(2023, 5, 11),
+		rating: 0,
+		favourite: false,
+		read: null,
+		shelves: [],
+		series: null,
+		hidden: false,
+		...o
+	});
+
+	describe('dupes in Portuguese', () => {
+		const same = (n: number) => Array.from({ length: n }, (_, i) => ({ a: i + 1, b: i + 1 }));
+		const credits = [{ a: null, b: 1 }, ...same(24).map((r) => ({ a: r.a, b: r.b + 1 }))];
+		const reason = (p: ReturnType<typeof pick>) => [p.ruleName, p.why];
+
+		it('the rules are named in order, in the language read', () => {
+			expect(RULES).toHaveLength(5);
+			expect(both(() => RULES.map((r) => r()))).toEqual({
+				pt: [
+					'COMPLETA ANTES DA PARCIAL',
+					'MAIS NÍTIDA',
+					'MAIS PÁGINAS',
+					'O QUE VOCÊ ESCOLHEU',
+					'MAIS ANTIGA'
+				],
+				en: ['COMPLETE OVER PARTIAL', 'SHARPER', 'MORE PAGES', 'WHAT YOU CHOSE', 'OLDER']
+			});
+		});
+
+		it('each rule says why', () => {
+			const far = [...same(30), ...Array.from({ length: 66 }, (_, i) => ({ a: null, b: 31 + i }))];
+			expect(both(() => reason(pick(copy({ pages: 30 }), copy({ pages: 96 }), far)))).toEqual({
+				pt: ['COMPLETA ANTES DA PARCIAL', 'MAIS PÁGINAS · FALTA P 31–96 EM A'],
+				en: ['COMPLETE OVER PARTIAL', 'MORE PAGES · A IS MISSING P 31–96']
+			});
+			expect(
+				both(() => reason(pick(copy({ width: 1600, height: 2263 }), copy({ pages: 25 }), credits)))
+			).toEqual({
+				pt: ['MAIS NÍTIDA', 'MAIS NÍTIDA · A TEM 1600 × 2263, B TEM 1280 × 1810'],
+				en: ['SHARPER', 'SHARPER · A IS 1600 × 2263, B IS 1280 × 1810']
+			});
+			const few = [...same(11), { a: 12, b: null }, { a: 13, b: null }, { a: null, b: 12 }];
+			expect(both(() => reason(pick(copy({}), copy({ pages: 23 }), few)))).toEqual({
+				pt: ['MAIS PÁGINAS', 'MAIS PÁGINAS · FALTA P 12–13 EM B'],
+				en: ['MORE PAGES', 'MORE PAGES · B IS MISSING P 12–13']
+			});
+			expect(both(() => reason(pick(copy({}), copy({ rating: 3 }), same(24))))).toEqual({
+				pt: ['O QUE VOCÊ ESCOLHEU', 'VOCÊ LEU, DEU NOTA OU PÔS B NUMA ESTANTE'],
+				en: ['WHAT YOU CHOSE', 'YOU READ, RATED OR SHELVED B']
+			});
+			expect(
+				both(() =>
+					reason(
+						pick(
+							copy({ addedAt: Date.UTC(2024, 1, 3) }),
+							copy({ addedAt: Date.UTC(2023, 5, 11) }),
+							same(24)
+						)
+					)
+				)
+			).toEqual({
+				pt: ['MAIS ANTIGA', 'BAIXADA PRIMEIRO · 2023-06-11'],
+				en: ['OLDER', 'DOWNLOADED FIRST · 2023-06-11']
+			});
+		});
+
+		it('what the kept copy takes over', () => {
+			const lose = copy({
+				rating: 3,
+				favourite: true,
+				read: 'read',
+				shelves: ['Weekend'],
+				series: { id: 9, title: 'Night Shift', position: 1 }
+			});
+			expect(both(() => carryOver(copy({}), lose))).toEqual({
+				pt: ['NOTA 3', 'FAV', 'LIDO', 'ESTANTE WEEKEND', 'LUGAR EM NIGHT SHIFT'],
+				en: ['RATING 3', 'FAV', 'READ', 'SHELF WEEKEND', 'PLACE IN NIGHT SHIFT']
+			});
+			expect(both(() => carryOver(copy({ read: 4 }), copy({ read: 18 })))).toEqual({
+				pt: ['LIDO ATÉ P 18'],
+				en: ['READ TO P 18']
+			});
 		});
 	});
 }
