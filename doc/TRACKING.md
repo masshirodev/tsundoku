@@ -274,6 +274,9 @@ every path; [`LINKS.md`](LINKS.md), "One season, one entry").
   screen's LISTS row says `NOTHING SENT · ITS SOURCE IS NEVER TRACKED` on every
   line and offers no EDIT or TRY AGAIN.
 
+The rules every send follows (one at a time, the write on the way back, a
+failure, a 429) are [`SENDING.md`](SENDING.md)'s; this is what Tracking sends.
+
 `tracker_sends` holds one row per series and catalogue: the furthest wanted.
 It's gone once sent, and `tracker_state` takes the new chapter and
 `sent_at`. A series' sends go one pass at a time, whoever starts one (a

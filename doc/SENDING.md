@@ -1,0 +1,129 @@
+# Sending to other services
+
+Three parts of tsundoku send what happens here to a service elsewhere:
+**Tracking** (`src/lib/server/tracking.ts`) to AniList and MAL,
+**Ranobe** (`flush` in `src/lib/server/ranobe.ts`), and **mining**
+(`flushPending` in `src/lib/server/languages/ja/mining.ts`) to Kumiko. Each
+keeps its own loop, its own SQL and its own words for a failure, and all
+three follow one set of rules, kept in one small module,
+`src/lib/server/outbound.ts`. This page is those rules. What each sender
+sends, and when, is its own document's: [`TRACKING.md`](TRACKING.md)
+("Sending"), [`RANOBE.md`](RANOBE.md) ("Sending") and
+[`JAPANESE.md`](JAPANESE.md) ("Kumiko").
+
+## One at a time
+
+`inLine(key, run)` runs one pass at a time under a key: a pass asked for
+while another is out waits for it, whether that one ends in an answer or an
+error, and then runs on its own, over what is still waiting. So two chapters
+finished quickly reach the catalogue in order, and SEND and RETRY pressed
+together post a word once. The key's entry goes once its last pass settles.
+
+| Sender   | Key             | Why that wide                                                                        |
+| -------- | --------------- | ------------------------------------------------------------------------------------ |
+| Tracking | `tracking:<id>` | One series at a time; a rating waits behind a chapter's send of the same series too. |
+| Ranobe   | `ranobe`        | One flush at a time: a flush sends every unit and work that differs.                 |
+| Mining   | `kumiko`        | One pass at a time: a pass sends every approved word.                                |
+
+A pass asked for during another is a pass of its own, not the first one's
+answer: the words SEND has just approved go in it.
+
+**Never wait on your own key.** A pass that waits on another `inLine` under
+its own key waits forever: that one starts only once this one ends. Nothing
+refuses it (no async context works in all three editions), so each caller is
+written not to: `sendSeries` never calls `sendPending`, and nothing inside a
+flush or a pass calls `flush` or `flushPending`. `tests/outbound.spec.ts`
+pins it.
+
+The device has the same rule for its own queue, `serial` in
+`src/lib/cache/outbox.ts` ([`OFFLINE.md`](OFFLINE.md)); the two are kept
+apart because each lives beside what the other cannot import.
+
+AniList is the one exception, and on purpose: every AniList call, a send or
+the links pass, goes through one chain of its own in `catalogue.ts`, 2.1 s
+apart, for its rate limit ([`LINKS.md`](LINKS.md)). A tracking pass waits in
+its series' line and then in AniList's.
+
+## Two kinds of key
+
+- **The row a send is for:** tracking's series, season, part and catalogue;
+  Ranobe's unit or work; mining's word. The write on the way back finds the
+  row by it.
+- **The `idempotency-key` header:** only a POST that makes something needs
+  one, so asking again after a timeout that did land makes nothing twice.
+  Kumiko's note goes with `wordKey` (a hash of the deck and the word: ASCII,
+  as a header must be, and the same on every pass, never the time of the
+  send). AniList's `SaveMediaListEntry`, MAL's `PATCH my_list_status`, and
+  Ranobe's reads (`POST /me/reads`, a set by unit), unreads and
+  `PUT /me/library/{work}` (with its `rev`) are safe to repeat as they are,
+  and go with none: neither service's code is here to say how it would read
+  one.
+
+## The write on the way back
+
+**A success writes what the service now holds; any other write is made only
+on a row that still holds what went.** `stillHolds(row, columns)` builds that
+condition: each column `IS` what went (`IS`, since a value can be NULL), the
+values and not only a time, because two wants can share a millisecond. A want
+made while a send was out then stays, for its own send, and an older send's
+failure never marks a newer want failed.
+
+| Sender        | What the service holds, written on success          | Guarded by `stillHolds`                                                   |
+| ------------- | --------------------------------------------------- | ------------------------------------------------------------------------- |
+| Tracking      | `tracker_state` / `season_tracker_state`: what went | the want's `DELETE` and its failure: `wanted_at`, progress, status, score |
+| Ranobe, reads | `sent_at` (a read there, or none after an unread)   | the failure: `read_at`                                                    |
+| Ranobe, works | —                                                   | `sent_at` and the failure: rating, favourite                              |
+| Mining        | `status = 'sent'` and the note's id                 | — (a word is never marked failed: it stays `pending`)                     |
+
+A Ranobe unit's `sent_at` says what Ranobe holds, not what was wanted, so its
+success is not guarded: a MARK UNREAD made while the read was out is taken
+back in the same flush, and a MARK READ made while the unread was out goes
+with the next. A word Kumiko made a note of is `sent` even if a NO was given
+while it went: Kumiko holds the note.
+
+## A failure: set aside, or stop
+
+`stopsThePass(status)` tells a failure that is the service's from one that is
+the row's. **The pass stops** when the service did not answer (a thrown fetch,
+a timeout), answered with a server error (5xx), refused the token (401, 403)
+or asked to be asked less (429): every row after it would fail the same way,
+and they wait for the next pass. **Any other answer is about the row:** it is
+set aside, with why, and the pass goes on. Ranobe takes reads 500 at a time,
+all or nothing, so a refused batch is set aside whole, or only the reads it
+names (`invalid_field`), and the batch is never split into single posts.
+
+Tracking keeps its own rule: each of a series' targets is a different
+catalogue, so one failing says nothing of the next. Each sender says a
+failure in its own words (Tracking's DID NOT ANSWER, SIGN-IN EXPIRED,
+REFUSED IT; Ranobe's `why()`); those are each screen's, not the module's.
+
+## A 429
+
+`retryAfter(header, fallback)` reads `Retry-After` in both of RFC 9110's
+forms, seconds (`120`) and an HTTP-date; a date already past is no wait, and
+a missing or unreadable header is the caller's default (AniList 60 s, Ranobe
+10 s). **It is waited out up to a minute** (`RETRY_AFTER_CAP_S`), AniList's
+degraded limit being 30 requests a minute. Longer is not waited at all: the
+service did not answer. A wait clipped to the cap would only ask again too
+early, and the screen says DID NOT ANSWER either way.
+
+| Sender  | A 429                                                                                                                    |
+| ------- | ------------------------------------------------------------------------------------------------------------------------ |
+| AniList | Waited out in its chain, up to three tries; longer than the cap is unreachable at once, and so is every call until then. |
+| Ranobe  | Waited out once; longer, or a second 429, is RANOBE DID NOT ANSWER.                                                      |
+| MAL     | Not waited: MAL DID NOT ANSWER, sent again with the next chapter or TRY AGAIN.                                           |
+| Kumiko  | Not waited: the pass stops, and RETRY sends the rest.                                                                    |
+
+MAL and Kumiko don't call `retryAfter`: they don't wait. A wait inside a
+tracking send would hold the series' line, and the TRACKING sheet's request
+with it; tracker sends retry only on the next read or TRY AGAIN, on purpose
+([`SHARED-MACHINERY-AUDIT.md`](SHARED-MACHINERY-AUDIT.md), "Separate on
+purpose").
+
+## Tests
+
+`tests/outbound.spec.ts` (the module alone: the line, re-entry, `stillHolds`,
+`stopsThePass`, `retryAfter`'s forms and cap), and each sender's own:
+`tests/tracking-db.spec.ts`, `tests/season-tracking-db.spec.ts`,
+`tests/ranobe-db.spec.ts`, `tests/mining-db.spec.ts`, and
+`tests/catalogue-db.spec.ts` for AniList's 429.

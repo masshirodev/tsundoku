@@ -304,10 +304,10 @@ go on; the pass stops for the rest only when Kumiko does not answer (a network
 error, the 15 s timeout) or answers for every word (a 5xx, 401 or 403 for the
 token, 429). The answer counts a refused word in `failed` and in `refused`.
 A refusal is not remembered across passes: the next SEND or RETRY asks for it
-again. A 429 is not waited out: RETRY is the next try. A word whose note
-Kumiko made is `sent`, with the note's id, even if a NO was given on it while
-the note was going: Kumiko holds the note, and a row that said `rejected`
-would hide it. A word not sent yet is
+again ([`SENDING.md`](SENDING.md) has the rules every send follows). A 429
+is not waited out: RETRY is the next try. A word whose note Kumiko made is
+`sent`, with the note's id, even if a NO was given on it while the note was
+going: Kumiko holds the note, and a row that said `rejected` would hide it. A word not sent yet is
 `pending`: the screen says **KUMIKO DID NOT ANSWER · N APPROVED ARE KEPT**,
 or **KUMIKO ISN'T SET UP · N APPROVED ARE KEPT · SET IT UP →** with no token
 anywhere, the link opening the KUMIKO row (a push; Back returns to WORDS,

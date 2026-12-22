@@ -34,6 +34,7 @@ One document per feature, screen or piece of the system. Start with
 - [`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md): the same book downloaded twice, found by its cover.
 - [`DUPLICATE-CHAPTERS.md`](DUPLICATE-CHAPTERS.md): one chapter from several scanlators.
 - [`DELETING.md`](DELETING.md): deleting a book, a series or a selection.
+- [`UNDO.md`](UNDO.md): every UNDO, the claim it knows its act by, and what it does when another tab acted since.
 - [`PRIVACY.md`](PRIVACY.md): incognito, leaving the app, and the fingerprint gate on `/reveal`.
 - [`BANDS.md`](BANDS.md): the strips under a screen's bar, and which of them can be dismissed.
 - [`WAITING.md`](WAITING.md): what every screen shows between a tap and its result.
@@ -64,6 +65,7 @@ One document per feature, screen or piece of the system. Start with
 - [`LINKS.md`](LINKS.md): linking a series to MyAnimeList and AniList.
 - [`TRACKING.md`](TRACKING.md): moving AniList and MyAnimeList lists forward from what is read.
 - [`RANOBE.md`](RANOBE.md): keeping a Ranobe catalogue up to date from what is read and watched.
+- [`SENDING.md`](SENDING.md): the rules every send to another service follows: one at a time, the write on the way back, a failure, a 429.
 - [`SYNC.md`](SYNC.md): what other devices download, reaching the server through Syncthing.
 
 ## Devices

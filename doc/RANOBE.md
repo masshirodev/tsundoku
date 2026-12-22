@@ -335,6 +335,9 @@ ALL 4 SEASONS`, `WATCHING · EP. 57 OF 96` / `SENT 12 MIN AGO`, counted
 
 ## Sending
 
+The rules every send follows (one at a time, the write on the way back, a
+failure, a 429) are [`SENDING.md`](SENDING.md)'s; this is what Ranobe is sent.
+
 `ranobe_units` is each unit **as read here** (`read_at`) against **what was
 sent** (`sent_at`). A send is the difference:
 

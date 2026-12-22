@@ -454,7 +454,8 @@ AniList asks for no more than 30 requests a minute (its degraded limit), so
 calls go one at a time, 2.1 s apart, whoever asks, and a 429 waits as long
 as it says, up to a minute. One that asks for longer is unreachable at once,
 and so is every call until then, unasked: a longer wait would hold every
-AniList call behind it, the TRACKING sheet's among them. **Unreachable is
+AniList call behind it, the TRACKING sheet's among them
+([`SENDING.md`](SENDING.md), "A 429"). **Unreachable is
 not an error:** the pass stops, and the next one carries on.
 `TSUNDOKU_ANILIST=off` makes every call unreachable. The e2e server runs that
 way, so the suite never reaches AniList.
