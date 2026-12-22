@@ -419,7 +419,7 @@ describe('AniSkip', () => {
 		};
 		await lookupAniSkip(id);
 		expect(marks.markTriedAt(id, 'aniskip')).not.toBeNull();
-		cat.undoLink(show);
+		cat.undoLink(show, { anilistId: 30024, linkedAt: 9_002 });
 		expect(marks.markTriedAt(id, 'aniskip')).toBeNull();
 	});
 

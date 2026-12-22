@@ -1064,23 +1064,84 @@ export function seasonsLinked(
 export class SeasonUndoRefused extends Error {}
 
 /**
+ * What UNDO of a LINK claims to take back (doc/UNDO.md): the entry the LINK
+ * wrote and when, as its answer gave them to the page. A row that is not
+ * that one was linked again since, here or in another tab, and is not the
+ * band's to take.
+ */
+export type LinkClaim = { anilistId: number | null; linkedAt: number };
+
+/** The words a claim that no longer holds is refused with: `undoSeasonLinks`' own. */
+export const RELINKED = 'LINKED OR DECIDED AGAIN SINCE';
+
+/** A claim read from a request body; anything else is none, which UNDO refuses. */
+export function parseLinkClaim(raw: unknown): LinkClaim | null {
+	const c = raw as Partial<LinkClaim> | null;
+	// A link a tracker made may name a MAL entry alone (`anilist_id` NULL).
+	return c &&
+		(c.anilistId === null || Number.isInteger(c.anilistId)) &&
+		Number.isInteger(c.linkedAt)
+		? { anilistId: c.anilistId ?? null, linkedAt: Number(c.linkedAt) }
+		: null;
+}
+
+/** Whether `row` is the link `claim` names. */
+export const isClaimed = (
+	row: { anilist_id: number | null; linked_at: number },
+	claim: LinkClaim | null
+): boolean => !!claim && row.anilist_id === claim.anilistId && row.linked_at === claim.linkedAt;
+
+/**
  * UNDO, just after a LINK: the row goes; a link of the series' before migration 62
  * is NOT brought back. A part 1 whose season also holds a part 2 is refused:
  * taking it back alone would leave part 2 without the part 1 its
  * numbering starts after, and a season whose only row was part 1 and part 2
  * would then send part 1's episodes to part 2's entry. The reader unlinks part
  * 2 first (that writes no decision), or leaves the season whole.
+ *
+ * Only the link `claim` names goes: one linked again since (another tab's
+ * LINK, a pass's) is refused with `RELINKED`, and so is an UNDO with no
+ * claim, a band drawn before claims were kept. A part already gone is
+ * nothing to take back (false).
  */
-export function undoSeasonLink(seriesId: number, season: number, part = 1): boolean {
+export function undoSeasonLink(
+	seriesId: number,
+	season: number,
+	part: number,
+	claim: LinkClaim | null
+): boolean {
 	const db = getDb();
-	if (part === 1 && seasonLink(seriesId, season, 1) && seasonLink(seriesId, season, 2))
-		throw new SeasonUndoRefused('PART 2 IS LINKED · UNLINK IT BEFORE UNDOING PART 1');
+	return db.transaction(() => {
+		const row = db
+			.prepare(
+				`SELECT anilist_id, linked_at FROM series_season_links
+				WHERE series_id = ? AND season = ? AND part = ?`
+			)
+			.get(seriesId, season, part) as { anilist_id: number | null; linked_at: number } | undefined;
+		if (!row) return false;
+		if (!isClaimed(row, claim)) throw new SeasonUndoRefused(RELINKED);
+		if (part === 1 && seasonLink(seriesId, season, 2))
+			throw new SeasonUndoRefused('PART 2 IS LINKED · UNLINK IT BEFORE UNDOING PART 1');
+		return dropPart(db, seriesId, season, part);
+	})();
+}
+
+function dropPart(db: Database.Database, seriesId: number, season: number, part: number): boolean {
 	const gone =
 		db
 			.prepare(`DELETE FROM series_season_links WHERE series_id = ? AND season = ? AND part = ?`)
 			.run(seriesId, season, part).changes > 0;
 	if (gone) clearAniSkip(seriesId, db);
 	return gone;
+}
+
+/**
+ * A second part's own UNLINK: part 2's row alone, and no decision, since
+ * part 1 is still linked and so is the season. Not an UNDO: it takes
+ * whatever part 2 is now, as UNLINK does.
+ */
+export function unlinkSecondPart(seriesId: number, season: number): boolean {
+	return dropPart(getDb(), seriesId, season, 2);
 }
 
 /** UNLINK on a season: gone, and a pass won't search it again (a decision, as for a series). */

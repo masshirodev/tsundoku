@@ -841,7 +841,7 @@ describe('every link action writes the season’s row', () => {
 			kind: 'anime'
 		});
 		// UNDO takes the season's row.
-		expect(cat.undoLink(id)).toBe(true);
+		expect(cat.undoLink(id, { anilistId: 101, linkedAt: NOW })).toBe(true);
 		expect(db.prepare(`SELECT COUNT(*) AS n FROM series_season_links`).get()).toEqual({ n: 0 });
 		expect(
 			db.prepare(`SELECT COUNT(*) AS n FROM series_links WHERE series_id = ?`).get(id)
@@ -966,7 +966,8 @@ describe('every link action writes the season’s row', () => {
 		expect(state()).toEqual({ pass: false, queue: false, counted: 0, byTitle: false });
 
 		// UNDO one season's LINK leaves that season open again: back in.
-		for (const id of [pass, queue]) expect(cat.undoLink(id, 2)).toBe(true);
+		for (const id of [pass, queue])
+			expect(cat.undoLink(id, { anilistId: id * 10 + 2, linkedAt: NOW }, 2)).toBe(true);
 		expect(seasons.seasonLinks(pass).map((l) => l.season)).toEqual([1]);
 		expect(state()).toEqual({ pass: true, queue: true, counted: 0, byTitle: true });
 		// UNLINK is a decision, as it is for a comic ("UNLINKED · NO PASS ASKS
@@ -1090,7 +1091,7 @@ describe('every link action writes the season’s row', () => {
 		seasons.linkSeason(id, 2, 1, animeEntry(102), 'review', NOW);
 		// The open season is 1: UNDO after linking season 2 must take season 2's.
 		expect(seasons.seriesSeasons(id)!.open).toBe(1);
-		expect(cat.undoLink(id, 2)).toBe(true);
+		expect(cat.undoLink(id, { anilistId: 102, linkedAt: NOW }, 2)).toBe(true);
 		expect(seasons.seasonLinks(id).map((l) => l.season)).toEqual([1]);
 	});
 

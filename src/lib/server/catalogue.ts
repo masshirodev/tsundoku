@@ -52,7 +52,11 @@ import {
 	seriesSeasons,
 	unlinkSeason,
 	undoNoneSeason,
-	undoSeasonLink
+	undoSeasonLink,
+	isClaimed,
+	RELINKED,
+	SeasonUndoRefused,
+	type LinkClaim
 } from './season-links.ts';
 import { seasonSearchTitle } from '../library/anime.ts';
 import {
@@ -534,17 +538,29 @@ export function linkFromList(
  * (if nobody changed it since). The series is back in the review. AniSkip's
  * answers go too: with no link there is no MAL entry.
  *
+ * Only the link `claim` names (doc/UNDO.md): the entry and the time the
+ * LINK's answer gave the page. A link made again since, in another tab or by
+ * a pass, is refused (`SeasonUndoRefused`, `RELINKED`) and stands; so is an
+ * UNDO with no claim, from a band drawn before claims were kept. No link at
+ * all is nothing to take back (false).
+ *
  * An anime's UNDO is the season's it acted on, which every caller
  * names; with none named it is the open season, since the season a LINK just
  * filled is no longer the one `seasonToLook` would answer.
  */
-export function undoLink(seriesId: number, season?: number, part = 1): boolean {
+export function undoLink(
+	seriesId: number,
+	claim: LinkClaim | null,
+	season?: number,
+	part = 1
+): boolean {
 	if (isAnime(kindOf(seriesId)))
-		return undoSeasonLink(seriesId, season ?? openSeasonOf(seriesId), part);
+		return undoSeasonLink(seriesId, season ?? openSeasonOf(seriesId), part, claim);
 	const db = getDb();
 	return db.transaction(() => {
 		const had = linkOf(db, seriesId);
 		if (!had) return false;
+		if (!isClaimed(had, claim)) throw new SeasonUndoRefused(RELINKED);
 		if (had.filled_rating)
 			db.prepare(`UPDATE series SET rating = 0 WHERE id = ? AND rating = ?`).run(
 				seriesId,

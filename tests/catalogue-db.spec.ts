@@ -341,7 +341,7 @@ describe('an anime', () => {
 			// LINK is the user's press; UNDO of it puts the series back as it was.
 			cat.link(id, cat.offered(id, 30024)!, 'review', NOW);
 			expect(linkRow(id)).toMatchObject({ anilist_id: 30024, via: 'review' });
-			expect(cat.undoLink(id)).toBe(true);
+			expect(cat.undoLink(id, { anilistId: 30024, linkedAt: NOW })).toBe(true);
 			expect(cat.reviewItem(id, false)!.candidates).toHaveLength(1);
 		} finally {
 			forgetSerie(id);
@@ -463,8 +463,29 @@ describe('the review', () => {
 		cat.link(hua, c, 'review', NOW);
 		expect(linkRow(hua)).toMatchObject({ anilist_id: 1, mal_id: 11, via: 'review' });
 		expect(cat.linkQueue(false)).toEqual([]);
-		expect(cat.undoLink(hua)).toBe(true);
+		expect(cat.undoLink(hua, { anilistId: 1, linkedAt: NOW })).toBe(true);
 		expect(cat.linkQueue(false)[0].candidates).toHaveLength(2);
+	});
+
+	it('UNDO takes back only the link its LINK made: one linked again since stands', async () => {
+		const hua = await offer();
+		cat.link(hua, cat.offered(hua, 1)!, 'review', NOW);
+		const first = { anilistId: 1, linkedAt: NOW };
+		// Another tab's LINK, of another entry, then of the first one again.
+		cat.link(hua, cat.offered(hua, 2)!, 'review', NOW + 1);
+		expect(() => cat.undoLink(hua, first)).toThrow('LINKED OR DECIDED AGAIN SINCE');
+		expect(linkRow(hua)).toMatchObject({ anilist_id: 2, linked_at: NOW + 1 });
+		cat.link(hua, cat.offered(hua, 1)!, 'review', NOW + 2);
+		expect(() => cat.undoLink(hua, first)).toThrow('LINKED OR DECIDED AGAIN SINCE');
+		expect(linkRow(hua)).toMatchObject({ anilist_id: 1, linked_at: NOW + 2 });
+		// A band drawn before claims were kept posts none: refused too, the safe side.
+		expect(() => cat.undoLink(hua, null)).toThrow('LINKED OR DECIDED AGAIN SINCE');
+		expect(linkRow(hua)).toMatchObject({ anilist_id: 1 });
+		// The last LINK's own claim takes it back.
+		expect(cat.undoLink(hua, { anilistId: 1, linkedAt: NOW + 2 })).toBe(true);
+		expect(linkRow(hua)).toBeUndefined();
+		// Nothing linked is nothing to take back.
+		expect(cat.undoLink(hua, { anilistId: 1, linkedAt: NOW + 2 })).toBe(false);
 	});
 
 	it('NONE OF THESE doesn’t come back; its UNDO does', async () => {
@@ -637,7 +658,11 @@ describe('Mihon’s MAL tracker', () => {
 		const id = tracked('Tower of God');
 		cat.linkFromTracker(db, id, { id: 122663, score: 8 }, NOW);
 		expect(ratingOf(id)).toBe(8);
-		cat.undoLink(id);
+		const { anilist_id, linked_at } = linkRow(id) as {
+			anilist_id: number | null;
+			linked_at: number;
+		};
+		cat.undoLink(id, { anilistId: anilist_id, linkedAt: linked_at });
 		expect(ratingOf(id)).toBe(0);
 	});
 });
