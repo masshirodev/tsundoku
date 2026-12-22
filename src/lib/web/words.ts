@@ -252,6 +252,13 @@ export const toTrash = (on: Edition): string =>
 /** The band after KEEP: "KEPT A · B TO THE TRASH". */
 export const keptOne = (on: Edition, kept: string, other: string): string =>
 	on === 'self' ? `KEPT ${kept} · ${other} TO THE TRASH` : m.words_dupes_kept({ kept, other });
+/** What becomes of the files of many settled together, on the sheet that asks. */
+export const filesOfMany = (on: Edition): string =>
+	on === 'self'
+		? 'THEIR FILES MOVE TO THE TRASH FOLDER ON THE WORKSTATION. THE SPACE IS BACK WHEN YOU EMPTY IT.'
+		: on === 'web'
+			? m.many_files_web()
+			: m.many_files_local();
 /** A KEEP the library's state could not carry. */
 export const keepRefused = (on: Edition): string =>
 	on === 'self'

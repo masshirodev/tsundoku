@@ -7089,5 +7089,370 @@
 	"search_why_title": "TÍTULO",
 	"search_why_also": "TAMBÉM",
 	"search_why_volume": "VOLUME",
-	"search_why_tag": "TAG"
+	"search_why_tag": "TAG",
+	"many_title": "DUPLICADOS · VÁRIOS DE UMA VEZ",
+	"many_short": "VÁRIOS DE UMA VEZ",
+	"many_library": "BIBLIOTECA",
+	"many_books": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} LIVRO",
+				"countPlural=*": "{n} LIVROS"
+			}
+		}
+	],
+	"many_rows": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} LINHA",
+				"countPlural=*": "{n} LINHAS"
+			}
+		}
+	],
+	"many_same": "MESMO IDIOMA",
+	"many_unknown": "IDIOMA DESCONHECIDO",
+	"many_unknown_short": "DESCONHECIDO",
+	"many_one_at_a_time": "UM POR VEZ",
+	"many_same_say": "As duas cópias estão no mesmo idioma. Todas as linhas estão marcadas; toque numa que pareça errada para deixá-la de fora.",
+	"many_unknown_say_a": "Pelo menos uma cópia não diz o idioma, e uma tradução tem os mesmos desenhos.",
+	"many_unknown_say_b": "Olhe as palavras nas páginas.",
+	"many_unknown_say_c": "Se não estiverem no mesmo idioma, deixe a linha de fora. Nada aqui vem marcado.",
+	"many_least_first": "OS MENOS PARECIDOS PRIMEIRO ↓",
+	"many_section_done": "Todos estes já foram resolvidos.",
+	"many_stays": "FICA",
+	"many_goes": "SAI",
+	"many_would_stay": "FICARIA",
+	"many_would_go": "SAIRIA",
+	"many_a_copy": "UMA CÓPIA",
+	"many_hidden": "OCULTO",
+	"many_left_out": "DE FORA · CONTINUA NA REVISÃO",
+	"many_sharper": "MAIS NÍTIDA",
+	"many_more_pages": "MAIS PÁGINAS",
+	"many_yours_rule": "VOCÊ LEU, AVALIOU OU PÔS NUMA ESTANTE",
+	"many_first": "BAIXADA PRIMEIRO",
+	"many_your_pick": "ESCOLHA SUA",
+	"many_picked_other": "O TSUNDOKU ESCOLHEU A OUTRA: {rule}",
+	"many_choose": "ESCOLHA QUAL FICA",
+	"many_none_wins": "NENHUMA CÓPIA GANHA DAS OUTRAS",
+	"many_over": "{size} CONTRA {others}",
+	"many_and": "E",
+	"many_missing": "FALTA NA OUTRA: {pages}",
+	"many_match": "{matched} DE {most} PÁGINAS IGUAIS",
+	"many_takes_over": "RECEBE · {what}",
+	"many_keep_other": "FICAR COM A OUTRA",
+	"many_back_to_pick": "VOLTAR À ESCOLHA",
+	"many_compare": "COMPARAR →",
+	"many_change": "MUDAR",
+	"many_leave_out": "DEIXAR DE FORA",
+	"many_put_back": "PÔR DE VOLTA",
+	"many_other_page": "OUTRA PÁGINA",
+	"many_larger": "MAIOR",
+	"many_smaller": "MENOR",
+	"many_close": "FECHAR",
+	"many_which": "QUAL DAS {n} FICA?",
+	"many_others_go": "AS OUTRAS SAEM",
+	"many_the_pick": "A ESCOLHA",
+	"many_page": "P {n}",
+	"many_no_page": "SEM PÁGINA PARA MOSTRAR · O ARQUIVO NÃO ABRIU",
+	"many_no_page_run": "NÃO É MARCADA COM AS DEZ",
+	"many_run": "LINHAS {from}–{to}",
+	"many_run_out": "{n} DE FORA",
+	"many_run_ask": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "A OUTRA ESTÁ NO MESMO IDIOMA?",
+				"countPlural=*": "AS {n} QUE NÃO FICARAM DE FORA ESTÃO NO MESMO IDIOMA?"
+			}
+		}
+	],
+	"many_tick": "MARCAR AS {n}",
+	"many_untick": "DESMARCAR AS {n}",
+	"many_say_leave": "CONTINUA NA REVISÃO",
+	"many_say_larger": "AS PÁGINAS, NA TELA TODA",
+	"many_say_other_page": "QUANDO ESTA NÃO TEM PALAVRAS",
+	"many_say_keep_other": "A CÓPIA DE {site} É QUE SAI",
+	"many_say_compare": "CADA CAMPO E PÁGINA DAS DUAS",
+	"many_ticked": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input copies",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} MARCADO · {copies}",
+				"countPlural=*": "{n} MARCADOS · {copies}"
+			}
+		}
+	],
+	"many_copies_go": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CÓPIA SAI",
+				"countPlural=*": "{n} CÓPIAS SAEM"
+			}
+		}
+	],
+	"many_until_confirm": "NADA SAI ATÉ VOCÊ CONFIRMAR",
+	"many_nothing": "NADA MARCADO",
+	"many_nothing_say": "MARQUE UMA LINHA PARA RESOLVÊ-LA",
+	"many_untick_all": "DESMARCAR TUDO",
+	"many_settle": "RESOLVER",
+	"many_settle_n": "RESOLVER {n}",
+	"many_settle_ask": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "RESOLVER {n} LIVRO?",
+				"countPlural=*": "RESOLVER {n} LIVROS?"
+			}
+		}
+	],
+	"many_keep_one": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "LIVRO FICA COM UMA CÓPIA",
+				"countPlural=*": "LIVROS FICAM COM UMA CÓPIA"
+			}
+		}
+	],
+	"many_copies_go_word": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "CÓPIA SAI",
+				"countPlural=*": "CÓPIAS SAEM"
+			}
+		}
+	],
+	"many_space_trash": "VAI PARA A LIXEIRA",
+	"many_space_back": "VOLTA A FICAR LIVRE AQUI",
+	"many_files": "ARQUIVOS",
+	"many_language": "IDIOMA",
+	"many_kept": "MANTIDO",
+	"many_undo_label": "DESFAZER",
+	"many_files_web": "OS ARQUIVOS BAIXADOS AQUI SÃO APAGADOS. OS SEUS PRÓPRIOS ARQUIVOS FICAM.",
+	"many_files_web_n": "{here} BAIXADAS AQUI · {folder} NA SUA PASTA, ONDE FICAM",
+	"many_files_local": "OS ARQUIVOS SÃO APAGADOS DESTE APARELHO. O ESPAÇO VOLTA NA HORA.",
+	"many_lang_known": "TODAS AS CÓPIAS DIZEM O IDIOMA, E AS DE CADA LIVRO COMBINAM.",
+	"many_lang_unknown": [
+		{
+			"declarations": ["input count", "input n", "input all", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} DE {all} TEM IDIOMA DESCONHECIDO. VOCÊ MARCOU.",
+				"countPlural=*": "{n} DE {all} TÊM IDIOMA DESCONHECIDO. VOCÊ MARCOU."
+			}
+		}
+	],
+	"many_show_n": "MOSTRAR {n}",
+	"many_kept_say": "O QUE VOCÊ FEZ VAI PARA A CÓPIA QUE FICA: AVALIAÇÃO, FAV, LEITURA, ESTANTES E DESTAQUES.",
+	"many_undo_say": "ATÉ VOCÊ SAIR DA REVISÃO OU DECIDIR DE NOVO.",
+	"many_then_self": "DEPOIS OS ARQUIVOS VÃO PARA A LIXEIRA",
+	"many_then_web": "DEPOIS SAEM DA BIBLIOTECA",
+	"many_then_local": "DEPOIS OS ARQUIVOS SÃO APAGADOS",
+	"many_showing": "MOSTRANDO {n} DE {all}, AS MARCADAS",
+	"many_showing_say": "DESMARQUE UMA AQUI E ELA SAI DO LOTE",
+	"many_show_all": "MOSTRAR TODAS AS {n}",
+	"many_waits": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input copies",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} LIVRO RESOLVIDO · {copies}",
+				"countPlural=*": "{n} LIVROS RESOLVIDOS · {copies}"
+			}
+		}
+	],
+	"many_copies_wait": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CÓPIA ESPERA PARA SAIR",
+				"countPlural=*": "{n} CÓPIAS ESPERAM PARA SAIR"
+			}
+		}
+	],
+	"many_one_waits": "SUA ÚLTIMA DECISÃO ESPERA",
+	"many_undo_until": "DÁ PARA DESFAZER ATÉ VOCÊ SAIR OU DECIDIR DE NOVO",
+	"many_undo": "DESFAZER",
+	"many_now_self": "MOVER AGORA",
+	"many_now_web": "TIRAR AGORA",
+	"many_now_local": "APAGAR AGORA",
+	"many_run_self": "MOVENDO DUPLICADOS PARA A LIXEIRA",
+	"many_run_web": "DUPLICADOS SAINDO DA BIBLIOTECA",
+	"many_run_local": "APAGANDO DUPLICADOS",
+	"many_of": "{n} DE {all}",
+	"many_can_leave": "PODE SAIR",
+	"many_undo_ended": "NÃO DÁ MAIS PARA DESFAZER",
+	"many_keep_tab": "DEIXE ESTA ABA ABERTA · FECHADA, O RESTO ESPERA A PRÓXIMA VISITA",
+	"many_done_self": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} DUPLICADO FOI PARA A LIXEIRA",
+				"countPlural=*": "{n} DUPLICADOS FORAM PARA A LIXEIRA"
+			}
+		}
+	],
+	"many_done_web": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} DUPLICADO SAIU DA BIBLIOTECA",
+				"countPlural=*": "{n} DUPLICADOS SAÍRAM DA BIBLIOTECA"
+			}
+		}
+	],
+	"many_done_local": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} DUPLICADO FOI APAGADO",
+				"countPlural=*": "{n} DUPLICADOS FORAM APAGADOS"
+			}
+		}
+	],
+	"many_done_books": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} LIVRO FICA COM UMA CÓPIA",
+				"countPlural=*": "{n} LIVROS FICAM COM UMA CÓPIA"
+			}
+		}
+	],
+	"many_in_trash": "{size} NA PASTA DA LIXEIRA",
+	"many_freed": "{size} LIVRES DE NOVO",
+	"many_came_back": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} VOLTOU",
+				"countPlural=*": "{n} VOLTARAM"
+			}
+		}
+	],
+	"many_still_waiting": "{n} AINDA ESPERANDO",
+	"many_part": "NEM TODOS OS DUPLICADOS FORAM RESOLVIDOS · {what}",
+	"many_see_which": "VER QUAIS →",
+	"many_result_label": "00 — RESOLVIDO, MAS NÃO TUDO",
+	"many_result_done": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} livro está pronto.",
+				"countPlural=*": "{n} livros estão prontos."
+			}
+		}
+	],
+	"many_result_back": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} voltou.",
+				"countPlural=*": "{n} voltaram."
+			}
+		}
+	],
+	"many_result_wait": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} ainda espera.",
+				"countPlural=*": "{n} ainda esperam."
+			}
+		}
+	],
+	"many_back_label": "01 — VOLTARAM, SEM DECISÃO",
+	"many_wait_label": "02 — AINDA ESPERANDO",
+	"many_try_again": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "TENTAR DE NOVO",
+				"countPlural=*": "TENTAR AS {n} DE NOVO"
+			}
+		}
+	],
+	"many_back_to_list": "VOLTAR À LISTA · {n}",
+	"many_empty_label": "00 — NADA PARA RESOLVER JUNTO",
+	"many_empty_title": "O que sobrou precisa de uma olhada em cada par.",
+	"many_empty_maybe": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} pode ser parte de um livro maior: o número de páginas é bem diferente.",
+				"countPlural=*": "{n} podem ser parte de um livro maior: o número de páginas é bem diferente."
+			}
+		}
+	],
+	"many_empty_folds": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} está em dois idiomas, que se juntam num livro só e nunca são apagados.",
+				"countPlural=*": "{n} estão em dois idiomas, que se juntam num livro só e nunca são apagados."
+			}
+		}
+	],
+	"many_empty_other": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} tem cópias que já estão cada uma numa série, ou com dois idiomas.",
+				"countPlural=*": "{n} têm cópias que já estão cada uma numa série, ou com dois idiomas."
+			}
+		}
+	],
+	"many_empty_all": "Todos os pares foram resolvidos. Livros novos são comparados quando chegam.",
+	"many_back_library": "VOLTAR À BIBLIOTECA",
+	"many_refused_rows": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} LINHA NÃO FOI RESOLVIDA · A BIBLIOTECA MUDOU",
+				"countPlural=*": "{n} LINHAS NÃO FORAM RESOLVIDAS · A BIBLIOTECA MUDOU"
+			}
+		}
+	],
+	"many_refused_say": "ESTÁ NA REVISÃO COMO ESTÁ AGORA",
+	"many_too_late": "JÁ EM ANDAMENTO · NADA FOI DESFEITO",
+	"many_leave_it_out": "DEIXAR DE FORA",
+	"many_keep_letter": "FICAR COM {letter}",
+	"many_tv_hint": "OK MARCA A LINHA · SEGURE OK PARA MUDAR",
+	"many_tick_name": "Resolver {title}"
 }

@@ -283,7 +283,13 @@ export default defineConfig({
 			// well turns it false again (tests/tv-layout.e2e.ts proves both the
 			// query and the TV variables, so this cannot rot silently).
 			name: 'tv',
-			testMatch: ['**/tv-*.e2e.ts', '**/library-layout.e2e.ts', '**/series-layout.e2e.ts'],
+			testMatch: [
+				'**/tv-*.e2e.ts',
+				'**/library-layout.e2e.ts',
+				'**/series-layout.e2e.ts',
+				// Its cells are behind a held OK here, and it has a world of its own.
+				'**/dupes-many.e2e.ts'
+			],
 			use: {
 				...devices['Desktop Chrome'],
 				viewport: { width: 960, height: 540 },

@@ -5,6 +5,8 @@ import {
 	bandChips,
 	bandOrder,
 	collectionShelves,
+	keepPlaces,
+	keptShelves,
 	lastShelf,
 	otherShelves,
 	shelfLine,
@@ -122,5 +124,76 @@ describe('the band’s line', () => {
 		expect(shelfLine(xs, new Set())).toBe('PUT ON A SHELF:');
 		expect(shelfLine(xs, new Set([2]))).toBe('ON FAVES');
 		expect(shelfLine(xs, new Set([1, 2]))).toBe('ON LATER, FAVES');
+	});
+});
+
+describe('a kept shelf keeps its place', () => {
+	const before = [shelf(1), shelf(2), shelf(3), shelf(4)];
+
+	it('puts a kept shelf the list lost back after the nearest one still there', () => {
+		expect(ids(keepPlaces([shelf(1), shelf(3), shelf(4)], before, [shelf(2)]))).toEqual([
+			1, 2, 3, 4
+		]);
+		// The first, and two in a row, the second's anchor being the first put back.
+		expect(ids(keepPlaces([shelf(3), shelf(4)], before, [shelf(1), shelf(2)]))).toEqual([
+			1, 2, 3, 4
+		]);
+		// Its anchor gone too (and not kept): after the one ahead of that.
+		expect(ids(keepPlaces([shelf(1), shelf(4)], before, [shelf(3)]))).toEqual([1, 3, 4]);
+	});
+
+	it('leaves alone what the list still has, and what is not kept', () => {
+		expect(keepPlaces(before, before, [shelf(2)])).toEqual(before);
+		expect(ids(keepPlaces([shelf(1), shelf(3)], before, []))).toEqual([1, 3]);
+		expect(ids(keepPlaces([shelf(1), shelf(3)], before, [shelf(9)]))).toEqual([1, 3, 9]);
+		// Its own answer, given back as `before`, is unchanged.
+		const once = keepPlaces([shelf(1), shelf(3)], before, [shelf(2)]);
+		expect(keepPlaces([shelf(1), shelf(3)], once, [shelf(2)])).toEqual(once);
+	});
+
+	it('takes a kept shelf the list never had last, with its name', () => {
+		expect(keepPlaces([shelf(1)], [], [shelf(7, 'Later')])).toEqual([shelf(1), shelf(7, 'Later')]);
+	});
+});
+
+describe('what a press band keeps across its run', () => {
+	const all = [shelf(1), shelf(2), shelf(3)];
+
+	it('keeps a shelf put on outside reveal once the layout loses it, taken off or not', () => {
+		let k = keptShelves(null, all, [], false);
+		k = keptShelves(k, all, [shelf(2)], false);
+		expect(ids(keptShelves(k, [shelf(1), shelf(3)], [shelf(2)], false).list)).toEqual([1, 2, 3]);
+		expect(ids(keptShelves(k, [shelf(1), shelf(3)], [], false).list)).toEqual([1, 2, 3]);
+	});
+
+	it('never keeps a shelf put on inside reveal, once reveal is off', () => {
+		let k = keptShelves(null, all, [], true);
+		k = keptShelves(k, all, [shelf(3)], true);
+		expect(k.chosen).toEqual([]);
+		// Reveal off, the layout without it: still on, and not drawn.
+		const off = keptShelves(k, [shelf(1), shelf(2)], [shelf(3)], false);
+		expect(ids(off.list)).toEqual([1, 2]);
+		expect(off.chosen).toEqual([]);
+		// Nor on a later drawing while it stays on.
+		expect(ids(keptShelves(off, [shelf(1), shelf(2)], [shelf(3)], false).list)).toEqual([1, 2]);
+	});
+
+	it('starts the list again from the layout’s when reveal turns off', () => {
+		const inside = keptShelves(keptShelves(null, all, [], true), all, [], true);
+		expect(ids(keptShelves(inside, [shelf(1)], [], false).list)).toEqual([1]);
+	});
+
+	it('keeps one taken off inside reveal and put on again outside it', () => {
+		let k = keptShelves(null, all, [shelf(2)], true);
+		k = keptShelves(k, all, [], true);
+		k = keptShelves(k, all, [], false);
+		k = keptShelves(k, all, [shelf(2)], false);
+		expect(ids(keptShelves(k, [shelf(1), shelf(3)], [shelf(2)], false).list)).toEqual([1, 2, 3]);
+	});
+
+	it('keeps one put on outside reveal through a turn of reveal', () => {
+		let k = keptShelves(null, all, [shelf(2)], false);
+		k = keptShelves(k, all, [shelf(2)], true);
+		expect(ids(keptShelves(k, [shelf(1), shelf(3)], [shelf(2)], false).list)).toEqual([1, 3, 2]);
 	});
 });

@@ -10,8 +10,9 @@ import { revealOn } from './helpers/reveal';
  * there; a chip puts the series on a shelf, + NEW SHELF makes one with it on,
  * the library's shelf shows it (inside reveal, since it is hidden), a second
  * tap takes it off, UNDO takes the series and its shelves back, and a chip
- * tapped after UNDO shelves nothing. The series screen's own band (an ADD that
- * is not hidden) is not covered here.
+ * tapped after UNDO shelves nothing. A shelf only the band's hidden series is
+ * on keeps its chip, though outside reveal the library names it nowhere else.
+ * The series screen's own band (an ADD that is not hidden) is not covered here.
  * In the `browse` project, on its own world (tests/helpers/tag-world.ts:
  * its own database, engine and preview), since it turns ADDED HIDDEN on,
  * makes shelves and adds series.
@@ -110,6 +111,34 @@ test('a hidden ADD’s band offers the shelves: a chip, + NEW SHELF, the library
 		expect(await page.evaluate(() => localStorage.getItem('tsundoku:add-shelf'))).toBe(
 			String(later)
 		);
+		expect(await onShelf(page, context, later)).toBe(true);
+
+		// LATER now holds only a hidden series, so outside reveal the library names
+		// it nowhere: the band keeps it from its own list, which a reload reads again.
+		await page.reload();
+		await expect(chip(page, 'LATER')).toHaveAttribute('aria-pressed', 'true');
+		await expect(strip(page)).toContainText('ON LATER');
+		const named = new RegExp(`c:${later}\\b`);
+		const html = async (path: string) => (await page.request.get(url(path))).text();
+		const home = await html('/');
+		expect(home).not.toMatch(named);
+		expect(home).not.toContain('Later');
+		expect(await html('/search?q=Later')).not.toMatch(named);
+		// Inside reveal it is the library's like any shelf: the same reads name it.
+		await reveal(context, true);
+		expect(await html('/')).toMatch(named);
+		expect(await html('/search?q=Later')).toMatch(named);
+		await reveal(context, false);
+		// A second tap takes it off, and the chip stays, empty (named by the library
+		// again); a reload draws it the same. Then on again, for the walk below.
+		await chip(page, 'LATER').click();
+		await expect(chip(page, 'LATER')).toHaveAttribute('aria-pressed', 'false');
+		await expect(strip(page)).toContainText('PUT ON A SHELF:');
+		expect(await onShelf(page, context, later)).toBe(false);
+		await page.reload();
+		await expect(chip(page, 'LATER')).toHaveAttribute('aria-pressed', 'false');
+		await chip(page, 'LATER').click();
+		await expect(chip(page, 'LATER')).toHaveAttribute('aria-pressed', 'true');
 		expect(await onShelf(page, context, later)).toBe(true);
 
 		// + NEW SHELF: NewShelfSheet as it is; the new shelf has the series on it.

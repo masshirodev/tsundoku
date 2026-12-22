@@ -24,6 +24,7 @@ import { mark } from '$lib/server/engine/webview';
 import { webviewError } from '$lib/webview';
 import {
 	addedBand,
+	bandShelfList,
 	bandShelves,
 	newShelfAdded,
 	refusedLanding,
@@ -143,6 +144,9 @@ export const load: PageServerLoad = async ({ params, url, cookies }) => {
 		addedHidden,
 		// The shelves its series is on, for the band's chips.
 		addedShelves: bandShelves(addedHidden),
+		// The shelves its chips and SHELVES sheet offer: the library's, plus those its
+		// series is on. Not `shelves`, which would replace the layout's for the whole page.
+		addedShelfList: bandShelfList(addedHidden, reveal),
 		// SELECT's ticks note it, so the bulk bar can say "ADDS ITS 3 HIDDEN".
 		addsHidden: sourceFlags(source.id).addedHidden,
 		// PIN in the bar, and its band (c1142): how many are pinned, and of

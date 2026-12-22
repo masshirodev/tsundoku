@@ -97,6 +97,26 @@ export function heldElsewhere(
 	return (holders.get(abs) ?? []).some((id) => !gone.has(id));
 }
 
+/**
+ * Of these books, the ones whose own files go with them: inside the library
+ * folder, and read by nothing that stays. The rest only leave the library.
+ */
+export function takesFiles(entryIds: number[]): Set<number> {
+	const db = getDb();
+	const holders = holdersOf(db);
+	const gone = new Set(entryIds);
+	const row = db.prepare(
+		`SELECT s.path, e.id, e.file, e.source_url FROM entries e JOIN series s ON s.id = e.series_id
+		WHERE e.id = ?`
+	);
+	return new Set(
+		entryIds.filter((id) => {
+			const e = row.get(id) as (EntryFile & { path: string }) | undefined;
+			return !!e && filesOf(e.path, [e]).some((abs) => !heldElsewhere(holders, abs, gone));
+		})
+	);
+}
+
 async function moveToTrash(files: string[], stamp: string): Promise<number> {
 	const library = libraryRoot();
 	let moved = 0;

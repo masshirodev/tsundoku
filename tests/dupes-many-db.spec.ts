@@ -1,0 +1,259 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('$lib/server/covers', async (importOriginal) => ({
+	...(await importOriginal<typeof import('$lib/server/covers')>()),
+	refreshCovers: vi.fn(async () => ({ made: 0, kept: 0, none: 0, failed: 0 }))
+}));
+/** A delete that waits for the test, or fails as a disk does. */
+const disk = vi.hoisted(() => ({ hold: null as Promise<void> | null, bad: new Set<number>() }));
+vi.mock('$lib/server/delete', async (importOriginal) => {
+	const real = await importOriginal<typeof import('$lib/server/delete')>();
+	return {
+		...real,
+		deleteSeries: async (ids: number[], ...rest: [boolean, number]) => {
+			await disk.hold;
+			if (ids.some((id) => disk.bad.has(id))) throw new Error('permission denied');
+			return real.deleteSeries(ids, ...rest);
+		}
+	};
+});
+process.env.DATABASE_PATH = ':memory:';
+const { getDb } = await import('$lib/server/db');
+const { applyPending, decide, openQueue, reviewQueue, settleWaiting, undoDecision } =
+	await import('$lib/server/dupes');
+const { manyList, moveNow, moveSeen, settleMany, undoBatch, waitingNow } =
+	await import('$lib/server/dupes-many');
+
+/** Many duplicates settled together (doc/DUPLICATE-BOOKS.md, "Many at once"). */
+const db = getDb();
+const rootOf = (name: string, hidden: number) =>
+	Number(
+		db
+			.prepare(`INSERT INTO roots (name, path, hidden) VALUES (?, ?, ?)`)
+			.run(name, `/${name}`, hidden).lastInsertRowid
+	);
+const root = rootOf('Books', 0);
+const hiddenRoot = rootOf('Hidden', 1);
+
+const seriesOf = new Map<number, number>();
+function book(title: string, over: { root?: number; pages?: number; rating?: number } = {}) {
+	const s = Number(
+		db
+			.prepare(
+				`INSERT INTO series (root_id, title, kind, path, added_at, hidden, public, rating) VALUES (?, ?, 'doujin', '', 1, 0, ?, ?)`
+			)
+			.run(over.root ?? root, title, over.root ? 0 : 1, over.rating ?? 0).lastInsertRowid
+	);
+	const e = Number(
+		db
+			.prepare(
+				`INSERT INTO entries (series_id, position, label, title, added_at, page_count, available) VALUES (?, 1, 'Book', '', ?, ?, 1)`
+			)
+			.run(s, s, over.pages ?? 4).lastInsertRowid
+	);
+	seriesOf.set(e, s);
+	return e;
+}
+function pair(a: number, b: number) {
+	const rows = [1, 2, 3, 4].map((n) => ({ a: n, b: n }));
+	db.prepare(`INSERT INTO dupe_pairs (a, b, bits, rows, found_at) VALUES (?, ?, 0, ?, 1)`).run(
+		a,
+		b,
+		JSON.stringify({ rows, sizes: { [a]: [100, 100], [b]: [100, 100] } })
+	);
+}
+const twins = (title: string, over = {}): [number, number] => {
+	const ids: [number, number] = [book(title, over), book(`${title} again`, over)];
+	pair(...ids);
+	return ids;
+};
+const there = (id: number) => !!db.prepare(`SELECT 1 FROM entries WHERE id = ?`).get(id);
+const decisions = () => db.prepare(`SELECT COUNT(*) FROM dupe_decisions`).pluck().get() as number;
+const settled = () => vi.waitFor(() => expect(moveNow(true)?.running ?? false).toBe(false));
+
+beforeEach(async () => {
+	disk.hold = null;
+	disk.bad.clear();
+	await applyPending();
+	await settled();
+	moveSeen();
+	for (const t of ['dupe_decisions', 'dupe_pairs', 'entries', 'series'])
+		db.prepare(`DELETE FROM ${t}`).run();
+});
+
+describe('settling', () => {
+	it('records the batch and moves nothing until it is carried out', async () => {
+		const [a, b] = twins('One');
+		const [c, d] = twins('Two');
+		const { batch, rowsRefused } = await settleMany(
+			[
+				{ stay: a, goes: [b] },
+				{ stay: d, goes: [c] }
+			],
+			true
+		);
+		expect(rowsRefused).toEqual([]);
+		expect([a, b, c, d].every(there)).toBe(true);
+		expect(waitingNow(true)).toEqual({ batch, pair: null, books: 2, copies: 2 });
+		expect(manyList(true).rows).toEqual([]);
+
+		await settleWaiting();
+		await settled();
+		expect([a, b, c, d].map(there)).toEqual([true, false, false, true]);
+		expect(moveNow(true)).toMatchObject({ running: false, total: 2, gone: 2, books: 2 });
+		expect(waitingNow(true)).toBeNull();
+		moveSeen();
+		expect(moveNow(true)).toBeNull();
+	});
+
+	it('takes the whole batch back with one UNDO', async () => {
+		const [a, b] = twins('One');
+		const [c, d] = twins('Two');
+		const rows = [
+			{ stay: a, goes: [b] },
+			{ stay: c, goes: [d] }
+		];
+		const { batch } = await settleMany(rows, true);
+		expect(undoBatch(batch!)).toBe(true);
+		expect(decisions()).toBe(0);
+		expect(manyList(true).rows).toHaveLength(2);
+		// And it can be settled again.
+		expect((await settleMany(rows, true)).batch).not.toBeNull();
+	});
+
+	it('has one kept copy take over from two that go', async () => {
+		const [a, b, c] = [book('One'), book('One b', { rating: 3 }), book('One c', { rating: 5 })];
+		pair(a, b);
+		pair(a, c);
+		pair(b, c);
+		expect(manyList(true).rows).toHaveLength(1);
+		await settleMany([{ stay: a, goes: [b, c] }], true);
+		expect(waitingNow(true)).toMatchObject({ books: 1, copies: 2 });
+		expect(openQueue(true)).toEqual([]);
+		await settleWaiting();
+		await settled();
+		expect([a, b, c].map(there)).toEqual([true, false, false]);
+		expect(db.prepare(`SELECT rating FROM series WHERE id = ?`).pluck().get(seriesOf.get(a))).toBe(
+			5
+		);
+	});
+
+	it('leaves out a row the library no longer has, and settles the rest', async () => {
+		const [a, b] = twins('One');
+		const [c, d] = twins('Two');
+		db.prepare(`DELETE FROM dupe_pairs WHERE a = ?`).run(c);
+		const r = await settleMany(
+			[
+				{ stay: a, goes: [b] },
+				{ stay: c, goes: [d] },
+				{ stay: b, goes: [a] }
+			],
+			true
+		);
+		expect(r.rowsRefused.map((x) => x.stay)).toEqual([c, b]);
+		expect(decisions()).toBe(1);
+	});
+
+	it('never settles a hidden pair while reveal is off, nor speaks of one', async () => {
+		const [a, b] = twins('Hidden', { root: hiddenRoot });
+		expect(manyList(false).rows).toEqual([]);
+		expect((await settleMany([{ stay: a, goes: [b] }], false)).batch).toBeNull();
+		await settleMany([{ stay: a, goes: [b] }], true);
+		expect(waitingNow(false)).toBeNull();
+		await settleWaiting();
+		await settled();
+		expect(moveNow(true)).not.toBeNull();
+		expect(moveNow(false)).toBeNull();
+	});
+});
+
+describe('the move', () => {
+	it('goes on by itself, and UNDO ends when it begins', async () => {
+		const [a, b] = twins('One');
+		const { batch } = await settleMany([{ stay: a, goes: [b] }], true);
+		let go = () => {};
+		disk.hold = new Promise((resolve) => (go = resolve));
+		// Answers at once: a hundred books' files would hold the library's load.
+		await settleWaiting();
+		expect(moveNow(true)).toMatchObject({ running: true, total: 1, done: 0 });
+		expect(undoBatch(batch!)).toBe(false);
+		expect(undoDecision(`${a},${b}`)).toBe(false);
+		expect(waitingNow(true)).toBeNull();
+		// A second load neither waits for it nor moves the same files again.
+		await settleWaiting();
+		expect(moveNow(true)).toMatchObject({ total: 1 });
+		go();
+		await settled();
+		expect(there(b)).toBe(false);
+	});
+
+	it('carries out a decision made meanwhile after it, once', async () => {
+		const [a, b] = twins('One');
+		const [c, d] = twins('Two');
+		await settleMany([{ stay: a, goes: [b] }], true);
+		let go = () => {};
+		disk.hold = new Promise((resolve) => (go = resolve));
+		await decide(`${c},${d}`, 'keep', c, true);
+		// The move has begun, and the decision just made still has its UNDO.
+		expect(moveNow(true)).toMatchObject({ running: true, total: 1 });
+		expect(undoDecision(`${c},${d}`)).toBe(true);
+		await decide(`${c},${d}`, 'keep', c, true);
+		await settleWaiting();
+		go();
+		await settled();
+		expect([a, b, c, d].map(there)).toEqual([true, false, true, false]);
+		expect(moveNow(true)).toMatchObject({ total: 2, gone: 2 });
+	});
+
+	it('says which rows came back and which still wait, and tries those again', async () => {
+		const [a, b] = twins('Fine');
+		const [c, d] = twins('Stuck');
+		const [e, f] = twins('Refused');
+		await settleMany(
+			[
+				{ stay: a, goes: [b] },
+				{ stay: c, goes: [d] },
+				{ stay: e, goes: [f] }
+			],
+			true
+		);
+		disk.bad.add(seriesOf.get(d)!);
+		// A Work that is all visible can't take a hidden book: KEEP refuses.
+		const { createWork } = await import('$lib/server/works');
+		const other = book('Other');
+		createWork({ name: 'A Work', seriesIds: [seriesOf.get(f)!, seriesOf.get(other)!] });
+		db.prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(seriesOf.get(e));
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+
+		await settleWaiting();
+		await settled();
+		const now = moveNow(true)!;
+		expect(now).toMatchObject({ total: 3, gone: 1, books: 1 });
+		expect(now.refused.map((r) => r.pair)).toEqual([`${e},${f}`]);
+		expect(now.failed).toEqual([
+			{ pair: `${c},${d}`, title: 'Stuck', reason: 'permission denied' }
+		]);
+		// The refused one is in the review again; the stuck one still waits, with no UNDO.
+		expect(reviewQueue(true).map((p) => p.key)).toEqual([`${e},${f}`]);
+		expect(waitingNow(true)).toBeNull();
+
+		// A screen that only loads leaves it; TRY AGAIN and the next decision don't.
+		disk.bad.clear();
+		await settleWaiting(false);
+		expect(there(d)).toBe(true);
+		expect(moveNow(true)).toMatchObject({ running: false });
+		await settleWaiting();
+		await settled();
+		expect(there(d)).toBe(false);
+		expect(moveNow(true)).toMatchObject({ total: 3, gone: 2, books: 2, failed: [] });
+	});
+
+	it('is not used for one decision: it is carried out before the answer', async () => {
+		const [a, b] = twins('One');
+		await decide(`${a},${b}`, 'keep', a, true);
+		expect(waitingNow(true)).toEqual({ batch: null, pair: `${a},${b}`, books: 1, copies: 1 });
+		await settleWaiting();
+		expect(there(b)).toBe(false);
+		expect(moveNow(true)).toBeNull();
+	});
+});

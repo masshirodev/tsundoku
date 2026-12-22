@@ -29,14 +29,17 @@ class LocalFiles(private val root: File) {
 	/** Where [path] is written until it is whole. */
 	fun part(path: String): File? = at(path)?.let { File(it.parentFile, it.name + PART) }
 
-	/** Every whole chapter, by its path. A link is not one. */
+	/**
+	 * Every whole chapter, by its path. A link is not one, and neither is a file of
+	 * 0 bytes: what a power cut can leave of one whose write never reached the disk.
+	 */
 	fun list(): List<Entry> {
 		val out = mutableListOf<Entry>()
 		for (source in folders(root))
 			for (series in folders(source))
 				for (f in series.listFiles().orEmpty()) {
 					val path = "${source.name}/${series.name}/${f.name}"
-					if (f.isFile && safe(path) && at(path) != null) out += Entry(path, f.length(), f.lastModified())
+					if (f.isFile && f.length() > 0 && safe(path) && at(path) != null) out += Entry(path, f.length(), f.lastModified())
 				}
 		return out
 	}
@@ -65,11 +68,16 @@ class LocalFiles(private val root: File) {
 		return bytes
 	}
 
-	/** At start: what was being written when the process ended. Its item is still in line. */
+	/**
+	 * At start: what was being written when the process ended, whose item is still
+	 * in line, and a chapter of 0 bytes, which is not one ([list]): the next fetch
+	 * of it writes it afresh.
+	 */
 	fun tidy() {
 		for (source in folders(root))
 			for (series in folders(source)) {
-				for (f in series.listFiles().orEmpty()) if (f.name.endsWith(PART)) f.delete()
+				for (f in series.listFiles().orEmpty())
+					if (f.name.endsWith(PART) || (f.name.endsWith(CHAPTER) && f.isFile && f.length() == 0L)) f.delete()
 				if (series.delete()) source.delete()
 			}
 	}

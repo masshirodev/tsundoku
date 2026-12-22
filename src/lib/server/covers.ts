@@ -1043,6 +1043,8 @@ function sweepSeasonCovers(): void {
 // ---- page thumbnails ---------------------------------------------------------------
 
 const PAGE_THUMB_WIDTH = 320;
+/** Wide enough to read a page's words by, for the duplicates list's crops. */
+const PAGE_LARGE_WIDTH = 900;
 
 /**
  * A page's thumbnail, for a book's page grid (doc/COVERS.md, "Page
@@ -1053,13 +1055,14 @@ const PAGE_THUMB_WIDTH = 320;
 export async function readPageThumb(
 	entryId: number,
 	page: number,
-	reveal: boolean
+	reveal: boolean,
+	large = false
 ): Promise<Buffer | null> {
 	const m = await manifest(entryId, reveal);
 	if (!m || !Number.isInteger(page) || page < 0 || page >= m.pages.length) return null;
 	const version = createHash('sha1').update(m.version).digest('hex').slice(0, 10);
 	const dir = join(coverDir(), 'pages', String(entryId));
-	const path = join(dir, `${page}-${version}.webp`);
+	const path = join(dir, `${page}-${version}${large ? '-large' : ''}.webp`);
 	try {
 		return await readFile(path);
 	} catch {
@@ -1072,7 +1075,7 @@ export async function readPageThumb(
 		const s = await loadSharp();
 		thumb = await s(await bytesOf(body.body), { failOn: 'none', animated: false })
 			.rotate()
-			.resize({ width: PAGE_THUMB_WIDTH, withoutEnlargement: true })
+			.resize({ width: large ? PAGE_LARGE_WIDTH : PAGE_THUMB_WIDTH, withoutEnlargement: true })
 			.webp({ quality: 72 })
 			.toBuffer();
 	} catch {

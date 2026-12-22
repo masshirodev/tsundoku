@@ -109,6 +109,10 @@ export const seasonCoverSrc = (spot: { series: number; season: number; cover: st
 export const pageThumbSrc = (e: { id: number; bytes: number; pageCount: number }, page: number) =>
 	`${resolve('/api/entries/[id]/pages/[n]/thumb', { id: String(e.id), n: String(page) })}?v=${e.bytes}-${e.pageCount}`;
 
+/** The same, large enough to read the page's words by. */
+export const pageLargeSrc = (e: Parameters<typeof pageThumbSrc>[0], page: number) =>
+	`${pageThumbSrc(e, page)}&size=large`;
+
 /**
  * A series' cover thumbnail, versioned so it's cached for good, or null for
  * none yet: the tile keeps its stripes (doc/COVERS.md).

@@ -8,6 +8,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -87,8 +88,10 @@ class KeepCopier(private val cookies: (String) -> String? = ::webViewCookie) {
 
 	/**
 	 * Copy [plan]'s files from [origin] into [into] (a `.part` folder the
-	 * caller renames once this is [Copy.Done]). [progress] hears the bytes
-	 * so far; [cancelled] is asked between chunks.
+	 * caller renames once this is [Copy.Done]). Each file is synced to the disk
+	 * before it is closed, and the item's record last, so a power cut never
+	 * leaves a record that says kept beside files that are empty. [progress]
+	 * hears the bytes so far; [cancelled] is asked between chunks.
 	 */
 	fun copy(
 		origin: String,
@@ -118,6 +121,7 @@ class KeepCopier(private val cookies: (String) -> String? = ::webViewCookie) {
 								total += n
 								progress(total)
 							}
+							output.fd.sync()
 						}
 					}
 				}
@@ -137,7 +141,15 @@ class KeepCopier(private val cookies: (String) -> String? = ::webViewCookie) {
 				.put("read", plan.read)
 				.put("entries", JSONArray(plan.entries))
 				.put("files", JSONObject().also { o -> plan.files.forEach { o.put(it.url, it.name) } })
-		File(into, KeepQueue.ITEM_RECORD).writeText(record.toString())
+		// Written last on purpose: it is what says "kept" (PhoneKeeper's reconcile).
+		try {
+			FileOutputStream(File(into, KeepQueue.ITEM_RECORD)).use { out ->
+				out.write(record.toString().toByteArray())
+				out.fd.sync()
+			}
+		} catch (_: IOException) {
+			return Copy.Failed(KeepQueue.REASON_ERROR)
+		}
 		return Copy.Done(total)
 	}
 

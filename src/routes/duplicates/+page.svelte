@@ -1,12 +1,13 @@
 <script lang="ts">
 	import { editionHere } from '$lib/web/room';
 	import { couldNot, keepRefused, keptOne, noChange, toTrash } from '$lib/web/words';
-	import { backLink } from '$lib/back';
+	import { backLink, goBackTo } from '$lib/back';
+	import { choose } from '$lib/web/dupes-many.svelte';
+	import { num } from '$lib/i18n/format';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { untrack } from 'svelte';
 	import { m } from '$lib/paraglide/messages';
-	import { num } from '$lib/i18n/format';
 	import { dismissed, mayDismiss } from '$lib/components/chrome/Band.svelte';
 	import { bookCoverSrc, pageThumbSrc } from '$lib/library/links';
 	import { RULES, carryOver, type Copy } from '$lib/library/dupes';
@@ -34,6 +35,9 @@
 	const ordered = data.pairs.map((p) => p.key);
 	// svelte-ignore state_referenced_locally
 	const at = Math.max(0, ordered.indexOf(data.start ?? ''));
+	/** COMPARE from the list: this one pair, and what the row does with it. */
+	// svelte-ignore state_referenced_locally
+	const row = data.row && ordered.includes(data.start ?? '') ? data.row : null;
 	let queue = $state<string[]>([...ordered.slice(at), ...ordered.slice(0, at)]);
 	let done = $state(0);
 	let busy = $state(false);
@@ -268,6 +272,7 @@
 			stuck = answer.failed ?? [];
 			queue = queue.slice(1);
 			done += 1;
+			batch = null;
 			unreject(refused, before);
 			undo = { title, detail, pair: key, before, open };
 		} else {
@@ -312,7 +317,12 @@
 	 * ✕ clears the band, and its UNDO goes with it (doc/BANDS.md); the decision
 	 * stays done, waiting as it was, and leaving still carries it out.
 	 */
-	let waiting = false;
+	// One made before going to the list and back waits as well.
+	// svelte-ignore state_referenced_locally
+	let waiting = !!data.waiting;
+	/** Many settled together wait too; the next decision here carries them out. */
+	// svelte-ignore state_referenced_locally
+	let batch = $state(data.waiting?.batch ? data.waiting : null);
 	function dismissBand(e: MouseEvent) {
 		if (!mayDismiss(e.timeStamp)) return;
 		if (undo?.pair) waiting = true;
@@ -321,7 +331,9 @@
 	}
 
 	// Leaving carries out the decision still waiting.
-	beforeNavigate(() => {
+	beforeNavigate((nav) => {
+		// To the list and back is still inside the review.
+		if (nav.to?.route.id?.startsWith('/duplicates')) return;
 		if (untrack(() => undo?.pair) || waiting)
 			void fetch(resolve('/api/dupes'), {
 				method: 'POST',
@@ -336,6 +348,22 @@
 	const actions = $derived.by((): Act[] => {
 		if (!pair) return [];
 		const a = pair.a;
+		if (row) {
+			const back = (with_: Parameters<typeof choose>[1]) => {
+				choose(row, with_);
+				goBackTo(resolve('/duplicates/many'));
+			};
+			const stay = pair[sel ?? 'a'].entryId;
+			return [
+				{ id: 'out', label: m.many_leave_it_out(), run: () => back({ ticked: false }) },
+				{
+					id: 'keep',
+					label: m.many_keep_letter({ letter: L }),
+					run: () => back({ stay, ticked: true }),
+					strong: true
+				}
+			];
+		}
 		const apart: Act[] = [
 			{
 				id: 'apart',
@@ -439,9 +467,11 @@
 			? '1fr 1fr'
 			: fold
 				? '1fr 1fr 2fr'
-				: actions.length === 4
-					? '1fr 1fr 1fr 1.4fr'
-					: '1fr 1fr 1.4fr'
+				: actions.length === 2
+					? '1fr 1.4fr'
+					: actions.length === 4
+						? '1fr 1fr 1fr 1.4fr'
+						: '1fr 1fr 1.4fr'
 	);
 
 	/** OPEN → after a fold: carried out first, so the book screen shows it folded. */
@@ -488,21 +518,52 @@
 
 <svelte:head><title>{m.dupes_doc_title()}</title></svelte:head>
 
-<div class="review">
+<!-- No load ahead of a press: the library's own load is what ends the UNDO. -->
+<div class="review" data-sveltekit-preload-data="off">
 	<header class="head">
-		<a class="back" href={resolve('/')} use:backLink={{ back: m.name_back() }}
-			>← <span data-back-word>{m.name_library()}</span></a
-		>
+		{#if row}
+			<a class="back" href={resolve('/duplicates/many')} use:backLink={{ back: m.name_back() }}
+				>← <span data-back-word>{m.many_short()}</span></a
+			>
+		{:else}
+			<a class="back" href={resolve('/')} use:backLink={{ back: m.name_back() }}
+				>← <span data-back-word>{m.name_library()}</span></a
+			>
+		{/if}
 		<div class="heading">
 			<span class="long">{m.dupes_heading()}</span><span class="short"
 				>{m.dupes_heading_short()}</span
 			>
 		</div>
-		<div class="counter">{counter}</div>
+		{#if row}
+			<div class="counter">{m.many_rows({ count: 1, n: num(1) })}</div>
+		{:else}
+			{#if data.many > 1}
+				<a class="counter door" href={resolve('/duplicates/many')}
+					>{m.many_short()} · {num(data.many)} →</a
+				>
+			{/if}
+			<div class="counter">{counter}</div>
+		{/if}
 	</header>
 
 	{#if failed}
 		<div class="band" role="alert"><div class="bt"><div>{failed}</div></div></div>
+	{/if}
+	{#if batch}
+		<div class="band whole" role="status">
+			<div class="bt">
+				<div class="line">
+					{m.many_waits({
+						count: batch.books,
+						n: num(batch.books),
+						copies: m.many_copies_wait({ count: batch.copies, n: num(batch.copies) })
+					})}
+				</div>
+				<div class="line dim">{m.many_undo_until()}</div>
+			</div>
+			<a class="undo" href={resolve('/duplicates/many')}>{m.many_short()} →</a>
+		</div>
 	{/if}
 	<!-- A failure takes the place of a band with nothing to take back (OPEN → alone),
 	     never of an UNDO: an UNDO that got no answer can be pressed again. -->
@@ -807,6 +868,10 @@
 		.heading .short {
 			display: inline;
 		}
+		/* The door's words say where it leads; the screen's own name gives way to them. */
+		.heading:has(+ .door) .short {
+			display: none;
+		}
 	}
 	.counter {
 		display: flex;
@@ -835,6 +900,17 @@
 		min-width: 0;
 		/* The cells after it sit together at the band's end. */
 		margin-right: auto;
+	}
+	/* A phone has two lines for it, not one cut short. */
+	.band.whole {
+		height: auto;
+		min-height: 60px;
+	}
+	.band.whole .bt {
+		padding: 9px 0;
+	}
+	.band.whole .line {
+		white-space: normal;
 	}
 	.line {
 		white-space: nowrap;

@@ -7089,5 +7089,370 @@
 	"search_why_title": "TITLE",
 	"search_why_also": "ALSO",
 	"search_why_volume": "VOLUME",
-	"search_why_tag": "TAG"
+	"search_why_tag": "TAG",
+	"many_title": "DUPLICATES · MANY AT ONCE",
+	"many_short": "MANY AT ONCE",
+	"many_library": "LIBRARY",
+	"many_books": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "1 BOOK",
+				"countPlural=*": "{n} BOOKS"
+			}
+		}
+	],
+	"many_rows": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "1 ROW",
+				"countPlural=*": "{n} ROWS"
+			}
+		}
+	],
+	"many_same": "SAME LANGUAGE",
+	"many_unknown": "LANGUAGE NOT KNOWN",
+	"many_unknown_short": "NOT KNOWN",
+	"many_one_at_a_time": "ONE AT A TIME",
+	"many_same_say": "Both copies are in the same language. Every row is ticked; press a row that looks wrong to leave it out.",
+	"many_unknown_say_a": "At least one copy doesn't say its language, and a translation has the same drawings.",
+	"many_unknown_say_b": "Look at the words on the pages.",
+	"many_unknown_say_c": "If they are not in the same language, leave the row out. Nothing here is ticked for you.",
+	"many_least_first": "LEAST ALIKE FIRST ↓",
+	"many_section_done": "Every one of these is settled.",
+	"many_stays": "STAYS",
+	"many_goes": "GOES",
+	"many_would_stay": "WOULD STAY",
+	"many_would_go": "WOULD GO",
+	"many_a_copy": "A COPY",
+	"many_hidden": "HIDDEN",
+	"many_left_out": "LEFT OUT · STAYS IN THE REVIEW",
+	"many_sharper": "SHARPER",
+	"many_more_pages": "MORE PAGES",
+	"many_yours_rule": "YOU READ, RATED OR SHELVED IT",
+	"many_first": "DOWNLOADED FIRST",
+	"many_your_pick": "YOUR PICK",
+	"many_picked_other": "TSUNDOKU PICKED THE OTHER: {rule}",
+	"many_choose": "CHOOSE WHICH STAYS",
+	"many_none_wins": "NO COPY WINS AGAINST THE OTHERS",
+	"many_over": "{size} OVER {others}",
+	"many_and": "AND",
+	"many_missing": "THE OTHER IS MISSING {pages}",
+	"many_match": "{matched} OF {most} PAGES MATCH",
+	"many_takes_over": "TAKES OVER · {what}",
+	"many_keep_other": "KEEP THE OTHER",
+	"many_back_to_pick": "BACK TO THE PICK",
+	"many_compare": "COMPARE →",
+	"many_change": "CHANGE",
+	"many_leave_out": "LEAVE OUT",
+	"many_put_back": "PUT IT BACK",
+	"many_other_page": "OTHER PAGE",
+	"many_larger": "LARGER",
+	"many_smaller": "SMALLER",
+	"many_close": "CLOSE",
+	"many_which": "WHICH OF THE {n} STAYS?",
+	"many_others_go": "THE OTHERS GO",
+	"many_the_pick": "THE PICK",
+	"many_page": "P {n}",
+	"many_no_page": "NO PAGE TO SHOW · THE FILE DID NOT OPEN",
+	"many_no_page_run": "NOT TICKED WITH THE TEN",
+	"many_run": "ROWS {from}–{to}",
+	"many_run_out": "{n} LEFT OUT",
+	"many_run_ask": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "THE OTHER ONE HAS THE SAME LANGUAGE?",
+				"countPlural=*": "THE {n} NOT LEFT OUT HAVE THE SAME LANGUAGE?"
+			}
+		}
+	],
+	"many_tick": "TICK THE {n}",
+	"many_untick": "UNTICK THE {n}",
+	"many_say_leave": "IT STAYS IN THE REVIEW",
+	"many_say_larger": "THE PAGES, THE WHOLE SCREEN",
+	"many_say_other_page": "WHEN THIS ONE HAS NO WORDS",
+	"many_say_keep_other": "THE {site} COPY GOES INSTEAD",
+	"many_say_compare": "EVERY FIELD AND PAGE OF THE TWO",
+	"many_ticked": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input copies",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "1 TICKED · {copies}",
+				"countPlural=*": "{n} TICKED · {copies}"
+			}
+		}
+	],
+	"many_copies_go": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "1 COPY GOES",
+				"countPlural=*": "{n} COPIES GO"
+			}
+		}
+	],
+	"many_until_confirm": "NOTHING GOES UNTIL YOU CONFIRM",
+	"many_nothing": "NOTHING TICKED",
+	"many_nothing_say": "TICK A ROW TO SETTLE IT",
+	"many_untick_all": "UNTICK ALL",
+	"many_settle": "SETTLE",
+	"many_settle_n": "SETTLE {n}",
+	"many_settle_ask": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "SETTLE 1 BOOK?",
+				"countPlural=*": "SETTLE {n} BOOKS?"
+			}
+		}
+	],
+	"many_keep_one": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "BOOK KEEPS ONE COPY",
+				"countPlural=*": "BOOKS KEEP ONE COPY"
+			}
+		}
+	],
+	"many_copies_go_word": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "COPY GOES",
+				"countPlural=*": "COPIES GO"
+			}
+		}
+	],
+	"many_space_trash": "GOES TO THE TRASH",
+	"many_space_back": "COMES BACK HERE",
+	"many_files": "FILES",
+	"many_language": "LANGUAGE",
+	"many_kept": "KEPT",
+	"many_undo_label": "UNDO",
+	"many_files_web": "FILES DOWNLOADED HERE ARE ERASED. YOUR OWN FILES STAY.",
+	"many_files_web_n": "{here} DOWNLOADED HERE · {folder} IN YOUR FOLDER, WHERE THEY STAY",
+	"many_files_local": "THEIR FILES ARE ERASED FROM THIS DEVICE. THE SPACE IS BACK AT ONCE.",
+	"many_lang_known": "EVERY COPY SAYS ITS LANGUAGE, AND EACH BOOK'S AGREE.",
+	"many_lang_unknown": [
+		{
+			"declarations": ["input count", "input n", "input all", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "1 OF THE {all} HAS A LANGUAGE NOT KNOWN. YOU TICKED IT.",
+				"countPlural=*": "{n} OF THE {all} HAVE A LANGUAGE NOT KNOWN. YOU TICKED THEM."
+			}
+		}
+	],
+	"many_show_n": "SHOW THE {n}",
+	"many_kept_say": "WHAT YOU DID MOVES TO THE COPY THAT STAYS: RATING, FAV, READING, SHELVES AND HIGHLIGHTS.",
+	"many_undo_say": "UNTIL YOU LEAVE THE REVIEW OR DECIDE AGAIN.",
+	"many_then_self": "THEN THE FILES MOVE TO THE TRASH",
+	"many_then_web": "THEN THEY LEAVE THE LIBRARY",
+	"many_then_local": "THEN THE FILES ARE ERASED",
+	"many_showing": "SHOWING THE {n} TICKED, OF {all}",
+	"many_showing_say": "UNTICK ONE HERE AND IT IS OUT OF THE BATCH",
+	"many_show_all": "SHOW ALL {n}",
+	"many_waits": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input copies",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "1 BOOK SETTLED · {copies}",
+				"countPlural=*": "{n} BOOKS SETTLED · {copies}"
+			}
+		}
+	],
+	"many_copies_wait": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "1 COPY WAITS TO GO",
+				"countPlural=*": "{n} COPIES WAIT TO GO"
+			}
+		}
+	],
+	"many_one_waits": "YOUR LAST DECISION WAITS",
+	"many_undo_until": "UNDO UNTIL YOU LEAVE OR DECIDE AGAIN",
+	"many_undo": "UNDO",
+	"many_now_self": "MOVE THEM NOW",
+	"many_now_web": "TAKE THEM OUT NOW",
+	"many_now_local": "ERASE THEM NOW",
+	"many_run_self": "MOVING DUPLICATES TO THE TRASH",
+	"many_run_web": "DUPLICATES LEAVING THE LIBRARY",
+	"many_run_local": "ERASING DUPLICATES",
+	"many_of": "{n} OF {all}",
+	"many_can_leave": "YOU CAN LEAVE",
+	"many_undo_ended": "UNDO ENDED WHEN IT BEGAN",
+	"many_keep_tab": "KEEP THIS TAB OPEN · CLOSED, THE REST WAITS FOR THE NEXT VISIT",
+	"many_done_self": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "1 DUPLICATE WENT TO THE TRASH",
+				"countPlural=*": "{n} DUPLICATES WENT TO THE TRASH"
+			}
+		}
+	],
+	"many_done_web": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "1 DUPLICATE LEFT THE LIBRARY",
+				"countPlural=*": "{n} DUPLICATES LEFT THE LIBRARY"
+			}
+		}
+	],
+	"many_done_local": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "1 DUPLICATE WAS ERASED",
+				"countPlural=*": "{n} DUPLICATES WERE ERASED"
+			}
+		}
+	],
+	"many_done_books": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "1 BOOK KEEPS ONE COPY",
+				"countPlural=*": "{n} BOOKS KEEP ONE COPY"
+			}
+		}
+	],
+	"many_in_trash": "{size} IN THE TRASH FOLDER",
+	"many_freed": "{size} FREE AGAIN",
+	"many_came_back": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "1 CAME BACK",
+				"countPlural=*": "{n} CAME BACK"
+			}
+		}
+	],
+	"many_still_waiting": "{n} STILL WAITING",
+	"many_part": "DUPLICATES NOT ALL SETTLED · {what}",
+	"many_see_which": "SEE WHICH →",
+	"many_result_label": "00 — SETTLED, NOT ALL OF IT",
+	"many_result_done": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "1 book is done.",
+				"countPlural=*": "{n} books are done."
+			}
+		}
+	],
+	"many_result_back": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "1 came back.",
+				"countPlural=*": "{n} came back."
+			}
+		}
+	],
+	"many_result_wait": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "1 is still waiting.",
+				"countPlural=*": "{n} are still waiting."
+			}
+		}
+	],
+	"many_back_label": "01 — CAME BACK, NOT DECIDED",
+	"many_wait_label": "02 — STILL WAITING",
+	"many_try_again": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "TRY IT AGAIN",
+				"countPlural=*": "TRY THE {n} AGAIN"
+			}
+		}
+	],
+	"many_back_to_list": "BACK TO THE LIST · {n}",
+	"many_empty_label": "00 — NOTHING TO SETTLE TOGETHER",
+	"many_empty_title": "What is left needs a look at each pair.",
+	"many_empty_maybe": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "1 may be a part of a bigger book, since the page counts are far apart.",
+				"countPlural=*": "{n} may be a part of a bigger book, since their page counts are far apart."
+			}
+		}
+	],
+	"many_empty_folds": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "1 is in two languages, which fold into one book and are never deleted.",
+				"countPlural=*": "{n} are in two languages, which fold into one book and are never deleted."
+			}
+		}
+	],
+	"many_empty_other": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "1 has two copies that are each in a series, or already hold two languages.",
+				"countPlural=*": "{n} have copies that are each in a series, or already hold two languages."
+			}
+		}
+	],
+	"many_empty_all": "Every pair has been settled. New books are compared as they arrive.",
+	"many_back_library": "BACK TO LIBRARY",
+	"many_refused_rows": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "1 ROW WAS NOT SETTLED · THE LIBRARY CHANGED",
+				"countPlural=*": "{n} ROWS WERE NOT SETTLED · THE LIBRARY CHANGED"
+			}
+		}
+	],
+	"many_refused_say": "IT IS IN THE REVIEW AS IT IS NOW",
+	"many_too_late": "ALREADY BEING CARRIED OUT · NOTHING TAKEN BACK",
+	"many_leave_it_out": "LEAVE IT OUT",
+	"many_keep_letter": "KEEP {letter}",
+	"many_tv_hint": "OK TICKS A ROW · HOLD OK TO CHANGE IT",
+	"many_tick_name": "Settle {title}"
 }

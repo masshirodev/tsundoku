@@ -122,4 +122,23 @@ class LocalFilesTest {
 		// Three bytes each in UTF-8, as a Japanese title is.
 		assertFalse(LocalFiles.safe("a/${"あ".repeat(84)}/c.cbz"))
 	}
+	@Test
+	fun `a chapter of 0 bytes is not listed, nor counted`() {
+		put("local/Made Up (EN)/A Strip/Ch. 3.cbz", "")
+		assertEquals(
+			listOf("Made Up (EN)/A Strip/Ch. 1.cbz", "Made Up (EN)/A Strip/Ch. 2.cbz"),
+			files.list().map { it.path }.sorted()
+		)
+		assertEquals(10L, files.bytes())
+	}
+
+	@Test
+	fun `a start drops a chapter of 0 bytes too, and the folders it leaves empty`() {
+		put("local/Made Up (EN)/A Strip/Ch. 3.cbz", "")
+		put("local/Other (EN)/Alone/Ch. 1.cbz", "")
+		files.tidy()
+		assertFalse(File(kept, "local/Made Up (EN)/A Strip/Ch. 3.cbz").exists())
+		assertFalse(File(kept, "local/Other (EN)").exists())
+		assertEquals("the whole ones stay", listOf(3L, 7L), files.list().map { it.bytes }.sorted())
+	}
 }

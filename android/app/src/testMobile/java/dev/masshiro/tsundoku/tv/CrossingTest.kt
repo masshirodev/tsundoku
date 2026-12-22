@@ -1,5 +1,6 @@
 package dev.masshiro.tsundoku.tv
 
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -15,7 +16,10 @@ import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.util.Random
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 /** How a call crosses to the engine's process. Over byte arrays: the socket pair is the emulator's to try. */
@@ -132,4 +136,128 @@ class CrossingTest {
 		assertEquals(0, ended)
 		assertThrows(IOException::class.java) { calls.during(Closeable {}) { error("asked after the end") } }
 	}
+	// ---- the engine's side of a hang-up (HungUpWatch) -----------------------------------------
+
+	private val watches = mutableListOf<HungUpWatch>()
+
+	private fun watch(periodMs: Long = 20) = HungUpWatch(periodMs).also { watches += it }
+
+	@After
+	fun stopWatching() {
+		watches.forEach { it.close() }
+	}
+
+	@Test
+	fun `a call whose caller hangs up is interrupted, and its wait ends at once`() {
+		val watch = watch()
+		val gone = AtomicBoolean(false)
+		val waiting = CountDownLatch(1)
+		var ended: String? = null
+		val call =
+			thread {
+				ended =
+					try {
+						watch.during({ gone.get() }) {
+							waiting.countDown()
+							// A site that never answers: only an interrupt ends this before its time.
+							CountDownLatch(1).await(30, TimeUnit.SECONDS)
+							"answered"
+						}
+					} catch (_: InterruptedException) {
+						"interrupted"
+					}
+			}
+		assertTrue(waiting.await(5, TimeUnit.SECONDS))
+		Thread.sleep(100)
+		val began = System.nanoTime()
+		gone.set(true)
+		call.join(10_000)
+		val tookMs = (System.nanoTime() - began) / 1_000_000
+		assertEquals("interrupted", ended)
+		assertTrue("ended in $tookMs ms", tookMs < 2_000)
+	}
+
+	@Test
+	fun `a call whose caller stays is never interrupted`() {
+		val watch = watch()
+		val asked = AtomicInteger()
+		val said =
+			watch.during({
+				asked.incrementAndGet()
+				false
+			}) {
+				Thread.sleep(300)
+				Thread.currentThread().isInterrupted
+			}
+		assertFalse(said)
+		assertTrue("it was asked meanwhile, ${asked.get()} times", asked.get() >= 3)
+	}
+
+	@Test
+	fun `a thread that served a call whose caller had gone is never interrupted in its next`() {
+		val watch = watch(periodMs = 1)
+		val one = Executors.newSingleThreadExecutor()
+		try {
+			repeat(30) {
+				val ended = AtomicBoolean(false)
+				// Gone as the call ends, and said slowly: by the time the watcher would
+				// interrupt, the call has ended and the thread has the next one.
+				val gone = {
+					val said = ended.get()
+					if (said) Thread.sleep(5)
+					said
+				}
+				one.submit<Unit> {
+					watch.during(gone) {
+						ended.set(true)
+						try {
+							Thread.sleep(2)
+						} catch (_: InterruptedException) {
+							// Its caller had gone: an interrupt here is this call's own.
+						}
+					}
+				}.get(5, TimeUnit.SECONDS)
+				val next =
+					one.submit<String> {
+						try {
+							watch.during({ false }) {
+								Thread.sleep(20)
+								"slept"
+							}
+						} catch (_: InterruptedException) {
+							"interrupted for another call"
+						}
+					}
+				assertEquals("call $it", "slept", next.get(5, TimeUnit.SECONDS))
+			}
+		} finally {
+			one.shutdownNow()
+		}
+	}
+
+	@Test
+	fun `an interrupt meant for a call that ended is not left for what its thread does next`() {
+		val watch = watch(periodMs = 1)
+		val gone = AtomicBoolean(false)
+		val left =
+			watch.during({ gone.get() }) {
+				gone.set(true)
+				// Ends whether or not it was told, as a call that had its answer already does.
+				val until = System.nanoTime() + 200_000_000
+				while (System.nanoTime() < until && !Thread.currentThread().isInterrupted) Thread.yield()
+				Thread.currentThread().isInterrupted
+			}
+		assertTrue("the watcher did interrupt it", left)
+		assertFalse("and its thread is clear after", Thread.currentThread().isInterrupted)
+	}
+
+	@Test
+	fun `closing the watcher leaves no thread behind`() {
+		val watch = HungUpWatch(20)
+		assertTrue(lookers().isNotEmpty())
+		watch.close()
+		assertTrue(lookers().isEmpty())
+	}
+
+	private fun lookers() = Thread.getAllStackTraces().keys.filter { it.name == HungUpWatch.NAME && it.isAlive }
 }
