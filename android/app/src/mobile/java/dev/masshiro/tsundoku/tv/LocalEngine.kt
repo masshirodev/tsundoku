@@ -42,7 +42,7 @@ object LocalEngine {
 			holder ?: EngineHolder<IBinder>(WAIT_MS, { bind(app, it) }, { unbind(app, it) }).also { holder = it }
 		}
 
-	/** Starts it if it has not been, and waits. Off the main thread. */
+	/** Starts it if it has not been, and waits. Off the main thread. Never throws: [handle] doesn't. */
 	fun warm(app: Application) {
 		handle(app, "", "")
 	}
@@ -50,12 +50,30 @@ object LocalEngine {
 	/**
 	 * One call, in the engine's frame, once it has started. Off the main thread:
 	 * it can wait on a site. [calls] lets whoever asked stop waiting.
+	 *
+	 * Never throws, on either path: LOCAL's page and [warm] call it on an
+	 * executor's thread, where a throw reaches Android's default handler and
+	 * ends the app. A caller interrupted while it waits (its page closed) is
+	 * answered [EngineHolder.LEFT]; anything else that went wrong is an engine
+	 * that is down ([EngineHolder.ABSENT]). An `Error` is not caught.
 	 */
 	fun handle(app: Application, head: String, body: String, calls: OpenCalls? = null): String {
 		val said = withoutUserAgent(head)
-		if (engineApart(Build.VERSION.SDK_INT)) return holderOf(app).call { callEngine(it, app, said, body, calls) }
-		SourceChecks.ask = DeskHere(app)
-		return EngineHere.handle(app, said, body)
+		return try {
+			if (engineApart(Build.VERSION.SDK_INT)) {
+				holderOf(app).call { callEngine(it, app, said, body, calls) }
+			} else {
+				SourceChecks.ask = DeskHere(app)
+				EngineHere.handle(app, said, body)
+			}
+		} catch (_: InterruptedException) {
+			Thread.currentThread().interrupt()
+			EngineHolder.LEFT
+		} catch (e: Exception) {
+			// Its class alone: a message could carry a call's words.
+			Log.w(LOG, "the engine could not be asked: ${e.javaClass.simpleName}")
+			EngineHolder.ABSENT
+		}
 	}
 
 	private fun bind(app: Application, attempt: EngineHolder.Attempt<IBinder>): Boolean {

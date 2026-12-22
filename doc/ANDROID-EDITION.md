@@ -221,7 +221,12 @@ lets it, and its answer is the site's own cookies, never one of tsundoku's
 could not have a WebView folder of its own: it would share the app's, cookies and
 all. So the engine stays in the app's process (`engineApart`), and an extension's
 WebView still shares the app's cookie jar. Nobody has seen that path run: only an
-Android 14 image is installed here.
+Android 14 image is installed here. On it, `LocalEngine.warm` and every call
+answer and never throw: a start that failed, or a page closed while the engine
+starts, is an `ERR` the page reads as an engine that is down, where before either
+would have ended the app. That is fixed in the code and tested on the JVM, not
+seen; [`ANDROID.md`](ANDROID.md)'s Device checks have the walk, "THIS PHONE on
+Android 8", not walked.
 
 **Calls.** Each is a socket pair of its own (`Crossing`), because Android's binder
 has about 1 MB for all of a process's calls and an APK or a slice of video is

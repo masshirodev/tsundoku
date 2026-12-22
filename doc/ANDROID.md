@@ -2169,6 +2169,77 @@ pid>`, and on LOCAL's page `Network.setCookie` with the name
 5. `File app_webview: opened, a computer's sign-in in it` is what a process of its
    own does not close ([`ANDROID-EDITION.md`](ANDROID-EDITION.md), "Trust").
 
+### THIS PHONE on Android 8 (API 26 or 27)
+
+**Not walked.** Nobody has run THIS PHONE on Android 8 or 8.1: only an Android 14
+image was ever installed for these checks. There the engine runs in the app's
+process (`engineApart`), so none of the `:engine` checks above apply, and an
+extension's WebView shares the app's cookie jar (2 of "The app's cookies and an
+extension" finds the cookie). What the JVM holds: the version rule
+(`EngineProcessTest`), and that neither `LocalEngine.warm` nor `LocalEngine.handle`
+throws on this path (a failed start or an interrupted wait is an `ERR` answer,
+`EngineHolderTest` and `EngineProcessTest`). Before the fix either could end the
+app; the fix is in the code and not seen.
+
+An emulator with a `google_apis_playstore` image of API 26 or 27, the debug build,
+the made-up extension and site of `android/app/src/device/` (its README), and
+`adb logcat -s TsundokuLocal TsundokuKeep TsundokuCheck AndroidRuntime` beside it.
+
+**What the edition needs of the WebView**, read from the code and the docs:
+`WebViewFeature.WEB_MESSAGE_LISTENER` (without it the page has no engine and no
+fetcher, [`ANDROID-EDITION.md`](ANDROID-EDITION.md), "The bridge") and
+`SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST` (without it LOCAL cannot start:
+`LocalHost.attach` logs and stops); OPFS with `createSyncAccessHandle` (the server's
+worker refuses to start without it, `web/worker.js`, and names it `SYNCHRONOUS
+FILE ACCESS`); and `CompressionStream` with `deflate-raw` for SAVE THIS LIBRARY
+(Chromium 103, "Saving the library" above). The first Chromium version with each
+of the other three is not written anywhere in this repository: unchecked. WebView
+113 ran all of it on the Android 14 image.
+
+1. **The WebView first.** Before anything else, note the image's WebView version
+   (`adb shell dumpsys webviewupdate`, the current package's version). Open the
+   app: THIS PHONE opens, the log has neither `no service worker interception on
+this WebView: LOCAL cannot start` nor `no web message listener on this WebView:
+LOCAL has no engine and no fetcher`, and the page names nothing missing. If any
+   of them shows, update Android System WebView from the Play Store and try again;
+   note which version first ran it. If the image's WebView cannot be updated far
+   enough, stop here and write down the version this edition needs.
+2. `adb shell ps -A | grep tsundoku`: one process, the app's. No `…:engine`.
+3. **Browse.** THIS PHONE › BROWSE › EXTENSIONS: add the made-up repository,
+   INSTALL it, and open Made Up: its list comes. The log says `engine
+{"ok":true,…}` once.
+4. **Read.** Open a series of Made Up and a chapter online: every page draws.
+5. **A download with the app closed.** + ADD, then DETAILS › DOWNLOAD › FIRST 10,
+   and swipe the app away at once. The notification stays and counts up, and the
+   chapters land: `adb shell run-as dev.masshiro.tsundoku.app.spike find
+files/kept/local -type f` lists a `.cbz` each, none of 0 bytes, and no `.part`
+   once the queue is done. `adb shell dumpsys activity processes` shows the one
+   process as a foreground service's (`FGS`).
+6. **A site's check.** `curl 'http://127.0.0.1:8791/mode?is=alone'`, open Made Up
+   Check: its list comes, and the log says `passed`. Then `tap`: after 12 s the
+   check's page is over the app, and its button lets the source in (1 and 2 of "A
+   site's check on THIS PHONE").
+7. **The page closed while the engine starts.** `adb shell am force-stop` the app,
+   open it on THIS PHONE and press BACK, or swipe it away, within the first second,
+   before the log says `engine`. The app does not end with an error
+   (`adb logcat -b crash` has nothing of the app's), and the log says `engine
+{"ok":true,…}` once, a little later. Open it again: BROWSE answers, and the log
+   has no second `engine` line.
+8. **A start that fails.** Force-stop the app, and put a file where the engine's
+   folder is: `run-as … mv files/engine files/engine.away`, then `run-as … touch
+files/engine`. Open THIS PHONE and a source: the log says `the engine did not
+start: …`, the source says it is not answering (`NOT ANSWERING · THE EXTENSION
+ENGINE ON THIS DEVICE`), and the app stays. Each press of ← and the source again
+   logs another failed start, quickly, and no more. Now, without closing the app,
+   `run-as … rm files/engine` and `run-as … mv files/engine.away files/engine`,
+   and press ← and the source again: the log says `engine {"ok":true,…}`, and the
+   list comes. Whether a file in the folder's place does fail the start is itself
+   unchecked: if the log says `engine {"ok":true…` at the first open, note it, and
+   try `run-as … chmod 000 files/engine` instead.
+9. **A call nobody waits for.** Open Made Up Check with `tap`, and swipe the app
+   away in the first 12 s. Open it again: it answers as before, and the app did not
+   end with an error.
+
 ### A file of the reader's own
 
 Nobody has seen Android's sheet for a page's file input: the JVM's tests stop before it.
@@ -2444,7 +2515,9 @@ has not got:
   own. Then read from the source: the manifest's service, the WebView's folder named
   before anything else, OkHttp given its list, what neither side may name, and the
   engine's door handing each call its caller's hang-up to the watcher, which is
-  the engine's process's alone.
+  the engine's process's alone; `LocalEngine.warm` going through `handle`, and
+  both of `handle`'s paths inside its catch, which takes an `Exception` and never
+  an `Error`.
 - `CheckWebViewTest` (phone only): read from the source, as `ListenerWiringTest` is:
   no bridge on a check's WebView, its profile before anything else, what it is
   refused.

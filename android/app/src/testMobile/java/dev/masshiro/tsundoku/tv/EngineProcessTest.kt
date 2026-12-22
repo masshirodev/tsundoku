@@ -97,4 +97,17 @@ class EngineProcessTest {
 		// And the watcher is the engine's process's alone: the app's side never starts its thread.
 		assertTrue(service.indexOf("val hangUps = HungUpWatch(") in service.indexOf("private object EngineProcess") until service.indexOf("private const val CALL"))
 	}
+
+	@Test
+	fun `warm goes through handle, and handle's two paths are inside its catch`() {
+		val local = code(mobile.resolve("LocalEngine.kt"))
+		fun body(of: String) = local.substring(local.indexOf(of)).substringAfter("{").substringBefore("\n\t}")
+		assertEquals("handle(app, \"\", \"\")", body("fun warm(app: Application)").trim())
+		val handle = body("fun handle(app: Application, head: String, body: String, calls: OpenCalls? = null)")
+		val inside = handle.substringAfter("return try {").substringBefore("} catch (_: InterruptedException)")
+		assertTrue(handle, inside.contains("holderOf(app).call {") && inside.contains("EngineHere.handle(app, said, body)"))
+		assertTrue(handle, handle.contains("catch (e: Exception)"))
+		assertFalse("an Error is not an engine that is down", handle.contains("Throwable"))
+		assertEquals("one way to the engine in it", 1, Regex("EngineHere\\.handle\\(").findAll(handle).count())
+	}
 }
