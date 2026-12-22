@@ -37,7 +37,30 @@ vi.stubGlobal('caches', {
 	delete: async (n: string) => store.delete(n)
 });
 
-const { forget, heldOnDevice, idsInPath, sweepHidden, SCREENS_CACHE } =
+/**
+ * The old-copy pass itself is device.ts' (device-cache.spec.ts): here, only
+ * when the sweep runs it. It answers `passLeaves` (whether nothing old is
+ * left), and records what the entries bucket held when it ran.
+ */
+let passLeaves = true;
+const passSaw: string[][] = [];
+vi.mock('$lib/cache/device', async (actual) => ({
+	...(await actual<typeof import('$lib/cache/device')>()),
+	refreshOldReaders: vi.fn(async () => {
+		passSaw.push(store.get('tsundoku-entries')?.paths() ?? []);
+		return passLeaves;
+	})
+}));
+
+/** localStorage, as the sweep's mark needs it. */
+const kept = new Map<string, string>();
+vi.stubGlobal('localStorage', {
+	getItem: (k: string) => kept.get(k) ?? null,
+	setItem: (k: string, v: string) => void kept.set(k, v),
+	removeItem: (k: string) => void kept.delete(k)
+});
+
+const { forget, heldOnDevice, idsInPath, sweep, sweepHidden, OLD_READERS_MARK, SCREENS_CACHE } =
 	await import('$lib/cache/sweep');
 
 const ENTRIES = 'tsundoku-entries';
@@ -172,5 +195,54 @@ describe('the sweep', () => {
 		const fetcher = vi.fn();
 		expect(await sweepHidden(fetcher as never)).toBe(0);
 		expect(fetcher).not.toHaveBeenCalled();
+	});
+});
+
+describe('the old-copy pass, after the hide sweep', () => {
+	const answers = (gone: { series: number[]; entries: number[] }) =>
+		vi.fn(async () => Response.json(gone)) as never;
+	beforeEach(() => {
+		kept.clear();
+		passSaw.length = 0;
+		passLeaves = true;
+	});
+
+	it('runs once the hidden series are let go, then once per build', async () => {
+		await sweep({ build: 'b1', fetcher: answers({ series: [7], entries: [] }) });
+		expect(passSaw).toHaveLength(1);
+		// Series 7, hidden since, was let go before the pass looked.
+		expect(passSaw[0].some((p) => p === '/read/70')).toBe(false);
+		expect(passSaw[0]).toContain('/read/50');
+		expect(kept.get(OLD_READERS_MARK)).toBe('b1');
+		await sweep({ build: 'b1', fetcher: answers({ series: [], entries: [] }) });
+		expect(passSaw).toHaveLength(1);
+		// A new build may have changed the reader's data again.
+		await sweep({ build: 'b2', fetcher: answers({ series: [], entries: [] }) });
+		expect(passSaw).toHaveLength(2);
+		expect(kept.get(OLD_READERS_MARK)).toBe('b2');
+	});
+
+	it('a pass cut short leaves no mark, and runs again on the next sweep', async () => {
+		passLeaves = false;
+		await sweep({ build: 'b1', fetcher: answers({ series: [], entries: [] }) });
+		expect(kept.has(OLD_READERS_MARK)).toBe(false);
+		passLeaves = true;
+		await sweep({ build: 'b1', fetcher: answers({ series: [], entries: [] }) });
+		expect(passSaw).toHaveLength(2);
+		expect(kept.get(OLD_READERS_MARK)).toBe('b1');
+	});
+
+	it('waits while reveal is on, and while the workstation can’t be asked', async () => {
+		await sweep({ build: 'b1', reveal: true, fetcher: answers({ series: [], entries: [] }) });
+		await sweep({
+			build: 'b1',
+			fetcher: (async () => Promise.reject(new TypeError('offline'))) as never
+		});
+		await sweep({
+			build: 'b1',
+			fetcher: (async () => new Response(null, { status: 503 })) as never
+		});
+		expect(passSaw).toHaveLength(0);
+		expect(kept.has(OLD_READERS_MARK)).toBe(false);
 	});
 });

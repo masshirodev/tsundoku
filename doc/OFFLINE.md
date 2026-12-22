@@ -46,11 +46,40 @@ each showing how many of the selection it would change.
 
 **Never cached:** a hidden series (hidden directly or by its root), anything
 while reveal is on, and anything while incognito. The cache is something left
-on the tablet, and those modes leave nothing behind.
+on the tablet, and those modes leave nothing behind. The cache refuses them
+itself: every keep (`keepAhead`, `cacheBook`, `cacheMany`,
+`keepEpisodesAhead`) is given the facts (`{ hidden, reveal, incognito }`) by
+its caller and, when one is set, asks the workstation nothing and puts
+nothing (`mayLeave`, `src/lib/cache/privacy.ts`). The outbox asks the same
+rule of the same facts (`mayQueue`, "Writes that wait").
 
 ## How an entry is cached
 
-`src/lib/cache/device.ts` writes into the `tsundoku-entries` bucket:
+### One module per bucket
+
+The device keeps three buckets apart on purpose (their budgets, writers and
+lifetimes differ), and each is one module under `src/lib/cache/buckets/`
+that owns its name, its "already kept" test and the check an answer passes
+before it is put. The service worker imports them, so they reach no `$app`,
+no runes and not `src/lib/offline.svelte.ts`, which imports the names from
+them instead.
+
+| Bucket              | Module        | Written by              | May be put                                                | Already kept (`kept`)                                                                              |
+| ------------------- | ------------- | ----------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `tsundoku-entries`  | `entries.ts`  | the readers and ↓ CACHE | a reader copy by `readerCopy`; an API answer by `apiCopy` | a chapter's marker at the manifest's version; a novel's entry's marker naming this book (its `v=`) |
+| `tsundoku-episodes` | `episodes.ts` | the player and ↓ CACHE  | the same two checks                                       | the episode's marker, and a one-byte probe saying the workstation's file is the same               |
+| `tsundoku-screens`  | `screens.ts`  | the service worker only | `storable`: `ok`, this origin, not `no-store`             | a copy under the screen's path, whatever its query (the library's CONTINUE offline)                |
+
+`readerCopy` and `apiCopy` sit in `buckets/base.ts` with what the buckets
+share (opening one, reading and writing a marker). The screens bucket's check
+is not `readerCopy`: that one reads a reader's `__data.json` and keeps it,
+and judges a page a keep pass asked for by name, while a screen is whatever
+was navigated to, kept as it passes through the worker, and its
+`__data.json` is never kept (SvelteKit sends each one `no-store`). The
+worker writes nothing into the other two buckets: it only reads them.
+
+`src/lib/cache/device.ts` fills and empties the first two, and is where the
+refusal sits (below, "Never cached"). It writes into `tsundoku-entries`:
 
 - the manifest (`/api/entries/<id>/pages`);
 - every page image;
@@ -65,7 +94,7 @@ and the reader's page and data are fetched again on every pass**: the pages
 keep their version, while what the reader is given changes with a release
 (migration 83 turned `ocr: { japanese }` into `ocr: { pack }`) and OCR reads a
 chapter after it is kept. A copy is replaced only by this chapter's own reader
-(`readerCopy` in `src/lib/cache/device.ts`), so a failed pass never costs the
+(`readerCopy` in `src/lib/cache/buckets/base.ts`), so a failed pass never costs the
 device what it had: the page must be `ok` and not redirected (`fetch`
 follows a sign-in, or the load sending a folded book or a shadowed chapter on,
 to another page's 200), and `__data.json`, for which SvelteKit answers a
@@ -76,29 +105,53 @@ is on: the hook marks it `no-store` then, and only the page can tell, since
 SvelteKit marks every `__data.json` `private, no-store` itself. **That one check passes every reader copy the
 device keeps**: a chapter's, a novel's (`cacheBook`) and an episode's
 (`cacheEpisode`). Signed out, the manifest asked first answers 401 and the
-pass stops before either. An API answer (an episode's file, its subtitles,
-the answer naming them) is kept only `ok` and not redirected: `/api/` answers
-a 401 signed out, never a redirect.
+pass stops before either. Every API answer (a chapter's manifest, page images
+and text; an episode's file, its subtitles and the answer naming them) is
+kept only `ok` and not redirected (`apiCopy`): `/api/` answers a 401 signed
+out, never a redirect.
 
 **Where an entry's copies sit is one list** (`idsInPath`,
 `src/lib/cache/policy.ts`): the reader's drop (`dropEntry`), the player's
 (`dropEpisode`), the budget's and the hide sweep (`src/lib/cache/sweep.ts`)
 all read it, so none can leave a copy another one knows.
 
-**A copy kept before a release can still be old.** A pass runs only for the
-series open in the reader (`keepAhead`), or for the chapters the series screen
-is asked to keep (`cacheMany`), so a chapter kept from another series keeps its
-old reader data until that series is read, or kept again, online. The reader
-reads such a copy's `ocr.japanese` as the `ja` pack (`readerPackId`,
-`src/lib/ocr/place.ts`), and the series screen, whose copy is the service
-worker's network-first one, reads its `japanese` as `reads` (`ocrPlaceOf`,
-same file); [`LANGUAGES.md`](LANGUAGES.md), "OCR". Dropping those fallbacks
-needs every kept copy refreshed first: a one-time sweep over the markers
-(`listCached`) fetching each entry's `/read/<id>` and `__data.json`, which
-costs two requests per kept chapter on the first online open after the
-release (a phone with a few hundred kept chapters asks a few hundred pages of
-the workstation at once, so it would want pacing), and does nothing for the
-series screens, which refresh only when opened. Not built.
+**A copy kept before a release is brought up to date once per build.** A
+keep pass runs only for the series open in the reader (`keepAhead`), or for
+the chapters the series screen is asked to keep (`cacheMany`), so a chapter
+kept from another series would keep its old reader data until that series is
+read, or kept again, online. Migration 83 is the case in point: it turned the
+reader's `ocr: { japanese }` into `ocr: { pack }`, and a copy of the old shape
+opens offline with no blocks and no LOOK UP.
+
+So the layout's sweep (`sweep`, `src/lib/cache/sweep.ts`), after it has let go
+of what was hidden since, runs `refreshOldReaders` (`src/lib/cache/device.ts`)
+once per build:
+
+1. it reads every kept `/read/<id>` and `__data.json` off the entries bucket,
+   with no request, and finds the ones of the old shape (`oldReader`,
+   `buckets/entries.ts`);
+2. it asks the workstation for those only, three at a time, through the same
+   `readerCopy` a keep pass uses;
+3. a copy the workstation answered but would not give again (the chapter
+   deleted, its load now redirecting) is **let go: its reader page and data
+   only**, never its pages or its marker. The chapter opens online, and the
+   next keep pass writes both again. Until then its ↓ mark stays and it does
+   not open offline: a kept chapter that does not open is honest, where one
+   that opens with no blocks is the bug.
+
+A `localStorage` mark (`tsundoku.reader-copies`) holds the build, and is set
+only when nothing old is left. A pass cut short leaves no mark, and the next
+sweep runs it again. That covers the device going offline, the workstation
+not answering or answering a 5xx, or the page closing. With reveal on the pass
+does not run: nothing rendered then is kept. Hidden series never come into it,
+because the hide sweep has let them go first, and the pass runs only once the
+workstation answered that.
+
+The series screen needs no such pass. SvelteKit sends every `__data.json`
+`no-store`, and the service worker has never stored one (`storable`), so the
+screens bucket holds documents only. A kept document runs its own build's
+scripts ("A screen kept under an older build"), which read the data written
+into it in the shape they were built for.
 
 The offline state (`src/lib/offline.svelte.ts`) reads the markers. From them
 come the library's CACHED shelf and dimmed uncached tiles, CONTINUE's "N OF M
@@ -145,13 +198,15 @@ without `content-length` still counts against the 3 GB.
 
 ## The service worker
 
-`src/service-worker.ts` answers from three caches:
+`src/service-worker.ts` answers from four caches, the last three named by
+their modules (above, "One module per bucket"):
 
 | Cache                    | What                                                                                           | How                                                                                                                             |
 | ------------------------ | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `tsundoku-shell-<build>` | this build's scripts, styles, fonts, statics                                                   | cache first; an old build's shell stays while a kept screen names it (below; the web edition: while an open tab runs it, c1138) |
-| `tsundoku-entries`       | cached chapters                                                                                | page images **cache first**; manifests and the reader's page network first, the cache when offline                              |
-| `tsundoku-screens`       | the last copy of each screen's document (`__data.json` is `no-store`, so its data is not kept) | network first; used only when the network fails                                                                                 |
+| `tsundoku-entries`       | cached chapters and novels                                                                     | page images and an EPUB **cache first**; manifests, text and the reader's page network first, the cache when offline            |
+| `tsundoku-episodes`      | an anime's kept episodes                                                                       | the file cache first, sliced for its ranges; its subtitles and answer network first                                             |
+| `tsundoku-screens`       | the last copy of each screen's document (`__data.json` is `no-store`, so its data is not kept) | network first, kept by `storable` (`buckets/screens.ts`); used only when the network fails                                      |
 
 Offline, a screen never seen falls back to the library's last copy where
 that copy can run: one level down (`/search`, `/settings`). Its files are
@@ -262,15 +317,20 @@ caches two chapters, hides the series and sees them go.
 
 ## Reading offline doesn't lose stats
 
-Every progress event is kept in this browser's `localStorage`
-(`tsundoku.pending`, up to 2000 events), with the time it happened, **before it
-is sent**, on every edition, and let go once the workstation has it. A
-workstation that stalls mid-answer (asleep, a tunnel that dropped the
-connection without closing it) costs nothing: the send gives up after
-`ANSWER_MS` (20 s, `answerTimeout` from `pending-highlights.ts`) and the event
-stays, and a page closed meanwhile leaves it kept, not lost. On a computer the
-reader's close on the way out is a beacon, which outlives the page, and is kept
-only when the beacon can't go.
+Reading progress is the reading kind of the device's outbox ("Writes that
+wait", below), which owns the store, the sender, its lock, the timer and what
+each answer means. What is reading's own:
+
+Every progress event is kept on the device, with the time it happened,
+**before it is sent**, on every edition, and let go once the workstation has
+it. It is written first to `localStorage` (`tsundoku.pending`, **the
+doorstep**), synchronously, and the outbox takes what waits there into its
+store at its next pass ("The doorstep", below). A workstation that stalls
+mid-answer (asleep, a tunnel that dropped the connection without closing it)
+costs nothing: the send gives up after `ANSWER_MS` (20 s, `send`'s limit) and
+the event stays, and a page closed meanwhile leaves it kept, not lost. On a
+computer the reader's close on the way out is a beacon, which outlives the
+page, and is kept only when the beacon can't go.
 
 The image reader, the text reader and the player send through one function,
 `sendProgress`, which builds the event and adds its moment and its id. Only
@@ -278,79 +338,185 @@ The image reader, the text reader and the player send through one function,
 the beacon; a close on a move inside the app is posted and kept like any other
 event until the workstation has it.
 
-What is kept is sent **when the app opens** (`+layout.svelte`, every edition),
-**every 15 seconds while anything waits**, **on coming back to the tab**, when
-the browser comes back online, and after the reader's next successful event.
-The timer and the return-to-tab listener exist only while something waits; a
-computer that says it's offline is asked nothing until it comes back. **One tab
-sends at a time**, by a `navigator.locks` lock (`tsundoku.pending`) where the
-browser has one. A plain-http address (a phone reading a computer's app) has no
-lock, since it needs a secure context, so two tabs there can send one event at
-once: **each event carries an id made on the device** (`eventId`, 32 hex
-digits, from `crypto.getRandomValues`, since `crypto.randomUUID` is missing on
-plain http), and the workstation records an id it already has once
-(doc/READING-LOG.md). A repeat answers `saved` like any other, so the device
-lets go of it, with `repeat` so the queue doesn't refresh the screen for it.
+**Each event carries an id made on the device** (`eventId`, 32 hex digits,
+from `crypto.getRandomValues`, since `crypto.randomUUID` is missing on plain
+http), and the workstation records an id it already has once
+(doc/READING-LOG.md). That is what makes a resend safe where the outbox's lock
+is missing (a plain-http address, a phone reading a computer's app) and when a
+tab of an older build, still open through an update, sends from the doorstep
+by its own lock. The doorstep is the one place such a tab still reaches: the
+outbox's store is closed to it (below). A repeat answers `saved` like any other, so the device lets go
+of it, with `repeat` so the outbox doesn't refresh the screen for it. Only an
+event the workstation took that it didn't have refreshes the screen
+(`flushPending`'s count).
 
 An event is dropped only when the workstation refuses that event for good, a
-4xx about it (an entry since removed, a series hidden again); a 5xx, no answer,
-a 401, 403, 408 or 429 keeps the whole queue for the next try, since the first
-flush after a reconnection often meets a workstation still starting
-(`tests/pending-queue.spec.ts`). `/api/reading` logs it at its own time
-(clamped to the last 30 days, never in the future), so history puts it on the
-day it was read. Replayed events **never move progress backwards**: position
-and last-opened only advance in time, so an old event arriving late can't undo
-something read since.
+4xx about it (an entry since removed, a series hidden again); everything else
+keeps it and the ones behind it for the next try, since the first pass after a
+reconnection often meets a workstation still starting
+(`tests/pending-queue.spec.ts`). A 2xx that is not JSON is a page served in
+the answer's place (a request that missed the service worker), and keeps it
+too. `/api/reading` logs it at its own time (clamped to the last 30 days,
+never in the future), so history puts it on the day it was read. Replayed
+events **never move progress backwards**: position and last-opened only
+advance in time, so an old event arriving late can't undo something read
+since.
 
 ## Writes that wait
 
-Reading progress waits in `localStorage` (above). **A highlight kept offline is
-the first other write that waits, and `src/lib/cache/pending-highlights.ts` is
-the mechanism for any like it**: an item names its own address and body,
-so a page and a quote go through it; a rating or FAV does not. It is in IndexedDB, so it outlives the app being closed,
-and it's sent by the layout (`+layout.svelte`, on opening and whenever the
-device's connection comes back), so it doesn't need a reader open; reading
-progress is sent the same way (above).
+**Every write that can't reach the workstation waits on the device's one
+outbox** (`src/lib/cache/outbox.ts`), survives the app being closed, and is
+sent at the next connection with no further press. It carries **reading
+progress** (`src/lib/cache/pending.ts`, above), **highlights**
+(`src/lib/cache/pending-highlights.ts`, below) and, on the self-hosted app,
+**saves**: a rating, FAV, a chosen cover, + SHELF and HIDE
+(`src/lib/cache/pending-saves.ts`, "Saves on it", below). Each kind adds only
+what is its own; everything below is the outbox's, for every kind alike.
 
-A quote's item holds the book's words, so a hidden series' reader and reveal never
+**Offline here is what the top of this page says: the workstation can't be
+reached.** The device may still report that it's online (the workstation
+asleep, the tunnel down), so a write also waits when its request comes back
+with no answer at all, not only when the device says offline. An answer of any
+status is the workstation speaking, and keeps its own band. **No answer in
+time is no answer**: every request the outbox and the screens that feed it
+make goes through `send` (`src/lib/net/send.ts`, [`WAITING.md`](WAITING.md),
+"Not answering"), which gives up after `ANSWER_MS` (20 s), so a workstation
+that took the connection and stopped leaves the write waiting on the device
+rather than pressed for good, and cannot hold the outbox's one sender. One
+given up may have landed after all; sent again it is the same one write
+(below).
+
+### An item, and the store
+
+An item names its own **key**, **kind** (`reading`, `highlight`, `save`), **address**
+and **body**, as the online write would have sent it, the moment it was made
+(`at`), and its tries. **One item per key**: two presses of one page are one
+item, a reading event is `reading:<its id>`. The store is this browser's
+IndexedDB (`tsundoku.highlights-queue`, store `items`). It keeps the name it
+had when only highlights waited in it, so a device updated with highlights
+waiting finds them where they were, and an item kept before items had kinds is
+a highlight.
+
+**An older build can't open it.** The outbox opens the database at version 2;
+every build from before it opened version 1 and read every item as a
+highlight, so it would post a reading event or a save in a highlight's shape,
+have it refused, and wipe it. Once a new build has opened the outbox, an old
+build's `open(…, 1)` fails (`VersionError`). Its scripts still run on the
+device (a tab left open through an update, a screen or reader kept under an
+older build: "A screen kept under an older build", above), but they can't list
+or send anything there and never see a reading event or a save. A highlight
+pressed in such a tab can't be kept on the device, and it says so, as for any
+store that won't open. The upgrade keeps the store and every highlight
+waiting in it; an old tab's connection holds the upgrade only until its
+transaction ends.
+
+**Each kind lists only its own.** The readers and `/highlights` draw what
+`waitingHighlights` lists, and a reading event waiting beside a highlight is
+no waiting page.
+
+### What an answer means
+
+One classifier, `arrival`, for every kind:
+
+| Answer                              | Means     | The item, and the ones behind it                                               |
+| ----------------------------------- | --------- | ------------------------------------------------------------------------------ |
+| 2xx                                 | `sent`    | removed; the rest go on                                                        |
+| no answer, none in time, a redirect | `stop`    | kept; on a computer the pass ends and everything waits for the next one        |
+| 401, 403, 408, 429                  | `stop`    | kept, as above: signed out, incognito on now, a proxy's limit, slow down       |
+| 5xx                                 | `stop`    | kept, as above: the workstation isn't ready                                    |
+| 502, for a highlight                | `later`   | waits five minutes, the rest go on; told after three tries (its source failed) |
+| 404, 410                            | `refused` | gone (the series or chapter deleted, or hidden since): told, never sent again  |
+| any other 4xx                       | `refused` | refused for good: told, never sent again                                       |
+
+408 and 429 say something of this moment and nothing of the item. Before the
+outbox a highlight read them as refused, so a proxy's 429 lost a quote's
+words; now they wait like a 503. A redirect is a page answering for the
+address (the sign-in, a captive portal), not the workstation answering for the
+write. A kind may read a 2xx closer: reading takes only one that is JSON
+(above). A refused reading event is dropped, since nothing on screen waits for
+it; a refused highlight is kept, stripped, until the reader has been told.
+
+### One sender, and when it tries
+
+**One pass sends everything, oldest first by when each write was made, every
+kind in one list** (`flushOutbox`; `flushPending` and `flushHighlights` are its
+two old names, kept). It runs one at a time in a tab by a flag, and across the
+tabs of the app by a lock (`navigator.locks`, named as the database) where the
+browser has one. A plain-http address (a phone reading a computer's app) has
+no lock, since it needs a secure context; there the workstation's own repeat
+rules hold (one highlight per page, one reading per id), and the lock only
+spares the traffic. A write being sent by its own press right now is left to
+it.
+
+**When it tries**, with no press: when the app opens and whenever the device's
+connection comes back (`+layout.svelte`, one flush for every kind), every 15
+seconds while anything waits (`RETRY_MS`), and on coming back to the app. The
+timer and the return-to-app listener exist only while something waits, and end
+with the outbox; a computer that says it's offline is asked nothing. A flush
+asked for during a pass (a press, the connection back) gets one more pass after
+it; the timer coming due during a pass doesn't, since the pass starts it again
+as it ends, so a silent workstation is asked once per pass, not twice.
+
+**Where the server is in the browser** (a tab, THIS PHONE: "Two questions"), a
+pass runs with the network off too, and a `stop` stops only its own item: one
+item the server fails on says nothing of the rest. A highlight's page still
+waits for the network, since it may have to come from its source.
+
+### Every tab hears it
+
+The outbox is the device's, so a write made in one tab is often sent by
+another. A pass tells the other tabs of the app over a `BroadcastChannel`
+named as the database: each sent or refused item by its key (and a
+highlight's entry), with what the other tabs may draw of the workstation's
+answer. A browser with no `BroadcastChannel` re-reads what waits at each of
+its own passes instead, which its timer runs every 15 seconds while its write
+waits.
+
+### The doorstep
+
+Reading's events are written first to `localStorage` (`tsundoku.pending`),
+because a page going away (`pagehide`) can write nothing else in time: an
+IndexedDB write started there is not promised to finish, and `localStorage` is
+written before the call returns. At each pass, under the lock and before it
+lists the store, the outbox takes what is on the doorstep in: read, put, then
+remove. An event put twice (a pass cut off between its put and its remove) is
+the one item, by its key. So every event goes in by the doorstep and none is
+ever only in memory, and one sent and answered at once never reaches the store
+at all. A device updated with events already on the doorstep loses none: the
+first pass takes them in. Where the store can't be opened (storage refused),
+the events are sent from the doorstep itself, as they were before the outbox,
+and are never lost to it.
+
+The doorstep holds what no pass has taken in yet, up to 2000 events. At that
+bound a new event is not kept, except a FINISH, which takes the place of the
+newest event that isn't one. The store itself sets no count: it is bounded by
+the browser's storage, and a put it refuses leaves the event on the doorstep.
+
+### What never waits
+
+A hidden series, reveal on and incognito queue nothing: the outbox is
+something left on the tablet, and those leave nothing (`mayQueue`, which the
+device cache's keep asks too). No item holds a series' title, only ids and a
+label such as `P. 5`, because a 404 can't say whether a series is gone or
+hidden since.
+
+It sends once by two things together: one item per key on the device, and the
+workstation answering the same write asked again with the one it already made
+(a resend after a reload, a tab that died between the POST and the removal,
+two tabs without a lock). So **a new kind needs an endpoint that answers a
+repeat with what it already made**, or sets a value rather than adding one.
+
+### Highlights on it
+
+A highlight that can't be kept waits on the outbox: a page's
+(`/api/highlights/pages`) or a passage's (`/api/highlights/quotes`), each
+under its own key (`keepKey`, `quoteKey`). A quote's item holds the book's words, so a hidden series' reader and reveal never
 queue one, and a refused one is stripped to its key and label. Each reader tells
 only its own: a quote refused is the text reader's to say, a page's the image
 reader's, by the `quote:` key prefix.
 
-**Offline here is what the top of this page says: the workstation can't be
-reached.** The device may still report that it's online (the workstation
-asleep, the tunnel down), so a press also waits when its POST comes back with
-no answer at all, not only when the device says offline. An answer of any
-status is the workstation speaking, and keeps its own band. **No answer in
-time is no answer**: the press's POST (a page's or a quote's) and each of the
-queue's give up after `ANSWER_MS` (20 s), so a workstation that took the
-connection and stopped (asleep mid-answer, a tunnel that dropped it without
-closing it) leaves the press waiting on the device rather than at KEEPING…, and
-cannot hold the queue's one sender. One given up may have landed after all;
-sent again it is the same one highlight (below, and
-`src/lib/server/highlights/pages.ts`, "One highlight per page"). The timeout
-is an `AbortController` and a timer (`answerTimeout`), not
-`AbortSignal.timeout`, which the Android app's oldest WebView can lack.
-
-**When it tries again**, with no press: when the app opens, when the device
-says the connection is back, every 15 seconds while anything waits, and on
-coming back to the app. The timer and the return-to-app listener exist only
-while something waits, and end with the queue; a device that says it's offline
-is asked nothing. A connection that returns during a pass gets one more pass
-after it. A source that failed (a 502) waits five minutes between tries, so its
-three tries aren't spent in the first minute by the connection's timer.
-
-**What isn't queued, ever:** a press in a hidden series or with reveal on (the
-"Never cached" rule above) keeps its old band and writes nothing, and incognito
-keeps nothing. No item holds a series' title, only the entry's id, the page and
-its label, because a 404 can't say whether a series is gone or hidden since.
-
-**One sender for the device, and every tab hears it.** A pass holds a lock
-(`navigator.locks`, where the address has one) so only one tab sends, and the
-queue is the device's, so a page pressed in one tab is often sent by another.
-The pass then tells the other tabs of this app over a `BroadcastChannel`
-named as the queue's database: each sent or refused item as its key and
-entry, a sent page with the workstation's answer and a sent passage with none.
+**What the other tabs hear of a highlight:** a sent page goes with the
+workstation's answer and a sent passage with none.
 A page's answer is the kept row (`{ highlight }`), the same in every tab, so
 the tab that pressed it draws it kept, ✓ HIGHLIGHTED and its tick, without a
 reload, though another tab sent it. Every tab hears it, whatever chapter it
@@ -366,15 +532,7 @@ for a note, a DELETE or an UNDO that answers late (`changeKept` in
 press it settles in the sending tab (its `folded` names marks only that tab
 drew), so the other tabs get none: a text reader there whose waiting quote
 another tab sent keeps drawing it as waiting until reopened. Every tab that
-hears a send re-reads what waits, so its KEEPING… ends. A browser with no `BroadcastChannel` re-reads what waits at each of
-its own passes instead, which its timer runs every 15 seconds while its press
-waits.
-
-It sends once by two things together: one row per key on the device (two
-presses are one) and the workstation answering the same thing asked again with
-the one it already made (a resend after a reload, a tab that died between the
-POST and the removal, the same page kept on two devices). So a new user of the
-queue needs an endpoint that answers a repeat with what it already made.
+hears a send re-reads what waits, so its KEEPING… ends.
 
 An item can change while it waits (`reviseHighlight`, which names the fields it
 changed in `revised`) and while its POST is out. So the sender reads the row again
@@ -396,15 +554,69 @@ back with their notes; `takeBackHighlight` hands the removed item back, so UNDO
 restores all of that rather than a body rebuilt from the page. Each item
 is told the moment it lands.
 
-What each answer does (`arrival`): 2xx sent; a dropped connection, a 401, a 403
-(incognito on at the moment, which says nothing of the item) and a 5xx stop the
-pass and everything waits for the next one; a 502 waits and the rest go on, and
-after three tries is told; any other 4xx is refused for good, and the reader is
-told at the next image reader opened (or in the one open, when a pass refuses
-it), until it dismisses it. Where the server is in the browser ("Two questions"), a
-pass runs with the network off too: a passage goes, a page waits for the network
-(it may have to come from its source), and a 5xx stops only its own item. A refused page pressed again is a fresh item, and
-kept online it is forgotten; one still waiting is left exactly as it is.
+A highlight's own answers: a 502 waits five minutes between tries, so its
+three tries aren't spent in the first minute by the timer, and is then told; a
+refused one is told at the next image reader opened (or in the one open, when
+a pass refuses it), until it dismisses it. A refused page pressed again is a
+fresh item, and kept online it is forgotten; one still waiting is left exactly
+as it is.
+
+### Saves on it
+
+**A save that got no answer waits on the device**, on the self-hosted app
+only. In a tab and on THIS PHONE the server is the browser itself, so it is
+never out of reach: a failure there is the server speaking, and keeps its
+NOT SAVED band ([`WAITING.md`](WAITING.md), "Writes that fail").
+
+| Save                                   | Where                                             | Key                                |
+| -------------------------------------- | ------------------------------------------------- | ---------------------------------- |
+| the rating                             | the series screen, the library tile               | `rating:<series>`                  |
+| FAV                                    | the series screen, the library tile               | `fav:<series>`                     |
+| a chosen cover (and its UNDO)          | the series screen's pages, the reader's page menu | `cover:book\|series\|both:<entry>` |
+| + SHELF, a chip of a shelf that exists | the series screen's band after an ADD             | `shelf:<series>:<shelf>`           |
+| HIDE of a series in no Work            | the series screen                                 | `hide:<series>`                    |
+
+Each item is the request the online save posts, kept as it was posted: a form
+action's fields (`?/rate`, `?/favourite`, `?/shelf`, `?/hide`, the library's
+`/?/rate` and `/?/favourite`), or a cover's JSON to `/api/covers`. Every one of
+those **sets a value** rather than adding one, so a save sent twice (a pass cut
+off after the workstation took it) stores the same thing.
+
+- **What waits: no answer only.** Offline, `send`'s time limit, or a page
+  answering for the address. One the workstation answered with a failure (an
+  action's `fail()`, a 5xx) keeps its NOT SAVED band, RETRY and PUT BACK, as
+  it always did. A form posted by `use:enhance` reads the same through
+  `formSave` (`saves.svelte.ts`): its result with no status is no answer. That
+  helper is the one the screens still to move call (Limits, below).
+- **One item per field.** A later change replaces the one waiting, so FAV on
+  then off sends one save, the last. The tap's own POST leaves at once; the
+  item waiting for its field is held from any pass and taken back beside it,
+  so the older value is never sent after the newer one. An item that goes
+  back to the value the workstation has is still sent: it stores what is
+  already there.
+- **Never queued:** a hidden series, reveal and incognito (`mayQueue`); and
+  **+ NEW SHELF**, which creates a shelf and would make two if sent twice
+  (`queueSave` refuses a `?/shelf` with a `name`), so it keeps its failure.
+- **The screen.** The value stays drawn dashed, Index's "not stored yet": it
+  is still not stored. Its band, one per key, says it **WAITS ON THIS DEVICE ·
+  SENT WHEN THE WORKSTATION ANSWERS**; RETRY sends now, and PUT BACK takes the
+  item off the device before it puts the value back. What waits is read from
+  the device (`saves.waiting`), so after a reload, and in every tab, the mark
+  comes back and the band is rebuilt from the item: its words come from the
+  key and the fields (`RATING 7 NOT SAVED`, `ON A SHELF · NOT SAVED`), never a
+  title. When the outbox says it went, in this tab or another, the screen is
+  read again and the mark and the band go.
+- **HIDE offline** takes the series off the device at once, as a HIDE that
+  answered does ("Hiding takes it off the device"): `forget` drops its kept
+  copies and every screen copy, a band about it no longer says its name, and
+  the screen leaves for the library, as a hidden series' does with reveal
+  off. A HIDE that waited and is answered 404 went: the series is hidden
+  already (one the workstation took, whose answer was lost, sent again) or
+  deleted, and there is nothing to tell.
+- **Refused** (404 or 410: the series deleted, or hidden since; any other
+  4xx): one band says how many, with no title, **1 CHANGE NOT SAVED · THE
+  SERIES IS GONE OR HIDDEN**, and its OK forgets them. The screen is read
+  again, so the value is the workstation's.
 
 ## Kept on the phone
 
@@ -628,10 +840,20 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
 ## Tests
 
 - `tests/cache-policy.spec.ts`: the policy.
+- `tests/device-cache.spec.ts`: the device cache's writes and drops, each
+  bucket's "already kept", the screens bucket's `storable`, and every keep
+  asking nothing and putting nothing for a hidden series, reveal or
+  incognito. The old-copy pass: only old copies asked, a few at a time,
+  brought to today's shape, one that can't be refreshed losing its reader copy only,
+  and a pass that stops when nobody answers, a 5xx, or reveal.
 - `tests/series-db.spec.ts`: the forward-only replay rule.
+- `tests/outbox.spec.ts`: the outbox's one table of answers, every kind sent
+  in order under one lock, the doorstep taken in once, and each kind listing
+  only its own. `tests/send.spec.ts`: the one request and its time limit.
 - `tests/pending-queue.spec.ts`: which answers keep the reading queue.
 - `tests/cache-sweep.spec.ts`, `tests/device-cache-db.spec.ts`: hiding takes a
-  series off the device.
+  series off the device; the old-copy pass runs after it, once per build,
+  and again after a pass cut short.
 - `tests/service-worker-builds.spec.ts`: the rules of a screen kept under an
   older build (`kept-shells.ts`), on pages taken from a real build: the files
   a page names, read past a title that looks like one; a copy passed over
@@ -641,11 +863,13 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   caches ahead, reads the next chapter with the network cut, queues the
   events, replays them when back online, and checks ↓ CACHE / REMOVE CACHE
   and the `no-store` rule. A chapter whose kept reader page and data are
-  rewritten to the shape before migration 83 opens offline with its blocks
-  and LOOK UP (by a link, from `__data.json`, and by a load, from the page),
-  and a keep pass online replaces both copies. With the service worker
-  blocked, a keep pass answered for `__data.json` with a redirect, or with a
-  load's error, leaves the kept copy as it was. A kept screen rewritten to
+  rewritten to the shape before migration 83 is brought to today's by the
+  sweep of the next online open, at the library, and then opens offline with
+  its blocks and LOOK UP (by a link, from `__data.json`, and by a load, from
+  the page); a keep pass online replaces both copies too. With the service
+  worker blocked, a keep pass answered for `__data.json` with a redirect, or
+  with a load's error, leaves the kept copy as it was, and an old copy the
+  workstation will not give again is let go, its pages and marker kept. A kept screen rewritten to
   name a `start` no cache has is not the answer offline (the 503 under
   `/series/<id>`; the library's copy at `/search`, which runs), and the worker
   installed again keeps the old shell a kept screen names, drops the one
@@ -663,19 +887,35 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   never), `tests/downloads-editions-db.spec.ts` (the round, and each row of the
   table above), `web/tests/phone-downloads.e2e.ts` (LOCAL with a made-up app:
   finished with the page closed, read with no network).
+- `tests/outbox.spec.ts` ("saves on the outbox"), `tests/saves-domain.spec.ts`
+  ("saves that wait on the device"): one item per field, taken back never
+  sent, NEW SHELF and the three privacy facts never waiting, what each answer
+  means (HIDE's 404 included), PUT BACK taking the item off first, and an
+  enhanced form waiting only on no answer.
 - `tests/highlights-queue.spec.ts`: the queue's rules, every answer and sending
-  once, and the trying again. `tests/highlights-queue-flow.e2e.ts`: a page kept
+  once, and the trying again; a rating, FAV, a shelf and HIDE waiting beside the
+  highlights, all sent oldest first. `tests/highlights-queue-flow.e2e.ts`: a page kept
   offline, through a reconnection, a closed app, a refusal, DON'T SEND,
   incognito, a hidden series or reveal, a workstation that doesn't answer
   while the device says it's online, a page another tab sent drawn kept in the
   tab that pressed it, and a tab reading another chapter, or whose own press
   answers after it moved on, that keeps that chapter's earlier highlights.
+  Saves made offline: a rating and FAV sent on reconnection, by the next open
+  after the app was closed, drawn again after a reload with PUT BACK and
+  RETRY, refused and told once, and sent by a second tab; + SHELF and HIDE
+  sent oldest first after the screen left, a refused shelf told, and a chip
+  sent by another tab losing its dashes.
 
 ## Limits
 
 - **Offline history, series and library screens** show the last copy seen.
-  Changes made offline (a rating, FAV) need the network: only reading
-  progress and highlights ("Writes that wait", above) are queued.
+  Of the changes made there, the saves in "Saves on it" wait on the device;
+  the rest still need the workstation: LISTS (`ListsRow.svelte`), a setting
+  (`settings/`), the library's own SHELF and HIDE sheets (`SeriesSheet`,
+  `ShelfPicker`, `HideSheet`), HIDE ALL on a Work (`?/hideWork`,
+  `?/hidePart`), EndPage's UNHIDE, the SHELVES sheet (`EditSheet`), and
+  - NEW SHELF anywhere. Each is a form posted by `use:enhance`, and
+    `formSave` is what it would call.
 - **Hidden series can't be read offline,** by design.
 - **A screen never kept, offline, is `503 offline`** below the top level:
   the library's copy runs only one level down (`/search`), since its files are

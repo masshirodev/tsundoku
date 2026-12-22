@@ -44,7 +44,7 @@
 	import FocusLine from '$lib/components/content/FocusLine.svelte';
 	import GridOutline from '$lib/components/waiting/GridOutline.svelte';
 	import { waiting } from '$lib/waiting.svelte';
-	import { postAction, saves, type FailedSave } from '$lib/saves.svelte';
+	import { saveAction, saves, type FailedSave } from '$lib/saves.svelte';
 	import { seriesSaves, type Turn } from '$lib/serial-saves';
 	import ShelfTabs from '$lib/components/controls/ShelfTabs.svelte';
 	import FilterPanel from '$lib/components/controls/FilterPanel.svelte';
@@ -79,6 +79,7 @@
 	import { tagHref } from '$lib/library/links';
 	import { desktop, phone, tv, wide } from '$lib/device.svelte';
 	import { offline } from '$lib/offline.svelte';
+	import { kept as screenKept } from '$lib/cache/buckets/screens';
 	import { keeping } from '$lib/app/keep.svelte';
 	import { keepControl, queueBand } from '$lib/app/keep';
 	import {
@@ -1349,8 +1350,8 @@
 			title: c.title,
 			kind: c.kind,
 			hue: c.hue,
-			rating: ratingNow.get(c.id) ?? c.rating,
-			favourite: favNow.get(c.id) ?? c.favourite,
+			rating: ratingShown(c.id, c.rating),
+			favourite: favShown(c.id, c.favourite),
 			hidden: c.hidden,
 			entryCount: c.entryCount,
 			readCount: c.readCount,
@@ -1402,6 +1403,25 @@
 	// (doc/WAITING.md).
 	const favNow = new SvelteMap<number, boolean>();
 	const ratingNow = new SvelteMap<number, Rating>();
+	/**
+	 * What the tile draws: the tap, else a value waiting on the device to be
+	 * sent (doc/OFFLINE.md, "Saves on it"), which outlives a reload and is seen
+	 * in every tab, else the stored one.
+	 */
+	function favShown(id: number, stored: boolean): boolean {
+		const waits = saves.waitingValue(`fav:${id}`);
+		return favNow.get(id) ?? (waits ? waits.on === '1' : stored);
+	}
+	function ratingShown(id: number, stored: Rating): Rating {
+		const waits = saves.waitingValue(`rating:${id}`);
+		return ratingNow.get(id) ?? (waits ? (Number(waits.rating) as Rating) : stored);
+	}
+	/** Who may leave a save waiting on this device: never a hidden series, reveal or incognito. */
+	const factsOf = (id: number) => ({
+		hidden: series.find((s) => s.id === id)?.hidden ?? false,
+		reveal: data.reveal === true,
+		incognito: page.data.incognito === true
+	});
 
 	/**
 	 * Whether what the tile draws for this field is a tap that is not
@@ -1425,6 +1445,8 @@
 		// `pending()` signals nothing.
 		const key = `${field}:${id}`;
 		if (seriesSaves.pending(key) && !retrying.has(key)) return false;
+		// Waiting on the device: not stored, whatever the value.
+		if (saves.waiting.has(key)) return true;
 		const now = field === 'fav' ? favNow.get(id) : ratingNow.get(id);
 		return now !== undefined && now !== stored;
 	}
@@ -1448,7 +1470,16 @@
 		failure: () => Pick<FailedSave, 'what' | 'about' | 'putBackLabel' | 'putBack'>,
 		settle: () => void
 	) {
-		const save = () => postAction(`/?/${action}`, fields);
+		const id = Number(fields.id);
+		const save = () => saveAction(key, `/?/${action}`, fields, factsOf(id));
+		/** Its band while it waits on the device: RETRY sends now, and its end lets go of the value. */
+		const waiting = (): FailedSave => ({
+			...failure(),
+			key,
+			waits: true,
+			retry: () => saves.sendNow(key),
+			done: settle
+		});
 		saves.clear(key);
 		const turn = await seriesSaves.run(key, save);
 		if (!turn.latest) return;
@@ -1464,6 +1495,8 @@
 		// Not `pending()`: an older turn still reloading is pending too.
 		if (turn.newer()) return;
 		if (turn.ok) return settle();
+		// It waits on the device: the value stands, with its band, until it is sent.
+		if (turn.queued) return saves.fail(waiting());
 		saves.fail({
 			...failure(),
 			key,
@@ -1481,6 +1514,10 @@
 					}
 				} finally {
 					retrying.delete(key);
+				}
+				if (again.queued && again.latest && !again.newer()) {
+					saves.fail(waiting());
+					return false;
 				}
 				if (!again.latest) return again.ok;
 				if (again.ok && !again.newer()) settle();
@@ -1550,8 +1587,6 @@
 	const columns = $derived(phone.current ? 3 : desktop.current ? 8 : wide.current ? 9 : 6);
 	const contShown = $derived(data.cont.items.slice(0, 4));
 
-	/** The screens the service worker keeps (src/service-worker.ts, `SCREENS`). */
-	const SCREENS_CACHE = 'tsundoku-screens';
 	/** A CONTINUE row's own page: a Work's row to its Work, as its tile opens. */
 	const rowPath = (item: (typeof contShown)[number]) =>
 		item.work ? `/work/${item.work.id}` : `/series/${item.id}`;
@@ -1560,7 +1595,7 @@
 	 * is not an error anyone sees: the worker answers `503 offline` (the
 	 * library's copy cannot run under the series' URL), so such a row goes
 	 * nowhere. Only a screen's document can be kept: SvelteKit sends `__data.json` as no-store,
-	 * and the worker never stores that (`storable`).
+	 * and the worker never stores that (`$lib/cache/buckets/screens`, `storable`).
 	 */
 	let keptScreens = $state.raw<string[]>([]);
 	$effect(() => {
@@ -1568,11 +1603,8 @@
 		const paths = contShown.map(rowPath);
 		let live = true;
 		void (async () => {
-			const cache = await caches.open(SCREENS_CACHE);
 			const kept: string[] = [];
-			for (const path of paths) {
-				if (await cache.match(path, { ignoreSearch: true })) kept.push(path);
-			}
+			for (const path of paths) if (await screenKept(path)) kept.push(path);
 			if (live) keptScreens = kept;
 		})();
 		return () => {
@@ -2865,8 +2897,8 @@
 							hue={s.hue}
 							volumes={(s as GroupedCard).volumes ?? null}
 							seasons={(s as GroupedCard).seasons ?? null}
-							rating={ratingNow.get(s.id) ?? s.rating}
-							favourite={favNow.get(s.id) ?? s.favourite}
+							rating={ratingShown(s.id, s.rating)}
+							favourite={favShown(s.id, s.favourite)}
 							favUnsaved={unsaved('fav', s.id, s.favourite)}
 							ratingUnsaved={unsaved('rating', s.id, s.rating)}
 							newCount={s.newCount}

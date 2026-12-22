@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { E2E_TOKEN } from '../playwright.config';
+import type { Page } from '@playwright/test';
 import { expect, readerReady, test } from './fixtures';
 import { sinceDay } from '../src/lib/library/history';
 import { revealOn } from './helpers/reveal';
@@ -27,6 +28,35 @@ let work = '';
 let dbPath = '';
 let preview: ChildProcess | null = null;
 let base = '';
+
+/**
+ * The reading events waiting on the device, as the app keeps them
+ * (src/lib/cache/pending.ts): on the doorstep (`tsundoku.pending`), where every
+ * event goes first, and in the outbox's store, which a pass takes them into.
+ */
+const keptReading = (page: Page) =>
+	page.evaluate(async () => {
+		const door = JSON.parse(localStorage.getItem('tsundoku.pending') ?? '[]') as string[];
+		const items = await new Promise<{ kind?: string; body: unknown }[]>((ok) => {
+			const r = indexedDB.open('tsundoku.highlights-queue', 2);
+			r.onupgradeneeded = () =>
+				r.result.objectStoreNames.contains('items') ||
+				r.result.createObjectStore('items', { keyPath: 'key' });
+			r.onerror = () => ok([]);
+			r.onsuccess = () => {
+				const q = r.result.transaction('items').objectStore('items').getAll();
+				q.onsuccess = () => {
+					r.result.close();
+					ok(q.result);
+				};
+				q.onerror = () => {
+					r.result.close();
+					ok([]);
+				};
+			};
+		});
+		return [...door, ...items.filter((i) => i.kind === 'reading').map((i) => String(i.body))];
+	});
 
 function freePort(): Promise<number> {
 	return new Promise((ok) => {
@@ -317,12 +347,8 @@ test('two tabs coming back online send a page read offline once: HISTORY counts 
 	await page.clock.fastForward(90_000);
 	await page.keyboard.press('ArrowLeft');
 	await page.clock.fastForward(2_000);
-	const kept = () =>
-		page.evaluate(() =>
-			(JSON.parse(localStorage.getItem('tsundoku.pending') ?? '[]') as string[]).map(
-				(b) => JSON.parse(b) as { id?: string; kind: string }
-			)
-		);
+	const kept = async () =>
+		(await keptReading(page)).map((b) => JSON.parse(b) as { id?: string; kind: string });
 	await expect.poll(async () => (await kept()).map((e) => e.kind)).toContain('page');
 	const id = (await kept()).find((e) => e.kind === 'page')!.id!;
 	expect(id).toMatch(/^[0-9a-f]{32}$/);

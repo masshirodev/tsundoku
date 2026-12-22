@@ -131,13 +131,19 @@ async function readAt(page: Page, entry: number, p: number) {
 const cell = (page: Page) => page.locator('footer[aria-label="Reader controls"] .cell.hl');
 const band = (page: Page) => page.locator('.hl-band');
 
-/** The device's own queue, read from IndexedDB as the app wrote it. */
+/**
+ * The device's own queue, read from IndexedDB as the app wrote it, at whatever
+ * version the app left it: reading it never upgrades it, so the older-build
+ * case below sees the app's own version.
+ */
 const queued = (page: Page) =>
 	page.evaluate(
 		() =>
 			new Promise<{ key: string; refused: string | null }[]>((ok, no) => {
-				const r = indexedDB.open('tsundoku.highlights-queue', 1);
-				r.onupgradeneeded = () => r.result.createObjectStore('items', { keyPath: 'key' });
+				const r = indexedDB.open('tsundoku.highlights-queue');
+				r.onupgradeneeded = () =>
+					r.result.objectStoreNames.contains('items') ||
+					r.result.createObjectStore('items', { keyPath: 'key' });
 				r.onerror = () => no(r.error);
 				r.onsuccess = () => {
 					const q = r.result.transaction('items').objectStore('items').getAll();
@@ -204,6 +210,85 @@ test("DON'T SEND before it is sent: nothing is asked and nothing is kept", async
 	await expect(cell(page)).toHaveText('HIGHLIGHT');
 	expect(asks).toEqual([]);
 	expect(keptPages(entry)).not.toContain(7);
+});
+
+// ---- An older build's scripts and the outbox's store ---------------------------------------------
+//
+// A build from before the outbox opened this database at version 1 and read
+// every item as a highlight. The outbox opens it at version 2, so that open
+// fails, and the upgrade keeps the highlights an older build left waiting.
+
+/** A comic's first entry, by place in the seed (no title): pages past the other cases'. */
+const aComicEntry = () =>
+	sql<{ id: number }>(
+		`SELECT e.id FROM entries e JOIN series s ON s.id = e.series_id JOIN roots r ON r.id = s.root_id
+		WHERE s.hidden = 0 AND r.hidden = 0 AND s.kind = 'manga'
+		ORDER BY s.id, e.position LIMIT 1`
+	)[0].id;
+
+test('an older build cannot open the outbox once this one has, and what waits is still sent', async ({
+	page,
+	context
+}) => {
+	const entry = aComicEntry();
+	await readAt(page, entry, 3);
+	await keepOffline(page, context);
+	await expect.poll(async () => (await queued(page)).length).toBe(1);
+	// The exact open of every build before the outbox.
+	const old = await page.evaluate(
+		() =>
+			new Promise<string | undefined>((ok) => {
+				const r = indexedDB.open('tsundoku.highlights-queue', 1);
+				r.onsuccess = () => {
+					r.result.close();
+					ok('opened');
+				};
+				r.onerror = () => ok(r.error?.name);
+			})
+	);
+	expect(old).toBe('VersionError');
+	await context.setOffline(false);
+	await expect.poll(() => keptPages(entry), { timeout: 15_000 }).toContain(2);
+	await expect.poll(() => queued(page)).toEqual([]);
+});
+
+test('highlights an older build left waiting survive the upgrade, and are sent', async ({
+	page,
+	context
+}) => {
+	const entry = aComicEntry();
+	// Written by version 1 before any script of this build runs, as an older
+	// build left it on the device.
+	await page.addInitScript((e) => {
+		const r = indexedDB.open('tsundoku.highlights-queue', 1);
+		// Once this build has upgraded it, the older open fails: nothing more to seed.
+		r.onerror = () => undefined;
+		r.onupgradeneeded = () => r.result.createObjectStore('items', { keyPath: 'key' });
+		r.onsuccess = () => {
+			const t = r.result.transaction('items', 'readwrite');
+			t.objectStore('items').put({
+				key: `${e}:6:`,
+				url: '/api/highlights/pages',
+				body: { entry: e, page: 6, pageEnd: null, rtl: false },
+				entry: e,
+				label: 'P. 7',
+				at: 1,
+				tries: 0,
+				refused: null
+			});
+			t.oncomplete = () => r.result.close();
+		};
+	}, entry);
+	// Held unanswered at first, so it can be seen waiting in the upgraded store.
+	await page.route(PAGES, (route) => route.abort());
+	await page.goto('/settings');
+	await expect.poll(async () => (await queued(page)).map((i) => i.key)).toEqual([`${entry}:6:`]);
+	expect(keptPages(entry)).not.toContain(6);
+	await page.unroute(PAGES);
+	await context.setOffline(true);
+	await context.setOffline(false);
+	await expect.poll(() => keptPages(entry), { timeout: 15_000 }).toContain(6);
+	await expect.poll(() => queued(page)).toEqual([]);
 });
 
 test('the app closed while it waits: the next open of any screen sends it', async ({
@@ -596,12 +681,13 @@ test('a press answered after the reader has moved to the next chapter: its chapt
 }) => {
 	const [at, next] = [entryAt('Chainsaw Man', 5), entryAt('Chainsaw Man', 6)];
 	expect(keptPages(at)).toEqual([]);
-	// The page's answer, seen in the page: `keep()` draws from it in the same
-	// turn it reads it, so once this says so the answer has been handled.
+	// The page's answer, seen in the page as its body is read (`send` reads it as
+	// text): `keep()` draws from it right after, so once this says so and the
+	// workstation has the row, the answer has been handled.
 	await page.addInitScript(() => {
-		const json = Response.prototype.json;
-		Response.prototype.json = function (this: Response) {
-			const p = json.call(this);
+		const text = Response.prototype.text;
+		Response.prototype.text = function (this: Response) {
+			const p = text.call(this);
 			if (this.url.endsWith('/api/highlights/pages'))
 				void p.then(() => ((window as unknown as { answered: number }).answered = 1));
 			return p;
@@ -850,4 +936,298 @@ test('a page now kept online is not told as refused any more', async ({ page, co
 	await cell(page).click();
 	await expect.poll(() => keptPages(entry)).toContain(11);
 	await expect.poll(() => queued(page)).toEqual([]);
+});
+
+// ---- Saves on the outbox -----------------------------------------------------
+//
+// A rating or FAV made while the workstation can't be reached waits on the
+// device beside the highlights (doc/OFFLINE.md, "Saves on it"). Each case
+// takes a series of its own from the seed, by its place, never its title.
+
+/** The [n]th visible, unrated, unfaved comic of the seed: one per case, so none sees another's save. */
+const plainSeries = (n: number) =>
+	sql<{ id: number }>(
+		`SELECT s.id FROM series s JOIN roots r ON r.id = s.root_id
+		WHERE s.hidden = 0 AND r.hidden = 0 AND s.kind IN ('manga', 'manhwa')
+		AND s.rating = 0 AND s.favourite = 0 ORDER BY s.id LIMIT 1 OFFSET ?`,
+		n
+	)[0].id;
+const stored = (id: number) =>
+	sql<{ rating: number; favourite: number }>(
+		'SELECT rating, favourite FROM series WHERE id = ?',
+		id
+	)[0];
+function setHidden(id: number, v: number) {
+	const db = new Database(dbPath);
+	try {
+		db.prepare('UPDATE series SET hidden = ? WHERE id = ?').run(v, id);
+	} finally {
+		db.close();
+	}
+}
+const aboutPanel = (page: Page) => page.getByRole('region', { name: 'About this series' });
+const saveBands = (page: Page) => page.locator('.stack .band');
+const savesWaiting = async (page: Page) =>
+	(await queued(page)).map((i) => i.key).filter((k) => k.startsWith('save:'));
+
+/** A rating and FAV made with the device offline: both wait, and the screen draws them. */
+async function rateAndFavOffline(page: Page, context: BrowserContext, id: number, rating: number) {
+	await page.goto(`/series/${id}`);
+	const panel = aboutPanel(page);
+	await expect(panel.getByRole('button', { name: 'FAV', exact: true })).toBeVisible();
+	await context.setOffline(true);
+	await panel.getByRole('button', { name: `Rate ${rating} of 10` }).click();
+	await panel.getByRole('button', { name: 'FAV', exact: true }).click();
+	await expect(saveBands(page)).toHaveCount(2);
+	await expect(saveBands(page).first()).toContainText('WAITS ON THIS DEVICE');
+	await expect
+		.poll(() => savesWaiting(page))
+		.toEqual(expect.arrayContaining([`save:rating:${id}`, `save:fav:${id}`]));
+	expect(stored(id)).toEqual({ rating: 0, favourite: 0 });
+}
+
+test('a rating and FAV made offline wait on the device, and are sent when it is back online', async ({
+	page,
+	context
+}) => {
+	const id = plainSeries(0);
+	await rateAndFavOffline(page, context, id, 7);
+	await context.setOffline(false);
+	await expect
+		.poll(() => stored(id), { timeout: RETRY_MS * 2 })
+		.toEqual({ rating: 7, favourite: 1 });
+	await expect(saveBands(page)).toHaveCount(0);
+	await expect.poll(() => savesWaiting(page)).toEqual([]);
+	await expect(aboutPanel(page).getByRole('button', { name: 'FAV ✓' })).toBeVisible();
+});
+
+test('closed with them waiting, they are sent by the next open of any screen', async ({
+	page,
+	context
+}) => {
+	const id = plainSeries(1);
+	await rateAndFavOffline(page, context, id, 4);
+	await page.close();
+	await context.setOffline(false);
+	const next = await context.newPage();
+	await next.goto('/settings');
+	await expect
+		.poll(() => stored(id), { timeout: RETRY_MS * 2 })
+		.toEqual({ rating: 4, favourite: 1 });
+	await expect.poll(() => savesWaiting(next)).toEqual([]);
+});
+
+test('reloaded while it waits, the screen still draws the value dashed, with its band', async ({
+	page,
+	context
+}) => {
+	const id = plainSeries(2);
+	await rateAndFavOffline(page, context, id, 5);
+	// Kept from going while the page reloads: the workstation answers nothing.
+	const stall = (u: URL) =>
+		u.pathname === `/series/${id}` && /^\?\/(rate|favourite)$/.test(u.search);
+	await page.route(stall, (route) => route.abort());
+	await context.setOffline(false);
+	await page.reload();
+	const panel = aboutPanel(page);
+	await expect(panel.getByRole('button', { name: 'FAV ✓' })).toHaveClass(/unsaved/);
+	await expect(saveBands(page)).toHaveCount(2);
+	await expect(saveBands(page).filter({ hasText: 'RATING 5 NOT SAVED' })).toBeVisible();
+	// PUT BACK takes it off the device: it is never sent.
+	await saveBands(page)
+		.filter({ hasText: 'FAV NOT SAVED' })
+		.getByRole('button', { name: 'PUT BACK' })
+		.click();
+	await expect(panel.getByRole('button', { name: 'FAV', exact: true })).toBeVisible();
+	await expect.poll(() => savesWaiting(page)).toEqual([`save:rating:${id}`]);
+	await page.unroute(stall);
+	await saveBands(page).getByRole('button', { name: 'RETRY' }).click();
+	await expect.poll(() => stored(id)).toEqual({ rating: 5, favourite: 0 });
+	await expect(saveBands(page)).toHaveCount(0);
+});
+
+test('a waiting save the workstation refuses is told once, with no title', async ({
+	page,
+	context
+}) => {
+	const id = plainSeries(3);
+	await rateAndFavOffline(page, context, id, 9);
+	await page.goto('/settings').catch(() => undefined);
+	setHidden(id, 1);
+	try {
+		await context.setOffline(false);
+		await page.goto('/settings');
+		const told = saveBands(page).filter({ hasText: 'NOT SAVED · THE SERIES IS GONE OR HIDDEN' });
+		await expect(told).toHaveText(/2 CHANGES NOT SAVED · THE SERIES IS GONE OR HIDDEN/, {
+			timeout: RETRY_MS * 2
+		});
+		expect(stored(id)).toEqual({ rating: 0, favourite: 0 });
+		await told.getByRole('button', { name: 'OK' }).click();
+		await expect(told).toHaveCount(0);
+		await expect.poll(() => queued(page)).toEqual([]);
+	} finally {
+		setHidden(id, 0);
+	}
+});
+
+test('two tabs: made in one, sent by the other, and the first tab’s mark clears', async ({
+	page,
+	context
+}) => {
+	const id = plainSeries(4);
+	await page.goto(`/series/${id}`);
+	const panel = aboutPanel(page);
+	await expect(panel.getByRole('button', { name: 'FAV', exact: true })).toBeVisible();
+	// Only this tab's network fails: the other tab still reaches the workstation.
+	const lose = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/favourite';
+	await page.route(lose, (route) => route.abort());
+	await panel.getByRole('button', { name: 'FAV', exact: true }).click();
+	await expect(panel.getByRole('button', { name: 'FAV ✓' })).toHaveClass(/unsaved/);
+	await expect.poll(() => savesWaiting(page)).toEqual([`save:fav:${id}`]);
+	const other = await context.newPage();
+	await other.goto('/settings');
+	await expect.poll(() => stored(id).favourite).toBe(1);
+	await expect(panel.getByRole('button', { name: 'FAV ✓' })).not.toHaveClass(/unsaved/);
+	await expect(saveBands(page)).toHaveCount(0);
+	await other.close();
+});
+
+// + SHELF to a shelf that exists, and HIDE, on the series screen: the same
+// outbox. A shelf here is the test's own, made on the workstation's file.
+
+function shelfNamed(name: string): number {
+	const db = new Database(dbPath);
+	try {
+		const p = (
+			db.prepare('SELECT COALESCE(MAX(position), 0) + 1 AS p FROM collections').get() as {
+				p: number;
+			}
+		).p;
+		return Number(
+			db.prepare('INSERT INTO collections (name, position) VALUES (?, ?)').run(name, p)
+				.lastInsertRowid
+		);
+	} finally {
+		db.close();
+	}
+}
+/**
+ * The [n]th visible comic already rated, in no Work (whose HIDE asks first),
+ * from the last: apart from `plainSeries`' picks, one per case.
+ */
+const ratedSolo = (n: number) =>
+	sql<{ id: number }>(
+		`SELECT s.id FROM series s JOIN roots r ON r.id = s.root_id
+		WHERE s.hidden = 0 AND r.hidden = 0 AND s.kind IN ('manga', 'manhwa', 'doujin')
+		AND s.rating > 0 AND s.id NOT IN (SELECT series_id FROM work_series)
+		ORDER BY s.id DESC LIMIT 1 OFFSET ?`,
+		n
+	)[0].id;
+const onShelf = (id: number, shelf: number) =>
+	sql('SELECT 1 FROM collection_series WHERE series_id = ? AND collection_id = ?', id, shelf)
+		.length === 1;
+const hiddenNow = (id: number) =>
+	sql<{ hidden: number }>('SELECT hidden FROM series WHERE id = ?', id)[0].hidden;
+/** The just-added band's chip for [shelf]: the strip + SHELF draws after an ADD. */
+const chip = (page: Page, shelf: number) =>
+	page
+		.locator('.added-shelves form')
+		.filter({ has: page.locator(`input[name="collection"][value="${shelf}"]`) })
+		.getByRole('button');
+const openAdded = (page: Page, id: number) => page.goto(`/series/${id}?added=source~e2e`);
+
+test('+ SHELF and HIDE made offline wait: the device takes the series off, and the next open sends both, oldest first', async ({
+	page,
+	context
+}) => {
+	const id = ratedSolo(0);
+	const shelf = shelfNamed('Kept offline');
+	try {
+		await openAdded(page, id);
+		await expect(chip(page, shelf)).toHaveAttribute('aria-pressed', 'false');
+		await context.setOffline(true);
+		await chip(page, shelf).click();
+		// Drawn on, dashed: not stored yet.
+		await expect(chip(page, shelf)).toHaveAttribute('aria-pressed', 'true');
+		await expect(chip(page, shelf)).toHaveClass(/waits/);
+		await expect(saveBands(page).filter({ hasText: 'ON A SHELF · NOT SAVED' })).toContainText(
+			'WAITS ON THIS DEVICE'
+		);
+		// The library's data is held unanswered, so the page stays to be asked
+		// what waits. (Let go offline, the browser's own error page would take
+		// over, and Chromium's offline emulation lets the leaving page's
+		// requests through.)
+		let leaving: (() => Promise<void>) | null = null;
+		await page.route(
+			(u) => u.pathname === '/__data.json',
+			(route) => void (leaving = () => route.abort())
+		);
+		await aboutPanel(page).getByRole('button', { name: 'HIDE', exact: true }).click();
+		// The screen leaves as a hidden series' does with reveal off: to the library.
+		await expect.poll(() => leaving !== null).toBe(true);
+		await expect
+			.poll(async () => (await savesWaiting(page)).sort())
+			.toEqual([`save:hide:${id}`, `save:shelf:${id}:${shelf}`]);
+		expect(onShelf(id, shelf)).toBe(false);
+		expect(hiddenNow(id)).toBe(0);
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		await context.setOffline(false);
+		await page.goto('/settings');
+		await expect.poll(() => hiddenNow(id), { timeout: RETRY_MS * 2 }).toBe(1);
+		// Oldest first: had HIDE gone before it, the shelf would have been refused.
+		expect(onShelf(id, shelf)).toBe(true);
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+	} finally {
+		setHidden(id, 0);
+	}
+});
+
+test('a shelf change the workstation refuses after it waited is told, with no title', async ({
+	page,
+	context
+}) => {
+	const id = ratedSolo(1);
+	const shelf = shelfNamed('Refused offline');
+	await openAdded(page, id);
+	await expect(chip(page, shelf)).toBeVisible();
+	await context.setOffline(true);
+	await chip(page, shelf).click();
+	await expect.poll(() => savesWaiting(page)).toEqual([`save:shelf:${id}:${shelf}`]);
+	await page.goto('/settings').catch(() => undefined);
+	setHidden(id, 1);
+	try {
+		await context.setOffline(false);
+		await page.goto('/settings');
+		const told = saveBands(page).filter({ hasText: 'THE SERIES IS GONE OR HIDDEN' });
+		await expect(told).toHaveText(/1 CHANGE NOT SAVED · THE SERIES IS GONE OR HIDDEN/, {
+			timeout: RETRY_MS * 2
+		});
+		expect(onShelf(id, shelf)).toBe(false);
+		await told.getByRole('button', { name: 'OK' }).click();
+		await expect.poll(() => queued(page)).toEqual([]);
+	} finally {
+		setHidden(id, 0);
+	}
+});
+
+test('two tabs: a shelf chip made in one is sent by the other, and its dashes clear', async ({
+	page,
+	context
+}) => {
+	const id = ratedSolo(2);
+	const shelf = shelfNamed('Two tabs');
+	await openAdded(page, id);
+	await expect(chip(page, shelf)).toBeVisible();
+	// Only this tab's chip goes unanswered: the other tab still reaches the workstation.
+	const lose = (u: URL) => u.pathname === `/series/${id}` && u.search.startsWith('?/shelf');
+	await page.route(lose, (route) => route.abort());
+	await chip(page, shelf).click();
+	await expect(chip(page, shelf)).toHaveClass(/waits/);
+	const other = await context.newPage();
+	await other.goto('/settings');
+	await expect.poll(() => onShelf(id, shelf)).toBe(true);
+	await expect(chip(page, shelf)).not.toHaveClass(/waits/);
+	await expect(chip(page, shelf)).toHaveAttribute('aria-pressed', 'true');
+	await expect(saveBands(page)).toHaveCount(0);
+	await other.close();
 });

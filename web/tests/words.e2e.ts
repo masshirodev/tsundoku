@@ -193,8 +193,10 @@ const waiting = (page: Page) =>
 	page.evaluate(
 		() =>
 			new Promise<number>((ok, no) => {
-				const r = indexedDB.open('tsundoku.highlights-queue', 1);
-				r.onupgradeneeded = () => r.result.createObjectStore('items', { keyPath: 'key' });
+				const r = indexedDB.open('tsundoku.highlights-queue', 2);
+				r.onupgradeneeded = () =>
+					r.result.objectStoreNames.contains('items') ||
+					r.result.createObjectStore('items', { keyPath: 'key' });
 				r.onerror = () => no(r.error);
 				r.onsuccess = () => {
 					const n = r.result.transaction('items').objectStore('items').count();
@@ -356,7 +358,7 @@ test('the network off: a passage is kept at once, one that waited goes by itself
 	await page.evaluate(
 		(e) =>
 			new Promise<void>((ok, no) => {
-				const r = indexedDB.open('tsundoku.highlights-queue', 1);
+				const r = indexedDB.open('tsundoku.highlights-queue', 2);
 				r.onerror = () => no(r.error);
 				r.onsuccess = () => {
 					const t = r.result.transaction('items', 'readwrite');

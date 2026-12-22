@@ -1,25 +1,19 @@
 /**
- * Highlights made offline (doc/OFFLINE.md, "Writes that wait"). A highlight
- * that can't reach the workstation waits in this browser's IndexedDB, survives
- * the app being closed, and is sent at the next connection with no further
- * press: the app's layout starts the send, so it doesn't depend on a reader
- * being open. "Can't reach the workstation" is more than the device being
- * offline: the POST that comes back with nothing waits here too.
- *
- * **It keeps trying while anything waits**: a timer and a return-to-app listener
- * that exist only then, started by a press or by a pass that leaves something
- * behind, so nothing polls when nothing waits.
+ * Highlights made offline (doc/OFFLINE.md, "Writes that wait"): the highlight
+ * kind of the device's outbox (`./outbox`). A highlight that can't reach the
+ * workstation waits on the device, survives the app being closed, and is sent
+ * at the next connection with no further press. The outbox holds the store,
+ * the one classifier, the one sender and its lock, the timer and the channel;
+ * this is what a highlight adds: a press that covers waiting quotes (a join),
+ * a note or colour changed while it waits (`revised`), a take-back while its
+ * POST is out (`superseded`, `landed`'s PATCH and DELETE), and a source that
+ * failed (the 502 `later`, `SOURCE_TRIES`).
  *
  * **Nothing a reader must not leave behind is in here.** No item holds a title,
  * and a hidden series or reveal never queues (the reader's guard): a 404 is
  * hidden as well as gone, so a refusal can't say whose page it was.
  *
- * It is the first queued write that isn't reading progress, and it is built as
- * the mechanism rather than for one caller: an item names its own address and
- * body, so a page and a quote go through the same queue, and a rating
- * or FAV could later.
- *
- * **It sends once** by two things together. One row per [key] here, so two
+ * **It sends once** by two things together. One row per [key], so two
  * presses are one item. And the workstation's answer to the same thing asked
  * again is the one already made (`keepPage`'s one highlight per page), which
  * is what makes a resend safe: a tab that dies between the POST and the
@@ -30,8 +24,35 @@
 import { mergeNotes } from '$lib/library/highlights';
 import { editionHere } from '$lib/web/room';
 import { refusedIt } from '$lib/web/words';
+import { send } from '$lib/net/send';
+import {
+	arrival,
+	changed,
+	deviceOffline,
+	everything as everyItem,
+	flushOutbox,
+	kindOf,
+	onOutboxChange,
+	outboxStore,
+	registerKind,
+	serial,
+	told as tellTabs,
+	useOutboxStore,
+	wrote,
+	type OutboxItem,
+	type QueueStore as OutboxStore,
+	type RefusedWhy
+} from './outbox';
 
-export type RefusedWhy = 'gone' | 'source' | 'refused';
+export {
+	ANSWER_MS,
+	answerTimeout,
+	arrival,
+	RETRY_MS,
+	SOURCE_TRIES,
+	type Arrival,
+	type RefusedWhy
+} from './outbox';
 
 /**
  * A quote a press took in while it waited, carried on the
@@ -50,21 +71,16 @@ export interface CoveredHighlight {
 	covers?: CoveredHighlight[];
 }
 
-export interface QueuedHighlight {
+export interface QueuedHighlight extends OutboxItem {
 	/** One per highlight: `keepKey` for a page, `quoteKey` for a quote. */
 	key: string;
+	kind?: 'highlight';
 	/** Where it goes and what it says, as the online press would have sent it. */
 	url: string;
 	body: Record<string, unknown>;
 	entry: number;
 	/** What the band calls it if it comes back refused: `P. 5`, and never the series. */
 	label: string;
-	at: number;
-	tries: number;
-	/** A source that failed isn't asked again before this (ms). */
-	after?: number;
-	/** Set when the workstation refused it: kept only until the reader has been told. */
-	refused: RefusedWhy | null;
 	/** Which of the body's fields the reader changed while it waited. */
 	revised?: string[];
 	/** What this item took in as a join: put back if the join itself is refused. */
@@ -87,63 +103,11 @@ export type NewHighlight = Pick<QueuedHighlight, 'key' | 'url' | 'body' | 'entry
 	revised?: string[];
 };
 
-/** The little of IndexedDB the queue uses, so its rules can be tested without one. */
-export interface QueueStore {
-	all(): Promise<QueuedHighlight[]>;
-	get(key: string): Promise<QueuedHighlight | undefined>;
-	put(item: QueuedHighlight): Promise<void>;
-	remove(key: string): Promise<void>;
-}
+/** The outbox's store, as the highlight kind's specs see it. */
+export type QueueStore = OutboxStore<QueuedHighlight>;
 
-/** A source that didn't send the page is asked again this many times, then told. */
-export const SOURCE_TRIES = 3;
 /** Between a source's tries, so the connection's timer doesn't spend them in a minute. */
 export const SOURCE_WAIT_MS = 5 * 60_000;
-/** How often a waiting item is tried: a workstation waking fires no event. */
-export const RETRY_MS = 15_000;
-/**
- * How long a highlight's POST (the reader's press, the queue's send) waits for
- * its answer. A workstation that stopped mid-answer (asleep, a tunnel that
- * dropped the connection without closing it) otherwise holds the press at
- * KEEPING… and the queue's one sender for good. Given up, the press waits on
- * the device and the queue tries again at its next pass; a POST that landed
- * after all is the same one highlight when sent again (the one-per-page and
- * one-per-passage rules: src/lib/server/highlights/pages.ts, "One highlight
- * per page").
- */
-export const ANSWER_MS = 20_000;
-
-/**
- * A signal that gives up after [ms], and `clear` to stand it down once the
- * answer (its body included) is read. Not `AbortSignal.timeout`: the Android
- * app's oldest WebView (minSdk 23) can predate it.
- */
-export function answerTimeout(ms = ANSWER_MS): { signal: AbortSignal; clear: () => void } {
-	const c = new AbortController();
-	const t = setTimeout(() => c.abort(), ms);
-	return { signal: c.signal, clear: () => clearTimeout(t) };
-}
-
-/**
- * What an answer means for the item and the ones behind it.
- * - `sent`: done, remove it.
- * - `stop`: nothing can get through now; it and the rest wait for the next connection.
- *   A 403 is this: incognito is on at the moment, which says nothing of the item.
- * - `later`: this one's source failed; it waits, and the rest go on.
- * - `refused`: it will never go; kept to be told, and the rest go on.
- */
-export type Arrival =
-	{ do: 'sent' } | { do: 'stop' } | { do: 'later' } | { do: 'refused'; why: RefusedWhy };
-
-export function arrival(status: number | null, tries: number): Arrival {
-	if (status === null || status === 401 || status === 403) return { do: 'stop' };
-	if (status >= 200 && status < 300) return { do: 'sent' };
-	if (status === 502)
-		return tries + 1 >= SOURCE_TRIES ? { do: 'refused', why: 'source' } : { do: 'later' };
-	if (status === 404 || status === 410) return { do: 'refused', why: 'gone' };
-	if (status >= 400 && status < 500) return { do: 'refused', why: 'refused' };
-	return { do: 'stop' };
-}
 
 /** What the reader is told of one refused on arrival. */
 export function refusedDetail(why: RefusedWhy): string {
@@ -154,41 +118,9 @@ export function refusedDetail(why: RefusedWhy): string {
 			: refusedIt(editionHere());
 }
 
-const DB = 'tsundoku.highlights-queue';
-const STORE = 'items';
+const store = () => outboxStore() as QueueStore;
+const isHighlight = (i: OutboxItem): i is QueuedHighlight => kindOf(i) === 'highlight';
 
-function open(): Promise<IDBDatabase> {
-	return new Promise((ok, no) => {
-		const r = indexedDB.open(DB, 1);
-		r.onupgradeneeded = () => r.result.createObjectStore(STORE, { keyPath: 'key' });
-		r.onsuccess = () => ok(r.result);
-		r.onerror = () => no(r.error);
-	});
-}
-
-async function tx<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>) {
-	const db = await open();
-	try {
-		return await new Promise<T>((ok, no) => {
-			const t = db.transaction(STORE, mode);
-			const r = run(t.objectStore(STORE));
-			// The transaction's end, not the request's: a write isn't kept until then.
-			t.oncomplete = () => ok(r.result);
-			t.onabort = t.onerror = () => no(t.error);
-		});
-	} finally {
-		db.close();
-	}
-}
-
-const indexedStore: QueueStore = {
-	all: () => tx('readonly', (s) => s.getAll() as IDBRequest<QueuedHighlight[]>),
-	get: (key) => tx('readonly', (s) => s.get(key) as IDBRequest<QueuedHighlight | undefined>),
-	put: async (item) => void (await tx('readwrite', (s) => s.put(item))),
-	remove: async (key) => void (await tx('readwrite', (s) => s.delete(key)))
-};
-
-let store: QueueStore = indexedStore;
 /**
  * Items a later press covers, and which incarnation of each: its key and the
  * `at` that names that very item. A take-back is not always "not wanted":
@@ -216,13 +148,9 @@ export function carriedBy(key: string): QueuedHighlight | undefined {
 }
 /** Tests only: the rules without a browser's IndexedDB, and none of the last case's trying. */
 export function useQueueStore(s: QueueStore) {
-	store = s;
-	stopTrying();
-	sending = false;
-	again = false;
+	useOutboxStore(s as OutboxStore);
 	superseded.clear();
 	remembered.clear();
-	running.clear();
 }
 
 /** Tests only: which keys still carry a take-back record, so its clearing can be seen. */
@@ -230,7 +158,7 @@ export function supersededKeys(): string[] {
 	return [...superseded.keys()];
 }
 
-/** What a change names of an item: all another tab hears (`toOtherTabs`). */
+/** What a change names of an item: all another tab hears. */
 export type QueueItemRef = Pick<QueuedHighlight, 'key' | 'entry'>;
 export type QueueChange = {
 	/**
@@ -241,104 +169,36 @@ export type QueueChange = {
 	/** Refused by this pass: told once, where what was refused before was told on opening. */
 	refused: QueueItemRef[];
 };
-const listeners = new Set<(c: QueueChange) => void>();
+const mine = (i: { kind?: string }) => (i.kind ?? 'highlight') === 'highlight';
 /**
- * Told after anything changes; [sent] are the ones the workstation just took.
- * A pass in another tab of this app is told too, where the browser can say
- * so (`toOtherTabs`).
+ * Told after anything changes; [sent] are the highlights the workstation just
+ * took. A pass in another tab of this app is told too, where the browser can
+ * say so. Another kind's send is not a highlight's change, and isn't told here.
  */
 export function onQueueChange(fn: (c: QueueChange) => void): () => void {
-	otherTabs();
-	listeners.add(fn);
-	return () => listeners.delete(fn);
-}
-const changed = (sent: QueueChange['sent'] = [], refused: QueueItemRef[] = []) =>
-	listeners.forEach((fn) => fn({ sent, refused }));
-
-/**
- * The other tabs of this app on this device. One tab's pass sends for all of
- * them (one sender, by the lock), and the queue is the device's, so a tab
- * whose press another tab sent would otherwise say KEEPING… until reloaded.
- * Null where the browser has no BroadcastChannel; those tabs re-read what
- * waits at each of their own passes instead (`flushHighlights`).
- */
-let channel: BroadcastChannel | null | undefined;
-function otherTabs(): BroadcastChannel | null {
-	if (channel !== undefined) return channel;
-	channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(DB);
-	channel?.addEventListener('message', (e: MessageEvent<QueueChange>) =>
-		changed(e.data.sent, e.data.refused)
-	);
-	return channel;
+	return onOutboxChange((c) => {
+		const sent = c.sent.filter((s) => mine(s.item)) as QueueChange['sent'];
+		const refused = c.refused.filter(mine) as QueueItemRef[];
+		if ((c.sent.length || c.refused.length) && !sent.length && !refused.length) return;
+		fn({ sent, refused });
+	});
 }
 
 /**
- * A pass's sent and refused, here and in the other tabs. Each item goes as
- * its key and entry. A sent page goes with its answer: `{ highlight }` is the
- * kept row, the same for every tab, so the tab that pressed it draws it kept
- * (✓ and its tick) though another tab sent it. A sent quote goes with none:
- * its answer's `folded` names marks only the sending tab drew, so the other
- * tabs have nothing of it to draw from, and a re-read of the device ends their
- * KEEPING….
+ * A pass's sent and refused, here and in the other tabs. A sent page goes with
+ * its answer: `{ highlight }` is the kept row, the same for every tab, so the
+ * tab that pressed it draws it kept (✓ and its tick) though another tab sent
+ * it. A sent quote goes with none: its answer's `folded` names marks only the
+ * sending tab drew, so the other tabs have nothing of it to draw from, and a
+ * re-read of the device ends their KEEPING….
  */
 function told(sent: QueueChange['sent'], refused: QueuedHighlight[] = []) {
-	changed(sent, refused);
-	// A pass's closing word with nothing in it is for this tab's own readers.
-	if (!sent.length && !refused.length) return;
-	otherTabs()?.postMessage({
-		sent: sent.map(({ item, answer }) => ({
-			item: { key: item.key, entry: item.entry },
-			answer: isQuoteKey(item.key) ? null : answer
-		})),
-		refused: refused.map((i) => ({ key: i.key, entry: i.entry }))
-	} satisfies QueueChange);
-}
-
-let retry: ReturnType<typeof setTimeout> | undefined;
-let listening = false;
-/** Bumped by a press, so a pass ending with nothing left can't stop that press's timer. */
-let presses = 0;
-
-function onReturn() {
-	if (document.visibilityState === 'visible') void flushHighlights();
-}
-function keepTrying() {
-	retry ??= setTimeout(() => {
-		retry = undefined;
-		void flushHighlights();
-	}, RETRY_MS);
-	if (!listening && typeof document !== 'undefined') {
-		document.addEventListener('visibilitychange', onReturn);
-		listening = true;
-	}
-}
-function stopTrying() {
-	clearTimeout(retry);
-	retry = undefined;
-	if (listening) document.removeEventListener('visibilitychange', onReturn);
-	listening = false;
-}
-
-/**
- * One store mutation at a time per key: `keepSpan` takes a
- * waiting quote back and then writes the press that covers it in the same
- * tick, without awaiting the first. Both read and write the one key, so a press
- * started before the take-back's removal is done would find the item it is
- * replacing, write nothing, and then be removed — the queue empty under
- * `WAITING TO BE SENT`. Chaining them keeps `inFlight.set` where it is (a
- * DELETE must find a press in flight synchronously) and holds nothing across a
- * POST, whose answer still reads the store while the next press waits.
- */
-const running = new Map<string, Promise<unknown>>();
-function serial<T>(key: string, run: () => Promise<T>): Promise<T> {
-	const before = running.get(key) ?? Promise.resolve();
-	const next = before.then(run, run);
-	const done = next.catch(() => undefined);
-	running.set(key, done);
-	void done.then(() => {
-		if (running.get(key) === done) running.delete(key);
-	});
-	return next;
+	// No kind named: an item that names none is a highlight (`kindOf`).
+	tellTabs(
+		sent,
+		refused.map((i) => ({ key: i.key, entry: i.entry })),
+		(s) => (isQuoteKey(s.item.key) ? null : s.answer)
+	);
 }
 
 /**
@@ -350,13 +210,14 @@ function serial<T>(key: string, run: () => Promise<T>): Promise<T> {
 export function queueHighlight(h: NewHighlight, now = Date.now()): Promise<boolean> {
 	return serial(h.key, async () => {
 		try {
-			const had = await store.get(h.key);
+			const had = await store().get(h.key);
 			if (!had || had.refused) {
 				// This key now names this very item: a record left by an earlier
 				// take-back is not about the POST it will have.
 				superseded.delete(h.key);
 				const item: QueuedHighlight = {
 					...h,
+					kind: 'highlight',
 					// Only what the caller says this press changed: a `remembered`
 					// entry can outlive the item it was (a join sent, then its span
 					// pressed afresh), and a fresh press must not inherit it.
@@ -365,11 +226,10 @@ export function queueHighlight(h: NewHighlight, now = Date.now()): Promise<boole
 					tries: 0,
 					refused: null
 				};
-				await store.put(item);
+				await store().put(item);
 				remember(item);
 			} else remember(had);
-			presses++;
-			keepTrying();
+			wrote();
 			changed();
 			return true;
 		} catch {
@@ -406,11 +266,17 @@ function replaceHighlight(h: NewHighlight, now: number): Promise<boolean> {
 		try {
 			// The key names this press now; a record a take-back left is an older item's.
 			superseded.delete(h.key);
-			const item: QueuedHighlight = { ...h, revised: h.revised, at: now, tries: 0, refused: null };
-			await store.put(item);
+			const item: QueuedHighlight = {
+				...h,
+				kind: 'highlight',
+				revised: h.revised,
+				at: now,
+				tries: 0,
+				refused: null
+			};
+			await store().put(item);
 			remember(item);
-			presses++;
-			keepTrying();
+			wrote();
 			changed();
 			return true;
 		} catch {
@@ -428,16 +294,20 @@ function replaceHighlight(h: NewHighlight, now: number): Promise<boolean> {
  */
 export function reviseHighlight(key: string, patch: Record<string, unknown>): Promise<boolean> {
 	return serial(key, async () => {
-		const had = await store.get(key).catch(() => undefined);
+		const had = await store()
+			.get(key)
+			.catch(() => undefined);
 		if (!had || had.refused) return false;
 		const revised = [...new Set([...(had.revised ?? []), ...Object.keys(patch)])];
-		return store.put({ ...had, body: { ...had.body, ...patch }, revised }).then(
-			() => {
-				remember({ ...had, body: { ...had.body, ...patch }, revised });
-				return true;
-			},
-			() => false
-		);
+		return store()
+			.put({ ...had, body: { ...had.body, ...patch }, revised })
+			.then(
+				() => {
+					remember({ ...had, body: { ...had.body, ...patch }, revised });
+					return true;
+				},
+				() => false
+			);
 	});
 }
 
@@ -449,8 +319,12 @@ export function reviseHighlight(key: string, patch: Record<string, unknown>): Pr
  */
 export function takeBackHighlight(key: string): Promise<QueuedHighlight | undefined> {
 	return serial(key, async () => {
-		const item = await store.get(key).catch(() => undefined);
-		await store.remove(key).catch(() => undefined);
+		const item = await store()
+			.get(key)
+			.catch(() => undefined);
+		await store()
+			.remove(key)
+			.catch(() => undefined);
 		remembered.delete(key);
 		changed();
 		return item;
@@ -464,26 +338,30 @@ export function takeBackHighlight(key: string): Promise<QueuedHighlight | undefi
  */
 export function supersedeHighlight(key: string): Promise<void> {
 	return serial(key, async () => {
-		const item = await store.get(key).catch(() => undefined);
+		const item = await store()
+			.get(key)
+			.catch(() => undefined);
 		if (item) {
 			superseded.set(key, item.at);
 			// What it was waits here for the press that covers it: that press puts
 			// it on its own item and hands it back if the press is refused.
 			remember(item);
 		}
-		await store.remove(key).catch(() => undefined);
+		await store()
+			.remove(key)
+			.catch(() => undefined);
 		changed();
 	});
 }
 
+/**
+ * The highlights on the outbox, oldest first, and nothing of another kind: a
+ * reading event or a save waiting beside them is no page for a reader to draw.
+ */
 async function everything(): Promise<QueuedHighlight[]> {
-	try {
-		const list = (await store.all()).sort((a, b) => a.at - b.at);
-		for (const item of list) remember(item);
-		return list;
-	} catch {
-		return [];
-	}
+	const list = (await everyItem()).filter(isHighlight);
+	for (const item of list) remember(item);
+	return list;
 }
 
 export const waitingHighlights = async () => (await everything()).filter((i) => !i.refused);
@@ -497,9 +375,13 @@ export const refusedHighlights = async () => (await everything()).filter((i) => 
 export async function dismissRefused(keys: string[]): Promise<void> {
 	for (const key of keys) {
 		await serial(key, async () => {
-			const item = await store.get(key).catch(() => undefined);
+			const item = await store()
+				.get(key)
+				.catch(() => undefined);
 			if (item?.refused) {
-				await store.remove(key).catch(() => undefined);
+				await store()
+					.remove(key)
+					.catch(() => undefined);
 				remembered.delete(key);
 			}
 		});
@@ -556,7 +438,9 @@ async function landed(item: QueuedHighlight, answer: unknown): Promise<unknown> 
 	let row = a?.highlight;
 	// Bounded: each round needs the reader to have typed during the last PATCH.
 	for (let round = 0; round < 4; round++) {
-		const latest = await store.get(item.key).catch(() => undefined);
+		const latest = await store()
+			.get(item.key)
+			.catch(() => undefined);
 		if (!latest) {
 			// The item went while its POST was out. Two meanings, and only one of
 			// them is a DELETE: DON'T SEND or DELETE takes back what this POST made
@@ -565,10 +449,7 @@ async function landed(item: QueuedHighlight, answer: unknown): Promise<unknown> 
 			const covered = superseded.get(item.key) === item.at;
 			superseded.delete(item.key);
 			if (!covered && id && a?.made) {
-				const t = answerTimeout();
-				await fetch(rowUrl(item, id), { method: 'DELETE', signal: t.signal })
-					.catch(() => undefined)
-					.finally(t.clear);
+				await send(rowUrl(item, id), { method: 'DELETE' });
 			}
 			return NOT_DONE;
 		}
@@ -577,18 +458,11 @@ async function landed(item: QueuedHighlight, answer: unknown): Promise<unknown> 
 		if (!id || !row) return answer;
 		const patch = unsaid(posted, latest, row);
 		if (Object.keys(patch).length === 0) break;
-		const t = answerTimeout();
-		const ok = await fetch(rowUrl(item, id), {
+		const { ok } = await send(rowUrl(item, id), {
 			method: 'PATCH',
 			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify(patch),
-			signal: t.signal
-		})
-			.then(
-				(r) => r.ok,
-				() => false
-			)
-			.finally(t.clear);
+			body: JSON.stringify(patch)
+		});
 		if (!ok) return NOT_DONE;
 		posted = latest;
 		row = { ...row, ...patch };
@@ -597,154 +471,108 @@ async function landed(item: QueuedHighlight, answer: unknown): Promise<unknown> 
 }
 
 /**
- * [here]: the server runs in this very browser (a tab, THIS PHONE), so having no
- * network keeps nothing from it. A passage goes at once; a page may have to come
- * from its source, so it waits for the network rather than spend its tries. And
- * one item the server fails on says nothing of the rest, where a workstation
- * that fails is not ready for any.
+ * One pass's highlights, each sent as the outbox lists it. Where the server
+ * runs in this very browser (a tab, THIS PHONE) the outbox passes with the
+ * network off too: a passage goes at once, and a page, which may have to come
+ * from its source, waits for the network rather than spend its tries.
  */
-async function sendAll(here: boolean): Promise<void> {
+function highlightPass() {
 	const refused: QueuedHighlight[] = [];
 	let moved = false;
 	const offline = deviceOffline();
-	for (const listed of await waitingHighlights()) {
-		if (offline && !isQuoteKey(listed.key)) continue;
-		if (listed.after && Date.now() < listed.after) continue;
-		// Read again: taken back or revised since the list was.
-		const item = await store.get(listed.key).catch(() => undefined);
-		if (!item || item.refused) continue;
-		let status: number | null;
-		let answer: unknown = null;
-		// No answer in time is no answer: the item stays for the next pass.
-		const t = answerTimeout();
-		try {
-			const res = await fetch(item.url, {
+	return {
+		async send(listed: OutboxItem): Promise<'moved' | 'stop' | 'skip'> {
+			if (offline && !isQuoteKey(listed.key)) return 'skip';
+			if (listed.after && Date.now() < listed.after) return 'skip';
+			// Read again: taken back or revised since the list was.
+			const item = await store()
+				.get(listed.key)
+				.catch(() => undefined);
+			if (!item || item.refused) return 'skip';
+			// No answer in time is no answer, a body cut off by the time limit
+			// included (the POST may have landed, and the resend is the same
+			// highlight), and a redirect to the sign-in page answers for the
+			// address with a page, not a highlight: the item stays for the next pass.
+			const res = await send(item.url, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify(item.body),
-				signal: t.signal
+				body: JSON.stringify(item.body)
 			});
-			// A redirect to the sign-in page answers 200 with a page, not a highlight.
-			status = res.redirected ? null : res.status;
-			if (res.ok && !res.redirected) answer = await res.json().catch(() => null);
-			// A body cut off by the timeout: the POST may have landed, and the
-			// resend is the same highlight, so it is no answer rather than a kept one.
-			if (t.signal.aborted) status = null;
-		} catch {
-			status = null;
-		} finally {
-			t.clear();
-		}
-		const a = arrival(status, item.tries);
-		if (a.do === 'stop') {
-			// A taken-back item is gone, and nothing will ever read its record: this
-			// POST's own end is the last chance to clear it.
-			superseded.delete(item.key);
-			if (here) continue;
-			break;
-		}
-		moved = true;
-		if (a.do === 'sent') {
-			const settled = await landed(item, answer);
-			if (settled === NOT_DONE) continue;
-			await store.remove(item.key).catch(() => undefined);
-			remembered.delete(item.key);
-			// At once and not at the pass's end: the reader's copy stops being `waiting`
-			// the moment its row in the store does, so a late note finds the real row.
-			told([{ item, answer: settled }]);
-			continue;
-		}
-		// DON'T SEND during the POST: writing the answer down would bring it back.
-		const latest = await store.get(item.key).catch(() => undefined);
-		if (!latest) {
-			superseded.delete(item.key);
-			remembered.delete(item.key);
-			continue;
-		}
-		if (a.do === 'later') {
-			const after = Date.now() + SOURCE_WAIT_MS;
-			const later: QueuedHighlight = { ...latest, tries: latest.tries + 1, after };
-			await store.put(later).catch(() => undefined);
-			remember(later);
-		} else {
-			// A join covers the waiting quotes it took in: a
-			// refusal of the join must not lose them, notes included. Put each
-			// back as `queueHighlight` would (which clears the record its
-			// take-back left) before the join is stored refused. A cover under
-			// the item's own key is the press itself, not something it covers.
-			for (const c of latest.covers ?? []) {
-				if (c.key === item.key) continue;
-				await queueHighlight(c).catch(() => false);
+			const status = res.redirected ? null : res.status;
+			const answer = res.ok ? res.body : null;
+			const a = arrival(status, item.tries);
+			if (a.do === 'stop') {
+				// A taken-back item is gone, and nothing will ever read its record: this
+				// POST's own end is the last chance to clear it.
+				superseded.delete(item.key);
+				return 'stop';
 			}
-			// Nothing to resend, and a quote's body is the book's words: gone with the refusal.
-			const marked: QueuedHighlight = {
-				...latest,
-				body: {},
-				covers: undefined,
-				revised: undefined,
-				refused: a.why
-			};
-			await store.put(marked).catch(() => undefined);
-			remembered.delete(item.key);
-			refused.push(marked);
+			moved = true;
+			if (a.do === 'sent') {
+				const settled = await landed(item, answer);
+				if (settled === NOT_DONE) return 'moved';
+				await store()
+					.remove(item.key)
+					.catch(() => undefined);
+				remembered.delete(item.key);
+				// At once and not at the pass's end: the reader's copy stops being `waiting`
+				// the moment its row in the store does, so a late note finds the real row.
+				told([{ item, answer: settled }]);
+				return 'moved';
+			}
+			// DON'T SEND during the POST: writing the answer down would bring it back.
+			const latest = await store()
+				.get(item.key)
+				.catch(() => undefined);
+			if (!latest) {
+				superseded.delete(item.key);
+				remembered.delete(item.key);
+				return 'moved';
+			}
+			if (a.do === 'later') {
+				const after = Date.now() + SOURCE_WAIT_MS;
+				const later: QueuedHighlight = { ...latest, tries: latest.tries + 1, after };
+				await store()
+					.put(later)
+					.catch(() => undefined);
+				remember(later);
+			} else {
+				// A join covers the waiting quotes it took in: a
+				// refusal of the join must not lose them, notes included. Put each
+				// back as `queueHighlight` would (which clears the record its
+				// take-back left) before the join is stored refused. A cover under
+				// the item's own key is the press itself, not something it covers.
+				for (const c of latest.covers ?? []) {
+					if (c.key === item.key) continue;
+					await queueHighlight(c).catch(() => false);
+				}
+				// Nothing to resend, and a quote's body is the book's words: gone with the refusal.
+				const marked: QueuedHighlight = {
+					...latest,
+					body: {},
+					covers: undefined,
+					revised: undefined,
+					refused: a.why
+				};
+				await store()
+					.put(marked)
+					.catch(() => undefined);
+				remembered.delete(item.key);
+				refused.push(marked);
+			}
+			return 'moved';
+		},
+		end() {
+			if (moved) told([], refused);
 		}
-	}
-	if (moved) told([], refused);
+	};
 }
 
-type Locks = {
-	request(
-		name: string,
-		o: { ifAvailable: boolean },
-		f: (lock: unknown) => Promise<void>
-	): Promise<void>;
-};
-let sending = false;
-/** A flush asked for during a pass: it may have found what that pass's list didn't. */
-let again = false;
-
-const deviceOffline = () =>
-	(globalThis.navigator as { onLine?: boolean } | undefined)?.onLine === false;
-
-async function pass(): Promise<void> {
-	const device = globalThis.navigator as { locks?: Locks } | undefined;
-	const here = editionHere() !== 'self';
-	// Said to be offline: asking would only fail, and the timer is still there.
-	if (!here && deviceOffline()) return;
-	try {
-		if (device?.locks)
-			await device.locks.request(DB, { ifAvailable: true }, async (lock) => {
-				// Another tab is sending: this one's timer comes back to it.
-				if (lock) await sendAll(here);
-			});
-		else await sendAll(here);
-	} catch {
-		// Tried again by the timer, the next connection or the next open.
-	}
-}
+registerKind('highlight', { pass: () => highlightPass() });
 
 /**
- * Send what waits, oldest first, one sender at a time: in this tab by a flag,
- * and across tabs by a lock where the browser has one (a plain-http address
- * doesn't), where the workstation's own one-per-highlight still holds. Whatever
- * is left when it ends keeps the trying going, and nothing left ends it.
+ * Send what waits on the outbox, highlights and every other kind, oldest
+ * first, one sender at a time (`flushOutbox`). Whatever is left when it ends
+ * keeps the trying going, and nothing left ends it.
  */
-export async function flushHighlights(): Promise<void> {
-	if (sending) {
-		again = true;
-		return;
-	}
-	sending = true;
-	do {
-		again = false;
-		await pass();
-	} while (again);
-	sending = false;
-	// No word from the other tabs here: what one of them sent is found by
-	// re-reading the device, at this tab's own pass (its timer runs while its
-	// press waits).
-	if (!otherTabs()) changed();
-	const pressed = presses;
-	if ((await waitingHighlights()).length) keepTrying();
-	else if (pressed === presses) stopTrying();
-}
+export const flushHighlights = (): Promise<void> => flushOutbox();

@@ -65,8 +65,9 @@ test('rating fills up to the choice, 0 clears it, and FAV toggles', async ({ pag
 });
 
 /**
- * Hold the first POST of `?/<action>` until `release()` (or abort it, or
- * every one after the first), and count the answers the page got.
+ * Hold the first POST of `?/<action>` until `release()` (or fail it with a
+ * 500, or every one after the first: an aborted one would wait on the device
+ * instead), and count the answers the page got.
  * The held one reaches the server only once released, so on a page that sends
  * both taps at once the second is stored first: the order a slow network gives.
  */
@@ -90,7 +91,7 @@ async function holdFirst(
 			await held;
 			return route.continue();
 		}
-		return after === 'abort' ? route.abort() : route.continue();
+		return after === 'abort' ? route.fulfill({ status: 500 }) : route.continue();
 	});
 	page.on('requestfinished', (r) => {
 		if (isAction(new URL(r.url()))) answered++;
@@ -155,13 +156,13 @@ test('three quick rating taps with the first slow store the third, and a lost fi
 	expect(h.most()).toBe(1);
 	await h.done();
 
-	// The first save lost (aborted) while the second waits: the second is stored, no band.
+	// The first save failed (a 500) while the second waits: the second is stored, no band.
 	let first = true;
 	const isRate = (u: URL) => /^\/series\/\d+$/.test(u.pathname) && u.search === '?/rate';
 	await page.route(isRate, (route) => {
 		if (!first) return route.continue();
 		first = false;
-		return route.abort();
+		return route.fulfill({ status: 500 });
 	});
 	await panel.getByRole('button', { name: 'Rate 9 of 10' }).click();
 	await panel.getByRole('button', { name: 'Unrated' }).click();
@@ -215,7 +216,9 @@ test.describe('a tap during the earlier tap’s reload', () => {
 		const isFav = (u: URL) => /^\/series\/\d+$/.test(u.pathname) && u.search === '?/favourite';
 		let posts = 0;
 		let firstAnswered = false;
-		await page.route(isFav, (route) => (++posts === 1 ? route.continue() : route.abort()));
+		await page.route(isFav, (route) =>
+			++posts === 1 ? route.continue() : route.fulfill({ status: 500 })
+		);
 		page.on('requestfinished', (r) => {
 			if (isFav(new URL(r.url()))) firstAnswered = true;
 		});
@@ -402,8 +405,8 @@ test('two failed fields on the series screen each keep PUT BACK and RETRY, throu
 }) => {
 	const lostFav = seriesAction('favourite');
 	const lostRate = seriesAction('rate');
-	await page.route(lostFav, (route) => route.abort());
-	await page.route(lostRate, (route) => route.abort());
+	await page.route(lostFav, (route) => route.fulfill({ status: 500 }));
+	await page.route(lostRate, (route) => route.fulfill({ status: 500 }));
 
 	await page.goto('/?shelf=all&sort=title');
 	await page.waitForLoadState('networkidle');
@@ -439,9 +442,9 @@ test('two failed fields on the series screen each keep PUT BACK and RETRY, throu
 	// a retry still on its way would otherwise land by itself.
 	const nudged = Promise.all(
 		['favourite', 'rate'].map((action) =>
-			page.waitForEvent('requestfailed', {
-				predicate: (r) => new RegExp(`/series/\\d+\\?/${action}$`).test(r.url())
-			})
+			page.waitForResponse(
+				(r) => new RegExp(`/series/\\d+\\?/${action}$`).test(r.url()) && r.status() === 500
+			)
 		)
 	);
 	await page.goForward();
