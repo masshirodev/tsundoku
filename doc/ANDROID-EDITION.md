@@ -224,8 +224,9 @@ WebView still shares the app's cookie jar. Nobody has seen that path run: only a
 Android 14 image is installed here. On it, `LocalEngine.warm` and every call
 answer and never throw: a start that failed, or a page closed while the engine
 starts, is an `ERR` the page reads as an engine that is down, where before either
-would have ended the app. That is fixed in the code and tested on the JVM, not
-seen; [`ANDROID.md`](ANDROID.md)'s Device checks have the walk, "THIS PHONE on
+would have ended the app. That fix and its JVM tests are written and not yet
+compiled or run (they wait on the workstation's Gradle run), and not seen on a
+device; [`ANDROID.md`](ANDROID.md)'s Device checks have the walk, "THIS PHONE on
 Android 8", not walked.
 
 **Calls.** Each is a socket pair of its own (`Crossing`), because Android's binder
@@ -247,7 +248,8 @@ starts the engine again (`StartOnce`, on a thread of its own, so an interrupted
 caller never cuts it). A call nobody waits for any more (LOCAL's page closed, or the
 app ended) is interrupted in the engine's process and ends at its next step: a wait
 at once, a read of a site blocked on its socket only at OkHttp's two-minute limit.
-Both are built and tested on the JVM, and not yet seen on a device.
+Both, and their JVM tests, are written and not yet compiled or run (they wait on
+the workstation's Gradle run), and neither is seen on a device.
 
 **What it costs**, on an emulator (Android 14, 4 cores, a debug build, the computer
 busy): the same calls from LOCAL's page, over the bridge both times, the two APKs

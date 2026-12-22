@@ -110,4 +110,11 @@ class EngineProcessTest {
 		assertFalse("an Error is not an engine that is down", handle.contains("Throwable"))
 		assertEquals("one way to the engine in it", 1, Regex("EngineHere\\.handle\\(").findAll(handle).count())
 	}
+
+	@Test
+	fun `a download's call to the engine passes no OpenCalls, so only the app's process ending hangs it up`() {
+		val keeper = code(mobile.resolve("PhoneKeeper.kt"))
+		val calls = Regex("LocalEngine\\.handle\\(([^)]*)\\)").findAll(keeper).map { it.groupValues[1] }.toList()
+		assertEquals(listOf("context as Application, head, body"), calls)
+	}
 }

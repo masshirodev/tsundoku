@@ -1244,7 +1244,8 @@ owns which fact). In the app:
   ending. Before Android 9, where the engine is in the app's process, the page's
   call runs on `LocalHost`'s own thread, and the activity's end
   (`work.shutdownNow()`) interrupts it: the same rule, in one process. None of this
-  has run on a device or an emulator yet.
+  has been compiled or run yet, its JVM tests included (they wait on the
+  workstation's Gradle run), nor seen on a device or an emulator.
 - **The engine's process ending midway** fails the chapter being copied as any
   failure of its source does: one try, and the next asks for the pages again. With
   the app closed, `KeepService` keeps both processes: Android ranks the engine's by
@@ -1259,7 +1260,8 @@ owns which fact). In the app:
   so a power cut never leaves an empty file under a whole one's name. A `.cbz` of 0
   bytes is not listed as a chapter, and the next start deletes it (`LocalFiles`).
   Before this, a power cut on an emulator left two chapters at 0 bytes, listed as
-  downloaded. The syncs are not yet seen on a device.
+  downloaded. The syncs and their JVM tests are written and not yet compiled or
+  run (they wait on the workstation's Gradle run), and not seen on a device.
 - **The permission for notifications** is asked at a first download too
   (`askToNotify`).
 - **THIS PHONE's row in SERVERS** counts the files: the page says what its own
@@ -2184,10 +2186,11 @@ image was ever installed for these checks. There the engine runs in the app's
 process (`engineApart`), so none of the `:engine` checks above apply, and an
 extension's WebView shares the app's cookie jar (2 of "The app's cookies and an
 extension" finds the cookie). What the JVM holds: the version rule
-(`EngineProcessTest`), and that neither `LocalEngine.warm` nor `LocalEngine.handle`
-throws on this path (a failed start or an interrupted wait is an `ERR` answer,
-`EngineHolderTest` and `EngineProcessTest`). Before the fix either could end the
-app; the fix is in the code and not seen.
+(`EngineProcessTest`). That neither `LocalEngine.warm` nor `LocalEngine.handle`
+throws on this path (a failed start or an interrupted wait is an `ERR` answer) has
+JVM tests written in `EngineHolderTest` and `EngineProcessTest`, not yet compiled or
+run (they wait on the workstation's Gradle run). Before the fix either could end
+the app; the fix is in the code, not compiled, and not seen.
 
 An emulator with a `google_apis_playstore` image of API 26 or 27, the debug build,
 the made-up extension and site of `android/app/src/device/` (its README), and
@@ -2504,7 +2507,7 @@ has not got:
   each fact of a cookie after the trip. No cookie of tsundoku's own makes it.
 - `CrossingTest` (phone only): a call's texts between the processes, over byte
   arrays: empty, 3 MB, not ASCII, cut short at every byte, a length that can't be.
-  The engine's side of a hang-up (`HungUpWatch`): a call whose caller has gone is
+  The engine's side of a hang-up (`HungUpWatch`, its cases (written in wave 65 and not yet compiled or run: it waits on the workstation's Gradle run)): a call whose caller has gone is
   interrupted and its wait ends within 2 s, one whose caller stays never is, a
   thread whose call ended is never interrupted in its next call (thirty calls on a
   one-thread pool, each said gone as it ends), an interrupt meant for a call is
@@ -2518,24 +2521,30 @@ has not got:
   starts again; a good one never run twice; twenty calls during one start run one;
   a caller interrupted while it waits answers `LEFT` and the start goes on; a slow
   caller of a failed start never forgets the good start after it; a start that
-  could not be begun; and what answer counts as started (`startedWell`).
+  could not be begun; and what answer counts as started (`startedWell`). The
+  interrupted caller's case and the `StartOnce` cases were written in wave 65 and
+  are not yet compiled or run (they wait on the workstation's Gradle run).
 - `EngineProcessTest` (phone only): which Android gives the engine a process of its
   own. Then read from the source: the manifest's service, the WebView's folder named
   before anything else, OkHttp given its list, what neither side may name, and the
   engine's door handing each call its caller's hang-up to the watcher, which is
   the engine's process's alone; `LocalEngine.warm` going through `handle`, and
   both of `handle`'s paths inside its catch, which takes an `Exception` and never
-  an `Error`.
+  an `Error`; and a download's call to the engine passing no `OpenCalls`, so only
+  the app's process ending hangs it up. The cases from the engine's door on were
+  written in wave 65 and are not yet compiled or run.
 - `LocalCopierTest` (phone only): a chapter THIS PHONE fetches for itself, against a
   made-up engine: its pages in order and its `ComicInfo.xml`, the same file each time,
   a site's own address, an extension the engine lacks, a page asked twice, a page
   told by its bytes. At the moment it is synced, the file on the disk opens as a
   whole ZIP with every page and its `ComicInfo.xml`, and is still open; a chapter
   cancelled or failed is never synced, and a sync the disk refuses is a failed try.
+  The sync's three cases were written in wave 65 and are not yet compiled or run.
 - `KeptFilesTest` (phone only): read from the source, so it says only that the code
   is in that order (`LocalCopierTest` and `LocalFilesTest` hold the behaviour): the
   queue, a computer's item and a chapter are each synced before their rename and
-  their folder after, and nothing kept is written with `writeText`.
+  their folder after, and nothing kept is written with `writeText`. Written in wave
+  65, and not yet compiled or run.
 - `CheckWebViewTest` (phone only): read from the source, as `ListenerWiringTest` is:
   no bridge on a check's WebView, its profile before anything else, what it is
   refused.
@@ -2761,8 +2770,8 @@ an older server's own reads against the message object.
   flavours, since it is in `main/`): whole chapters listed and read by range; no
   path out of the folder, by `..`, a link, a backslash or a control character; a
   removal taking the folders it empties; a start dropping the `.part`s and a
-  chapter of 0 bytes, which is never listed or counted; a name too long for the
-  disk.
+  chapter of 0 bytes, which is never listed or counted (these two cases written in
+  wave 65, not yet compiled or run); a name too long for the disk.
 - `KeepQueueTest`: the queue's rules without a device: pick order, an item
   kept only once whole and never queued twice, the limit and the 2 GB
   reserve as a wait with nothing kept going, three tries with backoff, gone
