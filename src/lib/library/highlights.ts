@@ -2,14 +2,7 @@ import { KINDS, kindUnit, type Kind } from './kinds.ts';
 import { formatNumber } from './series.ts';
 import type { Edition } from './start.ts';
 import { copyPlace, keptPlace } from '../web/words.ts';
-import {
-	bytes,
-	dayKey,
-	dayWord as sayDay,
-	durationWord,
-	foldFinds,
-	monthWord
-} from '../i18n/format.ts';
+import { bytes, dayKey, dayWord, durationWord, foldFinds, monthWord } from '../i18n/format.ts';
 
 /**
  * Highlights (doc/HIGHLIGHTS.md): the rules the
@@ -135,9 +128,6 @@ export function placeOf(h: Highlight, opts: { season?: boolean; points?: boolean
 		parts.push(`${point(h.clipIn)}–${point(h.clipOut)}`);
 	return parts.join(' · ');
 }
-
-/** 5 NOV, or 5 NOV 2025 when it isn't this year: format.ts' `dayWord`. */
-export const dayWord = (at: number, now: number): string => sayDay(at, now);
 
 /** The day heading: TODAY, then the day itself. */
 export function dayHeading(at: number, now: number): string {
