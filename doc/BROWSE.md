@@ -162,7 +162,10 @@ Every bar that draws a leading `/` as its prompt runs the library's commands,
 not only `/search`: SEARCH THE SOURCES (`/downloads/search`), a source's own
 search, and EXTENSIONS' AVAILABLE search. `parseBar`
 (`src/lib/library/search.ts`) is the one parser: a command or a page
-(`/settings`, `/help`, `/highlights`, and their words) is that, a `/`-led
+(`/settings`, `/help`, `/highlights`, and their words; `/configuracoes`,
+`/ajuda` and `/destaques` are the same pages in every language, while
+`/reveal`, `/hide` and `/lock` have no Portuguese word, so reveal stays one
+exact English command away) is that, a `/`-led
 string that names neither is `unknown` and is said plainly, and everything else
 is the bar's own filter. `runSearchCommand` (`src/lib/library/commands.ts`)
 posts a command to `/api/command`, which calls the same `runCommand` the

@@ -70,7 +70,9 @@ the part never names the command that shows them.
   words, which `/help` in the search field still shows.
 - **The ways in**: HELP, the sidebar foot's line above SETTINGS, which is last;
   HELP → in MORE, counting its topics; `/help` in the search field, and
-  `/help <word>` for a topic (`/help phone`).
+  `/help <word>` for a topic (`/help phone`). `/ajuda` is the same command in
+  every language, and a topic is found by a word of its title in the
+  reader's language.
 
 ## The "?"
 

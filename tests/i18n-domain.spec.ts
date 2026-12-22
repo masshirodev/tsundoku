@@ -48,6 +48,7 @@ import {
 } from '$lib/webview';
 import { modeLine } from '../src/routes/settings/mode-line';
 import { carryOver, pick, RULES, type Copy } from '$lib/library/dupes';
+import { parseBar, parseSearch } from '$lib/library/search';
 
 /** The languages (doc/I18N.md): two files that agree, and who decides. */
 
@@ -1032,6 +1033,91 @@ describe('SETTINGS’ catalog in Portuguese', () => {
 				pt: ['LIDO ATÉ P 18'],
 				en: ['READ TO P 18']
 			});
+		});
+	});
+}
+
+{
+	/** Both languages' answers to one call: Portuguese first, then the English, unchanged. */
+	function both<T>(f: () => T): { pt: T; en: T } {
+		overwriteGetLocale(() => 'pt-BR');
+		const pt = f();
+		overwriteGetLocale(() => 'en');
+		return { pt, en: f() };
+	}
+	describe('search commands in Portuguese', () => {
+		const page = (q: string) => {
+			const p = parseSearch(q);
+			return p.type === 'page' ? { label: p.label, href: p.href } : p;
+		};
+
+		it('/ajuda, /configuracoes, /configurações and /destaques work in both languages', () => {
+			for (const locale of ['en', 'pt-BR'] as const) {
+				overwriteGetLocale(() => locale);
+				expect(page('/ajuda')).toMatchObject({ href: '/help' });
+				expect(page('/configuracoes')).toMatchObject({ href: '/settings' });
+				expect(page('/configurações')).toMatchObject({ href: '/settings' });
+				expect(page('/CONFIGURAÇÕES')).toMatchObject({ href: '/settings' });
+				expect(page('/destaques')).toMatchObject({ href: '/highlights' });
+				expect(page('/configurações leitura')).toMatchObject({
+					href: '/settings?section=leitura'
+				});
+				expect(page('/destaques lampião')).toMatchObject({
+					href: `/highlights?q=${encodeURIComponent('lampião')}`
+				});
+				expect(parseBar('/ajuda').type).toBe('page');
+			}
+		});
+
+		it('the English commands still work in Portuguese, and the labels follow the language', () => {
+			expect(both(() => page('/settings'))).toEqual({
+				pt: { label: 'CONFIGURAÇÕES', href: '/settings' },
+				en: { label: 'SETTINGS', href: '/settings' }
+			});
+			expect(both(() => page('/settings watching'))).toEqual({
+				pt: { label: 'CONFIGURAÇÕES · WATCHING', href: '/settings?section=watching' },
+				en: { label: 'SETTINGS · WATCHING', href: '/settings?section=watching' }
+			});
+			expect(both(() => page('/help'))).toEqual({
+				pt: { label: 'AJUDA', href: '/help' },
+				en: { label: 'HELP', href: '/help' }
+			});
+			expect(both(() => page('/highlights lamp'))).toEqual({
+				pt: { label: 'DESTAQUES · LAMP', href: '/highlights?q=lamp' },
+				en: { label: 'HIGHLIGHTS · LAMP', href: '/highlights?q=lamp' }
+			});
+			expect(both(() => page('/ajuda'))).toEqual({
+				pt: { label: 'AJUDA', href: '/help' },
+				en: { label: 'HELP', href: '/help' }
+			});
+			overwriteGetLocale(() => 'pt-BR');
+			for (const [q, command] of [
+				['/reveal', 'reveal'],
+				['/hide', 'hide'],
+				['/lock', 'lock'],
+				['/words', 'words']
+			] as const)
+				expect(parseSearch(q)).toEqual({ type: 'command', command });
+		});
+
+		it('a topic is named by its title in the language read', () => {
+			const label = both(() => (parseSearch('/help phone') as { label: string }).label);
+			expect(label.en).toMatch(/^HELP · /);
+			expect(label.pt).toMatch(/^AJUDA · /);
+			expect(label.pt).toBe(label.pt.toLocaleUpperCase('pt-BR'));
+		});
+
+		it('reveal, hide and lock have no Portuguese word: those stay a query, or unknown in a bar', () => {
+			for (const locale of ['en', 'pt-BR'] as const) {
+				overwriteGetLocale(() => locale);
+				for (const q of ['/revelar', '/ocultar', '/esconder', '/bloquear', '/trancar']) {
+					expect(parseSearch(q)).toEqual({ type: 'query', text: q });
+					expect(parseBar(q)).toEqual({ type: 'unknown', text: q });
+				}
+				// Nor is a near miss of a page's word a page.
+				expect(parseSearch('/configuracao').type).toBe('query');
+				expect(parseSearch('ajuda').type).toBe('query');
+			}
 		});
 	});
 }

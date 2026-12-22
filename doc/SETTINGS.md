@@ -500,7 +500,10 @@ questions"). Only 06's sign-ins, the TMDB key and TRY AGAIN wait, and its head s
   counts this device's changed rows.
 - **`/settings` in search** is offered as a result rather than run blind:
   COMMAND, `SETTINGS`, ENTER →. `/settings watching` lands on that section
-  (`?section=`, `sectionFor`).
+  (`?section=`, `sectionFor`). `/configuracoes` (or `/configurações`) is the
+  same command in every language, and a section takes its Portuguese words
+  too (`/settings legendas`): a section's `aliases`, matched exactly, and by
+  their start only after every English word, so `l` still lands on LIBRARY.
 - **ALL SETTINGS →** ends the READING sheet, the text reader's sheet and the
   player's sheet, and opens the page at their section.
 - The series screen keeps its sign-in link.

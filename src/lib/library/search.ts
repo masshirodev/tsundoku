@@ -1,4 +1,6 @@
 import { topics } from '../help/topics.ts';
+import { upper } from '../i18n/format.ts';
+import { m } from '../paraglide/messages.js';
 
 /**
  * What the search field can say. Most input is a query; a few exact strings
@@ -35,34 +37,36 @@ export function parseSearch(raw: string): SearchInput {
 	const command = COMMANDS[text.toLowerCase()];
 	if (command) return { type: 'command', command };
 	// SETTINGS, and a section by its name (doc/SETTINGS.md, "Getting there").
-	const settings = /^\/settings(?:\s+(\S.*))?$/i.exec(text);
+	// Each page's command is also its Portuguese word, in every language: a
+	// command is exact, so a reader who switches language keeps the one they know.
+	const settings = /^\/(?:settings|configuracoes|configurações)(?:\s+(\S.*))?$/i.exec(text);
 	if (settings) {
 		const word = (settings[1] ?? '').trim().toLowerCase();
 		return {
 			type: 'page',
-			label: word ? `SETTINGS · ${word.toUpperCase()}` : 'SETTINGS',
+			label: word ? `${m.name_settings()} · ${upper(word)}` : m.name_settings(),
 			href: word ? `/settings?section=${encodeURIComponent(word)}` : '/settings'
 		};
 	}
 	// HELP, and a topic by a word of it (doc/HELP.md): `/help`, `/help phone`.
-	const help = /^\/help(?:\s+(\S.*))?$/i.exec(text);
+	const help = /^\/(?:help|ajuda)(?:\s+(\S.*))?$/i.exec(text);
 	if (help) {
 		const word = (help[1] ?? '').trim().toLowerCase();
 		const topic = word ? helpTopicFor(word) : null;
 		return {
 			type: 'page',
-			label: topic ? `HELP · ${topic.title.toUpperCase()}` : 'HELP',
+			label: topic ? `${m.name_help()} · ${upper(topic.title)}` : m.name_help(),
 			href: topic ? (topic.slug === 'start' ? '/start' : `/help/${topic.slug}`) : '/help'
 		};
 	}
 	// HIGHLIGHTS (doc/HIGHLIGHTS.md): `/highlights`, and `/highlights lamp`
 	// lands there with the word in its search.
-	const highlights = /^\/highlights(?:\s+(\S.*))?$/i.exec(text);
+	const highlights = /^\/(?:highlights|destaques)(?:\s+(\S.*))?$/i.exec(text);
 	if (highlights) {
 		const words = (highlights[1] ?? '').trim();
 		return {
 			type: 'page',
-			label: words ? `HIGHLIGHTS · ${words.toUpperCase()}` : 'HIGHLIGHTS',
+			label: words ? `${m.name_highlights()} · ${upper(words)}` : m.name_highlights(),
 			href: words ? `/highlights?q=${encodeURIComponent(words)}` : '/highlights'
 		};
 	}
