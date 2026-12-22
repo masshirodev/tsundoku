@@ -60,9 +60,10 @@
 		from?: string | null;
 		/**
 		 * The band's own shelves (`bandShelfList`), not the layout's: those add
-		 * back each shelf the band's series is on, which with reveal off the
-		 * layout's leaves out once only hidden series are on it, so a tapped
-		 * chip would vanish. Its chips and its SHELVES sheet both draw from it.
+		 * back each shelf only the band's series is on, which with reveal off the
+		 * layout's leaves out, so a tapped chip would vanish (never one other
+		 * hidden series are on: its name is theirs). Its chips and its SHELVES
+		 * sheet both draw from it.
 		 */
 		shelves?: Shelf[];
 		/** The shelves (collection ids) the band's series is on now (`bandShelves`). */

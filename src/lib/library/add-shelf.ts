@@ -93,7 +93,10 @@ export function shelfLine(chips: readonly BandShelf[], on: ReadonlySet<number>):
  * tapped chip does not move. With reveal off a shelf only hidden series are on
  * leaves the library's list (doc/LIBRARY.md), and a band's series can be
  * hidden; the band was just showing that name. A kept shelf `before` never
- * held either goes last, so the band never hides that it is on one.
+ * held either goes last, so the band never hides that it is on one. What is
+ * kept is the caller's to choose, and it must be only a shelf nothing but the
+ * band's own series is on (`keptShelves`: one put on outside reveal): a shelf
+ * other hidden series are on has a name that is theirs.
  */
 export function keepPlaces(
 	now: readonly BandShelf[],
@@ -117,4 +120,46 @@ export function keepPlaces(
 	});
 	for (const s of keep) if (!has(s.id)) out.push({ id: s.id, name: s.name });
 	return out;
+}
+
+/**
+ * What a press band keeps across its run (`PressBand.svelte`): the list it last
+ * drew (`list`, for `keepPlaces`' places), the shelves a chip put on while
+ * reveal was off (`chosen`, taken off since or not), and those put on inside
+ * reveal and still on (`inside`), with the reveal it was drawn under.
+ */
+export type KeptShelves = {
+	list: BandShelf[];
+	chosen: BandShelf[];
+	inside: number[];
+	reveal: boolean;
+};
+
+/**
+ * The record after one drawing: `now` is the layout's shelves, `on` the run's
+ * shelves now, `reveal` this viewer's. Only a chip tapped outside reveal is
+ * kept: inside reveal the layout names every shelf, including one other
+ * hidden series are on, whose name is theirs once reveal is off, so a shelf
+ * first put on inside reveal is never kept, until it is taken off and put on
+ * again outside. When reveal turns off, the list starts again from the
+ * layout's, so nothing drawn inside reveal stays in it.
+ */
+export function keptShelves(
+	before: KeptShelves | null,
+	now: readonly BandShelf[],
+	on: readonly BandShelf[],
+	reveal: boolean
+): KeptShelves {
+	const prev = before ?? { list: [...now], chosen: [], inside: [], reveal };
+	const base = prev.reveal && !reveal ? [...now] : prev.list;
+	const current = new Set(on.map((s) => s.id));
+	const inside = new Set(prev.inside.filter((id) => current.has(id)));
+	const chosen = new Map(prev.chosen.map((s) => [s.id, s]));
+	for (const s of on) {
+		if (reveal) {
+			if (!chosen.has(s.id)) inside.add(s.id);
+		} else if (!inside.has(s.id)) chosen.set(s.id, { id: s.id, name: s.name });
+	}
+	const kept = [...chosen.values()];
+	return { list: keepPlaces(now, base, kept), chosen: kept, inside: [...inside], reveal };
 }

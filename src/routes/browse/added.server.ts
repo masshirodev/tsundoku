@@ -155,7 +155,7 @@ export async function addedBand(
  * are pressed: the SHELVES row's own read (`seriesDetail`), whatever reveal
  * says, since the band was drawn for this viewer already. Beside the band, not
  * in it, so the band's own facts stay what they were (their specs pin them).
- * `bandShelfList` reads it too, so a shelf the series is on keeps its chip.
+ * `bandShelfList` reads it too, so a shelf only the series is on keeps its chip.
  */
 export const bandShelves = (band: AddedBand | null): number[] =>
 	band ? (seriesDetail(band.seriesId, true)?.collections ?? []) : [];
@@ -166,18 +166,21 @@ export const bandShelves = (band: AddedBand | null): number[] =>
  * for this viewer, plus each one the band's own series is on, in the
  * library's order (`position, id`, as `listShelves` reads them).
  *
- * The plus is the band's alone. With reveal off, a shelf only hidden series
- * are on is named nowhere (`listShelves`), and a band's series is hidden: the
- * moment a chip puts it on an empty shelf, that shelf would drop out of the
- * layout's list, and its chip with it, so the band could neither say ON it nor
- * take it off again. The reader was shown that name a moment ago and tapped
- * it, and the series is the one this ADD made (`addedHere`), so its shelves
- * are ones put on through this band. Nothing else draws this list: the
- * sidebar, the search and every other sheet keep `listShelves` as it is.
+ * The plus is the band's alone, and only for a shelf nothing but its own
+ * series is on. With reveal off, a shelf only hidden series are on is named
+ * nowhere (`listShelves`), and a band's series is hidden: the moment a chip
+ * puts it on an empty shelf, that shelf would drop out of the layout's list,
+ * and its chip with it, so the band could neither say ON it nor take it off
+ * again. A shelf other hidden series are on is never added back, though the
+ * band's series is on it too (a chip tapped inside reveal, or a post naming
+ * any shelf's id): its name is theirs, and naming it here would read it out
+ * with reveal off. Nothing else draws this list: the sidebar, the search and
+ * every other sheet keep `listShelves` as it is.
  *
  * The rule is taken by calling `listShelves`, never copied, so the two
- * cannot drift. A shelf only the series' membership brings in has a visible
- * count of 0, which is what the rule says it is. No band, no list.
+ * cannot drift; the band adds only shelves no other series is on. Such a
+ * shelf has a visible count of 0, which is what the rule says it is. No band,
+ * no list.
  */
 export function bandShelfList(band: AddedBand | null, reveal: boolean): Shelf[] {
 	if (!band) return [];
@@ -187,16 +190,22 @@ export function bandShelfList(band: AddedBand | null, reveal: boolean): Shelf[] 
 			.map((s) => [s.key, s])
 	);
 	const on = new Set(bandShelves(band));
-	const all = getDb().prepare(`SELECT id, name FROM collections ORDER BY position, id`).all() as {
-		id: number;
-		name: string;
-	}[];
+	// `alone`: nothing but the band's series is on it. A shelf another series is on
+	// is kept only if `listShelves` names it: a hidden one's name is that series'.
+	const all = getDb()
+		.prepare(
+			`SELECT id, name,
+				NOT EXISTS (SELECT 1 FROM collection_series
+					WHERE collection_id = c.id AND series_id <> ?) AS alone
+			FROM collections c ORDER BY position, id`
+		)
+		.all(band.seriesId) as { id: number; name: string; alone: number }[];
 	const out: Shelf[] = [];
 	for (const c of all) {
 		const key = `c:${c.id}`;
 		const shelf = named.get(key);
 		if (shelf) out.push(shelf);
-		else if (on.has(c.id)) out.push({ key, name: c.name, kind: 'collection', count: 0 });
+		else if (on.has(c.id) && c.alone) out.push({ key, name: c.name, kind: 'collection', count: 0 });
 	}
 	return out;
 }

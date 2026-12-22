@@ -1,11 +1,10 @@
 <script module lang="ts">
-	import type { BandShelf } from '$lib/library/add-shelf';
+	import type { KeptShelves } from '$lib/library/add-shelf';
 	/**
-	 * Per run: the shelves its band last drew, so a kept chip keeps its place
-	 * across a reload of the layout and the browse screens the band is drawn on,
-	 * and every shelf a chip of it has put on, taken off since or not.
+	 * Per run: what its band keeps (`keptShelves`), across a reload of the
+	 * layout and the browse screens the band is drawn on.
 	 */
-	const drawn = new WeakMap<object, { list: BandShelf[]; chosen: Map<number, BandShelf> }>();
+	const drawn = new WeakMap<object, KeptShelves>();
 </script>
 
 <script lang="ts">
@@ -21,7 +20,7 @@
 		bandChips,
 		bandOrder,
 		collectionShelves,
-		keepPlaces,
+		keptShelves,
 		lastShelf,
 		shelfLine
 	} from '$lib/library/add-shelf';
@@ -67,20 +66,19 @@
 	});
 	const on = $derived(new Set(run?.shelves.map((s) => s.id) ?? []));
 	/**
-	 * The layout's shelves, plus each a chip of this run has put on: with
-	 * reveal off the layout's leaves out a shelf only hidden series are on,
-	 * which a press from a source that adds hidden makes of an empty one, and
-	 * its chip would go as the run ends and the layout is read again
-	 * (doc/BROWSE.md, "Shelves in the ADD band"). Kept at its place, from the
-	 * list last drawn; and kept once taken off too, since nothing reads the
-	 * layout again after a chip, so a shelf the layout lost stays lost.
+	 * The layout's shelves, plus each a chip of this run put on outside
+	 * reveal: with reveal off the layout's leaves out a shelf only hidden
+	 * series are on, which a press from a source that adds hidden makes of an
+	 * empty one, and its chip would go as the run ends and the layout is read
+	 * again (doc/BROWSE.md, "Shelves in the ADD band"). Kept at its place, from
+	 * the list last drawn; and kept once taken off too, since nothing reads the
+	 * layout again after a chip. A shelf put on inside reveal is not kept: it
+	 * may be one other hidden series are on, whose name is theirs.
 	 */
 	const shelves = $derived.by(() => {
 		const now = collectionShelves((page.data.shelves ?? []) as Shelf[]);
 		if (!run) return now;
-		const kept = drawn.get(run) ?? { list: now, chosen: new Map() };
-		for (const s of run.shelves) kept.chosen.set(s.id, s);
-		kept.list = keepPlaces(now, kept.list, [...kept.chosen.values()]);
+		const kept = keptShelves(drawn.get(run) ?? null, now, run.shelves, reveal);
 		drawn.set(run, kept);
 		return kept.list;
 	});

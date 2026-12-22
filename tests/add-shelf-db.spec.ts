@@ -348,6 +348,24 @@ describe('the band’s own shelves', () => {
 		]);
 	});
 
+	it('names no shelf another hidden series is on, even once its own series is on it', async () => {
+		const i = await addHidden('/manga/i');
+		const band = await addedBand(i.to.searchParams, SRC, false);
+		// A chip tapped inside reveal, or a post naming any shelf's id: the write is taken.
+		await shelveAdded(chip(i.seriesId, i.id, others, true), SRC);
+		await shelveAdded(chip(i.seriesId, i.id, empty, true), SRC);
+		expect(shelvesOf(i.seriesId).sort()).toEqual([empty, others].sort());
+		// Outside reveal the shelf other hidden series are on keeps its name theirs;
+		// the one only the band's series is on is still kept.
+		expect(ids(bandShelfList(band, false))).toEqual([shown, empty]);
+		expect(
+			bandShelfList(band, false).some((s) => s.name === 'Band Others' || s.key === `c:${others}`)
+		).toBe(false);
+		// Inside reveal it is the library's like any shelf.
+		expect(ids(bandShelfList(band, true))).toEqual([shown, empty, others]);
+		expect(await undoAdd(i.seriesId)).toBe(true);
+	});
+
 	it('is the library’s own list with reveal on, and nothing with no band', async () => {
 		const h = await addHidden('/manga/h');
 		const band = await addedBand(h.to.searchParams, SRC, true);
