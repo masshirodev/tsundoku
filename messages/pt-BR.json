@@ -7067,5 +7067,9 @@
 				"countPlural=*": "+{n} NOVOS"
 			}
 		}
-	]
+	],
+	"search_why_title": "TÍTULO",
+	"search_why_also": "TAMBÉM",
+	"search_why_volume": "VOLUME",
+	"search_why_tag": "TAG"
 }

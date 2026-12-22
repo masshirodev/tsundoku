@@ -45,7 +45,7 @@
 	import { enhance } from '$app/forms';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import { wholeBand, type HideFacts, type ShowFacts, type WholeAnswer } from '$lib/library/works';
-	import { count, kindLabel } from '$lib/library/labels';
+	import { count } from '$lib/library/labels';
 	import { kindTab } from '../downloads/search/source-kinds';
 	import type { Kind } from '$lib/library/kinds';
 	import { resolve } from '$app/paths';
@@ -240,6 +240,21 @@
 		return '';
 	}
 	/** A Work's row: WORK · 2 SERIES. */
+	/**
+	 * Why a title was found, as the server words it (`TITLE`, `ALSO <alt>`,
+	 * `VOLUME <n>`, `TAG <ns · value>`): the word in the reader's language, and
+	 * what was matched apart, since that is the library's own data.
+	 */
+	function whyWords(why: string): { word: string; data: string } {
+		const at = why.indexOf(' ');
+		const [head, data] = at < 0 ? [why, ''] : [why.slice(0, at), why.slice(at + 1)];
+		if (head === 'TITLE') return { word: m.search_why_title(), data };
+		if (head === 'ALSO') return { word: m.search_why_also(), data };
+		if (head === 'VOLUME') return { word: m.search_why_volume(), data };
+		if (head === 'TAG') return { word: m.search_why_tag(), data };
+		return { word: '', data: why };
+	}
+
 	const workSeries = (n: number) => m.search_work_series({ count: n, n: num(n) });
 
 	/**
@@ -841,6 +856,7 @@
 		{#each r.titles as item (item.id)}
 			{@const hm = splitMatch(item.title, query)}
 			{@const on = selecting && selected.has(item.id)}
+			{@const found = whyWords(item.why)}
 			<!-- Selecting, a tap anywhere on the row ticks it; nothing opens the sheet (Rows, 01). -->
 			<button
 				type="button"
@@ -860,7 +876,9 @@
 				<span class="text">
 					<span class="title">{hm.pre}<mark>{hm.mid}</mark>{hm.post}</span>
 					<span class="why"
-						>{kindLabel(item.kind)} · {item.why}{item.work
+						>{kindName(item.kind)} · {found.word}{found.word && found.data ? ' ' : ''}<span
+							class="found">{found.data}</span
+						>{item.work
 							? ` · ${m.search_hit_part({ part: item.work.part, name: upper(item.work.name) })}`
 							: ''}</span
 					>

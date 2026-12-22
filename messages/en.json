@@ -7067,5 +7067,9 @@
 				"countPlural=*": "+{n} NEW"
 			}
 		}
-	]
+	],
+	"search_why_title": "TITLE",
+	"search_why_also": "ALSO",
+	"search_why_volume": "VOLUME",
+	"search_why_tag": "TAG"
 }

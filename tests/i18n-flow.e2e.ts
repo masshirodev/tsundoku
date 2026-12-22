@@ -385,4 +385,42 @@ test.describe('no English word is left on a Portuguese screen', () => {
 			)
 		).toEqual([]);
 	});
+
+	test('the LIBRARY and its search', async ({ page, baseURL }) => {
+		// A tile's title, a Work's part (.meta .ink) and the reader's shelves
+		// (the tabs but + NEW) are the library's data; so is an entry's stored
+		// label (CH. 6), too short to be read here anyway.
+		const allow = {
+			...SHARED,
+			TSUNDOKU: 'the wordmark, the product',
+			DOUJINS: 'a kind, the same word'
+		};
+		const hide = ['.t', '.title', '.meta .ink', '.tabs .tab:not(.new)'];
+		expect(await leftovers(page, baseURL!, '/', allow, { hide })).toEqual([]);
+
+		// The search's rows say what matched (an alternative title, a tag) and
+		// which Work a title is part of: data, read here so the rest is checked.
+		await page.goto(`${baseURL}/search?q=a`);
+		const works = await page.locator('.hit.work .title').allInnerTexts();
+		const known = Object.fromEntries(
+			works.map((w) => [w.trim().toUpperCase(), 'a Work’s name, data'])
+		);
+		expect(
+			await leftovers(
+				page,
+				baseURL!,
+				'/search?q=a',
+				{
+					...allow,
+					TAGS: 'TAGS E ESTANTES, the same word',
+					artist: 'a tag’s namespace, data',
+					genre: 'a tag’s namespace, data'
+				},
+				{
+					hide: [...hide, '.found', '.chip span:not(.dim)'],
+					known
+				}
+			)
+		).toEqual([]);
+	});
 });
