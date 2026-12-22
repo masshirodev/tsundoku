@@ -4448,5 +4448,7 @@
 	"words_reject_word": "Reject {word}",
 	"words_approve_word": "Approve {word}",
 	"words_reject_all": "REJECT ALL",
-	"words_approve_all": "APPROVE ALL"
+	"words_approve_all": "APPROVE ALL",
+	"error_not_found": "Nothing is here. The address may be an old one, or what it named is gone.",
+	"error_other": "Something went wrong on this screen. Try again, or go back to the library."
 }

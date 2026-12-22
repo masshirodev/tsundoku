@@ -4448,5 +4448,7 @@
 	"words_reject_word": "Rejeitar {word}",
 	"words_approve_word": "Aprovar {word}",
 	"words_reject_all": "REJEITAR TODAS",
-	"words_approve_all": "APROVAR TODAS"
+	"words_approve_all": "APROVAR TODAS",
+	"error_not_found": "Não há nada aqui. O endereço pode ser antigo, ou o que ele indicava não existe mais.",
+	"error_other": "Algo deu errado nesta tela. Tente de novo, ou volte para a biblioteca."
 }
