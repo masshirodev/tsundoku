@@ -1067,8 +1067,8 @@ describe('SETTINGS’ catalog in Portuguese', () => {
 				both(() =>
 					reason(
 						pick(
-							copy({ addedAt: Date.UTC(2024, 1, 3) }),
-							copy({ addedAt: Date.UTC(2023, 5, 11) }),
+							copy({ addedAt: new Date(2024, 1, 3, 12).getTime() }),
+							copy({ addedAt: new Date(2023, 5, 11, 12).getTime() }),
 							same(24)
 						)
 					)

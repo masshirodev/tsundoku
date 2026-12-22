@@ -1,5 +1,5 @@
 import { currentEntry, formatNumber, type SeriesEntry } from './series.ts';
-import { bytes } from '../i18n/format.ts';
+import { bytes, durationWord } from '../i18n/format.ts';
 
 /**
  * Anime, the pure part (doc/ANIME.md): an anime series is episodes, and an
@@ -29,14 +29,8 @@ type E = Pick<SeriesEntry, 'id' | 'number' | 'readAt' | 'lastPosition' | 'lastOp
 	available?: boolean;
 };
 
-/** "14:32", "1:02:03": a time on a clock, never negative. */
-export function clock(seconds: number): string {
-	const s = Math.max(0, Math.floor(seconds));
-	const h = Math.floor(s / 3600);
-	const m = Math.floor((s % 3600) / 60);
-	const ss = String(s % 60).padStart(2, '0');
-	return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
-}
+/** "14:32", "1:02:03": a time on a clock, never negative (format.ts' `durationWord`). */
+export const clock = durationWord;
 
 /** "24 MIN", "RECAP · 23 MIN", "FILLER"; '' when the source said nothing. */
 export function episodeMeta(e: E): string {

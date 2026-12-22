@@ -2,7 +2,7 @@ import { KINDS, kindUnit, type Kind } from './kinds.ts';
 import { formatNumber } from './series.ts';
 import type { Edition } from './start.ts';
 import { copyPlace, keptPlace } from '../web/words.ts';
-import { bytes } from '../i18n/format.ts';
+import { bytes, dayKey, dayWord as sayDay, durationWord, monthWord } from '../i18n/format.ts';
 
 /**
  * Highlights (doc/HIGHLIGHTS.md): the rules the
@@ -93,14 +93,8 @@ const KIND_PLURAL: Record<HighlightKind, string> = {
 export const kindWord = (k: HighlightKind) => KIND_WORD[k];
 export const kindPlural = (k: HighlightKind) => KIND_PLURAL[k];
 
-/** 12:04, 1:32, 1:02:09: a clip's points and length as the player says them. */
-export function clock(seconds: number): string {
-	const s = Math.max(0, Math.floor(seconds));
-	const h = Math.floor(s / 3600);
-	const m = Math.floor((s % 3600) / 60);
-	const r = String(s % 60).padStart(2, '0');
-	return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`;
-}
+/** 12:04, 1:32, 1:02:09: a clip's points and length as the player says them (format.ts' `durationWord`). */
+export const clock = durationWord;
 
 /** A clip's points as the screens write them: 12:04–13:36, the minutes padded. */
 const point = (seconds: number) => {
@@ -135,33 +129,12 @@ export function placeOf(h: Highlight, opts: { season?: boolean; points?: boolean
 	return parts.join(' · ');
 }
 
-const MONTHS = [
-	'JAN',
-	'FEB',
-	'MAR',
-	'APR',
-	'MAY',
-	'JUN',
-	'JUL',
-	'AUG',
-	'SEP',
-	'OCT',
-	'NOV',
-	'DEC'
-] as const;
-
-const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-
-/** 5 NOV, or 5 NOV 2025 when it isn't this year. */
-export function dayWord(at: number, now: number): string {
-	const d = new Date(at);
-	const year = d.getFullYear() === new Date(now).getFullYear() ? '' : ` ${d.getFullYear()}`;
-	return `${d.getDate()} ${MONTHS[d.getMonth()]}${year}`;
-}
+/** 5 NOV, or 5 NOV 2025 when it isn't this year: format.ts' `dayWord`. */
+export const dayWord = (at: number, now: number): string => sayDay(at, now);
 
 /** The day heading: TODAY, then the day itself. */
 export function dayHeading(at: number, now: number): string {
-	return dayKey(new Date(at)) === dayKey(new Date(now)) ? 'TODAY' : dayWord(at, now);
+	return dayKey(at) === dayKey(now) ? 'TODAY' : dayWord(at, now);
 }
 
 /** The orphan's and the detached one's tag. */
@@ -489,10 +462,11 @@ function seriesMarkdown(list: Highlight[], opts: MarkdownOptions, level: number)
 export function toMarkdown(list: Highlight[], title: string, opts: MarkdownOptions): string {
 	const notes = list.filter((h) => h.note.trim() !== '').length;
 	const d = new Date(opts.now);
+	const month = monthWord(d);
 	const head = [
 		`# ${title}`,
 		'',
-		`${list.length} ${list.length === 1 ? 'highlight' : 'highlights'} · ${notes} ${notes === 1 ? 'note' : 'notes'} · from tsundoku, ${d.getDate()} ${MONTHS[d.getMonth()][0]}${MONTHS[d.getMonth()].slice(1).toLowerCase()} ${d.getFullYear()}`,
+		`${list.length} ${list.length === 1 ? 'highlight' : 'highlights'} · ${notes} ${notes === 1 ? 'note' : 'notes'} · from tsundoku, ${d.getDate()} ${month[0]}${month.slice(1).toLowerCase()} ${d.getFullYear()}`,
 		''
 	];
 	if (!opts.bySeries)

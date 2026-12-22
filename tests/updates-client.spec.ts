@@ -77,6 +77,16 @@ describe("the modal's words", () => {
 	it('dates and notes', () => {
 		expect(releasedOn('2026-01-09')).toBe('9 JAN');
 		expect(releasedOn('9999-13-01')).toBe('9999-13-01');
+		// The day as written, in every zone: built locally, never as UTC's midnight,
+		// which is the day before west of UTC (run under Pacific/Pago_Pago).
+		expect(releasedOn('2026-09-01')).toBe('1 SEP');
+		expect(releasedOn('2026-12-31')).toBe('31 DEC');
+		overwriteGetLocale(() => 'pt-BR');
+		try {
+			expect(releasedOn('2026-09-01')).toBe('1 SET');
+		} finally {
+			overwriteGetLocale(() => 'en');
+		}
 		expect(noteLines('A.\r\n\n  B.  \n')).toEqual(['A.', 'B.']);
 	});
 	it('counts a download, and the wait', () => {
@@ -95,6 +105,8 @@ describe("the modal's words", () => {
 		expect(clock(24_900)).toBe('0:24');
 		expect(clock(125_000)).toBe('2:05');
 		expect(clock(-5)).toBe('0:00');
+		// Past an hour the wait says its hours, as every other clock does.
+		expect(clock(3_725_000)).toBe('1:02:05');
 	});
 	it("the library's band while a hidden UPDATE runs", () => {
 		expect(runningBand(null)).toBeNull();

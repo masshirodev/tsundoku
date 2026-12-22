@@ -13,7 +13,7 @@
 	import { appUpdater } from '$lib/app/update.svelte';
 	import { appLine, type AppUpdate } from '$lib/app/update';
 	import { m } from '$lib/paraglide/messages';
-	import { bytes, dateWords, num } from '$lib/i18n/format';
+	import { bytes, clockWord, dateWords, num } from '$lib/i18n/format';
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
 	import HelpMark from '$lib/components/help/HelpMark.svelte';
 	import HelpSheet from '$lib/components/help/HelpSheet.svelte';
@@ -1621,8 +1621,7 @@
 		</div>
 	{:else if row.id === 'tmdb'}
 		{@const k = data.catalogues.tmdb}
-		{@const hm = (t: number) =>
-			new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
+		{@const hm = clockWord}
 		<!-- TMDB: a key typed here, checked with TMDB before it is kept
 		     and never shown again. The environment's key wins and has no cells. A TV reads it. -->
 		<div class="row acct tmdb" id="tmdb" class:dim={netOff && !keyOpen}>

@@ -1,4 +1,4 @@
-import { bytes, dateWords, num, upper } from '$lib/i18n/format';
+import { bytes, clockWord, dayWord, num, upper } from '$lib/i18n/format';
 import { m } from '$lib/paraglide/messages';
 import { isTablet } from '$lib/app/servers';
 import type { Edition } from '$lib/library/start';
@@ -13,11 +13,8 @@ export const size = (n: number): string => bytes(n, { zero: '0 B' });
 
 /** 3 DEC, and with the time 3 DEC, 22:10: day first in every language, as the app writes it. */
 export function when(at: number, time = false): string {
-	const d = new Date(at);
-	const day = dateWords(d, { year: d.getFullYear() !== new Date().getFullYear() });
-	if (!time) return day;
-	const two = (n: number) => String(n).padStart(2, '0');
-	return `${day}, ${two(d.getHours())}:${two(d.getMinutes())}`;
+	const day = dayWord(at, Date.now());
+	return time ? `${day}, ${clockWord(at)}` : day;
 }
 
 /** The parts that say something, in one line. */

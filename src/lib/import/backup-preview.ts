@@ -2,7 +2,7 @@ import type { Kind } from '../library/types.ts';
 import type { MihonBackup } from './mihon-backup.ts';
 import { categoryEffect, type MihonPlan } from './mihon-plan.ts';
 import type { PlannedSeries } from './plan.ts';
-import { bytes } from '../i18n/format.ts';
+import { bytes, clockWord, dateWords } from '../i18n/format.ts';
 
 /**
  * IMPORT A BACKUP's preview (doc/IMPORT-BACKUP.md): what a backup holds,
@@ -276,19 +276,11 @@ export function refusalLines(reason: string): { a: string; b: string } {
 /** A file's size as the screens say it: format.ts' `bytes`, and 0 B for nothing. */
 export const sizeWords = (n: number): string => bytes(n, { zero: '0 B' });
 
-const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+/** 2 NOV, in the viewer's own time and language: format.ts' `dateWords`, never a year. */
+export const dayMonth = (at: number): string => dateWords(at);
 
-/** 2 NOV, in the viewer's own time. */
-export const dayMonth = (at: number): string => {
-	const d = new Date(at);
-	return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
-};
-
-/** 18:24, in the viewer's own time. */
-export const clock = (at: number): string => {
-	const d = new Date(at);
-	return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-};
+/** 18:24, in the viewer's own time: format.ts' `clockWord`. */
+export const clock = (at: number): string => clockWord(at);
 
 /** How long a run took: 1 MIN 48 S, 12 S. */
 export function took(ms: number): string {

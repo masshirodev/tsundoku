@@ -8,6 +8,7 @@
  */
 
 import { m as say } from '../paraglide/messages.js';
+import { dayKey } from '../i18n/format.ts';
 
 /** Past this many bits apart, covers stop being the same book (measured: 151 pairs at 8, 3,266 at 12). */
 export const COVER_BITS = 8;
@@ -233,7 +234,8 @@ const tended = (c: Copy) =>
 	(c.shelves.length > 0 ? 1 : 0) +
 	(c.series ? 1 : 0);
 
-const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+/** The local day a copy came, as the reader lived it: never UTC's (format.ts' `dayKey`). */
+const day = (at: number) => dayKey(at);
 
 /** Page counts far apart: more than two pages and a tenth (the "maybe" line, as `confidence` draws it). */
 export const farApart = (a: Copy, b: Copy) =>

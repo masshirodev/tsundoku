@@ -1,6 +1,5 @@
 import { m } from './paraglide/messages.js';
-import { getLocale } from './paraglide/runtime.js';
-import { bytes, bytesOf, upper } from './i18n/format.ts';
+import { bytes, bytesOf, dateWords, durationWord } from './i18n/format.ts';
 import { send } from './net/send.ts';
 
 /**
@@ -68,14 +67,15 @@ export const noteLines = (notes: string) =>
 		.map((l) => l.trim())
 		.filter(Boolean);
 
-/** "2026-11-02" as the modal says it: "2 NOV". Anything else as it came. */
+/**
+ * "2026-11-02" as the modal says it: "2 NOV". Anything else as it came. The
+ * day is built locally, never `new Date('2026-11-02')`, which is UTC's
+ * midnight and the day before west of it.
+ */
 export function releasedOn(date: string): string {
 	const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
 	if (!d || Number(d[2]) < 1 || Number(d[2]) > 12) return date.toUpperCase();
-	const month = new Intl.DateTimeFormat(getLocale(), { month: 'short', timeZone: 'UTC' })
-		.format(Date.UTC(Number(d[1]), Number(d[2]) - 1, 1))
-		.replace('.', '');
-	return `${Number(d[3])} ${upper(month)}`;
+	return dateWords(new Date(Number(d[1]), Number(d[2]) - 1, Number(d[3])));
 }
 
 /** The modal's meta line: "RELEASED 2 NOV · 182 MB · SIGNED BY TSUNDOKU'S RELEASE KEY". */
@@ -107,11 +107,8 @@ function amount(i: { bytes: number; total: number }): string {
 export const percent = (i: { bytes: number; total: number }) =>
 	i.total > 0 ? Math.min(1, i.bytes / i.total) : 0;
 
-/** The waiting clock: "0:24". */
-export function clock(ms: number): string {
-	const s = Math.max(0, Math.floor(ms / 1000));
-	return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-}
+/** The waiting clock, from milliseconds: "0:24" (format.ts' `durationWord`). */
+export const clock = (ms: number): string => durationWord(ms / 1000);
 
 /**
  * The library's band while an UPDATE runs with its modal hidden:
