@@ -81,6 +81,24 @@ export function stopsThePass(status: number | undefined): boolean {
  */
 export const RETRY_AFTER_CAP_S = 60;
 
+const DAY = '(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)';
+const LONG_DAY = '(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)';
+const MONTH = '(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)';
+const TIME = '\\d{2}:\\d{2}:\\d{2}';
+/** IMF-fixdate: `Sun, 06 Nov 1994 08:49:37 GMT`. */
+const IMF_FIXDATE = new RegExp(`^${DAY}, \\d{2} ${MONTH} \\d{4} ${TIME} GMT$`);
+/** RFC 850: `Sunday, 06-Nov-94 08:49:37 GMT`. */
+const RFC_850 = new RegExp(`^${LONG_DAY}, \\d{2}-${MONTH}-\\d{2} ${TIME} GMT$`);
+/** asctime: `Sun Nov  6 08:49:37 1994`, which names no zone and is UTC. */
+const ASCTIME = new RegExp(`^${DAY} ${MONTH} (?:\\d{2}| \\d) ${TIME} \\d{4}$`);
+
+/** An HTTP-date in one of RFC 9110's three forms, in ms since the epoch, or NaN. */
+function httpDate(v: string): number {
+	if (IMF_FIXDATE.test(v) || RFC_850.test(v)) return Date.parse(v);
+	if (ASCTIME.test(v)) return Date.parse(`${v} GMT`);
+	return NaN;
+}
+
 /**
  * How long a `Retry-After` asks to wait, in milliseconds, and whether to wait
  * it out: `wait` is false when it asks for longer than `RETRY_AFTER_CAP_S`,
@@ -98,8 +116,10 @@ export function retryAfter(
 	let ms: number;
 	if (/^\d+$/.test(v)) ms = Number(v) * 1000;
 	else {
-		// Every HTTP-date form names its month: a bare "1.5" is not a date.
-		const at = /[a-z]/i.test(v) ? Date.parse(v) : NaN;
+		// Only RFC 9110's three HTTP-date forms are read as a date: Date.parse
+		// takes nearly anything ("x 2027" is a date in 2027), and a garbage
+		// header must take the default, not set a wait of days.
+		const at = httpDate(v);
 		ms = Number.isFinite(at) ? Math.max(0, at - now) : fallbackS * 1000;
 	}
 	return { ms, wait: ms <= RETRY_AFTER_CAP_S * 1000 };

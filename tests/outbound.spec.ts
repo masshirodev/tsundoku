@@ -134,7 +134,14 @@ describe('retryAfter', () => {
 	});
 
 	it('reads an HTTP-date in the future as the time until it', () => {
-		expect(retryAfter('Wed, 21 Oct 2026 07:28:30 GMT', 10, NOW)).toEqual({
+		// All three of RFC 9110's forms: IMF-fixdate, RFC 850, asctime (UTC).
+		for (const date of [
+			'Wed, 21 Oct 2026 07:28:30 GMT',
+			'Wednesday, 21-Oct-26 07:28:30 GMT',
+			'Wed Oct 21 07:28:30 2026'
+		])
+			expect(retryAfter(date, 10, NOW), date).toEqual({ ms: 30_000, wait: true });
+		expect(retryAfter('Wed Oct  1 07:28:30 2026', 10, Date.UTC(2026, 9, 1, 7, 28))).toEqual({
 			ms: 30_000,
 			wait: true
 		});
@@ -151,6 +158,9 @@ describe('retryAfter', () => {
 		expect(retryAfter('soon', 10, NOW)).toEqual({ ms: 10_000, wait: true });
 		expect(retryAfter('-5', 10, NOW)).toEqual({ ms: 10_000, wait: true });
 		expect(retryAfter('1.5', 10, NOW)).toEqual({ ms: 10_000, wait: true });
+		// Date.parse would take each of these as a date (in 2027, 2001, …).
+		for (const garbage of ['x 2027', 'foo 1', 'Mon 2', '1 hour'])
+			expect(retryAfter(garbage, 60, NOW), garbage).toEqual({ ms: 60_000, wait: true });
 	});
 
 	it('says do not wait past the cap, in either form; the cap itself still waits', () => {
