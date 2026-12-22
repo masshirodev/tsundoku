@@ -611,11 +611,8 @@ export function sweepPictures(now = Date.now(), db: Database.Database = getDb())
 		db.prepare(
 			`DELETE FROM works_ended WHERE ended_at < (CAST(strftime('%s', 'now') AS INTEGER) - 604800) * 1000`
 		).run();
+	// What a process that died half way through a write left is the start-up sweep's (partials.ts).
 	const files = ages(area());
-	// What a process that died half way through a write left.
-	for (const f of files)
-		if (f.name.endsWith('.partial') && now - f.at > UNNAMED_MS)
-			rmSync(join(area(), f.name), { force: true });
 	const kept = files.filter((f) => isPictureName(f.name));
 	if (kept.length === 0) return [];
 	const named = namedPictures(db);

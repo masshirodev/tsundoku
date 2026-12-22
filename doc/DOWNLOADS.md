@@ -417,6 +417,44 @@ taken out of the engine's line, since neither the port nor the line reads a
 signal: it is fetched when its turn comes and its answer dropped, one turn of
 the line the lane loses behind its next try.
 
+#### What a stopped process left
+
+Every writer writes beside its file as `.partial` (the episode's sprite as
+`.partial.jpg`, since ffmpeg picks its encoder by the extension) and renames it
+once whole. **One sweep at start-up** (`src/lib/server/partials.ts`, from
+`init` in `hooks.server.ts`, before any writer starts) takes what a stopped
+process left half-written:
+
+- **In a tab and on THIS PHONE, every one.** The server is the only writer of
+  a `.partial` there: one tab leads and serves (`web/boot.js`, `lead`), and the
+  phone app's copiers write `.part`, which the sweep never touches.
+- **On a computer, one whose writer is gone**: the pid its name carries is not
+  running, or nothing has written to it for an hour. A second process may share
+  the data folder (a second server on it, or the launcher's handover at an
+  update), which is why the cover and book writers put their pid in the name.
+  Every writer writes as it goes (a page, a piece, ffmpeg's output), and none
+  is quiet for an hour while it lives; the comic cache already forgets a
+  half-unpacked comic after an hour (`rar.ts`). A fresh one with no pid is left
+  for the next start, and the next download of that file writes over it.
+- **The phone's downloads folder waits for the app.** It is the app's, so the
+  start-up sweep leaves it, and `settleDownloaded` sweeps it once the app's
+  `refresh()` has answered (`run.ts`, `settle`); a tab's downloads folder goes
+  the same way.
+
+It walks the writers' folders only, never the library, which may be a NAS of a
+hundred thousand files, or OPFS, where a walk costs. The list, each with its
+writer, is `places()` in `partials.ts`: the downloads folder (chapters), the
+device's `autobackup` (its backup), `devices/tsundoku/Library/Novels` (novels),
+each episode series' and season's folder as `anime_series` and
+`series_season_facts` name them (episodes), `OPDS/` (a server's books), the
+covers folder and its `books`, `works`, `volumes`, `pages`, `episodes` (an
+episode's picture and sprite), `seasons` and `comics` (an unpacked comic, a
+folder taken whole), `cover-pictures`, `backups` (snapshots), and the
+engine's store, its `icons` and the novel plugins'. A new writer is added
+there. Clips write `.part` and sweep their own (`sweepClips`, which never takes
+a clip `holdPart` holds), and a backup's mirror writes over its own `.partial`
+at its next run.
+
 **The device's backup carries the library's own keys and URLs**, never the
 source's new ones, and a series' folder title is fixed at its first download
 (`engine_series.title`), since the importer pairs a folder with its series by
