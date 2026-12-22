@@ -491,7 +491,8 @@ shown cut, with the length's band.
   included: opening the library is a `loadUrl`, so this document runs on until
   that navigation commits, and an answer landing in that time is dropped. It
   neither stores the address nor puts the not-answering screen over the
-  library's load.
+  library's load. A typed address checking on the address screen is dropped
+  by BACK the same way ([BACK](#back)).
 - **A question does not outlive its entry point.** `settle()` takes `#ask=` off the
   history entry the moment it is read, as it does `#connect=`, so a history step
   into that entry shows the first screen rather than the question again. Were it
@@ -993,19 +994,21 @@ side.
 
 - **ADD A SERVER** is the address screen for the new computer's address: the
   meta line names who is already here, and BACK returns to the library in use,
-  nothing changed. An address already in the list is not paired again: the band
-  says `ALREADY IN SERVERS AS STUDIO · OPENING` and its library opens. A new one
-  that answers is added and its pairing opens; after its six digits the app
-  shows the added screen in place of the computer's paired page, with OPEN →
-  focused and RENAME.
+  nothing changed, a NEXT already checking included, whose late answer stores
+  nothing ([BACK](#back)). An address already in the list is not paired again:
+  the band says `ALREADY IN SERVERS AS STUDIO · OPENING` and its library opens.
+  A new one that answers is added and its pairing opens; after its six digits
+  the app shows the added screen in place of the computer's paired page, with
+  OPEN → focused and RENAME.
 - **The not-answering screen's CHANGE THE ADDRESS** on a server in the list
   opens the address screen for that entry
   (`01 — LIVING ROOM'S NEW ADDRESS`): the new address that answers takes the
   entry's place, keeping the device's name for it, then pairs. It takes the
   place when it answers, not once paired: the old address's cookie is no use to
   the new one either way, and the answer is the one thing the page sees before
-  it leaves for `/pair/tv`. A server back after not answering opens its
-  library, not its pairing again.
+  it leaves for `/pair/tv`. BACK there is the app's, and drops a new address
+  still checking, so its late answer moves nothing ([BACK](#back)). A server
+  back after not answering opens its library, not its pairing again.
 
 ### The store
 
@@ -1652,6 +1655,23 @@ signed-in visitor to the library again, so BACK on the library would go round
 in a circle; and the library's shelf tabs each leave a history entry, so BACK
 would walk back through every shelf opened.
 
+**On the pair page's address screen, BACK first drops an attempt still out**:
+a NEXT or CONNECT already pressed whose answer has not come. Whatever BACK
+then does there (the toast with no server, the library from ADD A SERVER or
+the question, the history step from CHANGE THE ADDRESS, the first screen again
+from THIS PHONE's PAIR →), no late answer stores the address, moves an entry,
+leaves for its pairing or brings up the not-answering screen. Where the page
+stays, the address screen is back as it was before the press: CHECKING gone,
+NEXT live, what was typed still in the field, and the mark on NEXT if pressing
+it had dropped the mark (one the user moved stays put). It is dropped first
+because no BACK there ends the page at once: with no server the first BACK
+only toasts, so the page stays up, and anywhere else the library's `loadUrl`
+or the history step leaves it running until that navigation commits, which a
+slow answer can beat. The next press is a new attempt, so an answer dropped a
+moment before it cannot swallow that press's own: the page's 2 s window for a
+repeated answer (`seen`) is cleared for the address at every press, not at the
+drop, which the dropped answer would only fill again when it lands.
+
 ### The second press before leaving
 
 On the library, or with no earlier screen (including a step
@@ -1916,6 +1936,11 @@ is off. Everything else below is built and tested off the device only.
 8. With no server: open a link, press CONNECT on an address that answers
    slowly, BACK once: the toast, CHECKING gone, the mark back on CONNECT, and
    CONNECT works again.
+9. With no server: START, type the last number of an address that answers
+   slowly, NEXT, BACK once: the toast, CHECKING gone, NEXT live with the mark
+   on it, and the page stays on the address screen when the answer comes.
+   Once the device is paired another way, MORE › SERVERS never lists that
+   address. Untried on a device.
 
 If step 1 goes wrong, the log says which suspect it is.
 **`canGoBackOrForward` refusing a skippable entry:** the toast comes up on HELP
@@ -2861,7 +2886,13 @@ an older server's own reads against the message object.
   and asks once if pressed twice; a failure reaches the not-answering screen and
   stores nothing until it answers; BACK saves nothing, and BACK while CHECKING
   drops a late answer or failure, with a server in use and with none (where the
-  first BACK only toasts and CONNECT works again); a `#lost=` for an origin not
+  first BACK only toasts and CONNECT works again); BACK while a typed NEXT is
+  checking drops it too, with no server (the address step back with what was
+  typed, the mark on NEXT unless the user moved it, a second BACK the same, and
+  NEXT again inside the 2 s window pairing once), from ADD A SERVER (the
+  library opens, a late answer or failure changes nothing), from CHANGE THE
+  ADDRESS (nothing moved) and from THIS PHONE's PAIR → (the next START does not
+  take the dropped answer); a `#lost=` for an origin not
   in the list asks and probes nothing until CONNECT, while one in the list
   reaches the not-answering screen and its retry opens it; over 80 characters is
   refused through `#ask=`, `#connect=`, `#lost=` and `#long=` with the length's

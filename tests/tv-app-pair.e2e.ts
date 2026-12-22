@@ -661,7 +661,14 @@ test('a link after a refusal still pairs at its origin once CONNECT is pressed',
 
 // ---- the TV's servers on the app's own screens ----------------------------
 
-type StubServer = { origin: string; name: string; tvName: string; opened: number };
+type StubServer = {
+	origin: string;
+	name: string;
+	tvName: string;
+	opened: number;
+	/** THIS PHONE's own library (Servers.kt's LOCAL), which the page keeps apart. */
+	local?: boolean;
+};
 type ServersBridge = {
 	list: StubServer[];
 	probes: string[];
@@ -1094,10 +1101,16 @@ type Across = {
 	remembered: string[];
 	/** Every origin any document opened. */
 	opened: string[];
+	/** Every [from, to] any document moved (CHANGE THE ADDRESS). */
+	moved: [string, string][];
 	/** origin -> its answer; an origin with none is held until `release`. */
 	answers: Map<string, boolean>;
-	/** The oldest probe still held gets this answer, as a slow server finally does. */
-	release: (ok: boolean) => void;
+	/**
+	 * The oldest probe still held gets this answer, as a slow server finally
+	 * does; with [at], the oldest held for that origin, so a retry's probe of
+	 * another server held meanwhile is not the one answered.
+	 */
+	release: (ok: boolean, at?: string) => void;
 };
 
 /**
@@ -1118,22 +1131,26 @@ async function stubAcross(
 	list: StubServer[],
 	shape: BridgeShape = 'message'
 ): Promise<Across> {
-	const held: ((ok: boolean) => void)[] = [];
+	const held: { at: string; answer: (ok: boolean) => void }[] = [];
 	const across: Across = {
 		probes: [],
 		remembered: [],
 		opened: [],
+		moved: [],
 		answers: new Map(),
-		release: (ok) => {
-			const answer = held.shift();
-			if (!answer) throw new Error('no probe is being held');
-			answer(ok);
+		release: (ok, at) => {
+			const i = at === undefined ? 0 : held.findIndex((h) => h.at === at);
+			if (i < 0 || !held[i]) throw new Error(`no probe${at ? ` of ${at}` : ''} is being held`);
+			held.splice(i, 1)[0].answer(ok);
 		}
 	};
 	await page.exposeFunction('__acrossProbe', (at: string) => {
 		across.probes.push(at);
 		const ok = across.answers.get(at);
-		return ok === undefined ? new Promise<boolean>((answer) => held.push(answer)) : ok;
+		return ok === undefined ? new Promise<boolean>((answer) => held.push({ at, answer })) : ok;
+	});
+	await page.exposeFunction('__acrossMove', (from: string, to: string) => {
+		across.moved.push([from, to]);
 	});
 	await page.exposeFunction('__acrossRemember', (at: string) => {
 		across.remembered.push(at);
@@ -1161,6 +1178,11 @@ async function stubAcross(
 				void w.__acrossRemember(at);
 			},
 			open: (at: string) => void w.__acrossOpen(at),
+			// Servers.move keeps the entry and its name; nothing here reads the
+			// list again after a move, so the record is enough.
+			move: (from: string, to: string) => {
+				void (w.__acrossMove as unknown as (f: string, t: string) => Promise<void>)(from, to);
+			},
 			probe: (at: string) =>
 				void w.__acrossProbe(at).then((ok) => window.__tvProbe?.(new URL(at).origin, ok))
 		};
@@ -1330,11 +1352,15 @@ const asked = (page: Page) =>
 		remembered: window.__bridge!.remembered
 	}));
 
-/** The address a link hands over, and the /pair/tv it leaves for, aborted. */
+/**
+ * The address a link hands over, and the /pair/tv it leaves for, aborted.
+ * [origin] is another address the page may leave for (a typed one), recorded
+ * the same way instead of leaving the page.
+ */
 const LINKED = 'https://library.example.com:8443';
-async function holdPairing(page: Page) {
+async function holdPairing(page: Page, origin: string = LINKED) {
 	const navigations: string[] = [];
-	await page.route(`${LINKED}/**`, (route) => {
+	await page.route(`${origin}/**`, (route) => {
 		navigations.push(route.request().url());
 		return route.abort();
 	});
@@ -1658,7 +1684,24 @@ for (const { where, list, backed, opened } of [
 
 // ---- a BACK that does not end the app leaves the page standing --------------
 
-type Counted = { __answers: number; __tvProbe: (at: string, ok: boolean) => void };
+type Counted = { __answered: string[]; __tvProbe: (at: string, ok: boolean) => void };
+
+/**
+ * Counted where the app's answers reach the page (the stand-in delivers each
+ * push to the page's listener at once), so "nothing changed" cannot pass on a
+ * page that was never told. Each answer's origin is kept, for a case where
+ * other servers' answers land too.
+ */
+const countAnswers = (page: Page) =>
+	page.evaluate(() => {
+		const w = window as unknown as Counted;
+		const real = w.__tvProbe;
+		w.__answered = [];
+		w.__tvProbe = (at, ok) => {
+			w.__answered.push(at);
+			real(at, ok);
+		};
+	});
 
 /**
  * The question with CONNECT pressed and its probe held, and no server to go
@@ -1675,22 +1718,15 @@ async function checkingWithNoServer(page: Page, typed?: string) {
 	await expect.poll(() => across.probes).toEqual([typed ?? LINKED]);
 	await expect(page.locator('#checking')).toContainText('CHECKING ');
 	await expect(page.locator('#next')).toBeDisabled();
-	// Counted where the app's answers reach the page (the stand-in delivers
-	// each push to the page's listener at once), so "nothing changed" cannot
-	// pass on a page that was never told.
-	await page.evaluate(() => {
-		const w = window as unknown as Counted;
-		const real = w.__tvProbe;
-		w.__answers = 0;
-		w.__tvProbe = (at, ok) => {
-			w.__answers += 1;
-			real(at, ok);
-		};
-	});
+	await countAnswers(page);
 	return { across, navigations };
 }
 
-const answersLanded = (page: Page) => page.evaluate(() => (window as unknown as Counted).__answers);
+const answersLanded = (page: Page) =>
+	page.evaluate(() => (window as unknown as Counted).__answered.length);
+/** How many of the answers that landed were for [at]. */
+const answersFor = (page: Page, at: string) =>
+	page.evaluate((o) => (window as unknown as Counted).__answered.filter((a) => a === o).length, at);
 
 /** Time for anything an answer started: its write and its navigation are read next. */
 const settleAnswer = (page: Page) =>
@@ -1924,6 +1960,220 @@ test('BACK on a question nobody pressed CONNECT on leaves the mark where it was'
 	expect(await pressBack(page)).toBe(false);
 	await expect(page.locator('#next')).not.toBeFocused();
 	expect(across.probes).toEqual([]);
+});
+
+// ---- a BACK on the address screen drops a typed attempt still out ----------
+
+/** A typed address: the last number 45 under the stand-in's prefix and port. */
+const TYPED = 'http://192.168.1.45:42143';
+/** A server's new address typed on CHANGE THE ADDRESS: the last number 46. */
+const MOVED = 'http://192.168.1.46:42143';
+
+/** The last number by the remote's number keys, then NEXT by the mark, as a TV does it. */
+async function typeAndNext(page: Page, digits: string) {
+	await expect(page.locator('#next')).toBeFocused();
+	for (const d of digits) await page.keyboard.press(d);
+	await expect(page.locator('#last')).toHaveValue(digits);
+	await page.keyboard.press('Enter');
+}
+
+/** #address as it was before NEXT: what was typed, NEXT live with the mark on it. */
+async function expectAddressBack(page: Page, digits: string) {
+	await expect(page.locator('#next')).toBeVisible();
+	await expect(page.locator('#next')).toBeEnabled();
+	await expect(page.locator('#next')).toHaveText('NEXT →');
+	await expect(page.locator('#checking')).toHaveText('');
+	await expect(page.locator('#last')).toHaveValue(digits);
+	await expect(page.locator('#next')).toBeFocused();
+}
+
+/** Nothing stored, moved or opened, and the page where it was. */
+function expectNothingChanged(page: Page, across: Across, navigations: string[]) {
+	expect(across.remembered).toEqual([]);
+	expect(across.moved).toEqual([]);
+	expect(navigations).toEqual([]);
+	expect(page.url().startsWith(page9)).toBe(true);
+}
+
+/** START, the last number, NEXT, and the probe held: a fresh TV pairing by hand. */
+async function typedCheckingWithNoServer(page: Page) {
+	const across = await stubAcross(page, []);
+	const navigations = await holdPairing(page, TYPED);
+	await open9(page, page9);
+	await page.locator('#start').click();
+	await typeAndNext(page, '45');
+	await expect.poll(() => across.probes).toEqual([TYPED]);
+	await expect(page.locator('#checking')).toHaveText('CHECKING 192.168.1.45:42143…');
+	await expect(page.locator('#next')).toBeDisabled();
+	// What a disabled button does to the mark, which is why it is put back.
+	await expect(page.locator('body')).toBeFocused();
+	await countAnswers(page);
+	return { across, navigations };
+}
+
+for (const ok of [true, false])
+	test(`BACK while a typed address is checking, no server: the address step comes back, a late ${ok ? 'answer' : 'failure'} changes nothing, and NEXT works again`, async ({
+		page
+	}) => {
+		const { across, navigations } = await typedCheckingWithNoServer(page);
+
+		// The app's to take: its first press only toasts, and this page stays.
+		expect(await pressBack(page)).toBe(false);
+		await expectAddressBack(page, '45');
+		expectNothingChanged(page, across, navigations);
+
+		across.release(ok);
+		await expect.poll(() => answersLanded(page)).toBe(1);
+		await settleAnswer(page);
+		await expectAddressBack(page, '45');
+		await expect(page.locator('#retry')).toBeHidden();
+		expectNothingChanged(page, across, navigations);
+		expect(across.opened).toEqual([]);
+		expect(across.probes).toEqual([TYPED]);
+
+		// NEXT again for the same address, inside the page's 2 s window for the
+		// answer just dropped, on purpose: this press's own answer counts.
+		await page.keyboard.press('Enter');
+		await expect.poll(() => across.probes).toEqual([TYPED, TYPED]);
+		await expect(page.locator('#next')).toBeDisabled();
+		across.release(true);
+		await expect.poll(() => across.remembered).toEqual([TYPED]);
+		await expect.poll(() => navigations).toEqual([`${TYPED}/pair/tv`]);
+		await settleAnswer(page);
+		expect(across.remembered).toEqual([TYPED]);
+	});
+
+test('BACK again on the address step it put back answers false, and a late answer still changes nothing', async ({
+	page
+}) => {
+	const { across, navigations } = await typedCheckingWithNoServer(page);
+	expect(await pressBack(page)).toBe(false);
+	expect(await pressBack(page)).toBe(false);
+	await expectAddressBack(page, '45');
+	across.release(true);
+	await expect.poll(() => answersLanded(page)).toBe(1);
+	await settleAnswer(page);
+	await expectAddressBack(page, '45');
+	expectNothingChanged(page, across, navigations);
+});
+
+test('BACK while a typed address is checking leaves a mark the user already moved off NEXT', async ({
+	page
+}) => {
+	const { across, navigations } = await typedCheckingWithNoServer(page);
+	await page.locator('#whole-toggle').focus();
+	expect(await pressBack(page)).toBe(false);
+	await expect(page.locator('#next')).toBeEnabled();
+	await expect(page.locator('#checking')).toHaveText('');
+	await expect(page.locator('#whole-toggle')).toBeFocused();
+	expectNothingChanged(page, across, navigations);
+});
+
+for (const ok of [true, false])
+	test(`ADD A SERVER: BACK while NEXT is checking returns to the library, and a late ${ok ? 'answer' : 'failure'} saves and moves nothing`, async ({
+		page
+	}) => {
+		const across = await stubAcross(page, three);
+		const navigations = await holdPairing(page, TYPED);
+		await open9(page, `${page9}#add`);
+		await typeAndNext(page, '45');
+		await expect.poll(() => across.probes).toEqual([TYPED]);
+		await expect(page.locator('#next')).toBeDisabled();
+		await countAnswers(page);
+
+		// The library in use opens, which is a loadUrl: this document runs on
+		// until it commits, and the stand-in's open() records and stays, as the
+		// document does meanwhile.
+		expect(await pressBack(page)).toBe(true);
+		await expect.poll(() => across.opened).toEqual([HOME]);
+
+		across.release(ok);
+		await expect.poll(() => answersLanded(page)).toBe(1);
+		await settleAnswer(page);
+		expectNothingChanged(page, across, navigations);
+		await expect(page.locator('#retry')).toBeHidden();
+		expect(across.opened).toEqual([HOME]);
+		expect(across.probes).toEqual([TYPED]);
+	});
+
+test("CHANGE THE ADDRESS: BACK while NEXT is checking is the app's, and a late answer moves and saves nothing", async ({
+	page
+}) => {
+	const across = await stubAcross(page, three);
+	// The other servers the not-answering screen offers answer at once; HOME's
+	// own retry, should one tick, is held and never released.
+	across.answers.set(ZEN, false);
+	across.answers.set(STUDIO, false);
+	const navigations = await holdPairing(page, MOVED);
+	await open9(page, `${page9}#lost=${encodeURIComponent(HOME)}`);
+	await expect(page.locator('#lost-title')).toContainText('192.168.1.23:42143');
+	await page.locator('#change').click();
+	await expect(page.locator('#address-label')).toHaveText(
+		"01 — LIVING ROOM'S NEW ADDRESS · ON ITS SCREEN, UNDER THE CODE"
+	);
+	await countAnswers(page);
+	await typeAndNext(page, '46');
+	await expect.poll(() => across.probes).toContain(MOVED);
+	await expect(page.locator('#next')).toBeDisabled();
+
+	// No step of the page's own here: the app takes a history step, or toasts
+	// with nothing to step back to, and this document runs on either way.
+	expect(await pressBack(page)).toBe(false);
+	await expectAddressBack(page, '46');
+
+	across.release(true, MOVED);
+	await expect.poll(() => answersFor(page, MOVED)).toBe(1);
+	await settleAnswer(page);
+	await expectAddressBack(page, '46');
+	expectNothingChanged(page, across, navigations);
+	expect(across.opened).toEqual([]);
+	expect(across.probes.filter((at) => at === MOVED)).toEqual([MOVED]);
+});
+
+/** THIS PHONE's own library, which makes START's BACK the first screen again. */
+const LOCAL_ENTRY: StubServer = {
+	origin: 'https://local.tsundoku.invalid',
+	name: '',
+	tvName: '',
+	opened: 1,
+	local: true
+};
+
+test("from THIS PHONE's PAIR →, BACK while NEXT is checking drops it, so the next START does not take its late answer", async ({
+	page
+}) => {
+	const across = await stubAcross(page, [LOCAL_ENTRY]);
+	const navigations = await holdPairing(page, TYPED);
+	await open9(page, page9);
+	await expect(page.locator('#welcome-back')).toBeVisible();
+	await page.locator('#start').click();
+	await typeAndNext(page, '45');
+	await expect.poll(() => across.probes).toEqual([TYPED]);
+	await countAnswers(page);
+
+	expect(await pressBack(page)).toBe(true);
+	await expect(page.locator('#welcome-back')).toBeVisible();
+	await expect(page.locator('#next')).toBeHidden();
+
+	// START again: the address step, empty, and the old attempt's answer
+	// lands on it.
+	await page.locator('#start').click();
+	await expect(page.locator('#next')).toBeVisible();
+	await expect(page.locator('#last')).toHaveValue('');
+	across.release(true);
+	await expect.poll(() => answersLanded(page)).toBe(1);
+	await settleAnswer(page);
+	expectNothingChanged(page, across, navigations);
+	await expect(page.locator('#next')).toBeEnabled();
+	await expect(page.locator('#checking')).toHaveText('');
+	expect(across.opened).toEqual([]);
+
+	// The same address again inside the 2 s window of the answer just dropped.
+	await typeAndNext(page, '45');
+	await expect.poll(() => across.probes).toEqual([TYPED, TYPED]);
+	across.release(true);
+	await expect.poll(() => across.remembered).toEqual([TYPED]);
+	await expect.poll(() => navigations).toEqual([`${TYPED}/pair/tv`]);
 });
 
 // ---- #lost= is a fragment too ----------------------------------------------
