@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import Band, { clearBandUrl } from '$lib/components/chrome/Band.svelte';
-	import { count } from '$lib/library/downloads';
+	import { num } from '$lib/i18n/format';
+	import { m } from '$lib/paraglide/messages';
 	import type { ConcealBand } from './conceal.server';
 
 	/**
@@ -23,12 +24,14 @@
 		undo: string;
 	} = $props();
 
-	const works = $derived(band.works === 1 ? 'THEIR WORK' : `THEIR ${count(band.works)} WORKS`);
+	const works = $derived(m.browse_their_works({ count: band.works, n: num(band.works) }));
 	const detail = $derived(
 		[
-			name ? `${count(band.own)} FROM ${name.toUpperCase()}` : `${count(band.own)} FROM ITS SOURCE`,
-			band.others ? `${count(band.others)} MORE: PARTS OF ${works}, HIDDEN WHOLE` : '',
-			name ? 'REVEAL SHOWS THEM' : 'THE SOURCE IS HIDDEN WITH THEM · REVEAL SHOWS BOTH'
+			name
+				? m.browse_conceal_from({ n: num(band.own), name: name.toUpperCase() })
+				: m.browse_conceal_from_source({ n: num(band.own) }),
+			band.others ? m.browse_conceal_more({ n: num(band.others), works }) : '',
+			name ? m.browse_reveal_shows_them() : m.browse_source_hidden_with_them()
 		]
 			.filter(Boolean)
 			.join(' · ')
@@ -36,7 +39,7 @@
 </script>
 
 <Band
-	title="{count(band.hidden)} SERIES HIDDEN NOW"
+	title={m.browse_conceal_title({ count: band.hidden, n: num(band.hidden) })}
 	{detail}
 	ondismiss={() => clearBandUrl(['of', 'concealed'])}
 >
@@ -44,7 +47,7 @@
 		<form method="POST" action={undo} use:enhance>
 			<input type="hidden" name="concealed" value={band.concealed} />
 			<input type="hidden" name="of" value={band.of} />
-			<button type="submit">UNDO</button>
+			<button type="submit">{m.settings_undo()}</button>
 		</form>
 	{/snippet}
 </Band>

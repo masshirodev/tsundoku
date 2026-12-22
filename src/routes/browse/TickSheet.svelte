@@ -2,8 +2,9 @@
 	import { untrack } from 'svelte';
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
 	import Cover from '$lib/components/content/Cover.svelte';
-	import { count } from '$lib/library/labels';
-	import { showGroups, showMeta, sourcesWord, type Tick } from '$lib/library/browse-select';
+	import { num } from '$lib/i18n/format';
+	import { m } from '$lib/paraglide/messages';
+	import { showGroups, showMeta, type Tick } from '$lib/library/browse-select';
 	import { browseSelection } from '$lib/library/browse-selection.svelte';
 
 	/**
@@ -42,24 +43,20 @@
 	}
 </script>
 
-<Sheet {open} {onclose} label="The selection">
+<Sheet {open} {onclose} label={m.browse_the_selection()}>
 	<div class="sheet-head">
 		<div class="t">
-			SELECTED · {count(sel.ticks.size)}{groups.length > 1
-				? ` · ${sourcesWord(groups.length)}`
-				: ''} · IN THE ORDER TICKED
+			{m.browse_tick_head({ n: num(sel.ticks.size) })}{groups.length > 1
+				? ` · ${m.browse_n_sources({ count: groups.length, n: num(groups.length) })}`
+				: ''} · {m.browse_tick_order()}
 		</div>
-		<button type="button" class="done" onclick={onclose}>DONE</button>
+		<button type="button" class="done" onclick={onclose}>{m.browse_done()}</button>
 	</div>
 	{#each groups as g (g.source.id)}
 		<div class="grph">
-			<span><span class="ink">{g.source.name.toUpperCase()}</span> · {count(g.ticks.length)}</span>
+			<span><span class="ink">{g.source.name.toUpperCase()}</span> · {num(g.ticks.length)}</span>
 			{#if here !== null}
-				<span
-					>{g.away > 0
-						? `${count(g.away)} NOT IN THE LIST YOU ARE ON`
-						: 'THE LIST YOU ARE ON'}</span
-				>
+				<span>{g.away > 0 ? m.browse_tick_away({ n: num(g.away) }) : m.browse_tick_here()}</span>
 			{/if}
 		</div>
 		<ul class="rows">
@@ -71,7 +68,7 @@
 						class="tick"
 						role="checkbox"
 						aria-checked={on}
-						aria-label="Keep {t.title}"
+						aria-label={m.browse_tick_keep({ title: t.title })}
 						onclick={() => toggle(t)}><span class="box" class:on>{on ? '✓' : ''}</span></button
 					>
 					<span class="cvs"><Cover src={t.cover || null} hue={t.hue} width={36} height={52} /></span
@@ -79,8 +76,7 @@
 					<span class="tx">
 						<b>{t.title}</b>
 						<span
-							>{showMeta(t)}{#if !on}<span class="ink">
-									· UNTICKED · A TAP PUTS IT BACK</span
+							>{showMeta(t)}{#if !on}<span class="ink">{` · ${m.browse_unticked()}`}</span
 								>{/if}</span
 						>
 					</span>

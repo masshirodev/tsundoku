@@ -1,6 +1,8 @@
 import { forgetSourceUse } from '$lib/server/library-sources';
 import { WorkError, setHiddenWhole, undoHideWhole, worksTouched } from '$lib/server/works';
 import { concealable, hiddenOf, ofSource, seriesMarks } from '$lib/server/engine/source-flags';
+import { m } from '$lib/paraglide/messages';
+import { num } from '$lib/i18n/format';
 
 /**
  * CONCEAL ITS SERIES (doc/BROWSE.md, "Conceal its series"): the
@@ -42,13 +44,13 @@ export function conceal(
 	sourceId: string
 ): { ok: true; query: string } | { ok: false; message: string } {
 	const { own, others } = concealable(sourceId);
-	if (own.length === 0) return { ok: false, message: 'nothing from it is shown' };
+	if (own.length === 0) return { ok: false, message: m.browse_conceal_none() };
 	if (own.length + others.length > CONCEAL_MAX)
-		return { ok: false, message: `more than ${CONCEAL_MAX} series: hide them from the library` };
+		return { ok: false, message: m.browse_conceal_too_many({ n: num(CONCEAL_MAX) }) };
 	const facts = setHiddenWhole(own, true);
 	// BROWSE's counts (and so `mostlyHidden`) are asked again at once.
 	forgetSourceUse();
-	if (facts.ids.length === 0) return { ok: false, message: 'nothing from it is shown' };
+	if (facts.ids.length === 0) return { ok: false, message: m.browse_conceal_none() };
 	const marks = seriesMarks(facts.ids);
 	const q = new URLSearchParams({
 		concealed: facts.ids.map((id) => `${id}.${marks.get(id)}`).join(','),
@@ -64,8 +66,8 @@ function carried(raw: string | null): number[] {
 		.split(',')
 		.slice(0, CONCEAL_MAX)
 		.map((p) => /^(\d{1,12})\.([0-9a-f]{6})$/.exec(p))
-		.filter((m) => m !== null)
-		.map((m) => ({ id: Number(m[1]), mark: m[2] }));
+		.filter((x) => x !== null)
+		.map((x) => ({ id: Number(x[1]), mark: x[2] }));
 	const now = seriesMarks(pairs.map((p) => p.id));
 	return pairs.filter((p) => now.get(p.id) === p.mark).map((p) => p.id);
 }

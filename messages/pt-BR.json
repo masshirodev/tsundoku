@@ -4716,6 +4716,387 @@
 	"settings_look_soft": "SUAVE",
 	"settings_look_yellow": "AMARELO",
 	"settings_look_cyan": "CIANO",
+	"browse_doc_title": "explorar · tsundoku",
+	"browse_back_library": "Voltar à biblioteca",
+	"browse_hint_pinned": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "buscar em {n} fonte fixada",
+				"countPlural=*": "buscar em {n} fontes fixadas"
+			}
+		}
+	],
+	"browse_hint_every": "buscar em todas as fontes",
+	"browse_updates": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} ATUALIZAÇÃO",
+				"countPlural=*": "{n} ATUALIZAÇÕES"
+			}
+		}
+	],
+	"browse_manage": "GERENCIAR",
+	"browse_kinds_label": "Tipos",
+	"browse_series_here": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE AQUI",
+				"countPlural=*": "{n} SÉRIES AQUI"
+			}
+		}
+	],
+	"browse_all_hidden": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "OCULTA",
+				"countPlural=*": "TODAS OCULTAS"
+			}
+		}
+	],
+	"browse_n_hidden": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} OCULTA",
+				"countPlural=*": "{n} OCULTAS"
+			}
+		}
+	],
+	"browse_first_visit_check": "A PRIMEIRA VISITA ESPERA A VERIFICAÇÃO DO SITE",
+	"browse_browsed": "VISITADA HÁ {when}",
+	"browse_browsed_now": "VISITADA AGORA MESMO",
+	"browse_n_sources": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FONTE",
+				"countPlural=*": "{n} FONTES"
+			}
+		}
+	],
+	"browse_n_extensions": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} EXTENSÃO",
+				"countPlural=*": "{n} EXTENSÕES"
+			}
+		}
+	],
+	"browse_pinned_section": "FIXADAS",
+	"browse_pinned_asks": "UMA BUSCA CONSULTA ESTAS · {n}",
+	"browse_pinned_asks_all": "UMA BUSCA CONSULTA TODAS",
+	"browse_recent": "RECENTES",
+	"browse_failed_to_load": "NÃO CARREGOU · {why}",
+	"browse_try_in_extensions": "TENTE DE NOVO EM EXTENSÕES",
+	"browse_hidden": "OCULTA",
+	"browse_pin": "FIXAR",
+	"browse_pinned": "FIXADA",
+	"browse_pin_aria": "Fixar {name}",
+	"browse_pinned_aria": "Fixada {name}",
+	"browse_selection_label": "Seleção",
+	"browse_stop_selecting": "Parar de selecionar",
+	"browse_find_tick_aria": "Buscar em {name} para marcar",
+	"browse_find_tick": "BUSCAR EM {name} PARA MARCAR",
+	"browse_press_aria": "Adicionar a seleção",
+	"browse_tap_ticks": "TOQUE NUMA CAPA PARA MARCÁ-LA",
+	"browse_press_busy": "UMA ADIÇÃO POR VEZ · A FAIXA AVISA QUANDO ELA TERMINAR",
+	"browse_add_to_library": "ADICIONAR À BIBLIOTECA",
+	"browse_add": "ADICIONAR",
+	"browse_no_download": "SEM DOWNLOAD",
+	"browse_downloading_here": "BAIXAR NESTE DISPOSITIVO",
+	"browse_downloading": "BAIXAR",
+	"browse_add_first": "ADICIONAR + 10 DE CADA",
+	"browse_add_ten": "ADICIONAR + 10",
+	"browse_first_each": "10 PRIMEIROS",
+	"browse_add_all": "ADICIONAR + TODOS",
+	"browse_asks_first": "PERGUNTA ANTES",
+	"browse_asks": "PERGUNTA",
+	"browse_all_sheet_label": "Adicionar e baixar tudo",
+	"browse_all_sheet_title": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "ADICIONAR {n} SÉRIE E BAIXAR TODOS OS CAPÍTULOS?",
+				"countPlural=*": "ADICIONAR {n} SÉRIES E BAIXAR TODOS OS CAPÍTULOS?"
+			}
+		}
+	],
+	"browse_all_sheet_p1": "Cada série é adicionada, e então todos os capítulos ou episódios dela entram na fila.",
+	"browse_all_sheet_p2": "Um capítulo já lido nunca entra na fila, e nada é baixado duas vezes.",
+	"browse_all_sheet_p3": "Quantos são, e de que tamanho, só se sabe quando cada série é consultada: cada uma responde ao ser adicionada, e a fila mostra.",
+	"browse_all_sheet_go": "ADICIONAR {n} + TODOS",
+	"browse_press_band": "A adição em lote",
+	"browse_retry_n": "TENTAR {n} DE NOVO",
+	"browse_put_on_shelf": "Pôr numa estante",
+	"browse_undo_refused": "algo dela já foi baixado ou lido",
+	"browse_no_undo": "SEM DESFAZER: {why}",
+	"browse_reveal_shows_it": "REVELAR A MOSTRA",
+	"browse_source_hidden_with_it": "A FONTE ESTÁ OCULTA COM ELA · REVELAR MOSTRA AS DUAS",
+	"browse_added_hidden_title": "ADICIONADA À BIBLIOTECA, E OCULTA",
+	"browse_adds_hidden": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input names",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{names} ADICIONA SUAS SÉRIES OCULTAS",
+				"countPlural=*": "{names} ADICIONAM SUAS SÉRIES OCULTAS"
+			}
+		}
+	],
+	"browse_its_source": "A FONTE DELA",
+	"browse_not_shelved": "FORA DA ESTANTE: {why}",
+	"browse_their_works": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "SUA OBRA",
+				"countPlural=*": "SUAS {n} OBRAS"
+			}
+		}
+	],
+	"browse_conceal_from": "{n} DE {name}",
+	"browse_conceal_from_source": "{n} DA FONTE DELAS",
+	"browse_conceal_more": "MAIS {n}: PARTES DE {works}, OCULTAS POR INTEIRO",
+	"browse_reveal_shows_them": "REVELAR AS MOSTRA",
+	"browse_source_hidden_with_them": "A FONTE ESTÁ OCULTA COM ELAS · REVELAR MOSTRA AS DUAS",
+	"browse_conceal_title": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE OCULTA AGORA",
+				"countPlural=*": "{n} SÉRIES OCULTAS AGORA"
+			}
+		}
+	],
+	"browse_the_selection": "A seleção",
+	"browse_tick_head": "SELECIONADAS · {n}",
+	"browse_tick_order": "NA ORDEM EM QUE FORAM MARCADAS",
+	"browse_done": "PRONTO",
+	"browse_tick_away": "{n} FORA DA LISTA EM QUE VOCÊ ESTÁ",
+	"browse_tick_here": "A LISTA EM QUE VOCÊ ESTÁ",
+	"browse_tick_keep": "Manter {title}",
+	"browse_unticked": "DESMARCADA · UM TOQUE A DEVOLVE",
+	"browse_press_adding": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "ADICIONANDO {n} SÉRIE",
+				"countPlural=*": "ADICIONANDO {n} SÉRIES"
+			}
+		}
+	],
+	"browse_press_lane": "{source} {done} DE {all}",
+	"browse_press_chapters": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CAPÍTULO",
+				"countPlural=*": "{n} CAPÍTULOS"
+			}
+		}
+	],
+	"browse_press_episodes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} EPISÓDIO",
+				"countPlural=*": "{n} EPISÓDIOS"
+			}
+		}
+	],
+	"browse_press_added": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE ADICIONADA",
+				"countPlural=*": "{n} SÉRIES ADICIONADAS"
+			}
+		}
+	],
+	"browse_press_added_of": [
+		{
+			"declarations": ["input count", "input n", "input all", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} DE {all} ADICIONADA",
+				"countPlural=*": "{n} DE {all} ADICIONADAS"
+			}
+		}
+	],
+	"browse_press_of_them_hidden": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} DELAS OCULTA",
+				"countPlural=*": "{n} DELAS OCULTAS"
+			}
+		}
+	],
+	"browse_press_queued": "{what} NA FILA",
+	"browse_press_not_added": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} NÃO ADICIONADA",
+				"countPlural=*": "{n} NÃO ADICIONADAS"
+			}
+		}
+	],
+	"browse_fail_refused": "RECUSOU",
+	"browse_fail_no_answer": "NÃO RESPONDEU",
+	"browse_fail_gone": "NÃO ESTÁ MAIS NA FONTE",
+	"browse_fail_failed": "FALHOU",
+	"browse_press_skipped": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} PULADA",
+				"countPlural=*": "{n} PULADAS"
+			}
+		}
+	],
+	"browse_press_was_in": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} JÁ ESTAVA NA BIBLIOTECA",
+				"countPlural=*": "{n} JÁ ESTAVAM NA BIBLIOTECA"
+			}
+		}
+	],
+	"browse_press_being_added": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} JÁ ESTAVA SENDO ADICIONADA",
+				"countPlural=*": "{n} JÁ ESTAVAM SENDO ADICIONADAS"
+			}
+		}
+	],
+	"browse_press_hidden_by_source": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} DELAS OCULTA PELA FONTE",
+				"countPlural=*": "{n} DELAS OCULTAS PELA FONTE"
+			}
+		}
+	],
+	"browse_press_down": "ALGUMAS FORA DA FILA · OS DOWNLOADS NÃO ESTÃO RESPONDENDO",
+	"browse_press_on_shelves": "EM {shelves}",
+	"browse_undo_n": "DESFAZER {n}",
+	"browse_undo_leaves": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} TEM UM CAPÍTULO BAIXADO AGORA · DESFAZER A DEIXA",
+				"countPlural=*": "{n} TÊM UM CAPÍTULO BAIXADO AGORA · DESFAZER DEIXA ESSAS {n}"
+			}
+		}
+	],
+	"browse_undo_none": "SEM DESFAZER: TODAS TÊM ALGO BAIXADO OU LIDO",
+	"browse_undone": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "DESFEITO · {n} RETIRADA",
+				"countPlural=*": "DESFEITO · {n} RETIRADAS"
+			}
+		}
+	],
+	"browse_undone_queued": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input queued",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "DESFEITO · {n} RETIRADA, COM OS {queued} DELA NA FILA",
+				"countPlural=*": "DESFEITO · {n} RETIRADAS, COM OS {queued} DELAS NA FILA"
+			}
+		}
+	],
+	"browse_undone_queued_chapters": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input queued",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "DESFEITO · {n} RETIRADA, COM SEUS {queued} CAPÍTULOS NA FILA",
+				"countPlural=*": "DESFEITO · {n} RETIRADAS, COM SEUS {queued} CAPÍTULOS NA FILA"
+			}
+		}
+	],
+	"browse_undone_queued_episodes": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input queued",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "DESFEITO · {n} RETIRADA, COM SEUS {queued} EPISÓDIOS NA FILA",
+				"countPlural=*": "DESFEITO · {n} RETIRADAS, COM SEUS {queued} EPISÓDIOS NA FILA"
+			}
+		}
+	],
+	"browse_undone_stay": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FICA: ALGO DELA FOI BAIXADO OU LIDO · O EXCLUIR DA BIBLIOTECA A RETIRA",
+				"countPlural=*": "{n} FICAM: ALGO DELAS FOI BAIXADO OU LIDO · O EXCLUIR DA BIBLIOTECA AS RETIRA"
+			}
+		}
+	],
+	"browse_shelve_gone": "a série não está mais na biblioteca",
+	"browse_band_unknown": "esta página não soube dizer qual série · use uma estante acima",
+	"browse_no_such_shelf": "essa estante não existe",
+	"browse_shelf_needs_name": "uma estante precisa de um nome",
+	"browse_conceal_none": "nada dela está à mostra",
+	"browse_conceal_too_many": "mais de {n} séries: oculte-as pela biblioteca",
 	"words_retry_send": "TENTAR ENVIAR DE NOVO →",
 	"words_send_n": [
 		{
@@ -4807,5 +5188,185 @@
 	"words_reject_all": "REJEITAR TODAS",
 	"words_approve_all": "APROVAR TODAS",
 	"error_not_found": "Não há nada aqui. O endereço pode ser antigo, ou o que ele indicava não existe mais.",
-	"error_other": "Algo deu errado nesta tela. Tente de novo, ou volte para a biblioteca."
+	"error_other": "Algo deu errado nesta tela. Tente de novo, ou volte para a biblioteca.",
+	"browse_pinned_colon_aria": "Fixada: {name}",
+	"browse_source_doc_title": "{name} · explorar · tsundoku",
+	"browse_source_bar": "{name} em EXPLORAR",
+	"browse_back_browse": "Voltar a EXPLORAR",
+	"browse_source_search": "/ buscar em {name}",
+	"browse_source_search_filters": "/ buscar em {name}, com os filtros dela",
+	"browse_source_search_aria": "Buscar em {name}",
+	"browse_pin_band": "FIXADA · UMA BUSCA NAS FONTES A CONSULTA",
+	"browse_pin_total": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FIXADA",
+				"countPlural=*": "{n} FIXADAS"
+			}
+		}
+	],
+	"browse_pin_of_kind": "{n} DELAS DE {kind}",
+	"browse_popular": "POPULARES",
+	"browse_latest": "RECENTES",
+	"browse_filtered": "FILTRADA",
+	"browse_in_source": "EM {name}",
+	"browse_lists": "Listas",
+	"browse_filter": "FILTRAR",
+	"browse_did_not_answer": "{name} NÃO RESPONDEU",
+	"browse_sent_before": "A LISTA ABAIXO É O QUE ELA MANDOU ANTES · {why}",
+	"browse_down_detail": "A BIBLIOTECA E OS CAPÍTULOS EM CACHE AINDA ABREM",
+	"browse_slow_down": "{name} PEDIU PARA IR MAIS DEVAGAR",
+	"browse_slow_down_detail": "ELA LIMITA QUANTAS VEZES É CONSULTADA · ABRA DE NOVO EM UM MINUTO",
+	"browse_browser_failed": "O NAVEGADOR DE QUE ESTA FONTE PRECISA NÃO INICIOU",
+	"browse_browser_ready": "O NAVEGADOR DE QUE ESTA FONTE PRECISA ESTÁ PRONTO",
+	"browse_ask_again": "CONSULTAR {name} DE NOVO",
+	"browse_once_then": "SÓ NA PRIMEIRA VEZ · DEPOIS A FONTE RESPONDE",
+	"browse_once_try": "SÓ NA PRIMEIRA VEZ · TENTAR DE NOVO APARECE QUANDO ESTIVER PRONTO",
+	"browse_passing_check": "{name} · PASSANDO PELA VERIFICAÇÃO DE NAVEGADOR DO SITE",
+	"browse_still_asking": "AINDA CONSULTANDO {name}",
+	"browse_waiting_engine": "ESPERANDO O MOTOR",
+	"browse_last_visit": "DA SUA ÚLTIMA VISITA",
+	"browse_waiting_site": "ESPERANDO O SITE",
+	"browse_asking": "CONSULTANDO {name}",
+	"browse_more_scroll": "MAIS AO ROLAR",
+	"browse_in_all": "{n} NO TOTAL",
+	"browse_nothing_here": "NADA AQUI",
+	"browse_fewer_filters": "TENTE MENOS FILTROS",
+	"browse_asking_page": "PEDINDO A PÁGINA {n}",
+	"browse_page_n": "PÁGINA {n}",
+	"browse_adding": "ADICIONANDO",
+	"browse_same_title_from": "MESMO TÍTULO · DE {source}",
+	"browse_same_title": "MESMO TÍTULO NA BIBLIOTECA",
+	"browse_filter_head": "FILTRAR {title}",
+	"browse_filter_on": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} ATIVO · CONSULTA A FONTE AO APLICAR",
+				"countPlural=*": "{n} ATIVOS · CONSULTA A FONTE AO APLICAR"
+			}
+		}
+	],
+	"browse_tags": "TAGS",
+	"browse_find_tag": "/ achar uma tag",
+	"browse_find_tag_aria": "Achar uma tag",
+	"browse_tags_in": "{n} COM",
+	"browse_tags_out": "{n} SEM",
+	"browse_descending": "Decrescente",
+	"browse_ascending": "Crescente",
+	"browse_text_any": "qualquer",
+	"browse_tri_included": "incluída",
+	"browse_tri_excluded": "excluída",
+	"browse_tri_either": "tanto faz",
+	"browse_tri_include": "incluir",
+	"browse_tri_exclude": "excluir",
+	"browse_apply": "APLICAR · CONSULTAR DE NOVO",
+	"browse_settings_doc_title": "configurações · {name} · tsundoku",
+	"browse_back_extensions": "Voltar a EXTENSÕES",
+	"browse_back_to": "Voltar a {name}",
+	"browse_own_hidden": "Fonte oculta",
+	"browse_own_hidden_s": "Listada em EXPLORAR e EXTENSÕES, buscada e nomeada só com o revelar ligado. As séries dela mantêm o próprio estado de ocultas.",
+	"browse_own_added_hidden": "Adiciona oculta",
+	"browse_own_added_hidden_s": "Uma série adicionada à biblioteca a partir dela começa oculta.",
+	"browse_own_off_history": "Fora do histórico",
+	"browse_own_off_history_s": "O que você lê e assiste nela nunca aparece no HISTÓRICO. Ainda conta para o progresso, CONTINUAR e o acompanhamento.",
+	"browse_own_never_tracked": "Nunca acompanhada",
+	"browse_own_never_tracked_s": "Nada dela é enviado ao AniList, ao MAL ou ao Ranobe. As leituras dela ainda contam aqui: progresso, CONTINUAR e HISTÓRICO não mudam.",
+	"browse_their_works_s": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "sua Obra",
+				"countPlural=*": "suas {n} Obras"
+			}
+		}
+	],
+	"browse_conceal_nothing": "Nada dela está à mostra na biblioteca agora.",
+	"browse_conceal_hides": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Oculta a {n} série dela que está aqui, uma vez, agora.",
+				"countPlural=*": "Oculta as {n} séries dela que estão aqui, uma vez, agora."
+			}
+		}
+	],
+	"browse_conceal_hides_more": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input more",
+				"input works",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Oculta a {n} série dela que está aqui, uma vez, agora, e mais {more} de outras fontes: as partes de {works}, já que uma Obra é oculta por inteiro.",
+				"countPlural=*": "Oculta as {n} séries dela que estão aqui, uma vez, agora, e mais {more} de outras fontes: as partes de {works}, já que uma Obra é oculta por inteiro."
+			}
+		}
+	],
+	"browse_conceal_unlike": "Ao contrário de Fonte oculta, isto muda as próprias séries, e uma série adicionada depois não é oculta por isto.",
+	"browse_settings_bar": "Configurações de {name}",
+	"browse_kept_next_call": "ESTES SÃO OS VALORES QUE O TSUNDOKU GUARDOU · UMA MUDANÇA VAI NA PRÓXIMA CHAMADA",
+	"browse_kept": "ESTES SÃO OS VALORES QUE O TSUNDOKU GUARDOU",
+	"browse_in_tsundoku": "NO TSUNDOKU",
+	"browse_switches": "{n} OPÇÕES · ESTA FONTE, NÃO A EXTENSÃO DELA",
+	"browse_own_pinned": "Fixada",
+	"browse_own_pinned_s": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Uma busca nas fontes a consulta por padrão; as outras, só quando pedido. {n} fixada.",
+				"countPlural=*": "Uma busca nas fontes a consulta por padrão; as outras, só quando pedido. {n} fixadas."
+			}
+		}
+	],
+	"browse_own_kind_s": "Novas séries adicionadas a partir dela começam assim. Auto lê cada uma: o livro de uma galeria, uma fonte de webtoon. As séries que já estão aqui mantêm o delas.",
+	"browse_own_conceal": "Esconder as séries dela",
+	"browse_conceal": "ESCONDER",
+	"browse_conceal_n": "ESCONDER {n}",
+	"browse_conceal_ask": "ESCONDER {n} SÉRIES?",
+	"browse_conceal_go": "ESCONDER {n} SÉRIES",
+	"browse_conceal_line_own": [
+		{
+			"declarations": ["input count", "input n", "input name", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} DE {name} FICA OCULTA AGORA.",
+				"countPlural=*": "{n} DE {name} FICAM OCULTAS AGORA."
+			}
+		}
+	],
+	"browse_conceal_line_more": "MAIS {n} VÃO JUNTO: AS PARTES DE {works} DE OUTRAS FONTES. UMA OBRA É OCULTA POR INTEIRO.",
+	"browse_conceal_line_kept": "NADA FICA GUARDADO: UMA SÉRIE ADICIONADA DEPOIS NÃO É OCULTA. DESFAZER AS MOSTRA DE NOVO.",
+	"browse_settings_count": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CONFIGURAÇÃO · GUARDADA PELO TSUNDOKU",
+				"countPlural=*": "{n} CONFIGURAÇÕES · GUARDADAS PELO TSUNDOKU"
+			}
+		}
+	],
+	"browse_no_settings": "ESTA FONTE NÃO TEM CONFIGURAÇÕES",
+	"browse_change": "MUDAR ▾",
+	"browse_settings_prose": "Uma mudança é salva aqui e enviada em cada chamada à fonte. A página dela consulta de novo quando você volta, já que uma configuração pode mudar o que ela lista.",
+	"browse_settings_lnreader": "Um plugin do LNReader não guarda configurações próprias aqui: só as opções do tsundoku acima.",
+	"browse_no_such_switch": "Essa opção não existe",
+	"browse_not_on_off": "Nem ligado nem desligado",
+	"browse_not_a_kind": "Não é um tipo que esta fonte serve",
+	"browse_no_such_setting": "Essa configuração não existe",
+	"browse_not_a_value": "Não é um dos valores dela",
+	"opds_add_doc_title": "adicionar um servidor · explorar · tsundoku",
+	"opds_refused_no_book": "o servidor não lista mais esse livro",
+	"opds_refused_not_book": "não é um livro de um servidor"
 }

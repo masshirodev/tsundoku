@@ -4716,6 +4716,387 @@
 	"settings_look_soft": "SOFT",
 	"settings_look_yellow": "YELLOW",
 	"settings_look_cyan": "CYAN",
+	"browse_doc_title": "browse · tsundoku",
+	"browse_back_library": "Back to the library",
+	"browse_hint_pinned": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "search the {n} pinned source",
+				"countPlural=*": "search the {n} pinned sources"
+			}
+		}
+	],
+	"browse_hint_every": "search every source",
+	"browse_updates": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} UPDATE",
+				"countPlural=*": "{n} UPDATES"
+			}
+		}
+	],
+	"browse_manage": "MANAGE",
+	"browse_kinds_label": "Kinds",
+	"browse_series_here": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIES HERE",
+				"countPlural=*": "{n} SERIES HERE"
+			}
+		}
+	],
+	"browse_all_hidden": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "ALL HIDDEN",
+				"countPlural=*": "ALL HIDDEN"
+			}
+		}
+	],
+	"browse_n_hidden": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} HIDDEN",
+				"countPlural=*": "{n} HIDDEN"
+			}
+		}
+	],
+	"browse_first_visit_check": "FIRST VISIT WAITS FOR THE SITE'S CHECK",
+	"browse_browsed": "BROWSED {when} AGO",
+	"browse_browsed_now": "BROWSED JUST NOW",
+	"browse_n_sources": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SOURCE",
+				"countPlural=*": "{n} SOURCES"
+			}
+		}
+	],
+	"browse_n_extensions": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} EXTENSION",
+				"countPlural=*": "{n} EXTENSIONS"
+			}
+		}
+	],
+	"browse_pinned_section": "PINNED",
+	"browse_pinned_asks": "A SEARCH ASKS THESE · {n}",
+	"browse_pinned_asks_all": "A SEARCH ASKS THEM ALL",
+	"browse_recent": "RECENT",
+	"browse_failed_to_load": "FAILED TO LOAD · {why}",
+	"browse_try_in_extensions": "TRY AGAIN IN EXTENSIONS",
+	"browse_hidden": "HIDDEN",
+	"browse_pin": "PIN",
+	"browse_pinned": "PINNED",
+	"browse_pin_aria": "Pin {name}",
+	"browse_pinned_aria": "Pinned {name}",
+	"browse_selection_label": "Selection",
+	"browse_stop_selecting": "Stop selecting",
+	"browse_find_tick_aria": "Search {name} to tick",
+	"browse_find_tick": "SEARCH {name} TO TICK",
+	"browse_press_aria": "Add the selection",
+	"browse_tap_ticks": "A TAP ON A TILE TICKS IT",
+	"browse_press_busy": "ONE PRESS AT A TIME · THE BAND SAYS WHEN IT ENDS",
+	"browse_add_to_library": "ADD TO LIBRARY",
+	"browse_add": "ADD",
+	"browse_no_download": "NO DOWNLOAD",
+	"browse_downloading_here": "DOWNLOADING TO THIS DEVICE",
+	"browse_downloading": "DOWNLOADING",
+	"browse_add_first": "ADD + FIRST 10 EACH",
+	"browse_add_ten": "ADD + 10",
+	"browse_first_each": "FIRST 10 EACH",
+	"browse_add_all": "ADD + ALL",
+	"browse_asks_first": "ASKS FIRST",
+	"browse_asks": "ASKS",
+	"browse_all_sheet_label": "Add and download all",
+	"browse_all_sheet_title": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "ADD {n} SERIES AND DOWNLOAD EVERY CHAPTER?",
+				"countPlural=*": "ADD {n} SERIES AND DOWNLOAD EVERY CHAPTER?"
+			}
+		}
+	],
+	"browse_all_sheet_p1": "Each series is added, then every chapter or episode it has is queued.",
+	"browse_all_sheet_p2": "A chapter already read is never queued, and nothing is downloaded twice.",
+	"browse_all_sheet_p3": "How many that is, and its size, is known only once each series is asked: each answers as it is added, and the queue shows them.",
+	"browse_all_sheet_go": "ADD {n} + ALL",
+	"browse_press_band": "The press",
+	"browse_retry_n": "RETRY {n}",
+	"browse_put_on_shelf": "Put on a shelf",
+	"browse_undo_refused": "something of it is downloaded or read now",
+	"browse_no_undo": "NO UNDO: {why}",
+	"browse_reveal_shows_it": "REVEAL SHOWS IT",
+	"browse_source_hidden_with_it": "THE SOURCE IS HIDDEN WITH IT · REVEAL SHOWS BOTH",
+	"browse_added_hidden_title": "ADDED TO THE LIBRARY, AND HIDDEN",
+	"browse_adds_hidden": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input names",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{names} ADDS ITS SERIES HIDDEN",
+				"countPlural=*": "{names} ADD ITS SERIES HIDDEN"
+			}
+		}
+	],
+	"browse_its_source": "ITS SOURCE",
+	"browse_not_shelved": "NOT SHELVED: {why}",
+	"browse_their_works": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "THEIR WORK",
+				"countPlural=*": "THEIR {n} WORKS"
+			}
+		}
+	],
+	"browse_conceal_from": "{n} FROM {name}",
+	"browse_conceal_from_source": "{n} FROM ITS SOURCE",
+	"browse_conceal_more": "{n} MORE: PARTS OF {works}, HIDDEN WHOLE",
+	"browse_reveal_shows_them": "REVEAL SHOWS THEM",
+	"browse_source_hidden_with_them": "THE SOURCE IS HIDDEN WITH THEM · REVEAL SHOWS BOTH",
+	"browse_conceal_title": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIES HIDDEN NOW",
+				"countPlural=*": "{n} SERIES HIDDEN NOW"
+			}
+		}
+	],
+	"browse_the_selection": "The selection",
+	"browse_tick_head": "SELECTED · {n}",
+	"browse_tick_order": "IN THE ORDER TICKED",
+	"browse_done": "DONE",
+	"browse_tick_away": "{n} NOT IN THE LIST YOU ARE ON",
+	"browse_tick_here": "THE LIST YOU ARE ON",
+	"browse_tick_keep": "Keep {title}",
+	"browse_unticked": "UNTICKED · A TAP PUTS IT BACK",
+	"browse_press_adding": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "ADDING {n} SERIES",
+				"countPlural=*": "ADDING {n} SERIES"
+			}
+		}
+	],
+	"browse_press_lane": "{source} {done} OF {all}",
+	"browse_press_chapters": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CHAPTER",
+				"countPlural=*": "{n} CHAPTERS"
+			}
+		}
+	],
+	"browse_press_episodes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} EPISODE",
+				"countPlural=*": "{n} EPISODES"
+			}
+		}
+	],
+	"browse_press_added": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "ADDED {n} SERIES",
+				"countPlural=*": "ADDED {n} SERIES"
+			}
+		}
+	],
+	"browse_press_added_of": [
+		{
+			"declarations": ["input count", "input n", "input all", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "ADDED {n} OF {all}",
+				"countPlural=*": "ADDED {n} OF {all}"
+			}
+		}
+	],
+	"browse_press_of_them_hidden": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} OF THEM HIDDEN",
+				"countPlural=*": "{n} OF THEM HIDDEN"
+			}
+		}
+	],
+	"browse_press_queued": "{what} QUEUED",
+	"browse_press_not_added": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} NOT ADDED",
+				"countPlural=*": "{n} NOT ADDED"
+			}
+		}
+	],
+	"browse_fail_refused": "REFUSED",
+	"browse_fail_no_answer": "DID NOT ANSWER",
+	"browse_fail_gone": "IS NOT AT ITS SOURCE",
+	"browse_fail_failed": "FAILED",
+	"browse_press_skipped": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SKIPPED",
+				"countPlural=*": "{n} SKIPPED"
+			}
+		}
+	],
+	"browse_press_was_in": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} WAS IN THE LIBRARY BY THEN",
+				"countPlural=*": "{n} WAS IN THE LIBRARY BY THEN"
+			}
+		}
+	],
+	"browse_press_being_added": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} WAS ALREADY BEING ADDED",
+				"countPlural=*": "{n} WAS ALREADY BEING ADDED"
+			}
+		}
+	],
+	"browse_press_hidden_by_source": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} OF THEM HIDDEN BY THEIR SOURCE",
+				"countPlural=*": "{n} OF THEM HIDDEN BY THEIR SOURCE"
+			}
+		}
+	],
+	"browse_press_down": "SOME NOT QUEUED · DOWNLOADING ISN’T ANSWERING",
+	"browse_press_on_shelves": "ON {shelves}",
+	"browse_undo_n": "UNDO {n}",
+	"browse_undo_leaves": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} HAS A CHAPTER DOWNLOADED NOW · UNDO LEAVES IT",
+				"countPlural=*": "{n} HAVE A CHAPTER DOWNLOADED NOW · UNDO LEAVES THOSE {n}"
+			}
+		}
+	],
+	"browse_undo_none": "NO UNDO: EVERY ONE HAS SOMETHING DOWNLOADED OR READ",
+	"browse_undone": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "UNDONE · {n} TAKEN OUT",
+				"countPlural=*": "UNDONE · {n} TAKEN OUT"
+			}
+		}
+	],
+	"browse_undone_queued": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input queued",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "UNDONE · {n} TAKEN OUT, WITH THEIR {queued} QUEUED",
+				"countPlural=*": "UNDONE · {n} TAKEN OUT, WITH THEIR {queued} QUEUED"
+			}
+		}
+	],
+	"browse_undone_queued_chapters": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input queued",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "UNDONE · {n} TAKEN OUT, WITH THEIR {queued} QUEUED CHAPTERS",
+				"countPlural=*": "UNDONE · {n} TAKEN OUT, WITH THEIR {queued} QUEUED CHAPTERS"
+			}
+		}
+	],
+	"browse_undone_queued_episodes": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input queued",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "UNDONE · {n} TAKEN OUT, WITH THEIR {queued} QUEUED EPISODES",
+				"countPlural=*": "UNDONE · {n} TAKEN OUT, WITH THEIR {queued} QUEUED EPISODES"
+			}
+		}
+	],
+	"browse_undone_stay": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} STAYS: SOMETHING OF IT IS DOWNLOADED OR READ · THE LIBRARY'S DELETE TAKES IT OUT",
+				"countPlural=*": "{n} STAY: SOMETHING OF THEM IS DOWNLOADED OR READ · THE LIBRARY'S DELETE TAKES THEM OUT"
+			}
+		}
+	],
+	"browse_shelve_gone": "the series is not in the library now",
+	"browse_band_unknown": "this page could not say which series · use a shelf above",
+	"browse_no_such_shelf": "no such shelf",
+	"browse_shelf_needs_name": "a shelf needs a name",
+	"browse_conceal_none": "nothing from it is shown",
+	"browse_conceal_too_many": "more than {n} series: hide them from the library",
 	"words_retry_send": "RETRY SEND →",
 	"words_send_n": [
 		{
@@ -4807,5 +5188,185 @@
 	"words_reject_all": "REJECT ALL",
 	"words_approve_all": "APPROVE ALL",
 	"error_not_found": "Nothing is here. The address may be an old one, or what it named is gone.",
-	"error_other": "Something went wrong on this screen. Try again, or go back to the library."
+	"error_other": "Something went wrong on this screen. Try again, or go back to the library.",
+	"browse_pinned_colon_aria": "Pinned: {name}",
+	"browse_source_doc_title": "{name} · browse · tsundoku",
+	"browse_source_bar": "{name} in BROWSE",
+	"browse_back_browse": "Back to BROWSE",
+	"browse_source_search": "/ search {name}",
+	"browse_source_search_filters": "/ search {name}, with its filters",
+	"browse_source_search_aria": "Search {name}",
+	"browse_pin_band": "PINNED · A SEARCH OF THE SOURCES ASKS IT",
+	"browse_pin_total": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} PINNED",
+				"countPlural=*": "{n} PINNED"
+			}
+		}
+	],
+	"browse_pin_of_kind": "{n} OF THEM {kind}",
+	"browse_popular": "POPULAR",
+	"browse_latest": "LATEST",
+	"browse_filtered": "FILTERED",
+	"browse_in_source": "IN {name}",
+	"browse_lists": "Lists",
+	"browse_filter": "FILTER",
+	"browse_did_not_answer": "{name} DID NOT ANSWER",
+	"browse_sent_before": "THE LIST BELOW IS WHAT IT SENT BEFORE · {why}",
+	"browse_down_detail": "THE LIBRARY AND CACHED CHAPTERS STILL OPEN",
+	"browse_slow_down": "{name} ASKED TO SLOW DOWN",
+	"browse_slow_down_detail": "IT LIMITS HOW OFTEN IT'S ASKED · OPEN IT AGAIN IN A MINUTE",
+	"browse_browser_failed": "THE BROWSER THIS SOURCE NEEDS DIDN'T START",
+	"browse_browser_ready": "THE BROWSER THIS SOURCE NEEDS IS READY",
+	"browse_ask_again": "ASK {name} AGAIN",
+	"browse_once_then": "ONCE, THE FIRST TIME · THEN THE SOURCE ANSWERS",
+	"browse_once_try": "ONCE, THE FIRST TIME · TRY AGAIN COMES WHEN IT'S READY",
+	"browse_passing_check": "{name} · PASSING THE SITE'S BROWSER CHECK",
+	"browse_still_asking": "STILL ASKING {name}",
+	"browse_waiting_engine": "WAITING FOR THE ENGINE",
+	"browse_last_visit": "FROM YOUR LAST VISIT",
+	"browse_waiting_site": "WAITING FOR THE SITE",
+	"browse_asking": "ASKING {name}",
+	"browse_more_scroll": "MORE AS YOU SCROLL",
+	"browse_in_all": "{n} IN ALL",
+	"browse_nothing_here": "NOTHING HERE",
+	"browse_fewer_filters": "TRY FEWER FILTERS",
+	"browse_asking_page": "ASKING FOR PAGE {n}",
+	"browse_page_n": "PAGE {n}",
+	"browse_adding": "ADDING",
+	"browse_same_title_from": "SAME TITLE · FROM {source}",
+	"browse_same_title": "SAME TITLE IN LIBRARY",
+	"browse_filter_head": "FILTER {title}",
+	"browse_filter_on": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} ON · ASKS THE SOURCE ON APPLY",
+				"countPlural=*": "{n} ON · ASKS THE SOURCE ON APPLY"
+			}
+		}
+	],
+	"browse_tags": "TAGS",
+	"browse_find_tag": "/ find a tag",
+	"browse_find_tag_aria": "Find a tag",
+	"browse_tags_in": "{n} IN",
+	"browse_tags_out": "{n} OUT",
+	"browse_descending": "Descending",
+	"browse_ascending": "Ascending",
+	"browse_text_any": "any",
+	"browse_tri_included": "included",
+	"browse_tri_excluded": "excluded",
+	"browse_tri_either": "either",
+	"browse_tri_include": "include",
+	"browse_tri_exclude": "exclude",
+	"browse_apply": "APPLY · ASK AGAIN",
+	"browse_settings_doc_title": "settings · {name} · tsundoku",
+	"browse_back_extensions": "Back to EXTENSIONS",
+	"browse_back_to": "Back to {name}",
+	"browse_own_hidden": "Hidden source",
+	"browse_own_hidden_s": "Listed in BROWSE and EXTENSIONS, searched and named only while reveal is on. Its series keep their own hidden state.",
+	"browse_own_added_hidden": "Added hidden",
+	"browse_own_added_hidden_s": "A series added to the library from it starts hidden.",
+	"browse_own_off_history": "Off history",
+	"browse_own_off_history_s": "Its reads and watches never show in HISTORY. They still count for progress, CONTINUE and tracking.",
+	"browse_own_never_tracked": "Never tracked",
+	"browse_own_never_tracked_s": "Nothing from it is sent to AniList, MAL or Ranobe. Its reads still count here: progress, CONTINUE and HISTORY are unchanged.",
+	"browse_their_works_s": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "their Work",
+				"countPlural=*": "their {n} Works"
+			}
+		}
+	],
+	"browse_conceal_nothing": "Nothing from it is shown in the library now.",
+	"browse_conceal_hides": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Hides the {n} series here from it, once, now.",
+				"countPlural=*": "Hides the {n} series here from it, once, now."
+			}
+		}
+	],
+	"browse_conceal_hides_more": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input more",
+				"input works",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Hides the {n} series here from it, once, now, and {more} more from other sources: the parts of {works}, since a Work is hidden whole.",
+				"countPlural=*": "Hides the {n} series here from it, once, now, and {more} more from other sources: the parts of {works}, since a Work is hidden whole."
+			}
+		}
+	],
+	"browse_conceal_unlike": "Unlike Hidden source, it changes the series themselves, and a series added later is not hidden by it.",
+	"browse_settings_bar": "Settings for {name}",
+	"browse_kept_next_call": "THESE ARE THE VALUES TSUNDOKU KEPT · A CHANGE IS SENT WITH THE NEXT CALL",
+	"browse_kept": "THESE ARE THE VALUES TSUNDOKU KEPT",
+	"browse_in_tsundoku": "IN TSUNDOKU",
+	"browse_switches": "{n} SWITCHES · THIS SOURCE, NOT ITS EXTENSION",
+	"browse_own_pinned": "Pinned",
+	"browse_own_pinned_s": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "A search of the sources asks it by default; the rest only when asked. {n} pinned.",
+				"countPlural=*": "A search of the sources asks it by default; the rest only when asked. {n} pinned."
+			}
+		}
+	],
+	"browse_own_kind_s": "New series added from it start as this. Auto reads each one: a gallery's book, a webtoon source. The series already here keep theirs.",
+	"browse_own_conceal": "Conceal its series",
+	"browse_conceal": "CONCEAL",
+	"browse_conceal_n": "CONCEAL {n}",
+	"browse_conceal_ask": "CONCEAL {n} SERIES?",
+	"browse_conceal_go": "CONCEAL {n} SERIES",
+	"browse_conceal_line_own": [
+		{
+			"declarations": ["input count", "input n", "input name", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FROM {name} ARE HIDDEN NOW.",
+				"countPlural=*": "{n} FROM {name} ARE HIDDEN NOW."
+			}
+		}
+	],
+	"browse_conceal_line_more": "{n} MORE GO WITH THEM: THE PARTS OF {works} FROM OTHER SOURCES. A WORK IS HIDDEN WHOLE.",
+	"browse_conceal_line_kept": "NOTHING IS KEPT: A SERIES ADDED LATER IS NOT HIDDEN. UNDO SHOWS THEM AGAIN.",
+	"browse_settings_count": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SETTING · KEPT BY TSUNDOKU",
+				"countPlural=*": "{n} SETTINGS · KEPT BY TSUNDOKU"
+			}
+		}
+	],
+	"browse_no_settings": "THIS SOURCE HAS NO SETTINGS",
+	"browse_change": "CHANGE ▾",
+	"browse_settings_prose": "A change is saved here and sent with every call to the source. Its page asks again when you go back, since a setting can change what it lists.",
+	"browse_settings_lnreader": "An LNReader plugin keeps no settings of its own here: only tsundoku's switches above.",
+	"browse_no_such_switch": "No such switch",
+	"browse_not_on_off": "Not on or off",
+	"browse_not_a_kind": "Not a kind this source can serve",
+	"browse_no_such_setting": "No such setting",
+	"browse_not_a_value": "Not one of its values",
+	"opds_add_doc_title": "add a server · browse · tsundoku",
+	"opds_refused_no_book": "the server no longer lists that book",
+	"opds_refused_not_book": "not a book of a server"
 }

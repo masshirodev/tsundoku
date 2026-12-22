@@ -20,6 +20,7 @@ import { settingOf, valueFromForm } from '$lib/library/source-settings';
 import { keepOrigin, settingsOrigin } from '$lib/library/tag-search';
 import { conceal, concealBand, concealCount, undoConceal } from '../../conceal.server';
 import { holdPost } from '../../test-hold.server';
+import { m } from '$lib/paraglide/messages';
 
 /**
  * A source's settings (Index-Browse, settings; Browse Calls, "Settings, per
@@ -118,8 +119,8 @@ export const actions: Actions = {
 		const form = await request.formData();
 		const flag = String(form.get('flag') ?? '');
 		const value = String(form.get('value') ?? '');
-		if (!isSourceFlag(flag)) return fail(400, { message: 'No such switch' });
-		if (value !== 'true' && value !== 'false') return fail(400, { message: 'Not on or off' });
+		if (!isSourceFlag(flag)) return fail(400, { message: m.browse_no_such_switch() });
+		if (value !== 'true' && value !== 'false') return fail(400, { message: m.browse_not_on_off() });
 		const on = value === 'true';
 		// The browse world's hold (tests/browse-setup.ts): off in any build
 		// a user runs, and only the post that asks for it waits.
@@ -134,7 +135,7 @@ export const actions: Actions = {
 	pin: async ({ params, cookies, request }) => {
 		const s = source(params.source, isRevealed(cookies));
 		const value = String((await request.formData()).get('value') ?? '');
-		if (value !== 'true' && value !== 'false') return fail(400, { message: 'Not on or off' });
+		if (value !== 'true' && value !== 'false') return fail(400, { message: m.browse_not_on_off() });
 		setPinned([s.id], value === 'true');
 		return { saved: 'pin' };
 	},
@@ -148,7 +149,7 @@ export const actions: Actions = {
 		const form = await request.formData();
 		const wanted = String(form.get('kind') ?? '');
 		if (wanted !== '' && !sourceKindChoices(s.family).includes(wanted as Kind))
-			return fail(400, { message: 'Not a kind this source can serve' });
+			return fail(400, { message: m.browse_not_a_kind() });
 		setSourceKind(s.id, s.family, wanted === '' ? null : (wanted as Kind));
 		return { saved: 'kind' };
 	},
@@ -180,9 +181,9 @@ export const actions: Actions = {
 		const setting = preferences(s.id)
 			.map(settingOf)
 			.find((x) => x?.key === key);
-		if (!setting) return fail(400, { message: 'No such setting' });
+		if (!setting) return fail(400, { message: m.browse_no_such_setting() });
 		const value = valueFromForm(setting, form.getAll('value').map(String));
-		if (value === null) return fail(400, { message: 'Not one of its values' });
+		if (value === null) return fail(400, { message: m.browse_not_a_value() });
 		setPreference(s.id, key, value);
 		forgetSource(s.id);
 		return { saved: key };

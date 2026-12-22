@@ -3,6 +3,8 @@
 	import Badge from '$lib/components/content/Badge.svelte';
 	import type { SearchHit } from '$lib/server/download-types';
 	import { longpress } from '$lib/actions/longpress';
+	// `m` is the hit's match below, so the messages go by another name.
+	import { m as say } from '$lib/paraglide/messages';
 
 	/**
 	 * One of a source's results on its BROWSE page; a tile says what's already
@@ -44,17 +46,22 @@
 
 {#snippet face(box: boolean)}
 	<Cover src={hit.cover || null} {hue} ring={box && ticked}>
-		{#if m.kind === 'in-library' && m.hidden}<Badge tone="reveal" corner="top-left">HIDDEN</Badge
+		{#if m.kind === 'in-library' && m.hidden}<Badge tone="reveal" corner="top-left"
+				>{say.browse_hidden()}</Badge
 			>{/if}
-		{#if m.kind === 'in-library'}<Badge tone="accent" corner="top-right">IN LIBRARY</Badge>
-		{:else if selecting && adding}<Badge tone="inverse" corner="top-right">ADDING</Badge>{/if}
+		{#if m.kind === 'in-library'}<Badge tone="accent" corner="top-right"
+				>{say.opds_in_library()}</Badge
+			>
+		{:else if selecting && adding}<Badge tone="inverse" corner="top-right"
+				>{say.browse_adding()}</Badge
+			>{/if}
 		{#if box}<span class="check" class:on={ticked} aria-hidden="true">{ticked ? '✓' : ''}</span
 			>{/if}
 	</Cover>
 	<span class="t">{hit.title}</span>
 	{#if m.kind === 'same-title'}
 		<span class="m twin"
-			>{m.source ? `SAME TITLE · FROM ${m.source}` : 'SAME TITLE IN LIBRARY'}</span
+			>{m.source ? say.browse_same_title_from({ source: m.source }) : say.browse_same_title()}</span
 		>
 	{:else}
 		<span class="m">{hit.meta}</span>

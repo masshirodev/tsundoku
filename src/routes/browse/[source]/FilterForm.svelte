@@ -9,6 +9,8 @@
 		readFilters,
 		type FilterField
 	} from '$lib/library/browse-filters';
+	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
 
 	/**
 	 * A source's own filters: one drawing for seven filter types, and nothing
@@ -93,26 +95,26 @@
 	{#each keep as [k, v] (k)}<input type="hidden" name={k} value={v} />{/each}
 
 	<div class="head">
-		<span>FILTER {up(title)}</span>
-		<span class="count">{on} ON · ASKS THE SOURCE ON APPLY</span>
+		<span>{m.browse_filter_head({ title: up(title) })}</span>
+		<span class="count">{m.browse_filter_on({ count: on, n: num(on) })}</span>
 	</div>
 
 	{#if js && tagCount > 30}
 		<div class="row find">
-			<div class="label">TAGS</div>
+			<div class="label">{m.browse_tags()}</div>
 			<div class="find-cell">
 				<input
 					type="search"
-					placeholder="/ find a tag"
+					placeholder={m.browse_find_tag()}
 					bind:value={find}
-					aria-label="Find a tag"
+					aria-label={m.browse_find_tag_aria()}
 					autocomplete="off"
 				/>
 				<span class="n"
 					>{[
-						triTotals.inc && `${triTotals.inc} IN`,
-						triTotals.exc && `${triTotals.exc} OUT`,
-						String(tagCount)
+						triTotals.inc && m.browse_tags_in({ n: num(triTotals.inc) }),
+						triTotals.exc && m.browse_tags_out({ n: num(triTotals.exc) }),
+						num(tagCount)
 					]
 						.filter(Boolean)
 						.join(' · ')}</span
@@ -150,11 +152,11 @@
 							></label
 						>
 					{/each}
-					<label class="opt" title="Descending"
+					<label class="opt" title={m.browse_descending()}
 						><input type="radio" name="{k}.o" value="d" checked={!s?.ascending} /><span>↓</span
 						></label
 					>
-					<label class="opt" title="Ascending"
+					<label class="opt" title={m.browse_ascending()}
 						><input type="radio" name="{k}.o" value="a" checked={!!s?.ascending} /><span>↑</span
 						></label
 					>
@@ -175,7 +177,13 @@
 		{:else if f.type === 'text'}
 			<div class="row">
 				<label class="label" for={k}>{up(f.name)}</label>
-				<input class="text" id={k} name={k} value={f.state as string} placeholder="any" />
+				<input
+					class="text"
+					id={k}
+					name={k}
+					value={f.state as string}
+					placeholder={m.browse_text_any()}
+				/>
 			</div>
 		{:else if f.type === 'group'}
 			{@const kids = f.children ?? []}
@@ -236,10 +244,10 @@
 										class:in={tri[ck] === INCLUDE}
 										class:out={tri[ck] === EXCLUDE}
 										aria-label="{c.name}: {tri[ck] === INCLUDE
-											? 'included'
+											? m.browse_tri_included()
 											: tri[ck] === EXCLUDE
-												? 'excluded'
-												: 'either'}"
+												? m.browse_tri_excluded()
+												: m.browse_tri_either()}"
 										onclick={() => {
 											cycle(ck);
 											queueMicrotask(recount);
@@ -258,7 +266,11 @@
 												name={ck}
 												value={s}
 												checked={c.state === s}
-												aria-label={s === IGNORE ? 'either' : s === INCLUDE ? 'include' : 'exclude'}
+												aria-label={s === IGNORE
+													? m.browse_tri_either()
+													: s === INCLUDE
+														? m.browse_tri_include()
+														: m.browse_tri_exclude()}
 											/><span>{s === IGNORE ? '·' : s === INCLUDE ? '+' : '−'}</span></label
 										>
 									{/each}
@@ -273,10 +285,10 @@
 
 	<div class="foot">
 		<!-- eslint-disable svelte/no-navigation-without-resolve -- both are built from resolve() by the page -->
-		<a class="reset" href={resetHref}>✕ RESET</a>
-		<a class="cancel" href={cancelHref}>CANCEL</a>
+		<a class="reset" href={resetHref}>✕ {m.settings_reset()}</a>
+		<a class="cancel" href={cancelHref}>{m.chrome_cancel()}</a>
 		<!-- eslint-enable svelte/no-navigation-without-resolve -->
-		<button type="submit" class="apply">APPLY · ASK AGAIN</button>
+		<button type="submit" class="apply">{m.browse_apply()}</button>
 	</div>
 </form>
 

@@ -51,6 +51,17 @@ import { carryOver, pick, RULES, type Copy } from '$lib/library/dupes';
 import { parseBar, parseSearch } from '$lib/library/search';
 import { dayLabel, dayName, historyMeta, sinceDay, type HistoryDay } from '$lib/library/history';
 import { historyTotal } from '../src/routes/history/total';
+import type { Tick, TickSource } from '$lib/library/browse-select';
+import {
+	FAIL_WORDS,
+	lanesLine,
+	resultLines,
+	runningTitle,
+	undoBefore,
+	undoneLines,
+	type PressAnswer,
+	type PressItem
+} from '$lib/library/browse-press';
 
 /** The languages (doc/I18N.md): two files that agree, and who decides. */
 
@@ -1525,6 +1536,290 @@ describe('SETTINGS’ catalog in Portuguese', () => {
 					'RANOBE C4 · 1 CHAPTERS ON RANOBE'
 				]
 			]);
+		});
+	});
+}
+
+{
+	// The Ranobe block above set this first; said again so the block stands alone.
+	process.env.DATABASE_PATH = ':memory:';
+
+	const added = await import('../src/routes/browse/added.server');
+	const concealing = await import('../src/routes/browse/conceal.server');
+
+	const MD: TickSource = {
+		id: '1',
+		name: 'MangaDex',
+		family: 'mihon',
+		addsHidden: false,
+		hidden: false
+	};
+	const AS: TickSource = { ...MD, id: '2', name: 'Asura Scans' };
+	const WC: TickSource = { ...MD, id: '3', name: 'Weeb Central', addsHidden: true };
+	const KA: TickSource = { ...MD, id: '4', name: 'KickAssAnime', family: 'aniyomi' };
+
+	let n = 0;
+	const tick = (source: TickSource, over: Partial<Tick> = {}): Tick => {
+		n++;
+		return {
+			id: `${source.id}~m${n}`,
+			title: `Series ${n}`,
+			cover: '',
+			hue: 0,
+			meta: '',
+			source,
+			twin: false,
+			where: 'POPULAR',
+			list: 'popular',
+			...over
+		};
+	};
+	const ok = (seriesId: number, over: Partial<Extract<PressAnswer, { status: 'added' }>> = {}) =>
+		({
+			status: 'added',
+			seriesId,
+			hidden: false,
+			sourceHidden: false,
+			queued: 10,
+			...over
+		}) as PressAnswer;
+
+	/** The same call in Portuguese, then in English. */
+	function both<T>(f: () => T): { pt: T; en: T } {
+		overwriteGetLocale(() => 'pt-BR');
+		const pt = f();
+		overwriteGetLocale(() => 'en');
+		return { pt, en: f() };
+	}
+
+	describe('BROWSE in Portuguese', () => {
+		it('says a press as it runs', () => {
+			const items: PressItem[] = [
+				{ tick: tick(MD), answer: ok(1) },
+				{ tick: tick(MD), answer: null },
+				{ tick: tick(AS), answer: null }
+			];
+			expect(both(() => runningTitle(items).title)).toEqual({
+				pt: 'ADICIONANDO 3 SÉRIES',
+				en: 'ADDING 3 SERIES'
+			});
+			expect(both(() => runningTitle(items.slice(0, 1)).title)).toEqual({
+				pt: 'ADICIONANDO 1 SÉRIE',
+				en: 'ADDING 1 SERIES'
+			});
+			expect(both(() => lanesLine(items))).toEqual({
+				pt: 'MANGADEX 1 DE 2 · ASURA SCANS 0 DE 1',
+				en: 'MANGADEX 1 OF 2 · ASURA SCANS 0 OF 1'
+			});
+		});
+
+		it('says a result, all added, and its numbers in the language', () => {
+			const items: PressItem[] = Array.from({ length: 1200 }, (_, i) => ({
+				tick: tick(i < 700 ? MD : AS),
+				answer: ok(i + 1)
+			}));
+			const r = both(() =>
+				resultLines(items, { reveal: false, which: 'first', shelves: ['Later'] })!
+			);
+			expect(r.pt.title).toBe('1.200 SÉRIES ADICIONADAS · 12.000 CAPÍTULOS NA FILA');
+			expect(r.en.title).toBe('ADDED 1,200 SERIES · 12,000 CHAPTERS QUEUED');
+			expect(r.pt.detail).toBe('MANGADEX 700 · ASURA SCANS 500 · EM LATER');
+			expect(r.en.detail).toBe('MANGADEX 700 · ASURA SCANS 500 · ON LATER');
+			const one = both(
+				() =>
+					resultLines([{ tick: tick(MD), answer: ok(1, { queued: 1 }) }], {
+						reveal: false,
+						which: 'first',
+						shelves: []
+					})!.title
+			);
+			expect(one).toEqual({
+				pt: '1 SÉRIE ADICIONADA · 1 CAPÍTULO NA FILA',
+				en: 'ADDED 1 SERIES · 1 CHAPTER QUEUED'
+			});
+		});
+
+		it('says what failed and what was stale', () => {
+			const items: PressItem[] = [
+				{ tick: tick(MD), answer: ok(1) },
+				{ tick: tick(AS), answer: { status: 'failed', reason: 'refused' } },
+				{ tick: tick(AS), answer: { status: 'failed', reason: 'refused' } },
+				{
+					tick: tick(MD, { title: 'Ashfall' }),
+					answer: { status: 'failed', reason: 'no-answer' }
+				},
+				{ tick: tick(MD, { title: 'Gone' }), answer: { status: 'failed', reason: 'gone' } },
+				{ tick: tick(MD), answer: { status: 'skipped', reason: 'in-library' } },
+				{ tick: tick(MD), answer: { status: 'skipped', reason: 'in-library' } },
+				{ tick: tick(MD), answer: { status: 'skipped', reason: 'adding' } }
+			];
+			const r = both(() => resultLines(items, { reveal: false, which: 'first', shelves: [] })!);
+			expect(r.pt.title).toBe('1 DE 8 ADICIONADA · 10 CAPÍTULOS NA FILA');
+			expect(r.en.title).toBe('ADDED 1 OF 8 · 10 CHAPTERS QUEUED');
+			expect(r.pt.detail).toBe(
+				'4 NÃO ADICIONADAS · ASURA SCANS RECUSOU 2 · ASHFALL NÃO RESPONDEU · GONE NÃO ESTÁ MAIS NA FONTE · 3 PULADAS · 2 JÁ ESTAVAM NA BIBLIOTECA · 1 JÁ ESTAVA SENDO ADICIONADA'
+			);
+			expect(r.en.detail).toBe(
+				'4 NOT ADDED · ASURA SCANS REFUSED 2 · ASHFALL DID NOT ANSWER · GONE IS NOT AT ITS SOURCE · 3 SKIPPED · 2 WAS IN THE LIBRARY BY THEN · 1 WAS ALREADY BEING ADDED'
+			);
+			expect(both(() => FAIL_WORDS.failed())).toEqual({ pt: 'FALHOU', en: 'FAILED' });
+		});
+
+		it('says what was added hidden, named and not', () => {
+			const items: PressItem[] = [
+				{ tick: tick(MD), answer: ok(1) },
+				{ tick: tick(WC), answer: ok(2, { hidden: true }) },
+				{ tick: tick(WC), answer: ok(3, { hidden: true }) }
+			];
+			const r = both(() => resultLines(items, { reveal: false, which: 'first', shelves: [] })!);
+			expect(r.pt.title).toBe('3 SÉRIES ADICIONADAS · 2 DELAS OCULTAS');
+			expect(r.pt.detail).toBe(
+				'WEEB CENTRAL ADICIONA SUAS SÉRIES OCULTAS · 30 CAPÍTULOS NA FILA · REVELAR AS MOSTRA'
+			);
+			expect(r.en.detail).toBe(
+				'WEEB CENTRAL ADDS ITS SERIES HIDDEN · 30 CHAPTERS QUEUED · REVEAL SHOWS THEM'
+			);
+			const two = [
+				...items,
+				{ tick: tick({ ...WC, id: '9', name: 'Toonily' }), answer: ok(4, { hidden: true }) }
+			];
+			const named = both(
+				() => resultLines(two, { reveal: true, which: 'none', shelves: [] })!.detail
+			);
+			expect(named).toEqual({
+				pt: 'WEEB CENTRAL, TOONILY ADICIONAM SUAS SÉRIES OCULTAS',
+				en: 'WEEB CENTRAL, TOONILY ADD ITS SERIES HIDDEN'
+			});
+			items[2] = { tick: items[2].tick, answer: ok(3, { hidden: true, sourceHidden: true }) };
+			expect(
+				both(() => resultLines(items, { reveal: false, which: 'none', shelves: [] })!.detail)
+			).toEqual({
+				pt: '2 DELAS OCULTAS PELA FONTE · A FONTE ESTÁ OCULTA COM ELAS · REVELAR MOSTRA AS DUAS',
+				en: '2 OF THEM HIDDEN BY THEIR SOURCE · THE SOURCE IS HIDDEN WITH THEM · REVEAL SHOWS BOTH'
+			});
+		});
+
+		it('counts episodes apart, and says a queue that did not answer', () => {
+			const items: PressItem[] = [
+				{ tick: tick(MD), answer: ok(1, { queued: 2 }) },
+				{ tick: tick(KA), answer: ok(2, { queued: 1 }) },
+				{ tick: tick(KA), answer: ok(3, { queued: 'down' }) }
+			];
+			const r = both(() => resultLines(items, { reveal: false, which: 'all', shelves: [] })!);
+			expect(r.pt.title).toBe('3 SÉRIES ADICIONADAS · 2 CAPÍTULOS · 1 EPISÓDIO NA FILA');
+			expect(r.en.title).toBe('ADDED 3 SERIES · 2 CHAPTERS · 1 EPISODE QUEUED');
+			expect(r.pt.detail).toBe(
+				'ALGUMAS FORA DA FILA · OS DOWNLOADS NÃO ESTÃO RESPONDENDO · MANGADEX 1 · KICKASSANIME 2'
+			);
+		});
+
+		it('says what UNDO leaves, before and after', () => {
+			const list = Array.from({ length: 14 }, (_, i) => ({ seriesId: i + 1 }));
+			expect(both(() => undoBefore(list, []))).toEqual({
+				pt: { cell: 'DESFAZER', detail: '', out: 14 },
+				en: { cell: 'UNDO', detail: '', out: 14 }
+			});
+			expect(both(() => undoBefore(list, [1, 2]))).toEqual({
+				pt: {
+					cell: 'DESFAZER 12',
+					detail: '2 TÊM UM CAPÍTULO BAIXADO AGORA · DESFAZER DEIXA ESSAS 2',
+					out: 12
+				},
+				en: {
+					cell: 'UNDO 12',
+					detail: '2 HAVE A CHAPTER DOWNLOADED NOW · UNDO LEAVES THOSE 2',
+					out: 12
+				}
+			});
+			expect(both(() => undoBefore(list.slice(0, 2), [1]).detail)).toEqual({
+				pt: '1 TEM UM CAPÍTULO BAIXADO AGORA · DESFAZER A DEIXA',
+				en: '1 HAS A CHAPTER DOWNLOADED NOW · UNDO LEAVES IT'
+			});
+			expect(both(() => undoBefore(list.slice(0, 1), [1]).detail)).toEqual({
+				pt: 'SEM DESFAZER: TODAS TÊM ALGO BAIXADO OU LIDO',
+				en: 'NO UNDO: EVERY ONE HAS SOMETHING DOWNLOADED OR READ'
+			});
+			const manga: PressItem[] = [{ tick: tick(MD), answer: ok(1) }];
+			expect(
+				both(() => undoneLines({ out: 12, stayed: 2, gone: 0, queuedOut: 120 }, manga))
+			).toEqual({
+				pt: {
+					title: 'DESFEITO · 12 RETIRADAS, COM SEUS 120 CAPÍTULOS NA FILA',
+					detail: '2 FICAM: ALGO DELAS FOI BAIXADO OU LIDO · O EXCLUIR DA BIBLIOTECA AS RETIRA'
+				},
+				en: {
+					title: 'UNDONE · 12 TAKEN OUT, WITH THEIR 120 QUEUED CHAPTERS',
+					detail:
+						"2 STAY: SOMETHING OF THEM IS DOWNLOADED OR READ · THE LIBRARY'S DELETE TAKES THEM OUT"
+				}
+			});
+			expect(both(() => undoneLines({ out: 1, stayed: 1, gone: 0, queuedOut: 0 }))).toEqual({
+				pt: {
+					title: 'DESFEITO · 1 RETIRADA',
+					detail: '1 FICA: ALGO DELA FOI BAIXADO OU LIDO · O EXCLUIR DA BIBLIOTECA A RETIRA'
+				},
+				en: {
+					title: 'UNDONE · 1 TAKEN OUT',
+					detail:
+						"1 STAYS: SOMETHING OF IT IS DOWNLOADED OR READ · THE LIBRARY'S DELETE TAKES IT OUT"
+				}
+			});
+			const anime: PressItem[] = [{ tick: tick(KA), answer: ok(2) }];
+			const mixed = [...manga, ...anime];
+			expect(
+				both(() => undoneLines({ out: 2, stayed: 0, gone: 0, queuedOut: 3 }, anime).title)
+			).toEqual({
+				pt: 'DESFEITO · 2 RETIRADAS, COM SEUS 3 EPISÓDIOS NA FILA',
+				en: 'UNDONE · 2 TAKEN OUT, WITH THEIR 3 QUEUED EPISODES'
+			});
+			expect(
+				both(() => undoneLines({ out: 2, stayed: 0, gone: 0, queuedOut: 3 }, mixed).title)
+			).toEqual({
+				pt: 'DESFEITO · 2 RETIRADAS, COM OS 3 DELAS NA FILA',
+				en: 'UNDONE · 2 TAKEN OUT, WITH THEIR 3 QUEUED'
+			});
+		});
+
+		it("says the ADDED band's refusals in the request's language", async () => {
+			expect(both(() => added.refusedWords('409'))).toEqual({
+				pt: 'algo dela já foi baixado ou lido',
+				en: 'something of it is downloaded or read now'
+			});
+			expect(both(() => added.shelveGone())).toEqual({
+				pt: 'a série não está mais na biblioteca',
+				en: 'the series is not in the library now'
+			});
+			const here = new URL('http://localhost/browse');
+			const form = (name: string) => {
+				const f = new FormData();
+				f.set('name', name);
+				return f;
+			};
+			overwriteGetLocale(() => 'pt-BR');
+			expect(await added.newShelfAdded(form(' '), null, here, null)).toEqual({
+				status: 400,
+				message: 'uma estante precisa de um nome'
+			});
+			expect(await added.newShelfAdded(form('Later'), null, here, null)).toEqual({
+				status: 409,
+				message: 'esta página não soube dizer qual série · use uma estante acima'
+			});
+			overwriteGetLocale(() => 'en');
+			expect(await added.newShelfAdded(form(' '), null, here, null)).toEqual({
+				status: 400,
+				message: 'a shelf needs a name'
+			});
+			expect(await added.newShelfAdded(form('Later'), null, here, null)).toEqual({
+				status: 409,
+				message: 'this page could not say which series · use a shelf above'
+			});
+		});
+
+		it("says CONCEAL's refusal in the request's language", () => {
+			expect(both(() => concealing.conceal('no-such-source'))).toEqual({
+				pt: { ok: false, message: 'nada dela está à mostra' },
+				en: { ok: false, message: 'nothing from it is shown' }
+			});
 		});
 	});
 }

@@ -2,7 +2,8 @@
 	import { invalidateAll } from '$app/navigation';
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
 	import { SELF_HOSTED } from '$lib/components/web/NotYet.svelte';
-	import { count } from '$lib/library/labels';
+	import { num } from '$lib/i18n/format';
+	import { m } from '$lib/paraglide/messages';
 	import { addOnlyLine, firstTenLine, pressLine } from '$lib/library/browse-select';
 	import { browseSelection } from '$lib/library/browse-selection.svelte';
 	import type { Which } from '$lib/library/browse-press';
@@ -50,14 +51,12 @@
 	}
 </script>
 
-<div class="bulk" role="toolbar" aria-label="Add the selection">
+<div class="bulk" role="toolbar" aria-label={m.browse_press_aria()}>
 	<div class="say" aria-live="polite">
 		{#if none}
-			<span>A TAP ON A TILE TICKS IT</span>
+			<span>{m.browse_tap_ticks()}</span>
 		{:else if busy}
-			<span
-				><span class="ink">{line.lead}</span> · ONE PRESS AT A TIME · THE BAND SAYS WHEN IT ENDS</span
-			>
+			<span><span class="ink">{line.lead}</span> · {m.browse_press_busy()}</span>
 		{:else}
 			<span
 				><span class="ink">{line.lead}</span>{#each line.wide as w (w)}<span class="wide"
@@ -71,18 +70,24 @@
 	</div>
 	<div class="acts" class:add-only={!keeps}>
 		<button type="button" disabled={off} onclick={() => go('none')}>
-			<span class="wide">ADD TO LIBRARY</span><span class="phone">ADD</span>
+			<span class="wide">{m.browse_add_to_library()}</span><span class="phone"
+				>{m.browse_add()}</span
+			>
 			<small
-				><span class="wide">{addOnlyLine(ticks.length)}</span><span class="phone">NO DOWNLOAD</span
+				><span class="wide">{addOnlyLine(ticks.length)}</span><span class="phone"
+					>{m.browse_no_download()}</span
 				></small
 			>
 		</button>
 		{#if !keeps}
 			<!-- Nothing ticked downloads in this edition: ADD TO LIBRARY is the one press. -->
 			<a href={SELF_HOSTED} target="_blank" rel="noopener noreferrer external">
-				<span class="wide">DOWNLOADING TO THIS DEVICE</span><span class="phone">DOWNLOADING</span>
+				<span class="wide">{m.browse_downloading_here()}</span><span class="phone"
+					>{m.browse_downloading()}</span
+				>
 				<small
-					><span class="wide">IN THE SELF-HOSTED APP ↗</span><span class="phone">SELF-HOSTED ↗</span
+					><span class="wide">{m.not_yet_link()}</span><span class="phone"
+						>{m.not_yet_link_short()}</span
 					></small
 				>
 			</a>
@@ -94,34 +99,38 @@
 
 {#snippet downloading()}
 	<button type="button" class="acc" disabled={off} onclick={() => go('first')}>
-		<span class="wide">ADD + FIRST 10 EACH</span><span class="phone">ADD + 10</span>
+		<span class="wide">{m.browse_add_first()}</span><span class="phone">{m.browse_add_ten()}</span>
 		<small
-			><span class="wide">{firstTenLine(kept)}</span><span class="phone">FIRST 10 EACH</span></small
+			><span class="wide">{firstTenLine(kept)}</span><span class="phone"
+				>{m.browse_first_each()}</span
+			></small
 		>
 	</button>
 	<button type="button" disabled={off} onclick={() => (asking = true)}>
-		ADD + ALL
-		<small><span class="wide">ASKS FIRST</span><span class="phone">ASKS</span></small>
+		{m.browse_add_all()}
+		<small
+			><span class="wide">{m.browse_asks_first()}</span><span class="phone">{m.browse_asks()}</span
+			></small
+		>
 	</button>
 {/snippet}
 
-<Sheet open={asking} onclose={() => (asking = false)} label="Add and download all">
+<Sheet open={asking} onclose={() => (asking = false)} label={m.browse_all_sheet_label()}>
 	<div class="head">
-		<span class="h">ADD {count(ticks.length)} SERIES AND DOWNLOAD EVERY CHAPTER?</span>
-		<button type="button" class="x" aria-label="Close" onclick={() => (asking = false)}>✕</button>
+		<span class="h">{m.browse_all_sheet_title({ count: ticks.length, n: num(ticks.length) })}</span>
+		<button type="button" class="x" aria-label={m.chrome_close()} onclick={() => (asking = false)}
+			>✕</button
+		>
 	</div>
 	<div class="body">
-		<p>Each series is added, then every chapter or episode it has is queued.</p>
-		<p>A chapter already read is never queued, and nothing is downloaded twice.</p>
-		<p>
-			How many that is, and its size, is known only once each series is asked: each answers as it is
-			added, and the queue shows them.
-		</p>
+		<p>{m.browse_all_sheet_p1()}</p>
+		<p>{m.browse_all_sheet_p2()}</p>
+		<p>{m.browse_all_sheet_p3()}</p>
 	</div>
 	<div class="foot">
-		<button type="button" onclick={() => (asking = false)}>CANCEL</button>
+		<button type="button" onclick={() => (asking = false)}>{m.chrome_cancel()}</button>
 		<button type="button" class="acc" onclick={() => go('all')}
-			>ADD {count(ticks.length)} + ALL</button
+			>{m.browse_all_sheet_go({ n: num(ticks.length) })}</button
 		>
 	</div>
 </Sheet>

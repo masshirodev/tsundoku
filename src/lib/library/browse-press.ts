@@ -1,4 +1,5 @@
-import { count } from './labels.ts';
+import { m } from '../paraglide/messages.js';
+import { num } from '../i18n/format.ts';
 import { SOURCE_KINDS, kindFacts } from './kinds.ts';
 import { sourcesOf, type Tick, type TickSource } from './browse-select.ts';
 
@@ -36,11 +37,11 @@ export type PressAnswer =
 export type PressItem = { tick: Tick; answer: PressAnswer | null };
 
 /** The words for a reason: `ASURA SCANS REFUSED 2`, `KAGURABACHI DID NOT ANSWER`. */
-export const FAIL_WORDS: Record<FailReason, string> = {
-	refused: 'REFUSED',
-	'no-answer': 'DID NOT ANSWER',
-	gone: 'IS NOT AT ITS SOURCE',
-	failed: 'FAILED'
+export const FAIL_WORDS: Record<FailReason, () => string> = {
+	refused: m.browse_fail_refused,
+	'no-answer': m.browse_fail_no_answer,
+	gone: m.browse_fail_gone,
+	failed: m.browse_fail_failed
 };
 
 /**
@@ -109,7 +110,7 @@ export const visibleItems = (items: readonly PressItem[], reveal: boolean) =>
 /** `ADDING 14 SERIES`, and how far: done of all, for the ink line. */
 export function runningTitle(items: readonly PressItem[]): { title: string; done: number } {
 	return {
-		title: `ADDING ${count(items.length)} SERIES`,
+		title: m.browse_press_adding({ count: items.length, n: num(items.length) }),
 		done: items.filter((i) => i.answer !== null).length
 	};
 }
@@ -120,7 +121,11 @@ export function lanesLine(items: readonly PressItem[]): string {
 		.map((s) => {
 			const mine = items.filter((i) => i.tick.source.id === s.id);
 			const done = mine.filter((i) => i.answer !== null).length;
-			return `${s.name.toUpperCase()} ${count(done)} OF ${count(mine.length)}`;
+			return m.browse_press_lane({
+				source: s.name.toUpperCase(),
+				done: num(done),
+				all: num(mine.length)
+			});
 		})
 		.join(' · ');
 }
@@ -138,8 +143,8 @@ function queuedWords(items: readonly PressItem[]): string {
 		else chapters += a.queued;
 	}
 	const parts: string[] = [];
-	if (chapters > 0) parts.push(`${count(chapters)} CHAPTER${chapters === 1 ? '' : 'S'}`);
-	if (episodes > 0) parts.push(`${count(episodes)} EPISODE${episodes === 1 ? '' : 'S'}`);
+	if (chapters > 0) parts.push(m.browse_press_chapters({ count: chapters, n: num(chapters) }));
+	if (episodes > 0) parts.push(m.browse_press_episodes({ count: episodes, n: num(episodes) }));
 	return parts.join(' · ');
 }
 
@@ -182,21 +187,29 @@ export function resultLines(
 	const hiddenAdds = items.filter((i) => i.answer?.status === 'added' && i.answer.hidden);
 	const head =
 		added.length === items.length
-			? `ADDED ${count(added.length)} SERIES`
-			: `ADDED ${count(added.length)} OF ${count(items.length)}`;
+			? m.browse_press_added({ count: added.length, n: num(added.length) })
+			: m.browse_press_added_of({
+					count: added.length,
+					n: num(added.length),
+					all: num(items.length)
+				});
 	const queued = opts.which === 'none' ? '' : queuedWords(items);
 	const down = items.some((i) => i.answer?.status === 'added' && i.answer.queued === 'down');
-	const queuedTail = queued ? `${queued} QUEUED` : '';
+	const queuedTail = queued ? m.browse_press_queued({ what: queued }) : '';
 	const title = [
 		head,
-		hiddenAdds.length ? `${count(hiddenAdds.length)} OF THEM HIDDEN` : queuedTail
+		hiddenAdds.length
+			? m.browse_press_of_them_hidden({ count: hiddenAdds.length, n: num(hiddenAdds.length) })
+			: queuedTail
 	]
 		.filter(Boolean)
 		.join(' · ');
 
 	const detail: string[] = [];
 	if (failedItems.length) {
-		detail.push(`${count(failedItems.length)} NOT ADDED`);
+		detail.push(
+			m.browse_press_not_added({ count: failedItems.length, n: num(failedItems.length) })
+		);
 		const groups = new Map<string, PressItem[]>();
 		for (const i of failedItems) {
 			const r = i.answer?.status === 'failed' ? i.answer.reason : 'failed';
@@ -209,8 +222,8 @@ export function resultLines(
 			const r = g[0].answer?.status === 'failed' ? g[0].answer.reason : 'failed';
 			detail.push(
 				g.length === 1
-					? `${g[0].tick.title.toUpperCase()} ${FAIL_WORDS[r]}`
-					: `${g[0].tick.source.name.toUpperCase()} ${FAIL_WORDS[r]} ${count(g.length)}`
+					? `${g[0].tick.title.toUpperCase()} ${FAIL_WORDS[r]()}`
+					: `${g[0].tick.source.name.toUpperCase()} ${FAIL_WORDS[r]()} ${num(g.length)}`
 			);
 		}
 	}
@@ -219,26 +232,31 @@ export function resultLines(
 			(i) => i.answer?.status === 'skipped' && i.answer.reason === 'in-library'
 		).length;
 		const being = skipped.length - was;
-		detail.push(`${count(skipped.length)} SKIPPED`);
-		if (was) detail.push(`${count(was)} WAS IN THE LIBRARY BY THEN`);
-		if (being) detail.push(`${count(being)} WAS ALREADY BEING ADDED`);
+		detail.push(m.browse_press_skipped({ count: skipped.length, n: num(skipped.length) }));
+		if (was) detail.push(m.browse_press_was_in({ count: was, n: num(was) }));
+		if (being) detail.push(m.browse_press_being_added({ count: being, n: num(being) }));
 	}
 	if (hiddenAdds.length) {
 		const sources = sourcesOf(hiddenAdds.map((i) => i.tick));
 		const unnamed =
 			!opts.reveal && hiddenAdds.some((i) => i.answer?.status === 'added' && i.answer.sourceHidden);
-		if (unnamed) detail.push(`${count(hiddenAdds.length)} OF THEM HIDDEN BY THEIR SOURCE`);
+		if (unnamed)
+			detail.push(
+				m.browse_press_hidden_by_source({ count: hiddenAdds.length, n: num(hiddenAdds.length) })
+			);
 		else
 			detail.push(
-				`${sources.map((s) => s.name.toUpperCase()).join(', ')} ADD${sources.length === 1 ? 'S' : ''} ITS SERIES HIDDEN`
+				m.browse_adds_hidden({
+					count: sources.length,
+					n: num(sources.length),
+					names: sources.map((s) => s.name.toUpperCase()).join(', ')
+				})
 			);
 		if (queuedTail) detail.push(queuedTail);
 		if (!opts.reveal)
-			detail.push(
-				unnamed ? 'THE SOURCE IS HIDDEN WITH THEM · REVEAL SHOWS BOTH' : 'REVEAL SHOWS THEM'
-			);
+			detail.push(unnamed ? m.browse_source_hidden_with_them() : m.browse_reveal_shows_them());
 	}
-	if (down) detail.push('SOME NOT QUEUED · DOWNLOADING ISN’T ANSWERING');
+	if (down) detail.push(m.browse_press_down());
 	if (!failedItems.length && !skipped.length && !hiddenAdds.length) {
 		const sources = sourcesOf(added.map((a) => a.tick));
 		if (sources.length > 1)
@@ -246,12 +264,14 @@ export function resultLines(
 				sources
 					.map(
 						(s) =>
-							`${s.name.toUpperCase()} ${count(added.filter((a) => a.tick.source.id === s.id).length)}`
+							`${s.name.toUpperCase()} ${num(added.filter((a) => a.tick.source.id === s.id).length)}`
 					)
 					.join(' · ')
 			);
 		if (opts.shelves.length)
-			detail.push(`ON ${opts.shelves.map((s) => s.toUpperCase()).join(', ')}`);
+			detail.push(
+				m.browse_press_on_shelves({ shelves: opts.shelves.map((s) => s.toUpperCase()).join(', ') })
+			);
 	}
 	return {
 		title,
@@ -273,13 +293,10 @@ export function undoBefore(
 	const kept = new Set(touched);
 	const stay = added.filter((a) => kept.has(a.seriesId)).length;
 	const out = added.length - stay;
-	if (stay === 0) return { cell: 'UNDO', detail: '', out };
+	if (stay === 0) return { cell: m.settings_undo(), detail: '', out };
 	return {
-		cell: out > 0 ? `UNDO ${count(out)}` : '',
-		detail:
-			out > 0
-				? `${count(stay)} ${stay === 1 ? 'HAS' : 'HAVE'} A CHAPTER DOWNLOADED NOW · UNDO LEAVES ${stay === 1 ? 'IT' : `THOSE ${count(stay)}`}`
-				: 'NO UNDO: EVERY ONE HAS SOMETHING DOWNLOADED OR READ',
+		cell: out > 0 ? m.browse_undo_n({ n: num(out) }) : '',
+		detail: out > 0 ? m.browse_undo_leaves({ count: stay, n: num(stay) }) : m.browse_undo_none(),
 		out
 	};
 }
@@ -298,14 +315,15 @@ export function undoneLines(
 	items: readonly PressItem[] = []
 ): { title: string; detail: string } {
 	const video = new Set(items.map((i) => isVideo(i.tick.source)));
-	const unit = video.size !== 1 ? '' : video.has(true) ? ' EPISODES' : ' CHAPTERS';
+	const queuedLine =
+		video.size !== 1
+			? m.browse_undone_queued
+			: video.has(true)
+				? m.browse_undone_queued_episodes
+				: m.browse_undone_queued_chapters;
+	const out = { count: u.out, n: num(u.out) };
 	const title =
-		u.queuedOut > 0
-			? `UNDONE · ${count(u.out)} TAKEN OUT, WITH THEIR ${count(u.queuedOut)} QUEUED${unit}`
-			: `UNDONE · ${count(u.out)} TAKEN OUT`;
-	const detail =
-		u.stayed > 0
-			? `${count(u.stayed)} ${u.stayed === 1 ? 'STAYS' : 'STAY'}: SOMETHING OF ${u.stayed === 1 ? 'IT' : 'THEM'} IS DOWNLOADED OR READ · THE LIBRARY'S DELETE TAKES ${u.stayed === 1 ? 'IT' : 'THEM'} OUT`
-			: '';
+		u.queuedOut > 0 ? queuedLine({ ...out, queued: num(u.queuedOut) }) : m.browse_undone(out);
+	const detail = u.stayed > 0 ? m.browse_undone_stay({ count: u.stayed, n: num(u.stayed) }) : '';
 	return { title, detail };
 }

@@ -89,6 +89,10 @@ export const NEEDS = 'NEEDS A WEBVIEW';
 /** NEEDS in the reader's language, where it is drawn. */
 export const needsWord = (): string => m.webview_needs();
 
+/** A page's mark as drawn: NEEDS in the reader's language, any other as it came. */
+export const markWord = (mark: string | null): string =>
+	mark === NEEDS ? needsWord() : (mark ?? '');
+
 /**
  * The mark, said in words when this install can't give it one. Where it can,
  * the mark is NEEDS itself, since pages compare it with NEEDS.

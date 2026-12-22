@@ -11,7 +11,9 @@
 	import { backLink } from '$lib/back';
 	import ConfirmSheet from '$lib/components/chrome/ConfirmSheet.svelte';
 	import { goto } from '$app/navigation';
-	import { count } from '$lib/library/downloads';
+	import { m } from '$lib/paraglide/messages';
+	import { num, upper } from '$lib/i18n/format';
+	import { kindName } from '$lib/i18n/kinds';
 	import ConcealBand from '../../ConcealBand.svelte';
 
 	/**
@@ -41,33 +43,24 @@
 	const back = $derived(
 		toList ? data.from : keepOrigin(resolve('/browse/[source]', { source: s.id }), data.from)
 	);
-	const backLabel = $derived(toList ? 'Back to EXTENSIONS' : `Back to ${s.name}`);
+	const backLabel = $derived(
+		toList ? m.browse_back_extensions() : m.browse_back_to({ name: s.name })
+	);
 	const here = $derived(resolve('/browse/[source]/settings', { source: s.id }));
 	const act = (name: string) => keepOrigin(`${here}?/${name}`, data.from);
-	/** tsundoku's own switches (engine/source-flags.ts; doc/BROWSE.md, "A source's own switches"). */
+	/**
+	 * tsundoku's own switches (engine/source-flags.ts; doc/BROWSE.md, "A
+	 * source's own switches"). Their words are functions, called as drawn, so
+	 * each request reads them in its own language.
+	 */
 	const OWN = [
-		{
-			flag: 'hidden',
-			title: 'Hidden source',
-			summary:
-				'Listed in BROWSE and EXTENSIONS, searched and named only while reveal is on. Its series keep their own hidden state.'
-		},
-		{
-			flag: 'addedHidden',
-			title: 'Added hidden',
-			summary: 'A series added to the library from it starts hidden.'
-		},
-		{
-			flag: 'offHistory',
-			title: 'Off history',
-			summary:
-				'Its reads and watches never show in HISTORY. They still count for progress, CONTINUE and tracking.'
-		},
+		{ flag: 'hidden', title: m.browse_own_hidden, summary: m.browse_own_hidden_s },
+		{ flag: 'addedHidden', title: m.browse_own_added_hidden, summary: m.browse_own_added_hidden_s },
+		{ flag: 'offHistory', title: m.browse_own_off_history, summary: m.browse_own_off_history_s },
 		{
 			flag: 'neverTracked',
-			title: 'Never tracked',
-			summary:
-				'Nothing from it is sent to AniList, MAL or Ranobe. Its reads still count here: progress, CONTINUE and HISTORY are unchanged.'
+			title: m.browse_own_never_tracked,
+			summary: m.browse_own_never_tracked_s
 		}
 	] as const;
 	/**
@@ -78,9 +71,7 @@
 	const latest = $derived(form === droppedAnswer ? null : form);
 	const dropAnswer = () => (droppedAnswer = form);
 	const refusal = $derived(
-		latest && 'message' in latest && typeof latest.message === 'string'
-			? latest.message.toUpperCase()
-			: ''
+		latest && 'message' in latest && typeof latest.message === 'string' ? upper(latest.message) : ''
 	);
 	/**
 	 * CONCEAL ITS SERIES: one press, not a switch. More than one
@@ -96,16 +87,15 @@
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve()
 		if (data.askConceal) void goto(keepOrigin(here, data.from), { replaceState: true });
 	}
-	const theirWorks = $derived(c.works === 1 ? 'their Work' : `their ${c.works} Works`);
-	const concealSummary = $derived(
-		c.own === 0
-			? 'Nothing from it is shown in the library now.'
-			: `Hides the ${count(c.own)} series here from it, once, now` +
-					(c.others
-						? `, and ${count(c.others)} more from other sources: the parts of ${theirWorks}, since a Work is hidden whole.`
-						: '.') +
-					' Unlike Hidden source, it changes the series themselves, and a series added later is not hidden by it.'
-	);
+	const theirWorks = $derived(m.browse_their_works_s({ count: c.works, n: num(c.works) }));
+	const concealSummary = $derived.by(() => {
+		if (c.own === 0) return m.browse_conceal_nothing();
+		const own = { count: c.own, n: num(c.own) };
+		const hides = c.others
+			? m.browse_conceal_hides_more({ ...own, more: num(c.others), works: theirWorks })
+			: m.browse_conceal_hides(own);
+		return `${hides} ${m.browse_conceal_unlike()}`;
+	});
 	// Each form keeps its place: the page isn't scrolled to the top by a save.
 	const keep =
 		() =>
@@ -113,34 +103,37 @@
 			update({ reset: false });
 </script>
 
-<svelte:head><title>settings · {s.name.toLowerCase()} · tsundoku</title></svelte:head>
+<svelte:head
+	><title>{m.browse_settings_doc_title({ name: s.name.toLowerCase() })}</title></svelte:head
+>
 
 <!-- eslint-disable svelte/no-navigation-without-resolve -- every href below is built from resolve() -->
 
 <div class="screen">
-	<TopBar label="Settings for {s.name}">
+	<TopBar label={m.browse_settings_bar({ name: s.name })}>
 		{#snippet middle()}
 			<a class="cell back" href={back} aria-label={backLabel} use:backLink={{ label: backLabel }}
 				>←</a
 			>
 			<span class="cell title"
-				><span class="name">SETTINGS</span><span class="sub">{title}</span></span
+				><span class="name">{m.name_settings()}</span><span class="sub">{title}</span></span
 			>
 		{/snippet}
 	</TopBar>
 
 	{#if data.down === 'down'}
-		<Band
-			title={engineDownLine(__WEB_EDITION__)}
-			detail="THESE ARE THE VALUES TSUNDOKU KEPT · A CHANGE IS SENT WITH THE NEXT CALL"
-		/>
+		<Band title={engineDownLine(__WEB_EDITION__)} detail={m.browse_kept_next_call()} />
 	{:else if data.down}
 		<Band
-			title="{s.name.toUpperCase()} DID NOT ANSWER"
-			detail="THESE ARE THE VALUES TSUNDOKU KEPT"
+			title={m.browse_did_not_answer({ name: s.name.toUpperCase() })}
+			detail={m.browse_kept()}
 		/>
 	{/if}
-	{#if refusal}<Band title={refusal} detail="NOTHING CHANGED" ondismiss={dropAnswer} />{/if}
+	{#if refusal}<Band
+			title={refusal}
+			detail={m.save_nothing_changed()}
+			ondismiss={dropAnswer}
+		/>{/if}
 	{#if data.concealed}
 		<ConcealBand band={data.concealed} name={s.name} undo={act('undoConceal')} />
 	{/if}
@@ -148,8 +141,8 @@
 	<!-- tsundoku's own switches for this source, every family's,
 	     above the extension's: the same rows, in a form of their own each. -->
 	<div class="label">
-		<span>01 — IN TSUNDOKU</span>
-		<span>{OWN.length + 1} SWITCHES · THIS SOURCE, NOT ITS EXTENSION</span>
+		<span>01 — {m.browse_in_tsundoku()}</span>
+		<span>{m.browse_switches({ n: num(OWN.length + 1) })}</span>
 	</div>
 	<!-- PINNED first (c1142): what a search of the sources asks by default. -->
 	<form
@@ -160,9 +153,9 @@
 		use:enhance={keep}
 	>
 		<div class="what">
-			<div class="t">Pinned</div>
+			<div class="t">{m.browse_own_pinned()}</div>
 			<div class="s">
-				A search of the sources asks it by default; the rest only when asked. {count(data.pins)} pinned.
+				{m.browse_own_pinned_s({ count: data.pins, n: num(data.pins) })}
 			</div>
 		</div>
 		<div class="ctl">
@@ -179,8 +172,8 @@
 		>
 			<input type="hidden" name="flag" value={o.flag} />
 			<div class="what">
-				<div class="t">{o.title}</div>
-				<div class="s">{o.summary}</div>
+				<div class="t">{o.title()}</div>
+				<div class="s">{o.summary()}</div>
 			</div>
 			<div class="ctl">
 				<Switch checked={data.flags[o.flag]} name="value" value={String(!data.flags[o.flag])} />
@@ -201,14 +194,11 @@
 			use:enhance={keep}
 		>
 			<div class="what">
-				<div class="t">Kind</div>
-				<div class="s">
-					New series added from it start as this. Auto reads each one: a gallery's book, a webtoon
-					source. The series already here keep theirs.
-				</div>
+				<div class="t">{m.nav_kind_band()}</div>
+				<div class="s">{m.browse_own_kind_s()}</div>
 			</div>
 			<div class="ctl">
-				<div class="cells" role="radiogroup" aria-label="Kind">
+				<div class="cells" role="radiogroup" aria-label={m.nav_kind_band()}>
 					<button
 						type="submit"
 						name="kind"
@@ -216,7 +206,7 @@
 						class="cell-opt"
 						class:on={chosen === ''}
 						role="radio"
-						aria-checked={chosen === ''}>AUTO</button
+						aria-checked={chosen === ''}>{m.settings_opt_auto()}</button
 					>
 					{#each data.kindChoices as k (k)}
 						<button
@@ -226,7 +216,7 @@
 							class="cell-opt"
 							class:on={k === chosen}
 							role="radio"
-							aria-checked={k === chosen}>{k.toUpperCase()}</button
+							aria-checked={k === chosen}>{kindName(k)}</button
 						>
 					{/each}
 				</div>
@@ -238,15 +228,15 @@
 	     HIDE button finds it. -->
 	<div class="own-act">
 		<div class="what">
-			<div class="t">Conceal its series</div>
+			<div class="t">{m.browse_own_conceal()}</div>
 			<div class="s">{concealSummary}</div>
 		</div>
 		<div class="ctl">
 			{#if total === 0}
-				<button type="button" class="act-cell" disabled>CONCEAL</button>
+				<button type="button" class="act-cell" disabled>{m.browse_conceal()}</button>
 			{:else if total === 1}
 				<form method="POST" action={act('conceal')} use:enhance>
-					<button type="submit" class="act-cell">CONCEAL 1</button>
+					<button type="submit" class="act-cell">{m.browse_conceal_n({ n: num(1) })}</button>
 				</form>
 			{:else}
 				<a
@@ -255,24 +245,26 @@
 					onclick={(e) => {
 						e.preventDefault();
 						asking = true;
-					}}>CONCEAL {count(total)}</a
+					}}>{m.browse_conceal_n({ n: num(total) })}</a
 				>
 			{/if}
 		</div>
 	</div>
 	<ConfirmSheet
 		open={askOpen && total > 1}
-		title="CONCEAL {count(total)} SERIES?"
+		title={m.browse_conceal_ask({ n: num(total) })}
 		lines={[
-			`${count(c.own)} FROM ${s.name.toUpperCase()} ARE HIDDEN NOW.`,
+			m.browse_conceal_line_own({
+				count: c.own,
+				n: num(c.own),
+				name: s.name.toUpperCase()
+			}),
 			...(c.others
-				? [
-						`${count(c.others)} MORE GO WITH THEM: THE PARTS OF ${theirWorks.toUpperCase()} FROM OTHER SOURCES. A WORK IS HIDDEN WHOLE.`
-					]
+				? [m.browse_conceal_line_more({ n: num(c.others), works: upper(theirWorks) })]
 				: []),
-			'NOTHING IS KEPT: A SERIES ADDED LATER IS NOT HIDDEN. UNDO SHOWS THEM AGAIN.'
+			m.browse_conceal_line_kept()
 		]}
-		confirm="CONCEAL {count(total)} SERIES"
+		confirm={m.browse_conceal_go({ n: num(total) })}
 		action={act('conceal')}
 		fields={{}}
 		onclose={closeAsk}
@@ -282,13 +274,18 @@
 		<div class="label">
 			<span>02 — {title}</span>
 			<span
-				>{data.settings.length} SETTING{data.settings.length === 1 ? '' : 'S'} · KEPT BY TSUNDOKU</span
+				>{m.browse_settings_count({
+					count: data.settings.length,
+					n: num(data.settings.length)
+				})}</span
 			>
 		</div>
 
 		{#if data.settings.length === 0}
 			<div class="none">
-				{s.failed ? `FAILED TO LOAD · ${s.failed.toUpperCase()}` : 'THIS SOURCE HAS NO SETTINGS'}
+				{s.failed
+					? m.browse_failed_to_load({ why: s.failed.toUpperCase() })
+					: m.browse_no_settings()}
 			</div>
 		{/if}
 
@@ -343,7 +340,7 @@
 						<a
 							class="change"
 							href={keepOrigin(`${here}?change=${encodeURIComponent(x.key)}`, data.from)}
-							>CHANGE ▾</a
+							>{m.browse_change()}</a
 						>
 					</div>
 				{:else if x.type === 'multi'}
@@ -360,24 +357,19 @@
 							>
 						{/each}
 					</div>
-					{#if !js}<button type="submit" class="save-multi">SAVE</button>{/if}
+					{#if !js}<button type="submit" class="save-multi">{m.settings_row_save()}</button>{/if}
 				{:else if x.type === 'text'}
 					<div class="field">
 						<input name="value" value={x.text} aria-label={x.title} autocomplete="off" />
-						<button type="submit" class="save">SAVE</button>
+						<button type="submit" class="save">{m.settings_row_save()}</button>
 					</div>
 				{/if}
 			</form>
 		{/each}
 
-		<p class="prose">
-			A change is saved here and sent with every call to the source. Its page asks again when you go
-			back, since a setting can change what it lists.
-		</p>
+		<p class="prose">{m.browse_settings_prose()}</p>
 	{:else}
-		<p class="prose">
-			An LNReader plugin keeps no settings of its own here: only tsundoku's switches above.
-		</p>
+		<p class="prose">{m.browse_settings_lnreader()}</p>
 	{/if}
 </div>
 

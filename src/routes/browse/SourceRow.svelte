@@ -6,6 +6,8 @@
 	import { coverPlaceholder } from '$lib/library/cover';
 	import { onScreen } from '$lib/on-screen';
 	import type { BrowseRow } from '$lib/server/engine/browse';
+	// `m` is this row's meta line below, so the messages go by another name.
+	import { m as say } from '$lib/paraglide/messages';
 
 	/**
 	 * A source in BROWSE's list and the empty search's offer: its icon, its
@@ -63,11 +65,11 @@
 			<span class="text">
 				<span class="t">{r.label}</span>
 				<span class="m"
-					><span class="lead">FAILED TO LOAD · {r.failed.toUpperCase()}</span> · TRY AGAIN IN EXTENSIONS</span
+					><span class="lead">{say.browse_failed_to_load({ why: r.failed.toUpperCase() })}</span> · {say.browse_try_in_extensions()}</span
 				>
 			</span>
 		</span>
-		<span class="go">EXTENSIONS →</span>
+		<span class="go">{say.open_left_extensions_go()}</span>
 	</a>
 {:else}
 	<div class="pin-row" class:pinned={r.pinned}>
@@ -80,7 +82,7 @@
 						? `center / cover no-repeat url(${resolve('/api/browse/icon/[pkg]', { pkg: r.pkg })}), ${coverPlaceholder(hue)}`
 						: coverPlaceholder(hue)}
 				>
-					{#if r.mostlyHidden}<span class="hid">HIDDEN</span>{/if}
+					{#if r.mostlyHidden}<span class="hid">{say.browse_hidden()}</span>{/if}
 				</span>
 				<span class="text">
 					<span class="t">{r.label}</span>
@@ -100,8 +102,12 @@
 					data-focus-mark="in"
 					data-pin={r.id}
 					aria-pressed={r.pinned}
-					aria-label="{r.pinned ? 'Pinned' : 'Pin'} {r.label}"
-					><span class="sq" aria-hidden="true"></span>{r.pinned ? 'PINNED' : 'PIN'}</button
+					aria-label={r.pinned
+						? say.browse_pinned_aria({ name: r.label })
+						: say.browse_pin_aria({ name: r.label })}
+					><span class="sq" aria-hidden="true"></span>{r.pinned
+						? say.browse_pinned()
+						: say.browse_pin()}</button
 				>
 			</form>
 		{/if}

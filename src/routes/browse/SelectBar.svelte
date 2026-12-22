@@ -2,6 +2,8 @@
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
 	import { barCount } from '$lib/library/browse-select';
 	import { browseSelection } from '$lib/library/browse-selection.svelte';
+	import { m } from '$lib/paraglide/messages';
+	import { upper } from '$lib/i18n/format';
 
 	/**
 	 * The bar while selecting in a catalog: inverse, ✕ · N SELECTED · SHOW, and the way to
@@ -27,13 +29,13 @@
 	const c = $derived(barCount(sel.list));
 </script>
 
-<TopBar inverse label="Selection">
+<TopBar inverse label={m.browse_selection_label()}>
 	{#snippet middle()}
 		<!-- Every cell in the middle, each with its own left rule, as the design builds the bar. -->
 		<button
 			type="button"
 			class="cell-btn x"
-			aria-label="Stop selecting"
+			aria-label={m.browse_stop_selecting()}
 			data-focus-mark="in"
 			onclick={() => sel.end()}>✕</button
 		>
@@ -45,13 +47,18 @@
 			class="cell-btn show"
 			data-focus-mark="in"
 			disabled={sel.ticks.size === 0}
-			onclick={onshow}>SHOW</button
+			onclick={onshow}>{m.settings_show()}</button
 		>
 		{#if find}
-			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the page builds it from resolve() -->
-			<a class="hint" href={find} aria-label="Search {findLabel} to tick" data-focus-mark="in"
-				><b>/</b><span class="long">SEARCH {findLabel.toUpperCase()} TO TICK</span></a
+			<!-- eslint-disable svelte/no-navigation-without-resolve -- the page builds it from resolve() -->
+			<a
+				class="hint"
+				href={find}
+				aria-label={m.browse_find_tick_aria({ name: findLabel })}
+				data-focus-mark="in"
+				><b>/</b><span class="long">{m.browse_find_tick({ name: upper(findLabel) })}</span></a
 			>
+			<!-- eslint-enable svelte/no-navigation-without-resolve -->
 		{:else}
 			<span class="grow"></span>
 		{/if}

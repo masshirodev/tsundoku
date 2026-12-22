@@ -8,6 +8,7 @@ import { opdsReadsOnline } from '$lib/server/opds/read';
 import { keepBook, cancelKeep } from '$lib/server/opds/keep';
 import { seriesView, troubleOf } from '$lib/server/opds/views';
 import { hostPort, parseAddress } from '$lib/opds/address';
+import { m } from '$lib/paraglide/messages';
 
 /**
  * A series on a server (doc/OPDS.md, "A series from a server"; the boards
@@ -80,10 +81,10 @@ export const actions: Actions = {
 			const feed = await feedOf(s, a.feed);
 			const seriesId = addSeries(s, a.feed, feed, { alone: a.book, browsing: true });
 			const e = entriesOfBooks(seriesId, seriesKey(s, a.feed, a.book)).get(a.read);
-			if (!e) return fail(404, { refused: 'the server no longer lists that book' });
+			if (!e) return fail(404, { refused: m.opds_refused_no_book() });
 			if (e.available || opdsReadsOnline(e.id)) redirect(303, `/read/${e.id}`);
 			const started = keepBook(e.id);
-			if (!started) return fail(404, { refused: 'not a book of a server' });
+			if (!started) return fail(404, { refused: m.opds_refused_not_book() });
 			redirect(303, `/read/${e.id}/download`);
 		} catch (e) {
 			if (isRedirect(e)) throw e;

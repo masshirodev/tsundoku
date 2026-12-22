@@ -27,7 +27,6 @@
 	import { ownNetwork } from '$lib/web/own-network.svelte';
 	import GridOutline from '$lib/components/waiting/GridOutline.svelte';
 	import KeptOutline from './KeptOutline.svelte';
-	import { count } from '$lib/library/downloads';
 	import { writeFilters } from '$lib/library/browse-filters';
 	import { backOriginLabel, keepOrigin } from '$lib/library/tag-search';
 	import { isRefusedCheck } from './refused-check';
@@ -40,6 +39,8 @@
 	import { askedLine } from '$lib/waiting';
 	import FilterForm from './FilterForm.svelte';
 	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
+	import { kindName } from '$lib/i18n/kinds';
 	import { isSearchCommand, runSearchCommand } from '$lib/library/commands';
 	import BackToTop from '$lib/components/chrome/BackToTop.svelte';
 	import SelectBar from '../SelectBar.svelte';
@@ -344,8 +345,10 @@
 		data.q
 			? `“${data.q.toUpperCase()}”`
 			: data.mode === 'filtered'
-				? 'FILTERED'
-				: data.mode.toUpperCase()
+				? m.browse_filtered()
+				: data.mode === 'latest'
+					? m.browse_latest()
+					: m.browse_popular()
 	);
 
 	// ---- it scrolls on ------------------------------------------------------------
@@ -524,20 +527,24 @@
 		class:pinned={data.pin.on}
 	>
 		<input type="hidden" name="to" value={data.pin.on ? '0' : '1'} />
-		<button aria-pressed={data.pin.on} aria-label={data.pin.on ? `Pinned: ${name}` : `Pin ${name}`}
-			><span class="sq" aria-hidden="true"></span>{data.pin.on ? 'PINNED' : 'PIN'}</button
+		<button
+			aria-pressed={data.pin.on}
+			aria-label={data.pin.on ? m.browse_pinned_colon_aria({ name }) : m.browse_pin_aria({ name })}
+			><span class="sq" aria-hidden="true"></span>{data.pin.on
+				? m.browse_pinned()
+				: m.browse_pin()}</button
 		>
 	</form>
 {/snippet}
 
-<svelte:head><title>{name.toLowerCase()} · browse · tsundoku</title></svelte:head>
+<svelte:head><title>{m.browse_source_doc_title({ name: name.toLowerCase() })}</title></svelte:head>
 <svelte:window onkeydown={onKey} />
 
 <!-- eslint-disable svelte/no-navigation-without-resolve -- every href below is built from resolve(), by base, link() or tileHref() -->
 
 <div class="screen" class:selecting>
 	{#if !selecting || data.find || data.q}
-		<TopBar sticky={!selecting} label="{name} in BROWSE">
+		<TopBar sticky={!selecting} label={m.browse_source_bar({ name })}>
 			<!-- Every cell in the middle, each with its own left rule, as the design builds the bar. -->
 			{#snippet middle()}
 				{#if data.back}
@@ -552,15 +559,13 @@
 					<a
 						class="cell back"
 						href={resolve('/browse')}
-						aria-label="Back to BROWSE"
-						use:backLink={{ label: 'Back to BROWSE' }}>←</a
+						aria-label={m.browse_back_browse()}
+						use:backLink={{ label: m.browse_back_browse() }}>←</a
 					>
 				{/if}
 				<div class="title" class:searching={data.find || !!data.q}>
 					<span class="name">{name.toUpperCase()}</span>
-					<span class="sub"
-						>{data.source.kind.toUpperCase()} · {data.source.lang.toUpperCase()}</span
-					>
+					<span class="sub">{kindName(data.source.kind)} · {data.source.lang.toUpperCase()}</span>
 				</div>
 				<form
 					method="GET"
@@ -576,25 +581,36 @@
 						type="search"
 						name="q"
 						value={data.q}
-						placeholder={novel ? `/ search ${name}` : `/ search ${name}, with its filters`}
-						aria-label="Search {name}"
+						placeholder={novel
+							? m.browse_source_search({ name })
+							: m.browse_source_search_filters({ name })}
+						aria-label={m.browse_source_search_aria({ name })}
 						autocomplete="off"
 					/>
 				</form>
-				<a class="cell slash" href={link({ find: '1' })} aria-label="Search {name}">/</a>
+				<a
+					class="cell slash"
+					href={link({ find: '1' })}
+					aria-label={m.browse_source_search_aria({ name })}>/</a
+				>
 				{#if !selecting}
 					<!-- SELECT: before SETTINGS, after / on a phone. It needs script,
 				     so it is drawn once the page runs; a TV has no SELECT. -->
 					{#if js}
 						<button type="button" class="cell select" onclick={() => sel.start(data.reveal)}
-							>SELECT</button
+							>{m.search_select()}</button
 						>
 					{/if}
 					<!-- PIN (c1142): before SETTINGS; a phone has it in the lists row. -->
 					{@render pinCell('cell pin-bar')}
 					<!-- Every family's, since tsundoku's own switches are every source's. -->
-					<a class="cell settings" href={withFrom(`${base}/settings`)} aria-label="SETTINGS"
-						><span class="long">SETTINGS</span><span class="short">SET.</span></a
+					<a
+						class="cell settings"
+						href={withFrom(`${base}/settings`)}
+						aria-label={m.opds_settings()}
+						><span class="long">{m.opds_settings()}</span><span class="short"
+							>{m.opds_settings_short()}</span
+						></a
 					>
 				{/if}
 			{/snippet}
@@ -614,9 +630,11 @@
 	{#if data.pin.on && !selecting}
 		<!-- What a pin means, where it was set (c1142). Not on a phone: its PIN says it. -->
 		<div class="pin-band" role="status">
-			<span>PINNED · A SEARCH OF THE SOURCES ASKS IT</span>
+			<span>{m.browse_pin_band()}</span>
 			<span class="dim"
-				>{`${data.pin.total} PINNED${data.pin.kind ? ` · ${data.pin.ofKind} OF THEM ${data.pin.kind.toUpperCase()}` : ''}`}</span
+				>{m.browse_pin_total({ count: data.pin.total, n: num(data.pin.total) })}{data.pin.kind
+					? ` · ${m.browse_pin_of_kind({ n: num(data.pin.ofKind), kind: kindName(data.pin.kind) })}`
+					: ''}</span
 			>
 		</div>
 	{/if}
@@ -641,13 +659,13 @@
 
 	{#if starting}<EngineStarting wait={starting} />{/if}
 
-	<nav class="tabs" aria-label="Lists">
+	<nav class="tabs" aria-label={m.browse_lists()}>
 		<div class="tab-list">
 			{#if selecting}
 				<!-- The source's name moves here while the bar holds the selection. -->
 				<span class="tab where"
-					>IN {name.toUpperCase()}<span class="long"
-						>{` · ${data.source.kind.toUpperCase()} · ${data.source.lang.toUpperCase()}`}</span
+					>{m.browse_in_source({ name: name.toUpperCase() })}<span class="long"
+						>{` · ${kindName(data.source.kind)} · ${data.source.lang.toUpperCase()}`}</span
 					></span
 				>
 			{/if}
@@ -657,18 +675,18 @@
 				class="tab"
 				class:on={data.mode === 'popular'}
 				href={withFrom(base)}
-				data-focus-id="catalog-popular">POPULAR</a
+				data-focus-id="catalog-popular">{m.browse_popular()}</a
 			>
 			{#if value?.latest}
 				<a
 					class="tab"
 					class:on={data.mode === 'latest'}
 					href={withFrom(`${base}?tab=latest`)}
-					data-focus-id="catalog-latest">LATEST</a
+					data-focus-id="catalog-latest">{m.browse_latest()}</a
 				>
 			{/if}
 			{#if data.mode === 'filtered'}
-				<span class="tab on">{data.q ? 'SEARCH' : 'FILTERED'}</span>
+				<span class="tab on">{data.q ? m.opds_search_word() : m.browse_filtered()}</span>
 			{/if}
 		</div>
 		{#if !selecting}{@render pinCell('pin-lists')}{/if}
@@ -680,7 +698,7 @@
 				aria-expanded={data.panel}
 				data-focus-id="catalog-filter"
 			>
-				<span>FILTER</span>
+				<span>{m.browse_filter()}</span>
 				{#if data.mode === 'filtered' && value.changed > 0}<span class="badge">{value.changed}</span
 					>{/if}
 				<span aria-hidden="true">{data.panel ? '▴' : '▾'}</span>
@@ -704,8 +722,8 @@
 	{#if failedAgain}
 		<!-- Asked again and refused: what it sent before stays drawn below. -->
 		<Band
-			title="{name.toUpperCase()} DID NOT ANSWER"
-			detail="THE LIST BELOW IS WHAT IT SENT BEFORE · {failedAgain.toUpperCase().slice(0, 100)}"
+			title={m.browse_did_not_answer({ name: name.toUpperCase() })}
+			detail={m.browse_sent_before({ why: failedAgain.toUpperCase().slice(0, 100) })}
 			ondismiss={() => (failedAgain = null)}
 		/>
 	{/if}
@@ -713,20 +731,17 @@
 		{#if webviewFailed}
 			{@render webviewBand(webviewFailed)}
 		{:else if shown.error === 'down'}
-			<Band
-				title={engineDownLine(__WEB_EDITION__)}
-				detail="THE LIBRARY AND CACHED CHAPTERS STILL OPEN"
-			/>
+			<Band title={engineDownLine(__WEB_EDITION__)} detail={m.browse_down_detail()} />
 		{:else if shown.error === 'rate-limited'}
 			<!-- No TRY AGAIN to hammer it with: asking again is what the source objects to. -->
 			<Band
-				title="{name.toUpperCase()} ASKED TO SLOW DOWN"
-				detail="IT LIMITS HOW OFTEN IT'S ASKED · OPEN IT AGAIN IN A MINUTE"
+				title={m.browse_slow_down({ name: name.toUpperCase() })}
+				detail={m.browse_slow_down_detail()}
 			/>
 		{:else if data.source.failed}
 			<Band
-				title="FAILED TO LOAD · {data.source.failed.toUpperCase()}"
-				detail="TRY AGAIN IN EXTENSIONS"
+				title={m.browse_failed_to_load({ why: data.source.failed.toUpperCase() })}
+				detail={m.browse_try_in_extensions()}
 			/>
 		{:else if __WEB_EDITION__ && ownNetwork.in(shown.error)}
 			<!-- The fetcher refused the reader's own network (c1156). A real load
@@ -742,7 +757,7 @@
 			     so TRY AGAIN forgets it first (`again`) and says it will. -->
 			{@const refusedCheck = isRefusedCheck(shown.error)}
 			<Band
-				title="{name.toUpperCase()} DID NOT ANSWER"
+				title={m.browse_did_not_answer({ name: name.toUpperCase() })}
 				detail={shown.error.toUpperCase().slice(0, 140) +
 					(refusedCheck ? ` · ${m.browse_check_again()}` : '')}
 			>
@@ -752,7 +767,7 @@
 				{#snippet action()}<a
 						class="again"
 						data-sveltekit-reload
-						href={link(refusedCheck ? { again: '1' } : {})}>TRY AGAIN</a
+						href={link(refusedCheck ? { again: '1' } : {})}>{m.opds_try_again()}</a
 					>{/snippet}
 			</Band>
 		{/if}
@@ -760,31 +775,32 @@
 		{#if !results && webview.view?.firstUse}
 			<!-- Non-blocking: the source answers once its browser is there. -->
 			{#if browserState === 'failed'}
-				<Band title="THE BROWSER THIS SOURCE NEEDS DIDN'T START" detail={webview.view.firstUse} />
+				<Band title={m.browse_browser_failed()} detail={webview.view.firstUse} />
 			{:else}
-				<Band
-					title={webview.view.firstUse}
-					detail="ONCE, THE FIRST TIME · THEN THE SOURCE ANSWERS"
-				/>
+				<Band title={webview.view.firstUse} detail={m.browse_once_then()} />
 			{/if}
 		{:else if !results && check.since !== null}
 			<Band
-				title="{name.toUpperCase()} · PASSING THE SITE'S BROWSER CHECK"
+				title={m.browse_passing_check({ name: name.toUpperCase() })}
 				detail={checkLine(check.elapsed)}
 			/>
 		{:else if !results && !starting && check.elapsed >= 10_000}
-			<Band title="STILL ASKING {name.toUpperCase()}" detail={askedLine(check.elapsed)} />
+			<Band
+				title={m.browse_still_asking({ name: name.toUpperCase() })}
+				detail={askedLine(check.elapsed)}
+			/>
 		{/if}
 		<div class="label">
 			<div>01 — {tabTitle}</div>
 			<div class="r">
-				{#if starting}{#if keptHits?.length}<span class="long">WAITING FOR THE ENGINE ·&nbsp;</span
-						><span>FROM YOUR LAST VISIT</span>{:else}WAITING FOR THE ENGINE{/if}{:else if !results && check.since !== null}WAITING
-					FOR THE SITE{:else if !results}ASKING {name.toUpperCase()}{:else if results.more}<span
-						>{count(results.hits.length)} SO FAR</span
-					>{#if js}<span class="long">&nbsp;· MORE AS YOU SCROLL</span>{/if}{:else}{count(
-						results.hits.length
-					)} IN ALL{/if}
+				{#if starting}{#if keptHits?.length}<span class="long"
+							>{m.browse_waiting_engine()} ·&nbsp;</span
+						><span>{m.browse_last_visit()}</span
+						>{:else}{m.browse_waiting_engine()}{/if}{:else if !results && check.since !== null}{m.browse_waiting_site()}{:else if !results}{m.browse_asking(
+						{ name: name.toUpperCase() }
+					)}{:else if results.more}<span>{m.opds_so_far({ n: num(results.hits.length) })}</span
+					>{#if js}<span class="long">&nbsp;· {m.browse_more_scroll()}</span
+						>{/if}{:else}{m.browse_in_all({ n: num(results.hits.length) })}{/if}
 			</div>
 		</div>
 
@@ -803,7 +819,9 @@
 				<GridOutline />
 			{/if}
 		{:else if results.hits.length === 0}
-			<div class="none">NOTHING HERE{data.mode === 'filtered' ? ' · TRY FEWER FILTERS' : ''}</div>
+			<div class="none">
+				{m.browse_nothing_here()}{data.mode === 'filtered' ? ` · ${m.browse_fewer_filters()}` : ''}
+			</div>
 		{:else}
 			<div class="grid" class:dim={data.panel}>
 				{#each results.hits as h (h.mangaId)}
@@ -823,7 +841,9 @@
 			{#if results.more}
 				<div class="more" bind:this={moreEl}>
 					<span class="pg"
-						>{asking ? `ASKING FOR PAGE ${data.pages + 1}` : `PAGE ${data.pages + 1}`}</span
+						>{asking
+							? m.browse_asking_page({ n: num(data.pages + 1) })
+							: m.browse_page_n({ n: num(data.pages + 1) })}</span
 					>
 					<!-- One page at a time: a click while one is asked for would only queue
 					     more calls at the source. -->
@@ -833,7 +853,7 @@
 						data-sveltekit-noscroll
 						data-sveltekit-preload-data="tap"
 						aria-disabled={asking}
-						onclick={(e) => asking && e.preventDefault()}>MORE ↓</a
+						onclick={(e) => asking && e.preventDefault()}>{m.opds_more()}</a
 					>
 				</div>
 			{/if}
@@ -852,23 +872,24 @@
 {#snippet webviewBand(f: { state: 'starting' | 'failed' | 'off'; line: string })}
 	{#if f.state === 'off'}
 		<!-- Said in words, not as an error: this install has it off. -->
-		<Band title={f.line} detail="SETTINGS › BROWSE › WEBVIEW" />
+		<Band
+			title={f.line}
+			detail="{m.name_settings()} › {m.name_browse()} › {m.settings_webview()}"
+		/>
 	{:else if f.state === 'starting' && browserState !== 'ready' && browserState !== 'failed'}
 		<!-- No TRY AGAIN while the browser comes: asking now would only wait again. -->
-		<Band
-			title={webview.view?.firstUse ?? f.line}
-			detail="ONCE, THE FIRST TIME · TRY AGAIN COMES WHEN IT'S READY"
-		/>
+		<Band title={webview.view?.firstUse ?? f.line} detail={m.browse_once_try()} />
 	{:else}
 		{@const failed =
 			browserState === 'failed' || (f.state === 'failed' && browserState !== 'ready')}
 		<Band
-			title={failed
-				? "THE BROWSER THIS SOURCE NEEDS DIDN'T START"
-				: 'THE BROWSER THIS SOURCE NEEDS IS READY'}
-			detail={failed ? (webview.view?.firstUse ?? f.line) : `ASK ${name.toUpperCase()} AGAIN`}
+			title={failed ? m.browse_browser_failed() : m.browse_browser_ready()}
+			detail={failed
+				? (webview.view?.firstUse ?? f.line)
+				: m.browse_ask_again({ name: name.toUpperCase() })}
 		>
-			{#snippet action()}<a class="again" data-sveltekit-reload href={link({})}>TRY AGAIN</a
+			{#snippet action()}<a class="again" data-sveltekit-reload href={link({})}
+					>{m.opds_try_again()}</a
 				>{/snippet}
 		</Band>
 	{/if}

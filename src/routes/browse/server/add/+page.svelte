@@ -211,7 +211,7 @@
 	);
 </script>
 
-<svelte:head><title>add a server · browse · tsundoku</title></svelte:head>
+<svelte:head><title>{m.opds_add_doc_title()}</title></svelte:head>
 
 <div class="screen">
 	<TopBar label={m.opds_add_title()}>
