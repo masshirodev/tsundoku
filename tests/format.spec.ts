@@ -1,0 +1,236 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { overwriteGetLocale } from '$lib/paraglide/runtime';
+import {
+	agoWord,
+	bytes,
+	bytesOf,
+	clockWord,
+	dateWords,
+	dayKey,
+	dayWord,
+	decimal,
+	durationWord,
+	foldFinds,
+	monthWord,
+	num,
+	titleFold,
+	upper
+} from '$lib/i18n/format';
+
+// Every function of format.ts, in both languages. The day cases build their
+// times locally, so they hold under any zone; the spec is run under UTC,
+// America/Sao_Paulo, Pacific/Kiritimati and Pacific/Pago_Pago (TZ=…).
+
+const both = <T>(fn: () => T): { pt: T; en: T } => {
+	overwriteGetLocale(() => 'pt-BR');
+	const pt = fn();
+	overwriteGetLocale(() => 'en');
+	return { pt, en: fn() };
+};
+
+afterEach(() => overwriteGetLocale(() => 'en'));
+
+describe('a size', () => {
+	it('is decimal, whole from 100, one decimal under, and a round number is said as one', () => {
+		const sizes = [
+			1, 999, 1000, 1150, 1550, 15_000, 99_900, 100_000, 1_500_000, 2.34e9, 16e9, 5e12
+		];
+		const { pt, en } = both(() => sizes.map((n) => bytes(n)));
+		expect(en).toEqual([
+			'1 B',
+			'999 B',
+			'1 KB',
+			'1.1 KB',
+			'1.6 KB',
+			'15 KB',
+			'99.9 KB',
+			'100 KB',
+			'1.5 MB',
+			'2.3 GB',
+			'16 GB',
+			'5 TB'
+		]);
+		expect(pt).toEqual(en.map((s) => s.replace('.', ',')));
+	});
+
+	it('chooses its unit after rounding: never "1000 KB", and 99.95 KB is "100 KB"', () => {
+		expect(bytes(999_950)).toBe('1 MB');
+		expect(bytes(999_499)).toBe('999 KB');
+		expect(bytes(99_960)).toBe('100 KB');
+		expect(bytes(999_999_999)).toBe('1 GB');
+		expect(bytes(999.6)).toBe('1 KB');
+		// The last unit has nowhere to go.
+		expect(bytes(5e15)).toBe('5000 TB');
+	});
+
+	it('keeps toFixed’s digits, not Intl’s rounding', () => {
+		// 1.15 is stored a little under it: toFixed says 1.1, Intl 1.2.
+		expect(both(() => bytes(1.15e6))).toEqual({ pt: '1,1 MB', en: '1.1 MB' });
+		expect(both(() => decimal(1.15, 1))).toEqual({ pt: '1,1', en: '1.1' });
+	});
+
+	it('is nothing for 0 and a negative, or the screen’s own zero word', () => {
+		expect(bytes(0)).toBe('');
+		expect(bytes(-1)).toBe('');
+		expect(bytes(Number.NaN)).toBe('');
+		expect(bytes(0, { zero: '0 B' })).toBe('0 B');
+		expect(bytes(-1, { zero: '0 MB' })).toBe('0 MB');
+		expect(bytes(5, { zero: '0 B' })).toBe('5 B');
+	});
+
+	it('can be fixed to English, for a line kept and drawn later', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(bytes(1.5e6)).toBe('1,5 MB');
+		expect(bytes(1.5e6, { locale: 'en' })).toBe('1.5 MB');
+	});
+
+	it('a part of a total is said in the total’s unit, never more than came', () => {
+		expect(both(() => bytesOf(76.9e6, 182e6))).toEqual({
+			pt: { part: '76', total: '182 MB' },
+			en: { part: '76', total: '182 MB' }
+		});
+		expect(both(() => bytesOf(0.86e9, 1.5e9))).toEqual({
+			pt: { part: '0,8', total: '1,5 GB' },
+			en: { part: '0.8', total: '1.5 GB' }
+		});
+		expect(bytesOf(1e9, 2e9)).toEqual({ part: '1', total: '2 GB' });
+		expect(bytesOf(400e6, 2e9)).toEqual({ part: '0.4', total: '2 GB' });
+		expect(bytesOf(0, 182e6)).toEqual({ part: '0', total: '182 MB' });
+		expect(bytesOf(-5, 182e6)).toEqual({ part: '0', total: '182 MB' });
+		expect(bytesOf(5e6, 0)).toEqual({ part: '5 MB', total: '0 B' });
+	});
+});
+
+describe('a day', () => {
+	it('dayWord: the day and month, with the year only when it isn’t now’s', () => {
+		const now = new Date(2026, 5, 1, 12).getTime();
+		expect(both(() => dayWord(new Date(2026, 8, 3, 23, 30).getTime(), now))).toEqual({
+			pt: '3 SET',
+			en: '3 SEP'
+		});
+		expect(both(() => dayWord(new Date(2025, 11, 31, 0, 5).getTime(), now))).toEqual({
+			pt: '31 DEZ 2025',
+			en: '31 DEC 2025'
+		});
+		expect(both(() => dayWord(new Date(2026, 1, 28), new Date(2026, 0, 1)))).toEqual({
+			pt: '28 FEV',
+			en: '28 FEB'
+		});
+	});
+
+	it('dayKey: the local day, padded, from a Date or a time', () => {
+		expect(dayKey(new Date(2026, 0, 5, 0, 1))).toBe('2026-01-05');
+		expect(dayKey(new Date(2026, 11, 31, 23, 59).getTime())).toBe('2026-12-31');
+		// Late in a local evening, UTC's day can be the next one, and early in
+		// the morning the one before: the key is still the local day.
+		const late = new Date(2026, 2, 9, 23, 30);
+		const early = new Date(2026, 2, 9, 0, 30);
+		expect(dayKey(late)).toBe('2026-03-09');
+		expect(dayKey(early)).toBe('2026-03-09');
+	});
+
+	it('monthWord and dateWords, unchanged', () => {
+		const at = new Date(2026, 8, 3);
+		expect(both(() => monthWord(at))).toEqual({ pt: 'SET', en: 'SEP' });
+		expect(both(() => dateWords(at, { day: false, year: true }))).toEqual({
+			pt: 'SET 2026',
+			en: 'SEP 2026'
+		});
+	});
+});
+
+describe('a time', () => {
+	it('clockWord: 24 h, two digits each, the same in both languages', () => {
+		const at = (h: number, m: number) => new Date(2026, 3, 2, h, m).getTime();
+		const { pt, en } = both(() => [at(0, 5), at(9, 14), at(12, 0), at(23, 59)].map(clockWord));
+		expect(en).toEqual(['00:05', '09:14', '12:00', '23:59']);
+		expect(pt).toEqual(en);
+		// What toLocaleTimeString('en-GB') said where the copies used it.
+		for (const t of [at(0, 5), at(12, 0)])
+			expect(clockWord(t)).toBe(
+				new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+			);
+	});
+
+	it('durationWord: minutes and seconds, hours when there are any, ASCII in every language', () => {
+		const cases = [0, 9, 24, 724, 3599, 3600, 3729, 36_000, -5, 12.9];
+		const { pt, en } = both(() => cases.map(durationWord));
+		expect(en).toEqual([
+			'0:00',
+			'0:09',
+			'0:24',
+			'12:04',
+			'59:59',
+			'1:00:00',
+			'1:02:09',
+			'10:00:00',
+			'0:00',
+			'0:12'
+		]);
+		expect(pt).toEqual(en);
+		// A clip's file name is made from it.
+		for (const s of pt) expect(s).toMatch(/^[0-9:]+$/);
+	});
+});
+
+describe('how long ago', () => {
+	const now = new Date(2026, 6, 10, 12).getTime();
+	const min = 60_000;
+
+	it('is the amount alone, null under a minute, at the thresholds it always had', () => {
+		expect(agoWord(now, now)).toBeNull();
+		expect(agoWord(now - 59_999, now)).toBeNull();
+		expect(agoWord(now - min, now)).toBe('1 MIN');
+		expect(agoWord(now - 59 * min, now)).toBe('59 MIN');
+		expect(agoWord(now - 60 * min, now)).toBe('1 H');
+		expect(agoWord(now - (48 * 60 - 1) * min, now)).toBe('47 H');
+		expect(agoWord(now - 48 * 60 * min, now)).toBe('2 D');
+		// A time ahead of now (a clock that differs) is not "ago".
+		expect(agoWord(now + 5 * min, now)).toBeNull();
+	});
+
+	it('counts in the language: a long absence is 1,234 D or 1.234 D', () => {
+		expect(both(() => agoWord(now - 1234 * 24 * 60 * min, now))).toEqual({
+			pt: '1.234 D',
+			en: '1,234 D'
+		});
+	});
+});
+
+describe('a count', () => {
+	it('num and upper, in the language', () => {
+		expect(both(() => num(1234))).toEqual({ pt: '1.234', en: '1,234' });
+		expect(both(() => num(999))).toEqual({ pt: '999', en: '999' });
+		expect(both(() => upper('ação'))).toEqual({ pt: 'AÇÃO', en: 'AÇÃO' });
+	});
+});
+
+describe('a title’s fold', () => {
+	it('leaves case, accents, punctuation, spacing and apostrophes out', () => {
+		expect(titleFold('  Pokémon: The   Movie! ')).toBe('pokemon the movie');
+		expect(titleFold('Duke’s Daughter')).toBe(titleFold("Duke's Daughter"));
+		expect(titleFold("Duke's Daughter")).toBe('dukes daughter');
+		expect(titleFold('Re:Zero')).toBe('re zero');
+		expect(titleFold('ＡＢＣ　１２３')).toBe('abc 123');
+	});
+
+	it('keeps Hangul syllables and kana with their marks', () => {
+		expect(titleFold('나 혼자만 레벨업')).toBe('나 혼자만 레벨업');
+		expect(titleFold('がっこうぐらし!')).toBe('がっこうぐらし');
+	});
+
+	it('holds on its own output', () => {
+		for (const t of ['Pokémon: The Movie', 'Duke’s', '나 혼자만', 'がっこう', 'ＡＢＣ'])
+			expect(titleFold(titleFold(t))).toBe(titleFold(t));
+	});
+
+	it('a list filter finds through it, both ways, and a needle of punctuation as typed', () => {
+		expect(foldFinds('Pokémon Adventures', 'pokemon')).toBe(true);
+		expect(foldFinds('Pokemon Adventures', 'pokémon')).toBe(true);
+		expect(foldFinds('Re:Zero', 're:zero')).toBe(true);
+		expect(foldFinds('Re:Zero', 'rezero')).toBe(false);
+		expect(foldFinds('Wait!? What', '!?')).toBe(true);
+		expect(foldFinds('Wait What', '!?')).toBe(false);
+		expect(foldFinds('Kaze no Tou', 'tsuki')).toBe(false);
+	});
+});
