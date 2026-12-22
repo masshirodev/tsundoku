@@ -178,3 +178,43 @@ describe('a multi-chapter book', () => {
 		expect(s.entries[1].tags).toContainEqual({ namespace: 'artist', value: 'mori' });
 	});
 });
+
+describe("a book's rating: Hentoid's stars doubled, refused rather than clamped", () => {
+	const rated = (rating: unknown) =>
+		planHentoidBook(
+			folder(
+				content({
+					title: 'Rated',
+					site: 'NHENTAI',
+					url: '/g/7/',
+					pages: [{ name: '0001' }],
+					// A string is what a hand-edited file could hold: passed through as written.
+					rating: rating as number
+				}),
+				files(1)
+			),
+			ROOT,
+			0
+		).rating;
+
+	it('doubles a whole star count from 0 to 5', () => {
+		expect(rated(3)).toBe(6);
+		expect(rated(0)).toBe(0);
+		expect(rated(5)).toBe(10);
+	});
+
+	it('imports a count past 5 or under 0 as unrated, never as 10 or 0 by clamping', () => {
+		expect(rated(6)).toBe(0);
+		expect(rated(-1)).toBe(0);
+		expect(rated(99)).toBe(0);
+	});
+
+	it('doubles a half star to its whole step, and refuses what doubles to no step', () => {
+		expect(rated(3.5)).toBe(7);
+		expect(rated(3.3)).toBe(0);
+	});
+
+	it('reads a rating written as a string "4" as no number at all: unrated', () => {
+		expect(rated('4')).toBe(0);
+	});
+});

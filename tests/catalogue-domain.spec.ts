@@ -433,3 +433,77 @@ describe('isAnime asks the kind registry', async () => {
 		expect(isAnime(undefined)).toBe(false);
 	});
 });
+
+describe('the COVER row names the source a kind comes from', async () => {
+	const { coverLines } = await import('$lib/library/catalogue');
+	const { KINDS } = await import('$lib/library/kinds');
+	const facts = (kind: (typeof KINDS)[number], o: { key?: string; urlFailed?: boolean } = {}) => ({
+		key: o.key ?? 'page:1',
+		url: true,
+		urlFailed: o.urlFailed ?? false,
+		downloaded: 0,
+		kind,
+		linkCover: false
+	});
+	// Every kind, so a new one must be decided: an Aniyomi source's kinds say the
+	// source's words, Mihon's and LNReader's say Mihon's URL.
+	const SOURCE: Record<(typeof KINDS)[number], boolean> = {
+		manga: false,
+		manhwa: false,
+		doujin: false,
+		novel: false,
+		anime: true,
+		movie: true,
+		show: true
+	};
+
+	it("says THE SOURCE'S cover for a url: cover of an anime, a film or a show, and MIHON'S for the rest", () => {
+		expect(Object.keys(SOURCE).sort()).toEqual([...KINDS].sort());
+		for (const kind of KINDS)
+			expect(coverLines(facts(kind, { key: 'url:https://x/c.jpg' })).a, kind).toBe(
+				SOURCE[kind] ? 'FROM THE SOURCE’S COVER' : 'FROM MIHON’S COVER URL'
+			);
+	});
+
+	it("says THE SOURCE'S cover is dead for an anime, a film or a show, and MIHON'S URL for the rest", () => {
+		for (const kind of KINDS)
+			expect(coverLines(facts(kind, { urlFailed: true })).b, kind).toContain(
+				SOURCE[kind] ? 'ITS SOURCE’S COVER IS DEAD' : 'MIHON’S COVER URL IS DEAD'
+			);
+	});
+});
+
+describe('the review counts what the series counts', () => {
+	it('says EPISODES CLOSE for a video, CHAPTERS CLOSE for pages and text', () => {
+		const anime = { titles: ['x'], kind: 'anime' as const, chapters: 12 };
+		const c = cand({ title: 'y', alts: [], format: 'TV', chapters: null, episodes: 12 });
+		expect(whyLine(anime, c)).toContain('SAME KIND, EPISODES CLOSE');
+		const manga = { titles: ['x'], kind: 'manga' as const, chapters: 12 };
+		const m = cand({ title: 'y', alts: [], format: 'MANGA', country: 'JP', chapters: 12 });
+		expect(whyLine(manga, m)).toContain('SAME KIND, CHAPTERS CLOSE');
+	});
+
+	it('names the crossing from the side of the series: a novel sees a comic, a comic a novel', () => {
+		const novel = { titles: ['x'], kind: 'novel' as const, chapters: 3 };
+		expect(whyLine(novel, cand({ format: 'MANGA' }))).toContain('A COMIC · COVER ONLY');
+		const manga = { titles: ['x'], kind: 'manga' as const, chapters: 3 };
+		expect(whyLine(manga, cand({ format: 'NOVEL' }))).toContain('A NOVEL · COVER ONLY');
+	});
+});
+
+describe('which kinds AniList and MAL track', async () => {
+	process.env.DATABASE_PATH ??= ':memory:';
+	const { catalogueTracks } = await import('$lib/server/tracking');
+	const { KINDS } = await import('$lib/library/kinds');
+	it('is an anime and a comic AniList lists as MANGA, never a doujin, a novel, a film or a show, over every kind', () => {
+		expect(Object.fromEntries(KINDS.map((k) => [k, catalogueTracks(k)]))).toEqual({
+			manga: true,
+			manhwa: true,
+			doujin: false,
+			novel: false,
+			anime: true,
+			movie: false,
+			show: false
+		});
+	});
+});

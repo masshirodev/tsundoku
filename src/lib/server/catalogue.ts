@@ -285,12 +285,25 @@ export function publicOf(
 	return [c.publicScore ?? null, c.publicMean ?? null, fresh ? now : null];
 }
 
-/** The two families a MAL id belongs to: anime's ids and manga's are separate sequences. */
-export const family = (kind: Kind): 'anime' | 'comic' => (kind === 'anime' ? 'anime' : 'comic');
+/**
+ * The two families a MAL id belongs to: anime's ids and manga's are separate
+ * sequences. `isAnime` (library/catalogue.ts) is the registry's answer to
+ * "AniList lists it as ANIME", which is exactly MAL's anime family.
+ */
+export const family = (kind: Kind): 'anime' | 'comic' => (isAnime(kind) ? 'anime' : 'comic');
 
-/** The formats a kind can be: an anime its own, a novel NOVEL, anything else a comic. */
+/**
+ * The AniList formats a kind is searched with: an anime its own, a book of
+ * text NOVEL (AniList's light novels; a kind whose medium is text is one), and
+ * any other comic MANGA or ONE_SHOT. The medium, not the grouping: what
+ * AniList calls a NOVEL is prose, however its volumes are bound here.
+ */
 const formatsOf = (kind: Kind): string[] =>
-	kind === 'anime' ? [...ANIME_FORMATS] : kind === 'novel' ? ['NOVEL'] : ['MANGA', 'ONE_SHOT'];
+	isAnime(kind)
+		? [...ANIME_FORMATS]
+		: kindFacts(kind).medium === 'text'
+			? ['NOVEL']
+			: ['MANGA', 'ONE_SHOT'];
 
 /** Entries by AniList id or by MAL id, fifty to a request, in the kind's own catalogue. */
 export async function byIds(
@@ -1414,7 +1427,8 @@ export async function searchSeries(
 	const crossed = new Set<number>();
 	const comics = rows
 		.map((_, i) => i)
-		.filter((i) => found[i].length === 0 && rows[i].kind === 'novel');
+		// A book of text (medium), which AniList may list only as its comic.
+		.filter((i) => found[i].length === 0 && kindFacts(rows[i].kind).medium === 'text');
 	if (comics.length) {
 		const third = await searchMany(
 			comics.map((i) => ({ title: tries[i][0], kind: 'manga' as Kind }))
@@ -2092,7 +2106,9 @@ export function linkState(seriesId: number, season?: number): LinkState | null {
 			`${ITEM_SQL.replace('FROM series s', `, ${HIDDEN_SQL} AS hidden FROM series s`)} WHERE s.id = ?`
 		)
 		.get(seriesId) as (ItemRow & { hidden: number }) | undefined;
-	if (!r || r.kind === 'doujin') return null;
+	// One-off books (`grouping === 'books'`: a doujin) are never in the LINK
+	// queue (`LINKABLE_KINDS`), so they have no LINK row either.
+	if (!r || kindFacts(r.kind).grouping === 'books') return null;
 	// A film or a show is TMDB's: its state is `tmdbLinkState`, never an AniList line.
 	if (kindFacts(r.kind).catalogue.provider !== 'anilist') return null;
 	if (isAnime(r.kind)) return seasonLinkState(seriesId, r, season);

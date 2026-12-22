@@ -9,8 +9,8 @@ import {
 	type MarkRow
 } from '../../library/marks.ts';
 import type { Range } from '../../library/streams.ts';
-import { candidateKind, sameKind } from '../../library/catalogue.ts';
-import { kindFacts, type Kind } from '../../library/kinds.ts';
+import { candidateKind, isAnime, sameKind } from '../../library/catalogue.ts';
+import { KINDS, kindFacts, type Kind } from '../../library/kinds.ts';
 
 /**
  * An episode's opening and ending, kept (doc/ANIME.md, "Openings and
@@ -223,6 +223,15 @@ export const ownEntry = (kind: Kind, format: string | null): boolean =>
 	sameKind(kind, candidateKind({ format: format ?? '', country: '' }));
 
 /**
+ * The kinds AniSkip is asked for: those AniList lists as ANIME (`isAnime`),
+ * since AniSkip needs the MAL id only an anime's season link carries. Spelled
+ * from the registry for SQL, as server/catalogue.ts' LINKABLE does.
+ */
+const ANISKIP_KINDS = KINDS.filter(isAnime)
+	.map((k) => `'${k}'`)
+	.join(', ');
+
+/**
  * An episode and the facts a lookup needs: its number, its season, its
  * length and whether its series is hidden. Null for anything that isn't an
  * anime episode. The join is the one rule: a hidden series is never looked
@@ -242,7 +251,7 @@ export function lookupRow(
 				`SELECT e.id AS entry_id, e.series_id, s.kind, e.episode_number, e.position, e.season,
 					e.duration_s, ${HIDDEN_SQL} AS hidden
 				FROM entries e JOIN series s ON s.id = e.series_id JOIN roots r ON r.id = s.root_id
-				WHERE e.id = ? AND s.kind = 'anime'`
+				WHERE e.id = ? AND s.kind IN (${ANISKIP_KINDS})`
 			)
 			.get(entryId) as EpisodeForLookup | undefined) ?? null
 	);

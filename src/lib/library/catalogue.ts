@@ -371,7 +371,8 @@ export function whyLine(
 	const shared = sharedWords(series.titles, c);
 	const sameKind = candidateKind(c) === series.kind;
 	const close = chaptersClose(c.chapters ?? c.episodes, series.chapters);
-	const unit = series.kind === 'anime' ? 'EPISODES CLOSE' : 'CHAPTERS CLOSE';
+	// What the series counts, by its medium: a video's are episodes.
+	const unit = kindFacts(series.kind).medium === 'video' ? 'EPISODES CLOSE' : 'CHAPTERS CLOSE';
 	if (shared.length) parts.push(`SHARES ${shared.slice(0, 3).join(' · ').toUpperCase()}`);
 	else parts.push('ANOTHER ENGLISH TITLE');
 	if (sameKind && close) parts.push(`SAME KIND, ${unit}`);
@@ -379,7 +380,8 @@ export function whyLine(
 	if (c.malId === null) parts.push('NOT ON MAL');
 	if (coverOnly(series.kind, c.format))
 		parts.unshift(
-			series.kind === 'novel'
+			// The crossing is text and pages: a novel's candidate is a comic, a comic's a novel.
+			kindFacts(series.kind).medium === 'text'
 				? 'A COMIC · COVER ONLY, NEVER TRACKED'
 				: 'A NOVEL · COVER ONLY, NEVER TRACKED'
 		);
@@ -433,7 +435,8 @@ export function candidateRows(
 		},
 		{ label: 'STATUS', value: c.status ? statusLabel(c.status) : '—', agree: false }
 	];
-	if (series.kind !== 'anime') return rows;
+	// SEASON and EPISODES are AniList's anime rows: a series in that catalogue.
+	if (!isAnime(series.kind)) return rows;
 	const year = seriesYear(series.titles ?? []);
 	const aired = c.seasonYear ?? c.year;
 	return [
@@ -539,6 +542,15 @@ export type CoverFacts = {
 };
 
 /**
+ * Whether a kind's source is Aniyomi's (an anime, a film, a show): its `url:`
+ * cover is the source's picture, as the engine gave it, not a Mihon backup's
+ * URL. Asked of the kind's sources, not `isAnime`: a film's catalogue is
+ * TMDB's, so `isAnime(movie)` is false, and that was the bug.
+ */
+const fromAniyomi = (kind: Kind): boolean =>
+	(kindFacts(kind).sources as readonly string[]).includes('aniyomi');
+
+/**
  * The COVER row (Series Link 1k, Link Review's COVER): where the cover comes
  * from, and why the sources before it gave nothing. The order is
  * doc/COVERS.md's: chosen, a book's, the files, Mihon's URL, the link, a page.
@@ -546,12 +558,13 @@ export type CoverFacts = {
 export function coverLines(f: CoverFacts): { a: string; b: string } {
 	const why = [
 		f.urlFailed
-			? f.kind === 'anime'
+			? fromAniyomi(f.kind)
 				? 'ITS SOURCE’S COVER IS DEAD'
 				: 'MIHON’S COVER URL IS DEAD'
 			: '',
 		f.downloaded === 0 ? 'NOTHING DOWNLOADED' : '',
-		f.kind === 'novel' && f.downloaded > 0 ? 'THE EPUB HAS NO IMAGE' : ''
+		// A book of text's cover comes from its EPUB, which a downloaded one has.
+		kindFacts(f.kind).medium === 'text' && f.downloaded > 0 ? 'THE EPUB HAS NO IMAGE' : ''
 	]
 		.filter(Boolean)
 		.join(' · ');
@@ -567,7 +580,7 @@ export function coverLines(f: CoverFacts): { a: string; b: string } {
 	// An Aniyomi series' picture is the engine's, not a Mihon backup's URL.
 	if (k.startsWith('url:'))
 		return {
-			a: f.kind === 'anime' ? 'FROM THE SOURCE’S COVER' : 'FROM MIHON’S COVER URL',
+			a: fromAniyomi(f.kind) ? 'FROM THE SOURCE’S COVER' : 'FROM MIHON’S COVER URL',
 			b: before
 		};
 	if (k.startsWith('page:'))

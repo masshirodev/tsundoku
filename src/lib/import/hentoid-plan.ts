@@ -1,5 +1,6 @@
 import type { PlannedEntry, PlannedSeries, PlannedTag } from './plan.ts';
 import type { Rating } from '../library/types.ts';
+import { parseRating } from '../library/rating.ts';
 
 /**
  * Hentoid books as tsundoku series (doc/IMPORT-HENTOID.md). Pure: a book's
@@ -39,6 +40,18 @@ export type HentoidBook = {
 	chapters: HentoidChapter[];
 	groups: string[];
 };
+
+/**
+ * Hentoid's stars (0 to 5, 0 unrated) on tsundoku's scale out of 10: doubled,
+ * then read as any rating is (`parseRating`, doc/RATINGS.md): a value outside
+ * the scale is refused, never clamped. A refused one imports as unrated, so
+ * the book still comes in. A half star doubles to a whole step (3.5 is 7):
+ * halves are the scale's own. Anything else that doubles to no step (3.3) is
+ * refused too.
+ */
+export function ratingOf(stars: number): Rating {
+	return parseRating(stars * 2) ?? 0;
+}
 
 const num = (v: unknown, fallback = 0) =>
 	typeof v === 'number' && Number.isFinite(v) ? v : fallback;
@@ -259,8 +272,7 @@ export function planHentoidBook(f: HentoidFolder, rootPath: string, now: number)
 	const tags = book ? tagsOf(book) : [];
 	if (entries.length > 1) for (const e of entries) e.tags = tags;
 
-	// Hentoid's stars are out of 5; tsundoku rates out of 10.
-	const rating = (Math.max(0, Math.min(5, Math.round(book?.rating ?? 0))) * 2) as Rating;
+	const rating = ratingOf(book?.rating ?? 0);
 	return {
 		originKey,
 		source: 'hentoid',

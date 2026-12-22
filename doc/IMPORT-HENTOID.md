@@ -16,19 +16,19 @@ $LIBRARY_ROOT/H/.Hentoid/<site folder>/<book folder>/
 
 ## What becomes what
 
-| Hentoid                                                   | tsundoku                                                                                      |
-| --------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| a book                                                    | a doujin **single book**: one series, one entry labelled `Book`                               |
-| a book with 2+ `chapters` (Hentai2Read)                   | a **series of books**, one book per chapter (`Ch. 1`, `Ch. 1.5`, …)                           |
-| `rating` (0 = unrated), `favourite`                       | the series' rating (Hentoid's stars ×2, out of 10) and FAV                                    |
-| `completed`, `reads`, `lastReadPageIndex`, `lastReadDate` | read state, the page, and one reading-log row                                                 |
-| `attributes`                                              | tags: `artist:`, `circle:`, `tag:`, `language:`, `category:`, `character:`, `parody:` (SERIE) |
-| `site`                                                    | a `source:` tag (`nhentai`, `hentai2read`)                                                    |
-| `imageFiles` (by `order`, cover excluded)                 | the entry's pages, stored in `entry_pages`                                                    |
-| the `isCover` image (`thumb.jpg`)                         | `entries.cover_file`, and its `pHash` as `cover_phash`                                        |
-| `groups`                                                  | shelves by name (unseen in the samples, so read loosely)                                      |
-| `downloadDate`                                            | added-at                                                                                      |
-| `url` + `site`                                            | `origin_key = hentoid:<site>:<url>`                                                           |
+| Hentoid                                                   | tsundoku                                                                                                                                                                                                                        |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a book                                                    | a doujin **single book**: one series, one entry labelled `Book`                                                                                                                                                                 |
+| a book with 2+ `chapters` (Hentai2Read)                   | a **series of books**, one book per chapter (`Ch. 1`, `Ch. 1.5`, …)                                                                                                                                                             |
+| `rating` (0 = unrated), `favourite`                       | the series' rating and FAV: Hentoid's 0-5 stars ×2, out of 10; a half star is its whole step (3.5 is 7); a count past 5, under 0, or not a number imports as unrated, refused and never clamped (`parseRating`, doc/RATINGS.md) |
+| `completed`, `reads`, `lastReadPageIndex`, `lastReadDate` | read state, the page, and one reading-log row                                                                                                                                                                                   |
+| `attributes`                                              | tags: `artist:`, `circle:`, `tag:`, `language:`, `category:`, `character:`, `parody:` (SERIE)                                                                                                                                   |
+| `site`                                                    | a `source:` tag (`nhentai`, `hentai2read`)                                                                                                                                                                                      |
+| `imageFiles` (by `order`, cover excluded)                 | the entry's pages, stored in `entry_pages`                                                                                                                                                                                      |
+| the `isCover` image (`thumb.jpg`)                         | `entries.cover_file`, and its `pHash` as `cover_phash`                                                                                                                                                                          |
+| `groups`                                                  | shelves by name (unseen in the samples, so read loosely)                                                                                                                                                                        |
+| `downloadDate`                                            | added-at                                                                                                                                                                                                                        |
+| `url` + `site`                                            | `origin_key = hentoid:<site>:<url>`                                                                                                                                                                                             |
 
 The numbered site folders (`nhentai`, `nhentai2`, …) are Hentoid's own
 overflow split, so the folder name is never read. A folder **without

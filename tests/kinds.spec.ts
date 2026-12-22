@@ -780,19 +780,9 @@ const ALLOWED: { file: string; reason: string }[] = [
 			'The migrations are history: each migration says what the schema was when it ran, and a migration is never edited.'
 	},
 	{
-		file: 'src/lib/server/anime/marks.ts',
-		reason:
-			"SQL: AniSkip is looked up by a MAL id, which only an anime's link carries; a film or a show has nothing to ask it with."
-	},
-	{
 		file: 'src/lib/server/anime/choices.ts',
 		reason:
 			'SQL: the older browser keys were only ever written for an anime, so only an anime can have one to adopt.'
-	},
-	{
-		file: 'src/lib/server/dupes.ts',
-		reason:
-			'SQL: likely twin books are found among doujin books by cover hash (doc/DUPLICATE-BOOKS.md, "Finding"). A new kind of single book must change the line.'
 	},
 	{
 		file: 'src/lib/server/duplicates.ts',
@@ -818,16 +808,6 @@ const ALLOWED: { file: string; reason: string }[] = [
 			"SQL: MODE's and LAYOUT's N SERIES DIFFER is about reading direction, which only the kinds read in pages or text have. A new kind read that way must change the line."
 	},
 	{
-		file: 'src/lib/library/catalogue.ts',
-		reason:
-			"AniList's own words: a format and a country become a kind, and the cover-only crossing is between a novel and its comic."
-	},
-	{
-		file: 'src/lib/server/catalogue.ts',
-		reason:
-			"AniList's transport: the MAL id family, the GraphQL type, and the format list each kind is asked with."
-	},
-	{
 		file: 'src/lib/server/fixtures.ts',
 		reason: 'Fixtures: one series of each kind, shaped like what an importer makes.'
 	},
@@ -838,11 +818,6 @@ const ALLOWED: { file: string; reason: string }[] = [
 	{
 		file: 'src/lib/library/ranobe.ts',
 		reason: "`RANOBE_KINDS`/`byWork`: which kinds Ranobe tracks, which is Ranobe's list."
-	},
-	{
-		file: 'src/lib/server/tracking.ts',
-		reason:
-			'MAL and AniList track a comic and an anime, never a doujin or a novel: the trackers’ rule, not a kind fact.'
 	}
 ];
 /** One of `KINDS`' own names, as a bare alternation. */
