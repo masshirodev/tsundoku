@@ -285,8 +285,11 @@ read while a send was out rewrites the row, which then stays for its own send,
 and an older send's failure never marks the newer want FAILED. `tracker_state`
 says what went. An anime's waits in `season_tracker_sends`, one row a season and
 part, so a failure on one season never holds another's send up. A send that fails stays with why: **DID NOT ANSWER** (no
-answer), **SIGN-IN EXPIRED** (a 401), **REFUSED IT** (anything else). It's
-sent again with the next chapter read, or now with **TRY AGAIN** on its line
+answer, or a 429: too many asks is not a refusal), **SIGN-IN EXPIRED** (a
+401), **REFUSED IT** (anything else). A 429 is not waited out inside a send,
+which would hold the series' pass and the TRACKING sheet's request with it:
+AniList's own wait is its chain's, up to a minute ([`LINKS.md`](LINKS.md)),
+and MAL's is the next chapter or TRY AGAIN. It's sent again with the next chapter read, or now with **TRY AGAIN** on its line
 on LISTS or on SETTINGS. A line's TRY AGAIN is that line's: a season's names
 its season, and `sendPending({ season })` sends that season's alone; a
 comic's sends both its catalogues, MAL riding on AniList's line.

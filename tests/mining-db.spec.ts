@@ -433,6 +433,24 @@ describe('sending to Kumiko, word by word', () => {
 		}
 	});
 
+	it('marks a word sent with its note when a NO was given while the note was going', async () => {
+		approve('一');
+		let no: Promise<unknown> = Promise.resolve();
+		const k = kumiko((front) => {
+			// The reader's NO lands while the POST is out: the real writer, decide().
+			if (front === '一') no = mining.decide({ approve: [], reject: ['一'] }, k.fetcher);
+			return 'note';
+		});
+		expect(await mining.flushPending(k.fetcher)).toMatchObject({ sent: 1, failed: 0 });
+		await no;
+		// Kumiko holds the note: the row says so, and the NO's pass posts nothing more.
+		expect(k.posts.map((p) => p.front)).toEqual(['一']);
+		expect(db.prepare(`SELECT status, note_id FROM mined WHERE lemma = '一'`).get()).toEqual({
+			status: 'sent',
+			note_id: 'note-1'
+		});
+	});
+
 	it('posts each word once when SEND and RETRY run at once', async () => {
 		approve('一', '二');
 		const k = kumiko(() => 'note', 20);
