@@ -253,6 +253,7 @@ reveal off, a pair with a hidden book isn't in any list or count.
 - **A copy cropped harder than a few percent can be missed**, as can one whose
   first page is another (a credits page put before the cover).
 - **A large library is compared over several imports**, a thousand covers each.
+  `yarn run dupes` hashes them all in one go.
 - **A manga series in two languages** is the same idea one level up, and is
   not handled.
 
@@ -262,6 +263,8 @@ reveal off, a pair with a hidden book isn't in any list or count.
   same ones comparing each with every other finds),
   pages lined up, the rules of the pick, fold and confidence, carry-over, same
   book or alike covers.
+- `tests/dupes-script-db.spec.ts`: `yarn run dupes`, run as its own process over
+  more covers than an import's pass, leaves none unhashed.
 - `tests/dupes-db.spec.ts`: hidden pairs hidden, finding again from the
   hashes, a decision waiting for UNDO, KEEP BOTH remembered, KEEP's carry-over
   and delete; and our own covers: paired with Hentoid's books, covers alike over
