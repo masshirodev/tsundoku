@@ -282,6 +282,7 @@ const SHARED: Record<string, string> = {
 	KUMIKO: 'a service',
 	Kumiko: 'a service',
 	Mihon: 'an app',
+	MIHON: 'an app',
 	Aniyomi: 'an app',
 	LNReader: 'an app',
 	MANHWA: 'a kind, the same word',
@@ -351,5 +352,37 @@ test.describe('no English word is left on a Portuguese screen', () => {
 			'Android tablet · Chrome': 'a device’s stored label, data'
 		};
 		expect(await leftovers(page, baseURL!, '/settings', allow, { known })).toEqual([]);
+	});
+
+	test('HISTORY and DUPLICATES', async ({ page, baseURL }) => {
+		// Titles are the library's data: HISTORY's rows (.t), DUPLICATES' books.
+		for (const path of ['/history', '/duplicates'])
+			expect(
+				await leftovers(page, baseURL!, path, SHARED, { hide: ['.t', '.title', '.line'] }),
+				path
+			).toEqual([]);
+	});
+
+	test('LINKS', async ({ page, baseURL }) => {
+		// A candidate's title, names, reason and rows are the catalogue's
+		// (src/lib/server/catalogue.ts: FORMAT, STATUS, RELEASING, SHARES…),
+		// English and listed in doc/I18N.md's Limits. The series' title is data,
+		// and a line quotes it too, so it is read off the page and taken out.
+		await page.goto('/links');
+		const title = (await page.locator('.series .title').first().innerText()).trim();
+		expect(title).not.toBe('');
+		const known = {
+			[title]: 'the series’ title, data',
+			NONE: 'catalogue.ts’ cover line, English (Limits)'
+		};
+		expect(
+			await leftovers(
+				page,
+				baseURL!,
+				'/links',
+				{ ...SHARED, LINK: 'COLAR UM LINK, the same word' },
+				{ hide: ['.ctitle', '.calts', '.cand .why', '.cand .rows'], known }
+			)
+		).toEqual([]);
 	});
 });
