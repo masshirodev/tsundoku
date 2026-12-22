@@ -19,7 +19,10 @@ import {
 	localeFromLanguages,
 	tabLocale
 } from '$lib/i18n/locale';
-import { dateWords, monthWord, num, upper } from '$lib/i18n/format';
+import { dateWords, decimal, monthWord, num, upper } from '$lib/i18n/format';
+import { formatBytes } from '$lib/library/series';
+import { filterWords, NO_FILTERS } from '$lib/library/filters';
+import { dayWords } from '$lib/library/surroundings';
 import { countLine, importDoneLine, startView, trailDone } from '../src/lib/library/start';
 import {
 	deviceLabel,
@@ -2090,7 +2093,7 @@ describe('SETTINGS’ catalog in Portuguese', () => {
 					title: 'BAIXAR 20 CAPÍTULOS?',
 					lines: [
 						'CAP. 11 – 30 · TODO CAPÍTULO NÃO LIDO SEM ARQUIVO',
-						'CERCA DE 800 MB EM /MNT/HDD2 · 40.0 MB POR CAPÍTULO NESTA SÉRIE',
+						'CERCA DE 800 MB EM /MNT/HDD2 · 40,0 MB POR CAPÍTULO NESTA SÉRIE',
 						'NA FILA ATRÁS DE 2.316 CAPÍTULOS DE OUTRAS SÉRIES'
 					]
 				},
@@ -2315,3 +2318,47 @@ describe('SETTINGS’ catalog in Portuguese', () => {
 		});
 	});
 }
+
+describe('sizes and days in the reader’s language', () => {
+	/** Says `fn` in Portuguese, then in English. */
+	const both = <T>(fn: () => T): { pt: T; en: T } => {
+		overwriteGetLocale(() => 'pt-BR');
+		const pt = fn();
+		overwriteGetLocale(() => 'en');
+		return { pt, en: fn() };
+	};
+
+	it('a size keeps toFixed’s digits and writes the language’s decimal separator', () => {
+		const sizes = [0, 999, 1000, 1150, 1550, 15_000, 99_950, 100_000, 1_500_000, 2.34e9, 5e12];
+		const { pt, en } = both(() => sizes.map(formatBytes));
+		// The English, as formatBytes wrote it with toFixed before it was translated.
+		expect(en).toEqual([
+			'',
+			'999 B',
+			'1.0 KB',
+			'1.1 KB',
+			'1.6 KB',
+			'15.0 KB',
+			'100.0 KB',
+			'100 KB',
+			'1.5 MB',
+			'2.3 GB',
+			'5.0 TB'
+		]);
+		expect(pt).toEqual(en.map((s) => s.replace('.', ',')));
+		// toFixed's rounding, not Intl's: 1.15 is stored a little under it.
+		expect(both(() => decimal(1.15, 1))).toEqual({ pt: '1,1', en: '1.1' });
+	});
+
+	it('a film’s day and the filters’ SINCE read their month in the language', () => {
+		const now = Date.UTC(2026, 5, 1);
+		expect(both(() => dayWords('2026-09-03', now))).toEqual({ pt: '3 SET', en: '3 SEP' });
+		expect(both(() => dayWords('2025-12-31', now))).toEqual({
+			pt: '31 DEZ 2025',
+			en: '31 DEC 2025'
+		});
+		expect(both(() => dayWords('2026-02-28', now))).toEqual({ pt: '28 FEV', en: '28 FEB' });
+		const since = (added: string) => filterWords({ ...NO_FILTERS, added }).at(-1);
+		expect(both(() => since('2026-09-03'))).toEqual({ pt: 'SINCE 3 SET', en: 'SINCE 3 SEP' });
+	});
+});

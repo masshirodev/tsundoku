@@ -6,6 +6,20 @@ import { getLocale } from '../paraglide/runtime.js';
  */
 export const num = (n: number): string => n.toLocaleString(getLocale());
 
+/**
+ * A number with a fixed count of decimals, the separator in the reader's
+ * language: "1.5" in English, "1,5" in Portuguese. The digits are
+ * `toFixed`'s, so English reads byte for byte as it did before it was
+ * translated (`Intl` rounds a half its own way: 1.15 is "1.2" there and
+ * "1.1" for `toFixed`, which reads the double as stored).
+ */
+export const decimal = (v: number, digits: number): string =>
+	v.toFixed(digits).replace('.', decimalSeparator());
+
+const decimalSeparator = (): string =>
+	new Intl.NumberFormat(getLocale()).formatToParts(1.5).find((p) => p.type === 'decimal')?.value ??
+	'.';
+
 /** Upper case by the language's rules, for a title shown in a mono label. */
 export const upper = (s: string): string => s.toLocaleUpperCase(getLocale());
 

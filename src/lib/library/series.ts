@@ -3,6 +3,7 @@ import type { Kind, Rating, SeriesCard } from './types.ts';
 import { kindFacts, kindLayout } from './kinds.ts';
 import { baseToEdition } from './editions.ts';
 import type { PageRow } from './dupes.ts';
+import { decimal } from '../i18n/format.ts';
 
 /**
  * The series screen's rules, as pure functions. Everything the screen derives
@@ -926,5 +927,5 @@ export function formatBytes(bytes: number): string {
 		v /= 1000;
 		u++;
 	}
-	return `${v >= 100 || u === 0 ? Math.round(v) : v.toFixed(1)} ${units[u]}`;
+	return `${v >= 100 || u === 0 ? Math.round(v) : decimal(v, 1)} ${units[u]}`;
 }

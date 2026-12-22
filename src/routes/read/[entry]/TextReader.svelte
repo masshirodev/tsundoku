@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { num } from '$lib/i18n/format';
 	import { editionHere } from '$lib/web/room';
 	import { SERVER_OUT, nobodyAnswered, notDone } from '$lib/web/words';
 	import { END_PAGE_CONTROLS, endSheetOpen, holdWheelForEndSheet } from '$lib/reader/library-row';
@@ -3246,9 +3247,7 @@
 			<TextScreen
 				kind="end"
 				title={series.title}
-				where="{webNovel ? 'WEB NOVEL' : 'NOVEL'} · {reached.toLocaleString(
-					'en-US'
-				)} OF {chapters.length.toLocaleString('en-US')}"
+				where="{webNovel ? 'WEB NOVEL' : 'NOVEL'} · {num(reached)} OF {num(chapters.length)}"
 				missing={!nextEntry.available ? short(nextEntry) : null}
 				{askRating}
 				{rating}

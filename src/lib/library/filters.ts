@@ -1,5 +1,6 @@
 import { KINDS, kindFacts } from './kinds.ts';
 import { DEFAULT_MIN, minLabel, RATING_MAX } from './rating.ts';
+import { dateWords } from '../i18n/format.ts';
 
 /**
  * The library's FILTER panel (doc/FILTERS.md). Shelves are *where*, filters
@@ -185,8 +186,6 @@ export function withFilters(params: URLSearchParams, f: Filters): URLSearchParam
 
 const PROGRESS_LABEL: Record<Progress, string> = { unread: 'UNREAD', read: 'READ' };
 
-const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-
 /**
  * The filters in words, for the section label ("02 — ALL · MANHWA · RATED 4+ ·
  * NOT FAV"): the kind first, then the rest in the panel's order.
@@ -201,7 +200,9 @@ export function filterWords(f: Filters): string[] {
 	if (f.form) words.push(FORM_LABEL[f.form]);
 	if (f.lang) words.push(f.lang.toUpperCase());
 	if (f.added)
-		words.push(`SINCE ${Number(f.added.slice(8))} ${MONTHS[Number(f.added.slice(5, 7)) - 1]}`);
+		words.push(
+			`SINCE ${dateWords(new Date(Number(f.added.slice(0, 4)), Number(f.added.slice(5, 7)) - 1, Number(f.added.slice(8))))}`
+		);
 	if (f.dl !== null) words.push(f.dl ? 'DOWNLOADED' : 'NOT DOWNLOADED');
 	if (f.followed) words.push('FOLLOWED');
 	if (f.progress) words.push(PROGRESS_LABEL[f.progress]);
