@@ -551,7 +551,7 @@ export async function decide(
 	if (!pair) throw new Error('no such pair');
 	if (decision === 'keep' && keep !== pair.a.entryId && keep !== pair.b.entryId)
 		throw new Error('keep which?');
-	const { refused, failed } = await applyPending();
+	const { refused, failed } = await settleWaiting();
 	getDb()
 		.prepare(
 			`INSERT OR REPLACE INTO dupe_decisions (pair, decision, keep, moves, at) VALUES (?, ?, ?, ?, ?)`
@@ -595,8 +595,12 @@ export async function deleteForCopy(
 	throw new Error(stuck.error);
 }
 
-/** UNDO: the last decision forgotten, if it hasn't been carried out. */
+/**
+ * UNDO: the last decision forgotten, if it hasn't been carried out, nor is being:
+ * one whose files have begun to move can't be taken back.
+ */
 export function undoDecision(key: string): boolean {
+	if (carrying.has(key)) return false;
 	return (
 		getDb().prepare(`DELETE FROM dupe_decisions WHERE pair = ? AND applied_at IS NULL`).run(key)
 			.changes > 0
@@ -634,17 +638,90 @@ function seriesOfEntries(ids: number[]): number[] {
  * decision that cannot be carried out neither aborts the ones behind it nor
  * takes the caller down -- the library's own load calls this on every load.
  */
-export async function applyPending(now = Date.now()): Promise<PendingApplied> {
+export function applyPending(
+	now = Date.now(),
+	/** Told of each decision as it is done with. */
+	each: (pair: string, how: Carried) => void = () => {},
+	/** Decisions to leave waiting this time. */
+	leave: ReadonlySet<string> = new Set()
+): Promise<PendingApplied> {
+	const waiting = (
+		getDb()
+			.prepare(`SELECT pair, decision, keep, moves FROM dupe_decisions WHERE applied_at IS NULL`)
+			.all() as Waiting[]
+	).filter((d) => !carrying.has(d.pair) && !leave.has(d.pair));
+	for (const d of waiting) carrying.add(d.pair);
+	const done = line.then(() => carryOut(waiting, now, each));
+	line = done.catch(() => {});
+	return done;
+}
+
+type Waiting = { pair: string; decision: Decision; keep: number | null; moves: number };
+/** What became of one decision. */
+export type Carried = { applied: true } | { refused: string } | { failed: string };
+
+/** The decisions being carried out, or next in line to be. */
+const carrying = new Set<string>();
+export const isCarrying = (pair: string): boolean => carrying.has(pair);
+/** One carrying-out at a time: two at once would move one book's files twice. */
+let line: Promise<unknown> = Promise.resolve();
+
+/** The copies that decisions not carried out yet send away. */
+export function goingCopies(): Set<number> {
+	const rows = getDb()
+		.prepare(
+			`SELECT pair, keep FROM dupe_decisions
+			WHERE applied_at IS NULL AND decision = 'keep' AND keep IS NOT NULL`
+		)
+		.all() as { pair: string; keep: number }[];
+	return new Set(
+		rows.flatMap((r) =>
+			r.pair
+				.split(',')
+				.map(Number)
+				.filter((id) => id !== r.keep)
+		)
+	);
+}
+
+/** The review's queue without the pairs a waiting decision is about to end. */
+export function openQueue(reveal: boolean): Pair[] {
+	const going = goingCopies();
+	return reviewQueue(reveal).filter((p) => !going.has(p.a.entryId) && !going.has(p.b.entryId));
+}
+
+/**
+ * Carry out what waits before going on. A decision or two is awaited; many settled
+ * together are a job that goes on by itself (dupes-many.ts), since nobody can wait
+ * for a hundred books' files.
+ *
+ * `again` tries what failed in that job once more. A screen that only loads does
+ * not: it is read again when the job ends, and would start it again for good.
+ */
+export async function settleWaiting(again = true): Promise<Decided> {
+	const { moveInBackground, movesFailed } = await import('./dupes-many.ts');
+	if (moveInBackground(again)) return { refused: [], failed: [] };
+	const leave = again ? undefined : movesFailed();
+	const { refused, failed } = await applyPending(Date.now(), undefined, leave);
+	return { refused, failed };
+}
+
+async function carryOut(
+	waiting: Waiting[],
+	now: number,
+	each: (pair: string, how: Carried) => void
+): Promise<PendingApplied> {
 	const db = getDb();
-	const waiting = db
-		.prepare(`SELECT pair, decision, keep, moves FROM dupe_decisions WHERE applied_at IS NULL`)
-		.all() as { pair: string; decision: Decision; keep: number | null; moves: number }[];
 	let applied = 0;
 	const refused: Refusal[] = [];
 	const failed: PendingFailed[] = [];
 	const touched = new Set<number>();
 	for (const d of waiting) {
 		const [a, b] = d.pair.split(',').map(Number);
+		const over = (how: Carried) => {
+			carrying.delete(d.pair);
+			each(d.pair, how);
+		};
 		try {
 			if (d.decision === 'keep' && d.keep)
 				await keepOne(d.keep, d.keep === a ? b : a, now, d.moves === 1);
@@ -654,6 +731,7 @@ export async function applyPending(now = Date.now()): Promise<PendingApplied> {
 			if (e instanceof DupeRefused) {
 				db.prepare(`DELETE FROM dupe_decisions WHERE pair = ?`).run(d.pair);
 				refused.push({ pair: d.pair, decision: d.decision, reason: e.message });
+				over({ refused: e.message });
 			} else {
 				console.error(
 					'tsundoku: the duplicates review could not carry a decision out:',
@@ -661,11 +739,9 @@ export async function applyPending(now = Date.now()): Promise<PendingApplied> {
 					d.decision,
 					e
 				);
-				failed.push({
-					pair: d.pair,
-					decision: d.decision,
-					error: e instanceof Error ? e.message : String(e)
-				});
+				const why = e instanceof Error ? e.message : String(e);
+				failed.push({ pair: d.pair, decision: d.decision, error: why });
+				over({ failed: why });
 			}
 			continue;
 		}
@@ -674,6 +750,7 @@ export async function applyPending(now = Date.now()): Promise<PendingApplied> {
 		// no cover, and a pair added before the try queued one for nothing.
 		for (const id of seriesOfEntries([a, b])) touched.add(id);
 		applied += 1;
+		over({ applied: true });
 	}
 	// A series deleted since (KEEP's loser, a grouped singleton) has no row: nothing to make.
 	if (touched.size)

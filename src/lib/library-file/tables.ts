@@ -504,7 +504,8 @@ export const TABLES = {
 		by: { pair: 'the `settled` record’s `a` and `b`, when both are in the file' },
 		out: {
 			keep: 'the copy kept when one was deleted: then the pair is not in the file',
-			moves: 'the series that copy ended in, as `keep`'
+			moves: 'the series that copy ended in, as `keep`',
+			batch: 'which decisions share an UNDO, until they are carried out: only those are in the file'
 		}
 	},
 	settings: {

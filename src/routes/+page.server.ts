@@ -2,7 +2,8 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import { m } from '$lib/paraglide/messages';
 import { kindFacts, type Kind } from '$lib/library/kinds';
 import type { Actions, PageServerLoad } from './$types';
-import { applyPending, offerFold, reviewQueue } from '$lib/server/dupes';
+import { offerFold, openQueue, settleWaiting } from '$lib/server/dupes';
+import { manyCount, moveNow } from '$lib/server/dupes-many';
 import { linkQueueCount } from '$lib/server/catalogue';
 import { tmdbQueueCount } from '$lib/server/tmdb-links';
 import { ranobeQueueCount } from '$lib/server/ranobe-review';
@@ -132,14 +133,17 @@ export const load: PageServerLoad = async ({ url, cookies, parent }) => {
 	// Duplicate books (doc/DUPLICATE-BOOKS.md): a decision the review left
 	// waiting is carried out, then the pairs still to review are counted. A
 	// decision that cannot be carried out is answered and logged by
-	// `applyPending` itself; this is the belt to that braces -- the library's
+	// `applyPending` itself, and many settled together go on as a job (dupes-many.ts):
+	// the library doesn't wait for them. This is the belt to that braces -- the library's
 	// own load is never the place a review's fault becomes a 500.
 	try {
-		await applyPending();
+		await settleWaiting(false);
 	} catch (e) {
 		console.error('tsundoku: carrying out the duplicates review failed:', e);
 	}
-	const dupes = reviewQueue(reveal).length;
+	const pairs = openQueue(reveal);
+	const dupes = pairs.length;
+	const dupesMany = manyCount(pairs);
 	// Catalogue links AniList found, not for certain (doc/LINKS.md).
 	// One review for both catalogues (doc/RANOBE.md, "The review").
 	const ranobe = ranobeQueueCount();
@@ -218,6 +222,8 @@ export const load: PageServerLoad = async ({ url, cookies, parent }) => {
 		// FIRST READ's open steps (doc/ONBOARDING.md): while the list is the library.
 		firstRead: total === 0 && !scan ? firstReadExtras(reveal) : null,
 		dupes,
+		dupesMany,
+		dupesMove: moveNow(reveal),
 		toLink,
 		toLinkPublic,
 		// FOLLOWED is a filter while something the viewer can see is followed (doc/DOWNLOADS.md).

@@ -182,6 +182,44 @@ it('stops at a page it can’t read, and at ten missing in a row, noting none of
 	expect(notes()).toEqual([]);
 });
 
+it('goes past ten that are gone, when a gallery it answered before still answers', async () => {
+	for (let n = 0; n < 13; n++) book(series('Paper Comet'), local(1000 + n));
+	const asked: string[] = [];
+	const ask = async (g: string) => (asked.push(g), g === '1000' || g === '1012' ? PAGE : null);
+	expect(await askLanguages(ask, { pauseMs: 0 })).toEqual({
+		filled: 2,
+		unsettled: 11,
+		left: 0,
+		stopped: null
+	});
+	expect(asked.filter((g) => g === '1000')).toHaveLength(2);
+	expect(notes()).toHaveLength(13);
+});
+
+it.each([
+	['is gone too', async () => null],
+	['is a wall', async () => ({ title: 'Just a moment…' })],
+	[
+		'is refused',
+		async () => {
+			throw new Error('HTTP error 403');
+		}
+	]
+])('stops at ten missing when the one it answered before %s', async (_, after) => {
+	for (let n = 0; n < 12; n++) book(series('Paper Comet'), local(1000 + n));
+	let calls = 0;
+	const ask = async () => (++calls === 1 ? PAGE : calls <= 11 ? null : after());
+	const r = await askLanguages(ask, { pauseMs: 0 });
+	expect(calls).toBe(12);
+	expect(r).toMatchObject({ filled: 1, unsettled: 0, left: 11 });
+	expect(r.stopped).toMatch(/10 galleries in a row/);
+	expect(notes()).toHaveLength(1);
+	// The next run knows it from the notes.
+	calls = 1;
+	expect((await askLanguages(ask, { pauseMs: 0 })).stopped).toMatch(/10 galleries in a row/);
+	expect(notes()).toHaveLength(1);
+});
+
 it('keeps to a limit', async () => {
 	for (let n = 0; n < 3; n++) book(series('Paper Comet'), local(1000 + n));
 	expect(await askLanguages(async () => PAGE, { pauseMs: 0, limit: 2 })).toMatchObject({

@@ -84,6 +84,16 @@ export function fillLanguages(now = Date.now()): number {
 	return said.length;
 }
 
+/** A gallery the site had a page for: only one that gave a language is sure to be such. */
+const lastAnswered = (): string | null =>
+	(getDb()
+		.prepare(
+			`SELECT gallery FROM language_found WHERE how = 'site' AND language <> ''
+			ORDER BY at DESC, entry_id DESC LIMIT 1`
+		)
+		.pluck()
+		.get() as string | undefined) ?? null;
+
 /** What the site answered for one gallery; null when it has no such gallery. */
 export type AskGallery = (gallery: string) => Promise<GalleryPage | null>;
 
@@ -97,7 +107,10 @@ export type Asked = {
 	stopped: string | null;
 };
 
-/** So many galleries in a row that aren't there say the site changed, not that they went. */
+/**
+ * So many galleries in a row that aren't there may be the site changed, and not
+ * that they went: one it answered before is asked again to tell which.
+ */
 const MISSING_IN_A_ROW = 10;
 
 /**
@@ -120,6 +133,14 @@ export async function askLanguages(
 	const books = waiting.slice(0, o.limit);
 	const r: Asked = { filled: 0, unsettled: 0, left: waiting.length, stopped: null };
 	let missing: Found[] = [];
+	let answered = lastAnswered();
+	/** With a gallery's page: a wall in the site's place is no answer. */
+	const stillAnswers = async (b: GalleryBook) => {
+		if (!answered) return false;
+		await new Promise((done) => setTimeout(done, o.pauseMs));
+		const page = await ask(answered).catch(() => null);
+		return page !== null && languageFromPage(b, page) !== 'unread';
+	};
 	for (const [i, b] of books.entries()) {
 		if (i) await new Promise((done) => setTimeout(done, o.pauseMs));
 		let page: GalleryPage | null;
@@ -144,10 +165,17 @@ export async function askLanguages(
 		if (!page) {
 			missing.push(found);
 			if (missing.length < MISSING_IN_A_ROW) continue;
+			if (await stillAnswers(b)) {
+				put(missing, 'site', Date.now());
+				r.unsettled += missing.length;
+				missing = [];
+				continue;
+			}
 			r.stopped = `${missing.length} galleries in a row are not there`;
 			missing = [];
 			break;
 		}
+		answered = b.gallery;
 		put([...missing, found], 'site', Date.now());
 		r.unsettled += missing.length + (found.language ? 0 : 1);
 		r.filled += found.language ? 1 : 0;

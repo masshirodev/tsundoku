@@ -2347,6 +2347,15 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 		const has = conn.prepare(`SELECT name FROM pragma_table_info('dupe_decisions')`);
 		if (!has.pluck().all().includes('moves'))
 			conn.exec(`ALTER TABLE dupe_decisions ADD COLUMN moves INTEGER NOT NULL DEFAULT 0`);
+	},
+
+	// Migration 103: the decisions settled together (doc/DUPLICATE-BOOKS.md, "Many
+	// at once") share a number, so one UNDO forgets them all; null is a decision of
+	// its own. Run again, it changes nothing.
+	(conn) => {
+		const has = conn.prepare(`SELECT name FROM pragma_table_info('dupe_decisions')`);
+		if (!has.pluck().all().includes('batch'))
+			conn.exec(`ALTER TABLE dupe_decisions ADD COLUMN batch INTEGER`);
 	}
 ];
 

@@ -316,7 +316,14 @@ test('the network off: the library, a rating, a setting and the lists work, and 
 	expect(settings).toContain('KEPT IN THIS BROWSER');
 	expect(settings).toContain('○ OFFLINE · SIGN-INS NEED THE INTERNET');
 	await settingIsStill(page, name);
-	for (const path of ['/highlights', '/history', '/duplicates', '/links', '/downloads']) {
+	for (const path of [
+		'/highlights',
+		'/history',
+		'/duplicates',
+		'/duplicates/many',
+		'/links',
+		'/downloads'
+	]) {
 		await page.goto(path);
 		await booted(page);
 		await saysNoWorkstation(page, path);
@@ -506,7 +513,15 @@ test('THIS PHONE: a setting is saved with the network off, and every screen says
 		expect(said).toContain('KEPT ON THIS DEVICE · ONE VALUE FOR THE LIBRARY');
 		expect(said).not.toContain('THIS BROWSER · ONE VALUE');
 		await settingIsStill(page, name);
-		for (const path of ['/', '/highlights', '/history', '/duplicates', '/links', '/downloads']) {
+		for (const path of [
+			'/',
+			'/highlights',
+			'/history',
+			'/duplicates',
+			'/duplicates/many',
+			'/links',
+			'/downloads'
+		]) {
 			await page.goto(path);
 			await booted(page);
 			await saysNoWorkstation(page, path);

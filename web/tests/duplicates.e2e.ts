@@ -212,6 +212,36 @@ test('KEEP takes the other copy out of the library, and its file stays in the fo
 	]);
 });
 
+test('MANY AT ONCE settles in the browser too, and leaves the files in the folder', async ({
+	page,
+	browserName
+}) => {
+	test.setTimeout(300_000);
+	const { root } = await pickAndScan(page, browserName);
+	await reveal(page);
+	await page.goto('/duplicates/many');
+	await started(page);
+	// The one pair says no language in one copy or both, or says it: whichever part it is in.
+	const row = page.locator('.row');
+	await expect(row).toHaveCount(1, { timeout: 30_000 });
+	const box = row.getByRole('checkbox');
+	if ((await box.getAttribute('aria-checked')) === 'false') await box.click();
+	await page
+		.locator('.settle')
+		.getByRole('button', { name: /^SETTLE 1/ })
+		.click();
+	const sheet = page.getByRole('dialog');
+	await expect(sheet).toContainText('YOUR OWN FILES STAY');
+	await expect(sheet).not.toContainText(/TRASH|WORKSTATION/);
+	await sheet.getByRole('button', { name: 'SETTLE 1', exact: true }).click();
+	await expect(page.getByText('1 BOOK SETTLED')).toBeVisible();
+	await page.goto('/');
+	await started(page);
+	await expect(page.getByText(/^1 DUPLICATE (LEFT|WENT|IS)/)).toBeVisible({ timeout: 30_000 });
+	const small = join(root, 'Hentoid', 'made-up', 'drawn - Paper Comet Small - [2]');
+	expect(readdirSync(small)).toContain('0005.jpg');
+});
+
 test('a page hashes here as sharp hashes it on a computer, whatever it is kept as', async ({
 	page
 }) => {
