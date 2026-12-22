@@ -3540,6 +3540,7 @@
 	"cover_frame_none": "{entry} GAVE NO FRAME · TRY ANOTHER",
 	"cover_not_yet": "NOT YET HERE",
 	"cover_frame_not_yet": "NOT YET IN A BROWSER OR ON THE PHONE: A FRAME OF A VIDEO · AN EPISODE WHOSE SOURCE GIVES A PICTURE CAN BE PICKED",
+	"cover_frame_not_kept": "A FRAME OF AN EPISODE THAT ISN’T KEPT HERE: NOT YET IN A BROWSER OR ON THE PHONE · ONE KEPT HERE, OR ONE WHOSE SOURCE GIVES A PICTURE, CAN BE PICKED",
 	"cover_the_cut": "The cut",
 	"cover_cut_label": "The tile’s frame over the picture",
 	"cover_cut_left": "← LEFT",

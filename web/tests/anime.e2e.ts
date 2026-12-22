@@ -400,7 +400,10 @@ test('a tab that plays on from another’s server asks afresh when that tab clos
  * the series added, its DOWNLOAD asked for that one episode, and the file
  * waited for. Answers the episode's address in the player.
  */
-async function keepFirst(page: Page, show: Show): Promise<string> {
+async function keepFirst(
+	page: Page,
+	show: Show
+): Promise<{ episode: string; series: string; id: number }> {
 	await page.goto(`/browse/${SOURCE.id}`);
 	await page
 		.locator('a[href^="/downloads/source/"]', { hasText: SHOWS[show] })
@@ -447,8 +450,12 @@ async function keepFirst(page: Page, show: Show): Promise<string> {
 			{ timeout: 300_000, intervals: [2000] }
 		)
 		.toBe(206);
-	return `/read/${id}`;
+	return { episode: `/read/${id}`, series, id };
 }
+
+/** What the tab's own server answers a GET of [path] with. */
+const statusOf = (page: Page, path: string) =>
+	page.evaluate((path) => fetch(path).then((r) => r.status), path);
 
 for (const show of ['hls', 'mp4'] as const)
 	test(`an ${show.toUpperCase()} episode kept in a tab plays, seeks and draws its subtitles with the network off`, async ({
@@ -456,7 +463,7 @@ for (const show of ['hls', 'mp4'] as const)
 		browserName
 	}) =>
 		world({ baseURL, browserName }, `keep-${show}`, async ({ page, engine }) => {
-			const episode = await keepFirst(page, show);
+			const { episode } = await keepFirst(page, show);
 			// Kept in slices: no call to the engine for a video was answered with more.
 			expect(largest(engine)).toBeLessThanOrEqual(VIDEO_SLICE);
 			const asked = engine.videos.length;
@@ -497,3 +504,68 @@ test.describe('as the phone app sees it', () => {
 			}
 		});
 });
+
+test('a kept episode’s bar shows its own frames, and one of them can be the series’ cover', async ({
+	baseURL,
+	browserName
+}) =>
+	world({ baseURL, browserName }, 'kept-frames', async ({ page }) => {
+		const { episode, series, id } = await keepFirst(page, 'mp4');
+		// Drawn in the tab's own worker once the file is kept, before it is ever played.
+		await expect
+			.poll(() => statusOf(page, `/api/anime/sprite/${id}`), {
+				timeout: 120_000,
+				intervals: [2000]
+			})
+			.toBe(200);
+		// One tile each 10 s of the 60 s episode, ten to a row, each a frame and not black.
+		const sheet = await page.evaluate(async (id) => {
+			const shown = await createImageBitmap(await (await fetch(`/api/anime/sprite/${id}`)).blob());
+			const canvas = new OffscreenCanvas(shown.width, shown.height);
+			const ctx = canvas.getContext('2d')!;
+			ctx.drawImage(shown, 0, 0);
+			const lit = Array.from({ length: 6 }, (_, i) => {
+				const [r, g, b] = ctx.getImageData(i * 160 + 80, 45, 1, 1).data;
+				return r + g + b > 60;
+			});
+			return { width: shown.width, height: shown.height, lit };
+		}, id);
+		expect(sheet).toEqual({ width: 1600, height: 90, lit: [true, true, true, true, true, true] });
+
+		await page.goto(episode);
+		await expect(page.locator('.player')).toBeVisible({ timeout: 60_000 });
+		await plays(page);
+		const frame = page.locator('.scrubrow .track .tip .frame');
+		const tileAt = async (share: number) => {
+			// A move elsewhere first brings the controls back, as a pointer's does.
+			await page.mouse.move(120, 120);
+			await page.mouse.move(640, 300);
+			const bar = (await page.locator('.scrubrow .track').boundingBox())!;
+			await page.mouse.move(bar.x + share * bar.width, bar.y + bar.height / 2, { steps: 3 });
+			await expect(frame).toBeVisible();
+			return frame.evaluate((e) => getComputedStyle(e).backgroundPosition);
+		};
+		const early = await tileAt(0.15);
+		await expect(frame).toHaveCSS('background-image', new RegExp(`/api/anime/sprite/${id}`));
+		expect(await tileAt(0.85)).not.toBe(early);
+
+		// The cover picker: the kept episode's frame can be taken, the others' not yet.
+		await page.goto(`${series}/edit`);
+		await page.locator('[data-cover-change]').click();
+		const picker = page.locator('[data-cover-picker]');
+		await picker.locator('[data-way="frame"]').click();
+		const kept = picker.locator(`[data-episode="${id}"]`);
+		await expect(kept).toBeEnabled({ timeout: 60_000 });
+		await expect(kept).not.toContainText('NOT YET HERE');
+		const streamed = picker.locator(`[data-episode]:not([data-episode="${id}"])`).first();
+		await expect(streamed).toBeDisabled();
+		await expect(streamed).toContainText('NOT YET HERE');
+		await expect(picker).toContainText('A FRAME OF AN EPISODE THAT ISN’T KEPT HERE');
+		await kept.click();
+		await expect(picker.getByRole('slider')).toBeVisible({ timeout: 60_000 });
+		await picker.getByRole('button', { name: 'USE THIS COVER' }).click();
+		await expect(picker).toHaveCount(0);
+		await page.getByRole('button', { name: /^SAVE( \d)?$/ }).click();
+		await expect(page).toHaveURL(new RegExp(`${series}(\\?.*)?$`), { timeout: 60_000 });
+		await expect(page.locator('.band', { hasText: 'EDITED · COVER' })).toBeVisible();
+	}));

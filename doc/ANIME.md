@@ -701,7 +701,11 @@ screen but the video, and the subtitles, until a tap.
     another entry's (an id SQLite reused), so nothing that changes a file has
     to remember it, and no migration is needed. The tile shown is the frame
     nearest the time, at most 5 s off. Until the sheet exists the tip shows
-    the time alone.
+    the time alone. **In a tab** the same sheet, each tile the key frame at or
+    before its time, is drawn in the server's worker with WebCodecs and an OffscreenCanvas
+    (`media/frames.ts`, "Episode pictures"), as soon as the episode is kept
+    rather than at its first play, and never beside the keep of another:
+    the media jobs take turns (`media/turn.ts`).
   - **A stream**: no sprite, which would mean reading the whole episode.
     The player keeps a second, hidden picture on the server's **lowest**
     quality, through the same loopback addresses, seeks it to the time under
@@ -1425,8 +1429,8 @@ same player.
 | Opening and ending from the source, or from AniSkip      | yes                           | yes                                                    | yes                                        |
 | Opening and ending from a fingerprint                    | yes                           | no: ffmpeg reads the sound                             | no                                         |
 | An episode's picture from its source                     | yes                           | yes                                                    | yes                                        |
-| An episode's picture from a frame                        | yes                           | no: ffmpeg takes the frame, so the placeholder stays   | no                                         |
-| The seek preview                                         | a sprite, or a second picture | the time alone: no second picture                      | the second picture, where a pointer hovers |
+| An episode's picture from a frame                        | yes                           | a kept file's, drawn here; a stream's: no              | no: nothing is kept there                  |
+| The seek preview                                         | a sprite, or a second picture | a kept file's sprite; a stream's: the time             | the second picture, where a pointer hovers |
 | Clips                                                    | yes                           | no: ffmpeg cuts them. MARK IN reads `SELF-HOSTED ONLY` | no, the same                               |
 | Keeping an episode                                       | yes                           | yes, with mediabunny ("Downloading")                   | not yet                                    |
 
@@ -1536,7 +1540,13 @@ episode's picture is made on the workstation
    stale when the engine restarts, so it's fetched soon after the list
    arrives and kept as a file; one that no longer answers falls through to a
    frame.
-2. **A frame of the downloaded file.**
+2. **A frame of the downloaded file.** In a tab, with no ffmpeg, the frame is
+   drawn in the server's worker (`src/lib/server/media/frames.ts`): mediabunny
+   reads the kept file in pieces through the server's own files, WebCodecs
+   decodes from the key frame before the time, and an OffscreenCanvas gives the
+   PNG the rest of this takes. Only where the worker has `VideoDecoder` and
+   `OffscreenCanvas` (`drawsFrames` in `edition.ts`); Chromium 153 and Firefox
+   155 both do. Never of a stream: that frame stays ffmpeg's.
 3. **A frame of the stream**: the first server, its lowest quality (360P is a
    segment of a megabyte or two), the video alone for a separate-audio source
    (`videoOnly`). ffmpeg reads it through the loopback proxy that downloads
@@ -1561,12 +1571,17 @@ so a file left by a deleted entry is never shown for a new one with its id.
 
 **As a cover** ([`COVERS.md`](COVERS.md), "A frame"), the picture is made again at
 its full size: the source's own, else a frame of the file, else one of the stream at
-its **best** quality (`fullPicture`).
+its **best** quality (`fullPicture`). In a tab, the cover picker can take an
+episode whose source gives a picture or that is kept here; the others' cells say
+NOT YET HERE, and the line above them says why (`can` in
+`api/series/[id]/cover/pick`).
 
 **When**: one at a time, in the background, 1.5 s apart, for episodes without
 one: on opening an anime's series screen (they show on the next visit), when
 the player resolves an episode (not incognito), and when a download lands.
-One that couldn't be made isn't tried again for six hours. The episode list
+One that couldn't be made isn't tried again for six hours, except by a download
+landing: its frame is read from the file just written, before the library has
+attached it. The episode list
 draws it over the striped placeholder, and so do the player's NEXT card and
 UP NEXT rows.
 

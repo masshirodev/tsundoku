@@ -27,6 +27,8 @@ import {
 } from '../season-facts.ts';
 import type { Kind } from '../../library/kinds.ts';
 import { wantPictures } from './pictures.ts';
+import { wantSprite } from './sprites.ts';
+import { inTurn } from '../media/turn.ts';
 import { keptOf } from '../../settings/catalog.ts';
 import { EngineError, engineDownSince } from '../engine/client.ts';
 import { isPaused, nextUp, queueOf, queueRows, recover, roomCame } from '../engine/queue.ts';
@@ -656,16 +658,19 @@ async function keepWithoutFfmpeg<
 				const res = await serveSubtitle(token);
 				subs.push({ lang: t.lang, text: await res.text() });
 			}
-			const kept = await media.keep({
-				src: pick.quality.src,
-				ask: askRoute,
-				path: o.path,
-				fits: async (need) => {
-					const room = await roomFor(o.dir);
-					return !room || fits(room, need);
-				},
-				progress: (done) => o.progress(Math.min(999, Math.round(done * 1000)))
-			});
+			// In the media jobs' turn: never beside a sheet being drawn (media/turn.ts).
+			const kept = await inTurn(() =>
+				media.keep({
+					src: pick.quality.src,
+					ask: askRoute,
+					path: o.path,
+					fits: async (need) => {
+						const room = await roomFor(o.dir);
+						return !room || fits(room, need);
+					},
+					progress: (done) => o.progress(Math.min(999, Math.round(done * 1000)))
+				})
+			);
 			if (!kept.video) {
 				rmSync(o.path, { force: true });
 				throw new AnimeDownloadError('The stream had no picture', 'source');
@@ -741,8 +746,12 @@ export async function runAnimeOnce(d: AnimeDeps): Promise<number> {
 		const file = await downloadEpisode(job.entryId, d);
 		d.db.prepare(`DELETE FROM download_queue WHERE entry_id = ?`).run(job.entryId);
 		d.arrived?.(file);
-		// Its picture from the file, if it has none yet (doc/ANIME.md, "Episode pictures").
-		wantPictures([job.entryId], d.db);
+		// Its picture from the file, if it has none yet (doc/ANIME.md, "Episode pictures"),
+		// even if one was tried and failed while it streamed.
+		wantPictures([job.entryId], d.db, file);
+		// A computer cuts the sheet when the episode is first played; a tab draws it
+		// now, so the bar has its frames the first time.
+		if (!runsFfmpeg(edition())) wantSprite(job.entryId, file);
 		return 1;
 	} catch (err) {
 		const f = err instanceof AnimeDownloadError ? err.failure : 'source';

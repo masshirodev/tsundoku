@@ -2,7 +2,8 @@ import { spawn } from 'node:child_process';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from '../fspath.ts';
 import { coverDir } from '../covers.ts';
-import { edition, runsFfmpeg } from '../edition.ts';
+import { drawsFrames, edition, runsFfmpeg } from '../edition.ts';
+import { inTurn } from '../media/turn.ts';
 import { episodeFile } from './streams.ts';
 import {
 	SPRITE_COLS,
@@ -32,6 +33,10 @@ import {
  * Only a file is read: a stream's preview is the player's own (a hidden
  * second picture, fetched only while the pointer is on the scrubber), since a
  * sprite of a stream would mean reading the whole episode.
+ *
+ * With no ffmpeg (a tab), the same sheet is drawn by `media/frames.ts`, from
+ * the same key frames, where the worker has WebCodecs (`drawsFrames`), and
+ * made after the episode is kept as well as when it is first played.
  */
 
 const FFMPEG = () => process.env.FFMPEG ?? 'ffmpeg';
@@ -202,20 +207,27 @@ function run(args: string[]): Promise<void> {
  * null when the episode has no file (or ffmpeg could not read it). A sprite
  * already current is returned as it is.
  */
-export async function makeSprite(entryId: number, now = Date.now()): Promise<Sprite | null> {
+export async function makeSprite(
+	entryId: number,
+	now = Date.now(),
+	/** The file just kept, before the library has attached it (`wantSprite`). */
+	kept?: string
+): Promise<Sprite | null> {
 	const have = await currentSprite(entryId);
 	if (have) return have;
-	const file = episodeFile(entryId);
+	const ffmpeg = runsFfmpeg(edition());
+	if (!ffmpeg && !drawsFrames(edition())) return null;
+	const file = kept ?? episodeFile(entryId);
 	if (!file) return null;
 	const before = await fileStamp(file);
-	const length = await lengthOf(file);
-	if (!before || !length) return null;
-	const count = Math.max(1, Math.ceil(length / SPRITE_EVERY_S));
-	const rows = Math.ceil(count / SPRITE_COLS);
+	if (!before) return null;
 	await mkdir(join(coverDir(), 'episodes'), { recursive: true });
 	const partial = `${spritePath(entryId)}.partial.jpg`;
+	let count: number;
 	try {
-		await run(spriteArgs(file, rows, partial));
+		const made = ffmpeg ? await withFfmpeg(file, partial) : await drawn(file, partial);
+		if (made === null) return null;
+		count = made;
 	} catch (e) {
 		await rm(partial, { force: true });
 		throw e;
@@ -242,9 +254,39 @@ export async function makeSprite(entryId: number, now = Date.now()): Promise<Spr
 	return currentSprite(entryId);
 }
 
+/** The sheet by ffmpeg into [partial]; its tile count, or null when the file has no length. */
+async function withFfmpeg(file: string, partial: string): Promise<number | null> {
+	const length = await lengthOf(file);
+	if (!length) return null;
+	const count = Math.max(1, Math.ceil(length / SPRITE_EVERY_S));
+	await run(spriteArgs(file, Math.ceil(count / SPRITE_COLS), partial));
+	return count;
+}
+
+/** The same sheet drawn here, with no ffmpeg, in the media jobs' turn (`media/turn.ts`). */
+function drawn(file: string, partial: string): Promise<number | null> {
+	return inTurn(async () => {
+		const frames = await import('../media/frames.ts');
+		const length = await frames.lengthOf(file);
+		if (!length) return null;
+		const count = Math.max(1, Math.ceil(length / SPRITE_EVERY_S));
+		const jpg = await frames.sheet(file, {
+			everyS: SPRITE_EVERY_S,
+			count,
+			cols: SPRITE_COLS,
+			w: SPRITE_W,
+			h: SPRITE_H
+		});
+		if (!jpg) return null;
+		await writeFile(partial, jpg);
+		return count;
+	});
+}
+
 // ---- the queue ------------------------------------------------------------------------------------
 
-const queue = new Set<number>();
+/** Each episode asked for, and the file it was kept as where one was just written. */
+const queue = new Map<number, string | undefined>();
 const failedAt = new Map<number, number>();
 let draining: Promise<void> | null = null;
 
@@ -255,12 +297,19 @@ let draining: Promise<void> | null = null;
  * page load, and incognito never does. A hidden series' episode gets one
  * too: the file is local, and reading it tells nobody anything.
  */
-export function wantSprite(entryId: number): void {
-	if (!runsFfmpeg(edition())) return;
+export function wantSprite(
+	entryId: number,
+	/**
+	 * The file a download has just written: the library attaches it only once the
+	 * lane's pass is over, so the entry names none yet. Asked for again at once.
+	 */
+	kept?: string
+): void {
+	if (!runsFfmpeg(edition()) && !drawsFrames(edition())) return;
 	const at = failedAt.get(entryId);
-	if (at !== undefined && Date.now() - at < SPRITE_RETRY_MS) return;
-	if (!episodeFile(entryId)) return;
-	queue.add(entryId);
+	if (!kept && at !== undefined && Date.now() - at < SPRITE_RETRY_MS) return;
+	if (!kept && !episodeFile(entryId)) return;
+	queue.set(entryId, kept);
 	if (!draining)
 		draining = drain().finally(() => {
 			draining = null;
@@ -269,9 +318,13 @@ export function wantSprite(entryId: number): void {
 
 async function drain(): Promise<void> {
 	while (queue.size) {
-		const id = queue.values().next().value!;
+		const [id, kept] = queue.entries().next().value!;
 		queue.delete(id);
-		const made = await makeSprite(id).catch(() => null);
+		const made = await makeSprite(id, Date.now(), kept).catch((e: Error) => {
+			// A broken file waits SPRITE_RETRY_MS; said once, so the wait has a reason.
+			console.warn(`tsundoku: episode ${id}'s seek preview: ${e.message}`);
+			return null;
+		});
 		if (made) failedAt.delete(id);
 		else failedAt.set(id, Date.now());
 	}
