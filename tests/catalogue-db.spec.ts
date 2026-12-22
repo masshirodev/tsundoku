@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Before anything imports db.ts: getDb() reads this once and memoises.
 process.env.DATABASE_PATH = ':memory:';
@@ -1103,5 +1103,62 @@ describe('a comic’s link keeps its country and start year (migration 70)', () 
 		const facts = cat.unlink(id, NOW + 1);
 		cat.undoUnlink(cat.parseUnlinkFacts(JSON.stringify(facts), id)!);
 		expect(cols(id)).toEqual({ country: 'KR', year: 2010 });
+	});
+});
+
+describe('a 429 from AniList', () => {
+	/** A stand-in that answers the first ask with a 429 saying `after`, then answers. */
+	const limited = (after: string) => {
+		const calls: { q: string; at: number }[] = [];
+		cat.setAnilistFetch(async (_input, init) => {
+			const q = (JSON.parse(String(init?.body)) as { query: string }).query;
+			calls.push({ q, at: Date.now() - NOW });
+			if (calls.length === 1)
+				return new Response('', { status: 429, headers: { 'retry-after': after } });
+			return Response.json({ data: { q } });
+		});
+		return calls;
+	};
+	beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: NOW }));
+	afterEach(() => vi.useRealTimers());
+
+	it('waits as long as it says, asks again, and the next call waits behind it', async () => {
+		const calls = limited('5');
+		const a = cat.anilistPublic('{ a }');
+		const b = cat.anilistPublic('{ b }');
+		await vi.advanceTimersByTimeAsync(4_999);
+		expect(calls).toEqual([{ q: '{ a }', at: 0 }]);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(await a).toEqual({ q: '{ a }' });
+		expect(await b).toEqual({ q: '{ b }' });
+		expect(calls).toEqual([
+			{ q: '{ a }', at: 0 },
+			{ q: '{ a }', at: 5_000 },
+			{ q: '{ b }', at: 5_000 }
+		]);
+	});
+
+	it('reads a date as well as seconds, and waits until it', async () => {
+		const calls = limited(new Date(NOW + 8_000).toUTCString());
+		const a = cat.anilistPublic('{ a }');
+		await vi.advanceTimersByTimeAsync(7_999);
+		expect(calls).toHaveLength(1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(await a).toEqual({ q: '{ a }' });
+		expect(calls[1]).toEqual({ q: '{ a }', at: 8_000 });
+	});
+
+	it('past the cap, answers unreachable at once, and asks nothing more until then', async () => {
+		const calls = limited('3600');
+		// Settles with no clock moved: nothing was waited out.
+		await expect(cat.anilistPublic('{ a }')).rejects.toBeInstanceOf(cat.Unreachable);
+		await expect(cat.anilistPublic('{ b }')).rejects.toBeInstanceOf(cat.Unreachable);
+		expect(calls).toEqual([{ q: '{ a }', at: 0 }]);
+		await vi.advanceTimersByTimeAsync(3_600_000);
+		expect(await cat.anilistPublic('{ c }')).toEqual({ q: '{ c }' });
+		expect(calls).toEqual([
+			{ q: '{ a }', at: 0 },
+			{ q: '{ c }', at: 3_600_000 }
+		]);
 	});
 });

@@ -3,6 +3,7 @@ import { getDb } from './db.ts';
 import { IN_LIBRARY_SQL, VISIBLE_SQL } from './visibility.ts';
 import { sourceFlagSql } from './engine/source-flags.ts';
 import { SignedOut, Unreachable } from './catalogue.ts';
+import { inLine, retryAfter, stillHolds, stopsThePass } from './outbound.ts';
 import { ranobeToken } from './service-tokens.ts';
 import { cleanTitle, coverOnly, isAnime } from '../library/catalogue.ts';
 import {
@@ -113,11 +114,12 @@ export async function api<T>(
 		} catch (e) {
 			throw new Unreachable(String(e));
 		}
-		if (res.status === 429 && attempt === 0) {
-			const after = Number(res.headers.get('retry-after') ?? '10');
-			await new Promise((r) =>
-				setTimeout(r, Math.min(60, Number.isFinite(after) ? after : 10) * 1000)
-			);
+		if (res.status === 429) {
+			// Waited out once, up to the cap. Longer, or a second 429, is Ranobe
+			// not answering, not refusing: the pass stops and the rows wait.
+			const after = retryAfter(res.headers.get('retry-after'), 10);
+			if (attempt > 0 || !after.wait) break;
+			await new Promise((r) => setTimeout(r, after.ms));
 			continue;
 		}
 		if (res.status === 204) return null;
@@ -863,18 +865,21 @@ export function refreshUnits(work?: string): void {
  * Send what differs. Reads in batches of 500; a read Ranobe refuses by its
  * unit is kept with why and the rest go without it. A unit read here no
  * longer, that tsundoku once sent, is unread there. Then each work's rating
- * and favourite, with the entry's `rev`.
+ * and favourite, with the entry's `rev`. The rules every sender shares are
+ * doc/SENDING.md's.
  */
 export function flush(
 	o: { backfill?: boolean; now?: number } = {}
 ): Promise<{ read: number; unread: number; works: number; failed: number }> {
 	// One at a time: a chapter finished during the pass waits for it rather
-	// than sending the same reads beside it.
-	const run = flushing.then(() => flushNow(o));
-	flushing = run.catch(() => undefined);
-	return run;
+	// than sending the same reads beside it. Nothing inside a flush calls
+	// flush: it would wait on itself.
+	return inLine('ranobe', () => flushNow(o));
 }
-let flushing: Promise<unknown> = Promise.resolve();
+
+/** A failed call's status for `stopsThePass`: none when Ranobe did not answer. */
+const statusOf = (e: unknown) =>
+	e instanceof Refused ? e.status : e instanceof SignedOut ? 401 : undefined;
 
 async function flushNow(o: { backfill?: boolean; now?: number }) {
 	const db = getDb();
@@ -893,7 +898,17 @@ async function flushNow(o: { backfill?: boolean; now?: number }) {
 			`SELECT unit, read_at FROM ranobe_units u WHERE read_at IS NOT NULL AND sent_at IS NULL AND ${live}`
 		)
 		.all() as { unit: string; read_at: number }[];
-	const fail = db.prepare(`UPDATE ranobe_units SET failed_at = ?, error = ? WHERE unit = ?`);
+	// A failure is written only on a row that still wants what went: a unit
+	// read or unread again while its call was out is the next flush's.
+	const fail = (r: { unit: string; read_at: number | null }, e: unknown) => {
+		const held = stillHolds(r, ['read_at']);
+		db.prepare(
+			`UPDATE ranobe_units SET failed_at = ?, error = ? WHERE unit = ? AND ${held.sql}`
+		).run(now, why(e), r.unit, ...held.args);
+	};
+	// A success is written whatever the row wants now: sent_at says what Ranobe
+	// holds (a read, or none), and a want made meanwhile differs from it, so
+	// it goes in this pass's next step or the next flush.
 	const sent = db.prepare(
 		`UPDATE ranobe_units SET sent_at = ?, failed_at = NULL, error = NULL WHERE unit = ?`
 	);
@@ -915,7 +930,9 @@ async function flushNow(o: { backfill?: boolean; now?: number }) {
 			out.read += batch.length;
 			reads = reads.slice(500);
 		} catch (e) {
-			// All or nothing: the rows it names go aside, and the rest again.
+			// All or nothing: the rows it names go aside, and the rest again. A
+			// refusal that names none sets the whole batch aside; Ranobe not
+			// answering, or answering so for every row, ends the pass.
 			const bad = new Set(
 				e instanceof Refused && e.code === 'invalid_field'
 					? ((e.details.issues as { path: string }[] | undefined) ?? [])
@@ -925,9 +942,9 @@ async function flushNow(o: { backfill?: boolean; now?: number }) {
 					: []
 			);
 			const failed = bad.size ? batch.filter((_, i) => bad.has(i)) : batch;
-			for (const r of failed) fail.run(now, why(e), r.unit);
+			for (const r of failed) fail(r, e);
 			out.failed += failed.length;
-			if (!bad.size) break;
+			if (stopsThePass(statusOf(e))) return out;
 			reads = reads.filter((r) => !failed.includes(r));
 		}
 	}
@@ -941,11 +958,13 @@ async function flushNow(o: { backfill?: boolean; now?: number }) {
 			await api(`/me/reads/${encodeURIComponent(unit)}`, { method: 'DELETE' });
 		} catch (e) {
 			if (!(e instanceof Refused && e.status === 404)) {
-				fail.run(now, why(e), unit);
+				fail({ unit, read_at: null }, e);
 				out.failed += 1;
+				if (stopsThePass(statusOf(e))) return out;
 				continue;
 			}
 		}
+		// Ranobe holds no read of it now, whatever was marked meanwhile.
 		db.prepare(
 			`UPDATE ranobe_units SET sent_at = NULL, failed_at = NULL, error = NULL WHERE unit = ?`
 		).run(unit);
@@ -964,25 +983,26 @@ async function flushNow(o: { backfill?: boolean; now?: number }) {
 		)
 		.all() as { work: string; rating: number | null; favourite: number | null }[];
 	for (const w of works) {
+		// Sent, or failed, only if it still wants what went: a rating or FAV
+		// set while the PUT was out (wantWork) goes next flush. The values,
+		// not wanted_at: two wants can share a millisecond.
+		const held = stillHolds(w, ['rating', 'favourite']);
 		try {
 			await putEntry(w.work, {
 				...(w.rating !== null ? { rating: ratingOut(w.rating) } : {}),
 				...(w.favourite !== null ? { favourite: !!w.favourite } : {})
 			});
-			// Sent only if it still wants what went: a rating or FAV set while
-			// the PUT was out cleared sent_at (wantWork) and goes next flush.
 			db.prepare(
 				`UPDATE ranobe_works SET sent_at = ?, failed_at = NULL, error = NULL
-				WHERE work = ? AND rating IS ? AND favourite IS ?`
-			).run(now, w.work, w.rating, w.favourite);
+				WHERE work = ? AND ${held.sql}`
+			).run(now, w.work, ...held.args);
 			out.works += 1;
 		} catch (e) {
-			db.prepare(`UPDATE ranobe_works SET failed_at = ?, error = ? WHERE work = ?`).run(
-				now,
-				why(e),
-				w.work
-			);
+			db.prepare(
+				`UPDATE ranobe_works SET failed_at = ?, error = ? WHERE work = ? AND ${held.sql}`
+			).run(now, why(e), w.work, ...held.args);
 			out.failed += 1;
+			if (stopsThePass(statusOf(e))) return out;
 		}
 	}
 	return out;

@@ -15,6 +15,7 @@ import {
 	type Media
 } from './catalogue.ts';
 import * as ranobe from './ranobe.ts';
+import { inLine, stillHolds } from './outbound.ts';
 import {
 	cleanTitle,
 	coverOnly,
@@ -412,6 +413,9 @@ async function mal(
 		throw new Unreachable(String(e));
 	}
 	if (res.status === 401) throw new SignedOut('MAL refused the sign-in');
+	// Too many asks is MAL not answering now, not refusing the entry. Not
+	// waited out: a send waits for the next read or TRY AGAIN (doc/SENDING.md).
+	if (res.status === 429) throw new Unreachable('MAL 429');
 	if (!res.ok) throw new Error(`MAL ${res.status}`);
 	return res.json();
 }
@@ -906,13 +910,12 @@ function waitingRow(t: Target): Waiting | undefined {
 
 /**
  * The waiting row's own condition, for the write a send makes on its way
- * back: only a row that still holds what went. A newer chapter's `want`
- * rewrites the row while a send is out, and that row is not this send's to
- * delete or mark failed. Compared on the values too, not only `wanted_at`:
- * two wants in one millisecond share it.
+ * back: only a row that still holds what went (`stillHolds`,
+ * doc/SENDING.md). A newer chapter's `want` rewrites the row while a send is
+ * out, and that row is not this send's to delete or mark failed. Compared on
+ * the values too, not only `wanted_at`: two wants in one millisecond share it.
  */
-const STILL_SENT = `wanted_at = ? AND progress IS ? AND status IS ? AND score IS ?`;
-const stillSent = (w: Waiting) => [w.wanted_at, w.progress, w.status, w.score];
+const stillSent = (w: Waiting) => stillHolds(w, ['wanted_at', 'progress', 'status', 'score']);
 
 function stateRow(t: Target) {
 	const db = getDb();
@@ -1120,30 +1123,22 @@ function pruneSends(seriesId: number, live: Target[]): void {
 }
 
 /**
- * Each series' sends, one pass at a time: a pass started while another is out
- * for the same series waits for it, whoever started it (a chapter finished, a
- * rating, TRY AGAIN, the series page's SEND). Two chapters finished quickly
- * then reach the catalogue in order, 5 before 6, and the later pass reads the
- * row as the earlier one left it. The entry goes once its tail settles.
+ * Each series' sends, one pass at a time (`inLine`, keyed by series): a pass
+ * started while another is out for the same series waits for it, whoever
+ * started it (a chapter finished, a rating, TRY AGAIN, the series page's
+ * SEND). Two chapters finished quickly then reach the catalogue in order, 5
+ * before 6, and the later pass reads the row as the earlier one left it. Per
+ * series, not per catalogue: a rating waits behind a chapter's send too.
+ * `sendSeries` never calls `sendPending`: it would wait on itself.
  */
-const inFlight = new Map<number, Promise<unknown>>();
-
-function inLine<T>(seriesId: number, run: () => Promise<T>): Promise<T> {
-	const mine = (inFlight.get(seriesId) ?? Promise.resolve()).catch(() => {}).then(run);
-	const tail = mine.catch(() => {});
-	inFlight.set(seriesId, tail);
-	void tail.then(() => {
-		if (inFlight.get(seriesId) === tail) inFlight.delete(seriesId);
-	});
-	return mine;
-}
+const lineOf = (seriesId: number) => `tracking:${seriesId}`;
 
 /**
  * Send what waits: each catalogue its own, one at a time, and one pass at a
  * time for a series (`inLine`). A send that fails stays, with why, for TRY
  * AGAIN or the next chapter read. A season's send is its own row, so one
  * season's failure never holds another's up. A row leaves, or is marked
- * failed, only if it still holds what went (`STILL_SENT`).
+ * failed, only if it still holds what went (`stillSent`).
  */
 export async function sendPending(
 	opts: { seriesId?: number; now?: number; season?: number } = {}
@@ -1152,7 +1147,7 @@ export async function sendPending(
 	let sent = 0;
 	let failed = 0;
 	for (const seriesId of ids) {
-		const r = await inLine(seriesId, () => sendSeries(seriesId, opts));
+		const r = await inLine(lineOf(seriesId), () => sendSeries(seriesId, opts));
 		sent += r.sent;
 		failed += r.failed;
 	}
@@ -1176,6 +1171,7 @@ async function sendSeries(
 		if (opts.season !== undefined && target.season !== opts.season) continue;
 		const w = waitingRow(target);
 		if (!w) continue;
+		const held = stillSent(w);
 		try {
 			await sendOne(target, w, now);
 			// What went is what the catalogue now holds, so the state says it,
@@ -1205,8 +1201,8 @@ async function sendSeries(
 					);
 					db.prepare(
 						`DELETE FROM season_tracker_sends
-						WHERE series_id = ? AND season = ? AND part = ? AND service = ? AND ${STILL_SENT}`
-					).run(seriesId, target.season, target.part, target.service, ...stillSent(w));
+						WHERE series_id = ? AND season = ? AND part = ? AND service = ? AND ${held.sql}`
+					).run(seriesId, target.season, target.part, target.service, ...held.args);
 				} else {
 					db.prepare(
 						`INSERT INTO tracker_state (series_id, service, status, score, progress, sent_at) VALUES (?, ?, ?, ?, ?, ?)
@@ -1214,8 +1210,8 @@ async function sendSeries(
 							progress = excluded.progress, sent_at = excluded.sent_at`
 					).run(seriesId, target.service, row.status, row.score, row.progress, now);
 					db.prepare(
-						`DELETE FROM tracker_sends WHERE series_id = ? AND service = ? AND ${STILL_SENT}`
-					).run(seriesId, target.service, ...stillSent(w));
+						`DELETE FROM tracker_sends WHERE series_id = ? AND service = ? AND ${held.sql}`
+					).run(seriesId, target.service, ...held.args);
 				}
 			})();
 			sent += 1;
@@ -1230,13 +1226,13 @@ async function sendSeries(
 			if (isAnime(target.kind))
 				db.prepare(
 					`UPDATE season_tracker_sends SET failed_at = ?, error = ?
-					WHERE series_id = ? AND season = ? AND part = ? AND service = ? AND ${STILL_SENT}`
-				).run(now, why, seriesId, target.season, target.part, target.service, ...stillSent(w));
+					WHERE series_id = ? AND season = ? AND part = ? AND service = ? AND ${held.sql}`
+				).run(now, why, seriesId, target.season, target.part, target.service, ...held.args);
 			else
 				db.prepare(
 					`UPDATE tracker_sends SET failed_at = ?, error = ?
-					WHERE series_id = ? AND service = ? AND ${STILL_SENT}`
-				).run(now, why, seriesId, target.service, ...stillSent(w));
+					WHERE series_id = ? AND service = ? AND ${held.sql}`
+				).run(now, why, seriesId, target.service, ...held.args);
 			failed += 1;
 		}
 	}

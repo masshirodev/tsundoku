@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { getDb } from './db.ts';
+import { retryAfter } from './outbound.ts';
 import { catalogueClient } from './catalogue-clients.ts';
 import { tmdbPass, type TmdbPassResult } from './tmdb-links.ts';
 import {
@@ -122,6 +123,8 @@ export const ANILIST_SPACING_MS = 2100;
 let spacing = ANILIST_SPACING_MS;
 let last = 0;
 let chain: Promise<unknown> = Promise.resolve();
+/** Until when AniList asked not to be asked: a 429 longer than `retryAfter`'s cap. */
+let quietUntil = 0;
 /** The wait in hand, and whether nothing should hold the process for a wait any more. */
 let waiting: ReturnType<typeof setTimeout> | null = null;
 let released = false;
@@ -141,6 +144,7 @@ export function setAnilistFetch(f: Fetch | null, gapMs = 0): void {
 	fetcher = f ?? ((...a) => fetch(...a));
 	spacing = f ? gapMs : ANILIST_SPACING_MS;
 	last = 0;
+	quietUntil = 0;
 }
 
 async function post(
@@ -149,6 +153,7 @@ async function post(
 	token?: string
 ): Promise<unknown> {
 	if (process.env.TSUNDOKU_ANILIST === 'off') throw new Unreachable('switched off');
+	if (Date.now() < quietUntil) throw new Unreachable('rate limited');
 	for (let attempt = 0; attempt < 3; attempt++) {
 		const wait = Math.max(0, last + spacing - Date.now());
 		if (wait)
@@ -173,9 +178,16 @@ async function post(
 			throw new Unreachable(String(e));
 		}
 		if (res.status === 429) {
-			// Asked to wait: as long as it says, then once more.
-			const after = Number(res.headers.get('retry-after') ?? '60');
-			last = Date.now() + (Number.isFinite(after) ? after : 60) * 1000;
+			// Asked to wait: as long as it says, then once more. Longer than the
+			// cap is not waited out: every AniList call is in this one chain,
+			// the TRACKING sheet's request among them, so the call answers as
+			// unreachable at once, and so does every call until then, unasked.
+			const after = retryAfter(res.headers.get('retry-after'), 60);
+			if (!after.wait) {
+				quietUntil = Date.now() + after.ms;
+				throw new Unreachable('rate limited');
+			}
+			last = Date.now() + after.ms;
 			continue;
 		}
 		const body = (await res.json().catch(() => null)) as {

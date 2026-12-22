@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { getDb } from '../../db.ts';
 import { HIDDEN_SQL, VISIBLE_SQL } from '../../visibility.ts';
 import { kumikoAccount } from '../../service-tokens.ts';
+import { inLine, stopsThePass } from '../../outbound.ts';
 import { lookupJmdict } from './dict.ts';
 import { minesFor } from '../index.ts';
 
@@ -261,16 +262,6 @@ export const wordKey = (deck: string, lemma: string) =>
 	`tsundoku-word-${createHash('sha256').update(`${deck}\0${lemma}`).digest('hex')}`;
 
 /**
- * Whether an answer says Kumiko is down for every word, not refusing this
- * one: a server error, the token (401, 403), or too many asks (429).
- */
-const stopsThePass = (status: number) =>
-	status >= 500 || status === 401 || status === 403 || status === 429;
-
-/** One pass at a time: SEND and RETRY pressed together would post a word twice before either marks it. */
-let passing: Promise<unknown> = Promise.resolve();
-
-/**
  * Send every approved word Kumiko doesn't have yet. RETRY is this. One pass
  * at a time: a call made while one runs waits for it, then sends what is
  * still pending.
@@ -279,16 +270,17 @@ let passing: Promise<unknown> = Promise.resolve();
  * rate's) is set aside: it stays pending, counts in `failed` and `refused`,
  * and the rest go. So does an answer with no note id: with the key, asking
  * again is safe. What ends the pass is Kumiko not answering (a thrown fetch,
- * a timeout) or answering for every word (`stopsThePass`): the rest stay
- * pending, for RETRY.
+ * a timeout) or answering for every word (`stopsThePass`: a 5xx, the token's
+ * 401 or 403, the rate's 429): the rest stay pending, for RETRY. A 429 is
+ * not waited out: RETRY is the next try (doc/SENDING.md).
  */
 export function flushPending(
 	fetcher: typeof fetch = fetch,
 	now = Date.now()
 ): Promise<{ sent: number; failed: number; refused: number; setUp: boolean }> {
-	const mine = passing.catch(() => {}).then(() => onePass(fetcher, now));
-	passing = mine;
-	return mine;
+	// SEND and RETRY pressed together would post a word twice before either
+	// marks it. Nothing inside a pass calls flushPending: it would wait on itself.
+	return inLine('kumiko', () => onePass(fetcher, now));
 }
 
 async function onePass(
@@ -326,7 +318,7 @@ async function onePass(
 				signal: AbortSignal.timeout(15_000)
 			});
 		} catch {
-			// Kumiko didn't answer: the rest stay pending, for RETRY.
+			// Kumiko didn't answer (`stopsThePass(undefined)`): the rest stay pending, for RETRY.
 			break;
 		}
 		if (stopsThePass(res.status)) break;
@@ -339,6 +331,9 @@ async function onePass(
 		// Sent only with Kumiko's word for it: a note id. Without one it waits.
 		const id = body.note?.id ?? body.id;
 		if (typeof id !== 'string') continue;
+		// Whatever the word says by now: Kumiko holds the note, so the row says
+		// so, with its id. A NO given while the note was going does not undo
+		// the note, and a row that said rejected would hide a note Kumiko has.
 		db.prepare(`UPDATE mined SET status = 'sent', decided_at = ?, note_id = ? WHERE lemma = ?`).run(
 			now,
 			id,

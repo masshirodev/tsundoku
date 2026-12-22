@@ -725,6 +725,29 @@ describe('sending', () => {
 		expect(patch.body).toMatchObject({ num_chapters_read: '593', status: 'reading' });
 	});
 
+	it('a 429 from MAL did not answer, and is not waited out; any other refusal is REFUSED IT', async () => {
+		const tog = linkTog();
+		await signIn('mal');
+		for (const [status, why] of [
+			[429, 'MAL DID NOT ANSWER'],
+			[400, 'MAL REFUSED IT']
+		] as const) {
+			const answered: number[] = [];
+			vi.stubGlobal('fetch', (async (input, init) => {
+				if (String(input).includes('/my_list_status')) {
+					answered.push(status);
+					return new Response('', { status, headers: { 'retry-after': '30' } });
+				}
+				return fake(input, init);
+			}) as typeof fetch);
+			tr.queueProgress(tog, NOW);
+			// Settles without a clock: a wait would hold this past the case's limit.
+			expect(await tr.sendPending({ now: NOW }), why).toEqual({ sent: 0, failed: 1 });
+			expect(answered, why).toEqual([status]);
+			expect(waiting(tog, 'mal'), why).toMatchObject({ progress: 593, error: why });
+		}
+	});
+
 	/**
 	 * A catalogue that holds the first MAL write until the case lets it land,
 	 * or fail as a network does. What the catalogue receives is recorded when
