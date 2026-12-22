@@ -42,6 +42,7 @@
 		"pack:en": "node --experimental-strip-types scripts/pack-en.ts",
 		"pack:en:check": "node --experimental-strip-types scripts/pack-en-check.ts",
 		"dupes": "node --experimental-strip-types scripts/dupes.ts",
+		"languages": "node --experimental-strip-types scripts/languages.ts",
 		"links": "node --experimental-strip-types scripts/links.ts",
 		"ranobe": "node --experimental-strip-types scripts/ranobe.ts",
 		"release": "node --experimental-strip-types ops/release/release.ts",

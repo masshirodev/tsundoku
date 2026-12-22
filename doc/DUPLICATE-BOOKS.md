@@ -120,6 +120,31 @@ way is never evidence for another book. The note goes in a library file with its
 book ([`LIBRARY-FILE.md`](LIBRARY-FILE.md)), so both still hold in another library. A book in a series of books is left
 alone: its tag is on the series too, where it would speak for the others.
 
+#### Asking the site
+
+For the books no copy speaks for, `yarn run languages` asks the gallery's own
+page, through an installed extension, never by a request of its own:
+
+```sh
+yarn run languages --source <id>              # an engine source's id, its site's /g/<number>/ pages
+yarn run languages --source <id> --limit 20   # a try first
+```
+
+- **By hand only**, on the workstation: one gallery at a time, 2.5 s apart, so
+  1,900 books take about an hour and a half.
+- **The same rule as a copy's**: the title agrees and the page count is within
+  two, and the page names one language (`languageFromPage`). A folder's number may
+  be another site's, so the number alone gives nothing.
+- **Each answer is written as it comes**, with `how` `site`. A gallery that
+  isn't there, or doesn't agree, is noted with an empty language, so it isn't
+  asked again; another copy may still give it one later.
+- **It stops at the first refusal or silence**, at a page it can't read, and at
+  ten missing galleries in a row, and leaves those books to ask again. The next
+  run goes on from there.
+
+It logs counts, never titles. Run `yarn run dupes` after it: the pairs found
+before are read again with the new languages either way.
+
 ### In the web edition
 
 The same finder, in the tab, after a scan of **the folder the reader picked**
@@ -337,7 +362,7 @@ reveal off, a pair with a hidden book isn't in any list or count.
   same ones comparing each with every other finds),
   pages lined up, the rules of the pick, fold and confidence, carry-over, same
   book or alike covers.
-- `tests/gallery-language.spec.ts` and `tests/gallery-language-db.spec.ts`: the
+- `tests/gallery-language.spec.ts` and `tests/gallery-language-db.spec.ts` (the site is a stand-in): the
   gallery's number in each shape, what must agree, and that a pair turns into a
   fold, a tag taken off stays off, and a series of books is left alone.
 - `tests/keep-place-db.spec.ts`: all that KEEP hands over, a refusal that changes

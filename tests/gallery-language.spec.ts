@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { galleryId, languagesFromCopies, type GalleryBook } from '$lib/library/gallery-language';
+import {
+	galleryId,
+	languageFromPage,
+	languagesFromCopies,
+	type GalleryBook
+} from '$lib/library/gallery-language';
 
 describe('the gallery’s number', () => {
 	it.each([
@@ -56,5 +61,32 @@ describe('a language from another copy of the gallery', () => {
 		expect(
 			languagesFromCopies([tagged, { ...tagged, entryId: 3, language: 'japanese' }, bare])
 		).toEqual([]);
+	});
+});
+
+describe('a language from the gallery’s own page', () => {
+	const book = { title: 'Someone - Paper Comet', pages: 24 };
+	const page = (languages: string, pages = 24, title = 'Paper Comet') => ({
+		title,
+		description: `**Languages**: ${languages}\n**Pages**: ${pages}`
+	});
+	it.each(['english', 'English, translated', 'translated, english'])('%j is one', (l) =>
+		expect(languageFromPage(book, page(l))).toEqual({ language: 'english' })
+	);
+	it('allows two pages between them, not three', () => {
+		expect(languageFromPage(book, page('english', 26))).toEqual({ language: 'english' });
+		expect(languageFromPage(book, page('english', 27))).toBe('none');
+	});
+	it('gives none for two languages, only TRANSLATED, another title, or no page count', () => {
+		expect(languageFromPage(book, page('english, japanese'))).toBe('none');
+		expect(languageFromPage(book, page('translated'))).toBe('none');
+		expect(languageFromPage(book, page('english', 24, 'Other Book'))).toBe('none');
+		expect(
+			languageFromPage(book, { title: 'Paper Comet', description: 'Languages: english' })
+		).toBe('none');
+	});
+	it('can’t read a page with neither line', () => {
+		expect(languageFromPage(book, { title: 'Just a moment…' })).toBe('unread');
+		expect(languageFromPage(book, { title: 'Paper Comet', description: 'x' })).toBe('unread');
 	});
 });
