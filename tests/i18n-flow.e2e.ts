@@ -9,8 +9,8 @@ import { revealOn } from './helpers/reveal';
  * on the first byte, and AUTO hands it back to the browser.
  */
 
-const languageRow = (page: Page) =>
-	page.locator('.row', { has: page.locator('.label', { hasText: /^APP LANGUAGE$/ }) });
+// By the row's id, not its label: the label is IDIOMA DO APP on a Portuguese page.
+const languageRow = (page: Page) => page.locator('.row[data-row="lang"]');
 
 /** A library tile by its exact title: some titles are prefixes of others. */
 const tileByTitle = (page: Page, title: string) =>
@@ -220,4 +220,136 @@ test('an English browser can choose Portuguese', async ({ page }) => {
 	await expect(page.getByText('00 — PRIMEIROS PASSOS')).toBeVisible();
 	// Paraglide's own cookie is never written: AUTO must stay AUTO (doc/I18N.md).
 	expect((await page.context().cookies()).some((c) => c.name === 'PARAGLIDE_LOCALE')).toBe(false);
+});
+
+/**
+ * The words a screen draws in one language. The shelves in the sidebar are
+ * the reader's own names, and `hide` names a screen's other data (titles):
+ * neither is a word of the app's, so neither is read.
+ */
+async function drawnWords(
+	page: Page,
+	baseURL: string,
+	lang: 'en' | 'pt-BR',
+	path: string,
+	hide: string[],
+	known: Record<string, string>
+): Promise<Set<string>> {
+	await page.context().addCookies([{ name: 'tsundoku_lang', value: lang, url: baseURL }]);
+	await page.goto(path);
+	await expect(page.locator('html')).toHaveAttribute('lang', lang);
+	await page.waitForLoadState('networkidle');
+	await page.addStyleTag({
+		content: `${['.shelf-scroll', ...hide].join(', ')} { display: none !important; }`
+	});
+	let text = await page.locator('body').innerText();
+	for (const phrase of Object.keys(known)) text = text.replaceAll(phrase, ' ');
+	// A run of four letters or more: shorter ones are codes and glyph words (EN, ON, ←).
+	return new Set(text.match(/\p{L}{4,}/gu) ?? []);
+}
+
+/**
+ * The words a screen draws the same in English and in Portuguese, but the
+ * ones `allow` names (a brand, a code, a word both languages share), each
+ * with its reason. A word the same in both is an English literal no message
+ * holds: the check `start-locale.e2e.ts` makes from `messages/` cannot see
+ * those, since it knows only the words that are messages. `known` names
+ * whole phrases still English on purpose (another module's words, listed in
+ * doc/I18N.md's Limits), taken out before the words are read, so a word of
+ * theirs (NEVER, THIS) is still caught anywhere else.
+ */
+async function leftovers(
+	page: Page,
+	baseURL: string,
+	path: string,
+	allow: Record<string, string>,
+	o: { hide?: string[]; known?: Record<string, string> } = {}
+): Promise<string[]> {
+	const en = await drawnWords(page, baseURL, 'en', path, o.hide ?? [], o.known ?? {});
+	const pt = await drawnWords(page, baseURL, 'pt-BR', path, o.hide ?? [], o.known ?? {});
+	expect(pt.size, `${path} drew no words`).toBeGreaterThan(0);
+	return [...pt].filter((w) => en.has(w) && !Object.hasOwn(allow, w)).sort();
+}
+
+/** Words the same in both languages on every screen, each with its reason. */
+const SHARED: Record<string, string> = {
+	tsundoku: 'the product',
+	ANILIST: 'a service',
+	AniList: 'a service',
+	TMDB: 'a service',
+	RANOBE: 'a service',
+	Ranobe: 'a service',
+	KUMIKO: 'a service',
+	Kumiko: 'a service',
+	Mihon: 'an app',
+	Aniyomi: 'an app',
+	LNReader: 'an app',
+	MANHWA: 'a kind, the same word',
+	DOUJIN: 'a kind, the same word',
+	NOVEL: 'a kind, the same word',
+	NOVELS: 'a kind, the same word',
+	ANIME: 'a kind, the same word'
+};
+
+test.describe('no English word is left on a Portuguese screen', () => {
+	test('SETTINGS', async ({ page, baseURL }) => {
+		const allow = {
+			...SHARED,
+			// a word Portuguese shares
+			ZOOM: 'the same word',
+			CURSOR: 'the same word',
+			LAYOUT: 'the same word',
+			FURIGANA: 'the same word',
+			VOLUME: 'the same word',
+			NORMAL: 'the same word',
+			AUTO: 'the same word',
+			PLAYER: 'the same word',
+			TABLET: 'the same word',
+			DESKTOP: 'the same word',
+			TOKEN: 'the same word',
+			DECK: 'the same word',
+			WEBVIEW: 'a component’s name',
+			// names
+			PLEX: 'a typeface',
+			SERIF: 'a typeface',
+			SANS: 'a typeface',
+			OPENDYSLEXIC: 'a typeface',
+			ENGLISH: 'the picker names each language in itself',
+			PORTUGUÊS: 'the picker names each language in itself',
+			BRASIL: 'the picker names each language in itself',
+			CHEERPJ: 'a product',
+			CHROMIUM: 'a product',
+			'1080P': 'a quality',
+			VERT: 'VERT., the same abbreviation',
+			VERTICAL: 'the same word',
+			ORIGINAL: 'the same word',
+			MOUSE: 'the same word',
+			STREAM: 'the same word',
+			token: 'the same word',
+			backup: 'the same word',
+			LOGS: 'the same word',
+			DARK: '/dark, a command',
+			LIGHT: '/light, a command',
+			KOMGA: 'a product',
+			KAVITA: 'a product',
+			CALIBRE: 'a product',
+			OPDS: 'a protocol',
+			DOWNLOAD: 'a name in both (doc/I18N.md, the glossary)',
+			http: 'the address',
+			localhost: 'the address'
+		};
+		// Still English: src/lib/web/words.ts' self-hosted words and
+		// src/lib/library/tracking.ts' lines, neither this screen's (doc/I18N.md, "Limits").
+		const known = {
+			'DEFAULT · EVERY DEVICE': 'words.ts defaultScope',
+			'KEPT ON THE WORKSTATION · ONE VALUE EVERYWHERE': 'words.ts',
+			'KEPT ON THE WORKSTATION': 'words.ts keptPlace',
+			"THIS COMPUTER'S LOGS": 'words.ts logsPlace',
+			'THE APP ISN’T REGISTERED · SEE DOC/SECRETS.MD': 'tracking.ts unregisteredLine',
+			'COMICS AND ANIME · NEVER FILMS OR SHOWS': 'tracking.ts takesWords',
+			'COMICS AND ANIME': 'tracking.ts takesWords',
+			'Android tablet · Chrome': 'a device’s stored label, data'
+		};
+		expect(await leftovers(page, baseURL!, '/settings', allow, { known })).toEqual([]);
+	});
 });

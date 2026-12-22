@@ -148,11 +148,8 @@ test.describe('a browser in Portuguese', () => {
 			await expect(page.locator(regions[0]).first(), path).toContainText(said);
 			for (const region of regions) {
 				const text = (await page.locator(region).first().innerText()).toLowerCase();
-				// SETTINGS names the device by catalog.ts' `deviceName` (THIS DESKTOP),
-				// not translated yet, and KEPT's line carries it.
-				const known = path === '/settings' ? ['THIS'] : [];
 				expect(
-					ENGLISH_ONLY.filter((f) => !known.includes(f) && text.includes(f.toLowerCase())),
+					ENGLISH_ONLY.filter((f) => text.includes(f.toLowerCase())),
 					`${path} ${region}`
 				).toEqual([]);
 			}
