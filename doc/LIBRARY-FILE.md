@@ -307,7 +307,9 @@ and a save is told to the server only after it is known to be wanted.
 page sends the file to the app a piece at a time, in base64, waiting for each
 answer ([`ANDROID.md`](ANDROID.md), "Saving a file"), and the app asks Android
 where it goes. Saved, closed, no room, nobody to ask and failed are each an
-answer. A place that gives the file no name leaves it the one that was asked for.
+answer. A failure after the app had written over an earlier file the person chose
+in the sheet says so: THE EARLIER FILE IS GONE in place of NOTHING CHANGED, and THE
+LIBRARY IS AS IT WAS beside what is left of the file. A place that gives the file no name leaves it the one that was asked for.
 TO DOWNLOADS is said only when the place is Android's own Downloads. The
 file is named for the phone's model, which the page passes on; the route takes it
 from THIS PHONE alone.

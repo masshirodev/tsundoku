@@ -2482,6 +2482,8 @@
 	"save_again": "SAVE AGAIN",
 	"save_not_saved": "NOT SAVED",
 	"save_nothing_changed": "NOTHING CHANGED",
+	"save_earlier_gone": "THE EARLIER FILE IS GONE",
+	"save_library_as_it_was": "THE LIBRARY IS AS IT WAS",
 	"save_closed_a": "ANDROID’S SHEET WAS CLOSED",
 	"save_closed_b": "NO FILE WAS PUT ANYWHERE · THE LIBRARY IS AS IT WAS",
 	"save_full_app": "THERE IS NO ROOM FOR THE FILE",

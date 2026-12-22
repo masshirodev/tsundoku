@@ -374,7 +374,7 @@ test.describe('on THIS PHONE', () => {
 		await expect(row(page)).toContainText(asked);
 	});
 
-	test('closed, no room, nobody to ask, and a file left behind: nothing is called saved', async ({
+	test('closed, no room, nobody to ask, a file left behind or an earlier one lost: nothing is called saved', async ({
 		context,
 		page,
 		baseURL
@@ -395,7 +395,27 @@ test.describe('on THIS PHONE', () => {
 			await go(page).click();
 			await expect(page.getByText(says)).toBeVisible(SOON);
 			await expect(page.getByText(left)).toBeVisible();
+			await expect(page.getByText('NOTHING CHANGED', { exact: true })).toBeVisible();
+			await expect(page.getByText('THE EARLIER FILE IS GONE')).toHaveCount(0);
 			if (sheet === 'FULL') await expect(page.getByText('120 MB IS FREE')).toBeVisible();
+			await open(page, '/settings');
+			await expect(row(page)).toContainText('NEVER SAVED');
+		}
+		// The person chose an earlier file, and the app wrote over it before failing: that
+		// file is lost, which NOTHING CHANGED would deny. The library itself is as it was.
+		for (const [sheet, left] of [
+			['ERR IOException\ngone', 'NO FILE WAS LEFT · THE LIBRARY IS AS IT WAS'],
+			[
+				'FULL\nleft\ngone',
+				'PART OF THE FILE MAY STILL BE THERE · DELETE IT · THE LIBRARY IS AS IT WAS'
+			]
+		]) {
+			app.sheet = sheet;
+			await open(page, '/settings/save');
+			await go(page).click();
+			await expect(page.getByText('THE EARLIER FILE IS GONE', { exact: true })).toBeVisible(SOON);
+			await expect(page.getByText('NOTHING CHANGED')).toHaveCount(0);
+			await expect(page.locator('.fail')).toContainText(left);
 			await open(page, '/settings');
 			await expect(row(page)).toContainText('NEVER SAVED');
 		}

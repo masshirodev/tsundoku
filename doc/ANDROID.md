@@ -1317,13 +1317,26 @@ order they come:
   would keep the old one's end, which no tsundoku opens. A provider that refuses `wt`
   is a failure; it is not asked again without the `t`.
 - **`SAVED` is said once the sizes agree**: the open file's own length (`fstat`)
-  against the cache's, or for a provider that hands out a pipe, the size it gives,
-  asked for up to three seconds. Another size is a failure. One nobody gives, as a
-  cloud's may be, is believed.
+  against the cache's. When that is missing (a provider that hands out a pipe) or
+  says another size, the provider is asked once the file is closed, for up to three
+  seconds (ten asks), and its word stands where it gives one: some providers' open
+  files lag behind what was written, and a good copy was being called a failure
+  and deleted. Another size from both is a failure; so is another size from `fstat`
+  that the provider doesn't contradict. A size nobody gives, as a cloud's may be, is
+  believed. **Left as it is**: a provider that still says the old size after the
+  three seconds has its good copy deleted.
 - **A copy that fails takes its document away again**, once it was opened: what was
-  there is cut by then. When the provider won't, `FULL` and `ERR` have a second line,
+  there is cut by then. When the provider won't, `FULL` and `ERR` have a line
   `left`, and the page says part of the file may be there. One that could not be
   opened is as it was, and stays unless it is empty.
+- **An earlier file lost on the way is said.** The provider is asked the document's
+  size before it is opened; when it says more than 0, a copy that then fails adds a
+  line `gone` (after `left`, where both are said), and the screen's heading says THE
+  EARLIER FILE IS GONE in place of NOTHING CHANGED, with THE LIBRARY IS AS IT WAS
+  beside what is left of the file. A provider that gives no size is not accused. An
+  older app sends no `gone`, and the page reads it as before. The page reads `left`
+  and `gone` as lines in any order, on `FULL` and `ERR` only: `SAVED`'s lines are a
+  place and a name, and a name may be either word.
 - **If Android ended the app behind its own sheet**, nothing is saved, and at the
   return the document is taken away only when its size is known to be 0. With bytes
   in it, or no size given, it may be the earlier file the person chose, and stays.
@@ -2318,6 +2331,16 @@ library of some series and one highlight with a picture:
     file's, not the first's. The same on Drive.
 12. With "Don't keep activities" on, replace an existing file the same way: the old
     one is still there at its old size, and nothing says Saved.
+13. **Not walked** (wave 65, c1336): with the disk nearly full, save with pictures
+    over an existing file of the text alone (tap it in the sheet, confirm): THE
+    EARLIER FILE IS GONE in the heading, not NOTHING CHANGED, and THE LIBRARY IS AS
+    IT WAS beside NO FILE WAS LEFT. `adb logcat -s TsundokuLocal` says `a library
+file was not written: FULL gone`.
+14. **Not walked** (wave 65, c1336): save to every place the sheet offers beyond
+    Downloads (an SD card, Drive, another file manager's provider): each says Saved
+    and the file stays, at the size the screen says. One that says another size
+    after three seconds is logged as `ERR IOException` and its file deleted: note
+    which provider, as that is the case left as it is.
 
 The WebView must have `CompressionStream` with `deflate-raw` (Chromium 103).
 

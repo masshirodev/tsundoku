@@ -11,9 +11,12 @@ export type End =
 	/** `place` only where the answer names one. */
 	| { end: 'saved'; name: string; place: 'downloads' | null }
 	| { end: 'closed' }
-	/** `left`: part of it is where the person chose, and the app could not take it away. */
-	| { end: 'full'; free: number | null; left?: boolean }
-	| { end: 'failed'; left?: boolean }
+	/**
+	 * `left`: part of it is where the person chose, and the app could not take it away.
+	 * `gone`: what the person chose was an earlier file, and it was lost on the way.
+	 */
+	| { end: 'full'; free: number | null; left?: boolean; gone?: boolean }
+	| { end: 'failed'; left?: boolean; gone?: boolean }
 	/** Nothing on the phone answers "where should this go". */
 	| { end: 'nobody' };
 
@@ -125,10 +128,13 @@ async function ended(answer: string, app: AppCalls): Promise<End | null> {
 		};
 	}
 	if (word === 'CLOSED') return { end: 'closed' };
-	const left = rest[0] === 'left';
-	if (word === 'FULL') return { end: 'full', free: (await aboutPhone(app)).free, left };
+	// Each a line of its own, in any order; an older app says neither `gone` nor more than `left`.
+	// Only here: SAVED's lines are a place and a name, and a name may be any word.
+	const left = rest.includes('left');
+	const gone = rest.includes('gone') ? { gone: true } : {};
+	if (word === 'FULL') return { end: 'full', free: (await aboutPhone(app)).free, left, ...gone };
 	if (word === 'NOBODY') return { end: 'nobody' };
-	return { end: 'failed', left };
+	return { end: 'failed', left, ...gone };
 }
 
 /**

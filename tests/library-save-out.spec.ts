@@ -74,5 +74,36 @@ describe('the phone’s way out', () => {
 	it('calls nothing else saved', async () => {
 		expect(await finished('CLOSED')).toEqual({ end: 'closed' });
 		expect(await finished('')).toEqual({ end: 'failed', left: false });
+		expect(await finished('ERR IOException\nleft')).toEqual({ end: 'failed', left: true });
+	});
+	it('says an earlier file was lost on the way, with or without what was left of the new one', async () => {
+		expect(await finished('ERR IOException\ngone')).toEqual({
+			end: 'failed',
+			left: false,
+			gone: true
+		});
+		expect(await finished('ERR IOException\nleft\ngone')).toEqual({
+			end: 'failed',
+			left: true,
+			gone: true
+		});
+		expect(await finished('FULL\ngone')).toEqual({
+			end: 'full',
+			free: null,
+			left: false,
+			gone: true
+		});
+		// Read as lines, not by place: the app writes `left` first, and either order reads the same.
+		expect(await finished('ERR IOException\ngone\nleft')).toEqual({
+			end: 'failed',
+			left: true,
+			gone: true
+		});
+		// An older app says no `gone`: nothing is lost that it knows of.
+		expect(await finished('FULL\nleft')).toEqual({ end: 'full', free: null, left: true });
+	});
+	it('reads a saved file named gone or left as its name, and nothing else', async () => {
+		for (const word of ['gone', 'left'])
+			expect(await finished(`SAVED\n\n${word}`)).toEqual({ end: 'saved', name: word, place: null });
 	});
 });

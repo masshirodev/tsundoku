@@ -2482,6 +2482,8 @@
 	"save_again": "SALVAR DE NOVO",
 	"save_not_saved": "NÃO SALVA",
 	"save_nothing_changed": "NADA MUDOU",
+	"save_earlier_gone": "O ARQUIVO ANTERIOR FOI PERDIDO",
+	"save_library_as_it_was": "A BIBLIOTECA ESTÁ COMO ESTAVA",
 	"save_closed_a": "A TELA DO ANDROID FOI FECHADA",
 	"save_closed_b": "NENHUM ARQUIVO FOI SALVO · A BIBLIOTECA ESTÁ COMO ESTAVA",
 	"save_full_app": "NÃO HÁ ESPAÇO PARA O ARQUIVO",

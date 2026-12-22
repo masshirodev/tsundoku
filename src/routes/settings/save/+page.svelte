@@ -132,8 +132,12 @@
 						? m.save_not_saved()
 						: ''
 	);
+	/** What is left of the file, and, where an earlier file is gone, that the library itself is not. */
 	const noFile = $derived(
-		saving.state.at === 'not' && saving.state.left ? m.save_file_left() : m.save_no_file_left()
+		line(
+			saving.state.at === 'not' && saving.state.left ? m.save_file_left() : m.save_no_file_left(),
+			saving.state.at === 'not' && saving.state.gone && m.save_library_as_it_was()
+		)
 	);
 	let helping = $state(false);
 	const n = (i: number) => String(i).padStart(2, '0');
@@ -448,7 +452,9 @@
 		{@const lighter = s.why === 'full' && s.pictures}
 		<section class="pg">
 			<div class="lab first">
-				<span>00 — {m.save_not_saved()}</span><span class="r">{m.save_nothing_changed()}</span>
+				<span>00 — {m.save_not_saved()}</span><span class="r"
+					>{s.gone ? m.save_earlier_gone() : m.save_nothing_changed()}</span
+				>
 			</div>
 			<div class="fail" role="group" bind:this={title} tabindex="-1">
 				{#if s.why === 'closed'}
