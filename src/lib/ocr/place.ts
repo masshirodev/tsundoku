@@ -30,13 +30,12 @@ export type OcrPlace = {
  * The series screen's OCR row (Index Japanese 4a): two lines, a bar while
  * running, and OCR offered when the series isn't seen as the pack's language.
  */
-export function ocrLines(kept: KeptOcrPlace): {
+export function ocrLines(p: OcrPlace): {
 	a: string;
 	b: string | null;
 	bar: number | null;
 	offer: boolean;
 } {
-	const p = ocrPlaceOf(kept);
 	if (!p.reads)
 		return {
 			a: `NOT DETECTED AS ${p.language.toUpperCase()}`,
@@ -68,54 +67,20 @@ export function ocrLines(kept: KeptOcrPlace): {
 }
 
 /**
- * The image reader's `ocr` as a device may hold it: the page's own answer
- * (`{ pack, done, total }`), or, from a copy kept before migration 83, the
- * Japanese-only one (`{ japanese, done, total }`).
+ * The image reader's `ocr`: the pack that reads the chapter's pages, if any.
+ *
+ * A device's copy kept before migration 83 said `japanese` here. Those are
+ * brought to this shape, or let go, by the sweep once per build
+ * (`refreshOldReaders`, src/lib/cache/device.ts; doc/LANGUAGES.md, "A copy
+ * kept before migration 83"), so nothing here reads the old one.
  */
 export type ReaderOcrData = {
 	pack?: PackId | null;
-	japanese?: boolean;
 	done: number;
 	total: number;
 };
 
-/**
- * The pack that reads a chapter's pages, from the reader's `ocr`. A device's
- * kept copy of `/read/<id>` and its `__data.json` from before migration 83
- * says `japanese` and has no `pack`. `src/lib/cache/device.ts` replaces it on
- * the next keep pass, but a pass runs only for the series being read online,
- * so a chapter kept from another series holds it until then: without this,
- * it would open offline with no blocks and no LOOK UP (doc/OFFLINE.md, "How
- * an entry is cached", for the sweep that would let this go).
- */
+/** The pack that reads a chapter's pages, from the reader's `ocr`. */
 export function readerPackId(ocr: ReaderOcrData): PackId | null {
-	return ocr.pack ?? (ocr.japanese ? 'ja' : null);
-}
-
-/**
- * The series screen's `ocr` as a device may hold it: the screen's own answer,
- * or, from the service worker's copy of `/series/<id>/__data.json` kept before
- * migration 83, the Japanese-only one (`japanese` for `reads`, and no
- * `language`). That copy is the network-first cache's, replaced only when the
- * series screen is opened online again.
- */
-export type KeptOcrPlace = Omit<OcrPlace, 'reads' | 'language'> & {
-	reads?: boolean;
-	language?: string;
-	japanese?: boolean;
-};
-
-/**
- * Today's place from a kept one (`KeptOcrPlace`). Without it a series screen
- * kept before migration 83 would say NOT DETECTED and offer OCR offline for a
- * series that reads, and throw on the missing language for one that doesn't.
- * Only the Japanese layer wrote the old shape, so its language is Japanese's.
- */
-export function ocrPlaceOf(p: KeptOcrPlace): OcrPlace {
-	const { japanese, ...rest } = p;
-	return {
-		...rest,
-		reads: p.reads ?? japanese ?? false,
-		language: p.language ?? 'japanese'
-	};
+	return ocr.pack ?? null;
 }

@@ -4,6 +4,9 @@
 /// <reference lib="webworker" />
 import { build, files, prerendered, version } from '$service-worker';
 import { byteRange } from '$lib/cache/policy';
+import { ENTRIES } from '$lib/cache/buckets/entries';
+import { EPISODES } from '$lib/cache/buckets/episodes';
+import { SCREENS, storable } from '$lib/cache/buckets/screens';
 import {
 	IMMUTABLE,
 	isDocument,
@@ -18,13 +21,15 @@ import { builds as buildsOf, shellName, stale } from '$lib/web/builds';
 import { MESSAGES, postedForm, relay } from '$lib/web/relay';
 
 /**
- * Offline (doc/OFFLINE.md). Three caches:
+ * Offline (doc/OFFLINE.md). The app shell for this build (its scripts,
+ * styles and fonts), and three buckets, each named by its own module
+ * (`$lib/cache/buckets/`):
  *
- * - the app shell for this build: its scripts, styles and fonts;
- * - `tsundoku-entries`: chapters the reader or ↓ CACHE put there, served
- *   first, so a cached chapter opens with no network at all;
- * - `tsundoku-screens`: the last copy of each screen and its data, used only
- *   when the workstation can't be reached.
+ * - `ENTRIES`: chapters the reader or ↓ CACHE put there, served first, so a
+ *   cached chapter opens with no network at all;
+ * - `EPISODES`: an anime's downloaded episodes, kept by the player;
+ * - `SCREENS`: the last copy of each screen, used only when the workstation
+ *   can't be reached. The only one this worker writes (`storable`).
  *
  * Nothing rendered while reveal is on is kept: the server marks those
  * responses `no-store` (src/hooks.server.ts), and a `no-store` response is
@@ -83,10 +88,6 @@ const isServerChunk = (path: string) =>
 const STATIC = new Set([...build, ...files, ...prerendered]);
 
 const SHELL = shellName(version);
-const ENTRIES = 'tsundoku-entries';
-const SCREENS = 'tsundoku-screens';
-/** An anime's episodes kept on the device (doc/ANIME.md, "Offline"): written by the player only. */
-const EPISODES = 'tsundoku-episodes';
 // kuromoji's dictionary (~18MB, static/dict) is fetched when a lookup first
 // needs it (doc/JAPANESE.md), never precached with the app shell.
 const ASSETS = new Set([...build, ...files.filter((f) => !f.startsWith('/dict/'))]);
@@ -259,9 +260,6 @@ async function shellsHolding(paths: readonly string[]): Promise<Map<string, stri
 			}
 	return held;
 }
-
-const storable = (res: Response) =>
-	res.ok && res.type === 'basic' && !/no-store/.test(res.headers.get('cache-control') ?? '');
 
 /** The network, and a copy kept for when it's gone. */
 async function networkFirst(

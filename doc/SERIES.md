@@ -404,13 +404,23 @@ put the stored value back over the second tap. So saves are serialised by
   the band shows clears it.
 - **The URL is taken at the tap.** A save that waits its turn still posts to
   the series it was tapped on, whatever the screen shows by then.
+- **No answer hands the turn to the device.** On the self-hosted app a save
+  that got no answer at all waits on the device's outbox ([`OFFLINE.md`](OFFLINE.md),
+  "Saves on it") and its turn ends `queued`: the key is free for the next tap,
+  whose POST takes the waiting item back as it leaves, so the outbox never
+  sends the older value after it. The value stays drawn dashed, the waiting
+  one drawn even after a reload (`saves.waitingValue`), and the band says it
+  waits on this device; it goes, and the screen is read again, when the
+  outbox says it went. A RETRY on a failure band that ends with no answer
+  turns the band into a waiting one. The rating label reads NOT SAVED while it
+  waits, as for a failure.
 
 The library tile's FAV and rating (`src/routes/+page.svelte`) run on the same
 queue, with the same `fav:<id>`/`rating:<id>` keys, so a tile tap and a
 series-screen tap on one series wait for each other too.
 
 Tested in `tests/series-domain.spec.ts` (the queue: order, three taps,
-failures, independence, a tap during the reload), `tests/series-flow.e2e.ts`
+failures, independence, a tap during the reload, a turn ending queued), `tests/series-flow.e2e.ts`
 (two FAV taps and three rating taps with the first save held, a lost first
 save, and the newest failing after an earlier one was stored, each through a
 reload) and `tests/library-flow.e2e.ts` (the first tap held, two quick taps,

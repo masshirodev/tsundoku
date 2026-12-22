@@ -16,10 +16,19 @@
  * against the value it brought (what is stored, PUT BACK's label). A save
  * whose turn comes after a newer tap is queued is not sent at all: only the
  * last value matters, and sending each one would make N taps N round trips.
+ *
+ * A save that got no answer may be handed to the outbox instead
+ * (`saveAction`, `$lib/saves.svelte`): its turn ends `queued`, not stored and
+ * not failed, and the next tap on the key replaces what waits.
  */
+/** What a save answers: stored, not stored, or waiting on this device to be sent. */
+export type Saved = boolean | 'queued';
+
 export type Turn = {
 	/** The save went through. */
 	ok: boolean;
+	/** The save got no answer and waits on the outbox, to be sent when the workstation answers. */
+	queued: boolean;
 	/** No newer tap on this key was queued while it waited or ran. */
 	latest: boolean;
 	/**
@@ -50,7 +59,7 @@ type Chain = {
 };
 
 /** A save that throws is a save that did not go through; it never stops the queue. */
-function attempt(save: () => Promise<boolean>): Promise<boolean> {
+function attempt(save: () => Promise<Saved>): Promise<Saved> {
 	try {
 		return save().catch(() => false);
 	} catch {
@@ -66,7 +75,7 @@ export class SerialSaves {
 	 * one has answered, and a latest one has settled. Superseded by then, it is
 	 * not sent, and answers as a superseded save that did not go through.
 	 */
-	run(key: string, save: () => Promise<boolean>): Promise<Turn> {
+	run(key: string, save: () => Promise<Saved>): Promise<Turn> {
 		let c = this.#chains.get(key);
 		if (!c) {
 			c = { tail: Promise.resolve(), taps: 0, running: 0, stored: false, held: null, idle: true };
@@ -93,7 +102,9 @@ export class SerialSaves {
 			: chain.tail.then(() => (newer() ? false : attempt(save)));
 		chain.idle = false;
 		chain.tail = gate;
-		return sent.then((ok) => {
+		return sent.then((saved) => {
+			const ok = saved === true;
+			const queued = saved === 'queued';
 			const latest = !newer();
 			const earlierStored = chain.stored;
 			if (latest) {
@@ -105,7 +116,7 @@ export class SerialSaves {
 				release();
 				this.#done(key, chain);
 			}
-			return { ok, latest, earlierStored, newer };
+			return { ok, queued, latest, earlierStored, newer };
 		});
 	}
 

@@ -1,5 +1,7 @@
 import { browser } from '$app/environment';
 import { parseEpisodeMarker, parseMarker } from '$lib/cache/policy';
+import { ENTRIES } from '$lib/cache/buckets/entries';
+import { EPISODES } from '$lib/cache/buckets/episodes';
 
 /**
  * Whether the tablet has the network, and which series have chapters cached
@@ -8,11 +10,11 @@ import { parseEpisodeMarker, parseMarker } from '$lib/cache/policy';
  * The cache is the Cache Storage bucket the reader fills with the next
  * chapters of whatever is open, and the series screen with ↓ CACHE
  * (doc/OFFLINE.md). The service worker serves it when the workstation can't
- * be reached.
+ * be reached. Each bucket's name is its own module's (`$lib/cache/buckets/`).
  */
-export const CACHE_NAME = 'tsundoku-entries';
+export const CACHE_NAME = ENTRIES;
 /** An anime's episodes, a bucket of their own (doc/ANIME.md, "Offline"). */
-const EPISODE_CACHE = 'tsundoku-episodes';
+const EPISODE_CACHE = EPISODES;
 
 class OfflineState {
 	/** Whether this device has a network: what a source, a site or a catalogue needs. */

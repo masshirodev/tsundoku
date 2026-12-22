@@ -11,6 +11,35 @@ test.describe.configure({ mode: 'serial' });
 
 const TITLE = 'Drawing: Saikyou Mangaka wa Oekaki Skill de Isekai Musou Suru';
 
+/**
+ * The reading events waiting on the device, as the app keeps them
+ * (src/lib/cache/pending.ts): on the doorstep (`tsundoku.pending`), where every
+ * event goes first, and in the outbox's store, which a pass takes them into.
+ */
+const keptReading = (page: Page) =>
+	page.evaluate(async () => {
+		const door = JSON.parse(localStorage.getItem('tsundoku.pending') ?? '[]') as string[];
+		const items = await new Promise<{ kind?: string; body: unknown }[]>((ok) => {
+			const r = indexedDB.open('tsundoku.highlights-queue', 2);
+			r.onupgradeneeded = () =>
+				r.result.objectStoreNames.contains('items') ||
+				r.result.createObjectStore('items', { keyPath: 'key' });
+			r.onerror = () => ok([]);
+			r.onsuccess = () => {
+				const q = r.result.transaction('items').objectStore('items').getAll();
+				q.onsuccess = () => {
+					r.result.close();
+					ok(q.result);
+				};
+				q.onerror = () => {
+					r.result.close();
+					ok([]);
+				};
+			};
+		});
+		return [...door, ...items.filter((i) => i.kind === 'reading').map((i) => String(i.body))];
+	});
+
 async function seriesUrl(page: Page) {
 	await page.goto('/?sort=title');
 	await page.locator('.grid .tile', { hasText: TITLE }).click();
@@ -75,22 +104,18 @@ test('opening a chapter keeps it and the next two on the tablet, and they read o
 	// the turn had settled, and the replay left the chapter on P. 2.
 	await page.mouse.click(40, 640);
 	await expect
-		.poll(() =>
-			page.evaluate(() =>
-				(JSON.parse(localStorage.getItem('tsundoku.pending') ?? '[]') as string[]).map((b) => {
-					const r = JSON.parse(b) as { kind: string; page: number };
-					return `${r.kind}:${r.page}`;
-				})
-			)
+		.poll(async () =>
+			(await keptReading(page)).map((b) => {
+				const r = JSON.parse(b) as { kind: string; page: number };
+				return `${r.kind}:${r.page}`;
+			})
 		)
 		.toEqual(expect.arrayContaining(['open:1', 'page:2']));
 
 	// Back online: it reaches the workstation, at its own time.
 	await context.setOffline(false);
 	await page.evaluate(() => dispatchEvent(new Event('online')));
-	await expect
-		.poll(() => page.evaluate(() => localStorage.getItem('tsundoku.pending')), { timeout: 15000 })
-		.toBeNull();
+	await expect.poll(() => keptReading(page), { timeout: 15000 }).toEqual([]);
 	await page.goto(`/read/${entry + 1}`);
 	await readerReady(page);
 	await page.mouse.click(400, 640, { button: 'middle' });
@@ -263,8 +288,23 @@ const keptOld = (page: Page, entry: number) =>
 		};
 	}, entry);
 
+/** The sweep's mark for the old-copy pass (src/lib/cache/sweep.ts). */
+const OLD_READERS_MARK = 'tsundoku.reader-copies';
+
+/** Waits until this build's sweep has run its old-copy pass and found nothing old. */
+const swept = (page: Page) =>
+	expect
+		.poll(() => page.evaluate((k) => localStorage.getItem(k), OLD_READERS_MARK), {
+			timeout: 60000
+		})
+		.not.toBeNull();
+
+/** The device as an update leaves it: the mark is an older build's, so the next sweep runs the pass. */
+const updated = (page: Page) =>
+	page.evaluate((k) => localStorage.setItem(k, 'an older build'), OLD_READERS_MARK);
+
 /**
- * Read from the old copy (`readerPackId`): the blocks outlined with the
+ * Read from the kept copy (`readerPackId`): the blocks outlined with the
  * controls, and a tap on one opens the lookup.
  */
 async function looksUp(page: Page) {
@@ -283,14 +323,23 @@ async function looksUp(page: Page) {
 	await panel.getByRole('button', { name: 'Close lookup' }).click();
 }
 
-test('a chapter kept before the OCR setting was per pack opens offline with its blocks', async ({
+test('a chapter kept before the OCR setting was per pack is refreshed by the next online open, from any screen, and then opens offline with its blocks', async ({
 	page,
 	context
 }) => {
 	test.setTimeout(180_000);
 	const entry = await keepOpened(page);
+	await swept(page);
 	expect(await makeOld(page, entry)).toEqual({ data: 1, page: 1 });
 	expect(await keptOld(page, entry)).toEqual({ data: true, page: true });
+	// Updated, and opened online at the library: no reader, so no keep pass;
+	// the sweep's pass brings the copy to today's shape.
+	await updated(page);
+	await page.goto('/');
+	await expect
+		.poll(() => keptOld(page, entry), { timeout: 60000 })
+		.toEqual({ data: false, page: false });
+	await swept(page);
 
 	// Offline, from the next chapter (kept, today's shape), a link to it: the
 	// client asks for `__data.json`, then a reload reads the page's own copy.
@@ -315,6 +364,8 @@ test('a keep pass online replaces a copy kept before the OCR setting was per pac
 }) => {
 	test.setTimeout(180_000);
 	const entry = await keepOpened(page);
+	// This build's sweep has run, so what replaces the copy below is the keep pass.
+	await swept(page);
 	expect(await makeOld(page, entry)).toEqual({ data: 1, page: 1 });
 	expect(await keptOld(page, entry)).toEqual({ data: true, page: true });
 	// Opened again online: the keep pass runs for it, at the same version.
@@ -394,6 +445,54 @@ test.describe('a keep pass and a reader data answer that is not the chapter’s'
 			expect(await keptData(page, entry), name).toBe(kept);
 			await page.unrouteAll({ behavior: 'wait' });
 		}
+	});
+
+	test('a copy kept before the OCR setting was per pack that can’t be refreshed is let go, its pages kept', async ({
+		page
+	}) => {
+		test.setTimeout(180_000);
+		const series = await seriesUrl(page);
+		const seriesId = Number(series.match(/\/series\/(\d+)/)![1]);
+		const href = await page.getByRole('link', { name: /▶/ }).first().getAttribute('href');
+		const entry = Number(href!.match(/\/read\/(\d+)/)![1]);
+		const marker = `/__cache/series/${seriesId}/entries/${entry}`;
+		const held = () =>
+			page.evaluate(async () =>
+				(await (await caches.open('tsundoku-entries')).keys()).map((r) => new URL(r.url).pathname)
+			);
+		await page.goto(`/read/${entry}?p=1`);
+		await readerReady(page);
+		await expect.poll(async () => (await held()).includes(marker), { timeout: 60000 }).toBe(true);
+		await swept(page);
+		expect((await makeOld(page, entry)).data).toBe(1);
+		// The chapter deleted on the workstation since: its page the load's 404,
+		// its data the load's error.
+		await page.route(
+			(u) => u.pathname === `/read/${entry}`,
+			(r) => r.fulfill({ status: 404, body: 'Not Found' })
+		);
+		await page.route(
+			(u) => u.pathname === `/read/${entry}/__data.json`,
+			(r) =>
+				r.fulfill({
+					json: {
+						type: 'data',
+						nodes: [null, { type: 'error', error: { message: 'Not Found' }, status: 404 }]
+					}
+				})
+		);
+		await updated(page);
+		await page.goto('/');
+		await expect
+			.poll(async () => (await held()).filter((p) => p.startsWith(`/read/${entry}`)), {
+				timeout: 60000
+			})
+			.toEqual([]);
+		const after = await held();
+		expect(after).toContain(marker);
+		expect(after.some((p) => p.startsWith(`/api/entries/${entry}/pages/`))).toBe(true);
+		await swept(page);
+		await page.unrouteAll({ behavior: 'wait' });
 	});
 });
 

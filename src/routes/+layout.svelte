@@ -40,7 +40,8 @@
 	import { tellHolds } from '$lib/app/local-holds';
 	import { appUpdater } from '$lib/app/update.svelte';
 	import { offline } from '$lib/offline.svelte';
-	import { flushHighlights } from '$lib/cache/pending-highlights';
+	// The highlight kind of the outbox: loaded here, so every screen's pass sends it.
+	import '$lib/cache/pending-highlights';
 	import { sweepSoon } from '$lib/cache/sweep';
 	import { keepSweepSoon } from '$lib/app/keep.svelte';
 	import { SvelteMap } from 'svelte/reactivity';
@@ -54,6 +55,7 @@
 	import { refreshFolder } from '$lib/web/folder-state.svelte';
 	import { saveThroughServer } from '$lib/web/download';
 	import { refreshInBackground, retryDroppedLinks } from '$lib/refresh';
+	import { poll } from '$lib/net/poll';
 
 	let { data, children } = $props();
 
@@ -81,24 +83,37 @@
 		again.form.requestSubmit(again.submitter?.isConnected ? again.submitter : undefined);
 	}
 
-	// Highlights kept offline go at the next connection, on any screen and with
-	// no further press (doc/OFFLINE.md): on opening the app, and each time
-	// the connection comes back. While anything waits, the call keeps itself going.
+	// What waits on the device's outbox (doc/OFFLINE.md, "Writes that wait":
+	// reading kept offline or unanswered, highlights) goes at the next
+	// connection, on any screen and with no further press: on opening the app,
+	// and each time the connection comes back. While anything waits, the
+	// outbox keeps itself going. Only reading the server didn't have yet
+	// refreshes the screen.
 	$effect(() => {
 		// In a tab and on the phone a passage needs no network to be sent, and a
 		// page read online still waits for one (src/lib/cache/pending-highlights.ts):
 		// so it is asked again when the network is back.
-		if (offline.online || !offline.serverOut) void flushHighlights();
+		if (offline.online || !offline.serverOut)
+			void flushPending({ again: true }).then((taken) => {
+				if (taken > 0) void refreshInBackground();
+			});
 	});
+
+	// Saves waiting on the device (doc/OFFLINE.md, "Saves on it"): their marks
+	// and bands follow the outbox in every tab, and a screen whose save was
+	// sent, or refused, is read again to draw what is stored.
+	onMount(() => saves.watch(() => refreshInBackground()));
 
 	// What the device keeps of a series hidden since (or deleted) goes
 	// (src/lib/cache/sweep.ts; doc/OFFLINE.md): asked on opening, on coming
 	// back online, and after every screen change or reload of its data, which
-	// is what a HIDE anywhere ends in. Debounced, so a burst asks once.
+	// is what a HIDE anywhere ends in. Debounced, so a burst asks once. Then,
+	// once per build, every kept reader copy from before a release is brought
+	// up to date.
 	$effect(() => {
 		void page.data;
 		if (offline.serverOut) return;
-		sweepSoon();
+		sweepSoon({ reveal: !!page.data.reveal });
 		// LOCAL keeps nothing of its own: only a computer's pages ask.
 		if (!__WEB_EDITION__ && hasBridge()) keepSweepSoon();
 	});
@@ -127,16 +142,6 @@
 	// follows a theme switched in place (src/lib/app/surface.ts).
 	onMount(() => followSurface());
 	onMount(() => appUpdater.connect());
-	// Reading kept on the device (an event offline, one whose answer never
-	// came, the web edition's server gone with the tab) is sent on opening the
-	// app, on every edition; while anything waits the queue keeps itself going
-	// (src/lib/cache/pending.ts). Only what the server didn't have yet refreshes.
-	onMount(() => {
-		if (offline.serverOut) return;
-		void flushPending().then((taken) => {
-			if (taken > 0) void refreshInBackground();
-		});
-	});
 
 	// The scan action's refusal is drawn by the empty library only, so the
 	// sidebar's RESCAN says it in its own place rather than nowhere. A scan
@@ -169,10 +174,10 @@
 	}
 	// Only this load is asked again, every two seconds, while a scan is queued:
 	// no other page follows the queue, and the line must not outlive the wait.
+	// Not from a hidden tab, and the next ask only after the last answer (`poll`).
 	$effect(() => {
 		if (!data.scanWaits) return;
-		const timer = setInterval(() => void refreshInBackground('tsundoku:scan'), 2000);
-		return () => clearInterval(timer);
+		return poll(() => refreshInBackground('tsundoku:scan'), { everyMs: 2000 });
 	});
 
 	// ---- RESCAN asks first (doc/LIBRARY.md, "RESCAN") ---------------------------

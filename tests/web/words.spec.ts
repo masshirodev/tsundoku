@@ -41,6 +41,14 @@ const SAYS: [string, (on: Edition) => string, string, string, string][] = [
 		'TSUNDOKU DID NOT ANSWER · TRIES AGAIN WITH THE NEXT REQUEST'
 	],
 	[
+		'a value waiting on the device to be sent',
+		(on: Edition) => words.saveNoAnswer(on, true),
+		'WAITS ON THIS DEVICE · SENT WHEN THE WORKSTATION ANSWERS',
+		// A tab's server is never out of reach, so nothing waits there: the words stay.
+		'TSUNDOKU DID NOT ANSWER · TRIES AGAIN WITH THE NEXT REQUEST',
+		'TSUNDOKU DID NOT ANSWER · TRIES AGAIN WITH THE NEXT REQUEST'
+	],
+	[
 		'a search nobody answered',
 		words.unanswered,
 		'the workstation did not answer',

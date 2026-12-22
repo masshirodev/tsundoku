@@ -1,4 +1,4 @@
-import { CACHE_NAME, offline } from '$lib/offline.svelte';
+import { offline } from '$lib/offline.svelte';
 import {
 	EPISODE_BUDGET_BYTES,
 	episodeMarkerPath,
@@ -10,9 +10,21 @@ import {
 	markerPath,
 	parseEpisodeMarker,
 	parseMarker,
-	type Cached,
 	type EntryRef
 } from './policy';
+import { send } from '$lib/net/send';
+import { mayLeave, type PrivacyFacts } from './privacy';
+import {
+	apiCopy,
+	existingBucket,
+	markerAnswer,
+	openBucket,
+	readMarker,
+	readerCopy,
+	revealed
+} from './buckets/base';
+import * as entryBucket from './buckets/entries';
+import * as episodeBucket from './buckets/episodes';
 
 /**
  * The device cache (doc/OFFLINE.md): an entry is cached as its manifest,
@@ -20,11 +32,18 @@ import {
  * it belongs to. The service worker (src/service-worker.ts) serves them when
  * the workstation can't be reached; this module fills and empties the bucket.
  *
- * Never called for a hidden series, while reveal is on, or while incognito:
- * the cache is something left on the tablet, and those leave nothing.
+ * The two buckets are their own modules (`./buckets/`): each owns its name and
+ * its "already kept" test, and `./buckets/base` the checks an answer passes
+ * before it is put (`readerCopy`, `apiCopy`).
+ *
+ * Nothing is kept for a hidden series, while reveal is on, or while
+ * incognito: the cache is something left on the tablet, and those leave
+ * nothing. The keep functions (`keepAhead`, `cacheBook`, `cacheMany`,
+ * `keepEpisodesAhead`) take those facts from their caller and refuse
+ * themselves (`mayLeave`, ./privacy.ts), asking nothing and putting nothing.
  */
 
-type Marker = Cached & { version: string; pages: number };
+type Marker = entryBucket.EntryMarker;
 
 /** A cached URL as its path and query: how a book is named on its markers. */
 const pathAndQuery = (url: string) => {
@@ -54,17 +73,22 @@ async function markersIn(cache: Cache, keys: readonly Request[]): Promise<Marker
 	return out;
 }
 
+/**
+ * One ask of a keep pass, through `send` (`$lib/net/send`) with its limit on
+ * the headers only (`until: 'headers'`): what follows is put into the cache as
+ * it streams, and a page image, an EPUB or an episode's file can rightly take
+ * minutes on a slow link, where a limit on the whole would cut a healthy
+ * download. A workstation that never answers still ends the ask. Null: nobody
+ * answered in time.
+ */
+async function ask(url: string, init: RequestInit = {}): Promise<Response | null> {
+	return (await send(url, { ...init, until: 'headers' })).res;
+}
+
 const pageUrl = (entryId: number, n: number, version: string) =>
 	`/api/entries/${entryId}/pages/${n}?v=${encodeURIComponent(version)}`;
 
-async function open(): Promise<Cache | null> {
-	if (!('caches' in globalThis)) return null;
-	try {
-		return await caches.open(CACHE_NAME);
-	} catch {
-		return null;
-	}
-}
+const open = () => openBucket(entryBucket.ENTRIES);
 
 /** Every kept entry, each with the book it is part of, so the budget weighs a book as one. */
 export async function listCached(): Promise<Marker[]> {
@@ -78,69 +102,19 @@ export async function listCached(): Promise<Marker[]> {
 
 const inFlight = new Set<number>();
 
-/**
- * Whether a fetched copy of the reader may replace the kept one: only this
- * chapter's reader does, and anything else leaves the old copy, which still
- * opens offline. Signed out, the manifest asked before this answers 401 (the
- * hook's rule for `/api/`) and the pass ends first; what these checks hold is
- * what a signed-in pass can still meet.
- *
- * - Not `ok`: a failure, or the load's own 404 for the page.
- * - `redirected`: the page asked as a page is redirected (the hook's sign-in,
- *   or the load sending a folded book or a shadowed chapter to the entry that
- *   stands for it), and `fetch` follows it to another page's 200.
- * - For `__data.json`, SvelteKit answers neither as a page: a redirect is a
- *   200 JSON `{ type: 'redirect' }` that `fetch` does not follow
- *   (`redirect_json_response` in the kit's `runtime/server/data/index.js` and
- *   `respond.js`), and a load's error is a 200 whose node says
- *   `{ type: 'error' }`. So its first line is read, from a clone, and only
- *   `{ type: 'data' }` with no error node is kept. A redirect is not followed
- *   into the cache either: what it points to is another entry, kept (or not)
- *   under its own name.
- * - A page marked `no-store` was rendered while reveal is on (`revealed`).
- *
- * The one check before any reader page or its data is put, by a chapter, a
- * book and an episode alike (`readerPages`).
- */
-/**
- * Rendered while reveal is on: the hook marks every answer `no-store` then
- * (src/hooks.server.ts), and it may show hidden titles, so nothing of it is
- * kept (doc/OFFLINE.md). Only a page tells: SvelteKit marks every
- * `__data.json` `private, no-store` itself (`data/index.js` in the kit's
- * runtime), reveal or not.
- */
-const revealed = (res: Response) => /no-store/.test(res.headers.get('cache-control') ?? '');
-
-async function readerCopy(res: Response, data: boolean): Promise<boolean> {
-	if (!res.ok || res.redirected) return false;
-	if (!data) return !revealed(res);
-	try {
-		// The first line is the whole answer, or its head when promises stream after it.
-		const [head] = (await res.clone().text()).split('\n', 1);
-		const body = JSON.parse(head) as { type?: unknown; nodes?: unknown };
-		return (
-			body.type === 'data' &&
-			Array.isArray(body.nodes) &&
-			!body.nodes.some((n) => (n as { type?: unknown } | null)?.type === 'error')
-		);
-	} catch {
-		return false;
-	}
-}
-
 /** Cache one entry, whole. Already cached at this version: nothing to do. */
 export async function cacheEntry(seriesId: number, entryId: number): Promise<boolean> {
 	const cache = await open();
 	if (!cache || inFlight.has(entryId)) return false;
 	inFlight.add(entryId);
 	try {
-		const manifestRes = await fetch(`/api/entries/${entryId}/pages`);
-		if (!manifestRes.ok) return false;
+		const manifestRes = await ask(`/api/entries/${entryId}/pages`);
+		if (!apiCopy(manifestRes)) return false;
 		const manifest = (await manifestRes.clone().json()) as { version: string; pages: unknown[] };
 		// Its OCR'd text, for lookups offline (doc/JAPANESE.md): refreshed every
 		// time, since OCR reads a chapter after it's kept.
-		const text = await fetch(`/api/entries/${entryId}/text`, { credentials: 'same-origin' });
-		if (text.ok) await cache.put(`/api/entries/${entryId}/text`, text);
+		const text = await ask(`/api/entries/${entryId}/text`, { credentials: 'same-origin' });
+		if (apiCopy(text)) await cache.put(`/api/entries/${entryId}/text`, text);
 		// The reader's own page and data, so it opens without the workstation.
 		// Refreshed every pass too, before the version check: the pages keep
 		// their version, but what the reader is given changes with releases
@@ -149,14 +123,14 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 		// (`readerCopy`).
 		await readerPages(cache, entryId);
 		const marker = markerPath(seriesId, entryId);
-		const had = await cache.match(marker);
-		if (had && ((await had.json()) as Marker).version === manifest.version) return true;
+		if (entryBucket.kept(await readMarker<Marker>(cache, marker), { version: manifest.version }))
+			return true;
 
 		let bytes = 0;
 		for (let n = 0; n < manifest.pages.length; n++) {
 			const url = pageUrl(entryId, n, manifest.version);
-			const res = await fetch(url);
-			if (!res.ok) return false;
+			const res = await ask(url);
+			if (!apiCopy(res)) return false;
 			const body = await res.blob();
 			bytes += body.size;
 			await cache.put(url, new Response(body, { headers: res.headers }));
@@ -170,10 +144,7 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 			version: manifest.version,
 			pages: manifest.pages.length
 		};
-		await cache.put(
-			marker,
-			new Response(JSON.stringify(m), { headers: { 'content-type': 'application/json' } })
-		);
+		await cache.put(marker, markerAnswer(m));
 		return true;
 	} catch {
 		// Offline, or the workstation went away mid-way: the marker is written
@@ -184,14 +155,81 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 	}
 }
 
+/**
+ * How a reader copy's asks went: both answered (whether or not either was
+ * kept), the page rendered while reveal is on (so neither is kept), or one
+ * not answered, or answered with the workstation's own failure (a 5xx), which
+ * may answer later.
+ */
+type ReaderAsk = 'answered' | 'revealed' | 'unanswered';
+
 /** The reader's page and its data for one entry, each kept only if `readerCopy` says so. */
-async function readerPages(cache: Cache, entryId: number): Promise<void> {
-	const page = await fetch(`/read/${entryId}`, { credentials: 'same-origin' });
+async function readerPages(cache: Cache, entryId: number): Promise<ReaderAsk> {
+	const page = await ask(`/read/${entryId}`, { credentials: 'same-origin' });
 	// The page rendered while reveal is on: its data was too, and neither is kept.
-	if (page.ok && revealed(page)) return;
-	if (await readerCopy(page, false)) await cache.put(`/read/${entryId}`, page);
-	const data = await fetch(`/read/${entryId}/__data.json`, { credentials: 'same-origin' });
-	if (await readerCopy(data, true)) await cache.put(`/read/${entryId}/__data.json`, data);
+	if (page?.ok && revealed(page)) return 'revealed';
+	if (page && (await readerCopy(page, false))) await cache.put(`/read/${entryId}`, page);
+	const data = await ask(`/read/${entryId}/__data.json`, { credentials: 'same-origin' });
+	if (data && (await readerCopy(data, true))) await cache.put(`/read/${entryId}/__data.json`, data);
+	const failed = (r: Response | null) => !r || r.status >= 500;
+	return failed(page) || failed(data) ? 'unanswered' : 'answered';
+}
+
+/** A kept chapter's reader page and data, as text (null: not kept). */
+async function readerKept(cache: Cache, entryId: number) {
+	const text = async (url: string) => (await (await cache.match(url))?.text()) ?? null;
+	return {
+		data: await text(`/read/${entryId}/__data.json`),
+		page: await text(`/read/${entryId}`)
+	};
+}
+
+/** How many old copies are asked for at once: a few, not a phone's few hundred in one burst. */
+const OLD_AT_ONCE = 3;
+
+/** A reader copy's path, and the entry it is of. */
+const READER_PATH = /^\/read\/(\d+)(?:\/__data\.json)?$/;
+
+/**
+ * Bring every kept chapter's reader copy to today's shape (`oldReader`,
+ * ./buckets/entries.ts). A keep pass refreshes only the series being read or
+ * chosen, so a chapter kept from another series would keep a copy from before
+ * a release for as long as it is not read online.
+ *
+ * Only the copies that are old are asked for, read off the bucket first, a
+ * few at a time. One the workstation answers but will not give again (the
+ * chapter deleted, or its load now redirecting) is let go: its reader page and
+ * data only, never its pages or marker, so it opens online and the next keep
+ * pass writes both again. A kept chapter that does not open offline is honest;
+ * one that opens with no blocks and no LOOK UP is the bug.
+ *
+ * Answers whether nothing old is left. False when the pass was cut short: the
+ * device offline, the workstation not answering (or answering a 5xx), or
+ * reveal on (nothing rendered then is kept). The caller asks again later.
+ */
+export async function refreshOldReaders(): Promise<boolean> {
+	if (!offline.online) return false;
+	const cache = await existingBucket(entryBucket.ENTRIES);
+	if (!cache) return true;
+	const ids = new Set<number>();
+	for (const req of await cache.keys()) {
+		const m = READER_PATH.exec(new URL(req.url).pathname);
+		if (m) ids.add(Number(m[1]));
+	}
+	const old: number[] = [];
+	for (const id of ids) if (entryBucket.oldReader(await readerKept(cache, id))) old.push(id);
+	for (let i = 0; i < old.length; i += OLD_AT_ONCE) {
+		const asks = await Promise.all(
+			old.slice(i, i + OLD_AT_ONCE).map(async (id) => ({ id, how: await readerPages(cache, id) }))
+		);
+		if (asks.some((a) => a.how !== 'answered')) return false;
+		for (const { id } of asks)
+			if (entryBucket.oldReader(await readerKept(cache, id))) {
+				await cache.delete(`/read/${id}`);
+				await cache.delete(`/read/${id}/__data.json`);
+			}
+	}
+	return true;
 }
 
 /**
@@ -238,9 +276,10 @@ export async function dropEntry(entryId: number): Promise<void> {
 export async function keepAhead(
 	seriesId: number,
 	entries: EntryRef[],
-	currentId: number
+	currentId: number,
+	facts: PrivacyFacts
 ): Promise<void> {
-	if (!offline.online) return;
+	if (!mayLeave(facts) || !offline.online) return;
 	const keep = keepFor(entries, currentId);
 	const cached = await listCached();
 	for (const c of cached)
@@ -259,15 +298,18 @@ export async function keepAhead(
  * new version of the book replaces the older one: its EPUB and the markers
  * that named it.
  */
-export async function cacheBook(o: {
-	seriesId: number;
-	entryIds: number[];
-	openEntryId: number;
-	url: string;
-	bytes: Uint8Array;
-	version: string;
-}): Promise<void> {
-	if (!offline.online) return;
+export async function cacheBook(
+	o: {
+		seriesId: number;
+		entryIds: number[];
+		openEntryId: number;
+		url: string;
+		bytes: Uint8Array;
+		version: string;
+	},
+	facts: PrivacyFacts
+): Promise<void> {
+	if (!mayLeave(facts) || !offline.online) return;
 	const cache = await open();
 	if (!cache) return;
 	try {
@@ -305,11 +347,10 @@ export async function cacheBook(o: {
 		const now = Date.now();
 		for (const [i, entryId] of o.entryIds.entries()) {
 			const marker = markerPath(o.seriesId, entryId);
-			const had = await cache.match(marker);
 			// Kept already, as part of this book: nothing to write. One from
 			// before markers named their book, or of an older version, is
 			// written again.
-			if (had && ((await had.json()) as Marker).book === book) continue;
+			if (entryBucket.kept(await readMarker<Marker>(cache, marker), { book })) continue;
 			const m: Marker = {
 				seriesId: o.seriesId,
 				entryId,
@@ -319,10 +360,7 @@ export async function cacheBook(o: {
 				pages: 0,
 				book
 			};
-			await cache.put(
-				marker,
-				new Response(JSON.stringify(m), { headers: { 'content-type': 'application/json' } })
-			);
+			await cache.put(marker, markerAnswer(m));
 		}
 		await offline.refresh();
 	} catch {
@@ -330,13 +368,19 @@ export async function cacheBook(o: {
 	}
 }
 
-/** ↓ CACHE and REMOVE CACHE from the series screen's selection. */
 /** ↓ CACHE in SELECT: chapters, or an anime's downloaded episodes into their own bucket. */
-export async function cacheMany(seriesId: number, ids: number[], episodes = false): Promise<void> {
+export async function cacheMany(
+	seriesId: number,
+	ids: number[],
+	episodes: boolean,
+	facts: PrivacyFacts
+): Promise<void> {
+	if (!mayLeave(facts)) return;
 	for (const id of ids) await (episodes ? cacheEpisode(seriesId, id) : cacheEntry(seriesId, id));
 	await offline.refresh();
 }
 
+/** REMOVE CACHE in SELECT: the entries and episodes, whichever bucket holds them. */
 export async function dropMany(ids: number[]): Promise<void> {
 	for (const id of ids) {
 		await dropEntry(id);
@@ -347,24 +391,12 @@ export async function dropMany(ids: number[]): Promise<void> {
 
 // ---- episodes (doc/ANIME.md, "Offline") ------------------------------------------------------------
 
-/** Episodes are a bucket of their own, with their own budget (policy.ts). */
-export const EPISODE_CACHE = 'tsundoku-episodes';
+/** Episodes are a bucket of their own, with their own budget (policy.ts, ./buckets/episodes.ts). */
+export const EPISODE_CACHE = episodeBucket.EPISODES;
 
-/**
- * `version`: the file's own (its `etag`, else its size), to tell a file
- * downloaded again on the workstation from the one kept. Absent on a marker
- * kept before this, which is then kept again once.
- */
-type EpisodeMarker = Cached & { subtitles: number; version?: string };
+type EpisodeMarker = episodeBucket.EpisodeMarker;
 
-async function openEpisodes(): Promise<Cache | null> {
-	if (!('caches' in globalThis)) return null;
-	try {
-		return await caches.open(EPISODE_CACHE);
-	} catch {
-		return null;
-	}
-}
+const openEpisodes = () => openBucket(EPISODE_CACHE);
 
 export async function listCachedEpisodes(): Promise<EpisodeMarker[]> {
 	const cache = await openEpisodes();
@@ -377,13 +409,6 @@ export async function listCachedEpisodes(): Promise<EpisodeMarker[]> {
 	}
 	return out;
 }
-
-/**
- * An API answer that may be kept: the hook answers `/api/` signed out with a
- * 401, never a redirect, so `ok` and not `redirected` is the whole check. A
- * reader page is `readerCopy`'s.
- */
-const apiCopy = (res: Response) => res.ok && !res.redirected;
 
 /**
  * The file's own version, from its answer: its `etag` (the file route's size
@@ -417,9 +442,8 @@ export async function cacheEpisode(seriesId: number, entryId: number): Promise<b
 	if (!cache || inFlight.has(entryId)) return false;
 	inFlight.add(entryId);
 	try {
-		const had = await cache.match(episodeMarkerPath(seriesId, entryId));
-		const kept = had ? ((await had.json()) as EpisodeMarker) : null;
-		const videos = await fetch(`/api/anime/episode/${entryId}/videos`, {
+		const kept = await readMarker<EpisodeMarker>(cache, episodeMarkerPath(seriesId, entryId));
+		const videos = await ask(`/api/anime/episode/${entryId}/videos`, {
 			credentials: 'same-origin'
 		});
 		// Not answered now: what is kept still plays.
@@ -434,17 +458,17 @@ export async function cacheEpisode(seriesId: number, entryId: number): Promise<b
 		if (kept) {
 			// Kept already: one byte of the workstation's file says whether it
 			// is still that file, or one downloaded again since.
-			const probe = await fetch(asked, {
+			const probe = await ask(asked, {
 				credentials: 'same-origin',
 				cache: 'no-store',
 				headers: { range: 'bytes=0-0' }
 			});
 			const now = apiCopy(probe) ? fileVersion(probe) : null;
-			await probe.body?.cancel().catch(() => undefined);
+			await probe?.body?.cancel().catch(() => undefined);
 			// No answer, or none that says: the kept copy stays as it is.
-			if (now === null || now === kept.version) return true;
+			if (episodeBucket.kept(kept, now)) return true;
 		}
-		const file = await fetch(asked, { credentials: 'same-origin', cache: 'no-store' });
+		const file = await ask(asked, { credentials: 'same-origin', cache: 'no-store' });
 		if (!apiCopy(file) || !file.body) return kept !== null;
 		// Weighed by what is stored, as it streams in (never into memory): an
 		// answer without `content-length` (a proxy that re-chunks it) still
@@ -463,7 +487,7 @@ export async function cacheEpisode(seriesId: number, entryId: number): Promise<b
 			new Response(counted, { status: file.status, headers: file.headers })
 		);
 		for (const t of local.subtitles) {
-			const r = await fetch(t.src, { credentials: 'same-origin' });
+			const r = await ask(t.src, { credentials: 'same-origin' });
 			if (apiCopy(r)) await cache.put(t.src, r);
 		}
 		await cache.put(`/api/anime/episode/${entryId}/videos`, videos);
@@ -476,10 +500,7 @@ export async function cacheEpisode(seriesId: number, entryId: number): Promise<b
 			subtitles: local.subtitles.length,
 			version: fileVersion(file, bytes) ?? undefined
 		};
-		await cache.put(
-			episodeMarkerPath(seriesId, entryId),
-			new Response(JSON.stringify(m), { headers: { 'content-type': 'application/json' } })
-		);
+		await cache.put(episodeMarkerPath(seriesId, entryId), markerAnswer(m));
 		return true;
 	} catch {
 		return false;
@@ -500,14 +521,15 @@ export async function dropEpisode(entryId: number): Promise<void> {
  * While an episode plays (Anime Calls 01, default 5): keep the next one if
  * it's downloaded, let this series' watched ones go, and keep the episodes'
  * bucket under its own budget. Never for a hidden series, while reveal is
- * on, or incognito: the caller doesn't ask then.
+ * on, or incognito (`facts`): those leave nothing.
  */
 export async function keepEpisodesAhead(
 	seriesId: number,
 	entries: EntryRef[],
-	currentId: number
+	currentId: number,
+	facts: PrivacyFacts
 ): Promise<void> {
-	if (!offline.online) return;
+	if (!mayLeave(facts) || !offline.online) return;
 	const keep = keepEpisodes(entries, currentId);
 	const watched = new Set(entries.filter((e) => e.readAt !== null).map((e) => e.id));
 	for (const c of await listCachedEpisodes())

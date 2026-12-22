@@ -711,6 +711,18 @@ describe('SerialSaves: one save in flight per field, the last tap winning', () =
 		expect(q.pending('fav:1')).toBe(false);
 	});
 
+	it('a save handed to the outbox ends its turn queued: neither stored nor failed', async () => {
+		const q = new SerialSaves();
+		const turn = await q.run('fav:1', async () => 'queued' as const);
+		expect(turn).toMatchObject({ ok: false, queued: true, latest: true });
+		q.settle('fav:1');
+		expect(q.pending('fav:1')).toBe(false);
+		// A stored or failed save is never queued.
+		expect(await q.run('fav:1', async () => true)).toMatchObject({ ok: true, queued: false });
+		q.settle('fav:1');
+		expect(await q.run('fav:1', async () => false)).toMatchObject({ ok: false, queued: false });
+	});
+
 	it('three taps: the first and the third are sent, in order; the second, superseded before its turn, never is', async () => {
 		const q = new SerialSaves();
 		const h = held();

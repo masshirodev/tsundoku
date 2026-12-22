@@ -1055,7 +1055,7 @@ test('off a TV the columns are not sections: ↓ runs on into the list', async (
 /**
  * A failed save's band (`SaveBand`, from the layout on every screen) is pinned
  * over the columns' bottom edge while both are drawn. It is what FAV's refused
- * POST really raises: the panel's own save, aborted as series-flow's two failed saves are.
+ * POST really raises: the panel's own save, failed (a 500) as series-flow's two failed saves are.
  */
 const lostFav = (u: URL) => /^\/series\/\d+$/.test(u.pathname) && u.search === '?/favourite';
 const inBand = (page: Page) => page.evaluate(() => !!document.activeElement?.closest('.stack'));
@@ -1066,7 +1066,7 @@ const favOf = (page: Page) =>
 
 /** FAV, by the remote, with its POST refused: the band is up and the pad on FAV. */
 async function failFav(page: Page) {
-	await page.route(lostFav, (route) => route.abort());
+	await page.route(lostFav, (route) => route.fulfill({ status: 500 }));
 	await favOf(page).focus();
 	await page.keyboard.press('Enter');
 	await expect(page.locator('.stack .band')).toBeVisible();
@@ -1180,7 +1180,7 @@ test('the band arriving while the pad is mid-column changes nothing until the li
 	const held = new Promise<void>((r) => (release = r));
 	await page.route(lostFav, async (route) => {
 		await held;
-		await route.abort();
+		await route.fulfill({ status: 500 });
 	});
 	await favOf(page).focus();
 	await page.keyboard.press('Enter');
@@ -1240,7 +1240,7 @@ test('RETRY that stores takes the band away and the pad back to its row; one tha
 	await page.evaluate(
 		() => ((window as { retryCell?: Element }).retryCell = document.activeElement!)
 	);
-	const refused = page.waitForEvent('requestfailed', (r) => lostFav(new URL(r.url())));
+	const refused = page.waitForResponse((r) => lostFav(new URL(r.url())) && r.status() === 500);
 	await page.keyboard.press('Enter');
 	await refused;
 	await expect(page.locator('.stack .band')).toHaveCount(1);
@@ -1274,7 +1274,7 @@ test('PUT BACK on the upper of two bands puts the pad back on the row, not on th
 }) => {
 	await open(page, world.short);
 	const lostRate = (u: URL) => /^\/series\/\d+$/.test(u.pathname) && u.search === '?/rate';
-	await page.route(lostRate, (route) => route.abort());
+	await page.route(lostRate, (route) => route.fulfill({ status: 500 }));
 	await failFav(page);
 	await page
 		.getByRole('region', { name: 'About this series' })
@@ -1406,7 +1406,7 @@ for (const rows of [6, 7] as const)
 test('two failed saves: ↓ reaches the upper band first, then the lower', async ({ page }) => {
 	await open(page, world.short);
 	const lostRate = (u: URL) => /^\/series\/\d+$/.test(u.pathname) && u.search === '?/rate';
-	await page.route(lostRate, (route) => route.abort());
+	await page.route(lostRate, (route) => route.fulfill({ status: 500 }));
 	await failFav(page);
 	await page
 		.getByRole('region', { name: 'About this series' })

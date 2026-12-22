@@ -2,6 +2,7 @@ import { formatBytes } from './library/series.ts';
 import { m } from './paraglide/messages.js';
 import { getLocale } from './paraglide/runtime.js';
 import { upper } from './i18n/format.ts';
+import { send } from './net/send.ts';
 
 /**
  * A new version, told in the browser (doc/UPDATES.md): the modal on entry,
@@ -145,6 +146,8 @@ export async function installAndWait(o: {
 	fetcher?: typeof fetch;
 	reload?: () => void;
 	every?: number;
+	/** One ask's limit, ms: `send`'s own by default. */
+	askMs?: number;
 }): Promise<void> {
 	const f = o.fetcher ?? fetch;
 	const r = await f('/api/updates', {
@@ -168,17 +171,20 @@ export async function installAndWait(o: {
 	} catch {
 		// Storage refused: no UPDATED TO band after, nothing worse.
 	}
+	// No end but the new version answering or a failure: the installer can take
+	// minutes on a slow disk, the modal counts the time nobody answered
+	// (`awaySince`), and HIDE puts it away while the run goes on. Each ask has
+	// `send`'s limit, so a server that stalls mid-answer is "away" too, and the
+	// loop asks again rather than waiting on it for good.
 	for (;;) {
-		try {
-			const g = await f('/api/updates', { cache: 'no-store' });
-			if (g.ok) {
-				const now = (await g.json()) as UpdateView;
-				if (now.current === o.target) return (o.reload ?? (() => location.reload()))();
-				o.onView(now);
-				if (now.install?.phase === 'failed') return;
-			} else o.onAway?.();
-		} catch {
-			// Stopped by the installer: the new version isn't up yet.
+		const g = await send('/api/updates', { cache: 'no-store', timeoutMs: o.askMs }, f);
+		if (g.ok && g.body) {
+			const now = g.body as UpdateView;
+			if (now.current === o.target) return (o.reload ?? (() => location.reload()))();
+			o.onView(now);
+			if (now.install?.phase === 'failed') return;
+		} else {
+			// Stopped by the installer, or not answering in time: the new version isn't up yet.
 			o.onAway?.();
 		}
 		await new Promise((ok) => setTimeout(ok, o.every ?? 1000));

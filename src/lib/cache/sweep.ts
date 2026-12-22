@@ -1,7 +1,12 @@
 import { resolve } from '$app/paths';
-import { CACHE_NAME, offline } from '$lib/offline.svelte';
-import { EPISODE_CACHE } from './device';
+import { version } from '$app/environment';
+import { offline } from '$lib/offline.svelte';
+import { existingBucket as bucket } from './buckets/base';
+import { ENTRIES } from './buckets/entries';
+import { EPISODES } from './buckets/episodes';
+import { SCREENS } from './buckets/screens';
 import { idsInPath } from './policy';
+import { refreshOldReaders } from './device';
 
 /**
  * Hiding takes a series off the device (doc/OFFLINE.md). Nothing is cached
@@ -18,19 +23,10 @@ import { idsInPath } from './policy';
  * root) and a series hidden from another device.
  */
 
-/** The service worker's last copies of screens (src/service-worker.ts, `SCREENS`). */
-export const SCREENS_CACHE = 'tsundoku-screens';
+/** The service worker's last copies of screens (./buckets/screens.ts). */
+export const SCREENS_CACHE = SCREENS;
 
 export type Held = { series: number[]; entries: number[] };
-
-async function bucket(name: string): Promise<Cache | null> {
-	if (!('caches' in globalThis)) return null;
-	try {
-		return (await caches.has(name)) ? await caches.open(name) : null;
-	} catch {
-		return null;
-	}
-}
 
 /** The ids a cached URL belongs to: policy.ts' one list, which the drops read too. */
 export { idsInPath };
@@ -41,7 +37,7 @@ const pathOf = (req: Request) => new URL(req.url).pathname;
 export async function heldOnDevice(): Promise<Held> {
 	const series = new Set<number>();
 	const entries = new Set<number>();
-	for (const name of [CACHE_NAME, EPISODE_CACHE, SCREENS_CACHE]) {
+	for (const name of [ENTRIES, EPISODES, SCREENS]) {
 		const cache = await bucket(name);
 		if (!cache) continue;
 		for (const req of await cache.keys()) {
@@ -58,7 +54,7 @@ export async function forget(gone: Held): Promise<void> {
 	if (!gone.series.length && !gone.entries.length) return;
 	const series = new Set(gone.series);
 	const entries = new Set(gone.entries);
-	const buckets = (await Promise.all([CACHE_NAME, EPISODE_CACHE].map(bucket))).filter(
+	const buckets = (await Promise.all([ENTRIES, EPISODES].map(bucket))).filter(
 		(c): c is Cache => c !== null
 	);
 	// A gone series takes every entry its markers name, half-kept ones aside:
@@ -88,10 +84,13 @@ export async function forget(gone: Held): Promise<void> {
 	await offline.refresh();
 }
 
-/** Ask the workstation what to let go, and let it go. Answers how many ids went. */
-export async function sweepHidden(fetcher: typeof fetch = fetch): Promise<number> {
+/**
+ * Ask the workstation what to let go, and let it go. Answers what went, or
+ * null when it could not be asked (or refused): nothing is let go then.
+ */
+async function sweptHidden(fetcher: typeof fetch): Promise<Held | null> {
 	const held = await heldOnDevice();
-	if (!held.series.length && !held.entries.length) return 0;
+	if (!held.series.length && !held.entries.length) return { series: [], entries: [] };
 	let gone: Held;
 	try {
 		const res = await fetcher(resolve('/api/cache/gone'), {
@@ -99,14 +98,57 @@ export async function sweepHidden(fetcher: typeof fetch = fetch): Promise<number
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify(held)
 		});
-		if (!res.ok) return 0;
+		if (!res.ok) return null;
 		gone = (await res.json()) as Held;
 	} catch {
 		// The workstation can't be reached: nothing can have been hidden from here.
-		return 0;
+		return null;
 	}
 	await forget(gone);
-	return gone.series.length + gone.entries.length;
+	return gone;
+}
+
+/** Ask the workstation what to let go, and let it go. Answers how many ids went. */
+export async function sweepHidden(fetcher: typeof fetch = fetch): Promise<number> {
+	const gone = await sweptHidden(fetcher);
+	return gone ? gone.series.length + gone.entries.length : 0;
+}
+
+/**
+ * The mark of the last build whose sweep left no reader copy from before a
+ * release on the device (`refreshOldReaders`, ./device.ts): the old-copy
+ * pass runs once per build, and again on every sweep until it finishes.
+ */
+export const OLD_READERS_MARK = 'tsundoku.reader-copies';
+
+const marked = () => {
+	try {
+		return globalThis.localStorage?.getItem(OLD_READERS_MARK) ?? null;
+	} catch {
+		return null;
+	}
+};
+
+/**
+ * The hide sweep, then, once per build, the old-copy pass. The hide sweep
+ * goes first so a series hidden since is let go, never asked for again; and
+ * the pass runs only once the workstation answered it. Reveal on: nothing is
+ * kept then, so the pass waits for a sweep with reveal off. The mark is set
+ * only when nothing old is left, so a pass cut short (offline, the page
+ * closed) runs again on the next sweep.
+ */
+export async function sweep(
+	o: { reveal?: boolean; build?: string; fetcher?: typeof fetch } = {}
+): Promise<void> {
+	const build = o.build ?? version;
+	const gone = await sweptHidden(o.fetcher ?? fetch);
+	if (gone === null || o.reveal || marked() === build) return;
+	if (!(await refreshOldReaders())) return;
+	try {
+		globalThis.localStorage?.setItem(OLD_READERS_MARK, build);
+	} catch {
+		// No storage: the pass, which asks only for what is old, runs again next time.
+	}
 }
 
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -114,12 +156,13 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 /**
  * A sweep shortly after the last call: the layout calls it on opening and on
  * every screen change, and a burst of those (a redirect after HIDE, a reader
- * moving between chapters) asks the workstation once.
+ * moving between chapters) asks the workstation once. `reveal`: whether
+ * reveal is on, from the screen's data.
  */
-export function sweepSoon(ms = 1500): void {
+export function sweepSoon(o: { reveal?: boolean } = {}, ms = 1500): void {
 	if (timer) clearTimeout(timer);
 	timer = setTimeout(() => {
 		timer = null;
-		void sweepHidden().catch(() => {});
+		void sweep(o).catch(() => {});
 	}, ms);
 }

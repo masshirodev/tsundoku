@@ -4,7 +4,12 @@
 	import { saves, type FailedSave } from '$lib/saves.svelte';
 	import { m } from '$lib/paraglide/messages';
 
-	/** Writes that didn't go through (Loading States 1o), pinned to the bottom, one band each. */
+	/**
+	 * Writes that didn't go through (Loading States 1o), pinned to the bottom,
+	 * one band each: this tab's failures and every save waiting on the device
+	 * (`saves.bands`), and one band for the waiting saves the workstation
+	 * refused since (doc/OFFLINE.md, "Saves on it").
+	 */
 
 	let stack = $state<HTMLDivElement | null>(null);
 	/** The bands the last draw held: a newest band not among them is a failure just added. */
@@ -19,7 +24,7 @@
 	 * The list keeps its order, since the pad walks it top to bottom.
 	 */
 	$effect(() => {
-		const now = saves.failed;
+		const now = saves.bands;
 		const newest = now.at(-1);
 		const added = newest !== undefined && !drawn.has(newest);
 		drawn = new Set(now);
@@ -50,15 +55,26 @@
 	});
 </script>
 
-{#if saves.failed.length > 0}
+{#if saves.bands.length > 0 || saves.refused > 0}
 	<!-- One band each, stacked in the same shape: the newest sits where a lone band does. -->
 	<div class="stack" bind:this={stack}>
-		{#each saves.failed as f (f.key)}
+		{#if saves.refused > 0}
+			<!-- No title: no waiting save holds one. The screen was read again, so it shows what is stored. -->
+			<div class="band" role="alert">
+				<div class="text">
+					<div class="what">{m.save_refused({ count: saves.refused })}</div>
+				</div>
+				<button type="button" class="retry" onclick={() => saves.forgetRefused()}
+					>{m.save_refused_ok()}</button
+				>
+			</div>
+		{/if}
+		{#each saves.bands as f (f.key)}
 			<div class="band" role="alert">
 				<div class="text">
 					<!-- Clamped to two lines; the whole words stay in the alert's text and its title. -->
 					<div class="what" title={saves.words(f)}>{saves.words(f)}</div>
-					<div class="why">{saveNoAnswer(editionHere())}</div>
+					<div class="why">{saveNoAnswer(editionHere(), f.waits)}</div>
 				</div>
 				<button type="button" class="put" onclick={() => saves.putBack(f.key)}
 					>{f.putBackLabel}</button

@@ -139,6 +139,37 @@ describe('UPDATE, followed until the new version answers', () => {
 		expect(store.get(DONE_KEY)).toBe('2026.11.02');
 	});
 
+	it('gives up an ask that stalls, counts it as nobody answering, and asks again', async () => {
+		// The first ask's server takes the request and never answers: without a
+		// limit the loop would wait on it for good, the modal frozen on its last view.
+		let stalled = 0;
+		const answers: ((signal: AbortSignal) => Promise<Response>)[] = [
+			async () => json(view({ install: { phase: 'installing' } }), 202),
+			(signal) =>
+				new Promise((_, no) => {
+					stalled++;
+					signal.addEventListener('abort', () => no(new DOMException('aborted', 'AbortError')));
+				}),
+			async () => json(view({ current: '2026.11.02', available: null }))
+		];
+		const fetcher = vi.fn((_url: string, init?: RequestInit) => answers.shift()!(init!.signal!));
+		let away = 0;
+		const reload = vi.fn();
+		await installAndWait({
+			target: '2026.11.02',
+			onView: () => {},
+			onAway: () => away++,
+			fetcher: fetcher as unknown as typeof fetch,
+			reload,
+			every: 0,
+			askMs: 20
+		});
+		expect(stalled).toBe(1);
+		expect(away).toBe(1);
+		expect(reload).toHaveBeenCalledOnce();
+		expect(fetcher).toHaveBeenCalledTimes(3);
+	});
+
 	it('stops at a failure, and a refusal says why', async () => {
 		const failed = vi.fn(async () =>
 			json(view({ install: { phase: 'failed', error: 'downloaded 3 bytes, expected 10' } }))
