@@ -2016,6 +2016,8 @@
 
 	/** The scan's "2.1 / 6.4 GB": what's read, in the whole's own unit. */
 	const scanOf = (done: number, total: number) => {
+		// Before the scan knows its whole, there is no pair to say.
+		if (!(total > 0)) return '';
 		const said = bytesOf(done, total);
 		return `${said.part} / ${said.total}`;
 	};

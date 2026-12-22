@@ -99,6 +99,19 @@ describe('a size', () => {
 		expect(bytesOf(-5, 182e6)).toEqual({ part: '0', total: '182 MB' });
 		expect(bytesOf(5e6, 0)).toEqual({ part: '5 MB', total: '0 B' });
 	});
+
+	it('all of a total reads as the total does, rounded the same way', () => {
+		expect(both(() => bytesOf(1.46e9, 1.46e9))).toEqual({
+			pt: { part: '1,5', total: '1,5 GB' },
+			en: { part: '1.5', total: '1.5 GB' }
+		});
+		expect(bytesOf(182.6e6, 182.6e6)).toEqual({ part: '183', total: '183 MB' });
+		expect(bytesOf(999_950, 999_950)).toEqual({ part: '1', total: '1 MB' });
+		// More than the total (a size that grew) still reads as the total.
+		expect(bytesOf(1.5e9, 1.46e9)).toEqual({ part: '1.5', total: '1.5 GB' });
+		// Short of it, still cut: never more than came.
+		expect(bytesOf(1.45e9, 1.46e9)).toEqual({ part: '1.4', total: '1.5 GB' });
+	});
 });
 
 describe('a day', () => {

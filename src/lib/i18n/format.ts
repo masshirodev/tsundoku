@@ -92,13 +92,17 @@ export function bytes(n: number, o: { zero?: string; locale?: Lang } = {}): stri
 
 /**
  * A part of a total, both in the total's unit so the two read alike: "76" and
- * "182 MB", "0.8" and "1.5 GB". The part is never said larger than what came
- * (it is cut, not rounded, to the total's digits).
+ * "182 MB", "0.8" and "1.5 GB". Below the total the part is cut, not rounded,
+ * to the total's digits, so it never reads larger than what came; all of it
+ * (or more) reads as the total's own figure, so a finished download says
+ * "1.5 OF 1.5 GB", never "1.4 OF 1.5 GB".
  */
 export function bytesOf(part: number, total: number): { part: string; total: string } {
 	const lang = getLocale();
 	if (!(total > 0)) return { part: bytes(part, { zero: '0 B' }), total: '0 B' };
-	const { u, digits } = sized(total);
+	const { v, u, digits } = sized(total);
+	// All of it reads as the total does ("1.5 OF 1.5 GB"), rounded the same way.
+	if (part >= total) return { part: figure(v, digits, lang), total: bytes(total) };
 	const p = Math.max(0, part) / 1000 ** u;
 	const cut = digits === 0 ? Math.floor(p) : Math.floor(p * 10) / 10;
 	return { part: figure(cut, digits, lang), total: bytes(total) };
