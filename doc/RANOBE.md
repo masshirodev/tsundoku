@@ -357,6 +357,10 @@ and one flush at a time. A send that fails keeps **RANOBE DID NOT ANSWER**,
 **RANOBE REFUSED THE TOKEN** or **RANOBE REFUSED IT**, and goes with the next
 flush.
 
+**A 429** is waited out once, as long as its `Retry-After` says (in seconds
+or as a date), up to a minute. One that asks for longer, or a second 429, is
+**RANOBE DID NOT ANSWER** at once: nothing waits a minute more for Ranobe.
+
 **A link made by hand sends at once.** A link pasted or picked in the review,
 or a suggestion approved, would otherwise wait for the next pass to map its
 chapters onto units, and nothing read on it could go until then: a comic's

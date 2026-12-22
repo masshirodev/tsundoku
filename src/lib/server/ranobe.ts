@@ -3,6 +3,7 @@ import { getDb } from './db.ts';
 import { IN_LIBRARY_SQL, VISIBLE_SQL } from './visibility.ts';
 import { sourceFlagSql } from './engine/source-flags.ts';
 import { SignedOut, Unreachable } from './catalogue.ts';
+import { retryAfter } from './outbound.ts';
 import { ranobeToken } from './service-tokens.ts';
 import { cleanTitle, coverOnly, isAnime } from '../library/catalogue.ts';
 import {
@@ -113,11 +114,12 @@ export async function api<T>(
 		} catch (e) {
 			throw new Unreachable(String(e));
 		}
-		if (res.status === 429 && attempt === 0) {
-			const after = Number(res.headers.get('retry-after') ?? '10');
-			await new Promise((r) =>
-				setTimeout(r, Math.min(60, Number.isFinite(after) ? after : 10) * 1000)
-			);
+		if (res.status === 429) {
+			// Waited out once, up to the cap. Longer, or a second 429, is Ranobe
+			// not answering, not refusing: the pass stops and the rows wait.
+			const after = retryAfter(res.headers.get('retry-after'), 10);
+			if (attempt > 0 || !after.wait) break;
+			await new Promise((r) => setTimeout(r, after.ms));
 			continue;
 		}
 		if (res.status === 204) return null;

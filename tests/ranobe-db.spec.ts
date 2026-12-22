@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Before anything imports db.ts: getDb() reads this once and memoises.
 process.env.DATABASE_PATH = ':memory:';
@@ -570,5 +570,53 @@ describe('a token typed in SETTINGS', () => {
 		} finally {
 			restore();
 		}
+	});
+});
+
+const { Unreachable } = await import('$lib/server/catalogue');
+
+describe('a 429 from Ranobe', () => {
+	/** Answers the first `n` asks with a 429 saying `after`, then as Ranobe does. */
+	const limited = (after: string, n = 1) => {
+		const at: number[] = [];
+		rb.setRanobeFetch(async (input, init) => {
+			at.push(Date.now() - NOW);
+			if (at.length <= n)
+				return new Response('', { status: 429, headers: { 'retry-after': after } });
+			return fake(input, init);
+		});
+		return at;
+	};
+	beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: NOW }));
+	afterEach(() => {
+		vi.useRealTimers();
+		rb.setRanobeFetch(fake);
+	});
+
+	it('waits as long as it says, in seconds or as a date, then asks again', async () => {
+		for (const after of ['5', new Date(NOW + 5_000).toUTCString()]) {
+			vi.setSystemTime(NOW);
+			const at = limited(after);
+			const read = rb.api('/works/w2');
+			await vi.advanceTimersByTimeAsync(4_999);
+			expect(at, after).toEqual([0]);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(await read, after).toMatchObject({ ref: 'w2' });
+			expect(at, after).toEqual([0, 5_000]);
+		}
+	});
+
+	it('past the cap, or a second time, is Ranobe not answering, at once', async () => {
+		const at = limited('3600');
+		// Settles with no clock moved: nothing was waited out.
+		await expect(rb.api('/works/w2')).rejects.toBeInstanceOf(Unreachable);
+		expect(at).toEqual([0]);
+
+		const again = limited('2', 2);
+		const read = rb.api('/works/w2');
+		const failed = expect(read).rejects.toBeInstanceOf(Unreachable);
+		await vi.advanceTimersByTimeAsync(2_000);
+		await failed;
+		expect(again).toEqual([0, 2_000]);
 	});
 });
