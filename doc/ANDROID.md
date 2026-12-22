@@ -1270,31 +1270,60 @@ owns which fact). In the app:
 ### Choosing a file
 
 A page's file input gets the phone's own sheet: `onShowFileChooser`
-(`MainActivity.chrome`) hands the press to `LocalLibrary.chooseFile`, and the phone's
-answers through `FileChooser.kt`, with `OpenDocument` on the activity's result registry.
-The TV has no LocalLibrary, so its inputs do nothing, as before.
+(`MainActivity.chrome`) hands the press to `LocalLibrary.chooseFile` with what the input
+asks for (`Picking`), and the phone answers through `FileChooser.kt`, on the activity's
+result registry. The TV has no LocalLibrary, so its inputs do nothing, as before.
 
 - **A paired computer's page gets it too.** It is the person who chooses the file, as in
   any browser, and OPEN A FILE there had the same dead button.
-- **One file, of any type.** A provider has no type for `.tsundoku`, and the page tells the
-  files apart by what is inside. An input that asks for several, or for a folder, is
-  refused.
-- **The input's callback is always answered**, with nothing when the sheet was closed,
-  when no app opens one, and when a second press comes while one is up: a WebView's input
-  is dead until it is. The second press takes the sheet that is already there.
+- **One file, several, or a folder, by the input's mode.** `MODE_OPEN` is one file
+  (`OpenDocument`: OPEN A FILE); `MODE_OPEN_MULTIPLE`, an input with `multiple`, is several
+  (`OpenMultipleDocuments`: on a phone both OPEN A FOLDER and OPEN FILES press
+  `OpenFolder.svelte`'s `data-open-files`, since `wayHere` says `files` for a coarse
+  pointer); and AOSP's hidden `MODE_OPEN_FOLDER` (2) is a folder (`OpenDocumentTree`).
+  **Unchecked**: whether Chromium's WebView sends 2 for a `webkitdirectory` input; the app
+  logs each input's mode (`a file input asks for mode n`), and any other mode is refused as
+  before.
+- **Of any type.** A provider has no type for `.tsundoku` or `.cbz`, and the page tells the
+  files apart by what is inside, so the input's `accept` is not passed on (`*/*`).
+- **Only Uris cross.** Nothing is copied into the app nor into memory: the WebView hands the
+  page a `File` per Uri, which the page reads in slices (`web/mount.js`), as it does one.
+- **A folder is walked, bounded** (`FolderWalk`, off the main thread, answered on it): its
+  provider is asked each folder's children (`buildChildDocumentsUriUsingTree`, id, type and
+  name), folders recursed into, each file handed back as `buildDocumentUriUsingTree(tree, id)`.
+  At most 8 folders down and 5,000 files, and a name starting with `.` is passed by
+  (`.thumbnails` alone can hold thousands); a folder its provider won't list is passed by
+  and the rest walked. Any of that is logged (`a folder read in part: …`).
+- **A folder's files have no relative path** (unchecked, by reading: a `File` the WebView
+  makes from a Uri carries none). `openPickedFolder` (`src/lib/web/folder.ts`) takes the
+  folder's name from `webkitRelativePath` and reads an empty one as cancelled, so a
+  `webkitdirectory` press answered with a tree reads as nothing chosen until the page takes
+  a name from elsewhere. Only a tablet with a mouse presses that input; a phone's OPEN A
+  FOLDER picks files.
+- **The input's callback is always answered**, with nothing when the sheet was closed (an
+  empty list from the several sheet included), when a folder held no files, when no app
+  opens one, and when a second press comes while one is up: a WebView's input is dead
+  until it is. One input waits at a time, whichever of the three sheets it opened: the
+  second press takes the sheet that is already there, of whichever kind.
 - **A result nobody waits for is passed by**: Android can end the app behind its own sheet,
   and the page that asked went with it.
 
-`FileChooserTest.kt` runs those rules; the sheet is a person's to check ("A file of the
-reader's own", below).
+`FileChooserTest.kt` holds those rules, the three sheets' answers, the modes and the walk
+over a stand-in provider (written in wave 65 and not compiled or run: no Gradle on the box
+it was written on); the sheets are a person's to check ("A file of the reader's own", and
+"Several files and a folder", below).
 
 ### Saving a file
 
 SAVE THIS LIBRARY on THIS PHONE ([`LIBRARY-FILE.md`](LIBRARY-FILE.md), "Each
 edition's way out") goes through `LibrarySave.kt`, because the app's WebView has
-no download listener: a blob's link does nothing there, without a word. More calls
-on `tsundokuNative`, so LOCAL's alone, answered on one thread of their own in the
-order they come:
+no download listener: a blob's link does nothing there, without a word. So does
+every other file a page saves (`saveBlob`: SAVE A REPORT, HIGHLIGHTS' `.MD`, any
+`download` link), on THIS PHONE and on a paired computer's page. Six calls,
+answered on one thread of their own in the order they come, by one saver, one
+save at a time. **Who may call them**: LOCAL's page, on `tsundokuNative`
+(its listener's origin rule is LOCAL's alone), and a paired computer's page, on
+`tsundokuSave`, the door below; nobody else:
 
 | Call         | Takes                             | Answers                                                                                           |
 | ------------ | --------------------------------- | ------------------------------------------------------------------------------------------------- |
@@ -1317,21 +1346,74 @@ order they come:
   would keep the old one's end, which no tsundoku opens. A provider that refuses `wt`
   is a failure; it is not asked again without the `t`.
 - **`SAVED` is said once the sizes agree**: the open file's own length (`fstat`)
-  against the cache's, or for a provider that hands out a pipe, the size it gives,
-  asked for up to three seconds. Another size is a failure. One nobody gives, as a
-  cloud's may be, is believed.
+  against the cache's. When that is missing (a provider that hands out a pipe) or
+  says another size, the provider is asked once the file is closed, for up to three
+  seconds (ten asks), and its word stands where it gives one: some providers' open
+  files lag behind what was written, and a good copy was being called a failure
+  and deleted. Another size from both is a failure; so is another size from `fstat`
+  that the provider doesn't contradict. A size nobody gives, as a cloud's may be, is
+  believed. **Left as it is**: a provider that still says the old size after the
+  three seconds has its good copy deleted.
 - **A copy that fails takes its document away again**, once it was opened: what was
-  there is cut by then. When the provider won't, `FULL` and `ERR` have a second line,
+  there is cut by then. When the provider won't, `FULL` and `ERR` have a line
   `left`, and the page says part of the file may be there. One that could not be
   opened is as it was, and stays unless it is empty.
+- **An earlier file lost on the way is said.** The provider is asked the document's
+  size before it is opened; when it says more than 0, a copy that then fails adds a
+  line `gone` (after `left`, where both are said), and the screen's heading says THE
+  EARLIER FILE IS GONE in place of NOTHING CHANGED, with THE LIBRARY IS AS IT WAS
+  beside what is left of the file. A provider that gives no size is not accused. An
+  older app sends no `gone`, and the page reads it as before. The page reads `left`
+  and `gone` as lines in any order, on `FULL` and `ERR` only: `SAVED`'s lines are a
+  place and a name, and a name may be either word.
 - **If Android ended the app behind its own sheet**, nothing is saved, and at the
   return the document is taken away only when its size is known to be 0. With bytes
   in it, or no size given, it may be the earlier file the person chose, and stays.
 - `downloads` is said for Android's own Downloads provider only. Another place may
   be a cloud's, and is not named.
 
-A computer's page inside the app has no such door, so SAVE there is a row with
-nothing to press.
+#### The door for a computer's page
+
+`tsundokuSave` is a second web message listener (`LocalHost.openSaveDoor`,
+mobile only), added after LOCAL's and only where the WebView has
+`WEB_MESSAGE_LISTENER`: without it there is no door, and the log's line for a
+WebView with no listeners says so. Its origin rule is every origin (`"*"`),
+because the paired computers change while the app runs and a rule is fixed when
+the listener is added (the pairing bridge's reason, `BridgeMessages`). So the
+guard is per message, `SaveDoor.lets` (pure, `SaveDoorTest.kt`):
+
+- a **main frame** only: a sub-frame is answered nothing, as on LOCAL's listener;
+- its origin **exactly** one of the paired computers' (`Servers.all()`, read at
+  each message, never kept), compared as `Address.originOf` makes them: scheme,
+  host and port, so a server's http twin or another port is another origin, and
+  one forgotten is refused from its next message;
+- **never LOCAL's origin**, which keeps `tsundokuNative`;
+- one of **the six calls** above.
+
+Anything else from a main frame is answered with the empty answer, which the page
+reads as a failure (`phoneOut`) instead of waiting on it, and logged
+(`a save call refused from <host>`). **What a known server's page can do with
+it**, the rule a reviewer checks: write into the app's cache, one save at a time
+(`SavePieces` refuses a second while the sheet is open, `ERR busy`); open
+Android's own "save to" sheet, where only the person decides where anything goes
+and nothing is written until they do; and read `Build.MODEL` and the bytes free
+where the cache is (`save-about`). It reads nothing of the phone's files, and
+nothing it writes outlives the save.
+
+Once the door is in, the app adds `TsundokuSave/1` to its user agent, after its
+own `TsundokuApp/<version>` (`SaveDoor.AGENT_WORD`), so a server offers SAVE to
+this app and not to one without the door (`saverOf`'s `door`). `appVersion`
+still reads the version, since it stops at the space. On the page the door's
+client is `out.ts` (`saveDoorHere`: LOCAL's own calls first, else the door), the
+same numbered `\u0001` protocol as `web/app-bridge.js`, as the self-hosted build
+has no `web/boot.js`. Neither a pairing bridge nor a download listener carries
+it: the bridge is the TV's too, which has no saver, times every call out at 10 s
+while the sheet waits on a person, and speaks JSON, where a piece is a megabyte
+of base64; and a listener would need a URL to fetch, where SAVE THIS LIBRARY's
+file is a streamed `POST` and every other save ends in a `blob:` URL only the
+page can read. None of this was compiled or run in wave 65 (no Gradle on the box
+it was written on); `SaveDoorTest.kt` waits on the workstation, and the device
+steps are under "Saving the library" (15 on).
 
 ### A site's browser check
 
@@ -2269,7 +2351,34 @@ On THIS PHONE, SETTINGS › 05 › OPEN A FILE › CHOOSE A FILE →, then CHOOS
 8. On a paired computer's page: the same input opens the same sheet.
 9. Swipe the app away while a file opens, then open it: THE LAST OPEN DIDN'T FINISH, once,
    and the library as it was.
-10. OPEN A FOLDER → does nothing still ([`PARITY.md`](PARITY.md)).
+10. OPEN A FOLDER → opens the sheet for several files ("Several files and a folder",
+    below, is that walk).
+
+### Several files and a folder
+
+**Not walked** (wave 65, c1310): nobody has seen these sheets answer a page. On THIS
+PHONE, with `adb logcat -s TsundokuLocal` open, and a folder on the phone holding two
+series as CBZs (one in a folder of its own, one a level deeper) and an EPUB:
+
+1. SETTINGS › 05 › OPEN A FOLDER →: the log says `a file input asks for mode 1`, and
+   Android's sheet lets several files be chosen. Choose the CBZs and the EPUB: they are
+   copied in, and the library shows both series and the book. This is the card's "Done
+   when".
+2. OPEN FILES with three files: all three come in, and the log says mode 1 again.
+3. Open either sheet and close it with back: nothing comes in, and the next press opens
+   the sheet again.
+4. With `Don't keep activities` on: open the several sheet, choose two files. The app
+   starts again, the files are passed by, and the next press works.
+5. A tablet with a mouse (`wayHere` says `pick`), or `chrome://inspect` running
+   `document.querySelector('[data-open-folder-input]').click()` on a phone: the log's mode
+   for a `webkitdirectory` input. If it is 2, Android's folder sheet opens; choose the
+   folder above. Note whether the page reads it as cancelled (the relative-path limit in
+   "Choosing a file"): until `folder.ts` takes a name another way it will. If the mode is
+   another number, note it: `Picking.of` refuses it.
+6. A folder of more than 5,000 files, or nine folders deep: the log says `a folder read in
+part`. A folder from Google Drive: whether its provider lists children at all, and how
+   long the walk takes.
+7. Each `adb logcat` line of the walks above, kept with the results here.
 
 ### What a spike measured only on a computer
 
@@ -2312,12 +2421,48 @@ library of some series and one highlight with a picture:
    debug build) is empty after each.
 9. With a password: how long until the first bytes, since a phone derives the key
    more slowly than a computer (140 ms there).
-10. A computer's library in the same app: SETTINGS › 05's SAVE row has no button.
+10. A computer's library in an APK from before the door (wave 65): SETTINGS › 05's
+    SAVE row has no button, and says THE APP CAN'T SAVE A COMPUTER'S LIBRARY TO A
+    FILE YET. Steps 15 on are this build's.
 11. Save with pictures. Save again without them, tap the first file in the sheet and
     confirm replacing it: the screen says Saved, and the size in Files is the second
     file's, not the first's. The same on Drive.
 12. With "Don't keep activities" on, replace an existing file the same way: the old
     one is still there at its old size, and nothing says Saved.
+13. **Not walked** (wave 65, c1336): with the disk nearly full, save with pictures
+    over an existing file of the text alone (tap it in the sheet, confirm): THE
+    EARLIER FILE IS GONE in the heading, not NOTHING CHANGED, and THE LIBRARY IS AS
+    IT WAS beside NO FILE WAS LEFT. `adb logcat -s TsundokuLocal` says `a library
+file was not written: FULL gone`.
+14. **Not walked** (wave 65, c1336): save to every place the sheet offers beyond
+    Downloads (an SD card, Drive, another file manager's provider): each says Saved
+    and the file stays, at the size the screen says. One that says another size
+    after three seconds is logged as `ERR IOException` and its file deleted: note
+    which provider, as that is the case left as it is.
+15. **Not walked** (wave 65, c1335): a paired computer's library in the app.
+    SETTINGS › 05's SAVE row says ANDROID ASKS WHERE IT GOES and has SAVE TO A
+    FILE →; the file's name is the computer's, not the phone's model. SAVE →,
+    Android's sheet opens with that name; save to Downloads: Saved, TO
+    DOWNLOADS, and the file in Files at the size the screen says. Open it in
+    THIS PHONE (OPEN A FILE): it is the computer's library.
+16. **Not walked** (wave 65, c1335): SETTINGS › REPORT › SAVE, on the computer's
+    page and then on THIS PHONE's: Android's sheet each time, named
+    `tsundoku-report-<date>.txt`, and the file in Files reads as a report. Then
+    HIGHLIGHTS › SAVE ALL .MD on both. Close the sheet once: nothing is saved and
+    nothing is said (the page's console, through `chrome://inspect`, has no line
+    for a closed sheet).
+17. **Not walked** (wave 65, c1335): the guard. With `chrome://inspect` on the
+    computer's page, `tsundokuSave.onmessage = (e) => console.log(e.data);
+tsundokuSave.postMessage('1\u0001files')` logs call 1's empty answer (`1` and the
+    separator, nothing after), and
+    `adb logcat -s TsundokuLocal` says `a save call refused from <host>`. FORGET
+    the computer in SERVERS from another tab or the TV, then press SAVE on its
+    page still open: NOT SAVED, and the log's refusal. On a site that is no
+    server (a link that leaves the app's pages, if any opens inside it):
+    `typeof tsundokuSave` may be `object`, and every call is refused the same way.
+18. **Not walked** (wave 65, c1335): the user agent. `chrome://inspect` on any
+    page: `navigator.userAgent` ends `TsundokuApp/<version> TsundokuSave/1`, and
+    SETTINGS › DEVICES names the phone `… · app <version>` as before.
 
 The WebView must have `CompressionStream` with `deflate-raw` (Chromium 103).
 

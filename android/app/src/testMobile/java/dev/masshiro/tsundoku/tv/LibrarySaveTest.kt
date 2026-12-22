@@ -117,12 +117,14 @@ class LibrarySaveTest {
 	/**
 	 * A document on a disk that truncates only when asked to, as Android's own does.
 	 * `says` is what its provider answers for a size; `fstat` whether the open file
-	 * has one, which a cloud's pipe hasn't.
+	 * has one, which a cloud's pipe hasn't; `length`, where given, what the open file
+	 * says in its place, as a provider whose open file lags does.
 	 */
 	private inner class Place(
 		before: String,
 		private val fstat: Boolean = true,
 		private val refuses: String = "",
+		private val length: Long? = null,
 		private val says: (File) -> Long? = { it.length() }
 	) : SavePlace {
 		val doc = cache.newFile().also { it.writeText(before) }
@@ -141,7 +143,7 @@ class LibrarySaveTest {
 
 					override fun close() = file.close()
 				}
-			return SavePlace.Opened(out) { if (fstat) file.length() else null }
+			return SavePlace.Opened(out) { length ?: if (fstat) file.length() else null }
 		}
 
 		override fun size() = says(doc)
@@ -170,7 +172,9 @@ class LibrarySaveTest {
 	}
 
 	@Test fun `a document of another size after the copy is not a save, and goes`() {
-		for (place in listOf(Place("", fstat = false, says = { 3 }), Place("", fstat = false, says = { it.length() + 9 }))) {
+		// An empty document says 0 before the copy, as the sheet's own new one does.
+		val wrong = listOf<(File) -> Long?>({ if (it.length() == 0L) 0L else 3L }, { if (it.length() == 0L) 0L else it.length() + 9 })
+		for (place in wrong.map { Place("", fstat = false, says = it) }) {
 			assertEquals("ERR IOException", SaveCopy.put(made, place) {})
 			assertFalse(place.doc.exists())
 		}
@@ -184,6 +188,50 @@ class LibrarySaveTest {
 		assertEquals(4, asked)
 		// The open file's own length is the truth, whatever the provider still says.
 		assertEquals("OK", SaveCopy.put(made, Place("", says = { 0 })) { throw AssertionError("waited") })
+	}
+
+	@Test fun `an open file that lags is asked about again once closed, and its provider's word stands`() {
+		// The open file says 3 bytes; its provider, asked after closing, says the 10 written.
+		var asked = 0
+		val lags = Place("", length = 3, says = { asked++; it.length() })
+		assertEquals("OK", SaveCopy.put(made, lags) { throw AssertionError("waited") })
+		assertTrue("a good copy is not removed", lags.doc.exists())
+		assertEquals("a new file", lags.doc.readText())
+		assertEquals("asked before opening and once after closing", 2, asked)
+		// A provider that is late too is waited for, as one with no open size is.
+		var late = 0
+		val slow = Place("", length = 3, says = { if (++late < 4) 0 else it.length() })
+		assertEquals("OK", SaveCopy.put(made, slow) {})
+		assertTrue(slow.doc.exists())
+	}
+
+	@Test fun `an open file of another size whose provider says nothing is still a failure`() {
+		// fstat said so and nobody contradicted it.
+		val place = Place("", length = 3, says = { null })
+		assertEquals("ERR IOException", SaveCopy.put(made, place) {})
+		assertFalse(place.doc.exists())
+	}
+
+	@Test fun `an earlier file written over and then lost is said to be gone`() {
+		val earlier = Place("an older file", length = 3, says = { if (it.readText() == "an older file") 13L else 3L })
+		assertEquals("ERR IOException\ngone", SaveCopy.put(made, earlier) {})
+		// And when it could not even be taken away, both are said, `left` first.
+		val stuck =
+			object : SavePlace by Place("an older file", length = 3, says = { if (it.readText() == "an older file") 13L else 3L }) {
+				override fun remove() = false
+			}
+		assertEquals("ERR IOException\nleft\ngone", SaveCopy.put(made, stuck) {})
+		// Never opened: it is as it was, and nothing is said of it.
+		val refused = Place("an older file", refuses = SaveCopy.MODE)
+		assertEquals("ERR IllegalArgumentException", SaveCopy.put(made, refused))
+		assertEquals("an older file", refused.doc.readText())
+		// The sheet's own new document was nobody's file: it is not gone, only removed.
+		val fresh = Place("", length = 3, says = { if (it.length() == 0L) 0L else 3L })
+		assertEquals("ERR IOException", SaveCopy.put(made, fresh) {})
+		assertFalse(fresh.doc.exists())
+		// A place that can't say what it held is not accused.
+		val unsaid = Place("an older file", length = 3, says = { null })
+		assertEquals("ERR IOException", SaveCopy.put(made, unsaid) {})
 	}
 
 	@Test fun `which size after a copy is a save`() {

@@ -102,7 +102,8 @@ aren't trusted to be clean: the whole report goes through `scrub`
 - The data folder and the user's home: `<data>`, `<user>`, with either slash.
 
 Signed in only; never cached. A phone over Wi-Fi saves its own copy, of the
-computer's logs.
+computer's logs; inside the phone app the copy goes through the app to Android's
+"save to" sheet ([`ANDROID.md`](ANDROID.md), "Saving a file").
 
 ## Tests
 

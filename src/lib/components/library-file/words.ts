@@ -2,6 +2,7 @@ import { bytes, clockWord, dayWord, num, upper } from '$lib/i18n/format';
 import { m } from '$lib/paraglide/messages';
 import { isTablet } from '$lib/app/servers';
 import type { Edition } from '$lib/library/start';
+import type { Saver } from '$lib/server/library-file/view';
 
 /**
  * The words of SAVE that depend on where the library is or on a number
@@ -23,9 +24,12 @@ export const line = (...parts: (string | false | null | undefined)[]): string =>
 
 export const series = (n: number) => m.save_sum_series({ count: n, n: num(n) });
 
-/** Where the file goes, before it does. */
-export const goesTo = (on: Edition): string =>
-	on === 'local' ? m.save_to_android() : m.save_to_downloads();
+/**
+ * Where the file goes, before it does. Through the app's door (`door`, a paired
+ * computer's page inside the phone app) it goes where THIS PHONE's does.
+ */
+export const goesTo = (on: Edition, by?: Saver): string =>
+	on === 'local' || by === 'door' ? m.save_to_android() : m.save_to_downloads();
 
 /** Whose name the file has. */
 export const namedFor = (on: Edition, tablet = isTablet()): string =>

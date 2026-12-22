@@ -374,7 +374,7 @@ test.describe('on THIS PHONE', () => {
 		await expect(row(page)).toContainText(asked);
 	});
 
-	test('closed, no room, nobody to ask, and a file left behind: nothing is called saved', async ({
+	test('closed, no room, nobody to ask, a file left behind or an earlier one lost: nothing is called saved', async ({
 		context,
 		page,
 		baseURL
@@ -395,7 +395,27 @@ test.describe('on THIS PHONE', () => {
 			await go(page).click();
 			await expect(page.getByText(says)).toBeVisible(SOON);
 			await expect(page.getByText(left)).toBeVisible();
+			await expect(page.getByText('NOTHING CHANGED', { exact: true })).toBeVisible();
+			await expect(page.getByText('THE EARLIER FILE IS GONE')).toHaveCount(0);
 			if (sheet === 'FULL') await expect(page.getByText('120 MB IS FREE')).toBeVisible();
+			await open(page, '/settings');
+			await expect(row(page)).toContainText('NEVER SAVED');
+		}
+		// The person chose an earlier file, and the app wrote over it before failing: that
+		// file is lost, which NOTHING CHANGED would deny. The library itself is as it was.
+		for (const [sheet, left] of [
+			['ERR IOException\ngone', 'NO FILE WAS LEFT · THE LIBRARY IS AS IT WAS'],
+			[
+				'FULL\nleft\ngone',
+				'PART OF THE FILE MAY STILL BE THERE · DELETE IT · THE LIBRARY IS AS IT WAS'
+			]
+		]) {
+			app.sheet = sheet;
+			await open(page, '/settings/save');
+			await go(page).click();
+			await expect(page.getByText('THE EARLIER FILE IS GONE', { exact: true })).toBeVisible(SOON);
+			await expect(page.getByText('NOTHING CHANGED')).toHaveCount(0);
+			await expect(page.locator('.fail')).toContainText(left);
 			await open(page, '/settings');
 			await expect(row(page)).toContainText('NEVER SAVED');
 		}
@@ -408,6 +428,24 @@ test.describe('on THIS PHONE', () => {
 		await page.getByRole('button', { name: 'SAVE AGAIN →' }).click();
 		await expect(heading(page, 'Saved.')).toBeVisible(SOON);
 		expect((await read(app.whole!)).counts.series).toBeGreaterThanOrEqual(12);
+	});
+
+	test('SAVE A REPORT goes through the app’s sheet too, where a download would do nothing', async ({
+		context,
+		page
+	}) => {
+		const app = theApp();
+		await inTheApp(context, app);
+		let downloads = 0;
+		page.on('download', () => downloads++);
+		await open(page, '/settings');
+		await page.locator('a[href="/api/report"][download]').click();
+		await expect.poll(() => app.sheets.length, SOON).toBe(1);
+		expect(app.sheets[0]).toMatch(/^tsundoku-report-\d{4}-\d\d-\d\d\.txt$/);
+		expect(app.ops).toEqual(['save-begin', 'save-piece', 'save-done', 'save-sheet']);
+		expect(app.whole!.toString('utf8')).toContain('tsundoku');
+		await expect(page).toHaveURL(/\/settings$/);
+		expect(downloads).toBe(0);
 	});
 
 	test('an app that has no such calls: not saved, and the name stays a phone’s', async ({

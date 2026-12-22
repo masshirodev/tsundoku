@@ -1,3 +1,5 @@
+import { saveDoorHere, saveThroughApp } from '$lib/components/library-file/out';
+
 /**
  * Saving a file the tab's own server makes (doc/WEB-EDITION.md, "Saving a
  * file"): SAVE A REPORT, a highlight's copy, anything behind an
@@ -9,6 +11,10 @@
  * `report.html`), and Firefox saves nothing. `fetch()` always goes through
  * the service worker, so the click is taken over: the file is fetched,
  * then saved from a blob under the name the server gave it.
+ *
+ * Inside the phone app the same click is taken, on THIS PHONE's page and on a
+ * paired computer's: the WebView saves no download, so the blob goes to the
+ * app, which asks Android where it goes (doc/ANDROID.md, "Saving a file").
  */
 
 /** The name a `Content-Disposition` gives, or `fallback` when it gives none. */
@@ -45,7 +51,14 @@ export function downloadLink(e: MouseEvent, origin: string): HTMLAnchorElement |
 	return /^https?:$/.test(url.protocol) && url.origin === origin ? a : null;
 }
 
-/** The click handler the layout puts on the document, in the web edition only. */
+/**
+ * Whether the layout takes `download` links: in the web edition, whose server
+ * only fetch() reaches, and wherever the phone app's door is, a paired
+ * computer's page included. A computer's page in a browser leaves them to it.
+ */
+export const takesDownloadLinks = (): boolean => __WEB_EDITION__ || saveDoorHere() !== null;
+
+/** The click handler the layout puts on the document, where `takesDownloadLinks` says. */
 export function saveThroughServer(e: MouseEvent): void {
 	const a = downloadLink(e, location.origin);
 	if (!a) return;
@@ -73,8 +86,20 @@ async function save(a: HTMLAnchorElement): Promise<void> {
  * Hands bytes the page holds to the browser's own downloads, under this name.
  * What becomes of them there is never told to the page: a full disk, or a
  * person who pressed Cancel in the browser's own dialog.
+ *
+ * Inside the phone app they go through the app's door instead, where an anchor
+ * would do nothing at all. Its callers are still told nothing; what went wrong
+ * there is logged, never followed by the anchor.
  */
 export function saveBlob(blob: Blob, name: string): void {
+	const app = saveDoorHere();
+	if (app) {
+		void saveThroughApp(app, blob, name).then((end) => {
+			if (end.end === 'saved' || end.end === 'closed') return;
+			console.warn(`the app did not save ${name}: ${end.end}`);
+		});
+		return;
+	}
 	const url = URL.createObjectURL(blob);
 	const out = document.createElement('a');
 	out.href = url;
